@@ -27,7 +27,7 @@ followed in the lowered code by the statements
 * `ret`: the lowered `ret` of the result, of the function's lowered result
   type `rt` (`RetR`);
 * `init b off ty`: the address of the subobject (`OffR`) and the
-  initialising store (`Instr.init`);
+  initialising store (`initInstr`, at the subobject's volatility);
 * `switchCond body`: the lowered `switch` on the integer result.
 
 `FullRAt fl` is the relation at the flag `fl` of the lowering, of the
@@ -57,7 +57,7 @@ theorem compoundConv_of_srcT {fe : Bool} {Y : Frontend.Typed.Ctx} {o k l r ct tc
     (h : SrcT Y (.mk (.compoundAssign o k l r ct tc fc fe) ty c lc)) : Frontend.Typed.compoundConv tc fc = true := by
   rcases h with h | h | h | h
   · simp only [Frontend.Typed.expr, Frontend.Typed.node', Bool.and_eq_true] at h
-    exact h.2.1
+    exact h.1.2.1
   · simp [Frontend.Typed.lvalue] at h
   · simp [Frontend.Typed.callee] at h
   · simp [AggSrcT] at h
@@ -103,14 +103,15 @@ inductive FullRAt (fl : Bool) (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprC
   | ret {X k r n L B} : RetR r rt → r.isSome → LowKAt fl X k L B → FullRAt fl G rt X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`
   (whose block is `b`), of a type the slice stores to (`initTy`): its
-  address, then the initialising store (`Instr.init`), then the object's
+  address, then the initialising store (`initInstr`: `Instr.init`, or
+  `vstore` into a volatile subobject), then the object's
   remaining initialisation steps, in the same slot (`LowIs`), and the
   continuation. -/
   | init {X b off ty k s t al v n co addr n₁ ty₀ rest n₂ sts n₃ L B} : G.slot s = some b →
-      styOf? X.E.T ty.ty fl = some t → C.alignOf X.E.T ty.ty = some al → OffR (.slot s) off n co addr n₁ →
+      styOf? X.E.T ty.ty fl = some t → C.alignOf X.E.T X.E.P.enums ty.ty = some al → OffR (.slot s) off n co addr n₁ →
       LowIsAt fl X s ty₀ rest n₂ sts n₃ → LowKAt fl X k L B → initTy fl ty = true →
       FullRAt fl G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
-        (co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) B
+        (co ++ [.instr (initInstr addr v al ty.quals.volatile)] ++ (sts.flatMap flatS ++ L)) B
   /-- The controlling expression of `switch (e) body`, of integer result
   `x`: the lowered `switch` on `x` (`SwV`), then the continuation. -/
   | switchCond {X body k w sg x n b n₁ L B} : LowSAt fl X.switchBody body n b n₁ → LowKAt fl X k L B →
@@ -236,8 +237,8 @@ theorem full_ret {e : C.RExpr} {r : AExpr} {k : C.Cont} {v : C.Val} (hcu : CU L 
 subobject is C's initialisation of it with the value. -/
 theorem full_init {e : C.RExpr} {t : Sty} {v : Expr t} {k : C.Cont} {b : C.BlockId} {off : Nat}
     {ty : QualType} {al : Nat} {x : C.Val} {m' : C.Mem} (hcu : CU L a G ρ e m (some ⟨t, v⟩))
-    (hacc : C.accessOf L.target ty = some (Cfg.chunkOf t, al)) (hnv : ty.quals.volatile = false)
-    (hv : v.eval G ρ = some x) (hst : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') :
+    (hacc : C.accessOf L.target (L.enums a.unit) ty = some (Cfg.chunkOf t, al)) (hnv : ty.quals.volatile = false)
+    (hv : v.eval G ρ = some x) (hst : m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m') :
     Plus (C.openLTS L E) (.expr e (.init b off ty) k a stk m, log) [] (.stmt .null k a stk m', log) ∨
       SilentBad (C.openLTS L E) (.expr e (.init b off ty) k a stk m, log) :=
   cu_then hcu fun w _ hw => by

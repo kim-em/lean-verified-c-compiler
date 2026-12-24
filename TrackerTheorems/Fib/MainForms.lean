@@ -32,7 +32,7 @@ abbrev fibCallE (fnT pT : QualType) (l : List SrcPos) : Ast.Expr :=
   call1E (.global "fib" none) fnT l[0]! pT l[1]! (lvI l[2]! l[3]!) fibFty false tLong .rvalue l[4]!
 
 /-- The cast's node. -/
-abbrev castN (fnT pT : QualType) (l : List SrcPos) : ExprNode := .conv .cast (fibCallE fnT pT l) true false
+abbrev castN (fnT pT : QualType) (l : List SrcPos) : ExprNode := .conv .cast (fibCallE fnT pT l) true false []
 
 /-- `print_ulong((unsigned long)fib(i))`. -/
 abbrev puCallE (fnT pT gnT gT : QualType) (l : List SrcPos) (a b c : SrcPos) : Ast.Expr :=

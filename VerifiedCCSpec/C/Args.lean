@@ -63,7 +63,7 @@ storage, 6.5p6, and not volatile, is a model choice). `regLike` takes
 its default, `false`. -/
 def Mem.allocArg (m : Mem) (size align : Nat) (contents : Nat → AByte) (a : Nat) : Mem × BlockId :=
   let blk : Block := { size, align, contents, alive := true, addr := some a, exposed := true, born := m.clock,
-                       died := none, volatile := [], shared := true, kind := .object true, owner := .env,
+                       died := none, shared := true, kind := .object true, owner := .env,
                        ty := .untyped, eff := fun _ => none }
   ({ (m.update m.next blk) with next := m.next + 1, clock := m.clock + 1 }, m.next)
 
@@ -78,7 +78,7 @@ eight fragments, as a store of the pointer writes them, `Mem.encode`), and
 element `argc` the null pointer (5.1.2.2.1p2: `argv[argc]` is a null
 pointer). -/
 def argvBytes (bs : List BlockId) (i : Nat) : AByte :=
-  .frag ((bs.map fun b => (.blk b 0 : Ptr)).getD (i / 8) (.addr 0)) (i % 8)
+  .frag ((bs.map fun b => (.blk b 0 .whole : Ptr)).getD (i / 8) (.addr 0)) (i % 8)
 
 /-- The objects of the argument strings `args`, allocated in order from
 `m`, each at an address the environment chooses: `m'` and their blocks. -/

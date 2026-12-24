@@ -28,7 +28,7 @@ def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
   | .ptrTruth x _ | .farith x .. | .fconv x _ | .vload x .. | .ptrAddDyn x .. | .ptrDiffDyn x .. => some x.idx
   | .aload x .. | .armw _ x .. => some x.idx
-  | .store .. | .init .. | .copy .. | .vstore .. | .astore .. | .afence _ => none
+  | .store .. | .init .. | .copy .. | .exposeFrags .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ => none
   | .call d .. => d.map (·.2.idx)
 
 /-- The temporaries a statement sets. -/
@@ -144,7 +144,7 @@ mutual
 theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r n' →
     n ≤ n' ∧ WritesIn n n' code ∧ RB n' r
   | .intConst _ | .sizeofType _ | .alignofType _ => ⟨Nat.le_refl _, .nil, .some .const⟩
-  | .load h _ _ => by
+  | .load h _ _ _ => by
     obtain ⟨h₁, h₂, h₃⟩ := lowL_temps h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
   | .arrayDecay h | .funDecay h | .addrOf h => by
@@ -160,6 +160,9 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
   | .ptrToInt h _ | .intToPtr h | .convInt _ h _ | .unary h _ | .builtin h _ | .fneg h _ => by
     obtain ⟨h₁, h₂, -⟩ := lowR_temps h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | .vaStart h | .vaEnd h => by
+    obtain ⟨h₁, h₂, -⟩ := lowR_temps h
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .none⟩
   | .unreachable => ⟨Nat.le_refl _, .nil, .none⟩
   | .trap => ⟨Nat.le_refl _, fun c hc i hi => by simp_all [stWrites], .none⟩
   | .overflow _ ha _ _ hs => by
@@ -219,7 +222,7 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
     obtain ⟨h₁, h₂, -⟩ := lowR_temps ha
     obtain ⟨h₄, h₅, h₆⟩ := lowR_temps hb
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega)), h₆⟩
-  | .assign hl _ hr _ => by
+  | .assign hl _ hr _ _ => by
     obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
     obtain ⟨h₄, h₅, h₆⟩ := lowR_temps hr
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
@@ -252,6 +255,43 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
       rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
     · cases pre <;> exact .some (.temp (by omega))
   | .ptrIncDec (pre := pre) hl _ => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    refine ⟨by omega, (h₂.mono (by omega) (by omega)).append ?_, ?_⟩
+    · intro c hc i hi
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+    · cases pre <;> exact .some (.temp (by first | omega | simp))
+  | .vload h _ _ _ _ => by
+    obtain ⟨h₁, h₂, h₃⟩ := lowL_temps h
+    exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | .vassign hl _ hr _ _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    obtain ⟨h₄, h₅, h₆⟩ := lowR_temps hr
+    exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), h₆⟩
+  | .vcompound hl hr _ _ _ _ _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    obtain ⟨h₄, h₅, -⟩ := lowR_temps hr
+    refine ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append ?_,
+      .some (.temp (by omega))⟩
+    intro c hc i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+    rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+  | .vptrCompound hl hr _ hx _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    obtain ⟨h₄, h₅, -⟩ := lowR_temps hr
+    obtain ⟨h₆, h₇, h₈⟩ := ptrAddR_temps hx
+    exact ⟨by omega, ((((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst]; omega))).append (h₇.mono (by omega) (by omega))).append
+      (.instr (by simp [Instr.dst])), .some h₈⟩
+  | .vincDec (pre := pre) hl _ _ _ _ _ => by
+    obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
+    refine ⟨by omega, (h₂.mono (by omega) (by omega)).append ?_, ?_⟩
+    · intro c hc i hi
+      simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
+      rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
+    · cases pre <;> exact .some (.temp (by omega))
+  | .vptrIncDec (pre := pre) hl _ _ _ => by
     obtain ⟨h₁, h₂, -⟩ := lowL_temps hl
     refine ⟨by omega, (h₂.mono (by omega) (by omega)).append ?_, ?_⟩
     · intro c hc i hi

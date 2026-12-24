@@ -48,32 +48,32 @@ theorem initialise_det {m m₁ m₂ : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr
       rw [he] at he'; cases he'
       exact ⟨rfl, rfl, rfl⟩
 
-/-- Initialisation in a memory equal but for `extDefs`. -/
+/-- Initialisation in a memory equal but for `extCalls`. -/
 theorem initialise_memEq {m mL m' : C.Mem} {c : C.Chunk} {al : Nat} {p : C.Ptr} {v : C.Val} {b : C.BlockId}
     {off : Nat} (hm : MemEq m mL) (h : m.Initialise c al p v b off m') :
-    mL.Initialise c al p v b off (m'.withExt mL.extDefs) ∧ MemEq m' (m'.withExt mL.extDefs) := by
-  have := h.ext (d := mL.extDefs)
+    mL.Initialise c al p v b off (m'.withExt mL.extCalls) ∧ MemEq m' (m'.withExt mL.extCalls) := by
+  have := h.ext (d := mL.extCalls)
   rw [hm] at this
-  exact ⟨this, MemEq.of_withExt m' m'.extDefs mL.extDefs⟩
+  exact ⟨this, MemEq.of_withExt m' m'.extCalls mL.extCalls⟩
 
 /-- The address of an initialised subobject is pointer arithmetic from
 its object's start. -/
 theorem ptrAdd_of_initialise {m m' : C.Mem} {c : C.Chunk} {al : Nat} {v : C.Val} {b : C.BlockId} {off : Nat}
-    (h : m.Initialise c al (.blk b off) v b off m') : m.PtrAdd (.blk b 0) off (.blk b off) := by
+    (h : m.Initialise c al (.blk b off .whole) v b off m') : m.PtrAdd (.blk b 0 .whole) off (.blk b off .whole) := by
   cases h with
   | mk hr _ _ =>
     cases hr with
     | blk hb ha ho hs =>
-      have := C.Mem.PtrAdd.blk (k := off) hb ha ho (Nat.zero_le _) (by omega) (by omega)
+      have := C.Mem.PtrAdd.blk (k := off) (s := .whole) hb ha ho (Nat.zero_le _) (by omega) (by omega)
       simpa using this
 
 /-- Pointer arithmetic on a block pointer commits nothing. -/
-theorem commitAdd_blk (m : C.Mem) (b : C.BlockId) (o : Nat) (k : Int) : m.commitAdd (.blk b o) k = m := by
+theorem commitAdd_blk (m : C.Mem) (b : C.BlockId) (o : Nat) (k : Int) : m.commitAdd (.blk b o .whole) k = m := by
   unfold C.Mem.commitAdd C.Mem.commit; split <;> rfl
 
 /-- The offset of an initialised subobject fits `ptrdiff_t`. -/
 theorem off_small {m m' : C.Mem} (hw : C.MInv m) {c : C.Chunk} {al : Nat} {v : C.Val} {b : C.BlockId} {off : Nat}
-    (h : m.Initialise c al (.blk b off) v b off m') : off < 2 ^ 63 := by
+    (h : m.Initialise c al (.blk b off .whole) v b off m') : off < 2 ^ 63 := by
   cases h with
   | mk hr _ _ =>
     cases hr with
@@ -91,58 +91,53 @@ theorem eval_constOf_off {G : Cfg.Ctx} {ρ : Cfg.Temps} {off : Nat} (h : off < 2
 /-- **The C access of a slice-typed subobject** is related to the chunk
 of its lowered type (`ChunkR`): the same chunk, but for `_Bool`'s
 `.bool`, which initialises as the lowered unsigned byte. -/
-theorem accessOf_slice {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualType.slice? ty).isSome = true)
-    (ht : styOf? Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
-    ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
+theorem accessOf_slice {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualType.sliceAt? vo ty).isSome = true)
+    (ht : styOf? Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
+    ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
-  obtain ⟨t', qs, w, rfl, -, ht'⟩ := slice_ty hτ
-  rcases ctype_slice ht' with ⟨k, hk, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩
+  obtain ⟨t', qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩⟩ := sliceAt_shape hτ
   · change styOf? _ (.int k) = some t at ht
     by_cases hb : k = .bool
     · subst hb; rw [styOf_bool] at ht; cases ht
-      refine ⟨.bool, ?_, .inr ⟨rfl, rfl⟩⟩
+      refine ⟨.bool, ?_, .inr (.inl ⟨rfl, rfl⟩)⟩
       unfold C.accessOf; simp only [QualType.ty] at ha ⊢; rw [ha]; rfl
     rw [styOf?_int hk] at ht
     cases ht
     exact ⟨_, accessOf_int rfl (styOf?_int hk) hb ha, .refl _⟩
-  · refine ⟨_, ?_, .refl _⟩
-    cases ht
-    have hq : ∀ f, q.ty ≠ .function f := by
-      intro f hf
-      obtain ⟨qt, qq, qw⟩ := q
-      simp only [QualType.ty] at hf; subst hf
-      simp [Slice.CType.slice?, Slice.QualType.elem?] at ht'
+  · cases ht
+    obtain ⟨qt, qq, qw⟩ := q
     unfold C.accessOf
     simp only [QualType.ty] at ha ⊢
     rw [ha]
-    obtain ⟨qt, qq, qw⟩ := q
-    cases qt <;> first | (exact absurd rfl (hq _)) | rfl
+    cases qt
+    -- A pointer to a function (fn-ptr F3a): C's `fnPtr` chunk.
+    case function f => exact ⟨_, rfl, .inr (.inr ⟨rfl, rfl⟩)⟩
+    all_goals exact ⟨_, rfl, .inl rfl⟩
 
 /-- **The C access of a subobject an initialiser's step matches**
-(`initTy`): not volatile, and a chunk related to its lowered type's
+(`initTy`): a chunk related to its lowered type's
 (`ChunkR`): the same chunk, but for `_Bool`'s `.bool`, which
-initialises as the lowered unsigned byte (`ChunkR.init_iff`); a
+initialises as the lowered unsigned byte (`ChunkR.init_iff`), and a
+pointer to a function's `.fnPtr`, the lowered pointer's marked access; a
 floating one's is its format's (`flt_access`). -/
-theorem accessOf_initTy {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy fl ty = true)
-    (ht : styOf? Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux ty.ty = some al) :
-    ty.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
-  have hsl : (Slice.QualType.slice? ty).isSome = true →
-      ty.quals.volatile = false ∧ ∃ c, C.accessOf Target.x86_64_linux ty = some (c, al) ∧ ChunkR c t := by
+theorem accessOf_initTy {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy fl ty = true)
+    (ht : styOf? Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
+    ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
+  have hsl : (Slice.QualType.sliceV? ty).isSome = true →
+      ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
     intro hs
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
     have ht' : styOf? Target.x86_64_linux ty.ty = some t := by
-      cases fl
-      · exact ht
-      · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
-        rwa [styOf?_true (slice_not_float hτ)] at ht
-    exact ⟨(Progress.scalar_access hs).1, accessOf_slice hs ht' ha⟩
+      rwa [styOf?_sliceAtFl (vo := true) hτ, ← styOf?_sliceAt (vo := true) hτ] at ht
+    exact accessOf_slice (vo := true) hs ht' ha
   cases fl
   · exact hsl hi
   · simp only [initTy, Bool.or_eq_true] at hi
     rcases hi with hs | hf
     · exact hsl hs
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hf
-      obtain ⟨hq, -, hv⟩ := Progress.flt?_inv hk
-      exact ⟨hv, _, flt_access hq ht ha, .refl _⟩
+      obtain ⟨hq, -, -⟩ := Progress.flt?_inv hk
+      exact ⟨_, flt_access hq ht ha, .refl _⟩
 
 /-! ### The lowered address and store -/
 
@@ -153,11 +148,11 @@ variable {G : Cfg.Ctx} {ρ : Cfg.Temps}
 memory `mL`, reaches C's memory after its initialisation. -/
 theorem zeroRun_init {mL m m' : C.Mem} {t : Sty} {v : Expr t} {addr : Expr .ptr} {al : Nat} {x : C.Val}
     {b : C.BlockId} {off : Nat} {s : SlotId} (hsb : G.slot s = some b) (hm : MemEq m mL)
-    (ha : addr.eval G ρ = some (.ptr (.blk b off)))
-    (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') (hnv : NoVolMem m) :
+    (ha : addr.eval G ρ = some (.ptr (.blk b off .whole)))
+    (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m') (hnv : LocalNoVol m b) :
     ZeroRun G ρ mL [.instr (.init addr v al)] m' := by
   obtain ⟨hI', hm'⟩ := initialise_memEq hm hI
-  refine .step rfl ⟨_, _, .init ha hv hI' hsb ((hnv.memEq hm).hit _ _ _)⟩ fun ρ' mL' hs => ?_
+  refine .step rfl ⟨_, _, .init ha hv hI' hsb ((hnv.of_blocks hm.blocks.symm).hit _ _)⟩ fun ρ' mL' hs => ?_
   cases hs with
   | init ha' hv' hI'' _ _ =>
     rw [ha] at ha'; cases ha'
@@ -171,14 +166,14 @@ reading below the address's temporaries) and the lowered memory `mL`. -/
 theorem zeroRun_offInit {mL m m' : C.Mem} (hw : C.MInv m) {s : SlotId} {off n : Nat} {co : List St}
     {addr : Expr .ptr} {n₁ : Nat} (ho : OffR (.slot s) off n co addr n₁) {b : C.BlockId} (hb : G.slot s = some b)
     {t : Sty} {v : Expr t} {al : Nat} {x : C.Val} (hm : MemEq m mL) (hr : ReadsBelow n v)
-    (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m') (hnv : NoVolMem m) :
+    (hv : v.eval G ρ = some x) (hI : m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m') (hnv : LocalNoVol m b) :
     ZeroRun G ρ mL (co ++ [.instr (.init addr v al)]) m' := by
-  have hs : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0)) := by simp [Expr.eval, hb]
+  have hs : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0 .whole)) := by simp [Expr.eval, hb]
   cases ho with
   | zero => exact zeroRun_init hb hm hs hv hI hnv
   | pos hoff =>
     have hsm := off_small hw hI
-    have hpa' : mL.PtrAdd (mL.norm (.blk b 0)) ((off : Int) * 1) (.blk b off) := by
+    have hpa' : mL.PtrAdd (mL.norm (.blk b 0 .whole)) ((off : Int) * 1) (.blk b off .whole) := by
       simpa [C.Mem.norm] using ptrAdd_of_initialise (initialise_memEq hm hI).1
     refine .step rfl ⟨_, _, .ptrAdd hs (eval_constOf_off hsm) (fun _ h => by cases h) hpa'⟩ fun ρ' mL' hst => ?_
     cases hst with
@@ -187,7 +182,7 @@ theorem zeroRun_offInit {mL m m' : C.Mem} (hw : C.MInv m) {s : SlotId} {off n : 
       rw [eval_constOf_off hsm] at hk'; cases hk'
       cases ptrAdd_det hpa' hpa''
       rw [commitAdd_blk]
-      have hag : AgreeBelow n ρ (ρ.set ⟨.ptr, ⟨n⟩⟩ (.ptr (.blk b off))) := agree_set (Nat.le_refl _) _
+      have hag : AgreeBelow n ρ (ρ.set ⟨.ptr, ⟨n⟩⟩ (.ptr (.blk b off .whole))) := agree_set (Nat.le_refl _) _
       exact zeroRun_init hb hm eval_temp_set (by rw [← eval_agree hag _ hr]; exact hv) hI hnv
 
 end
@@ -200,31 +195,42 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 subobject, and the target's store and any address calculation, still
 to run, follow
 (`StRAt.zero`); or the initialisation is undefined. -/
-theorem done_init (hS : SettingAt fl ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
+theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
     {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}
     {L : List St} {B : Lc.Cont}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e (.init b off ty) k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hinv : InvAt fl vo ps (.expr e (.init b off ty) k a stk m))
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some ⟨t, v⟩) n')
-    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T ty.ty = some al)
+    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
     (ho : OffR (.slot s) off n' co addr n₁) (his : LowIsAt fl X s ty₀ rest n₂ sts n₃) (hk : LowKAt fl X k' L B)
     (hsl : initTy fl ty = true) (hkk : k = .initRest b ty₀ rest k')
-    (hT : (cfg S K).1 = co ++ [.instr (.init addr v al)] ++ (sts.flatMap flatS ++ L)) (hB : (cfg S K).2 = B) :
+    (hT : (cfg S K).1 = co ++ [.instr (initInstr addr v al ty.quals.volatile)] ++ (sts.flatMap flatS ++ L))
+    (hB : (cfg S K).2 = B) :
     StepOutAt fl ps us E i e (.init b off ty) k a stk m log S K a' stk' m' l t' := by
   subst hkk
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
-  obtain ⟨hvol, c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
+  -- The object initialised is a subobject of an automatic object, which
+  -- has no volatile part (`AutoNoVol`), at every flag `vol`; so the
+  -- lowered store is `init` (`initInstr`), not the `vstore` of a
+  -- volatile subobject.
+  -- vol := false: generalised by c-2a-iii-2d
+  have hvol : ty.quals.volatile = false := by
+    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
+    exact (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hS.novol.auto P (List.mem_of_getElem? hP)) hact hP
+  simp only [hvol, initInstr, Bool.false_eq_true, ↓reduceIte] at hT
+  rw [← hA.enums] at hal
+  obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : C.MInv m := hinv.sinv.1.1
   have hrv : ReadsBelow n' v := (MRAt.bounds hmr).2.2 _ rfl
   rcases CU.run (E := E) (K := fun x => x) IsCtx.id (c := .init b off ty) (kk := .initRest b ty₀ rest k')
     (stk := stk) (log := log) (done_cuD hS hx hinv hmr) with ⟨x, fp, hv, hs⟩ | hbad
   rotate_left
   · exact .inl (.inl hbad)
-  by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off) x b off m''
+  by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m''
   · obtain ⟨m'', hI⟩ := hI
     refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc hvol (hcr.init_iff.2 hI))).star,
-      .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI (hinv.novol _ rfl))) hx.meas
+      .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI hinv.initNoVol)) hx.meas
         hx.stk hx.dst, ⟨_, _, _, _, _, rfl⟩, ?_⟩
     · exact Prod.ext (by rw [hT]; simp) hB
     · simp [CMeas, cMeas]

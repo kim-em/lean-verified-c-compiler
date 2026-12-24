@@ -1,0 +1,8 @@
+{"format":"cfrontend/manifest","version":1,"target":"x86_64-linux","dialect":"gnu17","reject":["bit-field-type"],
+ "macros":[{"define":"NDEBUG"}],
+ "roots":[{"name":"src","package":"src","search":false},
+          {"name":"lean","system":true},
+          {"name":"frontend"},
+          {"name":"clang","system":true},
+          {"name":"usr","system":true}],
+ "source":"src"}

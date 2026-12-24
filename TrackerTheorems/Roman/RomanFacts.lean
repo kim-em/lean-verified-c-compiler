@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Roman.RomanBody
 import TrackerTheorems.Roman.PrintFacts
-import TrackerTheorems.Roman.Output
+import TrackerTheorems.Roman.Model
 import TrackerTheorems.Roman.Start
 import TrackerTheorems.Logic.WrIn
 import VerifiedCCLogic.Arrays
@@ -124,9 +124,9 @@ theorem rmLV_int {x : String} (hx : x = "n" ∨ x = "len" ∨ x = "place" ∨ x 
 theorem rmLV_out : PtrVar L.target (rmLV "out") := by
   rw [hT]; exact PtrVar.x86 rfl (by intro _ _ _ h; cases h) rfl
 
-theorem access_char : accessOf L.target tChar = some (.int 1 true, 1) := by rw [hT]; rfl
-theorem access_cchar : accessOf L.target tCC = some (.int 1 true, 1) := by rw [hT]; rfl
-theorem access_pc : accessOf L.target tPC = some (.ptr, 8) := by rw [hT]; rfl
+theorem access_char {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tChar = some (.int 1 true, 1) := by rw [hT]; rfl
+theorem access_cchar {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tCC = some (.int 1 true, 1) := by rw [hT]; rfl
+theorem access_pc {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tPC = some (.ptr, 8) := by rw [hT]; rfl
 end
 
 /-! ### The entry -/
@@ -134,14 +134,14 @@ end
 /-- The memory at `roman`'s entry from the caller's `m`, for the call
 `roman(n, buf)` with `buf` the start of block `bd`. -/
 abbrev rmEntry (L : Linked) (u : Nat) (m : Mem) (n : Int) (bd : BlockId) : Mem :=
-  pushArgs (L.declTy u) m rmBody.params.toList [.int n, .ptr (.blk bd 0)]
+  pushArgs (L.declTy u) m rmBody.params.toList [.int n, .ptr (.blk bd 0 .whole)]
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem rmArgs_fit {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31) (bd : BlockId) :
-    ArgsFit L.target rmBody.params.toList [.int n, .ptr (.blk bd 0)] := by
+    ArgsFit L.target rmBody.params.toList [.int n, .ptr (.blk bd 0 .whole)] := by
   obtain ⟨p₁, p₂, he, h₁, h₂⟩ := rmBody_params
   rw [he, hT]; exact .int h₁ (by simp only [Fits, ↓reduceIte]; omega) (.ptr h₂ .nil)
 
@@ -149,11 +149,11 @@ theorem rmArgs_fit {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31) (bd : BlockI
 theorem rmEntry_facts {n : Int} (h0 : -2 ^ 31 ≤ n) (h1 : n < 2 ^ 31) (m : Mem) (bd : BlockId) :
     Pushed m (rmEntry L u m n bd) 2 ∧ (rmEntry L u m n bd).next = m.next + 2 ∧
       cellVal (rmEntry L u m n bd) m.next 4 true 4 = some n ∧
-      ptrCellAt (rmEntry L u m n bd) (m.next + 1) 0 8 = some (.blk bd 0) := by
+      ptrCellAt (rmEntry L u m n bd) (m.next + 1) 0 8 = some (.blk bd 0 .whole) := by
   have hf := rmArgs_fit hT h0 h1 bd
   refine ⟨pushArgs_pushed hf m, pushArgs_next hf m, ?_, ?_⟩
   · obtain ⟨p₁, p₂, he, h₁, h₂⟩ := rmBody_params
-    have hf' : ArgsFit L.target [p₁, p₂] [.int n, .ptr (.blk bd 0)] := he ▸ hf
+    have hf' : ArgsFit L.target [p₁, p₂] [.int n, .ptr (.blk bd 0 .whole)] := he ▸ hf
     have h₁' : IntParam L.target p₁ 4 true := hT ▸ h₁
     have := pushArgs_cell (dt := L.declTy u) hf' m 0 (by simp) (x := n) rfl (n := 4) (sg := true) h₁'
     simp only [rmEntry, he]
@@ -163,41 +163,42 @@ end
 
 /-! ### The caller's blocks -/
 
-/-- **`letters`' block** `bl`: live, read-only, of 8 bytes aligned to 1,
-with no volatile bytes, holding `"IVXLCDM"` and its null. -/
+/-- **`letters`' block** `bl`: live, of 8 bytes aligned to 1, with no
+volatile bytes, holding `"IVXLCDM"` and its null, and of a declared
+type with a `const` bit (`blockConstFree` false). -/
 def LetBlock (bl : BlockId) (m : Mem) : Prop :=
-  ∃ blk, m.blocks bl = some blk ∧ blk.alive = true ∧ blk.kind = .object false ∧ blk.size = 8 ∧ blk.align = 1 ∧
-    blk.volatile = [] ∧ Mem.getBytes blk 0 8 = lrBytes
+  ∃ blk, m.blocks bl = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ blk.size = 8 ∧ blk.align = 1 ∧
+    blockVolFree blk = true ∧ Mem.getBytes blk 0 8 = lrBytes ∧ blockConstFree blk = false
 
 theorem LetBlock.of_blocks {bl : BlockId} {m m' : Mem} (h : LetBlock bl m) (e : m'.blocks bl = m.blocks bl) :
     LetBlock bl m' := by
   obtain ⟨blk, hb, hr⟩ := h; exact ⟨blk, e.trans hb, hr⟩
 
 /-- **`buf`'s block** `bd`: live, writable, private, of at least 16
-bytes, with no volatile bytes. -/
+bytes, with no volatile bytes, of a declared type with no `const` bit. -/
 def BufBlk (bd : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bd = some blk ∧ blk.alive = true ∧ blk.kind = .object true ∧ 16 ≤ blk.size ∧
-    blk.volatile = [] ∧ blk.shared = false
+    blockVolFree blk = true ∧ blk.shared = false ∧ blockConstFree blk = true
 
 theorem BufBlk.of_blocks {bd : BlockId} {m m' : Mem} (h : BufBlk bd m) (e : m'.blocks bd = m.blocks bd) :
     BufBlk bd m' := by
   obtain ⟨blk, hb, hr⟩ := h; exact ⟨blk, e.trans hb, hr⟩
 
 theorem BufBlk.wrIn {bd : BlockId} {m m' : Mem} (h : BufBlk bd m) (hw : WrIn bd m m') : BufBlk bd m' := by
-  obtain ⟨blk, hb, ha, hk, hs, hv, hsh⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, hv, hsh, hcf⟩ := h
   obtain ⟨blk', hb', he⟩ := hw.flags hb
-  rw [← he] at ha hk hs hv hsh
-  exact ⟨blk', hb', ha, hk, hs, hv, hsh⟩
+  rw [← he] at ha hk hs hv hsh hcf
+  exact ⟨blk', hb', ha, hk, hs, hv, hsh, hcf⟩
 
 theorem BufBlk.priv {bd : BlockId} {m : Mem} (h : BufBlk bd m) : ∀ blk, m.blocks bd = some blk → blk.shared = false := by
-  obtain ⟨blk, hb, -, -, -, -, hs⟩ := h
+  obtain ⟨blk, hb, -, -, -, -, hs, -⟩ := h
   intro blk' hb'; rw [hb] at hb'; cases hb'; exact hs
 
 /-- A byte of `buf` is a writable one-byte slot. -/
 theorem BufBlk.slot {bd : BlockId} {m : Mem} (h : BufBlk bd m) {i : Nat} (hi : i < 16) : SlotAt m bd i 1 1 := by
-  obtain ⟨blk, hb, ha, hk, hs, hv, -⟩ := h
+  obtain ⟨blk, hb, ha, hk, hs, hv, -, hcf⟩ := h
   exact ⟨blk, hb, ⟨by decide, ha, by simp [Block.isObject, hk], by omega, Nat.one_dvd _, Nat.one_dvd _, by decide, hv⟩,
-    by simp [Block.isWritable, hk]⟩
+    writableBytes_of_blockConstFree (by simp [Block.isWritable, hk]) hcf _ _⟩
 
 /-- **The first bytes of `buf` hold the text `t`**: byte `i` read as a
 `char` is the code of `t`'s character `i`. -/

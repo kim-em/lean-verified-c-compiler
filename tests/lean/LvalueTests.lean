@@ -47,17 +47,17 @@ def tPUChar : QualType := .mk (.pointer tUChar) {} none
 
 /-- `p`, read. -/
 def rdPtr (x : String) (t : QualType) (c : Nat) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (ps c)) false false) t .rvalue (ps c)
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue (ps c)) false false []) t .rvalue (ps c)
 /-- `p->b`, the lvalue: the frontend's `(*p).b`. -/
 def pb (c : Nat) : Expr := .mk (.member (.mk (.deref (rdPtr "p" tPS c) false) tS .lvalue (ps (c + 1))) 1 1) tLong .lvalue (ps (c + 1))
 /-- `return p->b;` -/
-def fE : Expr := .mk (.conv .lvalue (pb 59) false false) tLong .rvalue (ps 60)
+def fE : Expr := .mk (.conv .lvalue (pb 59) false false []) tLong .rvalue (ps 60)
 /-- `&p->b` and `*&p->b`. -/
 def gAddr : Expr := .mk (.addrOf (pb 98)) tPLong .rvalue (ps 97)
-def gE : Expr := .mk (.conv .lvalue (.mk (.deref gAddr false) tLong .lvalue (ps 96)) false false) tLong .rvalue (ps 96)
+def gE : Expr := .mk (.conv .lvalue (.mk (.deref gAddr false) tLong .lvalue (ps 96)) false false []) tLong .rvalue (ps 96)
 /-- `(unsigned char *)w` and `*(unsigned char *)w`. -/
-def hCast : Expr := .mk (.conv .pointerToPointer (rdPtr "w" tPUInt 162) true false) tPUChar .rvalue (ps 162)
-def hE : Expr := .mk (.conv .lvalue (.mk (.deref hCast false) tUChar .lvalue (ps 144)) false false) tUChar .rvalue (ps 144)
+def hCast : Expr := .mk (.conv .pointerToPointer (rdPtr "w" tPUInt 162) true false []) tPUChar .rvalue (ps 162)
+def hE : Expr := .mk (.conv .lvalue (.mk (.deref hCast false) tUChar .lvalue (ps 144)) false false []) tUChar .rvalue (ps 144)
 
 /-! The frontend's ASTs and layout. (Positions from its output.) -/
 
@@ -92,17 +92,17 @@ variable {a : Act} {m : Mem} {bp b : BlockId} {blk : Block}
 
 /-- `p`'s value. -/
 theorem rdPtr_val {x : String} {t : QualType} {c : Nat} {q : Ptr} (ht : ptrTy t = true)
-    (hacc : accessOf L.target t = some (.ptr, 8)) (hbp : a.locals x = some bp)
+    (hacc : accessOf L.target (L.enums a.unit) t = some (.ptr, 8)) (hbp : a.locals x = some bp)
     (hd : declVol ⟨L, a⟩ (.local x) = false) (hp : ptrCellAt m bp 0 8 = some q) :
     ptrVal ⟨L, a⟩ m (rdPtr x t c) = some q := by
   simp [rdPtr, ptrVal, readPtr, ht, hd, refBlock, hbp, hacc, hp]
 
 /-- The location of `p->b`: 8 bytes into the structure `p` points to. -/
 theorem pb_loc {c : Nat} {off : Nat} (hu : a.unit = 0) (hbp : a.locals "p" = some bp)
-    (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b off))
+    (hd : declVol ⟨L, a⟩ (.local "p") = false) (hp : ptrCellAt m bp 0 8 = some (.blk b off .whole))
     (hblk : m.blocks b = some blk) (hal : blk.alive = true) (hobj : blk.isObject = true)
     (hin : off + 16 ≤ blk.size) :
-    locVal ⟨L, a⟩ m (pb c) = some (.blk b (off + 8)) := by
+    locVal ⟨L, a⟩ m (pb c) = some (.blk b (off + 8) .whole) := by
   have hr := rdPtr_val (c := c) (t := tPS) rfl rfl hbp hd hp
   have hmb : memberOf (L.comps a.unit) 1 1 = some mS := by rw [hu]; rfl
   have hsz : compSize (L.comps a.unit) 1 = some 16 := by rw [hu]; rfl
@@ -116,7 +116,7 @@ theorem volFree_pb {c : Nat} : volFree ⟨L, a⟩ (pb c) = true := by
 against `C.Step` (`exec_ret`: `PE.mloc`, `PE.member`, `PE.mload`). -/
 theorem f_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {off : Nat} {v : Int}
     (hu : a.unit = 0) (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
-    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off .whole)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
     (hobj : blk.isObject = true) (hin : off + 16 ≤ blk.size) (hc : cellValAt m b (off + 8) 8 true 8 = some v) :
     Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some fE)) k a stk m) := by
   have hv := volFree_pb (a := a) (c := 59)
@@ -129,10 +129,10 @@ theorem f_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {o
 (`PE.addrOf`), read through. -/
 theorem g_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {off : Nat} {v : Int}
     (hu : a.unit = 0) (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
-    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off .whole)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
     (hobj : blk.isObject = true) (hin : off + 16 ≤ blk.size) (hc : cellValAt m b (off + 8) 8 true 8 = some v) :
     Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some gE)) k a stk m) := by
-  have ha : ptrVal ⟨L, a⟩ m gAddr = some (.blk b (off + 8)) := by
+  have ha : ptrVal ⟨L, a⟩ m gAddr = some (.blk b (off + 8) .whole) := by
     rw [gAddr, ptrVal_addrOf, pb_loc hu hbp hd hp hblk hal hobj hin]
   have hv : volFree ⟨L, a⟩ (.mk (.deref gAddr false) tLong .lvalue (ps 96)) = true := by
     simp [volFree, namedObj, ptrObj, gAddr, pb, rdPtr, pendAcc, subscriptObj]
@@ -144,11 +144,11 @@ theorem g_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {o
 there is read. -/
 theorem h_exec {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {bw off : Nat} {v : Int}
     (hu : a.unit = 0) (hbw : a.locals "w" = some bw) (hd : declVol ⟨L, a⟩ (.local "w") = false)
-    (hp : ptrCellAt m bw 0 8 = some (.blk b off)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
+    (hp : ptrCellAt m bw 0 8 = some (.blk b off .whole)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
     (hc : cellValAt m b off 1 false 1 = some v) :
     Exec L E log (fun st => st = .ret (.int v) k a stk m) (.stmt (.ret (some hE)) k a stk m) := by
   have hr := rdPtr_val (c := 162) (t := tPUInt) rfl rfl hbw hd hp
-  have hcast : ptrVal ⟨L, a⟩ m hCast = some (.blk b off) := by
+  have hcast : ptrVal ⟨L, a⟩ m hCast = some (.blk b off .whole) := by
     rw [hCast, ptrVal_pconv hr]
     have h1 : ptrAlign L.target (L.prog a.unit) tUChar = 1 := by rw [hu]; rfl
     exact castPtr_aligned hblk hal (by rw [h1]; exact Nat.one_dvd _) (by rw [h1]; exact Nat.one_dvd _)
@@ -187,16 +187,16 @@ variable {a : Act} {m : Mem} {bp b : BlockId} {blk : Block}
 /-- **`p->b = x;`** writes `x`'s eight bytes 8 bytes into `*p`. -/
 theorem f_assign {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {bx off : Nat} {v : Int}
     (hu : a.unit = 0) (hbp : a.locals "p" = some bp) (hd : declVol ⟨L, a⟩ (.local "p") = false)
-    (hp : ptrCellAt m bp 0 8 = some (.blk b off)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
+    (hp : ptrCellAt m bp 0 8 = some (.blk b off .whole)) (hblk : m.blocks b = some blk) (hal : blk.alive = true)
     (hobj : blk.isObject = true) (hin : off + 16 ≤ blk.size) (hs : SlotAt m b (off + 8) 8 8)
     (hbx : a.locals "x" = some bx) (hdx : declVol ⟨L, a⟩ (.local "x") = false)
     (hx : cellVal m bx 8 true 8 = some v) :
     Exec L E log (fun st => st = .stmt .null k a stk
-        (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.Spike.AByte.int)))
+        (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.C.AByte.int)))
       (.stmt (.expr fAsg) k a stk m) := by
   have hl := pb_loc (c := 60) hu hbp hd hp hblk hal hobj hin
   have hr : pureVal ⟨L, a⟩ m (rdPtr "x" tLong 67) = some v := by
-    have ha : accessOf L.target tLong = some (.int 8 true, 8) := rfl
+    have ha : accessOf L.target (L.enums a.unit) tLong = some (.int 8 true, 8) := rfl
     have ht : intTy tLong = true := rfl
     show readVal ⟨L, a⟩ m (.local "x") tLong = some v
     simp only [readVal, ht, hdx, refBlock, hbx, ha, Bool.not_false, Bool.and_self, ↓reduceIte]
@@ -206,9 +206,9 @@ theorem f_assign {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} 
 /-- What `p->b = x;` leaves: `p->b` is `x` (a `long` holds any `long`),
 and `p->a`, 8 bytes before, is as it was. -/
 example {off : Nat} {v : Int} (hs : SlotAt m b (off + 8) 8 8) (hv : -2 ^ 63 ≤ v ∧ v < 2 ^ 63) :
-    cellValAt (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.Spike.AByte.int)) b (off + 8) 8 true 8 =
+    cellValAt (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.C.AByte.int)) b (off + 8) 8 true 8 =
       some v ∧
-    cellValAt (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.Spike.AByte.int)) b off 4 true 4 =
+    cellValAt (setMem m b (off + 8) ((bytesOfInt 8 v).map VerifiedCC.C.AByte.int)) b off 4 true 4 =
       cellValAt m b off 4 true 4 := by
   refine ⟨?_, cellValAt_setMem_disjoint (.inl (by omega))⟩
   rw [cellValAt_setMem_self hs.readAt, wrapInt_signed (by simpa using hv.1) (by simpa using hv.2) (by decide)]
@@ -217,13 +217,13 @@ example {off : Nat} {v : Int} (hs : SlotAt m b (off + 8) 8 8) (hv : -2 ^ 63 ≤ 
 back whole (`ptrCellAt_storePtrMem`). -/
 theorem k_assign {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame} {bpp bq off : Nat} {q : Ptr}
     (hbpp : a.locals "pp" = some bpp) (hdpp : declVol ⟨L, a⟩ (.local "pp") = false)
-    (hpp : ptrCellAt m bpp 0 8 = some (.blk b off)) (hs : SlotAt m b off 8 8)
+    (hpp : ptrCellAt m bpp 0 8 = some (.blk b off .whole)) (hs : SlotAt m b off 8 8)
     (hbq : a.locals "q" = some bq) (hdq : declVol ⟨L, a⟩ (.local "q") = false)
     (hq : ptrCellAt m bq 0 8 = some q) :
     Exec L E log (fun st => st = .stmt .null k a stk (storePtrMem m b off q) ∧
         ptrCellAt (storePtrMem m b off q) b off 8 = some q)
       (.stmt (.expr kAsg) k a stk m) := by
-  have hl : locVal ⟨L, a⟩ m kLhs = some (.blk b off) := by
+  have hl : locVal ⟨L, a⟩ m kLhs = some (.blk b off .whole) := by
     rw [kLhs, locVal_deref]; exact rdPtr_val rfl rfl hbpp hdpp hpp
   have hv : volFree ⟨L, a⟩ kLhs = true := by simp [volFree, namedObj, ptrObj, kLhs, rdPtr]
   exact exec_assignLStmt (asgL_ptr hl hv rfl rfl hs (rdPtr_val rfl rfl hbq hdq hq))
@@ -248,7 +248,7 @@ def bodyOf3 : Option FunctionBody := match parse' "s.c" src3 with
 def tR : QualType := .mk (.composite 1) {} none
 def tRs : QualType := .mk (.array tR (.fixed 2)) {} none
 def tD : QualType := .mk (.array tUInt (.fixed 3)) {} none
-def zeroE : Expr := .mk (.conv .assign (.mk (.intConst 0) tInt .rvalue (ps 72)) false false) tUInt .rvalue (ps 72)
+def zeroE : Expr := .mk (.conv .assign (.mk (.intConst 0) tInt .rvalue (ps 72)) false false []) tUInt .rvalue (ps 72)
 def rsSteps : Array InitStep :=
   #[.store #[.element 0, .member 1 0] zeroE, .zero #[.element 0, .member 1 1], .zero #[.element 1]]
 def lvRs : LocalVar := { name := "rs", source := "rs", type := tRs, align := 4, loc := ps 63 }
@@ -319,16 +319,16 @@ def fBody4 : FunctionBody :=
 def a4 : Act := { unit := 0, fn := default, body := fBody4, locals := fun _ => none, va := none }
 
 /-- `w`'s block is aligned to 16, though its declaration's alignment is 4. -/
-example (cs : Array Composite) : localAlign .x86_64_linux cs lvW = 16 := rfl
+example (cs : Array Composite) : localAlign .x86_64_linux cs #[] lvW = 16 := rfl
 
-theorem lvW_obj (cs : Array Composite) : LocalObj .x86_64_linux cs lvW 32 16 :=
+theorem lvW_obj (cs : Array Composite) : LocalObj .x86_64_linux cs #[] lvW 32 16 :=
   ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inr (by decide), by decide⟩
 
-theorem lvI_obj (cs : Array Composite) : LocalObj .x86_64_linux cs lvI 4 4 :=
+theorem lvI_obj (cs : Array Composite) : LocalObj .x86_64_linux cs #[] lvI 4 4 :=
   ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inl (by decide), by decide⟩
 
 theorem w_locals : ∀ x ∈ ["w", "i"], ∃ lv n al, a4.localVar x = some lv ∧
-    LocalObj L3.target (L3.comps a4.unit) lv n al := by
+    LocalObj L3.target (L3.comps a4.unit) #[] lv n al := by
   intro x hx
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
   rcases hx with rfl | rfl
@@ -370,13 +370,13 @@ fail. -/
 
 /-- A block of 12 bytes holds no `struct s` (16 bytes). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
+    (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0 .whole) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
 
 /-- The first member `int a` (offset 0, 4 bytes) fits a 12-byte block,
 but the whole `struct s` (16 bytes) does not: still refused. -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 0) = none := by
+    (hs : blk.size = 12) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 0 .whole) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
 
 /-- A `struct s` from offset 16 of a 24-byte block: its first member
@@ -384,7 +384,7 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
 does not: refused, the check made from the pointer's offset (C17
 6.5.2.3p3-4). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hs : blk.size = 24) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 16) = none := by
+    (hs : blk.size = 24) : memberPtr ⟨L, a⟩ m 1 0 (.blk b 16 .whole) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs]
 
 /-- Offset 0 of a live block whose recorded alignment is 1: `castPtr`
@@ -392,7 +392,7 @@ gives no conversion of `unsigned char *` to `unsigned *` (its check that
 4 divides the recorded alignment; the block may still be placed at an
 address that is a multiple of 4). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hal : blk.align = 1) : castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0) = none := by
+    (hal : blk.align = 1) : castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
   simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
@@ -401,8 +401,8 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
 /-- Adding `const` keeps even a misaligned pointer, of any block: the
 qualifier-only case is tried before the alignment check. -/
 example {a : Act} {m : Mem} {b : BlockId} :
-    castPtr ⟨L, a⟩ m tPUInt.ty (.pointer (.mk (.int .uint) { const := true } none)) (.blk b 2) =
-      some (.blk b 2) :=
+    castPtr ⟨L, a⟩ m tPUInt.ty (.pointer (.mk (.int .uint) { const := true } none)) (.blk b 2 .whole) =
+      some (.blk b 2 .whole) :=
   castPtr_addsQuals (by decide)
 
 /-- Adding `const` keeps a null pointer too (`.addr 0`, a non-block
@@ -419,8 +419,8 @@ semantics) gets `castPtr`'s ordinary checks: offset 0 of a live block of
 recorded alignment 4 is kept. -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
     (hal : blk.alive = true) (hba : blk.align = 4) :
-    castPtr ⟨L, a⟩ m (.pointer (.mk (.int .uint) { const := true } none)) tPUInt.ty (.blk b 0) =
-      some (.blk b 0) := by
+    castPtr ⟨L, a⟩ m (.pointer (.mk (.int .uint) { const := true } none)) tPUInt.ty (.blk b 0 .whole) =
+      some (.blk b 0 .whole) := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   exact castPtr_aligned (q := tUInt) hblk hal (by rw [h4]; exact Nat.dvd_zero _)
     (by rw [h4, hba]; exact Nat.dvd_refl 4)
@@ -433,7 +433,7 @@ alignment of 4; a weaker recorded alignment can permit an aligned
 placement, depending on the block's address, if one is revealed, and its
 placement constraints). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk) :
-    castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 2) = none := by
+    castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 2 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
   simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
@@ -442,7 +442,7 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
 /-- A dead block of 16 bytes holds no `struct s`, though it is big
 enough: refused (the liveness check). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hs : blk.size = 16) (hd : blk.alive = false) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
+    (hs : blk.size = 16) (hd : blk.alive = false) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0 .whole) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs, hd]
 
 /-- A live block of 16 bytes that is not an object holds no `struct s`:
@@ -450,14 +450,14 @@ refused (the object check). The block is synthetic: a function's block
 has size 1 in the model (`Mem`), and the 16 bytes let the extent check
 pass so that only `isObject` refuses it. -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
-    (hs : blk.size = 16) (ho : blk.isObject = false) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0) = none := by
+    (hs : blk.size = 16) (ho : blk.isObject = false) : memberPtr ⟨L, a⟩ m 1 1 (.blk b 0 .whole) = none := by
   simp [memberPtr, hu, L, P, Linked.comps, memberOf, compSize, cS, addPtr, hblk, hs, ho]
 
 /-- Offset 0 of a dead block whose recorded alignment is 4: no
 conversion of `unsigned char *` to `unsigned *` (the liveness check). -/
 example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk : m.blocks b = some blk)
     (_hal : blk.align = 4) (hd : blk.alive = false) :
-    castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0) = none := by
+    castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
   simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]

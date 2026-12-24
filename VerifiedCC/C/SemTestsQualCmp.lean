@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR4
-import VerifiedCC.C.SemTestsEnumFloat
+import VerifiedCC.C.SemTestsEnumConv
 
 /-!
 # Regression tests of the C semantics: comparisons of pointers that differ in qualifiers (#406)
@@ -44,7 +44,7 @@ differ in qualifiers*).
 namespace VerifiedCC.C.SemTestsQualCmp
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
-open VerifiedCC.C.SemTestsEnumFloat (ctxE rv qt)
+open VerifiedCC.C.SemTestsEnumConv (ctxE rv qt)
 open VerifiedCC.C.SemTestsR4 (cIntQT cUIntQT cA16QT)
 open VerifiedCC.C.SemTests (intTy)
 
@@ -66,7 +66,7 @@ false`) or a cast (`cst = true`), of an operand of type `src` evaluated
 to the pointer `p` (by default the misaligned address 1) with footprint
 `fp`. -/
 def ptp (cst : Bool) (src dst : CType) (fp : List Touch := []) (p : Ptr := .addr 1) : RExpr :=
-  .op (.conv .pointerToPointer (rv src) cst false) (qt dst) [.val (.ptr p) fp]
+  .op (.conv .pointerToPointer (rv src) cst false []) (qt dst) [.val (.ptr p) fp]
 
 /-! ### The four cases of #406 -/
 
@@ -122,7 +122,6 @@ theorem cast_drop_no_step :
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact SemTestsR4.qual_conv_drop_ub _ _ hc
-  | convEnumFlt _ hs => cases hs
 
 /-- An implicit conversion of the misaligned `int *` to `const unsigned
 *`, a different type: checked, so it has no step. -/
@@ -133,7 +132,6 @@ theorem implicit_other_type_no_step :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact SemTestsR4.qual_conv_other_type_ub _ _ hc
   | convQualImplicit hq => exact absurd hq (by decide)
-  | convEnumFlt _ hs => cases hs
 
 /-- An implicit conversion of the misaligned `int *` to `const A *` for
 `typedef int A __attribute__((aligned(16)))`, another GNU alignment, is
@@ -146,7 +144,6 @@ theorem implicit_align_no_step :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact SemTestsR4.qual_conv_align_ub _ _ hc
   | convQualImplicit hq => exact absurd hq (by decide)
-  | convEnumFlt _ hs => cases hs
 
 /-- `int **` at address 1 to `const int **`: the pointees `int *` and
 `const int *` are different types (C17 6.7.6.1p2), and `Conv.ptrToPtr`
@@ -178,6 +175,5 @@ theorem implicit_inner_qual_no_step :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | conv hc => exact inner_qual_conv_ub _ _ hc
   | convQualImplicit hq => exact absurd hq (by decide)
-  | convEnumFlt _ hs => cases hs
 
 end VerifiedCC.C.SemTestsQualCmp

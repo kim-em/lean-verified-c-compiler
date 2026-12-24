@@ -8,6 +8,8 @@ import VerifiedCCSpec.Sem.MatchSim
 import VerifiedCCSpec.Sem.Progress
 import VerifiedCCSpec.Spike.Mem
 import VerifiedCCSpec.Spike.Lang
+import VerifiedCCSpec.C.Ptr
+import VerifiedCCSpec.C.PtrSub
 import VerifiedCCSpec.C.Layout
 import VerifiedCCSpec.C.Mem
 import VerifiedCCSpec.C.MInv
@@ -15,14 +17,18 @@ import VerifiedCCSpec.C.SmallGaps
 import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.AbiDomain
 import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.C.Commons
 import VerifiedCCSpec.C.EvalOrder
 import VerifiedCCSpec.C.Tls
 import VerifiedCCSpec.C.Env
 import VerifiedCCSpec.C.Libc
+import VerifiedCCSpec.C.Libc.Library
+import VerifiedCCSpec.C.Libc.Glibc
+import VerifiedCCSpec.C.Libc.Stdio
+import VerifiedCCSpec.C.Libc.Alloc
 import VerifiedCCSpec.C.Builtins
 import VerifiedCCSpec.C.Subobject
 import VerifiedCCSpec.C.Varargs
-import VerifiedCCSpec.C.EnumFloat
 import VerifiedCCSpec.C.AddrTaken
 import VerifiedCCSpec.C.Expr
 import VerifiedCCSpec.C.Atomic
@@ -33,25 +39,32 @@ import VerifiedCCSpec.C.Args
 import VerifiedCCSpec.C.Closed
 import VerifiedCCSpec.C.Volatile
 import VerifiedCCSpec.C.LinkAttrs
+import VerifiedCCSpec.C.LinkImages
 import VerifiedCCSpec.Target.Kraken
 import VerifiedCCSpec.Target.Lift
 import VerifiedCCSpec.Target.X64.Kraken
 import VerifiedCCSpec.Target.X64.Machine
 import VerifiedCCSpec.Target.X64.Link
+import VerifiedCCSpec.Target.X64.DynLink
 import VerifiedCCSpec.Target.X64.Open
 import VerifiedCCSpec.Target.X64.Obj
 import VerifiedCCSpec.Target.X64.Event
 import VerifiedCCSpec.Target.X64.Abi
+import VerifiedCCSpec.Frontend.StmtExpr
+import VerifiedCCSpec.Frontend.MemberRoots
 import VerifiedCCSpec.Frontend.Slice
+import VerifiedCCSpec.Frontend.UnionAdmit
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCCSpec.Frontend.SystemFiles
+import VerifiedCCSpec.Frontend.Embed
 import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Correctness
 import VerifiedCCSpec.Target.X64.StackFrontier
 import VerifiedCCSpec.Hardening
+import VerifiedCCSpec.ImageGuarantee
 
 /-!
 # The specification
@@ -61,7 +74,9 @@ the C semantics (`C/`) and its behaviours (`Sem/`), the x86-64 target
 model (`Target/X64/`, the first target instance), the intake's acceptance
 predicates (`Frontend/`), the object interface the statements mention
 (`Target/X64/Obj.lean`, `Compile/Error.lean`) and the statements
-themselves (`Correctness.lean`), for an arbitrary compiler. It imports
+themselves (`Correctness.lean`, with the hardening guarantees in
+`Hardening.lean` and the image guarantee of a function specification in
+`ImageGuarantee.lean`), for an arbitrary compiler. It imports
 nothing from the compiler (`VerifiedCC`, `Main`, `Driver`), which
 `scripts/spec-imports.sh` checks; it moves to its own repository once it
 stabilises (PLAN.md, *Components*).

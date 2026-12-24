@@ -76,18 +76,30 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
         simp [hbt, termExtra] at hx
     | trap => exact item_trap hB
   | .alloc _ :: b, hB => itemOK_lift rfl Cfg.FStep.alloc (itemOK hgs hwf (hB.tail rfl))
-  | .free _ :: b, hB => itemOK_lift rfl Cfg.FStep.free (itemOK hgs hwf (hB.tail rfl))
+  | .free _ :: b, hB =>
+    itemOK_lift rfl (Cfg.FStep.free (by
+      simp [Cfg.FAct.dynOf, Cfg.FAct.isDynSlot, (fn_facts hgs hB.act.mem).2.dyns]))
+      (itemOK hgs hwf (hB.tail rfl))
   | .dynAlloc .. :: b, hB | .alloca .. :: b, hB => by
     -- `instExtra` refuses the dynamic allocations (milestone 9, interim).
     obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
     have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
     simp [instExtra] at hx
   | .op i :: b, hB => by
+    by_cases hve : ∃ p, i = .vaEnd p
+    · -- `va_end` has no code: its flat step is silent and matches nothing.
+      obtain ⟨p, rfl⟩ := hve
+      exact itemOK_lift rfl (Cfg.FStep.instr rfl) (itemOK hgs hwf (hB.tail rfl))
+    by_cases hx : ∃ p n, i = .exposeFrags p n
+    · -- The exposure: no code, and the flat step changes nothing.
+      obtain ⟨p, n, rfl⟩ := hx
+      exact itemOK_lift (by simp only [stut]) (Cfg.FStep.instr (temps := fa.temps) (m' := m) rfl) (itemOK hgs hwf (hB.tail rfl))
     by_cases hc : ∃ dst f sig args, i = .call dst f sig args
     · obtain ⟨dst, f, sig, args, rfl⟩ := hc
       exact item_call hgs hwf hB
     · cases hv : Cfg.isVol i
       · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv
+          (fun p h => hve ⟨p, h⟩) (fun p n h => hx ⟨p, n, h⟩)
       · exact item_vol hB hv
 
 /-- The steps of `Mx` at `R.run`. -/
@@ -95,7 +107,7 @@ theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     {term : Mx.Term} {stk : List Mx.Frame} {m : FMem} {fa : Cfg.FAct} {body : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {done rest : List Mx.Instr} {ρ : Regs} {m' : FMem}
     (hB : Bnd gs opt FL k a code term stk m fa body fterm fstk) (hcode : code = done ++ rest)
-    (hpre : done <+: stut opt k body fterm) (hex : execs (selUnits O gs) FL (rsv FL a stk) a m done = .ok (ρ, m')) :
+    (hpre : done <+: stut opt fa.fn.va k body fterm) (hex : execs (selUnits O gs) FL (rsv FL a stk) a m done = .ok (ρ, m')) :
     SilentBad (Cfg.flatLTS gs FL) (.run fa body fterm fstk m) ∨
       ((∃ l t', Step (selUnits O gs) FL (.windows FL) (.run { a with regs := ρ } rest term stk m') l t') ∧
         ∀ l t', Step (selUnits O gs) FL (.windows FL) (.run { a with regs := ρ } rest term stk m') l t' →
@@ -127,19 +139,19 @@ theorem entry_cases {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Fr
     {fa : Cfg.FAct} {blk : Cfg.Block} {fstk : List Cfg.FFrame}
     (hex : execs (selUnits O gs) FL (rsv FL a stk) a m rest = .ok (ρ', m')) (hfn : a.fn = selFunc opt fa.fn)
     (hblk : fa.fn.block fa.fn.entry = some blk) (hpar : blk.params = [])
-    (hsb : (selFunc opt fa.fn).block fa.fn.entry = some (selBlock opt blk k).1)
-    (hB : Bnd gs opt FL k { a with regs := ρ' } (selBlock opt blk k).1.body (selBlock opt blk k).1.term stk m' fa blk.body
+    (hsb : (selFunc opt fa.fn).block fa.fn.entry = some (selBlock opt fa.fn.va blk k).1)
+    (hB : Bnd gs opt FL k { a with regs := ρ' } (selBlock opt fa.fn.va blk k).1.body (selBlock opt fa.fn.va blk k).1.term stk m' fa blk.body
       blk.term fstk) :
     (∃ l t', Step (selUnits O gs) FL (.windows FL) (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t') ∧
       ∀ l t', Step (selUnits O gs) FL (.windows FL) (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t' →
         ∃ i' s', RS gs O FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∨
           (Star (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∧
-            i' < rest.length + 1 + (selBlock opt blk k).1.body.length)) := by
+            i' < rest.length + 1 + (selBlock opt fa.fn.va blk k).1.body.length)) := by
   cases rest with
   | nil =>
     obtain ⟨rfl, rfl⟩ := execs_nil_inv hex
-    have htk : takeEdge a ⟨fa.fn.entry, []⟩ = some (a.regs, (selBlock opt blk k).1) := by
-      have hb : a.fn.block fa.fn.entry = some (selBlock opt blk k).1 := by rw [hfn]; exact hsb
+    have htk : takeEdge a ⟨fa.fn.entry, []⟩ = some (a.regs, (selBlock opt fa.fn.va blk k).1) := by
+      have hb : a.fn.block fa.fn.entry = some (selBlock opt fa.fn.va blk k).1 := by rw [hfn]; exact hsb
       simp [takeEdge, hb, selBlock, hpar, assignParams]
     refine ⟨⟨_, _, Step.jmp htk⟩, fun l t' hs => ?_⟩
     cases hs with
@@ -275,12 +287,12 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
                   srel := hrest, sinv := hi.2, ainv := hi.1, out := hout, mem := resp_mapped hmap hresp }
         · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
             (Cfg.FStep.envWrong ⟨_, _, _, _, _, _, _, rfl, Cfg.retFits_of_ofAbiRet hres, .inl hr⟩)⟩
-  | @callIn _ _ _ _ f args ops m' u fn' fr sp' b ρ hresp hfind hfit hfr hsp hlo hblk hin =>
+  | @callIn _ _ _ _ f args ops m' u fn' fr sp' b ρ hresp hfind hva hfit hfr hsp hlo hblk hin =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     have hb := entry_eq hblk; subst hb
     rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfind')).1.sig] at hfit
-    obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.params 0 hfit
-    obtain ⟨-, rfl, htypes⟩ := ofAbiList_fit fn.params 0 hvs
+    obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.paramTys 0 hfit
+    obtain ⟨-, rfl, htypes⟩ := ofAbiList_fit fn.paramTys 0 hvs
     have hsp' : Cfg.EnvSP FL fstk sp sp' := by
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
     rcases resp_widen hs hresp with hr | hr
@@ -290,19 +302,19 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       obtain ⟨m₂, blk, hbp, hblk', hR⟩ := entry_R (csp := sp) hgs hwf (findByAddr_mem hfind') hfr hlo htop' hs hi
         hainv (resp_mapped hmap hresp) htypes hin (fun _ => rfl) rfl
       exact ⟨_, _, hR _ rfl, Plus.single' (l := some _)
-        (Cfg.FStep.callIn hn hfind' hr hvs hsp' hfr hlo hbp hblk')⟩
+        (Cfg.FStep.callIn hn hfind' hva hr hvs hsp' hfr hlo hbp hblk')⟩
     · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
-        (Cfg.FStep.envWrong ⟨hn, .inr ⟨u, fn, hfind', Cfg.argsFit_of_ofAbiList hvs⟩, .inl hr⟩)⟩
-  | @callInFault _ _ _ _ f args ops m' u fn' fr sp' hresp hfind hfit hfr hsp hlt =>
+        (Cfg.FStep.envWrong ⟨hn, .inr (.inr ⟨u, fn, hfind', hva, Cfg.argsFit_of_ofAbiList hvs⟩), .inl hr⟩)⟩
+  | @callInFault _ _ _ _ f args ops m' u fn' fr sp' hresp hfind hva hfit hfr hsp hlt =>
     obtain ⟨fn, hfind', rfl⟩ := findByAddr_sel hfind
     rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfind')).1.sig] at hfit
-    obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.params 0 hfit
+    obtain ⟨vs, hvs⟩ := argsFit_ofAbiList fn.paramTys 0 hfit
     have hsp' : Cfg.EnvSP FL fstk sp sp' := by
       obtain ⟨h1, h2, h3⟩ := hsp; exact ⟨h1, h2, hs.envTop sp ▸ h3⟩
     rcases resp_widen hs hresp with hr | hr
-    · exact ⟨0, _, R.fault.rs, Plus.single' (l := some _) (Cfg.FStep.callInFault hn hfind' hr hvs hsp' hfr hlt)⟩
+    · exact ⟨0, _, R.fault.rs, Plus.single' (l := some _) (Cfg.FStep.callInFault hn hfind' hva hr hvs hsp' hfr hlt)⟩
     · exact ⟨0, _, R.envWrong.rs, Plus.single' (l := some _)
-        (Cfg.FStep.envWrong ⟨hn, .inr ⟨u, fn, hfind', Cfg.argsFit_of_ofAbiList hvs⟩, .inl hr⟩)⟩
+        (Cfg.FStep.envWrong ⟨hn, .inr (.inr ⟨u, fn, hfind', hva, Cfg.argsFit_of_ofAbiList hvs⟩), .inl hr⟩)⟩
   | exit hresp =>
     rcases resp_widen hs hresp with hr | hr
     · exact ⟨0, _, R.halted.rs, Plus.single' (l := some _) (Cfg.FStep.exit hr)⟩
@@ -343,13 +355,15 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
           exact ⟨_, _, _, _, _, _, _, rfl, Cfg.retFits_of_ofAbiRet hres, .inl (respBad_widen hs' hw)⟩
     | .callIn f args ops _ _, ⟨hsh, hw⟩ =>
       refine ⟨hn, ?_, ?_⟩
-      · rcases hsh with hnone | ⟨u, fn', hfd, hfit⟩
+      · rcases hsh with hnone | ⟨u, fn', hfd, hv⟩ | ⟨u, fn', hfd, hv, hfit⟩
         · rw [findByAddr_selUnits, Option.map_eq_none_iff] at hnone
           exact .inl hnone
         · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
+          exact .inr (.inl ⟨u, fn, hfd', hv⟩)
+        · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
           rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfd')).1.sig] at hfit
-          exact .inr ⟨u, fn, hfd', argsFit_of_argsShape hfit⟩
-      rcases hw with hbad | ⟨m', hr, hnone⟩ | ⟨u, fn', m', hfd, hr, hfit⟩
+          exact .inr (.inr ⟨u, fn, hfd', hv, argsFit_of_argsShape hfit⟩)
+      rcases hw with hbad | ⟨m', hr, hnone⟩ | ⟨u, fn', m', hfd, hr, hv⟩ | ⟨u, fn', m', hfd, hr, hfit⟩
       · exact .inl (respBad_widen hs hbad)
       · rw [findByAddr_selUnits, Option.map_eq_none_iff] at hnone
         rcases resp_widen hs hr with hr' | hr'
@@ -357,11 +371,15 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         · exact .inl hr'
       · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
         rcases resp_widen hs hr with hr' | hr'
-        · refine .inr (.inr ⟨u, fn, m', hfd', hr', ?_⟩)
-          cases hvs : Cfg.ofAbiList (fn.params.map (·.2)) args with
+        · exact .inr (.inr (.inl ⟨u, fn, m', hfd', hr', hv⟩))
+        · exact .inl hr'
+      · obtain ⟨fn, hfd', rfl⟩ := findByAddr_sel hfd
+        rcases resp_widen hs hr with hr' | hr'
+        · refine .inr (.inr (.inr ⟨u, fn, m', hfd', hr', ?_⟩))
+          cases hvs : Cfg.ofAbiList fn.paramTys args with
           | none => rfl
           | some vs =>
-            have := (ofAbiList_fit fn.params 0 hvs).1
+            have := (ofAbiList_fit fn.paramTys 0 hvs).1
             rw [selFunc_params, selFunc_pflt fn (fn_facts hgs (findByAddr_mem hfd')).1.sig, this] at hfit
             cases hfit
         · exact .inl hr'

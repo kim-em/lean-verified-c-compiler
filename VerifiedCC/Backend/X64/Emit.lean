@@ -42,13 +42,15 @@ line rows (`.loc` items, `funcLines`, with the program's file table,
 `lineFiles`: D1b2, `Backend/X64/Lines.lean`), and with those erased they
 are that list's items (`eraseLocs_textItems`, `eraseCfi_text`), which
 the model passes over (`itemsModel`). The asm library's checker (`Program.check`) is then run, then
-emission's checks (`unitChecks`) and the distinctness of the symbol
-definitions; each failure is an internal error (see `emit`). None
+emission's checks (`unitChecks`), the absence of a section label of a
+common symbol (`commLabelFree`) and the distinctness of the symbol
+definitions, in that order; each failure is an internal error (see `emit`). None
 happens under the premises of `Proof.Emit.Emit.total'` (see it),
 among them the checker's specification `CheckSpec` (proved by
 `Proof.Emit.checkSpec`).
 
-Data: a defined object goes to `.rodata` if read-only and holding no
+Data: a stored object (`stored`: one with storage in the object, not a
+common symbol) goes to `.rodata` if read-only and holding no
 address, else to `.bss` if every item is zero fill, else to `.data`, aligned to its alignment and
 padded with zeros to its size. Integers and floating-point bit patterns
 are bytes, little-endian; an address is an 8-byte word `sym + offset`.
@@ -221,6 +223,7 @@ decreasing_by unfold shrinkMax at *; omega
 def prologueCfi (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) : List (Item X86Asm.x86_64) :=
   growCfi 8 (c.fr.size - 8) ++
   c.fr.saves.flatMap (fun (r, o) => krItems (stRsp (c.fr.rspOff o) r) ++ [.cfi (.offset (dwarfReg r) (-(o : Int)))]) ++
+  krItems (vaSpill c) ++
   krItems ((paramSrcs params fl).flatMap (paramMove c)) ++
   krItems ((stackParams params fl).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j))
 
@@ -388,7 +391,7 @@ linker relocates, and in a PIE the loader too (`R_X86_64_RELATIVE`). -/
 def hasAddr (items : Array LeanCFrontend.Ast.DataItem) : Bool :=
   items.any fun i => match i with | .addr _ _ => true | _ => false
 
-/-- Where a defined object goes: `.rodata` if read-only and holding no
+/-- Where a stored object (`stored`) goes: `.rodata` if read-only and holding no
 address; else `.bss` if all zero; else `.data`. A read-only object
 holding an address goes to `.data` (docs/design/CODE-MODELS.md, section
 1): in a PIE the loader relocates its address words, which in `.rodata`
@@ -398,6 +401,28 @@ def globalKind (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem) : Link
   if g.readOnly && !hasAddr items then .rodata
   else if items.all (fun i => match i with | .zeros _ => true | _ => false) then .bss
   else .data
+
+/-- The global is emitted as a common symbol (`.comm name, size, align`;
+docs/design/COMMONS.md, section 2): one marked common
+(`Lc.Global.common`), of external linkage, with an initialiser record
+(`init`; a declaration marked common is no common symbol). The object
+has no storage for it: the link allocates it, or a strong definition
+preempts it. -/
+def isComm (g : Lc.Global) : Bool := g.common && !g.name.internal && g.init.isSome
+
+/-- The initialiser of the global's storage in the object: its `init`,
+`none` for a declaration or a common symbol (`isComm`). -/
+def stored (g : Lc.Global) : Option (Array LeanCFrontend.Ast.DataItem) :=
+  if isComm g then none else g.init
+
+theorem stored_some {g : Lc.Global} {items : Array LeanCFrontend.Ast.DataItem} (h : stored g = some items) :
+    g.init = some items ∧ isComm g = false := by
+  unfold stored at h; split at h
+  · cases h
+  · next hc => exact ⟨h, by simpa using hc⟩
+
+theorem stored_of_not_comm {g : Lc.Global} (h : isComm g = false) : stored g = g.init := by
+  simp [stored, h]
 
 /-- The items of one defined object: alignment, label, data, padding. -/
 def emitGlobal (o : Opts) (u : Mx.Unit) (g : Lc.Global) (items : Array LeanCFrontend.Ast.DataItem)
@@ -425,7 +450,7 @@ def binding (g : SymRef) : VerifiedAsm.Binding := if g.internal then .local else
 `2 ^ Nat.log2 g.align` (the padding `emitGlobal` emits) of the objects
 the unit defines there, `1` if none. -/
 def secAlign (u : Mx.Unit) (k : Link.SecKind) : Nat :=
-  (u.globals.filter fun g => g.init.any fun items => globalKind g items == k).foldl
+  (u.globals.filter fun g => (stored g).any fun items => globalKind g items == k).foldl
     (fun a g => max a (2 ^ Nat.log2 g.align)) 1
 
 /-- The emitted unit, before the check. -/
@@ -555,7 +580,8 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
   let fns := funcNames u
   let codes := u.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o fns fi f (alloc f))
   let text : List EItem := codes.flatMap fun (_, c) => EItem.ofCode c
-  let defined := u.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)
+  let defined := u.globals.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)
+  let commons := u.globals.filter isComm
   let dataOf (k : Link.SecKind) : List EItem :=
     (defined.filter (·.2.2 == k)).flatMap fun (g, items, _) => emitGlobal o u g items (k == .bss)
   let parts : List (Link.SecKind × List EItem) :=
@@ -573,9 +599,12 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
   let objSyms : List Symbol := defined.map fun (g, _, _) =>
     { name := symLabel o g.name, binding := binding g.name, visibility := visOf o vi g.name true, type := .object,
       definition := some (.atLabel (.bytes g.size) (Nat.log2 g.align)) }
+  let commSyms : List Symbol := commons.map fun g =>
+    { name := symLabel o g.name, binding := binding g.name, visibility := visOf o vi g.name true, type := .object,
+      definition := some (.common g.size g.align) }
   let startSyms : List Symbol := parts.map fun (k, _) =>
     { name := startLabel o k, binding := .local, type := .notype, definition := some (.atLabel (.bytes 0)) }
-  let definedNames := (funSyms ++ objSyms ++ startSyms).map (·.name)
+  let definedNames := (funSyms ++ objSyms ++ commSyms ++ startSyms).map (·.name)
   let dataRefs : List String := defined.flatMap fun (_, items, _) => items.toList.filterMap fun
       | .addr s _ => some (refLabel o u s) | _ => none
   let refNames : List String :=
@@ -588,8 +617,9 @@ def emitUnit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Emitted
     (codes.filter (!·.1.name.internal)).map (fun (f, c) =>
       { name := f.name.name, func := true, size := (c.map dirSize).sum }) ++
     (defined.filter (!·.1.name.internal)).map (fun (g, _, _) =>
-      { name := g.name.name, func := false, size := g.size })
-  { asm := { sections, symbols := funSyms ++ objSyms ++ startSyms ++ undefSyms, files := if o.debugLines then filesOf (lineTbl o u) textItems else [] }
+      { name := g.name.name, func := false, size := g.size }) ++
+    commons.map (fun g => { name := g.name.name, func := false, size := g.size, form := .common g.align })
+  { asm := { sections, symbols := funSyms ++ objSyms ++ commSyms ++ startSyms ++ undefSyms, files := if o.debugLines then filesOf (lineTbl o u) textItems else [] }
     sections := model, defs
     frames := u.funcs.map fun f => (symLabel o f.name, frameOf f (alloc f))
     writable := (u.globals.filter (!·.readOnly)).map fun g => (symLabel o g.name, g.size)
@@ -687,6 +717,15 @@ def callArgsOk : Mx.Instr → Bool
         args.all (fun x => sseWidthOk x.flt x.w) && ret.all (fun p => sseWidthOk p.2.1 p.1)
   | _ => true
 
+/-- A variadic function's initial offsets (`Mx.Func.va`: the cursors past
+its named parameters in the register save area and the overflow area)
+are the ones its parameters' types give (`IR.fvaFix` from `(0,
+vaGpEnd, 0)`, as `IR.fvaFixed`), which are where the caller's moves
+(`argMoves`, `sseMoves`, `stackArgs`) and the prologue's spill
+(`vaSpill`) put the trailing arguments. -/
+def vaFixedOk (f : Mx.Func) : Bool :=
+  f.va.all fun v => v == IR.fvaFix 0 C.vaGpEnd 0 f.sig.params
+
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`
 (`Proof/Emit/EmitChecks.lean`): every function has at most 22 INTEGER parameters (six in the argument
 registers, the rest on the stack) and eight SSE ones, in registers
@@ -705,12 +744,14 @@ parameters' widths and classes and has its result's width and class
 (`callDeclared`, by `Mx.argKey`, `Mx.styKey`, `Mx.retKey`), every entry of `u.decls` has parameters that
 fit (`regsFit`) (for a compiled unit, `Lower.unit` keeps the
 declarations the unit uses, and `Bounds.check` bounds each), and every
-defined object's alignment is a power of two (`globalAlignOk`). Each
+defined object's alignment is a power of two (`globalAlignOk`), and
+every variadic function's initial offsets are those of its named
+parameters' types (`vaFixedOk`). Each
 failure is an internal error. `Emit.total` and `Emit.total'` take
 `unitChecks` as a premise; `Main.total_intake` proves it of the
 compiled units (`unitChecks_of_lower`). -/
 def unitChecks (u : Mx.Unit) (sections : List ObjSection) : Bool :=
-  u.funcs.all (fun f => regsFit f.pflt &&
+  u.funcs.all (fun f => regsFit f.pflt && vaFixedOk f &&
     f.blocks.all fun lb => lb.2.body.all (callResolved u) && retWidthOk f lb.2.term) &&
   (sections.all fun s => s.dirs.all dirPlaceable) &&
   u.funcs.all (fun f => f.blocks.all fun lb => lb.2.body.all callArgsOk) &&
@@ -844,6 +885,9 @@ theorem itemsModel_eraseCfi : ∀ (pos : Nat) (its : List (Item X86Asm.x86_64)),
     | loc f l c =>
       simp only [eraseCfi, List.filter_cons, ite_true] at *
       exact itemsModel_eraseCfi pos its
+    | comm l =>
+      simp only [eraseCfi, List.filter_cons, ite_true] at *
+      exact itemsModel_eraseCfi pos its
     | _ =>
       simp only [eraseCfi, List.filter_cons, ite_true] at *
       simp only [itemsModel]
@@ -966,13 +1010,13 @@ theorem alignOf_flatMap_emitGlobal (o : Opts) (u : Mx.Unit) (bss : Bool) :
     rfl
 
 theorem defined_filter_map (u : Mx.Unit) (k : Link.SecKind) :
-    ((u.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).filter
+    ((u.globals.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)).filter
       (·.2.2 == k)).map (·.1) =
-    u.globals.filter fun g => g.init.any fun items => globalKind g items == k := by
+    u.globals.filter fun g => (stored g).any fun items => globalKind g items == k := by
   induction u.globals with
   | nil => rfl
   | cons g gs ih =>
-    cases hi : g.init with
+    cases hi : stored g with
     | none => simp [hi, ih]
     | some items =>
       by_cases hk : globalKind g items = k
@@ -985,11 +1029,11 @@ theorem one_le_foldr_max {α : Type} (f : α → Nat) : ∀ l : List α, 1 ≤ l
   | _ :: l => Nat.le_trans (one_le_foldr_max f l) (Nat.le_max_right _ _)
 
 theorem secAlign_eq (o : Opts) (u : Mx.Unit) (k : Link.SecKind) (bss : Bool) :
-    secAlign u k = EItem.alignOf (((u.globals.filterMap fun g => g.init.map fun items =>
+    secAlign u k = EItem.alignOf (((u.globals.filterMap fun g => (stored g).map fun items =>
       (g, items, globalKind g items)).filter (·.2.2 == k)).flatMap fun x => emitGlobal o u x.1 x.2.1 bss) := by
   rw [alignOf_flatMap_emitGlobal, defined_filter_map, secAlign, foldl_max_eq _ _ _ (Nat.le_refl _)]
   have := one_le_foldr_max (fun g : Lc.Global => 2 ^ Nat.log2 g.align)
-    (u.globals.filter fun g => g.init.any fun items => globalKind g items == k)
+    (u.globals.filter fun g => (stored g).any fun items => globalKind g items == k)
   omega
 
 theorem emitFunc_shape (o : Opts) (fns : List SymRef) (fi : Nat) (f : Mx.Func) (a : Assignment) :
@@ -1021,7 +1065,7 @@ theorem secAlign_text (u : Mx.Unit) : secAlign u .text = 1 := by
   rw [List.filter_eq_nil_iff.mpr]
   · rfl
   intro g _
-  cases g.init with
+  cases stored g with
   | none => simp
   | some items =>
     simp only [Option.any_some, beq_iff_eq]
@@ -1114,15 +1158,15 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
       SymDef.Models (emitUnit o u alloc).sections d sym := by
   intro d hd
   simp only [emitUnit, List.mem_append, List.mem_map, List.mem_filter] at hd
-  rcases hd with ⟨⟨f, c⟩, ⟨hfc, hint⟩, rfl⟩ | ⟨⟨g, items, k⟩, ⟨hg, hint⟩, rfl⟩
+  rcases hd with (⟨⟨f, c⟩, ⟨hfc, hint⟩, rfl⟩ | ⟨⟨g, items, k⟩, ⟨hg, hint⟩, rfl⟩) | ⟨g, ⟨hg, hc⟩, rfl⟩
   · obtain ⟨⟨f', fi⟩, hfi, he⟩ := hfc
     simp only [Prod.mk.injEq] at he; obtain ⟨rfl, rfl⟩ := he
     simp only [Bool.not_eq_true'] at hint
     have hname : symLabel o f'.name = f'.name.name := by simp [symLabel, hint]
     refine ⟨(⟨symLabel o f'.name, X64.binding f'.name, visOf o (visIndex u) f'.name true, .function,
-      some (.atLabel (.untilLabel (endLabel o fi)))⟩ : VerifiedAsm.Symbol), ?_, hname, by simp [binding, hint], rfl, ?_⟩
+      some (.atLabel (.untilLabel (endLabel o fi)))⟩ : VerifiedAsm.Symbol), ?_, hname, by simp [binding, hint], rfl, trivial, ?_⟩
     · simp only [emitUnit, List.mem_append, List.mem_map]
-      exact Or.inl (Or.inl (Or.inl ⟨(f', fi), hfi, rfl⟩))
+      exact Or.inl (Or.inl (Or.inl (Or.inl ⟨(f', fi), hfi, rfl⟩)))
     · refine .inr ?_
       obtain ⟨X, hX⟩ := emitFunc_shape o (funcNames u) fi f' (alloc f')
       let codes := u.funcs.zipIdx.map fun x => (x.1, emitFunc o (funcNames u) x.2 x.1 (alloc x.1))
@@ -1146,7 +1190,7 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
         · have h0 : (List.map dirSize (aliasCode o fi f')).sum = 0 := by unfold aliasCode; split <;> rfl
           simp [hX, h0, Function.comp_def, show ∀ l, dirSize (.label l) = 0 from fun _ => rfl]
   · obtain ⟨g', hg', he⟩ := List.mem_filterMap.mp hg
-    cases hi : g'.init with
+    cases hi : stored g' with
     | none => simp [hi] at he
     | some its =>
       simp only [hi, Option.map_some, Option.some.injEq, Prod.mk.injEq] at he
@@ -1154,25 +1198,35 @@ theorem emitUnit_syms (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) 
       simp only [Bool.not_eq_true'] at hint
       refine ⟨(⟨symLabel o g'.name, X64.binding g'.name, visOf o (visIndex u) g'.name true, .object,
         some (.atLabel (.bytes g'.size) (Nat.log2 g'.align))⟩ : VerifiedAsm.Symbol), ?_,
-        by simp [symLabel, hint], by simp [binding, hint], rfl, rfl⟩
+        by simp [symLabel, hint], by simp [binding, hint], rfl, trivial, rfl⟩
       simp only [emitUnit, List.mem_append, List.mem_map]
-      exact Or.inl (Or.inl (Or.inr ⟨(g', its, globalKind g' its), hg, rfl⟩))
+      exact Or.inl (Or.inl (Or.inl (Or.inr ⟨(g', its, globalKind g' its), hg, rfl⟩)))
+  · have hint : g.name.internal = false := by
+      simp only [isComm, Bool.and_eq_true, Bool.not_eq_true'] at hc; exact hc.1.2
+    refine ⟨(⟨symLabel o g.name, X64.binding g.name, visOf o (visIndex u) g.name true, .object,
+      some (.common g.size g.align)⟩ : VerifiedAsm.Symbol), ?_,
+      by simp [symLabel, hint], by simp [binding, hint], rfl, ⟨rfl, rfl, rfl⟩, rfl⟩
+    simp only [emitUnit, List.mem_append, List.mem_map]
+    exact Or.inl (Or.inl (Or.inr ⟨g, List.mem_filter.mpr ⟨hg, hc⟩, rfl⟩))
 
 theorem emitUnit_globals (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
     ∀ sym ∈ (emitUnit o u alloc).asm.symbols, sym.binding ≠ .local → sym.definition.isSome →
       ∃ d ∈ (emitUnit o u alloc).defs, d.name = sym.name := by
   intro sym hs hb hd
   simp only [emitUnit, List.mem_append, List.mem_map] at hs ⊢
-  rcases hs with ((⟨⟨f, fi⟩, hfi, rfl⟩ | ⟨⟨g, items, k⟩, hg, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩
+  rcases hs with (((⟨⟨f, fi⟩, hfi, rfl⟩ | ⟨⟨g, items, k⟩, hg, rfl⟩) | ⟨g, hg, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩
   · have hint : f.name.internal = false := by
       cases h : f.name.internal <;> simp_all [binding]
-    refine ⟨_, Or.inl ⟨(f, emitFunc o (funcNames u) fi f (alloc f)), List.mem_filter.mpr
-      ⟨List.mem_map.mpr ⟨(f, fi), hfi, rfl⟩, by simp [hint]⟩, rfl⟩, ?_⟩
+    refine ⟨_, Or.inl (Or.inl ⟨(f, emitFunc o (funcNames u) fi f (alloc f)), List.mem_filter.mpr
+      ⟨List.mem_map.mpr ⟨(f, fi), hfi, rfl⟩, by simp [hint]⟩, rfl⟩), ?_⟩
     simp [symLabel, hint]
   · have hint : g.name.internal = false := by
       cases h : g.name.internal <;> simp_all [binding]
-    refine ⟨_, Or.inr ⟨(g, items, k), List.mem_filter.mpr ⟨hg, by simp [hint]⟩, rfl⟩, ?_⟩
+    refine ⟨_, Or.inl (Or.inr ⟨(g, items, k), List.mem_filter.mpr ⟨hg, by simp [hint]⟩, rfl⟩), ?_⟩
     simp [symLabel, hint]
+  · have hint : g.name.internal = false := by
+      cases h : g.name.internal <;> simp_all [binding]
+    exact ⟨_, Or.inr ⟨g, hg, rfl⟩, by simp [symLabel, hint]⟩
   · exact absurd rfl hb
   · simp at hd
 
@@ -1182,11 +1236,54 @@ theorem emitUnit_names (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
   refine List.Nodup.sublist (List.Sublist.map _ List.filter_sublist) ?_
   simp [Function.comp_def, secName]
 
-theorem emitUnit_noCommon (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
-    ∀ sym ∈ (emitUnit o u alloc).asm.symbols, sym.isCommon = false := by
-  intro sym hs
+/-- A common symbol of the emitted program is a common global's
+(`isComm`), with the name `symLabel o g.name` and global binding. That
+no section labels it is not this theorem's: it needs `commLabelFree`
+(`noCommonLabel_of_commLabelFree`). -/
+theorem emitUnit_common (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) :
+    ∀ sym ∈ (emitUnit o u alloc).asm.symbols, sym.isCommon = true →
+      ∃ g ∈ u.globals, isComm g = true ∧ sym.name = symLabel o g.name ∧ sym.binding = .global := by
+  intro sym hs hc
   simp only [emitUnit, List.mem_append, List.mem_map] at hs
-  rcases hs with ((⟨_, _, rfl⟩ | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩ <;> rfl
+  rcases hs with (((⟨_, _, rfl⟩ | ⟨_, _, rfl⟩) | ⟨g, hg, rfl⟩) | ⟨_, _, rfl⟩) | ⟨_, _, rfl⟩
+  · simp [Symbol.isCommon] at hc
+  · simp [Symbol.isCommon] at hc
+  · obtain ⟨hg, hc'⟩ := List.mem_filter.mp hg
+    have hint : g.name.internal = false := by
+      simp only [isComm, Bool.and_eq_true, Bool.not_eq_true'] at hc'; exact hc'.1.2
+    exact ⟨g, hg, hc', rfl, by simp [binding, hint]⟩
+  · simp [Symbol.isCommon] at hc
+  · simp [Symbol.isCommon] at hc
+
+/-- **No section labels a common symbol**: no directive of the model's
+sections is a label of a common global's (`isComm`) symbol. `emit`
+checks it. -/
+def commLabelFree (o : Opts) (u : Mx.Unit) (sections : List ObjSection) : Bool :=
+  let cs := (u.globals.filter isComm).map (symLabel o ·.name)
+  cs.isEmpty || (let set := Std.HashSet.ofList cs
+    sections.all fun s => s.dirs.all fun x => match x.directive with
+      | .label l => !set.contains l
+      | _ => true)
+
+theorem noCommonLabel_of_commLabelFree (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
+    (h : commLabelFree o u (emitUnit o u alloc).sections = true) :
+    Object.noCommonLabel (emitUnit o u alloc).asm (emitUnit o u alloc).sections := by
+  intro sym hs hc s hsec x hx hl
+  obtain ⟨g, hg, hcg, hname, -⟩ := emitUnit_common o u alloc sym hs hc
+  have hmem : symLabel o g.name ∈ (u.globals.filter isComm).map (symLabel o ·.name) :=
+    List.mem_map.mpr ⟨g, List.mem_filter.mpr ⟨hg, hcg⟩, rfl⟩
+  unfold commLabelFree at h
+  simp only [Bool.or_eq_true, List.isEmpty_iff] at h
+  rcases h with h | h
+  · rw [h] at hmem; exact absurd hmem List.not_mem_nil
+  · have := List.all_eq_true.mp (List.all_eq_true.mp h s hsec) x hx
+    rw [hl] at this
+    simp only [Bool.not_eq_true', Std.HashSet.contains_ofList] at this
+    rw [hname] at this
+    have h2 : ((u.globals.filter isComm).map (symLabel o ·.name)).contains (symLabel o g.name) = true :=
+      List.elem_iff.mpr hmem
+    rw [h2] at this
+    exact Bool.noConfusion this
 
 theorem filter_map_sublist {α β : Type} (l : List α) (p : α → Bool) (f g : α → β)
     (h : ∀ x ∈ l, p x = true → f x = g x) : List.Sublist ((l.filter p).map f) (l.map g) := by
@@ -1201,7 +1298,14 @@ theorem emitUnit_defNames (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignme
   refine h.sublist ?_
   simp only [emitUnit, List.map_append]
   refine List.Sublist.trans ?_ ((List.sublist_append_left _ _).trans (List.sublist_append_left _ _))
-  refine List.Sublist.append ?_ ?_
+  refine List.Sublist.append (List.Sublist.append ?_ ?_) ?_
+  rotate_right
+  · rw [List.map_map, List.map_map]
+    refine (List.map_congr_left fun g hg => ?_) ▸ List.Sublist.refl _
+    have hint : g.name.internal = false := by
+      have hc := (List.mem_filter.mp hg).2
+      simp only [isComm, Bool.and_eq_true, Bool.not_eq_true'] at hc; exact hc.1.2
+    simp [symLabel, hint]
   · rw [List.map_map, List.map_map]
     refine (filter_map_sublist _ _ _ (fun x : Mx.Func × Code => symLabel o x.1.name) ?_).trans (by simp [List.map_map, Function.comp_def])
     intro x _ hx
@@ -1262,10 +1366,13 @@ theorem nodupB_iff {l : List String} : nodupB l ∅ = true ↔ l.Nodup :=
 
 theorem nodupB_nodup {l : List String} (h : nodupB l ∅ = true) : l.Nodup := nodupB_iff.mp h
 
-/-- **The emitted model is the emitted program's**, given that its
-definitions are named once (which `emit` checks). -/
+/-- **The emitted model is the emitted program's**, given emission's
+checks (`unitChecks`), no section label of a common symbol
+(`commLabelFree`) and definitions named once, all of which `emit`
+checks. -/
 theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment)
     (h : unitChecks u (emitUnit o u alloc).sections = true)
+    (hl : commLabelFree o u (emitUnit o u alloc).sections = true)
     (hd : ((emitUnit o u alloc).defs.map (·.name)).Nodup) :
     Object.Models (emitUnit o u alloc).asm (emitUnit o u alloc).sections (emitUnit o u alloc).defs where
   length := by simp [emitUnit]
@@ -1274,26 +1381,32 @@ theorem emitUnit_models (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment
   syms := emitUnit_syms o u alloc
   defNames := hd
   globals := emitUnit_globals o u alloc
-  noCommon := emitUnit_noCommon o u alloc
+  noLocalCommon := fun sym hs hc => by
+    obtain ⟨_, -, -, -, hb⟩ := emitUnit_common o u alloc sym hs hc
+    simp [hb]
+  noCommonLabel := noCommonLabel_of_commLabelFree o u alloc hl
   anchors := emitUnit_anchors o u alloc
 
 end Models
 
 /-- Emit one unit. The error branches: the asm library's checker
-rejects the program, the unit fails `unitChecks`, or a symbol
-definition is named twice (see `emitUnit_defNames`; `Object.Models`
+rejects the program, the unit fails `unitChecks`, a section labels a
+common symbol (`commLabelFree`), or a symbol definition is named twice (see `emitUnit_defNames`; `Object.Models`
 needs distinct names). None is taken under
 the premises of `Proof.Emit.Emit.total'` (see it). -/
 def emit (o : Opts) (u : Mx.Unit) (alloc : Mx.Func → Assignment) : Except CompileError Obj :=
   let e := emitUnit o u alloc
   if h : e.asm.check.isEmpty = true then
     if hu : unitChecks u e.sections = true then
-      if hd : nodupB (e.defs.map (·.name)) ∅ = true then
-        .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
-              models := emitUnit_models o u alloc hu (nodupB_nodup hd), frames := e.frames,
-              tag := o.unitTag, writable := e.writable, vols := e.vols }
+      if hl : commLabelFree o u e.sections = true then
+        if hd : nodupB (e.defs.map (·.name)) ∅ = true then
+          .ok { asm := e.asm, checked := h, sections := e.sections, defs := e.defs,
+                models := emitUnit_models o u alloc hu hl (nodupB_nodup hd), frames := e.frames,
+                tag := o.unitTag, writable := e.writable, vols := e.vols }
+        else
+          .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
       else
-        .error (.internal "emit" "a symbol is defined twice (the asm library's checker rejects that, emitUnit_defNames)")
+        .error (.internal "emit" "a section has a label of a common symbol (commLabelFree; Object.noCommonLabel)")
     else
       .error (.internal "emit" "the unit fails emission's checks (unitChecks: at most 22 INTEGER and eight SSE parameters, return widths, internal calls, encodable instructions, at most 22 INTEGER and eight SSE arguments, SSE argument and result widths of 32 or 64 bits, declarations of at most 22 INTEGER and eight SSE parameters, object alignments, calls of their declarations' widths and classes)")
   else
@@ -1308,7 +1421,9 @@ theorem emit_passes {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {o
   split at h
   · split at h
     · split at h
-      · cases h; rfl
+      · split at h
+        · cases h; rfl
+        · cases h
       · cases h
     · cases h
   · cases h

@@ -34,7 +34,7 @@ open VerifiedCC.C VerifiedCC.C.Mem
 
 /-- The bytes `storeMem` writes. -/
 abbrev storeBlk (blk : Block) (n : Nat) (v : Int) : Block :=
-  Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+  Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
 
 theorem storeMem_blocks (m : Mem) (b : BlockId) (n : Nat) (v : Int) (b' : BlockId) :
     (storeMem m b n v).blocks b' = if b' = b then (m.blocks b).map (storeBlk · n v) else m.blocks b' := by
@@ -73,7 +73,7 @@ theorem storeMem_eq (m : Mem) (b : BlockId) (n : Nat) (v : Int) :
 theorem storeMem_clock {m : Mem} {b : BlockId} {n : Nat} {v : Int} : (storeMem m b n v).clock = m.clock := by
   unfold storeMem; split <;> rfl
 
-theorem storeMem_extDefs' {m : Mem} {b : BlockId} {n : Nat} {v : Int} : (storeMem m b n v).extDefs = m.extDefs := by
+theorem storeMem_extCalls' {m : Mem} {b : BlockId} {n : Nat} {v : Int} : (storeMem m b n v).extCalls = m.extCalls := by
   unfold storeMem; split <;> rfl
 
 theorem storeBlk_storeBlk (blk : Block) (n : Nat) (v w : Int) : storeBlk (storeBlk blk n v) n w = storeBlk blk n w := by
@@ -111,8 +111,8 @@ theorem storeMem_comm (m : Mem) {b b' : BlockId} (hne : b ≠ b') (n n' : Nat) (
 
 /-- **A store into an old block commutes with an allocation.** -/
 theorem storeMem_alloc (m : Mem) {b : BlockId} (hb : b < m.next) (n : Nat) (v : Int) (size align : Nat)
-    (ty : DeclTy) (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
-    ((storeMem m b n v).alloc size align ty vr kd o rl).1 = storeMem (m.alloc size align ty vr kd o rl).1 b n v := by
+    (ty : DeclTy) (kd : BlockKind) (o : Owner) (rl : Bool) :
+    ((storeMem m b n v).alloc size align ty kd o rl).1 = storeMem (m.alloc size align ty kd o rl).1 b n v := by
   have hne : b ≠ m.next := by bomega
   rw [storeMem_def, storeMem_def]
   cases m
@@ -123,8 +123,8 @@ theorem storeMem_alloc (m : Mem) {b : BlockId} (hb : b < m.next) (n : Nat) (v : 
   · simp [h1]
 
 theorem storeMem_alloc_next (m : Mem) (b : BlockId) (n : Nat) (v : Int) (size align : Nat)
-    (ty : DeclTy) (vr : List (Nat × Nat)) (kd : BlockKind) (o : Owner) (rl : Bool) :
-    ((storeMem m b n v).alloc size align ty vr kd o rl).2 = (m.alloc size align ty vr kd o rl).2 := by
+    (ty : DeclTy) (kd : BlockKind) (o : Owner) (rl : Bool) :
+    ((storeMem m b n v).alloc size align ty kd o rl).2 = (m.alloc size align ty kd o rl).2 := by
   simp [Mem.alloc, storeMem_next]
 
 /-- **A frame survives a write made on both sides** into a block of the
@@ -154,7 +154,7 @@ theorem Keeps.setMem {m₁ m₂ : Mem} (h : Keeps m₁ m₂) {b : BlockId} (hb :
     simp only [Mem.mk.injEq] at e ⊢
     obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
     exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
-  ext := by rw [setMem_extDefs, setMem_extDefs]; exact h.ext
+  ext := by rw [setMem_extCalls, setMem_extCalls]; exact h.ext
 
 /-- **A frame survives a store made on both sides** into a block of the
 caller. -/
@@ -170,8 +170,8 @@ structure Pushed (m m' : Mem) (k : Nat) : Prop where
   old : ∀ b, b < m.next → m'.blocks b = m.blocks b
   new : ∀ b, m.next ≤ b → b < m.next + k → ∃ blk, m'.blocks b = some blk ∧ blk.shared = false ∧ blk.exposed = false ∧
     blk.died = none
-  rest : { m' with blocks := m.blocks, next := m.next, clock := m.clock, extDefs := m.extDefs } = m
-  ext : m'.extDefs = m.extDefs
+  rest : { m' with blocks := m.blocks, next := m.next, clock := m.clock, extCalls := m.extCalls } = m
+  ext : m'.extCalls = m.extCalls
 
 namespace Pushed
 
@@ -187,8 +187,8 @@ theorem refl (m : Mem) : Pushed m m 0 where
 it (`setMem`, at any offset; the parameter-binding lemmas give which
 bytes a parameter's cell holds). -/
 theorem pushBytes {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (ty : DeclTy)
-    (vr : List (Nat × Nat)) (kd : BlockKind) (off : Nat) (bs : List AByte) :
-    Pushed m (VerifiedCC.Logic.setMem (m'.alloc size align ty vr kd .unit false).1 m'.next off bs) (k + 1) where
+    (kd : BlockKind) (off : Nat) (bs : List AByte) :
+    Pushed m (VerifiedCC.Logic.setMem (m'.alloc size align ty kd .unit false).1 m'.next off bs) (k + 1) where
   next := by rw [setMem_next, alloc_next, h.next]; bomega
   clock := by rw [setMem_clock]; simp only [Mem.alloc, Mem.update, h.clock]; bomega
   old b hb := by
@@ -208,14 +208,14 @@ theorem pushBytes {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) 
     simp only [Mem.alloc, Mem.update, Mem.mk.injEq] at e ⊢
     obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
     exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
-  ext := by rw [setMem_extDefs]; simp [Mem.alloc, Mem.update, h.ext]
+  ext := by rw [setMem_extCalls]; simp [Mem.alloc, Mem.update, h.ext]
 
 /-- One more parameter: a block allocated at the next block and
 initialised. -/
-theorem push {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (ty : DeclTy) (vr : List (Nat × Nat))
+theorem push {m m' : Mem} {k : Nat} (h : Pushed m m' k) (size align : Nat) (ty : DeclTy)
     (kd : BlockKind) (n : Nat) (x : Int) :
-    Pushed m (VerifiedCC.Logic.storeMem (m'.alloc size align ty vr kd .unit false).1 m'.next n x) (k + 1) :=
-  h.pushBytes size align ty vr kd 0 _
+    Pushed m (VerifiedCC.Logic.storeMem (m'.alloc size align ty kd .unit false).1 m'.next n x) (k + 1) :=
+  h.pushBytes size align ty kd 0 _
 
 end Pushed
 
@@ -305,13 +305,14 @@ theorem Keeps.callN {m m' m₂ : Mem} {k : Nat} (hf : Mem.Fresh m) (hp : Pushed 
     intro hr
     cases m; cases m'; cases m₂; cases F
     simp only [Mem.mk.injEq] at e₁ e₂ hr ⊢
-    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7, h8⟩ := e₁
-    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7, g8⟩ := e₂
-    obtain ⟨-, f0, -, f1, f2, f3, f4, f5, f6, f7, f8⟩ := hr
+    obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7, h8, h9, h10, h11⟩ := e₁
+    obtain ⟨-, -, -, g1, g2, g3, g4, -, g6, g7, g8, g9, g10, g11⟩ := e₂
+    obtain ⟨-, f0, -, f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11⟩ := hr
     exact ⟨trivial, trivial, trivial, f1.trans (g1.trans h1), f2.trans (g2.trans h2), f3.trans (g3.trans h3),
-      f4.trans (g4.trans h4), trivial, f6.trans (g6.trans h6), f7.trans (g7.trans h7), f8.trans (g8.trans h8)⟩
+      f4.trans (g4.trans h4), trivial, f6.trans (g6.trans h6), f7.trans (g7.trans h7), f8.trans (g8.trans h8),
+      f9.trans (g9.trans h9), f10.trans (g10.trans h10), f11.trans (g11.trans h11)⟩
   · rw [← hp.ext, ← h.ext]
-    have := congrArg Mem.extDefs hr
+    have := congrArg Mem.extCalls hr
     exact this
 
 /-- **The parameter blocks die at the return**, keeping a consistent
@@ -428,7 +429,7 @@ theorem Pushed.setMem {m E : Mem} {k : Nat} (h : Pushed m E k) {b : BlockId} (hb
     simp only [Mem.mk.injEq] at e ⊢
     obtain ⟨-, -, -, h1, h2, h3, h4, -, h6, h7⟩ := e
     exact ⟨trivial, trivial, trivial, h1, h2, h3, h4, trivial, h6, h7⟩
-  ext := by rw [setMem_extDefs, setMem_extDefs, h.ext]
+  ext := by rw [setMem_extCalls, setMem_extCalls, h.ext]
 
 theorem Pushed.storeMem {m E : Mem} {k : Nat} (h : Pushed m E k) {b : BlockId} (hb : b < m.next) (n : Nat) (v : Int) :
     Pushed (VerifiedCC.Logic.storeMem m b n v) (VerifiedCC.Logic.storeMem E b n v) k := h.setMem hb _ _

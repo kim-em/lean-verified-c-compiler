@@ -89,8 +89,10 @@ theorem callInUB_of_before {L : Linked} {E : EnvSpec} {stk m f args ops lo top u
 callback with volatile parameters whose operations make its callee
 callable (as `callIn_after_reads` for `Step.callIn`) starts. The
 premises on the target and the operations hold together
-(`after_ops_premises`); the binding premise involves neither, and is met
-as in `SemTestsAtomics.callInVol_atomic_param`. -/
+(`after_ops_premises`). Target visibility and parameter binding are
+separate premises: the binding, `hb`, is of the selected target's
+parameters from `m₂`, the memory the decoding gives in the operations'
+outcome, and is met as in `SemTestsAtomics.callInVol_atomic_param`. -/
 theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest a' m₃ bs}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
     (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
@@ -105,9 +107,12 @@ theorem callInVol_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top 
 /-- **`Step.callInUB` with a target only after the operations**: such a
 callback whose parameters cannot be placed is undefined. The
 premises on the target and the operations hold together
-(`after_ops_premises`); the failure to bind, `hno`, involves neither and
-is a premise here, as in `Step.callInUB`. No test yet gives a concrete
-one; #350 tracks it. -/
+(`after_ops_premises`); the failure to bind, `hno`, is an additional
+premise about `m₂`, the memory the decoding gives in the operations'
+outcome, as in `Step.callInUB`. The operations can decide it:
+`SemTestsCallSpec.rk_not_admits` has a read that makes a target callable
+whose resulting memory cannot bind its parameter. No test yet gives a
+concrete instance of this lemma's premises; #350 tracks it. -/
 theorem callInUB_after_ops {L : Linked} {E : EnvSpec} {stk m f args ops lo top u d body m₁ m₂ vs dest}
     (_h0 : ¬ ∃ u d body, CallInTarget L m f u d body)
     (hc : ContractOK L E log m₁ stk (.callIn f args ops lo top)) (ht : CallInTarget L m₁ f u d body)
@@ -138,17 +143,17 @@ def LF : Linked := { target := Target.x86_64_linux, profile := fun _ => Verified
 /-- `f`'s block, at 64, neither exposed nor shared. -/
 def fBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 64, exposed := false, born := 0,
-    died := none, shared := false, kind := .function (some 0) "f", owner := .unit, volatile := [], ty := .untyped }
+    died := none, shared := false, kind := .function (some 0) "f", owner := .unit, ty := .untyped }
 /-- A buffer (`char[16]`) shared with the environment, at 128, holding the bytes of a
 pointer to `f` at stride 2 (a synthetic wait state; see `ReadOK`): no 8
 consecutive bytes are the whole pointer (see `WordReach`). -/
 def bufBlk : Block :=
-  { size := 16, align := 1, contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 0 0) (j / 2) else .int 0,
+  { size := 16, align := 1, contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 0 0 .whole) (j / 2) else .int 0,
     alive := true, addr := some 128, exposed := true, born := 0, died := none, shared := true,
-    kind := .object true, owner := .unit, volatile := [],
+    kind := .object true, owner := .unit,
     ty := .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := .mk (.array (.mk (.int .char) {} none) (.fixed 16)) {} none } }
 def mem (f : Block) : Mem :=
-  { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk else none, next := 2, clock := 1, retMasks := [],
+  { blocks := fun b => if b = 0 then some f else if b = 1 then some bufBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [],
     vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 /-- Before the call in. -/
 def m₀ : Mem := mem fBlk
@@ -267,14 +272,14 @@ theorem read_target {m' : Mem} (h : Mem.ReadOK m₀ 128 64 m') :
   have h1 : b = 1 := Classical.byContradiction fun h1 => by simp [m₀, mem, h0, h1] at hb
   subst h1; simp only [m₀, mem, h0, ↓reduceIte, Option.some.injEq] at hb; subst hb
   simp only [bufBlk, Option.some.injEq] at hra; subst hra
-  have hfr : bufBlk.contents (128 - 128) = .frag (.blk 0 0) 0 := rfl
+  have hfr : bufBlk.contents (128 - 128) = .frag (.blk 0 0 .whole) 0 := rfl
   rw [hfr] at hf
   -- the read exposes `f`
   have hm₁ : m₁ = m₀.update 0 { fBlk with exposed := true } := by
     cases hf with
     | fragLive _ hp hrest =>
       cases hrest
-      change Mem.PtrToInt m₀ (.blk 0 0) _ _ at hp
+      change Mem.PtrToInt m₀ (.blk 0 0 .whole) _ _ at hp
       cases hp with
       | blk _ _ hex =>
         cases hex with

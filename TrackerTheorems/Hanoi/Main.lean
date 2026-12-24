@@ -25,32 +25,6 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 /-- `main`'s activation. -/
 abbrev mAct (u : Nat) : Act := Act.start u mainDecl mainBody
 
-/-! ### The output -/
-
-theorem length_moves : ∀ n s d v, (moves n s d v).length + 1 = 2 ^ n
-  | 0, _, _, _ => rfl
-  | n + 1, s, d, v => by
-    have h₁ := length_moves n s v d
-    have h₂ := length_moves n v d s
-    simp only [moves, List.length_append, List.length_singleton, Nat.pow_succ]
-    omega
-
-theorem run_length : run.length = 2 ^ 27 - 1 := by
-  have := length_moves 27 0 2 1
-  show (moves 27 0 2 1).length = _
-  omega
-
-theorem toList_out (r : List (Nat × Nat)) :
-    (toString r.length ++ " " ++ toString (r.foldl step 0) ++ "\n").toList =
-      (digits r.length ++ [' ']) ++ (digits (r.foldl step 0) ++ ['\n']) := by
-  simp [digits, String.toList_append]
-
-/-- The output's characters: the number of moves, a space, the checksum,
-a newline. -/
-theorem output_toList :
-    output.toList = (digits run.length ++ [' ']) ++ (digits (run.foldl step 0) ++ ['\n']) :=
-  toList_out run
-
 /-! ### Memories `main` calls in -/
 
 /-- The end of the block `b` as `pl` places it, if any. -/
@@ -114,10 +88,10 @@ theorem stores_memOK {S : List BlockId} {m m' : Mem} (h : Stores S m m') (hok : 
     obtain ⟨blk, hblk, hsh⟩ := storeMem_shared hblk'
     rw [← hsh]; exact hpriv' b' hb' blk hblk
 
-theorem stores_extDefs {S : List BlockId} {m m' : Mem} (h : Stores S m m') : m'.extDefs = m.extDefs := by
+theorem stores_extCalls {S : List BlockId} {m m' : Mem} (h : Stores S m m') : m'.extCalls = m.extCalls := by
   induction h with
   | refl => rfl
-  | store _ _ ih => rw [storeMem_extDefs', ih]
+  | store _ _ ih => rw [storeMem_extCalls', ih]
 
 /-! ### The statements of `main` -/
 
@@ -152,7 +126,7 @@ theorem reach_print (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : �
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_m hLp.resolve)
     (pv_static hT hL (a := mAct u) rfl hs hr hc) _ .src) hP₀ ?_
   rintro _ ⟨fpa, hfa, rfl⟩
-  refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hLp hpb)
+  refine reach_ready1_internal notAsm_discard (pu_callsInternal hLp hpb)
     ⟨_, pu_callStep hLp rfl hok hpb rfl (by omega) h1 hfa⟩ hP₀ fun st hst => ?_
   rw [pu_callStep_inv hLp hpb (by omega) h1 hst]
   refine pu_spec hLp hW v hv m log _ hok hext hpb hP fun evs m₂ hw hk₂ hok₂ hext₂ => ?_
@@ -173,7 +147,7 @@ theorem reach_putc (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {ch : 
     (hk : ∀ sp h t' knr rv ops, PutcharRet (charArg ch) rv ops →
       ExtCallOK L E m u "putchar" pcFty [.int .int] [.int x] h t' knr →
       Reach (openLTS L E) (fun c => P c.2) W Q
-        (.stmt .null K (mAct u) [] (m.bindExt "putchar" h t' knr),
+        (.stmt .null K (mAct u) [] (m.recordExt "putchar" h ⟨u, pcFty, [.int .int], [.int x]⟩),
           log ++ [.extCall "putchar" [.mk 32 (charArg ch)] sp, .extRet (some (.mk 32 rv)) ops]))
     {hnT hT' : QualType} {i j k p : SrcPos} :
     Reach (openLTS L E) (fun c => P c.2) W Q
@@ -186,9 +160,9 @@ theorem reach_putc (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {ch : 
   obtain ⟨-, blkc, hbc, halc, hkc⟩ := hpb
   refine Exec.reach (exec_call1 notAsm_discard (refBlock_m hLp.resolvePc) (v := x) pv_const _ .src)
     hP ?_
-  rintro _ ⟨fpa, hfa, rfl⟩
-  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
-    (signed_int hT) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hP (fun sp => by rw [← hx]; exact hP₁ sp) ?_
+  rintro _ ⟨fpa, -, rfl⟩
+  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
+    (signed_int hT) rfl (by rw [hT]; rfl) (hext.callOK hd₀ rfl _) hok.envClosed hok.sharedResolved hP (fun sp => by rw [← hx]; exact hP₁ sp) ?_
   intro sp h t' knr rv ops hok' hr
   rw [← hx] at hr ⊢
   exact reach_of_rule (fun h => only_discardV.exec h) (hP₂ sp rv ops hr) (hk sp h t' knr rv ops hr hok')
@@ -245,7 +219,7 @@ theorem main_spec (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : ∀
   rintro _ ⟨M, rfl, ⟨⟨m', hs', hk'⟩, hcm, hck, pl₂, hc₂, -⟩⟩
   obtain ⟨hok', -⟩ := stores_memOK hs' hok₀ hpriv
   have hokM : MemOK M := hok'.keeps hk' ⟨pl₂, hc₂⟩
-  have hextM : ExtInv L E u pcFty M := hext₀.of_ext (by rw [hk'.ext, stores_extDefs hs'])
+  have hextM : ExtInv L E u pcFty M := hext₀.of_ext (by rw [hk'.ext, stores_extCalls hs'])
   have hpb' : PBlocks u bp bc m' := by
     obtain ⟨⟨blk, hb, ha, hkd⟩, blk', hb', ha', hkd'⟩ := hpb₀
     exact ⟨⟨blk, by rw [hs'.blocks_notMem hbp, hb], ha, hkd⟩, blk', by rw [hs'.blocks_notMem hbc, hb'], ha', hkd'⟩
@@ -278,15 +252,15 @@ theorem main_spec (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : ∀
     rw [List.append_assoc]; exact hP _ ((WritesPre.done hw₂).append _)
   refine reach_of_rule exec_nullSeq hPb ?_
   -- `print_ull(check)`
-  have hck₁ : cellVal (M₁.bindExt "putchar" h₁ t₁ knr₁) bk 8 false 8 = some ((run.foldl step 0 : Nat) : Int) := by
+  have hck₁ : cellVal (M₁.recordExt "putchar" h₁ (ExtCallOK.record hx₁)) bk 8 false 8 = some ((run.foldl step 0 : Nat) : Int) := by
     show cellVal M₁ bk 8 false 8 = _
     rw [hk₁.cellVal hbkM]; exact hck
   have hchk : run.foldl step 0 < 2 ^ 64 := foldl_step_lt run (by decide)
-  refine reach_print hL hLp hW (.inr rfl) hL.rCheck hchk hck₁ (hok₁.bindExt _ _ _ _) (ExtInv.bindExt rfl hx₁) hpb₁
+  refine reach_print hL hLp hW (.inr rfl) hL.rCheck hchk hck₁ (hok₁.recordExt _ _ _) (ExtInv.recordExt rfl hx₁) hpb₁
     (fun p hp => by
       have := hP _ (WritesPre.prepend hw₂ (hp.append ['\n']))
       simpa only [List.append_assoc] using this) fun evs₃ M₃ hw₃ hk₃ hok₃ hext₃ => ?_
-  have hpb₃ : PBlocks u bp bc M₃ := PBlocks.keeps (m := M₁.bindExt "putchar" h₁ t₁ knr₁) hpb₁ hk₃ hok₁.fresh
+  have hpb₃ : PBlocks u bp bc M₃ := PBlocks.keeps (m := M₁.recordExt "putchar" h₁ (ExtCallOK.record hx₁)) hpb₁ hk₃ hok₁.fresh
   have hPc : P (log₀ ++ evs₁ ++ [.extCall "putchar" [.mk 32 (charArg ' ')] sp₁, .extRet (some (.mk 32 rv₁)) ops₁] ++
       evs₃) := by
     have := hP _ (WritesPre.prepend hw₂ ((WritesPre.done hw₃).append ['\n']))
@@ -308,7 +282,7 @@ theorem main_spec (hL : Link L u bh bm bk N) (hLp : PLink L E u bp bc) (hW : ∀
     hw₂.append (hw₃.append (Writes.single hr₄))
   have hPd := hP _ (WritesPre.done hw)
   have hfin := hk _ _ (.seq [.ret (some (cI 0 l[7]!))] (.endBlock [] (.endBlock [] .stop))) hw
-    (by simp [Cont.scopes]) (hok₃.bindExt "putchar" h₄ t₄ knr₄)
+    (by simp [Cont.scopes]) (hok₃.recordExt "putchar" h₄ (ExtCallOK.record hx₄))
   simp only [List.append_assoc] at hPd hfin ⊢
   exact reach_of_rule (fun h => exec_nullSeq (exec_ret pv_const h)) hPd hfin
 end

@@ -80,9 +80,9 @@ theorem strInitBytes_split (w : Nat) (units : Array Nat) {count n : Nat} (h : co
   rw [List.range_add, List.map_append, List.flatMap_append, show count + d - count = d by omega]
   congr 1
   · have : ∀ l : List Nat, (∀ j ∈ l, j < count) →
-        List.flatMap (fun u : Nat => (C.bytesOfInt w (u : Int)).map VerifiedCC.Spike.AByte.int)
+        List.flatMap (fun u : Nat => (C.bytesOfInt w (u : Int)).map VerifiedCC.C.AByte.int)
           (l.map fun j => if j < count then units.getD j 0 else 0) =
-        (l.flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)).map VerifiedCC.Spike.AByte.int := by
+        (l.flatMap fun j => C.bytesOfInt w (units.getD j 0 : Nat)).map VerifiedCC.C.AByte.int := by
       intro l hl
       induction l with
       | nil => rfl
@@ -131,7 +131,7 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
     ∀ {off bs n cs n'}, StrSt s off bs n cs n' →
     ∀ {L : List St} {B : Lc.Cont} {mC₀ : C.Mem} {blk : C.Block},
       mC₀.blocks b = some blk → blk.alive = true → blk.isObject = true → blk.size ≤ C.Mem.addrBound →
-      off + bs.length ≤ blk.size → blk.volatile = [] →
+      off + bs.length ≤ blk.size → (∀ j k, ¬ blk.VolatileAt j k) →
       (∀ ρ' mL', MemEq (mC₀.update b (C.Mem.setBytes blk off (bs.map .int))) mL' → ZGood G tgt mC F (L, B) ρ' mL') →
       ∀ ρ mL, MemEq mC₀ mL → ZGood G tgt mC F (cs ++ L, B) ρ mL := by
   intro off bs n cs n' h
@@ -168,11 +168,11 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
     have hcont := ih (L := L) (B := B) hb₁ (by simpa using hal) (by simpa using hob) (by simpa using hsz)
       (by simp; omega) hvb hrest'
     -- the store, from temporaries in which the address has its value
-    have hstore : ∀ ρ₂, a.eval G ρ₂ = some (.ptr (.blk b off)) →
+    have hstore : ∀ ρ₂, a.eval G ρ₂ = some (.ptr (.blk b off .whole)) →
         ZGood G tgt mC F (.instr (.init a (constOf w false (C.natOfBytes (bs.take (pieceLen bs.length)) : Nat)) 1) ::
           (cs ++ L), B) ρ₂ mL := by
       intro ρ₂ hbase
-      have hI : mL.Initialise (Cfg.chunkOf (.int w false)) 1 (.blk b off)
+      have hI : mL.Initialise (Cfg.chunkOf (.int w false)) 1 (.blk b off .whole)
           (.int (constVal false (BitVec.ofInt w.n ((C.natOfBytes (bs.take (pieceLen bs.length)) : Nat) : Int)))) b off
           (mL.update b (C.Mem.setBytes blk off ((bs.take (pieceLen bs.length)).map .int))) := by
         rw [hch]
@@ -191,9 +191,9 @@ theorem zgood_strSt {F : Nat} {s : SlotId} {b : C.BlockId} (hs : G.slot s = some
     | zero => exact hstore ρ (by simp [Expr.eval, hs])
     | @pos _ _ hoff =>
       have hsm : off < 2 ^ 63 := by have : C.Mem.addrBound = 2 ^ 47 := rfl; omega
-      have hslot : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0)) := by simp [Expr.eval, hs]
-      have hpa : mL.PtrAdd (mL.norm (.blk b 0)) ((off : Int) * 1) (.blk b off) := by
-        have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := 0) (k := (off : Int) * 1) hbL hal hob (by omega) (by omega) (by omega)
+      have hslot : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0 .whole)) := by simp [Expr.eval, hs]
+      have hpa : mL.PtrAdd (mL.norm (.blk b 0 .whole)) ((off : Int) * 1) (.blk b off .whole) := by
+        have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := 0) (s := .whole) (k := (off : Int) * 1) hbL hal hob (by omega) (by omega) (by omega)
         rwa [show ((0 : Nat) + (off : Int) * 1).toNat = off by omega] at this
       refine zgood_instr rfl ⟨_, _, .ptrAdd hslot (eval_constOf_off hsm) (fun _ h => by cases h) hpa⟩ fun ρ' mL' hst => ?_
       cases hst with
@@ -213,21 +213,24 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **`StrH`**: C's step of the string step (`C.Step.initString`, from the
 facts of `Typed.initStep`), and the lowered stores and zero fill (see
 `StrH`). -/
-theorem strH (hS : SettingAt fl ps us) : StrHAt fl ps us E := by
+theorem strH {vo : Bool} (hS : SettingAt fl vo ps us) : StrHAt fl vo ps us E := by
   intro log a' X P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂ hA hX hb hinv hm hsub hka hst hf
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
-  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ty path.toList = some (off, sty) := by
-    rw [← hTX, ← hCX]; exact hsub
+  have hEX : X.E.P.enums = (srcL ps).enums a.unit := (enums_eq hA hX).symm
+  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path.toList = some (off, sty) := by
+    rw [← hTX, ← hCX, ← hEX]; exact hsub
   obtain ⟨hmo, hact, P₀, B₀, hP₀, -, hk⟩ := hinv.sinv
   replace hk := hk.resolve_right (by rintro ⟨h, -⟩; cases h)
   obtain ⟨hsteps, ⟨x, lv, hx, hbx, hlv, hty⟩, hk'⟩ := hk
   have hT₀ : (Progress.ctxOf P₀ a).T = (srcL ps).target := by rw [hS.units.target]; rfl
   have hC₀ : (Progress.ctxOf P₀ a).P.composites = (srcL ps).comps a.unit := by
     rw [CStep.comps_of_unit hP₀]; rfl
+  have hE₀ : (Progress.ctxOf P₀ a).P.enums = (srcL ps).enums a.unit := by
+    rw [CStep.enums_of_unit hP₀]; rfl
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
   obtain ⟨off', sty', ek, qs, al, n', hsub₀, hsty, -, hnv, hva, hc, hn, hfit⟩ := Frontend.Typed.strStep_facts h₁
-  rw [hT₀, hC₀, hsub'] at hsub₀
+  rw [hT₀, hC₀, hE₀, hsub'] at hsub₀
   cases hsub₀
   rw [hC₀] at hva
   rw [hsty] at hka
@@ -238,7 +241,7 @@ theorem strH (hS : SettingAt fl ps us) : StrHAt fl ps us E := by
   obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hbx
   rw [hlv] at hlv'; cases hlv'
   rw [hty] at hsz
-  obtain ⟨nn, hnn, hle⟩ := VerifiedCC.Proof.Progress.fits_bound hfit (by rw [hT₀, hC₀]; exact hsz)
+  obtain ⟨nn, hnn, hle⟩ := VerifiedCC.Proof.Progress.fits_bound hfit (by rw [hT₀, hC₀, hE₀]; exact hsz)
   rw [hsty] at hnn
   simp only [C.objSize, C.scalarSize, Option.map_some, Option.some.injEq] at hnn
   rw [hT₀] at hnn
@@ -281,29 +284,31 @@ theorem strH (hS : SettingAt fl ps us) : StrHAt fl ps us E := by
     | some hlt ho hz =>
       obtain ⟨F, hF⟩ := zgood_zero_u (G := a'.ctx us) (L := code) (B := B) ho hz hb hb₁ (by simpa using hal)
         (by simpa using hob) (by simpa using hbs) (by simp; rw [Nat.sub_mul]; have := Nat.mul_le_mul_right w hcN; omega)
-        (have h := hinv.novol _ rfl _ _ hblk; h)
+        (have h := hinv.scopeNoVol hb'm _ hblk; h)
       refine ⟨F, fun ρ mL hm₁ => ?_⟩
       have := hF ρ mL hm₁
       rw [hfin] at this
       simpa [List.append_assoc] using this
   have hrun := zgood_strSt (tgt := (code, B)) (F := F) hb hst (L := cf ++ code) (B := B) hblk hal hob hbs
-    (by rw [hdl]; have := Nat.mul_le_mul_right w hcN; omega) (hinv.novol _ rfl _ _ hblk) hfill a'.temps m' hm
+    (by rw [hdl]; have := Nat.mul_le_mul_right w hcN; omega) (hinv.scopeNoVol hb'm _ hblk) hfill a'.temps m' hm
   rw [← List.append_assoc] at hrun
   exact ⟨_, hrun S K hcf⟩
 
 /-- **The start of a zero initialisation** (`ZeroH`): the object's block
 is a block of a scope, so an object (`InvAt.objs`); with the string steps
 (`strH`). -/
-theorem zeroH (hS : SettingAt fl ps us) : ZeroHAt fl ps us E :=
+theorem zeroH {vo : Bool} (hS : SettingAt fl vo ps us) : ZeroHAt fl vo ps us E :=
   ⟨zeroH_of_obj hS fun hinv b hb blk h => hinv.objs b (List.mem_append_left _ hb) blk h, zeroAggH hS, zeroRunH hS,
     strH hS⟩
 
 /-- **The statements' steps**, from `ExprFactsAt fl`, `SettingAt fl` and the step lemmas
 of calls; the initialisation premises come from `zeroH`. -/
 theorem stmtFacts_stmt_of_call (F : ExprFactsAt fl)
-    (hcall : ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E}, CallHAt fl (F.EM ps us) ps us E) :
-    ∀ {ps us} [Profiles ps], SettingAt fl ps us → ∀ {E log i S K a' stk' m' s k a stk m l t'},
-      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl ps (.stmt s k a stk m) →
+    (hcall : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E}, CallHAt fl vo (F.EM ps us) ps us E) :
+    ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us →
+      ∀ {E log i S K a' stk' m' s k a stk m l t'},
+      MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt fl vo ps (.stmt s k a stk m) →
+      LcRes (.stmt S K a' stk' m') →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt F hcall fun hS => zeroH hS
 

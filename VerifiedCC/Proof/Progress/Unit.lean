@@ -53,6 +53,15 @@ theorem mem_foldl_dedup {α : Type} [DecidableEq α] (x : α) :
 theorem mem_dedup {α : Type} [DecidableEq α] {x : α} {l : List α} : x ∈ dedup l ↔ x ∈ l := by
   unfold dedup; rw [mem_foldl_dedup]; simp
 
+/-- A symbol of a unit is one whatever it retains (`Linked.retained`). -/
+theorem mem_unitSyms_keep {u : Nat} {P : Program} {s : Sym} (keep : List String) (h : s ∈ unitSyms u P) :
+    s ∈ unitSyms u P keep := by
+  unfold unitSyms at h ⊢
+  simp only [List.mem_append, List.mem_map, List.mem_filter, Bool.or_eq_true] at h ⊢
+  rcases h with ⟨g, ⟨hg, hc⟩, e⟩ | h
+  · exact .inl ⟨g, ⟨hg, by rcases hc with hc | hc <;> simp_all⟩, e⟩
+  · exact .inr h
+
 /-- A global that unit `u` declares and uses resolves. -/
 theorem resolve_of_used {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? = some P) {s : String}
     (hd : (declLinkage P s).isSome) (hu : s ∈ usedSyms P) : (L.resolve u s).isSome := by
@@ -77,7 +86,7 @@ theorem resolve_of_used {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? =
   have hsyms : symOf u s l ∈ L.syms := by
     unfold Linked.syms
     rw [mem_dedup]
-    exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, hmem⟩
+    exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, mem_unitSyms_keep _ hmem⟩
   simp [Linked.resolve, hP, hl, Linked.blockOf, hsyms]
 
 /-! ### Definitions -/
@@ -98,31 +107,33 @@ def pnames (body : FunctionBody) : List String := body.params.toList.map (·.var
 
 /-- The facts of a definition of a unit that `Typed` and `Scoped`
 give. -/
-structure DefFactsAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) : Prop where
-  func : Typed.func Target.x86_64_linux P d body fl = true
+structure DefFactsAt (fl : Bool) (vo : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) : Prop where
+  func : Typed.func Target.x86_64_linux P d body fl false vo = true
   scope : scS (pnames body) body.body = true
   refs : ∀ r ∈ stmtRefs body.body, r ∈ usedSyms P
 
-/-- `DefFactsAt` without the floats slice. -/
-abbrev DefFacts := DefFactsAt false
+/-- `DefFactsAt` without the floats slice, at `vol := false`. -/
+abbrev DefFacts := DefFactsAt false false
 
-theorem defFacts {fl : Bool} {P : Program} (h₁ : TypedAt fl P) (h₂ : Scoped P) {d : FunctionDecl}
-    {body : FunctionBody} (hd : d ∈ P.functions.toList) (hb : d.body = some body) : DefFactsAt fl P d body := by
+theorem defFacts {fl vo : Bool} {P : Program} (h₁ : Typed.checkAt fl P false vo = true) (h₂ : Scoped P)
+    {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList) (hb : d.body = some body) :
+    DefFactsAt fl vo P d body := by
   simp only [Scoped, Scoped.check, List.all_eq_true] at h₂
   refine ⟨?_, ?_, fun r hr => ?_⟩
-  · have := h₁.funcs d hd; rw [hb] at this; exact this
+  · simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h₁
+    have := h₁.1.2 d hd; rw [hb] at this; exact this
   · have := h₂ d hd; rw [hb] at this; exact this
   · unfold usedSyms
     refine List.mem_append_left _ (List.mem_flatMap.2 ⟨d, hd, ?_⟩)
     rw [hb]; exact hr
 
 /-- `Typed.func`, decomposed. -/
-theorem func_facts {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl = true) :
+theorem func_facts {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl false vo = true) :
     let vars := body.params.toList.map (·.var) ++ body.locals.toList
-    (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.objSize Target.x86_64_linux P.composites v.type.ty).isSome) ∧
+    (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).isSome) ∧
       (pnames body ++ Typed.blockVars body.body).Nodup ∧
-      Typed.stmt { P, vars } d.type.ret body.body fl = true := by
+      Typed.stmt { P, vars } d.type.ret body.body fl false vo = true := by
   cases fl with
   | false =>
     simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
@@ -135,19 +146,19 @@ theorem func_facts {fl : Bool} {P : Program} {d : FunctionDecl} {body : Function
 
 /-- `Typed.func`: every `break` and `continue` of the body is inside a
 loop of it, and every `break` inside a loop or `switch` of it. -/
-theorem func_jumps {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl = true) : Typed.jumps false false body.body = true := by
+theorem func_jumps {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl false vo = true) : Typed.jumps false false body.body = true := by
   cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.2
 
 /-- `Typed.func`: the body's labels are distinct and every `goto` names
 one of them. -/
-theorem func_labels {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl = true) : Typed.labelsOk body.body = true := by
+theorem func_labels {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl false vo = true) : Typed.labelsOk body.body = true := by
   cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.2
 
 /-- `Typed.func`: every `goto` of the body names one of its labels. -/
-theorem func_gotos {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl = true) :
+theorem func_gotos {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl false vo = true) :
     ∀ l ∈ Typed.gotoNames body.body, l ∈ Typed.labelNames body.body := by
   have h := func_labels h
   simp only [Typed.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h

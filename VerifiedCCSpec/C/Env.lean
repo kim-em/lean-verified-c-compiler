@@ -45,6 +45,26 @@ inductive EnvOp where
   | free (a : Nat)
   | output (fd : Nat) (v : BitVec 8)
   | input (fd : Nat) (v : BitVec 8)
+  /-- **The dynamic loader stores the byte `v` at offset `off` of the
+  object `sym`** (ledger 195 T a; docs/C-SEMANTICS.md, *Linking*): a
+  loader that runs before the program (musl's `ldso/dynlink.c`, outside
+  the guarantee) writes objects of the units that their code reads
+  (`__malloc_replaced = 1`, dynlink.c:2055, when lookup binds a
+  replacement `malloc`). The object is named by its external symbol, not
+  by an address: the operation needs no earlier reveal of the address,
+  and leaves the block's address, exposure and sharing as they were
+  (`Mem.EnvOps.loaderWrite`). Only a listed object, and only before the
+  handoff (`Block.loaderData`, `Mem.handedOff`). -/
+  | loaderWrite (sym : String) (off : Nat) (v : BitVec 8)
+  /-- **The handoff** (ledger 195 T a): a marker in the environment's
+  operations, which by the loader premise (docs/TRUST.md, *The dynamic
+  loader*) the dynamic loader performs once, before it transfers control
+  to the executable's entry. Permitted only in a link that lists loader
+  data objects (`Mem.loaderOn`, `Linked.loaderObjs`), and only once; no
+  loader write follows it (`Mem.handedOff`, `Mem.EnvOps.handoff`). One in
+  a link with no list, and a second one, break the environment's
+  contract (`Mem.EnvBadOps.handoffBad`). -/
+  | handoff
   -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
   /-- The environment starts a thread of execution (C11 5.1.2.4p1):
   `thrd_create` or `pthread_create` succeeding, or a thread of a foreign
@@ -266,6 +286,15 @@ def Event.eraseLog (log : List Event) : List Event := log.map Event.erase
 @[simp] theorem Event.eraseLog_cons (ev : Event) (l : List Event) :
     Event.eraseLog (ev :: l) = ev.erase :: Event.eraseLog l := rfl
 
+/-- The block's kind as an `asm` block's contract sees it (`Mem.envView`),
+which does not see its declared type: an object of a `const` declared
+type (`constObj`) is read-only, as `Block.shKind` shows it to an
+external contract. -/
+def Block.viewKind (blk : Block) : BlockKind :=
+  match blk.kind with
+  | .object w => .object (w && !(match blk.ty with | .declared O => constObj O.type | _ => false))
+  | k => k
+
 namespace Mem
 
 /-- The environment's permitted operations, for an area `A` it may not
@@ -285,42 +314,62 @@ one; the ordinary access and sequencing rules still apply
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
-  | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
+  | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
       EnvOps A (m.update b (setBytes blk (a - base) [.int v])) ops m' → EnvOps A m (.write a v :: ops) m'
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvOps A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      EnvOps A ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops m' →
       EnvOps A m (.alloc a n :: ops) m'
   | free {m m' a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
       EnvOps A (m.free b blk) ops m' → EnvOps A m (.free a :: ops) m'
   | output {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.output fd v :: ops) m'
   | input {m m' fd v ops} : EnvOps A m ops m' → EnvOps A m (.input fd v :: ops) m'
+  /-- A loader write (`EnvOp.loaderWrite`): before the handoff
+  (`Mem.handedOff`), an integer byte into a live block that is the
+  loader's data object `s` (`Block.loaderData`), inside it and
+  modifiable. Unlike `write`, the block need not be shared with the
+  environment (no `SharedAt`), and the write leaves the block's address,
+  exposure and sharing as they were. A pointer the loader stores is therefore
+  stored as integer bytes, as every byte the environment writes is: a unit's read
+  of them decodes as any integer bytes do (`Mem.IntToPtr`, the model's rule
+  after TS 6010; C17 6.3.2.3p5 leaves the conversion
+  implementation-defined), to a pointer into a block live and exposed at
+  the read (a listed object may be from startup), or one with empty
+  provenance. -/
+  | loaderWrite {m m' s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →
+      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →
+      EnvOps A (m.update b (setBytes blk off [.int v])) ops m' → EnvOps A m (.loaderWrite s off v :: ops) m'
+  /-- The handoff (`EnvOp.handoff`), the first one, in a link that lists
+  loader data objects (`Mem.loaderOn`): it sets the flag and changes
+  nothing else. -/
+  | handoff {m m' ops} : m.loaderOn = true → m.handedOff = false → EnvOps A { m with handedOff := true } ops m' →
+      EnvOps A m (.handoff :: ops) m'
 
 /-- The environment's operations break its contract: see the
 constructors. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)
-  | writeBad {m a v ops} : (∀ b blk base, SharedAt m a b blk base → ¬ blk.isWritable) →
+  | writeBad {m a v ops} : (∀ b blk base, SharedAt m a b blk base → ¬ blk.WritableBytes (a - base) 1) →
       EnvBadOps A m (.write a v :: ops)
-  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
-      ∀ blk, (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
-      ¬ (ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a ∧
-        KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      ∀ blk, (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
+      ¬ (ValidAddr (m.alloc n 1 .unknown (.object true) .envHeap false).1 m.next blk a ∧
+        KeepsBound m ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
           { blk with addr := some a, exposed := true, shared := true }))) →
       EnvBadOps A m (.alloc a n :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvBadOps A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      EnvBadOps A ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvBadOps A m (.alloc a n :: ops)
   | freeBad {m a ops} : (∀ b blk, m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr ≠ some a) →
@@ -329,6 +378,20 @@ inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
       EnvBadOps A (m.free b blk) ops → EnvBadOps A m (.free a :: ops)
   | output {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.output fd v :: ops)
   | input {m fd v ops} : EnvBadOps A m ops → EnvBadOps A m (.input fd v :: ops)
+  /-- A loader write (`EnvOp.loaderWrite`) after the handoff, or to no
+  live block that is the loader's data object `s` and has the byte, or
+  to a byte that may not be modified (a `const` object's). -/
+  | loaderWriteBad {m s off v ops} : (m.handedOff = true ∨ ∀ b blk, m.blocks b = some blk →
+        blk.loaderData = some s → ¬ (blk.alive ∧ off < blk.size ∧ blk.WritableBytes off 1)) →
+      EnvBadOps A m (.loaderWrite s off v :: ops)
+  | loaderWrite {m s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →
+      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →
+      EnvBadOps A (m.update b (setBytes blk off [.int v])) ops → EnvBadOps A m (.loaderWrite s off v :: ops)
+  /-- A handoff (`EnvOp.handoff`) in a link that lists no loader data
+  object (`Mem.loaderOn`), or a second one (`Mem.handedOff`). -/
+  | handoffBad {m ops} : m.loaderOn = false ∨ m.handedOff = true → EnvBadOps A m (.handoff :: ops)
+  | handoff {m ops} : m.loaderOn = true → m.handedOff = false → EnvBadOps A { m with handedOff := true } ops →
+      EnvBadOps A m (.handoff :: ops)
   -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
   /-- Starting a thread is never permitted (`EnvOp.threadStart`): the
   single-threaded semantics cannot give the new thread its instances of
@@ -350,26 +413,36 @@ inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
       (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
       (¬ ∃ m', ExposeClosure [] m₁ m') → EnvPlaceFail A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvPlaceFail A m₁ ops → EnvPlaceFail A m (.read a v :: ops)
-  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.isWritable →
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
       EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
-      (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks m.next = some blk →
-      ValidAddr (m.alloc n 1 .unknown [] (.object true) .envHeap false).1 m.next blk a →
-      KeepsBound m ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
+      ValidAddr (m.alloc n 1 .unknown (.object true) .envHeap false).1 m.next blk a →
+      KeepsBound m ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) →
-      EnvPlaceFail A ((m.alloc n 1 .unknown [] (.object true) .envHeap false).1.update m.next
+      EnvPlaceFail A ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
         { blk with addr := some a, exposed := true, shared := true }) ops →
       EnvPlaceFail A m (.alloc a n :: ops)
   | free {m a ops b blk} : m.blocks b = some blk → blk.alive → blk.owner = .envHeap → blk.addr = some a →
       EnvPlaceFail A (m.free b blk) ops → EnvPlaceFail A m (.free a :: ops)
   | output {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.output fd v :: ops)
   | input {m fd v ops} : EnvPlaceFail A m ops → EnvPlaceFail A m (.input fd v :: ops)
+  | loaderWrite {m s off v ops b blk} : m.handedOff = false → m.blocks b = some blk →
+      blk.loaderData = some s → blk.alive → off < blk.size → blk.WritableBytes off 1 →
+      EnvPlaceFail A (m.update b (setBytes blk off [.int v])) ops → EnvPlaceFail A m (.loaderWrite s off v :: ops)
+  | handoff {m ops} : m.loaderOn = true → m.handedOff = false → EnvPlaceFail A { m with handedOff := true } ops →
+      EnvPlaceFail A m (.handoff :: ops)
 
-/-- **The memory as an `asm` block's contract sees it**: `m` with the definitions
-the execution's external calls fixed (`Mem.extDefs`) erased. They are
-the semantics' bookkeeping of which definition each call found
-(`ExtDefAgrees`), not state of the program: no operation of the units or
-of the environment reads them, and the compiled IRs do not keep them.
+/-- **The memory as an `asm` block's contract sees it**: `m` with the record
+of the execution's external calls (`Mem.extCalls`) erased. It is
+the semantics' bookkeeping of the home and the calls every later
+definition must match (`ExtDefAgrees`), not state of the program: no
+operation of the units or of the environment reads it, and the compiled
+IRs do not keep it.
+The views at the last handoffs (`Mem.handoffViews`) and the per-return
+masks (`Mem.retMasks`, #699) are erased too: they are the contracts'
+bookkeeping, an `asm` block's contract receives no second view, and it
+sees the past returns only through the projected history it is given.
 So an `asm` block's contract is given this view (`AsmContract.pre`;
 an external contract gets the shared view, `Mem.sharedView`), and cannot tell two
 executions apart by the definitions they bound
@@ -378,14 +451,17 @@ and effective-type tags (`Block.ty`, `Block.eff`) are erased too: they
 are the semantics' record of the source's types, which an `asm` block
 does not see, and a startup memory may pick either of two compatible
 declarations' types for an environment object (`InitBlock.objEnv`), so
-a contract reading them could tell equal executions apart. -/
+a contract reading them could tell equal executions apart. Whether
+the declared type is `const` stays visible in the kind
+(`Block.viewKind`); compatible declarations agree on it (6.7.3p10). -/
 def envView (m : Mem) : Mem :=
-  { m with extDefs := fun _ => none,
-           blocks := fun b => (m.blocks b).map fun blk => { blk with ty := .unknown, eff := fun _ => none } }
+  { m with extCalls := fun _ => none, handoffViews := [], retMasks := [],
+           blocks := fun b => (m.blocks b).map fun blk =>
+             { blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } }
 
-/-- The environment's view does not depend on `extDefs`. -/
-@[simp] theorem envView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
-    envView { m with extDefs := d } = envView m := rfl
+/-- The environment's view does not depend on `extCalls`. -/
+@[simp] theorem envView_extCalls (m : Mem) (d : String → Option (Nat × List ExtCall)) :
+    envView { m with extCalls := d } = envView m := rfl
 
 end Mem
 
@@ -396,8 +472,8 @@ top-level caller's contract (`EnvSpec.topLevel`) see memory through a
 projection onto the live blocks shared with the environment
 (`Mem.sharedView`; the milestone 14 plan, #236, *Memory-aware contracts*;
 docs/C-SEMANTICS.md, *External contracts*). It is unlike `Mem.envView`,
-which erases `extDefs` and each block's `ty` and `eff` and still shows
-every private block. The
+which erases the ghost fields (`extCalls`, `handoffViews`, `retMasks`)
+and each block's `ty` and `eff`, and still shows every private block. The
 projection:
 
 * shows no private block: a block the units have not shared, or a dead
@@ -420,23 +496,9 @@ A precondition's arguments are given in the same form (`ArgView`): a
 pointer is its address together with the shared blocks its provenance
 may designate, so the precondition keeps provenance (a pointer one past
 one object is not the start of the next one at the same address)
-without block identifiers. -/
-
-/-- What a live shared block is: an object, writable or not, owned by the
-units, by the environment's static storage, or by its allocations
-(`Owner`); or a function designator. -/
-inductive ShKind where
-  | object (writable : Bool) (owner : Owner)
-  | function
-  deriving DecidableEq, Repr
-
-/-- A live block shared with the environment, as a contract sees it: its
-address, size and kind. -/
-structure ShBlock where
-  base : Nat
-  size : Nat
-  kind : ShKind
-  deriving DecidableEq, Repr
+without block identifiers. The view's types (`ShKind`, `ShBlock`,
+`VaSlotView`, `SharedView`) are in `VerifiedCCSpec/C/Mem.lean`, since
+the memory records past views (`Mem.handoffViews`). -/
 
 /-- A pointer as a contract sees it: its address, and the live shared
 blocks its provenance may designate. The address is there for a pointer
@@ -481,45 +543,17 @@ inductive ArgView where
   | agg (bytes : List ByteView)
   deriving DecidableEq, Repr
 
-/-- A variadic argument slot of a shared `va_list` area (`Mem.vaSlots`),
-by address: the slot holds an argument that the call from unit `unit`
-passed with the promoted type `ty`, and it is the next argument in the
-call's order when the `va_list`'s `gp_offset` is `gp`, its `fp_offset`
-`fp` and its `overflow_arg_area` the address `overflow` (a `va_arg`
-compares only its own bank's offset and `overflow_arg_area`,
-docs/C-SEMANTICS.md, c17-165): none unless that area is in a
-live shared block with a revealed address, so a private overflow area's
-placement is not in the view. -/
-structure VaSlotView where
-  unit : Nat
-  ty : LeanCFrontend.Ast.CType
-  gp : Nat
-  fp : Nat
-  overflow : Option Nat
 
-/-- **The shared view** (`Mem.sharedView`): the memory the environment
-shares with the units, by address. -/
-structure SharedView where
-  /-- The live shared blocks. -/
-  blocks : ShBlock → Prop
-  /-- `byte a v`: the address `a` is in a live shared object whose byte
-  there has the integer value `v`. A masked byte (indeterminate, or a
-  fragment of a pointer with no revealed address) has no value. -/
-  byte : Nat → BitVec 8 → Prop
-  /-- `vaSlot a s`: the variadic argument slot at address `a`, inside a
-  live shared object, is `s` (`Mem.vaSlots`). -/
-  vaSlot : Nat → VaSlotView → Prop
-  /-- `vaLive a`: a `va_list` structure at address `a`, its 24 bytes
-  (`vaListSize`) inside a live shared object, was initialised by
-  `va_start` or `va_copy` and not ended by `va_end` since
-  (`Mem.vaLive`). -/
-  vaLive : Nat → Prop
-
-/-- What the block is, as a contract sees it (`ShKind`). -/
+/-- What the block is, as a contract sees it (`ShKind`): an object of a
+`const` declared type (`constObj`, the whole object read-only, C17
+6.7.3p6) is read-only to a contract, as its kind made it before the
+declared type carried it; an object with some `const` part only is
+writable, its `const` bytes refused write by write (`EnvOps.write`,
+`Block.WritableBytes`). -/
 def Block.shKind (blk : Block) : ShKind :=
-  match blk.kind with
+  match blk.viewKind with
   | .object w => .object w blk.owner
-  | .function _ _ => .function
+  | .function u name => .function u name
 
 namespace Mem
 
@@ -538,12 +572,12 @@ address only through a live shared block (`shBlock?`), or with no
 provenance. -/
 def ptrView (m : Mem) (p : Ptr) : PtrView :=
   { addr := match m.norm p with
-      | .blk b o => (m.shBlock? b).map (·.base + o)
-      | .amb _ b₂ _ => (m.shBlock? b₂).map (·.base)
+      | .blk b o _ => (m.shBlock? b).map (·.base + o)
+      | .amb _ b₂ _ _ => (m.shBlock? b₂).map (·.base)
       | .addr a => some a.toNat,
     blocks := match m.norm p with
-      | .blk b _ => (m.shBlock? b).toList
-      | .amb b₁ b₂ _ => (m.shBlock? b₁).toList ++ (m.shBlock? b₂).toList
+      | .blk b _ _ => (m.shBlock? b).toList
+      | .amb b₁ b₂ _ _ => (m.shBlock? b₁).toList ++ (m.shBlock? b₂).toList
       | .addr _ => [] }
 
 /-- A byte as a contract sees it (`ByteView`). -/
@@ -565,6 +599,66 @@ def argView (m : Mem) : Val → ArgView
   | .c64 re im => .c64 re im
   | .agg bs => .agg (bs.map m.byteView)
 
+/-- A byte of an argument as the precondition of an external call sees
+it (`argViewAt`): as `byteView`, except that a fragment of a pointer into
+a dead block whose byte resolves (`intByte`) is that integer byte, with
+no provenance (part C2b of the indeterminate-read fix). -/
+def byteViewRes (m : Mem) (x : AByte) : ByteView :=
+  match x with
+  | .frag p i => match m.norm p, intByte m (.frag p i) with
+    | .blk b _ _, some v => if m.aliveB b then .frag (m.ptrView p) i else .int v
+    | _, _ => .frag (m.ptrView p) i
+  | x => m.byteView x
+
+open Classical in
+/-- An argument of type `t` as the precondition of an external call
+sees it (`CallStep.external`, `ExtPreOK`'s first clause): as `argView`,
+except that a byte of a structure or union that the argument must
+preserve (one of a laid-out type, `LaidOut`, not padding, `PadAt`) is
+`byteViewRes`'s. Padding keeps `byteView`'s, as `PadStore` may replace
+it (C17 6.2.6.1p6), and an indeterminate byte stays `.undef`, which the
+conversion may pass as any byte (C-SEMANTICS `c17-1312`, #1312; the
+completions fill both, `argViewFill`). -/
+noncomputable def argViewAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
+    (t : LeanCFrontend.Ast.CType) : Val → ArgView
+  | .agg bs => .agg (bs.mapIdx fun i x =>
+      if LaidOut T cs es t ∧ ¬ PadAt T cs es t i then m.byteViewRes x else m.byteView x)
+  | v => m.argView v
+
+/-- The arguments `vs`, of the types `ts`, as `argViewAt` presents them. -/
+noncomputable def argViewsAt (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
+    (ts : List LeanCFrontend.Ast.CType) (vs : List Val) : List ArgView :=
+  (ts.zip vs).map fun tv => m.argViewAt T cs es tv.1 tv.2
+
+open Classical in
+/-- **An argument of type `t` at a completion** (#1294 round 4): as
+`argViewAt`, except where its conversion may pass a byte of a structure
+or union argument as a byte other than its own view. Of a laid-out type
+(`LaidOut`), each indeterminate byte (`.undef`, which `AbiBytes` may
+pass as any byte, C17 6.2.6.1p4-6, 6.5.2.2p4) and each byte of padding
+(`PadStore`, 6.2.6.1p6; a pointer fragment there included) is the byte
+`d i` (0 for `none`); every other byte is `byteViewRes`'s, so a
+fragment keeps its view, with its provenance, but for the integer byte
+of a fragment of a dead pointee with a recorded address. Of a type with
+no layout here, whose padding is not known, each byte is `.int v` where
+`d i = some v` and `byteViewRes`'s where it is `none`: every view the
+conversion could give it is admitted (#1294 round 5). The completions
+of the argument views, as `viewCompletion` is of the shared view; the
+view at a resolution (`argViewAt`) does not fill them (#1312). -/
+noncomputable def argViewFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
+    (d : Nat → Option (BitVec 8)) (t : LeanCFrontend.Ast.CType) : Val → ArgView
+  | .agg bs => .agg (bs.mapIdx fun i x =>
+      if LaidOut T cs es t then
+        if x = .undef ∨ PadAt T cs es t i then .int ((d i).getD 0) else m.byteViewRes x
+      else (d i).elim (m.byteViewRes x) .int)
+  | v => m.argView v
+
+/-- The arguments `vs`, of the types `ts`, as `argViewFill` presents
+them, the `k`-th with the bytes `d k`. -/
+noncomputable def argViewsFill (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo) (m : Mem)
+    (d : Nat → Nat → Option (BitVec 8)) (ts : List LeanCFrontend.Ast.CType) (vs : List Val) : List ArgView :=
+  (ts.zip vs).zipIdx.map fun tvk => m.argViewFill T cs es (d tvk.2) tvk.1.1 tvk.1.2
+
 /-- **The shared view of `m`** (`SharedView`): its live shared blocks
 and their bytes, masked where the source has no integer value, and the
 `va_list` records of those blocks, all by address. -/
@@ -573,17 +667,49 @@ def sharedView (m : Mem) : SharedView where
   byte a v := ∃ b blk base, m.SharedAt a b blk base ∧ intByte m (blk.contents (a - base)) = some v
   vaSlot a s := ∃ b B off u t gp fp bo o, m.shBlock? b = some B ∧ a = B.base + off ∧
     m.vaSlots b off = some (u, t, gp, fp, bo, o) ∧ s = ⟨u, t, gp, fp, (m.shBlock? bo).map (·.base + o)⟩ ∧
-    off < B.size ∧ B.kind ≠ .function
+    off < B.size ∧ ∀ uo x, B.kind ≠ .function uo x
   vaLive a := ∃ b B off, m.shBlock? b = some B ∧ a = B.base + off ∧ m.vaLive b off = true ∧
-    off + 24 ≤ B.size ∧ B.kind ≠ .function
+    off + 24 ≤ B.size ∧ ∀ uo x, B.kind ≠ .function uo x
 
-/-- The shared view does not depend on `extDefs`. -/
-@[simp] theorem sharedView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
-    sharedView { m with extDefs := d } = sharedView m := rfl
+/-- **A completion of `m`'s shared view** (#1132): the shared view
+(`sharedView`) in which every address `a` whose shared byte has no
+integer value, an unresolved fragment or an indeterminate byte
+(`Mem.UnresolvedAt`), also reads as the byte `c a` (the byte
+relation is the disjunction of the view's and that one); its blocks and
+`va_list` records are the view's. Where no two shared objects overlap,
+as at a shape whose addresses could be a placement (`Mem.ShapeAddrs`),
+an address holds at most one shared byte, so a completion agrees with
+the view on every resolved byte and gives each unresolved one the value
+`c a`, any byte, whether or not a resolution (`Mem.RevealShared`) could
+give it. An indeterminate byte is filled too, though the view at a
+resolution masks it (`Step.callPreUB`, less defined than C17, #1294
+round 3): a completion adds the observation of `c a` at such a byte and
+removes none, so for a precondition that requires a value there the
+completions are the more defined of the two (one that requires the byte
+to stay masked may hold at the view and at no completion). The
+arguments' views at a completion fill an aggregate argument's
+indeterminate bytes and known padding likewise, and every byte of one
+with no layout may take a value (`Mem.argViewsFill`).
+Of the calls whose preparation fails at the memory itself but whose
+placement-free shape holds (`ExtPrepShape`), and that meet the rules'
+other premises (among them a compatible callee with an ABI value for
+every argument and the result, `noAbiTy`, and no aggregate passed to
+a variadic parameter list, `VarAggs`), one whose contract's
+precondition fails at every completion of every shape is undefined
+(`Step.callPreCompUB`), and one whose precondition holds at some
+completion is refused (`CallStep.placeRefused`); a call whose
+preparation succeeds is judged at the shared view as usual
+(`Step.callPreUB`). -/
+def viewCompletion (m : Mem) (c : Nat → BitVec 8) : SharedView :=
+  { m.sharedView with byte := fun a v => m.sharedView.byte a v ∨ (m.UnresolvedAt a ∧ v = c a) }
+
+/-- The shared view does not depend on `extCalls`. -/
+@[simp] theorem sharedView_extCalls (m : Mem) (d : String → Option (Nat × List ExtCall)) :
+    sharedView { m with extCalls := d } = sharedView m := rfl
 
 /-- Nor does a value's presentation. -/
-@[simp] theorem argView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
-    argView { m with extDefs := d } = argView m := by
+@[simp] theorem argView_extCalls (m : Mem) (d : String → Option (Nat × List ExtCall)) :
+    argView { m with extCalls := d } = argView m := by
   funext v; cases v <;> rfl
 
 /-! ### The projected history (#699)
@@ -605,8 +731,11 @@ bytes a return's snapshot is constrained at (`SnapOK`). -/
 def sharedMask (m : Mem) : Nat → Prop := fun a => ∃ b blk base, m.SharedAt a b blk base
 
 /-- `m` after a return to the environment: its mask recorded
-(`Step.retOut`). -/
-def recordRet (m : Mem) : Mem := { m with retMasks := m.retMasks ++ [m.sharedMask] }
+(`Step.retOut`), and the view at the current context's last handoff
+replaced by its own (`handoffViews`, #699): control passes to the
+environment again. -/
+def recordRet (m : Mem) : Mem :=
+  { m with retMasks := m.retMasks ++ [m.sharedMask], handoffViews := m.sharedView :: m.handoffViews.tail }
 
 @[simp] theorem recordRet_blocks (m : Mem) : m.recordRet.blocks = m.blocks := rfl
 @[simp] theorem recordRet_next (m : Mem) : m.recordRet.next = m.next := rfl
@@ -615,12 +744,72 @@ def recordRet (m : Mem) : Mem := { m with retMasks := m.retMasks ++ [m.sharedMas
 @[simp] theorem recordRet_ambRep (m : Mem) : m.recordRet.ambRep = m.ambRep := rfl
 @[simp] theorem recordRet_ambNext (m : Mem) : m.recordRet.ambNext = m.ambNext := rfl
 @[simp] theorem recordRet_constraints (m : Mem) : m.recordRet.constraints = m.constraints := rfl
-@[simp] theorem recordRet_extDefs (m : Mem) : m.recordRet.extDefs = m.extDefs := rfl
+@[simp] theorem recordRet_extCalls (m : Mem) : m.recordRet.extCalls = m.extCalls := rfl
 @[simp] theorem recordRet_vaSlots (m : Mem) : m.recordRet.vaSlots = m.vaSlots := rfl
 @[simp] theorem recordRet_vaLive (m : Mem) : m.recordRet.vaLive = m.vaLive := rfl
 @[simp] theorem recordRet_retMasks (m : Mem) : m.recordRet.retMasks = m.retMasks ++ [m.sharedMask] := rfl
+@[simp] theorem recordRet_handoffViews (m : Mem) :
+    m.recordRet.handoffViews = m.sharedView :: m.handoffViews.tail := rfl
 /-- Recording a mask does not change the shared view. -/
 @[simp] theorem sharedView_recordRet (m : Mem) : m.recordRet.sharedView = m.sharedView := rfl
+
+/-! ### The view at the last handoff (#699, the second view)
+
+A response of the environment may depend on how memory has changed
+since control last passed to it: a decrement of a shared count, a
+callee that must fill a buffer. So the semantics keeps, for each
+context that waits for the environment, the shared view taken when
+control last passed to the environment in it (`handoffViews`): a call
+out and an `asm` block push it as they hand over (`pushView`), their
+response pops it (`popView`), and a return to the environment replaces
+the innermost (`recordRet`). The contracts receive the innermost
+(`lastView`). -/
+
+/-- The view at the current context's last handoff to the environment:
+the innermost of `handoffViews`, or the empty view if there is none (no
+reachable state: startup records the startup view, and the stack of
+views follows the stack of waiting contexts). -/
+def lastView (m : Mem) : SharedView := m.handoffViews.headD SharedView.empty
+
+/-- `m` as a call out or an `asm` block hands control to the
+environment: its view pushed as the new context's. -/
+def pushView (m : Mem) : Mem := { m with handoffViews := m.sharedView :: m.handoffViews }
+
+/-- `m` as the environment's response ends a call out or an `asm`
+block: the ended context's view popped, so the enclosing context's
+is innermost again. -/
+def popView (m : Mem) : Mem := { m with handoffViews := m.handoffViews.tail }
+
+@[simp] theorem pushView_handoffViews (m : Mem) : m.pushView.handoffViews = m.sharedView :: m.handoffViews := rfl
+@[simp] theorem popView_handoffViews (m : Mem) : m.popView.handoffViews = m.handoffViews.tail := rfl
+@[simp] theorem sharedView_pushView (m : Mem) : m.pushView.sharedView = m.sharedView := rfl
+@[simp] theorem sharedView_popView (m : Mem) : m.popView.sharedView = m.sharedView := rfl
+@[simp] theorem lastView_pushView (m : Mem) : m.pushView.lastView = m.sharedView := rfl
+@[simp] theorem lastView_recordRet (m : Mem) : m.recordRet.lastView = m.sharedView := rfl
+/-- A response that ends a context pops the view its handoff pushed. -/
+@[simp] theorem popView_pushView (m : Mem) : m.pushView.popView = m := rfl
+@[simp] theorem pushView_blocks (m : Mem) : m.pushView.blocks = m.blocks := rfl
+@[simp] theorem pushView_next (m : Mem) : m.pushView.next = m.next := rfl
+@[simp] theorem pushView_clock (m : Mem) : m.pushView.clock = m.clock := rfl
+@[simp] theorem pushView_ambChoice (m : Mem) : m.pushView.ambChoice = m.ambChoice := rfl
+@[simp] theorem pushView_ambRep (m : Mem) : m.pushView.ambRep = m.ambRep := rfl
+@[simp] theorem pushView_ambNext (m : Mem) : m.pushView.ambNext = m.ambNext := rfl
+@[simp] theorem pushView_constraints (m : Mem) : m.pushView.constraints = m.constraints := rfl
+@[simp] theorem pushView_extCalls (m : Mem) : m.pushView.extCalls = m.extCalls := rfl
+@[simp] theorem pushView_vaSlots (m : Mem) : m.pushView.vaSlots = m.vaSlots := rfl
+@[simp] theorem pushView_vaLive (m : Mem) : m.pushView.vaLive = m.vaLive := rfl
+@[simp] theorem pushView_retMasks (m : Mem) : m.pushView.retMasks = m.retMasks := rfl
+@[simp] theorem popView_blocks (m : Mem) : m.popView.blocks = m.blocks := rfl
+@[simp] theorem popView_next (m : Mem) : m.popView.next = m.next := rfl
+@[simp] theorem popView_clock (m : Mem) : m.popView.clock = m.clock := rfl
+@[simp] theorem popView_ambChoice (m : Mem) : m.popView.ambChoice = m.ambChoice := rfl
+@[simp] theorem popView_ambRep (m : Mem) : m.popView.ambRep = m.ambRep := rfl
+@[simp] theorem popView_ambNext (m : Mem) : m.popView.ambNext = m.ambNext := rfl
+@[simp] theorem popView_constraints (m : Mem) : m.popView.constraints = m.constraints := rfl
+@[simp] theorem popView_extCalls (m : Mem) : m.popView.extCalls = m.extCalls := rfl
+@[simp] theorem popView_vaSlots (m : Mem) : m.popView.vaSlots = m.vaSlots := rfl
+@[simp] theorem popView_vaLive (m : Mem) : m.popView.vaLive = m.vaLive := rfl
+@[simp] theorem popView_retMasks (m : Mem) : m.popView.retMasks = m.retMasks := rfl
 
 end Mem
 
@@ -644,9 +833,9 @@ snapshot restricted to the mask `m` recorded at that return
 layout witnesses erased as well, `Event.eraseLog (m.histView log)`. -/
 noncomputable def Mem.histView (m : Mem) (log : List Event) : List Event := histViewOf m.retMasks log
 
-/-- The projected history does not depend on `extDefs`. -/
-@[simp] theorem Mem.histView_extDefs (m : Mem) (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) :
-    Mem.histView { m with extDefs := d } = Mem.histView m := rfl
+/-- The projected history does not depend on `extCalls`. -/
+@[simp] theorem Mem.histView_extCalls (m : Mem) (d : String → Option (Nat × List ExtCall)) :
+    Mem.histView { m with extCalls := d } = Mem.histView m := rfl
 
 /-! ### External contracts
 
@@ -716,7 +905,7 @@ of any memory management function, `aligned_alloc` among them, in
 C17).
 A response, and the divergence clause, are judged at the edition
 of the pending call they answer, the one its call was judged at. The
-definition (`type`, `knr`, and the binding it makes, `Mem.extDefs`) is
+definition (`type`, `knr`, and the record of calls, `Mem.extCalls`) is
 not edition-indexed: it is the environment's one definition of the
 symbol, shared by every unit whatever its edition.
 
@@ -742,7 +931,8 @@ structure Contract where
   prototype may then pass an argument of the corresponding signed or
   unsigned type, or a `char *` for a `void *`, with a value both types
   represent (C11 6.5.2.2p6, `ArgExc`), as to a K&R definition of the
-  units. Meaningful only with `type`. -/
+  units. Meaningful only with `type`: without one a call is checked as
+  for an old-style definition (`ExtCallOK`, docs/C-SEMANTICS.md c17-46). -/
   knr : Bool := false
   /-- The units' precondition on a call (`pre std log args V`): given the
   trace of the execution before the call (`log`, as for `allowed`: a
@@ -755,13 +945,19 @@ structure Contract where
   undefined for each placement that exposure may choose at which `pre`
   fails (`Step.callPreUB`), not only when every placement fails. -/
   pre : Std → List Event → List ArgView → SharedView → Prop := fun _ _ _ _ => True
-  /-- The environment's permitted responses: `allowed std log args hist V e`,
+  /-- The environment's permitted responses: `allowed std log args hist V₀ V e`,
   where `V` is the shared view (`Mem.sharedView`) of the memory just
   before the response `e` (the waiting state's: after the operations of
   the call's earlier `envStep` responses), or, for a `callIn`, of the
   memory after the operations the event carries, where its arguments
-  are decoded (`ContractOK`). -/
-  allowed : Std → List Event → List AbiVal → List Event → SharedView → Event → Prop := fun _ _ _ _ _ _ => True
+  are decoded (`ContractOK`), and `V₀` the shared view when control
+  last passed to the environment during the call (`Mem.lastView`, #699):
+  at the call itself, after its arguments were shared, or at the last
+  return of a callback into the units since. So a response can be
+  judged by how the environment has changed shared memory (a decrement
+  that must lower a shared count by one). -/
+  allowed : Std → List Event → List AbiVal → List Event → SharedView → SharedView → Event → Prop :=
+    fun _ _ _ _ _ _ _ => True
   /-- Whether the environment may, after `log` and `hist`, compute
   silently for ever instead of responding (`diverge std log args hist`): an
   obligation of the environment, part of the contract format shared with
@@ -855,7 +1051,7 @@ structure EnvSpec where
   /-- **The top-level caller's contract** (PR 21's third review): which
   responses the environment may make while nothing is pending (no
   external call and no `asm` block: `ContractOK`'s case of the empty
-  stack; `topLevel log V ev`, after the trace `log`, with `V` the shared view): its calls into the units
+  stack; `topLevel log V₀ V ev`, after the trace `log`, with `V` the shared view): its calls into the units
   (`callIn`, with their arguments and operations), and `exit` and
   `abort`. As `Contract.allowed` for the responses during an external
   call and `AsmContract.allowed` for those during an `asm` block, a
@@ -865,12 +1061,14 @@ structure EnvSpec where
   so an exported
   `int f(int x) { return 1 / x; }` is safe in an environment whose
   top-level caller never passes `0` (`C.ContractOK`). It sees memory as
-  `Contract.allowed` does (`topLevel log V ev`, with `V` the shared
+  `Contract.allowed` does (`topLevel log V₀ V ev`, with `V` the shared
   view, `Mem.sharedView`): for a `callIn`, after the operations the
   event carries, so that it can require a valid object behind a pointer
-  argument; for `exit` and `abort`, before theirs. Any response, by
-  default. -/
-  topLevel : List Event → SharedView → Event → Prop := fun _ _ _ => True
+  argument; for `exit` and `abort`, before theirs. `V₀` is the shared
+  view when control last passed to the environment with nothing pending
+  (`Mem.lastView`, #699): at the last return to the top level, or at
+  startup. Any response, by default. -/
+  topLevel : List Event → SharedView → SharedView → Event → Prop := fun _ _ _ _ => True
 
 /-- The most general environment: no contract restricts it, and its
 image's area (`imageArea`) is empty. Its area after a trace

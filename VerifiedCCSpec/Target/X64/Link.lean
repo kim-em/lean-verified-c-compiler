@@ -63,15 +63,28 @@ docs/TARGET-SEMANTICS.md, *Linked programs*.
 
 A single unit is the special case of one text piece holding the unit's
 code, its stubs and the environment's return stub (`Linked.single`,
-`single_exe`, `single_codeLo`, ...; `Spike/LinkedSingle.lean` restates
+`single_exe`, `single_code`, ...; `Spike/LinkedSingle.lean` restates
 `compile_correct` for it).
 
 Out of scope for milestone 3, with their hooks: the GOT, the PLT and TLS
 (`Linked.model` has no GOT slots, PLT entries or TLS blocks, and
 `Linked.exe` resolves no relocation modifier; the checker rejects
-GOT/PLT/TLS relocations), common symbols (`.comm`; tentative definitions
-are compiled as `.bss` definitions), undefined weak references, PIE and
-shared objects (milestone 6), RELRO.
+GOT/PLT/TLS relocations), undefined weak references, PIE and shared
+objects (milestone 6), RELRO.
+
+Common symbols (`.comm`; docs/design/COMMONS.md). `Link.link` ignores
+the form of a definition (`SymDef.form`): it reads every definition as
+regular, at a label of its component (`defNotLabel` refuses an ordinary
+common, which names none), so it is the link of programs without
+commons. `Link.linkWith` is the link with
+commons: it resolves each name as GNU ld does (a strong definition, else
+the common storage of the largest size and alignment, else the first
+weak definition; `expectedResolution`), takes the allocation of each
+common storage as a parameter (`commons`), and places it as split pieces
+(`commonPiecesFor`). Our compiler still emits no common (a tentative
+definition is compiled as a regular, section-backed definition, in the
+section its kind selects, `globalKind`), and the correctness
+statements of `VerifiedCCSpec/Correctness.lean` read `Link.link`.
 -/
 
 namespace VerifiedCC.Target.Link
@@ -113,6 +126,13 @@ structure Piece where
   /-- The load address of its first byte. -/
   base : Nat
   dirs : List SDir
+  /-- The loaded object the piece belongs to, by load order: `0` is the
+  executable, then the shared libraries in lookup order (as
+  `C.LinkImages` numbers images), whatever their addresses. The loader
+  assumption asks the pieces of each object to form one run in address
+  order (`LinkLoaded.images`, `Linked.imageErrors`), which a `Linked`
+  value need not meet; a static link is the one object `0`. -/
+  image : Nat := 0
 
 namespace Piece
 
@@ -149,9 +169,25 @@ def opaquePiece (kind : SecKind) (base size : Nat) (syms : List (Label × Nat)) 
     (acc.1 ++ (if acc.2 < off then [blank (off - acc.2)] else []) ++ [⟨.label l, 0⟩], max acc.2 off)) ([], 0)
   { foreign := true, kind, base, dirs := dirs ++ (if pos < size then [blank (size - pos)] else []) }
 
+/-- **The form of a symbol definition** (docs/design/COMMONS.md, section
+4). A `regular` definition is at a label of its component, where its
+storage or code is. A `common align` definition is a common request
+(`.comm name, size, align`; in the object, `SHN_COMMON` with
+`STT_OBJECT` under GNU `as`'s `--elf-stt-common=no`, or `STT_COMMON`
+under `--elf-stt-common=yes`; which is the default is chosen when `as`
+is configured): it names no label, and the linker allocates one object for all
+the commons of the name, of the largest size and the largest alignment
+requested, unless a strong regular definition preempts them
+(`expectedResolution`). Only `linkWith` reads the form; `link` reads
+every definition as `regular`. -/
+inductive SymDef.Form where
+  | regular
+  | common (align : Nat)
+  deriving DecidableEq, Repr
+
 /-- A symbol a component defines: a label of one of its pieces, with
-global or weak binding (`weak`). Every other label of the component is
-local to it. -/
+global or weak binding (`weak`), or a common request (`form`). Every
+other label of the component is local to it. -/
 structure SymDef where
   name : Label
   weak : Bool := false
@@ -171,6 +207,9 @@ structure SymDef where
   and one our units mention must have one (`LinkError.noArity`), until
   abi-match PR C3 removes the arity checks. -/
   arity : Option Nat := none
+  /-- `regular`, or a common request of alignment `align` and size
+  `size` (`SymDef.Form`; `commonValid`). -/
+  form : SymDef.Form := .regular
   deriving DecidableEq, Repr
 
 /-- A volatile access one of our instructions makes (milestone 4,
@@ -203,6 +242,25 @@ structure Component where
   `Linked.relroKept` for the ones the link keeps, and `X64.Loaded.readOnly`
   for their bounds, which the link does not check. -/
   relro : List (Nat × Nat)
+  /-- For a foreign component, metadata on the non-local symbol names
+  (global, weak or GNU-unique) its objects name and do not define. A
+  foreign component's pieces are opaque (labels and `Link.blank` bytes,
+  `LinkError.notOpaque`), so its `mentions` and `refs` are empty after a
+  successful link; this field keeps those names apart. What it holds is
+  its reader's: for a component built from one input object
+  (`ImageCommons.inputExtSyms`), that input's non-local undefined
+  symbol-table rows, checked against the input
+  (`ImageCommons.extSymsProblems`); for a component the linked-image
+  check builds from the image (`ImageCheck.imageExtSyms`), the
+  non-local names its retained relocations name, less the component's
+  `defs` (docs/TRUST.md, *A foreign component's external names*).
+  Default `[]`; for one of our units it is `[]` and unused (its pieces
+  give `mentions`). The link reads it nowhere, and no current
+  correctness statement uses a foreign component's value: it is for the
+  planned joint statement of an executable with `libc.so` (which
+  foreign objects name the loader's data objects, or a section's
+  `__start_`/`__stop_` bounds). -/
+  extSyms : List Label := []
 
 namespace Component
 
@@ -246,6 +304,141 @@ def ownVols (c : Component) : List (Label × VolAcc) :=
 
 end Component
 
+/-! ## Common definitions and the resolution of a name
+
+docs/design/COMMONS.md, sections 3 and 4. Only `linkWith` reads them;
+`link` reads every definition as `regular`. -/
+
+/-- **A valid common definition** of component `c`: an object (`func =
+false`; `SymDef.func` defaults to `true`, so a common must set it), not
+weak, of positive size, of a positive power-of-two alignment, and with
+no label of its name in `c` (a common names no label: the linker
+allocates its storage). `LinkError.badCommon` refuses any other common,
+ours or foreign, preempted or not. A regular definition is valid here
+(its own checks are `link`'s). GNU `as` and `ld` accept a zero-size
+`.comm`, which the model refuses (no object of the slice has size
+zero). -/
+def SymDef.commonValid (c : Component) (d : SymDef) : Bool :=
+  match d.form with
+  | .regular => true
+  | .common a => !d.weak && !d.func && 0 < d.size && 0 < a && a &&& (a - 1) == 0 && !c.labels.contains d.name
+
+/-- How one input contributes to a name: a strong (`STB_GLOBAL`) or weak
+regular definition, with storage or code in its sections, or a common
+request of a size and an alignment. -/
+inductive Contribution.Form where
+  | strong
+  | weak
+  | common (size align : Nat)
+  deriving DecidableEq, Repr
+
+/-- One input's contribution to a name. -/
+structure Contribution where
+  name : Label
+  form : Contribution.Form
+  func : Bool
+  deriving DecidableEq, Repr
+
+/-- The contribution of a definition: a regular one is `strong` or
+`weak` by its binding, a common one is a request of its size and
+alignment. -/
+def SymDef.contribution (d : SymDef) : Contribution where
+  name := d.name
+  func := d.func
+  form := match d.form with
+    | .regular => if d.weak then .weak else .strong
+    | .common a => .common d.size a
+
+/-- **The contributions of a component**: one per row of `defs`, in
+order, from its definitions' forms. -/
+def Component.contributions (c : Component) : List Contribution := c.defs.map SymDef.contribution
+
+/-- **An input definition**: the component, by its index in link order,
+the name it defines, and which of that component's definitions of the
+name it is (`nth`, from 0, in `Component.defs` order). The identity is
+relative to the name: a definition of another name before it does not
+change it. A foreign component may carry several rows for one name (two
+weak ones, or a weak then a strong); its regular rows of the name all
+name its one label of the name (`linkWith` refuses a foreign component
+with two labels of one name), and keep their own row metadata. -/
+structure InputDefId where
+  comp : Nat
+  name : Label
+  nth : Nat
+  deriving DecidableEq, Repr
+
+/-- **The resolution of a name.** -/
+inductive Resolution where
+  /-- The definition `provider` supplies the storage or code: the unique
+  strong one, or, when the name has neither a strong definition nor a
+  common request, the first weak one. -/
+  | regular (provider : InputDefId)
+  /-- The linker allocates one object for the commons of the name, of
+  the largest size and the largest alignment requested (`linkWith`'s
+  common pieces, in `.bss`). -/
+  | commonStorage (size align : Nat)
+  deriving DecidableEq, Repr
+
+/-- The common requests among the contributions `ds`: each common one's
+size and alignment, in order. -/
+def commonRequests (ds : List (InputDefId × Contribution)) : List (Nat × Nat) :=
+  ds.filterMap fun (_, c) => match c.form with | .common s a => some (s, a) | _ => none
+
+/-- **The resolution static linking gives `n`** among the contributions
+`cs`, each with its input definition, in link order: the unique strong
+definition, else the commons' storage (the largest size and the largest
+alignment, which may come from different requests), else the first weak
+definition. `none` means either that no input defines `n`, or that two
+strong definitions conflict. A weak definition never wins over a
+common. -/
+def expectedResolution (cs : List (InputDefId × Contribution)) (n : Label) : Option Resolution :=
+  let ds := cs.filter (·.2.name == n)
+  match ds.filter (·.2.form == .strong) with
+  | [(d, _)] => some (.regular d)
+  | _ :: _ :: _ => none
+  | [] =>
+    match commonRequests ds with
+    | [] => ds.head?.map fun (d, _) => .regular d
+    | rs => some (.commonStorage (rs.foldl (fun m x => max m x.1) 0) (rs.foldl (fun m x => max m x.2) 0))
+
+/-- The definitions `ds` of the `i`-th component, each with its input
+definition (`InputDefId`), after definitions of the names `seen`: `nth`
+counts the earlier definitions of the same name. -/
+def inputDefsFrom (i : Nat) : List Label → List SymDef → List (InputDefId × SymDef)
+  | _, [] => []
+  | seen, d :: ds => (⟨i, d.name, seen.count d.name⟩, d) :: inputDefsFrom i (d.name :: seen) ds
+
+/-- The definitions of `c`, the `i`-th component, each with its input
+definition (`InputDefId`): `nth` counts `c`'s earlier definitions of
+the same name, so a definition of another name does not change it. -/
+def Component.inputDefs (i : Nat) (c : Component) : List (InputDefId × SymDef) :=
+  inputDefsFrom i [] c.defs
+
+/-- **The input definitions of a link**, in link order: each
+component's (`Component.inputDefs`), by its index in `cs`. -/
+def linkInputs (cs : List Component) : List (InputDefId × SymDef) :=
+  cs.zipIdx.flatMap fun (c, i) => c.inputDefs i
+
+/-- The contributions of the link's inputs, each with its input
+definition: `Component.contributions` of each component, in link
+order. -/
+def linkContributions (cs : List Component) : List (InputDefId × Contribution) :=
+  (linkInputs cs).map fun (x, d) => (x, d.contribution)
+
+/-- **The winning row** of `n` among the input definitions `ins`: the
+row `expectedResolution` names when it resolves `n` to a regular
+provider, else `none` (common storage, no definition, or a conflict). -/
+def winningRow (ins : List (InputDefId × SymDef)) (n : Label) : Option (InputDefId × SymDef) :=
+  match expectedResolution (ins.map fun (x, d) => (x, d.contribution)) n with
+  | some (.regular x) => ins.find? (·.1 == x)
+  | _ => none
+
+/-- **The winning definition of `n`** in the link of `cs` (the resolver
+`linkWith`, `Linked.providerDef` and the arity checks read): the row of
+`linkInputs cs` that `expectedResolution` names. -/
+def winningDef (cs : List Component) (n : Label) : Option (InputDefId × SymDef) :=
+  winningRow (linkInputs cs) n
+
 /-- Why a list of components does not link (as the model's linker sees
 it). -/
 inductive LinkError where
@@ -258,7 +451,10 @@ inductive LinkError where
   | defNotLabel (comp : Nat) (name : Label)
   /-- A label defined twice in the linked program (local labels and static
   symbols of different units must have distinct names; the compiler
-  qualifies them per unit). -/
+  qualifies them per unit). In `linkWith`, a foreign component's
+  repeated label of a name it loses is reported before erasure, which
+  blanks all its labels of that name; one of a name it wins survives
+  erasure and is reported after it (`Linked.wfErrors`). -/
   | duplicateLabel (name : Label)
   /-- The piece at `base` comes after one (the previous in the list)
   whose exclusive end exceeds `base` (an overlap, a decreasing address,
@@ -299,13 +495,26 @@ inductive LinkError where
   review). -/
   | modifier (base : Nat) (m : SymModifier) (name : Label)
   /-- An object one of our units may modify (`Component.writable`)
-  overlaps the `.rodata` hull (`Linked.toImage`):
+  meets the `.rodata` range of a loaded object (`Linked.readOnlyObjects`,
+  `Linked.hulls`, read-only in `Linked.toImage`):
   for instance a non-`const` declaration (C17 6.7.3p7 (N1570's p6),
   6.2.7p2) that a foreign `.rodata` definition satisfies, where a store the source permits
   would fault. A declaration of a `const` object is no entry: lowering
   marks it read-only (`Lower.global`, Integration A), so the units never
   store to it and a foreign `.rodata` definition of it links. -/
   | readOnlyObject (name : Label)
+  /-- A common definition of `name` that is not valid
+  (`SymDef.commonValid`): weak, a function, of size zero, of an
+  alignment that is not a positive power of two, or beside a label of
+  its name in its component (`linkWith` only, before resolution, so a
+  preempted or merged common is checked too). -/
+  | badCommon (name : Label)
+  /-- The common bases of `linkWith` disagree with the resolution: a name
+  whose resolution is common storage has no base, more than one, or one
+  that is not a multiple of the allocation's alignment, or a base is
+  given for a name whose resolution is not common storage (a regular
+  winner, a conflict of strong definitions, or no definition at all). -/
+  | commonBase (name : Label)
   deriving DecidableEq, Repr
 
 /-- **The profile of a link** (PIC PR 5; docs/design/CODE-MODELS.md,
@@ -366,6 +575,20 @@ structure Linked where
   object's, of the stack, only the 16 bytes below it (`Open.footprint`,
   whose other terms count in both). -/
   profile : Profile
+  /-- `linkWith`'s input definitions (`linkInputs`), from which
+  `Linked.resolution` and `Linked.providerDef` read; none for `link`. -/
+  inputs : List (InputDefId × SymDef) := []
+  /-- `linkWith`: for each piece of `pieces`, at the same index, the
+  index of the component it came from (in link order), or `none` for
+  the linker's common pieces (`commonPieces`); none for `link`. -/
+  owners : List (Option Nat) := []
+  /-- `linkWith`: the pieces the linker adds for the common allocations
+  (`commonPiecesFor`), also among `pieces`. -/
+  commonPieces : List Piece := []
+  /-- `linkWith`: the split tails `[lo, hi)`, the foreign suffix of a
+  common allocation whose nonforeign prefix is nonempty (a wholly
+  foreign allocation is not one). -/
+  commonTails : List (Nat × Nat) := []
 
 /-! ## Symbol resolution -/
 
@@ -564,6 +787,27 @@ def hull (k : SecKind) : Nat × Nat :=
   | [] => (0, 0)
   | p :: ps => (p.base, (ps.getLast?.getD p).hi)
 
+/-- The loaded objects of the link (`Piece.image`), each once, in the
+order of their first pieces. -/
+def images : List Nat := (L.pieces.map (·.image)).eraseDups
+
+/-- The pieces of one output section of the loaded object `i`. -/
+def ofKindIn (i : Nat) (k : SecKind) : List Piece := L.pieces.filter fun p => p.image == i && p.kind == k
+
+/-- The address range an output section of the loaded object `i` spans,
+from its first piece to the end of its last (none without pieces). -/
+def hullIn (i : Nat) (k : SecKind) : Option (Nat × Nat) :=
+  match L.ofKindIn i k with
+  | [] => none
+  | p :: ps => some (p.base, (ps.getLast?.getD p).hi)
+
+/-- The ranges an output section spans, one per loaded object with pieces
+of it (`hullIn`), in the order of the objects' first pieces in the list.
+When the pieces are in address order without overlap (`wfErrors`) and
+each object's pieces form one run (`imageErrors`), no range holds a piece
+of another object. -/
+def hulls (k : SecKind) : List (Nat × Nat) := L.images.filterMap (L.hullIn · k)
+
 /-- **The link model** (the asm library's `LinkModel`) of a non-PIC static
 link: nothing is indirect (no name is preemptible at run time: the link
 unit is the whole executable), every name binds to the address of its
@@ -641,7 +885,9 @@ def dirBytes (d : SDir) (a : Nat) : Option (List UInt8) :=
 
 /-- **Well-formedness of a linked program** (decidable; `[]` when well
 formed): of each two consecutive pieces, the first ends at or before
-the second's base (address order, no overlap) and its kind's
+the second's base (address order, no overlap), and, when both belong to
+one loaded object (`Piece.image`; that the pieces of each object form one
+run is `imageErrors`, a separate check), its kind's
 `SecKind.rank` is at most the second's (`.text` and `.rodata`, of one
 rank, then `.data`, `.bss`; the kinds of pieces, not ELF output
 sections: a foreign `.init` or `.plt` gives `.text` pieces), each
@@ -657,7 +903,8 @@ INTEGER-class parameters), and no directive uses a relocation modifier (`sym@MOD
 PLT or TLS, and `Linked.exe` resolves none; PR 10's third review). -/
 def wfErrors : List LinkError :=
   let order := (L.pieces.zip L.pieces.tail).filterMap fun (p, q) =>
-    if p.hi ≤ q.base ∧ p.kind.rank ≤ q.kind.rank then none else some (LinkError.layout q.base)
+    if p.hi ≤ q.base ∧ (p.image = q.image → p.kind.rank ≤ q.kind.rank) then none
+    else some (LinkError.layout q.base)
   let high := if L.pieces.all (·.hi ≤ 2 ^ 47) then [] else [LinkError.tooHigh]
   let labels := L.pieces.flatMap Piece.labels
   let dups := (labels.zipIdx.filter fun (l, i) => (labels.take i).contains l).map (LinkError.duplicateLabel ·.1)
@@ -681,6 +928,32 @@ def wfErrors : List LinkError :=
     p.dirs.flatMap fun d => (Directive.symMods d.directive).map fun (m, l) => LinkError.modifier p.base m l
   order ++ high ++ dups ++ content ++ opq ++ arity ++ mods
 
+/-- `imageErrors` of the pieces after those whose loaded objects' runs
+are `done`, after the errors `acc` found before them, most recent first:
+of each two consecutive pieces of different objects, the second's object
+has no earlier run. One tail-recursive pass, so a long list does not grow
+the stack (issue #117). -/
+def runErrors (done : List Nat) (acc : List LinkError) : List Piece → List LinkError
+  | p :: q :: ps =>
+    runErrors (if p.image = q.image then done else p.image :: done)
+      (if p.image ≠ q.image ∧ q.image ∈ done then LinkError.layout q.base :: acc else acc) (q :: ps)
+  | _ => acc.reverse
+
+/-- **The loaded objects do not interleave** (decidable; `[]` when they
+do not): in address order, the pieces of each loaded object
+(`Piece.image`) form one run, so once a run of an object ends no later
+piece belongs to it. With `wfErrors`' order check (section order between
+consecutive pieces of one object), each object's pieces are in section
+order, and the `.text` range of each object (`hulls`) holds no other
+object's piece. The objects' numbers are their load order, not their
+address order: a library may lie below the executable. `Link.link`
+does not ask it (its components' pieces may carry any objects); the
+loader assumption does (`LinkLoaded.images`), and the linked-image
+check refuses a supplied linked model that fails it (the driver today
+builds its model from one ELF file; it does not yet combine an
+executable with its libraries). -/
+def imageErrors : List LinkError := runErrors [] [] L.pieces
+
 /-- The loader's stack: the guard `[guardLo, stackLo)` and the stack
 `[stackLo, top)`. -/
 structure Stack where
@@ -690,21 +963,21 @@ structure Stack where
 
 /-- **The process image of a linked program**: its executable, the
 foreign functions our units call as the boundary's externals, our
-exported functions, the environment's return label, the `.text` range as
-the code, the `.rodata` range as read-only data (the hull of the
-`.rodata` pieces, gaps included: docs/C-SEMANTICS.md, *Restrictions*,
-12), with `relro`, and the loader's stack. -/
+exported functions, the environment's return label, the `.text` range of
+each loaded object as the code (`hulls`), the `.rodata` range of each as
+read-only data (the hull of its `.rodata` pieces, gaps included:
+docs/C-SEMANTICS.md, *Restrictions*, 12), with `relro`, and the loader's
+stack. -/
 def toImage (st : Stack) : Image where
   exe := L.exe
   extArity g := L.externs.lookup g
   exported f := f ∈ L.exported
   envRet := L.envRet
-  codeLo := (L.hull .text).1
-  codeHi := (L.hull .text).2
+  code := L.hulls .text
   guardLo := st.guardLo
   stackLo := st.stackLo
   top := st.top
-  readOnly := (if L.ofKind .rodata = [] then [] else [L.hull .rodata]) ++ L.relro
+  readOnly := L.hulls .rodata ++ L.relro
 
 /-- **The process image of a linked program of profile `prof`**
 (`Profile`): `toImage`, with no exported function for a shared object.
@@ -807,29 +1080,69 @@ theorem Linked.writableExtents_eq (L : Linked) (cs : List Component) :
     · simp [Linked.labelFrom]
     · simp only [← Linked.pieceIndex_eq, Linked.labelIndex_get, Std.TreeMap.getElem?_emptyc, Option.none_or]
 
-/-- The first filter of `Linked.relroKept`: the candidates that meet no
-other component's piece. -/
+/-- The candidates `link` passes to `Linked.relroKept`: the nonempty
+ranges that meet no other component's piece (an empty or reversed range
+is dropped). -/
 def Linked.relroCandidates (cs : List Component) : List (Nat × Nat) :=
   cs.zipIdx.flatMap fun (c, i) => c.relro.filter fun (lo, hi) =>
     lo < hi &&
       !(cs.zipIdx.any fun (c', j) => j != i && c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi)
 
+/-- The candidates `linkWith` passes to `Linked.relroKept`
+(docs/design/COMMONS.md, section 4): the nonempty ranges that meet
+no nonempty piece of another component that is not foreign
+(`Component.foreign`, the placed owner's classification, whatever the
+input piece's own flag) and no nonforeign common piece of the link
+(`cps`, `Linked.commonPieces`). Pieces of other foreign components do
+not drop a candidate: GNU ld puts several inputs' `.data.rel.ro`
+contributions in one `PT_GNU_RELRO` range, and all of them are the
+environment's storage. -/
+def Linked.relroCandidatesWith (cs : List Component) (cps : List Piece) : List (Nat × Nat) :=
+  cs.zipIdx.flatMap fun (c, i) => c.relro.filter fun (lo, hi) =>
+    lo < hi &&
+      !(cs.zipIdx.any fun (c', j) => j != i && !c'.foreign &&
+        c'.pieces.any fun p => p.base < p.hi && lo < p.hi && p.base < hi) &&
+      !(cps.any fun p => !p.foreign && p.base < p.hi && lo < p.hi && p.base < hi)
+
 /-- **The candidate ranges the link keeps** (docs/design/CODE-MODELS.md,
-D5). The image check refuses an image whose model dropped one
-(`ImageCheck.modelWith`). The extents are computed only when a candidate
+D5), of the candidates `rs` the first filter leaves
+(`Linked.relroCandidates` for `link`, `Linked.relroCandidatesWith` for
+`linkWith`): those that meet no object our units may modify. The image
+check refuses an image whose model, built by `link`, dropped one
+(`ImageCheck.modelWith`); the check's use of `linkWith` is PR 2's
+(#1068). The extents are computed only when a candidate
 remains; `relroKept_eq` states the filter. -/
-def Linked.relroKept (cs : List Component) (L : Linked) : List (Nat × Nat) :=
-  match Linked.relroCandidates cs with
+def Linked.relroKept (rs : List (Nat × Nat)) (cs : List Component) (L : Linked) : List (Nat × Nat) :=
+  match rs with
   | [] => []
   | rs =>
     let ws := L.writableExtents cs
     rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a
 
-theorem Linked.relroKept_eq (cs : List Component) (L : Linked) :
-    Linked.relroKept cs L =
-      (Linked.relroCandidates cs).filter fun (lo, hi) => (L.writableExtents cs).all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a := by
+theorem Linked.relroKept_eq (rs : List (Nat × Nat)) (cs : List Component) (L : Linked) :
+    Linked.relroKept rs cs L =
+      rs.filter fun (lo, hi) => (L.writableExtents cs).all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a := by
   unfold Linked.relroKept
   split <;> simp_all
+
+/-- **The objects our units may modify that lie in read-only data**
+(`LinkError.readOnlyObject`): those with an address `a` whose extent
+`[a, a + n)` is not entirely below or entirely above some `.rodata` range
+(`Linked.hulls .rodata`: one for each loaded object with `.rodata`
+pieces, as `Linked.toImage` maps them read-only). Not one hull over all
+the pieces: when two objects both have `.rodata`, the lower object's
+`.data` lies between the two ranges, and an object there passes this
+check (B(iv)a; the kept RELRO ranges are `Linked.relroKept`'s). With one
+loaded object the one range is `Linked.hull .rodata`. -/
+def Linked.readOnlyObjects (L : Linked) (cs : List Component) : List LinkError :=
+  if L.ofKind .rodata = [] then [] else
+    let ro := L.hulls .rodata
+    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
+      match L.addr l with
+      | some a =>
+        if ro.all fun r => a.toBitVec.toNat + n ≤ r.1 ∨ r.2 ≤ a.toBitVec.toNat then none
+        else some (LinkError.readOnlyObject l)
+      | none => none
 
 /-- **A label of no directive of `ds`** (PIC PR 5): underscores, one
 more than the lengths of all of `ds`'s labels together, so longer than
@@ -876,7 +1189,8 @@ stuck). The names are all those mentioned (`Component.mentions`), not
 only the undefined ones (`Component.refs`): a unit's call of a weak
 function it defines itself binds to the foreign winner when that
 definition loses (PR 18's third review). No object our units may modify
-overlaps the `.rodata` hull (`LinkError.readOnlyObject`). A link that
+meets the `.rodata` range of a loaded object (`Linked.readOnlyObjects`,
+`LinkError.readOnlyObject`). A link that
 succeeds keeps `Linked.relroKept` of the candidate ranges. Fails with
 every error found, including those of `Linked.wfErrors`. -/
 def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
@@ -905,17 +1219,12 @@ def link (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Excep
     | some (i, d) =>
       if (cs[i]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l) else none
     | none => none
-  let roObj := if L.ofKind .rodata = [] then [] else
-    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
-      match L.addr l with
-      | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
-        else some (LinkError.readOnlyObject l)
-      | none => none
+  let roObj := L.readOnlyObjects cs
   let errs := multi ++ undef ++ notLabel ++ noArity ++ L.wfErrors ++ env ++ roObj
   -- No check above reads `relro`.
   if errs.isEmpty then
-    .ok { L with relro := Linked.relroKept cs L, envRet := if prof == .lib then freshLabel L.exe.program else envRet }
+    let relro := Linked.relroKept (Linked.relroCandidates cs) cs L
+    .ok { L with relro, envRet := if prof == .lib then freshLabel L.exe.program else envRet }
   else .error errs
 
 /-- **A shared object's return label resolves nowhere** (PIC PR 5): so
@@ -933,6 +1242,222 @@ theorem link_lib_envRet {cs : List Component} {envRet : Label} {L : Linked}
   rw [key _ _ _ h]
   exact labelFrom_freshLabel _ _
 
+/-! ## The link with commons (docs/design/COMMONS.md, section 4)
+
+`linkWith commons` is the common-aware link. It reads each definition's
+form (`SymDef.Form`) and resolves every name by `expectedResolution`
+over the components' contributions (`linkContributions`); `commons`
+gives the base of each common allocation. `link` is unchanged beside
+it: it reads every definition as `regular`, and on inputs with no
+common-form definition and at most one label of each name per foreign
+component, `linkWith []` gives the same pieces and boundary, and a
+resolution that agrees with `link`'s `winner` (`link`'s own
+`Linked.resolution` is `none`, as it keeps no input definitions;
+`LinkWithFacts.linkWith_nil_of_link`). -/
+
+/-- The invalid common definitions of `cs` (`SymDef.commonValid`), in
+link order: `linkWith` refuses them before resolution, so a preempted or
+merged common is checked too. -/
+def badCommons (cs : List Component) : List LinkError :=
+  cs.flatMap fun c => (c.defs.filter fun d => !d.commonValid c).map (LinkError.badCommon ·.name)
+
+/-- The second and later occurrences of each label of `ls`. -/
+def dupLabels (ls : List Label) : List Label :=
+  (ls.zipIdx.filter fun (l, i) => (ls.take i).contains l).map (·.1)
+
+/-- Whether the `i`-th component of `cs` keeps its label of `l`, when it
+defines `l` by a regular row: exactly when its row of `l` wins
+(`expectedResolution`), so erasure is per component and name, and a
+component whose row wins keeps its one label of the name whatever its
+other rows of it. A common allocation's label is the linker's
+(`commonPiecesFor`), so every regular row of a common-storage name loses.
+When two strong definitions conflict (`multiplyDefined`), the first
+strong one's component keeps it, as in `link`. -/
+def keepsLabel (cs : List Component) (i : Nat) (l : Label) : Bool :=
+  match expectedResolution (linkContributions cs) l with
+  | some (.regular x) => x.comp == i
+  | some (.commonStorage ..) => false
+  | none =>
+    match (defsOf cs l).find? fun d => d.2.form == .regular && !d.2.weak with
+    | some (j, _) => j == i
+    | none => true
+
+/-- `linkWith`'s erasure (`erase`, by `keepsLabel`): each label of a name
+the component defines by a regular row is blanked, keeping its size,
+unless the component's row of it wins. The piece takes its component's
+classification (`Component.foreign`). -/
+def eraseWith (cs : List Component) (i : Nat) (p : Piece) (c : Component) : Piece :=
+  { p with
+    foreign := c.foreign
+    dirs := p.dirs.map fun d => match d.directive with
+      | .label l =>
+        if c.defs.any (fun e => e.name == l && e.form == .regular) && !keepsLabel cs i l then
+          ⟨.byteArray ByteArray.empty, d.size⟩
+        else d
+      | _ => d }
+
+/-- The names of `cs` that resolve to common storage, with the
+allocation's size and alignment, in the order of their first
+definition. -/
+def commonResolved (cs : List Component) : List (Label × Nat × Nat) :=
+  ((cs.flatMap (·.defs)).map (·.name)).eraseDups.filterMap fun n =>
+    match expectedResolution (linkContributions cs) n with
+    | some (.commonStorage s a) => some (n, s, a)
+    | _ => none
+
+/-- The largest size a common of a nonforeign component requests for
+`n`, `0` if none: the source's extent of the allocation. -/
+def ourCommonSize (cs : List Component) (n : Label) : Nat :=
+  ((cs.filter (!·.foreign)).flatMap (·.defs)).foldl
+    (fun m d => if d.name == n && d.form != .regular then max m d.size else m) 0
+
+/-- **The pieces of a common allocation** of `n`, of size `s`, at base
+`b`, whose first `o` bytes are our units' (`ourCommonSize`): if `o > 0`,
+the nonforeign `.bss` piece `[b, b + o)` labelled `n` at `b`, our C
+object's storage; if `o < s`, the foreign opaque `.bss` piece of the rest:
+when `o = 0` the whole allocation, labelled `n`; otherwise the split
+tail `[b + o, b + s)`, unlabelled. The bytes past the source's extent,
+and a foreign-only common's storage, are the environment's. -/
+def commonPiecesFor (n : Label) (s o b : Nat) : List Piece :=
+  (if 0 < o then [{ foreign := false, kind := .bss, base := b, dirs := [⟨.label n, 0⟩, blank o] }] else []) ++
+  (if o < s then
+    [if o = 0 then { foreign := true, kind := .bss, base := b, dirs := [⟨.label n, 0⟩, blank s] }
+     else { foreign := true, kind := .bss, base := b + o, dirs := [blank (s - o)] }]
+   else [])
+
+/-- The split tail of a common allocation (`commonPiecesFor`): the
+foreign suffix `[b + o, b + s)` when the nonforeign prefix is nonempty
+and shorter than the allocation. -/
+def commonTailFor (s o b : Nat) : List (Nat × Nat) :=
+  if 0 < o && o < s then [(b + o, b + s)] else []
+
+/-- The common allocations of `cs` with bases `commons`: each name that
+resolves to common storage and has exactly one base, with its size, our
+units' extent (`ourCommonSize`) and its base. -/
+def commonAllocs (commons : List (Label × Nat)) (cs : List Component) : List (Label × Nat × Nat × Nat) :=
+  (commonResolved cs).filterMap fun (n, s, _) =>
+    match commons.filter (·.1 == n) with
+    | [(_, b)] => some (n, s, ourCommonSize cs n, b)
+    | _ => none
+
+/-- **The common bases' errors** (`LinkError.commonBase`): a name that
+resolves to common storage with no base, more than one, or one that is
+not a multiple of the allocation's alignment; and each name with a base
+whose resolution is not common storage (a regular winner, a conflict of
+strong definitions, or no definition). -/
+def commonBaseErrors (commons : List (Label × Nat)) (cs : List Component) : List LinkError :=
+  ((commonResolved cs).filterMap fun (n, _, a) =>
+    match commons.filter (·.1 == n) with
+    | [(_, b)] => if b % a == 0 then none else some (LinkError.commonBase n)
+    | _ => some (LinkError.commonBase n)) ++
+  ((commons.map (·.1)).eraseDups.filterMap fun n =>
+    if (commonResolved cs).any (·.1 == n) then none else some (LinkError.commonBase n))
+
+/-- **The link with commons**, as the model sees it (docs/design/COMMONS.md,
+section 4). Every common definition is checked first (`badCommons`): if
+one is invalid, those are the errors. Then, as `link` does, but with the
+resolution `expectedResolution` of the components' contributions (the
+unique strong regular definition, else common storage, else the first
+weak definition) in place of `winner`:
+* `multiplyDefined` for two strong regular definitions of a name
+  (unequal common requests merge); `undefinedRef` for a name one of our
+  units refers to that no input defines (a conflict is
+  `multiplyDefined`, not `undefinedRef`); `defNotLabel` for each regular
+  definition, losers included, that names no label of its component (a
+  common names none);
+* a foreign component with two labels of one name is refused before
+  erasure (`duplicateLabel`): same-name rows of a foreign component share
+  its one label. Each repeated occurrence is reported once: here when
+  the component loses the name, so erasure blanks all its labels of it
+  (and `Linked.wfErrors` cannot see them), else, when it wins and they
+  survive, by `Linked.wfErrors` after erasure;
+* the common bases must match the resolution (`commonBaseErrors`); each
+  allocation is added as the pieces `commonPiecesFor`
+  (`Linked.commonPieces`, its split tail in `Linked.commonTails`), placed
+  with the components' pieces and checked by the same layout rules
+  (`Linked.wfErrors`);
+* erasure is per component and name (`eraseWith`, `keepsLabel`);
+* the boundary and the symbols are the winning rows' (`winningDef`): the
+  foreign functions with an arity, our functions, and, for each
+  allocation, the output symbol `{ name := n, weak := false, func :=
+  false, size := s }`; `noArity` and `arity` read the winning row;
+* each placed piece keeps its component's index (`Linked.owners`), and
+  the link keeps its input definitions (`Linked.inputs`, read by
+  `Linked.resolution` and `Linked.providerDef`);
+* the RELRO candidates are `Linked.relroCandidatesWith`, then
+  `relroKept`'s writable-extent filter.
+Fails with every error found, including those of `Linked.wfErrors`. -/
+def linkWith (commons : List (Label × Nat)) (cs : List Component) (envRet : Label) (prof : Profile := .exe) :
+    Except (List LinkError) Linked :=
+  let bad := badCommons cs
+  if !bad.isEmpty then .error bad else
+  let names := (cs.flatMap (·.defs)).map (·.name) |>.eraseDups
+  let multi := names.filterMap fun l =>
+    if ((defsOf cs l).filter fun d => d.2.form == .regular && !d.2.weak).length ≤ 1 then none
+    else some (LinkError.multiplyDefined l)
+  let undef := cs.zipIdx.flatMap fun (c, i) =>
+    if c.foreign then [] else (c.refs.eraseDups.filter fun l => (defsOf cs l).isEmpty).map (LinkError.undefinedRef i)
+  let notLabel := cs.zipIdx.flatMap fun (c, i) =>
+    (c.defs.filter fun d => d.form == .regular && d.name ∉ c.labels).map fun d => LinkError.defNotLabel i d.name
+  let twoLabels := cs.zipIdx.flatMap fun (c, i) => if c.foreign then
+      ((dupLabels c.labels).filter fun l => c.defs.any (fun e => e.name == l && e.form == .regular) && !keepsLabel cs i l).map
+        LinkError.duplicateLabel
+    else []
+  let baseErrs := commonBaseErrors commons cs
+  let allocs := commonAllocs commons cs
+  let cps := allocs.flatMap fun (n, s, o, b) => commonPiecesFor n s o b
+  let placed := sortBy (·.1.base)
+    ((cs.zipIdx.flatMap fun (c, i) => c.pieces.map fun p => (eraseWith cs i p c, some i)) ++ cps.map (·, none))
+  let wins := names.filterMap fun l =>
+    (winningDef cs l).map fun (x, d) => ((cs[x.comp]?.map Component.foreign).getD true, d)
+  let L : Linked :=
+    { pieces := placed.map (·.1)
+      externs := wins.filterMap fun (f, d) => if f && d.func then d.arity.map (d.name, ·) else none
+      exported := wins.filterMap fun (f, d) => if !f && d.func then some d.name else none
+      envRet
+      symbols := names.filterMap fun l =>
+        match winningDef cs l with
+        | some (_, d) => some d
+        | none =>
+          match expectedResolution (linkContributions cs) l with
+          | some (.commonStorage s _) => some { name := l, weak := false, func := false, size := s }
+          | _ => none
+      vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
+      relro := []
+      profile := prof
+      inputs := linkInputs cs
+      owners := placed.map (·.2)
+      commonPieces := cps
+      commonTails := allocs.flatMap fun (_, s, o, b) => commonTailFor s o b }
+  let env := if prof == .lib || L.pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
+    else [LinkError.envRet envRet]
+  let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
+    match winningDef cs l with
+    | some (x, d) =>
+      if (cs[x.comp]?.map Component.foreign).getD true && d.func && d.arity.isNone then some (LinkError.noArity l)
+      else none
+    | none => none
+  let roObj := L.readOnlyObjects cs
+  let errs := multi ++ undef ++ notLabel ++ twoLabels ++ baseErrs ++ noArity ++ L.wfErrors ++ env ++ roObj
+  if errs.isEmpty then
+    let relro := Linked.relroKept (Linked.relroCandidatesWith cs cps) cs L
+    .ok { L with relro, envRet := if prof == .lib then freshLabel L.exe.program else envRet }
+  else .error errs
+
+/-- **The resolution of `n` in a link with commons**: the
+`expectedResolution` of its input definitions' contributions
+(`Linked.inputs`, which `linkWith` sets to `linkInputs`; `none` for
+every name of a `link`). -/
+def Linked.resolution (L : Linked) (n : Label) : Option Resolution :=
+  expectedResolution (L.inputs.map fun (x, d) => (x, d.contribution)) n
+
+/-- **The provider's input definition** of `n`: the row of
+`Linked.inputs` that `Linked.resolution` names when it is `regular`
+(`winningRow`), with its own size, kept apart from the output symbol
+row (`Linked.symbols`). -/
+def Linked.providerDef (L : Linked) (n : Label) : Option SymDef :=
+  (winningRow L.inputs n).map (·.2)
+
 /-! ## The loader assumption for a linked program -/
 
 /-- **The initial data memory of a linked program** (`mem`, byte by byte;
@@ -949,7 +1474,8 @@ structure InitMem (L : Linked) (mem : Nat → Option (BitVec 8)) : Prop where
   zero : ∀ p ∈ L.pieces, p.foreign = false → p.kind = .bss → ∀ a, p.base ≤ a → a < p.hi → mem a = some 0
 
 /-- **The loader assumption for a linked program** of profile `prof`
-(`Profile`, an executable by default): it is well formed, the
+(`Profile`, an executable by default): it is well formed, its loaded
+objects do not interleave, the
 loader assumption of its image holds (`X64.Loaded` of `Linked.toImageAs`: code unmapped as data,
 guard unmapped, stack mapped, read-only data outside the stack, the
 boundary's addresses), and the initial data memory is the linked
@@ -959,6 +1485,9 @@ bytes of a produced image (`check_initMem`); mapping those bytes is the
 loader's part (docs/TRUST.md). -/
 structure LinkLoaded (L : Linked) (st : Linked.Stack) (s₀ : MachineState) (prof : Profile := .exe) : Prop where
   wf : L.wfErrors = []
+  /-- The loaded objects do not interleave (`Linked.imageErrors`). A
+  static link, whose pieces are all of object `0`, meets it. -/
+  images : L.imageErrors = []
   loaded : Loaded (L.toImageAs prof st) s₀
   init : InitMem L (byte s₀.data.dmem)
   /-- **The program's pieces lie above address 0 and apart from the
@@ -1010,10 +1539,9 @@ theorem single_size (code : Program) [l : Kraken.WellFormedLayout code] :
 /-- The single unit's code range is its code. -/
 theorem single_code (code : Program) [l : Kraken.WellFormedLayout code] (externs : List (Label × Nat))
     (exported : List Label) (envRet : Label) (st : Linked.Stack) :
-    ((Linked.single code externs exported envRet).toImage st).codeLo = l.start.toBitVec.toNat ∧
-      ((Linked.single code externs exported envRet).toImage st).codeHi =
-        l.start.toBitVec.toNat + Kraken.Program.size code :=
-  ⟨rfl, congrArg (l.start.toBitVec.toNat + ·) (single_size code)⟩
+    ((Linked.single code externs exported envRet).toImage st).code =
+      [(l.start.toBitVec.toNat, l.start.toBitVec.toNat + Kraken.Program.size code)] :=
+  congrArg (fun n => [(l.start.toBitVec.toNat, l.start.toBitVec.toNat + n)]) (single_size code)
 
 /-- The single unit has no read-only data. -/
 theorem single_readOnly (code : Program) [Kraken.WellFormedLayout code] (externs : List (Label × Nat))

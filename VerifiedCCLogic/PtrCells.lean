@@ -17,11 +17,13 @@ read of a pointer object is `ptrCellAt` (`VerifiedCCLogic/Cells.lean`).
   (`storeMem`) is its case of integer bytes at offset 0
   (`storeMem_eq_setMem`), a pointer store (`storePtrMem`) its case of
   `ptrFrags`. It changes no other block (`setMem_blocks_ne`), nor a
-  block's size, alignment, liveness, kind or volatile ranges (the
-  `Block.volatile` field; the bytes written are written, volatile or
-  not: the slot hypotheses keep C's accesses off volatile bytes), so a read's
-  checks are as before (`cellAt_setMem`, `slotAt_setMem`); a read of
-  another block sees what it saw (`shapeOf_setMem_ne`).
+  block's size, alignment, liveness, kind or declared type (so its
+  volatile bits; the bytes written are written, volatile or not: the
+  slot hypotheses keep C's accesses off volatile bits: `SameMeta`,
+  `sameMeta_setMem`), so a read's checks are as before (`cellAt_setMem`,
+  `ReadAt.of_sameMeta`, `SlotAt.of_sameMeta`); a read of another block
+  sees what it saw (`shapeOf_setMem_ne`). Revealing addresses keeps the
+  same (`sameMeta_revealMore`).
 * `SlotAt m b off n al`: block `b` is a live, writable object holding
   `n` bytes at offset `off`, read and written at alignment `al`
   (`ReadOK`), whatever they hold; a variable's cell (`CellAt`) is its
@@ -55,7 +57,7 @@ def setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) : Mem :=
 
 /-- An integer store is a byte write. -/
 theorem storeMem_eq_setMem (m : Mem) (b : BlockId) (n : Nat) (v : Int) :
-    storeMem m b n v = setMem m b 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int) := rfl
+    storeMem m b n v = setMem m b 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int) := rfl
 
 section
 variable {m : Mem} {b : BlockId} {off : Nat} {bs : List AByte}
@@ -85,7 +87,7 @@ theorem setMem_eq : setMem m b off bs = { m with blocks := (setMem m b off bs).b
 @[simp] theorem setMem_clock : (setMem m b off bs).clock = m.clock := by unfold setMem; split <;> rfl
 @[simp] theorem setMem_constraints : (setMem m b off bs).constraints = m.constraints := by
   unfold setMem; split <;> rfl
-@[simp] theorem setMem_extDefs : (setMem m b off bs).extDefs = m.extDefs := by unfold setMem; split <;> rfl
+@[simp] theorem setMem_extCalls : (setMem m b off bs).extCalls = m.extCalls := by unfold setMem; split <;> rfl
 
 theorem setMem_none {b' : BlockId} (hb : m.blocks b' = none) : (setMem m b off bs).blocks b' = none := by
   rw [setMem_blocks]; split
@@ -124,7 +126,7 @@ theorem cellAt_setMem {b' : BlockId} {n al : Nat} (h : CellAt m b' n al) : CellA
   obtain ⟨blk, hb, hok⟩ := h
   by_cases e : b' = b
   · subst e
-    exact ⟨_, setMem_blocks_self hb, by simpa [CellOK, Mem.setBytes] using hok⟩
+    exact ⟨_, setMem_blocks_self hb, by simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
   · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hok⟩
 
 /-- The block, its bytes `bs` written back over what a write left
@@ -161,15 +163,15 @@ theorem getBytes_setBytes_at (blk : Block) (off : Nat) (bs : List AByte) :
 
 /-! ### Slots -/
 
-/-- **A writable slot**: block `b` is a live, writable object holding
-`n` bytes at offset `off`, accessed at alignment `al` (`ReadOK`),
-whatever its bytes hold. -/
+/-- **A writable slot**: block `b` is a live object holding `n` bytes at
+offset `off`, accessed at alignment `al` (`ReadOK`), whatever its bytes
+hold, all of whose bits may be modified (`Block.WritableBytes`). -/
 def SlotAt (m : Mem) (b : BlockId) (off n al : Nat) : Prop :=
-  ∃ blk, m.blocks b = some blk ∧ ReadOK blk off n al ∧ blk.isWritable = true
+  ∃ blk, m.blocks b = some blk ∧ ReadOK blk off n al ∧ blk.WritableBytes off n
 
 theorem readOK_of_cellOK {blk : Block} {n al : Nat} (h : CellOK blk n al) : ReadOK blk 0 n al :=
   ⟨h.1, h.2.1, by simp [Block.isObject, h.2.2.1], by simpa using h.2.2.2.1, h.2.2.2.2.1, Nat.dvd_zero _,
-    h.2.2.2.2.2.1, h.2.2.2.2.2.2⟩
+    h.2.2.2.2.2.1, h.2.2.2.2.2.2.1⟩
 
 /-- **A readable slot**: as `SlotAt`, but the block may be read-only (a
 `const` object, which only its initialisation writes, C17 6.7.3p6 and
@@ -188,30 +190,65 @@ theorem CellAt.readAt {m : Mem} {b : BlockId} {n al : Nat} (h : CellAt m b n al)
 /-- A variable's cell is a slot at offset 0. -/
 theorem slotAt_of_cellAt {m : Mem} {b : BlockId} {n al : Nat} (h : CellAt m b n al) : SlotAt m b 0 n al := by
   obtain ⟨blk, hb, hok⟩ := h
-  exact ⟨blk, hb, readOK_of_cellOK hok, by simp [Block.isWritable, hok.2.2.1]⟩
+  exact ⟨blk, hb, readOK_of_cellOK hok,
+    writableBytes_of_blockConstFree (by simp [Block.isWritable, hok.2.2.1]) hok.2.2.2.2.2.2.2 _ _⟩
 
-theorem slotAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : List AByte}
-    (h : SlotAt m b' off' n al) : SlotAt (setMem m b off bs) b' off' n al := by
-  obtain ⟨blk, hb, hok, hw⟩ := h
-  by_cases e : b' = b
-  · subst e
-    exact ⟨_, setMem_blocks_self hb, by simpa [ReadOK, Block.isObject, Mem.setBytes] using hok,
-      by simpa [Block.isWritable, Mem.setBytes] using hw⟩
-  · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hok, hw⟩
+/-- **Block `b` keeps what `ReadOK` and writability check** from `m` to
+`m'`: its size, alignment, liveness, kind and declared type (so its
+volatile bits), its contents free to change. -/
+def SameMeta (m m' : Mem) (b : BlockId) : Prop :=
+  ∀ blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size ∧
+    blk'.align = blk.align ∧ blk'.alive = blk.alive ∧ blk'.kind = blk.kind ∧ blk'.ty = blk.ty
 
-theorem slotAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {off n al : Nat}
+theorem ReadAt.of_sameMeta {m m' : Mem} {b : BlockId} {off n al : Nat} (h : SameMeta m m' b)
+    (hr : ReadAt m b off n al) : ReadAt m' b off n al := by
+  obtain ⟨blk, hb, hok⟩ := hr
+  obtain ⟨blk', hb', e1, e2, e3, e4, e5⟩ := h blk hb
+  exact ⟨blk', hb', by simpa [ReadOK, Block.isObject, blockVolFree, e1, e2, e3, e4, e5] using hok⟩
+
+/-- `ReadAt.of_sameMeta`, with the writability the kind and declared type give. -/
+theorem SlotAt.of_sameMeta {m m' : Mem} {b : BlockId} {off n al : Nat} (h : SameMeta m m' b)
     (hs : SlotAt m b off n al) : SlotAt m' b off n al := by
   obtain ⟨blk, hb, hok, hw⟩ := hs
-  have := shapeOf_revealMore h b
-  rcases shapeOf_eq this with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, e5, -⟩
+  obtain ⟨blk', hb', e1, -, -, e4, e7⟩ := h blk hb
+  obtain ⟨blk'', hb'', hok'⟩ := ReadAt.of_sameMeta h ⟨blk, hb, hok⟩
+  rw [hb'] at hb''; cases hb''
+  exact ⟨blk', hb', hok', (writableBytes_congr e4 e7 e1).2 hw⟩
+
+/-- A byte write changes contents only. -/
+theorem sameMeta_setMem (m : Mem) (b : BlockId) (off : Nat) (bs : List AByte) (b' : BlockId) :
+    SameMeta m (setMem m b off bs) b' := by
+  intro blk hb
+  by_cases e : b' = b
+  · subst e; exact ⟨_, setMem_blocks_self hb, by simp [Mem.setBytes]⟩
+  · exact ⟨blk, by rw [setMem_blocks_ne e, hb], rfl, rfl, rfl, rfl, rfl⟩
+
+/-- Revealing addresses changes no block's shape (`shapeOf_revealMore`). -/
+theorem sameMeta_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId) : SameMeta m m' b := by
+  intro blk hb
+  rcases shapeOf_eq (shapeOf_revealMore h b) with ⟨-, h₂⟩ | ⟨blk₁, blk', h₁, h₂, e1, e2, e3, e4, -, e7⟩
   · rw [hb] at h₂; cases h₂
-  · rw [hb] at h₂; cases h₂
-    exact ⟨blk₁, h₁, by simpa [ReadOK, Block.isObject, e1, e2, e3, e4, e5] using hok,
-      by simpa [Block.isWritable, e4] using hw⟩
+  · rw [hb] at h₂; cases h₂; exact ⟨blk₁, h₁, e1, e2, e3, e4, e7⟩
+
+theorem slotAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : List AByte}
+    (h : SlotAt m b' off' n al) : SlotAt (setMem m b off bs) b' off' n al :=
+  h.of_sameMeta (sameMeta_setMem m b off bs b')
+
+theorem slotAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {off n al : Nat}
+    (hs : SlotAt m b off n al) : SlotAt m' b off n al := hs.of_sameMeta (sameMeta_revealMore h b)
+
+theorem readAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') {b : BlockId} {off n al : Nat}
+    (hs : ReadAt m b off n al) : ReadAt m' b off n al := hs.of_sameMeta (sameMeta_revealMore h b)
+
+/-- A readable object stays readable after a byte write (to any block):
+a write changes contents only. -/
+theorem readAt_setMem {m : Mem} {b b' : BlockId} {off off' n al : Nat} {bs : List AByte}
+    (h : ReadAt m b' off' n al) : ReadAt (setMem m b off bs) b' off' n al :=
+  h.of_sameMeta (sameMeta_setMem m b off bs b')
 
 /-- A slot is resolved where it is. -/
 theorem resolve_slot {m : Mem} {b : BlockId} {blk : Block} {off n al : Nat} (hb : m.blocks b = some blk)
-    (hok : ReadOK blk off n al) : m.Resolve (.blk b off) n al b off :=
+    (hok : ReadOK blk off n al) : m.Resolve (.blk b off .whole) n al b off :=
   resolve_at hb hok
 
 /-! ### Pointer bytes -/
@@ -235,9 +272,9 @@ theorem ptrCellAt_revealMore {m m' : Mem} (h : Mem.RevealMore m m') (b : BlockId
     ptrCellAt m' b off al = ptrCellAt m b off al :=
   ptrCellAt_congr (shapeOf_revealMore h b) off al
 
-/-- A pointer object is a slot when its block is writable. -/
+/-- A pointer object is a slot when its bytes may be modified. -/
 theorem slotAt_of_ptrCellAt {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} {blk : Block}
-    (h : ptrCellAt m b off al = some p) (hb : m.blocks b = some blk) (hw : blk.isWritable = true) :
+    (h : ptrCellAt m b off al = some p) (hb : m.blocks b = some blk) (hw : blk.WritableBytes off 8) :
     SlotAt m b off 8 al := by
   obtain ⟨blk', hb', hok, -⟩ := ptrCellAt_some h
   rw [hb] at hb'; cases hb'
@@ -253,20 +290,20 @@ theorem ptrCellAt_storePtrMem (h : ReadAt m b off 8 al) (p : Ptr) :
     ptrCellAt (storePtrMem m b off p) b off al = some p := by
   obtain ⟨blk, hb, hok⟩ := h
   have hok' : ReadOK (Mem.setBytes blk off (ptrFrags p)) off 8 al := by
-    simpa [ReadOK, Block.isObject, Mem.setBytes] using hok
+    simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
   have hg := getBytes_setBytes_at blk off (ptrFrags p)
   rw [ptrFrags_length] at hg
   simp [ptrCellAt, setMem_blocks_self hb, hok', hg, wholePtr_ptrFrags]
 
 /-- **A store of a pointer into a slot**, in its fragments. -/
 theorem store_ptrCell (h : SlotAt m b off 8 al) (p : Ptr) :
-    m.Store .ptr al (.blk b off) (.ptr p) b off (storePtrMem m b off p) := by
+    m.Store .ptr al (.blk b off .whole) (.ptr p) b off (storePtrMem m b off p) := by
   obtain ⟨blk, hb, hok, hw⟩ := h
-  have := Mem.Store.mk (c := .ptr) (v := .ptr p) (p := .blk b off) (resolve_at hb hok) hb hw (encode_ptr p)
+  have := Mem.Store.mk (c := .ptr) (v := .ptr p) (p := .blk b off .whole) (resolve_at hb hok) hb hw (encode_ptr p)
   simpa [setMem, hb, Mem.commit] using this
 
 theorem store_ptrCell_inv (h : SlotAt m b off 8 al) {p : Ptr} {b' off' : Nat} {m' : Mem}
-    (hs : m.Store .ptr al (.blk b off) (.ptr p) b' off' m') : b' = b ∧ off' = off ∧ m' = storePtrMem m b off p := by
+    (hs : m.Store .ptr al (.blk b off .whole) (.ptr p) b' off' m') : b' = b ∧ off' = off ∧ m' = storePtrMem m b off p := by
   obtain ⟨blk, hb, hok, -⟩ := h
   cases hs with
   | mk hr hb' _ he =>
@@ -277,13 +314,13 @@ theorem store_ptrCell_inv (h : SlotAt m b off 8 al) {p : Ptr} {b' off' : Nat} {m
 
 /-- **An initialisation of a pointer object**, as a store. -/
 theorem initialise_ptrCell (h : ReadAt m b off 8 al) (p : Ptr) :
-    m.Initialise .ptr al (.blk b off) (.ptr p) b off (storePtrMem m b off p) := by
+    m.Initialise .ptr al (.blk b off .whole) (.ptr p) b off (storePtrMem m b off p) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have := Mem.Initialise.mk (c := .ptr) (v := .ptr p) (p := .blk b off) (resolve_at hb hok) hb (encode_ptr p)
+  have := Mem.Initialise.mk (c := .ptr) (v := .ptr p) (p := .blk b off .whole) (resolve_at hb hok) hb (encode_ptr p)
   simpa [setMem, hb, Mem.commit] using this
 
 theorem initialise_ptrCell_inv (h : ReadAt m b off 8 al) {p : Ptr} {b' off' : Nat} {m' : Mem}
-    (hs : m.Initialise .ptr al (.blk b off) (.ptr p) b' off' m') : m' = storePtrMem m b off p := by
+    (hs : m.Initialise .ptr al (.blk b off .whole) (.ptr p) b' off' m') : m' = storePtrMem m b off p := by
   obtain ⟨blk, hb, hok⟩ := h
   cases hs with
   | mk hr hb' he =>
@@ -295,9 +332,9 @@ theorem initialise_ptrCell_inv (h : ReadAt m b off 8 al) {p : Ptr} {b' off' : Na
 /-- **An initialisation of an integer cell** of a readable block (a
 `const` object's too), as `initialise_cell` for a writable one. -/
 theorem initialise_cellAt {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) (v : Int) :
-    m.Initialise (.int n s) al (.blk b 0) (.int v) b 0 (storeMem m b n v) := by
+    m.Initialise (.int n s) al (.blk b 0 .whole) (.int v) b 0 (storeMem m b n v) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have := Mem.Initialise.mk (c := .int n s) (v := .int v) (p := .blk b 0) (resolve_at hb hok) hb (encode_int n s v)
+  have := Mem.Initialise.mk (c := .int n s) (v := .int v) (p := .blk b 0 .whole) (resolve_at hb hok) hb (encode_int n s v)
   simpa [storeMem, hb, Mem.commit] using this
 
 /-- **An integer initialisation reads back** at offset 0 of a readable
@@ -307,10 +344,10 @@ block (`cellValAt`, a `const` object's too): the wrap of the value
 theorem cellValAt_storeMem {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) (v : Int) :
     cellValAt (storeMem m b n v) b 0 n s al = some (wrapInt s n v) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-  have hok' : ReadOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) 0 n al := by
-    simpa [ReadOK, Block.isObject, Mem.setBytes] using hok
-  have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+  have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+  have hok' : ReadOK (Mem.setBytes blk 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) 0 n al := by
+    simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
+  have hg := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
   rw [hl] at hg
   rw [← intOfBytes_bytesOfInt]
   simp [cellValAt, storeMem, hb, Mem.update, hok', hg, intsOf_map]
@@ -320,7 +357,7 @@ theorem cellValAt_storeMem_eq {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) {v : 
   rw [cellValAt_storeMem h, hw]
 
 theorem initialise_cellAt_inv {n : Nat} {s : Bool} (h : ReadAt m b 0 n al) {x : Int} {b' off' : Nat} {m' : Mem}
-    (hs : m.Initialise (.int n s) al (.blk b 0) (.int x) b' off' m') : m' = storeMem m b n x := by
+    (hs : m.Initialise (.int n s) al (.blk b 0 .whole) (.int x) b' off' m') : m' = storeMem m b n x := by
   obtain ⟨blk, hb, hok⟩ := h
   cases hs with
   | mk hr hb' he =>

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR3
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Regression tests of the C semantics: the fourth review of PR 10
@@ -17,7 +18,7 @@ semantics*):
   (`EnvBytes`), and function pointers from integer bytes:
   `env_callback_bytes` (`Decode.fnInts`, `chunkOf`);
 * one definition per external function: `ext_def_fixed`
-  (`ExtDefAgrees`), `ext_call_binds` (`CallStep.external`);
+  (`ExtDefAgrees`), `ext_call_recorded` (`CallStep.external`);
 * preconditions with the trace: `second_call_pre_ub` (`Contract.pre`,
   `CallStep.external`);
 * the precondition of `exit` when `main` returns: `main_ret_pre_checked`
@@ -47,8 +48,8 @@ semantics*):
   `env_alloc_outside_area_ok`, and `env_alloc_over_unrevealed_any` (the
   allocation the area rules out, which the semantics accepts without
   it);
-* contracts do not see the definitions calls bound (lane A7):
-  `env_view_ignores_extDefs` (`Mem.sharedView`), `ext_pre_blind`
+* contracts do not see the record of the external calls (lane A7):
+  `env_view_ignores_extCalls` (`Mem.sharedView`), `ext_pre_blind`
   (`CallStep.external`), `main_ret_pre_blind` (`CStep.mainRet`).
 -/
 
@@ -81,26 +82,139 @@ def LFP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base
 /-- The foreign `p` (block 1; unused by the unit, so the environment's
 own storage) holds the eight fragments of a pointer to `f` (block 0). -/
 def pBlk : Block :=
-  { blk0 .unknown 8 8 (.object true) .env none false with contents := fun i => .frag (.blk 0 0) i }
+  { blk0 .unknown 8 8 (.object true) .env none false with contents := fun i => .frag (.blk 0 0 .whole) i }
 
 def fBlk : Block := blk0 .untyped 1 1 (.function (some 0) "f") .unit none false
 
 def mFP : Mem :=
-  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some fBlk else if b = 1 then some pBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The environment's `p` may hold `f`'s address as a whole pointer, with
 its provenance: a load of `p` then gives a pointer to `f`'s block, which
 the unit can call. -/
 theorem foreign_fnptr_bytes :
-    EnvBytes LFP mFP pBlk ∧ Mem.Decode mFP .fnPtr (Mem.getBytes pBlk 0 8) mFP (.ptr (.blk 0 0)) := by
+    EnvBytes LFP mFP pBlk ∧ Mem.Decode mFP .fnPtr (Mem.getBytes pBlk 0 8) mFP (.ptr (.blk 0 0 .whole)) := by
   have hs : LFP.syms = [⟨none, "f"⟩] := by decide
-  have hg : Mem.getBytes pBlk 0 8 = (List.range 8).map (fun k => (.frag (.blk 0 0) k : AByte)) := by
+  have hg : Mem.getBytes pBlk 0 8 = (List.range 8).map (fun k => (.frag (.blk 0 0 .whole) k : AByte)) := by
     simp [Mem.getBytes, pBlk]
   refine ⟨fun i hi => .inr ⟨0, 0, 0, fBlk, Nat.zero_le _, by simp [pBlk, blk0] at hi; omega, by decide, hg, rfl,
     .inl ⟨_, by rw [hs]; rfl, rfl⟩, by decide, fun s h d hd => ?_⟩, .fnWhole (by rw [hg]; decide)⟩
   rw [hs] at h; cases h
   have : LFP.objDecls ⟨none, "f"⟩ = [] := by decide
   rw [this] at hd; cases hd
+
+/-- `p` holding the fragments of a pointer to `f` with subobject metadata `s`. -/
+def pBlkS (s : PtrSub) : Block := { pBlk with contents := fun i => .frag (.blk 0 0 s) i }
+
+def mFPS (s : PtrSub) : Mem :=
+  { mFP with blocks := fun b => if b = 0 then some fBlk else if b = 1 then some (pBlkS s) else none }
+
+/-- **Foreign startup pointers carry no subobject metadata** (`EnvBytes`,
+docs/design/SUBOBJECT-PTR.md §11): the fragments of a pointer to the
+same location as `foreign_fnptr_bytes`'s, but with a sub other than
+`PtrSub.whole`, are no startup bytes of the environment. -/
+theorem foreign_sub_bytes_excluded (s : PtrSub) (hs : s ≠ .whole) : ¬ EnvBytes LFP (mFPS s) (pBlkS s) := by
+  intro h
+  rcases h 0 (by show 0 < 8; decide) with ⟨v, hv⟩ | ⟨j, b, off, tb, hj, -, -, hg, -⟩
+  · simp [pBlkS] at hv
+  · obtain rfl : j = 0 := by omega
+    have := congrArg (·[0]?) hg
+    simp [Mem.getBytes, pBlkS] at this
+    exact hs this.2.2
+
+theorem foreign_bound_bytes_excluded : ¬ EnvBytes LFP (mFPS ⟨some ⟨0, 8⟩, none, none⟩) (pBlkS ⟨some ⟨0, 8⟩, none, none⟩) :=
+  foreign_sub_bytes_excluded _ (by simp [PtrSub.whole])
+
+theorem foreign_des_bytes_excluded : ¬ EnvBytes LFP (mFPS ⟨none, some default, none⟩) (pBlkS ⟨none, some default, none⟩) :=
+  foreign_sub_bytes_excluded _ (by simp [PtrSub.whole])
+
+theorem foreign_ev_bytes_excluded : ¬ EnvBytes LFP (mFPS ⟨none, none, some default⟩) (pBlkS ⟨none, none, some default⟩) :=
+  foreign_sub_bytes_excluded _ (by simp [PtrSub.whole])
+
+/-! #### Startup slots an `asm` contract sees (`InitMem.fragsWhole`)
+
+`Mem.envView` keeps every slot of every block, so an operandless `asm`
+(`Step.asmS0`, `Step.asmS0UB`) has a precondition that can read a
+function's block and an environment object's slots past its end, which
+`EnvBytes` leaves open. `preWhole b i` asks that slot `i` of block `b`
+be no fragment of a pointer with a sub. -/
+
+def preWhole (b i : Nat) : AsmContract :=
+  { pre := fun _ _ m => ∀ blk, m.blocks b = some blk → (blk.contents i).Whole }
+
+/-- Every startup memory meets `preWhole` at a function's block and at
+any slot of an object of the environment. -/
+theorem startup_preWhole {L : Linked} {m : Mem} (hm : InitMem L m) {b : Nat} {blk : Block}
+    (hb : m.blocks b = some blk) (hk : blk.owner = .env ∨ blk.isObject = false) (i : Nat) (log : List Event) :
+    (preWhole b i).pre log [] m.envView := by
+  intro blk' h
+  simp only [Mem.envView, hb, Option.map_some, Option.some.injEq] at h
+  subst h
+  exact hm.fragsWhole b blk hb hk i
+
+/-- Block 0 with slot `i` holding the first fragment of a pointer to
+block 1 with sub `s`. -/
+def slotBlk (base : Block) (i : Nat) (s : PtrSub) : Block :=
+  { base with contents := fun j => if j = i then .frag (.blk 1 0 s) 0 else .undef }
+def slotMem (blk : Block) : Mem := { mFP with blocks := fun b => if b = 0 then some blk else none }
+
+-- The three routes: a unit's function, a foreign function, and a
+-- foreign object of 8 bytes at slot 8, one past its end.
+def fnUnitBlk : Block := blk0 .untyped 1 1 (.function (some 0) "main") .unit none false
+def fnEnvBlk : Block := blk0 .untyped 1 1 (.function none "f") .env none false
+def envObjBlk : Block := blk0 .unknown 8 8 (.object true) .env none false
+
+theorem slot_pre_iff (base : Block) (i : Nat) (s : PtrSub) :
+    (preWhole 0 i).pre [] [] (slotMem (slotBlk base i s)).envView ↔ s = .whole := by
+  constructor
+  · intro h
+    have := h _ rfl
+    simpa [slotBlk, AByte.Whole] using this
+  · intro hs blk h
+    simp only [Mem.envView, slotMem, ↓reduceIte, Option.map_some, Option.some.injEq] at h
+    subst h
+    simp [slotBlk, AByte.Whole, hs]
+
+/-- A sub other than `.whole` in any of the three routes fails the
+contract, so no startup memory holds it; with `.whole` the contract
+holds (the positive control). -/
+theorem startup_slot_sub_excluded (L : Linked) (s : PtrSub) (hs : s ≠ .whole) :
+    ¬ InitMem L (slotMem (slotBlk fnUnitBlk 0 s)) ∧ ¬ InitMem L (slotMem (slotBlk fnEnvBlk 0 s)) ∧
+      ¬ InitMem L (slotMem (slotBlk envObjBlk 8 s)) :=
+  ⟨fun hm => hs ((slot_pre_iff _ _ _).1 (startup_preWhole hm rfl (.inr rfl) 0 [])),
+   fun hm => hs ((slot_pre_iff _ _ _).1 (startup_preWhole hm rfl (.inl rfl) 0 [])),
+   fun hm => hs ((slot_pre_iff _ _ _).1 (startup_preWhole hm rfl (.inl rfl) 8 []))⟩
+
+theorem startup_slot_whole_pre :
+    (preWhole 0 0).pre [] [] (slotMem (slotBlk fnUnitBlk 0 .whole)).envView ∧
+      (preWhole 0 0).pre [] [] (slotMem (slotBlk fnEnvBlk 0 .whole)).envView ∧
+      (preWhole 0 8).pre [] [] (slotMem (slotBlk envObjBlk 8 .whole)).envView :=
+  ⟨(slot_pre_iff _ _ _).2 rfl, (slot_pre_iff _ _ _).2 rfl, (slot_pre_iff _ _ _).2 rfl⟩
+
+/-- Slot 0 of a foreign function's block holding a fragment of an
+ambiguous pointer with sub `s`: `AByte.Whole`'s `.amb` case. -/
+def ambBlk (s : PtrSub) : Block :=
+  { fnEnvBlk with contents := fun j => if j = 0 then .frag (.amb 1 2 0 s) 0 else .undef }
+
+theorem startup_amb_sub_excluded (L : Linked) (s : PtrSub) (hs : s ≠ .whole) : ¬ InitMem L (slotMem (ambBlk s)) := by
+  intro hm
+  have := startup_preWhole (b := 0) (blk := ambBlk s) hm rfl (.inl rfl) 0 [] _ rfl
+  exact hs (by simpa [ambBlk, AByte.Whole] using this)
+
+theorem startup_amb_whole_pre : (preWhole 0 0).pre [] [] (slotMem (ambBlk .whole)).envView := by
+  intro blk h
+  simp only [Mem.envView, slotMem, ↓reduceIte, Option.map_some, Option.some.injEq] at h
+  subst h
+  simp [ambBlk, AByte.Whole]
+
+theorem startup_amb_sub_pre_fails :
+    ¬ (preWhole 0 0).pre [] [] (slotMem (ambBlk ⟨some ⟨0, 8⟩, none, none⟩)).envView := fun h => by
+  have := h _ rfl
+  simp [ambBlk, AByte.Whole, PtrSub.whole] at this
+
+theorem startup_slot_sub_pre_fails :
+    ¬ (preWhole 0 8).pre [] [] (slotMem (slotBlk envObjBlk 8 ⟨some ⟨0, 8⟩, none, none⟩)).envView :=
+  fun h => by simpa [PtrSub.whole] using (slot_pre_iff _ _ _).1 h
 
 /-- Integer bytes as a list of abstract bytes reveal nothing. -/
 theorem revealFrags_ints (m : Mem) : ∀ ws : List (BitVec 8), Mem.RevealFrags m (ws.map .int) m
@@ -115,11 +229,11 @@ def fExp : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) "f") .unit (some 4
 they designate `f` (C11 6.3.2.3p5, `Mem.IntToFunPtr`), so the callback
 can be called. -/
 theorem env_callback_bytes :
-    chunkOf T fnQT.ty = some .fnPtr ∧
-      Mem.Decode fExp .fnPtr ((bytesOfInt 8 4096).map .int) fExp (.ptr (.blk 0 0)) := by
+    chunkOf T #[] fnQT.ty = some .fnPtr ∧
+      Mem.Decode fExp .fnPtr ((bytesOfInt 8 4096).map .int) fExp (.ptr (.blk 0 0 .whole)) := by
   refine ⟨rfl, ?_⟩
   have hd := Mem.Decode.fnInts (m := fExp) (bs := (bytesOfInt 8 4096).map .int) (ints := bytesOfInt 8 4096)
-    (p := .blk 0 0) (by decide) (revealFrags_ints _ _) (by simp [Mem.intBytes, List.mapM_map]; rfl)
+    (p := .blk 0 0 .whole) (by decide) (revealFrags_ints _ _) (by simp [Mem.intBytes, List.mapM_map]; rfl)
     (.one ⟨_, rfl, rfl, rfl, rfl, by decide⟩ fun b' ⟨blk', hb, _⟩ => by
       by_cases h : b' = 0
       · exact h
@@ -128,26 +242,62 @@ theorem env_callback_bytes :
 
 /-! ### One definition per external function: `int f();` called as `f()`, then `f(1)` -/
 
-/-- After a call of `f` found the definition `int f(void)`, a call `f(1)`
-is checked against the same definition, not a fresh one (C11 6.5.2.2p6):
-no definition matches it. -/
-theorem ext_def_fixed (h : Nat) (t : FunType) (knr : Bool) :
-    ¬ ExtCallOK LNP EnvSpec.any (Mem.empty.bindExt "f" 0 voidFty false) 0 "f" noProtoTy [intTy.ty] [.int 1] h t knr := by
-  rintro ⟨-, hag, -, hargs⟩
-  have h := hag (0, voidFty, false) (by simp [Mem.bindExt])
-  simp only [Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl, rfl⟩ := h
-  cases hargs rfl with
-  | extra hv => cases hv
+/-- A prototyped function type compatible with one that is not variadic
+is not variadic (C17 6.7.6.3p15; as `SemTestsFnPtr.compat_fun_not_variadic`,
+restated here so that this file does not import that one's tests). -/
+theorem compat_fun_not_variadic {L : Linked} {u₁ u₂ : Nat} {f g : FunType}
+    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.variadic = false) (hg : g.prototyped = true) :
+    g.variadic = false := by
+  obtain ⟨R, -, -, h⟩ := h
+  simp only [tyCompatIn] at h
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', ps', v', p'⟩ := g
+  simp only [FunType.prototyped, FunType.variadic] at hf hg ⊢
+  subst hf hg
+  cases p <;> simp_all [funCompatIn]
 
-/-- A call to the environment records the definition it found, so later
-calls see it. -/
-theorem ext_call_binds (L : Linked) (E : EnvSpec) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act)
+/-- The memory after the call `f()` through `int f();`, home 0. -/
+def mF0 : Mem := Mem.empty.recordExt "f" 0 ⟨0, noProtoTy, [], []⟩
+
+/-- After the call `f()` through `int f();`, a call `f(1)` is undefined
+(C17 6.5.2.2p6): the definition must match both calls (`ExtDefAgrees`),
+and with no ellipsis allowed (6.7.6.3p15, `int f();` is not variadic)
+no parameter list takes both no arguments and one. -/
+theorem ext_def_fixed (h : Nat) (t : FunType) (knr : Bool) :
+    ¬ ExtCallOK LNP EnvSpec.any mF0 0 "f" noProtoTy [intTy.ty] [.int 1] h t knr := by
+  rintro ⟨⟨-, hpro, -, -, hdecl⟩, hag, -, hargs⟩
+  obtain ⟨rfl, hcs⟩ := hag _ (by simp [mF0, Mem.recordExt]; rfl)
+  have hv : t.variadic = false :=
+    compat_fun_not_variadic
+      (hdecl (0, { fd "f" .external .none none with type := noProtoTy })
+        (by rw [show LNP.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := noProtoTy })] from rfl]; simp))
+      rfl hpro
+  have h1 := (hcs ⟨0, noProtoTy, [], []⟩ (by simp)).2 hpro
+  have h2 := hargs hpro
+  generalize t.params.map (·.ty.nonAtomic) = ps at h1 h2
+  cases h1 with
+  | nil => cases h2 with | extra hv' => simp [hv] at hv'
+  | extra hv' => simp [hv] at hv'
+
+/-- `f()` itself is defined there, so the record of the first call is
+what rules `f(1)` out: with the definition `int f(void)`, home 0. -/
+example : ExtCallOK LNP EnvSpec.any Mem.empty 0 "f" noProtoTy [] [] 0 voidFty false := by
+  refine ⟨⟨by decide, rfl, by decide, by simp [EnvSpec.any, Contract.any], ?_⟩, by simp [ExtDefAgrees, Mem.empty], ?_, fun _ => ?_⟩
+  · intro d hd
+    have : LNP.funDecls ⟨none, "f"⟩ = [(0, { fd "f" .external .none none with type := noProtoTy })] := rfl
+    rw [this] at hd; simp at hd; subst hd
+    exact Linked.compatTy_none (by decide)
+  · exact Linked.compatTy_none (by decide)
+  · exact .nil
+
+/-- A call to the environment records itself (`Mem.recordExt`), so later
+calls are checked against it. -/
+theorem ext_call_recorded (L : Linked) (E : EnvSpec) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act)
     (stk : List Frame) (m : Mem) (sym : String) (abis : List AbiVal) (stk' : List Frame) (m' : Mem)
     (sp : Nat) (h : CallStep L E log e c k a stk m (some (.extCall sym abis sp)) (.wait stk' m')) :
-    ∃ d, m'.extDefs sym = some d := by
+    ∃ d, m'.extCalls sym = some d := by
   cases h with
-  | external => exact ⟨_, show (if sym = sym then _ else _) = _ from ite_eq_left rfl⟩
+  | external | externalMem => exact ⟨_, show (if sym = sym then _ else _) = _ from ite_eq_left rfl⟩
 
 /-! ### Preconditions with the trace: a second call -/
 
@@ -170,7 +320,7 @@ def onceSpec : EnvSpec :=
 second one: undefined behaviour of the units, not a response the
 environment must refuse. -/
 theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event) (s' : State) :
-    ¬ CallStep LO onceSpec [.extCall "f" [] 0x7f08] (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
+    ¬ CallStep LO onceSpec [.extCall "f" [] 0x7f08] (.op callF intTy [.val (.ptr (.blk 0 0 .whole)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
   | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>
@@ -184,17 +334,39 @@ theorem second_call_pre_ub (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame
       rename_i i _ _
       match i, hi with
       | 0, hi => cases hi; cases hp'
-  | external hp hv _ hn hb _ hk _ _ _ hpre =>
+  | external hp hv _ hn hb _ hk _ _ _ hpre | externalMem hp hv _ hn hb _ hk _ _ _ hpre
+  | placeMemRefused hp hv _ hn hb _ hk _ _ _ hpre =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
       obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
-      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      simp only [Mem.norm, VerifiedCC.C.Ptr.blk.injEq] at hn
       obtain ⟨rfl, -⟩ := hn
       simp only [fMem, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
       cases hk
       simp [onceSpec, Mem.histView, histViewOf] at hpre
+    | kid hi hp' =>
+      rename_i i _ _
+      match i, hi with
+      | 0, hi => cases hi; cases hp'
+  | placeRefused hp hv _ hn hb _ hk _ _ _ _ hno =>
+    cases hp with
+    | here =>
+      simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
+      obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
+      -- `fMem`'s only block is shared and holds no fragment: the closure
+      -- shares nothing and the memory is resolved.
+      have hres : fMem.SharedResolved := Mem.sharedResolved_of_noFrag fun p ⟨_, b', blk', _, _, ⟨hb', _⟩, hc⟩ => by
+        simp only [fMem, mem1] at hb'
+        split at hb'
+        · cases hb'; simp [blk0] at hc
+        · cases hb'
+      refine hno ⟨fMem, [], fMem, fMem, by rw [List.zip_nil_right]; exact .nil, rfl, .done fun b' blk' _ hb' => ?_, .done hres⟩
+      simp only [fMem, mem1] at hb'
+      split at hb'
+      · cases hb'; rfl
+      · cases hb'
     | kid hi hp' =>
       rename_i i _ _
       match i, hi with
@@ -212,6 +384,7 @@ theorem main_ret_pre_ub :
     CStep L2 noZeroExit (.run (.ret (.int 0) .stop actA [] Mem.empty) log) none (.run .wrong log) :=
   .mainRetUB (r := .mk 32 0) (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    (.done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb) (by simp [noZeroExit, Mem.argView])
 
 /-- ... and it does not terminate normally through that `exit`. -/
@@ -278,19 +451,26 @@ def unitTC : Program where
 def LTC : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitTC] }
 
 /-- The tentative definition `const int x;` (which the frontend does not
-mark read-only) is a read-only block (C11 6.7.3p6). -/
-theorem tentative_const_readonly (blk : Block) (h : InitBlock LTC ⟨none, "x"⟩ blk) : blk.isWritable = false := by
+mark read-only) is read-only (C11 6.7.3p6): its block, of kind `object
+true` as every object a unit defines, has every bit of its 4 bytes
+`const` by its declared type (`Block.ConstAt`), so no store of any byte
+of it is allowed (`Block.WritableBytes`). -/
+theorem tentative_const_readonly (blk : Block) (h : InitBlock LTC ⟨none, "x"⟩ blk) :
+    blk.kind = .object true ∧ ∀ j k, j < 4 → k < 8 → blk.ConstAt j k := by
   have hd : LTC.objDefs ⟨none, "x"⟩ = [(0, gTC)] := rfl
   have hf : LTC.funDefs ⟨none, "x"⟩ = [] := rfl
   have hfd : LTC.funDecls ⟨none, "x"⟩ = [] := rfl
   cases h with
   | fnUnit h => rw [hf] at h; cases h
   | fnEnv hne => exact absurd hfd hne
-  | objUnit hdef _ _ _ _ hk =>
+  | objUnit hdef hn _ hs _ hk _ _ hty =>
     rw [hd] at hdef
     simp only [List.cons.injEq, Prod.mk.injEq, and_true] at hdef
     obtain ⟨rfl, rfl⟩ := hdef
-    simp [Block.isWritable, hk, objKind, constObj, gTC, constInt]
+    rw [show objSize LTC.target (LTC.comps 0) (LTC.enums 0) gTC.type.ty = some 4 by decide +kernel] at hn
+    cases hn
+    refine ⟨hk, fun j k hj hk' => Block.constAt_scalar hty (by intro c h; cases h) (by intro e l h; cases h)
+      (s := 4) (by decide +kernel) rfl hj (by rw [hs]; exact hj) hk'⟩
   | objEnv _ hnd => rw [hd] at hnd; cases hnd
 
 def gEC : GlobalVar := { gv "y" .external .declaration with type := constInt }
@@ -315,11 +495,12 @@ theorem extern_const_readonly (blk : Block) (h : InitBlock LEC ⟨none, "y"⟩ b
   | fnUnit h => rw [hf] at h; cases h
   | fnEnv hne => exact absurd hfd hne
   | objUnit hdef => rw [hd0] at hdef; cases hdef
-  | objEnv hmem _ _ _ _ _ hk =>
+  | objEnv hmem _ _ _ _ hk =>
     rw [hd, List.mem_singleton] at hmem
     simp only [Prod.mk.injEq] at hmem
     obtain ⟨rfl, rfl⟩ := hmem
-    simp [Block.isWritable, hk, objKind, constObj, gEC, constInt]
+    rw [hd] at hk
+    simp [Block.isWritable, hk, constObj, gEC, constInt]
 
 /-! ### `void *` round trips: `int *p = (int *)1; void *v = p; (int *)v` -/
 
@@ -435,7 +616,7 @@ theorem env_obj_align_all_decls (blk : Block) (h : InitBlock LX ⟨none, "x"⟩ 
   | fnUnit h => rw [hf] at h; cases h
   | fnEnv hne => exact absurd hfd hne
   | objUnit hdef => rw [hd0] at hdef; cases hdef
-  | objEnv _ _ _ _ _ hdiv => exact hdiv (0, gX32) (by rw [hd]; exact List.mem_cons_self ..)
+  | objEnv _ _ _ _ hdiv => exact hdiv (0, gX32) (by rw [hd]; exact List.mem_cons_self ..)
 
 def unitD : Program := { unitX32 with globals := #[gv "x" .external .tentative] }
 
@@ -457,7 +638,7 @@ theorem def_align_unlinkable : ¬ LDA.WF := by
 forbids computing for ever. -/
 def putcharMustSpec : EnvSpec :=
   { contract := fun f => if f = "putchar" then
-      { allowed := fun _ _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ _ => False }
+      { allowed := fun _ _ _ _ _ _ ev => ev = .extRet (some (.mk 32 65)) [.output 1 65], diverge := fun _ _ _ _ => False }
       else Contract.any }
 
 /-- A silent step of the environment during an external call at the
@@ -530,7 +711,7 @@ def LS : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 def mS : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "f") .unit (some 64) true)
       else if b = 1 then some (blk0 .untyped 1 1 (.function (some 1) "f") .unit (some 128) true) else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A call-in at 128 is unit 1's `f`, not unit 0's. -/
 theorem callIn_by_address (u : Nat) (d : FunctionDecl) (body : FunctionBody) (h : CallInTarget LS mS 128 u d body) :
@@ -557,7 +738,7 @@ theorem env_alloc_over_unit_bad (m : Mem) (b : BlockId) (ub : Block) (base a n :
   refine .allocBad (.inr (.inr fun blk hblk hv => ?_))
   have hsz : blk.size = n := by
     simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hblk; rw [← hblk]
-  have hb' : (m.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks b = some ub := by
+  have hb' : (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks b = some ub := by
     simp [Mem.alloc, Mem.update, hne, hb]
   rcases hv.1.2.2.2.1 b ub base hne hb' ha (by simp [Mem.lifetimesOverlap, hlive]) with h | h <;> omega
 
@@ -575,7 +756,7 @@ def areaSpec : EnvSpec := { imageArea := fun x => (16 ≤ x ∧ x < 20) ∨ (409
 it, the object at `a₀` and the allocation at `a₁`. -/
 theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
     (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
-    Mem.Consistent (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1 (fun b => if b = 0 then a₀ else a₁) := by
+    Mem.Consistent (unrevUnitObj.alloc n 1 .unknown (.object true) .envHeap false).1 (fun b => if b = 0 then a₀ else a₁) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
     simp [unrevUnitObj, mem1, Mem.alloc, Mem.update] at hc⟩
   · by_cases e1 : b = 1
@@ -589,14 +770,14 @@ theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' 
           Option.some.injEq] at hb; subst hb
         exact Block.placed_of_le h₀ h₀' h₀'' (fun _ h => by cases h)
       · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at hb
-  · have hb₀ : ∀ c blk, (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks c = some blk → c = 0 ∨ c = 1 :=
+  · have hb₀ : ∀ c blk, (unrevUnitObj.alloc n 1 .unknown (.object true) .envHeap false).1.blocks c = some blk → c = 0 ∨ c = 1 :=
       fun c blk h => by
         by_cases e1 : c = 1
         · exact .inr e1
         · by_cases e0 : c = 0
           · exact .inl e0
           · simp [unrevUnitObj, mem1, Mem.alloc, Mem.update, e0, e1] at h
-    have hsz : ∀ c blk, (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks c = some blk →
+    have hsz : ∀ c blk, (unrevUnitObj.alloc n 1 .unknown (.object true) .envHeap false).1.blocks c = some blk →
         blk.size = if c = 0 then 4 else n := fun c blk h => by
       rcases hb₀ c blk h with rfl | rfl
       · simp only [unrevUnitObj, mem1, Mem.alloc, Mem.update, Nat.zero_ne_one, ↓reduceIte,
@@ -611,7 +792,7 @@ theorem consistent_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' 
 
 /-- `consistent_unrev_alloc`'s placement is bounded. -/
 theorem bounded_unrev_alloc (n a₀ a₁ : Nat) (h₀'' : a₀ + 4 ≤ Mem.addrBound) (h₁' : a₁ + n ≤ Mem.addrBound) :
-    Mem.Bounded (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1 (fun b => if b = 0 then a₀ else a₁) :=
+    Mem.Bounded (unrevUnitObj.alloc n 1 .unknown (.object true) .envHeap false).1 (fun b => if b = 0 then a₀ else a₁) :=
   fun b blk hb => by
     by_cases e1 : b = 1
     · subst e1
@@ -627,7 +808,7 @@ theorem bounded_unrev_alloc (n a₀ a₁ : Nat) (h₀'' : a₀ + 4 ≤ Mem.addrB
 /-- `consistent_unrev_alloc`'s placement (see `Mem.placement_of_bounded`). -/
 theorem placement_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
     (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) :
-    Mem.Placement (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1 (fun b => if b = 0 then a₀ else a₁) :=
+    Mem.Placement (unrevUnitObj.alloc n 1 .unknown (.object true) .envHeap false).1 (fun b => if b = 0 then a₀ else a₁) :=
   Mem.placement_of_bounded (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
 
 /-- Revealing block `b` at its position in a bounded consistent
@@ -665,8 +846,8 @@ theorem keeps_of_reveal {m m₀ : Mem} {pl : BlockId → Nat} {b : BlockId} {blk
 `a₁`. -/
 theorem keeps_unrev_alloc (n a₀ a₁ : Nat) (h₀ : a₀ % 4 = 0) (h₀' : 0 < a₀) (h₀'' : a₀ + 4 ≤ Mem.addrBound)
     (h₁ : 0 < a₁) (h₁' : a₁ + n ≤ Mem.addrBound) (hd : a₀ + 4 ≤ a₁ ∨ a₁ + n ≤ a₀) {blk : Block}
-    (hblk : (unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1.blocks unrevUnitObj.next = some blk) :
-    Mem.KeepsBound unrevUnitObj ((unrevUnitObj.alloc n 1 .unknown [] (.object true) .envHeap false).1.update unrevUnitObj.next
+    (hblk : (unrevUnitObj.alloc n 1 .unknown (.object true) .envHeap false).1.blocks unrevUnitObj.next = some blk) :
+    Mem.KeepsBound unrevUnitObj ((unrevUnitObj.alloc n 1 .unknown (.object true) .envHeap false).1.update unrevUnitObj.next
       { blk with addr := some a₁, exposed := true, shared := true }) :=
   keeps_of_reveal hblk (consistent_unrev_alloc n a₀ a₁ h₀ h₀' h₀'' h₁ h₁' hd) (bounded_unrev_alloc n a₀ a₁ h₀'' h₁')
     (by simp [unrevUnitObj, mem1])
@@ -731,37 +912,37 @@ theorem env_alloc_area_violation :
       (.extRet (some (.mk 32 0)) [.alloc 16 8]) :=
   ⟨rfl, .inl (env_alloc_over_unrevealed_bad log).2⟩
 
-/-! ### The environment does not see the definitions calls bound (lane A7)
+/-! ### The environment does not see the record of the external calls (lane A7)
 
-`Mem.extDefs` is the semantics' bookkeeping of the definitions of the
+`Mem.extCalls` is the semantics' bookkeeping of the definitions of the
 external functions (`ExtDefAgrees`); the compiled IRs do not keep it. A
 contract that reads it would tell C and `Lc` apart, so the contracts see
 memory through the shared view (`Mem.sharedView`, #237), which has no
-`extDefs`, and their arguments through `Mem.argView`, which reads none. -/
+`extCalls`, and their arguments through `Mem.argView`, which reads none. -/
 
-/-- The view forgets the bookkeeping: changing `extDefs` does not change
+/-- The view forgets the bookkeeping: changing `extCalls` does not change
 what any precondition sees. -/
-theorem env_view_ignores_extDefs (c : Contract) (std : Std) (vs : List Val) (m : Mem)
-    (d : String → Option (Nat × FunType × Bool)) :
-    c.pre std log (vs.map ({ m with extDefs := d } : Mem).argView) ({ m with extDefs := d } : Mem).sharedView ↔
+theorem env_view_ignores_extCalls (c : Contract) (std : Std) (vs : List Val) (m : Mem)
+    (d : String → Option (Nat × List ExtCall)) :
+    c.pre std log (vs.map ({ m with extCalls := d } : Mem).argView) ({ m with extCalls := d } : Mem).sharedView ↔
       c.pre std log (vs.map m.argView) m.sharedView := by
-  rw [Mem.argView_extDefs, Mem.sharedView_extDefs]
+  rw [Mem.argView_extCalls, Mem.sharedView_extCalls]
 
-/-- ... in particular the binding an external call makes
-(`CallStep.external`, `Mem.bindExt`) is invisible to every later
+/-- ... in particular the record an external call makes
+(`CallStep.external`, `Mem.recordExt`) is invisible to every later
 contract, as to the call's own precondition. -/
-theorem ext_pre_blind (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) :
-    (m.bindExt sym h t knr).sharedView = m.sharedView ∧ (m.bindExt sym h t knr).argView = m.argView :=
-  ⟨Mem.sharedView_extDefs m _, Mem.argView_extDefs m _⟩
+theorem ext_pre_blind (m : Mem) (sym : String) (h : Nat) (c : ExtCall) :
+    (m.recordExt sym h c).sharedView = m.sharedView ∧ (m.recordExt sym h c).argView = m.argView :=
+  ⟨Mem.sharedView_extCalls m _, Mem.argView_extCalls m _⟩
 
-/-- The memory after a call bound `int f(void)`. -/
-def boundMem : Mem := Mem.empty.bindExt "f" 0 voidFty false
+/-- The memory after the call `f()` was recorded. -/
+def boundMem : Mem := mF0
 
-/-- Returning 0 from `main` after a call bound `f` calls `exit`, whose
-precondition decides as in the memory with no binding
+/-- Returning 0 from `main` after a call of `f` was recorded calls `exit`,
+whose precondition decides as in the memory with no record
 (`CStep.mainRet`): every contract's verdict is the same. -/
 theorem main_ret_pre_blind (c : Contract) (std : Std) (v : Val) :
     c.pre std log [boundMem.argView v] boundMem.sharedView ↔ c.pre std log [Mem.empty.argView v] Mem.empty.sharedView := by
-  rw [boundMem, Mem.bindExt, Mem.argView_extDefs, Mem.sharedView_extDefs]
+  rw [boundMem, mF0, Mem.recordExt, Mem.argView_extCalls, Mem.sharedView_extCalls]
 
 end VerifiedCC.C.SemTestsR4

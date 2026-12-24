@@ -102,8 +102,8 @@ theorem put_loop (hL : MLink L E u) (hW : ∀ c, PutW c → W c) {logA : List Ev
     rw [convInt_int hT (by omega) (by omega)] at hpa
     refine Exec.reach (exec_call1 notAsm_discard
       (show refBlock ⟨L, mA u b⟩ (.global "putchar" none) = some 1 from hL.resolvePc) hpa _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_pcReadyM hL hW hI rfl (charArg_code ch) hfa (seg_pre hP hsplit.symm hw rfl)
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_pcReadyM hL hW hI rfl (charArg_code ch) (seg_pre hP hsplit.symm hw rfl)
       fun evs₁ M₂ hw₁ hI₂ hl₂ => ?_
     have hw' : Writes (reversed.take (j + 1)) (evs ++ evs₁) := by rw [htake]; exact hw.append hw₁
     have hP₁ : P (logA ++ (evs ++ evs₁)) := seg_nil hP (pre := reversed.take (j + 1)) (seg := [])
@@ -152,8 +152,8 @@ theorem main_spec (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (log₀ : List
   have hold : ∀ c, c < m₀.next → M₁.blocks c = m₀.blocks c := hp₁.old
   have hI₁ : MInv L E u m₀.next M₁ := by
     have hc0 : CellAt M₁ m₀.next 4 4 := by
-      simpa using hc₁ 0 (by decide) (mLV_eq u (.inl rfl)) ((mLV_int hT (.inl rfl)).obj.local _)
-    have hc1 : CellAt M₁ (m₀.next + 1) 4 4 := hc₁ 1 (by decide) (mLV_eq u (.inr rfl)) ((mLV_int hT (.inr rfl)).obj.local _)
+      simpa using hc₁ 0 (by decide) (mLV_eq u (.inl rfl)) ((mLV_int hT (.inl rfl)).obj.local _ _)
+    have hc1 : CellAt M₁ (m₀.next + 1) 4 4 := hc₁ 1 (by decide) (mLV_eq u (.inr rfl)) ((mLV_int hT (.inr rfl)).obj.local _ _)
     obtain ⟨blk₁, hb₁, ha₁, hk₁⟩ := hpc₀
     obtain ⟨blk₂, hb₂, ha₂, hk₂⟩ := hrv₀
     exact {
@@ -210,9 +210,9 @@ theorem main_spec (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (log₀ : List
   refine only_exprS.reach hPa ?_
   refine Exec.reach (exec_call1 notAsm_discard
     (show refBlock ⟨L, mA u b⟩ (.global "putchar" none) = some 1 from hL.resolvePc) (v := 10) rfl _ .src) hPa ?_
-  rintro _ ⟨fpa', hfa', rfl⟩
-  refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa' hI.pc rfl
-    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hI.ext.callOK hd₀ rfl _) hI.ok.envClosed hPa ?_ ?_
+  rintro _ ⟨fpa', -, rfl⟩
+  refine reach_putchar hW hL.contract hL.noret notAsm_discard hI.pc rfl
+    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hI.ext.callOK hd₀ rfl _) hI.ok.envClosed hI.ok.sharedResolved hPa ?_ ?_
   · intro sp
     rw [List.append_assoc, ← charArg_nl]
     exact hP _ (by simpa [output] using WritesPre.call (ch := '\n') (sp := sp) hw)
@@ -221,10 +221,10 @@ theorem main_spec (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (log₀ : List
   have hw' : Writes output (evs ++ [.extCall "putchar" [.mk 32 (charArg '\n')] sp, .extRet (some (.mk 32 rv)) ops]) := by
     simpa [output] using hw.append (Writes.single hr')
   have hPc := hP _ (WritesPre.done hw')
-  have hI₉ := hI.bindExt hx
+  have hI₉ := hI.recordExt hx
   -- `return 0;`
   rw [show ["i", "start"].length = 2 from rfl]
-  have hal₉ : ∀ c ∈ List.range' b 2, (M.bindExt "putchar" hh t' knr).isAlive c := by
+  have hal₉ : ∀ c ∈ List.range' b 2, (M.recordExt "putchar" hh (ExtCallOK.record hx)).isAlive c := by
     intro c hc
     have hc' : c = b ∨ c = b + 1 := by simp [List.mem_range'] at hc; omega
     rcases hc' with rfl | rfl

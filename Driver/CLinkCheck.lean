@@ -4,7 +4,10 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Std.Data.HashSet
 import VerifiedCCSpec.C.Program
+import VerifiedCCSpec.C.Commons
 import VerifiedCCSpec.Frontend.Slice
+-- Proved `@[csimp]` lemmas: the compiled calls of `Linked.syms` and `Linked.resolve` here run `SymsFast`'s.
+import VerifiedCC.C.SymsFast
 import Std.Data.TreeSet.Lemmas
 import Std.Data.TreeMap
 
@@ -35,22 +38,11 @@ namespace Driver.CLinkCheck
 open VerifiedCC.C LeanCFrontend LeanCFrontend.Ast
 
 /-- `C.DeclTypeOK`, decided. -/
-def declTypeOKB (T : Target) (cs : Array Composite) (t : CType) : Bool :=
-  (objSize T cs t).isSome ||
-    match t with
-    | .array e .incomplete => (scalarSize T e.ty).isSome
-    | _ => false
+def declTypeOKB (T : Target) (cs : Array Composite) (es : Array EnumInfo) (t : CType) : Bool :=
+  (objSize T cs es t).isSome
 
-theorem declTypeOKB_sound {T : Target} {cs : Array Composite} {t : CType}
-    (h : declTypeOKB T cs t = true) : DeclTypeOK T cs t := by
-  unfold declTypeOKB at h
-  unfold DeclTypeOK
-  cases hs : (objSize T cs t).isSome
-  · simp only [hs, Bool.false_or] at h
-    right
-    match t, h with
-    | .array e .incomplete, h => exact ⟨e, rfl, h⟩
-  · exact .inl rfl
+theorem declTypeOKB_sound {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : CType}
+    (h : declTypeOKB T cs es t = true) : DeclTypeOK T cs es t := h
 
 /-- `C.Linked.DeclUsed`, decided. -/
 def declUsedB (L : Linked) (d : Nat × GlobalVar) : Bool :=
@@ -698,14 +690,14 @@ lengths (`itemLen`), in time linear in the number of items, not in the
 object's size: a tentative definition's zeros and an initialiser's zero
 runs are not expanded (PR 21's fifth review). -/
 def initOKB (L : Linked) (d : Nat × GlobalVar) : Bool :=
-  match objSize L.target (L.comps d.1) d.2.type.ty with
+  match objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty with
   | some n => match d.2.init with
     | some i => (i.flat.toList.mapM (itemLen L d.1)).map List.sum == some n
     | none => true
   | none => true
 
 theorem initOKB_sound {L : Linked} {d : Nat × GlobalVar} (h : initOKB L d = true) :
-    ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n := by
+    ∀ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n → ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n := by
   intro n hn
   unfold initOKB at h
   rw [hn] at h
@@ -777,7 +769,7 @@ volatile bytes). -/
 def commonsBaseB (L : Linked) (s : Sym) : Bool :=
   let cs := commonDecls L s
   cs.all (fun (d, u) => decide (d.2.status = .tentative) && d.2.init.isNone &&
-      (objSize L.target u d.2.type.ty).isSome) &&
+      (objSize L.target u (L.enums d.1) d.2.type.ty).isSome) &&
     match cs with
     | [] => true
     | (d0, _) :: rest => rest.all fun (d, _) => decide (d.2.align = d0.2.align)
@@ -785,7 +777,7 @@ def commonsBaseB (L : Linked) (s : Sym) : Bool :=
 /-- Two common definitions of `s` have different known sizes (for the
 diagnostic: `sameSize`, in `symOKPre`, refuses them first). -/
 def commonSizesDifferB (L : Linked) (s : Sym) : Bool :=
-  match (commonDecls L s).filterMap (fun (d, u) => objSize L.target u d.2.type.ty) with
+  match (commonDecls L s).filterMap (fun (d, u) => objSize L.target u (L.enums d.1) d.2.type.ty) with
   | [] => false
   | n :: rest => rest.any (· != n)
 
@@ -821,14 +813,14 @@ def commonsOKB (L : Linked) (s : Sym) : Bool :=
   match cs with
   | [] => true
   | (d0, u0) :: rest =>
-    match objSize L.target u0 d0.2.type.ty with
+    match objSize L.target u0 (L.enums d0.1) d0.2.type.ty with
     | none => false
     | some n =>
       rest.isEmpty || (!volPartB u0 d0.2.type &&
-        let r := volRanges L.target u0 n d0.2.type
-        rest.all fun (d, u) => decide (objSize L.target u d.2.type.ty = some n) &&
+        let r := volRanges L.target u0 (L.enums d0.1) n d0.2.type
+        rest.all fun (d, u) => decide (objSize L.target u (L.enums d.1) d.2.type.ty = some n) &&
           decide (d.2.align = d0.2.align) && !volPartB u d.2.type &&
-          decide (volRanges L.target u n d.2.type = r))
+          decide (volRanges L.target u (L.enums d.1) n d.2.type = r))
 
 theorem mem_commonDecls {L : Linked} {s : Sym} {d : Nat × GlobalVar} (hd : d ∈ L.objDecls s)
     (hc : d.2.common = true) : (d, L.comps d.1) ∈ commonDecls L s :=
@@ -843,9 +835,9 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
     ∀ d ∈ L.objDecls s, d.2.common = true →
       d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
         (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
-        ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+        ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n ∧
         ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
-          volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type := by
+          volRanges L.target (L.comps d'.1) (L.enums d'.1) n d'.2.type = volRanges L.target (L.comps d.1) (L.enums d.1) n d.2.type := by
   intro d hd hc
   unfold commonsOKB at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
@@ -888,7 +880,7 @@ theorem commonsOKB_sound {L : Linked} {s : Sym} (h : commonsOKB L s = true) :
           rw [List.mem_singleton] at hm hm'
           cases hm; cases hm'; exact ⟨rfl, rfl⟩
         · have key : ∀ q ∈ (d0, L.comps d0.1) :: rest, q.1.2.align = d0.2.align ∧
-              volRanges L.target q.2 n q.1.2.type = volRanges L.target (L.comps d0.1) n d0.2.type := by
+              volRanges L.target q.2 (L.enums q.1.1) n q.1.2.type = volRanges L.target (L.comps d0.1) (L.enums d0.1) n d0.2.type := by
             intro q hq
             rcases List.mem_cons.1 hq with rfl | hq
             · exact ⟨rfl, rfl⟩
@@ -919,10 +911,10 @@ def symOKPre (allowTls : Bool) (KC : Array UnitKeys) (L : Linked) (s : Sym) : Bo
           (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) &&
         d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)))) &&
   (s.unit.isNone || (L.objDefs s).length + (L.funDefs s).length == 1) &&
-  (L.objDecls s).all (fun d => !declUsedB L d || declTypeOKB L.target (L.comps d.1) d.2.type.ty) &&
-  (L.objDefs s).all (fun d => (objSize L.target (L.comps d.1) d.2.type.ty).isSome) &&
+  (L.objDecls s).all (fun d => !declUsedB L d || declTypeOKB L.target (L.comps d.1) (L.enums d.1) d.2.type.ty) &&
+  (L.objDefs s).all (fun d => (objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome) &&
   (L.objDecls s).all (fun d => (L.objDecls s).all fun d' =>
-    match objSize L.target (L.comps d.1) d.2.type.ty, objSize L.target (L.comps d'.1) d'.2.type.ty with
+    match objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty, objSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty with
     | some n, some n' => n == n'
     | _, _ => true) &&
   (allowTls || (L.objDecls s).all (fun d => !d.2.threadLocal)) &&
@@ -1019,6 +1011,17 @@ theorem visDefB_sound {L : Linked} {s : Sym} (h : visDefB L (useSets L) s = true
     Bool.or_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff] at h
   exact h
 
+/-- `C.Linked.WF.flexLevel`, decided: every unit's trailing-array level
+(`Profile.flexArrays`) is unit 0's. -/
+def flexLevelB (L : Linked) : Bool :=
+  (List.range L.units.length).all fun u => (L.profile u).flexArrays == (L.profile 0).flexArrays
+
+theorem flexLevelB_sound {L : Linked} (h : flexLevelB L = true) :
+    ∀ u < L.units.length, ∀ u' < L.units.length, (L.profile u).flexArrays = (L.profile u').flexArrays := by
+  simp only [flexLevelB, List.all_eq_true, List.mem_range, beq_iff_eq] at h
+  intro u hu u' hu'
+  rw [h u hu, h u' hu']
+
 /-- **`C.Linked.WF`, checked**: soundly (`wfCore_sound`), not completely,
 as a union's correspondence is found greedily (`membersCorrB`).
 `wfCheck` is the link check, which also
@@ -1032,7 +1035,7 @@ what the semantics alone admits. -/
 def wfCoreWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Bool :=
   let KC := keyCache L
   L.units.all (fun P => decide (P.target = L.target.name)) && L.syms.all (symOK KC L) &&
-    L.units.all noTlsRef && L.syms.all (visDefB L U) && L.noreturnNamesOK
+    L.units.all noTlsRef && L.syms.all (visDefB L U) && L.noreturnNamesOK && flexLevelB L
 
 /-- `wfCoreWith` with the units' reference sets (`useSets`); `problem`
 shares them with its diagnosis (`coreProblemWith`). -/
@@ -1050,24 +1053,24 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
           L.CompatBy d'.1 d.1 (paramsCompatIn · (L.enumRel d'.1 d.1) d'.2.type.params (d.2.2.params.toList.map (·.incoming))) ∧
           d.2.2.params.all (fun p => !(p.incoming.ty.isAtomic && promoChanges p.incoming.ty)) = true) ∧
     (s.unit.isSome → (L.objDefs s).length + (L.funDefs s).length = 1) ∧
-    (∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty) ∧
-    (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome) ∧
+    (∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) (L.enums d.1) d.2.type.ty) ∧
+    (∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome) ∧
     (∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
-      objSize L.target (L.comps d.1) d.2.type.ty = some n →
-      objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n') ∧
+      objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n →
+      objSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = some n' → n = n') ∧
     (∀ d ∈ L.objDecls s, d.2.threadLocal = false) ∧
     (∀ d ∈ L.objDecls s, d.2.attrs.visOnly = true) ∧
     (∀ d ∈ L.funDecls s, d.2.attrs.visOnly = true) ∧
     (∀ d ∈ L.funDecls s, d.2.definition ≠ .inlineOnly) ∧
     (∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align) ∧
-    (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
+    (∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n →
       ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n) ∧
     (∀ d ∈ L.objDecls s, d.2.common = true →
       d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
         (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
-        ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+        ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n ∧
         ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
-          volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type) := by
+          volRanges L.target (L.comps d'.1) (L.enums d'.1) n d'.2.type = volRanges L.target (L.comps d.1) (L.enums d.1) n d.2.type) := by
   simp only [symOK, symOKWith, symOKPre, Bool.false_or, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩, h8⟩, hz⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩, h14⟩, h15⟩ := h
   refine ⟨h1, ?_, fun d hd d' hd' => ?_, fun d hd d' hd' => compatTyB_sound (h4 d hd d' hd'), ?_, ?_,
@@ -1096,7 +1099,7 @@ theorem symOK_sound {KC : Array UnitKeys} {L : Linked} {s : Sym} (h : symOK KC L
 /-- **Soundness**: a set of units `wfCore` accepts links (`C.Linked.WF`). -/
 theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
   simp only [wfCore, wfCoreWith, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
-  obtain ⟨⟨⟨⟨ht, hs⟩, hn⟩, hv⟩, hnr⟩ := h
+  obtain ⟨⟨⟨⟨⟨ht, hs⟩, hn⟩, hv⟩, hnr⟩, hfx⟩ := h
   have k := fun s m => symOK_sound (hs s m)
   exact ⟨ht, fun s m => (k s m).1, fun s m => (k s m).2.1, fun s m => (k s m).2.2.1,
     fun s m => (k s m).2.2.2.1, fun s m => (k s m).2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.1,
@@ -1111,7 +1114,8 @@ theorem wfCore_sound {L : Linked} (h : wfCore L = true) : L.WF := by
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.1,
     fun s m => visDefB_sound (hv s m),
     fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.1,
-    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, hnr⟩
+    fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.1, fun s m => (k s m).2.2.2.2.2.2.2.2.2.2.2.2.2.2.2, hnr,
+    flexLevelB_sound hfx⟩
 
 /-- No declaration of the symbol `s`, used or not, names a structure or
 union that has, or reaches through its members, a member of an
@@ -1162,11 +1166,120 @@ at fault once this fails. -/
 def enumUnitsOK (L : Linked) : Bool :=
   Id.run (enumUnitsOKBy (fun cs roots => pure (enumWalk cs roots)) L)
 
+/-! ### Twins across units (fn-ptr F3b-ii, `slice.fnptr-twin`)
+
+The intake refuses a function type naming an entry with a twin in its
+own unit (`Slice.checkTwins`). Two units can hold the twins instead:
+`struct S { int a; }` in one, `struct S { long b; }` in another, and a
+foreign definition of `int f(struct S *)` with `struct S` incomplete,
+compatible with both (C17 6.2.7p1). A pointer to `f` that one unit
+converts to `int (*)(void)` and the other converts back and calls is
+called as C17 defines it (6.3.2.3p8, 6.5.2.2p9), but neither unit is a
+home whose tables make the definition's type compatible with both units'
+(docs/C-SEMANTICS.md, the home of an external definition), so the
+semantics leaves the call undefined. Untagged structures of the same
+member data whose sizes differ (`struct { int n; char d[]; }`,
+`struct { int n; char d[8]; }`), compatible in C17 and not under
+`C.CompMatch`, are another such pair. Here an entry counts as twinned
+also when another unit of the link has a twin of it (`Slice.compTwin`)
+that `compatTyB` does not find compatible with it, and the intake's sites
+(`Slice.twinHits`, with the unit's `used` recomputed by `Slice.defsCheck`)
+are checked again with it: the refusal is the intake's at the same
+sites, with the twinned set widened. Only the entries some site names
+(`fnNamed`) are compared across units, and the used declarations are
+recomputed only for a unit with such an entry. A link whose units' twins
+are all found compatible is not checked further: the definition's home
+can then be any unit naming one of them. -/
+
+/-- The entries of a unit's table that a function type names at a site
+of the twin refusal (`Slice.twinHits`), over the sites of every
+declaration (`used` taken to hold of every symbol: a superset of the
+intake's sites), found one at a time: each round's walk excludes the
+entries found already, so it finds a new one or none. Every entry
+named at a site is found within `size + 1` rounds (each round but the
+last finds a new entry of the table); should a round find an index
+outside the table, or the rounds run out, every entry of the table is
+returned, so that no named entry is missed. Only these entries can
+make a site refuse (`crossTwinHit`), so only they are compared with the
+other units' (`crossTwins`). -/
+def fnNamed (P : Program) : List Nat :=
+  let n := P.composites.size
+  let rec go : Nat → List Nat → List Nat
+    | 0, _ => List.range n
+    | k + 1, seen =>
+      match (VerifiedCC.Frontend.Slice.twinHits (fun c => !seen.contains c) P (fun _ => true))[0]? with
+      | none => seen
+      | some h => if h.comp < n then go k (h.comp :: seen) else List.range n
+  go (n + 1) []
+
+/-- The pairs (an entry of unit `u₁` among `cs`, an entry of unit `u₂`)
+that are twins (`Slice.compTwin`). -/
+def crossTwinPairs (L : Linked) (u₁ u₂ : Nat) (cs : List Nat) : List (Nat × Nat) :=
+  let cs₂ := (L.comps u₂).toList.zipIdx
+  cs.flatMap fun i => match (L.comps u₁)[i]? with
+    | some a => cs₂.filterMap fun (b, j) => if VerifiedCC.Frontend.Slice.compTwin a b then some (i, j) else none
+    | none => []
+
+/-- For each unit, its entries named at its sites (`fnNamed`) that have
+a twin in another unit that `compatTyB` does not find compatible with
+them, each with one such twin (the unit and the entry). The twins of
+two units are first tried together (one `compatB`), and one by one only
+if that fails. -/
+def crossTwins (KC : Array UnitKeys) (L : Linked) : Array (List (Nat × Nat × Nat)) :=
+  let n := L.units.length
+  (Array.range n).map fun u =>
+    let cs := fnNamed (L.prog u)
+    if cs.isEmpty then [] else
+    (List.range n).foldl (fun acc v =>
+      if u == v then acc else
+      let ps := crossTwinPairs L u v cs
+      if ps.isEmpty || compatB KC L u v ps (fun R => ps.all fun (a, b) =>
+          tyCompatIn R (L.enumRel u v) (.composite a) (.composite b)) then acc
+      else acc ++ ps.filterMap fun (a, b) =>
+        if compatTyB KC L u v (.composite a) (.composite b) then none else some (a, v, b)) []
+
+/-- The first site of a unit (`Slice.twinHits`) whose type holds a
+function type naming an entry twinned in its unit or across units
+(`crossTwins`), with the unit, the entry's cross-unit twin if it has one,
+and the site. -/
+def crossTwinHit (L : Linked) : Option (Nat × Option (Nat × Nat) × VerifiedCC.Frontend.Slice.TwinHit) :=
+  let X := crossTwins (keyCache L) L
+  (List.range L.units.length).findSome? fun u =>
+    let xs := X.getD u []
+    if xs.isEmpty then none else
+    let P := L.prog u
+    let tw := VerifiedCC.Frontend.Slice.twinned P.composites
+    let defs := VerifiedCC.Frontend.Slice.defsCheck true P
+    let bad (c : Nat) : Bool := tw.getD c false || xs.any (·.1 == c)
+    -- A retained declaration (a common definition the common rule made a
+    -- declaration, `C.Linked.dropShadowedCommons`) is walked as a used
+    -- one: the unit defined it, so its type is a site as it was before
+    -- the rewrite.
+    let ret := L.retained u
+    (VerifiedCC.Frontend.Slice.twinHits bad P (fun n => defs.refs.contains n || ret.contains n))[0]?.map fun h =>
+      (u, (xs.find? (·.1 == h.comp)).map (·.2), h)
+
+/-- No unit of the link has a site whose type holds a function type
+naming an entry with an incompatible twin in another unit
+(`crossTwinHit`). -/
+def twinUnitsOK (L : Linked) : Bool := (crossTwinHit L).isNone
+
+/-- Why `twinUnitsOK` fails: the first site, with its entry and the
+other unit's twin. -/
+def twinProblem (L : Linked) : String :=
+  match crossTwinHit L with
+  | some (u, x, h) =>
+    let twin := match x with
+      | some (v, b) => s!"another C unit of the link has {VerifiedCC.Frontend.Slice.compDesc (L.comps v) b}"
+      | none => "the unit has another entry"
+    s!"{h.loc}: {h.what} has type '{VerifiedCC.Frontend.Slice.QualType.show h.type}', whose function type names {VerifiedCC.Frontend.Slice.compDesc (L.comps u) h.comp}, and {twin}, of the same tag and kind or, untagged, of the same member names and bit-field widths, that the link check does not find compatible with it: a type of a third unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two may be defined in C17 where the semantics, which compares the called type with the function's through the defining unit's tables (or those of one home unit, for a definition outside the checked units) and asks completed entries of two units for one layout (C.CompMatch), leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition) [slice.fnptr-twin]"
+  | none => "the link check fails"
+
 /-- `wfCheck` given `wfCore`'s result: the one place that combines it
 with the member-type guard (`enumUnitsOK`), so that `problem`, which has computed
 `wfCore` already, runs neither test twice (issue #111). -/
 def wfCheckWith (core : Bool) (L : Linked) : Bool :=
-  core && enumUnitsOK L
+  core && enumUnitsOK L && twinUnitsOK L
 
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`
@@ -1207,7 +1320,7 @@ def wfCheck (L : Linked) : Bool :=
 /-- **Soundness**: a set of units `wfCheck` accepts links (`C.Linked.WF`). -/
 theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
   simp only [wfCheck, wfCheckWith, Bool.and_eq_true] at h
-  exact wfCore_sound h.1
+  exact wfCore_sound h.1.1
 
 /-- Why units that pass `wfCore` fail `enumUnitsOK`: the first symbol a
 declaration of which reaches a member whose type is or mentions an
@@ -1262,12 +1375,15 @@ declarations do not agree (`symOK`), the first symbol declared hidden,
 by a declaration whose own unit refers to it, that no unit defines
 (`visDefB`), a symbol declared `_Noreturn` with two C names
 (`Linked.noreturnNamesOK`, naming the symbol and both names when
-`noreturnNamePair` finds them), or the first static initialiser
+`noreturnNamePair` finds them), units at different trailing-array
+levels (`flexLevelB`, naming, by `name`, the first unit and the first
+whose level is not the first unit's), or the first static initialiser
 naming a thread-local object (`noTlsRef`, `tlsRefOf`). A thread-local
 object that only the compiler's slice refuses is reported after any
 initialiser that names it, which no compiler support would admit
 (`tlsInitProblem`). -/
-def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Option String :=
+def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked)
+    (name : Nat → String := fun u => s!"unit {u + 1}") : Option String :=
   if !L.units.all (fun P => decide (P.target = L.target.name)) then
     some s!"a unit was not elaborated for {L.target.name}"
   else
@@ -1308,6 +1424,11 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
       -- the smaller one is first: say so in either order.
       else if !commonsBaseB L s then
         s!"the common definitions of '{s.name}' differ in alignment, or one has an initialiser or no size: the C semantics merges common symbols (C17 J.5.11) only when they agree (a model restriction: C.Linked.WF.commons)"
+      -- A used declaration whose type the semantics gives no size, such
+      -- as an array of unknown size (`C.DeclTypeOK`, #1107): not a
+      -- disagreement between declarations.
+      else if (L.objDecls s).any (fun d => declUsedB L d && !declTypeOKB L.target (L.comps d.1) (L.enums d.1) d.2.type.ty) then
+        s!"a used declaration of '{s.name}' has a type the C semantics gives no size, such as an array of unknown size (a model restriction, #1107: C.DeclTypeOK, C.Linked.WF.objTypes)"
       else s!"the declarations of '{s.name}' do not agree (C11 6.9p5, 6.2.7p2: C.Linked.WF)"
     | none =>
       match L.syms.find? (!visDefB L U ·) with
@@ -1317,21 +1438,43 @@ def coreProblemWith (U : Array (Thunk (Std.HashSet String))) (L : Linked) : Opti
           some <| match noreturnNamePair L with
           | some (sym, f, g) => s!"the symbol '{sym}' has two C names in the linked units, '{f}', declared _Noreturn (or noreturn), and '{g}' (at least one of them names the symbol by __asm__ or an alias), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
           | none => "a function declared _Noreturn (or noreturn) has two C names for its symbol in the linked units (__asm__), outside the semantics: the promise is the identifier's, C17 6.2.2p2 (C.Linked.WF.noreturnNames)"
+        else if !flexLevelB L then
+          some <| match (List.range L.units.length).find? (fun u => (L.profile u).flexArrays != (L.profile 0).flexArrays) with
+          | some u => s!"the units are compiled at different trailing-array levels (-fstrict-flex-arrays): {name 0} at level {(L.profile 0).flexArrays.val} and {name u} at level {(L.profile u).flexArrays.val}; a link of units at different levels is refused, a completeness limit (C.Linked.WF.flexLevel)"
+          | none => "the units are compiled at different trailing-array levels (-fstrict-flex-arrays), which a link refuses (C.Linked.WF.flexLevel)"
         else some <| (tlsInitProblem L).getD "C.Linked.WF fails"
 
 /-- `coreProblemWith` with fresh reference sets. -/
 def coreProblem (L : Linked) : Option String := coreProblemWith (useSets L) L
 
-/-- Why the units `progs` (as `srcOf` links them, for x86-64 Linux) do
+/-- **The units `units` linked as the totality statement reads them**,
+each a program with its profile: `Main.srcJ`'s linked source for x86-64
+Linux (a unit index past the list has `Profile.base`; the profiles in an
+array, so that a unit's is found without a walk of the list): the units,
+with each common definition of a name some unit defines by an external
+object definition that is not common, under ordinary binding, made a
+retained declaration (`C.Linked.dropShadowedCommons`). A function of the
+name does not shadow it: that kind conflict is refused apart
+(`C.Linked.WF`'s `oneKind`). -/
+def linkedOf (units : List (Profile × Program)) : Linked :=
+  let ps := (units.map (·.1)).toArray
+  let L : Linked :=
+    { target := Target.x86_64_linux, units := units.map (·.2),
+      profile := fun u => ps[u]?.getD Profile.base }
+  L.dropShadowedCommons
+
+/-- Why the units `units` (`linkedOf`) do
 not pass the link check (`wfCheck`), if they do not: they do not link
 (`wfCore`), or link but a declaration reaches an enumerated, complex or
 atomic member, outside the slice (`enumOK`); the message names the
 first symbol at fault where its check has one (a target mismatch and
 the generic fallback name none; a thread-local initialiser's names the
-initialised object and the thread-local one). It is `none`
-exactly when `wfCheck` holds (`problem_eq_none`). -/
-def problem (progs : List Program) : Option String :=
-  let L : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs }
+initialised object and the thread-local one; units at different levels
+are named by `names`, in the order of `units`, each a name and a tag
+that tells apart two units of one name, else by their position).
+It is `none` exactly when `wfCheck` holds (`problem_eq_none`). -/
+def problem (units : List (Profile × Program)) (names : List (String × String) := []) : Option String :=
+  let L := linkedOf units
   -- `wfCore` once (issue #111): its result decides which diagnosis runs,
   -- so that `symOK` is not run again when only the member-type guard
   -- (`enumUnitsOK`) fails.
@@ -1339,29 +1482,31 @@ def problem (progs : List Program) : Option String :=
   let U := useSets L
   let core := wfCoreWith U L
   if wfCheckWith core L then none
-  else if core then some (enumProblem L)
-  else coreProblemWith U L
+  else if core then some (if enumUnitsOK L then twinProblem L else enumProblem L)
+  else coreProblemWith U L fun u => match names[u]? with
+    | some (n, t) => if (names.filter (·.1 == n)).length > 1 then s!"{n} (tag {t})" else n
+    | none => s!"unit {u + 1}"
 
-theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Linked) :
-    coreProblemWith U L ≠ none := by
+theorem coreProblemWith_ne_none (U : Array (Thunk (Std.HashSet String))) (L : Linked)
+    (name : Nat → String) : coreProblemWith U L name ≠ none := by
   unfold coreProblemWith
   split
   · simp
   · intro h
     simp only at h
-    split at h <;> (try split at h) <;> (try split at h) <;> simp at h
+    split at h <;> (try split at h) <;> (try split at h) <;> (try split at h) <;> simp at h
 
 theorem coreProblem_ne_none (L : Linked) : coreProblem L ≠ none :=
-  coreProblemWith_ne_none _ L
+  coreProblemWith_ne_none _ L _
 
-theorem problem_eq_none (progs : List Program) :
-    problem progs = none ↔ wfCheck { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = true := by
+theorem problem_eq_none (units : List (Profile × Program)) (names : List (String × String)) :
+    problem units names = none ↔ wfCheck (linkedOf units) = true := by
   -- Through `wfCheckWith` unopened, so that `problem` follows any
   -- change to it.
   unfold problem
   simp only [wfCheck, wfCore]
-  generalize wfCoreWith (useSets _) { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } = c
-  cases h : wfCheckWith c { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := progs } <;>
+  generalize wfCoreWith (useSets _) (linkedOf units) = c
+  cases h : wfCheckWith c (linkedOf units) <;>
     cases c <;> simp [coreProblemWith_ne_none] <;> split <;> simp
 
 /-- Why the `main` the freestanding startup calls is not a checked `int

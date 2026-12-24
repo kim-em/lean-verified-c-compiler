@@ -84,7 +84,7 @@ theorem loop1_spec (hL : MainLink L E u bpool bs bp bc N)
       (volFree_isLinkE hL.unit _ _ la) rfl (access_tI' hT) hs₁ rfl
     refine exec_assignLStmt ha₁ (exec_nullSeq ?_)
     -- `pool[i].v.next = &pool[i + 1];`
-    generalize hM₁ : setMem M bpool (16 * j) ((bytesOfInt 4 1).map VerifiedCC.Spike.AByte.int) = M₁
+    generalize hM₁ : setMem M bpool (16 * j) ((bytesOfInt 4 1).map VerifiedCC.C.AByte.int) = M₁
     have hi₁ : CInv L E u bpool bs bp bc N b j M₁ := hM₁ ▸ hi.setPool _ _
     have he₁ := pv_rdI (u := u) hT hi₁.ci lrb[0]! lrb[1]!
     have he₂ : pureVal (mX L u b) M₁ (i1E li) = some ((j + 1 : Nat) : Int) := by
@@ -95,7 +95,7 @@ theorem loop1_spec (hL : MainLink L E u bpool bs bp bc N)
       (access_tPC hT) hs₂ (ptrVal_addrE hT hpr hr hi₁.pool he₂ (by omega) l')
     refine exec_assignLStmt ha₂ (exec_nullSeqEnd (exec_nullEnd ?_))
     -- `i++`
-    generalize hM₂ : setMem M₁ bpool (16 * j + 8) (ptrFrags (.blk bpool (16 * (j + 1)))) = M₂
+    generalize hM₂ : setMem M₁ bpool (16 * j + 8) (ptrFrags (.blk bpool (16 * (j + 1)) .whole)) = M₂
     have hi₂ : CInv L E u bpool bs bp bc N b j M₂ := hM₂ ▸ hi₁.setPool _ _
     have hinc : Inc (mX L u b) M₂ (lvI ls[0]!) true (.signed 32) tI b 4 true 4 (j : Int) ((j : Int) + 1) .int :=
       ⟨⟨.local "i", tI, ls[0]!, rfl, mA_i u b, rfl, declVol_mA, access_tI' hT, rfl⟩, hi₂.ci,
@@ -188,7 +188,7 @@ theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u 
       hsi.keeps hbs hi.pool_lt hk₁
     have he : pureVal (mX L u b) M (rdI lpr[0]! lpr[1]!) = some ((k * 9 : Nat) : Int) := by
       rw [pv_rdI hT hi.ci]; congr 1; push_cast; omega
-    have hv : argVals (mX L u b) M (sumArgs lpr lpa).toList = some [.ptr (.blk bpool (16 * (k * 9)))] := by
+    have hv : argVals (mX L u b) M (sumArgs lpr lpa).toList = some [.ptr (.blk bpool (16 * (k * 9)) .whole)] := by
       have n₁ : pureVal (mX L u b) M (addrE (rdI lpr[0]! lpr[1]!) lpa) = none := by simp [pureVal]
       simp only [argVals, argVal, n₁, ptrVal_addrE hT hpr hr hi.pool he (by omega) lpa]
       rfl
@@ -200,7 +200,7 @@ theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u 
     have hch₁ : Chain bpool M₁ := hch.of_blocks (hi.pool_keepsE (KeepsE.of_keeps hk₁))
     have h0 : -2 ^ 63 ≤ ((chainSum (k * 9) : Nat) : Int) := by omega
     have h1 : ((chainSum (k * 9) : Nat) : Int) < 2 ^ 63 := by have := chainSum_lt (k * 9); omega
-    refine reach_ready1_internal notAsm_discard hfa (pl_callsInternal hL.pl hi₁.pb)
+    refine reach_ready1_internal notAsm_discard (pl_callsInternal hL.pl hi₁.pb)
       ⟨_, pl_callStep hL.pl rfl hok₁ hi₁.pb rfl h0 h1 hfa⟩ hP₀ fun st hs => ?_
     rw [pl_callStep_inv hL.pl hi₁.pb h0 h1 hs]
     have hline : line (k * 9) = decimal (chainSum (k * 9)) ++ ['\n'] := rfl
@@ -217,9 +217,9 @@ theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u 
     refine Exec.reach (exec_call1 notAsm_discard
       (show refBlock (mX L u b) (.global "putchar" none) = some bc from hL.pl.resolvePc) (v := 10) rfl _ .src)
       hPa ?_
-    rintro _ ⟨fpa', hfa', rfl⟩
-    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hPa ?_ ?_
+    rintro _ ⟨fpa', -, rfl⟩
+    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_nl]
       exact hPl _ (hline ▸ WritesPre.call hw₁)
@@ -228,14 +228,14 @@ theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u 
     have hw' : Writes (out2 (k + 1)) (evs ++ (evs₁ ++ [.extCall "putchar" [.mk 32 (charArg '\n')] sp,
         .extRet (some (.mk 32 rv)) ops])) := by
       rw [out2_succ, hline]; exact hw.append (hw₁.append (Writes.single hr'))
-    have hi₃ := hi₂.bindExt hx
+    have hi₃ := hi₂.recordExt hx
     have hPb : P (log₀ ++ evs ++ evs₁ ++ [.extCall "putchar" [.mk 32 (charArg '\n')] sp,
         .extRet (some (.mk 32 rv)) ops]) := by
       have := hPl _ (hline ▸ WritesPre.done (hw₁.append (Writes.single (sp := sp) hr')))
       simpa only [List.append_assoc] using this
     -- `i += 9`
     have hx0 : ((9 * k : Nat) : Int) + 9 < 2 ^ 31 := by omega
-    have hcpd : Cpd (mX L u b) (M₂.bindExt "putchar" hh t' knr) (lvI ls[0]!) (cI 9 ls[1]!) .add (.signed 32) tI
+    have hcpd : Cpd (mX L u b) (M₂.recordExt "putchar" hh (ExtCallOK.record hx)) (lvI ls[0]!) (cI 9 ls[1]!) .add (.signed 32) tI
         .usualArith .assign b 4 true 4 ((9 * k : Nat) : Int) 9 (((9 * k : Nat) : Int) + 9) .int :=
       ⟨⟨.local "i", tI, ls[0]!, rfl, mA_i u b, rfl, declVol_mA, access_tI' hT, rfl⟩, hi₃.ci, rfl, ⟨rfl, rfl⟩,
         ⟨.int, true, 32, rfl, rfl, by
@@ -244,7 +244,7 @@ theorem loop2_spec (hL : MainLink L E u bpool bs bp bc N) (hp : PrintSpec L E u 
       hPb ?_
     rw [convInt_int hT (by omega) (by omega)]
     have hi₄ := hi₃.storeI (x' := ((9 * (k + 1) : Nat) : Int)) (by simp only [Fits, ↓reduceIte]; omega)
-    have hch₄ : Chain bpool (storeMem (M₂.bindExt "putchar" hh t' knr) b 4 ((9 * (k + 1) : Nat) : Int)) := by
+    have hch₄ : Chain bpool (storeMem (M₂.recordExt "putchar" hh (ExtCallOK.record hx)) b 4 ((9 * (k + 1) : Nat) : Int)) := by
       have hne : b ≠ bpool := by have := hi.glob bpool (by simp); have := hi.hN; bomega
       exact hch₂.of_blocks (by rw [storeMem_blocks_ne hne.symm]; rfl)
     have := ih (k + 1) (by omega) _ _ hi₄ hch₄ hw'

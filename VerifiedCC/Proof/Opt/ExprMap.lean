@@ -34,7 +34,8 @@ of a block, and its function) and of each suspended frame; every step
 reads expressions only through their values
 (`Expr.eval`), instructions only through their steps (`InstrStep`, or
 `VolInstrStep` for a volatile access, with its event; both evaluate
-their operands: `exec_map`, `vexec_map`), and a function only through its header and
+their operands: `exec_map`, `vexec_map`) and, for an exposure, whether
+it fails (`ExposeFails`, of its operand's value: `exposeFails_map`), and a function only through its header and
 its blocks, so the rewritten code steps exactly as its input does.
 -/
 
@@ -70,6 +71,7 @@ def rwState : State → State
   | .envWrong => .envWrong
   | .halted => .halted
   | .trapped => .trapped
+  | .refused => .refused
 
 end
 
@@ -103,6 +105,15 @@ theorem calleeVal_map (X : Cfg.Ctx) (ρ : Temps) (f : Callee) :
   | direct => rfl
   | indirect p => exact hk X ρ _ p
 
+/-- A rewrite keeps whether an exposure fails (`Cfg.ExposeFails`): it keeps the operand's value. -/
+theorem exposeFails_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) :
+    ExposeFails (instrSem.eval X ρ) m (mapInstr k i) ↔ ExposeFails (instrSem.eval X ρ) m i := by
+  cases i with
+  | exposeFrags p n =>
+    show (∃ pp b off sub blk, (k _ p).eval X ρ = some (.ptr pp) ∧ _) ↔ (∃ pp b off sub blk, p.eval X ρ = some (.ptr pp) ∧ _)
+    rw [hk]
+  | _ => simp [mapInstr, ExposeFails]
+
 theorem exec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ρ' : Temps) (m' : C.Mem) :
     InstrStep X ρ (mapInstr k i) m ρ' m' ↔ InstrStep X ρ i m ρ' m' := by
   cases i <;> simp only [mapInstr] <;> constructor <;> intro h <;> cases h <;>
@@ -120,6 +131,7 @@ theorem exec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ρ' : Temps
       | (apply InstrStep.ptrTruth <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.copy <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.copyZero <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.exposeFrags <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.farith <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.fconv <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.ptrAddDyn <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
@@ -128,6 +140,8 @@ theorem exec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ρ' : Temps
       | (apply InstrStep.astore <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply InstrStep.armw <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | exact InstrStep.afence
+      | (apply InstrStep.vaStart <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply InstrStep.vaEnd <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
 
 theorem vexec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
     VolInstrStep X ρ (mapInstr k i) m ev ρ' m' ↔ VolInstrStep X ρ i m ev ρ' m' := by
@@ -180,6 +194,8 @@ theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {u σ m 
   | cons h₁ h₂ h₃ _ ih => exact .cons h₁ h₂ h₃ ih
 
 @[simp] theorem mapFunc_params (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).params = f.params := rfl
+@[simp] theorem mapFunc_va (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).va = f.va := rfl
+@[simp] theorem mapFunc_resParam (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).resParam = f.resParam := rfl
 @[simp] theorem mapFunc_sig (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).sig = f.sig := rfl
 @[simp] theorem mapFunc_slots (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).slots = f.slots := rfl
 
@@ -283,6 +299,7 @@ theorem funcOk_map {f : Func} (h : FuncOk f) : FuncOk (mapFunc k f) where
   params := h.params
   paramsNodup := h.paramsNodup
   sig := h.sig
+  resVa := h.resVa
 
 theorem callTyped_map (i : Inst) : Bridge.CallTyped (mapInst k i) ↔ Bridge.CallTyped i := by
   cases i with
@@ -304,7 +321,8 @@ theorem tailOk_map (A : Label → List SlotId) (t : Term) :
   | D, .op _ :: body => by simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t D body
   | D, .alloc _ :: body => by simp only [List.map_cons, mapInst, tailOk, tailOk_map A t _ body]
   | D, .free _ :: body => by simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t _ body
-  | D, .dynAlloc .. :: body | D, .alloca .. :: body => by simp only [List.map_cons, mapInst, tailOk]
+  | D, .dynAlloc .. :: body | D, .alloca .. :: body => by
+    simp only [List.map_cons, mapInst, tailOk]; exact tailOk_map A t D body
 
 theorem slotFuncOk_map (f : Func) (A : Label → List SlotId) : Compile.Opt.funcOk (mapFunc k f) A = Compile.Opt.funcOk f A := by
   simp only [Compile.Opt.funcOk, mapFunc, List.all_map, Function.comp_def, mapBlock, tailOk_map]
@@ -326,7 +344,7 @@ theorem instRefs_map (hk : ∀ fn t (e : Expr t), exprRefs fn (k t e) = exprRefs
     | _ => simp [mapInst, mapInstr, instRefs, instrRefs, hk]
   | alloc => rfl
   | free => rfl
-  | dynAlloc | alloca => simp [mapInst, instRefs, hk]
+  | dynAlloc | alloca => simp [mapInst, instRefs, hk, List.flatMap_map]
 
 theorem termRefs_map (hk : ∀ fn t (e : Expr t), exprRefs fn (k t e) = exprRefs fn e) (fn : SymRef) (t : Term) :
     termRefs fn (mapTerm k t) = termRefs fn t := by
@@ -358,11 +376,11 @@ theorem RwOk.callInTarget {m : C.Mem} {fa u : Nat} {fn' : Func} :
     CallInTarget gs' m fa u fn' ↔ ∃ fn, CallInTarget gs m fa u fn ∧ fn' = mapFunc (K u fn) fn := by
   simp only [CallInTarget, hK.funcIn]
   constructor
-  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6⟩
+  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩
     obtain ⟨fn, hf, rfl⟩ := Option.map_eq_some_iff.mp h6
-    exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf⟩, rfl⟩
-  · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6⟩, rfl⟩
-    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl⟩
+    exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf, h7⟩, rfl⟩
+  · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩, rfl⟩
+    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl, h7⟩
 
 theorem RwOk.callInShape {m : C.Mem} {fa : Nat} {args : List C.AbiVal} :
     CallInShape gs' m fa args ↔ CallInShape gs m fa args := by
@@ -476,6 +494,11 @@ theorem RwOk.evalE (a : Act) {t : Sty} (e : Expr t) :
     instrSem.eval ((rwAct K a).ctx gs') (rwAct K a).temps (K a.unit a.fn t e) = instrSem.eval (a.ctx gs) a.temps e := by
   rw [hK.ctx]; exact hK.eval _ _ _ _ _ _
 
+theorem RwOk.evalDims (a : Act) (dims : List (Expr .size)) :
+    evalDims (instrSem.eval ((rwAct K a).ctx gs') (rwAct K a).temps) (dims.map (K a.unit a.fn _)) =
+      evalDims (instrSem.eval (a.ctx gs) a.temps) dims :=
+  evalDims_map fun e _ => hK.evalE a e
+
 theorem RwOk.evalArgs (a : Act) (args : List AExpr) :
     evalList instrSem ((rwAct K a).ctx gs') (rwAct K a).temps (mapArgs (K a.unit a.fn) args) =
       evalList instrSem (a.ctx gs) a.temps args := by
@@ -490,6 +513,11 @@ theorem RwOk.exec (a : Act) (m : C.Mem) (i : Instr) (ρ' : Temps) (m' : C.Mem) :
     instrSem.exec ((rwAct K a).ctx gs') (rwAct K a).temps m (mapInstr (K a.unit a.fn) i) ρ' m' ↔
       instrSem.exec (a.ctx gs) a.temps m i ρ' m' := by
   rw [hK.ctx]; exact exec_map (hK.eval _ _) _ _ _ _ _ _
+
+theorem RwOk.exposeFails (a : Act) (m : C.Mem) (i : Instr) :
+    ExposeFails (instrSem.eval ((rwAct K a).ctx gs') (rwAct K a).temps) m (mapInstr (K a.unit a.fn) i) ↔
+      ExposeFails (instrSem.eval (a.ctx gs) a.temps) m i := by
+  rw [hK.ctx]; exact exposeFails_map (hK.eval _ _) _ _ _ _
 
 theorem RwOk.vexec (a : Act) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
     instrSem.vexec ((rwAct K a).ctx gs') (rwAct K a).temps m (mapInstr (K a.unit a.fn) i) ev ρ' m' ↔
@@ -527,30 +555,37 @@ theorem RwOk.callStep_fwd {log : List C.Event} {a : Act} {dst f sig args body te
     CallStep instrSem gs' log (rwAct K a) dst (mapCallee (K a.unit a.fn) f) sig (mapArgs (K a.unit a.fn) args)
       (body.map (mapInst (K a.unit a.fn))) (mapTerm (K a.unit a.fn) term) (stk.map (rwFrame K)) m l (rwState K s) := by
   cases h with
-  | @internal p vs b blk u sym fn σ m' bs eb hp hv hn hb ha hkd hf hs hi hbp he =>
+  | @internal p vs b blk u sym fn σ m' bs eb va bva m'' hp hv hn hb ha hkd hf hs hi hbp hva he =>
     refine CallStep.internal (u := u) (fn := mapFunc (K u fn) fn) (eb := mapBlock (K u fn) eb)
       (by rw [hK.callee]; exact hp) (by rw [hK.evalArgs]; exact hv) hn hb ha hkd
-      (by rw [hK.funcIn, hf]; rfl) hs hi ((bindParams_map _).mpr hbp) (by rw [mapFunc_entry, block_map, he]; rfl)
-  | external hp hv hn hb ha hkd hsig habi hl hx =>
+      (by rw [hK.funcIn, hf]; rfl) hs hi ((bindParams_map _).mpr hbp) hva (by rw [mapFunc_entry, block_map, he]; rfl)
+  | external hp hv hn hb ha hkd hsig habi hl hx hrs =>
     refine CallStep.external (by rw [hK.callee]; exact hp) (by rw [hK.evalArgs]; exact hv) hn hb ha hkd
-      (by rw [hK.decls]; exact hsig) (by rw [mapArgs_fst]; exact habi) hl hx
+      (by rw [hK.decls]; exact hsig) (by rw [mapArgs_fst]; exact habi) hl hx hrs
+  | placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno =>
+    exact CallStep.placeRefused (by rw [hK.callee]; exact hp) (by rw [hK.evalArgs]; exact hv) hn hb ha hkd
+      (by rw [hK.decls]; exact hsig) hsa (by rw [mapArgs_fst]; exact habi) hl hx (by rw [mapArgs_fst]; exact hno)
 
 theorem RwOk.callStep_back {log : List C.Event} {a : Act} {dst f sig args body term stk m l s'}
     (h : CallStep instrSem gs' log (rwAct K a) dst (mapCallee (K a.unit a.fn) f) sig (mapArgs (K a.unit a.fn) args)
       (body.map (mapInst (K a.unit a.fn))) (mapTerm (K a.unit a.fn) term) (stk.map (rwFrame K)) m l s') :
     ∃ s, CallStep instrSem gs log a dst f sig args body term stk m l s ∧ s' = rwState K s := by
   cases h with
-  | internal hp hv hn hb ha hkd hf hs hi hbp he =>
+  | internal hp hv hn hb ha hkd hf hs hi hbp hva he =>
     rw [hK.callee] at hp; rw [hK.evalArgs] at hv
     rw [hK.funcIn] at hf
     obtain ⟨fn, hf', rfl⟩ := Option.map_eq_some_iff.mp hf
     rw [mapFunc_entry, block_map] at he
     obtain ⟨eb, he', rfl⟩ := Option.map_eq_some_iff.mp he
-    exact ⟨_, .internal hp hv hn hb ha hkd hf' hs hi ((bindParams_map _).mp hbp) he', rfl⟩
-  | external hp hv hn hb ha hkd hsig habi hl hx =>
+    exact ⟨_, .internal hp hv hn hb ha hkd hf' hs hi ((bindParams_map _).mp hbp) hva he', rfl⟩
+  | external hp hv hn hb ha hkd hsig habi hl hx hrs =>
     rw [hK.callee] at hp; rw [hK.evalArgs] at hv
     rw [hK.decls] at hsig; rw [mapArgs_fst] at habi
-    exact ⟨_, .external hp hv hn hb ha hkd hsig habi hl hx, rfl⟩
+    exact ⟨_, .external hp hv hn hb ha hkd hsig habi hl hx hrs, rfl⟩
+  | placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno =>
+    rw [hK.callee] at hp; rw [hK.evalArgs] at hv
+    rw [hK.decls] at hsig; rw [mapArgs_fst] at habi hno
+    exact ⟨_, .placeRefused hp hv hn hb ha hkd hsig hsa habi hl hx hno, rfl⟩
 
 theorem RwOk.callStep_iff {log : List C.Event} {a : Act} {dst f sig args body term stk m} :
     (∃ l s', CallStep instrSem gs' log (rwAct K a) dst (mapCallee (K a.unit a.fn) f) sig (mapArgs (K a.unit a.fn) args)
@@ -594,8 +629,10 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   cases h with
   | op hc hv he =>
     exact .op (by rwa [isCall_map]) (by rwa [isVol_map]) ((hK.exec _ _ _ _ _).mpr he)
-  | opUB hc hv hn =>
-    exact .opUB (by rwa [isCall_map]) (by rwa [isVol_map]) fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩
+  | opUB hc hv hn hf =>
+    exact .opUB (by rwa [isCall_map]) (by rwa [isVol_map]) (fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩)
+      fun he => hf ((hK.exposeFails _ _ _).mp he)
+  | @exposeRefused p n _ _ a _ m hf => exact .exposeRefused ((hK.exposeFails a m (.exposeFrags p n)).mpr hf)
   | vol hv he hx =>
     show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
     rw [← rwFrame_recordEv]
@@ -608,8 +645,8 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   | alloc hA => exact .alloc ((allocSlots_map _).mpr hA)
   | allocUB hs hn => exact .allocUB hs fun ⟨σ, m', bs, hA⟩ => hn ⟨σ, m', bs, (allocSlots_map _).mp hA⟩
   | free => exact .free
-  | dynAlloc h1 h2 h3 => exact .dynAlloc (by rw [hK.evalE]; exact h1) h2 h3
-  | dynAllocUB h1 h2 => exact .dynAllocUB h1 (by rw [hK.evalE]; exact h2)
+  | dynAlloc h1 h2 h3 h4 h5 => exact .dynAlloc (by rw [hK.evalE]; exact h1) h2 (by rw [hK.evalDims]; exact h3) h4 h5
+  | dynAllocUB h1 h2 => exact .dynAllocUB h1 (by rw [hK.evalE, hK.evalDims]; exact h2)
   | alloca h1 h2 => exact .alloca (by rw [hK.evalE]; exact h1) h2
   | allocaUB h1 => exact .allocaUB (by rw [hK.evalE]; exact h1)
   | jump ht =>
@@ -628,10 +665,12 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   | @retInternal r first a dst body term a' stk m v hv hi =>
     cases dst <;> exact .retInternal (by rw [hK.retVal]; exact hv) hi
   | retIndetUB hv hi => exact .retIndetUB (by rw [hK.retVal]; exact hv) hi
-  | retOut hn hv ha hx hs =>
+  | retOut hn hv ha hx hrs hs =>
     show Step _ _ _ _ _ _ (.wait (List.map _ _) _)
     rw [← rwFrame_recordEv]
-    exact .retOut ((rw_notInternal K _).mpr hn) (by rw [hK.retVal]; exact hv) ha hx hs
+    exact .retOut ((rw_notInternal K _).mpr hn) (by rw [hK.retVal]; exact hv) ha hx hrs hs
+  | retOutRefused hn hv ha hx hno =>
+    exact .retOutRefused ((rw_notInternal K _).mpr hn) (by rw [hK.retVal]; exact hv) ha hx hno
   | retOutUB hn hv ha => exact .retOutUB ((rw_notInternal K _).mpr hn) (by rw [hK.retVal]; exact hv) ha
   | retUB hv => exact .retUB (by rw [hK.retVal]; exact hv)
   | trap => exact .trap
@@ -702,11 +741,15 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
           obtain ⟨body₀, term₀, a₀, rfl, rfl, rfl, rfl⟩ := rwFrame_eq_internal K hfr
           rw [hK.retVal] at hv
           exact ⟨_, .retIndetUB hv hi, rfl⟩
-        | retOut hn hv ha hx hs =>
+        | retOut hn hv ha hx hrs hs =>
           subst hS
           rw [hK.retVal] at hv
-          refine ⟨_, .retOut ((rw_notInternal K _).mp hn) hv ha hx hs, ?_⟩
+          refine ⟨_, .retOut ((rw_notInternal K _).mp hn) hv ha hx hrs hs, ?_⟩
           simp only [rwState, rwFrame_recordEv]
+        | retOutRefused hn hv ha hx hno =>
+          subst hS
+          rw [hK.retVal] at hv
+          exact ⟨_, .retOutRefused ((rw_notInternal K _).mp hn) hv ha hx hno, rfl⟩
         | retOutUB hn hv ha =>
           subst hS
           rw [hK.retVal] at hv
@@ -729,11 +772,15 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
           rw [isVol_map] at hv
           rw [isCall_map] at hc
           exact ⟨_, .op hc hv ((hK.exec _ _ _ _ _).mp he), rfl⟩
-        | opUB hc hv hn =>
+        | opUB hc hv hn hf =>
           subst hi
           rw [isCall_map] at hc
           rw [isVol_map] at hv
-          exact ⟨_, .opUB hc hv fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩, rfl⟩
+          exact ⟨_, .opUB hc hv (fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩)
+            (fun he => hf ((hK.exposeFails _ _ _).mpr he)), rfl⟩
+        | exposeRefused hf =>
+          cases i <;> simp only [mapInstr] at hi <;> cases hi
+          exact ⟨_, .exposeRefused ((hK.exposeFails _ _ (.exposeFrags _ _)).mp hf), rfl⟩
         | vol hv he hx =>
           subst hi
           rw [isVol_map] at hv
@@ -762,11 +809,12 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
         simp only [rwState, List.map_cons, mapInst] at h
         cases h with
         | free => exact ⟨_, .free, rfl⟩
-      | dynAlloc s n =>
+      | dynAlloc s n dims =>
         simp only [rwState, List.map_cons, mapInst] at h
         cases h with
-        | dynAlloc h1 h2 h3 => rw [hK.evalE] at h1; exact ⟨_, .dynAlloc h1 h2 h3, rfl⟩
-        | dynAllocUB h1 h2 => rw [hK.evalE] at h2; exact ⟨_, .dynAllocUB h1 h2, rfl⟩
+        | dynAlloc h1 h2 h3 h4 h5 =>
+          rw [hK.evalE] at h1; rw [hK.evalDims] at h3; exact ⟨_, .dynAlloc h1 h2 h3 h4 h5, rfl⟩
+        | dynAllocUB h1 h2 => rw [hK.evalE, hK.evalDims] at h2; exact ⟨_, .dynAllocUB h1 h2, rfl⟩
       | alloca x n =>
         simp only [rwState, List.map_cons, mapInst] at h
         cases h with
@@ -811,6 +859,7 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
   | envWrong => cases h
   | halted => cases h
   | trapped => cases h
+  | refused => cases h
 
 end
 
@@ -833,6 +882,11 @@ theorem rw_ub (c : State × List C.Event) :
 
 theorem rw_envBad (c : State × List C.Event) :
     (Cfg.lts gs' E).envBad (rwState K c.1, c.2) ↔ (Cfg.lts gs E).envBad c := by
+  obtain ⟨s, l⟩ := c
+  cases s <;> simp [Cfg.lts, ltsWith, rwState]
+
+theorem rw_fault (c : State × List C.Event) :
+    (Cfg.lts gs' E).fault (rwState K c.1, c.2) ↔ (Cfg.lts gs E).fault c := by
   obtain ⟨s, l⟩ := c
   cases s <;> simp [Cfg.lts, ltsWith, rwState]
 
@@ -862,8 +916,11 @@ def RwOk.sim : MxBSim (Cfg.lts gs' E) (Cfg.lts gs E) where
     · exact .inr (.inr (.inr hs))
     by_cases htr : (Cfg.lts gs' E).trap (rwState K s.1, s.2)
     · exact .inr (.inr (.inl htr))
+    by_cases hfa : (Cfg.lts gs' E).fault (rwState K s.1, s.2)
+    · exact .inr (.inl hfa)
     refine .inl ⟨s, .refl _, (fun h => hf ((rw_final K _).mpr h)), (fun h => hu ((rw_ub K _).mpr h)),
-      (fun h => h), (fun h => he ((rw_envBad K _).mpr h)), (fun h => htr ((rw_trap K _).mpr h)), ?_⟩
+      (fun h => hfa ((rw_fault K _).mpr h)), (fun h => he ((rw_envBad K _).mpr h)),
+      (fun h => htr ((rw_trap K _).mpr h)), ?_⟩
     rintro l s' ⟨hst, hl⟩
     exact hs ⟨l, (rwState K s'.1, s'.2), hK.step_fwd hst, hl⟩
   step := by

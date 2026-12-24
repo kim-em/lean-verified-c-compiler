@@ -117,9 +117,9 @@ theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc := by
     refine Exec.reach (exec_call1 notAsm_discard
       (show refBlock (plCtx L u m.next) (.global "putchar" none) = some bc from hL.resolvePc)
       (pureVal_digitL hT hc₂ hn l₄) _ .src) hPb ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
-      (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
+      (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPb ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_digit hd10]
       exact hP _ (hinit ▸ WritesPre.call hw)
@@ -130,10 +130,10 @@ theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc := by
     rw [List.append_assoc]
     refine reach_of_rule exec_bodyEnd (hP _ (WritesPre.done hw')) ?_
     obtain ⟨blkv, hbv, hav, -⟩ := hi.vblk
-    have hbv₂ : (M₂.bindExt "putchar" hh t' knr).blocks m.next = some blkv :=
+    have hbv₂ : (M₂.recordExt "putchar" hh (ExtCallOK.record hx)).blocks m.next = some blkv :=
       show M₂.blocks _ = _ from hk₂.blocks_of hi.ok.fresh hbv
-    exact hk _ _ (plAct u m.next) hw' rfl (KeepsE.frame_keeps hok.fresh hi.pe (hk₂.bindExt "putchar" hh t' knr))
-      ((hok₂.bindExt _ _ _ _).freeAll_one hbv₂ hav) ((ExtInv.bindExt rfl hx).of_ext (extDefs_freeAll _ _))
+    exact hk _ _ (plAct u m.next) hw' rfl (KeepsE.frame_keeps hok.fresh hi.pe (hk₂.recordExt "putchar" hh (ExtCallOK.record hx)))
+      ((hok₂.recordExt _ _ _).freeAll_one hbv₂ hav) ((ExtInv.recordExt rfl hx).of_ext (extCalls_freeAll _ _))
   refine reach_of_rule exec_block_nil hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
   by_cases hge : 10 ≤ n
   · refine reach_of_rule (fun h => exec_ite (pureVal_condGe hT hi.cv l₂) (fun _ => h)
@@ -145,7 +145,7 @@ theorem printSpec (hL : PlLink L E u bp bc) : PrintSpec L E u bp bc := by
     rintro _ ⟨fpa, hfa, rfl⟩
     have hx0 : -2 ^ 63 ≤ ((n / 10 : Nat) : Int) := by omega
     have hx1 : ((n / 10 : Nat) : Int) < 2 ^ 63 := by omega
-    refine reach_ready1_internal notAsm_discard hfa (pl_callsInternal hL hblkM)
+    refine reach_ready1_internal notAsm_discard (pl_callsInternal hL hblkM)
       ⟨_, pl_callStep hL rfl hi.ok hblkM rfl hx0 hx1 hfa⟩ hP₀ fun s hs => ?_
     rw [pl_callStep_inv hL hblkM hx0 hx1 hs]
     have hdg := decimal_ge hge

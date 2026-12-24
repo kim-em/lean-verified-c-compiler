@@ -138,9 +138,9 @@ violation, holds when no model-only failure is reachable.
 ### Decisions
 
 * **F1. Passes go between SSA construction and the checks after the
-  middle end.** `Compile.middleAt o lc = (Opt.run o (ssa (linearise lc))).1`
-  (`middle lc` stays the level-independent `ssa (linearise lc)`: SSA
-  construction's lemmas are stated over it, and it is the schedule's
+  middle end.** `Compile.middleAt o lc = prune (Opt.run o (middle lc)).1`
+  (`middle lc` stays the level-independent `ssa (prune (linearise lc))`:
+  SSA construction's lemmas are stated over it, and it is the schedule's
   input; since PR 1b-ii-a the bridge is stated over the units after the
   passes, `middles`, section 2.1).
   `checkLinearised` stays where it is, after the last pass and
@@ -152,7 +152,8 @@ violation, holds when no model-only failure is reachable.
   slots' discipline `DynOk.checkUnit` (row 9a), discharged on x86-64
   from `ShapeExtra`, which admits no dynamic form
   (`checkUnit_of_shapeExtra`). PR 1 updated rows 8 and 9's stage
-  (`Opt.run o (ssa (linearise lc))`) and proof references (the passes'
+  (`Opt.run o (ssa (linearise lc))`, with the prunes since milestone 9's
+  PR 1d) and proof references (the passes'
   preservation lemmas).
 * **F2. The optimisation level is part of `Opts`.** PLAN.md asks that
   `-O0` run no optional optimisation, and that the driver accept `-O`,
@@ -250,7 +251,8 @@ violation, holds when no model-only failure is reachable.
   (`strs`), the visibility attributes (`visAttrs`), the globals and the
   declarations, and for each function its name, signature, slots, object
   tables (`Func.tables`, which give its slots' declared types, c17-profile
-  PR 3b), dynamic slots (`dyns`, milestone 9) and parameters, in order. `FuncSymsUnique`, the symbols and their C-side
+  PR 3b), dynamic slots (`dyns`, milestone 9), parameters, temp entry
+  parameter (`resParam`) and variadic record (`va`), in order. `FuncSymsUnique`, the symbols and their C-side
   sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
   (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
   equality carries them to the units after the passes. `Cfg.funcIn` is
@@ -386,8 +388,9 @@ separate: `Opt.Pass` (`Compile/Opt/Pass.lean`) is the pass's data
 exact forms:
 
 * `header : ∀ g f, Header (P.func g f) = Header f`, where `Header f` is
-  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params)` (F7; `f.dyns`, the
-  dynamic slots, since milestone 9's PR 1b);
+  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params, f.resParam, f.va)`
+  (F7; `f.dyns`, the dynamic slots, since milestone 9's PR 1b; `f.resParam`,
+  the temp entry parameter, and `f.va`, the variadic record);
 * `pre`, `refs` (`∀ g k, Refs (P.unit g) k → Refs g k`) and `imports`
   (`∀ g k, Foreign g k → Foreign (P.unit g) k`). `Refs g` is the set of
   `RefKey`s of its blocks: `call (some f) sig` and `call none sig` for
@@ -462,10 +465,9 @@ next instruction or terminator needs (`instrOps`; a jump's arguments, a
 returned value, and for a branch its condition, or the taken edge's
 arguments once the condition has a truth value), whatever else fails
 in the step (the step enters undefined behaviour either way,
-`genuine_step`); the instructions counted are the `.op` ones, so a
-dynamic allocation whose size fails (`dynAlloc s (1 / 0)` of a declared
-`s`, `alloca (1 / 0)`) is left out for now and is model-only (milestone
-9, interim), each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
+`genuine_step`); the instructions counted are the `.op` ones and the
+dynamic allocations, whose size is their operand (`dynAlloc s (1 / 0)`,
+`alloca x (1 / 0)`; milestone 9, PR 1d), each stated by its reason (`BinUB`, `ExprUB`), so a change to the C
 semantics' operators' undefined cases does not change the reasons (a
 change to operand evaluation or reachability can still change which
 states are genuine, a newly defined inner operand exposing an outer
@@ -742,7 +744,7 @@ The bridge's premises on `gs₁` come from the contract:
 | Premise | From |
 |---|---|
 | `ProgOk gs₁` | `Pre.ok`, the pipeline's `progExtra` check of `gs₁`, and `Bridge.StaticProg gs₁` (no dynamic form of milestone 9, interim), from its `ShapeExtra` check (`Main.staticProg_of_shapeExtra`; `Main.progOk_of_pipeline`) |
-| `FuncSymsUnique gs₁` | before the passes, from `C.Linked.WF` and the lowering (`Proof.Lower.funcSymsUnique`); the headers (F7) carry it to `gs₁` (`funcSymsUnique_middles`): `Main.funcSymsUnique_of_pipeline` |
+| `FuncSymsUnique gs₁` | `Main.funcSymsUnique_at`: before the passes, from the resolved source's `C.Linked.WF` and the lowering (`funcSyms_lower`, `defSyms_srcAt`, `defSyms_nodup`); the headers (F7) carry it to `gs₁` (`funcSymsUnique_middles`) |
 | `InitRel`, `ImageAreaOK`, the layout's well-formedness | derived, as today, for the objects actually emitted at each unit's level (their frames, placement and footprint); the headers carry the `Cfg` facts these derivations use |
 | `FreshAllocs' gs₁ E m₀` | `Pre.slots` of every unit of the link (section 2.2) |
 
@@ -885,15 +887,16 @@ to be:
 * **respected by `alloc`**: `alloc ss` has `ss` without duplicates and
   disjoint from the set at that point, and adds `ss`; `free ss` removes
   `ss`, which need not be in the set;
-* **free of dynamic allocations** (interim, milestone 9, PR 1b): a block
-  with a `dynAlloc` or an `alloca` fails the check for every annotation,
-  until milestone 9's PR 1d states the discipline of the new
-  instructions (docs/design/VLA.md section 6).
+* **of the static slots** (milestone 9, PR 1d): a `dynAlloc` or an
+  `alloca` leaves the set unchanged. The freshness of a dynamic slot's
+  instance comes from `Cfg.DynOk` (`Proof.Opt.freshDynAllocs`), and an
+  `alloca`'s block is no slot's (`Proof.Opt.freshAllocas`;
+  docs/design/VLA.md section 6).
 
 `Opt.SlotDisc g` holds when every function of `g` has one.
 `Opt.SlotDisc.check` validates an inferred annotation, and a successful
 check implies `SlotDisc` (its soundness proof); it does not decide it. The theorem is
-`(∀ g ∈ gs, Opt.SlotDisc g) → Bridge.FreshAllocs' gs E m₀`, for every
+`(∀ g ∈ gs, Cfg.Ok g) → (∀ g ∈ gs, Opt.SlotDisc g) → Bridge.FreshAllocs' gs E m₀`, for every
 environment, by induction on the linked program's own executions with no
 reference to any source program. `FreshAllocs'` ranges over every
 activation of every unit, so the premise is about **every** unit of the
@@ -903,7 +906,7 @@ lowered unit with `Lc.Ok`, and the passes' output by preservation:
 `Lc`'s scopes nest, so linearisation's output has a discipline, and SSA
 construction keeps every `alloc` and `free`. A pass that keeps the
 `alloc` and `free` instructions exactly (none moved or added), adds no
-`dynAlloc` or `alloca` (interim, as above), adds no path and keeps the entry
+path and keeps the entry
 (seeded by the same parameter slots, which are not the entry block's
 SSA parameters) keeps it; edge consistency covers
 unreachable predecessors too. A pass whose
@@ -918,9 +921,8 @@ included in each successor's set (unreachable predecessors too). An
 `alloc ss` names `ss` without duplicates, none in the set at that point,
 and adds them; `free ss` removes `ss` from the set, with no requirement
 that they are in it (a `free` of a slot whose current binding is not live only
-shrinks the over-approximation). A `dynAlloc` or an `alloca` fails
-`tailOk` whatever the annotation (interim, milestone 9, PR 1b, until PR
-1d). The checked annotation
+shrinks the over-approximation). A `dynAlloc` or an `alloca` leaves the
+set unchanged. The checked annotation
 over-approximates the slots whose current binding is live, so inclusion suffices
 for freshness. `FuncDisc f` is the existence of such an annotation and
 `SlotDisc g` (`Opt.SlotDisc`) that every function of `g` has one.
@@ -940,10 +942,12 @@ once per function: the inference is a worklist that annotates each label
 once, then `funcOk` validates the annotation in one pass (section 5's
 rule is of that validator), so the whole check is linear in the
 function up to the set operations. `Proof/Opt/Slots.lean` proves
-`freshAllocs_of_slotDisc : (∀ g ∈ gs, SlotDisc g) → Bridge.FreshAllocs' gs E m₀`
-by an invariant of every reachable state (each activation's live slots
-are within the set at its point: the annotation at the block's entry,
-transferred through the instructions run so far, `Disc`);
+`freshAllocs_of_slotDisc : (∀ g ∈ gs, Cfg.Ok g) → (∀ g ∈ gs, SlotDisc g) → Bridge.FreshAllocs' gs E m₀`
+by an invariant of every reachable state (each activation's live static
+slots are within the set at its point: the annotation at the block's
+entry, transferred through the instructions run so far, `Disc`);
+`Proof/Opt/SlotsDyn.lean` proves the dynamic allocations' freshness
+(`freshDynAllocs`, with `Cfg.DynOk`, and `freshAllocas`);
 `Proof/Opt/SlotsLinearise.lean` proves `linearise_slotDisc` of every
 `Lc.Ok` unit and `Proof/Opt/SlotsSsa.lean` `ssa_slotDisc`, so
 `pre_middle` (`Proof/Opt/Middle.lean`) gives `Pre.slots` of the middle
@@ -1005,8 +1009,9 @@ progress) and what the lifting derives from the link's invariants
 environment violations). Each checker chooses its own certificate and
 relation within that shape. `LocalSim` includes the
 entry: the certified facts at each activation's
-entry must hold of its real entry state (every temporary indeterminate,
-`Cfg.Act.start`, and the parameters as bound), so that a fact preserved
+entry must hold of its real entry state (`Cfg.Act.start`: every
+temporary indeterminate but the temp entry parameter, which holds the
+first argument, and the slot parameters as bound), so that a fact preserved
 around a loop is also established before the loop. A
 dataflow certificate is the analysis's fact at the start of each block.
 The checker verifies, in **one pass over the blocks**, that these facts
@@ -1081,9 +1086,10 @@ reflexivity under the identity correspondence.
 operations are permitted (`Mem.EnvOps`) and its result converts in the
 resulting memory (`OfAbiRet`), so a relation that lets memory differ
 must match both. In `Cfg` a contract sees memory only as the
-top-level caller's, on an empty stack, at the shared view, with the
+top-level caller's, on an empty stack, at two shared views, the one at
+the units' last return, or at startup before the first (`Mem.lastView`), and the current one, with the
 history projected by its masks (`Cfg.ContractOK`, `Mem.sharedView`,
-`Mem.histView`): of the memory after the event's
+`Mem.histView`); the current view is of the memory after the event's
 operations for a call in (`.callIn`, on its step and on its violation),
 and of the waiting memory for a return, `exit` and `abort`; with a call pending `Cfg` checks
 no library contract. The library's clauses (`C.ExtPreOK`,
@@ -1092,7 +1098,8 @@ no library contract. The library's clauses (`C.ExtPreOK`,
 (`Mem.envView`) is the C semantics' alone, since a unit with assembly is
 refused at intake (`slice.asm`), and no link covers it until an intake
 extension does. A relation that lets unshared memory differ must
-keep the top-level contract's shared view equal and, separately, match
+keep both of the top-level contract's shared views equal (the one at
+the last handoff and the current one) and, separately, match
 the callees' and the environment's steps on the differing memories.
 
 **SSA facts.** Passes that rely on single definitions and dominance use
@@ -1862,8 +1869,8 @@ removed to pay for it without a measurement.
   that rewrites instructions in place, keeping every block's label and
   its instructions' order (M1's `mapFunc`), keeps the table as it is
   (`{ f with blocks := ... }`). `Cfg.Func.posAligned` checks the shape;
-  `VerifiedCC/Compile/PosTests.lean` checks it on the schedule's result
-  over the intake's accepted programs that have no preprocessing
+  `VerifiedCC/Compile/PosCorpusTests.lean` checks it on the schedule's
+  result over the intake's accepted programs that have no preprocessing
   directive, and that the printed assembly does not change with the
   positions erased or scrambled.
 * **Interposition.** Only definitions known to bind locally are inlined
@@ -2027,8 +2034,9 @@ enable its optimisation (section 7).
   (M8's former items). Removing or splitting a slot changes the block
   table, so a pass above the bridge would have to keep what the `Cfg`
   semantics observes (section 2.3, *The relations*): the top-level
-  caller's contract on the shared view (`Cfg.ContractOK`, with each
-  shared block's extent and bytes, `Mem.sharedView`, `ShBlock`), the
+  caller's contract on the shared views, at the last return (or at startup
+  before the first) and now (`Cfg.ContractOK`, with each shared block's extent and bytes,
+  `Mem.sharedView`, `ShBlock`, `Mem.lastView`), the
   environment's operations and the returns' snapshots, and the
   observable outcomes that depend on placement, private objects'
   included: every outcome that a changed layout introduces needs an

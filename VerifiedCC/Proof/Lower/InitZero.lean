@@ -18,8 +18,8 @@ loop of stores, `ZeroL`) runs to C's memory (`ZeroRunS`).
   with its own block is nothing (`update_same`); byte writes at adjacent
   offsets compose (`setBytes_append`), and writing none is nothing
   (`setBytes_nil`);
-* the lowered zero (`constOf w false 0`, of `es` bytes) is encoded as
-  `es` zero bytes (`zero_chunk_encode`);
+* the lowered zero (`constOf w false 0`, of `wd` bytes) is encoded as
+  `wd` zero bytes (`zero_chunk_encode`);
 * the number and size of the stores give C's size (`zeroSize_size`);
 * runs without C (`ZeroRunS`), from every state of a code (`ZGood`, the
   fuel above `meas`): through the target's stuttering steps
@@ -80,26 +80,26 @@ theorem setBytes_append (blk : C.Block) (off : Nat) (bs cs : List C.AByte) :
 
 theorem memEq_update {mC mL : C.Mem} (h : MemEq mC mL) (b : C.BlockId) (blk : C.Block) :
     MemEq (mC.update b blk) (mL.update b blk) := by
-  show (mC.update b blk).withExt mL.extDefs = mL.update b blk
+  show (mC.update b blk).withExt mL.extCalls = mL.update b blk
   rw [update_ext, h]
 
-/-- **The lowered zero** of `es` bytes is stored as `es` zero bytes. -/
-theorem zero_chunk_encode {es : Nat} {w : Bits} (hw : bitsOf (8 * es) = some w) :
-    Cfg.chunkOf (.int w false) = .int es false ∧
-      C.Mem.encode (.int es false) (.int (constVal false (BitVec.ofInt w.n 0))) =
-        some (List.replicate es (.int 0)) := by
+/-- **The lowered zero** of `wd` bytes is stored as `wd` zero bytes. -/
+theorem zero_chunk_encode {wd : Nat} {w : Bits} (hw : bitsOf (8 * wd) = some w) :
+    Cfg.chunkOf (.int w false) = .int wd false ∧
+      C.Mem.encode (.int wd false) (.int (constVal false (BitVec.ofInt w.n 0))) =
+        some (List.replicate wd (.int 0)) := by
   unfold bitsOf at hw
   split at hw <;> cases hw <;> rename_i h
   all_goals
     first
-    | (obtain rfl : es = 1 := by omega); exact ⟨rfl, by decide⟩
-    | (obtain rfl : es = 2 := by omega); exact ⟨rfl, by decide⟩
-    | (obtain rfl : es = 4 := by omega); exact ⟨rfl, by decide⟩
-    | (obtain rfl : es = 8 := by omega); exact ⟨rfl, by decide⟩
+    | (obtain rfl : wd = 1 := by omega); exact ⟨rfl, by decide⟩
+    | (obtain rfl : wd = 2 := by omega); exact ⟨rfl, by decide⟩
+    | (obtain rfl : wd = 4 := by omega); exact ⟨rfl, by decide⟩
+    | (obtain rfl : wd = 8 := by omega); exact ⟨rfl, by decide⟩
 
 /-- The stores of a zero initialisation cover the subobject. -/
-theorem zeroSize_size {T : Target} {cs : Array Composite} {q : QualType} {kk es n : Nat}
-    (hz : ZeroSize T cs q kk es) (hn : C.objSize T cs q.ty = some n) : n = kk * es := by
+theorem zeroSize_size {T : Target} {cs : Array Composite} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {kk wd n : Nat}
+    (hz : ZeroSize T cs es q kk wd) (hn : C.objSize T cs es q.ty = some n) : n = kk * wd := by
   cases hz with
   | arr he hes =>
     rename_i e
@@ -202,6 +202,7 @@ theorem instr_inv {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {ins 
   cases ht with
   | instr hst => exact ⟨rfl, _, _, hst, rfl⟩
   | instrUB _ _ hno => exact absurd hex hno
+  | exposeRefused hf => obtain ⟨_, _, hs⟩ := hex; exact absurd hf hs.not_exposeFails
   | call hc => cases hc <;> simp [Cfg.isCall] at hnc
   | callUB hc => rw [hnc] at hc; cases hc
   | vol hv => obtain ⟨_, _, hs⟩ := hex; have h' := hv.isVol; rw [hs.isVol] at h'; cases h'
@@ -310,7 +311,7 @@ block `b`. -/
 abbrev zmem (mC₀ : C.Mem) (b : C.BlockId) (blk : C.Block) (o₀ j : Nat) : C.Mem :=
   mC₀.update b (C.Mem.setBytes blk o₀ (List.replicate j (.int 0)))
 
-theorem bitsOf_pos {es : Nat} {w : Bits} (hw : bitsOf (8 * es) = some w) : 0 < es := by
+theorem bitsOf_pos {wd : Nat} {w : Bits} (hw : bitsOf (8 * wd) = some w) : 0 < wd := by
   unfold bitsOf at hw
   split at hw <;> first | omega | cases hw
 
@@ -338,18 +339,18 @@ theorem eval_incr {ρ : Cfg.Temps} {n j : Nat} (hρ : ρ ⟨.offset, ⟨n⟩⟩ 
 
 /-- **The iterations of the loop** still to run, `d` of them, the counter
 at `j`: every byte of the elements before it zeroed. -/
-theorem zgood_iter {base : Expr .ptr} {es kk : Nat} {w : Bits} {n : Nat} {b : C.BlockId} {o₀ : Nat}
+theorem zgood_iter {base : Expr .ptr} {wd kk : Nat} {w : Bits} {n : Nat} {b : C.BlockId} {o₀ : Nat}
     {blk : C.Block} {mC₀ : C.Mem} {L : List St} {B : Lc.Cont}
-    (hw : bitsOf (8 * es) = some w) (hr : ReadsBelow n base) (hs : ∃ s, G.slot s = some b)
+    (hw : bitsOf (8 * wd) = some w) (hr : ReadsBelow n base) (hs : ∃ s, G.slot s = some b)
     (hb : mC₀.blocks b = some blk) (hal : blk.alive = true) (hob : blk.isObject = true)
-    (hsz : blk.size ≤ C.Mem.addrBound) (hle : o₀ + kk * es ≤ blk.size) (hvb : blk.volatile = []) :
-    ∀ d j ρ mL, j + d = kk → ρ ⟨.offset, ⟨n⟩⟩ = .int j → base.eval G ρ = some (.ptr (.blk b o₀)) →
-      MemEq (zmem mC₀ b blk o₀ (j * es)) mL →
-      ZGood G (L, B) (zmem mC₀ b blk o₀ (kk * es)) (d * (stSize (zeroBody base es kk w ⟨n⟩ ⟨n + 1⟩) + 1))
-        (.loop (zeroBody base es kk w ⟨n⟩ ⟨n + 1⟩) :: L, B) ρ mL := by
+    (hsz : blk.size ≤ C.Mem.addrBound) (hle : o₀ + kk * wd ≤ blk.size) (hvb : ∀ j k, ¬ blk.VolatileAt j k) :
+    ∀ d j ρ mL, j + d = kk → ρ ⟨.offset, ⟨n⟩⟩ = .int j → base.eval G ρ = some (.ptr (.blk b o₀ .whole)) →
+      MemEq (zmem mC₀ b blk o₀ (j * wd)) mL →
+      ZGood G (L, B) (zmem mC₀ b blk o₀ (kk * wd)) (d * (stSize (zeroBody base wd kk w ⟨n⟩ ⟨n + 1⟩) + 1))
+        (.loop (zeroBody base wd kk w ⟨n⟩ ⟨n + 1⟩) :: L, B) ρ mL := by
   have hes := bitsOf_pos hw
   have hA : C.Mem.addrBound = 2 ^ 47 := rfl
-  have hkk : kk ≤ kk * es := Nat.le_mul_of_pos_right kk hes
+  have hkk : kk ≤ kk * wd := Nat.le_mul_of_pos_right kk hes
   obtain ⟨hch, henc⟩ := zero_chunk_encode hw
   obtain ⟨s, hsb⟩ := hs
   intro d
@@ -363,20 +364,20 @@ theorem zgood_iter {base : Expr .ptr} {es kk : Nat} {w : Bits} {n : Nat} {b : C.
   | succ d ih =>
     intro j ρ mL hj hρ hbase hm
     have hjk : j < kk := by omega
-    have hje : (j + 1) * es ≤ kk * es := Nat.mul_le_mul_right es hjk
+    have hje : (j + 1) * wd ≤ kk * wd := Nat.mul_le_mul_right wd hjk
     rw [Nat.succ_mul] at hje
     refine zgood_loop fun K hK => ?_
     refine zgood_ite (bb := true) (eval_count hρ (by omega)) (by simp [C.truth, hjk]) ?_
     -- the address of element `j`
-    have hbL : mL.blocks b = some (C.Mem.setBytes blk o₀ (List.replicate (j * es) (.int 0))) := by
+    have hbL : mL.blocks b = some (C.Mem.setBytes blk o₀ (List.replicate (j * wd) (.int 0))) := by
       rw [← hm.blocks]; exact update_self _ _ _
     have hk : (Expr.temp (⟨n⟩ : Temp .offset)).eval G ρ = some (.int j) := by
       show some (ρ ⟨.offset, ⟨n⟩⟩) = _; rw [hρ]
-    have hpa : mL.PtrAdd (mL.norm (.blk b o₀)) ((j : Int) * (es : Nat)) (.blk b (o₀ + j * es)) := by
+    have hpa : mL.PtrAdd (mL.norm (.blk b o₀ .whole)) ((j : Int) * (wd : Nat)) (.blk b (o₀ + j * wd) .whole) := by
       rw [← Int.natCast_mul]
-      have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := o₀) (k := ((j * es : Nat) : Int)) hbL
+      have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := o₀) (s := .whole) (k := ((j * wd : Nat) : Int)) hbL
         (by simpa using hal) (by simpa using hob) (by simp; omega) (by omega) (by simp; omega)
-      rwa [show ((o₀ : Int) + ((j * es : Nat) : Int)).toNat = o₀ + j * es by omega] at this
+      rwa [show ((o₀ : Int) + ((j * wd : Nat) : Int)).toNat = o₀ + j * wd by omega] at this
     refine zgood_instr rfl ⟨_, _, .ptrAdd hbase hk (fun _ h => by cases h) hpa⟩ fun ρ₁ mL₁ hst₁ => ?_
     cases hst₁ with
     | ptrAdd hs' hk' _ hpa' =>
@@ -386,16 +387,16 @@ theorem zgood_iter {base : Expr .ptr} {es kk : Nat} {w : Bits} {n : Nat} {b : C.
     rw [commitAdd_blk]
     -- the store of a zero
     have ha : (Expr.temp (⟨n + 1⟩ : Temp .ptr)).eval G
-        (ρ.set ⟨.ptr, ⟨n + 1⟩⟩ (.ptr (.blk b (o₀ + j * es)))) = some (.ptr (.blk b (o₀ + j * es))) := eval_temp_set
-    have hI : mL.Initialise (Cfg.chunkOf (.int w false)) 1 (.blk b (o₀ + j * es))
-        (.int (constVal false (BitVec.ofInt w.n 0))) b (o₀ + j * es)
-        (mL.update b (C.Mem.setBytes (C.Mem.setBytes blk o₀ (List.replicate (j * es) (.int 0))) (o₀ + j * es)
-          (List.replicate es (.int 0)))) := by
+        (ρ.set ⟨.ptr, ⟨n + 1⟩⟩ (.ptr (.blk b (o₀ + j * wd) .whole))) = some (.ptr (.blk b (o₀ + j * wd) .whole)) := eval_temp_set
+    have hI : mL.Initialise (Cfg.chunkOf (.int w false)) 1 (.blk b (o₀ + j * wd) .whole)
+        (.int (constVal false (BitVec.ofInt w.n 0))) b (o₀ + j * wd)
+        (mL.update b (C.Mem.setBytes (C.Mem.setBytes blk o₀ (List.replicate (j * wd) (.int 0))) (o₀ + j * wd)
+          (List.replicate wd (.int 0)))) := by
       rw [hch]
-      exact C.Mem.Initialise.mk (m := mL) (c := .int es false) (al := 1) (p := .blk b (o₀ + j * es))
+      exact C.Mem.Initialise.mk (m := mL) (c := .int wd false) (al := 1) (p := .blk b (o₀ + j * wd) .whole)
         (.blk hbL (by simpa using hal) (by simpa using hob) (by simp [C.Chunk.size]; omega) (fun _ _ => Nat.mod_one _))
         hbL henc
-    have hv : (constOf w false 0).eval G (ρ.set ⟨.ptr, ⟨n + 1⟩⟩ (.ptr (.blk b (o₀ + j * es)))) =
+    have hv : (constOf w false 0).eval G (ρ.set ⟨.ptr, ⟨n + 1⟩⟩ (.ptr (.blk b (o₀ + j * wd) .whole))) =
         some (.int (constVal false (BitVec.ofInt w.n 0))) := rfl
     refine zgood_instr rfl ⟨_, _, .init ha hv hI hsb (.of_block hbL hvb)⟩ fun ρ₂ mL₂ hst₂ => ?_
     cases hst₂ with
@@ -404,9 +405,9 @@ theorem zgood_iter {base : Expr .ptr} {es kk : Nat} {w : Bits} {n : Nat} {b : C.
     rw [hv] at hv'; cases hv'
     obtain ⟨-, -, rfl⟩ := initialise_det hI hI'
     -- the count
-    have hρ₁ : (ρ.set ⟨.ptr, ⟨n + 1⟩⟩ (.ptr (.blk b (o₀ + j * es)))) ⟨.offset, ⟨n⟩⟩ = .int j := by
+    have hρ₁ : (ρ.set ⟨.ptr, ⟨n + 1⟩⟩ (.ptr (.blk b (o₀ + j * wd) .whole))) ⟨.offset, ⟨n⟩⟩ = .int j := by
       have := eval_temp_set_ne (G := G) (ρ := ρ) (t := .ptr) (t' := .offset) (x := n + 1) (y := n)
-        (v := .ptr (.blk b (o₀ + j * es))) (by omega)
+        (v := .ptr (.blk b (o₀ + j * wd) .whole)) (by omega)
       simp only [Expr.eval] at this
       rw [Option.some.inj this, hρ]
     have hinc := eval_incr (G := G) hρ₁ (by omega)
@@ -418,13 +419,13 @@ theorem zgood_iter {base : Expr .ptr} {es kk : Nat} {w : Bits} {n : Nat} {b : C.
     refine zgood_skipLoop hK (ih (j + 1) _ _ (by omega) ?_ ?_ ?_) (by rw [Nat.succ_mul]; omega)
     · simp [Cfg.Temps.set]
     · rw [← eval_agree ((agree_set (Nat.le_succ n) _).trans (agree_set (Nat.le_refl n) _)) _ hr]; exact hbase
-    · have hX : C.Mem.setBytes (C.Mem.setBytes blk o₀ (List.replicate (j * es) (.int 0))) (o₀ + j * es)
-          (List.replicate es (.int 0)) = C.Mem.setBytes blk o₀ (List.replicate ((j + 1) * es) (.int 0)) := by
-        rw [show o₀ + j * es = o₀ + (List.replicate (j * es) ((.int 0 : C.AByte))).length by simp,
+    · have hX : C.Mem.setBytes (C.Mem.setBytes blk o₀ (List.replicate (j * wd) (.int 0))) (o₀ + j * wd)
+          (List.replicate wd (.int 0)) = C.Mem.setBytes blk o₀ (List.replicate ((j + 1) * wd) (.int 0)) := by
+        rw [show o₀ + j * wd = o₀ + (List.replicate (j * wd) ((.int 0 : C.AByte))).length by simp,
           setBytes_append, List.replicate_append_replicate, Nat.succ_mul]
       rw [hX]
       simp only [zmem] at hm ⊢
-      have := memEq_update hm b (C.Mem.setBytes blk o₀ (List.replicate ((j + 1) * es) (.int 0)))
+      have := memEq_update hm b (C.Mem.setBytes blk o₀ (List.replicate ((j + 1) * wd) (.int 0)))
       rwa [update_update] at this
 
 /-- **The lowered zero initialisation**: its address, its counter, then
@@ -432,16 +433,16 @@ its loop reach C's memory after `C.Step.initZero` or `C.Step.initAgg`,
 from every state that runs it before the code `L` and the boundary
 `B`. -/
 theorem zgood_zero_u {mC : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}
-    {off n co base n₁ es kk cs n₂} {L : List St} {B : Lc.Cont} (ho : OffR (.slot s) off n co base n₁)
-    (hz : ZeroL base es kk n₁ cs n₂)
+    {off n co base n₁ wd kk cs n₂} {L : List St} {B : Lc.Cont} (ho : OffR (.slot s) off n co base n₁)
+    (hz : ZeroL base wd kk n₁ cs n₂)
     (hs : G.slot s = some b) (hb : mC.blocks b = some blk) (hal : blk.alive = true)
-    (hob : blk.isObject = true) (hsz : blk.size ≤ C.Mem.addrBound) (hle : off + kk * es ≤ blk.size)
-    (hvb : blk.volatile = []) :
-    ∃ F, ∀ ρ mL, MemEq mC mL → ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))) F
+    (hob : blk.isObject = true) (hsz : blk.size ≤ C.Mem.addrBound) (hle : off + kk * wd ≤ blk.size)
+    (hvb : ∀ j k, ¬ blk.VolatileAt j k) :
+    ∃ F, ∀ ρ mL, MemEq mC mL → ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0)))) F
       (co ++ cs ++ L, B) ρ mL := by
   -- the code after the address, from temporaries `ρ'` in which the base has its value
-  obtain ⟨F, hcount⟩ : ∃ F, ∀ mL, MemEq mC mL → ∀ ρ', base.eval G ρ' = some (.ptr (.blk b off)) → ReadsBelow n₁ base →
-      ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))) F
+  obtain ⟨F, hcount⟩ : ∃ F, ∀ mL, MemEq mC mL → ∀ ρ', base.eval G ρ' = some (.ptr (.blk b off .whole)) → ReadsBelow n₁ base →
+      ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0)))) F
         (cs ++ L, B) ρ' mL := by
     cases hz with
     | @one _ w hw =>
@@ -449,11 +450,11 @@ theorem zgood_zero_u {mC : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}
       refine ⟨0, fun mL hm ρ' hbase hr => ?_⟩
       have hbL : mL.blocks b = some blk := by rw [← hm.blocks]; exact hb
       obtain ⟨hch, henc⟩ := zero_chunk_encode hw
-      have hI : mL.Initialise (Cfg.chunkOf (.int w false)) 1 (.blk b off)
+      have hI : mL.Initialise (Cfg.chunkOf (.int w false)) 1 (.blk b off .whole)
           (.int (constVal false (BitVec.ofInt w.n 0))) b off
-          (mL.update b (C.Mem.setBytes blk off (List.replicate es (.int 0)))) := by
+          (mL.update b (C.Mem.setBytes blk off (List.replicate wd (.int 0)))) := by
         rw [hch]
-        exact C.Mem.Initialise.mk (m := mL) (c := .int es false) (al := 1) (p := .blk b off)
+        exact C.Mem.Initialise.mk (m := mL) (c := .int wd false) (al := 1) (p := .blk b off .whole)
           (.blk hbL hal hob (by simp [C.Chunk.size]; omega) (fun _ _ => Nat.mod_one _)) hbL henc
       have hv : (constOf w false 0).eval G ρ' = some (.int (constVal false (BitVec.ofInt w.n 0))) := rfl
       refine zgood_instr rfl ⟨_, _, .init hbase hv hI hs (.of_block hbL hvb)⟩ fun ρ₂ mL₂ hst => ?_
@@ -466,8 +467,8 @@ theorem zgood_zero_u {mC : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}
       refine .done hc ?_ (by omega)
       rw [Nat.one_mul]; exact memEq_update hm _ _
     | @mk _ _ w hw _ =>
-      refine ⟨kk * (stSize (zeroBody base es kk w ⟨n₁⟩ ⟨n₁ + 1⟩) + 1), fun mL hm ρ' hbase hr => ?_⟩
-      have hm0 : MemEq (zmem mC b blk off (0 * es)) mL := by
+      refine ⟨kk * (stSize (zeroBody base wd kk w ⟨n₁⟩ ⟨n₁ + 1⟩) + 1), fun mL hm ρ' hbase hr => ?_⟩
+      have hm0 : MemEq (zmem mC b blk off (0 * wd)) mL := by
         simp only [zmem, Nat.zero_mul, List.replicate_zero, setBytes_nil, update_same hb]; exact hm
       have hv : (constOf .b64 true 0).eval G ρ' = some (.int 0) := by
         have := eval_constOf_off (G := G) (ρ := ρ') (off := 0) (by omega)
@@ -487,9 +488,9 @@ theorem zgood_zero_u {mC : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}
     exact hcount mL hm ρ (by simp [Expr.eval, hs]) (by intro p hp; simp [Expr.temps] at hp)
   | @pos _ _ hoff =>
     have hsm : off < 2 ^ 63 := by have : C.Mem.addrBound = 2 ^ 47 := rfl; omega
-    have hslot : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0)) := by simp [Expr.eval, hs]
-    have hpa : mL.PtrAdd (mL.norm (.blk b 0)) ((off : Int) * 1) (.blk b off) := by
-      have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := 0) (k := (off : Int) * 1) hbL hal hob (by omega) (by omega) (by omega)
+    have hslot : (Expr.slot s).eval G ρ = some (.ptr (.blk b 0 .whole)) := by simp [Expr.eval, hs]
+    have hpa : mL.PtrAdd (mL.norm (.blk b 0 .whole)) ((off : Int) * 1) (.blk b off .whole) := by
+      have := C.Mem.PtrAdd.blk (m := mL) (b := b) (off := 0) (s := .whole) (k := (off : Int) * 1) hbL hal hob (by omega) (by omega) (by omega)
       rwa [show ((0 : Nat) + (off : Int) * 1).toNat = off by omega] at this
     refine zgood_instr rfl ⟨_, _, .ptrAdd hslot (eval_constOf_off hsm) (fun _ h => by cases h) hpa⟩ fun ρ' mL' hst => ?_
     cases hst with
@@ -501,12 +502,12 @@ theorem zgood_zero_u {mC : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}
     exact hcount mL hm _ eval_temp_set (.temp (Nat.lt_succ_self _))
 
 theorem zgood_zero {ρ : Cfg.Temps} {mC mL : C.Mem} {s : SlotId} {b : C.BlockId} {blk : C.Block}
-    {off n co base n₁ es kk cs n₂} {L : List St} {B : Lc.Cont} (ho : OffR (.slot s) off n co base n₁)
-    (hz : ZeroL base es kk n₁ cs n₂)
+    {off n co base n₁ wd kk cs n₂} {L : List St} {B : Lc.Cont} (ho : OffR (.slot s) off n co base n₁)
+    (hz : ZeroL base wd kk n₁ cs n₂)
     (hs : G.slot s = some b) (hm : MemEq mC mL) (hb : mC.blocks b = some blk) (hal : blk.alive = true)
-    (hob : blk.isObject = true) (hsz : blk.size ≤ C.Mem.addrBound) (hle : off + kk * es ≤ blk.size)
-    (hvb : blk.volatile = []) :
-    ∃ F, ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))) F
+    (hob : blk.isObject = true) (hsz : blk.size ≤ C.Mem.addrBound) (hle : off + kk * wd ≤ blk.size)
+    (hvb : ∀ j k, ¬ blk.VolatileAt j k) :
+    ∃ F, ZGood G (L, B) (mC.update b (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0)))) F
       (co ++ cs ++ L, B) ρ mL := by
   obtain ⟨F, hF⟩ := zgood_zero_u (L := L) (B := B) ho hz hs hb hal hob hsz hle hvb
   exact ⟨F, hF ρ mL hm⟩
@@ -519,112 +520,118 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 
 /-- **`ZeroSubH`**, given that the blocks of a state's scopes are objects
 (`ScopeObjs`). -/
-theorem zeroH_of_obj (hS : SettingAt fl ps us)
-    (hobj : ∀ {b ty path rest k a stk m}, InvAt fl ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
+theorem zeroH_of_obj {vo : Bool} (hS : SettingAt fl vo ps us)
+    (hobj : ∀ {b ty path rest k a stk m}, InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
       ∀ b' ∈ k.scopes, ∀ blk, m.blocks b' = some blk → blk.isObject = true) :
-    ZeroSubHAt fl ps us E := by
-  intro log a' X P s b ty path rest k a stk m m' off sty kk es co base n n₁ cs n₂ hA hX hb hinv hm hsub hz ho hzr
+    ZeroSubHAt fl vo ps us E := by
+  intro log a' X P s b ty path rest k a stk m m' off sty kk wd co base n n₁ cs n₂ hA hX hb hinv hm hsub hz ho hzr
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
-  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ty path.toList = some (off, sty) := by
-    rw [← hTX, ← hCX]; exact hsub
+  have hEX : X.E.P.enums = (srcL ps).enums a.unit := (enums_eq hA hX).symm
+  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path.toList = some (off, sty) := by
+    rw [← hTX, ← hCX, ← hEX]; exact hsub
   obtain ⟨hmo, hact, P₀, B₀, hP₀, -, hk⟩ := hinv.sinv
   replace hk := hk.resolve_right (by rintro ⟨h, -⟩; cases h)
   obtain ⟨hsteps, ⟨x, lv, hx, hbx, hlv, hty⟩, hk'⟩ := hk
   have hT₀ : (Progress.ctxOf P₀ a).T = (srcL ps).target := by rw [hS.units.target]; rfl
   have hC₀ : (Progress.ctxOf P₀ a).P.composites = (srcL ps).comps a.unit := by
     rw [CStep.comps_of_unit hP₀]; rfl
+  have hE₀ : (Progress.ctxOf P₀ a).P.enums = (srcL ps).enums a.unit := by
+    rw [CStep.enums_of_unit hP₀]; rfl
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
   simp only [Frontend.Typed.initStep] at h₁
-  rw [hT₀, hC₀, hsub'] at h₁
+  rw [hT₀, hC₀, hE₀, hsub'] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
   obtain ⟨h₁, hnv⟩ := h₁
   obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hbx
   rw [hlv] at hlv'; cases hlv'
   rw [hty] at hsz
-  obtain ⟨nn, hn, hle⟩ := VerifiedCC.Proof.Progress.fits_bound h₁ (by rw [hT₀, hC₀]; exact hsz)
-  rw [hT₀, hC₀] at hn
+  obtain ⟨nn, hn, hle⟩ := VerifiedCC.Proof.Progress.fits_bound h₁ (by rw [hT₀, hC₀, hE₀]; exact hsz)
+  rw [hT₀, hC₀, hE₀] at hn
   obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodKAt.bound hk' x hx
   rw [hbx] at hb'; cases hb'
   obtain ⟨blk', hblk', hal, -⟩ := hmo.2.1.2 b (List.mem_append_left _ hb'm)
   rw [hblk] at hblk'; cases hblk'
   have hob := hobj hinv b hb'm blk hblk
-  have hnn : nn = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hn)
+  have hnn : nn = kk * wd := zeroSize_size hz (by rw [hTX, hCX, hEX]; exact hn)
   subst hnn
   refine ⟨_, .initZero hsub' hnv hn hblk hal hle, fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hb hm hblk hal hob
-    (block_size_le hmo.1 hblk) hle (hinv.novol _ rfl _ _ hblk)
+    (block_size_le hmo.1 hblk) hle (hinv.scopeNoVol hb'm _ hblk)
   exact ⟨_, hF S K hc⟩
 
 /-- **C's step of a zero initialisation** (`C.Step.initZero`): the
 object's block, alive and an object, holds the subobject, which the step
 zeroes. -/
-theorem zero_cstep (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty path rest k a stk m off sty kk es}
+theorem zero_cstep {vo : Bool} (hS : SettingAt fl vo ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty path rest k a stk m off sty kk wd}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : InvAt fl ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m))
-    (hsub : C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty))
-    (hz : ZeroSize X.E.T X.E.P.composites sty kk es) :
-    ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + kk * es ≤ blk.size ∧
+    (hinv : InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m))
+    (hsub : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty))
+    (hz : ZeroSize X.E.T X.E.P.composites X.E.P.enums sty kk wd) :
+    ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + kk * wd ≤ blk.size ∧
       C.Step (srcL ps) E log (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
-        (.stmt .null (.initRest b ty rest k) a stk (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))))) := by
+        (.stmt .null (.initRest b ty rest k) a stk (m.update b (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0))))) := by
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
-  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ty path.toList = some (off, sty) := by
-    rw [← hTX, ← hCX]; exact hsub
+  have hEX : X.E.P.enums = (srcL ps).enums a.unit := (enums_eq hA hX).symm
+  have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path.toList = some (off, sty) := by
+    rw [← hTX, ← hCX, ← hEX]; exact hsub
   obtain ⟨hmo, hact, P₀, B₀, hP₀, -, hk⟩ := hinv.sinv
   replace hk := hk.resolve_right (by rintro ⟨h, -⟩; cases h)
   obtain ⟨hsteps, ⟨x, lv, hx, hbx, hlv, hty⟩, hk'⟩ := hk
   have hT₀ : (Progress.ctxOf P₀ a).T = (srcL ps).target := by rw [hS.units.target]; rfl
   have hC₀ : (Progress.ctxOf P₀ a).P.composites = (srcL ps).comps a.unit := by
     rw [CStep.comps_of_unit hP₀]; rfl
+  have hE₀ : (Progress.ctxOf P₀ a).P.enums = (srcL ps).enums a.unit := by
+    rw [CStep.enums_of_unit hP₀]; rfl
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
   simp only [Frontend.Typed.initStep] at h₁
-  rw [hT₀, hC₀, hsub'] at h₁
+  rw [hT₀, hC₀, hE₀, hsub'] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
   obtain ⟨h₁, hnv⟩ := h₁
   obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hbx
   rw [hlv] at hlv'; cases hlv'
   rw [hty] at hsz
-  obtain ⟨nn, hn, hle⟩ := VerifiedCC.Proof.Progress.fits_bound h₁ (by rw [hT₀, hC₀]; exact hsz)
-  rw [hT₀, hC₀] at hn
+  obtain ⟨nn, hn, hle⟩ := VerifiedCC.Proof.Progress.fits_bound h₁ (by rw [hT₀, hC₀, hE₀]; exact hsz)
+  rw [hT₀, hC₀, hE₀] at hn
   obtain ⟨b', hb'm, hb'⟩ := VerifiedCC.Proof.Progress.GoodKAt.bound hk' x hx
   rw [hbx] at hb'; cases hb'
   obtain ⟨blk', hblk', hal, -⟩ := hmo.2.1.2 b (List.mem_append_left _ hb'm)
   rw [hblk] at hblk'; cases hblk'
   have hob := hinv.objs b (List.mem_append_left _ hb'm) blk hblk
-  have hnn : nn = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hn)
+  have hnn : nn = kk * wd := zeroSize_size hz (by rw [hTX, hCX, hEX]; exact hn)
   subst hnn
   exact ⟨blk, hblk, hal, hob, hle, .initZero hsub' hnv hn hblk hal hle⟩
 
 /-- **C's steps of a run of zero initialisations** (`ZRun`) of adjacent
 subobjects: one each, which together zero the bytes of the run. -/
-theorem zrun_cstar (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty rest k a stk}
+theorem zrun_cstar {vo : Bool} (hS : SettingAt fl vo ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty rest k a stk}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) :
-    ∀ {off es zs K m blk}, ZRun X ty off es zs K → InvAt fl ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →
+    ∀ {off wd zs K m blk}, ZRun X ty off wd zs K → InvAt fl vo ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →
       m.blocks b = some blk → off ≤ blk.size →
-      off + K * es ≤ blk.size ∧
+      off + K * wd ≤ blk.size ∧
       Star (C.openLTS (srcL ps) E) (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m, log) []
         (.stmt .null (.initRest b ty rest k) a stk
-          (m.update b (C.Mem.setBytes blk off (List.replicate (K * es) (.int 0)))), log)
-  | off, es, _, _, m, blk, .nil, _, hb, hle => by
+          (m.update b (C.Mem.setBytes blk off (List.replicate (K * wd) (.int 0)))), log)
+  | off, wd, _, _, m, blk, .nil, _, hb, hle => by
     refine ⟨by simpa using hle, ?_⟩
     simp only [Nat.zero_mul, List.replicate_zero, setBytes_nil, update_same hb, List.nil_append]
     exact .refl _
-  | off, es, _, _, m, blk, @ZRun.cons _ _ _ _ path sty kk zs K hsub hz hzr, hinv, hb, _ => by
+  | off, wd, _, _, m, blk, @ZRun.cons _ _ _ _ path sty kk zs K hsub hz hzr, hinv, hb, _ => by
     obtain ⟨blk₀, hb₀, -, -, hle₀, hst⟩ := zero_cstep (log := log) (rest := zs ++ rest) hS hA hX hinv hsub hz
     rw [hb] at hb₀; cases hb₀
-    have hinv₁ := InvAt.cstep hS.units hS.objs hS.novol hst hinv
-    have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).blocks b =
-        some (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) := update_self _ _ _
+    have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
+    have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0)))).blocks b =
+        some (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0))) := update_self _ _ _
     obtain ⟨hle', hstar⟩ := zrun_cstar hS hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
     simp only [setBytes_size] at hle'
     refine ⟨by rw [Nat.add_mul]; omega, ?_⟩
-    have hmem : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).update b
-        (C.Mem.setBytes (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) (off + kk * es)
-          (List.replicate (K * es) (.int 0))) =
-        m.update b (C.Mem.setBytes blk off (List.replicate ((kk + K) * es) (.int 0))) := by
+    have hmem : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0)))).update b
+        (C.Mem.setBytes (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0))) (off + kk * wd)
+          (List.replicate (K * wd) (.int 0))) =
+        m.update b (C.Mem.setBytes blk off (List.replicate ((kk + K) * wd) (.int 0))) := by
       rw [update_update]
-      have := setBytes_append blk off (List.replicate (kk * es) (.int 0)) (List.replicate (K * es) (.int 0))
+      have := setBytes_append blk off (List.replicate (kk * wd) (.int 0)) (List.replicate (K * wd) (.int 0))
       rw [List.length_replicate] at this
       rw [this, Nat.add_mul, List.replicate_append_replicate]
     rw [hmem] at hstar
@@ -633,38 +640,38 @@ theorem zrun_cstar (hS : SettingAt fl ps us) {log : List C.Event} {a' : Lc.Act} 
 /-- **The start of a run of zero initialisations** (`ZeroRunH`): C's
 steps of the run (`zrun_cstar`), and the lowered loop of all its
 elements to the same memory (`zgood_zero`). -/
-theorem zeroRunH (hS : SettingAt fl ps us) : ZeroRunHAt fl ps us E := by
-  intro log a' X P s b ty path zs rest k a stk m m' off sty kk es K co base n n₁ cs n₂ hA hX hb hinv hm hsub hz hzr ho hzl
+theorem zeroRunH {vo : Bool} (hS : SettingAt fl vo ps us) : ZeroRunHAt fl vo ps us E := by
+  intro log a' X P s b ty path zs rest k a stk m m' off sty kk wd K co base n n₁ cs n₂ hA hX hb hinv hm hsub hz hzr ho hzl
   obtain ⟨blk, hblk, hal, hob, hle₀, hst⟩ := zero_cstep (log := log) hS hA hX hinv hsub hz
-  have hinv₁ := InvAt.cstep hS.units hS.objs hS.novol hst hinv
-  have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).blocks b =
-      some (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) := update_self _ _ _
+  have hinv₁ := InvAt.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
+  have hb₁ : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0)))).blocks b =
+      some (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0))) := update_self _ _ _
   obtain ⟨hle', hstar⟩ := zrun_cstar (log := log) (rest := rest) hS hA hX hzr hinv₁ hb₁ (by simpa using hle₀)
   simp only [setBytes_size] at hle'
-  have hmem : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0)))).update b
-      (C.Mem.setBytes (C.Mem.setBytes blk off (List.replicate (kk * es) (.int 0))) (off + kk * es)
-        (List.replicate (K * es) (.int 0))) =
-      m.update b (C.Mem.setBytes blk off (List.replicate ((kk + K) * es) (.int 0))) := by
+  have hmem : (m.update b (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0)))).update b
+      (C.Mem.setBytes (C.Mem.setBytes blk off (List.replicate (kk * wd) (.int 0))) (off + kk * wd)
+        (List.replicate (K * wd) (.int 0))) =
+      m.update b (C.Mem.setBytes blk off (List.replicate ((kk + K) * wd) (.int 0))) := by
     rw [update_update]
-    have := setBytes_append blk off (List.replicate (kk * es) (.int 0)) (List.replicate (K * es) (.int 0))
+    have := setBytes_append blk off (List.replicate (kk * wd) (.int 0)) (List.replicate (K * wd) (.int 0))
     rw [List.length_replicate] at this
     rw [this, Nat.add_mul, List.replicate_append_replicate]
   rw [hmem] at hstar
   have hpl : Plus (C.openLTS (srcL ps) E) (.stmt .null (.initRest b ty (.zero path :: (zs ++ rest)) k) a stk m, log) []
       (.stmt .null (.initRest b ty rest k) a stk
-        (m.update b (C.Mem.setBytes blk off (List.replicate ((kk + K) * es) (.int 0)))), log) := by
+        (m.update b (C.Mem.setBytes blk off (List.replicate ((kk + K) * wd) (.int 0)))), log) := by
     simpa using Plus.step (L := C.openLTS (srcL ps) E) (s := (_, log)) (s' := (_, log)) (l := none) ⟨hst, by simp⟩ hstar
-  refine ⟨_, hpl, InvAt.star hS.units hS.objs hS.novol hpl.star hinv, fun code B S K hc => ?_⟩
+  refine ⟨_, hpl, InvAt.star hS.units hS.objs (SettingAt.novol hS) hpl.star hinv, fun code B S K hc => ?_⟩
   obtain ⟨hmo, -⟩ := hinv.sinv
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzl hb hm hblk hal hob
-    (block_size_le hmo.1 hblk) (by rw [Nat.add_mul]; omega) (hinv.novol _ rfl _ _ hblk)
+    (block_size_le hmo.1 hblk) (by rw [Nat.add_mul]; omega) (hinv.initRestNoVol _ hblk)
   exact ⟨_, hF S K hc⟩
 
 /-- **The start of the initialisation of a structure or union**
 (`ZeroAggH`): C zeroes its block, of the object's size, and the lowered
 zeroing of the whole object runs to the same memory. -/
-theorem zeroAggH (hS : SettingAt fl ps us) : ZeroAggHAt fl ps us E := by
-  intro log a' X P s b x lv steps k a stk m m' kk es co base n n₁ cs n₂ hA hX hV hslot hb hlv hinv hco hm hz ho hzr
+theorem zeroAggH {vo : Bool} (hS : SettingAt fl vo ps us) : ZeroAggHAt fl vo ps us E := by
+  intro log a' X P s b x lv steps k a stk m m' kk wd co base n n₁ cs n₂ hA hX hV hslot hb hlv hinv hco hm hz ho hzr
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
   obtain ⟨hmo, hact, P₀, B₀, hP₀, hg, hk⟩ := hinv.sinv
@@ -682,10 +689,10 @@ theorem zeroAggH (hS : SettingAt fl ps us) : ZeroAggHAt fl ps us E := by
   obtain ⟨blk', hblk', hal, -⟩ := hmo.2.1.2 b (List.mem_append_left _ hb'm)
   rw [hblk] at hblk'; cases hblk'
   have hob := hinv.objs b (List.mem_append_left _ hb'm) blk hblk
-  have hnn : blk.size = kk * es := zeroSize_size hz (by rw [hTX, hCX]; exact hsz)
+  have hnn : blk.size = kk * wd := zeroSize_size hz (by rw [hTX, hCX, (enums_eq hA hX).symm]; exact hsz)
   refine ⟨_, .initAgg hb hlv' hco hw hsz hblk hal (Nat.le_refl _), fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hslot hm hblk hal hob
-    (block_size_le hmo.1 hblk) (by omega) (hinv.novol _ rfl _ _ hblk)
+    (block_size_le hmo.1 hblk) (by omega) (hinv.scopeNoVol hb'm _ hblk)
   rw [← hnn] at hF
   exact ⟨_, hF S K hc⟩
 

@@ -38,6 +38,7 @@ with open(os.path.join(ROOT, "scripts", "tracker", "classics", "fib.c"), "rb") a
     FIB_SHA = hashlib.sha256(_f.read()).hexdigest()
 sys.path.insert(0, os.path.join(ROOT, "scripts", "tracker"))
 import collect  # noqa: E402
+import childenv  # noqa: E402
 import generate as gen  # noqa: E402
 import procgroup  # noqa: E402
 import tomlsubset  # noqa: E402
@@ -56,16 +57,19 @@ VIS_MSG = (re.sub(r"\\(.)", r"\1", _vis_.group(1)) + "outside the verified subse
 # and its witness, the one unblocker it is written to be refused for.
 DEMOS = {
     "dfold": ("dfold.c", "floats"),
-    "ticks": ("ticks.c", "volatile"),
+    "vcount": ("vcount.c", "volatile"),
     "vfilter": ("vfilter.c", "abi-domain"),
+    # Demos of an option, whose source another row builds without it.
+    "isqrt-fp": ("isqrt.c", "codegen-settings"),
+    "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("bytetype", "provenance"), ("trace", "varargs-defs"), ("inssort", "aggregates"),
-        ("rpn", "fn-ptr"), ("powkr", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
+        ("memflip", "provenance"), ("vsum", "varargs-defs"), ("tagsort", "aggregates"),
+        ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
-        ("cursor", "d72-sequencing"), ("popcount", "pic"), ("isqrt", "codegen-settings"),
-        ("pascal", "vla"), ("tlscount", "tls"), ("crc32", "hardening-debug"), ("refcount", "atomics"),
-        ("barrier", "asm"), ("gauss", "complex"), ("tentative", "common"), ("fact128", "unsupported"),
+        ("cursor", "d72-sequencing"), ("popcount", "pic"),
+        ("pascal", "vla"), ("tlscount", "tls"), ("refcount", "atomics"),
+        ("barrier", "asm"), ("gauss", "complex"), ("constcommon", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
         ("defaults", "frontend"), ("packet", "flexible-init"))},
 }
@@ -73,16 +77,38 @@ DEMOS = {
 # regression that refuses one again is seen (times: stack arguments;
 # ptrdiff: pointer subtraction, #706; rgb: stack parameters, #755;
 # words: a byte pointer back to a word pointer, #755 PR 2; records: a byte
-# pointer back to a structure pointer, #755 PR 3; mandel: double scalars,
+# pointer back to a structure pointer, #755 PR 3; rpn: function pointers,
+# fn-ptr F3a; qsort: a function-pointer parameter, fn-ptr F3b-i; visit: a
+# function pointer taking a pointer to a structure, fn-ptr F3b-ii; mandel:
+# double scalars,
 # #692's S3b; gcdkr: static K&R definitions, the functions unblocker's PR B;
+# powkr: external K&R definitions, the functions unblocker's definitions
+# without a prototype at any linkage;
 # dsum: arrays of double and pointers to them, #869; dnorm: qualified
-# floating types, #870; heapsort: structure assignment, #771; revcast:
+# floating types, #870; heapsort: structure assignment, #771; inssort:
+# assignment of a structure with padding, #1162; revcast:
 # identity pointer casts, #808, which retired void-ptr; digits: an element
 # of a named array and another variable around a call, d72-sequencing S1;
 # endian: a union member's address passed to a parameter the callee only
 # dereferences, d72-unions U2; dprint: a trailing double of a variadic
-# call, #868; bytes: a byte view of an integer variable, #361 P1).
-LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "mandel", "gcdkr", "dsum", "dnorm", "heapsort", "revcast", "digits", "endian", "dprint", "bytes"]
+# call, #868; bytes: a byte view of an integer variable, #361 P1; isqrt
+# and crc32: their sources without the options of their demos, isqrt-fp
+# and crc32-g3, which took those roles over; bytetype: a byte member read
+# through a cast, #599 C2; trace-va: a variadic definition called with
+# trailing arguments, varargs-defs PR 1a, which took trace.c's construct
+# over from the library-unit demo, vsum.c the demo now; tentative: a
+# single-unit tally built under -fcommon, Q7 PR 5, which accepts the
+# option; constcommon took the common demo's role over; ticks: static
+# volatile objects read and stored, c-2c's first flip, vcount.c, a
+# volatile read-modify-write, the demo now; membyte: a byte view of a
+# member read inline, the slice.pun read lift, memflip.c, a store through
+# one, the demo now).
+# Former demos that are library units (compiled with -c, neither linked
+# nor run): trace.c, varargs-defs' demo before PR 1a admitted its
+# variadic definition.
+LEAN_LIB_OK = ["trace"]
+LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
+           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "membyte"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -272,31 +298,88 @@ check("compile_cmd: every compiler gets -std=gnu17",
                                            root="scripts/tracker/classics", srcs=["fib.c"]),
                                       None, "/c").compile_cmd("cc", "-O1", "a.c", "a.o"))
 
+
+def level_refused(spec_, br_):
+    try:
+        collect.Program(spec_, br_, "/c")
+        return None
+    except SystemExit as e:
+        return str(e)
+
+
+ol_ = []
+for lv_ in ("-O2", "--optimize", "--optimize=3"):
+    ol_br_ = types.SimpleNamespace(WORKLOADS=[dict(name="w", record="repo", srcs=["a.c"], defs=["-DN=1", lv_])],
+                                   build_id=lambda w: "b", resolve=lambda s: "/r/" + s)
+    ol_ += [(lv_, level_refused(dict(name="t", title="t", kind="classic", record="repo",
+                                     root="scripts/tracker/classics", srcs=["fib.c"], defs=[lv_]), None)),
+            (lv_, level_refused(dict(name="t", title="t", kind="classic", bench=["w"]), ol_br_))]
+check("collect: a level in defs, a row's or its bench workload's, is refused: -O2, and GCC's --optimize and"
+      " --optimize=3",
+      len(ol_) == 6 and all(x_ is not None and f"the optimisation level '{lv_}'" in x_ for lv_, x_ in ol_))
+
 # --- generate.py: classification ----------------------------------------------
 ubs, rules = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
+check("classify: slice.stmt-expr and a refused statement expression are gnu-ext",
+      gen.classify("slice.stmt-expr", "a statement expression at statement position is in the slice only if ...", rules) == "gnu-ext"
+      and gen.classify("slice.expr", "a statement expression is outside the slice, except one at statement position with no objects and no value", rules) == "gnu-ext")
 check("classify: slice.placement-attribute is attributes",
       gen.classify("slice.placement-attribute", "the attribute 'retain' is outside the slice: GCC can flag ...", rules) == "attributes"
       and gen.classify("slice.placement-attribute", "the preprocessor query __has_attribute(noinit) is outside the slice: ...", rules) == "attributes")
-check("classify: a variadic call past the INTEGER or SSE limit and the bounds.* limits are unclassified (bounds "
-      "finished, #755), bounds.volatile volatile, a variadic definition varargs-defs",
-      gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes "
+check("classify: a variadic call past the INTEGER or SSE limit (directly or through a pointer) and the bounds.* limits are unclassified (bounds "
+      "finished, #755), bounds.volatile volatile, an unprototyped variadic definition functions",
+      gen.classify("slice.call", "a call of the variadic function 'printf' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes "
                    "at most 22", rules) == "unclassified"
-      and gen.classify("slice.call", "a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice "
+      and gen.classify("slice.call", "a call of the variadic function 'printf' passes 9 arguments counted as of class SSE (its float and double ones); the slice "
                        "passes at most 8, all in registers", rules) == "unclassified"
+      and gen.classify("slice.call", "a call of a pointer to a variadic function passes 23 arguments counted as of class INTEGER "
+                       "(every argument but a float or double); the slice passes at most 22", rules) == "unclassified"
       and gen.classify("bounds.params", "x", rules) == "unclassified"
       and gen.classify("bounds.align", "x", rules) == "unclassified"
       and gen.classify("bounds.volatile", "x", rules) == "volatile"
-      and gen.classify("slice.function", "the function 'f' has a variadic definition; variadic definitions are a "
-                       "later slice", rules) == "varargs-defs")
+      and gen.classify("slice.function", "the function 'f' is a variadic definition without a prototype, outside "
+                       "the slice", rules) == "functions")
+check("classify: c-2c's slice.volatile refusals are volatile",
+      gen.classify("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the slice "
+                   "(a volatile read-modify-write)", rules) == "volatile")
+# A volatile object refused for its shape is refused for its type without
+# the volatile qualifiers too, where that is outside the slice
+# (Slice.volRestTy, #1387 round 4): its own diagnostic, quoting that type,
+# keeps the type's own unblocker (the messages are lean-cc's).
+_VR = ("outside the slice (only the integer types other than __int128, float, double, pointers to slice types, to "
+       "float and double, to void, to structures and unions and to arrays of slice types and of float and double, of "
+       "fixed, positive lengths in every dimension, structures and unions, one-dimensional arrays of them, and arrays, "
+       "to any depth, of the integer and pointer types and of float and double, const or not, not volatile, not "
+       "realigned by a GNU aligned attribute on a typedef or pointer declarator, not GNU may_alias)")
+check("classify: the type of a refused volatile object, without its qualifiers, keeps its own unblocker",
+      all(gen.classify_all("slice.type", f"{w} has type '{t}', " + _VR, rules) == [u] for w, t, u in [
+          ("the global 'v'", "__int128", "unsupported"), ("the global 'v'", "long double", "unsupported"),
+          ("the global 'v'", "double _Complex", "complex"), ("the global 'v'", "an enumerated type", "enums-abi"),
+          ("the global 'v'", "_Atomic int", "atomics"), ("the global 'v'", "aligned(8) int", "attributes"),
+          ("'v' in 'f'", "long double", "unsupported"), ("'v' in 'f'", "array of long double", "unsupported")])
+      and gen.classify_all("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a "
+                           "function type: it points to a variadic function type, outside the slice (a call through "
+                           "a pointer to a variadic function is a later fn-ptr step's, not F3b's)", rules) == ["fn-ptr"]
+      and gen.classify_all("slice.volatile", "the global 'p' has type 'volatile pointer to a function type', outside "
+                           "the slice's volatile objects (only volatile integer types other than _Bool, __int128 and "
+                           "the enumerated types, not realigned by a GNU aligned attribute, and arrays of fixed, "
+                           "positive lengths of them)", rules) == ["volatile"])
 check("classify: a call without a prototype outside the slice is functions",
-      gen.classify("slice.call", "a call without a prototype (of a function declared without one, or through a type "
-                   "without one) that is not a direct call of a definition of the unit whose parameters its arguments "
-                   "match in number and type is outside the slice", rules) == "functions"
+      gen.classify("slice.call", "this direct call without a prototype is outside the slice: a direct call without a "
+                   "prototype, by the function's own C name, is in the slice only of a definition of the unit whose "
+                   "parameters its arguments match in number and type, or with no arguments of a function the unit "
+                   "only declares", rules) == "functions"
       and gen.classify("slice.call", "a call without a prototype of 'f', whose merged type has one (a later prototype "
                        "or prototype-form definition), is outside the slice: the slice keeps calls without a prototype "
-                       "to static definitions without one; to bring the call in, declare a prototype compatible with the definition "
-                       "before the call, under which each argument must convert to its parameter's type as by assignment",
+                       "to definitions of the unit without one, and calls with no arguments through a declaration without one "
+                       "of a function the unit does not define, the merged type having none; to bring the call in, declare a "
+                       "prototype compatible with the "
+                       "definition before the call, under which each argument converts to its parameter's type as by "
+                       "assignment",
                        rules) == "functions")
+check("classify: a call without a prototype through a function pointer is fn-ptr, not functions",
+      gen.classify("slice.call", "a call without a prototype through a pointer to a function type (not a direct call "
+                   "of a named function) is outside the slice", rules) == "fn-ptr")
 # A located bounds.size diagnostic is an implementation-limit failure for
 # the collector (collect.BUG_CODE), so it is no refusal reason, whatever its
 # rule (unclassified) says; bounds.params, a refusal, is not one.
@@ -329,6 +412,8 @@ check("classify: a qualified type is refused for what is not const",
 check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic and the size refusal (unclassified)",
       gen.classify("slice.pun", "a type-changing pointer conversion used inline for an access", rules)
       == "provenance"
+      and gen.classify("slice.pun-unseq", "an expression with a designation through a type-changing pointer conversion", rules)
+      == "provenance"
       and gen.classify("slice.expr", "a pointer conversion of a conditional whose arms the semantics classifies "
                        "differently (one a member access, the other a possible representation access) is "
                        "outside the slice", rules) == "provenance"
@@ -339,6 +424,35 @@ check("classify: the #221 subobject-provenance refusals, void-pointer arithmetic
       and gen.classify("slice.conv", "a pointer-to-pointer conversion from 'pointer to int' to 'pointer to "
                        "function' is outside the slice (only between pointer types of the slice, 'void *' "
                        "included)", rules) == "unclassified")
+# A structure assignment out of place (Slice.checkAggPlaced) names "a
+# builtin" and "a volatile read" among what it refuses; it is aggregates,
+# not builtins (Quake, pr_cmds.c) or volatile. The builtins rule itself
+# must not fit it, nor another slice.expr message that only says
+# "builtin" (so reverting that rule's pattern alone fails here, though the
+# aggregates rule before it would still catch the structure assignment).
+# The builtin messages are as real C source produces them: the
+# structure assignment and the floating builtins from the corpus
+# (sqlite3.c, glibc-libm s_fabs.c), the two __builtin_memcpy refusals from
+# tests/intake/reject/memcpy-large.c and memcpy-value.c.
+AGG_PLACED_ = ("a structure assignment inside a larger expression (other than on a path of comma operands and "
+               "casts to void from the full expression's root), or with an operand holding a store, a call, a "
+               "builtin or a volatile read: its whole store and read could be unsequenced with another access to "
+               "the structure's bytes, which the semantics treats as a conflict where C17 may not "
+               "(docs/C-SEMANTICS.md, decision 72)")
+BUILTINS_RULES_ = [r for r in rules if r["unblocker"] == "builtins" and gen.rule_codes(r) == ("slice.expr",)]
+check("classify: slice.expr's builtin rule takes builtins only, not a structure assignment's mention of one",
+      len(BUILTINS_RULES_) == 1
+      and not gen.fits(BUILTINS_RULES_[0], "slice.expr", AGG_PLACED_)
+      and not gen.fits(BUILTINS_RULES_[0], "slice.expr", "an operand holding a builtin is outside the slice")
+      and gen.classify("slice.expr", "an operand holding a builtin is outside the slice", rules) != "builtins"
+      and gen.classify_all("slice.expr", AGG_PLACED_, rules) == ["aggregates"]
+      and gen.classify_all("slice.expr", "the size of __builtin_memcpy must be an integer literal (possibly cast) "
+                           "or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the "
+                           "slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, "
+                           "are refused", rules) == ["builtins"]
+      and gen.classify_all("slice.expr", "the value of __builtin_memcpy is used; the slice admits it only where its "
+                           "value is discarded (as a statement, or cast to void)", rules) == ["builtins"]
+      and gen.classify_all("slice.expr", "the floating builtins are outside the slice", rules) == ["builtins"])
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
 # double is floats, double _Complex complex (not floats, which its
 # 'double' would match), __int128 and long double unsupported (PLAN.md,
@@ -422,13 +536,13 @@ check("classify: unsupported types nested or qualified, aligned arrays, volatile
                        rules) == "unsupported"
       and gen.classify("slice.function", "function 'not_variadic' has no prototype; the slice needs prototypes",
                        rules) == "functions"
-      and gen.classify("slice.call", "a call of the variadic function 'f' passes 23 arguments of class INTEGER; the slice passes "
+      and gen.classify("slice.call", "a call of the variadic function 'f' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes "
                        "at most 22", rules) == "unclassified")
 # Codex #642 round 2: a diagnostic whose quoted type names two restricted
 # features counts under both (`also` rules), so neither is the only
 # blocker; the first match is unchanged.
 ca_ = lambda c_, m_: gen.classify_all(c_, m_, rules)
-VF0_ = "the function '{}' has a variadic definition; variadic definitions are a later slice"
+VF0_ = "the function '{}' is a variadic definition without a prototype, outside the slice"
 alone_bad_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-alone-"), "t.toml")
 with open(alone_bad_, "w") as f:
     f.write('[[unblocker]]\nid = "unclassified"\ntitle = "u"\norder = 1\n'
@@ -445,7 +559,7 @@ check("classify_all: a quoted type naming two restricted features needs both unb
       and ca_("slice.conv", "a conversion between different pointer types from 'pointer to aligned(16) int' to "
               "'pointer to char' is outside the slice") == ["attributes"]
       and ca_("slice.type", ty_.format("pointer to __int128")) == ["unsupported"]
-      and ca_("slice.call", "a call of the variadic function 'volatile_x' passes 23 arguments of class INTEGER; the slice passes at "
+      and ca_("slice.call", "a call of the variadic function 'volatile_x' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at "
               "most 22") == ["unclassified"]
       and ca_("bounds.volatile", "x 'volatile int'") == [gen.classify("bounds.volatile", "x 'volatile int'", rules)]
       and ca_(None, "x") == ["unclassified"])
@@ -492,12 +606,12 @@ check("classify_all: array shapes, floating and function types beside another fe
       and ca_("slice.pragma", "a #pragma in a function body ('message(\"volatile _Complex __int128 aligned(16) "
               "_Atomic enum\")') is outside the slice") == [gen.classify("slice.pragma", "x", rules)]
       and ca_("slice.type", ty_.format("int").replace("'x'", "'my_Complex_volatile_Atomic'")) == ["aggregates"]
-      and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments of class INTEGER; the slice "
+      and ca_("slice.call", "a call of the variadic function 'my_Complex_log' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice "
               "passes at most 22") == ["unclassified"]
-      and ca_("slice.function", "the function 'my_Complex_log' has a variadic definition; variadic definitions "
-              "are a later slice") == ["varargs-defs"]
-      and ca_("slice.abi", "the function 'my_Complex_log' is variadic, and a variadic definition is outside the ABI "
-              "relation's domain, outside the slice") == ["varargs-defs"])
+      and ca_("slice.function", "the function 'my_Complex_log' is a variadic definition without a prototype, "
+              "outside the slice") == ["functions"]
+      and ca_("slice.abi", "the function 'my_Complex_log' has a parameter or result outside the ABI relation's "
+              "domain, outside the slice") == ["abi-domain"])
 # Codex #642 round 4: a GNU name with '$' is a name, not a type; a
 # refusal naming its own cause (provenance, a volatile string
 # destination) takes no other unblocker.
@@ -526,11 +640,13 @@ p642_ = dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                file="a.c", line=1, col=1)])
 check("reasons: a diagnostic needing two unblockers is under both",
       sorted(gen.reasons(p642_, rules)) == ["unsupported", "volatile"])
-# A variadic definition's two refusals at its location, slice.function's
-# "has a variadic definition" and slice.abi's (#335: each says it is a
-# definition), are both varargs-defs; a floating trailing argument of a
-# variadic call is floats, a structure or union one aggregates.
-VF_ = "the function '{}' has a variadic definition; variadic definitions are a later slice"
+# varargs-defs PR 1a admits variadic definitions: slice.function's "has a
+# variadic definition" and slice.abi's "is variadic" refusals are gone. An
+# unprototyped variadic definition (Slice.checkFunction's "without a
+# prototype") is functions alone, and a slice.abi refusal is abi-domain,
+# whatever its text says (the "is variadic" rule is gone). A floating
+# trailing argument of a variadic call is floats, a structure or union one
+# aggregates.
 VD_ = ("the function '{}' is variadic, and a variadic definition is outside the ABI relation's domain, outside "
        "the slice")
 
@@ -539,17 +655,22 @@ def vrs_(*ds):
     return sorted(gen.reasons(dict(results={"lean-cc": {"-O1": dict(status="refused", units={})}},
                                    diagnostics=[dict(code=c_, message=m_, file=f_, line=l_, col=k_)
                                                 for c_, m_, f_, l_, k_ in ds]), rules))
-check("reasons: a variadic definition's slice.function and slice.abi refusals are varargs-defs alone",
-      vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))
-      == ["varargs-defs"]
-      and vrs_(("slice.function", VF_.format("t"), "a.c", 3, 5),) == ["varargs-defs"]
-      and vrs_(("slice.function", VF_.format("t"), None, None, None),) == ["varargs-defs"])
+VM_ = ("the function '{}' is a variadic definition with the C name or symbol 'main', which the slice refuses for any "
+       "variadic definition (a variadic main is a form C17 5.1.2.2.1p1 leaves to the implementation), outside the slice")
+check("classify: a variadic main (Slice.checkFunction, varargs-defs PR 1a) is unsupported, not functions",
+      gen.classify_all("slice.function", VM_.format("main"), rules) == ["unsupported"])
+check("reasons: an unprototyped variadic definition is functions; a slice.abi refusal, even one saying "
+      "'is variadic', is abi-domain",
+      vrs_(("slice.function", VF0_.format("t"), "a.c", 3, 5), ("slice.abi", VD_.format("t"), "a.c", 3, 5))
+      == ["abi-domain", "functions"]
+      and vrs_(("slice.function", VF0_.format("t"), "a.c", 3, 5),) == ["functions"]
+      and vrs_(("slice.abi", VD_.format("t"), None, None, None),) == ["abi-domain"])
 # Codex #690 round 4: a call passing 23 int arguments and a trailing
 # long double (counted as INTEGER too, Slice.sseTy) has both refusals at the call, at the same position (the Lean
 # test variadic_call_both_refusals; a trailing double is accepted since
 # #868), so neither is the program's only blocker.
 check("reasons: a 23-int call with a trailing long double (24 INTEGER) is unclassified and unsupported",
-      vrs_(("slice.call", "a call of the variadic function 'g' passes 24 arguments of class INTEGER; the slice "
+      vrs_(("slice.call", "a call of the variadic function 'g' passes 24 arguments counted as of class INTEGER (every argument but a float or double); the slice "
             "passes at most 22",
             "a.c", 4, 10),
            ("slice.type", "a variadic argument of 'g' has type 'long double', outside the slice (only the integer "
@@ -637,21 +758,229 @@ check("unblockers.toml: strings is retired",
       "strings" not in ubs and all(r_["unblocker"] != "strings" for r_ in rules))
 check("classify: a literal's object clashing with an assembler name (slice.string) is names",
       gen.classify("slice.string", "a string literal object clashes with a name or another literal of the unit, "
-                   "is empty, has code units the compiler does not emit, is not named `.str.N`, or has "
+                   "is empty, has code units the compiler does not emit, is not named `.str.owner.N`, or has "
                    "`2 ^ 32` code units or more", rules) == "names")
 check("classify: an object named as a literal ('.str.0', names.symbol) is names",
       gen.classify("names.symbol", "the symbol '.str.0' is not an identifier the slice takes", rules) == "names")
+check("classify: a may_alias type (slice.may-alias, and slice.type of a may_alias cast target) is attributes",
+      gen.classify("slice.may-alias", "'g' has a may_alias type, outside the slice", rules) == "attributes"
+      and gen.classify("slice.may-alias", "the structure or union 'S' is defined with may_alias, outside the slice",
+                       rules) == "attributes"
+      and gen.classify("slice.type", "the type 'may_alias int' is outside the slice", rules) == "attributes")
+check("classify: a pointer to a va_list object and the va_list entry check (slice.va-list-ptr, slice.va-list-entry) are varargs-defs",
+      gen.classify("slice.va-list-ptr", "'p' has type 'struct __va_list_tag (*)[1]', a pointer to a 'va_list' object", rules) == "varargs-defs"
+      and gen.classify("slice.va-list-entry", "entry 1 of the unit's structure and union table is shaped as the built-in 'va_list' structure",
+                       rules) == "varargs-defs")
 check("classify: an indirect call is fn-ptr",
       gen.classify("slice.expr", "only direct calls of a named function are in the slice", rules) == "fn-ptr")
-check("classify: va_arg and the varargs builtins are varargs-defs",
+check("classify: fn-ptr's refusals (F5, a member of a type outside the slice) are fn-ptr",
+      ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to a function type' to 'unsigned long', "
+          "from a pointer to a function to an integer type (implementation-defined, C17 6.3.2.3p6), is outside "
+          "the slice until fn-ptr F5") == ["fn-ptr"]
+      and ca_("slice.type", "parameter 1 has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', "
+              "which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "parameter 1 has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside "
+              "the slice") == ["fn-ptr"]
+      and ca_("slice.type", "the lvalue conversion has type 'pointer to a function type', "
+              "a pointer to a function type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "'&' has type 'pointer to pointer to a function type', which holds a pointer to a "
+              "function type: the pointer it holds points to a variadic function type, outside the slice (a call "
+              "through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"]
+      and ca_("slice.type", "the function-to-pointer decay has type 'pointer to a function type', "
+              "a pointer to a function type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr"])
+check("classify: the twin refusal (slice.fnptr-twin, fn-ptr F3b-ii) is fn-ptr's",
+      ca_("slice.fnptr-twin", "an expression has type 'pointer to a function type', whose function type names "
+          "'struct S' (defined at t.c:15:3), and the unit has another structure or union, 'struct S' (defined at "
+          "t.c:12:1), of the same tag and kind or, untagged, of the same member names and bit-field "
+          "widths: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call "
+          "through a pointer converted between function types naming the two may be defined in C17 where the "
+          "semantics, which compares them as distinct types when this unit is the home of the function's "
+          "definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision "
+          "72; docs/C-SEMANTICS.md, the home of an external definition)") == ["fn-ptr"])
+check("classify: a prototyped definition's parameter differing in having a prototype (fn-ptr F3e's N2) is "
+      "fn-ptr; another slice.function refusal stays functions",
+      ca_("slice.function", "a parameter of the function 'g' is declared with a type whose function types differ "
+          "in having a prototype from those of the function's type (compatible, C17 6.7.6.3p15, but with different "
+          "slice types), outside the slice (fn-ptr F3e)") == ["fn-ptr"]
+      and ca_("slice.function", "function 'f' has no prototype; the slice needs prototypes, except for functions the "
+              "unit defines") == ["functions"])
+check("classify: a definition whose type may differ from its composite type (Slice.checkRedeclShape, decision 72) "
+      "is fn-ptr's",
+      ca_("slice.function", "a parameter of the function 'f' is declared with a type whose nested function types differ "
+          "in having a prototype from those of the function's composite type (C17 6.2.7p3): a call compatible with the "
+          "type the function is defined with (6.5.2.2p9) may be incompatible with the composite of its other "
+          "declarations, which the semantics checks it against; refused as a conservative test for that possible "
+          "mismatch (decision 72, fn-ptr F3e)") == ["fn-ptr"]
+      and ca_("slice.function", "the function 'f' returns a type holding a pointer to a function and has a declaration "
+              "besides its definition: the type it is defined with may differ from its composite type in having a "
+              "prototype at a nested function type (C17 6.2.7p3-p4), and a call compatible with the former (6.5.2.2p9) "
+              "may be incompatible with the latter, which the semantics checks it against; refused as a conservative "
+              "test for that possible mismatch (decision 72, fn-ptr F3e)") == ["fn-ptr"])
+check("classify: an unprototyped indirect call refused only for its number of arguments is unclassified, as the "
+      "bounds.params refusal of the same call is",
+      ca_("slice.call", "a call without a prototype through a pointer to a function type that passes 23 arguments, "
+          "more than the 22 a call passes (6 in registers, up to 16 on the stack), is outside the slice")
+      == ["unclassified"])
+check("classify: a conversion between a function pointer and an object pointer (J.5.7), and a memcpy "
+      "operand so converted, are gnu-ext",
+      ca_("slice.conv", "a pointer-to-pointer conversion from 'pointer to a function type' to 'pointer to void', "
+          "between a pointer to a function and a pointer to an object or to void (C17 defines a cast of a null pointer "
+          "alone, 6.3.2.3p4, 6.5.4; an implicit one violates a constraint whatever the value, of assignment, "
+          "6.5.16.1p1, equality, 6.5.9p2, or a conditional's operands, 6.5.15p3; of any "
+          "other value it is no C17 conversion, 6.3.2.3p1, p8, but a common extension, "
+          "J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ["gnu-ext"]
+      and ca_("slice.conv", "a __builtin_memcpy operand converted from a pointer to a function to 'void *' (C17 "
+              "defines a cast of a null pointer alone, 6.3.2.3p4, 6.5.4; the argument's implicit conversion violates "
+              "a constraint whatever the value, 6.5.2.2p2, 6.5.16.1p1; of any other value it is no C17 "
+              "conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC and POSIX give) is outside the "
+              "slice; to copy the pointer itself, pass its address ('&fp')") == ["gnu-ext"])
+check("classify: a pointer to a qualified function type is gnu-ext alone",
+      ca_("slice.type", "'p' in 'main' has type 'pointer to const a function type', a pointer to a function type: it "
+          "points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type "
+          "undefined)") == ["gnu-ext"])
+# The messages below are lean-cc's own, captured from small C examples
+# (fn-ptr F3a's sixth review): `(void *)0 == p`; `F a[2][2];` and
+# `F (*pa)[2];` (since #778 admitted those, the messages of the incomplete
+# `extern F a[][2];` and `F (*pa)[];`, which still give them;
+# tests/intake/accept/fnptr-arrays2d.c is the fixed-array
+# control); `int (* volatile p)() = 0;`; a call through `int (*q)()`;
+# and `volatile F p` called.
+check("classify: a qualified function type reached through a conversion between function pointer types or a "
+      "structure member is gnu-ext alone, as the type itself is",
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to const a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)), is outside the slice") == ["gnu-ext"] and
+      ca_('slice.type', "the lvalue conversion has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ["gnu-ext"])
+check("classify: a qualified function type nested in a signature or a member is gnu-ext alone; beside a "
+      "variadic reason, both are credited",
+      ca_('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to const a function type', which holds a pointer to a function type outside the slice, where it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ['gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its result has type 'pointer to const a function type', which holds a pointer to a function type outside the slice, where it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ['gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined); and it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ['fn-ptr', 'gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined); and its parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ['fn-ptr', 'gnu-ext'] and
+      ca_('slice.type', "the global 'p' has type 'pointer to const a function type', a pointer to a function type: it points to a qualified function type, outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ['gnu-ext'])
+check("classify (round 5): a conversion to or from a synthetic pointer type (no prototype, but listed parameters) is fn-ptr alone (F3e), a variadic one "
+      "fn-ptr; 'v == f' for a 'void *' v is gnu-ext; a pointer to an array of function "
+      "pointers in a structure is aggregates",
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a function type without a prototype that lists parameter types (C17 6.7.6.3p14), outside the slice), is outside the slice") == ['fn-ptr'] and
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the source type: it points to a function type without a prototype that lists parameter types (C17 6.7.6.3p14), outside the slice), is outside the slice") == ['fn-ptr'] and
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to a function type', between two pointers to function types, one of them a function type outside the slice (the target type: it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)), is outside the slice") == ['fn-ptr'] and
+      ca_('slice.conv', "a conversion between different pointer types from 'pointer to a function type' to 'pointer to void', between a pointer to a function and a pointer to an object or to void (no C17 conversion, 6.3.2.3p1, p8, but a common extension, J.5.7, which GCC gives, and POSIX requires for 'void *'), is outside the slice") == ['gnu-ext'] and
+      ca_('slice.member', 'a member of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside) is outside the slice') == ['aggregates'] and
+      ca_('slice.type', 'pointer arithmetic on a pointer to a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const, volatile, enumerated, explicitly aligned or misaligned member, a member holding a pointer to a function type outside the slice, a member holding a pointer to a function inside an object type outside the slice (such as a pointer to an array of them of unknown length), or such a structure or union inside)') == ['aggregates'])
+check("classify: an array of arrays of, or a pointer to an array of, function pointers whose function type is "
+      "the slice's is aggregates, not fn-ptr; an unprototyped one (listing parameter types) keeps its other blockers",
+      ca_("slice.type", "the global 'a' has type 'array of array of pointer to a function type', which holds a "
+          "pointer to a function type: outside the slice, though its function type is the slice's") == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to array of pointer to a function type', which "
+              "holds a pointer to a function type: outside the slice, though its function type is the slice's") == ["aggregates"]
+      and ca_("slice.type", "the local 'p' has type 'volatile pointer to a function type', a pointer to a "
+              "function type: it points to a function type without a prototype that lists parameter types "
+              "(C17 6.7.6.3p14), outside the slice") == ["fn-ptr", "volatile"])
+check("classify: an unprototyped function pointer (listing parameter types) is fn-ptr alone (F3e); a fn-ptr "
+      "whose function type is the slice's is not fn-ptr",
+      ca_("slice.type", "the called pointer has type 'pointer to a function type (int) returning int', a pointer to a "
+          "function type: it points to a function type without a prototype that lists parameter types "
+          "(C17 6.7.6.3p14), outside the slice") == ["fn-ptr"]
+      and "fn-ptr" not in ca_("slice.type", "the called pointer has type 'volatile pointer to a function type "
+                              "(int) returning int', a pointer to a function type: outside the slice, though its "
+                              "function type is the slice's"))
+check("classify: '&*' of a call returning a function pointer (#908, c17-162) is fn-ptr's alone",
+      ca_("slice.expr", "'&*' of an operand that may be a function call's result, a pointer to a function "
+          "(a call, unconverted, as the operand, a comma's right operand or a conditional's arm, whether or not that arm is evaluated), is outside the slice until the "
+          "semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no "
+          "value to dereference, defined when the value is discarded, 6.9.1p12; #908)") == ["fn-ptr"])
+check("classify: a conversion between two function pointer types, one outside the slice, is fn-ptr's, not void-ptr's",
+      ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to 'pointer "
+          "to a function type', between two pointers to function types, one of them a function type outside the "
+          "slice, is outside the slice") == ["fn-ptr"])
+# Codex round 11 on #782, from the checker's own diagnostics: a signature
+# whose only reason is an array's shape (an unknown length) is the
+# aggregates entry's, not fn-ptr's, in a type and at a cast endpoint; with
+# a variadic reason besides, fn-ptr is credited too.
+_shape_ = ("its parameter 1 has type 'pointer to array of {}', an array, or a pointer to one, of a shape outside "
+           "the slice (only arrays of fixed, positive lengths in every dimension)")
+check("classify: a function-pointer signature refused only for an array's shape is aggregates' alone",
+      ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+          + _shape_.format("pointer to a function type")) == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+              + _shape_.format("int")) == ["aggregates"]
+      and ca_("slice.conv", "a conversion between different pointer types from 'pointer to a function type' to "
+              "'pointer to a function type', between two pointers to function types, one of them a function type "
+              "outside the slice (the target type: " + _shape_.format("int") + "), is outside the slice") == ["aggregates"]
+      and ca_("slice.type", "the global 'p' has type 'pointer to a function type', a pointer to a function type: "
+              + _shape_.format("int") + "; and its parameter 2 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)") == ["fn-ptr", "aggregates"])
+# Codex round 12 on #782, from the checker's own diagnostics: an array's
+# shape or element type behind more pointers, in a result, in a nested
+# signature and in a member is not fn-ptr's; with a variadic reason besides,
+# fn-ptr is credited too; '&*' of a call returning an object pointer is
+# refused with the function-pointer one (#908).
+_r12_ = [
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its result has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension)", ["aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of volatile int', an array, or a pointer to one, whose element type is outside the slice", ["volatile", "aggregates"]),
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of int', an array, or a pointer to one, of a shape outside the slice (only arrays of fixed, positive lengths in every dimension); and its parameter 2 has type 'pointer to a function type', which holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice (a call through a pointer to a variadic function is a later fn-ptr step's, not F3b's)", ["fn-ptr", "aggregates"]),
+    ('slice.expr', "'&*' of an operand that may be a function call's result, a pointer (a call, unconverted, as the operand, a comma's right operand or a conditional's arm, whether or not that arm is evaluated), is outside the slice until the semantics cancels '&*' before the dereference (C17 6.5.3.2p3: a call reaching its closing brace gives no value to dereference, defined when the value is discarded, 6.9.1p12; #908)", ["fn-ptr"]),
+]
+check("classify: round 12's array-shape, element-type, nested, member and '&*' diagnostics credit their own owners",
+      all(ca_(c_, m_) == e_ for c_, m_, e_ in _r12_))
+# Codex round 13 on #782, from the checker's own diagnostics: a volatile
+# pointer before an array is not an element's reason (the generic
+# signature reason, with volatile beside it), and a member holding such a
+# pointer credits the quoted leaf type's owners too (volatile, attributes;
+# aggregates by the quoted-type rule's over-attribution, #814; not floats,
+# whose `also` rule #1016 removed, float and double being in the slice).
+_r13_ = [
+    ('slice.type', "the global 'p' has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to volatile pointer to array of int', and the function's signature holds a type outside the slice", ['fn-ptr', 'volatile', 'aggregates']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to volatile int', and the function's signature holds a type outside the slice", ['fn-ptr', 'volatile']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of volatile int', an array, or a pointer to one, whose element type is outside the slice", ['volatile', 'aggregates']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to array of double', an array, or a pointer to one, whose element type is outside the slice", ['aggregates']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'double', and the function's signature holds a type outside the slice", ['fn-ptr']),
+    ('slice.type', "the lvalue conversion has type 'pointer to a function type', a pointer to a function type: its parameter 1 has type 'pointer to aligned(16) int', and the function's signature holds a type outside the slice", ['fn-ptr', 'attributes']),
+]
+check("classify: round 13's qualified pointer before an array, and a member's quoted leaf types, credit their own owners",
+      all(ca_(c_, m_) == e_ for c_, m_, e_ in _r13_))
+# Codex round 4 on #782, from the checker's own diagnostics: a pointer to
+# a function of the slice refused for a qualifier or an array of arrays is
+# not fn-ptr's; independent signature blockers are all credited; an
+# unprototyped member (listing parameter types) is fn-ptr's alone, as a
+# free-standing one is (F3e).
+_onlyty = ("outside the slice (only the integer types other than __int128, pointers to slice types and to "
+           "structures and unions, structures and unions, and one-dimensional arrays of them, const or not, not "
+           "volatile), though its function type is the slice's")
+_unp = ("it points to a function type without a prototype that lists parameter types (C17 6.7.6.3p14), "
+        "outside the slice")
+check("classify: a function pointer refused for a qualifier or an array of arrays, its function type the slice's, "
+      "is not fn-ptr's; independent signature blockers each count; an unprototyped member is fn-ptr's",
+      ca_("slice.type", "the global '…' has type 'volatile pointer to a function type', " + _onlyty) == ["volatile"]
+      and ca_("slice.type", "the global '…' has type 'array of array of pointer to a function type', " + _onlyty)
+      == ["aggregates"]
+      and ca_("slice.type", "the global '…' has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the "
+              "slice, where " + _unp + "; and its parameter 2 has type 'pointer to a function type', which "
+              "holds a pointer to a function type outside the slice, where it points to a variadic function type, outside the slice") == ["fn-ptr"]
+      and ca_("slice.type", "the global '…' has type 'pointer to a function type', a pointer to a function type: its "
+              "parameter 1 has type 'pointer to a function type', which holds a pointer to a function type outside the "
+              "slice, where " + _unp + "; and its parameter 2 has type 'pointer to const a function type', which "
+              "holds a pointer to a function type outside the slice, where it points to a qualified function type, "
+              "outside the slice (C17 6.7.3p9 leaves a qualified function type undefined)") == ["fn-ptr", "gnu-ext"]
+      and ca_("slice.type", "the lvalue conversion has type 'pointer to a function type', a pointer to a function "
+              "type: " + _unp) == ["fn-ptr"])
+check("classify: va_arg, va_copy and the va_start/va_end placement and operand limits are varargs-defs",
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.expr", "the varargs builtins are outside the slice", rules) == "varargs-defs")
+      and gen.classify("slice.expr", "va_copy is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.expr", "a va_start or va_end other than as an expression statement of its own is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.expr", "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice", rules) == "varargs-defs")
 # A definition outside the ABI relation's domain (slice.abi,
-# Slice.checkCovered): a variadic one is varargs-defs, any other
-# abi-domain.
-check("classify: a variadic definition outside the ABI relation's domain (slice.abi) is varargs-defs",
+# Slice.checkCovered) is abi-domain. varargs-defs PR 1a admits variadic
+# definitions and drops the "is variadic" rule: a slice.abi refusal whose
+# text says "is variadic" is abi-domain too, not varargs-defs.
+check("classify: a slice.abi refusal saying 'is variadic' is abi-domain (the varargs-defs rule is gone)",
       gen.classify("slice.abi", "the function 'f' is variadic, and a variadic definition is outside the ABI "
-                   "relation's domain, outside the slice", rules) == "varargs-defs")
+                   "relation's domain, outside the slice", rules) == "abi-domain"
+      and ca_("slice.abi", "the function 'f' is variadic, and a variadic definition is outside the ABI "
+              "relation's domain, outside the slice") == ["abi-domain"])
 check("classify: any other definition outside the ABI relation's domain (slice.abi) is abi-domain",
       gen.classify("slice.abi", "the function 'g' has a parameter or result outside the ABI relation's "
                    "domain (such as a va_list parameter), outside the slice", rules) == "abi-domain")
@@ -803,7 +1132,7 @@ try:
     check("programs.toml: kinds valid",
           all(p["kind"] in ("benchmark", "software", "classic") for p in progs))
     check("programs.toml: every bench/run.py workload is some program's",
-          wnames == {b for p in progs for b in p.get("bench", [])})
+          wnames == {b for p in progs for b in p.get("bench", []) + p.get("bench_sized", [])})
     check("programs.toml: every benchmark program's workloads share one build",
           all(len({br.build_id(w) for w in br.WORKLOADS if w["name"] in p["bench"]}) == 1
               for p in progs if "bench" in p))
@@ -951,16 +1280,42 @@ try:
     rows_by_name_ = {p_["name"]: p_ for p_ in progs}
     for name_, (src_, wit_) in DEMOS.items():
         r_ = rows_by_name_.get(name_, {})
-        # Linked and run, but for a library unit (trace, compiled alone).
-        lr_ = (False, False) if name_ == "trace" else (True, True)
-        check(f"demos: {name_} is a classic of {src_} alone, witness {wit_}, linked and run unless a library unit",
+        lr_ = (True, True)
+        check(f"demos: {name_} is a classic of {src_} alone, witness {wit_}, linked and run",
               {k_: v_ for k_, v_ in r_.items() if k_ not in ("title", "defs")}
               == dict(name=name_, kind="classic", record="repo", root="scripts/tracker/classics", srcs=[src_],
                       link=lr_[0], run=lr_[1], witness=wit_)
               and isinstance(r_.get("title"), str) and r_["title"].strip() != ""
               and all(isinstance(d_, str) and d_.startswith("-") for d_ in r_.get("defs", [])))
+    # The rows that share a source: each demo's option exactly, and each
+    # plain row built as it is (theorem-ast.py takes a record = "repo"
+    # classic only without defs).
+    for name_, defs_ in (("isqrt-fp", ["-fno-omit-frame-pointer"]), ("crc32-g3", ["-g3"]),
+                         ("isqrt", None), ("crc32", None)):
+        r_ = rows_by_name_.get(name_, {})
+        plain_ = name_.split("-")[0]
+        want_ = dict(name=name_, kind="classic", record="repo", root="scripts/tracker/classics",
+                     srcs=[plain_ + ".c"], link=True, run=True)
+        if name_ in br.CLASSIC_WORKLOADS:
+            # A workload as it is (bench/run.py CLASSIC_WORKLOADS): the
+            # same source, no defines.
+            want_ = dict(name=name_, kind="classic", bench=[name_], run=True)
+        if name_ in br.CLASSIC_SIZED:
+            # A bench-sized build of the same source beside the row's own
+            # (bench/run.py CLASSIC_SIZED; the row's build is unchanged).
+            want_["bench_sized"] = [name_]
+        if defs_ is not None:
+            want_.update(defs=defs_, witness=DEMOS[name_][1])
+        check(f"demos: {name_} builds {plain_}.c " + (f"with exactly {defs_}" if defs_ else "with no defs and no witness"),
+              {k_: v_ for k_, v_ in r_.items() if k_ != "title"} == want_)
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
+    # trace, the former varargs-defs demo, stays a library row: compiled
+    # alone, neither linked nor run, with no witness (vsum.c is the demo).
+    check("demos: trace is a library row of trace.c alone, not linked or run, with no witness",
+          {k_: v_ for k_, v_ in rows_by_name_.get("trace", {}).items() if k_ != "title"}
+          == dict(name="trace", kind="classic", record="repo", root="scripts/tracker/classics", srcs=["trace.c"],
+                  link=False, run=False))
     for name_, (src_, wit_) in DEMOS.items():
         with open(os.path.join(demo_dir_, src_), encoding="utf-8") as f:
             head_m_ = re.match(r"\s*/\*(.*?)\*/", f.read(), re.S)
@@ -1444,8 +1799,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; visit, fn-ptr F3b-ii; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1; membyte, the slice.pun read lift) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c"), ("tentative", "tentative.c"), ("membyte", "membyte.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1454,7 +1809,7 @@ try:
                     strict_bad_.append(f"{s_}: rejected")
             except subprocess.TimeoutExpired:
                 strict_bad_.append(f"{s_}: the strict check timed out")
-        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, dsum, dnorm, revcast, digits, endian and dprint classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
+        check("demos: the demos but those of GNU C constructs, and the ptrdiff, rgb, words, records, mandel, gcdkr, powkr, dsum, dnorm, revcast, digits, endian, dprint and bytes classics, pass GCC's strict C17 syntax check (-std=c17 -pedantic-errors)"
               + (f": {strict_bad_}" if strict_bad_ else ""), not strict_bad_)
 
         # The outputs, byte for byte, from Python references.
@@ -1589,10 +1944,12 @@ try:
                 return None
             with open(path_, "rb") as f:
                 return f.read()
-        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "gcdkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes"]:
+        for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype", "tentative",
+                                      "trace-va", "trace", "ticks", "membyte"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
-            link_ = row_.get("link", False) is True
+            # (A row with bench is always linked.)
+            link_ = row_.get("link", False) is True or bool(row_.get("bench"))
             want_ = expected_(name_)
             wrong_ = [] if (want_ is not None) == link_ else ["a reference output, though not linked and run"
                                                              if link_ is False else "no reference output"]
@@ -1602,7 +1959,7 @@ try:
                 out_, st_, why_ = demo_run(src_, cc_, lv_, row_.get("defs", []), link_)
                 if why_ or (link_ and out_ != want_):
                     wrong_.append(why_ or f"{cc_} {lv_}: output differs")
-            check(f"demos: {src_} " + ("prints its reference output and exits 0" if link_ else "compiles alone")
+            check(f"demos: {name_} ({src_}) " + ("prints its reference output and exits 0" if link_ else "compiles alone")
                   + " under " + ("gcc and clang" if shutil.which("clang") else "gcc") + " at -O0 to -Os"
                   + (f": {wrong_[:3]}" if wrong_ else ""), not wrong_)
 
@@ -1620,12 +1977,12 @@ try:
                  results={"lean-cc": {"-O1": dict(status="refused", compile_seconds=0.1, units={})},
                           "gcc": {"-O0": dict(status="ok", compile_seconds=0.05, units={}),
                                   "-O1": dict(status="ok", compile_seconds=0.05, units={})}},
-                 diagnostics=[dict(code="slice.function", message="the function " + evil + " has a variadic definition",
+                 diagnostics=[dict(code="slice.expr", message="va_copy in the function " + evil + " is outside the slice",
                                    file=evil, line=1, col=2, repeats=3),
                               dict(code="weird.code", message=evil, repeats=1)],
                  diagnostics_total=4, other_errors=[evil]),
             dict(name="fib", title="Fib", kind="classic", record="repo", bench=["fib"], units=["scripts/tracker/classics/fib.c"],
-                 defs=["-DFIB_MAX=38"], unit_sha256=[FIB_SHA],
+                 defs=["-DFIB_MAX=38"], defs_redacted=False, unit_sha256=[FIB_SHA],
                  results={"lean-cc": {"-O0": dict(status="ok", compile_seconds=0.2, units={}, run="differs"),
                                       "-O1": dict(status="ok", compile_seconds=0.2, units={}, run="same",
                                                   runtime=dict(median=0.3, samples=[0.3] * 5))},
@@ -1744,11 +2101,8 @@ try:
     G_ = ("only the integer types other than __int128, pointers to slice types and to structures and unions, "
           "structures and unions, and one-dimensional arrays of them, const or not, not volatile")
     demo_diags_ = {
-        "ticks": [("slice.type", f"a variable has type 'volatile unsigned char', outside the slice ({G_})")]
-        + [("slice.type", f"the global '{g_}' has type 'volatile unsigned char', outside the slice ({G_})")
-           for g_ in ("status", "data")]
-        + [("bounds.volatile", f"the global '{g_}' has a volatile part, which the compiler does not lower "
-                               "yet (milestone 4, volatile part (c))") for g_ in ("status", "data")],
+        "vcount": [("slice.volatile", "a compound assignment, '++' or '--' of a volatile object is outside the "
+                                      "slice (a volatile read-modify-write)")],
         "vfilter": [("slice.abi", "the function 'keep' has a parameter or result outside the ABI relation's "
                                   "domain (such as a va_list parameter), outside the slice")],
         "mandel": [("slice.type", f"'{v_}' in '{fn_}' has type 'double', outside the slice ({G_})")
@@ -1771,7 +2125,7 @@ try:
     # Their witnesses (mandel was floats' demo before #692's S3b; its old
     # refusals still classify so; listsort, void-ptr's before #221, left
     # with void-ptr's retirement, #808).
-    fix_wit_ = dict(ticks="volatile",
+    fix_wit_ = dict(vcount="volatile",
                     vfilter="abi-domain", mandel="floats")
     dfx_ = dict(wres_, programs=[demo_fix_(n_, demo_diags_[n_]) for n_ in fix_wit_])
     dfpp_, _, _ = gen.analyse(dfx_, wubs_, wrules_)
@@ -2168,9 +2522,87 @@ try:
             + [k for k in wants_ if not num_(gots_[k]) or abs(gots_[k] - wants_[k]) > 1e-9])
     check("bench/results: the committed lean-cc -O1, gcc and clang results give the classics' runtime ratios "
           "against gcc and clang -O0 to -O3 and size ratios against gcc -O1 and -Os, each the quotient of the "
-          f"files' values, and no other workload a runtime ratio (wrong or missing: {bad_}; with ratios: "
-          f"{sorted(with_ratio_)})",
-          bool(leanfiles) and len(clangfiles) == 4 and not bad_ and with_ratio_ == {"fib", "hanoi"})
+          f"files' values, and exactly the workloads lean-cc measured a runtime ratio (wrong or missing: {bad_}; "
+          f"with ratios: {sorted(with_ratio_)})",
+          bool(leanfiles) and len(clangfiles) == 4 and not bad_ and with_ratio_ == set(l1_["workloads"])
+          and {"fib", "hanoi"} <= with_ratio_)
+    # The index says which files its runtime columns read, and marks † a
+    # ratio from a file whose host was not quiet, or of a noisy runtime
+    # (docs/TRACKER.md, *Benchmark results*): each case alone, and the
+    # exact cells it marks (fib's gcc and clang ratios).
+    os.makedirs(os.path.join(work, "busy"), exist_ok=True)
+    busy_host_ = lambda b_: dict(b_, host=dict(b_["host"], loadavg_start=[3.0, 2.0, 1.0]))
+    def noisy_fib_(b_):
+        b_ = json.loads(json.dumps(b_))
+        b_["workloads"]["fib"]["runtime"]["rel_spread"] = 0.07
+        return b_
+    def quiet_(b_):
+        # No noisy workload, a quiet host that is not recorded as another
+        # (the committed files are bench/run-all.sh's, from the busy shared
+        # development host, host.note), and GCC's search-path variables
+        # recorded removed.
+        b_ = json.loads(json.dumps(b_))
+        b_["host"] = {k_: v_ for k_, v_ in b_["host"].items() if k_ != "note"}
+        b_["host"].update(loadavg_start=[0.5] * 3, loadavg_end=[1.0] * 3)
+        b_["protocol"]["unset_env"] = br.UNSET_ENV + br.RUN_UNSET_ENV + br.SEARCH_UNSET_ENV
+        for w_ in b_["workloads"].values():
+            if isinstance(w_.get("runtime"), dict):
+                w_["runtime"]["rel_spread"] = 0.01
+        return b_
+    with open(os.path.join(ROOT, "bench", "results", "clang-O1.json")) as f:
+        c1_ = quiet_(json.load(f))
+    g1q_, l1q_ = quiet_(g1_), quiet_(l1_)
+    c1_hanoi_ = json.loads(json.dumps(c1_))
+    c1_hanoi_["workloads"]["hanoi"]["runtime"]["rel_spread"] = 0.08
+    dg_base_ = {"gcc-O1": g1q_, "clang-O1": c1_, "lean-cc-O1": l1q_}
+    dg_cases_ = {t_: dict(dg_base_, **v_) for t_, v_ in {
+        "ok": {}, "lean-cc busy": {"lean-cc-O1": busy_host_(l1q_)}, "gcc busy": {"gcc-O1": busy_host_(g1q_)},
+        "clang busy": {"clang-O1": busy_host_(c1_)}, "gcc noisy": {"gcc-O1": noisy_fib_(g1q_)},
+        "clang noisy hanoi": {"clang-O1": c1_hanoi_},
+        "gcc search env": {"gcc-O1": dict(g1q_, protocol=dict(g1q_["protocol"], unset_env=br.UNSET_ENV))}}.items()}
+    dg_ = {}
+    for tag_, repl_ in dg_cases_.items():
+        d_ = os.path.join(work, "busy", tag_.replace(" ", "-"))
+        os.makedirs(d_, exist_ok=True)
+        files_ = []
+        for f_ in benchfiles + clangfiles + leanfiles:
+            # Every file without noisy workloads but as the case says.
+            n_ = os.path.basename(f_)[:-len(".json")]
+            if n_ not in repl_:
+                with open(f_) as f:
+                    repl_[n_] = quiet_(json.load(f))
+            with open(os.path.join(d_, n_ + ".json"), "w") as f:
+                json.dump(repl_[n_], f)
+            files_.append(os.path.join(d_, n_ + ".json"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            gen.main(["--results", rpath, "--out", os.path.join(d_, "site"), "--bench"] + files_)
+        idx_ = open(os.path.join(d_, "site", "index.html"), encoding="utf-8").read()
+        page_ = open(os.path.join(d_, "site", "p", "fib.html"), encoding="utf-8").read()
+        row_ = re.search(r'(?s)<tr><td class="name"><a href="p/fib\.html".*?</tr>', idx_).group(0)
+        cells_ = [c_ for c_ in re.findall(r'(?s)<td class="num">(.*?)</td>', row_) if "#bench-measured-fib" in c_]
+        dg_[tag_] = (idx_, ['†</a></sup>' in c_ for c_ in cells_], page_)
+    check("generate: the index lists the files its runtime ratios come from, and marks † (linking that list) exactly "
+          "the ratios from a file that is not protocol-grade or with a noisy runtime (of any workload), numerator or "
+          "baseline "
+          f"(marks: {[(t_, v_[1]) for t_, v_ in dg_.items()]})",
+          all('<p id="runtime-files">' in v_[0] and "lean-cc -O1: <code>lean-cc-O1.json</code>" in v_[0]
+              for v_ in dg_.values())
+          and dg_["ok"][1] == [False, False] and dg_["lean-cc busy"][1] == [True, True]
+          and dg_["gcc busy"][1] == [True, False] and dg_["clang busy"][1] == [False, True]
+          and dg_["gcc noisy"][1] == [True, False] and dg_["clang noisy hanoi"][1] == [False, True]
+          and dg_["gcc search env"][1] == [True, False]
+          and "gcc -O1: compiler search-path environment not recorded as removed" in dg_["gcc search env"][0]
+          and "clang -O1: noisy hanoi (spread 8.0%, limit 5%)" in dg_["clang noisy hanoi"][0]
+          and '<a href="#runtime-files">†</a>' in dg_["gcc busy"][0]
+          and "gcc -O1: noisy (spread 7.0%, limit 5%)" in dg_["gcc noisy"][0]
+          and "not protocol-grade</strong>: " in dg_["gcc busy"][0] and "not protocol-grade</strong>" not in dg_["ok"][0])
+    check("generate: a program page marks † its runtime ratios that are not protocol-grade, linking its list of "
+          "the files read",
+          '<a href="#results-files">†</a>' in dg_["gcc busy"][2] and '<a href="#results-files">†</a>' not in dg_["ok"][2]
+          and 'id="results-files"' in dg_["ok"][2])
+    with open(os.path.join(ROOT, "bench", "compare.py"), encoding="utf-8") as f:
+        check("generate: its noisy-runtime limit is compare.py's NOISY_SPREAD",
+              f"NOISY_SPREAD = {gen.NOISY_SPREAD}\n" in f.read())
     outdir = os.path.join(work, "site")
     rc = gen.main(["--results", rpath, "--out", outdir, "--bench"] + benchfiles)
     check("generate: exits 0", rc == 0)
@@ -2230,7 +2662,7 @@ try:
           fibrow_ is not None and f'<td class="thm"><span class="summary">{html.escape(fib_sum_)}</span>' in fibrow_.group(0)
           and "<code" not in fibrow_.group(0) and "proofs named" not in fibrow_.group(0)
           and fib_sum_ in html.unescape(text["p/fib.html"])
-          and '<code class="fact">def CSpec : Prop := Common.CSpecOf program (Common.Says (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in text["p/fib.html"]
+          and '<code class="fact">def CSpec : Prop := Common.CSpecOf [program] {} (Common.Says {} (Common.Piece &#x27;\\n&#x27; 38 &quot;39088169&quot;))</code>' in text["p/fib.html"]
           and all(f"<code>{n}</code>" in text["p/fib.html"] for n in ("CSpec", "MachineSpec"))
           and "proofs named: c_spec, machine_spec" in text["p/fib.html"]
           and cmrow_ is not None and 'class="thm"' not in cmrow_.group(0)
@@ -2295,11 +2727,96 @@ try:
           " over 120 characters or not a string, is refused (theoremrows and generate.py); 120 characters and a"
           " supplementary-plane character, written as tests/run.sh writes them, are accepted",
           trows_(trows0_) == (None, None)
-          and no_sum_[0] is not None and "exactly the keys" in no_sum_[0] and "summary" in no_sum_[0]
+          and no_sum_[0] is not None and "a row has the keys" in no_sum_[0] and "summary" in no_sum_[0]
           and no_sum_[1] is not None
           and all(r_[0] is not None and "summary must be" in r_[0] and r_[1] is not None for r_ in bad_sums_)
           and all(r_ == (None, None) for r_ in good_sums_)
-          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 3 and "json.dumps(v)}" not in runsh_)
+          and runsh_.count("json.dumps(v, ensure_ascii=False)") == 6 and "json.dumps(v)}" not in runsh_)
+    # The row fields of the generalised statements (docs/design/TRACKER-THEOREMS.md
+    # section 3.6): world, libc, math and fact.
+    def with_(**kv_):
+        r_ = dict(trows0_[0])
+        for k_, v_ in kv_.items():
+            if v_ is None:
+                r_.pop(k_, None)
+            else:
+                r_[k_] = v_
+        return [r_] + trows0_[1:]
+    a0_ = trows0_[0]["ast"]
+    good_rows_ = [trows_(with_(**kv_))[0] for kv_ in (
+        dict(world="TrackerTheorems/Fib/World.lean", libc=["putchar", "memset"]),
+        dict(libc=["putchar"]), dict(math="TrackerTheorems/Probe/Math.lean", fact="fact"))]
+    bad_rows_ = [(trows_(with_(**kv_))[0], want_) for kv_, want_ in (
+        (dict(ast=[a0_]), "bad ast"), (dict(ast=3), "bad ast"),
+        (dict(libc=["putchar", "memset"]), "putchar only"),
+        (dict(world="TrackerTheorems/Fib/World.lean", libc=["putchar", "putchar"]), "libc must be"),
+        (dict(world="TrackerTheorems/Fib/World.lean", libc=["printk"]), "libc must be"),
+        (dict(world="TrackerTheorems/Fib/World.lean", libc=[]), "libc must be"),
+        (dict(math="TrackerTheorems/Probe/Math.lean", fact=None), "math and fact"),
+        (dict(fact="fact", math=None), "math and fact"),
+        (dict(math="TrackerTheorems/Probe/Math.lean", fact="1x"), "bad fact"),
+        (dict(world=trows0_[0]["file"]), "is also"), (dict(math=trows0_[1]["ast"], fact="fact"), "is also"),
+        (dict(ast=trows0_[1]["ast"]), "is also"), (dict(extra=1), "a row has the keys"))]
+    check("theorems.toml: ast is one .lean path; world, libc (LIBFNS, distinct; putchar only without a world), and"
+          " math with fact are optional; no module is named twice over the table (theoremrows)",
+          all(r_ is None for r_ in good_rows_)
+          and all(r_ is not None and want_ in r_ for r_, want_ in bad_rows_))
+    # A general row (kind = "general"): one or two statements, none of a
+    # sample row's proofs, world, libc, math and fact; not on the page.
+    # The rows are selected by program and kind, not by position.
+    gsrc_ = next(r_ for r_ in trows0_ if r_.get("kind", "sample") == "sample")
+    gprog_ = gsrc_["program"]
+    gen0_ = {k_: v_ for k_, v_ in gsrc_.items() if k_ not in ("proofs", "world", "libc", "math", "fact")}
+    def with_gen_(**kv_):
+        return [dict(dict(gen0_, kind="general"), **kv_) if r_ is gsrc_ else r_ for r_ in trows0_]
+    good_gen_ = [trows_(with_gen_(**kv_)) for kv_ in ({}, dict(statements=gsrc_["statements"][:1]))]
+    bad_gen_ = [(trows_(with_gen_(**kv_))[0], want_) for kv_, want_ in (
+        (dict(kind="sample"), "kind, if given, is 'general'"), (dict(kind=1), "kind, if given"),
+        (dict(proofs=gsrc_["statements"]), "a general row has no proofs"),
+        (dict(world="TrackerTheorems/Fib/World.lean"), "a general row has no world"),
+        (dict(libc=["putchar"]), "a general row has no libc"),
+        (dict(math="TrackerTheorems/Probe/Math.lean", fact="fact"), "a general row has no math, fact"),
+        (dict(math="TrackerTheorems/Probe/Math.lean"), "a general row has no math ("),
+        (dict(fact="fact"), "a general row has no fact ("),
+        (dict(statements=[]), "1 or 2 distinct Lean names"), (dict(statements=["A", "B", "C"]), "1 or 2 distinct"),
+        (dict(statements=["1x"]), "1 or 2 distinct"), (dict(statements=["A", "A"]), "1 or 2 distinct"))]
+    # A sample row and a general row of the same program, beside each
+    # other: refused (theoremrows: no two rows share a program).
+    mix_ = trows_(trows0_ + [dict(gen0_, kind="general", namespace="TrackerTheorems.MixGeneral",
+                                  ast="TrackerTheorems/MixGeneral/Program.lean",
+                                  file="TrackerTheorems/MixGeneral/Spec.lean")])[0]
+    gp_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-thm-", dir=work), "theorems.toml")
+    with open(gp_, "w", encoding="utf-8") as f:
+        f.write(ttoml_(with_gen_()))
+    gl_ = theoremrows.load(gp_, os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+    glg_ = [r_ for r_ in gl_ if r_["program"] == gprog_]
+    gls_ = [r_ for r_ in gl_ if r_["program"] != gprog_]
+    gpage_ = gen.load_theorems(gp_)
+    check("theorems.toml: a general row (kind \"general\") has one or two distinct statements and none of proofs, world, libc,"
+          " math and fact, and any other kind is refused (theoremrows); generate.py shows no general row",
+          all(r_ == (None, None) for r_ in good_gen_)
+          and all(r_ is not None and want_ in r_ for r_, want_ in bad_gen_)
+          and mix_ is not None and "two rows share a program" in mix_
+          and len(glg_) == 1 and glg_[0]["kind"] == "general" and glg_[0]["libc"] == []
+          and gls_ and all(r_["kind"] == "sample" for r_ in gls_)
+          and gprog_ not in gpage_ and all(r_["program"] in gpage_ for r_ in gls_))
+    # The statement lists' one grammar (scripts/list_grammar.py, through
+    # externalrows.read_list, which theorem-proofs.py reads them with): fields separated by spaces and
+    # tabs; a CRLF line end or a non-breaking space refused.
+    import externalrows
+    def rl_(text_):
+        p_ = os.path.join(tempfile.mkdtemp(prefix="vcc-tracker-list-", dir=work), "list.txt")
+        with open(p_, "w", encoding="utf-8", newline="") as f:
+            f.write(text_)
+        try:
+            return externalrows.read_list(p_)
+        except ValueError as e:
+            return str(e)
+    check("statement lists: fields separated by spaces and tabs are read; a CRLF line end, a non-breaking space or a"
+          " name listed twice is refused (list_grammar.py through externalrows.read_list, theorem-proofs.py's reader)",
+          rl_("# c\nM  N\n\tM2\tN2") == [("M", "N"), ("M2", "N2")]
+          and "the lists' grammar refuses" in rl_("M N\r\n") and "the lists' grammar refuses" in rl_("M\u00a0N\n")
+          and "listed twice" in rl_("M N\nM2 N\n"))
     sums0_ = {r_["program"]: r_["summary"] for r_ in trows0_}
     check("theorems.toml: fib's, hanoi's, cells', words' and records' summaries are Kim's (ledger 167)",
           sums0_.get("fib") == "Line 38 is 39088169" and sums0_.get("hanoi") == "27 discs take 134217727 moves"
@@ -2333,8 +2850,12 @@ try:
           gen.statement_span(nb_src_, "S", "x") == (1, 2, 1) and gen.statement_span(nb2_src_, "S", "x") == (1, 2, 1)
           and amb_ok_)
     thf_ = {"fib": dict(bench=["fib"], src="f.c", src_sha="a" * 64, defs=["-DN=1"])}
-    okp_ = dict(name="fib", bench=["fib"], units=["f.c"], unit_sha256=["a" * 64], defs=["-DN=1"])
-    check("theorem_of: a result built from the row's workloads, recorded source, source digest and defines has its theorem; another program named alike, another source or digest, other defines, or none recorded, has none",
+    okp_ = dict(name="fib", bench=["fib"], units=["f.c"], unit_sha256=["a" * 64], defs=["-DN=1"], defs_redacted=False,
+                build=dict(sources=[dict(repo="f.c", unit="f.c")], incs=[], defs=["-DN=1"], flags_str=False, libs=[],
+                           gen=[], driver=[], driver_calls=None))
+    check("theorem_of: a result built from the row's workloads, recorded source, source digest and defines, by the"
+          " plain recipe, has its theorem; another program named alike, another source or digest, other defines,"
+          " none recorded, no recorded build, or one with an include directory or FLAGS_STR, has none",
           gen.theorem_of(thf_, okp_) is not None
           and gen.theorem_of(thf_, dict(okp_, bench=[])) is None
           and gen.theorem_of(thf_, dict(okp_, units=["g.c"])) is None
@@ -2342,13 +2863,69 @@ try:
           and gen.theorem_of(thf_, dict(okp_, units=["./f.c"])) is not None
           and gen.theorem_of(thf_, dict(okp_, unit_sha256=["b" * 64])) is None
           and gen.theorem_of(thf_, dict(okp_, defs=["-DN=2"])) is None
-          and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None)
+          and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs"}) is None
+          and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "build"}) is None
+          and gen.theorem_of(thf_, dict(okp_, build=dict(okp_["build"], incs=[{"repo": "i"}]))) is None
+          and gen.theorem_of(thf_, dict(okp_, build=dict(okp_["build"], flags_str=True))) is None)
+    # A result whose defines were redacted (a host path in one) attaches no
+    # theorem, though its shown defines equal the theorem's; collection
+    # marks it so. A source spelled with '..' is refused by collection.
+    rd_prog_ = collect.Program(dict(name="t", title="t", kind="classic", record="repo",
+                                    root="scripts/tracker/classics", srcs=["fib.c"], defs=["-DROOT=/var/tmp/config"]),
+                               None, "/c")
+    rd_shown_, rd_flag_ = collect.published_defs(rd_prog_)
+    rd_plain_ = collect.published_defs(collect.Program(dict(name="t", title="t", kind="classic", record="repo",
+                                                            root="scripts/tracker/classics", srcs=["fib.c"],
+                                                            defs=["-DN=1"]), None, "/c"))
+    rd_thf_ = {"fib": dict(thf_["fib"], defs=rd_shown_)}
+    rd_okp_ = dict(okp_, defs=rd_shown_, build=dict(okp_["build"], defs=rd_shown_))
+    try:
+        collect.Program(dict(name="t", title="t", kind="classic", record="repo", root="scripts/tracker/classics",
+                             srcs=["alias/../fib.c"]), None, "/c")
+        dd_err_ = None
+    except SystemExit as e:
+        dd_err_ = str(e)
+    check("theorem_of: a result whose defines were redacted for publication, or that does not record whether they"
+          " were (an older result), has no theorem, though its shown defines are the theorem's; collection refuses"
+          " a source spelled with '..'",
+          rd_shown_ == ["-DROOT=config"] and rd_flag_ is True and rd_plain_ == (["-DN=1"], False)
+          and gen.theorem_of(rd_thf_, rd_okp_) is not None
+          and gen.theorem_of(rd_thf_, dict(rd_okp_, defs_redacted=True)) is None
+          # An older result, without the field, whose build records the
+          # redaction: no theorem (round 8 P2-1).
+          and gen.theorem_of(rd_thf_, dict({k: v for k, v in rd_okp_.items() if k != "defs_redacted"},
+                                           build=dict(rd_okp_["build"], redacted=["-DROOT=config"]))) is None
+          and gen.theorem_of(thf_, {k: v for k, v in okp_.items() if k != "defs_redacted"}) is None
+          and gen.theorem_of(thf_, dict(okp_, defs_redacted=None)) is None
+          and dd_err_ is not None and "has a '..' component" in dd_err_)
+    # Every registered row attaches to its program's result as collect.py
+    # records it (its real recipe, sources and digests, and the committed
+    # module's metadata), not only the representative rows below.
+    att_thms_ = gen.load_theorems()
+    att_progs_ = theoremrows.programs(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+    att_miss_ = []
+    for n_ in att_thms_:
+        ap_ = collect.Program(att_progs_[n_], br, "/c/bench")
+        ae_defs_, ae_red_ = collect.published_defs(ap_)
+        ae_ = dict(name=n_, kind=ap_.spec["kind"], record=ap_.record, bench=list(ap_.spec.get("bench", [])),
+                   units=[collect.display_path(x_, ap_.roots) for x_ in ap_.srcs],
+                   defs=ae_defs_, defs_redacted=ae_red_,
+                   unit_sha256=[collect.file_sha256(x_) for x_ in ap_.srcs], build=ap_.describe())
+        if gen.theorem_of(att_thms_, ae_) is None:
+            att_miss_.append(n_)
+    check(f"theorem_of: each of the {len(att_thms_)} registered rows attaches to its program's result as collected",
+          len(att_thms_) == len([r_ for r_ in theoremrows.load(os.path.join(ROOT, "scripts", "tracker", "theorems.toml"),
+                                                               os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+                                 if r_["kind"] != theoremrows.GENERAL])
+          and len(att_thms_) > 0 and not att_miss_)
+    if att_miss_:
+        print(f"  not attached: {att_miss_}")
     thr_ = {"rgb": dict(bench=None, src="c/rgb.c", src_sha="a" * 64, defs=[])}
     # As collect.py records a build of this repository's c/rgb.c (source()).
     bld_ = dict(sources=[dict(repo="c/rgb.c", unit="c/rgb.c")], incs=[], defs=[], flags_str=False, libs=[], gen=[],
                 driver=[], driver_calls=None)
     okr_ = dict(name="rgb", kind="classic", bench=[], record="repo", units=["c/rgb.c"], unit_sha256=["a" * 64],
-                defs=[], build=bld_)
+                defs=[], defs_redacted=False, build=bld_)
     check("theorem_of: a repository-source classic's result (no workload, record repo) of the recorded source,"
           " digest and no defines, built by the plain recipe, has its theorem; one with a workload, another record"
           " or kind, defines (the result's or its build's), include directories, libraries, a generation step, a"
@@ -2379,6 +2956,414 @@ try:
     check("theorem_of: a workload row's theorem is not shown for a result of no workload built by the plain recipe",
           gen.theorem_of(thf_, dict(okp_, kind="classic", record="repo", build=fbld_)) is not None
           and gen.theorem_of(thf_, dict(okp_, kind="classic", bench=[], record="repo", build=fbld_)) is None)
+    # theorem-proofs.py's verdicts that need no Lean: a proved row needs its
+    # math module and fact, and its program to be linked and run (a bench
+    # workload is linked); a libc listing a function with no contract in
+    # this revision is refused, a draft's too.
+    import importlib.util
+    tps_ = importlib.util.spec_from_file_location("theorem_proofs_", os.path.join(ROOT, "scripts", "tracker",
+                                                                                 "theorem-proofs.py"))
+    tpm_ = importlib.util.module_from_spec(tps_)
+    tps_.loader.exec_module(tpm_)
+    tpr_ = dict(program="g", namespace="TrackerTheorems.G", ast="TrackerTheorems/Fib/Program.lean",
+                file="TrackerTheorems/G/Spec.lean", statements=["CSpec", "MachineSpec"], proofs=["c", "m"],
+                libc=["putchar"], math="TrackerTheorems/G/Math.lean", fact="fact")
+    tpo_ = [tpm_.row_verdicts({k: v for k, v in tpr_.items() if k not in ("math", "fact")}, dict(run=True, link=True)),
+            tpm_.row_verdicts(tpr_, dict(run=False)),
+            tpm_.row_verdicts(tpr_, dict(run=True, link=False)),
+            tpm_.row_verdicts(dict(tpr_, libc=["putchar", "memset"]), dict(run=True, link=True)),
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["strlen"]), dict(run=True, link=True)),
+            tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", "free"], world="TrackerTheorems/G/World.lean"),
+                              dict(run=True, link=True))]
+    check("theorem-proofs: a proved row without math and fact, a program not run, or run without link, a libc"
+          " listing a function with no contract in this revision (a draft too), and one listing free without"
+          " malloc, are a FAIL of both statements; a bench workload is linked",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] for t_ in tpo_)
+          and "math" in tpo_[0][0][3] and "not linked and run" in tpo_[1][0][3] and "not linked and run" in tpo_[2][0][3]
+          and "memset, with no contract" in tpo_[3][0][3] and "strlen, with no contract" in tpo_[4][0][3]
+          and "free without malloc" in tpo_[5][0][3]
+          and tpm_.runnable(dict(run=True, bench=["fib"])))
+    # Each function this revision gives a contract is registered, not
+    # only absent from the refusal's wording: a draft (no proofs) listing it,
+    # with a world (as the row loader asks of a libc other than putchar's) and
+    # Lean's pair probe accepting the row (stubbed), is a SKIP of both
+    # statements, where a putchar-only list would refuse it as having no
+    # contract.
+    saved_lo_, saved_rp_ = tpm_.lean_output, tpm_.run_probe
+    tpm_.run_probe = lambda text_: ("", None)
+    tpm_.lean_output = lambda text_: (0, "PROBE-PAIR-OK\n")
+    try:
+        tpd_ = {f_: tpm_.row_verdicts(dict(tpr_, proofs=[], libc=["putchar", *f_.split()],
+                                           world="TrackerTheorems/G/World.lean"),
+                                     dict(run=True, link=True))
+                for f_ in ("printf", "puts", "fputs", "malloc", "malloc free")}
+    finally:
+        tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
+    check("theorem-proofs: a draft listing printf, puts, fputs or malloc, or malloc and free (each with putchar),"
+          " is a SKIP of both statements, not a refusal for a function with no contract",
+          all([v_[0] for v_ in t_] == ["SKIP", "SKIP"] and all(v_[3] is None for v_ in t_) for t_ in tpd_.values()))
+    # getchar (section 4.6): a draft listing it, whose programs.toml row has
+    # a committed stdin file, is a SKIP of both statements, and the pair
+    # probe is given that file's bytes (its hexadecimal digits and SHA-256)
+    # to compare with the world's stdin; a row with no stdin file is given
+    # none, and the probe refuses a world with one. Refused before Lean
+    # (neither the math closure's probe nor the pair probe runs, counted
+    # around each refusal): getchar with no stdin file, a stdin file
+    # without getchar, getchar beside fputs, and a stdin that is absolute,
+    # climbs out with '..', or is missing.
+    wc_in_ = "scripts/tracker/classics/wc.input"
+    wc_bytes_ = subprocess.run(["git", "-C", ROOT, "show", f"HEAD:{wc_in_}"], stdout=subprocess.PIPE,
+                               check=True).stdout
+    gq_ = dict(run=True, link=True, stdin=wc_in_)
+    gr_ = dict(tpr_, proofs=[], libc=["getchar", "printf"], world="TrackerTheorems/G/World.lean")
+    texts_, probes_ = [], []
+    saved_lo_, saved_rp_ = tpm_.lean_output, tpm_.run_probe
+    tpm_.run_probe = lambda text_: (probes_.append(text_), ("", None))[1]
+    tpm_.lean_output = lambda text_: (texts_.append(text_), (0, "PROBE-PAIR-OK\n"))[1]
+
+    def before_lean_(r_, q_):
+        """The verdicts of the row, and whether no probe ran for them."""
+        n_ = (len(texts_), len(probes_))
+        v_ = tpm_.row_verdicts(r_, q_)
+        return v_, (len(texts_), len(probes_)) == n_
+    # The stdin file is read from git, at HEAD, in a scratch repository
+    # with a tracked control file (in/fixture1.input): refused before Lean,
+    # a tracked symbolic link to a file outside the repository and one to
+    # an untracked file inside it, an untracked file named
+    # in/fixture[1].input (a glob that matches the control file), and an
+    # untracked file; the control file, whose checkout bytes were edited
+    # after the commit, is given its committed bytes.
+    gs_ = tempfile.mkdtemp(prefix="vcc-stdin-git-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+    try:
+        gok_ = tpm_.row_verdicts(gr_, gq_)
+        n_probes_ = len(probes_)
+        gnone_ = tpm_.row_verdicts(dict(tpr_, proofs=[]), dict(run=True, link=True))
+        gbad_ = [before_lean_(dict(gr_, libc=["getchar"]), dict(run=True, link=True)),
+                 before_lean_(dict(gr_, libc=["printf"]), gq_),
+                 before_lean_(dict(gr_, libc=["getchar", "fputs"]), gq_),
+                 before_lean_(gr_, dict(gq_, stdin=os.path.join(ROOT, wc_in_))),
+                 before_lean_(gr_, dict(gq_, stdin="scripts/../scripts/tracker/classics/wc.input")),
+                 before_lean_(gr_, dict(gq_, stdin="scripts/tracker/classics/no-such.input"))]
+        n_texts_ = len(texts_)
+        # Spellings of wc's committed file with redundant '/' and '.'
+        # components read its committed bytes; one ending in '/' or '/.'
+        # is refused before Lean.
+        gspell_ = []
+        for x_ in ("./" + wc_in_, wc_in_.replace("/", "//", 1), wc_in_.replace("/", "/./", 1)):
+            gspell_.append((tpm_.row_verdicts(gr_, dict(gq_, stdin=x_)), texts_[-1]))
+        gtrail_ = [before_lean_(gr_, dict(gq_, stdin=wc_in_ + x_)) for x_ in ("/", "/.")]
+        # A missing path with a line feed is reported on one line.
+        gnl_ = before_lean_(gr_, dict(gq_, stdin="missing\npart.input"))
+        grepo_ = os.path.join(gs_, "repo")
+        os.makedirs(os.path.join(grepo_, "in"))
+        for fn_, b_ in ((os.path.join(gs_, "outside.input"), b"outside"),
+                        (os.path.join(grepo_, "in", "fixture1.input"), b"committed"),
+                        (os.path.join(grepo_, "in", "fixture[1].input"), b"untracked glob"),
+                        (os.path.join(grepo_, "in", "untracked.input"), b"untracked"),
+                        (os.path.join(grepo_, "in", "lit[1].input"), b"literal"),
+                        (os.path.join(grepo_, "in", "empty.input"), b""),
+                        (os.path.join(grepo_, "in", "a\u2028b.input"), b"sep")):
+            with open(fn_, "wb") as f_:
+                f_.write(b_)
+        os.chmod(os.path.join(grepo_, "in", "empty.input"), 0o755)
+        os.symlink("lit[1].input", os.path.join(grepo_, "in", "l\x85.input"))
+        os.symlink(os.path.join("..", "..", "outside.input"), os.path.join(grepo_, "in", "out.input"))
+        os.symlink("untracked.input", os.path.join(grepo_, "in", "inner.input"))
+        genv_ = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        for a_ in (["init", "-q"], ["add", "--", "in/fixture1.input", "in/out.input", "in/inner.input",
+                                           "in/lit[1].input", "in/empty.input", "in/a\u2028b.input", "in/l\x85.input"],
+                   ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "fixtures"]):
+            subprocess.run(["git", "-C", grepo_] + a_, check=True, env=genv_, stdout=subprocess.DEVNULL)
+        # A replacement object for in/lit[1].input's blob, which the
+        # checker ignores (git --no-replace-objects).
+        grb_ = subprocess.run(["git", "-C", grepo_, "hash-object", "-w", "--stdin"], input=b"replaced", check=True,
+                              env=genv_, stdout=subprocess.PIPE).stdout.decode().strip()
+        glo_ = subprocess.run(["git", "-C", grepo_, "rev-parse", "HEAD:in/lit[1].input"], check=True, env=genv_,
+                              stdout=subprocess.PIPE).stdout.decode().strip()
+        subprocess.run(["git", "-C", grepo_, "replace", glo_, grb_], check=True, env=genv_)
+        with open(os.path.join(grepo_, "in", "fixture1.input"), "wb") as f_:
+            f_.write(b"edited")
+        saved_repo_ = tpm_.REPO
+        tpm_.REPO = grepo_
+        try:
+            ggit_ = [before_lean_(gr_, dict(gq_, stdin=x_))
+                     for x_ in ("in/out.input", "in/inner.input", "in/fixture[1].input", "in/untracked.input")]
+            gedit_ = tpm_.row_verdicts(gr_, dict(gq_, stdin="in/fixture1.input"))
+            gedit_text_ = texts_[-1]
+            # Accepted: a committed file whose name holds brackets, with
+            # its own bytes, and an empty executable file (mode 100755),
+            # as an empty stdin. A path with a line separator is shown
+            # escaped, on one line: a file without getchar, a symbolic
+            # link.
+            glit_ = (tpm_.row_verdicts(gr_, dict(gq_, stdin="in/lit[1].input")), texts_[-1])
+            gempty_ = (tpm_.row_verdicts(gr_, dict(gq_, stdin="in/empty.input")), texts_[-1])
+            gsep_ = [before_lean_(dict(gr_, libc=["printf"]), dict(gq_, stdin="in/a\u2028b.input")),
+                     before_lean_(gr_, dict(gq_, stdin="in/l\x85.input"))]
+        finally:
+            tpm_.REPO = saved_repo_
+    finally:
+        tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
+        shutil.rmtree(gs_, ignore_errors=True)
+    check("theorem-proofs: a getchar draft with a committed stdin file is a SKIP of both statements, its probe"
+          " comparing the world's stdin with the file's bytes; a row with no stdin file is probed for none",
+          [v_[0] for v_ in gok_] == ["SKIP", "SKIP"] and [v_[0] for v_ in gnone_] == ["SKIP", "SKIP"]
+          and n_texts_ == 2 and n_probes_ >= 1 and f'got == "{wc_bytes_.hex()}"' in texts_[0]
+          and hashlib.sha256(wc_bytes_).hexdigest() in texts_[0] and "Option.some 2" in texts_[0]
+          and "sd.isAppOf ``Option.none" in texts_[1] and wc_bytes_.hex() not in texts_[1])
+    check("theorem-proofs: getchar without a stdin file, a stdin file without getchar, getchar beside fputs, and a"
+          " stdin that is absolute, has '..' or is missing are a FAIL of both statements, before Lean",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ for t_, nl_ in gbad_)
+          and "has no stdin file" in gbad_[0][0][0][3] and "does not list getchar" in gbad_[1][0][0][3]
+          and "beside fputs" in gbad_[2][0][0][3] and "not a relative path" in gbad_[3][0][0][3]
+          and "not a relative path" in gbad_[4][0][0][3]
+          and "not a file committed at this repository's HEAD" in gbad_[5][0][0][3])
+    check("theorem-proofs: a stdin file is HEAD's regular blob, read from git: a tracked symbolic link (out of the"
+          " repository, or to an untracked file in it), an untracked file whose name is a glob matching a tracked"
+          " one, and an untracked file are a FAIL of both statements before Lean; an edited checkout is probed"
+          " with the committed bytes",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ for t_, nl_ in ggit_)
+          and all("is a symbolic link at this repository's HEAD" in ggit_[k_][0][0][3] for k_ in (0, 1))
+          and all("not a file committed at this repository's HEAD" in ggit_[k_][0][0][3] for k_ in (2, 3))
+          and [v_[0] for v_ in gedit_] == ["SKIP", "SKIP"]
+          and f'got == "{b"committed".hex()}"' in gedit_text_ and b"edited".hex() not in gedit_text_
+          and hashlib.sha256(b"committed").hexdigest() in gedit_text_)
+    one_line_ = lambda why_: len(why_.splitlines()) == 1
+    check("theorem-proofs: a stdin path with redundant '/' and '.' components reads the committed file's bytes, one"
+          " ending in '/' or '/.' is refused before Lean; a bracketed name committed is read literally, its"
+          " replacement object ignored, and an empty executable file is an empty stdin",
+          all([v_[0] for v_ in t_] == ["SKIP", "SKIP"] and f'got == "{wc_bytes_.hex()}"' in x_ for t_, x_ in gspell_)
+          and all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ and "ends in '/' or '/.'" in t_[0][3]
+                  for t_, nl_ in gtrail_)
+          and [v_[0] for v_ in glit_[0]] == ["SKIP", "SKIP"] and f'got == "{b"literal".hex()}"' in glit_[1]
+          and b"replaced".hex() not in glit_[1]
+          and [v_[0] for v_ in gempty_[0]] == ["SKIP", "SKIP"] and 'got == ""' in gempty_[1]
+          and "(0 bytes, SHA-256 " + hashlib.sha256(b"").hexdigest() in gempty_[1])
+    check("theorem-proofs: a stdin path's line separators are shown escaped, each refusal on one line (a missing"
+          " file, one without getchar, a symbolic link)",
+          all([v_[0] for v_ in t_] == ["FAIL", "FAIL"] and nl_ and one_line_(t_[0][3])
+              for t_, nl_ in [gnl_] + gsep_)
+          and "missing\\x0apart.input is not a file committed" in gnl_[0][0][3]
+          and "in/a\\u2028b.input, and the row's libc does not list getchar" in gsep_[0][0][0][3]
+          and "in/l\\x85.input is a symbolic link" in gsep_[1][0][0][3])
+    # The probe's messages naming the stdin path are whole Lean string
+    # literals, in theorem-ast.py's escapes: a path with '"', a backslash
+    # and braces is written escaped, and reads back as itself.
+    tas_q_ = importlib.util.spec_from_file_location("theorem_ast_q_", os.path.join(ROOT, "scripts", "tracker",
+                                                                                 "theorem-ast.py"))
+    tam_q_ = importlib.util.module_from_spec(tas_q_)
+    tas_q_.loader.exec_module(tam_q_)
+    qpath_ = 'in/a "b" \\x{c}.input'
+    qtext_ = tpm_.pair_text(gr_, "TrackerTheorems.Fib.Program", ["TrackerTheorems"], "TrackerTheorems.G.World",
+                            gr_["libc"], None, (qpath_, b"ab"))
+    qlits_ = [ln_.strip()[len("throwError (toMessageData "):-1] for ln_ in qtext_.splitlines()
+              if ln_.strip().startswith("throwError (toMessageData ")]
+    qsamples_ = [qpath_, "tab\there\nnl \x7f ext" + "ern {x}"]
+    check("theorem-proofs: the probe's messages naming the stdin path are Lean string literals that read back as"
+          " the message, the path's quotes, backslash and braces included",
+          [tam_q_.lean_unstring(l_) for l_ in qlits_]
+          == ["PROBE-PAIR-FAIL the world has no stdin, and the row's programs.toml row has the stdin file " + qpath_,
+              "PROBE-PAIR-FAIL the world's stdin is not the bytes of the row's stdin file " + qpath_
+              + f" (2 bytes, SHA-256 {hashlib.sha256(b'ab').hexdigest()})"]
+          and qpath_ not in qtext_
+          and all(tpm_.lean_string(x_) == tam_q_.lean_string(x_) for x_ in qsamples_))
+    # A bench row is linked only if it resolves to one bench workload:
+    # `bench = []`, two workloads or an unknown one builds no linked
+    # program, and is a FAIL of both statements as not run.
+    tpb_ = [dict(run=True, bench=[]), dict(run=True, bench=["fib", "hanoi"]), dict(run=True, bench=["no-such"]),
+            dict(run=True, bench="fib"), dict(run=True, bench=[], link=True)]
+    check("theorem-proofs: a bench row that is not one known workload (bench = [], two, an unknown one, not a"
+          " list, even with link = true) is not linked and run",
+          not any(tpm_.runnable(q_) for q_ in tpb_)
+          and all([v_[:1] for v_ in tpm_.row_verdicts(tpr_, q_)] == [("FAIL",), ("FAIL",)]
+                  and "not linked and run" in tpm_.row_verdicts(tpr_, q_)[0][3] for q_ in tpb_))
+    # A row whose module check was a SKIP (theorem-ast.py) is passed with
+    # --skip: its statements are a SKIP, not checked (no Lean runs).
+    sk_rows_ = tpm_.load_rows(tpm_.THEOREMS)
+    sk_buf_ = io.StringIO()
+    with contextlib.redirect_stdout(sk_buf_):
+        sk_rc_ = tpm_.main([x_ for r_ in sk_rows_ for x_ in ("--skip", r_["program"])])
+    sk_lines_ = sk_buf_.getvalue().splitlines()
+    check("theorem-proofs: each statement of a row passed with --skip (its module check a SKIP) is a SKIP, unchecked",
+          sk_rc_ == 0 and len(sk_lines_) == sum(len(r_["statements"]) for r_ in sk_rows_)
+          and all(l_.startswith("SKIP ") and "its program module's check (theorem-ast.py) was a SKIP" in l_
+                  for l_ in sk_lines_))
+    # Lean's exit status is kept: a nonzero exit is accepted only when
+    # every error it reports is a tagged rejection of a check (which fails
+    # its own verdict, the sibling's PASS kept); otherwise, with every
+    # marker and axiom report printed, both verdicts are a FAIL.
+    ok_out_ = ("PROBE-PAIR-OK\nPROBE-P0-OK\n'TrackerTheorems.G.c' depends on axioms: [propext]\nPROBE-P1-OK\n"
+               "'TrackerTheorems.G.m' depends on axioms: [propext]\n")
+    one_out_ = ("PROBE-PAIR-OK\nProbe.lean:9:0: error: PROBE-P0-FAIL the proof's declared type is not the statement\n"
+                "PROBE-P1-OK\n'TrackerTheorems.G.m' depends on axioms: [propext]\n")
+    saved_lo_, saved_rp_ = tpm_.lean_output, tpm_.run_probe
+    tpm_.run_probe = lambda text_: ("", None)
+    lo_got_ = []
+    try:
+        for rc_, o_ in ((0, ok_out_), (1, ok_out_), (1, ok_out_ + "Probe.lean:3:0: error: unknown identifier 'x'\n"),
+                        (1, one_out_), (-9, one_out_), (2, one_out_),
+                        (1, ok_out_ + "Probe.lean:5:0: error: PROBE-P2-FAIL unexpected error\n"),
+                        (1, ok_out_ + "Probe.lean:5:0: error: see PROBE-P0-FAIL x\n")):
+            tpm_.lean_output = lambda text_, rc_=rc_, o_=o_: (rc_, o_)
+            lo_got_.append([v_[0] for v_ in tpm_.row_verdicts(tpr_, dict(run=True, link=True))])
+    finally:
+        tpm_.lean_output, tpm_.run_probe = saved_lo_, saved_rp_
+    check("theorem-proofs: a nonzero Lean exit not accounted for by a tagged rejection fails both verdicts, though"
+          " every marker printed; one tagged proof rejection keeps the other proof's PASS under Lean's ordinary"
+          " status 1 only, not after a signal (-9) or another status; a tag of no command that ran (P2), or one"
+          " not at the start of the error's body, accounts for nothing",
+          lo_got_ == [["PASS", "PASS"], ["FAIL", "FAIL"], ["FAIL", "FAIL"], ["FAIL", "PASS"], ["FAIL", "FAIL"],
+                      ["FAIL", "FAIL"], ["FAIL", "FAIL"], ["FAIL", "FAIL"]])
+    # theorem-ast.py --check under --gate: a committed row whose host header
+    # differs is a SKIP without --gate and a FAIL with it, as a missing
+    # prerequisite.
+    tas_ = importlib.util.spec_from_file_location("theorem_ast_", os.path.join(ROOT, "scripts", "tracker",
+                                                                              "theorem-ast.py"))
+    tam_ = importlib.util.module_from_spec(tas_)
+    tas_.loader.exec_module(tam_)
+    # The record reader refuses what lean-cc's JSON reader refuses, and reads
+    # a number as lean-cc's form checks do (load_record).
+    def lr_(t_):
+        try:
+            return tam_.load_record(io.StringIO(t_))
+        except RuntimeError as e:
+            return "refused: " + str(e)
+    lr_bad_ = [lr_(t_) for t_ in ('{"a":1,"a":1}', '{"source":{"reads":[],"reads":[]}}',
+                                  '{"l":[{"name":"x","name":"x"}]}', '{"s":"\\udc80"}', '{"\\ud800":1}',
+                                  '{"l":["\\udfff"]}', '{"n":NaN}', '{"n":-Infinity}', '{"n":' + "1" * 1001 + '}',
+                                  '{"n":1e' + "1" * 1001 + '}')]
+    lr_ok_ = [lr_(t_) for t_ in ('{"n":0e0}', '{"n":-0}', '{"n":1.0e1}', '{"n":7E+0}', '{"n":10e-1}', '{"n":0.0}',
+                                 '{"n":' + "1" * 1000 + '}', '{"s":"\\ud83d\\ude00"}')]
+    check("theorem-ast load_record: a repeated member (at any depth), a lone surrogate (in a value or a member"
+          " name), NaN, Infinity and a number past the reader's digit limit are refused",
+          all(isinstance(x_, str) and x_.startswith("refused: ") for x_ in lr_bad_))
+    check("theorem-ast load_record: a number is lean-cc's .num, an integer when its exponent less its fraction's"
+          " length is 0; a surrogate pair is one character",
+          lr_ok_[:4] == [{"n": 0}, {"n": 0}, {"n": 10}, {"n": 7}] and all(type(x_["n"]) is int for x_ in lr_ok_[:4])
+          and type(lr_ok_[4]["n"]) is float and type(lr_ok_[5]["n"]) is float and lr_ok_[6] == {"n": int("1" * 1000)}
+          and lr_ok_[7] == {"s": "\U0001F600"})
+    real_sha_ = tam_.sha256_file
+    tam_.sha256_file = lambda p_: ("0" * 64 if p_.startswith("/usr/") else real_sha_(p_))
+    try:
+        cg_ = []
+        for args_ in (["--check", "rgb"], ["--check", "--gate", "rgb"]):
+            buf_ = io.StringIO()
+            with contextlib.redirect_stdout(buf_):
+                cg_.append((tam_.main(args_), buf_.getvalue()))
+    finally:
+        tam_.sha256_file = real_sha_
+    check("theorem-ast: a committed row whose host header differs is a SKIP, and under --gate a FAIL as a missing"
+          " prerequisite",
+          cg_[0][0] == 0 and "SKIP rgb: this host's system headers" in cg_[0][1]
+          and cg_[1][0] == 1 and "FAIL rgb: a missing prerequisite: this host's system headers" in cg_[1][1])
+    # A row whose program has a generation step is that row's FAIL, and the
+    # other rows are still checked (settled: refused explicitly).
+    # gen and gen_srcs each alone.
+    gprogs_ = os.path.join(work, "gen-step-programs.toml")
+    with open(tam_.PROGRAMS, encoding="utf-8") as f:
+        ptext_ = f.read()
+    saved_p_ = tam_.PROGRAMS
+    gouts_ = []
+    for gkey_ in ('gen = ["scripts/none.sh"]', 'gen_srcs = ["g.c"]'):
+        with open(gprogs_, "w", encoding="utf-8") as f:
+            f.write(ptext_.replace('name = "rgb"\n', f'name = "rgb"\n{gkey_}\n', 1))
+        tam_.PROGRAMS = gprogs_
+        # fib's headers said to differ here, so its check is a SKIP with no compile.
+        tam_.sha256_file = lambda p_: ("0" * 64 if p_.startswith("/usr/") else real_sha_(p_))
+        try:
+            gbuf_ = io.StringIO()
+            with contextlib.redirect_stdout(gbuf_):
+                gouts_.append((tam_.main(["--check", "rgb", "fib"]), gbuf_.getvalue()))
+        finally:
+            tam_.PROGRAMS = saved_p_
+            tam_.sha256_file = real_sha_
+    check("theorem-ast: a row whose program has a generation step (gen alone, gen_srcs alone) is its own FAIL, and"
+          " the other rows are checked",
+          ptext_.count('name = "rgb"\n') == 1 and len(gouts_) == 2
+          and all(rc_ == 1 and "FAIL rgb: rgb: a generation step (gen, gen_srcs) is not supported" in o_
+                  and "SKIP fib: this host's system headers" in o_ for rc_, o_ in gouts_))
+    # The workload rule the replay and the proof checker share
+    # (theoremrows.workload_recipe): defines and undefines joined to their
+    # operand only, so no level, no dialect, no separate operand; and no
+    # two programs.toml rows of one name.
+    wr_ws_ = {w_["name"]: w_ for w_ in br.WORKLOADS}
+    wr_bad_ = []
+    for defs_ in (["-DFIB_MAX=38", "-O3"], ["-std=c99"], ["-D", "N=1"], ["-UX", "-I/tmp"], ["-D1X"]):
+        try:
+            theoremrows.workload_recipe("fib", dict(bench=["w"]), dict(wr_ws_, w=dict(wr_ws_["fib"], defs=defs_)))
+            wr_bad_.append(None)
+        except ValueError as e:
+            wr_bad_.append(str(e))
+    wr_ok_ = theoremrows.workload_recipe("fib", dict(bench=["w"]),
+                                         dict(wr_ws_, w=dict(wr_ws_["fib"], defs=["-DA", "-DB=x y", "-UC"])))
+    wr_run_ = [tpm_.runnable(dict(run=True, bench=["w"]), dict(wr_ws_, w=dict(wr_ws_["fib"], defs=d_)))
+               for d_ in (["-O3"], ["-std=c99"], ["-DN=1"])]
+    # A workload with a library: replay refuses it, the proof checker
+    # does not take it as run, and the page attaches no theorem to its
+    # result (one rule, so the three agree).
+    lm_ws_ = dict(wr_ws_, fib=dict(wr_ws_["fib"], libs=["-lm"]))
+    try:
+        theoremrows.workload_recipe("fib", dict(bench=["fib"]), lm_ws_)
+        lm_replay_ = None
+    except ValueError as e:
+        lm_replay_ = str(e)
+    lm_src_ = wr_ws_["fib"]["srcs"][0][1]
+    lm_thm_ = {"fib": dict(bench=["fib"], src=lm_src_, src_sha="a" * 64, defs=list(wr_ws_["fib"]["defs"]))}
+    lm_res_ = dict(name="fib", bench=["fib"], units=[lm_src_], unit_sha256=["a" * 64],
+                   defs=list(wr_ws_["fib"]["defs"]), defs_redacted=False,
+                   build=dict(sources=[dict(repo=lm_src_, unit=lm_src_)], incs=[], defs=list(wr_ws_["fib"]["defs"]),
+                              flags_str=False, libs=["-lm"], gen=[], driver=[], driver_calls=None))
+    check("theorem rows: a workload with libs = [\"-lm\"] is refused by the replay, not run for the proof checker,"
+          " and its result has no theorem; without the library all three accept it",
+          lm_replay_ is not None and "libraries" in lm_replay_
+          and not tpm_.runnable(dict(run=True, bench=["fib"]), lm_ws_)
+          and gen.theorem_of(lm_thm_, lm_res_) is None
+          and theoremrows.workload_recipe("fib", dict(bench=["fib"]), wr_ws_)[0] == lm_src_
+          and tpm_.runnable(dict(run=True, bench=["fib"]), wr_ws_)
+          and gen.theorem_of(lm_thm_, dict(lm_res_, build=dict(lm_res_["build"], libs=[]))) is not None)
+    dprogs_ = os.path.join(work, "dup-programs.toml")
+    with open(dprogs_, "w", encoding="utf-8") as f:
+        f.write(ptext_ + '\n[[program]]\nname = "fib"\ntitle = "again"\nkind = "classic"\nbench = ["fib"]\n'
+                'run = true\n')
+    try:
+        theoremrows.programs(dprogs_)
+        dup_err_ = None
+    except ValueError as e:
+        dup_err_ = str(e)
+    saved_tp_ = tpm_.PROGRAMS
+    tpm_.PROGRAMS = dprogs_
+    try:
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            dup_rc_ = tpm_.main(["--skip", "fib"])
+    finally:
+        tpm_.PROGRAMS = saved_tp_
+    check("theorem rows: a workload with a level, a dialect, a separate operand, an include directory or a bad name"
+          " is refused by the replay's rule and is not run for the proof checker; defines and undefines are"
+          " accepted; two programs.toml rows of one name are refused",
+          all(x_ is not None and "not a define" in x_ for x_ in wr_bad_)
+          and wr_ok_ == (wr_ws_["fib"]["srcs"][0][1], ["-DA", "-DB=x y", "-UC"])
+          and wr_run_ == [False, False, True]
+          and dup_err_ is not None and "two [[program]] rows are named 'fib'" in dup_err_ and dup_rc_ == 2)
+    # The module's doc comment shows its metadata escaped: a define or path
+    # holding `-/` or `/-` (or a backslash, or a line break: a newline, a
+    # carriage return, U+2028 or U+2029) neither closes nor opens a comment,
+    # nor breaks its line, and reads back as given (theorem-ast's header
+    # list, generate.py's source and defines).
+    erow_ = dict(program="x", namespace="TrackerTheorems.X", src="scripts/a-/b.c",
+                 defs=['-DTEXT="a-/b\\c"', '-DOPEN="/-x\ny\rz\u2028w\u2029\\u0041"'])
+    etext_ = tam_.module_text(erow_, "d", [("1" * 64, "/usr/include/x-/y.h")], tam_.command_of(erow_), "0" * 64)
+    ebody_ = etext_.split("/-!", 1)[1].split("\n-/\n", 1)[0]
+    ecmd_ = re.search(r"^    (lean-cc .*)$", etext_, re.M).group(1)
+    esrc_ = re.search(r"^Source: [0-9a-f]{64}  (.+)$", etext_, re.M).group(1)
+    check("theorem-ast: a program module's command, source and header paths are escaped in its doc comment, which"
+          " they cannot close or open, and read back as given",
+          "-/" not in ebody_ and "/-" not in ebody_
+          and not any(c_ in etext_ for c_ in "\r\u2028\u2029") and len(ecmd_.splitlines()) == 1
+          and gen.encoded(ecmd_) and gen.encoded(esrc_)
+          and not gen.encoded('lean-cc -DTEXT="a\\b" x.c') and not gen.encoded("a-/b")
+          and not gen.encoded("a\\-b.c") and not gen.encoded("a\u2028b") and gen.encoded("a\\u2028b")
+          and tam_.listed_headers(etext_) == [("1" * 64, "/usr/include/x-/y.h")]
+          and gen.uncomment(esrc_) == "scripts/a-/b.c"
+          and [x_ for x_ in shlex.split(gen.uncomment(ecmd_)) if x_.startswith("-D")] == erow_["defs"])
     check("statement_lines: a plain comment is no doc comment; a blank line inside a body does not end it;"
           " the next top-level item does",
           gen.statement_lines(src_, "S", "x") == (2, 5) and gen.statement_lines(src_, "T", "x") == (7, 10))
@@ -2490,10 +3475,18 @@ try:
     with open(os.path.join(ROOT, "bench", "results", "clang-O1.json")) as f:
         cm_clang_ = json.load(f)["workloads"]["coremark"]["runtime"]["median"]
     cm_vs_clang_ = f'{fake["workloads"]["coremark"]["runtime"]["median"] / cm_clang_:.2f}×'
+    # (The committed files are bench/run-all.sh's, from the shared
+    # development host: every ratio is marked †, with its reasons.)
+    sup_ = r'<sup title="not protocol-grade: ([^"]*)"><a href="#runtime-files">†</a></sup></td>'
+    m4_ = re.search(r'<td class="num"><a href="p/coremark\.html#bench-measured-coremark">1\.00×</a>' + sup_, row)
+    m5_ = re.search(rf'<td class="num"><a href="p/coremark\.html#bench-measured-coremark">{re.escape(cm_vs_clang_)}</a>'
+                    + sup_, row)
     check("generate: with lean-cc benchmark results, the index's runtime ratios against gcc -O1 and clang -O1",
-          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×" and cells[5] == cm_vs_clang_
-          and '<td class="num"><a href="p/coremark.html#bench-measured-coremark">1.00×</a></td>' in row
-          and f'<td class="num"><a href="p/coremark.html#bench-measured-coremark">{cm_vs_clang_}</a></td>' in row)
+          '">runtime</a> vs<' in idx2 and len(cells) == 6 and cells[4] == "1.00×†" and cells[5] == cm_vs_clang_ + "†"
+          and m4_ and m5_
+          and "lean-cc -O1: measured on the shared development host, not the pinned machine" in m4_.group(1)
+          and "gcc -O1: measured on the shared development host, not the pinned machine" in m4_.group(1)
+          and "clang -O1: measured on the shared development host, not the pinned machine" in m5_.group(1))
     rtab2_ = re.search(r'(?s)<h2 id="refused">Refused</h2>.*?<table[^>]*>(.*?)</table>', idx2)
     check("generate: with lean-cc benchmark results, the Refused table still has no runtime or compile-time column",
           rtab2_ is not None and "evil" in rtab2_.group(1) and 'class="num"' not in rtab2_.group(1)
@@ -2546,7 +3539,9 @@ try:
     check("generate: a program page shows lean-cc -O1 against every baseline level",
           per2 is not None and set(rows2) == {"gcc runtime", "clang runtime", "gcc size"}
           and all(len(v) == 5 for v in rows2.values())
-          and rows2["gcc runtime"][1] == "1.00×" and rows2["gcc size"][1] == "1.00×"
+          # (every ratio from the committed files is marked †: they are
+          # from the shared development host, host.note)
+          and rows2["gcc runtime"][1] == "1.00×†" and rows2["gcc size"][1] == "1.00×†"
           and rows2["gcc size"][0] == "" and rows2["gcc size"][4] != "")
     for d_ in (outdir, out2):
         for page in sorted(glob.glob(os.path.join(d_, "**", "*.html"), recursive=True)):
@@ -2579,7 +3574,9 @@ try:
 
     def rt_build_(name_, gen_srcs_=()):
         # collect.py's description, as after a generation step that wrote GEN_SRCS_.
-        p_ = collect.Program(toml_rows_[name_], br, rt_cache_)
+        # A benchmark row's sources are bench/run.py's, under its cache
+        # (collect.py points both at one $BENCH_CACHE).
+        p_ = collect.Program(toml_rows_[name_], br, br.CACHE if toml_rows_[name_].get("bench") else rt_cache_)
         if gen_srcs_:
             p_.gendir = "/w/gen"
             p_.srcs += [os.path.join(p_.gendir, s_) for s_ in gen_srcs_]
@@ -2671,7 +3668,9 @@ try:
                 continue
             rt_cells_.append((name_, rt_cols_[k_]))
             rt_cellcols_.add((name_, k_))
-            m_ = re.fullmatch(r'<a href="p/([a-z0-9-]+)\.html#([a-z0-9-]+)">[0-9.]+×</a>', cell_)
+            # A ratio that is not protocol-grade carries its † mark.
+            m_ = re.fullmatch(r'<a href="p/([a-z0-9-]+)\.html#([a-z0-9-]+)">[0-9.]+×</a>'
+                              r'(?:<sup title="not protocol-grade: [^"<>]*"><a href="#runtime-files">†</a></sup>)?', cell_)
             want_ = ("host-measured" if rt_cols_[k_] == "host runtime vs"
                      else "bench-measured-" + toml_rows_[name_].get("bench", ["?"])[0])
             if not m_ or m_.group(1) != name_ or m_.group(2) != want_:
@@ -2729,9 +3728,9 @@ try:
           and rt_blob_("scripts/tracker/packages/sqlite3-shell.sql") in rt_pages_["sqlite3-shell"])
     check("generate: a library run through a driver links the driver and the library's upstream file at its "
           "record's commit, and says what the driver calls",
-          rt_blob_("scripts/tracker/packages/crypto/sha256-driver.c") in sha_sec_
+          rt_blob_("bench/libs/bcon-sha256.c") in sha_sec_
           and f"https://github.com/B-Con/crypto-algorithms/blob/{rt_rev_['b-con-crypto']}/sha256.c" in sha_sec_
-          and html.escape(toml_rows_["bcon-sha256"]["driver_calls"]) in sha_sec_
+          and gen.HARNESS_CALLS["bench/libs/bcon-sha256.c"] in sha_sec_
           and rt_blob_("scripts/tracker/packages/linux/driver.c") in lnx_sec_
           and rt_blob_("scripts/tracker/packages/linux/inflate-data.h") in lnx_sec_
           and f"https://github.com/torvalds/linux/blob/{rt_rev_['linux-lib']}/lib/gen_crc32table.c" in lnx_sec_
@@ -2800,6 +3799,19 @@ try:
                 json.dump(d_, g_)
             paths_.append(q_)
         return gen.load_bench(paths_)
+    with open(benchfiles[0]) as g_:
+        sur_ = json.load(g_)
+    sur_["host"]["os"] = "Linux \ud800"
+    sur_p_ = os.path.join(work, "surrogate-" + os.path.basename(benchfiles[0]))
+    with open(sur_p_, "w") as g_:
+        json.dump(sur_, g_)
+    try:
+        gen.load_bench([sur_p_])
+        sur_ok_ = False
+    except gen.DataError as e_:
+        sur_ok_ = "not UTF-8" in str(e_)
+    check("generate: a results file with text that is not UTF-8 (a lone surrogate) is a data error, not a crash "
+          "while the page is written", sur_ok_)
     rt_md5_ = lambda r_, b_: rt_section_(gen.program_html(r_["programs"][7], r_, b_, ubs, {}, gen.REPO_URL),
                                          "bench-measured")
     rt_same_ = rt_md5_(rt_res_, rt_bench_with_manifest_(rt_res_["inputs"]["manifest_sha256"]))
@@ -2852,7 +3864,7 @@ try:
             continue
         if row_.get("repo_srcs") and not row_.get("driver_calls"):
             rt_nodrv_.append(n_)
-        b_ = collect.Program(row_, br, rt_cache_).describe()
+        b_ = collect.Program(row_, br, br.CACHE if row_.get("bench") else rt_cache_).describe()
         for s_ in b_["sources"] + b_["gen_inputs"]:
             if "record" in s_ and gen.record_link(rt_man_, s_["record"], s_["path"]) is None:
                 rt_unres_.append(f"{n_}: {s_['record']}/{s_['path']}")
@@ -3155,6 +4167,27 @@ try:
     check("collect: a negative --run-reps is refused",
           raises(lambda: collect.main(["--lean-cc", "x", "--run-reps", "-1", "--out", os.path.join(work, "neg.json")]),
                  SystemExit))
+    # collect.py removes GCC's search-path and dependency-file variables
+    # (bench/run.py's SEARCH_UNSET_ENV) as well as the option overrides
+    # before any compile; an unknown --only is refused after that.
+    cse_vars_ = list(collect.load_bench_run().UNSET_ENV + collect.load_bench_run().SEARCH_UNSET_ENV)
+    cse_saved_ = {k_: os.environ.get(k_) for k_ in cse_vars_ + ["BENCH_CACHE"]}
+    try:
+        for k_ in cse_vars_:
+            os.environ[k_] = os.path.join(work, "cse-" + k_)
+        cse_rc_ = raises(lambda: collect.main(["--lean-cc", "x", "--only", "no-such", "--out",
+                                               os.path.join(work, "cse.json")]), SystemExit)
+        cse_left_ = [k_ for k_ in cse_vars_ if k_ in os.environ]
+    finally:
+        for k_, v_ in cse_saved_.items():
+            if v_ is None:
+                os.environ.pop(k_, None)
+            else:
+                os.environ[k_] = v_
+    check("collect: CPATH, C_INCLUDE_PATH, GCC_EXEC_PREFIX, COMPILER_PATH, DEPENDENCIES_OUTPUT and the rest of"
+          " bench/run.py's UNSET_ENV and SEARCH_UNSET_ENV are removed before any compile" + f" [left: {cse_left_}]",
+          cse_rc_ and cse_left_ == [] and {"CPATH", "C_INCLUDE_PATH", "GCC_EXEC_PREFIX", "COMPILER_PATH",
+                                           "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES"} <= set(cse_vars_))
     # With --run-reps 0, nothing timed: the checked run is described alone.
     rt_r0_ = gen.program_html(rt_res_["programs"][0], dict(rt_res_, run_reps=0), {}, ubs, {}, gen.REPO_URL)
     check("generate: a collection with no timed runs says so, not a median of 0 runs",
@@ -3168,11 +4201,11 @@ try:
           rt_fp_["repo"] == {"scripts/tracker/classics/fib.c": br.sha256_file(os.path.join(ROOT, "scripts/tracker/classics/fib.c")),
                              "no/such/input.lua": None} and rt_fp_["manifest_sha256"] == br.input_fingerprints()["manifest_sha256"])
     check("collect: a row run through a driver without driver_calls is a configuration error",
-          all(raises(lambda v_=v_: collect.Program(dict(toml_rows_["bcon-sha256"], driver_calls=v_), br, rt_cache_),
+          all(raises(lambda v_=v_: collect.Program(dict(toml_rows_["linux-lib"], driver_calls=v_), br, rt_cache_),
                      SystemExit) for v_ in ("", " ", True))
-          and raises(lambda: collect.Program({k_: v_ for k_, v_ in toml_rows_["bcon-sha256"].items() if k_ != "driver_calls"},
+          and raises(lambda: collect.Program({k_: v_ for k_, v_ in toml_rows_["linux-lib"].items() if k_ != "driver_calls"},
                                              br, rt_cache_), SystemExit)
-          and not raises(lambda: collect.Program(toml_rows_["bcon-sha256"], br, rt_cache_), SystemExit))
+          and not raises(lambda: collect.Program(toml_rows_["linux-lib"], br, rt_cache_), SystemExit))
     with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
         tracker_doc_ = f.read()
 
@@ -3717,6 +4750,1166 @@ try:
     check("collect: lean-cc's link of a program with a generation step gets the step's link arguments",
           rcl_ == 0 and pl_["status"] == "ok" and pl_["run"] == "same"
           and os.path.isfile(os.path.join(work, "gen-link")))
+    # A compile that exits 0 and writes no object has not compiled: each
+    # attempt writes its own object, so a later attempt does not inherit an
+    # earlier one's. The stand-in writes its object unless OBJMODE says
+    # not: "none" never, "once" on its first attempt only, "first" on every
+    # attempt but its first (an objectless first attempt is not hidden by
+    # the ones after it).
+    nob_cc_ = ('if [ "$1" = --version ]; then echo "lean-cc 0.0 (test)"; exit 0; fi\n'
+               'obj=; prev=\nfor a; do [ "$prev" = -o ] && obj=$a; prev=$a; done\n'
+               '[ -n "$obj" ] || exit 0\n'
+               'n=$(cat "' + work + '/nob-n" 2>/dev/null || echo 0); echo $((n + 1)) > "' + work + '/nob-n"\n'
+               '[ "${OBJMODE:-}" = none ] && exit 0\n'
+               'case " $* " in *" -c "*) comp=1;; *) comp=;; esac\n'
+               '[ "${OBJMODE:-}" = empty ] && [ -n "$comp" ] && { : > "$obj"; exit 0; }\n'
+               '[ "${OBJMODE:-}" = emptyfirst ] && [ -n "$comp" ] && [ "$n" -eq 0 ] && { : > "$obj"; exit 0; }\n'
+               '[ "${OBJMODE:-}" = emptylink ] && [ -z "$comp" ] && { : > "$obj"; exit 0; }\n'
+               'if [ "${OBJMODE:-}" = panicky ]; then i=0; while [ $i -lt 20 ]; do echo "PANIC: p $i" >&2; i=$((i + 1));'
+               ' done; exit 0; fi\n'
+               'if [ "${OBJMODE:-}" = noisy ]; then i=0; while [ $i -lt 40 ]; do echo "a note $i" >&2; i=$((i + 1)); done;'
+               ' exit 0; fi\n'
+               '[ "${OBJMODE:-}" = once ] && [ "$n" -ge 1 ] && exit 0\n'
+               '[ "${OBJMODE:-}" = first ] && [ "$n" -eq 0 ] && exit 0\n'
+               'echo obj > "$obj"\n')
+    nob_prog_ = os.path.join(work, "nob-programs.toml")
+    with open(nob_prog_, "w") as f:
+        f.write('[[program]]\nname = "nob"\ntitle = "T"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\n')
+
+    def run_nob(out, objmode=None, reps="1", progs=None):
+        stand_in("lean-cc", nob_cc_)
+        stand_in("gcc", f'exec {host_gcc} "$@"\n')
+        for x_ in ("nob-n", out):
+            if os.path.exists(os.path.join(work, x_)):
+                os.remove(os.path.join(work, x_))
+        if objmode:
+            os.environ["OBJMODE"] = objmode
+        os.chdir(work)
+        try:
+            collect.main(["--lean-cc", "bin/lean-cc", "--gcc", "bin/gcc", "--clang", "none", "--levels=-O1",
+                          "--reps", reps, "--programs", progs or nob_prog_, "--out", out])
+        finally:
+            os.chdir(cwd)
+            os.environ.pop("OBJMODE", None)
+        with open(os.path.join(work, out)) as f:
+            return json.load(f)["programs"][0]
+    nob1_, nob2_, nob3_ = run_nob("nob1.json", "none"), run_nob("nob2.json", "once", "2"), run_nob("nob3.json", None, "2")
+    nob4_ = run_nob("nob4.json", "first", "2")
+    check("collect: a compile that exits 0 and writes no object is an error, on any attempt, the first too (a later"
+          " attempt that writes one does not hide it); two attempts that each write one are ok",
+          [x_["results"]["lean-cc"]["-O1"]["status"] for x_ in (nob1_, nob2_, nob3_, nob4_)]
+          == ["error", "error", "ok", "error"]
+          and "the compile exited 0 but wrote no object" in json.dumps(nob1_.get("other_errors")))
+    # Forty ordinary lines before it do not crowd the collector's own
+    # reason out of the capped list; a program with two units of one
+    # displayed name is refused before it is compiled.
+    nob5_ = run_nob("nob5.json", "noisy")
+    nob5p_ = run_nob("nob5p.json", "panicky")
+    nobd_ = os.path.join(work, "nob-dup-programs.toml")
+    with open(nobd_, "w") as f:
+        f.write('[[program]]\nname = "nob"\ntitle = "T"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c", "wc.c"]\n')
+    try:
+        run_nob("nob6.json", None, "1", nobd_)
+        nobd_err_ = None
+    except SystemExit as e:
+        nobd_err_ = str(e)
+    # An empty object (every attempt's, or the first of two) is no object;
+    # an empty executable from a link that exits 0 is no link.
+    nob7_, nob8_ = run_nob("nob7.json", "empty"), run_nob("nob8.json", "emptyfirst", "2")
+    nobl_ = os.path.join(work, "nob-link-programs.toml")
+    with open(nobl_, "w") as f:
+        f.write('[[program]]\nname = "nob"\ntitle = "T"\nkind = "classic"\nrecord = "repo"\n'
+                'root = "scripts/tracker/classics"\nsrcs = ["wc.c"]\nlink = true\n')
+    nob9_ = run_nob("nob9.json", "emptylink", "1", nobl_)
+    check("collect: an empty object, on any attempt, is a compile error with its reason published; an empty"
+          " executable from a link that exits 0 is a failed link",
+          [x_["results"]["lean-cc"]["-O1"]["status"] for x_ in (nob7_, nob8_)] == ["error", "error"]
+          and all(any("wrote no object" in y_ for y_ in x_.get("other_errors", [])) for x_ in (nob7_, nob8_))
+          and nob9_["results"]["lean-cc"]["-O1"].get("link") == "failed"
+          and nob9_["results"]["lean-cc"]["-O1"]["status"] == "link-failed")
+    check("collect: the no-object reason is kept ahead of forty ordinary lines, and of twenty failure lines; two units"
+          " shown under one name are refused",
+          nob5_["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and any("wrote no object" in x_ for x_ in nob5_.get("other_errors", []))
+          and nob5p_["results"]["lean-cc"]["-O1"]["status"] == "error"
+          and len(nob5p_.get("other_errors", [])) == collect.MAX_OTHER
+          and any("wrote no object" in x_ for x_ in nob5p_.get("other_errors", []))
+          and nobd_err_ is not None and "two of its units are shown as" in nobd_err_)
+    # theorem-ast.py's committed path: the record is accepted only from a
+    # compile that wrote its object, and a unit whose preprocessing read a
+    # fetched record's file is refused, though that file gives no system
+    # file (a quoted include into .cache/bench, or into $BENCH_CACHE
+    # elsewhere). The stand-in writes the record it is given (EREC) and its
+    # object unless NOOBJ is set, both read from files beside it (its
+    # environment is only what theorem-ast.py gives lean-cc).
+    el_cc_ = ('EREC=$(cat "$0.erec"); NOOBJ=$(cat "$0.noobj" 2>/dev/null || :)\n'
+              'rec=; obj=; prev=\nfor a; do [ "$prev" = -o ] && obj=$a; case $a in -fvcc-ast-record=*) '
+              'rec=${a#-fvcc-ast-record=};; esac; prev=$a; done\n'
+              'cp "$EREC" "$rec"\nif [ "${NOOBJ:-}" = empty ]; then : > "$obj"; elif [ -z "${NOOBJ:-}" ]; then'
+              ' echo obj > "$obj"; fi\n')
+    el_bin_ = os.path.join(work, "el-lean-cc")
+    with open(el_bin_, "w") as f:
+        f.write("#!/bin/sh\n" + el_cc_)
+    os.chmod(el_bin_, 0o755)
+    el_cache_ = os.path.join(work, "el-cache")
+    os.makedirs(os.path.join(el_cache_, "r"), exist_ok=True)
+
+    def el_(reads, noobj=False, cache=None, src="scripts/tracker/classics/wc.c", source=None, lookups=()):
+        doc_ = "unit document"
+        rec_ = os.path.join(work, "el-rec.json")
+        with open(rec_, "w") as f:
+            json.dump({"unit": {"document": doc_, "sha256": hashlib.sha256(doc_.encode()).hexdigest()},
+                       "intakeInputs": {"kind": "system-files", "systemFiles": []},
+                       "source": dict({"reads": reads, "cpath": "", "cIncludePath": "",
+                                       "lookups": list(lookups) if isinstance(lookups, tuple) else lookups},
+                                      **(source or {}))}, f)
+        saved_ = {k_: os.environ.get(k_) for k_ in ("BENCH_CACHE",)}
+        with open(el_bin_ + ".erec", "w") as f:
+            f.write(rec_)
+        if os.path.exists(el_bin_ + ".noobj"):
+            os.remove(el_bin_ + ".noobj")
+        if noobj:
+            with open(el_bin_ + ".noobj", "w") as f:
+                f.write(noobj if isinstance(noobj, str) else "1")
+        if cache:
+            os.environ["BENCH_CACHE"] = cache
+        try:
+            tam_.elaborate(dict(program="x", namespace="N", src=src, defs=[]), el_bin_)
+            return None
+        except RuntimeError as e:
+            return str(e)
+        finally:
+            for k_, v_ in saved_.items():
+                if v_ is None:
+                    os.environ.pop(k_, None)
+                else:
+                    os.environ[k_] = v_
+    el_ok_ = el_(["/usr/include/stdio.h"])
+    el_cpath_ = [el_(["/usr/include/stdio.h"], source={k_: "/opt/inc"}) for k_ in ("cpath", "cIncludePath")]
+    check("theorem-ast: a record that says its compile read CPATH or C_INCLUDE_PATH is refused",
+          all(x_ is not None and "include-path variable" in x_ for x_ in el_cpath_))
+    el_noobj_ = el_(["/usr/include/stdio.h"], noobj=True)
+    el_rel_ = el_([".cache/bench/r/x.h"])
+    el_abs_ = el_([os.path.join(el_cache_, "r", "x.h")], cache=el_cache_)
+    el_none_ = el_(None)
+    # A sibling of the cache whose name merely starts with the cache's is
+    # no fetched record's; a primary source linked into the cache is.
+    el_sib_ = el_([el_cache_ + "2/x.h"], cache=el_cache_)
+    with open(os.path.join(el_cache_, "r", "x.c"), "w") as f:
+        f.write("int main(void) { return 0; }\n")
+    el_link_ = os.path.join(work, "el-link.c")
+    if not os.path.lexists(el_link_):
+        os.symlink(os.path.join(el_cache_, "r", "x.c"), el_link_)
+    el_src_ = el_(["/usr/include/stdio.h"], cache=el_cache_, src=el_link_)
+    # A symbolic link at any component inside the cache, pointing outside
+    # it, makes the name a fetched record's (bench/run.py refuses such a
+    # name too): a record directory, a directory in the middle of the
+    # path, or the file itself; for a read and for the primary source. A
+    # primary source outside the repository (not in the cache) is refused.
+    el_else_ = os.path.join(work, "el-elsewhere")
+    os.makedirs(el_else_, exist_ok=True)
+    for n_, t_ in (("zlib.h", "#define Z 1\n"), ("x.c", "int main(void) { return 0; }\n")):
+        with open(os.path.join(el_else_, n_), "w") as f:
+            f.write(t_)
+    for l_, t_ in ((os.path.join(el_cache_, "zl"), el_else_), (os.path.join(el_cache_, "r", "sub"), el_else_),
+                   (os.path.join(el_cache_, "r", "leaf.h"), os.path.join(el_else_, "zlib.h"))):
+        if not os.path.lexists(l_):
+            os.symlink(t_, l_)
+    el_syml_ = [el_([os.path.join(el_cache_, "zl", "zlib.h")], cache=el_cache_),
+                el_([os.path.join(el_cache_, "r", "sub", "zlib.h")], cache=el_cache_),
+                el_([os.path.join(el_cache_, "r", "leaf.h")], cache=el_cache_),
+                el_([os.path.join(el_cache_, "r", "sub", "..", "x.c")], cache=el_cache_)]
+    el_symsrc_ = el_(["/usr/include/stdio.h"], cache=el_cache_, src=os.path.join(el_cache_, "r", "sub", "x.c"))
+    el_out_ = el_(["/usr/include/stdio.h"], src=os.path.join(el_else_, "x.c"))
+    # Two links: one outside the cache to a link inside it, which points
+    # out of the cache, or back into the repository (realpath follows both
+    # at once; the kernel's walk sees the inner one). For a read and for the
+    # primary source.
+    el_in_out_ = os.path.join(el_cache_, "r", "out2")
+    el_in_back_ = os.path.join(el_cache_, "r", "back2")
+    for l_, t_ in ((el_in_out_, el_else_), (el_in_back_, os.path.join(ROOT, "scripts", "tracker", "classics")),
+                   (os.path.join(work, "el-alias-out"), el_in_out_), (os.path.join(work, "el-alias-back"), el_in_back_)):
+        if not os.path.lexists(l_):
+            os.symlink(t_, l_)
+    el_two_ = [el_([os.path.join(work, "el-alias-out", "zlib.h")], cache=el_cache_),
+               el_([os.path.join(work, "el-alias-back", "wc.c")], cache=el_cache_)]
+    el_two_src_ = [el_(["/usr/include/stdio.h"], cache=el_cache_, src=os.path.join(work, "el-alias-out", "x.c")),
+                   el_(["/usr/include/stdio.h"], cache=el_cache_, src=os.path.join(work, "el-alias-back", "wc.c"))]
+    check("theorem-ast: a two-link chain (a link outside the cache to one inside it, pointing out of the cache or back"
+          " into the repository) is a fetched record's name, for a read and for the primary source",
+          all(x_ is not None and "includes a fetched record's file" in x_ for x_ in el_two_)
+          and all(x_ is not None and "resolves to a fetched record's file" in x_ for x_ in el_two_src_))
+    # A verdict is one line whatever a path in it holds; lean-cc's
+    # transcript goes to stderr, indented, outside the verdict stream.
+    sy_buf_, sy_err_ = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(sy_buf_), contextlib.redirect_stderr(sy_err_):
+        tam_.say("SKIP", "p", "headers differ (/usr/include/a\nFAIL x: b.h, c\u2028d.h)")
+        tam_.transcript("PASS q: not a verdict\nsecond")
+    check("theorem-ast: a verdict with a line break in a path is one line; the compiler's transcript is indented, on"
+          " stderr",
+          sy_buf_.getvalue().count("\n") == 1 and len(sy_buf_.getvalue().splitlines()) == 1
+          and sy_buf_.getvalue().startswith("SKIP p: ")
+          and "\\u000a" in sy_buf_.getvalue() and "\\u2028" in sy_buf_.getvalue()
+          and sy_err_.getvalue() == "  | PASS q: not a verdict\n  | second\n")
+    # An empty object is no object.
+    el_empty_ = el_(["/usr/include/stdio.h"], noobj="empty")
+    check("theorem-ast: a compile that writes an empty object is refused, as one that writes none is",
+          el_empty_ is not None and "wrote no object, or an empty one" in el_empty_)
+    check("theorem-ast: a name through a symbolic link inside the bench cache (a record directory, one in the middle"
+          " of the path, the file itself) is a fetched record's, for a read and for the primary source; a primary"
+          " source outside the repository is refused",
+          all(x_ is not None and "includes a fetched record's file" in x_ for x_ in el_syml_)
+          and el_symsrc_ is not None and "resolves to a fetched record's file" in el_symsrc_
+          and el_out_ is not None and "resolves outside the repository" in el_out_)
+    check("theorem-ast: a committed row's record is refused from a compile that wrote no object, or with no read"
+          " list; a unit that read a fetched record's file (under .cache/bench, or the configured cache"
+          " elsewhere) is refused though the file gives no system file",
+          el_ok_ is None and el_noobj_ is not None and "wrote no object" in el_noobj_
+          and el_rel_ is not None and "includes a fetched record's file (.cache/bench/r/x.h)" in el_rel_
+          and el_abs_ is not None and "includes a fetched record's file" in el_abs_
+          and el_none_ is not None and "source.reads" in el_none_)
+    # The file lookups (source.lookups, #1482: __has_include,
+    # __has_include_next, __has_embed): a found file is
+    # held to a read's rule (a fetched record's file is refused, though
+    # nothing read it), an absent lookup is accepted, a lookup of a file of
+    # this repository too; a record with no lookup list, or with an entry
+    # that is not a lookup, is refused.
+
+    def lk_(name, found, op="__has_include", quoted=True, d="scripts/tracker/classics/", start=0):
+        return {"op": op, "name": name, "quoted": quoted, "dir": d, "start": start, "found": found}
+    el_lk_ok_ = el_(["/usr/include/stdio.h"], lookups=[lk_("wc.c", "scripts/tracker/classics/wc.c"),
+                                                       lk_("absent.h", None, op="__has_include_next", quoted=False,
+                                                           d=None)])
+    el_lk_abs_ = el_(["/usr/include/stdio.h"], lookups=[lk_(os.path.join(el_cache_, "r", "nothere.h"), None, d=None)],
+                     cache=el_cache_)
+    el_lk_rel_ = el_(["/usr/include/stdio.h"], lookups=[lk_("x.h", ".cache/bench/r/x.h", d=".cache/bench/r/")])
+    el_lk_cache_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                       lookups=[lk_(os.path.join(el_cache_, "r", "x.c"), os.path.join(el_cache_, "r", "x.c"), d=None)])
+    el_lk_link_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                      lookups=[lk_("zlib.h", os.path.join(el_cache_, "r", "leaf.h"), quoted=False, d=None, start=2)])
+    el_lk_emb_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                     lookups=[lk_("x.c", os.path.join(el_cache_, "r", "x.c"), op="__has_embed", quoted=False, d=None)])
+    el_lk_emb_abs_ = el_(["/usr/include/stdio.h"],
+                         lookups=[lk_("absent.bin", None, op="__has_embed"),
+                                  lk_("wc.c", "scripts/tracker/classics/wc.c", op="__has_embed")])
+    el_lk_next_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                      lookups=[lk_("x.c", os.path.join(el_cache_, "r", "x.c"), op="__has_include_next", quoted=False,
+                                   d=None, start=1)])
+    # Not in the canonical order (--check-ast-record's): reversed, or one
+    # lookup twice.
+    el_lk_rev_ = el_(["/usr/include/stdio.h"], lookups=[lk_("b.h", None), lk_("a.h", None)])
+    el_lk_dup_ = el_(["/usr/include/stdio.h"], lookups=[lk_("a.h", None), lk_("a.h", None)])
+    el_lk_none_ = el_(["/usr/include/stdio.h"], lookups=None)
+    el_lk_bad_ = [el_(["/usr/include/stdio.h"], lookups=[b_]) for b_ in (
+        dict(lk_("a.h", None), op="#embed"), dict(lk_("a.h", None, op="__has_embed"), answer=1), {k_: v_ for k_, v_ in lk_("a.h", None).items() if k_ != "found"},
+        dict(lk_("a.h", None), start=-1), dict(lk_("a.h", None), start=True), dict(lk_("a.h", None), found=1),
+        dict(reversed(list(lk_("a.h", None).items()))), "a.h")]
+    check("theorem-ast: a file a __has_include, __has_include_next or __has_embed lookup found is held to a read's"
+          " rule (a fetched record's file, under .cache/bench, the configured cache or through a link in it, is"
+          " refused, though nothing read it, the refusal naming the lookup's operator); an absent lookup is accepted,"
+          " in the cache too, and a found file of this repository; a record with no lookup list, an entry that is"
+          " not a lookup, or a list reversed or repeating a lookup, is refused",
+          el_lk_ok_ is None and el_lk_abs_ is None
+          and all(x_ is not None and "whose preprocessing's lookup finds a fetched record's file" in x_
+                  for x_ in (el_lk_rel_, el_lk_cache_, el_lk_link_, el_lk_emb_, el_lk_next_))
+          and el_lk_emb_abs_ is None
+          and el_lk_rel_ is not None and "(.cache/bench/r/x.h by __has_include)" in el_lk_rel_
+          and el_lk_emb_ is not None and " by __has_embed)" in el_lk_emb_
+          and el_lk_next_ is not None and " by __has_include_next)" in el_lk_next_
+          and all(x_ is not None and "not sorted by their JSON text, each once" in x_ for x_ in (el_lk_rev_, el_lk_dup_))
+          and el_lk_none_ is not None and "source.lookups" in el_lk_none_
+          and all(x_ is not None and "file lookup that is not one" in x_ for x_ in el_lk_bad_))
+    check("theorem-ast: a read under a sibling of the bench cache whose name starts with the cache's is no"
+          " fetched file; a primary source that resolves (by a symbolic link) into the cache is refused",
+          el_sib_ is None and el_src_ is not None and "resolves to a fetched record's file" in el_src_)
+    # A row of several units (theoremrows.units_recipe; theorem-ast.py and
+    # theorem-proofs.py apply the one rule): its srcs under its root, then
+    # its repo_srcs (collect.py's link order), its repo_incs then its incs,
+    # and its defines, each joined to its operand; one constant per unit,
+    # named after its source.
+    mu_row_ = dict(name="nauty-canon16", title="t", kind="software", record="nauty", root="nauty/unpacked/nauty2_9_3",
+                   repo_srcs=["scripts/tracker/packages/nauty/canon16.c"],
+                   srcs=["nauty.c", "nautil.c", "naugraph.c", "schreier.c", "naurng.c"],
+                   incs=["."], repo_incs=["scripts/tracker/packages/nauty"],
+                   defs=["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"], link=True, run=True,
+                   driver_calls="canon16's canonical labelling once")
+    mu_ok_ = theoremrows.units_recipe("nauty-canon16", mu_row_)
+
+    def mu_err_(**kw_):
+        try:
+            theoremrows.units_recipe("x", dict(mu_row_, **kw_))
+            return None
+        except ValueError as e:
+            return str(e)
+    mu_bad_ = {"nodash": mu_err_(defs=["WORDSIZE=64"]), "level": mu_err_(defs=["-O2"]),
+               "libs": mu_err_(libs=["-lm"]), "gen": mu_err_(gen=["scripts/g.sh"]),
+               "twice": mu_err_(repo_srcs=["scripts/tracker/packages/nauty/nauty.c"]),
+               "name": mu_err_(repo_srcs=["scripts/tracker/packages/nauty/canon-16.c"]),
+               "notc": mu_err_(repo_srcs=["scripts/tracker/packages/nauty/canon16.h"]),
+               "dots": mu_err_(srcs=["../x/nauty.c", "nautil.c"]),
+               "incdots": mu_err_(incs=[".."]), "abs": mu_err_(repo_incs=["/usr/include"]),
+               "root": mu_err_(root="other/unpacked"), "record": mu_err_(record="../x"),
+               "nodc": mu_err_(driver_calls=None), "blankdc": mu_err_(driver_calls=" "),
+               "nulsrc": mu_err_(srcs=["na\0/nauty.c", "nautil.c"]), "nuldef": mu_err_(defs=["-DA=\0"])}
+    mu_nodc_ok_ = theoremrows.units_recipe("x", dict({k_: v_ for k_, v_ in mu_row_.items() if k_ != "driver_calls"},
+                                                    run=False))
+    check("theorem rows: a row of several units gives its srcs under its root, then its repo_srcs, each named after"
+          " its source, its repo_incs then its incs, and its defines; defines not joined to -D/-U, a level,"
+          " libraries, a generation step, two units of one name, a name that is no Lean identifier or no .c, a '..'"
+          " component, an absolute path, a root outside its record, a bad record, a NUL in a path or define, and a run"
+          " through a driver without a nonblank driver_calls (collect.py's rule) are refused",
+          [c_ for c_, _, _ in mu_ok_["units"]] == ["nauty", "nautil", "naugraph", "schreier", "naurng", "canon16"]
+          and mu_ok_["units"][0] == ("nauty", "cache", "nauty/unpacked/nauty2_9_3/nauty.c")
+          and mu_ok_["units"][-1] == ("canon16", "repo", "scripts/tracker/packages/nauty/canon16.c")
+          and mu_ok_["incs"] == [("repo", "scripts/tracker/packages/nauty"), ("cache", "nauty/unpacked/nauty2_9_3")]
+          and mu_ok_["defs"] == mu_row_["defs"]
+          and all(v_ is not None for v_ in mu_bad_.values())
+          and "not a define" in mu_bad_["nodash"] and "not a define" in mu_bad_["level"]
+          and "has no libs" in mu_bad_["libs"] and "has no gen" in mu_bad_["gen"]
+          and "two of its units are named 'nauty'" in mu_bad_["twice"]
+          and "a Lean identifier" in mu_bad_["name"] and "a Lean identifier" in mu_bad_["notc"]
+          and all("no '..' component" in mu_bad_[k_] for k_ in ("dots", "incdots", "abs"))
+          and "not in its record" in mu_bad_["root"] and "not a record's name" in mu_bad_["record"]
+          and all("needs driver_calls" in mu_bad_[k_] for k_ in ("nodc", "blankdc"))
+          and "nor a NUL" in mu_bad_["nulsrc"] and "not a define" in mu_bad_["nuldef"]
+          and len(mu_nodc_ok_["units"]) == 6
+          and theoremrows.several_units(mu_row_)
+          and not theoremrows.several_units(dict(mu_row_, srcs=[], repo_srcs=["a.c"]))
+          and not theoremrows.several_units(dict(mu_row_, bench=["fib"])))
+    # theorem-proofs.py: a row of several units checks the statement's units
+    # against the recipe's constants, in link order, each declared in the
+    # ast module (the pair probe's text; Lean stubbed); a row whose recipe
+    # is refused fails both statements before any Lean.
+    mu_tr_ = dict(program="nauty-canon16", namespace="TrackerTheorems.NautyCanon",
+                  ast="TrackerTheorems/NautyCanon/Program.lean", file="TrackerTheorems/NautyCanon/Spec.lean",
+                  statements=["CSpec", "MachineSpec"], proofs=[], libc=["putchar"])
+    mu_seen_ = []
+    saved_lo_ = tpm_.lean_output
+    tpm_.lean_output = lambda text_: (mu_seen_.append(text_), (0, "PROBE-PAIR-OK\n"))[1]
+    try:
+        mu_v_ = tpm_.row_verdicts(mu_tr_, mu_row_)
+        mu_vbad_ = tpm_.row_verdicts(mu_tr_, dict(mu_row_, defs=["WORDSIZE=64"]))
+    finally:
+        tpm_.lean_output = saved_lo_
+    mu_want_ = [f"unless us[{k_}]!.isConstOf `TrackerTheorems.NautyCanon.{c_} && modOf"
+                f" `TrackerTheorems.NautyCanon.{c_} == some `TrackerTheorems.NautyCanon.Program do"
+                for k_, c_ in enumerate(["nauty", "nautil", "naugraph", "schreier", "naurng", "canon16"])]
+    check("theorem-proofs: a row of several units has its statement's units checked as its constants in link order,"
+          " each declared in the ast module, and their number; a row of several units whose recipe is refused is a"
+          " FAIL of both statements, with no Lean run",
+          [v_[0] for v_ in mu_v_] == ["SKIP", "SKIP"] and len(mu_seen_) == 1
+          and all(w_ in mu_seen_[0] for w_ in mu_want_)
+          and [mu_seen_[0].index(w_) for w_ in mu_want_] == sorted(mu_seen_[0].index(w_) for w_ in mu_want_)
+          and "unless us.length == 6 do" in mu_seen_[0] and 'getString! == "program"' not in mu_seen_[0]
+          and [v_[0] for v_ in mu_vbad_] == ["FAIL", "FAIL"] and "not a define" in mu_vbad_[0][3])
+    # theorem-ast.py on a row of several units, with lean-cc: a driver of
+    # this repository (tests/tracker-units/driver.c) including a
+    # header of a stand-in fetched record (lib.h, beside lib.c and util.c,
+    # copied into a scratch bench cache) and one of its repo_incs, compiled
+    # with the row's define. Written, then checked (PASS); then broken one
+    # way at a time.
+    mu_cc_ = os.environ.get("VCC_TRACKER_LEAN_CC") or os.path.join(ROOT, ".lake", "build", "bin", "lean-cc")
+    if not (os.path.isfile(mu_cc_) and os.access(mu_cc_, os.X_OK)):
+        check(f"theorem-ast: a row of several units, through lean-cc ({mu_cc_}; build lean-cc first)", False)
+    else:
+        mu_dir_ = os.path.join(work, "units")
+        mu_cache_ = os.path.join(mu_dir_, "cache")
+        mu_rec_ = os.path.join(mu_cache_, "fx", "src")
+        os.makedirs(mu_rec_)
+        os.makedirs(os.path.join(mu_cache_, "other"))
+        for n_ in ("lib.c", "lib.h", "util.c"):
+            shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", n_), mu_rec_)
+        mu_prog_ = ('[[program]]\nname = "fx-units"\ntitle = "t"\nkind = "software"\nrecord = "fx"\nroot = "fx/src"\n'
+                    'srcs = ["lib.c", "util.c"]\nrepo_srcs = ["tests/tracker-units/driver.c"]\n'
+                    'incs = ["."]\nrepo_incs = ["tests/tracker-units/include"]\ndefs = ["-DSCALE=3"]\n'
+                    'link = true\nrun = true\ndriver_calls = "lib_scale once"\n')
+        mu_thm_ = ('[[theorem]]\nprogram = "fx-units"\nnamespace = "TrackerTheorems.FxUnits"\n'
+                   'ast = "TrackerTheorems/FxUnits/Program.lean"\nfile = "TrackerTheorems/FxUnits/Spec.lean"\n'
+                   'statements = ["CSpec", "MachineSpec"]\nsummary = "A scratch row"\n')
+        mu_pt_, mu_tt_ = os.path.join(mu_dir_, "programs.toml"), os.path.join(mu_dir_, "theorems.toml")
+        mu_mod_ = os.path.join(mu_dir_, "TrackerTheorems", "FxUnits", "Program.lean")
+        with open(mu_tt_, "w") as f:
+            f.write(mu_thm_)
+        mu_saved_ = (tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record, tam_.MANIFEST)
+        mu_env_saved_ = {k_: os.environ.get(k_) for k_ in ("BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR", "CPATH",
+                                                          "C_INCLUDE_PATH", "DEPENDENCIES_OUTPUT", "BASH_ENV",
+                                                          "ENV", "SHELLOPTS", "UNZIP", "ZIPINFO", "FOO_TEST",
+                                                          "TAR_OPTIONS", "XDG_CACHE_HOME")}
+        # A dependency file the environment names (DEPENDENCIES_OUTPUT): gcc
+        # (the search-list probe) would write it, and lean-cc refuses to run
+        # with it set; no child gets it (childenv.child_env).
+        mu_deps_ = os.path.join(mu_dir_, "deps.d")
+        mu_tmp_ = os.path.join(mu_dir_, "tmp")
+        os.makedirs(mu_tmp_)
+        # A scratch manifest naming the stand-in record (verify_record reads
+        # which records exist from it).
+        mu_man_ = os.path.join(mu_dir_, "MANIFEST")
+        with open(mu_man_, "w") as f:
+            f.write("[fx]\nkind: tool\n")
+        # Include-path variables the compiles must not see: a directory with a
+        # header of the name the driver includes (CPATH), and one of a system
+        # header's (C_INCLUDE_PATH).
+        mu_envinc_ = os.path.join(mu_dir_, "envinc")
+        os.makedirs(mu_envinc_)
+        for n_ in ("cfg.h", "stddef.h"):
+            with open(os.path.join(mu_envinc_, n_), "w") as f:
+                f.write("#define FROM_ENV 1\n")
+
+        def mu_restore_env_():
+            for k_, v_ in mu_env_saved_.items():
+                if v_ is None:
+                    os.environ.pop(k_, None)
+                else:
+                    os.environ[k_] = v_
+
+        def mu_run_(args_, prog_=mu_prog_, verify_=lambda rec_: None, cache_=mu_cache_, tmp_=mu_tmp_, prog_name_="fx-units",
+                    env_=None):
+            with open(mu_pt_, "w") as f:
+                f.write(prog_)
+            tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record = mu_pt_, mu_tt_, mu_dir_, verify_
+            tam_.MANIFEST = mu_man_
+            os.environ.update(BENCH_CACHE=cache_, TMPDIR=tmp_, CPATH=mu_envinc_, C_INCLUDE_PATH=mu_envinc_,
+                              DEPENDENCIES_OUTPUT=mu_deps_, **(env_ or {}))
+            buf_, ebuf_ = io.StringIO(), io.StringIO()
+            try:
+                with contextlib.redirect_stdout(buf_), contextlib.redirect_stderr(ebuf_):
+                    rc_ = tam_.main(["--lean-cc", mu_cc_, *args_, prog_name_])
+            finally:
+                tam_.PROGRAMS, tam_.THEOREMS, tam_.AST_ROOT, tam_.verify_record, tam_.MANIFEST = mu_saved_
+                mu_restore_env_()
+            return rc_, buf_.getvalue() + ebuf_.getvalue()
+        # The records the checker's own compiles produce (record_of), for
+        # what their preprocessing read.
+        mu_ro_real_, mu_w_reads_ = tam_.record_of, []
+
+        def mu_ro_spy_(*a_, **kw_):
+            out_ = mu_ro_real_(*a_, **kw_)
+            mu_w_reads_.append((out_.get("source") or {}).get("reads") or [])
+            return out_
+        tam_.record_of = mu_ro_spy_
+        try:
+            mu_w_ = mu_run_([])
+        finally:
+            tam_.record_of = mu_ro_real_
+        mu_text_ = open(mu_mod_, encoding="utf-8").read() if os.path.isfile(mu_mod_) else ""
+        # (If none was written, the cases below write theirs, and fail.)
+        os.makedirs(os.path.dirname(mu_mod_), exist_ok=True)
+        mu_c_ = mu_run_(["--check"])
+        # Each unit's document is the one lean-cc records for its source with
+        # the row's include directories and defines, compiled on its own.
+        mu_docs_ = []
+        mu_cwd_ = os.path.join(mu_dir_, "own")
+        os.makedirs(mu_cwd_)
+        os.symlink(ROOT, os.path.join(mu_cwd_, "repo"))
+        os.symlink(mu_cache_, os.path.join(mu_cwd_, "cache"))
+        mu_sys_, mu_own_rc_ = [], []
+        # The independent compiles' own clean environment (the deliberately
+        # set variables go to the checker's runs only).
+        mu_own_xdg_ = os.path.join(mu_dir_, "own-xdg")
+        os.makedirs(mu_own_xdg_)
+        mu_clean_ = childenv.child_env(TMPDIR=os.path.abspath(mu_tmp_), XDG_CACHE_HOME=mu_own_xdg_)
+        # The inherited variables every child gets, as far as this process
+        # has them.
+        mu_base_keys_ = {k_ for k_ in childenv.INHERITED if k_ in os.environ} | {"LC_ALL"}
+        for k_, src_ in enumerate(["cache/fx/src/lib.c", "cache/fx/src/util.c",
+                                   "repo/tests/tracker-units/driver.c"]):
+            rj_ = os.path.join(mu_dir_, f"own{k_}.json")
+            ro_ = procgroup.run_group([mu_cc_, "-O1", "-std=gnu17", "-Irepo/tests/tracker-units/include",
+                                       "-Icache/fx/src", "-DSCALE=3", "-c", "-x", "c", src_, "-o",
+                                       os.path.join(mu_dir_, f"own{k_}.o"), "-fvcc-ast-record=" + rj_], 600,
+                                      cwd=mu_cwd_, input=None, text=True, tmpdir=mu_tmp_, env=mu_clean_)
+            mu_own_rc_.append((ro_.returncode, ro_.stdout + ro_.stderr))
+            if ro_.returncode != 0:
+                mu_docs_.append(None)
+                continue
+            with open(rj_, encoding="utf-8") as f:
+                rjv_ = json.load(f)
+            mu_docs_.append(rjv_["unit"]["document"])
+            mu_sys_.append(rjv_["intakeInputs"]["systemFiles"])
+        mu_lits_ = [tam_.lean_unstring(x_[len("  ast_document% "):]) for x_ in tam_.DOC_LINE.findall(mu_text_)]
+        mu_union_ = sorted({h_ for l_ in mu_sys_ for h_ in l_ if not h_.startswith("<cfrontend-include>/")})
+        check("theorem-ast: a row of several units (a driver of this repository including a fetched header, a record's"
+              " two units, an include directory of each and a define) is written as one constant per unit in link"
+              " order, each the document lean-cc records for that unit compiled on its own, and its check passes,"
+              " with CPATH, C_INCLUDE_PATH and DEPENDENCIES_OUTPUT set (not seen by its compiles or its search-list"
+              " probe: no dependency file written); its system headers are every unit's,"
+              " each once, a frontend header (<cfrontend-include>/math.h) accepted and not listed"
+              + "".join(f" [own compile {k_}: {rc_} {o_.strip()[:300]}]" for k_, (rc_, o_) in enumerate(mu_own_rc_)
+                        if rc_ != 0)
+              + ("" if mu_c_[0] == 0 else f" [{mu_w_[1].strip()[:300]} {mu_c_[1].strip()[:300]}]"),
+              all(rc_ == 0 for rc_, _ in mu_own_rc_)
+              and mu_w_[0] == 0 and mu_c_[0] == 0 and "PASS fx-units: TrackerTheorems/FxUnits/Program.lean is the 3 units"
+              in mu_c_[1]
+              and not os.path.exists(mu_deps_) and len(mu_sys_) == 3
+              and "<cfrontend-include>/math.h" in mu_sys_[0] and len(mu_union_) > len(mu_sys_[0]) - 1
+              and [p_ for _, p_ in tam_.listed_headers(mu_text_)] == mu_union_
+              and any("stddef.h" in h_ for h_ in mu_union_) and any(h_.endswith("/math.h") for h_ in mu_union_)
+              and [m_ for m_ in re.findall(r"^def (\w+) : LeanCFrontend.Ast.Program :=$", mu_text_, re.M)]
+              == ["lib", "util", "driver"]
+              and mu_lits_ == mu_docs_ and len(set(mu_docs_)) == 3
+              and "cache/fx/src/lib.h" in mu_docs_[2] and "FROM_ENV" not in "".join(mu_docs_)
+              and len(mu_w_reads_) == 3 and not any("envinc" in x_ for l_ in mu_w_reads_ for x_ in l_)
+              and "repo/tests/tracker-units/include/cfg.h" in mu_w_reads_[2]
+              and any(x_.endswith("stddef.h") for x_ in mu_w_reads_[2])
+              and re.findall(r"^Source: [0-9a-f]{64}  (.*)$", mu_text_, re.M)
+              == ["cache/fx/src/lib.c", "cache/fx/src/util.c", "repo/tests/tracker-units/driver.c"]
+              and "    lean-cc -O1 -std=gnu17 -Irepo/tests/tracker-units/include -Icache/fx/src -DSCALE=3"
+              " -c -x c repo/tests/tracker-units/driver.c" in mu_text_)
+        # The row's defines, its order of units or its units changed: the
+        # module is not the row's, a FAIL before anything is compiled; and
+        # rewritten, the documents differ (another define, another unit).
+        mu_neg_ = {"defs": mu_run_(["--check"], mu_prog_.replace('"-DSCALE=3"', '"-DSCALE=4"')),
+                   "order": mu_run_(["--check"], mu_prog_.replace('["lib.c", "util.c"]', '["util.c", "lib.c"]')),
+                   "missing": mu_run_(["--check"], mu_prog_.replace('["lib.c", "util.c"]', '["lib.c"]')),
+                   "incs": mu_run_(["--check"], mu_prog_.replace('incs = ["."]\n', 'incs = [".", "."]\n'))}
+        mu_nmiss_ = mu_neg_.pop("missing")
+        mu_regen_ = mu_run_([], mu_prog_.replace('["lib.c", "util.c"]', '["util.c", "lib.c"]'))
+        check("theorem-ast: a module of several units is refused, before any compile, for a row whose defines, order of"
+              " units, units or include directories are not the ones it records, and says to move the stale module"
+              " aside before regenerating it; so does a regeneration that will not overwrite it"
+              + "".join(f" [{k_}: {rc_} {o_.strip()[:300]}]" for k_, (rc_, o_) in mu_neg_.items()
+                        if not (rc_ == 1 and "is not the module of this row's units" in o_)),
+              all(rc_ == 1 and "FAIL fx-units: TrackerTheorems/FxUnits/Program.lean is not the module of this row's"
+                  " units (in link order)" in o_ and "move the stale module aside" in o_ for rc_, o_ in mu_neg_.values())
+              and mu_regen_[0] == 2 and "not overwritten (if it is a stale module of this row, move it aside" in mu_regen_[1]
+              and mu_nmiss_[0] == 1 and "has not exactly 2 document lines and 2 Document digests" in mu_nmiss_[1])
+        # Two units' documents swapped (each with its digest): the module is
+        # well formed and the row's, but not the units lean-cc compiles.
+        mu_dl_ = tam_.DOC_LINE.findall(mu_text_)
+        mu_ds_ = re.findall(r"^Document: [0-9a-f]{64}$", mu_text_, re.M)
+        # (No module written: nothing to swap, and the check below fails.)
+        mu_sw_ = mu_text_ if len(mu_dl_) >= 2 and len(mu_ds_) >= 2 else ""
+        for a_, b_ in (((mu_dl_[0], "\0A"), (mu_dl_[1], mu_dl_[0]), ("\0A", mu_dl_[1]),
+                        (mu_ds_[0], "\0B"), (mu_ds_[1], mu_ds_[0]), ("\0B", mu_ds_[1])) if mu_sw_ else ()):
+            mu_sw_ = mu_sw_.replace(a_, b_, 1)
+        with open(mu_mod_, "w", encoding="utf-8") as f:
+            f.write(mu_sw_)
+        mu_swc_ = mu_run_(["--check"])
+        # A source of the record changed after the module was written: a FAIL.
+        with open(mu_mod_, "w", encoding="utf-8") as f:
+            f.write(mu_text_)
+        with open(os.path.join(mu_rec_, "util.c"), "a") as f:
+            f.write("/* changed */\n")
+        mu_chg_ = mu_run_(["--check"])
+        shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", "util.c"), mu_rec_)
+        # The record missing (another, empty, bench cache): a SKIP, and under
+        # --gate a FAIL as a missing prerequisite; a record bench/fetch.sh
+        # does not verify is a FAIL.
+        mu_empty_ = os.path.join(mu_dir_, "empty-cache")
+        os.makedirs(mu_empty_)
+        mu_skip_ = mu_run_(["--check"], verify_=mu_saved_[3], cache_=mu_empty_)
+        mu_gate_ = mu_run_(["--check", "--gate"], verify_=mu_saved_[3], cache_=mu_empty_)
+        mu_unv_ = mu_run_(["--check"], verify_=lambda rec_: (False, "bench/fetch.sh --verify-only refuses it"))
+        mu_again_ = mu_run_(["--check"])
+        check("theorem-ast: a module of several units whose documents are swapped between two units, or whose record's"
+              " source changed, fails; a record not in the bench cache is a SKIP, and under --gate a FAIL as a missing"
+              " prerequisite; one that does not verify fails; restored, it passes",
+              mu_swc_[0] == 1 and "is not the units lean-cc compiles now" in mu_swc_[1]
+              and mu_chg_[0] == 1 and "records sources of the record fx that are not those of the bench cache"
+              in mu_chg_[1]
+              and mu_skip_[0] == 0 and "SKIP fx-units: the record fx is not in the bench cache" in mu_skip_[1]
+              and mu_gate_[0] == 1 and "FAIL fx-units: a missing prerequisite: the record fx is not in the bench"
+              in mu_gate_[1]
+              and mu_unv_[0] == 1 and "FAIL fx-units: bench/fetch.sh --verify-only refuses it" in mu_unv_[1]
+              and mu_again_[0] == 0 and "PASS fx-units" in mu_again_[1])
+        # A refresh of the record between its verification and the units'
+        # compiles (a header changed after the first compile): the record is
+        # verified again after the compiles, and the check fails.
+        mu_lib_h_ = os.path.join(mu_rec_, "lib.h")
+        mu_lib_sha_ = hashlib.sha256(open(mu_lib_h_, "rb").read()).hexdigest()
+        mu_vcalls_ = []
+
+        def mu_vref_(rec_):
+            mu_vcalls_.append(rec_)
+            same_ = hashlib.sha256(open(mu_lib_h_, "rb").read()).hexdigest() == mu_lib_sha_
+            return None if same_ else (False, "bench/fetch.sh --verify-only refuses the record fx")
+        mu_ro_saved_ = tam_.record_of
+
+        def mu_ro_refresh_(*a_, **kw_):
+            out_ = mu_ro_saved_(*a_, **kw_)
+            with open(mu_lib_h_, "a") as f:
+                f.write("/* refreshed */\n")
+            return out_
+        tam_.record_of = mu_ro_refresh_
+        try:
+            mu_refresh_ = mu_run_(["--check"], verify_=mu_vref_)
+        finally:
+            tam_.record_of = mu_ro_saved_
+            shutil.copy(os.path.join(ROOT, "tests", "tracker-units", "record", "lib.h"), mu_rec_)
+        # Reads the row may not depend on, reported by real compiles through
+        # --check (a module of the row otherwise, its documents empty): an
+        # absolute include of a host file outside the system directories
+        # (HDR, a define of the row), and a header of the record that is a
+        # symbolic link to such a file.
+        mu_host_ = os.path.join(mu_dir_, "host")
+        os.makedirs(mu_host_)
+        with open(os.path.join(mu_host_, "sdk.h"), "w") as f:
+            f.write("#define SDK 1\n")
+        os.symlink(os.path.join(mu_host_, "sdk.h"), os.path.join(mu_rec_, "link.h"))
+
+        def mu_hdr_(hdr_, env_=None):
+            prog_ = mu_prog_.replace('defs = ["-DSCALE=3"]', "defs = " + json.dumps(["-DSCALE=3", f"-DHDR={hdr_}"]))
+            rr_ = theoremrows.units_recipe("fx-units", tomlsubset.loads(prog_)["program"][0])
+            text_ = tam_.units_module_text(dict(program="fx-units", namespace="TrackerTheorems.FxUnits", recipe=rr_),
+                                           [""] * 3, tam_.listed_headers(mu_text_) or [],
+                                           re.findall(r"^Source: ([0-9a-f]{64})  ", mu_text_, re.M)
+                                           or ["0" * 64] * 3)
+            with open(mu_mod_, "w", encoding="utf-8") as f:
+                f.write(text_)
+            try:
+                return mu_run_(["--check"], prog_, env_=env_)
+            finally:
+                with open(mu_mod_, "w", encoding="utf-8") as f:
+                    f.write(mu_text_)
+        mu_hdr_abs_ = mu_hdr_(json.dumps(os.path.join(mu_host_, "sdk.h")))
+        mu_hdr_link_ = mu_hdr_('"link.h"')
+        # A header of a bundled name left in the caller's frontend cache
+        # (XDG_CACHE_HOME/cfrontend/include-...), included by its absolute
+        # name: no file of the replay's private frontend cache, so refused.
+        mu_xdg_ = os.path.join(mu_dir_, "xdg")
+        mu_stray_ = os.path.join(mu_xdg_, "cfrontend", "include-0.0.0-0000000000000000", "math.h")
+        os.makedirs(os.path.dirname(mu_stray_))
+        with open(mu_stray_, "w") as f:
+            f.write("#define STRAY 1\n")
+        mu_hdr_stray_ = mu_hdr_(json.dumps(mu_stray_), env_={"XDG_CACHE_HOME": mu_xdg_})
+        # An alias, outside the system directories, of a real system header
+        # (an absolute link to it): its spelling is under no system root.
+        mu_sd0_ = tam_.host_system_dirs(mu_dir_)
+        mu_real_hdr_ = next((os.path.join(d_, "stdio.h") for d_ in mu_sd0_
+                             if os.path.isfile(os.path.join(d_, "stdio.h"))), None)
+        mu_alias_ = os.path.join(mu_host_, "stdio.h")
+        os.symlink(mu_real_hdr_ or "/usr/include/stdio.h", mu_alias_)
+        mu_hdr_alias_ = mu_hdr_(json.dumps(mu_alias_))
+        # A caller's relative XDG_CACHE_HOME: the compiles have their own.
+        mu_relxdg_ = mu_run_(["--check"], env_={"XDG_CACHE_HOME": "rel-xdg"})
+        os.unlink(os.path.join(mu_rec_, "link.h"))
+        # verify_record itself: bench/fetch.sh --verify-only of the named
+        # record, of any kind, against this checkout's tests/MANIFEST
+        # whatever BENCH_MANIFEST says (its subprocess stubbed); a record
+        # tests/MANIFEST does not name, or an entry that is a file or a
+        # dangling link, is a FAIL, not a missing record's SKIP.
+        mu_vsub_ = []
+        mu_sp_saved_ = (tam_.subprocess, childenv.subprocess)
+        mu_marker_ = [True]
+
+        def mu_stub_run_(argv_, **kw_):
+            mu_vsub_.append((argv_, kw_.get("env") or {}, kw_.get("cwd")))
+            out_ = ("[fx]\n  ok: 0 fetched, 0 unpacked trees and 0 selected files verified\n"
+                    "fetch.sh: all checksums verified\n") if mu_marker_[0] and argv_[0] == "bash" else ""
+            return subprocess.CompletedProcess(argv_, 0, out_ if kw_.get("text") else out_.encode(),
+                                               "" if kw_.get("text") else b"")
+
+        def mu_stub_(run_):
+            tam_.subprocess = childenv.subprocess = types.SimpleNamespace(
+                PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT, DEVNULL=subprocess.DEVNULL, run=run_)
+        mu_stub_(mu_stub_run_)
+        mu_bad_cache_ = os.path.join(mu_dir_, "bad-cache")
+        os.makedirs(mu_bad_cache_)
+        with open(os.path.join(mu_bad_cache_, "fx"), "w") as f:
+            f.write("not a directory\n")
+        mu_dang_cache_ = os.path.join(mu_dir_, "dangling-cache")
+        os.makedirs(mu_dang_cache_)
+        os.symlink(os.path.join(mu_dir_, "no-such"), os.path.join(mu_dang_cache_, "fx"))
+        os.environ["BENCH_MANIFEST"] = os.path.join(mu_dir_, "other-MANIFEST")
+        os.environ["BENCH_CACHE"] = mu_cache_
+        # Variables of the caller's no child may see: a shell's, an
+        # archiver's, GCC's, and one in no list at all.
+        os.environ.update(BASH_ENV=os.path.join(mu_dir_, "bashrc"), ENV=os.path.join(mu_dir_, "shrc"),
+                          TAR_OPTIONS="--keep-old-files", UNZIP="-a", ZIPINFO="-T", CPATH=mu_envinc_,
+                          DEPENDENCIES_OUTPUT=mu_deps_, FOO_TEST="1")
+        tam_.MANIFEST = mu_man_
+        mu_ro_seen_ = []
+        try:
+            mu_v_ok_ = mu_saved_[3]("fx")
+            # The search-list probe and lean-cc: environments built from
+            # nothing (the probe gcc's, from the compile directory).
+            try:
+                tam_.host_system_dirs(mu_cwd_)
+            except RuntimeError:
+                pass
+            try:
+                tam_.record_of(mu_cc_, ["-c", "x.c"], "x.c", mu_cwd_, mu_dir_, xdg=mu_xdg_)
+            except (RuntimeError, OSError):
+                pass
+            mu_ro_seen_ = mu_vsub_[1:]
+            del mu_vsub_[1:]
+            # fetch.sh exiting 0 without its success output: a FAIL.
+            mu_marker_[0] = False
+            mu_v_nomark_ = mu_saved_[3]("fx")
+            del mu_vsub_[1:]
+            mu_marker_[0] = True
+            mu_v_unknown_ = mu_saved_[3]("glbic-libm")
+            os.environ["BENCH_CACHE"] = mu_bad_cache_
+            mu_v_file_ = mu_saved_[3]("fx")
+            os.environ["BENCH_CACHE"] = mu_dang_cache_
+            mu_v_dang_ = mu_saved_[3]("fx")
+            # bash or gcc that cannot be started: the row's FAIL (a verdict,
+            # a RuntimeError), not an exception out of the command.
+            os.environ["BENCH_CACHE"] = mu_cache_
+
+            def mu_nolaunch_(argv_, **kw_):
+                raise FileNotFoundError(2, "No such file or directory", argv_[0])
+            mu_stub_(mu_nolaunch_)
+            mu_v_launch_ = mu_saved_[3]("fx")
+            try:
+                tam_.host_system_dirs(mu_cwd_)
+                mu_probe_launch_ = None
+            except RuntimeError as e:
+                mu_probe_launch_ = str(e)
+        finally:
+            tam_.subprocess, childenv.subprocess = mu_sp_saved_
+            tam_.MANIFEST = mu_saved_[4]
+            mu_restore_env_()
+        # The real bench/fetch.sh: a record it verifies (an empty one) is
+        # accepted by its success output; one it refuses (a stray file) is
+        # refused though SHELLOPTS=noexec is the caller's, which makes a
+        # bash that inherits it run nothing and exit 0.
+        mu_vc_ = os.path.join(mu_dir_, "vcache")
+        os.makedirs(os.path.join(mu_vc_, "fx2"))
+        mu_vman_ = os.path.join(mu_dir_, "vMANIFEST")
+        with open(mu_vman_, "w") as f:
+            f.write("[fx2]\nkind: tool\n")
+        tam_.MANIFEST = mu_vman_
+        os.environ.update(BENCH_CACHE=mu_vc_, TMPDIR=mu_tmp_)
+        try:
+            mu_real_ok_ = mu_saved_[3]("fx2")
+            with open(os.path.join(mu_vc_, "fx2", "stray"), "w") as f:
+                f.write("x\n")
+            mu_noexec_bash_ = subprocess.run(["bash", childenv.FETCH, "--verify-only", "--", "fx2"],
+                                             env=dict(os.environ, SHELLOPTS="noexec", BENCH_MANIFEST=mu_vman_),
+                                             capture_output=True, text=True)
+            os.environ["SHELLOPTS"] = "noexec"
+            mu_noexec_ = mu_saved_[3]("fx2")
+        finally:
+            tam_.MANIFEST = mu_saved_[4]
+            mu_restore_env_()
+        # collect.py's two verifications (before and after the builds) run
+        # fetch.sh as theorem-ast.py does (childenv.verify_records): an
+        # environment built from nothing, and exit 0 without the success
+        # output is a failure (the collection refused, or published as not
+        # checked).
+        mu_cpt_ = os.path.join(mu_dir_, "collect-programs.toml")
+        with open(mu_cpt_, "w") as f:
+            f.write(mu_prog_)
+        mu_csub_ = []
+
+        def mu_collect_(marks_, cwd_=None, manifest_=mu_man_, tmp_=mu_tmp_):
+            def run_(argv_, **kw_):
+                mu_csub_.append((argv_, kw_.get("env") or {}))
+                out_ = ("[fx]\n  ok: 0 fetched, 0 unpacked trees and 0 selected files verified\n"
+                        "fetch.sh: all checksums verified\n") if (marks_.pop(0) if marks_ else True) else ""
+                return subprocess.CompletedProcess(argv_, 0, out_, "")
+            out_ = os.path.join(mu_dir_, "collect-out.json")
+            if os.path.exists(out_):
+                os.remove(out_)
+            saved_ = childenv.subprocess
+            childenv.subprocess = types.SimpleNamespace(PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT, run=run_)
+            os.environ.update(BENCH_CACHE=mu_cache_, BENCH_MANIFEST=manifest_, TMPDIR=tmp_, FOO_TEST="1",
+                              SHELLOPTS="noexec")
+            buf_ = io.StringIO()
+            here_ = os.getcwd()
+            try:
+                if cwd_:
+                    os.chdir(cwd_)
+                with contextlib.redirect_stdout(buf_), contextlib.redirect_stderr(buf_):
+                    try:
+                        rc_ = collect.main(["--lean-cc", mu_cc_, "--clang", "none", "--levels=-O1", "--programs",
+                                            mu_cpt_, "--only", "fx-units", "--out", out_])
+                    except SystemExit as e:
+                        rc_ = ("exit", e.code)
+                    except Exception as e:  # (a crash is this case's failure, not the harness's)
+                        rc_ = ("crash", repr(e))
+            finally:
+                os.chdir(here_)
+                childenv.subprocess = saved_
+                mu_restore_env_()
+            checked_, sha_ = None, None
+            if os.path.exists(out_):
+                with open(out_, encoding="utf-8") as f:
+                    j_ = json.load(f)
+                checked_, sha_ = j_.get("inputs_checked"), (j_.get("inputs") or {}).get("manifest_sha256")
+            return rc_, checked_, buf_.getvalue(), sha_
+        mu_col_none_ = mu_collect_([False])
+        mu_col_late_ = mu_collect_([True, False])
+        mu_col_ok_ = mu_collect_([True, True])
+        mu_csub_first_ = list(mu_csub_)
+        # From another working directory: a relative BENCH_MANIFEST is the
+        # caller's, resolved there once (the one parsed, fingerprinted and
+        # verified), and an absent one stays absent (not the checkout's
+        # tests/MANIFEST, which the same spelling names from its root).
+        # TMPDIR through a link and then "..": resolved in the kernel's
+        # order; one that does not exist is refused before any build.
+        mu_sub_ = os.path.join(mu_dir_, "sub")
+        os.makedirs(os.path.join(mu_dir_, "deep", "tree"))
+        os.makedirs(os.path.join(mu_dir_, "deep", "tmpx"))
+        os.makedirs(mu_sub_)
+        os.symlink(os.path.join(mu_dir_, "deep", "tree"), os.path.join(mu_sub_, "lnk"))
+        del mu_csub_[:]
+        mu_col_rel_ = mu_collect_([True, True], cwd_=mu_sub_, manifest_=os.path.join("..", "MANIFEST"),
+                                  tmp_=os.path.join(mu_sub_, "lnk", "..", "tmpx"))
+        mu_col_rel_sub_ = list(mu_csub_)
+        del mu_csub_[:]
+        mu_col_abs_ = mu_collect_([True, True], cwd_=mu_sub_, manifest_=os.path.join("tests", "MANIFEST"))
+        mu_col_abs_sub_ = list(mu_csub_)
+        mu_col_badtmp_ = mu_collect_([True, True], tmp_=os.path.join(mu_dir_, "no-such-tmp"))
+        with open(mu_man_, "rb") as f:
+            mu_man_sha_ = hashlib.sha256(f.read()).hexdigest()
+        check("collect: a relative BENCH_MANIFEST is resolved once in the caller's working directory, and that file is"
+              " the one fingerprinted and given to both verifications; an absent one stays absent there; TMPDIR is"
+              " resolved in the kernel's order (a link, then '..'), and one that cannot be traversed is refused"
+              + "".join(f" [{n_}: {v_[0]} {v_[1]} {v_[3]} {v_[2].strip()[-200:]}]" for n_, v_ in
+                        (("rel", mu_col_rel_), ("abs", mu_col_abs_), ("badtmp", mu_col_badtmp_))),
+              mu_col_rel_[0] == 0 and mu_col_rel_[3] == mu_man_sha_ and len(mu_col_rel_sub_) == 2
+              and all(e_.get("BENCH_MANIFEST") == os.path.realpath(mu_man_)
+                      and e_.get("TMPDIR") == os.path.realpath(os.path.join(mu_dir_, "deep", "tmpx"))
+                      for _, e_ in mu_col_rel_sub_)
+              and mu_col_abs_[3] is None and len(mu_col_abs_sub_) >= 1
+              and all(e_.get("BENCH_MANIFEST") == os.path.join(mu_sub_, "tests", "MANIFEST") for _, e_ in mu_col_abs_sub_)
+              and mu_col_badtmp_[0] == ("exit", 2) and "TMPDIR" in mu_col_badtmp_[2])
+        # The verifier's success output is read from its standard output: a
+        # tool's warning on standard error does not refuse it, and the
+        # success lines on standard error alone do not count.
+        mu_ok_lines_ = ("[fx]\n  ok: 0 fetched, 0 unpacked trees and 0 selected files verified\n"
+                        "fetch.sh: all checksums verified\n")
+        mu_se_saved_ = childenv.subprocess
+        try:
+            childenv.subprocess = types.SimpleNamespace(
+                PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT,
+                run=lambda argv_, **kw_: subprocess.CompletedProcess(argv_, 0, mu_ok_lines_, "tar: a warning\n"))
+            mu_warn_ = childenv.verify_records(["fx"])
+            childenv.subprocess = types.SimpleNamespace(
+                PIPE=subprocess.PIPE, STDOUT=subprocess.STDOUT,
+                run=lambda argv_, **kw_: subprocess.CompletedProcess(argv_, 0, "", mu_ok_lines_))
+            mu_erronly_ = childenv.verify_records(["fx"])
+        finally:
+            childenv.subprocess = mu_se_saved_
+        check("childenv: fetch.sh's success lines on standard output with a warning on standard error are accepted"
+              " (the warning kept for the diagnostic); on standard error only, refused"
+              + f" [{mu_warn_} {mu_erronly_}]",
+              mu_warn_[0] is True and "tar: a warning" in mu_warn_[1] and mu_erronly_[0] is False)
+        check("collect: its verifications run bench/fetch.sh --verify-only on the rows' records in an environment built"
+              " from nothing; exit 0 without the success output refuses the collection before the builds, and after"
+              " them publishes the inputs as not checked; with it, they are checked"
+              + "".join(f" [{n_}: {v_[0]} {v_[1]} {v_[2].strip()[-300:]}]" for n_, v_ in
+                        (("none", mu_col_none_), ("late", mu_col_late_), ("ok", mu_col_ok_)))
+              + f" [{len(mu_csub_first_)} {[sorted(e_) for _, e_ in mu_csub_first_][:1]}]",
+              mu_col_none_[0] == 1 and mu_col_none_[1] is None and "do not verify" in mu_col_none_[2]
+              and mu_col_late_[0] == 0 and mu_col_late_[1] is False
+              and mu_col_ok_[0] == 0 and mu_col_ok_[1] is True
+              and len(mu_csub_first_) == 5
+              and all(a_[-2:] == ["--", "fx"] and a_[0] == "bash" for a_, _ in mu_csub_first_)
+              and all(set(e_) == mu_base_keys_ | {"BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR"}
+                      for _, e_ in mu_csub_first_))
+        mu_file_chk_ = mu_run_(["--check"], verify_=mu_saved_[3], cache_=mu_bad_cache_)
+        # A row of several units the recipe refuses (libraries) is that row's
+        # FAIL (exit status 1), not a refusal of the whole table (2).
+        mu_libs_ = mu_run_(["--check"], mu_prog_ + 'libs = ["-lm"]\n')
+        # A relative TMPDIR: resolved once, so lean-cc, run from the scratch
+        # directory, still names its outputs.
+        mu_rel_ = mu_run_(["--check"], tmp_=os.path.relpath(mu_tmp_))
+        check("theorem-ast: a row of several units is a FAIL when its record changes between its verification and"
+              " its compiles; when a unit reads a host file outside the system directories (an absolute include) or"
+              " through a link of its record to one, a header left in the caller's frontend cache, or an alias of a"
+              " system header outside the system directories; a relative XDG_CACHE_HOME passes; the probe, lean-cc and"
+              " bench/fetch.sh each get an environment built from nothing (no BASH_ENV, ENV, SHELLOPTS, TAR_OPTIONS,"
+              " UNZIP, ZIPINFO, CPATH, DEPENDENCIES_OUTPUT or FOO_TEST of the caller's); fetch.sh exiting 0 without"
+              " its success output is a FAIL, the real fetch.sh's success output is accepted, and a caller's"
+              " SHELLOPTS=noexec does not make a refused record pass; verify_record runs bench/fetch.sh --verify-only on the named"
+              " record of any kind against this checkout's tests/MANIFEST, and refuses (not as missing) a record it"
+              " does not name and a cache entry that is a file or a dangling link; a row the recipe refuses fails"
+              " alone; a relative TMPDIR works"
+              + "".join(f" [{n_}: {v_[0]} {v_[1].strip()[:300]}]" for n_, v_ in
+                        (("refresh", mu_refresh_), ("abs", mu_hdr_abs_), ("link", mu_hdr_link_),
+                         ("stray", mu_hdr_stray_), ("alias", mu_hdr_alias_), ("relxdg", mu_relxdg_),
+                         ("file", mu_file_chk_), ("libs", mu_libs_), ("rel", mu_rel_)))
+              + f" [envs: {[sorted(e_) for _, e_, _ in mu_vsub_[:1] + mu_ro_seen_]}; real: {mu_real_ok_};"
+                f" noexec: {mu_noexec_bash_.returncode} {mu_noexec_bash_.stdout[:100]!r} {mu_noexec_}; nomark:"
+                f" {mu_v_nomark_}]",
+              mu_refresh_[0] == 1 and "no longer verifies after the units' compiles" in mu_refresh_[1]
+              and len(mu_vcalls_) == 2
+              and all(v_[0] == 1 and "a unit may read only files of this repository" in v_[1]
+                      for v_ in (mu_hdr_abs_, mu_hdr_link_, mu_hdr_stray_, mu_hdr_alias_))
+              and os.path.join(mu_host_, "sdk.h") in mu_hdr_abs_[1] and "cache/fx/src/link.h" in mu_hdr_link_[1]
+              and mu_stray_ in mu_hdr_stray_[1] and mu_alias_ in mu_hdr_alias_[1] and mu_real_hdr_ is not None
+              and mu_relxdg_[0] == 0 and "PASS fx-units" in mu_relxdg_[1]
+              and mu_v_ok_ is None and len(mu_vsub_) == 1
+              and mu_vsub_[0][0][-3:] == ["--verify-only", "--", "fx"]
+              and not any(a_.startswith("--kind") for a_ in mu_vsub_[0][0])
+              and mu_vsub_[0][1].get("BENCH_MANIFEST") == mu_man_
+              and os.path.isabs(mu_vsub_[0][1].get("TMPDIR", ""))
+              and mu_vsub_[0][1].get("BENCH_CACHE") == os.path.realpath(mu_cache_)
+              and len(mu_ro_seen_) == 2
+              and set(mu_vsub_[0][1]) == mu_base_keys_ | {"BENCH_CACHE", "BENCH_MANIFEST", "TMPDIR"}
+              and set(mu_ro_seen_[0][1]) == mu_base_keys_ | {"TMPDIR"}
+              and set(mu_ro_seen_[1][1]) == mu_base_keys_ | {"TMPDIR", "XDG_CACHE_HOME"}
+              and all(e_.get("PATH") == os.environ.get("PATH") and e_.get("LC_ALL") == "C"
+                      and os.path.isabs(e_.get("TMPDIR", "")) for _, e_, _ in mu_vsub_[:1] + mu_ro_seen_)
+              and mu_v_nomark_ is not None and mu_v_nomark_[0] is False and "does not say it verified" in mu_v_nomark_[1]
+              and mu_real_ok_ is None
+              and mu_noexec_bash_.returncode == 0 and mu_noexec_bash_.stdout == ""
+              and mu_noexec_ is not None and mu_noexec_[0] is False
+              and [a_[0] for a_, _, _ in mu_ro_seen_] == ["gcc", mu_cc_]
+              and [c_ for _, _, c_ in mu_ro_seen_] == [mu_cwd_, mu_cwd_]
+              and mu_ro_seen_[0][1].get("LC_ALL") == "C" and mu_ro_seen_[1][1].get("XDG_CACHE_HOME") == mu_xdg_
+              and mu_v_launch_ is not None and mu_v_launch_[0] is False and "cannot be run" in mu_v_launch_[1]
+              and mu_probe_launch_ is not None and "cannot be read" in mu_probe_launch_
+              and mu_v_unknown_ is not None and mu_v_unknown_[0] is False and "not one tests/MANIFEST names"
+              in mu_v_unknown_[1]
+              and all(v_ is not None and v_[0] is False and "is not a real directory" in v_[1]
+                      for v_ in (mu_v_file_, mu_v_dang_))
+              and mu_file_chk_[0] == 1 and "FAIL fx-units: the record fx's entry" in mu_file_chk_[1]
+              and mu_libs_[0] == 1 and "FAIL fx-units: fx-units: a row of several units has no libs" in mu_libs_[1]
+              and mu_rel_[0] == 0 and "PASS fx-units" in mu_rel_[1])
+        # Reads: a unit may read its row's record's files, not another
+        # record's (nor, for a row of this repository's files, any); a
+        # record whose preprocessor arguments are not the row's is refused.
+        mu_rr_ = theoremrows.units_recipe("fx-units", dict(record="fx", root="fx/src", srcs=["lib.c", "util.c"],
+                                                         incs=["."]))
+        mu_repo_rr_ = theoremrows.units_recipe("r", dict(record="repo", root="tests", srcs=["a.c", "b.c"]))
+        os.environ["BENCH_CACHE"] = mu_cache_
+        try:
+            with open(os.path.join(mu_cache_, "other", "x.h"), "w") as f:
+                f.write("#define X 1\n")
+            mu_sd_ = tam_.host_system_dirs(mu_cwd_)
+            mu_stdio_ = next((os.path.join(d_, "stdio.h") for d_ in mu_sd_
+                              if os.path.isfile(os.path.join(d_, "stdio.h"))), "/usr/include/stdio.h")
+            mu_stdio_dir_ = os.path.dirname(mu_stdio_)
+            # A private frontend cache: its header directory's bundled
+            # headers, and files that are not (another name, another
+            # directory, a level deeper).
+            mu_fe_ = os.path.join(mu_dir_, "fe", "cfrontend")
+            mu_fe_inc_ = os.path.join(mu_fe_, "include-0.1.0-0123456789abcdef")
+            for n_ in ("math.h", "notes.h", os.path.join("sub", "math.h")):
+                os.makedirs(os.path.dirname(os.path.join(mu_fe_inc_, n_)), exist_ok=True)
+                with open(os.path.join(mu_fe_inc_, n_), "w") as f:
+                    f.write("\n")
+            os.makedirs(os.path.join(mu_fe_, "other"))
+            with open(os.path.join(mu_fe_, "other", "math.h"), "w") as f:
+                f.write("\n")
+            # A link to the system directory (a root as the host may list
+            # it), and one outside the list (an alias).
+            mu_sysln_ = os.path.join(mu_dir_, "sysln")
+            os.symlink(mu_stdio_dir_, mu_sysln_)
+
+            def mu_ok_(reads_, sd_=mu_sd_, rr_=mu_rr_, lookups_=()):
+                return tam_.units_reads_ok(rr_, {"source": {"reads": reads_, "lookups": list(lookups_)}}, mu_cwd_,
+                                           sd_, mu_fe_)
+            mu_rd_ = [mu_ok_(rd_) for rd_ in
+                      (["cache/fx/src/lib.h", mu_stdio_, "repo/tests/tracker-units/include/cfg.h",
+                        os.path.join(mu_fe_inc_, "math.h")],
+                       ["cache/other/x.h"], ["cache/fx/src/../../other/x.h"],
+                       [os.path.join(mu_cache_, "fx", "src", "lib.h")], [os.path.join(ROOT, "tests", "run.sh")],
+                       [os.path.join(mu_dir_, "host", "sdk.h")], ["other/x.h"],
+                       [os.path.join(mu_fe_inc_, "notes.h")], [os.path.join(mu_fe_inc_, "sub", "math.h")],
+                       [os.path.join(mu_fe_, "other", "math.h")], [os.path.join(mu_sysln_, "stdio.h")],
+                       [os.path.join(mu_stdio_dir_, "..", os.path.basename(mu_stdio_dir_), "stdio.h")])]
+            mu_rd_.append(mu_ok_(["cache/fx/src/lib.h"], rr_=mu_repo_rr_))
+            # Roots that overlap the repository or a bench cache, or are links
+            # into them: their files are still refused (each guard alone).
+            mu_rd_ += [mu_ok_([os.path.join(ROOT, "tests", "run.sh")], sd_=[ROOT]),
+                       mu_ok_([os.path.join(mu_cache_, "fx", "src", "lib.h")], sd_=[mu_cache_]),
+                       mu_ok_([os.path.join(mu_cache_, "fx", "src", "lib.h")], sd_=["/"]),
+                       mu_ok_([os.path.join(mu_cwd_, "repo", "tests", "run.sh")], sd_=[mu_cwd_]),
+                       mu_ok_([os.path.join(mu_cwd_, "cache", "fx", "src", "lib.h")], sd_=[os.path.join(mu_cwd_, "cache")])]
+            # Accepted: a root listed through a link, and overlapping roots.
+            mu_rd_ok_ = [mu_ok_([os.path.join(mu_sysln_, "stdio.h")], sd_=[mu_sysln_]),
+                         mu_ok_([mu_stdio_], sd_=["/", mu_stdio_dir_, mu_stdio_dir_ + "/"])]
+            # The lookups of __has_include, __has_include_next and
+            # __has_embed (source.lookups, #1482): a found file is held to
+            # a read's rule; an absent lookup is accepted; a record without
+            # a well-formed lookup list is refused.
+
+            def mu_lk_(found_, op_="__has_include", name_="x.h"):
+                return {"op": op_, "name": name_, "quoted": True, "dir": None, "start": 0, "found": found_}
+            mu_lk_bad_ = [mu_ok_([], lookups_=[mu_lk_("cache/other/x.h")]),
+                          mu_ok_([], lookups_=[mu_lk_(os.path.join(mu_dir_, "host", "sdk.h"), op_="__has_embed")]),
+                          mu_ok_([], lookups_=[mu_lk_(os.path.join(ROOT, "tests", "run.sh"), op_="__has_include_next")]),
+                          mu_ok_([], lookups_=[mu_lk_("other/x.h")]),
+                          mu_ok_([], rr_=mu_repo_rr_, lookups_=[mu_lk_("cache/fx/src/lib.h")]),
+                          # A NUL in a path: refused, before any filesystem call raises on it.
+                          mu_ok_([], lookups_=[mu_lk_("repo/a\0b.h")])]
+            # The accepted list in the canonical order (sorted by compact
+            # JSON text, as lean-cc writes it).
+            mu_lk_ok_list_ = sorted([
+                mu_lk_(None), mu_lk_(None, op_="__has_embed", name_="absent.bin"),
+                mu_lk_("cache/fx/src/lib.h"), mu_lk_(mu_stdio_, op_="__has_include_next", name_="stdio.h"),
+                mu_lk_("repo/tests/tracker-units/include/cfg.h", op_="__has_embed", name_="cfg.h")],
+                key=tam_.lookup_text)
+            mu_lk_ok_ = mu_ok_(["cache/fx/src/lib.h"], lookups_=mu_lk_ok_list_)
+            # A row of this repository's files names no cache/... allowance.
+            mu_lk_repo_rd_ = mu_ok_(["cache/fx/src/lib.h"], rr_=mu_repo_rr_)
+            mu_lk_raise_ = []
+            for src_ in ({"reads": []}, {"reads": [], "lookups": None},
+                         {"reads": [], "lookups": [dict(mu_lk_(None), answer=0)]},
+                         {"reads": [], "lookups": [mu_lk_(None, op_="#embed")]},
+                         {"reads": [], "lookups": list(reversed(mu_lk_ok_list_))},
+                         {"reads": [], "lookups": [mu_lk_(None), mu_lk_(None)]}):
+                try:
+                    tam_.units_reads_ok(mu_rr_, {"source": src_}, mu_cwd_, mu_sd_, mu_fe_)
+                    mu_lk_raise_.append(None)
+                except RuntimeError as e:
+                    mu_lk_raise_.append(str(e))
+            # Through the replay of the row's units: the first unit's record
+            # is clean, the second's lookup found a refused file; the row
+            # fails, named by the second unit.
+            saved_ro_ = tam_.record_of
+            mu_want_ = ["-I" + tam_.spelled(b_, i_) for b_, i_ in mu_rr_["incs"]] + ["-DSCALE=3"]
+            mu_calls_ = []
+
+            def mu_lk_ro_(*a_, **kw_):
+                mu_calls_.append(1)
+                lk_l_ = [] if len(mu_calls_) == 1 else [mu_lk_("cache/other/x.h", op_="__has_embed")]
+                return {"unit": {"document": "d"}, "intakeInputs": {"kind": "system-files", "systemFiles": []},
+                        "source": {"reads": [], "cppArgs": mu_want_, "lookups": lk_l_}}
+            tam_.record_of = mu_lk_ro_
+            mu_second_ = mu_rr_["units"][1][0]
+            try:
+                tam_.elaborate_units(dict(recipe=dict(mu_rr_, defs=["-DSCALE=3"])), mu_cc_)
+                mu_lk_units_ = None
+            except RuntimeError as e:
+                mu_lk_units_ = str(e)
+            finally:
+                tam_.record_of = saved_ro_
+            saved_ro_ = tam_.record_of
+            tam_.record_of = lambda *a_, **kw_: {"unit": {"document": "d"}, "intakeInputs": {"kind": "system-files",
+                                                                                     "systemFiles": []},
+                                          "source": {"reads": [], "cppArgs": ["-Icache/fx/src"]}}
+            try:
+                tam_.elaborate_units(dict(recipe=dict(mu_rr_, defs=["-DSCALE=3"])), mu_cc_)
+                mu_cpp_ = None
+            except RuntimeError as e:
+                mu_cpp_ = str(e)
+            finally:
+                tam_.record_of = saved_ro_
+        finally:
+            mu_restore_env_()
+        check("theorem-ast: a unit of several may read its row's record's files, a system header, a bundled header of"
+              " its private frontend cache and this repository's; another record's file (by any spelling), its own"
+              " record's or the repository's by an absolute spelling (also under a root that overlaps them or links"
+              " to them), a host file outside the system directories, a system header by an alias or a '..' spelling,"
+              " a file of the frontend cache that is not a bundled header in its header directory and a name under"
+              " neither repo/ nor cache/ are refused, and so is any fetched file for a row of this repository's"
+              " files; a root listed through a link and overlapping roots are accepted; a record whose preprocessor"
+              " arguments are not the row's is refused"
+              + "".join(f" [{k_}: {x_}]" for k_, x_ in enumerate(mu_rd_) if (x_ is None) != (k_ == 0))
+              + "".join(f" [ok {k_}: {x_}]" for k_, x_ in enumerate(mu_rd_ok_) if x_ is not None),
+              mu_rd_[0] is None and all(x_ is not None and "a unit may read only files of this repository" in x_
+                                        for x_ in mu_rd_[1:])
+              and mu_rd_ok_ == [None, None]
+              and mu_cpp_ is not None and "lib: the record's preprocessor arguments" in mu_cpp_)
+        check("theorem-ast: a unit of several whose __has_include, __has_include_next or __has_embed found a file a"
+              " read could not be (another record's, a host file outside the system directories, the repository's"
+              " by an absolute spelling, a name under neither repo/ nor cache/, a fetched file for a row of this"
+              " repository's files) is refused, and its row fails through the replay of its units; absent lookups"
+              " and found files a read may be are accepted (the list in its canonical order); a record with no lookup"
+              " list, a malformed one, or one reversed or repeating a lookup, is refused; the first unit clean, the"
+              " second's hit fails the row under its name; a row of this repository's files is offered no cache/..."
+              " allowance"
+              + "".join(f" [{k_}: {x_}]" for k_, x_ in enumerate(mu_lk_bad_) if x_ is None or "may find only" not in x_)
+              + (f" [ok: {mu_lk_ok_}]" if mu_lk_ok_ is not None else "") + f" [units: {mu_lk_units_}]",
+              all(x_ is not None and "__has_embed may find only files of this repository" in x_ for x_ in mu_lk_bad_)
+              and mu_lk_ok_ is None
+              and mu_lk_units_ is not None and mu_lk_units_.startswith(mu_second_ + ": ")
+              and "may find only" in mu_lk_units_ and "cache/other/x.h (by __has_embed)" in mu_lk_units_
+              and len(mu_calls_) == 2
+              and "cache/..." not in mu_lk_bad_[4] and mu_lk_repo_rd_ is not None
+              and "a unit may read only files of this repository (repo/...) and the host's system headers, not"
+              in mu_lk_repo_rd_ and "cache/...)" in mu_lk_bad_[0]
+              and all(x_ is not None and ("source.lookups" in x_) for x_ in mu_lk_raise_))
+        # A checkout inside the bench cache ($BENCH_CACHE=WORK, the checkout
+        # WORK/lvcc; collect.py's root precedence): its files are the
+        # repository's, not fetched, but a repository spelling that enters a
+        # record (WORK/fx) through a link is still the record's. And a read
+        # by an absolute name through a link inside the checkout (one below
+        # a system root, "/") is refused, though it ends at a system header.
+        mu_wk_ = os.path.join(mu_dir_, "work")
+        mu_frepo_ = os.path.join(mu_wk_, "lvcc")
+        os.makedirs(os.path.join(mu_frepo_, "inc"))
+        os.makedirs(os.path.join(mu_wk_, "fx", "src"))
+        for n_ in (os.path.join(mu_frepo_, "drv.c"), os.path.join(mu_frepo_, "inc", "a.h"),
+                   os.path.join(mu_wk_, "fx", "src", "x.h")):
+            with open(n_, "w") as f:
+                f.write("\n")
+        os.symlink(os.path.join(mu_wk_, "fx", "src", "x.h"), os.path.join(mu_frepo_, "inc", "rl.h"))
+        # (The alias in a checkout outside every cache, so that only the
+        # route check refuses it.)
+        mu_frepo2_ = os.path.join(mu_dir_, "checkout2")
+        os.makedirs(mu_frepo2_)
+        os.symlink(mu_stdio_dir_, os.path.join(mu_frepo2_, "sys"))
+        mu_cwd2_ = os.path.join(mu_dir_, "own2")
+        os.makedirs(mu_cwd2_)
+        os.symlink(mu_frepo_, os.path.join(mu_cwd2_, "repo"))
+        os.symlink(mu_wk_, os.path.join(mu_cwd2_, "cache"))
+        mu_repo_saved_ = tam_.REPO
+        tam_.REPO = mu_frepo_
+        os.environ["BENCH_CACHE"] = mu_wk_
+        try:
+            mu_prec_ = [tam_.unit_source_ok(mu_rr_, "repo", "drv.c"),
+                        tam_.units_reads_ok(mu_rr_, {"source": {"lookups": [], "reads": ["repo/inc/a.h", "cache/fx/src/x.h"]}},
+                                            mu_cwd2_, mu_sd_, mu_fe_)]
+            mu_prec_bad_ = [tam_.units_reads_ok(mu_rr_, {"source": {"lookups": [], "reads": ["repo/inc/rl.h"]}}, mu_cwd2_, mu_sd_,
+                                                mu_fe_),
+                            tam_.unit_source_ok(mu_rr_, "repo", "inc/rl.h")]
+            tam_.REPO = mu_frepo2_
+            os.environ["BENCH_CACHE"] = mu_cache_
+            mu_prec_bad_.append(tam_.units_reads_ok(mu_rr_, {"source": {"lookups": [], "reads": [
+                os.path.join(mu_frepo2_, "sys", "stdio.h")]}}, mu_cwd2_, ["/"], mu_fe_))
+            mu_prec_alias_ok_ = tam_.units_reads_ok(mu_rr_, {"source": {"lookups": [], "reads": [mu_stdio_]}}, mu_cwd2_, ["/"],
+                                                    mu_fe_)
+        finally:
+            tam_.REPO = mu_repo_saved_
+            mu_restore_env_()
+        # A bench cache that is the checkout itself (the same directory): a
+        # fetched record's source (a .c through repo_srcs) and header (a
+        # repo/... read of it) are refused, in the multi-unit and the
+        # single-unit replay, and the checker refuses the configuration
+        # before any compile, as collect.py does.
+        os.makedirs(os.path.join(mu_frepo_, "fx", "src"))
+        for n_ in ("a.c", "x.h"):
+            with open(os.path.join(mu_frepo_, "fx", "src", n_), "w") as f:
+                f.write("\n")
+
+        def mu_refused_(f_):
+            try:
+                return f_() is not None
+            except RuntimeError as e:
+                return "is this checkout itself" in str(e)
+        tam_.REPO = mu_frepo_
+        os.environ["BENCH_CACHE"] = mu_frepo_
+        try:
+            mu_eq_ = [mu_refused_(lambda: tam_.unit_source_ok(mu_rr_, "repo", "fx/src/a.c")),
+                      mu_refused_(lambda: tam_.units_reads_ok(mu_rr_, {"source": {"lookups": [], "reads": ["repo/fx/src/x.h"]}},
+                                                              mu_cwd2_, mu_sd_, mu_fe_)),
+                      mu_refused_(lambda: tam_.fetched_reads({"source": {"reads": ["fx/src/x.h"]}}) or None)]
+        finally:
+            tam_.REPO = mu_repo_saved_
+            mu_restore_env_()
+        os.environ["BENCH_CACHE"] = ROOT
+        mu_eq_buf_, mu_eq_cbuf_ = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(mu_eq_buf_), contextlib.redirect_stderr(mu_eq_buf_):
+                mu_eq_main_ = tam_.main(["--lean-cc", mu_cc_, "--check"])
+            with contextlib.redirect_stdout(mu_eq_cbuf_), contextlib.redirect_stderr(mu_eq_cbuf_):
+                mu_eq_col_ = raises(lambda: collect.main(["--lean-cc", mu_cc_, "--only", "no-such", "--out",
+                                                          os.path.join(mu_dir_, "eq.json")]), SystemExit)
+        finally:
+            mu_restore_env_()
+        check("theorem-ast: a bench cache that is the checkout itself is refused: a fetched .c through repo_srcs, a"
+              " repo/... read of a record's header (several units) and a fetched read of a single unit's replay; the"
+              " checker refuses it before any compile (2), and so does collect.py"
+              + f" [{mu_eq_} {mu_eq_main_} {mu_eq_buf_.getvalue().strip()[-300:]}]",
+              mu_eq_ == [True, True, True] and mu_eq_main_ == 2 and "is this checkout itself" in mu_eq_buf_.getvalue()
+              and "PASS" not in mu_eq_buf_.getvalue() and mu_eq_col_
+              and "is this checkout itself" in mu_eq_cbuf_.getvalue())
+        check("theorem-ast: with a bench cache that contains the checkout, the repository's sources and headers are"
+              " the repository's, a repository name that links into a record is the record's, and an absolute read"
+              " through a link inside the checkout is refused under a system root that contains it"
+              + "".join(f" [{k_}: {x_}]" for k_, x_ in enumerate(mu_prec_) if x_ is not None)
+              + "".join(f" [bad {k_}: accepted]" for k_, x_ in enumerate(mu_prec_bad_) if x_ is None),
+              mu_prec_ == [None, None] and len(mu_prec_bad_) == 3 and all(x_ is not None for x_ in mu_prec_bad_)
+              and mu_prec_alias_ok_ is None)
     # Its published build: the step's link arguments, redacted, in order;
     # its page's Source row names the external and generated units as such.
     clb_ = cl_["programs"][0]["build"]
@@ -4342,8 +6535,9 @@ try:
           "generation step failed" in pcb_ and "gen-bad.sh exited with status 7" in pcb_
           and "were not fetched" not in pcb_)
 
-    # The driver's refusal of an option the build needs (-fcommon), as the
-    # unit's last line: a refusal, classified as the `common` unblocker.
+    # An older driver's refusal of an option the build needs (-fcommon), as
+    # the unit's last line: a refusal, classified as `unsupported` since
+    # Q7 PR 5 removed the `driver.option` rule that mapped it to `common`.
     # The row is compiled with the option (the refusal names one of the
     # unit's arguments).
     def wc_with_(defs_):
@@ -4358,12 +6552,29 @@ try:
                          'which changes linkage" >&2\nexit 1\n', "c46.json", extra=wc_with_(["-fcommon"]))
     p46 = c46["programs"][0]
     ub46_, ru46_ = gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))
-    check("collect: lean-cc's refusal of -fcommon is a refusal (driver.option), the `common` unblocker",
+    check("collect: an older lean-cc's refusal of -fcommon is a refusal (driver.option), the `unsupported` unblocker "
+          "since Q7 PR 5 removed the driver.option rule for it",
           p46["results"]["lean-cc"]["-O1"]["status"] == "refused" and p46["other_errors"] == []
           and [d["code"] for d in p46["diagnostics"]] == ["driver.option"]
           and p46["diagnostics"][0]["message"].startswith("'-fcommon' is not supported: ")
-          and gen.classify("driver.option", p46["diagnostics"][0]["message"], ru46_) == "common"
+          and gen.classify("driver.option", p46["diagnostics"][0]["message"], ru46_) == "unsupported"
           and gen.classify("driver.option", "'-fwrapv' is not supported: x", ru46_) == "unsupported")
+    # Since Q7 PR 5 the `common` unblocker is the refusal of a const common
+    # definition alone: no driver.option rule maps to it (-fcommon is
+    # accepted), its one rule is the code slice.const-common, its demo is
+    # constcommon, and tentative, its former demo, is among the programs
+    # lean-cc compiles (LEAN_OK).
+    def codes_(r_):
+        return r_["code"] if isinstance(r_["code"], list) else [r_["code"]]
+    common_rules_ = [r_ for r_ in ru46_ if r_["unblocker"] == "common"]
+    check("unblockers: `common` is the const common definition alone: no driver.option rule maps to it, "
+          "slice.const-common is its one rule's one code, constcommon is its demo and tentative is in LEAN_OK",
+          "common" in ub46_
+          and not any("driver.option" in codes_(r_) for r_ in common_rules_)
+          and [codes_(r_) for r_ in common_rules_] == [["slice.const-common"]]
+          and gen.classify("slice.const-common", "the global 'k' is a common definition", ru46_) == "common"
+          and DEMOS.get("constcommon") == ("constcommon.c", "common")
+          and "tentative" in LEAN_OK and "tentative" not in DEMOS)
     # A real failure before the terminal option refusal wins: the unit is
     # an error, not refused (the refusal does not hide a panic); and the
     # refusal line alone with exit 0 or 2 is no refusal either.
@@ -4803,6 +7014,29 @@ try:
           == ["lean-cc: part (as of sizeof), which is discarded [driver.folded-rem]"]
           # A whole located refusal before another stays separate.
           and collect.join_refusals(["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_]) == ["lean-cc: a.c" + loc_, "lean-cc: b.c" + loc_])
+    # The function-address refusals (Driver/FnAddr.lean) are located too:
+    # a `#line` name holding `:12:3: ` stays the file, and one split by a
+    # newline joins its refusal.
+    fa_ = (":20:7: the address of 'f', a function with external linkage, taken in a PIC compile (-fpic or -fPIC) "
+           "is outside the verified subset (...); to compile it, ..., or compile as a PIE (-fPIE, or the host "
+           "compiler's default where that is PIE) rather than with -fpic; a shared library's function's address needs "
+           "the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-pic]")
+    fn_ = (":20:7: the address of 'f', a function with external linkage no lean-cc C unit of the link defines, "
+           "taken by a unit linked into a non-PIE executable (-no-pie), is outside the verified subset (...) a PIE "
+           "takes a shared library's function's "
+           "address through the GOT, which lean-cc does not emit yet (#859) [driver.fn-addr-nopie]")
+    fa_r = collect.driver_refusal("lean-cc: generated:12:3: section.c" + fa_)
+    fn_r = collect.driver_refusal("lean-cc: generated:12:3: section.c" + fn_)
+    fa_j = collect.join_refusals(["lean-cc: generated", "part.c" + fa_])
+    fn_j = collect.join_refusals(["lean-cc: generated", "part.c" + fn_])
+    check("driver_refusal and join_refusals: the function-address refusals are located refusals",
+          fa_r["file"] == "generated:12:3: section.c" and fa_r["line"] == 20 and fa_r["code"] == "driver.fn-addr-pic"
+          and fn_r["file"] == "generated:12:3: section.c" and fn_r["code"] == "driver.fn-addr-nopie"
+          and fa_j == ["lean-cc: generated\npart.c" + fa_] and fn_j == ["lean-cc: generated\npart.c" + fn_]
+          and collect.driver_refusal(fa_j[0])["file"] == "generated\npart.c"
+          # (Their endings alone, a name's fragment, are no refusal.)
+          and collect.join_refusals(["lean-cc: x which lean-cc does not emit yet (#859) [driver.fn-addr-pic]", "lean-cc: b.c" + fa_])
+          == ["lean-cc: x which lean-cc does not emit yet (#859) [driver.fn-addr-pic]\nlean-cc: b.c" + fa_])
     jm_ = collect.join_refusals(["lean-cc: first", "part (as of sizeof), which is discarded [driver.folded-rem]", "lean-cc: other.c" + loc_])
     check("join_refusals: a located refusal's ending without a location in the middle of a name is no end",
           jm_ == ["lean-cc: first\npart (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc: other.c" + loc_])
@@ -5056,6 +7290,63 @@ try:
     check("collect: a lean-cc link that reports a panic has failed, even with an executable; the panic is kept",
           r26["link"] == "failed" and r26["status"] == "link-failed" and "run" not in r26
           and any("PANIC at X.y" in x for x in c26["programs"][0]["other_errors"]))
+    # A lean-cc link refused by the non-PIE guard (Driver/FnAddr.lean,
+    # linkNoPieRefusal): a refusal with its code, credited to pic.
+    nopie_ = ("lean-cc: wc.c:5:3: the address of 'putchar', a function with external linkage no lean-cc C unit of "
+              "the link defines, taken by a unit linked into a non-PIE executable (-no-pie), is outside the verified "
+              "subset (...) a PIE takes a shared library's function's address through the GOT, which lean-cc does not "
+              "emit yet (#859) [driver.fn-addr-nopie]")
+    _, c41 = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                         f'echo "{nopie_}" >&2; exit 1\n', "c41.json")
+    p41 = c41["programs"][0]
+    r41 = p41["results"]["lean-cc"]["-O1"]
+    d41 = [d for d in p41.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
+    check("collect: a lean-cc link that ends in a coded driver refusal (the non-PIE guard) is a refusal, its code kept and credited to pic",
+          r41["link"] == "failed" and r41["status"] == "refused" and len(d41) == 1 and d41[0].get("line") == 5
+          and not any(nopie_ in x for x in p41.get("other_errors", []))
+          and set(gen.reasons(p41, gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]))
+          == {"pic"})
+    # ... and one whose location a `#line` name holding a newline split
+    # (C17 6.10.4): the refusal read from the joined record, and neither
+    # piece kept under the other messages.
+    nopie2_ = nopie_.replace("lean-cc: wc.c:5:3: ", "", 1)
+    _, c42 = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                         f'echo "lean-cc: generated" >&2; echo "part.c:5:3: {nopie2_}" >&2; exit 1\n', "c42.json")
+    p42 = c42["programs"][0]
+    d42 = [d for d in p42.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
+    check("collect: a link refusal a #line name split over lines is one refusal, and no piece of it is another message",
+          p42["results"]["lean-cc"]["-O1"]["status"] == "refused" and len(d42) == 1 and d42[0].get("line") == 5
+          and not any("generated" in x or "part.c:5:3" in x for x in p42.get("other_errors", [])))
+    # ... and one whose second piece looks like a panic (`#line 5
+    # "generated\nPANIC: worker.c"`): the record is read first, so it is
+    # still the refusal, not a failure of the link.
+    _, c43 = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                         f'echo "lean-cc: generated" >&2; echo "PANIC: worker.c:5:3: {nopie2_}" >&2; exit 1\n',
+                         "c43.json")
+    p43 = c43["programs"][0]
+    d43 = [d for d in p43.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
+    check("collect: a split link refusal whose second piece looks like a panic is still the refusal",
+          p43["results"]["lean-cc"]["-O1"]["status"] == "refused" and len(d43) == 1
+          and not any("worker.c" in x for x in p43.get("other_errors", [])))
+    # A replayed unit's failure the link wraps, quoting another code (an
+    # overflow refusal, or a nested hidden-library one): a failed link,
+    # not a refusal, and the failure kept among the other messages
+    # (fn-ptr F3a's twenty-sixth review).
+    for tag, quoted in (("overflow", "lean-cc: wc.c: an arithmetic overflow check is outside the verified subset "
+                                     "(...) [driver.overflow]"),
+                        ("hidden", "lean-cc: wc.c: memset would be hidden (...) [driver.hidden-library]"),
+                        ("nopie", "lean-cc: wc.c:5:3: the address of 'putchar', a function with external linkage this "
+                                  "unit only declares, taken in a non-PIE compile, is outside the verified subset "
+                                  "(...) [driver.fn-addr-nopie]")):
+        wrapped = f"lean-cc: wc: the unit wc.c (compiled in /x) cannot be recompiled for the linked-image check: {quoted}"
+        _, cw = run_collect('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
+                            f'echo "{wrapped}" >&2; exit 1\n', f"cw-{tag}.json")
+        pw = cw["programs"][0]
+        rw = pw["results"]["lean-cc"]["-O1"]
+        check(f"collect: a link that wraps a replayed unit's quoted [{tag}] refusal has failed, not refused, the failure kept",
+              rw["link"] == "failed" and rw["status"] == "link-failed"
+              and not [x for x in pw.get("diagnostics", []) if x.get("unit") == "link"]
+              and any("cannot be recompiled" in x for x in pw.get("other_errors", [])))
     # An executable that removes itself: the checked run passes, the first timed run cannot start.
     gone = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
             'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
@@ -5243,6 +7534,11 @@ try:
           and gen.bench_key(dict(cc="gcc", cflags=["-O1"])) is None)
     with open(os.path.join(ROOT, "bench", "results", "gcc-O1.json")) as f:
         g1 = json.load(f)
+    # As a file of an older bench/run.py records it (only the compiler
+    # option variables removed): the Lua and search-path cases below add
+    # what they need.
+    g1["protocol"]["unset_env"] = list(br.UNSET_ENV)
+    g1["host"].pop("note", None)  # (the note's own cases are below)
 
     def variant(**kw):
         d_ = json.loads(json.dumps(g1))
@@ -5263,6 +7559,186 @@ try:
             paths.append(path)
         return gen.load_bench(benchfiles + paths)
     base_key, lean_key = ("gcc", "-O1"), ("lean-cc", "-O1")
+    # --- bench_sized (programs.toml): bench-sized builds of a row's source --
+    check("bench_sized: programs.toml links each bench-sized classic (bench/run.py CLASSIC_SIZED) to its own row",
+          gen.load_bench_sized() == {n_: [n_] for n_ in br.CLASSIC_SIZED} and len(br.CLASSIC_SIZED) == 24)
+    bs_rows_ = os.path.join(work, "bs-programs.toml")
+
+    def bs_load_(row_):
+        with open(bs_rows_, "w", encoding="utf-8") as f:
+            f.write('[[program]]\nname = "rgb"\ntitle = "t"\nkind = "classic"\nrecord = "repo"\n'
+                    'root = "scripts/tracker/classics"\nsrcs = ["rgb.c"]\nlink = true\nrun = true\n' + row_)
+        try:
+            return gen.load_bench_sized(bs_rows_)
+        except gen.DataError as e:
+            return str(e)
+    bs_err_ = {k_: bs_load_(v_) for k_, v_ in (
+        ("ok", 'bench_sized = ["rgb"]\n'), ("unknown", 'bench_sized = ["no-such-workload"]\n'),
+        ("other source", 'bench_sized = ["words"]\n'), ("also bench", 'bench_sized = ["rgb"]\nbench = ["rgb"]\n'),
+        ("not a list", 'bench_sized = "rgb"\n'), ("empty", "bench_sized = []\n"))}
+    check("bench_sized: a name bench/run.py's table does not have is a data error, as are a workload of another "
+          "source, a row that also has bench, and a value that is not a non-empty list of names",
+          bs_err_["ok"] == {"rgb": ["rgb"]}
+          and "bench_sized names no-such-workload, not a bench/run.py workload" in bs_err_["unknown"]
+          and "workload words is not a build of the row's own repository source" in bs_err_["other source"]
+          and "has both bench and bench_sized" in bs_err_["also bench"]
+          and all("is not a list of workload names" in bs_err_[k_] for k_ in ("not a list", "empty")))
+    # A row with a theorem and bench_sized: its own build keeps the theorem,
+    # and its ratios are the bench-sized workload's, labelled with its
+    # defines (index and program page).
+    bs_prog_ = theoremrows.programs(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))["rgb"]
+    bs_ap_ = collect.Program(bs_prog_, br, "/c/bench")
+    bs_defs_, bs_red_ = collect.published_defs(bs_ap_)
+    bs_p_ = dict(results["programs"][1], name="rgb", kind="classic", record="repo", bench=[],
+                 units=[collect.display_path(x_, bs_ap_.roots) for x_ in bs_ap_.srcs], defs=bs_defs_,
+                 defs_redacted=bs_red_, unit_sha256=[collect.file_sha256(x_) for x_ in bs_ap_.srcs],
+                 build=bs_ap_.describe())
+    bs_thms_ = gen.load_theorems()
+    bs_wl_ = {w_["name"]: w_ for w_ in br.WORKLOADS}["rgb"]
+    bs_rec_ = dict(g1["workloads"]["fib"], build_id=br.build_id(bs_wl_), args=br.recorded_args(bs_wl_))
+    bs_inputs_ = dict(g1["protocol"]["inputs"], repo=br.input_fingerprints()["repo"])
+    bs_base_ = dict(g1, workloads={"rgb": bs_rec_}, protocol=dict(g1["protocol"], inputs=bs_inputs_))
+    bs_lean_ = variant(workloads={"rgb": dict(bs_rec_, runtime=dict(bs_rec_["runtime"],
+                                                                     median=2 * bs_rec_["runtime"]["median"]))},
+                       protocol=dict(g1["protocol"], inputs=bs_inputs_))
+    bs_bb_ = bset_of(bs_lean_)
+    bs_bb_[base_key] = {"runtime": [bs_base_], "size": [bs_base_]}
+    bs_out_ = os.path.join(work, "bs-out")
+    gen.generate(dict(results, programs=[bs_p_]), bs_bb_, ubs, rules, bs_out_, thms=bs_thms_,
+                 sized={"rgb": ["rgb"]})
+    with open(os.path.join(bs_out_, "index.html"), encoding="utf-8") as f:
+        bs_index_ = f.read()
+    with open(os.path.join(bs_out_, "p", "rgb.html"), encoding="utf-8") as f:
+        bs_page_ = f.read()
+    bs_unsized_ = os.path.join(work, "bs-out-none")
+    gen.generate(dict(results, programs=[bs_p_]), bs_bb_, ubs, rules, bs_unsized_, thms=bs_thms_, sized={})
+    with open(os.path.join(bs_unsized_, "index.html"), encoding="utf-8") as f:
+        bs_index0_ = f.read()
+    check("bench_sized: a row with a theorem and a bench-sized workload keeps its theorem (its own build), and "
+          "shows the workload's ratio labelled with its defines on the index and its program page; without "
+          "bench_sized, the same row and files show no ratio",
+          gen.theorem_of(bs_thms_, dict(bs_p_, bench_sized=["rgb"])) is not None
+          and gen.bench_ratio(bs_bb_, lean_key, base_key, "rgb", True) == 2.0
+          and "bench-sized: -DRGB_REPEAT=33000" in bs_index_ and "2.00×" in bs_index_
+          and gen.theorem_cell(gen.theorem_of(bs_thms_, bs_p_), dict(results, programs=[bs_p_]), gen.REPO_URL)
+          in bs_index_
+          and "Bench-sized workloads" in bs_page_ and "rgb (bench-sized: -DRGB_REPEAT=33000)" in bs_page_
+          and "Theorem" in bs_page_
+          and "bench-measured-rgb" in bs_index_
+          and "bench-sized: -DRGB_REPEAT=33000" not in bs_index0_ and "bench-measured-rgb" not in bs_index0_)
+    # The loader's other data errors (each refused row as its own file).
+    bs_two_ = ('[[program]]\nname = "rgb2"\ntitle = "t"\nkind = "classic"\nrecord = "repo"\n'
+               'root = "scripts/tracker/classics"\nsrcs = ["rgb.c"]\nlink = true\nrun = true\n'
+               'bench_sized = ["rgb"]\n')
+    bs_plain_ = dict(bs_wl_, name="rgb-plain", defs=[])
+    gen.bench_run().WORKLOADS.append(bs_plain_)
+    try:
+        bs_err2_ = {k_: bs_load_(v_) for k_, v_ in (
+            ("twice", 'bench_sized = ["rgb", "rgb"]\n'), ("bench empty", 'bench_sized = ["rgb"]\nbench = []\n'),
+            ("defs", 'bench_sized = ["rgb"]\ndefs = ["-DX=1"]\n'),
+            ("repo_srcs", 'bench_sized = ["rgb"]\nrepo_srcs = ["scripts/tracker/classics/words.c"]\n'),
+            ("own build", 'bench_sized = ["rgb-plain"]\n'), ("two owners", 'bench_sized = ["rgb"]\n' + bs_two_),
+            ("row input", 'bench_sized = ["rgb-plain"]\nstdin = "scripts/tracker/classics/wc.input"\n'),
+            ("bad srcs", 'bench_sized = ["rgb"]\nargs = true\n'))}
+    finally:
+        gen.bench_run().WORKLOADS.remove(bs_plain_)
+    check("bench_sized: a workload named twice or by two rows, a row with the key bench (even empty) or a "
+          "build other than its one source or operands not of their type, and a workload that is the row's own "
+          "build and run (an input of the row's alone sizes nothing), are data errors",
+          "names a workload twice" in bs_err2_["twice"]
+          and "has both bench and bench_sized" in bs_err2_["bench empty"]
+          and "its build is not its one source alone (defs)" in bs_err2_["defs"]
+          and "its build is not its one source alone (repo_srcs)" in bs_err2_["repo_srcs"]
+          and all("is not the row's own build sized by defines, arguments or standard input alone" in bs_err2_[k_]
+                  for k_ in ("own build", "row input"))
+          and "is not of its type" in bs_err2_["bad srcs"]
+          and "bench_sized workload rgb is also rgb's" in bs_err2_["two owners"])
+    # Attached only to a collected row of the workload's own source.
+    check("bench_sized: a collected row whose recorded unit is another source, or that has a workload of its "
+          "own, gets no bench-sized workload",
+          gen.sized_row(bs_p_, {"rgb": ["rgb"]})
+          and not gen.sized_row(dict(bs_p_, units=["scripts/tracker/classics/words.c"]), {"rgb": ["rgb"]})
+          and not gen.sized_row(dict(bs_p_, units=bs_p_["units"] * 2), {"rgb": ["rgb"]})
+          and not gen.sized_row(dict(bs_p_, bench=["rgb"]), {"rgb": ["rgb"]}))
+    bs_def_ = os.path.join(work, "bs-out-default")
+    gen.generate(dict(results, programs=[bs_p_]), bs_bb_, ubs, rules, bs_def_, thms=bs_thms_)
+    with open(os.path.join(bs_def_, "index.html"), encoding="utf-8") as f:
+        bs_index_def_ = f.read()
+    with open(os.path.join(bs_def_, "p", "rgb.html"), encoding="utf-8") as f:
+        bs_page_def_ = f.read()
+    bs_other_ = os.path.join(work, "bs-out-other")
+    gen.generate(dict(results, programs=[dict(bs_p_, units=["scripts/tracker/classics/words.c"])]), bs_bb_, ubs,
+                 rules, bs_other_, thms=bs_thms_, sized={"rgb": ["rgb"]})
+    with open(os.path.join(bs_other_, "index.html"), encoding="utf-8") as f:
+        bs_index_other_ = f.read()
+    check("bench_sized: without sized=, generate links programs.toml's bench-sized workloads (the index labels "
+          "the ratio, the program page shows it); a row of another recorded unit shows none",
+          "bench-sized: -DRGB_REPEAT=33000" in bs_index_def_ and "bench-measured-rgb" in bs_index_def_
+          and "2.00×" in bs_page_def_.split("Bench-sized workloads", 1)[-1]
+          and "rgb (bench-sized: -DRGB_REPEAT=33000)" in bs_page_def_
+          and '<span class="small sized-label">bench-sized: -DRGB_REPEAT=33000</span>' in bs_index_def_
+          and "bench-sized: -DRGB_REPEAT=33000" not in bs_index_other_
+          and "bench-measured-rgb" not in bs_index_other_)
+    with open(os.path.join(ROOT, "scripts", "tracker", "static", "tracker.css"), encoding="utf-8") as f:
+        bs_css_ = re.search(r"(?m)^\.sized-label \{([^}]*)\}", f.read())
+    check("tracker.css: a bench-sized ratio's label wraps in its ratio cell (the cells are nowrap)",
+          bs_css_ is not None and "white-space: normal" in bs_css_.group(1)
+          and "overflow-wrap: anywhere" in bs_css_.group(1) and "max-width" in bs_css_.group(1))
+    # Files recording a build other than the current table's: the ratio is
+    # labelled as such, without the table's sizing.
+    bs_bb2_ = {k_: {kd_: [dict(f_, workloads=dict(f_["workloads"], rgb=dict(f_["workloads"]["rgb"],
+                                                                           build_id="0" * 64)))
+                          if "rgb" in (f_.get("workloads") or {}) else f_ for f_ in fs_]
+                    for kd_, fs_ in v_.items()} for k_, v_ in bs_bb_.items()}
+    check("bench_sized: a ratio from files recording another build than the table's is labelled as not the "
+          "table's sizing",
+          gen.ratio_sized_label(bs_bb_, base_key, "rgb", True) == "bench-sized: -DRGB_REPEAT=33000"
+          and gen.bench_ratio(bs_bb2_, lean_key, base_key, "rgb", True) == 2.0
+          and gen.ratio_sized_label(bs_bb2_, base_key, "rgb", True) == gen.OTHER_BUILD_LABEL
+          and gen.ratio_sized_label(bs_bb2_, base_key, "rgb", False) == gen.OTHER_BUILD_LABEL)
+    # A runtime needs the same standard input on both sides, and the table's.
+    bs_wc_ = {w_["name"]: w_ for w_ in br.WORKLOADS}["wc"]
+    bs_wcrec_ = dict(g1["workloads"]["fib"], build_id=br.build_id(bs_wc_), args=br.recorded_args(bs_wc_),
+                     stdin=gen.recipe_stdin("wc"))
+
+    def bs_wc_bb_(lean_stdin_, base_stdin_):
+        lean_ = variant(workloads={"wc": dict(bs_wcrec_, stdin=lean_stdin_)},
+                        protocol=dict(g1["protocol"], inputs=bs_inputs_))
+        bb_ = bset_of(lean_)
+        bb_[base_key] = {"runtime": [dict(g1, workloads={"wc": dict(bs_wcrec_, stdin=base_stdin_)},
+                                          protocol=dict(g1["protocol"], inputs=bs_inputs_))], "size": []}
+        return bb_
+    bs_one_ = dict(gen.recipe_stdin("wc"), repeat=1)
+    check("pair_problem: a runtime needs the same standard input on both sides, and the current table's",
+          gen.recipe_stdin("wc") == {"file": "scripts/tracker/classics/wc.input", "repeat": 90000}
+          and gen.pair_problem(bs_wc_bb_(gen.recipe_stdin("wc"), gen.recipe_stdin("wc")),
+                               lean_key, base_key, "wc", True) is None
+          and gen.pair_problem(bs_wc_bb_(bs_one_, gen.recipe_stdin("wc")), lean_key, base_key, "wc", True)
+          == "different standard input"
+          and gen.pair_problem(bs_wc_bb_(bs_one_, bs_one_), lean_key, base_key, "wc", True)
+          == "different standard input"
+          and gen.pair_problem(bs_wc_bb_(None, None), lean_key, base_key, "wc", True)
+          == "different standard input")
+    # A data error in programs.toml's bench_sized: the CLI exits 1 and
+    # writes no page.
+    bs_res_ = os.path.join(work, "bs-results.json")
+    with open(bs_res_, "w", encoding="utf-8") as f:
+        json.dump(dict(results, programs=[bs_p_]), f)
+    bs_cli_out_ = os.path.join(work, "bs-out-cli")
+    bs_saved_ = gen.load_bench_sized
+
+    def bs_bad_(path=None):
+        raise gen.DataError("programs.toml: rgb: bench_sized names no-such-workload, not a bench/run.py workload")
+    gen.load_bench_sized = bs_bad_
+    bs_cerr_ = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(bs_cerr_), contextlib.redirect_stdout(io.StringIO()):
+            bs_rc_ = gen.main(["--results", bs_res_, "--out", bs_cli_out_])
+    finally:
+        gen.load_bench_sized = bs_saved_
+    check("bench_sized: a data error in programs.toml makes generate.py exit 1, naming it, and write no page",
+          bs_rc_ == 1 and "bench_sized names no-such-workload" in bs_cerr_.getvalue()
+          and not os.path.exists(bs_cli_out_))
     bb = bset_of(variant(host=dict(libc_release=None)))
     bb[base_key] = {"runtime": [dict(g1, host=dict(g1["host"], libc_release=None))], "size": []}
     check("pair_problem: a host field recorded as null on both sides matches nothing",
@@ -5302,10 +7778,115 @@ try:
               == "inputs not recorded (no fingerprint of tests/MANIFEST)"
               and gen.bench_ratio(bb, lean_key, base_key, "coremark", True) is None)
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(
-        g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/lua/x.lua": "0" * 64})))))
-    check("pair_problem: a repository input that differs is named, not blamed on tests/MANIFEST",
-          gen.pair_problem(bb, lean_key, base_key, "coremark", True)
-          == "different repository inputs (re-measure with the same bench/lua/x.lua)")
+        g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/lua/tables.lua": "0" * 64})))))
+    check("pair_problem: a repository input the workload reads that differs is named, not blamed on tests/MANIFEST, "
+          "and does not stop a workload that does not read it",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "different repository inputs (re-measure with the same bench/lua/tables.lua)"
+          and gen.pair_problem(bb, lean_key, base_key, "coremark", True) is None)
+    # One file only with a fingerprint of an input the workload does not
+    # read: compared; with an include option in the flags, every
+    # repository input counts.
+    bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=dict(
+        g1["protocol"]["inputs"], repo=dict(g1["protocol"]["inputs"]["repo"], **{"bench/libs/bcon-aes.c": "1" * 64})))))
+    check("pair_problem: a fingerprint one file has of an input the workload does not read neither stops nor "
+          "allows the comparison; with an include option, every repository input is compared",
+          gen.pair_problem(bb, lean_key, base_key, "coremark", True) is None
+          and gen.pair_problem(bb, lean_key, base_key, "embench-md5sum", True) is None
+          and gen.pair_repo_inputs(g1, dict(g1, cflags=["-O1", "-I", "x"]), "coremark") == gen.repo_inputs()
+          and gen.pair_repo_inputs(g1, g1, "coremark") == [])
+    lua_ue_ = dict(g1["protocol"], unset_env=["CCC_OVERRIDE_OPTIONS", "CL", "_CL_", "LUA_INIT", "LUA_INIT_5_4"])
+    bb = bset_of(variant(protocol=lua_ue_))
+    bb[base_key] = {"runtime": [g1], "size": []}  # the base without the record
+    bb_lua_ok_ = gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+    bb[base_key] = {"runtime": [dict(g1, protocol=lua_ue_)], "size": []}
+    check("pair_problem: a Lua runtime is compared only when both files record Lua's startup variables removed "
+          "(sizes and other workloads regardless)",
+          bb_lua_ok_ == "Lua's startup code (LUA_INIT) not recorded as removed"
+          and gen.pair_problem(bb, lean_key, base_key, "lua-tables", True) is None
+          and gen.pair_problem(bset_of(variant(protocol=lua_ue_)), lean_key, base_key, "lua-tables", False) is None
+          and gen.pair_problem(bset_of(variant(protocol=lua_ue_)), lean_key, base_key, "coremark", True) is None)
+    check("pair_problem: a file whose flags add an include or library search path is not compared (the files "
+          "those select are not recorded)",
+          all(gen.pair_problem(bset_of(variant(cflags=["-O1", fl_])), lean_key, base_key, "coremark", True)
+              == "include or library search flags (the files they select are not recorded)"
+              for fl_ in ("-Ibench/libs", "-L/x", "-lfoo"))
+          and gen.pair_problem(bset_of(variant(ldflags=["-L/x"])), lean_key, base_key, "coremark", True)
+          == "include or library search flags (the files they select are not recorded)")
+    bad_ue_ = dict(g1["protocol"], unset_env=5)
+    bb = bset_of(variant(protocol=lua_ue_))
+    bb[base_key] = {"runtime": [dict(g1, protocol=bad_ue_)], "size": []}
+    check("pair_problem: a malformed unset_env is no record of Lua's startup variables removed (not a crash), and "
+          "a Clang file with one is not shown",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "Lua's startup code (LUA_INIT) not recorded as removed"
+          and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=dict(unset_env=5),
+                                 cc_version="clang version 18.1.8", cflags=["--no-default-config", "-O2"],
+                                 ldflags=[])) is None)
+    # The Lua startup rule follows the workload's recipe, not a file's label.
+    nosuite_ = json.loads(json.dumps(g1))
+    for w_ in nosuite_["workloads"].values():
+        w_.pop("suite", None)
+    # Both sides lose the label; the control records the variables removed on both.
+    bb = bset_of(dict(nosuite_, cc="lean-cc", cc_version="lean-cc 0.1.0"))
+    bb[base_key] = {"runtime": [nosuite_], "size": []}
+    nosuite_ue_ = dict(nosuite_, protocol=lua_ue_)
+    bb_ue_ = bset_of(dict(nosuite_ue_, cc="lean-cc", cc_version="lean-cc 0.1.0"))
+    bb_ue_[base_key] = {"runtime": [nosuite_ue_], "size": []}
+    check("pair_problem: a Lua workload needs Lua's startup variables recorded removed whatever the files' suite "
+          "labels (and with them recorded on both sides, no label is needed)",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "Lua's startup code (LUA_INIT) not recorded as removed"
+          and gen.pair_problem(bb_ue_, lean_key, base_key, "lua-tables", True) is None)
+    # Malformed noise evidence of another workload, and a spread no float
+    # holds: an explicit reason, not a crash.
+    badrt_ = json.loads(json.dumps(g1))
+    badrt_["workloads"]["hanoi"]["runtime"] = [1]
+    hugesp_ = json.loads(json.dumps(g1))
+    hugesp_["workloads"]["hanoi"]["runtime"]["rel_spread"] = 10**400
+    for t_, f_ in (("runtime [1]", badrt_), ("spread 10**400", hugesp_)):
+        bb = bset_of(dict(f_, cc="lean-cc", cc_version="lean-cc 0.1.0"))
+        rg_ = gen.ratio_grade(bb, lean_key, base_key, "fib", True)
+        check(f"ratio_grade: another workload's malformed noise evidence ({t_}) is a reason, not a crash",
+              "lean-cc -O1: no spread recorded for hanoi" in rg_)
+    # A negative spread ((max - min) / median never is), of the compared
+    # workload or another, on the new or the base side: no evidence of quiet.
+    for wn_ in ("fib", "hanoi"):
+        neg_ = json.loads(json.dumps(g1))
+        neg_["workloads"][wn_]["runtime"]["rel_spread"] = -0.2
+        quiet_ok_ = gen.ratio_grade(bset_of(dict(g1, cc="lean-cc", cc_version="lean-cc 0.1.0")),
+                                    lean_key, base_key, "fib", True)
+        rg_new_ = gen.ratio_grade(bset_of(dict(neg_, cc="lean-cc", cc_version="lean-cc 0.1.0")),
+                                  lean_key, base_key, "fib", True)
+        rg_base_ = gen.ratio_grade(bset_of(neg_), lean_key, base_key, "fib", True)
+        check(f"ratio_grade: a negative spread of {wn_} is invalid evidence, on either side",
+              f"lean-cc -O1: an invalid spread recorded for {wn_} (-0.2)" in rg_new_
+              and f"gcc -O1: an invalid spread recorded for {wn_} (-0.2)" in rg_base_
+              and not any("invalid spread" in r_ for r_ in quiet_ok_))
+    # Sizes: the search-path record counts; host load and noise do not.
+    bb = bset_of(variant(host=dict(loadavg_start=[3.0, 3.0, 3.0])))
+    bb[base_key] = {"runtime": [], "size": [g1]}  # the base without the record
+    rg_size_ = gen.ratio_grade(bb, lean_key, base_key, "fib", False)
+    check("ratio_grade: a size ratio is marked for the search-path record alone (not host load or noise)",
+          rg_size_ == ["lean-cc -O1: compiler search-path environment not recorded as removed",
+                       "gcc -O1: compiler search-path environment not recorded as removed"])
+    # A host note alone (a quiet host, low spreads, the search-path record):
+    # both a runtime and a size ratio are marked, for the note.
+    full_ue_ = dict(g1["protocol"], unset_env=br.UNSET_ENV + br.RUN_UNSET_ENV + br.SEARCH_UNSET_ENV)
+    quiet_g1_ = json.loads(json.dumps(g1))
+    quiet_g1_.update(protocol=full_ue_, host=dict(g1["host"], loadavg_start=[0.5] * 3, loadavg_end=[1.0] * 3))
+    for w_ in quiet_g1_["workloads"].values():
+        if isinstance(w_.get("runtime"), dict):
+            w_["runtime"]["rel_spread"] = 0.01
+    noted_ = dict(quiet_g1_, cc="lean-cc", cc_version="lean-cc 0.1.0",
+                  host=dict(quiet_g1_["host"], note="the dev host"))
+    bb = bset_of(noted_)
+    bb[base_key] = {"runtime": [quiet_g1_], "size": [quiet_g1_]}
+    check("ratio_grade: a host note alone marks a runtime and a size ratio, for the note; without it, neither",
+          gen.ratio_grade(bb, lean_key, base_key, "fib", True) == ["lean-cc -O1: measured on the dev host"]
+          and gen.ratio_grade(bb, lean_key, base_key, "fib", False) == ["lean-cc -O1: measured on the dev host"]
+          and gen.ratio_grade(bset_of(dict(noted_, host=quiet_g1_["host"])) | {base_key: bb[base_key]},
+                              lean_key, base_key, "fib", True) == [])
     bb = bset_of(variant(protocol={k: v for k, v in g1["protocol"].items() if k != "inputs"}))
     check("pair_problem: a file without input fingerprints says so",
           gen.pair_problem(bb, lean_key, base_key, "coremark", True) == "inputs not recorded")
@@ -5318,9 +7899,11 @@ try:
                                                 if k != "bench/lua/tables.lua"})
     bb = bset_of(variant(protocol=dict(g1["protocol"], inputs=one_)))
     bb[base_key] = {"runtime": [dict(g1, protocol=dict(g1["protocol"], inputs=one_))], "size": []}
-    check("pair_problem: both files missing the same repository input's fingerprint compare nothing",
-          gen.pair_problem(bb, lean_key, base_key, "coremark", True)
-          == "inputs not recorded (no fingerprint of bench/lua/tables.lua)")
+    check("pair_problem: both files missing the same fingerprint of a repository input the workload reads compare "
+          "nothing, and do not stop a workload that does not read it",
+          gen.pair_problem(bb, lean_key, base_key, "lua-tables", True)
+          == "inputs not recorded (no fingerprint of bench/lua/tables.lua)"
+          and gen.pair_problem(bb, lean_key, base_key, "coremark", True) is None)
     check("bench_key: lean-cc and clang recognised",
           gen.bench_key(dict(cc="/x/lean-cc", cc_argv=["/x/lean-cc"], cflags=["-O1"], ldflags=[])) == ("lean-cc", "-O1")
           and gen.bench_key(dict(cc="clang", cc_argv=["clang"], protocol=UE_, cc_version="clang version 18.1.8",
@@ -5369,8 +7952,12 @@ try:
         runpy_ = f.read()
     check("bench/run.py: clears CCC_OVERRIDE_OPTIONS, CL and _CL_ before any compiler runs, and records them "
           "(protocol.unset_env)",
-          'UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]' in runpy_ and "unset_env=list(UNSET_ENV)," in runpy_
-          and re.search(r"def main\(\):\n    for v in UNSET_ENV:\n        os\.environ\.pop\(v, None\)\n", runpy_))
+          'UNSET_ENV = ["CCC_OVERRIDE_OPTIONS", "CL", "_CL_"]' in runpy_
+          and 'RUN_UNSET_ENV = ["LUA_INIT", "LUA_INIT_5_4"]' in runpy_
+          and "unset_env=UNSET_ENV + RUN_UNSET_ENV + SEARCH_UNSET_ENV," in runpy_
+          and re.search(r"def main\(\):\n    for v in UNSET_ENV \+ RUN_UNSET_ENV \+ SEARCH_UNSET_ENV:\n"
+                        r"        os\.environ\.pop\(v, None\)\n",
+                        runpy_))
     check("other_flags: Clang's --no-default-config, in cflags or ldflags, is not a flag difference from lean-cc's",
           gen.other_flags(dict(cflags=["--no-default-config", "-O2", "-Wall"], ldflags=["--no-default-config"]))
           == gen.other_flags(dict(cflags=["-O1", "-Wall"], ldflags=[])))
@@ -5458,7 +8045,7 @@ for dirpath_, _, files_ in os.walk(os.path.join(ROOT, "Driver")):
                 uses_[(rel_, u_)] = uses_.get((rel_, u_), 0) + 1
 refusal_src_ = open(os.path.join(ROOT, "Driver", "Refusal.lean"), encoding="utf-8").read()
 code_names_ = dict(re.findall(r'^  \| \.([A-Za-z]+) => "([a-z0-9-]+)"$', refusal_src_, re.M))
-# The refusal codes (13, used at 17 sites): where each code is used, and how
+# The refusal codes (14, used at 20 sites): where each code is used, and how
 # often.
 USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "overflowCheck"): 1,
@@ -5470,10 +8057,9 @@ USES_ = {(os.path.join("Driver", "Frontend.lean"), "overflow"): 2,
          (os.path.join("Driver", "Frontend.lean"), "hiddenSysdef"): 3,
          (os.path.join("Driver", "Frontend.lean"), "alignofFunction"): 1,
          (os.path.join("Driver", "Frontend.lean"), "alignofAssign"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "stmtExprDecl"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "stmtExprAttr"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "alignofExpr"): 1,
-         (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1}
+         (os.path.join("Driver", "Frontend.lean"), "alignofComma"): 1,
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrPic"): 2,
+         (os.path.join("Driver", "FnAddr.lean"), "fnAddrNoPie"): 1}
 check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose codes are collect.py's"
       + (f" (outside it: {codeless_})" if codeless_ else "")
       + ("" if uses_ == USES_ else f" (uses: {sorted(uses_.items())})"),
@@ -5481,9 +8067,9 @@ check("Driver/: 'outside the verified subset' only in Driver/Refusal.lean, whose
                                         "foldedRem": "folded-rem", "boolInit": "bool-init",
                                         "visibility": "visibility", "hiddenLibrary": "hidden-library",
                                         "hiddenSysdef": "hidden-sysdef", "alignofFunction": "alignof-function",
-                                        "alignofAssign": "alignof-assign", "stmtExprDecl": "stmt-expr-decl",
-                                        "stmtExprAttr": "stmt-expr-attr", "alignofExpr": "alignof-expr",
-                                        "alignofComma": "alignof-comma"}
+                                        "alignofAssign": "alignof-assign",
+                                        "alignofComma": "alignof-comma",
+                                        "fnAddrPic": "fn-addr-pic", "fnAddrNoPie": "fn-addr-nopie"}
       and sorted(code_names_.values()) == sorted(collect.DRIVER_REFUSAL_CODES)
       and uses_ == USES_
       and f'{PHRASE_}{{after}} [driver.{{code.name}}]"' in refusal_src_)
@@ -5494,9 +8080,9 @@ dcodes_ = {"driver." + c_ for c_ in collect.DRIVER_REFUSAL_CODES}
 DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "driver.folded-rem": "driver",
              "driver.bool-init": "driver", "driver.visibility": "pic", "driver.hidden-library": "pic",
              "driver.hidden-sysdef": "pic", "driver.alignof-function": "gnu-ext",
-             "driver.alignof-assign": "gnu-ext", "driver.stmt-expr-decl": "gnu-ext", "driver.stmt-expr-attr": "gnu-ext",
-             "driver.alignof-expr": "frontend",
-             "driver.alignof-comma": "driver"}
+             "driver.alignof-assign": "gnu-ext",
+             "driver.alignof-comma": "driver",
+             "driver.fn-addr-pic": "pic", "driver.fn-addr-nopie": "pic"}
 
 
 def dcode_rule_ok_(c_):
@@ -5510,14 +8096,13 @@ check("unblockers.toml: each driver code is named by its own rule, under its unb
       + (f" (rules: {sorted(c_ for c_ in dcodes_ if not dcode_rule_ok_(c_))})"
          if not all(dcode_rule_ok_(c_) for c_ in dcodes_) else ""),
       set(DCODE_UB_) == dcodes_ and all(dcode_rule_ok_(c_) for c_ in dcodes_))
-# The located refusals of issues #980 and #997, composed from Driver/Frontend.lean
+# The located refusals of issue #980, composed from Driver/Frontend.lean
 # as subsetRefusal prints them, with a `#line` name holding a newline (C17
 # 6.10.4) and one holding `:4:8: `: joined into one record, a refusal under
 # its code, at the position of the presumed name, not the name's colons.
 fe_src_ = open(os.path.join(ROOT, "Driver", "Frontend.lean"), encoding="utf-8").read()
 gf_ok_ = True
-for ctor_, code_ in (("alignofFunction", "alignof-function"), ("alignofAssign", "alignof-assign"),
-                     ("stmtExprDecl", "stmt-expr-decl"), ("stmtExprAttr", "stmt-expr-attr")):
+for ctor_, code_ in (("alignofFunction", "alignof-function"), ("alignofAssign", "alignof-assign")):
     m_ = re.search(r'subsetRefusal \.' + ctor_ + r' \(toString pos\) "((?:[^"\\]|\\.)*)" "((?:[^"\\]|\\.)*)"\)', fe_src_)
     if m_ is None:
         gf_ok_ = False
@@ -5532,7 +8117,7 @@ for ctor_, code_ in (("alignofFunction", "alignof-function"), ("alignofAssign", 
               and r_.get("line") == 30 and r_.get("col") == 10
               and c_.get("file") == "part:4:8: generated.c" and c_.get("line") == 30
               and bool(collect.LOCATED_ONLY_END.search(msg_)))
-check("collect: the GNU-fold refusals (#980, #997), under a #line name with a newline or with ':4:8: ', are one "
+check("collect: the GNU-fold refusals (#980), under a #line name with a newline or with ':4:8: ', are one "
       "located refusal each, under its code", gf_ok_)
 # The overflow check's refusal quotes a located diagnostic (sysvoid.c in
 # tests/run.sh, at -std=c17): it is the driver's refusal, under its own
@@ -5580,7 +8165,7 @@ else:
             os.makedirs(ltmp_)
             lr_ = procgroup.run_group([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
                                        "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none", "--levels=-O1",
-                                       "--run-reps", "1", "--only", ",".join(list(DEMOS) + LEAN_OK), "--out", lout_],
+                                       "--run-reps", "1", "--only", ",".join(list(DEMOS) + LEAN_OK + LEAN_LIB_OK), "--out", lout_],
                                       3600, input=None, text=True, tmpdir=ltmp_,
                                       taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT},
                                       env=dict(os.environ, TMPDIR=ltmp_))
@@ -5603,12 +8188,16 @@ else:
                       if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) != "same"}
             check("demos through lean-cc: the former demos lean-cc now compiles still compile at -O1 and run as gcc's"
                   + ("" if not notok_ else f": {notok_}"), not notok_)
+            libbad_ = {n_: (got_.get(n_), runs_.get(n_)) for n_ in LEAN_LIB_OK
+                       if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) is not None}
+            check("demos through lean-cc: the former library-unit demos (trace.c) compile at -O1 with their "
+                  "compile-only settings, not run" + ("" if not libbad_ else f": {libbad_}"), not libbad_)
             badw_ = {p_["name"]: p_.get("witness") for p_ in lres_["programs"]
                      if p_.get("witness") != DEMOS.get(p_["name"], (None, None))[1]}
             check("demos through lean-cc: each collected row carries its declared witness"
                   + ("" if not badw_ else f": {badw_}"), not badw_)
             check("demos through lean-cc: each is refused at -O1 for its witness alone"
-                  + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(list(DEMOS) + LEAN_OK))
+                  + ("" if not off_ else f": {off_}"), not off_ and sorted(got_) == sorted(list(DEMOS) + LEAN_OK + LEAN_LIB_OK))
             # The general refusal of a call without a prototype, as lean-cc
             # prints it (knr-arity.c), is classified functions: a change of
             # its text cannot move such refusals to unclassified unseen.
@@ -5619,6 +8208,35 @@ else:
                   + ("" if kd_ else f": {kr_.stderr[-300:]!r}"),
                   kr_.returncode == 1 and bool(kd_)
                   and all(gen.classify(d_["code"], d_["message"], rules_d_) == "functions" for d_ in kd_))
+            # And the refusal of a call without a prototype through a
+            # function pointer (knr-indirect.c, Slice.unprotoIndirectMsg)
+            # is classified fn-ptr.
+            ki_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "tests", "intake", "reject", "knr-indirect.c")],
+                                 capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=ltmp_))
+            kid_ = [d_ for d_ in collect.parse_diagnostics(ki_.stderr, lean=True)[0] if d_["code"] == "slice.call"]
+            check("demos through lean-cc: knr-indirect.c's slice.call refusal, as lean-cc prints it, is classified fn-ptr"
+                  + ("" if kid_ else f": {ki_.stderr[-300:]!r}"),
+                  ki_.returncode == 1 and bool(kid_)
+                  and all(gen.classify(d_["code"], d_["message"], rules_d_) == "fn-ptr" for d_ in kid_))
+            # fn-ptr F3e's live refusals, as lean-cc prints them: the
+            # parameter-merge refusal (N2, slice.function) is fn-ptr's,
+            # and every refusal of a 23-pointer call through `void (*)()`
+            # (its slice.call and bounds.params) is unclassified, the
+            # 22-pointer one being admitted.
+            for fx_, code_, want_ in (("fnptr-unproto-param-merge", "slice.function", ["fn-ptr"]),
+                                      ("fnptr-unproto-many-args", None, ["unclassified"])):
+                # The N2 refusal itself (checkProtoParams' message), not
+                # only checkRedeclShape's of the same code.
+                fr_ = subprocess.run([lean_cc_, "-fsyntax-only", os.path.join(ROOT, "tests", "intake", "reject", fx_ + ".c")],
+                                     capture_output=True, text=True, timeout=600, env=dict(os.environ, TMPDIR=ltmp_))
+                fd_ = [d_ for d_ in collect.parse_diagnostics(fr_.stderr, lean=True)[0] if code_ is None or d_["code"] == code_]
+                n2_ = code_ is None or any("but with different slice types" in d_["message"] for d_ in fd_)
+                codes_ = sorted(d_["code"] for d_ in fd_)
+                check(f"demos through lean-cc: {fx_}.c's refusals, as lean-cc prints them, are each classified {want_}"
+                      + ("" if fd_ else f": {fr_.stderr[-300:]!r}"),
+                      fr_.returncode == 1 and bool(fd_) and n2_
+                      and (code_ is not None or codes_ == ["bounds.params", "slice.call"])
+                      and all(gen.classify_all(d_["code"], d_["message"], rules_d_) == want_ for d_ in fd_))
             nowit_ = sorted(u_ for u_ in ubs_d_ if u_ not in no_demo_ and not lust_[u_]["only"])
             check("demos through lean-cc: every unblocker but those with no_demo is some program's only blocker"
                   + ("" if not nowit_ else f" (none for: {nowit_})"), not nowit_)
@@ -6062,11 +8680,10 @@ try:
               and "curl" not in script_ and "wget" not in script_ and script_.count("gh api") == 4)
 finally:
     shutil.rmtree(nb, ignore_errors=True)
-check("tracker.yml: no workflow-level concurrency; builds are grouped by revision (no run cancels another "
-      "revision's); deployments one at a time (group `pages`), never cancelled",
+check("tracker.yml: no workflow-level concurrency; builds one at a time in one group, whatever the "
+      "revision, a running build never cancelled; deployments one at a time (group `pages`), never cancelled",
       not re.search(r"(?m)^concurrency:", wf)
-      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-build-\$\{\{ "
-                    r"github\.event\.workflow_run\.head_sha \|\| github\.sha \}\}\n\s+cancel-in-progress: true",
+      and re.search(r"concurrency:\n\s+group: \$\{\{ github\.workflow \}\}-build\n\s+cancel-in-progress: false\n",
                     job_text["build"])
       and re.search(r"(?m)^    concurrency:\n      group: pages\n      cancel-in-progress: false\n    (?! )",
                     job_text.get("deploy", "")))
@@ -6154,12 +8771,12 @@ check("classify: a pointer conversion no typed rule claims is unclassified",
                    "is outside the slice", rules) == "unclassified")
 # A conversion between pointer types with a float or double pointee
 # counts under floats, not also the pointer fallback's unclassified (the
-# messages lean-cc gives for Lua, glibc-libm and sqlite3-shell; the check
-# takes pointer conversions of slice types, 'void *' included), and an
+# messages lean-cc gave for Lua, glibc-libm and sqlite3-shell before #869
+# and #870 admitted those pointers: historical inputs), and an
 # initialiser of a subobject of a type refused for its own reason under
 # that type's unblocker, not also the catch-all's aggregates (linux-lib's
 # lib/sort.c:296). Each single-feature type gets its own unblocker alone;
-# a type naming two features keeps both (volatile double); a pointer
+# a volatile double pointee is volatile's alone (#1034); a pointer
 # conversion with no typed cause is still the pointer fallback's,
 # unclassified since void-ptr was retired (linux-lib's identity cast,
 # before #808), and a structure subobject still aggregates.
@@ -6171,60 +8788,160 @@ check("classify_all: a float or double pointee conversion is floats only; a type
       and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to const void")) == ["floats"]
       and ca_("slice.conv", PCONV_.format("pointer to float", "pointer to char")) == ["floats"]
       and ca_("slice.conv", PCONV_.format("pointer to double", "pointer to char")) == ["floats"]
-      and ca_("slice.conv", PCONV_.format("pointer to volatile double", "pointer to void")) == ["floats", "volatile"]
+      and ca_("slice.conv", PCONV_.format("pointer to volatile double", "pointer to void")) == ["volatile"]
       and ca_("slice.conv", PCONV_.format("pointer to long double", "pointer to void")) == ["unsupported"]
       and ca_("slice.conv", PCONV_.format("pointer to double _Complex", "pointer to void")) == ["complex"]
       and ca_("slice.conv", "a cast of 'pointer to char' to its own type (an identity pointer cast) is outside "
               "the slice") == ["unclassified"]
+      and ca_("slice.conv", "a cast of 'pointer to a function type' to its own type (an identity cast of a pointer "
+              "to a function) is outside the slice (#808 admits the identity casts of object pointers only) until a later stage of fn-ptr F3b (#712)") == ["fn-ptr"]
       and ca_("slice.init", SUBINIT_.format("pointer to a function type")) == ["fn-ptr"]
       and ca_("slice.init", SUBINIT_.format("double")) == ["floats"]
       and ca_("slice.init", SUBINIT_.format("long double")) == ["unsupported"]
       and ca_("slice.init", SUBINIT_.format("unsigned __int128")) == ["unsupported"]
       and ca_("slice.init", SUBINIT_.format("long double _Complex")) == ["unsupported"]
-      and ca_("slice.init", SUBINIT_.format("volatile double")) == ["floats", "volatile"]
+      and ca_("slice.init", SUBINIT_.format("volatile double")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("float _Complex")) == ["complex"]
       and ca_("slice.init", SUBINIT_.format("an enumerated type")) == ["enums-abi"]
       and ca_("slice.init", SUBINIT_.format("volatile int")) == ["volatile"]
       and ca_("slice.init", SUBINIT_.format("_Atomic int")) == ["atomics"]
       and ca_("slice.init", SUBINIT_.format("a structure or union type")) == ["aggregates"])
+# #1034 (Codex #1016 round 4): floats is credited for a refused floating
+# type, not for a float or double beside a volatile pointee, an array
+# shape, or the words listing what the slice takes. Some messages are
+# lean-cc's at this revision, from source (marked "source"); the others
+# are classifier inputs in the intake's templates, synthetic or from the
+# floats-off path (the variadic double). A pointer with a volatile pointee
+# converted to _Bool or an integer, one with an atomic pointee converted
+# to _Bool or another pointer, and a subobject initialiser of a pointer to
+# a volatile type, are volatile's (atomics') alone; a bit-field's integer
+# converted to double, or computed in, is aggregates'; an incomplete or
+# zero-length array of float or double, or of pointers to them, is
+# aggregates' (one of positive fixed length in every dimension, of slice
+# elements, is in); a refused
+# operation names the type it is computed in, so one in long double is
+# unsupported's, one in a complex type complex's and one in double
+# floats'; the variadic double stays floats'; and the static fold whose
+# result is not unique (#1036) is floats'. The new wording is that of the
+# four arithmetic refusals of checkNode (unary, arithmetic, compound
+# assignment, '++'/'--'; a _Bool compound assignment has its own); the
+# 'double' arithmetic and 'float' '++' strings are synthetic controls.
+CONV_ = "a {} from '{}' to '{}' is outside the slice (only conversions between integer and floating types, not to _Bool)"
+TOBOOL_ = ("a conversion to _Bool from '{}' to '_Bool' is outside the slice (only from an integer, floating or pointer "
+           "type of the slice to _Bool)")
+OP_ = "{} computed in type '{}', outside integer arithmetic and floating + - * /"
+check("classify_all: #1034, floats only for a refused floating type",
+      # source: _Bool g(const volatile double *p) { return p; }
+      ca_("slice.conv", TOBOOL_.format("pointer to const volatile double")) == ["volatile"]
+      and ca_("slice.conv", CONV_.format("cast", "pointer to const volatile double",
+                                         "pointer to const volatile double")) == ["volatile"]
+      # source: unsigned long f(const volatile double *p) { return (unsigned long)p; }
+      and ca_("slice.conv", "a pointer-to-integer conversion from 'pointer to const volatile double' to 'unsigned long' "
+              "is outside the slice (only from a pointer to an object type of the slice to an integer type of the slice "
+              "other than _Bool)") == ["volatile"]
+      and ca_("slice.conv", CONV_.format("cast", "a structure or union type", "int")) == ["aggregates"]
+      and ca_("slice.conv", CONV_.format("conversion as if by assignment", "long double", "double")) == ["unsupported"]
+      and ca_("slice.init", SUBINIT_.format("pointer to const volatile double")) == ["volatile"]
+      and ca_("slice.init", SUBINIT_.format("_Atomic double")) == ["atomics"]
+      # source: static const double x = 0.0 / 0.0;
+      and ca_("slice.init", "the initialiser of the global 'x' folds a floating-point operation whose result is "
+              "not unique, outside the slice") == ["floats"]
+      # source: extern double *a[]; double **f(void) { return a; }
+      and ca_("slice.type", ty_.format("array of pointer to double")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of const pointer to float")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("pointer to array of pointer to pointer to double")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of pointer to volatile double")) == ["volatile"]
+      and ca_("slice.type", ty_.format("array of pointer to a function type")) == ["fn-ptr"]
+      # source: int f(void) { struct S { double (*p)[]; } s = {0}; return s.p == 0; }
+      and ca_("slice.init", SUBINIT_.format("pointer to array of double")) == ["aggregates"]
+      and ca_("slice.init", SUBINIT_.format("pointer to array of pointer to float")) == ["aggregates"]
+      # source: double *f(void (*p)(void)) { return (double *)p; }
+      and ca_("slice.conv", PCONV_.format("pointer to a function type", "pointer to double")) == ["fn-ptr"]
+      # source: int f(void) { struct S { int v; } floating; return 0; } (a name, not a floating type)
+      and ca_("slice.init", "'floating' in 'f' is a structure (or an array of them) without an initialiser whose "
+              "address the function never takes, that it never assigns to and that has no alignment specifier (the "
+              "intake classes it register-like, C17 6.3.2.1p2); such an object needs an initialiser in this step")
+      == ["aggregates"]
+      and ca_("slice.conv", TOBOOL_.format("pointer to _Atomic double")) == ["atomics"]
+      # source: double f(double x) { struct S { unsigned long b:40; } s = {1}; return s.b + x; } (and x * s.b, signed)
+      and ca_("slice.conv", CONV_.format("usual arithmetic conversion", "unsigned 40-bit integer (of a bit-field)",
+                                         "double")) == ["aggregates"]
+      and ca_("slice.conv", CONV_.format("usual arithmetic conversion", "40-bit integer (of a bit-field)",
+                                         "double")) == ["aggregates"]
+      # source: struct S { unsigned long b:40; } s = {1}; s.b += 1; s.b++;
+      and ca_("slice.expr", OP_.format("a compound assignment", "unsigned 40-bit integer (of a bit-field)")) == ["aggregates"]
+      and ca_("slice.expr", "'++' or '--' computed in type 'unsigned 40-bit integer (of a bit-field)', outside integer "
+              "and floating arithmetic") == ["aggregates"]
+      and ca_("slice.conv", PCONV_.format("pointer to _Atomic double", "pointer to double")) == ["atomics"]
+      # source: int f(void) { double _Complex z = 1.0; int x = 1; return x += z; }
+      and ca_("slice.expr", OP_.format("a compound assignment", "double _Complex")) == ["complex"]
+      and ca_("slice.type", ty_.format("array of const double")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of float")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of array of const double")) == ["aggregates"]
+      and ca_("slice.type", ty_.format("array of volatile double")) == ["volatile"]
+      # abbreviated (the floats-off variadic message)
+      and ca_("slice.type", "a variadic argument of 'printf' has type 'double', outside the slice (only the integer "
+              "types other than __int128, and pointers to slice types)") == ["floats"]
+      and ca_("slice.expr", OP_.format("a compound assignment", "long double")) == ["unsupported"]
+      and ca_("slice.expr", OP_.format("an arithmetic operator", "long double")) == ["unsupported"]
+      and ca_("slice.expr", OP_.format("an arithmetic operator", "double _Complex")) == ["complex"]
+      and ca_("slice.expr", OP_.format("an arithmetic operator", "double")) == ["floats"]
+      and ca_("slice.expr", "a unary operator computed in type 'long double', outside integer arithmetic and "
+              "floating negation") == ["unsupported"]
+      and ca_("slice.expr", "'++' or '--' computed in type 'long double', outside integer and floating "
+              "arithmetic") == ["unsupported"]
+      and ca_("slice.expr", "'++' or '--' computed in type 'float', outside integer and floating "
+              "arithmetic") == ["floats"])
 # The real programs and their backlog (docs/TRACKER.md, Packages, *Real
-# programs*): each record a tool record with its licence and evidence,
-# used by a row and named in the docs; the rows with a driver are linked
-# and run, the others compiled only.
+# programs*): each record with its licence and evidence, used by a row (or
+# by a library workload a row is the build of) and named in the docs; the
+# library rows that lean-cc compiles are the builds of the library
+# workloads (bench/run.py LIBRARIES), linked and run; the others are
+# compiled only, from tool records.
 REAL_RECORDS = ["b-con-crypto", "wjcryptlib", "siphash", "blake2", "monocypher", "tiny-aes", "tiny-regex",
                 "heatshrink", "jsmn", "branchless-utf8", "sha-2"]
+LIB_RECORDS = {"b-con-crypto", "wjcryptlib", "tiny-aes", "branchless-utf8", "sha-2", "zlib"}
 with open(os.path.join(ROOT, "tests", "MANIFEST"), encoding="utf-8") as f:
     mtext_ = f.read()
 prow0_ = {p_["name"]: p_ for p_ in progs_}
-real_rows_ = [p_ for p_ in progs_ if p_.get("record") in REAL_RECORDS or p_["name"] == "zlib-adler32"]
+libw_ = {w_["name"]: w_ for w_ in br.WORKLOADS if w_["suite"] == "Libraries"}
+real_rows_ = [p_ for p_ in progs_ if p_.get("record") in REAL_RECORDS or p_["name"] in libw_]
 with open(os.path.join(ROOT, "docs", "TRACKER.md"), encoding="utf-8") as f:
     rdoc_ = f.read()
-check("real programs: each record is a tool record with a licence and its evidence, used by a row, named in the docs",
-      all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
+check("real programs: each record has a licence and its evidence, is used by a row or a library workload, is named "
+      "in the docs, and is a bench record if and only if a library workload uses it",
+      all(manifest_.get(r_, {}).get("kind") == ("bench" if r_ in LIB_RECORDS else "tool")
+          and manifest_[r_].get("licence")
           and re.search(rf"(?ms)^\[{re.escape(r_)}\]\n(?:(?!^\[).)*^licence-evidence:[ \t]*\S", mtext_)
-          and any(p_.get("record") == r_ for p_ in progs_) and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS))
-# The nine rows that compile, link and run, each pinned to its record and
-# its driver; every other real row is compiled only.
-RUN_ROWS = {"bcon-md5": ("b-con-crypto", "crypto/md5-driver.c"), "bcon-sha1": ("b-con-crypto", "crypto/sha1-driver.c"),
-            "bcon-sha256": ("b-con-crypto", "crypto/sha256-driver.c"),
-            "bcon-md2": ("b-con-crypto", "crypto/md2-driver.c"),
-            "bcon-arcfour": ("b-con-crypto", "crypto/arcfour-driver.c"),
-            "bcon-base64": ("b-con-crypto", "crypto/base64-driver.c"),
-            "bcon-rot13": ("b-con-crypto", "crypto/rot-13-driver.c"),
-            "wjcrypt-aes": ("wjcryptlib", "crypto/wjaes-driver.c"),
-            "zlib-adler32": ("zlib", "zlib-adler32/driver.c")}
-check("real programs: the nine runnable rows, each with its record and driver, linked and run; the rest compile only",
-      all(n_ in prow0_ and prow0_[n_].get("record") == r_ and prow0_[n_].get("link") is True
-          and prow0_[n_].get("run") is True
-          and prow0_[n_].get("repo_srcs") == ["scripts/tracker/packages/" + d_]
-          for n_, (r_, d_) in RUN_ROWS.items())
-      and all(not p_.get("link") and not p_.get("run") for p_ in real_rows_ if p_["name"] not in RUN_ROWS)
-      and len([p_ for p_ in real_rows_ if p_["name"] not in RUN_ROWS]) == 20)
-check("real programs: a row with a driver of ours is linked and run; a row without one is compiled only",
-      len(real_rows_) >= 29
-      and all(bool(p_.get("link")) == bool(p_.get("run")) == any("-driver.c" in x_ or x_.endswith("/driver.c")
-                                                                   for x_ in p_.get("repo_srcs", []))
-              for p_ in real_rows_))
+          and (any(p_.get("record") == r_ for p_ in progs_) or any(w_["record"] == r_ for w_ in libw_.values()))
+          and f"`[{r_}]`" in rdoc_ for r_ in REAL_RECORDS)
+      and {w_["record"] for w_ in libw_.values()} == LIB_RECORDS)
+# Each library workload's translation units from its record, by name.
+LIB_TUS_ = {
+    "bcon-md5": ["md5.c"], "bcon-sha1": ["sha1.c"], "bcon-sha256": ["sha256.c"], "bcon-md2": ["md2.c"],
+    "bcon-arcfour": ["arcfour.c"], "bcon-base64": ["base64.c"], "bcon-rot13": ["rot-13.c"], "bcon-aes": ["aes.c"],
+    "bcon-blowfish": ["blowfish.c"], "wjcrypt-aes": ["WjCryptLib_Aes.c"],
+    "wjcrypt-aes-modes": ["WjCryptLib_Aes.c", "WjCryptLib_AesCbc.c", "WjCryptLib_AesCtr.c", "WjCryptLib_AesOfb.c"],
+    "wjcrypt-md5": ["WjCryptLib_Md5.c"], "wjcrypt-rc4": ["WjCryptLib_Rc4.c"], "wjcrypt-sha256": ["WjCryptLib_Sha256.c"],
+    "wjcrypt-sha512": ["WjCryptLib_Sha512.c"], "tiny-aes": ["aes.c"], "amosnier-sha256": ["sha-256.c"],
+    "branchless-utf8": [],  # header-only: the driver includes utf8.h
+    "zlib-adler32": ["adler32.c"],
+}
+check("real programs: the nineteen library rows are each the build of the library workload of its name (its "
+      "record's sources, as listed here, and the driver bench/libs/<name>.c), linked and run; every other real row "
+      "is compiled only",
+      len(libw_) == 19 and set(libw_) == set(LIB_TUS_)
+      and all(n_ in prow0_ and prow0_[n_].get("bench") == [n_] and prow0_[n_].get("run") is True
+              and not {"record", "root", "srcs", "repo_srcs", "driver_calls"} & set(prow0_[n_])
+              and libw_[n_]["targets"] is False
+              and libw_[n_]["srcs"][-1] == ("repo", f"bench/libs/{n_}.c")
+              and all(s_[0] == "cache" and s_[1].startswith(libw_[n_]["record"] + "/") for s_ in libw_[n_]["srcs"][:-1])
+              and [os.path.basename(s_[1]) for s_ in libw_[n_]["srcs"][:-1]] == LIB_TUS_[n_]
+              and os.path.isfile(os.path.join(ROOT, "bench", "libs", f"{n_}.c"))
+              for n_ in libw_)
+      and all(not p_.get("link") and not p_.get("run") and not p_.get("bench")
+              for p_ in real_rows_ if p_["name"] not in libw_)
+      and len([p_ for p_ in real_rows_ if p_["name"] not in libw_]) == 10)
 # Each package row as docs/TRACKER.md, *Packages*, describes it.
 prow_ = {p_["name"]: p_ for p_ in progs_}
 LEAN_ROWS = {"lean-binarytrees": "binarytrees", "lean-deriv": "deriv", "lean-rbmap": "rbmap"}
@@ -6300,6 +9017,27 @@ check("programs.toml: nauty-dreadnaut-dense is nauty-dreadnaut's build, linked a
                                                 for l_ in (f'"dense nauty, {t_}:\\n"', "> /dev/null x ->", f"o z {w_}")]
       + ["q"]
       and "| `nauty-dreadnaut-dense` | `[nauty]` |" in rdoc_)
+# The same build and script at WORDSIZE 64, MAXN 0 (no MAXN): its 121-vertex
+# graphs are two setwords a row (m = 2), so nauty refines them with refine,
+# not refine1 (m = 1). The orders are read from the script's graph6 headers
+# (formats.txt's N(n)), so the row cannot lose its multiword graphs unseen.
+def G6_ORDER_(s_):
+    if s_[0] != "~":
+        return ord(s_[0]) - 63
+    if s_[1] != "~":
+        return ((ord(s_[1]) - 63) << 12) | ((ord(s_[2]) - 63) << 6) | (ord(s_[3]) - 63)
+    return None
+dred_orders_ = [G6_ORDER_(re.sub(r"\s", "", g_)) for g_ in re.findall(r"(?m)^\(([^)]*)\)", dred_text_.decode())]
+check("programs.toml: nauty-dreadnaut-dense-w64's script has three 121-vertex graphs, two setwords a row at WORDSIZE 64, then three"
+      " of 16 vertices, one setword",
+      dred_orders_ == [121, 121, 121, 16, 16, 16]
+      and [((n_ - 1) >> 6) + 1 for n_ in dred_orders_] == [2, 2, 2, 1, 1, 1])
+check("programs.toml: nauty-dreadnaut-dense-w64 is nauty-dreadnaut-dense with WORDSIZE 64 and no MAXN, on the same script",
+      {k_: v_ for k_, v_ in prow_["nauty-dreadnaut-dense-w64"].items() if k_ not in ("name", "title", "defs")}
+      == {k_: v_ for k_, v_ in prow_["nauty-dreadnaut-dense"].items() if k_ not in ("name", "title", "defs")}
+      and prow_["nauty-dreadnaut-dense-w64"]["defs"] == ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
+      and not any(d_.startswith("-DMAXN") for d_ in prow_["nauty-dreadnaut-dense-w64"]["defs"])
+      and "| `nauty-dreadnaut-dense-w64` | `[nauty]` |" in rdoc_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
               "d_polyse.c", "d_scan.c", "d_sky.c", "d_sprite.c", "d_surf.c", "d_vars.c", "d_zpoint.c", "draw.c",
@@ -6307,7 +9045,7 @@ QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c",
               "net_main.c", "net_none.c", "nonintel.c", "pr_cmds.c", "pr_edict.c", "pr_exec.c", "r_aclip.c",
               "r_alias.c", "r_bsp.c", "r_draw.c", "r_edge.c", "r_efrag.c", "r_light.c", "r_main.c", "r_misc.c",
               "r_part.c", "r_sky.c", "r_sprite.c", "r_surf.c", "r_vars.c", "sbar.c", "screen.c", "snd_null.c",
-              "sv_main.c", "sv_move.c", "sv_phys.c", "sv_user.c", "sys_null.c", "vid_null.c", "view.c", "wad.c",
+              "sv_main.c", "sv_move.c", "sv_phys.c", "sv_user.c", "sys_null.c", "vid_null.c", "wad.c",
               "world.c", "zone.c", "net_vcr.c"]
 # Each row reads the record docs/TRACKER.md's table gives it.
 check("programs.toml: each package row uses the record docs/TRACKER.md gives it",
@@ -6318,7 +9056,7 @@ check("programs.toml: each package row uses the record docs/TRACKER.md gives it"
       and manifest_.get("sqlite", {}).get("kind") == "bench")
 # Every repository file a package row names exists (its own sources,
 # include directories, generation script and input).
-prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "nauty-dreadnaut-dense", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
+prepo_ = [(n_, f_) for n_ in ("nauty-geng", "nauty-dreadnaut", "nauty-dreadnaut-dense", "nauty-dreadnaut-dense-w64", "quake", "glibc-libm", "sqlite3-shell", "linux-lib",
                               *LEAN_ROWS)
           for f_ in (prow_[n_].get("repo_srcs", []) + prow_[n_].get("repo_incs", [])
                      + prow_[n_].get("gen", [])[:1] + ([prow_[n_]["stdin"]] if prow_[n_].get("stdin") else []))]
@@ -6331,7 +9069,8 @@ check("programs.toml: each package row has all its units, its own files, and lin
       # Quake's sin and cos and the shell's math functions: both link libm.
       and prow_["quake"].get("libs") == ["-lm"] and prow_["sqlite3-shell"].get("libs") == ["-lm"]
       and prow_["quake"]["repo_srcs"] == ["scripts/tracker/packages/quake/chase-unit.c",
-                                          "scripts/tracker/packages/quake/glue.c"]
+                                          "scripts/tracker/packages/quake/glue.c",
+                                          "scripts/tracker/packages/quake/view-unit.c"]
       and prow_["glibc-libm"]["repo_srcs"] == ["scripts/tracker/packages/glibc-libm/driver.c"]
       and prow_["glibc-libm"]["repo_incs"] == ["scripts/tracker/packages/glibc-libm/include"]
       and prow_["linux-lib"]["srcs"] == ["lib/sort.c", "lib/list_sort.c", "lib/crc32.c", "lib/zlib_inflate/inflate.c",
@@ -6341,6 +9080,21 @@ check("programs.toml: each package row has all its units, its own files, and lin
       and "-DCONFIG_64BIT=1" in prow_["linux-lib"]["defs"]
       and all(prow_[n_]["link"] is True for n_ in ("nauty-geng", "glibc-libm", "sqlite3-shell", "linux-lib", *LEAN_ROWS))
       and prow_["sqlite3-shell"]["run"] is True)
+# view-unit.c renames the three names of view.c's
+# `extern int in_forward, in_forward2, in_back;`, two of which (in_forward
+# and in_back) cl_input.c defines with an incompatible type (C17 6.2.7p2):
+# preprocessed with a stand-in view.c holding that line (independent of
+# the package fetch), none of the three names is left.
+with tempfile.TemporaryDirectory(prefix="vcc-tracker-view-") as vstub_:
+    with open(os.path.join(vstub_, "view.c"), "w", encoding="utf-8") as f:
+        f.write("extern\tint\t\t\tin_forward, in_forward2, in_back;\n")
+    vpp_ = subprocess.run(["gcc", "-E", "-P", "-I", vstub_, os.path.join(ROOT, "scripts/tracker/packages/quake/view-unit.c")],
+                          capture_output=True, text=True)
+vtoks_ = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", vpp_.stdout)
+check("programs.toml: view-unit.c renames view.c's in_forward, in_forward2 and in_back",
+      vpp_.returncode == 0
+      and all(n_ not in vtoks_ for n_ in ("in_forward", "in_forward2", "in_back"))
+      and all(n_ in vtoks_ for n_ in ("tracker_view_in_forward", "tracker_view_in_forward2", "tracker_view_in_back")))
 # The Lean-emitted rows' sources are at the toolchain lean-toolchain names.
 with open(os.path.join(ROOT, "lean-toolchain"), encoding="utf-8") as f:
     ltag_ = f.read().strip().split(":", 1)[1]
@@ -6759,5 +9513,65 @@ check("tracker.yml: no job needs stale-prs, which cannot fail the run",
       and "    needs: current\n    if: needs.current.outputs.publish == 'true'\n" in sp_job_)
 
 shutil.rmtree(sp_fix_dir_, ignore_errors=True)
+
+# Where each results file comes from, and whether it is protocol-grade.
+og_b_ = {"date": "2026-12-21T03:30:00Z", "host": {"loadavg_start": [0.5] * 3, "loadavg_end": [1.0] * 3},
+         "source": {"commit": "a" * 40, "clean": True, "run": "https://github.com/o/r/actions/runs/9"}}
+og_ = gen.origin_html(og_b_, "https://github.com/o/r")
+og_busy_ = gen.origin_html(dict(og_b_, host={"loadavg_start": [1.2] * 3, "loadavg_end": [1.0] * 3}), "R")
+og_none_ = gen.origin_html({"date": "d"}, "R")
+og_dev_ = gen.origin_html(dict(og_b_, host=dict(og_b_["host"], note="the dev host")), "R")
+og_devbusy_ = gen.grade_problem(dict(og_b_, host={"loadavg_start": [9.0] * 3, "loadavg_end": [9.0] * 3, "note": "X"}))
+check("generate: a file whose host records a note (bench/run-all.sh: the shared development host) is not "
+      "protocol-grade, the note shown, beside a busy host's load averages; a note that is not text says so",
+      "not protocol-grade" in og_dev_ and "measured on the dev host" in og_dev_
+      and og_devbusy_.startswith("measured on X; load average up to 9.00 at the start")
+      and gen.grade_problem(dict(og_b_, host=dict(og_b_["host"], note=7))) == "a host note that is not text")
+og_evil_ = gen.origin_html(dict(og_b_, source={"commit": "x", "run": "javascript:alert(1)"}), "R")
+check("generate: a results file's origin is its date, its commit and workflow run (linked), and whether its host "
+      "was quiet; an unrecorded source or host says so, and a run that is not a GitHub run URL is not linked",
+      "2026-12-21T03:30:00Z" in og_ and 'href="https://github.com/o/r/commit/' + "a" * 40 + '"' in og_
+      and 'href="https://github.com/o/r/actions/runs/9"' in og_ and "protocol-grade as to the idle rule" in og_
+      and "not protocol-grade" in og_busy_ and "1.20 at the start" in og_busy_
+      and "a commit not recorded" in og_none_ and "not protocol-grade" in og_none_ and "host not recorded" in og_none_
+      and "javascript" not in og_evil_ and "a commit not recorded" in og_evil_)
+check("generate: a workload is compared on the repository inputs it reads (its sources, arguments and headers)",
+      gen.workload_repo_inputs("fib") == ["scripts/tracker/classics/fib.c"]
+      and gen.workload_repo_inputs("bcon-aes") == ["bench/libs/bcon-aes.c", "bench/libs/bench_lib.h"]
+      and gen.workload_repo_inputs("embench-md5sum") == ["bench/embench/harness.c", "bench/embench/support.h"]
+      # tables.lua may load its siblings (LUA_INIT, require): all of them.
+      and gen.workload_repo_inputs("lua-tables") == ["bench/lua/objects.lua", "bench/lua/tables.lua"]
+      and gen.workload_repo_inputs("no-such-workload") == list(br.REPO_INPUTS))
+# The index: the files its runtime columns read, and † on a ratio from a
+# file that is not protocol-grade.
+og_res_ = json.load(open(os.path.join(ROOT, "bench", "results", "lean-cc-O1.json")))
+og_work_ = tempfile.mkdtemp(prefix="og-", dir=os.environ.get("TMPDIR") or "/var/tmp")
+og_dir_ = os.path.join(og_work_, "og-bench")
+os.makedirs(og_dir_, exist_ok=True)
+for n_ in ("gcc-O1", "clang-O1"):
+    shutil.copy(os.path.join(ROOT, "bench", "results", n_ + ".json"), os.path.join(og_dir_, n_ + ".json"))
+og_busy_res_ = dict(og_res_, host=dict(og_res_["host"], loadavg_start=[3.0, 2.0, 1.0]),
+                    source={"commit": "b" * 40, "clean": True, "run": None})
+with open(os.path.join(og_dir_, "lean-cc-O1.json"), "w") as f:
+    json.dump(og_busy_res_, f)
+og_bench_ = gen.load_bench([os.path.join(og_dir_, n_ + ".json") for n_ in ("gcc-O1", "clang-O1", "lean-cc-O1")])
+og_fib_ = {"name": "fib", "bench": ["fib"]}
+og_files_ = gen.index_bench_files_html([og_fib_], og_bench_, "https://github.com/o/r")
+check("generate: the index lists each file its runtime columns read, with its origin",
+      og_files_.count("<li>") == 3 and 'id="runtime-files"' in og_files_ and "not protocol-grade" in og_files_
+      and "/commit/" + "b" * 40 in og_files_)
+# Two files of one name from different directories: each named by its path.
+og_d1_, og_d2_ = os.path.join(og_work_, "first"), os.path.join(og_work_, "second")
+for d_ in (og_d1_, og_d2_):
+    os.makedirs(d_)
+    shutil.copy(os.path.join(ROOT, "bench", "results", "gcc-O1.json"), os.path.join(d_, "gcc-O1.json"))
+og_two_ = gen.load_bench([os.path.join(og_d1_, "gcc-O1.json"), os.path.join(og_d2_, "gcc-O1.json"),
+                          os.path.join(ROOT, "bench", "results", "clang-O1.json")])
+check("generate: results files of one name from different directories are named by their paths; others by name",
+      [b_["_file"] for b_ in og_two_[("gcc", "-O1")]["size"]] == [os.path.join(og_d1_, "gcc-O1.json"),
+                                                                  os.path.join(og_d2_, "gcc-O1.json")]
+      and [b_["_file"] for b_ in og_two_[("clang", "-O1")]["size"]] == ["clang-O1.json"])
+shutil.rmtree(og_work_, ignore_errors=True)
+
 print(f"tracker: {nresults} results")
 sys.exit(1 if fails else 0)

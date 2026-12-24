@@ -34,7 +34,7 @@ section
 variable {L : Linked} (hT : L.target = Target.x86_64_linux)
 include hT
 
-theorem access_tL : accessOf L.target tL = some (.int 8 true, 8) := by rw [hT]; rfl
+theorem access_tL {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tL = some (.int 8 true, 8) := by rw [hT]; rfl
 theorem width_long : L.target.intWidth .long = 64 := by rw [hT]; rfl
 theorem width_int : L.target.intWidth .int = 32 := by rw [hT]; rfl
 
@@ -102,7 +102,7 @@ theorem pureVal_remL (l : List SrcPos) : pureVal (plCtx L u b) M (remL l) = some
 `v = n ≥ 0`: the code of `n`'s last digit. -/
 theorem pureVal_digitL (l : List SrcPos) :
     pureVal (plCtx L u b) M (digitL l) = some (48 + ((n % 10 : Nat) : Int)) := by
-  have hcast : pureVal (plCtx L u b) M (.mk (.conv .cast (remL (l.drop 1)) true false) tI .rvalue l[6]!) =
+  have hcast : pureVal (plCtx L u b) M (.mk (.conv .cast (remL (l.drop 1)) true false []) tI .rvalue l[6]!) =
       some ((n % 10 : Nat) : Int) := by
     rw [pureVal]
     · rw [pureVal_remL hT hc hn]

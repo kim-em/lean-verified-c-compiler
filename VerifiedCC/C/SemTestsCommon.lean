@@ -75,7 +75,7 @@ theorem common_wf : LC2.WF := by
     intro u P hP g hg i hi
     rcases u with _ | _ | u <;> simp [LC2, LOf] at hP <;> subst hP <;> simp [unitOf] at hg <;> subst hg <;>
       simp [gc, gv] at hi
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => rfl⟩
   · intro P hP; simp only [LC2, LOf, List.mem_cons, List.not_mem_nil, or_false] at hP
     rcases hP with rfl | rfl <;> rfl
   all_goals intro s hs'; rw [common_syms, List.mem_singleton] at hs'; subst hs'
@@ -84,7 +84,7 @@ theorem common_wf : LC2.WF := by
   all_goals first | decide | trivial |
     exact ⟨⟨⟨trivial, Linked.compatTy_none (by decide)⟩, trivial, Linked.compatTy_none (by decide)⟩,
       ⟨trivial, Linked.compatTy_none (by decide)⟩, trivial, Linked.compatTy_none (by decide)⟩ |
-    exact ⟨fun _ => .inl (by decide), fun _ => .inl (by decide)⟩ |
+    exact ⟨fun _ => (by unfold DeclTypeOK; decide), fun _ => (by unfold DeclTypeOK; decide)⟩ |
     (intro n hn; simp [gc, gv] at hn) |
     (intro n hn; exact ⟨_, rfl, by simp⟩) |
     exact ⟨⟨fun n n' h h' => by injection h.symm.trans h', fun n n' h h' => by injection h.symm.trans h'⟩,
@@ -373,7 +373,7 @@ volatile one. -/
 theorem common_vol_refused : ¬ LFam.WF := fun h => by
   have hd : LFam.objDecls ⟨none, "c"⟩ = [(0, gF), (1, gF)] := rfl
   obtain ⟨-, -, -, -, n, hn, hal⟩ := h.commons ⟨none, "c"⟩ (by decide) (0, gF) (by rw [hd]; simp) rfl
-  have h16 : objSize LFam.target (LFam.comps 0) gF.type.ty = some 16 := by decide
+  have h16 : objSize LFam.target (LFam.comps 0) (LFam.enums 0) gF.type.ty = some 16 := by decide
   rw [h16] at hn; cases hn
   exact absurd (hal (1, gF) (by rw [hd]; simp) rfl).2 (by decide)
 
@@ -384,22 +384,23 @@ def LArr : Linked := LOf [unitOf #[gcArr] #[], unitOf #[gcArr] #[]]
 
 /-- **The startup block** of two common `_Alignas(16) long c[3];` is the
 kept definition's (`InitBlock.objUnit`): 24 bytes, aligned to 16, the
-units', zero-filled, with no volatile byte. -/
+units', zero-filled, of the kept definition's declared type (which has
+no volatile bit). -/
 theorem common_block {blk : Block} (h : InitBlock LArr ⟨none, "c"⟩ blk) :
-    blk.size = 24 ∧ blk.align = 16 ∧ blk.owner = .unit ∧ blk.volatile = [] ∧
+    blk.size = 24 ∧ blk.align = 16 ∧ blk.owner = .unit ∧ blk.ty = LArr.declTy 0 gcArr.type ∧
       ∀ i, blk.contents i = (List.replicate 24 (.int 0 : AByte)).getD i .undef := by
   have hd : LArr.objDefs ⟨none, "c"⟩ = [(0, gcArr)] := rfl
   cases h with
   | fnUnit hf => cases hf
   | fnEnv hf => exact absurd rfl hf
   | objEnv _ hn => rw [hd] at hn; cases hn
-  | objUnit hu hn hb hs ha _ ho hc hv =>
+  | objUnit hu hn hb hs ha _ ho hc hty =>
     rw [hd] at hu; cases hu
-    have h24 : objSize LArr.target (LArr.comps 0) gcArr.type.ty = some 24 := by decide
+    have h24 : objSize LArr.target (LArr.comps 0) (LArr.enums 0) gcArr.type.ty = some 24 := by decide
     rw [h24] at hn; cases hn
     have hz : initBytes LArr 0 gcArr 24 = some (List.replicate 24 (.int 0 : AByte)) := by
       simp [initBytes, gcArr, gc, gv]
     rw [hz] at hb; cases hb
-    exact ⟨hs, ha, ho, by rw [hv]; decide, hc⟩
+    exact ⟨hs, ha, ho, hty, hc⟩
 
 end VerifiedCC.C.SemTestsCommon

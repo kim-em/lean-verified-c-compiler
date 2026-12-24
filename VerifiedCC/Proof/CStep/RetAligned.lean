@@ -63,10 +63,10 @@ elab "rm_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.rm_store, `VerifiedCC.Proof.CStep.rm_initialise, `VerifiedCC.Proof.CStep.rm_loadAgg,
     `VerifiedCC.Proof.CStep.rm_storeAgg, `VerifiedCC.Proof.CStep.rm_initAgg,
     `VerifiedCC.Proof.CStep.rm_exposeStep, `VerifiedCC.Proof.CStep.rm_exposeClosure,
-    `VerifiedCC.Proof.CStep.rm_revealMore, `VerifiedCC.Proof.CStep.rm_readOK,
+    `VerifiedCC.Proof.CStep.rm_revealMore, `VerifiedCC.Proof.CStep.rm_revealShared, `VerifiedCC.Proof.CStep.rm_readOK,
     `VerifiedCC.Proof.CStep.rm_envOps,
     `VerifiedCC.Proof.CStep.rm_aLoad, `VerifiedCC.Proof.CStep.rm_aStore, `VerifiedCC.Proof.CStep.rm_aRmw, `VerifiedCC.Proof.CStep.rm_aCasFail, `VerifiedCC.Proof.CStep.rm_casWriteBack, `VerifiedCC.Proof.CStep.rm_bfRead, `VerifiedCC.Proof.CStep.rm_bfWrite, `VerifiedCC.Proof.CStep.rm_vaPtrField, `VerifiedCC.Proof.CStep.rm_vaListGet, `VerifiedCC.Proof.CStep.rm_vaListGetFp, `VerifiedCC.Proof.CStep.rm_conv, `VerifiedCC.Proof.CStep.rm_toAbi, `VerifiedCC.Proof.CStep.rm_volAbi, `VerifiedCC.Proof.CStep.rm_toAbiList, `VerifiedCC.Proof.CStep.rm_ofAbi, `VerifiedCC.Proof.CStep.rm_ofAbiList, `VerifiedCC.Proof.CStep.rm_inArgs, `VerifiedCC.Proof.CStep.rmf_allocTls,
-    `VerifiedCC.Proof.CStep.rm_allocLocals, `VerifiedCC.Proof.CStep.rm_enter, `VerifiedCC.Proof.CStep.rm_bindParams, `VerifiedCC.Proof.CStep.rm_toAbiRet, `VerifiedCC.Proof.CStep.rm_ofAbiRet, `VerifiedCC.Proof.CStep.rm_asmShare, `VerifiedCC.Proof.CStep.rm_asmOps, `VerifiedCC.Proof.CStep.rm_asmArgs, `VerifiedCC.Proof.CStep.rm_asmStores,
+    `VerifiedCC.Proof.CStep.rm_allocLocals, `VerifiedCC.Proof.CStep.rm_enter, `VerifiedCC.Proof.CStep.rm_bindParams, `VerifiedCC.Proof.CStep.rm_toAbiRet, `VerifiedCC.Proof.CStep.rm_ofAbiRet, `VerifiedCC.Proof.CStep.rm_extRetVal, `VerifiedCC.Proof.CStep.rm_allocEq, `VerifiedCC.Proof.CStep.rm_asmShare, `VerifiedCC.Proof.CStep.rm_asmOps, `VerifiedCC.Proof.CStep.rm_asmArgs, `VerifiedCC.Proof.CStep.rm_asmStores,
     `VerifiedCC.Proof.CStep.rm_atomicRMWNew, `VerifiedCC.Proof.CStep.rm_atomicSame, `VerifiedCC.Proof.CStep.rm_atomicStep, `VerifiedCC.Proof.CStep.rm_red, `VerifiedCC.Proof.CStep.rm_revealPick, `VerifiedCC.Proof.CStep.rm_redStar, `VerifiedCC.Proof.CStep.rm_volRMW, `VerifiedCC.Proof.CStep.rm_volStep, `VerifiedCC.Proof.CStep.rm_atomicVolStep,
     `VerifiedCC.Proof.CStep.ev_volStep, `VerifiedCC.Proof.CStep.ev_atomicVolStep, `VerifiedCC.Proof.CStep.ev_volRMW,
     `VerifiedCC.Proof.CStep.rm_argStrs, `VerifiedCC.Proof.CStep.rm_argsMem]
@@ -90,8 +90,8 @@ elab "rm_sat" : tactic => withMainContext do
 /-! ### The memory functions keep the masks -/
 
 @[simp] theorem rmf_update (m : Mem) (b blk) : (m.update b blk).retMasks = m.retMasks := rfl
-@[simp] theorem rmf_alloc (m : Mem) (size align ty vol kind owner rl) :
-    (m.alloc size align ty vol kind owner rl).1.retMasks = m.retMasks := rfl
+@[simp] theorem rmf_alloc (m : Mem) (size align ty kind owner rl) :
+    (m.alloc size align ty kind owner rl).1.retMasks = m.retMasks := rfl
 @[simp] theorem rmf_free (m : Mem) (b blk) : (m.free b blk).retMasks = m.retMasks := rfl
 @[simp] theorem rmf_freeAll : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).retMasks = m.retMasks
   | _, [] => rfl
@@ -118,8 +118,7 @@ elab "rm_sat" : tactic => withMainContext do
   | m, R, O, x :: r => by
     unfold Mem.vaInstall; rw [rmf_vaInstall]; split <;> exact rmf_setAt ..
 @[simp] theorem rmf_asmKill (rs) (m : Mem) : (asmKill rs m).retMasks = m.retMasks := rfl
-@[simp] theorem rmf_bindExt (m : Mem) (sym h t knr) : (m.bindExt sym h t knr).retMasks = m.retMasks := rfl
-@[simp] theorem rmf_envView (m : Mem) : m.envView.retMasks = m.retMasks := rfl
+@[simp] theorem rmf_recordExt (m : Mem) (sym h c) : (m.recordExt sym h c).retMasks = m.retMasks := rfl
 @[simp] theorem rmf_allocArg (m : Mem) (size align c a) : (m.allocArg size align c a).1.retMasks = m.retMasks := rfl
 theorem rmf_allocTls {L : Linked} {m m' : Mem} {s b} (h : m.allocTls L s = some (m', b)) : m'.retMasks = m.retMasks := by
   unfold Mem.allocTls at h; cases h' : L.tlsBlockOf s m.clock <;> simp [h'] at h; obtain ⟨rfl, -⟩ := h; rfl
@@ -141,6 +140,8 @@ theorem rm_reveal {m m' : Mem} {b a} (h : Reveal m b m' a) : m'.retMasks = m.ret
 theorem rm_revealDead {m m' : Mem} {p} (h : RevealDead m p m') : m'.retMasks = m.retMasks := by
   cases h <;> rfl
 theorem rm_revealMore {m m' : Mem} (h : RevealMore m m') : m'.retMasks = m.retMasks := by
+  induction h <;> rm_sat <;> rm_close
+theorem rm_revealShared {m m' : Mem} (h : RevealShared m m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
 theorem rm_expose {m m' : Mem} {b a} (h : Expose m b m' a) : m'.retMasks = m.retMasks := by
   cases h; rm_sat; rm_close
@@ -212,7 +213,7 @@ theorem rm_conv {T P} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') :
   induction h <;> rm_sat <;> rm_close
 theorem rm_toAbi {T cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_volAbi {T} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : m'.retMasks = m.retMasks := by
+theorem rm_volAbi {T es} {m m' : Mem} {t v a} (h : VolAbi T es m t v m' a) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
 theorem rm_toAbiList {T cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
@@ -226,6 +227,10 @@ theorem rm_inArgs {L : Linked} {m m' : Mem} {u d body args vs dest} (h : InArgs 
   cases h with
   | scalar _ h => exact rm_ofAbiList h
   | mem _ ha _ _ _ _ _ _ h => rw [rm_ofAbiList h, rm_ofAbi ha]
+theorem rm_allocEq {m m' : Mem} {n al ty kind owner rl b}
+    (h : m.alloc n al ty kind owner rl = (m', b)) : m'.retMasks = m.retMasks := by
+  have := congrArg (fun x => x.1.retMasks) h
+  simp only [rmf_alloc] at this; exact this.symm
 theorem rm_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
     m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
@@ -241,6 +246,13 @@ theorem rm_toAbiRet {L : Linked} {cs es} {m m' : Mem} {t v r} (h : ToAbiRet L cs
 theorem rm_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet L cs es m t r m' v) :
     m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
+theorem rm_extRetVal {L : Linked} {m m' : Mem} {a rt r v} (h : ExtRetVal L m a rt r m' v) :
+    m'.retMasks = m.retMasks := by
+  unfold ExtRetVal at h
+  split at h
+  · obtain ⟨-, _, _, _, _, _, _, _, _, -, -, -, hl, -, rfl, -⟩ := h
+    rw [rmf_free, rm_loadAgg hl]
+  · exact rm_ofAbiRet h
 theorem rm_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') : m'.retMasks = m.retMasks := by
   cases h <;> rm_sat <;> rm_close
 theorem rm_asmOps {A mem rs} {m m' : Mem} {ops} (h : AsmOps A mem rs m ops m') : m'.retMasks = m.retMasks := by
@@ -248,7 +260,7 @@ theorem rm_asmOps {A mem rs} {m m' : Mem} {ops} (h : AsmOps A mem rs m ops m') :
 theorem rm_asmArgs {T cs es} {m m' : Mem} {items ins vals rs ds fps ts roots}
     (h : AsmArgs T cs es m items m' ins vals rs ds fps ts roots) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_asmStores {T} {m m' : Mem} {ds vs} (h : AsmStores T m ds vs m') : m'.retMasks = m.retMasks := by
+theorem rm_asmStores {es : Array LeanCFrontend.Ast.EnumInfo} {T} {m m' : Mem} {ds vs} (h : AsmStores T es m ds vs m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
 
 theorem rm_atomicRMWNew {T P A op} {m m' : Mem} {x y z} (h : AtomicRMWNew T P A op m x y m' z) :
@@ -260,13 +272,13 @@ theorem rm_atomicStep {X r acc r'} {m m' : Mem} (h : AtomicStep X r m acc r' m')
   induction h <;> rm_sat <;> rm_close
 theorem rm_red {X r r'} {m m' : Mem} (h : Red X r m r' m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_revealPick {T r} {m m' : Mem} (h : RevealPick T r m m') : m'.retMasks = m.retMasks := by
+theorem rm_revealPick {es : Array LeanCFrontend.Ast.EnumInfo} {T r} {m m' : Mem} (h : RevealPick T es r m m') : m'.retMasks = m.retMasks := by
   cases h <;> rm_sat <;> rm_close
 theorem rm_redStar {X e e'} {m m' : Mem} (h : RedStar X e m e' m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_volRMW {T P r evs r'} {m m' : Mem} (h : VolRMW T P r m evs r' m') : m'.retMasks = m.retMasks := by
+theorem rm_volRMW {es : Array LeanCFrontend.Ast.EnumInfo} {T P r evs r'} {m m' : Mem} (h : VolRMW T es P r m evs r' m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_volStep {L : Linked} {r ev r'} {m m' : Mem} (h : VolStep L r m ev r' m') : m'.retMasks = m.retMasks := by
+theorem rm_volStep {L : Linked} {a : Act} {r ev r'} {m m' : Mem} (h : VolStep L a r m ev r' m') : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
 theorem rm_atomicVolStep {L : Linked} {a r ev r'} {m m' : Mem} (h : AtomicVolStep L a r m ev r' m') :
     m'.retMasks = m.retMasks := by
@@ -293,19 +305,19 @@ def retCount (log : List Event) : Nat := log.countP retOutB
 as many masks (`Mem.retMasks`) as its trace has returns to the
 environment (`retOut`). The events of a step not yet in the trace
 (`State.emit`) are counted with it. A state with no memory (`wrong`,
-`envWrong`, `halted`, `trapped`) is aligned. -/
+`envWrong`, `halted`, `trapped`, `refused`) is aligned. -/
 def RetAligned : State → List Event → Prop
   | .stmt _ _ _ _ m, log | .expr _ _ _ _ _ m, log | .ret _ _ _ _ m, log | .wait _ m, log =>
     m.retMasks.length = retCount log
   | .emit evs s, log => RetAligned s (log ++ evs)
-  | .wrong, _ | .envWrong, _ | .halted, _ | .trapped, _ => True
+  | .wrong, _ | .envWrong, _ | .halted, _ | .trapped, _ | .refused, _ => True
 
-theorem ev_volStep {L : Linked} {r ev r'} {m m' : Mem} (h : VolStep L r m ev r' m') : retOutB ev = false := by
+theorem ev_volStep {L : Linked} {a : Act} {r ev r'} {m m' : Mem} (h : VolStep L a r m ev r' m') : retOutB ev = false := by
   cases h <;> rfl
 theorem ev_atomicVolStep {L : Linked} {a r ev r'} {m m' : Mem} (h : AtomicVolStep L a r m ev r' m') :
     retOutB ev = false := by
   cases h <;> rfl
-theorem ev_volRMW {T P r evs r'} {m m' : Mem} (h : VolRMW T P r m evs r' m') : retCount evs = 0 := by
+theorem ev_volRMW {es : Array LeanCFrontend.Ast.EnumInfo} {T P r evs r'} {m m' : Mem} (h : VolRMW T es P r m evs r' m') : retCount evs = 0 := by
   cases h <;> rfl
 
 theorem callStep_aligned {L : Linked} {E : EnvSpec} {log e c k a stk m l s}
@@ -367,7 +379,7 @@ theorem cRetAligned_step {L : Linked} {E : EnvSpec} {c l c'} (h : CStep L E c l 
   | mainRet hs _ =>
     have := retAligned_step hs ha
     simp_all [CRetAligned, RetAligned, retOutB]
-  | mainRetUB => trivial
+  | mainRetUB | mainRetCompUB => trivial
 
 theorem cRetAligned_star {L : Linked} {E : EnvSpec} {c c' : CState} {t : List Event}
     (h : Star (closedLTS L E) c t c') (ha : CRetAligned c) : CRetAligned c' := by

@@ -272,9 +272,9 @@ the target of its simulation).
   `NoConflict`/`WriteClash`, indeterminate uses that Lc copies): the
   `SilentBad` disjunct. Also lane A: progress, that the C execution is
   never stuck, for the no-stuck theorem *(proved, `Proof/Progress/*`)*:
-  `C.progress_units` takes `Typed` and `Scoped`
-  (`VerifiedCCSpec/Frontend/Scoped.lean`) of each unit and the startup
-  premise `InitMem`, and excludes `.stuck` from the initial state
+  `C.progress_units` takes `Typed`, `Scoped`
+  (`VerifiedCCSpec/Frontend/Scoped.lean`), `IncomingOK` and `NoSret` of
+  each unit and the startup premise `InitMemUpTo`, and excludes `.stuck` from the initial state
   `(.wait [] m₀, [])`, for the units linked at `Target.x86_64_linux`
   with any profile for each unit (the units' own, `srcOf`'s, in the
   theorems), in `openLTS`; see the statement.
@@ -369,12 +369,15 @@ the target of its simulation).
 * **Statement** (`Proof/Linearise/Correct.lean`, proved):
 
   ```lean
-  theorem Linearise.correct (us : List Lc.Unit) (E : C.EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U) (m₀ : C.Mem) :
+  theorem Linearise.correct (us : List Lc.Unit) (E : C.EnvSpec) (hok : ∀ U ∈ us, Lc.Ok U)
+      (hds : ∀ U ∈ us, U.DynScoped) (m₀ : C.Mem) :
       Refines (Cfg.lts (us.map linearise) E) (.wait [] m₀, []) (Lc.lts us E) (.wait [] m₀, [])
   ```
 
-  For the composition (`Chain.refines`) this adds the premise
-  `∀ U ∈ lcs, Lc.Ok U`, since Theorem 2 has no `Accepted` premise (see
+  For the composition (`Chain.refines`) this adds the premises
+  `∀ U ∈ lcs, Lc.Ok U` and `∀ U ∈ lcs, U.DynScoped` (the latter from
+  `Proof.Lower.lower_dynScoped`, the lowering making no dynamic
+  statement until milestone 9's PR 3), since Theorem 2 has no `Accepted` premise (see
   `RefinesAt` for its premises). The composition takes it from the
   pipeline's check (`Compile.checkLowered`, through `checkLowered_ok`
   and `compileUnit_ok`); independently, `lower p = .ok q → Lc.Ok q` is
@@ -382,8 +385,9 @@ the target of its simulation).
 * **Relation** (`Proof/Linearise/Sim.lean`, `Linearise.Rel`). Equal
   memories; the `Cfg` activation is the `Lc` one (`cact`: same unit,
   linearised function, slot instances and temporaries), and its live
-  instances are the instances of the open scopes of the `Lc`
-  continuation (`Lc.Cont.scopes`); the `Cfg` code is what `go` produced
+  list holds the instances of the dynamic slots on the stack and, in
+  order, those of the open scopes of the `Lc` continuation
+  (`Lc.Cont.scopes`, the `alloca` blocks last; `LR`); the `Cfg` code is what `go` produced
   for the `Lc` statement and continuation (`SI`, `KI`, in
   `Proof/Linearise/Static.lean`), and is the rest of a block of the
   function (`Suffix`); call-stack frames correspond in the same way. The
@@ -685,9 +689,12 @@ the target of its simulation).
   (`Proof/Select/Ok.lean`) for its fields (`blockParams`, `slotRefs`,
   `names`, and `funcs`, each function's `FuncExtra`: `insts`, `terms` and
   `params`). The selected entry block zeroes the
-  registers of the temporaries live at the entry (the flat semantics
-  starts every temporary at zero, `Mx` registers hold anything) before
-  storing the arguments; the relation covers only the function's
+  registers of the temporaries live at the entry but the temp entry
+  parameter (`Cfg.Func.resParam`; the flat semantics starts every other
+  temporary at zero and that one at the first argument, `FTemps.start`;
+  `Mx` registers hold anything), moves the first argument's register
+  into the temp entry parameter's (`resMov`), then stores the other
+  arguments to their slots; the relation covers only the function's
   temporaries, and holds of a flat state that agrees with the
   semantics' on the live ones (SSA.md 5.4, *As implemented*).
 * **Totality.** `Select.ok_of_cfgOk` *(proved, `Proof/Select/Ok.lean`)*:
@@ -853,7 +860,9 @@ freestanding link's `main` check, `CLinkCheck.mainProblem`, refuses
 first; and a link that seems to have discarded every unit it includes
 is refused, `ImageCheck.allDiscarded`), a link that includes none of the
 recorded units (an archive of lean-cc's units of which it took no
-member), or whose kept units have no code or data. In each such executable link
+member), or whose kept units have no code or data (a kept unit whose
+only definitions are common symbols is not one of these: its commons
+are checked, through the link's evidence, docs/design/COMMON-EVIDENCE.md). In each such executable link
 the driver notes on standard error that the check was not run, or
 refuses the link under `-fvcc-require-image-check`; a `-shared` link
 refuses each of these cases, and static and lazy links, outright (any
@@ -891,13 +900,15 @@ one per object, foreign components marked foreign), and the proved
 instance is `LinkedFrom compileObj …` (`compileObj` is `compileUnit`
 with the compiler-side fields forgotten; `Main.linkedFromObj_of` turns
 it into the proofs' `LinkedFromObj` over `compileUnit`); the target
-is `Open.lts (Open.image L st (ifaceOf Target.x86_64_linux units))`
-from `Open.init s₀` (`ifaceOf T units` in the target-parametric
-`RefinesAt` and `SafeAt`, of which the statements are the instances at
-`Target.x86_64_linux`)
+is `Open.lts (Open.image L st F)` from `Open.init s₀`, where
+`S := srcAt T units foreign` is the resolved source (`srcJ T units`
+with the units' commons that a foreign regular definition overrides
+rewritten to retained declarations, `C.Linked.overrideCommons`) and `F := Open.ifaceOf S (units.map (·.1.unitTag))` its interface (in the
+target-parametric `RefinesAt` and `SafeAt`, of which the statements are
+the instances at `Target.x86_64_linux`); the source premise is `S.WF`
 under `Open.LinkLoaded … prof` (`Link.LinkLoaded` and the boundary's
 addresses); the conclusions are stated through the boundary relation
-`abiRel T units L st` (`Abi.EvMatch`), not on equal traces: refinement's
+`abiRel F L st` (`Abi.EvMatch`), not on equal traces: refinement's
 is `RefinesBy (abiRel …)`; no-stuck's, for every target behaviour, a
 source behaviour it improves (`ImprovesBy (abiRel …)`) that is not
 stuck; safety's, a source behaviour that the target's matches
@@ -912,10 +923,10 @@ parameter of `TotalStatement`, proved at two instances:
 `Main.compile_total`) and `TotalWTStatement` (`WellTyped
 Target.x86_64_linux p ∧ InSlice p ∧ Bounds p ∧ Names p`,
 `Main.compile_total_wt`). The source's
-initial state is one of `ImageStart T units L s₀`'s (`∃ c₀, ImageStart T
-units L s₀ c₀ ∧ …`: for a startup memory `m` of the source, `C.InitMem`,
+initial state is one of `ImageStart units S L s₀`'s (`∃ c₀, ImageStart
+units S L s₀ c₀ ∧ …`: for a startup memory `m` of `S`, `C.InitMem`,
 that matches the loaded image, `ImageMem`, the waiting state
-`(.wait [] (pin T units L m), [])` of its pinned form (the image's
+`(.wait [] (pin units S L m), [])` of its pinned form (the image's
 placement recorded), or undefined behaviour from startup if that form's
 initialisers are not defined; so the safety premise asks
 safety of the image-matching starts only;
@@ -926,7 +937,7 @@ undefined behaviour; the target keeps no trace. Theorem 2' assumes the
 intake predicate `Main.Intake` of each unit (`Slice.InSlice ∧
 Frontend.Typed ∧ Proof.Progress.Scoped`), under which lane A proves
 progress (`C.progress_units`); the safe-program corollary assumes `Safe`
-from every image-matching initial state (`ImageStart T units L s₀`). The pipeline checks between
+from every image-matching initial state (`ImageStart units S L s₀`). The pipeline checks between
 passes (`Compile.checkLowered`: `Typed`, `Scoped`, `Lc.Ok`;
 `Compile.checkLinearised`, after milestone 9's second prune,
 `Cfg.prune`: the back end's `ready`, for x86-64 lane D's `ShapeExtra`,
@@ -1038,8 +1049,8 @@ and compatible types of its declarations), a premise on the link
 configuration.
 `E.imageArea` must contain the loaded image's footprint, a premise on
 `E` of all three statements (decision 12, option a: `∀ x,
-Open.footprint L st (ifaceOf Target.x86_64_linux units) x → E.imageArea
-x`, `ifaceOf T units` in `RefinesAt` and `SafeAt`; the footprint is
+Open.footprint L st F x → E.imageArea x`, with `F` the interface of
+the resolved source above; the footprint is
 the stack with the 16 bytes below it (for a shared object,
 `Link.Linked.profile`, the 16 bytes alone), the `.text` hull, our pieces of
 every kind and the symbol table's objects, `Target/X64/Open.lean`): the
@@ -1117,9 +1128,9 @@ requires).
 
 ### How they compose
 
-With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> ls`
-(the middle end, `Compile.middle`), `gs₁ = middles os lcs` (the units
-after each unit's level's passes, `Compile.middleAt`; milestone 8, PR
+With `lcs = lower <$> units`, `ls = linearise <$> lcs`, `gs = ssa <$> (prune <$> ls)`
+(the middle end, `Compile.middle`), `rs` the passes' outputs at each unit's level, `gs₁ = middles os lcs = rs.map prune` (the units
+after each unit's level's passes and the prune, `Compile.middleAt`; milestone 8, PR
 1b-ii-a: the selection, bridge and emission facts are stated over
 `gs₁`), `ms = selUnits (rulesOf os) gs₁`
 (each unit `u` selected with the rules of its own options, `rulesFor` of
@@ -1139,8 +1150,10 @@ Cfg.flatLTS gs₁ FL              ⊑  Cfg.lts gs₁ E            Bridge.correct
                                                             m₀ = pin … m, m from piece 1 (StartMemPiece);
                                                             InitRel of m₀ from Bridge.init
                                                             (Main.bridgeInit_of_pieces)
-Cfg.lts gs₁ E                   ⊑  Cfg.lts gs E             Opt.run_refines  (milestone 8)
-Cfg.lts gs E                    ⊑  Cfg.lts ls E             Ssa.correct      (milestone 7)
+Cfg.lts gs₁ E                   ⊑  Cfg.lts rs E             Prune.prune_refines (milestone 9)
+Cfg.lts rs E                    ⊑  Cfg.lts gs E             Opt.run_refines  (milestone 8)
+Cfg.lts gs E                    ⊑  Cfg.lts (ls.map prune) E Ssa.correct      (milestone 7)
+Cfg.lts (ls.map prune) E        ⊑  Cfg.lts ls E             Prune.prune_refines (milestone 9)
 Cfg.lts ls E                    ⊑  Lc.lts lcs E             Linearise.correct (B)
 Lc.lts lcs E                    ⊑  C.openLTS (srcOf units) E Lower.correct   (A)
 ```
@@ -1235,10 +1248,12 @@ first PR and agreed with lane G before its proof starts.
   object, which `vstore`'s `Mem.Store` refuses, needs its own path in the
   lowering; a static one's bytes are installed at
   startup, with no event), aggregates lowered in `lower`
-  with the shared classifier, and variadic definitions (incoming stack
-  parameters are in the slice since #755, `Bounds.maxParams` 22; calls
-  of variadic functions, with outgoing stack arguments up to 22 in all,
-  since call-stack-args).
+  with the shared classifier, and the varargs builtins in variadic
+  definitions (the definitions are in the slice since varargs-defs PR
+  1a; incoming stack parameters are in the slice since #755,
+  `Bounds.maxParams` 22; calls of variadic functions since
+  call-stack-args, with at most 22 INTEGER arguments, 16 of them on the
+  stack, and 8 SSE ones, all in registers).
 
 ## 7. Work breakdown
 
@@ -1511,8 +1526,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
     `FreshAllocs' gs E m₀` of the units after the passes `gs`
     (`middles`; see its statement): `layout_wf`, `bridge_init`,
     `Main.imageAreaOK_of_footprint`, `progOk_of_pipeline`,
-    `Main.funcSymsUnique_of_pipeline` (`Main/Compose.lean`, from
-    `Proof.Lower.funcSymsUnique`, `Proof/Lower/SymsUnique.lean`) and,
+    `Main.funcSymsUnique_at` (`Main/Compose.lean`, from
+    `Proof.Lower.defSyms_srcAt` and `Proof/Lower/SymsUnique.lean`) and,
     since milestone 8's PR 1b-ii-a, `Proof.Opt.freshAllocs_of_slotDisc`
     from `Opt.Pre.slots` (docs/design/OPT.md, section 2.2; the earlier
     route was `Linearise.freshAllocs`, `Proof/Linearise/Fresh.lean`, kept
@@ -1732,11 +1747,13 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   restated with the trace (for example `Main.ProgressUnits`, the shape
   of `C.progress_units` from `(.wait [] m₀, [])`).
 * **Entry zeroing of temporaries** (lane D; closed by SSA.md 10, PR 6b).
-  `Cfg.flatLTS` starts every temporary of an activation at zero
-  (`FTemps.zero`), and still does. The selected entry block zeroes the
-  registers of only the temporaries live at the start of the entry block
-  (`Select.entryTemps`, the least solution of `Cfg` liveness,
-  `Live.solve_least`), and `Select.correct` relates the registers to a
+  `Cfg.flatLTS` starts every temporary of an activation at zero but the
+  temp entry parameter, which holds the first argument (`FTemps.start`).
+  The selected entry block zeroes the registers of only the temporaries
+  live at the start of the entry block (`Select.entryTemps`, the least
+  solution of `Cfg` liveness, `Live.solve_least`), other than the temp
+  entry parameter, whose register it sets from the first argument's,
+  and `Select.correct` relates the registers to a
   flat state that agrees with the semantics' on the live temporaries
   (`Proof/Select/Live.lean`; SSA.md 5.4, *As implemented*). A function
   in which, on every path of its control-flow graph, each temporary is
@@ -1755,7 +1772,8 @@ hygiene wiring (axioms, kernels, statement dependencies) on them.
   excludes them (`Bridge.StartMem.noOther`), and admitting them needs the
   layout to know the foreign writable data. A declaration (not a
   definition) of a `const` object, `const volatile` included, is
-  read-only in `Lc.Global`, as its C block is (`C.objKind`): a store to
+  read-only in `Lc.Global`, as its C block is (`InitBlock.objEnv`, or its
+  declared type, `C.ConstAt`): a store to
   it is undefined in C and refused by `Mx`, and a foreign definition in
   read-only memory satisfies it. Only a `const` object is read-only
   (`Lower.global`: a `const` type, `C.constObj`, and the frontend's

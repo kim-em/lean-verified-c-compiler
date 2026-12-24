@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsR2
+import VerifiedCC.C.WritableTactics
 
 /-!
 # Regression tests of the C semantics: the third review of PR 10
@@ -25,12 +26,14 @@ mutation (docs/design/MUTATIONS.md, *PR 10 review 3, C semantics*):
   (`ExtTypeOK`, `Contract.knr`);
 * empty old-style definitions against prototypes (6.7.6.3p15):
   `empty_oldstyle_proto_unlinkable` (`Linked.WF.knrProto`);
-* one-past designators of incomplete arrays (6.5.6p8):
-  `one_past_incomplete_decay_ub` (`arrayExtent`);
+* one-past designators of incomplete arrays (6.5.6p8, 6.7.2.1p18):
+  `one_past_incomplete_decay_ok`, `past_one_past_incomplete_decay_ub`
+  (`decayExtent`);
 * `const` automatic objects (6.7.3p6): `const_local_readonly`,
-  `const_param_readonly` (`localKind`), `const_local_init_ok`
+  `const_param_readonly` (`Block.ConstAt` of the declared type), `const_local_init_ok`
   (`Step.initV`, `Mem.Initialise`);
-* the type of `main` at closing (5.1.2.2.1): `ptr_main_not_booted`
+* the type of `main` at closing (5.1.2.2.1): `ptr_main_not_booted`,
+  `va_main_not_booted`
   (`MainDef`);
 * placements are not angelic (TS 6010): `compound_placement_ub`
   (`RedUB.placed`, `Mem.RevealMore`).
@@ -57,7 +60,7 @@ terminates (C11 7.22.4.4p2): it may terminate at once only if none was
 registered. -/
 def atexitSpec : EnvSpec :=
   { contract := fun f => if f = "exit" then
-      { allowed := fun _ log _ hist _ ev => ev = .exit 0 [] ∧ (.extCall "atexit" [hPtr] 0 ∈ log → hist ≠ []) }
+      { allowed := fun _ log _ hist _ _ ev => ev = .exit 0 [] ∧ (.extCall "atexit" [hPtr] 0 ∈ log → hist ≠ []) }
     else Contract.any }
 
 /-- The contract of `exit` sees the registration made by an earlier,
@@ -85,11 +88,11 @@ theorem closed_step_logs (L : Linked) (E : EnvSpec) (s s' : State) (log' : List 
 
 def longTy : QualType := .mk (.int .long) {} none
 
-def toLongNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default) false false
+def toLongNode : ExprNode := .conv .pointerToInt (.mk (.intConst 0) ptrTy .rvalue default) false false []
 
 /-- See `Mem.PtrToInt` and `InRange T .long` (so `RedUB.ptrToIntRange`
 never applies to `(long)&x` here). -/
-theorem long_ptrToInt_defined (m' : Mem) (a : BitVec 64) (hp : intObj.PtrToInt (.blk 0 0) m' a) :
+theorem long_ptrToInt_defined (m' : Mem) (a : BitVec 64) (hp : intObj.PtrToInt (.blk 0 0 .whole) m' a) :
     InRange T .long a.toNat := by
   cases hp with
   | blk hb _ he =>
@@ -128,7 +131,7 @@ theorem conflict_before_calls_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : 
 /-- `spin` writes `A` to standard output, then computes for ever. -/
 def spinSpec : EnvSpec :=
   { contract := fun f => if f = "spin" then
-      { allowed := fun _ _ _ hist _ ev => hist = [] ∧ ev = .envStep [.output 1 65],
+      { allowed := fun _ _ _ hist _ _ ev => hist = [] ∧ ev = .envStep [.output 1 65],
         diverge := fun _ _ _ hist => hist = [.envStep [.output 1 65]] } else Contract.any }
 
 def spinFrame (hist : List Event) (k : Cont) : Frame := .pending "spin" [] hist voidTy (.hole []) .discard k actA
@@ -221,19 +224,28 @@ def incArrTy : QualType := .mk (.array intTy .incomplete) {} none
 
 def derefInc : Ast.Expr := .mk (.deref (ex (.intConst 0)) false) incArrTy .lvalue default
 
-def decayInc : ExprNode := .conv .arrayDecay derefInc false false
+def decayInc : ExprNode := .conv .arrayDecay derefInc false false []
 
-/-- `*p` designates one past the end of `a` (block 0, 8 bytes): no array
-is there (C11 6.5.6p8), so the decay has no step, although the length
-of `*p`'s type is unknown. -/
-theorem one_past_incomplete_decay_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op decayInc ptrTy [.loc (.blk 0 8) []]) intObj r' m' := by
+/-- `*p` designates one past the end of `a` (block 0, 8 bytes), and
+decays: the decay of an array type with no run-time length asks no
+bytes (`decayExtent`), since an empty flexible array member's as-if
+element may be there (C17 6.7.2.1p18), so the designator need only be
+in its object or one past its end, aligned. More defined than C17
+6.5.6p8 for `int (*p)[] = &a + 1` (docs/C-SEMANTICS.md, `c17-160`). -/
+theorem one_past_incomplete_decay_ok :
+    Red ctxA (.op decayInc ptrTy [.loc (.blk 0 8 .whole) []]) intObj (.val (.ptr (.blk 0 8 .whole)) []) intObj :=
+  .arrayDecay rfl (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 8 4 rfl (by decide) (by decide)))
+
+/-- 12 bytes into `a`'s 8-byte block, 4 bytes beyond one past its end,
+it still has no step: the designator is outside its object. -/
+theorem past_one_past_incomplete_decay_ub (m' : Mem) (r' : RExpr) :
+    ¬ Red ctxA (.op decayInc ptrTy [.loc (.blk 0 12 .whole) []]) intObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | arrayDecay hext hr =>
-    have : decayExtent ctxA.L ctxA.act intObj derefInc = (4, 4) := rfl
+    have : decayExtent ctxA.L ctxA.act intObj derefInc = (0, 4) := rfl
     rw [this] at hext; cases hext
     cases hr with
     | blk hb _ _ hle => simp [intObj, mem1] at hb; subst hb; exact absurd hle (by decide)
@@ -246,24 +258,33 @@ def constBody : FunctionBody := { params := #[], locals := #[constX], body := .n
 
 def constAct : Act := Act.start 0 (fd "main" .external .external none) constBody
 
-/-- The block of `const int x` is read-only: a store to it through any
-lvalue, as `*(int *)&x = 2`, is undefined (C11 6.7.3p6). -/
+/-- The bits of a block of declared type `const int` (of any unit of
+`L2`) are `const`, each bit of its bytes among the `int`'s 4. -/
+theorem constInt_constAt {blk : Block} {u : Nat} (hty : blk.ty = L2.declTy u constInt) {j k : Nat}
+    (hjb : j < blk.size) (hj : j < 4) (hk : k < 8) : blk.ConstAt j k :=
+  Block.constAt_scalar hty (by intro c h; cases h) (by intro e l h; cases h) (s := 4) rfl rfl hj hjb hk
+
+/-- The block of `const int x` is read-only by its declared type
+(`Block.ConstAt`; its kind is `object true`): a store of any positive
+size to it through any lvalue, as `*(int *)&x = 2`, is undefined (C11
+6.7.3p6). -/
 theorem const_local_readonly (m : Mem) (a' : Act) (m' : Mem) (bs : List BlockId)
     (h : AllocLocals L2 constAct m ["x"] a' m' bs) :
-    ∃ b, bs = [b] ∧ ∀ c al v b' off m'', ¬ m'.Store c al (.blk b 0) v b' off m'' := by
+    ∃ b, bs = [b] ∧ ∀ c al v b' off m'', 0 < c.size → ¬ m'.Store c al (.blk b 0 .whole) v b' off m'' := by
   cases h with
   | cons hlv _ _ hrest =>
     cases hrest
     have : constAct.localVar "x" = some constX := rfl
     rw [this] at hlv; cases hlv
-    refine ⟨_, rfl, fun c al v b' off m'' hs => ?_⟩
+    refine ⟨_, rfl, fun c al v b' off m'' hc hs => ?_⟩
     cases hs with
     | mk hr hb hw =>
       cases hr with
-      | blk hb₁ =>
+      | blk hb₁ _ _ hle =>
         simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb hb₁
-        subst hb
-        simp [localKind, constObj, constX, constInt, Block.isWritable] at hw
+        subst hb; subst hb₁
+        exact Block.not_writableBytes_of_constAt (j := 0) (k := 0) (Nat.zero_le _) (by omega) (by decide)
+          (constInt_constAt rfl (by omega) (by decide) (by decide)) hw
 
 def constParam : Param := ⟨constX, intTy, false, none⟩
 
@@ -271,22 +292,23 @@ def constParam : Param := ⟨constX, intTy, false, none⟩
 assigned on entry (C11 6.9.1p10). -/
 theorem const_param_readonly (m : Mem) (a a' : Act) (m' : Mem) (bs : List BlockId)
     (h : BindParams L2 a m [constParam] [.int 1] a' m' bs) :
-    ∃ b, bs = [b] ∧ ∀ c al v b' off m'', ¬ m'.Store c al (.blk b 0) v b' off m'' := by
+    ∃ b, bs = [b] ∧ ∀ c al v b' off m'', 0 < c.size → ¬ m'.Store c al (.blk b 0 .whole) v b' off m'' := by
   cases h with
   | consFlt _ _ _ _ hty => cases hty
   | cons _ _ _ hi hrest =>
     cases hrest
-    refine ⟨_, rfl, fun c al v b' off m'' hs => ?_⟩
+    refine ⟨_, rfl, fun c al v b' off m'' hc hs => ?_⟩
     cases hi with
     | mk hr₀ hb₀ _ =>
       cases hr₀
       cases hs with
       | mk hr hb hw =>
         cases hr with
-        | blk hb₁ =>
+        | blk hb₁ _ _ hle =>
           simp only [Mem.alloc, Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at hb hb₀ hb₁
-          subst hb₀; subst hb
-          simp [Mem.setBytes, localKind, constObj, constParam, constX, constInt, Block.isWritable] at hw
+          subst hb₀; subst hb; subst hb₁
+          exact Block.not_writableBytes_of_constAt (j := 0) (k := 0) (Nat.zero_le _) (by omega) (by decide)
+            (constInt_constAt rfl (by omega) (by decide) (by decide)) hw
 
 /-- `const int x` (block 0), initialised with 1: the initialisation is no
 modification, so it is defined. -/
@@ -321,18 +343,43 @@ theorem ptr_main_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : Funct
     cases hdef
     cases hret
 
+/-! ### The type of `main` at closing: a variadic `main`
+
+A synthetic declaration isolating `MainDef`'s variadic conjunct: no named
+parameters (which C17 6.7.6p1 needs before an ellipsis, so no source has
+it), returning `int`, marked variadic. -/
+
+def vaMain : FunctionDecl := { fd "main" .external .external (some mainRet0) with type := .mk intTy [] true true }
+
+def unitVM : Program := { unitPM with functions := #[vaMain] }
+
+def LVM : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitVM] }
+
+/-- A variadic `main` is not one of the hosted forms (C17 5.1.2.2.1p1):
+the runtime does not boot it (`MainDef`'s `variadic = false`), so the
+intake refuses it (`Slice.checkFunction`, varargs-defs PR 1a;
+tests/intake/reject/variadic-main.c) rather than admit a program with no
+behaviour. -/
+theorem va_main_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : FunctionBody) : ¬ MainDef LVM m u d body := by
+  rintro ⟨-, -, -, -, -, hdef, -, -, hva⟩
+  match u, hdef with
+  | 0, hdef =>
+    simp only [Linked.funDefIn, LVM, unitVM, unitPM] at hdef
+    cases hdef
+    cases hva
+
 /-! ### Placements are not angelic: `x += 4` on an `int` holding a pointer's low byte -/
 
 /-- `int x` (block 0): its low byte is the low byte of a pointer to the
 `int` block 1, its other bytes `ff ff 7f`. -/
 def fragBlk : Block :=
   { blk0 fxInt 4 4 (.object true) .unit none false with
-    contents := fun i => if i = 0 then .frag (.blk 1 0) 0 else if i = 3 then .int 0x7F else .int 0xFF }
+    contents := fun i => if i = 0 then .frag (.blk 1 0 .whole) 0 else if i = 3 then .int 0x7F else .int 0xFF }
 
 def tgtBlk : Block := blk0 fxInt 4 4 (.object true) .unit none false
 
 def fragMem : Mem :=
-  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+  { blocks := fun b => if b = 0 then some fragBlk else if b = 1 then some tgtBlk else none, next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- Block 1 placed at `0x7ffffffc`. -/
 def fragMem₁ : Mem := fragMem.update 1 { tgtBlk with addr := some 0x7FFFFFFC }
@@ -374,7 +421,7 @@ theorem fragMem_placement : Mem.Placement fragMem (fun b => if b = 1 then 0x7FFF
 /-- After the read of `x` exposes block 1. -/
 def fragMem₂ : Mem := fragMem₁.update 1 { tgtBlk with addr := some 0x7FFFFFFC, exposed := true }
 
-theorem frag_bytes : Mem.getBytes fragBlk 0 4 = [.frag (.blk 1 0) 0, .int 0xFF, .int 0xFF, .int 0x7F] := rfl
+theorem frag_bytes : Mem.getBytes fragBlk 0 4 = [.frag (.blk 1 0 .whole) 0, .int 0xFF, .int 0xFF, .int 0x7F] := rfl
 
 /-- Reading the bytes of `x` as integers exposes block 1, and nothing else. -/
 theorem frag_expose (m₁ : Mem) (h : Mem.ExposeFrags fragMem₁ (Mem.getBytes fragBlk 0 4) m₁) : m₁ = fragMem₂ := by
@@ -402,7 +449,7 @@ that place block 1 at `0x7ffffffc` the sum overflows (C11 6.5p5), so the
 step is undefined, although other placements give it a result: the
 placement is the implementation's choice, not angelic (`RedUB.placed`). -/
 theorem compound_placement_ub :
-    RedUB ctxA (.op compNode intTy [.loc (.blk 0 0) [], .val (.int 4) []]) fragMem := by
+    RedUB ctxA (.op compNode intTy [.loc (.blk 0 0 .whole) [], .val (.int 4) []]) fragMem := by
   refine .placed (.step (b := 1) (a := 0x7FFFFFFC) (.fresh (blk := tgtBlk) (by simp [fragMem]) rfl rfl
     ⟨by decide, by decide, by decide, fun b' blk' a' hne hb _ _ => ?_, _, fragMem_placement, rfl⟩) .refl)
     ⟨by simp [RExpr.done], rfl, rfl, .inl ⟨rfl, ⟨_, rfl⟩, _, rfl⟩⟩ ?_
@@ -416,9 +463,21 @@ theorem compound_placement_ub :
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | compoundRead _ _ _ hd => simp [RExpr.done] at hd
     | compound _ hacc _ hl hc₁ hk har =>
-      have : accessOf ctxA.L.target lx.ty = some (.int 4 true, 4) := rfl
+      have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) lx.ty = some (.int 4 true, 4) := rfl
       rw [this] at hacc; cases hacc
       cases hl with
+      | wide _ hl₁ _ hp _ =>
+        cases hl₁ with
+        | mk hr _ _ =>
+          cases hr
+          cases hp with
+          | mk hb _ _ hex =>
+            obtain ⟨i, -, hu⟩ := hex
+            simp only [Mem.update] at hb
+            simp [fragMem] at hb; subst hb
+            simp only [fragBlk] at hu
+            split at hu; · cases hu
+            split at hu <;> cases hu
       | other _ hl =>
       cases hl with
       | mk hr hb hd =>

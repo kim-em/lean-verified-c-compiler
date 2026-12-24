@@ -42,6 +42,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
+import childenv  # noqa: E402
 import procgroup  # noqa: E402
 import tomlsubset  # noqa: E402
 
@@ -258,10 +259,15 @@ def failure_in(lines):
 # tests/tracker_test.py checks are these).
 DRIVER_REFUSAL_CODES = ("overflow", "overflow-check", "folded-rem", "bool-init", "visibility",
                         "hidden-library", "hidden-sysdef", "alignof-function", "alignof-assign",
-                        "stmt-expr-decl", "stmt-expr-attr", "alignof-expr",
-                        "alignof-comma")
+                        "alignof-comma", "fn-addr-pic",
+                        "fn-addr-nopie")
 DRIVER_CODED = r" \[(?P<dcode>driver\.(?:" + "|".join(DRIVER_REFUSAL_CODES) + r"))\]"
 DRIVER_CODED_LINE = re.compile(r"^lean-cc: .*" + DRIVER_CODED + r"$", re.S)
+# The non-PIE guard's refusal of the linked image (Driver/FnAddr.lean,
+# `linkNoPieRefusal`), located at the address, as `subsetRefusal` prints
+# it; a record join_refusals put back together too.
+LINK_NOPIE = re.compile(r"^lean-cc: .*: the address of '[A-Za-z_$][A-Za-z0-9_$]*', a function with external "
+                        r"linkage no lean-cc C unit of the link defines.*\[driver\.fn-addr-nopie\]$", re.S)
 REJECTED = re.compile(
     r"^lean-cc: .*(: outside the slice \([0-9]+ reasons? above\)|: rejected by lean-c-frontend|"
     r": violates a constraint \(C17 6\.8\.5p3\) that the elaborated program no longer shows|"
@@ -283,7 +289,9 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
 
 
 # The endings only the driver's located refusals have (the folded '%',
-# the _Bool initialiser and the GNU folds of issues #980 and #997, Driver/Frontend.lean): a line with one but no
+# the _Bool initialiser and the GNU folds of issue #980,
+# Driver/Frontend.lean; a function's address in a PIC or non-PIE compile,
+# Driver/FnAddr.lean): a line with one but no
 # located start before it is a fragment of a `#line` name
 # (`part (as of sizeof), which is discarded [driver.folded-rem]\nlean-cc:
 # other.c`), not a
@@ -291,8 +299,8 @@ OPEN_REFUSAL_END = re.compile(r"; the frontend folded it, so it is outside the v
 LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.folded-rem\]"
                               r"|as another integer object's\) \[driver\.bool-init\]"
                               r"|\(issue #980; refused until lean-c-frontend fixes it\) "
-                              r"\[driver\.(?:alignof-function|alignof-assign|stmt-expr-decl)\]"
-                              r"|\(issue #997; refused until lean-c-frontend fixes it\) \[driver\.stmt-expr-attr\])$")
+                              r"\[driver\.(?:alignof-function|alignof-assign)\]"
+                              r"|which lean-cc does not emit yet \(#859\) \[driver\.fn-addr-(?:pic|nopie)\])$")
 
 
 # The known start of the driver's located refusals (DRIVER_LOCATED), after
@@ -300,7 +308,7 @@ LOCATED_ONLY_END = re.compile(r"(\(as of sizeof\), which is discarded \[driver\.
 # their message holds no newline.
 LOCATED_REFUSAL_TAIL = re.compile(r":\d+:\d+: (?:a '%' \(or '%='\) that the program|this token of the initialiser "
                                   r"|this __alignof__ of an (?:expression that may|indirection through)"
-                                  r"|this statement expression, whose last block item[ ,])")
+                                  r"|the address of '[^']*', a function with external linkage)")
 
 
 def join_refusals(lines, src=None):
@@ -452,7 +460,8 @@ def join_refusals(lines, src=None):
 # fallback: every rejection REJECTED takes that is not a summary has one).
 DRIVER_CODE = "driver.refusal"
 # The driver's or backend's refusal of a requested option or setting
-# (`lean-cc: '-fcommon' is not supported: WHY`), as the unit's last line:
+# (`lean-cc: '-fwrapv' is not supported: WHY`; an older lean-cc's
+# refusal of `-fcommon` too), as the unit's last line:
 # the program's build needs it, so the unit is refused, with this code.
 # The driver quotes the whole argument, which may hold spaces or quotes
 # (`-fprofile-generate=/a b`), so the line is matched against the
@@ -559,13 +568,14 @@ def parse_manifest(path):
 # `:LINE:COL: `, so a file name may contain colons and spaces (`#line 7
 # "part: example.c"`); else the file is the prefix before the first `: `.
 DRIVER_LINE = re.compile(r"^lean-cc: (?P<file>.*?):(?P<line>\d+):(?P<col>\d+): (?P<msg>.*)$", re.S)
-# The driver's located refusals (Driver/Frontend.lean, `{pos}`), matched
+# The driver's located refusals (Driver/Frontend.lean and
+# Driver/FnAddr.lean, `{pos}`), matched
 # against the known start of their message, so that the file (a `#line`
 # name may hold `:12:3: ` itself) is everything before the last location.
 DRIVER_LOCATED = re.compile(r"^lean-cc: (?P<file>.*):(?P<line>\d+):(?P<col>\d+): "
                             r"(?P<msg>(?:a '%' \(or '%='\) that the program|this token of the initialiser "
                             r"|this __alignof__ of an (?:expression that may|indirection through)"
-                            r"|this statement expression, whose last block item[ ,]).*)$", re.S)
+                            r"|the address of '[^']*', a function with external linkage).*)$", re.S)
 DRIVER_FILE_LINE = re.compile(r"^lean-cc: (?P<file>.+?): (?P<msg>.*)$", re.S)
 
 
@@ -692,6 +702,15 @@ def redact_arg(a, roots):
     m = re.search(r"(?:^|(?<=[= ,]))/", a)
     i = j.end() if j else m.start() if m else None
     return a if i is None else a[:i] + display_path(a[i:], roots)
+
+
+def published_defs(prog):
+    """(the defines of PROG as published, with no host path (redact_arg),
+    and whether any was changed so): a redacted define may read the same
+    as another program's unredacted one (`-DROOT=/var/tmp/config` is shown
+    `-DROOT=config`), so the page attaches no theorem to such a result."""
+    shown = [redact_arg(d, prog.roots) for d in prog.defs]
+    return shown, shown != list(prog.defs)
 
 
 def redact_args(text, argv, roots):
@@ -848,8 +867,9 @@ class Program:
             self.defs = list(w.get("defs", []))
             self.flags_str = bool(w.get("flags_str"))
             self.libs = list(w.get("libs", []))
-            # A classic that is also a workload (fib, hanoi) is still run
-            # and checked as a classic; its build is the workload's.
+            # A row that is also a workload (the classics fib and hanoi,
+            # the library rows) is still run and checked as a row; its
+            # build is the workload's.
             self.link, self.run = True, bool(spec.get("run", False))
             self.args = list(spec.get("args", []))
             self.stdin = os.path.join(REPO, spec["stdin"]) if spec.get("stdin") else None
@@ -897,6 +917,23 @@ class Program:
             # The files the generation step reads (relative to root),
             # linked on the program page.
             self.gen_inputs = [os.path.join(root, s) for s in spec.get("gen_inputs", [])]
+        # A source spelled with a `..` component: the kernel applies it after
+        # the symbolic links before it (`alias/../p.c` opens p.c beside
+        # alias's target), so the normalized name shown, and compared with a
+        # theorem's program module, could be another file than the one
+        # compiled (theorem-ast.py refuses the same spelling).
+        dots = [s for s in self.srcs if ".." in s.split(os.sep)]
+        if dots:
+            raise SystemExit(f"collect: {self.name}: the source {dots[0]!r} has a '..' component, which names, as"
+                             " shown, possibly another file than the one compiled")
+        # A level in defs (a row's or its workload's) comes after the
+        # column's and overrides it: the results would be shown under a level
+        # they were not built at.
+        # GCC's long spelling, `--optimize` or `--optimize=LEVEL`, is a level too.
+        lv = [d for d in self.defs if re.fullmatch(r"-O.*|--optimize(=.*)?", d, re.S)]
+        if lv:
+            raise SystemExit(f"collect: {self.name}: defs give the optimisation level '{lv[0]}', which would"
+                             " override the level each result is shown under")
         # What is measured (docs/TRACKER.md, What the runtimes measure): the
         # repository's files a run reads or a driver embeds as data
         # (`inputs`), and, for a row run through a driver of ours
@@ -1081,6 +1118,12 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
     attempt and the link)."""
     res = dict(units={}, compile_seconds=0.0)
     objs, diags, other, ok = [], [], [], True
+    # Each unit's result is kept under its displayed name: two units of one
+    # name (the same source twice, say) would overwrite each other's.
+    shown = [display_path(src, prog.roots) for src in prog.srcs]
+    dup = next((u for i, u in enumerate(shown) if u in shown[:i]), None)
+    if dup is not None:
+        raise SystemExit(f"collect: {prog.name}: two of its units are shown as {dup!r}")
     for k, src in enumerate(prog.srcs):
         obj = os.path.join(bdir, f"{k:02d}-{os.path.basename(src)}.o")
         unit = display_path(src, prog.roots)
@@ -1107,7 +1150,14 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 ls = ls[:-len(opt[1])]
             return join_refusals(ls, src), opt
 
+        # A compile that exits 0 and writes no object has not compiled: each
+        # attempt writes its own object (a later attempt does not inherit an
+        # earlier one's), checked as soon as it exits, so an objectless
+        # attempt makes the unit an error whatever the attempts after it do.
+        no_object = False
         for _ in range(max(1, reps)):
+            if os.path.lexists(obj):
+                os.unlink(obj)
             around()
             rc, sec, _, err = run_timed(cmd, bdir)
             around()
@@ -1116,6 +1166,9 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 failed = True
                 fail_err = fail_err if fail_err is not None else err
             if rc != 0:
+                break
+            if not os.path.isfile(obj) or os.path.getsize(obj) == 0:
+                no_object = True
                 break
         if fail_err is not None and not failure_in(split(err)[0]):
             err = fail_err  # publish the attempt that failed, not a later clean one
@@ -1139,6 +1192,8 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
                 d.append(dict(code=OPTION_CODE, message=publish_option_refusal(opt[0], cmd, prog.roots)))
             o = [x for x in o if not (REJECTED.search(x) and not SUMMARY.match(x))]
         res["units"][unit] = dict(rc=rc, seconds=round(best, 4), refused=refused_unit, failed=failed)
+        if no_object:
+            res["units"][unit]["object"] = False
         if lean:
             # Whether one of the unit's own reasons has a code, recorded
             # before the program's diagnostics are deduplicated: a unit
@@ -1146,7 +1201,7 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             # (generate.py, reasons).
             res["units"][unit]["coded"] = any(x.get("code") for x in d)
         res["compile_seconds"] += best
-        if rc != 0 or failed:
+        if rc != 0 or failed or no_object:
             ok = False
         if keep_diags:
             for x in d:
@@ -1160,12 +1215,18 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
             # With each line's failure flag, from the line as lean-cc
             # wrote it: a unit's displayed name may hold `: ` itself.
             other += [(failure_line(line), f"{unit}: {sanitise(line, prog.roots)}") for line in o]
+            # The collector's own reason for an objectless compile, ranked
+            # above every compiler line (2: failures are 1, other lines 0),
+            # so the cap on other errors cannot drop it, however many
+            # failure lines the compile printed.
+            if no_object:
+                other.append((2, f"{unit}: the compile exited 0 but wrote no object (or an empty one)"))
         objs.append(obj)
     res["compile_seconds"] = round(res["compile_seconds"], 4)
     units = list(res["units"].values())
     if ok:
         res["status"] = "ok"
-    elif lean and all((u["rc"] == 0 and not u["failed"]) or u["refused"] for u in units):
+    elif lean and all((u["rc"] == 0 and not u["failed"] and u.get("object", True)) or u["refused"] for u in units):
         res["status"] = "refused"
     else:
         res["status"] = "error"
@@ -1177,19 +1238,46 @@ def build(prog, cc, level, bdir, reps, keep_diags, lean=False, cc_flags=(), arou
         around()
         # A link that exits 0 but writes no executable has not linked, and
         # nor has a lean-cc link that reports a failure (a panic) on the way.
-        written = rc == 0 and os.path.isfile(exe)
+        written = rc == 0 and os.path.isfile(exe) and os.path.getsize(exe) > 0
         if rc == 0 and not written:
-            err += "the link exited 0 but wrote no executable\n"
-        if lean and failure_in(lines_of(err)):
+            err += "the link exited 0 but wrote no executable (or an empty one)\n"
+        # lean-cc's records as join_refusals reads them: a fragment of a
+        # refusal a `#line` name split (`generated\nPANIC: worker.c`) is no
+        # failure, a separate crash line still is.
+        recs = join_refusals(lines_of(err)) if lean else lines_of(err)
+        if lean and failure_in(recs):
             written = False
         res["link"] = "ok" if written else "failed"
         res["link_seconds"] = round(sec, 4)
         if not written:
             exe = None
             res["status"] = "link-failed"
+            # lean-cc's link refusing the program with a coded driver
+            # refusal as its last line, with no failure: the non-PIE guard
+            # on the linked image (Driver/FnAddr.lean, `linkNoPieRefusal`).
+            # It is a refusal, as a unit's is, credited by its code.
+            # Only that record of the link's own: a replayed unit's
+            # failure the link wraps (`... cannot be recompiled for the
+            # linked-image check: lean-cc: ... [driver.overflow]`) quotes
+            # another code and stays a failed link.
+            refusal = None
+            if lean and rc == 1 and not failure_in(recs):
+                last = [x for x in recs if x.strip()][-1:]
+                if last and LINK_NOPIE.match(last[0]):
+                    refusal = last[0]
+                    res["status"] = "refused"
             if keep_diags:
+                if refusal is not None:
+                    x = driver_refusal(refusal)
+                    if "file" in x:
+                        x["file"] = display_path(x["file"], prog.roots)
+                    x["message"] = strip_paths(x["message"], prog.roots)
+                    x["unit"] = "link"
+                    diags.append(x)
+                # From the records join_refusals made, as the refusal was
+                # read, so no line of one a `#line` name split is kept twice.
                 other += [(failure_line(line), f"link: {sanitise(line, prog.roots)}")
-                          for line in lines_of(err) if line.strip()]
+                          for line in recs if line.strip() and line != refusal]
     return res, exe, diags, other
 
 
@@ -1266,7 +1354,7 @@ def method_paths(br, programs_file):
     the collector, its configuration, the protocol's runner, document,
     expected values and workload inputs, and the index's directories."""
     out = ["scripts/tracker/collect.py", "bench/run.py", "docs/BENCHMARKS.md", "bench/expected.tsv",
-           "bench/embench", "bench/lua", "scripts/tracker/classics"] + list(br.REPO_INPUTS)
+           "bench/embench", "bench/lua", "bench/libs", "scripts/tracker/classics"] + list(br.REPO_INPUTS)
     out += [programs_file] if programs_file else []
     for w in br.WORKLOADS + [br.target_mode(w) for w in br.WORKLOADS]:
         out += [rel for root, rel in list(w.get("srcs", [])) + list(w.get("incs", [])) if root == "repo"]
@@ -1278,7 +1366,7 @@ def workload_table(br):
     """bench/run.py's WORKLOADS as JSON: each workload's smoke-mode and
     target-mode build and run, with their build ids and recorded args."""
     def recipe(w):
-        keep = ("srcs", "incs", "defs", "libs", "flags_str", "args", "reference", "validate")
+        keep = ("srcs", "incs", "defs", "libs", "flags_str", "args", "stdin", "reference", "validate")
         return dict({k: w[k] for k in keep if k in w}, build_id=br.build_id(w), recorded_args=br.recorded_args(w))
     return {w["name"]: dict(smoke=recipe(w), target=recipe(br.target_mode(w))) for w in br.WORKLOADS}
 
@@ -1379,13 +1467,18 @@ def _collect(argv):
     # The configuration and the protocol's runner, checked before they are
     # read (clean_at); a path that fails here is not linked even if it is
     # clean by the end. An empty BENCH_MANIFEST is the default, as
-    # bench/fetch.sh takes it. Any other is resolved once (symlinks before
-    # "..", as the filesystem does), so the manifest that is parsed and
-    # hashed is the one bench/fetch.sh verifies against.
+    # bench/fetch.sh takes it. Any other is resolved once, from this
+    # process's working directory (symlinks before "..", as the filesystem
+    # does), so the manifest that is parsed and hashed is the one
+    # bench/fetch.sh verifies against (run from the repository's root): an
+    # existing one by its realpath, an absent one made absolute as spelled
+    # (a path the kernel refuses stays refused, and absent).
     if os.environ.get("BENCH_MANIFEST") == "":
         del os.environ["BENCH_MANIFEST"]
-    elif os.path.exists(os.environ.get("BENCH_MANIFEST", "")):  # (a path the kernel refuses stays refused)
+    elif os.path.exists(os.environ.get("BENCH_MANIFEST", "")):
         os.environ["BENCH_MANIFEST"] = os.path.realpath(os.environ["BENCH_MANIFEST"])
+    elif "BENCH_MANIFEST" in os.environ and not os.path.isabs(os.environ["BENCH_MANIFEST"]):
+        os.environ["BENCH_MANIFEST"] = os.getcwd() + os.sep + os.environ["BENCH_MANIFEST"]
     git = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True)
     commit = git.stdout.strip() if git.returncode == 0 else None
     # The configuration's path in this repository, or None (a --programs
@@ -1401,14 +1494,30 @@ def _collect(argv):
             ap.error(f"unknown level {lv}")
     if DIAG_LEVEL not in levels:
         ap.error(f"--levels must include {DIAG_LEVEL}")
-    cache = os.path.realpath(os.environ.get("BENCH_CACHE", os.path.join(REPO, ".cache", "bench")))
+    # An empty BENCH_CACHE is unset, as bench/fetch.sh takes it.
+    cache = os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(REPO, ".cache", "bench"))
     os.environ["BENCH_CACHE"] = cache
+    # A cache that is the checkout itself: no file is told apart as the
+    # repository's or a record's (theorem-ast.py refuses it too).
+    if cache == os.path.realpath(REPO):
+        ap.error(f"the bench cache ({cache}) is this checkout itself; set BENCH_CACHE to another directory")
+    # The verifier's scratch directory, resolved here, before any build
+    # changes directory (realpath: links before ".."); one that cannot be
+    # traversed is refused.
+    verify_tmp = None
+    if os.environ.get("TMPDIR"):
+        verify_tmp = os.path.realpath(os.environ["TMPDIR"])
+        if not (os.path.isdir(verify_tmp) and os.access(verify_tmp, os.X_OK)):
+            ap.error(f"TMPDIR ({os.environ['TMPDIR']}) is not a directory that can be traversed")
     br = load_bench_run()
     # As bench/run.py does: no variable that changes a compiler's options
     # behind its command line (Clang's CCC_OVERRIDE_OPTIONS; CL and _CL_ in
     # its CL mode) reaches the
-    # compilers, so each level is the level its results are shown under.
-    for v in br.UNSET_ENV:
+    # compilers, so each level is the level its results are shown under;
+    # and none of GCC's that add to its search paths or make it write
+    # dependency files (SEARCH_UNSET_ENV: CPATH, ...), so a compile reads
+    # only the include directories its row names.
+    for v in br.UNSET_ENV + br.SEARCH_UNSET_ENV:
         os.environ.pop(v, None)
     # The file checked and published (its real path), not a symlink to it.
     specs = tomlsubset.load(pf)["program"]
@@ -1440,9 +1549,17 @@ def _collect(argv):
         manifest = {}
     records = sorted({p.record for p in progs if p.record != "repo"})
     verifying = bool(records) and not a.no_verify
+    # bench/fetch.sh --verify-only as theorem-ast.py runs it
+    # (childenv.verify_records): in an environment built from nothing but
+    # the cache, the manifest and TMPDIR, accepted only with its success
+    # output for these records (an exit status 0 alone is not enough).
+    def verify_inputs():
+        return childenv.verify_records(records, cache=cache, manifest=br.manifest_path(), tmpdir=verify_tmp)
     if verifying:
-        v = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records)
-        if v.returncode != 0:
+        v_ok, v_out = verify_inputs()
+        sys.stdout.write(v_out)
+        sys.stdout.flush()
+        if not v_ok:
             print("collect: the cached inputs do not verify; run bench/fetch.sh " + " ".join(records),
                   file=sys.stderr)
             return 1
@@ -1526,7 +1643,7 @@ def _collect(argv):
             # What the build was made from, beyond the names: the defines and
             # each source's SHA-256 (the page attaches a sample theorem only to
             # a build of the source and defines its program module records).
-            entry["defs"] = [redact_arg(d, prog.roots) for d in prog.defs]  # no host path published
+            entry["defs"], entry["defs_redacted"] = published_defs(prog)
             entry["unit_sha256"] = [file_sha256(s) for s in prog.srcs]
             if "witness" in prog.spec:
                 entry["witness"] = prog.spec["witness"]
@@ -1582,8 +1699,9 @@ def _collect(argv):
                         # cause of an error.
                         entry["diagnostics"].sort(key=lambda x: not x.get("failure"))
                         entry["diagnostics"] = entry["diagnostics"][:MAX_DIAGS]
-                        # Failure lines first, so the cap cannot drop the cause.
-                        other.sort(key=lambda x: not x[0])
+                        # The collector's own reasons first, then failure lines,
+                        # so the cap cannot drop the cause.
+                        other.sort(key=lambda x: -int(x[0]))
                         entry["other_errors"] = [x[1] for x in other[:MAX_OTHER]]
                     if prog.run and exe:
                         got = run_exe(exe, prog.args, bdir, prog.stdin, prog.unset_env)[:2]
@@ -1614,9 +1732,10 @@ def _collect(argv):
     # refreshed by another checkout meanwhile): checked only if they still
     # verify against the same manifest.
     if verifying:
-        again = subprocess.run(["bash", os.path.join(REPO, "bench", "fetch.sh"), "--verify-only"] + records,
-                               stdout=subprocess.DEVNULL)
-        if again.returncode != 0 or input_fingerprints(br)["manifest_sha256"] != manifest_sha:
+        again_ok, again_out = verify_inputs()
+        if not again_ok:
+            sys.stderr.write(again_out)
+        if not again_ok or input_fingerprints(br)["manifest_sha256"] != manifest_sha:
             print("collect: the cached inputs no longer verify after the builds; published as not checked",
                   file=sys.stderr)
             out["inputs_checked"] = False

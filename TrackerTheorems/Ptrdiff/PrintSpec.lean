@@ -3,7 +3,8 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Ptrdiff.Program
-import TrackerTheorems.Ptrdiff.Output
+import TrackerTheorems.Ptrdiff.Model
+import TrackerTheorems.Decimal
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Keeps
 import TrackerTheorems.Logic.Frame
@@ -32,7 +33,7 @@ generic integer frame (`bindParams_args`: one cell at the caller's
 `m.next`, `plEntry`, in the activation `plAct`), every execution makes
 the calls of `putchar` for `longText v` (`Common.Writes`, each answered
 as the contract allows) and returns no value, the caller's memory kept
-but for the definitions the first external call binds (`KeepsE`), or
+but for the record of the external calls (`KeepsE`), or
 the environment, in control during a call of `putchar`, idles there for
 ever or breaks its contract. It is stated in the open semantics
 (`Reach`), as rgb's `PrintSpec` is.
@@ -147,7 +148,7 @@ allowed (`P`) and every state waiting in a call of `putchar` allowed
 (`W`), a derivation of `Reach` to its return of no value, in any
 activation of `print_long` (`a'.fn = plDecl`), the calls made
 (`Writes (longText v)`, each having returned as the contract allows) and
-`m` kept but for the definitions an external call binds (`KeepsE`), the
+`m` kept but for the record of the external calls (`KeepsE`), the
 memory sound and `ExtInv`, from which the continuation goes on; the
 states waiting in a call (where the environment may idle, or break its
 contract) are its allowed waits. -/

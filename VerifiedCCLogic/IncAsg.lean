@@ -77,10 +77,10 @@ theorem not_conflict_avoid {f g : Footprint} (hf : Reads f) (ha : ∀ t ∈ f, t
   · rintro ⟨x, hx, y, hy, hs, hw⟩
     rcases hw with hw | hw
     · rw [hf x hx] at hw; cases hw
-    · exact ha x hx (hs.1.trans (hg y hy hw))
+    · exact ha x hx (hs.2.2.1.trans (hg y hy hw))
   · rintro ⟨x, hx, y, hy, hs, hw⟩
     rcases hw with hw | hw
-    · exact ha y hy (hs.1.symm.trans (hg x hx hw))
+    · exact ha y hy (hs.2.2.1.symm.trans (hg x hx hw))
     · rw [hf y hy] at hw; cases hw
 
 theorem noConflict_pair {f g : Footprint} (h₁ : ¬ Conflict f g) (h₂ : ¬ Conflict g f) : NoConflict [f, g] := by
@@ -110,7 +110,7 @@ theorem not_kidsConflict_one {n : ExprNode} {k : RExpr} : ¬ KidsConflict (unseq
 /-- A write to an object of another block clashes with no write of `fp`. -/
 theorem not_writeClash_wat {fp : Footprint} {t : Touch} (h : WAt bx fp) (ht : t.blk ≠ bx) : ¬ WriteClash fp t := by
   rintro ⟨y, hy, hw, -, hs⟩
-  exact ht (hs.1.symm.trans (h y hy hw))
+  exact ht (hs.2.2.1.symm.trans (h y hy hw))
 
 end
 
@@ -150,7 +150,7 @@ theorem inert_loc {L : Linked} {a : Act} {m : Mem} {p : Ptr} {fp : Footprint} : 
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intros; simp_all
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
     intro hu
@@ -200,9 +200,9 @@ theorem valsAgree_refl {X : Ctx} {m : Mem} (e : Ast.Expr) : ValsAgree X m m e :=
 
 theorem LoadsAvoid.agree {X : Ctx} {m' m : Mem} {bx : BlockId} {e : Ast.Expr} (h : LoadsAvoid X m bx e)
     (hag : ∀ e₀, Sub e₀ e → ValsAgree X m' m e₀) : LoadsAvoid X m' bx e := by
-  intro s cst fe ty cat loc hs p hp
+  intro s cst fe rp ty cat loc hs p hp
   rw [(hag s (Sub.trans (.kid .refl .conv) hs)).2.2] at hp
-  exact h s cst fe ty cat loc hs p hp
+  exact h s cst fe rp ty cat loc hs p hp
 
 theorem TAvoid.src {bx : BlockId} {e : Ast.Expr} : TAvoid bx (.src e) := fun _ h => by cases h
 
@@ -305,7 +305,7 @@ abbrev iP (T : Target) : PendStore := incPend S.bx S.n (S.wI T)
 /-- The assignment's pending store. -/
 abbrev aP : PendStore := asgLPend S.bo S.off S.bs
 /-- The object assigned. -/
-abbrev q : Ptr := .blk S.bo S.off
+abbrev q : Ptr := .blk S.bo S.off .whole
 /-- The memory after `I`'s store. -/
 abbrev mS (T : Target) (m : Mem) : Mem := storeMem m S.bx S.n (S.wI T)
 
@@ -314,11 +314,11 @@ end IAS
 /-- **The premises of `*(O + I) = R`** (module documentation). -/
 structure IAS.OK (L : Linked) (a : Act) (m : Mem) (S : IAS) : Prop where
   inc : Inc ⟨L, a⟩ m S.lv S.inc S.k S.ct S.bx S.n S.s S.al S.x S.r S.kl
-  ptr : ptrVal ⟨L, a⟩ m S.O = some (.blk S.bo S.o0)
-  add : addPtr m (.blk S.bo S.o0) ((if S.sub then -S.vI L.target else S.vI L.target) * S.sz) = some S.q
+  ptr : ptrVal ⟨L, a⟩ m S.O = some (.blk S.bo S.o0 .whole)
+  add : addPtr m (.blk S.bo S.o0 .whole) ((if S.sub then -S.vI L.target else S.vI L.target) * S.sz) = some S.q
   ne : S.bo ≠ S.bx
   vol : volFree ⟨L, a⟩ S.Lx = true
-  acc : accessOf L.target S.tL = some (S.c, S.alA)
+  acc : accessOf L.target (L.enums a.unit) S.tL = some (S.c, S.alA)
   slot : SlotAt m S.bo S.off S.c.size S.alA
   enc : Mem.encode S.c S.w = some S.bs
   val : AsgVal ⟨L, a⟩ m S.Lx S.R S.c S.w
@@ -539,7 +539,7 @@ variable {L : Linked} {a : Act} {m : Mem} {S : IAS}
 
 /-- The value of `O`, once evaluated. -/
 theorem IAS.OK.o_done (hS : S.OK L a m) {kO : RExpr} (hO : PE ⟨L, a⟩ m S.O kO) (hd : kO.done.isSome) :
-    ∃ fp, Reads fp ∧ kO = .val (.ptr (.blk S.bo S.o0)) fp := by
+    ∃ fp, Reads fp ∧ kO = .val (.ptr (.blk S.bo S.o0 .whole)) fp := by
   obtain ⟨q, fp, hq, hf, rfl⟩ := hO.done_ptr hd (by simp [hS.ptr])
   rw [hS.ptr] at hq; cases hq; exact ⟨fp, hf, rfl⟩
 
@@ -568,7 +568,7 @@ theorem IAS.OK.inert_ptrAdd (hS : S.OK L a m) {M : Mem} (hsh : shapeOf M S.bo = 
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intro _ _ _ he hagg; cases he; simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu
@@ -657,7 +657,7 @@ theorem IAS.OK.red_ptrAdd {M : Mem} {kO kI : RExpr} (hO : PE ⟨L, a⟩ m S.O kO
     (hred : Red ⟨L, a⟩ (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) M r' M') :
     M' = M ∧ ∃ fp', r' = .val (.ptr S.q) fp' ∧ WAt S.bx fp' := by
   subst hkI
-  obtain ⟨b', off', blk, he, -, -, -, -, -, -, hq⟩ := addPtr_some hS.add
+  obtain ⟨b', off', _, blk, he, -, -, -, -, -, -, hq⟩ := addPtr_some hS.add
   cases he
   cases hred
   case ptrAdd =>
@@ -841,7 +841,7 @@ theorem inert_derefQ {M : Mem} {k : RExpr} (hk : k.done.isSome → ∃ fp, k = .
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intro _ _ _ he hagg; cases he; simp [AggNodeIn] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu
@@ -1110,16 +1110,16 @@ theorem IAS.OK.rhs_done (hS : S.OK L a m) {kr : RExpr} (hk : PE ⟨L, a⟩ m S.R
 
 /-- The assignment's step that makes a value: the store. -/
 theorem IAS.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
-    {w : Val} (hw : S.w = w) {f₁ f₂ : Footprint} {v' : Val} {fp' : Footprint} {M' : Mem}
-    (hred : Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [.loc S.q f₁, .val w f₂]) M (.val v' fp') M') :
-    v' = w ∧ M' = setMem M S.bo S.off S.bs ∧ fp'.getLast? = some (asgLTouch S.Lx S.bo S.off S.c) := by
+    {w : Val} (hw : S.w = w) {R : Ast.Expr} {f₁ f₂ : Footprint} {v' : Val} {fp' : Footprint} {M' : Mem}
+    (hred : Red ⟨L, a⟩ (.op (.assign S.Lx R) S.ty [.loc S.q f₁, .val w f₂]) M (.val v' fp') M') :
+    v' = w ∧ M' = setMem M S.bo S.off S.bs ∧ fp'.getLast? = some (asgLTouch M S.Lx S.bo S.off S.c) := by
   obtain ⟨htv, hty⟩ := hS.ty
   have ha := hS.acc
   cases hred
   all_goals first
     | (rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp_all [Ast.Expr.ty]; done)
     | skip
-  have hacc := ‹accessOf L.target _ = some _›
+  have hacc := ‹accessOf L.target (L.enums a.unit) _ = some _›
   have hst := ‹M.Store _ _ _ _ _ _ _›
   simp only [Ast.Expr.ty] at hacc
   rw [ha] at hacc
@@ -1131,8 +1131,8 @@ theorem IAS.OK.red_asgVal (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off
 /-- **The assignment's steps**, its operands evaluated: the store, made
 or deferred. -/
 theorem IAS.OK.red_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA)
-    {w : Val} (hw : S.w = w) {f₁ f₂ : Footprint} {r' : RExpr} {M' : Mem}
-    (hred : Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [.loc S.q f₁, .val w f₂]) M r' M') :
+    {w : Val} (hw : S.w = w) {R : Ast.Expr} {f₁ f₂ : Footprint} {r' : RExpr} {M' : Mem}
+    (hred : Red ⟨L, a⟩ (.op (.assign S.Lx R) S.ty [.loc S.q f₁, .val w f₂]) M r' M') :
     (∃ fp, r' = .val w fp ∧ M' = setMem M S.bo S.off S.bs) ∨
       (∃ fp, r' = .pend S.aP (.val w fp) ∧ M' = M) := by
   match r', hred with
@@ -1178,18 +1178,20 @@ theorem bfAccessed_assign {l r : Ast.Expr} {ty : QualType} {k kr : RExpr}
 
 /-- **The assignment is inert** in a memory where its object is a slot,
 when its operands, once evaluated, are `q` and `w`, and the left one's
-writes are to `I`'s variable only, not the object assigned. -/
-theorem IAS.OK.inert_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {kL kR : RExpr}
-    (hL : kL.done.isSome → ∃ fp, kL = .loc S.q fp ∧ WAt S.bx fp)
+writes are to `I`'s variable only, not the object assigned. The right
+operand's syntax `R` is any (`inert_asg` is used with `S.R` and, by
+`TrackerTheorems/Logic/IncAsgCall.lean`, with a call). -/
+theorem IAS.OK.inert_asgR (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {R : Ast.Expr}
+    {kL kR : RExpr} (hL : kL.done.isSome → ∃ fp, kL = .loc S.q fp ∧ WAt S.bx fp)
     (hLb : ∀ x c i t ks, kL ≠ .op (.bitField x c i) t ks)
-    (hR : PE ⟨L, a⟩ m S.R kR) (htR : TAvoid S.bx kR) :
-    Inert L a M (.op (.assign S.Lx S.R) S.ty [kL, kR]) := by
+    (hR : kR.done.isSome → ∃ fp, Reads fp ∧ kR = .val S.w fp) (htR : TAvoid S.bx kR) :
+    Inert L a M (.op (.assign S.Lx R) S.ty [kL, kR]) := by
   obtain ⟨htv, hty⟩ := hS.ty
   have hex : ∀ M₁, SlotAt M₁ S.bo S.off S.c.size S.alA → (∀ k ∈ [kL, kR], k.done.isSome) →
-      ∃ r' m', Red ⟨L, a⟩ (.op (.assign S.Lx S.R) S.ty [kL, kR]) M₁ r' m' := by
+      ∃ r' m', Red ⟨L, a⟩ (.op (.assign S.Lx R) S.ty [kL, kR]) M₁ r' m' := by
     intro M₁ hs hd
     obtain ⟨f₁, rfl, hf₁⟩ := hL (hd kL (by simp))
-    obtain ⟨f₂, hf₂, rfl⟩ := hS.rhs_done hR (hd kR (by simp))
+    obtain ⟨f₂, hf₂, rfl⟩ := hR (hd kR (by simp))
     have hc := not_conflict_avoid hf₂ (fun t ht => htR t (by simpa [RExpr.touched] using ht)) hf₁
     refine ⟨_, _, .assign htv hS.acc (noConflict_pair hc.2 hc.1) (store_slot hs hS.enc) ?_⟩
     exact not_writeClash_wat (wat_append hf₁ (wat_reads hf₂)) hS.ne
@@ -1210,7 +1212,7 @@ theorem IAS.OK.inert_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off 
       cases he
       rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp [AggNodeIn, Ast.Expr.ty, *] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu
@@ -1245,6 +1247,13 @@ theorem IAS.OK.inert_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off 
       | volVa hva => simp [vaAccessed] at hva
     slice := fun hs => hex _ hsl hs.1 }
 
+theorem IAS.OK.inert_asg (hS : S.OK L a m) {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {kL kR : RExpr}
+    (hL : kL.done.isSome → ∃ fp, kL = .loc S.q fp ∧ WAt S.bx fp)
+    (hLb : ∀ x c i t ks, kL ≠ .op (.bitField x c i) t ks)
+    (hR : PE ⟨L, a⟩ m S.R kR) (htR : TAvoid S.bx kR) :
+    Inert L a M (.op (.assign S.Lx S.R) S.ty [kL, kR]) :=
+  hS.inert_asgR hsl hL hLb (hS.rhs_done hR) htR
+
 /-- A pending store of the assignment over its value is inert, in a
 memory where its object is a slot. -/
 theorem inert_pendA {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {fp : Footprint} :
@@ -1265,7 +1274,7 @@ theorem inert_pendA {M : Mem} (hsl : SlotAt M S.bo S.off S.c.size S.alA) {fp : F
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu

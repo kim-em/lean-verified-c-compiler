@@ -39,7 +39,10 @@ backend honours.
 A rejected flag is rejected for one of these reasons, each with its own
 message:
 * it changes the meaning of the program (`-fwrapv`, `-ffast-math`,
-  `-funsigned-char`, `-fcommon`, …);
+  `-funsigned-char`, …);
+* it is an option lean-cc's frontend reads (`-fcommon`, `-fno-common`)
+  forwarded to the preprocessor (`-Wp,`, `-Xpreprocessor`), which would
+  reach GCC's preprocessor and not the frontend;
 * it changes the ABI or the target (`-m32`, `-march=haswell`,
   `-fshort-enums`, `-mno-red-zone`, …);
 * it asks the linker for what the driver does itself (the linker's
@@ -168,7 +171,9 @@ structure Codegen where
   tuning : Array String := #[]
   /-- The profile the unit is compiled under (`VerifiedCC.C.Profile`,
   `Compile.Opts.profile`): its edition of C, which `-std=` selects
-  (`Options.withStd`, `editionOf`; C17 without one), and the choices
+  (`Options.withStd`, `editionOf`; C17 without one), its trailing-array
+  level, which `-fstrict-flex-arrays` selects (`Driver.parse`,
+  `flexArraysOf?`; 0 without one), and the choices
   that the flags of `profileVerdict` select. Every choice field has one
   value today, so a flag either selects it, or asks for less defined
   semantics that it refines (`-fstrict-aliasing`, `-ffp-contract=fast`,
@@ -330,7 +335,7 @@ def classifyF (a body : String) : Verdict :=
     acc fun c => { c with profile := { c.profile with loops := .preserved } }
   | "strict-overflow" | "no-wrapv" | "no-trapv" =>
     acc fun c => { c with profile := { c.profile with overflow := .undefined } }
-  | "no-common" | "no-wrapv-pointer" | "signed-char" | "no-unsigned-char" | "signed-bitfields"
+  | "no-wrapv-pointer" | "signed-char" | "no-unsigned-char" | "signed-bitfields"
   | "no-unsigned-bitfields" | "math-errno" | "trapping-math" | "no-rounding-math"
   | "no-signaling-nans" | "no-fast-math" | "no-unsafe-math-optimizations"
   | "no-finite-math-only" | "signed-zeros" | "no-associative-math" | "no-reciprocal-math"
@@ -360,7 +365,10 @@ def classifyF (a body : String) : Verdict :=
   -- keeps the static functions that are not inline, which the check
   -- counts as emitted at every level already: accepted.)
   | "keep-inline-functions" => rej "it makes GCC emit unused inline functions, static inline ones included, which lean-cc's intake leaves out (Slice.prune): their calls could change a hidden symbol's linked binding (issue #245, docs/COMPLETENESS.md)"
-  | "common" => rej "tentative definitions become common symbols, which changes linkage (GCC's default since GCC 10 is -fno-common, as here)"
+  -- On the command line `Driver.parse` takes `-fcommon` and `-fno-common`
+  -- before this table (as frontend options, `Options.cppArgs`); a word
+  -- reaching here is forwarded to the preprocessor (`-Wp,`, `-Xpreprocessor`).
+  | "common" | "no-common" => rej "forwarded to the preprocessor, it would not reach lean-cc's frontend, which takes -fcommon and -fno-common from the command line only; give -fcommon or -fno-common on the command line"
   | "wrapv" => rej "it makes signed addition, subtraction and multiplication wrap, which the C semantics leaves undefined on overflow (the profile's `overflow` has no `wraps` value yet)"
   | "wrapv-pointer" => rej "it makes pointer addition and subtraction wrap around the address space, which the C semantics leaves undefined (no profile field covers it)"
   | "no-strict-overflow" => rej "it implies -fwrapv and -fwrapv-pointer: signed addition, subtraction and multiplication wrap, and pointer addition and subtraction wrap around the address space, which the C semantics leaves undefined (no profile value covers either yet)"

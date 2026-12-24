@@ -11,7 +11,6 @@ import Driver.VisAttr
 import Driver.VolInit
 import Driver.AlignofComma
 import Driver.CaseRange
-import Driver.FrontendDefect
 import Driver.PlacementAttr
 import Driver.NoreturnAttr
 import Driver.Overflow
@@ -81,7 +80,10 @@ input until the frontend supports it, rather than dropped. So is a `-D`
 or `-U` of a macro that the frontend's force-included feature header
 defines (`__has_builtin`, `__has_feature`, `__has_extension` and its
 `__lean_cfront_has_builtin_…` table, `frontendFeatureMacros`): the header
-is read after the command line and would override it. The dependency
+is read after the command line and would override it. So is a `-D` of
+`_FORTIFY_SOURCE` beside a `-D` of `__OPTIMIZE__`, whatever their values
+(`fortifyArg?`), conservatively: with both positive, glibc fortifies the
+library calls, whose checks abort some calls C17 defines. The dependency
 file (`-MD`, `-MMD`, `-MF`, ...) is written from the files this
 preprocessing reads (`Intake.reads`; `Driver/DepFile.lean`, issue #540);
 `-save-temps`' `.i` and `-H`'s include tree come from the host
@@ -226,8 +228,9 @@ preprocessing pass predefines the same (`profileCppArgs`).
 
 Also refused by the profile, for now:
 * `alloca` (lean-c-frontend#365): `__builtin_alloca`, its variants and
-  GCC's `alloca` spelling of it, which the semantics has no rule for
-  until milestone 9. With the class selected, the frontend's preprocessor
+  GCC's `alloca` spelling of it, which the compiler does not admit
+  until milestone 9 (the semantics has rules for the plain node since
+  its 7c-1, none for the aligned variants). With the class selected, the frontend's preprocessor
   gives `__has_builtin` 0 for the three builtins, so a program's
   `#if __has_builtin(__builtin_alloca)` fallback is taken; the slice
   refuses the node too (`slice.builtin`);
@@ -279,6 +282,22 @@ def macroOperands (flag : String) (args : List String) : List String :=
 
 /-- The operands of the `-U` options in `args`. -/
 def undefOperands : List String → List String := macroOperands "-U"
+
+/-- The first `-D` of `_FORTIFY_SOURCE`, as written, where `args` also
+has a `-D` of `__OPTIMIZE__`, joined or separate, whatever their values
+and order and any `-U`. glibc's `<features.h>` fortifies the library
+calls (`__USE_FORTIFY_LEVEL`) only for a `_FORTIFY_SOURCE` and an
+`__OPTIMIZE__` above 0, and the frontend predefines no `__OPTIMIZE__`
+(docs/DRIVER.md), so the command line is the one route a program may
+take there without defining a reserved identifier itself (C17 7.1.3p2).
+A fortified call is a call of a checking function (`__printf_chk`),
+whose checks abort some calls C17 defines (docs/design/HARDENING.md,
+section 3): refused until those checks have exact contracts. -/
+def fortifyArg? (args : List String) : Option String :=
+  let ds := macroOperandsOf ["-D"] args
+  if ds.any (fun (_, v) => macroName v == "__OPTIMIZE__") then
+    (ds.find? fun (_, v) => macroName v == "_FORTIFY_SOURCE").map fun (_, v) => s!"-D{v}"
+  else none
 
 /-- The first `-D` or `-U` operand, in command-line order, with a newline
 or carriage return, with its option, which lean-cc refuses with C input:
@@ -383,6 +402,8 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
   -- twenty-third and twenty-sixth reviews).
   if let some v := (undefOperands o.cppArgs.toList).find? (badUcn c23) then
     throw s!"lean-cc: -U '{v}': a universal character name no identifier may hold (C17 6.4.3p2 forbids it, or Annex D does not list it), which gcc refuses"
+  if let some a := fortifyArg? o.cppArgs.toList then
+    throw s!"lean-cc: '{a}' with a -D of __OPTIMIZE__ is not supported with C input, whatever their values: the pair can make glibc's <features.h> fortify the library calls, whose checks abort some calls C17 defines (at level 2, a '%n' in a writable format, C17 7.21.6.1p8; docs/design/HARDENING.md), so lean-cc refuses it"
 
   if let some (a, n) := reservedMacroArg? o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: lean-c-frontend defines '{n}' itself (in its __lean_cfront_features.h, read after the command line), so the option would be overridden"
@@ -395,6 +416,9 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
       -- `cpp_options` come before them: `-pthread -U_REENTRANT` and
       -- `-U_REENTRANT -pthread` both leave it undefined (`pthreadFirst`).
       if a == "-pthread" then go rest f
+      -- `-fcommon` and `-fno-common`, the last given (`parse`).
+      else if a == "-fcommon" then go rest { f with fcommon := true }
+      else if a == "-fno-common" then go rest { f with fcommon := false }
       else if a == "-I" || a == "-D" || a == "-U" || a == "-include" then
         match rest with
         | v :: rest' =>
@@ -672,8 +696,9 @@ function named without a following `(`, whose type a typedef name or
 `noreturn` in a typedef is refused though no function has it yet). `nr` is the C names and positions of
 the unit's functions with the flag. -/
 def noreturnRejections (d : LeanCFrontend.Dialect) (file text : String) (nr : List (String × SrcPos))
-    (prov? : Option LeanCFrontend.InternalCpp.Provenance) : Array VerifiedCC.Frontend.Slice.Rejection :=
-  (NoreturnAttr.noreturnAttrsIn d file text (nr.map (·.1)) prov? ++ NoreturnAttr.builtinRefusals nr).toArray.map
+    (prov? : Option LeanCFrontend.InternalCpp.Provenance) (blockPos : Std.HashSet (String × Nat)) :
+    Array VerifiedCC.Frontend.Slice.Rejection :=
+  (NoreturnAttr.noreturnAttrsIn d file text (nr.map (·.1)) prov? blockPos ++ NoreturnAttr.builtinRefusals nr).toArray.map
     fun (pos, why) =>
     { id := "slice.noreturn-attribute", loc := some pos,
       message := s!"{why}; outside the slice until the frontend records only the effective promise" }
@@ -813,6 +838,19 @@ def explicitHidden (P : Ast.Program) : Std.HashSet String :=
   let h := P.globals.foldl (fun h g => if g.attrs.visibility == some .hidden then h.insert g.symbol else h) {}
   P.functions.foldl (fun h f => if f.attrs.visibility == some .hidden then h.insert f.symbol else h) h
 
+/-- The symbols a removed object definition's code refers to in what GCC
+emits: the relocations of its flattened initialiser. Not the names of
+its typed initialiser, which `Slice.globalRefs` counts so that the
+pruning keeps what a kept typed initialiser names (#922): GCC folds a
+typed-only name away (`static int *p = a ? 0 : (int *)0;` is eight zero
+bytes, with no reference to `a`). -/
+def emittedObjRefs (g : Ast.GlobalVar) : List String :=
+  if g.status = .declaration then [] else match g.init with
+    | some i => i.flat.toList.filterMap fun
+      | .addr s _ => some s
+      | _ => none
+    | none => []
+
 /-- **A hidden reference the pruning removes** (issue #245, rounds 9 and
 10 of PR #469): a symbol the elaborated unit `p` declares hidden and does
 not define, that a definition the pruning removes (`Slice.prune`, `q` the
@@ -840,7 +878,7 @@ def prunedHiddenRef (p q : Ast.Program) : Option String :=
       (p.sharedFunctions.toList.filter fun f => !keptFuns.contains f.symbol).flatMap
         VerifiedCC.Frontend.Slice.funRefs ++
       (p.globals.toList.filter fun g => g.status != .declaration && !keptGlobals.contains g.symbol).flatMap
-        VerifiedCC.Frontend.Slice.globalRefs
+        emittedObjRefs
   removed.find? fun n => hid.contains n && !defined.contains n
 
 /-- **An external reference of a pruned definition GCC emits** (issue
@@ -887,7 +925,7 @@ def prunedEmittedRef (p q : Ast.Program) : Option (String ⊕ String) :=
   let owned : List (String × String) := removedGlobals.filterMap fun g => (ownerOf g).map (·, g.symbol)
   let nodes : List (String × List String) :=
     removedFuns.map (fun f => (f.symbol, refsOf f ++ (owned.filter (·.1 == f.symbol)).map (·.2))) ++
-      removedGlobals.map (fun g => (g.symbol, VerifiedCC.Frontend.Slice.globalRefs g))
+      removedGlobals.map (fun g => (g.symbol, emittedObjRefs g))
   -- Whether GCC saw the function as inline when it read the body: the
   -- frontend's `isInline` merges every declaration's, so a declaration
   -- that is not before the definition (in its file) makes it ambiguous,
@@ -937,6 +975,85 @@ def hiddenCallTarget (P : Ast.Program) : Option String :=
     P.globals.foldl (fun h g => if g.linkage != .external then h.insert g.symbol else h) h
   (explicitHidden P).toList.find? fun n => !internal.contains n && VerifiedCC.Target.ImageCheck.libraryName n
 
+/-- The refusal of the unit `p` named `loc` whose pruned unit is `q`
+(`Slice.prune`) by `prunedHiddenRef` or `prunedEmittedRef`, if either
+finds a reference: the checks of the definitions the pruning removes,
+which read the AST only, so the source path (`frontendSliceFull`) and
+the frozen intake (`FrozenIntake.intake`, issue #1133) run them alike. -/
+def prunedRefRefusal? (loc : String) (p q : Ast.Program) : Option String :=
+  if let some n := prunedHiddenRef p q then
+    some (subsetRefusal .hiddenSysdef loc s!"an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune), where GCC at -O0 may emit it (it does for a static function that is not inline, or a static object), and with it a hidden undefined symbol that makes the linked definition of {n} hidden, so the visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); " s!", conservatively: include a header without the definition, or remove its reference to {n} (if the definition is static inline, no declaration of it follows the definition in its file, and no definition GCC emits reaches it, removing the declaration's attribute also works; otherwise the reference is refused too)")
+  else match prunedEmittedRef p q with
+    | some (.inr fn) =>
+      some (subsetRefusal .hiddenSysdef loc s!"an unused definition of a system header that GCC at -O0 emits ({fn}, a static function that is not inline or one an emitted definition reaches) has assembly (an asm statement): lean-cc leaves the definition out (Slice.prune), and the assembly GCC emits for it can refer to a symbol (a call through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition) or change its binding (.weak), so the linked symbol could differ from GCC's (issue #245, docs/COMPLETENESS.md); " s!", conservatively: remove the assembly, or include a header without the definition, or, if {fn} is reached from an emitted definition, remove that path (if nothing emitted refers to {fn}, declaring it static inline at its definition, with any later declaration of it moved before the definition or removed, also works)")
+    | some (.inl n) =>
+      some (subsetRefusal .hiddenSysdef loc s!"an unused definition of a system header that GCC at -O0 emits (a static function that is not inline, or a static object) refers to {n}, a name with external linkage: lean-cc leaves the definition out (Slice.prune), and GCC's code for it can call {n} (through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition of {n}, in this unit or another) or a name of GCC's choosing, so the linked visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); " ", conservatively: include a header without the definition, or remove the path from the emitted definition (a static function that is not inline, a static object) to the reference, or the reference (a function that is not inline and that nothing emitted refers to can instead be declared static inline, with any later declaration of it moved before the definition or removed)")
+    | none => none
+
+/-- The refusal of a unit `path` that defines `n`, a name of
+`C.ldAssigned` (issue #984; `ldDefinedName?`, `CUnit.ldAssignedSymbol`). -/
+def ldAssignedRefusal (path n : String) : String :=
+  s!"lean-cc: {path}: the unit defines the symbol {n}, a name lean-cc reserves because GNU ld may assign it or make it itself (C.ldAssigned: __bss_start, _edata, _end, _DYNAMIC, _GLOBAL_OFFSET_TABLE_, __GNU_EH_FRAME_HDR), so the unit's object may not be the one its references reach, depending on the link (issue #984); give it another name"
+
+/-- A name of `C.ldAssigned` that the unit `P` defines with external
+linkage (an external function definition, not an inline-only one, C17
+6.7.4p7; an object that is not a declaration): refused by the intake of
+a fresh compile (`frontendSliceFull` with `fresh`, before the visibility
+and hidden-library checks, whose advice would not resolve it), so
+`-fsyntax-only` refuses it too; the replay of a unit record does not run
+it. The emitted object is checked again by `CUnit.ldAssignedSymbol`. -/
+def ldDefinedName? (P : Ast.Program) : Option String :=
+  (P.functions.toList.find? fun f => f.linkage == .external && f.definition == .external &&
+      VerifiedCC.C.ldAssigned.contains f.symbol).map (·.symbol) <|>
+  (P.globals.toList.find? fun g => g.linkage == .external && g.status != .declaration &&
+      VerifiedCC.C.ldAssigned.contains g.symbol).map (·.symbol)
+
+/-- The operators whose file lookups the AST record lists
+(`FileLookup`): `__has_include`, `__has_include_next` and `__has_embed`,
+as the built-in preprocessor names them in its reports. -/
+def fileLookupOps : List String := ["__has_include", "__has_include_next", "__has_embed"]
+
+/-- A lookup the built-in preprocessor made for `__has_include`,
+`__has_include_next` or `__has_embed` (`fileLookupOps`; its
+`Host.onQuery` report `InternalCpp.FileQuery.find`, made once the
+search is complete, whether its answer came from the host or from the
+preprocessor's contents cache): the operator `op`, as the preprocessor
+names it, the header or resource name `name`, whether it was `quoted`,
+the directory `dir` of the including file it looked in first (with its
+final `/`; `""` for a quoted name in a main file named without a
+directory, `main.c`; none for an angled name, for `__has_include_next`
+and for an absolute name), the zero-based entry `start` of the search
+list it went on from (which can be the list's length, after the last
+entry: then only `dir`, if any, is searched), and the path it `found`:
+none when the search found no candidate the host reports as an existing
+regular file. Such a lookup asks whether a file exists, and its answer
+can select the declarations a unit has (`#if __has_include(<x.h>)`, `#if
+__has_embed("d.bin")`), so the AST record lists it (`Intake.lookups`,
+issue #1482), found or not. `__has_include` opens nothing.
+`__has_embed` makes its own read of a resource it found only when it
+supports every parameter (a read, `Intake.reads`), and otherwise answers
+0 without that read; its lookup then records the resource, though an
+operand (a nested query in `limit(...)`) or another directive may also
+have read it. -/
+structure FileLookup where
+  op : String
+  name : String
+  quoted : Bool
+  dir : Option String
+  start : Nat
+  found : Option String
+  deriving BEq, Hashable, Repr, Inhabited
+
+/-- The lookup of a file query, if it is one of an operator of
+`fileLookupOps` (`FileLookup`); `none` for every other query (an
+`#include`'s, `#embed`'s, `#pragma GCC dependency`'s, and the
+`InternalCpp.FileQuery.embed` report of a resource `__has_embed`
+found, whose existence its lookup already gives). -/
+def FileLookup.ofQuery? : InternalCpp.FileQuery → Option FileLookup
+  | .find op name quoted dir start found =>
+    if fileLookupOps.contains op then some { op, name, quoted, dir, start, found } else none
+  | .embed .. => none
+
 /-- What the intake of a C file gives (`frontendSliceFull`): the program
 the frontend elaborated, the presumed names of the files of its tokens with
 `sysFile = true` (whose presumed file is a system header by its include
@@ -952,6 +1069,68 @@ structure Intake where
   (`--cpp=external`, for frontend API callers: the record CLI uses the
   built-in one), which does not report them. -/
   reads : Option (List String) := none
+  /-- The lookups the built-in preprocessor made for `__has_include`,
+  `__has_include_next` and `__has_embed` (`FileLookup`; the body of a
+  skipped group makes none, nor does an `#elif` after a taken arm or in a
+  skipped outer group, but an `#elif` after untaken arms is evaluated and
+  makes its own), each once, in the order of their first report, a found file and
+  an absent one alike; `none` with the host preprocessor
+  (`--cpp=external`), which does not report them, as for `reads`. -/
+  lookups : Option (List FileLookup) := none
+  /-- The expansions of `__DATE__` and `__TIME__` the built-in
+  preprocessor had (as it spells them, quotes included: `Env.date`,
+  `Env.time`), when the translation may have used them: a file it read,
+  the main file among them, or a `-D` operand (the whole definition,
+  name and value, as bytes) names either macro
+  (`namesTranslationTime`), or the preprocessed output holds the text of
+  either expansion (`expandsTranslationTime`, which finds a name formed by
+  token pasting, and also a literal that only looks like an expansion);
+  `none` otherwise, and with the host preprocessor. The unit record keeps them (`UnitRecord.Record.transDate`),
+  and a replay expands the two macros with them (`frontendSliceFull`'s
+  `transTime`), so that the replay translates as the compile did (C17
+  6.10.8.1p1: the date and time of translation). -/
+  transTime : Option (String × String) := none
+
+/-- `pat` occurs in `b` (bytewise). -/
+def bytesContain (b pat : ByteArray) : Bool := Id.run do
+  if pat.size == 0 then return true
+  if b.size < pat.size then return false
+  for i in [0:b.size - pat.size + 1] do
+    let mut ok := true
+    for j in [0:pat.size] do
+      if b.get! (i + j) != pat.get! j then
+        ok := false
+        break
+    if ok then return true
+  return false
+
+/-- The bytes `b` name `__DATE__` or `__TIME__`. A heuristic for whether
+a translation uses its date and time, which decides, with the output
+scan (`expandsTranslationTime`), whether the unit record keeps them. A
+translation that forms either name otherwise (`__DA ## TE__`) is found
+by that scan when the expansion's text survives in the output; when
+neither finds it, the replay expands its own date and time, and a
+changed expansion can make the replay fail or, when it changes the
+assembly, the stale-record refusal (the check never trusts a record). -/
+def namesTranslationTime (b : ByteArray) : Bool :=
+  bytesContain b "__DATE__".toUTF8 || bytesContain b "__TIME__".toUTF8
+
+/-- The preprocessed text `text` holds the text of the expansion `date`
+of `__DATE__` or `time` of `__TIME__` (each without its quotes, so that
+a stringized expansion, `"\"Dec 22 2026\""`, is found too). It finds an
+expansion whose name the sources do not spell (`namesTranslationTime`),
+as one formed by token pasting; it can also find a literal that only
+looks like one, which records the pair needlessly (a record that keeps
+the pair of a unit that does not use it replays the same text). An
+expansion that leaves no text (one only `__has_include` reads, say) is
+found only by `namesTranslationTime`; if neither finds it, the replay
+expands its own date and time, and a changed expansion can make the
+replay fail (a changed `#include` operand, say) or, when the assembly
+changes, the stale-record refusal. -/
+def expandsTranslationTime (text date time : String) : Bool :=
+  let inner (q : String) : String := ((q.drop 1).dropRight 1).toString
+  let t := text.toUTF8
+  (inner date != "" && bytesContain t (inner date).toUTF8) || (inner time != "" && bytesContain t (inner time).toUTF8)
 
 /-- The built-in preprocessor's IO host for the intake (`frontendSliceFull`),
 as the frontend's `runEnvIO` builds it: `env.lookup` answers the frontend's
@@ -974,7 +1153,8 @@ eleventh review). `getEnv` reads the environment (the tests give
 another). The result names every stage (`Intake`); `frontendSlice` is its
 unit. -/
 def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
-    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := [])
+    (fresh : Bool := true) (transTime : Option (String × String) := none) :
     IO (Except String Intake) := do
   -- The intake has no record of the files the host preprocessor reads, so a C99
   -- unit it would preprocess is refused before it runs (decision 70(b),
@@ -1002,39 +1182,80 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- `#embed` resources), noted as the ordinary host reads them, once the
   -- read has given their bytes: a lookup or `__has_include` that only
   -- asks whether a file exists, or its name or timestamp, opens nothing
-  -- more and is not one, nor is a read that fails.
+  -- more and is not one, nor is a read that fails (`lookupsRef` keeps
+  -- the lookups of `__has_include`, `__has_include_next` and
+  -- `__has_embed`).
   let readsRef ← IO.mkRef (#[] : Array String)
+  -- And the lookups of `__has_include`, `__has_include_next` and
+  -- `__has_embed` (`Intake.lookups`, issue #1482), whose answer can
+  -- select declarations whether or not the file is read: each once
+  -- (`FileLookup.ofQuery?`, from `Host.onQuery`), found or not.
+  let lookupsRef ← IO.mkRef (#[] : Array FileLookup)
+  let lookupSeenRef ← IO.mkRef (∅ : Std.HashSet FileLookup)
+  -- Whether a file the built-in preprocessor read names `__DATE__` or
+  -- `__TIME__` (`namesTranslationTime`), and the date and time pair it
+  -- was configured with (what the two macros would expand to; a name in
+  -- a skipped group sets the flag though neither expands).
+  let timeNamedRef ← IO.mkRef false
+  let pairRef ← IO.mkRef (none : Option (String × String))
   -- The feature queries the preprocessor makes, which `Host.query?`
   -- records (`PlacementAttr.queryRefused`, `NoreturnAttr.queryRefused`),
   -- answering only a plain `__has_attribute` on an attribute that can
   -- conflict with `noreturn` as GCC does (`NoreturnAttr.queryAnswer?`).
   let queriesRef ← IO.mkRef (#[] : Array String)
   -- With the `<threads.h>` check (decision 70(b), `withThreadsCheck`).
-  let (pdiags, full?, reads?, thr?) ← if fo'.cpp == .internal then
+  let (pdiags, full?, reads?, lookups?, thr?) ← if fo'.cpp == .internal then
       match checked.mismatch? fo' with
-      | some d => pure (#[d], none, none, none)
+      | some d => pure (#[d], none, none, none, none)
       | none =>
         -- `InternalCpp.run` (as `preprocessFull` calls it, recording the
         -- provenance of the tokens, which the placement-attribute scan uses
         -- for exact columns, `Driver.PlacementAttr`), with the host's
         -- `readFile` noting its path.
         let env ← InternalCpp.envOf checked.env fo'
+        -- A replay's date and time are its record's (`transTime`), so
+        -- that it translates as the compile did; otherwise the
+        -- frontend's (`SOURCE_DATE_EPOCH`, or the local time).
+        let env := match transTime with
+          | some (date, time) => { env with date, time }
+          | none => env
+        pairRef.set (some (env.date, env.time))
+        -- A `-D` operand naming either macro, anywhere in its bytes, name
+        -- or value (`-DBUILT=__DATE__`; `-DAPP__DATE__=1` too).
+        if fo'.macros.any (fun | .define a => namesTranslationTime a.toUTF8 | .undef _ => false) then
+          timeNamedRef.set true
         -- With the frontend's disk guard (`intakeCppHost`).
         let base := intakeCppHost env
+        let main ← InternalCpp.readMain path
+        if main.any namesTranslationTime then timeNamedRef.set true
         let ((r, _), thr?) ← withThreadsCheck fo'.dialect checked.env.systemIncludeDirs fun hook => do
           let host : InternalCpp.Host IO.RealWorld :=
             { base with
               readFile := fun p => do
                 let b ← hook base.readFile p
-                if b.isSome then readsRef.modify (·.push p)
+                if let some bs := b then
+                  readsRef.modify (·.push p)
+                  if namesTranslationTime bs then timeNamedRef.set true
                 pure b,
-              query? := some fun q => do queriesRef.modify (·.push q); pure (NoreturnAttr.queryAnswer? q) }
+              query? := some fun q => do queriesRef.modify (·.push q); pure (NoreturnAttr.queryAnswer? q),
+              onQuery := fun q => do
+                base.onQuery q
+                if let some l := FileLookup.ofQuery? q then
+                  unless (← lookupSeenRef.get).contains l do
+                    lookupSeenRef.modify (·.insert l)
+                    lookupsRef.modify (·.push l) }
           InternalCpp.runCore host (env.config (track := true) (collect := false) {}) env.predefined env.macros
-            env.preIncludes path (← InternalCpp.readMain path)
-        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList, thr?)
+            env.preIncludes path main
+        -- An expansion of either macro that the scan of the read bytes
+        -- cannot see (a name formed by token pasting, `CAT(__DA,TE__)`)
+        -- is found here when its text survives in the output
+        -- (`expandsTranslationTime`).
+        if r.ok && expandsTranslationTime r.text env.date env.time then timeNamedRef.set true
+        pure (r.diagnostics, if r.ok then some (r.text, r.provenance) else none, some (← readsRef.get).toList,
+          some (← lookupsRef.get).toList, thr?)
     else
       let (ds, t) ← preprocessFile checked fo' path
-      pure (ds, t.map (·, none), none, none)
+      pure (ds, t.map (·, none), none, none, none)
   let text? := full?.map (·.1)
   let r : FrontendResult := match text? with
     | none => { diagnostics := pdiags, tu := none }
@@ -1078,6 +1299,13 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   -- `lean-cfront` runs on every output): a failure is a bug in the
   -- elaborator, so the program is refused rather than trusted.
   if let .error e := Check.checkWellTyped fo.target p then
+    -- A program the intake refuses anyway is refused for the intake's
+    -- reasons, which need no trust in the elaboration: the frontend's
+    -- checker rejects some forms the slice refuses on its own, as a
+    -- call through a pointer to a qualified function type
+    -- (`const FT *p; p(1)`, C17 6.7.3p9; fn-ptr F3a's ninth review).
+    if let .error (.rejected rs) := VerifiedCC.Compile.sourceCheck (VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p) then
+      if !rs.isEmpty then return .error (intakeMessage path (.rejected rs))
     let at_ := match e.loc with
       | some l => toString l ++ ": "
       | none => ""
@@ -1110,41 +1338,37 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   if let some pos := (BoolInit.boolInitPtrsIn fo'.dialect (displayName path) (text?.getD "") p).head? then
     return .error (subsetRefusal .boolInit (toString pos) "this token of the initialiser of an integer, structure or union object with static or thread storage duration could form a pointer, or could convert a pointer to _Bool, which the frontend folds without checking its arithmetic (C17 6.5.6p8), the overflow of its index or that the names it uses are defined (6.9p5), so it could hide undefined behaviour; " " (a _Bool's static initialiser may have only integer and character constants and operators; another integer object's, outside the operand of sizeof or an alignof as far as a lexical skip finds it, no _Bool or typeof keyword (_Bool, C23 bool, typeof, typeof_unqual, GNU __typeof__ or __typeof), no identifier but an enumeration constant not spelled as a builtin (__builtin_...) or a file-scope typedef name of an integer type other than _Bool or an enumerated type, neither declared by the unit as an object, function, parameter or automatic object of a function definition or other typedef name nor named, from the typedef keyword on, in a block-scope typedef declaration or one that may name _Bool, no declarator name (a prototype's parameter), no ( after a type name, tag or declarator * (a function or parenthesised declarator), no __attribute__, a tag or an offsetof member with no index and no sizeof, alignof, _Generic or nested offsetof in its type name, and no abstract pointer declarator but as a generic association's type, string literal but a whole element or a comma operand, compound literal, statement expression, nullptr, -> or label address (&&); in a unit with a tag defined inside parentheses or brackets, a struct, union or enum keyword or a statement expression inside a _Generic or __builtin_constant_p, a tag defined after an attribute or _Alignas argument naming an identifier, or an enumeration whose constants have its type, no identifier and no offsetof at all, the operands of sizeof and alignof included, as the frontend can bind such a unit's names out of source order and give a defined expression another value; a structure or union's, in summary (the exact rule is in Driver/BoolInit.lean's docstrings): no _Bool or typeof keyword (any spelling above), no identifier spelled as one the typedef scan collects from a typedef declaration with one of them or with a name it collected (member designators and tags too), no compound literal as the whole initialiser or a whole list element, and each array designator's index in its own lists and each surviving initialiser of a member of an integer type other than _Bool as another integer object's)")
   -- GNU `__alignof__` of an expression with a comma (`Driver.AlignofComma`):
-  -- the pinned frontend folds a comma's alignment from its right operand
-  -- only (`__alignof__(*(char *)(tick(), p))` is 8, GCC's 1; PR #978,
-  -- review round 3). A temporary guard, broader than the defect, lifted
+  -- the pinned frontend folds some of them to a value other than GCC's
+  -- (`__alignof__(*(char *)((int){0}, p))` is 8, GCC's 1; PR #978,
+  -- #1417). A temporary guard, broader than the defect, lifted
   -- with the frontend's fix.
   if let some pos := (AlignofComma.alignofCommasIn fo'.dialect (displayName path) (text?.getD "")).head? then
-    return .error (subsetRefusal .alignofComma (toString pos) "a GNU __alignof__ whose operand has a comma is " ": the pinned frontend folds the alignment of a comma expression from its right operand only, where GCC gives another value (__alignof__(*(char *)(f(), p)) with long *p is 1 in GCC); this temporary guard, broader than the defect, is lifted with the frontend's fix")
+    return .error (subsetRefusal .alignofComma (toString pos) "a GNU __alignof__ whose operand has a comma is " ": the pinned frontend folds the alignment of some comma expressions to a value other than GCC's (__alignof__(*(char *)((int){0}, p)) with long *p is 8, where GCC gives 1); this temporary guard, broader than the defect, is lifted with the frontend's fix")
   -- GNU constants the pinned frontend folds to values other than GCC's
-  -- (`Driver.GnuFold`, issues #980 and #997), refused until its fixes are
+  -- (`Driver.GnuFold`, issue #980), refused until its fixes are
   -- pinned.
   match GnuFold.defectIn fo'.dialect (displayName path) (text?.getD "") p with
   | some (.alignofFunction, pos) =>
-    return .error (subsetRefusal .alignofFunction (toString pos) "this __alignof__ of an expression that may designate a function declared with an aligned attribute is " ": the pinned frontend folds __alignof__ of a function declared aligned (__alignof__(g), also through *&g) to 1, where GCC gives the function's alignment, and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
+    return .error (subsetRefusal .alignofFunction (toString pos) "this __alignof__ of an expression that may designate a function declared with an aligned attribute is " ": the pinned frontend may fold it to a value other than GCC's (it applies an aligned attribute inside a parenthesised declarator, which GCC ignores: with void (__attribute__((aligned(32))) g)(void), __alignof__(g) is 32, where GCC gives 1), and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
   | some (.alignofAssign, pos) =>
-    return .error (subsetRefusal .alignofAssign (toString pos) "this __alignof__ of an indirection through a cast of an assignment's result is " ": the pinned frontend may fold it to a value other than GCC's (it takes what an assignment's result points to as aligned to 1: __alignof__(*(char *)(p = q)) with long *p, *q is 1, where GCC gives 8), and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
-  | some (.stmtExprDecl, pos) =>
-    return .error (subsetRefusal .stmtExprDecl (toString pos) "this statement expression, whose last block item, past null statements, static assertions, pragmas and attribute statements (which GCC skips when it ignores the attribute), may be a declaration that GCC skips (a typedef, one with the storage class of external linkage, one with no declarator or one of functions only) after an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is " ": the pinned frontend gives such a statement expression the type void, where GCC gives it the type of that expression, and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
-  | some (.stmtExprAttr, pos) =>
-    return .error (subsetRefusal .stmtExprAttr (toString pos) "this statement expression, whose last block item, past null statements, static assertions and pragmas, is an attribute statement (__attribute__((fallthrough)); or another) after what may be an expression statement, in the operand of sizeof, an alignof, typeof or _Generic, is " ": the pinned frontend may take the attribute statement for a null statement and give the statement expression the type of that expression, where GCC 14 gives it the type void after a fallthrough or assume attribute statement, and the scan cannot rule that out here (issue #997; refused until lean-c-frontend fixes it)")
+    return .error (subsetRefusal .alignofAssign (toString pos) "this __alignof__ of an indirection through what may be a cast of an assignment's result is " ": the pinned frontend may fold it to a value other than GCC's (__alignof__(*(char *)(p += (i = 0))) with long *p is 8, where GCC gives 1), and the scan cannot rule that out here (issue #980; refused until lean-c-frontend fixes it)")
   | none => pure ()
-  -- GNU `__alignof__` of an expression that may convert a pointer, which
-  -- the pinned frontend can fold to another alignment than GCC's through
-  -- a cast of a cast pointer offset (`Driver.FrontendDefect`, issue #899,
-  -- lean-c-frontend#462; docs/TRUST.md, *Known frontend defects*),
-  -- refused by a scan of the preprocessed unit's tokens after the alignof
-  -- checks above: temporary, until the pin that fixes it.
-  if let some pos := FrontendDefect.alignofExprIn fo'.dialect (displayName path) (text?.getD "") p then
-    return .error (subsetRefusal .alignofExpr (toString pos) "this GNU __alignof__ (or __alignof), whose expression operand has a cast, a parenthesised type name, a ?, an assignment or a call, is " ": the pinned lean-c-frontend can fold __alignof__ of an indirection through a cast pointer to another alignment than GCC's (__alignof__(*(char *)(long *)((char *)p + 8)) with long *p is 8 in GCC, 1 here; issue #899, lean-c-frontend#462); a temporary refusal until the frontend pin that fixes it (docs/TRUST.md, Known frontend defects); write the type name, or _Alignof of a type")
+  -- A definition of a name GNU ld assigns or makes (issue #984), on a
+  -- fresh compile only (`fresh`), before the visibility and
+  -- hidden-library checks, whose advice would not resolve it.
+  if fresh then
+    if let some n := ldDefinedName? p then return .error (ldAssignedRefusal path n)
   -- Placement attributes the frontend drops (`Driver.PlacementAttr`),
   -- refused with the slice's reasons. Every path below that returns a
   -- unit returns `pa`'s rejections instead when there are any.
+  let nr := (p.functions ++ p.sharedFunctions).toList.filter (·.noreturn) |>.map fun f => (f.name, f.loc)
   let pa := placementRejections fo'.dialect (displayName path) (text?.getD "") (full?.bind (·.2)) ++
     queryRejections (← queriesRef.get) ++
-    -- `noreturn` promises GCC ignores (`Driver.NoreturnAttr`).
-    noreturnRejections fo'.dialect (displayName path) (text?.getD "")
-      ((p.functions ++ p.sharedFunctions).toList.filter (·.noreturn) |>.map fun f => (f.name, f.loc)) (full?.bind (·.2))
+    -- `noreturn` promises GCC ignores (`Driver.NoreturnAttr`); an
+    -- identifier the unit resolves to a parameter or automatic object is
+    -- not the function (`NoreturnAttr.blockObjectPositions`).
+    noreturnRejections fo'.dialect (displayName path) (text?.getD "") nr (full?.bind (·.2))
+      (NoreturnAttr.blockObjectPositions (p.functions ++ p.sharedFunctions) (nr.map (·.1)))
   -- A visibility the elaborated unit does not show: the frontend keeps
   -- the last one written, GCC the first (`Driver.VisAttr`). Skipped when
   -- `pa` refuses the unit already (a visibility after a pointer
@@ -1160,13 +1384,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
   let q := VerifiedCC.Frontend.Slice.prune r.systemFiles.contains p
   if let some n := hiddenCallTarget p then
     return .error (subsetRefusal .hiddenLibrary path s!"the visibility(\"hidden\") of {n} is " ": it is a name of the C library (C17 Annex B or Annex K, a POSIX or glibc function, or a name GCC's builtins call) or one C17 7.1.3 reserves for every use (a leading __, or _ and an uppercase letter), a conservative set that contains the names GCC may emit calls of on its own (it can lower a loop to a call of memset or memcpy and discard a call the source writes, and it calls libgcc's helpers), and GCC 11 gives the undefined symbol of such a call default visibility whatever the declaration's attribute, so the object's visibility of such a name could depend on GCC's optimisation (issue #245, docs/COMPLETENESS.md); remove the attribute or replace it with visibility(\"default\") (under -fvisibility=hidden, a definition without an attribute is hidden too: give it visibility(\"default\"))")
-  if let some n := prunedHiddenRef p q then
-    return .error (subsetRefusal .hiddenSysdef path s!"an unused definition of a system header refers to {n}, which this unit declares visibility(\"hidden\") and does not define: lean-cc leaves the definition out (Slice.prune), where GCC at -O0 may emit it (it does for a static function that is not inline, or a static object), and with it a hidden undefined symbol that makes the linked definition of {n} hidden, so the visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); " s!", conservatively: include a header without the definition, or remove its reference to {n} (if the definition is static inline, no declaration of it follows the definition in its file, and no definition GCC emits reaches it, removing the declaration's attribute also works; otherwise the reference is refused too)")
-  let emittedRef := prunedEmittedRef p q
-  if let some (.inr fn) := emittedRef then
-    return .error (subsetRefusal .hiddenSysdef path s!"an unused definition of a system header that GCC at -O0 emits ({fn}, a static function that is not inline or one an emitted definition reaches) has assembly (an asm statement): lean-cc leaves the definition out (Slice.prune), and the assembly GCC emits for it can refer to a symbol (a call through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition) or change its binding (.weak), so the linked symbol could differ from GCC's (issue #245, docs/COMPLETENESS.md); " s!", conservatively: remove the assembly, or include a header without the definition, or, if {fn} is reached from an emitted definition, remove that path (if nothing emitted refers to {fn}, declaring it static inline at its definition, with any later declaration of it moved before the definition or removed, also works)")
-  if let some (.inl n) := emittedRef then
-    return .error (subsetRefusal .hiddenSysdef path s!"an unused definition of a system header that GCC at -O0 emits (a static function that is not inline, or a static object) refers to {n}, a name with external linkage: lean-cc leaves the definition out (Slice.prune), and GCC's code for it can call {n} (through R_X86_64_PLT32, which in a position-independent executable makes GNU ld localise a hidden definition of {n}, in this unit or another) or a name of GCC's choosing, so the linked visibility could differ from GCC's (issue #245, docs/COMPLETENESS.md); " ", conservatively: include a header without the definition, or remove the path from the emitted definition (a static function that is not inline, a static object) to the reference, or the reference (a function that is not inline and that nothing emitted refers to can instead be declared static inline, with any later declaration of it moved before the definition or removed)")
+  if let some e := prunedRefRefusal? path p q then
+    return .error e
   -- A designator in the initialiser of an automatic object with a volatile
   -- part: a restriction (decision 43; `Driver.VolInit`). Checked of the pruned unit's function
   -- bodies, so that a definition the pruning removes (an unused `static
@@ -1192,7 +1411,8 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
       | some tu => alignedMemberRejections r.systemFiles.contains tu
       | none => #[]
     let rs := rs ++ pa
-    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads? }
+    let transTime ← do if ← timeNamedRef.get then pairRef.get else pure none
+    if rs.isEmpty then return .ok { elaborated := p, systemFiles := r.systemFiles, unit := q, reads := reads?, lookups := lookups?, transTime }
     else return .error (intakeMessage path (.rejected rs))
   | .error (.rejected rs) => return .error (intakeMessage path (.rejected (rs ++ pa)))
   | .error e => return .error (intakeMessage path e)
@@ -1200,8 +1420,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
 /-- Elaborate the C file `path` and check it against the first slice
 (`frontendSliceFull`): the unit compiled, or why there is none. -/
 def frontendSlice (fo : LeanCFrontend.Options) (path : String)
-    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := []) :
+    (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := [])
+    (fresh : Bool := true) (transTime : Option (String × String) := none) :
     IO (Except String Ast.Program) :=
-  return (← frontendSliceFull fo path getEnv macroMaps).map (·.unit)
+  return (← frontendSliceFull fo path getEnv macroMaps fresh transTime).map (·.unit)
 
 end Driver

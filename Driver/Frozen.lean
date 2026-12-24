@@ -262,7 +262,9 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   let unitDocument ← roundTrip s!"{what}: the unit" unit
   let tag := tagOf ns root path
   -- The profile of the manifest's edition (as `CUnit.compileCSrc` takes
-  -- the edition of `-std=`).
+  -- the edition of `-std=`), at trailing-array level 0: the manifest has
+  -- no trailing-array field yet, and an absent one means 0
+  -- (docs/design/SUBOBJECT-PTR.md, section 3.8).
   let prof := VerifiedCC.C.Profile.ofStd (← editionOf m)
   -- The dynamic-allocation gate under `-fstack-clash-protection`.
   CUnit.dynAllocGate what s.stackClashProtection unit
@@ -271,6 +273,8 @@ def compile (i : Input) (s : Settings) : Except String Output := do
   -- No line rows: a frozen compile has no debug setting (`--compile-frozen`
   -- refuses `-g`).
   let (obj, asm) ← CUnit.emitText what tag prof (CUnit.codeModelOf s.pie 0) false s.optLevel false [] unit
+  -- A definition of a name GNU ld assigns or makes (issue #984).
+  CUnit.ldAssignedGate what obj
   return { input := i, settings := s, unit, astDocument, unitDocument,
            astSha256 := Sha256.hashString astDocument, obj, asm,
            opts := { unitTag := tag, profile := prof, codeModel := CUnit.codeModelOf s.pie 0, optLevel := s.optLevel,

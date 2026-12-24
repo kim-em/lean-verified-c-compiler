@@ -39,21 +39,21 @@ def rmwForm (e : Ast.Expr) : String :=
   | _ => "none"
 
 /-- `C.VolRMWRedex` as a test (`rmwB_iff`). -/
-def rmwB (T : Target) : RExpr → Bool
+def rmwB (T : Target) (es : Array EnumInfo) : RExpr → Bool
   | .op (.compoundAssign _ k l _ ct _ _ _) _ [.loc _ _, .val _ _] | .op (.incDec _ _ l k ct _) _ [.loc _ _] =>
-      l.ty.quals.volatile && (accessOf T l.ty).isSome && (arithIntOf k).isSome &&
-        (match l.ty.ty with | .int _ => true | _ => false) && (match ct.ty with | .int _ => true | _ => false)
+      l.ty.quals.volatile && (accessOf T es l.ty).isSome && (arithIntOf k).isSome &&
+        (intKindIn es l.ty.ty).isSome && (match ct.ty with | .int _ => true | _ => false)
   | .op (.ptrCompoundAssign l ..) _ [.loc _ _, .val _ _] | .op (.ptrIncDec _ _ l _) _ [.loc _ _]
   | .op (.vmPtrCompoundAssign l ..) _ [.loc _ _, .val _ _, .val _ _]
   | .op (.vmPtrIncDec _ _ l _) _ [.loc _ _, .val _ _] =>
-      l.ty.quals.volatile && (accessOf T l.ty).isSome
+      l.ty.quals.volatile && (accessOf T es l.ty).isSome
   | _ => false
 
 theorem int_test (t : CType) : (match t with | .int _ => true | _ => false) = true ↔ ∃ k, t = .int k := by
   cases t <;> simp
 
 /-- `rmwB` decides `C.VolRMWRedex`. -/
-theorem rmwB_iff (T : Target) (r : RExpr) : VolRMWRedex T r ↔ rmwB T r = true := by
+theorem rmwB_iff (T : Target) (es : Array EnumInfo) (r : RExpr) : VolRMWRedex T es r ↔ rmwB T es r = true := by
   unfold VolRMWRedex rmwB
   split <;> simp [int_test, Bool.and_eq_true, Option.isSome_iff_exists, and_assoc]
 
@@ -62,10 +62,10 @@ evaluated (an object at offset 0 of block 0, an `int` operand of 1, and
 for a pointer to a VLA the element size, 12). -/
 def evaluated (e : Ast.Expr) : RExpr :=
   match e.node with
-  | n@(.compoundAssign ..) | n@(.ptrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0) [], .val (.int 1) []]
-  | n@(.vmPtrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0) [], .val (.int 1) [], .val (.int 12) []]
-  | n@(.vmPtrIncDec ..) => .op n e.ty [.loc (.blk 0 0) [], .val (.int 12) []]
-  | n => .op n e.ty [.loc (.blk 0 0) []]
+  | n@(.compoundAssign ..) | n@(.ptrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0 .whole) [], .val (.int 1) []]
+  | n@(.vmPtrCompoundAssign ..) => .op n e.ty [.loc (.blk 0 0 .whole) [], .val (.int 1) [], .val (.int 12) []]
+  | n@(.vmPtrIncDec ..) => .op n e.ty [.loc (.blk 0 0 .whole) [], .val (.int 12) []]
+  | n => .op n e.ty [.loc (.blk 0 0 .whole) []]
 
 /-- Whether `C.VolRMWRedex` holds of each expression statement of `f`,
 evaluated (`rmwB_iff`). -/
@@ -74,7 +74,7 @@ def redexesOf (src : String) : Except String (List Bool) :=
   | .error ids => .error s!"rejected: {ids}"
   | .ok p => match p.functions.toList.find? (·.name == "f") with
     | some { body := some { body := .block _ ss, .. }, .. } =>
-      .ok (ss.toList.filterMap fun | .expr e => some (rmwB Target.x86_64_linux (evaluated e)) | _ => none)
+      .ok (ss.toList.filterMap fun | .expr e => some (rmwB Target.x86_64_linux p.enums (evaluated e)) | _ => none)
     | _ => .error "no function f with a block body"
 
 /-- The forms of the expression statements of `f`. -/

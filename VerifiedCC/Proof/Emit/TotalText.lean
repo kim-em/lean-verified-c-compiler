@@ -220,6 +220,8 @@ theorem addr_ok {c : SCtx} {a : Mx.Addr}
     · next g hb =>
       simp only [ICode_cons, ICode_nil, and_true]
       dir_ok; exact hs g (by simp [addrSyms, hb])
+    · exact leaRsp_ok
+    · exact leaRsp_ok
   · split
     · simp only [ICode_append, ICode_cons, ICode_nil, and_true]
       exact ⟨ldV_ok (c := c.toFCtx) _ _, by dir_ok⟩
@@ -291,10 +293,26 @@ theorem srcMove_ok (q : ArgSrc) : DOk R (srcMove q) := by
   · exact movReg_ok _ _
   · exact fromX_ok _ _
 
+theorem stRspX_ok {x : RegMm} {n : Nat} : ICode R (stRspX n x) := by
+  unfold stRspX
+  split
+  · simp only [ICode_cons, ICode_nil, and_true, isse]; dir_ok <;>
+      simp [X86Asm.X86.avxOperation, X86Asm.X86.avxRm, X86Asm.X86.addr, X86Asm.X86.constMods,
+        X86Asm.X86.constRefs]
+  · simp only [ICode_append, ICode_cons, ICode_nil, and_true, isse]
+    exact ⟨ldImm_ok _ _, by dir_ok <;> simp [X86Asm.X86.avxOperation, X86Asm.X86.avxRm, X86Asm.X86.addr,
+      X86Asm.X86.constMods, X86Asm.X86.constRefs]⟩
+
+theorem vaSpill_ok {c : FCtx} : ICode R (vaSpill c) := by
+  unfold vaSpill
+  split
+  · exact ICode_nil
+  · exact ICode_append.mpr ⟨ICode_flatMap fun _ _ => stRsp_ok, ICode_flatMap fun _ _ => stRspX_ok⟩
+
 theorem prologue_ok {c : FCtx} (ps : List (Bits × Mx.VReg)) (fl : List Bool) :
     ICode R (prologue c ps fl) := by
   simp only [prologue, ICode_append]
-  refine ⟨⟨⟨grow_ok _, ICode_flatMap fun x _ => stRsp_ok⟩, ICode_flatMap fun x _ => ?_⟩,
+  refine ⟨⟨⟨⟨grow_ok _, ICode_flatMap fun x _ => stRsp_ok⟩, vaSpill_ok⟩, ICode_flatMap fun x _ => ?_⟩,
     ICode_flatMap fun x _ => ?_⟩
   · exact ICode_append.mpr ⟨ICode_cons.mpr ⟨srcMove_ok _, zext_ok _ _⟩, stV_ok _ _⟩
   · simp only [stackParamMove, ICode_append]
@@ -1064,9 +1082,21 @@ theorem plainTail_digit {x : Char} (h : x.isDigit = true) : PlainTail x := by
   simp only [Char.isDigit, Bool.and_eq_true, decide_eq_true_eq] at h
   exact .inl (.inl (.inr h))
 
+/-- The characters of a generated symbol's tail (`OwnedTail`) are plain. -/
+theorem ownedTail_chars {r : List Char} (h : OwnedTail r) : ∀ x ∈ r, PlainTail x := by
+  obtain ⟨w, c, cs, hr, -, -, hw, hd⟩ := h
+  rw [hr]
+  intro x hx
+  simp only [List.mem_append, List.mem_cons] at hx
+  rcases hx with hx | rfl | rfl | hx
+  · exact plainTail_of (hw x hx)
+  · exact plainTail_of (by decide)
+  · exact plainTail_digit (hd _ List.mem_cons_self)
+  · exact plainTail_digit (hd x (List.mem_cons_of_mem _ hx))
+
 /-- The characters of a literal's name (`LitName`) are plain. -/
 theorem litName_chars {s : String} (h : LitName s) : ∀ x ∈ s.toList, PlainTail x := by
-  obtain ⟨c, cs, hs, hd⟩ := h
+  obtain ⟨r, hs, hr⟩ := h
   rw [hs]
   intro x hx
   simp only [List.mem_cons] at hx
@@ -1076,7 +1106,7 @@ theorem litName_chars {s : String} (h : LitName s) : ∀ x ∈ s.toList, PlainTa
   · exact plainTail_of (by decide)
   · exact plainTail_of (by decide)
   · exact plainTail_of (by decide)
-  · exact plainTail_digit (hd x (by simpa using hx))
+  · exact ownedTail_chars hr x hx
 
 /-- No plain name starts with a digit. -/
 theorem digit_not_start {c : Char} {cs : List Char} (h : c.isDigit = true) :
@@ -1103,14 +1133,14 @@ theorem digit_not_start {c : Char} {cs : List Char} (h : c.isDigit = true) :
 /-- The characters of a block-scope static's name (`StaticName`) are
 plain. -/
 theorem staticName_chars {s : String} (h : StaticName s) : ∀ x ∈ s.toList, PlainTail x := by
-  obtain ⟨n, ds, hs, -, -, hn, -, hd⟩ := h
+  obtain ⟨n, r, hs, -, -, hn, hr⟩ := h
   rw [hs]
   intro x hx
   simp only [List.mem_append, List.mem_cons] at hx
   rcases hx with hx | rfl | hx
   · exact plainTail_of (hn x hx)
   · exact plainTail_of (by decide)
-  · exact plainTail_digit (hd x hx)
+  · exact ownedTail_chars hr x hx
 
 /-- What `NamesOk.plain` asks of a symbol: a plain name, or an internal
 literal's (`LitName`) or block-scope static's (`StaticName`). -/
@@ -1424,9 +1454,9 @@ theorem fullLoc_fi {fi : Nat} {f : Mx.Func} {x : LocalLbl} (h : x ∈ fullLoc fi
 section unit
 variable (o : Opts) (m : Mx.Unit) (a : Mx.Func → Assignment)
 
-/-- The unit's defined objects, with their initialisers and sections. -/
+/-- The unit's stored objects (`stored`), with their initialisers and sections. -/
 def uDefined : List (Lc.Global × Array LeanCFrontend.Ast.DataItem × Target.Link.SecKind) :=
-  m.globals.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)
+  m.globals.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)
 
 def uText : List EItem :=
   (m.funcs.zipIdx.map fun (f, fi) => (f, emitFunc o (funcNames m) fi f (a f))).flatMap fun (_, c) => EItem.ofCode c
@@ -1446,10 +1476,14 @@ def uObjSyms : List Symbol := (uDefined m).map fun (g, _, _) =>
   { name := symLabel o g.name, binding := binding g.name, visibility := visOf o (visIndex m) g.name true, type := .object,
     definition := some (.atLabel (.bytes g.size) (Nat.log2 g.align)) }
 
+def uCommSyms : List Symbol := (m.globals.filter isComm).map fun g =>
+  { name := symLabel o g.name, binding := binding g.name, visibility := visOf o (visIndex m) g.name true, type := .object,
+    definition := some (.common g.size g.align) }
+
 def uStartSyms : List Symbol := (uParts o m a).map fun (k, _) =>
   { name := startLabel o k, binding := .local, type := .notype, definition := some (.atLabel (.bytes 0)) }
 
-def uDefNames : List String := (uFunSyms o m ++ uObjSyms o m ++ uStartSyms o m a).map (·.name)
+def uDefNames : List String := (uFunSyms o m ++ uObjSyms o m ++ uCommSyms o m ++ uStartSyms o m a).map (·.name)
 
 def uDataRefs : List String :=
   (uDefined m).flatMap fun (_, items, _) => items.toList.filterMap fun
@@ -1472,7 +1506,7 @@ def uSection : Target.Link.SecKind × List EItem → Section x86_64 := fun (k, e
 
 theorem emitUnit_asm : (emitUnit o m a).asm =
     { sections := (uParts o m a).map (uSection o m a),
-      symbols := uFunSyms o m ++ uObjSyms o m ++ uStartSyms o m a ++ uUndefSyms o m a,
+      symbols := uFunSyms o m ++ uObjSyms o m ++ uCommSyms o m ++ uStartSyms o m a ++ uUndefSyms o m a,
       files := if o.debugLines then filesOf (lineTbl o m) (textItems o m a) else [] } := by
   simp only [emitUnit, List.map_map, Function.comp_def, EItem.lower_fst]
   rfl
@@ -1600,27 +1634,65 @@ theorem uDefined_mem {x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Targe
       x.2.2 ≠ .text := by
   simp only [uDefined, List.mem_filterMap] at hx
   obtain ⟨g, hg, he⟩ := hx
-  cases hi : g.init with
+  cases hi : stored g with
   | none => rw [hi] at he; cases he
   | some its =>
     rw [hi] at he
     simp only [Option.map_some, Option.some.injEq] at he
     subst he
-    refine ⟨hg, hi, rfl, ?_⟩
+    refine ⟨hg, (stored_some hi).1, rfl, ?_⟩
     simp only [globalKind]
     split
     · simp
     · split <;> simp
 
+/-- A stored object (`uDefined`) is stored with its initialiser. -/
+theorem uDefined_stored {x : Lc.Global × Array LeanCFrontend.Ast.DataItem × Target.Link.SecKind}
+    (hx : x ∈ uDefined m) : stored x.1 = some x.2.1 := by
+  simp only [uDefined, List.mem_filterMap] at hx
+  obtain ⟨g, -, he⟩ := hx
+  cases hi : stored g with
+  | none => rw [hi] at he; cases he
+  | some its =>
+    rw [hi] at he
+    simp only [Option.map_some, Option.some.injEq] at he
+    subst he; exact hi
+
 theorem uDefined_sublist : ∀ l : List Lc.Global,
-    List.Sublist ((l.filterMap fun g => g.init.map fun items => (g, items, globalKind g items)).map (·.1)) l
+    List.Sublist ((l.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)).map (·.1)) l
   | [] => .slnil
   | g :: l => by
-    cases hi : g.init with
+    cases hi : stored g with
     | none => simp only [List.filterMap_cons, hi, Option.map_none]; exact (uDefined_sublist l).cons _
     | some its =>
       simp only [List.filterMap_cons, hi, Option.map_some, List.map_cons]
       exact (uDefined_sublist l).cons_cons _
+
+/-- The objects the unit stores and its common symbols are, together, a
+permutation of a sublist of its globals: a common global (`isComm`) is
+not stored. -/
+theorem uDefined_comm_perm : ∀ l : List Lc.Global, ∃ l', l'.Sublist l ∧
+    (((l.filterMap fun g => (stored g).map fun items => (g, items, globalKind g items)).map (·.1)) ++
+      l.filter isComm).Perm l'
+  | [] => ⟨[], .slnil, .nil⟩
+  | g :: l => by
+    obtain ⟨l', hs, hp⟩ := uDefined_comm_perm l
+    by_cases hc : isComm g = true
+    · have hi : stored g = none := by simp [stored, hc]
+      refine ⟨g :: l', hs.cons_cons _, ?_⟩
+      simp only [List.filterMap_cons, hi, Option.map_none, List.filter_cons, hc, ite_true]
+      exact List.perm_middle.trans (hp.cons _)
+    · have hc' : isComm g = false := by simpa using hc
+      cases hi : stored g with
+      | none =>
+        refine ⟨l', hs.cons _, ?_⟩
+        simp only [List.filterMap_cons, hi, Option.map_none, List.filter_cons, hc', Bool.false_eq_true, ite_false]
+        exact hp
+      | some its =>
+        refine ⟨g :: l', hs.cons_cons _, ?_⟩
+        simp only [List.filterMap_cons, hi, Option.map_some, List.map_cons, List.filter_cons, hc',
+          Bool.false_eq_true, ite_false, List.cons_append]
+        exact hp.cons _
 
 abbrev DTriple := Lc.Global × Array LeanCFrontend.Ast.DataItem × Target.Link.SecKind
 
@@ -1852,6 +1924,22 @@ theorem syms_nodup (hn : NamesOk o m) : (m.funcs.zipIdx.map (fun p => symLabel o
   rw [e]
   exact hn.distinct.sublist (((List.Sublist.refl _).append ((uDefined_sublist m.globals).map _)).map _)
 
+/-- The names of the unit's defined symbols other than section starts:
+its functions, the objects it stores, and its common symbols (which
+have no section label), distinct. -/
+theorem syms_comm_nodup (hn : NamesOk o m) : (m.funcs.zipIdx.map (fun p => symLabel o p.1.name) ++
+    (uDefined m).map (fun x => symLabel o x.1.name) ++ (m.globals.filter isComm).map (symLabel o ·.name)).Nodup := by
+  rw [map_zipIdx_fst (fun f : Mx.Func => symLabel o f.name)]
+  obtain ⟨l', hs, hp⟩ := uDefined_comm_perm m.globals
+  have e : (m.funcs.map fun f => symLabel o f.name) ++ (uDefined m).map (fun x => symLabel o x.1.name) ++
+      (m.globals.filter isComm).map (symLabel o ·.name) =
+      (m.funcs.map (·.name) ++ (((uDefined m).map (·.1)) ++ m.globals.filter isComm).map (·.name)).map (symLabel o) := by
+    simp [List.map_map, Function.comp_def]
+  rw [e]
+  have h1 : (m.funcs.map (·.name) ++ l'.map (·.name)).map (symLabel o) |>.Nodup :=
+    hn.distinct.sublist (((List.Sublist.refl _).append (hs.map _)).map _)
+  exact (((List.Perm.refl _).append (hp.map _)).map _).nodup_iff.mpr h1
+
 theorem syms_facts (hn : NamesOk o m) : ∀ l ∈ m.funcs.zipIdx.map (fun p => symLabel o p.1.name) ++
     (uDefined m).map (fun x => symLabel o x.1.name), SymFacts l := by
   intro l hl
@@ -1918,7 +2006,7 @@ theorem mem_funSyms {p : Mx.Func × Nat} (hp : p ∈ m.funcs.zipIdx) :
         definition := some (.atLabel (.untilLabel (endLabel o p.2))) } : Symbol) ∈ (emitUnit o m a).asm.symbols := by
   rw [emitUnit_asm]
   simp only [List.mem_append]
-  exact .inl (.inl (.inl (List.mem_map.mpr ⟨p, hp, rfl⟩)))
+  exact .inl (.inl (.inl (.inl (List.mem_map.mpr ⟨p, hp, rfl⟩))))
 
 theorem mem_objSyms {x : DTriple} (hx : x ∈ uDefined m) :
     ({ name := symLabel o x.1.name, binding := binding x.1.name, visibility := visOf o (visIndex m) x.1.name true, type := .object,
@@ -1926,7 +2014,14 @@ theorem mem_objSyms {x : DTriple} (hx : x ∈ uDefined m) :
         (emitUnit o m a).asm.symbols := by
   rw [emitUnit_asm]
   simp only [List.mem_append]
-  exact .inl (.inl (.inr (List.mem_map.mpr ⟨x, hx, rfl⟩)))
+  exact .inl (.inl (.inl (.inr (List.mem_map.mpr ⟨x, hx, rfl⟩))))
+
+theorem mem_commSyms {g : Lc.Global} (hg : g ∈ m.globals) (hc : isComm g = true) :
+    ({ name := symLabel o g.name, binding := binding g.name, visibility := visOf o (visIndex m) g.name true, type := .object,
+        definition := some (.common g.size g.align) } : Symbol) ∈ (emitUnit o m a).asm.symbols := by
+  rw [emitUnit_asm]
+  simp only [List.mem_append]
+  exact .inl (.inl (.inr (List.mem_map.mpr ⟨g, List.mem_filter.mpr ⟨hg, hc⟩, rfl⟩)))
 
 theorem mem_startSyms {x : Target.Link.SecKind × List EItem} (hx : x ∈ uParts o m a) :
     ({ name := startLabel o x.1, binding := .local, type := .notype, definition := some (.atLabel (.bytes 0)) } :
@@ -1976,7 +2071,7 @@ theorem mem_labs {l : String} : ∀ {c : Code}, (.label l : Directive) ∈ c →
 theorem mem_refNames_undef {n : String} (hn : n ∈ uRefNames o m) :
     n ∈ (emitUnit o m a).asm.symbols.map (·.name) := by
   rw [emitUnit_asm]
-  exact mem_names_undef (A := uFunSyms o m ++ uObjSyms o m ++ uStartSyms o m a) hn
+  exact mem_names_undef (A := uFunSyms o m ++ uObjSyms o m ++ uCommSyms o m ++ uStartSyms o m a) hn
 
 theorem unitRef_symbol {g : SymRef} (hg : g ∈ unitRefs o m) :
     symLabel o g ∈ (emitUnit o m a).asm.symbols.map (·.name) := by
@@ -1986,8 +2081,11 @@ theorem unitRef_symbol {g : SymRef} (hg : g ∈ unitRefs o m) :
     exact List.mem_map_of_mem (mem_funSyms (a := a) hi)
   · cases hi : gl.init with
     | some items =>
+      by_cases hc : isComm gl = true
+      · exact List.mem_map_of_mem (mem_commSyms (o := o) (a := a) hgl hc)
       have hx : (gl, items, globalKind gl items) ∈ uDefined m := by
-        simp only [uDefined, List.mem_filterMap]; exact ⟨gl, hgl, by simp [hi]⟩
+        simp only [uDefined, List.mem_filterMap]
+        exact ⟨gl, hgl, by simp [stored_of_not_comm (by simpa using hc), hi]⟩
       exact List.mem_map_of_mem (mem_objSyms (a := a) hx)
     | none =>
       apply mem_refNames_undef
@@ -2093,8 +2191,9 @@ theorem ne_nil_isEmpty {α : Type} {l : List α} (h : l ≠ []) : (!l.isEmpty) =
   · rfl
 
 theorem defNames_eq : uDefNames o m a = (m.funcs.zipIdx.map (fun p => symLabel o p.1.name) ++
-    (uDefined m).map (fun x => symLabel o x.1.name)) ++ (uParts o m a).map (startLabel o ·.1) := by
-  simp only [uDefNames, uFunSyms, uObjSyms, uStartSyms, List.map_append, List.map_map]
+    (uDefined m).map (fun x => symLabel o x.1.name) ++ (m.globals.filter isComm).map (symLabel o ·.name)) ++
+      (uParts o m a).map (startLabel o ·.1) := by
+  simp only [uDefNames, uFunSyms, uObjSyms, uCommSyms, uStartSyms, List.map_append, List.map_map]
   rfl
 
 theorem refName_facts (hn : NamesOk' o m) {n : String} (h : n ∈ uRefNames o m) : SymFacts n := by
@@ -2116,14 +2215,17 @@ theorem emitUnit_symbolsNodup (hn : NamesOk o m) : ((emitUnit o m a).asm.symbols
   simp only [List.map_append]
   have hU : (uUndefSyms o m a).map (·.name) = (uRefNames o m).eraseDups.filter (· ∉ uDefNames o m a) := by
     simp only [uUndefSyms, List.map_map]; exact List.map_id' _
-  have hD : (uFunSyms o m).map (·.name) ++ (uObjSyms o m).map (·.name) ++ (uStartSyms o m a).map (·.name) =
-      uDefNames o m a := by simp only [uDefNames, List.map_append]
+  have hD : (uFunSyms o m).map (·.name) ++ (uObjSyms o m).map (·.name) ++ (uCommSyms o m).map (·.name) ++
+      (uStartSyms o m a).map (·.name) = uDefNames o m a := by simp only [uDefNames, List.map_append]
   rw [hU, hD]
   refine List.nodup_append.mpr ⟨?_, (nodup_eraseDups _).sublist List.filter_sublist, fun x hx y hy he => ?_⟩
   · rw [defNames_eq]
-    refine List.nodup_append.mpr ⟨syms_nodup hn, starts_nodup, fun x hx y hy he => ?_⟩
+    refine List.nodup_append.mpr ⟨syms_comm_nodup hn, starts_nodup, fun x hx y hy he => ?_⟩
     obtain ⟨q, -, rfl⟩ := List.mem_map.mp hy
-    exact (syms_facts hn x hx).ne_start o q.1 he
+    rcases List.mem_append.mp hx with hx | hx
+    · exact (syms_facts hn x hx).ne_start o q.1 he
+    · obtain ⟨g, hg, rfl⟩ := List.mem_map.mp hx
+      exact (symLabel_facts hn (glob_ref (List.mem_filter.mp hg).1)).ne_start o q.1 he
   · subst he
     simp only [List.mem_filter, decide_eq_true_eq] at hy
     exact hy.2 hx
@@ -2212,8 +2314,8 @@ theorem emitUnit_symbols (hn : NamesOk' o m) :
   intro s hs
   have hs' := hs
   rw [emitUnit_asm] at hs'
-  simp only [List.mem_append, uFunSyms, uObjSyms, uStartSyms, uUndefSyms, List.mem_map] at hs'
-  rcases hs' with ((⟨⟨f, fi⟩, hp, rfl⟩ | ⟨⟨g, items, k⟩, hx, rfl⟩) | ⟨⟨k, es⟩, hx, rfl⟩) | ⟨n, hm, rfl⟩
+  simp only [List.mem_append, uFunSyms, uObjSyms, uCommSyms, uStartSyms, uUndefSyms, List.mem_map] at hs'
+  rcases hs' with (((⟨⟨f, fi⟩, hp, rfl⟩ | ⟨⟨g, items, k⟩, hx, rfl⟩) | ⟨g, hx, rfl⟩) | ⟨⟨k, es⟩, hx, rfl⟩) | ⟨n, hm, rfl⟩
   · have hf := symLabel_facts hn.toNamesOk (func_ref (o := o) (mem_zipIdx_fst hp))
     obtain ⟨hsec, pre, mid, post, hit⟩ := text_section (a := a) hp
     refine ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, visOf_ok o (visIndex m) f.name true,
@@ -2228,6 +2330,16 @@ theorem emitUnit_symbols (hn : NamesOk' o m) :
       by rw [hl]; exact hj16, .inr ⟨_, hsec, pre, [], post, _, _, hit, Nat.le_refl _, fun _ h => nomatch h⟩, ?_⟩
     show g.size < 2 ^ 64
     omega
+  · obtain ⟨hg, hc⟩ := List.mem_filter.mp hx
+    have hf := symLabel_facts hn.toNamesOk (glob_ref (o := o) hg)
+    have hint : g.name.internal = false := by
+      simp only [isComm, Bool.and_eq_true, Bool.not_eq_true'] at hc; exact hc.1.2
+    obtain ⟨items, hi⟩ := Option.isSome_iff_exists.mp (by
+      simp only [isComm, Bool.and_eq_true] at hc; exact hc.2)
+    obtain ⟨⟨j, hj, hj16⟩, hsz, -⟩ := hn.align g hg items hi
+    refine ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike,
+      visOf_ok o (visIndex m) g.name true, symType_ne (.inr (.inl rfl)), by simp [binding, hint], rfl, by omega,
+      j, hj, hj16⟩
   · refine ⟨validName_of_plain (startLabel_plain o k), startLabel_not_reserved o k, start_notLocal o k,
       not_mem_sectionNames (start_not_secLike o k), .inl rfl, symType_ne (.inr (.inr rfl)),
       ⟨_, mem_labelsOf_of (uSection_mem hx) (by simp only [uSection, List.map_cons]; split <;> (try subst_vars) <;> first | exact .head _ | (simp only [uTextItems, textItems]; exact .head _)), fun h => nomatch h⟩, by decide, .inl rfl, ?_⟩
@@ -2237,6 +2349,66 @@ theorem emitUnit_symbols (hn : NamesOk' o m) :
     have hf := refName_facts hn hm.1
     exact ⟨validName_of_plain hf.plain, hf.notReserved, hf.notLocal, not_mem_sectionNames hf.not_secLike, undefVis_ok _ _ n,
       symType_ne (.inr (.inr rfl)), nofun⟩
+
+/-- A label of the model's sections is a label of the emitted program. -/
+theorem lower_label {l : String} : ∀ (pos : Nat) (es : List EItem) (x : Target.Link.SDir),
+    x ∈ (EItem.lower pos es).2 → x.directive = .label l → l ∈ elabs es
+  | _, [], x, h, _ => by simp [EItem.lower] at h
+  | pos, e :: es, x, h, hl => by
+    rw [show e :: es = [e] ++ es from rfl, elabs_append, List.mem_append]
+    cases e with
+    | dir d =>
+      simp only [EItem.lower, List.mem_cons] at h
+      rcases h with rfl | h
+      · simp only at hl; subst hl; exact .inl (by simp [elabs, EItem.toItem, itemLabel])
+      · exact .inr (lower_label _ es x h hl)
+    | zero n =>
+      simp only [EItem.lower, List.mem_cons] at h
+      rcases h with rfl | h
+      · simp [Target.Link.blank] at hl
+      · exact .inr (lower_label _ es x h hl)
+    | align k =>
+      simp only [EItem.lower, List.mem_cons] at h
+      rcases h with rfl | h
+      · simp [Target.Link.blank] at hl
+      · exact .inr (lower_label _ es x h hl)
+
+theorem model_label {s : ObjSection} (hs : s ∈ (emitUnit o m a).sections) {x : Target.Link.SDir}
+    (hx : x ∈ s.dirs) {l : String} (hl : x.directive = .label l) :
+    l ∈ (labelsOf (emitUnit o m a).asm).map (·.1) := by
+  rw [emitUnit_labels]
+  simp only [emitUnit, List.map_map, List.mem_map] at hs
+  obtain ⟨⟨k, es⟩, hk, rfl⟩ := hs
+  have hm := lower_label 0 _ x hx hl
+  rw [show EItem.dir (.label (startLabel o k)) :: es = [EItem.dir (.label (startLabel o k))] ++ es from rfl,
+    elabs_append, List.mem_append] at hm
+  refine List.mem_flatMap.mpr ⟨(k, es), hk, ?_⟩
+  rcases hm with hm | hm
+  · simp [elabs, EItem.toItem, itemLabel] at hm; exact hm ▸ List.mem_cons_self ..
+  · exact List.mem_cons_of_mem _ hm
+
+/-- **No section labels a common symbol** (`commLabelFree`, which `emit`
+checks): a label of the emitted program of a name that is not a local
+label's is a symbol defined at it, and a common global's symbol, of the
+same name, is defined as a common one; symbols are named once. -/
+theorem emitUnit_commLabelFree (hn : NamesOk o m) : commLabelFree o m (emitUnit o m a).sections = true := by
+  unfold commLabelFree
+  simp only [Bool.or_eq_true]
+  refine .inr (List.all_eq_true.mpr fun s hs => List.all_eq_true.mpr fun x hx => ?_)
+  split
+  · next l hl =>
+    simp only [Bool.not_eq_true', Std.HashSet.contains_ofList]
+    cases hc : ((m.globals.filter isComm).map (symLabel o ·.name)).contains l
+    · rfl
+    · exfalso
+      obtain ⟨g, hg, rfl⟩ := List.mem_map.mp (List.elem_iff.mp hc)
+      obtain ⟨hgm, hgc⟩ := List.mem_filter.mp hg
+      have hf := symLabel_facts hn (glob_ref (o := o) hgm)
+      obtain ⟨-, -, -, hsym⟩ := emitUnit_labelsOk (a := a) hn _ (model_label hs hx hl)
+      obtain ⟨sy, hsy, hname, size, k, hd⟩ := hsym hf.notLocal
+      have := eq_of_nodup_map' (emitUnit_symbolsNodup (a := a) hn) hsy (mem_commSyms (o := o) (a := a) hgm hgc) hname
+      rw [this] at hd; cases hd
+  · rfl
 
 end symbolTable
 
@@ -2259,6 +2431,6 @@ on every `Mx.Ok` unit satisfying `NamesOk'` and emission's checks
 theorem Emit.total' (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} :
     Mx.Unit.Ok m → NamesOk' o m → unitChecks m (emitUnit o m al).sections = true →
       ∃ obj, emit o m al = .ok obj :=
-  fun hok hn hc => Emit.total hspec hok hn.toNamesOk (emitResidual hok hn) hc
+  fun hok hn hc => Emit.total hspec hok hn.toNamesOk (emitResidual hok hn) hc (emitUnit_commLabelFree hn.toNamesOk)
 
 end VerifiedCC.Proof.Emit

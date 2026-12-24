@@ -50,7 +50,7 @@ Derived too (lane E5):
 * `StoreWritable` (`storeWritable_of`, lane E6): no read-only byte of the
   image is `Mx.writable` for live allocations holding none (`HeapRO`,
   part of `OInv`): the stack by the loader, our modifiable objects by the
-  link (`link_writable_not_readOnly`: the `.rodata` hull by
+  link (`LinkOut.writable`: the `.rodata` hull by
   `Link.LinkError.readOnlyObject`, the kept `PT_GNU_RELRO` ranges by
   `Link.Linked.relroKept`), the allocations because
   `Open.Ops.alloc` allocates no read-only byte;
@@ -139,8 +139,8 @@ theorem callBodySim_of {E : ECtx} (hP : Placed E) (hC : CallPlaced E) (hX : ExtI
     (hN : SlotsNodup E) (hGB : GuardBig E) : CallBodySim E := by
   intro s ctl h a i is term stk m l b k hcall hb hd hterm hhp hdf hMA hi hbody
   rcases hcall with ⟨f, args, ret, rfl⟩ | ⟨g, args, ret, rfl⟩
-  · exact (simAt_call_body hP hC hX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
-  · exact (simAt_callInd_body hP hC hX hN hGB hi hhp hdf hMA hb hd hterm hbody).toI
+  · exact simAt_call_body hP hC hX hN hGB hi hhp hdf hMA hb hd hterm hbody
+  · exact simAt_callInd_body hP hC hX hN hGB hi hhp hdf hMA hb hd hterm hbody
 
 /-- **What `Emit.correct` still assumes** (see the module documentation). -/
 structure EmitHyps (E : ECtx) : Prop where
@@ -200,20 +200,20 @@ theorem emitSim_of_hyps {E : ECtx} (hP : Placed E) (H : EmitHyps E) : EmitSim E 
 emitted units meeting `Placed` and `EmitHyps`. -/
 theorem emitCorrect_of_hyps
     (h : ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
-      (bases : List (List Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (bases : List (List Nat)) (foreign : List Link.Component) (L : Link.Linked)
       (st : Link.Linked.Stack) (F : Open.Iface) (s₀ : MachineState),
       (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
       (∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) →
       os.length = ms.length → bases.length = objs.length →
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
-      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
+      LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → CommEnv ms foreign F →
       (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
       ∃ pl, Placed (ctxOf os ms al objs L st F pl) ∧ EmitHyps (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement :=
-  correct_of_sims writeWZext fun _ prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo =>
-    let ⟨pl, hP, H⟩ := h prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo
+  correct_of_sims writeWZext fun _ prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce hvo =>
+    let ⟨pl, hP, H⟩ := h prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce hvo
     ⟨pl, emitSim_of_hyps hP H⟩
 
 /-! ## The units' foreign functions -/
@@ -288,7 +288,7 @@ theorem match_frameOK {E : ECtx} {s : MachineState} {ctl : List Open.Ctl} {h : O
   obtain ⟨-, -, -, l, b, k, -, -, -, -, hpos⟩ := hm
   rcases hpos with hb | he | hc
   · exact hb.2.2.2.frameOK
-  · exact he.2.2.2.2.2.2.2.2.frameOK
+  · exact he.1.2.2.2.2.2.2.2.2.frameOK
   · obtain ⟨_, _, _, _, _, _, _, _, _, _, hr⟩ := hc
     exact hr.frameOK
 
@@ -328,6 +328,8 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
     (hNU : ∀ u f args ret, CallIn E u (.call f args ret) → Mx.findDirect E.P u f = none → f.internal = false)
     (hPL : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
       regsFit f.pflt = true)
+    (hVF : ∀ (u : Nat) (un : Mx.Unit) (f : Mx.Func), E.P[u]? = some un → f ∈ un.funcs →
+      ∀ v, f.va = some v → v = IR.fvaFix 0 C.vaGpEnd 0 f.sig.params)
     (hSW : StoreWritable E) (hSh : ShapeStep E.I) (G : EmitGaps E) :
     EmitHyps E where
   term := ⟨termEdges_of_ok hOk, hL, termFrame_of hRO⟩
@@ -339,7 +341,10 @@ theorem emitHyps_of {E : ECtx} (hP : Placed E) (hOk : UnitsOk E) (hL : LabelsPla
       frame := fun u un fn hu hf => hF u un _ fn hu (getElem?_idxOf hf)
       entry := fun u un fn hu hf => let ⟨b, hb, _⟩ := (hOk.func hu hf).entry; ⟨b, hb⟩
       paramsNodup := fun u un fn hu hf => (hOk.func hu hf).params
-      stackLo := hlo, top := hEA.top, guardRW := hRW }
+      stackLo := hlo, top := hEA.top, guardRW := hRW
+      termInv := ⟨termEdges_of_ok hOk, hL, termFrame_of hRO⟩
+      paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf, pfltLen_of (hOk.func hu hf)⟩
+      vaFixed := hVF }
     (extIntercepted_of G hAddr hAbi) (slotsNodup_of_ok hOk) hGB
   paramsFit := fun u un f hu hf => ⟨(hOk.func hu hf).params, hPL u un f hu hf, pfltLen_of (hOk.func hu hf)⟩
   envAgree := hEA
@@ -372,19 +377,19 @@ theorem extAddr_ctxOf (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Ass
 for every placement meeting `Placed`. -/
 theorem emitCorrect_of_gaps
     (h : ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
-      (bases : List (List Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (bases : List (List Nat)) (foreign : List Link.Component) (L : Link.Linked)
       (st : Link.Linked.Stack) (F : Open.Iface) (s₀ : MachineState),
       (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
       (∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) →
       os.length = ms.length → bases.length = objs.length →
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
-      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
+      LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → CommEnv ms foreign F →
       LinkGaps os ms objs bases L st F ∧ ∀ pl, Placed (ctxOf os ms al objs L st F pl) → EmitGaps (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement :=
-  emitCorrect_of_hyps fun prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo =>
-    let ⟨hLG, hG⟩ := h prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif
+  emitCorrect_of_hyps fun prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce hvo =>
+    let ⟨hLG, hG⟩ := h prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce
     let ⟨pl, hP, hLP, hT, hFP, hFL, hEA⟩ :=
       placed_ctxOf he hok hl hb hf hL hld hLG (basesCover_of hbs) (piecesPlaceable_of he hl hf hL hld.link.wf)
         (funcLabelsDistinct_of he hl hb hL hld.link.wf (basesCover_of hbs)) hv hvo
@@ -392,7 +397,7 @@ theorem emitCorrect_of_gaps
       (have h := guardRW_of hld.link.loaded; h) (have h := stackRW_of_loaded hld.link.loaded; h) hFL (extAddr_ctxOf os ms al objs L st F pl)
       (abiAddr_ctxOf os ms objs L st F pl) (findByAddr_entry_of he hl hFL)
       (callIndirect_of he hl hFL) (noUndefInternal_of he hl)
-      (regsFit_of he hl) (storeWritable_of he hl hb hL hld.link.loaded)
+      (regsFit_of he hl) (vaFixed_of_emit he hl) (storeWritable_of he hl hb hL hld.link.loaded)
       (shapeStep_of hld.link.loaded.order) (hG pl hP)⟩
 
 end VerifiedCC.Proof.Emit

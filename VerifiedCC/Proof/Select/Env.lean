@@ -134,6 +134,14 @@ theorem copyBytes_dom {R W : Nat → Bool} {d s : BitVec 64} {n : Nat} {m m' : F
   obtain ⟨_, h₁, h₂⟩ := h
   exact (copyPieces_dom _ _ h₁).trans (copyPieces_dom _ _ h₂)
 
+theorem zeroBytes_dom {R W : Nat → Bool} {d : BitVec 64} :
+    ∀ {pad : List Nat} {m m' : FMem}, Cfg.zeroBytes R W d pad m = some m' → SameDom m m'
+  | [], _, _, h => by cases h; exact .refl _
+  | _ :: _, _, _, h => by
+    simp only [Cfg.zeroBytes, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨_, h₁, h₂⟩ := h
+    exact (storeBytes_dom h₁).trans (zeroBytes_dom h₂)
+
 theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' : FMem} {i : IR.Instr}
     {temps : FTemps} (h : fa.instr FL R W m i = some (temps, m')) : SameDom m m' := by
   cases i <;> simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
@@ -149,10 +157,26 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
     split at h
     · cases h
     · simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.2]; exact .refl _
+  case ptrDiffDyn =>
+    obtain ⟨_, _, _, _, _, _, h⟩ := h
+    split at h
+    · cases h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h; rw [← h.2]; exact .refl _
+  case ptrAddDyn =>
+    obtain ⟨_, _, _, _, _, _, -, rfl⟩ := h; exact .refl _
   case call => cases h
   case copy =>
-    obtain ⟨_, _, _, _, m₁, hm, -, rfl⟩ := h
-    exact copyBytes_dom hm
+    obtain ⟨_, _, _, _, m₁, hm, m₂, hz, -, rfl⟩ := h
+    exact (copyBytes_dom hm).trans (zeroBytes_dom hz)
+  case vaStart =>
+    obtain ⟨_, _, _, _, _, _, h⟩ := h
+    split at h
+    · simp only [Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨m₁, hm, -, rfl⟩ := h
+      exact storeBytes_dom hm
+    · cases h
+  case vaEnd =>
+    obtain ⟨-, rfl⟩ := h; exact .refl _
   all_goals
     first
     | (cases h; done)

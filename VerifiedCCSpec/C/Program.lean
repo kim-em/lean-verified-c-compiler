@@ -6,6 +6,7 @@ import VerifiedCCSpec.C.Value
 import VerifiedCCSpec.C.Strings
 import VerifiedCCSpec.C.Volatile
 import VerifiedCCSpec.C.Profile
+import VerifiedCCSpec.C.Env
 
 /-!
 # Linked programs, symbols and the startup state
@@ -36,9 +37,37 @@ structure Linked where
   units : List Program
   /-- The profile of unit `u` (`Profile`, docs/C-SEMANTICS.md,
   *Linking*, *The profile of each unit*): the choices its options select (GCC's flags
-  are per translation unit, and one link may mix them). No rule reads it
-  yet: each field of `Profile` has one value. -/
+  are per translation unit, and one link may mix them, but for the
+  trailing-array level, `Linked.WF.flexLevel`). The library contracts
+  read its edition and `Linked.WF.flexLevel` its trailing-array level;
+  no other rule reads it yet. -/
   profile : Nat → Profile
+  /-- The declarations unit `u` retains whether or not it uses them, by
+  symbol (docs/design/COMMONS.md, section 3): a common definition that a
+  rewrite of the linked source made a declaration
+  (`Linked.dropShadowedCommons`, `Linked.overrideCommons`) stays a symbol
+  of the link at its own position (`unitSyms`), so the symbols' order,
+  and so the numbering of the startup blocks, is unchanged (for a unit
+  with one global entry per symbol, as the frontend's: retaining a
+  symbol keeps every entry of it), and an entity
+  no unit names (a foreign `int *p = &x;` read through by our code) keeps
+  its block. None for the units as elaborated (`srcOf`). -/
+  retained : Nat → List String := fun _ => []
+  /-- **The loader's data objects** (ledger 195 T a; docs/C-SEMANTICS.md,
+  *Linking*): the external symbols of the units' objects that a dynamic
+  loader running before the program may write (`EnvOp.loaderWrite`,
+  `Block.loaderData`). A conservative list of candidates: for musl
+  1.2.5's `libc.so` its inventory's `loader_data_objects`, of which the
+  pinned loader writes some in every run (`__environ`), some only in some
+  runs (`__malloc_replaced`, when lookup binds a replacement `malloc`),
+  and only reads one (`__libc_version`, `const`, so not modifiable, C17
+  6.7.3p6). Empty by default, and then the environment performs neither
+  loader operation (`EnvOp.loaderWrite`, `EnvOp.handoff`; `Mem.loaderOn`);
+  its other operations keep their own rules. A link without a list so
+  permits the executions it did, and its target traces are unchanged; a
+  response with a loader operation is there the environment's violation
+  (`Mem.EnvBadOps`). -/
+  loaderObjs : List String := []
 
 /-- The composite table of unit `u` (its structures and unions, which
 its types name by index). -/
@@ -63,9 +92,7 @@ def Linked.declTy (L : Linked) (u : Nat) (t : QualType) : DeclTy :=
 (C17 6.7.2.2p4, `EnumInfo.compatible`, GCC's choice), if the entry is
 complete: an incomplete one (a GNU forward reference) has none yet. -/
 def Linked.enumInt (L : Linked) (u : Nat) (e : Nat) : Option IntKind :=
-  match (L.enums u)[e]? with
-  | some i => if i.complete then some i.compatible else none
-  | none => none
+  enumKind (L.enums u) e
 
 /-- The enumerated types of unit `u₁` and unit `u₂` as `tyCompatIn`
 compares them (`EnumCmp`). Compatible entries (C11 6.2.7p1): within one
@@ -136,7 +163,7 @@ def nodeRefs : ExprNode → List String
   -- A label's address (GNU `&&label`) names a function's label, not a
   -- symbol the program links; outside the slice (`Slice`, `slice.label-address`).
   | .labelAddr .. => []
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprRefs e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -214,21 +241,28 @@ def staticListRefs : List StaticInit → List String
 end
 
 /-- The global symbols the definitions of `P` refer to: in the bodies of
-its function definitions, and as addresses in the initialisers of its
-object definitions. -/
+its function definitions, and in the initialisers of its object
+definitions, as addresses of the flattened form and as the names of the
+typed form (`staticInitRefs`). A name only the typed form keeps, as `a`
+in `int *p = (int *)((char *)a + 1) ? &b : 0;`, whose flattened form is
+the address of `b`, is used (C17 6.9p5: used in an expression), so it
+has a block and `InitExprsOK` evaluates the initialiser's operations on
+it (issue #922). -/
 def usedSyms (P : Program) : List String :=
   P.functions.toList.flatMap (fun f => match f.body with
     | some b => stmtRefs b.body
     | none => []) ++
   P.globals.toList.flatMap (fun g => if g.status = .declaration then [] else match g.init with
-    | some i => i.flat.toList.filterMap fun
+    | some i => i.flat.toList.filterMap (fun
       | .addr s _ => some s
-      | _ => none
+      | _ => none) ++ staticInitRefs i.typed
     | none => [])
 
-/-- The symbols unit `u` defines, or declares and uses (`usedSyms`). -/
-def unitSyms (u : Nat) (P : Program) : List Sym :=
-  (P.globals.toList.filter fun g => g.status != .declaration || (usedSyms P).contains g.symbol).map
+/-- The symbols unit `u` defines, or declares and uses (`usedSyms`), or
+declares and retains (`keep`, `Linked.retained`). -/
+def unitSyms (u : Nat) (P : Program) (keep : List String := []) : List Sym :=
+  (P.globals.toList.filter fun g =>
+      g.status != .declaration || (usedSyms P).contains g.symbol || keep.contains g.symbol).map
       (fun g => symOf u g.symbol g.linkage) ++
     (P.functions.toList.filter fun f => f.body.isSome || (usedSyms P).contains f.symbol).map
       (fun f => symOf u f.symbol f.linkage)
@@ -238,9 +272,21 @@ def dedup {α : Type} [DecidableEq α] : List α → List α :=
   List.foldl (fun acc a => if a ∈ acc then acc else acc ++ [a]) []
 
 /-- Every symbol of the linked program (defined, or declared and used,
-by some unit), once each, in order of first declaration. Block `i` of the
-startup memory is symbol `i`. -/
-def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P, u) => unitSyms u P)
+by some unit, or retained, `Linked.retained`), once each, in order of
+first included occurrence (an entry `unitSyms` filters out does not
+count). Block `i` of the startup memory is symbol `i`. -/
+def Linked.syms (L : Linked) : List Sym := dedup (L.units.zipIdx.flatMap fun (P, u) => unitSyms u P (L.retained u))
+
+/-- The loader's data object that the startup block `b` is
+(`Linked.loaderObjs`, `Block.loaderData`): the name of the external
+symbol `L.syms[b]`, if it is listed. -/
+def Linked.loaderDataOf (L : Linked) (b : Nat) : Option String :=
+  match L.syms[b]? with
+  | some ⟨none, s⟩ => if s ∈ L.loaderObjs then some s else none
+  | _ => none
+
+theorem Linked.loaderDataOf_nil {L : Linked} (h : L.loaderObjs = []) (b : Nat) : L.loaderDataOf b = none := by
+  unfold Linked.loaderDataOf; split <;> simp_all
 
 /-- The block of a symbol. -/
 def Linked.blockOf (L : Linked) (s : Sym) : Option BlockId :=
@@ -306,6 +352,16 @@ def Linked.objDecls (L : Linked) (s : Sym) : List (Nat × GlobalVar) :=
   (L.unitsOf s).flatMap fun (u, P) =>
     (P.globals.toList.filter fun g => decide (symOf u g.symbol g.linkage = s)).map (u, ·)
 
+/-- **A common definition** (docs/design/COMMONS.md, sections 2 and 3):
+an external tentative definition with no initialiser whose frontend
+entry is common (`GlobalVar.common`, the frontend's resolved decision
+under `-fcommon` and the `common` and `nocommon` attributes). The one
+predicate the contributions of the statements
+(`Main.sourceContributions`) and the rewrites of the linked source
+(`Linked.dropShadowedCommons`, `Linked.overrideCommons`) read. -/
+def _root_.LeanCFrontend.Ast.GlobalVar.isCommonDef (g : GlobalVar) : Bool :=
+  g.linkage == .external && g.status == .tentative && g.common && g.init.isNone
+
 /-- Of a symbol's definitions, in link order, the first common one
 (`GlobalVar.common`) and every one that is not common: each later common
 definition is dropped. -/
@@ -368,7 +424,7 @@ def initItemBytes (L : Linked) (u : Nat) : DataItem → Option (List AByte)
   | .float32 bits => some ((bytesOfInt 4 bits.toNat).map .int)
   | .float64 bits => some ((bytesOfInt 8 bits.toNat).map .int)
   | .addr sym off => match L.resolve u sym with
-    | some b => some ((List.range 8).map fun i => (.frag (.blk b off.toNat) i : AByte))
+    | some b => some ((List.range 8).map fun i => (.frag (.blk b off.toNat .whole) i : AByte))
     | none => none
   -- A label's address (GNU `&&label`) has no bytes here: outside the
   -- slice (`Slice.checkGlobal`, `slice.label-address`).
@@ -420,13 +476,16 @@ theorem Linked.compatTy_none {L : Linked} {u₁ u₂ : Nat} {t₁ t₂ : CType}
     (h : tyCompatIn (fun _ _ => false) (L.enumRel u₁ u₂) t₁ t₂ = true) : L.CompatTy u₁ u₂ t₁ t₂ :=
   Linked.compatBy_none h
 
-/-- A type an object may be declared with: one of the slice (with a
-size, `objSize`, structures and unions of its unit's table `cs`
-included), or an array of unknown length of scalars (C11 6.7.6.2p4, an
-incomplete type, completed by another declaration or by the
-environment's definition). -/
-def DeclTypeOK (T : Target) (cs : Array Composite) (t : CType) : Prop :=
-  (objSize T cs t).isSome ∨ ∃ e, t = .array e .incomplete ∧ (scalarSize T e.ty).isSome
+/-- A type an object may be declared with: one of the slice, with a
+size (`objSize`, structures and unions of its unit's table `cs`
+included). The semantics has no object of incomplete array type (C11
+6.7.6.2p4): a used declaration `int a[];`, declared and not defined,
+is outside it.
+Admitting one needs its environment block's size tied to the image
+(`Main.ImageMem`, with the loader assumption's matching fit), since
+nothing else bounds the block of an object no declaration sizes (#1107). -/
+def DeclTypeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (t : CType) : Prop :=
+  (objSize T cs es t).isSome
 
 /-- The declaration `d` of a global object, with its unit, is a
 definition, or its unit uses the symbol (`usedSyms`, as `unitSyms` asks
@@ -561,16 +620,15 @@ structure Linked.WF (L : Linked) : Prop where
   /-- Objects are declared with a type of the slice: a scalar, a
   structure or union, or an array of fixed length of any of these, arrays
   of arrays included (`objSize`; the compiler's intake still refuses
-  arrays of arrays), or (for a declaration) an array of scalars of
-  unknown length;
+  arrays of arrays), so not an array of unknown length (`DeclTypeOK`);
   a definition's type is complete. A declaration its unit does not use
   (`Linked.DeclUsed`) need not have such a type: a unit that declares
   `g` of the incomplete type `struct s`, with no definition, and never
   names it (C11 6.7.2.3p8; tests/link-units/inc-decl.c) is completed by
   another unit's definition; the declaration must still be compatible
   (`compat`), and its alignment divide the definition's (`align`). -/
-  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) d.2.type.ty
-  defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) d.2.type.ty).isSome
+  objTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, L.DeclUsed d → DeclTypeOK L.target (L.comps d.1) (L.enums d.1) d.2.type.ty
+  defTypes : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, (objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome
   /-- The declarations of an object that have a size agree on it: a
   requirement of this model, beyond C11 6.2.7p2's compatible types, so
   that the object is one block at startup (compatible types need not
@@ -578,8 +636,8 @@ structure Linked.WF (L : Linked) : Prop where
   `char data[1]` can have compatible members and sizes 1 and 2; stated
   of the sizes the units' tables give, which the proofs use). -/
   sameSize : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, ∀ d' ∈ L.objDecls s, ∀ n n',
-    objSize L.target (L.comps d.1) d.2.type.ty = some n →
-    objSize L.target (L.comps d'.1) d'.2.type.ty = some n' → n = n'
+    objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n →
+    objSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = some n' → n = n'
   -- Thread-local storage (docs/C-SEMANTICS.md, *Thread-local storage*).
   /-- Every declaration of an object agrees on whether it is thread-local
   (C11 6.7.1p3: "If `_Thread_local` appears in any declaration of an
@@ -623,7 +681,9 @@ structure Linked.WF (L : Linked) : Prop where
   (docs/C-SEMANTICS.md, *Visibility and interposition*): no definition
   in it can be interposed, and the environment may reach every external
   definition by name (`ExportReach`), a hidden one too, which
-  over-approximates what a shared library can do. -/
+  over-approximates what a shared library can do; a loader data object
+  (`Linked.loaderObjs`) excepted, which the loader writes instead
+  (`EnvOp.loaderWrite`). -/
   noObjAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.attrs.visOnly = true
   noFunAttrs : ∀ s ∈ L.syms, ∀ d ∈ L.funDecls s, d.2.attrs.visOnly = true
   /-- An external symbol that a unit declares hidden and refers to is
@@ -646,7 +706,7 @@ structure Linked.WF (L : Linked) : Prop where
   units are undefined). -/
   alignDef : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ d' ∈ L.objDecls s, d'.2.align ∣ d.2.align
   /-- Every defined object's initialiser is in the slice, and covers it. -/
-  initOK : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n →
+  initOK : ∀ s ∈ L.syms, ∀ d ∈ L.objDefs s, ∀ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n →
     ∃ bs, initBytes L d.1 d.2 n = some bs ∧ bs.length = n
   /-- Every common definition of an object (`GlobalVar.common`) is a
   tentative definition with no initialiser and a size, and all of them
@@ -670,37 +730,22 @@ structure Linked.WF (L : Linked) : Prop where
   commons : ∀ s ∈ L.syms, ∀ d ∈ L.objDecls s, d.2.common = true →
     d.2.status = .tentative ∧ d.2.init = none ∧ ldAssigned.contains d.2.symbol = false ∧
     (∀ P ∈ L.units[d.1]?, ∀ g ∈ P.sharedGlobals.toList, g.symbol = d.2.symbol → g.attrs.weak = false) ∧
-    ∃ n, objSize L.target (L.comps d.1) d.2.type.ty = some n ∧
+    ∃ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n ∧
       ∀ d' ∈ L.objDecls s, d'.2.common = true → d'.2.align = d.2.align ∧
-        volRanges L.target (L.comps d'.1) n d'.2.type = volRanges L.target (L.comps d.1) n d.2.type
+        volRanges L.target (L.comps d'.1) (L.enums d'.1) n d'.2.type = volRanges L.target (L.comps d.1) (L.enums d.1) n d.2.type
   /-- An external symbol that a unit declares `_Noreturn` has one C name
   in the units (`Linked.noreturnNamesOK`). -/
   noreturnNames : L.noreturnNamesOK = true
+  /-- Every unit has one trailing-array level (`Profile.flexArrays`):
+  a link of units compiled at different `-fstrict-flex-arrays` levels is
+  refused, a completeness limit (docs/C-SEMANTICS.md, *Linking*;
+  docs/design/SUBOBJECT-PTR.md, section 3.8, *One declared view*). -/
+  flexLevel : ∀ u < L.units.length, ∀ u' < L.units.length,
+    (L.profile u).flexArrays = (L.profile u').flexArrays
 
 @[simp] theorem keepFirstCommon_nil : keepFirstCommon [] = [] := rfl
 
 /-! ### The startup state -/
-
-/-- An object of type `t` is `const`: its type is `const`-qualified, or,
-for an array, its element type is, to any depth (C17 6.7.3p9: qualifiers
-in the specification of an array type qualify the element type, not the
-array type, so those of `const int a[2][3]` are on `int`, and the
-frontend keeps them there; an array object of such a type is still not
-modifiable, 6.3.2.1p1). -/
-def constObj : QualType → Bool
-  | .mk (.array q' _) q _ => q.const || constObj q'
-  | .mk _ q _ => q.const
-
-/-- The kind of the block of an object of type `t`, of any storage
-duration: an object, writable unless it is `const` (C11 6.7.3p6:
-modifying an object defined with a `const`-qualified type is undefined,
-through any lvalue, so `*(int *)&x = 2` for `const int x` is,
-`Mem.Store`). The frontend's `GlobalVar.readOnly` is where the object is
-placed (a read-only section, only for an initialised definition), not
-whether C lets it be modified: a tentative `const int x;` and a
-declaration (no definition) of `const int y` are read-only too. Its initial value is
-written by initialisation, which is no modification. -/
-def objKind (t : QualType) : BlockKind := .object (!constObj t)
 
 /-- `blk` is the startup block of symbol `s`, apart from its address,
 exposure and sharing (which `InitMem` constrains):
@@ -709,56 +754,62 @@ exposure and sharing (which `InitMem` constrains):
 * an object defined by a unit: of its type's size and its alignment,
   holding its initial bytes;
 * an object no unit defines: owned by the environment, of the size of
-  every declaration of it that has one (if each declares an incomplete
-  array, a size the environment chose: a positive multiple of the element
-  size, as any definition of the array has, C11 6.7.6.2p1, p4, 6.2.5p20),
-  with an alignment that every declaration's divides (C11 6.7.5p7: if
+  every declaration of it that has one (a used declaration has one,
+  `Linked.WF.objTypes`), with an alignment that every declaration's divides (C11 6.7.5p7: if
   one declaration has an alignment specifier, the definition has an
   equivalent one, so a declaration of `_Alignas(32) int x` in one unit
   and of `int x` in another give a block aligned to 32), holding bytes
   the environment chose (`EnvBytes`, constrained by `InitMem`), of
   positive size (C17 6.2.6.1p2, 6.7.6.2p1: an object has nonzero size).
 
-Writability comes from the declared type (`objKind`), and so do the
-bytes of its volatile-qualified subobjects (`Block.volatile`,
-`volRanges`): of the definition's type, or for an object no unit
-defines, of every declaration's (compatible declarations have the same
-qualifiers, C17 6.2.7p2, 6.7.3p10); a function has none. The block's
+An object a unit defines has kind `object true` and its writability
+comes from the declared type (`Block.ConstAt` of `Block.ty`: C17
+6.7.3p6). An object no unit defines is read-only storage (`object
+false`) when every declaration of it is `const` (`constObj`; the
+definition is too, 6.2.7p2, 6.7.3p10, and the environment may place it
+read-only, as `Correctness.writableNames` lets it), so that its bytes
+are read-only also where its declared type has no layout or the block
+is larger than that type; otherwise `object true`, writable as its
+declared type says, and so are its volatile bits
+(`Block.VolatileAt`; compatible declarations have the same qualifiers,
+C17 6.2.7p2, 6.7.3p10). The block's
 declared type (`Block.ty`) is the definition's type, with its unit's
 tables; for an object no unit defines, the type of one of its
-declarations, a complete one if a unit has one (one `typedSize` sizes,
-so an array of a complete enumerated type is complete, 6.7.2.2p4;
-6.2.7p2: they are compatible; with none, an incomplete array's elements
-are those that fit in the block, `Sub.famElem`); a function's block has none (`untyped`). -/
+declarations of complete type (one `typedSize` sizes, so an array of a
+complete enumerated type is complete, 6.7.2.2p4; a used declaration is
+one, `Linked.WF.objTypes`; 6.2.7p2: they are compatible); a function's
+block has none (`untyped`). -/
 inductive InitBlock (L : Linked) (s : Sym) : Block → Prop
   | fnUnit {u f body blk} : L.funDefs s = [(u, f, body)] → blk.kind = .function (some u) s.name →
-      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.volatile = [] → blk.ty = .untyped → InitBlock L s blk
+      blk.owner = .unit → blk.size = 1 → blk.align = 1 → blk.ty = .untyped → InitBlock L s blk
   | fnEnv {blk} : L.funDecls s ≠ [] → L.funDefs s = [] → blk.kind = .function none s.name →
-      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.volatile = [] → blk.ty = .untyped → InitBlock L s blk
-  | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) g.type.ty = some n →
+      blk.owner = .env → blk.size = 1 → blk.align = 1 → blk.ty = .untyped → InitBlock L s blk
+  | objUnit {u g n bs blk} : L.objDefs s = [(u, g)] → objSize L.target (L.comps u) (L.enums u) g.type.ty = some n →
       initBytes L u g n = some bs → blk.size = n → blk.align = g.align →
-      blk.kind = objKind g.type → blk.owner = .unit →
-      (∀ i, blk.contents i = bs.getD i .undef) → blk.volatile = volRanges L.target (L.comps u) n g.type →
+      blk.kind = .object true → blk.owner = .unit →
+      (∀ i, blk.contents i = bs.getD i .undef) →
       blk.ty = L.declTy u g.type → InitBlock L s blk
   | objEnv {u g blk} : (u, g) ∈ L.objDecls s → L.objDefs s = [] →
-      (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) d.2.type.ty = some n → blk.size = n) →
-      (∀ d ∈ L.objDecls s, ∀ e n, d.2.type.ty = .array e .incomplete → scalarSize L.target e.ty = some n →
-        0 < blk.size ∧ blk.size % n = 0) →
+      (∀ d ∈ L.objDecls s, ∀ n, objSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty = some n → blk.size = n) →
       blk.align = g.align → (∀ d ∈ L.objDecls s, d.2.align ∣ blk.align) →
-      blk.kind = objKind g.type → blk.owner = .env → 0 < blk.size →
-      blk.volatile = (L.objDecls s).flatMap (fun d => volRanges L.target (L.comps d.1) blk.size d.2.type) →
+      blk.kind = .object ((L.objDecls s).any fun d => !constObj d.2.type) → blk.owner = .env → 0 < blk.size →
       (∃ d ∈ L.objDecls s, blk.ty = L.declTy d.1 d.2.type ∧
-        ((typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome ∨
-          ∀ d' ∈ L.objDecls s, typedSize L.target (L.comps d'.1) (L.enums d'.1) d'.2.type.ty = none)) →
+        (typedSize L.target (L.comps d.1) (L.enums d.1) d.2.type.ty).isSome) →
       InitBlock L s blk
 
 /-- The blocks the environment can reach before any code runs: the
 symbols with external linkage (exported by the units or owned by the
-environment), the environment's own storage, and every block a pointer
-stored whole in a reachable block points to (as `Mem.Reachable`; the
-spike's `ExportReach`). -/
+environment) but the loader's data objects, the environment's own
+storage, and every block a pointer stored whole in a reachable block
+points to (as `Mem.Reachable`; the spike's `ExportReach`). A loader data
+object (`Linked.loaderDataOf`, ledger 195 T a, #1304) is private at
+startup: the environment reaches it only by the loader's writes before
+the handoff (`EnvOp.loaderWrite`), or once a unit exposes its address.
+With no list (`Linked.loaderDataOf_nil`) every external symbol is
+reached. The startup-derived regression is
+`SemTestsLoader.listed_private_at_startup`. -/
 inductive ExportReach (L : Linked) (m : Mem) : BlockId → Prop
-  | sym {b s} : L.syms[b]? = some s → s.unit = none → ExportReach L m b
+  | sym {b s} : L.syms[b]? = some s → s.unit = none → L.loaderDataOf b = none → ExportReach L m b
   | env {b blk} : m.blocks b = some blk → blk.owner = .env → ExportReach L m b
   | word {b b' blk' i} : ExportReach L m b' → m.blocks b' = some blk' → i + 8 ≤ blk'.size →
       Mem.WordReach m (Mem.getBytes blk' i 8) b → ExportReach L m b
@@ -780,12 +831,13 @@ the link, is not told apart (docs/C-SEMANTICS.md, *Volatile
 accesses*). Its declared type is not available (`DeclTy.unknown`). -/
 def EnvStatic (blk : Block) : Prop :=
   blk.isObject = true ∧ blk.owner = .env ∧ blk.alive = true ∧ blk.born = 0 ∧ blk.died = none ∧ 0 < blk.size ∧
-    blk.volatile = [] ∧ blk.ty = .unknown
+    blk.ty = .unknown
 
 /-- The startup bytes of an object of the environment (an external
 object, or its own static storage, `EnvStatic`): each an integer it
-chose, or one of the eight fragments, in order, of a pointer stored whole
-(a foreign definition `int (*p)(void) = f;` or `int *q = &y;` holds the
+chose, or one of the eight fragments, in order, of a pointer stored whole,
+with no subobject metadata (`PtrSub.whole`: foreign code gives a block and
+an offset, not a subobject; docs/design/SUBOBJECT-PTR.md §11) (a foreign definition `int (*p)(void) = f;` or `int *q = &y;` holds the
 relocated address of `f` or `y`, which keeps its provenance, as PLAN.md's
 provenance model asks: `ExportReach.word` then shares the block, and the
 units can call `p()` through it). The pointer is to a block the
@@ -803,11 +855,17 @@ own declaration of it was. -/
 def EnvBytes (L : Linked) (m : Mem) (blk : Block) : Prop :=
   ∀ i, i < blk.size → (∃ v, blk.contents i = .int v) ∨
     ∃ j b off tb, j ≤ i ∧ i < j + 8 ∧ j + 8 ≤ blk.size ∧
-      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off) k : AByte)) ∧
+      Mem.getBytes blk j 8 = (List.range 8).map (fun k => (.frag (.blk b off .whole) k : AByte)) ∧
       m.blocks b = some tb ∧ ((∃ s, L.syms[b]? = some s ∧ s.unit = none) ∨ tb.owner = .env) ∧
       (if tb.isObject then off ≤ tb.size else off = 0) ∧
       -- Thread-local storage: no startup pointer to an instance.
       (∀ s, L.syms[b]? = some s → ∀ d ∈ L.objDecls s, d.2.threadLocal = false)
+
+/-- A byte that is no fragment of a pointer with subobject metadata
+(`PtrSub.whole`; an address has none), as `EnvBytes` asks in range. -/
+def AByte.Whole : AByte → Prop
+  | .frag (.blk _ _ s) _ | .frag (.amb _ _ _ s) _ => s = .whole
+  | _ => True
 
 /-- `m` is a startup memory of `L` (docs/C-SEMANTICS.md, *Startup*): one
 live block per symbol, in `L.syms` order, born at time 0, then one per
@@ -840,9 +898,13 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   ambRepId : ∀ i, m.ambRep i = i
   ambNext : m.ambNext = 0
   constraints : m.constraints = []
-  extDefs : ∀ f, m.extDefs f = none
+  extCalls : ∀ f, m.extCalls f = none
   /-- No return to the environment yet, so no snapshot mask (`Mem.retMasks`, #699). -/
   retMasks : m.retMasks = []
+  /-- Control is the environment's from the start, with nothing pending,
+  so the one view at a handoff is the top-level caller's, the startup
+  memory's (`Mem.handoffViews`, #699). -/
+  handoffViews : m.handoffViews = [m.sharedView]
   placed : ∃ pl, Mem.Consistent m pl
   -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
   /-- No variadic argument slot and no initialised `va_list` yet: they come
@@ -855,8 +917,8 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   main instances among them, the string literals, the environment's
   static storage; a function's block is no object, and is not
   `register`-like either), and C17 6.3.2.1p2's `register` case covers
-  only objects of automatic storage duration, so a character read of a
-  byte of one stored as `.undef` picks a byte (`Mem.LoadChar.pick`; a
+  only objects of automatic storage duration, so a character or wide read of a
+  byte of one stored as `.undef` picks a byte (`Mem.LoadChar.pick`, `Mem.LoadV.wide`; a
   pointer's fragment is not `.undef`, and reads as its address byte,
   `Mem.intByte`). -/
   notRegLike : ∀ b blk, m.blocks b = some blk → blk.regLike = false
@@ -864,6 +926,23 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   representation only, set by no rule; a declared object's effective type
   is its declared type, C17 6.5p6, which `Block.ty` records). -/
   noEff : ∀ b blk, m.blocks b = some blk → blk.eff = fun _ => none
+  /-- The loader's data objects (`Linked.loaderObjs`): the block of each
+  listed external symbol is marked with its name (`Block.loaderData`),
+  and no other block is. -/
+  loaderData : ∀ b blk, m.blocks b = some blk → blk.loaderData = L.loaderDataOf b
+  /-- The loader has not handed control to the program yet (`EnvOp.handoff`). -/
+  handedOff : m.handedOff = false
+  /-- The handoff's gate (`Mem.loaderOn`) is on exactly when the link
+  lists a loader data object (`Linked.loaderObjs`). A startup invariant,
+  apart from the checks of each operation: a handoff needs the gate
+  (`Mem.EnvOps.handoff`), a loader write instead its block's mark
+  (`loaderData` above, `Mem.EnvOps.loaderWrite`). -/
+  loaderOn : m.loaderOn = !L.loaderObjs.isEmpty
+  /-- Every slot of a function's block and of the environment's objects,
+  past its end too, is `AByte.Whole`: a contract sees them all
+  (`Mem.envView`, `AsmContract.pre`). -/
+  fragsWhole : ∀ b blk, m.blocks b = some blk → (blk.owner = .env ∨ blk.isObject = false) →
+    ∀ i, (blk.contents i).Whole
 
 /-- Every address in the units' flattened static initialisers is within
 its object, one past the end included (C11 6.5.6p8: an address constant

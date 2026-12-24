@@ -16,7 +16,9 @@ output's remaining code is the rewriting of the input's from `σ`, and
 activation (`SuspAt`) likewise after its call, for every live temporary
 other than the call's destination. At a fresh entry (`StartAt`), the
 output runs the added block's jump and the input the entry block, both
-with every temporary indeterminate.
+with the same temporaries (`Cfg.Temps.start`: every temporary
+indeterminate but a temp entry parameter, which is its own version 0,
+`Consistent.eenv`).
 -/
 
 namespace VerifiedCC.Proof.Ssa
@@ -95,6 +97,10 @@ structure Same (a' a : Act) : Prop where
   live : a'.live = a.live
   fn : a'.fn = func a.fn
   ok : ok a.fn = true
+  va : a'.va = a.va
+
+/-- Related activations interpret types with the same tables. -/
+theorem Same.tables {a' a : Act} (h : Same a' a) : a'.fn.tables = a.fn.tables := by rw [h.fn]; rfl
 
 /-- Running activations at a point of block `l` of `pre a.fn`, after the
 instructions `done`. -/
@@ -136,8 +142,7 @@ the added block's jump, the input at its entry block. -/
 structure StartAt (a' : Act) (body' : List Inst) (term' : Term) (a : Act) (body : List Inst) (term : Term) :
     Prop where
   same : Same a' a
-  temps : a.temps = Temps.init
-  temps' : a'.temps = Temps.init
+  temps : a'.temps = a.temps
   ne : (pre a.fn).entry ≠ a.fn.entry
   pblk : (pre a.fn).block (pre a.fn).entry = some (entryBlock a.fn)
   src : ∃ eb, a.fn.block a.fn.entry = some eb ∧ eb.body = body ∧ eb.term = term
@@ -165,6 +170,7 @@ inductive SR : Nat → State → State → Prop
   | envWrong : SR 0 .envWrong .envWrong
   | halted : SR 0 .halted .halted
   | trapped : SR 0 .trapped .trapped
+  | refused : SR 0 .refused .refused
 
 /-! ### Stacks -/
 
@@ -221,14 +227,14 @@ theorem callInTarget_ssa {m : C.Mem} {fa u : Nat} {fn' : Func} :
     CallInTarget (gs.map ssa) m fa u fn' ↔ ∃ fn, CallInTarget gs m fa u fn ∧ fn' = func fn := by
   simp only [CallInTarget, funcIn_ssa]
   constructor
-  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6⟩
+  · rintro ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩
     cases hf : funcIn gs u f with
     | none => rw [hf] at h6; cases h6
     | some fn =>
       rw [hf] at h6; cases h6
-      exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf⟩, rfl⟩
-  · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6⟩, rfl⟩
-    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl⟩
+      exact ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, hf, h7⟩, rfl⟩
+  · rintro ⟨fn, ⟨b, blk, f, h1, h2, h3, h4, h5, h6, h7⟩, rfl⟩
+    exact ⟨b, blk, f, h1, h2, h3, h4, h5, by rw [h6]; rfl, h7⟩
 
 theorem callInTarget_ex {m : C.Mem} {fa : Nat} :
     (∃ u fn, CallInTarget (gs.map ssa) m fa u fn) ↔ ∃ u fn, CallInTarget gs m fa u fn := by

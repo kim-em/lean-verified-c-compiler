@@ -9,22 +9,25 @@
 # clears tests/out, so to keep the logs of several areas, name them in one
 # --only list. A PR's gate runs the areas its change touches
 # (decision 57:b; the PR brief's TEST RULE); the full run, about 2.5 h
-# under load, is for main.
+# under load, is for main. Hosted CI on pushes to main runs only a
+# smoke subset (.github/workflows/ci.yml, ledger 200); nightly.yml's long
+# job runs every area (docs/TESTING.md, *CI*).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 # The areas, in the order each first appears in this file, with what each
 # covers (for --list). An area can have several blocks; the selected
 # blocks run in file order.
 area_list=(
-  "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image"
+  "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image, common definitions (tests/commons)"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
   "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
-  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py"
-  "tracker: tests/tracker_test.py"
-  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check), each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), a proof of another statement refused"
+  "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py, tests/musl_run_guard_test.py"
+  "tracker: tests/tracker_test.py, tests/externals_test.py (external proofs: externals.toml, their records, the page's status, scripts/tracker/external-check.py on local fixture repositories)"
+  "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
+  "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
   "visibility: tests/visibility/run.sh (-fvisibility=hidden and visibility attributes, #245)"
@@ -33,24 +36,26 @@ area_list=(
   "debug: lean-cc -g (tests/debug/run.sh): levels and versions against gcc's, the modifiers' verdicts, the records' replay, backtrace() and gdb by line"
   "regalloc: tests/regalloc-corpus.sh"
   "bench: tests/bench-smoke.sh"
-  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container block that ci.yml and nightly.yml share"
+  "workflows: tests/workflow_check.py on .github/workflows, and the pinned-container and Lake restore blocks that ci.yml and nightly.yml share"
   "lake: lean-cc as Lake's C compiler: the leanc flag set, a pinned Lake package's extern_lib built, linked and run (#243), its lazy link refused and its -z now link passed by --check-image (#244)"
   "difftest: tests/difftest/quick.sh"
   "abi: tests/abi/quick.sh"
 )
-usage="usage: tests/run.sh [--only AREA[,AREA...]] | tests/run.sh --list"
-only=; only_set=0; list=0; selftest=0
+usage="usage: tests/run.sh [--gate] [--only AREA[,AREA...]] | tests/run.sh --gate --check-env | tests/run.sh --list"
+only=; only_set=0; list=0; selftest=0; gate=0; check_env=0
 # --selftest-areas, only as the first argument and only with
 # VCC_RUN_SH_SELFTEST=1 in the environment, is internal to this script's
 # self-test (the scripts area): see below. Either one alone is refused,
 # so an inherited variable cannot turn a run into a false pass.
 if [ "${1:-}" = --selftest-areas ]; then selftest=1; shift; fi
-if { [ "$selftest" = 1 ] && [ "${VCC_RUN_SH_SELFTEST:-}" != 1 ]; } || { [ "$selftest" = 0 ] && [ -n "${VCC_RUN_SH_SELFTEST:-}" ]; }; then
+if { [ "$selftest" = 1 ] && [ "${VCC_RUN_SH_SELFTEST:-}" != 1 ]; } || { [ "$selftest" = 0 ] && [ -n "${VCC_RUN_SH_SELFTEST+set}" ]; }; then
   echo "run.sh: --selftest-areas and VCC_RUN_SH_SELFTEST=1 are internal to the self-test, and go together" >&2; exit 2
 fi
 while [ $# -gt 0 ]; do
   case $1 in
     --list) [ "$list" = 0 ] || { echo "run.sh: --list given twice; $usage" >&2; exit 2; }; list=1; shift ;;
+    --gate) [ "$gate" = 0 ] || { echo "run.sh: --gate given twice; $usage" >&2; exit 2; }; gate=1; shift ;;
+    --check-env) [ "$check_env" = 0 ] || { echo "run.sh: --check-env given twice; $usage" >&2; exit 2; }; check_env=1; shift ;;
     --only|--only=*)
       [ "$only_set" = 0 ] || { echo "run.sh: --only given twice (name the areas in one comma-separated list); $usage" >&2; exit 2; }
       if [ "$1" = --only ]; then
@@ -62,8 +67,319 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ "$list" = 1 ]; then
-  [ "$only_set" = 0 ] || { echo "run.sh: --list takes no other option; $usage" >&2; exit 2; }
+  [ "$only_set" = 0 ] && [ "$gate" = 0 ] && [ "$check_env" = 0 ] || { echo "run.sh: --list takes no other option; $usage" >&2; exit 2; }
   printf '%s\n' "${area_list[@]}"; exit $?
+fi
+# --gate: the merge gate's run. scripts/regate_plan.py skips an area only
+# for a run in the gate's fixed environment (its docstring's contract):
+# `env -i` with only PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
+# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR and PYTHONDONTWRITEBYTECODE, and
+# the marker VCC_GATE_ENV=1 (no PYTHONPYCACHEPREFIX: a bytecode
+# directory outside the checkout would outlive it).
+# Without the marker, or with any other exported variable (but those
+# bash sets itself, and this script's self-test marker in its self-test
+# mode), or with an exported function (BASH_FUNC_*), --only
+# is ignored, before its list is read, and every area runs, so a skip is
+# never taken outside that environment. So too when PATH holds a newline,
+# or an entry that is not an absolute directory outside this checkout (a
+# relative or empty entry names the directory a command runs in; one in
+# the checkout holds its files, whose changes the planner does not see as
+# PATH's), resolved component by component (a link on the way into the
+# checkout counts, a directory not yet made too), or holding a link
+# whose resolution passes through the checkout; or when elan, if
+# present, would not run this checkout's lean-toolchain here (a
+# directory override in elan's settings wins over the file); or when the
+# checkout is not exactly its commit (below).
+# --gate --check-env makes that check alone, and runs nothing: exit 0 in
+# the gate's environment, 1 outside it. A gate honours a skip (an area
+# the planner does not name, or a `changed AREA` exit 1, under --gate-env)
+# only when this check, in the environment the areas run in, exits 0, as
+# when no area runs at all; and it reuses an earlier run's results only
+# from a run whose check exited 0.
+if [ "$check_env" = 1 ] && { [ "$gate" = 0 ] || [ "$only_set" = 1 ]; }; then
+  echo "run.sh: --check-env goes with --gate alone; $usage" >&2; exit 2
+fi
+if [ "$gate" = 1 ]; then
+  gate_extra=
+  # The inherited environment as the kernel holds it (/proc/$$/environ,
+  # read by a builtin: no function or PATH lookup), so that neither an
+  # exported function (BASH_FUNC_*, which could shadow the commands this
+  # check runs) nor a name bash does not list can hide. A failed read
+  # rejects; so does a record that is no allowlisted name. The records
+  # are read NUL-delimited (mapfile, a builtin), so a newline inside a
+  # value stays in its record. The self-test's marker is allowed only in
+  # its mode (--selftest-areas, which requires the value 1). The
+  # allowlisted records, as inherited (gate_rec), feed the state below: a
+  # name bash sets itself when it is not inherited (PATH) is recorded
+  # unset.
+  gate_rl=
+  for t in /usr/bin/readlink /bin/readlink; do [ -x "$t" ] && { gate_rl=$t; break; }; done
+  [ -n "$gate_rl" ] || gate_extra+=" readlink:absent"
+  gate_envs=()
+  if ! mapfile -d '' -t gate_envs 2> /dev/null < "/proc/$$/environ"; then
+    gate_extra+=" environment:unread"; gate_envs=()
+  fi
+  gate_rec=()
+  for kv in "${gate_envs[@]}"; do
+    v=${kv%%=*}
+    case $v in
+      PATH|HOME|TMPDIR|LANG|LEAN_NUM_THREADS|LAKE_ARTIFACT_CACHE|LAKE_CACHE_DIR|PYTHONDONTWRITEBYTECODE) gate_rec+=("$kv") ;;
+      VCC_GATE_ENV|PWD|OLDPWD|SHLVL|_) ;;
+      VCC_RUN_SH_SELFTEST) [ "$selftest" = 1 ] || gate_extra+=" variable:$v" ;;
+      BASH_FUNC_*) gate_extra+=" function:${v#BASH_FUNC_}" ;;
+      *) gate_extra+=" variable:$v" ;;
+    esac
+  done
+  root_p=$(cd "$root" && pwd -P)
+  inside() {
+    case "$1/" in
+      "$root"/*|"$root_p"/*) return 0 ;;
+    esac
+    return 1
+  }
+  # gate_walk P: resolve the absolute path P component by component, in
+  # filesystem order (each link, also an intermediate directory's, read
+  # and its target walked in turn, and a .. after it taken physically),
+  # into gate_w; status 1 if any component on the way is in the checkout,
+  # 2 if a link cannot be read or there are more than 40.
+  gate_walk() {
+    local rest=$1 cur= c t hops=0
+    while [ -n "$rest" ]; do
+      rest=${rest#/}; c=${rest%%/*}
+      if [ "$c" = "$rest" ]; then rest=; else rest=${rest#*/}; fi
+      case $c in
+        ''|.) continue ;;
+        ..) cur=${cur%/*}; continue ;;
+      esac
+      if inside "$cur/$c"; then return 1; fi
+      if [ -L "$cur/$c" ]; then
+        hops=$((hops + 1))
+        if [ "$hops" -gt 40 ] || [ -z "$gate_rl" ] || ! t=$("$gate_rl" -- "$cur/$c") || [ -z "$t" ]; then return 2; fi
+        case $t in /*) cur= ;; esac
+        rest=$t/$rest
+      else cur=$cur/$c; fi
+    done
+    gate_w=${cur:-/}
+  }
+  case ${PATH:-} in *$'\n'*) gate_extra+=" PATH:newline" ;; esac
+  IFS=: read -r -a gate_path <<< "${PATH:-}:"  # with the ":", read keeps a trailing empty entry
+  for e in "${gate_path[@]}"; do
+    case $e in
+      /*) case "/$e/" in */./*|*/../*) gate_extra+=" PATH-entry:'$e'"; continue ;; esac ;;
+      *) gate_extra+=" PATH-entry:'$e'"; continue ;;
+    esac
+    # The entry itself, every component on the way (a link to a
+    # directory of the checkout that links on elsewhere passes through
+    # it); then each link in the directory it resolves to, the same way.
+    # A walk or a listing that fails is no evidence: it rejects too.
+    gate_walk "$e"; r=$?
+    case $r in
+      1) gate_extra+=" PATH-entry:'$e'"; continue ;;
+      2) gate_extra+=" PATH-entry-unscanned:'$e'"; continue ;;
+    esac
+    [ -d "$gate_w" ] || continue
+    d=$gate_w
+    mapfile -d '' -t links < <(find "$d/" -mindepth 1 -maxdepth 1 -type l -print0 2> /dev/null; printf '%s' "$?")
+    if [ "${#links[@]}" = 0 ] || [ "${links[-1]}" != 0 ]; then gate_extra+=" PATH-entry-unscanned:'$e'"; continue; fi
+    unset 'links[-1]'
+    gate_hit=0
+    for l in "${links[@]}"; do
+      gate_walk "$l"; r=$?
+      [ "$r" = 0 ] || { gate_hit=$r; break; }
+    done
+    case $gate_hit in
+      1) gate_extra+=" PATH-link-into-checkout:'$e'" ;;
+      2) gate_extra+=" PATH-entry-unscanned:'$e'" ;;
+    esac
+  done
+  if command -v elan > /dev/null 2>&1; then
+    tc=$(cat "$root/lean-toolchain")
+    if ! got=$(cd "$root" && elan show 2> /dev/null) \
+        || ! grep -qxF -e "$tc (overridden by '$root_p/lean-toolchain')" -e "$tc (overridden by '$root/lean-toolchain')" <<< "$got"; then
+      gate_extra+=" elan:not-this-checkout's-lean-toolchain"
+    fi
+  fi
+  # PYTHONDONTWRITEBYTECODE=1, exactly (the fixed environment's); and a
+  # checkout path of plain characters only (letters, digits, . _ / + -):
+  # the harnesses pass tool paths as strings split on blanks, and write
+  # them unquoted into generated scripts.
+  gate_b=0
+  for kv in "${gate_rec[@]}"; do [ "$kv" = PYTHONDONTWRITEBYTECODE=1 ] && gate_b=1; done
+  [ "$gate_b" = 1 ] || gate_extra+=" PYTHONDONTWRITEBYTECODE:not-1"
+  # HOME, TMPDIR and LAKE_CACHE_DIR, when set, absolute: a relative one
+  # names a different directory from each working directory (the state
+  # records the spelling, not the place).
+  for kv in "${gate_rec[@]}"; do
+    case $kv in
+      HOME=/*|TMPDIR=/*|LAKE_CACHE_DIR=/*) ;;
+      HOME=*|TMPDIR=*|LAKE_CACHE_DIR=*) gate_extra+=" ${kv%%=*}:not-absolute" ;;
+    esac
+  done
+  # A umask that leaves the owner every permission: the run creates its
+  # outputs (tests/out/, probe files) and writes them again.
+  gate_um=$(umask)
+  case $gate_um in *[!0-7]*|'') gate_extra+=" umask:unread" ;; *) (( 8#$gate_um & 8#700 )) && gate_extra+=" umask:owner-bits" ;; esac
+  for p in "$root" "$root_p"; do
+    case $p in *[!A-Za-z0-9._/+-]*) gate_extra+=" checkout:path-characters"; break ;; esac
+  done
+  # The checkout itself: its commit's files and no others. No untracked
+  # or modified file (executable bits compared whatever core.fileMode
+  # says); no ignored entry but the build outputs, scratch and caches
+  # (.lake/, tests/out/, .cache/, __pycache__/); no index entry marked
+  # assume-unchanged or skip-worktree, and no sparse checkout, which
+  # would hide a file's state. And each tracked file's bytes, as they
+  # are (git hash-object --no-filters), are its blob's at HEAD: git's
+  # status compares them after its conversions (core.autocrlf, eol,
+  # filters), which can make a changed file read as clean.
+  # Git without replacement objects (as the planner and
+  # scripts/dep_pins.py run it): each commit and tree the original one;
+  # and a repository with replacement refs is refused, since other users
+  # of git would see the replacement.
+  if ! gate_st=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" -c core.fileMode=true -c core.sparseCheckout=false status --porcelain=v1 \
+        --untracked-files=normal --ignored 2> /dev/null) \
+      || ! gate_flags=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" ls-files -v 2> /dev/null) \
+      || ! gate_repl=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" for-each-ref --format='%(refname)' refs/replace/ 2> /dev/null) \
+      || ! gate_sparse=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" config --bool core.sparseCheckout 2> /dev/null; [ $? -le 1 ]); then
+    gate_extra+=" checkout:status-unknown"
+  else
+    while IFS= read -r l; do
+      case $l in
+        '') ;;
+        '!! .lake/'|'!! tests/out/'|'!! .cache/'|'!! __pycache__/'|'!! '*/__pycache__/) ;;
+        '!! '*) gate_extra+=" checkout:ignored-local-file:'${l#!! }'" ;;
+        *) gate_extra+=" checkout:not-its-commit"; break ;;
+      esac
+    done <<< "$gate_st"
+    case $'\n'"$gate_flags" in *$'\n'[a-zS]' '*) gate_extra+=" checkout:index-flags" ;; esac
+    [ "$gate_sparse" = true ] && gate_extra+=" checkout:sparse"
+    [ -z "$gate_repl" ] || gate_extra+=" checkout:replace-refs"
+    # Entries git's status does not report: no FIFO, socket or device
+    # (outside .git and .lake), which a reader would block on or an
+    # inventory count; and every directory readable, writable and
+    # searchable, as the run needs to write its outputs and probes. Over
+    # the physical root (the checkout reached through a link to it would be
+    # one link to find, not a tree). Not inside tests/out/, the run's own
+    # outputs: its probes leave a FIFO and default ACLs there, which the
+    # sample after the checks must allow; before the run the gate's own
+    # scan (all of the checkout but .git) finds anything planted there.
+    gate_prune=( \( -path "$root_p/.git" -o -path "$root_p/.lake" -o -path "$root_p/tests/out" \) -prune -o )
+    if ! gate_odd=$(find "$root_p" "${gate_prune[@]}" ! -type f ! -type d ! -type l -print -quit 2> /dev/null) \
+        || ! gate_perm=$(find "$root_p" "${gate_prune[@]}" -type d \( ! -readable -o ! -writable -o ! -executable \) -print -quit 2> /dev/null); then
+      gate_extra+=" checkout:status-unknown"
+    else
+      [ -z "$gate_odd" ] || gate_extra+=" checkout:special-file"
+      [ -z "$gate_perm" ] || gate_extra+=" checkout:directory-permissions"
+    fi
+    # No default ACL on a directory there (outside .git, .lake and tests/out): it
+    # would set the modes of what the run creates, whatever the umask.
+    gate_acl=$(python3 -I -c '
+import os, sys
+r = sys.argv[1]
+def stop(e):
+    raise e
+try:
+    for top, dirs, _ in os.walk(r, onerror=stop):
+        if top == r:
+            dirs[:] = [x for x in dirs if x not in (".git", ".lake")]
+        if top == os.path.join(r, "tests"):
+            dirs[:] = [x for x in dirs if x != "out"]  # tests/out: the outputs of the run (see above)
+        try:
+            names = os.listxattr(top, follow_symlinks=False)
+        except OSError as e:
+            if e.errno != 95:  # EOPNOTSUPP: this filesystem has no extended attributes, so no ACL
+                raise
+            names = []
+        if any(n.startswith("system.posix_acl_default") for n in names):
+            print(os.path.relpath(top, r)); break
+except OSError:
+    sys.exit(2)
+' "$root_p" 2> /dev/null) || gate_extra+=" checkout:status-unknown"
+    [ -z "$gate_acl" ] || gate_extra+=" checkout:default-acl"
+    # HEAD's blobs (regular files: a link's target, compared by status,
+    # has no conversion), one per line, a quoted name (a newline, tab,
+    # quote or backslash in it) refused; then the files' own bytes. Not
+    # once the checkout is refused already (a tracked path that status
+    # reports changed can be a FIFO, which hashing would block on).
+    case $gate_extra in
+      *checkout:*) ;;
+      *)
+    if ! gate_tree=$(GIT_NO_REPLACE_OBJECTS=1 git -C "$root" -c core.quotePath=false ls-tree -r --full-tree HEAD 2> /dev/null); then
+      gate_extra+=" checkout:status-unknown"
+    else
+      gate_blobs= gate_paths=
+      while IFS= read -r l; do
+        case $l in
+          '') ;;
+          '100644 blob '*|'100755 blob '*)
+            m=${l#* blob }; gate_blobs+="${m%%$'\t'*}"$'\n'; m=${m#*$'\t'}
+            case $m in '"'*) gate_extra+=" checkout:quoted-path"; break ;; esac
+            gate_paths+="$m"$'\n' ;;
+        esac
+      done <<< "$gate_tree"
+      if ! gate_raw=$(cd "$root" && printf '%s' "$gate_paths" | GIT_NO_REPLACE_OBJECTS=1 git hash-object --no-filters --stdin-paths 2> /dev/null); then
+        gate_extra+=" checkout:status-unknown"
+      elif [ "$gate_raw"$'\n' != "$gate_blobs" ] && [ -n "$gate_paths$gate_raw" ]; then
+        gate_extra+=" checkout:bytes-not-its-commit"
+      fi
+    fi
+        ;;
+    esac
+  fi
+  # --check-env also needs the dependency checkouts to be the pinned
+  # ones, clean (scripts/dep_pins.py, as the run's preflight below: an
+  # area run would stop there), at the manifest's own paths, with no
+  # index entry marked, no sparse checkout, and their files' bytes their
+  # blobs; .lake/ is otherwise outside the state.
+  if [ "$check_env" = 1 ]; then
+    (cd "$root" && python3 -I scripts/dep_pins.py --strict > /dev/null 2>&1) || gate_extra+=" deps:not-the-pinned-checkouts"
+  fi
+  if [ "${VCC_GATE_ENV:-}" != 1 ] || [ -n "$gate_extra" ]; then
+    gate_why="not the gate's environment (VCC_GATE_ENV=${VCC_GATE_ENV:-unset}; reasons:${gate_extra:- none})"
+    if [ "$check_env" = 1 ]; then echo "run.sh --gate --check-env: $gate_why" >&2; exit 1; fi
+    echo "run.sh --gate: $gate_why: every area runs" >&2
+    only_set=0; only=; only_areas=()
+  fi
+  if [ "$check_env" = 1 ]; then
+    # The run's local inputs that no revision holds: the allowlisted
+    # variables as inherited (each record, or the name unset), and the
+    # checkout's bench cache (.cache/bench, which build-systems and
+    # difftest use when present; a link to it followed, once, and below
+    # it each entry's name, type, mode and size, and a link's target, not
+    # followed; not its build/ and results/ directories, nor the fetcher's
+    # .tmp.* and .lock.* at its top), as one digest. A gate reuses an
+    # earlier run's results only from a run whose check printed the same
+    # line, before the run and after it. Also the Lean the checkout
+    # selects: `lean --print-prefix` run in it (an Elan proxy's choice, an
+    # Elan directory override included, even with no elan command on PATH
+    # for the check above), and the lake on PATH by its physical path and
+    # by `lake --version` run in the checkout (one taken from a toolchain
+    # directly; an Elan proxy's choice); a lean or lake that fails prints
+    # no state.
+    if ! gate_state=$( {
+          if command -v lean > /dev/null 2>&1; then
+            lp=$(cd "$root" && lean --print-prefix 2> /dev/null) || exit 1
+            printf 'lean-prefix %q\n' "$lp"
+          else printf 'lean-prefix absent\n'; fi
+          if lk=$(command -v lake 2> /dev/null); then
+            lk=$(realpath -e -- "$lk") || exit 1
+            lv=$(cd "$root" && lake --version 2> /dev/null) || exit 1
+            printf 'lake %q %q\n' "$lk" "$lv"
+          else printf 'lake absent\n'; fi
+          for v in PATH HOME TMPDIR LANG LEAN_NUM_THREADS LAKE_ARTIFACT_CACHE LAKE_CACHE_DIR PYTHONDONTWRITEBYTECODE; do
+            seen=0; for kv in "${gate_rec[@]}"; do [ "${kv%%=*}" = "$v" ] && seen=1; done
+            [ "$seen" = 1 ] || printf 'env %s unset\n' "$v"
+          done
+          for kv in "${gate_rec[@]}"; do printf 'env %q\n' "$kv"; done
+          if [ -e "$root/.cache/bench" ] || [ -L "$root/.cache/bench" ]; then
+            b=$(cd "$root/.cache/bench" && pwd -P) || exit 1
+            find "$b" -mindepth 1 \( -path "$b/build" -o -path "$b/results" -o -path "$b/.tmp.*" -o -path "$b/.lock.*" \) -prune \
+              -o -printf 'cache %P %y %m %s %l\n' || exit 1
+          fi; } | LC_ALL=C sort | sha256sum; st=("${PIPESTATUS[@]}"); [ "${st[*]}" = "0 0 0" ]) \
+        || ! echo "state=${gate_state%% *}"; then
+      echo "run.sh --gate --check-env: the local inputs could not be read, or the state not printed" >&2; exit 1
+    fi
+    exit 0
+  fi
 fi
 if [ "$only_set" = 1 ]; then
   # One line of comma-separated area names, nothing else (no empty name,
@@ -77,8 +393,20 @@ if [ "$only_set" = 1 ]; then
     [ "$known" = 1 ] || { echo "run.sh: unknown area '$a' (tests/run.sh --list)" >&2; exit 2; }
   done
 fi
-# area NAME: whether this run includes area NAME.
+# area NAME: whether this run includes area NAME. A NAME area_list does
+# not list (as --list prints it, read here) stops the whole run, even from
+# a subshell: such a block would run in a full run but never under --only,
+# so the merge gate (scripts/regate_plan.py) could not schedule it.
+run_sh_areas=" "; for e in "${area_list[@]}"; do
+  [[ ${e%%:*} =~ ^[a-z-]+$ ]] || { echo "run.sh: area_list entry '$e' does not start with one name" >&2; exit 2; }
+  run_sh_areas+="${e%%:*} "
+done
+readonly run_sh_areas  # area() reads it; a block reusing the name fails at once
 area() {
+  if [ $# -ne 1 ] || [[ ! $1 =~ ^[a-z-]+$ ]] || [[ $run_sh_areas != *" $1 "* ]]; then
+    echo "run.sh: area '$*' is not in area_list (one listed name)" >&2
+    kill -TERM "$$"; sleep 1; kill -KILL "$$"; exit 2  # KILL if TERM was ignored on entry
+  fi
   [ "$only_set" = 0 ] && return 0
   local a; for a in "${only_areas[@]}"; do [ "$a" = "$1" ] && return 0; done
   return 1
@@ -323,6 +651,132 @@ for dir in "$root"/tests/fixtures/*/; do
   "$cc" --check-image="$o/ld-free" 2>"$o/ld-free-rec.err" \
     && pass "$name: the ld-linked image passes the check from its own unit records" || fail "$name: --check-image from records: $(head -3 "$o/ld-free-rec.err")"
 done
+# Common definitions (tests/commons, #1077): linked by the driver under
+# -fvcc-require-image-check, and run. One unit's commons; a common beside
+# a strong definition of ours (the strong one wins); three commons of one
+# name; ours beside a larger foreign common request. A foreign strong definition overriding a common of ours is refused
+# by the check (docs/COMPLETENESS.md).
+cm="$root/tests/commons"; o="$out/commons"; mkdir -p "$o"
+cm_run() { # label exe-name sources...
+  local label=$1 exe=$2; shift 2
+  if "$cc" -fvcc-require-image-check "$@" -o "$o/$exe" 2>"$o/$exe.err" && [ ! -s "$o/$exe.err" ]; then
+    if "$o/$exe"; then pass "commons: $label"; else fail "commons: $label: exits $?"; fi
+  else fail "commons: $label: the checked link: $(head -3 "$o/$exe.err")"; fi
+}
+cm_run "one unit's two commons, the image checked, run" one "$cm/one.c"
+cm_run "a common and a strong definition of ours, the image checked, run (the strong one wins)" strong "$cm/common-get.c" "$cm/strong-main.c"
+cm_run "three commons of one name, the image checked, run" three "$cm/common-get.c" "$cm/common-set.c" "$cm/common-main.c"
+# A common the common rule makes a retained declaration (another unit
+# defines x) is still a site of the cross-unit twin guard
+# (slice.fnptr-twin): its function type names struct S, which a third
+# unit completes differently.
+rm -f "$o/twin"
+"$cc" "$cm/twin-common.c" "$cm/twin-strong.c" "$cm/twin-other.c" -o "$o/twin" 2>"$o/twin.err"; st=$?
+if [ "$st" = 1 ] && [ ! -e "$o/twin" ] && has -F -- "[slice.fnptr-twin]" < "$o/twin.err" && has -F -- "twin-common.c:1:" < "$o/twin.err"; then
+  pass "commons: a shadowed common's function type is a site of the cross-unit twin guard"
+else fail "commons: the twin guard on a shadowed common: exit $st, $(head -3 "$o/twin.err")"; fi
+# A split allocation: our 4-byte common x beside a gcc object's 16-byte
+# common request of x. Our 4 bytes load as zero, and the foreign code's
+# store to byte 4, past our request, leaves them alone (the first and
+# last of our 4 bytes are read before any store, and load as zero).
+# gcc's object has the 16-byte common request.
+if gcc -fcommon -O0 -c "$cm/split-foreign.c" -o "$o/split-foreign.o" 2>"$o/sf.err" \
+   && [ "$(LC_ALL=C readelf -sW "$o/split-foreign.o" | awk '$8 == "x" { print $3, $7 }')" = "16 COM" ]; then
+  cm_run "our common beside a larger foreign common request (a split allocation), the image checked, run" split "$cm/split-ours.c" "$o/split-foreign.o"
+else fail "commons: gcc -c split-foreign.c (test setup): $(head -3 "$o/sf.err")"; fi
+if gcc -O0 -c "$cm/foreign-strong.c" -o "$o/foreign-strong.o" 2>"$o/fs.err"; then
+  rm -f "$o/override"
+  "$cc" -fvcc-require-image-check "$cm/common-get.c" "$cm/main.c" "$o/foreign-strong.o" -o "$o/override" 2>"$o/override.err"; st=$?
+  if [ "$st" != 1 ] || [ -e "$o/override" ]; then
+    fail "commons: a foreign strong definition overriding a common of ours must be refused with exit 1 and no output (exit $st)"
+  else has -F "common x: its regular provider: a foreign regular definition overrides a common of ours, which the check refuses" < "$o/override.err" \
+    && pass "commons: a foreign strong definition overriding a common of ours is refused by the check" \
+    || fail "commons: the override's refusal: $(head -3 "$o/override.err")"; fi
+else fail "commons: gcc -c foreign-strong.c (test setup): $(head -3 "$o/fs.err")"; fi
+# -fcommon (Q7 PR 5, #1055): two units' tentative definitions of g are
+# common symbols (.comm), which the checked link merges, and which run.
+cm_run "-fcommon: two units' tentative definitions of g, the image checked, run" tent -fcommon "$cm/tent-a.c" "$cm/tent-b.c"
+"$cc" --emit-c-unit="$cm/tent-a.c" -fcommon -o "$o/tent-a.s" 2>"$o/tent-a-s.err" && has -x -E '[[:space:]]*\.comm[[:space:]]+g,[[:space:]]*4,[[:space:]]*4' < "$o/tent-a.s" \
+  && pass "commons: --emit-c-unit -fcommon emits a tentative definition as .comm g, 4, 4" \
+  || fail "commons: --emit-c-unit -fcommon: $(grep -m2 -E 'comm|g:' "$o/tent-a.s" 2>/dev/null; head -2 "$o/tent-a-s.err")"
+"$cc" --emit-c-unit="$cm/tent-a.c" -o "$o/tent-a-nc.s" 2>"$o/tent-a-nc.err" && ! has -E '\.comm' < "$o/tent-a-nc.s" \
+  && has -x 'g:' < "$o/tent-a-nc.s" && has -x -E '[[:space:]]*\.globl[[:space:]]+g' < "$o/tent-a-nc.s" \
+  && pass "commons: --emit-c-unit without -fcommon emits no .comm, and g an ordinary external definition (-fno-common, the default)" \
+  || fail "commons: --emit-c-unit, the default: $(head -2 "$o/tent-a-nc.err")"
+"$cc" --emit-c-unit="$cm/tent-nocommon.c" -fcommon -o "$o/tent-nc.s" 2>"$o/tent-nc.err" \
+  && has -x -E '[[:space:]]*\.comm[[:space:]]+g,[[:space:]]*4,[[:space:]]*4' < "$o/tent-nc.s" && ! has -E '\.comm[[:space:]]+h,' < "$o/tent-nc.s" \
+  && has -x 'h:' < "$o/tent-nc.s" && has -x -E '[[:space:]]*\.globl[[:space:]]+h' < "$o/tent-nc.s" \
+  && pass "commons: under -fcommon a nocommon tentative definition stays an ordinary definition" \
+  || fail "commons: -fcommon with nocommon: $(grep -m2 comm "$o/tent-nc.s" 2>/dev/null; head -2 "$o/tent-nc.err")"
+# The last of -fcommon and -fno-common given wins.
+"$cc" --emit-c-unit="$cm/tent-a.c" -fcommon -fno-common -o "$o/tent-last.s" 2>"$o/tent-last.err" && ! has -E '\.comm' < "$o/tent-last.s" \
+  && has -x 'g:' < "$o/tent-last.s" \
+  && pass "commons: -fcommon -fno-common: the last given wins (no .comm, g an ordinary definition)" || fail "commons: -fcommon -fno-common: $(head -2 "$o/tent-last.err")"
+"$cc" --emit-c-unit="$cm/tent-a.c" -fno-common -fcommon -o "$o/tent-last2.s" 2>"$o/tent-last2.err" \
+  && has -x -E '[[:space:]]*\.comm[[:space:]]+g,[[:space:]]*4,[[:space:]]*4' < "$o/tent-last2.s" && ! has -x 'g:' < "$o/tent-last2.s" \
+  && pass "commons: -fno-common -fcommon: the last given wins (.comm g)" || fail "commons: -fno-common -fcommon: $(head -2 "$o/tent-last2.err")"
+# Without -fcommon the two tentative definitions are two definitions of g
+# (C17 6.9p5), which the link refuses.
+rm -f "$o/tent-nc"
+if "$cc" -c "$cm/tent-a.c" -o "$o/tent-a0.o" 2>"$o/tent-nc-link.err" && "$cc" -c "$cm/tent-b.c" -o "$o/tent-b0.o" 2>>"$o/tent-nc-link.err"; then
+  "$cc" "$o/tent-a0.o" "$o/tent-b0.o" -o "$o/tent-nc" 2>"$o/tent-nc-link.err"; st=$?
+  if [ "$st" != 0 ] && [ ! -e "$o/tent-nc" ] && has -E "multiple definition of .g'" < "$o/tent-nc-link.err"; then
+    pass "commons: without -fcommon the two units compile, and their two definitions of g do not link"
+  else fail "commons: without -fcommon: exit $st, $(head -2 "$o/tent-nc-link.err")"; fi
+else fail "commons: lean-cc -c of the units without -fcommon: $(head -2 "$o/tent-nc-link.err")"; fi
+# Units compiled apart, one with -fcommon and one with -fno-common: each
+# unit's record keeps its own flag, so the driver's checked link, and a
+# standalone check from the records of gcc's link of the same objects
+# (with its link map, which a check of commons needs), replay each unit as
+# compiled; --check-image's --c-unit replays all its units under the flag
+# given, whose effect must reproduce the compiled definitions (the
+# fixtures make the setting observable: each has a tentative definition
+# the setting decides).
+if "$cc" -fcommon -c "$cm/tent-a.c" -o "$o/tent-a.o" 2>"$o/ta.err" && "$cc" -fcommon -c "$cm/tent-b.c" -o "$o/tent-b.o" 2>"$o/tb.err" \
+   && "$cc" -fcommon -fno-common -c "$cm/tent-strong.c" -o "$o/tent-s.o" 2>"$o/ts.err"; then
+  # tent-strong.c's tentative definition of t is an ordinary one: its unit
+  # was compiled with -fcommon -fno-common, the last of which wins, so its
+  # replays must give t the same form.
+  LC_ALL=C readelf -sW "$o/tent-s.o" | awk '$8 == "t" { n++; if ($4 == "OBJECT" && $5 == "GLOBAL" && $7 ~ /^[0-9]+$/) ok++ } END { exit !(n == 1 && ok == 1) }' \
+    && pass "commons: the -fcommon -fno-common unit's tentative definition of t is an ordinary definition" \
+    || fail "commons: t in the -fcommon -fno-common unit: $(LC_ALL=C readelf -sW "$o/tent-s.o" | awk '$8 == "t"')"
+  if "$cc" -fvcc-require-image-check "$o/tent-a.o" "$o/tent-s.o" -o "$o/tent-mixed" 2>"$o/tent-mixed.err" && [ ! -s "$o/tent-mixed.err" ] \
+     && "$o/tent-mixed"; then
+    pass "commons: a -fcommon unit beside a -fno-common unit with g's strong definition, the image checked, run"
+  else fail "commons: the mixed -fcommon/-fno-common link: $(head -3 "$o/tent-mixed.err")"; fi
+  if gcc -Wl,-z,now "$o/tent-a.o" "$o/tent-s.o" -o "$o/tent-gm" -Wl,-Map="$o/tent-gm.map" 2>"$o/tent-gm.err"; then
+    "$cc" --check-image="$o/tent-gm" --link-map="$o/tent-gm.map" > "$o/tent-gm.chk" 2>&1 && [ ! -s "$o/tent-gm.chk" ] \
+      && pass "commons: gcc's mixed -fcommon/-fno-common link passes --check-image from its unit records" \
+      || fail "commons: --check-image of gcc's mixed link: $(head -3 "$o/tent-gm.chk")"
+  else fail "commons: gcc's mixed link (test setup): $(head -3 "$o/tent-gm.err")"; fi
+  if gcc -Wl,-z,now "$o/tent-a.o" "$o/tent-b.o" -o "$o/tent-g" -Wl,-Map="$o/tent-g.map" 2>"$o/tent-g.err"; then
+    "$cc" --check-image="$o/tent-g" --link-map="$o/tent-g.map" -fcommon --c-unit="$cm/tent-a.c" --c-unit="$cm/tent-b.c" > "$o/tent-cu.chk" 2>&1 \
+      && [ ! -s "$o/tent-cu.chk" ] && pass "commons: --check-image --c-unit -fcommon replays the -fcommon units and passes" \
+      || fail "commons: --check-image --c-unit -fcommon: $(head -3 "$o/tent-cu.chk")"
+    # The option set applies to every --c-unit, wherever it is given: a
+    # final -fcommon after both, and then a -fno-common after that.
+    "$cc" --check-image="$o/tent-g" --link-map="$o/tent-g.map" --c-unit="$cm/tent-a.c" --c-unit="$cm/tent-b.c" -fcommon > "$o/tent-cu2.chk" 2>&1 \
+      && [ ! -s "$o/tent-cu2.chk" ] && pass "commons: --check-image --c-unit ... -fcommon, the flag after the units, passes" \
+      || fail "commons: --check-image with -fcommon after the units: $(head -3 "$o/tent-cu2.chk")"
+    "$cc" --check-image="$o/tent-g" --link-map="$o/tent-g.map" --c-unit="$cm/tent-a.c" --c-unit="$cm/tent-b.c" -fcommon -fno-common > "$o/tent-cu3.chk" 2>&1; st=$?
+    [ "$st" = 1 ] && has -F "the declarations of 'g' do not agree" < "$o/tent-cu3.chk" \
+      && pass "commons: --check-image --c-unit ... -fcommon -fno-common, the last given, refuses the image of -fcommon units" \
+      || fail "commons: --check-image with -fcommon -fno-common after the units: exit $st, $(head -3 "$o/tent-cu3.chk")"
+    "$cc" --check-image="$o/tent-g" --link-map="$o/tent-g.map" --c-unit="$cm/tent-a.c" --c-unit="$cm/tent-b.c" > "$o/tent-cu0.chk" 2>&1; st=$?
+    [ "$st" = 1 ] && has -F "the declarations of 'g' do not agree" < "$o/tent-cu0.chk" \
+      && pass "commons: --check-image --c-unit without -fcommon refuses the image of -fcommon units" \
+      || fail "commons: --check-image --c-unit without -fcommon: exit $st, $(head -3 "$o/tent-cu0.chk")"
+  else fail "commons: gcc's link of the -fcommon units (test setup): $(head -3 "$o/tent-g.err")"; fi
+else fail "commons: lean-cc -c of the -fcommon fixtures: $(head -3 "$o/ta.err" "$o/tb.err" "$o/ts.err" 2>/dev/null)"; fi
+# Forwarded to the preprocessor, -fcommon and -fno-common are refused (a
+# completeness limit, in the driver's table of rejection reasons): they
+# would not reach lean-cc's frontend. Each refusal names its argument.
+for fw in "-Wp,-fcommon" "-Wp,-fno-common" "-Xpreprocessor -fcommon" "-Xpreprocessor -fno-common"; do
+  # shellcheck disable=SC2086
+  "$cc" $fw -c "$cm/tent-a.c" -o "$o/fw.o" 2>"$o/fw.err"; st=$?
+  [ "$st" = 1 ] && has -F "is not supported: forwarded to the preprocessor" < "$o/fw.err" \
+    && pass "commons: $fw is refused" || fail "commons: $fw: exit $st, $(head -2 "$o/fw.err")"
+done
 fi # fixtures
 # The remaining tests use the two-unit fixture.
 fx="$root/tests/fixtures/two-unit"
@@ -451,12 +905,12 @@ int main(void) {
 #endif
 }
 EOF
-# cm_word OBJECT: the code-model field of its unit record (the ninth).
+# cm_word OBJECT: the code-model field of its unit record (the tenth).
 cm_word() {
   python3 -I - "$1" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-8\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-10\x00"):].split(b"\x00")[9].decode())
 PY
 }
 for m in -pie -no-pie; do
@@ -683,6 +1137,9 @@ shd="$out/shared"; mkdir -p "$shd"
 # The driver refuses -shared with the CRT search variables set; the
 # positive fixtures run without them (scc), and each refusal sets one.
 scc() { env -u GCC_EXEC_PREFIX -u COMPILER_PATH -u LIBRARY_PATH "$cc" "$@"; }
+# rej1 CMD...: CMD exits with status 1, a refusal (not a crash or a
+# signal, whose status is any other nonzero).
+rej1() { "$@"; [ $? -eq 1 ]; }
 shared_ok() { # NAME OUT ARGS...: lean-cc ARGS -o OUT links a checked shared object
   local name=$1 so=$2; shift 2
   rm -f "$so" "$shd/time.jsonl"
@@ -969,6 +1426,436 @@ shref "-Wl,-r" "a partial link (-r)" -shared -Wl,-r "$shd/d1g.o"
 shref "-Xlinker --relocatable" "a partial link (-r)" -shared -Xlinker --relocatable "$shd/d1g.o"
 shref "a foreign link alone" "no lean-cc unit record" -shared "$shd/foreign.o"
 shref "the linker's -shared" "is linked by the driver's -shared" -fPIC -Wl,-shared "$shd/d1g.c"
+# The address of a function with external linkage (CODE-MODELS section 10,
+# Driver.FnAddr): refused in a PIC compile, each implicit form of it
+# separately (an initialiser '= f', an assignment, a static initialiser
+# naming it, a function only declared in the unit, defined in another,
+# and since fn-ptr F3b-i '&f', 'return f;' and an argument 'apply(f)');
+# a direct call, a static function's address (also '&f'), and an
+# unevaluated one (sizeof &inc), are not.
+printf 'int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-init.c"
+printf 'int inc(int x) { return x + 1; }\nint (*g)(int);\nint main(void) { g = inc; return g(0) - 1; }\n' > "$shd/fa-assign.c"
+printf 'int inc(int x) { return x + 1; }\nint (*const tab[1])(int) = {inc};\nint main(void) { return tab[0](0) - 1; }\n' > "$shd/fa-static.c"
+printf 'int inc(int x);\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-cross.c"
+printf 'int inc(int x) { return x + 1; }\nint main(void) { return inc(0) - 1; }\n' > "$shd/fa-call.c"
+printf 'static int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = inc; return f(0) - 1; }\n' > "$shd/fa-local.c"
+printf 'int inc(int x) { return x + 1; }\nint main(void) { int (*f)(int) = &inc; return f(0) - 1; }\n' > "$shd/fa-amp.c"
+printf 'int inc(int x) { return x + 1; }\nint (*get(void))(int) { return inc; }\nint main(void) { return get()(0) - 1; }\n' > "$shd/fa-ret.c"
+printf 'int inc(int x) { return x + 1; }\nstatic int apply(int (*f)(int), int x) { return f(x); }\nint main(void) { return apply(inc, 0) - 1; }\n' > "$shd/fa-arg.c"
+printf 'static int inc(int x) { return x + 1; }\nstatic int apply(int (*f)(int), int x) { return f(x); }\nint main(void) { return apply(&inc, 0) - 1; }\n' > "$shd/fa-local-amp.c"
+printf 'int inc(int x) { return x + 1; }\nstatic int apply(int (*f)(int), int x) { return f(x); }\nint main(void) { return apply(&inc, 0) - 1; }\n' > "$shd/fa-apply.c"
+# The operand of sizeof is not evaluated (C17 6.5.3.4p2): no address is
+# taken, so a PIC compile admits it (its size checked at translation).
+printf 'int inc(int x) { return x + 1; }\n_Static_assert(sizeof &inc == 8, "a pointer");\nint main(void) { return (int)sizeof &inc - 8; }\n' > "$shd/fa-sizeof.c"
+for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
+  n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.o"
+  if rej1 scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ ! -e "$shd/fa.o" ] \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "the address of 'inc', a function with external linkage, taken in a PIC compile" < "$shd/err" \
+     && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
+     && has -F -- "or, if a unit of the executable defines it, compile as a PIE" < "$shd/err" && has -F -- "(#859)" < "$shd/err"; then
+    pass "shared: -fPIC -c refuses the address of an external function: fa-$n.c"
+  else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
+# The standalone assembly path (CUnit.compileC) and -fsyntax-only apply
+# the same refusal, to each form.
+for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
+  n=${t%%:*}; l=${t#*:}; rm -f "$shd/fa.s"
+  if rej1 "$cc" --emit-c-unit="$shd/fa-$n.c" -fPIC -o "$shd/fa.s" 2>"$shd/err" && [ ! -e "$shd/fa.s" ] \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
+     && rej1 "$cc" -fsyntax-only -fPIC "$shd/fa-$n.c" 2>"$shd/err" \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+    pass "shared: --emit-c-unit -fPIC and -fsyntax-only -fPIC refuse the address of an external function: fa-$n.c"
+  else fail "shared: --emit-c-unit or -fsyntax-only -fPIC of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
+for t in init:2 assign:3 static:2 cross:2 amp:2 ret:2 arg:3; do
+  n=${t%%:*}; l=${t#*:}; rm -f "$shd/r.so"
+  if rej1 scc -fpic -shared "$shd/fa-$n.c" -o "$shd/r.so" 2>"$shd/err" && [ ! -e "$shd/r.so" ] && [ ! -L "$shd/r.so" ] \
+     && has -F -- "$shd/fa-$n.c:$l:" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+    pass "shared: refused: the address of an external function in a -shared compile: fa-$n.c"
+  else fail "shared: -fpic -shared of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
+for n in call local local-amp sizeof; do
+  rm -f "$shd/fa.o"
+  if scc -fPIC -c "$shd/fa-$n.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ]; then
+    pass "shared: -fPIC -c accepts fa-$n.c (a direct call; a static function's address, by decay and by '&'; sizeof &inc)"
+  else fail "shared: -fPIC -c of fa-$n.c: $(head -3 "$shd/err")"; fi
+done
+# An external function's address only in a static initialiser's folded
+# condition (#862): since fn-ptr F3b-i the slice admits the retained
+# '&ext', and the driver's scan sees only 'impl' in the flattened data,
+# so -fPIC -c accepts it, and the object has no relocation naming 'ext'
+# (its symbol table may list 'ext' undefined, which no relocation uses).
+printf 'typedef int (*F)(int);\nint ext(int);\nstatic int impl(int x) { return x + 1; }\nstatic F p = &ext ? impl : 0;\nint get(int x) { return p(x); }\n' > "$shd/fa-condext.c"
+rm -f "$shd/fa.o"
+if scc -fPIC -c "$shd/fa-condext.c" -o "$shd/fa.o" 2>"$shd/err" && [ -e "$shd/fa.o" ] \
+   && LC_ALL=C readelf -sW "$shd/fa.o" > "$shd/fa.sym" && has -w impl < "$shd/fa.sym" \
+   && LC_ALL=C readelf -rW "$shd/fa.o" > "$shd/fa.rel" && ! has -w ext < "$shd/fa.rel"; then
+  pass "shared: -fPIC -c accepts '&ext ? impl : 0' in a static initialiser, with no relocation naming ext in the object (#862)"
+else fail "shared: -fPIC -c of fa-condext.c: $(head -3 "$shd/err" "$shd/fa.rel" 2>/dev/null)"; fi
+# A PIE build takes an external function's address (#187): explicitly
+# (-fPIE -pie), and by default under a host gcc defaulting to PIE (the
+# fake gcc of the code-model tests above); each link is a checked PIE.
+for t in explicit:-fPIE:-pie default:: ; do
+  n=${t%%:*}; r=${t#*:}; c1=${r%%:*}; c2=${r#*:}; rm -f "$shd/fa-pie" "$shd/time.jsonl"
+  if fp -pie scc $c1 $c2 -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-pie" --time-report="$shd/time.jsonl" 2>"$shd/err" \
+     && LC_ALL=C readelf -h "$shd/fa-pie" 2>&1 | has "Type: *DYN" \
+     && python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p["pass"] == "check-image" for p in r["passes"])' "$shd/time.jsonl" 2>/dev/null \
+     && "$shd/fa-pie"; then
+    pass "shared: a $n PIE build takes the address of an external function, checked, linked and run"
+  else fail "shared: $n PIE build of fa-init.c: $(head -3 "$shd/err")"; fi
+done
+# The default PIE compile: fa-cross.c only declares inc, whose address
+# the link resolves to fa-def.c's definition (fn-ptr F3a's eighth review).
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
+rm -f "$shd/fa-pie2"
+if fp -pie scc -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-pie2" 2>"$shd/err" \
+   && LC_ALL=C readelf -h "$shd/fa-pie2" 2>&1 | has "Type: *DYN" && "$shd/fa-pie2"; then
+  pass "shared: a default PIE build takes the address of a function another unit defines (fa-cross.c, fa-def.c), checked, linked and run"
+else fail "shared: default PIE build of fa-cross.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# The reconstruction of --check-image --c-unit (CUnit.compileCSrc) applies
+# the PIC refusal too: the same source, given as a -fPIC unit.
+if [ -x "$shd/fa-pie" ] && rej1 scc --check-image="$shd/fa-pie" --c-unit="$shd/fa-init.c" -fPIC 2>"$shd/err" \
+   && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+  pass "shared: --check-image --c-unit -fPIC refuses the address of an external function"
+else fail "shared: --check-image --c-unit -fPIC of fa-init.c: $(head -3 "$shd/err")"; fi
+# The address of a shared library's function (CODE-MODELS section 2): in
+# a function body, ld refuses its PC-relative reference in a PIE; as an
+# address word in our data, what the link makes of the function decides:
+# given no address in the image (the word alone), the model's link has no
+# definition of it; given a PLT entry by a direct call, the loader writes
+# our word, a dynamic relocation the check refuses. A non-PIE build is
+# refused by the driver (Driver.FnAddr, fn-addr-nopie): our reference
+# would resolve to a PLT entry, which is the function's address only if
+# the link makes it canonical, so the library's own GOT can give it
+# another (fn-ptr F3a's sixth review, fa-grab below). The refusal is the
+# link's, whatever code model the unit was compiled with (for the same
+# elaborated unit a -fno-pie compile's code is a -fPIE one's): a checked link, and the driver's own
+# -z lazy link, refuse a unit linked -no-pie for the address of a
+# function no lean-cc unit of the link defines.
+printf 'int putchar(int);\nint main(void) { int (*p)(int) = putchar; return p(88) != 88; }\n' > "$shd/fa-dso.c"
+printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-dso-data.c"
+printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { putchar(89); return p(88) != 88; }\n' > "$shd/fa-dso-mixed.c"
+printf 'int putchar(int);\nstatic int (*p)(int) = putchar;\nint main(void) { int (*q)(int) = putchar; return p == q && p(88) == 88 ? 0 : 1; }\n' > "$shd/fa-dso-canon.c"
+rm -f "$shd/fa-dso"
+if rej1 scc -fPIE -pie "$shd/fa-dso.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+   && has -F -- "relocation R_X86_64_PC32 against symbol \`putchar" < "$shd/err" && has -F -- "can not be used when making a PIE object" < "$shd/err"; then
+  pass "shared: ld refuses a PIE taking a shared library's function's address in a body"
+else fail "shared: -pie fa-dso.c: $(head -3 "$shd/err")"; fi
+for t in "data:declared foreign function putchar is not a function defined outside our units" \
+         "mixed:the dynamic loader writes"; do
+  n=${t%%:*}; want=${t#*:}
+  rm -f "$shd/fa-dso"
+  if rej1 scc -fPIE -pie "$shd/fa-dso-$n.c" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+     && has -F -- "the linked image does not match the compiled program" < "$shd/err" && has -F -- "$want" < "$shd/err" \
+     && { [ "$n" != data ] || has -F -- 'LinkError.undefinedRef 0 "putchar"' < "$shd/err"; }; then
+    pass "shared: the check refuses a shared library's function's address in our data (-fPIE -pie): fa-dso-$n.c"
+  else fail "shared: -fPIE -pie fa-dso-$n.c: $(head -3 "$shd/err")"; fi
+done
+# The provider of fn-ptr F3a's sixth review: a GCC library whose grab()
+# stores the address of its own inc. A non-PIE consumer comparing it with
+# its own address of inc got unequal pointers, checked; GCC's own
+# -fno-pie -no-pie consumer gets equal ones (its absolute reference makes
+# ld give inc a canonical PLT entry, a nonzero st_value in .dynsym).
+printf 'typedef int (*F)(int);\nint inc(int x) { return x + 1; }\nvoid grab(void *out) { F p = inc; __builtin_memcpy(out, &p, sizeof p); }\n' > "$shd/grab.c"
+# libgrab.so is also c17-151's referenced-import witness (fn-ptr F3a's
+# tenth review): `F p = 0; grab(&p); return p(41) != inc(41);` in a
+# checked PIE goes `wrong` in the model (the library's own body address
+# has no block; inc's is at the PLT entry). Not run here: the GOT model,
+# #859, gives the call its target and takes this as a regression.
+printf 'typedef int (*F)(int);\nint inc(int);\nvoid grab(void *);\nint main(void) { F p = inc, q = 0; grab(&q); return q == p ? 0 : 1; }\n' > "$shd/fa-grab.c"
+if gcc -fPIC -shared "$shd/grab.c" -o "$shd/libgrab.so" \
+   && gcc -fno-pie -no-pie "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab-gcc" && "$shd/fa-grab-gcc"; then
+  pass "shared: fa-grab's control: GCC's non-PIE consumer gets equal addresses of the library's function"
+else fail "shared: fa-grab's control (gcc -no-pie)"; fi
+for t in fa-dso:2 fa-dso-data:2 fa-dso-mixed:2 fa-dso-canon:3 fa-grab:4; do
+  n=${t%%:*}; l=${t#*:}
+  for m in "-fno-pie -no-pie:no lean-cc C unit of the link defines with external linkage in the image (another compiler's object does not count" "-fPIE -no-pie:no lean-cc C unit of the link defines with external linkage in the image (another compiler's object does not count"; do
+    fl=${m%%:*}; want=${m#*:}; rm -f "$shd/fa-dso"
+    if rej1 scc $fl -fvcc-require-image-check "$shd/$n.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+       && has -F -- "$shd/$n.c:$l:" < "$shd/err" && has -F -- "$want" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+      pass "shared: a non-PIE build ($fl) refuses a shared library's function's address: $n.c"
+    else fail "shared: $fl $n.c: $(head -3 "$shd/err")"; fi
+  done
+done
+# And passes it with '&f' as an argument (fn-ptr F3b-i, CODE-MODELS section 10).
+rm -f "$shd/fa-apply-pie"
+if fp -pie scc -fvcc-require-image-check "$shd/fa-apply.c" -o "$shd/fa-apply-pie" 2>"$shd/err" \
+   && LC_ALL=C readelf -h "$shd/fa-apply-pie" 2>&1 | has "Type: *DYN" && "$shd/fa-apply-pie"; then
+  pass "shared: a default-PIE build passes 'apply(&inc)' of an external function, checked, linked and run"
+else fail "shared: default-PIE fa-apply.c: $(head -3 "$shd/err")"; fi
+# --check-image refuses it too, of a -fPIE or -fno-pie unit gcc linked
+# -no-pie (its records replayed, or the unit given); -fsyntax-only
+# -fno-pie, which has no link, does not.
+for c in -fPIE -fno-pie; do
+  rm -f "$shd/fa-grab.o" "$shd/fa-grab"
+  if scc $c -c "$shd/fa-grab.c" -o "$shd/fa-grab.o" 2>"$shd/err" \
+     && gcc -no-pie -Wl,-z,now,--emit-relocs "$shd/fa-grab.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-grab" \
+     && rej1 scc --check-image="$shd/fa-grab" 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+     && rej1 scc --check-image="$shd/fa-grab" --c-unit="$shd/fa-grab.c" $c 2>"$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+    pass "shared: --check-image of a -no-pie image of a $c unit refuses a shared library's function's address"
+  else fail "shared: --check-image of $c fa-grab.c: $(head -3 "$shd/err")"; fi
+done
+if scc -fsyntax-only -fno-pie "$shd/fa-grab.c" 2>"$shd/err"; then
+  pass "shared: -fsyntax-only -fno-pie accepts a declared function's address (the link decides)"
+else fail "shared: -fsyntax-only -fno-pie fa-grab.c: $(head -3 "$shd/err")"; fi
+# The driver's own -z lazy link, outside the check's scope, still refuses
+# it, and leaves no output; an image with no dynamic segment (a static
+# link) is not judged.
+for c in -fno-pie -fPIE; do
+  rm -f "$shd/fa-dso"
+  if rej1 scc $c -no-pie -Wl,-z,lazy "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" && [ ! -e "$shd/fa-dso" ] \
+     && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+    pass "shared: a -z lazy -no-pie link ($c) refuses a shared library's function's address"
+  else fail "shared: -z lazy $c -no-pie fa-grab.c: $(head -3 "$shd/err")"; fi
+done
+# ... with no section headers (-z nosectionheader): no image (GNU ld 2.41
+# cannot close one with the driver's --emit-relocs), and the guard reads
+# its kind from its program headers in any case
+# (CheckImage.mayBeDynamicNonPie); of a recorded object (its replay scanned);
+# and with an archive member defining inc that the link does not take
+# (libgrab.so already satisfied inc; -M, so no map says which members
+# it took), refused in any case (libgrab.so binds inc; the case where
+# only the member's definition could lift it is below).
+printf 'int inc(int x) { return x + 1; }\nint other(void) { return 0; }\n' > "$shd/fa-fallback.c"
+rm -f "$shd/fa-dso" "$shd/fa-grab-np.o" "$shd/fa-fallback.o" "$shd/libfallback.a"
+if scc -fno-pie -c "$shd/fa-grab.c" -o "$shd/fa-grab-np.o" 2>"$shd/err" \
+   && scc -fno-pie -c "$shd/fa-fallback.c" -o "$shd/fa-fallback.o" 2>"$shd/err" && ar rc "$shd/libfallback.a" "$shd/fa-fallback.o" \
+   && ! scc -fno-pie -no-pie -Wl,-z,lazy -Wl,-z,nosectionheader "$shd/fa-grab.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/fa-grab-np.o" -L"$shd" -lgrab "$shd/libfallback.a" -Wl,-rpath,"$shd" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: a -z lazy -no-pie link without section headers makes no image; one refuses it from a recorded object, and beside an archive member the link does not take"
+else fail "shared: -z lazy nosectionheader, recorded object or untaken member: $(head -3 "$shd/err")"; fi
+# ... and when a linker script drops the address-taking object's note (the
+# object, named on the command line, is in the image all the same), and
+# for a static address word (fa-dso-data.c); a dropped note of the object
+# that defines inc does not hide its definition (fa-cross.c, fa-def.o).
+printf 'SECTIONS { /DISCARD/ : { *fa-grab-np.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-grab.ld"
+printf 'SECTIONS { /DISCARD/ : { *fa-def.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-def.ld"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/fa-def.o"
+if rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-grab.ld" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-dso-data.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-dso-data.c:2:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fno-pie -c "$shd/fa-def.c" -o "$shd/fa-def.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross.c" "$shd/fa-def.o" -Wl,-T,"$shd/drop-def.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && "$shd/fa-np"; then
+  pass "shared: a -z lazy link refuses it with the taking object's note dropped, and for an address word; a dropped note does not hide a definition"
+else fail "shared: -z lazy dropped notes or address word: $(head -3 "$shd/err")"; fi
+# Not refused: a non-PIE build's address of a function its unit defines
+# (fa-init.c), and of one another unit of the link defines, the taking
+# unit compiled as a PIE or not (fa-cross.c with fa-def.c), checked, and
+# in a -z lazy link, with the note that it is not checked.
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/fa-def.c"
+rm -f "$shd/fa-np"
+if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-init.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fPIE -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
+  pass "shared: a non-PIE build takes the address of a function a unit of the link defines, checked"
+else fail "shared: non-PIE fa-init.c or fa-cross.o with fa-def.c: $(head -3 "$shd/err")"; fi
+# The address of a function the unit only declares without a prototype
+# (`void ping();`, #1349's declaration) is refused at the intake
+# (Slice.unprotoDeclAddr, slice.function), even linked -fPIE -no-pie with
+# a lean-cc unit that defines it; the direct zero-argument call of the
+# same declaration, linked so with `void ping(void)` and with `void
+# ping()`, runs as gcc's program (-std=gnu17: under C23, gcc's default
+# from GCC 15, `void ping();` would be a prototype).
+printf 'int putchar(int);\nvoid ping();\nvoid (*fp)(void);\nint main(void) { fp = (void (*)(void))ping; fp(); return putchar(10) != 10; }\n' > "$shd/fa-unproto.c"
+printf 'int putchar(int);\nvoid ping();\nint main(void) { ping(); ping(); return putchar(10) != 10; }\n' > "$shd/fa-unproto-call.c"
+printf 'int putchar(int);\nvoid ping(void) { putchar(112); }\n' > "$shd/fa-unproto-def.c"
+printf 'int putchar(int);\nvoid ping() { putchar(113); }\n' > "$shd/fa-unproto-knr.c"
+rm -f "$shd/fa-up"
+if rej1 scc -fPIE -no-pie "$shd/fa-unproto.c" "$shd/fa-unproto-def.c" -o "$shd/fa-up" 2>"$shd/err" && [ ! -e "$shd/fa-up" ] \
+   && has -F -- "$shd/fa-unproto.c:4:" < "$shd/err" && has -F -- "[slice.function]" < "$shd/err"; then
+  pass "shared: the address of a function declared without a prototype is refused at the intake (slice.function), -fPIE -no-pie"
+else fail "shared: -fPIE -no-pie fa-unproto.c: $(head -3 "$shd/err")"; fi
+for d in def knr; do
+  rm -f "$shd/fa-up-gcc" "$shd/fa-up"
+  if gcc -std=gnu17 -w "$shd/fa-unproto-call.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up-gcc" && "$shd/fa-up-gcc" > "$shd/fa-up-gcc.out" \
+     && scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-unproto-call.c" "$shd/fa-unproto-$d.c" -o "$shd/fa-up" 2>"$shd/err" \
+     && "$shd/fa-up" > "$shd/fa-up.out" && cmp -s "$shd/fa-up-gcc.out" "$shd/fa-up.out"; then
+    pass "shared: the direct zero-argument call of a function declared without a prototype, defined by fa-unproto-$d.c, runs as gcc's"
+  else fail "shared: fa-unproto-call.c with fa-unproto-$d.c: $(head -3 "$shd/err")"; fi
+done
+rm -f "$shd/fa-np" "$shd/fa-cross.o"
+if scc -fno-pie -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -fno-pie unit takes the address of a function another unit of the link defines, checked, and in a -z lazy link"
+else fail "shared: -fno-pie fa-cross.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# ... and from recorded objects alone (both replayed): the definition a
+# replayed unit gives counts.
+rm -f "$shd/fa-np" "$shd/fa-def.o"
+if scc -fno-pie -c "$shd/fa-def.c" -o "$shd/fa-def.o" 2>"$shd/err" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/fa-def.o" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -z lazy link of recorded -fno-pie objects takes the address of a function a replayed unit defines"
+else fail "shared: -z lazy fa-cross.o with fa-def.o: $(head -3 "$shd/err")"; fi
+# The notes the scripts above drop are absent from an image the same
+# script makes (controls, with a stub grab and fa-def.o defining inc),
+# so the refusals and the acceptance above are of dropped notes.
+hasnote() { objcopy -O binary -j .note.vcc.unit --set-section-flags .note.vcc.unit=alloc "$1" "$shd/notes.bin" 2>/dev/null && grep -qaF "$2" "$shd/notes.bin"; }
+printf 'void grab(void *p) { (void)p; }\n' > "$shd/gstub.c"
+rm -f "$shd/fa-np" "$shd/fa-np2" "$shd/gstub.o"
+if gcc -c "$shd/gstub.c" -o "$shd/gstub.o" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-def.o" "$shd/gstub.o" -Wl,-T,"$shd/drop-grab.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && hasnote "$shd/fa-np" fa_def_ && ! hasnote "$shd/fa-np" fa_grab_ \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/fa-def.o" -Wl,-T,"$shd/drop-def.ld" -o "$shd/fa-np2" 2>"$shd/err" \
+   && "$shd/fa-np2" && hasnote "$shd/fa-np2" fa_cross_ && ! hasnote "$shd/fa-np2" fa_def_; then
+  pass "shared: the -z lazy links' scripts drop the notes they name (controls)"
+else fail "shared: -z lazy note-dropping controls: $(head -3 "$shd/err")"; fi
+# A definition the image does not bind in the executable does not count
+# (CheckImage.dynBound): a partial link (ld -r --gc-sections) that drops
+# fa-def.o's code but keeps its note, and a --wrap=inc that sends the
+# reference to a shared library's __wrap_inc, are refused; so is an
+# address site in an archive member whose note a script drops, by the
+# link's map and without one (-M); a definition credited only by an
+# archive member's note counts.
+printf 'int root(void) { return 0; }\n' > "$shd/fa-root.c"
+printf 'typedef int (*F)(int);\nint __wrap_inc(int x) { return x + 1; }\nvoid grab(void *out) { F p = __wrap_inc; __builtin_memcpy(out, &p, sizeof p); }\n' > "$shd/wgrab.c"
+printf 'SECTIONS { /DISCARD/ : { *libgrabber.a:fa-grab-np.o(.note.vcc.unit) } } INSERT AFTER .bss;\n' > "$shd/drop-mem.ld"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/fa-root.o" "$shd/fa-part.o" "$shd/libwgrab.so" "$shd/libgrabber.a" "$shd/libinc.a"
+if scc -fno-pie -c "$shd/fa-root.c" -o "$shd/fa-root.o" 2>"$shd/err" \
+   && ld -r --gc-sections -u root "$shd/fa-root.o" "$shd/fa-def.o" -o "$shd/fa-part.o" && ! nm "$shd/fa-part.o" | has -w inc \
+   && hasnote "$shd/fa-part.o" fa_def_ \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-part.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && gcc -fPIC -shared "$shd/wgrab.c" -o "$shd/libwgrab.so" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/fa-def.o" -L"$shd" -lwgrab -Wl,--wrap=inc -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && ar rc "$shd/libgrabber.a" "$shd/fa-grab-np.o" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/libgrabber.a" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/libgrabber.a" "$shd/libgrab.so" -Wl,-rpath,"$shd" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -no-pie -Wl,-z,lazy "$shd/libgrabber.a" "$shd/fa-def.o" "$shd/gstub.o" -Wl,-T,"$shd/drop-mem.ld" -o "$shd/fa-np" 2>"$shd/err" \
+   && ! hasnote "$shd/fa-np" fa_grab_ \
+   && rm -f "$shd/fa-np" && ar rc "$shd/libinc.a" "$shd/fa-def.o" \
+   && scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/libinc.a" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np"; then
+  pass "shared: a -z lazy link refuses a definition the image does not bind (code dropped by a partial link, --wrap), and an archive member's address site with its note dropped; an archive member's note credits its definition"
+else fail "shared: -z lazy partial link, --wrap, archive members: $(head -3 "$shd/err")"; fi
+# Definitions count only from units known to be in the image: with inc
+# defined by another compiler's object (so the image binds it), an
+# untaken archive member's definition does not lift the refusal, by the
+# map and with -M. A recorded unit whose replay fails (a stale fa-def.o)
+# is named in the refusal, its definitions uncounted. Not judged: a
+# -z lazy PIE (ET_DYN), here with a shared library's function's address
+# in its data.
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/gdef.c"
+printf 'typedef int (*F)(int);\nint putchar(int);\nstatic F p = putchar;\nint main(void) { return p(88) != 88; }\n' > "$shd/fa-pie-data.c"
+mkdir -p "$shd/stale"
+printf 'int inc(int x) { return x + 1; }\n' > "$shd/stale/fa-def.c"
+rm -f "$shd/fa-dso" "$shd/fa-np" "$shd/gdef.o" "$shd/stale/fa-def.o"
+if gcc -fno-pie -c "$shd/gdef.c" -o "$shd/gdef.o" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-grab-np.o" "$shd/gdef.o" "$shd/gstub.o" "$shd/libfallback.a" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && rej1 scc -no-pie -Wl,-z,lazy -Wl,-M "$shd/fa-grab-np.o" "$shd/gdef.o" "$shd/gstub.o" "$shd/libfallback.a" -o "$shd/fa-dso" > /dev/null 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fPIE -c "$shd/stale/fa-def.c" -o "$shd/stale/fa-def.o" 2>"$shd/err" \
+   && printf 'int inc(int x) { return x + 2; }\n' > "$shd/stale/fa-def.c" \
+   && rej1 scc -no-pie -Wl,-z,lazy "$shd/fa-cross.o" "$shd/stale/fa-def.o" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "rebuild what the driver could not replay ($shd/stale/fa-def.c:" < "$shd/err" \
+   && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && scc -fPIE -pie -Wl,-z,lazy "$shd/fa-pie-data.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && ! has -F -- "[driver.fn-addr-nopie]" < "$shd/err" && has -F -- "the linked-image check was not run" < "$shd/err" \
+   && "$shd/fa-np" > /dev/null; then
+  pass "shared: a -z lazy link counts only definitions known to be in the image, names a failed replay in its refusal, and does not judge a PIE"
+else fail "shared: -z lazy foreign definition with untaken member, stale object, or PIE: $(head -3 "$shd/err")"; fi
+# A refusal after a -z lazy link removes its output, so --force-exe-suffix,
+# whose second copy (OUT.exe) would outlive it, is refused before the link.
+rm -f "$shd/fa-fx" "$shd/fa-fx.exe"
+if rej1 scc -fno-pie -no-pie -Wl,-z,lazy -Wl,--force-exe-suffix "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-fx" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-fx" ] && [ ! -e "$shd/fa-fx.exe" ] && has -F -- "'--force-exe-suffix'" < "$shd/err"; then
+  pass "shared: a -z lazy link refuses --force-exe-suffix before it runs"
+else fail "shared: -z lazy --force-exe-suffix: $(head -3 "$shd/err")"; fi
+# A static address word naming another unit's function (fa-cross-data.c,
+# fa-def.c), checked and in a -z lazy link.
+printf 'typedef int (*F)(int);\nint inc(int);\nstatic F p = inc;\nint main(void) { return p(0) - 1; }\n' > "$shd/fa-cross-data.c"
+rm -f "$shd/fa-np"
+if scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross-data.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" && "$shd/fa-np" \
+   && rm -f "$shd/fa-np" && scc -fno-pie -no-pie -Wl,-z,lazy "$shd/fa-cross-data.c" "$shd/fa-def.c" -o "$shd/fa-np" 2>"$shd/err" \
+   && has -F -- "the linked-image check was not run" < "$shd/err" && "$shd/fa-np"; then
+  pass "shared: a static address word of a function another unit defines, checked, and in a -z lazy link"
+else fail "shared: fa-cross-data.c with fa-def.c: $(head -3 "$shd/err")"; fi
+# No compile refuses it at the compile's other entry points (CUnit.compileC
+# and CUnit.compileCSrc): --emit-c-unit -fno-pie of fa-cross.c gives the
+# -fPIE compile's assembly, and the reconstruction of --check-image
+# --c-unit -fno-pie of a PIE image accepts it.
+rm -f "$shd/fa.s" "$shd/fa-pie.s" "$shd/fa-xpie"
+if scc --emit-c-unit="$shd/fa-cross.c" -fno-pie -o "$shd/fa.s" 2>"$shd/err" \
+   && scc --emit-c-unit="$shd/fa-cross.c" -fPIE -o "$shd/fa-pie.s" 2>"$shd/err" && cmp -s "$shd/fa.s" "$shd/fa-pie.s" \
+   && scc -fPIE -pie "$shd/fa-cross.c" "$shd/fa-def.c" -o "$shd/fa-xpie" 2>"$shd/err" && "$shd/fa-xpie" \
+   && scc --check-image="$shd/fa-xpie" --c-unit="$shd/fa-cross.c" --c-unit="$shd/fa-def.c" -fno-pie 2>"$shd/err"; then
+  pass "shared: --emit-c-unit -fno-pie (the -fPIE assembly) and --check-image --c-unit -fno-pie accept a declared function's address"
+else fail "shared: --emit-c-unit or --check-image --c-unit -fno-pie of fa-cross.c: $(head -3 "$shd/err")"; fi
+# A static function of the same name in another unit is another function
+# (C17 6.2.2p2, p3): it does not lift the link's refusal (fn-ptr F3a's
+# seventh review).
+printf 'static int inc(int x) { return x; }\nint helper(int x) { return inc(x); }\n' > "$shd/fa-static-inc.c"
+rm -f "$shd/fa-dso"
+if rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-static-inc.c" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err"; then
+  pass "shared: a -no-pie link refuses a shared library's function's address beside another unit's static function of its name"
+else fail "shared: -fPIE -no-pie fa-grab.c with fa-static-inc.c: $(head -3 "$shd/err")"; fi
+# A dynamically linked non-PIE link with both a function-address unit
+# and a unit with a common (#1202): the driver reads the staged image
+# once for the commons evidence and the non-PIE check together
+# (Driver/Main.lean). With a shared library's function's address it is
+# refused with fn-addr-nopie; with another unit's function's address it
+# passes the check and runs.
+printf 'int cx __attribute__((common));\nint getcx(void) { return cx; }\n' > "$shd/fa-common.c"
+rm -f "$shd/fa-dso" "$shd/fa-np"
+if scc -fPIE -c "$shd/fa-common.c" -o "$shd/fa-common.o" 2>"$shd/err" && nm "$shd/fa-common.o" | has -E '^ *[0-9a-f]+ C cx$' \
+   && rej1 scc -fPIE -no-pie -fvcc-require-image-check "$shd/fa-grab.c" "$shd/fa-common.o" -L"$shd" -lgrab -Wl,-rpath,"$shd" -o "$shd/fa-dso" 2>"$shd/err" \
+   && [ ! -e "$shd/fa-dso" ] && has -F -- "$shd/fa-grab.c:4:" < "$shd/err" && has -F -- "[driver.fn-addr-nopie]" < "$shd/err" \
+   && has -F -- "taken by a unit linked into a non-PIE executable" < "$shd/err" \
+   && scc -fPIE -c "$shd/fa-cross.c" -o "$shd/fa-cross.o" 2>"$shd/err" \
+   && scc -fno-pie -no-pie -fvcc-require-image-check "$shd/fa-cross.o" "$shd/fa-def.c" "$shd/fa-common.o" -o "$shd/fa-np" 2>"$shd/err" \
+   && [ ! -s "$shd/err" ] && LC_ALL=C readelf -h "$shd/fa-np" 2>&1 | has "Type: *EXEC" \
+   && LC_ALL=C readelf -lW "$shd/fa-np" 2>&1 | has "INTERP" && "$shd/fa-np"; then
+  pass "shared: a non-PIE link with a common and a function-address unit: refused with fn-addr-nopie for a library's function, checked and run for a unit's"
+else fail "shared: non-PIE links of fa-grab.c or fa-cross.o with fa-common.c: $(head -3 "$shd/err")"; fi
+# A unit the link discards whole (--gc-sections) is no part of the checked
+# program: its address of a shared library's function is not refused.
+printf 'int main(void) { return 0; }\n' > "$shd/fa-gc-main.c"
+printf 'int putchar(int);\nint dead(void) { int (*p)(int) = putchar; return p(88); }\n' > "$shd/fa-gc-dead.c"
+rm -f "$shd/fa-dso"
+if scc -fPIE -no-pie -fvcc-require-image-check -ffunction-sections -fdata-sections -Wl,--gc-sections \
+     "$shd/fa-gc-main.c" "$shd/fa-gc-dead.c" -o "$shd/fa-dso" > "$shd/out" 2>"$shd/err" \
+   && has -F -- "discarded unit $shd/fa-gc-dead.c" < "$shd/out" && "$shd/fa-dso"; then
+  pass "shared: a -no-pie link checks the kept units alone: a discarded unit's address of a shared library's function is not refused"
+else fail "shared: -no-pie --gc-sections of fa-gc-dead.c: $(head -3 "$shd/err")"; fi
+# --check-image of a shared object a separate link made from a -fPIE unit
+# (-Bsymbolic-functions lets ld take its PC-relative reference) refuses
+# the address of a function with external linkage, as a PIC compile does
+# (fn-ptr F3a's seventh review): records replayed, or the unit given.
+printf 'static int (*g)(int);\nint inc(int x) { return x + 1; }\nint run(int x) { g = inc; return g(x); }\n' > "$shd/fa-shl.c"
+rm -f "$shd/fa-shl.o" "$shd/libfashl.so"
+if scc -fPIE -c "$shd/fa-shl.c" -o "$shd/fa-shl.o" 2>"$shd/err" \
+   && gcc -shared -Wl,-z,now,--emit-relocs,-Bsymbolic-functions "$shd/fa-shl.o" -o "$shd/libfashl.so" \
+   && rej1 scc --check-image="$shd/libfashl.so" 2>"$shd/err" && has -F -- "$shd/fa-shl.c:3:" < "$shd/err" \
+   && has -F -- "taken by a unit of a shared object" < "$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err" \
+   && has -F -- "link them into a PIE executable rather than a shared object" < "$shd/err" && ! has -F -- "compile as a PIE" < "$shd/err" \
+   && rej1 scc --check-image="$shd/libfashl.so" --c-unit="$shd/fa-shl.c" -fPIE 2>"$shd/err" && has -F -- "[driver.fn-addr-pic]" < "$shd/err"; then
+  pass "shared: --check-image of a separately linked shared object refuses a -fPIE unit's address of an external function"
+else fail "shared: --check-image of libfashl.so: $(head -3 "$shd/err")"; fi
+# A static PIE (ET_DYN with DF_1_PIE and no program interpreter, which
+# Elf.File.isShared alone takes for a shared object) taking an external
+# function's address gets the check's static-PIE diagnostic, not the
+# shared-object refusal (`CheckImage.sharedImage` excludes DF_1_PIE;
+# fn-ptr F3a's twelfth review).
+printf '.globl _start\n_start:\n call main\n movl %%eax, %%edi\n movl $231, %%eax\n syscall\n hlt\n' > "$shd/spie-start.s"
+printf 'typedef int (*F)(int);\nint inc(int x) { return x + 1; }\nF p = inc;\nint main(void) { return p(41) != 42; }\n' > "$shd/fa-spie.c"
+rm -f "$shd/fa-spie.o" "$shd/fa-spie"
+if scc -fPIE -c "$shd/fa-spie.c" -o "$shd/fa-spie.o" 2>"$shd/err" \
+   && gcc -static-pie -nostdlib -nostartfiles "$shd/fa-spie.o" "$shd/spie-start.s" -o "$shd/fa-spie" 2>"$shd/err" \
+   && rej1 scc --check-image="$shd/fa-spie" 2>"$shd/err" && has -F -- "(a static PIE)" < "$shd/err" && ! has -F -- "[driver.fn-addr" < "$shd/err"; then
+  pass "shared: --check-image of a static PIE taking an external function's address gives the static-PIE diagnostic"
+else fail "shared: --check-image of fa-spie: $(head -3 "$shd/err")"; fi
 # D1's provenance: what a file with records places in the image's
 # allocated sections is its units' pieces alone, but for call frame
 # information the loader maps read-only (opaque foreign bytes), and the
@@ -1246,7 +2133,7 @@ app="$out/fakepie/pc-pie-fPIC"; rm -f "$out/fakepie/st" "$out/fakepie/st-gcc" "$
 if python3 -I - "$app.o" "$out/fakepie/st.o" <<'PY'
 import sys
 b = bytearray(open(sys.argv[1], "rb").read())
-i = b.index(b"vcc-unit-8\x00")
+i = b.index(b"vcc-unit-10\x00")
 fs = bytes(b[i:]).split(b"\x00")
 j = i + sum(len(f) + 1 for f in fs[:5])
 assert len(fs[5]) == 16, fs[5]
@@ -1584,6 +2471,28 @@ elif grep -q "link it with -no-pie" "$out/fakepie/err" && [ ! -e "$out/fakepie/t
    && LC_ALL=C readelf -h "$out/fakepie/tts" > "$out/fakepie/tts.h" && grep -q "Type: *EXEC" "$out/fakepie/tts.h" && "$out/fakepie/tts"; then
   pass "code model: -pie at a fixed address (-Ttext-segment) is refused with a note to pass -no-pie, which links it checked"
 else fail "code model: -pie -Ttext-segment: $(head -3 "$out/fakepie/err")"; fi
+# ... and its fixed-address diagnostic is not preempted by the non-PIE
+# refusal of an imported function's address (`CheckImage.dynamicNonPie`
+# excludes DF_1_PIE; fn-ptr F3a's tenth review): a static initialiser
+# naming putchar.
+printf 'int putchar(int);\nstatic int (*g)(int) = putchar;\nint main(void) { return g(10) != 10; }\n' > "$out/fakepie/m2.c"
+"$cc" -fPIE -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.c" -o "$out/fakepie/tts2" 2>"$out/fakepie/err2"; st=$?
+if [ "$st" = 0 ]; then
+  fail "code model: a -pie link at a fixed address with an imported function's address must be refused"
+elif [ "$st" = 1 ] && grep -q "link it with -no-pie" "$out/fakepie/err2" && ! grep -q "fn-addr-nopie" "$out/fakepie/err2"; then
+  pass "code model: -pie at a fixed address taking an imported function's address gets the fixed-address diagnostic, not the non-PIE refusal"
+else fail "code model: -pie -Ttext-segment with putchar's address: $(head -3 "$out/fakepie/err2")"; fi
+# ... and so for --check-image of one gcc linked from a lean-cc -fPIE
+# object (`CheckImage.dynamicNonPie`'s DF_1_PIE exclusion, on the
+# standalone path; fn-ptr F3a's sixteenth review).
+rm -f "$out/fakepie/m2.o" "$out/fakepie/tts3"
+if "$cc" -fPIE -c "$out/fakepie/m2.c" -o "$out/fakepie/m2.o" 2>"$out/fakepie/err3" \
+   && gcc -pie -Wl,-Ttext-segment=0x400000 "$out/fakepie/m2.o" -o "$out/fakepie/tts3" 2>>"$out/fakepie/err3" \
+   && LC_ALL=C readelf -h "$out/fakepie/tts3" | has "Type: *EXEC" \
+   && rej1 "$cc" --check-image="$out/fakepie/tts3" 2>"$out/fakepie/err3" \
+   && grep -q "DF_1_PIE in an ET_EXEC file" "$out/fakepie/err3" && ! grep -q "fn-addr" "$out/fakepie/err3"; then
+  pass "code model: --check-image of a fixed-address PIE taking an imported function's address gives the fixed-address diagnostic, not the non-PIE refusal"
+else fail "code model: --check-image of a fixed-address PIE with putchar's address: $(head -3 "$out/fakepie/err3")"; fi
 #     A link -fvcc-require-image-check refuses is refused with nothing
 #     written, and -fsyntax-only, which links nothing, is no refused link
 #     (#187's seventeenth and eighteenth reviews).
@@ -1600,6 +2509,50 @@ else fail "code model: -dumpmachine or --help needed the host gcc: $(head -3 "$o
 fi # driver
 
 if area separate-link; then
+# --- A foreign `ping` declared `void ping();` and reached through a
+#     pointer foreign code returns, with arguments (issue #1437,
+#     tests/separate-link/foreign-unproto): the units' call through a pointer
+#     that passes an argument means `ping:0` is no contract for it, so the
+#     build refuses the reference, and the image check, of the unit
+#     compiled by lean-cc and linked by gcc, takes the truthful
+#     `--foreign=ping:1`, needs one, and refuses `ping:7` by the
+#     six-INTEGER gate. goto.c is seven.c with the direct call jumped
+#     over, so the code does not mention ping: refused all the same.
+#     three.c is one.c through a pointer to a type without a prototype.
+fu="$root/tests/separate-link/foreign-unproto"; mkdir -p "$out/fu"
+for n in one seven goto three; do
+  e=$n; [ "$n" = goto ] && e=seven; [ "$n" = three ] && e=one
+  if gcc -std=gnu17 -c "$fu/env-$e.c" -o "$out/fu/env-$n.o" 2>"$out/fu/err" && "$cc" -c "$fu/$n.c" -o "$out/fu/$n.o" 2>>"$out/fu/err" \
+     && gcc -Wl,-z,now "$out/fu/$n.o" "$out/fu/env-$n.o" -o "$out/fu/$n" 2>>"$out/fu/err" && "$out/fu/$n"; then
+    pass "foreign-unproto: $n.c, compiled by lean-cc and linked by gcc with its foreign object, exits 0"
+  else fail "foreign-unproto: $n.c: $(head -3 "$out/fu/err")"; continue; fi
+  if "$cc" "$fu/$n.c" "$out/fu/env-$n.o" -o "$out/fu/$n-lcc" 2>"$out/fu/b.err"; then
+    fail "foreign-unproto: the build of $n.c must refuse ping, which has no contract"
+  elif has -F 'LinkError.noArity "ping"' < "$out/fu/b.err"; then
+    pass "foreign-unproto: the build of $n.c refuses ping for want of a contract (no ping:0)"
+  else fail "foreign-unproto: the build of $n.c: wrong refusal: $(head -3 "$out/fu/b.err")"; fi
+  if "$cc" --check-image="$out/fu/$n" --c-unit="$fu/$n.c" 2>"$out/fu/c.err"; then
+    fail "foreign-unproto: --check-image of $n with no --foreign for ping must refuse"
+  elif has -F 'LinkError.noArity "ping"' < "$out/fu/c.err"; then
+    pass "foreign-unproto: --check-image of $n with no --foreign for ping refuses it"
+  else fail "foreign-unproto: --check-image of $n: wrong refusal: $(head -3 "$out/fu/c.err")"; fi
+done
+if "$cc" --check-image="$out/fu/one" --c-unit="$fu/one.c" --foreign=ping:1 2>"$out/fu/c.err"; then
+  pass "foreign-unproto: --check-image of one with the truthful --foreign=ping:1 passes"
+else fail "foreign-unproto: --check-image of one with --foreign=ping:1: $(head -3 "$out/fu/c.err")"; fi
+if "$cc" --check-image="$out/fu/three" --c-unit="$fu/three.c" --foreign=ping:1 2>"$out/fu/c.err"; then
+  pass "foreign-unproto: --check-image of three with the truthful --foreign=ping:1 passes"
+else fail "foreign-unproto: --check-image of three with --foreign=ping:1: $(head -3 "$out/fu/c.err")"; fi
+if "$cc" --check-image="$out/fu/seven" --c-unit="$fu/seven.c" --foreign=ping:7 2>"$out/fu/c.err"; then
+  fail "foreign-unproto: --check-image of seven with --foreign=ping:7 must refuse (six INTEGER arguments at most)"
+elif has -F 'LinkError.arity "ping"' < "$out/fu/c.err"; then
+  pass "foreign-unproto: --check-image of seven refuses ping:7 by the six-INTEGER gate"
+else fail "foreign-unproto: --check-image of seven: wrong refusal: $(head -3 "$out/fu/c.err")"; fi
+if "$cc" --check-image="$out/fu/goto" --c-unit="$fu/goto.c" --foreign=ping:7 2>"$out/fu/c.err"; then
+  fail "foreign-unproto: --check-image of goto with --foreign=ping:7 must refuse (six INTEGER arguments at most)"
+elif has -F 'LinkError.arity "ping"' < "$out/fu/c.err"; then
+  pass "foreign-unproto: --check-image of goto refuses ping:7 by the six-INTEGER gate, unmentioned as ping is"
+else fail "foreign-unproto: --check-image of goto: wrong refusal: $(head -3 "$out/fu/c.err")"; fi
 # --- A freestanding image that does not match the compiled program makes
 #     lean-cc fail: a linker wrapper corrupts one byte of main's code after
 #     linking. gcc runs the linker it finds on PATH (gcc -print-prog-name=ld
@@ -1886,17 +2839,17 @@ if "$cc" -O0 -c "$lv/a.c" -o "$lv/a0.o" 2>"$out/stage.err" && "$cc" -O1 -c "$lv/
   check_lv "--check-image from records replays each record at its level" ok "$lv/app01"
   check_lv "the same-invocation link checks against a at -O0 and b at -O1" ok "$lv/app0c" -O0 --c-unit="$lv/a.c" -O1 --c-unit="$lv/b.c"
   #   The published image's notes: a's (from a0.o) names O0 and b's,
-  #   written by the link that compiled it, O1 (field 9 of each
-  #   vcc-unit-8 descriptor; -O1 and -O2 select the same rules, so the
+  #   written by the link that compiled it, O1 (field 10 of each
+  #   vcc-unit-10 descriptor; -O1 and -O2 select the same rules, so the
   #   replay alone does not tell them apart).
   python3 -I -c 'import os, sys
 b = open(sys.argv[1], "rb").read()
 lv = {}
-i = b.find(b"vcc-unit-8\0")
+i = b.find(b"vcc-unit-10\0")
 while i >= 0:
     fs = b[i:].split(b"\0")
-    lv[os.path.basename(fs[1]).decode()] = fs[9].decode()
-    i = b.find(b"vcc-unit-8\0", i + 1)
+    lv[os.path.basename(fs[1]).decode()] = fs[10].decode()
+    i = b.find(b"vcc-unit-10\0", i + 1)
 assert lv == {"a.c": "O0", "b.c": "O1"}, lv' "$lv/app0c" 2>"$out/stage.err" \
     && pass "level: the same-invocation link's notes name a at O0 and b at O1" \
     || fail "level: the same-invocation link's notes: $(tail -1 "$out/stage.err")"
@@ -1995,8 +2948,8 @@ else fail "level: the compile at -O1 -fno-pie: $(head -3 "$out/stage.err")"; fi
 #     shim (gcc), which calls a's level-sensitive function (-O0) while
 #     main is suspended; main resumes after the foreign return into its
 #     own level-sensitive code (q[r], whose -S differs between the
-#     levels). (Indirect calls are outside the C slice: it has no
-#     function pointers.)
+#     levels). (The shim calls a directly: the test is of the levels,
+#     not of how the call reaches a.)
 printf 'long at_a(long *p, long i) { return p[i]; }\n' > "$lv/fa.c"
 printf 'long shim(long *p, long i);\nlong v[3] = { 1, 2, 3 };\nint main(void) {\n  long *q = v;\n  long r = shim(v, 1);\n  r = r + q[r];\n  return r == 5 ? 0 : 1;\n}\n' > "$lv/fb.c"
 printf 'long at_a(long *p, long i);\nlong shim(long *p, long i) { return at_a(p, i); }\n' > "$lv/shim.c"
@@ -2069,10 +3022,10 @@ if (cd "$sl/gone2/src" && "$cc" -c -Iinc "$sl/gone2/keep/a.c" -o "$sl/gone2/a.o"
    && has -F "its working directory $(cd "$sl" && pwd -P)/gone2/src cannot be entered" < "$out/stage.err"; then
   pass "separate link: --check-image of an image whose recorded directory is gone is refused (cannot be entered)"
 else fail "separate link: --check-image with a gone recorded directory: $(head -3 "$out/stage.err")"; fi
-#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): one
-#     SOURCE_DATE_EPOCH fixes __DATE__ and __TIME__ for the replay, not
-#     __TIMESTAMP__, which follows the modification time of the file it is
-#     expanded in. Unchanged, the link is checked; after the header is
+#     __TIMESTAMP__ in a header (docs/DRIVER.md, *Failures*): the fixed
+#     SOURCE_DATE_EPOCH is only setup (the unit names neither __DATE__ nor
+#     __TIME__); it does not fix __TIMESTAMP__, which follows the
+#     modification time of the file it is expanded in. Unchanged, the link is checked; after the header is
 #     touched, with its bytes and the epoch the same, the replay is stale
 #     and the link is refused, publishing nothing.
 mkdir -p "$sl/ts/inc"
@@ -2103,6 +3056,116 @@ if (cd "$sl/ts" && SOURCE_DATE_EPOCH=1 TZDIR=tz TZ=Vcc/Zone "$cc" -c -Iinc c.c -
    && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/ts/app4" ]; then
   pass "separate link: __TIMESTAMP__ follows the zone of the caller-relative TZDIR at the replay: a changed zone makes the replay stale, and the link is refused"
 else fail "separate link: __TIMESTAMP__ under a caller-relative TZDIR zone: $(head -3 "$out/stage.err")"; fi
+#     __DATE__ and __TIME__ (Q7 PR 6; C17 6.10.8.1p1, the date and time of
+#     translation): a unit that names either keeps the expansions it had in
+#     its record (vcc-unit-10: fields 17 and 18), and its replay expands them
+#     so, under another SOURCE_DATE_EPOCH or none: the link and a
+#     --check-image of it are checked. A -D body that names one is recorded
+#     too. A unit that names neither, and whose output holds no text of
+#     either expansion, records neither, so its object does not depend on
+#     the time it was compiled (the control, p.c, returns 7; an ordinary
+#     literal spelling the compile's expansion would record the pair). A changed recorded date is stale,
+#     and a vcc-unit-9 record (which has no such fields) is refused by name.
+mkdir -p "$sl/when"
+printf 'const char *vcc_when(void) { return __DATE__ " " __TIME__; }\n' > "$sl/when/w.c"
+printf 'const char *vcc_built(void) { return BUILT; }\n' > "$sl/when/d.c"
+printf 'int vcc_plain(void) { return 7; }\n' > "$sl/when/p.c"
+note_tt() {  # OBJ: its unit record's fields 17 and 18, joined by |
+  python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+assert b.count(b"vcc-unit-10\0") == 1
+fs = b[b.index(b"vcc-unit-10\0"):].split(b"\0")
+print(fs[17].decode() + "|" + fs[18].decode())' "$1"
+}
+rm -f "$sl/when/app" "$sl/when/app-d" "$sl/when/app-bad" "$sl/when/app-v8"
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c w.c -o w.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/w.o")" = '"Jan  1 1970"|"00:00:00"' ] \
+   && SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/w.o" -o "$sl/when/app" 2>>"$out/stage.err" \
+   && env -u SOURCE_DATE_EPOCH "$cc" --check-image="$sl/when/app" 2>>"$out/stage.err" \
+   && SOURCE_DATE_EPOCH=1700000000 "$cc" --check-image="$sl/when/app" 2>>"$out/stage.err"; then
+  pass "separate link: a unit's __DATE__ and __TIME__ are recorded, and its link and --check-image under another epoch, or none, replay them and are checked"
+else fail "separate link: __DATE__ and __TIME__ recorded and replayed: $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c -DBUILT=__DATE__ d.c -o d.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/d.o")" = '"Jan  1 1970"|"00:00:00"' ] \
+   && SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/d.o" -o "$sl/when/app-d" 2>>"$out/stage.err"; then
+  pass "separate link: a -D body naming __DATE__ has the date and time recorded, and the link under another epoch is checked"
+else fail "separate link: -DBUILT=__DATE__: $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c p.c -o p0.o && SOURCE_DATE_EPOCH=1000000000 "$cc" -c p.c -o p1.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/p0.o")" = "|" ] && cmp -s "$sl/when/p0.o" "$sl/when/p1.o"; then
+  pass "separate link: a unit naming neither __DATE__ nor __TIME__ records neither, and its objects compiled at two epochs are the same bytes"
+else fail "separate link: a unit without __DATE__ or __TIME__: $(note_tt "$sl/when/p0.o" 2>&1) $(head -3 "$out/stage.err")"; fi
+#     The recorded date changed in the object (same length, another valid
+#     date): the replay expands it, its assembly differs, and the link is
+#     refused as stale.
+if python3 -I -c 'import sys
+b = open(sys.argv[1], "rb").read()
+assert b.count(b"\0\"Jan  1 1970\"\0") == 1
+open(sys.argv[2], "wb").write(b.replace(b"\0\"Jan  1 1970\"\0", b"\0\"Jan  2 1970\"\0"))' "$sl/when/w.o" "$sl/when/w-bad.o" \
+   && { "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/w-bad.o" -o "$sl/when/app-bad" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/when/app-bad" ]; then
+  pass "separate link: a changed recorded date of translation makes the replay stale, and the link is refused"
+else fail "separate link: a changed recorded date: $(head -3 "$out/stage.err")"; fi
+#     The unit's -S text with its note rewritten as a vcc-unit-9 record (no
+#     date and time fields), then assembled: the link and --check-image
+#     both refuse it by name.
+v8msg="a unit record of format 'vcc-unit-9', not this lean-cc's 'vcc-unit-10' (rebuild the objects and archives an older lean-cc compiled)"
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -S w.c -o w.s) 2>"$out/stage.err" && python3 -I -c '
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
+assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
+d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
+assert len(d) == int(m.group(1))
+fs = d.split(b"\0")
+assert fs[0] == b"vcc-unit-10" and fs[-1] == b"", fs[:1]
+fs = [b"vcc-unit-9"] + fs[1:17] + fs[19:]
+d = b"\0".join(fs)
+rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
+note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
+open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$sl/when/w.s" "$sl/when/w8.s" 2>>"$out/stage.err" \
+   && as -o "$sl/when/w8.o" "$sl/when/w8.s" 2>>"$out/stage.err" \
+   && { "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/w8.o" -o "$sl/when/app-v8" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "$v8msg" < "$out/stage.err" && [ ! -e "$sl/when/app-v8" ] \
+   && gcc -Wl,-z,now "$sl/a.o" "$sl/b.o" "$sl/when/w8.o" -o "$sl/when/app-v8g" 2>"$out/stage.err" \
+   && { "$cc" --check-image="$sl/when/app-v8g" > "$out/stage.err" 2>&1; [ $? = 1 ]; } && has -F "$v8msg" < "$out/stage.err"; then
+  pass "separate link: a vcc-unit-9 record (no date and time of translation) is refused by name, by the link and by --check-image"
+else fail "separate link: a vcc-unit-9 record: $(head -3 "$out/stage.err")"; fi
+#     A name only token pasting forms (CAT(__DA, TE__)): no file the
+#     preprocessor read spells __DATE__, but the expansion's text is in its
+#     output, so the pair is recorded, and the link and --check-image under
+#     another epoch are checked. The same unit's note with the pair emptied
+#     (as a scan that missed it would leave it): its replay expands its own
+#     date, and the link and --check-image refuse it as stale (fail closed).
+printf '#define CAT(a, b) a##b\nconst char *vcc_cat(void) { return CAT(__DA, TE__); }\n' > "$sl/when/c.c"
+rm -f "$sl/when/app-c" "$sl/when/app-c0" "$sl/when/app-c0g"
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -c c.c -o c.o) 2>"$out/stage.err" \
+   && [ "$(note_tt "$sl/when/c.o")" = '"Jan  1 1970"|"00:00:00"' ] \
+   && SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/c.o" -o "$sl/when/app-c" 2>>"$out/stage.err" \
+   && env -u SOURCE_DATE_EPOCH "$cc" --check-image="$sl/when/app-c" 2>>"$out/stage.err"; then
+  pass "separate link: a __DATE__ only token pasting forms is recorded (its text is in the output), and its link and --check-image under another epoch are checked"
+else fail "separate link: a pasted __DATE__: $(note_tt "$sl/when/c.o" 2>&1) $(head -3 "$out/stage.err")"; fi
+if (cd "$sl/when" && SOURCE_DATE_EPOCH=0 "$cc" -S c.c -o c.s) 2>"$out/stage.err" && python3 -I -c '
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
+assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
+d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
+assert len(d) == int(m.group(1))
+fs = d.split(b"\0")
+assert fs[0] == b"vcc-unit-10" and fs[17] and fs[18], fs[:19]
+fs[17] = fs[18] = b""
+d = b"\0".join(fs)
+rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
+note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
+open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$sl/when/c.s" "$sl/when/c0.s" 2>>"$out/stage.err" \
+   && as -o "$sl/when/c0.o" "$sl/when/c0.s" 2>>"$out/stage.err" \
+   && { SOURCE_DATE_EPOCH=90061 "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/when/c0.o" -o "$sl/when/app-c0" 2>"$out/stage.err"; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err" && [ ! -e "$sl/when/app-c0" ] \
+   && gcc -Wl,-z,now "$sl/a.o" "$sl/b.o" "$sl/when/c0.o" -o "$sl/when/app-c0g" 2>"$out/stage.err" \
+   && { SOURCE_DATE_EPOCH=90061 "$cc" --check-image="$sl/when/app-c0g" > "$out/stage.err" 2>&1; [ $? = 1 ]; } \
+   && has -F "recompiles to other assembly than its object's" < "$out/stage.err"; then
+  pass "separate link: a record missing the pair of a unit that uses __DATE__ fails closed: the link and --check-image refuse it as stale"
+else fail "separate link: a record missing the pair: $(head -3 "$out/stage.err")"; fi
 #     A gcc object among them is foreign, as before.
 gcc -c "$fx/b.c" -o "$sl/gb.o"
 sep_checked "a lean-cc object with a gcc object (foreign)" "$sl/app-g" "$sl/a.o" "$sl/gb.o"
@@ -2326,16 +3389,17 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-8" and fs[-1] == b"" and len(fs) - 1 == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs[:17]
-# vcc-unit-3: the fixed fields to the code model, then CPATH,
-# C_INCLUDE_PATH, the count and the counted arguments (no maps).
-fs = [b"vcc-unit-3"] + fs[1:9] + fs[14:17 + int(fs[16])] + [b""]
+assert fs[0] == b"vcc-unit-10" and fs[-1] == b"" and len(fs) - 1 == 21 + int(fs[19]) + 2 * int(fs[20 + int(fs[19])]), fs[:20]
+# vcc-unit-3: the fixed fields to the code model (without the
+# trailing-array level, field 7), then CPATH, C_INCLUDE_PATH, the count
+# and the counted arguments (no maps, no date and time of translation).
+fs = [b"vcc-unit-3"] + fs[1:7] + fs[8:10] + fs[15:17] + fs[19:20 + int(fs[19])] + [b""]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
 open(sys.argv[2], "w").write(t[:m.start()] + note + t[m.end():])' "$2.s" "$2.v3.s" && as -o "$2" "$2.v3.s"
 }
-v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-8' (rebuild"
+v3msg="a unit record of format 'vcc-unit-3', not this lean-cc's 'vcc-unit-10' (rebuild"
 if v3s b.c "$sl/b3.o" && v3s unused.c "$sl/unused3.o" \
    && rm -f "$sl/libb3.a" "$sl/libunused3.a" && ar rcs "$sl/libb3.a" "$sl/b3.o" && ar rcs "$sl/libunused3.a" "$sl/unused3.o"; then
   rm -f "$sl/app-v3"
@@ -2537,7 +3601,7 @@ timeout 30 "$cc" "$sl/big.s" -o "$sl/app-big" 2>"$out/stage.err" && "$sl/app-big
 python3 -I - "$sl" > "$sl/evil.s" <<'PY'
 import sys
 sl = sys.argv[1]
-fs = ["vcc-unit-8", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "", "0", "O0", "", "", "", "", "", "", "2", "-o", sl + "/evil.dep", "0"]
+fs = ["vcc-unit-10", "evil.c", sl + "/src/evil.c", sl + "/src", "evil_1", "0" * 16, "", "0", "", "0", "O0", "", "", "", "", "", "", "", "", "2", "-o", sl + "/evil.dep", "0"]
 d = "".join(f + "\0" for f in fs).encode()
 print('\t.section .note.vcc.unit,"",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0' % len(d))
 for i in range(0, len(d), 16):
@@ -3126,7 +4190,7 @@ rm -f "$r11/pie2" "$r11/pie2.d"
   || fail "--check-image without --foreign: $(head -3 "$r11/err")"
 "$cc" --check-image="$r11/free" --c-unit="$fx/a.c" --c-unit="$fx/b.c" --foreign=putchar:2 2>"$r11/err" \
   && fail "--check-image --foreign=putchar:2 must be refused (the prototype has 1)" \
-  || { grep -q "foreign function putchar is declared as putchar:2 (--foreign), but our units' prototype gives putchar:1" "$r11/err" \
+  || { grep -q "foreign function putchar is declared as putchar:2 (--foreign, or one of our units' declarations), but our units' declarations give putchar:1" "$r11/err" \
        && pass "--check-image: an explicit arity disagreeing with the prototype is still refused" \
        || fail "--check-image --foreign=putchar:2: $(head -3 "$r11/err")"; }
 #     An output the file system refuses (/dev/full) is an error, not a
@@ -3350,6 +4414,28 @@ for f in "$root"/tests/intake/accept/*.c; do
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
     && run_as_gcc "accept $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
     || fail "accept $n: lean-cc -c and gcc link"
+  # ext-bind-unproto-arg.c declares only `int ext_klen();` and calls it
+  # through a pointer with an argument, so ext_klen's arity must come from
+  # the foreign metadata (issue #1437, as tests/separate-link/foreign-unproto):
+  # lean-cc's own links, which take none, refuse it, and the image check of
+  # gcc's link of lean-cc's object takes the truthful --foreign=ext_klen:1.
+  if [ "$n" = ext-bind-unproto-arg ]; then
+    if "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err"; then
+      fail "accept $n: lean-cc's link with the C library must refuse ext_klen, which has no contract"
+    elif has -F 'LinkError.noArity "ext_klen"' < "$o/dyn.err"; then
+      pass "accept $n: lean-cc's link with the C library refuses ext_klen for want of a contract"
+    else fail "accept $n: link with the C library: wrong refusal: $(head -3 "$o/dyn.err")"; fi
+    if "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err"; then
+      fail "accept $n: lean-cc's freestanding link must refuse ext_klen, which has no contract"
+    elif has -F 'LinkError.noArity "ext_klen"' < "$o/free.err"; then
+      pass "accept $n: lean-cc's freestanding link refuses ext_klen for want of a contract"
+    else fail "accept $n: freestanding link: wrong refusal: $(head -3 "$o/free.err")"; fi
+    if gcc -Wl,-z,now "$o/lean.o" "${env[@]}" -o "$o/now" 2>"$o/now.err" \
+       && "$cc" --check-image="$o/now" --c-unit="$f" --foreign=ext_klen:1 2>>"$o/now.err"; then
+      run_as_gcc "accept $n: gcc's link of lean-cc's object, the image checked with --foreign=ext_klen:1, runs as gcc's" "$o/now"
+    else fail "accept $n: the image check with --foreign=ext_klen:1: $(head -3 "$o/now.err")"; fi
+    continue
+  fi
   "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err" \
     && run_as_gcc "accept $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept $n: link with the C library: $(head -3 "$o/dyn.err")"
@@ -3357,8 +4443,11 @@ for f in "$root"/tests/intake/accept/*.c; do
   # change, also at -O1, the level that selects them (others, memcpy.c
   # among them, have eligible accesses too; the -O1 harness over every
   # fixture is PR 1b's), and float-arrays.c and float-quals.c, whose
-  # floating element accesses (#869, #870) the same rules see.
-  case $n in const-left|ptr-scaled|float-arrays|float-quals)
+  # floating element accesses (#869, #870) the same rules see, and
+  # fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and
+  # return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,
+  # whose indirect calls are variadic (fn-ptr F3d).
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -3419,6 +4508,24 @@ int __wrap_snprintf(char *d, size_t n, const char *f, ...) {
   va_list ap; va_start(ap, f); trace("snprintf %zu %s\n", n, d ? "buf" : "null"); int r = vsnprintf(d, n, f, ap); va_end(ap); return r; }
 int __real_puts(const char *s);
 int __wrap_puts(const char *s) { trace("puts %zu\n", strlen(s)); return __real_puts(s); }
+/* qsort calls the unit's comparison back through a counting one: the
+   record has the element count and size and, after it returns, the
+   number of comparisons (C17 7.22.5.2 fixes no count, but the same
+   libc, in both runs, sorting this fixture's small input makes the same
+   comparisons). A comparison may call qsort again: 7.22.5p3 forbids
+   altering only the array being sorted, and the tested glibc's qsort is
+   reentrant, though C17 does not guarantee it (7.1.4p4). Each call keeps
+   its own comparison and count, restoring the caller's, and the records
+   nest. */
+void __real_qsort(void *b, size_t n, size_t sz, int (*c)(const void *, const void *));
+static int (*qsort_cmp)(const void *, const void *);
+static unsigned long qsort_ncmp;
+static int qsort_count(const void *a, const void *b) { qsort_ncmp++; return qsort_cmp(a, b); }
+void __wrap_qsort(void *b, size_t n, size_t sz, int (*c)(const void *, const void *)) {
+  int (*oc)(const void *, const void *) = qsort_cmp; unsigned long on = qsort_ncmp;
+  trace("qsort %zu %zu\n", n, sz); qsort_cmp = c; qsort_ncmp = 0;
+  __real_qsort(b, n, sz, qsort_count); trace("qsort-compared %lu\n", qsort_ncmp);
+  qsort_cmp = oc; qsort_ncmp = on; }
 WRAP
 # check_run_err NAME EXE DIR: one run of EXE, its stdout, stderr and exit
 # status compared with gcc's (exp_out, DIR/exp.stderr, exp_rc).
@@ -3453,9 +4560,10 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   else fail "accept-libc $n: objdump -r of lean-cc's object"; fi
   # Executed calls: gcc's program and lean-cc's object, each linked with
   # wrappers (ld --wrap) that count the calls of malloc, free, memset,
-  # memcpy, printf, fprintf, snprintf and puts, one line per call in order with
+  # memcpy, printf, fprintf, snprintf, puts and qsort, one line per call in order with
   # its byte count (and free's null arguments, printf's format length,
-  # fprintf's stream, snprintf's size and puts's string length; each line is the name, a space
+  # fprintf's stream, snprintf's size, puts's string length and qsort's
+  # element count and size, then its comparisons; each line is the name, a space
   # and its details, written to the file $VCC_LIBC_TRACE names, apart
   # from the program's stderr, which must also be gcc's), and forward them to the C library (the variadic ones
   # through vprintf, vfprintf and vsnprintf), must both exit 0
@@ -3464,7 +4572,7 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
   # the line names called at least as often as it names it (a skipped,
   # inlined, added or misdirected call changes the record). The relocation
   # count above is a separate, static check.
-  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf -Wl,--wrap=puts"
+  wraps="-Wl,--wrap=malloc -Wl,--wrap=free -Wl,--wrap=memset -Wl,--wrap=memcpy -Wl,--wrap=printf -Wl,--wrap=fprintf -Wl,--wrap=snprintf -Wl,--wrap=puts -Wl,--wrap=qsort"
   if gcc -O0 -c "$libc_wrap" -o "$o/wrap.o" \
      && gcc -O0 -fno-builtin "$f" "$o/wrap.o" $wraps -o "$o/gcc-traced" \
      && gcc "$o/lean.o" "$o/wrap.o" $wraps -o "$o/lean-traced"; then
@@ -3482,10 +4590,28 @@ for f in "$root"/tests/intake/accept-libc/*.c; do
       got=$(grep -c "^$c " "$o/gcc-trace.txt")
       [ "$got" -ge "$want" ] || why="$why; gcc's trace has $got of the $want $c calls the calls: line names"
     done
+    # Each qsort call records its comparisons, in both traces: exactly
+    # one record closing each qsort record, nested records allowed (a
+    # comparison sorting another array); a count of 0 only for fewer than
+    # two elements, and exactly 0 for none (7.22.5p1 asks no comparison
+    # of an empty array), else positive; qsort.c nests one call and sorts
+    # an empty array once.
+    for w in gcc lean; do
+      awk '/^qsort-compared /{ if (d == 0 || $2 !~ /^[0-9]+$/ || (st[d] >= 2 && $2 == 0) || (st[d] == 0 && $2 != 0)) bad=1; if (d > 0) d--; next }
+           /^qsort /{ st[++d] = $2 }
+           END { exit (bad || d) }' "$o/$w-trace.txt" \
+        || why="$why; $w's trace lacks one qsort-compared record closing each qsort call, positive for two or more elements"
+      # qsort.c's nested call and empty sort reach the trace.
+      if [ "$n" = qsort ]; then
+        awk '/^qsort /{ if (++d > m) m = d; next } /^qsort-compared /{ d--; next } END { exit (m < 2) }' "$o/$w-trace.txt" \
+          && grep -q '^qsort 0 ' "$o/$w-trace.txt" \
+          || why="$why; $w's qsort trace lacks the nested call or the empty sort"
+      fi
+    done
     cmp -s "$o/gcc-trace.txt" "$o/lean-trace.txt" \
       || why="$why; library calls differ from gcc's: $(tr '\n' ' ' < "$o/lean-trace.txt") vs $(tr '\n' ' ' < "$o/gcc-trace.txt")"
     if [ -z "$why" ]; then
-      pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(wc -l < "$o/gcc-trace.txt") calls, in order, with their sizes)"
+      pass "accept-libc $n: lean-cc's program makes gcc's library calls ($(grep -vc '^qsort-compared ' "$o/gcc-trace.txt") calls, in order, with their sizes)"
     else fail "accept-libc $n: traced runs${why#;}"; fi
   else fail "accept-libc $n: the traced links"; fi
   "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
@@ -3509,20 +4635,20 @@ if [ -x "$o/dyn" ]; then
     || fail "accept-libc printf: replay: $(head -3 "$o/replay.err")"
   "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign=printf:2 2>"$o/replay2.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused (the prototype has 1 fixed parameter)" \
-    || { grep -q "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" "$o/replay2.err" \
+    || { grep -q "foreign function printf is declared as printf:2 (--foreign, or one of our units' declarations), but our units' declarations give printf:1" "$o/replay2.err" \
          && pass "accept-libc printf: the replay refuses printf:2" \
          || fail "accept-libc printf: --foreign=printf:2: $(head -3 "$o/replay2.err")"; }
   for t in fprintf:1:2 snprintf:2:3; do
     fn=${t%%:*}; r=${t#*:}; bad=${r%%:*}; good=${r#*:}
     "$cc" --check-image="$o/dyn" --c-unit="$f" --foreign="$fn:$bad" 2>"$o/replay-$fn.err" \
       && fail "accept-libc printf: --foreign=$fn:$bad must be refused (the prototype has $good)" \
-      || { grep -q "foreign function $fn is declared as $fn:$bad (--foreign), but our units' prototype gives $fn:$good" "$o/replay-$fn.err" \
+      || { grep -q "foreign function $fn is declared as $fn:$bad (--foreign, or one of our units' declarations), but our units' declarations give $fn:$good" "$o/replay-$fn.err" \
            && pass "accept-libc printf: the replay refuses $fn:$bad ($good fixed parameters)" \
            || fail "accept-libc printf: --foreign=$fn:$bad: $(head -3 "$o/replay-$fn.err")"; }
   done
   "$cc" --check-image="$o/dyn" --foreign=printf:2 2>"$o/replay3.err" \
     && fail "accept-libc printf: --foreign=printf:2 must be refused from the image's records too" \
-    || { grep -qF -e "foreign function printf is declared as printf:2 (--foreign), but our units' prototype gives printf:1" \
+    || { grep -qF -e "foreign function printf is declared as printf:2 (--foreign, or one of our units' declarations), but our units' declarations give printf:1" \
            -e "foreign function printf is declared with conflicting contracts printf:2 and printf:1" \
            -e "foreign function printf is declared with conflicting contracts printf:1 and printf:2" "$o/replay3.err" \
          && pass "accept-libc printf: the replay from the image's records refuses printf:2" \
@@ -3541,7 +4667,7 @@ if [ -x "$o/dyn" ]; then
         alt2="foreign function printf is declared with conflicting contracts printf:1 and printf:$c"; fi
       "$cc" --check-image="$o/dyn" "$@" --foreign="printf:$c" 2>"$o/replay-f.err" \
         && fail "accept-libc printf: --foreign=printf:$c ($mode) must be refused" \
-        || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign), but our units' prototype gives printf:1" \
+        || { grep -qF -e "foreign function printf is declared as printf:$c (--foreign, or one of our units' declarations), but our units' declarations give printf:1" \
                ${alt1:+-e "$alt1"} ${alt2:+-e "$alt2"} "$o/replay-f.err" \
              && pass "accept-libc printf: the replay ($mode) refuses printf:$c" \
              || fail "accept-libc printf: --foreign=printf:$c ($mode): $(head -3 "$o/replay-f.err")"; }
@@ -3549,6 +4675,81 @@ if [ -x "$o/dyn" ]; then
   done
 else fail "accept-libc printf: no checked link to replay"; fi
 exp_out="$fx/expected.stdout"; exp_rc=$(cat "$fx/expected.exit")
+# An external old-style definition and another unit's prototype that does
+# not agree with its promoted parameter types (C17 6.7.6.3p15, 6.2.7p2):
+# the units do not link as C (C.Linked.WF.knrProto, the driver's link
+# check), for an empty identifier list against a parameter (`int f(int);`
+# against `int f() { ... }`) and for a K&R `int` parameter against a
+# prototype's `long`. tests/fixtures/knr-proto has prototypes that agree.
+o="$out/knr-proto-link"; mkdir -p "$o"
+printf 'int f(int);\nint main(void) { return f(1); }\n' > "$o/fa.c"
+printf 'int f() { return 0; }\n' > "$o/fb.c"
+printf 'int g(long);\nint main(void) { return g(1); }\n' > "$o/ga.c"
+printf 'int g(x) int x; { return x - 1; }\n' > "$o/gb.c"
+for pr in "fa fb" "ga gb"; do
+  set -- $pr
+  if "$cc" "$o/$1.c" "$o/$2.c" -o "$o/$1$2" 2>"$o/$1$2.err"; then
+    fail "knr-proto link: $1.c with $2.c must not link as C"
+  elif grep -q "the C units do not link: the declarations of '${1%a}' do not agree" "$o/$1$2.err" && [ ! -e "$o/$1$2" ]; then
+    pass "knr-proto link: $1.c with $2.c (a prototype that disagrees with an old-style definition) does not link as C"
+  else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
+done
+# Another unit's prototype against an external K&R definition whose
+# parameter the promotions change (C17 6.7.6.3p15: compatible only with
+# the promoted type). `int f(char);` or `int f(float);` against
+# `int f(c) char c;` / `int f(x) float x;` does not link as C
+# (DriverTests.link_compat_c17 pins C.Linked.WF.knrProto's refusal); the
+# intake refuses the definition before the link check, as a parameter
+# passed with another type. `int f(int);` against the `char` definition
+# is C: with the definition by gcc and the caller by lean-cc it runs as
+# gcc's. `int f(char *);` against `int f(p) char *p;` links and runs.
+printf 'int f(char);\nint main(void) { return f(3) - 4; }\n' > "$o/pca.c"
+printf 'int f(int);\nint main(void) { return f(3) - 4; }\n' > "$o/pia.c"
+printf 'int f(c) char c; { return c + 1; }\n' > "$o/pcb.c"
+printf 'int f(float);\nint main(void) { return f(3.0f) - 4; }\n' > "$o/pfa.c"
+printf 'int f(x) float x; { return (int)x + 1; }\n' > "$o/pfb.c"
+printf 'int f(char *);\nint main(void) { char s[] = "abc"; return f(s) - 98; }\n' > "$o/ppa.c"
+printf 'int f(p) char *p; { return p[1]; }\n' > "$o/ppb.c"
+for pr in "pca pcb" "pia pcb" "pfa pfb"; do
+  set -- $pr
+  if "$cc" "$o/$1.c" "$o/$2.c" -o "$o/$1$2" 2>"$o/$1$2.err"; then
+    fail "knr-proto link: $1.c with $2.c (a K&R parameter the promotions change) must be refused"
+  elif grep -q "a parameter of the function 'f' is passed with another type \[slice.function\]" "$o/$1$2.err" \
+       && [ ! -e "$o/$1$2" ]; then
+    pass "knr-proto link: $1.c with $2.c (a K&R parameter the promotions change) is refused"
+  else fail "knr-proto link: $1.c with $2.c: $(head -3 "$o/$1$2.err")"; fi
+done
+if gcc -std=c17 -O0 "$o/pia.c" "$o/pcb.c" -o "$o/gpiapcb" 2>"$o/gpiapcb.err" \
+   && gcc -std=c17 -O0 -c "$o/pcb.c" -o "$o/pcb.o" 2>>"$o/gpiapcb.err" \
+   && "$cc" -c "$o/pia.c" -o "$o/pia.o" 2>>"$o/gpiapcb.err" \
+   && gcc "$o/pia.o" "$o/pcb.o" -o "$o/lpiapcb" 2>>"$o/gpiapcb.err"; then
+  "$o/gpiapcb"; g=$?; "$o/lpiapcb"; l=$?
+  if [ "$g" = 0 ] && [ "$l" = "$g" ]; then
+    pass "knr-proto link: lean-cc's int f(int) caller of gcc's K&R char definition runs as gcc's"
+  else fail "knr-proto link: int f(int) against K&R char: gcc $g, lean-cc caller $l"; fi
+else fail "knr-proto link: int f(int) against K&R char: $(head -3 "$o/gpiapcb.err")"; fi
+if gcc -std=c17 -O0 "$o/ppa.c" "$o/ppb.c" -o "$o/gppappb" 2>"$o/ppappb.err" \
+   && "$cc" "$o/ppa.c" "$o/ppb.c" -o "$o/ppappb" 2>>"$o/ppappb.err"; then
+  "$o/gppappb"; g=$?; "$o/ppappb"; l=$?
+  if [ "$g" = 0 ] && [ "$l" = "$g" ]; then
+    pass "knr-proto link: int f(char *) against K&R char *p links and runs as gcc's"
+  else fail "knr-proto link: int f(char *) against K&R char *p: gcc $g, lean-cc $l"; fi
+else fail "knr-proto link: int f(char *) against K&R char *p: $(head -3 "$o/ppappb.err")"; fi
+# A gcc unit calling lean-cc's external definitions without a prototype
+# (`T f();`): a K&R one with a pointer, an `unsigned long` and a `double`
+# parameter (an SSE argument, `%al` set by gcc's call), and one with an
+# empty identifier list. The arguments arrive promoted, at the
+# definitions' incoming types (C.InArgs), as lean-cc's entry expects.
+printf 'unsigned long s();\ndouble h();\nint z();\nint main(void) { int k = 3; return s(5UL, &k) == 15 && h(2.5, 4L) == 10.0 ? z() : 1; }\n' > "$o/sa.c"
+printf 'unsigned long s(v, k) unsigned long v; int *k; { return v * (unsigned long)*k; }\ndouble h(x, n) double x; long n; { return x * (double)n; }\nint z() { return 0; }\n' > "$o/sb.c"
+if ! gcc -std=c17 -O0 -c "$o/sa.c" -o "$o/sa.o" 2>"$o/sa.err"; then
+  fail "knr-proto link: gcc -c of the caller without a prototype: $(head -3 "$o/sa.err")"
+elif ! "$cc" -c "$o/sb.c" -o "$o/sb.o" 2>"$o/sb.err"; then
+  fail "knr-proto link: lean-cc -c of the external definitions without a prototype: $(head -3 "$o/sb.err")"
+elif ! gcc "$o/sa.o" "$o/sb.o" -o "$o/sasb" 2>"$o/sasb.err"; then
+  fail "knr-proto link: gcc link of the caller without a prototype: $(head -3 "$o/sasb.err")"
+elif "$o/sasb"; then pass "knr-proto link: gcc calls without a prototype of lean-cc's external K&R and empty-list definitions"
+else fail "knr-proto link: gcc's calls without a prototype of lean-cc's definitions returned $?"; fi
 fi # intake
 
 if area driver; then
@@ -3949,18 +5150,23 @@ cp "$out/k.S" "$out/alias.S"
 #     (tests/driver/frozen-kernel.sh, with the same tool).
 fixture_tool="$root/.lake/build/bin/vcc-frozen-fixture"
 fixture_built=
-for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; do
+for ts in "$root/tests/driver/flags.sh" "$root/tests/driver/tooltables.sh" "$root/tests/driver/probes.sh" \
+    "$root/tests/driver/ast-record.sh" "$root/tests/driver/frozen-ast.sh" "$root/tests/driver/image-ast.sh" \
+    "$root/tests/driver/frozen-kernel.sh"; do
+  t=${ts##*/}; t=${t%.sh}
   if [ "$t" = frozen-ast ] || [ "$t" = image-ast ] || [ "$t" = frozen-kernel ]; then
-    # Not a default target (lakefile.toml): built here once, for these tests only.
+    # Not a default target (lakefile.toml): built here once, for these tests
+    # (scripts/intake-lean-h.py, in the intake area, builds it too when the
+    # host's headers match its fixture's).
     if [ -z "$fixture_built" ]; then
       if (cd "$root" && lake build vcc-frozen-fixture > "$out/driver-frozen-fixture-build.log" 2>&1) && [ -x "$fixture_tool" ]; then
         fixture_built=yes; else fixture_built=no; fi
     fi
     if [ "$fixture_built" != yes ]; then
       fail "tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 "$out/driver-frozen-fixture-build.log")"; continue; fi
-    "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+    "$ts" "$cc" "$fixture_tool" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   else
-    "$root/tests/driver/$t.sh" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
+    "$ts" "$cc" "$out/driver-$t" > "$out/driver-$t.log" 2>&1; trc=$?
   fi
   sub_harness "tests/driver/$t.sh" "$t" "$out/driver-$t.log" "$trc" "driver-$t"
 done
@@ -3970,12 +5176,13 @@ if area build-systems; then
 # --- Real builds with CC=lean-cc (milestone 5; tests/build-systems/run.sh):
 #     the Autoconf, CMake and Meson toy projects, configured, built and
 #     tested, and the pinned real projects when their cache is present
-#     (BUILD_SYSTEMS_REQUIRE, set by CI and the nightly job, makes a part
+#     (BUILD_SYSTEMS_REQUIRE, set by the nightly long job, makes a part
 #     that cannot run a failure). The harness pins CMake's generator, so
 #     it runs here with CMAKE_GENERATOR=Ninja, which must not change it
 #     (PR 50's first review). Then its self-tests (selftest.sh).
-for t in run selftest; do
-  CMAKE_GENERATOR=Ninja "$root/tests/build-systems/$t.sh" "$cc" "$out/build-systems-$t" > "$out/build-systems-$t.log" 2>&1; trc=$?
+for ts in "$root/tests/build-systems/run.sh" "$root/tests/build-systems/selftest.sh"; do
+  t=${ts##*/}; t=${t%.sh}
+  CMAKE_GENERATOR=Ninja "$ts" "$cc" "$out/build-systems-$t" > "$out/build-systems-$t.log" 2>&1; trc=$?
   sub_harness "tests/build-systems/$t.sh" "build-systems-$t" "$out/build-systems-$t.log" "$trc" "build-systems-$t" notes
 done
 fi # build-systems
@@ -4128,11 +5335,266 @@ else fail "spec-imports: exit $r: $(grep -m3 -E 'FAIL|spec-imports:' "$out/spec-
 (cd "$root" && scripts/logic-imports.sh) > "$out/logic-imports.log" 2>&1; r=$?
 if [ "$r" -eq 0 ]; then pass "logic-imports: VerifiedCCLogic imports only the specification, nothing trusted imports it, and the checks fail on planted imports"
 else fail "logic-imports: exit $r: $(grep -m3 -E 'FAIL|logic-imports:' "$out/logic-imports.log")"; fi
+# --- statement-deps.sh keeps its self-test's probe module in its own
+#     scratch directory (#1186). A copy of the script, its lister, its
+#     theorem lists and its golden files (the checkout, $sd/co) runs from
+#     that copy, in a scratch tree (absolute,
+#     under $TMPDIR, or /var/tmp when it is unset or empty), under a
+#     deadline, with the main build stubbed: a fake `lake` logs each
+#     command's arguments, `build` succeeds, and `env` puts /fake-lake ahead
+#     of LEAN_PATH and runs its command; a fake `mktemp` logs the directory
+#     the real one made. A fake `lean` records each command's LEAN_PATH, the
+#     resolved first LEAN_PATH entry, a listing's resolved output directory
+#     and output files, a probe listing's resolved .olean and any other probe
+#     file beside it, and its arguments (NUL-separated). For a
+#     compile it requires the source, notes an `-o` file already there, and
+#     creates it, except that the second compile fails and creates nothing;
+#     for a probe listing it notes a missing .olean in the first LEAN_PATH
+#     entry. It writes no listing, so the run ends with exit 1.
+#     sd_calls checks the logs: Lake ran one `build` (not of the probe) and
+#     then only `env lean --run scripts/StatementDeps.lean` and `env sh -c`;
+#     lean ran the main listing (into the run's directory, the one mktemp
+#     made under the given TMPDIR, also when resolved, loading only the
+#     theorem lists' modules) and --selftest first, then only probe
+#     commands, each with that directory's `probe` subdirectory (also when
+#     resolved) first on LEAN_PATH, ahead of Lake's entry and the inherited
+#     path; each compile is `-R DIR -o DIR/StatementDepsProbe.olean
+#     DIR/StatementDepsProbe.lean` and is followed by exactly one listing,
+#     except the failed one, which is followed by none (in the normal run;
+#     the TERM run stops at its first probe command); a listing's output
+#     directory and files (also resolved) and elision paths are under the
+#     run's directory, the probe files it finds resolve into the probe
+#     directory, and it
+#     names at least one declaration; the last listing is the self-test's
+#     last case (P, which names probeNone). Every entry of the copied
+#     checkout keeps its inode, size and mtime, and files planted at the old
+#     probe path and at the build outputs of either module stem listed in
+#     `planted`, in .lake/build and at the checkout root, keep their inode
+#     and bytes. The TMPDIR given (relative in the normal case)
+#     keeps its inode and its sentinel's contents, and is otherwise empty,
+#     after a normal end and after a TERM (exit 143). A TMPDIR with a ':',
+#     which LEAN_PATH would split, is refused before any Lake or Lean
+#     command, with the checkout unchanged.
+sd_case() {  # TMPDIR: run the copy; its exit status in sdr (255: the logs could not be reset), its output in $sd/log/out
+  sdr=255
+  rm -rf -- "$sd/log" && mkdir -p -- "$sd/log/calls" && echo 0 > "$sd/log/count" && echo 0 > "$sd/log/ccount" \
+    && : > "$sd/log/lake.log" && : > "$sd/log/mktemp.log" && echo 2 > "$sd/log/failat" || return 0
+  (cd "$sd/co" && env -u mt_list -u mt_stmt LC_ALL=C TMPDIR="$1" LEAN_PATH=/lake-path PATH="$sd/bin:$PATH" \
+    timeout -k 10 120 bash scripts/statement-deps.sh) > "$sd/log/out" 2>&1; sdr=$?
+}
+sd_tree() { (cd "$sd/co" && find . -printf '%p %y %i %s %T@\n' | LC_ALL=C sort); }
+# sd_tmpclean DIR INODE: DIR is still the directory with that inode, its
+# sentinel's contents unchanged, and nothing else in it.
+sd_tmpclean() { local i l; [ -d "$1" ] && [ ! -L "$1" ] && i=$(stat -c %i -- "$1") && [ "$i" = "$2" ] \
+  && cmp -s "$1/.keep" "$sd/ref/keep" && l=$(find "$1" -mindepth 1 -maxdepth 1 ! -name .keep -printf x) && [ -z "$l" ]; }
+# sd_calls TMPDIR [partial]: check the logs (above); print "COMPILES
+# LISTINGS". With `partial` (the TERM case) the end-of-run checks are
+# skipped: the last compile may be unlisted, and case P need not be reached.
+sd_calls() {
+  python3 -I -c '
+import os, sys
+t, log, co, partial = sys.argv[1], sys.argv[2], sys.argv[3], len(sys.argv) > 4
+n = lambda p: os.path.normpath(os.path.join(co, p))
+err = []
+lake = open(os.path.join(log, "lake.log"), encoding="utf-8", errors="surrogateescape").read().splitlines()
+if not lake or not lake[0].startswith("build ") or "StatementDepsProbe" in lake[0]: err.append("the first Lake command was %r" % lake[:1])
+for l in lake[1:]:
+    if not (l.startswith("env lean --run scripts/StatementDeps.lean ") or l.startswith("env sh -c ")): err.append("Lake ran %r" % l)
+mk = open(os.path.join(log, "mktemp.log"), encoding="utf-8", errors="surrogateescape").read().splitlines()
+if len(mk) != 1: sys.exit("mktemp made %r" % mk)
+S = n(mk[0]); D = S + "/probe"
+if os.path.dirname(S) != os.path.normpath(t): err.append("the run directory %r is not directly under TMPDIR" % S)
+failat = int(open(os.path.join(log, "failat")).read())
+mods = set()
+for lst_file in ("main-theorems.txt", "main-statements.txt"):
+    for l in open(os.path.join(co, "scripts", lst_file), encoding="utf-8"):
+        w = l.split()
+        if w and not w[0].startswith("#"): mods.add(w[0])
+def under(p):
+    q = n(p)
+    return os.path.isabs(p) and q != S and os.path.commonpath([q, S]) == S
+comp = lst = 0; prev = None; mains = []; last = []
+cdir = os.path.join(log, "calls")
+def side(f, ext):
+    p = os.path.join(cdir, f + ext)
+    return [x.decode("utf-8", "surrogateescape") for x in open(p, "rb").read().split(b"\0")[:-1]] if os.path.exists(p) else []
+for f in sorted(x for x in os.listdir(cdir) if "." not in x):
+    r = [x.decode("utf-8", "surrogateescape") for x in open(os.path.join(cdir, f), "rb").read().split(b"\0")[:-1]]
+    lp, real, out, ol, a = r[0], r[1], r[2], r[3], r[4:]
+    run = a[:2] == ["--run", "scripts/StatementDeps.lean"]
+    if prev is None and len(mains) < 2 and run and len(a) >= 3 and (a[2:] == ["--selftest"] if mains else len(a) >= 4):
+        if lp != "/fake-lake:/lake-path": err.append("a main listing had LEAN_PATH %r" % lp)
+        if not mains:
+            if n(a[2]) != S + "/now" or out != S + "/now": err.append("the main listing wrote to %r (resolved %r)" % (a[2], out))
+            if not a[3] or any(m not in mods for m in a[3].split(",")): err.append("the main listing loaded %r" % a[3])
+            if any(not x.startswith(S + "/now/") for x in side(f, ".names")): err.append("the main listing wrote a file outside its directory")
+        mains.append(f); continue
+    if a[:1] == ["-R"]: kind = "compile"
+    elif run and len(a) >= 4 and a[3] == "StatementDepsProbe": kind = "list"
+    else: err.append("an unexpected lean command %r" % a); continue
+    if len(mains) < 2: err.append("a probe command came before the main listing and --selftest")
+    d = lp.split(":")[0]
+    if n(d) != D or real != D or lp != d + ":/fake-lake:/lake-path": err.append("a probe command had LEAN_PATH %r (resolved %r)" % (lp, real))
+    if kind == "compile":
+        if a != ["-R", d, "-o", d + "/StatementDepsProbe.olean", d + "/StatementDepsProbe.lean"]: err.append("a compile was %r" % a)
+        if prev == "compile": err.append("a compile was not listed")
+        comp += 1
+        if comp == failat: kind = "failed"
+    else:
+        if prev != "compile": err.append("a listing did not follow a compile it could use")
+        if a[2].startswith("-") or not under(a[2]) or not under(out): err.append("a listing wrote to %r (resolved %r)" % (a[2], out))
+        if ol != D + "/StatementDepsProbe.olean": err.append("a listing loaded %r" % ol)
+        if any(not x.startswith(S + "/") for x in side(f, ".names")): err.append("a listing wrote a file outside the run directory")
+        if any(not x.startswith(D + "/") for x in side(f, ".aux")): err.append("a listing found a probe file outside the probe directory")
+        names = []
+        for x in a[4:]:
+            if x.startswith("--elide="):
+                if not under(x[len("--elide="):]): err.append("a listing read %r" % x)
+            elif x and "/" not in x and not x.startswith("-"): names.append(x)
+            else: err.append("a listing had the operand %r" % x)
+        if not names: err.append("a listing named no declaration")
+        last = names; lst += 1
+    prev = kind
+if len(mains) != 2: err.append("the main listing and --selftest were not both run first")
+if not partial:
+    if prev == "compile": err.append("the last compile was not listed")
+    if "probeNone" not in last: err.append("the self-test did not reach its last case")
+    if comp < failat: err.append("the failing compile was not reached")
+if err or not comp: sys.exit("; ".join(err[:3]) or "no probe command")
+print(comp, lst)' "$1" "$sd/log" "$sd/co" "${@:2}"
+}
+# sd_fakes: write the fake lake, mktemp and lean (above) into $sd/bin.
+sd_fakes() {
+  local mk; mk=$(command -v mktemp) || return 1
+  { printf '#!/usr/bin/env bash\nL=%s\n' "$(sq "$sd/log")" && cat <<'LAKE'; } > "$sd/bin/lake" &&
+printf '%s\n' "$*" >> "$L/lake.log" || exit 99
+case "$1" in build) exit 0 ;; env) shift; LEAN_PATH="/fake-lake${LEAN_PATH:+:$LEAN_PATH}"; export LEAN_PATH; exec "$@" ;; esac
+exit 1
+LAKE
+  { printf '#!/usr/bin/env bash\nL=%s\nM=%s\n' "$(sq "$sd/log")" "$(sq "$mk")" && cat <<'MKTEMP'; } > "$sd/bin/mktemp" &&
+out=$("$M" "$@") || exit $?
+printf '%s\n' "$out" >> "$L/mktemp.log" || exit 99
+printf '%s\n' "$out"
+MKTEMP
+  { printf '#!/usr/bin/env bash\nL=%s\n' "$(sq "$sd/log")" && cat <<'LEAN'; } > "$sd/bin/lean"
+c=$(( $(cat "$L/count") + 1 )) && echo "$c" > "$L/count" || exit 99
+real=$(realpath -e -- "${LEAN_PATH%%:*}" 2>/dev/null) || real=
+out=; ol=
+if [ "${1-}" = --run ] && [ -n "${3-}" ]; then out=$(realpath -m -- "$3" 2>/dev/null) || out=; fi
+if [ "${4-}" = StatementDepsProbe ]; then ol=$(realpath -e -- "${LEAN_PATH%%:*}/StatementDepsProbe.olean" 2>/dev/null) || ol=; fi
+f="$L/calls/$(printf %04d "$c")"
+printf '%s\0' "$LEAN_PATH" "$real" "$out" "$ol" "$@" > "$f" || exit 99
+if [ "${1-}" = --run ] && [ $# -ge 4 ]; then
+  for x in "${@:5}"; do case $x in -*) ;; *) printf '%s\0' "$(realpath -m -- "$3/$x.txt")" >> "$f.names" || exit 99 ;; esac; done
+fi
+if [ "${4-}" = StatementDepsProbe ]; then
+  for x in ilean ir ir.sig olean.private olean.server; do
+    if [ -e "${LEAN_PATH%%:*}/StatementDepsProbe.$x" ] || [ -L "${LEAN_PATH%%:*}/StatementDepsProbe.$x" ]; then
+      printf '%s\0' "$(realpath -m -- "${LEAN_PATH%%:*}/StatementDepsProbe.$x")" >> "$f.aux" || exit 99
+    fi
+  done
+fi
+if [ "${1-}" = -R ] && [ "${3-}" = -o ]; then
+  k=$(( $(cat "$L/ccount") + 1 )) && echo "$k" > "$L/ccount" || exit 99
+  [ -f "${5-}" ] || exit 1
+  if [ -e "$4" ]; then : > "$L/stale"; fi
+  [ "$k" != "$(cat "$L/failat")" ] || exit 1
+  : > "$4" || exit 1
+elif [ "${4-}" = StatementDepsProbe ] && [ ! -f "${LEAN_PATH%%:*}/StatementDepsProbe.olean" ]; then
+  : > "$L/nolean"
+fi
+if [ -e "$L/../lean.term" ] && { [ "${1-}" = -R ] || [ "${4-}" = StatementDepsProbe ]; }; then kill -TERM "$PPID"; fi
+exit 0
+LEAN
+}
+sd=; sdp=; sd_ok=0
+if IFS= read -r -d '' sdp < <(realpath -ez -- "${TMPDIR:-/var/tmp}") && [ -d "$sdp" ] \
+   && sd=$(mktemp -d "$sdp/vcc-sdeps.XXXXXX") && [ -d "$sd" ]; then
+  sd_ok=1
+  co="$sd/co"
+  # Planted: the old probe path, its build outputs, and the top-level module's.
+  planted=(VerifiedCC/StatementDepsProbe.lean StatementDepsProbe.lean)
+  for st in VerifiedCC/StatementDepsProbe StatementDepsProbe; do
+    for ext in olean ilean trace hash olean.hash ilean.hash olean.server olean.private ir ir.sig; do
+      planted+=(".lake/build/lib/lean/$st.$ext" "$st.$ext")
+    done
+    for ext in c c.hash setup.json ir.trace; do planted+=(".lake/build/ir/$st.$ext" "$st.$ext"); done
+  done
+  mkdir -p "$co/scripts" "$co/VerifiedCC" "$co/.lake/build/lib/lean/VerifiedCC" "$co/.lake/build/ir/VerifiedCC" \
+      "$sd/bin" "$sd/ref" "$sd/tmp" "$sd/tmp:x" \
+    && cp "$root"/scripts/statement-deps.sh "$root"/scripts/main-theorems.sh "$root"/scripts/list_grammar.py \
+      "$root"/scripts/StatementDeps.lean \
+      "$root"/scripts/main-theorems.txt "$root"/scripts/main-statements.txt "$co/scripts/" \
+    && mkdir -p "$co/tests" && cp -R "$root"/tests/statement-deps "$co/tests/" \
+    && sd_fakes && chmod +x "$sd/bin/lake" "$sd/bin/mktemp" "$sd/bin/lean" \
+    && printf 'keep\n' > "$sd/ref/keep" && cp "$sd/ref/keep" "$sd/tmp/.keep" && cp "$sd/ref/keep" "$sd/tmp:x/.keep" \
+    || { sd_ok=2; fail "#1186: setup of the statement-deps probe tests"; }
+  if [ "$sd_ok" = 1 ]; then
+    i=0
+    for f in "${planted[@]}"; do
+      i=$((i+1))
+      printf 'planted %s\n' "$f" > "$co/$f" && cp "$co/$f" "$sd/ref/$i" && ln "$co/$f" "$sd/ref/$i.hold" \
+        || { sd_ok=2; fail "#1186: setup: the planted $f"; break; }
+    done
+  fi
+else sd=; fail "#1186: no scratch directory for the statement-deps probe tests"; fi
+if [ "$sd_ok" = 1 ] && before=$(sd_tree) && [ -n "$before" ] && ti=$(stat -c %i -- "$sd/tmp") && txi=$(stat -c %i -- "$sd/tmp:x"); then
+  sd_mine() { local f i=0 a b; for f in "${planted[@]}"; do i=$((i+1))
+      a=$(stat -c %d:%i -- "$co/$f") && b=$(stat -c %d:%i -- "$sd/ref/$i.hold") && [ "$a" = "$b" ] \
+        && [ -f "$co/$f" ] && [ ! -L "$co/$f" ] && cmp -s "$co/$f" "$sd/ref/$i" || return 1; done; }
+  sd_same() { local now; now=$(sd_tree) && [ "$now" = "$before" ]; }
+  sd_case ../tmp
+  if [ "$sdr" -eq 1 ] && nc=$(sd_calls "$sd/tmp") && [ ! -e "$sd/log/stale" ] && [ ! -e "$sd/log/nolean" ]; then
+    pass "#1186: statement-deps.sh compiles and lists its probe (compiles, listings: $nc) only in the directory it made, first on LEAN_PATH ahead of Lake's; no compile finds an older .olean, and a failed compile is not listed"
+  else fail "#1186: statement-deps.sh with fake lake and lean: exit $sdr$( [ -e "$sd/log/stale" ] && echo ", a compile found an older .olean")$( [ -e "$sd/log/nolean" ] && echo ", a listing found no .olean"): $(sd_calls "$sd/tmp" 2>&1 | head -2 | tr '\n' ' ') $(head -2 "$sd/log/out" | tr '\n' ' ')"; fi
+  sd_mine && pass "#1186: statement-deps.sh leaves files at the old probe path and at its build outputs (old and top-level module stems) as they are (the same inode, the same bytes)" \
+    || fail "#1186: statement-deps.sh changed a planted file at the old probe path or its build outputs"
+  sd_same && pass "#1186: statement-deps.sh, its main build stubbed, leaves the checkout as it was" \
+    || fail "#1186: statement-deps.sh changed the checkout: $(diff <(echo "$before") <(sd_tree) | head -3 | tr '\n' ' ')"
+  sd_tmpclean "$sd/tmp" "$ti" && pass "#1186: statement-deps.sh (with a relative TMPDIR) removes its scratch directory when it ends, and leaves TMPDIR as it was" \
+    || fail "#1186: statement-deps.sh left TMPDIR changed: $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ')"
+  # TERM at the first probe command (the fake `lean` signals the script).
+  if : > "$sd/lean.term"; then
+    sd_case "$sd/tmp"
+    if [ "$sdr" -eq 143 ] && [ "$(sd_calls "$sd/tmp" partial)" = "1 0" ] && sd_tmpclean "$sd/tmp" "$ti" && sd_mine && sd_same; then
+      pass "#1186: statement-deps.sh sent TERM during its self-test exits 143, removes its scratch directory, and leaves the checkout as it was"
+    else fail "#1186: statement-deps.sh sent TERM: exit $sdr, $(sd_calls "$sd/tmp" partial 2>&1 | head -1), TMPDIR: $(ls -A -- "$sd/tmp" | head -3 | tr '\n' ' ')"; fi
+    rm -f "$sd/lean.term"
+  else fail "#1186: setup: the signalling lean"; fi
+  # A TMPDIR with a ':' (LEAN_PATH's separator): refused before any Lake or Lean command.
+  sd_case "$sd/tmp:x"
+  l=$(ls -A -- "$sd/log/calls") || l=x
+  if [ "$sdr" -eq 2 ] && has -F "which LEAN_PATH cannot carry" < "$sd/log/out" && [ -f "$sd/log/lake.log" ] && [ ! -s "$sd/log/lake.log" ] \
+     && [ -z "$l" ] && sd_tmpclean "$sd/tmp:x" "$txi" && sd_mine && sd_same; then
+    pass "#1186: statement-deps.sh refuses a scratch directory with a ':' in its path (LEAN_PATH's separator) before any Lake or Lean command, removes it, and leaves the checkout as it was"
+  else fail "#1186: statement-deps.sh with a ':' in TMPDIR: exit $sdr, lake ran '$(head -2 "$sd/log/lake.log" | tr '\n' ' ')': $(head -2 "$sd/log/out" | tr '\n' ' ')"; fi
+elif [ "$sd_ok" = 1 ]; then fail "#1186: setup: the snapshot of the scratch tree"; fi
+# Only the scratch directory made above is removed.
+if [ "$sd_ok" != 0 ]; then rm -rf "$sd" && [ ! -e "$sd" ] || fail "#1186: the probe tests' scratch $sd could not be removed"; fi
+sd=
 # --- The dependency-pin check fails on each kind of drift (its self-test).
 python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest.log" 2>&1; r=$?
 if [ "$r" -eq 0 ] && has -m1 '^SKIP' < "$out/dep-pins-selftest.log"; then pass "dep-pins: the check fails on each kind of checkout drift it covers ($(grep -m1 '^SKIP' "$out/dep-pins-selftest.log"))"
 elif [ "$r" -eq 0 ]; then pass "dep-pins: the check fails on each kind of checkout drift it covers"
 else fail "dep-pins selftest: exit $r: $(grep -m3 '^FAIL' "$out/dep-pins-selftest.log" || tail -n 3 "$out/dep-pins-selftest.log")"; fi
+# Round 28: the self-test under a TMPDIR of 100 bytes or more (agent shells
+# here run with long ones; its socket probe must not pass the path limit).
+# The setup must succeed, and Python must take that directory (tempfile
+# falls back to another one it can write). The scratch directory is taken
+# by its physical absolute path, so that a TMPDIR spelt with a trailing
+# slash or relatively names the directory as Python does.
+# (CDPATH unset for that cd, which would otherwise print the directory
+# too; mktemp's template after --, for a TMPDIR starting with -.) The
+# length is counted in bytes.
+dpl= dpm= dplong= dpok=0
+if dpm=$(mktemp -d -- "${TMPDIR:-/var/tmp}/dep-pins-long.XXXXXX") && dpl=$(CDPATH= cd -P -- "$dpm" && pwd -P) && dplong=$dpl/$(printf 'd%.0s' $(seq 100)) && mkdir "$dplong" \
+    && [ "$(TMPDIR=$dplong python3 -I -c 'import tempfile; print(tempfile.gettempdir())')" = "$dplong" ]; then dpok=1; fi
+dpbytes=$(LC_ALL=C; printf '%s' "${#dplong}")
+if [ "$dpok" = 1 ] && [ "$dpbytes" -ge 100 ] && TMPDIR=$dplong python3 -I "$root/scripts/dep_pins.py" --selftest > "$out/dep-pins-selftest-long.log" 2>&1; then
+  pass "dep-pins: its self-test passes under a TMPDIR of $dpbytes bytes"
+elif [ "$dpok" != 1 ]; then fail "dep-pins selftest under a long TMPDIR: its scratch directory ${dplong:-?} could not be made or is not the one Python takes"
+else fail "dep-pins selftest under a TMPDIR of $dpbytes bytes: $(grep -m3 '^FAIL' "$out/dep-pins-selftest-long.log" || tail -n 3 "$out/dep-pins-selftest-long.log")"; fi
+[ -z "$dpm" ] || rm -r -- "$dpm"
 # --- The goldens' merge driver merges per constant, falls back to git's
 #     text merge on input that is not the writer's, works through git with
 #     the documented config, and .gitattributes routes the goldens to it
@@ -4258,13 +5720,13 @@ else fail "intake: glibc const calls, compiled and linked: $(head -3 "$out/s1.er
 for f in "$root"/tests/intake/reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  why="outside the slice"; grep -q "expect: $id (frontend)" "$f" && why="rejected by lean-c-frontend"
+  why="outside the slice"; grep -qE "expect: $id \(frontend(, header)?\)" "$f" && why="rejected by lean-c-frontend"
   # `expect: ID (header)`: the refusal is in a header the fixture
   # includes (a used helper the intake keeps and checks), not in the file:
   # its diagnostic is located at a line and column of a `.h` file. The
   # fixture's own path is matched as a fixed string (it may hold regular
   # expression characters), the header location as a pattern.
-  at="$f:"; hdr=0; grep -q "expect: $id (header)" "$f" && { at='\.h:[0-9]+:[0-9]+: error: '; hdr=1; }
+  at="$f:"; hdr=0; grep -qE "expect: $id \((frontend, )?header\)" "$f" && { at='\.h:[0-9]+:[0-9]+: error: '; hdr=1; }
 
   # Each fixture's stderr is kept: the comparison check below reads the
   # same run.
@@ -4273,9 +5735,119 @@ for f in "$root"/tests/intake/reject/*.c; do
   "$cc" -fsyntax-only "$f" 2>"$e"; st=$?; echo "$st" > "$e.st"
   if [ "$st" = 0 ]; then fail "intake: rejects $n (it was accepted)"; rm -f -- "$e"
   elif { if [ "$hdr" = 1 ]; then grep -F -- "[$id]" "$e" | has -E -- "$at"; else grep -F -- "[$id]" "$e" | has -F -- "$at"; fi; } \
-       && grep -q "lean-cc: .*: $why" "$e"; then pass "intake: rejects $n ($id)"
+       && grep -q "lean-cc: .*: $why" "$e" && [ "$st" = 1 ]; then pass "intake: rejects $n ($id)"
   else fail "intake: rejects $n: expected [$id] located by $at, got: $(head -3 "$e")"; fi
 done
+# const-common.c is refused by the same intake check when compiled (-S),
+# not only under -fsyntax-only: [slice.const-common], not the lowering's
+# [lower.const-common], and no output.
+rm -f "$out/const-common.s"
+"$cc" -S "$root/tests/intake/reject/const-common.c" -o "$out/const-common.s" 2>"$out/const-common-S.err"; st=$?
+if [ "$st" = 1 ] && [ ! -e "$out/const-common.s" ] && has -F -- "[slice.const-common]" < "$out/const-common-S.err" \
+   && ! has -F -- "[lower.const-common]" < "$out/const-common-S.err"; then
+  pass "intake: const-common.c compiled with -S is refused by slice.const-common, with no output"
+else fail "intake: -S const-common.c: exit $st, $(head -3 "$out/const-common-S.err")"; fi
+# alloca-redeclaration.c is refused by an error at the call (line 9), not
+# the declaration (line 8), and not by the profile class alloca: the
+# frontend's refusal of the use comes first (lean-c-frontend#482).
+e="$out/reject-alloca-redeclaration.c.err"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "alloca-redeclaration\.c:9:[0-9]+: error: .*\[unsupported\.builtin-redeclaration\]$" < "$e" \
+   && ! has -F -- "[profile.alloca]" < "$e"; then
+  pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
+else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
+# The keep-out of c17-167 (docs/C-SEMANTICS.md, Variadic functions;
+# varargs-defs PRs 1a and 1b) is pinned at its own site, not only by the
+# file's slice.expr: va-copy-env.c's va_copy (line 14), with no other
+# refusal (its va_end on line 15 is admitted).
+vc_re=": error: va_copy is outside the slice \\[slice\\.expr\\]$"
+for c in "va-copy-env.c|14:$vc_re|1"; do
+  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; cnt=${rest#*|}
+  e="$out/reject-$n.err"
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null < "$e" \
+     && [ "$(grep -c ': error: ' "$e")" = "$cnt" ]; then
+    pass "intake: $n is refused at its pinned site, and for nothing else"
+  else fail "intake: $n: expected its pinned slice.expr refusal and no other; $(head -3 "$e" 2>/dev/null)"; fi
+done
+# A va_list's cursor state is its 24 bytes (#1378; C/SemTestsVarargs.lean,
+# va_arg_memcpy_copy and va_arg_other_function): GCC's va_arg on a byte
+# copy of a started list, and through a va_list * in another function,
+# reads the first trailing argument, 5, as the model's does, at -O0 and
+# -O2. (lean-cc refuses va_arg, Slice.checkExpr, so only gcc runs these.)
+vs="$out/va-state"; mkdir -p "$vs"
+cat > "$vs/memcpy.c" <<'VAEOF'
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+static int f(int n, ...) {
+  va_list ap, aq;
+  va_start(ap, n);
+  memcpy(aq, ap, sizeof ap);
+  int x = va_arg(aq, int);
+  va_end(ap);
+  return x;
+}
+int main(void) { printf("%d\n", f(1, 5, 7L, -1)); return 0; }
+VAEOF
+cat > "$vs/ptr.c" <<'VAEOF'
+#include <stdarg.h>
+#include <stdio.h>
+static int get(va_list *p) { return va_arg(*p, int); }
+static int f(int n, ...) {
+  va_list ap;
+  va_start(ap, n);
+  int x = get(&ap);
+  va_end(ap);
+  return x;
+}
+int main(void) { printf("%d\n", f(1, 5, 7L, -1)); return 0; }
+VAEOF
+for t in memcpy ptr; do
+  for O in -O0 -O2; do
+    if gcc $O "$vs/$t.c" -o "$vs/$t$O" 2>"$vs/$t$O.err" && vo=$("$vs/$t$O") && [ "$vo" = 5 ]; then
+      pass "intake: va-state: gcc $O's va_arg ($t) reads 5, as the model's (C/SemTestsVarargs)"
+    else fail "intake: va-state: gcc $O's va_arg ($t) does not read 5: $(head -3 "$vs/$t$O.err")"; fi
+  done
+done
+# The refusals of _Bool read a volatile _Bool as _Bool (Slice.notBoolTy,
+# c-2a-iii-0): volatile-bool-param.c carries the _Bool refusal and,
+# beside it, the refusal of the volatile parameter ('b'); its control,
+# volatile-int-param.c, carries the parameter's refusal at 'volatile int'
+# and none of the _Bool refusals. Since c-2c a volatile read-modify-write
+# is refused as a form (Slice.ExprNode.volForbidden?, slice.volatile, a
+# completeness limit), before its operands' checks: volatile-bool-compound.c,
+# -incdec.c and their control volatile-int-rmw.c carry that refusal at
+# each update and none of the _Bool refusals.
+vb_cmp="a compound assignment to a _Bool is outside the slice \\[slice\\.expr\\]$"
+vb_inc="'\\+\\+' or '--' of a _Bool is outside the slice \\[slice\\.expr\\]$"
+vb_par="a _Bool parameter of the function 'f' is outside the slice \\[slice\\.type\\]$"
+vp_tail=", with a volatile part: .*\\[slice\\.volatile\\]$"
+vr_msg="a compound assignment, '\\+\\+' or '--' of a volatile object is outside the slice .*\\[slice\\.volatile\\]$"
+e="$out/reject-volatile-bool-param.c.err"
+if [ -f "$e" ] && has -E -- "volatile-bool-param.c:5:[0-9]+: error: $vb_par" < "$e" \
+   && has -E -- "volatile-bool-param.c:5:[0-9]+: error: 'b' in 'f' has type 'volatile _Bool'$vp_tail" < "$e"; then
+  pass "intake: volatile-bool-param.c carries the _Bool refusal and the volatile parameter's"
+else fail "intake: volatile-bool-param.c: expected the _Bool refusal and the volatile parameter's; $(head -3 "$e" 2>/dev/null)"; fi
+# The columns of each update ('+=' and '++'), and of volatile-int-param.c's 'b'.
+for c in "volatile-bool-compound.c|32|$vr_msg" "volatile-bool-incdec.c|33|$vr_msg" "volatile-int-rmw.c|30 42|$vr_msg" \
+         "volatile-int-param.c|20|'b' in 'f' has type 'volatile int'$vp_tail"; do
+  n=${c%%|*}; rest=${c#*|}; cols=${rest%%|*}; vt=${rest#*|}; e="$out/reject-$n.err"
+  ok=1; for col in $cols; do has -E -- "$n:5:$col: error: $vt" 2>/dev/null < "$e" || ok=0; done
+  if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$ok" = 1 ] \
+     && ! has -E -- "$vb_cmp|$vb_inc|$vb_par" < "$e"; then
+    pass "intake: $n is refused for its volatile update or parameter, with no _Bool refusal"
+  else fail "intake: $n: expected the volatile refusal and no _Bool refusal; $(head -3 "$e" 2>/dev/null)"; fi
+done
+# extern-incomplete-array.c's three refusals (#1107): the decay of `a`
+# (slice.conv) and its type (slice.type) at the use, and the declaration
+# (slice.type).
+e="$out/reject-extern-incomplete-array.c.err"
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
+   && has -E -- "extern-incomplete-array\.c:8:22: error: an array-to-pointer decay .*\[slice\.conv\]$" < "$e" \
+   && has -E -- "extern-incomplete-array\.c:8:22: error: a variable has type .*\[slice\.type\]$" < "$e" \
+   && has -E -- "extern-incomplete-array\.c:7:12: error: the global 'a' has type .*\[slice\.type\]$" < "$e"; then
+  pass "intake: extern-incomplete-array.c refuses the decay, the use and the declaration"
+else fail "intake: extern-incomplete-array.c: expected slice.conv and slice.type at 8:22 and slice.type at 7:12; $(head -3 "$e" 2>/dev/null)"; fi
 # knr-later-proto.c's refusal names the merged-prototype restriction.
 e="$out/reject-knr-later-proto.c.err"
 if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
@@ -4322,26 +5894,21 @@ if "$cc" "$out/knr-rw-cast.c" -o "$out/knr-rw" 2>"$out/s1.err" && "$out/knr-rw" 
 else fail "intake: knr-rw: $(head -3 "$out/s1.err")"; fi
 # Every file in driver-reject/ is refused by the driver's own check after
 # elaboration (Driver/Refusal.lean), for the code its `expect:` line
-# names. Issue #980's (driver.alignof-function, driver.alignof-assign,
-# driver.stmt-expr-decl) and issue #997's (driver.stmt-expr-attr) are
+# names. Issue #980's (driver.alignof-function, driver.alignof-assign) are
 # refused at their one line marked
 # `/* trigger */` and by nothing else (exit 1, one refusal line, then the
 # summary); as gcc's program it exits 0, its trigger asserting GCC's value
-# (a known wrong value of the pinned frontend), and its NEIGHBOUR branch,
+# (one a frontend pin got wrong: alignof-assign-effect.c's d4fe3bf7's,
+# alignof-assign.c's and alignof-function.c's a467f1b8's), and its NEIGHBOUR branch,
 # the closest program the frontend gets right, is accept/NAME-neighbour.c,
 # which includes it and is compared with gcc's program by the accept loop
-# above, or, while driver.alignof-expr (#899, lean-c-frontend#462) refuses
-# that neighbour too, driver-reject/NAME-neighbour.c, which includes it
-# the same way and is refused for driver.alignof-expr at a line of the
-# included file. Another names its control in its comment.
+# above. Another names its control in its comment.
 for f in "$root"/tests/intake/driver-reject/*.c; do
   n=${f#"$root"/tests/}; id=$(sed -n 's/.*expect: \([a-z0-9.-]*\).*/\1/p' "$f")
   [ -n "$id" ] || { fail "intake: $n has no expect: line"; continue; }
-  case $id in driver.alignof-function|driver.alignof-assign|driver.stmt-expr-decl|driver.stmt-expr-attr) strict=1 ;; *) strict=0 ;; esac
+  case $id in driver.alignof-function|driver.alignof-assign) strict=1 ;; *) strict=0 ;; esac
   if [ "$strict" = 0 ]; then
-    # A neighbour's refusal is located in the file it includes.
-    loc=$f; inc=$(sed -n 's/^#include "\([a-z0-9-]*\.c\)"$/\1/p' "$f")
-    [ -n "$inc" ] && loc=${f%/*}/$inc
+    loc=$f
     if "$cc" -fsyntax-only "$f" 2>"$out/dr.err"; then fail "intake: the driver refuses $n (it was accepted)"
     elif grep -F -- "[$id]" "$out/dr.err" | grep -F -- "$loc:" | has -F -- "outside the verified subset"; then
       pass "intake: the driver refuses $n ($id)"
@@ -4359,20 +5926,17 @@ for f in "$root"/tests/intake/driver-reject/*.c; do
   if gcc -w "$f" -o "$out/dr-gcc" 2>"$out/dr-gcc.err" && "$out/dr-gcc"; then
     pass "intake: $n as gcc's program exits 0 (its trigger has GCC's value)"
   else fail "intake: $n as gcc's program does not exit 0: $(head -3 "$out/dr-gcc.err")"; fi
-  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"; ninc="../driver-reject/$b"; nd=accept
-  if ! [ -f "$nb" ]; then
-    nb="$root/tests/intake/driver-reject/${b%.c}-neighbour.c"; ninc=$b; nd=driver-reject
-    if ! has -F 'expect: driver.alignof-expr' < "$nb" 2>/dev/null; then nb=; fi
-  fi
-  if [ -n "$nb" ] && [ -f "$nb" ] && has -xF "#include \"$ninc\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
+  b=${f##*/}; nb="$root/tests/intake/accept/${b%.c}-neighbour.c"; ninc="../driver-reject/$b"
+  if [ -f "$nb" ] && has -xF "#include \"$ninc\"" < "$nb" && has -x '#define NEIGHBOUR 1' < "$nb" \
      && gcc -w "$nb" -o "$out/dr-nb-gcc" && "$out/dr-nb-gcc"; then
-    pass "intake: $n has its neighbour, $nd/${b%.c}-neighbour.c, which as gcc's program exits 0"
-  else fail "intake: $n has no accept/${b%.c}-neighbour.c (or driver-reject/ one refused as driver.alignof-expr) including it with NEIGHBOUR defined"; fi
+    pass "intake: $n has its neighbour, accept/${b%.c}-neighbour.c, which as gcc's program exits 0"
+  else fail "intake: $n has no accept/${b%.c}-neighbour.c including it with NEIGHBOUR defined"; fi
 done
 # Every file in driver-accept/ compiles and its program exits with the
 # status its `expect-exit:` line names, recorded rather than computed:
-# GCC 14's where the host's gcc (11) refuses the program, and GCC's
-# otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
+# GCC 14's where the host's gcc (11) refuses the program or differs
+# (stmt-expr-decl.c: assume(1), which GCC 11 ignores, gives it 32; stmt-expr-attr.c: 3), and
+# GCC's otherwise (alignof-no-comma.c, which GCC 11 and 14 both give 8). Units that
 # have several C names of one symbol, as glibc's <signal.h> under
 # -std=c17 does by its redirections, and use __builtin_constant_p are no
 # longer refused for it (lean-c-frontend#382, fixed in the pin); a
@@ -4402,26 +5966,133 @@ if [ -f "$e" ] \
 else fail "intake: label-address-static.c: expected the owner and item refusals at line 10, got: $(grep -F -- '[slice.label-address]' "$e" 2>/dev/null | head -3)"; fi
 # Calls of variadic functions (issue #687): each refusal is the variadic
 # call's own (Slice.checkVaArgs), at the call, beside whatever else the
-# unit gives, and a definition's message is not a call's. From the loop's
-# run.
+# unit gives. variadic.c's definition is in the slice (varargs-defs PR
+# 1a), and so are its va_start and va_end (PR 1b): it is refused at its
+# va_arg, line 10, and not at the definition, line 7. From the loop's run.
 for t in "variadic-long-double:7:slice.type:a variadic argument of 'printf' has type 'long double', outside the slice" \
-         "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments of class SSE; the slice passes at most 8, all in registers" \
+         "variadic-sse-nine:7:slice.call:a call of the variadic function 'printf' passes 9 arguments counted as of class SSE (its float and double ones); the slice passes at most 8, all in registers" \
          "variadic-struct:8:slice.type:a variadic argument of 'printf' has type 'a structure or union type', outside the slice" \
-         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments of class INTEGER; the slice passes at most 22" \
-         "variadic:6:slice.function:the function 'first' has a variadic definition; variadic definitions are a later slice"; do
+         "variadic-many:7:slice.call:a call of the variadic function 'printf' passes 23 arguments counted as of class INTEGER (every argument but a float or double); the slice passes at most 22" \
+         "variadic:10:slice.expr:va_arg is outside the slice"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
     pass "intake: $n.c is refused by its variadic check, at line $ln ($id)"
   else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
 done
-# The va_copy of an environment's list (docs/C-SEMANTICS.md, c17-167) is
-# refused at the va_copy itself, line 11, not only at the va_end that
-# pairs it. From the loop's run.
-f="$root/tests/intake/reject/va-copy-env.c"; e="$out/reject-va-copy-env.c.err"
-if [ -f "$e" ] && grep -F -- "$f:11:" "$e" | has -F -- "the varargs builtins are outside the slice [slice.expr]"; then
-  pass "intake: va-copy-env.c is refused at its va_copy, line 11 (slice.expr)"
-else fail "intake: va-copy-env.c: expected the va_copy refusal at line 11; got: $(grep -F -- '[slice.expr]' "$e" 2>/dev/null | head -3)"; fi
+f="$root/tests/intake/reject/variadic.c"; e="$out/reject-variadic.c.err"
+if [ -f "$e" ] && ! has -F -- "$f:7:" < "$e" && [ "$(grep -c ': error: ' "$e")" = 1 ]; then
+  pass "intake: variadic.c's only refusal is its va_arg's (line 10): its definition, va_start and va_end are not refused"
+else fail "intake: variadic.c: a refusal other than the va_arg's: $(grep -v -F -- "$f:10:" "$e" 2>/dev/null | head -3)"; fi
+# Fixtures with two refusals of one ID, each its own witness (#908's
+# '&*' of a call, Slice.derefCallCheck; a parameter of a pointer to a
+# function type outside the slice, Slice.checkFunType and the parameter
+# object's check): each is asserted at its own line, or, for fnptr-sig-ldouble's
+# two at line 10, by its own message fragment (the signature check's and
+# the parameter object's), so that dropping either one fails. From the
+# loop's run.
+dc="'&*' of an operand that may be a function call's result"
+for t in "addr-deref-call-arm:14:slice.expr:$dc" "addr-deref-call-arm:15:slice.expr:$dc" \
+         "addr-deref-call-callee:12:slice.expr:$dc" "addr-deref-call-callee:13:slice.expr:$dc" \
+         "addr-deref-call-fnptrptr:13:slice.expr:$dc" "addr-deref-call-fnptrptr:14:slice.expr:$dc" \
+         "addr-deref-call-param:13:slice.expr:$dc" "addr-deref-call-param:14:slice.expr:$dc" \
+         "fnptr-sig-ldouble:10:slice.type:a parameter of 'take' has type 'pointer to a function type'" \
+         "fnptr-sig-ldouble:10:slice.type:'p' in 'take' has type 'pointer to a function type'"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at line $ln: $msg ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# The twin refusal (fn-ptr F3b-ii, slice.fnptr-twin; decision 72), each
+# fixture at the expression or object its type refuses. From the loop's
+# run.
+tw="whose function type names"
+for t in "fncast-blockstruct:12:slice.fnptr-twin:$tw" "fnptr-twin-tag:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-untagged:15:slice.fnptr-twin:$tw" "fnptr-twin-union:16:slice.fnptr-twin:$tw" \
+         "fnptr-twin-flex:18:slice.fnptr-twin:$tw" "fnptr-twin-flex:19:slice.fnptr-twin:$tw" \
+         "fnptr-twin-bytes:10:slice.fnptr-twin:'fa' in 'use' has type" \
+         "fnptr-twin-bytes:11:slice.fnptr-twin:'fb' in 'use' has type" \
+         "fnptr-twin-member:10:slice.fnptr-twin:an expression has type"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
+  f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
+    pass "intake: $n.c is refused at line $ln: $msg ($id)"
+  else fail "intake: $n.c: expected at line $ln: $msg [$id]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
+# fnptr-twin-tag.c's call is defined in C17: linked by GCC with its
+# foreign unit (f taking a pointer to an incomplete struct S, compatible
+# with both of the unit's struct S), the program prints "ok" and exits 0.
+# lean-cc refuses the unit (above) rather than give the call the
+# semantics' undefined meaning.
+tt="$out/fnptr-twin-tag"; mkdir -p "$tt"
+if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/intake/reject-env/fnptr-twin-tag.c" -o "$tt/gcc-run" 2>"$tt/err" \
+   && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
+  pass "intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0"
+else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# The twin refusals of #1404's fixtures at their sites, each fixture's one
+# refusal, so that a misplaced twin diagnostic fails (docs/C-SEMANTICS.md,
+# the home of an external definition).
+rt="$out/twin-sites"; mkdir -p "$rt"
+for c in "ext-bind-twin-unit:20" "fnptr-twin-packed:15"; do
+  IFS=: read -r f ln <<< "$c"
+  e="$rt/$f.err"
+  if "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; then
+    fail "intake: $f.c must be refused (slice.fnptr-twin)"
+  elif [ "$(grep -c -- ': error: ' "$e")" = 1 ] && grep -F -- ": error: " "$e" | grep -F -- "$f.c:$ln:" \
+       | grep -F -- "whose function type names" | has -F -- "[slice.fnptr-twin]"; then
+    pass "intake: $f.c is refused once, at line $ln, [slice.fnptr-twin]"
+  else fail "intake: $f.c: expected one [slice.fnptr-twin] refusal at line $ln; $(head -3 "$e")"; fi
+done
+# Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
+# tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
+# foreign `f` taking an incomplete `struct S` (twin-foreign.c), and
+# twin-flex-get.c's and twin-flex-call.c's untagged structures of sizes 4
+# and 12, and the struct case of #1404, ext-bind-twin-a.c's first direct
+# call of f with its struct S and ext-bind-twin-b.c's later call through
+# a cast naming its other struct S (docs/C-SEMANTICS.md, the home of an
+# external definition), and
+# twin-packed-get.c's untagged structure against twin-packed-call.c's
+# `__attribute__((packed))` copy, twins without offsets since #1404. Each pair is refused by the link check at the conversion in its
+# first unit; GCC's build of each prints 41 and exits 0. The control,
+# twin-plain-a.c and twin-plain-b.c, has the tagged twins and no function
+# type naming them, and links.
+lu="$root/tests/link-units"; tx="$out/twin-link"; mkdir -p "$tx"
+gcc -fPIE -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
+for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:" \
+         "ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:" \
+         "twin-packed-get twin-packed-call :twin-packed-get.c:10:"; do
+  read -r ua ub uf <<< "${t%%:*}"; pos=${t#*:}
+  extra=(); gsrc=("$lu/$ua.c" "$lu/$ub.c")
+  if [ -n "$uf" ]; then extra=("$tx/$uf"); gsrc+=("$lu/twin-foreign.c"); fi
+  if "$cc" -fPIE -pie "$lu/$ua.c" "$lu/$ub.c" "${extra[@]}" -o "$tx/$ua" 2>"$tx/$ua.err"; then
+    fail "link check: $ua.c with $ub.c must be refused (slice.fnptr-twin)"
+  elif grep -F "the C units do not link: $lu/$pos" "$tx/$ua.err" | grep -F "whose function type names" | has -F "[slice.fnptr-twin]"; then
+    pass "link check: $ua.c with $ub.c is refused at $pos (slice.fnptr-twin)"
+  else fail "link check: $ua.c with $ub.c: $(head -3 "$tx/$ua.err")"; fi
+  if gcc -std=c17 -w "${gsrc[@]}" -o "$tx/$ua-gcc" 2>"$tx/$ua-gcc.err" && got=$("$tx/$ua-gcc") && [ "$got" = 41 ]; then
+    pass "link check: $ua.c with $ub.c, built by GCC, prints 41 and exits 0"
+  else fail "link check: GCC's $ua.c with $ub.c: $(head -3 "$tx/$ua-gcc.err")"; fi
+done
+if "$cc" "$lu/twin-plain-a.c" "$lu/twin-plain-b.c" -o "$tx/plain" 2>"$tx/plain.err" && got=$("$tx/plain") && [ "$got" = 3 ]; then
+  pass "link check: twins no function type names link (twin-plain-a.c, twin-plain-b.c print 3)"
+else fail "link check: twin-plain-a.c with twin-plain-b.c: $(head -3 "$tx/plain.err")"; fi
+# A use of a member of a function pointer type outside the slice (a
+# pointer to a function type with a `long double` parameter; a variadic
+# one until fn-ptr F3d) is refused by type at the node
+# using it (F3b-i settled item 21), with the reason the tracker routes to
+# fn-ptr (scripts/tracker/unblockers.toml): each fixture's node and
+# line. From the loop's run.
+for t in "fnptr-member:11:the lvalue conversion has type" "fnptr-member-addr:9:'&' has type" \
+         "fnptr-member-assign:7:an assignment has type" "fnptr-member-call:8:the called pointer has type" \
+         "fnptr-member-init-auto:9:the lvalue conversion has type" "fnptr-member-init-nested:9:the function-to-pointer decay has type" \
+         "fnptr-member-arr:11:the function-to-pointer decay has type"; do
+  n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; msg=${r#*:}; e="$out/reject-$n.c.err"
+  f="$root/tests/intake/reject/$n.c"
+  if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "[slice.type]" | grep -F -- "$msg" | has -F -- "its parameter 2 has type 'long double'"; then
+    pass "intake: $n.c is refused by type at line $ln: $msg ... (slice.type)"
+  else fail "intake: $n.c: expected at line $ln: $msg ... its parameter 2 has type 'long double' [slice.type]; got: $(head -3 "$e" 2>/dev/null)"; fi
+done
 # main declared _Noreturn (C17 6.7.4p4): refused by its own message, at
 # the definition, from the loop's run; and with GNU's noreturn attribute,
 # which the frontend records as _Noreturn, the same way.
@@ -4489,7 +6160,10 @@ nr_refused "noreturn in a type position" "int (__attribute__((noreturn)) *f(void
 nr_ignored "pure before a structure body in the declaration" "__attribute__((pure)) struct S { int x; } *f(void);\nstruct S *f(void) __attribute__((noreturn));\n"
 nr_ignored "noreturn on the built-in abs (const)" "__attribute__((noreturn)) int abs(int);\nint main(void) { return abs(-1) != 1; }\n"
 nr_refused "_Noreturn on the built-in strlen (pure)" "_Noreturn unsigned long strlen(const char *);\n"
-nr_ignored "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint __builtin_abs(int x) { return x < 0 ? -x : x; }\nint main(int argc, char **argv) { return __builtin_abs(-argc) != argc; }\n"
+# (A declaration of the builtin's name alone: since lean-c-frontend #482
+# a definition or use of a function with external linkage spelt as a
+# builtin is unsupported.builtin-redeclaration, reject/builtin-redeclaration.c.)
+nr_ignored "noreturn on the explicit built-in __builtin_abs (const)" "int __builtin_abs(int) __attribute__((noreturn));\nint main(int argc, char **argv) { return argc != 1; }\n"
 nr_ignored "pure beside a compound literal under sizeof in an array bound" "int g(void) {\n  int f(int a[sizeof ((int){0})]) __attribute__((pure));\n  return f(0);\n}\nint f(int *a) __attribute__((noreturn));\nint f(int *a) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_ignored "pure beside a statement expression under __typeof__" "int g(void) {\n  int f(__typeof__(({ 0; })) a) __attribute__((pure));\n  return f(0);\n}\nint f(int a) __attribute__((noreturn));\nint f(int a) { return 4; }\nint main(void) { return g() != 4; }\n"
 nr_ignored "pure before a compound literal in an array bound, inside brackets only" "int g(void) {\n  __attribute__((pure)) int a[sizeof (int){0}], f(void);\n  return f() + (int)sizeof a;\n}\nint f(void) __attribute__((noreturn));\nint f(void) { return 4; }\nint main(void) { return g() != 20; }\n"
@@ -4544,6 +6218,51 @@ nr_admitted "a plain GNU noreturn" "__attribute__((noreturn)) void f(void);\nvoi
 nr_admitted "a GNU noreturn after the declarator" "void f(void) __attribute__((__noreturn__));\n"
 nr_admitted "_Noreturn" "_Noreturn void f(void);\n"
 nr_admitted "noreturn with cold" "void f(void) __attribute__((noreturn, cold));\n"
+# An identifier the elaborated unit resolves to a parameter or automatic
+# object that shadows a function with the flag is not the function
+# (NoreturnAttr.blockObjectPositions; the tracker's naugroup.c, directg.c,
+# multig.c and vcolg.c name a parameter and a local abort): a parameter,
+# a local, a use in a nested block, one after a multi-token macro
+# expansion on the line, and one in a declaration with a conflicting
+# attribute. Controls: the function's own name, not followed by '(',
+# stays refused, as a value, in the specifiers before a shadowing
+# declarator, after the shadowing block ends, as a parameter of a
+# declaration that is not a definition, in a block-scope redeclaration
+# of the function inside the shadowing parameter's scope, and in another
+# file at a shadowed use's offset.
+nr_admitted "a parameter named abort" "#include <stdlib.h>\nvoid g(int *abort) { *abort = 1; }\n"
+nr_admitted "a local named abort, its address taken" "#include <stdlib.h>\nvoid h(int *);\nint g(void) { int abort = 0; h(&abort); return abort; }\n"
+nr_admitted "a local named abort used in nested blocks" "#include <stdlib.h>\nint g(int x) { int abort = x; { int y = abort; { abort = y + 1; } } return abort; }\n"
+nr_admitted "a local named abort declared in a nested block" "#include <stdlib.h>\nint g(int x) { if (x) { int abort = x; return abort; } abort(); }\n"
+nr_admitted "a local named abort after a macro expansion on its line" "#include <stdlib.h>\n#define Z ((int *)0)\nvoid h(int *, int *);\nint g(void) { int abort = 0; h(Z, &abort); return abort; }\n"
+nr_admitted "a parameter named abort in a definition with pure" "#include <stdlib.h>\n__attribute__((pure)) int g(int abort) { return abort; }\n"
+# The controls name the refused occurrences, all of them: the
+# "file:line:col" of each [slice.noreturn-attribute] (nr-attr.c is the
+# fixture; #line gives other names).
+nr_refused_at() {  # NAME SOURCE LOCATIONS (space-separated FILE:LINE:COL, in order)
+  printf '%b' "$2" > "$out/nr-attr.c"
+  if (cd "$out" && "$cc" -fsyntax-only nr-attr.c 2>"$out/s1.err"); then
+    fail "intake: $1 must be refused (slice.noreturn-attribute)"; return
+  fi
+  local got; got=$(grep -F -- "[slice.noreturn-attribute]" "$out/s1.err" | sed -n 's/^\([^ ]*\): error: .*/\1/p' | tr '\n' ' ')
+  if [ "$got" = "$3 " ]; then pass "intake: $1 is refused (slice.noreturn-attribute) at $3 only"
+  else fail "intake: $1: expected the noreturn refusals at '$3', got '$got': $(head -3 "$out/s1.err")"; fi
+}
+nr_refused_at "abort's address" "#include <stdlib.h>\nvoid (*p)(void) = abort;\n" "nr-attr.c:2:19"
+nr_refused_at "abort's address beside a parameter named abort" "#include <stdlib.h>\nvoid g(int abort) { (void)abort; }\nvoid (*p)(void) = abort;\n" "nr-attr.c:3:19"
+nr_refused_at "abort under __typeof__ before a local named abort" "#include <stdlib.h>\nvoid g(void) { __typeof__(abort) *abort = 0; (void)abort; }\n" "nr-attr.c:2:27"
+nr_refused_at "abort after the block of a local named abort" "#include <stdlib.h>\nvoid g(void) { { int abort = 0; (void)abort; } void (*q)(void) = abort; q(); }\n" "nr-attr.c:2:66"
+nr_refused_at "a parameter named abort of a declaration only" "#include <stdlib.h>\nvoid g(int *abort);\n" "nr-attr.c:2:13"
+nr_refused_at "a block-scope redeclaration of abort through a typedef name, inside a parameter named abort" "#include <stdlib.h>\ntypedef void Fn(void);\nvoid g(int abort) { { Fn abort; abort(); } }\n" "nr-attr.c:3:26"
+# The key is the file and the offset: abort's address in shadow-b.c, at the
+# offset (26) of shadow-a.c's use of a parameter named abort, is refused.
+nr_refused_at "abort's address in another file at a shadowed use's offset" "#include <stdlib.h>\n#line 1 \"shadow-a.c\"\nvoid g(int abort) { (void)abort; }\n#line 1 \"shadow-b.c\"\nvoid (*ppppppppp)(void) = abort;\n" "shadow-b.c:1:27"
+# Conservative boundaries that stay refused: a member, a use in
+# sizeof's operand (not kept by the elaborated unit), and a K&R
+# definition's declaration list.
+nr_refused_at "a member named abort" "#include <stdlib.h>\nstruct S { int abort; };\nint g(struct S *s) { return s->abort; }\n" "nr-attr.c:2:16 nr-attr.c:3:32"
+nr_refused_at "a parameter named abort under sizeof" "#include <stdlib.h>\nint g(int abort) { return (int)sizeof abort; }\n" "nr-attr.c:2:39"
+nr_refused_at "a K&R parameter named abort, its declaration" "#include <stdlib.h>\nint g(abort) int abort; { return abort; }\n" "nr-attr.c:2:18"
 # Seven fixed parameters of a variadic prototype, the seventh on the
 # stack, are within both parameter bounds (Bounds.maxParams, 22), and the
 # call's eight arguments within the call's (Slice.checkVaArgs, 22).
@@ -4683,17 +6402,76 @@ for t in "long double:compare-long-double" "__int128:compare-int128" "double _Co
        END { exit !ok }' "$e"; then pass "intake: a refused comparison of $ty names its operand type"
   else fail "intake: a refused comparison of $ty: expected its operand type named, got: $(grep -F -- '[slice.expr]' "$e" | head -2)"; fi
 done
-# The string step's refusal is at the declaration (line 8), not at the
+# The initialiser's refusal is at the declaration (line 8), not at the
 # statement before it (line 7): from the loop's run, rejected (status 1,
-# the driver's summary last), each [slice.init] at line 8.
+# the driver's summary last), exactly two [slice.volatile], both at line 8
+# (since c-2c the automatic volatile object and its initialiser,
+# Slice.checkLocal and Slice.compInitStep, one each).
 e="$out/reject-string-init-volatile.c.err"
-if [ -f "$e" ] && grep -E -- '\[slice\.init\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
+if [ -f "$e" ] && grep -E -- '\[slice\.volatile\]$' "$e" > "$out/s2.err" && [ "$(cat "$e.st")" = 1 ] \
    && PRE="$root/tests/intake/reject/string-init-volatile.c:8:" awk 'BEGIN { pre = ENVIRON["PRE"] }
         { n++ } !(index($0, pre) == 1 && substr($0, length(pre) + 1) ~ /^[0-9]+: error: /) { bad = 1 }
-        END { exit !(n > 0 && !bad) }' "$out/s2.err" \
+        END { exit !(n == 2 && !bad) }' "$out/s2.err" \
+   && grep -c -F -- 'automatic volatile objects and volatile parameters' "$out/s2.err" | has -Fx 1 \
+   && grep -c -F -- 'an initialiser of an automatic object of type' "$out/s2.err" | has -Fx 1 \
    && tail -1 "$e" | has -Fx "lean-cc: 1 of 1 C inputs rejected"; then
-  pass "intake: string-init-volatile.c's slice.init is reported at the declaration's line"
-else fail "intake: string-init-volatile.c: slice.init not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+  pass "intake: string-init-volatile.c's two slice.volatile, the object's and its initialiser's, are reported at the declaration's line"
+else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head -3 "$e" 2>/dev/null)"; fi
+# memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
+# at the call (line 12): the volatile array itself is in the slice.
+e="$out/reject-memcpy-volatile-dst.c.err"
+if [ -f "$e" ] && [ "$(grep -c -- ': error: ' "$e")" = 1 ] \
+   && has -F -- "memcpy-volatile-dst.c:12:" < "$e" \
+   && grep -F -- "memcpy-volatile-dst.c:12:" "$e" | grep -F -- "a __builtin_memcpy operand" | has -E -- '\[slice\.volatile\]$'; then
+  pass "intake: memcpy-volatile-dst.c is refused for its operand alone"
+else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 "$e" 2>/dev/null)"; fi
+# fnptr-qual-call.c's global declaration gives a slice.type of its own;
+# the call `p(1)` (line 9) must give one too, naming the qualified
+# function type (fn-ptr F3a's seventeenth review): since LeanCFrontend
+# 650ee909 the callee is `p`'s read converted to the unqualified type,
+# and the read's own slice.type names it (before, checkCallee's did).
+e="$out/reject-fnptr-qual-call.c.err"
+if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/fnptr-qual-call.c:9:" "$e" \
+     | grep -E -- ': error: the (called pointer|lvalue conversion) .*: it points to a qualified function type, .*\[slice\.type\]$' >/dev/null; then
+  pass "intake: fnptr-qual-call.c's call through the pointer is refused at line 9, naming the qualified function type"
+else fail "intake: fnptr-qual-call.c: no slice.type for the called pointer at line 9: $(head -3 "$e" 2>/dev/null)"; fi
+# The same for the use's or the declaration's own diagnostic in more
+# fixtures, each of which another diagnostic could otherwise satisfy
+# (fn-ptr F3a's twenty-first, twenty-third and twenty-fourth reviews):
+# FILE:LINE, then the pattern.
+while IFS='|' read -r fx ln pat; do
+  e="$out/reject-$fx.err"
+  if [ -f "$e" ] && grep -F -- "$root/tests/intake/reject/$fx:$ln:" "$e" | grep -E -- "$pat" >/dev/null; then
+    pass "intake: $fx is refused at line $ln with its own reason"
+  else fail "intake: $fx: no diagnostic matching '$pat' at line $ln: $(head -3 "$e" 2>/dev/null)"; fi
+done <<'PINS'
+fncast-blockstruct.c|12|: error: an expression has type .*whose function type names .*\[slice\.fnptr-twin\]$
+fnptr-memcpy.c|11|: error: a __builtin_memcpy operand converted from a pointer to a function .*pass its address \('&fp'\).*\[slice\.conv\]$
+fnptr-memcpy.c|12|: error: a __builtin_memcpy operand converted from a pointer to a function to 'pointer to void' .*pass its address \('&fp'\).*\[slice\.conv\]$
+fnptr-builtin-local.c|11|: error: a use of '__builtin_memcpy', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-static.c|9|: error: a use of '__builtin_putchar', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-table.c|10|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-shared.c|14|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-fold.c|13|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+fnptr-builtin-rename.c|9|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-shared-objptr.c|11|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-fold-objptr.c|10|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-rename-call.c|8|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-name-attr.c|8|: error: a definition of '__builtin_x' with external linkage is not supported .*\[unsupported\.builtin-redeclaration\]$
+builtin-name-constant-p-object.c|7|: error: called object is not a function or function pointer \[expr\.call\]$
+builtin-name-enum-call.c|7|: error: called object is not a function or function pointer \[expr\.call\]$
+builtin-name-param-call.c|7|: error: called object is not a function or function pointer \[expr\.call\]$
+PINS
+# The fixture refused in its system header, at the header's line
+# (fn-ptr F3a's twenty-fifth review): FILE|HEADER:LINE|pattern.
+while IFS='|' read -r fx at pat; do
+  e="$out/reject-$fx.err"
+  if [ -f "$e" ] && grep -F -- "$at:" "$e" | grep -E -- "^$at:[0-9]+$pat" >/dev/null; then
+    pass "intake: $fx is refused at $at with its own reason"
+  else fail "intake: $fx: no diagnostic matching '$pat' at $at: $(head -3 "$e" 2>/dev/null)"; fi
+done <<'HPINS'
+builtin-name-shared-sysheader.c|vendor.h:8|: error: a use of '__builtin_abs', declared as a function with external linkage, is not supported .*\[unsupported\.builtin-redeclaration\]$
+HPINS
 # The string fixtures' refusals end normally: status 1 and the driver's
 # summary last. The designated volatile one is refused by the driver
 # alone, before the slice check (one reason, no slice.init).
@@ -4737,6 +6515,82 @@ for d in -D__GCC_IEC_559=2 -U__GCC_IEC_559 -U__STDC_NO_THREADS__ "-D __STDC_NO_V
   else grep -q "says what the verified subset leaves out" "$out/s1.err" \
     && pass "intake: $d (a profile macro) is refused" || fail "intake: $d: $(head -3 "$out/s1.err")"; fi
 done
+# A -D of _FORTIFY_SOURCE with a -D of __OPTIMIZE__ is refused with C
+# input, conservatively, whatever the values (c17-1137-1,
+# Frontend.fortifyArg?): the driver's diagnostic.
+if "$cc" -fsyntax-only -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2 "$out/prof/m.c" 2>"$out/s1.err"; then
+  fail "intake: -D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2 must be refused"
+else grep -q "'-D_FORTIFY_SOURCE=2' with a -D of __OPTIMIZE__ is not supported with C input" "$out/s1.err" \
+  && pass "intake: a -D of _FORTIFY_SOURCE with -D__OPTIMIZE__ is refused" || fail "intake: fortify: $(head -3 "$out/s1.err")"; fi
+if "$cc" -fsyntax-only -D_FORTIFY_SOURCE=2 "$out/prof/m.c" 2>"$out/s1.err"; then
+  pass "intake: -D_FORTIFY_SOURCE=2 alone is accepted (glibc does not fortify without __OPTIMIZE__)"
+else fail "intake: -D_FORTIFY_SOURCE=2 alone: $(head -3 "$out/s1.err")"; fi
+# A definition of a symbol GNU ld's script assigns (_edata) is refused at
+# every compile, so no link outside the image check's scope (-z lazy,
+# -static) makes one (issue #984, CUnit.ldAssignedSymbol); a static one
+# is the unit's own and stays accepted.
+mkdir -p "$out/ldassign"
+printf 'int x __asm__("_edata") = 5;\nint main(void) { return x; }\n' > "$out/ldassign/d.c"
+printf 'int x __asm__("_end");\nint main(void) { return x; }\n' > "$out/ldassign/t.c"
+printf 'static int x __asm__("_edata") = 5;\nint main(void) { return x != 5; }\n' > "$out/ldassign/s.c"
+for n in d t; do
+  if "$cc" -c "$out/ldassign/$n.c" -o "$out/ldassign/$n.o" 2>"$out/s1.err"; then fail "ldassign: $n.c must be refused"
+  elif [ -e "$out/ldassign/$n.o" ]; then fail "ldassign: $n.c was refused but wrote its object"
+  else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+    && pass "ldassign: a definition of an ld-assigned symbol ($n.c) is refused" || fail "ldassign: $n.c: $(head -3 "$out/s1.err")"; fi
+done
+if "$cc" --emit-c-unit="$out/ldassign/d.c" -o "$out/ldassign/d.s" 2>"$out/s1.err"; then fail "ldassign: --emit-c-unit of d.c must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: --emit-c-unit of d.c is refused" || fail "ldassign: --emit-c-unit: $(head -3 "$out/s1.err")"; fi
+printf '__attribute__((visibility("hidden"))) int _DYNAMIC = 5;\nint f(void) { return _DYNAMIC; }\n' > "$out/ldassign/h.c"
+# The intake refuses it before the hidden-library check (whose visibility
+# advice would not resolve it) on every C path: -c, -S, -fsyntax-only and
+# --emit-c-unit each exit non-zero and write no output.
+for mode in -c -S -fsyntax-only --emit-c-unit; do
+  rm -f -- "$out/ldassign/h.out"
+  case $mode in
+    -fsyntax-only) args=(-fsyntax-only "$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
+    --emit-c-unit) args=("--emit-c-unit=$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
+    *) args=("$mode" "$out/ldassign/h.c" -o "$out/ldassign/h.out") ;;
+  esac
+  if "$cc" "${args[@]}" 2>"$out/s1.err"; then fail "ldassign: a hidden definition of _DYNAMIC must be refused ($mode)"
+  elif [ -e "$out/ldassign/h.out" ]; then fail "ldassign: h.c ($mode) was refused but wrote its output"
+  else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" && ! grep -q "hidden-library" "$out/s1.err" \
+    && pass "ldassign: a hidden definition of _DYNAMIC ($mode) gets the ld refusal, not visibility advice" || fail "ldassign: h.c ($mode): $(head -3 "$out/s1.err")"; fi
+done
+# The asm-labelled form with a visibility attribute gets the ld refusal
+# too, not visibility advice; a hidden declaration of such a name is
+# still the hidden-library check's; an inline-only definition emits no
+# symbol (C17 6.7.4p7) and is not the ld refusal's.
+printf '__attribute__((visibility("hidden"))) int x __asm__("_edata") = 5;\nint f(void) { return x; }\n' > "$out/ldassign/v.c"
+if "$cc" -fsyntax-only "$out/ldassign/v.c" 2>"$out/s1.err"; then fail "ldassign: v.c must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" && ! grep -q "driver.visibility" "$out/s1.err" \
+  && pass "ldassign: a hidden asm-labelled _edata definition gets the ld refusal, not visibility advice" || fail "ldassign: v.c: $(head -3 "$out/s1.err")"; fi
+printf '__attribute__((visibility("hidden"))) extern int _DYNAMIC;\nint f(void) { return _DYNAMIC; }\n' > "$out/ldassign/hd.c"
+if "$cc" -fsyntax-only "$out/ldassign/hd.c" 2>"$out/s1.err"; then fail "ldassign: a hidden declaration of _DYNAMIC must be refused"
+else grep -q "driver.hidden-library" "$out/s1.err" && ! grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: a hidden declaration of _DYNAMIC is the hidden-library check's" || fail "ldassign: hd.c: $(head -3 "$out/s1.err")"; fi
+printf 'inline int f(void) __asm__("_edata");\ninline int f(void) { return 1; }\n' > "$out/ldassign/i.c"
+if "$cc" -fsyntax-only "$out/ldassign/i.c" 2>"$out/s1.err"; then fail "ldassign: i.c's inline-only body must be refused as outside the slice"
+else grep -q "slice.function" "$out/s1.err" && ! grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: an inline-only _edata body is the slice's refusal, not the ld check's" || fail "ldassign: i.c: $(head -3 "$out/s1.err")"; fi
+# Its external counterpart, under the same label, is the ld refusal's.
+printf 'int f(void) __asm__("_edata");\nint f(void) { return 1; }\n' > "$out/ldassign/ie.c"
+if "$cc" -fsyntax-only "$out/ldassign/ie.c" 2>"$out/s1.err"; then fail "ldassign: an external _edata function definition must be refused"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: an external _edata function definition gets the ld refusal" || fail "ldassign: ie.c: $(head -3 "$out/s1.err")"; fi
+printf 'extern int x __asm__("_edata");\nint f(void) { return x; }\n' > "$out/ldassign/r.c"
+if "$cc" -c "$out/ldassign/r.c" -o "$out/ldassign/r.o" 2>"$out/s1.err"; then
+  pass "ldassign: a reference to an ld-assigned name (r.c) is not refused by the gate"
+else fail "ldassign: r.c: $(head -3 "$out/s1.err")"; fi
+rm -f -- "$out/ldassign/d"
+if "$cc" -Wl,-z,lazy "$out/ldassign/d.c" -o "$out/ldassign/d" 2>"$out/s1.err"; then fail "ldassign: d.c linked -z lazy must be refused"
+elif [ -e "$out/ldassign/d" ]; then fail "ldassign: d.c linked -z lazy was refused but wrote its executable"
+else grep -q "a name lean-cc reserves because GNU ld may assign it" "$out/s1.err" \
+  && pass "ldassign: d.c linked -z lazy (no image check) is refused" || fail "ldassign: -z lazy: $(head -3 "$out/s1.err")"; fi
+if "$cc" "$out/ldassign/s.c" -o "$out/ldassign/s" 2>"$out/s1.err" && "$out/ldassign/s"; then
+  pass "ldassign: a static object named _edata is the unit's own"
+else fail "ldassign: s.c: $(head -3 "$out/s1.err")"; fi
 # Complex types are not in the profile's rejected features, so <tgmath.h>
 # works for real arguments; a use of a complex type is the slice's.
 printf '#include <tgmath.h>\nint main(void) { return sizeof(sin(1)) == sizeof(double) ? 0 : 1; }\n' > "$out/prof/tg.c"
@@ -4829,9 +6683,10 @@ if "$cc" -std=gnu17 -c "$out/crange3.c" -o "$out/crange3.o" 2>"$out/s1.err"; the
 else grep -q "^$out/crange3.c:4:3: .*\[slice.case-range\]" "$out/s1.err" && [ ! -e "$out/crange3.o" ] \
   && pass "intake: a GNU case range is refused before the frontend's elaboration diagnostics" || fail "intake: crange3.c: $(head -3 "$out/s1.err")"; fi
 printf 'int g(int, ...);\nint a[4] = {[0 ... 3] = 1};\nint main(void) { switch (a[0]) { case 1 ? 1 : 2: return g(0, 1) - 7; default: return 3; } }\nint g(int n, ...) { return n + 7; }\n' > "$out/crange2.c"
-"$cc" -std=gnu17 -fsyntax-only "$out/crange2.c" 2>"$out/s1.err"
-grep -q "slice.function" "$out/s1.err" && ! grep -q "slice.case-range" "$out/s1.err" \
-  && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
+# Its variadic definition is in the slice since varargs-defs PR 1a, so
+# the unit is accepted, with no diagnostic.
+"$cc" -std=gnu17 -fsyntax-only "$out/crange2.c" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ] \
+  && pass "intake: a variadic prototype, a range designator and a ?: in a case label are no case ranges (accepted)" || fail "intake: crange2.c: $(head -3 "$out/s1.err")"
 # The placement attributes the frontend discards (noinit, persistent,
 # retain; Driver/PlacementAttr.lean) are refused (a C23 [[gnu::...]] unit
 # meets the dialect refusal first; DriverTests covers the C23 scan), in a system header (where the frontend gives no warning), on
@@ -5195,20 +7050,20 @@ else grep -q "^lean-cc: $out/booltypeof.c:2:10: this token of the initialiser of
 # and nested braces (ri-agg-tls a thread-local union's, before its
 # thread-storage refusal; ri-agg-lit the earlier of a compound literal's
 # object and a later member's token).
-# ri-922 is issue #922's form: C.usedSyms takes no symbol from a typed
-# static initialiser, so a name the typed initialiser keeps and the flat
-# form drops (a _Bool's folded byte) would get no startup block and
-# InitExprsOK would hold vacuously; the scan refuses the name.
+# ri-922 is issue #922's form: a name the typed initialiser keeps and the
+# flat form drops (a _Bool's folded byte), which before #922 got no
+# startup block (C.usedSyms took no symbol from a typed static
+# initialiser), so InitExprsOK held vacuously; the scan refuses the name.
 # ri-agg-922 is the same name in an overridden member of an object
 # holding only integers (dropped from the typed initialiser too, c17-848-1),
 # refused as every element of such an object is scanned (but a string
 # literal, strElem, where no typed scalar is placed). DriverTests'
-# bool_init_typed_only_refs checks example shapes: a pointer member's
-# plain address and an overridden member keep no such name, but a
-# pointer condition does (lean-c-frontend#367 keeps it in the typed
-# form), which RC-1b admits in a pointer member as main admits it in a
-# pointer object: ri-922-cond (below) records both as admitted, #922's
-# case; ri-922-slice (below) is one the slice refuses.
+# bool_init_typed_only_refs checks that usedSyms leaves out no typed
+# reference of example shapes, among them a pointer condition
+# (lean-c-frontend#367 keeps it in the typed form), which RC-1b admits in
+# a pointer member as the driver admits it in a pointer object:
+# ri-922-cond (below) records both as admitted, #922's case; ri-922-slice
+# (below) is one the slice refuses.
 # ri-nested-td and ri-proto are scope-hazard units (a tag body in
 # parentheses), refused by the strict scan, and refused by the ordinary
 # scan too (ri-proto's P is a pointer typedef name, ri-nested-td's B a
@@ -5262,20 +7117,20 @@ if "$cc" -fsyntax-only "$out/ri-922-slice.c" 2>"$out/s1.err"; then fail "intake:
 else P="$out/ri-922-slice.c:2:50: error: the overflow predicates" awk \
     'index($0, ENVIRON["P"]) == 1 && / \[slice\.builtin\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
   && pass "intake: ri-922-slice.c refused at 2:50 (slice.builtin)" || fail "intake: ri-922-slice.c: $(head -3 "$out/s1.err")"; fi
-# Issue #922's open case, admitted today: a pointer condition stays in
-# the typed initialiser (lean-c-frontend#367) and names `a`, which the
-# flat form drops, so with `a` only declared it gets no startup block
-# and InitExprsOK does not reach the misaligned conversion (C17
-# 6.3.2.3p7). Both forms pass the full intake, in a structure's pointer
-# member and in a pointer object, as on main (Codex round 17 on PR #848,
-# ruled pre-existing: #922's fix). This records the behaviour; when
-# #922 lands it changes.
+# Issue #922's case, admitted: a pointer condition stays in the typed
+# initialiser (lean-c-frontend#367) and names `a`, which the flat form
+# drops. Since #922 `a`, though only declared, gets a startup block, so
+# InitExprsOK reaches the misaligned conversion (C17 6.3.2.3p7) and the
+# undefined behaviour is the semantics' (SemTestsR2's
+# typed_only_misaligned_ub). Both forms pass the full intake, in a
+# structure's pointer member and in a pointer object (Codex round 17 on
+# PR #848).
 for t in 'ri-922-cond|extern int a[2];\nint b;\nstruct { int *p; } s = { (int *)((char *)a + 1) ? &b : 0 };' \
          'ri-922-cond-obj|extern int a[2];\nint b;\nint *p = (int *)((char *)a + 1) ? &b : 0;'; do
   n=${t%%|*}; body=${t#*|}
   printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
-  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then pass "intake: $n.c admitted (issue #922's open case)"
-  else fail "intake: $n.c: expected admission (issue #922's open case), got: $(head -3 "$out/s1.err")"; fi
+  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then pass "intake: $n.c admitted (issue #922's case)"
+  else fail "intake: $n.c: expected admission (issue #922's case), got: $(head -3 "$out/s1.err")"; fi
 done
 # The overflow gate runs before BoolInit's: a member's overflow the
 # frontend reports (const.overflow) is refused as driver.overflow, not
@@ -5295,27 +7150,6 @@ else P="lean-cc: $out/ri-agg-rem.c:1:46: a '%' (or '%=') that the program does n
     'index($0, ENVIRON["P"]) == 1 && / \[driver\.folded-rem\]$/ { f = 1 } END { exit !f }' "$out/s1.err" \
   && ! grep -q 'driver\.bool-init' "$out/s1.err" \
   && pass "intake: ri-agg-rem.c refused at 1:46 as driver.folded-rem, before BoolInit" || fail "intake: ri-agg-rem.c: $(head -3 "$out/s1.err")"; fi
-# The pattern the pinned frontend miscompiles (Driver/FrontendDefect.lean,
-# ledger 173 F; docs/TRUST.md, Known frontend defects), refused at its
-# token with its code: #899's GNU __alignof__ of an expression with a
-# cast (lean-c-frontend#462), also with the cast in a macro (the scan
-# reads the preprocessed unit). The near miss, __alignof__ of a type
-# keyword, a file-scope typedef name and expressions with no conversion,
-# compiles with -c.
-for t in 'fd-alignof|long *p;\nint f(void) { return __alignof__(*(char *)(long *)((char *)p + 8)); }|2:22|alignof-expr' \
-         'fd-alignof-macro|long *p;\n#define P ((char *)(long *)((char *)p + 8))\nint f(void) { return __alignof__(*P); }|3:22|alignof-expr'; do
-  n=${t%%|*}; r=${t#*|}; body=${r%%|*}; r=${r#*|}; at=${r%%|*}; code=${r#*|}
-  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
-  if "$cc" -fsyntax-only "$out/$n.c" 2>"$out/s1.err"; then fail "intake: $n.c must be refused (driver.$code)"
-  else grep -q "^lean-cc: $out/$n.c:$at: .* is outside the verified subset: .*Known frontend defects.* \\[driver\\.$code\\]$" "$out/s1.err" \
-    && pass "intake: $n.c refused at $at (driver.$code)" || fail "intake: $n.c: $(head -3 "$out/s1.err")"; fi
-done
-for t in 'fd-ok-alignof|typedef long T;\nlong arr[4], *p = arr;\nint f(void) { long a = 0; return (int)a + __alignof__(long) + __alignof__(T) + __alignof__(*p) + __alignof__(p[1]) + __alignof__(arr) - 1; }'; do
-  n=${t%%|*}; body=${t#*|}
-  printf '%b\nint main(void) { return 0; }\n' "$body" > "$out/$n.c"
-  "$cc" -c "$out/$n.c" -o "$out/$n.o" 2>"$out/s1.err" && pass "intake: $n.c, a near miss of a refused frontend defect, compiles" \
-    || fail "intake: $n.c must compile: $(head -3 "$out/s1.err")"
-done
 # The edition (docs/DRIVER.md, *Dialect*): C23 is refused with C input by
 # -c, -E, -M, -MM and -fsyntax-only, given directly, with -Wp, and with
 # -Xpreprocessor (the separate-link replay is tested at the helper
@@ -5675,12 +7509,14 @@ desc.decode("utf-8")  # as UnitRecord.notesOfSection reads it (Codex round 48)
 fs = desc.split(b"\0")
 assert fs[-1] == b"", desc[-16:]
 fs = fs[:-1]
-# (vcc-unit-8: the PIE level is field 8, the optimisation level field 9,
-# the visibility field 10, the stack-clash setting field 11, the debug
-# setting field 12, the compilation directory field 13, the count field
-# 16, then the arguments and the count of the debug prefix maps; Codex round 25
-# on PR #206, #424, #245, milestone 9 PR 7a, M11 D1b3a and D1b3b.)
-assert fs[0] == b"vcc-unit-8", fs[:1]
+# (vcc-unit-10: the trailing-array level is field 7, the PIE level field
+# 9, the optimisation level field 10, the visibility field 11, the
+# stack-clash setting field 12, the debug setting field 13, the
+# compilation directory field 14, the count field 19 (after the date and
+# time of translation, fields 17 and 18), then the arguments and the
+# count of the debug prefix maps; Codex round 25 on PR #206, #424, #245,
+# milestone 9 PR 7a, M11 D1b3a and D1b3b, S2a.)
+assert fs[0] == b"vcc-unit-10", fs[:1]
 import os
 assert fs[1] == os.fsencode(sys.argv[3]), fs[1]
 assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
@@ -5688,22 +7524,24 @@ assert fs[2] == os.fsencode(os.path.realpath(sys.argv[3])), fs[2]
 # path, canonical path, directory and tag nonempty, -w empty or "w", and
 # the PIE level 0, 1 or 2.
 assert all(fs[i] for i in (1, 2, 3, 4)), fs[1:5]
-assert fs[7] in (b"", b"w"), fs[7]
-assert fs[8] in (b"0", b"1", b"2"), fs[8]
+assert fs[7] == b"0", fs[7]  # compiled without -fstrict-flex-arrays
+assert fs[8] in (b"", b"w"), fs[8]
+assert fs[9] in (b"0", b"1", b"2"), fs[9]
 # A compile with no level is at -O0 (the default level).
-assert fs[9] == b"O0", fs[9]
-assert fs[10] == b"", fs[10]  # compiled without -fvisibility=hidden
-assert fs[11] == b"", fs[11]  # compiled without -fstack-clash-protection
-assert fs[12] == b"", fs[12]  # compiled without -g
-assert fs[13] == b"", fs[13]  # so with no compilation directory
+assert fs[10] == b"O0", fs[10]
+assert fs[11] == b"", fs[11]  # compiled without -fvisibility=hidden
+assert fs[12] == b"", fs[12]  # compiled without -fstack-clash-protection
+assert fs[13] == b"", fs[13]  # compiled without -g
+assert fs[14] == b"", fs[14]  # so with no compilation directory
 assert fs[3].startswith(b"/"), fs[3]  # an absolute directory (Codex round 55)
 # No preprocessor arguments, so the count is exactly "0"; the tag is the
 # one the anchors of the text carry (Codex round 46 on PR #206).
-assert fs[16] == b"0" and fs[17] == b"0" and len(fs) == 18, fs[16:]
+assert fs[17] == b"" and fs[18] == b""  # it names neither __DATE__ nor __TIME__
+assert fs[19] == b"0" and fs[20] == b"0" and len(fs) == 21, fs[19:]
 # The whole tag: the label of the static fib of the fixture is TAG.fib
 # (Codex round 47 on PR #206).
 assert b"\n" + fs[4] + b".fib:\n" in open(sys.argv[2], "rb").read(), fs[4]
-assert len(fs) >= 18 and len(fs) == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs
+assert len(fs) >= 21 and len(fs) == 21 + int(fs[19]) + 2 * int(fs[20 + int(fs[19])]), fs
 # Field 5 is the FNV-1a 64 hash of the text before the note, the
 # standalone emission (CUnit.recordOf; Codex round 40 on PR #206).
 h = 0xcbf29ce484222325
@@ -5858,6 +7696,29 @@ done
 "$cc" -fsyntax-only "$s1/reject/fpclassify.c" 2>"$out/s1.err" && fail "intake: fpclassify must be rejected" \
   || { grep -qE "/math\.h:[0-9]+:[0-9]+: error: a #pragma in a function body \('STDC FENV_ROUND FE_DYNAMIC'\) is outside the slice \[slice\.pragma\]" "$out/s1.err" && pass "intake: a used <math.h> helper is checked" \
        || fail "intake: fpclassify helper: $(head -3 "$out/s1.err")"; }
+# The lean.h unit of the kernel intake test (tests/lean/IntakeLeanHTests.lean,
+# issue #933): the committed tests/lean/IntakeLeanHUnit.lean is what
+# scripts/intake-lean-h.py regenerates now (with vcc-frozen-fixture, which
+# it builds only when the host's headers match the module's; it checks the
+# recorded inputs first). SKIP (printed with its reason) on a host whose Lean
+# toolchain's headers or system headers are not those the module lists; a
+# changed source, manifest or pin, or another Lean release selected by
+# `lean` (whose installation's Lake builds the tool, with no variable
+# selecting another Lean), fails on every host. Its output is exactly one result
+# line, consistent with its status.
+python3 -I "$root/scripts/intake-lean-h.py" --check > "$out/intake-lean-h.log" 2>&1; r=$?
+ilh=()
+if ! mapfile -t ilh < "$out/intake-lean-h.log"; then
+  fail "intake: scripts/intake-lean-h.py --check (exit $r): its log $out/intake-lean-h.log cannot be read"
+elif [ "${#ilh[@]}" -ne 1 ] || ! printf '%s\n' "${ilh[0]}" | cmp -s - "$out/intake-lean-h.log"; then
+  fail "intake: scripts/intake-lean-h.py --check (exit $r) printed ${#ilh[@]} lines, not one terminated line: $(tail -3 "$out/intake-lean-h.log")"
+else
+  case "$r:${ilh[0]}" in
+    "0:PASS intake-lean-h: "?*) pass "intake: ${ilh[0]#PASS }" ;;
+    "0:SKIP intake-lean-h: "?*) echo "${ilh[0]}" ;;
+    *) fail "intake: scripts/intake-lean-h.py --check (exit $r): ${ilh[0]}" ;;
+  esac
+fi
 fi # intake
 
 if area scripts; then
@@ -5895,18 +7756,291 @@ for bad in "--only" "--only=" "--only|nope" "--only|intake," "--only=,intake" "-
 done
 # Either half of the self-test mode alone is refused: an inherited
 # VCC_RUN_SH_SELFTEST, and --selftest-areas without it.
-for half in env arg; do
+for half in env empty-env arg; do
   # With --list, which exits before tests/out is touched, so that a
   # regressed guard cannot clear this run's output or start tests.
   if [ "$half" = env ]; then VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --list > "$out/selector.out" 2> "$out/selector.err"; r=$?
+  elif [ "$half" = empty-env ]; then VCC_RUN_SH_SELFTEST= timeout 20 "$root/tests/run.sh" --list > "$out/selector.out" 2> "$out/selector.err"; r=$?
   else env -u VCC_RUN_SH_SELFTEST timeout 20 "$root/tests/run.sh" --selftest-areas --list > "$out/selector.out" 2> "$out/selector.err"; r=$?; fi
   if [ "$r" -eq 2 ] && [ ! -s "$out/selector.out" ] && [ -e "$out/selector-canary" ] && has 'internal to the self-test' < "$out/selector.err"; then
     pass "run.sh: the self-test mode's $half half alone is refused"
   else fail "run.sh: the self-test mode's $half half alone: exit $r, $(head -1 "$out/selector.err")"; fi
 done
-# The blocks themselves: every `if area NAME; then` names a listed area
-# and is closed by its own `fi # NAME` before the next block opens, and
-# every listed area has a block, or is one of the guarded harness loop.
+# --gate: --only holds only in the gate's environment (env -i, the
+# allowlist, VCC_GATE_ENV=1); without the marker, or with another
+# variable, every area runs. The probes run a copy of this script in a
+# scratch repository holding only it, lean-toolchain, .gitignore and a
+# link, committed (a clean checkout, outside this one, whatever this
+# one's state; git run with a scratch HOME, no system configuration, no
+# hooks and no signing), from a fixed baseline: PATH an elan that
+# reports the copy's toolchain, then /usr/bin:/bin; HOME an empty
+# scratch directory. Each probe changes one thing. A setup step that
+# fails is a failure, and no probe runs; the scratch is removed either way.
+gate_tmp=${TMPDIR:-/var/tmp}
+case $gate_tmp in /*) ;; *) gate_tmp=/var/tmp ;; esac
+gate_tmp=$(cd "$gate_tmp" 2> /dev/null && pwd -P) || gate_tmp=/var/tmp
+case $gate_tmp in *[!A-Za-z0-9._/+-]*) gate_tmp=/var/tmp ;; esac  # the probes' checkout path, physical, must pass --check-env's rule
+case "$(realpath -m -- "$gate_tmp")/" in "$(cd "$root" && pwd -P)"/*|"$root"/*) gate_tmp=/var/tmp ;; esac
+# gate_gitc DIR ARG...: git in DIR, isolated (scratch HOME, no system
+# configuration, no hooks or signing); gate_git ARG...: in the probes'
+# repository, quietly.
+gate_gitc() { local d=$1; shift; env -i PATH=/usr/bin:/bin HOME="$gate_dir/home" GIT_CONFIG_NOSYSTEM=1 git -C "$d" \
+  -c user.name=t -c user.email=t@t -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@" 2> /dev/null; }
+gate_git() { gate_gitc "$gate_repo" "$@" > /dev/null; }
+gate_set() {
+  gate_dir=$(mktemp -d "$gate_tmp/run-sh-gate.XXXXXX") && [ -d "$gate_dir" ] || { gate_dir=; return 1; }
+  gate_repo=$(cd "$gate_dir" && pwd -P)/repo
+  mkdir "$gate_dir/home" "$gate_dir/bad" "$gate_dir/good" "$gate_dir/fails" "$gate_dir/link" "$gate_dir/mid" "$gate_dir/badsort" \
+    "$gate_dir/unlisted" "$gate_dir/chain" "$gate_dir/ext" "$gate_dir/dep" "$gate_repo" "$gate_repo/tests" \
+    "$gate_repo/scripts" "$gate_repo/.cache" "$gate_repo/.lake" "$gate_repo/.lake/packages" || return 1
+  cp "$root/tests/run.sh" "$gate_repo/tests/run.sh" && cp "$root/lean-toolchain" "$gate_repo/lean-toolchain" \
+    && cp "$root/scripts/dep_pins.py" "$gate_repo/scripts/dep_pins.py" || return 1
+  printf '/tests/out/\n/.cache/\n/.lake/\n/stray\n' > "$gate_repo/.gitignore" && printf 'a\nb\n' > "$gate_repo/lf.txt" || return 1
+  printf '#!/bin/sh\n' > "$gate_dir/ext/tool" && chmod +x "$gate_dir/ext/tool" || return 1
+  ln -s "$gate_dir/ext/tool" "$gate_repo/tests/hop" || return 1
+  # A dependency, pinned and checked out (scripts/dep_pins.py's inputs).
+  printf '' > "$gate_dir/dep/lakefile.toml" && gate_gitc "$gate_dir/dep" init -q && gate_gitc "$gate_dir/dep" add -A \
+    && gate_gitc "$gate_dir/dep" commit -qm d && dep_rev=$(gate_gitc "$gate_dir/dep" rev-parse HEAD) || return 1
+  gate_gitc "$gate_dir" clone -q "$gate_dir/dep" "$gate_repo/.lake/packages/Dep" || return 1
+  printf '{"version": "1.1.0", "packagesDir": ".lake/packages", "packages": [{"name": "Dep", "rev": "%s", "url": "%s", "configFile": "lakefile.toml", "type": "git"}]}\n' \
+    "$dep_rev" "$gate_dir/dep" > "$gate_repo/lake-manifest.json" || return 1
+  gate_git init -q && gate_git add -A && gate_git commit -qm t || return 1
+  tc=$(cat "$gate_repo/lean-toolchain") || return 1
+  printf '#!/bin/sh\necho "%s (overridden by '"'"'%s/lean-toolchain'"'"')"\n' "$tc" "$gate_repo" > "$gate_dir/good/elan" || return 1
+  printf '#!/bin/sh\necho "leanprover/lean4:v0.0.0 (overridden by '"'"'%s/lean-toolchain'"'"')"\n' "$gate_repo" > "$gate_dir/bad/elan" || return 1
+  printf '#!/bin/sh\necho "%s (overridden by '"'"'%s/lean-toolchain'"'"')"\nexit 42\n' "$tc" "$gate_repo" > "$gate_dir/fails/elan" || return 1
+  printf '#!/bin/sh\ncat > /dev/null\nexit 2\n' > "$gate_dir/badsort/sort" || return 1
+  chmod +x "$gate_dir/good/elan" "$gate_dir/bad/elan" "$gate_dir/fails/elan" "$gate_dir/badsort/sort" || return 1
+  # A link into the checkout; one in a directory searchable but not
+  # listable (the scan fails, where permissions bind); one whose chain
+  # passes through the checkout (tests/hop) and ends outside it; an
+  # entry (via) that is a link to a directory of the checkout which links
+  # on outside (.cache/pbin); a link (mid/gcc) whose target's directory
+  # component (alias) is such a link.
+  ln -s "$gate_repo/tests/run.sh" "$gate_dir/link/lake" && ln -s "$gate_repo/tests/run.sh" "$gate_dir/unlisted/lake" \
+    && ln -s "$gate_repo/tests/hop" "$gate_dir/chain/gcc" && ln -s "$gate_dir/ext" "$gate_repo/.cache/pbin" \
+    && ln -s "$gate_repo/.cache/pbin" "$gate_dir/via" && ln -s "$gate_repo/.cache/pbin" "$gate_dir/alias" \
+    && ln -s "$gate_dir/alias/tool" "$gate_dir/mid/gcc" || return 1
+  chmod 311 "$gate_dir/unlisted" || return 1
+}
+gate_unset() {
+  if [ -n "$gate_dir" ]; then chmod 755 "$gate_dir/unlisted" 2> /dev/null; rm -rf -- "$gate_dir"; fi
+}
+gate_dir=
+if ! gate_set; then
+  gate_unset
+  fail "run.sh --gate: the probes' scratch setup failed (under $gate_tmp)"
+else
+gate_base="$gate_dir/good:/usr/bin:/bin"
+g_benv=(PYTHONDONTWRITEBYTECODE=1)  # the fixed environment's, in every probe but those of it
+# gate_probe PATH ARG... -- VAR=VALUE...: the areas the copy's run.sh --selftest-areas --gate ARG...
+# selects under env -i with that PATH, the baseline HOME and the VARs,
+# comma-separated, then ":" and its exit status.
+gate_probe() { local pa=$1 r; shift; local args=(); while [ "$1" != -- ]; do args+=("$1"); shift; done; shift
+  r=$(env -i PATH="$pa" HOME="$gate_dir/home" "${g_benv[@]}" "$@" VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$gate_repo/tests/run.sh" \
+    --selftest-areas --gate "${args[@]}" 2>/dev/null | paste -sd, -; exit "${PIPESTATUS[0]}")
+  echo "$r:$?"; }
+gate_run() { local o=$1; shift; gate_probe "$gate_base" --only="$o" -- "$@"; }
+all_areas=$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | paste -sd, -)
+g_in=$(gate_run scripts VCC_GATE_ENV=1); g_benv=(); g_py=$(gate_run scripts VCC_GATE_ENV=1); g_benv=(PYTHONDONTWRITEBYTECODE=1); g_pfx=$(gate_run scripts VCC_GATE_ENV=1 PYTHONPYCACHEPREFIX=/var/tmp/x); g_nomark=$(gate_run scripts); g_extra=$(gate_run scripts VCC_GATE_ENV=1 CC_UNDER_TEST=x)
+g_fn=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_gcc%%=() {  command gcc "$@"; }')
+g_sed=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_sed%%=() {  return 1; }')
+g_decl=$(gate_run scripts VCC_GATE_ENV=1 'BASH_FUNC_declare%%=() {  return 0; }')
+g_odd=$(gate_run scripts VCC_GATE_ENV=1 'foo-bar=visible')
+g_stale=$(gate_run not-an-area); g_bad=$(gate_run not-an-area VCC_GATE_ENV=1)
+g_all="$all_areas:0"
+if [ "$g_in" = scripts:0 ] && [ "$g_py" = "$g_all" ] && [ "$g_pfx" = "$g_all" ] && [ "$g_nomark" = "$g_all" ] && [ "$g_extra" = "$g_all" ] && [ "$g_fn" = "$g_all" ] \
+    && [ "$g_sed" = "$g_all" ] && [ "$g_decl" = "$g_all" ] && [ "$g_odd" = "$g_all" ] && [ "$g_stale" = "$g_all" ] && [ "$g_bad" = ":2" ]; then
+  pass "run.sh --gate: --only holds in the gate's environment (PYTHONDONTWRITEBYTECODE=1 in it; without it, or with a bytecode prefix, every area runs); without VCC_GATE_ENV=1, with another variable (one bash does not list too) or an exported function (one shadowing declare or sed too), every area runs (an --only list is then not read); in it, an unknown area is refused"
+else fail "run.sh --gate: in [$g_in] python [$g_py] prefix [$g_pfx] no marker [$g_nomark] extra [$g_extra] function [$g_fn] sed [$g_sed] declare [$g_decl] odd name [$g_odd] stale [$g_stale] bad [$g_bad]"; fi
+# Round 14 F04, F05, rounds 15-18: PATH entries, and elan (one that
+# reports another toolchain, one that reports this one but fails).
+g_p=; g_n=0
+for pe in "tests:$gate_base" "$gate_base:" ":$gate_base" "$gate_base::/usr/bin" "$gate_repo/tests:$gate_base" "$gate_base:$gate_repo" \
+    "/usr/../$gate_repo/tests:$gate_base" "$gate_base:/usr/./bin" "$gate_dir/bad:$gate_base" "$gate_dir/fails:$gate_base" \
+    "$gate_base"$'\n'":rel" "${gate_repo%/*}//${gate_repo##*/}/tests/out/no-such-dir:$gate_base" "$gate_dir/link:$gate_base" \
+    "/usr/lib/../bin:$gate_base" "$gate_dir/chain:$gate_base" "$gate_dir/via:$gate_base" "$gate_dir/mid:$gate_base"; do
+  g_p+=" $(gate_probe "$pe" --only=scripts -- VCC_GATE_ENV=1)"; g_n=$((g_n + 1))
+done
+g_unl=" (the entry whose links cannot be listed skipped: its mode does not bind here)"
+if ! ls "$gate_dir/unlisted" > /dev/null 2>&1; then  # the mode binds (not root)
+  g_p+=" $(gate_probe "$gate_dir/unlisted:$gate_base" --only=scripts -- VCC_GATE_ENV=1)"; g_n=$((g_n + 1)); g_unl=
+fi
+g_want=$(for _ in $(seq "$g_n"); do printf ' %s' "$g_all"; done)
+if [ "$g_p" = "$g_want" ]; then
+  pass "run.sh --gate: a PATH entry relative, empty, with a . or .. component, in the checkout (also through a doubled /, or not yet made), holding a link into it or one whose chain passes through it (also through a directory component of a link target), an entry that resolves through it, one whose links cannot be listed, or a newline in PATH, or an elan that reports another toolchain here or fails: every area runs$g_unl"
+else fail "run.sh --gate: PATH entries and elan: got [$g_p]"; fi
+# --gate --check-env: the check alone, nothing run; 0 and the state line
+# (64 hexadecimal digits) in the environment, 1 and its reason outside
+# it; with --only, or without --gate, refused. The checkout: an
+# untracked file, a modified one, an ignored one outside the caches, an
+# assume-unchanged entry: the check fails. The state: a bench cache file,
+# its mode, the cache reached through a link, and an allowlisted value
+# each change it, and the same cache reached through a link from
+# .cache/bench is read as it is (its state the same, not an absent
+# cache's); nothing else among these changes it (the Lean selection
+# probe below covers the toolchain records).
+gate_ce() { local r pa=$1; shift; r=$(env -i PATH="$pa" HOME="$gate_dir/home" VCC_GATE_ENV=1 "${g_benv[@]}" "$@" VCC_RUN_SH_SELFTEST=1 \
+  timeout 60 bash "${g_run:-$gate_repo/tests/run.sh}" --selftest-areas --gate --check-env 2>&1); echo "$r:$?"; }
+g_hex='state=[0-9a-f]{64}:0'
+g_why="run.sh --gate --check-env: not the gate's environment (VCC_GATE_ENV=1; reasons:"
+g_c0=$(gate_ce "$gate_base"); g_c0b=$(gate_ce "$gate_base"); g_c1=$(gate_ce "$gate_base:")
+g_c2=$(gate_probe "$gate_base" --check-env --only=scripts -- VCC_GATE_ENV=1)
+g_c3=$(env -i PATH="$gate_base" HOME="$gate_dir/home" VCC_GATE_ENV=1 VCC_RUN_SH_SELFTEST=1 timeout 60 bash "$gate_repo/tests/run.sh" \
+  --selftest-areas --check-env > /dev/null 2>&1; echo $?)
+g_lang=$(gate_ce "$gate_base" LANG=C)
+# Rounds 33-34: the Lean the checkout selects is in the state, on a PATH
+# with no elan command (verified): a lean (an Elan proxy's stand-in)
+# whose --print-prefix changes, a lake linked to another toolchain's, and
+# a lake at the same path whose --version changes (a proxy's dispatch)
+# each change the state; a lean or a lake that fails prints none.
+g_sel="$gate_dir/sel" g_pp="$gate_dir/sel:/usr/bin:/bin"
+if ! env -i PATH="$g_pp" sh -c 'command -v elan' > /dev/null 2>&1 && mkdir -p "$g_sel" "$gate_dir/tcA/bin" "$gate_dir/tcB/bin" \
+    && printf '#!/bin/sh\nexec cat "%s/lakechoice"\n' "$gate_dir" > "$gate_dir/tcA/bin/lake" && cp "$gate_dir/tcA/bin/lake" "$gate_dir/tcB/bin/lake" \
+    && printf '#!/bin/sh\nexec cat "%s/selchoice"\n' "$gate_dir" > "$g_sel/lean" && chmod +x "$g_sel/lean" "$gate_dir/tcA/bin/lake" "$gate_dir/tcB/bin/lake" \
+    && ln -s "$gate_dir/tcA/bin/lake" "$g_sel/lake" && echo "$gate_dir/tcA" > "$gate_dir/selchoice" && echo "Lake A" > "$gate_dir/lakechoice"; then
+  g_sl0=$(gate_ce "$g_pp"); g_sl0b=$(gate_ce "$g_pp")
+  echo "$gate_dir/tcB" > "$gate_dir/selchoice"; g_sl1=$(gate_ce "$g_pp"); echo "$gate_dir/tcA" > "$gate_dir/selchoice"
+  ln -sfn "$gate_dir/tcB/bin/lake" "$g_sel/lake"; g_sl2=$(gate_ce "$g_pp"); ln -sfn "$gate_dir/tcA/bin/lake" "$g_sel/lake"
+  echo "Lake B" > "$gate_dir/lakechoice"; g_sl3=$(gate_ce "$g_pp")
+  rm "$gate_dir/lakechoice"; g_slkf=$(gate_ce "$g_pp")
+  rm "$gate_dir/selchoice"; g_slf=$(gate_ce "$g_pp")
+  g_sln=$(printf '%s\n' "$g_sl0" "$g_sl1" "$g_sl2" "$g_sl3" | sort -u | wc -l)
+  g_nost="run.sh --gate --check-env: the local inputs could not be read, or the state not printed:1"
+  if [[ $g_sl0 =~ ^$g_hex$ ]] && [[ $g_sl1 =~ ^$g_hex$ ]] && [[ $g_sl2 =~ ^$g_hex$ ]] && [[ $g_sl3 =~ ^$g_hex$ ]] && [ "$g_sl0b" = "$g_sl0" ] \
+      && [ "$g_sln" = 4 ] && [ "$g_slf" = "$g_nost" ] && [ "$g_slkf" = "$g_nost" ]; then
+    pass "run.sh --gate --check-env: the state holds the Lean the checkout selects (with the same PATH and no elan command on it, another lean prefix, a lake from another toolchain, or a lake at the same path reporting another version, changes it; a lean or a lake that fails prints no state)"
+  else fail "run.sh --gate --check-env: Lean selection: [$g_sl0|$g_sl0b] prefix [$g_sl1] lake link [$g_sl2] lake version [$g_sl3] failing lean [$g_slf] failing lake [$g_slkf]"; fi
+  rm -r "$g_sel" "$gate_dir/tcA" "$gate_dir/tcB"
+else fail "run.sh --gate --check-env: the Lean-selection fixture could not be made (or an elan is on $g_pp)"; fi
+mkdir -p "$gate_repo/.cache/bench/c-testsuite" && echo x > "$gate_repo/.cache/bench/c-testsuite/a"; g_c4=$(gate_ce "$gate_base")
+chmod +x "$gate_repo/.cache/bench/c-testsuite/a"; g_mode=$(gate_ce "$gate_base")
+# A record replaced by a link to it: both setup steps made and the link
+# verified, and the state also unlike that of the cache without the record
+# (so that deletion alone cannot pass).
+g_sub="(the link fixture could not be made)" g_abs=
+if mv "$gate_repo/.cache/bench/c-testsuite" "$gate_dir/cts"; then
+  g_abs=$(gate_ce "$gate_base")
+  if ln -s "$gate_dir/cts" "$gate_repo/.cache/bench/c-testsuite" && [ -L "$gate_repo/.cache/bench/c-testsuite" ] \
+      && [ "$(readlink "$gate_repo/.cache/bench/c-testsuite")" = "$gate_dir/cts" ] && [ -x "$gate_repo/.cache/bench/c-testsuite/a" ]; then
+    g_sub=$(gate_ce "$gate_base")
+  fi
+  rm -f "$gate_repo/.cache/bench/c-testsuite"; mv "$gate_dir/cts" "$gate_repo/.cache/bench/c-testsuite"
+fi
+mv "$gate_repo/.cache/bench" "$gate_dir/shared-bench" && ln -s "$gate_dir/shared-bench" "$gate_repo/.cache/bench"; g_lnk=$(gate_ce "$gate_base")
+rm "$gate_repo/.cache/bench"; g_c0c=$(gate_ce "$gate_base")
+echo x > "$gate_repo/untracked"; g_c5=$(gate_ce "$gate_base"); rm "$gate_repo/untracked"
+echo x > "$gate_repo/stray"; g_ign=$(gate_ce "$gate_base"); rm "$gate_repo/stray"
+gate_git update-index --assume-unchanged lean-toolchain; g_au=$(gate_ce "$gate_base"); gate_git update-index --no-assume-unchanged lean-toolchain
+# CRLF line ends under core.autocrlf=input, added: the blob is the same,
+# so git's status is clean, but the file's bytes are not the commit's.
+gate_git config core.autocrlf input; printf 'a\r\nb\r\n' > "$gate_repo/lf.txt"; gate_git add lf.txt; g_crlf=$(gate_ce "$gate_base")
+printf 'a\nb\n' > "$gate_repo/lf.txt"; gate_git add lf.txt; gate_git config --unset core.autocrlf
+g_dep=$gate_repo/.lake/packages/Dep
+echo x >> "$g_dep/lakefile.toml"; g_dd=$(gate_ce "$gate_base"); gate_gitc "$g_dep" checkout -q -- lakefile.toml
+gate_gitc "$g_dep" update-index --assume-unchanged lakefile.toml; g_da=$(gate_ce "$gate_base")
+gate_gitc "$g_dep" update-index --no-assume-unchanged lakefile.toml
+echo '{"version": "1.1.0", "packages": []}' > "$gate_repo/.lake/package-overrides.json"; g_ov=$(gate_ce "$gate_base")
+rm "$gate_repo/.lake/package-overrides.json"
+# An ignored file in the dependency checkout (scripts/dep_pins.py --strict).
+echo 'scratch.lean' >> "$g_dep/.git/info/exclude"; echo x > "$g_dep/scratch.lean"; g_dign=$(gate_ce "$gate_base")
+rm "$g_dep/scratch.lean"
+# Replacement refs, in the checkout and in the dependency: a commit with
+# the same tree standing in for HEAD.
+g_alt=$(gate_gitc "$gate_repo" commit-tree -m alt 'HEAD^{tree}'); gate_git replace HEAD "$g_alt"; g_repl=$(gate_ce "$gate_base")
+gate_git replace -d HEAD
+g_alt=$(gate_gitc "$g_dep" commit-tree -m alt 'HEAD^{tree}'); gate_gitc "$g_dep" replace HEAD "$g_alt" > /dev/null
+g_drepl=$(gate_ce "$gate_base"); gate_gitc "$g_dep" replace -d HEAD > /dev/null
+# PYTHONDONTWRITEBYTECODE absent, empty or another value.
+g_benv=(); g_nob=$(gate_ce "$gate_base"); g_nob0=$(gate_ce "$gate_base" PYTHONDONTWRITEBYTECODE=); g_nob1=$(gate_ce "$gate_base" PYTHONDONTWRITEBYTECODE=0)
+g_benv=(PYTHONDONTWRITEBYTECODE=1)
+# The checkout reached through a path with a blank.
+ln -s "$gate_dir" "$gate_dir/sp ace"; g_sp=$(g_run="$gate_dir/sp ace/repo/tests/run.sh" gate_ce "$gate_base"); rm "$gate_dir/sp ace"
+# PATH not inherited (bash then sets its own, unexported) and PATH
+# inherited with that same value: different states. Bash's own PATH is
+# the host's, so these two run only when it finds no elan (one the
+# probes do not control); otherwise they are reported skipped.
+g_tmo=$(type -P timeout); g_dpath=$(env -i /bin/bash --norc --noprofile -c 'printf %s "$PATH"')
+g_pathok=1 g_pathnote=
+if [ -n "$(env -i PATH="$g_dpath" /bin/bash --norc --noprofile -c 'command -v elan')" ]; then
+  g_pathnote=" (the PATH-presence pair skipped: bash's default PATH finds an elan)"
+else
+  g_nopath=$(r=$(env -i HOME="$gate_dir/home" VCC_GATE_ENV=1 "${g_benv[@]}" VCC_RUN_SH_SELFTEST=1 "$g_tmo" 60 /bin/bash "$gate_repo/tests/run.sh" \
+    --selftest-areas --gate --check-env 2>&1); echo "$r:$?")
+  g_defpath=$(gate_ce "$g_dpath")
+  [[ $g_nopath =~ ^$g_hex$ ]] && [[ $g_defpath =~ ^$g_hex$ ]] && [ "$g_nopath" != "$g_defpath" ] || g_pathok=0
+fi
+# Round 23: a FIFO in the checkout and one in the dependency checkout
+# (a reader would block on either), a directory the run cannot write,
+# and a newline inside an allowlisted value that spells another record.
+mkfifo "$gate_repo/pipe"; g_fifo=$(gate_ce "$gate_base")
+ln -s "$gate_repo" "$gate_dir/rootalias"; g_afifo=$(g_run="$gate_dir/rootalias/tests/run.sh" gate_ce "$gate_base"); rm "$gate_dir/rootalias" "$gate_repo/pipe"
+mkfifo "$g_dep/scratch.lean"; g_dfifo=$(gate_ce "$gate_base"); rm "$g_dep/scratch.lean"
+# Round 29: the run's own outputs (tests/out/) hold a FIFO and a default
+# ACL after a full run (separate-link's and ast-record's probes): allowed,
+# the state that of the checkout without them.
+# Each fixture verified made (a FIFO; a default ACL, where the filesystem
+# takes one, else the ACL half reported skipped).
+g_ownok=0 g_ownacl=" (the default-ACL half skipped: no ACL here)"
+mkdir -p "$gate_repo/tests/out/r5" "$gate_repo/tests/out/acl" && mkfifo "$gate_repo/tests/out/r5/fifo" && [ -p "$gate_repo/tests/out/r5/fifo" ] && g_ownok=1
+if command -v setfacl > /dev/null 2>&1 && setfacl -d -m u::r-x "$gate_repo/tests/out/acl" 2> /dev/null \
+    && python3 -I -c 'import os, sys; sys.exit(0 if "system.posix_acl_default" in os.listxattr(sys.argv[1]) else 1)' "$gate_repo/tests/out/acl" 2> /dev/null; then
+  g_ownacl=
+fi
+g_own=$(gate_ce "$gate_base"); rm -r "$gate_repo/tests/out"
+[ "$g_ownok" = 1 ] || g_own="(the FIFO fixture under tests/out/ could not be made) $g_own"
+g_ro=skip g_ronote=
+if ! chmod a-w "$gate_repo/tests"; then g_ro="(chmod a-w on tests/ failed)"
+elif [ ! -w "$gate_repo/tests" ]; then g_ro=$(gate_ce "$gate_base")  # the mode binds (not root)
+else g_ronote=" (the unwritable-directory case skipped: its mode does not bind here)"; fi
+chmod u+w "$gate_repo/tests"
+g_benv=(); g_nl=$(gate_ce "$gate_base" LANG=$'C\nPYTHONDONTWRITEBYTECODE=1'); g_benv=(PYTHONDONTWRITEBYTECODE=1)
+# Round 24: a relative HOME, a umask that takes the owner's write bit,
+# and a default ACL on a directory (when setfacl is there and binds).
+g_home=$(gate_ce "$gate_base" HOME=..)
+g_um=$(umask 0277; gate_ce "$gate_base")
+# The ACL verified set (its xattr) before sampling; skipped, and said so,
+# only without setfacl or on a filesystem that takes no ACL; any other
+# setup error fails.
+g_acl=skip g_aclnote=
+if ! command -v setfacl > /dev/null 2>&1; then g_aclnote=" (the default-ACL rejection skipped: no setfacl)"
+elif g_aclerr=$(setfacl -d -m u::r-x "$gate_repo/tests" 2>&1); then
+  if python3 -I -c 'import os, sys; sys.exit(0 if "system.posix_acl_default" in os.listxattr(sys.argv[1]) else 1)' "$gate_repo/tests" 2> /dev/null; then
+    g_acl=$(gate_ce "$gate_base")
+  else g_acl="(setfacl succeeded but the default ACL is not on tests/)"; fi
+  setfacl -k "$gate_repo/tests"
+elif [[ $g_aclerr == *"not supported"* ]]; then g_aclnote=" (the default-ACL rejection skipped: the filesystem takes no ACL)"
+else g_acl="(setfacl failed: $g_aclerr)"; fi
+# A sort that reads its input whole, then fails: no state line.
+g_sort=$(gate_ce "$gate_dir/badsort:$gate_base")
+echo '#' >> "$gate_repo/tests/run.sh"; g_c6=$(gate_ce "$gate_base")
+gate_unset
+g_states=$(printf '%s\n' "$g_c0" "$g_lang" "$g_c4" "$g_mode" | sort -u | wc -l)
+if [[ $g_c0 =~ ^$g_hex$ ]] && [[ $g_lang =~ ^$g_hex$ ]] && [[ $g_c4 =~ ^$g_hex$ ]] && [[ $g_mode =~ ^$g_hex$ ]] && [[ $g_lnk =~ ^$g_hex$ ]] \
+    && [ "$g_c0b" = "$g_c0" ] && [ "$g_c0c" = "$g_c0" ] && [ "$g_states" = 4 ] && [ "$g_lnk" = "$g_mode" ] && [ "$g_c2" = ":2" ] && [ "$g_c3" = 2 ] \
+    && [[ $g_sub =~ ^$g_hex$ ]] && [ "$g_sub" != "$g_mode" ] && [[ $g_abs =~ ^$g_hex$ ]] && [ "$g_sub" != "$g_abs" ] && [ "$g_pathok" = 1 ] \
+    && [ "$g_sort" = "run.sh --gate --check-env: the local inputs could not be read, or the state not printed:1" ] \
+    && [ "$g_crlf" = "$g_why checkout:bytes-not-its-commit):1" ] \
+    && [ "$g_dd" = "$g_why deps:not-the-pinned-checkouts):1" ] && [ "$g_da" = "$g_why deps:not-the-pinned-checkouts):1" ] \
+    && [ "$g_ov" = "$g_why deps:not-the-pinned-checkouts):1" ] && [ "$g_dign" = "$g_ov" ] && [ "$g_drepl" = "$g_ov" ] \
+    && [ "$g_repl" = "$g_why checkout:replace-refs deps:not-the-pinned-checkouts):1" ] && [ "$g_sp" = "$g_why checkout:path-characters):1" ] \
+    && [ "$g_nob" = "$g_why PYTHONDONTWRITEBYTECODE:not-1):1" ] && [ "$g_nob0" = "$g_nob" ] && [ "$g_nob1" = "$g_nob" ] \
+    && [ "$g_c1" = "$g_why PATH-entry:''):1" ] && [ "$g_c5" = "$g_why checkout:not-its-commit):1" ] \
+    && [ "$g_ign" = "$g_why checkout:ignored-local-file:'stray'):1" ] && [ "$g_au" = "$g_why checkout:index-flags):1" ] \
+    && [ "$g_fifo" = "$g_why checkout:special-file):1" ] && [ "$g_afifo" = "$g_fifo" ] && [ "$g_own" = "$g_c0" ] && [ "$g_dfifo" = "$g_ov" ] && [ "$g_nl" = "$g_nob" ] \
+    && { { [ "$g_ro" = skip ] && [ -n "$g_ronote" ]; } || [ "$g_ro" = "$g_why checkout:directory-permissions):1" ]; } \
+    && [ "$g_home" = "$g_why HOME:not-absolute):1" ] && [ "$g_um" = "$g_why umask:owner-bits):1" ] \
+    && { { [ "$g_acl" = skip ] && [ -n "$g_aclnote" ]; } || [ "$g_acl" = "$g_why checkout:default-acl):1" ]; } \
+    && [ "$g_c6" = "$g_why checkout:not-its-commit):1" ]; then
+  pass "run.sh --gate --check-env: exit 0 and the local inputs' state line in the gate's environment (a bench cache file, its mode, a record replaced by a link to it, an allowlisted value, and PATH inherited rather than bash's own each change it; the cache through a link reads as itself), 1 and its reason outside it (also for an untracked, a modified or a stray ignored file, an assume-unchanged entry, bytes git's conversions call clean, a dirty dependency checkout or one with an assume-unchanged entry, a Lake package overrides file beside clean pinned checkouts, an ignored file in a dependency checkout, replacement refs in either, PYTHONDONTWRITEBYTECODE absent, empty or not 1 (also when a newline in another value spells it), a checkout path with a blank, a FIFO in the checkout (also reached through a link to it; not in the run's own tests/out/, which may hold a FIFO and a default ACL) or a dependency checkout, a directory the run cannot write, a relative HOME, a umask taking the owner's bits, a default ACL on a directory), running nothing, and no state line when a step of its digest fails; with --only, or without --gate, refused$g_pathnote$g_ownacl$g_aclnote$g_ronote"
+else fail "run.sh --gate --check-env: in [$g_c0|$g_c0b|$g_c0c] lang [$g_lang] cache [$g_c4] mode [$g_mode] sub-link [$g_sub] absent [$g_abs] link [$g_lnk] out [$g_c1] untracked [$g_c5] ignored [$g_ign] assume [$g_au] crlf [$g_crlf] dep dirty [$g_dd] dep assume [$g_da] overrides [$g_ov] dep ignored [$g_dign] dep replace [$g_drepl] replace [$g_repl] no bytecode setting [$g_nob|$g_nob0|$g_nob1] blank path [$g_sp] no PATH [${g_nopath:-}] default PATH [${g_defpath:-}] sort [$g_sort] fifo [$g_fifo|$g_afifo|$g_dfifo] own outputs [$g_own] read-only [$g_ro] newline [$g_nl] home [$g_home] umask [$g_um] acl [$g_acl] modified [$g_c6] with --only [$g_c2] without --gate [$g_c3]"; fi
+fi
+# The blocks themselves, by the textual convention (lines that are exactly
+# `if area NAME; then` and `fi # NAME`, from column 0; not shell parsing):
+# each such NAME is a listed area, closed by its own line before the next
+# opens, and every listed area has one. Other guard spellings (indented,
+# compound, in a substitution) are not read here: the runner's own guard
+# stops a run that reaches one naming an unlisted area.
 IFS= read -r -d '' blocks_py <<'PY' || true
 import re, sys
 open_, bad, seen = None, [], set()
@@ -5920,17 +8054,12 @@ for n, l in enumerate(open(sys.argv[1]), 1):
         if m[1] != open_: bad.append(f"{n}: fi # {m[1]} closes {open_}")
         open_ = None
 if open_: bad.append(f"{open_} is not closed")
-# difftest and abi are the areas of one loop, guarded on its first line.
-text = open(sys.argv[1]).read()
-loop = re.search(r"^for h in ([a-z -]+); do\n  area \"\$h\" \|\| continue\n", text, re.M)
-if loop: seen.update(loop[1].split())
-else: bad.append("no guarded harness loop")
 print(" ".join(sorted(seen)), "|", "; ".join(bad))
 PY
 blocks=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
 want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
 if [ "$blocks" = "$want_blocks" ]; then
-  pass "run.sh: every area block is a listed area, closed by its own fi, and every listed area has one (difftest and abi: their loop)"
+  pass "run.sh: every line that is exactly \`if area NAME; then\` (from column 0; a textual convention, not shell parsing) names a listed area and is closed by its own \`fi # NAME\` line, and every listed area has one"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 
 # --- The completeness census (docs/COMPLETENESS.md) of emission's error
@@ -5990,16 +8119,16 @@ code = blank(body[0] if body else "")
 # column), by full name; a guard not listed here fails, to be added with
 # its row.
 GUARDS = {"check": "VerifiedAsm.Program.check", "unitChecks": "VerifiedCC.Backend.X64.unitChecks",
-          "nodupB": "VerifiedCC.Backend.X64.nodupB"}
+          "commLabelFree": "VerifiedCC.Backend.X64.commLabelFree", "nodupB": "VerifiedCC.Backend.X64.nodupB"}
 # Each guard's callee as emit spells it: `check` as the projection
 # `e.asm.check` (e.asm a VerifiedAsm.Program), the others unqualified (in
 # emit's namespace); another `X.check` is not the first guard.
 SPELL = {"check": r"(?<![\w'.])e\.asm\.check(?![\w'])", "unitChecks": r"(?<![\w'.])unitChecks(?![\w'])",
-         "nodupB": r"(?<![\w'.])nodupB(?![\w'])"}
+         "commLabelFree": r"(?<![\w'.])commLabelFree(?![\w'])", "nodupB": r"(?<![\w'.])nodupB(?![\w'])"}
 # And each guard's whole condition, as emit has it: a conjunct added to a
 # known guard is a branch the census does not describe.
 CONDS = {"check": "e.asm.check.isEmpty = true", "unitChecks": "unitChecks u e.sections = true",
-         "nodupB": "nodupB (e.defs.map (·.name)) ∅ = true"}
+         "commLabelFree": "commLabelFree o u e.sections = true", "nodupB": "nodupB (e.defs.map (·.name)) ∅ = true"}
 conds = re.findall(r"^\s*if \w+ : (.*?) then\s*$", code, re.M)
 errors = len(re.findall(r"\.error\b", code))
 rows = [l for l in doc.splitlines() if re.match(r"\| \w+ \| `Backend/X64/Emit\.lean`, `emit` \|", l)]
@@ -6118,14 +8247,14 @@ if census=$(python3 -I -X utf8 -c "$census_py" "$root" "$cdoc") && census_ctl "$
    && census_ctl "$out/census/other-check.md" "the branch on VerifiedAsm.Program.check has 0 rows" \
    && census_ctl "$out/census/code-model.md" "code-model check" \
    && census_ctl "$out/census/ordinal.md" "calls its branch emit's second check; it is the first" \
-   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "4 error branches, 4 guards" "$out/census/Emit4.lean" \
+   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "5 error branches, 5 guards" "$out/census/Emit4.lean" \
    && cp "$cdoc" "$out/census/cm.md" && census_ctl "$out/census/cm.md" "emit calls the code-model check" "$out/census/EmitCM.lean" \
    && cp "$cdoc" "$out/census/other-guard.md" && census_ctl "$out/census/other-guard.md" "is not one the census check knows" "$out/census/EmitOther.lean" \
    && cp "$cdoc" "$out/census/conj.md" && census_ctl "$out/census/conj.md" "is not the census's condition for VerifiedAsm.Program.check" "$out/census/EmitConj.lean" \
    && census_ctl "$out/census/commented.md" "\`census_commented_out\` names no declaration" "" "$out/census/Commented.lean" \
    && census_ctl "$out/census/nested.md" "\`census_nested_out\` names no declaration" "" "$out/census/Commented.lean" \
    && python3 -I -X utf8 -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
-  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a fourth branch, and ignores .error in prose (a nested comment's too)"
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a fifth branch, and ignores .error in prose (a nested comment's too)"
 else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
 
 # --- No test script names a hard-coded /var/tmp parent for its scratch,
@@ -6348,19 +8477,23 @@ sh_got=$(passes=0 fails=0
 if [ "$sh_got" = "0 1" ] && [ "$(cat "$out/sub-harness/read-error.out")" = "FAIL case read-error: its log $out/sub-harness/read-error.log could not be read (grep exit 2; the harness's exit 0)" ]
 then pass "sub_harness: a log whose read fails after the file checks is a failure"
 else fail "sub_harness: a log read error: adds $sh_got (want 0 1): $(head -c 300 "$out/sub-harness/read-error.out")"; fi
-# Each of the six sub-harnesses' runs is checked by sub_harness with its
-# trailer name, on the next line, and its log is not read otherwise.
+# Each sub-harness run in the table below is checked by sub_harness with
+# its trailer name, on the next line, and its log is not read otherwise.
 if python3 -I -X utf8 - "$root/tests/run.sh" <<'PY'
 import re, sys
 t = open(sys.argv[1]).read()
 want = {"mutation_check_test.py": ("mutation-check", "mutation-check-test.log"), "tracker_test.py": ("tracker", "tracker-test.log"),
         "link-image.sh": ("link-image", "link-image.log"), "bench-smoke.sh": ("bench", "bench-smoke.log"),
-        "$h/quick.sh": ('"$h"', "$h-quick.log")}
+        "difftest/quick.sh": ("difftest", "difftest-quick.log"), "abi/quick.sh": ("abi", "abi-quick.log"),
+        "intake_lean_h_test.py": ("intake-lean-h-test", "intake-lean-h-test.log"),
+        "musl_shared_inventory_test.py": ("musl-shared-inventory-test", "musl-shared-inventory-test.log"),
+        "musl_run_guard_test.py": ("musl-run-guard-test", "musl-run-guard-test.log"),
+        "externals_test.py": ("externals", "externals-test.log")}
 for prog, (name, log) in want.items():
     m = re.search(rf'^ *(?!#)(?:\S+ )*"\$root/tests/{re.escape(prog)}" > "\$out/{re.escape(log)}" 2>&1; (\w+)=\$\?\n *sub_harness "[^"]+" {re.escape(name)} "\$out/{re.escape(log)}" "\$\1"\n', t, re.M)
     assert m and t.count(f'"$out/{log}"') == 2, prog
 PY
-then pass "sub_harness: the mutation-check, tracker, link-image, bench, difftest and ABI runs are each checked by it"
+then pass "sub_harness: each sub-harness run of the self-test's table is checked by it"
 else fail "sub_harness: a sub-harness run not checked by sub_harness"; fi
 # With a TAG, each replayed line is relabelled "PASS TAG: ...", and only that.
 printf '%s\n' "PASS a" "# note" "SKIP b" "FAIL c" "tagged: 3 results" > "$out/sub-harness/tag.log"
@@ -6394,19 +8527,24 @@ def src(p): return open(f"{root}/{p}").read()
 t = src("tests/run.sh")
 O = '"$out/'
 blocks = {
-  "the driver loop": ['for t in flags tooltables probes ast-record frozen-ast image-ast frozen-kernel; do'],
+  "the driver loop": [
+    'for ts in "$root/tests/driver/flags.sh" "$root/tests/driver/tooltables.sh" "$root/tests/driver/probes.sh" \\',
+    '    "$root/tests/driver/ast-record.sh" "$root/tests/driver/frozen-ast.sh" "$root/tests/driver/image-ast.sh" \\',
+    '    "$root/tests/driver/frozen-kernel.sh"; do',
+    '  t=${ts##*/}; t=${t%.sh}'],
   "the driver launches": [
     '    if [ "$fixture_built" != yes ]; then',
     '      fail "tests/driver/$t.sh: lake build vcc-frozen-fixture failed: $(tail -3 {O}driver-frozen-fixture-build.log")"; continue; fi',
-    '    "$root/tests/driver/$t.sh" "$cc" "$fixture_tool" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
+    '    "$ts" "$cc" "$fixture_tool" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
     '  else',
-    '    "$root/tests/driver/$t.sh" "$cc" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
+    '    "$ts" "$cc" {O}driver-$t" > {O}driver-$t.log" 2>&1; trc=$?',
     '  fi',
     '  sub_harness "tests/driver/$t.sh" "$t" {O}driver-$t.log" "$trc" "driver-$t"',
     'done'],
   "the build-systems loop": [
-    'for t in run selftest; do',
-    '  CMAKE_GENERATOR=Ninja "$root/tests/build-systems/$t.sh" "$cc" {O}build-systems-$t" > {O}build-systems-$t.log" 2>&1; trc=$?',
+    'for ts in "$root/tests/build-systems/run.sh" "$root/tests/build-systems/selftest.sh"; do',
+    '  t=${ts##*/}; t=${t%.sh}',
+    '  CMAKE_GENERATOR=Ninja "$ts" "$cc" {O}build-systems-$t" > {O}build-systems-$t.log" 2>&1; trc=$?',
     '  sub_harness "tests/build-systems/$t.sh" "build-systems-$t" {O}build-systems-$t.log" "$trc" "build-systems-$t" notes',
     'done'],
   "the visibility run": [
@@ -6470,6 +8608,27 @@ else fail "main-proved: theorems and their statements are read"; fi
 printf 'M.A a.one\n' > "$out/mt/scripts/main-proved.txt"
 (cd "$out/mt" && mt_list=scripts/main-proved.txt mt_stmt=1 && . "$root/scripts/main-theorems.sh") 2>/dev/null && fail "main-proved: a line without a statement must be refused" \
   || pass "main-proved: a line without a statement is refused"
+# The lists' one grammar (scripts/list_grammar.py): the shell's reader and
+# the tracker's (externalrows.read_list, which theorem-proofs.py uses) take
+# the same lists, with the same names, and refuse the same ones: a CRLF
+# comment line, a non-breaking space between the fields, a name listed
+# twice.
+for lg in ok crlf nbsp dup; do
+  case $lg in
+    ok) printf '# c\nM.A\ta.one\n  M.B  b.two' ;;
+    crlf) printf '# c\r\nM.A a.one\n' ;;
+    nbsp) printf 'M.A\xc2\xa0a.one\n' ;;
+    dup) printf 'M.A a.one\nM.B a.one\n' ;;
+  esac > "$out/mt/scripts/main-theorems.txt"
+  lg_sh=$(cd "$out/mt" && . "$root/scripts/main-theorems.sh" 2>/dev/null && echo "${mt_names[*]}") || lg_sh=REFUSED
+  lg_py=$(python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import externalrows
+try: print(" ".join(n for _, n in externalrows.read_list(sys.argv[2])))
+except ValueError: print("REFUSED")' "$root/scripts/tracker" "$out/mt/scripts/main-theorems.txt" 2>/dev/null) || lg_py=ERROR
+  lg_want=REFUSED; [ $lg = ok ] && lg_want="a.one b.two"
+  if [ "$lg_sh" = "$lg_want" ] && [ "$lg_py" = "$lg_want" ]; then
+    pass "main-theorems: the shell's and the tracker's list readers agree ($lg: $lg_want)"
+  else fail "main-theorems: the shell's and the tracker's list readers agree ($lg: shell '$lg_sh', tracker '$lg_py', want '$lg_want')"; fi
+done
 
 # --- The mutation harness's helpers (test spans, private scratch copies).
 python3 -I "$root/tests/mutation_check_test.py" > "$out/mutation-check-test.log" 2>&1; mrc=$?
@@ -6498,119 +8657,727 @@ elif cn=$(grep -c -E '^(PASS|FAIL) ' "$out/compile-caps-test.log"); [ "$(tail -1
      || [ "$cn" -lt 1 ]; then
   # Its last line counts its tests: a run cut short, or with none, fails.
   fail "compile-caps unit tests did not finish: $(tail -3 "$out/compile-caps-test.log")"; fi
+# The merge gate's re-run planner (scripts/regate_plan.py): its rules on
+# planted repositories, and tests/area-inputs.toml naming exactly the
+# areas this script's --list prints (which the planner runs to read them).
+python3 -I "$root/scripts/regate_plan.py" --selftest > "$out/regate-plan-test.log" 2>&1; rprc=$?
+sub_harness "regate-plan self-test" regate-plan "$out/regate-plan-test.log" "$rprc"
+# The verdicts of scripts/intake-lean-h.py --check, with stand-in inputs
+# (issue #933): on every host, whatever its headers.
+python3 -I "$root/tests/intake_lean_h_test.py" > "$out/intake-lean-h-test.log" 2>&1; ilrc=$?
+sub_harness "intake-lean-h unit tests" intake-lean-h-test "$out/intake-lean-h-test.log" "$ilrc"
+# The shared musl build's inventory and pre-handoff binding check
+# (scripts/musl_shared_inventory.py, docs/design/MUSL-SHARED.md, MUSL-SH-2),
+# on stand-in objects the host gcc compiles.
+python3 -I "$root/tests/musl_shared_inventory_test.py" > "$out/musl-shared-inventory-test.log" 2>&1; msrc=$?
+sub_harness "musl-shared-inventory unit tests" musl-shared-inventory-test "$out/musl-shared-inventory-test.log" "$msrc"
+# The musl run guard (scripts/musl_run_guard.py, docs/TRUST.md, *musl's
+# dynamic loader*, *Identity*; MUSL-SH-3), on a stand-in interpreter and
+# libc.so the host's gcc, as and ld build.
+python3 -I -B "$root/tests/musl_run_guard_test.py" > "$out/musl-run-guard-test.log" 2>&1; mrgrc=$?
+sub_harness "musl-run-guard unit tests" musl-run-guard-test "$out/musl-run-guard-test.log" "$mrgrc"
 fi # scripts
 
 if area tracker; then
 # --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
 VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
 sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
+# The external proofs (docs/design/EXTERNAL-PROOFS.md): the table, the
+# records, the page's status and the checker, on local fixture
+# repositories built with the pinned toolchain (no network).
+python3 -I "$root/tests/externals_test.py" > "$out/externals-test.log" 2>&1; xrc=$?
+sub_harness "external proofs unit tests" externals "$out/externals-test.log" "$xrc"
 fi # tracker
 
 if area theorems; then
-# --- The tracker's sample theorems (docs/TRACKER.md, Theorems). Each
-# program module is the unit lean-cc compiles now (SKIP on a host whose
-# system headers are not those the module lists), and each proof that
-# scripts/tracker/theorems.toml names proves its statement with the
-# standard axioms only; with each row's proofs rotated (swapped, for
-# two), each is refused, for the reason that its type is another
-# statement.
+# --- The tracker's sample theorems (docs/TRACKER.md, Theorems), in order:
+# 1. theorem-ast.py --check: each program module is the unit lean-cc
+#    compiles now (SKIP on a host whose system headers are not those the
+#    module lists);
+# 2. theorem-proofs.py, only if no module check failed: each proof that
+#    theorems.toml names proves its statement with the standard axioms
+#    only (a proof is not checked against a program module that failed;
+#    a row whose module check was a SKIP has its statements a SKIP).
+# With TRACKER_THEOREM_GATE=1, or under the merge gate (whose fixed
+# environment carries VCC_GATE_ENV=1), a module whose listed headers this
+# host lacks is a FAIL, reported as a missing prerequisite.
+# The negative tables below are checked whatever the stages' verdicts.
+gate=()
+if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate=(--gate); fi
+proofs_ran=0
 for tn in theorem-ast theorem-proofs; do
-  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check); else targs=(); fi
+  if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check "${gate[@]}")
+  else
+    targs=()
+    if [ "$ast_rc" -ne 0 ]; then
+      fail "theorems: theorem-proofs.py not run, since theorem-ast.py --check did not pass"; continue; fi
+    # The replay's verdicts, parsed once: exactly one for each row of the
+    # table (none missing, none twice) and none a FAIL, or no proof is
+    # checked. A row whose module check was a SKIP on this host (its listed
+    # headers absent) has its statements reported as a SKIP too, not
+    # checked against a module this host could not confirm: the SKIP set is
+    # taken from the same records. The verdicts the proof stage then owes,
+    # one per (program, statement), are written beside them.
+    if ! sks=$(python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorem-ast.log" \
+                 "$out/theorem-proofs.expect" 2> "$out/theorem-roster.err" <<'PY'
+import re, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+rows = tomlsubset.load(sys.argv[2]).get("theorem", [])
+with open(sys.argv[3], encoding="utf-8") as f:
+    recs = [m.groups() for m in (re.match(r"(PASS|FAIL|SKIP) ([^:]+): ", x) for x in f) if m]
+if sorted(p for _, p in recs) != sorted(r["program"] for r in rows):
+    sys.exit("theorem-ast.py did not give exactly one verdict per row")
+failed = [p for k, p in recs if k == "FAIL"]
+if failed:
+    sys.exit(f"theorem-ast.py failed {', '.join(failed)}")
+skipped = {p for k, p in recs if k == "SKIP"}
+with open(sys.argv[4], "w", encoding="utf-8") as f:
+    for r in rows:
+        prog, ns = r["program"], r["namespace"]
+        for i, st in enumerate(r["statements"]):
+            if prog in skipped and r.get("kind") == "general":
+                f.write(f"SKIP {prog}: the general statement {ns}.{st} is listed in scripts/main-statements.txt"
+                        " (checked); its Lean checks are skipped: its program module's check (theorem-ast.py) was a"
+                        " SKIP on this host\n")
+            elif prog in skipped:
+                f.write(f"SKIP {prog}: the statement {ns}.{st} is not checked here: its program module's check"
+                        " (theorem-ast.py) was a SKIP on this host\n")
+            elif r.get("kind") == "general":
+                f.write(f"SKIP {prog}: the general statement {ns}.{st} checks and is listed in"
+                        " scripts/main-statements.txt; its proof is not checked here\n")
+            elif r.get("proofs"):
+                f.write(f"PASS {prog}: {ns}.{r['proofs'][i]} proves {ns}.{st}, with the standard axioms only\n")
+            else:
+                f.write(f"SKIP {prog}: the statement {ns}.{st} checks; no proof named yet\n")
+print("\n".join(sorted(skipped)))
+PY
+); then
+      fail "theorems: theorem-proofs.py not run: $(tail -1 "$out/theorem-roster.err")"; continue; fi
+    while IFS= read -r sk; do [ -z "$sk" ] || targs+=(--skip "$sk"); done <<< "$sks"
+    proofs_ran=1
+  fi
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/$tn.py" "${targs[@]}" > "$out/$tn.log" 2>&1; trc=$?
   grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log"
   passes=$((passes + $(grep -c '^PASS ' "$out/$tn.log")))
   fails=$((fails + $(grep -c '^FAIL ' "$out/$tn.log")))
   if [ "$trc" -ne 0 ] && ! grep -q '^FAIL ' "$out/$tn.log"; then
     fail "$tn.py exited $trc: $(tail -3 "$out/$tn.log")"; fi
+  if [ "$tn" = theorem-ast ]; then ast_rc=$trc; fi
+  # Each (program, statement) its own verdict, as owed: the same lines,
+  # not only as many.
+  if [ "$tn" = theorem-proofs ]; then
+    if [ "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/$tn.log" | LC_ALL=C sort)" \
+         = "$(LC_ALL=C sort "$out/theorem-proofs.expect")" ]; then
+      pass "theorems: theorem-proofs.py gave each (program, statement) the verdict it owes"
+    else fail "theorems: theorem-proofs.py did not give each (program, statement) the verdict it owes"; fi
+  fi
 done
-python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-swapped.toml" \
-  "$out/theorems-swapped.expect" "$out/theorems-otherast.toml" "$out/theorems-otherast.expect" \
-  "$out/theorems-otherstmt.toml" "$out/theorems-otherstmt.expect" "$out/theorems-counts" <<'PY'
-import json, sys
+# The negative rows (docs/design/TRACKER-THEOREMS.md section 3.6): from the
+# table's rows, independent tables, one per rule of theorem-proofs.py
+# that a change of the table can break, each with the verdicts it owes;
+# a case with no row to perturb is a SKIP.
+negs=(swapped:"a proof of another statement is refused"
+      otherast:"a proof about another module's program is refused"
+      otherstmt:"a statement other than its place's generic statement is refused"
+      nomath:"a proved row without its math module and fact is refused"
+      factowner:"a fact not declared in the row's math module is refused"
+      bypass:"a proof that does not use the row's named fact is refused"
+      impuremath:"a math module that imports the semantics is refused"
+      otherworld:"a statement whose world is not the row's world module's is refused"
+      libc:"a world listing a library function with no contract in this revision is refused")
+if ! python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out" "$out/theorems-counts" "$root" \
+    > "$out/theorems-negatives.log" 2>&1 <<'PY'
+import json, os, re, sys
 sys.path.insert(0, sys.argv[1])
 import tomlsubset
 with open(sys.argv[2], encoding="utf-8") as f:
     rows = tomlsubset.loads(f.read()).get("theorem", [])
-out, expect = [], []
-for r in rows:
-    ps = r.get("proofs", [])
-    if len(ps) < 2:
-        continue
-    r = dict(r, proofs=ps[1:] + ps[:1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
-    ns = r["namespace"]
-    for st, p in zip(r["statements"], r["proofs"]):
-        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
-                      "the proof's declared type is not the statement\n")
-with open(sys.argv[3], "w", encoding="utf-8") as f:
-    f.write("\n".join(out))
-with open(sys.argv[4], "w", encoding="utf-8") as f:
-    f.write("".join(expect))
-# Each row with proofs, its program said to be in another module: the
-# next proved row's program module (the rows' modules rotated, so each
-# row names a different one, however many rows there are), or, for a
-# single proved row, a shared module of the library. Each proof is
-# refused, as about another module's program.
-proved = [r for r in rows if r.get("proofs")]
-if len(proved) >= 2:
-    wrong = [proved[(i + 1) % len(proved)]["ast"] for i in range(len(proved))]
-else:
-    wrong = ["TrackerTheorems/Common.lean"] * len(proved)
-out, expect = [], []
-for r, w in zip(proved, wrong):
-    r = dict(r, ast=w)
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
-    ns, mod = r["namespace"], w.removesuffix(".lean").replace("/", ".")
-    for st, p in zip(r["statements"], r["proofs"]):
-        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
-                      f"{ns}.program is not declared in {mod}\n")
-with open(sys.argv[5], "w", encoding="utf-8") as f:
-    f.write("\n".join(out))
-with open(sys.argv[6], "w", encoding="utf-8") as f:
-    f.write("".join(expect))
-# Each row with proofs, its statements (and proofs) in the other order:
-# each statement is refused, as not the generic statement of its place.
+out_dir, root = sys.argv[3], sys.argv[5]
 templates = ["TrackerTheorems.Common.CSpecOf", "TrackerTheorems.Common.MachineSpecOf"]
-out, expect = [], []
-for r in rows:
-    if len(r.get("proofs", [])) != 2:
-        continue
-    r = dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1])
-    out.append("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+
+
+def mod(path):
+    return path.removesuffix(".lean").replace("/", ".")
+
+
+def write(name, table, expect):
+    with open(os.path.join(out_dir, f"theorems-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+                                                  for k, v in r.items()) for r in table))
+    with open(os.path.join(out_dir, f"theorems-{name}.expect"), "w", encoding="utf-8") as f:
+        f.write("".join(expect))
+
+
+def fails(r, why):
     ns = r["namespace"]
-    for st, p, t in zip(r["statements"], r["proofs"], templates):
-        expect.append(f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: "
-                      f"the statement is not {t} {ns}.program FACT\n")
-with open(sys.argv[7], "w", encoding="utf-8") as f:
-    f.write("\n".join(out))
-with open(sys.argv[8], "w", encoding="utf-8") as f:
-    f.write("".join(expect))
+    return [f"FAIL {r['program']}: {ns}.{p} as a proof of {ns}.{st}: {why(i)}\n"
+            for i, (st, p) in enumerate(zip(r["statements"], r["proofs"]))]
+
+
+proved = [r for r in rows if len(r.get("proofs", [])) == 2]
+# Each proved row's proofs swapped: each is refused, its type the other statement.
+write("swapped", [dict(r, proofs=r["proofs"][::-1]) for r in proved],
+      [x for r in proved for x in fails(dict(r, proofs=r["proofs"][::-1]),
+                                        lambda i: "the proof's declared type is not the statement")])
+# Each proved row's unit said to be another row's module: the next proved
+# row's (rotated, so no module is named twice), or, for a single one, a
+# shared module of the library. Each proof is refused, as about another
+# module's program.
+wrong = ([proved[(i + 1) % len(proved)]["ast"] for i in range(len(proved))] if len(proved) >= 2
+         else ["TrackerTheorems/Common.lean"] * len(proved))
+oa = [dict(r, ast=w) for r, w in zip(proved, wrong)]
+write("otherast", oa, [x for r, w in zip(oa, wrong) for x in
+                       fails(r, lambda i, w=w, r=r: f"{r['namespace']}.{r['statements'][0]}: unit 1 of the"
+                                    f" statement is not a program declared in {mod(w)}")])
+# Each proved row's statements (and proofs) in the other order: the
+# first is not the generic statement of its place, which refuses both
+# (the pair probe checks both statements before either verdict).
+os_ = [dict(r, statements=r["statements"][::-1], proofs=r["proofs"][::-1]) for r in proved]
+write("otherstmt", os_, [x for r in os_ for x in
+                         fails(r, lambda i, r=r: f"{r['namespace']}.{r['statements'][0]}: the statement is"
+                                 f" not {templates[0]} UNITS W FACT")])
+# Each proved row without math and fact: refused, as a proved row must name them.
+nm = [{k: v for k, v in r.items() if k not in ("math", "fact")} for r in proved]
+write("nomath", nm, [x for r in nm for x in
+                     fails(r, lambda i: "a row with proofs names its math module and fact (math, fact)")])
+withmath = [r for r in proved if "math" in r]
+# The first proved row with math, its math module said to be its model
+# (Model.lean beside it, which imports no semantics), its fact named as
+# before: refused, as not declared in the module the row names.
+def model(r):
+    m = os.path.join(os.path.dirname(r["math"]), "Model.lean")
+    return m if os.path.isfile(os.path.join(root, m)) else None
+fo = [dict(r, math=model(r)) for r in withmath if model(r)][:1]
+write("factowner", fo, [x for r in fo for x in
+                        fails(r, lambda i, r=r: f"{r['namespace']}.{r['fact']} is not declared in {mod(r['math'])}")])
+# The first proved row whose math module declares another theorem, its
+# fact said to be that one: a theorem of the math module, which neither
+# proof uses, as written. Refused, as bypassing the row's fact.
+def other_fact(r):
+    with open(os.path.join(root, r["math"]), encoding="utf-8") as f:
+        names = re.findall(r"^theorem ([A-Za-z_][A-Za-z0-9_]*)\s", f.read(), re.M)
+    return next((n for n in names if n != r["fact"] and n == "output_bytes"), None)
+bp = [dict(r, fact=other_fact(r)) for r in withmath if other_fact(r)][:1]
+write("bypass", bp, [x for r in bp for x in fails(r, lambda i, r=r: "the proof is not, as written, RUN.mono"
+                                                  f" (TrackerTheorems.Common.says_of_outcome _ {r['namespace']}.{r['fact']})")])
+# The first proved row with math, its math module said to be Common
+# (which imports the semantics), alone in its table so no module is named
+# twice: refused, as its math module imports the semantics.
+im = [dict(withmath[0], math="TrackerTheorems/Common.lean")] if withmath else []
+write("impuremath", im, [x for r in im for x in
+                         fails(r, lambda i: "the math module TrackerTheorems.Common imports the semantics")])
+# The first proved row without a world, said to have one (a module of the
+# library that is none of the table's): its statements' world `{}` is not
+# that module's `world`. Refused, for each statement.
+ow = [dict(r, world="TrackerTheorems/Text.lean") for r in proved if "world" not in r][:1]
+write("otherworld", ow, [x for r in ow for x in
+                         fails(r, lambda i, r=r: f"{r['namespace']}.{r['statements'][0]}: the statement's"
+                                 f" world is not {r['namespace']}.world")])
+# The first proved row, its world's libc said to list memset too: no
+# contract in this revision (WorldFits), refused before any Lean.
+lc = [dict(r, world="TrackerTheorems/Text.lean", libc=["putchar", "memset"]) for r in proved][:1]
+write("libc", lc, [x for r in lc for x in fails(r, lambda i: "the row's libc lists memset, with no contract in this"
+                                                 " revision (WorldFits: putchar, printf, puts, fputs, malloc, free, getchar only)")])
+# The first proved row with one proof broken, the other kept: the C
+# statement's proof the machine one (a FAIL), the machine statement's its
+# own (a PASS); then the reverse. One failing proof does not fail its
+# sibling.
+def passes(r, i):
+    ns = r["namespace"]
+    return f"PASS {r['program']}: {ns}.{r['proofs'][i]} proves {ns}.{r['statements'][i]}, with the standard axioms only\n"
+for name, k in (("mixedc", 0), ("mixedm", 1)):
+    mx = [dict(r, proofs=[r["proofs"][1 - k]] * 2) for r in proved[:1]]
+    write(name, mx, [x for r in mx for x in
+                     [fails(r, lambda i: "the proof's declared type is not the statement")[k], passes(r, 1 - k)]])
 # The verdicts each checker owes: one per row (theorem-ast.py), one per
 # statement (theorem-proofs.py).
-with open(sys.argv[9], "w", encoding="utf-8") as f:
+with open(sys.argv[4], "w", encoding="utf-8") as f:
     f.write(f"{len(rows)} {sum(len(r['statements']) for r in rows)}\n")
 PY
-read -r want_ast want_proofs < "$out/theorems-counts"
+then fail "theorems: the negative tables are written ($(tail -3 "$out/theorems-negatives.log"))"; fi
+read -r want_ast want_proofs < "$out/theorems-counts" || { want_ast=-; want_proofs=-; }
 for tn in theorem-ast theorem-proofs; do
   if [ "$tn" = theorem-ast ]; then want=$want_ast; else want=$want_proofs; fi
+  if [ "$tn" = theorem-proofs ] && [ "$proofs_ran" = 0 ]; then continue; fi
   got=$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/$tn.log")
   if [ "$got" != "$want" ]; then fail "theorems: $tn.py gave $got verdicts, not $want"; fi
 done
-for neg in swapped:"a proof of another statement is refused" otherast:"a proof about another module's program is refused" \
-    otherstmt:"a statement other than its place's generic statement is refused"; do
+for neg in "${negs[@]}"; do
   nn=${neg%%:*}; nd=${neg#*:}; nd=${nd//\"/}
   if [ ! -s "$out/theorems-$nn.expect" ]; then
     # No proved row to perturb (a table of draft rows only): nothing to refuse.
-    echo "SKIP theorems: $nd (no row of theorems.toml names its proofs)"; continue; fi
+    echo "SKIP theorems: $nd (no row of theorems.toml to perturb)"; continue; fi
+  # Each case owes a FAIL of each listed verdict, and exit status 1.
   TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
     > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
   sok=1
   while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-$nn.log" || sok=0; done \
     < "$out/theorems-$nn.expect"
-  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -q '^PASS ' "$out/theorem-proofs-$nn.log" \
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && ! grep -qE '^(PASS|SKIP) ' "$out/theorem-proofs-$nn.log" \
       && [ "$(grep -c '^FAIL ' "$out/theorem-proofs-$nn.log")" = "$(wc -l < "$out/theorems-$nn.expect")" ]; then
     pass "theorems: $nd"
   else fail "theorems: $nd (exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
+done
+# Statements no row of the table has, in scratch modules of fib's
+# program (a namespace of this run, removed after, with their build
+# outputs, which bypass the artifact cache): each a draft row, alone in
+# its table, whose statements are both refused, by the pair probe's rule
+# it names. A world with a stdin, a world whose libc is not the row's,
+# a machine statement whose fact differs from the C statement's in one
+# literal only, a math module importing the interpreter's semantics,
+# and a C statement declared in a module other than the row's file.
+scr=Scratch$$
+# Removed however the area ends: a hangup, an interrupt or a termination
+# during a probe included (the trap removes them, then dies of the signal).
+scr_clean() { rm -rf "$root/TrackerTheorems/$scr" "$root/.lake/build/lib/lean/TrackerTheorems/$scr" \
+  "$root/.lake/build/ir/TrackerTheorems/$scr"; }
+scr_sig() { scr_clean; trap - HUP INT TERM EXIT; kill -"$1" $$; }
+trap 'scr_sig HUP' HUP; trap 'scr_sig INT' INT; trap 'scr_sig TERM' TERM; trap 'scr_clean' EXIT
+if ! python3 -I -B - "$root" "$scr" "$out" > "$out/theorems-scratch.log" 2>&1 <<'PY'
+import json, os, sys
+root, scr, out_dir = sys.argv[1:4]
+base = os.path.join(root, "TrackerTheorems", scr)
+fib = "TrackerTheorems.Fib.program"
+
+
+def spec(ns, w, c_fact="39088169", m_fact="39088169", imports=(), c=True, m=True):
+    say = lambda lit: f"(Common.Says {w} (Common.Piece '\\n' 38 \"{lit}\"))"
+    lines = [f"import {m}" for m in ("TrackerTheorems.Fib.Program", "TrackerTheorems.Statements", *imports)]
+    lines += [f"namespace {ns}", "open TrackerTheorems"]
+    if c:
+        lines.append(f"def CSpec : Prop := Common.CSpecOf [{fib}] {w} {say(c_fact)}")
+    if m:
+        lines.append(f"def MachineSpec : Prop := Common.MachineSpecOf [{fib}] {w} {say(m_fact)}")
+    return "\n".join(lines + [f"end {ns}", ""])
+
+
+cases = {}
+def case(name, why, files, **row):
+    ns = f"TrackerTheorems.{scr}.{name}"
+    d = os.path.join(base, name)
+    os.makedirs(d)
+    for fn, text in files(ns).items():
+        with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+            f.write(text)
+    rel = lambda fn: f"TrackerTheorems/{scr}/{name}/{fn}"
+    r = dict(program="fib", namespace=ns, ast="TrackerTheorems/Fib/Program.lean", file=rel("Spec.lean"),
+             statements=["CSpec", "MachineSpec"], summary="A scratch statement")
+    r.update({k: rel(v) if k in ("world", "math") else v for k, v in row.items()})
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.expect"), "w", encoding="utf-8") as f:
+        if why is None:
+            f.write("".join(f"SKIP {r['program']}: the statement {ns}.{st} checks; no proof named yet\n"
+                            for st in r["statements"]))
+        else:
+            f.write("".join(f"FAIL {r['program']}: the statement {ns}.{st}: {why(ns)}\n" for st in r["statements"]))
+
+
+def world_files(value):
+    return lambda ns: {"World.lean": f"import TrackerTheorems.Statements\nnamespace {ns}\n"
+                                     f"def world : TrackerTheorems.Common.World := {value}\nend {ns}\n",
+                       "Spec.lean": spec(ns, "world", imports=(f"{ns}.World",))}
+
+
+case("Stdin", lambda ns: "the world has a stdin, and the row's programs.toml row has no stdin file (WorldFits: a stdin"
+                         " only with getchar, which reads the row's file)",
+     world_files("{ stdin := some [] }"), world="World.lean")
+# wc's row has a stdin file (scripts/tracker/classics/wc.input): a getchar
+# world whose stdin differs from it in its last byte, or has none, is
+# refused by Lean's probe; one with exactly its bytes is a draft's SKIP
+# (StdinOK, below).
+wc_in = "scripts/tracker/classics/wc.input"
+with open(os.path.join(root, wc_in), "rb") as f:
+    wc_bytes = f.read()
+lit = lambda bs: "[" + ", ".join(f"{b}#8" for b in bs) + "]"
+wc_why = (f"the world's stdin is not the bytes of the row's stdin file {wc_in} ({len(wc_bytes)} bytes, SHA-256"
+          f" {__import__('hashlib').sha256(wc_bytes).hexdigest()})")
+case("StdinBad", lambda ns: wc_why,
+     world_files("{ libc := [.getchar, .printf], stdin := some " + lit(wc_bytes[:-1] + bytes([wc_bytes[-1] ^ 1])) + " }"),
+     world="World.lean", program="wc", libc=["getchar", "printf"])
+case("StdinNone", lambda ns: f"the world has no stdin, and the row's programs.toml row has the stdin file {wc_in}",
+     world_files("{ libc := [.getchar, .printf] }"), world="World.lean", program="wc", libc=["getchar", "printf"])
+case("StdinOK", None, world_files("{ libc := [.getchar, .printf], stdin := some " + lit(wc_bytes) + " }"),
+     world="World.lean", program="wc", libc=["getchar", "printf"])
+# A world whose stdin is an empty file, `some []` (StdinEmpty, below).
+case("StdinEmpty", None, world_files("{ libc := [.getchar, .printf], stdin := some [] }"),
+     world="World.lean", program="wc", libc=["getchar", "printf"])
+case("Libc", lambda ns: "the world's libc is not the row's (putchar)",
+     world_files("{ libc := [.putchar, .memset] }"), world="World.lean")
+case("Fact", lambda ns: f"the C and machine statements ({ns}.CSpec, {ns}.MachineSpec) do not state the same"
+                        " units, world and fact",
+     lambda ns: {"Spec.lean": spec(ns, "{}", m_fact="39088170")})
+case("Interp", lambda ns: f"the math module {ns}.Math imports the semantics",
+     lambda ns: {"Spec.lean": spec(ns, "{}"),
+                 "Math.lean": f"import LeanCFrontend.Interp.Run\nnamespace {ns}\ntheorem fact : True := trivial\n"
+                              f"end {ns}\n"},
+     math="Math.lean", fact="fact")
+case("Owner", lambda ns: f"{ns}.CSpec: the statement is declared in {ns}.Defs, not {ns}.Spec",
+     lambda ns: {"Defs.lean": spec(ns, "{}", m=False),
+                 "Spec.lean": spec(ns, "{}", imports=(f"{ns}.Defs",), c=False)})
+case("OwnerM", lambda ns: f"{ns}.MachineSpec: the statement is declared in {ns}.Defs, not {ns}.Spec",
+     lambda ns: {"Defs.lean": spec(ns, "{}", c=False),
+                 "Spec.lean": spec(ns, "{}", imports=(f"{ns}.Defs",), m=False)})
+# A row of several units (theoremrows.units_recipe): the first linked and
+# run programs.toml row of several units, its units' constants in a
+# scratch ast module (each fib's program: the probe checks the list, and
+# theorem-ast.py the documents). Its statements listing them in link order
+# are a draft's two SKIPs (Units, in theorems-scratch-units.ok); the units
+# out of order, one missing, one extra, or one constant of another name
+# refuse both statements. None written without such a row.
+sys.path.insert(0, os.path.join(root, "scripts", "tracker"))
+import theoremrows
+
+
+def recipe(p):
+    try:
+        return theoremrows.units_recipe(p["name"], p)
+    except ValueError:
+        return None
+
+
+multi = next((p for p in theoremrows.programs(os.path.join(root, "scripts", "tracker", "programs.toml")).values()
+              if p.get("link") and p.get("run") and theoremrows.several_units(p) and recipe(p)), None)
+units_cases = []
+
+
+def units_case(name, why, consts, listed):
+    ns = f"TrackerTheorems.{scr}.{name}"
+    d = os.path.join(base, name)
+    os.makedirs(d)
+    defs = "".join(f"def {c} : LeanCFrontend.Ast.Program := {fib}\n" for c in consts)
+    say = "(Common.Says {} (Common.Piece '\\n' 38 \"39088169\"))"
+    units = "[" + ", ".join(f"{ns}.{c}" for c in listed) + "]"
+    files = {"Units.lean": f"import TrackerTheorems.Fib.Program\nnamespace {ns}\n{defs}end {ns}\n",
+             "Spec.lean": f"import {ns}.Units\nimport TrackerTheorems.Statements\nnamespace {ns}\nopen TrackerTheorems\n"
+                          f"def CSpec : Prop := Common.CSpecOf {units} {{}} {say}\n"
+                          f"def MachineSpec : Prop := Common.MachineSpecOf {units} {{}} {say}\nend {ns}\n"}
+    for fn, text in files.items():
+        with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+            f.write(text)
+    r = dict(program=multi["name"], namespace=ns, ast=f"TrackerTheorems/{scr}/{name}/Units.lean",
+             file=f"TrackerTheorems/{scr}/{name}/Spec.lean", statements=["CSpec", "MachineSpec"],
+             summary="A scratch statement")
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.expect"), "w", encoding="utf-8") as f:
+        f.write("".join(f"SKIP {multi['name']}: the statement {ns}.{st} checks; no proof named yet\n" if why is None else
+                        f"FAIL {multi['name']}: the statement {ns}.{st}: {why(ns)}\n" for st in r["statements"]))
+    units_cases.append(name)
+
+
+if multi:
+    cs = [c for c, _, _ in recipe(multi)["units"]]
+    n = len(cs)
+    first = lambda ns: f"{ns}.CSpec: unit 1 of the statement is not {ns}.{cs[0]}, declared in {ns}.Units"
+    units_case("Units", None, cs, cs)
+    units_case("UnitsOrder", first, cs, [cs[1], cs[0]] + cs[2:])
+    units_case("UnitsMissing", lambda ns: f"{ns}.CSpec: the statement has {n - 1} units, and the row {n}", cs, cs[:-1])
+    units_case("UnitsExtra", lambda ns: f"{ns}.CSpec: the statement has {n + 1} units, and the row {n}", cs, cs + cs[:1])
+    units_case("UnitsName", first, [cs[0] + "_x"] + cs[1:], [cs[0] + "_x"] + cs[1:])
+# General rows (kind = "general", theorem-proofs.py's general_text), with
+# a scratch statements list each (theorem-proofs.py --statements),
+# statements about every k, each naming the units constant
+# `General.units` of its file and its place's generic statement. Of the
+# first linked and run row of several units, when programs.toml has one:
+# both listed, two SKIPs, exit status 0 (General); the units out of order,
+# both refused (GeneralOrder). The rest are of fib's one unit, in a
+# scratch ast module, on every table: the C statement alone, one SKIP
+# (GeneralOne); the machine statement not listed (GeneralUnlisted),
+# listed with another module (GeneralWrongModule), naming the list of
+# units, not `General.units` (GeneralNoUnits), naming CSpecOf in its place
+# (GeneralWrongTemplate), or not listed on a host whose program module's
+# check was a SKIP (--skip, GeneralSkipUnlisted): its FAIL beside the C
+# statement's SKIP (under --skip, a SKIP that says the listing was
+# checked); the C statement a theorem (GeneralTheorem), a predicate of a
+# Nat (GeneralNatParam) or with a universe parameter (GeneralUniverse):
+# its FAIL; a list whose unit is another namespace's `program`, declared
+# in the row's ast module (GeneralOtherProgram): refused. A statements list
+# naming a statement twice (GeneralDup) or with CRLF line ends
+# (GeneralCRLF): refused (exit status 2), no verdict. Each line of
+# theorems-scratch-general is the case, the exit status it owes and the
+# program named with --skip (or -).
+general_cases = []
+
+
+def general_case(name, rc, expect, one=False, order=None, machine_units="units", statements=("GSpec", "GMachineSpec"),
+                 listing=None, universe=False, units_list=None, skip=False, extra_defs="", c_stmt=None, m_stmt=None):
+    ns = f"TrackerTheorems.{scr}.{name}"
+    d = os.path.join(base, name)
+    os.makedirs(d)
+    prog = "fib" if one else multi["name"]
+    cs = ["program"] if one else [c for c, _, _ in recipe(multi)["units"]]
+    defs = "".join(f"def {c} : LeanCFrontend.Ast.Program := {fib}\n" for c in cs) + extra_defs
+    lst = units_list(ns) if units_list else "[" + ", ".join(f"{ns}.{c}" for c in (order or cs)) + "]"
+    say = "(Common.Says {} (Common.Piece '\\n' k \"x\"))"
+    mu = lst if machine_units != "units" else "General.units"
+    c_head = "def GSpec.{u} : Prop := ∀ (_ : PUnit.{u}) (k : Nat)," if universe else "def GSpec : Prop := ∀ k : Nat,"
+    stmts = {"GSpec": c_stmt(say) if c_stmt else f"{c_head} Common.CSpecOf General.units {{}} {say}\n",
+             "GMachineSpec": m_stmt(say) if m_stmt else
+             f"def GMachineSpec : Prop := ∀ k : Nat, Common.MachineSpecOf {mu} {{}} {say}\n"}
+    files = {"Units.lean": f"import TrackerTheorems.Fib.Program\nnamespace {ns}\n{defs}end {ns}\n",
+             "Spec.lean": f"import {ns}.Units\nimport TrackerTheorems.Statements\nnamespace {ns}\nopen TrackerTheorems\n"
+                          f"def General.units : List LeanCFrontend.Ast.Program := {lst}\n"
+                          + "".join(stmts[st] for st in statements) + f"end {ns}\n"}
+    for fn, text in files.items():
+        with open(os.path.join(d, fn), "w", encoding="utf-8") as f:
+            f.write(text)
+    spec_mod = f"TrackerTheorems.{scr}.{name}.Spec"
+    path = os.path.join(out_dir, f"theorems-scratch-{name}.statements")
+    r = dict(program=prog, kind="general", namespace=ns, ast=f"TrackerTheorems/{scr}/{name}/Units.lean",
+             file=f"TrackerTheorems/{scr}/{name}/Spec.lean", statements=list(statements),
+             summary="A scratch general statement")
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.toml"), "w", encoding="utf-8") as f:
+        f.write("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items()))
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(listing(ns, spec_mod) if listing else
+                "# A scratch statements list\n" + "".join(f"{spec_mod} {ns}.{st}\n" for st in statements))
+    with open(os.path.join(out_dir, f"theorems-scratch-{name}.expect"), "w", encoding="utf-8") as f:
+        f.write("".join(expect(prog, ns, spec_mod, path)))
+    general_cases.append(f"{name} {rc} {prog if skip else '-'}")
+
+
+def g_skip(prog, ns, st, path):
+    return f"SKIP {prog}: the general statement {ns}.{st} checks and is listed in {path}; its proof is not checked here\n"
+
+
+def g_fail(prog, ns, st, why):
+    return f"FAIL {prog}: the statement {ns}.{st}: {why}\n"
+
+
+def only_c(ns, m):
+    return f"{m} {ns}.GSpec\n"
+
+
+if multi:
+    gcs = [c for c, _, _ in recipe(multi)["units"]]
+    general_case("General", 0, lambda p, ns, m, l: [g_skip(p, ns, "GSpec", l), g_skip(p, ns, "GMachineSpec", l)])
+    general_case("GeneralOrder", 1, lambda p, ns, m, l: [
+        g_fail(p, ns, st, f"{ns}.General.units: unit 1 of the list is not {ns}.{gcs[0]}, declared in {ns}.Units")
+        for st in ("GSpec", "GMachineSpec")], order=[gcs[1], gcs[0]] + gcs[2:])
+# The rest are rows of fib's one unit, whatever programs.toml's rows of
+# several units are.
+general_case("GeneralOne", 0, lambda p, ns, m, l: [g_skip(p, ns, "GSpec", l)], one=True, statements=("GSpec",))
+general_case("GeneralUnlisted", 1, lambda p, ns, m, l: [
+    g_skip(p, ns, "GSpec", l),
+    g_fail(p, ns, "GMachineSpec", f"the statement is not listed in {l} as `{m} {ns}.GMachineSpec`")],
+    one=True, listing=only_c)
+general_case("GeneralWrongModule", 1, lambda p, ns, m, l: [
+    g_skip(p, ns, "GSpec", l),
+    g_fail(p, ns, "GMachineSpec", f"the statement is not listed in {l} as `{m} {ns}.GMachineSpec` (it is listed"
+                                  f" with {ns}.Units)")],
+    one=True, listing=lambda ns, m: f"{m} {ns}.GSpec\n{ns}.Units {ns}.GMachineSpec\n")
+general_case("GeneralNoUnits", 1, lambda p, ns, m, l: [
+    g_skip(p, ns, "GSpec", l),
+    g_fail(p, ns, "GMachineSpec", f"the statement does not name {ns}.General.units, the row's units")],
+    one=True, machine_units="list")
+# The machine place's generic statement wrong, its units right.
+general_case("GeneralWrongTemplate", 1, lambda p, ns, m, l: [
+    g_skip(p, ns, "GSpec", l),
+    g_fail(p, ns, "GMachineSpec", "the statement does not name TrackerTheorems.Common.MachineSpecOf")],
+    one=True, m_stmt=lambda say: f"def GMachineSpec : Prop := ∀ k : Nat, Common.CSpecOf General.units {{}} {say}\n")
+# The C statement a theorem, or a predicate of a Nat: refused for that.
+general_case("GeneralTheorem", 1, lambda p, ns, m, l: [
+    g_fail(p, ns, "GSpec", "the statement is not a definition"), g_skip(p, ns, "GMachineSpec", l)],
+    one=True, c_stmt=lambda say: "theorem GSpec : True := trivial\n")
+general_case("GeneralNatParam", 1, lambda p, ns, m, l: [
+    g_fail(p, ns, "GSpec", "the statement is not a proposition"), g_skip(p, ns, "GMachineSpec", l)],
+    one=True, c_stmt=lambda say: f"def GSpec (k : Nat) : Prop := Common.CSpecOf General.units {{}} {say}\n")
+general_case("GeneralSkipUnlisted", 1, lambda p, ns, m, l: [
+    f"SKIP {p}: the general statement {ns}.GSpec is listed in {l} (checked); its Lean checks are skipped: its"
+    " program module's check (theorem-ast.py) was a SKIP on this host\n",
+    g_fail(p, ns, "GMachineSpec", f"the statement is not listed in {l} as `{m} {ns}.GMachineSpec`")],
+    one=True, listing=only_c, skip=True)
+general_case("GeneralUniverse", 1, lambda p, ns, m, l: [
+    g_fail(p, ns, "GSpec", "the statement has universe parameters"), g_skip(p, ns, "GMachineSpec", l)],
+    one=True, universe=True)
+# Another namespace's `program`, declared in the row's own ast module: only
+# the full name tells it from the row's.
+general_case("GeneralOtherProgram", 1, lambda p, ns, m, l: [
+    g_fail(p, ns, "GSpec", f"{ns}.General.units: unit 1 of the list is not {ns}.program, declared in {ns}.Units")],
+    one=True, statements=("GSpec",), extra_defs=f"def Other.program : LeanCFrontend.Ast.Program := {fib}\n",
+    units_list=lambda ns: f"[{ns}.Other.program]")
+general_case("GeneralDup", 2, lambda p, ns, m, l: ["listed twice"], one=True,
+             listing=lambda ns, m: f"{m} {ns}.GSpec\n{m} {ns}.GSpec\n{m} {ns}.GMachineSpec\n")
+general_case("GeneralCRLF", 2, lambda p, ns, m, l: ["which the lists' grammar refuses"], one=True,
+             listing=lambda ns, m: f"{m} {ns}.GSpec\r\n{m} {ns}.GMachineSpec\r\n")
+with open(os.path.join(out_dir, "theorems-scratch-general"), "w", encoding="utf-8") as f:
+    f.write("".join(f"{c}\n" for c in general_cases))
+with open(os.path.join(out_dir, "theorems-scratch-units"), "w", encoding="utf-8") as f:
+    f.write("".join(f"{c}\n" for c in units_cases[1:]))
+with open(os.path.join(out_dir, "theorems-scratch-units.ok"), "w", encoding="utf-8") as f:
+    f.write("".join(f"{c}\n" for c in units_cases[:1]))
+PY
+then fail "theorems: the scratch statements are written ($(tail -3 "$out/theorems-scratch.log"))"; fi
+units_neg=(); units_ok=()
+{ mapfile -t units_neg < "$out/theorems-scratch-units" && mapfile -t units_ok < "$out/theorems-scratch-units.ok"; } 2>/dev/null \
+  || fail "theorems: the scratch rows of several units are listed"
+if [ "${#units_ok[@]}" = 0 ]; then echo "SKIP theorems: a row of several units (no linked and run row of several units)"; fi
+for nn in "${units_ok[@]}"; do
+  LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
+    --toml "$out/theorems-scratch-$nn.toml" > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
+  if [ "$src" = 0 ] && [ -s "$out/theorems-scratch-$nn.expect" ] \
+      && [ "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-$nn.log" | LC_ALL=C sort)" \
+           = "$(LC_ALL=C sort "$out/theorems-scratch-$nn.expect")" ]; then
+    pass "theorems: a scratch row of several units, its units listed in link order, checks ($nn)"
+  else fail "theorems: a scratch row of several units, its units listed in link order, checks ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
+done
+general_rows=()
+mapfile -t general_rows < "$out/theorems-scratch-general" 2>/dev/null \
+  || fail "theorems: the scratch general rows are listed"
+if [ "${#general_rows[@]}" = 0 ]; then echo "SKIP theorems: a general row (no scratch general rows were written)"; fi
+# Each general case owes exactly its verdicts, in its exit status; a
+# refused list (exit status 2) owes its reason and no verdict.
+for gr in "${general_rows[@]}"; do
+  read -r nn grc gskip <<< "$gr"
+  gargs=(); [ "$gskip" = - ] || gargs=(--skip "$gskip")
+  LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
+    --toml "$out/theorems-scratch-$nn.toml" --statements "$out/theorems-scratch-$nn.statements" "${gargs[@]}" \
+    > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
+  if [ "$grc" = 2 ]; then
+    if [ "$src" = 2 ] && [ -s "$out/theorems-scratch-$nn.expect" ] \
+        && grep -qF -- "$(cat "$out/theorems-scratch-$nn.expect")" "$out/theorem-proofs-scratch-$nn.log" \
+        && ! grep -qE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-$nn.log"; then
+      pass "theorems: a scratch general row's statements list is refused ($nn)"
+    else fail "theorems: a scratch general row's statements list is refused ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
+  elif [ "$src" = "$grc" ] && [ -s "$out/theorems-scratch-$nn.expect" ] \
+      && [ "$(grep -E '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-$nn.log" | LC_ALL=C sort)" \
+           = "$(LC_ALL=C sort "$out/theorems-scratch-$nn.expect")" ]; then
+    pass "theorems: a scratch general row gives the verdicts it owes ($nn)"
+  else fail "theorems: a scratch general row gives the verdicts it owes ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
+done
+for nn in Stdin StdinBad StdinNone Libc Fact Interp Owner OwnerM "${units_neg[@]}"; do
+  LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
+    --toml "$out/theorems-scratch-$nn.toml" > "$out/theorem-proofs-scratch-$nn.log" 2>&1; src=$?
+  sok=1
+  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-scratch-$nn.log" || sok=0; done \
+    < "$out/theorems-scratch-$nn.expect"
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && [ -s "$out/theorems-scratch-$nn.expect" ] \
+      && [ "$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-$nn.log")" = 2 ]; then
+    pass "theorems: a scratch row's statements are refused ($nn)"
+  else fail "theorems: a scratch row's statements are refused ($nn; exit $src: $(tail -2 "$out/theorem-proofs-scratch-$nn.log"))"; fi
+done
+# A getchar draft whose world's stdin is exactly wc's stdin file: both
+# statements a SKIP (the pair probe accepts it), exit 0: the verdict
+# lines are exactly the expected ones, the CSpec's and the MachineSpec's.
+LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" \
+  --toml "$out/theorems-scratch-StdinOK.toml" > "$out/theorem-proofs-scratch-StdinOK.log" 2>&1; src=$?
+if [ "$src" = 0 ] && [ "$(wc -l < "$out/theorems-scratch-StdinOK.expect")" = 2 ] \
+    && grep -E '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-scratch-StdinOK.log" | cmp -s - "$out/theorems-scratch-StdinOK.expect"; then
+  pass "theorems: a getchar draft whose world's stdin is its row's stdin file is accepted (StdinOK)"
+else fail "theorems: a getchar draft whose world's stdin is its row's stdin file is accepted (StdinOK; exit $src: $(tail -2 "$out/theorem-proofs-scratch-StdinOK.log"))"; fi
+# Through Lean's pair probe, with the row's stdin file stood in for
+# (row_stdin replaced, as no committed file has these names): an empty
+# file against a world whose stdin is `some []` (StdinEmpty), both
+# statements a SKIP; and wc's bytes under a path holding a line separator
+# (U+2028) against StdinBad's world, both a FAIL whose reason, as the
+# checker reads Lean's error, is one line: the path escaped, then the
+# byte count and the SHA-256.
+if LAKE_ARTIFACT_CACHE=false TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B - "$root" "$out" \
+    > "$out/theorems-stdin-probe.log" 2>&1 <<'PY'
+import hashlib, importlib.util, os, sys
+root, out = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("theorem_proofs", os.path.join(root, "scripts", "tracker",
+                                                                             "theorem-proofs.py"))
+tp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(tp)
+progs = tp.programs_rows()
+
+
+def verdicts(name, stdin):
+    r = tp.load_rows(os.path.join(out, f"theorems-scratch-{name}.toml"))[0]
+    tp.row_stdin = lambda q: stdin
+    return tp.row_verdicts(r, progs[r["program"]])
+
+
+with open(os.path.join(root, "scripts", "tracker", "classics", "wc.input"), "rb") as f:
+    wc = f.read()
+empty = verdicts("StdinEmpty", ("in/empty.input", b""))
+bad = verdicts("StdinBad", ("in/a\u2028part.input", wc))
+want = (f"the world's stdin is not the bytes of the row's stdin file in/a\\u2028part.input ({len(wc)} bytes,"
+        f" SHA-256 {hashlib.sha256(wc).hexdigest()})")
+print(empty)
+print(bad)
+sys.exit(0 if [v[0] for v in empty] == ["SKIP", "SKIP"] and [v[0] for v in bad] == ["FAIL", "FAIL"]
+         and all(v[3] == want for v in bad) else 1)
+PY
+then pass "theorems: an empty stdin file matches a world's some [], and a path with a line separator is one line of a reason, with its byte count and SHA-256"
+else fail "theorems: an empty stdin file and a path with a line separator through the pair probe ($(tail -3 "$out/theorems-stdin-probe.log"))"; fi
+trap - HUP INT TERM EXIT
+scr_clean
+# A row with one proof broken owes that FAIL and the other's PASS (exit
+# status 1).
+for nn in mixedc mixedm; do
+  if [ ! -s "$out/theorems-$nn.expect" ]; then
+    echo "SKIP theorems: one broken proof does not fail its sibling ($nn; no proved row)"; continue; fi
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-$nn.toml" \
+    > "$out/theorem-proofs-$nn.log" 2>&1; src=$?
+  sok=1
+  while IFS= read -r want; do grep -Fxq -- "$want" "$out/theorem-proofs-$nn.log" || sok=0; done \
+    < "$out/theorems-$nn.expect"
+  if [ "$src" = 1 ] && [ "$sok" = 1 ] && [ "$(grep -cE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-$nn.log")" = 2 ]; then
+    pass "theorems: one broken proof does not fail its sibling ($nn)"
+  else fail "theorems: one broken proof does not fail its sibling ($nn; exit $src: $(tail -2 "$out/theorem-proofs-$nn.log"))"; fi
+done
+# A row without its summary: the table is refused (exit status 2), before
+# any statement is checked.
+if ! python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out/theorems-nosummary.toml" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+with open(sys.argv[2], encoding="utf-8") as f:
+    rows = tomlsubset.loads(f.read()).get("theorem", [])
+rows = [{k: v for k, v in r.items() if k != "summary"} if i == 0 else r for i, r in enumerate(rows)]
+with open(sys.argv[3], "w", encoding="utf-8") as f:
+    f.write("\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in r.items())
+                      for r in rows))
+PY
+then fail "theorems: the table without a summary is written"; fi
+TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-nosummary.toml" \
+  > "$out/theorem-proofs-nosummary.log" 2>&1; src=$?
+if [ "$src" = 2 ] && grep -q "a row has the keys" "$out/theorem-proofs-nosummary.log" \
+    && ! grep -qE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-nosummary.log"; then
+  pass "theorems: a row without its summary is refused"
+else fail "theorems: a row without its summary is refused (exit $src: $(tail -2 "$out/theorem-proofs-nosummary.log"))"; fi
+# A general row (kind = "general") broken in one key, or in the pair math
+# and fact: the table is refused (exit status 2), before any statement is
+# checked, for that reason: another kind, a sample row's key (proofs,
+# world, libc, math alone, fact alone, or both), three statements, or one
+# statement named twice. The first row of the table, made general, is the
+# base of each.
+if ! python3 -I -B - "$root/scripts/tracker" "$root/scripts/tracker/theorems.toml" "$out" <<'PY'
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import tomlsubset
+with open(sys.argv[2], encoding="utf-8") as f:
+    rows = tomlsubset.loads(f.read()).get("theorem", [])
+g = {k: v for k, v in rows[0].items() if k not in ("proofs", "world", "libc", "math", "fact")}
+g["kind"] = "general"
+cases = {"kind": (dict(g, kind="sample"), "kind, if given, is 'general'"),
+         "proofs": (dict(g, proofs=rows[0]["statements"]), "a general row has no proofs"),
+         "world": (dict(g, world="TrackerTheorems/Text.lean"), "a general row has no world"),
+         "libc": (dict(g, libc=["putchar"]), "a general row has no libc"),
+         "mathonly": (dict(g, math="TrackerTheorems/Text.lean"), "a general row has no math ("),
+         "factonly": (dict(g, fact="fact"), "a general row has no fact ("),
+         "fact": (dict(g, math="TrackerTheorems/Text.lean", fact="fact"), "a general row has no math, fact"),
+         "three": (dict(g, statements=["A", "B", "C"]), "a general row's statements must be 1 or 2 distinct"),
+         "twice": (dict(g, statements=["A", "A"]), "a general row's statements must be 1 or 2 distinct")}
+for name, (r, why) in cases.items():
+    with open(f"{sys.argv[3]}/theorems-general-{name}.toml", "w", encoding="utf-8") as f:
+        f.write("\n".join("[[theorem]]\n" + "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n"
+                                                    for k, v in x.items()) for x in [r] + rows[1:]))
+    with open(f"{sys.argv[3]}/theorems-general-{name}.why", "w", encoding="utf-8") as f:
+        f.write(why + "\n")
+PY
+then fail "theorems: the broken general tables are written"; fi
+for nn in kind proofs world libc mathonly factonly fact three twice; do
+  TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/tracker/theorem-proofs.py" --toml "$out/theorems-general-$nn.toml" \
+    > "$out/theorem-proofs-general-$nn.log" 2>&1; src=$?
+  if [ "$src" = 2 ] && grep -qF -- "$(cat "$out/theorems-general-$nn.why")" "$out/theorem-proofs-general-$nn.log" \
+      && ! grep -qE '^(PASS|FAIL|SKIP) ' "$out/theorem-proofs-general-$nn.log"; then
+    pass "theorems: a general row with a broken key is refused ($nn)"
+  else fail "theorems: a general row with a broken key is refused ($nn; exit $src: $(tail -2 "$out/theorem-proofs-general-$nn.log"))"; fi
 done
 # theorem-ast.py's header list takes absolute paths only: a header line
 # whose path has lost its leading slash makes the list malformed (a FAIL),
@@ -6672,7 +9439,7 @@ ok = ok and ta.repo_source("p", dict(base, root=".", srcs=["..x/p.c"])) == "..x/
 # What only its run is given does not change the unit: wc's row has stdin.
 ok = ok and ta.repo_source("p", dict(base, args=["x"], stdin="i.txt", unset_env=["E"], inputs=["d"])) \
     == "scripts/tracker/classics/p.c"
-progs = {p["name"]: p for p in ta.tomlsubset.loads(open(ta.PROGRAMS, encoding="utf-8").read())["program"]}
+progs = ta.theoremrows.programs(ta.PROGRAMS)
 ok = ok and ta.repo_source("wc", progs["wc"]) == os.path.normpath(os.path.join(progs["wc"]["root"], progs["wc"]["srcs"][0]))
 for bad in ({"defs": ["-DN=1"]}, {"srcs": ["a.c", "b.c"]}, {"record": "zlib"}, {"root": "../x"},
             {"repo_srcs": ["d.c"]}, {"incs": ["i"]}, {"srcs": ["/abs.c"]}, {"srcs": [""]}, {"srcs": ["../../../../p.c"]}, {"kind": "software"}):
@@ -6681,7 +9448,169 @@ sys.exit(0 if ok else 1)
 PY
 then pass "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"
 else fail "theorems: a classic of one repository source is its own source, its run's settings aside (wc); one with defines, units, includes, no source, another kind or a path outside the repository is refused"; fi
+# A row of several units elaborates when a unit is deep: ast_document%'s
+# term nests a `let` for each entry of the unit's frontend type table
+# (Embed.freezeLit), and a real program's unit has thousands of them
+# (a real one needed a depth over 32768), beyond Lean's default maxRecDepth
+# (512). A scratch row of two units, a shallow one and then a deep one
+# (3000 globals, each an array of another length, so 3000 distinct fixed
+# array types): its module, as units_module_text writes it, has the line
+# `set_option maxRecDepth 200000 in` before each unit's constant, and
+# elaborates; the same module without the line of the deep unit, the
+# second, does not (so the unit is deep enough to show the line matters).
+if lake_scratch; then
+  deep=$lake_dir
+  if python3 -I -B - "$root/scripts/tracker/theorem-ast.py" "$cc" "$deep" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("theorem_ast", sys.argv[1])
+ta = importlib.util.module_from_spec(spec)
+sys.dont_write_bytecode = True
+spec.loader.exec_module(ta)
+cc, d = sys.argv[2], sys.argv[3]
+srcs = {"shallow": "int shallow(void) { return 1; }\n",
+        "deep": "".join(f"int g{k}[{k + 1}];\n" for k in range(3000)) + "int main(void) { return g2999[0]; }\n"}
+docs = []
+for name in ("shallow", "deep"):
+    u = os.path.join(d, name)
+    os.makedirs(u)
+    with open(os.path.join(u, name + ".c"), "w", encoding="utf-8") as f:
+        f.write(srcs[name])
+    docs.append(ta.record_of(cc, ["-O1", "-std=gnu17", "-c", "-x", "c", name + ".c"], name + ".c", u, u)["unit"]["document"])
+row = {"program": "deep", "namespace": "TrackerTheorems.ScratchDeep",
+       "recipe": {"units": [("shallow", "repo", "shallow.c"), ("deep", "repo", "deep.c")], "incs": [], "defs": [],
+                  "record": "repo"}}
+text = ta.units_module_text(row, docs, [], ["0" * 64, "0" * 64])
+line = "set_option maxRecDepth 200000 in\n"
+k = text.rindex(line)
+ok = text.count(line) == 2 and text.index(line) < text.index("def shallow ") < k < text.index("def deep ")
+for name, t in (("Deep.lean", text), ("Shallow.lean", text[:k] + text[k + len(line):])):
+    with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+        f.write(t)
+sys.exit(0 if ok else 1)
+PY
+  then
+    (cd "$root" && TMPDIR="$deep" lake lean "$deep/Deep.lean") > "$out/theorems-deep.log" 2>&1; drc=$?
+    (cd "$root" && TMPDIR="$deep" lake lean "$deep/Shallow.lean") > "$out/theorems-shallow.log" 2>&1; shrc=$?
+    if [ "$drc" = 0 ] && [ "$shrc" != 0 ] && grep -q "maximum recursion depth" "$out/theorems-shallow.log"; then
+      pass "theorems: a row of several units whose second unit is deep (3000 types) elaborates, and needs that unit's maxRecDepth line"
+    else fail "theorems: a row of several units whose second unit is deep (3000 types) elaborates, and needs that unit's maxRecDepth line (exit $drc: $(tail -2 "$out/theorems-deep.log"); without the line, exit $shrc: $(tail -2 "$out/theorems-shallow.log"))"; fi
+  else fail "theorems: a deep scratch row's module is written, with a maxRecDepth 200000 line before each unit"; fi
+  rm -rf -- "$deep"
+else fail "theorems: no scratch directory for the deep unit's module"; fi
 fi # theorems
+
+if area libc; then
+# --- The contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean,
+# #238). Each generated module is the unit lean-cc records now for its
+# library's header-only source (SKIP on a host whose system headers are not
+# those the module lists). Then the check is run on a scratch copy of the
+# repository's scripts and sources in which the module's document is one
+# byte off, and must fail: it compares the module, not only its header list.
+# Last, the same copy without a readable library source must say so.
+TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$root/scripts/libc/headers.py" --lean-cc "$cc" --check > "$out/libc-headers.log" 2>&1; lrc=$?
+grep -E '^(PASS|FAIL|SKIP) ' "$out/libc-headers.log"
+passes=$((passes + $(grep -c '^PASS ' "$out/libc-headers.log")))
+fails=$((fails + $(grep -c '^FAIL ' "$out/libc-headers.log")))
+if [ "$lrc" -ne 0 ] && ! grep -q '^FAIL ' "$out/libc-headers.log"; then
+  fail "headers.py exited $lrc: $(tail -3 "$out/libc-headers.log")"; fi
+if [ "$(grep -c -E '^(PASS|FAIL|SKIP) ' "$out/libc-headers.log")" -lt 1 ]; then
+  fail "headers.py gave no verdict: $(tail -3 "$out/libc-headers.log")"; fi
+lscr=$(mktemp -d "${TMPDIR:-/var/tmp}/libc-headers.XXXXXX")
+mkdir -p "$lscr/scripts/tracker" "$lscr/scripts/libc" "$lscr/VerifiedCCSpec/C/Libc/Glibc"
+cp "$root/scripts/tracker/"*.py "$lscr/scripts/tracker/"
+cp "$root/scripts/libc/headers.py" "$root/scripts/libc/glibc.c" "$lscr/scripts/libc/"
+# The document's version field changed (its digest line kept): the module
+# no longer records the document its digest names.
+python3 -I -B - "$root/VerifiedCCSpec/C/Libc/Glibc/Headers.lean" "$lscr/VerifiedCCSpec/C/Libc/Glibc/Headers.lean" <<'PY'
+import sys
+s = open(sys.argv[1], encoding="utf-8").read()
+key = '\\"version\\":1,'
+assert s.count(key) >= 1, "no version field in the document"
+open(sys.argv[2], "w", encoding="utf-8").write(s.replace(key, key.replace("1", "2"), 1))
+PY
+TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$lscr/scripts/libc/headers.py" --lean-cc "$cc" --check > "$out/libc-headers-tampered.log" 2>&1
+if grep -q '^FAIL glibc: VerifiedCCSpec/C/Libc/Glibc/Headers.lean has a document whose digest' "$out/libc-headers-tampered.log"; then
+  passes=$((passes+1)); echo "PASS libc: a tampered header module is refused"
+else fail "libc: a tampered header module is not refused: $(tail -3 "$out/libc-headers-tampered.log")"; fi
+# The library's source missing, then a directory in its place (the module
+# itself untouched): the check gives its one verdict, that it cannot read the
+# source, and exits 1, rather than stopping with a traceback (#1203).
+if ! cp "$root/VerifiedCCSpec/C/Libc/Glibc/Headers.lean" "$lscr/VerifiedCCSpec/C/Libc/Glibc/Headers.lean"; then
+  fail "libc: cannot restore the scratch header module"
+elif ! mv "$lscr/scripts/libc/glibc.c" "$lscr/scripts/libc/glibc.c.moved"; then
+  fail "libc: cannot move the scratch library source"
+else
+  for nosrc in missing directory; do
+    if [ "$nosrc" = directory ] && ! mkdir "$lscr/scripts/libc/glibc.c"; then
+      fail "libc: cannot make a directory at the scratch library source"; continue; fi
+    TMPDIR=${TMPDIR:-/var/tmp} python3 -I -B "$lscr/scripts/libc/headers.py" --lean-cc "$cc" --check > "$out/libc-headers-nosrc-$nosrc.log" 2>&1; nrc=$?
+    if [ "$nrc" -eq 1 ] && [ "$(grep -c -E '^(PASS|FAIL|SKIP) ' "$out/libc-headers-nosrc-$nosrc.log")" -eq 1 ] \
+       && grep -q -F 'FAIL glibc: cannot read scripts/libc/glibc.c: ' "$out/libc-headers-nosrc-$nosrc.log" \
+       && [ "$(grep -c -F 'FAIL glibc: cannot read scripts/libc/glibc.c: ' "$out/libc-headers-nosrc-$nosrc.log")" -eq 1 ] \
+       && ! grep -q '^Traceback' "$out/libc-headers-nosrc-$nosrc.log"; then
+      passes=$((passes+1)); echo "PASS libc: an unreadable library source ($nosrc) is reported, not a traceback"
+    else fail "libc: an unreadable library source ($nosrc) is not reported (exit $nrc): $(tail -3 "$out/libc-headers-nosrc-$nosrc.log")"; fi
+  done
+fi
+rm -r "$lscr"
+# printf's rendering in the stdio contracts (Libc.Fmt.render,
+# VerifiedCCSpec/C/Libc/Stdio.lean) against gcc and glibc: the C program
+# tests/lean/StdioRender.lean generates (its #guard checks the committed
+# copy) writes what the Lean renderer's committed record says, byte for byte
+# (the record is in hexadecimal, one case to a line; the output is put in
+# hexadecimal to compare).
+# The reference is glibc's only on a host whose gcc builds against glibc
+# (its <stdio.h> defines __GLIBC__): elsewhere (a musl sysroot, say) the
+# check is a SKIP, not a PASS labelled glibc's; a failure to tell, or a
+# glibc whose gnu_get_libc_version probe fails, is a FAIL. The program is built as C17
+# with format type errors refused, signedness included (-Wformat-signedness;
+# C17 7.21.6.1p9: an argument of the wrong
+# type would be undefined, so the bytes would not be defined C's), only the
+# surplus-argument warning off (the case with an extra argument is
+# deliberate, p2); a copy with an int passed for %u must be refused for that
+# argument's type (gcc's diagnostic, in the C locale).
+# The Lean side first: StdioRenderFixtureTests, whose trace has both
+# fixtures (lakefile.toml), is up to date with them, so its #guards ran on
+# these bytes.
+# The flags of the strict build (C17 mode, format type errors refused,
+# signedness included, the surplus-argument warning alone off).
+srflags="-std=c17 -O0 -Wformat -Wformat-signedness -Werror=format -Werror=format-signedness -Wno-format-extra-args"
+if ! (cd "$root" && lake --no-build build StdioRenderFixtureTests > "$out/stdio-render-lake.log" 2>&1); then
+  fail "libc: StdioRenderFixtureTests is not built on the current fixtures (lake --no-build build StdioRenderFixtureTests fails); run lake build"
+elif ! gcc -std=c17 -dM -E -x c -include stdio.h /dev/null > "$out/stdio-render-macros.txt" 2> "$out/stdio-render-glibc.log"; then
+  fail "libc: cannot preprocess <stdio.h> with gcc to tell its C library: $(tail -2 "$out/stdio-render-glibc.log" | tr '\n' ' ')"
+elif { grep -q '^#define __GLIBC__ ' "$out/stdio-render-macros.txt"; grc=$?; [ "$grc" -eq 1 ]; }; then
+  echo "SKIP libc: printf's rendering against glibc: this host's gcc builds against a C library that is not glibc (its <stdio.h> defines no __GLIBC__), so its output is not glibc's reference"
+elif [ "$grc" -ne 0 ]; then
+  fail "libc: cannot read gcc's <stdio.h> macros to tell its C library (grep exit $grc)"
+elif ! printf '#include <stdio.h>\n#include <gnu/libc-version.h>\nint main(void) { return puts(gnu_get_libc_version()) < 0; }\n' > "$out/stdio-render-glibc.c" \
+     || ! gcc -std=c17 -o "$out/stdio-render-glibc" "$out/stdio-render-glibc.c" > "$out/stdio-render-glibc.log" 2>&1 \
+     || ! "$out/stdio-render-glibc" > "$out/stdio-render-glibc.out" 2>> "$out/stdio-render-glibc.log" \
+     || ! grep -qE '^[0-9]+\.[0-9]+' "$out/stdio-render-glibc.out"; then
+  fail "libc: gcc's <stdio.h> defines __GLIBC__, but the gnu_get_libc_version probe does not build, run or print a version: $(tail -2 "$out/stdio-render-glibc.log" | tr '\n' ' ')"
+elif ! gcc $srflags -o "$out/stdio-render" "$root/tests/lean/stdio-render.c" > "$out/stdio-render-cc.log" 2>&1; then
+  fail "libc: tests/lean/stdio-render.c does not build with gcc $srflags: $(tail -3 "$out/stdio-render-cc.log")"
+elif ! sed 's/(unsigned)(7u)/(int)(7)/' "$root/tests/lean/stdio-render.c" > "$out/stdio-render-badarg.c" \
+     || cmp -s "$out/stdio-render-badarg.c" "$root/tests/lean/stdio-render.c"; then
+  fail "libc: cannot make the stdio-render copy with an int argument for %u"
+elif LC_ALL=C gcc $srflags -fsyntax-only "$out/stdio-render-badarg.c" > "$out/stdio-render-badarg.log" 2>&1; then
+  fail "libc: gcc $srflags accepts the stdio-render copy with an int argument for %u (C17 7.21.6.1p9): its signedness check is off"
+elif ! grep -qF "expects argument of type 'unsigned int', but argument" "$out/stdio-render-badarg.log"; then
+  fail "libc: the stdio-render copy with an int argument for %u is refused, but not for that argument's type: $(tail -3 "$out/stdio-render-badarg.log")"
+elif ! "$out/stdio-render" > "$out/stdio-render.bin" 2> "$out/stdio-render.err"; then
+  fail "libc: the stdio-render program exits with a failure: $(tail -3 "$out/stdio-render.err")"
+elif ! { od -An -v -tx1 "$out/stdio-render.bin" | tr -d ' \n' > "$out/stdio-render.hex"; } \
+     || ! tr -d '\n' < "$root/tests/lean/stdio-render.out" > "$out/stdio-render.want"; then
+  fail "libc: cannot put the stdio-render output or tests/lean/stdio-render.out in hexadecimal to compare"
+else
+  cmp -s "$out/stdio-render.hex" "$out/stdio-render.want"; crc=$?
+  if [ "$crc" -eq 0 ]; then
+    pass "libc: printf's rendering (Libc.Fmt.render) is glibc's ($(head -1 "$out/stdio-render-glibc.out")) on tests/lean/StdioRender.lean's cases, built as C17 with format type errors refused (an int for %u is)"
+  elif [ "$crc" -eq 1 ]; then
+    fail "libc: printf's rendering differs from glibc's: $(cmp "$out/stdio-render.hex" "$out/stdio-render.want" 2>&1 | head -1)"
+  else fail "libc: cannot compare the stdio-render output with tests/lean/stdio-render.out (cmp exit $crc)"; fi
+fi
+fi # libc
 
 if area link-image; then
 # --- The linked-image check end to end (tests/link-image.sh).
@@ -6917,6 +9846,9 @@ cat > "$out/same-setup.py" <<'PY'
 import sys
 B = b"    # >>> The pinned container: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
 E = b"    # <<< The pinned container (end)."
+# Other markers (the Lake restore's), given as the third and fourth arguments.
+if len(sys.argv) > 3:
+    B, E = sys.argv[3].encode(), sys.argv[4].encode()
 def block(path):
     lines = open(path, "rb").read().split(b"\n")
     b = [k for k, l in enumerate(lines) if l.rstrip(b"\r") == B]
@@ -6953,6 +9885,24 @@ for m in "the marked blocks differ||/$open/{n;s/\$/ x/;}" \
     else fail "workflows: the edit '$edit': exit $wf_rc, '$wf_out', wanted '$want'"; fi
   elif [ "$wf_rc" -eq 0 ]; then pass "workflows: after the same edit '$both' to both files the blocks still match"
   else fail "workflows: the edit '$both' to both: exit $wf_rc, '$wf_out'"; fi
+done
+# nightly.yml's long restores CI's Lake cache read only, with ci.yml's
+# Lake restore step: the marked blocks are the same bytes (same-setup.py,
+# with the Lake restore's markers). The check fails when nightly's block
+# alone differs (a changed key, one line's CRLF ending).
+lb="      # >>> The Lake restore: this block is the same, byte for byte, in ci.yml's build-and-test and nightly.yml's long (tests/run.sh, area workflows)."
+le="      # <<< The Lake restore (end)."
+wf_rc=0; wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$root/.github/workflows/nightly.yml" "$lb" "$le" 2>&1) || wf_rc=$?
+if [ "$wf_rc" -eq 0 ]; then pass "workflows: the Lake restore blocks of ci.yml and nightly.yml are the same bytes"
+else fail "workflows: the Lake restore blocks (exit $wf_rc): $wf_out"; fi
+lopen='^      # >>> The Lake restore'; lclose='^      # <<< The Lake restore'
+for edit in "/$lopen/,/$lclose/s/b70dd3c4c010/000000000000/" "/$lopen/,/$lclose/{/path: .lake/s/\$/\\r/;}"; do
+  sed -e "$edit" "$root/.github/workflows/nightly.yml" > "$out/nightly-edited.yml"
+  wf_rc=0; wf_out=""
+  if cmp -s "$root/.github/workflows/nightly.yml" "$out/nightly-edited.yml"; then wf_rc=2; wf_out="the edit changed nothing"
+  else wf_out=$(python3 -I "$out/same-setup.py" "$root/.github/workflows/ci.yml" "$out/nightly-edited.yml" "$lb" "$le" 2>&1) || wf_rc=$?; fi
+  if [ "$wf_rc" -eq 1 ] && [[ "$wf_out" == *"the marked blocks differ"* ]]; then pass "workflows: the Lake restore edit '$edit' to nightly.yml is caught"
+  else fail "workflows: the Lake restore edit '$edit': exit $wf_rc, '$wf_out'"; fi
 done
 fi # workflows
 
@@ -7202,9 +10152,9 @@ EOF
   elif [ ! -s "$fxo" ]; then fail "lake: the package built, but with no object $fxo"
   elif ! LC_ALL=C readelf -SW "$fxo" 2>&1 | has -E '\] \.note\.vcc\.unit +NOTE '; then fail "lake: the package's object has no .note.vcc.unit NOTE section (not lean-cc's)"
   # The exact set's two code-generation settings together: the note
-  # records the PIC level and the hidden visibility (vcc-unit-8: fields 8
-  # and 10), and the external definitions are hidden.
-  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-8\x00"):].split(b"\x00"); sys.exit(0 if fs[8] == b"pic2" and fs[10] == b"hidden" else 1)' "$fxo" \
+  # records the PIC level and the hidden visibility (vcc-unit-10: fields 9
+  # and 11), and the external definitions are hidden.
+  elif ! python3 -I -c 'import sys; b = open(sys.argv[1], "rb").read(); fs = b[b.index(b"vcc-unit-10\x00"):].split(b"\x00"); sys.exit(0 if fs[9] == b"pic2" and fs[11] == b"hidden" else 1)' "$fxo" \
        || ! LC_ALL=C readelf -sW "$fxo" > "$lk/fx.syms" \
        || ! awk '$8 == "vcc_lake_add" || $8 == "vcc_lake_dot" { print $8, $5, $6 }' "$lk/fx.syms" | sort > "$lk/fx.vis" \
        || [ "$(cat "$lk/fx.vis")" != "$(printf 'vcc_lake_add GLOBAL HIDDEN\nvcc_lake_dot GLOBAL HIDDEN')" ]; then
@@ -7333,11 +10283,15 @@ fi # lake
 # --- The differential and ABI harnesses, quick modes (docs/TESTING.md):
 #     self-tests against gcc and injected faults, and the compiler under
 #     test once it compiles C.
-for h in difftest abi; do
-  area "$h" || continue
-  "$root/tests/$h/quick.sh" > "$out/$h-quick.log" 2>&1; hrc=$?
-  sub_harness "$h quick mode" "$h" "$out/$h-quick.log" "$hrc"
-done
+if area difftest; then
+"$root/tests/difftest/quick.sh" > "$out/difftest-quick.log" 2>&1; hrc=$?
+sub_harness "difftest quick mode" difftest "$out/difftest-quick.log" "$hrc"
+fi # difftest
+
+if area abi; then
+"$root/tests/abi/quick.sh" > "$out/abi-quick.log" 2>&1; hrc=$?
+sub_harness "abi quick mode" abi "$out/abi-quick.log" "$hrc"
+fi # abi
 
 echo "---"; echo "$passes passed, $fails failed${only:+ (areas: $only)}"
 [ "$fails" -eq 0 ]

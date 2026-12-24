@@ -34,18 +34,19 @@ def parse (src : String) : Except String Ast.Program :=
 /-- Every accepted first-slice program that is `Typed` is `Scoped`. -/
 def checkAccept : IO PUnit := do
   let dir : System.FilePath := "tests/intake/accept"
-  let files ← dir.readDir
-  let cs := files.filter (·.path.extension == some "c")
+  -- The C files under `dir`, at any depth: the files lakefile.toml's
+  -- `input_dir` of `dir` hashes (issue #1109), as `LowerTests.cFilesUnder`.
+  let cs ← (← dir.walkDir).filterM fun p => return p.extension == some "c" && !(← p.isDir)
   if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
   let mut n := 0
   for f in cs do
-    let src ← IO.FS.readFile f.path
+    let src ← IO.FS.readFile f
     match parse src with
     | .error _ => pure ()
     | .ok p =>
       if Slice.InSlice p && Typed p then
         n := n + 1
-        unless Scoped p do throw (IO.userError s!"{f.path}: Typed but not Scoped")
+        unless Scoped p do throw (IO.userError s!"{f}: Typed but not Scoped")
   if n == 0 then throw (IO.userError "no Typed program in tests/intake/accept")
 
 #eval checkAccept
@@ -77,7 +78,7 @@ def checkGap : IO PUnit := do
 /-- `x`, an `int` local, read. -/
 def readX : Ast.Expr :=
   let q : Ast.QualType := .mk (.int .int) {} none
-  .mk (.conv .lvalue (.mk (.var (.local "x")) q .lvalue default) false false) q .rvalue default
+  .mk (.conv .lvalue (.mk (.var (.local "x")) q .lvalue default) false false []) q .rvalue default
 
 /-- `0`, an `int` constant: a condition that uses no object. -/
 def zero : Ast.Expr :=
@@ -91,7 +92,7 @@ theorem scS_loops :
       scS [] (.for none (some readX) .null .none), scS [] (.for none none (.expr readX) .none),
       scS ["x"] (.for (some readX) (some readX) (.doWhile (.expr readX) readX) .none)) =
       (false, false, false, false, false, true) := by
-  decide
+  decide +kernel
 
 /-- The controlling expression and the body of a `switch`, and the
 statements of its labels, are scoped (`scS`). -/
@@ -99,13 +100,13 @@ theorem scS_switch :
     (scS [] (.switch readX .null), scS [] (.switch zero (.case 1 1 (.expr readX))),
       scS [] (.switch zero (.default (.expr readX))), scS ["x"] (.switch readX (.default (.expr readX)))) =
       (false, false, false, true) := by
-  decide
+  decide +kernel
 
 /-- The statement of a label is scoped (`scS`). -/
 theorem scS_label :
     (scS [] (.label "L" (.expr readX)), scS ["x"] (.label "L" (.expr readX)), scS [] (.goto "L")) =
       (false, true, true) := by
-  decide
+  decide +kernel
 
 /-- The operand of a builtin is scoped (`scN`). -/
 theorem scN_builtin :

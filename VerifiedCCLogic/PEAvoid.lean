@@ -30,7 +30,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 /-- `k` is an operand of `e`, one the evaluation of a pure expression
 descends into. -/
 inductive Kid : Ast.Expr → Ast.Expr → Prop
-  | conv {k e cst fe ty cat loc} : Kid e (.mk (.conv k e cst fe) ty cat loc)
+  | conv {k e cst fe rp ty cat loc} : Kid e (.mk (.conv k e cst fe rp) ty cat loc)
   | arith₁ {o k a b fe ty cat loc} : Kid a (.mk (.arith o k a b fe) ty cat loc)
   | arith₂ {o k a b fe ty cat loc} : Kid b (.mk (.arith o k a b fe) ty cat loc)
   | cmp₁ {o k a b fe ty cat loc} : Kid a (.mk (.cmp o k a b fe) ty cat loc)
@@ -134,14 +134,16 @@ theorem PE.agree {X : Ctx} {m' m : Mem} {e : Ast.Expr} {r : RExpr} (hp : PE X m 
   | src hg =>
     obtain ⟨hv, hq, hl⟩ := h _ .refl
     refine .src ?_
-    rcases hg with hg | hg | hg | ⟨p, sb, t, l, rfl, hg⟩ | ⟨a, c, i, t, l, rfl, hg⟩
+    rcases hg with hg | hg | hg | ⟨p, sb, t, l, rfl, hg⟩ | ⟨a, c, i, t, l, rfl, hg⟩ | hg
     · exact .inl (by rw [hv]; exact hg)
     · exact .inr (.inl hg)
     · exact .inr (.inr (.inl (by rw [hq]; exact hg)))
     · exact .inr (.inr (.inr (.inl ⟨p, sb, t, l, rfl, by rw [(h p (.kid .refl .deref)).2.1]; exact hg⟩)))
-    · exact .inr (.inr (.inr (.inr ⟨a, c, i, t, l, rfl, by rw [hl]; exact hg⟩)))
+    · exact .inr (.inr (.inr (.inr (.inl ⟨a, c, i, t, l, rfl, by rw [hl]; exact hg⟩))))
+    · exact .inr (.inr (.inr (.inr (.inr hg))))
   | val hp hr => exact .val (by rw [(h _ .refl).1]; exact hp) hr
   | loc hb => exact .loc hb
+  | sloc hb => exact .sloc hb
   | load hp _ ih => exact .load (by rw [(h _ .refl).1]; exact hp) (ih fun e₀ hs => h e₀ (.kid hs .conv))
   | pload hp _ ih => exact .pload (by rw [(h _ .refl).2.1]; exact hp) (ih fun e₀ hs => h e₀ (.kid hs .conv))
   | arith hp _ _ iha ihb =>
@@ -181,13 +183,13 @@ def TAvoid (bx : BlockId) (r : RExpr) : Prop := ∀ t ∈ r.touched, t.blk ≠ b
 /-- Pointer `p` may designate an object of block `b`: its provenance,
 or one of the two of an ambiguous integer-to-pointer conversion. -/
 def PtrIn : Ptr → BlockId → Prop
-  | .blk b' _, b => b' = b
-  | .amb b₁ b₂ _, b => b₁ = b ∨ b₂ = b
+  | .blk b' _ _, b => b' = b
+  | .amb b₁ b₂ _ _, b => b₁ = b ∨ b₂ = b
   | .addr _, _ => False
 
 /-- No lvalue `e` converts (reads) may designate an object of block `bx`. -/
 def LoadsAvoid (X : Ctx) (m : Mem) (bx : BlockId) (e : Ast.Expr) : Prop :=
-  ∀ s cst fe ty cat loc, Sub (.mk (.conv .lvalue s cst fe) ty cat loc) e → ∀ p, locVal X m s = some p →
+  ∀ s cst fe rp ty cat loc, Sub (.mk (.conv .lvalue s cst fe rp) ty cat loc) e → ∀ p, locVal X m s = some p →
     ¬ PtrIn p bx
 
 theorem resolve_norm_in {m : Mem} {p : Ptr} {n al b off : Nat} (h : m.Resolve (m.norm p) n al b off) :
@@ -265,7 +267,7 @@ theorem plug_touched {r r₀ x r' : RExpr} (hp : Plug r r₀ x r') : ∀ t ∈ r
   | pend _ ih => intro t ht; simp only [RExpr.touched] at ht ⊢; exact ih t ht
 
 theorem loadV_blk {m m' : Mem} {c : Chunk} {al : Nat} {b off b' off' : Nat} {v : Val}
-    (h : m.LoadV c al (.blk b off) b' off' m' v) : b' = b := by
+    (h : m.LoadV c al (.blk b off .whole) b' off' m' v) : b' = b := by
   obtain ⟨_, _, h⟩ := h.toLoad
   cases h
   exact (resolve_at_inv (by simpa [Mem.norm] using ‹Mem.Resolve _ _ _ _ _ _›)).1
@@ -278,7 +280,7 @@ theorem PE.not_bitField {X : Ctx} {m : Mem} {e : Ast.Expr} {x : Ast.Expr} {c : C
 read, of an object the lvalue it converts may designate. -/
 theorem red_PE_touched {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X m e r) {x : RExpr} {m' : Mem}
     (hr : Red X r m x m') : ∀ t ∈ x.touched, t ∈ r.touched ∨
-      ∃ s cst fe ty cat loc p, e = .mk (.conv .lvalue s cst fe) ty cat loc ∧ locVal X m s = some p ∧
+      ∃ s cst fe rp ty cat loc p, e = .mk (.conv .lvalue s cst fe rp) ty cat loc ∧ locVal X m s = some p ∧
         PtrIn p t.blk := by
   intro t ht
   have hx := (red_PE h hr).2.1
@@ -292,7 +294,7 @@ theorem red_PE_touched {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} (h : PE X 
       | exact (PE.not_bitField ‹_›).elim
       | (rcases ht with ht | rfl
          · exact .inl ht
-         · exact .inr ⟨_, (PE.loc_inv ‹PE _ _ _ (.loc _ _)›).1, by first | exact loadV_in ‹_› | exact load_in ‹_›⟩)
+         · exact .inr ⟨_, (PE.loc_inv ‹PE _ _ _ (.loc _ _)› (by intros; simp)).1, by first | exact loadV_in ‹_› | exact load_in ‹_›⟩)
 
 /-- **A step keeps the accesses off `bx`**, when no lvalue the
 expression reads designates `bx`. -/
@@ -303,8 +305,8 @@ theorem red_PE_avoid {X : Ctx} {m : Mem} {e : Ast.Expr} {r : RExpr} {bx : BlockI
   intro t ht
   rcases plug_touched hp t ht with h₁ | h₁
   · exact ha t h₁
-  · rcases red_PE_touched h₀ hr t h₁ with h₂ | ⟨s, cst, fe, ty, cat, loc, q, rfl, hq, hin⟩
+  · rcases red_PE_touched h₀ hr t h₁ with h₂ | ⟨s, cst, fe, rp, ty, cat, loc, q, rfl, hq, hin⟩
     · exact ha t (plug_touched_sub hp t h₂)
-    · intro hb; rw [hb] at hin; exact hl s cst fe ty cat loc hs q hq hin
+    · intro hb; rw [hb] at hin; exact hl s cst fe rp ty cat loc hs q hq hin
 
 end VerifiedCC.Logic

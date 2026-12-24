@@ -18,7 +18,7 @@ namespace VerifiedCC.Logic.VaSlots
 open VerifiedCC.C VerifiedCC.C.Mem
 
 @[simp] theorem update_va (m : Mem) (b blk) : (m.update b blk).vaSlots = m.vaSlots := rfl
-@[simp] theorem alloc_va (m : Mem) (n al t v k o r) : (m.alloc n al t v k o r).1.vaSlots = m.vaSlots := rfl
+@[simp] theorem alloc_va (m : Mem) (n al t k o r) : (m.alloc n al t k o r).1.vaSlots = m.vaSlots := rfl
 @[simp] theorem free_va (m : Mem) (b blk) : (m.free b blk).vaSlots = m.vaSlots := rfl
 @[simp] theorem link_va (m : Mem) (i j) : (m.link i j).vaSlots = m.vaSlots := rfl
 @[simp] theorem bumpAmb_va (m : Mem) : m.bumpAmb.vaSlots = m.vaSlots := rfl
@@ -36,7 +36,7 @@ open VerifiedCC.C VerifiedCC.C.Mem
   unfold Mem.setAt; split <;> rfl
 @[simp] theorem setLive_va (m : Mem) (b off x) : (m.setLive b off x).vaSlots = m.vaSlots := rfl
 @[simp] theorem asmKill_va (rs) (m : Mem) : (asmKill rs m).vaSlots = m.vaSlots := rfl
-@[simp] theorem bindExt_va (m : Mem) (s h t k) : (m.bindExt s h t k).vaSlots = m.vaSlots := rfl
+@[simp] theorem recordExt_va (m : Mem) (s h c) : (m.recordExt s h c).vaSlots = m.vaSlots := rfl
 @[simp] theorem recordRet_va (m : Mem) : m.recordRet.vaSlots = m.vaSlots := rfl
 
 end VerifiedCC.Logic.VaSlots
@@ -97,11 +97,12 @@ theorem Mem.LoadChar.va {m m' : Mem} {s al p b off v} (h : LoadChar m s al p b o
   | regLike h₁ _ _ => exact h₁.va
   | undef h₁ _ _ => exact h₁.va
   | pick h₁ _ _ _ => simp [h₁.va]
-theorem Mem.PickAt.va {m m' : Mem} {b off x} (h : PickAt m b off x m') : m'.vaSlots = m.vaSlots := by
+theorem Mem.PickAt.va {m m' : Mem} {b off xs} (h : PickAt m b off xs m') : m'.vaSlots = m.vaSlots := by
   cases h; simp
 theorem Mem.LoadV.va {m m' : Mem} {c al p b off v} (h : LoadV m c al p b off m' v) : m'.vaSlots = m.vaSlots := by
   cases h with
   | char h₁ => exact h₁.va
+  | wide _ _ _ hp h₁ => rw [h₁.va, hp.va]
   | other _ h₁ => exact h₁.va
 theorem Mem.Store.va {m m' : Mem} {c al p v b off} (h : Store m c al p v b off m') : m'.vaSlots = m.vaSlots := by
   cases h; simp
@@ -120,6 +121,11 @@ theorem Mem.ExposeClosure.va {roots} {m m' : Mem} (h : ExposeClosure roots m m')
   induction h with
   | done => rfl
   | step h₁ _ ih => rw [ih, h₁.va]
+theorem Mem.RevealShared.va {m m' : Mem} (h : RevealShared m m') : m'.vaSlots = m.vaSlots := by
+  induction h with
+  | done => rfl
+  | step _ h₁ _ ih => rw [ih, h₁.va]
+  | live _ _ h₁ _ ih => rw [ih, h₁.va]
 theorem VaPtrField.va {m m' : Mem} {bs q} (h : VaPtrField m bs m' q) : m'.vaSlots = m.vaSlots := by
   cases h with
   | dec h₁ => exact h₁.va
@@ -170,7 +176,7 @@ elab "va_close" " [" extra:ident,* "]" : tactic => withMainContext do
     ``Mem.SameObj.va, ``Mem.ZeroPick.va, ``Mem.ExposeFrags.va, ``Mem.RevealPtr.va, ``Mem.RevealFrags.va,
     ``Mem.Decode.va, ``Mem.Load.va, ``Mem.LoadChar.va, ``Mem.PickAt.va, ``Mem.LoadV.va, ``Mem.Store.va,
     ``Mem.Initialise.va, ``Mem.LoadAgg.va, ``Mem.StoreAgg.va, ``Mem.InitAgg.va, ``Mem.ExposeStep.va,
-    ``Mem.ExposeClosure.va, ``VaPtrField.va, ``VaListGet.va, ``VaListGetFp.va, ``Conv.va, ``Mem.BFRead.va, ``Mem.BFWrite.va,
+    ``Mem.ExposeClosure.va, ``Mem.RevealShared.va, ``VaPtrField.va, ``VaListGet.va, ``VaListGetFp.va, ``Conv.va, ``Mem.BFRead.va, ``Mem.BFWrite.va,
     ``Mem.ALoad.va, ``Mem.AStore.va, ``Mem.ARmw.va₁, ``Mem.ARmw.va₂, ``Mem.ACasFail.va, ``Mem.CasWriteBack.va]
   let extra : Array Name ← extra.getElems.mapM fun x => realizeGlobalConstNoOverloadWithInfo x
   let lemmas := lemmas ++ extra
@@ -232,7 +238,7 @@ theorem RedStar.va {X r m r' m'} (h : RedStar X r m r' m') : m'.vaSlots = m.vaSl
 
 theorem ToAbi.va {T cs es m t v m' a} (h : ToAbi T cs es m t v m' a) : m'.vaSlots = m.vaSlots := by
   induction h <;> va_close
-theorem VolAbi.va {T m t v m' a} (h : VolAbi T m t v m' a) : m'.vaSlots = m.vaSlots := by
+theorem VolAbi.va {T es m t v m' a} (h : VolAbi T es m t v m' a) : m'.vaSlots = m.vaSlots := by
   induction h <;> va_close [ToAbi.va]
 theorem ToAbiList.va {T cs es m vs m' as} (h : ToAbiList T cs es m vs m' as) : m'.vaSlots = m.vaSlots := by
   induction h <;> va_close [ToAbi.va]
@@ -249,7 +255,7 @@ set_option maxHeartbeats 4000000 in
 theorem AtomicStep.va {X r m acc r' m'} (h : AtomicStep X r m acc r' m') : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [Red.va, AtomicRMWNew.va, AtomicSame.va]
 
-theorem VolRMW.va {T P r m evs r' m'} (h : VolRMW T P r m evs r' m') : m'.vaSlots = m.vaSlots := by
+theorem VolRMW.va {es : Array LeanCFrontend.Ast.EnumInfo} {T P r m evs r' m'} (h : VolRMW T es P r m evs r' m') : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [VolAbi.va]
 theorem AllocLocals.va {L a m xs a' m' bs} (h : AllocLocals L a m xs a' m' bs) : m'.vaSlots = m.vaSlots := by
   induction h <;> va_close
@@ -261,7 +267,7 @@ theorem ToAbiRet.va {L cs es m t v m' a} (h : ToAbiRet L cs es m t v m' a) : m'.
   cases h <;> va_close [ToAbi.va]
 theorem OfAbiRet.va {L cs es m t a m' v} (h : OfAbiRet L cs es m t a m' v) : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [OfAbi.va]
-theorem VolStep.va {L r m ev r' m'} (h : VolStep L r m ev r' m') : m'.vaSlots = m.vaSlots := by
+theorem VolStep.va {L a r m ev r' m'} (h : VolStep L a r m ev r' m') : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [VolAbi.va]
 theorem AtomicVolStep.va {L a r m ev r' m'} (h : AtomicVolStep L a r m ev r' m') : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [VolAbi.va, AtomicStep.va]

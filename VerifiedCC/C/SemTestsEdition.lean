@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTests
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Tests of the edition-indexed library clauses
@@ -43,6 +44,14 @@ namespace VerifiedCC.C.SemTestsEdition
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTests
 
+/-- An integer's ABI value changes no memory. -/
+private theorem toAbi_int_mem {T : Target} {cs es m t v m' a} (h : ToAbi T cs es m t v m' a) :
+    ∀ n, v = .int n → m' = m := by
+  induction h with
+  | int => intro _ _; rfl
+  | enum _ _ _ ih => exact ih
+  | _ => intro _ hv; cases hv
+
 -- The trace before a step: the tests hold after any.
 variable (log : List Event)
 
@@ -59,7 +68,7 @@ return 0 and `exit` may not be called; under C17, both are
 unconstrained. -/
 def editionSpec : EnvSpec :=
   { contract := fun f =>
-      if f = "f" then { allowed := fun std _ _ _ _ ev => std = .c17 ∨ ev = .extRet (some (.mk 32 0)) [] }
+      if f = "f" then { allowed := fun std _ _ _ _ _ ev => std = .c17 ∨ ev = .extRet (some (.mk 32 0)) [] }
       else if f = "exit" then { pre := fun std _ _ _ => std = .c17 }
       else Contract.any }
 
@@ -127,6 +136,7 @@ theorem main_ret_step (profile : Nat → Profile) (E : EnvSpec) :
       (some (.retOut (some (.mk 32 0)) (fun _ => none))) (.wait [] Mem.empty.recordRet) :=
   .retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    (.done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
       (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb)
 
 /-- Returning from `main` in the C99 unit is a call of `exit` that its
@@ -147,7 +157,7 @@ theorem main_return_c99_no_exit (sp : Nat) (s' : CState) :
 /-- In the C17 unit, the same return calls `exit`. -/
 theorem main_return_c17_calls_exit :
     CStep Lswap editionSpec (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0))
-      (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
+      (.run (.wait [exitFrame (.mk 32 0) actA] { Mem.empty with handoffViews := Mem.empty.sharedView :: Mem.empty.sharedView :: Mem.empty.handoffViews.tail }) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
   .mainRet (main_ret_step log Lswap.profile editionSpec)
     (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
 
@@ -158,12 +168,22 @@ theorem main_return_c17_no_ub (s' : CState) :
   cases h with
   | step hs =>
     cases hs with
-    | retOutUB _ _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
+    | retOutUB _ _ _ _ hno => exact hno ⟨_, _, _, ToAbiRet.withAddrs_none (.val (.int rfl))⟩
     | retOutShareUB _ _ _ _ hno =>
-      exact hno ⟨_, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
+      exact hno ⟨_, _, _, _, ToAbiRet.withAddrs_none (.val (.int rfl)),
+        .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
+    | retOutRefused _ _ _ _ hno =>
+      exact hno ⟨_, _, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb,
+        .done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)⟩
     | retNoreturnUB hn => exact (show ¬ Lswap.NoreturnFn actA.fn by unfold Linked.NoreturnFn; decide) hn
-    | retOutMemShareUB _ hd | retOutMemGone _ hd => cases hd
+    | retOutMemShareUB _ hd | retOutMemGone _ hd | retOutMemRefused _ hd => cases hd
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lswap, actA, Act.start, Profile.base, Profile.ofStd])
+  | mainRetCompUB hs _ =>
+    cases hs with
+    | retOutRefused _ _ _ _ hno =>
+      exact hno ⟨_, _, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb,
+        .done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)⟩
+    | retOutMemRefused _ hd => cases hd
 
 /-- The environment's operations during the call (`Step.envStep`), with
 the same operations: allowed from the C17 unit's call, where the history
@@ -212,6 +232,7 @@ theorem main_return_unit1_c99_ub :
     CStep Lrev editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) none (.run .wrong log) :=
   .mainRetUB (.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
       (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+      (.done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
       (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     (by simp [editionSpec, Lrev, actMain1, Act.start, Profile.ofStd])
 
@@ -229,9 +250,10 @@ def Lrev17 : Linked :=
 
 theorem main_return_unit1_c17_calls_exit :
     CStep Lrev17 editionSpec (.run (.ret (.int 0) .stop actMain1 [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] 0))
-      (.run (.wait [exitFrame (.mk 32 0) actMain1] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
+      (.run (.wait [exitFrame (.mk 32 0) actMain1] { Mem.empty with handoffViews := Mem.empty.sharedView :: Mem.empty.sharedView :: Mem.empty.handoffViews.tail }) (log ++ [.extCall "exit" [.mk 32 0] 0])) :=
   .mainRet (.retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
       (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+      (.done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
       (s := fun _ => none) (fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb))
     (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
 
@@ -241,11 +263,21 @@ theorem main_return_unit1_c17_no_ub (s' : CState) :
   cases h with
   | step hs =>
     cases hs with
-    | retOutUB _ _ _ _ hno => exact hno ⟨_, _, .val (.int rfl)⟩
+    | retOutUB _ _ _ _ hno => exact hno ⟨_, _, _, ToAbiRet.withAddrs_none (.val (.int rfl))⟩
     | retOutShareUB _ _ _ _ hno =>
-      exact hno ⟨_, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
+      exact hno ⟨_, _, _, _, ToAbiRet.withAddrs_none (.val (.int rfl)),
+        .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb⟩
+    | retOutRefused _ _ _ _ hno =>
+      exact hno ⟨_, _, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb,
+        .done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)⟩
     | retNoreturnUB hn => exact (show ¬ Lrev17.NoreturnFn actMain1.fn by unfold Linked.NoreturnFn; decide) hn
-    | retOutMemShareUB _ hd | retOutMemGone _ hd => cases hd
+    | retOutMemShareUB _ hd | retOutMemGone _ hd | retOutMemRefused _ hd => cases hd
   | mainRetUB _ hpre => exact hpre (by simp [editionSpec, Lrev17, actMain1, Act.start, Profile.base, Profile.ofStd])
+  | mainRetCompUB hs _ =>
+    cases hs with
+    | retOutRefused _ _ _ _ hno =>
+      exact hno ⟨_, _, _, _, .val (.int rfl), .done fun _ _ _ hb => by simp [Mem.freeAll, Mem.empty, Cont.scopes] at hb,
+        .done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)⟩
+    | retOutMemRefused _ hd => cases hd
 
 end VerifiedCC.C.SemTestsEdition

@@ -121,6 +121,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
     obtain ⟨hb, hf, hbl, hc⟩ := h
     exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, hbl, hc⟩
   | opUB => trivial
+  | exposeRefused => trivial
   | vol _ _ _ =>
     obtain ⟨hb, hf, hbl, hc⟩ := h
     exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, below_recordEv _ hbl, chain_recordEv _ hc⟩
@@ -130,11 +131,12 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
     have hct := hb _ List.mem_cons_self
     have hbody : BodyOk _ := fun i hi => hb i (List.mem_cons_of_mem _ hi)
     cases hc with
-    | internal _ _ _ _ _ _ hfn hsig _ _ heb =>
+    | internal _ _ _ _ _ _ hfn hsig _ _ _ heb =>
       have hm := funcIn_mem hfn
       refine ⟨fn_ok hok hm heb, hm, ?_, hbody, hf, hbl, hch⟩
       intro x hx
-      show some x.1 = _ ; simp only [Cfg.Act.start]; rw [hsig]; exact hct.2 x hx
+      show some x.1 = _ ; simp only [Cfg.Act.start]; rw [hsig.ret]; exact hct.2 x hx
+    | placeRefused => trivial
     | _ =>
       exact ⟨⟨hbody, hf, hbl, hch⟩, fun _ _ _ _ _ h => by cases h⟩
   | callUB => trivial
@@ -168,6 +170,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
     obtain ⟨-, -, -, hc⟩ := h
     exact ⟨chain_recordEv _ hc, notInt_recordEv _ hni⟩
   | retOutUB => trivial
+  | retOutRefused => trivial
   | retUB => trivial
   | trap => trivial
   | @extRet f args hist rt dst body term a stk m r ops m₁ m₂ v _ _ =>
@@ -175,7 +178,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
     cases dst <;> exact ⟨hb, hf, hbl, hc⟩
   | callIn _ ht _ _ _ heb =>
     obtain ⟨hc, hni⟩ := h
-    obtain ⟨_, _, _, _, _, _, _, _, hfn⟩ := ht
+    obtain ⟨_, _, _, _, _, _, _, _, hfn, -⟩ := ht
     have hm := funcIn_mem hfn
     exact ⟨fn_ok hok hm heb, hm, below_notInt (notInt_recordEv _ hni), chain_recordEv _ hc⟩
   | callInUB => trivial

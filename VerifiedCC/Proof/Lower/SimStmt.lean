@@ -62,6 +62,17 @@ theorem reach_stay {i i' : Nat} {log : List C.Event} {s : C.State} {t' : Lc.Stat
     (hms : MSAt EM ps us fl i' t' s) (hi : i' < i) : ReachAt fl EM ps us E i (s, log) none t' :=
   .inr ⟨i', (s, log), .inr ⟨.refl _, hi⟩, .inl hms⟩
 
+/-- **A refusal of the target** is matched by no C step, at any positive
+index (`MSAt.refused` matches every C state, at the index `0`). -/
+theorem reach_refused {i : Nat} {log : List C.Event} {s : C.State} (hi : 0 < i) :
+    ReachAt fl EM ps us E i (s, log) none .refused :=
+  reach_stay .refused hi
+
+/-- A refusal of the target is matched by silent C steps, at every index. -/
+theorem reach_refused_plus {i : Nat} {log : List C.Event} {s : C.State} {s' : C.State × List C.Event}
+    (h : Plus (C.openLTS (srcL ps) E) (s, log) [] s') : ReachAt fl EM ps us E i (s, log) none .refused :=
+  .inr ⟨0, s', .inl h, .inl .refused⟩
+
 /-- **A step of the loop of a zero initialisation** still to run
 (`StRAt.zeroS`, `ZeroRunS.step`) is matched by no C step, with the smaller
 fuel as the index. -/
@@ -77,12 +88,12 @@ theorem zeroS_next {i N S K a' stk' m' b ty steps k a stk m log l t' P X s n₀ 
           Lc.Step us' E log (.stmt S K a stk m') l (.stmt S' K' { a with temps := ρ' } stk mL') →
           ZeroRunS (a'.ctx us) tgt m N S' K' ρ' mL')
     (hN : N + 1 ≤ i) (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hr : ActRes a'.fn S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     l = none ∧ ReachAt fl EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   subst htgt
   obtain ⟨rfl, S', K', ρ', mL', rfl⟩ := hform us E log a' stk' rfl rfl _ _ h
   have hz := hnext us E log a' stk' rfl rfl _ _ _ _ _ h
-  exact ⟨rfl, reach_stay (.stmt (hA.temps ρ') hX hV (.zeroS hb his hk hz (Nat.le_refl _)) hz.meas_le hstk hd)
+  exact ⟨rfl, reach_stay (.stmt (hA.temps ρ' (hA.stepStk_resTemp hr h)) hX hV (.zeroS hb his hk hz (Nat.le_refl _)) hz.meas_le hstk hd)
     (by omega)⟩
 
 /-- A stuttering step of the target. -/
@@ -92,7 +103,7 @@ def Stutter (S : St) (K : Lc.Cont) : Prop := (∃ a b, S = .seq a b) ∨ (S = .s
 relation reads the target's code only through `cfg`, but for the loop of
 a zero initialisation (`StRAt.zeroS`), whose run covers every step. -/
 theorem stmt_stutter {i S K a' stk' m' s k a stk m log l t'}
-    (hms : MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
+    (hms : MSAt EM ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') (hs : Stutter S K) :
     l = none ∧ ReachAt fl EM ps us E i (.stmt s k a stk m, log) l t' := by
   have hsc := stutter_cfg h hs
@@ -101,7 +112,7 @@ theorem stmt_stutter {i S K a' stk' m' s k a stk m log l t'}
     cases hst with
     | zeroS hb his hk hz hN =>
       cases hz with
-      | step _ _ hform hnext => exact zeroS_next hA hX hV hb his hk rfl hform hnext hN hstk hd h
+      | step _ _ hform hnext => exact zeroS_next hA hX hV hb his hk rfl hform hnext hN hstk hd hlr.1 h
       | done hc' hm' _ =>
         obtain ⟨rfl, S', K', rfl, hc, hm⟩ := hsc
         exact ⟨rfl, reach_stay (.stmt hA hX hV (.init hb his hk (hc.trans hc') hm') (Nat.le_refl _) hstk hd)

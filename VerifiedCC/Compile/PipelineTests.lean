@@ -14,7 +14,7 @@ through `compileUnit`, with the lanes' passes; a unit with a
 slot of size 0, or with a slot aligned to more than 16, fails
 `checkLinearised`. The check reads the back end's premise
 (`Backend.ready`) of the middle end's output, before `progExtra`: for
-every accepted program this test parses (those without `#include`), a
+every accepted program this test parses (those without a preprocessing directive), a
 back end like x86-64's whose premise refuses every unit (`refuseAll`)
 fails `checkLinearised` and `compileWith` with the premise's error
 (`readyError`), even where `progExtra` fails too; and one whose premise
@@ -53,47 +53,50 @@ def readyError {α : Type} : Except CompileError α → Bool
 
 def checkPipeline : IO PUnit := do
   let dir : System.FilePath := "tests/intake/accept"
-  let cs := (← dir.readDir).filter (·.path.extension == some "c")
+  let cs ← Lc.LowerTests.cFilesUnder dir
   if cs.isEmpty then throw (IO.userError s!"no C files in {dir}")
   let mut negatives := 0
   for f in cs do
-    let src ← IO.FS.readFile f.path
-    -- Read without a preprocessor: a program that includes a header is
-    -- the driver's test (`tests/run.sh`).
-    if (src.splitOn "#include").length > 1 then continue
+    let src ← IO.FS.readFile f
+    -- Read without a preprocessor: a program with a line `hasDirective`
+    -- takes for a preprocessing directive is left to the driver's
+    -- harness (`tests/run.sh`, which reads the top-level `*.c` of
+    -- tests/intake/accept only; one nested deeper is tested by neither,
+    -- issue #1130).
+    if Lc.LowerTests.hasDirective src then continue
     match Lc.LowerTests.parse src with
-    | .error e => throw (IO.userError s!"{f.path}: {e}")
+    | .error e => throw (IO.userError s!"{f}: {e}")
     | .ok p₀ =>
       -- Pruned as the driver prunes (`Driver.Frontend`), with an empty
       -- system-header set: a literal the frontend records but folds away
       -- (`sizeof "abc"`) is removed.
       let p := Frontend.Slice.prune (fun _ => false) p₀
       match lower p with
-      | .error e => throw (IO.userError s!"{f.path}: not lowered: {reprStr e}")
+      | .error e => throw (IO.userError s!"{f}: not lowered: {reprStr e}")
       | .ok lc =>
         let g := middle lc
-        unless Backend.X64.Select.ShapeExtra.check g do throw (IO.userError s!"{f.path}: not ShapeExtra")
-        unless progExtra g do throw (IO.userError s!"{f.path}: fails progExtra")
+        unless Backend.X64.Select.ShapeExtra.check g do throw (IO.userError s!"{f}: not ShapeExtra")
+        unless progExtra g do throw (IO.userError s!"{f}: fails progExtra")
         let o : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
-        unless (compileUnit o p).isOk do throw (IO.userError s!"{f.path}: compileUnit fails")
+        unless (compileUnit o p).isOk do throw (IO.userError s!"{f}: compileUnit fails")
         unless readyError (checkLinearised refuseAll g) do
-          throw (IO.userError s!"{f.path}: checkLinearised does not refuse with the premise's error for a back end whose premise refuses the unit")
+          throw (IO.userError s!"{f}: checkLinearised does not refuse with the premise's error for a back end whose premise refuses the unit")
         unless readyError (compileWith refuseAll o p) do
-          throw (IO.userError s!"{f.path}: compileWith does not refuse with the premise's error for a back end whose premise refuses the unit")
+          throw (IO.userError s!"{f}: compileWith does not refuse with the premise's error for a back end whose premise refuses the unit")
         unless (checkLinearised (onlyFor g) g).isOk do
-          throw (IO.userError s!"{f.path}: checkLinearised refuses a unit its back end's premise accepts")
+          throw (IO.userError s!"{f}: checkLinearised refuses a unit its back end's premise accepts")
         unless (compileWith (onlyFor g) o p).isOk do
-          throw (IO.userError s!"{f.path}: compileWith does not pass the middle end's output to the back end's premise")
+          throw (IO.userError s!"{f}: compileWith does not pass the middle end's output to the back end's premise")
         if (checkLinearised (onlyFor g) { g with target := g.target ++ "-other" }).isOk then
-          throw (IO.userError s!"{f.path}: checkLinearised passes a unit its back end's premise refuses")
+          throw (IO.userError s!"{f}: checkLinearised passes a unit its back end's premise refuses")
         if g.funcs.any (!·.slots.isEmpty) then
           negatives := negatives + 1
           if (checkLinearised Backend.x64 (zeroSlots g)).isOk then
-            throw (IO.userError s!"{f.path}: a slot of size 0 passes checkLinearised")
+            throw (IO.userError s!"{f}: a slot of size 0 passes checkLinearised")
           if (checkLinearised Backend.x64 (overAligned g)).isOk then
-            throw (IO.userError s!"{f.path}: a slot aligned to 32 passes checkLinearised")
+            throw (IO.userError s!"{f}: a slot aligned to 32 passes checkLinearised")
           unless readyError (checkLinearised refuseAll (overAligned g)) do
-            throw (IO.userError s!"{f.path}: checkLinearised does not check the back end's premise before progExtra")
+            throw (IO.userError s!"{f}: checkLinearised does not check the back end's premise before progExtra")
   if negatives == 0 then throw (IO.userError "no accepted program has a slot (the negative test did not run)")
 
 #eval checkPipeline
@@ -177,14 +180,14 @@ def freesIn (order : List SlotId) (slots : List SlotDecl := []) : Cfg.Unit :=
   let f : Cfg.Func :=
     { name := { name := "t" }, sig := { params := [], ret := none }, slots,
       dyns := [{ id := 1 }, { id := 2 }], params := [], entry := 0,
-      blocks := [(0, ⟨[], [.dynAlloc 1 n, .dynAlloc 2 n] ++ order.map (fun s => .free [s]), .ret none []⟩)] }
+      blocks := [(0, ⟨[], [.dynAlloc 1 n [n], .dynAlloc 2 n [n]] ++ order.map (fun s => .free [s]), .ret none []⟩)] }
   { target := "", globals := [], decls := [], funcs := [f] }
 
 #guard progExtra (freesIn [1]) && dynOkError (checkLinearised acceptAll (freesIn [1]))
 #guard (checkLinearised acceptAll (freesIn [2])).isOk
 -- The earlier checks win over the dynamic one.
 #guard readyError (checkLinearised refuseAll (freesIn [1]))
-#guard let g := freesIn [1] [{ id := 0, size := 8, align := 32, volatile := [] }]
+#guard let g := freesIn [1] [{ id := 0, size := 8, align := 32 }]
   !progExtra g && !IR.Cfg.DynOk.checkUnit g &&
     match checkLinearised acceptAll g with
     | .error (.internal "pipeline" m) => (m.splitOn "progExtra").length > 1
@@ -266,7 +269,7 @@ def badFrees : Opt.Pass where
   prep g := { unit := g }
   run _ f :=
     let ds : List DynDecl := [{ id := 1 }, { id := 2 }]
-    let b : Cfg.Block := ⟨[], [.dynAlloc 1 (.const 8), .dynAlloc 2 (.const 8), .free [1]], .ret none []⟩
+    let b : Cfg.Block := ⟨[], [.dynAlloc 1 (.const 8) [.const 8], .dynAlloc 2 (.const 8) [.const 8], .free [1]], .ret none []⟩
     let f' : Cfg.Func := { f with dyns := ds, blocks := [(f.entry, b)] }
     if h : f.dyns.length = 2 then .noChange else .changed f' (fun e => h (by rw [← e]; rfl))
   needsSsa := false
@@ -276,5 +279,108 @@ def badFrees : Opt.Pass where
 -- a back end whose premise accepts every unit.
 #guard dynOkError (compileWithPasses [badFrees] acceptAll hideOpts
   (match Lc.LowerTests.parse hideSrc with | .ok p => p | .error _ => default))
+
+/-! ### A temp entry parameter (`Lc.Func.resParam`)
+
+`void *id(void *p) { return p; }` in `Lc`, `p` received in temporary 0
+rather than a slot: the middle end (linearisation, the prune, SSA, the
+passes of the level, the prune) keeps the parameter and returns it, the
+selected code moves the first argument's register into the register it
+returns, and the unit passes the checks and compiles through x86-64's
+back end, at `-O0` and `-O2`, also with every virtual register spilled
+(`spillAll`), where the entry stores `rdi` to its spill slot and the
+return reloads it (allocation coalesces the parameter register with the
+temporary, so this is the prologue's homing; without allocation the
+entry's move is a copy between two spill homes, `idSpilledNC`). Folding
+changes a function with a temp entry parameter and keeps it
+(`idFoldLc`). `Lc.Func.check` and `Cfg.checkFunc` refuse a temp
+entry parameter in a variadic function, and take each alone. -/
+
+def idLc : Lc.Func := { name := ⟨"id", false⟩, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [], resParam := some ⟨.ptr, ⟨0⟩⟩, body := .ret (some ⟨.ptr, .temp ⟨0⟩⟩) }
+
+def idUnit : Lc.Unit := { target := "x86_64-linux", syms := [⟨"id", false⟩], globals := [], decls := [], funcs := [idLc] }
+
+def idOpts (l : OptLevel) : Opts := { deadOpts with optLevel := l }
+
+#guard [OptLevel.O0, .O2].all fun l => (middleAt (idOpts l) idUnit).funcs.map (·.resParam) == [some ⟨.ptr, ⟨0⟩⟩]
+#guard [OptLevel.O0, .O2].all fun l =>
+  let g := middleAt (idOpts l) idUnit
+  (do checkLinearised Backend.x64 g; let _ ← Backend.x64.emit (idOpts l) (Backend.x64.select (idOpts l) g); pure ()).isOk
+
+-- The middle end's output returns the temp entry parameter.
+#guard [OptLevel.O0, .O2].all fun l => (middleAt (idOpts l) idUnit).funcs.all fun f =>
+  match f.block f.entry with
+  | some { term := .ret (some ⟨.ptr, .temp t⟩) _, .. } => f.resParam == some ⟨.ptr, t⟩
+  | _ => false
+
+-- The selected code returns the register its entry moves `paramReg 0`
+-- (the first INTEGER argument's register) into.
+#guard [OptLevel.O0, .O2].all fun l => (Backend.X64.selectFor (idOpts l) (middleAt (idOpts l) idUnit)).funcs.all fun f =>
+  match f.block f.entry with
+  | some { body := [.mov .b64 v (.reg r)], term := .jmp e, .. } =>
+    r == Backend.X64.Select.paramReg 0 && match f.block e.target with
+      | some { term := .ret (some (.b64, v')), .. } => v == v'
+      | _ => false
+  | _ => false
+
+/-- `id`'s assembly with every virtual register spilled. -/
+def idSpilled (l : OptLevel) : Except String String :=
+  match Backend.X64.emit (idOpts l)
+      (Backend.X64.prepare (Backend.X64.selectFor (idOpts l) (middleAt (idOpts l) idUnit))) Backend.X64.spillAll with
+  | .ok o => .ok o.asm.print
+  | .error e => .error (reprStr e)
+
+def hasInfix (s pat : String) : Bool := (s.splitOn pat).length > 1
+
+#guard [OptLevel.O0, .O2].all fun l => match idSpilled l with
+  | .ok a => hasInfix a "movq %rdi, %rax\n\tmovq %rax, (%rsp)" && hasInfix a "movq (%rsp), %rax"
+  | .error _ => false
+
+/-- The same, destructed without register allocation (`Destruct.unit`, no
+coalescing): the parameter register and the temp entry parameter get
+distinct spill homes, and the entry's move (`resMov`) is a copy between
+them. -/
+def idSpilledNC (l : OptLevel) : Except String String :=
+  match Backend.X64.emit (idOpts l)
+      (Backend.X64.Destruct.unit (Backend.X64.selectFor (idOpts l) (middleAt (idOpts l) idUnit))) Backend.X64.spillAll with
+  | .ok o => .ok o.asm.print
+  | .error e => .error (reprStr e)
+
+-- `rdi` to the parameter's home, the copy to the temporary's home, and the
+-- return's reload of that one.
+#guard [OptLevel.O0, .O2].all fun l => match idSpilledNC l with
+  | .ok a => hasInfix a "movq %rdi, %rax\n\tmovq %rax, 176(%rsp)" &&
+    hasInfix a "movq 176(%rsp), %rax\n\tmovq %rax, (%rsp)" && hasInfix a "movq (%rsp), %rax\n\t.cfi_remember_state"
+  | .error _ => false
+
+/-- `idLc`, a variadic definition (`Func.va`, the offsets past its one
+INTEGER parameter); its signature is the definition's (`Sig.va` is the
+call site's mark, so it stays `false`). -/
+def idLcVa : Lc.Func := { idLc with va := some (8, C.vaGpEnd, 0) }
+
+#guard idLc.check && !idLcVa.check &&
+  { idLcVa with resParam := none, va := some (0, C.vaGpEnd, 0), sig := { idLcVa.sig with params := [] } }.check
+
+#guard (middleAt (idOpts .O0) idUnit).funcs.length == 1 && (middleAt (idOpts .O0) idUnit).funcs.all fun F =>
+  Cfg.checkFunc F && !Cfg.checkFunc { F with va := some (8, C.vaGpEnd, 0) } &&
+  Cfg.checkFunc { F with resParam := none, va := some (0, C.vaGpEnd, 0), sig := { F.sig with params := [] } }
+
+/-- `id` with a foldable assignment before its return: `t1 := 1 + 2`. -/
+def idFoldLc : Lc.Func :=
+  { idLc with
+    body := .seq (.instr (.set (⟨1⟩ : Temp .cint) (.bin .add (.const (w := .b32) (s := true) 1) (.const 2))))
+      (.ret (some ⟨.ptr, .temp ⟨0⟩⟩)) }
+
+def idFoldUnit : Lc.Unit := { idUnit with funcs := [idFoldLc] }
+
+-- Folding changes the function (`Result.changed`) and keeps the temp entry
+-- parameter and the return's use of it.
+#guard (middleAt (idOpts .O0) idFoldUnit).funcs.all fun F =>
+  match Opt.fold.run (Opt.fold.prep (middleAt (idOpts .O0) idFoldUnit)) F with
+  | .changed F' _ => F'.resParam == some ⟨.ptr, ⟨0⟩⟩ && F'.blocks.any fun lb => match lb.2.term with
+    | .ret (some ⟨.ptr, .temp t⟩) _ => t.idx == 0
+    | _ => false
+  | _ => false
+#guard (middleAt (idOpts .O2) idFoldUnit).funcs.map (·.resParam) == [some ⟨.ptr, ⟨0⟩⟩]
 
 end VerifiedCC.Compile.PipelineTests

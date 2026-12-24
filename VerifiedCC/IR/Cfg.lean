@@ -56,8 +56,10 @@ inductive Inst where
   -- section 4.2).
   /-- A new instance of the dynamic slot `s` (`Func.dyns`) of
   `vlaBytes n` bytes, as `Lc.Stmt.dynAlloc`: it becomes the slot's
-  current instance and goes at the front of the live list. -/
-  | dynAlloc (s : SlotId) (n : Expr .size)
+  current instance and goes at the front of the live list; its declared
+  type is the slot's template instantiated with the evaluated dimensions
+  `dims` (ruling Q-D). -/
+  | dynAlloc (s : SlotId) (n : Expr .size) (dims : List (Expr .size))
   /-- `x := __builtin_alloca(n)`, as `Lc.Stmt.alloca`: a new block of
   `vlaBytes n` bytes, appended at the end of the live list, after the
   parameters, so that successive `alloca` blocks die in allocation order
@@ -120,6 +122,13 @@ structure Func where
   /-- At entry the parameter slots are allocated and hold the arguments,
   as for `Lc`. -/
   params : List (SlotId × Sty)
+  /-- The temp entry parameter, as `Lc.Func.resParam`: `some x` receives
+  the first argument, before the slot parameters', in the temporary `x`,
+  with no slot or block for it. -/
+  resParam : Option ATemp := none
+  /-- For a variadic definition, its named parameters' initial offsets,
+  as `Lc.Func.va`. -/
+  va : Option (Nat × Nat × Nat) := none
   entry : Label
   blocks : List (Label × Block)
   /-- The presumed source positions of the blocks' code, by label
@@ -143,12 +152,21 @@ def Func.erasePos (f : Func) : Func := { f with pos := [], declPos := none }
 /-- `pos` has the shape of the blocks (`IR/Pos.lean`). -/
 def Func.posAligned (f : Func) : Bool := f.posMisaligned.isNone
 
+/-- The parameters' types, in the order of the arguments: the temp entry
+parameter's (`resTys`), then the slot parameters'. -/
+def Func.paramTys (f : Func) : List Sty := resTys f.resParam ++ f.params.map (·.2)
+
+/-- The arguments the slot parameters bind (`slotArgs`). -/
+def Func.slotArgs {α : Type} (f : Func) (vs : List α) : List α := IR.slotArgs f.resParam vs
+
+@[simp] theorem Func.slotArgs_nil {α : Type} (f : Func) : f.slotArgs ([] : List α) = [] := IR.slotArgs_nil _
+
 /-- The parameters at the ABI boundary: their types, marked as the
 signature marks pointers to functions (`Sig.fnParams`), which a call in
 reads its arguments at. -/
-def Func.abiParams (f : Func) : List AbiTy := abiTys (f.params.map (·.2)) f.sig.fnParams
+def Func.abiParams (f : Func) : List AbiTy := abiTys f.paramTys f.sig.fnParams
 
-@[simp] theorem Func.abiParams_ty (f : Func) : f.abiParams.map (·.ty) = f.params.map (·.2) := abiTys_ty _ _
+@[simp] theorem Func.abiParams_ty (f : Func) : f.abiParams.map (·.ty) = f.paramTys := abiTys_ty _ _
 
 /-- How a foreign symbol is referred to: called directly (`call`, from a
 `call` reference), or its address named in an expression (`addr`, from a

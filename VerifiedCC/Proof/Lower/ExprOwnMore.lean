@@ -27,7 +27,8 @@ matches its own code) and `own_headOK`: at either flag, every head
 matched by `OwnAt` (a member designator's address is `OwnLAt`'s,
 `ownL_step`) other than a combined redex (`CombinedHead`, whose load enters the mid-stage,
 `MidHAt`) and `__builtin_trap()` (whose `trap` statement
-`exprCode_step` takes apart, `RStar.trap`) has `HeadOKAt`; the floating
+`exprCode_step` takes apart, `RStar.trap`) and a volatile access (`hvl`, whose
+`vload`/`vstore` takes a labelled step, `Lc.Step.vol`, or fails, `Lc.Step.volUB`) has `HeadOKAt`; the floating
 heads are `ExprFlt.lean`'s.
 
 Owner: lane A (`Lower.correct`).
@@ -134,8 +135,8 @@ theorem head_of_ready' {fl : Bool} {nd ty ka n va n₁ cc cv n₂ ite rr n'} {s 
       | some b => exact absurd ⟨_, _, .ptrTruth hv.1 ht⟩ hno
 
 /-- **`!e` at its operand's truth value.** -/
-theorem head_logNot {fl : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl (.op (.logNot e) ty [k]))
+theorem head_logNot {fl : Bool} {vo : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl vo (.op (.logNot e) ty [k]))
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]) :
     HeadOKAt L a X G ρ m fl (.op (.logNot e) ty [k]) n s rest (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
@@ -145,8 +146,8 @@ theorem head_logNot {fl : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂
 
 /-! ### A conversion to `_Bool` -/
 
-theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (.conv .toBool e cf fe) ty)
-    (ht : C.truth m w = none) : Wrongs L a (.op (.conv .toBool e cf fe) ty [.val w fp]) m := by
+theorem toBool_wrongs {cf fe : Bool} {rp} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .toBool e cf fe rp) ty)
+    (ht : C.truth m w = none) : Wrongs L a (.op (.conv .toBool e cf fe rp) ty [.val w fp]) m := by
   refine Wrongs.of_nored (inSlice1 rfl hn) ?_
   rintro ⟨r', m', hr⟩
   cases hr with
@@ -161,13 +162,13 @@ theorem toBool_wrongs {cf fe : Bool} {e ty} {w : C.Val} {fp} (hn : C.NodeInSlice
     | cplxToFlt hk | cplxToInt hk | cplxToWide hk => rcases hk with h | h <;> cases h
     | wideToFlt hk => rcases hk with h | h | h <;> cases h
     | fltToWide hk => rcases hk with h | h <;> cases h
-  | convEnumFlt hk => rcases hk with h | h | h <;> cases h
+    | toBoolEnum hk => rcases hk with h | h <;> cases h
 
 /-- **A conversion to `_Bool` at its `set`**, the truth value ready:
 the lowered `(v != 0)`, narrowed to the byte, is C's 0 or 1 (C17
 6.3.1.2). -/
-theorem head_toBoolReady {fl cf fe : Bool} {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n ≤ n₂) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe) ty [.val w fp]) n (.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))) []
+theorem head_toBoolReady {fl cf fe : Bool} {rp} {e ty w fp n cv n₂} (hr : Ready G ρ m w cv) (hn : n ≤ n₂) :
+    HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe rp) ty [.val w fp]) n (.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))) []
       (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨z, b, hz, htz, hw⟩ := hr
   have hb : b = (z != 0) := by rw [truth_int] at htz; cases htz; rfl
@@ -186,11 +187,11 @@ theorem head_toBoolReady {fl cf fe : Bool} {e ty w fp n cv n₂} (hr : Ready G �
     exact valR_set (TyOK.int (by by_cases h0 : z = 0 <;> simp [h0, Sty.IntFits, Bits.n]))
 
 /-- **A conversion to `_Bool` at its operand's truth value.** -/
-theorem head_toBool {fl cf fe : Bool} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
-    (hg : GR L a (.op (.conv .toBool e cf fe) ty [k])) (ht : TRAt Y fl (.op (.conv .toBool e cf fe) ty [k]))
+theorem head_toBool {vo : Bool} {fl cf fe : Bool} {rp} (hA : AtomR X G L a) {e ty k n v n₁ cc cv n₂} {s : St} {rest : List St}
+    (hg : GR L a (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .toBool e cf fe rp) ty [k]))
     (hmr : MRAt X G ρ m fl k n [] (some v) n₁) (hcr : CondRAt fl v n₁ cc cv n₂)
     (hc : s :: rest = cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
+    HeadOKAt L a X G ρ m fl (.op (.conv .toBool e cf fe rp) ty [k]) n s rest (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1) := by
   obtain ⟨-, hg', ht'⟩ := kid1 hg ht
   have hn := nis_of_gr hg (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
   exact head_of_ready' (fun _ _ h => toBool_wrongs hn h) hmr hcr (MRAt.catchUp hA hmr rfl hg' ht') hc
@@ -223,9 +224,9 @@ include hA
 
 /-- **The copy of a `?:`'s chosen operand's value** into the node's
 temporary: C's `Red.valR`. -/
-theorem head_condValRight {fl : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
+theorem head_condValRight {fl : Bool} {vo : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n₄}
     (hg : GR L a (.seqd (.cond cnd x y) ty fp kb))
-    (ht : TRAt Y fl (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
+    (ht : TRAt Y fl vo (.seqd (.cond cnd x y) ty fp kb)) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hmr : MRAt X G ρ m fl kb n₅ [] (some ⟨t, eb⟩) n₃) :
     HeadOKAt L a X G ρ m fl (.seqd (.cond cnd x y) ty fp kb) n (.instr (.set (⟨n₂⟩ : Temp t) eb)) []
       (some ⟨t, .temp ⟨n₂⟩⟩) n₄ := by
@@ -245,8 +246,8 @@ theorem head_condValRight {fl : Bool} {cnd x y ty fp kb n n₂ t n₅ eb n₃ n�
 
 /-- **The truth value of the second operand of `&&` or `||`**: C's
 `Red.logR`. -/
-theorem head_logRight {fl : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb))
-    (ht : TRAt Y fl (.seqd nd ty fp kb))
+theorem head_logRight {fl : Bool} {vo : Bool} {nd ty fp kb n n₂ vb n₃ sb} (hg : GR L a (.seqd nd ty fp kb))
+    (ht : TRAt Y fl vo (.seqd nd ty fp kb))
     (hnd : (∃ x y, nd = .logAnd x y) ∨ ∃ x y, nd = .logOr x y) (hn : n ≤ n₂)
     (hmr : MRAt X G ρ m fl kb (n₂ + 1) [] (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ fl vb sb) :
     HeadOKAt L a X G ρ m fl (.seqd nd ty fp kb) n sb [] (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃ := by
@@ -371,6 +372,12 @@ theorem CopyHeadAt.toMR {fl : Bool} {k n c r n'} (h : CopyHeadAt X G ρ m fl k n
   | agg hk hl he hz => simpa using MRAt.assignAgg hk hl he hz
   | aggOp hk hl he hz => simpa using MRAt.assignAggOp hk hl he hz
 
+theorem VaHeadAt.toMR {fl : Bool} {k n c r n'} (h : VaHeadAt X G ρ m fl k n c r n') :
+    MRAt X G ρ m fl k n c r n' := by
+  cases h with
+  | start h => simpa using MRAt.vaStart h
+  | end_ h => simpa using MRAt.vaEnd h
+
 /-- **A head matches its own code.** -/
 theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') : MRAt X G ρ m fl k n c r n' := by
   cases h with
@@ -378,8 +385,9 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | ptrConv h => exact h.toMR
   | ovf h => exact h.toMR
   | copy h => exact h.toMR
+  | va h => exact h.toMR
   | valSet hv hty hx hx' => exact .valSet hv hty hx hx'
-  | load hl hs hal => simpa using MRAt.load hl hs hal
+  | load hl hs hal hv => simpa using MRAt.load hl hs hal hv
   | ptrToInt h hs => simpa using MRAt.ptrToInt h hs
   | intToPtr h => simpa using MRAt.intToPtr h
   | convInt hck h hs => simpa using MRAt.convInt hck h hs
@@ -397,7 +405,9 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | ptrDiff ha hb hs => simpa using MRAt.ptrDiff ha hb (.inl rfl) hs
   | logRight hnd hn hb hsb => simpa using MRAt.logRight hnd hn hb hsb
   | condValRight hv hn h₅ h₃ hb => simpa using MRAt.condValRight hv hn h₅ h₃ hb
-  | assign hl hs hr hal => simpa using MRAt.assign hl hs hr (.inl rfl) hal
+  | assign hl hs hr hal hv => simpa using MRAt.assign hl hs hr (.inl rfl) hal hv
+  | vload hl hs hal hv hk => simpa using MRAt.vload hl hs hal hv hk
+  | vstore hl hs hr hal hv hk => simpa using MRAt.vassign hl hs hr (.inl rfl) hal hv hk
   | compound hl hr hs₁ hs₂ hal hk har => simpa [compSets] using MRAt.compound hl hr (.inl rfl) hs₁ hs₂ hal hk har
   | ptrCompound hl hr hal hx hvi => simpa using MRAt.ptrCompound hl hr (.inl rfl) hal hx hvi
   | incDec hl hs₁ hs₂ hal hk => simpa [compSets, incEr] using MRAt.incDec hl hs₁ hs₂ hal hk
@@ -413,7 +423,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
   | fcompound hl hr h₁ h₂ hb hal hk ho hy hz => simpa using MRAt.fcompound hl hr (.inl rfl) h₁ h₂ hb hal hk ho hy hz
   | fincDec hl h₁ h₂ hal hk => simpa using MRAt.fincDec hl h₁ h₂ hal hk
 
-/-! ### Every `OwnAt` head but a combined redex and `__builtin_trap()` -/
+/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()` and a volatile access -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
 forms, floating ones included): their load enters the mid-stage
@@ -423,11 +433,16 @@ def CombinedHead : C.RExpr → Prop
   | .op (.ptrIncDec ..) _ _ => True
   | _ => False
 
-/-- **Every head matched by `OwnAt` other than a combined redex and
-`__builtin_trap()` (`s ≠ .trap`) has `HeadOKAt`**, at either flag (a
-member designator's address is `OwnLAt`'s, `ownL_step`). -/
-theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a m) (hg : GR L a k)
-    (ht : TRAt Y fl k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap) :
+/-- **Every head matched by `OwnAt` other than a combined redex,
+`__builtin_trap()` (`s ≠ .trap`) and a volatile access (`hvl`: its step is
+a labelled `Lc.Step.vol` when the access succeeds, else `Lc.Step.volUB`,
+which `exprCode_volStep` matches, including C's undefined or silent
+failure when its own checks fail) has
+`HeadOKAt`**, at either flag (a member designator's
+address is `OwnLAt`'s, `ownL_step`). -/
+theorem own_headOK {fl : Bool} {vo : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s rest r n'} (henv : NodeEnv X G L a k m) (hg : GR L a k)
+    (ht : TRAt Y fl vo k) (ho : OwnAt X G ρ m fl k n (s :: rest) r n') (hnc : ¬ CombinedHead k) (hh : s ≠ .trap)
+    (hvl : ∀ i, s = .instr i → Cfg.isVol i = false := by intro _ h; cases h; rfl) :
     HeadOKAt L a X G ρ m fl k n s rest r n' := by
   have hA := henv.atom
   have hT : X.T = L.target := hA.T.trans henv.T.symm
@@ -437,10 +452,12 @@ theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s re
   | ptrConv h => subst hc; exact head_steps (hP.ptrConv fl) henv hg ht h
   | ovf h => subst hc; exact head_steps (hP.ovf fl) henv hg ht h
   | copy h => subst hc; exact head_steps (hP.copy fl) henv hg ht h
+  | va h => subst hc; exact head_steps (hP.va fl) henv hg ht h
   | valSet hv hty hx hx' =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_valSet hv hty hx hx'
-  | load hl hs hal =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_load hA hP hT henv.T henv.minv henv.pos henv.novol hg ht hl hs hal
+  | load hl hs hal hv =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc
+    exact head_load hA hP hT henv.T henv.minv henv.pos henv.volAcc hg ht hl hs hal hv
   | ptrToInt h hs =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_ptrToInt hA hT hg ht h hs
   | intToPtr h =>
@@ -472,8 +489,9 @@ theorem own_headOK {fl : Bool} {fl₀ : Bool} (hP : StepPartsAt fl₀) {k n s re
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_logRight hA hg ht hnd hn hb hsb
   | condValRight _ hn h₅ h₃ hb =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_condValRight hA hg ht hn h₅ h₃ hb
-  | assign hl hs hr hal =>
-    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_assign hA hP hT henv.T henv.novol hg ht hl hs hr hal
+  | vload | vstore => simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; cases hvl _ rfl
+  | assign hl hs hr hal hv =>
+    simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_assign hA hP hT henv.T henv.volAcc hg ht hl hs hr hal hv
   | compound | ptrCompound | incDec | ptrIncDec | fcompound | fincDec => exact (hnc trivial).elim
   | call =>
     simp only [List.cons.injEq] at hc; obtain ⟨rfl, rfl⟩ := hc; exact head_call

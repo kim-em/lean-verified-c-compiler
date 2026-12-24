@@ -4,7 +4,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Compile.Error
 import VerifiedCC.Compile.BitOps
+import VerifiedCC.Compile.ConstCover
 import VerifiedCC.Compile.Overflow
+import VerifiedCC.Compile.PadMask
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCCSpec.Frontend.Typed
@@ -12,6 +14,7 @@ import VerifiedCC.Frontend.CallTypeFacts
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.IR.Lc
 import VerifiedCC.Compile.LowerPos
+import VerifiedCCSpec.C.Varargs
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCCSpec.C.Step
 
@@ -38,6 +41,18 @@ parentheses, `docs/C-SEMANTICS.md`):
   temporary, a constant, a slot or symbol address, or null. Nodes with no
   value of their own (decays, `&`, `*`, conversions between identical
   pointer types, casts to `void`) produce no instruction.
+* **Volatile accesses.** An access through a volatile-qualified lvalue
+  is a volatile access, whatever object the lvalue designates
+  (`C.VolStep`, `C.VolRMW`; `loadI`, `storeI`): `vload` for its lvalue
+  conversion (a discarded `v;` too), `vstore` for a simple assignment,
+  and for a compound assignment or `++`/`--` a `vload` and a `vstore`, in
+  decision 26's order (the right operand, the read, the computation, the
+  write). Only of an integer or a pointer to an object (`volOk`): a
+  volatile floating, structure, union or function-pointer access, a
+  floating compound assignment to a volatile lvalue, or a compound
+  assignment or `++`/`--` of a volatile `_Bool`, is an internal error.
+  The initialisation of a volatile scalar subobject of an automatic
+  object is a `vstore` too (`initI`, `C.Step.initVol`).
 * **Conversions** between integer types are `Expr.conv` (`C.convInt`),
   even between identical types, so that the lowered value is the C
   value exactly.
@@ -66,7 +81,8 @@ parentheses, `docs/C-SEMANTICS.md`):
   by its position among the function's parameters and locals (the
   frontend makes their names unique); each C block is a `scope` of its
   objects, in the order the C semantics allocates them (`AllocLocals`),
-  read-only for a `const` object (`localKind`, `SlotDecl.writable`).
+  `object true` with its declared type, which says which bits are
+  `const` (`C.Block.ConstAt`).
   Initialisations are `init`s (`Mem.Initialise`, also into a `const`
   object) of the object or its element (`Step.initStore`); zero
   initialisation is `init`s of integer zeros of the element size
@@ -214,28 +230,122 @@ def sigOf? (T : Target) (f : FunType) (floats : Bool := false) : Option Sig := d
   | .void => pure { params := ps, ret := none, fnParams := fns }
   | t => pure { params := ps, ret := some (← styOf? T t floats), fnParams := fns, fnRet := isFnPtr t }
 
+/-- The C types of a call's trailing arguments through the function type
+`fty`, past its named parameters, for a variadic prototype `fty`
+(`Sig.vaTys`): what `C.CallStep.internalVa` records for each variadic
+argument (`C.vaArgsOf`); none for any other type (a call through it
+enters no variadic definition: the types would not be compatible, C17
+6.7.6.3p15). -/
+def vaTysOf (fty : FunType) (args : Array Expr) : List CType :=
+  if fty.prototyped && fty.variadic then (args.toList.drop fty.params.length).map (·.ty.ty) else []
+
+/-- A call through the function type `fty` is through a variadic
+prototype (`Sig.va`). -/
+def vaCallOf (fty : FunType) : Bool := fty.prototyped && fty.variadic
+
+/-- A definition's variadic record (`Lc.Func.va`): for a variadic one,
+the initial `gp_offset`, `fp_offset` and overflow offset past its named
+parameters, as `C.CallStep.internalVa` computes them (`C.vaFixed` at the
+types they are passed at, `Param.incoming`); `none` for any other. -/
+def vaOf (f : FunctionDecl) (body : FunctionBody) : Except CompileError (Option (Nat × Nat × Nat)) :=
+  if f.type.variadic then
+    match C.vaFixed LeanCFrontend.Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) with
+    | some r => pure (some r)
+    | none => .error (.internal "lower" s!"the variadic function '{f.name}' has a named parameter with no psABI class")
+  else pure none
+
 def sigOf (T : Target) (f : FunType) (floats : Bool := false) : LM Sig :=
   match sigOf? T f floats with
   | some s => pure s
   | none => fail "a function type outside the lowering's scalar types"
 
 /-- How a read through an lvalue of type `q` reads (`Instr.load`,
-`LoadKind`): a character read (`C.Mem.LoadV`: its chunk is a one-byte
-integer's, which a `_Bool`'s is not), a read of a pointer to a function
-type (its chunk is `C.Chunk.fnPtr`, which the IR type `ptr` does not
-give), or a plain read. -/
-def readKind (T : Target) (q : QualType) : LoadKind :=
-  match C.accessOf T q with
-  | some (.int 1 _, _) => .char
+`LoadKind`): a read that may pick an indeterminate byte (`LoadKind.char`,
+`C.Mem.LoadV`: its chunk picks, `C.Chunk.picks`, a one-byte
+integer's, which a `_Bool`'s is not, or a wide one, `C.Chunk.wide`),
+a read of a pointer to a function type (its chunk is `C.Chunk.fnPtr`,
+which the IR type `ptr` does not give), or a plain read. -/
+def readKind (T : Target) (es : Array EnumInfo) (q : QualType) : LoadKind :=
+  match C.accessOf T es q with
   | some (.fnPtr, _) => .fnPtr
-  | _ => .plain
+  | some (c, _) => if c.picks then .char else .plain
+  | none => .plain
 
 /-- The alignment of an access through an lvalue of type `q`
 (`C.accessOf`). -/
-def alignOfQ (T : Target) (q : QualType) : LM Nat :=
-  match C.alignOf T q.ty with
+def alignOfQ (T : Target) (es : Array EnumInfo) (q : QualType) : LM Nat :=
+  match C.alignOf T es q.ty with
   | some a => pure a
   | none => fail "an access of a type with no alignment"
+
+-- Volatile part (c), c-2a-iii: an access through a volatile-qualified
+-- lvalue is a volatile access, whatever object it designates (C17
+-- 5.1.2.3p6, 6.7.3p7; `C.VolStep` keys on the lvalue's type).
+
+/-- Whether a volatile access of IR type `t`, read as `k`, is one the
+lowering makes: an integer or a pointer to an object. A floating one is
+refused (#1004 is undecided), and so is one of a pointer to a function
+(its chunk, `C.Chunk.fnPtr`, is not the IR type's). -/
+def volOk : Sty → LoadKind → Bool
+  | .flt _, _ => false
+  | _, .fnPtr => false
+  | _, _ => true
+
+/-- The read `x := *a`, read as `k`: `vload` through a volatile lvalue
+(`vol`; `C.VolStep.load`), else `load`. -/
+def ldInstr {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : LoadKind) (vol : Bool) : Instr :=
+  if vol then .vload x a al k else .load x a al k
+
+/-- The store `*a := v`: `vstore` through a volatile lvalue (`vol`;
+`C.VolStep.store`), else `store`. -/
+def stInstr {t : Sty} (a : Expr .ptr) (v : Expr t) (al : Nat) (vol : Bool) : Instr :=
+  if vol then .vstore a v al else .store a v al
+
+/-- A `_Bool` type. -/
+def isBoolQ (q : QualType) : Bool :=
+  match q.ty with
+  | .int .bool => true
+  | _ => false
+
+/-- The read `x := *a` through an lvalue of type `q`, read as `k`
+(`ldInstr`), refused if volatile outside `volOk`. The read of a
+read-modify-write (`rmw`) is also refused through a volatile `_Bool`:
+the integer read-modify-writes convert back by narrowing, not by
+`toBool` (the slice keeps `_Bool` out of them, `Slice.notBoolTy`). -/
+def loadI {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : LoadKind) (q : QualType)
+    (rmw : Bool := false) : LM Unit :=
+  if q.quals.volatile && !volOk t k then fail "a volatile access outside the lowering's scalar types"
+  else if q.quals.volatile && rmw && isBoolQ q then
+    fail "a volatile read-modify-write of a _Bool"
+  else emitI (ldInstr x a al k q.quals.volatile)
+
+/-- The store `*a := v` through an lvalue of type `q` (`stInstr`),
+refused if volatile outside `volOk`. -/
+def storeI {t : Sty} (T : Target) (es : Array EnumInfo) (a : Expr .ptr) (v : Expr t) (al : Nat) (q : QualType) : LM Unit :=
+  if q.quals.volatile && !volOk t (readKind T es q) then fail "a volatile access outside the lowering's scalar types"
+  else emitI (stInstr a v al q.quals.volatile)
+
+/-- The initialisation `*a := v` of (a scalar subobject of) an automatic
+object (C17 6.7.9p11): `vstore` into a volatile subobject (`vol`;
+`C.Step.initVol`, a volatile write with its event: the profile's
+C17 6.7.3p8 choice that it is an access, evaluated as 5.1.2.3p6
+requires), else `init` (`C.Step.initV`). The `vstore` checks
+writability (`Mem.Store`, where `init` makes `Mem.Initialise`), so it
+is wrong for a `const volatile` object, which C17 lets be initialised;
+for a type `volOk` admits (`const volatile int x = 3`) the lowering emits
+it regardless (`initI` refuses the others, `const volatile double`
+among them), and only the intake's refusal
+of `const volatile` automatic objects (`Slice.checkLocal`, and R2 of the
+third flip, docs/design/VOLATILE.md) keeps such an object from reaching
+it. -/
+def initInstr {t : Sty} (a : Expr .ptr) (v : Expr t) (al : Nat) (vol : Bool) : Instr :=
+  if vol then .vstore a v al else .init a v al
+
+/-- The initialisation `*a := v` of a subobject of type `q`
+(`initInstr`), refused if volatile outside `volOk`, as `storeI`. -/
+def initI {t : Sty} (T : Target) (es : Array EnumInfo) (a : Expr .ptr) (v : Expr t) (al : Nat) (q : QualType) : LM Unit :=
+  if q.quals.volatile && !volOk t (readKind T es q) then fail "a volatile initialisation outside the lowering's scalar types"
+  else emitI (initInstr a v al q.quals.volatile)
 
 /-- An expression of type `t`. -/
 def asTy (t : Sty) (e : AExpr) : LM (Expr t) :=
@@ -406,11 +516,38 @@ def memberWhole (cs : Array Ast.Composite) (c : Nat) : Option Nat :=
 
 /-! ### Expressions -/
 
-/-- What lowering an expression needs: the target, the unit (for symbol
-linkage) and the function's objects, as slots. -/
+/-- **What the lowering of a function reads from its unit**: the tables
+of structures and unions, of enumerations and of string literals, and
+each name's linkage (`C.declLinkage`). Nothing else of the unit (its
+globals' definition status, initialisers or common flag, say) reaches a
+lowered function, so units with one view lower each function alike
+(`Program.view`): a rewrite of a unit's globals that keeps each name's
+`C.declLinkage` (its first entry's linkage; keeping every entry's name
+and linkage in place does) keeps its functions' lowerings, by
+`congrArg`. -/
+structure UnitView where
+  composites : Array Composite
+  enums : Array EnumInfo
+  strings : Array StringData
+  linkage : String → Option Linkage
+
+instance : Inhabited UnitView := ⟨{ composites := #[], enums := #[], strings := #[], linkage := fun _ => none }⟩
+
+/-- The view of a unit that its functions' lowering reads (`UnitView`). -/
+def _root_.LeanCFrontend.Ast.Program.view (P : Program) : UnitView :=
+  { composites := P.composites, enums := P.enums, strings := P.strings, linkage := C.declLinkage P }
+
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_composites (P : Program) : P.view.composites = P.composites := rfl
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_enums (P : Program) : P.view.enums = P.enums := rfl
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_strings (P : Program) : P.view.strings = P.strings := rfl
+@[simp] theorem _root_.LeanCFrontend.Ast.Program.view_linkage (P : Program) : P.view.linkage = C.declLinkage P := rfl
+
+/-- What lowering an expression needs: the target, the view of the unit
+(its tables and its symbols' linkage, `UnitView`) and the function's
+objects, as slots. -/
 structure ECtx where
   T : Target
-  P : Program
+  P : UnitView
   /-- The slot of each automatic object, by the frontend's unique name. -/
   slotOf : String → Option SlotId
   /-- The number of each label of the function (`labs`, in source order
@@ -419,7 +556,7 @@ structure ECtx where
 
 /-- The reference to global `s` of the unit, with its linkage. -/
 def symRef (X : ECtx) (s : String) : LM SymRef :=
-  match C.declLinkage X.P s with
+  match X.P.linkage s with
   | some l => pure ⟨s, l != .external⟩
   | none => fail s!"the symbol '{s}' is not declared"
 
@@ -454,28 +591,28 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     | .flt .f32, .binary32 b => pure (some ⟨.flt .f32, .fconst (f := .f32) b⟩)
     | .flt .f64, .binary64 b => pure (some ⟨.flt .f64, .fconst (f := .f64) b⟩)
     | _, _ => fail "a floating constant of another format than its type's"
-  | .conv .lvalue e _ _, fl => do
+  | .conv .lvalue e _ _ _, fl => do
     let a ← lvalue X e fl
     let t ← styOf X.T ty fl
-    let al ← alignOfQ X.T e.ty
+    let al ← alignOfQ X.T X.P.enums e.ty
     let x ← fresh t
-    emitI (.load x a al (readKind X.T e.ty))
+    loadI x a al (readKind X.T X.P.enums e.ty) e.ty
     pure (some ⟨t, .temp x⟩)
-  | .conv .arrayDecay e _ _, fl | .conv .functionDecay e _ _, fl => do
+  | .conv .arrayDecay e _ _ _, fl | .conv .functionDecay e _ _ _, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
-  | .conv .toVoid e _ _, fl => do
+  | .conv .toVoid e _ _ _, fl => do
     let _ ← rvalue X e fl
     pure none
-  | .conv .nullToPointer e _ _, fl => do
+  | .conv .nullToPointer e _ _ _, fl => do
     -- A pointer operand (a null pointer constant of pointer type) is
     -- kept, as the C semantics keeps it (`Conv.nullPtr`); any other gives
     -- the null pointer (`Conv.nullInt`: the integer must be 0).
     match ← rvalue X e fl with
     | some ⟨.ptr, p⟩ => pure (some ⟨.ptr, p⟩)
     | _ => pure (some ⟨.ptr, .null⟩)
-  | .conv .pointerToPointer e _ _, fl => do
+  | .conv .pointerToPointer e _ _ _, fl => do
     pure (some ⟨.ptr, ← asTy .ptr (← needVal (← rvalue X e fl))⟩)
-  | .conv .pointerToInt e _ _, fl => do
+  | .conv .pointerToInt e _ _ _, fl => do
     let p ← asTy .ptr (← needVal (← rvalue X e fl))
     match ← styOf X.T ty fl with
     | .int w s =>
@@ -484,19 +621,19 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       pure (some ⟨.int w s, .temp x⟩)
     | .ptr => fail "a pointer-to-integer conversion to a pointer"
     | .flt _ => fail "a pointer-to-integer conversion to a floating type"
-  | .conv .intToPointer e _ _, fl => do
+  | .conv .intToPointer e _ _ _, fl => do
     let ⟨_, _, v⟩ ← asInt (← needVal (← rvalue X e fl))
     let x ← fresh .ptr
     emitI (.intToPtr x v)
     pure (some ⟨.ptr, .temp x⟩)
-  | .conv .toBool e _ _, fl => do
+  | .conv .toBool e _ _ _, fl => do
     -- `(v != 0)` as a `_Bool` (`C.Conv.toBool`): as `!`, on the truth
     -- value of an integer, a pointer or a floating value (`condOf`).
     let v ← needVal (← rvalue X e fl)
     let ⟨_, _, c⟩ ← condOf v fl
     some <$> setFresh ⟨.int .b8 false, .conv (.cmp .ne c (constOf _ _ 0))⟩
-  | .conv .toTransparentUnion _ _ _, _ => fail "a conversion to a transparent union"
-  | .conv _ e _ _, false => do
+  | .conv .toTransparentUnion _ _ _ _, _ => fail "a conversion to a transparent union"
+  | .conv _ e _ _ _, false => do
     -- Integer to integer: promotions, usual arithmetic conversions,
     -- default argument promotions, assignment conversions and casts;
     -- or a cast of a pointer to its own type (`Slice.identityPtrCast`),
@@ -506,7 +643,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     match v.1, t with
     | .ptr, .ptr => pure (some v)
     | _, _ => some <$> convFresh t v
-  | .conv _ e _ _, true => do
+  | .conv _ e _ _ _, true => do
     -- As without `floats`, and the conversions involving a floating
     -- type (`fltConvFresh`); one to `_Bool` is `toBool`, never these.
     let v ← needVal (← rvalue X e true)
@@ -637,56 +774,62 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     match l.ty.ty with
     | .composite k =>
       match r with
-      | .mk (.conv .lvalue e _ _) _ _ _ =>
+      | .mk (.conv .lvalue e _ _ _) _ _ _ =>
         -- A structure assignment (`Red.loadAgg` of `e`, then
         -- `Red.assignAgg`): the two addresses, then a `copy` of the
-        -- structure's bytes. The structure has no padding (`Slice.copyOk`,
-        -- which the intake checks too), so the store keeps them as they
-        -- are (`PadStore`). No value: the slice admits it only where its
+        -- structure's bytes that writes zero at its padding bytes
+        -- (`aggPad`), one of the stores `PadStore` allows (C17
+        -- 6.2.6.1p6). No value: the slice admits it only where its
         -- value is discarded.
-        if Frontend.Slice.copyOk X.P.composites k then do
+        -- Not of a volatile structure or union (a volatile access of an
+        -- aggregate is outside the lowering).
+        if l.ty.quals.volatile || e.ty.quals.volatile then fail "a volatile structure or union assignment" else
+        if Frontend.Slice.copyOk X.P.composites X.P.enums k then do
           let a ← lvalue X l fl
           let b ← lvalue X e fl
-          match C.objSize X.T X.P.composites l.ty.ty with
+          match C.objSize X.T X.P.composites X.P.enums l.ty.ty with
           | some n =>
-            emitI (.copy a b n)
+            emitI (.copy a b n (aggPad X.T X.P.composites X.P.enums k n))
             pure none
-          | none => fail "a structure assignment of unknown size"
-        else fail "a structure assignment of a structure the slice does not copy"
-      | _ => fail "a structure assignment from a value that is not an lvalue"
+          | none => fail "a structure or union assignment of unknown size"
+        else fail "a structure or union assignment of a type the slice does not copy"
+      | _ => fail "a structure or union assignment from a value that is not an lvalue"
     | _ => do
       let a ← lvalue X l fl
       let t ← styOf X.T l.ty fl
       let v ← asTy t (← needVal (← rvalue X r fl))
-      emitI (.store a v (← alignOfQ X.T l.ty))
+      storeI X.T X.P.enums a v (← alignOfQ X.T X.P.enums l.ty) l.ty
       pure (some ⟨t, v⟩)
   | .compoundAssign op k l r ct _ _ _, false => do
     let a ← lvalue X l
     let vr ← needVal (← rvalue X r)
     let tl ← styOf X.T l.ty
     let tc ← styOf X.T ct
-    let al ← alignOfQ X.T l.ty
+    let al ← alignOfQ X.T X.P.enums l.ty
     let x ← fresh tl
-    emitI (.load x a al (readKind X.T l.ty))
+    loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let z ← setFresh (← arithExpr op y vr)
     let z' ← convFresh tl z
-    emitI (.store a z'.2 al)
+    storeI X.T X.P.enums a z'.2 al l.ty
     pure (some z')
   | .compoundAssign op k l r ct _ _ _, true => do
     let a ← lvalue X l true
     let vr ← needVal (← rvalue X r true)
     let tl ← styOf X.T l.ty true
     let tc ← styOf X.T ct true
-    let al ← alignOfQ X.T l.ty
+    let al ← alignOfQ X.T X.P.enums l.ty
     let x ← fresh tl
-    emitI (.load x a al (readKind X.T l.ty))
+    loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
     match tc with
     -- Computed in a floating type (`Red.fcompound`): `l`'s value to the
     -- computation type, `farith`, and back to `l`'s type, never `_Bool`
     -- (the intake keeps it out; its conversion back would be `toBool`).
     | .flt f =>
+      -- Not of a volatile lvalue: `C.VolRMW` has no floating form
+      -- (`Red.fcompound` takes a non-volatile lvalue only; #1004).
+      if l.ty.quals.volatile then fail "a volatile compound assignment in a floating type" else
       match l.ty.ty with
       | .int .bool => fail "a floating compound assignment to a _Bool"
       | _ =>
@@ -699,7 +842,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
           let z ← fresh (.flt f)
           emitI (.farith z o ey er)
           let z' ← fltConvFresh tl ⟨.flt f, .temp z⟩
-          emitI (.store a z'.2 al)
+          storeI X.T X.P.enums a z'.2 al l.ty
           pure (some z')
         | none => fail "a floating compound assignment other than + - * /"
     | _ =>
@@ -707,38 +850,38 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       checkKind X.T k tc
       let z ← setFresh (← arithExpr op y vr)
       let z' ← convFresh tl z
-      emitI (.store a z'.2 al)
+      storeI X.T X.P.enums a z'.2 al l.ty
       pure (some z')
   | .ptrCompoundAssign l i sz sub, fl => do
     let a ← lvalue X l fl
     let vi ← needVal (← rvalue X i fl)
-    let al ← alignOfQ X.T l.ty
+    let al ← alignOfQ X.T X.P.enums l.ty
     let q ← fresh .ptr
-    emitI (.load q a al .plain)
+    loadI q a al .char l.ty
     let q' ← ptrAddFresh (.temp q) vi sz sub
-    emitI (.store a q' al)
+    storeI X.T X.P.enums a q' al l.ty
     pure (some ⟨.ptr, q'⟩)
   | .incDec pre inc l k ct _, false => do
     let a ← lvalue X l
     let tl ← styOf X.T l.ty
     let tc ← styOf X.T ct
-    let al ← alignOfQ X.T l.ty
+    let al ← alignOfQ X.T X.P.enums l.ty
     let x ← fresh tl
-    emitI (.load x a al (readKind X.T l.ty))
+    loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
     let y ← convFresh tc ⟨tl, .temp x⟩
     checkKind X.T k tc
     let ⟨w, s, ey⟩ ← asInt y
     let r ← setFresh ⟨.int w s, .bin (if inc then .add else .sub) ey (constOf w s 1)⟩
     let r' ← convFresh tl r
-    emitI (.store a r'.2 al)
+    storeI X.T X.P.enums a r'.2 al l.ty
     pure (some (if pre then r' else ⟨tl, .temp x⟩))
   | .incDec pre inc l k ct _, true => do
     let a ← lvalue X l true
     let tl ← styOf X.T l.ty true
     let tc ← styOf X.T ct true
-    let al ← alignOfQ X.T l.ty
+    let al ← alignOfQ X.T X.P.enums l.ty
     let x ← fresh tl
-    emitI (.load x a al (readKind X.T l.ty))
+    loadI x a al (readKind X.T X.P.enums l.ty) l.ty (rmw := true)
     match tl with
     -- On a floating object (`Red.fincDec`): `x ± 1.0` in its format,
     -- stored; the value is the new or the old one.
@@ -748,7 +891,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
         let ex ← asTy (.flt f) ⟨tl, .temp x⟩
         let r ← fresh (.flt f)
         emitI (.farith r (if inc then .add else .sub) ex (fltOneE f))
-        emitI (.store a (.temp r) al)
+        storeI X.T X.P.enums a (.temp r) al l.ty
         pure (some (if pre then ⟨.flt f, .temp r⟩ else ⟨.flt f, ex⟩))
       else fail "'++' or '--' of a floating object in another type"
     | _ =>
@@ -757,34 +900,49 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
       let ⟨w, s, ey⟩ ← asInt y
       let r ← setFresh ⟨.int w s, .bin (if inc then .add else .sub) ey (constOf w s 1)⟩
       let r' ← convFresh tl r
-      emitI (.store a r'.2 al)
+      storeI X.T X.P.enums a r'.2 al l.ty
       pure (some (if pre then r' else ⟨tl, .temp x⟩))
   | .ptrIncDec pre inc l sz, fl => do
     let a ← lvalue X l fl
-    let al ← alignOfQ X.T l.ty
+    let al ← alignOfQ X.T X.P.enums l.ty
     let q ← fresh .ptr
-    emitI (.load q a al .plain)
+    loadI q a al .char l.ty
     let q' ← fresh .ptr
     emitI (.ptrAdd q' (.temp q) (constOf .b64 true (if inc then 1 else -1)) sz none)
-    emitI (.store a (.temp q') al)
+    storeI X.T X.P.enums a (.temp q') al l.ty
     pure (some ⟨.ptr, .temp (if pre then q' else q)⟩)
   | .call fn args fty _, fl => do
     let callee ← match fn with
-      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _) _ _ _ => do
+      | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ => do
         pure (Callee.direct (← symRef X f))
       | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
     let vs ← rvalueArgs X args fl
     -- A variadic call passes its trailing arguments at their own types
-    -- (`Slice.callType`).
+    -- (`Slice.callType`), and records their C types, which a variadic
+    -- definition of the units it enters records for each slot
+    -- (`Sig.vaTys`, `IR.VaEntry`, `vaTysOf`).
     let sig ← sigOf X.T (Frontend.Slice.callType fty args) fl
     match sig.ret with
     | none =>
-      emitI (.call none callee sig vs)
+      emitI (.call none callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)
       pure none
     | some t =>
       let x ← fresh t
-      emitI (.call (some ⟨t, x⟩) callee sig vs)
+      emitI (.call (some ⟨t, x⟩) callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)
       pure (some ⟨t, .temp x⟩)
+  | .builtin .vaStart ⟨[e]⟩ _ _, fl => do
+    -- `__builtin_va_start(ap, parmN)` (`Red.vaStart`; the frontend drops
+    -- `parmN`): the pointer `ap` decays to, then a `vaStart` through it;
+    -- the value is void.
+    let p ← asTy .ptr (← needVal (← rvalue X e fl))
+    emitI (.vaStart p)
+    pure none
+  | .builtin .vaEnd ⟨[e]⟩ _ _, fl => do
+    -- `__builtin_va_end(ap)` (`Red.vaEnd`): the pointer, then a `vaEnd`
+    -- through it; the value is void.
+    let p ← asTy .ptr (← needVal (← rvalue X e fl))
+    emitI (.vaEnd p)
+    pure none
   | .builtin b ⟨[e]⟩ _ _, fl => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
     -- of its tree (`BitOps.bitExpr?`).
@@ -808,9 +966,12 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     match C.ovfTarget args.toList with
     | none => fail "an overflow builtin of an unexpected form"
     | some (_, pq) =>
+      -- Not through a volatile lvalue: `Red.overflow` stores through a
+      -- non-volatile one only (the store below is a plain `store`).
+      if pq.quals.volatile then fail "an overflow builtin storing through a volatile lvalue" else
       let vs ← rvalueArgs X args fl
       let t ← styOf X.T pq fl
-      let al ← alignOfQ X.T pq
+      let al ← alignOfQ X.T X.P.enums pq
       match vs, t with
       | [⟨.int _ _, ea⟩, ⟨.int _ _, eb⟩, ⟨.ptr, ep⟩], .int wk sk =>
         let n := (← get).next
@@ -830,7 +991,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     | some v =>
       let pd ← asTy .ptr (← needVal (← rvalue X d fl))
       let ps ← asTy .ptr (← needVal (← rvalue X s fl))
-      emitI (.copy pd ps (BitVec.ofInt 64 v).toNat)
+      emitI (.copy pd ps (BitVec.ofInt 64 v).toNat [])
       pure (some ⟨.ptr, pd⟩)
   | .var _, _ => fail "a designator used as a value"
   | .deref .., _ => fail "a dereference used as a value"
@@ -857,7 +1018,7 @@ def lvalueNode (X : ECtx) : ExprNode → (floats : Bool := false) → LM (Expr .
   -- would denote its symbol instead (`C.Linked.resolve`), which the intake
   -- rules out (`Slice.checkStrings`).
   | .stringLit s, _ =>
-    if (C.declLinkage X.P s).isNone && X.P.strings.any (·.symbol == s) then pure (.sym ⟨s, true⟩)
+    if (X.P.linkage s).isNone && X.P.strings.any (·.symbol == s) then pure (.sym ⟨s, true⟩)
     else fail s!"the string literal '{s}' is not one of the unit's"
   | .deref e _, fl => do asTy .ptr (← needVal (← rvalue X e fl))
   | .member e c i, fl => do
@@ -977,7 +1138,7 @@ def setPaths (B : Lc.Stmt) : Lc.Stmt → Lc.Stmt
   | .ret v => .ret v
   | .trap => .trap
   | .dynExit ss j => .dynExit ss (setPaths B j)
-  | .dynAlloc sl n => .dynAlloc sl n
+  | .dynAlloc sl n dims => .dynAlloc sl n dims
   | .dynFree ss => .dynFree ss
   | .alloca x n => .alloca x n
 
@@ -1035,13 +1196,13 @@ def zeroLoop (base : Expr .ptr) (es k : Nat) : LM Unit :=
 subobject of type `q`: scalars and arrays of scalars by elements;
 structures and unions, and arrays of them (and scalars of no store
 width), byte by byte (`Step.initZero`: every byte zero). -/
-def zeroShape (T : Target) (cs : Array Composite) (q : QualType) : Option (Nat × Nat) :=
+def zeroShape (T : Target) (cs : Array Composite) (es : Array EnumInfo) (q : QualType) : Option (Nat × Nat) :=
   let elems := match q.ty with
-    | .array (.mk et _ _) (.fixed n) => (C.scalarSize T et).map ((n, ·))
-    | t => (C.scalarSize T t).map ((1, ·))
+    | .array (.mk et _ _) (.fixed n) => (C.scalarSize T es et).map ((n, ·))
+    | t => (C.scalarSize T es t).map ((1, ·))
   match elems with
-  | some (n, es) => if (bitsOf (8 * es)).isSome then some (n, es) else (C.objSize T cs q.ty).map ((·, 1))
-  | none => (C.objSize T cs q.ty).map ((·, 1))
+  | some (n, w) => if (bitsOf (8 * w)).isSome then some (n, w) else (C.objSize T cs es q.ty).map ((·, 1))
+  | none => (C.objSize T cs es q.ty).map ((·, 1))
 
 /-- The element kind and length of an array of a non-enumerated integer
 type (the AST's `.int`; C17 6.2.5p17 counts enumerated types as integer
@@ -1092,33 +1253,42 @@ decreasing_by
   simp only [List.length_drop]; omega
 
 /-- One initialisation step of the automatic object `x` (slot `s`, type
-`ty`). -/
+`ty`). A `.store` into a volatile scalar subobject, if it succeeds, is a
+`vstore` (`initI`, which refuses the types outside `volOk`: floating
+types and function pointers): the initialisation of a volatile object is
+a volatile write (`C.Step.initVol`), made in the steps' order. The zero and string steps
+lower to plain `init`s whatever the subobject's qualifiers. For a
+volatile scalar or array subobject, `Typed.initStep` refuses them
+(`C.hasVolatile`, `Slice.strArrOk`). `C.hasVolatile` does not look
+through structure and union members, so an omitted member with a
+volatile field passes it; the intake keeps that shape out separately
+(docs/design/VOLATILE.md). -/
 def initStep (X : SCtx) (s : SlotId) (ty : QualType) : InitStep → (floats : Bool := false) → LM Lc.Stmt
   | .store path e, fl => do
-    let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
+    let some (off, sty) := C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList
       | fail "an initialiser of a subobject outside the lowering's scope"
     let t ← styOf X.E.T sty fl
-    let al ← alignOfQ X.E.T sty
+    let al ← alignOfQ X.E.T X.E.P.enums sty
     let (st, _) ← sub do
       let v ← asTy t (← needVal (← rvalue X.E e fl))
       let addr ← offsetAddr (.slot s) off
-      emitI (.init addr v al)
+      initI X.E.T X.E.P.enums addr v al sty
     pure st
   | .zero path, _ => do
-    let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
+    let some (off, sty) := C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList
       | fail "a zero initialisation of a subobject outside the lowering's scope"
-    let some (n, es) := zeroShape X.E.T X.E.P.composites sty
+    let some (n, w) := zeroShape X.E.T X.E.P.composites X.E.P.enums sty
       | fail "zero initialisation of an unsupported type"
     let (st, _) ← sub do
       let base ← offsetAddr (.slot s) off
-      zeroLoop base es n
+      zeroLoop base w n
     pure st
   -- An array initialised from a string literal (`C.Step.initString`): the
   -- bytes of the units copied, in pieces (`strStores`), then the zero
   -- fill of the elements left over (`zeroLoop`: one store for one
   -- element, a loop for more).
   | .string path units count, _ => do
-    let some (off, sty) := C.subobject X.E.T X.E.P.composites ty path.toList
+    let some (off, sty) := C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList
       | fail "a string initialisation of a subobject outside the lowering's scope"
     let some (k, n) := strArr? sty.ty
       | fail "a string initialisation of other than an array of a known length of a non-enumerated integer type"
@@ -1140,25 +1310,25 @@ inductive InitGroup where
 /-- A zero initialisation of a subobject other than the whole object (a
 nonempty path) of an object of type `ty`: the subobject's offset, and
 the number and size of its elements (`zeroShape`). -/
-def zeroAt (T : Target) (cs : Array Composite) (ty : QualType) : InitStep → Option (Nat × Nat × Nat)
+def zeroAt (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ty : QualType) : InitStep → Option (Nat × Nat × Nat)
   | .zero path =>
     if path.isEmpty then none else
-    match C.subobject T cs ty path.toList with
-    | some (off, sty) => (zeroShape T cs sty).map fun ke => (off, ke.1, ke.2)
+    match C.subobject T cs es ty path.toList with
+    | some (off, sty) => (zeroShape T cs es sty).map fun ke => (off, ke.1, ke.2)
     | none => none
   | _ => none
 
 /-- The step `i` before the groups `gs` of the steps after it: merged
 with the first group when both are zero initialisations, the first
 group's subobjects right after `i`'s, of elements of one size. -/
-def groupCons (T : Target) (cs : Array Composite) (ty : QualType) (i : InitStep) (gs : List InitGroup) :
+def groupCons (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ty : QualType) (i : InitStep) (gs : List InitGroup) :
     List InitGroup :=
-  match zeroAt T cs ty i, gs with
-  | some (off, k, es), .run off' es' K :: gs' =>
-    if off' = off + k * es ∧ es' = es then .run off es (k + K) :: gs' else .one i :: gs
-  | some (off, k, es), .one j :: gs' =>
-    match zeroAt T cs ty j with
-    | some (off', k', es') => if off' = off + k * es ∧ es' = es then .run off es (k + k') :: gs' else .one i :: gs
+  match zeroAt T cs es ty i, gs with
+  | some (off, k, w), .run off' w' K :: gs' =>
+    if off' = off + k * w ∧ w' = w then .run off w (k + K) :: gs' else .one i :: gs
+  | some (off, k, w), .one j :: gs' =>
+    match zeroAt T cs es ty j with
+    | some (off', k', w') => if off' = off + k * w ∧ w' = w then .run off w (k + k') :: gs' else .one i :: gs
     | none => .one i :: gs
   | _, _ => .one i :: gs
 
@@ -1166,9 +1336,9 @@ def groupCons (T : Target) (cs : Array Composite) (ty : QualType) (i : InitStep)
 zero initialisations of adjacent subobjects (`groupCons`), so that the
 implicit zeros of a partly initialised array (`{ .a = { 1 } }`, one step
 for each omitted element) are one loop, not a store each. -/
-def initGroups (T : Target) (cs : Array Composite) (ty : QualType) : List InitStep → List InitGroup
+def initGroups (T : Target) (cs : Array Composite) (es : Array EnumInfo) (ty : QualType) : List InitStep → List InitGroup
   | [] => []
-  | i :: rest => groupCons T cs ty i (initGroups T cs ty rest)
+  | i :: rest => groupCons T cs es ty i (initGroups T cs es ty rest)
 
 /-- One group of initialisation steps of the object of slot `s`, of type
 `ty`: a step (`initStep`), or a run of zeros as one loop. -/
@@ -1188,16 +1358,62 @@ def initPreL (X : SCtx) (s : SlotId) (ty : QualType) : LM (List Lc.Stmt) :=
     pure [st]
   else pure []
 
+/-- The temporary holding the address of the result object of a
+definition whose result is returned in memory (`C.retInMem`, psABI
+§3.2.3; Quake Q5 PR C1b-ii-b): its lowering (`funcMem`) receives the
+address in it, the function's temp entry parameter (`Lc.Func.resParam`),
+and lowers its body with fresher temporaries only, so that no code of the body sets it (`resTemp`'s reservation,
+decision D1 of the PR). -/
+def resTemp : Temp .ptr := ⟨0⟩
+
+/-- `return x;` in a definition whose result, of the structure `k`, is
+returned in memory (`C.Step.retOutMem`): the `n` bytes of `x` copied
+into the result object (`resTemp`), with zero at the structure's padding
+bytes (`aggPad`, one of the stores `C.PadStore` allows, as for a
+structure assignment), the pointer fragments among the stored bytes
+exposed (`Instr.exposeFrags`, as `retOutMem`'s `ExposeFrags`), and the
+object's address returned. The operand is the lvalue conversion of an
+automatic object's name (`return x;`, the only form the intake of
+C1b-ii-b's last PR will admit, #1359), whose lvalue `x` is not of a
+volatile-qualified type (its annotation, as `Typed.retMem` checks it;
+`C.Red.loadAgg` reads through such an lvalue only, and separately needs
+no volatile member, `¬ VolIn`, C17 6.7.3p7). The conversion's own
+annotation is not checked: its value has the unqualified type (C17
+6.3.2.1p2), and `Typed.retMem` constrains only its unqualified type.
+Any other operand is refused. -/
+def retMem (X : ECtx) (e : Ast.Expr) (k : Nat) (floats : Bool := false) : LM Lc.Stmt :=
+  match e with
+  | .mk (.conv .lvalue x@(.mk (.var (.local _)) _ _ _) _ _ _) _ _ _ => do
+    if x.ty.quals.volatile then fail "a volatile structure or union result" else
+    match C.objSize X.T X.P.composites X.P.enums e.ty.ty with
+    | some n =>
+      let (s, b) ← sub (lvalue X x floats)
+      pure (.seq s (.seq (.instr (.copy (.temp resTemp) b n (aggPad X.T X.P.composites X.P.enums k n)))
+        (.seq (.instr (.exposeFrags (.temp resTemp) n)) (.ret (some ⟨.ptr, .temp resTemp⟩)))))
+    | none => fail "a structure or union result of unknown size"
+  | _ => fail "a structure or union result that is not the value of an automatic object"
+
 mutual
 /-- Lower a statement (with `floats`, the floats slice: `rvalue`). -/
 def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
-  | .expr e, fl => exprStmt X e fl
+  -- A statement expression at statement position (`Stmt.voidStmtExpr?`):
+  -- its statements, in sequence (`C.Step.stmtExprS`, its statements,
+  -- `C.Step.stmtExprVoid`; it has no objects, so no `scope`), when they
+  -- are of the forms the intake admits (`seStmtsOk`: no label, so no
+  -- jump finds one inside the lowered statements that the semantics'
+  -- `C.seek` does not).
+  | .expr e, fl =>
+    match h : Frontend.Stmt.voidStmtExpr? (.expr e) with
+    | some body =>
+      if Frontend.seStmtsOk body then stmts X body fl
+      else fail "a statement expression whose statements are outside the slice"
+    | none => exprStmt X e fl
   | .init x steps, fl => do
     let some s := X.E.slotOf x | fail s!"the initialised object '{x}' is not an object of the function"
     let some lv := X.vars.find? (·.name == x) | fail s!"the initialised object '{x}' has no declaration"
     -- A structure or union is zeroed first (`C.Step.initAgg`, `C.initPre`).
     let pre ← initPreL X s lv.type
-    let ss ← (initGroups X.E.T X.E.P.composites lv.type steps.toList).mapM (initGroup X s lv.type · fl)
+    let ss ← (initGroups X.E.T X.E.P.composites X.E.P.enums lv.type steps.toList).mapM (initGroup X s lv.type · fl)
     pure (seqList (pre ++ ss))
   | .block xs body, fl => do
     let ss ← xs.toList.mapM fun x => match X.E.slotOf x with
@@ -1230,9 +1446,12 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   | .continue, _ => match X.cont with
     | some n => pure (.exit n)
     | none => fail "continue outside a loop"
-  | .ret (some e), fl => do
-    let (s, v) ← sub (rvalue X.E e fl)
-    pure (.seq s (.ret v))
+  | .ret (some e), fl =>
+    match e.ty.ty with
+    | .composite k => retMem X.E e k fl
+    | _ => do
+      let (s, v) ← sub (rvalue X.E e fl)
+      pure (.seq s (.ret v))
   | .ret none, _ => pure (.ret none)
   | .null, _ => pure .skip
   | .switch e body, fl => do
@@ -1248,15 +1467,19 @@ def stmt (X : SCtx) : Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
     | none => fail s!"'goto {l}' has no label in the function"
   | .vlaBound .., _ | .vlaAlloc .., _ | .vlaFree _, _ | .vlaExit .., _ | .vmDecl _, _ | .vmStatic .., _
   | .asm .., _ | .pragma _, _ | .computedGoto _, _ => fail "a statement outside the lowering's scope"
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact Frontend.Stmt.voidStmtExpr?_sizeOf h | decreasing_tactic
 
 def stmts (X : SCtx) : Array Ast.Stmt → (floats : Bool := false) → LM Lc.Stmt
   | ⟨ss⟩, fl => do pure (seqList (← stmtList X ss fl))
+  termination_by ss => sizeOf ss
 
 def stmtList (X : SCtx) : List Ast.Stmt → (floats : Bool := false) → LM (List Lc.Stmt)
   | [], _ => pure []
   | s :: ss, fl => do
     let s' ← stmt X s fl
     pure (s' :: (← stmtList (X.shift (nlabels s)) ss fl))
+  termination_by ss => sizeOf ss
 end
 
 /-! ### Functions and units -/
@@ -1271,26 +1494,44 @@ def liftOpt {α : Type} (msg : String) : Option α → Except CompileError α
 /-- The linkage of a symbol as a reference: internal unless external. -/
 def refOf (symbol : String) (l : Linkage) : SymRef := ⟨symbol, l != .external⟩
 
-/-- Lower a function definition. Its parameters and locals are slots
+/-- Run a lowering from the state whose next fresh temporary is `n`. -/
+def runFrom {α : Type} (n : Nat) (x : LM α) : Except CompileError α := (x.run { next := n }).map (·.1)
+
+/-- **The type a definition is entered at by the compiled code**: its
+entry type (`Slice.defType`), and, for a result returned in memory
+(`C.retInMem`, psABI §3.2.3), a pointer to the result type as the
+result and as a first parameter, the address of the result object the
+caller passes and gets back (`C.InArgs.mem`, `C.Step.retOutMem`). -/
+def entryType (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) : FunType :=
+  if C.retInMem T P.composites P.enums f.type.ret.ty then
+    match Frontend.Slice.defType f body with
+    | .mk _ ps v p => .mk (.mk (.pointer f.type.ret) {} none) (.mk (.pointer f.type.ret) {} none :: ps) v p
+  else Frontend.Slice.defType f body
+
+/-- Lower a function definition with a scalar or `void` result (one of
+the lowering's types, `sigOf?`; it refuses any other, a structure result
+in registers included). Its parameters and locals are slots
 `0, 1, …` in the order of the frontend's `params` and `locals`, a
-`const` object's read-only (`C.localKind`), one with a volatile part
-volatile (`C.volRanges`, which looks only at the structures and unions
-the slot's type holds), one in C17 6.3.2.1p2's case `register`-like
+`const` object's bits read-only and a volatile one's volatile by its
+declared type, one in C17 6.3.2.1p2's case `register`-like
 (`C.regLikeIn`, which gives the condition), of the alignment of the
 object's block (`C.localAlign`), of its declared type with the unit's
 tables (`SlotDecl.type`, `Func.tables`, as `C.Linked.declTy`). -/
-def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func := do
   let vars := body.params.toList.map (·.var) ++ body.locals.toList
   let slots ← vars.zipIdx.mapM fun (v, i) => do
-    let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites v.type.ty)
-    pure ({ id := i, size, align := C.localAlign T P.composites v, writable := !C.constObj v.type, volatile := C.volRanges T P.composites size v.type, regLike := C.regLikeIn body v,
+    let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites P.enums v.type.ty)
+    pure ({ id := i, size, align := C.localAlign T P.composites P.enums v, regLike := C.regLikeIn body v,
                type := v.type } : SlotDecl)
   let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
     let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
     pure (i, t)
   let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
     (sigOf? T (Frontend.Slice.defType f body) floats)
+  -- A variadic definition records its named parameters' initial offsets
+  -- (`C.vaFixed`, as `C.CallStep.internalVa` computes them; `IR.VaEntry`).
+  let va ← vaOf f body
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
                            lab := fun x => L.idxOf? (some x) }, vars }
@@ -1301,30 +1542,114 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (body : FunctionBody) (fl
   -- which no semantics reads.
   let d := LowerPos.defPos f
   pure { name := refOf f.symbol f.linkage, sig, slots,
-         tables := { target := T, comps := P.composites, enums := P.enums }, params, body := b,
+         tables := { target := T, comps := P.composites, enums := P.enums }, params, va, body := b,
          pos := LowerPos.sitePos d body b, declPos := some d }
+
+/-- **The refusal of a `const` common definition** (issue #1077): a
+common definition (`GlobalVar.isCommonDef`) whose type is `const`
+(`C.constObj`). Its read-only flag is a declaration's (`global`), so its
+lowered global would be read-only, while the startup block of the
+symbol's definition, its own or another unit's, may have a bit the model
+lets a store change (`C.Block.WritableAt`: a type `constCovered` does not
+accept in the defining unit; in C a store through a non-`const` lvalue is
+undefined, C17 6.7.3p6, but the model's type walk cannot establish full
+`const` coverage); placing it writable instead would make `linkWith`
+refuse the link when a foreign definition in `.rodata` preempts it
+(`readOnlyObject`, `common_rodata_link`). A
+completeness limit (docs/COMPLETENESS.md), the code
+`lower.const-common`; GCC's default is `-fno-common`. -/
+def constCommonCheck (g : GlobalVar) : Except CompileError Unit :=
+  if g.isCommonDef && C.constObj g.type then
+    .error (.rejected #[Frontend.Slice.Rejection.mk "lower.const-common"
+      s!"the global '{g.name}' is a common definition (a tentative definition under -fcommon or the common attribute) of a const type, outside the slice"
+      (some g.loc)])
+  else .ok ()
+
+/-- **Lower a function definition whose result is returned in memory**
+(`C.retInMem`, psABI §3.2.3; Quake Q5 PR C1b-ii-b), as `funcScalar`
+lowers the others, with `resTemp` as the temp entry parameter
+(`Lc.Func.resParam`): the compiled code receives the caller's address
+there, before the parameters, with no slot or block for it (`C.InArgs.mem`
+keeps it as call metadata, `C.Act.resDest`), and returns it
+(`entryType`). The body is lowered with temporaries from 1, so that it
+never sets `resTemp`; `return x;` copies into the object it addresses (`retMem`).
+A definition reaching its closing `}` returns `.void`, any INTEGER
+bits at the ABI, as `C.Step.retOutMemMissing` gives. Not variadic:
+the environment calls in to no variadic definition, and the slice
+refuses calls of such a definition. -/
+def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+    Except CompileError Lc.Func := do
+  let vars := body.params.toList.map (·.var) ++ body.locals.toList
+  let slots ← vars.zipIdx.mapM fun (v, i) => do
+    let size ← liftOpt s!"the object '{v.name}' has a type of no size" (C.objSize T P.composites P.enums v.type.ty)
+    pure ({ id := i, size, align := C.localAlign T P.composites P.enums v, regLike := C.regLikeIn body v,
+               type := v.type } : SlotDecl)
+  let params ← body.params.toList.zipIdx.mapM fun (p, i) => do
+    let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? T p.var.type.ty floats)
+    pure (i, t)
+  let sig ← liftOpt s!"the function '{f.name}' has a type outside the lowering's"
+    (sigOf? T (entryType T P f body) floats)
+  if f.type.variadic then .error (.internal "lower" s!"the variadic function '{f.name}' returns its result in memory") else
+  let L := labs body.body
+  let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
+                           lab := fun x => L.idxOf? (some x) }, vars }
+  let b ← runFrom 1 (stmt X body.body floats)
+  let b := setPaths b b
+  let d := LowerPos.defPos f
+  pure { name := refOf f.symbol f.linkage, sig, slots,
+         tables := { target := T, comps := P.composites, enums := P.enums }, params,
+         resParam := some ⟨.ptr, resTemp⟩, va := none, body := b,
+         pos := LowerPos.sitePos d body b, declPos := some d }
+
+/-- Lower a function definition: `funcMem` for a result returned in
+memory (`C.retInMem`), `funcScalar` otherwise. The intake refuses such
+definitions until Quake Q5 PR C1b-ii-b's fourth PR. -/
+def func (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
+    Except CompileError Lc.Func :=
+  if C.retInMem T P.composites P.enums f.type.ret.ty then funcMem T P f body floats else funcScalar T P f body floats
 
 /-- Lower a global object. A tentative definition is zero-initialised
 (C11 6.9.2p2), a declaration has no initialiser. A declaration of a
 `const` object that is not a definition (nor a tentative one) is read-only, whatever the
-frontend's placement flag (`GlobalVar.readOnly` is only for initialised
-definitions): its definition may be in a foreign read-only section, and
-in C a store to it is undefined (its startup block's kind is
-`C.objKind`, not writable, and `Mem.Store` refuses it). Only a `const`
-object is read-only: the frontend's flag on an object of a type that is
-not `const` is ignored, since C lets the program modify that object
-(its block is writable, `C.objKind`), and placing it in `.rodata` would
-make the machine fault where C is defined. -/
-def global (T : Target) (cs : Array Composite) (g : GlobalVar) : Except CompileError Lc.Global := do
-  -- No object with a volatile part yet (milestone 4, volatile part (c)):
-  -- the intake refuses one (`Slice.checkObjTy`), and the open process's
-  -- volatile ranges (`Open.volsOf`) are then empty.
-  let _ ← liftOpt s!"the global '{g.name}' has a volatile part" (if C.hasVolatile g.type then none else some ())
-  let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs g.type.ty)
+frontend's placement flag (`GlobalVar.readOnly`, which the frontend sets
+by its `isReadOnlyObject` for `const` objects with no volatile part,
+tentative definitions included): its definition may be in a foreign read-only section, and
+in C a store to it is undefined (its startup block is read-only storage,
+`object false`, when every declaration is `const`: `C.InitBlock.objEnv`).
+A definition is placed read-only only when the frontend places it so
+and every bit of it is `const` (`constCovered`, sound by
+`Proof.CStep.constAt_of_constCovered`): its startup block is `object
+true`, and C lets the program modify every bit its type does not make
+`const` (`C.Block.WritableAt`), so placing a definition with such a bit
+in `.rodata` would make the machine fault where C is defined. A `const`
+stored definition whose type the check does not accept (one with an
+enumerated type, or nested deeper than `constCoverFuel`) is placed
+writable (its section is `globalKind`'s: `.data`, or `.bss` when it is
+all zeros).
+A common definition (`GlobalVar.isCommonDef`) is marked `common`, and
+emission requests it as `.comm` (docs/design/COMMONS.md, section 2). It
+has no storage of its own, so its read-only flag is a declaration's
+(`C.constObj` of its type): the object is a strong provider's when one
+exists, ours or foreign, and the linked source then reads the common as
+a declaration (`C.Linked.rewriteCommons`); when common storage wins, the
+link allocates it writable whatever the flag says. A `const` common
+definition is refused (`constCommonCheck`). -/
+def global (T : Target) (cs : Array Composite) (es : Array EnumInfo) (g : GlobalVar) : Except CompileError Lc.Global := do
+  -- The refusal of a `const` common comes first, so that its code is the
+  -- diagnostic whatever else the type is (volatile, or of no size here).
+  let _ ← constCommonCheck g
+  -- An object with a volatile part only of the shapes `volScopeB` admits
+  -- (volatile part (c), c-2c: integer and pointer scalars and fixed
+  -- arrays of them; the intake's `Bounds.volShape`, the same predicate,
+  -- refuses the others, and `Slice.volObjTy` the pointers too).
+  let _ ← liftOpt s!"the global '{g.name}' has a volatile part of a shape the lowering does not admit"
+    (if C.hasVolatile g.type && !volScopeB constCoverFuel g.type then none else some ())
+  let size ← liftOpt s!"the global '{g.name}' has a type of no size" (C.objSize T cs es g.type.ty)
   let init := if g.status == .declaration then none else
     some ((g.init.map (·.flat)).getD #[.zeros size])
-  let readOnly := C.constObj g.type && (g.readOnly || g.status == .declaration)
-  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init }
+  let readOnly := C.constObj g.type &&
+    ((g.readOnly && constCovered T cs es g.type) || g.status == .declaration || g.isCommonDef)
+  pure { name := refOf g.symbol g.linkage, size, align := g.align, readOnly, init, common := g.isCommonDef }
 
 /-- The read-only global of a string literal (C11 6.4.5p6: an array of
 static storage duration; p7: modifying it is undefined): of the literal's
@@ -1338,11 +1663,15 @@ def strGlobal (T : Target) (d : StringData) : Lc.Global :=
 
 /-- The symbols of a unit, as references, in the C semantics' order
 (`C.unitSyms`): the objects it defines, or declares and uses
-(`C.usedSyms`), then the functions likewise. An unused declaration is no
-symbol of the linked program, so that block `i` of the startup memory is
-the same symbol for the C units and for their lowerings. -/
-def unitRefs (P : Program) : List SymRef :=
-  (P.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms P).contains g.symbol).map
+(`C.usedSyms`), or declares and retains (`keep`, `C.Linked.retained`),
+then the functions it defines or uses (`keep` names no functions). An
+unused declaration that is not retained contributes no entry of this
+unit (another unit's definition still makes the name a symbol of the
+link), so that block `i` of the linked startup memory is the same
+symbol for the C units and for their lowerings. -/
+def unitRefs (P : Program) (keep : List String := []) : List SymRef :=
+  (P.globals.toList.filter fun g =>
+      g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.contains g.symbol).map
       (fun g => refOf g.symbol g.linkage) ++
     (P.functions.toList.filter fun f => f.body.isSome || (C.usedSyms P).contains f.symbol).map
       (fun f => refOf f.symbol f.linkage)
@@ -1357,27 +1686,48 @@ def visAttrs (P : Program) : List (String × Bool) :=
     P.functions.toList.filterMap fun f => if f.linkage == .external then
       f.attrs.visibility.map fun v => (f.symbol, v == .hidden) else none
 
-/-- Lower a translation unit (with `floats`, the floats slice: `styOf?`). -/
-def unit (T : Target) (P : Program) (floats : Bool := false) : Except CompileError Lc.Unit := do
-  let syms := unitRefs P
-  -- The objects the unit defines, or declares and uses (as `unitRefs`: an
-  -- unused declaration, one from a header, say, is no symbol of the
-  -- linked program, has no startup block, and is no part of the unit's
-  -- interface; linking's checks, `C.Linked.WF`, say nothing of it).
+/-- Whether the lowered declaration of a function of type `t` fixes only
+a prefix of a call's parameters (`Lc.FuncDecl.variadic`): for a variadic
+prototype, and for every type without a prototype. The prefix is the
+type's parameter list as lowered; for the declarations the slice admits
+without a prototype it is empty (`Slice.unprotoDeclOk`'s shape check). -/
+def declVariadic (t : FunType) : Bool := t.variadic || !t.prototyped
+
+/-- Lower a translation unit (with `floats`, the floats slice: `styOf?`).
+`keep` names the declarations the link retains (`C.Linked.retained`:
+the common definitions its rewrites made declarations, docs/design/COMMONS.md,
+section 3), which stay symbols and globals of the unit as `C.unitSyms`
+keeps them; the compiler lowers each unit as elaborated, with none. -/
+def unit (T : Target) (P : Program) (floats : Bool := false) (keep : List String := []) :
+    Except CompileError Lc.Unit := do
+  let syms := unitRefs P keep
+  -- The objects the unit defines, or declares and uses or retains (as
+  -- `unitRefs`: an unused declaration that is not retained, one from a
+  -- header, say, contributes no entry of this unit: no symbol, no
+  -- startup block and no part of the unit's interface).
   let globals ← (P.globals.toList.filter fun g =>
-    g.status != .declaration || (C.usedSyms P).contains g.symbol).mapM (global T P.composites)
-  -- The declarations the unit uses (as `unitRefs`: an unused declaration,
-  -- a prototype from a header, say, is no symbol of the linked program
-  -- and no part of the unit's interface). Declarations whose types are
+    g.status != .declaration || (C.usedSyms P).contains g.symbol || keep.contains g.symbol).mapM
+      (global T P.composites P.enums)
+  -- The declarations the unit uses (as `unitRefs`: an unused prototype,
+  -- one from a header, say, contributes no entry of this unit and is no
+  -- part of the unit's interface). Declarations whose types are
   -- outside the lowering's (unused, as the slice check makes sure) are
-  -- left out too.
+  -- left out too. A declaration without a prototype (`T f();`, of the
+  -- shape `Slice.unprotoDeclOk` admits, called only directly with no
+  -- arguments, `Slice.unprotoCallOk`) fixes no parameter: it is lowered
+  -- as a variadic declaration with no named parameters, whose empty
+  -- prefix any call with its result agrees with (`Lc.DeclSigOK`). That
+  -- is what another unit's call through a C17-compatible prototype
+  -- (6.7.6.3p15: no ellipsis, parameters the promotions leave unchanged)
+  -- needs; the prefix check alone would also take prototypes C17 makes
+  -- incompatible, which C's own check (`C.ExtDefOK`, `Linked.WF`) rules out.
   let decls := P.functions.toList.filterMap fun f =>
     if f.body.isNone && (C.usedSyms P).contains f.symbol then
       (sigOf? T f.type floats).map fun sig =>
-        ({ name := refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl)
+        ({ name := refOf f.symbol f.linkage, sig, variadic := declVariadic f.type } : Lc.FuncDecl)
     else none
   let funcs ← P.functions.toList.filterMapM fun f => match f.body with
-    | some b => some <$> func T P f b floats
+    | some b => some <$> func T P.view f b floats
     | none => pure none
   -- The string literals' objects: their symbols (`Lc.Unit.strs`, whose
   -- blocks follow every unit's symbols', `C.Linked.statics`) and their

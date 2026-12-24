@@ -50,11 +50,11 @@ abbrev tP : QualType := .mk (.pointer tI) {} none
 /-- `find`'s type, `int *(int *, int *, int)`, with a prototype. -/
 abbrev fdFty : FunType := .mk tP [tP, tP, tI] false true
 
-theorem access_tP {L : Linked} (hT : L.target = Target.x86_64_linux) : accessOf L.target tP = some (.ptr, 8) := by
+theorem access_tP {es : Array LeanCFrontend.Ast.EnumInfo} {L : Linked} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tP = some (.ptr, 8) := by
   rw [hT]; rfl
 
-theorem access_tI {L : Linked} (hT : L.target = Target.x86_64_linux) :
-    accessOf L.target tI = some (.int 4 true, 4) := by
+theorem access_tI {es : Array LeanCFrontend.Ast.EnumInfo} {L : Linked} (hT : L.target = Target.x86_64_linux) :
+    accessOf L.target es tI = some (.int 4 true, 4) := by
   rw [hT]; rfl
 
 /-- `find`'s declaration. -/
@@ -85,11 +85,11 @@ abbrev fdAct (u : Nat) (b : BlockId) : Act := bindFrom (Act.start u fdDecl fdBod
 
 /-- The rvalue of the pointer parameter `x` (`p` or `end`). -/
 abbrev rdP (x : String) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) tP .lvalue l₁) false false) tP .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local x)) tP .lvalue l₁) false false []) tP .rvalue l₂
 
 /-- The rvalue of the `int` parameter `v`. -/
 abbrev rdV (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "v")) tI .lvalue l₁) false false) tI .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local "v")) tI .lvalue l₁) false false []) tI .rvalue l₂
 
 /-- `p != end`. -/
 abbrev neEnd (l : List SrcPos) : Expr :=
@@ -97,7 +97,7 @@ abbrev neEnd (l : List SrcPos) : Expr :=
 
 /-- `*p`, read. -/
 abbrev rdStar (l : List SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.deref (rdP "p" l[0]! l[1]!) false) tI .lvalue l[2]!) false false) tI .rvalue l[3]!
+  .mk (.conv .lvalue (.mk (.deref (rdP "p" l[0]! l[1]!) false) tI .lvalue l[2]!) false false []) tI .rvalue l[3]!
 
 /-- `*p != v`. -/
 abbrev neV (l : List SrcPos) : Expr :=
@@ -197,13 +197,16 @@ theorem findFrame_fdEntry {L : Linked} {u : Nat} {m : Mem} (hok : MemOK m) (p q 
       rw [hn2]; simp
     have h2 : m.next ≠ (pushPtr m (L.declTy u p₁.var.type) p).next := by rw [pushPtr_next]; simp
     rw [pushCell_blocks_ne h1, pushPtr_blocks_ne h2]
-    exact pushPtr_cellAt m _ p
+    exact pushPtr_cellAt m _ p (tyVolFree_declared h₁.var.obj.noVol h₁.var.obj.noComp)
+      (tyConstFree_declared h₁.var.obj.noConst h₁.var.obj.noComp)
   · simpa using (pushArgs_ptr (dt := L.declTy u) hargs m 0 (by simp) rfl).1
   · rw [hM]; unfold CellAt
     have h1 : m.next + 1 ≠ (pushPtr (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q).next := by
       rw [hn2]; simp
     rw [pushCell_blocks_ne h1]
     have := pushPtr_cellAt (pushPtr m (L.declTy u p₁.var.type) p) (L.declTy u p₂.var.type) q
+      (tyVolFree_declared h₂.var.obj.noVol h₂.var.obj.noComp)
+      (tyConstFree_declared h₂.var.obj.noConst h₂.var.obj.noComp)
     rwa [pushPtr_next] at this
   · exact (pushArgs_ptr (dt := L.declTy u) hargs m 1 (by simp) rfl).1
   · have hargs' : ArgsFit Target.x86_64_linux [p₁, p₂, p₃] [.ptr p, .ptr q, .int v] := .ptr h₁ (.ptr h₂ (.int h₃ hv .nil))
@@ -234,12 +237,12 @@ continuation goes on. -/
 def FindSpec (L : Linked) (E : EnvSpec) (u bt : Nat) : Prop :=
   ∀ {Q : State → Prop} (v : Int) (m : Mem) (log : List Event) (stk : List Frame),
     MemOK m → Fits true 4 v → TableBlock bt m →
-    (∀ (k : Cont) m₂ (a' : Act), a'.fn = fdDecl → Passable m₂ (.ptr (.blk bt (4 * scan v))) →
+    (∀ (k : Cont) m₂ (a' : Act), a'.fn = fdDecl → Passable m₂ (.ptr (.blk bt (4 * scan v) .whole)) →
       KeepsP m (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
-      Exec L E log Q (.ret (.ptr (.blk bt (4 * scan v))) k a' stk m₂)) →
+      Exec L E log Q (.ret (.ptr (.blk bt (4 * scan v) .whole)) k a' stk m₂)) →
     Exec L E log Q
       (.stmt fdBody.body (.endBlock (List.range' m.next 3) .stop) (fdAct u m.next) stk
-        (fdEntry L u m (.blk bt 0) (.blk bt 48) v))
+        (fdEntry L u m (.blk bt 0 .whole) (.blk bt 48 .whole) v))
 
 /-- **The hypothesis `main`'s proof takes**: `find`'s specification
 holds of every link with `FdLink`, in every environment. -/

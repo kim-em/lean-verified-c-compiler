@@ -21,15 +21,18 @@ admitted source profile defines the behaviour must never be in it, and
 a failure left out only makes the contract harder to meet.
 
 **The list.** A `.run` state is `Genuine` when some operand among those
-its next instruction evaluates (`instrOps`), or its terminator does (the
+its next instruction evaluates (`instrOps`, a dynamic allocation's size
+and each of its dimensions, an `alloca`'s size), or its terminator does (the
 terminator arms of `Genuine`: a jump's arguments, a returned value, and
 for a branch its condition, or the taken edge's arguments only, once the
 condition has a truth value), is in one of the listed undefined cases of an integer operator
 (`ExprUB`, `BinUB`), on operands that are determinate integers within
-their type's range. Only `.op` instructions count: a dynamic allocation
-whose size fails (a declared `dynAlloc s (1 / 0)`, `alloca (1 / 0)`)
-steps to `.wrong` but is left out of the list for now, so it is
-model-only (milestone 9, interim). Each case is stated by its reason, not as "the
+their type's range. The operands of an `.op` instruction count, and the
+size and the dimensions of a dynamic allocation (`dynAlloc s (1 / 0) ds`,
+`dynAlloc s 8 [1 / 0]`, `alloca (1 / 0)`, milestone 9); a dynamic
+allocation whose operands are integers but whose dimensions do not
+instantiate its template to a type of its size (`dynSnap`), or whose
+block no placement holds, stays model-only. Each case is stated by its reason, not as "the
 operator has no result", so a change to the C semantics' operators'
 undefined cases does not change the reasons. Which states are genuine
 still follows operand evaluation and reachability: a change that newly
@@ -232,7 +235,8 @@ def instrOps : Instr → List AExpr
   | .ptrToInt _ p => [⟨_, p⟩]
   | .intToPtr _ e => [⟨_, e⟩]
   | .ptrTruth _ p => [⟨_, p⟩]
-  | .copy d s _ => [⟨_, d⟩, ⟨_, s⟩]
+  | .copy d s _ _ => [⟨_, d⟩, ⟨_, s⟩]
+  | .exposeFrags p _ => [⟨_, p⟩]
   | .call _ (.direct _) _ args => args
   | .call _ (.indirect p) _ args => ⟨_, p⟩ :: args
   | .farith _ _ a b => [⟨_, a⟩, ⟨_, b⟩]
@@ -244,6 +248,7 @@ def instrOps : Instr → List AExpr
   | .aload _ p _ _ _ => [⟨_, p⟩]
   | .astore p v _ _ | .armw _ _ p v _ _ _ => [⟨_, p⟩, ⟨_, v⟩]
   | .afence _ => []
+  | .vaStart p | .vaEnd p => [⟨_, p⟩]
 
 /-- **The genuine failures** (module docstring): a running state with a
 genuine failure (`ExprUB`), in the activation's context, in some operand
@@ -252,6 +257,9 @@ step (`genuine_step`: every step from it enters undefined behaviour). A branch e
 edge's arguments only, once the condition has a truth value. -/
 def Genuine (gs : List Cfg.Unit) : State → Prop
   | .run (.op i :: _) _ a _ _ => ∃ e ∈ instrOps i, ExprUB (a.ctx gs) a.temps e.2
+  | .run (.dynAlloc _ n dims :: _) _ a _ _ =>
+      ExprUB (a.ctx gs) a.temps n ∨ ∃ e ∈ dims, ExprUB (a.ctx gs) a.temps e
+  | .run (.alloca _ n :: _) _ a _ _ => ExprUB (a.ctx gs) a.temps n
   | .run [] (.jump e) a _ _ => ∃ x ∈ e.args, ExprUB (a.ctx gs) a.temps x.2
   | .run [] (.branch c t f) a _ m => ExprUB (a.ctx gs) a.temps c ∨
       ∃ v b, c.eval (a.ctx gs) a.temps = some v ∧ C.truth m v = some b ∧
@@ -314,6 +322,14 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   cases hs with
   | op _ _ hx => exact absurd hx (instrStep_none hg)
   | opUB => trivial
+  | exposeRefused hf =>
+    exfalso
+    obtain ⟨e, he, hu⟩ := hg
+    simp only [instrOps, List.mem_singleton] at he
+    subst he
+    obtain ⟨_, _, _, _, _, hp, -⟩ := hf
+    have h0 := hu.eval_none
+    exact absurd (h0.symm.trans hp) (by simp)
   | vol _ _ hx => exact absurd hx (volInstrStep_none hg)
   | volUB => trivial
   | call hc =>
@@ -333,9 +349,12 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   | alloc => exact hg.elim
   | allocUB => trivial
   | free => exact hg.elim
-  | dynAlloc => exact hg.elim
+  | dynAlloc hn _ hd =>
+    rcases hg with hu | ⟨e, he, hu⟩
+    · rw [show instrSem.eval _ _ _ = _ from hu.eval_none] at hn; cases hn
+    · rw [evalDims_none (ev := instrSem.eval _ _) he hu.eval_none] at hd; cases hd
   | dynAllocUB => trivial
-  | alloca => exact hg.elim
+  | alloca hn => rw [show instrSem.eval _ _ _ = _ from hg.eval_none] at hn; cases hn
   | allocaUB => trivial
   | jump ht => exact absurd ht.2 (by simp [evalList_none hg])
   | branch hc ht hk =>
@@ -351,6 +370,7 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   | branchEdgeUB => trivial
   | retInternal hr => rw [retVal_genuine hg] at hr; cases hr
   | retIndetUB => trivial
+  | retOutRefused _ hr => rw [retVal_genuine hg] at hr; cases hr
   | retOut _ hr => rw [retVal_genuine hg] at hr; cases hr
   | retOutUB => trivial
   | retUB => trivial

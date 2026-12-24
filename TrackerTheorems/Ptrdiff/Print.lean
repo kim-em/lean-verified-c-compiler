@@ -22,7 +22,7 @@ the definitions bound, `PushedE`), it calls itself on `n / 10` if
 `n ≥ 10`, which makes the calls for the decimal digits of `n / 10` (the
 induction hypothesis), and calls `putchar` for `n`'s last digit. At the
 end the parameter's block dies and the caller's memory is kept but for
-the definitions the calls bind (`KeepsE.frame_keeps`: the recursive call
+the record of the external calls (`KeepsE.frame_keeps`: the recursive call
 kept the frame).
 -/
 
@@ -76,18 +76,18 @@ theorem PlInv.blocks (h : PlInv L E u m x M) (hf : VerifiedCC.Logic.Mem.Fresh m)
 definition it may fix. -/
 theorem PlInv.store (h : PlInv L E u m x M) {hh : Nat} {t : FunType} {knr : Bool} {x' : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int x'] hh t knr) {y : Int} (h0 : -2 ^ 63 ≤ y)
-    (h1 : y < 2 ^ 63) : PlInv L E u m y (storeMem (M.bindExt "putchar" hh t knr) m.next 8 y) where
-  ok := (h.ok.bindExt _ _ _ _).storeMem
+    (h1 : y < 2 ^ 63) : PlInv L E u m y (storeMem (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int x']⟩) m.next 8 y) where
+  ok := (h.ok.recordExt _ _ _).storeMem
     (fun blk hb => by
       obtain ⟨blk', hb', -, hs⟩ := h.vblk; change M.blocks _ = _ at hb; rw [hb'] at hb; cases hb; exact hs) _ _
-  ext := (ExtInv.bindExt rfl hx).of_ext storeMem_extDefs'
-  pe := (h.pe.bindExt _ _ _ _).store (Nat.le_refl _) _ _
+  ext := (ExtInv.recordExt rfl hx).of_ext storeMem_extCalls'
+  pe := (h.pe.recordExt _ _ _).store (Nat.le_refl _) _ _
   cv := by
-    rw [cellVal_storeMem' (cellAt_of_cellVal (m := M.bindExt "putchar" hh t knr) h.cv)]
+    rw [cellVal_storeMem' (cellAt_of_cellVal (m := M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int x']⟩) h.cv)]
     rw [wrapInt_signed (by omega) (by omega) (by decide)]
   vblk := by
     obtain ⟨blk, hb, ha, hs⟩ := h.vblk
-    obtain ⟨blk', hb', ha', hs'⟩ := storeMem_flags (m := M.bindExt "putchar" hh t knr) hb 8 y
+    obtain ⟨blk', hb', ha', hs'⟩ := storeMem_flags (m := M.recordExt "putchar" hh _) hb 8 y
     exact ⟨blk', hb', ha'.trans ha, hs'.trans hs⟩
 end
 
@@ -153,9 +153,9 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
       refine Exec.reach (exec_call1 notAsm_discard
         (show refBlock (plCtx L u m.next) (.global "putchar" none) = some bc from hL.resolvePc)
         (pureVal_digitL hT hc₂ hn l₄) _ .src) hPb ?_
-      rintro _ ⟨fpa, hfa, rfl⟩
-      refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
-        (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
+      rintro _ ⟨fpa, -, rfl⟩
+      refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
+        (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hext₂.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPb ?_ ?_
       · intro sp
         rw [List.append_assoc, ← charArg_digit hd10]
         exact hP _ (htext' ▸ WritesPre.call hw)
@@ -166,10 +166,10 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
       rw [List.append_assoc]
       refine reach_of_rule exec_bodyEnd (hP _ (WritesPre.done hw')) ?_
       obtain ⟨blkv, hbv, hav, -⟩ := hi.vblk
-      have hbv₂ : (M₂.bindExt "putchar" hh t' knr).blocks m.next = some blkv :=
+      have hbv₂ : (M₂.recordExt "putchar" hh (ExtCallOK.record hx)).blocks m.next = some blkv :=
         show M₂.blocks _ = _ from hk₂.blocks_of hi.ok.fresh hbv
-      exact hk _ _ (plAct u m.next) hw' rfl (KeepsE.frame_keeps hok.fresh hi.pe (hk₂.bindExt "putchar" hh t' knr))
-        ((hok₂.bindExt _ _ _ _).freeAll_one hbv₂ hav) ((ExtInv.bindExt rfl hx).of_ext (extDefs_freeAll _ _))
+      exact hk _ _ (plAct u m.next) hw' rfl (KeepsE.frame_keeps hok.fresh hi.pe (hk₂.recordExt "putchar" hh (ExtCallOK.record hx)))
+        ((hok₂.recordExt _ _ _).freeAll_one hbv₂ hav) ((ExtInv.recordExt rfl hx).of_ext (extCalls_freeAll _ _))
     by_cases hge : 10 ≤ n
     · refine reach_of_rule (fun h => exec_ite (pureVal_condGe hT hi.cv l₂) (fun _ => h)
         (fun h0 => by simp [show (10 : Int) ≤ n by omega] at h0)) hPa ?_
@@ -180,7 +180,7 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
       rintro _ ⟨fpa, hfa, rfl⟩
       have hx0 : -2 ^ 63 ≤ ((n / 10 : Nat) : Int) := by omega
       have hx1 : ((n / 10 : Nat) : Int) < 2 ^ 63 := by omega
-      refine reach_ready1_internal notAsm_discard hfa (pl_callsInternal hL hblkM)
+      refine reach_ready1_internal notAsm_discard (pl_callsInternal hL hblkM)
         ⟨_, pl_callStep hL rfl hi.ok hblkM rfl hx0 hx1 hfa⟩ hPa fun s hs => ?_
       rw [pl_callStep_inv hL hblkM hx0 hx1 hs]
       have hdg := decimal_ge hge
@@ -218,13 +218,13 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
     obtain ⟨-, blkc, hbc, halc, hkc⟩ := he.blocks hok.fresh hblk
     refine Exec.reach (exec_call1 (v := 45) notAsm_discard
       (show refBlock (plCtx L u m.next) (.global "putchar" none) = some bc from hL.resolvePc) rfl _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     have hch : BitVec.ofInt 32 45 = charArg '-' := by decide
     have htext : longText v = ['-'] ++ decimal n := by
       rw [longText, signedDecimal_neg hneg0, hvn]; rfl
     have hPh : ∀ p, WritesPre ['-'] p → P (log ++ p) := fun p hp => hP _ (htext ▸ hp.append _)
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
-      (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (he.ext.callOK hd₀ rfl _) he.ok.envClosed hP₀ ?_ ?_
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (by rw [hT]; rfl)
+      (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (he.ext.callOK hd₀ rfl _) he.ok.envClosed he.ok.sharedResolved hP₀ ?_ ?_
     · intro sp
       rw [hch]
       simpa using hPh _ (WritesPre.call (sp := sp) (ch := '-') Writes.nil)
@@ -234,11 +234,11 @@ theorem printSpec_of (hL : PlLink L E u bp bc)
       Writes.single hr'
     have hP₁ := hPh _ (WritesPre.done hw₁)
     have hv0 : -2 ^ 63 < v := hv.1
-    have hasg : Asg (plCtx L u m.next) ((plEntry L u m v).bindExt "putchar" hh t' knr)
+    have hasg : Asg (plCtx L u m.next) ((plEntry L u m v).recordExt "putchar" hh (ExtCallOK.record hx))
         (.mk (.var (.local "v")) tL .lvalue q) (negL l₁) m.next 8 true 8 (-v) :=
       ⟨⟨.local "v", tL, q, rfl, plAct_v u m.next, rfl, rfl, access_tL hT⟩,
-        cellAt_of_cellVal (m := (plEntry L u m v).bindExt "putchar" hh t' knr) he.cv,
-        hneg (M := (plEntry L u m v).bindExt "putchar" hh t' knr) he.cv hv0 hv.2 l₁⟩
+        cellAt_of_cellVal (m := (plEntry L u m v).recordExt "putchar" hh (ExtCallOK.record hx)) he.cv,
+        hneg (M := (plEntry L u m v).recordExt "putchar" hh (ExtCallOK.record hx)) he.cv hv0 hv.2 l₁⟩
     refine reach_of_rule (fun h => only_discardV.exec (exec_nullSeq (exec_assignStmt hasg
       (exec_nullSeqEnd (exec_nullEnd (exec_nullSeq h)))))) hP₁ ?_
     have e : -v = (n : Int) := by omega

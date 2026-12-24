@@ -180,8 +180,7 @@ def dynExitTail (ss : List SlotId) : Tail → Tail
 `k` that follows it, from the blocks built so far. The dynamic
 statements (milestone 9) are compiled as docs/design/VLA.md section 4.2
 says: `dynAlloc` and `alloca` to their instructions, `dynFree` to a
-`free`, `dynExit` by `dynExitTail`; `Linearise.correct` does not cover
-them yet (`Lc.Ok` excludes them until milestone 9's PR 1d). -/
+`free`, `dynExit` by `dynExitTail`. -/
 def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
   | .skip, _, k, s => (k, s)
   | .instr i, _, k, s => ((.op i :: k.1, k.2), s)
@@ -225,7 +224,7 @@ def go : Lc.Stmt → List Ctl → Tail → St → Tail × St
     let l := mat k s
     let tb := go body (.target l.1 :: env) ([], goto l.1) l.2
     chain (switchTests e body (switchFallback body l.1)) (switchFallback body l.1) tb.2
-  | .dynAlloc sl n, _, k, s => ((.dynAlloc sl n :: k.1, k.2), s)
+  | .dynAlloc sl n dims, _, k, s => ((.dynAlloc sl n dims :: k.1, k.2), s)
   | .dynFree ss, _, k, s => ((.free ss :: k.1, k.2), s)
   | .alloca x n, _, k, s => ((.alloca x n :: k.1, k.2), s)
   | .dynExit ss j, env, k, s =>
@@ -378,7 +377,7 @@ def goP : Lc.Stmt → List LinePos → List Ctl → TailP → StP → TailP × S
     let tb := goP body ps.tail (.target l.1 :: env) ([], (goto l.1, none)) l.2
     chainP p ((switchTests e body (switchFallback body l.1)).map fun ct => (ct.1, TailP.at p ct.2))
       (TailP.at p (switchFallback body l.1)) tb.2
-  | .dynAlloc sl n, ps, _, k, s => (k.cons (.dynAlloc sl n) ps.head?, s)
+  | .dynAlloc sl n dims, ps, _, k, s => (k.cons (.dynAlloc sl n dims) ps.head?, s)
   | .dynFree ss, ps, _, k, s => (k.cons (.free ss) ps.head?, s)
   | .alloca x n, ps, _, k, s => (k.cons (.alloca x n) ps.head?, s)
   | .dynExit ss j, ps, env, k, s =>
@@ -530,8 +529,12 @@ open Linearise in
 /-- Linearise one function. -/
 def lineariseFunc (f : Lc.Func) : Cfg.Func :=
   let r := body f.body
-  { name := f.name, sig := f.sig, slots := f.slots, tables := f.tables, dyns := f.dyns, params := f.params, entry := r.1, blocks := r.2.blocks,
+  { name := f.name, sig := f.sig, slots := f.slots, tables := f.tables, dyns := f.dyns, params := f.params,
+    resParam := f.resParam, va := f.va, entry := r.1, blocks := r.2.blocks,
     pos := bodyPos f.body f.pos, declPos := f.declPos }
+
+/-- Linearising keeps the temp entry parameter (`Cfg.Func.resParam`). -/
+@[simp] theorem lineariseFunc_resParam (f : Lc.Func) : (lineariseFunc f).resParam = f.resParam := rfl
 
 /-- Linearise one unit. -/
 def linearise (u : Lc.Unit) : Cfg.Unit :=

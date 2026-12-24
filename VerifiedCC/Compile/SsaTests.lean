@@ -371,7 +371,7 @@ def mixed : Func :=
        (1, blk [] [.op (.set x (c 2))] (go 3)),
        (2, blk [] [] (go 3)),
        (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, tx⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
+    with slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 }] }
 
 def unitOf (f : Func) : Cfg.Unit := { target := "x86_64", globals := [], decls := [], funcs := [f] }
 
@@ -416,13 +416,13 @@ def floatTwice : Func :=
   { fn 0
       [(0, blk [] [.op (.load fx (.slot 0) 8 .plain)] (go 1)),
        (1, blk [] [.op (.load fx (.slot 0) 8 .plain), .op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, c 0⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
+    with slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 }] }
 
 def intTwice : Func :=
   { fn 0
       [(0, blk [] [.op (.load x (.slot 0) 4 .plain)] (go 1)),
        (1, blk [] [.op (.load x (.slot 0) 4 .plain), .op (.store (.slot 0) (.temp x) 4)] (.ret (some ⟨.cint, tx⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
+    with slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 }] }
 
 #guard Cfg.checkFunc floatTwice && !Ssa.check (ssaOf floatTwice)
 
@@ -448,7 +448,7 @@ def floatArm : Func :=
        (1, blk [] [.op (.load fx (.slot 0) 8 .plain)] (go 3)),
        (2, blk [] [] (go 3)),
        (3, blk [] [.op (.store (.slot 0) (.temp fx) 8)] (.ret (some ⟨.cint, c 0⟩)))]
-    with slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }] }
+    with slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 }] }
 
 /-- The definition sites of `t` in `f`. -/
 def siteCount (f : Func) (t : ATemp) : Nat := ((Ssa.defSites f).filter (·.1 == t)).length
@@ -506,6 +506,100 @@ def paramTys (g : Cfg.Unit) : List Sty :=
   | .ok g => Ssa.checkUnit g && ptrParamCount g == 2
   | .error _ => false
 
+
+/-! ### The temp entry parameter (`Func.resParam`)
+
+The temp entry parameter is defined at the entry, before every
+instruction: the modulus reserves its index even when the body never
+mentions it, so no renamed definition lands on it; and `Ssa.check`
+counts its binding as a definition site, so a body that assigns it again
+fails, for a floating temporary (which construction does not rename)
+too; and an entry that is a loop's head passes the entry binding,
+version 0, from the added entry into the join, while a floating one
+never assigned keeps its one definition site, moved to the added entry
+(`resLoopF`). -/
+
+/-- A function whose temp entry parameter is `r`, at the start of its
+ABI parameter list. -/
+def resFn (r : ATemp) (ret : Sty) (blocks : List (IR.Label × Block)) : Func :=
+  { fn 0 blocks with resParam := some r, sig := { params := [r.1], ret := some ret } }
+
+def p0 : Temp .ptr := ⟨0⟩
+
+/-- `resParam := ptr#2`; `ptr#0 := null; return ptr#0`. -/
+def resUnused : Func :=
+  resFn ⟨.ptr, ⟨2⟩⟩ .ptr [(0, blk [] [.op (.set p0 .null)] (.ret (some ⟨.ptr, .temp p0⟩)))]
+
+#guard Cfg.checkFunc resUnused && Ssa.check resUnused
+#guard modOf resUnused == 3
+#guard Ssa.check (ssaOf resUnused)
+#guard match (ssaOf resUnused).block 0 with
+  | some { body := [.op (.set d .null)], term := .ret (some ⟨_, .temp t⟩), .. } => d.idx == t.idx && d.idx != 2
+  | _ => false
+
+def rf : Temp (.flt .f64) := ⟨0⟩
+
+/-- `resParam := f64#0`; `f64#0 := 0.0; return f64#0`. -/
+def resOverF : Func :=
+  resFn ⟨.flt .f64, rf⟩ (.flt .f64) [(0, blk [] [.op (.set rf (.fconst 0))] (.ret (some ⟨.flt .f64, .temp rf⟩)))]
+
+#guard Cfg.checkFunc resOverF
+#guard siteCount resOverF ⟨.flt .f64, rf⟩ == 2 && !Ssa.check resOverF
+#guard !Ssa.check (ssaOf resOverF)
+-- Without the entry binding, the same body is in SSA form.
+#guard Ssa.check { resOverF with resParam := none, sig := { params := [], ret := some (.flt .f64) } }
+
+/-- `resParam := int#0`; `x := 1; return x`: construction renames the
+assignment, away from the entry binding. -/
+def resOverI : Func :=
+  resFn ax .cint [(0, blk [] [.op (.set x (c 1))] (.ret (some ⟨.cint, tx⟩)))]
+
+#guard Cfg.checkFunc resOverI && !Ssa.check resOverI && Ssa.check (ssaOf resOverI)
+-- The return reads the renamed assignment's destination, not the entry binding.
+#guard match (ssaOf resOverI).block 0 with
+  | some { body := [.op (.set d _)], term := .ret (some ⟨_, .temp t⟩), .. } => d.idx == t.idx && d.idx != x.idx
+  | _ => false
+
+/-- `resParam := ptr#0`; `0: if (y) { ptr#0 := null; goto 0 } return
+ptr#0`: the entry is the loop's head, so construction adds an entry
+that passes version 0, the entry binding, to the join's parameter. -/
+def resLoop : Func :=
+  resFn ⟨.ptr, p0⟩ .ptr
+    [(0, blk [] [] (.branch (.temp y) ⟨1, []⟩ ⟨2, []⟩)),
+     (1, blk [] [.op (.set p0 .null)] (go 0)),
+     (2, blk [] [] (.ret (some ⟨.ptr, .temp p0⟩)))]
+
+#guard Cfg.checkFunc resLoop && !Ssa.check resLoop
+#guard (ssaOf resLoop).entry == 3 && (ssaOf resLoop).resParam == some ⟨.ptr, p0⟩
+#guard edgeArgIdx (ssaOf resLoop) 3 == [p0.idx] && idxs (paramsOf (ssaOf resLoop) 0) != [p0.idx]
+#guard (paramsOf (ssaOf resLoop) 0).length == 1 && (edgeArgIdx (ssaOf resLoop) 1).length == 1 &&
+  edgeArgIdx (ssaOf resLoop) 1 != [p0.idx]
+#guard Ssa.check (ssaOf resLoop)
+-- The join's parameter is what the return reads, and the back edge passes
+-- the overwrite's destination.
+#guard match paramsOf (ssaOf resLoop) 0, (ssaOf resLoop).block 2 with
+  | [q], some { term := .ret (some ⟨_, .temp t⟩), .. } => q.2.idx == t.idx && q.2.idx != p0.idx
+  | _, _ => false
+#guard match (ssaOf resLoop).block 1 with
+  | some { body := [.op (.set d .null)], .. } => edgeArgIdx (ssaOf resLoop) 1 == [d.idx] && d.idx != p0.idx
+  | _ => false
+
+/-- `resParam := f64#0`; `0: if (y) goto 0; return f64#0`: a floating
+temp entry parameter, never assigned, live round the entry's back edge.
+Construction adds an entry (2), and the temporary's one definition site
+moves there; the old entry still reads it, unrenamed. -/
+def resLoopF : Func :=
+  resFn ⟨.flt .f64, rf⟩ (.flt .f64)
+    [(0, blk [] [] (.branch (.temp y) ⟨0, []⟩ ⟨1, []⟩)),
+     (1, blk [] [] (.ret (some ⟨.flt .f64, .temp rf⟩)))]
+
+#guard Cfg.checkFunc resLoopF && Ssa.check resLoopF
+#guard (ssaOf resLoopF).entry == 2 && Ssa.check (ssaOf resLoopF)
+#guard ((Ssa.defSites (ssaOf resLoopF)).filter (·.1 == ⟨.flt .f64, rf⟩)).map (·.2) == [(2, none)]
+#guard (paramsOf (ssaOf resLoopF) 0).isEmpty
+#guard match (ssaOf resLoopF).block 1 with
+  | some { term := .ret (some ⟨_, .temp t⟩), .. } => t.idx == rf.idx
+  | _ => false
 
 /-! ### `Term.ret`'s `first` (milestone 9, PR 1a)
 

@@ -2,8 +2,9 @@
 
 Status: **design note** for decision 51:a (2026-12-17). It adds no Lean
 code; PR 1 (#228) and PR 2 (#232), the convention and the profile record,
-have landed; PR 3a moves the layout definitions into `Layout.lean`, and
-the other representation changes below (PRs 3b to 5b) have no code yet.
+have landed; PR 3a moves the layout definitions into `Layout.lean`, PR 3b
+adds the typed blocks' representation and PR 3c writability per bit; the
+other representation changes below (PRs 3d to 5b) have no code yet.
 It fixes the representation of a C17 profile, of typed blocks
 and of abstract bytes, the order of the migration, the obligation each PR proves,
 and how the work is split into PRs; implementation detail is left to
@@ -52,7 +53,7 @@ PR 5's atomic aggregates, are to keep the rest out; the documented
 exceptions, which need not be all, are, among the entries whose
 baseline is C17, docs/C-SEMANTICS.md's *Not yet kept out* entries, *Using an
 indeterminate value* among them, and the blocking rows of its
-less-defined table, such as `c17-129`, `c17-143` and `c17-144`, whose
+less-defined table, such as `c17-129` and `c17-143`, whose
 admitted spellings stay admitted until their fix lands), with one of the
 outcomes C17 allows where it leaves the result unspecified (a character
 read of unspecified padding gives some byte, never `wrong`). Everything
@@ -133,7 +134,9 @@ DR 431, not N1570's values).
 ### 3.2 Where it lives in the semantics
 
 The profile is per unit (GCC's flags are per translation unit, and a
-link may mix units compiled with different flags):
+link may mix units compiled with different flags, but for the
+trailing-array level, which S2a-0 of #1037 added: a link's units share
+one, `Linked.WF.flexLevel`):
 
 ```lean
 structure Linked where
@@ -588,7 +591,10 @@ other than the one last stored) waits for a further rule (section 8):
   7.24.1p2: the storage kind, `ZeroArg`, a valid pointer) plus one
   conservative constness rule: undefined only when every
   interpretation `ZeroArg` admits is read-only storage, judged by its
-  bytes' `ConstAt` (main already records the pick when a pointer still
+  bytes' `ConstAt` (PR 3c judges each candidate by its whole block:
+  undefined only when every bit of the block is `const`, since a pointer
+  at a `const` member may also designate its writable enclosing object;
+  main already records the pick when a pointer still
   ambiguous after `Mem.norm` has only one interpretation that is a
   valid destination, `Mem.ZeroPick`; the profile's per-candidate check
   is to be the predicate `ZeroPick` is given: if it rules out one
@@ -598,10 +604,23 @@ other than the one last stored) waits for a further rule (section 8):
   convention (c17-7), until decision 52.
   `objKind` and `localKind` go: the block's type says it. `constObj`
   stays as the declaration-level check `Correctness.writableNames` uses
-  for linking. The startup bridge's premise (`StartBlock.writable`,
-  which proves a symbol writable from `.object true`, now also the kind
-  of `static const int x = 1` and `__func__`) is restated per byte: a
-  byte with some writable bit lies in a writable target section.
+  for linking, and as the kind of an object no unit defines: read-only
+  storage (`object false`) when every declaration of it is `const`
+  (`InitBlock.objEnv`, exactly `writableNames`' complement; a definition
+  that is not `const` would be incompatible, undefined by 6.2.7p2), since
+  its declared type may have no layout or be smaller than its block, so
+  `ConstAt` cannot say it. The startup bridge's premise
+  (`StartBlock.writable`, which proved a symbol writable from `.object
+  true`, now also the kind of `static const int x = 1` and `__func__`) is
+  restated for the blocks a store may write (PR 3c: `Bridge.wSel`, a
+  writable kind and not `const` at every bit by `Block.allConstB`): such
+  a block is no initialised read-only object of the units. The lowering
+  places a `const` definition in `.rodata` only when the untrusted check
+  `Compile.constCovered` (bounded by fuel, sound by
+  `Proof.CStep.constAt_of_constCovered`) finds every bit of it `const`,
+  so that a store `WritableAt` allows never meets a read-only section,
+  and in `.data` otherwise (an enumerated type, or a type nested deeper
+  than the fuel; no frontend layout invariant is assumed).
   **const-members**: `struct { const int k; int x; } s; s.x = 1` is
   defined and `*(int *)&s.k = 1` undefined (6.7.3p6), so #222's refusal
   of `const` members can be lifted by a later intake PR, once
@@ -1229,14 +1248,19 @@ decision 51:a, "the profile has today's choices only; rules enforced
 later, one PR each"). Enforcing a rule is retiring a *More defined than
 C17* entry, so it is authorised; decision 72's "never less defined than
 main" guards against accidental weakening only. Each retirement is its
-own later PR, scoped to one named C-SEMANTICS entry. Its obligation is
+own later PR, scoped to one named C-SEMANTICS entry, unless a design
+note names a grouping of rows into one PR and the coordinator approves it
+(docs/design/SUBOBJECT-PTR.md section 8.1, coordinator, 2026-12-21). A
+grouped PR has one table per row, each with the row's obligation,
+fixture, mutant and anchor update, and the obligation below holds row by
+row. Its obligation is
 `Safe` preservation, program-level: a new `wrong` execution needs a
 `wrong` one today or carries the entry's C17 clause and anchor (listed
 in the PR's table; anything else is a stop); a stuck one needs a stuck
 or `wrong` one today. This holds for every later entry, the
-fixed bit-field values included. Their anchors overlap, so a
-retirement PR is scoped to one rule and updates the part of every
-anchor that describes it, body and table row.
+fixed bit-field values included. Their anchors overlap, so each
+retirement row is scoped to one rule, and its PR updates the part of
+every anchor that describes that rule, body and table row.
 
 **Exit criterion for PR 4**: definedness preservation (section 5.2),
 proved.
@@ -1315,9 +1339,10 @@ each:
   loads pinned by `SemTestsLostFrag.lost_frag_dead`, `wide_dead`,
   `float_dead`, `double_dead`, `bool_dead_invalid`, and `ReadOK` by
   `bnd_read_only`),
-  C2b on `Mem.SnapOK`, `SharedView.byte` and `byteView`
-  (`snap_unplaced_any` pins the snapshot gap until then; for
-  `byteView`, only the bytes the argument must preserve, not padding
+  C2b on `Mem.SnapOK`, `SharedView.byte` and the precondition's
+  argument view, `Mem.argViewAt` (a handover resolves the shared dead
+  fragments first, `Mem.RevealShared`, or refuses, a fault; for the
+  argument view, only the bytes the argument must preserve, not padding
   `PadStore` may replace, C17 6.2.6.1p6, with the dead block kept out of
   its pointer provenance). PR 4 carries C2's fixed byte forward on all of them:
   rule 3 of section 5.1 keeps it for the load (its dead fragment
@@ -1428,16 +1453,14 @@ or may not meet), blocked on the choice-oracle work and #925;
 `c17-143` (a byte `__builtin_memcpy` copied, while the pointee lives,
 from a pointer's fragment, or a later copy of it, into storage outside any pointer object or
 pointer subobject (character data, or an `unsigned`, a `_Bool` or a
-`float` copied into directly), whose value a return's snapshot and the
-shared view still lose when the dead pointee has no recorded address,
-and an aggregate argument's view loses in a byte the argument must
-preserve, `byteView`), blocked on C2b of #267's indeterminate-read fix, whose result
-PR 4 keeps; within the same entry, the reload of a pointer object whose
+`float` copied into directly), whose value the boundary observations
+keep since C2b of #267's indeterminate-read fix (`Mem.RevealShared`, a
+result PR 4 keeps), the remaining case of the entry is the reload of a pointer object whose
 bytes are not one pointer's fragments in order but in C17 still
 represent a determinate pointer can lose or change that pointer's provenance,
-blocked on #514 (docs/C-SEMANTICS.md, *Subtraction in the intake*); and its sibling `c17-144` (the
+blocked on #514 (docs/C-SEMANTICS.md, *Subtraction in the intake*). Its sibling `c17-144` (the
 same snapshot and view cases for a pointer object's own byte, or a copy
-of it made after the pointee's lifetime ends), on C2b. The driver test
+of it made after the pointee's lifetime ends) was closed by C2b. The driver test
 for c17-69's folded lock-free query landed with the decision-72 audit
 (PR #279: tests/intake/reject/atomic-lock-free.c, refused by
 `profile.atomics`: the diagnostic is recorded during elaboration,
@@ -1480,7 +1503,7 @@ union's member initialisers by the rule of `Driver.BoolInit.compInitBad`'s
 docstring, RC-1b, issue #807), and with neither conversion pure for the retained
 values of an automatic object's initialiser-order and range checks (docs/C-SEMANTICS.md, *Lifted by #440 PR 3b*; `slice.pun`,
 which now also refuses a member access through an inline conversion from
-an integer, and the other `slice.conv` refusals stay).
+an integer other than a read in place (the `slice.pun` read lift), and the other `slice.conv` refusals stay).
 
 - planned (milestone 10, #149): the profile's other stated restrictions
   (a non-self `thrd_join` of a thread another join is waiting on, a use of a pointer to or just past an automatic object

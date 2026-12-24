@@ -28,7 +28,7 @@ variable {al : Mx.Func → Assignment}
 section gaps
 
 variable {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {bases : List (List Nat)}
-  {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked} {st : Link.Linked.Stack}
+  {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
   {F : Open.Iface} {s₀ : MachineState}
 
 /-- A byte of a piece of ours is visible to the open process. -/
@@ -45,18 +45,22 @@ theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok o
     (hl : os.length = ms.length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
-    (hI : IfaceMx os ms F) :
+    (hL : LinkOut (compsOf objs bases foreign) L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hI : IfaceMx os ms F) (hce : CommEnv ms foreign F) :
     ∀ (sym : C.Sym) (n b : Nat), (sym, n) ∈ Mx.symsOf ms → (Emit.layout L objs st F).symAddr sym = some b →
       ∀ x, b ≤ x → x < b + n →
-        ((L.toImage st).codeLo ≤ x ∧ x < (L.toImage st).codeHi) ∨ Open.InRanges (Open.image L st F).visible x ∨
+        (L.toImage st).InCode x ∨ Open.InRanges (Open.image L st F).visible x ∨
           ((L.toImage st).guardLo ≤ x ∧ x < (L.toImage st).top) := by
   intro sym n b h hb' x hx1 hx2
   have hwf := hld.link.wf
-  obtain ⟨b', hb'', hc⟩ := symClass_of (st := st) he hl hb hbs hf hL hld hI h
+  obtain ⟨b', hb'', hc⟩ := symClass_of (st := st) he hl hb hbs hf hL hld hI hce h
   rw [hb'] at hb''; cases hb''
   rcases hc with ⟨u, un, y, items, p, -, -, -, -, -, hrun, hpf, -, hsa⟩ |
-      ⟨u, un, fn, p, -, -, -, rfl, hrun, hpf, -, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩
+      ⟨u, un, fn, p, -, -, -, rfl, hrun, hpf, -, hsa⟩ | ⟨al, hsu, hm, hsa⟩ | ⟨hsu, rfl, hm, hsa⟩ |
+      ⟨u, un, y, o, -, -, -, -, rfl, hno, -, hp⟩
+  rotate_right
+  · have h4 := comm_hi (a := b) (nm := y.name.name) hno
+    exact .inr (.inl (visible_of_ours hp rfl (by simp; omega) (by omega)))
   · obtain ⟨hp, h3, h4⟩ := run_bounds hwf hrun hsa
     exact .inr (.inl (visible_of_ours hp hpf (by omega) (by omega)))
   · obtain ⟨hp, h3, h4⟩ := run_bounds hwf hrun hsa
@@ -69,17 +73,17 @@ theorem symsCovered_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok o
     have hdc := declares_of_mem hm
     exact List.mem_filterMap.mpr ⟨d, hd, by simp [hdf, hdn, hdc, hpc]⟩
   · obtain ⟨q, hq, -, hqk, h3, h4⟩ := fun_bounds hld.declsFit hm hsa
-    obtain ⟨h5, h6⟩ := text_hull hwf hq hqk
-    exact .inl ⟨show (L.hull .text).1 ≤ x by omega, show x < (L.hull .text).2 by omega⟩
+    obtain ⟨r, hr, h5, h6⟩ := text_hull hwf hq hqk
+    exact .inl ⟨r, hr, by omega, by omega⟩
 
 /-- **`LinkGaps`** of a link of emitted units. -/
 theorem linkGaps_of (he : (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ms.length) (hb : bases.length = objs.length)
     (hbs : ∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length)
     (hf : ∀ c ∈ foreign, c.foreign = true)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
-    (hI : IfaceMx os ms F) : LinkGaps os ms objs bases L st F :=
-  ⟨symsCovered_of he hl hb hbs hf hL hld hI⟩
+    (hL : LinkOut (compsOf objs bases foreign) L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hI : IfaceMx os ms F) (hce : CommEnv ms foreign F) : LinkGaps os ms objs bases L st F :=
+  ⟨symsCovered_of he hl hb hbs hf hL hld hI hce⟩
 
 /-- **`EmitGaps`** of a link's context. -/
 theorem emitGaps_of {pl : Placement} (hld : Open.LinkLoaded L st F s₀ prof) (hI : IfaceMx os ms F) :
@@ -92,7 +96,7 @@ end gaps
 /-- **`Emit.correct`** (`EmitCorrectStatement`), with no premise beyond
 the statement's. -/
 theorem emitCorrect : EmitCorrectStatement :=
-  emitCorrect_of_gaps fun _ _ _ _ _ _ _ _ _ _ _ _ he _ _ hl hb hbs hf hL hld hif =>
-    ⟨linkGaps_of he hl hb hbs hf hL hld hif, fun _ _ => emitGaps_of hld hif⟩
+  emitCorrect_of_gaps fun _ _ _ _ _ _ _ _ _ _ _ he _ _ hl hb hbs hf hL hld hif hce =>
+    ⟨linkGaps_of he hl hb hbs hf hL hld hif hce, fun _ _ => emitGaps_of hld hif⟩
 
 end VerifiedCC.Proof.Emit

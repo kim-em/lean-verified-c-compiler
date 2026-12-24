@@ -104,6 +104,12 @@ not excluded from the ABI boundary. -/
 theorem noAbiTy_of_styOf {T : Target} {c : CType} {t : Sty} (h : styOf? T c = some t) : C.noAbiTy T c = false := by
   cases c <;> first | rfl | simp [styOf?] at h
 
+/-- A slice type, at either flag `vol`, crosses the ABI boundary at its
+lowered type. -/
+theorem abiTyR_sliceAt {vo : Bool} {q : QualType} {τ : Frontend.Slice.Ty}
+    (h : Frontend.Slice.QualType.sliceAt? vo q = some τ) : AbiTyR Target.x86_64_linux q.ty (sty τ) :=
+  ⟨styOf?_sliceAt h, noAbiTy_of_styOf (styOf?_sliceAt h)⟩
+
 /-- On x86-64, at either flag, nor is one the lowering gives a scalar
 type: its `long double` has no format (`C.fltFmt`), so no IR type. -/
 theorem noAbiTy_of_styOfAt {c : CType} {t : Sty} {fl : Bool} (h : styOf? Target.x86_64_linux c fl = some t) :
@@ -140,8 +146,8 @@ theorem intWidth_of_ne {T : Target} {k : IntKind} (hk : k ≠ .bool) (hb : k.isB
 theorem styOf_notBits {T : Target} {k : IntKind} {t : Sty} (h : styOf? T (.int k) = some t) : k.isBits = false := by
   cases k <;> first | rfl | simp [styOf?] at h
 
-theorem styOf_int_size {T : Target} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s)) :
-    C.scalarSize T (.int k) = some (T.intLayout k).size ∧ w.n = 8 * (T.intLayout k).size ∧
+theorem styOf_int_size {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {k : IntKind} {w : Bits} {s : Bool} (h : styOf? T (.int k) = some (.int w s)) :
+    C.scalarSize T es (.int k) = some (T.intLayout k).size ∧ w.n = 8 * (T.intLayout k).size ∧
       s = T.isSigned k := by
   have hnb := styOf_notBits h
   by_cases hk : k = .bool
@@ -203,9 +209,9 @@ theorem styOf_ptr {T : Target} {c : CType} (h : styOf? T c = some .ptr) : ∃ q,
 
 variable {tb : Array LeanCFrontend.Ast.Composite} {te : Array LeanCFrontend.Ast.EnumInfo}
 
-theorem c_ofAbi_int {T : Target} {m : C.Mem} {k : IntKind} {n N : Nat} (v : BitVec N) (hk : k ≠ .bool)
-    (hb : k.isBits = false) (hs : C.scalarSize T (.int k) = some n) (hN : N = 8 * n) :
-    C.OfAbi T tb te m (.int k) (.mk N v) m (.int (if T.isSigned k then v.toInt else v.toNat)) := by
+theorem c_ofAbi_int {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {m : C.Mem} {k : IntKind} {n N : Nat} (v : BitVec N) (hk : k ≠ .bool)
+    (hb : k.isBits = false) (hs : C.scalarSize T es (.int k) = some n) (hN : N = 8 * n) :
+    C.OfAbi T tb es m (.int k) (.mk N v) m (.int (if T.isSigned k then v.toInt else v.toNat)) := by
   subst hN; exact .int hk hb hs
 
 theorem lc_ofAbi_int {m : C.Mem} {w : Bits} {s fn : Bool} {N : Nat} (v : BitVec N) (hN : N = w.n) :
@@ -235,7 +241,7 @@ theorem ofAbi_lc {T : Target} {c : CType} {t : Sty} (ht : AbiTyR T c t) {m m' : 
     obtain ⟨rfl, -⟩ := AbiTy.mk.inj hab
     cases c with
     | int k =>
-      obtain ⟨hsz, hw, rfl⟩ := styOf_int_size hs
+      obtain ⟨hsz, hw, rfl⟩ := styOf_int_size (es := te) hs
       by_cases hk : k = .bool
       · subst hk
         have h1 : (T.intLayout .bool).size = 1 := by
@@ -334,9 +340,9 @@ theorem ofAbiList_c {T : Target} :
     cases h with
     | cons h1 h2 => exact .cons (ofAbi_c ht h1) (ofAbiList_c hts h2)
 
-theorem ofAbiRet_lc {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
+theorem ofAbiRet_lc {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List String} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
     (h : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v) :
-    C.OfAbiRet ⟨T, ps, pf⟩ tb te m rt.ty r m' v ∨ ∀ m₀ m'' v', ¬ C.OfAbiRet ⟨T, ps, pf⟩ tb te m₀ rt.ty r m'' v' := by
+    C.OfAbiRet { target := T, units := ps, profile := pf, retained := R } tb te m rt.ty r m' v ∨ ∀ m₀ m'' v', ¬ C.OfAbiRet { target := T, units := ps, profile := pf, retained := R } tb te m₀ rt.ty r m'' v' := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
   · cases h; simp only [QualType.ty] at h1 ⊢; subst h1; exact .inl .void
@@ -348,8 +354,8 @@ theorem ofAbiRet_lc {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {
         cases h'' with
         | val h₂ => exact h' _ _ _ _ _ _ h₂
 
-theorem ofAbiRet_c {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
-    (h : C.OfAbiRet ⟨T, ps, pf⟩ tb te m rt.ty r m' v) : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v := by
+theorem ofAbiRet_c {T : Target} {ps} {pf : Nat → C.Profile} {R : Nat → List String} {rt : QualType} {rt' : Option Sty} (ht : RetTyR T rt rt') {m m' : C.Mem} {r v}
+    (h : C.OfAbiRet { target := T, units := ps, profile := pf, retained := R } tb te m rt.ty r m' v) : Cfg.OfAbiRet m (rt'.map (abiOf rt.ty)) r m' v := by
   obtain ⟨t₀, q, wr⟩ := rt
   rcases ht with ⟨h1, rfl⟩ | ⟨t, rfl, ht⟩
   · simp only [QualType.ty] at h1 h; subst h1
@@ -360,10 +366,9 @@ theorem ofAbiRet_c {T : Target} {ps} {pf : Nat → C.Profile} {rt : QualType} {r
     | void => simp [AbiTyRAt, styOf?, QualType.ty] at ht
     | val h => exact .val (ofAbi_c ht h)
 
-/-- A value read from the ABI needs no conversion at entry: a parameter
-whose declared type is the one the caller passes holds the argument. -/
-theorem entryVal_ofAbi {T : Target} {m m' : C.Mem} {c : CType} {a v} (h : C.OfAbi T tb te m c a m' v) :
-    C.entryVal T c c v = v := by
+/-- An integer value read from the ABI needs no conversion at entry. -/
+theorem entryVal_ofAbi_int {T : Target} {m m' : C.Mem} {k : IntKind} {a v} (h : C.OfAbi T tb te m (.int k) a m' v) :
+    C.entryVal T te (.int k) (.int k) v = v := by
   cases h with
   | @int k n bv hk hnb hsz =>
     have hw : T.intWidth k = 8 * n := by
@@ -383,13 +388,28 @@ theorem entryVal_ofAbi {T : Target} {m m' : C.Mem} {c : CType} {a v} (h : C.OfAb
     split
     · rename_i h0; rw [h0]
     · rename_i h0; omega
+
+/-- A value read from the ABI needs no conversion at entry: a parameter
+whose declared type is the one the caller passes holds the argument. -/
+theorem entryVal_ofAbi {T : Target} {m m' : C.Mem} {c : CType} {a v} (h : C.OfAbi T tb te m c a m' v) :
+    C.entryVal T te c c v = v := by
+  cases h with
+  | int hk hnb hsz => exact entryVal_ofAbi_int (tb := tb) (m := m) (m' := m) (.int hk hnb hsz)
+  | bool hv => exact entryVal_ofAbi_int (tb := tb) (m := m) (m' := m) (.bool hv)
   | ptr => rfl
   | funPtr => rfl
   | f32 | f64 => rfl
-  | agg | enum => rfl
+  | agg => rfl
+  | @enum e info _ _ v he hc h =>
+    -- As its compatible integer type (`OfAbi.enum`), whose value needs
+    -- no conversion either.
+    have hk : C.enumKind te e = some info.compatible := by simp [C.enumKind, he, hc]
+    have hw : C.entryVal T te (.enum e) (.enum e) v = C.entryVal T te (.int info.compatible) (.int info.compatible) v := by
+      cases v <;> simp [C.entryVal, hk]
+    rw [hw]; exact entryVal_ofAbi_int h
 
-theorem c_toAbi_int {T : Target} {tb : Array Composite} {m : C.Mem} {k : IntKind} {n N : Nat} {v : Int} (hs : C.scalarSize T (.int k) = some n)
-    (hN : N = 8 * n) : C.ToAbi T tb te m (.int k) (.int v) m (.mk N (BitVec.ofInt N v)) := by
+theorem c_toAbi_int {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {tb : Array Composite} {m : C.Mem} {k : IntKind} {n N : Nat} {v : Int} (hs : C.scalarSize T es (.int k) = some n)
+    (hN : N = 8 * n) : C.ToAbi T tb es m (.int k) (.int v) m (.mk N (BitVec.ofInt N v)) := by
   subst hN; exact .int hs
 
 theorem lc_toAbi_int {m : C.Mem} {w : Bits} {s : Bool} {N : Nat} {v : Int} (hN : N = w.n) :
@@ -405,7 +425,7 @@ theorem toAbi_lc {T : Target} {tb : Array Composite} {c : CType} {t : Sty} (ht :
   | @int w s x =>
     cases c with
     | int k =>
-      obtain ⟨hsz, hw, -⟩ := styOf_int_size hs
+      obtain ⟨hsz, hw, -⟩ := styOf_int_size (es := te) hs
       exact c_toAbi_int hsz hw
     | pointer q => cases hs
     | _ => simp [styOf?] at hs
@@ -441,7 +461,7 @@ theorem abiWidth_of {c : CType} {t : Sty} (ht : AbiTyR Target.x86_64_linux c t) 
   | int w s =>
     cases c with
     | int k =>
-      obtain ⟨hsz, hw, -⟩ := styOf_int_size hs
+      obtain ⟨hsz, hw, -⟩ := styOf_int_size (es := #[]) hs
       simp [C.abiWidth, hsz, Cfg.abiBits, hw]
     | pointer => cases hs
     | _ => simp [styOf?] at hs

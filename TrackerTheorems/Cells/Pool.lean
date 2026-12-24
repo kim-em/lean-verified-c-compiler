@@ -52,8 +52,9 @@ structure PoolOK (blk : Block) : Prop where
   kind : blk.kind = .object true
   size : blk.size = 1024
   align : blk.align = 16
-  vol : blk.volatile = []
+  vol : VerifiedCC.Logic.blockVolFree blk = true
   shared : blk.shared = false
+  cf : blockConstFree blk = true
 
 /-- **`pool`'s block** `bp` in `m` (module documentation). -/
 def PoolBlock (bp : BlockId) (m : Mem) : Prop := ∃ blk, m.blocks bp = some blk ∧ PoolOK blk
@@ -69,8 +70,8 @@ theorem PoolOK.isObject {blk : Block} (h : PoolOK blk) : blk.isObject = true := 
 
 theorem PoolOK.setBytes {blk : Block} (h : PoolOK blk) (off : Nat) (bs : List AByte) :
     PoolOK (Mem.setBytes blk off bs) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
-  exact ⟨h1, h2, h3, h4, h5, h6⟩
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := h
+  exact ⟨h1, h2, h3, h4, h5, h6, by simpa [blockConstFree, Mem.setBytes] using h7⟩
 
 /-- A write into the pool's block keeps it a pool. -/
 theorem PoolBlock.setMem (h : PoolBlock bp m) (b : BlockId) (off : Nat) (bs : List AByte) :
@@ -93,7 +94,7 @@ theorem PoolBlock.slot (h : PoolBlock bp m) {off n al : Nat} (hn : 0 < n) (hal :
     (hal0 : 0 < al) (hle : off + n ≤ 1024) : SlotAt m bp off n al := by
   obtain ⟨blk, hb, hok⟩ := h
   exact ⟨blk, hb, ⟨hn, hok.alive, hok.isObject, by rw [hok.size]; exact hle, by rw [hok.align]; exact hal, hoff,
-    hal0, hok.vol⟩, by simp [Block.isWritable, hok.kind]⟩
+    hal0, hok.vol⟩, writableBytes_of_blockConstFree (by simp [Block.isWritable, hok.kind]) hok.cf _ _⟩
 
 theorem PoolBlock.isAlive (h : PoolBlock bp m) : m.isAlive bp := by
   obtain ⟨blk, hb, hok⟩ := h; exact ⟨blk, hb, hok.alive⟩
@@ -108,7 +109,7 @@ That pointer is a successor cell only for `j < 63` (for `j = 63` it is
 one past the end, C17 6.5.6p8, with no cell after it); `Link` itself
 does not bound `j`, and the loop and `Chain` use `Links` only up to 63. -/
 def Link (bp : BlockId) (m : Mem) (j : Nat) : Prop :=
-  cellValAt m bp (16 * j) 4 true 4 = some 1 ∧ ptrCellAt m bp (16 * j + 8) 8 = some (.blk bp (16 * (j + 1)))
+  cellValAt m bp (16 * j) 4 true 4 = some 1 ∧ ptrCellAt m bp (16 * j + 8) 8 = some (.blk bp (16 * (j + 1)) .whole)
 
 /-- **Cells `0, …, i - 1` link on.** -/
 def Links (bp : BlockId) (m : Mem) (i : Nat) : Prop := ∀ j, j < i → Link bp m j
@@ -139,7 +140,7 @@ theorem Chain.of_blocks (h : Chain bp m) (e : m'.blocks bp = m.blocks bp) : Chai
 
 theorem Links.zero : Links bp m 0 := fun _ h => absurd h (Nat.not_lt_zero _)
 
-theorem bytesOfInt_length (n : Nat) (v : Int) : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by
+theorem bytesOfInt_length (n : Nat) (v : Int) : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by
   simp [bytesOfInt]
 
 /-- **A pass of `main`'s first loop**: `is_link` 1 stored into cell `i`,
@@ -147,11 +148,11 @@ then `&pool[i + 1]` into its `v.next`, links cell `i` on, the cells
 before it as they were. -/
 theorem Links.step {i : Nat} (h : Links bp m i) (hp : PoolBlock bp m) (hi : i < 63) :
     Links bp (VerifiedCC.Logic.setMem (VerifiedCC.Logic.setMem m bp (16 * i)
-      ((bytesOfInt 4 1).map VerifiedCC.Spike.AByte.int)) bp (16 * i + 8) (ptrFrags (.blk bp (16 * (i + 1)))))
+      ((bytesOfInt 4 1).map VerifiedCC.C.AByte.int)) bp (16 * i + 8) (ptrFrags (.blk bp (16 * (i + 1)) .whole)))
       (i + 1) := by
   intro j hj
   have hs₁ : SlotAt m bp (16 * i) 4 4 := hp.slot (by decide) (by decide) ⟨4 * i, by omega⟩ (by decide) (by omega)
-  have hs₂ : SlotAt (VerifiedCC.Logic.setMem m bp (16 * i) ((bytesOfInt 4 1).map VerifiedCC.Spike.AByte.int)) bp
+  have hs₂ : SlotAt (VerifiedCC.Logic.setMem m bp (16 * i) ((bytesOfInt 4 1).map VerifiedCC.C.AByte.int)) bp
       (16 * i + 8) 8 8 :=
     (hp.setMem _ _ _).slot (by decide) (by decide) ⟨2 * i + 1, by omega⟩ (by decide) (by omega)
   by_cases e : j = i
@@ -160,7 +161,7 @@ theorem Links.step {i : Nat} (h : Links bp m i) (hp : PoolBlock bp m) (hi : i < 
     rw [cellValAt_setMem_disjoint (.inl (by omega)), cellValAt_setMem_self hs₁.readAt]
     rfl
   · obtain ⟨h1, h2⟩ := h j (by omega)
-    have hl := ptrFrags_length (.blk bp (16 * (i + 1)))
+    have hl := ptrFrags_length (.blk bp (16 * (i + 1)) .whole)
     refine ⟨?_, ?_⟩
     · rw [cellValAt_setMem_disjoint (.inl (by omega)), cellValAt_setMem_disjoint
         (by rw [bytesOfInt_length]; omega)]
@@ -173,10 +174,10 @@ theorem Links.step {i : Nat} (h : Links bp m i) (hp : PoolBlock bp m) (hi : i < 
 the first loop, give the chains. -/
 theorem Chain.of_stores (h : Links bp m 63) (hp : PoolBlock bp m) :
     Chain bp (VerifiedCC.Logic.setMem (VerifiedCC.Logic.setMem m bp (16 * 63)
-      ((bytesOfInt 4 0).map VerifiedCC.Spike.AByte.int)) bp (16 * 63 + 8)
-      ((bytesOfInt 8 42).map VerifiedCC.Spike.AByte.int)) := by
+      ((bytesOfInt 4 0).map VerifiedCC.C.AByte.int)) bp (16 * 63 + 8)
+      ((bytesOfInt 8 42).map VerifiedCC.C.AByte.int)) := by
   have hs₁ : SlotAt m bp (16 * 63) 4 4 := hp.slot (by decide) (by decide) ⟨4 * 63, by omega⟩ (by decide) (by omega)
-  have hs₂ : SlotAt (VerifiedCC.Logic.setMem m bp (16 * 63) ((bytesOfInt 4 0).map VerifiedCC.Spike.AByte.int)) bp
+  have hs₂ : SlotAt (VerifiedCC.Logic.setMem m bp (16 * 63) ((bytesOfInt 4 0).map VerifiedCC.C.AByte.int)) bp
       (16 * 63 + 8) 8 8 :=
     (hp.setMem _ _ _).slot (by decide) (by decide) ⟨2 * 63 + 1, by omega⟩ (by decide) (by omega)
   refine ⟨fun j hj => ?_, ?_, ?_⟩
@@ -227,25 +228,25 @@ variable {j : Nat} (hp : PoolBlock bp m) (hj : j < 64)
 include hp hj
 
 /-- `memberPtr` of `is_link` of cell `j`. -/
-theorem memberPtr_isLink : memberPtr ⟨L, a⟩ m 10 0 (.blk bp (16 * j)) = some (.blk bp (16 * j)) := by
+theorem memberPtr_isLink : memberPtr ⟨L, a⟩ m 10 0 (.blk bp (16 * j) .whole) = some (.blk bp (16 * j) .whole) := by
   obtain ⟨blk, hb, hok⟩ := hp
   exact memberPtr_blk (X := ⟨L, a⟩) (memberOf_cell hc (i := 0) (by decide)) (compSize_cell hc) (by decide) hb hok.alive hok.isObject
     (by rw [hok.size]; omega)
 
 /-- `memberPtr` of `v` of cell `j`. -/
-theorem memberPtr_v : memberPtr ⟨L, a⟩ m 10 1 (.blk bp (16 * j)) = some (.blk bp (16 * j + 8)) := by
+theorem memberPtr_v : memberPtr ⟨L, a⟩ m 10 1 (.blk bp (16 * j) .whole) = some (.blk bp (16 * j + 8) .whole) := by
   obtain ⟨blk, hb, hok⟩ := hp
   exact memberPtr_blk (X := ⟨L, a⟩) (memberOf_cell hc (i := 1) (by decide)) (compSize_cell hc) (by decide) hb hok.alive hok.isObject
     (by rw [hok.size]; omega)
 
 /-- `memberPtr` of `num` of cell `j`'s `v`. -/
-theorem memberPtr_num : memberPtr ⟨L, a⟩ m 11 0 (.blk bp (16 * j + 8)) = some (.blk bp (16 * j + 8)) := by
+theorem memberPtr_num : memberPtr ⟨L, a⟩ m 11 0 (.blk bp (16 * j + 8) .whole) = some (.blk bp (16 * j + 8) .whole) := by
   obtain ⟨blk, hb, hok⟩ := hp
   exact memberPtr_blk (X := ⟨L, a⟩) (memberOf_value hc (i := 0) (by decide)) (compSize_value hc) (by decide) hb hok.alive hok.isObject
     (by rw [hok.size]; omega)
 
 /-- `memberPtr` of `next` of cell `j`'s `v`. -/
-theorem memberPtr_next : memberPtr ⟨L, a⟩ m 11 1 (.blk bp (16 * j + 8)) = some (.blk bp (16 * j + 8)) := by
+theorem memberPtr_next : memberPtr ⟨L, a⟩ m 11 1 (.blk bp (16 * j + 8) .whole) = some (.blk bp (16 * j + 8) .whole) := by
   obtain ⟨blk, hb, hok⟩ := hp
   exact memberPtr_blk (X := ⟨L, a⟩) (memberOf_value hc (i := 1) (by decide)) (compSize_value hc) (by decide) hb hok.alive hok.isObject
     (by rw [hok.size]; omega)

@@ -216,7 +216,7 @@ upstream: https://github.com/c-testsuite/c-testsuite
 revision: git 5c7275656d751de0e68b2d340a95b5681858ed07 (master; the revision lean-c-frontend's tests/realcode/run.sh pins)
 licence: MIT AND ISC AND LGPL-2.1 (MIT: the testing software; ISC or LGPL-2.1 per test case, see below; the one case with no stated licence is excluded)
 licence-evidence: LICENSE at the revision (MIT, "Copyright (c) 2018 Andrew Chambers"), which states it covers the testing software "but not for individual test cases. see tests/LICENSE"; tests/LICENSE at the revision says the licence of each test case is given by its .otags file. At this revision tests/single-exec has 220 cases: 69 with .otags "org=https://bellard.org/tcc/" (from TinyCC 61ba9f22, tests/tests2; TinyCC's COPYING at that commit, read at repo.or.cz/tinycc.git, is the LGPL 2.1 text), 150 with .otags "org=www.simple-cc.org" (from scc 355356a9836e487939cf5e98b5332a63e5264e27, tests/scc/execute; scc's LICENSE at that commit is the ISC licence, "(c) 2012-2017 Roberto E. Vargas Caballero" and 13 further copyright lines, then the ISC permission notice: read at the GitHub mirror rurban/scc at that commit, git blob 2a97ef09b68fea951a9db0abee44d0e0e97d66b9, sha256 d3b15200077f5f6d8933257c6cac09b7f9e6a8279bb2c7536ea305a4a777f007; the commit id fixes the content in any mirror), and 00001.c, which has no .otags and so no stated licence (the top-level MIT licence excludes test cases): it is excluded below. Read by hand; the archive's checksum equals the one lean-c-frontend pins.
-redistributed: nothing; fetched at test time by "bench/fetch.sh c-testsuite" (the nightly job, and tests/run.sh when the cache is present); the difftest corpus mode records, for each case it selects, the path, sha256, .otags origin, class and exit statuses in its summary, and never copies a case, or diagnostics or output that could quote one, into its output or log (raw results only in a local --raw-out directory, which CI never sets or uploads)
+redistributed: nothing; fetched at test time by "bench/fetch.sh c-testsuite" (by nightly.yml's long job; tests/run.sh uses the cache when it is present and skips the corpus otherwise); the difftest corpus mode records, for each case it selects, the path, sha256, .otags origin, class and exit statuses in its summary, and never copies a case, or diagnostics or output that could quote one, into its output or log (raw results only in a local --raw-out directory, which CI never sets or uploads)
 used-by: tests/difftest/difftest.py corpus --c-testsuite (differential testing of the in-slice cases, docs/TESTING.md, *Corpora*)
 note: kind tool, not bench: bench/fetch.sh with no record names and bench/run.sh skip it. It is test input, not a benchmark.
 note: Cases are selected at run time by the first-slice check (lean-cc -fsyntax-only), so the selection grows with the slices; each run's summary.json lists the cases selected with their origin. At the milestone-3 slice 5 cases pass the slice check (00107, 00114, 00139, 00141, 00142, all from scc); 00141 is excluded below, so 4 are tested.
@@ -233,7 +233,7 @@ note: The corpus mode verifies this record (bench/fetch.sh --verify-only --kind=
 [lean-c-frontend-corpus]
 kind: tool
 upstream: https://github.com/kim-em/lean-c-frontend
-revision: git a467f1b8b6975fa0af8ac5bdd4c585b0e120cc56 (the lean-c-frontend pin of lake-manifest.json, its Lake package LeanCFrontend, on its main)
+revision: git 3e8cb26e78edd80e847d794c404c5e9216d6f01c (the lean-c-frontend pin of lake-manifest.json, its Lake package LeanCFrontend, on its main)
 licence: Apache-2.0
 licence-evidence: LICENSE (the Apache License 2.0 text) and NOTICE ("LeanCFrontend / Copyright 2026 Lean FRO, LLC / This product is licensed under the Apache License, Version 2.0; see the file LICENSE.") at the revision, read by hand (checksums: LICENSE cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30, NOTICE bcddeaaffef7c5cea08ebb5bc7ce46661fcd602e2b25ec94fd0c224f7f74857f). The selected files are that repository's own test fixtures; its tests/THIRD_PARTY.md states that no third-party material is committed there.
 redistributed: nothing; the files come from the Lake dependency checkout (.lake/packages/LeanCFrontend), and the difftest corpus mode records each selected file's path, sha256, class and exit statuses in its summary and never copies a file, or diagnostics or output that could quote one, into its output or log (raw results only in a local --raw-out directory, which CI never sets or uploads)
@@ -282,14 +282,14 @@ select: 84416b321e061e716c917c0f733079c050781588d0381d7dfb6cc9aefd7b0f37 expat-2
 select: c1518244dd5ea397e345d00e12cc45d42f43453ed208218559c981c97a0583e2 expat-2.6.4/lib/xmlparse.c
 
 [zlib]
-kind: tool
+kind: bench
 upstream: https://zlib.net
 revision: release 1.3.1 (zlib-1.3.1.tar.gz, from the v1.3.1 release of github.com/madler/zlib)
 licence: Zlib
 licence-evidence: zlib-1.3.1/LICENSE (the zlib licence, "(C) 1995-2022 Jean-loup Gailly and Mark Adler") and the same notice at the top of zlib.h, read by hand; checksums below
-redistributed: nothing; fetched at test time by "bench/fetch.sh zlib" (the nightly job, and tests/run.sh when the cache is present)
-used-by: tests/build-systems/run.sh (the pinned CMake project of milestone 5, docs/TESTING.md, *Build systems*)
-note: kind tool, not bench: it is test input. The harness copies the unpacked tree (CMake renames zconf.h in the source tree, so each build gets its own copy) and runs CMake there, with gcc (the control, with its ctest) and with CC=lean-cc. PLAN.md's real-program zlib test (make test) will use this record too.
+redistributed: nothing; fetched at test time by "bench/fetch.sh" (a benchmark input) and "bench/fetch.sh zlib" (the nightly job); tests/run.sh uses and verifies a fetched copy when the cache has one
+used-by: tests/build-systems/run.sh (the pinned CMake project of milestone 5, docs/TESTING.md, *Build systems*); the benchmark workload zlib-adler32 (adler32.c with a driver of ours, bench/libs/; docs/BENCHMARKS.md, Libraries) and the tracker program of the same name
+note: kind bench: the input of the library workload zlib-adler32 (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*), and test input. The harness copies the unpacked tree (CMake renames zconf.h in the source tree, so each build gets its own copy) and runs CMake there, with gcc (the control, with its ctest) and with CC=lean-cc. PLAN.md's real-program zlib test (make test) will use this record too.
 note: zlib.net publishes the sha256 of the tarball; it matches.
 note: Waits for the language slices: at milestone 4 every source is outside the slice (const-qualified pointers, do and for statements, structs).
 fetch: 9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23 zlib-1.3.1.tar.gz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
@@ -322,10 +322,10 @@ revision: release 2.9.3 (nauty2_9_3.tar.gz)
 licence: Apache-2.0 (naurng.c: unverified, see licence-evidence)
 licence-evidence: nauty2_9_3/COPYRIGHT (categories A to G of the package's files; every file the tracker compiles falls in category A, "All files not listed as B-G below, copyright Brendan McKay (1984-)", but traces.c and the traces.h that it and dreadnaut.c include, which are in category B, "Files traces.h, traces.c and dretodot.c, copyright Adolfo Piperno (2008-)", all licensed under the Apache License, Version 2.0; only nausha.c, category G, is public domain and it is not compiled) and nauty2_9_3/LICENSE-2.0.txt (the Apache License 2.0 text), read by hand; checksums below. The two conflict for one compiled file: nauty2_9_3/naurng.c's own header says its 64-bit KISS generator was written by the late George Marsaglia and published on an open forum without stated restrictions, and that the maintainer could not get his permission to distribute it with nauty. No grant from its author is known, so naurng.c's licence is recorded as unverified rather than as Apache-2.0. The tracker only compiles it and redistributes nothing
 redistributed: nothing; fetched by "bench/fetch.sh nauty" in the tracker workflow and local collect runs only
-used-by: scripts/tracker/programs.toml programs "nauty-geng", "nauty-dreadnaut" and "nauty-dreadnaut-dense" (the software tracker, docs/TRACKER.md)
+used-by: scripts/tracker/programs.toml programs "nauty-geng", "nauty-dreadnaut", "nauty-dreadnaut-dense" and "nauty-dreadnaut-dense-w64" (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: The release's nauty.h and gtools.h are already configured for a POSIX host, so no configure script is run; geng is built from its sources with -DMAXN=WORDSIZE -DWORDSIZE=32 for every unit. The release's makefile.basic and makefile.in (the archive's makefile is a stub that says to run configure) give those flags (W1) to geng.c, nauty.c, nautil.c and naugraph.c but builds gtools.c and schreier.c (gtoolsW, schreierW) with -DWORDSIZE=32 alone and naurng.c (naurng) with neither, so schreier.c here uses fixed-size work arrays where the release's build allocates them, and gtools.c gains its MAXN size checks: a deliberate difference (one set of flags per row), which changes that unit's code and timings.
-note: dreadnaut (the nauty-dreadnaut row) is built from the units the link command of makefile.basic and makefile.in names (dreadnaut.c, traces.c, naututil.c, nautinv.c, gtools.c, nauty.c, nautil.c, nausparse.c, naugraph.c, schreier.c, naurng.c), each with no defines, as those makefiles build them; it reads the repository's scripts/tracker/packages/nauty/dreadnaut-sparse.dre. The nauty-dreadnaut-dense row is the same build, reading scripts/tracker/packages/nauty/dreadnaut-dense.dre.
+note: dreadnaut (the nauty-dreadnaut row) is built from the units the link command of makefile.basic and makefile.in names (dreadnaut.c, traces.c, naututil.c, nautinv.c, gtools.c, nauty.c, nautil.c, nausparse.c, naugraph.c, schreier.c, naurng.c), each with no defines, as those makefiles build them; it reads the repository's scripts/tracker/packages/nauty/dreadnaut-sparse.dre. The nauty-dreadnaut-dense row is the same build, reading scripts/tracker/packages/nauty/dreadnaut-dense.dre. The nauty-dreadnaut-dense-w64 row is that row with -DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0 for every unit (WORDSIZE 64, the release's configured default being 32; no MAXN, so 0), reading the same script.
 fetch: 9fc4edae04f88a0f5883985be3b39cf7f898fd6cc96e96b9ee25452743cc1b5b nauty2_9_3.tar.gz https://users.cecs.anu.edu.au/~bdm/nauty/nauty2_9_3.tar.gz
 unpack: nauty2_9_3.tar.gz
 select: e7e1cb03b4962e46e38084f24ef134dd7582a7f9e19e9cd81145ed6c71bea51c nauty2_9_3/COPYRIGHT
@@ -343,7 +343,7 @@ licence-evidence: Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/readme.txt ("Th
 redistributed: nothing; fetched by "bench/fetch.sh quake" in the tracker workflow and local collect runs only. The archive is the whole repository, which holds no WinQuake game assets (pak files) but does hold QuakeWorld's compiled game code (QW/progs/qwprogs.dat, qw-qc/qwprogs.dat); the row compiles WinQuake's C sources only and uses none of it
 used-by: scripts/tracker/programs.toml program "quake" (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
-note: WinQuake with its null drivers (sys_null.c, vid_null.c, snd_null.c, cd_null.c, in_null.c, net_none.c), compiled with -fcommon and linked but not run (without game data it stops at startup): its headers define variables (tentative definitions in more than one unit, C17 6.9.2), so it links only with -fcommon, which lean-cc rejects by design (docs/DRIVER.md); the tracker shows that refusal as its blocker.
+note: WinQuake with its null drivers (sys_null.c, vid_null.c, snd_null.c, cd_null.c, in_null.c, net_none.c), compiled with -fcommon and linked but not run (without game data it stops at startup): its headers define variables (tentative definitions in more than one unit, C17 6.9.2), so gcc and clang, the reference compilers, link it only with -fcommon. lean-cc accepts -fcommon since Q7 PR 5 (docs/DRIVER.md), which removed the option's refusal, the row's former blocker; lean-cc's units still meet the frontend's and the intake's refusals.
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: fb98e8c99740123f3fac830c1387584ec1f684db8908cbf42b7187d06d399013 quake.tar.gz https://github.com/id-Software/Quake/archive/bf4ac424ce754894ac8f1dae6a3981954bc9852d.tar.gz
 unpack: quake.tar.gz
@@ -409,16 +409,16 @@ fetch: 648c7d6acfe856fcf0674032c085a8be88bec197f124ec35deeef70d857dd6fb lib/zlib
 [lean4-compile-bench]
 kind: tool
 upstream: https://github.com/leanprover/lean4
-revision: git 4b0b4e960f459d46bcc702df65fcda065cba602f (tag v4.38.0-rc1, the toolchain lean-toolchain names; tests/tracker_test.py checks the tag)
+revision: git f0762daa887268d43a6198ba4c4eed7f8e3ad59b (tag v4.38.0-rc2, the toolchain lean-toolchain names; tests/tracker_test.py checks the tag)
 licence: Apache-2.0
 licence-evidence: LICENSE at the revision (the Apache License 2.0) and rbmap.lean's header ("Released under Apache 2.0 license as described in the file LICENSE"), read by hand; checksums below
 redistributed: nothing; fetched by "bench/fetch.sh lean4-compile-bench" in the tracker workflow and local collect runs only
 used-by: scripts/tracker/programs.toml programs "lean-binarytrees", "lean-deriv" and "lean-rbmap" (the software tracker, docs/TRACKER.md)
 note: kind tool, not bench: tracker input. Three programs of tests/compile_bench; the tracker's generation step turns each into C with the toolchain's `lean -c` (scripts/tracker/packages/lean/emit.sh), which is compiled against the toolchain's lean.h and linked with its runtime libraries (libInit, libleanrt and what they need), all from the toolchain lean-toolchain names. Their arguments are tests/compile_bench's own (the .init.sh files: 14, 7 and 100000).
-fetch: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/LICENSE
-fetch: d1a18ef9921e82a2dc4773894d6253902184a8f6229719e01ee109829ed4bfe7 tests/compile_bench/binarytrees.lean https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/tests/compile_bench/binarytrees.lean
-fetch: ae625db30cc2db5ce73cad5bda23e9c9744e6a201933c4742d98fee0e350c319 tests/compile_bench/deriv.lean https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/tests/compile_bench/deriv.lean
-fetch: ff867cb17ca3a9a871e2439eade038799d66ebdaa9c24e9d0d9a5f73a938ab29 tests/compile_bench/rbmap.lean https://raw.githubusercontent.com/leanprover/lean4/4b0b4e960f459d46bcc702df65fcda065cba602f/tests/compile_bench/rbmap.lean
+fetch: 8b28515ffffc5c0fe2807d8ae3735b00b324d9b7ce807dd63ff6ac8922fbce7e LICENSE https://raw.githubusercontent.com/leanprover/lean4/f0762daa887268d43a6198ba4c4eed7f8e3ad59b/LICENSE
+fetch: d1a18ef9921e82a2dc4773894d6253902184a8f6229719e01ee109829ed4bfe7 tests/compile_bench/binarytrees.lean https://raw.githubusercontent.com/leanprover/lean4/f0762daa887268d43a6198ba4c4eed7f8e3ad59b/tests/compile_bench/binarytrees.lean
+fetch: ae625db30cc2db5ce73cad5bda23e9c9744e6a201933c4742d98fee0e350c319 tests/compile_bench/deriv.lean https://raw.githubusercontent.com/leanprover/lean4/f0762daa887268d43a6198ba4c4eed7f8e3ad59b/tests/compile_bench/deriv.lean
+fetch: ff867cb17ca3a9a871e2439eade038799d66ebdaa9c24e9d0d9a5f73a938ab29 tests/compile_bench/rbmap.lean https://raw.githubusercontent.com/leanprover/lean4/f0762daa887268d43a6198ba4c4eed7f8e3ad59b/tests/compile_bench/rbmap.lean
 
 [lean-toolchain-v4-37-0]
 kind: tool
@@ -434,14 +434,14 @@ file: 0b3a608e1a0026e69d27a994a57717e2a31d0540104a86b4cdd1134f46f304aa LICENSES
 tree: 9a3cd8b7256cd11bc8c8b50dc2e988ee536ba938445532dc98e6c256cb1dd4b6
 
 [b-con-crypto]
-kind: tool
+kind: bench
 upstream: https://github.com/B-Con/crypto-algorithms
 revision: git cfbde48414baacf51fc7c74f275190881f037d32 (master, 2015-04-27)
 licence: LicenseRef-public-domain
 licence-evidence: README.md at the revision: "This code is released into the public domain free of any restrictions. The author requests acknowledgement if the code is used, but does not require it."; each source file's header names its author (Brad Conte) and has a disclaimer, no licence; read by hand
-redistributed: nothing; fetched by "bench/fetch.sh b-con-crypto" in the tracker workflow and local collect runs only
-used-by: scripts/tracker/programs.toml programs "bcon-md5", "bcon-sha1", "bcon-sha256", "bcon-md2", "bcon-arcfour", "bcon-base64", "bcon-rot13" (each one algorithm's .c with a driver of ours) and "bcon-aes", "bcon-blowfish", "bcon-des" (compiled only) (the software tracker, docs/TRACKER.md)
-note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+redistributed: nothing; fetched by "bench/fetch.sh" (a benchmark input) and "bench/fetch.sh b-con-crypto" (the tracker workflow and local collect runs)
+used-by: scripts/tracker/programs.toml programs "bcon-md5", "bcon-sha1", "bcon-sha256", "bcon-md2", "bcon-arcfour", "bcon-base64", "bcon-rot13", "bcon-aes", "bcon-blowfish" (each one algorithm's .c with a driver of ours, bench/libs/) and "bcon-des" (compiled only) (the software tracker, docs/TRACKER.md); the benchmark workloads of the same names as the rows with a driver (bench/run.py, docs/BENCHMARKS.md, Libraries), which build the same programs
+note: kind bench: the input of a library workload (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*) and of the tracker's rows built from it. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: Brad Conte's basic implementations of standard algorithms (his credit, as the README requests, is in each program row's title). The *_test.c files are not used: they pass BYTE * where const char * is expected, a constraint violation (C17 6.5.2.2p2) that GCC only warns about.
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: 525d7b38eb549e52b21f6fc5e21362b912d66912aa458a5e4819f9427fc8f477 b-con-crypto-cfbde48414baacf51fc7c74f275190881f037d32.tar.gz https://github.com/B-Con/crypto-algorithms/archive/cfbde48414baacf51fc7c74f275190881f037d32.tar.gz
@@ -469,14 +469,14 @@ select: a19af365968d4b5f4f99958b05ab50c8127e11b05e1d804a356be5a39dd1a29f crypto-
 select: f5c76b3d45b2083d48040270cc2f94c07dada6caabf6d6836f958e3b134ead9f crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32/des.h
 
 [wjcryptlib]
-kind: tool
+kind: bench
 upstream: https://github.com/WaterJuice/WjCryptLib
 revision: git ea5d1887671b69a0d2c8673b0cdb74572acb94ec (main, 2026-12-15)
 licence: Unlicense
 licence-evidence: UNLICENSE at the revision (the Unlicense text), and each lib/ file's header ("This is free and unencumbered software released into the public domain"; WjCryptLib_Aes.c: modified from LibTomCrypt "retaining Public Domain license"); read by hand
-redistributed: nothing; fetched by "bench/fetch.sh wjcryptlib" in the tracker workflow and local collect runs only
-used-by: scripts/tracker/programs.toml programs "wjcrypt-aes" (lib/WjCryptLib_Aes.c with a driver of ours) and "wjcrypt-aes-modes", "wjcrypt-md5", "wjcrypt-rc4", "wjcrypt-sha1", "wjcrypt-sha256", "wjcrypt-sha512" (compiled only) (the software tracker, docs/TRACKER.md)
-note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+redistributed: nothing; fetched by "bench/fetch.sh" (a benchmark input) and "bench/fetch.sh wjcryptlib" (the tracker workflow and local collect runs)
+used-by: scripts/tracker/programs.toml programs "wjcrypt-aes", "wjcrypt-aes-modes", "wjcrypt-md5", "wjcrypt-rc4", "wjcrypt-sha256", "wjcrypt-sha512" (lib/ sources with a driver of ours, bench/libs/) and "wjcrypt-sha1" (compiled only) (the software tracker, docs/TRACKER.md); the benchmark workloads of the same names as the rows with a driver (bench/run.py, docs/BENCHMARKS.md, Libraries), which build the same programs
+note: kind bench: the input of a library workload (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*) and of the tracker's rows built from it. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: 1c8e874d0bf339e7a3386fd6831654ef0da4dcd2d42453865d81575a260e6b51 wjcryptlib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec.tar.gz https://github.com/WaterJuice/WjCryptLib/archive/ea5d1887671b69a0d2c8673b0cdb74572acb94ec.tar.gz
 unpack: wjcryptlib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec.tar.gz
@@ -544,14 +544,14 @@ select: a5781770269d2516e52ba4863f790c10a16da4089a1e81823aee19ff1e9026b0 Monocyp
 select: f1f838cdd483bdebe0df0ff5c5ed60535e496f769c6a2f933ac4c0b114207123 Monocypher-4.0.3/src/monocypher.c
 
 [tiny-aes]
-kind: tool
+kind: bench
 upstream: https://github.com/kokke/tiny-AES-c
 revision: git 23856752fbd139da0b8ca6e471a13d5bcc99a08d (master, 2024-10-04)
 licence: Unlicense
 licence-evidence: unlicense.txt at the revision (the Unlicense text); read by hand
-redistributed: nothing; fetched by "bench/fetch.sh tiny-aes" in the tracker workflow and local collect runs only
-used-by: scripts/tracker/programs.toml program "tiny-aes" (aes.c, compiled only) (the software tracker, docs/TRACKER.md)
-note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+redistributed: nothing; fetched by "bench/fetch.sh" (a benchmark input) and "bench/fetch.sh tiny-aes" (the tracker workflow and local collect runs)
+used-by: scripts/tracker/programs.toml program "tiny-aes" (aes.c with a driver of ours, bench/libs/) (the software tracker, docs/TRACKER.md); the benchmark workload of the same name (bench/run.py, docs/BENCHMARKS.md, Libraries), which builds the same program
+note: kind bench: the input of a library workload (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*) and of the tracker's rows built from it. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: b91c219c4ff2dd4f24750130c27045e264b52d763d3b5b2cd24230334176f820 tiny-aes-23856752fbd139da0b8ca6e471a13d5bcc99a08d.tar.gz https://github.com/kokke/tiny-AES-c/archive/23856752fbd139da0b8ca6e471a13d5bcc99a08d.tar.gz
 unpack: tiny-aes-23856752fbd139da0b8ca6e471a13d5bcc99a08d.tar.gz
@@ -605,14 +605,14 @@ select: 4675b94a50d2afe811c52785463c854f1156056632cce17cc7133939eac8ed55 jsmn-25
 select: c04533e9181e1e33baceb0f55ac449b05145bb936e8c68cc77dfe0d8277514fb jsmn-25647e692c7906b96ffd2b05ca54c097948e879c/jsmn.h
 
 [branchless-utf8]
-kind: tool
+kind: bench
 upstream: https://github.com/skeeto/branchless-utf8
 revision: git e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1 (master, 2022-08-30)
 licence: Unlicense
 licence-evidence: UNLICENSE at the revision (the Unlicense text); read by hand
-redistributed: nothing; fetched by "bench/fetch.sh branchless-utf8" in the tracker workflow and local collect runs only
-used-by: scripts/tracker/programs.toml program "branchless-utf8" (utf8.h, through a one-line unit of ours that includes it; compiled only) (the software tracker, docs/TRACKER.md)
-note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+redistributed: nothing; fetched by "bench/fetch.sh" (a benchmark input) and "bench/fetch.sh branchless-utf8" (the tracker workflow and local collect runs)
+used-by: scripts/tracker/programs.toml program "branchless-utf8" (utf8.h, included by a driver of ours, bench/libs/) (the software tracker, docs/TRACKER.md); the benchmark workload of the same name (bench/run.py, docs/BENCHMARKS.md, Libraries), which builds the same program
+note: kind bench: the input of a library workload (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*) and of the tracker's rows built from it. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: 05bada80ba66f34667b466205f976e87f1458c204e63e3b6c98d077649a5f2e6 branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1.tar.gz https://github.com/skeeto/branchless-utf8/archive/e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1.tar.gz
 unpack: branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1.tar.gz
@@ -620,14 +620,14 @@ select: 7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c branchl
 select: 41fe757626fd43b7f70ea6286bb6acf7f1cf942759e9ecef2868e448740d5b34 branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1/utf8.h
 
 [sha-2]
-kind: tool
+kind: bench
 upstream: https://github.com/amosnier/sha-2
 revision: git 565f65009bdd98267361b17d50cddd7c9beb3e6c (master, 2024-10-21)
 licence: Unlicense OR 0BSD, except comments and pseudocode reproduced from Wikipedia's SHA-2 article (sha-256.c says so; Wikipedia text is CC BY-SA)
 licence-evidence: LICENSE.md at the revision ("Except as otherwise noted (below and/or in individual files), this project is licensed under the Unlicense or the Zero Clause BSD license, at your option", with both texts); sha-256.c's header ("Comments from pseudo-code at https://en.wikipedia.org/wiki/SHA-2 are reproduced here. When useful for clarification, portions of the pseudo-code are reproduced here too."); read by hand. Fetched and compiled, never redistributed.
-redistributed: nothing; fetched by "bench/fetch.sh sha-2" in the tracker workflow and local collect runs only
-used-by: scripts/tracker/programs.toml program "amosnier-sha256" (sha-256.c, compiled only) (the software tracker, docs/TRACKER.md)
-note: kind tool, not bench: tracker input. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
+redistributed: nothing; fetched by "bench/fetch.sh" (a benchmark input) and "bench/fetch.sh sha-2" (the tracker workflow and local collect runs)
+used-by: scripts/tracker/programs.toml program "amosnier-sha256" (sha-256.c with a driver of ours, bench/libs/) (the software tracker, docs/TRACKER.md); the benchmark workload of the same name (bench/run.py, docs/BENCHMARKS.md, Libraries), which builds the same program
+note: kind bench: the input of a library workload (bench/run.py, bench/libs/; docs/BENCHMARKS.md, *Libraries*) and of the tracker's rows built from it. A compile input only, not reference material for lean-cc (docs/TRACKER.md, *Packages*).
 note: GitHub's archive tarballs are generated on demand; if the checksum below ever changes upstream, the fetch refuses and the record must be re-verified, not updated blindly.
 fetch: ea938fb64a04891ffd4a46b4c75ddd82d6ea3a22d85eac1cd9f2baf794d09f53 sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c.tar.gz https://github.com/amosnier/sha-2/archive/565f65009bdd98267361b17d50cddd7c9beb3e6c.tar.gz
 unpack: sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c.tar.gz

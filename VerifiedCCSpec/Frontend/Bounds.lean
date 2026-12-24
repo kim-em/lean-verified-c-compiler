@@ -33,7 +33,8 @@ stores its stack arguments in its 128-byte outgoing argument area
 INTEGER arguments, and eight SSE ones, the bounds of a variadic call's arguments too
 (`Slice.maxCallArgs`, `Slice.checkVaArgs`, `Typed.callArity`). The bound
 on parameters is the same, so that every call of a function of the units
-can pass all of them. It is a limit of this verified subset, not one of
+can pass all of them, directly or through a pointer to a function (whose
+call type `Bounds.checkNode` bounds too). It is a limit of this verified subset, not one of
 C17's translation limits: C17 5.2.4.1p1 asks that an implementation
 translate and execute at least one program with 127 parameters in one
 function definition and 127 arguments in one call, among its other
@@ -84,7 +85,7 @@ def checkExpr : Expr → Array Rejection
 def checkNode (loc : SrcPos) : ExprNode → Array Rejection
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => #[]
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => checkExpr e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -117,7 +118,10 @@ mutual
 /-- The calls of a statement whose function type has too many
 parameters. -/
 def checkStmt : Stmt → Array Rejection
-  | .expr e => checkExpr e
+  | .expr e =>
+    match _h : Stmt.voidStmtExpr? (.expr e) with
+    | some body => checkStmts body
+    | none => checkExpr e
   | .init _ steps => steps.foldl (fun acc st => acc ++ checkInitStep st) #[]
   | .block _ body => checkStmts body
   | .ite c t e => checkExpr c ++ checkStmt t ++ checkStmt e
@@ -130,13 +134,17 @@ def checkStmt : Stmt → Array Rejection
   | .asm _ outs ins => checkArgs outs ++ checkArgs ins
   | .ret none | .null | .goto _ | .break | .continue | .vlaFree _ | .vmDecl _ | .vmStatic ..
   | .pragma _ => #[]
+  termination_by s => sizeOf s
+  decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
 def checkStmts : Array Stmt → Array Rejection
   | ⟨ss⟩ => checkStmtList ss
+  termination_by ss => sizeOf ss
 
 def checkStmtList : List Stmt → Array Rejection
   | [] => #[]
   | s :: ss => checkStmt s ++ checkStmtList ss
+  termination_by ss => sizeOf ss
 end
 
 /-- The largest object size of the first slice, exclusive. -/
@@ -151,19 +159,40 @@ def itemLen : DataItem → Nat
   | .float80 _ | .float128 _ => 16
   | .addr _ _ | .labelAddr _ _ => 8
 
+/-- The levels `volShape` looks through (the compiler's `constCoverFuel`). -/
+def volShapeFuel : Nat := 256
+
+/-- **The shapes of the objects with a volatile part that the compiler
+lowers** (volatile part (c), c-2c): an integer or pointer scalar, or an
+array of a fixed length of such types, to any depth below `fuel` (at
+`volShapeFuel`, at most 255 arrays). It looks at the spine and the
+scalar's constructor only, not at qualifiers nor the scalar's kind
+(the slice's `volObjTy` asks those, and admits no pointer or `_Bool`). No structure or union, array of
+unknown or variable length, or enumerated, floating, complex or atomic
+scalar. The compiler's gate on a global with a volatile part
+(`Compile.volScopeB`) is this predicate
+(`Proof.Lower.volShape_eq_volScopeB`). -/
+def volShape : Nat → QualType → Bool
+  | 0, _ => false
+  | f + 1, .mk (.array e (.fixed _)) _ _ => volShape f e
+  | _ + 1, .mk (.int _) _ _ => true
+  | _ + 1, .mk (.pointer _) _ _ => true
+  | _ + 1, _ => false
+
 /-- An object the unit defines, or declares and uses (as `Lower.unit`
 keeps it), that is too large: its type's size, or its initialiser's
 length, at least `maxObjSize`; or that has a volatile part
-(`C.hasVolatile`; milestone 4: the compiler lowers no volatile object
-until volatile part (c), so the open process's volatile ranges,
-`Open.volsOf`, are empty for a compiled program). -/
+(`C.hasVolatile`) of a shape the compiler does not lower (`volShape`:
+volatile part (c), c-2c, lowers volatile integer and pointer scalars and
+fixed arrays of them; the open process's volatile ranges, `Open.volsOf`,
+are those objects'). -/
 def checkGlobal (p : Program) (g : GlobalVar) : Array Rejection :=
   if g.status != .declaration || (VerifiedCC.C.usedSyms p).contains g.symbol then
-    (if VerifiedCC.C.hasVolatile g.type then
+    (if VerifiedCC.C.hasVolatile g.type && !volShape volShapeFuel g.type then
       #[{ id := "bounds.volatile", loc := some g.loc,
-          message := s!"the global '{g.name}' has a volatile part, which the compiler does not lower yet (milestone 4, volatile part (c))" }]
+          message := s!"the global '{g.name}' has a volatile part of a shape the compiler does not lower (only volatile non-enumerated integer and pointer scalars and arrays of fixed length of them, at most 255 array levels)" }]
      else #[]) ++
-    (if (VerifiedCC.C.objSize Target.x86_64_linux p.composites g.type.ty).all (· < maxObjSize) then #[] else
+    (if (VerifiedCC.C.objSize Target.x86_64_linux p.composites p.enums g.type.ty).all (· < maxObjSize) then #[] else
       #[{ id := "bounds.size", loc := some g.loc,
           message := s!"the global '{g.name}' is of 2^62 bytes or more, beyond the slice's objects" }]) ++
     (match g.init with

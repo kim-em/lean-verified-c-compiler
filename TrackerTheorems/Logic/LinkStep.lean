@@ -38,7 +38,7 @@ theorem Good.symm {L L' : Linked} {B : Nat} : ∀ {s : State}, Good L L' B s →
     ⟨hA.symm, hnr.symm, hc, hN⟩
   | .emit _ s, h => Good.symm (s := s) h
   | .wait .., h => h
-  | .wrong, h | .envWrong, h | .halted, h | .trapped, h => h
+  | .wrong, h | .envWrong, h | .halted, h | .trapped, h | .refused, h => h
 
 open Lean Elab Tactic Meta in
 /-- The candidate tactics for a goal whose relation is `hd`: its
@@ -65,7 +65,7 @@ def agreeCands (hd : Name) : TacticM (Array (TSyntax `tactic)) := do
   else if hd == ``OfAbiRet then
     pure #[← `(tactic| exact ofAbiRet_agree ($hA).at_.target ‹_›), ← `(tactic| exact ofAbiRet_agree ($hA).at_.symm.target ‹_›)]
   else if hd == ``VolStep then
-    pure #[← `(tactic| exact volStep_agree ($hA).at_.target ‹_›), ← `(tactic| exact volStep_agree ($hA).at_.symm.target ‹_›)]
+    pure #[← `(tactic| exact volStep_agree ($hA).at_ ‹_›), ← `(tactic| exact volStep_agree ($hA).at_.symm ‹_›)]
   else pure #[]
 
 open Lean Elab Tactic Meta in
@@ -168,6 +168,10 @@ theorem step_agree {L L' : Linked} {E : EnvSpec} {log : List Event} {B : Nat} {s
     simp only [stNC, Bool.and_eq_true] at hs
     exact not_plug_call hs.1.1.1.1 ‹Plug _ (.op (.call _ _ _ _) _ _) _ _›
   case callPreUB =>
+    exfalso
+    simp only [stNC, Bool.and_eq_true] at hs
+    exact not_plug_call hs.1.1.1.1 ‹Plug _ (.op (.call _ _ _ _) _ _) _ _›
+  case callPreCompUB =>
     exfalso
     simp only [stNC, Bool.and_eq_true] at hs
     exact not_plug_call hs.1.1.1.1 ‹Plug _ (.op (.call _ _ _ _) _ _) _ _›

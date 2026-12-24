@@ -93,13 +93,25 @@ inductive OffR (base : Expr .ptr) : Nat → Nat → List St → Expr .ptr → Na
 /-- The function a callee designates by name, as `rvalueNode` lowers it
 to a direct call. -/
 def directOf : Ast.Expr → Option String
-  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _) _ _ _ => some f
+  | .mk (.conv .functionDecay (.mk (.var (.global f)) _ _ _) _ _ _) _ _ _ => some f
   | _ => none
 
+/-- A call through a pointer to a function (fn-ptr F3a) is through a
+prototyped type, or (fn-ptr F3e) through one without a prototype that
+`Slice.unprotoIndirectOk` takes (`Slice.unprotoCallOk` of a callee that
+is not a named function). -/
+theorem unprotoCallOk_indirect {fs fn fty args} (h : Frontend.Slice.unprotoCallOk fs fn fty args = true)
+    (hd : directOf fn = none) :
+    fty.prototyped = true ∨ Frontend.Slice.unprotoIndirectOk fty args = true := by
+  unfold Frontend.Slice.unprotoCallOk at h
+  split at h
+  · simp [directOf] at hd
+  · simpa using h
+
 /-- A structure the lowering of an assignment copies (`rvalueNode`): one
-the slice assigns (`Slice.copyOk`, so of no padding byte), of size `sz`. -/
+the slice assigns (`Slice.copyOk`), of size `sz`. -/
 def AggCopy (X : ECtx) (k sz : Nat) : Prop :=
-  Frontend.Slice.copyOk X.P.composites k = true ∧ C.objSize X.T X.P.composites (.composite k) = some sz
+  Frontend.Slice.copyOk X.P.composites X.P.enums k = true ∧ C.objSize X.T X.P.composites X.P.enums (.composite k) = some sz
 
 mutual
 /-- `rvalue X e`, from fresh temporary `n`: emits `code`, returns `r`,
@@ -111,40 +123,40 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       LowRAt X fl (.mk (.sizeofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
   | alignofType {fl t v e ty c l w s n} : styOf? X.T ty.ty fl = some (.int w s) →
       LowRAt X fl (.mk (.alignofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
-  | load {fl e ty c l n code a n₁ t al cf fe} : LowLAt X fl e n code a n₁ → styOf? X.T ty.ty fl = some t →
-      C.alignOf X.T e.ty.ty = some al →
-      LowRAt X fl (.mk (.conv .lvalue e cf fe) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T e.ty))])
+  | load {fl e ty c l n code a n₁ t al cf fe rp} : LowLAt X fl e n code a n₁ → styOf? X.T ty.ty fl = some t →
+      C.alignOf X.T X.P.enums e.ty.ty = some al → e.ty.quals.volatile = false →
+      LowRAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | arrayDecay {fl e ty c l n code a n₁ cf fe} : LowLAt X fl e n code a n₁ →
-      LowRAt X fl (.mk (.conv .arrayDecay e cf fe) ty c l) n code (some ⟨.ptr, a⟩) n₁
-  | funDecay {fl e ty c l n code a n₁ cf fe} : LowLAt X fl e n code a n₁ →
-      LowRAt X fl (.mk (.conv .functionDecay e cf fe) ty c l) n code (some ⟨.ptr, a⟩) n₁
-  | toVoid {fl e ty c l n code r n₁ cf fe} : LowRAt X fl e n code r n₁ → LowRAt X fl (.mk (.conv .toVoid e cf fe) ty c l) n code none n₁
-  | nullPtr {fl e ty c l n code r n₁ cf fe} : LowRAt X fl e n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
-      LowRAt X fl (.mk (.conv .nullToPointer e cf fe) ty c l) n code (some ⟨.ptr, .null⟩) n₁
+  | arrayDecay {fl e ty c l n code a n₁ cf fe rp} : LowLAt X fl e n code a n₁ →
+      LowRAt X fl (.mk (.conv .arrayDecay e cf fe rp) ty c l) n code (some ⟨.ptr, a⟩) n₁
+  | funDecay {fl e ty c l n code a n₁ cf fe rp} : LowLAt X fl e n code a n₁ →
+      LowRAt X fl (.mk (.conv .functionDecay e cf fe rp) ty c l) n code (some ⟨.ptr, a⟩) n₁
+  | toVoid {fl e ty c l n code r n₁ cf fe rp} : LowRAt X fl e n code r n₁ → LowRAt X fl (.mk (.conv .toVoid e cf fe rp) ty c l) n code none n₁
+  | nullPtr {fl e ty c l n code r n₁ cf fe rp} : LowRAt X fl e n code r n₁ → (∀ p, r ≠ some ⟨.ptr, p⟩) →
+      LowRAt X fl (.mk (.conv .nullToPointer e cf fe rp) ty c l) n code (some ⟨.ptr, .null⟩) n₁
   /-- A null pointer constant of pointer type is kept (`C.Conv.nullPtr`). -/
-  | nullKeep {fl e ty c l n code p n₁ cf fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
-      LowRAt X fl (.mk (.conv .nullToPointer e cf fe) ty c l) n code (some ⟨.ptr, p⟩) n₁
-  | ptrPtr {fl e ty c l n code p n₁ cf fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
-      LowRAt X fl (.mk (.conv .pointerToPointer e cf fe) ty c l) n code (some ⟨.ptr, p⟩) n₁
-  | ptrToInt {fl e ty c l n code p n₁ w s cf fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some (.int w s) →
-      LowRAt X fl (.mk (.conv .pointerToInt e cf fe) ty c l) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
+  | nullKeep {fl e ty c l n code p n₁ cf fe rp} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.conv .nullToPointer e cf fe rp) ty c l) n code (some ⟨.ptr, p⟩) n₁
+  | ptrPtr {fl e ty c l n code p n₁ cf fe rp} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.conv .pointerToPointer e cf fe rp) ty c l) n code (some ⟨.ptr, p⟩) n₁
+  | ptrToInt {fl e ty c l n code p n₁ w s cf fe rp} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some (.int w s) →
+      LowRAt X fl (.mk (.conv .pointerToInt e cf fe rp) ty c l) n (code ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
         (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)
-  | intToPtr {fl e ty c l n code w s v n₁ cf fe} : LowRAt X fl e n code (some ⟨.int w s, v⟩) n₁ →
-      LowRAt X fl (.mk (.conv .intToPointer e cf fe) ty c l) n (code ++ [.instr (.intToPtr ⟨n₁⟩ v)])
+  | intToPtr {fl e ty c l n code w s v n₁ cf fe rp} : LowRAt X fl e n code (some ⟨.int w s, v⟩) n₁ →
+      LowRAt X fl (.mk (.conv .intToPointer e cf fe rp) ty c l) n (code ++ [.instr (.intToPtr ⟨n₁⟩ v)])
         (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- An integer conversion (promotions, usual arithmetic conversions,
   default argument promotions, assignment conversions, casts). -/
-  | convInt {fl k e ty c l n code w s v n₁ w' s' cf fe} :
+  | convInt {fl k e ty c l n code w s v n₁ w' s' cf fe rp} :
       (k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast) →
       LowRAt X fl e n code (some ⟨.int w s, v⟩) n₁ → styOf? X.T ty.ty fl = some (.int w' s') →
-      LowRAt X fl (.mk (.conv k e cf fe) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
+      LowRAt X fl (.mk (.conv k e cf fe rp) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
         (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- The same kinds between pointer types: no code. -/
-  | convPtr {fl k e ty c l n code p n₁ cf fe} :
+  | convPtr {fl k e ty c l n code p n₁ cf fe rp} :
       (k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast) →
       LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ → styOf? X.T ty.ty fl = some .ptr →
-      LowRAt X fl (.mk (.conv k e cf fe) ty c l) n code (some ⟨.ptr, p⟩) n₁
+      LowRAt X fl (.mk (.conv k e cf fe rp) ty c l) n code (some ⟨.ptr, p⟩) n₁
   | unary {fl op k e ty c l n code w s v n₁} : LowRAt X fl e n code (some ⟨.int w s, v⟩) n₁ → KindR k (.int w s) →
       LowRAt X fl (.mk (.unary op k e) ty c l) n
         (code ++ [.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match op with | .neg => .neg | .bitNot => .not) v))])
@@ -154,6 +166,14 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       BitOps.bitExpr? b v = some r →
       LowRAt X fl (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
         (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- `__builtin_va_start(ap, ..)` (`Red.vaStart`): the pointer, then the
+  `vaStart` through it; no value. -/
+  | vaStart {fl e ty c l n code p n₁ nm fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.builtin .vaStart ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.vaStart p)]) none n₁
+  /-- `__builtin_va_end(ap)` (`Red.vaEnd`): the pointer, then the `vaEnd`
+  through it; no value. -/
+  | vaEnd {fl e ty c l n code p n₁ nm fe} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
+      LowRAt X fl (.mk (.builtin .vaEnd ⟨[e]⟩ nm fe) ty c l) n (code ++ [.instr (.vaEnd p)]) none n₁
   /-- `__builtin_unreachable()`: no code (C has no rule for it). -/
   | unreachable {fl ty c l n nm fe} : LowRAt X fl (.mk (.builtin .unreachable ⟨[]⟩ nm fe) ty c l) n [] none n
   /-- `__builtin_trap()`: the code `trap` (`C.Step.trap`), and no value. -/
@@ -164,7 +184,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   | overflow {fl o a b p ty c l n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es nm fe} :
       C.ovfTarget [a, b, p] = some (k, pq) →
       LowArgsAt X fl [a, b, p] n ca [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁ →
-      styOf? X.T pq.ty fl = some (.int wk sk) → C.alignOf X.T pq.ty = some al →
+      styOf? X.T pq.ty fl = some (.int wk sk) → C.alignOf X.T X.P.enums pq.ty = some al →
       Overflow.sets o ea eb wk sk n₁ = some es →
       LowRAt X fl (.mk (.builtin (.overflow o) ⟨[a, b, p]⟩ nm fe) ty c l) n (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
         (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)
@@ -176,15 +196,15 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   constant size; the value is `d`. -/
   | memcpy {fl d s k ty c l n ca pd ps v n₁ nm fe} : Frontend.Slice.memcpyLen? k = some v →
       LowArgsAt X fl [d, s, k] n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩, ⟨.int .b64 false, constOf .b64 false v⟩] n₁ →
-      LowRAt X fl (.mk (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty c l) n (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat)])
+      LowRAt X fl (.mk (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty c l) n (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])])
         (some ⟨.ptr, pd⟩) n₁
   | logNot {fl e ty c l n code v n₁ cc cv n₂} : LowRAt X fl e n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →
       LowRAt X fl (.mk (.logNot e) ty c l) n (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
         (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)
   /-- A conversion to `_Bool`: as `!`, on the truth value (`condOf`),
   `(v != 0)` converted to the lowered `_Bool`. -/
-  | toBool {fl e ty c l n code v n₁ cc cv n₂ cf fe} : LowRAt X fl e n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →
-      LowRAt X fl (.mk (.conv .toBool e cf fe) ty c l) n
+  | toBool {fl e ty c l n code v n₁ cc cv n₂ cf fe rp} : LowRAt X fl e n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →
+      LowRAt X fl (.mk (.conv .toBool e cf fe rp) ty c l) n
         (code ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
         (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)
   | arith {fl op k a b ty c l n ca va n₁ cb vb n₂ r fe} : LowRAt X fl a n ca (some va) n₁ → LowRAt X fl b n₁ cb (some vb) n₂ →
@@ -231,38 +251,38 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   | addrOf {fl e ty c l n code a n₁} : LowLAt X fl e n code a n₁ →
       LowRAt X fl (.mk (.addrOf e) ty c l) n code (some ⟨.ptr, a⟩) n₁
   | assign {fl lv rv ty c l n cl a n₁ t cr v n₂ al} : LowLAt X fl lv n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
-      LowRAt X fl rv n₁ cr (some ⟨t, v⟩) n₂ → C.alignOf X.T lv.ty.ty = some al →
+      LowRAt X fl rv n₁ cr (some ⟨t, v⟩) n₂ → C.alignOf X.T X.P.enums lv.ty.ty = some al → lv.ty.quals.volatile = false →
       LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ cr ++ [.instr (.store a v al)]) (some ⟨t, v⟩) n₂
   /-- A structure assignment `lv = e` (`e` under its lvalue conversion,
   `Red.loadAgg`, then `Red.assignAgg`): the two addresses, then the `copy`
   of the structure's size. No result: `Typed` admits it only where its
   value is discarded. -/
-  | assignAgg {fl lv rv e cf fe rty c' l' ty c l n cl a n₁ ce b n₂ k sz} : rv = .mk (.conv .lvalue e cf fe) rty c' l' →
+  | assignAgg {fl lv rv e cf fe rp rty c' l' ty c l n cl a n₁ ce b n₂ k sz} : rv = .mk (.conv .lvalue e cf fe rp) rty c' l' →
       lv.ty.ty = .composite k → LowLAt X fl lv n cl a n₁ → LowLAt X fl e n₁ ce b n₂ →
       AggCopy X k sz →
-      LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ ce ++ [.instr (.copy a b sz)]) none n₂
+      LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ ce ++ [.instr (.copy a b sz (Compile.aggPad X.T X.P.composites X.P.enums k sz))]) none n₂
   | compound {fl op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
       LowLAt X fl lv n cl a n₁ → LowRAt X fl rv n₁ cr (some vr) n₂ → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
-      styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T lv.ty.ty = some al → KindR k (.int wc sc) →
+      styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T X.P.enums lv.ty.ty = some al → KindR k (.int wc sc) →
       ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ →
       LowRAt X fl (.mk (.compoundAssign op k lv rv ct tc fc fe) ty c l) n
-        (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind X.T lv.ty)),
+        (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind X.T X.P.enums lv.ty)),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
           .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
           .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))) al)])
         (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
   | ptrCompound {fl lv i sz sub ty c l n cl a n₁ ci vi n₂ al cx x n₃} :
-      LowLAt X fl lv n cl a n₁ → LowRAt X fl i n₁ ci (some vi) n₂ → C.alignOf X.T lv.ty.ty = some al →
+      LowLAt X fl lv n cl a n₁ → LowRAt X fl i n₁ ci (some vi) n₂ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
       PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ →
       LowRAt X fl (.mk (.ptrCompoundAssign lv i sz sub) ty c l) n
-        (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .plain)] ++ cx ++ [.instr (.store a x al)])
+        (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) a al .char)] ++ cx ++ [.instr (.store a x al)])
         (some ⟨.ptr, x⟩) n₃
   | incDec {fl pre inc lv k ct ty c l n cl a n₁ wl sl wc sc al fe} :
       LowLAt X fl lv n cl a n₁ → styOf? X.T lv.ty.ty fl = some (.int wl sl) → styOf? X.T ct.ty fl = some (.int wc sc) →
-      C.alignOf X.T lv.ty.ty = some al → KindR k (.int wc sc) →
+      C.alignOf X.T X.P.enums lv.ty.ty = some al → KindR k (.int wc sc) →
       LowRAt X fl (.mk (.incDec pre inc lv k ct fe) ty c l) n
-        (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al (readKind X.T lv.ty)),
+        (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) a al (readKind X.T X.P.enums lv.ty)),
           .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int wl sl))))),
           .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
             (.bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1))),
@@ -270,11 +290,67 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
           .instr (.store a (.temp (⟨n₁ + 3⟩ : Temp (.int wl sl))) al)])
         (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
   | ptrIncDec {fl pre inc lv sz ty c l n cl a n₁ al} :
-      LowLAt X fl lv n cl a n₁ → C.alignOf X.T lv.ty.ty = some al →
+      LowLAt X fl lv n cl a n₁ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
       LowRAt X fl (.mk (.ptrIncDec pre inc lv sz) ty c l) n
-        (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al .plain),
+        (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) a al .char),
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
+        (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
+  -- Volatile part (c), c-2a-iii: the accesses through a volatile lvalue
+  -- (`Lower.ldInstr`, `Lower.stInstr`): as `load`, `assign`, `compound`,
+  -- `ptrCompound`, `incDec` and `ptrIncDec`, with `vload` and `vstore`,
+  -- of the types `Lower.volOk` admits.
+  /-- A read through a volatile lvalue (`C.VolStep.load`). -/
+  | vload {fl e ty c l n code a n₁ t al cf fe rp} : LowLAt X fl e n code a n₁ → styOf? X.T ty.ty fl = some t →
+      C.alignOf X.T X.P.enums e.ty.ty = some al → e.ty.quals.volatile = true → volOk t (readKind X.T X.P.enums e.ty) = true →
+      LowRAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) n (code ++ [.instr (.vload (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty))])
+        (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+  /-- A simple assignment to a volatile lvalue (`C.VolStep.store`). -/
+  | vassign {fl lv rv ty c l n cl a n₁ t cr v n₂ al} : LowLAt X fl lv n cl a n₁ → styOf? X.T lv.ty.ty fl = some t →
+      LowRAt X fl rv n₁ cr (some ⟨t, v⟩) n₂ → C.alignOf X.T X.P.enums lv.ty.ty = some al → lv.ty.quals.volatile = true →
+      volOk t (readKind X.T X.P.enums lv.ty) = true →
+      LowRAt X fl (.mk (.assign lv rv) ty c l) n (cl ++ cr ++ [.instr (.vstore a v al)]) (some ⟨t, v⟩) n₂
+  /-- A compound assignment to a volatile integer lvalue (`C.VolRMW.compound`):
+  the right operand, then the read, the computation and the write. -/
+  | vcompound {fl op k lv rv ct tc fc ty c l n cl a n₁ cr vr n₂ wl sl wc sc al er fe} :
+      LowLAt X fl lv n cl a n₁ → LowRAt X fl rv n₁ cr (some vr) n₂ → styOf? X.T lv.ty.ty fl = some (.int wl sl) →
+      styOf? X.T ct.ty fl = some (.int wc sc) → C.alignOf X.T X.P.enums lv.ty.ty = some al → KindR k (.int wc sc) →
+      ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩ → lv.ty.quals.volatile = true →
+      LowRAt X fl (.mk (.compoundAssign op k lv rv ct tc fc fe) ty c l) n
+        (cl ++ cr ++ [.instr (.vload (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind X.T X.P.enums lv.ty)),
+          .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
+          .instr (.set (⟨n₂ + 2⟩ : Temp (.int wc sc)) er),
+          .instr (.set (⟨n₂ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₂ + 2⟩ : Temp (.int wc sc))))),
+          .instr (.vstore a (.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))) al)])
+        (some ⟨.int wl sl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
+  /-- A compound assignment to a volatile pointer lvalue (`C.VolRMW.ptrCompound`). -/
+  | vptrCompound {fl lv i sz sub ty c l n cl a n₁ ci vi n₂ al cx x n₃} :
+      LowLAt X fl lv n cl a n₁ → LowRAt X fl i n₁ ci (some vi) n₂ → C.alignOf X.T X.P.enums lv.ty.ty = some al →
+      PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃ → lv.ty.quals.volatile = true →
+      volOk .ptr (readKind X.T X.P.enums lv.ty) = true →
+      LowRAt X fl (.mk (.ptrCompoundAssign lv i sz sub) ty c l) n
+        (cl ++ ci ++ [.instr (.vload (⟨n₂⟩ : Temp .ptr) a al .char)] ++ cx ++ [.instr (.vstore a x al)])
+        (some ⟨.ptr, x⟩) n₃
+  /-- `++`/`--` of a volatile integer lvalue (`C.VolRMW.incDec`). -/
+  | vincDec {fl pre inc lv k ct ty c l n cl a n₁ wl sl wc sc al fe} :
+      LowLAt X fl lv n cl a n₁ → styOf? X.T lv.ty.ty fl = some (.int wl sl) → styOf? X.T ct.ty fl = some (.int wc sc) →
+      C.alignOf X.T X.P.enums lv.ty.ty = some al → KindR k (.int wc sc) → lv.ty.quals.volatile = true →
+      LowRAt X fl (.mk (.incDec pre inc lv k ct fe) ty c l) n
+        (cl ++ [.instr (.vload (⟨n₁⟩ : Temp (.int wl sl)) a al (readKind X.T X.P.enums lv.ty)),
+          .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int wl sl))))),
+          .instr (.set (⟨n₁ + 2⟩ : Temp (.int wc sc))
+            (.bin (if inc then .add else .sub) (.temp ⟨n₁ + 1⟩) (constOf wc sc 1))),
+          .instr (.set (⟨n₁ + 3⟩ : Temp (.int wl sl)) (.conv (.temp (⟨n₁ + 2⟩ : Temp (.int wc sc))))),
+          .instr (.vstore a (.temp (⟨n₁ + 3⟩ : Temp (.int wl sl))) al)])
+        (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) (n₁ + 4)
+  /-- `++`/`--` of a volatile pointer lvalue (`C.VolRMW.ptrIncDec`). -/
+  | vptrIncDec {fl pre inc lv sz ty c l n cl a n₁ al} :
+      LowLAt X fl lv n cl a n₁ → C.alignOf X.T X.P.enums lv.ty.ty = some al → lv.ty.quals.volatile = true →
+      volOk .ptr (readKind X.T X.P.enums lv.ty) = true →
+      LowRAt X fl (.mk (.ptrIncDec pre inc lv sz) ty c l) n
+        (cl ++ [.instr (.vload (⟨n₁⟩ : Temp .ptr) a al .char),
+          .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
+          .instr (.vstore a (.temp (⟨n₁ + 1⟩ : Temp .ptr)) al)])
         (some ⟨.ptr, .temp (if pre then ⟨n₁ + 1⟩ else ⟨n₁⟩)⟩) (n₁ + 2)
   -- The floats slice (`floats`; docs/design/FLOATS.md, *Status (floats
   -- PR 3b-1)*).
@@ -286,11 +362,11 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       LowRAt X true (.mk (.floatConst (.binary64 b)) ty c l) n [] (some ⟨.flt .f64, .fconst (f := .f64) b⟩) n
   /-- A conversion involving a floating type, of the integer conversions'
   kinds (`fltConvFresh`; never to `_Bool`, which is `toBool`). -/
-  | fltConv {k e ty c l n code v n₁ t st cf fe} :
+  | fltConv {k e ty c l n code v n₁ t st cf fe rp} :
       (k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨ k = .assign ∨ k = .cast) →
       LowRAt X true e n code (some v) n₁ → styOf? X.T ty.ty true = some t → ty.ty ≠ .int .bool →
       FltConvR v t n₁ st →
-      LowRAt X true (.mk (.conv k e cf fe) ty c l) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
+      LowRAt X true (.mk (.conv k e cf fe rp) ty c l) n (code ++ [st]) (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- `-x` of a floating value (`Red.fneg`). -/
   | fneg {k e ty c l n code f x n₁} : LowRAt X true e n code (some ⟨.flt f, x⟩) n₁ → C.arithFltOf X.T k = some f →
       LowRAt X true (.mk (.unary .neg k e) ty c l) n
@@ -312,10 +388,10 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   | fcompound {op k lv rv ct tc fc ty c l n cl a n₁ cr f er n₂ tl al o y z fe} :
       LowLAt X true lv n cl a n₁ → LowRAt X true rv n₁ cr (some ⟨.flt f, er⟩) n₂ →
       styOf? X.T lv.ty.ty true = some tl → styOf? X.T ct.ty true = some (.flt f) → lv.ty.ty ≠ .int .bool →
-      C.alignOf X.T lv.ty.ty = some al → C.arithFltOf X.T k = some f → fbinOf op = some o →
+      C.alignOf X.T X.P.enums lv.ty.ty = some al → C.arithFltOf X.T k = some f → fbinOf op = some o →
       FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) y → FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) z →
       LowRAt X true (.mk (.compoundAssign op k lv rv ct tc fc fe) ty c l) n
-        (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) a al (readKind X.T lv.ty)), y,
+        (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) a al (readKind X.T X.P.enums lv.ty)), y,
           .instr (.farith ⟨n₂ + 2⟩ o (.temp (⟨n₂ + 1⟩ : Temp (.flt f))) er), z,
           .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp tl)) al)])
         (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4)
@@ -323,9 +399,9 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   format, stored; the value is the new or the old one. -/
   | fincDec {pre inc lv k ct ty c l n cl a n₁ f al fe} :
       LowLAt X true lv n cl a n₁ → styOf? X.T lv.ty.ty true = some (.flt f) →
-      styOf? X.T ct.ty true = some (.flt f) → C.alignOf X.T lv.ty.ty = some al → C.arithFltOf X.T k = some f →
+      styOf? X.T ct.ty true = some (.flt f) → C.alignOf X.T X.P.enums lv.ty.ty = some al → C.arithFltOf X.T k = some f →
       LowRAt X true (.mk (.incDec pre inc lv k ct fe) ty c l) n
-        (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (readKind X.T lv.ty)),
+        (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (readKind X.T X.P.enums lv.ty)),
           .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
           .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
         (some (if pre then ⟨.flt f, .temp ⟨n₁ + 1⟩⟩ else ⟨.flt f, .temp ⟨n₁⟩⟩)) (n₁ + 2)
@@ -333,18 +409,18 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   | callVoid {fl fn args fty gen ty c l n cc callee n₁ ca vs n₂ sig} :
       CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig →
       sig.ret = none →
-      LowRAt X fl (.mk (.call fn args fty gen) ty c l) n (cc ++ ca ++ [.instr (.call none callee sig vs)]) none n₂
+      LowRAt X fl (.mk (.call fn args fty gen) ty c l) n (cc ++ ca ++ [.instr (.call none callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)]) none n₂
   /-- A call of a function with a result of type `t`. -/
   | callVal {fl fn args fty gen ty c l n cc callee n₁ ca vs n₂ sig t} :
       CalleeRAt X fl fn n cc callee n₁ → LowArgsAt X fl args.toList n₁ ca vs n₂ → sigOf? X.T (Frontend.Slice.callType fty args) fl = some sig →
       sig.ret = some t →
       LowRAt X fl (.mk (.call fn args fty gen) ty c l) n
-        (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee sig vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
+        (cc ++ ca ++ [.instr (.call (some ⟨t, ⟨n₂⟩⟩) callee { sig with vaTys := vaTysOf fty args, va := vaCallOf fty } vs)]) (some ⟨t, .temp ⟨n₂⟩⟩) (n₂ + 1)
 
 /-- The callee of a call: a named function directly, any other function
 pointer indirectly. -/
 inductive CalleeRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Callee → Nat → Prop
-  | direct {fl fn f n ln} : directOf fn = some f → C.declLinkage X.P f = some ln →
+  | direct {fl fn f n ln} : directOf fn = some f → X.P.linkage f = some ln →
       CalleeRAt X fl fn n [] (.direct (refOf f ln)) n
   | indirect {fl fn n code p n₁} : directOf fn = none → LowRAt X fl fn n code (some ⟨.ptr, p⟩) n₁ →
       CalleeRAt X fl fn n code (.indirect p) n₁
@@ -352,11 +428,11 @@ inductive CalleeRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Calle
 /-- `lvalue X e`. -/
 inductive LowLAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Expr .ptr → Nat → Prop
   | local {fl x ty c l n s} : X.slotOf x = some s → LowLAt X fl (.mk (.var (.local x)) ty c l) n [] (.slot s) n
-  | global {fl g ty c l n ln} : C.declLinkage X.P g = some ln →
+  | global {fl g ty c l n ln} : X.P.linkage g = some ln →
       LowLAt X fl (.mk (.var (.global g)) ty c l) n [] (.sym (refOf g ln)) n
   /-- A string literal of the unit: its read-only global (`Red.stringLit`,
   `Lower.strGlobal`). -/
-  | str {fl s ty c l n} : (C.declLinkage X.P s).isNone = true → X.P.strings.any (·.symbol == s) = true →
+  | str {fl s ty c l n} : (X.P.linkage s).isNone = true → X.P.strings.any (·.symbol == s) = true →
       LowLAt X fl (.mk (.stringLit s) ty c l) n [] (.sym ⟨s, true⟩) n
   | deref {fl e ty c l n code p n₁ sb} : LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
       LowLAt X fl (.mk (.deref e sb) ty c l) n code p n₁
@@ -380,7 +456,7 @@ named function, the direct callee of its reference (`CalleeRAt.direct`).
 It holds of the call node whatever its operand has become, so the
 simulation of a call can tell which function a direct call names. -/
 def CalleeOf (X : ECtx) (fn : Ast.Expr) (c : Callee) : Prop :=
-  ∀ f, directOf fn = some f → ∃ ln, C.declLinkage X.P f = some ln ∧ c = .direct (refOf f ln)
+  ∀ f, directOf fn = some f → ∃ ln, X.P.linkage f = some ln ∧ c = .direct (refOf f ln)
 
 theorem calleeOf_of {X : ECtx} {fl : Bool} {fn : Ast.Expr} {n : Nat} {code : List St} {c : Callee} {n' : Nat}
     (h : CalleeRAt X fl fn n code c n') : CalleeOf X fn c := by

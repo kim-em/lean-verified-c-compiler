@@ -4,6 +4,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.StepParts
 import VerifiedCC.Proof.Lower.InvStep
+import VerifiedCC.Proof.Lower.SEMatch
+import VerifiedCC.Proof.Lower.SEDecomp
 
 /-!
 # Full-expression steps: conditions
@@ -34,6 +36,68 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
 /-! ### Helpers -/
+
+/-- C catches up on a full expression in mid-evaluation whose matched
+lowered code has run: by `MRAt.catchUp`, or, for the postlude of a
+statement expression at statement position, by `sePost_cu` (its prelude
+matches no lowered code, `not_MR_sePre`). -/
+theorem InvAt.cu {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+    {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
+    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
+    (hm : MRAt X G ρ m fl e n [] r n') : CU (srcL ps) a G ρ e m r := by
+  obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
+  obtain ⟨ht, _⟩ := hinv.typed
+  rcases ht with ⟨_, _, ht, _⟩ | ⟨_, _, _, _, hse⟩
+  · rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
+    · exact MRAt.catchUp hA hm rfl hg ht
+    · exact (not_MR_sePre hp hv hm).elim
+  · rcases hse with ⟨E, body, hp, hv, _⟩ | hp
+    · exact (not_MR_sePre hp hv hm).elim
+    · exact sePost_cu hp hm rfl
+
+/-- A full expression in mid-evaluation whose matched lowered code starts
+with a call is neither in the prelude (`not_MR_sePre`) nor in the
+postlude (whose code is at most the setting of its value) of a
+statement expression at statement position: it has the invariants of
+an ordinary full expression. -/
+theorem InvAt.gr_exprT {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+    {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ n r n' dst f sig args rest}
+    (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hm : MRAt X G ρ m₀ fl e n (.instr (.call dst f sig args) :: rest) r n') :
+    Progress.GR (srcL ps) a e ∧ ExprTAt ps fl vo e c k a := by
+  have hpost : ¬ SEPost e := by
+    intro hp
+    generalize hcd : (Lc.Stmt.instr (.call dst f sig args) :: rest) = code at hm
+    cases hp <;> cases hm
+    all_goals try simp_all
+    all_goals (rename_i hk; cases hk <;> simp_all)
+  obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
+  obtain ⟨ht, _⟩ := hinv.typed
+  rcases ht with ht | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩
+  · rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
+    · exact ⟨hg, ht⟩
+    · exact (not_MR_sePre hp hv hm).elim
+  · exact (not_MR_sePre hp hv hm).elim
+  · exact (hpost hp).elim
+
+/-- The decomposition of the lowered code matched by a full expression in
+mid-evaluation: by `MRAt.decomp`, or, for the postlude of a statement
+expression at statement position, by `sePost_decomp` (its prelude
+matches no lowered code, `not_MR_sePre`). -/
+theorem InvAt.decomp {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
+    {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
+    (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
+    (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
+    DecompAt (srcL ps) a X G (actY P a) ρ m fl vo e n code (MRPAt X G fl n r n') := by
+  obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
+  obtain ⟨ht, _⟩ := hinv.typed
+  rcases ht with ⟨P', hP', ht, _⟩ | ⟨_, _, _, _, ⟨E, body, hp, hv, _⟩ | hp⟩
+  · rw [hP] at hP'; cases hP'
+    rcases hg with hg | ⟨_, E, body, hp, hv, _⟩
+    · exact MRAt.decomp hA hm hc hg ht
+    · exact (not_MR_sePre hp hv hm).elim
+  · exact (not_MR_sePre hp hv hm).elim
+  · exact sePost_decomp hA hp hm hc
 
 theorem truth_memEqC {mC mL : C.Mem} (h : MemEq mC mL) (v : C.Val) : C.truth mC v = C.truth mL v := by
   rw [← h]; cases v <;> rfl
@@ -110,7 +174,7 @@ theorem reach_condUBD {i : Nat} {v : C.Val} {fp c k a stk m l t'} (hc : IsCond c
 /-- **A ready condition**: `if` branches as C does; the test of `while`,
 `do` or `for` branches and C waits, decided (`DecRAt`). -/
 theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr (.val v fp) c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c)
     (hns : NoStutter S K) (hr : Ready (a'.ctx us) a'.temps m v cv) (hc : CondRAt fl r n cc cv n₁) (hcond : IsCond c)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -135,7 +199,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
       rw [← truth_memEqC hx.mem, htz] at ht; cases ht
       refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
       · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
-      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
+      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst hx.retRes
       have hd := DecRAt.doCond (t := b') hb hl hc' hk
       have hc₁ : ∀ S', (cfg S' K).1 = flatS S' := fun S' => by simp only [cfg, hK, List.append_nil]
       have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
@@ -158,7 +222,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
       rw [← truth_memEqC hx.mem, htz] at ht; cases ht
       refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
       · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
-      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
+      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst hx.retRes
       have hd := DecRAt.forCond (t := b') (fi := fi) hl hc' hb hs hk
       have hc₁ : ∀ S', (cfg S' K).1 = flatS S' ++ (.block bb :: flatS st) := fun S' => by simp only [cfg, hK]
       have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
@@ -198,7 +262,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
       rw [← truth_memEqC hx.mem, htz] at ht; cases ht
       refine .inr ⟨meas (if b' then .skip else .exit 0) K, _, .inr ⟨.refl _, ?_⟩, .inl ?_⟩
       · cases b' <;> simp only [meas, stSize, ite_true, ite_false, Bool.false_eq_true] at hm₀ ⊢ <;> omega
-      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst
+      refine .expr hx.act hx.ctx hx.vars (.inl ⟨.inr (.inl ⟨v, fp, b', rfl, hw, ?_⟩), hx.mem⟩) (Nat.le_refl _) hx.stk hx.dst hx.retRes
       have hd := DecRAt.whileCond (t := b') hl hc' hb hk
       have hc₁ : ∀ S', (cfg S' K).1 = flatS S' ++ [.block bb] := fun S' => by simp only [cfg, hK]
       have hc₂ : ∀ S', (cfg S' K).2 = (cfg (.ite ce .skip (.exit 0)) K).2 := fun _ => rfl
@@ -214,7 +278,7 @@ theorem ready_step {i S K a' stk' m' v fp c k a stk m l t' P X r n cc cv n₁}
 (`while`, `for`) or the loop restarted (`do`, its body next); out of the loop by `exit 0`
 when false. C takes the loop's step on its value. -/
 theorem dec_step {i S K a' stk' m' v fp c k a stk m l t' P X t}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr (.val v fp) c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c)
     (hns : NoStutter S K) (ht : C.truth m v = some t) (hd : DecRAt fl X c k t (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr (.val v fp) c k a stk m, log) l t' := by

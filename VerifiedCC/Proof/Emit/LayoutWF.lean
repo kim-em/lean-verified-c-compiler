@@ -37,7 +37,7 @@ What is not derived yet is gathered in `LayoutGaps`:
   symbol (ours in our pieces; the environment's from `L.symbols` with
   `objsFit`), the alignment of foreign objects (not in the link model),
   positive addresses, and the sizes of one external object across units
-  (`C.Linked.WF.sameObjType`).
+  (`C.Linked.WF.sameSize`).
 
 Owner: lane E (with lane C's `FlatLayout.WF`).
 -/
@@ -93,7 +93,8 @@ def outInstr (n : SymRef) : Mx.Instr → Bool
 theorem callsOut_of_mem {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {i : Mx.Instr} (hb : (l, b) ∈ f.blocks)
     (hi : i ∈ b.body) (h : outInstr f.name i = true) : callsOut f = true := by
   unfold callsOut
-  refine List.any_eq_true.mpr ⟨(l, b), hb, List.any_eq_true.mpr ⟨i, hi, ?_⟩⟩
+  rw [Bool.or_eq_true]
+  refine .inl <| List.any_eq_true.mpr ⟨(l, b), hb, List.any_eq_true.mpr ⟨i, hi, ?_⟩⟩
   cases i <;> simp_all [outInstr]
 
 theorem outInstr_rename (σ : Mx.VReg → Mx.VReg) (n : SymRef) (i : Mx.Instr) :
@@ -114,26 +115,33 @@ theorem callsOut_prepare {f : Mx.Func} {l : IR.Label} {b : Mx.Block} {i : Mx.Ins
   · refine List.mem_append_left _ (List.mem_filter.mpr ⟨List.mem_map_of_mem hi, ?_⟩)
     cases i <;> simp_all [outInstr, Mx.Instr.rename, Destruct.isSelf]
 
-theorem mem_selBlocks_of {opt : List Rules.Rule} {l : IR.Label} {b : Cfg.Block} :
+theorem mem_selBlocks_of {opt : List Rules.Rule} {va : Select.VaOffs} {l : IR.Label} {b : Cfg.Block} :
     ∀ {bs : List (IR.Label × Cfg.Block)} {k : Nat}, (l, b) ∈ bs →
-      ∃ k', (l, (Select.selBlock opt b k').1) ∈ Select.selBlocks opt bs k
+      ∃ k', (l, (Select.selBlock opt va b k').1) ∈ Select.selBlocks opt va bs k
   | [], _, h => by cases h
   | (l', b') :: bs, k, h => by
     rcases List.mem_cons.mp h with h | h
     · cases h; exact ⟨k, List.mem_cons_self⟩
-    · obtain ⟨k', hk⟩ := mem_selBlocks_of (bs := bs) (k := (Select.selBlock opt b' k).2) h
+    · obtain ⟨k', hk⟩ := mem_selBlocks_of (bs := bs) (k := (Select.selBlock opt va b' k).2) h
       exact ⟨k', List.mem_cons_of_mem _ hk⟩
 
-theorem selBody_sub {opt : List Rules.Rule} {x : Cfg.Inst} :
+theorem selBody_sub {opt : List Rules.Rule} {va : Select.VaOffs} {x : Cfg.Inst} :
     ∀ {is : List Cfg.Inst} {k : Nat}, x ∈ is →
-      ∃ k', ∀ y ∈ (Select.selInst opt x k').1, y ∈ (Select.selBody opt is k).1
+      ∃ k', ∀ y ∈ (Select.selInst opt va x k').1, y ∈ (Select.selBody opt va is k).1
   | [], _, h => by cases h
   | i :: is, k, h => by
     rw [Select.selBody_cons]
     rcases List.mem_cons.mp h with rfl | h
     · exact ⟨k, fun y hy => List.mem_append_left _ hy⟩
-    · obtain ⟨k', hk⟩ := selBody_sub (is := is) (k := (Select.selInst opt i k).2) h
+    · obtain ⟨k', hk⟩ := selBody_sub (is := is) (k := (Select.selInst opt va i k).2) h
       exact ⟨k', fun y hy => List.mem_append_right _ (hk y hy)⟩
+
+/-- Register allocation and SSA destruction keep a function's variadic
+records (`Mx.Func.va`, `Mx.Func.callsVa`). -/
+theorem prepareFunc_va (f : Mx.Func) : (prepareFunc f).va = f.va ∧ (prepareFunc f).callsVa = f.callsVa := by
+  unfold prepareFunc
+  rw [Destruct.func_eq, Regalloc.func_eq]
+  exact ⟨rfl, rfl⟩
 
 /-- **A function that may call out selects to one that has the outgoing
 area** (`Cfg.Func.callsOut`, `callsOut`): a direct call out selects to
@@ -143,16 +151,21 @@ destruction keep both. -/
 theorem callsOut_selFunc (opt : List Rules.Rule) (f : Cfg.Func) (h : f.callsOut = true) :
     callsOut (prepareFunc (Select.selFunc opt f)) = true := by
   unfold Cfg.Func.callsOut at h
+  rcases Bool.or_eq_true _ _ ▸ h with h | h
+  rotate_left
+  · unfold callsOut
+    rw [(prepareFunc_va _).2]
+    simp [Select.selFunc, h]
   obtain ⟨⟨l, b⟩, hb, h⟩ := List.any_eq_true.mp h
   obtain ⟨x, hx, h⟩ := List.any_eq_true.mp h
-  obtain ⟨k, hk⟩ := mem_selBlocks_of (opt := opt) (k := 0) hb
-  obtain ⟨k', hk'⟩ := selBody_sub (opt := opt) (k := k) hx
-  have : ∃ i ∈ (Select.selInst opt x k').1, outInstr f.name i = true := by
+  obtain ⟨k, hk⟩ := mem_selBlocks_of (opt := opt) (va := f.va) (k := 0) hb
+  obtain ⟨k', hk'⟩ := selBody_sub (opt := opt) (va := f.va) (k := k) hx
+  have : ∃ i ∈ (Select.selInst opt f.va x k').1, outInstr f.name i = true := by
     split at h
     next dst g sig args =>
       refine ⟨.call g (Select.selArgs (Select.ET opt) args k').2.1 (Select.selDst sig.ret dst), ?_, ?_⟩
       · rw [Select.selInst_op, Select.selInstr_direct]; exact List.mem_append_right _ (List.mem_singleton_self _)
-      · simp only [outInstr, h, Bool.true_or]
+      · simpa only [outInstr, Select.selArgs_length] using h
     next dst p sig args =>
       exact ⟨_, by rw [Select.selInst_op, Select.selInstr_indirect]; exact List.mem_append_right _ (List.mem_singleton_self _),
         rfl⟩
@@ -161,17 +174,19 @@ theorem callsOut_selFunc (opt : List Rules.Rule) (f : Cfg.Func) (h : f.callsOut 
   exact callsOut_prepare (List.mem_cons_of_mem _ hk)
     (by rw [Select.selBlock_body]; exact List.mem_append_left _ (hk' i hi)) ho
 
-/-- **Emission's frame is well formed for the function** whose slot
-identifiers are distinct and whose slots' alignments divide 16: the frame
-of any machine function `mf` with the function's slots (its selection,
-after register allocation), whatever its registers, that has the
-outgoing area if the function may call out. -/
-theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (a : Assignment)
-    (hnd : (f.slots.map (·.id)).Nodup)
+/-- **Emission's frame is well formed for the function** with no dynamic
+allocation (header size 8) whose slot identifiers are distinct and whose
+slots' alignments divide 16: the frame of any machine function `mf` with
+the function's slots (its selection, after register allocation),
+whatever its registers, that has the outgoing area if the function may
+call out. -/
+theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (hva : mf.va = f.va) (a : Assignment)
+    (hnd : (f.slots.map (·.id)).Nodup) (hh : f.headerSize = 8)
     (hal : ∀ d ∈ f.slots, 0 < d.align ∧ 16 % d.align = 0) (hco : f.callsOut = true → callsOut mf = true) :
     (frameOf mf a).WF f := by
   have hL := ofFunc_layout mf a
   have hsize : (frameOf mf a).size = (Frame.ofFunc mf a).size := rfl
+  have hO : (frameOf mf a).outArea = outAreaOf mf := rfl
   have hsave : Frame.saveBase mf ≤ (Frame.ofFunc mf a).size := by
     have := hL.edgeEnd; rw [hL.edgeBase, hL.spillBase] at this; omega
   have hat : ∀ d ∈ f.slots, ∀ o, (frameOf mf a).slotOff d.id = some o →
@@ -183,7 +198,11 @@ theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (
     have hsa : slotAlign d.align = d.align := by unfold slotAlign; simp [hal d hd]
     rw [hsa] at h3
     exact ⟨by omega, by rw [hsize]; omega, h3⟩
-  refine ⟨hL.size16, hL.size8, ?_, ?_, ?_⟩
+  have h1 := hL.outEnd
+  have h2 := hL.edgeBase
+  have h3 := hL.spillBase
+  have h4 := hL.slotEnd
+  refine ⟨hL.size16, ?_, ?_, ?_, fun hc => ?_, ?_, ?_, ?_⟩
   · intro d hd
     obtain ⟨Z, h1, h2, -, -, -⟩ := layoutSlots_spec 8 mf.slots
     have hsome : ((frameOf mf a).slotOff d.id).isSome := by
@@ -193,7 +212,7 @@ theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (
       rw [h2, hslots]; exact List.mem_map_of_mem hd
     obtain ⟨o, ho⟩ := Option.isSome_iff_exists.mp hsome
     obtain ⟨h1, h2, h3⟩ := hat d hd o ho
-    exact ⟨o, ho, h1, h2, (hal d hd).1, (hal d hd).2, h3⟩
+    exact ⟨o, ho, hh ▸ h1, h2, (hal d hd).1, (hal d hd).2, h3⟩
   · intro d hd d' hd' hne o o' ho ho'
     have hx := find_id_eq_of_nodup hnd hd
     have hy := find_id_eq_of_nodup hnd hd'
@@ -203,16 +222,34 @@ theorem frameOf_wf (f : Cfg.Func) (mf : Mx.Func) (hslots : mf.slots = f.slots) (
     obtain ⟨b1, b2, -⟩ := hat d' hd' o' ho'
     unfold Meets
     omega
-  · intro hc
-    have hout : outAreaOf mf = 128 := by simp [outAreaOf, hco hc, outArea]
-    have h1 := hL.outEnd
-    have h2 := hL.edgeBase
-    have h3 := hL.spillBase
-    have h4 := hL.slotEnd
-    unfold Flat.argWindow
-    refine ⟨by rw [hsize]; omega, fun d _ o ho => ?_⟩
-    obtain ⟨s, -, -, h4, -⟩ := slotOff_at ho
-    rw [hsize]; omega
+  · rw [hO]; unfold outAreaOf Bridge.outAreaFor; split <;> simp
+  · rw [hO]; simp only [outAreaOf, Bridge.outAreaFor, hco hc, ↓reduceIte]
+  · rw [hO, hh, hsize]; omega
+  · intro d _ o ho
+    obtain ⟨s, -, -, h5, -⟩ := slotOff_at ho
+    rw [hO, hsize]; omega
+  · intro hv
+    rw [← hva] at hv
+    have hr16 := roundUp_mod ((layoutSlots 8 mf.slots).2 + C.vaRegSaveSize) 16
+    have hrg := roundUp_ge ((layoutSlots 8 mf.slots).2 + C.vaRegSaveSize) 16 (by decide)
+    have hcur := (layoutSlots_spec 8 mf.slots).choose_spec.2.2.1
+    have hsb := roundUp_ge (vaEnd mf (layoutSlots 8 mf.slots).2) 8 (by decide)
+    have hve : vaEnd mf (layoutSlots 8 mf.slots).2 = roundUp ((layoutSlots 8 mf.slots).2 + C.vaRegSaveSize) 16 := by
+      simp [vaEnd, hv]
+    refine ⟨vaEnd mf (layoutSlots 8 mf.slots).2, ?_, ?_, ?_, ?_, ?_⟩
+    · show (Frame.ofFunc mf a).va = _
+      rw [ofFunc_va]; simp [hv, slotStart]
+    · rw [hve]; exact hr16
+    · rw [hve, hh]; simp only [C.vaRegSaveSize] at hrg ⊢; omega
+    · have : Frame.saveBase mf = roundUp (vaEnd mf (layoutSlots 8 mf.slots).2) 8 := rfl
+      rw [hO, hsize]; omega
+    · intro d _ o ho
+      have hle : o ≤ (layoutSlots 8 mf.slots).2 := slot_le_end (p := false) ho
+      have hsv : Frame.saveBase mf ≤ (Frame.ofFunc mf a).size := hsave
+      have h2 : Frame.saveBase mf = roundUp (vaEnd mf (layoutSlots 8 mf.slots).2) 8 := rfl
+      have h3 : vaEnd mf (layoutSlots 8 mf.slots).2 ≤ Frame.saveBase mf := h2 ▸ hsb
+      have h4 : (layoutSlots 8 mf.slots).2 + C.vaRegSaveSize ≤ vaEnd mf (layoutSlots 8 mf.slots).2 := hve ▸ hrg
+      unfold Meets; rw [hsize]; simp only [C.vaRegSaveSize] at h4 ⊢; omega
 
 /-! ## The layout -/
 
@@ -244,13 +281,14 @@ theorem funcsOf_get {gs : List Cfg.Unit} {u : Nat} {f : Cfg.Func} (h : (u, f) �
 /-- **`FlatLayout.WF` of the layout emission gives the linked image**,
 under `LayoutGaps`. -/
 theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} {objs : List Obj} {bases : List (List Nat)}
-    {foreign : List Link.Component} {envRet : _root_.Label} {L : Link.Linked}
+    {foreign : List Link.Component} {L : Link.Linked}
     {st : Link.Linked.Stack} {F : Open.Iface} {s₀ : MachineState}
     (he : (os.zip ((Select.selUnits O gs).map prepare)).mapM (fun p => emit p.1 p.2 al) = .ok objs)
     (hl : os.length = ((Select.selUnits O gs).map prepare).length) (hb : bases.length = objs.length)
     (hbs : ∀ (u : Nat) (o : Obj) (b : List Nat), objs[u]? = some o → bases[u]? = some b → b.length = o.sections.length)
-    (hL : Link.link (compsOf objs bases foreign) envRet prof = .ok L) (hld : Open.LinkLoaded L st F s₀ prof)
-    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (G : LayoutGaps os gs objs L st F) :
+    (hL : LinkOut (compsOf objs bases foreign) L) (hld : Open.LinkLoaded L st F s₀ prof)
+    (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true) (hh : ∀ u f, (u, f) ∈ Bridge.funcsOf gs → f.headerSize = 8)
+    (G : LayoutGaps os gs objs L st F) :
     (Emit.layout L objs st F).WF gs := by
   have hguard := hld.boundary.guard
   have horder := hld.link.loaded.order
@@ -269,7 +307,7 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (prepare (selectWith (O u) g)) fi (prepareFunc (Select.selFunc (O u) f))
     (by show ((Select.selUnits O gs).map prepare)[u]? = _; simp [Select.selUnits, hg])
     (by show ((g.funcs.map (Select.selFunc (O u))).map prepareFunc)[fi]? = _; rw [List.getElem?_map, List.getElem?_map, hfi]; rfl)
-  refine ⟨_, hpl, frameOf_wf f _ rfl _ ?_ ?_ (callsOut_selFunc (O u) f)⟩
+  refine ⟨_, hpl, frameOf_wf f _ rfl (prepareFunc_va _).1 _ ?_ (hh u f hf) ?_ (callsOut_selFunc (O u) f)⟩
   · have := hok g hgm f (List.mem_of_getElem? hfi)
     exact this.slotIds
   · intro d hd

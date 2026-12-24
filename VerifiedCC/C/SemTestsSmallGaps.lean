@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR1
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsVolatile
@@ -143,10 +144,10 @@ theorem cast_ptr_identity_atomic (m : Mem) (p : Ptr) :
     Conv T P m .cast atomicPtr atomicPtr (.ptr p) m (.ptr p) ∧
       Conv T P m .cast atomicPtrA atomicPtr (.ptr p) m (.ptr p) ∧
       Conv T P m .cast (.pointer (.mk (.complex .double) {} none)) (.pointer (.mk (.complex .double) {} none)) (.ptr p) m
-        (.ptr p) ∧ tyCompat atomicPtr atomicPtr = true ∧ ConvInSlice T .cast atomicPtr atomicPtr :=
+        (.ptr p) ∧ tyCompat atomicPtr atomicPtr = true ∧ ConvInSlice T #[] .cast atomicPtr atomicPtr :=
   ⟨.castPtr rfl (by decide +kernel), .castPtr rfl (by decide +kernel),
     .castPtr rfl (by decide +kernel), by decide +kernel,
-    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨_, rfl, by decide +kernel⟩⟩))))))⟩
+    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨_, rfl, by decide +kernel⟩⟩)))))))⟩
 
 /-- No value conversion casts a structure to its own type: GNU's cast of
 one (GCC's manual, *Cast to a Union Type*) is `Red.castAgg`, which gives
@@ -154,15 +155,15 @@ its footprint the mark of a temporary when it has an array part. -/
 theorem cast_comp_no_conv (m m' : Mem) (v v' : Val) :
     ¬ Conv T P m .cast (.composite 0) (.composite 0) v m' v' := by
   intro h
-  cases h <;> simp_all
+  cases h <;> simp_all [intKindIn]
 
 /-- Both casts are in the slice; a cast of a pointer to an incompatible
 pointer type is a `pointerToPointer` conversion, not an identity cast. -/
 theorem cast_identity_inSlice :
-    ConvInSlice T .cast (.pointer intTy) (.pointer intTy) ∧ ConvInSlice T .cast (.composite 3) (.composite 3) ∧
+    ConvInSlice T #[] .cast (.pointer intTy) (.pointer intTy) ∧ ConvInSlice T #[] .cast (.composite 3) (.composite 3) ∧
       ¬ CastSame (.pointer intTy) (.pointer (.mk (.int .long) {} none)) := by
-  refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨_, rfl, by decide⟩⟩)))))),
-    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inr ⟨_, rfl, rfl⟩⟩)))))), ?_⟩
+  refine ⟨by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inl ⟨_, rfl, by decide⟩⟩))))))),
+    by unfold ConvInSlice; exact .inr (.inr (.inr (.inr (.inr (.inr (.inr (.inl ⟨rfl, .inr ⟨_, rfl, rfl⟩⟩))))))), ?_⟩
   rintro (⟨q, hq, hc⟩ | ⟨c, hc, -⟩)
   · cases hq; exact absurd hc (by decide)
   · cases hc
@@ -191,6 +192,7 @@ theorem flt_toWide (m m' : Mem) (r : Val) :
     .fltToWide (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel),
     .fltToWide (.inr rfl) rfl rfl rfl (by decide) (by decide +kernel), fun h => ?_⟩
   cases h with
+  | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
   | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
   | fltToWide _ hs hf hd _ hr =>
     cases hs; cases hd
@@ -216,7 +218,7 @@ def deadObj : Mem := mem1 { blk0 (fixTy npTy) 8 8 (.object true) .unit none fals
 
 def npVar : Ast.Expr := .mk (.var (.local "n")) npTy .lvalue default
 
-def npLoad : RExpr := .op (.conv .lvalue npVar false false) npTy [.loc (.blk 0 0) []]
+def npLoad : RExpr := .op (.conv .lvalue npVar false false []) npTy [.loc (.blk 0 0 .whole) []]
 
 def npE : Ast.Expr := .mk (.intConst 0) npTy .rvalue default
 
@@ -228,11 +230,11 @@ theorem exposeZeros (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.ma
 of a pointer's size in the footprint: its bytes, read as an unsigned
 integer, are zero. -/
 theorem nullptr_load :
-    Red ctxA npLoad ptrObj (.val (.int 0) [⟨false, 0, 0, 8, false, false, false, .plain⟩]) (ptrObj.commit (.blk 0 0) true) := by
+    Red ctxA npLoad ptrObj (.val (.int 0) [⟨false, 0, 0, 8, false, false, false, .plain⟩]) (ptrObj.commit (.blk 0 0 .whole) true) := by
   refine .loadNullptr rfl rfl (.mk (blk := B0) (.blk rfl rfl rfl (by decide)
     (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])
   exact Mem.Decode.int (s := false) (n := 8) (ints := [0, 0, 0, 0, 0, 0, 0, 0])
-    (exposeZeros (ptrObj.commit (.blk 0 0) true) [0, 0, 0, 0, 0, 0, 0, 0]) rfl
+    (exposeZeros (ptrObj.commit (.blk 0 0 .whole) true) [0, 0, 0, 0, 0, 0, 0, 0]) rfl
 
 /-- The object holding a stored null pointer (`encode .ptr` stores its
 fragments). -/
@@ -242,7 +244,7 @@ def nullFragObj : Mem := mem1 { B0 with contents := fun i => .frag (.addr 0) i }
 value (C23 7.21.2). -/
 theorem nullptr_load_frag :
     ∃ m', Red ctxA npLoad nullFragObj (.val (.int 0) [⟨false, 0, 0, 8, false, false, false, .plain⟩]) m' := by
-  refine ⟨nullFragObj.commit (.blk 0 0) true, .loadNullptr rfl rfl (.mk (blk := { B0 with contents := fun i => .frag (.addr 0) i })
+  refine ⟨nullFragObj.commit (.blk 0 0 .whole) true, .loadNullptr rfl rfl (.mk (blk := { B0 with contents := fun i => .frag (.addr 0) i })
     (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl ?_) (by simp [WriteClash])⟩
   have he : ∀ m : Mem, ∀ l : List Nat, Mem.ExposeFrags m (l.map fun i => .frag (.addr 0) i) m := by
     intro m l; induction l with
@@ -312,12 +314,12 @@ theorem exposeFrags_noFrag {m m' : Mem} {bs : List AByte} (h : Mem.ExposeFrags m
 /-- A `nullptr_t` object at 16 whose low byte is a copy of the low byte
 of a pointer to block 1, not yet placed; the other bytes are zero. -/
 def pBlk0 : Block :=
-  { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 1 0) 0 else .int 0, alive := true,
-    addr := some 16, exposed := false, born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := fixTy npTy }
+  { size := 8, align := 8, contents := fun i => if i = 0 then .frag (.blk 1 0 .whole) 0 else .int 0, alive := true,
+    addr := some 16, exposed := false, born := 0, died := none, kind := .object true, owner := .unit, ty := fixTy npTy }
 
 def pmem : Mem :=
   { blocks := fun b => if b = 0 then some pBlk0 else if b = 1 then some SemTestsVolatile.bBlk1 else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `pmem` with block 1 placed at `a`. -/
 def pmemAt (a : Nat) : Mem := pmem.update 1 { SemTestsVolatile.bBlk1 with addr := some a }
@@ -339,8 +341,8 @@ theorem pmem_reveal (a : Nat) (ha : 24 ≤ a) (hb : a < 2 ^ 40) : pmem.Reveal 1 
 /-- The bytes read, once block 1 is at `a`: the low byte of `a`, then
 zeros. -/
 theorem pmem_bytes (a : Nat) (m' : Mem)
-    (h : Mem.ExposeFrags (pmemAt a) (.frag (.blk 1 0) 0 :: ([0, 0, 0, 0, 0, 0, 0] : List (BitVec 8)).map .int) m') :
-    Mem.intBytes m' (.frag (.blk 1 0) 0 :: ([0, 0, 0, 0, 0, 0, 0] : List (BitVec 8)).map .int) =
+    (h : Mem.ExposeFrags (pmemAt a) (.frag (.blk 1 0 .whole) 0 :: ([0, 0, 0, 0, 0, 0, 0] : List (BitVec 8)).map .int) m') :
+    Mem.intBytes m' (.frag (.blk 1 0 .whole) 0 :: ([0, 0, 0, 0, 0, 0, 0] : List (BitVec 8)).map .int) =
       some ((bytesOfInt 8 a).getD 0 0 :: [0, 0, 0, 0, 0, 0, 0]) := by
   cases h with
   | fragDead hd => exact absurd ⟨_, rfl, rfl⟩ hd
@@ -371,7 +373,7 @@ theorem nullptr_load_no_step_1001 : ¬ ∃ r' m', Red ctxA npLoad (pmemAt 0x1001
       cases hr with
       | blk hb' =>
         simp only [pmemAt, pmem, Mem.update] at hb' hb; simp at hb hb'; subst hb; subst hb'
-        change Mem.Decode _ _ (.frag (.blk 1 0) 0 :: ([0, 0, 0, 0, 0, 0, 0] : List (BitVec 8)).map .int) _ _ at hd
+        change Mem.Decode _ _ (.frag (.blk 1 0 .whole) 0 :: ([0, 0, 0, 0, 0, 0, 0] : List (BitVec 8)).map .int) _ _ at hd
         generalize hv : (Val.int 0) = v at hd
         cases hd with
         | int he hi => rw [pmem_bytes _ _ he] at hi; cases hi; revert hv; decide
@@ -407,7 +409,7 @@ from a function reaching its `}`), which has neither, is undefined to use
 theorem nullptr_conv (m : Mem) :
     Conv T P m .toBool .nullptr (.int .bool) (.int 0) m (.int 0) ∧
       Conv T P m .nullToPointer (.int .int) .nullptr (.int 0) m (.ptr (.addr 0)) ∧
-      ConvInSlice T .toBool .nullptr (.int .bool) ∧ ConvInSlice T .nullToPointer (.int .int) .nullptr := by
+      ConvInSlice T #[] .toBool .nullptr (.int .bool) ∧ ConvInSlice T #[] .nullToPointer (.int .int) .nullptr := by
   refine ⟨.toBool (t := false) rfl, .nullInt, .inr rfl, .inr rfl⟩
 
 theorem nullptr_conv_void_none (m m' : Mem) (v : Val) :
@@ -418,11 +420,11 @@ theorem nullptr_conv_void_none (m m' : Mem) (v : Val) :
 /-- `n = 0` and `n = nullptr` store a null pointer's representation, and
 their value is `nullptr`. -/
 theorem nullptr_assign (v : Val) (hv : v = .int 0 ∨ v = .ptr (.addr 0)) :
-    ∃ m', Red ctxA (.op (.assign npVar npE) npTy [.loc (.blk 0 0) [], .val v []]) ptrObj
+    ∃ m', Red ctxA (.op (.assign npVar npE) npTy [.loc (.blk 0 0 .whole) [], .val v []]) ptrObj
       (.val (.int 0) [⟨true, 0, 0, 8, false, false, false, .plain⟩]) m' ∧
       ∀ i < 8, (m'.blocks 0).map (·.contents i) = some (.frag (.addr 0) i) := by
   refine ⟨_, .assignNullptr rfl rfl (by rcases hv with rfl | rfl <;> trivial) (noConflict_nil_left _)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl) ?_, ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl) ?_, ?_⟩
   · unfold WriteClash Touch.Same
     decide
   · decide
@@ -476,7 +478,7 @@ def pE : Ast.Expr := .mk (.var (.local "p")) ptrTy .rvalue default
 
 def ipaN : ExprNode := .intPtrAddAssign bVar pE 4 .toBool
 
-def ipaR (p : Ptr) : RExpr := .op ipaN boolQT [.loc (.blk 0 0) [], .val (.ptr p) []]
+def ipaR (p : Ptr) : RExpr := .op ipaN boolQT [.loc (.blk 0 0 .whole) [], .val (.ptr p) []]
 
 theorem noConflict_nil_right (f : Footprint) : NoConflict [f, []] := by
   rintro (_ | _ | i) (_ | _ | j) a b hne hi hj ⟨x, hx, y, hy, -⟩ <;> simp_all
@@ -493,14 +495,14 @@ theorem exposeInts (m : Mem) : ∀ l : List (BitVec 8), Mem.ExposeFrags m (l.map
 /-- `_Bool b = 0; b += p;` (GNU: `b = (_Bool)(b + p)`): `p + 0`, a
 pointer to a live object, is true, so `b` becomes 1 (6.3.1.2). -/
 theorem intPtrAdd_step :
-    ∃ m', Red ctxA (ipaR (.blk 0 4)) ptrObj (.val (.int 1) [⟨false, 0, 0, 1, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' := by
-  refine ⟨_, .intPtrAdd (x := 0) (c := .bool) (al := 1) (b := 0) (off := 0) (m₁ := ptrObj.commit (.blk 0 0) true)
-    (m₂ := (ptrObj.commit (.blk 0 0) true).commitAdd (.blk 0 4) ((0 : Int) * ((4 : Nat) : Int))) rfl rfl (compoundNC_nil_right _ _)
+    ∃ m', Red ctxA (ipaR (.blk 0 4 .whole)) ptrObj (.val (.int 1) [⟨false, 0, 0, 1, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' := by
+  refine ⟨_, .intPtrAdd (x := 0) (c := .bool) (al := 1) (b := 0) (off := 0) (m₁ := ptrObj.commit (.blk 0 0 .whole) true)
+    (m₂ := (ptrObj.commit (.blk 0 0 .whole) true).commitAdd (.blk 0 4 .whole) ((0 : Int) * ((4 : Nat) : Int))) rfl rfl (compoundNC_nil_right _ _)
     (.ofLoad (.mk (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _) (Nat.one_dvd _))) rfl
       (.bool (exposeInts _ [0]) rfl (by decide))) (by simp))
     (.blk (blk := B0) rfl rfl rfl (by decide) (by decide) (by decide)) (.toBool (t := true) rfl)
     (.mk (blk := B0) (.blk (blk := B0) rfl rfl rfl (by decide) (aligned_of _ _ _ 0 1 rfl (Nat.one_dvd _)
-      (Nat.one_dvd _))) rfl rfl rfl) ?_ (fun _ _ h h' => by cases h; cases h')⟩
+      (Nat.one_dvd _))) rfl (by writable_bytes) rfl) ?_ (fun _ _ h h' => by cases h; cases h') ⟨_, rfl⟩⟩
   unfold WriteClash Touch.Same
   decide
 
@@ -520,24 +522,25 @@ def lObj' : Mem := lObj.update 0 { lBlk with exposed := true }
 /-- `long i = 1; i += p;` with `p` an `int *` to offset 8 of the object
 at 4096: `p + 1` is at 4108, and `i` becomes 4108 (`pointerToInt`). -/
 theorem intPtrAdd_long :
-    ∃ m', Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) []])
+    ∃ m', Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 8 .whole)) []])
       lObj (.val (.int 4108) [⟨false, 0, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, false, .plain⟩]) m' := by
   apply Exists.intro
-  apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12)
+  apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12 .whole)
     rfl rfl (compoundNC_nil_right _ _)
   · exact .ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
       (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
-  · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12)) lObj' (.int 4108)
-    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
+  · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12 .whole)) lObj' (.int 4108)
+    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl (by decide) ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := lObj') (blk := { lBlk with exposed := true })
-      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
+  · exact ⟨_, rfl⟩
 
 def ucIQT : QualType := .mk (.int .uchar) {} none
 def cVar : Ast.Expr := .mk (.var (.local "c")) ucIQT .lvalue default
@@ -565,30 +568,31 @@ picked byte** (`Red.intPtrAdd`, whose read is `Mem.LoadV`): picked as 0,
 (GNU's `c = (unsigned char)(c + a)`; other picks may put the pointer out
 of its object, 6.5.6p8, `intPtrAdd_char_picked_ub`). -/
 theorem intPtrAdd_char_pick :
-    ∃ m', Red ctxA (.op (.intPtrAddAssign cVar pE 1 .pointerToInt) ucIQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 1)) []])
+    ∃ m', Red ctxA (.op (.intPtrAddAssign cVar pE 1 .pointerToInt) ucIQT [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 1 .whole)) []])
       cObj (.val (.int 17) [⟨false, 0, 0, 1, false, false, false, .plain⟩, ⟨true, 0, 0, 1, false, false, false, .plain⟩]) m' := by
   apply Exists.intro
-  apply Red.intPtrAdd (x := 0) (c := .int 1 false) (al := 1) (b := 0) (off := 0) (m₁ := cObj0) (q' := .blk 0 1)
+  apply Red.intPtrAdd (x := 0) (c := .int 1 false) (al := 1) (b := 0) (off := 0) (m₁ := cObj0) (q' := .blk 0 1 .whole)
     rfl rfl (compoundNC_nil_right _ _)
   · exact .char (.pick (x := 0) (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl
       (.indet (by simp) (by simp) (.other (fun _ _ h => by cases h) .nil) rfl)) rfl rfl rfl)
   · exact .blk (blk := cBlk0) rfl rfl rfl (by decide) (by decide) (by decide)
-  · show Conv T _ cObj0 .pointerToInt ptrTy.ty ucIQT.ty (.ptr (.blk 0 1)) cObj0' (.int 17)
-    refine .ptrToInt (k := .uchar) (a := BitVec.ofNat 64 (16 + 1)) rfl ?_ ?_ ?_
+  · show Conv T _ cObj0 .pointerToInt ptrTy.ty ucIQT.ty (.ptr (.blk 0 1 .whole)) cObj0' (.int 17)
+    refine .ptrToInt (k := .uchar) (a := BitVec.ofNat 64 (16 + 1)) rfl (by decide) ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := cBlk0) rfl (by decide) (.mk (blk := cBlk0) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := cObj0') (blk := { cBlk0 with exposed := true })
-      (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
+  · exact ⟨_, rfl⟩
 
 /-- `cObj` once `c`'s byte is picked as 2. -/
 def cBlk2 : Block := Mem.setBytes cBlk 0 [.int 2]
 def cObj2 : Mem := cObj.update 0 cBlk2
 
-def cpaR : RExpr := .op (.intPtrAddAssign cVar pE 1 .pointerToInt) ucIQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 1)) []]
+def cpaR : RExpr := .op (.intPtrAddAssign cVar pE 1 .pointerToInt) ucIQT [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 1 .whole)) []]
 
 /-- With `c` picked as 2, `a + 2` is at offset 3 of a two-byte object,
 beyond even one past its end (6.5.6p8): no step. -/
@@ -602,9 +606,9 @@ theorem cpaR_no_step_at2 : ¬ ∃ r' m', Red ctxA cpaR cObj2 r' m' := by
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | intPtrAdd _ hacc _ hl hpa =>
-    have : accessOf ctxA.L.target cVar.ty = some (.int 1 false, 1) := rfl
+    have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) cVar.ty = some (.int 1 false, 1) := rfl
     rw [this] at hacc; cases hacc
-    have hx : ∀ {b off m₁ v}, cObj2.Load (.int 1 false) 1 (.blk 0 0) b off m₁ v → m₁ = cObj2 ∧ v = .int 2 := by
+    have hx : ∀ {b off m₁ v}, cObj2.Load (.int 1 false) 1 (.blk 0 0 .whole) b off m₁ v → m₁ = cObj2 ∧ v = .int 2 := by
       intro b off m₁ v hl
       cases hl with
       | mk hr hb hd =>
@@ -621,6 +625,7 @@ theorem cpaR_no_step_at2 : ¬ ∃ r' m', Red ctxA cpaR cObj2 r' m' := by
           | other _ he => cases he; simp [Mem.intBytes, Mem.intByte] at hi
     cases hl with
     | other hc _ => exact absurd rfl (hc false)
+    | wide hw => simp [Chunk.wide] at hw
     | char hc =>
       cases hc with
       | pick hl _ _ _ => cases (hx hl).2
@@ -635,8 +640,8 @@ theorem cpaR_no_step_at2 : ¬ ∃ r' m', Red ctxA cpaR cObj2 r' m' := by
 /-- **...so the GNU `c += a` is undefined on the original memory**
 (`RedUB.picked`): the execution that picks 2 has no step. -/
 theorem intPtrAdd_char_picked_ub : RedUB ctxA cpaR cObj :=
-  .picked (x := 2) .refl ⟨_, _, false, 1, rfl, rfl, .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
-    (.mk rfl rfl rfl rfl) ⟨by simp [RExpr.done], rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
+  .picked (xs := [2]) .refl ⟨_, _, .int 1 false, 1, rfl, rfl, rfl, rfl, .blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)⟩
+    (.mk rfl rfl rfl ⟨0, by decide, rfl⟩) ⟨by simp [RExpr.done], rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩
     cpaR_no_step_at2
 
 /-- `long i = 1; i += g(i = 1);` with `g` returning an `int *` to offset
@@ -646,33 +651,34 @@ of `i` that `+=` makes (6.5.2.2p10, 6.5.16.2p3). The compound assignment
 is defined, and `i` becomes 4108. -/
 theorem intPtrAdd_after_call :
     ∃ m', Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT
-        [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, true, false, .plain⟩]])
+        [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 8 .whole)) [⟨true, 0, 0, 8, true, true, false, .plain⟩]])
       lObj (.val (.int 4108) [⟨true, 0, 0, 8, true, true, false, .plain⟩, ⟨false, 0, 0, 8, false, false, false, .plain⟩,
         ⟨true, 0, 0, 8, false, false, false, .plain⟩]) m' := by
   apply Exists.intro
-  apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12)
+  apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12 .whole)
     rfl rfl ⟨noConflict_nil_left _, by rintro ⟨x, -, y, hy, -⟩; simp at hy⟩
   · exact .ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
       (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
   · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
-  · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12)) lObj' (.int 4108)
-    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl ?_ ?_ ?_
+  · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12 .whole)) lObj' (.int 4108)
+    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl (by decide) ?_ ?_ ?_
     · exact ⟨_, rfl, rfl⟩
     · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
     · decide
   · exact .mk (m := lObj') (blk := { lBlk with exposed := true })
-      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl rfl rfl
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
   · unfold WriteClash Touch.Same
     decide
   · intro _ _ h h'; cases h; cases h'
+  · exact ⟨_, rfl⟩
 
 /-- `long i = 1; i += p;` with `p` an `int *` one past the end of the
 16-byte object: `p + 1` is out of bounds, which is undefined (C11
 6.5.6p8), so the node, in the slice, has no step. -/
 theorem intPtrAdd_oob_ub :
-    NodeInSlice T (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT ∧
+    NodeInSlice T #[] (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT ∧
       ¬ ∃ r' m', Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT
-        [.loc (.blk 0 0) [], .val (.ptr (.blk 0 16)) []]) lObj r' m' := by
+        [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 16 .whole)) []]) lObj r' m' := by
   refine ⟨⟨rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩, ?_⟩
   rintro ⟨_, _, h₀⟩
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -683,6 +689,14 @@ theorem intPtrAdd_oob_ub :
   | intPtrAdd _ hacc _ hl hpa =>
     cases hacc
     cases hl with
+    | wide _ _ _ hp _ =>
+      cases hp with
+      | mk hb _ _ hex =>
+        obtain ⟨i, -, hu⟩ := hex
+        simp only [lObj, mem1] at hb
+        split at hb
+        · cases hb; simp only [lBlk] at hu; split at hu <;> cases hu
+        · cases hb
     | other _ hl =>
     cases hl with
     | mk hr hb hd =>
@@ -716,9 +730,9 @@ so the conversion back to `int` (`pointerToInt`, as for `(int)(p + i)`)
 has no result, and the node, in the slice, has no step: undefined
 (6.3.2.3p6) *(choice: GCC keeps the address's low bits)*. -/
 theorem intPtrAdd_int_high_ub :
-    NodeInSlice T (.intPtrAddAssign iVar pE 4 .pointerToInt) intTy ∧
+    NodeInSlice T #[] (.intPtrAddAssign iVar pE 4 .pointerToInt) intTy ∧
       ¬ ∃ r' m', Red ctxA (.op (.intPtrAddAssign iVar pE 4 .pointerToInt) intTy
-        [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) []]) hObj r' m' := by
+        [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 8 .whole)) []]) hObj r' m' := by
   refine ⟨⟨rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩, ?_⟩
   rintro ⟨_, _, h₀⟩
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -729,6 +743,14 @@ theorem intPtrAdd_int_high_ub :
   | intPtrAdd _ hacc _ hl hpa hc =>
     cases hacc
     cases hl with
+    | wide _ _ _ hp _ =>
+      cases hp with
+      | mk hb _ _ hex =>
+        obtain ⟨i, -, hu⟩ := hex
+        simp only [hObj, mem1] at hb
+        split at hb
+        · cases hb; simp only [hBlk] at hu; split at hu <;> cases hu
+        · cases hb
     | other _ hl =>
     cases hl with
     | mk hr hb hd =>
@@ -746,7 +768,9 @@ theorem intPtrAdd_int_high_ub :
           | blk hb₁ =>
             simp only [hObj, mem1, Mem.commit] at hb₁; cases hb₁
             cases hc with
-            | ptrToInt hdst _ hpi hrange =>
+            | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
+            | ptrToBool hdst => cases hdst
+            | ptrToInt hdst _ _ hpi hrange =>
               cases hdst
               cases hpi with
               | blk hb₂ _ he =>
@@ -771,7 +795,7 @@ comma, but the read of `i` that `+=` makes is unsequenced with it (C11
 6.5p2): no step. -/
 theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT
-      [.loc (.blk 0 0) [], .val (.ptr (.blk 0 8)) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) lObj r' m' := by
+      [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 8 .whole)) [⟨true, 0, 0, 8, true, false, false, .plain⟩]]) lObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -780,6 +804,14 @@ theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
   | intPtrAdd _ hacc hnc hl =>
     cases hacc
     cases hl with
+    | wide _ _ _ hp _ =>
+      cases hp with
+      | mk hb _ _ hex =>
+        obtain ⟨i, -, hu⟩ := hex
+        simp only [lObj, mem1] at hb
+        split at hb
+        · cases hb; simp only [lBlk] at hu; split at hu <;> cases hu
+        · cases hb
     | other _ hl =>
     cases hl with
     | mk hr =>
@@ -788,14 +820,111 @@ theorem intPtrAdd_read_conflict_ub (r' : RExpr) (m' : Mem) :
         simp only [lObj, mem1] at hb'; cases hb'
         exact hnc.2 (by unfold Conflict Touch.Same; decide)
 
+/-! ### The kind of a read-modify-write's accesses
+
+The read-modify-write rules this section is about take the kind of
+their touches of the lvalue from `touchKind`: `Red.intPtrAdd`, and the
+pointer read-modify-writes `Red.ptrCompound` and `Red.ptrIncDec`, with
+their variable-length forms `Red.vmPtrCompound` and `Red.vmPtrIncDec`
+and the four `VolRMW` pointer rules. (So do the scalar loads and stores
+through a source lvalue, and the `nullptr_t` load and store, which
+choose their chunk themselves; the bit-field rules use `bfTouch`, and a
+compound literal's initializing store, `Red.litStore`, its own kind.)
+In frontend output these rules' lvalue is never a part of a complex
+object (a part has a floating type, and these rules access an integer
+or a pointer), so these are constructed ASTs: a part lvalue annotated
+with an integer type. -/
+
+/-- `__real__ z`, annotated `long`: a part lvalue (`isPartLv`). -/
+def partL : Ast.Expr :=
+  .mk (.complexPart false (.mk (.var (.local "z")) (.mk (.complex .double) {} none) .lvalue default))
+    longQT .lvalue default
+
+theorem partL_part : touchKind (.int 8 true) partL = .part ∧ touchKind .ptr partL = .part := ⟨rfl, rfl⟩
+
+/-- The footprint of `partL += p` at offset 0 of `lObj`: a `part` read
+and a `part` write. -/
+def partFp : Footprint :=
+  [⟨false, 0, 0, 8, false, false, true, .part⟩, ⟨true, 0, 0, 8, false, false, true, .part⟩]
+
+/-- `partL += p` as `intPtrAdd_long`'s `i += p`: the value 4108, and
+`part` touches. -/
+theorem partL_step :
+    ∃ m', Red ctxA (.op (.intPtrAddAssign partL pE 4 .pointerToInt) longQT [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 8 .whole)) []])
+      lObj (.val (.int 4108) partFp) m' := by
+  apply Exists.intro
+  apply Red.intPtrAdd (x := 1) (c := .int 8 true) (al := 8) (b := 0) (off := 0) (m₁ := lObj) (q' := .blk 0 12 .whole)
+    rfl rfl (compoundNC_nil_right _ _)
+  · exact .ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl
+      (.int (ints := [1, 0, 0, 0, 0, 0, 0, 0]) (by exact exposeInts _ [1, 0, 0, 0, 0, 0, 0, 0]) rfl)) (by simp)
+  · exact .blk rfl rfl rfl (by decide) (by decide) (by decide)
+  · show Conv T _ lObj .pointerToInt ptrTy.ty longQT.ty (.ptr (.blk 0 12 .whole)) lObj' (.int 4108)
+    refine .ptrToInt (k := .long) (a := BitVec.ofNat 64 (4096 + 12)) rfl (by decide) ?_ ?_ ?_
+    · exact ⟨_, rfl, rfl⟩
+    · exact Mem.PtrToInt.blk (blk := lBlk) rfl (by decide) (.mk (blk := lBlk) (.known rfl rfl rfl) rfl)
+    · decide
+  · exact .mk (m := lObj') (blk := { lBlk with exposed := true })
+      (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (Nat.dvd_refl 8) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl
+  · unfold WriteClash Touch.Same
+    decide
+  · intro _ _ h h'; cases h; cases h'
+  · exact ⟨_, rfl⟩
+
+/-- A write of the whole 16-byte object at offset 0 (`z = w`, for a
+`double _Complex z` there). -/
+def wholeW : Touch := ⟨true, 0, 0, 16, false, false, false, .whole⟩
+
+/-- Every step of `partL += p` to a value leaves its read and write of
+`partL` as `part` touches at the designator. So an integer addition
+whose left operand's footprint holds an unsequenced write of the whole
+object (as in `((z = w) != 0) + (partL += p)`: the `!=` result is an
+`int`, 6.5.9p3, and the usual arithmetic conversions make both addition
+operands `long`, 6.5.6p4 and 6.3.1.8p1, as the `.signed 64` redex has
+it) has no step (C17 6.5p2). -/
+theorem intPtrAdd_part_conflict_ub {q : Ptr} {m m' m₂ : Mem} {v : Val} {fp : Footprint}
+    (h : Red ctxA (.op (.intPtrAddAssign partL pE 4 .pointerToInt) longQT
+      [.loc (.blk 0 0 .whole) [], .val (.ptr q) []]) m (.val v fp) m') (a b : Ast.Expr) (w : Int) :
+    ¬ ∃ r' m'', Red ctxA (.op (.arith .add (.signed 64) a b false) longQT
+      [.val (.int w) [wholeW], .val v fp]) m₂ r' m'' := by
+  have hfp : ∃ r₁ r₂, fp = [⟨false, 0, 0, 8, false, false, r₁, .part⟩, ⟨true, 0, 0, 8, false, false, r₂, .part⟩] := by
+    cases h with
+    | intPtrAdd _ hacc _ hl =>
+      cases hacc
+      obtain ⟨_, _, hl⟩ := hl.toLoad
+      cases hl with
+      | mk hr =>
+        cases hr with
+        | blk => exact ⟨_, _, rfl⟩
+  obtain ⟨r₁, r₂, rfl⟩ := hfp
+  rintro ⟨r', m'', h'⟩
+  have hc : Conflict [wholeW]
+      [⟨false, 0, 0, 8, false, false, r₁, .part⟩, ⟨true, 0, 0, 8, false, false, r₂, .part⟩] :=
+    ⟨_, List.mem_singleton_self _, _, List.mem_cons_self, by unfold Touch.Same wholeW; simp [TouchKind.isOpaque], by simp [wholeW]⟩
+  cases h' with
+  | arith _ hnc => exact hnc 0 1 _ _ (by decide) rfl rfl hc
+  | farith hk => simp [arithFltOf] at hk
+  | _ => first | contradiction | (rename_i hi; exact absurd (List.mem_of_getElem? hi) (by simp)) | simp_all
+
+/-- The control: with the write sequenced before (`(z = w, partL +=
+p)`), the comma's first step settles the left operand's footprint and
+starts the right operand, and once that has stepped to `partL_step`'s
+value, the comma's value is that value, with both footprints and no
+conflict check (C17 6.5.17p2). -/
+theorem intPtrAdd_part_comma (a b : Ast.Expr) (w : Int) (m : Mem) :
+    Red ctxA (.op (.comma a b) longQT [.val (.int w) [wholeW]]) m
+        (.seqd (.comma a b) longQT (Footprint.settle [wholeW]) (.src b)) m ∧
+      Red ctxA (.seqd (.comma a b) longQT (Footprint.settle [wholeW]) (.val (.int 4108) partFp)) m
+        (.val (.int 4108) (Footprint.settle [wholeW] ++ partFp ++ [])) m :=
+  ⟨.commaL rfl, .valR (.inr ⟨_, _, rfl⟩) (.inr ⟨fun h => (by cases h), rfl⟩)⟩
+
 /-- `long i = 0; i += &g;` with `g` a function: GNU arithmetic on a
 function pointer (as if of size 1), which the semantics does not model,
 so the node is outside the slice (stuck, not undefined), unlike `i += p`
 for an object pointer `p`. -/
 theorem intPtrAdd_funPtr_out :
-    ¬ NodeInSlice T (.intPtrAddAssign lVar (.mk (.var (.global "g"))
+    ¬ NodeInSlice T #[] (.intPtrAddAssign lVar (.mk (.var (.global "g"))
         (.mk (.pointer (.mk (.function ⟨longQT, [], false, true⟩) {} none)) {} none) .rvalue default) 1 .pointerToInt)
-      longQT ∧ NodeInSlice T (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT := by
+      longQT ∧ NodeInSlice T #[] (.intPtrAddAssign lVar pE 4 .pointerToInt) longQT := by
   refine ⟨?_, ⟨rfl, rfl, ⟨_, rfl⟩, .inl rfl, _, rfl, fun _ h => by cases h⟩⟩
   rintro ⟨-, -, -, -, q, hq, hf⟩
   cases hq
@@ -808,7 +937,7 @@ arithmetic is not modelled, whatever the provenance). -/
 theorem intPtrAdd_funPtr_no_step (r' : RExpr) (m' : Mem) :
     ¬ Red ctxA (.op (.intPtrAddAssign lVar (.mk (.var (.global "g"))
         (.mk (.pointer (.mk (.function ⟨longQT, [], false, true⟩) {} none)) {} none) .rvalue default) 1 .pointerToInt)
-      longQT [.loc (.blk 0 0) [], .val (.ptr (.blk 0 0)) []]) lObj r' m' := by
+      longQT [.loc (.blk 0 0 .whole) [], .val (.ptr (.blk 0 0 .whole)) []]) lObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
@@ -819,7 +948,7 @@ theorem intPtrAdd_funPtr_no_step (r' : RExpr) (m' : Mem) :
 /-- `b += p` with `b` dead is undefined (the read of `b`): the node is in
 the slice and has no step. -/
 theorem intPtrAdd_dead_ub (p : Ptr) :
-    NodeInSlice T ipaN boolQT ∧ ¬ ∃ r' m', Red ctxA (ipaR p) deadObj r' m' := by
+    NodeInSlice T #[] ipaN boolQT ∧ ¬ ∃ r' m', Red ctxA (ipaR p) deadObj r' m' := by
   refine ⟨⟨rfl, rfl, ⟨_, rfl⟩, .inr rfl, _, rfl, fun _ h => by cases h⟩, ?_⟩
   rintro ⟨_, _, h₀⟩
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -884,7 +1013,7 @@ def rLv : Ast.Expr := .mk (.var (.local "__range.0")) intTy .lvalue default
 def rSet : Ast.Expr := .mk (.assign rLv (ex (.intConst 5))) intTy .rvalue default
 
 /-- `__range.0`, read. -/
-def rGet : Ast.Expr := .mk (.conv .lvalue rLv false false) intTy .rvalue default
+def rGet : Ast.Expr := .mk (.conv .lvalue rLv false false []) intTy .rvalue default
 
 /-- `int a[4] = { [0 ... 1] = f() }`, as the frontend gives it: `a[0]`
 from the temporary's assignment, `a[1]` from the temporary. -/
@@ -922,7 +1051,7 @@ theorem range_temp_no_early (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR.unit) (L2.enums actR.unit) tableTy [.element 0] = some (0, intTy))
     rfl
   | initEarly _ _ hr => exact (hr ⟨0, _, "__range.0", _, _, _, _, _, _, _, rfl, by simp⟩).elim
 
@@ -937,7 +1066,7 @@ def rLv1 : Ast.Expr := .mk (.var (.local "__range.1")) intTy .lvalue default
 
 def rSet1 : Ast.Expr := .mk (.assign rLv1 (ex (.intConst 6))) intTy .rvalue default
 
-def rGet1 : Ast.Expr := .mk (.conv .lvalue rLv1 false false) intTy .rvalue default
+def rGet1 : Ast.Expr := .mk (.conv .lvalue rLv1 false false []) intTy .rvalue default
 
 /-- `int a[4] = { [0 ... 1] = f(), [2 ... 3] = g() }`: two ranges, each
 with its own temporary. -/
@@ -955,7 +1084,7 @@ theorem range_temps_in_order (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Me
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR2.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps actR2.unit) (L2.enums actR2.unit) tableTy [.element 0] = some (0, intTy))
     rfl
   | initEarly _ _ hr => exact (hr ⟨0, _, "__range.0", _, _, _, _, _, _, _, rfl, by simp⟩).elim
 
@@ -1021,7 +1150,7 @@ units do not declare `stop`. -/
 theorem noreturn_ext_ret_ub (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LStop EnvSpec.any log (.wait [stopFrame] m) (some (.extRet (some (.mk 32 0)) [])) .wrong ∧
       ¬ ∃ d ∈ L2.funDecls ⟨none, "stop"⟩, d.2.noreturn = true :=
-  ⟨.extRetNoreturnUB trivial .nil (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr,
+  ⟨.extRetNoreturnUB trivial .nil (OfAbiRet.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr,
     by decide +kernel⟩
 
 /-- A response that is no return of an `int` (no result) fails
@@ -1033,7 +1162,8 @@ theorem noreturn_ext_bad_ret (m : Mem) :
     ¬ Step LStop EnvSpec.any log (.wait [stopFrame] m) (some (.extRet none [])) .wrong := by
   intro h
   cases h with
-  | extRetNoreturnUB _ _ ho => cases ho
+  | extRetNoreturnUB _ _ ho =>
+    cases ho
   | envPlaceUB he _ _ _ hn => simp only [envRespOps, Option.some.injEq] at he; subst he; exact hn ⟨_, .nil⟩
 
 end VerifiedCC.C.SemTestsSmallGaps

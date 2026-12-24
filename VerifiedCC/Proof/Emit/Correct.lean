@@ -10,6 +10,7 @@ import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Proof.Emit.WfSim
 import VerifiedCCSpec.Target.X64.Abi
+import VerifiedCC.Proof.Emit.LinkOut
 
 /-!
 # The shape of `Emit.correct`
@@ -407,10 +408,16 @@ def FrameIn (E : ECtx) (a : Mx.Act) : Prop :=
   E.I.base.stackLo ≤ a.sp ∧ a.frame.size ≤ a.base ∧ a.base ≤ E.I.base.top ∧ E.I.base.top ≤ 2 ^ 64
 
 /-- The activation is of a function of its unit, with emission's frame,
-at a 16-byte aligned base, in the stack. -/
+at a 16-byte aligned base, in the stack; the overflow area of the
+variadic call it may be suspended at (`Mx.Act.vaOut`) lies in its
+outgoing area. For a direct call (`.call`) the emission proof gets this
+from `Mx.Step.callVaBad`, the added `.wrong` outcome it may choose for
+a caller without `Mx.Func.callsVa` (which `callInt` would not
+exclude); an indirect call (`.callInd`) gives the caller an outgoing
+area whatever its mark (`Frame.callsOut`). -/
 def FrameOK (E : ECtx) (a : Mx.Act) : Prop :=
   (∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs) ∧
-    a.frame = frameOf a.fn (E.al a.fn) ∧ a.base % 16 = 0 ∧ FrameIn E a
+    a.frame = frameOf a.fn (E.al a.fn) ∧ (a.base % 16 = 0 ∧ a.vaOut ≤ outAreaOf a.fn) ∧ FrameIn E a
 
 /-- The context's assignment is valid (`Assignment.Valid`) for every
 function of its units. -/
@@ -501,7 +508,7 @@ inductive Pend (E : ECtx) (M : DataMem) : List Mx.Frame → List Open.Ctl → Pr
   | nil : Pend E M [] []
   | pending {c ret is t stk ctl l k sv ra dest} :
       FrameOK E c → CallSite c l k ret is t → ra = contAddr E c l k → sv.rsp.toNat + 8 = c.sp →
-      callsOut c.fn = true →
+      callsOut c.fn = true → c.vaOut = 0 →
       ActHomes E c (savedView sv) M → Rest E M c (callerView E c (savedView sv) M) stk ctl →
       Pend E M (.pending c ret is t :: stk) (.ext sv ra dest :: ctl)
 end
@@ -595,8 +602,10 @@ psABI §3.2.3: the `j`-th of `stackParams`, counting INTEGER parameters
 only, at `rsp + 8 + 8 j`, the frame base `a.base` plus `8 j`; their
 value bytes end in the stack, so the prologue's reads of them avoid the
 volatile ranges), every
-other home holding its value, the callee-saved registers the caller's. -/
-def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
+other home holding its value, the callee-saved registers the caller's
+(`EntryCore`); a variadic function is never matched here: its caller's
+step completes after the prologue's spill (`EntryAt`). -/
+def EntryCore (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
     (ctl : List Open.Ctl) : Prop :=
   k = 0 ∧ l = a.fn.entry ∧ s.pc = E.addr (E.pl.entry a.unit (fidx E a)) ∧
     (s.data.regs.get64 .rsp).toNat + 8 = a.base ∧
@@ -608,6 +617,12 @@ def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) 
     (∀ v ∈ a.fn.vregs, (∀ p : Bits × Mx.VReg, p ∈ a.fn.params → p.2 ≠ v) →
       HomeIn (fctx E a) s.data.regs.get64 s.data.dmem a.sp v (a.regs v)) ∧
     Rest E s.data.dmem a s.data.regs.get64 stk ctl
+
+/-- At the label of a function that is not variadic, after a call in or
+a call (`EntryCore`). -/
+def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) (stk : List Mx.Frame)
+    (ctl : List Open.Ctl) : Prop :=
+  EntryCore E s a l k stk ctl ∧ a.fn.va = none
 
 /-- Just after the `call` of instruction `k - 1`, its callee returned
 (or just after the access of a volatile load `k - 1`: `ContSite`):
@@ -686,19 +701,27 @@ structure HeapOK (E : ECtx) (a : Mx.Act) (stk : List Mx.Frame) (h : Open.Heap) :
   /-- The activation's frame lies in the chain's stack. -/
   base : a.base ≤ chainTop a.base stk
   lo : E.FL.stackLo ≤ a.sp
+  /-- The running activation is suspended at no variadic call
+  (`Mx.Act.vaOut`: a call sets it, the return resets it). -/
+  va0 : a.vaOut = 0
+
+/-- Setting `vaOut` to what it is changes nothing. -/
+theorem _root_.VerifiedCC.Backend.X64.Mx.Act.with_vaOut_self {a : Mx.Act} (h : a.vaOut = 0) :
+    { a with vaOut := 0 } = a := by
+  cases a; simp_all
 
 /-- `HeapOK` sees the activation's frame and allocations only. -/
 theorem HeapOK.regs {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
     (ρ : Mx.Regs) : HeapOK E { a with regs := ρ } stk h :=
-  ⟨hh.sub, hh.clear, hh.base, hh.lo⟩
+  ⟨hh.sub, hh.clear, hh.base, hh.lo, hh.va0⟩
 
 /-- `HeapOK` across a call into the units: the callee's frame lies in its
 caller's stack, with the same allocations. -/
 theorem HeapOK.push {E : ECtx} {a : Mx.Act} {stk : List Mx.Frame} {h : Open.Heap} (hh : HeapOK E a stk h)
-    {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term}
-    (hheap : c.heap = a.heap) (hb : c.base ≤ a.base) (hlo : E.FL.stackLo ≤ c.sp) :
-    HeapOK E c (.internal a ret is t :: stk) h :=
-  ⟨hheap ▸ hh.sub, fun x hx h1 h2 => hh.clear x (hheap ▸ hx) h1 h2, Nat.le_trans hb hh.base, hlo⟩
+    {c : Mx.Act} {ret : Option (Bits × Bool × Option Mx.VReg)} {is : List Mx.Instr} {t : Mx.Term} {n : Nat}
+    (hheap : c.heap = a.heap) (hb : c.base ≤ a.base) (hlo : E.FL.stackLo ≤ c.sp) (hv : c.vaOut = 0) :
+    HeapOK E c (.internal { a with vaOut := n } ret is t :: stk) h :=
+  ⟨hheap ▸ hh.sub, fun x hx h1 h2 => hh.clear x (hheap ▸ hx) h1 h2, Nat.le_trans hb hh.base, hlo, hv⟩
 
 /-- The running activation's reserved bytes are bytes its accesses may
 not touch: no live allocation of the source lies in its frame. -/
@@ -958,11 +981,16 @@ theorem ctx_top (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignmen
 `EmitCorrectStatement` lets the open process's interface `F` be any
 interface. `IfaceMx os ms F` states, of the selected units `ms`, what the
 proof needs of `F` (and, for the symbols' placement, what the C program's
-well-formedness says of the units' declarations); the main statements take `F := ifaceOf .x86_64_linux units`
-(`Open.ifaceOf`), and the chain owes `IfaceMx` of it from the lowering
-(`Main.iface_lower`, `Main/Compose.lean`, which is `Proof.Iface.ifaceMx`), which keeps the C functions'
+well-formedness says of the units' declarations); the proofs take `F := ifaceAt .x86_64_linux units foreign`
+(`Main.ifaceAt`, `Open.ifaceOf` of the resolved source `srcAt`), and the chain owes `IfaceMx` of it from the lowering
+(`Main.iface_lower`, `Main/Compose.lean`, which is `Proof.Iface.ifaceMx_at`), which keeps the C functions'
 names, the declared functions' prototypes (intake rejects functions
 without one, `Slice.checkFunType`) and the objects' sizes and alignments.
+`CommEnv ms foreign F` states, of the units' commons (`isComm`, issue
+#1077), by how the link resolves them: the rows of `F` of a name a
+foreign definition preempts, and, of a name in common storage, the
+alignments of the units' declarations, which do not involve `F`. The chain discharges it as `Main.commEnv_lower`, vacuously
+while the lowered units have no commons.
 -/
 
 /-- **The interface `F` against the selected units `ms`** (options
@@ -1003,23 +1031,59 @@ structure IfaceMx (os : List Opts) (ms : List Mx.Unit) (F : Open.Iface) : Prop w
       y'.init = none) →
     (y.name.name, y.size, y.align) ∈ F.objs
   /-- An object of internal linkage a unit declares is defined in the unit
-  (C11 6.9.2p2: its first declaration, `static`, is a tentative
-  definition). -/
+  (C17 6.9.2p2: a declaration such as `static int x;` at file scope,
+  with no initializer, is a tentative definition). -/
   objLocalDef : ∀ (u : Nat) (un : Mx.Unit) (y : Lc.Global), ms[u]? = some un → y ∈ un.globals →
     y.name.internal = true → ∃ y' ∈ un.globals, y'.name = y.name ∧ y'.init.isSome
-  /-- The declarations of one object have one size (`C.Linked.WF.sameObjType`). -/
+  /-- The declarations of one object have one size (`C.Linked.WF.sameSize`). -/
   sameSize : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y.size = y'.size
-  /-- Every declaration's alignment is positive and divides the
-  definition's (`C.Linked.WF.alignDef`). -/
+  /-- Every declaration's alignment is positive and divides a stored
+  definition's (`C.Linked.WF.alignDef`; a common, `isComm`, is not one
+  here: whether it is the definition depends on the link, `CommEnv`). -/
   alignDiv : ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → y' ∈ un'.globals → Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome →
-    0 < y.align ∧ y.align ∣ y'.align
+    isComm y' = false → 0 < y.align ∧ y.align ∣ y'.align
   /-- No symbol is an object of one unit and a function of another
   (`C.Linked.WF.oneKind`). -/
   oneKind : ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ms[u]? = some un → ms[u']? = some un' →
     y ∈ un.globals → (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) →
     Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r
+
+/-- **The interface of the units' commons** (issue #1077), for the
+foreign components `foreign`: what `F` and the units' declarations
+give a name some unit has a common of (`isComm`), by which definition
+the link resolves it to. In a successful `linkWith` a strong regular row
+of the name preempts the commons; with none, the commons share one
+common storage. These are the source's facts for `F = ifaceOf (srcAt ..)`,
+whose source rewrites each common a foreign regular definition provides
+into a declaration (`overriddenCommons`, `C.Linked.overrideCommons`),
+and each common our own definition shadows (`srcJ`), given that the
+units are the lowered source's, that the link succeeds, and that the
+resolved source is well formed (`C.Linked.WF`: `alignDef`, `commons`);
+`F` alone gives no alignment of the commons in storage. -/
+structure CommEnv (ms : List Mx.Unit) (foreign : List Link.Component) (F : Open.Iface) : Prop where
+  /-- A foreign strong regular definition of the name: every external
+  global of the units of the name, a common or a declaration, is an
+  object of `F` with its own size and alignment (the environment's
+  object, every declaration of which the loader checks, `declsFit`). -/
+  env : ∀ (u : Nat) (un : Mx.Unit) (x : Lc.Global), ms[u]? = some un → x ∈ un.globals → x.name.internal = false →
+    (∃ (u' : Nat) (un' : Mx.Unit) (y : Lc.Global), ms[u']? = some un' ∧ y ∈ un'.globals ∧ isComm y = true ∧
+      y.name.name = x.name.name) →
+    (∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = x.name.name ∧ d.form = .regular ∧ d.weak = false) →
+    (x.name.name, x.size, x.align) ∈ F.objs
+  /-- No foreign strong regular definition of the name and no unit's
+  stored object of the same linked symbol: the commons are the
+  definition, and every global of the units of the same linked symbol
+  (`Cfg.symOfRef`; an internal object of another unit is another
+  symbol) has a positive alignment dividing the commons'
+  (`C.Linked.WF.alignDef` and `WF.commons` over the resolved source). -/
+  storageAlign : ∀ (u u' : Nat) (un un' : Mx.Unit) (x y : Lc.Global), ms[u]? = some un → ms[u']? = some un' →
+    x ∈ un.globals → y ∈ un'.globals → isComm y = true → Cfg.symOfRef u x.name = Cfg.symOfRef u' y.name →
+    (¬ ∃ c ∈ foreign, ∃ d ∈ c.defs, d.name = y.name.name ∧ d.form = .regular ∧ d.weak = false) →
+    (∀ (u'' : Nat) (un'' : Mx.Unit) (y' : Lc.Global), ms[u'']? = some un'' → y' ∈ un''.globals →
+      Cfg.symOfRef u'' y'.name = Cfg.symOfRef u' y.name → (stored y').isNone) →
+    0 < x.align ∧ x.align ∣ y.align
 
 /-- **`Emit.correct`, its statement** (the former chain field `emit_correct` without the
 `WF` conjunct, for the units `ms` with options `os`): the units
@@ -1040,15 +1104,15 @@ discharges it from the layout's well-formedness
 (`Bridge.FlatLayout.WF.volB_stack`). -/
 def EmitCorrectStatement : Prop :=
   ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj) (bases : List (List Nat))
-    (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked) (st : Link.Linked.Stack)
+    (foreign : List Link.Component) (L : Link.Linked) (st : Link.Linked.Stack)
     (F : Open.Iface) (s₀ : MachineState),
     (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
     (∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) →
     os.length = ms.length → bases.length = objs.length →
     (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
     (∀ c ∈ foreign, c.foreign = true) →
-    Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-    Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
+    LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L →
+    Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → CommEnv ms foreign F →
     (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
     RefinesBy (Abi.EvMatch ⟨Open.addrNat L, Open.volRangesOf L st F⟩) (Open.lts (Open.image L st F)) (Open.init s₀)
       (Mx.lts ms (Emit.layout L objs st F) (.windows (Emit.layout L objs st F))) (Mx.init (Emit.layout L objs st F) (flatOf s₀))
@@ -1059,20 +1123,20 @@ obligations for every link of emitted units. The obligations may assume
 `writeWZext` proves (lane D's 6a8cbd8). -/
 theorem correct_of_sims (hw : WriteWZext)
     (h : WriteWZext → ∀ (prof : Link.Profile) (os : List Opts) (ms : List Mx.Unit) (al : Mx.Func → Assignment) (objs : List Obj)
-      (bases : List (List Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (bases : List (List Nat)) (foreign : List Link.Component) (L : Link.Linked)
       (st : Link.Linked.Stack) (F : Open.Iface) (s₀ : MachineState),
       (os.zip ms).mapM (fun p => emit p.1 p.2 al) = .ok objs → (∀ m ∈ ms, m.Ok) →
       (∀ m ∈ ms, ∀ f ∈ m.funcs, (al f).Valid f) →
       os.length = ms.length → bases.length = objs.length →
       (∀ (i : Nat) (o : Obj) (b : List Nat), objs[i]? = some o → bases[i]? = some b → b.length = o.sections.length) →
       (∀ c ∈ foreign, c.foreign = true) →
-      Link.link ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) envRet prof = .ok L →
-      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F →
+      LinkOut ((objs.zip bases).map (fun (o, b) => o.component b) ++ foreign) L →
+      Open.LinkLoaded L st F s₀ prof → IfaceMx os ms F → CommEnv ms foreign F →
       (∀ x, st.stackLo ≤ x → x < st.top → (Emit.layout L objs st F).volB x = false) →
       ∃ pl, EmitSim (ctxOf os ms al objs L st F pl)) :
     EmitCorrectStatement := by
-  intro prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo
-  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign envRet L st F s₀ he hok hv hl hb hbs hf hL hld hif hvo
+  intro prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce hvo
+  obtain ⟨pl, hs⟩ := h hw prof os ms al objs bases foreign L st F s₀ he hok hv hl hb hbs hf hL hld hif hce hvo
   exact correct_of_sim hs (ctx_top os ms al objs L st F pl) s₀ (memShape_init hld)
 
 end VerifiedCC.Proof.Emit

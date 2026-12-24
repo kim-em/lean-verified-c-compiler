@@ -4,7 +4,10 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Gcdkr.Main
 import TrackerTheorems.Gcdkr.Spec
+import TrackerTheorems.Gcdkr.Model
 import TrackerTheorems.Top.Startup
+import TrackerTheorems.Logic.InitStatic
+import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Says
 
 /-!
@@ -13,9 +16,9 @@ import TrackerTheorems.Says
 The facts of the linked unit (`linked o`) the proofs of the functions
 assume (`MLink`: `PLink`, `GLink`), computed: its symbols are `putchar`,
 `gcd`, `lcm`, `print_ulong` and `main` (blocks 0 to 4), it has no
-objects (`objDecls_cases`) and no string literals, and `main` is its
-only definition with no parameters, the only one the environment can
-call in with none (`funDefIn_main`). The old-style definitions of `gcd`,
+objects (`objDecls_cases`) and no string literals, and `main` is
+defined in unit 0 (`funDefIn_main`). The world `{}` fits it
+(`worldFits`, its startup class decided by `Top.startupCheck`). The old-style definitions of `gcd`,
 `lcm` and `print_ulong` (C17 6.9.1p6) have no prototyped declaration to
 agree with (`knrProto`). A startup memory of the link (`C.InitMem`) has
 the startup the program needs (`StartupOK`, `startupOK`), holds the
@@ -132,35 +135,8 @@ theorem link_main (A : Nat → Prop) : MLink (linked o) (Common.env A) 0 3 0 1 2
   gl := link_g o
   globals _ _ h := resolve_lt o h
 
-/-- **The only definition with no parameters is `main`'s.** -/
-theorem funDefIn_main {u : Nat} {f : String} {d : FunctionDecl} {body : FunctionBody}
-    (h : (linked o).funDefIn u f = some (d, body)) (hp : body.params.toList = []) :
-    u = 0 ∧ d = mainDecl ∧ body = mainBody := by
-  have hall : program.functions.toList.all (fun x => match x.body with
-      | some b => b.params.size != 0 || x.symbol == "main" | none => true) = true := by rfl
-  have hfind : program.functions.toList.find? (·.symbol == "main") = some mainDecl := by rfl
-  unfold Linked.funDefIn at h
-  rw [linked_units] at h
-  cases u with
-  | succ u => simp at h
-  | zero =>
-    simp only [List.getElem?_cons_zero] at h
-    cases hx : program.functions.toList.find? (·.symbol == f) with
-    | none => rw [hx] at h; cases h
-    | some x =>
-      rw [hx] at h
-      obtain ⟨b, hb, e⟩ := Option.map_eq_some_iff.1 h
-      cases e
-      have hmem := List.mem_of_find?_eq_some hx
-      have hsym := List.find?_some hx
-      have := List.all_eq_true.1 hall _ hmem
-      rw [hb] at this
-      have hsz : body.params.size = 0 := by rw [← Array.length_toList, hp]; rfl
-      simp only [hsz, bne_self_eq_false, Bool.false_or, beq_iff_eq] at this
-      simp only [beq_iff_eq] at hsym
-      rw [← hsym, this, hfind] at hx
-      cases hx
-      exact ⟨rfl, rfl, by rw [mainDecl_body] at hb; cases hb; rfl⟩
+/-- `main`'s definition, in unit 0. -/
+theorem funDefIn_main : (linked o).funDefIn 0 "main" = some (mainDecl, mainBody) := by rfl
 
 theorem objDefs_nil {s : Sym} (hs : s ∈ (linked o).syms) : (linked o).objDefs s = [] := by
   unfold Linked.objDefs; rw [objDecls_nil o s hs]; rfl
@@ -250,6 +226,10 @@ theorem linked_wf : (linked o).WF where
   initOK := by intro s hs d hd; rw [objDefs_nil o hs] at hd; cases hd
   commons := by intro s hs d hd; rw [objDecls_nil o s hs] at hd; cases hd
   noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
+  flexLevel := by
+    intro u hu u' hu'
+    simp only [linked_units, List.length_singleton, Nat.lt_one_iff] at hu hu'
+    subst hu hu'; rfl
 
 end
 
@@ -280,44 +260,22 @@ theorem init_died (hm : InitMem (linked o) m) {b : Nat} {blk : Block} (hb : m.bl
   · exact h
   · exact h.2.2.2.2.1
 
+/-- **The world `{}` fits the link**: `putchar` only, no `stdin`, the
+startup class (`Top.startupCheck`, decided on the link of the unit with
+any profile, which it does not read), and `int main(void)` defined once,
+external, in the ABI relation's domain. -/
+theorem worldFits : Common.WorldFits (linked o) {} := by
+  have h : Top.startupCheck { target := Target.x86_64_linux, units := [program], profile := fun _ => C.Profile.base } = true := by decide
+  refine ⟨Common.libOK_putchar _, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
+    by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params, by rfl⟩
+
 /-- **A startup memory is one the proofs start from**, with recorded
 comparisons `cs` that name only the startup blocks of the units' symbols
-and leave a placement (the image's placement facts, `Main.pin`). -/
+and leave a placement (the image's placement facts, `Main.pin`): by the
+generic `Logic.memOK_initMem`, since the units define no object. -/
 theorem memOK_start (hm : InitMem (linked o) m) {cs : List PlaceCon} (hcs : ∀ c ∈ cs, PtrBelow 5 c.p ∧ PtrBelow 5 c.q)
-    (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } := by
-  have h5 : 5 ≤ m.next := by have := hm.next; rw [linked_syms, linked_strs] at this; simpa using this
-  refine ⟨⟨hm.noOther, fun b blk hb _ => init_died hm hb, hpl⟩,
-    fun b blk d hb hd => (by rw [init_died hm hb] at hd; cases hd),
-    fun c hc => ⟨(hcs c hc).1.mono h5, (hcs c hc).2.mono h5⟩,
-    fun b blk hb he => (by rw [← hm.exposedShared b blk hb]; exact he), ?_⟩
-  intro b blk i p hb hsh hi hp b₀ hpb
-  rcases init_block hm hb with ⟨-, hsz, -⟩ | ⟨-, hst⟩
-  · omega
-  · obtain ⟨hobj, hown, -⟩ := hst
-    have hbytes := hm.envBytes b blk hb hown hobj
-    -- The first byte of the pointer.
-    have hg : Mem.getBytes blk i 8 = (List.range 8).map (fun k => (.frag p k : AByte)) := by
-      unfold Mem.wholePtr at hp
-      split at hp
-      · split at hp
-        · next e => cases hp; exact e
-        · cases hp
-      · cases hp
-    have h0 : blk.contents i = .frag p 0 := by
-      have := congrArg (·[0]?) hg
-      simpa [Mem.getBytes] using this
-    rcases hbytes i (by omega) with ⟨v, hv⟩ | ⟨j, b', off, tb, hj, hij, hj8, hg', htb, hown', -⟩
-    · rw [hv] at h0; cases h0
-    · have hc : blk.contents i = .frag (.blk b' off) (i - j) := by
-        have := congrArg (·[i - j]?) hg'
-        simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range (show i - j < 8 by omega)] at this
-        simpa [show j + (i - j) = i by omega] using this
-      rw [hc] at h0; injection h0 with h0; subst h0
-      rcases hpb with ⟨o', ho⟩ | ⟨_, _, _, ho, _⟩ <;> cases ho
-      refine ⟨tb, htb, (hm.sharedIff _ tb htb).2 ?_⟩
-      rcases hown' with ⟨s, hs, hu⟩ | ho
-      · exact .sym hs hu
-      · exact .env htb ho
+    (hpl : ∃ pl, Consistent { m with constraints := cs } pl) : MemOK { m with constraints := cs } :=
+  VerifiedCC.Logic.memOK_initMem hm (by rfl) (by rw [linked_syms, linked_strs]; exact hcs) hpl
 
 end
 

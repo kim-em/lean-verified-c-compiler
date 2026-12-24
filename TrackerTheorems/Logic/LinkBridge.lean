@@ -112,8 +112,8 @@ theorem inArgs_agree {L L' : Linked} {m : Mem} {u : Nat} {d : FunctionDecl} {bod
   cases h with
   | scalar hr h => exact .scalar (by rw [ht, hc]; exact hr) (by rw [ht, hc, he]; exact h)
   | mem hr ha hn hal hres hb hw hv h =>
-    exact .mem (by rw [ht, hc]; exact hr) (by rw [ht, hc, he]; exact ha) (by rw [ht, hc]; exact hn)
-      (by rw [ht, hc]; exact hal) hres hb hw hv (by rw [ht, hc, he]; exact h)
+    exact .mem (by rw [ht, hc]; exact hr) (by rw [ht, hc, he]; exact ha) (by rw [ht, hc, he]; exact hn)
+      (by rw [ht, hc, he]; exact hal) hres hb hw hv (by rw [ht, hc, he]; exact h)
 
 theorem Extends.callAdmits (hx : Extends E L L') {m : Mem} {fa : Nat} {args : List AbiVal} {ops : List EnvOp}
     (h : CallAdmits L' E m fa args ops) : CallAdmits L E m fa args ops := by
@@ -196,7 +196,8 @@ theorem Extends.bodyOK (hx : Extends E L L') (hnc : L.NoCalls) {spec : CallSpec}
   refine (exec_agree hE hg hnc').mono ?_
   rintro st ⟨hq, hgs, -⟩
   obtain ⟨x, k, a₁, m', rfl, hfn', hw', hx', hP'⟩ := hq
-  refine ⟨x, k, a₁, m', rfl, hfn', hw', hx', fun m₃' h => ⟨hP' m₃' h, nb_freeAll_closure hgs.2.2.2 h⟩⟩
+  refine ⟨x, k, a₁, m', rfl, hfn', hw', hx', fun m₃' m₄ h hr =>
+    ⟨hP' m₃' m₄ h hr, (nb_freeAll_closure hgs.2.2.2 h).of_eq hr.va⟩⟩
 
 /-- **Link monotonicity of the call-in bridge** (#913): a function whose
 body the bridge proves in `L` (`BodyOK`, as `cImplements_of_exec` asks)

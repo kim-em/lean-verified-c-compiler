@@ -17,8 +17,9 @@ The facts `IfaceMx` (`Proof/Iface/Mx.lean`) needs of the lowering, the
 middle end with the passes (`middleAt`, through the headers it keeps:
 `unit_select_middleAt`, `selFunc_post`, `funcA_post`) and the selection:
 
-* **the lowering** (`Lower.unit`): every global of a lowered unit is the
-  lowering of an object the unit defines or declares and uses
+* **the lowering** (`Lower.unit`, with no retained declarations, as the
+  compiler calls it): every global of a lowered unit is the lowering of
+  an object the unit defines or declares and uses, or of a string literal
   (`unit_globals`, `global_ok`: its name, size and alignment, and an
   initialiser exactly for a definition); every function the lowering of
   a definition (`funcsOf_mem_left`, `funcsOf_mem_right`), with its name,
@@ -94,45 +95,82 @@ theorem lower_get_right {ps : List Ast.Program} {lcs : List Lc.Unit} (h : ps.map
 
 /-! ### The lowering's globals -/
 
-/-- The objects a unit lowers (`Lower.unit`): those it defines, or
-declares and uses. -/
+/-- The objects a unit lowers (`Lower.unit`, with no retained
+declarations): those it defines, or declares and uses. -/
 def kept (P : Ast.Program) (g : GlobalVar) : Bool := g.status != .declaration || (C.usedSyms P).contains g.symbol
 
 theorem unit_globals {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) :
-    ∃ gs, Pw (fun g y => Lower.global T P.composites g = .ok y) (P.globals.toList.filter (kept P)) gs ∧
+    ∃ gs, Pw (fun g y => Lower.global T P.composites P.enums g = .ok y) (P.globals.toList.filter (kept P)) gs ∧
       U.globals = gs ++ P.strings.toList.map (Lower.strGlobal T) := by
   unfold Lower.unit at h
+  simp only [List.contains_nil, Bool.or_false] at h
   obtain ⟨gs, hgs, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   cases h
   exact ⟨gs, forall₂_of_mapM hgs, rfl⟩
 
-theorem global_ok {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
-    (h : Lower.global T cs g = .ok y) :
-    y.name = refOf g.symbol g.linkage ∧ C.objSize T cs g.type.ty = some y.size ∧ y.align = g.align ∧
+theorem global_ok {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs es g = .ok y) :
+    y.name = refOf g.symbol g.linkage ∧ C.objSize T cs es g.type.ty = some y.size ∧ y.align = g.align ∧
       (y.init.isSome = true ↔ g.status ≠ .declaration) := by
   unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨sz, hsz, h⟩ := bind_ok h
   cases h
   refine ⟨rfl, liftOpt_ok hsz, rfl, ?_⟩
   cases g.status <;> simp <;> decide
 
-/-- A lowered object has no volatile part (milestone 4: `Lower.global`
-refuses one until volatile part (c)). -/
-theorem global_noVol {T : Target} {cs : Array Composite} {g : GlobalVar} {y : Lc.Global}
-    (h : Lower.global T cs g = .ok y) : C.hasVolatile g.type = false := by
+/-- A lowered global is a common one (`Lc.Global.common`) exactly when its
+source is a common definition (`GlobalVar.isCommonDef`). -/
+theorem global_common {T : Target} {cs : Array Composite} {es : Array EnumInfo} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs es g = .ok y) : y.common = g.isCommonDef := by
   unfold Lower.global at h
-  obtain ⟨_, hv, -⟩ := bind_ok h
-  have := liftOpt_ok hv
-  cases hc : C.hasVolatile g.type
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨sz, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  cases h
+  rfl
+
+/-- A lowered object passed `Lower.constCommonCheck`. -/
+theorem global_constCommon {T : Target} {cs : Array Composite} {es : Array EnumInfo} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs es g = .ok y) : Lower.constCommonCheck g = .ok () := by
+  unfold Lower.global at h
+  obtain ⟨_, hc, -⟩ := bind_ok h
+  exact hc
+
+/-- **A lowered common definition is of no `const` type**
+(`Lower.constCommonCheck` refuses one). -/
+theorem global_common_notConst {T : Target} {cs : Array Composite} {es : Array EnumInfo} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs es g = .ok y) (hc : g.isCommonDef = true) : C.constObj g.type = false := by
+  have := global_constCommon h
+  unfold Lower.constCommonCheck at this
+  rw [hc] at this
+  cases e : C.constObj g.type
   · rfl
-  · rw [hc] at this; cases this
+  · rw [e] at this; cases this
+
+/-- **A lowered object's volatile part is of the admitted shape**
+(`Compile.volScopeB` at `constCoverFuel`: non-enumerated integer
+(`.int`) and pointer scalars, and arrays of fixed length of them): the one fact of the lowering's gate
+on volatile globals that `Main.volsCovered` reads. The gate
+(c-2c) asks `volScopeB constCoverFuel` of the type of each object with a
+volatile part it admits. -/
+theorem global_volScope {T : Target} {cs : Array Composite} {es : Array LeanCFrontend.Ast.EnumInfo} {g : GlobalVar} {y : Lc.Global}
+    (h : Lower.global T cs es g = .ok y) (hv : C.hasVolatile g.type = true) :
+    Compile.volScopeB Compile.constCoverFuel g.type = true := by
+  unfold Lower.global at h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨_, hg, -⟩ := bind_ok h
+  have := liftOpt_ok hg
+  cases hc : Compile.volScopeB Compile.constCoverFuel g.type
+  · rw [hv, hc] at this; cases this
+  · rfl
 
 /-- A global of a lowered unit is the lowering of a kept object, or a
 string literal's read-only global (`Lower.strGlobal`). -/
 theorem global_of_mem {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) {y : Lc.Global}
-    (hy : y ∈ U.globals) : (∃ g ∈ P.globals.toList, kept P g = true ∧ Lower.global T P.composites g = .ok y) ∨
+    (hy : y ∈ U.globals) : (∃ g ∈ P.globals.toList, kept P g = true ∧ Lower.global T P.composites P.enums g = .ok y) ∨
       ∃ d ∈ P.strings.toList, y = Lower.strGlobal T d := by
   obtain ⟨gs, hpw, he⟩ := unit_globals h
   rw [he] at hy
@@ -145,7 +183,7 @@ theorem global_of_mem {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (
 
 /-- A kept object of a unit is lowered to one of its globals. -/
 theorem mem_of_global {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) {g : GlobalVar}
-    (hg : g ∈ P.globals.toList) (hk : kept P g = true) : ∃ y ∈ U.globals, Lower.global T P.composites g = .ok y := by
+    (hg : g ∈ P.globals.toList) (hk : kept P g = true) : ∃ y ∈ U.globals, Lower.global T P.composites P.enums g = .ok y := by
   obtain ⟨gs, hpw, he⟩ := unit_globals h
   obtain ⟨y, hy, hgy⟩ := pw_mem_left hpw g (List.mem_filter.2 ⟨hg, hk⟩)
   exact ⟨y, he ▸ List.mem_append_left _ hy, hgy⟩
@@ -154,7 +192,7 @@ theorem mem_of_global {T : Target} {P : Ast.Program} {fl : Bool} {U : Lc.Unit} (
 
 theorem funcsOf_mem_left {T : Target} {P : Ast.Program} {fl : Bool} :
     ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs → ∀ f ∈ l, ∀ b, f.body = some b →
-      ∃ fn ∈ fs, Lower.func T P f b fl = .ok fn
+      ∃ fn ∈ fs, Lower.func T P.view f b fl = .ok fn
   | _, _, .nil, _, h, _, _ => nomatch h
   | _, _, .body hb hf hr, f, h, b, hfb => by
     rcases List.mem_cons.1 h with rfl | h
@@ -168,7 +206,7 @@ theorem funcsOf_mem_left {T : Target} {P : Ast.Program} {fl : Bool} :
 
 theorem funcsOf_mem_right {T : Target} {P : Ast.Program} {fl : Bool} :
     ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs → ∀ fn ∈ fs,
-      ∃ f ∈ l, ∃ b, f.body = some b ∧ Lower.func T P f b fl = .ok fn
+      ∃ f ∈ l, ∃ b, f.body = some b ∧ Lower.func T P.view f b fl = .ok fn
   | _, _, .nil, _, h => nomatch h
   | _, _, .body hb hf hr, fn, h => by
     rcases List.mem_cons.1 h with rfl | h
@@ -207,7 +245,7 @@ theorem select_middleAt {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) :
 
 theorem selFunc_post {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) (f : Lc.Func) :
     (Select.selFunc opt (postFunc o U f)).name = f.name ∧ (Select.selFunc opt (postFunc o U f)).sig = f.sig ∧
-      (Select.selFunc opt (postFunc o U f)).params = f.params.zipIdx.map fun p => (Mx.width p.1.2, Select.paramReg p.2) := by
+      (Select.selFunc opt (postFunc o U f)).params = Select.pparams f.paramTys 0 := by
   simp [Select.selFunc]
 
 /-- The allocated selection of a unit's middle-end output after the
@@ -226,10 +264,9 @@ theorem unit_select_middleAt {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) :
 theorem funcA_post {opt : List Rules.Rule} (o : Opts) (U : Lc.Unit) (f : Lc.Func) :
     (prepareFunc (Select.selFunc opt (postFunc o U f))).name = f.name ∧
       (prepareFunc (Select.selFunc opt (postFunc o U f))).sig = f.sig ∧
-      (prepareFunc (Select.selFunc opt (postFunc o U f))).params.map (·.1) =
-        f.params.zipIdx.map fun p => Mx.width p.1.2 := by
+      (prepareFunc (Select.selFunc opt (postFunc o U f))).params.map (·.1) = f.paramTys.map Mx.width := by
   refine ⟨(selFunc_post (opt := opt) o U f).1, (selFunc_post (opt := opt) o U f).2.1, ?_⟩
-  rw [Destruct.prepareFunc_params_fst, (selFunc_post (opt := opt) o U f).2.2, List.map_map]; rfl
+  rw [Destruct.prepareFunc_params_fst, (selFunc_post (opt := opt) o U f).2.2, Select.pparams_fst]
 
 theorem mem_decls_ms {opt : List Rules.Rule} {o : Opts} {U : Lc.Unit} {d : Lc.FuncDecl}
     (h : d ∈ (prepare (selectWith opt (middleAt o U))).decls) : d ∈ U.decls := by
@@ -311,9 +348,12 @@ def stySl : Frontend.Slice.Ty → Sty
   | .ptr _ => .ptr
   | .comp _ => .ptr
   | .void => .ptr
+  | .fn _ _ => .ptr
   | .arr _ _ => .ptr
   -- Only a pointer's target or an array's element (#869), never a value's.
   | .flt _ => .ptr
+  -- Likewise a run-time length (`Slice.Ty.vla`, with `Typed`'s `vla` flag).
+  | .vla _ => .ptr
 
 theorem styOf?_slice {q : QualType} {τ : Frontend.Slice.Ty} (h : Frontend.Slice.QualType.slice? q = some τ) :
     styOf? Target.x86_64_linux q.ty = some (stySl τ) := by

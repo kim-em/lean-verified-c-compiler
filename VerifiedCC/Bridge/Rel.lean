@@ -57,10 +57,23 @@ variable (ta : TA) (m : Mem)
 
 /-- `t` is the target address of the pointer `p`, and `p` is well formed. -/
 def PtrTgt : Ptr → Nat → Prop
-  | .blk b off, t => ∃ blk a, m.blocks b = some blk ∧ ta b = some a ∧ off ≤ blk.size ∧ t = a + off
+  | .blk b off _, t => ∃ blk a, m.blocks b = some blk ∧ ta b = some a ∧ off ≤ blk.size ∧ t = a + off
   | .addr a, t => t = a.toNat
-  | .amb b₁ b₂ _, t => ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧
+  | .amb b₁ b₂ _ _, t => ∃ blk₁ blk₂ a₁, m.blocks b₁ = some blk₁ ∧ m.blocks b₂ = some blk₂ ∧
       ta b₁ = some a₁ ∧ ta b₂ = some t ∧ t = a₁ + blk₁.size ∧ blk₁.exposed = true ∧ blk₂.exposed = true
+
+/-- A location as a pointer with sub `PtrSub.whole`. `PtrTgt` does not
+read the sub, so a recorded comparison's locations (`PlaceCon`) are
+related through this. -/
+def _root_.VerifiedCC.C.Loc.toPtr : Loc → Ptr
+  | .blk b off => .blk b off .whole
+  | .addr a => .addr a
+  | .amb b₁ b₂ i => .amb b₁ b₂ i .whole
+
+@[simp] theorem _root_.VerifiedCC.C.Loc.toPtr_loc (l : Loc) : l.toPtr.loc = l := by cases l <;> rfl
+
+theorem ptrTgt_loc_toPtr {p : Ptr} {t : Nat} : PtrTgt ta m p.loc.toPtr t ↔ PtrTgt ta m p t := by
+  cases p <;> exact Iff.rfl
 
 /-- Byte `j` of the 64-bit address `t`. -/
 def addrByte (t : Nat) (j : Nat) : Option (BitVec 8) := (bytesOf (BitVec.ofNat 64 t) 8)[j]?
@@ -107,10 +120,17 @@ structure MemInv (ta : TA) (m : Mem) (f : FMem) : Prop where
   died : ∀ b blk d, m.blocks b = some blk → blk.died = some d → d < m.clock
   aliveIff : ∀ b blk, m.blocks b = some blk → (blk.alive = true ↔ blk.died = none)
   /-- The recorded comparisons hold of the target addresses. -/
-  cons : ∀ c ∈ m.constraints, ∃ t₁ t₂, PtrTgt ta m c.p t₁ ∧ PtrTgt ta m c.q t₂ ∧ decide (t₁ = t₂) = c.eq
+  cons : ∀ c ∈ m.constraints, ∃ t₁ t₂, PtrTgt ta m c.p.toPtr t₁ ∧ PtrTgt ta m c.q.toPtr t₂ ∧ decide (t₁ = t₂) = c.eq
 
 /-- Recording a return's mask (`Mem.recordRet`, #699) keeps `MemInv`. -/
 theorem MemInv.recordRet {ta : TA} {m : Mem} {f : FMem} (h : MemInv ta m f) : MemInv ta m.recordRet f := by
+  cases h; constructor <;> assumption
+
+/-- Pushing or popping a view at a handoff (#699) keeps `MemInv`. -/
+theorem MemInv.pushView {ta : TA} {m : Mem} {f : FMem} (h : MemInv ta m f) : MemInv ta m.pushView f := by
+  cases h; constructor <;> assumption
+
+theorem MemInv.popView {ta : TA} {m : Mem} {f : FMem} (h : MemInv ta m f) : MemInv ta m.popView f := by
   cases h; constructor <;> assumption
 
 /-! ### Extending the memory -/
@@ -170,8 +190,8 @@ theorem valRel (h : MemExt ta ta' m m') {n : Nat} {v : Val} {w : BitVec n} (hv :
   | agg _ => exact hv
 
 theorem cons (h : MemExt ta ta' m m') (hcs : m'.constraints = m.constraints)
-    (hc : ∀ c ∈ m.constraints, ∃ t₁ t₂, PtrTgt ta m c.p t₁ ∧ PtrTgt ta m c.q t₂ ∧ decide (t₁ = t₂) = c.eq) :
-    ∀ c ∈ m'.constraints, ∃ t₁ t₂, PtrTgt ta' m' c.p t₁ ∧ PtrTgt ta' m' c.q t₂ ∧ decide (t₁ = t₂) = c.eq := by
+    (hc : ∀ c ∈ m.constraints, ∃ t₁ t₂, PtrTgt ta m c.p.toPtr t₁ ∧ PtrTgt ta m c.q.toPtr t₂ ∧ decide (t₁ = t₂) = c.eq) :
+    ∀ c ∈ m'.constraints, ∃ t₁ t₂, PtrTgt ta' m' c.p.toPtr t₁ ∧ PtrTgt ta' m' c.q.toPtr t₂ ∧ decide (t₁ = t₂) = c.eq := by
   intro c hmem
   rw [hcs] at hmem
   obtain ⟨t₁, t₂, h₁, h₂, h₃⟩ := hc c hmem
@@ -261,7 +281,7 @@ def taTot (ta : TA) : BlockId → Nat := fun b => (ta b).getD 0
 
 /-- The target address of a pointer is its address under the target placement. -/
 theorem PtrTgt.locOf {ta : TA} {m : Mem} {p : Ptr} {t : Nat} (h : PtrTgt ta m p t) :
-    Mem.locOf (taTot ta) p = t := by
+    Mem.locOf (taTot ta) p.loc = t := by
   cases p with
   | blk b off =>
     obtain ⟨blk, a, -, hta, -, rfl⟩ := h
@@ -352,7 +372,8 @@ theorem consistent (hI : MemInv ta m f) : Mem.Consistent m (taTot ta) := by
     simp only [taTot, ha, ha', Option.getD_some]
     exact hI.disjoint b b' blk blk' a a' hne hb hb' ha ha' ⟨h1, h2⟩
   · obtain ⟨t₁, t₂, h₁, h₂, h₃⟩ := hI.cons c hc
-    rw [h₁.locOf, h₂.locOf]; exact h₃
+    have e₁ := h₁.locOf; have e₂ := h₂.locOf; rw [Loc.toPtr_loc] at e₁ e₂
+    rw [e₁, e₂]; exact h₃
 
 /-- The target addresses are a consistent placement (`hI.consistent`)
 and bounded (`hI.placed`), so they are a placement that counts

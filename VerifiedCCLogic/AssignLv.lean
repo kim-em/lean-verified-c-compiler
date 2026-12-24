@@ -61,16 +61,16 @@ def AsgVal (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (c : Chunk) (w : Val) : Prop
 at alignment `al`. -/
 structure AsgL (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b off : Nat) (c : Chunk) (al : Nat) (w : Val)
     (bs : List AByte) : Prop where
-  loc : locVal X m lhs = some (.blk b off)
+  loc : locVal X m lhs = some (.blk b off .whole)
   vol : volFree X lhs = true
-  acc : accessOf X.L.target lhs.ty = some (c, al)
+  acc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (c, al)
   slot : SlotAt m b off c.size al
   enc : Mem.encode c w = some bs
   val : AsgVal X m lhs rhs c w
 
 /-- The write of the assignment. -/
-def asgLTouch (lhs : Ast.Expr) (b off : Nat) (c : Chunk) : Touch :=
-  ⟨true, b, off, c.size, false, false, lvRepr lhs, touchKind c lhs⟩
+def asgLTouch (m : Mem) (lhs : Ast.Expr) (b off : Nat) (c : Chunk) : Touch :=
+  ⟨true, b, off, c.size, false, false, MemberRepr m b off lhs, touchKindAt m b off c lhs⟩
 
 /-- The pending store of the assignment (`Red.defer`). -/
 def asgLPend (b off : Nat) (bs : List AByte) : PendStore := ⟨b, off, bs, false⟩
@@ -97,14 +97,14 @@ theorem encode_length {c : Chunk} {w : Val} {bs : List AByte} (h : Mem.encode c 
 /-- **A store into a slot**, of any chunk whose encoding of the value is
 `bs`. -/
 theorem store_slot {c : Chunk} {w : Val} {bs : List AByte} (h : SlotAt m b off c.size al)
-    (he : Mem.encode c w = some bs) : m.Store c al (.blk b off) w b off (setMem m b off bs) := by
+    (he : Mem.encode c w = some bs) : m.Store c al (.blk b off .whole) w b off (setMem m b off bs) := by
   obtain ⟨blk, hb, hok, hw⟩ := h
-  have := Mem.Store.mk (c := c) (v := w) (p := .blk b off) (resolve_at hb hok) hb hw he
+  have := Mem.Store.mk (c := c) (v := w) (p := .blk b off .whole) (resolve_at hb hok) hb hw he
   simpa [setMem, hb, Mem.commit] using this
 
 theorem store_slot_inv {c : Chunk} {w : Val} {bs : List AByte} (h : SlotAt m b off c.size al)
     (he : Mem.encode c w = some bs) {b' off' : Nat} {m' : Mem}
-    (hs : m.Store c al (.blk b off) w b' off' m') : b' = b ∧ off' = off ∧ m' = setMem m b off bs := by
+    (hs : m.Store c al (.blk b off .whole) w b' off' m') : b' = b ∧ off' = off ∧ m' = setMem m b off bs := by
   obtain ⟨blk, hb, hok, -⟩ := h
   cases hs with
   | mk hr hb' _ he' =>
@@ -114,7 +114,7 @@ theorem store_slot_inv {c : Chunk} {w : Val} {bs : List AByte} (h : SlotAt m b o
     exact ⟨rfl, rfl, by simp [setMem, hb, Mem.commit]⟩
 
 theorem SlotAt.nonvol {n : Nat} {blk : Block} (h : SlotAt m b off n al) (hb : m.blocks b = some blk) :
-    blk.volatile = [] := by
+    blockVolFree blk = true := by
   obtain ⟨blk', hb', hok, -⟩ := h
   rw [hb] at hb'; cases hb'; exact hok.2.2.2.2.2.2.2
 
@@ -122,13 +122,13 @@ theorem SlotAt.nonvol {n : Nat} {blk : Block} (h : SlotAt m b off n al) (hb : m.
 wrapped to its `n` bytes (`intOfBytes_bytesOfInt`), `v` itself when
 representable. -/
 theorem cellValAt_setMem_self {n : Nat} {s : Bool} (h : ReadAt m b off n al) (v : Int) :
-    cellValAt (setMem m b off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) b off n s al =
+    cellValAt (setMem m b off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) b off n s al =
       some (wrapInt s n v) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have hl : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-  have hok' : ReadOK (Mem.setBytes blk off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) off n al := by
-    simpa [ReadOK, Block.isObject, Mem.setBytes] using hok
-  have hg := getBytes_setBytes_at blk off ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+  have hl : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+  have hok' : ReadOK (Mem.setBytes blk off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) off n al := by
+    simpa [ReadOK, Block.isObject, Mem.setBytes, blockVolFree] using hok
+  have hg := getBytes_setBytes_at blk off ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
   rw [hl] at hg
   simp [cellValAt, setMem_blocks_self hb, hok', hg, intsOf_map, intOfBytes_bytesOfInt]
 
@@ -152,7 +152,7 @@ theorem cellValAt_setMem_disjoint {bs : List AByte} {off' n : Nat} {s : Bool} {a
   | none => simp [cellValAt, setMem_none hb, hb]
   | some blk =>
     have hok : ReadOK (Mem.setBytes blk off bs) off' n al' ↔ ReadOK blk off' n al' := by
-      simp [ReadOK, Block.isObject, Mem.setBytes]
+      simp [ReadOK, Block.isObject, Mem.setBytes, blockVolFree]
     simp [cellValAt, setMem_blocks_self hb, hb, getBytes_setBytes_disjoint blk hd, hok]
 
 /-- As `cellValAt_setMem_disjoint`, for a pointer object. -/
@@ -163,7 +163,7 @@ theorem ptrCellAt_setMem_disjoint {bs : List AByte} {off' al' : Nat}
   | none => simp [ptrCellAt, setMem_none hb, hb]
   | some blk =>
     have hok : ReadOK (Mem.setBytes blk off bs) off' 8 al' ↔ ReadOK blk off' 8 al' := by
-      simp [ReadOK, Block.isObject, Mem.setBytes]
+      simp [ReadOK, Block.isObject, Mem.setBytes, blockVolFree]
     simp [ptrCellAt, setMem_blocks_self hb, hb, getBytes_setBytes_disjoint blk hd, hok]
 end
 
@@ -174,16 +174,16 @@ variable {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b off : Nat} {al : Nat}
 
 /-- **The premises for an integer**: `lhs` of integer type `t` with
 access `.int n s`, written `v`'s `n` bytes. -/
-theorem asgL_int {n : Nat} {s : Bool} {v : Int} (hl : locVal X m lhs = some (.blk b off))
-    (hv : volFree X lhs = true) (ht : intTy lhs.ty = true) (hacc : accessOf X.L.target lhs.ty = some (.int n s, al))
+theorem asgL_int {n : Nat} {s : Bool} {v : Int} (hl : locVal X m lhs = some (.blk b off .whole))
+    (hv : volFree X lhs = true) (ht : intTy lhs.ty = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (.int n s, al))
     (hs : SlotAt m b off n al) (hr : pureVal X m rhs = some v) :
-    AsgL X m lhs rhs b off (.int n s) al (.int v) ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int) :=
+    AsgL X m lhs rhs b off (.int n s) al (.int v) ((bytesOfInt n v).map VerifiedCC.C.AByte.int) :=
   ⟨hl, hv, hacc, by simpa [Chunk.size] using hs, encode_int n s v, .inl ⟨n, s, v, rfl, rfl, ht, hr⟩⟩
 
 /-- **The premises for a pointer**: `lhs` of pointer type, written `q`'s
 eight fragments. -/
-theorem asgL_ptr {q : Ptr} (hl : locVal X m lhs = some (.blk b off)) (hv : volFree X lhs = true)
-    (ht : ptrTy lhs.ty = true) (hacc : accessOf X.L.target lhs.ty = some (.ptr, al)) (hs : SlotAt m b off 8 al)
+theorem asgL_ptr {q : Ptr} (hl : locVal X m lhs = some (.blk b off .whole)) (hv : volFree X lhs = true)
+    (ht : ptrTy lhs.ty = true) (hacc : accessOf X.L.target (X.L.enums X.act.unit) lhs.ty = some (.ptr, al)) (hs : SlotAt m b off 8 al)
     (hr : ptrVal X m rhs = some q) :
     AsgL X m lhs rhs b off .ptr al (.ptr q) (ptrFrags q) :=
   ⟨hl, hv, hacc, by simpa [Chunk.size] using hs, encode_ptr q, .inr ⟨q, rfl, rfl, ht, hr⟩⟩
@@ -217,7 +217,7 @@ theorem AsgL.rhs_done (h : AsgL X m lhs rhs b off c al w bs) {kr : RExpr} (hk : 
     rw [hr] at hx; cases hx; exact ⟨fp, hf, rfl⟩
 
 theorem AsgL.lhs_done (h : AsgL X m lhs rhs b off c al w bs) {kl : RExpr} (hk : PE X m lhs kl)
-    (hd : kl.done.isSome) : ∃ fp, Reads fp ∧ kl = .loc (.blk b off) fp := by
+    (hd : kl.done.isSome) : ∃ fp, Reads fp ∧ kl = .loc (.blk b off .whole) fp := by
   obtain ⟨q, fp, hq, hf, rfl⟩ := hk.done_loc hd (by simp [h.loc])
   rw [h.loc] at hq; cases hq; exact ⟨fp, hf, rfl⟩
 
@@ -228,7 +228,7 @@ value: the store. -/
 theorem AsgL.red_val (h : AsgL X m lhs rhs b off c al w bs) {ty : QualType} {kl kr : RExpr}
     (hl : PE X m lhs kl) (hr : PE X m rhs kr) {v' : Val} {fp' : Footprint} {m' : Mem}
     (hred : Red X (.op (.assign lhs rhs) ty [kl, kr]) m (.val v' fp') m') :
-    v' = w ∧ m' = setMem m b off bs ∧ fp'.getLast? = some (asgLTouch lhs b off c) ∧ Reads fp'.dropLast := by
+    v' = w ∧ m' = setMem m b off bs ∧ fp'.getLast? = some (asgLTouch m lhs b off c) ∧ Reads fp'.dropLast := by
   obtain ⟨htv, hty⟩ := h.ty
   have ha := h.acc
   cases hred
@@ -236,7 +236,7 @@ theorem AsgL.red_val (h : AsgL X m lhs rhs b off c al w bs) {ty : QualType} {kl 
     | (rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp_all [Ast.Expr.ty]; done)
     | (cases hl; done)
     | skip
-  have hacc := ‹accessOf X.L.target _ = some _›
+  have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) _ = some _›
   have hst := ‹m.Store _ _ _ _ _ _ _›
   rw [ha] at hacc
   simp only [Option.some.injEq, Prod.mk.injEq] at hacc
@@ -364,7 +364,7 @@ theorem AsgL.inert_node (h : AsgL ⟨L, a⟩ m lhs rhs b off c al w bs) {ty : Qu
       cases he
       rcases hty with ⟨k, hk, -⟩ | ⟨q, hq⟩ <;> simp [AggNodeIn, *] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := h.not_redUB hl hr
     slice := fun hs => h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp)) h.slot }
@@ -397,7 +397,7 @@ theorem AsgL.inert_pend (h : AsgL ⟨L, a⟩ m lhs rhs b off c al w bs) {fp : Fo
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu

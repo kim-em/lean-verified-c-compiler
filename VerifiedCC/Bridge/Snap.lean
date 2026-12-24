@@ -33,7 +33,7 @@ theorem snapOK_of_snapAt {FL : FlatLayout} {gs : List Cfg.Unit} {ta : TA} {m : M
     {stk : List Cfg.Frame} {fstk : List FFrame} {sp : Nat} {H : Heap} {s : Snapshot}
     (hI : MemInv ta m f) (hst : StackRel FL ta m stk fstk) (hg : sp ≤ stkSp FL fstk ∧ Nested FL fstk)
     (hr : PendRoom fstk) (hni : NotInternal fstk) (hown : StackOwn FL ta m (stkLive stk) (waitCalls FL fstk))
-    (hH : HeapInv gs FL ta m H) (hs : Cfg.SnapAt FL fstk sp H f s) : m.SnapOK s := by
+    (hH : HeapInv gs FL ta m H) (hv : VaOutStk m stk fstk) (hs : Cfg.SnapAt FL fstk sp H f s) : m.SnapOK s := by
   rintro x b blk base ⟨hb, hal, hobj, -, had, hge, hlt⟩
   have hta := hI.revealed b blk base hb had
   have hx : base + (x - base) = x := by omega
@@ -51,10 +51,10 @@ theorem snapOK_of_snapAt {FL : FlatLayout} {gs : List Cfg.Unit} {ta : TA} {m : M
         have := WaitStep.pendSps_ge hg.2 s' hs'
         simp only [inWindow, Bool.and_eq_true, decide_eq_true_eq] at hw
         unfold frameBase at hw; omega
-    · have := WaitStep.stk_live hst hg.2 h hb hta
+    · have := WaitStep.stk_live hst hg.2 hv h hb hta
       rcases hfree with h1 | h1
       · simp only [below] at h1; omega
-      · have := WaitStep.stk_live_nowin hst hg.2 hr h hb hta (x - base) (by omega)
+      · have := WaitStep.stk_live_nowin hst hg.2 hr hv h hb hta (x - base) (by omega)
         rw [hx, h1] at this; cases this
     · have hrec := hH.recorded b blk base hb hal how hta
       have : inHeap H x = true := by
@@ -71,12 +71,12 @@ theorem snapOK_of_snapAt {FL : FlatLayout} {gs : List Cfg.Unit} {ta : TA} {m : M
           | nil => simp [stackReserved] at hr'
           | cons fr rest =>
             have hf := hg.2.1
-            have := hf.lo
+            have := hf.lo; have := hf.sp_eq
             unfold OutStack at h
-            simp only [stkSp, FAct.sp, frameBase] at hrg
+            simp only [stkSp, frameBase] at hrg
             omega
       rw [this]; rfl
-    · have := (CallStep.stk_avoid hst hg.2 b h blk base hb hta).2 (x - base) (by omega)
+    · have := (CallStep.stk_avoid hst hg.2 hv b h blk base hb hta).2 (x - base) (by omega)
       rw [hx] at this; rw [this]; rfl
     · cases hw : inWindows FL.top (pendSps fstk) x
       · have hnr : envReserved FL fstk x = false := by

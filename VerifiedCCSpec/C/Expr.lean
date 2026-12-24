@@ -11,7 +11,6 @@ import LeanCFrontend.Check.WellTyped
 import VerifiedCCSpec.C.FltCompound
 import VerifiedCCSpec.C.BitField
 import VerifiedCCSpec.C.EvalOrder
-import VerifiedCCSpec.C.EnumFloat
 
 /-!
 # Expressions
@@ -96,8 +95,8 @@ character view of `u.i`.) This syntactic classification is replaced by
 subobject provenance (ledger decision 52, after the C17-profile
 redesign). -/
 def ptrConvQualOnly (dst : QualType) : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) .. => ptrConvQualOnly dst x
-  | .mk (.conv .cast x _ _) .. => ptrConvQualOnly dst x
+  | .mk (.conv .pointerToPointer x _ _ _) .. => ptrConvQualOnly dst x
+  | .mk (.conv .cast x _ _ _) .. => ptrConvQualOnly dst x
   | .mk (.comma _ r) .. => ptrConvQualOnly dst r
   | .mk (.assign _ r) .. => ptrConvQualOnly dst r
   | .mk (.cond _ t e) .. => ptrConvQualOnly dst t && ptrConvQualOnly dst e
@@ -118,16 +117,16 @@ lvalue whose structure or union is reached through one
 (`memberBaseCast`: `&*q` is `q`, 6.5.3.2p3; `&((struct S *)&x)->m`,
 `((struct S *)&x)->a` decayed). -/
 def ptrCast : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x _ _) ty .. => !ptrConvQualOnly ty x || ptrCastBase x
-  | .mk (.conv .cast x _ _) .. => ptrCast x
-  | .mk (.conv .intToPointer _ _ _) .. => true
+  | .mk (.conv .pointerToPointer x _ _ _) ty .. => !ptrConvQualOnly ty x || ptrCastBase x
+  | .mk (.conv .cast x _ _ _) .. => ptrCast x
+  | .mk (.conv .intToPointer _ _ _ _) .. => true
   | .mk (.cond _ t e) .. => ptrCast t || ptrCast e
   | .mk (.comma _ r) .. => ptrCast r
   | .mk (.vlaBoundExpr _ _ r) .. => ptrCast r
   | .mk (.ptrAdd q _ _ _) .. => ptrCast q
   | .mk (.assign _ r) .. => ptrCast r
   | .mk (.addrOf a) .. => memberBaseCast a
-  | .mk (.conv .arrayDecay a _ _) .. => memberBaseCast a
+  | .mk (.conv .arrayDecay a _ _ _) .. => memberBaseCast a
   | _ => false
 
 /-- `ptrCast` of the starts of the chain `q` (as `ptrConvQualOnly`
@@ -140,9 +139,9 @@ by `ptrCast`. Whether the chain changes more than qualifiers, its starts
 against its destination type, is `ptrConvQualOnly`'s part of the
 `pointerToPointer` arm of `ptrCast`. -/
 def ptrCastBase : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x' _ _) .. => ptrCastBase x'
-  | .mk (.conv .cast x' _ _) .. => ptrCastBase x'
-  | .mk (.conv .intToPointer _ _ _) .. => true  -- as in `ptrCast`
+  | .mk (.conv .pointerToPointer x' _ _ _) .. => ptrCastBase x'
+  | .mk (.conv .cast x' _ _ _) .. => ptrCastBase x'
+  | .mk (.conv .intToPointer _ _ _ _) .. => true  -- as in `ptrCast`
   | .mk (.cond _ t' e') .. => ptrCastBase t' || ptrCastBase e'
   | .mk (.comma _ r') .. => ptrCastBase r'
   | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => ptrCastBase q'
@@ -150,7 +149,7 @@ def ptrCastBase : Ast.Expr → Bool
   | .mk (.assign _ r') .. => ptrCastBase r'
   | .mk (.addrOf (.mk (.deref q' _) ..)) .. => ptrCastBase q'
   | .mk (.addrOf a') .. => memberBaseCast a'
-  | .mk (.conv .arrayDecay a' _ _) .. => memberBaseCast a'
+  | .mk (.conv .arrayDecay a' _ _ _) .. => memberBaseCast a'
   | _ => false
 
 /-- Whether the lvalue `e`, or the structure or union a member access goes
@@ -203,22 +202,22 @@ def elemRepr : Ast.Expr → Bool
   | .mk (.comma _ r) .. => elemRepr r
   | .mk (.assign _ r) .. => elemRepr r
   | .mk (.vlaBoundExpr _ _ r) .. => elemRepr r
-  | .mk (.conv .pointerToPointer x _ _) ty .. => !ptrConvQualOnly ty x || elemReprBase x
-  | .mk (.conv .cast x _ _) .. => elemRepr x
-  | .mk (.conv .arrayDecay a _ _) .. => lvRepr a
+  | .mk (.conv .pointerToPointer x _ _ _) ty .. => !ptrConvQualOnly ty x || elemReprBase x
+  | .mk (.conv .cast x _ _ _) .. => elemRepr x
+  | .mk (.conv .arrayDecay a _ _ _) .. => lvRepr a
   | .mk (.ptrAdd q (.mk (.intConst 0) ..) _ _) .. => elemRepr q
   | .mk (.ptrAdd q _ _ _) .. => arrRepr q
   | _ => true
 /-- `elemRepr` of the starts of the chain `q`, structurally (as `ptrCastBase`). -/
 def elemReprBase : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x' _ _) .. => elemReprBase x'
-  | .mk (.conv .cast x' _ _) .. => elemReprBase x'
+  | .mk (.conv .pointerToPointer x' _ _ _) .. => elemReprBase x'
+  | .mk (.conv .cast x' _ _ _) .. => elemReprBase x'
   | .mk (.addrOf (.mk (.deref q' _) ..)) .. => elemReprBase q'
   | .mk (.addrOf a') .. => lvRepr a'
   | .mk (.cond _ t' e') .. => elemReprBase t' || elemReprBase e'
   | .mk (.comma _ r') .. => elemReprBase r'
   | .mk (.assign _ r') .. => elemReprBase r'
-  | .mk (.conv .arrayDecay a' _ _) .. => lvRepr a'
+  | .mk (.conv .arrayDecay a' _ _ _) .. => lvRepr a'
   | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => elemReprBase q'
   | .mk (.ptrAdd q' _ _ _) .. => arrRepr q'
   | _ => true
@@ -230,21 +229,21 @@ conversions and identity casts. An index added to
 the address of a non-array (`&g.c + 1`) is flagged: the result does not
 point into `g.c` (6.5.6p7, p8). -/
 def arrRepr : Ast.Expr → Bool
-  | .mk (.conv .arrayDecay a _ _) .. => lvRepr a
+  | .mk (.conv .arrayDecay a _ _ _) .. => lvRepr a
   | .mk (.ptrAdd q _ _ _) .. => arrRepr q
   | .mk (.addrOf (.mk (.deref q _) ..)) .. => arrRepr q
   | .mk (.cond _ t e) .. => arrRepr t || arrRepr e
   | .mk (.comma _ r) .. => arrRepr r
   | .mk (.assign _ r) .. => arrRepr r
   | .mk (.vlaBoundExpr _ _ r) .. => arrRepr r
-  | .mk (.conv .pointerToPointer x _ _) ty .. => !ptrConvQualOnly ty x || arrReprBase x
-  | .mk (.conv .cast x _ _) .. => arrRepr x
+  | .mk (.conv .pointerToPointer x _ _ _) ty .. => !ptrConvQualOnly ty x || arrReprBase x
+  | .mk (.conv .cast x _ _ _) .. => arrRepr x
   | _ => true
 /-- `arrRepr` of the starts of the chain `q`, structurally (as `ptrCastBase`). -/
 def arrReprBase : Ast.Expr → Bool
-  | .mk (.conv .pointerToPointer x' _ _) .. => arrReprBase x'
-  | .mk (.conv .cast x' _ _) .. => arrReprBase x'
-  | .mk (.conv .arrayDecay a' _ _) .. => lvRepr a'
+  | .mk (.conv .pointerToPointer x' _ _ _) .. => arrReprBase x'
+  | .mk (.conv .cast x' _ _ _) .. => arrReprBase x'
+  | .mk (.conv .arrayDecay a' _ _ _) .. => lvRepr a'
   | .mk (.ptrAdd q' (.mk (.intConst 0) ..) _ _) .. => arrReprBase q'
   | .mk (.ptrAdd q' _ _ _) .. => arrRepr q'
   | .mk (.addrOf (.mk (.deref q' _) ..)) .. => arrReprBase q'
@@ -254,6 +253,140 @@ def arrReprBase : Ast.Expr → Bool
   | _ => true
 end
 
+mutual
+/-- Whether the pointer `q` that a member path starts from (`memberPath`,
+`((S *)q)->c`) is one the syntax ties to an object, as far as it can: a
+chain of pointer conversions down to a pointer read from an object
+(`((const struct normal_encoding *)enc)->type[i]`, `enc` a parameter),
+or the address or the decay of an lvalue `lvRepr` does not flag whose
+base is itself such a root (`lvBase`: `((union u *)&g.i)->c`). A pointer
+read from an object records nothing of how its value was formed
+(docs/C-SEMANTICS.md, `c17-171` (c)). Pointer arithmetic (`(union u *)(&g.c
++ 2 - 2)`, past `g.c`, C17 6.5.6p8), also below a member access
+(`(union u *)&(&g.s + 2 - 2)->b`), the address of a member reached
+through a converted pointer (`(union u *)&((struct fake *)&g.i)->first`,
+6.5.2.3p4) or a call's result (`(union u *)&f()->b`), an integer
+converted to a pointer and any other form are not: their paths keep
+`lvRepr`'s flag. Nor is the decay of an array with no element, of
+length 0 (GNU C) or of no fixed length (a flexible array member, a
+variable length array): its decay points at no element whose members
+could be designated (C17 6.7.6.2p1, 6.7.2.1p18). -/
+def ptrRoot : Ast.Expr → Bool
+  | .mk (.conv .pointerToPointer x _ _ _) .. => ptrRoot x
+  | .mk (.conv .cast x _ _ _) .. => ptrRoot x
+  | .mk (.conv .lvalue _ _ _ _) .. => true
+  | .mk (.addrOf a) .. => !lvRepr a && lvBase a
+  | .mk (.conv .arrayDecay a _ _ _) .. =>
+    !lvRepr a && lvBase a && (a.ty.ty matches .array _ (.fixed (_ + 1)))
+  | _ => false
+/-- Whether the lvalue `a` is a variable, a compound literal, or a member
+of one, or of `*q` with `q` a `ptrRoot`, to any depth: the base an
+address or a decay `ptrRoot` accepts. -/
+def lvBase : Ast.Expr → Bool
+  | .mk (.var _) .. | .mk (.compoundLit ..) .. => true
+  | .mk (.member a _ _) .. => lvBase a
+  | .mk (.deref q _) .. => ptrRoot q
+  | _ => false
+end
+
+mutual
+/-- The member path an lvalue `e` names, if it is a member access or an
+element of an array a member access names, with no pointer conversion
+after the first member access: the composite the first access selects
+from, and each step after it, `some i` for member `i` and `none` for an
+element (`p->c`: `p`'s composite, `[some c]`; `((struct S *)q)->b[i]`:
+`S`, `[some b, none]`; `*&p->c` as `p->c`). A path starts only at a
+member access of a variable, a compound literal or `*q` with `q` a
+`ptrRoot`; a member access of anything else with no path has none, so a
+rejected step is not dropped by a later member access
+(`(((union z *)&k.i)->arr + 2 - 2)->b`). An index is a step only on the
+decay of a member array: not on the address of a scalar member
+(`*(&g.s.a + 1)`, one past `a`, C17 6.5.6p8) nor after another index
+(`*(g.s.a + 2 - 2)`). Syntax only; `MemberRepr` checks the path against
+the block's declared layout (`pathAt`). -/
+def memberPath : Ast.Expr → Option (CompositeId × List (Option Nat))
+  | .mk (.member a c i) .. =>
+    match memberPath a with
+    | some (r, s) => some (r, s ++ [some i])
+    | none =>
+      match a with
+      | .mk (.var _) .. | .mk (.compoundLit ..) .. => some (c, [some i])
+      | .mk (.deref q _) .. => if ptrRoot q then some (c, [some i]) else none
+      | _ => none
+  | .mk (.deref q _) .. => addrPath q
+  | _ => none
+/-- `memberPath` of `*q`: `q` is the address of a member lvalue, the
+decay of a member array (its element 0), or that decay plus an index. -/
+def addrPath : Ast.Expr → Option (CompositeId × List (Option Nat))
+  | .mk (.addrOf a) .. => memberPath a
+  | .mk (.conv .arrayDecay a _ _ _) .. => (memberPath a).map fun (r, s) => (r, s ++ [none])
+  | .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _ _) ..) _ _ _) .. =>
+    (memberPath a).map fun (r, s) => (r, s ++ [none])
+  | _ => none
+end
+
+/-- Whether, in an object of type `t` with the composite table `cs`, the
+member path `s` (`memberPath`) leads from offset 0 to byte offset `off`
+and ends at a scalar of type `a`: each member step selects that member,
+no bit-field, whose bytes hold `off` (C17 6.7.2.1p6, p15, p16), and
+each element step an element of that array (6.5.2.1p2; the member's
+bytes already bound it, 6.5.6p8). -/
+def pathAt (T : Target) (cs : Array Composite) (es : Array EnumInfo) : CType → Nat → List (Option Nat) → CType → Bool
+  | t, off, [], a => off == 0 && t == a
+  | .composite c, off, some i :: s, a =>
+    match cs[c]? with
+    | some d =>
+      match d.members[i]? with
+      | some mb =>
+        mb.bitField.isNone && mb.offset ≤ off &&
+          (match objSize T cs es mb.type.ty with
+           | some sz => off < mb.offset + sz
+           | none => false) &&
+          pathAt T cs es mb.type.ty (off - mb.offset) s a
+      | none => false
+    | none => false
+  | .array (.mk el _ _) (.fixed _), off, none :: s, a =>
+    match objSize T cs es el with
+    | some sz => sz != 0 && pathAt T cs es el (off % sz) s a
+    | none => false
+  | _, _, _, _ => false
+
+/-- The representation flag (`Touch.repr`) of a scalar access through
+the lvalue `e` at offset `off` of block `b` in `m` (decision 52, ledger
+182 (a)): `lvRepr e`, except for a member path (`memberPath`), which
+`lvRepr` flags when its first structure or union is reached through a
+converted pointer (`memberBaseCast`). The flag is cleared where the
+block's declared type (`Block.ty`) is the path's first composite and
+the block has its size, so that the composite, which the member access
+fits in the block (`Red.member`), is the whole declared object, the path
+has at most one element step, which its member's bytes then bound (an
+index of `a[0][2]` or `r[0].a[1]` could cross into the next row or
+element, C17 6.5.6p8), and the path, member by member, ends at `off` at a
+scalar of the access's type
+(`pathAt`: `((const struct normal_encoding *)enc)->type[i]` for a
+declared `struct normal_encoding`, `((union u *)&g.i)->c` for a declared
+`union u g`; not `((struct fake *)&g.i)->c`, with no `struct fake`
+there, nor a member of a `union u` that is itself a member or element
+of the declared object, whose instance the offset does not determine).
+It is also cleared in storage with no declared type or none available
+(`untyped`, `unknown`), where the model does not consult C17's
+effective-type rules (6.5p6). Both are more defined than `lvRepr`
+(docs/C-SEMANTICS.md, `c17-171`). Any other lvalue keeps `lvRepr`'s
+answer. Never `true` where `lvRepr e` is `false`
+(`Frontend.MemberReprFacts`). -/
+def MemberRepr (m : Mem) (b : BlockId) (off : Nat) (e : Ast.Expr) : Bool :=
+  lvRepr e && !(match memberPath e with
+    | none => false
+    | some (c, s) =>
+      match m.blocks b with
+      | some blk =>
+        match blk.ty with
+        | .declared O =>
+          O.type.ty == .composite c && objSize O.target O.comps O.enums O.type.ty == some blk.size &&
+            s.count none ≤ 1 && pathAt O.target O.comps O.enums O.type.ty off s e.ty.ty
+        | .untyped | .unknown => true
+      | none => true)
+
 /-- What an access is of, for C11 6.5p2 (`Touch.Same`): a whole complex
 object (`whole`, a load or store of a complex chunk), a part of one
 designated by `__real__` or `__imag__` (`part`, an element of the
@@ -262,7 +395,33 @@ inductive TouchKind where
   | plain
   | whole
   | part
+  /-- An access whose object the semantics cannot determine: through an
+  lvalue that does not name its object from a declared one (`rootedLv`),
+  on bytes that two members of one union may share in the block's
+  declared layout, or where that layout is not known for certain
+  (`SharedBytes`, `unionShared`, which then answer `true` even in a
+  block with no union). Recorded so by the scalar and aggregate
+  producers (`touchKindAt`, `aggKindAt`); inline-asm operands and direct
+  bit-field accesses keep their kind. Such an access may be to any of the
+  union's members there, distinct objects (C17 6.2.5p20), so it is not
+  taken for the same scalar object as any other access (`Touch.Same`):
+  more defined than C17 where it is in fact to the same member
+  (docs/C-SEMANTICS.md, *Unsequenced accesses*, `touchKindAt`). `k` is
+  the kind the access would have otherwise (`touchKind`), which
+  `TouchKind.base` recovers. -/
+  | opaque (k : TouchKind)
   deriving DecidableEq, Repr
+
+/-- Whether the kind is `TouchKind.opaque`. -/
+@[simp] def TouchKind.isOpaque : TouchKind → Bool
+  | .opaque _ => true
+  | _ => false
+
+/-- The kind with `TouchKind.opaque` taken off: the kind the access
+would have if no access were opaque. -/
+@[simp] def TouchKind.base : TouchKind → TouchKind
+  | .opaque k => k.base
+  | k => k
 
 /-- One access, by an evaluation, to `size` bytes at offset `off` of
 object `blk`: a read (value computation) or a write (side effect).
@@ -282,7 +441,7 @@ tells the two kinds of settling apart (`CompoundNoConflict`).
 `repr`: the access is through an lvalue that may access the
 representation of another object (`lvRepr`); used only for a byte
 access (`Touch.Same`).
-`kind`: what the access is of, for `Touch.Same` (`touchKind`). -/
+`kind`: what the access is of, for `Touch.Same` (`touchKindAt`). -/
 structure Touch where
   write : Bool
   blk : BlockId
@@ -325,10 +484,10 @@ def lvThrough (base : Ast.Expr → Bool) : Bool → Ast.Expr → Bool
   | false, e => base e
   | true, .mk (.stmtExpr _ _ (some v)) _ _ _ => lvThrough base true v
   | true, .mk (.addrOf v) _ _ _ => lvThrough base false v
-  | true, .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _) _ _ _) _ _ _) _ _ _ => lvThrough base false a
+  | true, .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _ _) _ _ _) _ _ _) _ _ _ => lvThrough base false a
   | true, .mk (.ptrAdd q (.mk (.intConst 0) _ _ _) _ _) _ _ _ => lvThrough base true q
-  | true, .mk (.conv .pointerToPointer x _ _) ty _ _ => ptrQualOnly x.ty ty && lvThrough base true x
-  | true, .mk (.conv .cast x _ _) _ _ _ => lvThrough base true x
+  | true, .mk (.conv .pointerToPointer x _ _ _) ty _ _ => ptrQualOnly x.ty ty && lvThrough base true x
+  | true, .mk (.conv .cast x _ _ _) _ _ _ => lvThrough base true x
   | true, .mk (.comma _ r) _ _ _ => lvThrough base true r
   | true, .mk (.vlaBoundExpr _ _ r) _ _ _ => lvThrough base true r
   | true, .mk (.assign _ r) _ _ _ => lvThrough base true r
@@ -352,6 +511,119 @@ def isMemberLv (e : Ast.Expr) : Bool :=
 def touchKind (c : Chunk) (e : Ast.Expr) : TouchKind :=
   if c.isCplx then .whole else if isPartLv e then .part else .plain
 
+mutual
+/-- Whether the lvalue `e` names its object from a declared one by its
+syntax alone: a variable (6.5.1p2) or a compound literal (6.5.2.5p4), a
+member of such an lvalue (6.5.2.3p3), an element of an array such an
+lvalue designates (`a[k]`, `*a`: 6.5.2.1p2, 6.3.2.1p3), a part of a
+complex such an lvalue designates (`__real__ z`, a GNU extension whose
+part is an element of the complex object, 6.2.5p13), or `*&a` for such
+an `a` (6.5.3.2p3). An index is recognised in the form `.ptrAdd` of an
+array decay only: a `.vmPtrAdd` (a row of a variably modified array) is
+not rooted. The object designated is then fixed by the
+lvalue, a member of a union included, whatever the union holds: for a
+C17-valid access, an index within the array (6.5.6p8). Anything else is
+not: below a dereference of a pointer read from an object or returned
+by a call, a conversion, a conditional, a comma or an assignment, pointer
+arithmetic other than that `.ptrAdd` index, or a statement
+expression (all classified as not rooted, conservatively: an access that
+is not rooted may only become `TouchKind.opaque`, which removes
+conflicts). -/
+def rootedLv : Ast.Expr → Bool
+  | .mk (.var _) .. | .mk (.compoundLit ..) .. => true
+  | .mk (.member a _ _) .. => rootedLv a
+  | .mk (.complexPart _ a) .. => rootedLv a
+  | .mk (.deref q _) .. => rootedPtr q
+  | _ => false
+/-- `rootedLv` of `*q`: `q` is `&a`, the decay of an array `a`, or that
+decay plus an index, for a rooted `a`. -/
+def rootedPtr : Ast.Expr → Bool
+  | .mk (.addrOf a) .. => rootedLv a
+  | .mk (.conv .arrayDecay a _ _ _) .. => rootedLv a
+  | .mk (.ptrAdd (.mk (.conv .arrayDecay a _ _ _) ..) _ _ _) .. => rootedLv a
+  | _ => false
+end
+
+/-- The size of member `mb`'s storage, if the layout gives one
+(`layoutSize`). -/
+def memberExtent (T : Target) (cs : Array Composite) (es : Array EnumInfo) (mb : Member) : Option Nat :=
+  layoutSize T cs es mb.type.ty
+
+/-- Whether byte `off` of an object of type `t` (with the unit's
+composite table `cs`) may lie in two or more members of one union, at any
+depth: a union two or more of whose members cover the byte (their whole
+extent, padding included), or a member or element the byte lies in that
+has such a byte at the corresponding offset. A byte one member chain alone
+covers, or a structure's padding, is not. Wherever the layout is not
+known for certain, the answer is `true`: a composite missing from the
+table, a member of unknown extent (a flexible array member), a union
+with a bit-field member, an array element of unknown or zero size, and fuel
+running out (a traversal budget for the composite and array nesting
+together). A
+structure's bit-fields are left out: adjacent bit-fields may share a
+byte (6.7.2.1p11), but a bit-field is of integer type, so it contains no
+union, and the structure's members are distinct objects, not members of
+one union; any union sharing of those bytes comes from an enclosing
+union, which that union's own level answers (`true` for a union with a
+bit-field member).
+An
+answer of `true` only removes conflicts (`TouchKind.opaque`). -/
+def unionShared (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Nat → CType → Nat → Bool
+  | 0, _, _ => true
+  | fuel + 1, .composite c, off =>
+    match cs[c]? with
+    | none => true
+    | some d =>
+      let ms := if d.isUnion then d.members.toList else d.members.toList.filter (·.bitField.isNone)
+      if ms.any (fun mb => mb.bitField.isSome || (memberExtent T cs es mb).isNone) then true
+      else
+        let cover := ms.filter fun mb =>
+          mb.offset ≤ off && (match memberExtent T cs es mb with
+            | some sz => off < mb.offset + sz
+            | none => true)
+        match cover with
+        | [] => false
+        | [mb] => unionShared T cs es fuel mb.type.ty (off - mb.offset)
+        | _ :: _ :: _ => true
+  | fuel + 1, .array (.mk el _ _) _, off =>
+    match layoutSize T cs es el with
+    | some (sz + 1) => unionShared T cs es fuel el (off % (sz + 1))
+    | _ => true
+  | _ + 1, _, _ => false
+
+/-- Whether one of the `n` bytes at offset `off` of block `b` in `m` may lie
+in two members of a union in the block's declared layout (`unionShared`,
+with fuel the composite table's size plus the block's size plus one: a
+traversal budget, which nesting can exceed (`unsigned char a[1][1][1][1]`
+needs more than its fuel of 2), and running out answers `true`). A block
+whose declared type does not have its size answers `true`. Storage with no declared type, or whose declaration is not
+available (`untyped`, `unknown`), and a block that is not there, answer
+`false`: the semantics does not know their layout, and keeps the
+syntactic classification there (docs/C-SEMANTICS.md, *Not yet kept out*). -/
+def SharedBytes (m : Mem) (b : BlockId) (off n : Nat) : Bool :=
+  match m.blocks b with
+  | some blk =>
+    match blk.ty with
+    | .declared O =>
+      !(objSize O.target O.comps O.enums O.type.ty == some blk.size) ||
+        (List.range n).any fun i =>
+          unionShared O.target O.comps O.enums (O.comps.size + blk.size + 1) O.type.ty (off + i)
+    | .untyped | .unknown => false
+  | none => false
+
+/-- The kind of an access of chunk `c` through the lvalue `e` at offset
+`off` of block `b` in `m`: `TouchKind.opaque` when `e` is not rooted
+(`rootedLv`) and one of the accessed bytes may lie in two members of a
+union (`SharedBytes`), and `touchKind c e` otherwise. -/
+def touchKindAt (m : Mem) (b : BlockId) (off : Nat) (c : Chunk) (e : Ast.Expr) : TouchKind :=
+  if !rootedLv e && SharedBytes m b off c.size then .opaque (touchKind c e) else touchKind c e
+
+/-- The kind of the byte `off` of an aggregate access through the lvalue
+`e` in block `b` of `m` (`aggTouchesAt`, `aggBitsAt`): `TouchKind.opaque` as for
+`touchKindAt`, and `plain` otherwise. -/
+def aggKindAt (m : Mem) (b : BlockId) (e : Ast.Expr) (off : Nat) : TouchKind :=
+  if !rootedLv e && SharedBytes m b off 1 then .opaque .plain else .plain
+
 abbrev Footprint := List Touch
 
 /-- The footprint after a sequence point: every access in it is
@@ -363,7 +635,9 @@ returns (C17 6.5.2.2p10): settled, and settled by that call. -/
 def Footprint.settleCall (fp : Footprint) : Footprint :=
   fp.map fun t => { t with settled := true, byCall := true }
 
-/-- Two accesses are to the same scalar object (C11 6.5p2): the same
+/-- Two accesses are to the same scalar object (C11 6.5p2): neither is
+`TouchKind.opaque` (an access whose object, among the members of a union
+sharing its bytes, the semantics cannot determine, `touchKindAt`), and the same
 bytes of the same object, accessed with the same size, or one of them a
 byte access (through a character type, 6.5p7, or `_Bool`) that may be to
 the representation of another object (`repr`) to a byte of the scalar
@@ -390,7 +664,7 @@ Otherwise the scalar object is identified by its place and size: a part
 of a complex member at the place of a part of another complex member of
 the same type is the same scalar object. -/
 def Touch.Same (x y : Touch) : Prop :=
-  x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size ∧ (x.kind = .whole ↔ y.kind = .whole)) ∨
+  x.kind.isOpaque = false ∧ y.kind.isOpaque = false ∧ x.blk = y.blk ∧ ((x.off = y.off ∧ x.size = y.size ∧ (x.kind = .whole ↔ y.kind = .whole)) ∨
     (x.size = 1 ∧ x.repr ∧ y.off ≤ x.off ∧ x.off < y.off + y.size) ∨
     (y.size = 1 ∧ y.repr ∧ x.off ≤ y.off ∧ y.off < x.off + x.size) ∨
     (x.kind = .whole ∧ y.kind = .part ∧ x.size = 2 * y.size ∧ (y.off = x.off ∨ y.off = x.off + y.size)) ∨
@@ -522,8 +796,8 @@ def heldRead (n : ExprNode) : List RExpr → Bool
 mutual
 /-- What remains of the evaluation of `e` evaluates no builtin, and makes
 no call unless `calls` (`exprEarlyOk`): no call in progress (`hole`), no
-unevaluated operand with one, no node that is one but a call (if
-`calls`). A sequenced operator whose first operand is still running is
+unevaluated operand with one, no node that is one but a call or
+`__builtin_alloca` (if `calls`). A sequenced operator whose first operand is still running is
 checked on that operand as it is now and on its later operands
 (`seqRestEarlyOk`). A compound literal under initialisation is checked on
 its status (the store being evaluated, as it is now) and on the stores
@@ -540,6 +814,8 @@ def RExpr.earlyOk (calls : Bool) : RExpr → Bool
   | .val .. | .loc .. => true
   | .hole _ => false
   | .op (.call ..) _ kids => calls && earlyOkList calls kids
+  -- `__builtin_alloca` (`IsAlloca`) is a call (`nodeEarlyOk`).
+  | .op (.builtin (.alloca none none) ..) _ kids => calls && earlyOkList calls kids
   | .op (.compoundLit _ ⟨steps⟩) _ (k :: hs) => k.earlyOk calls && litSlotsEarlyOk calls steps hs
   | .op (.compoundLit _ _) _ [] => true
   | .op n _ kids => (liftThrough n || (vmKids n).isSome || (liftSeqd n && seqRestEarlyOk calls n)) &&
@@ -648,7 +924,7 @@ def ovfTarget : List Ast.Expr → Option (IntKind × QualType)
 itself (for a sequenced operator, only the first). `none` for the leaves,
 which have their own rules, and for the nodes outside the slice. -/
 def kidsOf : ExprNode → Option (List Ast.Expr)
-  | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => some [e]
+  | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _ => some [e]
   | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ => some [e]
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .assign a b => some [a, b]
   | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _ => some [a, b]
@@ -690,13 +966,17 @@ inductive Plug : RExpr → RExpr → RExpr → RExpr → Prop
   | pend {st e r r' e'} : Plug e r r' e' → Plug (.pend st e) r r' (.pend st e')
 
 -- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early reads*).
-/-- A call ready to be made in `r`: a call node with its operands
-evaluated, at an evaluable position (`Plug`). A compound assignment's
-early read is given up when its right operand has one
-(`Red.compoundDrop`), and made only when it has none
-(`Red.compoundRead`). -/
+/-- A call ready to be made in `r`: a call node, or a call of
+`__builtin_alloca` (`IsAlloca`: a function call in GCC's manual,
+sequenced as one, `Step.alloca`), with its operands evaluated, at an
+evaluable position (`Plug`). A compound assignment's early read is given
+up when its right operand has one (`Red.compoundDrop`), and made only
+when it has none (`Red.compoundRead`): the read is sequenced after the
+call (C17 6.5.16.2p3, 6.5.2.2p10). -/
 def CallReadyIn (r : RExpr) : Prop :=
-  ∃ f args fty gen ty kids x e', Plug r (.op (.call f args fty gen) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome
+  (∃ f args fty gen ty kids x e', Plug r (.op (.call f args fty gen) ty kids) x e' ∧ ∀ k ∈ kids, k.done.isSome) ∨
+    ∃ b args nm fe ty kids x e', IsAlloca b ∧ Plug r (.op (.builtin b args nm fe) ty kids) x e' ∧
+      ∀ k ∈ kids, k.done.isSome
 
 -- Returning from a call (docs/C-SEMANTICS.md, *Unsequenced accesses*).
 /-- `PlugRet e r r' e'`: `Plug` for the value of a returning call (and
@@ -764,6 +1044,11 @@ structure Act where
   the units start included (`Act.start`), whose return passes the value
   as it is (`Step.retInternal`). -/
   resDest : Option Ptr := none
+  /-- While a call out from this activation to a function whose result
+  is returned in memory (`retInMem`) is pending, the temporary the call
+  passed for the result (`CallStep.externalMem`); `Step.extRet` reads
+  the result from it and sets this back to `none`. -/
+  outDest : Option Ptr := none
 
 /-- The declaration of an automatic object of the activation. -/
 def Act.localVar (a : Act) (x : String) : Option LocalVar :=
@@ -779,8 +1064,8 @@ structure Ctx where
   act : Act
 
 /-- The chunk and alignment of an access through an lvalue of type `t`. -/
-def accessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
-  match chunkOf T t.ty, alignOf T t.ty with
+def accessOf (T : Target) (es : Array EnumInfo) (t : QualType) : Option (Chunk × Nat) :=
+  match chunkOf T es t.ty, alignOf T es t.ty with
   | some c, some al => some (c, al)
   | _, _ => none
 
@@ -792,19 +1077,24 @@ one with a run-time length. -/
 def rowSize (T : Target) (P : Program) : CType → Option Nat
   | .array (.mk t _ _) (.fixed n) => (rowSize T P t).map (n * ·)
   | .array .. => none
-  | t => (objSize T P.composites t).orElse fun _ => LeanCFrontend.Check.sizeOfTy T P t
+  | t => (objSize T P.composites P.enums t).orElse fun _ => LeanCFrontend.Check.sizeOfTy T P t
   termination_by structural t => t
 
-/-- The size and alignment that an array designator must have for its
-decay (`Red.arrayDecay`), at the alignment of the innermost element
-and of the element types' kept alignments (`rowAlign`, `Quals.align`): the size of the array type when its rows have a static
+/-- The size and alignment of an array type for its decay
+(`Red.arrayDecay`, `decayExtent`): `decayExtent` asks this size only for
+a type with a run-time length at some depth (`runtimeArray`: `int[n]`,
+`int[2][n]`, `int[][n]`), as the fallback where the saved bounds give no
+exact size; for every other array type it asks no bytes (an empty
+flexible array member's as-if element, C17 6.7.2.1p18, `c17-160`) and
+only the alignment here. The alignment is that of the innermost element
+and of the element types' kept alignments (`rowAlign`, `Quals.align`).
+The size is the array type's when its rows have a static
 size (`rowSize`: elements, structures or unions of the unit's table
 `cs`, or arrays of fixed length of them); for an array of variable or
 unknown length, the size of one row (its length is unknown here, but an
-array object has at least one element, C11 6.2.5p20, 6.7.6.2p1: a
-designator one past the end of an object, as `*p` for `int (*p)[] = &a +
-1`, designates no array, 6.5.6p8), and at least one byte, for rows of no
-static size or of size 0 (a GNU extension). An array of fixed length whose rows have a run-time length
+array object has at least one element, C11 6.2.5p20, 6.7.6.2p1), and at
+least one byte, for rows of no static size or of size 0 (a GNU
+extension). An array of fixed length whose rows have a run-time length
 (`int[2][n]`) asks one byte (none for length 0): enough that a
 designator one past the end of the object, which designates no array,
 does not decay (docs/C-SEMANTICS.md, *Variable length arrays and
@@ -815,7 +1105,7 @@ def arrayExtent (T : Target) (P : Program) : CType → Nat × Nat
   | .array (.mk t q _) (.fixed n) => match rowSize T P t, t with
     | some sz, _ => (n * sz, max q.align (rowAlign T P t))
     | none, .array .. => (min n 1, max q.align (rowAlign T P t))
-    | none, _ => (0, (objAlign T P.composites t).getD 1)
+    | none, _ => (0, (objAlign T P.composites P.enums t).getD 1)
   | .array (.mk t q _) _ => (max ((rowSize T P t).getD 1) 1, max q.align (rowAlign T P t))
   | _ => (0, 1)
 
@@ -831,7 +1121,7 @@ def byteWrites (b : BlockId) (off n : Nat) : Footprint :=
 /-- The size of the complex elements of `t`, a complex type or an array
 (of arrays) of one. -/
 def cplxElemSize (T : Target) : CType → Option Nat
-  | .complex k => scalarSize T (.complex k)
+  | .complex k => scalarSize T #[] (.complex k)
   | .array (.mk t _ _) _ => cplxElemSize T t
   | _ => none
 
@@ -936,23 +1226,43 @@ member it overlaps (C17 6.5p2: `g(s = t, s.a)`). -/
 def aggBitWrites (b : BlockId) (off n : Nat) : Footprint :=
   (List.range (8 * n)).map fun j => ⟨true, b, bfTouchBase + 8 * off + j, 1, false, false, true, .plain⟩
 
+/-- `aggTouches` for an access through the lvalue `e` in `m`: each byte
+access `TouchKind.opaque` where `aggKindAt` says so (`Red.loadAgg`,
+`Red.assignAgg`). -/
+def aggTouchesAt (m : Mem) (e : Ast.Expr) (write : Bool) (b : BlockId) (off n : Nat) : Footprint :=
+  (List.range n).map fun i =>
+    { write, blk := b, off := off + i, size := 1, byCall := false, repr := true, kind := aggKindAt m b e (off + i) }
+
+/-- `aggBits` (`aggBitWrites` for `write`) for an access through the
+lvalue `e` in `m`: bit `j` is `TouchKind.opaque` where `aggKindAt` says
+so of the byte it lies in. -/
+def aggBitsAt (m : Mem) (e : Ast.Expr) (write : Bool) (b : BlockId) (off n : Nat) : Footprint :=
+  (List.range (8 * n)).map fun j => ⟨write, b, bfTouchBase + 8 * off + j, 1, false, false, true, aggKindAt m b e (off + j / 8)⟩
+
+/-- The footprint `f` with `TouchKind.opaque` taken off its accesses'
+kinds (`TouchKind.base`): where an aggregate's bytes were read from,
+whatever their opacity (`aggSrc`, `AggSrcOverlap`). -/
+def Footprint.base (f : List Touch) : List Touch :=
+  f.map fun t => { t with kind := t.kind.base }
+
 /-- The object a structure or union value of `N` bytes was read from, if
-its footprint `f` ends with that read (`Red.loadAgg`, unsettled): its
-block and offset. -/
+its footprint `f` ends with that read (`Red.loadAgg`, unsettled, the
+accesses' opacity aside, `Footprint.base`): its block and offset. -/
 def aggSrc (f : Footprint) (N : Nat) : Option (BlockId × Nat) :=
   match f.drop (f.length - N) with
-  | t :: _ => if f.drop (f.length - N) = aggTouches false t.blk t.off N then some (t.blk, t.off) else none
+  | t :: _ => if Footprint.base (f.drop (f.length - N)) = aggTouches false t.blk t.off N then some (t.blk, t.off) else none
   | [] => none
 
 /-- The footprint of the member at offset `o` (of `n` bytes) of a value of
 `N` bytes with footprint `f`: `f`, and, if the value was read from an
 object (`aggSrc`), the read of the member's bytes in it, last, so that
 an assignment from the member finds where its value comes from
-(`AggSrcOverlap`: `u.a = (0, u.b).s`). The reads are already in `f`:
-repeating them changes no conflict. -/
+(`AggSrcOverlap`: `u.a = (0, u.b).s`). The reads are already in `f`
+(they are copied from it, their kinds included): repeating them changes
+no conflict. -/
 def memberFp (f : Footprint) (N o n : Nat) : Footprint :=
   match aggSrc f N with
-  | some (b, off) => f ++ aggTouches false b (off + o) n
+  | some _ => f ++ ((f.drop (f.length - N)).drop o).take n
   | none => f
 
 /-- The value stored by an assignment of a structure or union to the
@@ -970,7 +1280,7 @@ settled, and a call's value is read from no object. An exact overlap
 through an object of temporary lifetime ends with its mark (`tmpMark`,
 `TmpFp`), so no read is found: it is read from the temporary. -/
 def AggSrcOverlap (f : Footprint) (b : BlockId) (off n : Nat) : Prop :=
-  ∃ off', f.drop (f.length - n) = aggTouches false b off' n ∧ off' ≠ off ∧ off' < off + n ∧ off < off' + n
+  ∃ off', Footprint.base (f.drop (f.length - n)) = aggTouches false b off' n ∧ off' ≠ off ∧ off' < off + n ∧ off < off' + n
 
 /-- The type `t` has an array part: it is an array, or a member of it
 at any depth (through structures and unions) is (C11 6.2.4p8). -/
@@ -1017,69 +1327,61 @@ def vlaExact (T : Target) (P : Program) (a : Act) (m : Mem) : CType → Option N
   | t => LeanCFrontend.Check.sizeOfTy T P t
   termination_by structural t => t
 
-mutual
-/-- The designator `*&e` is `e` (C17 6.5.3.2p3: `&` and `*` cancel), at
-any depth: `*(&s.data)` designates the member `s.data`, and so does
-`*((void)0, &s.data)` and `*((void)0, ((void)0, &s.data))`, the
-address as a comma expression's value, through any right-hand chain of
-commas (6.5.17p2; `addrTarget`). A conversion between them (`*(int
-(*)[])&s.data`) is kept. -/
-def derefAddr : Expr → Expr
-  | e@(.mk (.deref p _) ..) => (addrTarget p).getD e
-  | e => e
-/-- The designator whose address the pointer `p` is, `*&` cancelled in
-it (`derefAddr`): `x` for `&x`, and for a comma expression its right
-operand's. -/
-def addrTarget : Expr → Option Expr
-  | .mk (.addrOf x) .. => some (derefAddr x)
-  | .mk (.comma _ r) .. => addrTarget r
-  | .mk (.vlaBoundExpr _ _ r) .. => addrTarget r
-  | _ => none
-end
-
 /-- The extent a decay of the designator `e` checks in the activation
-`a` (`Red.arrayDecay`). A member of a structure of incomplete array type,
-the flexible array member (C11 6.7.2.1p3, p18), asks no size: it
-designates the array that the object it is in has room for, possibly of
-no element, and it behaves then as if it had one, so that a pointer to
-its first element may be formed; the member's start is checked by
-`Red.member`, and an access of an element by the access. For an array
+`a` (`Red.arrayDecay`). For an array type with no run-time length (of
+fixed length, or of incomplete length with rows of static size), no
+size: the decay reads nothing (6.3.2.1p3), and the designator may be an
+empty flexible array member's as-if element (C11 6.7.2.1p18: a
+structure's member of incomplete array type with no element behaves as
+if it had one, and only an access of that element or a pointer one past
+it is undefined), wherever a pointer to it puts it: at the end of the
+structure's block (`int (*p)[1]` for `struct S { long tag; int data[];
+}`), or a few bytes before the end of an allocation too small for one
+element. No pointer value records that it points into such a member,
+so the decay checks only what every such designator meets: a live
+object, in it or one past its end, aligned (`Mem.Resolve` of 0 bytes).
+More defined than C17 for a designator one past an object or with only
+part of its row in the object (`a[2]` for `int a[2][3]`, 6.5.6p8,
+6.5.3.2p4: docs/C-SEMANTICS.md, `c17-160`); an access of an element
+through the resulting pointer is checked by the access. For an array
 type with a run-time length, its exact size from the saved bounds
 (`vlaExact`; C11 6.3.2.1p1: the designator must designate an object of
-that size), when known, and otherwise, for an array of incomplete or
+that size, checked as a range of that many bytes, not that an array
+starts there), when known, and otherwise, for an array of incomplete or
 unknown length (`[]`, a callee's `[*]` or a bound not known here) whose
 rows have a run-time length, the exact size of one row when known (an
 array object has at least one element, 6.2.5p20, 6.7.6.2p1); in both, at least one byte,
 so that a designator one past the end of an object does not decay even
 when the size is 0 (rows of no size, a GNU extension; the block of such
-an array has a byte, `vlaBytes`). Otherwise `arrayExtent`. The
-alignment is the designator type's natural one in every case:
-`arrayExtent`'s, and at least the one the frontend keeps on the type
-(`Quals.align`, an `aligned` typedef). **Refused:** a designator that a
+an array has a byte, `vlaBytes`); otherwise `arrayExtent`'s size. Less
+defined than C17 for an empty flexible member's as-if element designated
+through a pointer to a variable length array (`int (*p)[n]` with `n`
+1 for `int data[]`), refused with VLAs (docs/C-SEMANTICS.md,
+*Intake refusals for VLAs*, and case 6 of *Lifting `slice.vla`*). The alignment is the designator type's
+natural one in every case: `arrayExtent`'s, and at least the one the
+frontend keeps on the type (`Quals.align`, an `aligned` typedef).
+**Refused:** a designator that a
 packed or under-aligned member places below that alignment (GCC places
 `R a[1]` for `typedef char R[32] __attribute__((aligned(32)))` at offset
 1 after a `char` in a packed structure) is not modelled: its decay asks
 the natural alignment, so it is undefined here where GCC reads it
 (docs/C-SEMANTICS.md, *Variable length arrays and `alloca`*, packed
-members); the intake refuses packed structures and VLAs. A designator
-`*&e` is `e`'s (C17 6.5.3.2p3; `derefAddr`), so `*(&s.data)` decays as
-`s.data` does. -/
+members); the intake refuses packed structures and VLAs. Only the
+designator's type matters, so `*(&s.data)`, `*((void)0, &s.data)` and
+`*(flag ? &s.data : &s.data)` decay as `s.data` does (C17 6.5.17p2 and
+6.5.15p4 give the address, 6.5.3.2p3, p4 the designator). -/
 def decayExtent (L : Linked) (a : Act) (m : Mem) (e : Expr) : Nat × Nat :=
-  let e := derefAddr e
   let P := L.prog a.unit
   let t := e.ty.ty
   let al := max e.ty.quals.align (arrayExtent L.target P t).2
-  match e.node, t with
-  | .member .., .array _ .incomplete => (0, al)
-  | _, _ =>
-    if runtimeArray t then
-      match vlaExact L.target P a m t, t with
-      | some s, _ => (max s 1, al)
-      | none, .array (.mk r _ _) _ => match vlaExact L.target P a m r with
-        | some s => (max s 1, al)
-        | none => ((arrayExtent L.target P t).1, al)
-      | none, _ => ((arrayExtent L.target P t).1, al)
-    else ((arrayExtent L.target P t).1, al)
+  if runtimeArray t then
+    match vlaExact L.target P a m t, t with
+    | some s, _ => (max s 1, al)
+    | none, .array (.mk r _ _) _ => match vlaExact L.target P a m r with
+      | some s => (max s 1, al)
+      | none => ((arrayExtent L.target P t).1, al)
+    | none, _ => ((arrayExtent L.target P t).1, al)
+  else (0, al)
 
 /-- The footprint of the initialisation of the bit-field `bf` of a
 compound literal (`Red.litStoreBF` to `Red.litZeroBF`): a store's
@@ -1213,14 +1515,14 @@ def SameVmSize (X : Ctx) (m : Mem) (ta tb : CType) : Prop :=
 inductive Red (X : Ctx) : RExpr → Mem → RExpr → Mem → Prop
   /-- A local variable designates its object in the activation. -/
   | localVar {x ty cat loc b m} : X.act.locals x = some b →
-      Red X (.src (.mk (.var (.local x)) ty cat loc)) m (.loc (.blk b 0) []) m
+      Red X (.src (.mk (.var (.local x)) ty cat loc)) m (.loc (.blk b 0 .whole) []) m
   /-- A global designates its symbol's block (`Linked.resolve`), referred to
   through the symbol's own name (`name = none`). A reference through another
   `__asm__` name of the symbol (`some n`) has no rule yet: the intake refuses
   it in what it checks (`slice.asm-shared`; docs/C-SEMANTICS.md, *Names
   sharing a symbol*). -/
   | globalVar {s ty cat loc b m} : X.L.resolve X.act.unit s = some b →
-      Red X (.src (.mk (.var (.global s none)) ty cat loc)) m (.loc (.blk b 0) []) m
+      Red X (.src (.mk (.var (.global s none)) ty cat loc)) m (.loc (.blk b 0 .whole) []) m
   /-- An integer constant (its value is representable in its type). -/
   | intConst {v ty cat loc m} : Red X (.src (.mk (.intConst v) ty cat loc)) m (.val (.int v) []) m
   /-- `sizeof` of a type that is not a variable length array (C11
@@ -1247,7 +1549,9 @@ format has no rule). -/
       Red X (.src (.mk n ty cat loc)) m (.op n ty (es.map .src)) m
   /-- Lvalue conversion (C11 6.3.2.1p2): read the object (`Mem.LoadV`:
   a character read of an indeterminate (`.undef`) byte of an object
-  that is not `register`-like picks the byte, `Mem.LoadChar`). Undefined if
+  that is not `register`-like picks the byte, `Mem.LoadChar`, and a wide
+  read, `Chunk.wide`, picks each such byte it reads,
+  `Mem.LoadV.wide`). Undefined if
   the access is (`Mem.Load`: dead object, out of bounds, misaligned,
   empty provenance, a `_Bool` holding neither 0 nor 1). Undefined too if
   the designator's evaluation has a side effect on the object read that
@@ -1255,28 +1559,34 @@ format has no rule). -/
   computation of the conversion, and an operand's side effects are not
   sequenced before it (6.5p1, 6.5.2.4p2), so `a[a[0]++]` with `a[0]` zero
   is undefined, and `a[i++]` or `a[(a[0]++, 0)]` is not. -/
-  | load {e cst fe ty p fp m c al b off m' v} : e.ty.quals.volatile = false → accessOf X.L.target e.ty = some (c, al) →
-      m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩ →
-      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩])) m'
+  | load {e cst fe ty p fp m c al b off m' v rp} : e.ty.quals.volatile = false → accessOf X.L.target (X.L.enums X.act.unit) e.ty = some (c, al) →
+      m.LoadV c al p b off m' v → ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKindAt m b off c e⟩ →
+      Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m (.val v (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off e, touchKindAt m b off c e⟩])) m'
   /-- Array-to-pointer decay (C11 6.3.2.1p3): a pointer to the initial
-  element, which has the array's address. The array must be an object:
-  the designator of an evaluated `*e` of array type (as in `*p` for
-  `int (*p)[2]`) is not checked by any access, so the decay checks it
-  (`decayExtent`, `arrayExtent`, `Mem.Resolve`): a null, dangling, out-of-bounds or
-  misaligned designator is an invalid indirection (6.5.3.2p4, 6.5.6p8: a
-  pointer one past the end is not the operand of an evaluated `*`).
+  element, which has the array's address. The designator of an
+  evaluated `*e` of array type (as in `*p` for `int (*p)[2]`) is not
+  checked by any access, so the decay checks it (`decayExtent`,
+  `Mem.Resolve`): a null, dangling, misaligned designator, or one beyond
+  one past the end of its object, is an invalid indirection (6.5.3.2p4).
+  For an array type with no run-time length it asks no bytes, so a
+  designator one past the end of an object decays (an empty flexible
+  array member's as-if element may be there, 6.7.2.1p18; more defined
+  than C17's 6.5.6p8 otherwise, docs/C-SEMANTICS.md, `c17-160`); for a
+  type with a run-time length it asks the byte extent `decayExtent`
+  gives (the exact size when the saved bounds give it, otherwise a row's
+  or a fallback), a range of bytes, not that an array starts there.
   `&*e` is not a decay, and stays defined (6.5.3.2p3, `Red.addrOf`). -/
-  | arrayDecay {e cst fe ty p fp m n al b off} : decayExtent X.L X.act m e = (n, al) →
+  | arrayDecay {e cst fe ty p fp m n al b off rp} : decayExtent X.L X.act m e = (n, al) →
       m.Resolve (m.norm p) n al b off →
-      Red X (.op (.conv .arrayDecay e cst fe) ty [.loc p fp]) m (.val (.ptr p) fp) m
+      Red X (.op (.conv .arrayDecay e cst fe rp) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- Function-to-pointer decay (C11 6.3.2.1p4). -/
-  | funDecay {e cst fe ty p fp m} : Red X (.op (.conv .functionDecay e cst fe) ty [.loc p fp]) m (.val (.ptr p) fp) m
+  | funDecay {e cst fe ty p fp m rp} : Red X (.op (.conv .functionDecay e cst fe rp) ty [.loc p fp]) m (.val (.ptr p) fp) m
   /-- A value conversion (`Conv`). Undefined if it has no result: an
   indeterminate operand, a pointer to a dead object converted to an
   integer or tested, a pointer whose address does not fit the integer
   type (C11 6.3.2.3p6). -/
-  | conv {k e cst fe ty v fp m m' v'} : Conv X.L.target (X.L.prog X.act.unit) m k e.ty.ty ty.ty v m' v' →
-      Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
+  | conv {k e cst fe ty v fp m m' v' rp} : Conv X.L.target (X.L.prog X.act.unit) m k e.ty.ty ty.ty v m' v' →
+      Red X (.op (.conv k e cst fe rp) ty [.val v fp]) m (.val v' fp) m'
   /-- An implicit (`cst = false`) pointer-to-pointer conversion between
   pointers to the same type with the same GNU alignment (`qualsOnly`)
   keeps the value, aligned or not. One that adds qualifiers also has
@@ -1286,8 +1596,8 @@ format has no rule). -/
   C17 defines with no alignment requirement (6.5.9p2, p6; `p < q`,
   6.5.8p2, p5). A cast takes `Conv.ptrToPtr`'s step, which checks one
   that removes a qualifier (6.3.2.3p7). -/
-  | convQualImplicit {e fe ty p fp m} : qualsOnly e.ty.ty ty.ty = true →
-      Red X (.op (.conv .pointerToPointer e false fe) ty [.val (.ptr p) fp]) m (.val (.ptr p) fp) m
+  | convQualImplicit {e fe ty p fp m rp} : qualsOnly e.ty.ty ty.ty = true →
+      Red X (.op (.conv .pointerToPointer e false fe rp) ty [.val (.ptr p) fp]) m (.val (.ptr p) fp) m
   /-- `-e`, `~e` (C11 6.5.3.3), undefined on overflow (`intUnary`). -/
   | unary {o k e ty a fp m s w r} : arithIntOf k = some (s, w) → intUnary o s w a = some r →
       Red X (.op (.unary o k e) ty [.val (.int a) fp]) m (.val (.int r) fp) m
@@ -1319,7 +1629,7 @@ format has no rule). -/
   `*p + __builtin_add_overflow(a, b, p)` the read of `*p` may come before
   or after the store (either plug order). -/
   | overflow {o args nm fe ty x y p f₁ f₂ f₃ m k pq c al b off m'} : ovfTarget args.toList = some (k, pq) →
-      pq.quals.volatile = false → accessOf X.L.target pq = some (c, al) → NoConflict [f₁, f₂, f₃] →
+      pq.quals.volatile = false → accessOf X.L.target (X.L.enums X.act.unit) pq = some (c, al) → NoConflict [f₁, f₂, f₃] →
       m.Store c al p (.int (convInt X.L.target k (ovfOp o x y))) b off m' →
       Red X (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr p) f₃]) m
         (.val (.int (if InRange X.L.target k (ovfOp o x y) then 0 else 1)) (f₁ ++ f₂ ++ f₃).settleCall) m'
@@ -1344,7 +1654,7 @@ format has no rule). -/
   | memcpy {args nm fe ty d s n fd fs fn m bd od bs os blkd blks} :
       NoConflict [fd, fs, fn] → 0 < n.toNat →
       Mem.Resolve m (m.norm d) n.toNat 1 bd od → Mem.Resolve m (m.norm s) n.toNat 1 bs os →
-      m.blocks bd = some blkd → blkd.isWritable → m.blocks bs = some blks →
+      m.blocks bd = some blkd → blkd.WritableBytes od n.toNat → m.blocks bs = some blks →
       (bd ≠ bs ∨ od + n.toNat ≤ os ∨ os + n.toNat ≤ od) →
       Red X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
         (.val (.ptr d) (fd ++ fs ++ fn).settleCall)
@@ -1547,9 +1857,9 @@ format has no rule). -/
   (`Mem.Store`: dead, out of bounds, misaligned, read-only), or
   unsequenced with a side effect of an operand on the same object. -/
   | assign {l r ty p v f₁ f₂ m c al b off m'} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
-      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m'
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → NoConflict [f₁, f₂] → m.Store c al p v b off m' →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
+      Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m'
   /-- Compound assignment `l op= r` (C11 6.5.16.2p3): `l` is read once,
   converted to the computation type, combined with `r`, converted back
   and stored. The read of `l` is a value computation of the left operand,
@@ -1561,32 +1871,33 @@ format has no rule). -/
   evaluation of the left operand (`x += f(x = 4)` is defined, and
   `a[i] += f(i++)` is not; `CompoundNoConflict`). -/
   | compound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a s w z m₃ m₄ z'} :
-      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
+      l.ty.quals.volatile = false → accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂ → m.LoadV c al p b off m₁ x → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ (.int a) → arithIntOf k = some (s, w) →
       intArith o s w a y = some z → Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ z' →
-      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
+      m₃.Store c al p z' b off m₄ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val (.int y) f₂]) m
-        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₄
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₄
   /-- `l += n`, `l -= n` on a pointer (C11 6.5.16.2p3, 6.5.6p8), with the
   read of `l` in the conflict check as for `compound`. -/
-  | ptrCompound {l i sz sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l, .plain⟩ f₂ →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
+  | ptrCompound {l i} {sz : Nat} {sub ty p n f₁ f₂ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂ →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩])) m₂
-  /-- `++`/`--` on an integer lvalue (C11 6.5.2.4, 6.5.3.1): computed in
-  `k` on the promoted value and converted back; a prefix operator's
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂
+  /-- `++`/`--` on an integer lvalue, or an enumerated one as its
+  compatible integer type (`intKindIn`, C17 6.7.2.2p4) (C11 6.5.2.4,
+  6.5.3.1): computed in `k` on the promoted value and converted back; a prefix operator's
   value is the new value, a postfix one's the old (6.5.2.4p2). The update
   is unsequenced with the side effects of the lvalue operand
   (`WriteClash`: `a[a[0]++]++`, 6.5p2). -/
   | incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → intKindIn (X.L.enums X.act.unit) l.ty.ty = some kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
       m.LoadV c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
-      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
+      m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
-        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₂
+        (.val (.int (if pre then convInt X.L.target kl r else x)) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₂
   -- The complex slice (C11 6.2.5p11–p13, 6.5.5–6.5.9, Annex G;
   -- docs/C-SEMANTICS.md, *Complex types*).
   /-- A complex constant (`complexConst re im`, a GNU imaginary constant
@@ -1613,8 +1924,8 @@ format has no rule). -/
   another) to the object after it, for either part (`commitAdd` by the
   size). Whether the part may be accessed is decided by the access. -/
   | complexPartLoc {imag e ty p fp m fk f sz q p' al} : e.ty.ty = .complex fk → cplxFmt X.L.target fk = some f →
-      scalarSize X.L.target e.ty.ty = some sz → m.PtrAdd (m.norm p) sz q →
-      scalarAlign X.L.target e.ty.ty = some al → (m.Aligned (m.norm p) al ∨ isMemberLv e = true) →
+      scalarSize X.L.target (X.L.enums X.act.unit) e.ty.ty = some sz → m.PtrAdd (m.norm p) sz q →
+      scalarAlign X.L.target (X.L.enums X.act.unit) e.ty.ty = some al → (m.Aligned (m.norm p) al ∨ isMemberLv e = true) →
       m.PtrAdd (m.norm p) (if imag then f.bytes else 0) p' →
       Red X (.op (.complexPart imag e) ty [.loc p fp]) m (.loc p' fp) (m.commitAdd p sz)
   /-- `__real__ e` and `__imag__ e` of a complex rvalue: the part's value. -/
@@ -1649,12 +1960,12 @@ format has no rule). -/
   /-- `++`/`--` on a pointer lvalue (C11 6.5.2.4, 6.5.6p8), with the
   same check of the operand's side effects. -/
   | ptrIncDec {pre inc l sz ty p fp m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash fp ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩ →
+      ¬ WriteClash fp ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.ptrIncDec pre inc l sz) ty [.loc p fp]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂
   /- Compound literals (C17 6.5.2.5; docs/C-SEMANTICS.md, *Compound literals*)
 
   A block-scope compound literal is the automatic object `x` that the
@@ -1741,8 +2052,9 @@ format has no rule). -/
   is modified (no footprint). A literal with a
   volatile part at any depth (`VolPart`) has no start, nor one with a
   `const` member at any depth that is not itself `const` (`ConstPart`:
-  its block is writable, `localKind`, so a store to that member through a
-  cast pointer would not be undefined as 6.7.3p6 makes it; a refusal),
+  a refusal kept until the intake lifts #222's refusal of `const`
+  members, docs/design/C17-PROFILE.md section 4.4; the member's bits are
+  read-only by the block's type, `Block.ConstAt`),
   nor one with a member that may be misplaced for its type's alignment
   (`MisalignedPart`: a packed structure or union; a later access to the
   member, initialised or not, could not be made), nor one with a store
@@ -1752,14 +2064,14 @@ format has no rule). -/
   | litStartAgg {x steps ty cat loc m b lv n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       holdsComp lv.type.ty = true → ¬ VolPart (X.L.comps X.act.unit) lv.type →
       (constObj lv.type = true ∨ ¬ ConstPart (X.L.comps X.act.unit) lv.type) →
-      objSize X.L.target (X.L.comps X.act.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive →
+      objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type.ty = some n → m.blocks b = some blk → blk.alive →
       n ≤ blk.size →
-      ¬ MisalignedPart X.L.target (X.L.comps X.act.unit) lv.type →
+      ¬ MisalignedPart X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type →
       ¬ RangeTemp steps.toList → ¬ FlexPart (X.L.comps X.act.unit) lv.type →
       Red X (.src (.mk (.compoundLit x steps) ty cat loc)) m
         (.op (.compoundLit x steps) ty (.val .void [] :: litSlots x ty steps.toList))
         (m.update b (Mem.setBytes blk 0 ((List.range n).map fun j =>
-          if stepsCover X.L.target (X.L.comps X.act.unit) lv.type steps.toList j || blk.contents j != .undef
+          if stepsCover X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type steps.toList j || blk.contents j != .undef
           then blk.contents j else .int 0)))
   /-- Evaluate the value of a pending store whose value is not held, any
   of them (6.7.9p23: the initialisers' evaluations are indeterminately
@@ -1772,8 +2084,8 @@ format has no rule). -/
   step's, whose write may follow at once (`Step.initEarly`; issue #812). -/
   | litPick {x steps hs ty fp m lv path e off sty} {i : Nat} : X.act.localVar x = some lv →
       steps.toList[i]? = some (InitStep.store path e) → hs[i]? = some (litOpen x ty) →
-      (∀ b, X.act.locals x = some b → ∃ c al, accessOf X.L.target sty = some (c, al) ∧ m.Aligned (.blk b off) al) →
-      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
+      (∀ b, X.act.locals x = some b → ∃ c al, accessOf X.L.target (X.L.enums X.act.unit) sty = some (c, al) ∧ m.Aligned (.blk b off .whole) al) →
+      subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
       LitSlots x ty hs → (convAtWrite e = true → i = 0) →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m
         (.op (.compoundLit x steps) ty (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp.settle (.src e) :: hs)) m
@@ -1804,9 +2116,9 @@ format has no rule). -/
   (`RedUB.litStoreUB`), as `Step.initUB`. -/
   | litStore {x steps rest ty fp v hfp hs m b lv path e off sty c al m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
-      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) →
-      accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →
-      m.Initialise c al (.blk b off) v b off m' →
+      subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) →
+      accessOf X.L.target (X.L.enums X.act.unit) sty = some (c, al) → sty.quals.volatile = false →
+      m.Initialise c al (.blk b off .whole) v b off m' →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ [⟨true, b, off, c.size, true, false, false, if c.isCplx then .whole else .plain⟩]) :: hs)) m'
@@ -1822,10 +2134,10 @@ format has no rule). -/
   cannot turn the refusal into undefined behaviour at a later load). -/
   | litZero {x steps rest ty fp h hs m b lv path off sty n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       steps.toList = .zero path :: rest →
-      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
-      objSize X.L.target (X.L.comps X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
+      subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
+      objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size → holdsComp sty.ty = false →
-      (∃ al, objAlign X.L.target (X.L.comps X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off) al) →
+      (∃ al, objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off .whole) al) →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ zeroWrites X.L.target sty.ty b off n) :: hs))
@@ -1843,8 +2155,8 @@ format has no rule). -/
   zeroed here is one. -/
   | litZeroAgg {x steps rest ty fp h hs m b lv path off sty n blk} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
-      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
-      objSize X.L.target (X.L.comps X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
+      subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
+      objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size → holdsComp sty.ty = true →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
@@ -1860,11 +2172,11 @@ format has no rule). -/
   undefined at a later access). -/
   | litString {x steps rest ty fp h hs m b lv path units count off sty q n ek blk} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .string path units count :: rest →
-      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) →
+      subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) →
       sty.ty = .array q (.fixed n) → q.ty = .int ek → hasVolatile sty = false →
       count = min n units.size → units.size ≤ n + 1 →
       m.blocks b = some blk → blk.alive → off + n * unitSize X.L.target ek ≤ blk.size →
-      (∃ al, objAlign X.L.target (X.L.comps X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off) al) →
+      (∃ al, objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off .whole) al) →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
         (.op (.compoundLit x ⟨rest⟩) ty (.val .void (fp ++ byteWrites b off (n * unitSize X.L.target ek)) :: hs))
@@ -1872,7 +2184,7 @@ format has no rule). -/
   /-- Every step taken: the literal designates its object (an lvalue,
   6.5.2.5p4), with the footprint of its initialisation. -/
   | litDone {x ty fp m b} : X.act.locals x = some b →
-      Red X (.op (.compoundLit x ⟨[]⟩) ty [.val .void fp]) m (.loc (.blk b 0) fp) m
+      Red X (.op (.compoundLit x ⟨[]⟩) ty [.val .void fp]) m (.loc (.blk b 0 .whole) fp) m
   /- Bit-fields of compound literals (C17 6.5.2.5, 6.7.9, 6.7.2.1p10;
   docs/C-SEMANTICS.md, *Compound literals*, *Bit-fields*). The steps of
   a literal at a path that ends at a named bit-field member
@@ -1887,7 +2199,7 @@ format has no rule). -/
   (`Mem.BFWrite`), so no access or alignment is asked. -/
   | litPickBF {x steps hs ty fp m lv path e off bf} {i : Nat} : X.act.localVar x = some lv →
       steps.toList[i]? = some (InitStep.store path e) → hs[i]? = some (litOpen x ty) →
-      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) →
+      bfSubobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, bf) →
       LitSlots x ty hs → (convAtWrite e = true → i = 0) →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: hs)) m
         (.op (.compoundLit x steps) ty (.seqd (.compoundLit x ⟨[.store path e]⟩) ty fp.settle (.src e) :: hs)) m
@@ -1903,7 +2215,7 @@ format has no rule). -/
   (`RedUB.litStoreBFUB`), as `Step.initBFUB`. -/
   | litStoreBF {x steps rest ty fp z hfp hs m b lv path e off bf m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
-      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
+      bfSubobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
       (bfFromFloat e = true → bfWrap bf z = z) → m.BFWrite bf b off z m' →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val (.int z) hfp :: hs)) m
@@ -1915,7 +2227,7 @@ format has no rule). -/
   width (a model choice, more defined than C). -/
   | litBFIndet {x steps rest ty fp v hfp hs m b lv path e off bf z m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
-      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → bfIndetVal v = true →
+      bfSubobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, bf) → bfIndetVal v = true →
       BFInit m b off bf → bfWrap bf z = z → m.BFWrite bf b off z m' →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
@@ -1925,7 +2237,7 @@ format has no rule). -/
   `BFInit` and `RedUB.litZeroBFUB`). -/
   | litZeroBF {x steps rest ty fp h hs m b lv path off bf m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
-      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
+      bfSubobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
       m.BFWrite bf b off 0 m' →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
@@ -1950,13 +2262,13 @@ format has no rule). -/
   of `l` takes part in the conflict check, and the store in the write
   check, as for `compound`. -/
   | fcompound {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z m₃ z' m₄} :
-      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
-      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ f₂ → m.LoadV c al p b off m₁ x →
+      l.ty.quals.volatile = false → accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) →
+      CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂ → m.LoadV c al p b off m₁ x →
       Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
       Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z' → m₃.Store c al p z' b off m₄ →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
       Red X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
-        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₄
+        (.val z' (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₄
   /-- `++`/`--` on a floating lvalue (C11 6.5.2.4, 6.5.3.1): `l op= 1`
   (6.5.3.1p2, 6.5.2.4p2), computed in `l`'s own type, so in its format:
   the value plus or minus `1.0` (`fltOne`), by `FltArith`, and stored. A
@@ -1966,15 +2278,18 @@ format has no rule). -/
   `d--` stores `INFINITY`), and there is no conversion back, so no result
   of `FltArith` is undefined (a signalling NaN may become any value,
   F.2.1); the update is undefined only through the access (an
-  indeterminate value, an unsequenced write clash). The
+  unsequenced write clash, or an indeterminate value of a `register`-like
+  object; the read, `Mem.LoadV`, picks the indeterminate bytes of any
+  other object, `Mem.LoadV.wide`, and its value is determinate when the
+  pointer fragments kept beside them resolve). The
   update is unsequenced with the side effects of the operand, as for
   `incDec`. -/
   | fincDec {pre inc l k ct fe ty p fp m c al b off m₁ x f r m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → arithFltOf X.L.target k = some f →
-      m.Load c al p b off m₁ x → FltArith f (if inc then .add else .sub) x (fltOne f) r →
-      m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩ →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → arithFltOf X.L.target k = some f →
+      m.LoadV c al p b off m₁ x → FltArith f (if inc then .add else .sub) x (fltOne f) r →
+      m₁.Store c al p r b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
-        (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false, false, lvRepr l, touchKind c l⟩, ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩])) m₂
+        (.val (if pre then r else x) (fp ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₂
   -- String literals (the strings slice).
   /-- A string literal designates its array object (C11 6.4.5p6: an
   array of static storage duration, in the startup memory,
@@ -1985,7 +2300,7 @@ format has no rule). -/
   the same literal designates the same object (it exists, and keeps its
   values, for the whole execution: 6.2.4p3). -/
   | stringLit {s ty cat loc b m} : X.L.strBlock X.act.unit s = some b →
-      Red X (.src (.mk (.stringLit s) ty cat loc)) m (.loc (.blk b 0) []) m
+      Red X (.src (.mk (.stringLit s) ty cat loc)) m (.loc (.blk b 0 .whole) []) m
   -- Small constructs (docs/C-SEMANTICS.md, *Small constructs*): GNU `i += p`
   -- and C23 `nullptr_t` objects and comparisons.
   /-- GNU `l += p` on an integer lvalue `l` and a pointer `p`
@@ -1998,18 +2313,20 @@ format has no rule). -/
   bits, a choice, docs/C-SEMANTICS.md; or `toBool` for a `_Bool` `l`)
   and stored; `p` has a pointer to an object type (GNU's arithmetic on a
   function pointer has no rule, whatever the value's provenance, as
-  `NodeInSlice` has it). The value is the stored value;
+  `NodeInSlice` has it), and `l` has an integer type, not an enumerated
+  one (GCC rejects `e += p` for an enumerated `e`, even with
+  `-fpermissive`). The value is the stored value;
   `l` is read once, and that read takes part in the conflict check, as
   for `compound` (`CompoundNoConflict`: a write in `p` that a call
   settled comes before the read, `i += g(i = 1)`). -/
-  | intPtrAdd {l r sz fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, lvRepr l, .plain⟩ f₂ →
+  | intPtrAdd {l r} {sz : Nat} {fc ty p q f₁ f₂ m c al b off m₁ x q' m₂ z m₃} : l.ty.quals.volatile = false →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → CompoundNoConflict f₁ ⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ f₂ →
       m.LoadV c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
       Conv X.L.target (X.L.prog X.act.unit) (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
-      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, .plain⟩ →
-      (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
+      m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
+      (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) → (∃ k, l.ty.ty = .int k) →
       Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
-        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, lvRepr l, .plain⟩, ⟨true, b, off, c.size, false, false, lvRepr l, .plain⟩])) m₃
+        (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₃
   /-- The lvalue conversion of a non-volatile `nullptr_t` object (C23
   6.3.2.1p2): its value is `nullptr`, the type's only value (C23 6.2.5p23;
   `.int 0`, as the constant has it, `NullVal`). The object is read as an
@@ -2024,11 +2341,11 @@ format has no rule). -/
   conversion undefined (C23 7.21.2p3; `RedUB.nullptrAccess`). An unsettled
   side effect on the object in the designator's evaluation is undefined,
   as for `Red.load` (`WriteClash`, C17 6.5p2). -/
-  | loadNullptr {e cst fe ty p fp m b off m'} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
+  | loadNullptr {e cst fe ty p fp m b off m' rp} : e.ty.quals.volatile = false → e.ty.ty = .nullptr →
       m.Load (.int X.L.target.pointer.size false) X.L.target.pointer.align p b off m' (.int 0) →
-      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e, .plain⟩ →
-      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
-        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, lvRepr e, .plain⟩])) m'
+      ¬ WriteClash fp ⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKindAt m b off (.int X.L.target.pointer.size false) e⟩ →
+      Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
+        (.val (.int 0) (fp ++ [⟨false, b, off, X.L.target.pointer.size, false, false, MemberRepr m b off e, touchKindAt m b off (.int X.L.target.pointer.size false) e⟩])) m'
   /-- Simple assignment to a non-volatile `nullptr_t` object (C23
   6.5.16.1p2): the stored representation is that of a null pointer (C23
   7.21.2), stored as `Red.assign` stores a pointer (`Mem.Store`: dead, out
@@ -2037,9 +2354,9 @@ format has no rule). -/
   `nullptr`. -/
   | assignNullptr {l r ty p v f₁ f₂ m b off m'} : l.ty.quals.volatile = false → l.ty.ty = .nullptr →
       NullVal v → NoConflict [f₁, f₂] → m.Store .ptr X.L.target.pointer.align p (.ptr (.addr 0)) b off m' →
-      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, lvRepr l, .plain⟩ →
+      ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
-        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, lvRepr l, .plain⟩])) m'
+        (.val (.int 0) (f₁ ++ f₂ ++ [⟨true, b, off, Chunk.ptr.size, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m'
   /-- `==` and `!=` of two `nullptr_t` operands (C23 6.5.9p2, p7): both are
   `nullptr`, so `==` is 1 and `!=` is 0. (A `nullptr_t` operand compared
   with a pointer is converted to the pointer's type, `nullToPointer`, and
@@ -2063,9 +2380,9 @@ format has no rule). -/
   unsettled write to the field (`BFClash`:
   `s[s[0].a++].a` reads `s[0].a` unsequenced with its increment, C17
   6.5p2, 6.5.2.4p2). -/
-  | bfLoad {e cst fe ty x c i bty p fp m bf b o m₁ v} : bty.quals.volatile = false →
+  | bfLoad {e cst fe ty x c i bty p fp m bf b o m₁ v rp} : bty.quals.volatile = false →
       BFAt (X.L.comps X.act.unit) m c i p bf b o → ¬ BFClash fp bf b o → (m.commit p true).BFRead bf b o m₁ v →
-      Red X (.op (.conv .lvalue e cst fe) ty [.op (.bitField x c i) bty [.loc p fp]]) m
+      Red X (.op (.conv .lvalue e cst fe rp) ty [.op (.bitField x c i) bty [.loc p fp]]) m
         (.val v (fp ++ bfFoot bf false b o)) m₁
   /-- Simple assignment to a non-volatile bit-field (C17 6.5.16.1p2): the
   right operand, already converted to the field's declared type, is
@@ -2082,7 +2399,7 @@ format has no rule). -/
   pending write, not a read, so `s.a = s.a` is defined and `s.a = s.a++`
   is not). -/
   | bfAssign {l r ty x c i bty p v f₁ f₂ m bf b o blk m₁} : bty.quals.volatile = false →
-      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.isWritable →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.BFWritable bf o →
       (bfFromFloat r = true → bfWrap bf v = v) →
       NoConflict [f₁, f₂] → (m.commit p true).BFWrite bf b o v m₁ →
       ¬ BFClash (f₁ ++ f₂) bf b o →
@@ -2100,7 +2417,7 @@ format has no rule). -/
   and holds of the compiler, which stores some bits. Conflicts are as for
   `bfAssign`. -/
   | bfAssignIndet {l r ty x c i bty p v f₁ f₂ m bf b o blk x' m₁} : bty.quals.volatile = false →
-      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.isWritable →
+      BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk → blk.BFWritable bf o →
       bfIndetVal v = true → NoConflict [f₁, f₂] → bfWrap bf x' = x' → (m.commit p true).BFWrite bf b o x' m₁ →
       ¬ BFClash (f₁ ++ f₂) bf b o →
       Red X (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂]) m
@@ -2110,7 +2427,7 @@ format has no rule). -/
   field's width; the value is the field's value after the store. -/
   | bfCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a s w z m₃ z' m₄} :
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
-      blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
+      blk.BFWritable bf o → BFCompoundNoConflict f₁ bf b o f₂ →
       (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ (.int a) →
       arithIntOf k = some (s, w) → intArith op s w a y = some z →
       Conv X.L.target (X.L.prog X.act.unit) m₂ fc ct.ty l.ty.ty (.int z) m₃ (.int z') → m₃.BFWrite bf b o z' m₄ →
@@ -2131,7 +2448,7 @@ format has no rule). -/
   it (`RedUB.bfFcompoundBack`). -/
   | bfFCompound {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o blk m₁ v m₂ a f z m₃ z' m₄} :
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
-      blk.isWritable → BFCompoundNoConflict f₁ bf b o f₂ →
+      blk.BFWritable bf o → BFCompoundNoConflict f₁ bf b o f₂ →
       (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ a →
       arithFltOf X.L.target k = some f → FltArith f op a y z →
       Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ (.int z') → bfWrap bf z' = z' →
@@ -2144,7 +2461,7 @@ format has no rule). -/
   value. -/
   | bfIncDec {pre inc l k ct fe ty x c i bty p fp m bf b o blk m₁ v kl kc s w r m₂} :
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
-      blk.isWritable → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
+      blk.BFWritable bf o → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
       (m.commit p true).BFRead bf b o m₁ (.int v) →
       intArith (if inc then .add else .sub) s w (convInt X.L.target kc v) 1 = some r →
       m₁.BFWrite bf b o (convInt X.L.target kl r) m₂ →
@@ -2174,7 +2491,7 @@ format has no rule). -/
   V's, so the target must use it (`Target.vaList`; `CallStep.internalVa`
   makes no frame on another target either). -/
   | vaStart {args nm fe ty p fp m vf b off blk} : X.act.va = some vf →
-      m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → blk.isWritable →
+      m.Resolve (m.norm p) vaListSize 8 b off → m.blocks b = some blk → blk.WritableBytes off vaListSize →
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaStart args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
         (((m.commit p true).setAt b off (vaListBytes vf)).setLive b off true)
@@ -2184,15 +2501,21 @@ format has no rule). -/
   passed to a function that applies `va_arg` to it, it is to be passed to
   `va_end`, 7.16p3), or hold bytes that read as a `va_list` (`VaListGet`
   and `VaStarted`: a copy of one's bytes, a refinement); otherwise, as for one never
-  initialised, the behaviour is undefined (7.16.1.3p2). Its bytes become
-  indeterminate, so a later `va_arg` or `va_end`
-  on it, without a new `va_start` or `va_copy`, is undefined while its
-  bytes stay so (7.16.1.3p2: `va_end` may modify `ap` so that it is no
-  longer usable; character reads that pick each byte can rebuild a
-  usable list, a refinement, docs/C-SEMANTICS.md, *`va_end` and its read
-  consequences*, anchor `va-end-reads`). GCC's `va_end`
-  changes nothing; making the bytes indeterminate is the choice 7.16.1.3p2
-  allows. A function that returns without its `va_end` (undefined,
+  initialised, the behaviour is undefined (7.16.1.3p2). Its bytes stay
+  as they were, as GCC's `va_end` leaves them: the step clears the mark
+  and commits `p`'s resolution (`Mem.commit`, which may record an
+  ambiguous pointer's choice), and changes no byte. 7.16.1.3p2 lets `va_end` modify `ap` so that it is no longer
+  usable, and keeping the bytes is more defined than C17, which leaves
+  what a later read of them gives unstated (docs/C-SEMANTICS.md, anchor
+  `c17-1378-1`). A later `va_end`, `va_arg` or `va_copy` without a new
+  `va_start` or `va_copy` then applies its own rule to the memory as it
+  is then, as to any other: reading the bytes as a list (`VaListGet`, or
+  `VaListGetFp` for the SSE class) is a premise of `va_arg` and
+  `va_copy`, not their only one, and one of `va_end`'s two alternatives,
+  the other a set mark (with its object's resolution and writable bytes
+  either way). A `va_arg` also needs a next argument in a unit's area
+  (7.16.1.1p2; a slot of an environment's area may still be read,
+  `VaEnvArea`, docs/C-SEMANTICS.md, c17-55). A refinement. A function that returns without its `va_end` (undefined,
   7.16.1.3p2) is defined here, as with GCC: a refinement; so is a
   `va_end` in another function than its `va_start`'s (7.16.1p1 asks the
   same one), as `Mem.vaLive` is by location, not by activation, for a
@@ -2200,11 +2523,11 @@ format has no rule). -/
   `gp_offset` it left unwritten, or neither of whose pointers has
   provenance, has no step. -/
   | vaEnd {args nm fe ty p fp m b off blk} : m.Resolve (m.norm p) vaListSize 8 b off →
-      m.blocks b = some blk → blk.isWritable →
+      m.blocks b = some blk → blk.WritableBytes off vaListSize →
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, VaListGet m p b off m₁ gp ovf reg ∧ VaStarted ovf reg) →
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaEnd args nm fe) ty [.val (.ptr p) fp]) m (.val .void fp)
-        (((m.commit p true).setAt b off (List.replicate vaListSize .undef)).setLive b off false)
+        ((m.commit p true).setLive b off false)
   /-- `va_copy(dest, src)` (C11 7.16.1.2): `src` must hold bytes that
   read as a `va_list` (`VaListGet`: `gp_offset` an integer, and each
   pointer member a pointer or never written); otherwise, as for an
@@ -2223,7 +2546,7 @@ format has no rule). -/
   GCC. -/
   | vaCopy {args nm fe ty d s f₁ f₂ m bs os m₁ gp ovf reg sblk bd od dblk} : NoConflict [f₁, f₂] →
       VaListGet m s bs os m₁ gp ovf reg → m₁.blocks bs = some sblk →
-      m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.isWritable →
+      m₁.Resolve (m₁.norm d) vaListSize 8 bd od → m₁.blocks bd = some dblk → dblk.WritableBytes od vaListSize →
       X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) f₁, .val (.ptr s) f₂]) m (.val .void (f₁ ++ f₂))
         (((m₁.commit d true).setAt bd od (Mem.getBytes sblk os vaListSize)).setLive bd od true)
@@ -2262,12 +2585,12 @@ format has no rule). -/
   started; the units' `va_start` leaves it pointing at a register save
   area, and `va_copy` preserves the source's bytes): `Mem.PtrAdd` has no step from an address. -/
   | vaArgReg {ap ty p fp m b off m₁ gp ovf reg w c bo oo q bq oq m₂ v u t sf blk} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → gp + 8 * w ≤ vaGpEnd →
       m₁.PtrAdd (m₁.norm reg) gp q → (m₁.commitAdd reg gp).Load c 8 q bq oq m₂ v →
       ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →
-      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      m₂.blocks b = some blk → blk.WritableBytes off 4 → X.L.target.vaList = .sysvX86_64 →
       (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →
         VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
@@ -2284,18 +2607,18 @@ format has no rule). -/
   (`VaCursor`), and the read commits it there, as an access does
   (`Mem.commit`). The slot and type checks are `vaArgReg`'s. -/
   | vaArgOvf {ap ty p fp m b off m₁ gp ovf reg w c bo oo blo o' bq oq m₂ v u t sf blk} :
-      vaWords X.L.target ty.ty = some w → chunkOf X.L.target ty.ty = some c →
+      vaWords X.L.target ty.ty = some w → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGet m p b off m₁ gp ovf reg → vaGpEnd < gp + 8 * w →
       VaCursor m₁ ovf bo oo →
       m₁.blocks bo = some blo → (w = 2 → 16 ∣ blo.align ∨ blo.addr.isSome) →
       o' = vaOvfOff blo w oo →
-      (m₁.commit ovf true).Load c 8 (.blk bo o') bq oq m₂ v →
+      (m₁.commit ovf true).Load c 8 (.blk bo o' .whole) bq oq m₂ v →
       ((m₂.vaSlots bq oq = some (u, t, gp, sf, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
-      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →
       (∀ u' t' gp' fp' bo' oo', m₂.vaSlots bq oq = some (u', t', gp', fp', bo', oo') →
         VaShape X.act m ty.ty t') →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
-        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w))))
+        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (o' + 8 * w) .whole)))
   /-- `va_arg(ap, T)` for `T` of the SSE class (`double` or `float`;
   `vaClass`), from the register save area, as the psABI's algorithm
   reads it (§3.5.7): with `fp_offset`, read as an `unsigned int` at
@@ -2319,12 +2642,12 @@ format has no rule). -/
   by the block's owner: writes into an area the units own leave its
   records in force), at any type of the class. -/
   | vaArgSse {ap ty p fp m b off m₁ fo ovf reg c q bq oq m₂ v u t sg bo oo blk} :
-      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGetFp m p b off m₁ fo ovf reg → fo + 16 ≤ vaFpEnd →
       m₁.PtrAdd (m₁.norm reg) fo q → (m₁.commitAdd reg fo).Load c 8 q bq oq m₂ v →
       ((VaCursor m₁ ovf bo oo ∧ m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧
           VaArgOK X.L u t X.act.unit ty.ty v) ∨ VaEnvArea m₁ bq) →
-      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      m₂.blocks b = some blk → blk.WritableBytes (off + 4) 4 → X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
         (m₂.setAt b (off + 4) ((bytesOfInt 4 (fo + 16)).map .int))
   /-- `va_arg(ap, T)` for `T` of the SSE class from the overflow area,
@@ -2334,15 +2657,15 @@ format has no rule). -/
   `overflow_arg_area` must name an area (`VaCursor`) even for an
   environment-owned one, as it is the address read. -/
   | vaArgSseOvf {ap ty p fp m b off m₁ fo ovf reg c bo oo bq oq m₂ v u t sg blk} :
-      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target ty.ty = some c →
+      vaClass X.L.target ty.ty = some .sse → chunkOf X.L.target (X.L.enums X.act.unit) ty.ty = some c →
       VaListGetFp m p b off m₁ fo ovf reg → vaFpEnd < fo + 16 →
       VaCursor m₁ ovf bo oo →
-      (m₁.commit ovf true).Load c 8 (.blk bo oo) bq oq m₂ v →
+      (m₁.commit ovf true).Load c 8 (.blk bo oo .whole) bq oq m₂ v →
       ((m₂.vaSlots bq oq = some (u, t, sg, fo, bo, oo) ∧ VaArgOK X.L u t X.act.unit ty.ty v) ∨
         VaEnvArea m₁ bq) →
-      m₂.blocks b = some blk → blk.isWritable → X.L.target.vaList = .sysvX86_64 →
+      m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → X.L.target.vaList = .sysvX86_64 →
       Red X (.op (.vaArg ap) ty [.val (.ptr p) fp]) m (.val v fp)
-        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (oo + 8))))
+        (m₂.setAt b (off + 8) (ptrFrags (.blk bo (oo + 8) .whole)))
 
   -- Structures and unions as values (milestone 4, the ABI step).
   /-- Lvalue conversion of a structure or union (C11 6.3.2.1p2): its
@@ -2350,35 +2673,38 @@ format has no rule). -/
   included (6.2.6.1p6). Undefined if the access is: a dead object, out of
   bounds, misaligned for the type, empty provenance. An object with a
   volatile part (`VolIn`) is left out. The footprint reads its bits
-  (`aggBits`), then its bytes (`aggTouches`), last, where `aggSrc` finds
-  them. Undefined too if the designator's evaluation has a side effect on
+  (`aggBitsAt`, as `aggBits`), then its bytes (`aggTouchesAt`, as
+  `aggTouches`), last, where `aggSrc` finds them; through an lvalue that
+  is not rooted, those on bytes a union's members share are
+  `TouchKind.opaque` (`aggKindAt`) and conflict with nothing. Undefined too if the designator's evaluation has a side effect on
   the object that is not settled (`WriteClash`, C17 6.5p2, as for
   `Red.load`: `s[s[0].x++]`). -/
-  | loadAgg {e cst fe ty p fp m c n al b off m' bs} : e.ty.quals.volatile = false →
+  | loadAgg {e cst fe ty p fp m c n al b off m' bs rp} : e.ty.quals.volatile = false →
       ¬ VolIn (X.L.comps X.act.unit) e.ty → e.ty.ty = .composite c →
-      objSize X.L.target (X.L.comps X.act.unit) e.ty.ty = some n →
-      objAlign X.L.target (X.L.comps X.act.unit) e.ty.ty = some al → m.LoadAgg n al p b off m' bs →
-      (∀ t ∈ aggBits b off n ++ aggTouches false b off n, ¬ WriteClash fp t) →
-      Red X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
-        (.val (.agg bs) (fp ++ aggBits b off n ++ aggTouches false b off n)) m'
+      objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) e.ty.ty = some n →
+      objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) e.ty.ty = some al → m.LoadAgg n al p b off m' bs →
+      (∀ t ∈ aggBitsAt m e false b off n ++ aggTouchesAt m e false b off n, ¬ WriteClash fp t) →
+      Red X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
+        (.val (.agg bs) (fp ++ aggBitsAt m e false b off n ++ aggTouchesAt m e false b off n)) m'
   /-- Simple assignment of a structure or union (C11 6.5.16.1p2): store
   the right operand's bytes, its padding bytes taking unspecified values
   (`PadStore`, 6.2.6.1p6; `Mem.StoreAgg`); the value is the stored
   value. Undefined as for a scalar assignment (the store, unsequenced
-  side effects on any member, a bit-field's by its bits, `aggBits`:
-  `a[a[0].b++] = t`), and if the value is read from an object
+  side effects on any member, a bit-field's by its bits, `aggBitsAt`:
+  `a[a[0].b++] = t`; opaque ones, `aggKindAt`, clash with nothing), and if the value is read from an object
   that overlaps the left one inexactly (`AggSrcOverlap`, 6.5.16.1p3).
-  The footprint writes the object's bits (`aggBitWrites`), then its bytes
-  (`aggTouches`), last. -/
+  The footprint writes the object's bits (`aggBitsAt`, as
+  `aggBitWrites`), then its bytes (`aggTouchesAt`, as `aggTouches`), last,
+  opaque as for `Red.loadAgg`. -/
   | assignAgg {l r ty p bs bs' f₁ f₂ m c n al b off m'} : l.ty.quals.volatile = false →
       ¬ VolIn (X.L.comps X.act.unit) l.ty → l.ty.ty = .composite c →
-      objSize X.L.target (X.L.comps X.act.unit) l.ty.ty = some n →
-      objAlign X.L.target (X.L.comps X.act.unit) l.ty.ty = some al → NoConflict [f₁, f₂] →
-      PadStore X.L.target (X.L.comps X.act.unit) l.ty.ty bs bs' →
-      m.StoreAgg n al p bs' b off m' → (∀ t ∈ aggBits b off n ++ aggTouches true b off n, ¬ WriteClash (f₁ ++ f₂) t) →
+      objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) l.ty.ty = some n →
+      objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) l.ty.ty = some al → NoConflict [f₁, f₂] →
+      PadStore X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) l.ty.ty bs bs' →
+      m.StoreAgg n al p bs' b off m' → (∀ t ∈ aggBitsAt m l false b off n ++ aggTouchesAt m l true b off n, ¬ WriteClash (f₁ ++ f₂) t) →
       ¬ AggSrcOverlap f₂ b off n →
       Red X (.op (.assign l r) ty [.loc p f₁, .val (.agg bs) f₂]) m
-        (.val (.agg bs') (f₁ ++ f₂ ++ aggBitWrites b off n ++ aggTouches true b off n)) m'
+        (.val (.agg bs') (f₁ ++ f₂ ++ aggBitsAt m l true b off n ++ aggTouchesAt m l true b off n)) m'
   /-- A member of a structure or union value that is not an lvalue (C11
   6.5.2.3p3: `f().x`), of scalar type: its bytes in the value, read as
   the member's type (`Mem.Decode`, as `Mem.Load` reads them). A volatile
@@ -2386,7 +2712,7 @@ format has no rule). -/
   selecting it from a computed value reads no volatile object, so no
   event. -/
   | memberVal {e c i ty bs fp m mb ch al m' v} : memberOf (X.L.comps X.act.unit) c i = some mb →
-      mb.bitField = none → accessOf X.L.target mb.type = some (ch, al) →
+      mb.bitField = none → accessOf X.L.target (X.L.enums X.act.unit) mb.type = some (ch, al) →
       mb.offset + ch.size ≤ bs.length → Mem.Decode m ch ((bs.drop mb.offset).take ch.size) m' v →
       Red X (.op (.member e c i) ty [.val (.agg bs) fp]) m (.val v fp) m'
   /-- A member of structure or union type of a structure or union value
@@ -2399,7 +2725,7 @@ volatile object (6.5.2.3p3), so `f().inner.x` steps when `inner` also
 has a volatile member. -/
   | memberValAgg {e c i ty bs fp m mb c' n g} : memberOf (X.L.comps X.act.unit) c i = some mb →
       mb.bitField = none → mb.type.ty = .composite c' →
-      objSize X.L.target (X.L.comps X.act.unit) mb.type.ty = some n → mb.offset + n ≤ bs.length →
+      objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) mb.type.ty = some n → mb.offset + n ≤ bs.length →
       TmpFp (X.L.comps X.act.unit) (.composite c) g →
       Red X (.op (.member e c i) ty [.val (.agg bs) fp]) m
         (.val (.agg ((bs.drop mb.offset).take n)) (memberFp fp bs.length mb.offset n ++ g)) m
@@ -2411,9 +2737,9 @@ has a volatile member. -/
   `?:` and `,` (`Red.valR`): `u.dst = (struct S)u.src` is defined when the
   two overlap inexactly. The missing value of a call that reached the `}`
   of a non-`void` function has no rule (undefined, 6.9.1p12). -/
-  | castAgg {e cst fe ty bs fp m c g} : e.ty.ty = .composite c → ty.ty = .composite c →
+  | castAgg {e cst fe ty bs fp m c g rp} : e.ty.ty = .composite c → ty.ty = .composite c →
       TmpFp (X.L.comps X.act.unit) (.composite c) g →
-      Red X (.op (.conv .cast e cst fe) ty [.val (.agg bs) fp]) m (.val (.agg bs) (fp ++ g)) m
+      Red X (.op (.conv .cast e cst fe rp) ty [.val (.agg bs) fp]) m (.val (.agg bs) (fp ++ g)) m
   /- Evaluation order (docs/C-SEMANTICS.md, *Deferred stores and early
   reads*). C17 orders the store of an assignment or of `++`/`--` only
   after the value computations of its operands (6.5.16p3, 6.5.2.4p2) and
@@ -2476,16 +2802,16 @@ has a volatile member. -/
   compound steps (`compoundHeld`). The read must leave the memory as it
   is (`m₁ = m`: it exposes no object, records no dead block's address,
   `Mem.RevealDead`, commits no ambiguous pointer and picks no byte,
-  `Mem.LoadChar.pick`; the premise is on the current memory, so a read
+  `Mem.LoadChar.pick`, `Mem.LoadV.wide`; the premise is on the current memory, so a read
   that changes it now may be held later, once it no longer does); a
   read that would change it is made when the compound steps, so no
   order joins an early read's value to a late read's effects (and a
-  character read of an indeterminate (`.undef`) byte is not held as `.undef` while
-  the right operand picks it: `a[0] += a[0]` reads one byte). Bytes read as a pointer are held only
+  read of an indeterminate (`.undef`) byte is not held as indeterminate while
+  the right operand picks it: `a[0] += a[0]`, of a character array, reads one byte). Bytes read as a pointer are held only
   when they are a pointer copied whole (`heldBytes`): the conversion of
   an integer's bytes to a pointer depends on when it is made. -/
   | compoundRead {n ty p f₁ r m l c al b off m₁ x blk bs} : compoundLhs n = some l →
-      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) →
+      l.ty.quals.volatile = false → accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) →
       r.done = none → r.earlyOk true = true → ¬ CallReadyIn r → m.LoadV c al p b off m₁ x → m₁ = m →
       m.blocks b = some blk →
       heldBytes c (Mem.getBytes blk off c.size) = some bs →
@@ -2497,7 +2823,7 @@ has a volatile member. -/
   deferred, by `defer` of this step, which puts back the bytes the
   object holds now). -/
   | compoundHeld {n ty p f₁ y f₂ bs m l c al b off blk v fp m'} : compoundLhs n = some l →
-      accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
       Red X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) (.val v fp) m' →
       Red X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m (.val v fp) m'
   /-- A held read is given up (it had no effect) when the right operand
@@ -2506,21 +2832,6 @@ has a volatile member. -/
   `compoundRead` needs no call ready, so the two do not alternate. -/
   | compoundDrop {n ty k₀ r bs m l} : compoundLhs n = some l → CallReadyIn r →
       Red X (.op n ty [k₀, r, .val (.agg bs) []]) m (.op n ty [k₀, r]) m
-  -- Enumerated types and the floating types (docs/C-SEMANTICS.md,
-  -- *Enumerated types and the floating types*).
-  /-- A conversion between an enumerated type and a floating type (C17
-  6.3.1.4; an enumerated type is an integer type, 6.2.5p17): the
-  conversion between the enumerated type's compatible
-  integer type (6.7.2.2p4, `enumCompat`) and the floating type, by
-  `Conv` (`intToFlt`, `fltToInt`, `wideToFlt`, `fltToWide`): from the
-  enumerated type rounded to nearest, ties to even, as GCC; to it
-  truncated toward zero, undefined when the truncated value is not in the
-  compatible type's range, and for a NaN or an infinity (no result;
-  `RedUB.enumFlt`). `float f = e;`, `(double)e`, `enum E e = 2.9;`,
-  `(enum E)d`. The kinds are those of `Conv`'s floating rules. -/
-  | convEnumFlt {k e cst fe ty v fp m m' v' s d} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
-      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) → Conv X.L.target (X.L.prog X.act.unit) m k s d v m' v' →
-      Red X (.op (.conv k e cst fe) ty [.val v fp]) m (.val v' fp) m'
 
   -- Variable length arrays and `alloca` (docs/C-SEMANTICS.md, *Variable
   -- length arrays and `alloca`*).
@@ -2558,7 +2869,7 @@ has a volatile member. -/
   (`vmPtrCompound`) as if the object held the bytes read, as
   `compoundHeld` has it for `ptrCompound`. -/
   | vmCompoundHeld {l i e sub ty p f₁ y f₂ bs sz f₃ m c al b off blk v fp m'} :
-      accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
       Red X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val y f₂, .val (.int sz) f₃])
         (m.update b (Mem.setBytes blk off bs)) (.val v fp) m' →
       Red X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val y f₂, .val (.agg bs) [], .val (.int sz) f₃]) m
@@ -2575,8 +2886,8 @@ has a volatile member. -/
   model: the bound object is a `size_t`) or that is indeterminate (the
   model asks an integer value) has no step: undefined (`NodeInSlice`). -/
   | vlaBoundL {x size rest ty n fp m b lv kb c al m'} : X.act.locals x = some b → X.act.localVar x = some lv →
-      0 < n → lv.type.ty = .int kb → InRange X.L.target kb n → accessOf X.L.target lv.type = some (c, al) →
-      m.Initialise c al (.blk b 0) (.int (convInt X.L.target kb n)) b 0 m' →
+      0 < n → lv.type.ty = .int kb → InRange X.L.target kb n → accessOf X.L.target (X.L.enums X.act.unit) lv.type = some (c, al) →
+      m.Initialise c al (.blk b 0 .whole) (.int (convInt X.L.target kb n)) b 0 m' →
       Red X (.op (.vlaBoundExpr x size rest) ty [.val (.int n) fp]) m
         (.seqd (.vlaBoundExpr x size rest) ty fp.settle (.src rest)) m'
   /-- The value of a `vlaBoundExpr`: that of its `rest`, as for the second
@@ -2586,12 +2897,12 @@ has a volatile member. -/
   (`frontend_vla_lit_shape`). -/
   | vlaBoundR {x size rest ty fp v fp' m g} : TmpFp (X.L.comps X.act.unit) ty.ty g →
       Red X (.seqd (.vlaBoundExpr x size rest) ty fp (.val v fp')) m (.val v (fp ++ fp' ++ g)) m
-  /-- Start evaluating a call of `__builtin_alloca` in a unit elaborated
-  with its declaration (`IsAlloca`): its argument, the size, is
-  evaluated; the allocation is `Step.alloca`. -/
-  | allocaUnfold {args nm fe ty cat loc m P} : X.L.units[X.act.unit]? = some P → IsAlloca P nm →
-      Red X (.src (.mk (.builtin .embedder args nm fe) ty cat loc)) m
-        (.op (.builtin .embedder args nm fe) ty (args.toList.map .src)) m
+  /-- Start evaluating a call of `__builtin_alloca` (`IsAlloca`,
+  lean-c-frontend#365's node): its argument, the size, is evaluated; the
+  allocation is `Step.alloca`. -/
+  | allocaUnfold {b args nm fe ty cat loc m} : IsAlloca b →
+      Red X (.src (.mk (.builtin b args nm fe) ty cat loc)) m
+        (.op (.builtin b args nm fe) ty (args.toList.map .src)) m
   /-- `sizeof` of a variable length array type (C11 6.5.3.4p2: the operand
   is evaluated and the result is not an integer constant): the value of
   the frontend's canonical size expression, which reads the saved bounds
@@ -2603,8 +2914,9 @@ has a volatile member. -/
   array (C11 6.5.6p8), scaled by the element size computed at run time
   (the third operand, from the saved bounds): as `ptrAdd`, defined in the
   object and one past its end, undefined beyond. A pointer one past the
-  end of the whole block is not dereferenced or decayed (`Mem.Resolve`,
-  `arrayExtent`); one past the end of an inner array that the block
+  end of the whole block is not dereferenced, nor decayed where the
+  decay asks a positive extent (`Mem.Resolve`, `decayExtent`: the GNU
+  `int[0][n]` with no saved bound asks none); one past the end of an inner array that the block
   extends beyond (`a[0] + 2` in `int a[2][2][n]`) may decay, as the
   bounds are the whole object's (docs/C-SEMANTICS.md, *Known
   imprecisions*). The stride is the computed `size_t` value, wrapped or
@@ -2632,47 +2944,47 @@ has a volatile member. -/
   scaled by the element size computed at run time (the third operand,
   `Red.vmCompoundStride`), as `vmPtrAdd` scales. -/
   | vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, lvRepr l, .plain⟩ f₂ →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂ →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if sub then -n else n) * sz) q' →
       (m₁.commitAdd q ((if sub then -n else n) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩ →
+      ¬ WriteClash (f₁ ++ f₂ ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩])) m₂
+        (.val (.ptr q') (f₁ ++ f₂ ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂
   /-- `++`/`--` on a pointer to a variable length array (C11 6.5.2.4,
   6.5.3.1, 6.5.6p8): as `ptrIncDec`, scaled by the element size computed
   at run time (the second operand, `Red.vmIncDecStride`). -/
   | vmPtrIncDec {pre inc l e ty p sz fp f₃ m al b off m₁ q q' m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (.ptr, al) →
-      m.Load .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) →
+      m.LoadV .ptr al p b off m₁ (.ptr q) → m₁.PtrAdd (m₁.norm q) ((if inc then 1 else -1) * sz) q' →
       (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ →
-      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩ →
+      ¬ WriteClash (fp ++ f₃) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.vmPtrIncDec pre inc l e) ty [.loc p fp, .val (.int sz) f₃]) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, lvRepr l, .plain⟩])) m₂
+        (.val (.ptr (if pre then q' else q)) (fp ++ f₃ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂
 
 /-- A bit-field access with its operands evaluated, of a non-volatile
 bit-field of an integer type (`Red.bfLoad`, `bfAssign`, `bfCompound`,
 `bfIncDec`, `bfFCompound`, with the types `NodeInSlice` asks of their
 ordinary counterparts, so `FltCompoundInSlice` for a floating
 computation type, on target `T`). One with no step is undefined (`RedUB.bitField`). -/
-inductive BFRedex (T : Target) : RExpr → Prop
-  | load {e cst fe ty x c i bty p fp k} : bty.quals.volatile = false → bty.ty = .int k →
-      BFRedex T (.op (.conv .lvalue e cst fe) ty [.op (.bitField x c i) bty [.loc p fp]])
+inductive BFRedex (T : Target) (es : Array EnumInfo) : RExpr → Prop
+  | load {e cst fe ty x c i bty p fp k rp} : bty.quals.volatile = false → bty.ty = .int k →
+      BFRedex T es (.op (.conv .lvalue e cst fe rp) ty [.op (.bitField x c i) bty [.loc p fp]])
   | assign {l r ty x c i bty p f₁ v f₂ k} : bty.quals.volatile = false → bty.ty = .int k →
-      BFRedex T (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
+      BFRedex T es (.op (.assign l r) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
   | compound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
       (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) → (∃ kc, ct.ty = .int kc) →
-      BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
+      BFRedex T es (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
   | incDec {pre inc l k ct fe ty x c i bty p fp kb} : bty.quals.volatile = false → bty.ty = .int kb →
       (arithIntOf k).isSome → (∃ kl, l.ty.ty = .int kl) → (∃ kc, ct.ty = .int kc) →
-      BFRedex T (.op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc p fp]])
+      BFRedex T es (.op (.incDec pre inc l k ct fe) ty [.op (.bitField x c i) bty [.loc p fp]])
   | fcompound {op k l r ct tc fc fe ty x c i bty p f₁ v f₂ kb} : bty.quals.volatile = false → bty.ty = .int kb →
-      FltCompoundInSlice T op k l.ty.ty ct.ty tc fc →
-      BFRedex T (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
+      FltCompoundInSlice T es op k l.ty.ty ct.ty tc fc →
+      BFRedex T es (.op (.compoundAssign op k l r ct tc fc fe) ty [.op (.bitField x c i) bty [.loc p f₁], .val v f₂])
 /-- The nodes of the slice, with the types the slice covers. -/
-def NodeInSlice (T : Target) : ExprNode → QualType → Prop
-  | .conv .lvalue e _ _, _ => e.ty.quals.volatile = false ∧ (accessOf T e.ty).isSome
+def NodeInSlice (T : Target) (es : Array EnumInfo) : ExprNode → QualType → Prop
+  | .conv .lvalue e _ _ _, _ => e.ty.quals.volatile = false ∧ (accessOf T es e.ty).isSome
   | .conv .functionDecay .., _ | .conv .arrayDecay .., _ => True
-  | .conv k e _ _, ty => ConvInSlice T k e.ty.ty ty.ty
+  | .conv k e _ _ _, ty => ConvInSlice T es k e.ty.ty ty.ty
   | .unary o k _, _ => (arithIntOf k).isSome ∨ (o = .neg ∧ (arithFltOf T k).isSome) ∨
       (o = .neg ∧ (cplxArithOf T k).isSome)
   | .arith o k _ b _, _ => (arithIntOf k).isSome ∨ ((fltBinOp o).isSome ∧ (arithFltOf T k).isSome) ∨
@@ -2696,7 +3008,7 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- An overflow-checking builtin storing to a non-volatile integer object
   -- (`Red.overflow`).
   | .builtin (.overflow _) args _ _, _ =>
-      ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T pq).isSome
+      ∃ k pq, ovfTarget args.toList = some (k, pq) ∧ pq.quals.volatile = false ∧ (accessOf T es pq).isSome
   -- builtins2: an overflow predicate (`Red.overflowP`).
   | .builtin (.overflowP ..) .., _ => True
   -- builtins2: `__builtin_fabs` on `double` (`Red.fltBuiltin`). Not
@@ -2712,22 +3024,22 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- the INTEGER or SSE class (`vaClass`; `Red.vaStart` ... `Red.vaArgSseOvf`), on a target
   -- with System V's `va_list` (the rules' layout; AAPCS64's is not modelled).
   | .builtin .vaStart .., _ | .builtin .vaEnd .., _ | .builtin .vaCopy .., _ => T.vaList = .sysvX86_64
-  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaClass T ty.ty).isSome ∧ (chunkOf T ty.ty).isSome
+  | .vaArg _, ty => T.vaList = .sysvX86_64 ∧ (vaClass T ty.ty).isSome ∧ (chunkOf T es ty.ty).isSome
   | .builtin b .., _ => bitWidthOk b = true
   | .member e _ _, _ => e.cat = .lvalue
   | .assign l _, _ | .ptrCompoundAssign l .., _ | .ptrIncDec _ _ l _, _ =>
-      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome
+      l.ty.quals.volatile = false ∧ (accessOf T es l.ty).isSome
   | .compoundAssign o k l _ ct tc fc _, _ =>
-      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (((arithIntOf k).isSome ∧
-        (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltCompoundInSlice T o k l.ty.ty ct.ty tc fc)
+      l.ty.quals.volatile = false ∧ (accessOf T es l.ty).isSome ∧ (((arithIntOf k).isSome ∧
+        (∃ kl, intKindIn es l.ty.ty = some kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltCompoundInSlice T es o k l.ty.ty ct.ty tc fc)
   | .incDec _ _ l k ct _, _ =>
-      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (((arithIntOf k).isSome ∧
-        (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltIncDecInSlice T k l.ty.ty ct.ty)
+      l.ty.quals.volatile = false ∧ (accessOf T es l.ty).isSome ∧ (((arithIntOf k).isSome ∧
+        (∃ kl, intKindIn es l.ty.ty = some kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltIncDecInSlice T k l.ty.ty ct.ty)
   -- GNU `i += p` on a non-volatile integer object and a pointer to an
   -- object (`Red.intPtrAdd`). GNU's arithmetic on a function pointer (as
   -- if of size 1, `i += &g`) has no rule: outside the slice, stuck.
   | .intPtrAddAssign l r _ fc, _ =>
-      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome ∧ (∃ kl, l.ty.ty = .int kl) ∧
+      l.ty.quals.volatile = false ∧ (accessOf T es l.ty).isSome ∧ (∃ kl, l.ty.ty = .int kl) ∧
         (fc = .pointerToInt ∨ fc = .toBool) ∧ ∃ q, r.ty.ty = .pointer q ∧ ∀ f, q.ty ≠ .function f
   -- Variable length arrays (`Red.vlaSizeof`, `Red.vmPtrAdd`,
   -- `Red.vmPtrDiff`, `Red.vlaBoundL`; with no step they are undefined).
@@ -2735,14 +3047,14 @@ def NodeInSlice (T : Target) : ExprNode → QualType → Prop
   -- `Red.vmPtrCompound` and `Red.vmPtrIncDec`, of a non-volatile pointer
   -- object (a volatile one is `VolRMW`'s).
   | .vmPtrCompoundAssign l .., _ | .vmPtrIncDec _ _ l _, _ =>
-      l.ty.quals.volatile = false ∧ (accessOf T l.ty).isSome
+      l.ty.quals.volatile = false ∧ (accessOf T es l.ty).isSome
   | _, _ => False
 
 /-- A redex of the slice with every operand evaluated. If it has no `Red`
 step, it is undefined behaviour (`Step.exprUB`). Calls are not
 included: their rules are the state's. -/
-def RedInSlice (T : Target) : RExpr → Prop
-  | .op n ty kids => (∀ k ∈ kids, k.done.isSome) ∧ NodeInSlice T n ty
+def RedInSlice (T : Target) (es : Array EnumInfo) : RExpr → Prop
+  | .op n ty kids => (∀ k ∈ kids, k.done.isSome) ∧ NodeInSlice T es n ty
   | .seqd _ _ _ k => k.done.isSome
   -- Evaluation order: a pending store with no step (`Red.pendFire`: its
   -- object is dead) is undefined.
@@ -2755,7 +3067,7 @@ dead, out-of-bounds, misaligned or read-only object, conflicting
 operands) is undefined (`RedUB.nullptrAccess`). `NodeInSlice` does not
 cover them: `nullptr_t` has no access chunk (`accessOf`). -/
 def NullptrRedex : RExpr → Prop
-  | .op (.conv .lvalue e _ _) _ [.loc _ _] => e.ty.quals.volatile = false ∧ e.ty.ty = .nullptr
+  | .op (.conv .lvalue e _ _ _) _ [.loc _ _] => e.ty.quals.volatile = false ∧ e.ty.ty = .nullptr
   | .op (.assign l _) _ [.loc _ _, .val _ _] => l.ty.quals.volatile = false ∧ l.ty.ty = .nullptr
   | _ => False
 
@@ -2765,10 +3077,10 @@ def NullptrRedex : RExpr → Prop
 lvalue of type `t`: `accessOf`'s, and for `nullptr_t`, which has no
 access chunk, those `Red.loadNullptr` and `Red.assignNullptr` use (a
 pointer's). -/
-def volAccessOf (T : Target) (t : QualType) : Option (Chunk × Nat) :=
+def volAccessOf (T : Target) (es : Array EnumInfo) (t : QualType) : Option (Chunk × Nat) :=
   match t.ty with
   | .nullptr => some (.int T.pointer.size false, T.pointer.align)
-  | _ => accessOf T t
+  | _ => accessOf T es t
 
 /-- `q` is a pointer type. -/
 def isPtrTy : QualType → Bool
@@ -2892,12 +3204,12 @@ def addrObjP (pd : Option QualType) : Ast.Expr → Option Ast.Expr
     else addrObjP pd p
   | .mk (.addrOf e) ty _ _ =>
     if pendKeeps pd ty || (ptrToComp ty && !pd.any ptrToComp) then some e else none
-  | .mk (.conv .arrayDecay e _ _) ty _ _ =>
+  | .mk (.conv .arrayDecay e _ _ _) ty _ _ =>
     if pendKeeps pd ty || (ptrToComp ty && !pd.any ptrToComp) then some e else none
   | .mk (.ptrAdd p _ _ _) ty _ _ =>
     if pd.isSome && (ptrToVoid ty || ptrToChar ty) then addrObjP pd p
     else if pendKeeps pd ty then addrObjP none p else none
-  | .mk (.conv _ e _ _) ty _ _ =>
+  | .mk (.conv _ e _ _ _) ty _ _ =>
     if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && (samePointee e.ty T || signPointee e.ty T) then addrObjP none e
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid e.ty || ptrToChar e.ty) then addrObjP pd e
     else if pd.isSome && samePointee e.ty ty then addrObjP pd e
@@ -2919,7 +3231,7 @@ operand's expression points to, `addrObj`, so `&u.i` stores to `u.i`). The
 access is volatile when that type is (`VolRedex`), and ordinary
 otherwise. -/
 def accessed : RExpr → Option (Ptr × QualType × Option Ast.Expr)
-  | .op (.conv .lvalue e _ _) _ [.loc p _] => some (p, e.ty, some e)
+  | .op (.conv .lvalue e _ _ _) _ [.loc p _] => some (p, e.ty, some e)
   | .op (.assign l _) _ [.loc p _, .val _ _]
   | .op (.compoundAssign _ _ l _ _ _ _ _) _ [.loc p _, .val _ _]
   | .op (.ptrCompoundAssign l _ _ _) _ [.loc p _, .val _ _]
@@ -2939,7 +3251,7 @@ evaluated, as its `Red` rule (`bfLoad`, `bfAssign`, `bfCompound`,
 member `i` of entry `c`, the bit-field lvalue's type and the designator
 of `x`'s object. -/
 def bfAccessed : RExpr → Option (Ast.Expr × CompositeId × Nat × QualType × Ptr)
-  | .op (.conv .lvalue _ _ _) _ [.op (.bitField x c i) bty [.loc p _]]
+  | .op (.conv .lvalue _ _ _ _) _ [.op (.bitField x c i) bty [.loc p _]]
   | .op (.assign _ _) _ [.op (.bitField x c i) bty [.loc p _], .val _ _]
   | .op (.compoundAssign _ _ _ _ _ _ _ _) _ [.op (.bitField x c i) bty [.loc p _], .val _ _]
   | .op (.incDec _ _ _ _ _ _) _ [.op (.bitField x c i) bty [.loc p _]] => some (x, c, i, bty, p)
@@ -2976,14 +3288,14 @@ def constVal (T : Target) : Ast.Expr → Option Int
   | .mk (.intConst v) _ _ _ => some v
   | .mk (.sizeofType _ n _) _ _ _ => some n
   | .mk (.alignofType _ n _) _ _ _ => some n
-  | .mk (.conv ck (.mk (.floatConst n) (.mk (.float fk) _ _) _ _) _ _) (.mk (.int ik) _ _) _ _ =>
+  | .mk (.conv ck (.mk (.floatConst n) (.mk (.float fk) _ _) _ _) _ _ _) (.mk (.int ik) _ _) _ _ =>
     match fltFmt T fk with
     | some f =>
       if ik = .bool then (fltConst f n).bind fltTruth |>.map fun t => if t then 1 else 0
       else if 64 < T.intWidth ik && !(ck == .assign || ck == .cast) then none
       else (fltConst f n).bind (fltToInt T ik f)
     | none => none
-  | .mk (.conv _ e _ _) (.mk (.int ik) _ _) _ _ => (constVal T e).map (convInt T ik)
+  | .mk (.conv _ e _ _ _) (.mk (.int ik) _ _) _ _ => (constVal T e).map (convInt T ik)
   | .mk (.arith o k a b _) _ _ _ =>
     match arithIntOf k, constVal T a, constVal T b with
     | some (sg, w), some x, some y => intArith o sg w x y
@@ -3030,16 +3342,6 @@ def natIdx : Option Int → Option Nat
 that is not negative; `none` for any other index. -/
 def constIdx (T : Target) (sub : Bool) (k : Ast.Expr) : Option Nat := natIdx (constOff T sub k)
 
-/-- The size of an object of type `t` that `namedObj` designates: its
-`typeSize`, and for an enumerated type complete in the activation's
-unit, that of its compatible integer type (C17 6.7.2.2p4), which
-`typeSize` does not give (it has no enum table). -/
-def nameSize (X : Ctx) : QualType → Option Nat
-  | .mk (.enum i) _ _ =>
-    ((X.L.enums X.act.unit)[i]?).bind fun d => if d.complete then some (X.L.target.intLayout d.compatible).size else none
-  | .mk (.array e (.fixed n)) _ _ => (nameSize X e).map (n * ·)
-  | t => typeSize X.L.target (X.L.comps X.act.unit) t
-
 /-- The instance of an element of an array of `el` that an access at
 offset `off` falls in, from where the array's instance is (`loc`):
 element `k` if `idx = some k` (a constant index, or `*a`, element 0);
@@ -3051,7 +3353,7 @@ offset. -/
 def elemLoc (X : Ctx) (el : QualType) (idx : Option Nat)
     (loc : Nat → Option (Nat × Option Nat)) (off : Nat) : Option (Nat × Option Nat) :=
   (loc off).bind fun (lo, hi) =>
-    match nameSize X el with
+    match typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) el with
     | some sz =>
       let s := match idx with
         | some k => lo + k * sz
@@ -3147,7 +3449,7 @@ def firstMemberObjs (X : Ctx) (dst : QualType) :
           ((fmCands d).filter fun mb => 0 < fmCount X dst mb.type).flatMap fun mb =>
             firstMemberObjs X dst fuel (mb.type, v || mb.type.quals.volatile, picked, fun off =>
               (loc off).map fun (lo, hi) =>
-                (lo, match nameSize X mb.type with
+                (lo, match typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) mb.type with
                   | some k => some (lo + k)
                   | none => hi))
         | none => []
@@ -3184,18 +3486,18 @@ other lvalue: one through a pointer object (`*p`, `p[k]`, `p->f` for
 `int *p`), a compound literal, a member of an rvalue. -/
 def namedObj (X : Ctx) : Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
   | .mk (.var (.local x)) _ _ _ => (X.act.localVar x).map fun lv =>
-      (lv.type, lv.type.quals.volatile, false, fun _ => some (0, nameSize X lv.type))
+      (lv.type, lv.type.quals.volatile, false, fun _ => some (0, typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type))
   | .mk (.var (.global s)) _ _ _ =>
     match X.L.units[X.act.unit]? with
     | some P => (P.globals.toList.find? (·.symbol == s)).map fun g =>
-        (g.type, g.type.quals.volatile, false, fun _ => some (0, nameSize X g.type))
+        (g.type, g.type.quals.volatile, false, fun _ => some (0, typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) g.type))
     | none => none
   | .mk (.member e c i) _ _ _ =>
     match namedObj X e, (X.L.comps X.act.unit)[c]? with
     | some (_, v, picked, loc), some d => (d.members[i]?).map fun mb =>
         (mb.type, v || mb.type.quals.volatile, picked, fun off => (loc off).map fun (lo, hi) =>
           (lo + mb.offset,
-            match nameSize X mb.type with
+            match typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) mb.type with
             | some k => some (lo + mb.offset + k)
             | none => hi))
     | _, _ => none
@@ -3251,7 +3553,7 @@ pointer, `*(int *)((unsigned char *)&u.i + 0)`. A comma expression
 `*(0, &u.i)` is `u.i`, and a `vlaBoundExpr` where its `rest` does. -/
 def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
     Ast.Expr → Option (QualType × Bool × Bool × (Nat → Option (Nat × Option Nat)))
-  | .mk (.conv .arrayDecay a _ _) ty _ _ =>
+  | .mk (.conv .arrayDecay a _ _ _) ty _ _ =>
     match pendAcc pd ty acc with
     | some acc => subscriptObj X (natIdx acc) (namedObj X a)
     | none =>
@@ -3283,7 +3585,7 @@ def ptrObj (X : Ctx) (acc : Option Int) (pd : Option QualType) :
           (if ptrToComp ty then firstMemberObj X dst (X.L.comps X.act.unit).size (namedObj X e) else none).orElse
             fun _ => parentObj X dst e
       else none
-  | .mk (.conv _ p _ _) ty _ _ =>
+  | .mk (.conv _ p _ _ _) ty _ _ =>
     if pd.any fun T => (ptrToVoid ty || ptrToChar ty) && (samePointee p.ty T || signPointee p.ty T) then ptrObj X acc none p
     else if pd.isSome && (ptrToVoid ty || ptrToChar ty) && (ptrToVoid p.ty || ptrToChar p.ty) then ptrObj X acc pd p
     else if pd.isSome && samePointee p.ty ty then ptrObj X acc pd p
@@ -3312,83 +3614,138 @@ end
 
 /-- A named object's type gives its layout: an array (whose elements
 `volRanges` judges, also one of unknown length), or a type with a size
-(`nameSize`: an enumerated type complete in the unit too); not an
+(`typeSize`: an enumerated type complete in the unit too); not an
 incomplete structure, union or enumerated type. -/
 def hasLayout (X : Ctx) : QualType → Bool
   | .mk (.array _ _) _ _ => true
-  | t => (nameSize X t).isSome
+  | t => (typeSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t).isSome
 
-/-- An access of `n` bytes at offset `off` of `blk`, through the lvalue
-`e` when there is one, touches an object defined `volatile`. When `e`
-names its object (`namedObj`) and the access lies in the bytes of
-the instance of that object it falls in, by designation: that object, or one it is a member
-of, is declared `volatile`, or the access meets the bytes of one of its
-own volatile subobjects (`volRanges` of its type, over the object's
-bytes, where the block's bytes are volatile too, `VolHitIn`: the block's
-mask is the defining unit's layout, and a compatible declaration in
+/-- An access of `n` bytes at offset `off` of `blk`, of the bits `mask j`
+of each byte `j` (all eight for a byte access, the field's for a
+bit-field), through the lvalue `e` when there is one, touches an object
+defined `volatile`. When `e` names its object (`namedObj`) and the
+access lies in the bytes of the instance of that object it falls in, by
+designation: that object, or one it is a member of, is declared
+`volatile` and the access has a bit (`mask`: an access of no bits
+touches nothing), or the access meets the bytes of one of its own volatile
+subobjects (`volRanges` of its type, over the object's bytes) at a bit
+the block's declared type makes volatile too (`Block.VolBits`: the
+block's type is the defining unit's, and a compatible declaration in
 another unit may lay out a flexible array member's bytes differently;
-so a copy of `s.a`'s bytes of `struct { int a; volatile int v; }
-s` from `&s` meets none); so `u.i` for `union { volatile int v; int i; } u` touches
-none. Otherwise, by the bytes (`VolHit`, `Block.volatile`): the access
-is through a pointer, whose designation the memory does not keep beyond
-its block and offset, or out of the named object's bytes (`s.a[1]` for
-`struct { int a[1]; volatile int v; } s` reaches `v`), or the named
-object's type, as this unit declares it, has no layout to judge by
-(`hasLayout`: a declaration `struct S s;` with `S` incomplete here, which
-another unit defines with a volatile member). -/
-def VolTouch (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Prop :=
+so a copy of `s.a`'s bytes of `struct { int a; volatile int v; } s`
+from `&s` meets none); so `u.i` for `union { volatile int v; int i; } u`
+touches none. Otherwise, by the bits (`Block.VolBits`: a bit volatile
+at every leaf covering it, `Block.VolatileAt`): the access is through a
+pointer, whose designation the memory does not keep beyond its block
+and offset, or out of the named object's bytes (`s.a[1]` for `struct {
+int a[1]; volatile int v; } s` reaches `v`), or the named object's
+type, as this unit declares it, has no layout to judge by (`hasLayout`:
+a declaration `struct S s;` with `S` incomplete here, which another
+unit defines with a volatile member). Through a pointer, a byte of `v`
+in `union { volatile int v; int i; } u` is no volatile bit, since `i`
+covers it too: `*(int *)&u.v` is defined here, more defined than C17
+(docs/C-SEMANTICS.md, *Volatile accesses*). -/
+def VolTouch (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Prop :=
   match e.bind (namedObj X) with
   | some (t, v, _, loc) =>
     match loc off with
     | some (lo, hi) =>
       if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then
-        v = true ∨ VolHitIn (volRanges X.L.target (X.L.comps X.act.unit) (hi.getD blk.size - lo) t) lo blk.volatile off n
-      else VolHit blk.volatile off n
-    | none => VolHit blk.volatile off n
-  | none => VolHit blk.volatile off n
+        (v = true ∧ ∃ j k, off ≤ j ∧ j < off + n ∧ (mask j).getLsbD k = true) ∨
+        ∃ r ∈ volRanges X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (hi.getD blk.size - lo) t,
+          blk.VolBits (max (r.1 + lo) off) (min (r.2 + lo) (off + n) - max (r.1 + lo) off) mask
+      else blk.VolBits off n mask
+    | none => blk.VolBits off n mask
+  | none => blk.VolBits off n mask
+
+/-- An aggregate access of `n` bytes at offset `off` of `blk`, whose
+designation is lost, refers to an object defined `volatile`. Its
+candidate referents are the block's declared subobjects (`Sub`, with
+their inherited qualifiers) at `off` that are structures or unions of
+`n` bytes; only if there is none, the declared subobjects and object
+containing the access. It is undefined only when some candidate exists
+and every one is volatile. Where every structure or union of the
+access's size at `off` is volatile, the access's bytes are exactly
+those of a volatile object `V`, through a non-volatile lvalue of a
+structure or union type `T` of `n` bytes, never a character type (the
+one caller, `RedUB.volAgg`, asks `t.quals.volatile = false`, `t.ty =
+.composite c` and `objSize … t.ty = some n`): if `T` is
+compatible with `V`'s unqualified type, or is an aggregate or union
+that includes it (C17 6.5p7 allows the access), a volatile object is
+referred to through a non-volatile lvalue (6.7.3p6); otherwise the
+access violates 6.5p7. Either way C17 leaves it undefined, whatever
+`V`'s type, so `*(struct I *)&s.m` for `struct S { volatile struct I m;
+} s` is undefined. In the fallback, the containing objects are the
+referent's candidates, and asking every one to be volatile makes a
+non-volatile reading win. An array whose elements are volatile (`arrayQuals`:
+C17 6.7.3p10 (N1570's p9) qualifies the elements, not the array) counts as a volatile
+candidate there, since each of its bytes is a volatile element's, so
+`*(struct S *)v` for `volatile int v[2]` and `struct S { int x, y; }`,
+read or assigned, refers to volatile objects, through a non-volatile
+lvalue or against 6.5p7. So no access C17 defines is undefined here; a
+non-volatile structure or union of the same size at `off`, of any type,
+makes the access defined, and so does a pun into a non-volatile structure or union
+with volatile members, more defined than C17 (docs/C-SEMANTICS.md,
+*Volatile accesses*). Never for a block without a declared type. -/
+def Block.VolAggAt (blk : Block) (off n : Nat) : Prop :=
+  match blk.ty with
+  | .declared O =>
+    ((∃ p q t' c, Sub .empty O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      ∀ p q t' c, Sub .empty O blk.size p off t' q → t'.ty = .composite c → O.size t'.ty = some n →
+        q.volatile = true) ∨
+    ((¬ ∃ p q t' c, Sub .empty O blk.size p off t' q ∧ t'.ty = .composite c ∧ O.size t'.ty = some n) ∧
+      (∃ p o q t' s, Sub .empty O blk.size p o t' q ∧ O.size t'.ty = some s ∧ o ≤ off ∧ off + n ≤ o + s) ∧
+      ∀ p o q t' s, Sub .empty O blk.size p o t' q → O.size t'.ty = some s → o ≤ off → off + n ≤ o + s →
+        q.volatile = true ∨ (arrayQuals t').volatile = true)
+  | .untyped | .unknown => False
 
 /-- A whole read or assignment of a structure or union, of `n` bytes at
 offset `off` of `blk`, through the lvalue `e` of a type without a
-volatile part (`VolIn`), touches an object defined `volatile`: as
-`VolTouch`, but by designation only when the named object, or one it is
-a member of, is declared `volatile`. The type's own volatile bytes
-(`volRanges`) are those of a flexible array member only, also of one in
-a union's member, which the copy ignores (C17 6.7.2.1p18), so `v = u`
-for `union { struct { char a, b; volatile unsigned char t[]; } s;
-unsigned i; } u` touches nothing, though `u.i` shares bytes with `t`.
-Otherwise, by the bytes (`VolHit`), as `VolTouch`. -/
+volatile part (`VolIn`), touches an object defined `volatile`: by
+designation when `e` names its object (`namedObj`) and the access lies
+in its bytes, when the named object, or one it is a member of, is
+declared `volatile`, or is an array whose elements are (`arrayQuals`, as
+in `Block.VolAggAt`: each of its bytes is a volatile element's, C17
+6.7.3p7), so `a = p` through an lvalue `a` of a structure type naming
+`volatile int a[2]` touches it (a flexible array member's bytes, which the copy
+ignores, C17 6.7.2.1p18, do not count, so `v = u` for `union { struct {
+char a, b; volatile unsigned char t[]; } s; unsigned i; } u` touches
+nothing); otherwise by its candidate referents (`Block.VolAggAt`). -/
 def VolTouchAgg (X : Ctx) (e : Option Ast.Expr) (blk : Block) (off n : Nat) : Prop :=
   match e.bind (namedObj X) with
   | some (t, v, _, loc) =>
     match loc off with
     | some (lo, hi) =>
-      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then v = true
-      else VolHit blk.volatile off n
-    | none => VolHit blk.volatile off n
-  | none => VolHit blk.volatile off n
+      if lo ≤ off ∧ off + n ≤ hi.getD blk.size ∧ hasLayout X t = true then
+        v = true ∨ (arrayQuals t).volatile = true
+      else blk.VolAggAt off n
+    | none => blk.VolAggAt off n
+  | none => blk.VolAggAt off n
 
-/-- A bit-field access, of `n` bytes at offset `off` of `blk`, through the
-lvalue `x.f` of member `i` of entry `c`, touches an object defined
-`volatile`. When `x` names a structure or union of entry `c`
-(`namedObj`) whose bytes hold the access, by designation: the access is
-of the field, which is defined `volatile` when `x`'s object, or one it
-is a member of, is, or the member is declared `volatile`; so `s.f`
-touches nothing in `struct { unsigned f : 3; volatile unsigned v : 3; }
-s`, though `f` and `v` share a byte. Otherwise, as `VolTouch` judges `x`
-(the bytes, when `x` names nothing). The bytes do not tell bits apart, so
-`p->f` through a pointer to such a structure is undefined here, though
-C17 defines it: stricter than C, and outside the compiler's intake, which
-refuses every volatile member (`Slice.memberOk`,
-tests/intake/reject/struct-volatile-bitfield-ptr.c). -/
-def BFTouch (X : Ctx) (x : Ast.Expr) (c : CompositeId) (i : Nat) (blk : Block) (off n : Nat) : Prop :=
+/-- A bit-field access, of the field `bf` of member `i` of entry `c`, at
+offset `o` of `blk` (its bits `bfMask` of the bytes that hold them),
+through the lvalue `x.f`, touches an object defined `volatile`. When
+`x` names a structure or union of entry `c` (`namedObj`) whose bytes
+hold the access, by designation: the access is of the field, which is
+defined `volatile` when `x`'s object, or one it is a member of, is, or
+the member is declared `volatile`, and the field has a bit (`bfMask`);
+so `s.f` touches nothing in `struct
+{ unsigned f : 3; volatile unsigned v : 3; } s`, though `f` and `v`
+share a byte. Otherwise, as `VolTouch` judges `x`, by the field's bits
+(`bfMask`): `p->f` through a pointer to such a structure touches no
+volatile bit, as C17 has it. -/
+def BFTouch (X : Ctx) (x : Ast.Expr) (c : CompositeId) (i : Nat) (blk : Block) (bf : BitFieldLayout) (o : Nat) :
+    Prop :=
   match namedObj X x, memberOf (X.L.comps X.act.unit) c i with
   | some (.mk (.composite c') _ _, v, _, loc), some mb =>
-    match loc off with
+    match loc (o + bfCoverOff bf) with
     | some (lo, hi) =>
-      if c' = c ∧ lo ≤ off ∧ off + n ≤ hi.getD blk.size then v = true ∨ mb.type.quals.volatile = true
-      else VolTouch X (some x) blk off n
-    | none => VolTouch X (some x) blk off n
-  | _, _ => VolTouch X (some x) blk off n
+      if c' = c ∧ lo ≤ o + bfCoverOff bf ∧ o + bfCoverOff bf + bfCoverLen bf ≤ hi.getD blk.size then
+        (v = true ∨ mb.type.quals.volatile = true) ∧
+          ∃ j k, o + bfCoverOff bf ≤ j ∧ j < o + bfCoverOff bf + bfCoverLen bf ∧ (bfMask bf o j).getLsbD k = true
+      else VolTouch X (some x) blk (o + bfCoverOff bf) (bfCoverLen bf) (bfMask bf o)
+    | none => VolTouch X (some x) blk (o + bfCoverOff bf) (bfCoverLen bf) (bfMask bf o)
+  | _, _ => VolTouch X (some x) blk (o + bfCoverOff bf) (bfCoverLen bf) (bfMask bf o)
 
 /-- The read `volEntry` makes of a volatile parameter's bound value
 (`paramRead`, `Step.lean`): parameter `p` of the activation, read by
@@ -3396,7 +3753,7 @@ name through its type with `volatile` removed. It is the semantics' own
 read, not the program's, which names a parameter only with its declared
 type. -/
 def EntryRead (X : Ctx) : RExpr → Prop
-  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) _ _) _ [.loc _ _] =>
+  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) _ _ _) _ [.loc _ _] =>
       ∃ p ∈ X.act.body.params.toList, p.var.name = x ∧ p.var.type.quals.volatile = true ∧
         t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
   | _ => False
@@ -3405,41 +3762,52 @@ def EntryRead (X : Ctx) : RExpr → Prop
 read that `Mem.LoadV` makes: a lvalue conversion (`Red.load`,
 `VolStep.load`), a compound assignment (`Red.compound`, `Red.fcompound`,
 `VolRMW.compound`), an integer `++`/`--` (`Red.incDec`,
-`VolRMW.incDec`) or `l += p` on an integer `l` (`Red.intPtrAdd`). A
+`VolRMW.incDec`), `l += p` on an integer `l` (`Red.intPtrAdd`), or,
+since #839, a pointer's `q += n`, `q -= n`, `++`/`--` (`Red.ptrCompound`,
+`Red.ptrIncDec`, `Red.vmPtrCompound`, `Red.vmPtrIncDec`, and their
+`VolRMW` forms). A
 compound with its read held (`Red.compoundHeld`) reads the bytes it
 holds, not the object's, and is not one. -/
 def readTarget : RExpr → Option (QualType × Ptr)
-  | .op (.conv .lvalue e _ _) _ [.loc p _] => some (e.ty, p)
+  | .op (.conv .lvalue e _ _ _) _ [.loc p _] => some (e.ty, p)
   | .op (.compoundAssign _ _ l _ _ _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
   | .op (.incDec _ _ l _ _ _) _ [.loc p _] => some (l.ty, p)
   | .op (.intPtrAddAssign l _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
+  | .op (.ptrCompoundAssign l _ _ _) _ [.loc p _, .val _ _] => some (l.ty, p)
+  | .op (.ptrIncDec _ _ l _) _ [.loc p _] => some (l.ty, p)
+  | .op (.vmPtrCompoundAssign l _ _ _) _ [.loc p _, .val _ _, .val _ _] => some (l.ty, p)
+  | .op (.vmPtrIncDec _ _ l _) _ [.loc p _, .val _ _] => some (l.ty, p)
   | _ => none
 
-/-- The redex `r` reads, at its own step in memory `m`, the byte at
-offset `off` of block `b` as a character (`readTarget`, a one-byte
-integer chunk, `Mem.LoadV`): the byte whose pick (`Mem.PickAt`) the
-redex's undefined behaviour is judged over (`RedUB.picked`). -/
-def RedReadsChar (T : Target) (m : Mem) (r : RExpr) (b off : Nat) : Prop :=
-  ∃ t p s al, readTarget r = some (t, p) ∧ accessOf T t = some (.int 1 s, al) ∧ m.Resolve (m.norm p) 1 al b off
+/-- The `n` bytes at offset `off` of block `b` are where the redex `r`'s
+own read would take place in memory `m`, at a chunk whose read picks
+(`readTarget`, `Chunk.picks`: a character's, or a wide one,
+`Mem.LoadV`): the bytes whose pick (`Mem.PickAt`) the redex's undefined
+behaviour is judged over (`RedUB.picked`). The read's location
+resolving does not mean the redex steps (its other checks, such as
+`WriteClash`, still apply). -/
+def RedReadsPick (T : Target) (es : Array EnumInfo) (m : Mem) (r : RExpr) (b off n : Nat) : Prop :=
+  ∃ t p c al, readTarget r = some (t, p) ∧ accessOf T es t = some (c, al) ∧ c.picks = true ∧ c.size = n ∧
+    m.Resolve (m.norm p) n al b off
 
 /-- `m₁` is `m` with the implementation's choices fixed that a redex's
 undefined behaviour is judged over: more addresses revealed
-(`Mem.RevealMore`), and then, perhaps, the byte the redex `r` reads as a
-character picked (`RedReadsChar`, `Mem.PickAt`). Used where a volatile
-access is undefined (`Step.volUB`, `Step.volRMWUB`), as `RedUB.placed`
-and `RedUB.picked` have it for the ordinary access. -/
-inductive RevealPick (T : Target) (r : RExpr) (m : Mem) : Mem → Prop
-  | reveal {m₁} : Mem.RevealMore m m₁ → RevealPick T r m m₁
-  | pick {m₀ b off x m₁} : Mem.RevealMore m m₀ → RedReadsChar T m₀ r b off → Mem.PickAt m₀ b off x m₁ →
-      RevealPick T r m m₁
+(`Mem.RevealMore`), and then, perhaps, the bytes the redex `r` reads
+there picked (`RedReadsPick`, `Mem.PickAt`). Used where a volatile access is
+undefined (`Step.volUB`, `Step.volRMWUB`), as `RedUB.placed` and
+`RedUB.picked` have it for the ordinary access. -/
+inductive RevealPick (T : Target) (es : Array EnumInfo) (r : RExpr) (m : Mem) : Mem → Prop
+  | reveal {m₁} : Mem.RevealMore m m₁ → RevealPick T es r m m₁
+  | pick {m₀ b off xs m₁} : Mem.RevealMore m m₀ → RedReadsPick T es m₀ r b off xs.length → Mem.PickAt m₀ b off xs m₁ →
+      RevealPick T es r m m₁
 
 /-- A redex undefined in some execution (`Step.exprUBSome`); see the
 constructors. -/
 inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   /-- The range check of a pointer-to-integer conversion (see
   `Mem.PtrToInt`; C11 6.3.2.3p6). -/
-  | ptrToIntRange {e cst fe ty p fp m k m' a} : ty.ty = .int k → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
-      ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e cst fe) ty [.val (.ptr p) fp]) m
+  | ptrToIntRange {e cst fe ty p fp m k m' a rp} : intKindIn (X.L.enums X.act.unit) ty.ty = some k → k ≠ .bool → m.LivePtr (m.norm p) → m.PtrToInt (m.norm p) m' a →
+      ¬ InRange X.L.target k a.toNat → RedUB X (.op (.conv .pointerToInt e cst fe rp) ty [.val (.ptr p) fp]) m
   /-- A redex of the slice that has no step once some addresses not yet
   revealed are fixed (`Mem.RevealMore`) is undefined: the placement is
   the implementation's choice, not the program's, so a step that reveals
@@ -3454,21 +3822,23 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   a `+= 4.0` whose sum leaves `int`'s range for some placements), `Red.load` itself (a `_Bool` read of a pointer's byte, a
   non-value representation for some placements) and the conversions
   (`ptrToIntRange` is the instance for a pointer-to-integer conversion). -/
-  | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') →
+  | placed {r m m₁} : Mem.RevealMore m m₁ → RedInSlice X.L.target (X.L.enums X.act.unit) r → (¬ ∃ r' m', Red X r m₁ r' m') →
       RedUB X r m
-  /-- A redex of the slice that has no step once the byte it reads as a
-  character is picked (`RedReadsChar`, `Mem.PickAt`: an indeterminate
-  (`.undef`) byte of an object that is not `register`-like, read as
-  `Mem.LoadChar.pick` reads it), in some placement (as `placed`), is
-  undefined: the byte is the implementation's choice, not the program's,
-  so a step that reads it and computes with it must be defined for every
-  byte, not for some (C17 3.19.3: an unspecified value; the choice-oracle
-  plan's §9, docs/design/CHOICE-ORACLE.md). `unsigned char c` with its
-  address taken: `c += INT_MAX` overflows for every byte but 0. Only the
-  byte the redex itself reads: a pick of another byte is not this step's
+  /-- A redex of the slice that has no step once the bytes it reads (in
+  `m₀`, after the reveal, so a location only a placement resolves counts) are picked (`RedReadsPick`, `Mem.PickAt`: the indeterminate (`.undef`)
+  bytes of an object that is not `register`-like, read as
+  `Mem.LoadChar.pick` or `Mem.LoadV.wide` reads them), in some placement
+  (as `placed`), is undefined: the bytes are the implementation's choice,
+  not the program's, so a step that reads them and computes with them
+  must be defined for every pick, not for some (C17 3.19.3: an
+  unspecified value; the choice-oracle plan's §9,
+  docs/design/CHOICE-ORACLE.md). `unsigned char c` with its address
+  taken: `c += INT_MAX` overflows for every byte but 0; `int i` with its
+  address taken: `i += 1` overflows for the pick `INT_MAX`. Only the
+  bytes the redex itself reads: a pick of another byte is not this step's
   choice (`uc = buf[0]` does not make `INT_MAX + 0` undefined). -/
-  | picked {r m m₀ b off x m₁} : Mem.RevealMore m m₀ → RedReadsChar X.L.target m₀ r b off →
-      Mem.PickAt m₀ b off x m₁ → RedInSlice X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
+  | picked {r m m₀ b off xs m₁} : Mem.RevealMore m m₀ → RedReadsPick X.L.target (X.L.enums X.act.unit) m₀ r b off xs.length →
+      Mem.PickAt m₀ b off xs m₁ → RedInSlice X.L.target (X.L.enums X.act.unit) r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
   -- The complex slice (docs/C-SEMANTICS.md, *Complex types*).
   /-- A volatile access of a complex object has no event yet, so it is
   outside the domain (`VolRedex`), except where the access itself is
@@ -3479,18 +3849,18 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   accesses*: such a value has no ABI value, explicit restriction 2), or
   that clashes with an unsettled side effect on the object in its
   designator's evaluation (C17 6.5p2, as `Red.load`, `WriteClash`). -/
-  | volCplxLoad {e cst fe ty p fp m m₁ c al} : e.ty.quals.volatile = true → IsCplx X.L.target e.ty.ty →
-      accessOf X.L.target e.ty = some (c, al) → Mem.RevealMore m m₁ →
+  | volCplxLoad {e cst fe ty p fp m m₁ c al rp} : e.ty.quals.volatile = true → IsCplx X.L.target e.ty.ty →
+      accessOf X.L.target (X.L.enums X.act.unit) e.ty = some (c, al) → Mem.RevealMore m m₁ →
       (¬ ∃ b off m' v, m₁.Load c al p b off m' v ∧ ¬ v.Indet ∧
-        ¬ WriteClash fp ⟨false, b, off, c.size, false, false, lvRepr e, touchKind c e⟩) →
-      RedUB X (.op (.conv .lvalue e cst fe) ty [.loc p fp]) m
+        ¬ WriteClash fp ⟨false, b, off, c.size, false, false, MemberRepr m₁ b off e, touchKindAt m₁ b off c e⟩) →
+      RedUB X (.op (.conv .lvalue e cst fe rp) ty [.loc p fp]) m
   /-- ... and a store that no store can make (also to a read-only
   object, 6.7.3p6), or whose operands conflict (6.5p2), as for
   `Red.assign`, or of an indeterminate value (as a volatile scalar's). -/
   | volCplxStore {l r ty p v f₁ f₂ m m₁ c al} : l.ty.quals.volatile = true → IsCplx X.L.target l.ty.ty →
-      accessOf X.L.target l.ty = some (c, al) → Mem.RevealMore m m₁ →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → Mem.RevealMore m m₁ →
       (¬ ∃ b off m', ¬ v.Indet ∧ NoConflict [f₁, f₂] ∧ m₁.Store c al p v b off m' ∧
-        ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, lvRepr l, touchKind c l⟩) →
+        ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m₁ b off l, touchKindAt m₁ b off c l⟩) →
       RedUB X (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m
   -- Floating compound assignment (docs/C-SEMANTICS.md, *Floating compound
   -- assignment and `++`/`--`*).
@@ -3505,8 +3875,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   conversion back outside the slice has no result for any value, and
   the node is stuck, not undefined. -/
   | fcompoundBack {o k l r ct tc fc fe ty p y f₁ f₂ m c al b off m₁ x m₂ a f z} :
-      FltCompoundInSlice X.L.target o k l.ty.ty ct.ty tc fc →
-      l.ty.quals.volatile = false → accessOf X.L.target l.ty = some (c, al) → m.LoadV c al p b off m₁ x →
+      FltCompoundInSlice X.L.target (X.L.enums X.act.unit) o k l.ty.ty ct.ty tc fc →
+      l.ty.quals.volatile = false → accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → m.LoadV c al p b off m₁ x →
       Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty x m₂ a → arithFltOf X.L.target k = some f → FltArith f o a y z →
       (¬ ∃ m₃ z', Conv X.L.target (X.L.prog X.act.unit) m₂ (fltBack fc l.ty.ty) ct.ty l.ty.ty z m₃ z') →
       RedUB X (.op (.compoundAssign o k l r ct tc fc fe) ty [.loc p f₁, .val y f₂]) m
@@ -3521,7 +3891,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   back to the field's declared type or does not fit its width, the step
   is undefined although others take it. -/
   | bfFcompoundBack {op k l r ct tc fc fe ty x c i bty p y f₁ f₂ m bf b o m₁ v m₂ a f z} :
-      FltCompoundInSlice X.L.target op k l.ty.ty ct.ty tc fc →
+      FltCompoundInSlice X.L.target (X.L.enums X.act.unit) op k l.ty.ty ct.ty tc fc →
       bty.quals.volatile = false → BFAt (X.L.comps X.act.unit) m c i p bf b o →
       (m.commit p true).BFRead bf b o m₁ v → Conv X.L.target (X.L.prog X.act.unit) m₁ tc l.ty.ty ct.ty v m₂ a →
       arithFltOf X.L.target k = some f → FltArith f op a y z →
@@ -3530,7 +3900,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   /-- A bit-field access (`BFRedex`) with no step, in this memory or once
   some addresses are revealed (as `placed`), is undefined: the cases of
   `Red.bfLoad`, `bfAssign`, `bfCompound`, `bfFCompound` and `bfIncDec`. -/
-  | bitField {r m m₁} : Mem.RevealMore m m₁ → BFRedex X.L.target r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
+  | bitField {r m m₁} : Mem.RevealMore m m₁ → BFRedex X.L.target (X.L.enums X.act.unit) r → (¬ ∃ r' m', Red X r m₁ r' m') → RedUB X r m
   /-- A designator of a non-volatile bit-field of an integer type whose
   structure or union is no object large enough for it (a null, dangling
   or too short pointer: `BFAt`), in this memory or once some addresses
@@ -3547,7 +3917,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   undefined when it would be with the object holding the bytes read
   (`fcompoundBack`, `placed`). -/
   | held {n ty p f₁ y f₂ bs m l c al b off blk} : compoundLhs n = some l →
-      accessOf X.L.target l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → m.Resolve (m.norm p) c.size al b off → m.blocks b = some blk →
       RedUB X (.op n ty [.loc p f₁, .val y f₂]) (m.update b (Mem.setBytes blk off bs)) →
       RedUB X (.op n ty [.loc p f₁, .val y f₂, .val (.agg bs) []]) m
   /-- A compound assignment whose early read (`Red.compoundRead`) would
@@ -3562,24 +3932,9 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   indeterminate character byte reads as `.undef` by one and picks by the
   other (`Mem.LoadV.toLoad`). -/
   | earlyRead {n ty p f₁ r m m₁ l c al} : compoundLhs n = some l → l.ty.quals.volatile = false →
-      accessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → NodeInSlice X.L.target (X.L.enums X.act.unit) n ty → r.done = none →
       r.earlyOk false = true → Mem.RevealMore m m₁ → (¬ ∃ b off m₂ x, m₁.Load c al p b off m₂ x) →
       RedUB X (.op n ty [.loc p f₁, r]) m
-  -- Enumerated types and the floating types (docs/C-SEMANTICS.md,
-  -- *Enumerated types and the floating types*).
-  /-- A conversion between an enumerated type and a floating type
-  (`Red.convEnumFlt`) whose conversion on the compatible integer type is
-  of the slice (`ConvInSlice`, on the types `enumFltConvTys` gives) and
-  has no step is undefined: `(enum E)-1.0` for an `enum E` compatible
-  with `unsigned int`, `(enum E)NAN` (C17 6.3.1.4p1; a NaN has no
-  integral part that can be represented). Other kinds and
-  types, as `_Bool`'s (a C23 `enum E : bool`, whose conversion from a
-  floating type is `toBool`'s), are outside the slice: stuck. The kinds
-  are `Red.convEnumFlt`'s. -/
-  | enumFlt {k e cst fe ty v fp m s d} : (k = .usualArith ∨ k = .assign ∨ k = .cast) →
-      enumFltConvTys (X.L.enums X.act.unit) e.ty.ty ty.ty = some (s, d) →
-      ConvInSlice X.L.target k s d → (¬ ∃ r' m', Red X (.op (.conv k e cst fe) ty [.val v fp]) m r' m') →
-      RedUB X (.op (.conv k e cst fe) ty [.val v fp]) m
   -- Compound literals (docs/C-SEMANTICS.md, *Compound literals*).
   /-- The held value of a compound literal's first pending step, a store,
   that cannot be stored into its subobject (`Red.litStore`: the missing
@@ -3587,9 +3942,9 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   undefined, as `Step.initUB`. -/
   | litStoreUB {x steps rest ty fp v hfp hs m b lv path e off sty c al} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
-      subobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, sty) →
-      accessOf X.L.target sty = some (c, al) → sty.quals.volatile = false →
-      (¬ ∃ m', m.Initialise c al (.blk b off) v b off m') →
+      subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) →
+      accessOf X.L.target (X.L.enums X.act.unit) sty = some (c, al) → sty.quals.volatile = false →
+      (¬ ∃ m', m.Initialise c al (.blk b off .whole) v b off m') →
       LitSlots x ty hs →
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
   /-- The held value of a compound literal's first pending step, a store
@@ -3599,7 +3954,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   the object, `BFInit`) is undefined, as `Step.initBFUB`. -/
   | litStoreBFUB {x steps rest ty fp v hfp hs m b lv path e off bf} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
-      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) →
+      bfSubobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, bf) →
       (¬ ∃ z m', v = .int z ∧ BFInit m b off bf ∧ (bfFromFloat e = true → bfWrap bf z = z) ∧ m.BFWrite bf b off z m') →
       (bfIndetVal v = true → ¬ ∃ z m', BFInit m b off bf ∧ bfWrap bf z = z ∧ m.BFWrite bf b off z m') →
       LitSlots x ty hs →
@@ -3609,7 +3964,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   issue #309). -/
   | litZeroBFUB {x steps rest ty fp h hs m b lv path off bf} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
-      bfSubobject X.L.target (X.L.comps X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
+      bfSubobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, bf) → BFInit m b off bf →
       (∀ blk, m.blocks b = some blk → m.FragsInBlock (bfKept bf 0 (Mem.bfBytes blk bf off))) →
       (¬ ∃ m', m.BFWrite bf b off 0 m') → LitSlots x ty hs →
       RedUB X (.op (.compoundLit x steps) ty (.val .void fp :: h :: hs)) m
@@ -3639,9 +3994,9 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   read of a volatile parameter's bound value at entry is not the
   program's (`EntryRead`). -/
   | volObj {r m p t e c al b off blk} : accessed r = some (p, t, e) → t.quals.volatile = false →
-      ¬ EntryRead X r → volAccessOf X.L.target t = some (c, al) → m.Resolve (m.norm p) c.size al b off →
-      m.blocks b = some blk → VolTouch X e blk off c.size →
-      (RedInSlice X.L.target r ∨ NullptrRedex r) → RedUB X r m
+      ¬ EntryRead X r → volAccessOf X.L.target (X.L.enums X.act.unit) t = some (c, al) → m.Resolve (m.norm p) c.size al b off →
+      m.blocks b = some blk → VolTouch X e blk off c.size (fun _ => 255) →
+      (RedInSlice X.L.target (X.L.enums X.act.unit) r ∨ NullptrRedex r) → RedUB X r m
   /-- A compound assignment's early read (`Red.compoundRead`, as
   `earlyRead`: its right operand still being evaluated, with no call or
   builtin left in it) through a non-volatile lvalue of an object defined
@@ -3662,10 +4017,10 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   never-written `volatile unsigned char v` is undefined before `w`'s
   read. -/
   | earlyVolObj {n ty p f₁ r m l c al b off blk x} : compoundLhs n = some l → l.ty.quals.volatile = false →
-      volAccessOf X.L.target l.ty = some (c, al) → NodeInSlice X.L.target n ty → r.done = none →
+      volAccessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → NodeInSlice X.L.target (X.L.enums X.act.unit) n ty → r.done = none →
       r.earlyOk false = true → m.Load c al p b off m x → m.blocks b = some blk →
       (heldBytes c (Mem.getBytes blk off c.size)).isSome →
-      VolTouch X (some l) blk off c.size → RedUB X (.op n ty [.loc p f₁, r]) m
+      VolTouch X (some l) blk off c.size (fun _ => 255) → RedUB X (.op n ty [.loc p f₁, r]) m
   /-- `__builtin_memcpy(d, s, n)` with `n > 0` is undefined when the
   bytes it would read at `s` or write at `d` (`Mem.Resolve`, as
   `Red.memcpy` resolves them) touch an object defined `volatile`
@@ -3676,7 +4031,7 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   accesses none (`Red.memcpyZero`). -/
   | volCopy {args nm fe ty d s n fd fs fn m q a b off blk} : 0 < n.toNat →
       (q = d ∧ a = args.toList[0]? ∨ q = s ∧ a = args.toList[1]?) →
-      m.Resolve (m.norm q) n.toNat 1 b off → m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off n.toNat →
+      m.Resolve (m.norm q) n.toNat 1 b off → m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off n.toNat (fun _ => 255) →
       RedUB X (.op (.builtin .memcpy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs, .val (.int n) fn]) m
   /-- A bit-field access (`bfAccessed`: `Red.bfLoad`, `bfAssign`,
   `bfCompound`, `bfIncDec`, `bfFCompound`) through a non-volatile
@@ -3690,8 +4045,8 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   computation outside the slice, stays a refusal. -/
   | volBitField {r m x c i bty p bf b o blk} : bfAccessed r = some (x, c, i, bty, p) → bty.quals.volatile = false →
       BFAt (X.L.comps X.act.unit) m c i p bf b o → m.blocks b = some blk →
-      BFTouch X x c i blk (o + bf.unitOffset + bf.bitPos / 8) ((bf.bitPos + bf.width + 7) / 8 - bf.bitPos / 8) →
-      BFRedex X.L.target r → RedUB X r m
+      BFTouch X x c i blk bf o →
+      BFRedex X.L.target (X.L.enums X.act.unit) r → RedUB X r m
   /-- A `va_start`, `va_end`, `va_copy` or `va_arg` (`vaAccessed`) whose
   `va_list` operand's structure (`vaListSize` bytes, `Mem.Resolve` as
   the rules resolve it) touches an object defined `volatile`
@@ -3704,31 +4059,28 @@ inductive RedUB (X : Ctx) : RExpr → Mem → Prop
   `va_arg` of a type of the INTEGER or the SSE class);
   `va_arg(ap, long double)` stays a refusal. -/
   | volVa {r m p a b off blk} : (p, a) ∈ vaAccessed r → m.Resolve (m.norm p) vaListSize 8 b off →
-      m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize →
-      RedInSlice X.L.target r → RedUB X r m
+      m.blocks b = some blk → VolTouch X (a.bind addrObj) blk off vaListSize (fun _ => 255) →
+      RedInSlice X.L.target (X.L.enums X.act.unit) r → RedUB X r m
   /-- A whole read or store of a structure or union (`accessed`:
   `Red.loadAgg`, `Red.assignAgg`) through a non-volatile lvalue of a type
   without a volatile part (`VolIn`), of the object's bytes (`objSize`;
   `Mem.Resolve` as `Mem.LoadAgg` and `Mem.StoreAgg` resolve them), that
-  touches an object defined `volatile` (`VolTouchAgg`, as `volObj` for a
-  scalar: by designation for a named lvalue, otherwise by the bytes):
-  `*(struct S *)&vs` for `volatile struct S vs`, read or assigned, is an
-  access through a non-volatile lvalue (C17 6.7.3p7 (N1570's p6)). The bytes are
-  those the copy accesses (`aggCopyRanges`): not those of a flexible
-  array member, which the assignment ignores (6.7.2.1p18), also of one
-  in a union's member. Only an assignment the semantics can store
-  (`LaidOut`, as `AggNodeIn` asks); another stays a refusal. -/
-  | volAgg {r m p t e c n al b off blk lo hi} : accessed r = some (p, t, e) → t.quals.volatile = false →
-      ¬ VolIn (X.L.comps X.act.unit) t → t.ty = .composite c → objSize X.L.target (X.L.comps X.act.unit) t.ty = some n →
-      objAlign X.L.target (X.L.comps X.act.unit) t.ty = some al → m.Resolve (m.norm p) n al b off →
-      (∀ l q ty kids, r = .op (.assign l q) ty kids → LaidOut X.L.target (X.L.comps X.act.unit) t.ty) →
-      m.blocks b = some blk → (lo, hi) ∈ aggCopyRanges X.L.target (X.L.comps X.act.unit) c →
-      VolTouchAgg X e blk (off + lo) (hi - lo) → RedUB X r m
+  touches an object defined `volatile` (`VolTouchAgg`: by designation
+  for a named lvalue, otherwise by its candidate referents,
+  `Block.VolAggAt`): `*(struct S *)&vs` for `volatile struct S vs`, read
+  or assigned, is an access through a non-volatile lvalue (C17 6.7.3p7
+  (N1570's p6)). Only an assignment the semantics can store (`LaidOut`,
+  as `AggNodeIn` asks); another stays a refusal. -/
+  | volAgg {r m p t e c n al b off blk} : accessed r = some (p, t, e) → t.quals.volatile = false →
+      ¬ VolIn (X.L.comps X.act.unit) t → t.ty = .composite c → objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t.ty = some n →
+      objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t.ty = some al → m.Resolve (m.norm p) n al b off →
+      (∀ l q ty kids, r = .op (.assign l q) ty kids → LaidOut X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) t.ty) →
+      m.blocks b = some blk → VolTouchAgg X e blk off n → RedUB X r m
 
 /-- The redex `r` is undefined in memory `m`: one of the slice with no
 step (`RedInSlice`), or one that may be (`RedUB`). -/
 def RedWrong (X : Ctx) (r : RExpr) (m : Mem) : Prop :=
-  (RedInSlice X.L.target r ∧ ¬ ∃ r' m', Red X r m r' m') ∨ RedUB X r m
+  (RedInSlice X.L.target (X.L.enums X.act.unit) r ∧ ¬ ∃ r' m', Red X r m r' m') ∨ RedUB X r m
 
 /-- The nodes on structure and union values (milestone 4, the ABI step),
 with the unit's table `cs`: the lvalue conversion and the assignment of a
@@ -3747,14 +4099,14 @@ volatile one, an enumerated one). The
 lvalue
 conversion of an incomplete structure or union, undefined by 6.3.2.1p2,
 is not among them (the frontend does not elaborate one). -/
-def AggNodeIn (T : Target) (cs : Array Composite) : ExprNode → QualType → List RExpr → Prop
-  | .conv .lvalue e _ _, _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧
-      (∃ c, e.ty.ty = .composite c) ∧ (objSize T cs e.ty.ty).isSome
-  | .assign l _, _, kids => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs l.ty.ty).isSome ∧
-      ((l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs l.ty.ty) ∨ ∃ fp, RExpr.val .void fp ∈ kids)
+def AggNodeIn (T : Target) (cs : Array Composite) (es : Array EnumInfo) : ExprNode → QualType → List RExpr → Prop
+  | .conv .lvalue e _ _ _, _, _ => e.ty.quals.volatile = false ∧ ¬ VolIn cs e.ty ∧
+      (∃ c, e.ty.ty = .composite c) ∧ (objSize T cs es e.ty.ty).isSome
+  | .assign l _, _, kids => (∃ c, l.ty.ty = .composite c) ∧ (objSize T cs es l.ty.ty).isSome ∧
+      ((l.ty.quals.volatile = false ∧ ¬ VolIn cs l.ty ∧ LaidOut T cs es l.ty.ty) ∨ ∃ fp, RExpr.val .void fp ∈ kids)
   | .member e c i, _, kids => e.cat = .rvalue ∧ ∃ mb, memberOf cs c i = some mb ∧
-      ((mb.bitField = none ∧ ((accessOf T mb.type).isSome ∨
-        ((∃ c', mb.type.ty = .composite c') ∧ (objSize T cs mb.type.ty).isSome))) ∨
+      ((mb.bitField = none ∧ ((accessOf T es mb.type).isSome ∨
+        ((∃ c', mb.type.ty = .composite c') ∧ (objSize T cs es mb.type.ty).isSome))) ∨
         ∃ fp, RExpr.val .void fp ∈ kids)
   | _, _, _ => False
 

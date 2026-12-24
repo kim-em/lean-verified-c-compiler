@@ -59,11 +59,12 @@ theorem DefCovered.of_param {T cs es ft body q} (hq : q ∈ body.params.toList)
   simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
   exact .inr ⟨q, hq, by simp [h]⟩
 
-/-- A definition with a parameter of enumerated type is not covered. -/
-theorem DefCovered.enumParams {T cs es ft body} (h : EnumParams body) : DefCovered T cs es ft body = false := by
-  obtain ⟨q, hq, e, he⟩ := h
+/-- A definition with a parameter of enumerated type that no rule binds
+(no chunk in the unit's table) is not covered. -/
+theorem DefCovered.enumParams {T cs es ft body} (h : EnumParams T es body) : DefCovered T cs es ft body = false := by
+  obtain ⟨q, hq, e, he, hc⟩ := h
   simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
-  exact .inr ⟨q, hq, by simp [isEnum, he]⟩
+  exact .inr ⟨q, hq, by simp [isEnum, he, hc]⟩
 
 /-- No step enters, or is undefined at, a call in to a definition that is
 not covered: the step's covered target is in `m` or in a memory after
@@ -87,8 +88,8 @@ theorem Step.callIn_covered {L E log stk m f args ops lo top s}
 theorem ToAbi.not_unread {T cs es m t v m' a} (h : ToAbi T cs es m t v m' a) : a.isUnread = false := by
   induction h <;> simp_all [AbiVal.isUnread]
 
-theorem VolAbi.not_unread {T m t v m' a} (h : VolAbi T m t v m' a) : a.isUnread = false := by
-  cases h <;> rfl
+theorem VolAbi.not_unread {T es m t v m' a} (h : VolAbi T es m t v m' a) : a.isUnread = false := by
+  induction h <;> first | rfl | assumption
 
 theorem ToAbiList.not_unread {T cs es m vs m' as} (h : ToAbiList T cs es m vs m' as) :
     ∀ a ∈ as, a.isUnread = false := by
@@ -132,6 +133,15 @@ theorem OfAbiRet.not_unread {L : Linked} {cs es m t r m' v} (h : OfAbiRet L cs e
     subst hb
     cases b <;> first | rfl | exact absurd h OfAbi.not_unread
 
+/-- An external call's result (`ExtRetVal`) is never `unread`. -/
+theorem ExtRetVal.not_unread {L : Linked} {m a rt r m' v} (h : ExtRetVal L m a rt r m' v) :
+    ∀ x ∈ r.toList, x.isUnread = false := by
+  unfold ExtRetVal at h
+  split at h
+  · obtain ⟨⟨w, rfl⟩, -⟩ := h
+    simp [AbiVal.isUnread]
+  · exact OfAbiRet.not_unread h
+
 /-- The shape rule refuses an `unread` result. -/
 theorem RetShape.not_unread {L : Linked} {stk r} (h : RetShape L stk r) : ∀ a ∈ r.toList, a.isUnread = false := by
   cases r with
@@ -142,7 +152,9 @@ theorem RetShape.not_unread {L : Linked} {stk r} (h : RetShape L stk r) : ∀ a 
 
 theorem OfAbi.shape {T cs es m t a m' v} (h : OfAbi T cs es m t a m' v) : tyShape T cs es t = some a.shape := by
   induction h with
-  | int hk hb hs => simp [tyShape, abiWidth, hk, hb, hs, AbiVal.shape]
+  | int hk hb hs =>
+    have hs' : scalarSize T #[] (.int _) = some _ := hs
+    simp [tyShape, abiWidth, hk, hb, hs', AbiVal.shape]
   | bool => rfl
   | ptr | funPtr => rfl
   | f32 hf | f64 hf => simp [tyShape, hf, AbiVal.shape]
@@ -188,7 +200,7 @@ def State.EmitsOK : State → Prop
 theorem Event.vol_unitOK {w addr v} (hv : v.isUnread = false) : (Event.vol w addr v).UnitOK :=
   ⟨by simp, by simp, by simpa [Event.abiVals] using hv⟩
 
-theorem VolStep.unitOK {L r m ev r' m'} (h : VolStep L r m ev r' m') : ev.UnitOK := by
+theorem VolStep.unitOK {L a r m ev r' m'} (h : VolStep L a r m ev r' m') : ev.UnitOK := by
   cases h with
   | load _ _ _ _ _ hv => exact Event.vol_unitOK hv.not_unread
   | store _ _ _ _ _ _ hv => exact Event.vol_unitOK hv.not_unread
@@ -200,17 +212,17 @@ theorem AtomicVolStep.unitOK {L a r m ev r' m'} (h : AtomicVolStep L a r m ev r'
   | exchange _ _ _ h₁ h₂ =>
     exact ⟨by simp, by simp, by simp [Event.abiVals, h₁.not_unread, h₂.not_unread]⟩
 
-theorem VolRMW.unitOK {T P r m evs r' m'} (h : VolRMW T P r m evs r' m') : ∀ ev ∈ evs, ev.UnitOK := by
+theorem VolRMW.unitOK {es : Array LeanCFrontend.Ast.EnumInfo} {T P r m evs r' m'} (h : VolRMW T es P r m evs r' m') : ∀ ev ∈ evs, ev.UnitOK := by
   cases h <;>
   · intro ev hm
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
     rcases hm with rfl | rfl <;> exact Event.vol_unitOK (VolAbi.not_unread (by assumption))
 
-theorem VolRMWRead.unitOK {T r m ev} (h : VolRMWRead T r m ev) : ev.UnitOK := by
+theorem VolRMWRead.unitOK {es : Array LeanCFrontend.Ast.EnumInfo} {T r m ev} (h : VolRMWRead T es r m ev) : ev.UnitOK := by
   obtain ⟨_, _, _, _, hv⟩ := h
   exact Event.vol_unitOK hv.not_unread
 
-theorem VolRMWReadEvs.unitOK {T r m evs} (h : VolRMWReadEvs T r m evs) : ∀ ev ∈ evs, ev.UnitOK := by
+theorem VolRMWReadEvs.unitOK {es : Array LeanCFrontend.Ast.EnumInfo} {T r m evs} (h : VolRMWReadEvs T es r m evs) : ∀ ev ∈ evs, ev.UnitOK := by
   rcases h with ⟨ev, hr, rfl⟩ | ⟨_, rfl⟩
   · simpa using hr.unitOK
   · simp
@@ -231,9 +243,12 @@ theorem List.take_unitOK {evs : List Event} (h : ∀ ev ∈ evs, ev.UnitOK) (n :
 theorem CallStep.abiEvents {L E log e c k a stk m l s} (h : CallStep L E log e c k a stk m l s) :
     s.EmitsOK ∧ ∀ ev, l = some ev → ev.UnitOK := by
   cases h <;> simp_all [State.EmitsOK]
-  case external hta _ _ =>
+  case external hta _ _ _ _ =>
     refine ⟨by simp, by simp, ?_⟩
     simpa [Event.abiVals] using hta.not_unread
+  case externalMem hta _ _ _ _ _ _ _ hr _ =>
+    refine ⟨by simp, by simp, ?_⟩
+    simpa [Event.abiVals, hr.not_unread] using hta.not_unread
 
 /-- **One step of the C semantics.** From a state whose pending events are
 the units', a step reaches another; its event is never `forbidden`, no
@@ -251,7 +266,7 @@ theorem Step.abiEvents {L E log s l s'} (h : Step L E log s l s') (hs : s.EmitsO
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; refine ⟨?_, ?_, ?_⟩ <;> simp [Event.abiVals, AbiVal.isUnread]; done)
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; exact unit (VolStep.unitOK ‹_›))
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; refine ⟨by simp, ?_, by simp⟩; simp only [Event.abiVals]
-       first | exact OfAbiRet.not_unread ‹_› | exact OfAbiList.not_unread ‹_›)
+       first | exact OfAbiRet.not_unread ‹_› | exact ExtRetVal.not_unread ‹_› | exact OfAbiList.not_unread ‹_›)
     | (refine ⟨trivial, ?_⟩; rintro _ ⟨⟩; exact unit (AtomicVolStep.unitOK ‹_›))
   case call =>
     obtain ⟨h₁, h₂⟩ := CallStep.abiEvents ‹_›

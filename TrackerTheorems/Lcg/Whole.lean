@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Lcg.MainSpec
 import TrackerTheorems.Lcg.Start
 import TrackerTheorems.Top.Startup
+import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Says
 
 /-!
@@ -12,11 +13,12 @@ import TrackerTheorems.Says
 
 The facts of the linked unit (`linked o`) the proofs of the functions
 assume (`PLink`, `RandLink`, `MainLink`), computed: its symbols are
-`next.0` (block 0, `rand_seeded`'s block-scope static `next`, the
+`next.rand_seeded.0` (block 0, `rand_seeded`'s block-scope static `next`, the
 unit's private writable object, `Start.lean`), `putchar`,
 `rand_seeded`, `print_uint` and `main` (blocks 1 to 4), it has no
-string literals, and `main` is its only definition with no parameters,
-the only one the environment can call in with none (`funDefIn_main`).
+string literals, and `main` is defined in unit 0 (`funDefIn_main`). The
+world `{}` fits it (`worldFits`, its startup class decided by
+`Top.startupCheck`).
 The source link is well formed (`linked_wf`), and its startup is
 defined (`startupOK`: `next`'s initialiser, the constant 1, holds no
 address, and its one scalar is an integer constant). A startup memory is
@@ -48,7 +50,7 @@ variable (o : Compile.Opts)
 
 theorem linked_units : (linked o).units = [program] := rfl
 
-theorem objDecls_next : (linked o).objDecls ⟨some 0, "next.0"⟩ = [(0, staticDef "next")] := by rfl
+theorem objDecls_next : (linked o).objDecls ⟨some 0, "next.rand_seeded.0"⟩ = [(0, staticDef "next")] := by rfl
 theorem objDecls_putchar : (linked o).objDecls ⟨none, "putchar"⟩ = [] := by rfl
 theorem objDecls_rand : (linked o).objDecls ⟨some 0, "rand_seeded"⟩ = [] := by rfl
 theorem objDecls_pu : (linked o).objDecls ⟨some 0, "print_uint"⟩ = [] := by rfl
@@ -64,7 +66,7 @@ theorem funDecls_rand : (linked o).funDecls ⟨some 0, "rand_seeded"⟩ = [(0, r
 theorem funDecls_pu : (linked o).funDecls ⟨some 0, "print_uint"⟩ = [(0, puDecl)] := by rfl
 theorem funDecls_main : (linked o).funDecls ⟨none, "main"⟩ = [(0, mainDecl)] := by rfl
 
-theorem funDefs_next : (linked o).funDefs ⟨some 0, "next.0"⟩ = [] := by rfl
+theorem funDefs_next : (linked o).funDefs ⟨some 0, "next.rand_seeded.0"⟩ = [] := by rfl
 theorem funDefs_putchar : (linked o).funDefs ⟨none, "putchar"⟩ = [] := by rfl
 theorem funDefs_rand : (linked o).funDefs ⟨some 0, "rand_seeded"⟩ = [(0, rDecl, rBody)] := by rfl
 theorem funDefs_pu : (linked o).funDefs ⟨some 0, "print_uint"⟩ = [(0, puDecl, puBody)] := by rfl
@@ -121,44 +123,26 @@ theorem link_main (A : Nat → Prop) : MainLink (linked o) (Common.env A) 0 3 1 
   rand := link_rand o
   dis := by decide
 
-/-- **The only definition with no parameters is `main`'s.** -/
-theorem funDefIn_main {u : Nat} {f : String} {d : FunctionDecl} {body : FunctionBody}
-    (h : (linked o).funDefIn u f = some (d, body)) (hp : body.params.toList = []) :
-    u = 0 ∧ d = mainDecl ∧ body = mainBody := by
-  have hall : program.functions.toList.all (fun x => match x.body with
-      | some b => b.params.size != 0 || x.symbol == "main" | none => true) = true := by rfl
-  have hfind : program.functions.toList.find? (·.symbol == "main") = some mainDecl := by rfl
-  unfold Linked.funDefIn at h
-  rw [linked_units] at h
-  cases u with
-  | succ u => simp at h
-  | zero =>
-    simp only [List.getElem?_cons_zero] at h
-    cases hx : program.functions.toList.find? (·.symbol == f) with
-    | none => rw [hx] at h; cases h
-    | some x =>
-      rw [hx] at h
-      obtain ⟨b, hb, e⟩ := Option.map_eq_some_iff.1 h
-      cases e
-      have hmem := List.mem_of_find?_eq_some hx
-      have hsym := List.find?_some hx
-      have := List.all_eq_true.1 hall _ hmem
-      rw [hb] at this
-      have hsz : body.params.size = 0 := by rw [← Array.length_toList, hp]; rfl
-      simp only [hsz, bne_self_eq_false, Bool.false_or, beq_iff_eq] at this
-      simp only [beq_iff_eq] at hsym
-      rw [← hsym, this, hfind] at hx
-      cases hx
-      exact ⟨rfl, rfl, by rw [mainDecl_body] at hb; cases hb; rfl⟩
+/-- `main`'s definition, in unit 0. -/
+theorem funDefIn_main : (linked o).funDefIn 0 "main" = some (mainDecl, mainBody) := by rfl
+
+/-- **The world `{}` fits the link**: `putchar` only, no `stdin`, the
+startup class (`Top.startupCheck`, decided on the link of the unit with
+any profile, which it does not read), and `int main(void)` defined once,
+external, in the ABI relation's domain. -/
+theorem worldFits : Common.WorldFits (linked o) {} := by
+  have h : Top.startupCheck { target := Target.x86_64_linux, units := [program], profile := fun _ => C.Profile.base } = true := by decide
+  refine ⟨Common.libOK_putchar _, rfl, Top.startupClass_of_check h, 0, mainDecl, mainBody, by rfl, funDefIn_main o, by rfl,
+    by rw [linked_syms]; simp, by rfl, by rfl, by rfl, mainBody_params, by rfl⟩
 
 theorem mem_syms {s : Sym} (h : s ∈ (linked o).syms) :
-    s = ⟨some 0, "next.0"⟩ ∨ s = ⟨none, "putchar"⟩ ∨ s = ⟨some 0, "rand_seeded"⟩ ∨ s = ⟨some 0, "print_uint"⟩ ∨
+    s = ⟨some 0, "next.rand_seeded.0"⟩ ∨ s = ⟨none, "putchar"⟩ ∨ s = ⟨some 0, "rand_seeded"⟩ ∨ s = ⟨some 0, "print_uint"⟩ ∨
       s = ⟨none, "main"⟩ := by
   rw [linked_syms] at h; simpa using h
 
 /-- The objects' definitions: `next`'s, with its declaration. -/
 theorem objDefs_cases {s : Sym} (hs : s ∈ (linked o).syms) {d : Nat × GlobalVar} (hd : d ∈ (linked o).objDefs s) :
-    s = ⟨some 0, "next.0"⟩ ∧ d = (0, staticDef "next") := by
+    s = ⟨some 0, "next.rand_seeded.0"⟩ ∧ d = (0, staticDef "next") := by
   rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl
   · rw [objDefs_next] at hd; simp at hd; exact ⟨rfl, hd⟩
   · rw [objDefs_putchar] at hd; cases hd
@@ -168,7 +152,7 @@ theorem objDefs_cases {s : Sym} (hs : s ∈ (linked o).syms) {d : Nat × GlobalV
 
 /-- The objects' declarations: `next`'s. -/
 theorem objDecls_cases {s : Sym} (hs : s ∈ (linked o).syms) {d : Nat × GlobalVar} (hd : d ∈ (linked o).objDecls s) :
-    s = ⟨some 0, "next.0"⟩ ∧ d = (0, staticDef "next") := by
+    s = ⟨some 0, "next.rand_seeded.0"⟩ ∧ d = (0, staticDef "next") := by
   rcases mem_syms o hs with rfl | rfl | rfl | rfl | rfl
   · rw [objDecls_next] at hd; simp at hd; exact ⟨rfl, hd⟩
   · rw [objDecls_putchar] at hd; cases hd
@@ -186,7 +170,7 @@ theorem startupOK (m : Mem) : StartupOK (linked o) m := by
   · obtain ⟨rfl, rfl⟩ := objDefs_cases o hs hd
     exact not_staticExprUB_intConst (List.all_eq_true.1 (staticScalars_next hi) e he)
 
-/-- **The unit links** (`C.Linked.WF`): it defines `next.0`,
+/-- **The unit links** (`C.Linked.WF`): it defines `next.rand_seeded.0`,
 `rand_seeded`, `print_uint` and `main` once each, declares `putchar`,
 and its modeled declarations of `L.syms` carry no symbol attributes but
 a visibility (`noObjAttrs`, `noFunAttrs`; the system headers'
@@ -232,7 +216,7 @@ theorem linked_wf : (linked o).WF where
   objTypes := by
     intro s hs d hd _
     obtain ⟨rfl, rfl⟩ := objDecls_cases o hs hd
-    exact .inl (by rw [objSize_next o]; rfl)
+    exact (by unfold VerifiedCC.C.DeclTypeOK; rw [objSize_next o]; rfl)
   defTypes := by
     intro s hs d hd
     obtain ⟨rfl, rfl⟩ := objDefs_cases o hs hd
@@ -304,6 +288,10 @@ theorem linked_wf : (linked o).WF where
     have : (staticDef "next").common = false := by rfl
     rw [this] at hc; cases hc
   noreturnNames := by rw [Linked.noreturnNamesOK, linked_units]; decide
+  flexLevel := by
+    intro u hu u' hu'
+    simp only [linked_units, List.length_singleton, Nat.lt_one_iff] at hu hu'
+    subst hu hu'; rfl
 
 theorem blocks_eq : (linked o).syms.length + (linked o).strs.length = 5 := by rw [linked_syms, linked_strs]; rfl
 
@@ -342,9 +330,9 @@ other premises. -/
 theorem nextCell_after {o : Compile.Opts} {A : Nat → Prop} {m : Mem} {cs : List PlaceCon} {ops : List EnvOp}
     {m₁ : Mem} (hm : InitMem (linked o) m) (hok : MemOK { m with constraints := cs })
     (hops : Mem.EnvOps A { m with constraints := cs } ops m₁) (hr : Libc.NoReads ops) : NextCell 0 m₁ 1 := by
-  obtain ⟨blk, hb, hi, hk, hal, hsh, -⟩ := init_next hm
-  have hb₁ := Top.keep_after hok hops hr hb (.inr hsh) (by rw [hi.owner]; simp)
-  exact ⟨init_next_cell hi hk hal hb₁, blk, hb₁, hsh⟩
+  obtain ⟨blk, hb, hi, hk, hal, hsh, -, hcf⟩ := init_next hm
+  have hb₁ := Top.keep_after hok hops hr hb (.inr ⟨hsh, Top.loaderData_none hm hb⟩) (by rw [hi.owner]; simp)
+  exact ⟨init_next_cell hi hk hal hcf hb₁, blk, hb₁, hsh⟩
 
 /-- **The memory at `main`'s entry**: the environment's operations on a
 startup memory before the call in leave `main`'s precondition. -/

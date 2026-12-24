@@ -243,13 +243,21 @@ theorem fidx_at {E : ECtx} {a : Mx.Act} {un : Mx.Unit} (hu : E.P[a.unit]? = some
   have : fidx E a = un.funcs.idxOf a.fn := by simp [fidx, hu]
   rw [this, List.getElem?_eq_getElem hlt, List.getElem_idxOf hlt]
 
-/-- The bytes of the frame below its spill area's top are reserved: they
-are no slot's (the slots lie above, `spill_disjoint_slot`). -/
-theorem reserved_low {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) {x : Nat} (h1 : a.sp ≤ x)
+/-- The bytes of the frame below its spill area's top are reserved
+while the activation is suspended at no variadic call (`a.vaOut = 0`;
+at one, the overflow area at its stack pointer is not, `Mx.Act.inOut`):
+they are no slot's (the slots lie above, `spill_disjoint_slot`) and not
+in the register save area (`FrameOK.inVa_false`). -/
+theorem reserved_low {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (h0 : a.vaOut = 0) {x : Nat} (h1 : a.sp ≤ x)
     (h2 : x + (fctx E a).fr.spillBase < a.base) : a.reserved x = true := by
+  have hva : a.inVa x = false := hok.inVa_false (by
+    have L := ofFunc_layout a.fn (E.al a.fn); have := L.spillBase
+    simp only [fctx] at h2; omega)
+  have hvo : a.inOut x = false := by unfold Mx.Act.inOut; rw [h0]; simp
   unfold Mx.Act.reserved
   have hx : x < a.base := by omega
-  simp only [decide_eq_true h1, decide_eq_true hx, Bool.true_and, Bool.not_eq_true']
+  simp only [decide_eq_true h1, decide_eq_true hx, Bool.true_and, Bool.not_eq_true', hva, hvo, Bool.not_false,
+    Bool.and_true]
   unfold Mx.Act.inSlot
   rw [List.any_eq_false]
   intro d _
@@ -275,6 +283,11 @@ theorem allI_flatMap {α : Type} {l : List α} {f : α → Code} (h : ∀ x ∈ 
   unfold AllI; intro d hd
   obtain ⟨x, hx, hd⟩ := List.mem_flatMap.mp hd
   exact h x hx d hd
+
+theorem allI_vaSpill (c : FCtx) : AllI (vaSpill c) := by
+  unfold vaSpill; split
+  · exact AllI.nil
+  · exact (allI_flatMap fun _ _ => allI_stRsp _ _).append (allI_flatMap fun _ _ => allI_stRspX _ _)
 
 theorem allI_argExt (a : Mx.Arg) (R : Reg64) : AllI (argExt a R) := by
   unfold argExt; split <;> first | exact AllI.nil | exact AllI.one _ | exact allI_zext _ _
@@ -499,7 +512,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
       d.dmem m := by
     refine hMA.mono fun x hx => ?_
     have hr : a.reserved x = false := hhp.res_false hx
-    rw [hkeep x (fun hh => by rw [reserved_low hrest.frameOK hh.1 hh.2] at hr; exact absurd hr (by simp))]
+    rw [hkeep x (fun hh => by rw [reserved_low hrest.frameOK hhp.va0 hh.1 hh.2] at hr; exact absurd hr (by simp))]
     exact hMA x hx
   have hpr := assignParams_rev a.regs b'.params xs hnd (by simp [xs, hlen])
   refine ⟨hhp.regs _, hd1.trans hdf, hMA', e.target, b', 0, hb', by simp, rfl, Nat.zero_le _, .inl ⟨?_, ?_, ?_, ?_⟩⟩

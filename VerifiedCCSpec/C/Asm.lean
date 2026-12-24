@@ -117,12 +117,12 @@ def AllPlaced (m : Mem) : Prop :=
 block may access, for a write if `write`: it is inside one of the
 objects of its memory operands (`rs`; for a write, an output's), or
 with a `"memory"` clobber (`mem`) inside a live object shared with the
-environment (writable, for a write), as an external call may access. -/
+environment (for a write, the byte writable, `Block.WritableBytes`), as an external call may access. -/
 def AsmAccess (mem : Bool) (rs : List AsmRegion) (m : Mem) (write : Bool) (a : Nat) (b : BlockId) (blk : Block)
     (base : Nat) : Prop :=
   (∃ r ∈ rs, r.blk = b ∧ (write = true → r.writable = true) ∧ m.blocks b = some blk ∧ blk.alive ∧
     blk.addr = some base ∧ base + r.off ≤ a ∧ a < base + r.off + r.size) ∨
-  (mem = true ∧ SharedAt m a b blk base ∧ (write = true → blk.isWritable = true))
+  (mem = true ∧ SharedAt m a b blk base ∧ (write = true → blk.WritableBytes (a - base) 1))
 
 /-- The operations of an `asm` block, applied in order (as `EnvOps`, for
 the image's area `A`), within its memory permissions (`AsmAccess`):
@@ -193,6 +193,12 @@ inductive AsmBadOps (A : Nat → Prop) (mem : Bool) (rs : List AsmRegion) : Mem 
   /-- Nor is ending the main thread (`EnvOp.threadExit`,
   `EnvBadOps.threadExit`). -/
   | threadExit {m ops} : AsmBadOps A mem rs m (.threadExit :: ops)
+  /-- Nor is a loader write (`EnvOp.loaderWrite`): the loader writes
+  before the handoff, in the environment's own responses, never in a
+  block's. -/
+  | loaderWrite {m s off v ops} : AsmBadOps A mem rs m (.loaderWrite s off v :: ops)
+  /-- Nor is the handoff (`EnvOp.handoff`), the loader's alone. -/
+  | handoff {m ops} : AsmBadOps A mem rs m (.handoff :: ops)
 
 end Mem
 
@@ -228,7 +234,7 @@ register and is of another type is an aggregate in memory). Any other
 output is a *memory output*: the block writes its object itself. Which
 place GCC chooses for `"=rm"` is the compiler's business: the C meaning
 is that the object holds the output after the block. -/
-def AsmItem.regOut (T : Target) (it : AsmItem) : Bool := it.output && it.reg && (scalarSize T it.ty.ty).isSome
+def AsmItem.regOut (T : Target) (es : Array EnumInfo) (it : AsmItem) : Bool := it.output && it.reg && (scalarSize T es it.ty.ty).isSome
 
 /-- A type whose values cross to and from a block in a register as ABI
 values (`ToAbi`, `OfAbi`): an integer, a pointer, or a floating type with
@@ -251,12 +257,12 @@ def asmOutType (T : Target) : CType → Bool
   | _ => false
 
 /-- The `asm` operand check (see `asmOutType` and `asmAbiType`). -/
-def AsmItemsOK (T : Target) (cs : Array Composite) (items : List AsmItem) : Prop :=
+def AsmItemsOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (items : List AsmItem) : Prop :=
   ∀ it ∈ items,
-    (it.regOut T = true → it.ty.quals.volatile = false ∧ (accessOf T it.ty).isSome ∧ asmOutType T it.ty.ty = true) ∧
+    (it.regOut T es = true → it.ty.quals.volatile = false ∧ (accessOf T es it.ty).isSome ∧ asmOutType T it.ty.ty = true) ∧
     ((it.output = false ∧ ∃ v fp, it.res = .val v fp) → asmAbiType T it.ty.ty = true) ∧
-    ((it.regOut T = false ∧ (it.output = true ∨ ∃ p fp, it.res = .loc p fp)) →
-      (∃ n, objSize T cs it.ty.ty = some n ∧ 0 < n) ∧ (objAlign T cs it.ty.ty).isSome)
+    ((it.regOut T es = false ∧ (it.output = true ∨ ∃ p fp, it.res = .loc p fp)) →
+      (∃ n, objSize T cs es it.ty.ty = some n ∧ 0 < n) ∧ (objAlign T cs es it.ty.ty).isSome)
 
 /-- What an `asm` block receives, from its evaluated operands `items`, in
 the memory `m` (C11 6.3.2.1p1: an lvalue that designates no object when
@@ -305,21 +311,21 @@ values that cross to the environment (`roots`, shared with it by a
 inductive AsmArgs (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Mem → List AsmItem → Mem → List (Option AbiVal) →
     List (Option Val) → List AsmRegion → List (Ptr × QualType) → List Footprint → List Touch → List Val → Prop
   | nil {m} : AsmArgs T cs es m [] m [] [] [] [] [] [] []
-  | outW {m it items p fp c al b off m' ins vals rs ds xs ws roots} : it.regOut T = true → it.rw = false →
-      it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
+  | outW {m it items p fp c al b off m' ins vals rs ds xs ws roots} : it.regOut T es = true → it.rw = false →
+      it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T es it.ty = some (c, al) →
       m.Resolve (m.norm p) c.size al b off →
       AsmArgs T cs es (m.commit p true) items m' ins vals rs ds xs ws roots →
       AsmArgs T cs es m (it :: items) m' (none :: ins) (none :: vals) rs ((p, it.ty) :: ds) ([] :: xs)
         (⟨true, b, off, c.size, false, false, it.repr, .plain⟩ :: ws) roots
-  | outRW {m it items p fp c al b off m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T = true →
-      it.rw = true → it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T it.ty = some (c, al) →
+  | outRW {m it items p fp c al b off m₁ v m₂ av m' ins vals rs ds xs ws roots} : it.regOut T es = true →
+      it.rw = true → it.res = .loc p fp → it.ty.quals.volatile = false → accessOf T es it.ty = some (c, al) →
       m.Load c al p b off m₁ v → ToAbi T cs es m₁ it.ty.ty v m₂ av →
       AsmArgs T cs es m₂ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs es m (it :: items) m' (some av :: ins) (some v :: vals) rs ((p, it.ty) :: ds)
         ([⟨false, b, off, c.size, false, false, it.repr, .plain⟩] :: xs) (⟨true, b, off, c.size, false, false, it.repr, .plain⟩ :: ws) (v :: roots)
   | outMem {m it items p fp n al b off blk m₁ base m' ins vals rs ds xs ws roots} : it.output = true →
-      it.regOut T = false → it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
-      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.isWritable = true →
+      it.regOut T es = false → it.res = .loc p fp → objSize T cs es it.ty.ty = some n → objAlign T cs es it.ty.ty = some al →
+      m.Resolve (m.norm p) n al b off → m.blocks b = some blk → blk.WritableBytes off n →
       (m.commit p true).Expose b m₁ base → AsmArgs T cs es m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs es m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
         (⟨b, off, n, true, !it.rw⟩ :: rs) ds ([] :: xs) ws roots
@@ -327,7 +333,7 @@ inductive AsmArgs (T : Target) (cs : Array Composite) (es : Array EnumInfo) : Me
       ToAbi T cs es m it.ty.ty v m₁ av → AsmArgs T cs es m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs es m (it :: items) m' (some av :: ins) (some v :: vals) rs ds ([] :: xs) ws (v :: roots)
   | inMem {m it items p fp n al b off m₁ base m' ins vals rs ds xs ws roots} : it.output = false →
-      it.res = .loc p fp → objSize T cs it.ty.ty = some n → objAlign T cs it.ty.ty = some al →
+      it.res = .loc p fp → objSize T cs es it.ty.ty = some n → objAlign T cs es it.ty.ty = some al →
       m.Resolve (m.norm p) n al b off → (m.commit p true).Expose b m₁ base →
       AsmArgs T cs es m₁ items m' ins vals rs ds xs ws roots →
       AsmArgs T cs es m (it :: items) m' (some (.mk 64 (BitVec.ofNat 64 (base + off))) :: ins) (some (.ptr p) :: vals)
@@ -346,19 +352,19 @@ checked on the items alone, whether or not the other operands can be
 prepared (`Step.asmUB`): any two register outputs, however their
 lvalues resolve in `m` (an ambiguous pointer either way), share no
 byte. -/
-def AsmOutsDisjoint (T : Target) (m : Mem) (items : List AsmItem) : Prop :=
+def AsmOutsDisjoint (T : Target) (es : Array EnumInfo) (m : Mem) (items : List AsmItem) : Prop :=
   ∀ (i j : Nat) (it jt : AsmItem) p fp q fq c al c' al' b off b' off', i ≠ j → items[i]? = some it →
-    items[j]? = some jt → it.regOut T = true → jt.regOut T = true → it.res = .loc p fp → jt.res = .loc q fq →
-    accessOf T it.ty = some (c, al) → accessOf T jt.ty = some (c', al') →
+    items[j]? = some jt → it.regOut T es = true → jt.regOut T es = true → it.res = .loc p fp → jt.res = .loc q fq →
+    accessOf T es it.ty = some (c, al) → accessOf T es jt.ty = some (c', al') →
     m.Resolve (m.norm p) c.size al b off → m.Resolve (m.norm q) c'.size al' b' off' →
     b ≠ b' ∨ off + c.size ≤ off' ∨ off' + c'.size ≤ off
 
 /-- The register-output overlap guard of `Step.asmPlaceUB` (see
 `AsmOutsDisjoint`). -/
-def AsmOutsApart (T : Target) (m : Mem) (items : List AsmItem) : Prop :=
+def AsmOutsApart (T : Target) (es : Array EnumInfo) (m : Mem) (items : List AsmItem) : Prop :=
   ∀ (i j : Nat) (it jt : AsmItem) p fp q fq c al c' al' b off b' off', i ≠ j → items[i]? = some it →
-    items[j]? = some jt → it.regOut T = true → jt.regOut T = true → it.res = .loc p fp → jt.res = .loc q fq →
-    accessOf T it.ty = some (c, al) → accessOf T jt.ty = some (c', al') →
+    items[j]? = some jt → it.regOut T es = true → jt.regOut T es = true → it.res = .loc p fp → jt.res = .loc q fq →
+    accessOf T es it.ty = some (c, al) → accessOf T es jt.ty = some (c', al') →
     m.Resolve (m.norm p) c.size 1 b off → m.Resolve (m.norm q) c'.size 1 b' off' →
     b ≠ b' ∨ off + c.size ≤ off' ∨ off' + c'.size ≤ off
 
@@ -374,9 +380,9 @@ value, of the output's type, stored to the object its lvalue designates
 (`Mem.Store`, as a simple assignment stores, C11 6.5.16.1p2). The
 objects do not overlap (the entry asks it, `AsmDisjoint`,
 `Step.asmEnter`), so the order does not matter. -/
-inductive AsmStores (T : Target) : Mem → List (Ptr × QualType) → List Val → Mem → Prop
-  | nil {m} : AsmStores T m [] [] m
-  | cons {m p ty ds v vs c al b off m₁ m'} : accessOf T ty = some (c, al) → m.Store c al p v b off m₁ →
-      AsmStores T m₁ ds vs m' → AsmStores T m ((p, ty) :: ds) (v :: vs) m'
+inductive AsmStores (T : Target) (es : Array EnumInfo) : Mem → List (Ptr × QualType) → List Val → Mem → Prop
+  | nil {m} : AsmStores T es m [] [] m
+  | cons {m p ty ds v vs c al b off m₁ m'} : accessOf T es ty = some (c, al) → m.Store c al p v b off m₁ →
+      AsmStores T es m₁ ds vs m' → AsmStores T es m ((p, ty) :: ds) (v :: vs) m'
 
 end VerifiedCC.C

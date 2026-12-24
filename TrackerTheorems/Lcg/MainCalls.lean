@@ -41,7 +41,7 @@ theorem reach_puReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
   have hP₀ : P log := by simpa using hP [] ⟨[], decimal v, [], rfl, .nil, .inl rfl⟩
   have h0 : (0 : Int) ≤ v := by omega
   have h1 : (v : Int) < 2 ^ 64 := by exact_mod_cast hv
-  refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hLp hi.pb)
+  refine reach_ready1_internal notAsm_discard (pu_callsInternal hLp hi.pb)
     ⟨_, pu_callStep hLp rfl hi.ok hi.pb he h0 h1 hfa⟩ hP₀ fun st hs => ?_
   rw [pu_callStep_inv hLp hi.pb h0 h1 hs]
   refine pu_spec hLp hW v hv M log _ hi.ok hi.ext hi.pb hP fun evs M₂ hw hk₂ hok₂ hext₂ => ?_
@@ -51,7 +51,7 @@ theorem reach_puReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
 /-- **A ready call of `putchar`** (module documentation). -/
 theorem reach_pcReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi : MInv L E u bp bc br bn b x s i M)
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} (he : e.ty.ty = .int .int) {w : Int}
-    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint} (hfa : Reads fpa)
+    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint}
     (hP : ∀ p, WritesPre [ch] p → P (log ++ p))
     (hk : ∀ evs M', Writes [ch] evs → MInv L E u bp bc br bn b x s i M' →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K (mA u b) [] M', log ++ evs)) :
@@ -65,8 +65,8 @@ theorem reach_pcReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
   have hP₀ : P log := by simpa using hP [] ⟨[], [ch], [], rfl, .nil, .inl rfl⟩
   have hok : ∃ h t' knr, ExtCallOK L E M (mA u b).unit "putchar" pcFty [e.ty.ty] [.int w] h t' knr := by
     rw [he]; exact hi.ext.callOK hd₀ rfl _
-  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ he (scalar_int hT)
-    (signed_int hT) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hP₀ ?_ ?_
+  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ he (scalar_int hT)
+    (signed_int hT) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hi.ok.sharedResolved hP₀ ?_ ?_
   · intro sp
     rw [← hch]
     simpa using hP _ (WritesPre.call (ch := ch) (sp := sp) .nil)
@@ -74,7 +74,7 @@ theorem reach_pcReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
   rw [← hch] at hr ⊢
   rw [he] at hx
   have hw := Writes.single (sp := sp) hr
-  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.bindExt hx))
+  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.recordExt hx))
 
 /-- **`print_uint((unsigned long)rand_seeded(r, s));`** (module
 documentation), its arguments `es` of types `int` and `unsigned int`,

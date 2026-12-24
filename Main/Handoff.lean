@@ -6,6 +6,7 @@ import VerifiedCCSpec.Correctness
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Emit.LinkFacts
 import VerifiedCC.Target.PieTransfer
+import VerifiedCC.Target.ImageOpaque
 
 namespace VerifiedCC.Main.Handoff
 
@@ -83,7 +84,8 @@ theorem place_unitOf {secs : List Elf.Section} {syms : List Elf.Symbol} {name : 
     {c : Component} (h : place secs syms (unitOf name o) = .ok c) :
     c.pieces = (o.sections.zip (c.pieces.map (·.base))).map (fun x => secPiece x.1 x.2) ∧
       c.pieces.length = o.sections.length ∧
-      c.defs = o.defs ∧ c.writable = o.writable ∧ c.vols = o.vols ∧ c.relro = [] ∧ c.foreign = false := by
+      c.defs = o.defs ∧ c.writable = o.writable ∧ c.vols = o.vols ∧ c.relro = [] ∧ c.foreign = false ∧
+      c.extSyms = [] := by
   unfold place at h
   simp only [bind, Except.bind] at h
   split at h
@@ -91,7 +93,7 @@ theorem place_unitOf {secs : List Elf.Section} {syms : List Elf.Symbol} {name : 
   · rename_i ys hys
     simp only [pure, Except.pure, Except.ok.injEq] at h
     subst h
-    refine ⟨?_, by simpa [unitOf] using (mapM_getElem hys).1, rfl, rfl, rfl, rfl, rfl⟩
+    refine ⟨?_, by simpa [unitOf] using (mapM_getElem hys).1, rfl, rfl, rfl, rfl, rfl, rfl⟩
     refine zipIdx_pieces ?_ o.sections 0 ys hys
     intro p i y hy
     simp only [pure, Except.pure] at hy
@@ -103,42 +105,58 @@ component of a compiled object is the object's own link component
 theorem place_component {secs : List Elf.Section} {syms : List Elf.Symbol} {name : String} {o : Object}
     {c : Component} (h : place secs syms (unitOf name o) = .ok c) :
     c = o.component (c.pieces.map (·.base)) := by
-  obtain ⟨hp, -, hd, hw, hvl, hr, hf⟩ := place_unitOf h
+  obtain ⟨hp, -, hd, hw, hvl, hr, hf, he⟩ := place_unitOf h
   cases c
-  simp only at hp hd hw hvl hr hf ⊢
-  subst hd hw hvl hr hf
+  simp only at hp hd hw hvl hr hf he ⊢
+  subst hd hw hvl hr hf he
   simp only [Object.component]
   simpa [secPiece] using hp
 
 /-- The checker's units of the compiled objects `objs`, named `names`
-(`List.zip`: give as many names as objects, or the extra ones are dropped). -/
+(`List.zip`: give at least as many names as objects; the extra ones are
+dropped, `unitsOf_take`). -/
 def unitsOf (names : List String) (objs : List Object) : List CompiledUnit :=
   (names.zip objs).map fun x => unitOf x.1 x.2
+
+/-- `unitsOf` drops the names past the objects: it reads only the first
+`objs.length` of them. -/
+theorem unitsOf_take (names : List String) (objs : List Object) :
+    unitsOf (names.take objs.length) objs = unitsOf names objs := by
+  induction objs generalizing names with
+  | nil => simp [unitsOf]
+  | cons o os ih =>
+    cases names with
+    | nil => simp [unitsOf]
+    | cons n ns =>
+      have := ih ns
+      simp only [unitsOf, List.length_cons, List.take_succ_cons, List.zip_cons_cons, List.map_cons] at this ⊢
+      rw [this]
 
 /-- **Components as `LinkedFrom`**: the common part of
 `linkedFrom_of_placed` and the biased half of `linkedFrom_of_check`
 (docs/design/IMAGE-CHECK.md, section 7): when the objects `objs` are those
-the statements' compiler gives (`compileObj`), there are as many names and
-components as objects, each component is its object's at that
+the statements' compiler gives (`compileObj`), there are at least as many
+names as objects and as many components, each component is its object's at that
 component's bases, each base meets its section's alignment, the foreign
 components are foreign, and the components followed by the foreign ones
-link to `L`, then `L` is a `Main.LinkedFrom compileObj` link of those
-units, at the components' bases, with those foreign components. -/
+link with the common bases `commons` to `L` (`Link.linkWith`), then `L`
+is a `Main.LinkedFrom compileObj` link of those units, at the components'
+bases, with those common bases and foreign components. -/
 theorem linkedFrom_of_components
     {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {objs : List Object}
     (hobjs : units.mapM (fun u => Compile.compileObj u.1 u.2) = .ok objs)
-    {names : List String} (hn : names.length = objs.length) {ours : List Component}
+    {names : List String} (hn : objs.length ≤ names.length) {ours : List Component}
     (hlu : ours.length = objs.length)
     (hcomp : ∀ (i : Nat) (h1 : i < ours.length) (h2 : i < objs.length),
       ours[i] = objs[i].component (ours[i].pieces.map (·.base)))
     (hpln : ∀ (i : Nat) (h1 : i < ours.length) (h2 : i < objs.length),
       ours[i].pieces.length = objs[i].sections.length)
     (hok : ∀ x ∈ placements (unitsOf names objs) ours, x.2 % x.1 = 0)
-    {fcs : List Component} (hfc : ∀ c ∈ fcs, c.foreign = true) {envRet : Label} {L : Linked}
-    (hl : link (ours ++ fcs) envRet = .ok L) :
-    Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) fcs envRet L := by
+    {fcs : List Component} (hfc : ∀ c ∈ fcs, c.foreign = true) {commons : List (Label × Nat)} {envRet : Label}
+    {prof : Profile} {L : Linked} (hl : linkWith commons (ours ++ fcs) envRet prof = .ok L) :
+    Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) commons fcs envRet L prof := by
   obtain ⟨hlo, -⟩ := mapM_getElem hobjs
-  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf, hn]
+  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf]; omega
   have hcu : ∀ (i : Nat) (h1 : i < (unitsOf names objs).length) (h2 : i < objs.length),
       (unitsOf names objs)[i] = unitOf names[i] objs[i] := by
     intro i h1 h2
@@ -181,7 +199,7 @@ theorem linkedFrom_of_components
         · simp only [List.getElem_map] at hbase
           simp [unitOf, hbase]
     exact hok _ hmem
-  · show Link.link ((objs.zip _).map (fun x => x.1.component x.2) ++ fcs) envRet = .ok L
+  · show Link.linkWith commons ((objs.zip _).map (fun x => x.1.component x.2) ++ fcs) envRet prof = .ok L
     rw [heq]; exact hl
 
 /-- **The checker's placement as `LinkedFrom`** (docs/design/IMAGE-CHECK.md,
@@ -189,22 +207,23 @@ section 7): when the units the check placed are those of the objects the
 statements' compiler gives (`compileObj`), `place` placed each
 (`ImageCheck.model`'s `units.mapM (place …)`), the placed pieces are
 aligned (`alignErrors`, which `model` checks), and the placed components
-followed by a foreign one link to `L` (`model_link`), then `L` is a
-`Main.LinkedFrom compileObj` link of those units, at the placed bases,
-with that foreign component. -/
+followed by a foreign one link with the common bases `commons` to `L`
+(`Link.linkWith`), then `L` is a `Main.LinkedFrom compileObj` link of
+those units, at the placed bases, with those common bases and that
+foreign component. -/
 theorem linkedFrom_of_placed
     {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {objs : List Object}
     (hobjs : units.mapM (fun u => Compile.compileObj u.1 u.2) = .ok objs)
-    {names : List String} (hn : names.length = objs.length)
+    {names : List String} (hn : objs.length ≤ names.length)
     {secs : List Elf.Section} {syms : List Elf.Symbol} {ours : List Component}
     (hu : (unitsOf names objs).mapM (place secs syms) = .ok ours)
     (hal : alignErrors (placements (unitsOf names objs) ours) = [])
-    {fc : Component} (hfc : fc.foreign = true) {envRet : Label} {L : Linked}
-    (hl : link (ours ++ [fc]) envRet = .ok L) :
-    Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) [fc] envRet L := by
+    {fc : Component} (hfc : fc.foreign = true) {commons : List (Label × Nat)} {envRet : Label}
+    {prof : Profile} {L : Linked} (hl : linkWith commons (ours ++ [fc]) envRet prof = .ok L) :
+    Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) commons [fc] envRet L prof := by
   obtain ⟨hlo, -⟩ := mapM_getElem hobjs
   obtain ⟨hlu, hpu⟩ := mapM_getElem hu
-  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf, hn]
+  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf]; omega
   have hplace : ∀ (i : Nat) (h1 : i < ours.length) (h2 : i < objs.length),
       place secs syms (unitOf (names[i]'(by omega)) objs[i]) = .ok ours[i] := by
     intro i h1 h2
@@ -231,39 +250,78 @@ theorem bases_rebase (cs : List Component) (β : Nat) :
 
 /-- **A passing check as `LinkedFrom`, at the link addresses and at every
 admissible load bias** (#293's eighth review, P3 28: the nonzero-bias
-handoff). A passing `checkFile` of the objects `objs` that `compileObj`
-gives for `units` (`unitsOf`, the checker's units of them) gives the
-model `L` of the file, with the components it placed (`ours`) and its
-foreign component `fc`, such that `L` is a `Main.LinkedFrom compileObj`
-link of `units` at the placed bases with `fc`; and, for an `ET_DYN` image
-(a PIE or a supported shared object), at every
-bias `β` that `Elf.File.BiasOk` admits, the model moved by `β`
-(`L.rebase β`, which `PieTransfer.AtBias` relates to the image after the
-loader's relocation, under docs/TRUST.md's loader premises) is one at the
-bases moved by `β`, with `fc` moved by `β`.  It also returns the placement
-(`ours` is `place`'s components of the units) and the foreign link. -/
+handoff; docs/design/COMMON-EVIDENCE.md, section 5.1: the opaque path's
+`linkWith []` witness). A passing `checkFile` of the objects `objs` that
+`compileObj` gives for `units` (`unitsOf`, the checker's units of them)
+gives the model `L` of the file, with the components it placed (`ours`)
+and its foreign component `fc`, and the link `L'` of
+`ImageOpaque.checkFile_nil_linkWith`: `Link.linkWith` with no common
+bases of the same components, equal to `L` in its pieces, boundary,
+symbols, volatile table, kept RELRO ranges, profile and return label,
+with no common piece and every name resolved at its winning row, and
+with `L`'s image facts. `L'` is a `Main.LinkedFrom compileObj` link of
+`units` at the placed bases, with no common bases and `fc`; and, for an
+`ET_DYN` image (a PIE or a supported shared object), at every bias `β`
+that `Elf.File.BiasOk` admits, `PieTransfer.AtBias` holds of `L` and
+`L'` moved by `β` (`L'.rebase β`) is a `Main.LinkedFrom compileObj` link
+at the bases moved by `β`, with `fc` moved by `β`. Both `LinkedFrom`
+witnesses are of the default profile `.exe` (`LinkedFrom`'s, `link`'s and
+`linkWith`'s default, the profile of the checker's model `L`), also for a
+supported shared object: neither discharges a `LinkedFrom … .lib`
+premise (docs/TRUST.md, *Shared objects*). It also returns the
+placement (`ours` is `place`'s components of the units) and the foreign
+link. -/
 theorem linkedFrom_of_check {b : ByteArray} {listing : String}
     {units : List (Compile.Opts × LeanCFrontend.Ast.Program)} {objs : List Object}
     (hobjs : units.mapM (fun u => Compile.compileObj u.1 u.2) = .ok objs)
-    {names : List String} (hn : names.length = objs.length)
+    {names : List String} (hn : objs.length ≤ names.length)
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
     {protos : List ForeignFn} (h : checkFile b listing (unitsOf names objs) foreign envRet start iface protos = []) :
-    ∃ f R L ours fc, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧
+    ∃ f R L ours fc L', Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧
       model f R (unitsOf names objs) foreign envRet = .ok ([], L) ∧
       (unitsOf names objs).mapM (place f.sections f.definedSymbols) = .ok ours ∧
       fc.foreign = true ∧ link (ours ++ [fc]) envRet = .ok L ∧
-      Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) [fc] envRet L ∧
+      linkWith [] (ours ++ [fc]) envRet = .ok L' ∧
+      L'.pieces = L.pieces ∧ L'.externs = L.externs ∧ L'.exported = L.exported ∧
+      L'.symbols = L.symbols ∧ L'.vols = L.vols ∧ L'.relro = L.relro ∧ L'.profile = L.profile ∧
+      L'.envRet = L.envRet ∧ L'.commonPieces = [] ∧ L'.commonTails = [] ∧
+      (∀ n, L'.resolution n = (winningDef (ours ++ [fc]) n).map (fun y => .regular y.1)) ∧
+      ImageFacts f R L' listing start iface protos foreign (unitsOf names objs) ∧
+      Main.LinkedFrom Compile.compileObj units (ours.map fun c => c.pieces.map (·.base)) [] [fc] envRet L' ∧
       (f.isPie = true → ∀ β, f.BiasOk β →
         PieTransfer.AtBias f R L (unitsOf names objs) ours fc envRet start iface β ∧
         Main.LinkedFrom Compile.compileObj units ((ours.map fun c => c.pieces.map (·.base)).map (·.map (· + β)))
-          [fc.rebase β] envRet (L.rebase β)) := by
-  obtain ⟨f, R, L, ours, fc, hp, hr, hm, hu, hfc, hl, hat⟩ := PieTransfer.checkFile_nil_at h
+          [] [fc.rebase β] envRet (L'.rebase β)) := by
+  obtain ⟨f, R, L, ours, fc, L', hp, hr, hm, hu, hfc, hl, hok, hpc, hex, hxp, hsy, hvo, hrel, hpr, hen, hcp, hct,
+    hres, -, hF'⟩ := ImageOpaque.checkFile_nil_linkWith h
+  -- `checkFile_nil_at` and `checkFile_nil` name the same file, view, model
+  -- and placement (each is the one `.ok` result of its function).
+  obtain ⟨f₁, R₁, L₁, ours₁, fc₁, hp₁, hr₁, hm₁, hu₁, -, -, hat⟩ := PieTransfer.checkFile_nil_at h
+  rw [hp] at hp₁; cases hp₁
+  rw [hr] at hr₁; cases hr₁
+  rw [hm] at hm₁; cases hm₁
+  rw [hu] at hu₁; cases hu₁
+  obtain ⟨f₂, R₂, L₂, hp₂, hr₂, hm₂, -, -, -, -, -, hpie, -⟩ := ImageCheck.checkFile_nil h
+  rw [hp] at hp₂; cases hp₂
+  rw [hr] at hr₂; cases hr₂
+  rw [hm] at hm₂; cases hm₂
   have hal := PieTransfer.model_alignErrors hm hu
-  refine ⟨f, R, L, ours, fc, hp, hr, hm, hu, hfc, hl, linkedFrom_of_placed hobjs hn hu hal hfc hl, fun hpi β hβ => ⟨hat hpi β hβ, ?_⟩⟩
+  refine ⟨f, R, L, ours, fc, L', hp, hr, hm, hu, hfc, hl, hok, hpc, hex, hxp, hsy, hvo, hrel, hpr, hen, hcp, hct,
+    hres, hF', linkedFrom_of_placed hobjs hn hu hal hfc hok, fun hpi β hβ => ?_⟩
   have A := hat hpi β hβ
+  have hfits : PieTransfer.Rebase.Fits β L := by
+    simp only [Elf.File.BiasOk, hpi, ite_true] at hβ
+    exact PieTransfer.fits_of (PieTransfer.pieProblems_nil hpi hpie).2.2.2 hβ.2
+  have hfits' : PieTransfer.Rebase.Fits β L' := fun q hq => hfits q (hpc ▸ hq)
+  -- `L'` resolves no name to common storage, so no common-allocation alignment constrains `β`
+  -- (section alignment still does, through `BiasOk` and `A.aligned`).
+  have hw := PieTransfer.Rebase.linkWith_rebase β hok hfits' fun n s a hra => by
+    rw [hres n] at hra
+    cases hwd : winningDef (ours ++ [fc]) n <;> rw [hwd] at hra <;> cases hra
+  refine ⟨{ A with link := PieTransfer.Rebase.link_rebase hl hfits }, ?_⟩
   obtain ⟨hlo, -⟩ := mapM_getElem hobjs
   obtain ⟨hlu, hpu⟩ := mapM_getElem hu
-  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf, hn]
+  have hcl : (unitsOf names objs).length = objs.length := by simp [unitsOf]; omega
   have hplace : ∀ (i : Nat) (h1 : i < ours.length) (h2 : i < objs.length),
       place f.sections f.definedSymbols (unitOf (names[i]'(by omega)) objs[i]) = .ok ours[i] := by
     intro i h1 h2
@@ -285,21 +343,24 @@ theorem linkedFrom_of_check {b : ByteArray} {listing : String}
     simp only [List.mem_singleton] at hc
     subst hc
     simpa [Component.rebase] using hfc
-  · have := A.link
-    simp only [List.map_append, List.map_cons, List.map_nil] at this
-    exact this
+  · simpa [PieTransfer.Rebase.shiftCommons] using hw
 
 /-- **`LinkedFrom` moved by a load bias**: a `LinkedFrom` link each of
 whose pieces, moved by `β`, ends (exclusive) at most at `2 ^ 47`
 (`PieTransfer.Rebase.Fits`), with `β` a multiple of every compiled
-section's alignment, is one at the bases moved by `β`, with the foreign components
-moved by `β`, of the model moved by `β` (`Linked.rebase`; a statement
-about models only, with no ELF file). -/
+section's alignment and of the alignment of every name the link resolves
+to common storage, is one at the bases moved by `β`, with the common
+bases moved by `β` (`PieTransfer.Rebase.shiftCommons`) and the foreign
+components moved by `β`, of the model moved by `β` (`Linked.rebase`; a
+statement about models only, with no ELF file). -/
 theorem linkedFrom_rebase {compile : Main.Compiler} {units : List (Compile.Opts × LeanCFrontend.Ast.Program)}
-    {bases : List (List Nat)} {fcs : List Component} {envRet : Label} {L : Linked} {β : Nat}
-    (h : Main.LinkedFrom compile units bases fcs envRet L) (hfits : PieTransfer.Rebase.Fits β L)
-    (hal : ∀ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs → ∀ o ∈ objs, ∀ s ∈ o.sections, β % s.align = 0) :
-    Main.LinkedFrom compile units (bases.map (·.map (· + β))) (fcs.map (·.rebase β)) envRet (L.rebase β) := by
+    {bases : List (List Nat)} {commons : List (Label × Nat)} {fcs : List Component} {envRet : Label}
+    {L : Linked} {prof : Profile} {β : Nat}
+    (h : Main.LinkedFrom compile units bases commons fcs envRet L prof) (hfits : PieTransfer.Rebase.Fits β L)
+    (hal : ∀ objs, units.mapM (fun u => compile u.1 u.2) = .ok objs → ∀ o ∈ objs, ∀ s ∈ o.sections, β % s.align = 0)
+    (hcal : ∀ n s a, L.resolution n = some (.commonStorage s a) → a ∣ β) :
+    Main.LinkedFrom compile units (bases.map (·.map (· + β))) (PieTransfer.Rebase.shiftCommons β commons)
+      (fcs.map (·.rebase β)) envRet (L.rebase β) prof := by
   obtain ⟨objs, hobjs, hlen, hb, hf, hl⟩ := h
   refine ⟨objs, hobjs, by simpa using hlen, ?_, ?_, ?_⟩
   · intro i o b ho hb'
@@ -325,7 +386,7 @@ theorem linkedFrom_rebase {compile : Main.Compiler} {units : List (Compile.Opts 
     simp only [List.mem_map] at hc
     obtain ⟨c0, hc0, rfl⟩ := hc
     simpa [Component.rebase] using hf c0 hc0
-  · have := PieTransfer.Rebase.link_rebase hl hfits
+  · have := PieTransfer.Rebase.linkWith_rebase β hl hfits hcal
     simp only [List.map_append, List.map_map] at this
     have e : ((objs.zip bases).map (fun x => x.1.component x.2)).map (Component.rebase β) =
         (objs.zip (bases.map (·.map (· + β)))).map (fun x => x.1.component x.2) := by
@@ -333,7 +394,7 @@ theorem linkedFrom_rebase {compile : Main.Compiler} {units : List (Compile.Opts 
       congr 1
       funext x
       exact component_rebase x.1 x.2 β
-    show Link.link ((objs.zip _).map (fun x => x.1.component x.2) ++ _) envRet = .ok _
+    show Link.linkWith _ ((objs.zip _).map (fun x => x.1.component x.2) ++ _) envRet prof = .ok _
     rw [← e]
     simpa [Function.comp_def] using this
 

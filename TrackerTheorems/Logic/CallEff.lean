@@ -48,7 +48,7 @@ structure CalleeSpecR (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (I
       d.type.variadic = false ∧ hasVolParam body = false
   step : ∀ {m : Mem} {r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {fn : Ast.Expr} {gen : Bool}
     {ty : QualType} {kas : List RExpr} {x e' : RExpr}, MemOK m → I m →
-    Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) x e' → ArgVals kas vs →
+    Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0 .whole)) [] :: kas)) x e' → ArgVals kas vs →
     ∃ s, CallStep L E log r c k a stk m none s
   ret : ∀ {Q : State → Prop} {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {blk : Block}
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} {a' : Act} {m' : Mem} {bs : List BlockId},
@@ -75,9 +75,9 @@ theorem CalleeSpecR.exec (hs : CalleeSpecR L E log a I R bg es fty vs w) {Q : St
     {c : ExprCont} {k : Cont} {stk : List Frame} {m : Mem} (hok : MemOK m) (hI : I m)
     (hpos : ∀ fn args fty' gen ty kids x e', Plug r (.op (.call fn args fty' gen) ty kids) x e' →
       (∀ kd ∈ kids, kd.done.isSome) → ∃ fn' gen' ty' kas, ArgVals kas vs ∧
-        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0)) [] :: kas))
+        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0 .whole)) [] :: kas))
     (hk : ∀ fn gen ty kas f e', ArgVals kas vs →
-      Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) (.hole f) e' → Reads f →
+      Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0 .whole)) [] :: kas)) (.hole f) e' → Reads f →
       (∃ fp e'', PlugRet e' (.hole fp) (.val w fp.settleCall) e'') ∧
       ∀ M fp e'', R m M → MemOK M → PlugRet e' (.hole fp) (.val w fp.settleCall) e'' →
         Exec L E log Q (.expr e'' c k a stk M))
@@ -116,10 +116,11 @@ theorem PE.var_mem {k : RExpr} (h : PE X m (.mk (.var r) t .lvalue lv) k) : PE X
   cases h with
   | src hg =>
     refine .src (.inr (.inl ?_))
-    rcases hg with hv | h | hv | ⟨_, _, _, _, h, -⟩ | ⟨_, _, _, _, _, h, -⟩
+    rcases hg with hv | h | hv | ⟨_, _, _, _, h, -⟩ | ⟨_, _, _, _, _, h, -⟩ | ⟨_, _, _, h, -⟩
     · simp [pureVal] at hv
     · exact h
     · simp [ptrVal] at hv
+    · cases h
     · cases h
     · cases h
   | val hv => simp [pureVal] at hv
@@ -141,7 +142,7 @@ end
 /-- `(T)g(e₁, …, eₙ)`: the cast's node. -/
 abbrev castCN (rg : VarRef) (tg : QualType) (lvg : SrcPos) (pTg : QualType) (lfg : SrcPos) (es : Array Ast.Expr)
     (ftyg : FunType) (geng : Bool) (tyg : QualType) (catg : ValueCat) (lg : SrcPos) (fe : Bool) : ExprNode :=
-  .conv .cast (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) true fe
+  .conv .cast (callNE rg tg lvg pTg lfg es ftyg geng tyg catg lg) true fe []
 
 /-- `(T)g(e₁, …, eₙ)`. -/
 abbrev castCE (rg : VarRef) (tg : QualType) (lvg : SrcPos) (pTg : QualType) (lfg : SrcPos) (es : Array Ast.Expr)
@@ -196,7 +197,7 @@ theorem CastC.step {L : Linked} {a : Act} {k r₀ x k' : RExpr}
         rcases List.getElem?_eq_some_iff.mp hi' with ⟨hlt, hget⟩
         simp at hlt; subst hlt
         simp at hget; subst hget; cases hc
-      | _ => cases hc <;> simp_all [storeLhs, Ast.Expr.ty, enumFltConvTys]
+      | _ => cases hc <;> simp_all [storeLhs, Ast.Expr.ty]
     · obtain ⟨rfl, hc', hlt⟩ := hc.step hbg hv hp₁ hi hr
       exact ⟨rfl, .op hc', by simp only [μ, μl]; omega⟩
 
@@ -287,8 +288,8 @@ section
 variable {X : Ctx} {m m' : Mem} {e : Ast.Expr} {fe : Bool} {tyc : QualType} {w w' : Int}
 
 theorem CastV.step {k r₀ x k' : RExpr} {k₁ k₂ : IntKind} (he : e.ty.ty = .int k₁) (htc : tyc.ty = .int k₂)
-    (hw : convInt X.L.target k₂ w = w') (h : CastV (.conv .cast e true fe) tyc w w' k) (hp : Plug k r₀ x k')
-    (hr : Red X r₀ m x m') : m' = m ∧ CastV (.conv .cast e true fe) tyc w w' k' ∧ μ k' < μ k := by
+    (hw : convInt X.L.target k₂ w = w') (h : CastV (.conv .cast e true fe []) tyc w w' k) (hp : Plug k r₀ x k')
+    (hr : Red X r₀ m x m') : m' = m ∧ CastV (.conv .cast e true fe []) tyc w w' k' ∧ μ k' < μ k := by
   cases h with
   | op hf =>
     rcases plug_single hp with ⟨rfl, rfl⟩ | ⟨k₁', hp₁, rfl⟩
@@ -299,7 +300,7 @@ theorem CastV.step {k r₀ x k' : RExpr} {k₁ k₂ : IntKind} (he : e.ty.ty = .
   | val => obtain ⟨rfl, rfl⟩ := plug_val hp; cases hr
 
 theorem CastV.redexes {L : Linked} {a : Act} {k : RExpr} {k₁ k₂ : IntKind} (he : e.ty.ty = .int k₁)
-    (htc : tyc.ty = .int k₂) (h : CastV (.conv .cast e true fe) tyc w w' k) : Redexes L a m k := by
+    (htc : tyc.ty = .int k₂) (h : CastV (.conv .cast e true fe []) tyc w w' k) : Redexes L a m k := by
   cases h with
   | op =>
     refine .op (.inl (inert_cast_op (k₁ := k₁) (k₂ := k₂) (by simp) (by intro v fp he; cases he; exact ⟨_, rfl⟩)
@@ -338,6 +339,16 @@ theorem CastV.not_plug_call {nd : ExprNode} {k x k' : RExpr} {fn args fty gen ty
     · cases (plug_val hp₁).1
   | val => cases (plug_val hp).1
 
+theorem CastV.not_plug_builtin {nd : ExprNode} {k x k' : RExpr} {b args nm fe ty kids}
+    (hn : ∀ b a s f, nd ≠ .builtin b a s f)
+    (h : CastV nd tyc w w' k) (hp : Plug k (.op (.builtin b args nm fe) ty kids) x k') : False := by
+  cases h with
+  | op =>
+    rcases plug_single hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩
+    · cases he; exact hn _ _ _ _ rfl
+    · cases (plug_val hp₁).1
+  | val => cases (plug_val hp).1
+
 theorem CastV.not_plugRet_hole {nd : ExprNode} {k y k' : RExpr} {fp : Footprint} (h : CastV nd tyc w w' k)
     (hp : PlugRet k (.hole fp) y k') : False := by
   cases h with
@@ -348,10 +359,10 @@ theorem CastV.not_plugRet_hole {nd : ExprNode} {k y k' : RExpr} {fp : Footprint}
   | val => cases (plugRet_val hp).1
 
 theorem CastV.progress {k : RExpr} {k₁ k₂ : IntKind} (he : e.ty.ty = .int k₁) (htc : tyc.ty = .int k₂)
-    (h : CastV (.conv .cast e true fe) tyc w w' k) (hd : k.done = none) :
+    (h : CastV (.conv .cast e true fe []) tyc w w' k) (hd : k.done = none) :
     ∃ r₀ x k', Plug k r₀ x k' ∧ r₀.isBuiltin = false ∧ Red X r₀ m x m := by
   cases h with
-  | op => exact ⟨_, _, _, .here, rfl, .conv (.int (.inr (.inr (.inr (.inr rfl)))) he htc)⟩
+  | op => exact ⟨_, _, _, .here, rfl, .conv (.int (.inr (.inr (.inr (.inr rfl)))) (by rw [he]; rfl) (by rw [htc]; rfl))⟩
   | val => simp [RExpr.done] at hd
 end
 
@@ -647,7 +658,7 @@ theorem exec_call1CastR {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event
         (fun fn gen' ty' kas f e' hav hp hfr => ?_) hcs'
       · obtain ⟨kf, kas, -, hav, he, -, -⟩ := hf.call_pos hv hp hkd
         exact ⟨_, _, _, kas, hav, he⟩
-      · have hkd : ∀ kd ∈ RExpr.val (.ptr (.blk bg 0)) [] :: kas, kd.done.isSome := by
+      · have hkd : ∀ kd ∈ RExpr.val (.ptr (.blk bg 0 .whole)) [] :: kas, kd.done.isSome := by
           intro kd hkd; simp at hkd; rcases hkd with rfl | hkd
           · simp [RExpr.done]
           · exact hav.done kd hkd

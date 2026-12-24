@@ -39,35 +39,32 @@ inductive RefusalCode where
   a name this unit declares hidden and does not define, or that GCC at -O0 may
   emit with assembly or a reference to a name with external linkage. -/
   | hiddenSysdef
+  /-- The address of a function with external linkage in a PIC compile,
+  or, at `--check-image` of a shared object, taken by one of its C units
+  (`FnAddr.sharedRefusal`; a driver `-shared` link takes PIC units only,
+  whose compiles refused it already) (`Driver.FnAddr`;
+  docs/design/CODE-MODELS.md §10). -/
+  | fnAddrPic
+  /-- The address, in a dynamically linked non-PIE executable, of a
+  function a unit only declares, with external linkage, that no kept
+  lean-cc C unit of the link defines: at its checked link, at
+  `--check-image`, and at the driver's own `-z lazy` link outside the
+  check's scope (`Build.uncheckedReason`), which judges it from what it
+  can establish (`Driver.FnAddr`; docs/design/CODE-MODELS.md §2). No
+  compile refuses it. -/
+  | fnAddrNoPie
   /-- GNU `__alignof__` of an expression that may designate a function
-  declared `aligned` above 1, which the pinned frontend folds to 1 when it
-  does (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
+  declared `aligned` above 1, which the pinned frontend may fold to a
+  value other than GCC's (`Driver.GnuFold`, issue #980, #1417). Lifted
+  with the frontend's fix. -/
   | alignofFunction
-  /-- GNU `__alignof__` of an indirection through a cast of an assignment's
-  result, which the pinned frontend may fold to a value other than GCC's
+  /-- GNU `__alignof__` of an indirection through what may be a cast of an
+  assignment's result, which the pinned frontend may fold to a value other than GCC's
   (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
   | alignofAssign
-  /-- A statement expression whose last block item may be a declaration
-  GCC skips, in an operand whose type is observed (`sizeof`, an alignof,
-  `typeof`, `_Generic`), which the pinned frontend types `void`
-  (`Driver.GnuFold`, issue #980). Lifted with the frontend's fix. -/
-  | stmtExprDecl
-  /-- A statement expression that ends in an attribute statement after an
-  expression statement, in an operand whose type is observed, which the
-  pinned frontend types as the expression, where GCC gives `void`
-  (`Driver.GnuFold`, issue #997). Lifted with the frontend's fix. -/
-  | stmtExprAttr
-  /-- GNU `__alignof__` of an expression that may convert a pointer (a cast,
-  a parenthesised type name, a `?`, an assignment or a call), which the
-  pinned frontend can fold to another alignment than GCC's through a cast
-  of a cast pointer offset (`Driver.FrontendDefect`, issue #899,
-  lean-c-frontend#462): a temporary refusal until the frontend pin that
-  fixes it. -/
-  | alignofExpr
   /-- A GNU `__alignof__` or `__alignof` whose operand has a comma
-  (`Driver.AlignofComma`): the pinned frontend folds the alignment of a
-  comma expression from its right operand only, where GCC gives another
-  value. A temporary guard, broader than the defect, until the frontend
+  (`Driver.AlignofComma`): the pinned frontend folds the alignment of some
+  comma expressions to a value other than GCC's (#1417). A temporary guard, broader than the defect, until the frontend
   fix lands. -/
   | alignofComma
   deriving DecidableEq, Repr
@@ -81,11 +78,10 @@ def RefusalCode.name : RefusalCode → String
   | .visibility => "visibility"
   | .hiddenLibrary => "hidden-library"
   | .hiddenSysdef => "hidden-sysdef"
+  | .fnAddrPic => "fn-addr-pic"
+  | .fnAddrNoPie => "fn-addr-nopie"
   | .alignofFunction => "alignof-function"
   | .alignofAssign => "alignof-assign"
-  | .stmtExprDecl => "stmt-expr-decl"
-  | .stmtExprAttr => "stmt-expr-attr"
-  | .alignofExpr => "alignof-expr"
   | .alignofComma => "alignof-comma"
 
 /-- The refusal `lean-cc: LOC: BEFOREoutside the verified subsetAFTER

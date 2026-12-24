@@ -4,6 +4,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
 import VerifiedCC.C.SemTestsVarargs
+import VerifiedCC.C.VolChecks
+import VerifiedCC.C.WritableFacts
+import VerifiedCC.Proof.CStep.ResDestSteps
 
 /-!
 # Tests: a structure result returned in memory (Quake Q5 PR C1a-i)
@@ -25,14 +28,16 @@ c; }` whose body is a bare return (a Lean body: C17 6.8.6.4p1 forbids
 * **The definition is covered, and takes the address first**
   (`s_covered`, `s_inShapes`).
 * **A call in with a good address enters `s` with the object as its
-  result object** (`good_callIn`).
+  result object, and allocates no block for the address**
+  (`good_callIn`).
 * **A bad address is the environment's violation** (`bad_no_inArgs`,
   `bad_envViolation`, `bad_envWrong`): no object at the address, so no
   arguments for the call in (`InArgs`), so `EnvViolation`, so
   `Step.envBad`, and the semantics asks nothing more of the units. Nor
   does a call in without the address read as one (`no_inArgs_nil`).
 * **A result object gone by the return is the environment's violation**
-  (`gone_envWrong`, `Step.retOutMemGone`).
+  (`gone_envWrong`, `Step.retOutMemGone`), and so is one with a `const`
+  bit, which the return cannot store into (`const_gone_envWrong`).
 * **With a result object, the return to the environment is the
   memory path** (`ret_dest_steps`): never `retOut`, `retOutUB` or
   `retOutShareUB`.
@@ -86,37 +91,42 @@ def LS : Linked := { target := Target.x86_64_linux, profile := fun _ => Verified
 /-- `s`'s block, at 64, exposed and shared. -/
 def sBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 64, exposed := true, born := 0,
-    died := none, shared := true, kind := .function (some 0) "s", owner := .unit, volatile := [], ty := .untyped }
+    died := none, shared := true, kind := .function (some 0) "s", owner := .unit, ty := .untyped }
 /-- The environment's object for the result, at 4096: 24 bytes, aligned
 to 8, writable. -/
 def bufBlk : Block :=
   { size := 24, align := 8, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, shared := true, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
+    died := none, shared := true, kind := .object true, owner := .envHeap, ty := .unknown }
 
 def mem (bs : BlockId → Option Block) : Mem :=
   { blocks := bs, next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id,
-    vaLive := fun _ _ => false }
+    vaLive := fun _ _ => false, handoffViews := [] }
 /-- `s` and the object. -/
 def mGood : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some bufBlk else none
 /-- `s` alone: nothing at 4096. -/
 def mBad : Mem := mem fun b => if b = 0 then some sBlk else none
-/-- `s` and a writable volatile object at 4096, of the result's size. -/
-def mVol : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with volatile := [(0, 24)] } else none
+/-- `volatile long[3]`, 24 bytes, every bit volatile. -/
+def vArr : QualType := .mk (.array (.mk (.int .long) { volatile := true } none) (.fixed 3)) {} none
+
+/-- `s` and a writable volatile object at 4096, of the result's size: its
+declared type is `volatile long[3]`. -/
+def mVol : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with
+  ty := .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := vArr } } else none
 /-- `s` and a writable object at 4096 too short for the result: 16
 bytes. -/
 def mShort : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with size := 16 } else none
 
 /-- The activation of `s` with the object as its result object. -/
-def aS : Act := Act.startIn 0 sF sBody (some (.blk 1 0))
+def aS : Act := Act.startIn 0 sF sBody (some (.blk 1 0 .whole))
 
 /-! ### Which results are returned in memory -/
 
-theorem retInMem_t : retInMem Target.x86_64_linux comps (.composite 0) = true := by decide
-theorem not_retInMem_16 : retInMem Target.x86_64_linux comps (.composite 1) = false := by decide
-theorem not_retInMem_union : retInMem Target.x86_64_linux comps (.composite 2) = false := by decide
-theorem not_retInMem_incomplete : retInMem Target.x86_64_linux comps (.composite 3) = false := by decide
-theorem not_retInMem_aarch64 : retInMem Target.aarch64_linux comps (.composite 0) = false := by decide
-theorem not_retInMem_int : retInMem Target.x86_64_linux comps (.int .long) = false := by decide
+theorem retInMem_t : retInMem Target.x86_64_linux comps #[] (.composite 0) = true := by decide
+theorem not_retInMem_16 : retInMem Target.x86_64_linux comps #[] (.composite 1) = false := by decide
+theorem not_retInMem_union : retInMem Target.x86_64_linux comps #[] (.composite 2) = false := by decide
+theorem not_retInMem_incomplete : retInMem Target.x86_64_linux comps #[] (.composite 3) = false := by decide
+theorem not_retInMem_aarch64 : retInMem Target.aarch64_linux comps #[] (.composite 0) = false := by decide
+theorem not_retInMem_int : retInMem Target.x86_64_linux comps #[] (.int .long) = false := by decide
 
 /-! ### The definition -/
 
@@ -141,14 +151,17 @@ theorem buf_only_cand (b : BlockId) (blk : Block) (a : Nat) : Mem.Cand mGood 409
     · simp [mGood, mem, h0, h1] at hb
 
 /-- **A call in with the object's address enters `s`, with the object
-as its result object** (`InArgs.mem`). -/
+as its result object** (`InArgs.mem`), **and allocates nothing**: the
+address is call metadata (`Act.resDest`), so the body's scope is the
+parameters' blocks alone (none here) and the memory is the decoding's
+(docs/C-SEMANTICS.md, the result pointer). -/
 theorem good_callIn :
     Step LS EnvSpec.any log (.wait [] mGood) (some (.callIn 64 [.mk 64 4096] [] 0 0))
       (.stmt sBody.body (.endBlock [] .stop) aS (recordEv [] (.callIn 64 [.mk 64 4096] [] 0 0)) mGood.bumpAmb) :=
   .callIn trivial target_good s_covered .nil
     (.mem (by decide) (.ptr (fun _ h => nomatch h) (.one (v := 4096) buf_cand buf_only_cand)) rfl rfl
-      (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl rfl
-      (by rintro ⟨-, _, h, -⟩; cases h) .nil)
+      (.blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))) rfl (by writable_bytes)
+      (by rintro ⟨_, _, -, -, -, h⟩; simp [Block.VolatileAt, bufBlk] at h) .nil)
     rfl .nil (Mem.not_envMeets_zero _ _)
 
 /-! ### A bad address -/
@@ -217,16 +230,16 @@ theorem short_no_inArgs : ¬ ∃ m₂ vs dest, InArgs LS mShort 0 sF sBody [.mk 
       have h24 : (LS.comps 0)[0].size = 24 := rfl
       omega
 
-/-- `mVol`'s only object is volatile throughout its 24 bytes. -/
+/-- `mVol`'s only object is of 24 bytes, its first bit volatile. -/
 theorem vol_obj (b : BlockId) (blk : Block) (hb : mVol.bumpAmb.blocks b = some blk) (ho : blk.isObject) :
-    blk.volatile = [(0, 24)] ∧ blk.size = 24 := by
+    blk.VolatileAt 0 0 ∧ blk.size = 24 := by
   by_cases h0 : b = 0
   · subst h0
     simp only [Mem.bumpAmb, mVol, mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [sBlk, Block.isObject] at ho
   · by_cases h1 : b = 1
     · subst h1
       simp only [Mem.bumpAmb, mVol, mem, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at hb; subst hb
-      exact ⟨rfl, rfl⟩
+      exact ⟨Block.volatileAt_of_volAtB (by decide +kernel), rfl⟩
     · simp [Mem.bumpAmb, mVol, mem, h0, h1] at hb
 
 theorem resolve_off {m : Mem} {q : Ptr} {n al : Nat} {b : BlockId} {off : Nat} (h : Mem.Resolve m q n al b off) :
@@ -241,7 +254,7 @@ theorem vol_no_inArgs : ¬ ∃ m₂ vs dest, InArgs LS mVol 0 sF sBody [.mk 64 4
   rintro ⟨m₂, vs, dest, h⟩
   cases h with
   | scalar hr => exact absurd hr (by decide)
-  | mem _ ha hn _ hres hb _ hv =>
+  | @mem a args m₀ p n al b off blk m₂ vs _ ha hn _ hres hb _ hv =>
     cases hn
     cases ha with
     | funPtr hf => cases hf
@@ -250,8 +263,8 @@ theorem vol_no_inArgs : ¬ ∃ m₂ vs dest, InArgs LS mVol 0 sF sBody [.mk 64 4
       rw [hb] at hb'; cases hb'
       obtain ⟨hvol, hsz⟩ := vol_obj _ _ hb ho
       have h24 : (LS.comps 0)[0].size = 24 := rfl
-      rw [hvol] at hv
-      exact hv ⟨by omega, _, List.mem_singleton.2 rfl, by simp only; omega, by simp only; omega, by decide⟩
+      obtain rfl : off = 0 := by omega
+      exact hv ⟨0, 0, Nat.le_refl _, by omega, by decide, hvol⟩
 
 /-- **Nor does a call in without the address read as one.** -/
 theorem no_inArgs_nil {m : Mem} : ¬ ∃ m₂ vs dest, InArgs LS m 0 sF sBody [] m₂ vs dest := by
@@ -277,7 +290,7 @@ violation that `Step.envPlaceUB` must see first**: the response passes
 operations may be what announce the result object. -/
 theorem bad_respOK : EnvRespOK LS [] mBad (.callIn 64 [.mk 64 4096] [] 0 0) := by
   refine ⟨0, sF, sBody, target_bad, s_covered, by decide, ?_⟩
-  rw [InArgsDecode, if_pos (show retInMem LS.target (LS.comps 0) sF.type.ret.ty = true from rfl)]
+  rw [InArgsDecode, if_pos (show retInMem LS.target (LS.comps 0) (LS.enums 0) sF.type.ret.ty = true from rfl)]
   exact ⟨_, [], _, _, _, _, rfl, .ptr (fun _ h => nomatch h) (.none bad_no_cand), .nil⟩
 
 /-! ### A result object gone by the return -/
@@ -291,6 +304,33 @@ theorem gone_envWrong {bs : List AByte} {k : Cont} : Step LS EnvSpec.any log (.r
     | blk hb' =>
       simp [mBad, mem] at hb')
 
+/-- `const long[3]`, 24 bytes, every bit `const`. -/
+def cArr : QualType := .mk (.array (.mk (.int .long) { const := true } none) (.fixed 3)) {} none
+
+/-- `s` and, at 4096, a live object of the result's size whose declared
+type is `const long[3]`: storage (`object true`), but every bit `const`
+(`Block.ConstAt`). -/
+def mConst : Mem := mem fun b => if b = 0 then some sBlk else if b = 1 then some { bufBlk with
+  ty := .declared { target := .x86_64_linux, unit := 0, comps := #[], enums := #[], type := cArr } } else none
+
+/-- **A return of `s` whose result object has a `const` bit is the
+environment's violation**, not stuck: `retOutMem`'s store
+(`Mem.StoreAgg`) needs the bytes writable (`Block.WritableBytes`), and
+`Step.retOutMemGone` asks exactly that no resolution of the address has
+them, so one of the two applies. -/
+theorem const_gone_envWrong {bs : List AByte} {k : Cont} :
+    Step LS EnvSpec.any log (.ret (.agg bs) k aS [] mConst) none .envWrong :=
+  .retOutMemGone (fun _ _ _ _ _ h => nomatch h) rfl (fun h => nomatch h) rfl rfl (by
+    rintro ⟨b, off, blk, hr, hb, hw⟩
+    cases hr with
+    | blk hb' =>
+      rw [hb'] at hb; cases hb
+      simp only [mConst, mem, ↓reduceIte, Option.some.injEq, reduceCtorEq] at hb'; subst hb'
+      refine Block.not_writableBytes_of_constAt (j := 0) (k := 0) (Nat.le_refl _) (by decide) (by decide) ?_ hw
+      refine ⟨by decide, ?_⟩
+      exact VerifiedCC.C.constAt_array1 (m := 3) (e := .mk (.int .long) { const := true } none) (qa := {}) (w := none)
+        rfl (by intro c h; cases h) (by intro e l h; cases h) (sz := 8) (by decide +kernel) rfl (by decide) (by decide))
+
 /-! ### The return to the environment, with a result object -/
 
 /-- **With a result object, a return to the environment is the memory
@@ -298,18 +338,20 @@ path**: it stores the result and gives back the address (`retOutMem`),
 or, for a definition that returned no value, stores nothing and gives
 any INTEGER bits (`retOutMemMissing`), or is
 undefined (`retOutMemShareUB`, `retOutMemMissingShareUB`,
-`retNoreturnUB`), or the environment's violation (`retOutMemGone`);
-never `retOut`, `retOutUB` or `retOutShareUB`. -/
+`retNoreturnUB`), the environment's violation (`retOutMemGone`), or the
+placement refusal (`retOutMemRefused`, `retOutMemMissingRefused`); never
+`retOut`, `retOutUB`, `retOutShareUB` or `retOutRefused`. -/
 theorem ret_dest_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
     {p : Ptr} {l : Option Event} {s : State} (hd : a.resDest = some p)
     (hn : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk') (hs : Step L E log (.ret v k a stk m) l s) :
-    s = .envWrong ∨ s = .wrong ∨ ∃ r sn, l = some (.retOut (some r) sn) := by
+    s = .envWrong ∨ s = .wrong ∨ s = .refused ∨ ∃ r sn, l = some (.retOut (some r) sn) := by
   cases hs with
   | retInternal => exact absurd rfl (hn _ _ _ _ _)
   | retIndetUB => exact absurd rfl (hn _ _ _ _ _)
-  | retOut _ h | retOutUB _ h | retOutShareUB _ h => rw [hd] at h; cases h
-  | retOutMem => exact .inr (.inr ⟨_, _, rfl⟩)
-  | retOutMemMissing => exact .inr (.inr ⟨_, _, rfl⟩)
+  | retOut _ h | retOutUB _ h | retOutShareUB _ h | retOutRefused _ h => rw [hd] at h; cases h
+  | retOutMem => exact .inr (.inr (.inr ⟨_, _, rfl⟩))
+  | retOutMemMissing => exact .inr (.inr (.inr ⟨_, _, rfl⟩))
+  | retOutMemRefused | retOutMemMissingRefused => exact .inr (.inr (.inl rfl))
   | retOutMemShareUB | retOutMemMissingShareUB | retNoreturnUB => exact .inr (.inl rfl)
   | retOutMemGone => exact .inl rfl
 
@@ -326,14 +368,8 @@ theorem internal_ret_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : 
   | retInternal _ hp => exact ⟨rfl, .inr ⟨_, _, hp, rfl⟩⟩
   | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
-    | retOutMemMissingShareUB hne | retOutMemGone hne => exact absurd rfl (hne _ _ _ _ _)
-
-/-- Binding parameters keeps the activation's result object. -/
-theorem bindParams_resDest {L : Linked} {a : Act} {m : Mem} {ps : List Param} {vs : List Val} {a' : Act} {m' : Mem}
-    {bs : List BlockId} (h : BindParams L a m ps vs a' m' bs) : a'.resDest = a.resDest := by
-  induction h with
-  | nil => rfl
-  | cons _ _ _ _ _ ih | consFlt _ _ _ _ _ _ _ _ _ _ _ ih | consAgg _ _ _ _ _ _ _ _ ih => exact ih
+    | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne
+    | retOutMemMissingRefused hne => exact absurd rfl (hne _ _ _ _ _)
 
 /-- **A unit-internal call starts an activation with no result object**
 (`CallStep` binds the parameters of `Act.start`), so its return is

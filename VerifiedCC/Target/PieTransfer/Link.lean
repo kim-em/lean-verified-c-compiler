@@ -96,11 +96,85 @@ theorem ourMentions_rebase (L : Linked) (β : Nat) : Open.ourMentionsOf (L.rebas
   simp only [Open.ourMentionsOf, linked_pieces, List.filter_map, List.flatMap_map, Function.comp_def,
     piece_foreign, piece_mentions]
 
+theorem objRanges_eq (L : Linked) (keep : Label → Bool) : Open.objRanges L keep =
+    L.symbols.filterMap fun d => if d.func || !keep d.name then none else
+      (Open.addrNat L d.name).map fun a => (a, a + d.size) := by
+  simp only [Open.objRanges, Open.addrNat, Option.map_map]
+  rfl
+
+theorem objRanges_rebase {L : Linked} (hwf : L.wfErrors = []) {β : Nat} (hβ : Rebase.Fits β L)
+    (keep : Label → Bool) : Open.objRanges (L.rebase β) keep = (Open.objRanges L keep).map (rebaseRange β) := by
+  rw [objRanges_eq, objRanges_eq, linked_symbols, List.map_filterMap]
+  congr 1
+  funext d
+  split
+  · rfl
+  · rw [addrNat_rebase hwf hβ]
+    cases Open.addrNat L d.name <;> simp [rebaseRange, Nat.add_right_comm]
+
+/-- `declsFit` (f) is kept by the move: the tails, the source extents,
+the recorded ranges, and the address of each label with an alignment
+row and no sized row (compared with every tail's end) all move by `β`. -/
+theorem declsFitTail_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = [])
+    (hβ : Rebase.Fits β L)
+    (h : (L.commonTails.isEmpty ||
+      F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
+        match Open.addrNat L l with
+        | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
+        | none => false) &&
+      ((F.objs.filterMap fun (l, n, _) => (Open.addrNat L l).map fun a => (a, a + n)) ++
+        Open.objRanges L F.declares).all
+        fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo)) = true) :
+    ((L.rebase β).commonTails.isEmpty ||
+      F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
+        match Open.addrNat (L.rebase β) l with
+        | some a => (L.rebase β).commonTails.all fun (_, thi) => decide (thi ≤ a)
+        | none => false) &&
+      ((F.objs.filterMap fun (l, n, _) => (Open.addrNat (L.rebase β) l).map fun a => (a, a + n)) ++
+        Open.objRanges (L.rebase β) F.declares).all
+        fun (lo, hi) => (L.rebase β).commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo)) =
+      true := by
+  have hS : (F.objs.filterMap fun (l, n, _) => (Open.addrNat (L.rebase β) l).map fun a => (a, a + n)) =
+      (F.objs.filterMap fun (l, n, _) => (Open.addrNat L l).map fun a => (a, a + n)).map (rebaseRange β) := by
+    rw [List.map_filterMap]
+    congr 1
+    funext x
+    obtain ⟨l, n, _⟩ := x
+    simp only [addrNat_rebase hwf hβ]
+    cases Open.addrNat L l <;> simp [rebaseRange, Nat.add_right_comm]
+  rw [hS, objRanges_rebase hwf hβ, ← List.map_append, linked_commonTails, List.isEmpty_map]
+  simp only [Bool.or_eq_true, Bool.and_eq_true, List.all_eq_true, List.mem_map] at h ⊢
+  rcases h with h | ⟨ha, hr⟩
+  · exact .inl h
+  · refine .inr ⟨fun x hx => ?_, ?_⟩
+    · obtain ⟨l, al⟩ := x
+      rcases ha _ hx with h1 | h1
+      · exact .inl h1
+      · refine .inr ?_
+        simp only [addrNat_rebase hwf hβ] at h1 ⊢
+        cases e : Open.addrNat L l with
+        | none => simp [e] at h1
+        | some a =>
+          simp only [e, Option.map_some, List.all_eq_true, List.mem_map, decide_eq_true_eq] at h1 ⊢
+          rintro _ ⟨⟨tlo, thi⟩, ht, rfl⟩
+          have := h1 _ ht
+          simp only [rebaseRange] at this ⊢
+          omega
+    rintro _ ⟨⟨lo, hi⟩, hr', rfl⟩ _ ⟨⟨tlo, thi⟩, ht, rfl⟩
+    have := hr _ hr' _ ht
+    simp only [rebaseRange] at this ⊢
+    rcases this with h | h
+    · exact .inl (decide_eq_true (Nat.add_le_add_right (of_decide_eq_true h) β))
+    · exact .inr (decide_eq_true (Nat.add_le_add_right (of_decide_eq_true h) β))
+
 theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)
-    (hal : ∀ x ∈ F.objs, x.2.2 ∣ β) (hal' : ∀ x ∈ F.objAligns, x.2.1 ∣ β) (h : Open.declsFit L F = true) :
+    (hal : ∀ x ∈ F.objs, x.2.2 ∣ β) (hal' : ∀ x ∈ F.objAligns, x.2 ∣ β) (h : Open.declsFit L F = true) :
     Open.declsFit (L.rebase β) F = true := by
   have hA := addrNat_rebase hwf hβ
   unfold Open.declsFit at h ⊢
+  rw [Bool.and_eq_true] at h ⊢
+  obtain ⟨h, h6⟩ := h
+  refine ⟨?_, declsFitTail_rebase hwf hβ h6⟩
   rw [ourMentions_rebase]
   simp only [hA, Bool.and_eq_true, List.all_eq_true, linked_symbols, linked_externs, linked_pieces,
     List.any_map] at h ⊢
@@ -143,7 +217,7 @@ theorem declsFit_rebase {L : Linked} {F : Open.Iface} {β : Nat} (hwf : L.wfErro
   · intro x hx
     have h4x := h4 x hx
     have hd := hal' x hx
-    obtain ⟨l, al, _⟩ := x
+    obtain ⟨l, al⟩ := x
     simp only at h4x hd ⊢
     cases e : Open.addrNat L l with
     | none => simp [e] at h4x
@@ -211,7 +285,7 @@ def linkL0 (cs : List Component) (envRet : Label) : Linked :=
 /-- The linked program a successful `link` returns: its `let`-bound `L`
 (`linkL0`, with no ranges) with the kept RELRO ranges filled in. -/
 def linkL (cs : List Component) (envRet : Label) : Linked :=
-  { linkL0 cs envRet with relro := Linked.relroKept cs (linkL0 cs envRet) }
+  { linkL0 cs envRet with relro := Linked.relroKept (Linked.relroCandidates cs) cs (linkL0 cs envRet) }
 
 theorem linkL_pieces (cs : List Component) (envRet : Label) :
     (linkL cs envRet).pieces = (linkL0 cs envRet).pieces := rfl
@@ -241,14 +315,7 @@ def envErrs (cs : List Component) (envRet : Label) : List LinkError :=
   else [LinkError.envRet envRet]
 
 def roObjErrs (cs : List Component) (envRet : Label) : List LinkError :=
-  let L := linkL0 cs envRet
-  if L.ofKind .rodata = [] then [] else
-    ((cs.filter (!·.foreign)).flatMap Component.writable).filterMap fun (l, n) =>
-      match L.addr l with
-      | some a =>
-        if a.toBitVec.toNat + n ≤ (L.hull .rodata).1 ∨ (L.hull .rodata).2 ≤ a.toBitVec.toNat then none
-        else some (LinkError.readOnlyObject l)
-      | none => none
+  (linkL0 cs envRet).readOnlyObjects cs
 
 def linkErrs (cs : List Component) (envRet : Label) : List LinkError :=
   multiErrs cs ++ undefErrs cs ++ notLabelErrs cs ++ noArityErrs cs ++ (linkL0 cs envRet).wfErrors ++
@@ -294,17 +361,19 @@ theorem envErrs_rebase (cs : List Component) (envRet : Label) :
     piece_labels]
   rfl
 
-theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 cs envRet).wfErrors = [])
-    (hβ : Rebase.Fits β (linkL0 cs envRet)) (h : roObjErrs cs envRet = []) :
-    roObjErrs (cs.map (·.rebase β)) envRet = [] := by
-  unfold roObjErrs at h ⊢
-  simp only [linkL0_rebase]
-  by_cases hk : (linkL0 cs envRet).ofKind .rodata = []
+/-- **The `.rodata` verdict is kept at the bias**: when no object our
+units may modify meets a `.rodata` range (`Linked.readOnlyObjects`), none
+does after the move, since the ranges and the objects' addresses all move
+by `β`. -/
+theorem readOnlyObjects_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) {cs : List Component}
+    (h : L.readOnlyObjects cs = []) : (L.rebase β).readOnlyObjects (cs.map (·.rebase β)) = [] := by
+  unfold Linked.readOnlyObjects at h ⊢
+  by_cases hk : L.ofKind .rodata = []
   · rw [ofKind, hk]; rfl
-  · have hk' : ((linkL0 cs envRet).rebase β).ofKind .rodata ≠ [] := by rw [ofKind]; simpa using hk
+  · have hk' : (L.rebase β).ofKind .rodata ≠ [] := by rw [ofKind]; simpa using hk
     simp only [hk', ↓reduceIte]
     simp only [hk, ↓reduceIte] at h
-    rw [hull]; simp only [hk, ↓reduceIte]
+    rw [hulls]
     simp only [List.filter_map, List.flatMap_map, Function.comp_def, comp_foreign, comp_writable]
     rw [List.filterMap_eq_nil_iff] at h ⊢
     intro x hx
@@ -312,18 +381,30 @@ theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 c
     obtain ⟨l, n⟩ := x
     simp only at hx' ⊢
     rw [addr]
-    cases ha : (linkL0 cs envRet).addr l with
+    cases ha : L.addr l with
     | none => rfl
     | some a =>
       rw [ha] at hx'
       dsimp only at hx'
       simp only [Option.map_some, (addr_nat hwf hβ ha).2.1]
-      have hC : a.toBitVec.toNat + n ≤ ((linkL0 cs envRet).hull SecKind.rodata).fst ∨
-          ((linkL0 cs envRet).hull SecKind.rodata).snd ≤ a.toBitVec.toNat := by
+      have hC : ((L.hulls .rodata).all fun r => a.toBitVec.toNat + n ≤ r.1 ∨ r.2 ≤ a.toBitVec.toNat) = true := by
         apply Classical.byContradiction; intro hc; simp only [hc, ↓reduceIte] at hx'; cases hx'
-      have hC' : a.toBitVec.toNat + β + n ≤ ((linkL0 cs envRet).hull SecKind.rodata).fst + β ∨
-          ((linkL0 cs envRet).hull SecKind.rodata).snd + β ≤ a.toBitVec.toNat + β := by omega
+      have hC' : ((L.hulls .rodata).map (rebaseRange β)).all
+          (fun r => a.toBitVec.toNat + β + n ≤ r.1 ∨ r.2 ≤ a.toBitVec.toNat + β) = true := by
+        simp only [List.all_eq_true, decide_eq_true_eq] at hC
+        rw [List.all_eq_true]
+        intro r' hr'
+        obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hr'
+        have := hC r hr
+        exact decide_eq_true (by simp only [rebaseRange]; omega)
       simp only [hC', ↓reduceIte]
+
+theorem roObjErrs_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 cs envRet).wfErrors = [])
+    (hβ : Rebase.Fits β (linkL0 cs envRet)) (h : roObjErrs cs envRet = []) :
+    roObjErrs (cs.map (·.rebase β)) envRet = [] := by
+  unfold roObjErrs at h ⊢
+  rw [linkL0_rebase]
+  exact readOnlyObjects_rebase β hwf hβ h
 
 theorem writableExtents_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L)
     (cs : List Component) :
@@ -340,20 +421,34 @@ theorem writableExtents_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebas
   | some a =>
     simp only [Option.map_some, (addr_nat hwf hβ ha).2.1, Nat.add_right_comm]
 
-theorem relroKept_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) (cs : List Component) :
-    Linked.relroKept (cs.map (·.rebase β)) (L.rebase β) = (Linked.relroKept cs L).map (rebaseRange β) := by
-  rw [Linked.relroKept_eq, Linked.relroKept_eq]
+/-- `relroKept`'s writable-extent filter, of candidates moved by `β`. -/
+theorem relroKept_rebase_of {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) (cs : List Component)
+    (rs : List (Nat × Nat)) :
+    Linked.relroKept (rs.map (rebaseRange β)) (cs.map (·.rebase β)) (L.rebase β) =
+      (Linked.relroKept rs cs L).map (rebaseRange β) := by
+  rw [Linked.relroKept_eq, Linked.relroKept_eq, writableExtents_rebase β hwf hβ, List.filter_map]
+  congr 1
+  apply List.filter_congr
+  intro ⟨lo, hi⟩ _
+  simp only [Function.comp_def, rebaseRange, List.all_map, Nat.add_le_add_iff_right]
+
+theorem relroCandidates_rebase (cs : List Component) :
+    Linked.relroCandidates (cs.map (·.rebase β)) = (Linked.relroCandidates cs).map (rebaseRange β) := by
   unfold Linked.relroCandidates
-  rw [writableExtents_rebase β hwf hβ, zipIdx_map, List.flatMap_map, List.filter_flatMap,
-    List.filter_flatMap, List.map_flatMap]
+  rw [zipIdx_map, List.flatMap_map, List.map_flatMap]
   congr 1
   funext ⟨c, i⟩
-  simp only [comp_relro, List.filter_map, List.filter_filter]
+  simp only [comp_relro, List.filter_map]
   congr 1
   apply List.filter_congr
   intro ⟨lo, hi⟩ _
   simp only [Function.comp_def, rebaseRange, List.any_map, comp_pieces, piece_hi, piece_base,
-    List.all_map, Nat.add_lt_add_iff_right, Nat.add_le_add_iff_right]
+    Nat.add_lt_add_iff_right]
+
+theorem relroKept_rebase {L : Linked} (hwf : L.wfErrors = []) (hβ : Rebase.Fits β L) (cs : List Component) :
+    Linked.relroKept (Linked.relroCandidates (cs.map (·.rebase β))) (cs.map (·.rebase β)) (L.rebase β) =
+      (Linked.relroKept (Linked.relroCandidates cs) cs L).map (rebaseRange β) := by
+  rw [relroCandidates_rebase, relroKept_rebase_of β hwf hβ]
 
 theorem linkL_rebase {cs : List Component} {envRet : Label} (hwf : (linkL0 cs envRet).wfErrors = [])
     (hβ : Rebase.Fits β (linkL0 cs envRet)) :

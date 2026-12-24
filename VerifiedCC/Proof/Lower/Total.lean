@@ -7,6 +7,8 @@ import VerifiedCC.Proof.Lower.Syms
 import VerifiedCCSpec.Frontend.Bounds
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Proof.CStep.Size
+import VerifiedCC.Proof.Lower.SliceFactsCheck
+import VerifiedCC.Proof.Lower.SliceRefs
 
 /-!
 # The lowering succeeds on the source domain
@@ -16,9 +18,9 @@ import VerifiedCC.Proof.CStep.Size
 the lowering's flag `fl`: `lowerAt fl` succeeds, with a well-formed
 `Lc` unit (`Lc.Ok`), on every unit in the slice at `fl`
 (`Slice.InSliceAt fl`), within the bounds of `Bounds`, with the symbol
-names of `Names` and the facts of `TypedAt fl` and `Scoped`. At `false`
-these are `InSlice`, `Typed` and `lower`; at `true` they take in the
-floats slice.
+names of `Names` and the facts of `TypedAt fl` and `Scoped`. At `true`
+these are `InSlice`, `Typed` and `lower` (`lowerAt_true`), with the
+floats slice; at `false` they leave it out.
 
 Owner: lane A.
 -/
@@ -71,11 +73,11 @@ theorem sigOf?_void {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigO
 
 /-- The lowered result type of a function type passes the slice's
 guarded return checks (`RetOk`). -/
-theorem retOk_sig {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig) :
-    RetOk fl f.ret sig.ret := by
-  refine ⟨fun τ hτ => ?_, sigOf?_void h, fun _ k hk => ?_⟩
-  · have hv : f.ret.ty ≠ .void := fun hv => by rw [slice_voidTy hv] at hτ; cases hτ
-    rw [sigOf?_ret_of h hv, styOf?_sliceFl hτ]
+theorem retOk_sig {f : FunType} {sig : Sig} {fl vo : Bool} (h : sigOf? Target.x86_64_linux f fl = some sig) :
+    RetOk vo fl f.ret sig.ret := by
+  refine ⟨fun τ hτ => ?_, sigOf?_void h, fun _ k hk => ?_, sigOf?_notComp h⟩
+  · have hv : f.ret.ty ≠ .void := fun hv => by rw [sliceAt_voidTy hv] at hτ; cases hτ
+    rw [sigOf?_ret_of h hv, styOf?_sliceAtFl hτ]
   · have hv : f.ret.ty ≠ .void := by rw [flt?_ty hk]; nofun
     subst_vars
     rw [sigOf?_ret_of h hv, (flt_sty hk).1]
@@ -109,21 +111,21 @@ theorem ex_filterMapM_map {α β γ ε : Type} {f : α → Except ε (Option β)
 
 /-- The lowered parameter types, from the slice types (and, with the
 flag, the floating types). -/
-theorem params_mapM {fl : Bool} : ∀ (l₁ l₂ : List QualType),
-    (∀ q ∈ l₁, (Slice.QualType.slice? q).isSome = true ∨ (fl = true ∧ (Slice.QualType.flt? q).isSome = true)) →
-    l₁.map Slice.QualType.slice? = l₂.map Slice.QualType.slice? →
+theorem params_mapM {fl vo : Bool} : ∀ (l₁ l₂ : List QualType),
+    (∀ q ∈ l₁, (Slice.QualType.sliceAt? vo q).isSome = true ∨ (fl = true ∧ (Slice.QualType.flt? q).isSome = true)) →
+    l₁.map (Slice.QualType.sliceAt? vo) = l₂.map (Slice.QualType.sliceAt? vo) →
     (fl = true → l₁.map Slice.QualType.flt? = l₂.map Slice.QualType.flt?) →
     l₂.mapM (fun q => styOf? Target.x86_64_linux q.ty fl) =
       some (l₁.map fun q => (styOf? Target.x86_64_linux q.ty fl).getD .cint)
   | [], [], _, _, _ => rfl
   | q :: l₁, q' :: l₂, h, he, hf => by
     simp only [List.map_cons, List.cons.injEq] at he hf
-    have ih := params_mapM (fl := fl) l₁ l₂ (fun x hx => h x (by simp [hx])) he.2 fun h1 => (hf h1).2
+    have ih := params_mapM (fl := fl) (vo := vo) l₁ l₂ (fun x hx => h x (by simp [hx])) he.2 fun h1 => (hf h1).2
     rcases h q (by simp) with hs | ⟨rfl, hk⟩
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-      have hτ' : Slice.QualType.slice? q' = some τ := he.1 ▸ hτ
-      rw [List.mapM_cons, styOf?_sliceFl hτ', ih]
-      simp [styOf?_sliceFl hτ]
+      have hτ' : Slice.QualType.sliceAt? vo q' = some τ := he.1 ▸ hτ
+      rw [List.mapM_cons, styOf?_sliceAtFl hτ', ih]
+      simp [styOf?_sliceAtFl hτ]
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hk
       have hk' : Slice.QualType.flt? q' = some k := (hf rfl).1 ▸ hk
       rw [List.mapM_cons, (flt_sty hk').1, ih]
@@ -154,42 +156,114 @@ theorem findIdx?_lt {vars : List LocalVar} {y : String} {i : Nat} (h : vars.find
     i < vars.length :=
   (List.findIdx?_eq_some_iff_getElem.mp h).1
 
-/-- A slice type is no pointer to a function. -/
-theorem isFnPtr_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    isFnPtr q.ty = false := by
-  obtain ⟨t, qs, w, rfl, -, ht⟩ := slice_ty h
-  unfold isFnPtr
-  split
-  · rename_i heq
-    simp only [QualType.ty] at heq; subst heq
-    simp [Slice.CType.slice?, Slice.QualType.elem?] at ht
-  · rfl
+/-- A function type's signature does not depend on its `...`
+(`sigOf?` reads its parameters and result only). -/
+theorem sigOf?_namedType {T : Target} {fl : Bool} (f : FunType) :
+    sigOf? T (Slice.namedType f) fl = sigOf? T f fl := by
+  cases f; rfl
 
-theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
-    (h : Typed.func Target.x86_64_linux P f b fl = true) :
-    ∃ fn, Lower.func Target.x86_64_linux P f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
+/-- A received type that is, up to typedef names (`CType.erase`), a
+declared type of the slice at the flag `vo` or (at the flag `fl`) a
+floating one has a psABI class. -/
+theorem va_of_erase {fl vo : Bool} {q v : QualType} (he : q.ty.erase = v.ty.erase)
+    (hv : (Slice.QualType.sliceAt? vo v).isSome = true ∨ (fl = true ∧ (Slice.QualType.flt? v).isSome = true)) :
+    (C.vaClass Target.x86_64_linux q.ty.nonAtomic).isSome = true := by
+  obtain ⟨t, qs, w⟩ := q
+  change t.erase = v.ty.erase at he
+  change (C.vaClass Target.x86_64_linux t.nonAtomic).isSome = true
+  rcases hv with hv | ⟨-, hv⟩
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hv
+    obtain ⟨t', qs', w', rfl, ⟨k, hk, rfl, -⟩ | ⟨q', τ', rfl, -⟩⟩ := sliceAt_shape hτ
+    · revert hk
+      cases t <;> simp [CType.erase, QualType.ty] at he
+      subst he
+      intro hk
+      cases ‹IntKind› <;> simp [Slice.intKindOk] at hk <;> rfl
+    · cases t <;> simp [CType.erase, QualType.ty] at he
+      rename_i p
+      obtain ⟨t'', qs'', w''⟩ := p
+      cases t'' <;> rfl
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hv
+    obtain ⟨ht, hk', -⟩ := Progress.flt?_inv hk
+    rw [ht] at he
+    cases t <;> simp [CType.erase] at he
+    subst he
+    rcases hk' with rfl | rfl <;> rfl
+
+/-- **A definition's named parameters have a `va_list` layout**
+(`C.vaFixed`): their received types are, up to typedef names
+(`Slice.checkFunction`, `herase`), their declared types, of slice or, at
+the flag, floating types, all of a psABI class. -/
+theorem vaFixed_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
+    (h : Typed.func T P f b fl false vo = true)
+    (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
+    (C.vaFixed Target.x86_64_linux 0 C.vaGpEnd 0 (b.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true := by
+  have hp : ∀ p ∈ b.params.toList, (C.vaClass Target.x86_64_linux p.incoming.ty.nonAtomic).isSome = true := by
+    intro p hp
+    refine va_of_erase (fl := fl) (vo := vo) (herase p hp) ?_
+    cases fl with
+    | false =>
+      simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
+      exact .inl (h.1.1.1.1.1.1.1.2 p hp)
+    | true =>
+      simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
+      rcases h.1.1.1.1.1.1.1.1.2 p hp with h | h
+      · exact .inl h
+      · exact .inr ⟨rfl, h⟩
+  have gen : ∀ (ts : List CType), (∀ t ∈ ts, (C.vaClass Target.x86_64_linux t).isSome = true) →
+      ∀ gp fp o, (C.vaFixed Target.x86_64_linux gp fp o ts).isSome = true := by
+    intro ts
+    induction ts with
+    | nil => intro _ _ _ _; rfl
+    | cons t ts ih =>
+      intro ht gp fp o
+      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 (ht t (List.mem_cons_self ..))
+      simp only [C.vaFixed, hk]
+      exact ih (fun t' h' => ht t' (List.mem_cons_of_mem _ h')) _ _ _
+  exact gen _ (by simpa using hp) _ _ _
+
+/-- A definition `Typed.func` accepts lowers its variadic entry (`Lower.vaOf`). -/
+theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
+    (h : Typed.func T P f b fl false vo = true)
+    (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
+    ∃ va, Lower.vaOf f b = .ok va := by
+  unfold Lower.vaOf
+  split
+  · obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1 (vaFixed_typed h herase)
+    exact ⟨some x, by rw [hx]; rfl⟩
+  · exact ⟨none, rfl⟩
+
+/-- **A `Typed` definition whose result is not returned in memory
+lowers** (`Lower.funcScalar`), given that its parameters' received types
+erase to their declared ones (`Slice.checkFunction`). -/
+theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
+    (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
+    (hns : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty = false)
+    (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
+    ∃ fn, Lower.func Target.x86_64_linux P.view f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
   -- The typing facts at either flag: with the flag, a parameter may be
   -- floating, of the function type's floating type.
   obtain ⟨hsz, hps, hpty, hpflt, hft, hbnd, hst, hj, hlabs⟩ :
       (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).all (fun v =>
-        (C.objSize Target.x86_64_linux P.composites v.type.ty).isSome && 0 < v.align &&
-        (decide (16 % v.align = 0) && (C.objSize Target.x86_64_linux P.composites v.type.ty).all (0 < ·))) = true ∧
-      (∀ p ∈ b.params.toList, (Slice.QualType.slice? p.var.type).isSome = true ∨
+        (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).isSome && 0 < v.align &&
+        (decide (16 % v.align = 0) && (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).all (0 < ·))) = true ∧
+      (∀ p ∈ b.params.toList, (Slice.QualType.sliceAt? vo p.var.type).isSome = true ∨
         (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome = true)) ∧
-      b.params.toList.map (fun p => Slice.QualType.slice? p.var.type) =
-        (Slice.defType f b).params.map Slice.QualType.slice? ∧
+      b.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) =
+        (Slice.defType f b).params.map (Slice.QualType.sliceAt? vo) ∧
       (fl = true → b.params.toList.map (fun p => Slice.QualType.flt? p.var.type) =
         (Slice.defType f b).params.map Slice.QualType.flt?) ∧
-      Typed.funTypeOk (Slice.defType f b) fl = true ∧
+      Typed.funTypeOk (Slice.namedType (Slice.defType f b)) fl vo = true ∧
       (b.params.toList.map (·.var.name) ++ Typed.blockVars b.body).Nodup ∧
       Typed.stmt { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
-        f.type.ret b.body fl = true ∧
+        f.type.ret b.body fl false vo = true ∧
       Typed.jumps false false b.body = true ∧ Typed.labelsOk b.body = true := by
-    cases fl <;> simp only [Typed.func, Bool.and_eq_true, decide_eq_true_eq] at h
-    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hft⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+    cases fl <;> simp only [Typed.func, Typed.defRetMemOk, hns, Bool.false_and, Bool.or_false, Bool.and_eq_true,
+      decide_eq_true_eq] at h
+    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
       exact ⟨hsz, fun p hp => .inl (List.all_eq_true.mp hps p hp), beq_iff_eq.mp hpty, nofun, hft, hbnd, hst, hj,
         hlabs⟩
-    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, hft⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
       refine ⟨hsz, fun p hp => ?_, beq_iff_eq.mp hpty, fun _ => fltList_beq hpflt, hft, hbnd, hst, hj, hlabs⟩
       rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp hps p hp) with h | h
       · exact .inl h
@@ -197,13 +271,14 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
   simp only [List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hsz
   simp only [Typed.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hlabs
   have hnd : ((labs b.body).filterMap id).Nodup := by rw [← labelNames_eq]; exact hlabs.1
-  unfold Lower.func
+  rw [func_eq_scalar hns]; unfold Lower.funcScalar
   dsimp only
+  simp only [Program.view_composites, Program.view_enums]
   obtain ⟨slots, hslots, hsm⟩ := ex_mapM_map (g := fun d : SlotDecl => (d.id, d.align))
-    (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites x.1)) (f := fun (x : LocalVar × Nat) => do
+    (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites P.enums x.1)) (f := fun (x : LocalVar × Nat) => do
       let size ← liftOpt (toString "the object '" ++ toString x.fst.name ++ toString "' has a type of no size")
-          (VerifiedCC.C.objSize Target.x86_64_linux P.composites x.fst.type.ty)
-      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites x.fst, writable := !C.constObj x.fst.type, volatile := C.volRanges Target.x86_64_linux P.composites size x.fst.type, regLike := C.regLikeIn b x.fst,
+          (VerifiedCC.C.objSize Target.x86_64_linux P.composites P.enums x.fst.type.ty)
+      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites P.enums x.fst, regLike := C.regLikeIn b x.fst,
                type := x.fst.type } : SlotDecl))
     (l := (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).zipIdx) fun x hx => by
       obtain ⟨sz, hsz'⟩ := Option.isSome_iff_exists.mp (hsz x.1 (fst_mem_of_mem_zipIdx hx)).1.1
@@ -218,23 +293,25 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     (l := b.params.toList.zipIdx) fun x hx => by
       have ht : ∃ t, styOf? Target.x86_64_linux x.1.var.type.ty fl = some t := by
         rcases hps x.1 (fst_mem_of_mem_zipIdx hx) with hs | ⟨rfl, hk⟩
-        · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs; exact ⟨_, styOf?_sliceFl hτ⟩
+        · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs; exact ⟨_, styOf?_sliceAtFl hτ⟩
         · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hk; exact ⟨_, (flt_sty hk).1⟩
       obtain ⟨t, ht⟩ := ht
       exact ⟨_, by rw [ht]; rfl, by simp [ht]⟩
   rw [hparams]
   obtain ⟨sig, hsig⟩ := sigOf?_okAt hft
-  rw [hsig]
+  rw [sigOf?_namedType] at hsig
+  obtain ⟨va, hva⟩ := vaOf_typed h herase
+  rw [hsig, hva]
   have hc : SCompat
-      { E := { T := Target.x86_64_linux, P := P, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
+      { E := { T := Target.x86_64_linux, P := P.view, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
       { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by
     refine ⟨⟨rfl, rfl, fun x hx => ?_⟩, rfl, rfl⟩
     simp only [Typed.Ctx.varTy, Option.isSome_map] at hx
     rw [List.findIdx?_isSome, List.any_eq_true]
     exact List.find?_isSome.mp hx
-  have hr : RetOk fl f.type.ret sig.ret := Frontend.Slice.defType_ret f b ▸ retOk_sig hsig
+  have hr : RetOk vo fl f.type.ret sig.ret := Frontend.Slice.defType_ret f b ▸ retOk_sig hsig
   obtain ⟨body, s', hrun, -, hbody⟩ :=
-    stmt_succ hr _ b.body false false hc ⟨(fun h => by cases h), (fun h => by cases h)⟩ hst hj
+    stmt_succ (.inl hr) _ b.body false false hc ⟨(fun h => by cases h), (fun h => by cases h)⟩ hst hj
       (labAt_func rfl rfl hnd) (fun x hx => by
         show ((labs b.body).idxOf? (some x)).isSome
         rw [List.isSome_idxOf?]
@@ -268,10 +345,15 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
   simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq,
     binders_setPaths, labels_setPaths, check_setPaths]
   have hlab := hbody.2.2.1
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
     by rw [hlab]; exact List.nodup_range'⟩, by simp [hlab, List.mem_range'_1]⟩,
-    by simp [hlab, List.mem_range'_1]⟩, setPaths_gotosOk hbnd' hg⟩
-  · rw [hids]; exact List.nodup_range'
+    by simp [hlab, List.mem_range'_1]⟩, setPaths_gotosOk hbnd' hg⟩, rfl⟩
+  · -- No dynamic slot, and the body is static (`SOk`).
+    simp only [Lc.Func.dynDeclsOk, List.map_nil, List.append_nil, Bool.and_eq_true, decide_eq_true_eq,
+      List.all_eq_true]
+    refine ⟨by rw [hids]; exact List.nodup_range', fun x hx => ?_⟩
+    rw [Lc.Stmt.dynSlots_of_static (by rw [isStatic_setPaths]; exact hbody.2.2.2.2.2)] at hx
+    cases hx
   · intro d hd
     have : (d.id, d.align) ∈ slots.map (fun d : SlotDecl => (d.id, d.align)) := List.mem_map_of_mem hd
     rw [hsm] at this
@@ -302,6 +384,7 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
       exact ⟨Nat.zero_le _, by simpa using findIdx?_lt hi⟩
   · have h2 := congrArg (List.map Prod.snd) hpm
     simp only [List.map_map, List.map_id] at h2
+    simp only [Lc.Func.paramTys, resTys_none, List.nil_append]
     rw [h2]
     have hp := sigOf?_params hsig
     rw [params_mapM (b.params.toList.map (·.var.type)) (Slice.defType f b).params (by simpa using hps)
@@ -310,6 +393,232 @@ theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
     rw [← this]
     rw [List.map_map]
     exact map_zipIdx_fst (fun p : Param => (styOf? Target.x86_64_linux p.var.type.ty fl).getD .cint) _
+
+/-- A result returned in memory is a complete structure, so it has a
+size (`C.retInMem`). -/
+theorem objSize_of_retInMem {T : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType} (h : C.retInMem T cs es t = true) :
+    (C.objSize T cs es t).isSome := by
+  cases t with
+  | composite c =>
+    simp only [C.retInMem, Bool.and_eq_true] at h
+    simp only [C.objSize, C.compSize]
+    revert h
+    cases cs[c]? with
+    | none => simp
+    | some d =>
+      simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
+      intro h; simp [h.2.1.2]
+  | _ => simp [C.retInMem] at h
+
+/-- **A `Typed` definition whose result is returned in memory lowers**
+(`Lower.funcMem`; `Typed.func`, whose signature arm is then
+`Typed.defRetMemOk`, and `C.retInMem`): as `funcScalar_ok`'s, with
+`resTemp` as the temp entry parameter, and the body lowered from
+temporary 1, its `return x;`s by `Lower.retMem` (`RetMemOk`). -/
+theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
+    (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
+    (hm : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty = true) :
+    ∃ fn, Lower.funcMem Target.x86_64_linux P.view f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
+  -- The typing facts at either flag, with `Typed.defRetMemOk`'s arm (the
+  -- other needs a result type of the slices).
+  obtain ⟨hsz, hps, hpty, hpflt, hdm, hbnd, hst, hj, hlabs⟩ :
+      (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).all (fun v =>
+        (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).isSome && 0 < v.align &&
+        (decide (16 % v.align = 0) && (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).all (0 < ·))) = true ∧
+      (∀ p ∈ b.params.toList, (Slice.QualType.sliceAt? vo p.var.type).isSome = true ∨
+        (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome = true)) ∧
+      b.params.toList.map (fun p => Slice.QualType.sliceAt? vo p.var.type) =
+        (Slice.defType f b).params.map (Slice.QualType.sliceAt? vo) ∧
+      (fl = true → b.params.toList.map (fun p => Slice.QualType.flt? p.var.type) =
+        (Slice.defType f b).params.map Slice.QualType.flt?) ∧
+      Typed.defRetMemOk Target.x86_64_linux P f b fl vo = true ∧
+      (b.params.toList.map (·.var.name) ++ Typed.blockVars b.body).Nodup ∧
+      Typed.stmt { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
+        f.type.ret b.body fl false vo = true ∧
+      Typed.jumps false false b.body = true ∧ Typed.labelsOk b.body = true := by
+    have hnf : ∀ fl', Typed.funTypeOk (Slice.namedType (Slice.defType f b)) fl' vo = false := fun fl' => by
+      cases hf : Typed.funTypeOk (Slice.namedType (Slice.defType f b)) fl' vo
+      · rfl
+      · obtain ⟨c, hc⟩ : ∃ c, f.type.ret.ty = .composite c := by
+          revert hm; cases f.type.ret.ty <;> simp [C.retInMem]
+        have := Progress.funType_retNotCompNA hf c
+        simp only [Slice.namedType, Frontend.Slice.defType_ret] at this
+        exact absurd (by show f.type.ret.ty.nonAtomic = _; rw [hc]; rfl) this
+    cases fl <;> simp only [Typed.func, hnf, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at h
+    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hdm, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+      exact ⟨hsz, fun p hp => .inl (List.all_eq_true.mp hps p hp), beq_iff_eq.mp hpty, nofun, hdm, hbnd, hst, hj,
+        hlabs⟩
+    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, ⟨hdm, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+      refine ⟨hsz, fun p hp => ?_, beq_iff_eq.mp hpty, fun _ => fltList_beq hpflt, hdm, hbnd, hst, hj, hlabs⟩
+      rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp hps p hp) with h | h
+      · exact .inl h
+      · exact .inr ⟨rfl, h⟩
+  simp only [List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hsz
+  simp only [Typed.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hlabs
+  have hnd : ((labs b.body).filterMap id).Nodup := by rw [← labelNames_eq]; exact hlabs.1
+  -- Not variadic, and the parameters of lowered types (`defRetMemOk`).
+  have hdm' : f.type.variadic = false ∧
+      ∀ q ∈ (Slice.defType f b).params, ∃ t, styOf? Target.x86_64_linux q.ty fl = some t := by
+    have hs : ∀ q : QualType, Typed.sigTyOk q vo = true → ∃ t, styOf? Target.x86_64_linux q.ty fl = some t :=
+      fun q hq => by
+        obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (sigTyOk_sliceAt hq); exact ⟨_, styOf?_sliceAtFl hτ⟩
+    cases fl <;> simp only [Typed.defRetMemOk, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true,
+      Bool.or_eq_true] at hdm
+    · exact ⟨hdm.1.2, fun q hq => hs q (hdm.2 q hq)⟩
+    · refine ⟨hdm.1.2, fun q hq => (hdm.2 q hq).elim (hs q) fun hk => ?_⟩
+      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hk; exact ⟨_, (flt_sty hk).1⟩
+  unfold Lower.funcMem
+  dsimp only
+  simp only [Program.view_composites, Program.view_enums]
+  obtain ⟨slots, hslots, hsm⟩ := ex_mapM_map (g := fun d : SlotDecl => (d.id, d.align))
+    (k := fun x : LocalVar × Nat => (x.2, C.localAlign Target.x86_64_linux P.composites P.enums x.1)) (f := fun (x : LocalVar × Nat) => do
+      let size ← liftOpt (toString "the object '" ++ toString x.fst.name ++ toString "' has a type of no size")
+          (VerifiedCC.C.objSize Target.x86_64_linux P.composites P.enums x.fst.type.ty)
+      pure ({ id := x.snd, size := size, align := C.localAlign Target.x86_64_linux P.composites P.enums x.fst, regLike := C.regLikeIn b x.fst,
+               type := x.fst.type } : SlotDecl))
+    (l := (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).zipIdx) fun x hx => by
+      obtain ⟨sz, hsz'⟩ := Option.isSome_iff_exists.mp (hsz x.1 (fst_mem_of_mem_zipIdx hx)).1.1
+      exact ⟨_, by rw [hsz']; rfl, rfl⟩
+  rw [hslots]
+  obtain ⟨params, hparams, hpm⟩ := ex_mapM_map (g := id)
+    (k := fun x : Param × Nat => (x.2, (styOf? Target.x86_64_linux x.1.var.type.ty fl).getD .cint))
+    (f := fun (x : Param × Nat) => do
+      let t ← liftOpt (toString "the parameter '" ++ toString x.fst.var.name ++
+            toString "' has a type outside the lowering's") (styOf? Target.x86_64_linux x.fst.var.type.ty fl)
+      pure (x.snd, t))
+    (l := b.params.toList.zipIdx) fun x hx => by
+      have ht : ∃ t, styOf? Target.x86_64_linux x.1.var.type.ty fl = some t := by
+        rcases hps x.1 (fst_mem_of_mem_zipIdx hx) with hs | ⟨rfl, hk⟩
+        · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs; exact ⟨_, styOf?_sliceAtFl hτ⟩
+        · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hk; exact ⟨_, (flt_sty hk).1⟩
+      obtain ⟨t, ht⟩ := ht
+      exact ⟨_, by rw [ht]; rfl, by simp [ht]⟩
+  rw [hparams]
+  -- The entry type: the pointer to the result object as the result and
+  -- the first parameter (`Lower.entryType`).
+  obtain ⟨sig, hsig⟩ : ∃ sig, sigOf? Target.x86_64_linux (entryType Target.x86_64_linux P.view f b) fl = some sig := by
+    have hp := hdm'.2
+    unfold entryType; rw [Program.view_composites, Program.view_enums, if_pos hm]
+    rcases hd : Slice.defType f b with ⟨r, ps, v, pr⟩
+    rw [hd] at hp
+    have hptr : styOf? Target.x86_64_linux (CType.pointer f.type.ret) fl = some .ptr := by cases fl <;> rfl
+    refine sigOf?_of (fun q hq => ?_) (.inl ⟨_, hptr⟩)
+    rcases List.mem_cons.1 hq with rfl | hq
+    · exact ⟨_, hptr⟩
+    · exact hp q hq
+  have hsr : sig.ret = some .ptr := by
+    rw [sigOf?_ret_of hsig (by unfold entryType; rw [Program.view_composites, Program.view_enums, if_pos hm]; split; nofun)]
+    unfold entryType; rw [Program.view_composites, Program.view_enums, if_pos hm]; split; cases fl <;> rfl
+  rw [hsig]
+  have hc : SCompat
+      { E := { T := Target.x86_64_linux, P := P.view, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
+      { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by
+    refine ⟨⟨rfl, rfl, fun x hx => ?_⟩, rfl, rfl⟩
+    simp only [Typed.Ctx.varTy, Option.isSome_map] at hx
+    rw [List.findIdx?_isSome, List.any_eq_true]
+    exact List.find?_isSome.mp hx
+  -- The result type has a size: a complete structure (`C.retInMem`).
+  have hrsz := objSize_of_retInMem hm
+  obtain ⟨body, s', hrun, -, hbody⟩ :=
+    stmt_succ (.inr ⟨hm, hrsz, hsr⟩) _ b.body false false hc ⟨(fun h => by cases h), (fun h => by cases h)⟩ hst hj
+      (labAt_func rfl rfl hnd) (fun x hx => by
+        show ((labs b.body).idxOf? (some x)).isSome
+        rw [List.isSome_idxOf?]
+        have := hlabs.2 x hx
+        rw [labelNames_eq] at this
+        obtain ⟨a, ha, e⟩ := List.mem_filterMap.1 this
+        cases e; exact ha) { next := 1 } (by simp [OutOk])
+  refine ⟨_, by simp only [liftOpt, hdm'.1, Bool.false_eq_true, ↓reduceIte, runFrom, hrun]; rfl, ?_, rfl⟩
+  -- The checks, as `func_ok`'s.
+  have hN := List.zipIdx_map_snd 0 (List.map (fun x => x.var) b.params.toList ++ b.locals.toList)
+  have hids : slots.map (·.id) = List.range' 0
+      (List.map (fun x => x.var) b.params.toList ++ b.locals.toList).length := by
+    have := congrArg (List.map Prod.fst) hsm
+    simp only [List.map_map] at this
+    rw [← hN]; exact this
+  have hpids : params.map (·.1) = List.range' 0 b.params.toList.length := by
+    have := congrArg (List.map Prod.fst) hpm
+    simp only [List.map_map, List.map_id] at this
+    rw [← List.zipIdx_map_snd 0]; exact this
+  have hbnd' : body.binders.Nodup := by
+    rw [hbody.2.1]; exact nodup_filterMap_findIdx (List.nodup_append.mp hbnd).2.1
+  have hg : ∀ l ∈ gotoTargets body, (Lc.seek (.label l) body).isSome := by
+    intro l hl
+    obtain ⟨x, hx, hxl⟩ := hbody.2.2.2.1 l hl
+    have hc' := c_seek_label b.body (hlabs.2 x hx)
+    obtain ⟨hlow, -⟩ := stmt_inv _ _ _ _ _ hrun
+    have hs := lowS_seek (swJ_label (L := labs b.body) rfl hxl) hlow rfl
+    revert hs hc'
+    cases C.seek (.label x) b.body <;> cases Lc.seek (.label l) body <;> simp [SeekRAt]
+  simp only [Lc.Func.check, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq,
+    binders_setPaths, labels_setPaths, check_setPaths]
+  have hlab := hbody.2.2.1
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, hbody.1 0 (by refine ⟨?_, ?_⟩ <;> intro n h <;> cases h)⟩,
+    by rw [hlab]; exact List.nodup_range'⟩, by simp [hlab, List.mem_range'_1]⟩,
+    by simp [hlab, List.mem_range'_1]⟩, setPaths_gotosOk hbnd' hg⟩, rfl⟩
+  · -- No dynamic slot, and the body is static (`SOk`).
+    simp only [Lc.Func.dynDeclsOk, List.map_nil, List.append_nil, Bool.and_eq_true, decide_eq_true_eq,
+      List.all_eq_true]
+    refine ⟨by rw [hids]; exact List.nodup_range', fun x hx => ?_⟩
+    rw [Lc.Stmt.dynSlots_of_static (by rw [isStatic_setPaths]; exact hbody.2.2.2.2.2)] at hx
+    cases hx
+  · intro d hd
+    have : (d.id, d.align) ∈ slots.map (fun d : SlotDecl => (d.id, d.align)) := List.mem_map_of_mem hd
+    rw [hsm] at this
+    obtain ⟨x, hx, he⟩ := List.mem_map.mp this
+    simp only [Prod.mk.injEq] at he
+    rw [← he.2]
+    have h := hsz x.1 (fst_mem_of_mem_zipIdx hx)
+    exact (VerifiedCC.Proof.CStep.localAlign_ok h.1.2 h.2.1).1
+  · rw [hpids, hbody.2.1]
+    refine List.nodup_append.mpr ⟨List.nodup_range', nodup_filterMap_findIdx (List.nodup_append.mp hbnd).2.1, ?_⟩
+    intro a ha c hc' hac
+    subst hac
+    simp only [List.mem_range'_1] at ha
+    obtain ⟨y, hy, hi⟩ := List.mem_filterMap.mp hc'
+    obtain ⟨hl, hp, -⟩ := List.findIdx?_eq_some_iff_getElem.mp hi
+    simp only [beq_iff_eq] at hp
+    rw [List.getElem_append_left (by simpa using ha.2)] at hp
+    simp only [List.getElem_map] at hp
+    refine (List.nodup_append.mp hbnd).2.2 _ ?_ y hy hp
+    exact List.mem_map.mpr ⟨_, List.getElem_mem _, rfl⟩
+  · intro a ha
+    rw [hids, List.mem_range'_1]
+    rw [List.mem_append, hpids, hbody.2.1] at ha
+    rcases ha with ha | ha
+    · simp only [List.mem_range'_1] at ha
+      simp only [List.length_append, List.length_map]; omega
+    · obtain ⟨y, -, hi⟩ := List.mem_filterMap.mp ha
+      exact ⟨Nat.zero_le _, by simpa using findIdx?_lt hi⟩
+  · -- The pointer to the result object, then the parameters' types.
+    have h2 := congrArg (List.map Prod.snd) hpm
+    simp only [List.map_map, List.map_id] at h2
+    simp only [Lc.Func.paramTys, resTys_some, List.singleton_append]
+    rw [h2]
+    have hp := sigOf?_params hsig
+    have hE : (entryType Target.x86_64_linux P.view f b).params =
+        (.mk (.pointer f.type.ret) {} none : QualType) :: (Slice.defType f b).params := by
+      unfold entryType; rw [Program.view_composites, Program.view_enums, if_pos hm]; split; rename_i hd; rw [hd]; rfl
+    rw [hE, List.mapM_cons, params_mapM (b.params.toList.map (·.var.type)) (Slice.defType f b).params
+      (by simpa using hps) (by rw [List.map_map]; exact hpty) (fun h1 => by rw [List.map_map]; exact hpflt h1)] at hp
+    have hptr : styOf? Target.x86_64_linux (QualType.mk (.pointer f.type.ret) {} none).ty fl = some .ptr := by
+      cases fl <;> rfl
+    rw [hptr] at hp
+    have := Option.some.inj hp
+    rw [← this, List.map_map]
+    exact congrArg _ (map_zipIdx_fst (fun p : Param => (styOf? Target.x86_64_linux p.var.type.ty fl).getD .cint) _)
+
+/-- **A `Typed` definition lowers** (`Lower.func`), by `funcScalar` or,
+for a result returned in memory, `funcMem`, with a well-formed result,
+given that its parameters' received types erase to their declared ones
+(`Slice.checkFunction` gives it at the shipped entry point). -/
+theorem func_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
+    (h : Typed.func Target.x86_64_linux P f b fl false vo = true)
+    (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
+    ∃ fn, Lower.func Target.x86_64_linux P.view f b fl = .ok fn ∧ fn.check = true ∧ fn.name = refOf f.symbol f.linkage := by
+  cases hm : C.retInMem Target.x86_64_linux P.composites P.enums f.type.ret.ty
+  · exact funcScalar_ok h hm herase
+  · rw [func_eq_mem hm]; exact funcMem_ok h hm
 
 /-! ### Units -/
 
@@ -346,10 +655,23 @@ theorem foldl_append_size {α β : Type} (r : α → Array β) :
     · omega
     · exact h2 y hy
 
-/-- **`Bounds` keeps no object with a volatile part** (milestone 4,
-volatile part (b): `Bounds.checkGlobal`). -/
-theorem bounds_noVol {p : Program} (h : Frontend.Bounds p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
-    (hk : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) : C.hasVolatile g.type = false := by
+/-- **The intake's shapes of volatile objects are the lowering's**
+(`Bounds.volShape`, `Compile.volScopeB`: the same recursion), at the same
+fuel. -/
+theorem volShape_eq_volScopeB : ∀ (f : Nat) (q : QualType), Frontend.Bounds.volShape f q = Compile.volScopeB f q
+  | 0, _ => rfl
+  | f + 1, .mk t _ _ => by
+    cases t with
+    | array e len => cases len <;> simp [Frontend.Bounds.volShape, Compile.volScopeB, volShape_eq_volScopeB f e]
+    | _ => simp [Frontend.Bounds.volShape, Compile.volScopeB]
+
+theorem volShapeFuel_eq : Frontend.Bounds.volShapeFuel = Compile.constCoverFuel := rfl
+
+/-- **`Bounds` keeps an object with a volatile part only of the
+lowering's shapes** (`Bounds.checkGlobal`, `Bounds.volShape`; c-2c). -/
+theorem bounds_volScope {p : Program} (h : Frontend.Bounds p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
+    (hk : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
+    C.hasVolatile g.type = true → Compile.volScopeB Compile.constCoverFuel g.type = true := by
   unfold Frontend.Bounds Frontend.Bounds.check at h
   rw [Array.isEmpty_iff_size_eq_zero, Array.size_append, Array.size_append] at h
   have hsz : (p.globals.toList.foldl (fun acc g => acc ++ Frontend.Bounds.checkGlobal p g) #[]).size = 0 := by
@@ -357,26 +679,37 @@ theorem bounds_noVol {p : Program} (h : Frontend.Bounds p) {g : GlobalVar} (hg :
   have h2 := (foldl_append_size (Frontend.Bounds.checkGlobal p) _ _ hsz).2 g hg
   unfold Frontend.Bounds.checkGlobal at h2
   rw [if_pos hk, Array.size_append, Array.size_append] at h2
-  cases hv : C.hasVolatile g.type
+  intro hv
+  rw [← volShapeFuel_eq, ← volShape_eq_volScopeB]
+  cases hs : Frontend.Bounds.volShape Frontend.Bounds.volShapeFuel g.type
+  · rw [hv, hs] at h2; simp at h2
   · rfl
-  · rw [hv] at h2; simp at h2
 
-/-- **`Lower.total` on units**: lowering a `Typed` unit with no kept
-object of a volatile part succeeds, with a well-formed result. -/
-theorem unit_ok {p : Program} {fl : Bool} (h : Frontend.TypedAt fl p)
+/-- **`Lower.total` on units**: lowering a unit with the typing facts at
+the flags whose kept objects with a volatile part are of the lowering's
+shapes (`Compile.volScopeB`) succeeds, with a well-formed result. -/
+theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = true)
     (hv : ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
-      C.hasVolatile g.type = false) :
+      C.hasVolatile g.type = true → Compile.volScopeB Compile.constCoverFuel g.type = true)
+    (herase : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
+      q.incoming.ty.erase = q.var.type.ty.erase)
+    (hcc : ∀ g ∈ p.globals.toList, (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true →
+      Lower.constCommonCheck g = .ok ()) :
     ∃ q, Lower.unit Target.x86_64_linux p fl = .ok q ∧ Lc.Ok q := by
-  have hnd := h.defsNodup
-  have hg := h.globalSize
-  have hf := h.funcs
+  have hnd := Typed.checkAt_defsNodup h
+  have hg := Typed.checkAt_globalSize h
+  have hf := Typed.checkAt_funcs h
   unfold Lower.unit
   dsimp only
-  obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux p.composites)
+  simp only [List.contains_nil, Bool.or_false]
+  obtain ⟨gs, hgs⟩ := ex_mapM (f := Lower.global Target.x86_64_linux p.composites p.enums)
     (l := p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol) fun g hg' => by
     obtain ⟨sz, hsz, -⟩ := option_any (hg g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2)
     have hvg := hv g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2
-    exact ⟨_, by unfold Lower.global; rw [hvg, hsz]; rfl⟩
+    have hcg := hcc g (List.mem_filter.1 hg').1 (List.mem_filter.1 hg').2
+    cases hc : C.hasVolatile g.type
+    · exact ⟨_, by unfold Lower.global; rw [hc, hsz]; simp only [Lower.liftOpt, bind, Except.bind, hcg]; rfl⟩
+    · exact ⟨_, by unfold Lower.global; rw [hc, hvg hc, hsz]; simp only [Lower.liftOpt, bind, Except.bind, hcg]; rfl⟩
   refine ex_bind_prop (Q := fun _ => True) ⟨gs, hgs, trivial⟩ fun _ _ => ?_
   refine ex_bind_prop (ex_filterMapM_map (l := p.functions.toList) (g := fun fn : Lc.Func => fn.name.name)
     (k := fun f => if f.body.isSome then some f.symbol else none) (R := fun fn => fn.check = true)
@@ -384,7 +717,7 @@ theorem unit_ok {p : Program} {fl : Bool} (h : Frontend.TypedAt fl p)
   · have := hf f hf'
     split at this
     · rename_i b hb
-      obtain ⟨fn, hfn, hck, hnm⟩ := func_ok this
+      obtain ⟨fn, hfn, hck, hnm⟩ := func_ok this (herase f hf' b hb)
       exact ⟨some fn, by simp only [hb, hfn]; rfl, by simpa using hck, by simp [hb, hnm, refOf]⟩
     · rename_i hb
       exact ⟨none, by simp only [hb]; rfl, by simp, by simp [hb]⟩
@@ -393,24 +726,39 @@ theorem unit_ok {p : Program} {fl : Bool} (h : Frontend.TypedAt fl p)
   have : (fs.map (·.name.name)).Nodup := hnames ▸ hnd
   exact nodup_of_map' (fun r : SymRef => r.name) (by rw [List.map_map]; exact this)
 
-/-- **`Lower.total`**, at either flag (`lowerAt`; at `false`, `lower`):
+/-- **`Lower.total`**, at either flag (`lowerAt`; at `true`, `lower`):
 on every unit in the first slice (with the flag, the floats slice),
 within `Bounds` and `Names`, with the typing facts of `Typed` at the flag
 and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
-theorem total {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
-    (hn : Frontend.Names p) (h3 : Frontend.TypedAt fl p) (h4 : Proof.Progress.Scoped p) :
-    ∃ q, lowerAt fl p = .ok q ∧ Lc.Ok q := by
+theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
+    (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :
+    ∃ q, lowerAt fl p vo = .ok q ∧ Lc.Ok q := by
+  have hc : (Slice.checkAt fl p).isEmpty = true := by
+    simpa only [Slice.InSliceAt, Array.isEmpty_iff_size_eq_zero] using h1
+  have herase : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
+      q.incoming.ty.erase = q.var.type.ty.erase := by
+    exact fun d hd b hb q hq =>
+      SliceCheck.checkFunction_paramsErase hb (SliceCheck.check_functionAt hc hd (by simp [hb])) q hq
   have he : (sourceRejectionsAt fl p).isEmpty = true := by
     simp only [Slice.InSliceAt, Frontend.Bounds, Frontend.Names, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
-  unfold lowerAt
+  unfold lowerAt lowerKAt
   rw [sourceCheckAt_of he h3 h4]
-  exact unit_ok h3 fun g hg hk => bounds_noVol h2 hg hk
+  refine unit_ok h3 (fun g hg hk => bounds_volScope h2 hg hk) herase fun g hg _ => ?_
+  -- The slice refuses a `const` common definition (`slice_noConstCommon`),
+  -- so `constCommonCheck` passes.
+  have hnc : (g.isCommonDef && C.constObj g.type) = false := by
+    by_cases hd : g.status = .declaration
+    · unfold GlobalVar.isCommonDef
+      rw [hd, show (DefStatus.declaration == DefStatus.tentative) = false from rfl]
+      simp only [Bool.and_false, Bool.false_and]
+    · exact SliceRefs.slice_noConstCommon h1 hg hd
+  simp [Lower.constCommonCheck, hnc]
 
 /-- The success half of `Lower.total`. -/
-theorem lower_succeeds {p : Program} {fl : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
-    (hn : Frontend.Names p) (h3 : Frontend.TypedAt fl p) (h4 : Proof.Progress.Scoped p) :
-    ∃ q, lowerAt fl p = .ok q :=
+theorem lower_succeeds {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
+    (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :
+    ∃ q, lowerAt fl p vo = .ok q :=
   (total h1 h2 hn h3 h4).imp fun _ h => h.1
 
 end VerifiedCC.Proof.Lower

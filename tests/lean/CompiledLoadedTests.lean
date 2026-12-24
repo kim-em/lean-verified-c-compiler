@@ -3,17 +3,19 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Correctness
+import VerifiedCC.Target.ImageRuns
 import VerifiedCC.Compile.LinkPipelineTests
 import VerifiedCC.Proof.Emit.SimCall
 import VerifiedCC.Target.AbiClassify
 import Driver.CLinkCheck
+import Main.Iface
 
 /-!
 # A compiled unit meets both premises, with a call/return trace (PR 21's seventh review)
 
 `Compile.OpenLoadedTests.tc_loaded` inhabits `Open.LinkLoaded` for a
 hand-built linked program with a resolved import, but that program
-(`tcL`, no environment return label) is not one `Link.link` produces, so
+(`tcL`, no environment return label) is not one `Link.linkWith` produces, so
 it does not satisfy `Main.LinkedFrom`; `Compile.LinkPipelineTests`
 checks only the computable premises of a compiled unit. Here one
 compiled unit, `void g(void); void f(void) { g(); }` (unit tag `u`), is
@@ -26,8 +28,8 @@ the subject of both:
   writable object, that linking the object's component with `ccEnv`
   gives `ccL'`, the link the loaded program and the trace below run
   (PR #96's first review), and that the units' interface
-  `Main.ifaceOf` is `ccF` (the foreign function `g`);
-* `iface_reads_target` checks that `Main.ifaceOf` reads a unit for the
+  `Main.ifaceOfSrc` is `ccF` (the foreign function `g`);
+* `iface_reads_target` checks that `Main.ifaceOfSrc` reads a unit for the
   C-level target it is given (a declared `long double` object, sized
   only under `-mlong-double-64`);
 * `cc_linkedFrom` proves `Main.LinkedFrom compileObj` of the link
@@ -89,18 +91,18 @@ def ccComp : Component :=
   { relro := [], foreign := false, pieces := [{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs }],
     defs := ccDefs, writable := [] }
 
-def ccLink : Except (List LinkError) Linked := link [ccComp, ccEnv] envRetL
+def ccLink : Except (List LinkError) Linked := linkWith [] [ccComp, ccEnv] envRetL
 
 def ccL : Linked := match ccLink with
   | .ok L => L
-  | .error _ => ⟨[], [], [], "", [], [], [], .exe⟩
+  | .error _ => ⟨[], [], [], "", [], [], [], .exe, [], [], [], []⟩
 
 /-- The interface: our unit calls the foreign `g`. -/
 def ccF : Open.Iface := { extNames := ["g"], objs := [], objAligns := [], vols := [] }
 
 theorem cc_link_isOk : ccLink.isOk = true := by decide +kernel
 
-theorem cc_link : link [ccComp, ccEnv] envRetL = .ok ccL := by
+theorem cc_link : linkWith [] [ccComp, ccEnv] envRetL = .ok ccL := by
   have h := cc_link_isOk
   unfold ccL
   show ccLink = _
@@ -119,7 +121,7 @@ theorem cc_component {o : Backend.X64.Object} (hs : o.sections = [ccSec]) (hd : 
 output (`cc_compiled` checks these facts by evaluation). -/
 theorem cc_linkedFrom {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
     (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) :
-    Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL := by
+    Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [] [ccEnv] envRetL ccL := by
   refine ⟨[o], ?_, rfl, ?_, ?_, ?_⟩
   · simp [List.mapM_cons, h]; rfl
   · intro i o' b ho hb
@@ -133,7 +135,7 @@ theorem cc_linkedFrom {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (
       | succ k => simp at hk
     | succ i => simp at ho
   · intro c hc; simp at hc; subst hc; rfl
-  · show link [o.component [0x401000], ccEnv] envRetL = .ok ccL
+  · show linkWith [] [o.component [0x401000], ccEnv] envRetL = .ok ccL
     rw [cc_component hs hd hw hv]; exact cc_link
 
 /-- The link, written out: its pieces, its calls out (`g`, no
@@ -142,7 +144,8 @@ def ccL' : Linked :=
   ⟨[{ foreign := false, kind := .text, base := 0x401000, dirs := ccDirs },
       opaquePiece .text 0x401030 16 [("g", 0), (envRetL, 8)]],
     [("g", 0)], ["f"], envRetL,
-    [{ name := "f", size := 46 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], [], .exe⟩
+    [{ name := "f", size := 46 }, { name := "g", size := 8, arity := some 0 }, { name := envRetL }], [], [], .exe,
+    linkInputs [ccComp, ccEnv], [some 0, some 1], [], []⟩
 
 theorem ccL_eq : ccL = ccL' := by rfl
 
@@ -151,7 +154,7 @@ open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
 `compileObj` gives `ccSec` (its kind, start label, alignment and
 directives), `ccDefs`, no writable object and no volatile access; its component, linked
 with `ccEnv`, is `ccL'`, the link of the loaded program and its
-call/return trace (`ccL_eq`); and `Main.ifaceOf` of the unit is `ccF`. -/
+call/return trace (`ccL_eq`); and `Main.ifaceOfSrc` of the unit is `ccF`. -/
 theorem cc_compiled : True := by
   run_tac do
     let p ← match IR.Lc.LowerTests.parse src with
@@ -166,20 +169,22 @@ theorem cc_compiled : True := by
       expectEq (reprStr o.defs) (reprStr ccDefs)
       expectEq o.writable []
       expectEq o.vols []
-      match link [o.component [0x401000], ccEnv] envRetL with
+      match linkWith [] [o.component [0x401000], ccEnv] envRetL with
       | .error e => throw (.error .missing s!"the compiled object does not link: {reprStr e}")
       | .ok L =>
         let pieces (L : Linked) := L.pieces.map fun q =>
           (q.foreign, reprStr q.kind, q.base, q.dirs.map fun d => (reprStr d.directive, d.size))
-        expectEq (pieces L, L.externs, L.exported, L.envRet, reprStr L.symbols)
-          (pieces ccL', ccL'.externs, ccL'.exported, ccL'.envRet, reprStr ccL'.symbols)
-    let F := Main.ifaceOf .x86_64_linux [(opts, p)]
+        expectEq (pieces L, L.externs, L.exported, L.envRet, reprStr L.symbols, reprStr L.inputs, L.owners)
+          (pieces ccL', ccL'.externs, ccL'.exported, ccL'.envRet, reprStr ccL'.symbols, reprStr ccL'.inputs, ccL'.owners)
+    let F := Main.ifaceOfSrc .x86_64_linux [(opts, p)]
     expectEq (F.extNames, F.objs, F.objAligns, F.vols) (ccF.extNames, ccF.objs, ccF.objAligns, ccF.vols)
   trivial
 
-/-- C's storage-class keyword for a declaration that is not a definition,
-spelt with an escape: the token itself may not appear in Lean source
-(`scripts/audit.sh`, which looks for Lean's FFI attribute). -/
+/-- C's storage-class keyword for external linkage, spelt with an escape:
+the token itself may not appear in Lean source (`scripts/audit.sh`, which
+looks for Lean's FFI attribute). In `ldSrc` the declaration it begins has
+no initializer, so it is not a definition (C17 6.9.2p1–2); with an
+initializer it would be one. -/
 def kwDecl : String := "\x65xtern"
 
 /-- A unit that uses a declared `long double` object. -/
@@ -198,7 +203,7 @@ def parseFor (T : LeanCFrontend.Target) (src : String) : Except String LeanCFron
   if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
 
 open VerifiedCC.Compile.LinkPipelineTests (expectEq) in
-/-- `Main.ifaceOf` reads the units for the C-level target it is given
+/-- `Main.ifaceOfSrc` reads the units for the C-level target it is given
 (decision 53, item 6). The unit `ldSrc`, elaborated for each profile and
 read at it (`C.Linked.WF`'s target premise holds): for x86-64 Linux the
 declared `long double` object `ld` has no size (the C semantics gives
@@ -216,9 +221,9 @@ theorem iface_reads_target : True := by
     let p ← ofE (parseFor .x86_64_linux ldSrc)
     let p' ← ofE (parseFor .x86_64_linux_ldbl64 ldSrc)
     expectEq (p.target, p'.target) (LeanCFrontend.Target.x86_64_linux.name, LeanCFrontend.Target.x86_64_linux_ldbl64.name)
-    let F := Main.ifaceOf .x86_64_linux [(opts, p)]
-    let F' := Main.ifaceOf .x86_64_linux_ldbl64 [(opts, p')]
-    expectEq (F.objs, F.objAligns) ([], [("ld", 16, 1)])
+    let F := Main.ifaceOfSrc .x86_64_linux [(opts, p)]
+    let F' := Main.ifaceOfSrc .x86_64_linux_ldbl64 [(opts, p')]
+    expectEq (F.objs, F.objAligns) ([], [("ld", 16)])
     expectEq (F'.objs, F'.objAligns) ([("ld", 8, 8)], [])
     -- The statements' `(srcOf T units).WF` (by the link check,
     -- `Driver.CLinkCheck.wfCheck_sound`): the unit elaborated for ldbl64
@@ -251,26 +256,26 @@ theorem wf_refuses_other_profile (P : LeanCFrontend.Ast.Program) (hP : P.target 
 /-- The definitions the target-parametric statements are built from
 (and the statements) name no fixed profile: the C-level target reaches
 the source semantics, the startup states, the interface and the boundary
-relation (`abiCtx`'s volatile ranges, `abiRel`) only as their parameter
-`T`. -/
+relation only as the statements' parameter `T`, through the linked
+source (`srcOf`, `srcJ`, `srcAt`); the startup states (`ImageMem`,
+`pins`, `pin`, `ImageStart`) take the linked source itself, and the
+boundary relation (`abiCtx`, `abiRel`) the interface. -/
 theorem statements_take_target : True := by
   run_tac do
     let env ← Lean.getEnv
-    for n in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.pins, ``Main.pin,
+    for n in [``Main.srcOf, ``Main.srcJ, ``Main.srcAt, ``Main.ifaceOfSrc, ``Main.ImageMem, ``Main.pins, ``Main.pin,
         ``Main.ImageStart, ``Main.abiCtx, ``Main.abiRel, ``Main.RefinesAt, ``Main.SafeAt] do
       let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
       for c in [``LeanCFrontend.Target.x86_64_linux, ``LeanCFrontend.Target.x86_64_linux_ldbl64,
           ``LeanCFrontend.Target.aarch64_linux, ``LeanCFrontend.Target.all] do
         if d.value.getUsedConstants.contains c then throwError m!"{n} names {c}"
-  -- and in the statements, and in the definitions themselves (`ImageStart`'s
-  -- link premise and startup memory, say), every use of the target-taking definitions
-  -- (the link premise, the loader's interface, the startup states and the
-  -- source semantics) is at the statement's own `T`, not at another target
+  -- and in the statements, and in the linked sources themselves (`srcAt`'s
+  -- `srcJ`, say), every use of the target-taking definitions (the linked
+  -- sources) is at the statement's own `T`, not at another target
   -- (`default`, say).
   run_tac do
     let env ← Lean.getEnv
-    let users := [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageMem, ``Main.ImageStart, ``Main.pins, ``Main.pin,
-      ``Main.abiCtx, ``Main.abiRel]
+    let users := [``Main.srcOf, ``Main.srcJ, ``Main.srcAt]
     for n in users ++ [``Main.RefinesAt, ``Main.SafeAt] do
       let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
       let .lam _ _ body _ := d.value | throwError m!"{n} does not take the target first"
@@ -278,14 +283,90 @@ theorem statements_take_target : True := by
       let body := body.instantiate1 T
       if let some e := body.find? fun e => users.any e.isAppOf && e.getAppNumArgs ≥ 1 && e.getArg! 0 != T then
         throwError m!"{n} uses {e.getAppFn} at a target other than its own"
-      for u in [``Main.srcOf, ``Main.ifaceOf, ``Main.ImageStart, ``Main.abiRel] do
+      for u in [``Main.srcAt, ``VerifiedCC.Target.Open.ifaceOf, ``Main.ImageStart, ``Main.abiRel] do
         unless n == ``Main.RefinesAt || n == ``Main.SafeAt do continue
         unless (body.find? (·.isAppOf u)).isSome do throwError m!"{n} does not use {u}"
-      -- the boundary relation's context reads the interface at its own `T`
-      if n == ``Main.abiCtx || n == ``Main.abiRel then
-        let u := if n == ``Main.abiCtx then ``Main.ifaceOf else ``Main.abiCtx
-        unless (body.find? (·.isAppOf u)).isSome do throwError m!"{n} does not use {u}"
+  -- the boundary relation's context reads the interface it is given
+  run_tac do
+    let env ← Lean.getEnv
+    for (n, u) in [(``Main.abiRel, ``Main.abiCtx), (``Main.abiCtx, ``VerifiedCC.Target.Open.volRangesOf)] do
+      let some (.defnInfo d) := env.find? n | throwError m!"{n} is not a definition"
+      unless d.value.getUsedConstants.contains u do throwError m!"{n} does not use {u}"
   trivial
+
+section wiring
+open VerifiedCC.Main LeanCFrontend
+open VerifiedCC.Compile (Opts)
+
+/-- **The statements' arguments are the resolved inputs** (code round 1 of
+#1076, P2-10): each of `RefinesAt` and `SafeAt` (and, below,
+`NoStuckStatement`) is, by definition, the
+statement whose startup states, source semantics, interface, footprint,
+image and boundary relation all read the one resolved source
+`srcAt T units foreign` and its interface `Open.ifaceOf (srcAt …) tags`.
+A statement that passed `srcOf T units` to `ImageStart` or to
+`Open.ifaceOf`, or another interface to `abiRel`, fails these
+`Iff.rfl`s. -/
+example (T : Target) (compile : Compiler) : RefinesAt T compile ↔
+    ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+      (commons : List (_root_.Label × Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (st : Link.Linked.Stack) (s₀ : MachineState),
+      LinkedFrom compile units bases commons foreign envRet L prof → (srcAt T units foreign).WF →
+      Open.LinkLoaded L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) s₀ prof →
+      (∀ x, Open.footprint L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) x → E.imageArea x) →
+      ∃ c₀, ImageStart units (srcAt T units foreign) L s₀ c₀ ∧
+        RefinesBy (abiRel (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) L st)
+          (Open.lts (Open.image L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag)))))
+          (Open.init s₀) (C.openLTS (srcAt T units foreign) E) c₀ := Iff.rfl
+
+example (T : Target) (compile : Compiler) : SafeAt T compile ↔
+    ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+      (commons : List (_root_.Label × Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (st : Link.Linked.Stack) (s₀ : MachineState),
+      LinkedFrom compile units bases commons foreign envRet L prof → (srcAt T units foreign).WF →
+      Open.LinkLoaded L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) s₀ prof →
+      (∀ x, Open.footprint L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) x → E.imageArea x) →
+      (∀ c₀, ImageStart units (srcAt T units foreign) L s₀ c₀ → Safe (C.openLTS (srcAt T units foreign) E) c₀) →
+      ∃ c₀, ImageStart units (srcAt T units foreign) L s₀ c₀ ∧
+        ∀ bt, Behaves (Open.lts (Open.image L st (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag)))))
+            (Open.init s₀) bt →
+          ∃ bs, Behaves (C.openLTS (srcAt T units foreign) E) c₀ bs ∧
+            (bt.SameBy (abiRel (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) L st) bs ∨
+              (∃ tr, bs = .envBad tr ∧
+                bt.HasPrefixBy (abiRel (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) L st) tr) ∨
+              ∃ tt tr, bt = .fault tt ∧
+                Chop (abiRel (Open.ifaceOf (srcAt T units foreign) (units.map (·.1.unitTag))) L st) tt tr ∧
+                bs.HasPrefix tr) := Iff.rfl
+
+/-- `NoStuckStatement` too (code round 4 of #1076, P3-9): its startup
+states, source semantics, interface, footprint, image and boundary
+relation read the same resolved source, at x86-64 Linux. -/
+example (compile : Compiler) : NoStuckStatement compile ↔
+    ∀ (prof : Link.Profile) (E : C.EnvSpec) (units : List (Opts × Ast.Program)) (bases : List (List Nat))
+      (commons : List (_root_.Label × Nat)) (foreign : List Link.Component) (envRet : _root_.Label) (L : Link.Linked)
+      (st : Link.Linked.Stack) (s₀ : MachineState),
+      LinkedFrom compile units bases commons foreign envRet L prof → (srcAt Target.x86_64_linux units foreign).WF →
+      Open.LinkLoaded L st (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) s₀ prof →
+      (∀ x, Open.footprint L st (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))) x →
+        E.imageArea x) →
+      (∀ u ∈ units, Intake u.2) →
+      ∃ c₀, ImageStart units (srcAt Target.x86_64_linux units foreign) L s₀ c₀ ∧
+        ∀ bt, Behaves (Open.lts (Open.image L st
+            (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag))))) (Open.init s₀) bt →
+          ∃ bs, Behaves (C.openLTS (srcAt Target.x86_64_linux units foreign) E) c₀ bs ∧
+            bt.ImprovesBy (abiRel (Open.ifaceOf (srcAt Target.x86_64_linux units foreign) (units.map (·.1.unitTag)))
+              L st) bs ∧ ∀ tr, bs ≠ .stuck tr := Iff.rfl
+
+/-- The boundary relation's context is the given interface's: its
+volatile ranges are `Open.volRangesOf` of that interface, unchanged
+(not of `{ F with vols := [] }`, say). -/
+example (F : Open.Iface) (L : Link.Linked) (st : Link.Linked.Stack) :
+    abiCtx F L st = { addr := Open.addrNat L, volRanges := Open.volRangesOf L st F } := rfl
+
+example (F : Open.Iface) (L : Link.Linked) (st : Link.Linked.Stack) :
+    abiRel F L st = Abi.EvMatch (abiCtx F L st) := rfl
+
+end wiring
 
 /-- The frontend's profiles have distinct names, so a unit's recorded
 target name (`C.Linked.WF`'s `target`) determines the profile among them
@@ -314,8 +395,8 @@ theorem byte_ccMem (a : Nat) : byte ccMem a = if 0x11000 ≤ a ∧ a < 0x11000 +
 theorem ccMem_none (a : Nat) (h : a < 0x11000 ∨ 0x110a0 ≤ a) : byte ccMem a = none := by
   rw [byte_ccMem, ite_f' (by omega)]
 
-theorem cc_code : ccI.codeLo = 0x401000 ∧ ccI.codeHi = 0x401040 ∧ ccI.readOnly = [] := by
-  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+theorem cc_code : ccI.code = [(0x401000, 0x401040)] ∧ ccI.readOnly = [] := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
 
 theorem cc_addrs : ccL'.addr "f" = some (Int64.ofNat 0x401000) ∧ ccL'.addr "g" = some (Int64.ofNat 0x401030) ∧
     ccL'.addr envRetL = some (Int64.ofNat 0x401038) ∧ ccL'.addr ".Lvu_0_1" = some (Int64.ofNat 0x401015) ∧
@@ -369,10 +450,9 @@ theorem cc_instrAt {k n : Nat} {i : Instr} (hc : ccI.exe.program[k]? = some ⟨.
       (ccI.exe.addrOf (k + 1)).toBitVec.toNat ≤ 0x401040) = true) :
     InstrAt ccI k i := by
   have hb := of_decide_eq_true hb
-  refine ⟨⟨_, hc, rfl, hb.1, ?_, ?_⟩, ?_⟩
-  · rw [cc_code.1]; exact hb.2.1
-  · rw [cc_code.2.1]; exact hb.2.2.1
-  · unfold Image.canExec; rw [cc_code.1, cc_code.2.1]; exact ⟨hb.2.1, hb.2.2.2.1, hb.2.2.2.2⟩
+  refine ⟨⟨_, hc, rfl, hb.1, (0x401000, 0x401040), by rw [cc_code.1]; exact List.mem_singleton_self _, hb.2.1,
+    hb.2.2.1⟩, (0x401000, 0x401040), by rw [cc_code.1]; exact List.mem_singleton_self _, hb.2.1, hb.2.2.2.1,
+    hb.2.2.2.2⟩
 
 theorem cc_at2 : InstrAt ccI 2 subRspFr := cc_instrAt (n := 7) rfl (by decide +kernel)
 
@@ -399,7 +479,7 @@ theorem cc_stub {pc : Int64} (hpc : pc = Int64.ofNat 0x401038 ∨ pc = Int64.ofN
 theorem cc_boundary : X64.Boundary ccI where
   stub pc h d hd i := cc_stub (cc_intercepted h) d hd i
   inCode pc h := by
-    rw [cc_code.1, cc_code.2.1]; rcases cc_intercepted h with rfl | rfl <;> decide
+    unfold Image.InCode; rw [cc_code.1]; rcases cc_intercepted h with rfl | rfl <;> decide
   arity g n h := by obtain ⟨-, rfl⟩ := cc_ext_some h; decide
   extInj g g' n n' pc h h' _ _ := by rw [(cc_ext_some h).1, (cc_ext_some h').1]
   extRet g n pc h ha := by
@@ -424,27 +504,27 @@ theorem cc_boundary : X64.Boundary ccI where
 theorem cc_image_loaded : X64.Loaded ccI ccState := by
   have hc := cc_code
   have hs : ccI.guardLo = 0x10000 ∧ ccI.stackLo = 0x11000 ∧ ccI.top = 0x110a0 := ⟨rfl, rfl, rfl⟩
-  refine ⟨fun a h1 h2 => ?_, ?_, fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_,
-    .inr ?_, by decide, cc_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩
-  · rw [hc.1] at h1; rw [hc.2.1] at h2
+  refine ⟨fun r hr a h1 h2 => ?_, ?_, by rw [hc.1]; exact List.pairwise_singleton _ _,
+    fun a h1 h2 => ?_, fun a h1 h2 => ?_, by decide, ?_, fun r hr => .inr ?_, by decide, cc_boundary, ?_, ?_, ⟨?_, by decide, fun a h => ?_⟩, fun r hr => ?_, ⟨by rw [hs.2.1], by rw [hs.2.2]⟩⟩
+  · rw [hc.1, List.mem_singleton] at hr; subst hr
     exact ccMem_none a (by omega)
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · rw [hs.1] at h1; rw [hs.2.1] at h2
     exact ccMem_none a (by omega)
   · rw [hs.2.1] at h1; rw [hs.2.2] at h2
     show (byte ccMem a).isSome
     rw [byte_ccMem, ite_t' (by omega)]; rfl
   · exact ccMem_none _ (by omega)
-  · rw [hc.1]; decide
+  · rw [hc.1, List.mem_singleton] at hr; subst hr; decide
   · decide +kernel
   · intro d hd l hl
     have : (ccL'.exe.program.all fun d => (Directive.usedLabels d.directive).all fun l => (ccL'.addr l).isSome) = true := by
       decide +kernel
     have := List.all_eq_true.mp (List.all_eq_true.mp this d hd) l hl
     rw [cc_addr]; exact this
-  · rw [hc.2.1]; decide
+  · rw [hc.1]; decide
   · exact ccMem_none a (by omega)
-  · rw [hc.2.2] at hr; cases hr
+  · rw [hc.2] at hr; cases hr
 
 /-- An executable's image is `toImage` (`Linked.toImageAs`). -/
 theorem toImageAs_exe (L : Linked) (st : Linked.Stack) : L.toImageAs .exe st = L.toImage st := by
@@ -452,7 +532,8 @@ theorem toImageAs_exe (L : Linked) (st : Linked.Stack) : L.toImageAs .exe st = L
 
 /-- **The compiled link is loaded** (`Link.LinkLoaded`). -/
 theorem cc_link_loaded : Link.LinkLoaded ccL' ccSt ccState := by
-  refine ⟨by decide +kernel, (toImageAs_exe ccL' ccSt).symm ▸ cc_image_loaded,
+  refine ⟨by decide +kernel, VerifiedCC.Target.ImageRuns.imageErrors_of_image0 (by decide +kernel),
+    (toImageAs_exe ccL' ccSt).symm ▸ cc_image_loaded,
     ⟨fun p hp hk => ?_, fun p hp _ hk => ?_, fun p hp _ hk => ?_⟩, by decide +kernel⟩
   all_goals
     simp only [ccL', List.mem_cons, List.not_mem_nil, or_false] at hp
@@ -481,8 +562,7 @@ theorem cc_loaded' : Open.LinkLoaded ccL' ccSt ccF ccState where
         rw [ti_foreignCode] at hr
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
         subst hr
-        rw [show TI.base.codeLo = ccI.codeLo from rfl, show TI.base.codeHi = ccI.codeHi from rfl, cc_code.1,
-          cc_code.2.1]
+        rw [show TI.base.code = ccI.code from rfl, cc_code.1]
         decide
       guard := by decide }
   objsFit := by decide +kernel
@@ -643,7 +723,7 @@ theorem st_call {s : MachineState} (hs : Is R3z ccMem (TI.base.exe.addrOf 11) s)
         (by rw [← hsz, hs.2.2.2]; exact oat11.at_.exec) ?_ ?_ (NatAv.true _ _) ?_).1
       · rw [hs.1, hs.2.1]; simp only [readBytes, byte_ccMem]; decide
       · rintro x _ _ ⟨r, hr, -⟩
-        rw [show TI.base.readOnly = ccI.readOnly from rfl, cc_code.2.2] at hr; cases hr
+        rw [show TI.base.readOnly = ccI.readOnly from rfl, cc_code.2] at hr; cases hr
       · rw [Kraken.Labels.label!_of_label? ((ti_addr "g").trans cc_addrs.2.1), ← hsz]; rfl)
   exact hst
 
@@ -796,10 +876,10 @@ satisfies the open loader assumption with the units' own interface, and
 the open process of that link takes the call/return trace
 `cc_call_return` from the loaded state. -/
 theorem cc_premises {p : LeanCFrontend.Ast.Program} {o : Backend.X64.Object} (h : compileObj opts p = .ok o)
-    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOf .x86_64_linux [(opts, p)] = ccF) :
-    Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [ccEnv] envRetL ccL ∧
-      Open.LinkLoaded ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)]) ccState ∧
-      CallTrace (Open.image ccL ccSt (Main.ifaceOf .x86_64_linux [(opts, p)])) :=
+    (hs : o.sections = [ccSec]) (hd : o.defs = ccDefs) (hw : o.writable = []) (hv : o.vols = []) (hF : Main.ifaceOfSrc .x86_64_linux [(opts, p)] = ccF) :
+    Main.LinkedFrom compileObj [(opts, p)] [[0x401000]] [] [ccEnv] envRetL ccL ∧
+      Open.LinkLoaded ccL ccSt (Main.ifaceOfSrc .x86_64_linux [(opts, p)]) ccState ∧
+      CallTrace (Open.image ccL ccSt (Main.ifaceOfSrc .x86_64_linux [(opts, p)])) :=
   ⟨cc_linkedFrom h hs hd hw hv, hF ▸ cc_loaded, hF ▸ cc_call_return⟩
 
 end VerifiedCC.Compile.CompiledLoadedTests

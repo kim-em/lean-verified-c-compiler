@@ -33,11 +33,11 @@ variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C
 /-- **Pointer to integer**: the lowered `ptrToInt` is C's
 `Conv.ptrToInt`, the result in range of the C type as of the lowered
 one. -/
-theorem step_ptrToInt {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s} {k₂ : IntKind}
+theorem step_ptrToInt {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s} {k₂ : IntKind}
     (hty : ty.ty = .int k₂) (hs : styOf? L.target (.int k₂) = some (.int w s)) (hnb : k₂ ≠ .bool)
     (hk : CU L a G ρ k m (some ⟨.ptr, p⟩)) (hr : ReadsBelow n₁ p)
     (h : InstrStep G ρ (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p) m ρ' m') :
-    CUm L a G ρ' (.op (.conv .pointerToInt e cf fe) ty [k]) m m' (some ⟨.int w s, .temp ⟨n₁⟩⟩) := by
+    CUm L a G ρ' (.op (.conv .pointerToInt e cf fe rp) ty [k]) m m' (some ⟨.int w s, .temp ⟨n₁⟩⟩) := by
   cases h with
   | @ptrToInt _ _ _ _ _ pv _ ad hp hl hpi hall =>
     have hag : AgreeBelow n₁ ρ (ρ.set ⟨.int w s, ⟨n₁⟩⟩ (.int ad.toNat)) := agree_set (Nat.le_refl _) _
@@ -45,33 +45,32 @@ theorem step_ptrToInt {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr
     have h₁ := hx.1
     rw [← eval_agree hag _ hr, hp] at h₁; cases h₁
     have hf := hall _ _ hpi
-    exact CUm.red (.conv (.ptrToInt hty hl hpi ((inRange_iff_intFits hs hnb _).2 hf))) (valR_set (TyOK.int hf))
+    exact CUm.red (.conv (.ptrToInt (by rw [hty]; rfl) hnb hl hpi ((inRange_iff_intFits hs hnb _).2 hf))) (valR_set (TyOK.int hf))
 
 /-- Pointer to integer with no lowered step: C has no rule, or some
 placement puts the address out of range of the type (undefined). -/
-theorem step_ptrToInt_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s}
-    {k₂ : IntKind} (hn : C.NodeInSlice L.target (.conv .pointerToInt e cf fe) ty) (hty : ty.ty = .int k₂)
+theorem step_ptrToInt_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {p : Expr .ptr} {n₁ : Nat} {w s}
+    {k₂ : IntKind} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .pointerToInt e cf fe rp) ty) (hty : ty.ty = .int k₂)
     (hs : styOf? L.target (.int k₂) = some (.int w s)) (hnb : k₂ ≠ .bool) (hk : CU L a G ρ k m (some ⟨.ptr, p⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p) m ρ' m') :
-    Wrongs L a (.op (.conv .pointerToInt e cf fe) ty [k]) m := by
+    Wrongs L a (.op (.conv .pointerToInt e cf fe rp) ty [k]) m := by
   rcases hk with ⟨x, fp, hsx, hx⟩ | hw
   · refine Wrongs.pre (hsx.ctx (isCtx_one _ _)) ⟨fun x => x, _, m, IsCtx.id, .refl, ?_⟩
-    by_cases hr : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.conv .pointerToInt e cf fe) ty [.val x fp]) m r' m''
+    by_cases hr : ∃ r' m'', C.Red ⟨L, a⟩ (.op (.conv .pointerToInt e cf fe rp) ty [.val x fp]) m r' m''
     · obtain ⟨r', m'', hr⟩ := hr
       cases hr with
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | conv hc =>
         cases hc with
-        | @ptrToInt _ _ k₃ pv m₃ ad hd hl hpi _ =>
+        | @ptrToInt _ _ k₃ pv m₃ ad hd _ hl hpi _ =>
           rw [hty] at hd; cases hd
           by_cases hall : ∀ m₄ a₄, m.PtrToInt (m.norm pv) m₄ a₄ → Sty.IntFits w s a₄.toNat
           · exact absurd ⟨_, _, .ptrToInt hx.1 hl hpi hall⟩ h
           · obtain ⟨m₄, a₄, h₄, hnf⟩ : ∃ m₄ a₄, m.PtrToInt (m.norm pv) m₄ a₄ ∧ ¬ Sty.IntFits w s a₄.toNat := by
               apply Classical.byContradiction; intro hc; apply hall; intro m₄ a₄ h₄
               exact Classical.byContradiction fun hn => hc ⟨m₄, a₄, h₄, hn⟩
-            exact .inl (.inr (.ptrToIntRange hty hl h₄ fun hin => hnf ((inRange_iff_intFits hs hnb _).1 hin)))
-        | _ => simp_all
-      | convEnumFlt hk' => rcases hk' with h | h | h <;> cases h
+            exact .inl (.inr (.ptrToIntRange (by rw [hty]; rfl) hnb hl h₄ fun hin => hnf ((inRange_iff_intFits hs hnb _).1 hin)))
+        | _ => simp_all [C.intKindIn]
     · exact .inl (.inl ⟨inSlice1 rfl hn, hr⟩)
   · exact hw.ctx (isCtx_one _ _)
 
@@ -79,7 +78,7 @@ theorem step_ptrToInt_stuck {cf fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C
 the result in range of `ptrdiff_t`, unless the operands' accesses
 conflict. -/
 theorem step_ptrDiff {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr} {n₂ : Nat}
-    {k₂ : IntKind} (hn : C.NodeInSlice L.target (.ptrDiff x y sz) ty) (hty : ty.ty = .int k₂)
+    {k₂ : IntKind} (hn : C.NodeInSlice L.target (L.enums a.unit) (.ptrDiff x y sz) ty) (hty : ty.ty = .int k₂)
     (hs : styOf? L.target (.int k₂) = some .offset)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (hra : ReadsBelow n₂ pa) (hrb : ReadsBelow n₂ pb)
@@ -104,7 +103,7 @@ theorem step_ptrDiff {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExp
 
 /-- Pointer difference with no lowered step: C's redex has none either. -/
 theorem step_ptrDiff_stuck {x y : Ast.Expr} {sz : Nat} {ty : QualType} {ka kb : C.RExpr} {pa pb : Expr .ptr}
-    {n₂ : Nat} {k₂ : IntKind} (hn : C.NodeInSlice L.target (.ptrDiff x y sz) ty) (hty : ty.ty = .int k₂)
+    {n₂ : Nat} {k₂ : IntKind} (hn : C.NodeInSlice L.target (L.enums a.unit) (.ptrDiff x y sz) ty) (hty : ty.ty = .int k₂)
     (hs : styOf? L.target (.int k₂) = some .offset)
     (ha : CU L a G ρ ka m (some ⟨.ptr, pa⟩)) (hb : CU L a G ρ kb m (some ⟨.ptr, pb⟩))
     (h : ¬ ∃ ρ' m', InstrStep G ρ (.ptrDiff ⟨n₂⟩ pa pb sz) m ρ' m') :

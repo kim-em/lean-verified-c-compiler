@@ -1,0 +1,344 @@
+# The inputs of the merge gate's checks and of tests/run.sh's areas, read by
+# scripts/regate_plan.py (which documents the rules it applies, R0 to R6).
+#
+# A check or area C is re-run on a merge of main into a pull request only
+# when both sides changed one of C's inputs since the base B the PR's full
+# gate passed on (with exceptions that re-run more: a changed pin, R0,
+# re-runs everything; files the merge itself made count as R1 says; an
+# area without an entry here always runs). The argument: C's result is
+# a function of its inputs. If
+# main's changes since B miss them, C's inputs on the merge are the PR
+# head's, which the gate at B checked; if the PR's changes miss them, they
+# are main's, and main is green. So each list here must over-approximate:
+# a file a check or area reads, or whose change can alter its result, must
+# be in it. That covers the parts a rule here ignores, too (modules outside
+# a closure): they must not affect C in the merge either, which is why the
+# closures also read the merge. When in
+# doubt, list more; an entry without a careful list takes every file
+# ("**").
+#
+# regate_plan.py reads this file at each revision it is given and joins
+# the versions. Entries ([[check]] and [[area]] tables; the subset of TOML
+# that scripts/tracker/tomlsubset.py reads, so Python 3.7 to 3.10 work too):
+#   name      the check's name, or the area's name in run.sh's area_list
+#             (at each revision named that has this file, every area there
+#             has exactly one entry here and there is no other, and no area
+#             is listed twice: regate_plan.py reads the names from
+#             `tests/run.sh --list`; the merge `plan` reads is not
+#             checked so, nor is a --manifest override, and `plan` runs
+#             every area of the merge's run.sh that no entry names);
+#   paths     globs (`**` any number of directories, `*` within one) of the
+#             files that are inputs;
+#   exclude   globs taken out of `paths`;
+#   include   globs that are inputs whatever `exclude` says;
+#   closure   Lean root modules: when an entry has a closure (this key or
+#             the next three), a .lean file that the globs admit is an
+#             input only if it is in the import closure of a root or
+#             matches `lean_paths`;
+#   closure_lists
+#             files whose lines' first words are more roots (the theorem
+#             lists; a word naming a Lake target adds that target's roots);
+#   closure_files
+#             globs of Lean files whose imports are more roots; the files
+#             themselves are in the closure (inputs if the globs admit them);
+#   closure_auto
+#             true: the roots are what the area's scripts use, read from
+#             tests/area-lines.json (regate_plan.py's docstring gives the
+#             rules): every executable's root, the imports of the .lean
+#             files under tests/ and scripts/, and the edges of each
+#             trigger line (lake, LAKE, lean, lakefile, a .lean name,
+#             import, LEAN_PATH, a script name) in tests/run.sh's blocks
+#             for the area and the scripts they reach. A trigger line not
+#             listed there verbatim, or a reached file whose SHA-256 is
+#             not the digest listed for it, makes the closure every
+#             module. After reviewing an edited file's lines, refresh its
+#             digest with `python3 -I scripts/regate_plan.py refresh-lines
+#             FILE`, by hand and in the pull request (never in a gate);
+#   lean_paths
+#             globs of .lean files that are inputs even outside the closure;
+# An area's skip is sound only in the gate's fixed environment
+# (scripts/regate_plan.py's docstring, "The environment contract"):
+# `env -i` with PATH, HOME, TMPDIR, LANG, LEAN_NUM_THREADS,
+# LAKE_ARTIFACT_CACHE, LAKE_CACHE_DIR, PYTHONDONTWRITEBYTECODE=1 and
+# VCC_GATE_ENV=1 (no PYTHONPYCACHEPREFIX), running
+# `tests/run.sh --gate --only AREAS`, which runs every area outside it
+# (and when a PATH entry is relative or in the checkout, or links into it,
+# or elan would not run its lean-toolchain); the planner needs --gate-env
+# to skip any area, and the gate honours a skip, even with no area to
+# run, only when `tests/run.sh --gate --check-env` exits 0 there (in a
+# checkout holding only its commit's files), reusing results only from a
+# run whose check printed the same `state=` line, after the build and
+# before any check, and once more after all
+# the checks have finished. Files under HOME (elan, git configuration, the Lake and header
+# caches) are the gate host's. And results are reused only from a run in
+# a fresh worktree (coordinator ruling, round-21 checkpoint): a vcc-newwt
+# worktree made for that head and never used before, whose private git
+# directory's vcc-fresh-head (the full HEAD sha) the gate renames to
+# vcc-fresh-head.used before the build, requiring HEAD to equal it, a
+# status (--porcelain --ignored --untracked-files=normal) of nothing or
+# `!! .lake/`, only `H ` entries in `git ls-files -v`, no sparse checkout,
+# no empty directory outside .git and .lake, .lake holding only packages/
+# (the dependency checkouts, their tracked files only, seeded without
+# their .lake, as real directories; build outputs come from the artifact
+# cache), one gate per worktree at a time (a second exits 2), an empty
+# plan a skip only with genv=0, and scripts/dep_pins.py clean (after the
+# build, which moves the checkouts to their pins); anything else is a
+# full run (the planner's docstring, "The fresh worktree"; run.sh's own
+# conditions, such as no FIFO in the checkout or a dependency checkout,
+# every directory writable, no default ACL, an owner-writable umask and
+# an absolute HOME, are listed there; so are the gate's own: no
+# inherited GIT_* variable, the worktree its own git top level, no FIFO
+# before the build (.lake included), HEAD read once (head=, which
+# decides whether the planner applies and gives the merge base) and
+# compared, in every tree, before the checks, before any verdict and at
+# each sample (every skip needs an unmoved HEAD), a lock per worktree and
+# per log directory; a genv other than 0
+# or n/a means everything re-runs, even with areas=skip). Nothing but the
+# gate writes the worktree during the run; a change made and undone
+# between the samples is outside the contract.
+# Three rules hold whatever an entry says: any change to tests/run.sh
+# counts for every area (its blocks share setup, files and state); a
+# .gitattributes change counts for every entry (it decides a checkout's
+# bytes); and when the tree has a symbolic link at any revision, every path
+# counts for every entry (a link can lead anywhere; the repository has none).
+
+# --- The gate's checks -------------------------------------------------------
+
+# lake build: every Lean source, the build configuration, and every file a
+# Lean module reads while it elaborates (tests/link-image's, tests/intake's
+# and tests/link-units' C fixtures, for example): everything but the
+# documents, the golden files and the workflows. (A changed pin is rule R0,
+# a full gate.)
+[[check]]
+name = "build"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", ".github/**"]
+
+# scripts/check-axioms.sh: the theorems' axioms, after the build, so the
+# build's inputs and the script's lists, and the elision file (the external
+# registrations' check, scripts/tracker/externalrows.py, refuses a
+# statement that elides).
+[[check]]
+name = "ax"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", ".github/**"]
+include = ["tests/statement-deps/elided.txt"]
+
+# scripts/statement-deps.sh: the constants the statements depend on, in the
+# import closure of the theorem lists' modules and of the tool's own
+# imports, and the golden files. The non-Lean files all stay inputs but
+# the documents and .github (a module of the closure may read one while it
+# elaborates).
+[[check]]
+name = "deps"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", ".github/**"]
+closure_lists = ["scripts/main-theorems.txt", "scripts/main-statements.txt"]
+closure_files = ["scripts/StatementDeps.lean"]
+
+# tests/mutation_check_test.py: it reads every .lean file of the
+# repository as raw text (golden directory included), every mutation's
+# file and named test (after building the test modules, so the build's
+# inputs), the pins and the mutation scripts. So every file but the
+# Markdown documents and the golden files (tests/statement-deps/), except
+# that every .lean file counts, there too, and so does
+# docs/design/MUTATIONS.md. Comments count: the raw scan sees them.
+# docs/design/MUTATIONS.md is a conservative inclusion; the check follows
+# a tracked .lean link to any file (the link rule above).
+[[check]]
+name = "mct"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**"]
+include = ["docs/design/MUTATIONS.md", "**/*.lean"]
+
+# The documents' anchors (scripts/doc_anchors.py): it scans every Markdown
+# file under docs/ and at the top, and reads the anchors of every Markdown
+# file a link names (which can lie elsewhere: every Markdown file is
+# listed) and checks that it exists.
+[[check]]
+name = "docs"
+paths = ["**/*.md", "docs/**", "*", "scripts/doc_anchors.py"]
+
+# --- tests/run.sh's areas, in area_list's order ------------------------------
+#
+# The end-to-end areas run lean-cc (Driver.Main and its import closure), the
+# test executables and the modules the test scripts build or name
+# (closure_auto, from the lines listed in tests/area-lines.json), the
+# Lean files under tests/ and directly under scripts/ (lean_paths; the
+# automatic closure follows the imports of every Lean file under tests/
+# and scripts/), and their own
+# scripts and fixtures. They read no Markdown document (checked by reading
+# the blocks and their sub-scripts, 21 Dec 2026), no golden file, and not
+# the mutation harness. "The documents" are the Markdown files at the top
+# and under docs/ (`*.md`, `docs/**/*.md`): a Markdown file anywhere else
+# stays an input, as a directory inventory (a fixture directory, the
+# frozen kernel's, bench/embench's, the tracker's package samples) sees it. Every other non-Lean file stays an input (and
+# tests/run.sh always); a .lean file counts if it is in the closure.
+
+[[area]]
+name = "fixtures"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "separate-link"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "intake"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "driver"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "build-systems"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+# The pipefail lint reads every tracked shell script of the repository
+# (and more: everything but the documents and the goldens), run.sh
+# whole. Like every area, it runs after run.sh's preflight check that
+# lean-cc is built, so what the test scripts build counts too
+# (closure_auto: lean-cc's root at each revision, among others).
+[[area]]
+name = "pipefail"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**"]
+include = ["**/*.sh"]
+closure_auto = true
+
+# The scripts area runs the mutation harness's unit tests (which read
+# every .lean file raw), the census of docs/COMPLETENESS.md, the
+# documents' anchor check on the real tree, run.sh's own checks of its
+# text, and more: every file.
+[[area]]
+name = "scripts"
+paths = ["**"]
+
+# tests/tracker_test.py reads Slice.lean's source, the tracker's tables,
+# docs/TRACKER.md, docs/BENCHMARKS.md and run.sh's text: every file but
+# the other documents.
+[[area]]
+name = "tracker"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md"]
+include = ["docs/TRACKER.md", "docs/BENCHMARKS.md"]
+
+# The sample theorems' checks (scripts/tracker/theorem-ast.py,
+# theorem-proofs.py): the theorem tables and the Lean modules, every file
+# but the documents.
+[[area]]
+name = "theorems"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md"]
+
+# The contract libraries' header units (scripts/libc/headers.py --check,
+# with the checkout's lean-cc): the script, the tracker modules it loads,
+# its C sources, the generated Lean modules it reads as text, and lean-cc's
+# whole input; every file but the documents, like the sample theorems.
+[[area]]
+name = "libc"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md"]
+
+[[area]]
+name = "link-image"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "unwind"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "visibility"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "emit"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "lines"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "debug"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "regalloc"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "bench"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean", "bench/**/*.lean"]  # bench/run.py checks bench/embench's exact entries
+
+# tests/workflow_check.py reads .github/workflows (the pinned container
+# blocks of ci.yml and nightly.yml, and more) and run.sh whole: everything
+# but the documents and the goldens, with closure_auto for the
+# preflight check.
+[[area]]
+name = "workflows"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**"]
+closure_auto = true
+
+[[area]]
+name = "lake"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "difftest"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]
+
+[[area]]
+name = "abi"
+paths = ["**"]
+exclude = ["*.md", "docs/**/*.md", "tests/statement-deps/**", "scripts/mutation_check.py", "scripts/mutation_trim.py", "scripts/mutations/**", "tests/mutation_check_test.py"]
+closure_auto = true
+lean_paths = ["tests/**/*.lean", "scripts/*.lean"]

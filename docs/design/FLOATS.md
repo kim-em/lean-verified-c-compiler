@@ -55,7 +55,7 @@ No other compiler, verified compiler or formal C semantics was consulted.
 | F13 | Classifier | the trusted boundary (`Abi.AbiMatch`) uses `lean-verified-asm`'s shared classifier (`X86Asm.Call.classify`); emission computes its own placement (`Frame.intArgs`, `sseArgs`, `argSrcs`, `stackArgs`, `stackParams`), and the emission proof relates the two (`Target/AbiClassify.lean`), so an ABI extension changes both. When this was written the trusted lifting had its own small rule, proved to agree with it; since decision 50's PR C2c the trusted boundary relation (`Abi.AbiMatch`) uses the classifier itself, which is trusted with it, and the agreement proof (`ClassifyAgree`) is gone. The complex slice extends the classifier |
 | F14 | IR | `Sty.flt FFmt`. Arithmetic and demotion are *instructions* with a relational step, since they can produce a NaN. Comparisons and integer→float conversions are pure `Expr`s, and float→integer conversion is an `Expr` with an undefined case |
 | F15 | Selection | baseline SSE2, legacy encodings only: no AVX/VEX, no FMA, no x87, no packed memory operands, no constant pool |
-| F16 | Slice bounds | landed (S2b2b): parameters at most 22 INTEGER (6 in registers, up to 16 on the stack, since #755) and 8 SSE (all in registers), counted per bank (`Bounds.tooMany`, emission's `regsFit`); a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack (the outgoing area, since call-stack-args), and at most 8 SSE arguments, all in registers, with no SSE argument on the stack (`Slice.checkVaArgs` and `Typed.callArity`'s per-bank cap for a variadic call, `Bounds.checkNode` for the others, emission's `callArgsOk`; only a variadic call passes more arguments than the callee's parameter count; a call without a prototype, whose source type lists no parameters, is bounded by `Bounds.checkNode` at its arguments (`Slice.callType`), whose number and types `Slice.unprotoCallOk` asks to match the definition's parameters). An SSE argument or result is 32 or 64 bits (`Emit.sseWidthOk`). The linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list of the scalar types `Abi.abiTy` supports that the classifier places (an aggregate the classifier could place has no `Abi.abiTy`), though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552. Incoming INTEGER stack parameters are compiled since #755, the stack slot indexed by INTEGER position (`Frame.stackParams`); SSE arguments and parameters on the stack are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected, but for direct calls of a static definition of the unit without one (the `functions` unblocker's PR B; a `double` parameter admitted, a `float` one, converted at entry, refused); every call sets `%al` to its number of SSE arguments (`Frame.alSet`, since S2b2b; decision 50's PR C2b cleared it). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
+| F16 | Slice bounds | landed (S2b2b): parameters at most 22 INTEGER (6 in registers, up to 16 on the stack, since #755) and 8 SSE (all in registers), counted per bank (`Bounds.tooMany`, emission's `regsFit`); a call at most 6 INTEGER arguments in registers plus up to 16 INTEGER ones on the stack (the outgoing area, since call-stack-args), and at most 8 SSE arguments, all in registers, with no SSE argument on the stack (`Slice.checkVaArgs` and `Typed.callArity`'s per-bank cap for a variadic call, `Bounds.checkNode` for the others, emission's `callArgsOk`; only a variadic call can enter a callee with more arguments than its named parameter count (a call through `void (*)()` passing one to a `(void)` definition passes the intake but cannot enter it, C17 6.5.2.2p6); a call without a prototype, whose source type lists no parameters, is bounded by `Bounds.checkNode` at its arguments (`Slice.callType`): for a direct call, `Slice.unprotoCallOk` asks their number and types to match the definition's parameters; for one through a pointer (fn-ptr F3e) it checks the call's own shape, and C's `ArgsOK` checks the arguments against the definition the call reaches, 6.5.2.2p6). An SSE argument or result is 32 or 64 bits (`Emit.sseWidthOk`). The linked-image check counts per bank since PR S2b1, six INTEGER by `LinkError.arity` and eight SSE by `ImageCheck.sseProblems`; since decision 50's PR C2c the open boundary, `Open.Boundary`, has no bound of its own, as `Abi.AbiMatch` places any argument list of the scalar types `Abi.abiTy` supports that the classifier places (an aggregate the classifier could place has no `Abi.abiTy`), though the loader assumption's `X64.Boundary.arity` still bounds the link's externs with arity metadata until #552. Incoming INTEGER stack parameters are compiled since #755, the stack slot indexed by INTEGER position (`Frame.stackParams`); SSE arguments and parameters on the stack are not planned for this slice. Parameters and results of calls and definitions are single-eightbyte types only (no `__int128` in a signature). Calls without a prototype stay rejected, but for direct calls of a definition of the unit without one, of any linkage (the `functions` unblocker's PR B and its successor; a `double` parameter admitted, a `float` one, converted at entry, refused), and, since fn-ptr F3e, calls through a pointer whose arguments are all pointers to object types or to `void` (a floating argument refused; an integer one too, whose lift is #1341); every call sets `%al` to its number of SSE arguments (`Frame.alSet`, since S2b2b; decision 50's PR C2b cleared it). Conversions between `__int128` and floating types are refused by the intake (the C semantics has them) |
 
 ## 1. Where the dependencies stand
 
@@ -224,7 +224,8 @@ it is conforming: an implementation may always decline to contract.
     model can check.** A foreign return or callback with changed
     rounding is indistinguishable, in Kraken and in the trace, from a
     valid one: Kraken has no MXCSR, and `Contract.allowed` and
-    `EnvSpec.topLevel` see only trace data, which do not carry it. So it
+    `EnvSpec.topLevel` see only trace data and shared views of memory,
+    which do not carry it. So it
     cannot be `envBad`. Instead `docs/TRUST.md` states, next to the
     loader assumptions: *at every transfer of control into compiled
     code (process entry, a return from foreign code, a callback from
@@ -253,10 +254,15 @@ it is conforming: an implementation may always decline to contract.
     `docs/C-SEMANTICS.md`). The proposal: UB where C17 says so, plus a
     documented restriction; never `envBad`. Where it is less defined
     than C17 (below), decision 72 requires a named, tested refusal or a
-    blocking follow-up before it lands. The environment-pointer case is
-    refused today by the intake's refusal of every indirect call
-    (`Slice.checkCallee`, `slice.expr`), and admitting indirect calls
-    needs a replacement check or a blocking follow-up. C17 7.6.1p2: "If part of
+    blocking follow-up before it lands. The environment-pointer case was
+    refused, when this was written, by the intake's refusal of
+    every indirect call (`Slice.checkCallee`, `slice.expr`); fn-ptr F3a
+    admitted indirect calls and F3c floating ones. Two cases follow. A
+    pointer the environment supplies that resolves to a linked function
+    block is called as that function, so the proposal's denylist would
+    apply to it as to a direct call, and is deferred with it. A pointer
+    to a function with no block is c17-151 (docs/C-SEMANTICS.md), a call
+    that goes `wrong` whatever the function. C17 7.6.1p2: "If part of
     a program tests floating-point status flags, sets floating-point
     control modes, or runs under non-default mode settings, but was
     translated with the state for the `FENV_ACCESS` pragma 'off', the
@@ -307,8 +313,9 @@ it is conforming: an implementation may always decline to contract.
       function with no linked symbol, whether or not a unit declares it. That is
       a second explicit restriction ("the units do not call, through a
       pointer from the environment, an undeclared function on the
-      denylist"), also not `envBad` (refused today with every indirect
-      call, above);
+      denylist"), also not `envBad` (when this was written refused
+      with every indirect call; since fn-ptr F3a such a call has no
+      block to step into and goes `wrong`, c17-151, above);
     - **the intake** would reject a unit whose definitions *refer* to a
       function on the denylist: a call or an address taken, in a
       function body or a static initialiser (`[floats.fenv]`, a named,
@@ -692,7 +699,7 @@ matters for calls through mismatched declarations, where an `int` and
 a `float` of the same width travel in different registers.
 
 **Calls without a prototype stay out of this slice**, but for a direct
-call of a static definition of the unit without one (below). psABI §3.2.3 asks
+call of a definition of the unit without one (below). psABI §3.2.3 asks
 a caller of a function without a prototype to pass `%al` as for a
 variadic call: for `double f(); … f(1.0)`, an upper bound on the vector
 registers used, between 1 and 8. `X86Asm.Call.classify` fills
@@ -703,10 +710,10 @@ bound for a prototyped call, and for a call without a prototype too.
 `Slice`'s rejection of function types without a prototype ("the slice
 needs prototypes") was kept here for every function type; the
 `functions` unblocker's PR B lifted it for a static definition of the
-unit, called directly at its parameters' types (docs/design/SLICES.md,
-*Functions without a prototype*), and keeps it
-for every other function the intake checks (a definition, or a
-declaration the unit uses; an unused declaration is not checked,
+unit, called directly at its parameters' types, and a later PR for a
+definition of the unit of any linkage (docs/design/SLICES.md,
+*Functions without a prototype*); it is kept
+for every other function the intake checks (a declaration the unit uses; an unused declaration is not checked,
 docs/design/SLICES.md). Computing `%al` from the SSE count of the
 actual arguments, an exact and therefore valid upper bound, is done:
 emission sets it on every call (`alSet`, since S2b2b). For a call without a
@@ -989,8 +996,12 @@ The design:
   `float` one reaches the call promoted to `double`,
   `Slice.checkVaArgTy`), at most eight SSE ones in all, and its `%al`
   counts both.
-  Variadic definitions stay rejected (`Slice.checkFunction`). The C
-  semantics lays out variadic SSE arguments in a variadic definition's
+  Variadic definitions are admitted since varargs-defs PR 1a, with
+  their builtins (`va_start`, `va_arg`, `va_copy`, `va_end`) still
+  refused (`slice.expr`): a variadic function's prologue spills
+  `%xmm0`-`%xmm7` into its register save area (`Frame.vaSpill`, by
+  `movaps`), and a call passes at most eight SSE arguments, so none
+  reaches the overflow area. The C semantics lays out variadic SSE arguments in a variadic definition's
   register save area, and past the eight vector registers in its
   overflow area (named SSE parameters only set the initial cursors:
   register-passed ones advance `fp_offset` by 16 each, stack-passed ones
@@ -1436,8 +1447,8 @@ landed; the pin flip is open:
   (`C.BindParams.consFlt`, C17 6.9.1p10); for a lowered definition
   `ParamOK` rules that out, since the received and declared floating
   kinds agree. The
-  callee's received parameter types slice as its declared ones at either
-  flag (`SF.defIncomingAt`, from `Slice.checkFunction`). Compatible
+  callee's received parameter types are its declared ones up to typedef
+  names at either flag (`SF.defIncomingTyAt`, from `Slice.checkFunction`). Compatible
   floating types are the same type, so a call into a definition of the
   linked units has the callee's signature at either flag (`call_sig`,
   `Common.sigOf?_compatIn`; such a callee is not variadic). An
@@ -1464,7 +1475,7 @@ landed; the pin flip is open:
   simulation of `exprMatchAt fl`. The definitions' facts follow from the
   lowering at the flag (`SF.DefSliceAt fl`, `SF.defOK`,
   `sliceFacts_setting`): a floating parameter is received and declared
-  as one floating type (`checkFunction_factsAt`), aligned as its format
+  as one floating type (`checkFunction_paramsAt`), aligned as its format
   (`check_align_flt`), and lowered to its format (`flt_facts`). With the
   units' `TypedAt fl` and `Scoped` from the lowering itself
   (`lowerAt_units`), `settingAt` gives `SettingAt fl` from
@@ -1944,7 +1955,7 @@ New trusted content, each item in a TRUSTED commit with its reason:
     that the dialect does not claim Annex F (section 3);
   - *Restrictions*: F8; the `__int128` rejections (conversions with
     floats, and in signatures); unprototyped calls, but for direct calls
-    of a static definition of the unit whose merged type has no
+    of a definition of the unit whose merged type has no
     prototype (a K&R `float` parameter refused); and, with section
     3's `<fenv.h>` proposal (not implemented), its `[floats.fenv]`
     rejection, its UB rule, and its restrictions;
@@ -1980,7 +1991,7 @@ excludes.
 | the lifting reads what the classifier assigns | `classify_scalar_agrees` (landed; gone since decision 50's PR C2c, whose `AbiMatch` uses the classifier itself) | `X86Asm.Call.Properties` |
 | no MXCSR or x87 control write | by construction | the subset (section 9). Kraken has no such instruction |
 | the main theorems | statements change, as of S2b2b, through the per-class counts of `Bounds.tooMany`, `Slice.checkVaArgs` and `Typed.callArity` (`Slice.intCount`, `Slice.sseCount`), not `AbiVal`/`AbiSlot` | statement-deps goldens updated in the TRUSTED commit |
-| totality | `lower` rejects only by the intake predicates, all of them named and decidable: today `Intake ∧ Bounds ∧ Names` on the unit, with `Opts.TagOk` on the compile options for emission (the shipped checks, F16's included: per-bank arity, landed in S2b2b; single-eightbyte signatures, prototypes but for direct calls of a unit's static definition without one, no `__int128` conversions; the pragma check `slice.fenv`), and, once implemented, the proposed `[floats.fenv]` function-reference check; `select` and `emit` total on every unit that passes them (proved for the shipped `lower`, at the floats flag since #692's S3b) | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
+| totality | `lower` rejects only by the intake predicates, all of them named and decidable: today `Intake ∧ Bounds ∧ Names` on the unit, with `Opts.TagOk` on the compile options for emission (the shipped checks, F16's included: per-bank arity, landed in S2b2b; single-eightbyte signatures, prototypes but for direct calls of a unit's definition without one, no `__int128` conversions; the pragma check `slice.fenv`), and, once implemented, the proposed `[floats.fenv]` function-reference check; `select` and `emit` total on every unit that passes them (proved for the shipped `lower`, at the floats flag since #692's S3b) | the subset is encodable (`lean-verified-asm` M3: every SSE operation over every `%xmm` and memory form) |
 
 ## 12. Test plan
 

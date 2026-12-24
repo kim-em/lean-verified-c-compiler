@@ -63,10 +63,10 @@ theorem inert_arith_int {L : Linked} {a₀ : Act} {m : Mem} {o : ArithOp} {kd : 
   notAtomicUBSome := by intro _ _ h; cases h
   notAgg := by intro _ _ _ h; cases h; simp [AggNodeIn]
   notStmtExpr := by intros; simp
-  notVolRMW := by intro _ _ _ _ _ _ h; cases h
+  notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
   notVolRMWRedex := by simp [VolRMWRedex]
   notUB := by
-    have hred : ∀ m₁, RedInSlice L.target (.op (.arith o kd a b fe) ty [k₁, k₂]) →
+    have hred : ∀ m₁, RedInSlice L.target (L.enums a₀.unit) (.op (.arith o kd a b fe) ty [k₁, k₂]) →
         ∃ r' m', Red ⟨L, a₀⟩ (.op (.arith o kd a b fe) ty [k₁, k₂]) m₁ r' m' := by
       intro m₁ hs
       simp only [RedInSlice, List.mem_cons, List.not_mem_nil, or_false, forall_eq_or_imp,
@@ -238,7 +238,7 @@ structure CalleeSpec (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (I 
       d.type.variadic = false ∧ hasVolParam body = false
   step : ∀ {m : Mem} {r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {fn : Ast.Expr} {gen : Bool}
     {ty : QualType} {kas : List RExpr} {x e' : RExpr}, MemOK m → I m →
-    Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) x e' → ArgVals kas vs →
+    Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0 .whole)) [] :: kas)) x e' → ArgVals kas vs →
     ∃ s, CallStep L E log r c k a stk m none s
   ret : ∀ {Q : State → Prop} {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {blk : Block}
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} {a' : Act} {m' : Mem} {bs : List BlockId},
@@ -266,9 +266,9 @@ theorem CalleeSpec.exec (hs : CalleeSpec L E log a I bg es fty vs w) {Q : State 
     {k : Cont} {stk : List Frame} {m : Mem} (hok : MemOK m) (hI : I m)
     (hpos : ∀ fn args fty' gen ty kids x e', Plug r (.op (.call fn args fty' gen) ty kids) x e' →
       (∀ kd ∈ kids, kd.done.isSome) → ∃ fn' gen' ty' kas, ArgVals kas vs ∧
-        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0)) [] :: kas))
+        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0 .whole)) [] :: kas))
     (hk : ∀ fn gen ty kas f e', ArgVals kas vs →
-      Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) (.hole f) e' → Reads f →
+      Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0 .whole)) [] :: kas)) (.hole f) e' → Reads f →
       (∃ fp e'', PlugRet e' (.hole fp) (.val w fp.settleCall) e'') ∧
       ∀ M fp e'', Keeps m M → MemOK M → PlugRet e' (.hole fp) (.val w fp.settleCall) e'' →
         Exec L E log Q (.expr e'' c k a stk M))
@@ -310,7 +310,7 @@ structure CalleeSpecP (L : Linked) (E : EnvSpec) (log : List Event) (a : Act) (I
       d.type.variadic = false ∧ hasVolParam body = false
   step : ∀ {m : Mem} {r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {fn : Ast.Expr} {gen : Bool}
     {ty : QualType} {kas : List RExpr} {x e' : RExpr}, MemOK m → I m →
-    Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) x e' → ArgVals kas vs →
+    Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0 .whole)) [] :: kas)) x e' → ArgVals kas vs →
     ∃ s, CallStep L E log r c k a stk m none s
   ret : ∀ {Q : State → Prop} {m : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {blk : Block}
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} {a' : Act} {m' : Mem} {bs : List BlockId},
@@ -338,9 +338,9 @@ theorem CalleeSpecP.exec (hs : CalleeSpecP L E log a I bg es fty vs w) {Q : Stat
     {c : ExprCont} {k : Cont} {stk : List Frame} {m : Mem} (hok : MemOK m) (hI : I m)
     (hpos : ∀ fn args fty' gen ty kids x e', Plug r (.op (.call fn args fty' gen) ty kids) x e' →
       (∀ kd ∈ kids, kd.done.isSome) → ∃ fn' gen' ty' kas, ArgVals kas vs ∧
-        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0)) [] :: kas))
+        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0 .whole)) [] :: kas))
     (hk : ∀ fn gen ty kas f e', ArgVals kas vs →
-      Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0)) [] :: kas)) (.hole f) e' → Reads f →
+      Plug r (.op (.call fn es fty gen) ty (.val (.ptr (.blk bg 0 .whole)) [] :: kas)) (.hole f) e' → Reads f →
       (∃ fp e'', PlugRet e' (.hole fp) (.val w fp.settleCall) e'') ∧
       ∀ M fp e'', KeepsP m M → MemOK M → PlugRet e' (.hole fp) (.val w fp.settleCall) e'' →
         Exec L E log Q (.expr e'' c k a stk M))
@@ -571,7 +571,7 @@ theorem exec_call1Call {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event}
     · rcases hf.call_pos (hpv hk) hp hkd with hS' | ⟨kf, kas, -, hav, he, -, -⟩
       · exact absurd hS' hS
       · exact ⟨_, _, _, kas, hav, he⟩
-    · have hkd : ∀ kd ∈ RExpr.val (.ptr (.blk bg 0)) [] :: kas, kd.done.isSome := by
+    · have hkd : ∀ kd ∈ RExpr.val (.ptr (.blk bg 0 .whole)) [] :: kas, kd.done.isSome := by
         intro kd hkd; simp at hkd; rcases hkd with rfl | hkd
         · simp [RExpr.done]
         · exact hav.done kd hkd
@@ -595,7 +595,7 @@ object is the cell `b`, read with chunk `.int n s` and alignment `al`
 (`Asg`, without the right operand's value). -/
 structure AsgVar (X : Ctx) (m : Mem) (lhs : Ast.Expr) (b n : Nat) (s : Bool) (al : Nat) : Prop where
   var : ∃ r t l, lhs = .mk (.var r) t .lvalue l ∧ refBlock X r = some b ∧ intTy t = true ∧ declVol X r = false ∧
-    accessOf X.L.target t = some (.int n s, al)
+    accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)
   cell : CellAt m b n al
 
 /-- The right operand of an assignment as it is evaluated: not a pending
@@ -631,7 +631,7 @@ theorem AsgVar.red_val (h : AsgVar X m lhs b n s al) {ty : QualType} {kl kr : RE
     | (simp [Ast.Expr.ty, htk] at *; done)
     | (cases hl; done)
     | skip
-  have hacc := ‹accessOf X.L.target (Expr.mk _ t _ _).ty = some _›
+  have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
   have hst := ‹m.Store _ _ _ _ _ _ _›
   simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at hacc
   obtain ⟨rfl, rfl⟩ := hacc
@@ -641,7 +641,7 @@ theorem AsgVar.red_val (h : AsgVar X m lhs b n s al) {ty : QualType} {kl kr : RE
   cases hkr
   obtain ⟨rfl, rfl, rfl⟩ := store_cell_inv hcell hst
   refine ⟨rfl, rfl, ?_, ?_⟩
-  · simp [asgTouch, Chunk.size]
+  · simp [asgTouch, Chunk.size, MemberRepr, memberPath, touchKindAt, rootedLv]
   · simpa using hf
 
 /-- **The steps of the node**: the store, made or deferred. -/
@@ -665,8 +665,8 @@ theorem AsgVar.red_node (h : AsgVar X m lhs b n s al) {ty : QualType} {kl kr : R
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+        have hlen : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [asgPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := h.cell
@@ -723,7 +723,7 @@ theorem AsgVar.not_redUB (h : AsgVar X m lhs b n s al) {ty : QualType} {kl kr : 
     subst hbe
     obtain ⟨blk, hbk, hok⟩ := hcell
     rw [hbk] at hb₁; cases hb₁
-    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2.1 hvt
   | volCplxStore hvol => simp [Ast.Expr.ty, htv] at hvol
   | nullptrAccess hn =>
     rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> cases kr <;> simp [NullptrRedex, Ast.Expr.ty, htk] at hn
@@ -762,7 +762,7 @@ theorem AsgVar.inert_node {L : Linked} {a : Act} (h : AsgVar ⟨L, a⟩ m lhs b 
       cases he
       simp [AggNodeIn, Ast.Expr.ty, htk] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := h'.not_redUB hl hr
     slice := fun hs => h'.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp)) h'.cell }
@@ -998,7 +998,7 @@ theorem exec_asgCall {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {
   have hgood : ∀ {M}, Keeps m₀ M → Good ⟨L, a⟩ M lhs := fun hk => by
     obtain ⟨r, t, l, he, hb, -⟩ := hl.var
     subst he; exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
-  have hkids : ∀ {kas : List RExpr}, ArgVals kas vs → ∀ kd ∈ RExpr.val (.ptr (.blk bg 0)) [] :: kas, kd.done.isSome := by
+  have hkids : ∀ {kas : List RExpr}, ArgVals kas vs → ∀ kd ∈ RExpr.val (.ptr (.blk bg 0 .whole)) [] :: kas, kd.done.isSome := by
     intro kas hav kd hkd; simp at hkd; rcases hkd with rfl | hkd
     · simp [RExpr.done]
     · exact hav.done kd hkd

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR3
 import VerifiedCC.C.SemTestsOverflow
 import VerifiedCC.C.SemTestsVolatile
@@ -119,7 +120,7 @@ def indetCell : Block := blk0 (aIntQ true) 4 4 (.object true) .unit none false .
 offset `o`. -/
 def ptrCell (o : Nat) : Block :=
   { blk0 (fixTy aPtrTy) 8 8 (.object true) .unit none false with
-    contents := fun i => if i < 8 then .frag (.blk 3 o) i else .undef }
+    contents := fun i => if i < 8 then .frag (.blk 3 o .whole) i else .undef }
 
 /-- Block 3: an array of four `int`. -/
 def arrBlk : Block := blk0 (fxInts 4) 16 4 (.object true) .unit none false
@@ -136,24 +137,24 @@ def aMem (x e : Int) (o : Nat := 0) (b0 : Option Block := none) (b1 : Option Blo
       else if b = 5 then some { blk0 (fixTy (fxPtr intTy)) 8 8 (.object true) .unit none false with
         contents := fun i => if i < 8 then .int 0 else .undef }
       else none,
-    next := 6, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 6, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem al4 {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (h : blk.align = 4) :
-    Mem.Aligned m (.blk b 0) 4 :=
+    Mem.Aligned m (.blk b 0 .whole) 4 :=
   aligned_of _ _ _ 0 4 hb (by rw [h]; exact Nat.dvd_refl _) (Nat.dvd_zero 4)
 
 theorem al8 {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (h : blk.align = 8) :
-    Mem.Aligned m (.blk b 0) 8 :=
+    Mem.Aligned m (.blk b 0 .whole) 8 :=
   aligned_of _ _ _ 0 8 hb (by rw [h]; exact Nat.dvd_refl _) (Nat.dvd_zero 8)
 
 /-- The load of `x` (block 0) in `aMem x _`. -/
 theorem loadX (x e : Int) (o : Nat) :
-    (aMem x e o).Load (.int 4 true) 4 (.blk 0 0) 0 0 (aMem x e o) (.int (intOfBytes true (bytesOfInt 4 x))) :=
+    (aMem x e o).Load (.int 4 true) 4 (.blk 0 0 .whole) 0 0 (aMem x e o) (.int (intOfBytes true (bytesOfInt 4 x))) :=
   .mk (.blk rfl rfl rfl (by simp [cell, blk0, Chunk.size]) (al4 rfl rfl)) rfl (.int (exposeInts _ (bytesOfInt 4 x)) rfl)
 
 /-- The load of `e` (block 1). -/
 theorem loadE (x e : Int) (o : Nat) (m : Mem) {ty : DeclTy} (hm : m.blocks 1 = some (cell e true ty)) :
-    m.Load (.int 4 true) 4 (.blk 1 0) 1 0 m (.int (intOfBytes true (bytesOfInt 4 e))) :=
+    m.Load (.int 4 true) 4 (.blk 1 0 .whole) 1 0 m (.int (intOfBytes true (bytesOfInt 4 e))) :=
   .mk (.blk hm rfl rfl (by simp [cell, blk0, Chunk.size]) (al4 hm rfl)) hm (.int (exposeInts _ (bytesOfInt 4 e)) rfl)
 
 theorem int5 : intOfBytes true (bytesOfInt 4 5) = 5 := by decide
@@ -176,21 +177,23 @@ theorem setBytes_cell (x v : Int) (w : Bool) {ty : DeclTy} :
   · simp [hj, hl]
 
 /-- Storing `v` into the cell at block `b` of `m`. -/
-theorem storeCell {m : Mem} {b : BlockId} {x : Int} {ty : DeclTy} (hb : m.blocks b = some (cell x true ty)) (v : Int) :
-    m.Store (.int 4 true) 4 (.blk b 0) (.int v) b 0 (stored m b (cell x true ty) v) :=
-  .mk (.blk hb rfl rfl (by simp [cell, blk0, Chunk.size]) (al4 hb rfl)) hb rfl rfl
+theorem storeCell {m : Mem} {b : BlockId} {x : Int} {ty : DeclTy} (hb : m.blocks b = some (cell x true ty)) (v : Int)
+    (hc : (cell x true ty).constFree = true := by decide +kernel) :
+    m.Store (.int 4 true) 4 (.blk b 0 .whole) (.int v) b 0 (stored m b (cell x true ty) v) :=
+  .mk (.blk hb rfl rfl (by simp [cell, blk0, Chunk.size]) (al4 hb rfl)) hb
+    (Block.writableBytes_of_constFree rfl hc _ _) rfl
 
 /-- Reading the cell at block `b` of `m`. -/
 theorem loadCell {m : Mem} {b : BlockId} {x : Int} {ty : DeclTy} (hb : m.blocks b = some (cell x true ty)) :
-    m.Load (.int 4 true) 4 (.blk b 0) b 0 m (.int (intOfBytes true (bytesOfInt 4 x))) :=
+    m.Load (.int 4 true) 4 (.blk b 0 .whole) b 0 m (.int (intOfBytes true (bytesOfInt 4 x))) :=
   .mk (.blk hb rfl rfl (by simp [cell, blk0, Chunk.size]) (al4 hb rfl)) hb (.int (exposeInts _ (bytesOfInt 4 x)) rfl)
 
 theorem stored_blocks {m : Mem} {b : BlockId} {x : Int} {ty : DeclTy} (v : Int) :
     (stored m b (cell x true ty) v).blocks b = some (cell v true ty) := by
   simp [stored, Mem.update, setBytes_cell]
 
-theorem acc_aInt : atomicAccessOf T aIntTy = some (.int 4 true, 4) := rfl
-theorem accNV_aInt : atomicAccessNV T aIntTy = some (.int 4 true, 4) := rfl
+theorem acc_aInt : atomicAccessOf T #[] aIntTy = some (.int 4 true, 4) := rfl
+theorem accNV_aInt : atomicAccessNV T #[] aIntTy = some (.int 4 true, 4) := rfl
 
 
 /-! ### Types -/
@@ -199,23 +202,23 @@ theorem accNV_aInt : atomicAccessNV T aIntTy = some (.int 4 true, 4) := rfl
 the frontend's size and alignment; a size field that is not the base's,
 and the atomic version of a structure, have none. -/
 theorem atomic_types :
-    sizeOf T aIntTy.ty = some 4 ∧ alignOf T aIntTy.ty = some 4 ∧ chunkOf T aIntTy.ty = some (.int 4 true) ∧
-    sizeOf T (.atomic (.int .ulong) 8 8) = some 8 ∧ chunkOf T (.atomic (.int .ulong) 8 8) = some (.int 8 false) ∧
-    chunkOf T (.atomic (.int .bool) 1 1) = some .bool ∧
-    sizeOf T aPtrTy.ty = some 8 ∧ chunkOf T aPtrTy.ty = some .ptr ∧
-    chunkOf T (.atomic (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) 8 8) = some .fnPtr ∧
+    sizeOf T #[] aIntTy.ty = some 4 ∧ alignOf T #[] aIntTy.ty = some 4 ∧ chunkOf T #[] aIntTy.ty = some (.int 4 true) ∧
+    sizeOf T #[] (.atomic (.int .ulong) 8 8) = some 8 ∧ chunkOf T #[] (.atomic (.int .ulong) 8 8) = some (.int 8 false) ∧
+    chunkOf T #[] (.atomic (.int .bool) 1 1) = some .bool ∧
+    sizeOf T #[] aPtrTy.ty = some 8 ∧ chunkOf T #[] aPtrTy.ty = some .ptr ∧
+    chunkOf T #[] (.atomic (.pointer (.mk (.function (.mk intTy [] false true)) {} none)) 8 8) = some .fnPtr ∧
     -- `_Atomic char` aligned to 1, `_Atomic short` to 2 (the frontend's fields).
-    alignOf T (.atomic (.int .char) 1 1) = some 1 ∧ alignOf T (.atomic (.int .short) 2 2) = some 2 ∧
-    alignOf T (.atomic (.int .int) 4 8) = some 8 ∧
+    alignOf T #[] (.atomic (.int .char) 1 1) = some 1 ∧ alignOf T #[] (.atomic (.int .short) 2 2) = some 2 ∧
+    alignOf T #[] (.atomic (.int .int) 4 8) = some 8 ∧
     -- A size that is not the base's: outside.
-    sizeOf T (.atomic (.int .int) 8 8) = none ∧ chunkOf T (.atomic (.int .int) 8 8) = none ∧
-    chunkOf T (.atomic (.pointer intTy) 4 4) = none ∧
+    sizeOf T #[] (.atomic (.int .int) 8 8) = none ∧ chunkOf T #[] (.atomic (.int .int) 8 8) = none ∧
+    chunkOf T #[] (.atomic (.pointer intTy) 4 4) = none ∧
     -- `_Atomic float` and `_Atomic double`: their base's chunk; `_Atomic long double`: outside.
-    sizeOf T (.atomic (.float .double) 8 8) = some 8 ∧ chunkOf T (.atomic (.float .double) 8 8) = some (.flt .f64) ∧
-    chunkOf T (.atomic (.float .float) 4 4) = some (.flt .f32) ∧
-    sizeOf T (.atomic (.float .longDouble) 16 16) = none ∧ chunkOf T (.atomic (.float .longDouble) 16 16) = none ∧
+    sizeOf T #[] (.atomic (.float .double) 8 8) = some 8 ∧ chunkOf T #[] (.atomic (.float .double) 8 8) = some (.flt .f64) ∧
+    chunkOf T #[] (.atomic (.float .float) 4 4) = some (.flt .f32) ∧
+    sizeOf T #[] (.atomic (.float .longDouble) 16 16) = none ∧ chunkOf T #[] (.atomic (.float .longDouble) 16 16) = none ∧
     -- Atomic structures: outside.
-    sizeOf T (.atomic (.composite 0) 8 8) = none ∧ chunkOf T (.atomic (.composite 0) 8 8) = none := by
+    sizeOf T #[] (.atomic (.composite 0) 8 8) = none ∧ chunkOf T #[] (.atomic (.composite 0) 8 8) = none := by
   decide
 
 /-- On `x86_64_linux_ldbl64`, where `long double` has the format of a
@@ -223,7 +226,7 @@ theorem atomic_types :
 access, as the non-atomic type does there, and, like `long double`, no
 ABI value: `noAbiTy` sees through `_Atomic`, on both targets. -/
 theorem atomic_ldbl64 :
-    atomicAccessOf Target.x86_64_linux_ldbl64 (.mk (.atomic (.float .longDouble) 8 8) {} none) = some (.flt .f64, 8) ∧
+    atomicAccessOf Target.x86_64_linux_ldbl64 #[] (.mk (.atomic (.float .longDouble) 8 8) {} none) = some (.flt .f64, 8) ∧
     noAbiTy Target.x86_64_linux_ldbl64 (.atomic (.float .longDouble) 8 8) = true ∧
     noAbiTy T (.atomic (.float .longDouble) 16 16) = true ∧ noAbiTy T (.atomic (.float .double) 8 8) = false := by
   decide
@@ -236,9 +239,9 @@ computation type) is a binary64 read-modify-write: covered
 (`AtomicNodeIn`). On the baseline target, whose `long double` is x87,
 it is outside. -/
 theorem atomic_ldbl64_rmw (m : Mem) :
-    AtomicNodeIn Target.x86_64_linux_ldbl64 (.atomicRMW (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false)
+    AtomicNodeIn Target.x86_64_linux_ldbl64 #[] (.atomicRMW (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false)
       (lv (.mk (.atomic (.float .longDouble) 8 8) {} none)) vE false .seqCst) ∧
-    ¬ AtomicRMWOpIn T (.float .longDouble) (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false) ∧
+    ¬ AtomicRMWOpIn T #[] (.float .longDouble) (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false) ∧
     AtomicRMWNew Target.x86_64_linux_ldbl64 default (.float .longDouble)
       (.arith .add .double SemTestsFloat.ldQT .usualArith .assign false) m
       (.f64 SemTestsFloat.two24d) (.f64 SemTestsFloat.one64) m (.f64 SemTestsFloat.two24p1d) := by
@@ -265,15 +268,15 @@ theorem noreturn_atomic_ext_ret_ub (log : List Event) (m : Mem) (hbr : ¬ RetBre
     Step SemTestsSmallGaps.LStop EnvSpec.any log
       (.wait [.pending "stop" [] [] aIntTy (.hole []) .discard .stop actA] m) (some (.extRet (some (.mk 32 0)) []))
       .wrong :=
-  .extRetNoreturnUB trivial .nil (.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr
+  .extRetNoreturnUB trivial .nil (OfAbiRet.val (OfAbi.int (n := 4) (v := 0) (by decide) rfl rfl)) (by decide +kernel) hbr
 
 /-- An implicit zero of a `volatile _Atomic double` element
 (`Step.initZeroVol`: the scalar size's bits, all zero) is the same event
 as an explicit `0.0` (`VolAbi` of the non-atomic type: the bit pattern,
 not an SSE value; `Step.initStoreVol`). -/
-theorem atomic_dbl_zero_event (m : Mem) :
-    (scalarSize T (.atomic (.float .double) 8 8)).map (8 * ·) = some 64 ∧
-      VolAbi T m (CType.atomic (.float .double) 8 8).nonAtomic (.f64 0) m (.mk 64 0) :=
+theorem atomic_dbl_zero_event {es : Array LeanCFrontend.Ast.EnumInfo} (m : Mem) :
+    (scalarSize T #[] (.atomic (.float .double) 8 8)).map (8 * ·) = some 64 ∧
+      VolAbi T es m (CType.atomic (.float .double) 8 8).nonAtomic (.f64 0) m (.mk 64 0) :=
   ⟨rfl, .f64 rfl⟩
 
 /-- Atomic types are compatible when their bases are (C17 6.2.7p1) and
@@ -323,17 +326,17 @@ theorem atomic_incomplete_compat :
 size), volatile or not; `atomicAccessNV` refuses volatile. An `__int128`
 (16 bytes) and a misaligned `long` are not lock-free. -/
 theorem atomic_access :
-    atomicAccessOf T vaIntTy = some (.int 4 true, 4) ∧ atomicAccessNV T vaIntTy = none ∧
-    atomicAccessOf T intTy = some (.int 4 true, 4) ∧ atomicAccessOf T aPtrTy = some (.ptr, 8) ∧
-    atomicAccessOf T (.mk (.int .int128) {} none) = none ∧
-    atomicAccessOf T (.mk (.atomic (.int .long) 8 4) {} none) = none ∧
-    atomicAccessOf T (.mk (.atomic (.composite 0) 8 8) {} none) = none := by
+    atomicAccessOf T #[] vaIntTy = some (.int 4 true, 4) ∧ atomicAccessNV T #[] vaIntTy = none ∧
+    atomicAccessOf T #[] intTy = some (.int 4 true, 4) ∧ atomicAccessOf T #[] aPtrTy = some (.ptr, 8) ∧
+    atomicAccessOf T #[] (.mk (.int .int128) {} none) = none ∧
+    atomicAccessOf T #[] (.mk (.atomic (.int .long) 8 4) {} none) = none ∧
+    atomicAccessOf T #[] (.mk (.atomic (.composite 0) 8 8) {} none) = none := by
   decide
 
 /-! ### Loads -/
 
 def loadR (o : MemOrder) (fp : Footprint := []) (t : QualType := aIntTy) : RExpr :=
-  .op (.atomicLoad (lv t) o false) intTy [.loc (.blk 0 0) fp]
+  .op (.atomicLoad (lv t) o false) intTy [.loc (.blk 0 0 .whole) fp]
 
 /-- An atomic load reads the object's value, with its label; the
 operand's accesses are settled, the load is not in the footprint. Every
@@ -352,8 +355,8 @@ and is undefined (`AtomicRedex`). -/
 theorem load_order_ub :
     (¬ ∃ acc r m', AtomicStep ctxA (loadR .release) (aMem 5 0) acc r m') ∧
     (¬ ∃ acc r m', AtomicStep ctxA (loadR .acqRel) (aMem 5 0) acc r m') ∧
-    AtomicRedex T (loadR .release) := by
-  refine ⟨?_, ?_, ⟨by simp [loadR, RExpr.done], show (atomicAccessOf T aIntTy).isSome = true from rfl⟩⟩ <;>
+    AtomicRedex T #[] (loadR .release) := by
+  refine ⟨?_, ?_, ⟨by simp [loadR, RExpr.done], show (atomicAccessOf T #[] aIntTy).isSome = true from rfl⟩⟩ <;>
     rintro ⟨_, _, _, h⟩ <;> cases h with | load ho => exact absurd ho (by decide)
 
 /-- A load of a dead object has no step (6.2.4p2). -/
@@ -371,14 +374,14 @@ has no step (6.3.2.3p7; `Mem.ALoad` resolves the address with the
 access's alignment), and it is an atomic redex: undefined
 (`Step.atomicUB`). -/
 theorem load_misaligned_ub :
-    (¬ ∃ acc r m', AtomicStep ctxA (.op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.loc (.blk 0 1) []]) intObj
+    (¬ ∃ acc r m', AtomicStep ctxA (.op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.loc (.blk 0 1 .whole) []]) intObj
       acc r m') ∧
-      AtomicRedex T (.op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.loc (.blk 0 1) []]) := by
-  refine ⟨?_, ⟨by simp [RExpr.done], show (atomicAccessOf T aIntTy).isSome = true from rfl⟩⟩
+      AtomicRedex T #[] (.op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.loc (.blk 0 1 .whole) []]) := by
+  refine ⟨?_, ⟨by simp [RExpr.done], show (atomicAccessOf T #[] aIntTy).isSome = true from rfl⟩⟩
   rintro ⟨_, _, _, h⟩
   cases h with
   | load _ hacc hl =>
-    rw [show atomicAccessOf ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show atomicAccessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
     cases hacc
     cases hl with
     | mk hr => exact misaligned_int_ub _ _ hr
@@ -387,7 +390,7 @@ theorem load_misaligned_ub :
 
 def storeR (o : MemOrder) (v : Int) (f₁ f₂ : Footprint := []) (ty : QualType := voidTy) (t : QualType := aIntTy) :
     RExpr :=
-  .op (.atomicStore (lv t) vE o false) ty [.loc (.blk 0 0) f₁, .val (.int v) f₂]
+  .op (.atomicStore (lv t) vE o false) ty [.loc (.blk 0 0 .whole) f₁, .val (.int v) f₂]
 
 /-- An atomic store writes the value; its value is `void` for the
 functions and the stored value for an assignment (6.5.16p3), and the
@@ -417,7 +420,7 @@ theorem store_readonly_ub :
   cases h with
   | store _ _ _ hs =>
     cases hs with
-    | mk hr hb hw => cases hr with | blk hb' => simp [aMem] at hb; subst hb; cases hw
+    | mk hr hb hw => cases hr with | blk hb' => simp [aMem] at hb; subst hb; exact absurd hw.1 (by decide)
 
 /-- The operands are unsequenced: a write to the object in one and an
 access to it in the other is undefined (6.5p2), as for a call's
@@ -428,14 +431,14 @@ theorem store_conflict_ub :
   cases h with
   | store _ _ hnc =>
     exact hnc 0 1 _ _ (by decide) rfl rfl ⟨_, List.mem_singleton_self _, _, List.mem_singleton_self _,
-      ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
+      ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inl rfl⟩
 
 /-! ### Exchange -/
 
 /-- An exchange stores the operand and yields the old value, in one step
 with one label carrying both. -/
 theorem exchange_swaps :
-    AtomicStep ctxA (.op (.atomicExchange (lv aIntTy) vE .acqRel false) intTy [.loc (.blk 0 0) [], .val (.int 7) []])
+    AtomicStep ctxA (.op (.atomicExchange (lv aIntTy) vE .acqRel false) intTy [.loc (.blk 0 0 .whole) [], .val (.int 7) []])
       (aMem 5 0) (.access .acqRel 0 0 4 (some (.int 5)) (some (.int 7))) (.val (.int 5) [])
       (stored (aMem 5 0) 0 (acell 5) 7) := by
   have h := AtomicStep.exchange (X := ctxA) (obj := lv aIntTy) (val := vE) (o := .acqRel) (ty := intTy) (v := .int 7) (f₁ := [])
@@ -450,7 +453,7 @@ def addOp : AtomicRMWOp := .arith .add (.signed 32) intTy .usualArith .assign fa
 def fetchAddOp : AtomicRMWOp := .arith .add (.unsigned 32) uintTy .cast .assign false
 
 def rmwR (op : AtomicRMWOp) (old : Bool) (y : Int) (t : QualType := aIntTy) (o : MemOrder := .seqCst) : RExpr :=
-  .op (.atomicRMW op (lv t) vE old o) intTy [.loc (.blk 0 0) [], .val (.int y) []]
+  .op (.atomicRMW op (lv t) vE old o) intTy [.loc (.blk 0 0 .whole) [], .val (.int y) []]
 
 theorem conv_int {m : Mem} {k : ConvKind} (hk : k = .intPromotion ∨ k = .usualArith ∨ k = .defaultArgPromotion ∨
     k = .assign ∨ k = .cast) (k₁ k₂ : IntKind) (v : Int) :
@@ -485,7 +488,7 @@ assignment's implicit read of `i` does not conflict with it
 (`CompoundNoConflict`), as for `SemTestsCompoundCall.builtin_call_compound_ok`. -/
 theorem atomic_call_compound_ok :
     (∃ acc m', AtomicStep ctxA (.op (.atomicRMW addOp (lv aIntTy) vE true .seqCst) intTy
-      [.loc (.blk 0 0) [], .val (.int 1) SemTestsCompoundCall.wrFp]) (aMem 3 0) acc
+      [.loc (.blk 0 0 .whole) [], .val (.int 1) SemTestsCompoundCall.wrFp]) (aMem 3 0) acc
       (.val (.int 3) SemTestsCompoundCall.wrFpCall) m') ∧
     ∃ fp m', Red ctxA (SemTestsCompoundCall.compR 3 SemTestsCompoundCall.wrFpCall) (SemTestsCompoundCall.memI 7)
       (.val (.int 10) fp) m' := by
@@ -512,7 +515,7 @@ conflict with the write, as for an ordinary call
 (`SemTestsCompoundCall.comma_before_call_compound_ok`). -/
 theorem atomic_comma_before_call_ok (E : EnvSpec) (log : List Event) (m : Mem) :
     Step L2 E log (.expr (SemTestsCompoundCall.compE (.seqd SemTestsCompoundCall.commaNode intTy
-        SemTestsCompoundCall.wrFpSeq (.op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.loc (.blk 1 0) []])))
+        SemTestsCompoundCall.wrFpSeq (.op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.loc (.blk 1 0 .whole) []])))
         .discard .stop actA [] (aMem 3 5)) none
       (.expr (SemTestsCompoundCall.compE (.seqd SemTestsCompoundCall.commaNode intTy SemTestsCompoundCall.wrFpCall
         (.val (.int 5) []))) .discard .stop actA [] (aMem 3 5)) ∧
@@ -527,14 +530,14 @@ theorem intMax : intOfBytes true (bytesOfInt 4 2147483647) = 2147483647 := by de
 6.5.16.2p3): no step, undefined. -/
 theorem rmw_signed_overflow_ub :
     (¬ ∃ acc r m', AtomicStep ctxA (rmwR addOp false 1) (aMem 2147483647 0) acc r m') ∧
-      AtomicRedex T (rmwR addOp false 1) := by
+      AtomicRedex T #[] (rmwR addOp false 1) := by
   refine ⟨?_, ⟨by simp [RExpr.done], ⟨rfl, by simp [AtomicRMWOpIn, addOp, arithIntOf]⟩⟩⟩
   have hbytes : ∀ m : Mem, Mem.intBytes m (Mem.getBytes (acell 2147483647) 0 (Chunk.int 4 true).size) = some (bytesOfInt 4 2147483647) :=
     fun _ => rfl
   rintro ⟨_, _, _, h⟩
   cases h with
   | rmw hacc _ hn hm =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
     cases hacc
     obtain ⟨hl, -⟩ := hm
     cases hl with
@@ -548,6 +551,7 @@ theorem rmw_signed_overflow_ub :
           cases hn with
           | arith hc₁ hk har _ =>
             cases hc₁ with
+            | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
             | int _ _ hdst =>
               cases hdst
               simp [arithIntOf] at hk; obtain ⟨rfl, rfl⟩ := hk
@@ -597,7 +601,7 @@ theorem rmw_indet_ub :
   rintro ⟨_, _, _, h⟩
   cases h with
   | rmw hacc _ hn' hm =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
     cases hacc
     obtain ⟨hl, -⟩ := hm
     cases hl with
@@ -610,28 +614,29 @@ theorem rmw_indet_ub :
         | indet =>
           cases hn' with
           | arith hc => cases hc with
+            | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
             | fltToInt _ hs => cases hs | fltToFlt _ hs => cases hs | fltToWide _ hs => cases hs | fltToCplx _ h => cases h | cplxToCplx _ h => cases h | cplxToFlt _ h => cases h | cplxToInt _ h => cases h | cplxToWide _ h => cases h
           | farith hk => cases hk
 
 /-- An `_Atomic(int *)` object `q` (block 2) holding `&a[o]`. -/
 def rmwP (sub : Bool) (sz : Nat) (address : Bool) (n : Int) : RExpr :=
-  .op (.atomicRMW (.ptrAdd sz sub address) (lv aPtrTy) vE false .seqCst) ptrTy [.loc (.blk 2 0) [], .val (.int n) []]
+  .op (.atomicRMW (.ptrAdd sz sub address) (lv aPtrTy) vE false .seqCst) ptrTy [.loc (.blk 2 0 .whole) [], .val (.int n) []]
 
-theorem accNV_aPtr : atomicAccessNV T aPtrTy = some (.ptr, 8) := rfl
+theorem accNV_aPtr : atomicAccessNV T #[] aPtrTy = some (.ptr, 8) := rfl
 
-theorem wholePtr_cell (o : Nat) : Mem.wholePtr (Mem.getBytes (ptrCell o) 0 Chunk.ptr.size) = some (.blk 3 o) := by
+theorem wholePtr_cell (o : Nat) : Mem.wholePtr (Mem.getBytes (ptrCell o) 0 Chunk.ptr.size) = some (.blk 3 o .whole) := by
   simp [Mem.wholePtr, Mem.getBytes, ptrCell, blk0, Chunk.size, List.range, List.range.loop]
 
 /-- `q += 1` on an `_Atomic(int *)`: scaled by the element size
 (6.5.16.2p3, 6.5.6p8). -/
 theorem rmw_ptr_scaled :
     ∃ m', AtomicStep ctxA (rmwP false 4 false 1) (aMem 5 0)
-      (.access .seqCst 2 0 8 (some (.ptr (.blk 3 0))) (some (.ptr (.blk 3 4)))) (.val (.ptr (.blk 3 4)) []) m' :=
+      (.access .seqCst 2 0 8 (some (.ptr (.blk 3 0 .whole))) (some (.ptr (.blk 3 4 .whole)))) (.val (.ptr (.blk 3 4 .whole)) []) m' :=
   ⟨_, .rmw (X := ctxA) (op := .ptrAdd 4 false false) (obj := lv aPtrTy) (old := false) (y := .int 1)
     (f₁ := []) accNV_aPtr (noConflict_nil_right _)
     (.ptrAdd (.blk rfl rfl rfl (by decide) (by decide) (by decide)))
     ⟨.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (.ptrWhole (wholePtr_cell 0)),
-     .mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl rfl rfl⟩⟩
+     .mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (by writable_bytes) rfl⟩⟩
 
 /-- `q -= 1` with `q` at the start of `a`: out of the array, no step
 (6.5.6p8). -/
@@ -640,7 +645,7 @@ theorem rmw_ptr_oob_ub :
   rintro ⟨_, _, _, h⟩
   cases h with
   | rmw hacc _ hn hm =>
-    rw [show atomicAccessNV ctxA.L.target (lv aPtrTy).ty = some (.ptr, 8) from rfl] at hacc
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aPtrTy).ty = some (.ptr, 8) from rfl] at hacc
     cases hacc
     obtain ⟨hl, -⟩ := hm
     cases hl with
@@ -663,7 +668,7 @@ address 1 (7.17.7.5p3). -/
 theorem rmw_ptr_address :
     AtomicRMWNew T P (.pointer intTy) (.ptrAdd 1 false true) (aMem 5 0) (.ptr (.addr 0)) (.int 1)
       (aMem 5 0).bumpAmb (.ptr (.addr 1)) :=
-  .ptrAddr (.ptrToInt rfl trivial .addr (by decide))
+  .ptrAddr (.ptrToInt rfl (by decide) trivial .addr (by decide))
     (.intToPtr rfl (fun _ h => by cases h) (.none (by
       rintro b blk a ⟨hb, -, -, -, ha, -⟩
       simp only [aMem] at hb
@@ -676,9 +681,9 @@ theorem rmw_ptr_address :
 `int`) at block 1. -/
 def casR (weak : Bool) (so fo : MemOrder) (d : Int) : RExpr :=
   .op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE weak so fo false false) intTy
-    [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.int d) []]
+    [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val (.int d) []]
 
-theorem acc_int : accessOf T intTy = some (.int 4 true, 4) := rfl
+theorem acc_int : accessOf T #[] intTy = some (.int 4 true, 4) := rfl
 
 theorem same_int (m : Mem) (a : Int) : AtomicSame m (.int a) (.int a) m true := by
   simpa using (AtomicSame.int (m := m) (a := a) (b := a))
@@ -708,7 +713,7 @@ theorem exposeInts_eq {m m' : Mem} : ∀ {l : List (BitVec 8)}, Mem.ExposeFrags 
 
 /-- Every load of an `int` cell reads its value, and changes nothing. -/
 theorem load_cell_val {m : Mem} {b b' : BlockId} {x : Int} {w : Bool} {ty : DeclTy} {al off : Nat} {m' : Mem} {v : Val}
-    (hb : m.blocks b = some (cell x w ty)) (h : m.Load (.int 4 true) al (.blk b 0) b' off m' v) :
+    (hb : m.blocks b = some (cell x w ty)) (h : m.Load (.int 4 true) al (.blk b 0 .whole) b' off m' v) :
     v = .int (intOfBytes true (bytesOfInt 4 x)) ∧ m' = m ∧ b' = b ∧ off = 0 := by
   cases h with
   | mk hr hb' hd =>
@@ -724,9 +729,9 @@ theorem load_cell_val {m : Mem} {b b' : BlockId} {x : Int} {w : Bool} {ty : Decl
 /-- A failed compare-exchange's copy of the cell at block 0 into the cell
 at block 1. -/
 theorem writeBackCell {m : Mem} {x y : Int} {ty₀ ty₁ : DeclTy} (hb0 : m.blocks 0 = some (cell x true ty₀))
-    (hb1 : m.blocks 1 = some (cell y true ty₁)) :
+    (hb1 : m.blocks 1 = some (cell y true ty₁)) (hc : (cell y true ty₁).constFree = true := by decide +kernel) :
     m.CasWriteBack 0 0 (Chunk.int 4 true).size 1 0 (stored m 1 (cell y true ty₁) x) :=
-  ⟨_, _, hb0, hb1, rfl, by rw [stored, getBytes_cell]⟩
+  ⟨_, _, hb0, hb1, Block.writableBytes_of_constFree rfl hc _ _, by rw [stored, getBytes_cell]⟩
 
 /-- A compare-exchange that finds the expected value stores the desired
 one and yields 1, in one access labelled with the success order, after
@@ -767,7 +772,7 @@ theorem cas_failure :
   refine ⟨?_, rfl, stored_blocks 5⟩
   have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false) (wb := false)
     (so := .seqCst) (fo := .relaxed) (ty := intTy) (f₁ := []) (d := .int 7)
-    rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 3 0) ⟨_, rfl, rfl⟩ (loadE 5 3 0 (aMem 5 3) rfl)
+    rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 3 0) ⟨_, rfl, (by writable_bytes)⟩ (loadE 5 3 0 (aMem 5 3) rfl)
     (same_int_ne _ (by decide)) (.inl rfl) (fun h => by cases h) (writeBackCell rfl rfl)
   rw [int5] at h; exact h
 
@@ -776,7 +781,7 @@ compare-exchange with write-back (lean-c-frontend 88eb88a, #163), whose
 result the frontend reads from `e` (block 1). -/
 def casRW (d : Int) : RExpr :=
   .op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE false .seqCst .seqCst false true) intTy
-    [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.int d) []]
+    [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val (.int d) []]
 
 /-- **A compare-exchange with write-back that succeeds** (`casOkWB`):
 `x` (block 0) holds 5, as `e` (block 1) does; `e` gets the bytes of `x`'s
@@ -807,7 +812,7 @@ theorem cas_writeback_failure :
   refine ⟨?_, rfl, stored_blocks 5⟩
   have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false) (wb := true)
     (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .int 7)
-    rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 3 0) ⟨_, rfl, rfl⟩ (loadE 5 3 0 (aMem 5 3) rfl)
+    rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 3 0) ⟨_, rfl, (by writable_bytes)⟩ (loadE 5 3 0 (aMem 5 3) rfl)
     (same_int_ne _ (by decide)) (.inl rfl) (fun h => by cases h) (writeBackCell rfl rfl)
   rw [int5] at h; exact h
 
@@ -818,8 +823,8 @@ theorem cas_strong_no_spurious :
   rintro ⟨_, _, h⟩
   cases h with
   | casFail _ hacc _ hex _ hl _ he hs hw =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
-    rw [show accessOf ctxA.L.target (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
     cases hacc; cases hex
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_val (m := aMem 5 5) (b := 0) rfl hl
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_val (m := aMem 5 5) (b := 1) rfl he
@@ -833,8 +838,8 @@ theorem cas_mismatch_no_store :
   rintro ⟨_, _, h⟩
   cases h with
   | casOk _ hacc _ hex _ he hs hm =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
-    rw [show accessOf ctxA.L.target (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
     cases hacc; cases hex
     obtain ⟨hl, -⟩ := hm
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_val (m := aMem 5 3) (b := 0) rfl hl
@@ -844,18 +849,18 @@ theorem cas_mismatch_no_store :
 /-- Pointers are compared as `==` compares them (`Mem.PtrEq`): `&a[0]`
 and `&a[0]` are the same, `&a[0]` and `&a[1]` are not. -/
 theorem cas_ptr_same :
-    (∃ m', AtomicSame (aMem 5 0) (.ptr (.blk 3 0)) (.ptr (.blk 3 0)) m' true) ∧
-    (∃ m', AtomicSame (aMem 5 0) (.ptr (.blk 3 0)) (.ptr (.blk 3 4)) m' false) :=
+    (∃ m', AtomicSame (aMem 5 0) (.ptr (.blk 3 0 .whole)) (.ptr (.blk 3 0 .whole)) m' true) ∧
+    (∃ m', AtomicSame (aMem 5 0) (.ptr (.blk 3 0 .whole)) (.ptr (.blk 3 4 .whole)) m' false) :=
   ⟨⟨_, .ptr (.sameBlock ⟨_, rfl, rfl⟩)⟩, ⟨_, .ptr (.sameBlock ⟨_, rfl, rfl⟩)⟩⟩
 
 /-- A pointer object holding a pointer to block `b` at offset `o`, of
 declared type `ty` (by default `int *`). -/
 def ptrCellTo (b : BlockId) (o : Nat) (ty : DeclTy := fixTy (fxPtr intTy)) : Block :=
   { blk0 ty 8 8 (.object true) .unit none false with
-    contents := fun i => if i < 8 then .frag (.blk b o) i else .undef }
+    contents := fun i => if i < 8 then .frag (.blk b o .whole) i else .undef }
 
 theorem wholePtr_cellTo (b : BlockId) (o : Nat) {ty : DeclTy} :
-    Mem.wholePtr (Mem.getBytes (ptrCellTo b o ty) 0 Chunk.ptr.size) = some (.blk b o) := by
+    Mem.wholePtr (Mem.getBytes (ptrCellTo b o ty) 0 Chunk.ptr.size) = some (.blk b o .whole) := by
   simp [Mem.wholePtr, Mem.getBytes, ptrCellTo, blk0, Chunk.size, List.range, List.range.loop]
 
 /-- Block 0 `_Atomic(int *) x = a + 4`, one past the end of `int a[4]`
@@ -867,7 +872,7 @@ def pMem : Mem :=
       else if b = 3 then some { arrBlk with addr := some 0x100, exposed := true }
       else if b = 4 then some (blk0 fxInt 4 4 (.object true) .unit (some 0x110) true)
       else none,
-    next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 5, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `atomic_compare_exchange_strong(&x, &e, a)` in `pMem`: `x` and `e`
 have the same address and different provenance, so they compare the same
@@ -875,17 +880,17 @@ have the same address and different provenance, so they compare the same
 values read, the object's `a + 4` and `*expected`'s `&y`. -/
 theorem cas_ptr_provenance :
     ∃ m', AtomicStep ctxA (.op (.atomicCompareExchange (lv aPtrTy) (lv ptrTy) vE false .seqCst .seqCst false false) intTy
-        [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.ptr (.blk 3 0)) []]) pMem
-      (.casOk .seqCst 0 0 8 (.ptr (.blk 3 16)) (.ptr (.blk 3 0)) 1 0 (.ptr (.blk 4 0))) (.val (.int 1) []) m' :=
+        [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val (.ptr (.blk 3 0 .whole)) []]) pMem
+      (.casOk .seqCst 0 0 8 (.ptr (.blk 3 16 .whole)) (.ptr (.blk 3 0 .whole)) 1 0 (.ptr (.blk 4 0 .whole))) (.val (.int 1) []) m' :=
   ⟨_, AtomicStep.casOk (X := ctxA) (obj := lv aPtrTy) (ex := lv ptrTy) (des := vE) (weak := false) (so := .seqCst)
-    (fo := .seqCst) (ty := intTy) (f₁ := []) (f₂ := []) (f₃ := []) (d := .ptr (.blk 3 0)) (m := pMem) (m₁ := pMem)
-    (m₂ := pMem) (v := .ptr (.blk 3 16)) (e := .ptr (.blk 4 0)) rfl accNV_aPtr rfl rfl (noConflict_first [])
+    (fo := .seqCst) (ty := intTy) (f₁ := []) (f₂ := []) (f₃ := []) (d := .ptr (.blk 3 0 .whole)) (m := pMem) (m₁ := pMem)
+    (m₂ := pMem) (v := .ptr (.blk 3 16 .whole)) (e := .ptr (.blk 4 0 .whole)) rfl accNV_aPtr rfl rfl (noConflict_first [])
     (.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (.ptrWhole (wholePtr_cellTo 4 0)))
-    (.ptr (p := .blk 3 16) (q := .blk 4 0)
-      (show pMem.PtrEq (.blk 3 16) (.blk 4 0) true from
-        .known (a₁ := 0x110) (a₂ := 0x110) ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ (fun _ _ _ h => by cases h.1; cases h.2) rfl rfl))
+    (.ptr (p := .blk 3 16 .whole) (q := .blk 4 0 .whole)
+      (show pMem.PtrEq (.blk 3 16 .whole) (.blk 4 0 .whole) true from
+        .known (a₁ := 0x110) (a₂ := 0x110) ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ (fun _ _ _ _ _ h => by cases h.1; cases h.2) rfl rfl))
     ⟨.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (.ptrWhole (wholePtr_cellTo 3 16)),
-     .mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl rfl rfl⟩⟩
+     .mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (by writable_bytes) rfl⟩⟩
 
 /-- **With write-back, `*expected` gets the object's provenance**
 (`casOkWB`): `__sync_val_compare_and_swap(&x, e, a)` in `pMem`, where `x`
@@ -896,19 +901,19 @@ then holds `a + 4`, the old value with `x`'s provenance, not `&y` (which
 points into `a`. -/
 theorem cas_writeback_provenance :
     ∃ m', AtomicStep ctxA (.op (.atomicCompareExchange (lv aPtrTy) (lv ptrTy) vE false .seqCst .seqCst false true) intTy
-        [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.ptr (.blk 3 0)) []]) pMem
-      (.casOk .seqCst 0 0 8 (.ptr (.blk 3 16)) (.ptr (.blk 3 0)) 1 0 (.ptr (.blk 4 0))) (.val (.int 1) []) m' ∧
+        [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val (.ptr (.blk 3 0 .whole)) []]) pMem
+      (.casOk .seqCst 0 0 8 (.ptr (.blk 3 16 .whole)) (.ptr (.blk 3 0 .whole)) 1 0 (.ptr (.blk 4 0 .whole))) (.val (.int 1) []) m' ∧
       ∃ blk, m'.blocks 1 = some blk ∧ Mem.getBytes blk 0 8 = Mem.getBytes (ptrCellTo 3 16) 0 8 := by
   refine ⟨_, AtomicStep.casOkWB (X := ctxA) (obj := lv aPtrTy) (ex := lv ptrTy) (des := vE) (weak := false) (so := .seqCst)
-    (fo := .seqCst) (ty := intTy) (f₁ := []) (f₂ := []) (f₃ := []) (d := .ptr (.blk 3 0)) (m := pMem) (m₁ := pMem)
-    (m₂ := pMem) (v := .ptr (.blk 3 16)) (e := .ptr (.blk 4 0)) rfl accNV_aPtr rfl rfl (noConflict_first [])
+    (fo := .seqCst) (ty := intTy) (f₁ := []) (f₂ := []) (f₃ := []) (d := .ptr (.blk 3 0 .whole)) (m := pMem) (m₁ := pMem)
+    (m₂ := pMem) (v := .ptr (.blk 3 16 .whole)) (e := .ptr (.blk 4 0 .whole)) rfl accNV_aPtr rfl rfl (noConflict_first [])
     (.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (.ptrWhole (wholePtr_cellTo 4 0)))
-    (.ptr (p := .blk 3 16) (q := .blk 4 0)
-      (show pMem.PtrEq (.blk 3 16) (.blk 4 0) true from
-        .known (a₁ := 0x110) (a₂ := 0x110) ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ (fun _ _ _ h => by cases h.1; cases h.2) rfl rfl))
-    ⟨ptrCellTo 3 16 (fixTy aPtrTy), ptrCellTo 4 0, rfl, rfl, rfl, rfl⟩
+    (.ptr (p := .blk 3 16 .whole) (q := .blk 4 0 .whole)
+      (show pMem.PtrEq (.blk 3 16 .whole) (.blk 4 0 .whole) true from
+        .known (a₁ := 0x110) (a₂ := 0x110) ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ (fun _ _ _ _ _ h => by cases h.1; cases h.2) rfl rfl))
+    ⟨ptrCellTo 3 16 (fixTy aPtrTy), ptrCellTo 4 0, rfl, rfl, (by writable_bytes), rfl⟩
     ⟨.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (.ptrWhole (wholePtr_cellTo 3 16)),
-     .mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl rfl rfl⟩, _, rfl, ?_⟩
+     .mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (by writable_bytes) rfl⟩, _, rfl, ?_⟩
   decide
 
 /-- Block 0 `_Atomic(int *) x` whose bytes are the integer 0x200 (an
@@ -924,7 +929,7 @@ def iMem : Mem :=
       else if b = 1 then some (ptrCellTo 3 0)
       else if b = 3 then some { arrBlk with addr := some 0x100, exposed := true }
       else none,
-    next := 4, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 4, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem revealInts (m : Mem) : ∀ l : List (BitVec 8), Mem.RevealFrags m (l.map .int) m
   | [] => .nil
@@ -938,8 +943,8 @@ provenance, `Mem.Decode.ptrInts`) re-encoded as pointer fragments
 would designate it, as `x`'s bytes would. -/
 theorem cas_ptr_writeback_bytes :
     ∃ v m', AtomicStep ctxA (.op (.atomicCompareExchange (lv aPtrTy) (lv ptrTy) vE false .seqCst .seqCst false false) intTy
-        [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.ptr (.blk 3 0)) []]) iMem
-      (.casFail .seqCst 0 0 8 v 1 0 (.ptr (.blk 3 0))) (.val (.int 0) []) m' ∧
+        [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val (.ptr (.blk 3 0 .whole)) []]) iMem
+      (.casFail .seqCst 0 0 8 v 1 0 (.ptr (.blk 3 0 .whole))) (.val (.int 0) []) m' ∧
       ∃ blk, m'.blocks 1 = some blk ∧ Mem.getBytes blk 0 8 = (bytesOfInt 8 0x200).map .int := by
   have hbs : Mem.getBytes iX 0 Chunk.ptr.size = (bytesOfInt 8 0x200).map .int := by decide
   have hnc : ∀ b blk a, ¬ Mem.Cand iMem (BitVec.ofNat 64 (natOfBytes (bytesOfInt 8 0x200))).toNat b blk a := by
@@ -959,9 +964,9 @@ theorem cas_ptr_writeback_bytes :
     (.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl
       (.ptrInts (m' := iMem) hw (by rw [hsz, hbs]; exact revealInts _ _) (by rw [hsz, hbs]; exact intBytes_ints _ _)
         (.none hnc)))
-    ⟨_, rfl, rfl⟩ (.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (.ptrWhole (wholePtr_cellTo 3 0)))
-    (.ptr (.known (a₁ := 0x200) (a₂ := 0x100) trivial ⟨_, rfl, rfl⟩ (fun _ _ _ h => by cases h.1) (by decide) rfl))
-    (.inl rfl) (fun h => by cases h) ⟨iX, ptrCellTo 3 0, rfl, rfl, rfl, rfl⟩, _, rfl, ?_⟩
+    ⟨_, rfl, (by writable_bytes)⟩ (.mk (.blk rfl rfl rfl (by decide) (al8 rfl rfl)) rfl (.ptrWhole (wholePtr_cellTo 3 0)))
+    (.ptr (.known (a₁ := 0x200) (a₂ := 0x100) trivial ⟨_, rfl, rfl⟩ (fun _ _ _ _ _ h => by cases h.1) (by decide) rfl))
+    (.inl rfl) (fun h => by cases h) ⟨iX, ptrCellTo 3 0, rfl, rfl, (by writable_bytes), rfl⟩, _, rfl, ?_⟩
   rw [← hbs]; decide
 
 /-- A weak one may fail even so (7.17.7.4p5). -/
@@ -970,21 +975,21 @@ theorem cas_weak_spurious :
       (.casFail .seqCst 0 0 4 (.int 5) 1 0 (.int 5)) (.val (.int 0) []) (stored (aMem 5 5) 1 (cell 5) 5) := by
   have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := true) (wb := false)
     (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .int 7)
-    rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 5 0) ⟨_, rfl, rfl⟩ (loadE 5 5 0 (aMem 5 5) rfl)
+    rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 5 0) ⟨_, rfl, (by writable_bytes)⟩ (loadE 5 5 0 (aMem 5 5) rfl)
     (same_int _ _) (.inr rfl) (fun h => by cases h) (writeBackCell rfl rfl)
   rw [int5] at h; exact h
 
-/-- No block of `aMem` is volatile, so no access to one touches an object
-defined `volatile` (`AtomicUBSome.volExpected`). -/
+/-- No block of `aMem` has a volatile bit, so no access to one touches
+a volatile bit (`AtomicUBSome.volExpected`). -/
 theorem aMem_noTouch {x e : Int} {t : QualType} {b : BlockId} {blk : Block} {off n : Nat}
-    (hb : (aMem x e).blocks b = some blk) : ¬ VolTouch ctxA (some (lv t)) blk off n := by
-  have hv : blk.volatile = [] := by
+    (hb : (aMem x e).blocks b = some blk) : ¬ VolTouch ctxA (some (lv t)) blk off n (fun _ => 255) := by
+  have hv : blk.volFree = true := by
     simp only [aMem] at hb; split at hb <;> (try split at hb) <;> (try split at hb) <;> (try split at hb) <;>
       (try split at hb) <;> (try split at hb) <;> cases hb <;> rfl
   intro h
   have hn : (some (lv t)).bind (namedObj ctxA) = none := rfl
-  unfold VolTouch at h; rw [hn, hv] at h
-  obtain ⟨_, _, hm, _⟩ := h; cases hm
+  unfold VolTouch at h; rw [hn] at h
+  exact Block.not_volBits_of_volFree hv _ _ _ h
 
 /-- With `*expected` writable, that weak exchange's failure is no
 undefined behaviour: the write-back has a result, so
@@ -994,8 +999,8 @@ theorem cas_weak_writable_no_ub : ¬ AtomicUBSome ctxA (casR true .seqCst .seqCs
   intro h
   cases h with
   | casFailBack _ hacc _ hex _ hl _ he hs _ hnw =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
-    rw [show accessOf ctxA.L.target (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
     cases hacc; cases hex
     obtain ⟨rfl, rfl, rfl, rfl⟩ := load_cell_val (m := aMem 5 5) (b := 0) rfl hl
     obtain ⟨rfl, rfl, rfl, rfl⟩ := load_cell_val (m := aMem 5 5) (b := 1) rfl he
@@ -1010,7 +1015,7 @@ theorem cas_order_ub :
     (¬ ∃ acc r m', AtomicStep ctxA (casR false .seqCst .acqRel 7) (aMem 5 3) acc r m') ∧
     (¬ ∃ acc r m', AtomicStep ctxA (casR false .relaxed .acquire 7) (aMem 5 5) acc r m') ∧
     (¬ ∃ acc r m', AtomicStep ctxA (casR true .release .seqCst 7) (aMem 5 3) acc r m') ∧
-    AtomicRedex T (casR false .seqCst .release 7) := by
+    AtomicRedex T #[] (casR false .seqCst .release 7) := by
   refine ⟨?_, ?_, ?_, ?_, ⟨by simp [RExpr.done], ⟨_, _, _, rfl, rfl, rfl⟩⟩⟩ <;>
     rintro ⟨_, _, _, h⟩ <;> cases h with
     | casOk ho => exact absurd ho (by decide)
@@ -1023,7 +1028,7 @@ theorem cas_indet_ub :
   rintro ⟨_, _, _, h⟩
   cases h with
   | casOk _ hacc _ _ _ _ hs hm =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
     cases hacc
     obtain ⟨hl, -⟩ := hm
     cases hl with
@@ -1035,7 +1040,7 @@ theorem cas_indet_ub :
         | int _ hi => rw [hn] at hi; cases hi
         | indet => cases hs
   | casFail _ hacc _ _ _ hl _ _ hs =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
     cases hacc
     cases hl with
     | mk hr hb hd =>
@@ -1053,19 +1058,19 @@ theorem cas_readonly_ub :
   rintro ⟨_, _, _, h⟩
   cases h with
   | casOk _ hacc _ hex _ he hs hm =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
-    rw [show accessOf ctxA.L.target (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
     cases hacc; cases hex
     obtain ⟨hl, -⟩ := hm
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_val (m := aMem 5 3 0 (some (acell 5 false))) (b := 0) rfl hl
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_val (m := aMem 5 3 0 (some (acell 5 false))) (b := 1) rfl he
     cases hs
   | casFail _ hacc _ _ _ hl hw =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
     cases hacc
     obtain ⟨-, -, rfl, -⟩ := load_cell_val (m := aMem 5 3 0 (some (acell 5 false))) (b := 0) rfl hl
     obtain ⟨_, hb, hw⟩ := hw
-    simp [aMem] at hb; subst hb; cases hw
+    simp [aMem] at hb; subst hb; exact absurd hw.1 (by decide)
 
 /-- `_Atomic _Bool x` (block 0) holding 0, and `_Bool e` (block 1) whose
 byte is 2, written through an `unsigned char *`: the compare-exchange
@@ -1077,20 +1082,20 @@ def bMem : Mem :=
       if b = 0 then some (blk0 (fixTy (.mk (.atomic (.int .bool) 1 1) {} none)) 1 1 (.object true) .unit none false (.int 0))
       else if b = 1 then some (blk0 (fixTy (fxQ .bool)) 1 1 (.object true) .unit none false (.int 2))
       else none,
-    next := 2, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
-theorem al1 {m : Mem} {b : BlockId} : Mem.Aligned m (.blk b 0) 1 := by
+theorem al1 {m : Mem} {b : BlockId} : Mem.Aligned m (.blk b 0 .whole) 1 := by
   simp [Mem.Aligned, Nat.mod_one]
 
 theorem cas_bool_bytes :
     ∃ m', AtomicStep ctxA (.op (.atomicCompareExchange (lv (.mk (.atomic (.int .bool) 1 1) {} none)) (lv SemTestsVolatile.boolTy) vE false .seqCst
-        .seqCst false false) intTy [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.int 1) []]) bMem
+        .seqCst false false) intTy [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val (.int 1) []]) bMem
       (.casFail .seqCst 0 0 1 (.int 0) 1 0 (.int 2)) (.val (.int 0) []) m' :=
   ⟨_, AtomicStep.casFail (X := ctxA) (f₁ := []) (f₂ := []) (f₃ := []) (c := .bool) (al := 1) (al' := 1)
     (m₁ := bMem) (m₂ := bMem) (m₃ := bMem) (v := .int 0) (e := .int 2) rfl rfl rfl rfl (noConflict_first [])
-    (.mk (.blk rfl rfl rfl (by decide) al1) rfl (.int (ints := [0]) (exposeInts _ [0]) rfl)) ⟨_, rfl, rfl⟩
+    (.mk (.blk rfl rfl rfl (by decide) al1) rfl (.int (ints := [0]) (exposeInts _ [0]) rfl)) ⟨_, rfl, (by writable_bytes)⟩
     (.mk (.blk rfl rfl rfl (by decide) al1) rfl (.int (ints := [2]) (exposeInts _ [2]) rfl))
-    (same_int_ne _ (by decide)) (.inl rfl) (fun h => by cases h) ⟨_, _, rfl, rfl, rfl, rfl⟩⟩
+    (same_int_ne _ (by decide)) (.inl rfl) (fun h => by cases h) ⟨_, _, rfl, rfl, (by writable_bytes), rfl⟩⟩
 
 /-- A weak compare-exchange whose `*expected` is read-only (block 4, an
 `int` 5 defined `const`) and holds the object's value: it may succeed
@@ -1099,22 +1104,22 @@ theorem cas_bool_bytes :
 (6.7.3p6), so the operation is undefined (`AtomicUBSome.casFailBack`). -/
 def casRO : RExpr :=
   .op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE true .seqCst .seqCst false false) intTy
-    [.loc (.blk 0 0) [], .loc (.blk 4 0) [], .val (.int 7) []]
+    [.loc (.blk 0 0 .whole) [], .loc (.blk 4 0 .whole) [], .val (.int 7) []]
 
 theorem cas_weak_readonly_ub :
     (∃ acc r' m', AtomicStep ctxA casRO (aMem 5 0) acc r' m') ∧ AtomicUBSome ctxA casRO (aMem 5 0) := by
   have hx := loadX 5 0 0
   have he := loadE 5 0 0 (aMem 5 0) rfl
   rw [int5] at hx
-  have h4 : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0) 4 0 (aMem 5 0) (.int 5) := by
-    have : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0) 4 0 (aMem 5 0) (.int (intOfBytes true (bytesOfInt 4 5))) :=
+  have h4 : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0 .whole) 4 0 (aMem 5 0) (.int 5) := by
+    have : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0 .whole) 4 0 (aMem 5 0) (.int (intOfBytes true (bytesOfInt 4 5))) :=
       .mk (.blk rfl rfl rfl (by simp [cell, blk0, Chunk.size]) (al4 rfl rfl)) rfl (.int (exposeInts _ (bytesOfInt 4 5)) rfl)
     rw [int5] at this; exact this
   refine ⟨⟨_, _, _, AtomicStep.casOk (X := ctxA) (f₁ := []) (f₂ := []) (f₃ := []) (d := .int 7) rfl accNV_aInt
     rfl acc_int (noConflict_first []) h4 (same_int _ _) ⟨hx, storeCell rfl 7⟩⟩, ?_⟩
   exact .casFailBack (f₁ := []) (f₂ := []) (f₃ := []) rfl accNV_aInt rfl acc_int (noConflict_first []) hx
-    ⟨_, rfl, rfl⟩ h4 (same_int _ _) (.inr rfl) (fun ⟨_, _, _, _, hb, hw, _⟩ => by
-      simp [aMem] at hb; subst hb; cases hw)
+    ⟨_, rfl, (by writable_bytes)⟩ h4 (same_int _ _) (.inr rfl) (fun ⟨_, _, _, _, hb, hw, _⟩ => by
+      simp [aMem] at hb; subst hb; exact absurd hw.1 (by decide))
 
 /-- A hand-built `writeBack = true` compare-exchange node (the shape of
 `__sync_val_compare_and_swap(&x, e, 7)`'s, though the frontend's
@@ -1127,29 +1132,29 @@ copy into `*expected` is undefined (6.7.3p6, `AtomicUBSome.casOkWBBack`;
 not fail). -/
 def casRWRO : RExpr :=
   .op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE false .seqCst .seqCst false true) intTy
-    [.loc (.blk 0 0) [], .loc (.blk 4 0) [], .val (.int 7) []]
+    [.loc (.blk 0 0 .whole) [], .loc (.blk 4 0 .whole) [], .val (.int 7) []]
 
 theorem cas_writeback_readonly_ub : AtomicUBSome ctxA casRWRO (aMem 5 0) := by
   have hx := loadX 5 0 0
   rw [int5] at hx
-  have h4 : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0) 4 0 (aMem 5 0) (.int 5) := by
-    have : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0) 4 0 (aMem 5 0) (.int (intOfBytes true (bytesOfInt 4 5))) :=
+  have h4 : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0 .whole) 4 0 (aMem 5 0) (.int 5) := by
+    have : (aMem 5 0).Load (.int 4 true) 4 (.blk 4 0 .whole) 4 0 (aMem 5 0) (.int (intOfBytes true (bytesOfInt 4 5))) :=
       .mk (.blk rfl rfl rfl (by simp [cell, blk0, Chunk.size]) (al4 rfl rfl)) rfl (.int (exposeInts _ (bytesOfInt 4 5)) rfl)
     rw [int5] at this; exact this
   exact .casOkWBBack (f₁ := []) (f₂ := []) (f₃ := []) rfl accNV_aInt rfl acc_int (noConflict_first []) hx h4
-    (same_int _ _) (fun ⟨_, _, _, _, hb, hw, _⟩ => by simp [aMem] at hb; subst hb; cases hw)
+    (same_int _ _) (fun ⟨_, _, _, _, hb, hw, _⟩ => by simp [aMem] at hb; subst hb; exact absurd hw.1 (by decide))
 
 /-- `desired` the missing value of a call that reached the `}` of a
 non-`void` function (`.void`): using it is undefined (6.9.1p12), also
 when the exchange fails and does not store it, so there is no step. -/
 theorem cas_void_desired_ub :
     ¬ ∃ acc r m', AtomicStep ctxA (.op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE false .seqCst .seqCst false false) intTy
-      [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val .void []]) (aMem 5 3) acc r m' := by
+      [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val .void []]) (aMem 5 3) acc r m' := by
   rintro ⟨_, _, _, h⟩
   cases h with
   | casOk _ hacc _ hex _ he hs hm =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
-    rw [show accessOf ctxA.L.target (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
     cases hacc; cases hex
     obtain ⟨hl, -⟩ := hm
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_val (m := aMem 5 3) (b := 0) rfl hl
@@ -1162,11 +1167,11 @@ value-form compare-exchange (`buffer = false`) with an indeterminate
 `desired` steps (docs/C-SEMANTICS.md, *Compare-exchange*). -/
 theorem cas_indet_desired :
     AtomicStep ctxA (.op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE false .seqCst .seqCst false false) intTy
-      [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val .undef []]) (aMem 5 3)
+      [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val .undef []]) (aMem 5 3)
       (.casFail .seqCst 0 0 4 (.int 5) 1 0 (.int 3)) (.val (.int 0) []) (stored (aMem 5 3) 1 (cell 3) 5) := by
   have h := AtomicStep.casFail (X := ctxA) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false) (wb := false)
     (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .undef)
-    rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 3 0) ⟨_, rfl, rfl⟩ (loadE 5 3 0 (aMem 5 3) rfl)
+    rfl accNV_aInt rfl acc_int (noConflict_first []) (loadX 5 3 0) ⟨_, rfl, (by writable_bytes)⟩ (loadE 5 3 0 (aMem 5 3) rfl)
     (same_int_ne _ (by decide)) (.inl rfl) (fun h => by cases h) (writeBackCell rfl rfl)
   rw [int5, show intOfBytes true (bytesOfInt 4 3) = 3 by decide] at h; exact h
 
@@ -1181,7 +1186,7 @@ theorem fences_noop :
     AtomicStep ctxA (.op (.atomicFence .consume) voidTy []) (aMem 5 0) (.fence .acquire) (.val .void []) (aMem 5 0) ∧
     AtomicStep ctxA (.op (.atomicSignalFence .consume) voidTy []) (aMem 5 0) (.signalFence .acquire) (.val .void [])
       (aMem 5 0) ∧
-    AtomicRedex T (.op (.atomicFence .relaxed) voidTy []) :=
+    AtomicRedex T #[] (.op (.atomicFence .relaxed) voidTy []) :=
   ⟨.fence, .signalFence, .fence, .signalFence, ⟨by simp [RExpr.done], trivial⟩⟩
 
 /-! ### Floating read-modify-write and compare-exchange -/
@@ -1226,12 +1231,12 @@ covered, as the 128-bit integer types convert to and from `double`
 the slice has not (here a `pointerToInt`) is not: stuck, not undefined
 (`Step.atomicUB` needs `AtomicNodeIn`). -/
 theorem rmw_float_in :
-    AtomicRMWOpIn T (.float .double) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) ∧
-    ¬ AtomicRMWOpIn T (.float .double) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign true) ∧
-    ¬ AtomicRMWOpIn T (.float .double) (.arith .rem .double SemTestsFloat.dblQT .usualArith .assign false) ∧
-    ¬ AtomicRMWOpIn T (.float .double) (.arith .add .longDouble SemTestsFloat.dblQT .usualArith .assign false) ∧
-    AtomicRMWOpIn T (.int .int128) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) ∧
-    ¬ AtomicRMWOpIn T (.float .double) (.arith .add .double SemTestsFloat.dblQT .pointerToInt .assign false) := by
+    AtomicRMWOpIn T #[] (.float .double) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) ∧
+    ¬ AtomicRMWOpIn T #[] (.float .double) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign true) ∧
+    ¬ AtomicRMWOpIn T #[] (.float .double) (.arith .rem .double SemTestsFloat.dblQT .usualArith .assign false) ∧
+    ¬ AtomicRMWOpIn T #[] (.float .double) (.arith .add .longDouble SemTestsFloat.dblQT .usualArith .assign false) ∧
+    AtomicRMWOpIn T #[] (.int .int128) (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) ∧
+    ¬ AtomicRMWOpIn T #[] (.float .double) (.arith .add .double SemTestsFloat.dblQT .pointerToInt .assign false) := by
   refine ⟨.inr ⟨rfl, rfl, ⟨.double, _, rfl, rfl, rfl⟩, .inr (.inr (.inr (.inl ⟨.inl rfl, rfl, rfl⟩))),
     .inr (.inr (.inr (.inl ⟨.inr (.inl rfl), rfl, rfl⟩)))⟩, ?_, ?_, ?_,
     .inr ⟨rfl, rfl, ⟨.double, _, rfl, rfl, rfl⟩,
@@ -1246,7 +1251,7 @@ theorem rmw_float_in :
 /-- `x += s` on an `_Atomic int x`, with `s` a signalling NaN. -/
 def snanR : RExpr :=
   .op (.atomicRMW (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false) (lv aIntTy) vE false .seqCst)
-    intTy [.loc (.blk 0 0) [], .val (.f64 SemTestsFltCompound.snan64') []]
+    intTy [.loc (.blk 0 0 .whole) [], .val (.f64 SemTestsFltCompound.snan64') []]
 
 /-- `_Atomic int x = 0; x += s` with `s` a signalling NaN: the sum may be
 `0.0`, and the read-modify-write storing 0 exists, but it may also be a
@@ -1274,16 +1279,17 @@ theorem rmw_snan_ub (E : EnvSpec) (log : List Event) (k : Cont) :
 (only `1.0`) converts back, so the operation is not `AtomicUBSome`. -/
 theorem rmw_one_no_ubsome :
     ¬ AtomicUBSome ctxA (.op (.atomicRMW (.arith .add .double SemTestsFloat.dblQT .usualArith .assign false)
-      (lv aIntTy) vE false .seqCst) intTy [.loc (.blk 0 0) [], .val (.f64 SemTestsFloat.one64) []]) (aMem 0 0) := by
+      (lv aIntTy) vE false .seqCst) intTy [.loc (.blk 0 0 .whole) [], .val (.f64 SemTestsFloat.one64) []]) (aMem 0 0) := by
   intro h
   cases h with
   | farithBack _ hacc _ hl hc ha hf hnb =>
-    rw [show atomicAccessNV ctxA.L.target (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
+    rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
     cases hacc
     obtain ⟨hv, hm, -, -⟩ := load_cell_val (m := aMem 0 0) (b := 0) rfl hl
     subst hv hm
     cases ha
     cases hc with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | intToFlt _ hs _ hd hff hr =>
       cases hs; cases hd; cases hff; subst hr
       cases hf with
@@ -1332,18 +1338,20 @@ abbrev fMem (x e : Int) : Mem := aMem x e 0 (some (afcell x)) (some (fcell e))
 block 0 with a `float` `e` at block 1, `d` given by its bits. -/
 def casFR (d : BitVec 32) : RExpr :=
   .op (.atomicCompareExchange (lv aFltTy) (lv SemTestsFloat.fltQT) vE false .seqCst .seqCst false false) intTy
-    [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.f32 d) []]
+    [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val (.f32 d) []]
 
 /-- A `float` cell holding the bits `x`, read as a `float`. -/
 theorem loadFCell {m : Mem} {b : BlockId} {x : Int} {ty : DeclTy} (hb : m.blocks b = some (cell x true ty)) :
-    m.Load (.flt .f32) 4 (.blk b 0) b 0 m (fltOfBytes .f32 (bytesOfInt 4 x)) :=
+    m.Load (.flt .f32) 4 (.blk b 0 .whole) b 0 m (fltOfBytes .f32 (bytesOfInt 4 x)) :=
   .mk (.blk hb rfl rfl (by simp [cell, blk0, Chunk.size, FFmt.bytes]) (al4 hb rfl)) hb
     (.flt (exposeInts _ (bytesOfInt 4 x)) (by rw [show (Chunk.flt .f32).size = (Chunk.int 4 true).size from rfl, getBytes_cell]; exact intBytes_ints _ _))
 
 /-- A store of the `float` with bits `v` into a cell. -/
-theorem storeFCell {m : Mem} {b : BlockId} {x : Int} {ty : DeclTy} (hb : m.blocks b = some (cell x true ty)) (v : BitVec 32) :
-    m.Store (.flt .f32) 4 (.blk b 0) (.f32 v) b 0 (stored m b (cell x true ty) v.toNat) :=
-  .mk (.blk hb rfl rfl (by simp [cell, blk0, Chunk.size, FFmt.bytes]) (al4 hb rfl)) hb rfl rfl
+theorem storeFCell {m : Mem} {b : BlockId} {x : Int} {ty : DeclTy} (hb : m.blocks b = some (cell x true ty)) (v : BitVec 32)
+    (hc : (cell x true ty).constFree = true := by decide +kernel) :
+    m.Store (.flt .f32) 4 (.blk b 0 .whole) (.f32 v) b 0 (stored m b (cell x true ty) v.toNat) :=
+  .mk (.blk hb rfl rfl (by simp [cell, blk0, Chunk.size, FFmt.bytes]) (al4 hb rfl)) hb
+    (Block.writableBytes_of_constFree rfl hc _ _) rfl
 
 /-- The quiet NaN `0x7FC00000` and `-0.0f` as the contents of a
 cell, read back as `float`s. -/
@@ -1384,7 +1392,7 @@ theorem cas_float_zero_failure :
   rw [fneg0_bits] at hl; rw [fpos0_bits] at he
   exact AtomicStep.casFail (X := ctxA) (obj := lv aFltTy) (ex := lv SemTestsFloat.fltQT) (des := vE) (weak := false)
     (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .f32 0x3F800000)
-    rfl rfl rfl rfl (noConflict_first []) hl ⟨_, rfl, rfl⟩ he hs (.inl rfl) (fun h => by cases h)
+    rfl rfl rfl rfl (noConflict_first []) hl ⟨_, rfl, (by writable_bytes)⟩ he hs (.inl rfl) (fun h => by cases h)
     (writeBackCell rfl rfl)
 
 /-! ### The states -/
@@ -1416,20 +1424,20 @@ other than 0 and 1, 6.2.6.1p5), so it is undefined (`Step.atomicUB` with
 
 def aBoolTy : QualType := .mk (.atomic (.int .bool) 1 1) {} none
 
-def abload : RExpr := .op (.atomicLoad (lv aBoolTy) .seqCst false) SemTestsVolatile.boolTy [.loc (.blk 0 0) []]
+def abload : RExpr := .op (.atomicLoad (lv aBoolTy) .seqCst false) SemTestsVolatile.boolTy [.loc (.blk 0 0 .whole) []]
 
-theorem abload_no_step : ¬ ∃ acc r' m', AtomicStep ctxA abload (SemTestsVolatile.bmemAt 0x1002 (fixTy aBoolTy) []) acc r' m' := by
+theorem abload_no_step : ¬ ∃ acc r' m', AtomicStep ctxA abload (SemTestsVolatile.bmemAt 0x1002 (fixTy aBoolTy)) acc r' m' := by
   rintro ⟨acc, r', m', h⟩
   cases h with
   | load _ hacc hl =>
-    rw [show atomicAccessOf ctxA.L.target (lv aBoolTy).ty = some (.bool, 1) from rfl] at hacc
+    rw [show atomicAccessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aBoolTy).ty = some (.bool, 1) from rfl] at hacc
     cases hacc
     cases hl with
     | mk hr hb hd =>
       cases hr
       simp only [SemTestsVolatile.bmemAt, SemTestsVolatile.bmem, Mem.update] at hb
       simp at hb; subst hb
-      change Mem.Decode (SemTestsVolatile.bmemAt 0x1002 (fixTy aBoolTy) []) .bool [.frag (.blk 1 0) 0] _ _ at hd
+      change Mem.Decode (SemTestsVolatile.bmemAt 0x1002 (fixTy aBoolTy)) .bool [.frag (.blk 1 0 .whole) 0] _ _ at hd
       generalize hk : Chunk.bool = c at hd
       cases hd with
       | bool he hi hv =>
@@ -1441,30 +1449,30 @@ theorem abload_no_step : ¬ ∃ acc r' m', AtomicStep ctxA abload (SemTestsVolat
       | ptrWhole | ptrInts | ptrIndet | int | fnWhole | fnInts | fnIndet | cplx => cases hk
 
 theorem atomic_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
-    Step L2 E log (.expr abload .discard k actA [] (SemTestsVolatile.bmem (fixTy aBoolTy) [])) none .wrong :=
+    Step L2 E log (.expr abload .discard k actA [] (SemTestsVolatile.bmem (fixTy aBoolTy))) none .wrong :=
   .atomicUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ (fun h => by cases h)
     (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) abload_no_step rfl
 
 /-- `volatile _Atomic _Bool`, and a `seq_cst` load of it at block 0. -/
 def avBoolTy : QualType := .mk (.atomic (.int .bool) 1 1) { volatile := true } none
 
-def avbload : RExpr := .op (.atomicLoad (lv avBoolTy) .seqCst false) SemTestsVolatile.boolTy [.loc (.blk 0 0) []]
+def avbload : RExpr := .op (.atomicLoad (lv avBoolTy) .seqCst false) SemTestsVolatile.boolTy [.loc (.blk 0 0 .whole) []]
 
 theorem avbload_no_step :
-    ¬ ∃ ev r' m', AtomicVolStep L2 actA avbload (SemTestsVolatile.bmemAt 0x1002 (fixTy avBoolTy) [(0, 1)]) ev r' m' := by
+    ¬ ∃ ev r' m', AtomicVolStep L2 actA avbload (SemTestsVolatile.bmemAt 0x1002 (fixTy avBoolTy)) ev r' m' := by
   rintro ⟨ev, r', m', h⟩
   cases h with
   | load _ hs _ _ =>
     cases hs with
     | load _ hacc hl =>
-      rw [show atomicAccessOf L2.target (lv avBoolTy).ty = some (.bool, 1) from rfl] at hacc
+      rw [show atomicAccessOf L2.target (L2.enums actA.unit) (lv avBoolTy).ty = some (.bool, 1) from rfl] at hacc
       cases hacc
       cases hl with
       | mk hr hb hd =>
         cases hr
         simp only [SemTestsVolatile.bmemAt, SemTestsVolatile.bmem, Mem.update] at hb
         simp at hb; subst hb
-        change Mem.Decode (SemTestsVolatile.bmemAt 0x1002 (fixTy avBoolTy) [(0, 1)]) .bool [.frag (.blk 1 0) 0] _ _ at hd
+        change Mem.Decode (SemTestsVolatile.bmemAt 0x1002 (fixTy avBoolTy)) .bool [.frag (.blk 1 0 .whole) 0] _ _ at hd
         generalize hk : Chunk.bool = c at hd
         cases hd with
         | bool he hi hv =>
@@ -1481,7 +1489,7 @@ _Bool` holds a byte of a pointer to block 1, so its value depends on
 where block 1 is; placed at `0x1002`, the byte is 2, no `_Bool` value
 (6.2.6.1p5), so the `seq_cst` load, valid in its order, is undefined. -/
 theorem atomic_vol_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
-    Step L2 E log (.expr avbload .discard k actA [] (SemTestsVolatile.bmem (fixTy avBoolTy) [(0, 1)])) none .wrong :=
+    Step L2 E log (.expr avbload .discard k actA [] (SemTestsVolatile.bmem (fixTy avBoolTy))) none .wrong :=
   .atomicVolUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ rfl
     (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) avbload_no_step rfl
 
@@ -1491,7 +1499,7 @@ theorem atomic_vol_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
 atomic `va` at offset 4. -/
 def vaI2 : DeclTy := fixTy (fxArr vaIntTy 2)
 
-def vaload (o : MemOrder) : RExpr := .op (.atomicLoad (lv vaIntTy) o false) intTy [.loc (.blk 0 4) []]
+def vaload (o : MemOrder) : RExpr := .op (.atomicLoad (lv vaIntTy) o false) intTy [.loc (.blk 0 4 .whole) []]
 
 /-- A volatile atomic load is one step making the atomic access and the
 volatile event (`AtomicVolStep`, `Step.atomicVol`). -/
@@ -1506,12 +1514,12 @@ event, with the stored value, in one step, after which the object holds
 the value. -/
 theorem atomic_vol_store :
     ∃ m', AtomicVolStep SemTestsVolatile.L actA
-      (.op (.atomicStore (lv vaIntTy) vE .seqCst false) voidTy [.loc (.blk 0 4) [], .val (.int 5) []])
+      (.op (.atomicStore (lv vaIntTy) vE .seqCst false) voidTy [.loc (.blk 0 4 .whole) [], .val (.int 5) []])
       (SemTestsVolatile.mem 8 SemTestsVolatile.seven vaI2) (.vol true 20 (.mk 32 5)) (.val .void []) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 4 = [.int 5, .int 0, .int 0, .int 0] := by
   refine ⟨_, .store (b := 0) (off := 4) (base := 16) rfl
     (.store (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_nil_right _)
-      (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl rfl rfl))
+      (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl))
     (.known rfl rfl rfl) (.int rfl), ?_⟩
   intro blk' h
   simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
@@ -1535,13 +1543,13 @@ def ucTy (vol : Bool) : QualType := .mk (.int .uchar) { volatile := vol } none
 both cases: the volatile one reaches it through `void *`). -/
 def tasTy : DeclTy := SemTests.fixTy (SemTests.fxArr (SemTests.fxQ .uchar) 8)
 def tasR (vol : Bool) : RExpr :=
-  .op (.atomicExchange (lv (ucTy vol)) vE .relaxed false) (ucTy false) [.loc (.blk 0 4) [], .val (.int 1) []]
+  .op (.atomicExchange (lv (ucTy vol)) vE .relaxed false) (ucTy false) [.loc (.blk 0 4 .whole) [], .val (.int 1) []]
 
-theorem tas_resolve : (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy).Resolve (.blk 0 4) 1 1 0 4 :=
+theorem tas_resolve : (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy).Resolve (.blk 0 4 .whole) 1 1 0 4 :=
   .blk rfl rfl rfl (by simp [SemTestsVolatile.blk]) (SemTestsVolatile.aligned0 rfl rfl (by decide))
 
 theorem tas_decode :
-    Mem.Decode ((SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy).commit (.blk 0 4) true) (.int 1 false)
+    Mem.Decode ((SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy).commit (.blk 0 4 .whole) true) (.int 1 false)
       (Mem.getBytes (SemTestsVolatile.blk 8 SemTestsVolatile.seven tasTy) 4 1) (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy)
       (.int 7) :=
   .int (SemTestsVolatile.exposeInts _ [7]) rfl
@@ -1551,7 +1559,7 @@ theorem tas_atomicStep (vol : Bool) :
       (.access .relaxed 0 4 1 (some (.int 7)) (some (.int 1))) (.val (.int 7) []) m' ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 4 1 = [.int 1] := by
   refine ⟨_, .exchange (c := .int 1 false) (al := 1) (f₁ := []) (f₂ := []) (by cases vol <;> rfl)
-    (noConflict_nil_right _) ⟨.mk tas_resolve rfl tas_decode, .mk tas_resolve rfl rfl rfl⟩, ?_⟩
+    (noConflict_nil_right _) ⟨.mk tas_resolve rfl tas_decode, .mk tas_resolve rfl (by writable_bytes) rfl⟩, ?_⟩
   intro blk' h
   simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
   subst h
@@ -1570,7 +1578,7 @@ theorem tas_plain_steps (E : EnvSpec) (log : List Event) (k : Cont) :
 /-- The volatile form is an `AtomicVolRedex`: it has no silent step. It
 is an `AtomicRedex` too, so with no step it is undefined
 (`Step.atomicVolUB`). -/
-theorem tas_vol_redex : AtomicVolRedex (tasR true) ∧ AtomicRedex SemTestsVolatile.L.target (tasR true) :=
+theorem tas_vol_redex : AtomicVolRedex (tasR true) ∧ AtomicRedex SemTestsVolatile.L.target #[] (tasR true) :=
   ⟨rfl, by simp [AtomicRedex, tasR, RExpr.done], by simp [AtomicRedex, AtomicNodeIn, tasR]; rfl⟩
 
 /-- `__atomic_test_and_set((void *)&x, 0)`: the volatile exchange, one
@@ -1583,7 +1591,7 @@ theorem tas_void_steps (E : EnvSpec) (log : List Event) (k : Cont) :
   refine ⟨_, .atomicVol (SemTestsVolatile.noConflict_le1 _ (by decide)) .here
     (.exchange (b := 0) (off := 4) (base := 16) rfl
       (.exchange (c := .int 1 false) (al := 1) (f₁ := []) (f₂ := []) rfl
-        (noConflict_nil_right _) ⟨.mk tas_resolve rfl tas_decode, .mk tas_resolve rfl rfl rfl⟩)
+        (noConflict_nil_right _) ⟨.mk tas_resolve rfl tas_decode, .mk tas_resolve rfl (by writable_bytes) rfl⟩)
       (.known rfl rfl rfl) (.int rfl) (.int rfl)) rfl, ?_⟩
   intro blk' h
   simp only [Mem.update, Mem.commit, ↓reduceIte, Option.some.injEq] at h
@@ -1665,7 +1673,7 @@ theorem atomic_vol_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : 
         · cases h
   | call _ hc => cases hc
 
-def vastore : RExpr := .op (.atomicStore (lv vaIntTy) vE .seqCst false) voidTy [.loc (.blk 0 4) [], .val (.int 5) []]
+def vastore : RExpr := .op (.atomicStore (lv vaIntTy) vE .seqCst false) voidTy [.loc (.blk 0 4 .whole) [], .val (.int 5) []]
 
 /-- **Nor is a volatile atomic store:** it has no step to its value
 without its write event. -/
@@ -1915,7 +1923,7 @@ theorem reveal_alive {m m₁ : Mem} (h : Mem.RevealMore m m₁) {b : BlockId} {b
       · exact ih (by simp [Mem.update, hbb, hb]) ha
   | dead hr _ ih =>
     cases hr with
-    | @fresh b' _ _ a' hb₀ =>
+    | @fresh b' _ _ _ a' hb₀ =>
       by_cases hbb : b = b'
       · subst hbb; rw [hb] at hb₀; cases hb₀
         exact ih (blk := { blk with addr := some a' }) (by simp [Mem.update]) ha
@@ -1936,18 +1944,18 @@ theorem pend_pair_other {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont}
     (_ : Step L E log (.expr (.op plusNode intTy [.pend st (.val v []), .op n ty kids]) .discard k a stk m) none .wrong)
     (hst : st.rmw = true) (hk : ∀ k ∈ kids, (∃ w fp, k = .val w fp) ∨ ∃ p fp, k = .loc p fp)
     (halive : ∀ m₁, Mem.RevealMore m m₁ → ∃ blk, m₁.blocks st.blk = some blk ∧ blk.alive = true)
-    (hns : ¬ RedInSlice L.target (.op n ty kids))
-    (hvol : ¬ VolRedex L.target (.op n ty kids)) (hagg : ¬ AggNodeIn L.target (L.comps a.unit) n ty kids)
+    (hns : ¬ RedInSlice L.target (L.enums a.unit) (.op n ty kids))
+    (hvol : ¬ VolRedex L.target (L.enums a.unit) (.op n ty kids)) (hagg : ¬ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids)
     (hub : ∀ m, ¬ RedUB ⟨L, a⟩ (.op n ty kids) m) (hkc : ¬ KidsConflict (unseqKids n kids)) :
     let e₀ := RExpr.op plusNode intTy [.pend st (.val v []), .op n ty kids]
     e₀.rmwOpen = true ∧
-    (∀ {r r' e'}, Plug e₀ r r' e' → RedInSlice L.target r → (¬ ∃ r'' m', Red ⟨L, a⟩ r m r'' m') → False) ∧
+    (∀ {r r' e'}, Plug e₀ r r' e' → RedInSlice L.target (L.enums a.unit) r → (¬ ∃ r'' m', Red ⟨L, a⟩ r m r'' m') → False) ∧
     (∀ {r r' e'}, Plug e₀ r r' e' → RedUB ⟨L, a⟩ r m → False) ∧
     (∀ {n' ty' kids' r' e'}, Plug e₀ (.op n' ty' kids') r' e' → KidsConflict (unseqKids n' kids') → False) ∧
     (∀ {n' ty' kids' r' e'}, Plug e₀ (.op n' ty' kids') r' e' → (∀ k ∈ kids', k.done.isSome) →
-      AggNodeIn L.target (L.comps a.unit) n' ty' kids' → False) ∧
+      AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n' ty' kids' → False) ∧
     (∀ {xs body w ty cat loc e'}, Plug e₀ (.src (.mk (.stmtExpr xs body w) ty cat loc)) (.hole []) e' → False) ∧
-    (∀ {r r' e'}, Plug e₀ r r' e' → VolRedex L.target r → False) := by
+    (∀ {r r' e'}, Plug e₀ r r' e' → VolRedex L.target (L.enums a.unit) r → False) := by
   intro e₀
   refine ⟨by simp [e₀, RExpr.rmwOpen, rmwOpenList, heldRead, hst], ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro r r' e' hp hin hno
@@ -1961,25 +1969,25 @@ theorem pend_pair_other {L : Linked} {E : EnvSpec} {log : List Event} {k : Cont}
     rcases plug_pend_pair hk hp with rfl | rfl | rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩
     · cases hu
       all_goals first
-        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsChar _ _ _ _ _›; (cases ht <;> cases ha); done)
-        | (cases ‹BFRedex _ _›; done)
+        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsPick _ _ _ _ _ _ _›; (cases ht <;> cases ha); done)
+        | (cases ‹BFRedex _ _ _›; done)
         | simp_all [RedInSlice, RExpr.done, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs]
     · cases hu
       all_goals first
-        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsChar _ _ _ _ _›; (cases ht <;> cases ha); done)
+        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsPick _ _ _ _ _ _ _›; (cases ht <;> cases ha); done)
         | (have hrev := ‹Mem.RevealMore _ _›; have hno := ‹¬ ∃ _ _, Red _ (.pend _ _) _ _ _›
            obtain ⟨_, hb, ha⟩ := halive _ hrev
            exact hno ⟨_, _, .pendFire hb ha⟩)
-        | (cases ‹BFRedex _ _›; done)
+        | (cases ‹BFRedex _ _ _›; done)
         | simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
     · exact hub _ hu
     · cases hu
       all_goals first
-        | (cases ‹BFRedex _ _›; done)
+        | (cases ‹BFRedex _ _ _›; done)
         | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
     · cases hu
       all_goals first
-        | (cases ‹BFRedex _ _›; done)
+        | (cases ‹BFRedex _ _ _›; done)
         | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
   · intro n' ty' kids' r' e' hp hc
     rcases plug_pend_pair hk hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
@@ -2021,18 +2029,16 @@ theorem atomic_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : V
   intro h
   obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
-    (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
+    (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     exact h3 hp hc
   all_goals try (case alloca hp _ =>
     obtain ⟨_, hp⟩ := plugRet_plug hp
-    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
-  all_goals try (case allocaUB hp _ _ =>
     rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
@@ -2048,7 +2054,7 @@ which cannot be made, does not make the expression undefined until the
 store is made. -/
 theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val) :
     ¬ Step L2 E log (.expr (.op plusNode intTy [.pend stInc (.val v []),
-        .op callNodeI intTy [.val (.ptr (.blk 9 0)) [], .val (.int 40) [], .val (.int 2) []]]) .discard k actA []
+        .op callNodeI intTy [.val (.ptr (.blk 9 0 .whole)) [], .val (.int 40) [], .val (.int 2) []]]) .discard k actA []
       (aMem 5 0)) none .wrong :=
   by
   intro h
@@ -2056,20 +2062,18 @@ theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val
     (by simp [RedInSlice, NodeInSlice, RExpr.done, callNodeI]) (by simp [VolRedex, callNodeI])
     (by simp [AggNodeIn, callNodeI])
     (fun _ h => by
-      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, callNodeI, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
+      cases h <;> first | (cases ‹BFRedex _ _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, callNodeI, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, hc⟩ => by
       rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     exact h3 hp hc
   all_goals try (case alloca hp _ =>
     obtain ⟨_, hp⟩ := plugRet_plug hp
-    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
-  all_goals try (case allocaUB hp _ _ =>
     rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
@@ -2090,18 +2094,16 @@ theorem atomic_vol_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v
   obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) (fun _ h => reveal_alive h (b := 0) rfl rfl)
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by
-      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
+      cases h <;> first | (cases ‹BFRedex _ _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     exact h3 hp hc
   all_goals try (case alloca hp _ =>
     obtain ⟨_, hp⟩ := plugRet_plug hp
-    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
-  all_goals try (case allocaUB hp _ _ =>
     rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
@@ -2122,20 +2124,18 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
   obtain ⟨hrw, h1, h2, h3, h4, h5, h6⟩ := pend_pair_other h rfl (by simp) aMem_alive
     (by simp [RedInSlice, NodeInSlice, RExpr.done]) (by simp [VolRedex]) (by simp [AggNodeIn])
     (fun _ h => by
-      cases h <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
+      cases h <;> first | (cases ‹BFRedex _ _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, hc⟩ => by
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     exact h3 hp hc
   all_goals try (case alloca hp _ =>
     obtain ⟨_, hp⟩ := plugRet_plug hp
-    rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
-  all_goals try (case allocaUB hp _ _ =>
     rcases plug_pend_pair (by simp) hp with h | h | h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h)
   all_goals first
     | exact h1 ‹_› ‹_› ‹_›
@@ -2173,10 +2173,10 @@ theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v 
     fun _ h => let ⟨_, hb, ha⟩ := hm; reveal_alive h hb ha
   intro h
   cases h
-  case call | callUB | callPreUB | atomicUB | atomicVolUB | atomicUBSome | stmtExprUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | stmtExprUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprUB =>
-    have hp := ‹Plug _ _ _ _›; have hin := ‹RedInSlice _ _›; have hno := ‹¬ ∃ _ _, Red _ _ _ _ _›
+    have hp := ‹Plug _ _ _ _›; have hin := ‹RedInSlice _ _ _›; have hno := ‹¬ ∃ _ _, Red _ _ _ _ _›
     rcases hpos hp with rfl | rfl | rfl | rfl
     · simp [RedInSlice, RExpr.done] at hin
     · obtain ⟨_, hb, ha⟩ := halive m .refl; exact hno ⟨_, _, .pendFire hb ha⟩
@@ -2187,21 +2187,21 @@ theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v 
     rcases hpos hp with rfl | rfl | rfl | rfl
     · cases hu
       all_goals first
-        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsChar _ _ _ _ _›; (cases ht <;> cases ha); done)
-        | (cases ‹BFRedex _ _›; done)
+        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsPick _ _ _ _ _ _ _›; (cases ht <;> cases ha); done)
+        | (cases ‹BFRedex _ _ _›; done)
         | simp_all [RedInSlice, RExpr.done, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs]
     · cases hu
       all_goals first
-        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsChar _ _ _ _ _›; (cases ht <;> cases ha); done)
+        | (obtain ⟨_, _, _, _, ht, ha, -⟩ := ‹RedReadsPick _ _ _ _ _ _ _›; (cases ht <;> cases ha); done)
         | (have hrev := ‹Mem.RevealMore _ _›; have hno := ‹¬ ∃ _ _, Red _ (.pend _ _) _ _ _›
            obtain ⟨_, hb, ha⟩ := halive _ hrev
            exact hno ⟨_, _, .pendFire hb ha⟩)
-        | (cases ‹BFRedex _ _›; done)
+        | (cases ‹BFRedex _ _ _›; done)
         | simp_all [NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
-    · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
-    · cases hu <;> first | (cases ‹BFRedex _ _›; done) | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
-  case allocaUB hp _ _ =>
-    rcases hpos hp with h | h | h | h <;> cases h
+    · cases hu <;> first | (cases ‹BFRedex _ _ _›; done) | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
+    · cases hu <;> first | (cases ‹BFRedex _ _ _›; done) | simp_all [RedInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done]
+  case allocaUB =>
+    rcases hpos ‹Plug _ _ _ _› with h | h | h | h <;> cases h
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
     rcases hpos hp with h | h | h | h <;> cases h
@@ -2213,7 +2213,7 @@ theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v 
     rcases hpos hp with h | h | h | h <;> cases h
     simp [RExpr.done] at hd
   case volUB =>
-    have hp := ‹Plug _ _ _ _›; have hv := ‹VolRedex _ _›
+    have hp := ‹Plug _ _ _ _›; have hv := ‹VolRedex _ _ _›
     rcases hpos hp with rfl | rfl | rfl | rfl <;> simp [VolRedex, plusNode] at hv
 
 def LG : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitG] }
@@ -2222,7 +2222,7 @@ def actG : Act := Act.start 0 (fd "main" .external .external (some gMainBody)) g
 
 def gFn : Block := blk0 .untyped 1 1 (.function (some 0) "g") .unit none false
 
-def mG : Mem := { blocks := fun b => if b = 2 then some gFn else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mG : Mem := { blocks := fun b => if b = 2 then some gFn else none, next := 5, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mG_small : Small mG := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -2234,15 +2234,15 @@ theorem mG_small : Small mG := by
 def callG : ExprNode := .call (ex (.var (.global "g"))) #[ex (.intConst 1)] gTy false
 
 theorem call_atomic_param (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    ∃ a' m' bs, Step LG E log (.expr (.op callG intTy [.val (.ptr (.blk 2 0)) [], .val (.int 1) []]) c k actG stk mG)
+    ∃ a' m' bs, Step LG E log (.expr (.op callG intTy [.val (.ptr (.blk 2 0 .whole)) [], .val (.int 1) []]) c k actG stk mG)
       none (.stmt gBody.body (.endBlock bs .stop) a' (.internal (.hole []) c k actG :: stk) m') ∧
       a'.locals "x" = some 5 ∧ bs = [5] := by
   have h₁ := small_alloc mG 4 4 (LG.declTy 0 aIntTy) mG_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise (mG.alloc 4 4 (LG.declTy 0 aIntTy) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
-      ((mG.alloc 4 4 (LG.declTy 0 aIntTy) [] (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (LG.declTy 0 aIntTy)) 0 ((bytesOfInt 4 1).map .int))) :=
+  have hs₁ : Mem.Initialise (mG.alloc 4 4 (LG.declTy 0 aIntTy) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0 .whole) (.int 1) 5 0
+      ((mG.alloc 4 4 (LG.declTy 0 aIntTy) (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (LG.declTy 0 aIntTy)) 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial)
-    (.internal (p := .blk 2 0) (b := 2) (u := 0) (sym := "g") .here rfl (noConflict_empty [[], []] (by simp)) rfl rfl
+    (.internal (p := .blk 2 0 .whole) (b := 2) (u := 0) (sym := "g") .here rfl (noConflict_empty [[], []] (by simp)) rfl rfl
       rfl rfl rfl rfl (Linked.compatTy_none (by decide))
       (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
       (.cons (v := .int 1) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁ .nil)) rfl,
@@ -2280,12 +2280,12 @@ touches (`CallStep.internal`). Only a call or return across the
 environment boundary passes an ABI value, so only those are outside
 the domain (`noAbiTy`, `atomic_ldbl64`). -/
 theorem call_atomic_ldbl64_param (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    ∃ a' m' bs, Step LLd E log (.expr (.op callLd intTy [.val (.ptr (.blk 2 0)) [], .val (.f64 0) []]) c k actG stk mLd)
+    ∃ a' m' bs, Step LLd E log (.expr (.op callLd intTy [.val (.ptr (.blk 2 0 .whole)) [], .val (.f64 0) []]) c k actG stk mLd)
       none (.stmt ldBody.body (.endBlock bs .stop) a' (.internal (.hole []) c k actG :: stk) m') ∧
       a'.locals "x" = some 5 ∧ bs = [5] := by
   have h₁ := small_alloc mLd 8 8 (LLd.declTy 0 aLdTy) mLd_small (by decide) (by decide) (by decide)
   refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial)
-    (.internal (p := .blk 2 0) (b := 2) (u := 0) (sym := "h") .here rfl (noConflict_empty [[], []] (by simp)) rfl rfl
+    (.internal (p := .blk 2 0 .whole) (b := 2) (u := 0) (sym := "h") .here rfl (noConflict_empty [[], []] (by simp)) rfl rfl
       rfl rfl rfl rfl (Linked.compatTy_none (by decide))
       (.cons (.inl (Linked.compatTy_none rfl)) .nil) (by simp [Passable, Val.Indet]) rfl
       (.cons (v := .f64 0) rfl rfl ⟨_, small_consistent _ h₁⟩
@@ -2325,10 +2325,9 @@ theorem ext_atomic_struct_ret (m : Mem) :
 __val; }`) has no size, so a program that uses an `atomic_flag` object,
 even one the environment defines (an external declaration), does not
 link (`Linked.WF.objTypes`: `DeclTypeOK`). -/
-theorem atomic_flag_decl_not_ok (cs : Array Composite) : ¬ DeclTypeOK T cs (.atomic (.composite 0) 1 1) := by
-  rintro (h | ⟨e, he, -⟩)
-  · simp [objSize, scalarSize, atomicScalarOk] at h
-  · cases he
+theorem atomic_flag_decl_not_ok (cs : Array Composite) (es : Array EnumInfo) : ¬ DeclTypeOK T cs es (.atomic (.composite 0) 1 1) := by
+  intro h
+  simp [DeclTypeOK, objSize, scalarSize, atomicScalarOk] at h
 
 /-- A callback into `int g(_Atomic int x)` (its block, 3, shared at 64):
 the environment passes a 32-bit `int` (`Step.callIn` reads it as the
@@ -2340,7 +2339,7 @@ violation (`EnvViolation`); a 64-bit argument does not have the shape
 not even a violation. -/
 def gShared : Block := blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 64) true
 
-def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mGs : Mem := { blocks := fun b => if b = 3 then some gShared else none, next := 5, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- `SemTestsR1.Small`, but a block may be revealed at the placement
 `small_consistent` uses (`16 * (b + 1)`). -/
@@ -2372,7 +2371,7 @@ theorem callIn_atomic_param (log : List Event) :
     ¬ EnvViolation LG {} log [] mGs (.callIn 64 [.mk 64 1] [] 0 0) := by
   have ht : CallInTarget LG mGs 64 0 { fd "g" .external .external (some gBody) with type := gTy } gBody :=
     ⟨3, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have h₁ : SmallAt (mGs.alloc 4 4 (LG.declTy 0 aIntTy) [] (.object true) .unit false).1 := by
+  have h₁ : SmallAt (mGs.alloc 4 4 (LG.declTy 0 aIntTy) (.object true) .unit false).1 := by
     refine ⟨fun b blk hb => ?_, rfl⟩
     simp only [Mem.alloc, Mem.update, mGs] at hb
     by_cases h5 : b = 5
@@ -2382,8 +2381,8 @@ theorem callIn_atomic_param (log : List Event) :
       · subst h3; simp only [h5, ↓reduceIte, Option.some.injEq] at hb; subst hb
         exact ⟨by decide, by decide, by decide, .inr rfl⟩
       · simp [h5, h3] at hb
-  have hs₁ : Mem.Initialise (mGs.alloc 4 4 (LG.declTy 0 aIntTy) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
-      ((mGs.alloc 4 4 (LG.declTy 0 aIntTy) [] (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (LG.declTy 0 aIntTy)) 0 ((bytesOfInt 4 1).map .int))) :=
+  have hs₁ : Mem.Initialise (mGs.alloc 4 4 (LG.declTy 0 aIntTy) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0 .whole) (.int 1) 5 0
+      ((mGs.alloc 4 4 (LG.declTy 0 aIntTy) (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (LG.declTy 0 aIntTy)) 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have hg : ∀ u d body, CallInTarget LG mGs 64 u d body → u = 0 ∧ body = gBody := by
     rintro u d body ⟨b, blk, f, hb, -, -, -, hk, hd, -⟩
@@ -2443,7 +2442,7 @@ theorem callInVol_atomic_param (log : List Event) :
       (.stmt (volEntry gvBody) (.endBlock bs .stop) a' [] m') ∧ a'.locals "x" = some 5 := by
   have ht : CallInTarget LGv mGs 64 0 { fd "g" .external .external (some gvBody) with type := gvTy } gvBody :=
     ⟨3, _, "g", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
-  have h₁ : SmallAt (mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) [(0, 4)] (.object true) .unit false).1 := by
+  have h₁ : SmallAt (mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) (.object true) .unit false).1 := by
     refine ⟨fun b blk hb => ?_, rfl⟩
     simp only [Mem.alloc, Mem.update, mGs] at hb
     by_cases h5 : b = 5
@@ -2453,8 +2452,8 @@ theorem callInVol_atomic_param (log : List Event) :
       · subst h3; simp only [h5, ↓reduceIte, Option.some.injEq] at hb; subst hb
         exact ⟨by decide, by decide, by decide, .inr rfl⟩
       · simp [h5, h3] at hb
-  have hs₁ : Mem.Initialise (mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) [(0, 4)] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int 1) 5 0
-      ((mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) [(0, 4)] (.object true) .unit false).1.update 5 (Mem.setBytes { parBlk 1 (LGv.declTy 0 vaIntTy) with volatile := [(0, 4)] } 0 ((bytesOfInt 4 1).map .int))) :=
+  have hs₁ : Mem.Initialise (mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0 .whole) (.int 1) 5 0
+      ((mGs.alloc 4 4 (LGv.declTy 0 vaIntTy) (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (LGv.declTy 0 vaIntTy)) 0 ((bytesOfInt 4 1).map .int))) :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   exact ⟨_, _, _, .callInVol trivial ht (by decide) .nil
     (.scalar rfl (.cons (.int (k := .int) (n := 4) (by decide) rfl rfl) .nil)) rfl
@@ -2463,7 +2462,7 @@ theorem callInVol_atomic_param (log : List Event) :
 /-- `mGs` with a live announced buffer at `0x7f00` (block 4). -/
 def gsBuf : Block :=
   { size := 16, align := 1, contents := fun _ => .undef, alive := true, addr := some 0x7f00, exposed := true,
-    born := 0, died := none, shared := true, owner := .envHeap, volatile := [], kind := .object true, ty := .unknown }
+    born := 0, died := none, shared := true, owner := .envHeap, kind := .object true, ty := .unknown }
 
 def mGsBuf : Mem := { mGs with blocks := fun b => if b = 4 then some gsBuf else mGs.blocks b }
 
@@ -2509,8 +2508,11 @@ declared `_Atomic int`) returns a 32-bit `int` (`Step.extRet`, through
 `OfAbiRet` of `CType.nonAtomic`). -/
 theorem ext_atomic_ret (log : List Event) (c : ExprCont) (k : Cont) (a : Act) (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LG {} log (.wait [.pending "g" [] [] aIntTy (.hole []) c k a] m) (some (.extRet (some (.mk 32 7)) []))
-      (.expr (.val (.int 7) []) c k a [] m) :=
-  .extRet trivial .nil (.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
+      (.expr (.val (.int 7) []) c k { a with outDest := none } [] m.popView) :=
+  .extRet trivial .nil (by
+    unfold ExtRetVal
+    rw [if_neg (by rw [show retInMem LG.target (LG.comps a.unit) (LG.enums a.unit) aIntTy.ty = false from rfl]; decide)]
+    exact .val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
 
 /-- ... and so is a result returned to the environment: a function
 `_Atomic int k(void)` returns 7 as a 32-bit `int` (`Step.retOut`,
@@ -2522,6 +2524,7 @@ theorem retOut_atomic (log : List Event) :
     Step LG {} log (.ret (.int 7) .stop actK [] Mem.empty) (some (.retOut (some (.mk 32 7)) (fun _ => none))) (.wait [] Mem.empty.recordRet) :=
   .retOut (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    (.done fun _ ⟨_, _, _, _, _, ⟨hb, _⟩, _⟩ => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.freeAll, Mem.empty] at hb
 
 /-- An atomic floating type is floating (`isFltTy`), and an `_Atomic
@@ -2554,9 +2557,9 @@ theorem buffer_forms_outside (o : MemOrder) (weak wb : Bool) :
     kidsOf (.atomicLoad (lv aIntTy) o true) = none ∧ kidsOf (.atomicStore (lv aIntTy) vE o true) = none ∧
     kidsOf (.atomicExchange (lv aIntTy) vE o true) = none ∧
     kidsOf (.atomicCompareExchange (lv aIntTy) (lv intTy) vE weak o o true wb) = none ∧
-    ¬ AtomicNodeIn T (.atomicLoad (lv aIntTy) o true) ∧ ¬ AtomicNodeIn T (.atomicStore (lv aIntTy) vE o true) ∧
-    ¬ AtomicNodeIn T (.atomicExchange (lv aIntTy) vE o true) ∧
-    ¬ AtomicNodeIn T (.atomicCompareExchange (lv aIntTy) (lv intTy) vE weak o o true wb) := by
+    ¬ AtomicNodeIn T #[] (.atomicLoad (lv aIntTy) o true) ∧ ¬ AtomicNodeIn T #[] (.atomicStore (lv aIntTy) vE o true) ∧
+    ¬ AtomicNodeIn T #[] (.atomicExchange (lv aIntTy) vE o true) ∧
+    ¬ AtomicNodeIn T #[] (.atomicCompareExchange (lv aIntTy) (lv intTy) vE weak o o true wb) := by
   refine ⟨rfl, rfl, rfl, rfl, ?_, ?_, ?_, ?_⟩ <;> simp [AtomicNodeIn]
 
 /-- Outside the semantics (not `AtomicRedex`, so stuck, not undefined):
@@ -2565,16 +2568,16 @@ exchange has a step, `tas_void_steps`); an
 object that is not lock-free (a misaligned `long`, an `__int128`); GCC's
 `x += p` on an atomic integer. -/
 theorem stuck_outside :
-    ¬ AtomicRedex T (rmwR addOp false 1 vaIntTy) ∧
-    ¬ AtomicRedex T (.op (.atomicCompareExchange (lv vaIntTy) (lv intTy) vE false .seqCst .seqCst false false) intTy
-        [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.int 1) []]) ∧
-    ¬ AtomicRedex T (.op (.atomicCompareExchange (lv aIntTy) (lv (.mk (.int .int) { volatile := true } none)) vE
-        false .seqCst .seqCst false false) intTy [.loc (.blk 0 0) [], .loc (.blk 1 0) [], .val (.int 1) []]) ∧
-    ¬ AtomicRedex T (loadR .seqCst [] (.mk (.atomic (.int .long) 8 4) {} none)) ∧
-    ¬ AtomicRedex T (loadR .seqCst [] (.mk (.atomic (.int .int128) 16 16) {} none)) ∧
-    ¬ AtomicRedex T (rmwR (.intPtrAdd 4 .pointerToInt) false 1) ∧
+    ¬ AtomicRedex T #[] (rmwR addOp false 1 vaIntTy) ∧
+    ¬ AtomicRedex T #[] (.op (.atomicCompareExchange (lv vaIntTy) (lv intTy) vE false .seqCst .seqCst false false) intTy
+        [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val (.int 1) []]) ∧
+    ¬ AtomicRedex T #[] (.op (.atomicCompareExchange (lv aIntTy) (lv (.mk (.int .int) { volatile := true } none)) vE
+        false .seqCst .seqCst false false) intTy [.loc (.blk 0 0 .whole) [], .loc (.blk 1 0 .whole) [], .val (.int 1) []]) ∧
+    ¬ AtomicRedex T #[] (loadR .seqCst [] (.mk (.atomic (.int .long) 8 4) {} none)) ∧
+    ¬ AtomicRedex T #[] (loadR .seqCst [] (.mk (.atomic (.int .int128) 16 16) {} none)) ∧
+    ¬ AtomicRedex T #[] (rmwR (.intPtrAdd 4 .pointerToInt) false 1) ∧
     -- Operands not evaluated yet: not a redex.
-    ¬ AtomicRedex T (.op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.src (lv aIntTy)]) := by
+    ¬ AtomicRedex T #[] (.op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.src (lv aIntTy)]) := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   rotate_left 6
   · rintro ⟨h, -⟩; simp [RExpr.done] at h
@@ -2659,10 +2662,10 @@ def callAF (a : Ast.Expr) : ExprNode :=
   .call (SemTestsVarargs.exI (.var (.global "f"))) #[SemTestsVarargs.exI (.intConst 1), a] fVA false
 
 def mAN : Mem :=
-  ((SemTestsVarargs.mF.alloc 4 4 (LAV.declTy 0 aIntTy) [] (localKind aIntTy) .unit false).1.commit (.blk 1 0) true).update 1
-    (Mem.setBytes { SemTestsVarargs.nBlk with kind := localKind aIntTy, ty := LAV.declTy 0 aIntTy } 0 ((bytesOfInt 4 (convInt T .int 1)).map .int))
+  ((SemTestsVarargs.mF.alloc 4 4 (LAV.declTy 0 aIntTy) (.object true) .unit false).1.commit (.blk 1 0 .whole) true).update 1
+    (Mem.setBytes { SemTestsVarargs.nBlk with kind := .object true, ty := LAV.declTy 0 aIntTy } 0 ((bytesOfInt 4 (convInt T .int 1)).map .int))
 
-def mAE : Mem := ((mAN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1.vaInstall 2 3 SemTestsVarargs.layF
+def mAE : Mem := ((mAN.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc 1 16 .untyped (.object true) .unit false).1.vaInstall 2 3 SemTestsVarargs.layF
 
 /-- **A variadic call enters a definition with an atomic named
 parameter** (`CallStep.internalVa`): `f(1, 5)` for `int f(_Atomic int
@@ -2672,18 +2675,18 @@ parameters are matched (`ArgsOK`) and laid out (`vaFixed`) as their
 unqualified types (`CType.nonAtomic`). -/
 theorem call_va_atomic_param (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     ∃ s k' a' stk', CallStep LAV E log (.op (callAF (SemTestsVarargs.exI (.intConst 5))) intTy
-        [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []]) c k SemTestsVarargs.actNo stk
+        [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.int 5) []]) c k SemTestsVarargs.actNo stk
         SemTestsVarargs.mF none (.stmt s k' a' stk' mAE) ∧
       a'.va = some ⟨2, 3, 8, vaGpEnd, 0⟩ := by
-  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 (LAV.declTy 0 aIntTy) [] (localKind aIntTy) .unit false).1 ∨
-      m = ((mAN.alloc vaRegSaveSize 16 .untyped [] (.object true) .unit false).1.alloc 1 16 .untyped [] (.object true) .unit false).1 → ∀ b, 4 ≤ b → m.blocks b = none := by
+  have hout : ∀ (m : Mem), m = (SemTestsVarargs.mF.alloc 4 4 (LAV.declTy 0 aIntTy) (.object true) .unit false).1 ∨
+      m = ((mAN.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc 1 16 .untyped (.object true) .unit false).1 → ∀ b, 4 ≤ b → m.blocks b = none := by
     rintro m (rfl | rfl) b hb <;>
     · have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
       have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
       have h₂ : b ≠ 2 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 2 by omega) b hb
       have h₃ : b ≠ 3 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 3 by omega) b hb
       simp [Mem.alloc, Mem.update, mAN, SemTestsVarargs.mF, Mem.commit, h₀, h₁, h₂, h₃]
-  refine ⟨_, _, _, _, .internalVa (p := .blk 0 0) (b := 0) (u := 0) (sym := "f") (d := fdVA) (body := bodyVA)
+  refine ⟨_, _, _, _, .internalVa (p := .blk 0 0 .whole) (b := 0) (u := 0) (sym := "f") (d := fdVA) (body := bodyVA)
     (gp := 8) (o := 0) (lay := SemTestsVarargs.layF) (osz := 0) (m' := mAN)
     .here rfl (SemTestsVarargs.noConflict_nil3) rfl rfl rfl rfl rfl rfl (fun _ h => nomatch h)
     (Linked.compatTy_none (by decide))
@@ -2694,7 +2697,7 @@ theorem call_va_atomic_param (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
     rfl rfl ⟨_, SemTestsVarargs.consistent_fin _ 4 (by decide) rfl (hout _ (.inr rfl)) (by decide)⟩ rfl, rfl⟩
 
 theorem bind_aN : ∃ a' bs, BindParams LAV (Act.start 0 fdVA bodyVA) SemTestsVarargs.mF bodyVA.params.toList [.int 1] a' mAN bs := by
-  have hout : ∀ b, 4 ≤ b → (SemTestsVarargs.mF.alloc 4 4 (LAV.declTy 0 aIntTy) [] (localKind aIntTy) .unit false).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (SemTestsVarargs.mF.alloc 4 4 (LAV.declTy 0 aIntTy) (.object true) .unit false).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -2709,12 +2712,12 @@ parameters are matched as their unqualified types (`CType.nonAtomic`). -/
 theorem call_va_atomic_long_double_out :
     VaCallOut LAV 0 SemTestsVarargs.mF
       #[SemTestsVarargs.exI (.intConst 1), .mk (.intConst 0) SemTestsVarargs.ldblTy .rvalue default] fVA
-      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] :=
-  ⟨_, _, _, _, _, 0, "f", fdVA, bodyVA, rfl, SemTestsVarargs.noConflict_nil3, rfl, rfl, rfl,
+      [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.f64 0x4000000000000000) []] :=
+  ⟨_, _, _, _, _, _, 0, "f", fdVA, bodyVA, rfl, SemTestsVarargs.noConflict_nil3, rfl, rfl, rfl,
     by simp [Passable, Val.Indet], rfl, rfl, rfl, Linked.compatTy_none (by decide),
     .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     let ⟨a', bs, h⟩ := bind_aN; ⟨a', mAN, bs, h⟩,
-    .inr (.inl fun _ _ _ _ => rfl)⟩
+    .inr (.inr (.inl (by decide)))⟩
 
 /-- **A variadic call to a definition with an atomic named parameter
 and laid-out arguments is not outside the domain** (`VaCallOut`):
@@ -2724,8 +2727,8 @@ its unqualified type (`vaFixed` of `CType.nonAtomic`), so the variadic
 `int` has a layout. -/
 theorem call_va_atomic_not_out :
     ¬ VaCallOut LAV 0 SemTestsVarargs.mF #[SemTestsVarargs.exI (.intConst 1), SemTestsVarargs.exI (.intConst 5)] fVA
-      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []] := by
-  rintro ⟨_, vs, _, _, _, _, _, d, body, hk, -, hn, hb, -, -, hkd, hd, -, -, -, -, hor⟩
+      [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.int 5) []] := by
+  rintro ⟨_, vs, _, _, _, _, _, _, d, body, hk, -, hn, hb, -, -, hkd, hd, -, -, -, -, hor⟩
   cases hk
   simp [SemTestsVarargs.mF, Mem.norm] at hn hb
   obtain ⟨rfl, rfl⟩ := hb
@@ -2734,9 +2737,10 @@ theorem call_va_atomic_not_out :
   have hf : LAV.funDefIn 0 "f" = some (fdVA, bodyVA) := rfl
   rw [hf] at hd
   cases hd
-  rcases hor with ⟨c, hc⟩ | hl | hv
+  rcases hor with ⟨c, hc⟩ | hl | ht | hv
   · cases hc
-  · exact absurd (hl 8 48 0 rfl) (by decide)
+  · cases hl
+  · revert ht; decide
   · exact hv rfl
 
 /-- `_Atomic(struct S) f(int n, ...)`, as `SemTestsVarargs.fS` with an
@@ -2757,7 +2761,7 @@ theorem compat_fSA : LVSA.CompatTy 0 0 (.function fSA) (.function fSA) :=
 
 theorem bind_nSA : ∃ a' m' bs, BindParams LVSA (Act.start 0 fdSA SemTestsVarargs.bodyV) SemTestsVarargs.mF
     SemTestsVarargs.bodyV.params.toList [.int 1] a' m' bs := by
-  have hout : ∀ b, 4 ≤ b → (SemTestsVarargs.mF.alloc 4 4 (LVSA.declTy 0 intTy) [] (localKind intTy) .unit false).1.blocks b = none := by
+  have hout : ∀ b, 4 ≤ b → (SemTestsVarargs.mF.alloc 4 4 (LVSA.declTy 0 intTy) (.object true) .unit false).1.blocks b = none := by
     intro b hb
     have h₀ : b ≠ 0 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 0 by omega) b hb
     have h₁ : b ≠ 1 := (fun x : Nat => fun (_ : 4 ≤ x) => show x ≠ 1 by omega) b hb
@@ -2774,8 +2778,8 @@ model, and the result type is read through `_Atomic`
 (`SemTestsVarargs.call_va_no_struct_ret`). -/
 theorem call_va_atomic_struct_ret_out :
     VaCallOut LVSA 0 SemTestsVarargs.mF #[SemTestsVarargs.exI (.intConst 1), SemTestsVarargs.exI (.intConst 5)] fSA
-      [.val (.ptr (.blk 0 0)) [], .val (.int 1) [], .val (.int 5) []] :=
-  ⟨_, _, _, _, _, 0, "f", fdSA, SemTestsVarargs.bodyV, rfl, SemTestsVarargs.noConflict_nil3, rfl, rfl, rfl,
+      [.val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) [], .val (.int 5) []] :=
+  ⟨_, _, _, _, _, _, 0, "f", fdSA, SemTestsVarargs.bodyV, rfl, SemTestsVarargs.noConflict_nil3, rfl, rfl, rfl,
     by simp [Passable, Val.Indet], rfl, rfl, rfl, compat_fSA, .cons (.inl (Linked.compatTy_none rfl)) (.extra rfl),
     bind_nSA, .inl ⟨0, rfl⟩⟩
 

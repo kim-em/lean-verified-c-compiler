@@ -188,6 +188,15 @@ def raises(f):
     return False
 
 
+def raises_with(f, msg):
+    """`f` raises a ValueError whose message is `msg`."""
+    try:
+        f()
+    except ValueError as e:
+        return str(e) == msg
+    return False
+
+
 def main():
     d = tempfile.mkdtemp(prefix="harness-test-", dir=os.environ.get("TMPDIR"))
     try:
@@ -254,7 +263,7 @@ def run(d):
     # because its deliberately bad program fails.
     trap = [("trap-asan-ubsan", ["gcc", "-O0", "-fsanitize=signed-integer-overflow",
                                  "-fsanitize-undefined-trap-on-error"])]
-    # Without $DIFFTEST_SANITIZERS (hosted CI sets it), which would drop
+    # Without $DIFFTEST_SANITIZERS (nightly.yml's long job sets it), which would drop
     # the synthetic candidate before its probe.
     saved = os.environ.pop("DIFFTEST_SANITIZERS", None)
     try:
@@ -294,6 +303,41 @@ def run(d):
     t("classify: executables that cannot be started are launch-fail, not agree", c == "launch-fail")
     t("classify: the same program, run normally, agrees",
       difftest.classify(src, cfg, os.path.join(d, "w-ok"))["class"] == "agree")
+    # The delivery the non-PIE link guard refuses: a refusal, kept with its
+    # status and code in the exported result, not cut-deliver-fail; a
+    # refusal that leaves an executable behind, or another delivery
+    # failure, is cut-deliver-fail.
+    nopie_line = ("lean-cc: prog.c:2:3: the address of 'f', a function with external linkage no lean-cc C unit of the "
+                  "link defines, taken by a unit linked into a non-PIE executable (-no-pie), is outside the verified "
+                  "subset (x) [driver.fn-addr-nopie]")
+    def deliver_cut(name, body):
+        return script(d, name, 'case " $* " in *" -c "*) exec gcc "$@";; esac\n'
+                      'o=; prev=; for a in "$@"; do [ "$prev" = -o ] && o=$a; prev=$a; done\n' + body)
+    cfg_d = {n: difftest.Config([deliver_cut("cut-deliver-" + n, b)], gen_slice.parse_features(""), "small", 10, [], None, d)
+             for n, b in (("refused", "echo " + shlex.quote(nopie_line) + " >&2; exit 1\n"),
+                          ("refused-left", ': > "$o" && [ -e "$o" ] || exit 7\necho ' + shlex.quote(nopie_line)
+                           + " >&2; exit 1\n"),
+                          ("failed", "echo 'lean-cc: x: something else' >&2; exit 1\n"))}
+    r_d = {n: difftest.classify(src, c_, os.path.join(d, "w-deliver-" + n)) for n, c_ in cfg_d.items()}
+    t("classify: a delivery the non-PIE link guard refuses is a refusal, kept in the export; one that leaves an "
+      "executable, or another delivery failure, is cut-deliver-fail",
+      r_d["refused"]["class"] == "agree" and r_d["refused"]["cut_deliver_refused"]["status"] == 1
+      and difftest.redact({"corpus": "c", **r_d["refused"]})["deliver_refused"] == "driver.fn-addr-nopie"
+      and difftest.redact({"corpus": "c", **r_d["refused"]})["statuses"].get("cut_deliver_refused") == 1
+      and difftest.selected_entry(difftest.redact({"corpus": "c", **r_d["refused"]}))["deliver_refused"]
+      == "driver.fn-addr-nopie"
+      and "deliver_refused" not in difftest.selected_entry(difftest.redact({"corpus": "c", **r_d["failed"]}))
+      and r_d["refused-left"]["class"] == "cut-deliver-fail" and r_d["refused-left"]["cut_deliver"]["status"] == 1
+      and os.path.exists(os.path.join(d, "w-deliver-refused-left", "cut-delivered"))
+      and r_d["failed"]["class"] == "cut-deliver-fail")
+    split_ = nopie_line.replace("lean-cc: prog.c:2:3: ", "lean-cc: gen\npart.c:2:3: ", 1)
+    panic_name = nopie_line.replace("lean-cc: prog.c:2:3: ", "lean-cc: gen\nPANIC: part.c:2:3: ", 1)
+    t("deliver_refusal: a refusal whose location holds a newline (a crash-like one too) is one record; a crash "
+      "before or after it is not a refusal",
+      difftest.deliver_refusal(1, split_.encode()) and difftest.deliver_refusal(1, panic_name.encode())
+      and not difftest.deliver_refusal(0, nopie_line.encode())
+      and not difftest.deliver_refusal(1, (nopie_line + "\nPANIC at X.y X:1:2: z").encode())
+      and not difftest.deliver_refusal(1, ("PANIC at X.y X:1:2: z\n" + nopie_line).encode()))
 
     # --- The refusal texts the harness matches are lean-cc's.
     fe = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "Driver", "Frontend.lean")).read()
@@ -367,6 +411,15 @@ def run(d):
       harness.slice_check([chk], good, exempt=("cpp.error",))[0] == "in")
     t("slice check: a checker that cannot be started is a checker error",
       harness.slice_check([os.path.join(d, "missing")], good)[0] == "error")
+    # The check runs in the compiles' code model (harness.CODE_MODEL_CC),
+    # not the checker's default: a checker that defaults to PIE, and
+    # rejects only under -fno-pie, rejects.
+    chk = script(d, "chk-pie-default", 'for a; do [ "$a" = -fno-pie ] && { echo "$2:1:1: error: non-PIE only '
+                 '[slice.type]" >&2; exit 1; }; done\nexit 0\n')
+    t("slice check: the check is in the compiles' code model, not a PIE-default checker's",
+      harness.CODE_MODEL_CC == ["-fno-pie"] and harness.slice_check([chk], good)[0] == "out"
+      and harness.slice_check([chk], good, model=[])[0] == "in"
+      and harness.probe_slice([chk], d)[0] == "broken")
 
     # --- Interpreter outcomes: normal exit statuses and exact bytes.
     t("verdict: a negative exit (a death by signal) is malformed",
@@ -761,8 +814,47 @@ def run(d):
         t("object_problem: lean-cc's object for a unit that only declares (no symbol table) defines nothing",
           decl_st == 0 and difftest.global_defs(decl_o) == ({}, None) and difftest.object_problem(decl_o, {}) is None
           and b"SYMTAB" not in harness.run(["readelf", "-S", "-W", decl_o], timeout=60)[1])
+        # The driver's refusal of a function's address by code model
+        # (Driver/FnAddr.lean), and the frontend's of a hidden library
+        # name, are refusals on both paths: the slice check's
+        # -fsyntax-only and the corpus's -c.
+        fa_src = {"fa-pic.c": ("int f(int x) { return x; }\nint (*p)(int) = f;\nint main(void) { return p(0); }\n",
+                               ["-fPIC"], "[driver.fn-addr-pic]"),
+                  "fe-hidden.c": ('int puts(const char *) __attribute__((visibility("hidden")));\n'
+                                  'int main(void) { return puts("x"); }\n', [], "[driver.hidden-library]")}
+        fa_ok = True
+        for n_, (text_, fl_, code_) in fa_src.items():
+            src_ = os.path.join(d, n_)
+            with open(src_, "w") as f:
+                f.write(text_)
+            v_, m_ = harness.slice_check([lcc], src_, model=fl_)
+            st_, _, err_ = harness.run([lcc] + fl_ + ["-c", src_, "-o", src_ + ".o"], timeout=300)
+            fa_ok = (fa_ok and v_ == "out" and code_ in m_
+                     and difftest.compile_refusal(st_, err_.decode(errors="replace"), src_))
+            # With a ": " in FILE (a #line name), the located refusal fails closed.
+            if code_ != "[driver.hidden-library]":
+                line_ = next((l for l in err_.decode(errors="replace").split("\n") if code_ in l), None)
+                fa_ok = (fa_ok and line_ is not None
+                         and not harness.subset_reason(line_.replace(src_ + ":", src_ + ": x:", 1), src_))
+        t("slice check and corpus: the function-address and frontend hidden-library refusals are refusals, "
+          "and a located one whose FILE holds ': ' is not", fa_ok)
+        # A non-PIE compile refuses no declared function's address; the
+        # delivery link refuses it when no unit of the link defines the
+        # function (the non-PIE guard), a refusal, not a delivery failure.
+        np_src = os.path.join(d, "fa-nopie.c")
+        with open(np_src, "w") as f:
+            f.write("int putchar(int);\nint (*p)(int) = putchar;\nint main(void) { return p(10) != 10; }\n")
+        np_v = harness.slice_check([lcc], np_src, model=["-fno-pie"])[0]
+        np_st, _, np_err = harness.run([lcc, "-fno-pie", "-no-pie", np_src, "-o", np_src + ".exe"], timeout=300)
+        t("delivery: a non-PIE link's refusal of a shared library's function's address is a refusal "
+          "(deliver_refusal), and its -fno-pie slice check is in",
+          np_v == "in" and difftest.deliver_refusal(np_st, np_err)
+          and not os.path.exists(np_src + ".exe")
+          and not difftest.deliver_refusal(np_st, np_err.replace(b"[driver.fn-addr-nopie]", b"[driver.x]")))
     else:
         t("object_problem: lean-cc's object for a unit that only declares (skipped: no built lean-cc)", True)
+        t("slice check and corpus: the function-address and frontend hidden-library refusals (skipped: no built "
+          "lean-cc)", True)
     # A damaged table in an output (good_o, which defines f and g, its last
     # entry damaged): a partial last entry, a nameless global, a global
     # turned local past sh_info, and a bad section index. readelf exits 0
@@ -1148,6 +1240,15 @@ def run(d):
                                init_guard=guard)
         r = difftest.classify(pid, cfgp, os.path.join(d, "w-pid"))
         t("corpus: a program whose output varies run to run (getpid) is not uninit-dependent", r["class"] == "agree")
+        # c-testsuite's 00174.c: a call of <math.h>'s sin that gcc -O0 does
+        # not fold (a volatile argument) links only with -lm, on every path.
+        mth = wfile("libm.c", "#include <math.h>\n#include <stdio.h>\n"
+                    "int main(void) { volatile double x = 2; printf(\"%.6f\\n\", sin(x)); return 0; }\n")
+        cfgm = difftest.Config(["gcc"], frozenset(), "small", 10, [], None, d, runtime="none", deliver=True,
+                               init_guard=guard, slice_argv=[script(d, "slice-all", "exit 0\n")])
+        r = difftest.classify(mth, cfgm, os.path.join(d, "w-libm"))
+        t("corpus: a program calling a <math.h> function links with the math library on every path "
+          f"(class {r['class']}: {r.get('why', '')[:200]})", r["class"] == "agree")
     else:
         skip("init guard (no compiler with -ftrivial-auto-var-init)")
 
@@ -1263,22 +1364,40 @@ def run(d):
                  'echo "lean-cc: 1 of 1 C inputs rejected" >&2\nexit 1\n')
     t("slice check: a diagnostic at a #line name 'lean-cc: internal compiler error.c' is a rejection",
       harness.slice_check([chk], good)[0] == "out")
+    # A driver refusal after lean-cc -v's preamble and steps (SLICE_CHECK
+    # with -v): the PIC guard's, a refusal, not a checker error (fn-ptr
+    # F3a's twenty-sixth review).
+    pic_msg = (harness.FN_ADDR_BEFORE + "f" + harness.FN_ADDR_PIC_MID + "outside the verified subset"
+                 + harness.FN_ADDR_PIC_AFTER + " [driver.fn-addr-pic]")
+    chk = script(d, "chk-verbose-pic", "printf '%s\\n' 'lean-cc version 0.1 (lean-verified-c-compiler)' "
+                 "'Target: x86_64-pc-linux-gnu' 'Host toolchain (preprocessing, assembly and linking):' "
+                 "'gcc (GCC) 11.5.0' >&2; printf ' lean-cc -cc1 %s\\n' \"$2\" >&2; "
+                 'printf \'lean-cc: %s:1:9: %s\\n\' "$2" ' + shlex.quote(pic_msg) + ' >&2; '
+                 "echo 'lean-cc: 1 of 1 C inputs rejected' >&2; exit 1\n")
+    t("slice check: a driver refusal after lean-cc -v's preamble and steps is a rejection",
+      harness.slice_check([chk], good)[0] == "out")
+    t("slice check: without the preamble's first line it is a checker error, not a rejection",
+      harness.is_driver_refusal(1, "Target: x86_64-pc-linux-gnu\n lean-cc -cc1 x\nlean-cc: " + good + ":1:9: "
+                                + pic_msg + "\nlean-cc: 1 of 1 C inputs rejected\n", good) is False)
     chk = script(d, "chk-crash-after-diag", 'case "$2" in */slice-good.c) exit 0;; esac\n'
                  'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nkill -SEGV $$\n')
     t("slice probe: a checker that crashes after a slice diagnostic is broken",
       harness.probe_slice([chk], d)[0] == "broken")
     cfgf = difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d)
     fp = wfile("fp.c", gen_slice.generate(3, gen_slice.parse_features("+fnptr"), "small"))
-    t("lexical slice check: function pointers are outside the slice even with +fnptr",
-      re.search(r"\(\*\w+\)\(", open(fp).read()) and difftest.membership(fp, cfgf)[0] == "out")
+    cfgn = difftest.Config(["gcc"], gen_slice.parse_features(""), "small", 10, [], None, d)
+    t("lexical slice check: function pointers are in the slice with +fnptr (fn-ptr F3b-i), not without",
+      re.search(r"\(\*\w+\)\(", open(fp).read()) and difftest.membership(fp, cfgf)[0] == "in"
+      and difftest.membership(fp, cfgn)[0] == "out")
 
     # --- A slice-check error is not reduced.
     cd = os.path.join(d, "case-sce")
     os.makedirs(cd, exist_ok=True)
     with open(os.path.join(cd, "meta.json"), "w") as f:
-        json.dump({"config": cfgf.to_json(), "result": {"class": "slice-check-error"}}, f)
+        json.dump({"config": cfgn.to_json(), "result": {"class": "slice-check-error"}}, f)
     t("reducer: a slice-check-error case has no interestingness test",
-      raises(lambda: difftest.make_checker(os.path.join(cd, "meta.json"), d)))
+      raises_with(lambda: difftest.make_checker(os.path.join(cd, "meta.json"), d),
+                  "a slice-check-error case has no interestingness test"))
     t("reducer: run --reduce skips slice-check-error", "slice-check-error" in difftest.NOT_REDUCIBLE)
 
     # --- A +voidptr case is reduced only under the real slice check: the
@@ -1310,6 +1429,55 @@ def run(d):
       and raises(lambda: difftest.make_checker(os.path.join(cds, "meta.json"), d))
       and difftest.Config(["gcc"], gen_slice.parse_features("+strinit"), "small", 10, [], None, d,
                           slice_argv=["lean-cc"]).lexical_unreducible() is None)
+    # And +fnptr: `int (*p)() = g;` passes the allowance, and the intake
+    # refuses the unprototyped pointer type (slice.type).
+    cdf = os.path.join(d, "case-fnptr")
+    os.makedirs(cdf, exist_ok=True)
+    with open(os.path.join(cdf, "meta.json"), "w") as f:
+        json.dump({"config": cfgf.to_json(), "result": {"class": "cut-compile-fail"}}, f)
+    t("reducer: a +fnptr case under the lexical check is unreducible (make_checker refuses it), and configuring a real check lifts the restriction",
+      difftest.membership(wfile("fnunproto.c", "static int g(int a, int b) { return a + b; }\n"
+                                "int main(void) { int (*p)() = g; return p(1, 2) - 3; }\n"), cfgf)[0] == "in"
+      and cfgf.lexical_unreducible() is not None
+      and raises_with(lambda: difftest.make_checker(os.path.join(cdf, "meta.json"), d),
+                      "a +fnptr case is reduced only under the real slice check (lean-cc -fsyntax-only)")
+      and difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d,
+                          slice_argv=["lean-cc"]).lexical_unreducible() is None)
+    # ... and make_checker itself, from a +fnptr case's metadata with a
+    # real slice check configured, gives an interestingness test.
+    cdfr = os.path.join(d, "case-fnptr-real")
+    os.makedirs(cdfr, exist_ok=True)
+    with open(os.path.join(cdfr, "meta.json"), "w") as f:
+        json.dump({"config": difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d,
+                                             slice_argv=["lean-cc"]).to_json(),
+                   "result": {"class": "cut-compile-fail"}}, f)
+    t("reducer: make_checker gives a +fnptr case under the real slice check an interestingness test",
+      callable(difftest.make_checker(os.path.join(cdfr, "meta.json"), d)))
+    # ... which consults the configured checker: with a compiler under
+    # test that fails every compile (`false`) and no runtime (the
+    # standalone fnunproto.c defines none of rt.o's symbols, so its
+    # reference links), one that accepts every candidate makes the test
+    # true for the lexically admitted fnunproto.c, and one that rejects
+    # every candidate (and records that it ran) makes it false: the
+    # verdict, not a link failure, decides.
+    def fnptr_case(name, script):
+        sh = wfile(name + ".sh", script)
+        os.chmod(sh, 0o755)
+        cd_ = os.path.join(d, "case-fnptr-" + name)
+        os.makedirs(cd_, exist_ok=True)
+        with open(os.path.join(cd_, "meta.json"), "w") as f:
+            json.dump({"config": difftest.Config(["false"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d,
+                                                 slice_argv=[sh], runtime="none").to_json(),
+                       "result": {"class": "cut-compile-fail"}}, f)
+        return difftest.make_checker(os.path.join(cd_, "meta.json"), d)
+    mark = os.path.join(d, "fnptr-checker-ran")
+    chka = fnptr_case("accept", "#!/bin/sh\nexit 0\n")
+    chkx = fnptr_case("reject", "#!/bin/sh\n: > '%s'\nfor a; do f=$a; done\n"
+                      "echo \"$f:1:1: error: refused [slice.type]\" >&2\nexit 1\n" % mark)
+    t("reducer: a +fnptr case's interestingness test follows its configured slice check: true when it accepts, "
+      "false when it rejects",
+      chka(os.path.join(d, "fnunproto.c")) is True
+      and chkx(os.path.join(d, "fnunproto.c")) is False and os.path.exists(mark))
     def reduce_status(case):
         e = io.StringIO()
         with contextlib.redirect_stderr(e):
@@ -1602,6 +1770,19 @@ def run(d):
     sd = "int g(int a, int b); char a[] = \"ok\"; int f(void) { return g(sizeof \"ab\", 1); }\n"
     t("lexical slice check: --allow ints alone refuses the strinit forms, ints,strinit takes them",
       bool(check_slice.check(sd, ("ints",))) and not check_slice.check(sd, ("ints", "strinit")))
+    # fnptr and strinit together (Codex round 15 on #782): the generated
+    # +fnptr,+strinit programs, with dt_apply's prototype and function-
+    # pointer locals, keep the strinit forms; a block-scope function
+    # declaration, or a function-pointer declarator of another shape, is
+    # still refused under both allowances.
+    fs = [gen_slice.generate(s_, gen_slice.parse_features("+fnptr,+strinit,+loops,+switch"), "medium") for s_ in range(30)]
+    fsd = "char a[] = \"ok\"; int f(void) { "
+    t("lexical slice check: --allow fnptr,strinit admits the +fnptr,+strinit programs, function-pointer locals among them",
+      all(not check_slice.check(x, ("fnptr", "strinit")) for x in fs) and any("int (*fp" in x for x in fs)
+      and all(bool(check_slice.check(fsd + x, ("fnptr", "strinit"))) for x in (
+          "int g(int a); return sizeof \"ab\"; }\n",
+          "int (*fp)(int) = 0; return sizeof \"ab\"; }\n",
+          "int (*fp)(int, int, int) = 0; return sizeof \"ab\"; }\n")))
     # Headers beyond the generator's give no function body (valid C, so
     # counted: the sizeof form there is refused).
     g2 = "int g(int a, int b); "

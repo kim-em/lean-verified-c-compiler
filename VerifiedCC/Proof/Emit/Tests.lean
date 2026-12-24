@@ -65,7 +65,7 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
 def sumto : Mx.Func where
   name := { name := "sumto" }
   sig := { params := [.cint], ret := some .cint }
-  slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }]
+  slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }]
   params := [(.b32, v 0)]
   entry := 0
   blocks := [
@@ -233,6 +233,188 @@ def volVisOf (n : String) : Option VerifiedAsm.Visibility :=
 /-- The terminator `trap` is emitted as `ud2` (the invalid-opcode
 exception: `Open.Step.trap`). -/
 theorem term_trap_ud2 (c : SCtx) (n : Nat) : c.term n .trap = ([i64 (w := .W64) .ud2], []) := rfl
+/-! ### Common symbols (`.comm`; docs/design/COMMONS.md, section 2)
+
+A global marked common (`Lc.Global.common`), of external linkage and with
+an initialiser record (`X64.isComm`), is emitted as a common symbol: `.comm name, size, align`, with no label or storage in
+the object's sections, and a model definition of form `common align`
+(`SymDef.FormModels`). An internal one stays an ordinary definition of
+its unit, and a declaration marked common an undefined symbol. A
+function and a stored object beside it are unchanged. -/
+
+def cxRef : SymRef := { name := "cx" }
+
+/-- A function that reads the first four bytes of the common `cx`
+(`int cx[3];`): `return cx[0];` -/
+def readCx : Mx.Func where
+  name := { name := "readCx" }
+  sig := { params := [], ret := some .cint }
+  slots := []
+  params := []
+  entry := 0
+  blocks := [(0, { params := [], body := [.mov .b32 (v 0) (.mem { base := .sym cxRef })], term := .ret (some (.b32, v 0)) })]
+
+/-- The globals of `unitC`: with `withCommons`, the two external commons
+`cx` and `ck` first, then the rest; without, the rest alone. -/
+def unitCGlobals (withCommons : Bool) : List Lc.Global :=
+  (if withCommons then [
+    -- A common whose alignment (16) is above every stored object's: the
+    -- `.bss` alignment must not count it.
+    { name := { name := "cx" }, size := 12, align := 16, readOnly := false, init := some #[.zeros 12], common := true },
+    -- A `const` common: read-only in the unit (`Lc.Global.readOnly`), still
+    -- `.comm`; its alignment (8) is above the stored read-only `r`'s.
+    { name := { name := "ck" }, size := 4, align := 8, readOnly := true, init := some #[.zeros 4], common := true }]
+    else []) ++ [
+    -- An internal global marked common is an ordinary definition (`isComm`).
+    { name := { name := "cs", internal := true }, size := 8, align := 8, readOnly := false, init := some #[.zeros 8],
+      common := true },
+    -- An external declaration marked common is no common (`isComm` asks
+    -- for an initialiser record): an undefined symbol.
+    { name := { name := "ce" }, size := 4, align := 4, readOnly := false, init := none, common := true },
+    { name := { name := "d" }, size := 4, align := 4, readOnly := false, init := some #[.int 4 7] },
+    -- A stored read-only object, in `.rodata`.
+    { name := { name := "r" }, size := 2, align := 2, readOnly := true, init := some #[.int 2 5] },
+    -- A pair of pointers (`int *p[2] = { cx, &ce };`), the addresses of
+    -- the common `cx` and the declaration `ce`.
+    { name := { name := "p" }, size := 16, align := 8, readOnly := false, init := some #[.addr "cx" 0, .addr "ce" 0] }]
+
+def unitC : Mx.Unit where
+  target := "x86_64-linux"
+  globals := unitCGlobals true
+  decls := []
+  funcs := [add3, readCx]
+
+/-- `unitC` with no common symbol (`cx` and `ck` left out) and without
+`readCx`, which reads `cx`: the comparison for what the commons must not
+change in the data sections. -/
+def unitCnc : Mx.Unit := { unitC with globals := unitCGlobals false, funcs := [add3] }
+
+def emittedC := emitUnit opts1 unitC spillAll
+
+/-- The kind of the section holding the label `l`. -/
+def kindOfLabel (e : Emitted) (l : String) : List Target.Link.SecKind :=
+  (e.sections.filter fun s => s.dirs.any fun d => d.directive == .label l).map (·.kind)
+
+#guard emittedC.asm.check.isEmpty
+#guard (emit opts1 unitC spillAll).toOption.isSome
+#guard commLabelFree opts1 unitC emittedC.sections
+-- The `.comm` directives, of the size and alignment the global gives.
+-- Exactly these two, once each: none for `cs` or `ce`.
+#guard ((emittedC.asm.print).splitOn "\n").filter (·.startsWith "\t.comm") == ["\t.comm cx, 12, 16", "\t.comm ck, 4, 8"]
+-- The references: `readCx` takes the address of `cx`, and `p`'s two words
+-- are the addresses of `cx` and `ce`, in order.
+#guard ((emittedC.asm.print).splitOn "\n").contains "\tlea cx(%rip), %rcx"
+#guard ((emittedC.asm.print).splitOn "\n").filter (·.startsWith "\t.quad") == ["\t.quad cx+0", "\t.quad ce+0"]
+-- The common symbols are global objects with no label in any section, and
+-- each is one symbol-table entry, though code and data refer to `cx`.
+#guard emittedC.asm.symbols.any fun s => s.name == "cx" && s.definition == some (.common 12 16) &&
+  s.binding == .global && s.type == .object
+#guard (emittedC.asm.symbols.filter (·.name == "cx")).length == 1
+#guard (emittedC.asm.symbols.filter (·.name == "ck")).length == 1
+#guard emittedC.sections.all fun s => s.dirs.all fun d => d.directive != .label "cx" && d.directive != .label "ck"
+-- The marked declaration `ce` is an undefined symbol, no definition.
+#guard emittedC.asm.symbols.any fun s => s.name == "ce" && s.definition == none
+#guard (emittedC.asm.symbols.filter (·.name == "ce")).length == 1
+-- The internal one and the stored ones are labelled in their sections.
+#guard kindOfLabel emittedC "u1.cs" == [.bss]
+#guard kindOfLabel emittedC "d" == [.data]
+#guard kindOfLabel emittedC "r" == [.rodata]
+-- The model's definitions, exactly: the functions, the external stored
+-- objects (regular), then the commons' requests of the global's
+-- alignment and size. Neither spelling of the internal `cs` is one.
+#guard emittedC.defs == [
+  { name := "add3", func := true, size := 91 }, { name := "readCx", func := true, size := 42 },
+  { name := "d", func := false, size := 4 }, { name := "r", func := false, size := 2 },
+  { name := "p", func := false, size := 16 },
+  { name := "cx", func := false, size := 12, form := .common 16 },
+  { name := "ck", func := false, size := 4, form := .common 8 }]
+-- Contributions (`Link.SymDef.contribution`): the commons are requests.
+#guard ((emit opts1 unitC spillAll).toOption.map fun o => o.toObject.contributions.filter (!·.func)) == some [
+  { name := "d", func := false, form := .strong }, { name := "r", func := false, form := .strong },
+  { name := "p", func := false, form := .strong },
+  { name := "cx", func := false, form := .common 12 16 }, { name := "ck", func := false, form := .common 4 8 }]
+-- Only the stored objects count towards the data sections' alignment
+-- (`secAlign`): `.bss` holds `cs` (8, not `cx`'s 16), `.data` holds `d`
+-- and `p` (8), `.rodata` holds `r` (2, not `ck`'s 8).
+#guard secAlign unitC .bss = 8
+#guard secAlign unitC .data = 8
+#guard secAlign unitC .rodata = 2
+-- The commons change no data section: kinds, alignments and directives
+-- are those of the unit without them.
+#guard (emittedC.sections.filter (·.kind != .text)).map (fun s => (s.kind, s.align, s.dirs.map fun d => (d.directive, d.size))) ==
+  ((emitUnit opts1 unitCnc spillAll).sections.filter (·.kind != .text)).map
+    (fun s => (s.kind, s.align, s.dirs.map fun d => (d.directive, d.size)))
+-- The const common stays read-only in the unit's writability metadata;
+-- the writable common is listed (`Emitted.writable`).
+#guard emittedC.writable.contains ("cx", 12)
+#guard !emittedC.writable.any (·.1 == "ck")
+
+/-! The checker's common rules at their boundaries, on one common symbol
+(no bytes are allocated, so the sizes cost nothing): the alignment is a
+power of two of at most `2 ^ 16`, the size below `2 ^ 64`, each refusal
+for its own reason. A size of zero passes the checker (and `linkWith`
+refuses the request, `badCommon`). -/
+
+def unitComm (size align : Nat) (vis : List (String × Bool) := []) : Mx.Unit where
+  target := "x86_64-linux"
+  globals := [{ name := { name := "c" }, size, align, readOnly := false, init := some #[], common := true }]
+  decls := []
+  funcs := []
+  visAttrs := vis
+
+def commErrors (size align : Nat) : List String :=
+  (emitUnit opts1 (unitComm size align) spillAll).asm.check.map fun e => match e.kind with
+    | .badCommonAlign n a => s!"align {n} {a}"
+    | .sizeTooLarge n => s!"size {n}"
+    | _ => "other"
+
+#guard commErrors 4 1 == [] && commErrors 4 (2 ^ 16) == [] && commErrors (2 ^ 64 - 1) 4 == [] && commErrors 0 4 == []
+#guard commErrors 4 0 == ["align c 0"] && commErrors 4 3 == ["align c 3"] && commErrors 4 (2 ^ 17) == ["align c 131072"]
+#guard commErrors (2 ^ 64) 4 == ["size c"]
+
+/-- The visibility of the emitted common `c` under the options `o`. -/
+def commVis (o : Opts) (vis : List (String × Bool)) : Option VerifiedAsm.Visibility :=
+  ((emitUnit o (unitComm 4 4 vis) spillAll).asm.symbols.find? (·.name == "c")).map (·.visibility)
+
+-- An explicit hidden attribute; hidden by default (`Opts.hiddenDefault`)
+-- with no attribute; default visibility by an explicit attribute under
+-- hidden-default options. Each checks.
+#guard commVis opts1 [("c", true)] == some .hidden
+#guard commVis { opts1 with hiddenDefault := true } [] == some .hidden
+#guard commVis { opts1 with hiddenDefault := true } [("c", false)] == some .default
+#guard (emitUnit { opts1 with hiddenDefault := true } (unitComm 4 4) spillAll).asm.check.isEmpty
+
+/-! A unit that labels a common symbol is refused: by the asm library's
+checker (`commonHasLabel`), which `emit` runs first, and by
+`commLabelFree`. The label is a function's in `.text` (`unitCLab`) or a
+stored object's of the same name in `.data` (`unitCDLab`). -/
+
+def unitCLab : Mx.Unit := { unitC with funcs := [{ add3 with name := { name := "cx" } }] }
+
+def unitCDLab : Mx.Unit :=
+  { unitC with globals := unitC.globals ++
+    [{ name := { name := "cx" }, size := 4, align := 4, readOnly := false, init := some #[.int 4 1] }] }
+
+def commonHasLabelOf (u : Mx.Unit) : Bool :=
+  (emitUnit opts1 u spillAll).asm.check.any fun e => match e.kind with
+    | .commonHasLabel n => n == "cx"
+    | _ => false
+
+#guard commonHasLabelOf unitCLab && commonHasLabelOf unitCDLab
+#guard !commLabelFree opts1 unitCLab (emitUnit opts1 unitCLab spillAll).sections
+#guard !commLabelFree opts1 unitCDLab (emitUnit opts1 unitCDLab spillAll).sections
+#guard (emitUnit opts1 unitCDLab spillAll).sections.any fun s =>
+  s.kind == .data && s.dirs.any fun d => d.directive == .label "cx"
+#guard match emit opts1 unitCLab spillAll with
+  | .error (.internal "emit" m) => m.startsWith "the asm library's checker rejected the program"
+  | _ => false
+-- The checker runs before `unitChecks`: alignment 3 fails both, and `emit`
+-- reports the checker.
+#guard !unitChecks (unitComm 4 3) (emitUnit opts1 (unitComm 4 3) spillAll).sections
+#guard match emit opts1 (unitComm 4 3) spillAll with
+  | .error (.internal "emit" m) => m.startsWith "the asm library's checker rejected the program"
+  | _ => false
+
 end VerifiedCC.Proof.Emit.Tests
 
 namespace VerifiedCC.Proof.Emit.Tests

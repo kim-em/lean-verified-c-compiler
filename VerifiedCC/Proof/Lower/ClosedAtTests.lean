@@ -63,11 +63,11 @@ def rv (n : ExprNode) (ty : QualType) : Expr := .mk n ty .rvalue pos0
 /-- The local `x`, an lvalue of type `ty`. -/
 def lv (x : String) (ty : QualType) : Expr := .mk (.var (.local x)) ty .lvalue pos0
 /-- The value of the local `x` of type `ty` (an lvalue conversion). -/
-def rd (x : String) (ty : QualType) : Expr := rv (.conv .lvalue (lv x ty) false false) ty
+def rd (x : String) (ty : QualType) : Expr := rv (.conv .lvalue (lv x ty) false false []) ty
 /-- A `double` constant, by its bits. -/
 def dc (b : BitVec 64) : Expr := rv (.floatConst (.binary64 b)) dblTy
 /-- A cast of `e` to `ty`. -/
-def cast (e : Expr) (ty : QualType) : Expr := rv (.conv .cast e true false) ty
+def cast (e : Expr) (ty : QualType) : Expr := rv (.conv .cast e true false []) ty
 
 /-- `double (double, float)`. -/
 def gTy : FunType := .mk dblTy [dblTy, fltTy] false true
@@ -99,7 +99,7 @@ def cBody : FunctionBody :=
           .break,
           .default .break]),
       -- `return g(s, (float)n);`
-      .ret (some (rv (.call (rv (.conv .functionDecay (.mk (.var (.global "g" none)) gFnTy .lvalue pos0) false false)
+      .ret (some (rv (.call (rv (.conv .functionDecay (.mk (.var (.global "g" none)) gFnTy .lvalue pos0) false false [])
           (.mk (.pointer gFnTy) {} none))
         #[rd "s" dblTy, cast (rd "n" intTy) fltTy] gTy false) dblTy))] }
 
@@ -128,7 +128,7 @@ theorem cUnit_lowers : [cUnit].mapM (lowerAt true) = .ok cLcs := by
   | ok u => intro _; rfl
   | error e => intro h; cases h
 
-instance : Profiles [cUnit] := ⟨fun _ => C.Profile.base⟩
+instance : Profiles [cUnit] := { profile := fun _ => C.Profile.base }
 
 /-- **The unit links** (`C.Linked.WF`). -/
 theorem cUnit_wf : (srcL [cUnit]).WF := by
@@ -141,7 +141,10 @@ theorem cUnit_wf : (srcL [cUnit]).WF := by
   have hff : (srcL [cUnit]).funDecls ⟨none, "f"⟩ = [(0, cF)] := rfl
   have hfdg : (srcL [cUnit]).funDefs ⟨none, "g"⟩ = [] := rfl
   have hfdf : (srcL [cUnit]).funDefs ⟨none, "f"⟩ = [(0, cF, cBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?tlsNoRef, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun u hu u' hu' => by
+    obtain rfl : u = 0 := by simpa using hu
+    obtain rfl : u' = 0 := by simpa using hu'
+    rfl⟩
   case tlsNoRef =>
     intro u P hP g hg
     rcases u with _ | u <;> simp only [List.getElem?_cons_zero, List.getElem?_cons_succ,
@@ -159,21 +162,21 @@ theorem cUnit_wf : (srcL [cUnit]).WF := by
     (intro h; simp [cF, cG] at h)
 
 /-- **The setting at `true`, closed**, for the unit. -/
-theorem cUnit_setting : SettingAt true [cUnit] cLcs := settingAt cUnit_lowers cUnit_wf
+theorem cUnit_setting : SettingAt true false [cUnit] cLcs := settingAt (lowersAt_iff_mapM.2 cUnit_lowers) cUnit_wf
 
 /-- **The closed refinement at `true`**: from any startup memory of the C
 unit, in any environment, the lowered unit refines it. -/
 theorem cUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
     Refines (Lc.lts cLcs E) (.wait [] m₀, []) (C.openLTS (srcL [cUnit]) E) (.wait [] m₀, []) :=
-  correctAt cUnit_lowers cUnit_wf (.of_initMem hm)
+  correctAt (lowersAt_iff_mapM.2 cUnit_lowers) (RetainedOK.of_nil rfl) cUnit_wf (.of_initMem hm)
 
 /-! ### Binding a floating parameter -/
 
 /-- The lowering of `f`, as a function of its result: its parameters are
 `x` in slot 0 as binary64 and `n` in slot 1 as a 32-bit `int`. -/
-theorem cF_params {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) :
+theorem cF_params {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit.view cF cBody true = .ok fn) :
     fn.params = [(0, .flt .f64), (1, .int .b32 true)] := by
-  have : (match Lower.func Target.x86_64_linux cUnit cF cBody true with
+  have : (match Lower.func Target.x86_64_linux cUnit.view cF cBody true with
     | .ok fn => fn.params | .error _ => []) = [(0, .flt .f64), (1, .int .b32 true)] := by decide +kernel
   rw [hf] at this; exact this
 
@@ -190,19 +193,19 @@ chunk of a binary64 (`C.accessOf`), whose encoding is eight
 little-endian bytes ending in `0x80`, the sign (`C.Mem.encode`); the
 lowering gives `x` slot 0 as binary64. This checks the binding relation,
 the chunk and the encoding, not the bytes of the resulting memory. -/
-example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
+example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit.view cF cBody true = .ok fn) {m m' : C.Mem} {σ' bs}
     (h : BindParams fn.slots (fn.tables.declTy 0) (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
     (∃ a', C.BindParams (srcL [cUnit]) (C.Act.start 0 cF cBody) m cBody.params.toList [.f64 negZero64, .int 3] a' m' bs ∧
-      ActRAt true [cUnit] cLcs cUnit a' { Lc.Act.start 0 fn with slots := σ' } ∧ a'.body = cBody) ∧
-    C.entryVal Target.x86_64_linux dblTy.ty dblTy.ty (.f64 negZero64) = .f64 negZero64 ∧
-    C.accessOf Target.x86_64_linux dblTy = some (.flt .f64, 8) ∧
+      ActRAt true [cUnit] cLcs cUnit a' { Lc.Act.start 0 fn [.f64 negZero64, .int 3] with slots := σ' } ∧ a'.body = cBody) ∧
+    C.entryVal Target.x86_64_linux #[] dblTy.ty dblTy.ty (.f64 negZero64) = .f64 negZero64 ∧
+    C.accessOf Target.x86_64_linux #[] dblTy = some (.flt .f64, 8) ∧
     C.Mem.encode (.flt .f64) (.f64 negZero64) = some ([0, 0, 0, 0, 0, 0, 0, 0x80].map .int) ∧
     fn.params[0]? = some (0, .flt .f64) := by
   have hd : (srcL [cUnit]).funDefIn 0 "f" = some (cF, cBody) := rfl
-  have hD := cUnit_setting.defs 0 "f" cUnit cF cBody fn rfl hd hf
-  have hv : Pw (EntryId Target.x86_64_linux) cBody.params.toList [.f64 negZero64, .int 3] :=
+  have hD := (cUnit_setting.defs 0 "f" cUnit cF cBody fn rfl hd hf).1 (by decide)
+  have hv : Pw (EntryId Target.x86_64_linux ((srcL [cUnit]).enums 0)) cBody.params.toList [.f64 negZero64, .int 3] :=
     .cons rfl (.cons (by unfold EntryId; decide) .nil)
-  exact ⟨actR_entry rfl hf hD.entry hv h, rfl, rfl, by decide, by rw [cF_params hf]; rfl⟩
+  exact ⟨actR_entry rfl hf hD.entry (C.retInMem_of_notComp hD.retNotComp) hv h, rfl, rfl, by decide, by rw [cF_params hf]; rfl⟩
 
 /-! ### The external call's signature -/
 
@@ -267,15 +270,16 @@ theorem dUnit_lowers : [dUnit].mapM (lowerAt true) = .ok dLcs ∧ (lowerAt false
   | ok u => intro _; rfl
   | error e => intro h; cases h
 
-instance : Profiles [dUnit] := ⟨fun _ => C.Profile.base⟩
+instance : Profiles [dUnit] := { profile := fun _ => C.Profile.base }
 
 /-- **A startup memory of a unit defining a `double` object** has
 objects of positive sizes (`objPos_init` at `true`, through
 `objDef_pos`); the `double`'s object size is 8 bytes. This checks the
 type's size, not the size of `d0`'s block in `m₀`. -/
 example {m₀ : C.Mem} (hm : C.InitMem (srcL [dUnit]) m₀) :
-    CStep.ObjPos m₀ ∧ C.objSize Target.x86_64_linux #[] d0.type.ty = some 8 :=
-  ⟨objPos_init dUnit_lowers.1 (SF.lowerAt_units dUnit_lowers.1) hm, by decide⟩
+    CStep.ObjPos m₀ ∧ C.objSize Target.x86_64_linux #[] #[] d0.type.ty = some 8 :=
+  ⟨objPos_init (lowersAt_iff_mapM.2 dUnit_lowers.1) (SF.lowerAt_units (lowersAt_iff_mapM.2 dUnit_lowers.1)) hm,
+    by decide⟩
 
 /-! ### Totality at `true` (`Lower.total`)
 
@@ -290,12 +294,13 @@ theorem cUnit_notInSlice : ¬ Frontend.Slice.InSliceAt false cUnit := by
 theorem cUnit_bounds : Frontend.Bounds cUnit := by decide +kernel
 theorem cUnit_names : Frontend.Names cUnit := by decide +kernel
 theorem cUnit_typed : Frontend.TypedAt true cUnit := by
-  show Frontend.Typed.checkAt true cUnit = true; decide +kernel
+  show Frontend.Typed.checkAt true cUnit false true = true; decide +kernel
+theorem cUnit_typed0 : Frontend.Typed.checkAt true cUnit false false = true := by decide +kernel
 theorem cUnit_scoped : Proof.Progress.Scoped cUnit := by decide +kernel
 
 /-- `Lower.total` at `true` for the unit. -/
 theorem cUnit_total : ∃ q, lowerAt true cUnit = .ok q ∧ Lc.Ok q :=
-  total cUnit_inSlice cUnit_bounds cUnit_names cUnit_typed cUnit_scoped
+  total cUnit_inSlice cUnit_bounds cUnit_names cUnit_typed0 cUnit_scoped
 
 /-- The unit that `total` gives is the one the closed setting uses. -/
 example : ∃ q, cLcs = [q] ∧ Lc.Ok q := by
@@ -310,7 +315,7 @@ S3b): its flag-indexed premises are `InSlice` and `Typed` (with `Bounds`,
 `Names` and `Scoped`), and its lowering is `lower` (`lowerAt_true`). -/
 example {p : Program} (h1 : Frontend.Slice.InSlice p) (h2 : Frontend.Bounds p) (hn : Frontend.Names p)
     (h3 : Frontend.Typed p) (h4 : Proof.Progress.Scoped p) : ∃ q, lower p = .ok q ∧ Lc.Ok q := by
-  rw [← lowerAt_true]; exact total (fl := true) h1 h2 hn h3 h4
+  rw [← lowerAt_true]; exact total (fl := true) (vo := true) h1 h2 hn h3 h4
 
 /-- The lowering, the compiler's, accepts the unit of the floats slice. -/
 theorem cUnit_lower : (lower cUnit).isOk = true := by decide +kernel

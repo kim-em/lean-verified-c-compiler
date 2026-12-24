@@ -30,14 +30,16 @@ structure Same (a' a : Act) : Prop where
   heap : a'.heap = a.heap
   slots : a'.fn.slots = a.fn.slots
   sig : a'.fn.sig = a.fn.sig
+  va : a'.fn.va = a.fn.va
+  vaOut : a'.vaOut = a.vaOut
 
 theorem Same.sp {a' a : Act} (h : Same a' a) : a'.sp = a.sp := by
   unfold Act.sp; rw [h.base, h.frame]
 
 theorem Same.reserved {a' a : Act} (h : Same a' a) : a'.reserved = a.reserved := by
   funext x
-  unfold Act.reserved Act.inSlot
-  rw [h.sp, h.base, h.slots, h.frame]
+  unfold Act.reserved Act.inSlot Act.inVa Act.inOut
+  rw [h.sp, h.base, h.slots, h.frame, h.va, h.vaOut]
 
 variable {σ : VReg → VReg}
 
@@ -49,6 +51,7 @@ theorem baseVal_rename (FL : Bridge.FlatLayout) {a' a : Act} (hs : Same a' a) (b
   | reg r => simp [Base.rename, baseVal, hu r rfl]
   | slot s => simp [Base.rename, baseVal, hs.frame, hs.base]
   | sym g => simp [Base.rename, baseVal, hs.unit]
+  | regSave | inArgs => simp [Base.rename, baseVal, hs.frame, hs.base]
 
 theorem addrOf_rename (FL : Bridge.FlatLayout) {a' a : Act} (hs : Same a' a) (x : Addr)
     (hu : ∀ v ∈ x.vregs, a'.regs (σ v) = a.regs v) : addrOf FL a' (x.rename σ) = addrOf FL a x := by

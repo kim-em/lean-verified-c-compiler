@@ -85,7 +85,7 @@ issues = [692, 1036]
 
 [[unblocker]]
 id = "varargs-defs"
-title = "Variadic function definitions (va_start, va_arg)"
+title = "Variadic function definitions (va_arg, va_copy)"
 order = 20
 plan = "milestones"
 milestone = "4 (varargs)"
@@ -125,8 +125,8 @@ title = "Further function forms (unprototyped functions and K&R definitions)"
 order = 22
 plan = "language-scope"
 milestone = "4 (language slices)"
-prs = []
-issues = []
+prs = [1172]
+issues = [1153]
 
 [[unblocker]]
 id = "jumps"
@@ -199,7 +199,7 @@ plan = "the-compiler"
 milestone = "4 (language slices)"
 prs = []
 issues = []
-note = "block-scope statics are in since #711 (name.N, labelled tag.name.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
+note = "block-scope statics are in since #711 (name.owner.N since lean-c-frontend#405, labelled tag.name.owner.N), but for one whose identifier is str or one Names.nameOk refuses; no PR is open for what remains"
 
 [[unblocker]]
 id = "driver"
@@ -308,13 +308,13 @@ issues = []
 
 [[unblocker]]
 id = "common"
-title = "Tentative definitions shared across units (-fcommon)"
+title = "A common definition of a const type (-fcommon or the common attribute)"
 order = 89
 plan = "the-compiler"
 milestone = ""
 prs = []
 issues = []
-note = "lean-cc rejects -fcommon by design (docs/DRIVER.md): a program with a tentative definition of one variable (C17 6.9.2) in several units breaks C17 6.9p5, which allows one external definition; -fcommon emits each tentative definition that supplies its unit's definition as a common symbol, which the linker merges with the others or resolves to the one initialised definition, the extension of C17 J.5.11."
+note = "lean-cc refuses a common definition of an object of const-qualified type, or of an array of const elements (slice.const-common, a completeness limit, docs/COMPLETENESS.md): under -fcommon or __attribute__((common)), `const int k;` is a common symbol that the linker may merge with another unit's definition, and the model cannot place it read-only while that definition's startup block may be writable (VerifiedCC/Compile/Lower.lean, constCommonCheck). Other common definitions, accepted under -fcommon since Q7 PR 5 (docs/DRIVER.md), still meet the frontend's, the slice's and the linked-image check's other refusals."
 
 [[unblocker]]
 id = "unsupported"
@@ -394,9 +394,130 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 
 # --- Rules ------------------------------------------------------------------
 
+# An identity cast of a function pointer to its own type (`(F)f`, after
+# the decay), which #808, admitting the identity casts of object
+# pointers, left refused, as fn-ptr F3b-i does: fn-ptr's, once (not also
+# for the quoted type).
+[[rule]]
+code = "slice.conv"
+match = "an identity cast of a pointer to a function"
+unblocker = "fn-ptr"
+alone = true
+
+# A pointer to a function type without a prototype, as the only reason
+# (Slice.fnSigWhy names every parameter or result outside the slice, and
+# Slice.fnPtrTyMsg the type of a node using a member of such a type):
+# fn-ptr's primary attribution, ahead of fn-ptr's other rules (secondary
+# rules may add another owner, as volatile for a volatile pointer, or
+# fn-ptr again, deduplicated, for a variadic reason). Since fn-ptr F3e `T (*)()`
+# is in the slice, and only a function type without a prototype whose
+# FunType.params is not empty is refused: a synthetic form, which the
+# frontend does not produce. The primary rule here excludes a message with
+# a second blocker, a variadic pointee or a signature holding a type
+# outside the slice; those go to the rules below, which credit fn-ptr as
+# well. A qualified function type beside this reason is not excluded:
+# fn-ptr takes primary credit, and the qualified-function rule adds
+# gnu-ext second.
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
+match = "^(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*the function's signature holds a type outside the slice).*points to a function type without a prototype"
+unblocker = "fn-ptr"
+
+# A pointer to a qualified function type (`const FT *` of a typedef'd
+# function type): undefined in C17 (6.7.3p9), which GCC accepts with a
+# pedantic warning, so gnu-ext's; no fn-ptr stage lifts it. Alone when it
+# is the only reason (also through a conversion between function pointer
+# types, a member or an object of a structure holding one, nested in a
+# signature included: Slice.fnQualWhy); beside another reason (a
+# variadic or unprototyped signature, Slice.fnQualWhy names
+# both), gnu-ext is added by the also-rule below and the other reason's
+# rules credit theirs.
+[[rule]]
+code = ["slice.conv", "slice.member", "slice.expr", "slice.init", "slice.type"]
+match = "^(?!.*a second blocker)(?!.*points to a variadic function type)(?!.*without a prototype)(?!.*the function's signature holds a type outside the slice).*points to a qualified function type"
+unblocker = "gnu-ext"
+alone = true
+
+[[rule]]
+code = ["slice.conv", "slice.member", "slice.expr", "slice.init", "slice.type"]
+match = "points to a qualified function type"
+unblocker = "gnu-ext"
+also = true
+
+[[rule]]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.member", "slice.init"]
+match = "points to a function type without a prototype"
+unblocker = "fn-ptr"
+also = true
+
+# The twin refusal (fn-ptr F3b-ii, decision-72 case 2; Slice.checkTwins):
+# a function type naming a structure or union with a twin in the unit.
+# fn-ptr's, the coordinator's routing; a d72 unblocker of its own only if
+# a tracker program reaches it.
+[[rule]]
+code = "slice.fnptr-twin"
+unblocker = "fn-ptr"
+
+# '&*' of a call returning a pointer, to a function or to an object (C17
+# 6.5.3.2p3 cancels '&*' for either), refused until the semantics cancels
+# '&*' before the dereference (#908, c17-162), ahead of the generic rules:
+# fn-ptr's.
+[[rule]]
+code = "slice.expr"
+match = "outside the slice until the semantics cancels '&\\*' before the dereference"
+unblocker = "fn-ptr"
+alone = true
+
+# A conversion between two pointers to function types, defined by C17
+# (6.3.2.3p8), one of whose function types is outside the slice: that
+# type's (fn-ptr's: a variadic one; the type rules add another
+# owner the quoted types name), not void-ptr's; not where the only reason
+# is an array's shape in the signature (aggregates').
+[[rule]]
+code = "slice.conv"
+match = "^(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice))).*between two pointers to function types, one of them a function type outside the slice"
+unblocker = "fn-ptr"
+
+# A pointer to a function type outside Ty.fn (Slice.fnPtrTyMsg, by its
+# signature): a variadic one, and one whose signature holds a type
+# outside the slice, are fn-ptr's (that type's own unblocker, a float
+# say, is added by its quoted-type rule); an unprototyped one is
+# functions' (the rules at the top of this table).
+[[rule]]
+code = "slice.type"
+match = "points to a variadic function type|the function's signature holds a type outside the slice"
+unblocker = "fn-ptr"
+
+# Arithmetic on a pointer to a function: GCC's extension (C17 6.5.6p2
+# needs a complete object type).
+[[rule]]
+code = "slice.expr"
+match = "arithmetic on a pointer to a function \\(a GNU extension\\)"
+unblocker = "gnu-ext"
+
+# A conversion between a pointer to a function and one to an object or
+# to void, other than of '(void *)0', and a __builtin_memcpy operand so
+# converted: no C17 conversion of a non-null value, but J.5.7's common
+# extension (GCC's and
+# POSIX's dlsym), so gnu-ext's alone (F3b does not lift it), ahead of
+# the generic pointer-conversion rule.
+[[rule]]
+code = "slice.conv"
+match = "a common extension, J\\.5\\.7"
+unblocker = "gnu-ext"
+alone = true
+
+# The conversions between integers and pointers to functions name fn-ptr
+# F5 ("... outside the slice until fn-ptr F5"), ahead of the generic
+# pointer-conversion rule.
+[[rule]]
+code = "slice.conv"
+match = "until fn-ptr F5"
+unblocker = "fn-ptr"
+
 # The restricted features a quoted type can name, each an unblocker of its
 # own whatever the first match: a diagnostic of the intake whose quoted
-# type names one needs its unblocker too. Only the four codes whose
+# type names one needs its unblocker too. Only the codes whose
 # messages quote types (QualType.show in Slice.lean) take these rules, and
 # they read only the types those messages quote (`type`), not the names
 # (a local 'x́__int128' or 'cache$__int128') or pragma text they also
@@ -404,13 +525,13 @@ no_demo = "a refusal no rule maps, or one without a code: a gap in this table or
 # not complex (PLAN.md, Language scope); the floating and complex
 # patterns leave it, and double _Complex, to their own rules.
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "(?<!long )\\b(float|double) _Complex\\b"
 unblocker = "complex"
 also = true
@@ -421,32 +542,39 @@ also = true
 # (Codex #1016 rounds 3 and 4). The trailing floating variadic argument
 # (#868) is a first match, below.
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\bvolatile\\b"
 unblocker = "volatile"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\ban enumerated type\\b"
 unblocker = "enums-abi"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\baligned\\("
 unblocker = "attributes"
 also = true
 
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
 also = true
 
+# Not where the function type is the slice's and something else about
+# the pointer (a qualifier, an alignment, an array of arrays) is refused
+# (Slice.fnPtrTyMsg), which has its own unblocker; nor where it is
+# unprototyped, the functions entry's, or its signature's only reason is
+# an array's shape, the aggregates entry's (the other `also` rules still
+# add their unblockers beside it).
 [[rule]]
 code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
 type = "\\ba function type\\b"
+match = "^(?!.*(though its function type is the slice's|points to a function type without a prototype|points to a qualified function type))(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice)))"
 unblocker = "fn-ptr"
 also = true
 
@@ -461,27 +589,46 @@ also = true
 # printed type names no length, so a zero-length or incomplete array of a
 # restricted element is credited to that element alone: #666.)
 [[rule]]
-code = ["slice.type", "slice.conv", "slice.expr", "slice.init"]
+code = ["slice.type", "slice.conv", "slice.expr", "slice.init", "slice.member"]
 type = "\\b(array of|pointer to) ((const|volatile|restrict|aligned\\([0-9]+\\)) )*array of\\b"
 unblocker = "aggregates"
 also = true
 
-[[rule]]
-code = "slice.function"
-match = "\\bhas a variadic definition\\b"
-unblocker = "varargs-defs"
-
-# A call without a prototype that is not a direct call of a static
-# definition of the unit, whose merged type has no prototype, with
-# matching parameters (Slice.unprotoCallOk; "a call without a prototype
-# of 'f', whose merged type has one" for the merged-prototype
-# restriction): the functions unblocker's remaining forms.
+# The same call refused only for its number of arguments
+# (Slice.unprotoIndirectCountMsg): the call-argument bound that
+# bounds.params also reports, unclassified as the bounds.* limits are.
 [[rule]]
 code = "slice.call"
-match = "\\ba call without a prototype\\b"
+match = "\\ba call without a prototype through a pointer to a function type that passes \\d+ arguments, more than\\b"
+unblocker = "unclassified"
+
+# A call without a prototype through a pointer to a function type
+# (Slice.unprotoIndirectMsg): since fn-ptr F3e in the slice with pointers
+# to object types or to void as arguments (Quake's net_main.c,
+# `pp->procedure(pp->arg)`), refused with an integer, floating or
+# function pointer argument: fn-ptr's (the integer arguments' lift is
+# #1341).
+[[rule]]
+code = "slice.call"
+match = "\\ba call without a prototype through a pointer to a function type\\b"
+unblocker = "fn-ptr"
+
+# A call without a prototype that is neither a direct call of a definition
+# of the unit, whose merged type has no prototype, with matching
+# parameters, nor a direct call with no arguments of a function the unit
+# only declares without one (Slice.unprotoCallOk; "a call without a
+# prototype of 'f', whose merged
+# type has one" for the merged-prototype restriction; "this direct call
+# without a prototype" for the rest): the functions unblocker's
+# remaining forms.
+[[rule]]
+code = "slice.call"
+match = "\\b(?:a|this direct) call without a prototype\\b"
 unblocker = "functions"
 
-# A call of a variadic function passing more than 22 arguments counted as
+# A call through a pointer to a function with more than 22 parameters
+# (Slice.maxCallArgs; the message starts at 23), and a call of a variadic
+# function passing more than 22 arguments counted as
 # INTEGER (Slice.maxCallArgs; Slice.intCount counts every argument but a
 # floating scalar, an argument of a type outside the slice included) or
 # eight SSE ones (Slice.maxSseArgs): implementation limits of the intake, as the
@@ -494,11 +641,31 @@ unblocker = "unclassified"
 # main declared _Noreturn, a constraint violation (C17 6.7.4p4), and a
 # _Noreturn function whose assembler symbol is 'main' (an intake
 # restriction: closedInitA refuses such an entry), refused by
-# design (Slice.checkNoreturn), not further function forms.
+# design (Slice.checkNoreturn), not further function forms; and a
+# variadic definition with the C name or symbol 'main' (varargs-defs PR 1a:
+# a variadic main is an implementation-defined form closing does not
+# boot, Slice.checkFunction).
 [[rule]]
 code = "slice.function"
-match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'"
+match = "forbids a function specifier on main|is _Noreturn and has the symbol 'main'|is a variadic definition with the C name or symbol 'main', which the slice refuses for any variadic definition"
 unblocker = "unsupported"
+
+# A definition whose type may differ from its composite type in having a
+# prototype at a nested function type (Slice.checkRedeclShape, decision
+# 72): fn-ptr F3e's conservative refusal.
+[[rule]]
+code = "slice.function"
+match = "refused as a conservative test for that possible mismatch \\(decision 72, fn-ptr F3e\\)"
+unblocker = "fn-ptr"
+
+# A prototyped definition whose parameter's declared type differs from
+# its function type's in a nested function type's prototype
+# (`void g(void (*)(int)); void g(void (*cb)()) { }`,
+# Slice.checkProtoParams): fn-ptr F3e's completeness limit.
+[[rule]]
+code = "slice.function"
+match = "is declared with a type whose function types differ in having a prototype from those of the function's type"
+unblocker = "fn-ptr"
 
 [[rule]]
 code = "slice.function"
@@ -507,7 +674,7 @@ unblocker = "functions"
 # String literals are in the slice, as expressions and as addresses in
 # static initialisers: in ordinary source a literal's object is refused
 # only when a declaration has its name as an assembler name
-# (`__asm__(".str.0")`), a naming clash; the catch-all also takes the
+# (`__asm__(".str.main.0")`), a naming clash; the catch-all also takes the
 # other slice.string reasons (a literal of 2 ^ 32 code units or more).
 [[rule]]
 code = "slice.string"
@@ -518,6 +685,15 @@ unblocker = "names"
 [[rule]]
 code = "slice.type"
 type = "\\baligned\\("
+unblocker = "attributes"
+
+# A GNU may_alias type ('may_alias int', lean-c-frontend#480), first, as
+# an aligned one: refused in any type by the slice's qualifiers
+# (Slice.sliceQuals), and with its own code in the unit's declarations
+# and table (Slice.checkMayAlias, below).
+[[rule]]
+code = "slice.type"
+type = "\\bmay_alias\\b"
 unblocker = "attributes"
 
 [[rule]]
@@ -535,9 +711,16 @@ code = "slice.type"
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
 
+# Not where the function type is the slice's (Slice.fnPtrTyMsg): the
+# rules below find what else is refused (an array of arrays, say); nor
+# where its signature's only reasons are arrays' shapes or element types
+# (Slice.fnSigWhy: "of a shape outside the slice", "whose element type is
+# outside the slice"), at any nesting level, the aggregates entry's or the
+# element's owner's.
 [[rule]]
 code = "slice.type"
 type = "function type"
+match = "^(?!.*though its function type is the slice's)(?!(?=.*(of a shape outside the slice|whose element type is outside the slice))(?!.*(points to a variadic function type|the function's signature holds a type outside the slice)))"
 unblocker = "fn-ptr"
 
 # long double (PLAN.md, Language scope: not supported) and __int128 (the
@@ -549,6 +732,20 @@ code = "slice.type"
 type = "\\b(long double|__int128)\\b"
 unblocker = "unsupported"
 
+# An array of float or double, or of pointers (to pointers, to arrays) to
+# them, the slice refuses for its shape (an incomplete array, `extern
+# const double a[]` used by `const double *f(void) { return a; }`, or one
+# of length 0, a GNU extension, at any depth: one of a fixed, positive
+# length is in since #869 and #870; volatile ones are volatile's, above):
+# arrays as objects, aggregates, not floats (#1034).
+[[rule]]
+code = "slice.type"
+type = "\\barray of ((const|restrict) )*((pointer to|array of) ((const|restrict) )*)*(float|double)\\b"
+unblocker = "aggregates"
+
+# A floating type the slice refuses by name: without the floats flag, a
+# trailing variadic argument of type double (#868; the floats slice
+# passes it, within the SSE argument limit, slice.call).
 [[rule]]
 code = "slice.type"
 type = "\\b(float|double)\\b"
@@ -589,6 +786,10 @@ unblocker = "d72-sequencing"
 
 [[rule]]
 code = "slice.pun"
+unblocker = "provenance"
+
+[[rule]]
+code = "slice.pun-unseq"
 unblocker = "provenance"
 
 [[rule]]
@@ -643,21 +844,14 @@ code = "slice.expr"
 match = "arithmetic on a 'void \\*'"
 unblocker = "gnu-ext"
 
-# A conversion between pointer types to or from a float or double
-# pointee (Lua's, glibc-libm's and sqlite3-shell's 'pointer to double' to
-# 'pointer to void'): the check takes conversions between pointer types of
-# the slice, 'void *' included (C17 6.3.2.3p1, p7), so it is the pointee
-# that is refused: floats, not the pointer rule below.
-[[rule]]
-code = "slice.conv"
-type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
-unblocker = "floats"
-
-# A conversion between pointer types one of which is outside the slice
-# for its pointee (sqlite3-shell's 'pointer to volatile unsigned int' to
-# 'pointer to void', and its 'pointer to pointer to a function type' to
-# 'pointer to void'): the restricted type's unblocker, as the first
-# match, so the catch-all below does not make it unclassified (each `also`
+# A conversion from or to a pointer type outside the slice for its
+# pointee (sqlite3-shell's 'pointer to volatile unsigned int' to 'pointer
+# to void', and its 'pointer to pointer to a function type' to 'pointer
+# to void'; a 'pointer to const volatile double' converted to _Bool or to
+# an integer, #1034): the restricted type's unblocker, as the first
+# match where no earlier type or shape rule wins (an array rule above
+# takes 'pointer to volatile array of double' first, volatile then by
+# `also`), so the catch-all below does not make it unclassified (each `also`
 # rule above that fits only appends its unblocker after the first match's).
 [[rule]]
 code = "slice.conv"
@@ -669,6 +863,31 @@ code = "slice.conv"
 type = "\\ba function type\\b"
 unblocker = "fn-ptr"
 
+[[rule]]
+code = "slice.conv"
+type = "\\b_Atomic\\b"
+unblocker = "atomics"
+
+# A conversion from or to a bit-field's integer type (IntKind.show: 'unsigned
+# 40-bit integer (of a bit-field)'), to 'double' for one: the bit-field is
+# refused, as its other refusals are (aggregates, the catch-all's), not the
+# floating type at the other end (#1034).
+[[rule]]
+code = "slice.conv"
+type = "-bit integer \\(of a bit-field\\)"
+unblocker = "aggregates"
+
+# The floating fallback, after the causes above (aligned, complex,
+# unsupported, enumerated, array shapes, volatile, function, atomic and
+# bit-field types): a refused conversion quoting a float or double (the
+# pointer conversions with a float or double pointee, Lua's, glibc-libm's
+# and sqlite3-shell's 'pointer to double' to 'pointer to void', before
+# #869 and #870 admitted them): floats, by the quoted types only (#1034).
+[[rule]]
+code = "slice.conv"
+type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+unblocker = "floats"
+
 # A pointer conversion no typed rule above claims: void-ptr's until it
 # was retired (#808 admitted the identity pointer casts, its last
 # refusals); no collected program has one.
@@ -679,41 +898,59 @@ unblocker = "unclassified"
 
 [[rule]]
 code = "slice.conv"
-match = "\\b(float|double)\\b|floating"
-unblocker = "floats"
-
-[[rule]]
-code = "slice.conv"
 unblocker = "aggregates"
 
 [[rule]]
 code = "slice.expr"
-match = "varargs builtins|\\bva_(arg|start|end|copy)\\b"
+match = "\\bva_(arg|start|end|copy)\\b"
+unblocker = "varargs-defs"
+
+# A pointer to a va_list object (`&ap`, `va_list *`; Slice.typeReject's
+# slice.va-list-ptr), kept out when the arrays-of-structures unblocker
+# admitted pointers to arrays of structures: access to a va_list through
+# a pointer is a later varargs item.
+[[rule]]
+code = "slice.va-list-ptr"
+unblocker = "varargs-defs"
+
+# A structure of the reserved tag __va_list_tag beside the built-in one
+# (Slice.checkVaTag's slice.va-list-entry), the same varargs item's.
+[[rule]]
+code = "slice.va-list-entry"
 unblocker = "varargs-defs"
 
 # A definition outside the ABI relation's domain (Slice.checkCovered,
-# decision 50): a variadic definition is varargs-defs; any other is
-# abi-domain (for example an enumerated or va_list parameter, an aggregate
-# or long double parameter or result, an old-style parameter recorded with
+# decision 50) is abi-domain. Since varargs-defs PR 1a admits variadic
+# definitions, a variadic one is refused here only for a named parameter
+# or result outside the domain, and slice.abi's "is variadic" message is
+# gone (for example an enumerated or va_list parameter, an aggregate or
+# long double parameter or result, an old-style parameter recorded with
 # an atomic type the default promotions change, such as _Atomic short; an
 # ordinary promoted short or float is covered; AbiDomain.lean, DefCovered).
-[[rule]]
-code = "slice.abi"
-match = "is variadic"
-unblocker = "varargs-defs"
-
 [[rule]]
 code = "slice.abi"
 unblocker = "abi-domain"
 
 [[rule]]
 code = "slice.expr"
-match = "only direct calls"
+match = "only direct calls|only calls of a named function or through a pointer to a function|decays to a pointer in the slice"
 unblocker = "fn-ptr"
 
+# A structure assignment out of place (Slice.checkAggPlaced) is
+# aggregates. Its message names "a volatile read" among the operands it
+# refuses, so it comes before the slice.expr volatile rule below.
 [[rule]]
 code = "slice.expr"
-match = "__builtin|builtin"
+match = "^a structure assignment inside a larger expression"
+unblocker = "aggregates"
+
+# The slice.expr builtin refusals this rule takes name the builtin
+# (__builtin_memcpy) or are the floating builtins' (the varargs builtins'
+# go to varargs-defs, above); the bare word "builtin" in another message
+# (the structure assignment's, above) is not one.
+[[rule]]
+code = "slice.expr"
+match = "__builtin_|^the floating builtins\\b"
 unblocker = "builtins"
 
 # A refused comparison names its operands' type (Slice.lean, checkExpr):
@@ -734,14 +971,40 @@ code = "slice.expr"
 type = "enumerated type"
 unblocker = "enums-abi"
 
+# The four arithmetic refusals of checkNode (unary, arithmetic, compound
+# assignment, '++'/'--') name the type they are computed in ("computed in
+# type 'T'", since #1034), and a comparison's names its operands' type,
+# so the floating rule reads that type, not the words "floating + - * /"
+# listing what the slice takes (#1034: a compound assignment in 'long
+# double' is unsupported's, by the rule above; one in a bit-field's type
+# the catch-all's aggregates).
 [[rule]]
 code = "slice.expr"
-match = "\\b(float|double)\\b|floating"
+match = "volatile"
+unblocker = "volatile"
+
+[[rule]]
+code = "slice.expr"
+type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+unblocker = "floats"
+
+# A floating constant refused by the integer-only intake (ExprNode.forbidden?,
+# with the floats flag off; mandel's refusal before #692's S3b).
+[[rule]]
+code = "slice.expr"
+match = "^floating constants are outside the slice"
 unblocker = "floats"
 
 [[rule]]
 code = "slice.expr"
 match = "statement expression"
+unblocker = "gnu-ext"
+
+# A statement expression at statement position (Stmt.voidStmtExpr?) whose
+# statements have a label, a jump, a declaration or a switch: the rest of
+# the statement-expression extension, after PR 1 (gnu-ext).
+[[rule]]
+code = "slice.stmt-expr"
 unblocker = "gnu-ext"
 
 # A pointer subtraction whose element size is 2^63 bytes or more
@@ -754,11 +1017,6 @@ unblocker = "gnu-ext"
 code = "slice.expr"
 match = "^a pointer subtraction whose element size is 2\\^63 bytes or more"
 unblocker = "unclassified"
-
-[[rule]]
-code = "slice.expr"
-match = "volatile"
-unblocker = "volatile"
 
 [[rule]]
 code = "slice.expr"
@@ -783,9 +1041,11 @@ code = "slice.init"
 type = "\\baligned\\("
 unblocker = "attributes"
 
+# The static initialiser folding a floating result that is not unique
+# (#1036).
 [[rule]]
 code = "slice.init"
-match = "floating"
+match = "folds a floating-point operation"
 unblocker = "floats"
 
 # An initialiser of a subobject whose type is refused for its own reason
@@ -810,14 +1070,11 @@ unblocker = "unsupported"
 
 [[rule]]
 code = "slice.init"
-type = "(?<!long )\\b(float|double)\\b"
-unblocker = "floats"
-
-[[rule]]
-code = "slice.init"
 type = "\\ban enumerated type\\b"
 unblocker = "enums-abi"
 
+# A volatile or atomic subobject before the floating rule ('pointer to
+# const volatile double' is volatile's alone, #1034).
 [[rule]]
 code = "slice.init"
 type = "\\bvolatile\\b"
@@ -827,6 +1084,20 @@ unblocker = "volatile"
 code = "slice.init"
 type = "\\b_Atomic\\b"
 unblocker = "atomics"
+
+# A subobject whose type is an array, or a pointer to an array, of float
+# or double, or of pointers to them, refused for its shape, as slice.type's
+# (in a function, `struct S { double (*p)[]; } s = {0};`, #1034):
+# aggregates.
+[[rule]]
+code = "slice.init"
+type = "\\barray of ((const|restrict) )*((pointer to|array of) ((const|restrict) )*)*(float|double)\\b"
+unblocker = "aggregates"
+
+[[rule]]
+code = "slice.init"
+type = "(?<!long )\\b(float|double)\\b(?! _Complex)"
+unblocker = "floats"
 
 [[rule]]
 code = "slice.init"
@@ -876,6 +1147,12 @@ code = "slice.global"
 match = "thread-local"
 unblocker = "tls"
 
+# A common definition of a const type (Q7 4c-3): the intake's one refusal
+# specific to commons (docs/COMPLETENESS.md).
+[[rule]]
+code = "slice.const-common"
+unblocker = "common"
+
 [[rule]]
 code = "slice.global"
 unblocker = "attributes"
@@ -902,6 +1179,10 @@ unblocker = "frontend"
 code = "slice.align"
 unblocker = "attributes"
 
+[[rule]]
+code = "slice.may-alias"
+unblocker = "attributes"
+
 # The builtin nodes of lean-c-frontend f8a2f9da (#230, #195) that the
 # semantics has no rule for (#536).
 [[rule]]
@@ -923,6 +1204,13 @@ unblocker = "gnu-ext"
 
 [[rule]]
 code = "slice.volatile-designator"
+unblocker = "volatile"
+
+# c-2c's completeness limits of volatile objects (automatic objects and
+# parameters, read-modify-writes, addresses, decay uses, pointer and
+# other shapes, member roots), each `slice.volatile`.
+[[rule]]
+code = "slice.volatile"
 unblocker = "volatile"
 
 [[rule]]
@@ -999,8 +1287,8 @@ unblocker = "driver"
 # to _Bool or name an identifier Driver.BoolInit does not admit: the
 # driver's own checks, issue #54; and a GNU __alignof__ whose operand has a
 # comma (driver.alignof-comma), a temporary guard for the pinned
-# frontend's fold of a comma's alignment from its right operand only
-# (PR #978), lifted with the frontend's fix.
+# frontend's wrong folds of some commas' alignment (PR #978, #1417),
+# lifted with the frontend's fix.
 [[rule]]
 code = ["driver.overflow", "driver.overflow-check", "driver.folded-rem", "driver.bool-init", "driver.alignof-comma"]
 unblocker = "driver"
@@ -1023,31 +1311,33 @@ unblocker = "driver"
 code = ["driver.visibility", "driver.hidden-library", "driver.hidden-sysdef"]
 unblocker = "pic"
 
+# The address of a function with external linkage in a PIC compile
+# (Driver/FnAddr.lean, docs/design/CODE-MODELS.md section 10): the GOT
+# slice lifts it, for an address an instruction forms; an address word in
+# our data (static F p = ext;) also needs the loader's write to it
+# modelled and checked (section 2).
+[[rule]]
+code = "driver.fn-addr-pic"
+unblocker = "pic"
+
+# The address of a function a unit only declares and no lean-cc unit of
+# the link defines, in a dynamically linked non-PIE executable (Driver/FnAddr.lean,
+# docs/design/CODE-MODELS.md section 2): for an
+# address taken in a body, taking it through the GOT, as GCC's PIE and PIC
+# code does (its -fno-pie code uses an absolute reference and the
+# canonical PLT entry), lifts it, with the same GOT slice; an address word
+# in our data also needs the loader's write to it modelled and checked.
+[[rule]]
+code = "driver.fn-addr-nopie"
+unblocker = "pic"
+
 # GNU constants the pinned frontend folds to values other than GCC's,
 # which the driver refuses (Driver/GnuFold.lean, issue #980): __alignof__
 # of a function declared aligned, __alignof__ of an indirection through a
-# cast of an assignment's result, and a statement expression ending in a
-# declaration GCC skips, in sizeof, an alignof, typeof or _Generic; and
-# (issue #997) one ending in an attribute statement there. Each is lifted
-# with the frontend's fix.
+# cast of an assignment's result. Each is lifted with the frontend's fix.
 [[rule]]
-code = ["driver.alignof-function", "driver.alignof-assign", "driver.stmt-expr-decl", "driver.stmt-expr-attr"]
+code = ["driver.alignof-function", "driver.alignof-assign"]
 unblocker = "gnu-ext"
-
-# The driver's temporary refusal of the pattern the pinned
-# lean-c-frontend miscompiles (Driver/FrontendDefect.lean, ledger 173 F;
-# docs/TRUST.md, Known frontend defects): GNU __alignof__ of an
-# expression that may convert a pointer (driver.alignof-expr, #899,
-# lean-c-frontend#462). Lifted by the frontend pin that fixes it.
-[[rule]]
-code = "driver.alignof-expr"
-unblocker = "frontend"
-
-# The driver's refusal of an option it rejects by design (Driver/Flags.lean).
-[[rule]]
-code = "driver.option"
-match = "^'-fcommon' "
-unblocker = "common"
 
 # -fpic and -fPIC: refused by binaries from before milestone 6's PIC
 # compile side (PIC PR 6a, #243), which accepts them; position-independent

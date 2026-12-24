@@ -7,22 +7,35 @@ import LeanCFrontend.Frontend
 /-!
 # GNU constant folds the pinned frontend gets wrong (issue #980)
 
-The pinned lean-c-frontend (`a467f1b8`) folds three GNU-extension constants
+The lean-c-frontend pin `a467f1b8` folded three GNU-extension constants
 to values other than GCC's (compared with GCC 11 and 14), and the intake
 admits the results (docs/TRUST.md, docs/C-SEMANTICS.md, *Known
 imprecisions*). The folded constant names nothing in the elaborated
 program, so the driver refuses the source shapes, with a scan of the
 tokens of the preprocessed unit (system headers included), as
 `Driver.BoolInit` and `Driver.FoldedRem` do. Each refusal is lifted when
-the frontend fixes its case.
+the frontend fixes its case. The third, `driver.stmt-expr-decl` (a
+statement expression whose last block item is a declaration GCC skips,
+after an expression statement: `sizeof (({ 1L; typedef int T; }))`,
+which that pin typed `void`), is retired (#1135): the current pin
+`d4fe3bf7` gives such a statement expression GCC's type. So is issue
+#997's `driver.stmt-expr-attr` (a statement expression that ends in a
+`fallthrough` attribute statement after an expression statement, `sizeof (({ 1L;
+__attribute__((fallthrough)); }))`, which that pin typed as the
+expression): the current pin types it `void`, as GCC 14 does (#1135).
 
 * `driver.alignof-function` (`Scan.alignofFunction`): GNU `__alignof__` (or
   `__alignof`) of an expression that may designate a function declared
   with an `aligned` attribute greater than 1 (`void g(void)
   __attribute__((aligned(32)));` then `__alignof__(g)`, also `(g)`,
   `*&g`, `*g`, `*(void (*)(void))g`, `__extension__ g` and through
-  `_Generic`): the frontend folds it to 1, the alignment of a function
-  type, where GCC gives the function's own alignment (32). The operand
+  `_Generic`): the pin `a467f1b8` folded it to 1, the alignment of a
+  function type, where GCC gives the function's own alignment (32). The
+  current pin `d4fe3bf7` gives 32 there, but it also applies an `aligned`
+  attribute inside a parenthesised declarator, which GCC ignores
+  (`void (__attribute__((aligned(32))) g)(void);` then `__alignof__(g)`:
+  GCC 1, the frontend 32; lean-c-frontend#543, #1417), and the scan
+  refuses every such query until the frontend's fix. The operand
   is refused when it names such a function and is not an rvalue the scan
   recognises (`&g`, `g()`, `0, g`, `g + 0`: GCC and the frontend agree on
   the alignment of the value's type) nor an indirection whose pointer
@@ -52,10 +65,14 @@ the frontend fixes its case.
   keyword's parenthesis (`sizeof`, `__builtin_...`) and no other named
   parenthesis between them (`long *p, *q;` then
   `__alignof__(*(char *)(p = q))`, also `p += 1` and `p -= 1`, through
-  further casts, `&*`, a zero offset or a subscript): the frontend takes
-  the alignment of what an assignment's result points to as 1, so the
-  value is the alignment of the indirection's type (1), where GCC gives
-  that of the assigned pointer's target (8). Without a cast on the way
+  further casts, `&*`, a zero offset or a subscript): the pin `a467f1b8`
+  took the alignment of what an assignment's result points to as 1, so
+  the value was the alignment of the indirection's type (1), where GCC
+  gives that of the assigned pointer's target (8). The current pin
+  `d4fe3bf7` gives GCC's value there, but not for a compound assignment
+  whose offset has a side effect (`*(char *)(p += (i = 0))`, also with
+  `-=`, where GCC gives 1 and the frontend 8, #1417), which the scan
+  refuses with the rest of the shape. Without a cast on the way
   (`*(p = q)`), the indirection's type is that target, and the values
   agree for the types the intake admits (an array's decay would differ,
   `**(pa = qa)` with `pa` a pointer to an array type aligned beyond its
@@ -63,14 +80,14 @@ the frontend fixes its case.
   `slice.type`). The scan does not tell an integer assignment converted to a
   pointer (`*(char *)(l = 8)`, right) from a pointer one, and refuses
   both, nor the assignment of a null pointer or of an object's address
-  (`*(char *)(p = 0)`, `*(char *)(p = &y)`: 1 for both), nor an offset
-  with a side effect (`*(char *)(p += (i = 0))`: 1 for both), and it
+  (`*(char *)(p = 0)`, `*(char *)(p = &y)` with `long y` of static
+  storage duration: 1 for both; 8 with an automatic `y`), and it
   refuses a nonzero subscript (`((char *)(p = q))[1]`, `1[(char *)(p =
   q)]`: 1 for both) as it does a zero one, nor a narrowing cast on the
   way (`*(char *)(int)(long)(p = q)`: 1 for both), nor the address of
   an element (`*(char *)&(p = q)[0]`: 8 for both); it also refuses an assignment in the left operand of a comma
-  under the cast (`*(char *)(i = 0, p)`, where GCC gives 1 and the
-  frontend 8, another wrong value). It pairs the assignment with any
+  under the cast (`*(char *)(i = 0, p)`: 1 for both at `d4fe3bf7`, 8 in
+  the frontend at `a467f1b8`). It pairs the assignment with any
   possible cast before it at a smaller depth (`Scan.maybeCast`: a
   parenthesis that is no call's, keyword's or compound literal's and opens
   a type name, or a keyword or a name some `typedef` declaration declares
@@ -81,81 +98,9 @@ the frontend fixes its case.
   (`*(char *)(fn)(p = q)`), and one in an unselected generic
   association. `__real__` is looked
   through (`__real__ *(char *)(p = q)`).
-* `driver.stmt-expr-decl` (`Scan.declLast`): a statement expression
-  whose last block item (past null statements, static assertions and
-  pragmas) is a declaration GCC skips, after an expression statement,
-  inside the operand of `sizeof`, an alignof, a `typeof` or a generic
-  selection (`sizeof (({ 1L; typedef int T; }))`, also a trailing `struct
-  S;`, `int g(void);`, a declaration of an object with external linkage
-  or `T;`): the frontend gives the
-  statement expression the type `void`, so the `sizeof` is 1, where GCC 14
-  skips the declarations and takes the expression's type (8). GCC skips a
-  declaration that creates no object: a `typedef`, one with the storage
-  class of external linkage, one
-  with no declarator and one that declares only functions; one with an
-  object declarator (`int x;`, `static int z;`) ends the search, and GCC's
-  value is `void` too. The scan takes a declarator as an object's only
-  when its name is followed by `[` or `=`, or by `,`, `;`, `:`, an
-  attribute or an assembler name with a `*` before it or a type not named
-  by a typedef name or a `typeof` (which may be a function type: `F g;`
-  with `typedef int F(void);`; a file-scope typedef name of another type
-  that no block redeclares is not one; an identifier anywhere in a
-  block's typedef declaration counts as redeclared), and a block item
-  that starts with a typedef name of the unit (a file-scope one, or any
-  identifier of a block's typedef declaration) as both a declaration and
-  an expression. It refuses some right values: an expression statement
-  of type `void`, or under `sizeof` of the same size (`sizeof (({
-  (char)1; typedef int T; }))`; a generic selection on it is wrong), a
-  parenthesised object declarator (`int (x);`), a labelled null
-  statement (taken as a null statement), and a statement expression in
-  an unselected generic association, and a `fallthrough` attribute
-  statement between the expression statement and the declaration (`({
-  1L; __attribute__((fallthrough)); typedef int T; })`: `void` for
-  both) or after the declaration (`({ 1L; typedef int T;
-  __attribute__((fallthrough)); })`: `void` for both, refused under this
-  code, not `driver.stmt-expr-attr`), since an attribute statement, which
-  GCC may ignore, is taken as a null statement. Outside those operands the frontend refuses such a
-  statement expression used as a value, and its type is otherwise
-  observed only by `__builtin_constant_p` of a conditional with it in an
-  arm (`__builtin_constant_p(0 ? ({ 1L; typedef int T; }) : 2L)`: 0,
-  GCC 1), which the builtin's contract allows (docs/C-SEMANTICS.md).
-* `driver.stmt-expr-attr` (`Scan.attrLast`, issue #997): a statement
-  expression that ends in a GNU attribute statement (`__attribute__((
-  fallthrough));`, also `__attribute__((assume(1)));` or `[[...]];`),
-  past null statements, static assertions and further attribute
-  statements, after an expression statement, in the same operands as
-  `driver.stmt-expr-decl` (`sizeof (({ 1L; __attribute__((fallthrough));
-  }))`): the frontend takes the attribute statement as a null statement
-  and gives the statement expression the expression's type, so the
-  `sizeof` is 8, where GCC 14 gives it the type `void` (1). An object
-  declaration or a compound statement before the attribute statement
-  makes both `void` (a declaration GCC may skip there is refused under
-  `driver.stmt-expr-decl`), and with the attribute statement first the
-  values agree. It refuses some right values: an attribute GCC ignores,
-  which leaves a null statement (`__attribute__((unused));`, or an empty
-  `__attribute__(());`: 8 for both), an
-  expression statement of type `void`, or under `sizeof` of the same
-  size (`({ (char)1; __attribute__((fallthrough)); })`), and an
-  attribute statement after a label (`L: __attribute__((fallthrough));`,
-  which the frontend also types `void`; it rejects one after
-  `__extension__`),
-  and a last item that starts with a typedef name not followed by a name
-  (`T *p;`, `T *p = 0;`, `T *const p;`, `T (p) = 0;` with `typedef long
-  T;`), which the scan takes as a possible expression statement (a
-  local object named `T` would make `T *p;` a multiplication). Both statement-expression
-  scans reach an operand through unary prefix operators (`sizeof *({
-  ... })`), and every statement expression nested in it, also one in an
-  item of an enclosing statement expression other than its value
-  (`sizeof (({ ({ 1L; __attribute__((fallthrough)); }); 2; }))`: 4 for
-  both, right but refused), since its type can still decide whether GCC
-  diagnoses a constraint violation (`x = ({ ... });`, an assignment of a
-  `void` value).
-
 The scans are linear in the tokens but for the operands of alignof,
-each scanned once per enclosing alignof (a statement expression's body is
-scanned once, its bracketed groups skipped by their mates; an alignof
-operand's assignment scan, `Scan.castAssign`, is quadratic in its
-nesting depth).
+each scanned once per enclosing alignof (an alignof operand's assignment
+scan, `Scan.castAssign`, is quadratic in its nesting depth).
 -/
 
 namespace Driver.GnuFold
@@ -199,9 +144,6 @@ structure Scan where
   /-- The program's file-scope typedef names, and every identifier of a
   block's `typedef` declaration (`typedefIdents`). -/
   tdNames : Std.HashSet String
-  /-- The typedef names of `types` whose type is no function type and that
-  no `typedef` declaration in a block declares (`objectTypedefs`). -/
-  objTypes : Std.HashSet String := {}
 
 namespace Scan
 
@@ -510,269 +452,6 @@ def alignofAssign (s : Scan) (i : Nat) : Bool :=
       s.castAssign a' e'
     | _ => false
 
-/-- The keywords whose parenthesised operand's type is observed without
-evaluating it: `sizeof`, the alignofs, the `typeof`s, a generic selection
-and `__builtin_types_compatible_p`. -/
-def observer : TokKind → Bool
-  | .kw k => match k with
-    | .sizeof | .alignof | .gnuAlignof | .typeof | .typeofStd | .typeofUnqual | .generic
-    | .builtinTypesCompatibleP => true
-    | _ => false
-  | _ => false
-
-/-- The index after the labels (`L:`, `case E:`, `default:`),
-`__extension__` keywords and attributes (`__attribute__((...))`,
-`[[...]]`) at `i`, before `e`. -/
-partial def itemStart (s : Scan) (i e : Nat) : Nat :=
-  if i ≥ e then i else
-  match s.kind i with
-  | .ident _ => if s.kind (i + 1) == .punct .colon then s.itemStart (i + 2) e else i
-  | .kw .default => if s.kind (i + 1) == .punct .colon then s.itemStart (i + 2) e else i
-  | .kw .case =>
-    -- To the `:` at depth 0 (a `?` takes its own `:`).
-    let rec colon (j q : Nat) : Nat :=
-      if j ≥ e then e else
-      match s.kind j with
-      | .punct .question => colon (j + 1) (q + 1)
-      | .punct .colon => if q == 0 then j + 1 else colon (j + 1) (q - 1)
-      | k => if isOpen k then colon (s.mateOf j + 1) q else colon (j + 1) q
-    s.itemStart (colon (i + 1) 0) e
-  | .kw .extension => s.itemStart (i + 1) e
-  | .kw .attribute =>
-    if s.kind (i + 1) == .punct .lparen then s.itemStart (s.mateOf (i + 1) + 1) e else i
-  | .punct .lbracket =>
-    if s.kind (i + 1) == .punct .lbracket then s.itemStart (s.mateOf i + 1) e else i
-  | _ => i
-
-/-- The storage-class keyword of external linkage (C17 6.7.1), as the
-frontend's lexer table maps its spelling (the source names it nowhere,
-`scripts/audit_source.py`; `DriverTests` checks the token it lexes). -/
-def linkageKeyword? : Option Keyword :=
-  (Syntax.keywordTable ({} : Options).dialect).get? ("ext" ++ "ern")
-
-/-- The keyword is `linkageKeyword?`'s. -/
-def linkageKw (k : Keyword) : Bool := linkageKeyword? == some k
-
-/-- A keyword that starts a declaration (C17 6.7): a storage class, type
-specifier or qualifier, function or alignment specifier, `__auto_type`. -/
-def declKw : Keyword → Bool
-  | .typedef | .static | .auto | .register | .threadLocal | .inline | .noreturn
-  | .constexpr | .const | .volatile | .restrict | .atomic | .alignas | .void | .char | .short
-  | .int | .long | .float | .double | .signed | .unsigned | .bool | .complex | .imaginary
-  | .struct | .union | .enum | .typeof | .typeofStd | .typeofUnqual | .int128 | .int128T
-  | .uint128T | .builtinVaList | .autoType | .bitInt | .decimalFloat | .label => true
-  | k => linkageKw k
-
-/-- The declaration `[a, e)` (to its `;`) may create no object, so GCC
-skips it as a statement expression's last item: it has `typedef` or
-the storage class of external linkage (`linkageKw`) outside brackets, or no declarator, or no declarator that is
-surely an object's: a name followed by `[` or `=`, or by `,`, `;`, `:`,
-an attribute or an assembler name after a `*` or with a type not named by
-a typedef name or a `typeof` (`F g;` declares a function for `typedef int
-F(void);`), but for one of `objTypes`. -/
-def mayDeclareNoObject (s : Scan) (a e : Nat) : Bool := Id.run do
-  -- `typedef` or the storage class of external linkage outside brackets.
-  let mut q := a
-  while q < e do
-    let k := s.kind q
-    if k == .kw .typedef || (match k with | .kw k' => linkageKw k' | _ => false) then return true
-    q := if isOpen k then s.mateOf q + 1 else q + 1
-  -- The specifiers.
-  let mut j := a
-  let mut hasType := false
-  -- The type is a typedef name's or a `typeof`'s, which may be a function
-  -- type (`typedef int F(void);` then `F g;` declares a function).
-  let mut named := false
-  let mut go := true
-  while go && j < e do
-    match s.kind j with
-    | .kw .struct | .kw .union | .kw .enum =>
-      hasType := true
-      j := j + 1
-      while j < e && (s.kind j == .kw .attribute) do
-        j := if s.kind (j + 1) == .punct .lparen then s.mateOf (j + 1) + 1 else j + 1
-      if let .ident _ := s.kind j then j := j + 1
-      if s.kind j == .punct .lbrace then j := s.mateOf j + 1
-    | .kw k =>
-      if k == .attribute || k == .alignas || k == .typeof || k == .typeofStd || k == .typeofUnqual
-          || k == .atomic then
-        -- `_Atomic` is a type specifier only with a parenthesis
-        -- (`_Atomic(L)`); alone it is a qualifier (`_Atomic L;`).
-        if k != .attribute && k != .alignas
-            && (k != .atomic || s.kind (j + 1) == .punct .lparen) then hasType := true
-        if k == .typeof || k == .typeofStd || k == .typeofUnqual then named := true
-        j := if s.kind (j + 1) == .punct .lparen then s.mateOf (j + 1) + 1 else j + 1
-      else if declKw k || k == .extension then
-        if !(k == .const || k == .volatile || k == .restrict || k == .static || k == .auto
-            || k == .register || k == .threadLocal || k == .inline || k == .noreturn
-            || k == .constexpr || k == .extension) then hasType := true
-        j := j + 1
-      else go := false
-    | .ident n =>
-      if !hasType && s.tdNames.contains n then
-        hasType := true; named := named || !s.objTypes.contains n; j := j + 1
-      else go := false
-    | .punct .lbracket =>
-      if s.kind (j + 1) == .punct .lbracket then j := s.mateOf j + 1 else go := false
-    | _ => go := false
-  -- No declarator: `int;`, `struct S;`, `T;`.
-  if j ≥ e || s.kind j == .punct .semi then return true
-  -- The declarators, split at the commas outside brackets.
-  let mut start := true
-  while j < e do
-    let k := s.kind j
-    if start then
-      -- Past the pointer declarators' `*`, qualifiers and attributes.
-      let mut d := j
-      let mut star := false
-      let mut more := true
-      while more && d < e do
-        match s.kind d with
-        | .punct .star => star := true; d := d + 1
-        | .kw .const | .kw .volatile | .kw .restrict | .kw .atomic => d := d + 1
-        | .kw .attribute => d := if s.kind (d + 1) == .punct .lparen then s.mateOf (d + 1) + 1 else d + 1
-        | _ => more := false
-      if let .ident _ := s.kind d then
-        match s.kind (d + 1) with
-        -- An array or an initialiser: an object, whatever the type.
-        | .punct .lbracket | .punct .assign => return false
-        -- Otherwise an object's only if the type is no function type: a
-        -- pointer, or a type not named by a typedef name or `typeof`.
-        | .punct .comma | .punct .semi | .punct .colon | .kw .attribute | .kw .asm =>
-          if star || !named then return false
-        | _ => pure ()
-      start := false
-    if k == .punct .comma then start := true
-    j := if isOpen k then s.mateOf j + 1 else j + 1
-  return true
-
-/-- What a block item may be: `pe`, an expression statement; `pd`, a
-declaration GCC skips; `null`, a null statement, a static assertion or a
-pragma, which both skip. -/
-structure ItemKind where
-  pe : Bool := false
-  pd : Bool := false
-  null : Bool := false
-  /-- A null statement with an attribute (`__attribute__((fallthrough));`,
-  `[[...]];`): an attribute statement, which GCC does not skip. -/
-  attr : Bool := false
-  deriving Inhabited
-
-/-- The kind of the block item `[a, e)`. -/
-def itemKind (s : Scan) (a e : Nat) : ItemKind :=
-  let i := s.itemStart a e
-  if i ≥ e then { null := true } else
-  match s.kind i with
-  | .punct .semi =>
-    -- An attribute before the `;`, past labels and `__extension__`.
-    let ks := (List.range (i - a)).map fun k => s.kind (a + k)
-    { null := true, attr := ks.any fun k => k == .kw .attribute || k == .punct .lbracket }
-  | .pragma _ | .kw .staticAssert => { null := true }
-  | .kw k =>
-    if declKw k then { pd := s.mayDeclareNoObject i e }
-    else match k with
-      | .if | .else | .for | .while | .do | .switch | .return | .goto | .break | .continue
-      | .asm => {}
-      | _ => { pe := true }
-  | .ident n =>
-    if s.tdNames.contains n then
-      -- A typedef name: a declaration, or an expression when an object
-      -- hides it (not when a name follows it).
-      { pe := !(s.kind (i + 1) matches .ident _), pd := s.mayDeclareNoObject i e }
-    else { pe := true }
-  | .punct .lbrace => {}
-  | _ => { pe := true }
-
-/-- The block items of the statement expression body `{` at `o`. -/
-def items (s : Scan) (o : Nat) : Array (Nat × Nat) := Id.run do
-  let c := s.mateOf o
-  let mut out : Array (Nat × Nat) := #[]
-  let mut st := o + 1
-  let mut i := o + 1
-  while i < c do
-    match s.kind i with
-    | .pragma _ =>
-      if st == i then out := out.push (i, i + 1); st := i + 1
-      i := i + 1
-    | .punct .semi =>
-      out := out.push (st, i + 1); st := i + 1; i := i + 1
-    | .punct .lbrace =>
-      let m := s.mateOf i
-      let h := s.itemStart st c
-      -- A compound statement, or the body of a selection or iteration
-      -- statement, ends the item (not before an `else`); a structure's
-      -- body or a compound literal's does not, also in an unbraced body
-      -- (`if (p) (struct S){1}.x;`): a `{` after a `)` whose `(` follows
-      -- no `if`, `for`, `while` or `switch` is a compound literal's.
-      let ctl (k : TokKind) : Bool := match k with
-        | .kw .if | .kw .for | .kw .while | .kw .switch => true
-        | _ => false
-      let lit := i > 0 && s.kind (i - 1) == .punct .rparen
-        && !(s.mateOf (i - 1) > 0 && ctl (s.kind (s.mateOf (i - 1) - 1)))
-      let ends := h == i || ((ctl (s.kind h) || s.kind h == .kw .else) && !lit)
-      if ends && s.kind (m + 1) != .kw .else then
-        out := out.push (st, m + 1); st := m + 1
-      i := m + 1
-    | k => i := if isOpen k then s.mateOf i + 1 else i + 1
-  if st < c then out := out.push (st, c)
-  return out
-
-/-- The statement expression whose body is the `{` at `o` has a last
-item that may be a declaration GCC skips, after items GCC skips, after
-an expression statement (the module docstring). -/
-def declLast (s : Scan) (o : Nat) : Bool := Id.run do
-  let its := (s.items o).map fun (a, e) => s.itemKind a e
-  let some l := (List.range its.size).reverse.find? (fun k => !its[k]!.null) | return false
-  if !its[l]!.pd then return false
-  for k in (List.range l).reverse do
-    let it := its[k]!
-    -- An attribute statement is taken as a null statement: GCC may
-    -- ignore it (`unused`; and `assume` before GCC 13), and then skips
-    -- it.
-    if it.null then continue
-    if it.pe then return true
-    if !it.pd then return false
-  return false
-
-/-- The statement expression whose body is the `{` at `o` ends in an
-attribute statement, past null statements and attribute statements,
-after an expression statement (`driver.stmt-expr-attr`, the module
-docstring): the frontend takes the attribute statement as a null
-statement, and the value as the expression's, where GCC's is `void`. -/
-def attrLast (s : Scan) (o : Nat) : Bool := Id.run do
-  let its := (s.items o).map fun (a, e) => s.itemKind a e
-  let mut seen := false
-  for k in (List.range its.size).reverse do
-    let it := its[k]!
-    if it.attr then seen := true
-    else if it.null then continue
-    else return seen && it.pe
-  return false
-
-/-- The first statement expression `({` of the tokens, inside the
-parenthesised operand of an `observer` keyword (after `__extension__`s),
-whose body `body` takes. -/
-def stmtExprAt (s : Scan) (body : Scan → Nat → Bool) : Option SrcPos := Id.run do
-  let mut stack : List Bool := []
-  for h : j in [0:s.toks.size] do
-    let k := s.toks[j].kind
-    if isOpen k then
-      -- Past `__extension__`s and unary prefix operators (`sizeof
-      -- *({ ... })`): a chain of them after an observer keyword is its
-      -- operand's.
-      let mut p := j
-      while p > 0 && (match s.kind (p - 1) with
-          | .kw .extension | .kw .real | .kw .imag => true
-          | .punct q => q == .star || q == .amp || q == .plus || q == .minus || q == .tilde
-              || q == .bang || q == .inc || q == .dec
-          | _ => false) do p := p - 1
-      let obs := stack.head?.getD false || (k == .punct .lparen && p > 0 && observer (s.kind (p - 1)))
-      stack := obs :: stack
-      if obs && k == .punct .lparen && s.kind (j + 1) == .punct .lbrace && body s (j + 1) then
-        return some s.toks[j].pos
-    else if isClose k then stack := stack.tail
-  return none
-
 /-- The first alignof (`__alignof__`, `__alignof`) of the tokens with
 `p`, and its position. -/
 def alignofAt (s : Scan) (p : Scan → Nat → Bool) : Option SrcPos := Id.run do
@@ -815,8 +494,7 @@ def alignedFunctions (p : Ast.Program) : Std.HashSet String := Id.run do
 identifier of a `typedef` declaration of `toks` inside braces (a block's,
 from the keyword to the `;` outside its brackets): more than the
 block-scope typedef names (member and parameter names too), which only
-makes `Scan.itemKind` take more items as declarations and
-`Scan.maybeCast` more parentheses as casts. -/
+makes `Scan.maybeCast` take more parentheses as casts. -/
 def typedefIdents (toks : Array Token) (p : Ast.Program) : Std.HashSet String := Id.run do
   let mut s : Std.HashSet String := {}
   for (n, _) in p.typedefs do s := s.insert n
@@ -836,55 +514,25 @@ def typedefIdents (toks : Array Token) (p : Ast.Program) : Std.HashSet String :=
       else if k == .punct .rbrace then braces := braces - 1
   return s
 
-/-- The typedef names of `types` (`typeNamesOf p`) whose type in `p` is
-no function type, less every name a `typedef` declaration inside braces
-of `toks` declares (whose type may differ). -/
-def objectTypedefs (toks : Array Token) (p : Ast.Program) (types : Std.HashSet String) :
-    Std.HashSet String := Id.run do
-  let mut block : Std.HashSet String := {}
-  let mut braces : Nat := 0
-  let mut inTd := false
-  let mut d : Nat := 0
-  for t in toks do
-    match t.kind with
-    | .kw .typedef => if !inTd then inTd := true; d := 0
-    | .ident n => if inTd && braces > 0 then block := block.insert n
-    | .punct .semi => if inTd && d == 0 then inTd := false
-    | k =>
-      if inTd then
-        if isOpen k then d := d + 1
-        else if isClose k then d := d - 1
-      if k == .punct .lbrace then braces := braces + 1
-      else if k == .punct .rbrace then braces := braces - 1
-  let mut s : Std.HashSet String := {}
-  for (n, q) in p.typedefs do
-    if types.contains n && !block.contains n && !q.ty.isFunction then s := s.insert n
-  return s
-
 /-- The refusals of this module, by code. -/
 inductive Defect where
-  | alignofFunction | alignofAssign | stmtExprDecl | stmtExprAttr
+  | alignofFunction | alignofAssign
   deriving DecidableEq, Repr
 
 /-- The scan of the tokens `toks` of a unit elaborated as `p`. -/
 def scanOf (toks : Array Token) (p : Ast.Program) : Scan :=
   let types := typeNamesOf p
   { toks, mate := matesOf toks, types, aligned := alignedFunctions p,
-    tdNames := typedefIdents toks p, objTypes := objectTypedefs toks p types }
+    tdNames := typedefIdents toks p }
 
 /-- The first refused shape of the tokens of the preprocessed `text` of
 `file` (as the frontend lexes it, with the pragmas the parser lifts out
 taken out first, as `BoolInit.boolInitPtrsIn` does), elaborated as `p`,
-in the order `driver.alignof-function`, `driver.alignof-assign`,
-`driver.stmt-expr-decl`, `driver.stmt-expr-attr`. -/
+in the order `driver.alignof-function`, `driver.alignof-assign`. -/
 def defectIn (d : Dialect) (file text : String) (p : Ast.Program) : Option (Defect × SrcPos) :=
   let s := scanOf (Syntax.liftPragmas (Syntax.lex d file text).1).1 p
   match s.alignofAt Scan.alignofFunction with
   | some q => some (.alignofFunction, q)
-  | none => match s.alignofAt Scan.alignofAssign with
-    | some q => some (.alignofAssign, q)
-    | none => match s.stmtExprAt Scan.declLast with
-      | some q => some (.stmtExprDecl, q)
-      | none => (s.stmtExprAt Scan.attrLast).map (.stmtExprAttr, ·)
+  | none => (s.alignofAt Scan.alignofAssign).map (.alignofAssign, ·)
 
 end Driver.GnuFold

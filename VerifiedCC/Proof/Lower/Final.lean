@@ -15,8 +15,10 @@ import VerifiedCC.Proof.Lower.StmtAt
 # `Lower.correct`
 
 `Lower.correct`'s statement (`CorrectStatement`) is the refinement of
-the lowering at the flag (`correctAt`, StmtAt.lean) at `true`, which is
-`lower` since the floats were switched on (#692, S3b; `lowerAt_true`).
+the lowering at the flag (`correctAt`, StmtAt.lean) at `true`, each unit
+keeping its retained declarations (`lowerKAt true`, `LowersAt`). With
+nothing retained, that is `lower`, since the floats were switched on
+(#692, S3b; `lowerAt_true`).
 `correctAt` puts together the expression match's facts
 (`exprFactsAt`: its start, resumptions, step `exprMatch_step_all`,
 `CodeOK` and calls), the statements' steps (`stmtAt_reach`, with the
@@ -33,10 +35,11 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem
 
 /-- **`Lower.correct`**, with no hypothesis: the lowering at the flag
-(`correctAt` at `true`), which is `lower` since the pin flip (#692, S3b;
-`lowerAt_true`). -/
+(`correctAt` at `true`, `lowerKAt true` keeping the retained
+declarations), which with nothing retained is `lower` since the pin
+flip (#692, S3b; `lowerAt_true`). -/
 theorem correct : CorrectStatement := by
-  intro ps _ lcs E m₀ hl _ hwf hm
-  exact correctAt (fl := true) (by rw [lowerAt_true]; exact hl) hwf hm
+  intro ps _ lcs E m₀ hl hk _ hwf hm
+  exact correctAt (fl := true) (vo := true) hl hk hwf hm
 
 end VerifiedCC.Proof.Lower

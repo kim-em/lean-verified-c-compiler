@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Target.ImageUnits
 import VerifiedCC.Target.LinkTests
 import VerifiedCC.Target.PieTransfer.Basic
+import VerifiedCC.Target.OpenFixtures
 
 /-!
 # Tests of the read-back and the model of a linked file
@@ -76,6 +77,15 @@ On the fixture of `Target/LinkTests.lean` (`fixtureL`, its image `image`):
   half of `Link.LinkLoaded.pieces`), and so is a foreign function declared
   with another arity than the units' prototype (`arityProblems`, through
   `ifaceProblems`); the fixture and an agreeing declaration pass;
+* `image_runs_checked`, `image_runs_long`, `layout_why_images`: a link
+  whose loaded objects interleave (a foreign object's `.text` on both
+  sides of ours) is refused by `imageRunProblems` and through
+  `imageProblems` and `imageProblemsFast` (`Link.Linked.imageErrors`, the
+  `images` part of `Link.LinkLoaded`); the one-object fixture's run check
+  is empty, and so is that of 200000 pieces of one object, with no stack
+  growth and no layout problem among the aggregate check's (the other
+  problems of that synthetic list are not inspected); the section order
+  binds only within one object, and overlap still takes precedence;
 * `boundary_fixture`, `boundary_alias`, `boundary_envret`,
   `boundary_exec`: two externals at one address, an external at the
   environment's return label, or one at a non-executable address, are
@@ -605,6 +615,16 @@ theorem layout_why : True := by
     [.layout 0x401008 "our .text piece [0x401008, 0x401018) (section .text) overlaps a foreign .text piece [0x401000, 0x401010) (section .text)"]
   trivial
 
+/-- The section order holds within one loaded object only
+(`Piece.image`): one object's (foreign) `.data` followed by a disjoint `.text`
+piece of another object is no layout diagnostic; moved inside the
+`.data` piece, the `.text` piece is still refused, as an overlap. -/
+theorem layout_why_images : True := by
+  run_tac expectEq (layoutPairs lwImage [lwData, { lwText with image := 1 }]) []
+  run_tac expectEq (layoutPairs lwImage [lwData, { lwText with image := 1, base := 0x400004 }]) <|
+    [(0x400004, "a foreign .text piece [0x400004, 0x400014) (section .eh_frame) overlaps a foreign .data piece [0x400000, 0x400008) (section .eh_frame)")]
+  trivial
+
 /-- An empty piece whose base is inside the previous piece. -/
 theorem layout_why_empty : True := by
   run_tac expectEq ((linkProblems lwImage [lwText, { lwOver with dirs := [] }] [.layout 0x401008]).map toString) <|
@@ -1021,6 +1041,115 @@ theorem foreign_localised_unbound : True := by
   run_tac expectEq (yLinks 0, yLinks 1, yUndefined) (false, true, true)
   trivial
 
+/-! ### A contract makes only an `STT_NOTYPE` label a function (#1068) -/
+
+/-- `alignFile 0x403010` with a foreign global `f` of ELF type `t`, 4
+bytes at `0x401080`: in `.text`, an executable section, apart from our
+pieces. -/
+def kindFile (t : Nat) : Elf.File :=
+  let f := alignFile 0x403010
+  { f with symbols := f.symbols ++ [{ symAt "f" 0x401080 with index := 4, size := 4, type := t }] }
+
+/-- `kindFile t`'s symbols as the reader gives them (`Elf.File.rawSymbols`),
+in `alignRaw`'s synthetic section view. -/
+def kindRaw (t : Nat) : RawImage :=
+  { alignRaw with symbols := ((kindFile t).rawSymbols).toOption.getD [] }
+
+/-- With a contract for `int f(void)` (arity 0), or with none when
+`contract` is false: whether `model` refuses `f` as no foreign function
+(`Problem.foreignMissing`), and the kind (`SymDef.func`) of the model's
+`f` when it builds one. -/
+def kindModel (t : Nat) (contract : Bool := true) : Bool × Option Bool :=
+  let missing (ps : List Problem) := ps.any (· == .foreignMissing "f")
+  let foreign : List ForeignFn := if contract then [{ name := "f", arity := 0 }] else []
+  match model (kindFile t) (kindRaw t) [auxAligned] foreign envRetL with
+  | .ok (ps, L) => (missing ps, (L.symbols.find? (·.name == "f")).map (·.func))
+  | .error ps => (missing ps, none)
+
+/-- **Only a label of no type is made a function by its contract**
+(#1068): with the placement (executable `.text`) and the contract
+fixed, an `STT_NOTYPE` `f` is modelled as a function, as before, while an
+`STT_OBJECT` `f`, an `STT_COMMON` one (a synthetic final-image row: the
+ELF gABI's *Symbol Table* has an allocated common keep the type
+`STT_COMMON`, which the reader classifies as an object) and one of
+another type the reader keeps (13, processor-specific) are not, and
+their contract is refused; an `STT_FUNC` `f` is a function. Without the
+contract, an `STT_NOTYPE` `f` is no function. -/
+theorem contract_kind_by_type : True := by
+  run_tac expectEq (kindModel Elf.STT_NOTYPE) (false, some true)
+  run_tac expectEq (kindModel Elf.STT_FUNC) (false, some true)
+  run_tac expectEq (kindModel Elf.STT_OBJECT) (true, some false)
+  run_tac expectEq (kindModel Elf.STT_COMMON) (true, some false)
+  run_tac expectEq (kindModel 13) (true, some false)
+  run_tac expectEq (kindModel Elf.STT_NOTYPE (contract := false)) (false, some false)
+  trivial
+
+/-- `kindRaw t` with bytes in its `.text` (`ret`s), so that an address
+in it is in an executable section's bytes (`RawImage.codeByte`). -/
+def kindRawCode (t : Nat) : RawImage :=
+  { kindRaw t with sections := (kindRaw t).sections.map fun s =>
+      if s.exec then { s with bytes := ⟨(List.replicate s.size (0xc3 : UInt8)).toArray⟩ } else s }
+
+/-- With the contract for `f`: the model's problems, whether `f` is an
+external of the model, and the boundary's problems
+(`boundaryProblems`) over `kindRawCode t`. -/
+def kindBoundary (t : Nat) : Option (List Problem × Bool × List Problem) :=
+  match model (kindFile t) (kindRawCode t) [auxAligned] [{ name := "f", arity := 0 }] envRetL with
+  | .ok (ps, L) => some (ps, L.externs.any (·.1 == "f"), boundaryProblems L (kindRawCode t))
+  | .error _ => none
+
+/-- `alignFile 0x403010` with `f` (type `t`, 4 bytes at `0x401080`) in
+its dynamic symbol table alone. -/
+def kindDynFile (t : Nat) : Elf.File :=
+  { alignFile 0x403010 with
+    dynsyms := [{ index := 0, name := "", value := 0, size := 0, bind := 0, type := 0, shndx := 0 },
+      { index := 1, name := "f", value := 0x401080, size := 4, bind := 1, type := t, shndx := 1 }] }
+
+/-- `kindModel` with `f` from `kindDynFile t`'s dynamic symbol table. -/
+def kindDynModel (t : Nat) : Bool × Option Bool :=
+  let missing (ps : List Problem) := ps.any (· == .foreignMissing "f")
+  let R : RawImage := { alignRaw with symbols := ((kindDynFile t).rawSymbols).toOption.getD [] }
+  match model (kindDynFile t) R [auxAligned] [{ name := "f", arity := 0 }] envRetL with
+  | .ok (ps, L) => (missing ps, (L.symbols.find? (·.name == "f")).map (·.func))
+  | .error ps => (missing ps, none)
+
+/-- A shared object (`ET_DYN`, no program interpreter) with
+`alignFile 0x403010`'s symbols and a local `STT_COMMON` `f` (4 bytes at
+`0x401080`, in `.text`), which the reader keeps as a localised
+definition, an object. -/
+def kindLocalFile : Elf.File :=
+  let g := alignFile 0x403010
+  let h : Elf.Header := { g.header with type := 3 }
+  let lf : Elf.Symbol := { symAt "f" 0x401080 with index := 4, bind := 0, size := 4, type := Elf.STT_COMMON }
+  { g with header := h, symbols := lf :: g.symbols }
+
+/-- `kindModel` for `kindLocalFile`'s localised common `f`. -/
+def kindLocalModel : Bool × Option Bool :=
+  let missing (ps : List Problem) := ps.any (· == .foreignMissing "f")
+  let R : RawImage := { alignRaw with symbols := (kindLocalFile.rawSymbols).toOption.getD [] }
+  match model kindLocalFile R [auxAligned] [{ name := "f", arity := 0 }] envRetL with
+  | .ok (ps, L) => (missing ps, (L.symbols.find? (·.name == "f")).map (·.func))
+  | .error ps => (missing ps, none)
+
+/-- **The kind rule on the other paths** (#1068): with code bytes at `f`,
+an `STT_NOTYPE` or `STT_FUNC` `f` with its contract is a model external
+the boundary accepts, with no model problem; an `f` the dynamic symbol
+table alone defines is a function for `STT_NOTYPE` and stays an object,
+its contract refused, for `STT_COMMON` and type 13; a shared object's
+localised `STT_COMMON` `f` is in the model as an object, its contract
+refused. -/
+theorem contract_kind_paths : True := by
+  run_tac expectEq (kindBoundary Elf.STT_NOTYPE) (some ([], true, []))
+  run_tac expectEq (kindBoundary Elf.STT_FUNC) (some ([], true, []))
+  run_tac expectEq ((kindDynFile 0).rawSymbols.toOption.map (·.any (·.name == "f"))) (some true)
+  run_tac expectEq (kindDynModel Elf.STT_NOTYPE) (false, some true)
+  run_tac expectEq (kindDynModel Elf.STT_COMMON) (true, some false)
+  run_tac expectEq (kindDynModel 13) (true, some false)
+  run_tac (expectEq (kindLocalFile.rawSymbols.toOption.map (·.find? (·.name == "f")))
+    (some (some { name := "f", value := 0x401080, size := 4, func := false, obj := true })))
+  run_tac expectEq kindLocalModel (true, some false)
+  trivial
+
 /-! ### RELRO in the model (docs/design/CODE-MODELS.md, D5) -/
 
 /-- `alignFile 0x403010` with, by default, a program interpreter and a
@@ -1117,7 +1246,7 @@ theorem checkFile_model {b : ByteArray} {listing : String} {units : List Compile
   simp only [checkFile, hf, hR, bind, Except.bind, Except.map, hm]
   exact List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
     (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
-      (List.mem_append_left _ hp))))))))
+      (List.mem_append_left _ (List.mem_append_left _ hp)))))))))
 
 /-- The link of `LinkTests.unitA` and `LinkTests.libcD` (a RELRO range
 `[0x403800, 0x403c00)` over a foreign-only piece) moved by the PIE bias
@@ -1247,6 +1376,113 @@ theorem iface_fit_checked : True := by
   run_tac expectEq (ifaceProblems (yL 4 1) yIface) [.declsFit ["y"] [] []]
   trivial
 
+/-- **A refusal by `Open.declsFit` (f) names its labels** (the split-tail
+fixtures of `OpenTests`, tail `[0x2010, 0x2018)`): `x`, whose recorded
+size of 24 reaches into the tail though its source extent ends at it;
+`y`, whose source extent starts at the tail (and whose recorded size
+of 0 also fails `Open.objsFit`); a size-free `x` before
+the tail's end. The control: `x` ending exactly at the tail start gives
+no problem. -/
+theorem iface_tail_named : True := by
+  run_tac expectEq (ifaceProblems { OpenTests.tailL 16 with symbols := (OpenTests.tailL 16).symbols.map fun d =>
+      if d.name == "x" then { d with size := 24 } else d } (OpenTests.declsF [("x", 16, 8)])) [.declsFit ["x"] [] []]
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 0) (OpenTests.declsF [("y", 4, 4)])) [.objsFit ["y"], .declsFit ["y"] [] []]
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 16) { OpenTests.declsF [] with objAligns := [("x", 4)] }) [.declsFit ["x"] [] []]
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 16) (OpenTests.declsF [("x", 16, 8)])) []
+  -- A zero-size declared `y` at the tail's start: its source extent and
+  -- recorded range are empty, so (f) holds and nothing is named.
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 0) (OpenTests.declsF [("x", 16, 8), ("y", 0, 4)])) []
+  -- A zero-size declared `y` strictly inside the tail, at `0x2014`: its
+  -- empty extent and recorded range fail both endpoint comparisons.
+  run_tac expectEq (ifaceProblems (OpenTests.tailAt 0 0x14) (OpenTests.declsF [("y", 0, 4)])) [.declsFit ["y"] [] []]
+  trivial
+
+/-- The rule text of a refusal by (f) (code rounds 2 and 3 of #1076):
+the endpoint rule for a declared extent or recorded range, and the
+placement rule for a label with an alignment and no sized entry. -/
+def tailRule : String :=
+  "or, when the link has a split common tail [s, e) (the foreign suffix of a common allocation), meeting it: " ++
+    "a declared extent or recorded symbol range [lo, hi) with neither hi <= s nor e <= lo, or a declaration whose " ++
+    "label has an alignment and no sized entry that has no address or an address below e, as such a label must be " ++
+    "placed at or past the end of every split common tail;"
+
+/-- The whole rendered refusal of the size-free `x` before the tail. -/
+def tailRenderedX : List String :=
+  ["Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects [x]: " ++
+    "misaligned, outside one foreign data piece, not an object, or overlapping; " ++ tailRule ++
+    " functions []: with no address, outside a foreign .text piece that labels them, or not a function symbol; " ++
+    "labels our pieces mention with no address: [])"]
+
+/-- The size-free `x` of the rendered test. -/
+def tailFreeX : Open.Iface := { OpenTests.declsF [] with objAligns := [("x", 4)] }
+
+def renderProblems (ps : List Problem) : List String := ps.map toString
+
+/-- Exactly one problem is rendered, and it names the objects `[lbl]`
+and states the rule of (f). -/
+def renderedOne (ps : List Problem) (lbl : String) : Bool :=
+  match renderProblems ps with
+  | [t] => (t.splitOn tailRule).length == 2 && (t.splitOn s!"(objects [{lbl}]:").length == 2
+  | _ => false
+
+/-- The tail fixture with `x`'s recorded size raised to 24. -/
+def tailL24 : Linked := { OpenTests.tailL 16 with symbols := (OpenTests.tailL 16).symbols.map fun d =>
+  if d.name == "x" then { d with size := 24 } else d }
+
+/-- **The rendered refusal of (f) states its rules**, one refusal per
+fixture: `x` with recorded size 24, whose recorded range reaches into
+the tail though its source extent ends at it; the zero-size `y`
+strictly inside the tail, at `0x2014`; and the size-free `x` at
+`0x2000`, whose recorded range `[0x2000, 0x2010)` ends where the tail
+starts but whose address is before the tail's end. The last is also
+checked word for word. -/
+theorem iface_tail_rendered : True := by
+  run_tac expectEq (renderedOne (ifaceProblems tailL24 (OpenTests.declsF [("x", 16, 8)])) "x") true
+  run_tac expectEq (renderedOne (ifaceProblems (OpenTests.tailAt 0 0x14) (OpenTests.declsF [("y", 0, 4)])) "y") true
+  run_tac expectEq (renderedOne (ifaceProblems (OpenTests.tailL 16) tailFreeX) "x") true
+  run_tac expectEq (renderProblems (ifaceProblems (OpenTests.tailL 16) tailFreeX)) tailRenderedX
+  trivial
+
+/-- **The same-label exception while the refusal is assembled**
+(`tailBad`'s guard that a label with a sized entry is judged by its
+ranges, not by the size-free placement rule): `x` before the tail has
+both a valid sized row `("x", 16, 8)` and an alignment row `("x", 4)`,
+and `y`, whose source extent `[0x2010, 0x2014)` starts in the tail,
+fails on its own. The refusal names `y` only. -/
+theorem iface_tail_sized_label_unnamed : True := by
+  run_tac expectEq (ifaceProblems (OpenTests.tailL 16)
+    { OpenTests.declsF [("x", 16, 8), ("y", 4, 4)] with objAligns := [("x", 4)] }) [.declsFit ["y"] [] []]
+  run_tac expectEq (renderedOne (ifaceProblems (OpenTests.tailL 16)
+    { OpenTests.declsF [("x", 16, 8), ("y", 4, 4)] with objAligns := [("x", 4)] }) "y") true
+  trivial
+
+/-- The zero-size case agrees with the decision. -/
+theorem iface_tail_zero_size : Open.declsFit (OpenTests.tailL 0) (OpenTests.declsF [("x", 16, 8), ("y", 0, 4)]) = true := by
+  decide +kernel
+
+/-- The link of `LinkTests.common_foreign_only`: only foreign code
+requests the common `x`, 8 bytes aligned to 8, at the base `0x405000`. -/
+def commonOnlyL : Linked :=
+  match linkWith [("x", 0x405000)]
+      [LinkTests.Commons.ourC [] ["x"], libc, LinkTests.Commons.fc [LinkTests.Commons.comm "x" 8 8]] envRetL with
+  | .ok L => L
+  | .error _ => { relro := [], pieces := [], externs := [], exported := [], envRet := "", profile := .exe }
+
+/-- Our units declare `int x[2]` without defining it: eight bytes, aligned to 4. -/
+def xIface : Open.Iface := { extNames := [], objs := [("x", 8, 4)], objAligns := [], vols := [] }
+
+/-- **Clause (f)'s acceptance control on a foreign-only common**: the
+successful link has no split tail, and a sized declaration of the common
+fits (`Open.objsFit`, `Open.declsFit`), with no problem named. -/
+theorem common_foreign_only_fits :
+    commonOnlyL.commonTails = [] ∧ Open.addrNat commonOnlyL "x" = some 0x405000 ∧
+      Open.objsFit commonOnlyL xIface = true ∧ Open.declsFit commonOnlyL xIface = true := by
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> decide +kernel
+
+theorem common_foreign_only_problems : True := by
+  run_tac expectEq (ifaceProblems commonOnlyL xIface) []
+  trivial
+
 /-! ### Declared foreign functions and the labels our pieces mention
 (`Open.declsFit` (c) and (e); decision 50, C2c) -/
 
@@ -1344,7 +1580,7 @@ theorem declsFit_names_checked : True := by
   run_tac expectEq (Open.declsFit yzL { yIface with objs := [("y", 4, 1)] }) true
   run_tac expectEq (Open.declsFit yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] }) false
   run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] }) [.declsFit ["y", "z"] [] []]
-  run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 2, 1)], objAligns := [("z", 4, 1)] }) [.declsFit ["z"] [] []]
+  run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 2, 1)], objAligns := [("z", 4)] }) [.declsFit ["z"] [] []]
   run_tac expectEq (ifaceProblems yzL { yIface with objs := [("y", 4, 1), ("z", 4, 1)] } (addrOfMap (labelMap yzL))) [.declsFit ["y", "z"] [] []]
   run_tac expectEq (ifaceProblems nowhereL helperIface (addrOfMap (labelMap nowhereL))) [.declsFit [] [] ["nowhere"]]
   trivial
@@ -2001,6 +2237,44 @@ theorem zero_piece_checked : True := by
   run_tac expectEq (zeroPieceProblems zeroL) [.pieceAtZero true 14]
   trivial
 
+/-! ### Interleaved loaded objects -/
+
+/-- A foreign object (object 1) whose `.text` lies on both sides of our
+`.text` (object 0): `0x1000` and `0x3000` around `0x2000`. -/
+def interleaveL : Linked :=
+  { fixtureL with pieces := [{ opaquePiece .text 0x1000 16 [] with image := 1 },
+    { foreign := false, kind := .text, base := 0x2000, dirs := [blank 16] },
+    { opaquePiece .text 0x3000 16 [] with image := 1 }] }
+
+/-- **The linked-image check refuses interleaved loaded objects**
+(`imageRunProblems`, the `images` part of `Link.LinkLoaded`): the foreign
+object's second `.text` piece, after our `.text`, is refused at its
+address, by `imageRunProblems` and through both `imageProblems` and the
+driver's `imageProblemsFast`. The one-object fixture's run check is
+empty. -/
+theorem image_runs_checked : True := by
+  run_tac expectEq (imageRunProblems fixtureL) []
+  run_tac expectEq (imageRunProblems interleaveL) [.layout 0x3000
+    "a piece of a loaded object after another object's pieces: the loaded objects interleave"]
+  run_tac do
+    let isRun : Problem → Bool := fun
+      | .layout 0x3000 w => w == "a piece of a loaded object after another object's pieces: the loaded objects interleave"
+      | _ => false
+    expectEq ((imageProblems (relocFile 1) image interleaveL none).any isRun) true
+    expectEq ((imageProblemsFast (labelMap interleaveL) (relocFile 1) image interleaveL none).any isRun) true
+  trivial
+
+/-- The run check of the driver's image check (`imageProblemsFast`) on
+200000 pieces of one object finds nothing, without growing the stack
+(`Linked.runErrors` is one tail-recursive pass, issue #117). -/
+theorem image_runs_long : True := by
+  run_tac do
+    let L := manyPieces 200000
+    expectEq (imageRunProblems L) []
+    let isLayout : Problem → Bool := fun | .layout .. => true | _ => false
+    expectEq ((imageProblemsFast (labelMap L) (relocFile 1) image L none).any isLayout) false
+  trivial
+
 /-- `int get(void);` in our units: the declaration `get:0` agrees with the
 prototype, `get:1` does not; an undeclared function or another name is
 not compared here. `checkFile` compares them whether or not it is given
@@ -2093,9 +2367,56 @@ def mixLinked : C.Linked :=
     units := [{ scaleUnit with
       functions := #[scaleDecl "mix" mixTy none, scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some mixMain)] }] }
 
+/-- A foreign `double half();`, declared without a prototype and called
+with no arguments by `main` (`Slice.unprotoDeclOk`): its contract has no
+parameter (`half:0:sse`). `halfLinked` with a parameter list, or an
+ellipsis, on a type without a prototype is a synthetic negative control
+(the frontend gives no declaration such a type): it gives no contract. -/
+def halfTy (ps : List LeanCFrontend.Ast.QualType) (v : Bool := false) : LeanCFrontend.Ast.FunType :=
+  .mk (.ofType (.float .double)) ps v false
+
+def halfMain : LeanCFrontend.Ast.FunctionBody :=
+  let e (n : LeanCFrontend.Ast.ExprNode) (t : LeanCFrontend.Ast.CType) : LeanCFrontend.Ast.Expr :=
+    .mk n (.ofType t) .rvalue default
+  { params := #[], locals := #[],
+    body := .expr (e (.call (e (.var (.global "half")) (.pointer (.ofType (.function (halfTy [])))))
+      #[] (halfTy []) false) (.float .double)) }
+
+def halfLinked (ps : List LeanCFrontend.Ast.QualType) (v : Bool := false) : C.Linked :=
+  { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base,
+    units := [{ scaleUnit with
+      functions := #[scaleDecl "half" (halfTy ps v) none, scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some halfMain)] }] }
+
+/-- `double half();` declared and not used (`main` calls `scale`, which
+it does not declare), and `halfLinked []` with a second unit defining
+`half`: neither gives `half` a contract. -/
+def halfUnused : C.Linked :=
+  { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base,
+    units := [{ scaleUnit with
+      functions := #[scaleDecl "half" (halfTy []) none, scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some scaleMain)] }] }
+
+def halfDefined : C.Linked :=
+  { halfLinked [] with
+    units := (halfLinked []).units ++
+      [{ scaleUnit with functions := #[scaleDecl "half" (.mk (.ofType (.float .double)) [] false true) (some halfMain)] }] }
+
+/-- `static double half() { ... }`, called by `main`: an internal
+definition without a prototype gives no contract. -/
+def halfStatic : C.Linked :=
+  { halfLinked [] with
+    units := [{ scaleUnit with
+      functions := #[{ scaleDecl "half" (halfTy []) (some halfMain) with linkage := .internal },
+        scaleDecl "main" (.mk (.ofType (.int .int)) [] false true) (some halfMain)] }] }
+
 theorem protos_sse_checked : True := by
   run_tac expectEq (protosOf scaleLinked) [scaleProto]
   run_tac expectEq (protosOf mixLinked) [{ name := "mix", arity := 1, sse := 1, sseRet := true }]
+  run_tac expectEq (protosOf (halfLinked [])) [{ name := "half", arity := 0, sse := 0, sseRet := true }]
+  run_tac expectEq (protosOf (halfLinked [.ofType (.int .int)])) []
+  run_tac expectEq (protosOf (halfLinked [] true)) []
+  run_tac expectEq ((protosOf halfUnused).filter (·.name == "half")) []
+  run_tac expectEq (protosOf halfDefined) []
+  run_tac expectEq (protosOf halfStatic) []
   trivial
 
 /-- `checkFile` reports the SSE bound's problems (`sseProblems`) once the
@@ -2169,10 +2490,12 @@ theorem image_fast_sort : True := by
     -- The interface's fit uses the map's addresses (#558's first review:
     -- `declsFit` (e) resolves every label our pieces mention).
     expectEq ([``addrOfMap, ``ifaceProblems].map c.contains) [true, true]
-    for n in [``ifaceProblems, ``declsFitWith, ``declsFitFast, ``funFits, ``textFunLabels] do
+    -- The recorded ranges of (f) too, by `objRangesNamed`, not `Open.objRanges`, which looks each
+    -- label up by `Linked.addr` (code round 1 of #1076, P3-1).
+    for n in [``ifaceProblems, ``declsFitWith, ``declsFitFast, ``funFits, ``textFunLabels, ``objRangesNamed] do
       let some v := (← Lean.getConstInfo n).value? | Lean.throwError "no value"
-      expectEq (n, [``Linked.addr, ``Open.addrNat, ``Open.declsFit].map v.getUsedConstants.contains)
-        (n, [false, false, false])
+      expectEq (n, [``Linked.addr, ``Open.addrNat, ``Open.declsFit, ``Open.objRanges].map v.getUsedConstants.contains)
+        (n, [false, false, false, false])
     -- Clause (c) is checked in one pass over the pieces (`declsFitFast`,
     -- `funFits`), not by a search of them per name (#558's second review).
     let some v := (← Lean.getConstInfo ``ifaceProblems).value? | Lean.throwError "no value"
@@ -2282,7 +2605,7 @@ def soUnitsNoMain : List CompiledUnit :=
 
 def soLookup : String := "glibc's lookup through the hash table does not find it"
 def soAbs : String :=
-  "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which the load bias does not move (refused by the checker's profile)"
+  "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which glibc's loader does not move by the load bias (refused by the checker's profile, for either loader)"
 def soNotFn : String := "in our pieces but not a function (only our external function definitions are exported)"
 def soBind : String :=
   "not STB_GLOBAL (glibc's lookup passes over a local one, and a weak or unique export is not promised)"
@@ -2469,7 +2792,7 @@ def soAlignedAt (al : Nat) : List CompiledUnit :=
 def soAligned : List CompiledUnit := soAlignedAt 8192
 
 def soObjIface : Open.Iface := { extNames := [], objs := [("big", 8, 8192)], objAligns := [], vols := [] }
-def soObjAlignIface : Open.Iface := { extNames := [], objs := [], objAligns := [("big", 8192, 8)], vols := [] }
+def soObjAlignIface : Open.Iface := { extNames := [], objs := [], objAligns := [("big", 8192)], vols := [] }
 
 theorem shared_bias_align : True := by
   run_tac expectEq (soF []).biasAlign 4096
@@ -2485,7 +2808,7 @@ theorem shared_bias_align : True := by
       expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) []
         (some { extNames := [], objs := [("big", 8, al)], objAligns := [], vols := [] })).length) want
       expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) []
-        (some { extNames := [], objs := [], objAligns := [("big", al, 8)], vols := [] })).length) want
+        (some { extNames := [], objs := [], objAligns := [("big", al)], vols := [] })).length) want
   run_tac expectEq ((biasAlignProblems (soF [] (segments := soPieLoads)) [] (some soObjAlignIface)).map toString) []
   run_tac (expectEq ((biasAlignProblems (soF [] (segments := soPieLoads.drop 1)) soAligned none).map toString)
     ["PIE or shared object: a piece of unit big needs alignment 8192, which does not divide the alignment of every load bias (a PIE's: the largest of the page and its loadable segments' p_align; a shared object's: the page)"])

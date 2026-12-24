@@ -313,6 +313,21 @@ theorem decode (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {b : BlockId
       · simp only [hc, ↓reduceIte]; trivial
       · simp only [hc]; exact hmix
 
+/-- `load`, from the access's resolution and block alone. -/
+theorem load_res (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : Nat} {p : Ptr} {t : Nat}
+    (hp : PtrTgt ta m p t) {b : BlockId} {off : Nat} {blk : Block}
+    (hR : m.Resolve (m.norm p) c.size al b off) (hb : m.blocks b = some blk) :
+    ∃ ws, readBytes f t c.size = some ws ∧
+      ∃ m' v, Mem.Load m c al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧ Keeps m m' ∧
+        ValRel ta m' (8 * c.size) v (ofBytes (8 * c.size) ws) := by
+  obtain ⟨blk', a, hb', hal, ho, hta, hoff, rfl⟩ := hI.resolve hp.norm hR
+  rw [hb] at hb'; cases hb'
+  obtain ⟨ws, hread⟩ := hI.read_some hb hal ho hta hoff
+  have hIc : MemInv ta (m.commit p true) f := hI.commit p true
+  obtain ⟨m', v, hD', hI', hle, hk, hv⟩ := hIc.decode hcb (by simpa using hb) hal ho hta hoff hread
+  exact ⟨ws, hread, m', v, .mk hR hb hD', hI', (MemExt.ofBlocks (by simp)).trans hle,
+    (Keeps.ofBlocks (by simp)).trans hk, hv⟩
+
 /-- Loads: whenever the source can load, the flat machine can read the
 bytes at the pointer's target address, and the source can load a value
 related to the word they spell. -/
@@ -322,15 +337,7 @@ theorem load (hI : MemInv ta m f) {c : Chunk} (hcb : c ≠ .bool) {al : Nat} {p 
       ∃ m' v, Mem.Load m c al p b off m' v ∧ MemInv ta m' f ∧ MemExt ta ta m m' ∧ Keeps m m' ∧
         ValRel ta m' (8 * c.size) v (ofBytes (8 * c.size) ws) := by
   cases hL with
-  | mk hR hb _ =>
-  rename_i blk
-  obtain ⟨blk', a, hb', hal, ho, hta, hoff, rfl⟩ := hI.resolve hp.norm hR
-  rw [hb] at hb'; cases hb'
-  obtain ⟨ws, hread⟩ := hI.read_some hb hal ho hta hoff
-  have hIc : MemInv ta (m.commit p true) f := hI.commit p true
-  obtain ⟨m', v, hD', hI', hle, hk, hv⟩ := hIc.decode hcb (by simpa using hb) hal ho hta hoff hread
-  exact ⟨ws, hread, m', v, .mk hR hb hD', hI', (MemExt.ofBlocks (by simp)).trans hle,
-    (Keeps.ofBlocks (by simp)).trans hk, hv⟩
+  | mk hR hb _ => exact hI.load_res hcb hp hR hb
 
 end MemInv
 
@@ -596,7 +603,7 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
       · exact Or.inr ⟨ta', m', .read hok haw, hI', (hg₁.memExt ta).trans hle, hc'⟩
     · exact Or.inl (.readBad fun b blk base h => hex ⟨b, blk, base, h⟩)
   | @write f₀ f₁ f₂ a v ops _ _ hwb _ ih =>
-    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base ∧ blk.isWritable = true
+    by_cases hex : ∃ b blk base, Mem.SharedAt m a b blk base ∧ blk.WritableBytes (a - base) 1
     · obtain ⟨b, blk, base, he, hwr⟩ := hex
       have hc₁ : Covered ta (m.update b (Mem.setBytes blk (a - base) [.int v])) O :=
         hc.update he.1 rfl id id
@@ -605,11 +612,11 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
       · exact Or.inr ⟨ta', m', .write he hwr haw, hI', (memExt_update (x := Mem.setBytes blk (a - base) [.int v]) he.1 rfl id).trans hle, hc'⟩
     · exact Or.inl (.writeBad fun b blk base h hw => hex ⟨b, blk, base, h, hw⟩)
   | @alloc f₀ f₁ x n ops hfree _ ih =>
-    let m₀ := (m.alloc n 1 .unknown [] (.object true) .envHeap false).1
-    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 .unknown [] (.object true) .envHeap false) := by
+    let m₀ := (m.alloc n 1 .unknown (.object true) .envHeap false).1
+    have hblk₀ : m₀.blocks m.next = some (newBlock m n 1 .unknown (.object true) .envHeap false) := by
       simp [m₀, alloc_blocks]
     by_cases hok : 0 < n ∧ (∀ i, i < n → ¬ A (x + i)) ∧
-        Mem.ValidAddr m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x
+        Mem.ValidAddr m₀ m.next (newBlock m n 1 .unknown (.object true) .envHeap false) x
     · obtain ⟨hn, hnA, hva⟩ := hok
       obtain ⟨-, hpos, hlt, hdis, -⟩ := id hva
       -- No live block meets the new one.
@@ -637,8 +644,8 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
         hI.allocAt (n := n) (al := 1) (kind := .object true) (owner := .envHeap) hn (Nat.mod_one _) hpos hlt
           hclear fun i hi => (hfree i hi).2
       have hI₁ := hI₀.expose (b := m.next) (a := x) (sh := true) hblk₀ (by simp [extTa]) (fun _ => rfl)
-      have hext₀ := hI.memExt_alloc x n 1 .unknown [] (.object true) .envHeap (rl := false)
-      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown [] (.object true) .envHeap false) x true) O := by
+      have hext₀ := hI.memExt_alloc x n 1 .unknown (.object true) .envHeap (rl := false)
+      have hc₁ : Covered (extTa ta m.next x) (exposeM m₀ m.next (newBlock m n 1 .unknown (.object true) .envHeap false) x true) O := by
         intro b blk a h hal hadd hta i hi
         by_cases hbb : b = m.next
         · subst hbb; simp [exposeM] at h; subst h; simp at hadd
@@ -648,7 +655,7 @@ theorem MemInv.envOps {A R O W : Nat → Prop} (hI : MemInv ta m f) (hc : Covere
       rcases ih hI₁ hc₁ with h | ⟨ta', m', haw, hI', hle, hc'⟩
       · exact Or.inl (.alloc hn hnA hblk₀ hva hI₁.keepsBound h)
       · refine Or.inr ⟨ta', m', .alloc hn hnA hblk₀ hva hI₁.keepsBound haw, hI', ?_, hc'⟩
-        exact (hext₀.trans (memExt_update (x := (newBlock m n 1 .unknown [] (.object true) .envHeap false).flags (some x) true true)
+        exact (hext₀.trans (memExt_update (x := (newBlock m n 1 .unknown (.object true) .envHeap false).flags (some x) true true)
           hblk₀ rfl (by simp [newBlock]))).trans hle
     · refine Or.inl (.allocBad ?_)
       by_cases hn : n = 0

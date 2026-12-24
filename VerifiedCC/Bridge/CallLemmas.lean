@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Bridge.StepCases
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # The memory bridge: lemmas for calls
@@ -57,39 +58,64 @@ theorem slot_loc {fa : FAct} {s : SlotId} {d : SlotDecl} {x : Nat} (hwf : fa.fl.
     ∃ o, fa.fl.slotOff s = some o ∧ x = fa.base - o ∧ d.size + 8 ≤ o ∧ o ≤ fa.fl.size ∧
       ∀ i, i < d.size → fa.inSlot (x + i) = true := by
   obtain ⟨hdm, hid⟩ := slotDecl_mem hd
-  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot d hdm
+  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot8 d hdm
   rw [hid] at ho
-  simp only [FAct.slotAddr, slotAddrAt, ho, Option.map_some, Option.some.injEq] at hx
+  rw [FAct.slotAddr_decl hd] at hx
+  simp only [slotAddrAt, ho, Option.map_some, Option.some.injEq] at hx
   refine ⟨o, ho, hx.symm, h1, h2, fun i hi => ?_⟩
   simp only [FAct.inSlot, List.any_eq_true]
   refine ⟨d, hdm, ?_⟩
   rw [hid, ho]; simp; omega
 
-/-- A live slot instance of an activation: the current instance of a
-declared slot, inside the activation's frame. -/
+/-- A live instance of an activation: the current instance of a declared
+slot or the register save area, inside the activation's frame and in
+no reserved byte of it; or the overflow area, at the frame base
+(varargs-defs 1a-ii). -/
 theorem live_loc {ca : Cfg.Act} {fa : FAct} (h : ActRel FL ta m ca fa) (hfs : fa.fl.size ≤ fa.base)
+    (hsp : fa.sp = fa.base - fa.fl.size)
     {b : BlockId} (hb : b ∈ ca.live)
     {blk : C.Block} (hblk : m.blocks b = some blk) {x : Nat} (hx : ta b = some x) :
-    fa.sp ≤ x ∧ x + blk.size + 8 ≤ fa.base ∧ ∀ i, i < blk.size → fa.inSlot (x + i) = true := by
-  obtain ⟨s, d, blk', hs, hd, hb', -, -, hsz⟩ := h.live b hb
-  rw [hblk] at hb'; cases hb'
-  obtain ⟨blk₂, a, hb₂, hta, ha⟩ := h.slots s b hs
-  rw [hblk] at hb₂; cases hb₂
-  rw [hx] at hta; cases hta
+    (fa.sp ≤ x ∧ x + blk.size + 8 ≤ fa.base ∧ fa.sp + fa.fl.outArea ≤ x ∧
+        ∀ i, i < blk.size → fa.reserved (x + i) = false) ∨
+      (∃ vf, ca.va = some vf ∧ b = vf.ovf ∧ x = fa.base ∧ blk.size ≤ argWindow) := by
   have hwf : fa.fl.WF fa.fn := by rw [h.fn]; exact h.frame.2
-  have hd' : fa.fn.slotDecl s = some d := by rw [h.fn]; exact hd
-  obtain ⟨o, -, rfl, h1, h2, hin⟩ := slot_loc hwf hd' ha
-  refine ⟨?_, ?_, fun i hi => hin i (hsz ▸ hi)⟩
-  · unfold FAct.sp; omega
-  · rw [hsz]; omega
+  rcases h.live b hb with ⟨s, d, blk', hs, hd, hb', -, -, hsz⟩ | ⟨vf, hvf, hR | hO⟩
+  · rw [hblk] at hb'; cases hb'
+    obtain ⟨blk₂, a, hb₂, hta, ha⟩ := h.slots s b hs
+    rw [hblk] at hb₂; cases hb₂
+    rw [hx] at hta; cases hta
+    have hd' : fa.fn.slotDecl s = some d := by rw [h.fn]; exact hd
+    obtain ⟨o, hoff, rfl, h1, h2, hin⟩ := slot_loc hwf hd' ha
+    obtain ⟨hdm, hid⟩ := slotDecl_mem hd'
+    have h3 := hwf.outSlots d hdm o (hid ▸ hoff)
+    refine .inl ⟨?_, ?_, by omega, fun i hi => by simp [FAct.reserved, hin i (hsz ▸ hi)]⟩
+    · omega
+    · rw [hsz]; omega
+  · subst hR
+    obtain ⟨r, blkR, -, hfv', hr, hR, -, -, hRs, hRt, -⟩ := h.va vf hvf
+    have hfv : fa.fn.va.isSome = true := by rw [hfv']; rfl
+    rw [hblk] at hR; cases hR
+    rw [hx] at hRt; cases hRt
+    obtain ⟨r', hr', -, h1, h2, -⟩ := hwf.va hfv
+    rw [hr] at hr'; cases hr'
+    have := fa.fn.eight_le_headerSize
+    refine .inl ⟨by omega, by rw [hRs]; omega, by omega, fun i hi => ?_⟩
+    have hin : fa.inVa (fa.base - r + i) = true := by
+      simp only [FAct.inVa, hfv, hr, Bool.true_and, decide_eq_true_eq]; rw [hRs] at hi; omega
+    simp [FAct.reserved, hin]
+  · subst hO
+    obtain ⟨r, -, blkO, -, -, -, -, -, -, -, hO, -, -, hOs, hOt, -⟩ := h.va vf hvf
+    rw [hblk] at hO; cases hO
+    rw [hx] at hOt; cases hOt
+    exact .inr ⟨vf, hvf, rfl, rfl, hOs.2⟩
 
 /-! ### The stack -/
 
 theorem fits_sp_le {fa : FAct} {hi : Nat} (h : Fits FL fa hi) : fa.sp ≤ hi := by
-  have := h.caller; have := h.hi; unfold FAct.sp; omega
+  have := h.caller; have := h.hi; have := h.sp_eq; omega
 
 theorem fits_stackLo {fa : FAct} {hi : Nat} (h : Fits FL fa hi) : FL.stackLo ≤ fa.sp := by
-  have := h.lo; unfold FAct.sp; omega
+  have := h.lo; have := h.sp_eq; omega
 
 theorem stkSp_le_top : ∀ {fstk : List FFrame}, Nested FL fstk → stkSp FL fstk ≤ FL.top
   | [], _ => Nat.le_refl _
@@ -121,74 +147,115 @@ theorem stackRes_bounds : ∀ {fstk : List FFrame}, Nested FL fstk → ∀ y, st
       simp only [stackReserved, Bool.or_eq_true, FAct.reserved, Bool.and_eq_true, decide_eq_true_eq] at h
       simp only [fframeAct] at *
       rcases h with (⟨h1, h2⟩ | ⟨⟨h1, h2⟩, -⟩) | h
-      · unfold FAct.sp at *; omega
+      · omega
       · omega
       · have := ih h; omega
 
+/-- The overflow area of a variadic activation, at its frame base, is no
+reserved byte of the suspended stack it returns to (`VaOutAt`). -/
+theorem ovf_unreserved {ca : Cfg.Act} {fa : FAct} {fstk : List FFrame} (hn : Nested FL fstk)
+    (hv : VaOutAt m ca fa fstk) {vf : VaFrame} (hvf : ca.va = some vf) {blk : C.Block}
+    (hblk : m.blocks vf.ovf = some blk) :
+    ∀ i, i < blk.size → stackReserved fstk (fa.base + i) = false := by
+  cases fstk with
+  | nil => simp only [VaOutAt] at hv; rw [hv] at hvf; cases hvf
+  | cons fr rest =>
+    cases fr with
+    | pending => simp only [VaOutAt] at hv; rw [hv] at hvf; cases hvf
+    | internal c dst body term =>
+      obtain ⟨blk', hb', hfb, hvo, hle, -⟩ := hv vf hvf
+      rw [hblk] at hb'; cases hb'
+      have hf := hn.1
+      simp only [fframeAct] at hf
+      have := hf.caller; have := hf.hi; have := hf.sp_eq
+      have hfb2 := le_frameBase hf.base16 (Nat.le_trans hf.caller hf.hi)
+      have hres := stackRes_bounds hn.2
+      have hc := frameBase_le c.sp
+      intro i hi
+      have hio : c.inOut (fa.base + i) = true := by
+        simp only [FAct.inOut, decide_eq_true_eq]; omega
+      simp only [stackReserved, FAct.reserved, hio, Bool.not_true, Bool.and_false, Bool.false_or]
+      cases hr : stackReserved rest (fa.base + i)
+      · rfl
+      · have := hres _ hr; omega
+
 /-- The live slot instances of the suspended activations lie at or above
 the innermost one's stack pointer, and meet no reserved byte. -/
+theorem FAct.reserved_out {a : FAct} {y : Nat} (h : y < a.sp ∨ a.base ≤ y) : a.reserved y = false := by
+  cases hr : a.reserved y
+  · rfl
+  · have := FAct.reserved_bounds hr; omega
+
 theorem stk_avoid : ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, StackRel FL ta m stk fstk → Nested FL fstk →
+    VaOutStk m stk fstk →
     ∀ b ∈ stkLive stk, ∀ blk x, m.blocks b = some blk → ta b = some x →
       stkSp FL fstk ≤ x ∧ ∀ i, i < blk.size → stackReserved fstk (x + i) = false
-  | _, _, .nil, _, b, hb, _, _, _, _ => by simp [stkLive] at hb
-  | _, _, @StackRel.internal _ _ _ dst body term ca fa stk fstk ha hs, ⟨hf, hn⟩, b, hb, blk, x, hblk, hx => by
+  | _, _, .nil, _, _, b, hb, _, _, _, _ => by simp [stkLive] at hb
+  | _, _, @StackRel.internal _ _ _ dst body term ca fa stk fstk ha hs, ⟨hf, hn⟩, hv, b, hb, blk, x, hblk, hx => by
     replace hf : Fits FL fa (stkSp FL fstk) := hf
-    have ih := stk_avoid hs hn
+    have ih := stk_avoid hs hn hv.2
     have hsp := fits_sp_le hf
-    have hc := hf.caller; have hh := hf.hi; have hlo := hf.lo
+    have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo
     have hres := stackRes_bounds hn
     simp only [stkLive, frameAct, List.flatMap_cons, List.mem_append] at hb
     rw [stkSp_cons]; simp only [fframeAct]
     rcases hb with hb | hb
-    · obtain ⟨h1, h2, h3⟩ := live_loc ha (by omega) hb hblk hx
-      refine ⟨h1, fun i hi => ?_⟩
-      simp only [stackReserved, FAct.reserved, h3 i hi, Bool.not_true, Bool.and_false, Bool.false_or]
-      cases hr : stackReserved fstk (x + i)
-      · rfl
-      · have := hres _ hr
-        have := le_frameBase hf.base16 (Nat.le_trans hc hh)
+    · rcases live_loc ha (by omega) hf.sp_eq hb hblk hx with ⟨h1, h2, -, h3⟩ | ⟨vf, hvf, rfl, rfl, hsz⟩
+      · refine ⟨h1, fun i hi => ?_⟩
+        simp only [stackReserved, h3 i hi, Bool.false_or]
+        cases hr : stackReserved fstk (x + i)
+        · rfl
+        · have := hres _ hr
+          have := le_frameBase hf.base16 (Nat.le_trans hc hh)
+          omega
+      · refine ⟨by omega, fun i hi => ?_⟩
+        simp only [stackReserved, FAct.reserved_out (a := fa) (y := fa.base + i) (.inr (by omega)), Bool.false_or]
+        exact ovf_unreserved hn hv.1 hvf hblk i hi
+    · obtain ⟨h1, h2⟩ := ih b hb blk x hblk hx
+      refine ⟨by omega, fun i hi => ?_⟩
+      simp only [stackReserved, h2 i hi, Bool.or_false]
+      exact FAct.reserved_out (.inr (by omega))
+  | _, _, @StackRel.pending _ _ _ f args hist ret dst body term ca fa stk fstk ha hs, ⟨hf, hn⟩, hv, b, hb, blk, x, hblk, hx => by
+    replace hf : Fits FL fa (stkSp FL fstk) := hf
+    have ih := stk_avoid hs hn hv.2
+    have hsp := fits_sp_le hf
+    have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo
+    have hres := stackRes_bounds hn
+    have hfb := frameBase_le fa.sp
+    simp only [stkLive, frameAct, List.flatMap_cons, List.mem_append] at hb
+    rw [stkSp_cons]; simp only [fframeAct]
+    rcases hb with hb | hb
+    · rcases live_loc ha (by omega) hf.sp_eq hb hblk hx with ⟨h1, h2, -, h3⟩ | ⟨vf, hvf, rfl, rfl, hsz⟩
+      · refine ⟨h1, fun i hi => ?_⟩
+        simp only [stackReserved, h3 i hi, Bool.or_false]
+        cases hr : stackReserved fstk (x + i)
+        · simp only [Bool.or_false, decide_eq_false_iff_not]; omega
+        · have := hres _ hr
+          have := le_frameBase hf.base16 (Nat.le_trans hc hh)
+          omega
+      · refine ⟨by omega, fun i hi => ?_⟩
+        have e1 : stackReserved fstk (fa.base + i) = false := ovf_unreserved hn hv.1 hvf hblk i hi
+        have e2 := FAct.reserved_out (a := fa) (y := fa.base + i) (.inr (by omega))
+        simp only [stackReserved, e1, e2, Bool.or_false, decide_eq_false_iff_not]
         omega
     · obtain ⟨h1, h2⟩ := ih b hb blk x hblk hx
-      refine ⟨by unfold FAct.sp at *; omega, fun i hi => ?_⟩
-      simp only [stackReserved, h2 i hi, Bool.or_false, FAct.reserved, Bool.and_eq_false_iff,
+      refine ⟨by omega, fun i hi => ?_⟩
+      simp only [stackReserved, h2 i hi, Bool.or_false, FAct.reserved_out (a := fa) (y := x + i) (.inr (by omega)),
         decide_eq_false_iff_not]
-      exact .inl (by omega)
-  | _, _, @StackRel.pending _ _ _ f args hist ret dst body term ca fa stk fstk ha hs, ⟨hf, hn⟩, b, hb, blk, x, hblk, hx => by
-    replace hf : Fits FL fa (stkSp FL fstk) := hf
-    have ih := stk_avoid hs hn
-    have hsp := fits_sp_le hf
-    have hc := hf.caller; have hh := hf.hi; have hlo := hf.lo
-    have hres := stackRes_bounds hn
-    simp only [stkLive, frameAct, List.flatMap_cons, List.mem_append] at hb
-    rw [stkSp_cons]; simp only [fframeAct]
-    rcases hb with hb | hb
-    · obtain ⟨h1, h2, h3⟩ := live_loc ha (by omega) hb hblk hx
-      refine ⟨h1, fun i hi => ?_⟩
-      simp only [stackReserved, FAct.reserved, h3 i hi, Bool.not_true, Bool.and_false, Bool.or_false]
-      cases hr : stackReserved fstk (x + i)
-      · simp only [Bool.or_false, decide_eq_false_iff_not]; omega
-      · have := hres _ hr
-        have := le_frameBase hf.base16 (Nat.le_trans hc hh)
-        omega
-    · obtain ⟨h1, h2⟩ := ih b hb blk x hblk hx
-      have := frameBase_le fa.sp
-      refine ⟨by unfold FAct.sp at *; omega, fun i hi => ?_⟩
-      simp only [stackReserved, h2 i hi, Bool.or_false, FAct.reserved, Bool.or_eq_false_iff,
-        Bool.and_eq_false_iff, decide_eq_false_iff_not]
-      unfold FAct.sp at *
-      exact ⟨by omega, .inl (by omega)⟩
+      omega
 
 /-- No live object meets a reserved byte of a running activation's stack. -/
 theorem run_avoids (h16 : FL.stackLo % 16 = 0) {ca : Cfg.Act} {fa : FAct} {stk : List Cfg.Frame}
     {fstk : List FFrame} {C : List ActiveCall} (hown : StackOwn FL ta m (ca.live ++ stkLive stk) C)
     (ha : ActRel FL ta m ca fa)
     (hs : StackRel FL ta m stk fstk) (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk)
+    (hva : VaOutAt m ca fa fstk ∧ VaOutStk m stk fstk)
     (hC : ∀ b blk y, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some y →
       ∀ i, i < blk.size → (∀ c ∈ C, ¬ c.Holds (y + i)) → accReserved FL fa fstk (y + i) = false) :
     Avoids ta m (accReserved FL fa fstk) fun _ => true := by
   intro b blk x i hblk hal _ _ hx hi
   have hres := stackRes_bounds hn
-  have hc := hf.caller; have hh := hf.hi; have hlo := hf.lo
+  have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo
   have htop := stkSp_le_top hn
   have hfb := le_frameBase hf.base16 (Nat.le_trans hc hh)
   have hsl := stackLo_le_frameBase h16 (fits_stackLo hf)
@@ -200,7 +267,7 @@ theorem run_avoids (h16 : FL.stackLo % 16 = 0) {ca : Cfg.Act} {fa : FAct} {stk :
   · unfold OutStack at hout
     refine ⟨?_, ?_⟩
     · simp only [FAct.reserved, Bool.and_eq_false_iff, decide_eq_false_iff_not]
-      unfold FAct.sp at *; exact .inl (by omega)
+      exact .inl (by omega)
     · cases hr : stackReserved fstk (x + i)
       · rfl
       · have := hres _ hr
@@ -208,20 +275,20 @@ theorem run_avoids (h16 : FL.stackLo % 16 = 0) {ca : Cfg.Act} {fa : FAct} {stk :
         have := frameBase_mono (fits_sp_le hf)
         omega
   · rcases List.mem_append.1 hb with hb | hb
-    · obtain ⟨h1, h2, h3⟩ := live_loc ha (by omega) hb hblk hx
-      refine ⟨by simp [FAct.reserved, h3 i hi], ?_⟩
-      cases hr : stackReserved fstk (x + i)
-      · rfl
-      · have := hres _ hr; omega
-    · obtain ⟨h1, h2⟩ := stk_avoid hs hn b hb blk x hblk hx
-      refine ⟨?_, h2 i hi⟩
-      simp only [FAct.reserved, Bool.and_eq_false_iff, decide_eq_false_iff_not]
-      exact .inl (by omega)
+    · rcases live_loc ha (by omega) hf.sp_eq hb hblk hx with ⟨h1, h2, -, h3⟩ | ⟨vf, hvf, rfl, rfl, hsz⟩
+      · refine ⟨h3 i hi, ?_⟩
+        cases hr : stackReserved fstk (x + i)
+        · rfl
+        · have := hres _ hr; omega
+      · exact ⟨FAct.reserved_out (.inr (by omega)), ovf_unreserved hn hva.1 hvf hblk i hi⟩
+    · obtain ⟨h1, h2⟩ := stk_avoid hs hn hva.2 b hb blk x hblk hx
+      exact ⟨FAct.reserved_out (.inr (by omega)), h2 i hi⟩
 
 /-- No live object meets a reserved byte of a waiting stack. -/
 theorem wait_avoids (h16 : FL.stackLo % 16 = 0) {stk : List Cfg.Frame} {fstk : List FFrame}
     {C : List ActiveCall} (hown : StackOwn FL ta m (stkLive stk) C) (hs : StackRel FL ta m stk fstk)
-    (hn : Nested FL fstk) (hC : ∀ y, (∀ c ∈ C, ¬ c.Holds y) → envReserved FL fstk y = false) :
+    (hn : Nested FL fstk) (hva : VaOutStk m stk fstk)
+    (hC : ∀ y, (∀ c ∈ C, ¬ c.Holds y) → envReserved FL fstk y = false) :
     Avoids ta m (envReserved FL fstk) fun _ => true := by
   intro b blk x i hblk hal _ _ hx hi
   rcases hown b blk x hblk hal hx with hout | hb | ⟨-, -, -, hnh⟩
@@ -239,27 +306,29 @@ theorem wait_avoids (h16 : FL.stackLo % 16 = 0) {stk : List Cfg.Frame} {fstk : L
         have hf := hn.1
         have : FL.stackLo ≤ frameBase (stkSp FL (fr :: rest)) := stackLo_le_frameBase h16 (fits_stackLo hf)
         omega
-  · exact (stk_avoid hs hn b hb blk x hblk hx).2 i hi
+  · exact (stk_avoid hs hn hva b hb blk x hblk hx).2 i hi
 
 /-- Every live block is outside the stack or at or above the running
 activation's stack pointer. -/
 theorem run_above {ca : Cfg.Act} {fa : FAct} {stk : List Cfg.Frame} {fstk : List FFrame}
     {C : List ActiveCall} (hown : StackOwn FL ta m (ca.live ++ stkLive stk) C) (ha : ActRel FL ta m ca fa)
     (hs : StackRel FL ta m stk fstk) (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk)
-    (hC : ∀ y, FL.stackLo ≤ y → y < fa.base → ∃ c ∈ C, c.Holds y) :
+    (hva : VaOutStk m stk fstk) (hC : ∀ y, FL.stackLo ≤ y → y < fa.base → ∃ c ∈ C, c.Holds y) :
     ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x → OutStack FL x blk.size ∨ fa.sp ≤ x := by
   intro b blk x hb hal hx
-  have hc := hf.caller; have hh := hf.hi; have hlo := hf.lo
+  have hc := hf.caller; have := hf.sp_eq; have hh := hf.hi; have hlo := hf.lo
   rcases hown b blk x hb hal hx with hout | hb' | ⟨-, hlo', hpos, hnh⟩
   · exact .inl hout
   rotate_right
   · refine .inr (Classical.byContradiction fun hlt => ?_)
-    obtain ⟨c, hc', hh'⟩ := hC x hlo' (by unfold FAct.sp at hlt; omega)
+    obtain ⟨c, hc', hh'⟩ := hC x hlo' (by omega)
     exact hnh 0 hpos c hc' (by simpa using hh')
   · rcases List.mem_append.1 hb' with hb' | hb'
-    · exact .inr (live_loc ha (by omega) hb' hb hx).1
-    · have := (stk_avoid hs hn b hb' blk x hb hx).1
-      exact .inr (by unfold FAct.sp at *; omega)
+    · rcases live_loc ha (by omega) hf.sp_eq hb' hb hx with h | ⟨_, _, _, rfl, _⟩
+      · exact .inr h.1
+      · exact .inr (by omega)
+    · have := (stk_avoid hs hn hva b hb' blk x hb hx).1
+      exact .inr (by omega)
 
 /-! ### Lists -/
 
@@ -320,9 +389,10 @@ flat machine resolves. -/
 theorem callee_sym (hwf : FL.WF gs) {f : FMem} (hI : MemInv ta m f) (hsr : SymRel gs FL ta m) {ca : Cfg.Act}
     {fa : FAct} (ha : ActRel FL ta m ca fa) (hfun : FunInv (genvOf gs) gs FL ta m) {g : Callee} {p : Ptr}
     {b : BlockId} {blk : C.Block} {uo : Option Nat} {x : String}
-    (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p)) (hn : m.norm p = .blk b 0)
+    (hc : calleeVal instrSem (ca.ctx gs) ca.temps g = some (.ptr p)) (hn : ∃ s, m.norm p = .blk b 0 s)
     (hb : m.blocks b = some blk) (hk : blk.kind = .function uo x) :
     ∃ s, resolveCallee gs FL fa g = some s ∧ FunKindOK gs s uo x := by
+  obtain ⟨_, hn⟩ := hn
   obtain ⟨-, -, s, hg, hta, hfs, hok⟩ := hfun b blk uo x hb hk
   refine ⟨s, ?_, hok⟩
   cases g with
@@ -354,6 +424,31 @@ def ArgRel (ta : TA) (m : Mem) (tv : Sty × Val) (fv : FVal) : Prop := ∃ x, fv
 theorem ArgRel.ext {ta ta' : TA} {m m' : Mem} (h : MemExt ta ta' m m') {tv : Sty × Val} {fv : FVal}
     (hr : ArgRel ta m tv fv) : ArgRel ta' m' tv fv := by
   obtain ⟨x, rfl, hx⟩ := hr; exact ⟨x, rfl, hx.ext h⟩
+
+/-- **Arguments at the parameters' types** (`Func.paramTys`), split at the
+temp entry parameter `r` (`Func.resParam`): the slot parameters'
+arguments (`slotArgs`) are related, and so are the temporaries at the
+entry (`Cfg.Temps.start`, `FTemps.start`). -/
+theorem argRel_split {r : Option ATemp} {ps : List Sty} {vs : List Val} {fvs : List FVal}
+    (h : LRel (ArgRel ta m) ((resTys r ++ ps).zip vs) fvs) :
+    LRel (ArgRel ta m) (ps.zip (slotArgs r vs)) (slotArgs r fvs) ∧
+      TempsRel ta m (Cfg.Temps.start r vs) (FTemps.start r fvs) := by
+  cases r with
+  | none => exact ⟨h, tempsRel_start fun _ _ _ h => by cases h⟩
+  | some x =>
+    cases vs with
+    | nil =>
+      simp only [resTys_some, List.cons_append, List.zip_nil_right] at h
+      cases h
+      exact ⟨by simp [slotArgs]; exact .nil, tempsRel_start fun _ _ _ _ h => by cases h⟩
+    | cons v vs =>
+      simp only [resTys_some, List.cons_append, List.nil_append, List.zip_cons_cons] at h
+      cases h with
+      | cons hv h =>
+        obtain ⟨w, rfl, hw⟩ := hv
+        refine ⟨h, tempsRel_start fun y v' vs' hy hv' => ?_⟩
+        cases hy; cases hv'
+        exact ⟨w, _, rfl, hw⟩
 
 theorem evalList_rel {X : Cfg.Ctx} {ρ : Cfg.Temps} {sym : SymRef → Option Nat} {slot : SlotId → Option Nat}
     {env : FTemps} (hsym : AddrRel ta m X.sym sym) (hslot : AddrRel ta m X.slot slot)
@@ -418,6 +513,17 @@ theorem toAbiList_shape : ∀ {m : Mem} {tvs : List (Sty × Val)} {m' : Mem} {ab
         exact .inr (.inl ⟨h1, p, h2, by rw [← hg.norm, ← hg.livePtr_iff]; exact h3⟩)
       · exact .inr (.inr h)
 
+/-- A conversion with some addresses chosen (`Mem.withAddrs`) has the
+shape of one at the memory itself: choosing addresses resolves and
+keeps alive the same pointers. -/
+theorem toAbiList_shape_withAddrs {m : Mem} {g} {tvs : List (Sty × Val)} {m' : Mem} {abis : List AbiVal}
+    (h : ToAbiList (m.withAddrs g) tvs m' abis) : ∀ tv ∈ tvs, AbiShape m tv := by
+  intro tv htv
+  rcases toAbiList_shape h tv htv with h | ⟨h1, p, h2, h3⟩ | h
+  · exact .inl h
+  · exact .inr (.inl ⟨h1, p, h2, by simpa using h3⟩)
+  · exact .inr (.inr h)
+
 /-- The source can pass the arguments as the flat machine's ABI values. -/
 theorem toAbiList_exists {f : FMem} : ∀ {m : Mem} {tvs : List (Sty × Val)} {fvs : List FVal},
     MemInv ta m f → LRel (ArgRel ta m) tvs fvs → (∀ tv ∈ tvs, AbiShape m tv) →
@@ -478,7 +584,7 @@ theorem writeBytes_isSome {f f' : FMem} {a : Nat} {ws : List (BitVec 8)} (h : wr
   · cases h
 
 theorem store_blk {c : Chunk} {al : Nat} {b : BlockId} {v : Val} {b' : BlockId} {off : Nat} {m' : Mem}
-    (h : Mem.Store m c al (.blk b 0) v b' off m') :
+    (h : Mem.Store m c al (.blk b 0 .whole) v b' off m') :
     b' = b ∧ ∃ blk bs, m.blocks b = some blk ∧
       ∀ b'', m'.blocks b'' = if b'' = b then some (Mem.setBytes blk 0 bs) else m.blocks b'' := by
   cases h with
@@ -489,7 +595,7 @@ theorem store_blk {c : Chunk} {al : Nat} {b : BlockId} {v : Val} {b' : BlockId} 
     exact ⟨rfl, blk, bs, hb, fun b'' => rfl⟩
 
 theorem init_blk {c : Chunk} {al : Nat} {b : BlockId} {v : Val} {b' : BlockId} {off : Nat} {m' : Mem}
-    (h : Mem.Initialise m c al (.blk b 0) v b' off m') :
+    (h : Mem.Initialise m c al (.blk b 0 .whole) v b' off m') :
     b' = b ∧ ∃ blk bs, m.blocks b = some blk ∧
       ∀ b'', m'.blocks b'' = if b'' = b then some (Mem.setBytes blk 0 bs) else m.blocks b'' := by
   cases h with
@@ -504,7 +610,7 @@ theorem slot_off {fn : Func} {fl : FrameLayout} (hfl : fl.WF fn) {s : SlotId} {d
     ∃ o, fl.slotOff s = some o ∧ d.size + 8 ≤ o ∧ o ≤ fl.size ∧ 0 < d.align ∧ 16 % d.align = 0 ∧
       o % d.align = 0 := by
   obtain ⟨hm, hid⟩ := slotDecl_mem hd
-  obtain ⟨o, ho, h⟩ := hfl.slot d hm
+  obtain ⟨o, ho, h⟩ := hfl.slot8 d hm
   rw [hid] at ho
   exact ⟨o, ho, h⟩
 
@@ -567,13 +673,15 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
       (∀ b blk, m'.blocks b = some blk → m.blocks b = none → b ∈ bs ∧ (∃ w, blk.kind = .object w) ∧
         blk.owner = .unit ∧ blk.addr = none ∧ blk.alive = true ∧
         ∃ x, ta' b = some x ∧ B - fl.size ≤ x ∧ x + blk.size ≤ B) ∧
-      (∀ s b, σ' s = some b → σ s = some b ∨ b ∈ bs) := by
+      (∀ s b, σ' s = some b → σ s = some b ∨ b ∈ bs) ∧
+      (∀ x, f' x ≠ f x → ∃ s ∈ ps.map (·.1), ∃ d o, fn.slotDecl s = some d ∧ fl.slotOff s = some o ∧
+        B - o ≤ x ∧ x < B - o + d.size) := by
   induction hbp with
   | nil =>
     intro ta f fvs done hI _ _ _ hl haddr _
     cases hl
     refine ⟨f, ta, rfl, hI, MemExt.refl ta _, fun _ _ h => h, haddr, fun _ => rfl, fun _ _ => rfl, .nil,
-      by simp, fun b blk h h' => (by rw [h'] at h; cases h), fun _ _ h => .inl h⟩
+      by simp, fun b blk h h' => (by rw [h'] at h; cases h), fun _ _ h => .inl h, fun _ h => absurd rfl h⟩
   | @cons σ m s t ps v vs d m₂ σ' m' bs hd _ hst _ ih =>
     intro ta f fvs done hI hocc hfresh hnd hl haddr hmap
     simp only [List.map_cons, List.zip_cons_cons] at hl
@@ -585,19 +693,19 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
     obtain ⟨o, ho, h1, h2, hal0, h16, hoal⟩ := slot_off hfl hd
     have hdm := (slotDecl_mem hd).1
     have hclear := occ_clear hfl (by omega) hocc hd ho (hfresh s (.inl rfl))
-    have hIa := hI.allocAt (ty := fn.tables.declTy u d.type) (vol := d.volatile) (kind := .object d.writable) (owner := .unit) (rl := false) (hpos d hdm)
+    have hIa := hI.allocAt (ty := fn.tables.declTy u d.type) (kind := .object true) (owner := .unit) (rl := false) (hpos d hdm)
       (mod_sub hB h16 hoal) (by omega) (by omega) hclear
       (fun i hi => hmap _ (by omega) (by omega))
-    have hea := hI.memExt_alloc (B - o) d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit (rl := false)
-    have hnb : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1.blocks m.next = some (newBlock m d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false) := by
+    have hea := hI.memExt_alloc (B - o) d.size d.align (fn.tables.declTy u d.type) (.object true) .unit (rl := false)
+    have hnb : (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1.blocks m.next = some (newBlock m d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false) := by
       simp [alloc_blocks]
-    have hp : PtrTgt (extTa ta m.next (B - o)) (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1 (.blk m.next 0) (B - o) :=
+    have hp : PtrTgt (extTa ta m.next (B - o)) (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1 (.blk m.next 0 .whole) (B - o) :=
       ⟨_, B - o, hnb, by simp [extTa], Nat.zero_le _, rfl⟩
-    have hst' : (m.alloc d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false).1.Initialise (chunkOf t) d.align (.blk m.next 0) v m.next 0 m₂ := hst
+    have hst' : (m.alloc d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false).1.Initialise (chunkOf t) d.align (.blk m.next 0 .whole) v m.next 0 m₂ := hst
     obtain ⟨f₁, hw₁, hI₁, he₁⟩ := hIa.init_n (chunk_ne_bool t) (width_eq t) hp (hw.ext hea).1 hst'
     obtain ⟨-, blk₀, bs₀, hb₀, hm₂⟩ := init_blk hst'
     rw [hnb] at hb₀; cases hb₀
-    have hm₂' : ∀ b, m₂.blocks b = if b = m.next then some (Mem.setBytes (newBlock m d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false) 0 bs₀) else m.blocks b := by
+    have hm₂' : ∀ b, m₂.blocks b = if b = m.next then some (Mem.setBytes (newBlock m d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false) 0 bs₀) else m.blocks b := by
       intro b; rw [hm₂ b]
       by_cases hbn : b = m.next
       · simp [hbn]
@@ -606,7 +714,14 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
       intro b blk hb; rw [hm₂']; simp only [hI.ne_next hb, ↓reduceIte]; exact hb
     have hext := hea.trans he₁
     have hta_ne : ∀ b, b ≠ m.next → extTa ta m.next (B - o) b = ta b := fun b h => by simp [extTa, h]
-    obtain ⟨f', ta', hbind, hI', he', hold', haddr', hmapeq', hσ', hnd', hL, hN, hσo⟩ :=
+    have hcs : (chunkOf t).size ≤ d.size := by
+      cases hst' with
+      | mk hR _ _ =>
+        cases hR with
+        | blk hb' _ _ hle _ =>
+          rw [hnb] at hb'; cases hb'
+          simpa [newBlock] using hle
+    obtain ⟨f', ta', hbind, hI', he', hold', haddr', hmapeq', hσ', hnd', hL, hN, hσo, hdiff⟩ :=
       ih (ta := extTa ta m.next (B - o)) (f := f₁) (fvs := fvs') (done := done ++ [s]) hI₁
         (by
           intro b blk y hb hal hy
@@ -635,7 +750,7 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
           by_cases hgs : g = s
           · subst hgs
             simp only [↓reduceIte, alloc_id, Option.some.injEq] at hg; subst hg
-            exact ⟨Mem.setBytes (newBlock m d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false) 0 bs₀, B - o, by rw [hm₂']; simp,
+            exact ⟨Mem.setBytes (newBlock m d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false) 0 bs₀, B - o, by rw [hm₂']; simp,
               by simp [extTa], by simp [slotAddrAt, ho]⟩
           · simp only [hgs, ↓reduceIte] at hg
             exact (haddr.ext hext) g b hg)
@@ -643,7 +758,7 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
     have hsσ : σ' s = some m.next := by
       rw [hσ' s hnd.1]; simp [setSlot]
     refine ⟨f', ta', ?_, hI', hext.trans he', fun b blk hb => hold' b blk (hold₂ b blk hb), haddr',
-      fun x => by rw [hmapeq' x, writeBytes_isSome hw₁ x], ?_, ?_, ?_, ?_, ?_⟩
+      fun x => by rw [hmapeq' x, writeBytes_isSome hw₁ x], ?_, ?_, ?_, ?_, ?_, ?_⟩
     · rw [chunk_size] at hw₁
       simp only [bindParams, ↓reduceIte, slotAddrAt, ho, Option.map_some, Option.bind_eq_bind,
         Option.bind_some, hw₁, hbind]
@@ -655,7 +770,7 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
       rw [hm₂'] at this; simp at this
     · intro b hb
       rcases List.mem_cons.1 hb with rfl | hb
-      · refine ⟨hI.next_fresh, s, d, Mem.setBytes (newBlock m d.size d.align (fn.tables.declTy u d.type) d.volatile (.object d.writable) .unit false) 0 bs₀, hsσ, hd,
+      · refine ⟨hI.next_fresh, s, d, Mem.setBytes (newBlock m d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false) 0 bs₀, hsσ, hd,
           hold' _ _ (by rw [hm₂']; simp), rfl, rfl, rfl⟩
       · obtain ⟨h0, h⟩ := hL b hb
         refine ⟨?_, h⟩
@@ -687,11 +802,27 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
           exact .inr List.mem_cons_self
         · simp only [hgs, ↓reduceIte] at h; exact .inl h
       · exact .inr (List.mem_cons_of_mem _ h)
+    · intro x hx
+      by_cases e : f' x = f₁ x
+      · rw [e, writeBytes_eq hw₁ x] at hx
+        split at hx
+        · rename_i hin
+          simp only [length_bytesOf] at hin
+          exact ⟨s, List.mem_cons_self, d, o, hd, ho, hin.1, by omega⟩
+        · exact absurd rfl hx
+      · obtain ⟨s', hs', d', o', h1, h2, h3, h4⟩ := hdiff x e
+        exact ⟨s', List.mem_cons_of_mem _ hs', d', o', h1, h2, h3, h4⟩
 
 /-! ### Memories with more blocks -/
 
 /-- `m'` has every block of `m`, unchanged. -/
 def Adds (m m' : Mem) : Prop := ∀ b blk, m.blocks b = some blk → m'.blocks b = some blk
+
+theorem VaAt.adds {ta' : TA} {m' : Mem} {ca : Cfg.Act} {fa : FAct} {vf : VaFrame} (h : VaAt ta m ca fa vf)
+    (he : MemExt ta ta' m m') (hk : Adds m m') : VaAt ta' m' ca fa vf := by
+  obtain ⟨r, blkR, blkO, hf, hr, hR, hRa, hRo, hRs, hRt, hO, hOa, hOo, hOs, hOt, hne, hRl, hOl, hRn, hOn⟩ := h
+  exact ⟨r, blkR, blkO, hf, hr, hk _ _ hR, hRa, hRo, hRs, by rw [he.ta_eq _ (by simp [hR])]; exact hRt, hk _ _ hO,
+    hOa, hOo, hOs, by rw [he.ta_eq _ (by simp [hO])]; exact hOt, hne, hRl, hOl, hRn, hOn⟩
 
 theorem actRel_adds {ta' : TA} {m' : Mem} {ca : Cfg.Act} {fa : FAct} (h : ActRel FL ta m ca fa)
     (he : MemExt ta ta' m m') (hk : Adds m m') : ActRel FL ta' m' ca fa where
@@ -701,12 +832,28 @@ theorem actRel_adds {ta' : TA} {m' : Mem} {ca : Cfg.Act} {fa : FAct} (h : ActRel
   temps := h.temps.ext he
   slots := h.slots.ext he
   live b hb := by
-    obtain ⟨s, d, blk, hs, hd, hblk, hal, ho, hsz⟩ := h.live b hb
-    exact ⟨s, d, blk, hs, hd, hk b blk hblk, hal, ho, hsz⟩
+    rcases h.live b hb with ⟨s, d, blk, hs, hd, hblk, hal, ho, hsz⟩ | hv
+    · exact .inl ⟨s, d, blk, hs, hd, hk b blk hblk, hal, ho, hsz⟩
+    · exact .inr hv
   liveNodup := h.liveNodup
   slotLive s b hsb := by
     obtain ⟨blk, hb, hl⟩ := h.slotLive s b hsb
     exact ⟨blk, hk b blk hb, hl⟩
+  va vf hvf := VaAt.adds (h.va vf hvf) he hk
+
+theorem VaOutAt.adds {m' : Mem} (hk : Adds m m') {ca : Cfg.Act} {fa : FAct} :
+    ∀ {fstk : List FFrame}, VaOutAt m ca fa fstk → VaOutAt m' ca fa fstk
+  | .internal .. :: _, h => fun vf hvf => by
+    obtain ⟨blk, hb, h1⟩ := h vf hvf
+    exact ⟨blk, hk _ _ hb, h1⟩
+  | .pending .. :: _, h => h
+  | [], h => h
+
+theorem VaOutStk.adds {m' : Mem} (hk : Adds m m') :
+    ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, VaOutStk m stk fstk → VaOutStk m' stk fstk
+  | _ :: _, _ :: _, h => ⟨VaOutAt.adds hk h.1, VaOutStk.adds hk h.2⟩
+  | [], _, _ => trivial
+  | _ :: _, [], _ => trivial
 
 theorem stackRel_adds {ta' : TA} {m' : Mem} (he : MemExt ta ta' m m') (hk : Adds m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → StackRel FL ta' m' stk fstk
@@ -767,3 +914,123 @@ theorem funcOk_of_mem (hok : ProgOk gs) {u : Nat} {fn : Func} (h : (u, fn) ∈ f
   exact hok.ok g (List.mem_of_getElem? hm) fn hf
 
 end VerifiedCC.Bridge.CallStep
+
+namespace VerifiedCC.Bridge
+
+open C IR Flat IR.Cfg Sem
+
+theorem VaAt.preserve {ta ta' : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct} {vf : VaFrame}
+    (h : VaAt ta m a fa vf) (he : MemExt ta ta' m m') (hs : ∀ b ∈ a.live, m'.blocks b = m.blocks b) :
+    VaAt ta' m' a fa vf := by
+  obtain ⟨r, blkR, blkO, hf, hr, hR, hRa, hRo, hRs, hRt, hO, hOa, hOo, hOs, hOt, hne, hRl, hOl, hRn, hOn⟩ := h
+  exact ⟨r, blkR, blkO, hf, hr, by rw [hs _ hRl]; exact hR, hRa, hRo, hRs,
+    by rw [he.ta_eq _ (by simp [hR])]; exact hRt, by rw [hs _ hOl]; exact hO,
+    hOa, hOo, hOs, by rw [he.ta_eq _ (by simp [hO])]; exact hOt, hne, hRl, hOl, hRn, hOn⟩
+
+/-- A slot's instance is no variadic area (`VaAt`). -/
+theorem ActRel.slot_notVa {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct}
+    (h : ActRel FL ta m a fa) {s : SlotId} {b : BlockId} (hs : a.slots s = some b) : ¬ IsVaBlock a b := by
+  rintro ⟨vf, hvf, hb | hb⟩ <;> subst hb
+  · obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hR, -⟩ := h.va vf hvf
+    exact hR s hs
+  · obtain ⟨-, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, -, hO⟩ := h.va vf hvf
+    exact hO s hs
+
+/-- Address bounds of a live instance: in the frame, or, for the overflow
+area of a variadic activation, at its base. -/
+theorem ActRel.live_bounds {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : Nat}
+    (h : ActRel FL ta m a fa) (hf : Fits FL fa hi) {b : BlockId} (hb : b ∈ a.live) :
+    ∃ y blk, ta b = some y ∧ m.blocks b = some blk ∧ fa.sp ≤ y ∧ (y + blk.size + 8 ≤ fa.base ∨ y = fa.base) := by
+  have := hf.lo; have := hf.sp_eq
+  have hex : ∃ y blk, ta b = some y ∧ m.blocks b = some blk := by
+    rcases h.live b hb with ⟨s, d, blk, hs, -, hblk, -⟩ | ⟨vf, hvf, hR | hO⟩
+    · obtain ⟨blk', y, hb', hta, -⟩ := h.slots s b hs
+      exact ⟨y, blk', hta, hb'⟩
+    · subst hR
+      obtain ⟨r, blkR, -, -, -, hR, -, -, -, hRt, -⟩ := h.va vf hvf
+      exact ⟨_, _, hRt, hR⟩
+    · subst hO
+      obtain ⟨-, -, blkO, -, -, -, -, -, -, -, hO, -, -, -, hOt, -⟩ := h.va vf hvf
+      exact ⟨_, _, hOt, hO⟩
+  obtain ⟨y, blk, hta, hblk⟩ := hex
+  refine ⟨y, blk, hta, hblk, ?_⟩
+  rcases CallStep.live_loc h (by omega) hf.sp_eq hb hblk hta with ⟨h1, h2, -, -⟩ | ⟨-, -, -, rfl, -⟩
+  · exact ⟨h1, .inl h2⟩
+  · exact ⟨by omega, .inr rfl⟩
+
+/-! ### Variadic areas kept by memory changes -/
+
+theorem VaOutAt.ext {ta ta' : TA} {m m' : Mem} (he : MemExt ta ta' m m') {ca : Cfg.Act} {fa : FAct} :
+    ∀ {fstk : List FFrame}, VaOutAt m ca fa fstk → VaOutAt m' ca fa fstk
+  | .internal .. :: _, h => fun vf hvf => by
+    obtain ⟨blk, hb, h1, h2, h3, h4⟩ := h vf hvf
+    obtain ⟨blk', hb', e, -⟩ := he.blk _ _ hb
+    exact ⟨blk', hb', h1, by rw [e]; exact h2, by rw [e]; exact h3, by rw [e]; exact h4⟩
+  | .pending .. :: _, h => h
+  | [], h => h
+
+theorem VaOutStk.ext {ta ta' : TA} {m m' : Mem} (he : MemExt ta ta' m m') :
+    ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, VaOutStk m stk fstk → VaOutStk m' stk fstk
+  | _ :: _, _ :: _, h => ⟨VaOutAt.ext he h.1, VaOutStk.ext he h.2⟩
+  | [], _, _ => trivial
+  | _ :: _, [], _ => trivial
+
+/-- `VaOutAt` survives a change of memory that keeps every block's size. -/
+theorem VaOutAt.sized {m m' : Mem} {a : Cfg.Act} {fa : FAct}
+    (hk : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size) :
+    ∀ {fstk : List FFrame}, VaOutAt m a fa fstk → VaOutAt m' a fa fstk
+  | [], h => h
+  | .pending .. :: _, h => h
+  | .internal .. :: _, h => fun vf hvf => by
+    obtain ⟨blk, hb, h1, h2, h3, h4⟩ := h vf hvf
+    obtain ⟨blk', hb', e⟩ := hk _ _ hb
+    exact ⟨blk', hb', h1, by rw [e]; exact h2, by rw [e]; exact h3, by rw [e]; exact h4⟩
+
+theorem VaOutStk.sized {m m' : Mem}
+    (hk : ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.size = blk.size) :
+    ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, VaOutStk m stk fstk → VaOutStk m' stk fstk
+  | [], _, _ => trivial
+  | _ :: _, [], _ => trivial
+  | _ :: _, _ :: _, h => ⟨VaOutAt.sized hk h.1, VaOutStk.sized hk h.2⟩
+
+/-- `VaOutAt` reads only the activation's variadic frame and the flat
+activation's base. -/
+theorem VaOutAt.congr {m : Mem} {a a' : Cfg.Act} {fa fa' : FAct} (hva : a'.va = a.va) (hb : fa'.base = fa.base) :
+    ∀ {fstk : List FFrame}, VaOutAt m a fa fstk → VaOutAt m a' fa' fstk
+  | [], h => by simp only [VaOutAt] at h ⊢; rw [hva]; exact h
+  | .pending .. :: _, h => by simp only [VaOutAt] at h ⊢; rw [hva]; exact h
+  | .internal .. :: _, h => fun vf hvf => by rw [hb]; exact h vf (hva ▸ hvf)
+
+/-- A non-variadic activation has no overflow area to place. -/
+theorem VaOutAt.of_none {m : Mem} {a : Cfg.Act} {fa : FAct} (h : a.va = none) :
+    ∀ {fstk : List FFrame}, VaOutAt m a fa fstk
+  | [] => h
+  | .pending .. :: _ => h
+  | .internal .. :: _ => fun vf hvf => by rw [h] at hvf; cases hvf
+
+theorem VaOutStk.recordEv {m : Mem} (ev : Event) :
+    ∀ {stk : List Cfg.Frame} {fstk : List FFrame}, VaOutStk m stk fstk → VaOutStk m (Cfg.recordEv stk ev) fstk
+  | .pending .. :: _, _ :: _, h => h
+  | .internal .. :: _, _ :: _, h => ⟨h.1, VaOutStk.recordEv ev h.2⟩
+  | [], _, h => h
+  | _ :: _, [], h => by cases ‹Cfg.Frame› <;> trivial
+
+/-- `VaAt` moved to another memory, target addresses and activation that
+agree on the areas. -/
+theorem VaAt.transfer {ta ta' : TA} {m m' : Mem} {a a' : Cfg.Act} {fa : FAct} {vf : VaFrame}
+    (h : VaAt ta m a fa vf) (hR : m'.blocks vf.reg = m.blocks vf.reg) (hO : m'.blocks vf.ovf = m.blocks vf.ovf)
+    (htR : ta' vf.reg = ta vf.reg) (htO : ta' vf.ovf = ta vf.ovf) (hlR : vf.reg ∈ a'.live) (hlO : vf.ovf ∈ a'.live)
+    (hsR : ∀ s, a'.slots s ≠ some vf.reg) (hsO : ∀ s, a'.slots s ≠ some vf.ovf) : VaAt ta' m' a' fa vf := by
+  obtain ⟨r, blkR, blkO, hf, hr, hR', hRa, hRo, hRs, hRt, hO', hOa, hOo, hOs, hOt, hne, -, -, -, -⟩ := h
+  exact ⟨r, blkR, blkO, hf, hr, by rw [hR]; exact hR', hRa, hRo, hRs, by rw [htR]; exact hRt, by rw [hO]; exact hO',
+    hOa, hOo, hOs, by rw [htO]; exact hOt, hne, hlR, hlO, hsR, hsO⟩
+
+/-- The live instances of slots are no variadic areas. -/
+theorem instances_notVa {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa)
+    {ss : List SlotId} {b : BlockId} (hb : b ∈ a.instances ss) : ¬ IsVaBlock a b := by
+  unfold Act.instances at hb
+  obtain ⟨hb, -⟩ := List.mem_filter.1 hb
+  obtain ⟨s, -, hs⟩ := List.mem_filterMap.1 hb
+  exact h.slot_notVa hs
+
+end VerifiedCC.Bridge

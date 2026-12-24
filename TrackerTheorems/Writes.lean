@@ -3,13 +3,14 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Common
+import TrackerTheorems.Env
 import TrackerTheorems.Logic.Putchar
 
 /-!
 # Writing with `putchar`
 
 A write of `s` is the calls of `putchar` for the characters of `s`,
-each answered as the contract allows (`Common.Writes`: the character
+each answered as the contract allows (`Writes`: the character
 written, or `EOF`), so an attempt, not a guarantee that each character
 went out. Writes compose (`Writes.append`), a call answered as the
 contract allows is a write of its character (`Writes.single`), and
@@ -23,6 +24,20 @@ namespace TrackerTheorems.Common
 
 open VerifiedCC VerifiedCC.C VerifiedCC.Logic
 
+/-- **The events of the calls `putchar(c)` for each character of `s`**,
+in order, each answered as `putchar`'s contract allows (it wrote the
+byte and returned it, or returned `EOF`, having written it or not): the
+calls attempt `s`. The byte a call writes is its argument converted to
+`unsigned char` (C17 7.21.7.3p2), so the character itself for one below
+256. A proof device of the programs' derivations: the statements' full
+description is `Common.Outcome`, whose segment (`Common.Seg`) a write
+gives (`Writes.seg`). -/
+inductive Writes : List Char → List Event → Prop
+  | nil : Writes [] []
+  | cons {ch s r ops evs sp} :
+      (∀ sv₀ sv, Libc.putchar.allowed .c17 [] [.mk 32 (charArg ch)] [] sv₀ sv (.extRet (some (.mk 32 r)) ops)) → Writes s evs →
+      Writes (ch :: s) (.extCall "putchar" [.mk 32 (charArg ch)] sp :: .extRet (some (.mk 32 r)) ops :: evs)
+
 theorem Writes.append {cs₁ cs₂ : List Char} {e₁ e₂ : List Event} (h₁ : Writes cs₁ e₁) (h₂ : Writes cs₂ e₂) :
     Writes (cs₁ ++ cs₂) (e₁ ++ e₂) := by
   induction h₁ with
@@ -30,8 +45,8 @@ theorem Writes.append {cs₁ cs₂ : List Char} {e₁ e₂ : List Event} (h₁ :
   | cons ha _ ih => exact .cons ha ih
 
 theorem putcharRet_allowed {c r : BitVec 32} {ops : List EnvOp} (h : PutcharRet c r ops) :
-    ∀ sv, Libc.putchar.allowed .c17 [] [.mk 32 c] [] sv (.extRet (some (.mk 32 r)) ops) :=
-  fun _ => ⟨c, rfl, r, ops, rfl, h⟩
+    ∀ sv₀ sv, Libc.putchar.allowed .c17 [] [.mk 32 c] [] sv₀ sv (.extRet (some (.mk 32 r)) ops) :=
+  fun _ _ => ⟨c, rfl, r, ops, rfl, h⟩
 
 theorem Writes.single {ch : Char} {r : BitVec 32} {ops : List EnvOp} {sp : Nat} (h : PutcharRet (charArg ch) r ops) :
     Writes [ch] [.extCall "putchar" [.mk 32 (charArg ch)] sp, .extRet (some (.mk 32 r)) ops] :=

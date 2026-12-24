@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc
+import VerifiedCC.IR.VaEntry
 import VerifiedCC.IR.Instr.Sem
 import VerifiedCCSpec.C.Step
 
@@ -25,7 +26,9 @@ frontend's, so that the lowering's simulation relates equal memories:
   (`instrUB`, `volUB`), as a redex of the C semantics in its coverage
   with no rule is (`RedInSlice`, `Step.exprUB`; for a volatile access,
   `VolRedex` and `RevealPick`, `Step.volUB`: a volatile `_Complex` read
-  is outside it);
+  is outside it). The exception is a failed exposure of a valid operand
+  (`Cfg.ExposeFails`), which has no step but refuses silently, a fault
+  (`exposeRefused`);
 * calls are the C semantics' `CallStep`: a call through a pointer to a
   function block that one of the units defines runs that function, with
   no event (so calls between linked units are internal); one to a
@@ -94,18 +97,24 @@ structure Act where
   fn : Func
   slots : Slots
   temps : Cfg.Temps
+  /-- A variadic activation's areas and initial offsets (`C.Act.va`,
+  `IR.VaEntry`); `none` for every other. -/
+  va : Option C.VaFrame := none
 
 /-- The evaluation context of an activation. -/
-def Act.ctx (us : List Unit) (a : Act) : Cfg.Ctx := { sym := resolve us a.unit, slot := a.slots }
+def Act.ctx (us : List Unit) (a : Act) : Cfg.Ctx := { sym := resolve us a.unit, slot := a.slots, va := a.va }
 
 /-- Store a call's result in its destination, if it has one. -/
 def Act.setDst (a : Act) : Option ATemp → Val → Act
   | some d, v => { a with temps := a.temps.set d v }
   | none, _ => a
 
-/-- The activation at the entry of function `fn` of unit `u`, before its
-parameters are bound. -/
-def Act.start (u : Nat) (fn : Func) : Act := { unit := u, fn, slots := fun _ => none, temps := Cfg.Temps.init }
+/-- The activation at the entry of function `fn` of unit `u`, called with
+the arguments `vs`, before its slot parameters are bound: no temporary
+assigned but the temp entry parameter (`Func.resParam`), which holds the
+first argument (`Cfg.Temps.start`). -/
+def Act.start (u : Nat) (fn : Func) (vs : List Val) : Act :=
+  { unit := u, fn, slots := fun _ => none, temps := Cfg.Temps.start fn.resParam vs }
 
 /-- Statement continuations, within one activation. -/
 inductive Cont where
@@ -224,6 +233,13 @@ inductive State where
   | halted
   /-- The program has trapped (`Stmt.trap`, `C.State.trapped`). -/
   | trapped
+  /-- The units refused (`C.State.refused`): a fault. At a handover, where
+  a placement-dependent preparation (for example a return's ABI value,
+  `ToAbiRet`) has no witness at the memory but has one at some choice of
+  addresses, or where the shared dead fragments cannot all be resolved;
+  or at an exposure instruction whose fragments cannot all be exposed
+  (`exposeRefused`). -/
+  | refused
 
 /-- Record an event in the history of the innermost pending external
 call, past the frames of internal calls above it (`C.recordEv`). -/
@@ -235,7 +251,10 @@ def recordEv : List Frame → Event → List Frame
 /-- The response is allowed, after the trace `log`, by the top-level
 caller's contract when no call is pending (`C.ContractOK`), which sees
 the shared view (`C.Mem.sharedView`) of the memory `m` the rule gives
-(before the response, or for a `callIn` after its operations) and the
+(before the response, or for a `callIn` after its operations), the
+view at the last handoff to the environment (`C.Mem.lastView`, #699: `Lc`
+keeps the views as C does, `C.Mem.pushView` at a call out,
+`C.Mem.popView` at its return, `C.Mem.recordRet` at a return) and the
 trace projected by `m`'s masks and erased (`Event.eraseLog
 (m.histView log)`, #699). `Lc` does
 not check the library clauses of a function's contract (`C.Contract`:
@@ -248,7 +267,7 @@ behaviour extending C's trace to that point refines (`Beh.Improves`:
 C's trace up to the undefined step, or up to and including the
 offending response, is a prefix of the `Lc` one). -/
 def ContractOK (E : EnvSpec) (log : List Event) (m : C.Mem) : List Frame → Event → Prop
-  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.sharedView ev.erase
+  | [], ev => E.topLevel (Event.eraseLog (m.histView log)) m.lastView m.sharedView ev.erase
   | _, _ => True
 
 section Semantics
@@ -259,16 +278,24 @@ variable (us : List Unit) (E : EnvSpec)
 function of the units (no event), or to the environment (`C.CallStep`). -/
 inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → Instr → Option Event → State → Prop
   /-- A call of a function defined by one of the units (C11 6.5.2.2p4–10):
-  the call's signature must be the definition's (6.5.2.2p9; the slice asks
-  for identical types); no argument may be indeterminate (an explicit
-  restriction); the parameters are allocated and assigned. -/
-  | internal {a k stk m dst f sig args v vs b u sym fn σ' m' bs} :
+  the call's signature must fit the definition's (`IR.SigFits`: be it,
+  6.5.2.2p9, the slice asking for identical types; for a variadic
+  definition, start with it); no argument may be indeterminate (an
+  explicit restriction); the first argument initialises the temp entry
+  parameter (`Func.resParam`, `Act.start`), if the definition has one; of
+  the arguments after it (`Func.slotArgs`), the named parameters' are
+  allocated and assigned, and, for a variadic definition, the rest laid out as
+  `C.CallStep.internalVa` lays them out (`IR.VaEntry`, whose blocks the
+  activation's outermost scope holds after the parameters'). -/
+  | internal {a k stk m dst f sig args v vs b u sym fn σ' m' bs va bva m''} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
-      CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → fn.sig = sig →
-      (∀ x ∈ vs, ¬ x.Indet) → BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params vs σ' m' bs →
+      CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → SigFits fn.va fn.sig sig →
+      (∀ x ∈ vs, ¬ x.Indet) →
+      BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m fn.params (namedArgs fn.va fn.params.length (fn.slotArgs vs)) σ' m' bs →
+      VaEntry LeanCFrontend.Target.x86_64_linux a.unit fn.va sig.vaTys ((fn.slotArgs vs).drop fn.params.length) m' bs va bva m'' →
       CallStep log a k stk m (.call dst f sig args) none
-        (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (.internal dst k a :: stk) m')
+        (.stmt fn.body (.scope bva .stop) { Act.start u fn vs with slots := σ', va } (.internal dst k a :: stk) m'')
   /-- A call of a function of the environment: the arguments become ABI
   values, what they reach is shared, and the environment has control.
   The C semantics also checks the contract's precondition, at the
@@ -276,31 +303,54 @@ inductive CallStep (log : List Event) : Act → Cont → List Frame → Mem → 
   `C.CallStep.external`, `C.Step.callUB` and `C.Step.callPreUB`, which every `Lc` behaviour
   extending C's trace to the call refines, `Beh.Improves`), and checks the call against
   the environment's definition of `sym`, fixed for the execution by the
-  first call (`C.ExtCallOK`, recorded in `Mem.extDefs`); `Lc` has no C
+  first call (`C.ExtCallOK`, recorded in `Mem.extCalls`); `Lc` has no C
   types to check it with, so it neither checks nor records it (its
-  memories keep the startup `extDefs`), and `Lower.correct` relates
-  memories equal but for `extDefs`. The precondition sees the shared
-  view, which has no `extDefs` (`C.Mem.sharedView`), so it cannot tell
+  memories keep the startup `extCalls`), and `Lower.correct` relates
+  memories equal but for `extCalls`. The precondition sees the shared
+  view, which has no `extCalls` (`C.Mem.sharedView`), so it cannot tell
   the two apart. What
   `Lc` checks instead is the call's signature against every
   declaration of `sym` in the units (`ExtSigOK`, lane E6), which C's
   check implies (`Proof.Common.extSigOK_of_extCallOK`): otherwise the call
   is undefined (`callUB`). -/
-  | external {a k stk m dst f sig args v vs b sym m₁ abis m₂ w} :
+  | external {a k stk m dst f sig args v vs b sym m₁ abis m₂ m₃ w} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
       CalleeBlock m v b (.function none sym) → ExtSigOK (us.map (·.decls)) sym sig →
       Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
-      m₁.ExposeClosure vs m₂ →
+      m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       CallStep log a k stk m (.call dst f sig args) (some (.extCall sym abis w))
-        (.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₂)
+        (.wait (.pending sym abis [] sig.abiRet dst k a :: stk) m₃.pushView)
+  /-- The refusal for want of a placement: the callee is an external
+  function with an agreeing signature, the preparation's placement-free
+  shape (at `m` with some addresses chosen that could be a placement,
+  `Mem.withAddrs`, `Mem.ShapeAddrs`) holds, the preparation at `m` does
+  not; the IR consults no contract. The C call it matches is refused
+  (`C.CallStep.placeRefused`) where the contract's precondition holds at
+  some completion (`C.ExtPreSome`) and undefined
+  (`C.Step.callPreCompUB`) where it holds at none. -/
+  | placeRefused {a k stk m dst f sig args v vs b sym f' m₁ abis m₂} :
+      Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
+      Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
+      CalleeBlock m v b (.function none sym) → ExtSigOK (us.map (·.decls)) sym sig →
+      m.ShapeAddrs f' →
+      Cfg.ToAbiList (m.withAddrs f') ((args.map (·.1)).zip vs) m₁ abis → abis.length = vs.length →
+      m₁.ExposeClosure vs m₂ →
+      (¬ ∃ m₁ abis m₂ m₃, Cfg.ToAbiList m ((args.map (·.1)).zip vs) m₁ abis ∧ abis.length = vs.length ∧
+        m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
+      CallStep log a k stk m (.call dst f sig args) none .refused
 
 /-- The function at address `fa` the environment may call
 (`C.CallInTarget`): a live function block of the units revealed at `fa`,
-shared with the environment. -/
+shared with the environment, of a function that is not variadic
+(`C.CallInTarget` asks `d.type.variadic = false`: a call in to a variadic
+definition is the no-target violation). -/
 def CallInTarget (m : Mem) (fa : Nat) (u : Nat) (fn : Func) : Prop :=
   ∃ b blk f, m.blocks b = some blk ∧ blk.alive ∧ blk.shared ∧ blk.addr = some fa ∧
-    blk.kind = .function (some u) f ∧ funcIn us u f = some fn
+    blk.kind = .function (some u) f ∧ funcIn us u f = some fn ∧ fn.va = none
+
+theorem CallInTarget.va {m : Mem} {fa u : Nat} {fn : Func} (h : CallInTarget us m fa u fn) : fn.va = none :=
+  let ⟨_, _, _, _, _, _, _, _, _, h⟩ := h; h
 
 /-- The shape rule for a return (`C.RetShape`): with a pending call, its
 result type's (`Cfg.RetFits`); with none, any result but an `unread`
@@ -322,7 +372,7 @@ theorem retShape_pending {f args hist rt dst k a stk} {r : Option AbiVal} (h : C
 be called, any arguments; at a function, its parameters' shapes. -/
 def CallInShape (m : Mem) (fa : Nat) (args : List AbiVal) : Prop :=
   (¬ ∃ u fn, CallInTarget us m fa u fn) ∨
-    ∃ u fn, CallInTarget us m fa u fn ∧ Cfg.ArgsFit (fn.params.map (·.2)) args
+    ∃ u fn, CallInTarget us m fa u fn ∧ Cfg.ArgsFit fn.paramTys args
 
 /-- The environment broke its contract with `ev`, after the trace `log`
 (`C.EnvViolation`). A response without the shapes of the pending call's
@@ -367,9 +417,20 @@ inductive Step : State → Option Event → State → Prop
   | instr {i k a stk m ρ' m'} : InstrStep (a.ctx us) a.temps i m ρ' m' →
       Step (.stmt (.instr i) k a stk m) none (.stmt .skip k { a with temps := ρ' } stk m')
   /-- An instruction other than a call or a volatile access with no step
-  is undefined (see each `InstrStep` rule). -/
+  is undefined (see each `InstrStep` rule), but for a failed exposure
+  (`exposeRefused`). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
-      Step (.stmt (.instr i) k a stk m) none .wrong
+      ¬ Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m i → Step (.stmt (.instr i) k a stk m) none .wrong
+  /-- A failed exposure (`Cfg.ExposeFails`) refuses: a fault, never
+  undefined behaviour. The operand is a valid range of a live object
+  (any one, not only a returned object), but `Mem.ExposeFrags` has no
+  witness for its bytes. A dead fragment may have no address to reveal,
+  and a live fragment with an offset past its block's end cannot be
+  converted (`PtrToInt`), whatever the placement. The lowering emits the
+  instruction for a memory return, whose placement refusal in C is
+  `C.Step.retOutMemRefused`. -/
+  | exposeRefused {p n k a stk m} : Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m (.exposeFrags p n) →
+      Step (.stmt (.instr (.exposeFrags p n)) k a stk m) none .refused
   /-- A volatile access (`IR.VolInstrStep`), with its event, appended to
   the innermost pending external call's history (`recordEv`), which the
   frame carries for the correspondence with `C.Step.vol`. -/
@@ -454,22 +515,32 @@ inductive Step : State → Option Event → State → Prop
   -- `alloca`, `allocaUB`).
   /-- The lifetime of a dynamic slot's new instance begins (C11 6.2.4p7,
   `C.Step.vlaAllocV`): a block of `vlaBytes n` bytes at 16, indeterminate,
-  read-only for a `const` array (`DynDecl.writable`), with no volatile
-  bytes (`allocDyn`), which the activation now gives to `s`. -/
-  | dynAlloc {s n k a stk m sz d} : n.eval (a.ctx us) a.temps = some (.int sz) → dynDecl a.fn.dyns s = some d →
-      (∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
-      Step (.stmt (.dynAlloc s n) k a stk m) none
-        (.stmt .skip k { a with slots := a.slots.bind s (allocDyn m sz (.object d.writable)).2 } stk
-          (allocDyn m sz (.object d.writable)).1)
-  /-- An undefined dynamic allocation of a declared slot
-  (`C.Step.vlaAllocUB`): the size is not an integer (an indeterminate
-  value, or none), or no placement can hold the block (explicit
+  `object true`, of the declared type the slot's template instantiated
+  with the evaluated dimensions gives (`dynSnap`; ruling Q-D; C's
+  `vlaTy` where the tables and unit are the C unit's and the dimensions
+  the saved bounds of every hole the template has, `DynDecl`), `n` its
+  exact size (`allocDyn`), which the activation now gives to `s`. -/
+  | dynAlloc {s n dims k a stk m sz d ds t} : n.eval (a.ctx us) a.temps = some (.int sz) → dynDecl a.fn.dyns s = some d →
+      evalDims (Expr.eval (a.ctx us) a.temps) dims = some ds → dynSnap a.fn.tables d.type ds sz = some t →
+      (∃ pl, Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl) →
+      Step (.stmt (.dynAlloc s n dims) k a stk m) none
+        (.stmt .skip k { a with slots := a.slots.bind s (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).2 } stk
+          (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1)
+  /-- An undefined dynamic allocation of a declared slot (as
+  `C.Step.vlaAllocUB`, but the IR's own checks: C's asks `VlaSizeKnown`,
+  so where C's exact size is unknown its allocation is stuck): the size
+  or a dimension evaluates to no value or to one that is not an integer
+  (an indeterminate value), the dimensions do not instantiate the
+  template to a type of exactly that size, or no placement can hold the
+  block (explicit
   restriction, docs/C-SEMANTICS.md, *Restrictions*, 1 (a)). The
   declaration comes first: an undeclared slot has no step, whatever the
   size. -/
-  | dynAllocUB {s n k a stk m d} : dynDecl a.fn.dyns s = some d →
-      (¬ ∃ sz, n.eval (a.ctx us) a.temps = some (.int sz) ∧ ∃ pl, Mem.Consistent (allocDyn m sz (.object d.writable)).1 pl) →
-      Step (.stmt (.dynAlloc s n) k a stk m) none .wrong
+  | dynAllocUB {s n dims k a stk m d} : dynDecl a.fn.dyns s = some d →
+      (¬ ∃ sz ds t, n.eval (a.ctx us) a.temps = some (.int sz) ∧
+        evalDims (Expr.eval (a.ctx us) a.temps) dims = some ds ∧ dynSnap a.fn.tables d.type ds sz = some t ∧
+        ∃ pl, Mem.Consistent (allocDyn m sz (.object true) (a.fn.tables.declTy a.unit t)).1 pl) →
+      Step (.stmt (.dynAlloc s n dims) k a stk m) none .wrong
   /-- The end of the dynamic slots' current instances, in order (C11
   6.2.4p7, `C.Step.vlaFreeS`). -/
   | dynFree {ss k a stk m bs} : ss.mapM a.slots = some bs →
@@ -491,7 +562,7 @@ inductive Step : State → Option Event → State → Prop
       (∃ pl, Mem.Consistent (allocDyn m sz (.object true)).1 pl) →
       Step (.stmt (.alloca x n) k a stk m) none
         (.stmt .skip (k.addBase (allocDyn m sz (.object true)).2)
-          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0)) } stk
+          { a with temps := a.temps.set ⟨_, x⟩ (.ptr (.blk (allocDyn m sz (.object true)).2 0 .whole)) } stk
           (allocDyn m sz (.object true)).1)
   /-- An undefined `alloca` (`C.Step.allocaUB`): the size is not an
   integer, or no placement can hold the block. -/
@@ -502,24 +573,28 @@ inductive Step : State → Option Event → State → Prop
   | retInternal {v k a dst k' a' stk m} : ¬ v.Indet →
       Step (.ret v k a (.internal dst k' a' :: stk) m) none (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll k.scopes))
   | retIndetUB {v k a dst k' a' stk m} : v.Indet → Step (.ret v k a (.internal dst k' a' :: stk) m) none .wrong
-  | retOut {v k a stk m m₁ r m₃ s} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      Cfg.ToAbiRet m a.fn.sig.ret v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ → m₃.SnapOK s →
-      Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (C.Snapshot.restrict s m₃.sharedMask))) m₃.recordRet)
+  | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
+      Cfg.ToAbiRet m a.fn.sig.ret v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
+      Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
+  | retOutRefused {v k a stk m f m₁ r m₃} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
+      Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r → (m₁.freeAll k.scopes).ExposeClosure [v] m₃ →
+      (¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧
+        m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused
   | retOutUB {v k a stk m} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      (¬ ∃ m₁ r, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
+      (¬ ∃ f m₁ r, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`,
   -- `envStep`, `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} : m.EnvOps (E.area log) ops m₁ →
       Cfg.OfAbiRet m₁ rt r m₂ v → ¬ RetBreach log m₁ →
-      Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂)
+      Step (.wait (.pending f args hist rt dst k a :: stk) m) (some (.extRet r ops)) (.stmt .skip k (a.setDst dst v) stk m₂.popView)
   | callIn {stk m f args ops lo w u fn m₁ m₂ vs σ' m₃ bs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget us m₁ f u fn → m.EnvOps (E.area log) ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
-      BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs → ¬ m₁.EnvMeets lo w →
+      BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ' m₃ bs → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w))
-        (.stmt fn.body (.scope bs .stop) { Act.start u fn with slots := σ' } (recordEv stk (.callIn f args ops lo w)) m₃)
+        (.stmt fn.body (.scope bs .stop) { Act.start u fn vs with slots := σ' } (recordEv stk (.callIn f args ops lo w)) m₃)
   | callInUB {stk m f args ops lo w u fn m₁ m₂ vs} : ContractOK E log m₁ stk (.callIn f args ops lo w) →
       CallInTarget us m₁ f u fn → m.EnvOps (E.area log) ops m₁ → Cfg.OfAbiList m₁ fn.abiParams args m₂ vs →
-      (¬ ∃ σ' m₃ bs, BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params vs σ' m₃ bs) → ¬ m₁.EnvMeets lo w →
+      (¬ ∃ σ' m₃ bs, BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ' m₃ bs) → ¬ m₁.EnvMeets lo w →
       Step (.wait stk m) (some (.callIn f args ops lo w)) .wrong
   | exit_ {stk m s ops m₁} : ContractOK E log m stk (.exit s ops) → m.EnvOps (E.area log) ops m₁ →
       Step (.wait stk m) (some (.exit s ops)) .halted
@@ -551,5 +626,6 @@ def lts (us : List Unit) (E : EnvSpec) : LTS (State × List Event) Event where
   ub := fun c => match c.1 with | .wrong => True | _ => False
   envBad := fun c => match c.1 with | .envWrong => True | _ => False
   trap := fun c => match c.1 with | .trapped => True | _ => False
+  fault := fun c => match c.1 with | .refused => True | _ => False
 
 end VerifiedCC.IR.Lc

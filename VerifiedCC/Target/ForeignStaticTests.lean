@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.SemTestsR4
 import VerifiedCC.Target.OpenTests
 import VerifiedCC.Proof.CStep.Mem
+import VerifiedCC.C.WritableTactics
 
 /-!
 # Foreign static storage exposed through a call (PR 21's third review)
@@ -71,7 +72,7 @@ second allocation over it would be no valid address, `Mem.ValidAddr`). -/
 def getSpec : EnvSpec :=
   { contract := fun f => if f = "get" then
       { type := none,
-        allowed := fun _ log _ _ _ ev =>
+        allowed := fun _ log _ _ _ _ ev =>
           ev = .extRet getRet (if (log.filter isGetCall).length ≤ 1 then announceOps else []) }
     else Contract.any }
 
@@ -81,9 +82,9 @@ def getFrame : Frame := .pending "get" [] [] ptrTy (.hole []) .discard .stop Sem
 /-- The block `x` becomes. -/
 def xBlk : Block :=
   { size := 4, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := 0,
-    died := none, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
+    died := none, kind := .object true, owner := .envHeap, ty := .unknown }
 
-theorem alloc_x : (Mem.empty.alloc 4 1 .unknown [] (.object true) .envHeap false).1 = mem1 xBlk := rfl
+theorem alloc_x : (Mem.empty.alloc 4 1 .unknown (.object true) .envHeap false).1 = mem1 xBlk := rfl
 
 /-- The memory after the announcement's allocation, before its writes. -/
 def mA : Mem := (mem1 xBlk).update 0 { xBlk with addr := some 4096, exposed := true, shared := true }
@@ -119,7 +120,7 @@ theorem write_x (bs : List AByte) (a : Nat) (v : BitVec 8) (hl : bs.length = a -
       (mem1 xBlk).update 0 (xAfter (bs ++ [.int v])) := by
   rw [update_update, xAfter, setBytes_snoc _ _ _ _ hl]; rfl
 
-theorem cand_x : Mem.IntToPtr ((mem1 xBlk).update 0 (xAfter [.int 7, .int 0, .int 0, .int 0])) 4096 (.blk 0 0) := by
+theorem cand_x : Mem.IntToPtr ((mem1 xBlk).update 0 (xAfter [.int 7, .int 0, .int 0, .int 0])) 4096 (.blk 0 0 .whole) := by
   have hc : Mem.Cand ((mem1 xBlk).update 0 (xAfter [.int 7, .int 0, .int 0, .int 0])) 4096 0
       (xAfter [.int 7, .int 0, .int 0, .int 0]) 4096 :=
     ⟨by simp [Mem.update], rfl, rfl, rfl, rfl, by decide, by simp [xAfter, Mem.setBytes, xBlk]⟩
@@ -135,7 +136,7 @@ address designates it. -/
 theorem announce_source :
     ∃ m₁, Mem.EnvOps getSpec.imageArea Mem.empty announceOps m₁ ∧
       m₁.blocks 0 = some (xAfter [.int 7, .int 0, .int 0, .int 0]) ∧
-      Mem.IntToPtr m₁ 4096 (.blk 0 0) ∧ ∀ cs es, OfAbi T cs es m₁ ptrTy.ty (.mk 64 4096) m₁.bumpAmb (.ptr (.blk 0 0)) := by
+      Mem.IntToPtr m₁ 4096 (.blk 0 0 .whole) ∧ ∀ cs es, OfAbi T cs es m₁ ptrTy.ty (.mk 64 4096) m₁.bumpAmb (.ptr (.blk 0 0 .whole)) := by
   have hcons : Mem.Consistent (mem1 xBlk) (fun _ => 4096) :=
     consistent_one xBlk 4096 (by decide) (by decide) (by decide) (fun _ h => by cases h)
   have h0 : mA = (mem1 xBlk).update 0 (xAfter []) := by
@@ -156,13 +157,13 @@ theorem announce_source :
   · rw [alloc_x]
     change Mem.EnvOps _ mA _ _
     rw [h0]
-    refine .write (shared_x [] 4096 (by decide)) rfl ?_
+    refine .write (shared_x [] 4096 (by decide)) (by writable_bytes) ?_
     rw [write_x [] 4096 7 rfl]
-    refine .write (shared_x _ 4097 (by decide)) rfl ?_
+    refine .write (shared_x _ 4097 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4097 0 rfl]
-    refine .write (shared_x _ 4098 (by decide)) rfl ?_
+    refine .write (shared_x _ 4098 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4098 0 rfl]
-    refine .write (shared_x _ 4099 (by decide)) rfl ?_
+    refine .write (shared_x _ 4099 (by decide)) (by writable_bytes) ?_
     rw [write_x _ 4099 0 rfl]
     exact .nil
 
@@ -178,7 +179,7 @@ theorem unannounced_no_provenance (p : Ptr) (h : Mem.IntToPtr Mem.empty 4096 p) 
 /-- The first return of `get` with the announcement is what `getSpec`
 allows. -/
 theorem announce_allowed :
-    (getSpec.contract "get").allowed .c17 [.extCall "get" [] 0] [] [] Mem.empty.sharedView (.extRet getRet announceOps) := by
+    (getSpec.contract "get").allowed .c17 [.extCall "get" [] 0] [] [] Mem.empty.lastView Mem.empty.sharedView (.extRet getRet announceOps) := by
   simp [getSpec]
 
 /-- The history counts only calls of `get` with no arguments: not a
@@ -193,7 +194,7 @@ theorem isGetCall_only (sn : Snapshot) :
 among them, is announced ... -/
 theorem announce_after_callback (sn : Snapshot) :
     (getSpec.contract "get").allowed .c17
-      [.extCall "put" [] 0, .callIn 0x10 [] [] 0 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.sharedView
+      [.extCall "put" [] 0, .callIn 0x10 [] [] 0 0, .retOut none sn, .extCall "get" [.mk 64 1] 0, .extCall "get" [] 0] [] [] Mem.empty.lastView Mem.empty.sharedView
       (.extRet getRet announceOps) := by
   simp only [getSpec, ite_true]
   split
@@ -203,7 +204,7 @@ theorem announce_after_callback (sn : Snapshot) :
 /-- ... and the second is not. -/
 theorem second_get_unannounced (sn : Snapshot) :
     (getSpec.contract "get").allowed .c17 [.extCall "get" [] 0, .extRet getRet announceOps, .retOut none sn, .extCall "get" [] 0]
-      [] [] Mem.empty.sharedView (.extRet getRet []) := by
+      [] [] Mem.empty.lastView Mem.empty.sharedView (.extRet getRet []) := by
   simp only [getSpec, ite_true]
   split
   · rename_i h; exact Bool.noConfusion (Nat.ble_eq_true_of_le h : false = true)
@@ -212,7 +213,7 @@ theorem second_get_unannounced (sn : Snapshot) :
 /-- **The announced return steps on**, with the pointer to `x` as the
 call's value (`Step.extRet` decodes it after the operations). -/
 theorem announce_step : ∃ fp m₂, Step L2 getSpec [.extCall "get" [] 0] (.wait [getFrame] Mem.empty)
-    (some (.extRet getRet announceOps)) (.expr (.val (.ptr (.blk 0 0)) fp) .discard .stop SemTests.actA [] m₂) := by
+    (some (.extRet getRet announceOps)) (.expr (.val (.ptr (.blk 0 0 .whole)) fp) .discard .stop SemTests.actA [] m₂) := by
   obtain ⟨m₁, hops, -, -, hofs⟩ := announce_source
   have hA : ∀ x, getSpec.area [.extCall "get" [] 0] x → getSpec.imageArea x :=
     fun _ h => h.elim id fun ⟨_, hc, _⟩ => by simp [activeCalls, ActiveCall.next] at hc

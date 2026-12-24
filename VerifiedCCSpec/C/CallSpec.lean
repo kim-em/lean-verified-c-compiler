@@ -93,9 +93,10 @@ function reads or keeps, one that no view, snapshot or event shows) are
 **Admission.** `CImplementsFrom` assumes that the environment's response
 is permitted at some outcome of its operations (`ContractOK`, the check
 the `callIn` steps make on the outcome they take), and, as
-hypotheses of its own, the specification's precondition, the scalar
-admission condition (`CallAdmits`: every decoding of the arguments, for
-a covered definition, binds the parameter list, so the call is no
+hypotheses of its own, the specification's precondition, the
+admission condition (`CallAdmits`: for every covered eligible target,
+every successful decoding of the arguments in every outcome of the
+operations over `E.imageArea` binds the parameter list, so the call is no
 `callInUB`) and `Inv`: the contract need not enforce them. The image
 side establishes the admission checks separately (#241), and `Inv` by
 its own argument through the environment's steps and entry operations
@@ -184,14 +185,14 @@ terminal state has depth 0. -/
 def State.depth : State → Nat
   | .stmt _ _ _ stk _ | .expr _ _ _ _ stk _ | .ret _ _ _ stk _ | .wait stk _ => stk.length
   | .emit _ s => s.depth
-  | .wrong | .envWrong | .halted | .trapped => 0
+  | .wrong | .envWrong | .halted | .trapped | .refused => 0
 
 /-- The snapshot masks a state's memory has recorded (`Mem.retMasks`):
 none for a state with no memory. -/
 def State.retMasks : State → List (Nat → Prop)
   | .stmt _ _ _ _ m | .expr _ _ _ _ _ m | .ret _ _ _ _ m | .wait _ m => m.retMasks
   | .emit _ s => s.retMasks
-  | .wrong | .envWrong | .halted | .trapped => []
+  | .wrong | .envWrong | .halted | .trapped | .refused => []
 
 /-- **The invocation's trace as a specification sees it**: the events `t`
 after the entry `callIn` `ev` that followed `log`, in the projected
@@ -217,9 +218,12 @@ erased, `Event.eraseLog`), the arguments
 (`args`) and operations (`ops`) of its `callIn`, and the memory of the
 waiting state before those operations, as the contracts see it
 (`mem`: the shared view, `Mem.sharedView`, of the waiting memory, #237:
-no private block descriptor or byte, no block identifiers). The memory after the operations is not part of
+no private block descriptor or byte, no block identifiers), and the
+shared view when control last passed to the environment before the
+call (`last`: `Mem.lastView` of the waiting memory, #699, as the
+contracts receive it). The memory after the operations is not part of
 it: the operations constrain it (`EnvOps` relates the raw waiting
-memory, `extDefs` included, to every permitted outcome; `Inv` and
+memory, `extCalls` included, to every permitted outcome; `Inv` and
 `CallAdmits` are about the raw memories) but need not determine it
 uniquely
 (which addresses a read reveals; in a memory `EnvOps` allows but
@@ -232,6 +236,7 @@ structure CallEntry where
   args : List AbiVal
   ops : List EnvOp
   mem : SharedView
+  last : SharedView
 
 /-- **A function specification.** -/
 structure CallSpec where
@@ -278,7 +283,7 @@ def SymAddr (L : Linked) (E : EnvSpec) (m : Mem) (ops : List EnvOp) (sym : Sym) 
     CallInTarget L m₁ fa u d body ∧
       ∀ u' d' body', CallInTarget L m₁ fa u' d' body' → u' = u ∧ d' = d ∧ body' = body
 
-/-- **The scalar admission condition** of a call in at `fa` from memory
+/-- **The admission condition** of a call in at `fa` from memory
 `m`: for a definition in the ABI relation's domain (`DefCovered`; a call
 in at an eligible `CallInTarget` that is not covered is
 `callInUncovered`, which carries no arguments: the environment's
@@ -311,7 +316,7 @@ allocation is taken by that allocation, so the condition holds there
 and fails with `m` in place of `m₁`). The binding depends on the whole
 source memory, private blocks included, which the contract's response
 check (`Contract.allowed`, `EnvSpec.topLevel`) does not see: it receives
-only the shared view (`Mem.sharedView`). As for `SymAddr`, the outcomes
+only the shared views (`Mem.lastView`, `Mem.sharedView`). As for `SymAddr`, the outcomes
 are those over the image's area, which include those over the area after
 any trace (`EnvSpec.area`). -/
 def CallAdmits (L : Linked) (E : EnvSpec) (m : Mem) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) : Prop :=
@@ -373,7 +378,11 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   one that stops inside a callback that never returns, or while the
   environment idles. The one exception is the environment's placement
   fallback (`EnvPlaceStep`). The step from `c₀` with label `l` is the
-  call's: its trace after the entry, `t'`, is inside the call. -/
+  call's: its trace after the entry, `t'`, is inside the call. The units'
+  placement refusal at a handover (`State.refused`: `Step.retOutRefused`,
+  `CallStep.placeRefused`, `CallStep.placeMemRefused`) is admitted: a fault, neither undefined
+  behaviour nor stuck (`Sem.LTS.Stuck`), so neither this field nor
+  `noStuck` rules it out. -/
   safe : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) t c₀ → (openLTS L E).step c₀ l c →
     (∃ t', t ++ l.toList = .callIn fa args ops lo top :: t' ∧ InCall t') → (openLTS L E).ub c → EnvPlaceStep E c₀ l
   /-- No execution of the call reaches a stuck state. -/
@@ -384,19 +393,19 @@ structure CallInTotal (L : Linked) (E : EnvSpec) (spec : CallSpec) (stk : List F
   the waiting state the return reaches. -/
   ret : ∀ t r sn c stk' m', Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t ++ [.retOut r sn]) c →
     invDepth 0 t = some 0 → c.1 = .wait stk' m' →
-    spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ r m'.sharedView
+    spec.post ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ r m'.sharedView
       (invView m'.retMasks log (.callIn fa args ops lo top) (t ++ [.retOut r sn]))
   /-- A process end during the call meets `ends`: the step `l` from `c₀`
   to it is the last, so the trace's projection takes the masks of `c₀`'s
   memory (a terminated state has none). -/
   halt : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c₀ → (openLTS L E).step c₀ l c →
     InCall (t ++ l.toList) → c.1 = .halted →
-    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
+    spec.ends ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
   /-- A trap during the call meets `trap`, as `halt` with the masks of the
   state before it. -/
   trap : ∀ t c₀ l c, Star (openLTS L E) (.wait stk m, log) (.callIn fa args ops lo top :: t) c₀ → (openLTS L E).step c₀ l c →
     InCall (t ++ l.toList) → c.1 = .trapped →
-    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
+    spec.trap ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ (invView c₀.1.retMasks log (.callIn fa args ops lo top) (t ++ l.toList))
   /-- **No divergence**, under the environment-progress premise: no
   infinite execution after the entry stays inside the call while the
   environment makes progress (`Sem.InfExec.Progress`). An execution in
@@ -462,7 +471,7 @@ whose call operations (every outcome `EnvOps` permits over the area
 after the trace, `E.area log`) satisfies `Inv`, whose response the environment's
 contract permits at some such outcome (`ContractOK`, the same check the
 `callIn` steps of `openLTS` make, on the shared view of the memory after
-the operations), and that satisfies `spec.pre` and the scalar admission
+the operations), and that satisfies `spec.pre` and the admission
 condition (hypotheses of their own, which the contract need not
 enforce), is totally correct (`CallInTotal`) and re-establishes `Inv`
 (`KeepsInv`). The permission is per outcome (#237): the operations may have
@@ -497,7 +506,7 @@ def CImplementsFrom (L : Linked) (E : EnvSpec) (Inv : Mem → Prop) (sym : Sym) 
   ∀ stk m log fa args ops lo top, CallerStack stk → MInv m → (∀ m₁, m.EnvOps (E.area log) ops m₁ → Inv m₁) →
     SymAddr L E m ops sym fa →
     (∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ContractOK L E log m₁ stk (.callIn fa args ops lo top)) →
-    spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView⟩ → CallAdmits L E m fa args ops →
+    spec.pre ⟨Event.eraseLog (m.histView log), args, ops, m.sharedView, m.lastView⟩ → CallAdmits L E m fa args ops →
     CallInTotal L E spec stk m log fa args ops lo top ∧ KeepsInv L E Inv stk m log fa args ops lo top
 
 /-- **The baseline invariant**: every block the environment can reach
@@ -524,6 +533,11 @@ def Mem.EnvClosed (m : Mem) : Prop :=
 
 /-- Recording a return's mask keeps `EnvClosed`. -/
 theorem Mem.EnvClosed.recordRet {m : Mem} (h : m.EnvClosed) : m.recordRet.EnvClosed := h
+
+/-- Pushing or popping a view at a handoff keeps `EnvClosed`. -/
+theorem Mem.EnvClosed.pushView {m : Mem} (h : m.EnvClosed) : m.pushView.EnvClosed := h
+
+theorem Mem.EnvClosed.popView {m : Mem} (h : m.EnvClosed) : m.popView.EnvClosed := h
 
 /-- **The units implement `spec` for `sym` in `E`**: `CImplementsFrom`
 with the baseline invariant `Mem.EnvClosed` only. With no invariant at

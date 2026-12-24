@@ -33,11 +33,14 @@ def rebaseRange (β : Nat) (r : Nat × Nat) : Nat × Nat := (r.1 + β, r.2 + β)
 def _root_.VerifiedCC.Target.Link.Component.rebase (β : Nat) (c : Component) : Component :=
   { c with pieces := c.pieces.map (·.rebase β), relro := c.relro.map (rebaseRange β) }
 
-/-- **The linked program at its run-time addresses**: every piece, and
-every kept range (`Linked.relro`; docs/design/CODE-MODELS.md, D5),
-moved by the load bias `β`. -/
+/-- **The linked program at its run-time addresses**: every piece, every
+kept range (`Linked.relro`; docs/design/CODE-MODELS.md, D5), and the
+generated common pieces and split tails (`Linked.commonPieces`,
+`Linked.commonTails`; docs/design/COMMONS.md, section 5), moved by the
+load bias `β`. -/
 def _root_.VerifiedCC.Target.Link.Linked.rebase (β : Nat) (L : Linked) : Linked :=
-  { L with pieces := L.pieces.map (·.rebase β), relro := L.relro.map (rebaseRange β) }
+  { L with pieces := L.pieces.map (·.rebase β), relro := L.relro.map (rebaseRange β),
+           commonPieces := L.commonPieces.map (·.rebase β), commonTails := L.commonTails.map (rebaseRange β) }
 
 /-- The image's sections and symbols moved by `β`, with the file's bytes
 (no relocation applied: the code's bytes, which no relocation writes,
@@ -59,6 +62,7 @@ variable (β : Nat)
 @[simp] theorem piece_dirs (p : Piece) : (p.rebase β).dirs = p.dirs := rfl
 @[simp] theorem piece_kind (p : Piece) : (p.rebase β).kind = p.kind := rfl
 @[simp] theorem piece_foreign (p : Piece) : (p.rebase β).foreign = p.foreign := rfl
+@[simp] theorem piece_image (p : Piece) : (p.rebase β).image = p.image := rfl
 @[simp] theorem piece_size (p : Piece) : (p.rebase β).size = p.size := rfl
 @[simp] theorem piece_hi (p : Piece) : (p.rebase β).hi = p.hi + β := by
   simp only [Piece.hi, piece_base, piece_size]; omega
@@ -75,6 +79,10 @@ variable (β : Nat)
 @[simp] theorem linked_symbols (L : Linked) : (L.rebase β).symbols = L.symbols := rfl
 @[simp] theorem comp_relro (c : Component) : (c.rebase β).relro = c.relro.map (rebaseRange β) := rfl
 @[simp] theorem linked_relro (L : Linked) : (L.rebase β).relro = L.relro.map (rebaseRange β) := rfl
+@[simp] theorem linked_commonPieces (L : Linked) :
+    (L.rebase β).commonPieces = L.commonPieces.map (·.rebase β) := rfl
+@[simp] theorem linked_commonTails (L : Linked) :
+    (L.rebase β).commonTails = L.commonTails.map (rebaseRange β) := rfl
 
 theorem comp_labels (c : Component) : (c.rebase β).labels = c.labels := by
   simp [Component.labels, List.flatMap_map]
@@ -303,6 +311,32 @@ theorem hull (L : Linked) (k : SecKind) :
   | cons p ps =>
     simp only [List.map_cons, reduceCtorEq, ite_false, piece_base, List.getLast?_map]
     cases ps.getLast? <;> simp
+
+theorem images (L : Linked) : (L.rebase β).images = L.images := by
+  simp [Linked.images, Linked.rebase, Function.comp_def]
+
+theorem ofKindIn (L : Linked) (i : Nat) (k : SecKind) :
+    (L.rebase β).ofKindIn i k = (L.ofKindIn i k).map (·.rebase β) := by
+  simp [Linked.ofKindIn, Linked.rebase, List.filter_map, Function.comp_def]
+
+theorem hullIn (L : Linked) (i : Nat) (k : SecKind) :
+    (L.rebase β).hullIn i k = (L.hullIn i k).map (rebaseRange β) := by
+  unfold Linked.hullIn
+  rw [ofKindIn]
+  cases L.ofKindIn i k with
+  | nil => rfl
+  | cons p ps =>
+    simp only [List.map_cons, piece_base, List.getLast?_map, Option.map_some, rebaseRange]
+    cases ps.getLast? <;> simp
+
+/-- **The ranges of every section kind move by `β`**, one by one: the
+code ranges (`hulls .text`) and the read-only ones (`hulls .rodata`). -/
+theorem hulls (L : Linked) (k : SecKind) : (L.rebase β).hulls k = (L.hulls k).map (rebaseRange β) := by
+  unfold Linked.hulls
+  rw [images, List.map_filterMap]
+  congr 1
+  funext i
+  rw [hullIn]
 
 end Rebase
 

@@ -10,12 +10,19 @@ import VerifiedCC.Proof.Ssa.Rename
 docs/design/SSA.md, section 3.3. `Ssa.Consistent f₀ c` is what the
 simulation needs of the certificate `c` of the function `f₀` (the input
 with its fresh entry, `Ssa.pre`), the output being exactly `rwBlocks c
-f₀.blocks`: every temporary of `f₀` is below the modulus (C1), each
-block's original and new parameters are distinct and the new ones below
-the modulus (C3), and along every edge each temporary live at the target
-that is neither an original nor a new parameter there keeps its version
-(C4). The rewriting itself (C2, C6) is the definition of the output, and
-C5 is not needed (temporaries start indeterminate on both sides).
+f₀.blocks`: every temporary of `f₀`'s blocks (`Func.vars`) is below
+the modulus (C1; `Ssa.modulus` also bounds the temp entry parameter,
+`Func.resParam`, which the blocks may not mention, for the output's
+single definitions, `Form`), each block's original and new parameters
+are distinct and the new ones below the modulus (C3), and along every
+edge each temporary live at the target that is neither an original nor
+a new parameter there keeps its version (C4). The rewriting itself (C2,
+C6) is the definition of the output. Of C5 the simulation uses the
+entry part (`eenv`): the entry gives every temporary but its parameters
+version 0, the temporary itself, so that a temporary set when the
+activation starts (the temp entry parameter, whose value need not be
+indeterminate) is read where it was set (`entry_run`,
+`StartAt.runAt`).
 
 Also here: the shape of `Ssa.func`'s output (`func_block`,
 `func_entry`), and of `Ssa.pre`'s (`pre_block`, `pre_entry`).
@@ -33,6 +40,10 @@ structure Consistent (f₀ : Func) (c : Cert) : Prop where
   edge : ∀ l b, f₀.block l = some b → ∀ e ∈ b.term.edges, ∀ cb, f₀.block e.target = some cb →
     ∀ x ∈ liveIn f₀ e.target, x ∉ cb.params → x ∉ c.phiOf e.target →
       (c.env e.target).get x = (envAfter (c.env l) (c.baseOf l) b.body).get x
+  /-- The entry gives version 0, the temporary itself, to every temporary
+  other than its parameters, so that a temporary set at the entry (the
+  temp entry parameter, `Func.resParam`) is read where it was set. -/
+  eenv : ∀ eb, f₀.block f₀.entry = some eb → ∀ x, x ∉ eb.params → (c.env f₀.entry).get x = 0
 
 /-! ### Lookups -/
 
@@ -87,6 +98,7 @@ theorem func_block {f : Func} (h : ok f = true) (l : Label) :
 
 theorem func_slotDecl (f : Func) : (func f).slotDecl = f.slotDecl := rfl
 @[simp] theorem func_params (f : Func) : (func f).params = f.params := rfl
+@[simp] theorem func_va (f : Func) : (func f).va = f.va := rfl
 @[simp] theorem func_sig (f : Func) : (func f).sig = f.sig := rfl
 @[simp] theorem func_name (f : Func) : (func f).name = f.name := rfl
 @[simp] theorem func_slots (f : Func) : (func f).slots = f.slots := rfl

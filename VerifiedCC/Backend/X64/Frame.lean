@@ -28,16 +28,20 @@ lies at `B - o`, which is `rsp + (size - o)` during the body:
 [B - 8, B)                 the return address
 [B - 16, B - 8)            the canary, in a protected function's frame only
 slots                      each at a multiple of its alignment (at most 16), in order
+register save area         a variadic function's only: 176 bytes at a multiple of 16 (`vaEnd`)
 saved registers            8 bytes each: the callee-saved registers the assignment uses
 spill slots                8 bytes each, spill slot k at spillBase + 8 (k + 1)
 edge buffer                8 bytes each: the parallel moves of block arguments
-outgoing argument area     `outAreaOf f` bytes (`outArea`, 128, if `callsOut f`: a call out, or any call passing more than six arguments)
+outgoing argument area     `outAreaOf f` bytes (`outArea`, 128, if `callsOut f`: a call out, any call passing more than six arguments, or a direct call through a variadic prototype, `callsVa`)
 B - size                   rsp during the body; size is a multiple of 16
 ```
 
 So `rsp` is 16-byte aligned at every `call` in the body. Every byte below
 the return address that is not a slot is emission's own (the flat
-semantics treats it as reserved). In a protected frame the canary's
+semantics treats it as reserved), except a variadic function's register
+save area and, while it runs a variadic callee, the overflow area at the
+bottom of its outgoing argument area (the flat semantics' `inVa` and
+`inOut`), which the environment may read as the C semantics allows. In a protected frame the canary's
 bytes are emission's own too; the flat semantics' projection (`frameOf`)
 is of the unprotected frame today, so the flat model's slot offsets are
 those of the unprotected layout until protection is wired into emission
@@ -59,7 +63,9 @@ into it with P2b1 (the mode itself comes with P1).
 * Prologue: `sub rsp, k` in steps of at most 4096 bytes, each followed by
   the probe `cmp byte [rsp], 0`, so that running out of stack faults in
   the guard (at least 4096 bytes, `guardSize`) by a stack access, as the
-  spike does; then the saves; then the parameters from their registers
+  spike does; then the saves; then, in a variadic function, the register
+  save area's spill (`vaSpill`: `rdi`..`r9`, then `%xmm0`-`%xmm7` by
+  `movaps`); then the parameters from their registers
   (`paramSrcs`: the INTEGER ones from `rdi`, `rsi`, `rdx`, `rcx`, `r8`,
   `r9`, the SSE ones from `%xmm0`-`%xmm7`) into their virtual registers'
   homes, the low bits of their widths zero-extended; then the INTEGER
@@ -208,17 +214,22 @@ arguments, of any function and of any classes (an allocation condition
 counting all arguments, conservative: a call of eight `double`s and an
 `int` passes everything in registers), whose INTEGER arguments past the
 sixth go in the area, where the callee reads its INTEGER parameters
-past the sixth (`prologue`). -/
+past the sixth (`prologue`), or it has a direct call through a
+variadic prototype (`Mx.Func.callsVa`, varargs-defs 1a-ii): a variadic
+callee of the units has its overflow area at the caller's stack pointer,
+in the area. -/
 def callsOut (f : Mx.Func) : Bool :=
-  f.blocks.any fun (_, b) => b.body.any fun
+  (f.blocks.any fun (_, b) => b.body.any fun
     | .call g args _ => (!g.internal && g != f.name) || decide (6 < args.length)
     | .callInd _ _ _ => true
-    | _ => false
+    | _ => false) || f.callsVa
 
 /-- The function's outgoing argument area: `outArea` bytes if
-`callsOut` (a call that may leave the units, or any call passing more
-than six arguments), else none. -/
-def outAreaOf (f : Mx.Func) : Nat := if callsOut f then outArea else 0
+`callsOut` (a call that may leave the units, any call passing more
+than six arguments, or a direct call through a variadic prototype,
+`callsVa`), else none, by the calculation the flat layout
+shares (`Bridge.outAreaFor`). -/
+def outAreaOf (f : Mx.Func) : Nat := Bridge.outAreaFor (callsOut f)
 
 /-- Lay the slots out below `cur`: each slot's offset, and the new extent. -/
 def layoutSlots : Nat → List SlotDecl → List (SlotId × Nat) × Nat
@@ -251,23 +262,35 @@ structure Frame where
   /-- The canary's offset below the frame base, in a protected frame:
   it occupies `[B - 16, B - 8)`. -/
   canary : Option Nat
+  /-- A variadic function's register save area's offset below the frame
+  base (`vaEnd`): it occupies `[B - r, B - r + 176)`, where the prologue
+  spills `%rdi`-`%r9` and `%xmm0`-`%xmm7`; `none` for any other function. -/
+  va : Option Nat := none
+
+/-- The end, below the frame base, of the slots ending at `cur` and of a
+variadic function's register save area after them (varargs-defs 1a-ii:
+`C.vaRegSaveSize` bytes, its offset `vaEnd f cur` a multiple of 16, so
+that the prologue's `movaps` spills are aligned); `cur` for a function
+that is not variadic. -/
+def vaEnd (f : Mx.Func) (cur : Nat) : Nat :=
+  if f.va.isSome then roundUp (cur + C.vaRegSaveSize) 16 else cur
 
 /-- The frame of `f` under `a`, protected (with the canary) if `prot`. -/
 def Frame.ofFunc (f : Mx.Func) (a : Assignment) (prot : Bool := false) : Frame :=
   let (slots, cur) := layoutSlots (slotStart prot) f.slots
   let sv := usedSaved f a
-  let saveBase := roundUp cur 8
+  let saveBase := roundUp (vaEnd f cur) 8
   let saves := sv.zipIdx.map fun (r, i) => (r, saveBase + 8 * (i + 1))
   let spillBase := saveBase + 8 * sv.length
   let spills := spillCount f a
   let edgeBase := spillBase + 8 * spills
   { size := roundUp (edgeBase + 8 * edgeCount f + outAreaOf f) 16, slots, saves, spillBase, spills, edgeBase,
-    canary := if prot then some 16 else none }
+    canary := if prot then some 16 else none, va := if f.va.isSome then some (vaEnd f cur) else none }
 
 /-- The frame layout the flat semantics sees (`Bridge.FrameLayout`). -/
 def frameOf (f : Mx.Func) (a : Assignment) : Bridge.FrameLayout :=
   let fr := Frame.ofFunc f a
-  { size := fr.size, slotOff := fun s => fr.slots.lookup s }
+  { size := fr.size, slotOff := fun s => fr.slots.lookup s, outArea := outAreaOf f, vaOff := fr.va }
 
 /-- The `rsp`-relative offset of an object at offset `o` below the frame base. -/
 def Frame.rspOff (fr : Frame) (o : Nat) : Nat := fr.size - o
@@ -421,9 +444,29 @@ sixth (an SSE parameter is always in a register, at most eight,
 def stackParams (params : List (Bits × Mx.VReg)) (fl : List Bool) : List (Bits × Mx.VReg) :=
   (intParams params fl).drop argRegs.length
 
+/-- `[rsp + n] := x` (all 128 bits, `movaps`: `rsp + n` must be 16-byte
+aligned). A large `n` goes through `r11`, as `stRsp`. -/
+def stRspX (n : Nat) (x : RegMm) : Code :=
+  if fits32 n then [isse (.movaps (.mem (atReg .rsp n)) (.avx (.xmm x)))]
+  else ldImm storeScratch (BitVec.ofNat 64 n) ++
+        [isse (.movaps (.mem (atRegIdx .rsp storeScratch)) (.avx (.xmm x)))]
+
+/-- A variadic function's register save area spill (varargs-defs 1a-ii,
+psABI §3.5.7): the six INTEGER argument registers to its first 48 bytes,
+then `%xmm0`-`%xmm7`, 16 bytes each (`movaps`; the area is 16-byte
+aligned, `vaEnd`), whatever the caller passed in them (`%al` is not
+read). Nothing for any other function. -/
+def vaSpill (c : FCtx) : Code :=
+  match c.fr.va with
+  | none => []
+  | some r =>
+    (argRegs.zipIdx.flatMap fun (R, i) => stRsp (c.fr.rspOff r + 8 * i) R) ++
+    (xmmRegs.zipIdx.flatMap fun (x, j) => stRspX (c.fr.rspOff r + 48 + 16 * j) x)
+
 /-- The prologue: grow the frame, save the callee-saved registers the
 assignment uses, move the parameters (of the classes `fl`) into their
-homes: first those in registers (`paramSrcs`), then each INTEGER one
+homes (a variadic function first spills its argument registers to its
+register save area, `vaSpill`): first those in registers (`paramSrcs`), then each INTEGER one
 past the sixth from its eightbyte on the stack (psABI §3.2.3), which the
 call left at `[rsp + 8 + 8 j]` on entry, `[rsp + size + 8 j]` once the
 frame is grown, `j` counting the INTEGER stack parameters only
@@ -437,7 +480,7 @@ before the first stack one is read; no vector register is written after
 the SSE ones are read. -/
 def prologue (c : FCtx) (params : List (Bits × Mx.VReg)) (fl : List Bool) : Code :=
   grow (c.fr.size - 8) ++
-  c.fr.saves.flatMap (fun (r, o) => stRsp (c.fr.rspOff o) r) ++
+  c.fr.saves.flatMap (fun (r, o) => stRsp (c.fr.rspOff o) r) ++ vaSpill c ++
   (paramSrcs params fl).flatMap (paramMove c) ++
   (stackParams params fl).zipIdx.flatMap fun ((w, v), j) => stackParamMove c w v (c.fr.size + 8 * j)
 

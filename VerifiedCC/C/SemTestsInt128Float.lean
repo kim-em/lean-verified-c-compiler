@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFloatFrontend
 
@@ -151,6 +152,7 @@ theorem conv_toInt128_ub (m m' : Mem) (v : Val) :
     ¬ Conv T P m .cast (.float .double) (.int .int128) (.f64 two127d) m' v := by
   intro h
   cases h with
+  | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
   | fltToFlt _ _ _ hd => cases hd
   | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
   | fltToWide _ hs hf hd _ hr =>
@@ -166,6 +168,7 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       ¬ Conv T P m .cast (.float .double) (.int .uint128) (.f64 SemTestsFloat.qnan64) m' v := by
   refine ⟨fun h => ?_, fun h => ?_⟩
   · cases h with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | fltToFlt _ _ _ hd => cases hd
     | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
     | fltToWide _ hs hf hd _ hr =>
@@ -174,6 +177,7 @@ theorem conv_toUInt128_neg_ub (m m' : Mem) (v : Val) :
       rw [show fltToInt T .uint128 .f32 (.f32 0xBF800000) = none by decide +kernel] at hr; cases hr
     | fltToCplx _ _ _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
   · cases h with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | fltToFlt _ _ _ hd => cases hd
     | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
     | fltToWide _ hs hf hd _ hr =>
@@ -189,15 +193,23 @@ def xObj : Mem := mem1 (blk0 (fixTy (fxQ .int128)) 16 16 (.object true) .unit no
 
 def zeros16 : List (BitVec 8) := List.replicate 16 0
 
-theorem al16 : Mem.Aligned xObj (.blk 0 0) 16 := aligned_of _ _ _ 0 16 rfl (Nat.dvd_refl 16) (Nat.dvd_zero 16)
+theorem al16 : Mem.Aligned xObj (.blk 0 0 .whole) 16 := aligned_of _ _ _ 0 16 rfl (Nat.dvd_refl 16) (Nat.dvd_zero 16)
 
-theorem load_x : xObj.Load (.int 16 true) 16 (.blk 0 0) 0 0 xObj (.int 0) :=
+theorem load_x : xObj.Load (.int 16 true) 16 (.blk 0 0 .whole) 0 0 xObj (.int 0) :=
   .mk (.blk rfl rfl rfl (by decide) al16) rfl (.int (ints := zeros16) (exposeInts _ zeros16) rfl)
 
 /-- Every `__int128` read of the object is that one. -/
-theorem load_x_det {al b off m₁ x} (h : xObj.LoadV (.int 16 true) al (.blk 0 0) b off m₁ x) :
+theorem load_x_det {al b off m₁ x} (h : xObj.LoadV (.int 16 true) al (.blk 0 0 .whole) b off m₁ x) :
     b = 0 ∧ off = 0 ∧ m₁ = xObj ∧ x = .int 0 := by
   cases h with
+  | wide _ _ _ hp _ =>
+    cases hp with
+    | mk hb _ _ hex =>
+      obtain ⟨_, _, hu⟩ := hex
+      simp only [xObj, mem1] at hb
+      split at hb
+      · cases hb; cases hu
+      · cases hb
   | other _ h =>
   cases h with
   | mk hr hb hd =>
@@ -220,13 +232,13 @@ theorem load_x_det {al b off m₁ x} (h : xObj.LoadV (.int 16 true) al (.blk 0 0
 sum is `2^64`, and it converts back to the `__int128` `2^64`, which the
 object then holds (beyond the low 64 bits). -/
 theorem fcompound_int128_step :
-    ∃ m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0) [], .val (.f64 two64d) []]) xObj
+    ∃ m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0 .whole) [], .val (.f64 two64d) []]) xObj
       (.val (.int (2 ^ 64)) ([] ++ [] ++ [⟨false, 0, 0, 16, false, false, false, .plain⟩, ⟨true, 0, 0, 16, false, false, false, .plain⟩])) m' ∧
-      ∃ m'', m'.Load (.int 16 true) 16 (.blk 0 0) 0 0 m'' (.int (2 ^ 64)) := by
-  refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) (.other (by simp) load_x)
+      ∃ m'', m'.Load (.int 16 true) 16 (.blk 0 0 .whole) 0 0 m'' (.int (2 ^ 64)) := by
+  refine ⟨_, .fcompound (a := .f64 0) (z := .f64 two64d) rfl rfl (compoundNC_nil _ _) (.ofLoad load_x (by simp))
     (.wideToFlt (.inl rfl) rfl (by decide) rfl rfl (by decide +kernel)) rfl (.f64 rfl (by decide +kernel))
     (.fltToWide (.inl rfl) rfl rfl rfl (by decide) (by decide +kernel))
-    (.mk (.blk rfl rfl rfl (by decide) al16) rfl rfl rfl) (noClash _), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) al16) rfl (by writable_bytes) rfl) (noClash _), ?_⟩
   exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 16 rfl (Nat.dvd_refl 16) (Nat.dvd_zero 16))) rfl
     (.int (ints := [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0])
       (exposeInts _ [0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]) rfl)⟩
@@ -235,8 +247,8 @@ theorem fcompound_int128_step :
 the range of `__int128`, so converting it back is undefined
 (6.3.1.4p1): the node is in the slice and has no step. -/
 theorem fcompound_int128_range_ub :
-    RedInSlice T (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0) [], .val (.f64 two127d) []]) ∧
-      ¬ ∃ r' m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0) [], .val (.f64 two127d) []])
+    RedInSlice T #[] (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0 .whole) [], .val (.f64 two127d) []]) ∧
+      ¬ ∃ r' m', Red ctxA (.op (caN .add .double i128QT dQT) i128QT [.loc (.blk 0 0 .whole) [], .val (.f64 two127d) []])
         xObj r' m' := by
   refine ⟨⟨fun k hk => ?_, fcompound_int128_inSlice⟩, ?_⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
@@ -248,10 +260,11 @@ theorem fcompound_int128_range_ub :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | fcompound _ hacc _ hl hc₁ hk ha hc₂ =>
-    rw [show accessOf ctxA.L.target (lvx i128QT).ty = some (.int 16 true, 16) from rfl] at hacc; cases hacc
+    rw [show accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lvx i128QT).ty = some (.int 16 true, 16) from rfl] at hacc; cases hacc
     obtain ⟨rfl, rfl, rfl, rfl⟩ := load_x_det hl
     rw [show arithFltOf ctxA.L.target .double = some .f64 from rfl] at hk; cases hk
     cases hc₁ with
+    | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
     | intToFlt _ hs hw => cases hs; exact absurd hw (by decide)
     | wideToFlt _ hs _ hd hf hr =>
       cases hs; cases hd
@@ -265,6 +278,7 @@ theorem fcompound_int128_range_ub :
         rw [SemTestsFloat.permitted_det (by decide +kernel) (by decide) (by rw [href]; decide +kernel), href] at hp
         subst hp
         cases hc₂ with
+        | toBoolEnum hk hs hd => first | cases hd | (rcases hs with h | h <;> cases h) | (rcases hk with h | h <;> cases h)
         | fltToInt _ _ _ hd _ hw => cases hd; exact absurd hw (by decide)
         | fltToWide _ hs hf hd _ hr =>
           cases hs; cases hd
@@ -289,7 +303,7 @@ def retConv (src : String) : Except String (ConvKind × CType × CType) :=
     | some { body := some { body := .block _ ss, .. }, .. } =>
       match ss.toList.findSome? (fun | .ret (some e) => some e | _ => none : Ast.Stmt → Option Ast.Expr) with
       | some e => match e.node with
-        | .conv k x _ _ => .ok (k, x.ty.ty, e.ty.ty)
+        | .conv k x _ _ _ => .ok (k, x.ty.ty, e.ty.ty)
         | _ => .error "no conversion returned"
       | none => .error "no return"
     | _ => .error "no function f with a block body"

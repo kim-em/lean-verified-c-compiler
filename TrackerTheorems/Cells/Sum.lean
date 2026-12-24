@@ -53,10 +53,10 @@ theorem sDeclVol_s : declVol ⟨L, sBodyAct u b⟩ (.local "s") = false := by rf
 theorem sVar_int (hT : L.target = Target.x86_64_linux) : IntVar L.target sVar 8 true := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
 
-theorem access_tPC (hT : L.target = Target.x86_64_linux) : accessOf L.target tPC = some (.ptr, 8) := by
+theorem access_tPC {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tPC = some (.ptr, 8) := by
   rw [hT]; rfl
 
-theorem access_tI' (hT : L.target = Target.x86_64_linux) : accessOf L.target tI = some (.int 4 true, 4) := by
+theorem access_tI' {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tI = some (.int 4 true, 4) := by
   rw [hT]; rfl
 
 end
@@ -84,7 +84,7 @@ include hT
 usual arithmetic conversions). -/
 theorem pv_cvL {a : Act} {k : ConvKind} (hk : k = .assign ∨ k = .usualArith) {v : Int} (h0 : -2 ^ 31 ≤ v)
     (h1 : v < 2 ^ 31) (l₁ l₂ : SrcPos) :
-    pureVal ⟨L, a⟩ M (.mk (.conv k (.mk (.intConst v) tI .rvalue l₁) false false) tL .rvalue l₂) = some v := by
+    pureVal ⟨L, a⟩ M (.mk (.conv k (.mk (.intConst v) tI .rvalue l₁) false false []) tL .rvalue l₂) = some v := by
   rcases hk with rfl | rfl <;>
   · simp only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals, Option.map_some]
     simp (config := { decide := true }) only [↓reduceIte]
@@ -104,22 +104,22 @@ theorem pv_rdS {x : Int} (hx : cellVal M (b + 1) 8 true 8 = some x) (l₁ l₂ :
     (access_tL hT), hx]
 
 variable {bp : BlockId} {j : Nat} (hc : L.comps u = program.composites) (hp : PoolBlock bp M) (hj : j < 64)
-  (hq : ptrCellAt M b 0 8 = some (.blk bp (16 * j)))
+  (hq : ptrCellAt M b 0 8 = some (.blk bp (16 * j) .whole))
 include hc hp hj hq
 
 omit hc hp hj in
-theorem loc_starC (l : List SrcPos) : locVal ⟨L, sBodyAct u b⟩ M (starC l) = some (.blk bp (16 * j)) := by
+theorem loc_starC (l : List SrcPos) : locVal ⟨L, sBodyAct u b⟩ M (starC l) = some (.blk bp (16 * j) .whole) := by
   rw [starC, locVal_deref, pv_rdC hT hq]
 
 /-- **`c->is_link`**, of cell `j`. -/
 theorem pv_isLinkC (l : List SrcPos) :
     pureVal ⟨L, sBodyAct u b⟩ M (isLinkC l) = cellValAt M bp (16 * j) 4 true 4 := by
-  have hl : locVal ⟨L, sBodyAct u b⟩ M (.mk (.member (starC l) 10 0) tI .lvalue l[3]!) = some (.blk bp (16 * j)) := by
+  have hl : locVal ⟨L, sBodyAct u b⟩ M (.mk (.member (starC l) 10 0) tI .lvalue l[3]!) = some (.blk bp (16 * j) .whole) := by
     rw [locVal_member, loc_starC hT hq]
     exact memberPtr_isLink (a := sBodyAct u b) hc hp hj
   exact pureVal_memberInt rfl (volFree_isLink (u := u) (b := b) l) hl (access_tI' hT)
 
-theorem loc_vC (l : List SrcPos) : locVal ⟨L, sBodyAct u b⟩ M (vC l) = some (.blk bp (16 * j + 8)) := by
+theorem loc_vC (l : List SrcPos) : locVal ⟨L, sBodyAct u b⟩ M (vC l) = some (.blk bp (16 * j + 8) .whole) := by
   rw [vC, locVal_member, loc_starC hT hq]
   exact memberPtr_v (a := sBodyAct u b) hc hp hj
 
@@ -127,7 +127,7 @@ theorem loc_vC (l : List SrcPos) : locVal ⟨L, sBodyAct u b⟩ M (vC l) = some 
 theorem pv_nextC (l : List SrcPos) :
     ptrVal ⟨L, sBodyAct u b⟩ M (nextC l) = ptrCellAt M bp (16 * j + 8) 8 := by
   have hl : locVal ⟨L, sBodyAct u b⟩ M (.mk (.member (vC l) 11 1) tPC .lvalue l[4]!) =
-      some (.blk bp (16 * j + 8)) := by
+      some (.blk bp (16 * j + 8) .whole) := by
     rw [locVal_member, loc_vC hT hc hp hj hq]
     exact memberPtr_next (a := sBodyAct u b) hc hp (j := j) hj
   exact ptrVal_memberPtr rfl (volFree_member11 (u := u) (b := b) l 1 tPC) hl (access_tPC hT)
@@ -136,7 +136,7 @@ theorem pv_nextC (l : List SrcPos) :
 theorem pv_numC (l : List SrcPos) :
     pureVal ⟨L, sBodyAct u b⟩ M (numC l) = cellValAt M bp (16 * j + 8) 8 true 8 := by
   have hl : locVal ⟨L, sBodyAct u b⟩ M (.mk (.member (vC l) 11 0) tL .lvalue l[4]!) =
-      some (.blk bp (16 * j + 8)) := by
+      some (.blk bp (16 * j + 8) .whole) := by
     rw [locVal_member, loc_vC hT hc hp hj hq]
     exact memberPtr_num (a := sBodyAct u b) hc hp (j := j) hj
   exact pureVal_memberInt rfl (volFree_member11 (u := u) (b := b) l 0 tL) hl (access_tL hT)
@@ -152,7 +152,7 @@ stack slot; `c`'s cell a slot holding the pointer to cell `j`, and `s`'s
 cell holding `j - i`. -/
 def SFrame (m : Mem) (bp : BlockId) (i j : Nat) (M : Mem) : Prop :=
   ∃ E pl X, Pushed m E 1 ∧ Pushed E M 1 ∧ VerifiedCC.Logic.Mem.Fresh E ∧ CallSlot M pl X ∧
-    ptrCellAt M m.next 0 8 = some (.blk bp (16 * j)) ∧ SlotAt M m.next 0 8 8 ∧ CellAt M (m.next + 1) 8 8 ∧
+    ptrCellAt M m.next 0 8 = some (.blk bp (16 * j) .whole) ∧ SlotAt M m.next 0 8 8 ∧ CellAt M (m.next + 1) 8 8 ∧
     cellVal M (m.next + 1) 8 true 8 = some ((j : Int) - i)
 
 theorem slotAt_of_blocks {m m' : Mem} {b : BlockId} {off n al : Nat} (h : SlotAt m b off n al)
@@ -175,14 +175,14 @@ theorem SFrame.old (h : SFrame m bp i j M) {b : BlockId} (hb : b < m.next) : M.b
 pointer to cell `j + 1`. -/
 theorem SFrame.step (h : SFrame m bp i j M) (hj : j < 63) (hi : i ≤ 63) :
     SFrame m bp i (j + 1) (VerifiedCC.Logic.setMem (storeMem M (m.next + 1) 8 ((j : Int) - i + 1)) m.next 0
-      (ptrFrags (.blk bp (16 * (j + 1))))) := by
+      (ptrFrags (.blk bp (16 * (j + 1)) .whole))) := by
   obtain ⟨E, pl, X, hE, hM, hfE, hs, hq, hsl, hcs, hcv⟩ := h
   have hEn : E.next = m.next + 1 := by rw [hE.next]
   have hne : m.next ≠ m.next + 1 := by bomega
   have hM₁ : Pushed E (storeMem M (m.next + 1) 8 ((j : Int) - i + 1)) 1 := hM.store (by bomega) _ _
   have hsl₁ : SlotAt (storeMem M (m.next + 1) 8 ((j : Int) - i + 1)) m.next 0 8 8 := by
     rw [storeMem_eq_setMem]; exact slotAt_setMem hsl
-  refine ⟨VerifiedCC.Logic.setMem E m.next 0 (ptrFrags (.blk bp (16 * (j + 1)))), pl, X,
+  refine ⟨VerifiedCC.Logic.setMem E m.next 0 (ptrFrags (.blk bp (16 * (j + 1)) .whole)), pl, X,
     hE.setNew (Nat.le_refl _) _ _, hM₁.setMem (by bomega) _ _, fresh_setMem hfE _ _ _, (hs.store _ _ _).setMem _ _ _,
     ptrCellAt_storePtrMem hsl₁.readAt _, slotAt_setMem hsl₁, cellAt_setMem (cellAt_storeMem hcs), ?_⟩
   rw [cellVal_setMem_ne (Ne.symm hne), cellVal_storeMem' hcs, wrapInt_signed (by omega) (by omega) (by decide)]
@@ -241,7 +241,7 @@ theorem sum_loop (hL : SumLink L u bs) (hbp : bp < m.next) (hpool : PoolBlock bp
     have hne : bp ≠ m.next + 1 := by bomega
     have hb₁ : (storeMem M (m.next + 1) 8 ((j : Int) - i + 1)).blocks bp = m.blocks bp := by
       rw [storeMem_blocks_ne hne, hM.old hbp]
-    have hq₁ : ptrCellAt (storeMem M (m.next + 1) 8 ((j : Int) - i + 1)) m.next 0 8 = some (.blk bp (16 * j)) := by
+    have hq₁ : ptrCellAt (storeMem M (m.next + 1) 8 ((j : Int) - i + 1)) m.next 0 8 = some (.blk bp (16 * j) .whole) := by
       rw [ptrCellAt_storeMem_ne (by bomega)]; exact hq
     have hsl₁ : SlotAt (storeMem M (m.next + 1) 8 ((j : Int) - i + 1)) m.next 0 8 8 := by
       rw [storeMem_eq_setMem]; exact slotAt_setMem hsl
@@ -269,10 +269,10 @@ theorem sumSpec (hL : SumLink L u bs) : SumSpec L E u bp := by
     obtain ⟨blk, hb, -⟩ := hpool
     exact Nat.lt_of_not_le fun h => by rw [hok.fresh bp h] at hb; cases hb
   obtain ⟨p₁, hps, hpp⟩ := sumBody_params
-  have hargs : ArgsFit L.target sumBody.params.toList [.ptr (.blk bp (16 * i))] := by
+  have hargs : ArgsFit L.target sumBody.params.toList [.ptr (.blk bp (16 * i) .whole)] := by
     rw [hps, hT]; exact .ptr hpp .nil
   have hp₀ := pushArgs_pushed (dt := L.declTy u) hargs m
-  have hn₀ : (sEntry L u m (.blk bp (16 * i))).next = m.next + 1 := pushArgs_next hargs m
+  have hn₀ : (sEntry L u m (.blk bp (16 * i) .whole)).next = m.next + 1 := pushArgs_next hargs m
   obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
   obtain ⟨pl₀, hs₀, -⟩ := hs.pushArgs (dt := L.declTy u) hargs
   obtain ⟨hq₀, hsl₀⟩ := pushArgs_ptr (dt := L.declTy u) hargs m 0 (by simp) rfl
@@ -287,9 +287,9 @@ theorem sumSpec (hL : SumLink L u bs) : SumSpec L E u bp := by
   refine exec_nullSeq (exec_initInt sBodyAct_s sBodyAct_localVar_s (sVar_int hT) hcs₁
     (pv_cvL hT (.inl rfl) (by decide) (by decide) l₀ l₁) ?_)
   -- The frame at the first test.
-  have hlt₀ : m.next < (sEntry L u m (.blk bp (16 * i))).next := by rw [hn₀]; bomega
+  have hlt₀ : m.next < (sEntry L u m (.blk bp (16 * i) .whole)).next := by rw [hn₀]; bomega
   have hF : SFrame m bp i i (storeMem m₁ (m.next + 1) 8 0) := by
-    refine ⟨sEntry L u m (.blk bp (16 * i)), pl₁, _, hp₀, hp₁.store (by rw [hn₀]; bomega) _ _, hs₀.fresh,
+    refine ⟨sEntry L u m (.blk bp (16 * i) .whole), pl₁, _, hp₀, hp₁.store (by rw [hn₀]; bomega) _ _, hs₀.fresh,
       hs₁.store _ _ _, ?_, ?_, cellAt_storeMem hcs₁, ?_⟩
     · rw [ptrCellAt_storeMem_ne (by bomega), ptrCellAt_of_blocks' (hp₁.old _ hlt₀)]; simpa using hq₀
     · rw [storeMem_eq_setMem]; exact slotAt_setMem (slotAt_of_blocks (by simpa using hsl₀) (hp₁.old _ hlt₀))

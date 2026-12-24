@@ -12,11 +12,20 @@ import VerifiedCC.Frontend.TypedFacts
 The lowering keeps the C semantics' symbols (`Lower.unitRefs`,
 `C.unitSyms`), so the linked `Lc` units have the symbols of their C
 sources in the same order (`lower_syms`), every reference resolves to the
-block the C semantics gives it (`resolve_symRef`), and the functions a
-function block designates are the lowerings of the definitions it
-designates in the C semantics (`funcIn_of_funDefIn`). Together with equal
+block the C semantics gives it (`resolve_refOfAt`, `resolve_strAt`), and
+the function a unit's symbol looks up in the lowered units is the
+lowering of the definition it looks up in the C units
+(`funcIn_of_funDefInAt`). Together with equal
 startup memories, this is the part of `Lower.correct` that is about
 linking.
+
+The units may retain declarations (`C.Linked.retained`, the commons'
+rewrites of the linked source, docs/design/COMMONS.md, section 3): the
+link's retained lists are `Profiles.retained`, which `srcL` reads (none
+for the units as elaborated: the composition's `profilesOfUnits`, as
+`srcOf`), and the lowering keeps them (`lowerKAt`, `LowersAt`;
+`lowerAt` retains nothing, as the compiler). The symbol and resolution
+facts hold at any retained lists (`lower_symsAt`, `resolve_refOfAt`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -58,12 +67,25 @@ theorem symOfRef_refOf (u : Nat) (s : String) (l : Linkage) :
   unfold Lc.symOfRef Lower.refOf C.symOf
   cases l <;> rfl
 
-theorem unitRefs_syms (u : Nat) (P : Program) : (Lower.unitRefs P).map (Lc.symOfRef u) = C.unitSyms u P := by
+theorem unitRefs_syms (u : Nat) (P : Program) (k : List String := []) :
+    (Lower.unitRefs P k).map (Lc.symOfRef u) = C.unitSyms u P k := by
   simp [Lower.unitRefs, C.unitSyms, List.map_map, Function.comp_def, symOfRef_refOf]
 
+/-- A unit's symbols with nothing retained are among its symbols
+retaining `k`. -/
+theorem unitSyms_mono {u : Nat} {P : Program} {k : List String} {s : C.Sym} (h : s ∈ C.unitSyms u P) :
+    s ∈ C.unitSyms u P k := by
+  unfold C.unitSyms at h ⊢
+  rcases List.mem_append.1 h with h | h
+  · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
+    obtain ⟨hgm, hk⟩ := List.mem_filter.1 hg
+    rw [List.contains_nil, Bool.or_false] at hk
+    exact List.mem_append_left _ (List.mem_map.2 ⟨g, List.mem_filter.2 ⟨hgm, by rw [hk, Bool.true_or]⟩, rfl⟩)
+  · exact List.mem_append_right _ h
+
 /-- The symbols of a lowered unit are `Lower.unitRefs` of its source. -/
-theorem unit_syms {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} (h : Lower.unit T P fl = .ok U) :
-    U.syms = Lower.unitRefs P := by
+theorem unit_syms {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} {k : List String}
+    (h : Lower.unit T P fl k = .ok U) : U.syms = Lower.unitRefs P k := by
   unfold Lower.unit at h
   simp only [bind, Except.bind] at h
   split at h
@@ -107,38 +129,104 @@ judgement first (`LeanCFrontend.Check.checkWellTyped`), at either flag:
 `default` only inside a `switch`, C17 6.8.1p2, among others; docs/TRUST.md,
 *Callers of the AST API check `WellTyped` first*), so an AST violating
 one is accepted here, and by `lowerAt`. -/
-def sourceCheckAt (fl : Bool) (p : Program) : Except CompileError Unit :=
+def sourceCheckAt (fl : Bool) (p : Program) (vo : Bool := false) : Except CompileError Unit :=
   let rs := sourceRejectionsAt fl p
   if rs.isEmpty then
-    if Frontend.Typed.checkAt fl p && Proof.Progress.Scoped.check p then .ok ()
+    if Frontend.Typed.checkAt fl p false vo && Proof.Progress.Scoped.check p then .ok ()
     else .error (.internal "lower" "the unit does not have the facts of Typed and Scoped")
   else .error (.rejected rs)
 
 /-- The intake's decision at the flag accepts every unit with the source
 predicates, `TypedAt` and `Scoped`. -/
-theorem sourceCheckAt_of {fl : Bool} {p : Program} (hr : (sourceRejectionsAt fl p).isEmpty = true)
-    (ht : Frontend.TypedAt fl p) (hs : Proof.Progress.Scoped p) : sourceCheckAt fl p = .ok () := by
+theorem sourceCheckAt_of {fl vo : Bool} {p : Program} (hr : (sourceRejectionsAt fl p).isEmpty = true)
+    (ht : Frontend.Typed.checkAt fl p false vo = true) (hs : Proof.Progress.Scoped p) : sourceCheckAt fl p vo = .ok () := by
   unfold sourceCheckAt
-  simp only [hr, ite_true, show Frontend.Typed.checkAt fl p = true from ht,
+  simp only [hr, ite_true, ht,
     show Proof.Progress.Scoped.check p = true from hs, Bool.and_self]
 
-theorem sourceCheckAt_true : sourceCheckAt true = sourceCheck := rfl
+theorem sourceCheckAt_true : (sourceCheckAt true · true) = sourceCheck := rfl
 
-/-- **The lowering of a unit at the flag** `fl`: the intake's decision at
-the flag (`sourceCheckAt`), then `Lower.unit` at the flag. At `true` it
-is `lower` (`lowerAt_true`). Its caller checks `WellTyped` first, as
-`sourceCheckAt`'s does. -/
-def lowerAt (fl : Bool) (p : Program) : Except CompileError Lc.Unit :=
-  match sourceCheckAt fl p with
-  | .ok () => Lower.unit Target.x86_64_linux p fl
+/-- **The lowering of a unit at the flag** `fl` and the flag `vo` of
+volatile lvalues, retaining the declarations `keep` (`Lower.unit`'s,
+`C.Linked.retained`): the intake's decision at the flags
+(`sourceCheckAt`), then `Lower.unit` at the flag. With none retained it
+is `lowerAt`. Its caller checks `WellTyped` first, as `sourceCheckAt`'s
+does. -/
+def lowerKAt (fl : Bool) (keep : List String) (p : Program) (vo : Bool := false) : Except CompileError Lc.Unit :=
+  match sourceCheckAt fl p vo with
+  | .ok () => Lower.unit Target.x86_64_linux p fl keep
   | .error e => .error e
 
-theorem lowerAt_true : lowerAt true = lower := rfl
+/-- **The lowering of a unit at the flags** `fl` and `vo`, as the
+compiler lowers it (retaining nothing, `lowerKAt`). At `true` and `true`
+it is `lower` (`lowerAt_true`). -/
+abbrev lowerAt (fl : Bool) (p : Program) (vo : Bool := false) : Except CompileError Lc.Unit := lowerKAt fl [] p vo
+
+theorem lowerAt_true : (lowerAt true · true) = lower := rfl
+
+/-- **The units `ps` lower at the flags `fl` and `vo` to `us`**, unit `u` (counted from
+`n`) retaining `R u` (`lowerKAt`; `C.Linked.retained`). -/
+inductive LowersFrom (fl vo : Bool) (R : Nat → List String) : Nat → List Program → List Lc.Unit → Prop
+  | nil {n : Nat} : LowersFrom fl vo R n [] []
+  | cons {n : Nat} {p : Program} {U : Lc.Unit} {ps : List Program} {us : List Lc.Unit} :
+      lowerKAt fl (R n) p vo = .ok U → LowersFrom fl vo R (n + 1) ps us → LowersFrom fl vo R n (p :: ps) (U :: us)
+
+/-- **The units `ps` lower at the flags `fl` and `vo` to `us`**, unit `u` retaining
+`R u`. With none retained it is `ps.mapM (lowerAt fl · vo) = .ok us`
+(`lowersAt_iff_mapM`). -/
+abbrev LowersAt (fl vo : Bool) (R : Nat → List String) (ps : List Program) (us : List Lc.Unit) : Prop :=
+  LowersFrom fl vo R 0 ps us
+
+theorem LowersFrom.getElem? {fl vo : Bool} {R : Nat → List String} :
+    ∀ {n : Nat} {ps : List Program} {us : List Lc.Unit}, LowersFrom fl vo R n ps us → ∀ i : Nat,
+      (ps[i]? = none ∧ us[i]? = none) ∨ ∃ P U, ps[i]? = some P ∧ us[i]? = some U ∧ lowerKAt fl (R (n + i)) P vo = .ok U
+  | _, [], [], .nil, _ => .inl ⟨rfl, rfl⟩
+  | _, _ :: _, _ :: _, .cons h _, 0 => .inr ⟨_, _, rfl, rfl, h⟩
+  | n, _ :: _, _ :: _, .cons _ hs, i + 1 => by
+    have := LowersFrom.getElem? hs i
+    rw [show n + 1 + i = n + (i + 1) by omega] at this
+    simpa using this
+
+/-- Unit `i` of units that lower lowers, retaining `R i`. -/
+theorem LowersAt.getElem? {fl vo : Bool} {R : Nat → List String} {ps : List Program} {us : List Lc.Unit}
+    (h : LowersAt fl vo R ps us) (i : Nat) :
+    (ps[i]? = none ∧ us[i]? = none) ∨ ∃ P U, ps[i]? = some P ∧ us[i]? = some U ∧ lowerKAt fl (R i) P vo = .ok U := by
+  simpa using LowersFrom.getElem? h i
+
+/-- Each unit of units that lower has a successful lowering with some
+keep list, possibly empty. -/
+theorem LowersFrom.pw {fl vo : Bool} {R : Nat → List String} :
+    ∀ {n : Nat} {ps : List Program} {us : List Lc.Unit}, LowersFrom fl vo R n ps us →
+      Pw (fun p U => ∃ k, lowerKAt fl k p vo = .ok U) ps us
+  | _, [], [], .nil => .nil
+  | _, _ :: _, _ :: _, .cons h hs => .cons ⟨_, h⟩ (LowersFrom.pw hs)
+
+theorem lowersFrom_of_mapM {fl vo : Bool} {R : Nat → List String} (hR : ∀ u, R u = []) :
+    ∀ {n : Nat} {ps : List Program} {us : List Lc.Unit}, ps.mapM (lowerAt fl · vo) = .ok us → LowersFrom fl vo R n ps us
+  | n, ps, us, h => by
+    have hpw := forall₂_of_mapM h
+    clear h
+    induction hpw generalizing n with
+    | nil => exact .nil
+    | cons hab _ ih => exact .cons (by rw [hR]; exact hab) (ih (n + 1))
+
+theorem mapM_of_lowersFrom {fl vo : Bool} {R : Nat → List String} (hR : ∀ u, R u = []) :
+    ∀ {n : Nat} {ps : List Program} {us : List Lc.Unit}, LowersFrom fl vo R n ps us → ps.mapM (lowerAt fl · vo) = .ok us
+  | _, [], [], .nil => rfl
+  | n, _ :: _, _ :: _, .cons h hs => by
+    rw [hR] at h
+    simp only [List.mapM_cons, h, mapM_of_lowersFrom hR hs, bind, Except.bind, pure, Except.pure]
+
+/-- With none retained, the units lower as the compiler lowers them. -/
+theorem lowersAt_iff_mapM {fl vo : Bool} {ps : List Program} {us : List Lc.Unit} :
+    LowersAt fl vo (fun _ => []) ps us ↔ ps.mapM (lowerAt fl · vo) = .ok us :=
+  ⟨mapM_of_lowersFrom (fun _ => rfl), lowersFrom_of_mapM (fun _ => rfl)⟩
 
 /-- What the intake's decision at the flag accepts: the source
 predicates, `TypedAt` and `Scoped`. -/
-theorem sourceCheckAt_ok {fl : Bool} {p : Program} (h : sourceCheckAt fl p = .ok ()) :
-    (sourceRejectionsAt fl p).isEmpty = true ∧ Frontend.TypedAt fl p ∧ Proof.Progress.Scoped p := by
+theorem sourceCheckAt_ok {fl vo : Bool} {p : Program} (h : sourceCheckAt fl p vo = .ok ()) :
+    (sourceRejectionsAt fl p).isEmpty = true ∧ Frontend.Typed.checkAt fl p false vo = true ∧
+      Proof.Progress.Scoped p := by
   unfold sourceCheckAt at h
   dsimp only at h
   split at h
@@ -152,19 +240,19 @@ theorem sourceCheckAt_ok {fl : Bool} {p : Program} (h : sourceCheckAt fl p = .ok
 
 /-- What a successful lowering at the flag gives: the source predicates,
 `TypedAt`, and the lowered unit. -/
-theorem lowerAt_ok {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
-    (sourceRejectionsAt fl p).isEmpty = true ∧ Frontend.TypedAt fl p ∧
-      Lower.unit Target.x86_64_linux p fl = .ok U := by
-  unfold lowerAt at h
+theorem lowerAt_ok {fl vo : Bool} {k : List String} {p : Program} {U : Lc.Unit} (h : lowerKAt fl k p vo = .ok U) :
+    (sourceRejectionsAt fl p).isEmpty = true ∧ Frontend.Typed.checkAt fl p false vo = true ∧
+      Lower.unit Target.x86_64_linux p fl k = .ok U := by
+  unfold lowerKAt at h
   split at h
   · rename_i hc
     exact ⟨(sourceCheckAt_ok hc).1, (sourceCheckAt_ok hc).2.1, h⟩
   · cases h
 
 /-- A unit that lowers at the flag is `Scoped`. -/
-theorem lowerAt_scoped {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
+theorem lowerAt_scoped {fl vo : Bool} {k : List String} {p : Program} {U : Lc.Unit} (h : lowerKAt fl k p vo = .ok U) :
     Proof.Progress.Scoped p := by
-  unfold lowerAt at h
+  unfold lowerKAt at h
   split at h
   · rename_i hc
     exact (sourceCheckAt_ok hc).2.2
@@ -183,7 +271,7 @@ theorem lower_ok {p : Program} {U : Lc.Unit} (h : lower p = .ok U) :
 /-- The string literals of a unit that lowers at the flag are as the
 compiler emits them (the intake's `slice.string`,
 `Frontend.Slice.InSliceAt.strings`). -/
-theorem lowerAt_strings {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
+theorem lowerAt_strings {fl vo : Bool} {k : List String} {p : Program} {U : Lc.Unit} (h : lowerKAt fl k p vo = .ok U) :
     Frontend.Slice.stringsOk p = true := by
   have hs := congrArg Array.size (Array.isEmpty_iff.1 (lowerAt_ok h).1)
   unfold sourceRejectionsAt at hs
@@ -198,7 +286,7 @@ theorem strOk_of {p : Program} (h : Frontend.Slice.stringsOk p = true) {i : Nat}
   Frontend.Slice.strOk_of_stringsOk h hd
 
 /-- The literals' symbols of a lowered unit (`Lc.Unit.strs`). -/
-theorem unit_strs {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} (h : Lower.unit T P fl = .ok U) :
+theorem unit_strs {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} {k : List String} (h : Lower.unit T P fl k = .ok U) :
     U.strs = P.strings.toList.map (·.symbol) := by
   unfold Lower.unit at h
   simp only [bind, Except.bind] at h
@@ -208,7 +296,7 @@ theorem unit_strs {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} (h : Lowe
     · cases h
     · simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
 
-theorem lowerAt_strs {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
+theorem lowerAt_strs {fl vo : Bool} {k : List String} {p : Program} {U : Lc.Unit} (h : lowerKAt fl k p vo = .ok U) :
     U.strs = p.strings.toList.map (·.symbol) :=
   unit_strs (lowerAt_ok h).2.2
 
@@ -340,7 +428,8 @@ theorem strNames_nodup {P : Program} (h : Frontend.Slice.stringsOk P = true) :
 
 /-- A symbol of unit `u'` qualified by a unit is of `u'`, and names a
 global or function of it. -/
-theorem unitSyms_some {u' : Nat} {P : Program} {x : C.Sym} {w : Nat} (hx : x ∈ C.unitSyms u' P) (hw : x.unit = some w) :
+theorem unitSyms_some {u' : Nat} {P : Program} {k : List String} {x : C.Sym} {w : Nat} (hx : x ∈ C.unitSyms u' P k)
+    (hw : x.unit = some w) :
     w = u' ∧ (C.declLinkage P x.name).isSome := by
   unfold C.unitSyms at hx
   rcases List.mem_append.1 hx with hx | hx
@@ -376,9 +465,9 @@ theorem unitSyms_some {u' : Nat} {P : Program} {x : C.Sym} {w : Nat} (hx : x ∈
 
 /-- A literal's symbol is no symbol of the units (`strOk`: no declaration
 of its unit takes its name). -/
-theorem strSyms_fresh {ps : List Program} {n : Nat} {P : Program} (hP : ps[n]? = some P)
+theorem strSyms_fresh {ps : List Program} {R : Nat → List String} {n : Nat} {P : Program} (hP : ps[n]? = some P)
     (h : Frontend.Slice.stringsOk P = true) {x : C.Sym} (hx : x ∈ strSyms n P) :
-    x ∉ ps.zipIdx.flatMap fun (P, u) => C.unitSyms u P := by
+    x ∉ ps.zipIdx.flatMap fun (P, u) => C.unitSyms u P (R u) := by
   intro hm
   obtain ⟨⟨P', u'⟩, hu, hm⟩ := List.mem_flatMap.1 hm
   obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hx
@@ -410,60 +499,67 @@ theorem strs_nodup : ∀ {ps : List Program} (n : Nat), (∀ p ∈ ps, Frontend.
       · exact ⟨n, strSyms_unit hx, Nat.le_refl _⟩
       · obtain ⟨k, hk, hle⟩ := ih2 x hx; exact ⟨k, hk, by omega⟩
 
-theorem flatMap_zipIdx_strs {fl : Bool} :
-    ∀ {ps : List Program} {us : List Lc.Unit}, Pw (fun p U => lowerAt fl p = .ok U) ps us →
+theorem flatMap_zipIdx_strs {fl vo : Bool} :
+    ∀ {ps : List Program} {us : List Lc.Unit}, Pw (fun p U => ∃ k, lowerKAt fl k p vo = .ok U) ps us →
       ∀ n, (us.zipIdx n).flatMap (fun (U, u) => U.strs.map fun s => (⟨some u, s⟩ : C.Sym)) =
         (ps.zipIdx n).flatMap (fun (P, u) => strSyms u P)
   | [], [], .nil, _ => rfl
-  | p :: ps, U :: us, .cons h hs, n => by
+  | p :: ps, U :: us, .cons ⟨_, h⟩ hs, n => by
     simp only [List.zipIdx_cons, List.flatMap_cons]
     rw [flatMap_zipIdx_strs hs (n + 1), lowerAt_strs h, strSyms, List.map_map]; rfl
 
-theorem strs_eq_strSyms (T : Target) (pf : Nat → C.Profile) (ps : List Program) :
-    (⟨T, ps, pf⟩ : C.Linked).strs.map (fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym)) =
+theorem strs_eq_strSyms (T : Target) (pf : Nat → C.Profile) (ps : List Program) {R : Nat → List String} :
+    ({ target := T, units := ps, profile := pf, retained := R } : C.Linked).strs.map (fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym)) =
       ps.zipIdx.flatMap fun (P, u) => strSyms u P := by
   simp [C.Linked.strs, strSyms, List.map_flatMap, List.map_map, Function.comp_def]
 
-theorem lowerAt_all_strings {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) :
-    ∀ p ∈ ps, Frontend.Slice.stringsOk p = true := by
-  have hpw := forall₂_of_mapM h
+theorem lowerAt_all_strings {fl vo : Bool} {R : Nat → List String} {ps : List Program} {us : List Lc.Unit}
+    (h : LowersAt fl vo R ps us) : ∀ p ∈ ps, Frontend.Slice.stringsOk p = true := by
+  have hpw := h.pw
   clear h
   induction hpw with
   | nil => intro p hp; cases hp
   | cons hab _ ih =>
     intro p hp
     rcases List.mem_cons.1 hp with rfl | hp
-    · exact lowerAt_strings hab
+    · obtain ⟨_, hab⟩ := hab; exact lowerAt_strings hab
     · exact ih p hp
 
-theorem lower_syms_unit {fl : Bool} {p : Program} {U : Lc.Unit} (h : lowerAt fl p = .ok U) :
-    U.syms = Lower.unitRefs p :=
+theorem lower_syms_unit {fl vo : Bool} {k : List String} {p : Program} {U : Lc.Unit} (h : lowerKAt fl k p vo = .ok U) :
+    U.syms = Lower.unitRefs p k :=
   unit_syms (lowerAt_ok h).2.2
 
 /-! ### The symbols of linked units -/
 
-theorem flatMap_zipIdx_syms {fl : Bool} :
-    ∀ {ps : List Program} {us : List Lc.Unit}, Pw (fun p U => lowerAt fl p = .ok U) ps us →
-      ∀ n, (us.zipIdx n).flatMap (fun (U, u) => U.syms.map (Lc.symOfRef u)) =
-        (ps.zipIdx n).flatMap (fun (P, u) => C.unitSyms u P)
-  | [], [], .nil, _ => rfl
-  | p :: ps, U :: us, .cons h hs, n => by
+theorem flatMap_zipIdx_syms {fl vo : Bool} {R : Nat → List String} :
+    ∀ {n : Nat} {ps : List Program} {us : List Lc.Unit}, LowersFrom fl vo R n ps us →
+      (us.zipIdx n).flatMap (fun (U, u) => U.syms.map (Lc.symOfRef u)) =
+        (ps.zipIdx n).flatMap (fun (P, u) => C.unitSyms u P (R u))
+  | _, [], [], .nil => rfl
+  | n, p :: ps, U :: us, .cons h hs => by
     simp only [List.zipIdx_cons, List.flatMap_cons]
-    rw [flatMap_zipIdx_syms hs (n + 1), lower_syms_unit h, unitRefs_syms]
+    rw [flatMap_zipIdx_syms hs, lower_syms_unit h, unitRefs_syms n p (R n)]
 
 /-- **The linked lowered units have the C units' static objects, in
 order** (`C.Linked.statics`): their symbols, then their literals'. -/
-theorem lower_syms {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : List Program} {us : List Lc.Unit}
-    (h : ps.mapM (lowerAt fl) = .ok us) :
-    Lc.syms us = (⟨T, ps, pf⟩ : C.Linked).statics := by
+theorem lower_symsAt {T : Target} {pf : Nat → C.Profile} {fl vo : Bool} {R : Nat → List String} {ps : List Program}
+    {us : List Lc.Unit} (h : LowersAt fl vo R ps us) :
+    Lc.syms us = ({ target := T, units := ps, profile := pf, retained := R } : C.Linked).statics := by
   have hall := lowerAt_all_strings h
   unfold Lc.syms C.Linked.statics C.Linked.syms
-  rw [flatMap_zipIdx_syms (forall₂_of_mapM h) 0, flatMap_zipIdx_strs (forall₂_of_mapM h) 0,
+  rw [flatMap_zipIdx_syms h, flatMap_zipIdx_strs h.pw 0,
     strs_eq_strSyms, dedup_append_fresh (strs_nodup 0 hall).1]
   intro x hx
   obtain ⟨⟨P, n⟩, hn, hx⟩ := List.mem_flatMap.1 hx
   have hP := List.mk_mem_zipIdx_iff_getElem?.1 hn
   exact strSyms_fresh hP (hall P (List.mem_of_getElem? hP)) hx
+
+/-- `lower_symsAt` for the units as the compiler lowers them (retaining
+nothing). -/
+theorem lower_syms {T : Target} {pf : Nat → C.Profile} {fl vo : Bool} {ps : List Program} {us : List Lc.Unit}
+    (h : ps.mapM (lowerAt fl · vo) = .ok us) :
+    Lc.syms us = ({ target := T, units := ps, profile := pf } : C.Linked).statics :=
+  lower_symsAt (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h)
 
 /-- The static objects' list begins with the symbols. -/
 theorem statics_getElem?_syms {L : C.Linked} {b : Nat} {s : C.Sym} (h : L.syms[b]? = some s) :
@@ -497,10 +593,10 @@ theorem statics_block {L : C.Linked} {x : C.Sym}
   · simp [h, hx]
 
 /-- A symbol a unit declares is no literal's (`strOk`). -/
-theorem symOf_not_strs {T : Target} {pf : Nat → C.Profile} {ps : List Program}
+theorem symOf_not_strs {T : Target} {pf : Nat → C.Profile} {R : Nat → List String} {ps : List Program}
     (hall : ∀ p ∈ ps, Frontend.Slice.stringsOk p = true) {u : Nat} {P : Program} (hP : ps[u]? = some P)
     {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
-    C.symOf u s l ∉ (⟨T, ps, pf⟩ : C.Linked).strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
+    C.symOf u s l ∉ ({ target := T, units := ps, profile := pf, retained := R } : C.Linked).strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
   rw [strs_eq_strSyms]
   intro hm
   obtain ⟨⟨P', n⟩, hn, hm⟩ := List.mem_flatMap.1 hm
@@ -519,49 +615,49 @@ theorem symOf_not_strs {T : Target} {pf : Nat → C.Profile} {ps : List Program}
 /-- A reference the lowering makes to the global `s` of unit `u`, declared
 there with linkage `l`, resolves to the block the C semantics gives `s`
 (`C.Linked.resolve`). -/
-theorem resolve_refOfAt {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : List Program} {us : List Lc.Unit}
-    (h : ps.mapM (lowerAt fl) = .ok us)
+theorem resolve_refOfAt {T : Target} {pf : Nat → C.Profile} {R : Nat → List String} {fl vo : Bool} {ps : List Program} {us : List Lc.Unit}
+    (h : LowersAt fl vo R ps us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
-    Lc.resolve us u (Lower.refOf s l) = (⟨T, ps, pf⟩ : C.Linked).resolve u s := by
+    Lc.resolve us u (Lower.refOf s l) = ({ target := T, units := ps, profile := pf, retained := R } : C.Linked).resolve u s := by
   unfold Lc.resolve C.Linked.resolve C.Linked.blockOf
-  simp only [hP, hl, symOfRef_refOf, lower_syms (T := T) (pf := pf) h]
+  simp only [hP, hl, symOfRef_refOf, lower_symsAt (T := T) (pf := pf) h]
   exact statics_block (symOf_not_strs (lowerAt_all_strings h) hP hl)
 
 /-- A string literal of unit `u`, whose symbol it does not declare,
 resolves to the literal's block (`C.Linked.strBlock`). -/
-theorem resolve_strAt {T : Target} {pf : Nat → C.Profile} {fl : Bool} {ps : List Program} {us : List Lc.Unit}
-    (h : ps.mapM (lowerAt fl) = .ok us)
+theorem resolve_strAt {T : Target} {pf : Nat → C.Profile} {R : Nat → List String} {fl vo : Bool} {ps : List Program} {us : List Lc.Unit}
+    (h : LowersAt fl vo R ps us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} (hs : P.strings.any (·.symbol == s) = true) :
-    Lc.resolve us u ⟨s, true⟩ = (⟨T, ps, pf⟩ : C.Linked).strBlock u s := by
+    Lc.resolve us u ⟨s, true⟩ = ({ target := T, units := ps, profile := pf, retained := R } : C.Linked).strBlock u s := by
   have hall := lowerAt_all_strings h
   obtain ⟨d, hd, hds⟩ := List.any_eq_true.1 (Array.any_toList ▸ hs)
   rw [beq_iff_eq] at hds; subst hds
-  have hB : (⟨some u, d.symbol⟩ : C.Sym) ∈ (⟨T, ps, pf⟩ : C.Linked).strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
+  have hB : (⟨some u, d.symbol⟩ : C.Sym) ∈ ({ target := T, units := ps, profile := pf, retained := R } : C.Linked).strs.map fun x => (⟨some x.1, x.2.symbol⟩ : C.Sym) := by
     rw [strs_eq_strSyms]
     exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, List.mem_map.2 ⟨d, hd, rfl⟩⟩
-  have hA : (⟨some u, d.symbol⟩ : C.Sym) ∉ (⟨T, ps, pf⟩ : C.Linked).syms := by
+  have hA : (⟨some u, d.symbol⟩ : C.Sym) ∉ ({ target := T, units := ps, profile := pf, retained := R } : C.Linked).syms := by
     intro hm
     rcases mem_foldl_dedup _ [] hm with hm | hm
     · cases hm
     · exact strSyms_fresh hP (hall P (List.mem_of_getElem? hP)) (List.mem_map.2 ⟨d, hd, rfl⟩) hm
   unfold Lc.resolve C.Linked.strBlock
-  simp only [Lc.symOfRef, ite_true, lower_syms (T := T) (pf := pf) h]
+  simp only [Lc.symOfRef, ite_true, lower_symsAt (T := T) (pf := pf) h]
   unfold C.Linked.statics
   rw [if_pos (List.mem_append_right _ hB), List.idxOf_append, if_neg hA]
   obtain ⟨⟨u', d'⟩, hm, e⟩ := List.mem_map.1 hB
-  have hex : ∃ x, x ∈ (⟨T, ps, pf⟩ : C.Linked).strs ∧ (x.1 == u && x.2.symbol == d.symbol) = true :=
+  have hex : ∃ x, x ∈ ({ target := T, units := ps, profile := pf, retained := R } : C.Linked).strs ∧ (x.1 == u && x.2.symbol == d.symbol) = true :=
     ⟨(u', d'), hm, by simp only [C.Sym.mk.injEq, Option.some.injEq] at e; simp [e.1, e.2]⟩
   rw [List.findIdx?_eq_some_of_exists hex, Option.map_some, List.idxOf, List.findIdx_map, Nat.add_comm]
   congr 1
   refine congrArg (fun q => _ + List.findIdx q _) ?_
   funext x
-  simp only [Function.comp_def, beq_iff_eq, C.Sym.mk.injEq, Option.some.injEq, Bool.and_eq_true]
+  simp only [Function.comp_def]
   cases hx : x.1 == u <;> cases hy : x.2.symbol == d.symbol <;> simp_all
 
 theorem resolve_refOf {T : Target} {pf : Nat → C.Profile} {ps : List Program} {us : List Lc.Unit} (h : ps.mapM lower = .ok us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) {s : String} {l : Linkage} (hl : C.declLinkage P s = some l) :
-    Lc.resolve us u (Lower.refOf s l) = (⟨T, ps, pf⟩ : C.Linked).resolve u s :=
-  resolve_refOfAt (fl := true) h hP hl
+    Lc.resolve us u (Lower.refOf s l) = ({ target := T, units := ps, profile := pf } : C.Linked).resolve u s :=
+  resolve_refOfAt (fl := true) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) hP hl
 
 /-! ### Functions -/
 
@@ -569,7 +665,7 @@ theorem resolve_refOf {T : Target} {pf : Nat → C.Profile} {ps : List Program} 
 in order. -/
 inductive FuncsOfAt (T : Target) (P : Program) (fl : Bool) : List FunctionDecl → List Lc.Func → Prop
   | nil : FuncsOfAt T P fl [] []
-  | body {f b fn l fs} : f.body = some b → Lower.func T P f b fl = .ok fn → FuncsOfAt T P fl l fs →
+  | body {f b fn l fs} : f.body = some b → Lower.func T P.view f b fl = .ok fn → FuncsOfAt T P fl l fs →
       FuncsOfAt T P fl (f :: l) (fn :: fs)
   | decl {f l fs} : f.body = none → FuncsOfAt T P fl l fs → FuncsOfAt T P fl (f :: l) fs
 
@@ -608,10 +704,10 @@ theorem fmRel_of_filterMapM {α β ε : Type} {g : α → Except ε (Option β)}
 
 theorem funcsOf_of_filterMapM {T : Target} {P : Program} {fl : Bool} {l : List FunctionDecl} {fs : List Lc.Func}
     (h : l.filterMapM (fun f => match f.body with
-        | some b => some <$> Lower.func T P f b fl
+        | some b => some <$> Lower.func T P.view f b fl
         | none => pure none) = .ok fs) : FuncsOfAt T P fl l fs := by
   have key : ∀ {l fs}, FMRel (fun f : FunctionDecl => match f.body with
-        | some b => some <$> Lower.func T P f b fl
+        | some b => some <$> Lower.func T P.view f b fl
         | none => (pure none : Except CompileError (Option Lc.Func))) l fs → FuncsOfAt T P fl l fs := by
     intro l fs hr
     induction hr with
@@ -621,7 +717,7 @@ theorem funcsOf_of_filterMapM {T : Target} {P : Program} {fl : Bool} {l : List F
       | none => simp only [hb, pure, Except.pure] at hg; cases hg
       | some b =>
         simp only [hb] at hg
-        cases hf : Lower.func T P f b fl with
+        cases hf : Lower.func T P.view f b fl with
         | error e => rw [hf] at hg; cases hg
         | ok fn' =>
           rw [hf] at hg
@@ -633,7 +729,7 @@ theorem funcsOf_of_filterMapM {T : Target} {P : Program} {fl : Bool} {l : List F
       | none => exact .decl hb ih
       | some b =>
         simp only [hb] at hg
-        cases hf : Lower.func T P f b fl with
+        cases hf : Lower.func T P.view f b fl with
         | error e => rw [hf] at hg; cases hg
         | ok fn' => rw [hf] at hg; simp [Functor.map, Except.map] at hg
   exact key (fmRel_of_filterMapM h)
@@ -644,17 +740,41 @@ theorem bind_ok {ε α β : Type} {x : Except ε α} {g : α → Except ε β} {
   | error e => rw [hx] at h; cases h
   | ok a => rw [hx] at h; exact ⟨a, rfl, h⟩
 
+/-- A definition whose result is not returned in memory is lowered by
+`Lower.funcScalar`. -/
+theorem func_eq_scalar {T : Target} {P : Lower.UnitView} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
+    (hm : C.retInMem T P.composites P.enums f.type.ret.ty = false) :
+    Lower.func T P f b fl = Lower.funcScalar T P f b fl := by
+  simp [Lower.func, hm]
+
+/-- A definition whose result is returned in memory is lowered by
+`Lower.funcMem`. -/
+theorem func_eq_mem {T : Target} {P : Lower.UnitView} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
+    (hm : C.retInMem T P.composites P.enums f.type.ret.ty = true) :
+    Lower.func T P f b fl = Lower.funcMem T P f b fl := by
+  simp [Lower.func, hm]
+
 theorem func_name {T : Target} {P : Program} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} {fn : Lc.Func}
-    (h : Lower.func T P f b fl = .ok fn) : fn.name = Lower.refOf f.symbol f.linkage := by
-  unfold Lower.func at h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  obtain ⟨_, -, h⟩ := bind_ok h
-  cases h; rfl
+    (h : Lower.func T P.view f b fl = .ok fn) : fn.name = Lower.refOf f.symbol f.linkage := by
+  cases hm : C.retInMem T P.composites P.enums f.type.ret.ty
+  · rw [func_eq_scalar hm] at h; unfold Lower.funcScalar at h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    cases h; rfl
+  · rw [func_eq_mem hm] at h; unfold Lower.funcMem at h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    split at h
+    · cases h
+    obtain ⟨_, -, h⟩ := bind_ok h
+    cases h; rfl
 
 /-- The functions of a lowered unit. -/
-theorem unit_funcs {T : Target} {P : Program} {fl : Bool} {U : Lc.Unit} (h : Lower.unit T P fl = .ok U) :
+theorem unit_funcs {T : Target} {P : Program} {fl : Bool} {k : List String} {U : Lc.Unit} (h : Lower.unit T P fl k = .ok U) :
     FuncsOfAt T P fl P.functions.toList U.funcs := by
   unfold Lower.unit at h
   obtain ⟨_, -, h⟩ := bind_ok h
@@ -670,7 +790,7 @@ theorem find?_neg {α : Type} {p : α → Bool} {a : α} {l : List α} (h : ¬ p
 
 theorem find_funcsOf {T : Target} {P : Program} {fl : Bool} {sym : String} {f : FunctionDecl} {b : FunctionBody} :
     ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs → l.find? (·.symbol == sym) = some f →
-      f.body = some b → ∃ fn, fs.find? (·.name.name == sym) = some fn ∧ Lower.func T P f b fl = .ok fn
+      f.body = some b → ∃ fn, fs.find? (·.name.name == sym) = some fn ∧ Lower.func T P.view f b fl = .ok fn
   | _, _, .nil, h, _ => by cases h
   | g :: l, fn :: fs, .body (b := bg) hb hf hr, h, hfb => by
     have hn := func_name hf
@@ -694,7 +814,7 @@ theorem find_funcsOf {T : Target} {P : Program} {fl : Bool} {sym : String} {f : 
 theorem find_funcsOf' {T : Target} {P : Program} {fl : Bool} {sym : String} {fn : Lc.Func} :
     ∀ {l : List FunctionDecl} {fs : List Lc.Func}, FuncsOfAt T P fl l fs → (l.map (·.symbol)).Nodup →
       fs.find? (·.name.name == sym) = some fn →
-      ∃ f b, l.find? (·.symbol == sym) = some f ∧ f.body = some b ∧ Lower.func T P f b fl = .ok fn
+      ∃ f b, l.find? (·.symbol == sym) = some f ∧ f.body = some b ∧ Lower.func T P.view f b fl = .ok fn
   | _, _, .nil, _, h => by cases h
   | g :: l, fn' :: fs, .body (b := bg) hb hf hr, hnd, h => by
     have hn := func_name hf
@@ -731,19 +851,33 @@ it as an instance argument beside `ps` rather than pass it explicitly;
 the composition supplies the units' own (`Lower.profilesOfUnits`). -/
 class Profiles (ps : List Program) where
   profile : Nat → C.Profile
+  /-- The declarations each unit retains (`C.Linked.retained`): none for
+  the units as elaborated; the commons' rewrites of the linked source
+  retain the common definitions they make declarations
+  (docs/design/COMMONS.md, section 3), which the lowering then keeps
+  (`lowerKAt`, `LowersAt`). -/
+  retained : Nat → List String := fun _ => []
 
 /-- The linked C units of the sources (`C.openLTS`'s argument), each at
-its profile (`Profiles`). -/
+its profile and retaining its retained list (`Profiles`). -/
 abbrev srcL (ps : List Program) [Profiles ps] : C.Linked :=
-  ⟨Target.x86_64_linux, ps, Profiles.profile ps⟩
+  { target := Target.x86_64_linux, units := ps, profile := Profiles.profile ps, retained := Profiles.retained ps }
 
-/-- **A function block designates the lowering of the definition it
-designates in the C semantics.** -/
-theorem funcIn_of_funDefInAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
+/-- The linked sources of units that retain nothing (`Profiles.retained`)
+are the link without retention. -/
+theorem srcL_of_nil {ps : List Program} [Profiles ps] (hr : Profiles.retained ps = fun _ => []) :
+    srcL ps = { target := Target.x86_64_linux, units := ps, profile := Profiles.profile ps } := by
+  unfold srcL; rw [hr]
+
+/-- **The function a unit's symbol looks up in the lowered units**
+(`Lc.funcIn`) **is the lowering of the definition it looks up in the C
+units** (`C.Linked.funDefIn`). Which block a symbol names is for the
+resolution facts (`resolve_refOfAt`). -/
+theorem funcIn_of_funDefInAt {fl vo : Bool} {ps : List Program} [Profiles ps] {R : Nat → List String} {us : List Lc.Unit} (h : LowersAt fl vo R ps us) {u : Nat}
     {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body fl = .ok fn := by
+    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body fl = .ok fn := by
   unfold C.Linked.funDefIn at hd
-  rcases pw_getElem? (forall₂_of_mapM h) u with ⟨h1, -⟩ | ⟨P, U, h1, h2, hl⟩
+  rcases h.getElem? u with ⟨h1, -⟩ | ⟨P, U, h1, h2, hl⟩
   · rw [h1] at hd; cases hd
   · rw [h1] at hd
     simp only at hd
@@ -759,17 +893,17 @@ theorem funcIn_of_funDefInAt {fl : Bool} {ps : List Program} [Profiles ps] {us :
 
 /-- The converse, for `Typed` units (whose function symbols are
 distinct). -/
-theorem funDefIn_of_funcInAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) {u : Nat}
+theorem funDefIn_of_funcInAt {fl vo : Bool} {ps : List Program} [Profiles ps] {R : Nat → List String} {us : List Lc.Unit} (h : LowersAt fl vo R ps us) {u : Nat}
     {sym : String} {fn : Lc.Func} (hf : Lc.funcIn us u sym = some fn) :
     ∃ P d body, ps[u]? = some P ∧ (srcL ps).funDefIn u sym = some (d, body) ∧
-      Lower.func Target.x86_64_linux P d body fl = .ok fn := by
+      Lower.func Target.x86_64_linux P.view d body fl = .ok fn := by
   unfold Lc.funcIn at hf
-  rcases pw_getElem? (forall₂_of_mapM h) u with ⟨-, h2⟩ | ⟨P, U, h1, h2, hl⟩
+  rcases h.getElem? u with ⟨-, h2⟩ | ⟨P, U, h1, h2, hl⟩
   · rw [h2] at hf; cases hf
   · rw [h2] at hf
     simp only at hf
     have ht := (lowerAt_ok hl).2.1
-    obtain ⟨f, b, h3, h4, h5⟩ := find_funcsOf' (unit_funcs (lowerAt_ok hl).2.2) ht.funcsNodup hf
+    obtain ⟨f, b, h3, h4, h5⟩ := find_funcsOf' (unit_funcs (lowerAt_ok hl).2.2) (Frontend.Typed.checkAt_funcsNodup ht) hf
     refine ⟨P, f, b, h1, ?_, h5⟩
     unfold C.Linked.funDefIn
     simp only [h1, h3, h4, Option.map_some]
@@ -777,11 +911,11 @@ theorem funDefIn_of_funcInAt {fl : Bool} {ps : List Program} [Profiles ps] {us :
 /-! ### The declarations of the lowered units -/
 
 /-- The declarations of a lowered unit are those of `Lower.unit`. -/
-theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} (h : Lower.unit T P fl = .ok U) :
+theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} {k : List String} (h : Lower.unit T P fl k = .ok U) :
     U.decls = P.functions.toList.filterMap fun f =>
       if f.body.isNone && (C.usedSyms P).contains f.symbol then
         (Lower.sigOf? T f.type fl).map fun sig =>
-          ({ name := Lower.refOf f.symbol f.linkage, sig, variadic := f.type.variadic } : Lc.FuncDecl)
+          ({ name := Lower.refOf f.symbol f.linkage, sig, variadic := Lower.declVariadic f.type } : Lc.FuncDecl)
       else none := by
   unfold Lower.unit at h
   simp only [bind, Except.bind] at h
@@ -791,18 +925,20 @@ theorem unit_decls {T : Target} {P : Program} {U : Lc.Unit} {fl : Bool} (h : Low
     · cases h
     · simp only [pure, Except.pure, Except.ok.injEq] at h; subst h; rfl
 
-/-- **Every external declaration of the lowered units is a prototyped C
-declaration of its symbol, of its signature** (the premise of
-`Proof.Common.extSigOK_of_extCallOK`): `Lower.unit` lowers the used
-declarations, which `Typed` asks to be prototyped. -/
-theorem decls_protoAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM (lowerAt fl) = .ok us) (sym : String) :
+/-- **Every external declaration of the lowered units is a C declaration
+of its symbol, prototyped or with no parameter list, of its signature**
+(the premise of `Proof.Common.extSigOK_of_extCallOK`): `Lower.unit`
+lowers the used declarations, which `Typed` asks to be prototyped or to
+have no parameter list (`T f();`), the latter lowered as variadic
+(`Lower.declVariadic`). -/
+theorem decls_protoAt {fl vo : Bool} {ps : List Program} [Profiles ps] {R : Nat → List String} {us : List Lc.Unit} (h : LowersAt fl vo R ps us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
-      ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
-        Lower.sigOf? Target.x86_64_linux x.2.type fl = some d.sig ∧ d.variadic = x.2.type.variadic := by
+      ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
+        Lower.sigOf? Target.x86_64_linux x.2.type fl = some d.sig ∧ d.variadic = Lower.declVariadic x.2.type := by
   intro ds hds d hd hn
   obtain ⟨U, hU, rfl⟩ := List.mem_map.1 hds
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hU
-  rcases pw_getElem? (forall₂_of_mapM h) i with ⟨-, h2⟩ | ⟨P, U', h1, h2, hl⟩
+  rcases h.getElem? i with ⟨-, h2⟩ | ⟨P, U', h1, h2, hl⟩
   · rw [h2] at hi; cases hi
   · rw [h2] at hi; cases hi
     obtain ⟨-, ht, hu⟩ := lowerAt_ok hl
@@ -816,10 +952,15 @@ theorem decls_protoAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
       obtain ⟨rfl, hlk⟩ := hn
       have hlk' : f.linkage = .external := by revert hlk; cases f.linkage <;> decide
       simp only [Bool.and_eq_true] at hc
-      have hp := ht.funcs f hf
+      have hp := Frontend.Typed.checkAt_funcs ht f hf
       have hb : f.body = none := Option.isNone_iff_eq_none.1 hc.1
       rw [hb, hc.2] at hp
-      refine ⟨(i, f), ?_, by simpa using hp, hsig, rfl⟩
+      refine ⟨(i, f), ?_, by
+        simp only [Bool.or_eq_true, Bool.not_eq_true', Bool.and_eq_true, List.isEmpty_iff] at hp
+        rcases hp with (hp | hp) | ⟨hp, -⟩
+        · simp at hp
+        · exact .inl hp
+        · exact .inr hp, hsig, rfl⟩
       simp only [C.Linked.funDecls, C.Linked.unitsOf, List.mem_flatMap, List.mem_map, List.mem_filter]
       refine ⟨(i, P), ⟨(P, i), List.mk_mem_zipIdx_iff_getElem?.2 h1, rfl⟩, f, ⟨hf, ?_⟩, rfl⟩
       simp [C.symOf, hlk']
@@ -828,19 +969,19 @@ theorem decls_protoAt {fl : Bool} {ps : List Program} [Profiles ps] {us : List L
 
 theorem funcIn_of_funDefIn {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P d body true = .ok fn :=
-  funcIn_of_funDefInAt (fl := true) h hd
+    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body true = .ok fn :=
+  funcIn_of_funDefInAt (fl := true) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) hd
 
 theorem funDefIn_of_funcIn {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) {u : Nat}
     {sym : String} {fn : Lc.Func} (hf : Lc.funcIn us u sym = some fn) :
     ∃ P d body, ps[u]? = some P ∧ (srcL ps).funDefIn u sym = some (d, body) ∧
-      Lower.func Target.x86_64_linux P d body true = .ok fn :=
-  funDefIn_of_funcInAt (fl := true) h hf
+      Lower.func Target.x86_64_linux P.view d body true = .ok fn :=
+  funDefIn_of_funcInAt (fl := true) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) hf
 
 theorem decls_proto {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : ps.mapM lower = .ok us) (sym : String) :
     ∀ ds ∈ us.map (·.decls), ∀ d ∈ ds, d.name = { name := sym, internal := false } →
-      ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, x.2.type.prototyped = true ∧
-        Lower.sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = x.2.type.variadic :=
-  decls_protoAt (fl := true) h sym
+      ∃ x ∈ (srcL ps).funDecls ⟨none, sym⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
+        Lower.sigOf? Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = Lower.declVariadic x.2.type :=
+  decls_protoAt (fl := true) (lowersFrom_of_mapM (R := fun _ => []) (fun _ => rfl) h) sym
 
 end VerifiedCC.Proof.Lower

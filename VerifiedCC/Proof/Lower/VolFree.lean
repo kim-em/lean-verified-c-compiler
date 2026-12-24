@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.WellTyped.Func
 import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.IR.Instr.Sem
+import VerifiedCC.Proof.Lower.NoVol
 import VerifiedCC.C.ObjDefs
 
 /-!
@@ -16,32 +17,23 @@ an unused table entry's members, are not checked for volatile, while
 the incomplete-entry check, `Slice.checkIncomplete`, covers the whole
 table; a member selection, `s.m` or `p->m`, checks the containing
 structure's or union's layout, `checkMember`, and arithmetic on a
-pointer to a structure or union its pointee, `checkPtrComp`), so the objects the units allocate have no volatile ranges
-(`C.volRanges`), which `NoVol.lean` keeps along the C operations:
+pointer to a structure or union its pointee, `checkPtrComp`), so the
+objects the units allocate have no volatile bit (`C.TyNoVol`, of
+`C.VolatileAt`), which `NoVol.lean` keeps along the C operations:
 
 * `objsNoVol_of_lower`: the parameters and locals of every definition;
-* `novol_init_of`: every block of the startup memory (`IR.NoVolMem`),
-  for units that lower and link (`Linked.WF`), from a valid `InitMem`,
-  given that an incomplete entry of a unit's composite table has no
-  members (`hinc`). An object no unit defines takes the volatile ranges
-  of every declaration of it, used or not (`InitBlock.objEnv`), and the
-  intake checks only the used ones; an unused one is compatible with a
-  used one (`Linked.WF.sameObjType`), but `C.CompMatch` compares the
-  members of complete entries only, so an incomplete entry's members are
-  unconstrained by the link. `novol_init_of` takes the property that an
-  incomplete entry has no members as its premise `hinc`, and its caller
-  `correctAt` derives it from the intake (`Slice.checkIncomplete`,
-  `check_incompleteAt`).
+* `global_good`: a kept global has a `Good` type or, since c-2c admits
+  volatile objects of static storage duration, a volatile part
+  (`Admit.globals`; the startup memory's blocks are `DesigMem.volDeclOK_init`'s).
 
-The route: `volRanges` of a type `t` with `hasVolatile t = false` (its
-own and its array elements' qualifiers) whose structures and unions are
-in a set `G` closed under `heldComps`, whose entries' members `m` have
-`hasVolatile m.type = false`, is `[]` (the recursion into a member's
-structures is the closure, not `hasVolatile`) (`volRanges_nil`, through
-`volRangesWith_nil`, `compRanges_nil` and the memo's `compMemo_nil`).
-For the slice's own entries `G` is `GoodC` (from `Slice.compOk`,
-`deepAll_reach`); across units, the entries related by the link's
-relation to `GoodC` ones (`transfer_closed`).
+The route: a type `t` with `hasVolatile t = false` (its own and its
+array elements' qualifiers) whose structures and unions are in a set
+`G` closed under `heldComps`, whose entries' members `m` have
+`hasVolatile m.type = false`, has no volatile bit (`C.VolFree.noVolTy_nil`,
+by induction on `C.Sub`: the recursion into a member's structures is the
+closure, not `hasVolatile`). For the slice's own entries `G` is `GoodC`
+(from `Slice.compOk`, `deepAll_reach`); across units, the entries related
+by the link's relation to `GoodC` ones (`transfer_closed`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -51,209 +43,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 namespace VolFree
 
 open VerifiedCC.C
-
-/-! ### No volatile ranges -/
-
-/-- `hasVolatile` of an array type is `false` exactly when its own and its
-element type's are (an element's structures are not looked into). -/
-theorem hasVolatile_array {e : QualType} {n : ArrayLen} {q : Quals} {w : Option String}
-    (h : hasVolatile ⟨.array e n, q, w⟩ = false) : q.volatile = false ∧ hasVolatile e = false := by
-  simpa [hasVolatile] using h
-
-/-- A type `t` with `hasVolatile t = false` (its own and its array
-elements' qualifiers) whose top-level structures and unions `tab`
-gives `[]` (the memo's entries, which cover their members) has no
-volatile ranges, at any size. -/
-theorem volRangesWith_nil (T : Target) (cs : Array Composite) (tab : Nat → List (Nat × Nat)) :
-    ∀ (t : QualType) (size : Nat), hasVolatile t = false → (∀ c ∈ topComps t, tab c = []) →
-      volRangesWith T cs tab size t = []
-  | ⟨.array e len, q, w⟩, size, hv, ht => by
-    obtain ⟨hq, he⟩ := hasVolatile_array hv
-    have ht' : ∀ c ∈ topComps e, tab c = [] := fun c hc => ht c (by simpa [topComps] using hc)
-    rw [volRangesWith]
-    simp only [hq, Bool.false_eq_true, ite_false]
-    split
-    · rename_i sz _
-      split
-      · rfl
-      · rw [volRangesWith_nil T cs tab e sz he ht']; simp
-    · simp [he]
-  | ⟨.composite c, q, w⟩, size, hv, ht => by
-    have hq : q.volatile = false := by simpa [hasVolatile] using hv
-    simp [volRangesWith, hq, ht c (by simp [topComps])]
-  | ⟨.void, q, w⟩, _, hv, _ | ⟨.int _, q, w⟩, _, hv, _ | ⟨.enum _, q, w⟩, _, hv, _
-  | ⟨.float _, q, w⟩, _, hv, _ | ⟨.complex _, q, w⟩, _, hv, _ | ⟨.pointer _, q, w⟩, _, hv, _
-  | ⟨.function _, q, w⟩, _, hv, _ | ⟨.nullptr, q, w⟩, _, hv, _ | ⟨.atomic .., q, w⟩, _, hv, _ => by
-    have hq : q.volatile = false := by simpa [hasVolatile] using hv
-    simp [volRangesWith, hq]
-
-/-- Merging no ranges gives none. -/
-theorem mergeRanges_nil (n : Nat) : mergeRanges (n + 1) [] [] = [] := by simp [mergeRanges]
-
-/-- An entry whose members `m` have `hasVolatile m.type = false` (their
-own and array elements' qualifiers; a member's own structures are the
-memo's, `tab`) has no volatile ranges
-when `tab` is pointwise `[]` (every arm of `compRanges`, and both folds). -/
-theorem compRanges_nil (T : Target) (cs : Array Composite) {tab : Nat → List (Nat × Nat)}
-    (htab : ∀ c, tab c = []) {d : Composite} (hm : ∀ m ∈ d.members.toList, hasVolatile m.type = false) :
-    compRanges T cs tab d = [] := by
-  have hv : ∀ (m : Member) (n : Nat), m ∈ d.members.toList → volRangesWith T cs tab n m.type = [] :=
-    fun m n hm' => volRangesWith_nil T cs tab m.type n (hm m hm') (fun c _ => htab c)
-  have each : ∀ rs ∈ d.members.toList.map (fun m =>
-      if m.bitField.isNone then
-        match typeSize T cs m.type with
-        | some n => (volRangesWith T cs tab n m.type).map (shiftRange m.offset)
-        | none =>
-          match m.type with
-          | .mk (.array _ .incomplete) _ _ =>
-            (volRangesWith T cs tab (d.size - m.offset) m.type).map (shiftRange m.offset)
-          | _ => if hasVolatile m.type then [(m.offset, memberEnd d m.offset)] else []
-      else match m.bitField with
-        | some bf =>
-          if hasVolatile m.type ∧ 0 < bf.width ∧ m.name.isSome then
-            [(bf.unitOffset + bf.bitPos / 8, bf.unitOffset + (bf.bitPos + bf.width + 7) / 8)]
-          else []
-        | none => []), rs = [] := by
-    intro rs hrs
-    obtain ⟨m, hm', rfl⟩ := List.mem_map.1 hrs
-    have hmv := hm m hm'
-    split
-    · split
-      · rw [hv m _ hm']; rfl
-      · split
-        · rw [hv m _ hm']; rfl
-        · simp [hmv]
-    · split
-      · simp [hmv]
-      · rfl
-  unfold compRanges
-  simp only
-  split
-  · generalize hl : List.map _ _ = l at each
-    have : ∀ (l : List (List (Nat × Nat))) (acc : List (Nat × Nat)), acc = [] → (∀ rs ∈ l, rs = []) →
-        l.foldl (fun acc rs => mergeRanges (acc.length + rs.length + 1) acc rs) acc = [] := by
-      intro l
-      induction l with
-      | nil => intro acc h _; exact h
-      | cons x l ih =>
-        intro acc hacc hx
-        rw [List.foldl_cons]
-        apply ih _ _ (fun rs h => hx rs (List.mem_cons_of_mem _ h))
-        rw [hacc, hx x (List.mem_cons_self ..)]; rfl
-    exact this l [] rfl each
-  · generalize hl : List.map _ _ = l at each
-    have : l.flatten = [] := List.flatten_eq_nil_iff.2 each
-    rw [this]; rfl
-
-/-! ### The memo -/
-
-/-- Every value of the memo is `[]`. -/
-def AllNil {α : Type} : NatMap (List α) → Prop
-  | .nil => True
-  | .node v z o => (v = none ∨ v = some []) ∧ AllNil z ∧ AllNil o
-
-/-- A value found in an `AllNil` memo is `[]`. -/
-theorem getGo_nil {α : Type} : ∀ (fuel : Nat) {m : NatMap (List α)} (n : Nat) {a : List α}, AllNil m →
-    m.getGo fuel n = some a → a = []
-  | _, .nil, _, _, _, h => by simp [NatMap.getGo] at h
-  | 0, .node v z o, _, _, hm, h => by
-    simp only [NatMap.getGo] at h
-    rcases hm.1 with rfl | rfl
-    · cases h
-    · cases h; rfl
-  | fuel + 1, .node v z o, n, _, hm, h => by
-    simp only [NatMap.getGo] at h
-    split at h
-    · rcases hm.1 with rfl | rfl
-      · cases h
-      · cases h; rfl
-    · split at h
-      · exact getGo_nil fuel _ hm.2.1 h
-      · exact getGo_nil fuel _ hm.2.2 h
-
-/-- Inserting `[]` keeps the memo `AllNil`. -/
-theorem insertGo_nil {α : Type} : ∀ (fuel : Nat) (m : NatMap (List α)) (n : Nat), AllNil m →
-    AllNil (m.insertGo fuel n [])
-  | 0, .nil, _, _ => ⟨.inr rfl, trivial, trivial⟩
-  | 0, .node v z o, _, hm => ⟨.inr rfl, hm.2.1, hm.2.2⟩
-  | fuel + 1, .nil, n, _ => by
-    rw [NatMap.insertGo]
-    split
-    · exact ⟨.inr rfl, trivial, trivial⟩
-    · split
-      · exact ⟨.inl rfl, insertGo_nil fuel _ _ trivial, trivial⟩
-      · exact ⟨.inl rfl, trivial, insertGo_nil fuel _ _ trivial⟩
-  | fuel + 1, .node v z o, n, hm => by
-    rw [NatMap.insertGo]
-    split
-    · exact ⟨.inr rfl, hm.2.1, hm.2.2⟩
-    · split
-      · exact ⟨hm.1, insertGo_nil fuel _ _ hm.2.1, hm.2.2⟩
-      · exact ⟨hm.1, hm.2.1, insertGo_nil fuel _ _ hm.2.2⟩
-
-theorem get?_nil {α : Type} {m : NatMap (List α)} (hm : AllNil m) (n : Nat) : (m.get? n).getD [] = [] := by
-  cases h : m.get? n with
-  | none => rfl
-  | some a => exact getGo_nil _ _ hm h
-
-theorem insert_nil {α : Type} {m : NatMap (List α)} (hm : AllNil m) (n : Nat) : AllNil (m.insert n []) :=
-  insertGo_nil _ _ _ hm
-
-/-- **`compMemo` gives `[]`** from entries of a set `G` closed under
-`deps` on which `f` gives `[]` from values all `[]`: the fuel-out base
-and the default are `[]`, and every value the memo keeps is `[]`
-(`AllNil`), so the table `f` reads is pointwise `[]`. -/
-theorem compMemo_nil {α : Type} {cs : Array Composite} {deps : Composite → List Nat}
-    {f : Composite → (Nat → List α) → List α} (G : Nat → Prop)
-    (hG : ∀ c d, G c → cs[c]? = some d → (∀ c' ∈ deps d, G c') ∧ f d (fun _ => []) = []) :
-    ∀ (fuel c : Nat) (memo : NatMap (List α)), G c → AllNil memo →
-      (compMemo cs deps f (fun _ => []) [] fuel c memo).1 = [] ∧
-        AllNil (compMemo cs deps f (fun _ => []) [] fuel c memo).2
-  | 0, c, memo, _, hm => by
-    rw [compMemo]
-    split
-    · exact ⟨rfl, insert_nil hm _⟩
-    · exact ⟨rfl, hm⟩
-  | fuel + 1, c, memo, hc, hm => by
-    rw [compMemo]
-    split
-    · rename_i a ha
-      exact ⟨getGo_nil _ _ hm ha, hm⟩
-    · split
-      · exact ⟨rfl, hm⟩
-      · rename_i d hd
-        obtain ⟨hdeps, hf⟩ := hG c d hc hd
-        have hfold : ∀ (l : List Nat) (m : NatMap (List α)), (∀ c' ∈ l, G c') → AllNil m →
-            AllNil (l.foldl (fun m c' => (compMemo cs deps f (fun _ => []) [] fuel c' m).2) m) := by
-          intro l
-          induction l with
-          | nil => intro m _ hm; exact hm
-          | cons x l ih =>
-            intro m hl hm
-            rw [List.foldl_cons]
-            exact ih _ (fun c' h => hl c' (List.mem_cons_of_mem _ h))
-              (compMemo_nil G hG fuel x m (hl x (List.mem_cons_self ..)) hm).2
-        have hm' := hfold (deps d) memo hdeps hm
-        have htab : (fun c' => ((List.foldl (fun m c' => (compMemo cs deps f (fun _ => []) [] fuel c' m).2)
-            memo (deps d)).get? c').getD []) = fun _ => [] := funext fun c' => get?_nil hm' c'
-        simp only
-        rw [htab, hf]
-        exact ⟨rfl, insert_nil hm' _⟩
-
-/-- **No volatile ranges** for an object of type `t` with
-`hasVolatile t = false` whose structures and unions are in a set `G`
-closed under `heldComps` whose entries' members `m` have
-`hasVolatile m.type = false` (the closure handles the recursion)
-(`volRangesWith_nil`, `compRanges_nil`, `compMemo_nil`). -/
-theorem volRanges_nil {T : Target} {cs : Array Composite} (G : Nat → Prop)
-    (hG : ∀ c d, G c → cs[c]? = some d →
-      (∀ c' ∈ heldComps d, G c') ∧ ∀ m ∈ d.members.toList, hasVolatile m.type = false)
-    {t : QualType} (hv : hasVolatile t = false) (ht : ∀ c ∈ topComps t, G c) (size : Nat) :
-    volRanges T cs size t = [] := by
-  unfold volRanges
-  refine volRangesWith_nil T cs _ t size hv fun c hc => ?_
-  exact (compMemo_nil G (fun c d hc hd => ⟨(hG c d hc hd).1, compRanges_nil T cs (fun _ => rfl) (hG c d hc hd).2⟩)
-    _ c .nil (ht c hc) trivial).1
+open VerifiedCC.C.VolFree (hasVolatile_array hasVolatile_quals noVolTy_nil)
 
 /-! ### The slice's structures and unions -/
 
@@ -262,8 +52,8 @@ open VerifiedCC.Proof.WellTyped (Good Reach Edge deepAll_reach heldComp_ty hasVo
 
 /-- Entry `c` and every entry it holds by value, at any depth, are of
 the slice (`compShallowOk`; what `deepAll_reach` gives of `compOk`). -/
-def GoodC (cs : Array Composite) (c : Nat) : Prop :=
-  ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Frontend.Slice.compShallowOk cs d = true
+def GoodC (cs : Array Composite) (es : Array EnumInfo) (c : Nat) : Prop :=
+  ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Frontend.Slice.compShallowOk cs es d = true
 
 /-- `C.topComps` and the slice's `QualType.heldComp?` name the same
 entry, so a member's top-level entry is an `Edge`. -/
@@ -285,7 +75,7 @@ theorem heldComp_of_topComps : ∀ {t : QualType} {c : Nat}, c ∈ topComps t �
 (`memberOk`) has `hasVolatile = false`: its own and its array elements'
 qualifiers. A member's structures and unions are checked in turn by
 `GoodC`, not here. -/
-theorem shallow_members {cs : Array Composite} {d : Composite} (h : Frontend.Slice.compShallowOk cs d = true) :
+theorem shallow_members {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {d : Composite} (h : Frontend.Slice.compShallowOk cs es d = true) :
     ∀ m ∈ d.members.toList, hasVolatile m.type = false := by
   intro m hm
   simp only [Frontend.Slice.compShallowOk, Bool.and_eq_true, Array.all_eq_true'] at h
@@ -296,8 +86,8 @@ theorem shallow_members {cs : Array Composite} {d : Composite} (h : Frontend.Sli
 /-- `GoodC` is closed under `heldComps`, and its entries' immediate
 member types have `hasVolatile = false` (the closure covers the
 members' own structures and unions). -/
-theorem goodC_closed {cs : Array Composite} {c : Nat} {d : Composite} (hc : GoodC cs c) (hd : cs[c]? = some d) :
-    (∀ c' ∈ heldComps d, GoodC cs c') ∧ ∀ m ∈ d.members.toList, hasVolatile m.type = false := by
+theorem goodC_closed {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {c : Nat} {d : Composite} (hc : GoodC cs es c) (hd : cs[c]? = some d) :
+    (∀ c' ∈ heldComps d, GoodC cs es c') ∧ ∀ m ∈ d.members.toList, hasVolatile m.type = false := by
   obtain ⟨d', hd', hok⟩ := hc c (.refl c)
   rw [hd] at hd'; cases hd'
   refine ⟨fun c' hc' c'' hr => ?_, shallow_members hok⟩
@@ -305,25 +95,25 @@ theorem goodC_closed {cs : Array Composite} {c : Nat} {d : Composite} (hc : Good
   exact hc c'' (.step ⟨d, hd, m, hm, heldComp_of_topComps hmc⟩ hr)
 
 /-- The top-level entries of a `Good` type are `GoodC`. -/
-theorem good_topComps {cs : Array Composite} {t : QualType} (h : Good cs t) : ∀ c ∈ topComps t, GoodC cs c :=
+theorem good_topComps {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : QualType} (h : Good cs es t) : ∀ c ∈ topComps t, GoodC cs es c :=
   fun c hc => h.2 c (by rw [← heldComp_ty]; exact heldComp_of_topComps hc)
 
-/-- **An object of a `Good` type has no volatile ranges.** -/
-theorem volRanges_good {T : Target} {cs : Array Composite} {t : QualType} (h : Good cs t) (size : Nat) :
-    volRanges T cs size t = [] :=
-  volRanges_nil (GoodC cs) (fun _ _ hc hd => goodC_closed hc hd) h.1 (good_topComps h) size
+/-- **An object of a `Good` type has no volatile bit.** -/
+theorem noVolTy_good {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {t : QualType} (h : Good cs es t) : TyNoVol cs t :=
+  noVolTy_nil (GoodC cs es) (fun _ _ hc hd => goodC_closed hc hd) h.1 (good_topComps h)
 
 /-! ### The intake -/
 
 open Frontend Frontend.Slice
-open SliceCheck (rej_append isEmpty_append reject_ne foldl_empty foldl_empty' check_functionAt
-  checkFunction_factsAt)
+open SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne foldl_empty foldl_empty' check_functionAt
+  checkFunction_paramsAt)
 
-/-- An object type `checkObjTy` admits, at either flag, whose structures
-and unions `checkCompObj` admits, is `Good`. -/
-theorem good_of_checks {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {what what' : String} {q : QualType}
-    {al : Nat} (h1 : (checkObjTy loc what q fl).rejections.isEmpty = true)
-    (h2 : (checkCompObj cs loc' what' q al).rejections.isEmpty = true) : Good cs q := by
+/-- An object type without a volatile part that `checkObjTy` admits, at
+either flag, whose structures and unions `checkCompObj` admits, is
+`Good`. -/
+theorem good_of_checks {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {what what' : String} {q : QualType}
+    {al : Nat} (hv : hasVolatile q = false) (h1 : (checkObjTy loc what q fl).rejections.isEmpty = true)
+    (h2 : (checkCompObj cs es loc' what' q al).rejections.isEmpty = true) : Good cs es q := by
   unfold checkObjTy at h1
   cases ho : QualType.object? q with
   | some tn => exact (good_of_object ho).1
@@ -339,6 +129,23 @@ theorem good_of_checks {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {w
       · simp [reject_ne] at h2
     | none =>
       rw [hco] at h1
+      simp only at h1
+      split at h1
+      · -- A pointer of `sliceP?` alone holds no structure or union.
+        rename_i hsp
+        refine ⟨hv, fun c hc => ?_⟩
+        rcases Option.isSome_iff_exists.1 hsp with ⟨τ, hτ⟩
+        obtain ⟨t, qs, w⟩ := q
+        unfold QualType.sliceP? at hτ
+        split at hτ
+        · obtain ⟨t', qs', w', he, ht⟩ := Proof.Lower.sliceV_ty hτ
+          cases he
+          rcases Proof.Lower.ctype_sliceV ht with ⟨k, -, rfl, -⟩ | ⟨p, τ', rfl, -⟩ <;> cases hc
+        · obtain ⟨t', qs', w', he, -, ht⟩ := Proof.Lower.slice_ty hτ
+          cases he
+          rcases Proof.Lower.ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨p, τ', rfl, -⟩ <;> cases hc
+      split at h1
+      · simp [reject_ne] at h1
       cases fl with
       | false => simp [reject_ne] at h1
       | true =>
@@ -374,7 +181,7 @@ own and array elements' `volatile` agree with `b`'s, and its structures
 and unions are related by `R`. It says nothing of their members (an
 unqualified structure with a volatile member has `hasVolatile = false`
 at its outer type): `transfer_closed` supplies the members, and
-`volRanges_compat` the empty ranges. Precisely: `hasVolatile a = false`
+`noVolTy_compat` the absent volatile bits. Precisely: `hasVolatile a = false`
 if `hasVolatile b = false`, and `a`'s top structures and unions are
 related by `R` to `b`'s. -/
 theorem compat_transfer {R : Nat → Nat → Bool} {E : EnumCmp} : ∀ {a b : QualType},
@@ -444,11 +251,11 @@ theorem compMatch_members {R : Nat → Nat → Bool} {E : EnumCmp} {e₁ e₂ : 
 slice in unit `u₀`'s are closed under `heldComps`, with no volatile
 member, given that an incomplete entry of `u₁`'s has no members
 (`hinc`): `CompMatch` compares the members of complete entries only. -/
-theorem transfer_closed {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
+theorem transfer_closed {es : Array LeanCFrontend.Ast.EnumInfo} {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
     (hR : ∀ a b, R a b = true → ∃ c c', cs₁[a]? = some c ∧ cs₀[b]? = some c' ∧ CompMatch R E c c')
     (hinc : ∀ (c : Nat) (e : Composite), cs₁[c]? = some e → e.complete = false → e.members = #[]) :
-    ∀ c d, (∃ c', R c c' = true ∧ GoodC cs₀ c') → cs₁[c]? = some d →
-      (∀ c' ∈ heldComps d, ∃ c'', R c' c'' = true ∧ GoodC cs₀ c'') ∧
+    ∀ c d, (∃ c', R c c' = true ∧ GoodC cs₀ es c') → cs₁[c]? = some d →
+      (∀ c' ∈ heldComps d, ∃ c'', R c' c'' = true ∧ GoodC cs₀ es c'') ∧
         ∀ m ∈ d.members.toList, hasVolatile m.type = false := by
   intro c d ⟨c', hr, hg⟩ hd
   obtain ⟨e₁, e₂, h₁, h₂, hm⟩ := hR c c' hr
@@ -482,19 +289,18 @@ theorem transfer_closed {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Boo
       exact hv
 
 /-- **An object declared with a type compatible with a `Good` one has no
-volatile ranges** (`compat_transfer`, `transfer_closed`), given that the
+volatile bit** (`compat_transfer`, `transfer_closed`), given that the
 declaring table's incomplete entries list no members (`hinc`):
 `CompMatch` compares members only when both entries are complete
 (C17 6.2.7p1, 6.7.2.3p4), so an incomplete entry's members are not
 constrained by the match. -/
-theorem volRanges_compat {T : Target} {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
+theorem noVolTy_compat {es : Array LeanCFrontend.Ast.EnumInfo} {cs₁ cs₀ : Array Composite} {R : Nat → Nat → Bool} {E : EnumCmp}
     (hR : ∀ a b, R a b = true → ∃ c c', cs₁[a]? = some c ∧ cs₀[b]? = some c' ∧ CompMatch R E c c')
     (hinc : ∀ (c : Nat) (e : Composite), cs₁[c]? = some e → e.complete = false → e.members = #[])
     {a b : QualType} (hq : a.quals.volatile = b.quals.volatile) (ht : tyCompatIn R E a.ty b.ty = true)
-    (hb : Good cs₀ b) (size : Nat) : volRanges T cs₁ size a = [] := by
+    (hb : Good cs₀ es b) : TyNoVol cs₁ a := by
   obtain ⟨h1, h2⟩ := compat_transfer hq ht hb.1
-  refine volRanges_nil (fun c => ∃ c', R c c' = true ∧ GoodC cs₀ c') (transfer_closed hR hinc) h1
-    (fun c hc => ?_) size
+  refine noVolTy_nil (fun c => ∃ c', R c c' = true ∧ GoodC cs₀ es c') (transfer_closed hR hinc) h1 (fun c hc => ?_)
   obtain ⟨c', hc', hr⟩ := h2 c hc
   exact ⟨c', hr, good_topComps hb c' hc'⟩
 
@@ -503,14 +309,14 @@ theorem volRanges_compat {T : Target} {cs₁ cs₀ : Array Composite} {R : Nat �
 open SliceRefs
 
 /-- Each unit of a list that lowers lowers (`SliceFacts.lowerAt_unit`). -/
-theorem unit_lowers {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
-    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerAt fl P = .ok U := by
-  rcases pw_getElem? (forall₂_of_mapM hl) u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
+theorem unit_lowers {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerKAt fl (R u) P vo = .ok U := by
+  rcases hl.getElem? u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
   · rw [h1] at hP; cases hP
   · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
 
 /-- A unit that lowers is in the slice at the flag (`sourceCheckAt`). -/
-theorem inSlice_of_lowers {fl : Bool} {ps : List Program} {us : List Lc.Unit} (hl : ps.mapM (lowerAt fl) = .ok us)
+theorem inSlice_of_lowers {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) : InSliceAt fl P := by
   obtain ⟨U, hU⟩ := unit_lowers hl hP
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
@@ -518,51 +324,51 @@ theorem inSlice_of_lowers {fl : Bool} {ps : List Program} {us : List Lc.Unit} (h
 
 /-- The structure and union part of `Slice.checkAt fl`. -/
 theorem check_compsAt {fl : Bool} {p : Program} (h : InSliceAt fl p) :
-    (checkComps p (fun s => (defsOf fl p).refs.contains s) fl).rejections.isEmpty = true := by
+    (checkComps p (fun s => (defsOf fl p).refs.toList.contains s) fl).rejections.isEmpty = true := by
   unfold InSliceAt checkAt at h
   simp only [isEmpty_append] at h
-  exact h.1.1.2
+  exact h.1.1.1.1.1.2
 
 /-- `WellTyped.global_checked` at the flag `fl`: an object the unit
 defines, or declares and uses, passes `checkGlobal` and `compGlobal`. -/
 theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
     (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
-    (checkGlobal g fl).rejections.isEmpty = true ∧ (compGlobal p.composites p.functions g).rejections.isEmpty = true := by
+    (checkGlobal p.enums g fl).rejections.isEmpty = true ∧ (compGlobal p.composites p.enums p.functions g).rejections.isEmpty = true := by
   obtain ⟨hd, hdc⟩ := check_parts h
-  have hused : (g.status == .declaration) = true → (defsOf fl p).refs.contains g.symbol = true := by
+  have hused : (g.status == .declaration) = true → (defsOf fl p).refs.toList.contains g.symbol = true := by
     intro hdecl
     have hu : g.symbol ∈ C.usedSyms p := by
       simp only [Bool.or_eq_true, List.contains_iff_mem] at hc
       rcases hc with hc | hc
       · simp [bne, hdecl] at hc
       · exact hc
-    exact Array.contains_iff_mem.2 (used_refs h _ hu)
+    exact List.contains_iff_mem.2 (Array.mem_toList_iff.2 (used_refs h _ hu))
   constructor
   · by_cases hdecl : (g.status == .declaration) = true
     · unfold declsOf at hdc
       rw [rej_append, isEmpty_append] at hdc
       have hgs := hdc.1
-      rw [← Array.foldl_toList] at hgs
-      have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf fl p).refs.contains g.symbol
-        then (checkGlobal g fl).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+      have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf fl p).refs.toList.contains g.symbol
+        then (checkGlobal p.enums g fl).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       have hm : g.symbol ∈ (defsOf fl p).refs := by simpa using hused hdecl
       rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hdecl, hm]))] at this
       exact this
     · unfold defsOf at hd
-      rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hd
-      have hgs := hd.1.1
-      rw [← Array.foldl_toList] at hgs
-      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal g fl).rejections)
+      rw [rej_append, isEmpty_append] at hd
+      have hd := hd.1
+      unfold defs₀Of at hd
+      rw [rej_append, isEmpty_append] at hd
+      have hgs := hd.1
+      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal p.enums g fl).rejections)
         (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       simpa [hdecl] using this
   · have hcc := check_compsAt h
     unfold checkComps at hcc
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
     have hgs := hcc.1.1
-    rw [← Array.foldl_toList] at hgs
-    have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf fl p).refs.contains g.symbol
-      then (compGlobal p.composites p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
-    have hc' : (g.status != .declaration || (defsOf fl p).refs.contains g.symbol) = true := by
+    have := (foldl_empty _ (fun g => if g.status != .declaration || (defsOf fl p).refs.toList.contains g.symbol
+      then (compGlobal p.composites p.enums p.functions g).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+    have hc' : (g.status != .declaration || (defsOf fl p).refs.toList.contains g.symbol) = true := by
       by_cases hdecl : (g.status == .declaration) = true
       · have hm : g.symbol ∈ (defsOf fl p).refs := by simpa using hused hdecl
         simp [hm]
@@ -571,24 +377,31 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
     rw [ite_eq_left_of_eq_true _ _ (eq_true hc')] at this
     exact this
 
-/-- **A kept global of a unit in the slice has a `Good` type**
-(`global_checkedAt`, `good_of_checks`). -/
+/-- **A kept global of a unit in the slice has a `Good` type, or a
+volatile part** (`global_checkedAt`, `good_of_checks`; the volatile
+objects of the slice, `checkObjTyV`, since c-2c). -/
 theorem global_good {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : GlobalVar} (hg : g ∈ p.globals.toList)
-    (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) : Good p.composites g.type := by
+    (hc : (g.status != .declaration || (C.usedSyms p).contains g.symbol) = true) :
+    Good p.composites p.enums g.type ∨ hasVolatile g.type = true := by
   obtain ⟨h1, h2⟩ := global_checkedAt h hg hc
   unfold checkGlobal at h1
   simp only [rej_append, isEmpty_append] at h1
   unfold compGlobal at h2
   rw [rej_append, isEmpty_append] at h2
-  exact good_of_checks h1.1.1.1.1.1.1.1 h2.1
+  have h1 := h1.1.1.1.1.1.1.1
+  unfold checkObjTyV at h1
+  cases hv : hasVolatile g.type
+  · simp only [hv, Bool.false_eq_true, ↓reduceIte] at h1
+    exact .inl (good_of_checks hv h1 h2.1)
+  · exact .inr rfl
 
 /-- **The parameters and locals of a definition of a unit in the slice
 have `Good` types** (`checkLocal`, and `compFunction`'s `checkCompObj`). -/
 theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : FunctionDecl} {b : FunctionBody}
     (hd : d ∈ P.functions.toList) (hb : d.body = some b) :
-    ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, Good P.composites v.type := by
+    ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, Good P.composites P.enums v.type := by
   have hcf := check_functionAt hc hd (by simp [hb])
-  have hps := (checkFunction_factsAt hb hcf).2
+  have hps := checkFunction_paramsAt hb hcf
   have hls : ∀ v ∈ b.locals.toList, (checkLocal d.name v fl).rejections.isEmpty = true := by
     simp only [checkFunction, hb, rej_append, isEmpty_append] at hcf
     obtain ⟨-, ⟨⟨⟨⟨-, -⟩, hls⟩, -⟩, -⟩⟩ := hcf
@@ -598,13 +411,12 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
   unfold checkComps at hcc
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
   have hfs := hcc.1.2
-  rw [← Array.foldl_toList] at hfs
-  have hcomp := (foldl_empty _ (fun f => (compFunction P.composites P.functions f fl).rejections)
+  have hcomp := (foldl_empty _ (fun f => (compFunction P.composites P.enums P.functions f fl).rejections)
     (fun acc f => rej_append _ _) _ _ hfs).2 d hd
   unfold compFunction at hcomp
   simp only [hb, rej_append, isEmpty_append] at hcomp
   obtain ⟨⟨hvo, -⟩, -⟩ := hcomp
-  have hvo := (foldl_empty _ (fun v : LocalVar => (checkCompObj P.composites v.loc
+  have hvo := (foldl_empty _ (fun v : LocalVar => (checkCompObj P.composites P.enums v.loc
       s!"'{v.name}' in '{d.name}'" v.type v.align).rejections) (fun acc v => rej_append _ _) _ _ hvo).2
   intro v hv
   have hloc : (checkLocal d.name v fl).rejections.isEmpty = true := by
@@ -614,7 +426,11 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
     · exact hls v h
   unfold checkLocal at hloc
   simp only [rej_append, isEmpty_append] at hloc
-  exact good_of_checks hloc.1.2 (hvo v hv)
+  have h1 := hloc.1.2
+  split at h1
+  · simp [reject_append_ne] at h1
+  · rename_i hnv
+    exact good_of_checks (by simpa using hnv) h1 (hvo v hv)
 
 /-! ### Declarations of a symbol -/
 
@@ -661,11 +477,14 @@ theorem mem_funDecls {L : Linked} {u : Nat} {P : Program} (hP : L.units[u]? = so
   List.mem_flatMap.2 ⟨(u, P), mem_unitsOf hP _ _, List.mem_map.2 ⟨f, List.mem_filter.2 ⟨hf, decide_eq_true rfl⟩, rfl⟩⟩
 
 /-- **An object symbol of the link has a kept declaration**: one its unit
-defines, or declares and uses (`unitSyms`, from which `Linked.syms`
-comes; not a function's, `Linked.WF.oneKind`). -/
-theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms) (hne : L.objDecls s ≠ []) :
+defines, or declares and uses, or retains (`Linked.retained`)
+(`unitSyms`, from which `Linked.syms` comes; not a function's,
+`Linked.WF.oneKind`). -/
+theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms)
+    (hne : L.objDecls s ≠ []) :
     ∃ d₀ ∈ L.objDecls s, ∃ P, L.units[d₀.1]? = some P ∧ d₀.2 ∈ P.globals.toList ∧
-      (d₀.2.status != .declaration || (usedSyms P).contains d₀.2.symbol) = true := by
+      ((d₀.2.status != .declaration || (usedSyms P).contains d₀.2.symbol) = true ∨
+        (L.retained d₀.1).contains d₀.2.symbol = true) := by
   have hs' := hs
   unfold Linked.syms at hs'
   rw [Progress.mem_dedup] at hs'
@@ -675,6 +494,7 @@ theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms) (hne :
   rcases List.mem_append.1 hsu with h | h
   · obtain ⟨g, hg, rfl⟩ := List.mem_map.1 h
     obtain ⟨hgm, hk⟩ := List.mem_filter.1 hg
+    rw [Bool.or_eq_true] at hk
     exact ⟨(u, g), mem_objDecls hP hgm, P, hP, hgm, hk⟩
   · obtain ⟨f, hf, rfl⟩ := List.mem_map.1 h
     have hfm := (List.mem_filter.1 hf).1
@@ -685,78 +505,89 @@ theorem kept_decl {L : Linked} (hwf : L.WF) {s : Sym} (hs : s ∈ L.syms) (hne :
 
 end VolFree
 
+/-- **The facts of the retained declarations** (`C.Linked.retained`):
+each global a unit retains has a `Good` type, or a volatile part and a
+size, as `Admit.globals` and `Linked.WF.objTypes` give a kept one. It
+ranges over every entry of a unit's globals whose symbol the unit
+retains. For a definition or a used declaration, the intake's ordinary
+checks give these facts. For a declaration kept solely by retention,
+neither the intake's `Good` facts nor `WF.objTypes`' size check apply,
+so the facts are taken: the commons rewrite retains the declarations
+its common definitions become (docs/design/COMMONS.md, section 3).
+Carrying the original definitions' facts to every retained entry of the
+symbol relies on a unit having one entry per symbol
+(`Names.check`). -/
+def RetainedOK (L : C.Linked) : Prop :=
+  ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
+    (WellTyped.Good P.composites P.enums g.type ∨ C.hasVolatile g.type = true) ∧
+      (C.hasVolatile g.type = true → ∃ n, C.objSize L.target (L.comps u) (L.enums u) g.type.ty = some n)
+
+/-- **The retained declarations have `Good` types**: `Good` supplies
+`RetainedOK`'s first disjunct for each and makes its premise about a
+volatile part's size vacuous (`RetainedGood.ok`). A retained declaration
+of an incomplete structure type, which C17 6.2.5p22 permits, is not
+`Good`, volatile part or not. -/
+def RetainedGood (L : C.Linked) : Prop :=
+  ∀ (u : Nat) P, L.units[u]? = some P → ∀ g ∈ P.globals.toList, (L.retained u).contains g.symbol = true →
+    WellTyped.Good P.composites P.enums g.type
+
+/-- A link that retains nothing has `RetainedGood`. -/
+theorem RetainedGood.of_nil {L : C.Linked} (hr : L.retained = fun _ => []) : RetainedGood L := by
+  intro u P _ g _ hc
+  rw [hr] at hc; cases hc
+
+/-- `Good` types are `RetainedOK`'s first case, with no volatile part. -/
+theorem RetainedGood.ok {L : C.Linked} (h : RetainedGood L) : RetainedOK L := by
+  intro u P hP g hg hc
+  have hgood := h u P hP g hg hc
+  refine ⟨.inl hgood, fun hv => ?_⟩
+  rw [hgood.1] at hv; cases hv
+
+/-- A link that retains nothing has `RetainedOK`. -/
+theorem RetainedOK.of_nil {L : C.Linked} (hr : L.retained = fun _ => []) : RetainedOK L :=
+  (RetainedGood.of_nil hr).ok
+
 open VolFree in
 /-- **The objects of the definitions of units that lower have no
-volatile ranges**: their types are `Good` (`def_vars_good`, from
-`Slice.checkLocal` and `Slice.compFunction`), so `volRanges_good`. -/
-theorem objsNoVol_of_lower {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : ps.mapM (lowerAt fl) = .ok us) :
+volatile bit**: their types are `Good` (`def_vars_good`, from
+`Slice.checkLocal` and `Slice.compFunction`), so `noVolTy_good`. -/
+theorem objsNoVol_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : LowersAt fl vo (Profiles.retained ps) ps us) :
     ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
-      ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
-        C.volRanges Target.x86_64_linux ((srcL ps).comps u) n v.type = [] := by
-  intro u sym d body hd v hv n
+      ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
+        C.TyNoVol ((srcL ps).comps u) v.type := by
+  intro u sym d body hd v hv
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
   obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem (L := srcL ps) hP hd
   rw [CStep.comps_of_unit hP]
-  exact volRanges_good (def_vars_good (inSlice_of_lowers hl hP) hmem hb v hv) n
+  exact noVolTy_good (def_vars_good (inSlice_of_lowers hl hP) hmem hb v hv)
 
 open VolFree in
-/-- **The startup memory's blocks have empty volatile range lists**
-(`NoVolMem`), for units that lower and link (`Linked.WF`, which gives
-the compatibility of an object's declarations across units, C17
-6.2.7p2), from a valid startup memory (`InitMem`), given that every incomplete entry of the units' composite tables has no
-members (`hinc`, taken explicitly; `correctAt` derives it from the
-intake, `check_incompleteAt`). A function's block, a
-string literal's and the environment's own storage have none
-(`InitBlock`, `StrBlock`, `EnvStatic`); a unit's object is a kept global
-(`global_good`); an object no unit defines has the volatile ranges of
-every declaration, used or not, each compatible with a kept one
-(`kept_decl`, `Linked.WF.sameObjType`, `volRanges_compat`). -/
-theorem novol_init_of {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
-    (hl : ps.mapM (lowerAt fl) = .ok us) (hwf : (srcL ps).WF) (hm : C.InitMem (srcL ps) m₀)
-    (hinc : ∀ P ∈ ps, ∀ e ∈ P.composites.toList, e.complete = false → e.members = #[]) :
-    IR.NoVolMem m₀ := by
-  intro b blk hb
-  by_cases hs : b < (srcL ps).syms.length
-  · obtain ⟨blk', hb', hib, -⟩ := hm.blocks b _ (List.getElem?_eq_getElem hs)
-    rw [hb] at hb'; cases hb'
-    have hsym : (srcL ps).syms[b] ∈ (srcL ps).syms := List.getElem_mem hs
-    cases hib with
-    | fnUnit _ _ _ _ _ hv => exact hv
-    | fnEnv _ _ _ _ _ _ hv => exact hv
-    | @objUnit u g n bs _ hd _ _ _ _ _ _ _ hv =>
-      rw [hv]
-      have hmem : (u, g) ∈ (srcL ps).objDefs (srcL ps).syms[b] := by rw [hd]; exact List.mem_singleton_self _
-      obtain ⟨hdecl, hdef⟩ := List.mem_filter.1 (VerifiedCC.C.mem_keepFirstCommon hmem)
-      obtain ⟨P, hP, hg⟩ := objDecls_mem hdecl
-      rw [CStep.comps_of_unit hP]
-      exact volRanges_good (global_good (inSlice_of_lowers hl hP) hg (Bool.or_eq_true_iff.2 (.inl hdef))) _
-    | @objEnv u g _ hd0 _ _ _ _ _ _ _ _ hv =>
-      rw [hv]
-      obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := kept_decl hwf hsym (List.ne_nil_of_mem hd0)
-      have hgood : WellTyped.Good ((srcL ps).comps d₀.1) d₀.2.type := by
-        rw [CStep.comps_of_unit hP₀]; exact global_good (inSlice_of_lowers hl hP₀) hg₀ hk₀
-      rw [List.flatMap_eq_nil_iff]
-      intro d hd
-      obtain ⟨hcvr, R, hR, -, hty⟩ := hwf.sameObjType _ hsym d hd d₀ hd₀
-      obtain ⟨P₁, hP₁, -⟩ := objDecls_mem hd
-      have hq := congrArg Quals.volatile hcvr
-      refine volRanges_compat (a := d.2.type) (b := d₀.2.type) hR ?_ hq hty hgood _
-      intro c e hce hcomp
-      rw [CStep.comps_of_unit hP₁] at hce
-      exact hinc P₁ (List.mem_of_getElem? hP₁) e (Array.mem_toList_iff.2 (Array.mem_of_getElem? hce)) hcomp
-  · by_cases hss : b < (srcL ps).syms.length + (srcL ps).strs.length
-    · obtain ⟨i, rfl⟩ := Nat.exists_eq_add_of_le (Nat.le_of_not_lt hs)
-      have hlt : i < (srcL ps).strs.length := Nat.lt_of_add_lt_add_left hss
-      obtain ⟨blk', hb', hsb, -⟩ := hm.strs i _ (List.getElem?_eq_getElem hlt)
-      rw [hb] at hb'; cases hb'
-      exact hsb.volatile
-    by_cases hn : b < m₀.next
-    · obtain ⟨blk', hb', hst⟩ := hm.envStatic b (Nat.le_of_not_lt hss) hn
-      rw [hb] at hb'; cases hb'
-      exact hst.2.2.2.2.2.2.1
-    · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
+/-- **No subobject of a parameter or an automatic object of a unit that
+lowers is volatile** (`Progress.AutoNoVol`, `Progress.UnitsAt.noVolObj`):
+their types are `Good` (`def_vars_good`, from `Slice.checkLocal` and
+`Slice.compFunction`, at either flag of the floats slice and whatever
+the flag `vol` of the typing), and so is each
+subobject (`WellTyped.subobject_good`), whose qualifiers then have no
+`volatile` (`hasVolatile`). -/
+theorem autoNoVol_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InSliceAt fl P) :
+    Progress.AutoNoVol Target.x86_64_linux P := by
+  intro d hd b hb v hv path off sty hsub
+  exact C.VolFree.hasVolatile_quals (WellTyped.subobject_good path v.type (def_vars_good h hd hb v hv) hsub).1
 
+open VolFree in
+/-- So for every unit that lowers. -/
+theorem autoNoVol_of_lower {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
+    (hl : LowersAt fl vo R ps us) : ∀ P ∈ ps, Progress.AutoNoVol Target.x86_64_linux P := by
+  intro P hP
+  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
+  exact autoNoVol_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
+
+/-- And for a unit of the slice (`Intake`'s `InSlice`, the floats slice's
+flag pinned at `true`). -/
+theorem autoNoVol_of_inSlice {P : Program} (h : Frontend.Slice.InSlice P) :
+    Progress.AutoNoVol Target.x86_64_linux P :=
+  autoNoVol_of_inSliceAt (fl := true) h
 
 
 end VerifiedCC.Proof.Lower

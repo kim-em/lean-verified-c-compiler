@@ -19,7 +19,8 @@ Every case of each instruction maps to one rule of the C semantics
 access at its alignment), `ptrAdd` to `Mem.PtrAdd`, `ptrCmp` to
 `Mem.PtrEq`/`Mem.SameObj`, `ptrToInt` to `Mem.PtrToInt` (exposure),
 `intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrAddDyn` and `ptrDiffDyn`
-to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read at `aChunk`, C's chunk of the object), `ptrTruth` to `truth`, `copy` to
+to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `vaStart` and `vaEnd` to
+`Red.vaStart` and `Red.vaEnd`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read at `aChunk`, C's chunk of the object), `ptrTruth` to `truth`, `copy` to
 `Red.memcpy`, `call` to
 `CallStep` (internal or external, decided by the callee's block, as in
 the C semantics, so that linking makes calls internal without changing
@@ -93,8 +94,16 @@ inductive Instr where
   | ptrTruth (x : Temp .cint) (p : Expr .ptr)
   /-- `*d := *s` for `n` bytes (`__builtin_memcpy` with a constant size,
   C17 7.24.2.1): the bytes are copied as they are, pointer fragments and
-  indeterminate bytes included. -/
-  | copy (d s : Expr .ptr) (n : Nat)
+  indeterminate bytes included, except that each offset in `pad` (a
+  structure assignment's padding bytes, `C.PadStore`) is written as zero
+  instead. -/
+  | copy (d s : Expr .ptr) (n : Nat) (pad : List Nat)
+  /-- Expose the pointer fragments among the `n` bytes at `p`
+  (`C.Mem.ExposeFrags`): no byte changes. The lowering of a structure
+  result returned in memory runs it on the bytes it stored (Quake Q5 PR
+  C1b-ii-b), as `C.Step.retOutMem` exposes
+  the stored bytes before the return; the machine does nothing for it. -/
+  | exposeFrags (p : Expr .ptr) (n : Nat)
   /-- `dst := f(args)` with the call's signature. -/
   | call (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr)
   -- The floats slice (docs/design/FLOATS.md, F14): the floating
@@ -150,6 +159,16 @@ inductive Instr where
       (order : LeanCFrontend.Ast.MemOrder) (fn : Bool)
   /-- `atomic_thread_fence(order)` (C17 7.17.4.1; `C.AtomicStep.fence`). -/
   | afence (order : LeanCFrontend.Ast.MemOrder)
+  -- Varargs-defs PR 1b: the `va_list` operations `va_start` and `va_end`.
+  /-- `va_start(ap, parmN)` (C17 7.16.1.4; `C.Red.vaStart`), with `p` the
+  pointer to the `va_list` structure that the operand `ap` elaborates to:
+  the structure set from the activation's variadic frame (only a variadic
+  activation has one). -/
+  | vaStart (p : Expr .ptr)
+  /-- `va_end(ap)` (C17 7.16.1.3; `C.Red.vaEnd`), with `p` as for
+  `vaStart`: the structure ended. It needs no variadic frame (a function
+  may end a list it initialised with `va_copy`, 7.16.1p1). -/
+  | vaEnd (p : Expr .ptr)
   deriving Repr
 
 /-- The instruction is an atomic operation, which selection refuses
@@ -158,9 +177,17 @@ def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ => true
   | _ => false
 
+/-- The instruction is a varargs builtin (`vaStart`, `vaEnd`): since
+varargs-defs PR 1b-ii selection lowers each by its own fixed rule
+(`Rules.vaStartRule`, `vaEndRule`), and this tells them apart from the
+instructions tiled as ordinary ones. -/
+def Instr.isVa : Instr → Bool
+  | .vaStart _ | .vaEnd _ => true
+  | _ => false
+
 /-- The instruction is one of milestone 9's dynamic forms (`ptrAddDyn`,
-`ptrDiffDyn`), which the flat semantics and selection refuse until
-milestone 9's PRs 4a and 5 (docs/design/VLA.md section 10). -/
+`ptrDiffDyn`), which selection refuses until milestone 9's PR 5
+(docs/design/VLA.md section 10). -/
 def Instr.isDyn : Instr → Bool
   | .ptrAddDyn .. | .ptrDiffDyn .. => true
   | _ => false

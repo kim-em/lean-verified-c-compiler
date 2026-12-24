@@ -149,10 +149,10 @@ def IsFnPtr : CType → Prop
 
 /-- An access of a lowered scalar type, other than a function pointer,
 uses the chunk of the lowered type. -/
-theorem chunk_of_sty {T : Target} {q : QualType} {t : Sty} {c : C.Chunk} {al : Nat}
-    (hs : styOf? T q.ty = some t) (hf : ¬ IsFnPtr q.ty) (hnb : q.ty ≠ .int .bool) (ha : C.accessOf T q = some (c, al)) :
-    c = Cfg.chunkOf t ∧ C.alignOf T q.ty = some al := by
-  have hca : C.chunkOf T q.ty = some c ∧ C.alignOf T q.ty = some al := by
+theorem chunk_of_sty {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Sty} {c : C.Chunk} {al : Nat}
+    (hs : styOf? T q.ty = some t) (hf : ¬ IsFnPtr q.ty) (hnb : q.ty ≠ .int .bool) (ha : C.accessOf T es q = some (c, al)) :
+    c = Cfg.chunkOf t ∧ C.alignOf T es q.ty = some al := by
+  have hca : C.chunkOf T es q.ty = some c ∧ C.alignOf T es q.ty = some al := by
     simp only [C.accessOf] at ha
     split at ha
     · rename_i hc hal; cases ha; exact ⟨hc, hal⟩
@@ -172,7 +172,7 @@ theorem chunk_of_sty {T : Target} {q : QualType} {t : Sty} {c : C.Chunk} {al : N
             cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs
           rw [this] at hs
           cases hw : bitsOf (T.intWidth k) <;> simp [hw] at hs
-      have hc' : C.chunkOf T (.int k) = some (.int (T.intLayout k).size (T.isSigned k)) := by
+      have hc' : C.chunkOf T es (.int k) = some (.int (T.intLayout k).size (T.isSigned k)) := by
         cases k <;> first | exact absurd rfl hb | rfl | simp [styOf?] at hs
       rw [hc'] at hc; cases hc
       obtain ⟨-, -, rfl⟩ := styOf_int hs hb
@@ -186,9 +186,9 @@ theorem chunk_of_sty {T : Target} {q : QualType} {t : Sty} {c : C.Chunk} {al : N
 /-- An access of `_Bool`: the C semantics' `_Bool` chunk, one byte,
 which the lowering's unsigned byte reads and writes the same way but
 for the non-value representations (`ExprBool.lean`). -/
-theorem chunk_of_bool {T : Target} {q : QualType} {c : C.Chunk} {al : Nat}
-    (hq : q.ty = .int .bool) (ha : C.accessOf T q = some (c, al)) :
-    c = .bool ∧ C.alignOf T q.ty = some al := by
+theorem chunk_of_bool {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {c : C.Chunk} {al : Nat}
+    (hq : q.ty = .int .bool) (ha : C.accessOf T es q = some (c, al)) :
+    c = .bool ∧ C.alignOf T es q.ty = some al := by
   simp only [C.accessOf] at ha
   split at ha
   · rename_i hc hal; cases ha; rw [hq] at hc; exact ⟨by simpa [C.chunkOf] using hc.symm, hal⟩
@@ -199,35 +199,51 @@ theorem chunk_of_bool {T : Target} {q : QualType} {c : C.Chunk} {al : Nat}
 /-- The C chunk of an access at a lowered scalar type: the type's
 chunk, or, for a `_Bool`, the C semantics' `_Bool` chunk, which the
 unsigned byte the type is lowered to writes the same way and reads the
-same way where C reads it at all. -/
-def ChunkR (c : C.Chunk) (t : Sty) : Prop := c = Cfg.chunkOf t ∨ (c = .bool ∧ t = .int .b8 false)
+same way where C reads it at all; or, for a pointer to a function, the
+C semantics' `fnPtr` chunk, which the lowered pointer writes the same
+way and reads as a marked `load` (`readKind`, `IR.fnChunk`). -/
+def ChunkR (c : C.Chunk) (t : Sty) : Prop :=
+  c = Cfg.chunkOf t ∨ (c = .bool ∧ t = .int .b8 false) ∨ (c = .fnPtr ∧ t = .ptr)
 
 theorem ChunkR.refl (t : Sty) : ChunkR (Cfg.chunkOf t) t := .inl rfl
 
-theorem ChunkR.eq {c : C.Chunk} {t : Sty} (h : ChunkR c t) (ht : t ≠ .int .b8 false) : c = Cfg.chunkOf t :=
-  h.resolve_right fun h' => ht h'.2
+theorem ChunkR.eq {c : C.Chunk} {t : Sty} (h : ChunkR c t) (ht : t ≠ .int .b8 false) (hc : c ≠ .fnPtr) :
+    c = Cfg.chunkOf t := by
+  rcases h with h | ⟨-, h⟩ | ⟨h, -⟩
+  · exact h
+  · exact absurd h ht
+  · exact absurd h hc
 
 theorem ChunkR.size {c : C.Chunk} {t : Sty} (h : ChunkR c t) : c.size = (Cfg.chunkOf t).size := by
-  rcases h with rfl | ⟨rfl, rfl⟩ <;> rfl
+  rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
 
 theorem encode_bool (v : C.Val) : C.Mem.encode .bool v = C.Mem.encode (.int 1 false) v := by
   cases v <;> rfl
 
+theorem encode_fnPtr (v : C.Val) : C.Mem.encode .fnPtr v = C.Mem.encode .ptr v := by
+  cases v <;> rfl
+
 theorem ChunkR.store_iff {c : C.Chunk} {t : Sty} (h : ChunkR c t) {m m' : C.Mem} {al p v b off} :
     m.Store c al p v b off m' ↔ m.Store (Cfg.chunkOf t) al p v b off m' := by
-  rcases h with rfl | ⟨rfl, rfl⟩
+  rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact Iff.rfl
   · constructor
     · rintro ⟨hr, hb, hw, he⟩; exact ⟨hr, hb, hw, (encode_bool v).symm.trans he⟩
     · rintro ⟨hr, hb, hw, he⟩; exact ⟨hr, hb, hw, (encode_bool v).trans he⟩
+  · constructor
+    · rintro ⟨hr, hb, hw, he⟩; exact ⟨hr, hb, hw, (encode_fnPtr v).symm.trans he⟩
+    · rintro ⟨hr, hb, hw, he⟩; exact ⟨hr, hb, hw, (encode_fnPtr v).trans he⟩
 
 theorem ChunkR.init_iff {c : C.Chunk} {t : Sty} (h : ChunkR c t) {m m' : C.Mem} {al p v b off} :
     m.Initialise c al p v b off m' ↔ m.Initialise (Cfg.chunkOf t) al p v b off m' := by
-  rcases h with rfl | ⟨rfl, rfl⟩
+  rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact Iff.rfl
   · constructor
     · rintro ⟨hr, hb, he⟩; exact ⟨hr, hb, (encode_bool v).symm.trans he⟩
     · rintro ⟨hr, hb, he⟩; exact ⟨hr, hb, (encode_bool v).trans he⟩
+  · constructor
+    · rintro ⟨hr, hb, he⟩; exact ⟨hr, hb, (encode_fnPtr v).symm.trans he⟩
+    · rintro ⟨hr, hb, he⟩; exact ⟨hr, hb, (encode_fnPtr v).trans he⟩
 
 theorem intOfBytes_byte (v : BitVec 8) : C.intOfBytes false [v] = v.toNat := by
   simp [C.intOfBytes, C.natOfBytes]
@@ -241,28 +257,39 @@ theorem decode_bool_int {m m' : C.Mem} {bs : List C.AByte} {v : C.Val} (h : C.Me
     rwa [intOfBytes_byte] at this
   | indet h₁ h₂ he hi => exact .indet (by simp) (by simp) he hi
 
+theorem intBytes_single {m : C.Mem} {x : C.AByte} {ints : List (BitVec 8)} (h : m.intBytes [x] = some ints) :
+    ∃ y, ints = [y] := by
+  unfold C.Mem.intBytes at h
+  cases hx : m.intByte x <;> simp [hx] at h
+  exact ⟨_, h.symm⟩
+
+theorem load_bool_val {m m' : C.Mem} {al p b off} {v : C.Val} (h : m.Load .bool al p b off m' v) :
+    v = .undef ∨ ∃ y : BitVec 8, v = .int y.toNat ∧ y.toNat ≤ 1 := by
+  cases h with
+  | mk _ _ hd =>
+    cases hd with
+    | bool _ _ hle => exact .inr ⟨_, rfl, hle⟩
+    | indet => exact .inl rfl
+
 theorem load_bool_int {m m' : C.Mem} {al p b off} {v : C.Val} (h : m.Load .bool al p b off m' v) :
     m.Load (.int 1 false) al p b off m' v := by
   cases h with
   | mk hr hb hd => exact .mk hr hb (decode_bool_int hd)
 
-/-- A load at the C chunk is one at the lowered type's. -/
-theorem ChunkR.load {c : C.Chunk} {t : Sty} (h : ChunkR c t) {m m' : C.Mem} {al p b off} {v : C.Val}
-    (hl : m.Load c al p b off m' v) : m.Load (Cfg.chunkOf t) al p b off m' v := by
-  rcases h with rfl | ⟨rfl, rfl⟩
-  · exact hl
-  · exact load_bool_int hl
-
 /-- The C read of an lvalue of type `q` at chunk `c` is the step of its
 lowered `load` at `t` (`readKind_loadAt`; a `_Bool`'s read is no
-character read, and is `ChunkR.load`'s). -/
-theorem ChunkR.loadAt {T : Target} {q : QualType} {c : C.Chunk} {t : Sty} {al' : Nat} (hacc : C.accessOf T q = some (c, al'))
+character read, and reads as the unsigned byte's; a pointer to a
+function's is the marked `load`'s, at `IR.fnChunk`). -/
+theorem ChunkR.loadAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {c : C.Chunk} {t : Sty} {al' : Nat} (hacc : C.accessOf T es q = some (c, al'))
     (h : ChunkR c t) {m m' : C.Mem} {al p b off} {v : C.Val}
-    (hl : m.LoadV c al p b off m' v) : IR.LoadAt (readKind T q) m (Cfg.chunkOf t) al p b off m' v := by
-  rcases h with rfl | ⟨rfl, rfl⟩
+    (hl : m.LoadV c al p b off m' v) : IR.LoadAt (readKind T es q) m (Cfg.chunkOf t) al p b off m' v := by
+  rcases h with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact readKind_loadAt hacc hl
-  · have hf : readKind T q = .plain := by unfold readKind; rw [hacc]
+  · have hf : readKind T es q = .plain := by unfold readKind; rw [hacc]; rfl
     rw [hf]
-    exact load_bool_int (hl.load_of_nonChar (by intro _ e; cases e))
+    exact load_bool_int (hl.load_of_nonPick rfl)
+  · have hf : readKind T es q = .fnPtr := by unfold readKind; rw [hacc]
+    rw [hf]
+    exact hl
 
 end VerifiedCC.Proof.Lower

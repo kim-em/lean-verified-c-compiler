@@ -113,11 +113,11 @@ theorem x_live (m : Mem) (h : m.blocks 0 = some (xBlk true)) : m.isLiveObject 0 
 /-- **`<` and `<=` on the two boundary ambiguities**: 0 and 1, and the
 memory links them; **every** step of each is that one. -/
 theorem boundary_rel (c : Nat → AByte) :
-    Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (M2 c) (.val (.int 0) []) ((M2 c).link 0 1) ∧
-      Red ctxA (cmpR .le (.amb 2 0 0) (.amb 2 0 1)) (M2 c) (.val (.int 1) []) ((M2 c).link 0 1) ∧
-      (∀ r' m', Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (M2 c) r' m' →
+    Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (M2 c) (.val (.int 0) []) ((M2 c).link 0 1) ∧
+      Red ctxA (cmpR .le (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (M2 c) (.val (.int 1) []) ((M2 c).link 0 1) ∧
+      (∀ r' m', Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (M2 c) r' m' →
         r' = .val (.int 0) [] ∧ m' = (M2 c).link 0 1) ∧
-      ∀ r' m', Red ctxA (cmpR .le (.amb 2 0 0) (.amb 2 0 1)) (M2 c) r' m' →
+      ∀ r' m', Red ctxA (cmpR .le (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (M2 c) r' m' →
         r' = .val (.int 1) [] ∧ m' = (M2 c).link 0 1 := by
   have hs := (sameObj_distinct_amb (M2 c) 2 0 0 1 (by decide) rfl rfl (x_live _ rfl)).1
   refine ⟨.ptrRel (o₁ := 0) (o₂ := 0) (Or.inl rfl) noConflict_nil2 hs,
@@ -135,8 +135,8 @@ theorem boundary_rel (c : Nat → AByte) :
     exact ⟨rfl, rfl⟩
 
 theorem boundary_diff (c : Nat → AByte) :
-    Red ctxA (subR (.amb 2 0 0) (.amb 2 0 1)) (M2 c) (.val (.int 0) []) ((M2 c).link 0 1) ∧
-      ∀ r' m', Red ctxA (subR (.amb 2 0 0) (.amb 2 0 1)) (M2 c) r' m' →
+    Red ctxA (subR (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (M2 c) (.val (.int 0) []) ((M2 c).link 0 1) ∧
+      ∀ r' m', Red ctxA (subR (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (M2 c) r' m' →
         r' = .val (.int 0) [] ∧ m' = (M2 c).link 0 1 := by
   have h := sameObj_distinct_amb (M2 c) 2 0 0 1 (by decide) rfl rfl (x_live _ rfl)
   refine ⟨.ptrDiff (k := .long) (sz := 4) (o₁ := 0) (o₂ := 0) noConflict_nil2 h.1 (by decide) (by decide) rfl
@@ -154,14 +154,14 @@ values is 1, and keeps both identifiers apart (no link, no choice).
 candidates apart; under either common interpretation the two are equal
 (6.5.9p6). -/
 theorem boundary_eq_no_link (c : Nat → AByte) :
-    (∃ m', Red ctxA (cmpR .eq (.amb 2 0 0) (.amb 2 0 1)) (M2 c) (.val (.int 1) []) m') ∧
-      ∀ r' m', Red ctxA (cmpR .eq (.amb 2 0 0) (.amb 2 0 1)) (M2 c) r' m' →
+    (∃ m', Red ctxA (cmpR .eq (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (M2 c) (.val (.int 1) []) m') ∧
+      ∀ r' m', Red ctxA (cmpR .eq (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (M2 c) r' m' →
         r' = .val (.int 1) [] ∧ m'.ambRep = id ∧ m'.choiceOf 0 = none ∧ m'.choiceOf 1 = none := by
-  have h0 : (M2 c).norm (.amb 2 0 0) = .amb 2 0 0 := rfl
-  have h1 : (M2 c).norm (.amb 2 0 1) = .amb 2 0 1 := rfl
+  have h0 : (M2 c).norm (.amb 2 0 0 .whole) = .amb 2 0 0 .whole := rfl
+  have h1 : (M2 c).norm (.amb 2 0 1 .whole) = .amb 2 0 1 .whole := rfl
   refine ⟨⟨_, Red.ptrEq (X := ctxA) (o := .eq) (a := pE) (b := pE) (fe := false) (ty := intTy)
-      (p := .amb 2 0 0) (q := .amb 2 0 1) (f₁ := []) (f₂ := []) (m := M2 c) (r := true) (Or.inl rfl) noConflict_nil2
-      (show (M2 c).PtrEq (.amb 2 0 0) (.amb 2 0 1) (0x1000 == 0x1000) from
+      (p := .amb 2 0 0 .whole) (q := .amb 2 0 1 .whole) (f₁ := []) (f₂ := []) (m := M2 c) (r := true) (Or.inl rfl) noConflict_nil2
+      (show (M2 c).PtrEq (.amb 2 0 0 .whole) (.amb 2 0 1 .whole) (0x1000 == 0x1000) from
         .known ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩ (by simp) rfl rfl)⟩, fun r' m' hr => ?_⟩
   cases hr with
   | vmStride hk => simp_all [vmStride]
@@ -184,7 +184,7 @@ def wP : Touch := { write := true, blk := 1, off := 0, size := 8, byCall := fals
 def rP : Touch := { wP with write := false }
 
 theorem conflict_wr : ¬ NoConflict [[wP], [rP]] := fun h =>
-  h 0 1 _ _ (by decide) rfl rfl ⟨wP, by simp, rP, by simp, by simp [Touch.Same, wP, rP], by simp [wP]⟩
+  h 0 1 _ _ (by decide) rfl rfl ⟨wP, by simp, rP, by simp, by simp [Touch.Same, TouchKind.isOpaque, wP, rP], by simp [wP]⟩
 
 theorem noConflict_rr : NoConflict [[rP], [rP]] := by
   have hf : ∀ (k : Nat) (f : Footprint), ([[rP], [rP]] : List Footprint)[k]? = some f → f = [rP] := by
@@ -206,8 +206,8 @@ operand; the touch an actual reload appends through `Red.load` can differ,
 `repr` for `*slot`, and `slot`'s own read besides), `<` has a step to 0
 and `<=` to 1, the footprints kept, and the pair linked. -/
 theorem boundary_rel_reads (c : Nat → AByte) :
-    Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1) [rP] [rP]) (M2 c) (.val (.int 0) [rP, rP]) ((M2 c).link 0 1) ∧
-      Red ctxA (cmpR .le (.amb 2 0 0) (.amb 2 0 1) [rP] [rP]) (M2 c) (.val (.int 1) [rP, rP])
+    Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole) [rP] [rP]) (M2 c) (.val (.int 0) [rP, rP]) ((M2 c).link 0 1) ∧
+      Red ctxA (cmpR .le (.amb 2 0 0 .whole) (.amb 2 0 1 .whole) [rP] [rP]) (M2 c) (.val (.int 1) [rP, rP])
         ((M2 c).link 0 1) := by
   have hs := (sameObj_distinct_amb (M2 c) 2 0 0 1 (by decide) rfl rfl (x_live _ rfl)).1
   exact ⟨.ptrRel (o₁ := 0) (o₂ := 0) (Or.inl rfl) noConflict_rr hs,
@@ -217,8 +217,8 @@ theorem boundary_rel_reads (c : Nat → AByte) :
 operands' evaluations writing and reading `p`'s slot, unsequenced, the
 same pair has no step of `<` or `-`, so nothing is linked. -/
 theorem boundary_conflict_none (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1) [wP] [rP]) (M2 c) r' m' ∧
-      ¬ Red ctxA (subR (.amb 2 0 0) (.amb 2 0 1) [wP] [rP]) (M2 c) r' m' := by
+    ¬ Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole) [wP] [rP]) (M2 c) r' m' ∧
+      ¬ Red ctxA (subR (.amb 2 0 0 .whole) (.amb 2 0 1 .whole) [wP] [rP]) (M2 c) r' m' := by
   constructor <;> intro h
   · cases h with
     | vmStride hk => simp_all [vmStride]
@@ -237,7 +237,7 @@ theorem boundary_conflict_none (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
 first picked `x` (a load commits the upper block, `boundary_deref`), and
 a use of the second picked `y` (`q - 1` commits the lower,
 `link_sub_then_load`). -/
-abbrev MO (c : Nat → AByte) : Mem := ((M2 c).commit (.amb 2 0 0) true).commit (.amb 2 0 1) false
+abbrev MO (c : Nat → AByte) : Mem := ((M2 c).commit (.amb 2 0 0 .whole) true).commit (.amb 2 0 1 .whole) false
 
 /-- **Committed apart, they are in different objects**: the first is `&x`,
 the second one past `y`; `<` and `-` have no step (6.5.8p5, 6.5.6p9),
@@ -245,19 +245,19 @@ while `==` is 1, the two addresses being equal (`Mem.PtrEq.known`; 6.5.9p6
 for one past `y` and the start of `x` adjacent to it, with 6.5.9p7 for
 the standalone `int` `x` as an array of one element). -/
 theorem committed_apart (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
-    (MO c).norm (.amb 2 0 0) = .blk 0 0 ∧ (MO c).norm (.amb 2 0 1) = .blk 2 16 ∧
-      ¬ Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (MO c) r' m' ∧
-      ¬ Red ctxA (subR (.amb 2 0 0) (.amb 2 0 1)) (MO c) r' m' ∧
-      ∃ m'', Red ctxA (cmpR .eq (.amb 2 0 0) (.amb 2 0 1)) (MO c) (.val (.int 1) []) m'' := by
-  have h0 : (MO c).norm (.amb 2 0 0) = .blk 0 0 := by simp [Mem.commit, Mem.choiceOf, Mem.norm, M2, qm]
-  have h1 : (MO c).norm (.amb 2 0 1) = .blk 2 16 := by
+    (MO c).norm (.amb 2 0 0 .whole) = .blk 0 0 .whole ∧ (MO c).norm (.amb 2 0 1 .whole) = .blk 2 16 .whole ∧
+      ¬ Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (MO c) r' m' ∧
+      ¬ Red ctxA (subR (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (MO c) r' m' ∧
+      ∃ m'', Red ctxA (cmpR .eq (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (MO c) (.val (.int 1) []) m'' := by
+  have h0 : (MO c).norm (.amb 2 0 0 .whole) = .blk 0 0 .whole := by simp [Mem.commit, Mem.choiceOf, Mem.norm, M2, qm]
+  have h1 : (MO c).norm (.amb 2 0 1 .whole) = .blk 2 16 .whole := by
     simp [Mem.commit, Mem.choiceOf, Mem.norm, Mem.blockSize, M2, qm, yBlk]
   refine ⟨h0, h1, fun h => ?_, fun h => ?_, ⟨_, Red.ptrEq (X := ctxA) (o := .eq) (a := pE) (b := pE) (fe := false)
-      (ty := intTy) (p := .amb 2 0 0) (q := .amb 2 0 1) (f₁ := []) (f₂ := []) (m := MO c) (r := true) (Or.inl rfl)
+      (ty := intTy) (p := .amb 2 0 0 .whole) (q := .amb 2 0 1 .whole) (f₁ := []) (f₂ := []) (m := MO c) (r := true) (Or.inl rfl)
       noConflict_nil2 (by
         rw [h0, h1]
         exact .known (a₁ := 0x1000) (a₂ := 0x1000) ⟨_, rfl, rfl⟩ ⟨_, rfl, rfl⟩
-          (by rintro b o₁ o₂ ⟨h₁, h₂⟩; cases h₁; cases h₂)
+          (by rintro b o₁ o₂ _ _ ⟨h₁, h₂⟩; cases h₁; cases h₂)
           (by simp [Mem.ptrAddr, Mem.commit, Mem.choiceOf, M2, qm, xBlk])
           (by simp [Mem.ptrAddr, Mem.commit, Mem.choiceOf, M2, qm, yBlk]))⟩⟩
   · cases h with
@@ -276,14 +276,14 @@ theorem committed_apart (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
 /-! ### Uses after the link -/
 
 /-- **A load through the second picks `x` for the first**: the load
-through `.amb 2 0 1`, whose representative after `link 0 1` is 0, reads
+through `.amb 2 0 1 .whole`, whose representative after `link 0 1` is 0, reads
 `x` and records the choice for the class, so the first normalises to
 `&x` and the first minus one element has no step (6.5.6p8). -/
 theorem link_load_then_sub (c : Nat → AByte) (r' : RExpr) (m'' : Mem) :
-    ((M2 c).link 0 1).Load (.int 4 true) 4 (.amb 2 0 1) 0 0
-      (((M2 c).link 0 1).commit (.amb 2 0 1) true) (.int 0) ∧
-      (((M2 c).link 0 1).commit (.amb 2 0 1) true).norm (.amb 2 0 0) = .blk 0 0 ∧
-      ¬ Red ctxA (decR (.amb 2 0 0) 1) (((M2 c).link 0 1).commit (.amb 2 0 1) true) r' m'' := by
+    ((M2 c).link 0 1).Load (.int 4 true) 4 (.amb 2 0 1 .whole) 0 0
+      (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true) (.int 0) ∧
+      (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true).norm (.amb 2 0 0 .whole) = .blk 0 0 .whole ∧
+      ¬ Red ctxA (decR (.amb 2 0 0 .whole) 1) (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true) r' m'' := by
   refine ⟨.mk (.amb rfl rfl rfl (by decide) (x_aligned _ true rfl)) rfl
     (.int (ints := [0, 0, 0, 0])
       (.other (fun _ _ h => by cases h) <| .other (fun _ _ h => by cases h) <|
@@ -298,17 +298,17 @@ theorem link_load_then_sub (c : Nat → AByte) (r' : RExpr) (m'' : Mem) :
     | blk _ _ _ _ h0 => exact absurd h0 (by decide)
 
 /-- **A subtraction from the second picks `y` for the first**: `q - 1`
-through `.amb 2 0 1` is the last element of `y` and records the lower
+through `.amb 2 0 1 .whole` is the last element of `y` and records the lower
 choice for the class, so the first normalises to one past `y` and a
 load through it has no step (6.5.3.2p4). -/
 theorem link_sub_then_load (c : Nat → AByte) (b : BlockId) (off : Nat) (m'' : Mem) (v : Val) :
-    Red ctxA (decR (.amb 2 0 1) 1) ((M2 c).link 0 1) (.val (.ptr (.blk 2 12)) [])
-      (((M2 c).link 0 1).commit (.amb 2 0 1) false) ∧
-      (((M2 c).link 0 1).commit (.amb 2 0 1) false).norm (.amb 2 0 0) = .blk 2 16 ∧
-      ¬ (((M2 c).link 0 1).commit (.amb 2 0 1) false).Load (.int 4 true) 4 (.amb 2 0 0) b off m'' v := by
+    Red ctxA (decR (.amb 2 0 1 .whole) 1) ((M2 c).link 0 1) (.val (.ptr (.blk 2 12 .whole)) [])
+      (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) false) ∧
+      (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) false).norm (.amb 2 0 0 .whole) = .blk 2 16 .whole ∧
+      ¬ (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) false).Load (.int 4 true) 4 (.amb 2 0 0 .whole) b off m'' v := by
   refine ⟨?_, by simp [Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, Mem.blockSize, M2, qm, yBlk], ?_⟩
   · have := Red.ptrAdd (X := ctxA) (a := pE) (i := ex (.intConst 1)) (sz := 4) (sub := true) (ty := intPtrQT)
-      (p := .amb 2 0 1) (n := 1) (f₁ := []) (f₂ := []) (m := (M2 c).link 0 1) (p' := .blk 2 12) noConflict_nil2
+      (p := .amb 2 0 1 .whole) (n := 1) (f₁ := []) (f₂ := []) (m := (M2 c).link 0 1) (p' := .blk 2 12 .whole) noConflict_nil2
       (by
         simp only [Mem.link, Mem.choiceOf, Mem.norm, M2, qm]
         exact .ambDown (blk := yBlk) rfl rfl (by decide) (by decide))
@@ -324,8 +324,8 @@ recorded through 2 is read through 0 and through 1. -/
 theorem link_merges_class (m : Mem) (hm : m.ambRep = fun k => if k = 2 then 0 else k)
     (h1 : m.ambChoice 1 = none) :
     (m.link 1 0).ambRep 0 = 1 ∧ (m.link 1 0).ambRep 2 = 1 ∧
-      ((m.link 1 0).commit (.amb 2 0 2) true).choiceOf 0 = some true ∧
-      ((m.link 1 0).commit (.amb 2 0 2) true).choiceOf 1 = some true := by
+      ((m.link 1 0).commit (.amb 2 0 2 .whole) true).choiceOf 0 = some true ∧
+      ((m.link 1 0).commit (.amb 2 0 2 .whole) true).choiceOf 1 = some true := by
   simp [Mem.link, Mem.commit, Mem.choiceOf, hm, h1]
 
 /-! ### Two ambiguities sharing one candidate -/
@@ -342,30 +342,30 @@ reduction tests. -/
 def tmL (ch : Nat → Option Bool) : Mem :=
   { blocks := fun b => if b = 0 then some (xBlk true) else if b = 2 then some yBlk
       else if b = 3 then some zBlk else none,
-    next := 4, clock := 4, retMasks := [], ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
+    next := 4, clock := 4, retMasks := [], handoffViews := [], ambNext := 4, ambChoice := ch, vaSlots := fun _ _ => none,
     ambRep := fun k => if k = 2 then 0 else if k = 3 then 1 else k, vaLive := fun _ _ => false }
 
-/-- **Every** relation of the start of `x` (`.amb 2 0 2`) and one past it
-(`.amb 0 3 3`), in either order, neither class committed, is in `x` at
+/-- **Every** relation of the start of `x` (`.amb 2 0 2 .whole`) and one past it
+(`.amb 0 3 3 .whole`), in either order, neither class committed, is in `x` at
 offsets 0 and 4, commits both classes to `x`, and then all four pointers
 normalise into `x`. -/
 theorem shared_sameObj_every (m' : Mem) (bk : BlockId) (o₁ o₂ : Nat) :
-    (Mem.SameObj (tmL fun _ => none) (.amb 2 0 2) (.amb 0 3 3) m' bk o₁ o₂ →
-      bk = 0 ∧ o₁ = 0 ∧ o₂ = 4 ∧ m'.norm (.amb 2 0 0) = .blk 0 0 ∧ m'.norm (.amb 2 0 2) = .blk 0 0 ∧
-        m'.norm (.amb 0 3 1) = .blk 0 4 ∧ m'.norm (.amb 0 3 3) = .blk 0 4) ∧
-    (Mem.SameObj (tmL fun _ => none) (.amb 0 3 3) (.amb 2 0 2) m' bk o₁ o₂ →
-      bk = 0 ∧ o₁ = 4 ∧ o₂ = 0 ∧ m'.norm (.amb 2 0 0) = .blk 0 0 ∧ m'.norm (.amb 2 0 2) = .blk 0 0 ∧
-        m'.norm (.amb 0 3 1) = .blk 0 4 ∧ m'.norm (.amb 0 3 3) = .blk 0 4) := by
+    (Mem.SameObj (tmL fun _ => none) (.amb 2 0 2 .whole) (.amb 0 3 3 .whole) m' bk o₁ o₂ →
+      bk = 0 ∧ o₁ = 0 ∧ o₂ = 4 ∧ m'.norm (.amb 2 0 0 .whole) = .blk 0 0 .whole ∧ m'.norm (.amb 2 0 2 .whole) = .blk 0 0 .whole ∧
+        m'.norm (.amb 0 3 1 .whole) = .blk 0 4 .whole ∧ m'.norm (.amb 0 3 3 .whole) = .blk 0 4 .whole) ∧
+    (Mem.SameObj (tmL fun _ => none) (.amb 0 3 3 .whole) (.amb 2 0 2 .whole) m' bk o₁ o₂ →
+      bk = 0 ∧ o₁ = 4 ∧ o₂ = 0 ∧ m'.norm (.amb 2 0 0 .whole) = .blk 0 0 .whole ∧ m'.norm (.amb 2 0 2 .whole) = .blk 0 0 .whole ∧
+        m'.norm (.amb 0 3 1 .whole) = .blk 0 4 .whole ∧ m'.norm (.amb 0 3 3 .whole) = .blk 0 4 .whole) := by
   constructor <;> intro h <;> cases h <;>
     simp_all [Mem.commit, Mem.choiceOf, Mem.norm, Mem.blockSize, tmL, xBlk]
 
 /-- **The difference of the start of `x` and one past it**, both
 reconstructed and linked: `-1` and `1` element. -/
 theorem shared_diff :
-    Red ctxA (subR (.amb 2 0 2) (.amb 0 3 3)) (tmL fun _ => none) (.val (.int (-1)) [])
-        (((tmL fun _ => none).commit (.amb 2 0 2) true).commit (.amb 0 3 3) false) ∧
-      Red ctxA (subR (.amb 0 3 3) (.amb 2 0 2)) (tmL fun _ => none) (.val (.int 1) [])
-        (((tmL fun _ => none).commit (.amb 0 3 3) false).commit (.amb 2 0 2) true) := by
+    Red ctxA (subR (.amb 2 0 2 .whole) (.amb 0 3 3 .whole)) (tmL fun _ => none) (.val (.int (-1)) [])
+        (((tmL fun _ => none).commit (.amb 2 0 2 .whole) true).commit (.amb 0 3 3 .whole) false) ∧
+      Red ctxA (subR (.amb 0 3 3 .whole) (.amb 2 0 2 .whole)) (tmL fun _ => none) (.val (.int 1) [])
+        (((tmL fun _ => none).commit (.amb 0 3 3 .whole) false).commit (.amb 2 0 2 .whole) true) := by
   constructor
   · exact .ptrDiff (k := .long) (o₁ := 0) (o₂ := 4) noConflict_nil2
       (.ambUpLow (by decide) (by simp [Mem.choiceOf, tmL]) rfl (by decide) (x_live _ rfl)) (by decide) (by decide) rfl (by decide)
@@ -375,14 +375,14 @@ theorem shared_diff :
 /-- The four pointers after a relation of the start of `x` and one past
 it, both classes committed to `x`. -/
 def IntoX (m : Mem) : Prop :=
-  m.norm (.amb 2 0 0) = .blk 0 0 ∧ m.norm (.amb 2 0 2) = .blk 0 0 ∧
-    m.norm (.amb 0 3 1) = .blk 0 4 ∧ m.norm (.amb 0 3 3) = .blk 0 4
+  m.norm (.amb 2 0 0 .whole) = .blk 0 0 .whole ∧ m.norm (.amb 2 0 2 .whole) = .blk 0 0 .whole ∧
+    m.norm (.amb 0 3 1 .whole) = .blk 0 4 .whole ∧ m.norm (.amb 0 3 3 .whole) = .blk 0 4 .whole
 
 /-- **Every** subtraction step of the two, in either order, is `-1` or `1`
 element, and commits both classes to `x`. -/
 theorem shared_diff_every (r' : RExpr) (m' : Mem) :
-    (Red ctxA (subR (.amb 2 0 2) (.amb 0 3 3)) (tmL fun _ => none) r' m' → r' = .val (.int (-1)) [] ∧ IntoX m') ∧
-      (Red ctxA (subR (.amb 0 3 3) (.amb 2 0 2)) (tmL fun _ => none) r' m' → r' = .val (.int 1) [] ∧ IntoX m') := by
+    (Red ctxA (subR (.amb 2 0 2 .whole) (.amb 0 3 3 .whole)) (tmL fun _ => none) r' m' → r' = .val (.int (-1)) [] ∧ IntoX m') ∧
+      (Red ctxA (subR (.amb 0 3 3 .whole) (.amb 2 0 2 .whole)) (tmL fun _ => none) r' m' → r' = .val (.int 1) [] ∧ IntoX m') := by
   constructor <;> intro h <;> cases h with
   | vmStride hk => simp_all [vmStride]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -397,12 +397,12 @@ theorem shared_diff_every (r' : RExpr) (m' : Mem) :
 past it is 1, and 0 in the other order; every step commits both classes
 to `x`. -/
 theorem shared_rel (r' : RExpr) (m' : Mem) :
-    Red ctxA (cmpR .lt (.amb 2 0 2) (.amb 0 3 3)) (tmL fun _ => none) (.val (.int 1) [])
-        (((tmL fun _ => none).commit (.amb 2 0 2) true).commit (.amb 0 3 3) false) ∧
-      Red ctxA (cmpR .lt (.amb 0 3 3) (.amb 2 0 2)) (tmL fun _ => none) (.val (.int 0) [])
-        (((tmL fun _ => none).commit (.amb 0 3 3) false).commit (.amb 2 0 2) true) ∧
-      (Red ctxA (cmpR .lt (.amb 2 0 2) (.amb 0 3 3)) (tmL fun _ => none) r' m' → r' = .val (.int 1) [] ∧ IntoX m') ∧
-      (Red ctxA (cmpR .lt (.amb 0 3 3) (.amb 2 0 2)) (tmL fun _ => none) r' m' → r' = .val (.int 0) [] ∧ IntoX m') := by
+    Red ctxA (cmpR .lt (.amb 2 0 2 .whole) (.amb 0 3 3 .whole)) (tmL fun _ => none) (.val (.int 1) [])
+        (((tmL fun _ => none).commit (.amb 2 0 2 .whole) true).commit (.amb 0 3 3 .whole) false) ∧
+      Red ctxA (cmpR .lt (.amb 0 3 3 .whole) (.amb 2 0 2 .whole)) (tmL fun _ => none) (.val (.int 0) [])
+        (((tmL fun _ => none).commit (.amb 0 3 3 .whole) false).commit (.amb 2 0 2 .whole) true) ∧
+      (Red ctxA (cmpR .lt (.amb 2 0 2 .whole) (.amb 0 3 3 .whole)) (tmL fun _ => none) r' m' → r' = .val (.int 1) [] ∧ IntoX m') ∧
+      (Red ctxA (cmpR .lt (.amb 0 3 3 .whole) (.amb 2 0 2 .whole)) (tmL fun _ => none) r' m' → r' = .val (.int 0) [] ∧ IntoX m') := by
   refine ⟨.ptrRel (o₁ := 0) (o₂ := 4) (Or.inl rfl) noConflict_nil2
       (.ambUpLow (by decide) (by simp [Mem.choiceOf, tmL]) rfl (by decide) (x_live _ rfl)),
     .ptrRel (o₁ := 4) (o₂ := 0) (Or.inl rfl) noConflict_nil2
@@ -423,7 +423,7 @@ theorem shared_rel (r' : RExpr) (m' : Mem) :
 
 /-- A byte delta of 4 is no whole number of 3-byte elements: no step. -/
 theorem shared_diff_nondivisible (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (subStrideR 3 (.amb 2 0 2) (.amb 0 3 3)) (tmL fun _ => none) r' m' := by
+    ¬ Red ctxA (subStrideR 3 (.amb 2 0 2 .whole) (.amb 0 3 3 .whole)) (tmL fun _ => none) r' m' := by
   intro h
   cases h with
   | vmStride hk => simp_all [vmStride]
@@ -438,7 +438,7 @@ rule holds: the boundary pair, which `SameObj` would link, is one object
 at offsets 0 and 0 (`boundary_diff`), so the distance 0 is a multiple of 0 (`0 % 0 = 0`)
 and only `0 < sz` rejects it. -/
 theorem shared_diff_zero_scale (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (subStrideR 0 (.amb 2 0 0) (.amb 2 0 1)) (M2 c) r' m' := by
+    ¬ Red ctxA (subStrideR 0 (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (M2 c) r' m' := by
   intro h
   cases h with
   | vmStride hk => simp_all [vmStride]
@@ -448,27 +448,27 @@ theorem shared_diff_zero_scale (c : Nat → AByte) (r' : RExpr) (m' : Mem) :
 /-! ### Threaded commitments -/
 
 /-- **A shared choice through an alias**: the class of one past `x`
-(representative 1) committed to `x`, so its alias `.amb 0 3 3` normalises
+(representative 1) committed to `x`, so its alias `.amb 0 3 3 .whole` normalises
 to `x + 1`; the unresolved start of `x` `<` the alias is 1, and the
 alias `<` the unresolved start is 0, each committing the start's class to
 `x`. -/
 theorem alias_shared_choice :
-    Red ctxA (cmpR .lt (.amb 2 0 2) (.amb 0 3 3)) (tmL fun k => if k = 1 then some false else none)
-        (.val (.int 1) []) ((tmL fun k => if k = 1 then some false else none).commit (.amb 2 0 2) true) ∧
-      Red ctxA (cmpR .lt (.amb 0 3 3) (.amb 2 0 2)) (tmL fun k => if k = 1 then some false else none)
-        (.val (.int 0) []) ((tmL fun k => if k = 1 then some false else none).commit (.amb 2 0 2) true) := by
-  have hn : (tmL fun k => if k = 1 then some false else none).norm (.amb 0 3 3) = .blk 0 4 := by
+    Red ctxA (cmpR .lt (.amb 2 0 2 .whole) (.amb 0 3 3 .whole)) (tmL fun k => if k = 1 then some false else none)
+        (.val (.int 1) []) ((tmL fun k => if k = 1 then some false else none).commit (.amb 2 0 2 .whole) true) ∧
+      Red ctxA (cmpR .lt (.amb 0 3 3 .whole) (.amb 2 0 2 .whole)) (tmL fun k => if k = 1 then some false else none)
+        (.val (.int 0) []) ((tmL fun k => if k = 1 then some false else none).commit (.amb 2 0 2 .whole) true) := by
+  have hn : (tmL fun k => if k = 1 then some false else none).norm (.amb 0 3 3 .whole) = .blk 0 4 .whole := by
     simp [Mem.choiceOf, Mem.norm, Mem.blockSize, tmL, xBlk]
-  have hu : (tmL fun k => if k = 1 then some false else none).norm (.amb 2 0 2) = .amb 2 0 2 := by
+  have hu : (tmL fun k => if k = 1 then some false else none).norm (.amb 2 0 2 .whole) = .amb 2 0 2 .whole := by
     simp [Mem.choiceOf, Mem.norm, Mem.aliveB, tmL, xBlk, yBlk]
   constructor
   · have := Red.ptrRel (X := ctxA) (o := .lt) (a := pE) (b := pE) (fe := false) (ty := intTy)
-      (p := .amb 2 0 2) (q := .amb 0 3 3) (f₁ := []) (f₂ := [])
+      (p := .amb 2 0 2 .whole) (q := .amb 0 3 3 .whole) (f₁ := []) (f₂ := [])
       (m := tmL fun k => if k = 1 then some false else none) (Or.inl rfl) noConflict_nil2
       (by rw [hn, hu]; exact .ambSecond (x_live _ rfl))
     exact this
   · have := Red.ptrRel (X := ctxA) (o := .lt) (a := pE) (b := pE) (fe := false) (ty := intTy)
-      (p := .amb 0 3 3) (q := .amb 2 0 2) (f₁ := []) (f₂ := [])
+      (p := .amb 0 3 3 .whole) (q := .amb 2 0 2 .whole) (f₁ := []) (f₂ := [])
       (m := tmL fun k => if k = 1 then some false else none) (Or.inl rfl) noConflict_nil2
       (by rw [hn, hu]; exact .secondAmb (x_live _ rfl))
     exact this
@@ -477,8 +477,8 @@ theorem alias_shared_choice :
 `x` committed to `z`, so the alias normalises to `&z`; against the start
 of `x`, `<` has no step in either order. -/
 theorem alias_other_choice (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (cmpR .lt (.amb 2 0 2) (.amb 0 3 3)) (tmL fun k => if k = 1 then some true else none) r' m' ∧
-      ¬ Red ctxA (cmpR .lt (.amb 0 3 3) (.amb 2 0 2)) (tmL fun k => if k = 1 then some true else none) r' m' := by
+    ¬ Red ctxA (cmpR .lt (.amb 2 0 2 .whole) (.amb 0 3 3 .whole)) (tmL fun k => if k = 1 then some true else none) r' m' ∧
+      ¬ Red ctxA (cmpR .lt (.amb 0 3 3 .whole) (.amb 2 0 2 .whole)) (tmL fun k => if k = 1 then some true else none) r' m' := by
   constructor <;> intro h <;> cases h with
   | vmStride hk => simp_all [vmStride]
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -493,23 +493,23 @@ theorem alias_other_choice (r' : RExpr) (m' : Mem) :
 /-- **No common candidate**: ambiguities between disjoint pairs of blocks
 are never related, whatever their identifiers and choices. -/
 theorem sameObj_disjoint_none (m m' : Mem) (a b c d i j : Nat) (hc : c ≠ a ∧ c ≠ b) (hd : d ≠ a ∧ d ≠ b)
-    (bk : BlockId) (o₁ o₂ : Nat) : ¬ Mem.SameObj m (.amb a b i) (.amb c d j) m' bk o₁ o₂ := by
+    (bk : BlockId) (o₁ o₂ : Nat) : ¬ Mem.SameObj m (.amb a b i .whole) (.amb c d j .whole) m' bk o₁ o₂ := by
   intro h; cases h <;> simp_all
 
-/-- **The crossed rules ask both unresolved**: with either of `.amb a b i`
-and `.amb b c j` already committed, neither `ambUpLow` nor `ambLowUp`
+/-- **The crossed rules ask both unresolved**: with either of `.amb a b i .whole`
+and `.amb b c j .whole` already committed, neither `ambUpLow` nor `ambLowUp`
 applies, in either order. -/
 theorem sameObj_crossed_committed_none (m m' : Mem) (a b c i j : Nat) (hab : a ≠ b) (hbc : b ≠ c)
     (h : (∃ s, m.choiceOf i = some s) ∨ (∃ s, m.choiceOf j = some s)) (bk : BlockId) (o₁ o₂ : Nat) :
-    ¬ Mem.SameObj m (.amb a b i) (.amb b c j) m' bk o₁ o₂ ∧
-      ¬ Mem.SameObj m (.amb b c j) (.amb a b i) m' bk o₁ o₂ := by
+    ¬ Mem.SameObj m (.amb a b i .whole) (.amb b c j .whole) m' bk o₁ o₂ ∧
+      ¬ Mem.SameObj m (.amb b c j .whole) (.amb a b i .whole) m' bk o₁ o₂ := by
   rcases h with ⟨s, hs⟩ | ⟨s, hs⟩ <;> refine ⟨fun h => ?_, fun h => ?_⟩ <;> cases h <;> simp_all
 
 /-- **No common candidate, at the consumers**: for any operands that
 normalise to ambiguities between disjoint pairs of blocks, `<` and `-`
 have no step (no fallback to address order). -/
-theorem rel_disjoint_none (m m' : Mem) (p q : Ptr) (a b c d i j : Nat) (hp : m.norm p = .amb a b i)
-    (hq : m.norm q = .amb c d j) (hc : c ≠ a ∧ c ≠ b) (hd : d ≠ a ∧ d ≠ b) (r' : RExpr) :
+theorem rel_disjoint_none (m m' : Mem) (p q : Ptr) (a b c d i j : Nat) (hp : m.norm p = .amb a b i .whole)
+    (hq : m.norm q = .amb c d j .whole) (hc : c ≠ a ∧ c ≠ b) (hd : d ≠ a ∧ d ≠ b) (r' : RExpr) :
     ¬ Red ctxA (cmpR .lt p q) m r' m' ∧ ¬ Red ctxA (subR p q) m r' m' := by
   constructor <;> intro h
   · cases h with
@@ -566,21 +566,21 @@ its own representative, with no recorded choice, while 0 and 1 still
 normalise to `&x`; and a direct commit of 2 to `y` leaves 0 and 1 at
 `&x`. -/
 theorem abi_returns (T : Target) (cs : Array Composite) (es : Array EnumInfo) (c : Nat → AByte) :
-    OfAbi T cs es (qm true 0 c) (.pointer intTy) (.mk 64 0x1000) (qm true 1 c) (.ptr (.amb 2 0 0)) ∧
-      OfAbi T cs es (qm true 1 c) (.pointer intTy) (.mk 64 0x1000) (M2 c) (.ptr (.amb 2 0 1)) ∧
-      Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (M2 c) (.val (.int 0) []) ((M2 c).link 0 1) ∧
-      OfAbi T cs es (((M2 c).link 0 1).commit (.amb 2 0 1) true) (.pointer intTy) (.mk 64 0x1000)
-        (((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb (.ptr (.amb 2 0 2)) ∧
-      (((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb.ambRep 2 = 2 ∧
-      (((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb.choiceOf 2 = none ∧
-      (((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb.norm (.amb 2 0 0) = .blk 0 0 ∧
-      (((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb.norm (.amb 2 0 1) = .blk 0 0 ∧
-      ((((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb.commit (.amb 2 0 2) false).norm (.amb 2 0 2) =
-        .blk 2 16 ∧
-      ((((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb.commit (.amb 2 0 2) false).norm (.amb 2 0 0) =
-        .blk 0 0 ∧
-      ((((M2 c).link 0 1).commit (.amb 2 0 1) true).bumpAmb.commit (.amb 2 0 2) false).norm (.amb 2 0 1) =
-        .blk 0 0 := by
+    OfAbi T cs es (qm true 0 c) (.pointer intTy) (.mk 64 0x1000) (qm true 1 c) (.ptr (.amb 2 0 0 .whole)) ∧
+      OfAbi T cs es (qm true 1 c) (.pointer intTy) (.mk 64 0x1000) (M2 c) (.ptr (.amb 2 0 1 .whole)) ∧
+      Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (M2 c) (.val (.int 0) []) ((M2 c).link 0 1) ∧
+      OfAbi T cs es (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true) (.pointer intTy) (.mk 64 0x1000)
+        (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true).bumpAmb (.ptr (.amb 2 0 2 .whole)) ∧
+      (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true).bumpAmb.ambRep 2 = 2 ∧
+      (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true).bumpAmb.choiceOf 2 = none ∧
+      (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true).bumpAmb.norm (.amb 2 0 0 .whole) = .blk 0 0 .whole ∧
+      (((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true).bumpAmb.norm (.amb 2 0 1 .whole) = .blk 0 0 .whole ∧
+      ((((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true).bumpAmb.commit (.amb 2 0 2 .whole) false).norm (.amb 2 0 2 .whole) =
+        .blk 2 16 .whole ∧
+      ((((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true).bumpAmb.commit (.amb 2 0 2 .whole) false).norm (.amb 2 0 0 .whole) =
+        .blk 0 0 .whole ∧
+      ((((M2 c).link 0 1).commit (.amb 2 0 1 .whole) true).bumpAmb.commit (.amb 2 0 2 .whole) false).norm (.amb 2 0 1 .whole) =
+        .blk 0 0 .whole := by
   refine ⟨.ptr (q := intTy) (fun _ h => by cases h) (.two (b₁ := 2) (b₂ := 0) (by decide) (y_cand true 0 c) (x_cand_qm 0 c) rfl rfl),
     .ptr (q := intTy) (fun _ h => by cases h) (.two (b₁ := 2) (b₂ := 0) (by decide) (y_cand true 1 c) (x_cand_qm 1 c) rfl rfl),
     (boundary_rel c).1,
@@ -615,17 +615,17 @@ provenance is the block, not the address). Right after the free, with no
 such block, the same holds: `free_other_branches`. -/
 theorem free_upper (c : Nat → AByte) (A : Nat → Prop) (r' : RExpr) (m' : Mem) :
     Mem.EnvOps A ((ME c).link 0 1) [.free 0x1000] (((ME c).link 0 1).free 0 xE) ∧
-      (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 0) = .blk 2 16 ∧
-      (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 1) = .blk 2 16 ∧
-      Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (((ME c).link 0 1).free 0 xE) (.val (.int 0) [])
+      (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 0 .whole) = .blk 2 16 .whole ∧
+      (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 1 .whole) = .blk 2 16 .whole ∧
+      Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (((ME c).link 0 1).free 0 xE) (.val (.int 0) [])
         (((ME c).link 0 1).free 0 xE) ∧
-      Mem.EnvOps A (((ME c).link 0 1).commit (.amb 2 0 1) true) [.free 0x1000]
-        ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE) ∧
-      ¬ Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1))
-        (((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).update 7 { xE with born := 9 }) r' m' := by
-  have h0 : (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 0) = .blk 2 16 := by
+      Mem.EnvOps A (((ME c).link 0 1).commit (.amb 2 0 1 .whole) true) [.free 0x1000]
+        ((((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).free 0 xE) ∧
+      ¬ Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole))
+        (((((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).free 0 xE).update 7 { xE with born := 9 }) r' m' := by
+  have h0 : (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 0 .whole) = .blk 2 16 .whole := by
     simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, Mem.blockSize, ME, M2, qm, xE, xBlk, yE, yBlk]
-  have h1 : (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 1) = .blk 2 16 := by
+  have h1 : (((ME c).link 0 1).free 0 xE).norm (.amb 2 0 1 .whole) = .blk 2 16 .whole := by
     simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, Mem.blockSize, ME, M2, qm, xE, xBlk, yE, yBlk]
   refine ⟨.free rfl rfl rfl rfl .nil, h0, h1, ?_, .free rfl rfl rfl rfl .nil, fun h => ?_⟩
   · exact .ptrRel (o₁ := 16) (o₂ := 16) (Or.inl rfl) noConflict_nil2
@@ -654,16 +654,16 @@ aliases normalise to `&x`, and `x` is dead. -/
 theorem free_keeps_class (c : Nat → AByte) :
     (((ME c).link 0 1).free 0 xE).ambRep = ((ME c).link 0 1).ambRep ∧
       (((ME c).link 0 1).free 0 xE).ambChoice = ((ME c).link 0 1).ambChoice ∧
-      ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).ambRep =
-        (((ME c).link 0 1).commit (.amb 2 0 1) true).ambRep ∧
-      ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).ambChoice =
-        (((ME c).link 0 1).commit (.amb 2 0 1) true).ambChoice ∧
+      ((((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).free 0 xE).ambRep =
+        (((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).ambRep ∧
+      ((((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).free 0 xE).ambChoice =
+        (((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).ambChoice ∧
       (((ME c).link 0 1).free 0 xE).ambRep 1 = 0 ∧
       (((ME c).link 0 1).free 0 xE).choiceOf 1 = none ∧
-      ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).choiceOf 0 = some true ∧
-      ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).norm (.amb 2 0 0) = .blk 0 0 ∧
-      ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).norm (.amb 2 0 1) = .blk 0 0 ∧
-      ¬ ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE).isLiveObject 0 := by
+      ((((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).free 0 xE).choiceOf 0 = some true ∧
+      ((((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).free 0 xE).norm (.amb 2 0 0 .whole) = .blk 0 0 .whole ∧
+      ((((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).free 0 xE).norm (.amb 2 0 1 .whole) = .blk 0 0 .whole ∧
+      ¬ ((((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).free 0 xE).isLiveObject 0 := by
   refine ⟨rfl, rfl, rfl, rfl, by simp [Mem.free, Mem.update, Mem.link, ME, M2, qm],
     by simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, ME, M2, qm],
     by simp [Mem.free, Mem.update, Mem.link, Mem.commit, Mem.choiceOf, ME, M2, qm],
@@ -674,7 +674,7 @@ theorem free_keeps_class (c : Nat → AByte) :
 
 /-- No `<` on a pointer pair that normalises to two pointers into a dead
 block. -/
-theorem lt_dead_none (m m' : Mem) (p q : Ptr) (b o₁ o₂ : Nat) (hp : m.norm p = .blk b o₁) (hq : m.norm q = .blk b o₂)
+theorem lt_dead_none (m m' : Mem) (p q : Ptr) (b o₁ o₂ : Nat) (hp : m.norm p = .blk b o₁ .whole) (hq : m.norm q = .blk b o₂ .whole)
     (hd : ¬ m.isLiveObject b) (r' : RExpr) : ¬ Red ctxA (cmpR .lt p q) m r' m' := by
   intro h
   cases h with
@@ -692,20 +692,20 @@ the unchosen linked pair normalises to `&x`, the surviving upper
 candidate, and `<` is 0 there; with both freed, neither normalises into a
 live object and `<` has no step. -/
 theorem free_other_branches (c : Nat → AByte) (A : Nat → Prop) (r' : RExpr) (m' : Mem) :
-    ¬ Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE) r' m' ∧
+    ¬ Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) ((((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).free 0 xE) r' m' ∧
       Mem.EnvOps A ((ME c).link 0 1) [.free 0x0ff0] (((ME c).link 0 1).free 2 yE) ∧
-      (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 0) = .blk 0 0 ∧
-      (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 1) = .blk 0 0 ∧
-      Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) (((ME c).link 0 1).free 2 yE) (.val (.int 0) [])
+      (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 0 .whole) = .blk 0 0 .whole ∧
+      (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 1 .whole) = .blk 0 0 .whole ∧
+      Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) (((ME c).link 0 1).free 2 yE) (.val (.int 0) [])
         (((ME c).link 0 1).free 2 yE) ∧
       Mem.EnvOps A ((ME c).link 0 1) [.free 0x1000, .free 0x0ff0]
         ((((ME c).link 0 1).free 0 xE).free 2 yE) ∧
-      ¬ Red ctxA (cmpR .lt (.amb 2 0 0) (.amb 2 0 1)) ((((ME c).link 0 1).free 0 xE).free 2 yE) r' m' := by
-  have hy0 : (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 0) = .blk 0 0 := by
+      ¬ Red ctxA (cmpR .lt (.amb 2 0 0 .whole) (.amb 2 0 1 .whole)) ((((ME c).link 0 1).free 0 xE).free 2 yE) r' m' := by
+  have hy0 : (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 0 .whole) = .blk 0 0 .whole := by
     simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, ME, M2, qm, xE, xBlk, yE, yBlk]
-  have hy1 : (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 1) = .blk 0 0 := by
+  have hy1 : (((ME c).link 0 1).free 2 yE).norm (.amb 2 0 1 .whole) = .blk 0 0 .whole := by
     simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, ME, M2, qm, xE, xBlk, yE, yBlk]
-  refine ⟨lt_dead_none ((((ME c).link 0 1).commit (.amb 2 0 1) true).free 0 xE) m' (.amb 2 0 0) (.amb 2 0 1) 0 0 0
+  refine ⟨lt_dead_none ((((ME c).link 0 1).commit (.amb 2 0 1 .whole) true).free 0 xE) m' (.amb 2 0 0 .whole) (.amb 2 0 1 .whole) 0 0 0
       (by simp [Mem.free, Mem.update, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, ME, M2, qm])
       (by simp [Mem.free, Mem.update, Mem.link, Mem.commit, Mem.choiceOf, Mem.norm, ME, M2, qm])
       (fun ⟨blk, hb, ha, _⟩ => (by
@@ -714,7 +714,7 @@ theorem free_other_branches (c : Nat → AByte) (A : Nat → Prop) (r' : RExpr) 
     .ptrRel (o₁ := 0) (o₂ := 0) (Or.inl rfl) noConflict_nil2
       (by rw [hy0, hy1]; exact .blk ⟨xE, by simp [Mem.free, Mem.update, Mem.link, ME, M2, qm], rfl, rfl⟩),
     .free rfl rfl rfl rfl (.free rfl rfl rfl rfl .nil),
-    lt_dead_none ((((ME c).link 0 1).free 0 xE).free 2 yE) m' (.amb 2 0 0) (.amb 2 0 1) 2 16 16
+    lt_dead_none ((((ME c).link 0 1).free 0 xE).free 2 yE) m' (.amb 2 0 0 .whole) (.amb 2 0 1 .whole) 2 16 16
       (by simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, Mem.blockSize, ME, M2, qm,
         xE, xBlk, yE, yBlk])
       (by simp [Mem.free, Mem.update, Mem.link, Mem.choiceOf, Mem.norm, Mem.aliveB, Mem.blockSize, ME, M2, qm,

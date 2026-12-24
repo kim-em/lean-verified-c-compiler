@@ -7,12 +7,12 @@ import VerifiedCC.Proof.Lower.StepParts
 /-!
 # The instructions with other external definitions
 
-No instruction other than a call reads the memory's `extDefs`: an
+No instruction other than a call reads the memory's `extCalls`: an
 instruction's step from `m` is one from `m.withExt d`, with the memory
 after it `withExt d` too (`InstrStep.ext`), and the truth value of a
 value is the same (`truth_ext`). So the steps of the lowered code, from
 the lowered memory, are steps from the C memory equal to it but for
-`extDefs` (`MemEq`), which the node-level lemmas take (`codeStep_memEq`,
+`extCalls` (`MemEq`), which the node-level lemmas take (`codeStep_memEq`,
 `codeStuck_memEq`).
 
 Owner: lane A (`Lower.correct`).
@@ -22,7 +22,7 @@ namespace VerifiedCC.C.Mem
 
 open VerifiedCC.IR
 
-variable (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × List ExtCall))
 
 theorem RevealPtr.ext {m m' : Mem} {p} (h : RevealPtr m p m') : RevealPtr (m.withExt d) p (m'.withExt d) := by
   cases h with
@@ -51,6 +51,32 @@ theorem Decode.ext {m m' : Mem} {c bs v} (h : Decode m c bs m' v) : Decode (m.wi
   | fnInts h1 h2 h3 h4 => exact .fnInts h1 (h2.ext d) h3 (h4.ext d)
   | fnIndet h1 h2 h3 => exact .fnIndet h1 (h2.ext d) h3
 
+theorem setAt_withExt (m : Mem) (b off : Nat) (bs : List AByte) :
+    (m.setAt b off bs).withExt d = (m.withExt d).setAt b off bs := by
+  unfold Mem.setAt
+  cases h : m.blocks b with
+  | none => simp only [show (m.withExt d).blocks b = none from h]
+  | some blk => simp only [show (m.withExt d).blocks b = some blk from h]; rfl
+
+theorem setLive_withExt (m : Mem) (b off : Nat) (x : Bool) :
+    (m.setLive b off x).withExt d = (m.withExt d).setLive b off x := rfl
+
+theorem _root_.VerifiedCC.C.VaPtrField.ext {m m' : Mem} {bs q} (h : VaPtrField m bs m' q) : VaPtrField (m.withExt d) bs (m'.withExt d) q := by
+  cases h with
+  | dec h1 => exact .dec (h1.ext d)
+  | none h1 =>
+    refine .none fun m'' q' h' => h1 (m''.withExt m.extCalls) q' ?_
+    have := h'.ext m.extCalls
+    simpa using this
+
+theorem _root_.VerifiedCC.C.VaListGet.ext {m m' : Mem} {p b off gp ovf reg} (h : VaListGet m p b off m' gp ovf reg) :
+    VaListGet (m.withExt d) p b off (m'.withExt d) gp ovf reg := by
+  cases h with
+  | mk h1 h2 h3 h4 h5 =>
+    refine .mk (h1.ext d) h2 ?_ (h4.ext d) (h5.ext d)
+    have := h3.ext d
+    rwa [commit_ext] at this
+
 theorem Load.ext {m m' : Mem} {c al p b off v} (h : Load m c al p b off m' v) :
     Load (m.withExt d) c al p b off (m'.withExt d) v := by
   cases h with
@@ -59,10 +85,16 @@ theorem Load.ext {m m' : Mem} {c al p b off v} (h : Load m c al p b off m' v) :
     have := h3.ext d
     rwa [commit_ext] at this
 
+theorem PickAt.ext {m m' : Mem} {b off xs} (h : PickAt m b off xs m') :
+    PickAt (m.withExt d) b off xs (m'.withExt d) := by
+  cases h with
+  | mk hb ha hr hu => exact .mk hb ha hr hu
+
 theorem LoadV.ext {m m' : Mem} {c al p b off v} (h : LoadV m c al p b off m' v) :
     LoadV (m.withExt d) c al p b off (m'.withExt d) v := by
   cases h with
-  | other hc h => exact .other hc (h.ext d)
+  | other hc h hw => exact .other hc (h.ext d) hw
+  | wide hw h₁ hx hp h => exact .wide hw (h₁.ext d) hx (hp.ext d) (h.ext d)
   | char h =>
     cases h with
     | load h hv => exact .char (.load (h.ext d) hv)
@@ -75,7 +107,8 @@ theorem _root_.VerifiedCC.IR.LoadAt.ext {ch : LoadKind} {m m' : Mem} {c al p b o
   cases ch
   · exact Load.ext d h
   · exact LoadV.ext d h
-  · exact Load.ext d h
+  · revert h
+    cases c <;> intro h <;> first | exact LoadV.ext d h | exact Load.ext d h
 
 theorem PtrAdd.ext {m : Mem} {p k q} (h : PtrAdd m p k q) : PtrAdd (m.withExt d) p k q := by
   cases h with
@@ -136,37 +169,47 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
   | ptrRel h1 h2 h3 h4 => exact .ptrRel h1 h2 h3 (h4.ext d)
   | ptrDiff h1 h2 h3 h4 h5 h6 => exact .ptrDiff h1 h2 (h3.ext d) h4 h5 h6
   | ptrToInt h1 h2 h3 h4 =>
-    refine .ptrToInt h1 h2 (h3.ext d) fun m'' a' h' => h4 (m''.withExt m.extDefs) a' ?_
-    have := h'.ext m.extDefs
+    refine .ptrToInt h1 h2 (h3.ext d) fun m'' a' h' => h4 (m''.withExt m.extCalls) a' ?_
+    have := h'.ext m.extCalls
     simpa [norm_ext] using this
   | intToPtr h1 h2 => rw [bumpAmb_ext]; exact .intToPtr h1 (h2.ext d)
   | ptrTruth h1 h2 => exact .ptrTruth h1 (by rw [truth_ext]; exact h2)
-  | copy h0 h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+  | copy h0 hp h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
     rw [update_ext, commit_ext, commit_ext]
-    exact .copy h0 h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8 h9 h10
+    exact .copy h0 hp h1 h2 (h3.ext d) (h4.ext d) h5 h6 h7 h8 h9 h10
   | copyZero h1 h2 h3 h4 =>
     exact .copyZero h1 h2 (h3.ext d fun _ _ => ZeroDst.ext_iff d) (h4.ext d fun _ _ => ZeroArg.ext_iff d)
   | farith h1 h2 h3 => exact .farith h1 h2 h3
   | fconv h1 h2 => exact .fconv h1 h2
+  | exposeFrags h1 h2 h3 h4 h5 h6 h7 => exact .exposeFrags h1 h2 h3 h4 h5 h6 (h7.ext d)
   | ptrAddDyn h1 h2 h3 h4 => rw [commitAdd_ext]; exact .ptrAddDyn h1 h2 h3 (h4.ext d)
   | ptrDiffDyn h1 h2 h3 h4 h5 h6 h7 => exact .ptrDiffDyn h1 h2 h3 (h4.ext d) h5 h6 h7
   | aload h1 h2 h3 => exact .aload h1 (h2.ext d) h3
   | astore h1 h2 h3 h4 => exact .astore h1 h2 (h3.ext d) h4
   | armw h1 h2 h3 h4 h5 h6 => exact .armw h1 h2 (h3.ext d) h4 (h5.ext d) h6
   | afence => exact .afence
+  | vaStart h1 h2 h3 h4 h5 h6 =>
+    rw [setLive_withExt, setAt_withExt, commit_ext]
+    exact .vaStart h1 h2 (h3.ext d) h4 h5 h6
+  | vaEnd h1 h2 h3 h4 h5 =>
+    rw [setLive_withExt, commit_ext]
+    refine .vaEnd h1 (h2.ext d) h3 h4 ?_
+    rcases h5 with h5 | ⟨m₁, gp, ovf, reg, hg, hs⟩
+    · exact .inl h5
+    · exact .inr ⟨_, gp, ovf, reg, hg.ext d, hs⟩
 
 /-- The lowered memory's instruction step, from the C memory equal to it
-but for `extDefs`. -/
+but for `extCalls`. -/
 theorem _root_.VerifiedCC.IR.InstrStep.memEq {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {mC mL mL' : C.Mem} (hm : MemEq mC mL)
-    (h : InstrStep G ρ i mL ρ' mL') : InstrStep G ρ i mC ρ' (mL'.withExt mC.extDefs) ∧ MemEq (mL'.withExt mC.extDefs) mL' := by
+    (h : InstrStep G ρ i mL ρ' mL') : InstrStep G ρ i mC ρ' (mL'.withExt mC.extCalls) ∧ MemEq (mL'.withExt mC.extCalls) mL' := by
   refine ⟨?_, MemEq.of_withExt _ _ _⟩
-  have := h.ext mC.extDefs
+  have := h.ext mC.extCalls
   rwa [← hm.eq_withExt] at this
 
 theorem instrStuck_memEq {G : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {mC mL : C.Mem} (hm : MemEq mC mL)
     (h : ¬ ∃ ρ' m', InstrStep G ρ i mL ρ' m') : ¬ ∃ ρ' m', InstrStep G ρ i mC ρ' m' := by
   rintro ⟨ρ', m', hs⟩
-  have := hs.ext mL.extDefs
+  have := hs.ext mL.extCalls
   rw [hm] at this
   exact h ⟨_, _, this⟩
 

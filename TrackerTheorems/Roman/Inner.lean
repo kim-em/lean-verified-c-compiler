@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Roman.MainInv
+import TrackerTheorems.Roman.Math
 
 /-!
 # `main`'s inner loop
@@ -191,8 +192,8 @@ theorem inner_spec (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) {n : N
       refine Exec.reach (exec_call1 notAsm_discard
         (show refBlock ⟨L, mA u b⟩ (.global "putchar" none) = some bc from hLp.resolvePc)
         (pv_pcArg hT hcb lpb lp[2]! hbv₁) _ .src) hP₀ ?_
-      rintro _ ⟨fpa, hfa, rfl⟩
-      refine reach_pcReadyR hLp hW hi₁ rfl (charArg_code ch) hfa (seg_pre hP hsplit.symm hw rfl |> fun h => by
+      rintro _ ⟨fpa, -, rfl⟩
+      refine reach_pcReadyR hLp hW hi₁ rfl (charArg_code ch) (seg_pre hP hsplit.symm hw rfl |> fun h => by
         simpa [hsh] using h) fun evs₁ M₂ hw₁ hi₂ hl₂ => ?_
       have hw' : Writes (shownPre n (j + 1)) (evs ++ evs₁) := by
         have := hw.append hw₁

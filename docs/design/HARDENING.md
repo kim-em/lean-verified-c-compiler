@@ -316,7 +316,13 @@ driver avoids a directory dependency there; a relative environment
 include path records the actual working directory, `recordOf`) and
 the `-I` and `-include` operands (`UnitRecord`), which the checked link's
 replay reads. `SOURCE_DATE_EPOCH` is read by the frontend's
-preprocessor and by the replay (docs/DRIVER.md, the stale-record entry). `__TIMESTAMP__`
+preprocessor at the compile; the unit record keeps the expansions of
+`__DATE__` and `__TIME__` when the unit may have used them (since
+`vcc-unit-10`), and the replay expands the two macros with those. When
+the record keeps neither, the replay's preprocessor reads
+`SOURCE_DATE_EPOCH`, or the clock, as the compile did (the
+initialization still looks the time up either way; docs/DRIVER.md, the
+stale-record entry). `__TIMESTAMP__`
 is the modification time, in local time, of the file that contains the
 expansion (`timestampOf`; an included header's own time when the header
 expands it). Ordinary compilation does not record that value: the
@@ -705,9 +711,14 @@ metadata that assumption does not cover.
     before the ruling. Today's forced route is separate: with
     `-D__OPTIMIZE__=1 -D_FORTIFY_SOURCE=2`, a `printf` call can expand to
     `__printf_chk`, an ordinary external call with no object-size node
-    (section 6), so a writable `%n` format can already reach glibc's
-    abort; F2c's gate (a `__*_chk` call without an installed exact
-    contract refused) closes that route;
+    (section 6), so a writable `%n` format could reach glibc's abort
+    (with the host's glibc 2.34 the intake refuses the fortified
+    `<stdio.h>`'s inline wrappers first: `vprintf`'s `va_list`,
+    `fgets`'s `__asm__`-label alias); the driver refuses that pair of
+    `-D`s with C input
+    (`Frontend.fortifyArg?`, 21 December 2026), and F2c's gate (a
+    `__*_chk` call without an installed exact contract refused) is
+    what lifts that refusal;
   - the `%n` verdict depends on glibc's own classification of the
     format's mapping (it asks the loader, `_dl_readonly_area`, and may
     fall back to `/proc/self/maps`), not on `Image.perms`, so the
@@ -886,8 +897,8 @@ design note before its first PR*.
   semantics' witnesses), which the companion's fitting-reservation theorem does
   not give. The intake refuses the mixed case (`slice.vla-alloca`,
   docs/design/VLA.md section 3.2: no `alloca` the AST keeps runs while a
-  VLA of the same activation is live; one in `__builtin_expect`'s dropped
-  hint runs nowhere, #358's route). S2a's emission theorem covers hand-built
+  VLA of the same activation is live; one in `__builtin_expect`'s hint
+  is kept, in a statement expression the slice refuses, #358's route). S2a's emission theorem covers hand-built
   `Mx` too, so the rule that a VLA's release frees no `alloca` block
   comes from `Mx`'s own semantics, in which a release crossing a live
   `alloca` entry is undefined (VLA.md section 4.5); the compiler's
@@ -926,8 +937,8 @@ design note before its first PR*.
   TRUSTED 7a (#879), vacuous for every compiled body (what it refuses
   today is an unchecked inline body in `sharedFunctions`, #880, which
   frozen compilation and a supplied AST record of either producer can
-  carry, holding a VLA allocation or an embedder `__builtin_alloca`
-  call with `allocaDecl`); it is what establishes the static
+  carry, holding a VLA allocation or a `__builtin_alloca` call,
+  lean-c-frontend#365's `Builtin.alloca none none`); it is what establishes the static
   premise below for every unit the flag covers. The refusal is a driver
   gate (`CUnit.dynAllocGate`: trusted driver code, re-run on replay from
   the recorded setting) of the AST predicate `VerifiedCC.C.hasDynAlloc`
@@ -942,7 +953,8 @@ design note before its first PR*.
   premise, which the gate establishes for every unit it lets through
   under the flag. 7a (landed, #879) records the effective setting in
   both notes (`UnitRecord.Record.stackClash`, format `vcc-unit-6`, since
-  D1b3a `vcc-unit-7`, since D1b3b `vcc-unit-8`;
+  D1b3a `vcc-unit-7`, since D1b3b `vcc-unit-8`, and in every later
+  format, `vcc-unit-10` today;
   `FrozenNote.stackClash`, `vcc-unit-frozen-3`) and in the AST record
   (`config.codegen.stackClashProtection`), and reconstructs it on replay
   (`replayDriverOptions`; `AstRecord.stackClashOf` for the AST records
@@ -1556,8 +1568,10 @@ sketched:
   under `CI`; the hosted workflow installs it (it also serves P2b2).
   *Status:* implemented (`Driver/Flags.lean`, `classifyG`,
   `positiveModifiers`; `Driver/Build.lean`, `verifiedUnhonoured`,
-  `debugAsmArgs`; the unit record's format `vcc-unit-7` and the AST
-  record's version 5, since D1b3b `vcc-unit-8` and version 6; tests/debug/run.sh, the `debug` area, and the
+  `debugAsmArgs`; introduced in the unit record's format `vcc-unit-7`
+  and the AST record's version 5, D1b3b's `vcc-unit-8` and version 6
+  adding the maps, and carried by every later format, `vcc-unit-10` and
+  version 7 today; tests/debug/run.sh, the `debug` area, and the
   `unwind` area's `-g` case). `Compile.Opts.debugLines` is read by
   emission directly (`Backend.X64.lineTbl`); D1b2's `Mx.Unit.lines` is
   gone. The `gdb` tests and the Meson exit
@@ -1675,8 +1689,8 @@ sketched:
   wins, and it is applied once; GCC maps the compilation directory
   too. The maps are a field of the theorem options
   (`Compile.Opts.debugPrefixMap`, `[]` at level 0) and so part of the
-  unit's identity, and the unit records (`vcc-unit-8`) and AST records
-  (version 6) carry them and the mapped compilation directory. Under
+  unit's identity, and the unit records (since `vcc-unit-8`; `vcc-unit-10`
+  today) and AST records (since version 6; 7 today) carry them and the mapped compilation directory. Under
   DWARF 5 the driver writes `.file 0 "<directory>" "<unit name>"` (Q2
   (a)), before the printed program rather than after the note (with
   `as` 2.41 a `.file 0` after the numbered `.file` directives rewrites

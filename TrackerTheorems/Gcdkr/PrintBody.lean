@@ -52,10 +52,10 @@ theorem puDecl_body : puDecl.body = some puBody := by rfl
 
 /-- The rvalue of the parameter `v`. -/
 abbrev lvV (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "v")) tULong .lvalue l₁) false false) tULong .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local "v")) tULong .lvalue l₁) false false []) tULong .rvalue l₂
 /-- `10`, converted to `unsigned long`. -/
 abbrev c10 (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .usualArith (.mk (.intConst 10) tInt .rvalue l₁) false false) tULong .rvalue l₂
+  .mk (.conv .usualArith (.mk (.intConst 10) tInt .rvalue l₁) false false []) tULong .rvalue l₂
 /-- `v >= 10`. -/
 abbrev condV (l : List SrcPos) : Expr :=
   .mk (.cmp .ge (.unsigned 64) (lvV l[0]! l[1]!) (c10 l[2]! l[3]!) false) tInt .rvalue l[4]!
@@ -66,7 +66,7 @@ abbrev divV (l : List SrcPos) : Expr :=
 abbrev digitV (l : List SrcPos) : Expr :=
   .mk (.arith .add (.signed 32) (.mk (.intConst 48) tInt .rvalue l[0]!)
     (.mk (.conv .cast (.mk (.arith .rem (.unsigned 64) (lvV l[1]! l[2]!) (c10 l[3]! l[4]!) false) tULong .rvalue l[5]!)
-      true false) tInt .rvalue l[6]!) false) tInt .rvalue l[7]!
+      true false []) tInt .rvalue l[6]!) false) tInt .rvalue l[7]!
 /-- `print_ulong`'s type, `void ()`: an old-style definition's, with no
 prototype. -/
 abbrev puFty : FunType := .mk tVoid [] false false

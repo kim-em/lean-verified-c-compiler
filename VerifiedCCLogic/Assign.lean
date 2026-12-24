@@ -29,7 +29,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 read with chunk `.int n s` and alignment `al`. -/
 structure Asg (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b n : Nat) (s : Bool) (al : Nat) (v : Int) : Prop where
   var : ∃ r t l, lhs = .mk (.var r) t .lvalue l ∧ refBlock X r = some b ∧ intTy t = true ∧ declVol X r = false ∧
-    accessOf X.L.target t = some (.int n s, al)
+    accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)
   cell : CellAt m b n al
   val : pureVal X m rhs = some v
 
@@ -39,7 +39,7 @@ def asgTouch (lhs : Ast.Expr) (b n : Nat) (s : Bool) : Touch :=
 
 /-- The pending store of the assignment (`Red.defer`). -/
 def asgPend (b n : Nat) (v : Int) : PendStore :=
-  ⟨b, 0, (bytesOfInt n v).map VerifiedCC.Spike.AByte.int, false⟩
+  ⟨b, 0, (bytesOfInt n v).map VerifiedCC.C.AByte.int, false⟩
 
 /-- The forms of an assignment's evaluation. -/
 inductive AS (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (ty : QualType) (cat : ValueCat) (loc : SrcPos)
@@ -60,7 +60,7 @@ section
 variable {X : Ctx} {m : Mem} {lhs rhs : Ast.Expr} {b n : Nat} {s : Bool} {al : Nat} {v : Int}
 
 theorem Asg.lhs_PE_done (h : Asg X m lhs rhs b n s al v) {kl : RExpr} (hk : PE X m lhs kl) (hd : kl.done.isSome) :
-    kl = .loc (.blk b 0) [] := by
+    kl = .loc (.blk b 0 .whole) [] := by
   obtain ⟨r, t, l, rfl, hb, -⟩ := h.var
   obtain ⟨b', hb', rfl⟩ := hk.var_done hd
   rw [hb] at hb'; cases hb'; rfl
@@ -81,7 +81,7 @@ theorem Asg.red_val (h : Asg X m lhs rhs b n s al v) {ty : QualType} {kl kr : RE
     | (simp [Ast.Expr.ty, htk] at *; done)
     | (cases hl; done)
     | skip
-  have hacc := ‹accessOf X.L.target (Expr.mk _ t _ _).ty = some _›
+  have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
   have hst := ‹m.Store _ _ _ _ _ _ _›
   simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at hacc
   obtain ⟨rfl, rfl⟩ := hacc
@@ -92,7 +92,7 @@ theorem Asg.red_val (h : Asg X m lhs rhs b n s al v) {ty : QualType} {kl kr : RE
   rw [hv] at hx; cases hx
   obtain ⟨rfl, rfl, rfl⟩ := store_cell_inv hcell hst
   refine ⟨rfl, rfl, ?_, ?_⟩
-  · simp [asgTouch, Chunk.size]
+  · simp [asgTouch, Chunk.size, MemberRepr, memberPath, touchKindAt, rootedLv]
   · simpa using hf
 
 /-- **The steps of the node**: the store, made or deferred. -/
@@ -116,8 +116,8 @@ theorem Asg.red_node (h : Asg X m lhs rhs b n s al v) {ty : QualType} {kl kr : R
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+        have hlen : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [asgPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := h.cell
@@ -172,7 +172,7 @@ theorem Asg.not_redUB (h : Asg X m lhs rhs b n s al v) {ty : QualType} {kl kr : 
     subst hbe
     obtain ⟨blk, hbk, hok⟩ := hcell
     rw [hbk] at hb₁; cases hb₁
-    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2.1 hvt
   | volCplxStore hvol => simp [Ast.Expr.ty, htv] at hvol
   | nullptrAccess hn =>
     rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> cases kr <;> simp [NullptrRedex, Ast.Expr.ty, htk] at hn
@@ -237,7 +237,7 @@ theorem Asg.inert_node (h : Asg ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType}
       cases he
       simp [AggNodeIn, Ast.Expr.ty, htk] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := h.not_redUB hl hr
     slice := fun hs => h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp)) h.cell }
@@ -271,7 +271,7 @@ theorem Asg.inert_pend (h : Asg ⟨L, a⟩ m lhs rhs b n s al v) {fp : Footprint
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu

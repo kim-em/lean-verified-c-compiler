@@ -74,6 +74,7 @@ theorem lowK_base {X k L B} (h : LowKAt fl X k L B) {bs : List Nat} (hk : k.base
   | @endSwitch _ _ K _ ih =>
     show K.base = _
     rw [base_kflat]; exact ih hk
+  | stmtExpr _ ih => exact ih hk
 
 /-- The instances of the slots of a block's lowered scope are the blocks
 of its objects. -/
@@ -156,28 +157,29 @@ theorem keptR {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.PathFrame} {Y : 
 
 /-- **`goto`**: the lowered `goto` leaves the blocks C's leaves, or enters
 the scopes of the blocks C's enters, or both are undefined. -/
-theorem goto_run (hS : SettingAt fl ps us) {EM : EMatch} {log i S K a' stk' m' lb k a stk m l t' P X lN path L B}
+theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S K a' stk' m' lb k a stk m l t' P X lN path L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (hl : X.lab lb = some lN) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (.goto lN path :: L, B)) (hm : MemEq m m') (hstk : StkRAt EM ps us fl stk stk')
-    (hd : DstChain a'.fn.sig.ret stk') (hinv : InvAt fl ps (.stmt (.goto lb) k a stk m)) (hn : ¬ Stutter S K)
+    (hd : DstChain a'.fn.sig.ret stk') (hinv : InvAt fl vo ps (.stmt (.goto lb) k a stk m)) (hn : ¬ Stutter S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.goto lb) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc
   have hk' : LowKAt fl X k (kflat K).1 (kflat K).2 := by rw [hK]; exact hk
   obtain ⟨hmo, hact, P₀, B₀, hP, hg, hkg⟩ := hinv.sinv
-  have hkG : Progress.GoodKAt fl P₀ a B₀ k := by
+  have hkG : Progress.GoodKAt fl vo P₀ a B₀ k := by
     rcases hkg with hkg | ⟨-, hs⟩
     · exact hkg
     · cases hs
   -- C's target, and the lowered one.
   obtain ⟨⟨fs, t⟩, hseek⟩ := Option.isSome_iff_exists.1 (Progress.seek_label _ hg.goto_label)
-  obtain ⟨-, -, -, -, nn, hlow⟩ := func_inv hA.fn
+  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn
   have hxl : (funcCtx Target.x86_64_linux P a.body).lab lb = some lN := by
     show (funcCtx Target.x86_64_linux P a.body).E.lab lb = some lN
     rw [← hX]; exact hl
   have hsr := lowS_seek (swJ_label (X := funcCtx Target.x86_64_linux P a.body) (L := labs a.body.body) rfl hxl)
     hlow rfl
+  rw [← hsk] at hsr
   rw [hseek] at hsr
   cases hls : Lc.seek (.label lN) a'.fn.body with
   | none => rw [hls] at hsr; exact hsr.elim
@@ -199,11 +201,10 @@ theorem goto_run (hS : SettingAt fl ps us) {EM : EMatch} {log i S K a' stk' m' l
   rw [← hKb, hsc] at hkp'
   have hsc₁ : k₁.scopes = K₁.scopes := by rw [lowK_scopes hk₁, ← scopes_kflat]
   have hX₁ : X₁.E = X.E := by rw [hE₁, hX]
-  have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) X₁.E.slotOf a'.fn.slots a := by
-    rw [hS.units.target, hE₁, CStep.comps_of_unit hA.prog]; exact hA.ok
+  have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) X₁.E.slotOf a'.fn.slots a := by
+    rw [hS.units.target, hE₁, CStep.comps_of_unit hA.prog, CStep.enums_of_unit hA.prog]; exact hA.ok
   have hr : SlotR X₁.E.slotOf a'.slots a.locals := by rw [hE₁]; exact hA.slots
-  obtain ⟨B₁, -, hpg, -, -⟩ := Progress.goto_kept hS.units hmo hact hP hkG hseek hkp
-  have hsz := Progress.pathGood_sized hact hpg
+  have hsz := Progress.goto_sized hS.units hmo hact hP hkG hseek hkp
   cases h with
   | gotoLeave hs' hkp'' hleave =>
     rw [hls] at hs'; cases hs'
@@ -222,7 +223,7 @@ theorem goto_run (hS : SettingAt fl ps us) {EM : EMatch} {log i S K a' stk' m' l
     have ha₂ := lc_enter_act hen
     have hA₂ : ActRAt fl ps us P a₂ a₂' := by
       rw [ha₂]
-      exact hA.alloc (by rw [← hE₁]; exact hr₂) hfn hbd hu
+      exact hA.alloc (by rw [← hE₁]; exact hr₂) hfn hbd hu (enter_va heC) (C.enter_resDest heC)
     have hd₂ : DstChain a₂'.fn.sig.ret stk' := by rw [ha₂]; exact hd
     exact reach_step (.gotoS hseek hkp hall heC)
       (.stmt hA₂ (by rw [(PathRAt.ctx hp₁).1, hE₁, hbd]) (by rw [(PathRAt.ctx hp₁).2.1, hV₁, hbd]; try rfl)

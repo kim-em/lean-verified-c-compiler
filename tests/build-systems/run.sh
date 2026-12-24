@@ -65,8 +65,8 @@
 #
 # Environment:
 #   BUILD_SYSTEMS_REQUIRE=toy,real  a required part that cannot run (a
-#     tool or the cache missing) is a failure, not a skip (CI requires
-#     toy, the nightly job both)
+#     tool or the cache missing) is a failure, not a skip (nightly.yml's
+#     long job requires both; toy alone is a supported local setting)
 #   BUILD_SYSTEMS_SKIP=PART,...  parts not to run (autoconf cmake meson
 #     expat zlib inih); a required one fails
 #   BENCH_CACHE  where the pinned projects are cached (as bench/fetch.sh)
@@ -401,9 +401,9 @@ for root, _, fs in os.walk(sys.argv[2]):
 assert len(objs) >= 4 and n >= 4, (n, objs)
 for o in objs:
     b = open(o, "rb").read()
-    i = b.index(b"vcc-unit-8\0")
+    i = b.index(b"vcc-unit-10\0")
     fs = b[i:].split(b"\0")
-    assert fs[12] == b"g2:5", (o, fs[12])
+    assert fs[13] == b"g2:5", (o, fs[13])
 print(n)
 PY
       ); then pass "meson: each of the default build's $gdbg C compiles has -g, and each object's unit record names level 2 at DWARF 5 (g2:5)"
@@ -435,14 +435,14 @@ PY
   # b_staticpic's -fPIC reached the static library's compiles (arith.c,
   # seq.c), which succeeded (milestone 6's PIC compile side, PIC PR 6a):
   # each library object's unit record names PIC level 2 (its code-model
-  # word, the ninth field, pic2).
+  # word, the tenth field, pic2).
   pic_c=0 pic_bad=
   for u in arith seq; do
     o=$(find "$d/lean" -name "$u.c.o" -print -quit)
     w=$([ -n "$o" ] && python3 -I - "$o" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-print(b[b.index(b"vcc-unit-8\x00"):].split(b"\x00")[8].decode())
+print(b[b.index(b"vcc-unit-10\x00"):].split(b"\x00")[9].decode())
 PY
 )
     if [ "$w" = pic2 ]; then pic_c=$((pic_c + 1)); else pic_bad="$pic_bad $u.c.o:${w:-unread}"; fi

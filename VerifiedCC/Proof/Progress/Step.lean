@@ -23,12 +23,12 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
-variable {L : Linked} {E : EnvSpec} {fl : Bool}
+variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool}
 
 /-- A subobject lies inside its object (`Typed.fits`). -/
 theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.fits X ty off sty = true)
-    (hN : C.objSize X.T X.P.composites ty.ty = some N) :
-    ∃ n, C.objSize X.T X.P.composites sty.ty = some n ∧ off + n ≤ N := by
+    (hN : C.objSize X.T X.P.composites X.P.enums ty.ty = some N) :
+    ∃ n, C.objSize X.T X.P.composites X.P.enums sty.ty = some n ∧ off + n ≤ N := by
   unfold Typed.fits at h
   split at h
   · rename_i n N' hn hN'
@@ -37,22 +37,23 @@ theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.
   · cases h
 
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs : SInvAt fl L s) (hj : JInv s) :
+theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (hs : SInvAt fl vo L s) (hj : JInv s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
-      (openLTS L E).trap (s, log) ∨ ∃ l s', Step L E log s l s' := by
+      (openLTS L E).trap (s, log) ∨ (openLTS L E).fault (s, log) ∨ ∃ l s', Step L E log s l s' := by
   cases s with
   | wrong => exact .inr (.inl trivial)
   | envWrong => exact .inr (.inr (.inl trivial))
   | halted => exact .inl trivial
   | trapped => exact .inr (.inr (.inr (.inl trivial)))
-  | emit evs s => cases evs <;> exact .inr (.inr (.inr (.inr ⟨_, _, by first | exact .emitNil | exact .emitCons⟩)))
+  | refused => exact .inr (.inr (.inr (.inr (.inl trivial))))
+  | emit evs s => cases evs <;> exact .inr (.inr (.inr (.inr (.inr ⟨_, _, by first | exact .emitNil | exact .emitCons⟩))))
   | wait stk m =>
-    refine .inr (.inr (.inr (.inr ?_)))
+    refine .inr (.inr (.inr (.inr (.inr ?_))))
     by_cases hc : ContractOK L E log m stk (.exit 0 [])
     · exact ⟨_, _, .exit hc .nil⟩
     · exact ⟨_, _, .envBad (ev := .exit 0 []) (.inr ⟨m, .nil, hc⟩)⟩
   | ret v k a stk m =>
-    refine .inr (.inr (.inr (.inr ?_)))
+    refine .inr (.inr (.inr (.inr (.inr ?_))))
     by_cases hi : ∃ e c k' a' stk', stk = .internal e c k' a' :: stk'
     · obtain ⟨e, c, k', a', stk', rfl⟩ := hi
       by_cases hp : Passable m v
@@ -65,21 +66,67 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
       · exact ⟨_, _, .retIndetUB hp⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
-      by_cases hr : ∃ m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r
-      · by_cases hcl : ∃ m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
-            (m₁.freeAll k.scopes).ExposeClosure [v] m₃
-        · obtain ⟨m₁, r, m₃, hto, hcl⟩ := hcl
+      rcases hs.2 with ⟨hna, hnc, hn⟩ | ⟨hsm, -, hl, n, al, hn, hal, hv⟩
+      · by_cases hfull : ∃ m₁ r m₃ m₄, ToAbiRet L (L.comps a.unit) (L.enums a.unit) m a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+            (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
+        · obtain ⟨m₁, r, m₃, m₄, hto, hcl, hrs⟩ := hfull
           obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
           obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
-          exact ⟨_, _, .retOut hne hs.2.2.2 hto hcl (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl) hm₂.1).1)⟩
-        · exact ⟨_, _, .retOutShareUB hne hs.2.2.2 hs.2.1 hr hcl⟩
-      · exact ⟨_, _, .retOutUB hne hs.2.2.2 (.inl hs.2.1) (fun t ht c hc => by
-          simp at ht; subst ht; exact absurd hc (hs.2.2.1 c)) hr⟩
+          exact ⟨_, _, .retOut hne hn hto hcl hrs (VerifiedCC.Proof.CStep.snapOK_snapOf
+            ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
+        by_cases hsh : ∃ f m₁ r m₃, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r ∧
+            (m₁.freeAll k.scopes).ExposeClosure [v] m₃
+        · obtain ⟨f, m₁, r, m₃, hto, hcl⟩ := hsh
+          exact ⟨_, _, .retOutRefused hne hn hto hcl hfull⟩
+        by_cases hr : ∃ f m₁ r, ToAbiRet L (L.comps a.unit) (L.enums a.unit) (m.withAddrs f) a.fn.type.ret.ty.nonAtomic v m₁ r
+        · exact ⟨_, _, .retOutShareUB hne hn hna hr hsh⟩
+        · exact ⟨_, _, .retOutUB hne hn (.inl hna) (fun t ht c hc => by
+            simp at ht; subst ht; exact absurd hc (hnc c)) hr⟩
+      · -- The result is returned in memory (`Step.retOutMem` and its
+        -- fallbacks).
+        obtain ⟨p, hp⟩ := Option.isSome_iff_exists.1 hsm
+        rcases hv with rfl | ⟨bs, rfl, hlen⟩
+        · by_cases hfull : ∃ m₃ m₄, (m.freeAll k.scopes).ExposeClosure [] m₃ ∧ m₃.RevealShared m₄
+          · obtain ⟨m₃, m₄, hcl, hrs⟩ := hfull
+            obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hs.1)
+            exact ⟨_, _, .retOutMemMissing (w := 0) hne hp hcl hrs
+              (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
+          by_cases hsh : ∃ f m₃, ((m.withAddrs f).freeAll k.scopes).ExposeClosure [] m₃
+          · obtain ⟨f, m₃, hcl⟩ := hsh
+            exact ⟨_, _, .retOutMemMissingRefused hne hp hcl hfull⟩
+          · exact ⟨_, _, .retOutMemMissingShareUB hne hp hsh⟩
+        · by_cases hw : ∃ b off blk, Mem.Resolve m (m.norm p) n al b off ∧ m.blocks b = some blk ∧
+              blk.WritableBytes off n
+          · obtain ⟨b, off, blk, hres, hblk, hwr⟩ := hw
+            obtain ⟨bs', hps⟩ := padStore_exists hl bs
+            have hst := Mem.StoreAgg.mk (m := m) (n := n) (al := al) (p := p) (bs := bs') hres hblk hwr
+              (by rw [hps.2.1, hlen])
+            by_cases hfull : ∃ m₁' m₂ r m₃ m₄, ((m.commit p true).update b (Mem.setBytes blk off bs')).ExposeFrags bs' m₁' ∧
+                ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
+                (m₂.freeAll k.scopes).ExposeClosure [.agg bs] m₃ ∧ m₃.RevealShared m₄
+            · obtain ⟨m₁', m₂, r, m₃, m₄, hef, hto, hcl, hrs⟩ := hfull
+              obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (((storeAgg_pres hst).trans (exposeFrags_pres hef)).trans
+                (toAbi_pres hto))
+              obtain ⟨hm₂, -⟩ := MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
+              exact ⟨_, _, .retOutMem hne hp rfl hn hal hps hst hef hto hcl hrs
+                (VerifiedCC.Proof.CStep.snapOK_snapOf ((exposeClosure_pres hcl).trans (revealShared_pres hrs) hm₂.1).1)⟩
+            by_cases hsh : ∃ f m₁' m₂ r m₃, (((m.commit p true).update b (Mem.setBytes blk off bs')).withAddrs f).ExposeFrags bs' m₁' ∧
+                ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₁' (.pointer a.fn.type.ret) (.ptr p) m₂ r ∧
+                (m₂.freeAll k.scopes).ExposeClosure [.agg bs] m₃
+            · obtain ⟨f, m₁', m₂, r, m₃, hef, hto, hcl⟩ := hsh
+              exact ⟨_, _, .retOutMemRefused hne hp rfl hn hal hps hst hef hto hcl hfull⟩
+            · exact ⟨_, _, .retOutMemShareUB hne hp rfl hn hal hps hst hsh⟩
+          · exact ⟨_, _, .retOutMemGone hne hp (by simp) hn hal hw⟩
   | expr e c k a stk m =>
-    refine .inr (.inr (.inr (.inr ?_)))
+    refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨-, hact, P, B, -, he, hh, hl, hc, -⟩ := hs
+    replace hc : GoodCAt fl vo L P a B c ∨ c = .ret := hc.imp_right (·.1)
+    rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
+    rotate_left
+    · exact sePre_progress hpre hv
     cases hd : e.done with
-    | none => exact expr_step E (fun h => def_noVariadic hU h) (units_paramsNotComp hU) (units_paramsNotEnum hU)
+    | none => exact expr_step E (fun h hv => def_retNotCompNA hU h (.inr hv)) (fun h => def_vaFixed hU h)
+                (by rw [hU.target]; rfl) (units_paramsNotComp hU) (units_paramsNotEnum hU)
                 (units_paramsNotAtomicCplx hU) he hh hd
     | some fp₀ =>
       cases e with
@@ -113,7 +160,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
               by_cases hen : ∃ a' m' k', Enter L a m fs (.endSwitch k) a' m' k'
               · obtain ⟨a', m', k', hen⟩ := hen
                 exact ⟨_, _, .switchV hsel hen⟩
-              · exact ⟨_, _, .switchEnterUB hsel (pathGood_sized hact (selectCase_good hc hsel)) hen⟩
+              · exact ⟨_, _, .switchEnterUB hsel (pathGood_sized hact (selectCase_good (hc.resolve_right (by simp)) hsel)) hen⟩
           · exact ⟨_, _, .switchUB fun n h => hv ⟨n, h⟩⟩
         | ret =>
           by_cases hv : v = .void
@@ -123,15 +170,28 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
             · exact ⟨_, _, .retV fun _ => hvd⟩
           · exact ⟨_, _, .retV fun h => absurd h hv⟩
         | init b off ty =>
-          obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target ty).isSome = true from hc.1)
-          by_cases hst : ∃ m', m.Initialise c' al (.blk b off) v b off m'
-          · obtain ⟨m', hst⟩ := hst
-            exact ⟨_, _, .initV hca hc.2 hst⟩
-          · exact ⟨_, _, .initUB hca hst⟩
-        | stmtVal => exact hc.elim
-        | asmOp => exact hc.elim
-        | initBF _ _ _ _ => exact hc.elim
-        | vlaBound | vlaAlloc => exact hc.elim
+          replace hc := hc.resolve_right (by simp)
+          obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target (L.enums a.unit) ty).isSome = true from hc.1)
+          cases hvol : ty.quals.volatile
+          · by_cases hst : ∃ m', m.Initialise c' al (.blk b off .whole) v b off m'
+            · obtain ⟨m', hst⟩ := hst
+              exact ⟨_, _, .initV hca hvol hst⟩
+            · exact ⟨_, _, .initUB hca hst⟩
+          · -- A volatile object's initialisation (`vol := true`).
+            have hcx : ¬ IsCplx L.target ty.ty := by
+              cases vo
+              · have h2 : ty.quals.volatile = false := hc.2.1
+                rw [hvol] at h2; cases h2
+              · exact hc.2.1 hvol
+            by_cases hst : ∃ m₁ base m₂ m₃ av, m.Initialise c' al (.blk b off .whole) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
+                VolAbi L.target (L.enums a.unit) m₂ ty.ty.nonAtomic v m₃ av
+            · obtain ⟨m₁, base, m₂, m₃, av, h₁, h₂, h₃⟩ := hst
+              exact ⟨_, _, .initVol hca hvol h₁ h₂ h₃⟩
+            · exact ⟨_, _, .initVolUB hca hvol hcx hst⟩
+        | stmtVal => exact (hc.resolve_right (by simp)).elim
+        | asmOp => exact (hc.resolve_right (by simp)).elim
+        | initBF _ _ _ _ => exact (hc.resolve_right (by simp)).elim
+        | vlaBound | vlaAlloc => exact (hc.resolve_right (by simp)).elim
         | initHold => exact ⟨_, _, .initHoldV⟩
       | loc p fp =>
         cases c with
@@ -139,7 +199,7 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
         | _ => exact False.elim (hl.resolve_left fun h => by cases h)
       | _ => simp [RExpr.done] at hd
   | stmt st k a stk m =>
-    refine .inr (.inr (.inr (.inr ?_)))
+    refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     rcases hk with hk | ⟨rfl, rfl⟩
     rotate_left
@@ -198,7 +258,9 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
       | loopWhile => exact ⟨_, _, .nullWhile⟩
       | loopDo => exact ⟨_, _, .nullDo⟩
       | endSwitch => exact ⟨_, _, .nullSwitch⟩
-      | stmtExpr => exact hk.elim
+      | stmtExpr bs v body e c k =>
+        obtain ⟨rfl, rfl, rfl, hse, -, -⟩ := hk
+        exact seHole_progress hse
       | loopFor cond step body i k =>
         cases step with
         | some e => exact ⟨_, _, .nullForStep⟩
@@ -213,12 +275,12 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
           | store path e =>
             cases fl <;> simp only [Typed.initStep] at h₁ <;> split at h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (slice_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
+              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
+                (fun c hc => absurd hc (sliceAt_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (param_notComp (by
+              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
+                (fun c hc => absurd hc (sliceAtFlt_notComp (by
                   simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
           | zero path =>
@@ -227,15 +289,15 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
             · rename_i off sty hsub
               simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
               obtain ⟨h₁, hnv⟩ := h₁
-              replace hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) := by
-                rw [hU.target, comps_of_unit hP]; exact hsub
+              replace hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) := by
+                rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub
               obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
               rw [hlv] at hlv'
               cases hlv'
-              rw [hty, hU.target, comps_of_unit hP] at hsz
+              rw [hty, hU.target, comps_of_unit hP, enums_of_unit hP] at hsz
               obtain ⟨n, hn, hle⟩ := fits_bound (X := ctxOf P a) h₁ hsz
-              replace hn : objSize L.target (L.comps a.unit) sty.ty = some n := by
-                rw [hU.target, comps_of_unit hP]; exact hn
+              replace hn : objSize L.target (L.comps a.unit) (L.enums a.unit) sty.ty = some n := by
+                rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hn
               obtain ⟨b', hb'm, hb'⟩ := GoodKAt.bound hk' x hx
               rw [hb] at hb'
               cases hb'
@@ -246,14 +308,14 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
             · cases h₁
           | string path units count =>
             obtain ⟨off, sty, ek, qs, al, n, hsub, hsty, -, hnv, hva, hc, hn, hf⟩ := Typed.strStep_facts h₁
-            replace hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) := by
-              rw [hU.target, comps_of_unit hP]; exact hsub
+            replace hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) := by
+              rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub
             replace hva : volAbove (L.comps a.unit) ty path.toList = false := by
               rw [comps_of_unit hP]; exact hva
             obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
             rw [hlv] at hlv'
             cases hlv'
-            rw [hty, hU.target, comps_of_unit hP] at hsz
+            rw [hty, hU.target, comps_of_unit hP, enums_of_unit hP] at hsz
             obtain ⟨sz, hsz', hle⟩ := fits_bound (X := ctxOf P a) hf hsz
             rw [hsty] at hsz'
             simp only [objSize, scalarSize, Option.map_some, Option.some.injEq] at hsz'
@@ -276,12 +338,12 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
             obtain ⟨h₁, -⟩ := hsl _ (List.mem_cons_self ..)
             cases fl <;> simp only [Typed.initStep] at h₁ <;> split at h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (slice_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
+              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
+                (fun c hc => absurd hc (sliceAt_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP]; exact hsub)
-                (fun c hc => absurd hc (param_notComp (by
+              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
+                (fun c hc => absurd hc (sliceAtFlt_notComp (by
                   simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
     | «break» =>
@@ -305,7 +367,6 @@ theorem SInvAt.progress (hU : UnitsAt fl L) {log : List Event} {s : State} (hs :
         by_cases hen : ∃ a' m' k', Enter L a m rest k₁ a' m' k'
         · obtain ⟨a', m', k', hen⟩ := hen
           exact ⟨_, _, .gotoS hseek hkp hall hen⟩
-        · obtain ⟨B₁, -, hp₁, -, -⟩ := goto_kept hU hm hact hP hk hseek hkp
-          exact ⟨_, _, .gotoUB hseek hkp hall (pathGood_sized hact hp₁) hen⟩
+        · exact ⟨_, _, .gotoUB hseek hkp hall (goto_sized hU hm hact hP hk hseek hkp) hen⟩
 
 end VerifiedCC.Proof.Progress

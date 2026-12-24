@@ -31,15 +31,15 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-- The block of `main`'s local `i`, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) mLV) (L.declTy u mLV.type) (volRanges L.target (L.comps u) 4 mLV.type)
-    (localKind mLV.type) .unit (regLikeIn mainBody mLV)
+  M.alloc 4 (localAlign L.target (L.comps u) (L.enums u) mLV) (L.declTy u mLV.type)
+    (.object true) .unit (regLikeIn mainBody mLV)
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_eq (M : Mem) :
-    lAlloc L u M = M.alloc 4 4 (L.declTy u mLV.type) [] (.object true) .unit (regLikeIn mainBody mLV) := by
+    lAlloc L u M = M.alloc 4 4 (L.declTy u mLV.type) (.object true) .unit (regLikeIn mainBody mLV) := by
   simp only [lAlloc, mLV_type]
   rw [hT]; rfl
 
@@ -84,10 +84,10 @@ theorem main_spec : MainSpecOK := by
       blk.shared = false := by
     rw [lAlloc_eq hT]; simp [Mem.alloc, Mem.update]
   have hcellA : CellAt (lAlloc L u m₀).1 m₀.next 4 4 := by
-    rw [lAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+    rw [lAlloc_eq hT]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
   have hold₂ : ∀ c, c < m₀.next → (lAlloc L u m₀).1.blocks c = m₀.blocks c := fun c hc => by
     rw [lAlloc_eq hT, alloc_blocks_ne (by bomega)]
-  have hext₂ : (lAlloc L u m₀).1.extDefs = m₀.extDefs := by rw [lAlloc_eq hT]; rfl
+  have hext₂ : (lAlloc L u m₀).1.extCalls = m₀.extCalls := by rw [lAlloc_eq hT]; rfl
   have hfr : ∀ {c blk}, m₀.blocks c = some blk → c < m₀.next := fun h =>
     Nat.lt_of_not_le fun h' => by rw [hok₀.fresh _ h'] at h; cases h
   generalize (lAlloc L u m₀).1 = M₂ at hokA hnx₂ hbA hcellA hold₂ hext₂ ⊢
@@ -110,7 +110,7 @@ theorem main_spec : MainSpecOK := by
   have hi₀ : CInv L E u bpool bs bp bc N b ((0 : Nat) : Int) (storeMem M₃ b 4 0) := {
     target := hT
     ok := hok₃.storeMem (fun blk h => by rw [hbA₃] at h; cases h; rw [hsA₃, hsA]) 4 0
-    ext := hext₀.of_ext (by rw [storeMem_extDefs', resetOf_extDefs hr, hext₂])
+    ext := hext₀.of_ext (by rw [storeMem_extCalls', resetOf_extCalls hr, hext₂])
     pb := by
       obtain ⟨⟨blk, hb₁, ha, hk'⟩, ⟨blk', hb₂, ha', hk''⟩⟩ := hpb₀
       exact ⟨⟨blk, by rw [hold₄ _ (hfr hb₁), hb₁], ha, hk'⟩, ⟨blk', by rw [hold₄ _ (hfr hb₂), hb₂], ha', hk''⟩⟩
@@ -145,7 +145,7 @@ theorem main_spec : MainSpecOK := by
     (volFree_isLinkE63 hL.unit _ lk) rfl (access_tI' hT) hs₁ rfl
   refine reach_of_rule (exec_assignLStmt ha₁) hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
   -- `pool[N - 1].v.num = 42;`
-  generalize hM₇ : setMem M₆ bpool (16 * 63) ((bytesOfInt 4 0).map VerifiedCC.Spike.AByte.int) = M₇
+  generalize hM₇ : setMem M₆ bpool (16 * 63) ((bytesOfInt 4 0).map VerifiedCC.C.AByte.int) = M₇
   have hi₇ : CInv L E u bpool bs bp bc N b 63 M₇ := hM₇ ▸ hi₆.setPool _ _
   have h63' : pureVal (mX L u b) M₇ (n1E ln') = some ((63 : Nat) : Int) := pv_n1E ln'
   have hs₂ : SlotAt M₇ bpool (16 * 63 + 8) 8 8 :=
@@ -153,7 +153,7 @@ theorem main_spec : MainSpecOK := by
   have ha₂ := asgL_int (loc_numE hT hpr hcm hr₀ hi₇.pool h63' (by omega) lnn) (volFree_numE63 hL.unit _ lnn) rfl
     (access_tL hT) hs₂ (pv_cvL hT (.inl rfl) (v := 42) (by decide) (by decide) n₁ n₂)
   refine reach_of_rule (exec_assignLStmt ha₂) hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
-  generalize hM₈ : setMem M₇ bpool (16 * 63 + 8) ((bytesOfInt 8 42).map VerifiedCC.Spike.AByte.int) = M₈
+  generalize hM₈ : setMem M₇ bpool (16 * 63 + 8) ((bytesOfInt 8 42).map VerifiedCC.C.AByte.int) = M₈
   have hi₈ : CInv L E u bpool bs bp bc N b 63 M₈ := hM₈ ▸ hi₇.setPool _ _
   have hch₈ : Chain bpool M₈ := by rw [← hM₈, ← hM₇]; exact Chain.of_stores hl₆ hi₆.pool
   -- The second loop.

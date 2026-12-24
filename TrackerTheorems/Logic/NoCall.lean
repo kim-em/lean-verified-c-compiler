@@ -33,7 +33,7 @@ def nodeNC : ExprNode → Bool
   | .call .. => false
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => true
-  | .vlaSizeof _ e | .conv _ e _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => exprNC e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
@@ -159,7 +159,7 @@ def stNC : State → Bool
   | .ret _ k a stk _ => kNC k && actNC a && stkNC stk
   | .emit _ s => stNC s
   | .wait .. => false
-  | .wrong | .envWrong | .halted | .trapped => true
+  | .wrong | .envWrong | .halted | .trapped | .refused => true
 
 /-! ### A call node at an evaluable position -/
 
@@ -561,8 +561,8 @@ theorem stkNC_recordEvs {stk : List Frame} : ∀ (evs : List Event), stkNC stk =
   | ev :: evs, h => stkNC_recordEvs (stk := recordEv stk ev) evs (stkNC_recordEv ev h)
 
 set_option maxHeartbeats 8000000 in
-theorem volRMW_nc {T : Target} {P : Program} {r : RExpr} {m : Mem} {evs} {r' : RExpr} {m' : Mem}
-    (h : VolRMW T P r m evs r' m') : rNC r' = true := by
+theorem volRMW_nc {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : Program} {r : RExpr} {m : Mem} {evs} {r' : RExpr} {m' : Mem}
+    (h : VolRMW T es P r m evs r' m') : rNC r' = true := by
   cases h <;> simp [rNC]
 
 theorem rmwAfterRead_nc {r : RExpr} (h : rNC r = true) : rNC (rmwAfterRead r) = true := by

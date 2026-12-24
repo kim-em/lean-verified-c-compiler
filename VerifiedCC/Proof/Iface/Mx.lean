@@ -10,13 +10,16 @@ import VerifiedCC.C.ObjDefs
 /-!
 # The interface against the selected units (`IfaceMx`)
 
-**`ifaceMx`**: for C units `ps` that lower to `lcs`, whose selected
-units after the passes (`middles`), allocated and destructed (`prepare`, as the
-back end emits them)
-emit (with options `os`), and that link (`C.Linked.WF`),
-`Proof.Emit.IfaceMx` holds of the allocated units and
-the C units' interface `Open.ifaceOf` (with the options' unit tags). The
-chain's `iface_lower` (`Main/Compose.lean`) is this theorem.
+The lemmas below are per-field facts of `Proof.Emit.IfaceMx` (the
+resolved-source ones, `alignDiv` and `oneKind` among them, are in
+`MxAt.lean`)
+(of the allocated units and a C interface `Open.ifaceOf`, with the
+options' unit tags) for C units that lower, pass the middle passes
+(`middles`), are allocated and destructed (`prepare`) and emit. The
+assembled interface proof, the chain's `iface_lower`
+(`Main/Compose.lean`), is `Proof.Iface.ifaceMx_at` (`MxAt.lean`), of the
+resolved source `Main.srcAt`; the former `ifaceMx`, of `srcOf`, is gone
+(Q7 4c-3).
 
 * `extDecl`: a declaration of a lowered unit is a used declaration of
   external linkage of the C unit, which no unit defines (`funDefs_nil`),
@@ -27,8 +30,8 @@ chain's `iface_lower` (`Main/Compose.lean`) is this theorem.
   distinct symbols, `Typed`), and a symbol is not both (`WF.oneKind`).
 * `objDecl`, `objLocalDef`, `sameSize`, `alignDiv`, `oneKind`: the
   lowered globals are the objects a unit defines or declares and uses
-  (`Lower.unit`), which are symbols of the link, so `WF`'s `localDef`,
-  `sameObjType`, `alignDef` and `oneKind` speak of them; a defined
+  (`Lower.unit`, with no retained declarations), which are symbols of the link, so `WF`'s `localDef`,
+  `sameSize`, `alignDef` and `oneKind` speak of them; a defined
   object's alignment is positive (emission's `globalAlignOk`).
 
 Owner: lane A.
@@ -40,7 +43,7 @@ attribute [local irreducible] VerifiedCC.Compile.Opt.schedule
 namespace VerifiedCC.Proof.Iface
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Backend.X64
-open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs srcL Profiles func_inv)
+open VerifiedCC.Proof.Lower (Pw lower_ok unit_funcs srcL Profiles func_inv func_name)
 open VerifiedCC.Proof.Emit (IfaceMx optsOf mx_funcsOf_mem unitChecks_of unitChecks_callDeclared
   unitChecks_globals block_mem)
 
@@ -85,12 +88,12 @@ theorem mem_syms {u : Nat} {P : Ast.Program} (hP : ps[u]? = some P) {s : C.Sym} 
     s ∈ (srcL ps).syms := by
   unfold C.Linked.syms
   rw [Proof.Progress.mem_dedup]
-  exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, hs⟩
+  exact List.mem_flatMap.2 ⟨(P, u), List.mk_mem_zipIdx_iff_getElem?.2 hP, Proof.Lower.unitSyms_mono hs⟩
 
 theorem global_unitSyms {u : Nat} {P : Ast.Program} {g : GlobalVar} (hg : g ∈ P.globals.toList)
     (hk : kept P g = true) : C.symOf u g.symbol g.linkage ∈ C.unitSyms u P := by
   unfold C.unitSyms
-  exact List.mem_append_left _ (List.mem_map.2 ⟨g, List.mem_filter.2 ⟨hg, hk⟩, rfl⟩)
+  exact List.mem_append_left _ (List.mem_map.2 ⟨g, List.mem_filter.2 ⟨hg, by simpa only [List.contains_nil, Bool.or_false, kept] using hk⟩, rfl⟩)
 
 theorem func_unitSyms {u : Nat} {P : Ast.Program} {f : FunctionDecl} (hf : f ∈ P.functions.toList)
     (hk : (f.body.isSome || (C.usedSyms P).contains f.symbol) = true) :
@@ -166,17 +169,8 @@ theorem objDefs_mem {x : Nat × GlobalVar} {s : C.Sym} (h : x ∈ (srcL ps).objD
     x ∈ (srcL ps).objDecls s ∧ x.2.status ≠ .declaration :=
   C.Linked.mem_objDefs h
 
-/-- An object a lowered unit defines is not a common symbol (the intake
-refuses one, `slice_noCommon`). -/
-theorem noCommon_of_lower {p : Ast.Program} {q : Lc.Unit} (h : lower p = .ok q) {g : GlobalVar}
-    (hg : g ∈ p.globals.toList) (hd : g.status ≠ .declaration) : g.common = false := by
-  obtain ⟨hs, -, -⟩ := lower_ok h
-  unfold sourceRejections at hs
-  rw [Proof.Lower.SliceCheck.isEmpty_append, Proof.Lower.SliceCheck.isEmpty_append] at hs
-  exact Proof.Lower.SliceRefs.slice_noCommon hs.1.1 hg hd
-
-/-- A definition that is not common (`GlobalVar.common`; a lowered unit has
-none, `noCommon_of_lower`) is one `objDefs` keeps. -/
+/-- A definition that is not common (`GlobalVar.common`) is one `objDefs`
+keeps. -/
 theorem objDefs_of {x : Nat × GlobalVar} {s : C.Sym} (hd : x ∈ (srcL ps).objDecls s)
     (hs : x.2.status ≠ .declaration) (hc : x.2.common = false) : x ∈ (srcL ps).objDefs s :=
   C.Linked.mem_objDefs_of hd hs hc
@@ -243,7 +237,7 @@ theorem funDefs_nil (hl : ps.mapM lower = .ok lcs) {n : String}
   have hm := mx_funcsOf_mem (ms_get_of hU) (fn := prepareFunc (Select.selFunc (O u) (postFunc (optsAt os u) U lf)))
     (by rw [(unit_select_middleAt _ U).2.2]; exact List.mem_map_of_mem hlf)
   have := List.find?_eq_none.1 h _ hm
-  simp [selFunc_post, (func_inv hfn).1, cfg_symOfRef_refOf, hlk, C.symOf] at this
+  simp [selFunc_post, (func_name hfn), cfg_symOfRef_refOf, hlk, C.symOf] at this
 
 /-! ### Helpers -/
 
@@ -375,7 +369,7 @@ theorem objDecl_of (hl : ps.mapM lower = .ok lcs) :
   rw [hlk, hnd, hs]
   show (if true = true then _ else none) = _
   rw [if_pos rfl]
-  show (C.objSize Target.x86_64_linux P.composites g.type.ty).map _ = _
+  show (C.objSize Target.x86_64_linux P.composites P.enums g.type.ty).map _ = _
   rw [hsz, hn, hal]
   rfl
 
@@ -442,111 +436,40 @@ theorem sameSize_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
   have h1 := mem_objDecls hP hg
   have h2 := mem_objDecls hP' hg'
   rw [← hsym] at h2
-  exact hwf.sameSize _ hs _ h1 _ h2 _ _ (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP]; exact hsz)
-    (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP']; exact hsz')
+  exact hwf.sameSize _ hs _ h1 _ h2 _ _ (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP, VerifiedCC.Proof.CStep.enums_of_unit (L := srcL ps) hP]; exact hsz)
+    (by rw [VerifiedCC.Proof.CStep.comps_of_unit (L := srcL ps) hP', VerifiedCC.Proof.CStep.enums_of_unit (L := srcL ps) hP']; exact hsz')
 
-theorem alignDiv_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF)
-    (he : (os.zip ((Select.selUnits O (middles os lcs)).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
-    (hlen : os.length = ((Select.selUnits O (middles os lcs)).map prepare).length) :
-    ∀ (u u' : Nat) (un un' : Mx.Unit) (y y' : Lc.Global), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
-      ((Select.selUnits O (middles os lcs)).map prepare)[u']? = some un' → y ∈ un.globals → y' ∈ un'.globals →
-      Cfg.symOfRef u y.name = Cfg.symOfRef u' y'.name → y'.init.isSome → 0 < y.align ∧ y.align ∣ y'.align := by
-  intro u u' un un' y y' hu hu' hy hy' hsym hi
-  obtain ⟨items, hitems⟩ := Option.isSome_iff_exists.1 hi
-  have hpos := (unitChecks_globals (unitChecks_of he hlen hu') y' hy' items hitems).1
-  obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
-  obtain ⟨P', U', hP', hU', hlow', rfl⟩ := unit_of hl hu'
-  rcases global_of_mem (lower_ok hlow).2.2 (mem_globals_ms hy) with ⟨g, hg, hk, hgy⟩ | ⟨d, hd, rfl⟩ <;>
-    rcases global_of_mem (lower_ok hlow').2.2 (mem_globals_ms hy') with ⟨g', hg', -, hgy'⟩ | ⟨d', hd', rfl⟩
-  rotate_left
-  · rw [(global_ok hgy).1, cfg_symOfRef_refOf, lit_symOfRef] at hsym
-    exact absurd hsym.symm (lit_ne_symOf hP' hP hlow' hd' (.inl ⟨g, hg, rfl⟩))
-  · rw [(global_ok hgy').1, cfg_symOfRef_refOf, lit_symOfRef] at hsym
-    exact absurd hsym (lit_ne_symOf hP hP' hlow hd (.inl ⟨g', hg', rfl⟩))
-  · rw [lit_eq hP hP' hlow hd hd' hsym]
-    exact ⟨hpos, Nat.dvd_refl _⟩
-  obtain ⟨hn, -, hal, -⟩ := global_ok hgy
-  obtain ⟨hn', -, hal', hini'⟩ := global_ok hgy'
-  rw [hn, hn', cfg_symOfRef_refOf, cfg_symOfRef_refOf] at hsym
-  have hs := mem_syms hP (global_unitSyms (u := u) hg hk)
-  have h1 := mem_objDecls hP hg
-  have h2 := mem_objDecls hP' hg'
-  rw [← hsym] at h2
-  have hdef : (u', g') ∈ (srcL ps).objDefs (C.symOf u g.symbol g.linkage) :=
-    objDefs_of h2 (hini'.1 hi) (noCommon_of_lower hlow' hg' (hini'.1 hi))
-  have hd : g.align ∣ g'.align := hwf.alignDef _ hs _ hdef _ h1
-  rw [hal, hal']
-  rw [hal'] at hpos
-  exact ⟨Nat.pos_of_dvd_of_pos hd hpos, hd⟩
-
-theorem oneKind_of (hl : ps.mapM lower = .ok lcs) (hwf : (srcL ps).WF) :
-    ∀ (u u' : Nat) (un un' : Mx.Unit) (y : Lc.Global) (r : SymRef), ((Select.selUnits O (middles os lcs)).map prepare)[u]? = some un →
-      ((Select.selUnits O (middles os lcs)).map prepare)[u']? = some un' → y ∈ un.globals →
-      (r ∈ un'.decls.map (·.name) ∨ r ∈ un'.funcs.map (·.name)) → Cfg.symOfRef u y.name ≠ Cfg.symOfRef u' r := by
-  intro u u' un un' y r hu hu' hy hr heq
-  obtain ⟨P, U, hP, hU, hlow, rfl⟩ := unit_of hl hu
-  obtain ⟨P', U', hP', hU', hlow', rfl⟩ := unit_of hl hu'
-  have hunit' := (lower_ok hlow').2.2
-  have : ∃ f ∈ P'.functions.toList, r = refOf f.symbol f.linkage := by
-    rcases hr with hr | hr
-    · obtain ⟨d, hd, rfl⟩ := List.mem_map.1 hr
-      obtain ⟨f, hf, -, -, -, hname⟩ := decl_of_mem hunit' (mem_decls_ms hd)
-      exact ⟨f, hf, hname⟩
-    · obtain ⟨fn, hfn, rfl⟩ := List.mem_map.1 hr
-      rw [(unit_select_middleAt _ U').2.2] at hfn
-      obtain ⟨lf, hlf, rfl⟩ := List.mem_map.1 hfn
-      obtain ⟨f, hf, b, -, hfb⟩ := funcsOf_mem_right (unit_funcs hunit') lf hlf
-      exact ⟨f, hf, by rw [(funcA_post _ _ lf).1]; exact (func_inv hfb).1⟩
-  obtain ⟨f, hf, rfl⟩ := this
-  rcases global_of_mem (lower_ok hlow).2.2 (mem_globals_ms hy) with ⟨g, hg, hk, hgy⟩ | ⟨d, hd, rfl⟩
-  rotate_left
-  · rw [lit_symOfRef, cfg_symOfRef_refOf] at heq
-    exact lit_ne_symOf hP hP' hlow hd (.inr ⟨f, hf, rfl⟩) heq
-  obtain ⟨hn, -, -, -⟩ := global_ok hgy
-  rw [hn, cfg_symOfRef_refOf, cfg_symOfRef_refOf] at heq
-  have hs := mem_syms hP (global_unitSyms (u := u) hg hk)
-  have h1 := mem_objDecls hP hg
-  have h2 := mem_funDecls hP' hf
-  rw [← heq] at h2
-  rcases hwf.oneKind _ hs with h | h
-  · rw [h] at h1; cases h1
-  · rw [h] at h2; cases h2
-
-/-- The lowered units' interface has no object with a volatile part
-(`Open.volsOf`; `Lower.global` refuses one, `global_noVol`). This is
-where the chain's emptiness facts come from (`Main.vols_in`,
-`Main.vols_correspond`, through `Main.ifaceOf_vols`): volatile part (c), c-2, lifts
-the refusal and replaces their proofs (issue #998). -/
-theorem vols_of (hl : ps.mapM lower = .ok lcs) (tags : List String) :
-    (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols = [] := by
-  simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.flatMap_eq_nil_iff,
-    List.filterMap_eq_nil_iff]
-  intro x hx g hg
-  have hP : x.1 ∈ ps := (List.of_mem_zip hx).1
-  obtain ⟨u, hu⟩ := List.mem_iff_getElem?.1 hP
-  obtain ⟨U, -, hlow⟩ := lower_get_left hl hu
-  split
+/-- **An object the lowered units' interface lists as volatile**
+(`Open.volsOf`), for units that retain nothing (as the compiler lowers
+them), is a kept global `g` of a unit `u` with a volatile part,
+lowered to a global `y` of the unit's lowering, at its label (its symbol
+for external linkage, `localLabel` of the unit's tag otherwise), with
+size `y.size`: `Lower.global` gives a lowered global its type's size
+(`global_ok`), the size the interface lists. -/
+theorem volsOf_mem (hl : ps.mapM lower = .ok lcs) (hr : Profiles.retained ps = fun _ => []) {tags : List String}
+    {l : String} {x : Nat}
+    (h : (l, x) ∈ (VerifiedCC.Target.Open.ifaceOf (srcL ps) tags).vols) :
+    ∃ (u : Nat) (P : Ast.Program) (tag : String) (U : Lc.Unit) (g : GlobalVar) (y : Lc.Global), ps[u]? = some P ∧ tags[u]? = some tag ∧ lcs[u]? = some U ∧ g ∈ P.globals.toList ∧
+      C.hasVolatile g.type = true ∧ kept P g = true ∧
+      Lower.global Target.x86_64_linux P.composites P.enums g = .ok y ∧ y ∈ U.globals ∧
+      l = (if g.linkage == .external then g.symbol else VerifiedCC.Target.Open.localLabel tag g.symbol) ∧ x = y.size := by
+  simp only [VerifiedCC.Target.Open.ifaceOf, VerifiedCC.Target.Open.volsOf, List.mem_flatMap,
+    List.mem_filterMap] at h
+  obtain ⟨⟨⟨P, tag⟩, u⟩, hz, g, hg, he⟩ := h
+  have hu := List.mem_zipIdx_iff_getElem?.1 hz
+  rw [List.getElem?_zip_eq_some] at hu
+  obtain ⟨hP, ht⟩ := hu
+  obtain ⟨U, hU, hlow⟩ := lower_get_left hl hP
+  split at he
   · next hc =>
     rw [Bool.and_eq_true] at hc
-    obtain ⟨y, -, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hc.2
-    rw [global_noVol hgy] at hc
-    exact absurd hc.1 (by simp)
-  · rfl
-
-/-- **`IfaceMx` of the lowered units after the middle end and the passes, selected and allocated**, with the
-C units' interface (`Open.ifaceOf`, with the options' unit tags). -/
-theorem ifaceMx (hl : ps.mapM lower = .ok lcs)
-    (he : (os.zip ((Select.selUnits O (middles os lcs)).map prepare)).mapM (fun p => emit p.1 p.2 place) = .ok objs)
-    (hlen : os.length = ((Select.selUnits O (middles os lcs)).map prepare).length) (hwf : (srcL ps).WF) :
-    IfaceMx os ((Select.selUnits O (middles os lcs)).map prepare)
-      (VerifiedCC.Target.Open.ifaceOf (srcL ps) (os.map (·.unitTag))) where
-  extDecl := extDecl_of hl
-  callDecl := callDecl_of he hlen
-  declExt := declExt_of hl hwf
-  objDecl := objDecl_of hl
-  objLocalDef := objLocalDef_of hl hwf
-  sameSize := sameSize_of hl hwf
-  alignDiv := alignDiv_of hl hwf he hlen
-  oneKind := oneKind_of hl hwf
+    have hk : kept P g = true := by simpa [Thunk.get, kept, hr] using hc.2
+    obtain ⟨y, hy, hgy⟩ := mem_of_global (lower_ok hlow).2.2 hg hk
+    obtain ⟨-, hsz, -, -⟩ := global_ok hgy
+    have hs : C.objSize (srcL ps).target P.composites P.enums g.type.ty = some y.size := hsz
+    rw [hs] at he
+    cases he
+    exact ⟨u, P, tag, U, g, y, hP, ht, hU, hg, hc.1, hk, hgy, hy, rfl, rfl⟩
+  · cases he
 
 end VerifiedCC.Proof.Iface

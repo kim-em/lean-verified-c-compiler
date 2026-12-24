@@ -2,8 +2,10 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.C.SemTests
+import VerifiedCC.C.WritableTactics
+import VerifiedCC.C.SemTestsR1Base
 import VerifiedCC.C.InitOrderFacts
+import VerifiedCC.C.RevealSharedFacts
 
 /-!
 # Regression tests of the C semantics: the first review of PR 10
@@ -52,45 +54,6 @@ open VerifiedCC.C.SemTests
 -- The trace before a step: the tests hold after any.
 variable (log : List Event)
 
-/-! ### Helpers -/
-
-/-- Operands that touched nothing never conflict. -/
-theorem noConflict_empty (fs : List Footprint) (h : ∀ f ∈ fs, f = []) : NoConflict fs := by
-  rintro i j f g - hf - ⟨x, hx, -⟩
-  rw [h f (List.mem_of_getElem? hf)] at hx
-  cases hx
-
-/-- An operand that touched nothing conflicts with no other. -/
-theorem noConflict_nil_left (g : Footprint) : NoConflict [[], g] := by
-  rintro i j f f' hij hf hf' ⟨x, hx, y, hy, -⟩
-  match i, j, hf, hf' with
-  | 0, _, hf, _ => cases hf; cases hx
-  | _, 0, _, hf' => cases hf'; cases hy
-  | 1, 1, _, _ => exact hij rfl
-  | _ + 2, _, hf, _ => cases hf
-  | _, _ + 2, _, hf' => cases hf'
-
-/-- A node whose operands are all values that touched nothing has no
-conflict at any evaluable position. -/
-theorem noExprConflict_vals (n : ExprNode) (ty : QualType) (kids : List RExpr)
-    (h : ∀ k ∈ kids, ∃ v, k = .val v []) : ¬ ExprConflict (.op n ty kids) := by
-  rintro ⟨n', ty', kids', r', e', hp, i, j, ki, kj, -, hi, -, hc⟩
-  cases hp with
-  | here =>
-    obtain ⟨v, rfl⟩ := h ki (List.mem_of_getElem? (unseqKids_getElem? hi))
-    first | exact hc.elim | (obtain ⟨x, hx, -⟩ := hc; simp [RExpr.touched] at hx)
-  | kid hk hp' => obtain ⟨v, rfl⟩ := h _ (List.mem_of_getElem? hk); cases hp'
-
-/-- A pointer into a block, at an offset that the access alignment
-divides, when that alignment divides the block's, is aligned in every
-consistent placement. -/
-theorem aligned_of (m : Mem) (b : BlockId) (blk : Block) (off al : Nat) (hb : m.blocks b = some blk)
-    (h₁ : al ∣ blk.align) (h₂ : al ∣ off) : Mem.Aligned m (.blk b off) al := by
-  intro pl hc
-  have h := (hc.1.1 b blk hb).1
-  simp only [Mem.locOf]
-  exact Nat.mod_eq_zero_of_dvd (Nat.dvd_add (Nat.dvd_trans h₁ (Nat.dvd_of_mod_eq_zero h)) h₂)
-
 /-! ### Sequence points -/
 
 def commaNode : ExprNode := .comma (ex (.intConst 0)) (ex (.intConst 0))
@@ -108,10 +71,10 @@ theorem seq_point_settles (m m' : Mem) (r : RExpr) :
 /-- `i = (i++, i)` is defined (C11 6.5.17p2, 6.5.16p3): the increment is
 settled before the right operand's value, so the store does not clash
 with it. -/
-theorem assign_after_seq_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
+theorem assign_after_seq_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0 .whole) [],
     .val (.int 1) [⟨false, 0, 0, 4, true, false, false, .plain⟩, ⟨true, 0, 0, 4, true, false, false, .plain⟩, ⟨false, 0, 0, 4, false, false, false, .plain⟩]]) intObj r' m' := by
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
-    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
+    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl) ?_⟩
   unfold WriteClash Touch.Same
   decide
 
@@ -135,9 +98,9 @@ operands (the sequence point before the call, C11 6.5.2.2p10), so the
 store of the assignment no longer clashes with the increment. -/
 theorem call_return_settles (E : EnvSpec) :
     Step L2 E log (.ret (.int 3) .stop actA
-        [.internal (.op assignNode intTy [.loc (.blk 0 0) [], .hole [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]])
+        [.internal (.op assignNode intTy [.loc (.blk 0 0 .whole) [], .hole [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]])
           .discard .stop actA] intObj) none
-      (.expr (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 3) [⟨false, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, true, false, .plain⟩]])
+      (.expr (.op assignNode intTy [.loc (.blk 0 0 .whole) [], .val (.int 3) [⟨false, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, true, false, .plain⟩]])
         .discard .stop actA [] intObj) :=
   .retInternal (by simp [Passable, Val.Indet]) (.kid (i := 1) rfl .here)
 
@@ -158,10 +121,10 @@ theorem builtin_return_settles (m m' : Mem) (r : RExpr) :
 /-- `i = __builtin_popcount(i++)` with `i` at 7 is defined, and stores 3:
 the increment is settled when the builtin returns, so the store does not
 clash with it (GCC gives 3). -/
-theorem assign_builtin_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [],
+theorem assign_builtin_ok : ∃ r' m', Red ctxA (.op assignNode intTy [.loc (.blk 0 0 .whole) [],
     .val (.int 3) [⟨false, 0, 0, 4, true, true, false, .plain⟩, ⟨true, 0, 0, 4, true, true, false, .plain⟩]]) intObj r' m' := by
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
-    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
+    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl) ?_⟩
   unfold WriteClash Touch.Same
   decide
 
@@ -172,13 +135,13 @@ def incNode : ExprNode := .incDec false true (ex (.var (.local "i"))) (.signed 3
 /-- `a[a[0]++]++` (C11 6.5p2, 6.5.2.4p2): the outer update of `a[0]` is
 unsequenced with the inner one, in its operand. -/
 theorem incdec_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op incNode intTy [.loc (.blk 0 0) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) intObj r' m' := by
+    ¬ Red ctxA (.op incNode intTy [.loc (.blk 0 0 .whole) [⟨false, 0, 0, 4, false, false, false, .plain⟩, ⟨true, 0, 0, 4, false, false, false, .plain⟩]]) intObj r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | incDec _ hacc _ _ _ hl _ _ hcl =>
-    have : accessOf ctxA.L.target (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl
+    have : accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (ex (.var (.local "i"))).ty = some (.int 4 true, 4) := rfl
     rw [this] at hacc; cases hacc
     obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
@@ -187,20 +150,19 @@ theorem incdec_clash_ub (m' : Mem) (r' : RExpr) :
       | blk => exact hcl (by unfold WriteClash Touch.Same; decide)
   | fincDec _ _ hf => simp [arithFltOf] at hf
 
-def ptrTy : QualType := .mk (.pointer intTy) {} none
-
 def ptrIncNode : ExprNode := .ptrIncDec false true (.mk (.var (.local "p")) ptrTy .lvalue default) 4
 
 /-- The same for a pointer: `*p[p[0]++ - q]++`-like updates of one
 pointer object in the operand and by the operator. -/
 theorem ptr_incdec_clash_ub (m' : Mem) (r' : RExpr) :
-    ¬ Red ctxA (.op ptrIncNode ptrTy [.loc (.blk 0 0) [⟨false, 0, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, false, .plain⟩]]) intObj
+    ¬ Red ctxA (.op ptrIncNode ptrTy [.loc (.blk 0 0 .whole) [⟨false, 0, 0, 8, false, false, false, .plain⟩, ⟨true, 0, 0, 8, false, false, false, .plain⟩]]) intObj
       r' m' := by
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _
   cases h with
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | ptrIncDec _ _ hl _ _ hcl =>
+    obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr _ _ =>
       cases hr with
@@ -213,8 +175,6 @@ def intI : QualType := .mk (.int .int) {} (some "I")
 
 /-- `I f(I, I)`. -/
 def addTyI : FunType := .mk intI [intI, intI] false true
-
-def constInt : QualType := .mk (.int .int) { const := true } none
 
 /-- Compatibility ignores typedef spellings, keeps qualifiers (6.7.3p10),
 completes arrays (6.7.6.2p6), and tells integer types apart. -/
@@ -256,7 +216,7 @@ theorem unused_decl_ignored : LU.syms = [⟨none, "main"⟩] ∧ LU.WF := by
     intro u P hP g hg i hi
     rcases u with _ | u <;> simp [LU] at hP
     subst hP; simp [unitU] at hg; subst hg; simp [gv] at hi
-  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩⟩
+  refine ⟨hs, ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, hr, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => rfl⟩⟩
   · intro P hP; simp only [LU, List.mem_singleton] at hP; subst hP; rfl
   all_goals intro s hs'; rw [hs, List.mem_singleton] at hs'; subst hs'
   all_goals simp only [ho, hod, hf, hfd, List.mem_singleton, List.not_mem_nil, forall_eq, false_implies,
@@ -323,7 +283,7 @@ def fMem : Mem := mem1 (blk0 .untyped 1 1 (.function none "f") .env (some 16) tr
 /-- The call's type is not compatible with the declared one (C11
 6.5.2.2p9): no call, internal or external, is made. -/
 theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
-    (s' : State) : ¬ CallStep LF E log (.op callF intTy [.val (.ptr (.blk 0 0)) []]) c k a stk fMem l s' := by
+    (s' : State) : ¬ CallStep LF E log (.op callF intTy [.val (.ptr (.blk 0 0 .whole)) []]) c k a stk fMem l s' := by
   intro h
   cases h with
   | internal hp _ _ _ hb _ hk | internalVol hp _ _ _ hb _ hk | internalVa hp _ _ _ hb _ hk =>
@@ -337,12 +297,13 @@ theorem ext_call_type_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk 
       rename_i i _ _
       match i, hi with
       | 0, hi => cases hi; cases hp'
-  | external hp hv _ hn hb _ hk hdecl =>
+  | external hp hv _ hn hb _ hk hdecl | placeRefused hp hv _ hn hb _ hk hdecl
+  | externalMem hp hv _ hn hb _ hk hdecl | placeMemRefused hp hv _ hn hb _ hk hdecl =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
       obtain ⟨⟨rfl, rfl⟩, -⟩ := hv
-      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      simp only [Mem.norm, VerifiedCC.C.Ptr.blk.injEq] at hn
       obtain ⟨rfl, -⟩ := hn
       simp only [fMem, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
@@ -377,7 +338,7 @@ def fnMem : Mem := mem1 (blk0 .untyped 1 1 (.function (some 0) "g") .unit (some 
 
 /-- The environment gives back the address of an exposed function, as a
 function pointer: it designates that function. -/
-theorem abi_fun_ptr_roundtrip : OfAbi T #[] #[] fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0)) := by
+theorem abi_fun_ptr_roundtrip : OfAbi T #[] #[] fnMem (.pointer fnQT) (.mk 64 4096) fnMem (.ptr (.blk 0 0 .whole)) := by
   refine .funPtr rfl (.one ⟨_, rfl, rfl, rfl, rfl, rfl⟩ fun b' ⟨blk', hb, _⟩ => ?_)
   by_cases h : b' = 0
   · exact h
@@ -421,7 +382,7 @@ theorem static_addr_out_of_bounds_ub (m : Mem) (hm : InitMem LP m) : ¬ InitAddr
 /-- Pointer arithmetic needs its operand within the object too (C11
 6.5.6p8): `p - 8` from 12 bytes into an 8-byte object is undefined, even
 though the result would be inside. -/
-theorem ptradd_input_bound (p : Ptr) : ¬ Mem.PtrAdd intObj (.blk 0 12) (-8) p := by
+theorem ptradd_input_bound (p : Ptr) : ¬ Mem.PtrAdd intObj (.blk 0 12 .whole) (-8) p := by
   intro h
   cases h with
   | blk hb _ _ hoff =>
@@ -432,7 +393,7 @@ theorem ptradd_input_bound (p : Ptr) : ¬ Mem.PtrAdd intObj (.blk 0 12) (-8) p :
 byte of the array (C11 6.2.6.1p4, 6.3.2.3p7, 6.5.6p8, 7.24.1p1;
 docs/C-SEMANTICS.md, *Pointer operations*): `(unsigned char *)&a[0] + 5`
 is defined. -/
-theorem char_view_whole_array : Mem.PtrAdd intObj (.blk 0 0) 5 (.blk 0 5) :=
+theorem char_view_whole_array : Mem.PtrAdd intObj (.blk 0 0 .whole) 5 (.blk 0 5 .whole) :=
   .blk (blk := blk0 (fxInts 2) 8 4 (.object true) .unit none false) rfl rfl rfl (by decide) (by decide) (by decide)
 
 /-! ### Alignment at pointer conversions -/
@@ -442,7 +403,7 @@ def charQT : QualType := .mk (.int .char) {} none
 /-- `(int *)((char *)&x + 1)` is undefined at the conversion (C11
 6.3.2.3p7), even if the result is never used. -/
 theorem ptr_conv_misaligned_ub (m' : Mem) (v : Val) :
-    ¬ Conv T P intObj .pointerToPointer (.pointer charQT) (.pointer intTy) (.ptr (.blk 0 1)) m' v := by
+    ¬ Conv T P intObj .pointerToPointer (.pointer charQT) (.pointer intTy) (.ptr (.blk 0 1 .whole)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -468,7 +429,7 @@ def charArrObj : Mem := mem1 (blk0 (fxBytes 8) 8 1 (.object true) .unit none fal
 def ucharQT : QualType := .mk (.int .uchar) {} none
 
 theorem direct_narrow_unrevealed_ub (m' : Mem) (v : Val) :
-    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer intTy) (.ptr (.blk 0 0)) m' v := by
+    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer intTy) (.ptr (.blk 0 0 .whole)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -488,7 +449,7 @@ theorem direct_narrow_unrevealed_ub (m' : Mem) (v : Val) :
 `int`, is permitted too, so the loss is of an execution C17 defines
 (6.3.2.3p7), not of a value misaligned in every placement. -/
 theorem charArrObj_aligned_placement : Mem.Placement charArrObj (fun _ => 8) ∧
-    Mem.locOf (fun _ => 8) (charArrObj.norm (.blk 0 0)) % ptrAlign T P intTy = 0 := by
+    Mem.locOf (fun _ => 8) (charArrObj.norm (.blk 0 0 .whole)).loc % ptrAlign T P intTy = 0 := by
   refine ⟨placement_one _ 8 (by decide) (by decide) (by decide) (by simp [blk0]), ?_⟩
   simp only [ptrAlign, rowAlign, objAlign, scalarAlign, intTy, QualType.ty, QualType.quals, Option.orElse,
     Option.getD]
@@ -506,7 +467,36 @@ at 8 of `charArrObj_aligned_placement` aligns it for 4 too). -/
 theorem direct_struct_unrevealed_ub {c : CompositeId} (hc : compAlign P.composites c = some 4)
     (m' : Mem) (v : Val) :
     ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT) (.pointer (.mk (.composite c) {} none))
-      (.ptr (.blk 0 0)) m' v := by
+      (.ptr (.blk 0 0 .whole)) m' v := by
+  intro h
+  cases h with
+  | fltToWide hk => rcases hk with h | h <;> cases h
+  | ptrToPtr hdst hal =>
+    cases hdst
+    rcases hal with hv | hv | hal
+    · cases hv
+    · exact absurd hv (by simp [addsQuals, ucharQT, QualType.ty, CType.same])
+    have := hal (fun _ => 9) (placement_one _ 9 (by decide) (by decide) (by decide) (by simp [blk0]))
+    simp only [ptrAlign, rowAlign, objAlign, hc, QualType.ty, QualType.quals, Option.orElse, Option.getD] at this
+    exact absurd this (by decide)
+  | fltToInt _ hsrc => cases hsrc
+  | fltToFlt _ hsrc => cases hsrc
+  | _ => first | contradiction | simp_all [cplxArithOf, cmpCplxOf, fltFmt]
+
+/-- `unsigned char buf[8]; (struct S (*)[2])buf` for a `struct S` of
+alignment 4, the row-pointer spelling the intake admits since the
+arrays-of-structures unblocker's PR 1 (C-SEMANTICS `c17-129`, as
+`direct_struct_unrevealed_ub`): a checked conversion to a pointer to an
+array of structures asks the structure's alignment (`ptrAlign`,
+`rowAlign`), so a permitted placement at an odd address leaves the
+conversion no step, where C17 defines it in the placements that align
+`buf` (6.3.2.3p7; `charArrObj_aligned_placement`'s placement at 8). A
+source aligned in every placement converts (SemTestsConvAlign
+`struct_arr_conv_ok`). -/
+theorem direct_struct_rows_unrevealed_ub {c : CompositeId} (hc : compAlign P.composites c = some 4)
+    (m' : Mem) (v : Val) :
+    ¬ Conv T P charArrObj .pointerToPointer (.pointer ucharQT)
+      (.pointer (.mk (.array (.mk (.composite c) {} none) (.fixed 2)) {} none)) (.ptr (.blk 0 0 .whole)) m' v := by
   intro h
   cases h with
   | fltToWide hk => rcases hk with h | h <;> cases h
@@ -541,7 +531,7 @@ theorem fallthrough_unused_ok (E : EnvSpec) (k : Cont) (m : Mem) :
 def dangMem : Mem :=
   { blocks := fun b => if b = 0 then some { blk0 fxInt 4 4 (.object true) .unit none false with alive := false, died := some 1 }
       else if b = 2 then some (blk0 .untyped 1 1 (.function (some 1) "add") .unit none false) else none,
-    next := 3, clock := 2, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 2, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex (.intConst 0)] addTy false
 
@@ -550,7 +540,7 @@ def callP : ExprNode := .call (ex (.var (.global "add"))) #[ex (.intConst 0), ex
 `add` ignores its argument. -/
 theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk : List Frame) (l : Option Event)
     (s' : State) :
-    ¬ CallStep L2 E log (.op callP intTy [.val (.ptr (.blk 2 0)) [], .val (.ptr (.blk 0 0)) [], .val (.int 1) []]) c k a
+    ¬ CallStep L2 E log (.op callP intTy [.val (.ptr (.blk 2 0 .whole)) [], .val (.ptr (.blk 0 0 .whole)) [], .val (.int 1) []]) c k a
       stk dangMem l s' := by
   intro h
   cases h with
@@ -568,12 +558,13 @@ theorem dangling_arg_ub (E : EnvSpec) (c : ExprCont) (k : Cont) (a : Act) (stk :
       rename_i i _ _
       match i, hi with
       | 0, hi | 1, hi | 2, hi => cases hi; cases hp'
-  | external hp hv _ hn hb _ hk =>
+  | external hp hv _ hn hb _ hk | placeRefused hp hv _ hn hb _ hk | externalMem hp hv _ hn hb _ hk
+  | placeMemRefused hp hv _ hn hb _ hk =>
     cases hp with
     | here =>
       simp only [valsOf, Option.map, Option.some.injEq, Prod.mk.injEq, List.cons.injEq, Val.ptr.injEq] at hv
       obtain ⟨⟨rfl, -⟩, -⟩ := hv
-      simp only [Mem.norm, VerifiedCC.Spike.Ptr.blk.injEq] at hn
+      simp only [Mem.norm, VerifiedCC.C.Ptr.blk.injEq] at hn
       obtain ⟨rfl, -⟩ := hn
       simp [dangMem] at hb
       subst hb
@@ -607,7 +598,7 @@ theorem init_list_order (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 0] = some (0, intTy))
     exact .inl rfl
   | initEarly heq =>
     rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
@@ -717,7 +708,7 @@ theorem init_store_before_zero (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) 
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 0] = some (0, intTy))
     exact .inl rfl
   | initEarly heq =>
     rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨-, h, -⟩
@@ -790,22 +781,22 @@ theorem init_early_needs_rule (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 0] = some (0, intTy))
     exact .inl rfl
   | initEarly heq hok =>
     rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
     · cases h; exact .inr rfl
     unfold st9 at h
     cases h
-    have h9 : subobject L2.target (L2.comps a.unit) tableTy [.element 9] = none := rfl
-    have b9 : bfSubobject L2.target (L2.comps a.unit) tableTy [.element 9] = none := rfl
+    have h9 : subobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 9] = none := rfl
+    have b9 : bfSubobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 9] = none := rfl
     rcases hok with ⟨off, sty, hsub⟩ | ⟨off, bf, hbf⟩
     · cases hsub.symm.trans h9
     · cases hbf.symm.trans b9
 
 /-- A value with the frontend's implicit conversion as if by assignment
 (6.7.9p11, 6.5.16.1p2) to `int`, of `x`. -/
-def cv (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false) intTy .rvalue default
+def cv (x : Ast.Expr) : Ast.Expr := .mk (.conv .assign x false false []) intTy .rvalue default
 
 /-- The store of `cv x` to `a[1]`. -/
 def stc (x : Ast.Expr) : InitStep := .store #[.element 1] (cv x)
@@ -828,7 +819,7 @@ theorem init_conv_waits (E : EnvSpec) (b : BlockId) (k : Cont) (a : Act) (stk : 
   cases h with
   | initStoreBF hsub => simp [bfSubobject, tableTy] at hsub
   | initStore hsub =>
-    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) tableTy [.element 0] = some (0, intTy))
+    cases hsub.symm.trans (rfl : subobject L2.target (L2.comps a.unit) (L2.enums a.unit) tableTy [.element 0] = some (0, intTy))
     exact .inl rfl
   | initEarly heq _ _ hc =>
     rcases InitOrderFacts.split_two heq with ⟨rfl, h, rfl⟩ | ⟨rfl, h, rfl⟩
@@ -902,7 +893,7 @@ def intPtrTy : QualType := .mk (.pointer intTy) {} none
 def ptrTableTy : QualType := .mk (.array intPtrTy (.fixed 2)) {} none
 
 /-- An explicit conversion, `(int *)n`, written as a cast. -/
-def castE (x : Ast.Expr) : Ast.Expr := .mk (.conv .intToPointer x true false) intPtrTy .rvalue default
+def castE (x : Ast.Expr) : Ast.Expr := .mk (.conv .intToPointer x true false []) intPtrTy .rvalue default
 
 /-- **An explicit cast is the value's own** (6.5.4, not the
 initialisation's conversion): in `int *a[2] = {0, (int *)n}` (the first value's
@@ -926,10 +917,11 @@ run and call back, and the process has not terminated yet. -/
 theorem main_return_calls_exit (E : EnvSpec) (hpre : (E.contract "exit").pre (L2.profile actA.unit).std (Event.eraseLog (Mem.empty.histView log)) [Mem.empty.argView (.int 0)] Mem.empty.sharedView)
     (sp : Nat) :
     CStep L2 E (.run (.ret (.int 0) .stop actA [] Mem.empty) log) (some (.extCall "exit" [.mk 32 0] sp))
-      (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) (log ++ [.extCall "exit" [.mk 32 0] sp])) ∧
-    ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] Mem.empty) log) :=
+      (.run (.wait [exitFrame (.mk 32 0) actA] { Mem.empty with handoffViews := Mem.empty.sharedView :: Mem.empty.sharedView :: Mem.empty.handoffViews.tail }) (log ++ [.extCall "exit" [.mk 32 0] sp])) ∧
+    ¬ (closedLTS L2 E).final (.run (.wait [exitFrame (.mk 32 0) actA] { Mem.empty with handoffViews := Mem.empty.sharedView :: Mem.empty.sharedView :: Mem.empty.handoffViews.tail }) log) :=
   ⟨.mainRet (.retOut (s := fun _ => none) (fun _ _ _ _ _ h => by cases h) rfl (.val (.int rfl))
     (.done fun _ _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb)
+    (.done (Mem.sharedResolved_of_noShared fun _ _ hb => by simp [Cont.scopes, Mem.freeAll, Mem.empty] at hb))
     fun _ _ _ _ ⟨hb, _⟩ => by simp [Mem.empty] at hb) (by first | exact hpre | trivial),
     fun h => h⟩
 
@@ -943,56 +935,10 @@ theorem exit_never_returns (E : EnvSpec) (r : AbiVal) (a : Act) (m : Mem) (v : O
 
 /-! ### Internal calls enter the callee -/
 
-/-- Memories whose blocks fit the placement of block `b` at `16 (b + 1)`,
-with no recorded comparison. -/
-def Small (m : Mem) : Prop :=
-  (∀ b blk, m.blocks b = some blk → b < 8 ∧ blk.size ≤ 16 ∧ blk.align ∣ 16 ∧ blk.addr = none) ∧
-    m.constraints = []
-
-theorem small_consistent (m : Mem) (h : Small m) : Mem.Consistent m (fun b => 16 * (b + 1)) := by
-  refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [h.2]⟩
-  · obtain ⟨h₁, h₂, h₃, h₄⟩ := h.1 b blk hb
-    have hb8 : (b : Nat) < 8 := h₁
-    have h0 := Nat.mod_eq_zero_of_dvd (Nat.dvd_trans h₃ (Nat.dvd_mul_right 16 (b + 1)))
-    have hpos := (fun x : Nat => show 0 < 16 * (x + 1) by omega) b
-    have hle := (fun x s : Nat => fun (_ : x < 8) (_ : s ≤ 16) => show 16 * (x + 1) + s ≤ Mem.addrBound from Nat.le_trans (by omega : 16 * (x + 1) + s ≤ 144) (by decide)) b _ hb8 h₂
-    exact ⟨h0, hpos, Block.fits_of_le h0 hpos hle (by simp [h₄]), by simp [h₄]⟩
-  · obtain ⟨-, h₂, -⟩ := h.1 b blk hb
-    obtain ⟨-, h₂', -⟩ := h.1 b' blk' hb'
-    have key : ∀ x y s s' : Nat, x ≠ y → s ≤ 16 → s' ≤ 16 →
-        16 * (x + 1) + s ≤ 16 * (y + 1) ∨ 16 * (y + 1) + s' ≤ 16 * (x + 1) := by
-      intros; omega
-    exact key b b' _ _ hne h₂ h₂'
-
-theorem small_alloc (m : Mem) (n al : Nat) (ty : DeclTy) (h : Small m) (hn : m.next < 8) (h₁ : n ≤ 16) (h₂ : al ∣ 16) :
-    Small (m.alloc n al ty [] (.object true) .unit false).1 := by
-  refine ⟨fun b blk hb => ?_, h.2⟩
-  simp only [Mem.alloc, Mem.update] at hb
-  split at hb
-  · cases hb; subst_vars; exact ⟨hn, h₁, h₂, rfl⟩
-  · exact h.1 b blk hb
-
-theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) :
-    (m.commit p s).blocks = m.blocks ∧ (m.commit p s).constraints = m.constraints := by
-  unfold Mem.commit
-  split
-  · split <;> exact ⟨rfl, rfl⟩
-  · exact ⟨rfl, rfl⟩
-
-theorem small_store (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b off : Nat) (m' : Mem) (h : Small m)
-    (hs : m.Initialise c al p v b off m') : Small m' := by
-  cases hs with
-  | mk _ hb _ =>
-    refine ⟨fun b' blk' hb' => ?_, (commit_blocks m p true).2.trans h.2⟩
-    simp only [Mem.update] at hb'
-    split at hb'
-    · cases hb'; subst_vars; have := h.1 _ _ hb; exact this
-    · rw [(commit_blocks m p true).1] at hb'; exact h.1 b' blk' hb'
-
 /-- The function `add` of unit 1, as block 2. -/
 def addFn : Block := blk0 .untyped 1 1 (.function (some 1) "add") .unit none false
 
-def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mC : Mem := { blocks := fun b => if b = 2 then some addFn else none, next := 5, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 theorem mC_small : Small mC := by
   refine ⟨fun b blk hb => ?_, rfl⟩
@@ -1001,16 +947,11 @@ theorem mC_small : Small mC := by
   · cases hb; subst_vars; exact ⟨by decide, by decide, by decide, rfl⟩
   · cases hb
 
-/-- The block of a parameter, fresh at clock `t`. -/
-def parBlk (t : Nat) (ty : DeclTy) : Block :=
-  { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none, exposed := false, born := t,
-    died := none, volatile := [], kind := .object true, owner := .unit, ty }
-
 /-- After allocating and assigning `a`. -/
-def m1 : Mem := (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) [] (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (L2.declTy 1 (param "a").var.type)) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
+def m1 : Mem := (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) (.object true) .unit false).1.update 5 (Mem.setBytes (parBlk 1 (L2.declTy 1 (param "a").var.type)) 0 ((bytesOfInt 4 (convInt T .int 40)).map .int))
 
 /-- After allocating and assigning `b`. -/
-def m2 : Mem := (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) [] (.object true) .unit false).1.update 6 (Mem.setBytes (parBlk 2 (L2.declTy 1 (param "b").var.type)) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
+def m2 : Mem := (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) (.object true) .unit false).1.update 6 (Mem.setBytes (parBlk 2 (L2.declTy 1 (param "b").var.type)) 0 ((bytesOfInt 4 (convInt T .int 2)).map .int))
 
 /-- `add(40, 2)` written through the typedef `I f(I, I)` that spells the
 definition's type differently (C11 6.2.7: the same type). -/
@@ -1021,17 +962,17 @@ which unit 1 defines, steps silently into unit 1's body, with the
 parameters `a` and `b` allocated (blocks 5 and 6) and bound, and the
 caller suspended in an internal frame. -/
 theorem call_add_enters (E : EnvSpec) (c : ExprCont) (k : Cont) (stk : List Frame) :
-    ∃ a' m' bs, Step L2 E log (.expr (.op callNodeI intTy [.val (.ptr (.blk 2 0)) [], .val (.int 40) [], .val (.int 2) []])
+    ∃ a' m' bs, Step L2 E log (.expr (.op callNodeI intTy [.val (.ptr (.blk 2 0 .whole)) [], .val (.int 40) [], .val (.int 2) []])
         c k actA stk mC) none (.stmt addBody.body (.endBlock bs .stop) a' (.internal (.hole []) c k actA :: stk) m') ∧
       a'.unit = 1 ∧ a'.fn = fd "add" .external .external (some addBody) ∧ a'.locals "a" = some 5 ∧
       a'.locals "b" = some 6 ∧ bs = [5, 6] := by
   have h₁ := small_alloc mC 4 4 (L2.declTy 1 (param "a").var.type) mC_small (by decide) (by decide) (by decide)
-  have hs₁ : Mem.Initialise (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0) (.int (convInt T .int 40)) 5 0 m1 :=
+  have hs₁ : Mem.Initialise (mC.alloc 4 4 (L2.declTy 1 (param "a").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 5 0 .whole) (.int (convInt T .int 40)) 5 0 m1 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
   have h₂ := small_alloc m1 4 4 (L2.declTy 1 (param "b").var.type) (small_store _ _ _ _ _ _ _ _ h₁ hs₁) (by decide) (by decide) (by decide)
-  have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) [] (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0) (.int (convInt T .int 2)) 6 0 m2 :=
+  have hs₂ : Mem.Initialise (m1.alloc 4 4 (L2.declTy 1 (param "b").var.type) (.object true) .unit false).1 (.int 4 true) 4 (.blk 6 0 .whole) (.int (convInt T .int 2)) 6 0 m2 :=
     .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl
-  refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl rfl
+  refine ⟨_, _, _, .call (by first | exact noExprConflict_vals _ _ _ (by simp) | trivial) (.internal (p := .blk 2 0 .whole) (b := 2) (u := 1) (sym := "add") .here rfl (noConflict_empty [[], [], []] (by simp)) rfl rfl rfl rfl rfl rfl
     (Linked.compatTy_none (by decide))
     (.cons (.inl (Linked.compatTy_none rfl)) (.cons (.inl (Linked.compatTy_none rfl)) .nil)) (by simp [Passable, Val.Indet]) rfl
     (.cons (v := .int 40) rfl rfl ⟨_, small_consistent _ h₁⟩ hs₁
@@ -1059,25 +1000,29 @@ def LE : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base,
 /-- `p`, the environment's, at 8192, holding the address 4096. -/
 def bp : Block :=
   { size := 8, align := 8, contents := fun i => .int ((bytesOfInt 8 4096).getD i 0), alive := true,
-    addr := some 8192, exposed := true, born := 0, died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := LE.declTy 0 gEP.type }
+    addr := some 8192, exposed := true, born := 0, died := none, shared := true, kind := .object true, owner := .env, ty := LE.declTy 0 gEP.type }
 
 /-- `main`, at 12288. -/
 def bm : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 12288, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
+    died := none, shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
 /-- The foreign component's private `x`, at 4096: no symbol of the units. -/
 def bx : Block :=
   { size := 4, align := 4, contents := fun _ => .int 7, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := .unknown }
+    died := none, shared := true, kind := .object true, owner := .env, ty := .unknown }
 
-def mE : Mem :=
+def mE₀ : Mem :=
   { blocks := fun b => match b with
       | 0 => some bp
       | 1 => some bm
       | 2 => some bx
       | _ => none,
-    next := 3, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `mE₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def mE : Mem := { mE₀ with handoffViews := [mE₀.sharedView] }
 
 theorem mE_cases (b : BlockId) (blk : Block) (h : mE.blocks b = some blk) :
     (b = 0 ∧ blk = bp) ∨ (b = 1 ∧ blk = bm) ∨ (b = 2 ∧ blk = bx) := by
@@ -1101,32 +1046,36 @@ theorem env_static_startup : InitMem LE mE := by
   have hd : LE.objDecls ⟨none, "p"⟩ = [(0, gEP)] := rfl
   have hst : LE.strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, fun b s h => ?_, fun i x h => by simp [hst] at h, fun b h₁ h₂ => ?_, fun b h => ?_, fun b blk hb _ _ => ?_,
-    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
-    ⟨plE, ?_, ?_, by simp [mE]⟩, fun _ _ => rfl, fun _ _ => rfl,
+    fun b blk hb => ?_, fun b blk hb => ?_, fun b blk hb => ?_, fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
+    ⟨plE, ?_, ?_, by simp [mE, mE₀]⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
-    revert hb; simp only [mE]; intro hb; repeat' split at hb
+    revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [mE]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
+    revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [mE, mE₀]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
+    rfl, rfl, fun b blk hb _ _ => by
+      rcases mE_cases b blk hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> exact trivial⟩
   · rw [hs] at h
     match b, h with
     | 0, h =>
       cases h
-      refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_
-        (fun d hd' e n he _ => by rw [hd, List.mem_singleton] at hd'; subst hd'; cases he) rfl
+      refine ⟨bp, rfl, .objEnv (u := 0) (g := gEP) (by rw [hd]; exact List.mem_singleton_self _) rfl ?_ rfl
         (fun d hd' => by rw [hd, List.mem_singleton] at hd'; subst hd'; exact Nat.dvd_refl _) rfl rfl
-        (by decide) (by rw [hd]; rfl) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, .inl (by decide)⟩, rfl, rfl, rfl⟩
+        (by decide) ⟨_, by rw [hd]; exact List.mem_singleton_self _, rfl, by decide⟩, rfl, rfl, rfl⟩
       intro d hd' n hn
       rw [hd, List.mem_singleton] at hd'
       subst hd'
       injection hn
-    | 1, h => cases h; exact ⟨bm, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    | 1, h => cases h; exact ⟨bm, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     | _ + 2, h => cases h
   · rw [hs, hst] at h₁
     match b, h₁, h₂ with
-    | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl, by decide, rfl, rfl⟩
-    | _ + 3, _, h₂ => exact absurd h₂ (by simp [mE])
+    | 2, _, _ => exact ⟨bx, rfl, rfl, rfl, rfl, rfl, rfl, by decide, rfl⟩
+    | _ + 3, _, h₂ => exact absurd h₂ (by simp [mE, mE₀])
   · match b, h with
     | _ + 3, _ => rfl
   · intro i _
@@ -1135,8 +1084,8 @@ theorem env_static_startup : InitMem LE mE := by
     · cases ‹bm.isObject = true›
     · exact .inl ⟨_, rfl⟩
   · rcases mE_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl, fun _ => rfl⟩
-    · exact ⟨fun _ => .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl, fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "p"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _), fun _ => rfl⟩
+    · exact ⟨fun _ => .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _), fun _ => rfl⟩
     · exact ⟨fun _ => .env (blk := bx) rfl rfl, fun _ => rfl⟩
   · rcases mE_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl
   · rcases mE_cases b blk hb with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> rfl

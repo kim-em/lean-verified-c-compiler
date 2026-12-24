@@ -219,11 +219,18 @@ variable {f : Func}
 @[simp] theorem pruneFunc_sig (f : Func) : (pruneFunc f).sig = f.sig := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_slots (f : Func) : (pruneFunc f).slots = f.slots := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_params (f : Func) : (pruneFunc f).params = f.params := by unfold pruneFunc; split <;> rfl
+@[simp] theorem pruneFunc_va (f : Func) : (pruneFunc f).va = f.va := by unfold pruneFunc; split <;> rfl
+@[simp] theorem pruneFunc_resParam (f : Func) : (pruneFunc f).resParam = f.resParam := by
+  unfold pruneFunc; split <;> rfl
+@[simp] theorem pruneFunc_paramTys (f : Func) : (pruneFunc f).paramTys = f.paramTys := by
+  simp only [Func.paramTys, pruneFunc_params, pruneFunc_resParam]
+@[simp] theorem pruneFunc_slotArgs {α : Type} (f : Func) (vs : List α) : (pruneFunc f).slotArgs vs = f.slotArgs vs := by
+  simp only [Func.slotArgs, pruneFunc_resParam]
 @[simp] theorem pruneFunc_entry (f : Func) : (pruneFunc f).entry = f.entry := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_declPos (f : Func) : (pruneFunc f).declPos = f.declPos := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_tables (f : Func) : (pruneFunc f).tables = f.tables := by unfold pruneFunc; split <;> rfl
 @[simp] theorem pruneFunc_abiParams (f : Func) : (pruneFunc f).abiParams = f.abiParams := by
-  simp only [Func.abiParams, pruneFunc_params, pruneFunc_sig]
+  simp only [Func.abiParams, pruneFunc_paramTys, pruneFunc_sig]
 @[simp] theorem pruneFunc_slotIds (f : Func) : (pruneFunc f).slotIds = f.slotIds := by
   simp only [Func.slotIds, pruneFunc_slots]
 theorem pruneFunc_slotDecl (f : Func) : (pruneFunc f).slotDecl = f.slotDecl := by
@@ -417,7 +424,7 @@ theorem pruneFunc_ok (hf : FuncOk f) : FuncOk (pruneFunc f) := by
       intro l b h; rw [pruneFunc_blocks hd] at h; exact h
     refine {
       labels := ?_, entry := ?_, edges := ?_, slotIds := ?_, dynIds := ?_, disjoint := ?_, slots := ?_,
-      allocs := ?_, dynAllocs := ?_, firsts := ?_, params := ?_, paramsNodup := ?_, sig := ?_ }
+      allocs := ?_, dynAllocs := ?_, firsts := ?_, params := ?_, paramsNodup := ?_, sig := ?_, resVa := ?_ }
     · rw [pruneFunc_blocks hd]
       exact ((List.filter_sublist).map _).nodup hf.labels
     · rw [pruneFunc_entry, pruneFunc_block_entry]; exact hf.entry
@@ -446,6 +453,7 @@ theorem pruneFunc_ok (hf : FuncOk f) : FuncOk (pruneFunc f) := by
     · intro p hp; rw [pruneFunc_slotIds]; exact hf.params p (by simpa using hp)
     · simpa using hf.paramsNodup
     · simpa using hf.sig
+    · simpa using hf.resVa
 
 end
 
@@ -608,18 +616,65 @@ theorem checkUnit_prune_iff (h : Cfg.Ok g) : DynOk.checkUnit (prune g) = true �
 
 end
 
+/-! ## What the passes assume -/
+
+theorem funcRefs_pruneFunc {f : Func} {k : RefKey} (h : k ∈ funcRefs (pruneFunc f)) : k ∈ funcRefs f := by
+  simp only [funcRefs, List.mem_flatMap, pruneFunc_name] at h ⊢
+  obtain ⟨⟨l, b⟩, hb, hk⟩ := h
+  exact ⟨(l, b), mem_pruneFunc_blocks hb, hk⟩
+
+/-- **Every reference of a pruned unit is one of its input's.** -/
+theorem refs_prune {g : Cfg.Unit} {k : RefKey} (h : Refs (prune g) k) : Refs g k := by
+  obtain ⟨f, hf, hk⟩ := h
+  rw [prune_funcs] at hf
+  obtain ⟨f₀, hf₀, rfl⟩ := List.mem_map.mp hf
+  exact ⟨f₀, hf₀, funcRefs_pruneFunc hk⟩
+
+theorem funcDisc_pruneFunc {f : Func} (h : Compile.Opt.FuncDisc f) : Compile.Opt.FuncDisc (pruneFunc f) := by
+  obtain ⟨A, hA⟩ := h
+  refine ⟨A, ?_⟩
+  simp only [Compile.Opt.funcOk, Bool.and_eq_true, List.all_eq_true, pruneFunc_params, pruneFunc_entry] at hA ⊢
+  exact ⟨hA.1, fun ⟨l, b⟩ hb => hA.2 (l, b) (mem_pruneFunc_blocks hb)⟩
+
+/-- **The prune keeps `Opt.Pre`**: it keeps `Cfg.Ok` (`prune_ok`), and the
+other facts are of the headers and of each block, and it keeps the
+headers and a subset of the blocks. -/
+theorem pre_prune {g : Cfg.Unit} (h : Opt.Pre g) : Opt.Pre (prune g) := by
+  have hm : ∀ f ∈ (prune g).funcs, ∃ f₀ ∈ g.funcs, pruneFunc f₀ = f := fun f hf => by
+    rw [prune_funcs] at hf; exact List.mem_map.mp hf
+  refine ⟨prune_ok h.ok, ?_, ⟨?_, ?_, ?_⟩, ?_⟩
+  · intro f hf lb hlb
+    obtain ⟨f₀, hf₀, rfl⟩ := hm f hf
+    exact h.nodup f₀ hf₀ lb (mem_pruneFunc_blocks (l := lb.1) (b := lb.2) hlb)
+  · intro f hf d hd
+    obtain ⟨f₀, hf₀, rfl⟩ := hm f hf
+    exact h.prog.slotPos f₀ hf₀ d (by simpa using hd)
+  · intro f hf l blk hl
+    obtain ⟨f₀, hf₀, rfl⟩ := hm f hf
+    exact h.prog.calls f₀ hf₀ l blk (mem_pruneFunc_blocks hl)
+  · intro f hf l blk hl
+    obtain ⟨f₀, hf₀, rfl⟩ := hm f hf
+    have := h.prog.rets f₀ hf₀ l blk (mem_pruneFunc_blocks hl)
+    unfold Bridge.RetTyped at this ⊢
+    simpa only [pruneFunc_sig] using this
+  · intro f hf
+    obtain ⟨f₀, hf₀, rfl⟩ := hm f hf
+    exact funcDisc_pruneFunc (h.slots f₀ hf₀)
+
 /-! ## What the semantics reads of the units -/
 
 theorem syms_prune (gs : List Cfg.Unit) : Cfg.syms (gs.map prune) = Cfg.syms gs := by
   simp only [Cfg.syms, List.zipIdx_map, List.flatMap_map, Prod.map, prune_syms, prune_strs, id_eq]
 
+/-- The prune keeps a function's header. -/
+theorem funcHead_pruneFunc (f : Func) : Opt.funcHead (pruneFunc f) = Opt.funcHead f := by
+  unfold pruneFunc; split
+  · rfl
+  · rfl
+
 /-- The prune keeps the units' headers. -/
 theorem unitHead_prune (g : Cfg.Unit) : Opt.unitHead (prune g) = Opt.unitHead g := by
-  have : ∀ f, Opt.funcHead (pruneFunc f) = Opt.funcHead f := by
-    intro f; unfold pruneFunc; split
-    · rfl
-    · rfl
-  simp only [Opt.unitHead, prune_funcs, List.map_map, Function.comp_def, this]
+  simp only [Opt.unitHead, prune_funcs, List.map_map, Function.comp_def, funcHead_pruneFunc]
   rw [prune_eq]
 
 theorem decls_prune (gs : List Cfg.Unit) : (gs.map prune).map (·.decls) = gs.map (·.decls) := by

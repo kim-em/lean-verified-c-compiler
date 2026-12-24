@@ -291,6 +291,37 @@ done
 if ls -a "$out" | has "\.lean-cc-" || [ -n "$(ls -A "$out/stage-root")" ]; then
   fail "a staged image is left behind: $(ls -A "$out/stage-root")"
 else pass "no staged image is left behind (in the output's directory or the staging root)"; fi
+# A mixed check (registry units with --c-unit sources) runs the C units'
+# link check too (#1177), over the --c-unit sources:
+# - clink-k2.c declares k as unsigned k(unsigned), which does not link as C
+#   with clink-k1.c's int k(int): refused, though the image is as compiled;
+#   so too clink-k2d.c, the same declaration alone (no code or data);
+# - clink-e1.c declares f (unused) with struct in holding an enumerated
+#   member and clink-e2.c defines it with struct in incomplete: the units
+#   link as C, but the slice's member-type guard (enumUnitsOK) refuses them;
+# - clink-k2ok.c declares k as clink-k1.c defines it and calls aux, which
+#   only the registry unit defines: passes; with a byte of kk flipped, the
+#   C units' code is still compared with the image, and refused.
+for f in clink-k1 clink-k2 clink-k2d clink-k2ok clink-e1 clink-e2; do
+  "$cc" --emit-c-unit="$src/$f.c" -o "$out/$f.s" && as "$out/$f.s" -o "$out/$f.o" || fail "setup: $f.c"
+done
+for p in "bad clink-k1 clink-k2" "decl clink-k1 clink-k2d" "ok clink-k1 clink-k2ok" "enum clink-e1 clink-e2"; do
+  read -r cn ca cb <<< "$p"
+  ld -static --emit-relocs "${base[@]}" "$out/$ca.o" "$out/$cb.o" -o "$out/clink-$cn" || fail "ld (clink-$cn)"
+done
+checkc() { check "$out/clink-$1" --c-unit="$src/$2.c" --c-unit="$src/$3.c"; }
+kdis="the C units do not link: the declarations of 'k' do not agree"
+reject "a mixed check of C units that do not link as C (k(int) against k(unsigned))" "$kdis" checkc bad clink-k1 clink-k2
+reject "a mixed check of C units that do not link as C, one of them declarations alone" "$kdis" checkc decl clink-k1 clink-k2d
+reject "a mixed check of C units that link as C but reach an enumerated member (enumUnitsOK)" \
+  "the C units do not link: a declaration of 'f' names a structure or union that has, or reaches through its members, a member whose type is or mentions an enumerated" \
+  checkc enum clink-e1 clink-e2
+if checkc ok clink-k1 clink-k2ok 2>"$out/err" >/dev/null; then
+  pass "a mixed check of C units that link as C, one calling a registry unit's function, passes"
+else fail "a mixed check of C units that link as C: $(head -3 "$out/err")"; fi
+corrupt_from clink-ok clink-okcode code kk 0 \
+  && reject "a mixed check of C units with a flipped byte in their code" "ImageError.code" \
+    check "$out/clink-okcode" --c-unit="$src/clink-k1.c" --c-unit="$src/clink-k2ok.c"
 # PR 21's first review: each of our pieces is placed at a multiple of its
 # alignment (UnitPiece.align, the compiled section's ObjSection.align).
 # alignedData's .data piece needs 64 but is printed without an alignment,
@@ -322,7 +353,7 @@ if "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0 2
   pass "compiled get-main.c with get:0: passes (and returns 7)"
 else fail "compiled get-main.c with get:0 must pass and exit 7: $(head -3 "$out/err")"; fi
 reject "compiled get-main.c with get:1, against the prototype get(void)" \
-  "foreign function get is declared as get:1 (--foreign), but our units' prototype gives get:0" \
+  "foreign function get is declared as get:1 (--foreign, or one of our units' declarations), but our units' declarations give get:0" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:1
 # The floating point contracts (ImageCheck.ForeignFn.sse, sseRet): get:0
 # and get:0:int are int get(void)'s, get:0:sse (a result in %xmm0) and
@@ -331,15 +362,15 @@ if "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0:i
   pass "compiled get-main.c with get:0:int: passes"
 else fail "compiled get-main.c with get:0:int must pass: $(head -3 "$out/err")"; fi
 reject "compiled get-main.c with get:0:sse, against the prototype int get(void)" \
-  "foreign function get is declared as get:0:sse (--foreign), but our units' prototype gives get:0" \
+  "foreign function get is declared as get:0:sse (--foreign, or one of our units' declarations), but our units' declarations give get:0" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0:sse
 reject "compiled get-main.c with get:0+1, against the prototype int get(void)" \
-  "foreign function get is declared as get:0+1 (--foreign), but our units' prototype gives get:0" \
+  "foreign function get is declared as get:0+1 (--foreign, or one of our units' declarations), but our units' declarations give get:0" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0+1
 reject "a contract with an unknown result class" "expected NAME:N, NAME:N+M" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0:x87
 reject "compiled get-main.c with get:0+1:sse, against the prototype int get(void)" \
-  "foreign function get is declared as get:0+1:sse (--foreign), but our units' prototype gives get:0" \
+  "foreign function get is declared as get:0+1:sse (--foreign, or one of our units' declarations), but our units' declarations give get:0" \
   "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0+1:sse
 if "$cc" --check-image="$out/get-c" --c-unit="$src/get-main.c" --foreign=get:0+0:int 2>"$out/err"; then
   pass "compiled get-main.c with get:0+0:int (get:0 spelt out): passes"
@@ -638,6 +669,18 @@ pie() { gcc -pie -Wl,-z,now,--emit-relocs "$@"; }
   && "$cc" -c "$out/envw.c" -o "$out/envw.o" && pie "$out/envw.o" -o "$out/envw" \
   && "$cc" -c "$out/sp.c" -o "$out/sp.o" \
   && ld -pie --no-dynamic-linker -z now --emit-relocs "$out/start.o" "$out/sp.o" -o "$out/staticpie" \
+  && ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/start.o" "$out/sp.o" -o "$out/muslpie" \
+  && gcc -pie -fpie -Wl,-z,now,-z,relro,--dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/dyn.c" -o "$out/muslpie-glibcver" \
+  && printf 'int obj = 4;\nlong labs(long a) { return a < 0 ? -a : a; }\n' > "$out/musl-stub.c" && mkdir -p "$out/musl-stub" \
+  && gcc -shared -nodefaultlibs -fPIC -Wl,-z,now,-soname,libc.so "$out/musl-stub.c" -o "$out/musl-stub/libc.so" \
+  && printf 'long labs(long);\nint main(void) { return (int)labs(-3); }\n' > "$out/muslimp.c" \
+  && "$cc" -c "$out/muslimp.c" -o "$out/muslimp.o" \
+  && ld -pie -z now -z relro --emit-relocs --dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/start.o" "$out/muslimp.o" \
+       -L"$out/musl-stub" -lc -o "$out/muslimp" \
+  && printf 'extern int obj;\nint main(void) { return obj; }\n' > "$out/muslcopy.c" \
+  && gcc -c -O2 -fno-pic -fno-asynchronous-unwind-tables "$out/muslcopy.c" -o "$out/muslcopy.o" \
+  && ld -pie -z now -z relro --dynamic-linker=/lib/ld-musl-x86_64.so.1 "$out/start.o" "$out/muslcopy.o" \
+       -L"$out/musl-stub" -lc -o "$out/muslcopy" \
   && as "$out/movabs.s" -o "$out/movabs.o" && pie "$out/sp.o" "$out/movabs.o" -o "$out/textrel" 2>/dev/null \
   || fail "link the PIEs"
 checka() { "$cc" --check-image="$1" --c-unit="$fxa/a.c" --c-unit="$fxa/b.c" --foreign=putchar:1 "${@:2}"; }
@@ -1073,6 +1116,54 @@ corrupt_from adpie adpie-phdr2 phdrswap \
 reject "PIE: a static PIE (no program interpreter)" "without a program interpreter, with DF_1_PIE (a static PIE)" \
   "$cc" --check-image="$out/staticpie" --c-unit="$out/sp.c"
 reject "PIE: a text relocation (movabs in code)" "unsupported dynamic tag 0x16" "$cc" --check-image="$out/textrel" --loader-only
+# MUSL-SH-3 (docs/TRUST.md, *musl's dynamic loader*): the loader is the
+# mode's (--loader=), never the file's. A PIE naming musl's interpreter,
+# with no version table, passes under --loader=musl, by the loader's view
+# and by the full check, and is refused under glibc's, the default; a
+# glibc PIE is refused under musl's; a musl-interpreter PIE linked
+# against glibc's libc.so.6 has its version tables, refused under musl's
+# (a completeness restriction, docs/COMPLETENESS.md).
+if "$cc" --check-image="$out/muslpie" --loader-only --loader=musl 2>"$out/err" \
+    && "$cc" --check-image="$out/muslpie" --c-unit="$out/sp.c" --loader=musl 2>>"$out/err"; then
+  pass "a PIE naming musl's interpreter: passes under --loader=musl"
+else fail "the musl-interpreter PIE must pass under --loader=musl: $(head -3 "$out/err")"; fi
+reject "a musl-interpreter PIE under the default loader" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" \
+  "$cc" --check-image="$out/muslpie" --c-unit="$out/sp.c"
+reject "a musl-interpreter PIE under --loader=glibc" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" \
+  "$cc" --check-image="$out/muslpie" --loader-only --loader=glibc
+reject "a glibc PIE under --loader=musl" "the program interpreter is not /lib/ld-musl-x86_64.so.1" \
+  "$cc" --check-image="$out/dyn-pie-now" --loader-only --loader=musl
+# Controls: the explicit --loader=glibc spelling on that PIE, and a static
+# executable (no interpreter, no lookup table) under --loader=musl.
+if "$cc" --check-image="$out/dyn-pie-now" --loader-only --loader=glibc 2>"$out/err"; then pass "a glibc PIE under an explicit --loader=glibc: the loader's view passes"
+else fail "a glibc PIE under --loader=glibc must pass: $(head -3 "$out/err")"; fi
+if "$cc" --check-image="$out/min" --loader-only --loader=musl 2>"$out/err"; then pass "a static executable under --loader=musl: the loader's view passes"
+else fail "a static executable under --loader=musl must pass: $(head -3 "$out/err")"; fi
+reject "version tables under --loader=musl" "a version table or count (DT_VERSYM, DT_VERNEED, DT_VERNEEDNUM, DT_VERDEF or DT_VERDEFNUM, or a version section) under musl's loader" \
+  "$cc" --check-image="$out/muslpie-glibcver" --loader-only --loader=musl
+# A musl-interpreter PIE that needs libc.so (a stand-in shared object of
+# that soname, unversioned) and imports labs from it through the PLT: the
+# full check passes under --loader=musl, and the default refuses its
+# interpreter. (readelf in English: its locale-pinned wrapper is below.)
+if ! { LC_ALL=C readelf -dW "$out/muslimp" > "$out/muslimp.dyn" 2>&1 && has -F 'Shared library: [libc.so]' < "$out/muslimp.dyn"; }; then
+  fail "fixture premise: muslimp needs libc.so: $(head -3 "$out/muslimp.dyn")"
+elif ! { LC_ALL=C readelf -rW "$out/muslimp" > "$out/muslimp.rel" 2>&1 && has -E 'R_X86_64_JUMP_SLOT .* labs( |$)' < "$out/muslimp.rel"; }; then
+  fail "fixture premise: muslimp has a JUMP_SLOT for labs: $(head -3 "$out/muslimp.rel")"
+elif "$cc" --check-image="$out/muslimp" --c-unit="$out/muslimp.c" --loader=musl 2>"$out/err"; then
+  pass "a musl-interpreter PIE needing libc.so, an import from it: passes under --loader=musl"
+else fail "the musl-interpreter PIE needing libc.so must pass under --loader=musl: $(head -3 "$out/err")"; fi
+reject "a musl-interpreter PIE needing libc.so under the default loader" "the program interpreter is not /lib64/ld-linux-x86-64.so.2" \
+  "$cc" --check-image="$out/muslimp" --c-unit="$out/muslimp.c"
+# Non-PIC code reading a libc.so object: GNU ld makes an R_X86_64_COPY in
+# the PIE, which the musl profile refuses; muslimp above is the control.
+if LC_ALL=C readelf -rW "$out/muslcopy" > "$out/muslcopy.rel" 2>&1 && has -F R_X86_64_COPY < "$out/muslcopy.rel"; then
+  reject "an R_X86_64_COPY under --loader=musl" "R_X86_64_COPY under musl's loader" \
+    "$cc" --check-image="$out/muslcopy" --loader-only --loader=musl
+else fail "fixture premise: muslcopy has an R_X86_64_COPY"; fi
+reject "--loader= with --emit-unit" "--loader= is an option of --check-image, not of --emit-unit" \
+  "$cc" --emit-unit=demo --loader=musl -o "$out/eu-loader.s"
+reject "an unknown --loader" "--loader=uclibc: the loader is glibc or musl" \
+  "$cc" --check-image="$out/muslpie" --loader-only --loader=uclibc
 reject "not an ELF file" "bad magic" "$cc" --check-image="$src/helper.c" --loader-only
 reject "a foreign alias: two declared functions at one address" "another foreign function has its address" \
   "$cc" --check-image="$out/alias" --unit=demo --unit=aux --foreign=helper:1 --foreign=helper2:1
@@ -1229,6 +1320,35 @@ if solink lib plain $B && sosyms plain --dyn-syms "$so/plain.dyn" \
        grep -qE 'FUNC +GLOBAL +DEFAULT +[0-9]+ add$' "$so/plain.dyn" \
   && premise "plain.so: twice a global function of .dynsym" grep -qE 'FUNC +GLOBAL +DEFAULT +[0-9]+ twice$' "$so/plain.dyn"; then
   acceptso "two exports (gcc -shared -z now -Bsymbolic-functions)" plain lib
+fi
+# Under musl's loader (MUSL-SH-3): impver.so imports labs from glibc's
+# libc.so.6, whose version it records, and is refused; nodef.so, lib.c
+# linked without the default libraries, has no version table, and
+# passes.
+# The dynamic tags of SO.so in SO.dyntags, or a failure (never a premise).
+dyntags() { readelf -dW "$so/$1.so" > "$so/$1.dyntags" 2>"$so/readelf-err" \
+  || { fail "shared object: readelf -d $1.so: $(head -3 "$so/readelf-err")"; return 1; }; }
+# The version tags, in readelf's tag column; absence is grep's status 1.
+vtags='\((VERSYM|VERNEED|VERNEEDNUM|VERDEF|VERDEFNUM)\)'
+versioned() { dyntags "$1" && has -E "$vtags" < "$so/$1.dyntags"; }
+unversioned() { local r; dyntags "$1" || return 1; grep -qE -- "$vtags" "$so/$1.dyntags"; r=$?; [ "$r" -eq 1 ]; }
+if solink imp impver $B && premise "impver.so: version tables" versioned impver; then
+  reject "shared object: version tables under --loader=musl" "a version table or count" checkso impver imp --loader=musl
+fi
+if solink lib nodef $B -nodefaultlibs && premise "nodef.so: no version table" unversioned nodef; then
+  acceptso "unversioned, under --loader=musl" nodef lib --loader=musl
+fi
+# Where musl's lookup (its walk stops at a name's first entry in each
+# object, and find_sym2 goes to the next object when that entry is
+# ineligible) and the reader's glibc walk differ, musl's loader refuses: an absolute export of
+# value 0 is glibc's match, not musl's. The glibc lane's loader view
+# accepts it; nodef.so above is the control.
+if solink lib abszero $B -nodefaultlibs -Wl,--defsym,zero=0 && sosyms abszero --dyn-syms "$so/abszero.dyn" \
+  && premise "abszero.so: zero absolute, value 0" grep -qE '^ +[0-9]+: 0+ +0 NOTYPE +GLOBAL +DEFAULT +ABS zero$' "$so/abszero.dyn"; then
+  reject "shared object: musl's lookup and the reader's walk differ, under --loader=musl" \
+    "dynamic symbol zero: musl's lookup (find_sym2) stops at the name's first entry" "$cc" --check-image="$so/abszero.so" --loader-only --loader=musl
+  if "$cc" --check-image="$so/abszero.so" --loader-only 2>"$so/err"; then pass "shared object: the same, glibc's loader view: accepted"
+  else fail "shared object: abszero.so's glibc loader view must pass: $(head -3 "$so/err")"; fi
 fi
 if solink lib soname $B -Wl,-soname,libfoo.so.1 \
   && premise "soname.so: DT_SONAME libfoo.so.1" soname_is soname libfoo.so.1; then
@@ -2349,6 +2469,23 @@ for c in "own|own-partial|only a whole unit may be discarded|gc-pmain gc-partial
     pass "lean-cc's link, $img: refused ($want), listing ${lst:-nothing}, the old output kept"
   else fail "lean-cc's link, $img: $(head -3 "$out/err") $(head -3 "$gc/r.out")"; fi
 done
+
+# --- Links with a common symbol of ours (tests/link-image/commons.sh,
+#     docs/design/COMMON-EVIDENCE.md section 9): its result lines replayed
+#     here, and a failure for an exit with no FAIL line or no trailer.
+"$src/commons.sh" > "$out/commons.log" 2>&1; crc=$?
+while IFS= read -r l; do
+  case $l in
+    "PASS commons: "*) pass "${l#PASS }" ;;
+    "FAIL commons: "*) fail "${l#FAIL }" ;;
+    "SKIP commons: "*) skip "${l#SKIP }" ;;
+  esac
+done < "$out/commons.log"
+if ! tail -1 "$out/commons.log" | has -E '^commons: [1-9][0-9]* results$'; then
+  fail "commons.sh did not finish: $(tail -3 "$out/commons.log")"
+elif [ "$crc" != 0 ] && ! grep -q '^FAIL commons: ' "$out/commons.log"; then
+  fail "commons.sh exited $crc with no FAIL line"
+fi
 
 echo "link-image: $(wc -c < "$results" | tr -d ' ') results"
 [ "$nfail" -eq 0 ]

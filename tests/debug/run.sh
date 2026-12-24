@@ -97,10 +97,10 @@ crow() { local t; t=$(LC_ALL=C readelf --debug-dump=decodedline "$1" 2>/dev/null
 field12() {
   python3 -I -c 'import sys
 b = open(sys.argv[1], "rb").read()
-assert b.count(b"vcc-unit-8\0") == 1
-fs = b[b.index(b"vcc-unit-8\0"):].split(b"\0")
-assert len(fs) > 16
-print(fs[12].decode())' "$1"
+assert b.count(b"vcc-unit-10\0") == 1
+fs = b[b.index(b"vcc-unit-10\0"):].split(b"\0")
+assert len(fs) > 19
+print(fs[13].decode())' "$1"
 }
 # gcclevel OBJ: gcc's level for calls.c's object, 1 or 2: level 1 has no
 # parameter DIEs (GCC 11.5's -g1 omits local variables and parameters).
@@ -440,14 +440,14 @@ t = open(sys.argv[1]).read()
 m = re.search(r"\n\t\.section \.note\.vcc\.unit,\"\",@note\n\t\.balign 4\n\t\.long 4\n\t\.long (\d+)\n\t\.long 1\n\t\.byte 86, 67, 67, 0\n((?:\t\.byte [0-9, ]+\n)+)\t\.balign 4\n", t)
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 fs = d.split(b"\0")
-n = int(fs[16])
-assert fs[17 + n] == b"1", fs[17 + n:]
-fs[17 + n:-1] = [b"0"]
+n = int(fs[19])
+assert fs[20 + n] == b"1", fs[20 + n:]
+fs[20 + n:-1] = [b"0"]
 # The directory without maps: the working directory, where the record
 # keeps it (a relative CPATH or C_INCLUDE_PATH makes it), else as it was
 # (absolute), so the decode accepts the record and the replay judges it.
 if fs[3] != b"/":
-    fs[13] = fs[3]
+    fs[14] = fs[3]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)
@@ -491,13 +491,13 @@ print(ds[0][16:].split(b"\0")[int(sys.argv[2])].decode())' "$1" "$2"
 # rootA (with no include-path variables), then linked checked and checked
 # by --check-image from rootB: the note's preprocessing directory is the
 # sentinel / (field 3), but its compilation directory is rootA (field
-# 13), which the debug sections name, and the replay from rootB gives the
+# 14), which the debug sections name, and the replay from rootB gives the
 # same .file 0 line as the -S output written in rootA.
 rm -f rootB/abapp
 if (cd rootA && env -u CPATH -u C_INCLUDE_PATH "$cc" -g -I"$phys/rootA/sub" -c "$phys/rootA/sub/calls.c" -o ab.o \
       && env -u CPATH -u C_INCLUDE_PATH "$cc" -g -I"$phys/rootA/sub" -S "$phys/rootA/sub/calls.c" -o ab.s) 2> mp.err \
    && n=$(dwname rootA/ab.o) && [ "$(sed -n 2,3p <<< "$n")" = "$(printf '%s\n%s' "$phys/rootA" "$phys/rootA")" ] \
-   && [ "$(notefield rootA/ab.o 3)" = / ] && [ "$(notefield rootA/ab.o 13)" = "$phys/rootA" ] \
+   && [ "$(notefield rootA/ab.o 3)" = / ] && [ "$(notefield rootA/ab.o 14)" = "$phys/rootA" ] \
    && (cd rootB && "$rows" --replay-file0 ../rootA/ab.s > ab.f0) 2>> mp.err && [ "$(cat rootB/ab.f0)" = "$(head -n 1 rootA/ab.s)" ] && [ -s rootB/ab.f0 ] \
    && (cd rootB && "$cc" -g0 -c ../main.c -o abm.o && "$cc" -fvcc-require-image-check "$phys/rootA/ab.o" abm.o -o abapp && ./abapp \
          && "$cc" --check-image=abapp) 2>> mp.err; then
@@ -530,7 +530,7 @@ else fail "maps: commas in the directories: '${n-}' $(head -2 mp.err)"; fi
 rm -f rootA/emo.o rootA/emapp
 if (cd rootA && "$cc" -g -fdebug-prefix-map="$phys/rootA"= -c "$phys/rootA/sub/calls.c" -o emo.o \
       && "$cc" -fvcc-require-image-check emo.o mm.o -o emapp && ./emapp && "$cc" --check-image=emapp) 2> mp.err \
-   && f13=$(notefield rootA/emo.o 13) && [ -z "$f13" ] && [ "$(notefield rootA/emo.o 12)" = g2:5 ] \
+   && f14=$(notefield rootA/emo.o 14) && [ -z "$f14" ] && [ "$(notefield rootA/emo.o 13)" = g2:5 ] \
    && ei=$(LC_ALL=C readelf --debug-dump=info,line rootA/emo.o) \
    && has -E 'DW_AT_comp_dir +: \(indirect (line )?string, offset: [0-9a-fx]+\): $' <<< "$ei" \
    && has -E '^  0'$'\t''\(indirect line string, offset: [0-9a-fx]+\): $' <<< "$ei"; then
@@ -559,7 +559,7 @@ else fail "entry points: -fsyntax-only -g -gcolumn-info: $(head -1 ep.err)"; fi
 # --- The records: a -g unit (calls.c, level 2 at DWARF 4) and a -g0 one
 #     (main.c), linked with the image check required, run, and checked
 #     again by --check-image.
-# retag IN.s OUT.s WORD: IN.s's unit note with its debug field (field 12)
+# retag IN.s OUT.s WORD: IN.s's unit note with its debug field (field 13)
 # WORD, its compilation directory and maps made consistent with it (none
 # at level 0, above it the working directory, field 3, or / for the
 # sentinel), the rest as it was (the hash too: it is of the printed
@@ -573,16 +573,16 @@ assert m and t.count(".note.vcc.unit") == 1, "no single unit note"
 d = bytes(int(x) for l in m.group(2).splitlines() for x in l.split(" ", 1)[1].split(", "))
 assert len(d) == int(m.group(1))
 fs = d.split(b"\0")
-assert fs[0] == b"vcc-unit-8" and fs[-1] == b"" and len(fs) - 1 == 18 + int(fs[16]) + 2 * int(fs[17 + int(fs[16])]), fs[:17]
-fs[12] = sys.argv[3].encode()
+assert fs[0] == b"vcc-unit-10" and fs[-1] == b"" and len(fs) - 1 == 21 + int(fs[19]) + 2 * int(fs[20 + int(fs[19])]), fs[:20]
+fs[13] = sys.argv[3].encode()
 # A consistent record: no compilation directory or maps at level 0, a
-# directory above it (vcc-unit-8: field 13, the maps after the arguments).
-n = int(fs[16])
-if not fs[12]:
-    fs[13] = b""
-    fs[17 + n:-1] = [b"0"]
-elif not fs[13]:
-    fs[13] = fs[3]
+# directory above it (vcc-unit-10: field 14, the maps after the arguments).
+n = int(fs[19])
+if not fs[13]:
+    fs[14] = b""
+    fs[20 + n:-1] = [b"0"]
+elif not fs[14]:
+    fs[14] = fs[3]
 d = b"\0".join(fs)
 rows = "".join("\t.byte " + ", ".join(str(x) for x in d[k:k + 16]) + "\n" for k in range(0, len(d), 16))
 note = "\n\t.section .note.vcc.unit,\"\",@note\n\t.balign 4\n\t.long 4\n\t.long %d\n\t.long 1\n\t.byte 86, 67, 67, 0\n%s\t.balign 4\n" % (len(d), rows)

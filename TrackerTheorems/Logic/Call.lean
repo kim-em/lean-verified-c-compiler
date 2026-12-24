@@ -24,54 +24,92 @@ def CallNode (r : RExpr) : Prop :=
   ∃ fn args fty gen ty kids, r = .op (.call fn args fty gen) ty kids ∧
     ∀ (i : Nat) (st : PendStore) (k : RExpr), kids[i]? ≠ some (RExpr.pend st k)
 
+/-- A call node, whatever its operands: the syntactic shape, at which no
+ordinary redex reduction applies at the root, even with a pending store
+among the operands (a pending store does not lift through a call). -/
+def CallAt (r : RExpr) : Prop :=
+  ∃ fn args fty gen ty kids, r = .op (.call fn args fty gen) ty kids
+
+theorem CallNode.toAt {r : RExpr} (h : CallNode r) : CallAt r := by
+  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; exact ⟨_, _, _, _, _, _, rfl⟩
+
 section
 variable {L : Linked} {a : Act} {m : Mem} {r : RExpr}
 
-theorem CallNode.notBuiltin (h : CallNode r) : r.isBuiltin = false := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; rfl
+theorem CallAt.notBuiltin (h : CallAt r) : r.isBuiltin = false := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h; rfl
 
-theorem CallNode.notRed (h : CallNode r) {X : Ctx} {x m'} : ¬ Red X r m x m' := by
-  obtain ⟨_, _, _, _, _, _, rfl, hk⟩ := h
+theorem CallAt.notRed (h : CallAt r) {X : Ctx} {x m'} : ¬ Red X r m x m' := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h
   intro hr
   cases hr <;> simp_all [storeLhs, compoundLhs, liftThrough, vmStride]
 
-theorem CallNode.notSlice (h : CallNode r) : ¬ RedInSlice L.target r := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h
+theorem CallAt.notSlice (h : CallAt r) : ¬ RedInSlice L.target (L.enums a.unit) r := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h
   simp [RedInSlice, NodeInSlice]
 
-theorem CallNode.notUB (h : CallNode r) {X : Ctx} : ¬ RedUB X r m := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h
+theorem CallAt.notUB (h : CallAt r) {X : Ctx} : ¬ RedUB X r m := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h
   intro hr; cases hr <;> first
     | (simp_all [accessed, bfAccessed, vaAccessed, RedInSlice, NodeInSlice, NullptrRedex, compoundLhs]; done)
     | (rename_i hbf _ _; cases hbf; done)
 
-theorem CallNode.notVol (h : CallNode r) {m₀ ev r' m'} : ¬ VolStep L r m₀ ev r' m' := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; intro hv; cases hv
+theorem CallAt.notVol (h : CallAt r) {a m₀ ev r' m'} : ¬ VolStep L a r m₀ ev r' m' := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h; intro hv; cases hv
 
-theorem CallNode.notVolRedex (h : CallNode r) : ¬ VolRedex L.target r := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; simp [VolRedex]
+theorem CallAt.notVolRedex (h : CallAt r) : ¬ VolRedex L.target (L.enums a.unit) r := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h; simp [VolRedex]
 
-theorem CallNode.notAtomic (h : CallNode r) {Y m₀ acc r' m'} : ¬ AtomicStep Y r m₀ acc r' m' := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; intro hv; cases hv
+theorem CallAt.notAtomic (h : CallAt r) {Y m₀ acc r' m'} : ¬ AtomicStep Y r m₀ acc r' m' := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h; intro hv; cases hv
 
-theorem CallNode.notAtomicVol (h : CallNode r) {a' m₀ ev r' m'} : ¬ AtomicVolStep L a' r m₀ ev r' m' := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; intro hv; cases hv
+theorem CallAt.notAtomicVol (h : CallAt r) {a' m₀ ev r' m'} : ¬ AtomicVolStep L a' r m₀ ev r' m' := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h; intro hv; cases hv
 
-theorem CallNode.notAtomicRedex (h : CallNode r) : ¬ AtomicRedex L.target r := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; simp [AtomicRedex, AtomicNodeIn]
+theorem CallAt.notAtomicRedex (h : CallAt r) : ¬ AtomicRedex L.target (L.enums a.unit) r := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h; simp [AtomicRedex, AtomicNodeIn]
 
-theorem CallNode.notAtomicUBSome (h : CallNode r) {Y m₀} : ¬ AtomicUBSome Y r m₀ := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; intro hv; cases hv
+theorem CallAt.notAtomicUBSome (h : CallAt r) {Y m₀} : ¬ AtomicUBSome Y r m₀ := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h; intro hv; cases hv
 
+theorem CallAt.notAgg (h : CallAt r) {n ty kids} (he : r = .op n ty kids) :
+    ¬ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h; cases he; simp [AggNodeIn]
+
+theorem CallAt.notVolRMW {es : Array LeanCFrontend.Ast.EnumInfo} (h : CallAt r) {T P m₀ evs r' m'} : ¬ VolRMW T es P r m₀ evs r' m' := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h; intro hv; cases hv
+
+theorem CallAt.notVolRMWRedex (h : CallAt r) : ¬ VolRMWRedex L.target (L.enums a.unit) r := by
+  obtain ⟨_, _, _, _, _, _, rfl⟩ := h; simp [VolRMWRedex]
+
+
+theorem CallNode.notBuiltin (h : CallNode r) : r.isBuiltin = false :=
+  h.toAt.notBuiltin
+theorem CallNode.notRed (h : CallNode r) {X : Ctx} {x m'} : ¬ Red X r m x m' :=
+  h.toAt.notRed
+theorem CallNode.notSlice (h : CallNode r) : ¬ RedInSlice L.target (L.enums a.unit) r :=
+  h.toAt.notSlice
+theorem CallNode.notUB (h : CallNode r) {X : Ctx} : ¬ RedUB X r m :=
+  h.toAt.notUB
+theorem CallNode.notVol (h : CallNode r) {a m₀ ev r' m'} : ¬ VolStep L a r m₀ ev r' m' :=
+  h.toAt.notVol
+theorem CallNode.notVolRedex (h : CallNode r) : ¬ VolRedex L.target (L.enums a.unit) r :=
+  h.toAt.notVolRedex
+theorem CallNode.notAtomic (h : CallNode r) {Y m₀ acc r' m'} : ¬ AtomicStep Y r m₀ acc r' m' :=
+  h.toAt.notAtomic
+theorem CallNode.notAtomicVol (h : CallNode r) {a' m₀ ev r' m'} : ¬ AtomicVolStep L a' r m₀ ev r' m' :=
+  h.toAt.notAtomicVol
+theorem CallNode.notAtomicRedex (h : CallNode r) : ¬ AtomicRedex L.target (L.enums a.unit) r :=
+  h.toAt.notAtomicRedex
+theorem CallNode.notAtomicUBSome (h : CallNode r) {Y m₀} : ¬ AtomicUBSome Y r m₀ :=
+  h.toAt.notAtomicUBSome
 theorem CallNode.notAgg (h : CallNode r) {n ty kids} (he : r = .op n ty kids) :
-    ¬ AggNodeIn L.target (L.comps a.unit) n ty kids := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; cases he; simp [AggNodeIn]
-
-theorem CallNode.notVolRMW (h : CallNode r) {T P m₀ evs r' m'} : ¬ VolRMW T P r m₀ evs r' m' := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; intro hv; cases hv
-
-theorem CallNode.notVolRMWRedex (h : CallNode r) : ¬ VolRMWRedex L.target r := by
-  obtain ⟨_, _, _, _, _, _, rfl, -⟩ := h; simp [VolRMWRedex]
+    ¬ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids :=
+  h.toAt.notAgg he
+theorem CallNode.notVolRMW {es : Array LeanCFrontend.Ast.EnumInfo} (h : CallNode r) {T P m₀ evs r' m'} : ¬ VolRMW T es P r m₀ evs r' m' :=
+  h.toAt.notVolRMW
+theorem CallNode.notVolRMWRedex (h : CallNode r) : ¬ VolRMWRedex L.target (L.enums a.unit) r :=
+  h.toAt.notVolRMWRedex
 
 end
 
@@ -87,17 +125,49 @@ placement where the precondition fails, never applies. -/
 class _root_.VerifiedCC.C.EnvSpec.PreTrue (E : EnvSpec) : Prop where
   pre : ∀ sym std log args sv, (E.contract sym).pre std log args sv
 
-/-- **The steps of an expression whose every redex is inert or a call**:
-an ordinary `Red` step at an inert redex, or a call (`CallStep`). The
-premise `hcs` gives, for a ready call node, a `CallStep` of the whole
-expression, not of that call: it is not tied to the call's position, so
-it shows that `Step.callUB` (which needs no call step at all) does not
-apply, not that each ready call can proceed (with two ready calls, one a
-null designator, the other's step meets it). -/
-theorem step_calls {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
-    {stk : List Frame} {m : Mem}
-    (hp : ∀ r₀ x r', Plug r r₀ x r' → InertOrCall L a m r₀)
-    (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → InertOrCall L a m r₀)
+/-- **The precondition of every ready external call holds** (the
+obligation replacing `EnvSpec.PreTrue`, docs/design/TRACKER-THEOREMS.md
+section 12, PR 4): for every ready call redex of `r` whose designator
+is a function block of the environment, at every outcome of passing and
+sharing its arguments and resolving the shared bytes' fragments
+(`ToAbiList`, `Mem.ExposeClosure`, `Mem.RevealShared`), the callee's
+contract's precondition holds of the memory the call hands over, with
+the arguments as `Mem.argViewsAt` presents them. It
+quantifies over more candidates than `Step.callPreUB` applies to (a
+dead block, say), and implies the precondition in each case that
+applies: so `Step.callPreUB` has no step from `r`, whichever ready call
+and placement a step would take. Where the call's preparation has a
+placement-free shape (`ExtPrepShape`), the precondition holds at some
+completion of it (`ExtPreSome`), so `Step.callPreCompUB` has no step
+either. -/
+def PreOK (L : Linked) (E : EnvSpec) (log : List Event) (r : RExpr) (a : Act) (m : Mem) : Prop :=
+  (∀ fn args fty gen ty kids e' p vs fps b blk sym m₁ abis m₂ m₃,
+    Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+    valsOf kids = some (.ptr p :: vs, fps) → (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk →
+    blk.kind = .function none sym →
+    ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
+    m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
+    (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
+      (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView) ∧
+  ∀ fn args fty gen ty kids e' p vs fps b s blk sym,
+    Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
+    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 s → m.blocks b = some blk →
+    blk.kind = .function none sym →
+    ExtPrepShape L a.unit m (args.toList.map (·.ty.ty)) vs →
+    ExtPreSome L E log a.unit sym m (args.toList.map (·.ty.ty)) vs
+
+theorem PreOK.of_preTrue {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r : RExpr} {a : Act} {m : Mem} :
+    PreOK L E log r a m :=
+  ⟨fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => EnvSpec.PreTrue.pre _ _ _ _ _,
+    fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ⟨f, m₁, abis, m₂, h0, h1, h2, h3⟩ =>
+      ⟨f, m₁, abis, m₂, fun _ => 0, fun _ _ => some 0, h0, h1, h2, h3, EnvSpec.PreTrue.pre _ _ _ _ _⟩⟩
+
+/-- `step_calls` for redexes inert or at a call node whatever its operands
+(`CallAt`, a pending store among them allowed). -/
+theorem step_callsAP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} (hpre : PreOK L E log r a m)
+    (hp : ∀ r₀ x r', Plug r r₀ x r' → Inert L a m r₀ ∨ CallAt r₀)
+    (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → Inert L a m r₀ ∨ CallAt r₀)
     (hnc : ¬ ExprConflict r) (hd : r.done = none) (hc : NotAsm c)
     (hcs : ∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
       (∀ k ∈ kids, k.done.isSome) → r.rmwOpen = false → ∃ l s, CallStep L E log r c k a stk m l s)
@@ -115,50 +185,104 @@ theorem step_calls {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r 
       unfold PlugRed at hplr
       split at hplr
       · rename_i hb
-        simp [(hpr _ _ _ hplr).notBuiltin] at hb
+        simp [((hpr _ _ _ hplr).elim (·.notBuiltin) (·.notBuiltin))] at hb
       · exact hplr
     rcases hp _ _ _ hp' with hi | hcn
     · exact .inl ⟨rfl, r₀, x, r', m', hp', hi, hr, rfl⟩
     · exact absurd hr hcn.notRed
   case call => exact .inr ‹_›
   all_goals exfalso
-  case callPreUB => exact ‹¬ (E.contract _).pre _ _ _ _› (EnvSpec.PreTrue.pre _ _ _ _ _)
+  case callPreUB =>
+    exact ‹¬ (E.contract _).pre _ _ _ _› (hpre.1 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹valsOf _ = _›
+      ⟨_, ‹Mem.norm _ _ = _›⟩ ‹Mem.blocks _ _ = some _› ‹Block.kind _ = _› ‹ToAbiList _ _ _ _ _ _ _› ‹Mem.ExposeClosure _ _ _›
+      ‹Mem.RevealShared _ _›)
+  case callPreCompUB =>
+    exact ‹¬ ExtPreSome _ _ _ _ _ _ _ _› (hpre.2 _ _ _ _ _ _ _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹valsOf _ = _›
+      ‹Mem.norm _ _ = _› ‹Mem.blocks _ _ = some _› ‹Block.kind _ = _› ‹ExtPrepShape _ _ _ _ _›)
   case callUB =>
     exact ‹¬ ∃ _ _, CallStep _ _ _ _ _ _ _ _ _ _ _› (hcs _ _ _ _ _ _ _ _ ‹Plug _ _ _ _› ‹∀ k ∈ _, _›
       ‹RExpr.rmwOpen _ = false›)
-  case alloca => exact absurd (hpr _ _ _ ‹PlugRet _ _ _ _›).notBuiltin (by simp [RExpr.isBuiltin])
-  case allocaUB => exact absurd (hp _ _ _ ‹Plug _ _ _ _›).notBuiltin (by simp [RExpr.isBuiltin])
-  case trap => exact absurd (hp _ _ _ ‹Plug _ _ _ _›).notBuiltin (by simp [RExpr.isBuiltin])
+  case alloca => exact absurd ((hpr _ _ _ ‹PlugRet _ _ _ _›).elim (·.notBuiltin) (·.notBuiltin)) (by simp [RExpr.isBuiltin])
+  case allocaUB => exact absurd ((hp _ _ _ ‹Plug _ _ _ _›).elim (·.notBuiltin) (·.notBuiltin)) (by simp [RExpr.isBuiltin])
+  case trap => exact absurd ((hp _ _ _ ‹Plug _ _ _ _›).elim (·.notBuiltin) (·.notBuiltin)) (by simp [RExpr.isBuiltin])
   case exprConflictUB => exact hnc ‹ExprConflict _›
   case exprUB =>
     rcases hp _ _ _ ‹Plug _ _ _ _› with hi | hcn
-    · exact ‹¬ ∃ _ _, _› (hi.slice ‹RedInSlice _ _›)
-    · exact hcn.notSlice ‹RedInSlice _ _›
+    · exact ‹¬ ∃ _ _, _› (hi.slice ‹RedInSlice _ _ _›)
+    · exact hcn.notSlice ‹RedInSlice _ _ _›
   case exprUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notUB ‹RedUB _ _ _›) (·.notUB ‹RedUB _ _ _›)
-  case vol => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVol _ _ _ _ ‹VolStep _ _ _ _ _ _›) (·.notVol ‹VolStep _ _ _ _ _ _›)
-  case volUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVolRedex ‹VolRedex _ _›) (·.notVolRedex ‹VolRedex _ _›)
+  case vol => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVol _ _ _ _ ‹VolStep _ _ _ _ _ _ _›) (·.notVol ‹VolStep _ _ _ _ _ _ _›)
+  case volUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVolRedex ‹VolRedex _ _ _›) (·.notVolRedex ‹VolRedex _ _ _›)
   case atomic => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).elim (·.notAtomic _ _ _ _ _ ‹AtomicStep _ _ _ _ _ _›) (·.notAtomic ‹AtomicStep _ _ _ _ _ _›)
   case atomicVol => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).elim (·.notAtomicVol _ _ _ _ _ ‹AtomicVolStep _ _ _ _ _ _ _›) (·.notAtomicVol ‹AtomicVolStep _ _ _ _ _ _ _›)
-  case atomicUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _›) (·.notAtomicRedex ‹AtomicRedex _ _›)
-  case atomicVolUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _›) (·.notAtomicRedex ‹AtomicRedex _ _›)
+  case atomicUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _ _›) (·.notAtomicRedex ‹AtomicRedex _ _ _›)
+  case atomicVolUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _ _›) (·.notAtomicRedex ‹AtomicRedex _ _ _›)
   case atomicUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicUBSome _ _ ‹AtomicUBSome _ _ _›) (·.notAtomicUBSome ‹AtomicUBSome _ _ _›)
-  case exprAggUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAgg _ _ _ rfl ‹AggNodeIn _ _ _ _ _›) (·.notAgg rfl ‹AggNodeIn _ _ _ _ _›)
+  case exprAggUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAgg _ _ _ rfl ‹AggNodeIn _ _ _ _ _ _›) (·.notAgg rfl ‹AggNodeIn _ _ _ _ _ _›)
   case stmtExprS =>
-    rcases hp _ _ _ ‹Plug _ _ _ _› with hi | ⟨_, _, _, _, _, _, he, -⟩
+    rcases hp _ _ _ ‹Plug _ _ _ _› with hi | ⟨_, _, _, _, _, _, he⟩
     · exact hi.notStmtExpr _ _ _ _ _ _ rfl
     · cases he
   case stmtExprUB =>
-    rcases hp _ _ _ ‹Plug _ _ _ _› with hi | ⟨_, _, _, _, _, _, he, -⟩
+    rcases hp _ _ _ ‹Plug _ _ _ _› with hi | ⟨_, _, _, _, _, _, he⟩
     · exact hi.notStmtExpr _ _ _ _ _ _ rfl
     · cases he
-  case volRMW => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _›)
-  case volRMWReadConflictUB => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _›)
-  case volRMWUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVolRMWRedex ‹VolRMWRedex _ _›) (·.notVolRMWRedex ‹VolRMWRedex _ _›)
+  case volRMW => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _ _›)
+  case volRMWReadConflictUB => exact (hp _ _ _ ‹Plug2 _ _ _ _ _ _›.plug).elim (·.notVolRMW _ _ _ _ _ _ _ ‹VolRMW _ _ _ _ _ _ _ _›) (·.notVolRMW ‹VolRMW _ _ _ _ _ _ _ _›)
+  case volRMWUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notVolRMWRedex ‹VolRMWRedex _ _ _›) (·.notVolRMWRedex ‹VolRMWRedex _ _ _›)
+/-- `step_callsAP` where every precondition holds (`EnvSpec.PreTrue`). -/
+theorem step_callsA {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont}
+    {a : Act} {stk : List Frame} {m : Mem}
+    (hp : ∀ r₀ x r', Plug r r₀ x r' → Inert L a m r₀ ∨ CallAt r₀)
+    (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → Inert L a m r₀ ∨ CallAt r₀)
+    (hnc : ¬ ExprConflict r) (hd : r.done = none) (hc : NotAsm c)
+    (hcs : ∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
+      (∀ k ∈ kids, k.done.isSome) → r.rmwOpen = false → ∃ l s, CallStep L E log r c k a stk m l s)
+    {l : Option Event} {s : State} (hs : Step L E log (.expr r c k a stk m) l s) :
+    (l = none ∧ ∃ r₀ x r' m', Plug r r₀ x r' ∧ Inert L a m r₀ ∧ Red ⟨L, a⟩ r₀ m x m' ∧ s = .expr r' c k a stk m') ∨
+      CallStep L E log r c k a stk m l s :=
+  step_callsAP .of_preTrue hp hpr hnc hd hc hcs hs
+
+/-- **The steps of an expression whose every redex is inert or a call**:
+an ordinary `Red` step at an inert redex, or a call (`CallStep`). The
+premise `hcs` gives, for a ready call node, a `CallStep` of the whole
+expression, not of that call: it is not tied to the call's position, so
+it shows that `Step.callUB` (which needs no call step at all) does not
+apply, not that each ready call can proceed (with two ready calls, one a
+null designator, the other's step meets it). -/
+theorem step_calls {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem}
+    (hp : ∀ r₀ x r', Plug r r₀ x r' → InertOrCall L a m r₀)
+    (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → InertOrCall L a m r₀)
+    (hnc : ¬ ExprConflict r) (hd : r.done = none) (hc : NotAsm c)
+    (hcs : ∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
+      (∀ k ∈ kids, k.done.isSome) → r.rmwOpen = false → ∃ l s, CallStep L E log r c k a stk m l s)
+    {l : Option Event} {s : State} (hs : Step L E log (.expr r c k a stk m) l s) :
+    (l = none ∧ ∃ r₀ x r' m', Plug r r₀ x r' ∧ Inert L a m r₀ ∧ Red ⟨L, a⟩ r₀ m x m' ∧ s = .expr r' c k a stk m') ∨
+      CallStep L E log r c k a stk m l s :=
+  step_callsA (fun _ _ _ h => (hp _ _ _ h).imp id (·.toAt)) (fun _ _ _ h => (hpr _ _ _ h).imp id (·.toAt)) hnc hd hc
+    hcs hs
+
+/-- `step_calls` with the preconditions of the ready calls proved
+(`PreOK`) in place of `EnvSpec.PreTrue`. -/
+theorem step_callsP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} (hpre : PreOK L E log r a m)
+    (hp : ∀ r₀ x r', Plug r r₀ x r' → InertOrCall L a m r₀)
+    (hpr : ∀ r₀ x r', PlugRet r r₀ x r' → InertOrCall L a m r₀)
+    (hnc : ¬ ExprConflict r) (hd : r.done = none) (hc : NotAsm c)
+    (hcs : ∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
+      (∀ k ∈ kids, k.done.isSome) → r.rmwOpen = false → ∃ l s, CallStep L E log r c k a stk m l s)
+    {l : Option Event} {s : State} (hs : Step L E log (.expr r c k a stk m) l s) :
+    (l = none ∧ ∃ r₀ x r' m', Plug r r₀ x r' ∧ Inert L a m r₀ ∧ Red ⟨L, a⟩ r₀ m x m' ∧ s = .expr r' c k a stk m') ∨
+      CallStep L E log r c k a stk m l s :=
+  step_callsAP hpre (fun _ _ _ h => (hp _ _ _ h).imp id (·.toAt)) (fun _ _ _ h => (hpr _ _ _ h).imp id (·.toAt))
+    hnc hd hc hcs hs
+
 /-- The callee of every ready call in `r` is a non-variadic definition of
 the units with no volatile parameter. -/
 def CallsInternal (L : Linked) (m : Mem) (r : RExpr) : Prop :=
   ∀ fn args fty gen ty kids x e' p vs fps b blk, Plug r (.op (.call fn args fty gen) ty kids) x e' →
-    valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b 0 → m.blocks b = some blk →
+    valsOf kids = some (.ptr p :: vs, fps) → (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk →
     ∃ u sym d body, blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
       d.type.variadic = false ∧ hasVolParam body = false
 
@@ -169,33 +293,34 @@ theorem callStep_internal {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
     (hi : CallsInternal L m r) (hs : CallStep L E log r c k a stk m l s) :
     l = none ∧ ∃ fn args fty gen ty kids e' p vs fps b blk u sym d body a' m' bs,
       Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' ∧
-      valsOf kids = some (.ptr p :: vs, fps) ∧ m.norm p = .blk b 0 ∧ m.blocks b = some blk ∧
+      valsOf kids = some (.ptr p :: vs, fps) ∧ (∃ s, m.norm p = .blk b 0 s) ∧ m.blocks b = some blk ∧
       blk.kind = .function (some u) sym ∧ L.funDefIn u sym = some (d, body) ∧
       BindParams L (Act.start u d body) m body.params.toList vs a' m' bs ∧
       s = .stmt body.body (.endBlock bs .stop) a' (.internal e' c k a :: stk) m' := by
   cases hs with
   | internal hp hv _ hn hb _ hk hf _ _ _ _ _ hbind =>
-    exact ⟨rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, hn, hb, hk, hf, hbind, rfl⟩
+    exact ⟨rfl, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, ⟨_, hn⟩, hb, hk, hf, hbind, rfl⟩
   | internalVol hp hv _ hn hb _ hk hf _ _ _ _ hvol =>
-    obtain ⟨u, sym, d, body, hk', hf', -, hvol'⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    obtain ⟨u, sym, d, body, hk', hf', -, hvol'⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hvol'] at hvol
   | internalVa hp hv _ hn hb _ hk hf hva =>
-    obtain ⟨u, sym, d, body, hk', hf', hva', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+    obtain ⟨u, sym, d, body, hk', hf', hva', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'; rw [hf] at hf'; cases hf'; simp [hva'] at hva
-  | external hp hv _ hn hb _ hk =>
-    obtain ⟨u, sym, d, body, hk', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb
+  | external hp hv _ hn hb _ hk | placeRefused hp hv _ hn hb _ hk | externalMem hp hv _ hn hb _ hk
+  | placeMemRefused hp hv _ hn hb _ hk =>
+    obtain ⟨u, sym, d, body, hk', -⟩ := hi _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     rw [hk] at hk'; cases hk'
 /-- The block a parameter `p` gets, allocated in `m`. -/
 abbrev paramAlloc (L : Linked) (a : Act) (m : Mem) (p : Param) (n : Nat) : Mem × BlockId :=
-  m.alloc n p.var.align (L.declTy a.unit p.var.type) (volRanges L.target (L.comps a.unit) n p.var.type) (localKind p.var.type) .unit false
+  m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false
 
 /-- **Binding one integer parameter**: a fresh block, holding the
 argument converted to the parameter's type. -/
 theorem bindParams_one {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int} {a' : Act} {m' : Mem}
     {bs : List BlockId} {sz n : Nat} {sg : Bool} {al : Nat}
-    (h : BindParams L a m [p] [.int v] a' m' bs) (hsz : sizeOf L.target p.var.type.ty = some sz)
-    (hacc : accessOf L.target p.var.type = some (.int n sg, al))
-    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
+    (h : BindParams L a m [p] [.int v] a' m' bs) (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz)
+    (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.int n sg, al))
+    (hev : entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty (.int v) = .int x)
     (hcell : CellAt (paramAlloc L a m p sz).1 m.next n al) :
     bs = [m.next] ∧ a' = a.bind p.var.name m.next ∧ m' = storeMem (paramAlloc L a m p sz).1 m.next n x := by
   cases h with
@@ -209,9 +334,9 @@ theorem bindParams_one {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int} 
 
 /-- The parameter binding of `bindParams_one` exists, given a placement. -/
 theorem bindParams_one_exists {L : Linked} {a : Act} {m : Mem} {p : Param} {v x : Int}
-    {sz n : Nat} {sg : Bool} {al : Nat} (hsz : sizeOf L.target p.var.type.ty = some sz)
-    (hacc : accessOf L.target p.var.type = some (.int n sg, al))
-    (hev : entryVal L.target p.incoming.ty p.var.type.ty (.int v) = .int x)
+    {sz n : Nat} {sg : Bool} {al : Nat} (hsz : sizeOf L.target (L.enums a.unit) p.var.type.ty = some sz)
+    (hacc : accessOf L.target (L.enums a.unit) p.var.type = some (.int n sg, al))
+    (hev : entryVal L.target (L.enums a.unit) p.incoming.ty p.var.type.ty (.int v) = .int x)
     (hcell : CellAt (paramAlloc L a m p sz).1 m.next n al)
     (hpl : ∃ pl, Mem.Consistent (paramAlloc L a m p sz).1 pl) :
     BindParams L a m [p] [.int v] (a.bind p.var.name m.next) (storeMem (paramAlloc L a m p sz).1 m.next n x)
@@ -233,8 +358,9 @@ theorem step_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {v : Val}
   | retIndetUB h => exact absurd hpass h
   | retOut hne => exact absurd rfl (hne _ _ _ _ _)
   | retOutUB hne => exact absurd rfl (hne _ _ _ _ _)
-  | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne | retOutMemMissingShareUB hne
-    | retOutMemGone hne => exact absurd rfl (hne _ _ _ _ _)
+  | retOutShareUB hne | retOutRefused hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
+    | retOutMemMissingShareUB hne | retOutMemGone hne | retOutMemRefused hne | retOutMemMissingRefused hne =>
+    exact absurd rfl (hne _ _ _ _ _)
   | retNoreturnUB h => exact absurd h hnr
 
 theorem exec_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {v : Val} {k : Cont}

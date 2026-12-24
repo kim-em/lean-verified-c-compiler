@@ -77,7 +77,7 @@ theorem pureVal_digitV (hT : L.target = Target.x86_64_linux) (hc : cellVal m b 8
     rw [pureVal, pureVal_c10 hT, pureVal_lvV hT hc]
     simp [intTy_tULong, arithIntOf, Ast.Expr.ty, intArith_rem_unsigned]
   have hcast : pureVal (puCtx L u b) m (.mk (.conv .cast (.mk (.arith .rem (.unsigned 64) (lvV l[1]! l[2]!)
-      (c10 l[3]! l[4]!) false) tULong .rvalue l[5]!) true false) tInt .rvalue l[6]!) = some ((v % 10 : Nat) : Int) := by
+      (c10 l[3]! l[4]!) false) tULong .rvalue l[5]!) true false []) tInt .rvalue l[6]!) = some ((v % 10 : Nat) : Int) := by
     rw [pureVal]
     · rw [hrem]
       simp only [intConvKind, intTy_tULong, Ast.Expr.ty, Bool.and_self, ↓reduceIte, Option.map_some]
@@ -129,7 +129,7 @@ theorem pu_entry_blocks_ne (v : Int) {b : BlockId} (hb : b ≠ m.next) : (puEntr
 theorem pu_entry_next (v : Int) : (puEntry L u m v).next = m.next + 1 := by
   simp [puEntry, storeMem_next]
 
-theorem pu_entry_extDefs (v : Int) : (puEntry L u m v).extDefs = m.extDefs := by
+theorem pu_entry_extCalls (v : Int) : (puEntry L u m v).extCalls = m.extCalls := by
   simp only [puEntry, storeMem]; split <;> rfl
 
 theorem pu_entry_block (v : Int) : ∃ blk, (puEntry L u m v).blocks m.next = some blk ∧ blk.alive = true := by
@@ -145,19 +145,19 @@ theorem PBlocks.entry {bp bc : Nat} (h : PBlocks u bp bc m) (hf : VerifiedCC.Log
 
 theorem memOK_puEntry (h : MemOK m) (v : Int) : MemOK (puEntry L u m v) := by
   have h₁ := h.alloc (size := 8) (align := puParam.var.align)
-    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type) (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
-    (kd := localKind puParam.var.type) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
+    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type)
+    (kd := .object true) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide)
   refine h₁.storeMem (fun blk hb => ?_) 8 v
   simp [Mem.alloc, Mem.update] at hb; rw [← hb]
 
-theorem freeAll_extDefs : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extDefs = m.extDefs
+theorem freeAll_extCalls : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extCalls = m.extCalls
   | _, [] => rfl
   | m, b :: bs => by
     simp only [Mem.freeAll]
     split
-    · rw [freeAll_extDefs]; rfl
-    · exact freeAll_extDefs m bs
+    · rw [freeAll_extCalls]; rfl
+    · exact freeAll_extCalls m bs
 end
 
 /-! ### A call of `print_ulong` -/
@@ -190,8 +190,8 @@ theorem pu_callStep (hL : PLink L E u bp bc) (hu : a.unit = u) (hok : MemOK m) (
         (.internal (.hole [[], fpa].flatten) c kk a :: stk) (puEntry L u m x)) := by
   obtain ⟨⟨blk, hblk, hal, hkd⟩, -⟩ := hb
   have hok₁ := (hok.alloc (size := 8) (align := puParam.var.align)
-    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type) (vr := volRanges L.target (L.comps (Act.start u puDecl puBody).unit) 8 puParam.var.type)
-    (kd := localKind puParam.var.type) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
+    (ty := L.declTy (Act.start u puDecl puBody).unit puParam.var.type)
+    (kd := .object true) (o := .unit) (rl := false) (by rw [puParam_align]; decide)
     (by rw [puParam_align]; decide))
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn rfl
     (hu ▸ hL.compat) ?_ (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl
@@ -248,9 +248,9 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
   rw [hbody]
   have h0 : (0 : Int) ≤ v := by omega
   have h1 : (v : Int) < 2 ^ 64 := by exact_mod_cast hv
-  have hc₁ := pu_cell (u := u) (m := m) hT h0 h1
+  have hc₁ := pu_cell (L := L) (u := u) (m := m) h0 h1
   have hok₁ := memOK_puEntry (L := L) (u := u) hok v
-  have hext₁ : ExtInv L E u pcFty (puEntry L u m v) := hext.of_ext (pu_entry_extDefs _)
+  have hext₁ : ExtInv L E u pcFty (puEntry L u m v) := hext.of_ext (pu_entry_extCalls _)
   have hblk₁ := hblk.entry (L := L) hok.fresh v
   have hP₀ : P log := by simpa using hP [] ⟨[], digits v, [], rfl, .nil, .inl rfl⟩
   have hd10 : (v % 10) < 10 := Nat.mod_lt _ (by decide)
@@ -267,9 +267,9 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     obtain ⟨-, blkc, hbc, halc, hkc⟩ := hblk'
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global hL.resolvePc)
       (pureVal_digitV hT hc' l₃) _ .src) hPa ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
-      (signed_int hT) rfl (by rw [hT]; rfl) (hext'.callOK hd₀ rfl _) hok'.envClosed hPa ?_ ?_
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl (scalar_int hT)
+      (signed_int hT) rfl (by rw [hT]; rfl) (hext'.callOK hd₀ rfl _) hok'.envClosed hok'.sharedResolved hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← charArg_digit hd10]
       exact hP _ (hpre ▸ WritesPre.call hw)
@@ -282,9 +282,9 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     refine reach_of_rule exec_bodyEnd hPb ?_
     obtain ⟨blkb, hbb, halb⟩ := pu_entry_block (L := L) (u := u) (m := m) v
     have hbb' := hk'.blocks_of hok₁.fresh hbb
-    have hk₃ := KeepsE.call (m := m) hok.fresh (hk'.bindExt "putchar" h t' knr)
-    refine hk _ _ hw' hk₃ ((hok'.bindExt "putchar" h t' knr).freeAll_one hbb' halb) ?_
-    exact (ExtInv.bindExt rfl hx).of_ext (freeAll_extDefs _ _)
+    have hk₃ := KeepsE.call (m := m) hok.fresh (hk'.recordExt "putchar" h (ExtCallOK.record hx))
+    refine hk _ _ hw' hk₃ ((hok'.recordExt "putchar" h (ExtCallOK.record hx)).freeAll_one hbb' halb) ?_
+    exact (ExtInv.recordExt rfl hx).of_ext (freeAll_extCalls _ _)
   refine reach_of_rule exec_block_nil hP₀ (reach_of_rule exec_nullSeq hP₀ ?_)
   by_cases hge : 10 ≤ v
   · refine reach_of_rule (fun h => exec_ite (pureVal_condV hT hc₁ l₁) (fun _ => h)
@@ -296,7 +296,7 @@ theorem pu_spec (hL : PLink L E u bp bc) {P : List Event → Prop} {W Q : State 
     rintro _ ⟨fpa, hfa, rfl⟩
     have hv0 : (0 : Int) ≤ ((v / 10 : Nat) : Int) := by omega
     have hv1 : ((v / 10 : Nat) : Int) < 2 ^ 64 := by omega
-    refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hL hblk₁)
+    refine reach_ready1_internal notAsm_discard (pu_callsInternal hL hblk₁)
       ⟨_, pu_callStep hL rfl hok₁ hblk₁ rfl hv0 hv1 hfa⟩ hP₀ fun s hs => ?_
     rw [pu_callStep_inv hL hblk₁ hv0 hv1 hs]
     have hdg := digits_ge hge

@@ -61,7 +61,7 @@ abbrev cI (k : Int) (l : SrcPos) : Expr := .mk (.intConst k) tInt .rvalue l
 
 /-- `x = k;`, the `int` constant `k` converted to `unsigned long`. -/
 abbrev setS (x : String) (k : Int) (l : List SrcPos) : Stmt :=
-  .expr (.mk (.assign (lvU x l[0]!) (.mk (.conv .assign (cI k l[1]!) false false) tULong .rvalue l[2]!)) tULong
+  .expr (.mk (.assign (lvU x l[0]!) (.mk (.conv .assign (cI k l[1]!) false false []) tULong .rvalue l[2]!)) tULong
     .rvalue l[3]!)
 
 /-- `x <= n`. -/
@@ -121,8 +121,8 @@ after them, and the two `return 0`s. -/
 theorem mainBody_body : ∃ (puT puP pcT pcP gT gP lT lP : QualType) (P : List (List SrcPos)),
     mainBody.body = .block #["i", "j", "l", "sum"] #[
       .init "i" #[], .init "j" #[],
-      .init "l" #[.store #[] (.mk (.conv .assign (cI 1 P[0]![0]!) false false) tULong .rvalue P[0]![1]!)],
-      .init "sum" #[.store #[] (.mk (.conv .assign (cI 0 P[1]![0]!) false false) tULong .rvalue P[1]![1]!)],
+      .init "l" #[.store #[] (.mk (.conv .assign (cI 1 P[0]![0]!) false false []) tULong .rvalue P[0]![1]!)],
+      .init "sum" #[.store #[] (.mk (.conv .assign (cI 0 P[1]![0]!) false false []) tULong .rvalue P[1]![1]!)],
       loopS "i" 12 (.block #[] #[loopS "j" 12 (cellS puT puP pcT pcP gT gP P[4]! P[5]! P[6]! P[7]!) P[3]!]) P[2]!,
       loopS "i" 40 (lcmS lT lP P[9]! P[10]!) P[8]!,
       loopS "i" 3000 (loopS "j" 300 (sumS gT gP P[13]! P[14]!) P[12]!) P[11]!,

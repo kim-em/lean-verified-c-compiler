@@ -117,7 +117,7 @@ theorem loop1_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Prin
     rintro _ ⟨M₁, fpa, hk₁, hok₁, hfa, rfl⟩
     have hi₁ := hi.keeps hk₁ hok₁
     have hbv := blend_lt 255 128 0 0 64 255 (51 * j)
-    refine reach_ready1_internal notAsm_discard hfa (pr_callsInternal hLp hi₁.pb)
+    refine reach_ready1_internal notAsm_discard (pr_callsInternal hLp hi₁.pb)
       ⟨_, pr_callStep hLp rfl hok₁ hi₁.pb rfl hbv hfa⟩ hP₀ fun st hs => ?_
     rw [pr_callStep_inv hLp hi₁.pb hbv hs]
     have hseg : seg1 j = rgbText (blend 255 128 0 0 64 255 (51 * j)) ++ [sepCh (51 * j)] := rfl
@@ -137,9 +137,9 @@ theorem loop1_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Prin
       ⟨⟨_, pv_sepC hT hi₂.ca lc, rfl⟩, by split <;> simp_all [pureVal], ⟨.int, rfl⟩⟩
     refine Exec.reach (exec_call1Cond notAsm_discard
       (show refBlock (mX L u b) (.global "putchar" none) = some bc from hLp.resolvePc) hok _ .src) hPa ?_
-    rintro _ ⟨fpa', hfa', rfl⟩
-    refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hPa ?_ ?_
+    rintro _ ⟨fpa', -, rfl⟩
+    refine reach_putchar hW hLp.contract hLp.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₂.ext.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPa ?_ ?_
     · intro sp
       rw [List.append_assoc, ← sepCh_arg]
       exact hPl _ (hseg ▸ WritesPre.call hw₁)
@@ -148,13 +148,13 @@ theorem loop1_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Prin
     have hw' : Writes (out1 (j + 1)) (evs ++ (evs₁ ++ [.extCall "putchar" [.mk 32 (charArg (sepCh (51 * j)))] sp,
         .extRet (some (.mk 32 rv)) ops])) := by
       rw [out1_succ, hseg]; exact hw.append (hw₁.append (Writes.single hr))
-    have hi₃ := hi₂.bindExt hx
+    have hi₃ := hi₂.recordExt hx
     have hPb : P (log₀ ++ evs ++ evs₁ ++ [.extCall "putchar" [.mk 32 (charArg (sepCh (51 * j)))] sp,
         .extRet (some (.mk 32 rv)) ops]) := by
       have := hPl _ (hseg ▸ WritesPre.done (hw₁.append (Writes.single (sp := sp) hr)))
       simpa only [List.append_assoc] using this
     -- `a += 51`
-    have hcpd : Cpd (mX L u b) (M₂.bindExt "putchar" hh t' knr) (lvU "a" l₂[0]!) (cvI .usualArith 51 l₂[1]! l₂[2]!)
+    have hcpd : Cpd (mX L u b) (M₂.recordExt "putchar" hh (ExtCallOK.record hx)) (lvU "a" l₂[0]!) (cvI .usualArith 51 l₂[1]! l₂[2]!)
         .add (.unsigned 32) tU .usualArith .assign b 4 false 4 ((51 * j : Nat) : Int) 51 ((51 * j : Nat) + 51 : Int)
         .uint :=
       ⟨⟨.local "a", tU, l₂[0]!, rfl, mA_a u b, rfl, declVol_mA (.inl rfl), access_tU hT, rfl⟩, hi₃.ca,

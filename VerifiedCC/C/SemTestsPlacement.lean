@@ -42,15 +42,15 @@ def bytesTy (size : Nat) : DeclTy :=
 /-- A revealed block at `a`, of `size` bytes. -/
 def rblk (a size : Nat) : Block :=
   { size, align := 1, contents := fun _ => .undef, alive := true, addr := some a, exposed := true,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := bytesTy size }
+    born := 0, died := none, kind := .object true, owner := .unit, ty := bytesTy size }
 
 /-- A live unrevealed block. -/
 def ublk (size align : Nat) : Block :=
   { size, align, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 0, died := none, volatile := [], kind := .object true, owner := .unit, ty := bytesTy size }
+    born := 0, died := none, kind := .object true, owner := .unit, ty := bytesTy size }
 
 def memOf (bs : List Block) : Mem :=
-  { blocks := fun b => bs[b]?, next := bs.length, clock := 1, retMasks := [], vaSlots := fun _ _ => none,
+  { blocks := fun b => bs[b]?, next := bs.length, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none,
     ambRep := id, vaLive := fun _ _ => false }
 
 /-! #### Two holes: a reveal cannot take the hole another block needs -/
@@ -119,7 +119,7 @@ theorem mCmp_consistent : Mem.Consistent mCmp (fun _ => 1) := by unfold mCmp; me
 theorem mCmp_bounded : Mem.Bounded mCmp (fun _ => 1) := by unfold mCmp; mem_cases
 
 /-- See `Mem.PtrEq` and `Mem.Placement` (issue #309). -/
-theorem cmp_high_false (r : Bool) (h : mCmp.PtrEq (.blk 0 0) high r) : r = false := by
+theorem cmp_high_false (r : Bool) (h : mCmp.PtrEq (.blk 0 0 .whole) high r) : r = false := by
   cases h with
   | known _ _ _ h1 _ => simp [Mem.ptrAddr, mCmp, memOf, ublk] at h1
   | unknownNe => rfl
@@ -131,8 +131,8 @@ theorem cmp_high_false (r : Bool) (h : mCmp.PtrEq (.blk 0 0) high r) : r = false
     omega
 
 /-- **The comparison is made, and is false** (see `PtrEq.unknownNe`). -/
-theorem cmp_high_made : mCmp.PtrEq (.blk 0 0) high false :=
-  .unknownNe ⟨_, rfl, rfl⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mCmp, memOf, ublk]))
+theorem cmp_high_made : mCmp.PtrEq (.blk 0 0 .whole) high false :=
+  .unknownNe ⟨_, rfl, rfl⟩ trivial (fun _ _ _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mCmp, memOf, ublk]))
     fun ⟨pl, hP, hd⟩ => by
       have hb := hP.2 ⟨_, mCmp_consistent, mCmp_bounded⟩ 0 (ublk 1 1) rfl
       simp [Mem.locOf, high, ublk] at hd hb
@@ -141,10 +141,10 @@ theorem cmp_high_made : mCmp.PtrEq (.blk 0 0) high false :=
 
 /-- **After the comparison, `x` has a `Reveal` at 1** (see
 `cmp_high_made`, `Mem.observe`). -/
-theorem cmp_high_then_reveal : mCmp.PtrEq (.blk 0 0) high false ∧
-    ∃ m', (mCmp.observe (.blk 0 0) high false).Reveal 0 m' 1 := by
+theorem cmp_high_then_reveal : mCmp.PtrEq (.blk 0 0 .whole) high false ∧
+    ∃ m', (mCmp.observe (.blk 0 0 .whole) high false).Reveal 0 m' 1 := by
   refine ⟨cmp_high_made, ?_⟩
-  have hc : Mem.Consistent (mCmp.observe (.blk 0 0) high false) (fun _ => 1) := by
+  have hc : Mem.Consistent (mCmp.observe (.blk 0 0 .whole) high false) (fun _ => 1) := by
     refine ⟨mCmp_consistent.1, mCmp_consistent.2.1, fun c hc => ?_⟩
     simp only [Mem.observe, List.mem_cons] at hc
     rcases hc with rfl | hc
@@ -161,12 +161,12 @@ bytes aligned to 8) is unrevealed. -/
 def mEnv : Mem := memOf [rblk 1 7, rblk 24 (2 ^ 47 - 24), ublk 8 8]
 
 /-- The memory with an environment block of 8 bytes (block 3). -/
-def mEnvA : Mem := (mEnv.alloc 8 1 .unknown [] (.object true) .envHeap false).1
+def mEnvA : Mem := (mEnv.alloc 8 1 .unknown (.object true) .envHeap false).1
 
 /-- The environment block. -/
 def envBlk : Block :=
   { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 1, died := none, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
+    born := 1, died := none, kind := .object true, owner := .envHeap, ty := .unknown }
 
 theorem mEnvA_blocks : mEnvA.blocks = (memOf [rblk 1 7, rblk 24 (2 ^ 47 - 24), ublk 8 8, envBlk]).blocks := by
   funext b; rcases b with _ | _ | _ | _ | b <;> simp [mEnvA, mEnv, memOf, Mem.alloc, Mem.update, envBlk]
@@ -246,8 +246,8 @@ theorem mF_bounded : Mem.Bounded mF plF := by unfold mF plF; mem_cases
 /-- The environment's allocation of eight bytes at 8 in `mF` fails
 `Mem.KeepsBound`. -/
 theorem mF_alloc_not_keeps (blk : Block)
-    (hb : (mF.alloc 8 1 .unknown [] (.object true) .envHeap false).1.blocks mF.next = some blk) :
-    ¬ mF.KeepsBound ((mF.alloc 8 1 .unknown [] (.object true) .envHeap false).1.update mF.next
+    (hb : (mF.alloc 8 1 .unknown (.object true) .envHeap false).1.blocks mF.next = some blk) :
+    ¬ mF.KeepsBound ((mF.alloc 8 1 .unknown (.object true) .envHeap false).1.update mF.next
       { blk with addr := some 8, exposed := true, shared := true }) := by
   intro hk
   have hn : mF.next = 3 := rfl
@@ -271,12 +271,12 @@ def mU : Mem := memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 8, ublk 8 8]
 /-- The environment's eight-byte block, as `Mem.alloc` makes it in `mU`. -/
 def envB8 : Block :=
   { size := 8, align := 1, contents := fun _ => .undef, alive := true, addr := none, exposed := false,
-    born := 1, died := none, kind := .object true, owner := .envHeap, volatile := [], ty := .unknown }
+    born := 1, died := none, kind := .object true, owner := .envHeap, ty := .unknown }
 
 /-- `argv` for no arguments, at `a`, as `Mem.allocArg` makes it in `mF`. -/
 def argvB (a : Nat) : Block :=
   { size := 8, align := 8, contents := argvBytes [], alive := true, addr := some a, exposed := true,
-    born := 1, died := none, volatile := [], shared := true, kind := .object true, owner := .env, ty := .untyped }
+    born := 1, died := none, shared := true, kind := .object true, owner := .env, ty := .untyped }
 
 /-- **In `mU`, with no bounded placement, eight bytes at 8 are
 permitted** (see `Mem.KeepsBound`; issue #309). -/
@@ -284,10 +284,10 @@ theorem env_alloc_unbounded_ok : ∃ m', Mem.EnvOps (fun _ => False) mU [.alloc 
   have hn : mU.next = 4 := rfl
   let pl : BlockId → Nat := fun b =>
     if b = 0 then 1 else if b = 1 then 16 else if b = 2 then 2 ^ 47 else if b = 3 then 2 ^ 47 + 8 else 8
-  have hbl : ∀ b, (mU.alloc 8 1 .unknown [] (.object true) .envHeap false).1.blocks b =
+  have hbl : ∀ b, (mU.alloc 8 1 .unknown (.object true) .envHeap false).1.blocks b =
       (memOf [rblk 1 7, rblk 16 (2 ^ 47 - 16), ublk 8 8, ublk 8 8, envB8]).blocks b := by
     intro b; rcases b with _ | _ | _ | _ | _ | b <;> simp [mU, memOf, Mem.alloc, Mem.update, envB8]
-  have hc : Mem.Consistent (mU.alloc 8 1 .unknown [] (.object true) .envHeap false).1 pl := by
+  have hc : Mem.Consistent (mU.alloc 8 1 .unknown (.object true) .envHeap false).1 pl := by
     refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
       simp [mU, memOf, Mem.alloc, Mem.update] at hc⟩
     · rw [hbl] at hb
@@ -296,8 +296,8 @@ theorem env_alloc_unbounded_ok : ∃ m', Mem.EnvOps (fun _ => False) mU [.alloc 
     · rw [hbl] at hb hb'
       rcases b with _ | _ | _ | _ | _ | b <;> rcases b' with _ | _ | _ | _ | _ | b' <;>
         simp [memOf] at hb hb' hne <;> subst hb hb' <;> simp [pl, rblk, ublk, envB8]
-  have hno : ¬ ∃ pl, Mem.Consistent (mU.alloc 8 1 .unknown [] (.object true) .envHeap false).1 pl ∧
-      Mem.Bounded (mU.alloc 8 1 .unknown [] (.object true) .envHeap false).1 pl := by
+  have hno : ¬ ∃ pl, Mem.Consistent (mU.alloc 8 1 .unknown (.object true) .envHeap false).1 pl ∧
+      Mem.Bounded (mU.alloc 8 1 .unknown (.object true) .envHeap false).1 pl := by
     exact one_hole (i := 2) (j := 3) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl) (by rw [hbl]; rfl)
       (by decide) (by decide) (by decide) (by decide) (by decide) rfl rfl rfl rfl
   refine ⟨_, .alloc (blk := envB8) (by decide) (fun _ _ h => h) (by rw [hn, hbl]; rfl)
@@ -340,8 +340,8 @@ theorem unbounded_reveal : ∃ m', mU.Reveal 2 m' 8 :=
     plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, rfl⟩⟩
 
 /-- See `Mem.PtrEq` and `PlaceWith` (issue #309). -/
-theorem unbounded_cmp_true : mU.PtrEq (.blk 3 0) (.addr (BitVec.ofNat 64 (2 ^ 47 + 8))) true :=
-  .unknownMay ⟨_, rfl, rfl⟩ trivial (fun _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mU, memOf, ublk]))
+theorem unbounded_cmp_true : mU.PtrEq (.blk 3 0 .whole) (.addr (BitVec.ofNat 64 (2 ^ 47 + 8))) true :=
+  .unknownMay ⟨_, rfl, rfl⟩ trivial (fun _ _ _ _ _ h => by cases h.2) (.inl (by simp [Mem.ptrAddr, mU, memOf, ublk]))
     ⟨plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, by simp [Mem.locOf, plU]⟩
     ⟨plU, ⟨mU_consistent, fun h => absurd h mU_unbounded⟩, by simp [Mem.locOf, plU]⟩
 
@@ -354,7 +354,7 @@ theorem mU4_consistent : Mem.Consistent mU4 plU4 := by unfold mU4 plU4; mem_case
 
 /-- **In `mU4`, `x` is not `Aligned` to 8** (issue #309; see
 `Mem.Aligned`), with `x` at `2 ^ 47 + 4`. -/
-theorem unbounded_misaligned : ¬ mU4.Aligned (.blk 2 0) 8 := by
+theorem unbounded_misaligned : ¬ mU4.Aligned (.blk 2 0 .whole) 8 := by
   intro h
   have := h plU4 ⟨mU4_consistent, fun hb => absurd hb (one_hole (i := 2) (j := 3) rfl rfl rfl rfl (by decide)
     (by decide) (by decide) (by decide) (by decide) rfl rfl rfl rfl)⟩
@@ -373,7 +373,7 @@ theorem mAl_bounded : Mem.Bounded mAl plAl := by unfold mAl plAl; mem_cases
 
 /-- **In `mAl`, `x` is `Aligned` to 8** (issue #309; see
 `Mem.Aligned`). -/
-theorem forced_aligned : mAl.Aligned (.blk 2 0) 8 := by
+theorem forced_aligned : mAl.Aligned (.blk 2 0 .whole) 8 := by
   intro pl hP
   have hbd := hP.2 ⟨plAl, mAl_consistent, mAl_bounded⟩
   have h0 : mAl.blocks 0 = some (rblk 1 7) := rfl
@@ -386,7 +386,7 @@ theorem forced_aligned : mAl.Aligned (.blk 2 0) 8 := by
   have d1 := hP.1.2.1 2 1 _ _ (by decide) h2 h1 trivial trivial
   have bd := hbd 2 _ h2
   simp only [ublk, rblk, Mem.addrBound] at a2 d0 d1 bd
-  simp only [Mem.locOf]
+  simp only [Mem.locOf, Ptr.loc]
   omega
 
 /-! ### The bound is exact (`Block.Fits`) -/

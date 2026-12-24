@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Rgb.Start
-import TrackerTheorems.Rgb.Output
+import TrackerTheorems.Rgb.Model
 import TrackerTheorems.Rgb.BlendBody
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Keeps
@@ -120,12 +120,12 @@ structure PrLink (L : Linked) (E : EnvSpec) (u bp bc bh : Nat) : Prop where
   /-- Every contract's precondition holds (`Step.callPreUB` never applies). -/
   pre : E.PreTrue
 
-/-- **`hex`'s block**: the unit's live, read-only object of 17 bytes,
-aligned to 16, with no volatile bytes, private, holding `hexBytes` (as
-at startup, `init_hex`). -/
+/-- **`hex`'s block**: the unit's live object of 17 bytes (`const` by
+its declared type), aligned to 16, with no volatile bytes, private,
+holding `hexBytes` (as at startup, `init_hex`). -/
 def HexBlock (bh : BlockId) (m : Mem) : Prop :=
   ∃ blk, m.blocks bh = some blk ∧ InitObj (staticDef "hex") 17 hexBytes blk ∧
-    Mem.getBytes blk 0 17 = hexBytes ∧ blk.kind = .object false ∧ blk.align = 16 ∧ blk.shared = false
+    Mem.getBytes blk 0 17 = hexBytes ∧ blk.kind = .object true ∧ blk.align = 16 ∧ blk.shared = false
 
 /-- **The blocks `print_rgb` uses**, alive: its own, `putchar`'s, and
 `hex`'s. -/
@@ -152,7 +152,7 @@ allowed (`P`) and every state waiting in a call of `putchar` allowed
 (`W`), a derivation of `Reach` to its return of no value, in any
 activation of `print_rgb` (`a'.fn = prDecl`), the calls made
 (`Writes (rgbText v)`, each having returned as the contract allows) and
-`m` kept but for the definitions an external call binds (`KeepsE`), the
+`m` kept but for the record of the external calls (`KeepsE`), the
 memory sound and `ExtInv`, from which the continuation goes on; the
 states waiting in a call (where the environment may idle, or break its
 contract) are its allowed waits. -/

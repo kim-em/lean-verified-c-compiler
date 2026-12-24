@@ -187,8 +187,8 @@ def unitL : Cfg.Unit :=
 #guard decide (Refs unitL (.sym { name := "t" })) && decide (Defines unitL { name := "t" }) &&
   !decide (Foreign unitL ({ name := "t" }, .addr))
 
--- Indirect calls, edges and terminators, on instructions built here (the
--- slice has no function pointers).
+-- Indirect calls, edges and terminators, on instructions built here (not
+-- from a C unit, though the slice has function pointers since fn-ptr F3a).
 #guard instrRefs fR (.call none (.indirect (.sym { name := "fp" })) { params := [.ptr], ret := none } [⟨.ptr, .slot 3⟩]) ==
   [.call none { params := [.ptr], ret := none }, .sym { name := "fp" }, .slot fR 3]
 #guard instRefs fR (.alloc [1, 2]) == [.slot fR 1, .slot fR 2] && instRefs fR (.free [2]) == [.slot fR 2]
@@ -205,7 +205,7 @@ def tI : Temp .cint := ⟨1⟩
 #guard instrRefs fR (.ptrDiff ⟨3⟩ sB sA 4) == [.slot fR 9, .sym { name := "a" }]
 #guard instrRefs fR (.ptrToInt tI sA) == [.sym { name := "a" }]
 #guard instrRefs fR (.ptrTruth tI sB) == [.slot fR 9]
-#guard instrRefs fR (.copy sA sB 4) == [.sym { name := "a" }, .slot fR 9]
+#guard instrRefs fR (.copy sA sB 4 []) == [.sym { name := "a" }, .slot fR 9]
 #guard instrRefs fR (.set tP sB) == [.slot fR 9]
 #guard instrRefs fR (.call (some ⟨.ptr, tP⟩) (.direct { name := "d" }) { params := [.ptr], ret := some .ptr } [⟨.ptr, sB⟩]) ==
   [.call (some { name := "d" }) { params := [.ptr], ret := some .ptr }, .slot fR 9]
@@ -344,8 +344,8 @@ example (us : List (Opts × Cfg.Unit)) (E : C.EnvSpec) (m₀ : C.Mem)
   (runOn_refines [refusing, seesSsa, idle] (by simp [refusing_correct, seesSsa_correct, idle_correct]) us E m₀
     hpre hssa hst).2.1
 
-/-- At `O0` the middle end is `middle`. -/
-example (o : Opts) (lc : Lc.Unit) (h : o.optLevel = .O0) : middleAt o lc = middle lc := by
+/-- At `O0` the middle end is `middle` and the prune. -/
+example (o : Opts) (lc : Lc.Unit) (h : o.optLevel = .O0) : middleAt o lc = prune (middle lc) := by
   simp [middleAt, Opt.run, h, passesAt_schedule_O0, runPasses]
 
 

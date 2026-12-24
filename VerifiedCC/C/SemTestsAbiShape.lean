@@ -90,7 +90,7 @@ it. -/
 theorem callIn_ptr_unread (L : Linked) (E : EnvSpec) {stk m m₁ fa ops u d body} (q : QualType)
     (hops : m.EnvOps (E.area log) ops m₁) (ht : CallInTarget L m₁ fa u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
-    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
+    (hr : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.pointer q]) :
     EnvViolation L E log stk m (.callIn fa [.unread false 64] ops 0 0) := by
   refine .inr ⟨m₁, hops, .inr ⟨u, d, body, ht, hcov, ?_⟩, .inr (.inr (.inl ⟨u, d, body, ht, ?_⟩))⟩
@@ -108,7 +108,7 @@ the slot, 32 SSE bits, and is its violation. -/
 theorem callIn_float_unread (L : Linked) (hT : L.target = T) (E : EnvSpec) {stk m m₁ fa ops u d body}
     (hops : m.EnvOps (E.area log) ops m₁) (ht : CallInTarget L m₁ fa u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
-    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
+    (hr : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.float .float]) :
     EnvViolation L E log stk m (.callIn fa [.unread true 32] ops 0 0) := by
   refine .inr ⟨m₁, hops, .inr ⟨u, d, body, ht, hcov, ?_⟩, .inr (.inr (.inl ⟨u, d, body, ht, ?_⟩))⟩
@@ -127,7 +127,7 @@ and `OfAbiList`; issue #309; with permitted operations, see
 theorem callIn_unread_not_respOK (L : Linked) {stk m fa ops u d body} (q : QualType)
     (huniq : ∀ u' d' body', CallInTarget L m fa u' d' body' → u' = u ∧ d' = d ∧ body' = body)
     (_ht : CallInTarget L m fa u d body) (_hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true)
-    (hr : retInMem L.target (L.comps u) d.type.ret.ty = false)
+    (hr : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false)
     (hp : body.params.toList.map (·.incoming.ty.nonAtomic) = [.pointer q]) :
     ¬ EnvRespOK L stk m (.callIn fa [.unread false 64] ops 0 0) := by
   rintro ⟨u', d', body', h, -, -, hdec⟩
@@ -213,7 +213,7 @@ theorem callIn_uncovered_no_step (L : Linked) (E : EnvSpec) {stk m fa args ops l
 is the environment's violation. -/
 theorem extRet_void_violation (L : Linked) (E : EnvSpec) {f args hist rt e c k a stk m m₁ ops}
     (hrt : rt.ty = .void) (hops : m.EnvOps (E.area log) ops m₁)
-    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet none ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet none ops)) :
     EnvViolation L E log (.pending f args hist rt e c k a :: stk) m (.extRet none ops) := by
   obtain ⟨t, qs, w⟩ := rt
   cases hrt
@@ -244,7 +244,7 @@ from an `_Atomic int` call that the contract forbids is the environment's
 violation. -/
 theorem extRet_atomic_result (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m m₁ ops}
     (hops : m.EnvOps (E.area log) ops m₁)
-    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.mk 32 0)) ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.mk 32 0)) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.atomic (.int .int) 4 4) {} none) e c k a :: stk) m
       (.extRet (some (.mk 32 0)) ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
@@ -255,13 +255,15 @@ theorem extRet_atomic_result (L : Linked) (hT : L.target = T) (E : EnvSpec) {f a
 /-- **A structure result has the shape of its size**: a return of its 4
 bytes that the contract forbids is the environment's violation. -/
 theorem extRet_agg_violation (L : Linked) (E : EnvSpec) {f args hist e c k a stk m m₁ ops} (cid : Nat)
-    (hsz : objSize L.target (L.comps a.unit) (.composite cid) = some 4) (hops : m.EnvOps (E.area log) ops m₁)
-    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.agg [0, 0, 0, 0])) ops)) :
+    (hsz : objSize L.target (L.comps a.unit) (L.enums a.unit) (.composite cid) = some 4)
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) (.composite cid) = false) (hops : m.EnvOps (E.area log) ops m₁)
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.agg [0, 0, 0, 0])) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.composite cid) {} none) e c k a :: stk) m
       (.extRet (some (.agg [0, 0, 0, 0])) ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
-  show tyShape L.target (L.comps a.unit) (L.enums a.unit) (.composite cid) = some (.agg 4)
-  simp [tyShape, hsz]
+  show (if retInMem L.target (L.comps a.unit) (L.enums a.unit) (.composite cid) then some (.int 64)
+    else tyShape L.target (L.comps a.unit) (L.enums a.unit) (.composite cid)) = some (.agg 4)
+  simp [hrm, tyShape, hsz]
 
 /-- **An incomplete enumerated type has no shape**: no return from a call
 of one is possible, not even a violation. -/
@@ -282,7 +284,7 @@ violation. -/
 theorem extRet_packed_enum (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m m₁ ops}
     (en : Nat) (info : EnumInfo) (hes : (L.enums a.unit)[en]? = some info) (hco : info.complete = true)
     (hk : info.compatible = .uchar) (hops : m.EnvOps (E.area log) ops m₁)
-    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.mk 8 7)) ops)) :
+    (hc : ¬ (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.mk 8 7)) ops)) :
     EnvViolation L E log (.pending f args hist (.mk (.enum en) {} none) e c k a :: stk) m
       (.extRet (some (.mk 8 7)) ops) := by
   refine ⟨?_, .inr ⟨m₁, hops, .inr (.inl hc)⟩⟩
@@ -295,7 +297,7 @@ a `_Bool` call that the environment answers with 8 bits holding 2, with
 no operations and a contract that allows it, goes to `.envWrong`; with 32
 bits the answer does not have the result's shape, and is impossible. -/
 theorem extRet_bool_invalid (L : Linked) (hT : L.target = T) (E : EnvSpec) {f args hist e c k a stk m}
-    (hc : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.sharedView (.extRet (some (.mk 8 2)) [])) :
+    (hc : (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet (some (.mk 8 2)) [])) :
     Step L E log (.wait (.pending f args hist (.mk (.int .bool) {} none) e c k a :: stk) m)
       (some (.extRet (some (.mk 8 2)) [])) .envWrong ∧
     ¬ EnvViolation L E log (.pending f args hist (.mk (.int .bool) {} none) e c k a :: stk) m
@@ -393,7 +395,7 @@ theorem contractOK_hist_erased (L : Linked) (E : EnvSpec) (V : Mem) (f : String)
     (rt : QualType) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) (rest : List Frame) (ev : Event)
     (lo top : Nat) :
     ContractOK L E log V (.pending f args [.callIn 0x40 [] [] lo top] rt e c k a :: rest) ev ↔
-      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (V.histView log)) args [.callIn 0x40 [] [] 0 0] V.sharedView ev.erase := by
+      (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (V.histView log)) args [.callIn 0x40 [] [] 0 0] V.lastView V.sharedView ev.erase := by
   simp [ContractOK, Event.eraseLog, Event.erase]
 
 /-- ... and for an `asm` block. -/

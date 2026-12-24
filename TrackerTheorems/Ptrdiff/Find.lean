@@ -75,8 +75,8 @@ theorem fd_rdV {v : Int} (hv : cellVal M (b + 2) 4 true 4 = some v) (l₁ l₂ :
 
 /-- `p != end` for two pointers into one live block: their offsets
 differ. -/
-theorem fd_neEnd {bt o oe : Nat} (hp : ptrCellAt M b 0 8 = some (.blk bt o))
-    (he : ptrCellAt M (b + 1) 0 8 = some (.blk bt oe)) (hal : M.isAlive bt) (l : List SrcPos) :
+theorem fd_neEnd {bt o oe : Nat} (hp : ptrCellAt M b 0 8 = some (.blk bt o .whole))
+    (he : ptrCellAt M (b + 1) 0 8 = some (.blk bt oe .whole)) (hal : M.isAlive bt) (l : List SrcPos) :
     condVal ⟨L, fdAct u b⟩ M (neEnd l) = some (if o = oe then 0 else 1) := by
   have hl : M.aliveB bt = true := aliveB_iff.mpr hal
   have hne : (CmpOp.ne == CmpOp.eq) = false := rfl
@@ -84,7 +84,7 @@ theorem fd_neEnd {bt o oe : Nat} (hp : ptrCellAt M b 0 8 = some (.blk bt o))
   by_cases h : o = oe <;> simp [h, hne]
 
 /-- `*p != v`. -/
-theorem fd_neV {bt o : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk bt o))
+theorem fd_neV {bt o : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk bt o .whole))
     (hx : cellValAt M bt o 4 true 4 = some x) (hv : cellVal M (b + 2) 4 true 4 = some v) (l : List SrcPos) :
     pureVal ⟨L, fdAct u b⟩ M (neV l) = some (if x = v then 0 else 1) := by
   have hti : intTy tI = true := rfl
@@ -99,19 +99,22 @@ theorem fd_neV {bt o : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk bt 
 
 /-- **The loop's test**: 0 at the end, else whether `*p` is not `v`
 (`*p` is read only before the end). -/
-theorem fd_cond {bt o oe : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk bt o))
-    (he : ptrCellAt M (b + 1) 0 8 = some (.blk bt oe)) (hal : M.isAlive bt)
+theorem fd_cond {bt o oe : Nat} {x v : Int} (hp : ptrCellAt M b 0 8 = some (.blk bt o .whole))
+    (he : ptrCellAt M (b + 1) 0 8 = some (.blk bt oe .whole)) (hal : M.isAlive bt)
     (hx : o ≠ oe → cellValAt M bt o 4 true 4 = some x) (hv : cellVal M (b + 2) 4 true 4 = some v)
     (l₁ l₂ : List SrcPos) (l : SrcPos) :
     condVal ⟨L, fdAct u b⟩ M (fdCond l₁ l₂ l) = some (if o = oe then 0 else if x = v then 0 else 1) := by
   have hn := fd_neEnd (u := u) hT hp he hal l₁
-  have e : condVal ⟨L, fdAct u b⟩ M (fdCond l₁ l₂ l) = (match condVal ⟨L, fdAct u b⟩ M (neEnd l₁) with
-      | some x => if x = 0 then some 0 else (condVal ⟨L, fdAct u b⟩ M (neV l₂)).map fun y => if y = 0 then 0 else 1
+  have e : condVal ⟨L, fdAct u b⟩ M (fdCond l₁ l₂ l) =
+      (match opTruth M (neEnd l₁).ty (condVal ⟨L, fdAct u b⟩ M (neEnd l₁)) (ptrVal ⟨L, fdAct u b⟩ M (neEnd l₁)) with
+      | some x => if x = 0 then some 0 else
+        (opTruth M (neV l₂).ty (condVal ⟨L, fdAct u b⟩ M (neV l₂)) (ptrVal ⟨L, fdAct u b⟩ M (neV l₂))).map
+          fun y => if y = 0 then 0 else 1
       | none => none) := by rfl
-  rw [e, hn]
+  rw [e, hn, opTruth_some]
   by_cases h : o = oe
   · simp [h]
-  · rw [condVal_of_pureVal (fd_neV (u := u) hT hp (hx h) hv l₂)]
+  · rw [condVal_of_pureVal (fd_neV (u := u) hT hp (hx h) hv l₂), opTruth_some]
     by_cases h' : x = v <;> simp [h, h']
 
 end
@@ -152,9 +155,9 @@ structure FdFrame (m : Mem) (bt : BlockId) (v : Int) (i : Nat) (S : Mem) : Prop 
   pushed : Pushed m S 3
   ok : MemOK S
   alive : ∀ c, m.next ≤ c → c < m.next + 3 → S.isAlive c
-  pVal : ptrCellAt S m.next 0 8 = some (.blk bt (4 * i))
+  pVal : ptrCellAt S m.next 0 8 = some (.blk bt (4 * i) .whole)
   pSlot : SlotAt S m.next 0 8 8
-  eVal : ptrCellAt S (m.next + 1) 0 8 = some (.blk bt 48)
+  eVal : ptrCellAt S (m.next + 1) 0 8 = some (.blk bt 48 .whole)
   vVal : cellVal S (m.next + 2) 4 true 4 = some v
 
 section
@@ -162,9 +165,9 @@ variable {m : Mem} {bt : BlockId} {v : Int}
 
 /-- **The frame at the entry**, `p` at the table's start. -/
 theorem FdFrame.entry {L : Linked} {u : Nat} (hok : MemOK m) (hv : Fits true 4 v) :
-    FdFrame m bt v 0 (fdEntry L u m (.blk bt 0) (.blk bt 48) v) := by
-  have hF := findFrame_fdEntry (L := L) (u := u) hok (.blk bt 0) (.blk bt 48) hv
-  have hargs := fdArgs_fit (p := .blk bt 0) (q := .blk bt 48) rfl hv
+    FdFrame m bt v 0 (fdEntry L u m (.blk bt 0 .whole) (.blk bt 48 .whole) v) := by
+  have hF := findFrame_fdEntry (L := L) (u := u) hok (.blk bt 0 .whole) (.blk bt 48 .whole) hv
+  have hargs := fdArgs_fit (p := .blk bt 0 .whole) (q := .blk bt 48 .whole) rfl hv
   refine ⟨pushArgs_pushed hargs m, memOK_fdEntry hok _ _ hv, ?_, by simpa using hF.pVal,
     slotAt_of_cellAt hF.pCell, hF.eVal, hF.vVal⟩
   intro c h1 h2
@@ -184,12 +187,12 @@ theorem FdFrame.blocks_bt {i : Nat} {S : Mem} (h : FdFrame m bt v i S) (hok : Me
 /-- **Storing the next pointer** keeps the frame, `p` one element on
 (the store `p++` makes; the loop's proof shows `i < 12` before it). -/
 theorem FdFrame.step {i : Nat} {S : Mem} (h : FdFrame m bt v i S) :
-    FdFrame m bt v (i + 1) (storePtrMem S m.next 0 (.blk bt (4 * (i + 1)))) := by
+    FdFrame m bt v (i + 1) (storePtrMem S m.next 0 (.blk bt (4 * (i + 1)) .whole)) := by
   obtain ⟨blk, hb, -, -⟩ := h.pSlot
   have hne1 : m.next + 1 ≠ m.next := by bomega
   have hne2 : m.next + 2 ≠ m.next := by bomega
-  have hset : storePtrMem S m.next 0 (.blk bt (4 * (i + 1))) =
-      S.update m.next (Mem.setBytes blk 0 (ptrFrags (.blk bt (4 * (i + 1))))) := by
+  have hset : storePtrMem S m.next 0 (.blk bt (4 * (i + 1)) .whole) =
+      S.update m.next (Mem.setBytes blk 0 (ptrFrags (.blk bt (4 * (i + 1)) .whole))) := by
     simp [VerifiedCC.Logic.setMem, hb]
   refine ⟨?_, ?_, fun c h1 h2 => isAlive_setMem (h.alive c h1 h2), ptrCellAt_storePtrMem h.pSlot.readAt _,
     slotAt_setMem h.pSlot, by rw [ptrCellAt_setMem_ne hne1]; exact h.eVal,
@@ -250,7 +253,7 @@ theorem fd_loop (hT : L.target = Target.x86_64_linux) (hok : MemOK m) (ht : Tabl
     have ho₂ := ho.trans ho'
     obtain ⟨blk, hb, hin, hk, -, -⟩ := ht.of_blocks ((congrFun ho₂.blocks bt).trans (hS.blocks_bt hok ht))
     have hpi : PInc ⟨L, fdAct u m.next⟩ M' (.mk (.var (.local "p")) tP .lvalue a) true 4 m.next 8
-        (.blk bt (4 * i)) (.blk bt (4 * (i + 1))) := by
+        (.blk bt (4 * i) .whole) (.blk bt (4 * (i + 1)) .whole) := by
       refine ⟨⟨.local "p", tP, a, rfl, by simp [refBlock, fdAct_p], fd_declVol_p, rfl, access_tP hT⟩,
         (ho₂.ptrCellAt_eq _ _ _).trans hS.pVal, ho₂.slotAt hS.pSlot, ?_⟩
       have hsz := hin.size

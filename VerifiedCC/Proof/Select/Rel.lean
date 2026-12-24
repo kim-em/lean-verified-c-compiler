@@ -74,7 +74,7 @@ theorem frameBase_le (x : Nat) : frameBase x ≤ x := by unfold frameBase; omega
 theorem Act.sp_le (a : Act) : a.sp ≤ a.base := Nat.sub_le _ _
 
 theorem Act.reserved_ge {a : Act} {x : Nat} (h : a.reserved x = true) : a.sp ≤ x := by
-  simp only [Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1
+  simp only [Act.reserved, Bool.and_eq_true, decide_eq_true_eq] at h; exact h.1.1.1.1
 
 /-- The reserved bytes of a nested stack lie at or above `B`. -/
 theorem Nested.reserved : ∀ {B : Nat} {stk : List Mx.Frame}, Nested B stk → ∀ x, stkReserved stk x = true → B ≤ x
@@ -115,34 +115,40 @@ structure ARel (fa : Cfg.FAct) (a : Act) : Prop where
   top : fa.base ≤ FL.top
   lo : FL.stackLo + fa.fl.size ≤ fa.base
   heap : a.heap = fa.heap
+  /-- The flat stack pointer is the static frame's floor, `Mx`'s
+  (`Cfg.FAct.SpStatic`; selection refuses the dynamic allocations). -/
+  spFloor : fa.SpStatic
+  /-- The overflow area of the variadic call the activation is
+  suspended at (`Cfg.FAct.vaOut`). -/
+  vaOut : a.vaOut = fa.vaOut
 
 /-- `body` and `term` are the rest of a block of `fn`. -/
 def BodyOf (fn : Cfg.Func) (body : List Cfg.Inst) (term : Cfg.Term) : Prop :=
   ∃ l blk pre, (l, blk) ∈ fn.blocks ∧ blk.body = pre ++ body ∧ blk.term = term
 
-/-- The `Mx` code of the rest of a flat block, tiled from scratch index
-`k`. -/
-def selRest (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : List Mx.Instr :=
-  (selBody opt body k).1 ++ (selTerm opt term (selBody opt body k).2).1
+/-- The `Mx` code of the rest of a flat block of a function with variadic
+offsets `va`, tiled from scratch index `k`. -/
+def selRest (va : VaOffs) (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : List Mx.Instr :=
+  (selBody opt va body k).1 ++ (selTerm opt term (selBody opt va body k).2).1
 
 /-- The `Mx` terminator of the rest of a flat block, tiled from scratch
 index `k`. -/
-def selEnd (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : Mx.Term :=
-  (selTerm opt term (selBody opt body k).2).2
+def selEnd (va : VaOffs) (k : Nat) (body : List Cfg.Inst) (term : Cfg.Term) : Mx.Term :=
+  (selTerm opt term (selBody opt va body k).2).2
 
-theorem selRest_nil (k : Nat) (term : Cfg.Term) : selRest opt k [] term = (selTerm opt term k).1 := rfl
+theorem selRest_nil (va : VaOffs) (k : Nat) (term : Cfg.Term) : selRest opt va k [] term = (selTerm opt term k).1 := rfl
 
-theorem selEnd_nil (k : Nat) (term : Cfg.Term) : selEnd opt k [] term = (selTerm opt term k).2 := rfl
+theorem selEnd_nil (va : VaOffs) (k : Nat) (term : Cfg.Term) : selEnd opt va k [] term = (selTerm opt term k).2 := rfl
 
 inductive FrRel : Mx.Frame → Cfg.FFrame → Prop
   | internal {opt : List Rules.Rule} {k : Nat} {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {rest : List Cfg.Inst}
       {term : Cfg.Term} :
       ARel gs opt FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
-      FrRel (.internal a (selDst fret dst) (selRest opt k rest term) (selEnd opt k rest term)) (.internal fa dst rest term)
+      FrRel (.internal a (selDst fret dst) (selRest opt fa.fn.va k rest term) (selEnd opt fa.fn.va k rest term)) (.internal fa dst rest term)
   | pending {opt : List Rules.Rule} {k : Nat} {a : Act} {fa : Cfg.FAct} {dst : Option ATemp} {fret : Option Sty} {f : String}
       {rest : List Cfg.Inst} {term : Cfg.Term} :
       ARel gs opt FL fa a → BodyOf fa.fn rest term → (∀ d, dst = some d → fret = some d.1) →
-      FrRel (.pending a (selDst fret dst) (selRest opt k rest term) (selEnd opt k rest term))
+      FrRel (.pending a (selDst fret dst) (selRest opt fa.fn.va k rest term) (selEnd opt fa.fn.va k rest term))
         (.pending fa dst fret f rest term)
 
 inductive StkRel : List Mx.Frame → List Cfg.FFrame → Prop
@@ -155,8 +161,8 @@ inductive StkRel : List Mx.Frame → List Cfg.FFrame → Prop
 from scratch index `k`. -/
 structure Bnd (k : Nat) (a : Act) (code : List Mx.Instr) (term : Mx.Term) (stk : List Mx.Frame) (m : Mx.FMem)
     (fa : Cfg.FAct) (body : List Cfg.Inst) (fterm : Cfg.Term) (fstk : List Cfg.FFrame) : Prop where
-  code : code = selRest opt k body fterm
-  term : term = selEnd opt k body fterm
+  code : code = selRest opt fa.fn.va k body fterm
+  term : term = selEnd opt fa.fn.va k body fterm
   act : ARel gs opt FL fa a
   body : BodyOf fa.fn body fterm
   srel : StkRel gs FL stk fstk
@@ -178,10 +184,17 @@ theorem Act.inSlot_eq {a : Act} {fa : Cfg.FAct} (hs : a.fn.slots = fa.fn.slots) 
 theorem ARel.reserved {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a) :
     a.reserved = fa.reserved := by
   have hs : a.fn.slots = fa.fn.slots := by rw [h.fn]; rfl
+  have hsp : fa.sp = fa.base - fa.fl.size := h.spFloor.1
+  have hva : a.fn.va = fa.fn.va := by rw [h.fn]; rfl
+  have hiv : a.inVa = fa.inVa := by
+    funext x; simp only [Act.inVa, Cfg.FAct.inVa, hva, h.on.base, h.on.frame]
+    cases fa.fl.vaOff <;> rfl
+  have hio : a.inOut = fa.inOut := by
+    funext x; simp only [Act.inOut, Cfg.FAct.inOut, Act.sp, h.on.base, h.on.frame, hsp, h.vaOut]
   funext x
-  simp only [Act.reserved, Cfg.FAct.reserved, Act.sp, Cfg.FAct.sp, Act.inSlot_eq hs h.on.base h.on.frame,
-    h.on.base, h.on.frame]
-  by_cases h1 : fa.base - fa.fl.size ≤ x <;> by_cases h2 : x < fa.base <;> simp [h1, h2]
+  simp only [Act.reserved, Cfg.FAct.reserved, Cfg.FAct.inDyn, h.spFloor.2, List.any_nil, Bool.not_false,
+    Bool.and_true, Act.sp, hsp, Act.inSlot_eq hs h.on.base h.on.frame, h.on.base, h.on.frame, hiv, hio]
+  by_cases h1 : fa.base - fa.fl.size ≤ x <;> by_cases h2 : x < fa.base <;> simp [h1, h2, Bool.and_assoc]
 
 theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {ff : Cfg.FFrame}
     (h : FrRel gs FL mf ff) : mf.act.reserved = ff.act.reserved := by
@@ -189,9 +202,14 @@ theorem FrRel.reserved {gs : List Cfg.Unit} {FL : FlatLayout} {mf : Mx.Frame} {f
   | internal ha _ => exact ha.reserved
   | pending ha _ _ => exact ha.reserved
 
+theorem ARel.sp_le {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act}
+    (h : ARel gs opt FL fa a) : fa.sp ≤ fa.base := by
+  have : fa.sp = fa.base - fa.fl.size := h.spFloor.1
+  omega
+
 theorem ARel.sp {gs : List Cfg.Unit} {opt : List Rules.Rule} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} (h : ARel gs opt FL fa a) :
     a.sp = fa.sp := by
-  simp only [Act.sp, Cfg.FAct.sp, h.on.base, h.on.frame]
+  simp only [Act.sp, h.on.base, h.on.frame]; exact h.spFloor.1.symm
 
 theorem StkRel.reserved_at {gs : List Cfg.Unit} {FL : FlatLayout} (x : Nat) :
     ∀ {stk : List Mx.Frame} {fstk : List Cfg.FFrame}, StkRel gs FL stk fstk →

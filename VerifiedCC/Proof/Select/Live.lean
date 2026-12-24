@@ -9,7 +9,8 @@ import VerifiedCC.Proof.Select.Rel
 
 docs/design/SSA.md, section 5.4. The selected entry block zeroes only the
 temporaries live at the start of the entry block (`entryTemps`), while
-the flat `Cfg` semantics starts an activation with every temporary zero.
+the flat `Cfg` semantics starts an activation with every temporary zero
+but a temp entry parameter (`FTemps.start`).
 The registers of the other temporaries hold anything until the code
 writes them, so the selection proof relates a machine state to a flat
 state that agrees with the flat semantics' own state on every
@@ -197,14 +198,48 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     refine ⟨_, ?_, hA.set_self x _⟩
     simp only [FAct.instr, ev p (fun u hu => by simpa [instrUses] using hu), hv,
       Option.bind_eq_bind, Option.bind_some]; rfl
-  | copy d s n =>
+  | exposeFrags p n =>
+    simp only [FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨e₂, by simp [FAct.instr], hA⟩
+  | copy d s n pad =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
-    obtain ⟨v, hv, w, hw, m₁, hm, rfl, rfl⟩ := h
+    obtain ⟨v, hv, w, hw, m₁, hm, m₂, hz, rfl, rfl⟩ := h
     refine ⟨e₂, ?_, hA⟩
     simp only [FAct.instr, ev d (fun u hu => by simp [instrUses, hu]), ev s (fun u hu => by simp [instrUses, hu]),
-      hv, hw, Option.bind_eq_bind, Option.bind_some, hm]; rfl
-  | call | vload | vstore | ptrAddDyn | ptrDiffDyn | aload | astore | armw | afence => simp [FAct.instr] at h
+      hv, hw, Option.bind_eq_bind, Option.bind_some, hm, hz]; rfl
+  | ptrAddDyn x p n sub st =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, c, hc, z, hz, rfl, rfl⟩ := h
+    refine ⟨_, ?_, hA.set_self x _⟩
+    simp only [FAct.instr, ev p (fun u hu => by simp [instrUses, hu]), ev n (fun u hu => by simp [instrUses, hu]),
+      ev st (fun u hu => by simp [instrUses, hu]), hv, hc, hz, Option.bind_eq_bind, Option.bind_some]; rfl
+  | ptrDiffDyn x p q st =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+    obtain ⟨v, hv, w, hw, z, hz, h⟩ := h
+    split at h
+    · cases h
+    · simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      rename_i h0
+      refine ⟨_, ?_, hA.set_self x _⟩
+      simp only [FAct.instr, ev p (fun u hu => by simp [instrUses, hu]), ev q (fun u hu => by simp [instrUses, hu]),
+        ev st (fun u hu => by simp [instrUses, hu]), hv, hw, hz, Option.bind_eq_bind, Option.bind_some, h0,
+        ↓reduceIte]; rfl
+  | call | vload | vstore | aload | astore | armw | afence => simp [FAct.instr] at h
+  | vaStart p =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨⟨gp, fp, o⟩, hva, r, hr, v, hv, hw, m₁, hm, rfl, rfl⟩ := h
+    refine ⟨e₂, ?_, by simpa [instrDef] using hA⟩
+    simp only [FAct.instr, ev p (fun u hu => by simpa [instrUses] using hu), hv, hva, hr, hw, ↓reduceIte,
+      Option.bind_eq_bind, Option.bind_some, hm]; rfl
+  | vaEnd p =>
+    simp only [FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨rfl, rfl⟩ := h
+    exact ⟨e₂, rfl, by simpa [instrDef] using hA⟩
   | farith x op p q =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
@@ -496,10 +531,11 @@ theorem StkEq.envWrong {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') {m : FM
   | callIn fa args ops =>
     obtain ⟨hn, hsh, hb⟩ := he
     refine ⟨h.notInternal hn, hsh, ?_⟩
-    rcases hb with hb | ⟨m', hr, hn⟩ | ⟨u, fn, m', hf, hr, hn⟩
+    rcases hb with hb | ⟨m', hr, hn⟩ | ⟨u, fn, m', hf, hr, hn⟩ | ⟨u, fn, m', hf, hr, hn⟩
     · exact .inl (h.envRespBad hb)
     · exact .inr (.inl ⟨m', h.envResp hr, hn⟩)
-    · exact .inr (.inr ⟨u, fn, m', hf, h.envResp hr, hn⟩)
+    · exact .inr (.inr (.inl ⟨u, fn, m', hf, h.envResp hr, hn⟩))
+    · exact .inr (.inr (.inr ⟨u, fn, m', hf, h.envResp hr, hn⟩))
   | exit _ ops => exact h.envRespBad he
   | abort ops => exact h.envRespBad he
   | envStep ops =>
@@ -587,9 +623,12 @@ theorem callStep_live {a a' : FAct} {dst : Option ATemp} {f : Callee} {sig : Sig
     resolve_live hAg fun v hv => hu v (by simp [instrUses, hv])
   have hl : ({ a with temps := t } : FAct).evalList FL args = a.evalList FL args :=
     evalList_live hAg fun v hv => hu v (by simp only [instrUses]; exact List.mem_append_right _ hv)
+  have hfrv : ∀ n, FrEq (.internal { a with vaOut := n } dst rest term)
+      (.internal { ({ a with temps := t } : FAct) with vaOut := n } dst rest term) :=
+    fun n => .internal ⟨t, rfl, hAg.mono fun _ => liveAfter_of⟩
   cases h with
-  | internal h1 h2 h3 h4 h5 h6 h7 h8 =>
-    exact ⟨_, .internal (hr ▸ h1) h2 h3 (hl ▸ h4) h5 h6 h7 h8, .run (.refl _ _) (.cons hfr hS)⟩
+  | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
+    exact ⟨_, .internal (hr ▸ h1) h2 h3 (hl ▸ h4) h5 h6 h7 h8 h9 h10, .run (.refl _ _) (.cons (hfrv _) hS)⟩
   | fault h1 h2 h3 h4 h5 h6 => exact ⟨_, .fault (hr ▸ h1) h2 h3 (hl ▸ h4) h5 h6, .fault⟩
   | external h1 h2 h3 h4 h5 =>
     exact ⟨_, .external (hr ▸ h1) h2 h3 h4 (hl ▸ h5), .wait (.cons (hfp _ _) hS)⟩
@@ -625,6 +664,14 @@ theorem StkEq.topSome {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') {r : Op
     cases hf with
     | internal h => rw [setDst_isSome _ _]; exact H _ _ _ _ _ rfl
 
+theorem dynSize_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S fa.temps e₂) {i : Cfg.Inst}
+    (hS : ∀ v ∈ i.uses, v ∈ S) : ({ fa with temps := e₂ } : FAct).dynSize FL i = fa.dynSize FL i := by
+  cases i with
+  | dynAlloc s n dims =>
+    simp only [Cfg.FAct.dynSize, eval_live hA (e := n) fun v hv => hS v (List.mem_append_left _ hv)]; rfl
+  | alloca x n => simp only [Cfg.FAct.dynSize, eval_live hA (e := n) hS]
+  | _ => rfl
+
 /-- `SEq` is a simulation: related states have the same steps, to
 related states. -/
 theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s₁ s₂) (h : Cfg.FStep gs FL s₁ l s₁') :
@@ -633,9 +680,38 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
   | alloc =>
     cases hS with
     | run hA hk => exact ⟨_, .alloc, .run (hA.mono fun _ => slot_liveAt rfl) hk⟩
-  | free =>
+  | free hd =>
     cases hS with
-    | run hA hk => exact ⟨_, .free, .run (hA.mono fun _ => slot_liveAt rfl) hk⟩
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .free hd, .run ⟨t, rfl, hAg.mono fun _ => slot_liveAt rfl⟩ hk⟩
+  | freeDyn h1 h2 h3 hm =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .freeDyn h1 h2 h3 hm, .run ⟨t, rfl, hAg.mono fun _ => slot_liveAt rfl⟩ hk⟩
+  | @dynAlloc a sl n dims body term stk m v hs he hdom hfit =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .dynAlloc hs ((eval_live hAg fun x hx => uses_liveAt (i := .dynAlloc sl n dims) (List.mem_append_left _ hx)).trans he) hdom hfit,
+        .run ⟨t, rfl, hAg.mono fun _ => slot_liveAt rfl⟩ hk⟩
+  | @alloca a x n body term stk m v he hdom hfit =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .alloca ((eval_live hAg fun y hy => uses_liveAt (i := .alloca x n) hy).trans he) hdom hfit,
+        .run ⟨_, rfl, (hAg.set_self x _).mono fun _ => liveAt_tail (i := .alloca x n)⟩ hk⟩
+  | @dynFault a i body term stk m v hd hdom hlt =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .dynFault ((dynSize_live hAg fun x hx => uses_liveAt hx).trans hd) hdom hlt, .fault⟩
+  | @dynWrong a i body term stk m hd =>
+    cases hS with
+    | run hA hk =>
+      obtain ⟨t, rfl, hAg⟩ := hA
+      exact ⟨_, .dynWrong (by rw [dynSize_live hAg fun x hx => uses_liveAt hx]; exact hd), .wrong⟩
   | @instr a i body term stk m temps m' hi =>
     cases hS with
     | run hA hk =>
@@ -767,7 +843,7 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       exact ⟨_, .retOutMissing (hk.notInternal hn) hr hm (by rw [Cfg.SnapAt, hk.reserved, hk.pendSps]; exact hsn), .wait hk⟩
-  | @retWrong a v stk m h1 h2 =>
+  | @retWrong a v stk m _ h1 h2 =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
@@ -791,14 +867,14 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
           obtain ⟨tc, rfl, hcg⟩ := hc
           obtain ⟨temps', hd', hc'⟩ := setDst_live hcg hd
           exact ⟨_, .extRet (hk0.envResp he) hr hd', .run ⟨temps', by congr 2 <;> first | rfl | (refine (hk.chainBase ?_).symm; rfl), hc'.mono fun _ => liveAt_of_after⟩ hk⟩
-  | callIn hn hf he hv hsp hfl hlo hb hblk =>
+  | callIn hn hf hva he hv hsp hfl hlo hb hblk =>
     cases hS with
     | wait hk =>
-      exact ⟨_, .callIn (hk.notInternal hn) hf (hk.envResp he) hv (hk.envSP hsp) hfl hlo hb hblk,
+      exact ⟨_, .callIn (hk.notInternal hn) hf hva (hk.envResp he) hv (hk.envSP hsp) hfl hlo hb hblk,
         .run (.refl _ _) hk⟩
-  | callInFault hn hf he hv hsp hfl hlo =>
+  | callInFault hn hf hva he hv hsp hfl hlo =>
     cases hS with
-    | wait hk => exact ⟨_, .callInFault (hk.notInternal hn) hf (hk.envResp he) hv (hk.envSP hsp) hfl hlo, .fault⟩
+    | wait hk => exact ⟨_, .callInFault (hk.notInternal hn) hf hva (hk.envResp he) hv (hk.envSP hsp) hfl hlo, .fault⟩
   | exit he =>
     cases hS with
     | wait hk => exact ⟨_, .exit (hk.envResp he), .halted⟩
@@ -822,17 +898,19 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     cases hS with
     | wait hk => exact ⟨_, .envWrong (hk.envWrong he), .envWrong⟩
 
-/-- A new activation that holds zero in the temporaries live at the
-entry (`entryTemps`) and anything in the others is related to the flat
-semantics' new activation, every temporary zero. -/
-theorem entry_seq {u : Nat} {fn : Cfg.Func} {fr : FrameLayout} {B csp : Nat} {hp : Flat.Heap} {blk : Cfg.Block}
-    (hblk : fn.blocks.lookup fn.entry = some blk) (ρ : Regs) (stk : List Cfg.FFrame) (m : FMem) :
-    SEq (.run ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) FTemps.zero ρ, hp⟩ blk.body blk.term stk m)
-      (.run ⟨u, fn, fr, B, csp, FTemps.zero, hp⟩ blk.body blk.term stk m) := by
-  refine .run ⟨FTemps.zero, rfl, fun v hv => ?_⟩ (.refl _)
+/-- A new activation whose temporaries agree with `env` on those live at
+the entry (`entryTemps`) and hold the registers' values `ρ` elsewhere
+(`mergeT`) is related to the flat semantics' new activation, whose
+temporaries are `env` (`FTemps.start`: zero but for the temp entry
+parameter, which holds the first argument). -/
+theorem entry_seq {u : Nat} {fn : Cfg.Func} {fr : FrameLayout} {B csp sp : Nat} {hp : Flat.Heap} {blk : Cfg.Block}
+    (hblk : fn.blocks.lookup fn.entry = some blk) (env : FTemps) (ρ : Regs) (stk : List Cfg.FFrame) (m : FMem) :
+    SEq (.run ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) env ρ, hp, sp, [], 0⟩ blk.body blk.term stk m)
+      (.run ⟨u, fn, fr, B, csp, env, hp, sp, [], 0⟩ blk.body blk.term stk m) := by
+  refine .run ⟨env, rfl, fun v hv => ?_⟩ (.refl _)
   have hin : v ∈ Cfg.liveIn fn fn.entry := Cfg.liveIn_fix (l := fn.entry) hblk v hv
   have he : (v.2.idx, v.1) ∈ entryTemps fn := List.mem_map_of_mem (Cfg.mem_dedup.mpr hin)
-  simp [mergeT, he, FTemps.zero]
+  simp [mergeT, he]
 
 /-! ### Executions from related states -/
 

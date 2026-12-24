@@ -74,8 +74,8 @@ theorem declVol_mA {x : String} (hx : x ∈ ["buf", "sum", "n", "i", "len", "sho
 
 theorem mLV_buf_type : (mLV "buf").type = tBuf := rfl
 
-theorem mLV_buf_obj (hT : L.target = Target.x86_64_linux) (cs : Array Composite) :
-    LocalObj L.target cs (mLV "buf") 16 16 := by
+theorem mLV_buf_obj (hT : L.target = Target.x86_64_linux) {es : Array LeanCFrontend.Ast.EnumInfo} (cs : Array Composite) :
+    LocalObj L.target cs es (mLV "buf") 16 16 := by
   rw [hT]; exact ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inr (by decide), by decide⟩
 
 theorem mLV_sum_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (mLV "sum") 8 false := by
@@ -89,14 +89,14 @@ theorem mLV_int (hT : L.target = Target.x86_64_linux) {x : String} (hx : x ∈ [
 /-- `main`'s locals, automatic objects. -/
 theorem mainLocals (hT : L.target = Target.x86_64_linux) : ∀ x ∈ ["buf", "sum", "n", "i", "len", "shown"],
     ∃ lv n al, (Act.start u mainDecl mainBody).localVar x = some lv ∧
-      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) lv n al := by
+      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) (L.enums (Act.start u mainDecl mainBody).unit) lv n al := by
   intro x hx
   have hx' := hx
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx'
   rcases hx' with rfl | rfl | h
   · exact ⟨_, 16, 16, mLV_eq u hx, mLV_buf_obj hT _⟩
-  · exact ⟨_, 8, 8, mLV_eq u hx, (mLV_sum_int hT).obj.local _⟩
-  · exact ⟨_, 4, 4, mLV_eq u hx, (mLV_int hT (by simpa using h)).obj.local _⟩
+  · exact ⟨_, 8, 8, mLV_eq u hx, (mLV_sum_int hT).obj.local _ _⟩
+  · exact ⟨_, 4, 4, mLV_eq u hx, (mLV_int hT (by simpa using h)).obj.local _ _⟩
 end
 
 /-! ### The values -/
@@ -120,10 +120,10 @@ theorem pv_rdSum {s : Int} (hv : cellVal M (b + 1) 8 false 8 = some s) (l₁ l�
   rw [readVal_eq rfl (declVol_mA (by simp)) (show refBlock ⟨L, mA u b⟩ (.local "sum") = some (b + 1) from mA_sum u b)
     (access_ulong hT), hv]
 
-/-- The extent the decay of `buf` checks: its 16 bytes, at `char`'s
+/-- The extent the decay of `buf` checks: no bytes, at `char`'s
 alignment. -/
 theorem decayExtent_buf (a : Act) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.local "buf")) tBuf .lvalue l) = (16, 1) := by
+    decayExtent L a M (.mk (.var (.local "buf")) tBuf .lvalue l) = (0, 1) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .char) (q := {}) (an := none)
     (n := 16) (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -132,18 +132,18 @@ theorem decayExtent_buf (a : Act) (l : SrcPos) :
 
 /-- **`buf`, decayed**: the start of its block. -/
 theorem ptrVal_bufArg (hD : BufBlk b M) (l : List SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (bufArg l) = some (.blk b 0) := by
-  obtain ⟨blk, hb, ha, hk, hs, -, -⟩ := hD
+    ptrVal ⟨L, mA u b⟩ M (bufArg l) = some (.blk b 0 .whole) := by
+  obtain ⟨blk, hb, ha, hk, -, -, -⟩ := hD
   refine ptrVal_decay rfl (mA_buf u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
   rw [decayExtent_buf hT]
-  exact ⟨ha, by simp [Block.isObject, hk], hs, Nat.one_dvd _⟩
+  exact ⟨ha, by simp [Block.isObject, hk], Nat.zero_le _, Nat.one_dvd _⟩
 
 /-- **The arguments of `roman(n, buf)`**: `n` and the start of `buf`'s
 block. -/
 theorem argVals_rm (hD : BufBlk b M) {v : Int} (hn : cellVal M (b + 2) 4 true 4 = some v) (l : List SrcPos) :
     argVals ⟨L, mA u b⟩ M (#[rdL "n" l[2]! l[3]!, bufArg [l[4]!, l[5]!]] : Array Ast.Expr).toList =
-      some [.int v, .ptr (.blk b 0)] := by
+      some [.int v, .ptr (.blk b 0 .whole)] := by
   have hpv : pureVal ⟨L, mA u b⟩ M (bufArg [l[4]!, l[5]!]) = none := by simp [pureVal, intConvKind]
   simp only [argVals, argVal, pv_mrd hT (by simp) (mA_n u b) hn, hpv,
     ptrVal_bufArg hT hD, Option.map_some]
@@ -183,7 +183,7 @@ theorem intArith_mask {x : Nat} (hx : x < 2 ^ 64) :
 theorem pv_conv {X : Ctx} {M : Mem} {k : ConvKind} {e : Ast.Expr} {f₁ f₂ : Bool} {ty : QualType} {cat : ValueCat}
     {l : SrcPos} {k₂ : IntKind} {x : Int} (hnl : k ≠ .lvalue) (hk : intConvKind k = true) (he : intTy e.ty = true)
     (ht : ty.ty = .int k₂) (hv : pureVal X M e = some x) :
-    pureVal X M (.mk (.conv k e f₁ f₂) ty cat l) = some (convInt X.L.target k₂ x) := by
+    pureVal X M (.mk (.conv k e f₁ f₂ []) ty cat l) = some (convInt X.L.target k₂ x) := by
   cases k <;> first | exact absurd rfl hnl | simp [pureVal, hk, he, ht, hv]
 
 section
@@ -199,28 +199,28 @@ below 256 (module documentation). -/
 theorem pv_sumE {s c : Nat} (hs : s < 2 ^ 32) (hc : c < 256) (hsv : cellVal M (b + 1) 8 false 8 = some (s : Int))
     (l lb : List SrcPos) (hb : pureVal ⟨L, mA u b⟩ M (bufAt lb) = some (c : Int)) :
     pureVal ⟨L, mA u b⟩ M (sumE l lb) = some (((s * 31 + c) % 2 ^ 32 : Nat) : Int) := by
-  have h31 : pureVal ⟨L, mA u b⟩ M (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false)
+  have h31 : pureVal ⟨L, mA u b⟩ M (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false [])
       tULong .rvalue l[3]!) = some 31 := by
     rw [pv_conv (by decide) rfl rfl rfl rfl, convInt_ulong hT (by decide) (by decide)]
   have hmul : pureVal ⟨L, mA u b⟩ M (.mk (.arith .mul (.unsigned 64) (rdSum l[0]! l[1]!)
-      (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false) tULong .rvalue l[3]!) false)
+      (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false []) tULong .rvalue l[3]!) false)
       tULong .rvalue l[4]!) = some ((s * 31 : Nat) : Int) := by
     rw [pureVal]
     simp only [Ast.Expr.ty, intTy_tULong, Bool.and_self, ↓reduceIte, arithIntOf, pv_rdSum hT hsv, h31,
       intArith_mul_unsigned]
     congr 1; push_cast; exact Int.emod_eq_of_lt (by omega) (by omega)
   have hcast : pureVal ⟨L, mA u b⟩ M (.mk (.conv .usualArith (.mk (.conv .intPromotion (.mk (.conv .cast (bufAt lb)
-      true false) tUChar .rvalue l[5]!) false false) tInt .rvalue l[6]!) false false) tULong .rvalue l[7]!) =
+      true false []) tUChar .rvalue l[5]!) false false []) tInt .rvalue l[6]!) false false []) tULong .rvalue l[7]!) =
       some (c : Int) := by
     rw [pv_conv (by decide) rfl rfl rfl (pv_conv (by decide) rfl rfl rfl (pv_conv (by decide) rfl rfl rfl hb)),
       convInt_uchar hT (by omega) (by omega), convInt_int hT (by omega) (by omega),
       convInt_ulong hT (by omega) (by omega)]
   have hadd : pureVal ⟨L, mA u b⟩ M (.mk (.arith .add (.unsigned 64)
       (.mk (.arith .mul (.unsigned 64) (rdSum l[0]! l[1]!)
-        (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false) tULong .rvalue l[3]!) false)
+        (.mk (.conv .usualArith (.mk (.intConst 31) tUInt .rvalue l[2]!) false false []) tULong .rvalue l[3]!) false)
         tULong .rvalue l[4]!)
-      (.mk (.conv .usualArith (.mk (.conv .intPromotion (.mk (.conv .cast (bufAt lb) true false) tUChar .rvalue l[5]!)
-        false false) tInt .rvalue l[6]!) false false) tULong .rvalue l[7]!) false) tULong .rvalue l[8]!) =
+      (.mk (.conv .usualArith (.mk (.conv .intPromotion (.mk (.conv .cast (bufAt lb) true false []) tUChar .rvalue l[5]!)
+        false false []) tInt .rvalue l[6]!) false false []) tULong .rvalue l[7]!) false) tULong .rvalue l[8]!) =
       some ((s * 31 + c : Nat) : Int) := by
     rw [pureVal]
     simp only [Ast.Expr.ty, intTy_tULong, Bool.and_self, ↓reduceIte, arithIntOf, hmul, hcast, intArith_add_unsigned]
@@ -234,7 +234,7 @@ theorem pv_sumE {s c : Nat} (hs : s < 2 ^ 32) (hc : c < 256) (hsv : cellVal M (b
 below 256 the byte holds. -/
 theorem pv_pcArg {c : Nat} (hc : c < 256) (lpb : List SrcPos) (l : SrcPos)
     (hb : pureVal ⟨L, mA u b⟩ M (bufAt lpb) = some (c : Int)) :
-    pureVal ⟨L, mA u b⟩ M (.mk (.conv .assign (bufAt lpb) false false) tInt .rvalue l) = some (c : Int) := by
+    pureVal ⟨L, mA u b⟩ M (.mk (.conv .assign (bufAt lpb) false false []) tInt .rvalue l) = some (c : Int) := by
   rw [pv_conv (by decide) rfl rfl rfl hb, convInt_int hT (by omega) (by omega)]
 
 /-- **`shown`'s condition**, `n <= 50 || n % 500 == 0 || n == 3999`, `n`

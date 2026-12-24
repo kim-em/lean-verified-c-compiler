@@ -89,7 +89,7 @@ theorem first_rwTerm (N : Nat) (phi : IR.Label → List ATemp) (σ : Env) (t : T
   cases t <;> rfl
 
 theorem instSlots_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instSlots (rwInst N σ n i) = instSlots i := by
-  cases i <;> simp [rwInst, instSlots, instrSlots_renI, exprSlots_renE]
+  cases i <;> simp [rwInst, instSlots, instrSlots_renI, exprSlots_renE, List.flatMap_map]
 
 theorem instExtra_rwInst (N : Nat) (σ : Env) (n : Nat) (i : Inst) : instExtra (rwInst N σ n i) = instExtra i := by
   cases i <;> simp [rwInst, instExtra, scaleOkB_renI, sigOk_renI]
@@ -164,7 +164,7 @@ theorem pre_ok {f : Func} (hf : FuncOk f) : FuncOk (pre f) := by
   have hds : (pre f).dynIds = f.dynIds := by unfold pre; split <;> rfl
   have hsl : (pre f).slotIds = f.slotIds := by unfold pre; split <;> rfl
   refine ⟨labels_pre hf.labels, ?_, ?_, ?_, by rw [hds]; exact hf.dynIds, by rw [hds, hsl]; exact hf.disjoint,
-    ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · rcases pre_entry heb with he | ⟨_, hb, _⟩
     · exact ⟨eb, he ▸ pre_block heb, hebp⟩
     · exact ⟨_, hb, rfl⟩
@@ -202,9 +202,11 @@ theorem pre_ok {f : Func} (hf : FuncOk f) : FuncOk (pre f) := by
     rw [this, h2]; exact hf.params
   · have : (pre f).params = f.params := by unfold pre; split <;> rfl
     rw [this]; exact hf.paramsNodup
-  · have : (pre f).params = f.params := by unfold pre; split <;> rfl
+  · have : (pre f).paramTys = f.paramTys := by unfold pre; split <;> rfl
     have h2 : (pre f).sig = f.sig := by unfold pre; split <;> rfl
     rw [this, h2]; exact hf.sig
+  · have : (pre f).resParam = f.resParam ∧ (pre f).va = f.va := by unfold pre; split <;> exact ⟨rfl, rfl⟩
+    rw [this.1, this.2]; exact hf.resVa
 
 /-! ### `Ssa.func` -/
 
@@ -240,7 +242,7 @@ theorem func_ok {f : Func} (hf : FuncOk f) : FuncOk (func f) := by
     have hds : (func f).dynIds = (pre f).dynIds := by
       rw [show (func f).dynIds = f.dynIds from rfl]; unfold pre; split <;> rfl
     refine ⟨?_, ?_, ?_, ?_, by rw [hds]; exact hp.dynIds, by rw [hds, hsl, ← hpsl]; exact hp.disjoint, ?_, ?_, ?_, ?_,
-      hf.params, hf.paramsNodup, hf.sig⟩
+      hf.params, hf.paramsNodup, hf.sig, hf.resVa⟩
     · rw [func_labels f h]; exact hp.labels
     · obtain ⟨eb, heb, hebp⟩ := hp.entry
       refine ⟨_, by rw [func_entry h, func_block h, heb]; rfl, ?_⟩

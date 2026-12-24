@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR3
 
 /-!
@@ -93,12 +94,16 @@ def volIntTy : QualType := .mk (.int .int) { volatile := true } none
 /-- `main`'s function block. -/
 def mainBlk : Block :=
   { size := 1, align := 1, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true, born := 0,
-    died := none, volatile := [], shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
+    died := none, shared := true, kind := .function (some 0) "main", owner := .unit, ty := .untyped }
 
 /-- The startup memory: `main`'s function block (block 0), shared with
 the environment and at `0x1000`, as `main` has external linkage
 (`InitMem`, `startup_mem`). -/
-def m₀ : Mem := { blocks := fun b => if b = 0 then some mainBlk else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def m₀₀ : Mem := { blocks := fun b => if b = 0 then some mainBlk else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- `m₀₀` with its own shared view as the one view at a handoff
+(`InitMem.handoffViews`, #699). -/
+def m₀ : Mem := { m₀₀ with handoffViews := [m₀₀.sharedView] }
 
 /-- The arguments `"a"` and `"xy"`. -/
 def args2 : ProgArgs := [[0x61], [0x78, 0x79]]
@@ -146,16 +151,16 @@ theorem exposeFrags_ints (m : Mem) (bs : List AByte) (h : bs.all isIntByte = tru
 /-- A load of integer bytes. -/
 theorem load_int {m : Mem} {b off n al : Nat} {s : Bool} {blk : Block} {ints : List (BitVec 8)} {x : Int}
     (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true) (hsz : off + n ≤ blk.size)
-    (hal : Mem.Aligned m (.blk b off) al) (hall : (Mem.getBytes blk off n).all isIntByte = true)
+    (hal : Mem.Aligned m (.blk b off .whole) al) (hall : (Mem.getBytes blk off n).all isIntByte = true)
     (hi : Mem.intBytes m (Mem.getBytes blk off n) = some ints) (hx : intOfBytes s ints = x) :
-    m.Load (.int n s) al (.blk b off) b off m (.int x) := by
+    m.Load (.int n s) al (.blk b off .whole) b off m (.int x) := by
   subst hx; exact .mk (.blk hb ha ho hsz hal) hb (.int (exposeFrags_ints _ _ hall) hi)
 
 /-- A load of a pointer stored whole. -/
 theorem load_ptr {m : Mem} {b off al : Nat} {blk : Block} {p : Ptr}
     (hb : m.blocks b = some blk) (ha : blk.alive = true) (ho : blk.isObject = true) (hsz : off + 8 ≤ blk.size)
-    (hal : Mem.Aligned m (.blk b off) al) (hw : Mem.wholePtr (Mem.getBytes blk off 8) = some p) :
-    m.Load .ptr al (.blk b off) b off m (.ptr p) :=
+    (hal : Mem.Aligned m (.blk b off .whole) al) (hw : Mem.wholePtr (Mem.getBytes blk off 8) = some p) :
+    m.Load .ptr al (.blk b off .whole) b off m (.ptr p) :=
   .mk (.blk hb ha ho hsz hal) hb (.ptrWhole hw)
 
 theorem objDefs_LAV (ps : Array Param) (s : Sym) : (LAV ps).objDefs s = [] := by
@@ -191,8 +196,8 @@ theorem keeps_grid (m₀ m : Mem) (h : Grid m) (hc : m.constraints = []) : m₀.
     show 4096 * (b + 1) + blk.size ≤ Mem.addrBound
     exact Nat.le_trans (Nat.add_le_add (Nat.mul_le_mul_left 4096 (Nat.succ_le_of_lt h1)) h2) (by decide)⟩
 
-theorem grid_alloc (m : Mem) (n al : Nat) {ty : DeclTy} (v : List (Nat × Nat)) (k : BlockKind) (h : Grid m) (hn : m.next < 1000)
-    (hs : n ≤ 4096) (ha : 4096 % al = 0) : Grid (m.alloc n al ty v k .unit false).1 := by
+theorem grid_alloc (m : Mem) (n al : Nat) {ty : DeclTy} (k : BlockKind) (h : Grid m) (hn : m.next < 1000)
+    (hs : n ≤ 4096) (ha : 4096 % al = 0) : Grid (m.alloc n al ty k .unit false).1 := by
   intro b blk hb
   simp only [Mem.alloc, Mem.update] at hb
   by_cases hb' : b = m.next
@@ -211,7 +216,7 @@ theorem grid_update (m : Mem) (b : BlockId) (blk blk' : Block) (h : Grid m) (hb 
 theorem mA_grid' : Grid mA := by
   intro b blk hb
   rcases b with _ | _ | _ | _ | b <;>
-    simp [mA, mS2, mS1, m₀, mainBlk, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
+    simp [mA, mS2, mS1, m₀, m₀₀, mainBlk, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
 
 theorem mA_grid : Mem.Consistent mA (fun b => 4096 * (b + 1)) := consistent_grid _ mA_grid' rfl
 
@@ -225,12 +230,12 @@ returns (`.endBlock [4, 5]`). -/
 theorem boot_argv (E : EnvSpec) :
     ∃ a m₂, CStep (LAV) E (.start m₀ args2) none (.run (.stmt (avBody).body (.endBlock [4, 5] .stop) a [] m₂) []) ∧
       a.locals "argc" = some 4 ∧ a.locals "argv" = some 5 ∧
-      m₂.Load (.int 4 true) 4 (.blk 4 0) 4 0 m₂ (.int 2) ∧ m₂.Load .ptr 8 (.blk 5 0) 5 0 m₂ (.ptr (.blk 3 0)) := by
-  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) [] (localKind intTy) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+      m₂.Load (.int 4 true) 4 (.blk 4 0 .whole) 4 0 m₂ (.int 2) ∧ m₂.Load .ptr 8 (.blk 5 0 .whole) 5 0 m₂ (.ptr (.blk 3 0 .whole)) := by
+  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   refine ⟨_, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
-      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
     rfl, rfl, load_int rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4)) (by decide)
@@ -269,11 +274,11 @@ theorem vol_main_def : MainDef (LAV #[pArgc volIntTy, pArgv]) m₀ 0 (avMain #[p
 theorem vol_argc_booted (E : EnvSpec) :
     ∃ a m₂, CStep (LAV #[pArgc volIntTy, pArgv]) E (.start m₀ args2) none
       (.run (.stmt (volEntry (avBody #[pArgc volIntTy, pArgv])) (.endBlock [4, 5] .stop) a [] m₂) []) := by
-  have g1 : Grid (mA.alloc 4 4 ((LAV #[pArgc volIntTy, pArgv]).declTy 0 (pArgc volIntTy).var.type) [(0, 4)] (localKind volIntTy) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+  have g1 : Grid (mA.alloc 4 4 ((LAV #[pArgc volIntTy, pArgv]).declTy 0 (pArgc volIntTy).var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   exact ⟨_, _, .boot args2_mem (startupOK_LAV _ _) vol_main_def
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
-      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil))⟩
 
@@ -286,7 +291,7 @@ theorem LAV_wf : (LAV).WF := by
   have hod : (LAV).objDefs ⟨none, "main"⟩ = [] := rfl
   have hf : (LAV).funDecls ⟨none, "main"⟩ = [(0, avMain)] := rfl
   have hfd : (LAV).funDefs ⟨none, "main"⟩ = [(0, avMain, avBody)] := rfl
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, by decide, fun _ _ _ _ => rfl⟩
   case refine_13 =>
     intro u P hP g hg
     rcases u with _ | u <;> simp [LAV] at hP
@@ -302,37 +307,43 @@ theorem startup_mem : InitMem (LAV) m₀ := by
   have hs : (LAV).syms = [⟨none, "main"⟩] := rfl
   have hg : Grid m₀ := by
     intro b blk hb
-    rcases b with _ | b <;> simp [m₀, mainBlk] at hb <;> subst hb <;> simp
+    rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at hb <;> subst hb <;> simp
   have hst : (LAV).strs = [] := rfl
   refine ⟨by rw [hs, hst]; decide, rfl, ?_, fun i x h => by simp [hst] at h, ?_, ?_, ?_, ?_, ?_, ?_,
-    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl,
+    fun _ => rfl, fun _ => rfl, rfl, rfl, fun _ => rfl, rfl, rfl,
     ⟨_, consistent_grid _ hg rfl⟩, fun _ _ => rfl, fun _ _ => rfl,
     fun b blk hb => by
-    revert hb; simp only [m₀, mainBlk]; intro hb; repeat' split at hb
+    revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
     all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
     fun b blk hb => by
-    revert hb; simp only [m₀, mainBlk]; intro hb; repeat' split at hb
-    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb⟩
+    revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; rfl) | simp at hb,
+    fun b blk hb => by
+    revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; exact (Linked.loaderDataOf_nil rfl _).symm) | simp at hb,
+    rfl, rfl, fun b blk hb _ _ => by
+    revert hb; simp only [m₀, m₀₀, mainBlk]; intro hb; repeat' split at hb
+    all_goals first | (injection hb with hb; subst hb; exact trivial) | simp at hb⟩
   · intro b s h
     rw [hs] at h
     rcases b with _ | b
-    · cases h; exact ⟨_, rfl, .fnUnit rfl rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
+    · cases h; exact ⟨_, rfl, .fnUnit rfl rfl rfl rfl rfl rfl, rfl, rfl, rfl⟩
     · simp at h
-  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [m₀] at h1 h2
-  · intro b h; rcases b with _ | b <;> simp [m₀] at h ⊢
-  · intro b blk h; rcases b with _ | b <;> simp [m₀, mainBlk] at h <;> subst h <;> simp
+  · intro b h1 h2; rw [hs, hst] at h1; rcases b with _ | b <;> simp [m₀, m₀₀] at h1 h2
+  · intro b h; rcases b with _ | b <;> simp [m₀, m₀₀] at h ⊢
+  · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> simp
   · intro b blk h
-    rcases b with _ | b <;> simp [m₀, mainBlk] at h
-    subst h; simp only [true_iff]; exact .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl
-  · intro b blk h; rcases b with _ | b <;> simp [m₀, mainBlk] at h <;> subst h <;> rfl
-  · intro b blk h; rcases b with _ | b <;> simp [m₀, mainBlk] at h <;> subst h <;> rfl
+    rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h
+    subst h; simp only [true_iff]; exact .sym (s := ⟨none, "main"⟩) (by rw [hs]; rfl) rfl (Linked.loaderDataOf_nil rfl _)
+  · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> rfl
+  · intro b blk h; rcases b with _ | b <;> simp [m₀, m₀₀, mainBlk] at h <;> subst h <;> rfl
 
 /-- The array `argv` with no arguments: block 1, at `0x2000`. -/
 def mZ : Mem := (m₀.allocArg 8 8 (argvBytes []) 0x2000).1
 
 theorem mZ_grid : Grid mZ := by
   intro b blk hb
-  rcases b with _ | _ | b <;> simp [mZ, m₀, mainBlk, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
+  rcases b with _ | _ | b <;> simp [mZ, m₀, m₀₀, mainBlk, Mem.allocArg, Mem.update] at hb <;> subst hb <;> simp
 
 /-- **`argc = 0`** (5.1.2.2.1p2 allows it): the start with no arguments
 is an initial state of the closed program, and its boot binds `argc` to
@@ -341,15 +352,15 @@ pointer. -/
 theorem boot_no_args (E : EnvSpec) :
     closedInit (LAV) (.start m₀ []) ∧
     ∃ a m₂, CStep (LAV) E (.start m₀ []) none (.run (.stmt (avBody).body (.endBlock [2, 3] .stop) a [] m₂) []) ∧
-      m₂.Load (.int 4 true) 4 (.blk 2 0) 2 0 m₂ (.int 0) ∧ m₂.Load .ptr 8 (.blk 3 0) 3 0 m₂ (.ptr (.blk 1 0)) ∧
-      m₂.Load .ptr 8 (.blk 1 0) 1 0 m₂ (.ptr (.addr 0)) := by
+      m₂.Load (.int 4 true) 4 (.blk 2 0 .whole) 2 0 m₂ (.int 0) ∧ m₂.Load .ptr 8 (.blk 3 0 .whole) 3 0 m₂ (.ptr (.blk 1 0 .whole)) ∧
+      m₂.Load .ptr 8 (.blk 1 0 .whole) 1 0 m₂ (.ptr (.addr 0)) := by
   have hm : ArgsMem m₀ [] mZ 1 := .mk .nil ⟨_, consistent_grid _ mZ_grid rfl⟩ (keeps_grid _ _ mZ_grid rfl)
-  have g1 : Grid (mZ.alloc 4 4 (LAV.declTy 0 pArgc.var.type) [] (localKind intTy) .unit false).1 := grid_alloc _ _ _ _ _ mZ_grid (by decide) (by decide) (by decide)
+  have g1 : Grid (mZ.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mZ_grid (by decide) (by decide) (by decide)
   refine ⟨⟨LAV_wf, m₀, [], startup_mem, by unfold ProgArgs.OK; decide, ⟨_, _, hm⟩, rfl⟩, _, _,
     .boot hm (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
-      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
     load_int rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4)) (by decide)
@@ -370,7 +381,7 @@ Used by `SemTestsDeep.params_place_beyond` (issue #309; the full boot is
 /-- `main`'s block at address 1. -/
 def mainBlk1 : Block := { mainBlk with addr := some 1 }
 
-def mF0 : Mem := { blocks := fun b => if b = 0 then some mainBlk1 else none, next := 1, clock := 1, retMasks := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+def mF0 : Mem := { blocks := fun b => if b = 0 then some mainBlk1 else none, next := 1, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- A string of `2 ^ 47 - 19` characters at 2 and `argv` at `2 ^ 47 - 16`
 fill the address space beside `main`'s block at 1. -/
@@ -410,8 +421,8 @@ alignment 0 (see `Block.Fits`). -/
 def pArgc0 : Param := ⟨{ name := "argc", type := intTy, align := 0, loc := default }, intTy, false, none⟩
 
 /-- See `Block.Fits`. -/
-theorem align_zero_unplaceable (m : Mem) (n : Nat) {ty : DeclTy} (vr : List (Nat × Nat)) (k : BlockKind) :
-    ¬ ∃ pl, Mem.Consistent (m.alloc n 0 ty vr k .unit false).1 pl := by
+theorem align_zero_unplaceable (m : Mem) (n : Nat) {ty : DeclTy} (k : BlockKind) :
+    ¬ ∃ pl, Mem.Consistent (m.alloc n 0 ty k .unit false).1 pl := by
   rintro ⟨pl, hc⟩
   have := (hc.1 m.next _ (by simp only [Mem.alloc, Mem.update, ↓reduceIte]; rfl)).2.2.1.1
   exact absurd this (by simp)
@@ -423,8 +434,8 @@ theorem params_unfit_ub (E : EnvSpec) : CStep (LAV #[pArgc0, pArgv]) E (.start m
   refine .bootParamsUB args2_mem (startupOK_LAV _ _) hd ?_
   rintro ⟨a, m₂, bs, h⟩
   cases h with
-  | cons _ _ hpl => exact align_zero_unplaceable _ _ _ _ hpl
-  | consFlt _ _ hpl => exact align_zero_unplaceable _ _ _ _ hpl
+  | cons _ _ hpl => exact align_zero_unplaceable _ _ _ hpl
+  | consFlt _ _ hpl => exact align_zero_unplaceable _ _ _ hpl
 
 /-! ### Reads -/
 
@@ -435,9 +446,9 @@ theorem aligned_one (m : Mem) (p : Ptr) : Mem.Aligned m p 1 := fun _ _ => Nat.mo
 `argv[1][2]` are the terminating null characters (5.1.2.2.1p2: the
 arguments are strings). -/
 theorem argv_reads :
-    mA.Load .ptr 8 (.blk 3 0) 3 0 mA (.ptr (.blk 1 0)) ∧ mA.Load .ptr 8 (.blk 3 8) 3 8 mA (.ptr (.blk 2 0)) ∧
-      mA.Load (.int 1 true) 1 (.blk 1 0) 1 0 mA (.int 0x61) ∧ mA.Load (.int 1 true) 1 (.blk 2 1) 2 1 mA (.int 0x79) ∧
-      mA.Load (.int 1 true) 1 (.blk 1 1) 1 1 mA (.int 0) ∧ mA.Load (.int 1 true) 1 (.blk 2 2) 2 2 mA (.int 0) :=
+    mA.Load .ptr 8 (.blk 3 0 .whole) 3 0 mA (.ptr (.blk 1 0 .whole)) ∧ mA.Load .ptr 8 (.blk 3 8 .whole) 3 8 mA (.ptr (.blk 2 0 .whole)) ∧
+      mA.Load (.int 1 true) 1 (.blk 1 0 .whole) 1 0 mA (.int 0x61) ∧ mA.Load (.int 1 true) 1 (.blk 2 1 .whole) 2 1 mA (.int 0x79) ∧
+      mA.Load (.int 1 true) 1 (.blk 1 1 .whole) 1 1 mA (.int 0) ∧ mA.Load (.int 1 true) 1 (.blk 2 2 .whole) 2 2 mA (.int 0) :=
   ⟨load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8)) rfl,
    (load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 8 8 rfl (by decide) (Nat.dvd_refl 8)) rfl),
    (load_int rfl rfl rfl (by decide) (aligned_one _ _) (by decide) rfl (by decide)),
@@ -448,26 +459,26 @@ theorem argv_reads :
 /-- `argv[argc]` is a null pointer (5.1.2.2.1p2), and compares equal to
 one. -/
 theorem argv_null_end :
-    mA.Load .ptr 8 (.blk 3 16) 3 16 mA (.ptr (.addr 0)) ∧ Mem.PtrEq mA (.addr 0) (.addr 0) true :=
+    mA.Load .ptr 8 (.blk 3 16 .whole) 3 16 mA (.ptr (.addr 0)) ∧ Mem.PtrEq mA (.addr 0) (.addr 0) true :=
   ⟨load_ptr rfl rfl rfl (by decide) (aligned_of _ _ _ 16 8 rfl (by decide) (by decide)) rfl,
    .known (m := mA) (p := .addr 0) (q := .addr 0) (a₁ := 0) (a₂ := 0) trivial trivial
-     (fun _ _ _ h => by cases h.1) rfl rfl⟩
+     (fun _ _ _ _ _ h => by cases h.1) rfl rfl⟩
 
 /-! ### Writes -/
 
 /-- The strings are modifiable (5.1.2.2.1p2): a store into `argv[1][0]`,
 and one into the null character of `argv[0]`. -/
 theorem argv_str_writable :
-    (∃ m', mA.Store (.int 1 true) 1 (.blk 2 0) (.int 0x7a) 2 0 m') ∧
-      ∃ m', mA.Store (.int 1 true) 1 (.blk 1 1) (.int 0x62) 1 1 m' :=
-  ⟨⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl⟩,
-   ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl⟩⟩
+    (∃ m', mA.Store (.int 1 true) 1 (.blk 2 0 .whole) (.int 0x7a) 2 0 m') ∧
+      ∃ m', mA.Store (.int 1 true) 1 (.blk 1 1 .whole) (.int 0x62) 1 1 m' :=
+  ⟨⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl⟩,
+   ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl⟩⟩
 
 /-- So is the array (a model choice: the standard names only the
 parameters and the strings; on Linux the array is in writable stack
 memory): a store into `argv[0]`. -/
-theorem argv_array_writable : ∃ m', mA.Store .ptr 8 (.blk 3 0) (.ptr (.blk 2 0)) 3 0 m' :=
-  ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl rfl⟩
+theorem argv_array_writable : ∃ m', mA.Store .ptr 8 (.blk 3 0 .whole) (.ptr (.blk 2 0 .whole)) 3 0 m' :=
+  ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl (by writable_bytes) rfl⟩
 
 /-- A modified argument string keeps its last-stored value past the end
 of `main`'s parameter objects (5.1.2.2.1p2): after the boot, a store of
@@ -478,16 +489,16 @@ would see it. -/
 theorem argv_str_survives (E : EnvSpec) :
     ∃ a m₂ m₃ m₄, CStep (LAV) E (.start m₀ args2) none
         (.run (.stmt (avBody).body (.endBlock [4, 5] .stop) a [] m₂) []) ∧
-      m₂.Store (.int 1 true) 1 (.blk 2 0) (.int 0x7a) 2 0 m₃ ∧
-      (m₃.freeAll [4, 5]).Load (.int 1 true) 1 (.blk 2 0) 2 0 m₄ (.int 0x7a) := by
-  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) [] (localKind intTy) .unit false).1 := grid_alloc _ _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
+      m₂.Store (.int 1 true) 1 (.blk 2 0 .whole) (.int 0x7a) 2 0 m₃ ∧
+      (m₃.freeAll [4, 5]).Load (.int 1 true) 1 (.blk 2 0 .whole) 2 0 m₄ (.int 0x7a) := by
+  have g1 : Grid (mA.alloc 4 4 (LAV.declTy 0 pArgc.var.type) (.object true) .unit false).1 := grid_alloc _ _ _ _ mA_grid' (by decide) (by decide) (by decide)
   refine ⟨_, _, _, _, .boot args2_mem (startupOK_LAV _ _) argv_main_booted
     (.cons rfl rfl ⟨_, consistent_grid _ g1 rfl⟩
       (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (by decide) (Nat.dvd_zero 4))) rfl rfl)
-      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
+      (.cons rfl rfl ⟨_, consistent_grid _ (grid_alloc _ _ _ _ (grid_update _ _ _ _ g1 rfl rfl rfl rfl)
           (by decide) (by decide) (by decide)) rfl⟩
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)),
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl rfl rfl),
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_one _ _)) rfl (by writable_bytes) rfl),
     (load_int rfl rfl rfl (by decide) (aligned_one _ _) (by decide) rfl (by decide))⟩
 
 /-! ### Undefined reads -/
@@ -499,12 +510,12 @@ def charLv : Ast.Expr := .mk (.deref (ex (.intConst 0)) false) charTy .lvalue de
 
 /-- The lvalue conversion of `argv[0][2]`, past the object of the string
 `"a"` (its two bytes: `'a'` and the null character). -/
-def oobRead : RExpr := .op (.conv .lvalue charLv false false) charTy [.loc (.blk 1 2) []]
+def oobRead : RExpr := .op (.conv .lvalue charLv false false []) charTy [.loc (.blk 1 2 .whole) []]
 
 /-- Reading `argv[0][2]` is undefined (C17 6.5.6p8, 6.5.3.2p4): the load
 has no step, and the redex is in the slice (`Step.exprUB`). -/
 theorem argv_str_oob_ub :
-    RedInSlice T oobRead ∧ ¬ ∃ r' m', Red ⟨LAV, argvAct⟩ oobRead mA r' m' := by
+    RedInSlice T #[] oobRead ∧ ¬ ∃ r' m', Red ⟨LAV, argvAct⟩ oobRead mA r' m' := by
   refine ⟨⟨by simp [RExpr.done], rfl, rfl⟩, ?_⟩
   rintro ⟨_, _, h₀⟩
   refine VerifiedCC.C.noStep_of_imm (by simp [RExpr.done]) (by simp) (fun r' m' h hnp => ?_) _ _ h₀
@@ -512,25 +523,25 @@ theorem argv_str_oob_ub :
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc hl =>
-    have h1 : accessOf T charLv.ty = some (.int 1 true, 1) := by decide
+    have h1 : accessOf T (LAV.enums argvAct.unit) charLv.ty = some (.int 1 true, 1) := by decide
     rw [show (⟨LAV, argvAct⟩ : Ctx).L.target = T from rfl, h1] at hacc
     cases hacc
     obtain ⟨_, _, hl⟩ := hl.toLoad
     cases hl with
     | mk hr =>
       cases hr with
-      | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
+      | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, m₀₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
   | loadNullptr _ hty => cases hty
   | loadAgg _ _ hc => exact nomatch hc
 
 /-- Reading `argv[argc + 1]`, past the array, is undefined (on Linux it is
 the first pointer of `envp`). -/
-theorem argv_array_oob_ub : ¬ ∃ b off m' v, mA.Load .ptr 8 (.blk 3 24) b off m' v := by
+theorem argv_array_oob_ub : ¬ ∃ b off m' v, mA.Load .ptr 8 (.blk 3 24 .whole) b off m' v := by
   rintro ⟨b, off, m', v, h⟩
   cases h with
   | mk hr =>
     cases hr with
-    | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
+    | blk hb _ _ hsz => simp [mA, mS2, mS1, m₀, m₀₀, Mem.allocArg, Mem.update] at hb; subst hb; simp [Chunk.size] at hsz
 
 /-! ### The arguments the host supplies -/
 
@@ -590,7 +601,7 @@ theorem args_untyped {m' : Mem} {b : BlockId} (h : ArgsMem m₀ args2 m' b) :
   rcases hs with _ | ⟨hs⟩
   rcases hs with _ | ⟨hs⟩
   rcases hs with _ | _
-  simp [Mem.allocArg, Mem.update, m₀]
+  simp [Mem.allocArg, Mem.update, m₀, m₀₀]
 
 /-! ### Refused forms of `main` -/
 
@@ -634,10 +645,11 @@ theorem long_argc_not_booted (m : Mem) (u : Nat) (d : FunctionDecl) (body : Func
   obtain ⟨rfl, -⟩ := h
   cases hc
 
-/-- **`main`'s argument blocks have no volatile bytes**: `Mem.allocArg`,
-which makes `argv` and each of its strings (`ArgsMem`), gives none. -/
+/-- **`main`'s argument blocks have no volatile bits**: `Mem.allocArg`,
+which makes `argv` and each of its strings (`ArgsMem`), gives them no
+declared type, so no bit is volatile. -/
 theorem allocArg_not_volatile (m : Mem) (size align : Nat) (contents : Nat → AByte) (a : Nat) :
-    ((m.allocArg size align contents a).1.blocks (m.allocArg size align contents a).2).map (·.volatile) = some [] := by
+    ((m.allocArg size align contents a).1.blocks (m.allocArg size align contents a).2).map (·.ty) = some .untyped := by
   simp [Mem.allocArg, Mem.update]
 
 end VerifiedCC.C.SemTestsMainArgv

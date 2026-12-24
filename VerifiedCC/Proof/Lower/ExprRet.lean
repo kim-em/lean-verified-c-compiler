@@ -39,18 +39,16 @@ theorem retVal_of {G : Cfg.Ctx} {ρ : Cfg.Temps} {v : C.Val} {r : AExpr} {rt : O
 returns, with `RetVal` (of the function's lowered result type; possibly
 an indeterminate representation, which the later return transition
 checks); or C goes wrong. -/
-theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : SettingAt fl ps us)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X) (hinv : InvAt fl ps (.expr e .ret k a stk m))
+theorem fullRet_step {vo : Bool} {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : SettingAt fl vo ps us)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X .ret) (hinv : InvAt fl vo ps (.expr e .ret k a stk m))
     (hns : NoStutter S K) (hm : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X .ret k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e .ret k a stk m, log) l t' := by
   have hcu : CU (srcL ps) a (a'.ctx us) a'.temps e m r := by
-    obtain ⟨_, _, _, _, _, hg, _⟩ := hinv.sinv
-    obtain ⟨⟨_, _, ht, _⟩, _⟩ := hinv.typed
     have hA := hx.act.atomR hS.lower
     rw [← hx.ctx] at hA
-    exact MRAt.catchUp hA hm rfl hg ht
+    exact hinv.cu hA hm
   generalize hT : (cfg S K).1 = tl at hf
   generalize hB : (cfg S K).2 = B at hf
   cases hf with
@@ -62,7 +60,7 @@ theorem fullRet_step {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : Settin
     · have hcu : CU (srcL ps) a (a'.ctx us) a'.temps e m (some r) := .inl ⟨v, fp, hs, hv⟩
       have hms : ∀ {w}, ValR (a'.ctx us) a'.temps w (some r) →
           MSAt (exprMatchAt fl us) ps us fl i (.ret w K a' stk' m') (.ret w k a stk m) := fun hw =>
-        .ret hx.act hsc (retVal_of hrr hw) hx.stk hx.dst hx.mem
+        .ret hx.act hsc (retVal_of hrr hw) hx.stk hx.dst hx.mem (.inl (hx.retRes rfl))
       cases hst with
       | retSome he =>
         have h₁ := hv.1

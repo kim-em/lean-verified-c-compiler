@@ -2,7 +2,12 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.Total
+import VerifiedCC.Proof.Lower.Stmt
+import VerifiedCC.Frontend.ElemFacts
+import VerifiedCC.Proof.Lower.Syms
+import VerifiedCCSpec.Frontend.Bounds
+import VerifiedCC.Frontend.TypedFacts
+import VerifiedCC.Proof.CStep.Size
 
 /-!
 # The first slice's facts: what `Slice.check` says of definitions
@@ -11,10 +16,8 @@ import VerifiedCC.Proof.Lower.Total
 extracts from an empty list of rejections what the facts of the first
 slice (`SliceFacts.lean`) take of each function definition:
 
-* `checkFunction_facts`: it is not variadic; each parameter is an object
-  of the slice with its natural alignment, passed with a type of the
-  same slice type as its declared one; each local is an object of the
-  slice with its alignment;
+* `checkFunction_paramsAt`: each parameter is an object of the slice,
+  passed with a type of the same slice type as its declared one;
 * `object_size`: an object type of the slice has a positive size.
 
 Owner: lane A (`Lower.correct`).
@@ -58,6 +61,20 @@ theorem foldl_empty' {α : Type} (st : Result → α → Result)
 theorem reject_ne (id : String) (loc : SrcPos) (msg : String) : (reject id loc msg).rejections.isEmpty = false :=
   rfl
 
+/-- A result beginning with a rejection has a rejection (a VLA node's
+refusal, with its operands' checks beside it, `checkExpr`). -/
+theorem reject_append_ne (id : String) (loc : SrcPos) (msg : String) (a : Result) :
+    (reject id loc msg ++ a).rejections.isEmpty = false := by
+  show (#[_] ++ a.rejections).isEmpty = false
+  simp
+
+theorem reject_append_ne' (id : String) (loc : SrcPos) (msg : String) (a : Result) :
+    (reject id loc msg ++ a).rejections ≠ #[] := by
+  intro h
+  have := reject_append_ne id loc msg a
+  rw [h] at this
+  cases this
+
 /-- A result ending in a rejection has a rejection. -/
 theorem append_reject_ne (a : Result) (id : String) (loc : SrcPos) (msg : String) :
     (a ++ reject id loc msg).rejections.isEmpty = false := by
@@ -68,69 +85,26 @@ theorem append_reject_ne (a : Result) (id : String) (loc : SrcPos) (msg : String
     rw [reject_ne] at this
     cases this
 
-/-- The facts of an object of the slice (`checkLocal`): an object of
-scalars of the slice with its alignment, or a structure or union (or an
-array of them), whose facts `checkComps` checks. -/
-theorem check_local {fn : String} {v : LocalVar} (h : (checkLocal fn v).rejections.isEmpty = true) :
-    (∃ t n, QualType.object? v.type = some (t, n) ∧ (v.align = t.size ∨ (n > 1 ∧ t.size * n ≥ 16) ∧ v.align = 16)) ∨
-      (QualType.object? v.type = none ∧ ∃ c n, QualType.compObject? v.type = some (c, n)) := by
-  simp only [checkLocal, rej_append, isEmpty_append, checkObjTy, checkAlign] at h
-  obtain ⟨h1, h2⟩ := h
-  cases ho : QualType.object? v.type with
-  | none =>
-    right
-    refine ⟨rfl, ?_⟩
-    rw [ho] at h1
-    cases hc : QualType.compObject? v.type with
-    | none => rw [hc] at h1; simp [reject_ne] at h1
-    | some cn => exact ⟨cn.1, cn.2, rfl⟩
-  | some tn =>
-    left
-    obtain ⟨t, n⟩ := tn
-    rw [ho] at h2
-    refine ⟨t, n, rfl, ?_⟩
-    simp only at h2
-    split at h2
-    · rename_i hc
-      simp only [Bool.or_eq_true, beq_iff_eq, Bool.and_eq_true, decide_eq_true_eq] at hc
-      exact hc
-    · simp [reject_ne] at h2
+/-- A `vlaExit` statement is refused (`slice.vla`), its jump's checks beside
+the refusal. -/
+theorem vlaExit_ne {es : Array LeanCFrontend.Ast.EnumInfo} (loc : SrcPos) (names : Array String) (j : Stmt) (fl : Bool) :
+    (checkStmt es loc (.vlaExit names j) fl).rejections.isEmpty = false := by
+  cases h : (checkStmt es loc (.vlaExit names j) fl).rejections.isEmpty
+  · rfl
+  · simp only [checkStmt] at h
+    rw [rej_append, isEmpty_append] at h
+    have := h.1
+    rw [append_reject_ne] at this
+    cases this
 
 /-- A structure or union, or an array of them, has no scalar size. -/
-theorem compObject_sizeOf {q : QualType} {c n : Nat} (h : QualType.compObject? q = some (c, n)) :
-    C.sizeOf Target.x86_64_linux q.ty = none := by
-  obtain ⟨t, qs, w⟩ := q
-  unfold QualType.compObject? at h
-  split at h
-  · rename_i heq; cases heq; rfl
-  · rename_i heq; cases heq; rfl
-  · cases h
-
-/-- **The facts of a definition** that `checkFunction` checks. -/
-theorem checkFunction_facts {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
-    (h : (checkFunction f).rejections.isEmpty = true) :
-    f.type.variadic = false ∧
-      (∀ p ∈ b.params.toList, (checkLocal f.name p.var).rejections.isEmpty = true ∧
-        QualType.slice? p.incoming = QualType.slice? p.var.type) ∧
-      ∀ v ∈ b.locals.toList, (checkLocal f.name v).rejections.isEmpty = true := by
-  simp only [checkFunction, hb, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨-, -⟩, hv⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, hls⟩, -⟩, -⟩⟩ := h
-  refine ⟨?_, ?_, ?_⟩
-  · cases hvar : f.type.variadic with
-    | false => rfl
-    | true => simp [hvar, hb, reject_ne] at hv
-  · rw [← Array.foldl_toList] at hps
-    intro p hp
-    have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
-    simp only [rej_append, isEmpty_append] at this
-    replace this : _ ∧ _ := ⟨this.1.1.1.2, this.1.2⟩
-    refine ⟨this.1, ?_⟩
-    have h2 := this.2
-    split at h2
-    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact beq_iff_eq.1 hc.1
-    · simp [reject_ne] at h2
-  · rw [← Array.foldl_toList] at hls
-    exact (foldl_empty _ (fun v => (checkLocal f.name v).rejections) (fun acc v => rfl) _ _ hls).2
+theorem compObject_sizeOf {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {c n : Nat} (h : QualType.compObject? q = some (c, n)) :
+    C.sizeOf Target.x86_64_linux es q.ty = none := by
+  rcases compObject_cases h with ⟨h1, -, -⟩ | ⟨e, k, m, h1, -, -, he, -⟩
+  · rw [h1]; rfl
+  · rw [h1]
+    obtain ⟨et, eq, ew⟩ := e
+    rcases compObject_ty he with h2 | ⟨_, _, h2⟩ <;> simp only [QualType.ty] at h2 <;> subst h2 <;> rfl
 
 /-- **No incomplete entry with members** in a unit the intake accepts
 (`Slice.checkIncomplete`): an incomplete structure or union of its table
@@ -138,9 +112,10 @@ lists no members. -/
 theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
     ∀ e ∈ p.composites.toList, e.complete = false → e.members = #[] := by
   simp only [checkAt, rej_append, isEmpty_append] at h
-  have hi := h.2
+  have hi := h.1.1.1.2
   intro e he hc
-  simp only [checkIncomplete] at hi
+  simp only [checkIncomplete, rej_append, isEmpty_append] at hi
+  have hi := hi.1
   split at hi
   · simp at hi
   · rename_i hn
@@ -148,94 +123,228 @@ theorem check_incompleteAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty
     simp only [hc, Bool.not_false, Bool.true_and, Bool.not_eq_true'] at this
     simpa using this
 
+/-- **No linked forward entry** in a unit the intake accepts
+(`Slice.checkIncomplete`, lean-c-frontend#495): no entry of its table
+lists completions of other units (`Composite.linkedForward`), so no two
+of its composite types are compatible by `Compatible.linkedTag`. -/
+theorem check_linkedForwardAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) :
+    ∀ e ∈ p.composites.toList, e.linkedForward = #[] := by
+  simp only [checkAt, rej_append, isEmpty_append] at h
+  have hi := h.1.1.1.2
+  intro e he
+  simp only [checkIncomplete, rej_append, isEmpty_append] at hi
+  have hi := hi.2
+  split at hi
+  · simp at hi
+  · rename_i hn
+    have := List.find?_eq_none.1 hn e he
+    simp only [Bool.not_eq_true', Array.isEmpty_iff] at this
+    simpa using this
+
 /-- `check_function'` at the flag `fl` of the floats slice. -/
 theorem check_functionAt' {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
-    (checkFunction f fl).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
-  simp only [checkAt, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
-  rw [← Array.foldl_toList] at hfs
+    (checkFunction p.enums f fl).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true := by
+  simp only [checkAt, defsCheck, rej_append, isEmpty_append] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
   have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
-    (checkFunction f fl ++ checkCovered p f).rejections else #[]) (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
-  simpa only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] using h₁
+    (checkFunction p.enums f fl ++ checkCovered p f ++ checkVaUses p f).rejections else #[])
+    (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
+  simp only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] at h₁
+  exact ⟨h₁.1.1, h₁.1.2⟩
 
 /-- `check_function` at the flag `fl` of the floats slice. -/
 theorem check_functionAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
-    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f fl).rejections.isEmpty = true :=
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction p.enums f fl).rejections.isEmpty = true :=
   (check_functionAt' h hf hb).1
+
+/-- A fold appending each element's result, from `acc`, has `acc`'s
+rejections then the fold's from `ok`. -/
+theorem foldl_append_rej {α : Type} (g : α → Result) :
+    ∀ (l : List α) (acc : Result), (l.foldl (fun acc x => acc ++ g x) acc).rejections =
+      acc.rejections ++ (l.foldl (fun acc x => acc ++ g x) ok).rejections
+  | [], acc => by simp [ok]
+  | x :: l, acc => by
+    simp only [List.foldl_cons]
+    rw [foldl_append_rej g l (acc ++ g x), foldl_append_rej g l (ok ++ g x)]
+    simp [rej_append, ok, Array.append_assoc]
+
+/-- **No member access of a definition's body is rooted at a global
+with a volatile part** (`checkVolMembers`), at the flag `fl`. -/
+theorem check_volMembersAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
+    {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) {e : Expr}
+    (he : e ∈ stmtMems b.body) : (volMemberRoot p e).rejections.isEmpty = true := by
+  simp only [checkAt, rej_append, isEmpty_append] at h
+  have hv := h.1.2
+  unfold checkVolMembers at hv
+  have hfs := (foldl_empty _ (fun f => match f.body with
+      | some b => ((stmtMems b.body).foldl (fun acc e => acc ++ volMemberRoot p e) ok).rejections
+      | none => #[])
+    (fun acc f => by
+      cases f.body with
+      | none => simp
+      | some b => exact foldl_append_rej _ _ _) _ _ hv).2 f hf
+  simp only [hb] at hfs
+  exact (foldl_empty _ (fun e => (volMemberRoot p e).rejections) (fun acc e => rej_append _ _) _ _ hfs).2 e he
+
+/-- A type the intake checks (`checkTy`) is no structure or union. -/
+theorem checkTy_notComp {loc : SrcPos} {w : String} {q : QualType} {fl : Bool}
+    (h : (checkTy loc w q fl).rejections.isEmpty = true) : ∀ c, q.ty ≠ .composite c := by
+  intro c hc
+  have h1 : Slice.QualType.sliceP? q = none := by
+    have hn : (Slice.volPtrTy q || CType.isFnPtr q.ty) = false := by
+      revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+    unfold Slice.QualType.sliceP?
+    rw [hn]; exact slice_comp hc
+  have h2 : CType.fnTyOut q.ty = false := by rw [hc]; rfl
+  have h3 : Slice.QualType.flt? q = none := by
+    revert hc; obtain ⟨t, qs, wr⟩ := q; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+  unfold checkTy at h
+  rw [h1] at h
+  cases fl <;> simp [h2, h3, typeReject_ne, reject] at h
+
+/-- A function type the intake checks (`checkFunType`) has a result that
+is no structure or union. -/
+theorem checkFunType_notComp {loc : SrcPos} {name : String} {f : FunType} {fl : Bool}
+    (h : (checkFunType loc name f fl).rejections.isEmpty = true) : ∀ c, f.ret.ty ≠ .composite c := by
+  intro c hc
+  unfold checkFunType at h
+  simp only [rej_append, isEmpty_append] at h
+  have hv : isVoidTy f.ret = false := by
+    revert hc; obtain ⟨t, qs, wr⟩ := f.ret; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+  rw [hv] at h
+  exact checkTy_notComp h.1 c hc
+
+/-- A function the intake checks returns no structure or union. -/
+theorem checkFunction_notComp {es : Array EnumInfo} {f : FunctionDecl} {fl : Bool} (h : (checkFunction es f fl).rejections.isEmpty = true) :
+    ∀ c, f.type.ret.ty ≠ .composite c := by
+  unfold checkFunction at h
+  simp only [rej_append, isEmpty_append] at h
+  exact checkFunType_notComp h.1.1.1.1.1.1
+
+/-- **The intake admits no definition whose result is returned in
+memory** (`C.NoSret`; until Quake Q5 PR C1b-ii-b's fourth PR). -/
+theorem noSret_of_check {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) : C.NoSret p :=
+  fun _ hd _ hb => C.retInMem_of_notComp (checkFunction_notComp (check_functionAt h hd (by simp [hb])))
 
 /-- `check_covered` at the flag `fl` of the floats slice. -/
 theorem check_coveredAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
-    C.DefCovered Target.x86_64_linux p.composites p.enums f.type b = true := by
+    C.DefCovered Target.x86_64_linux p.composites p.enums (namedType f.type) b = true := by
   have h₁ := (check_functionAt' h hf (by simp [hb])).2
-  simp only [checkCovered, hb] at h₁
-  split at h₁
+  simp only [checkCovered, hb, rej_append, isEmpty_append] at h₁
+  have h₂ := h₁.2
+  split at h₂
   · assumption
-  · exact absurd h₁ (by simp [reject_ne])
+  · exact absurd h₂ (by simp [reject_ne])
+
+/-- A prototyped definition of a unit the slice accepts at the flag `fl`
+(`checkProtoParams`, fn-ptr F3e): each parameter's declared type has its
+type's parameter's `sliceV?` and floating types, or the declared type,
+or the type's parameter, has neither
+(`WellTyped.func_of` rules the last two out from its typing facts). -/
+theorem check_protoParamsAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
+    {b : FunctionBody} (hf : f ∈ p.functions.toList) (hb : f.body = some b) (hp : f.type.prototyped = true) :
+    ∀ x ∈ b.params.toList.zip f.type.params, (QualType.sliceV? x.1.var.type = QualType.sliceV? x.2 ∧
+      QualType.flt? x.1.var.type = QualType.flt? x.2) ∨
+      (QualType.sliceV? x.1.var.type = none ∧ QualType.flt? x.1.var.type = none) ∨
+      (QualType.sliceV? x.2 = none ∧ QualType.flt? x.2 = none) := by
+  have h₁ := (check_functionAt' h hf (by simp [hb])).2
+  simp only [checkCovered, hb, rej_append, isEmpty_append] at h₁
+  have h₂ := h₁.1
+  simp only [checkProtoParams, hp, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h₂
+  split at h₂
+  · rename_i hc
+    intro x hx
+    have := List.all_eq_true.1 hc x hx
+    simpa only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, Option.isNone_iff_eq_none,
+      or_assoc] using this
+  · exact absurd h₂ (by simp [reject_ne])
 
 /-- The definitions of a unit accepted without floats pass `checkFunction`
 and `checkCovered` (`check_functionAt'` at `false`). -/
 theorem check_function' {p : Program} (h : (checkAt false p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :
-    (checkFunction f).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true :=
+    (checkFunction p.enums f).rejections.isEmpty = true ∧ (checkCovered p f).rejections.isEmpty = true :=
   check_functionAt' h hf hb
 
 /-- The definitions of a unit accepted without floats pass `checkFunction`. -/
 theorem check_function {p : Program} (h : (checkAt false p).isEmpty = true) {f : FunctionDecl}
-    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction f).rejections.isEmpty = true :=
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkFunction p.enums f).rejections.isEmpty = true :=
   check_functionAt h hf hb
 
 /-- The definitions of a unit accepted without floats are in the ABI
 relation's domain (`check_coveredAt` at `false`). -/
 theorem check_covered {p : Program} (h : (checkAt false p).isEmpty = true) {f : FunctionDecl} {b : FunctionBody}
     (hf : f ∈ p.functions.toList) (hb : f.body = some b) :
-    C.DefCovered Target.x86_64_linux p.composites p.enums f.type b = true :=
+    C.DefCovered Target.x86_64_linux p.composites p.enums (namedType f.type) b = true :=
   check_coveredAt h hf hb
 
-/-- **The facts of a definition** that `checkFunction` checks, at the
-flag `fl`: with `floats`, a parameter's received type has also the
-declared type's floating type. -/
-theorem checkFunction_factsAt {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
-    (h : (checkFunction f fl).rejections.isEmpty = true) :
-    f.type.variadic = false ∧
-      ∀ p ∈ b.params.toList, (checkLocal f.name p.var fl).rejections.isEmpty = true ∧
-        QualType.slice? p.incoming = QualType.slice? p.var.type ∧
-        (fl = true → QualType.flt? p.incoming = QualType.flt? p.var.type) := by
+/-- **The facts of a definition's parameters** that `checkFunction`
+checks, at the flag `fl`: with `floats`, a parameter's received type has
+also the declared type's floating type. -/
+theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
+    (h : (checkFunction es f fl).rejections.isEmpty = true) :
+    ∀ p ∈ b.params.toList, (checkLocal f.name p.var fl).rejections.isEmpty = true ∧
+      QualType.slice? p.incoming = QualType.slice? p.var.type ∧
+      (fl = true → QualType.flt? p.incoming = QualType.flt? p.var.type) := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
-  obtain ⟨⟨⟨⟨⟨-, -⟩, hv⟩, -⟩, -⟩, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
-  refine ⟨?_, ?_⟩
-  · cases hvar : f.type.variadic with
-    | false => rfl
-    | true => simp [hvar, hb, reject_ne] at hv
-  · rw [← Array.foldl_toList] at hps
-    intro p hp
-    have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
-    simp only [rej_append, isEmpty_append] at this
-    refine ⟨this.1.1.1.2, ?_⟩
-    have h2 := this.1.2
-    cases fl with
-    | false =>
-      simp only at h2
-      split at h2
-      · rename_i hc; simp only [Bool.and_eq_true] at hc; exact ⟨beq_iff_eq.1 hc.1, fun h => by cases h⟩
-      · simp [reject_ne] at h2
-    | true =>
-      simp only at h2
-      split at h2
-      · rename_i hc
-        simp only [Bool.and_eq_true] at hc
-        have hfk : ∀ a b : Option FloatKind, (a == b) = true → a = b := by
-          intro a b; rcases a with _ | ⟨_ | _ | _⟩ <;> rcases b with _ | ⟨_ | _ | _⟩ <;> decide
-        exact ⟨beq_iff_eq.1 hc.1.1, fun _ => hfk _ _ hc.1.2⟩
-      · simp [reject_ne] at h2
+  obtain ⟨-, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
+  rw [← Array.foldl_toList] at hps
+  intro p hp
+  have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
+  simp only [rej_append, isEmpty_append] at this
+  refine ⟨this.1.1.1.2, ?_⟩
+  have h2 := this.1.2
+  cases fl with
+  | false =>
+    simp only at h2
+    split at h2
+    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact ⟨beq_iff_eq.1 hc.1, fun h => by cases h⟩
+    · simp [reject_ne] at h2
+  | true =>
+    simp only at h2
+    split at h2
+    · rename_i hc
+      simp only [Bool.and_eq_true] at hc
+      have hfk : ∀ a b : Option FloatKind, (a == b) = true → a = b := by
+        intro a b; rcases a with _ | ⟨_ | _ | _⟩ <;> rcases b with _ | ⟨_ | _ | _⟩ <;> decide
+      exact ⟨beq_iff_eq.1 hc.1.1, fun _ => hfk _ _ hc.1.2⟩
+    · simp [reject_ne] at h2
+
+/-- **A parameter's received type is its declared type up to typedef
+names and qualifiers** (`CType.erase`), at the flag `fl`: the passing
+check of `checkFunction`. -/
+theorem checkFunction_paramsErase {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
+    (h : (checkFunction es f fl).rejections.isEmpty = true) :
+    ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase := by
+  simp only [checkFunction, hb, rej_append, isEmpty_append] at h
+  obtain ⟨-, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
+  rw [← Array.foldl_toList] at hps
+  intro p hp
+  have := foldl_empty' _ (fun acc p => by simp [rej_append, ok]) _ _ hps p hp
+  simp only [rej_append, isEmpty_append] at this
+  have h2 := this.1.2
+  cases fl with
+  | false =>
+    simp only at h2
+    split at h2
+    · rename_i hc; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact hc.2
+    · simp [reject_ne] at h2
+  | true =>
+    simp only at h2
+    split at h2
+    · rename_i hc; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact hc.2
+    · simp [reject_ne] at h2
 
 /-- The alignment `checkLocal` admits for an object of the slice, at
 either flag. -/
 theorem check_align_object {fl : Bool} {fn : String} {v : LocalVar} {t : Ty} {n : Nat}
     (h : (checkLocal fn v fl).rejections.isEmpty = true) (ho : QualType.object? v.type = some (t, n)) :
     v.align = t.size ∨ (n > 1 ∧ t.size * n ≥ 16) ∧ v.align = 16 := by
-  simp only [checkLocal, rej_append, isEmpty_append, checkAlign, ho] at h
+  cases hv : VerifiedCC.C.hasVolatile v.type
+  case true => simp [checkLocal, hv, rej_append, reject] at h
+  simp only [checkLocal, rej_append, isEmpty_append, checkAlign, hv, Bool.false_eq_true, ↓reduceIte, ho] at h
   have h2 := h.2
   split at h2
   · rename_i hc
@@ -261,26 +370,56 @@ theorem object_none_of_flt {q : QualType} {k : FloatKind} (h : QualType.flt? q =
       unfold QualType.slice? at hs
       split at h <;> split at hs <;> simp_all [CType.slice?]
 
+/-- A floating type of the floats slice is no type of `sliceP?`. -/
+theorem sliceP_none_of_flt {q : QualType} {k : FloatKind} (h : QualType.flt? q = some k) : QualType.sliceP? q = none := by
+  obtain ⟨t, qs, w⟩ := q
+  unfold QualType.flt? at h
+  split at h <;>
+    simp_all [QualType.sliceP?, volPtrTy, CType.isFnPtr, QualType.ty, QualType.slice?, CType.slice?]
+
 /-- With `floats`, `checkLocal` admits a floating object only at its
 type's alignment (`fltAlign`). -/
 theorem check_align_flt {fn : String} {v : LocalVar} {k : FloatKind} (h : (checkLocal fn v true).rejections.isEmpty = true)
     (hk : QualType.flt? v.type = some k) : v.align = fltAlign k := by
-  simp only [checkLocal, rej_append, isEmpty_append, checkAlign, object_none_of_flt hk, hk] at h
+  cases hv : VerifiedCC.C.hasVolatile v.type
+  case true => simp [checkLocal, hv, rej_append, reject] at h
+  simp only [checkLocal, rej_append, isEmpty_append, checkAlign, hv, Bool.false_eq_true, ↓reduceIte, object_none_of_flt hk, hk,
+    sliceP_none_of_flt hk] at h
   have h2 := h.2
   split at h2
   · rename_i hc; exact beq_iff_eq.1 hc
   · simp [reject_ne] at h2
 
-/-- At either flag, the received type of a parameter of a definition
-`checkFunction` accepts slices as its declared type. -/
-theorem checkFunction_incoming {fl : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
-    (h : (checkFunction f fl).rejections.isEmpty = true) :
-    ∀ p ∈ b.params.toList, QualType.slice? p.incoming = QualType.slice? p.var.type :=
-  fun p hp => ((checkFunction_factsAt hb h).2 p hp).2.1
+/-- A local `checkLocal` admits of a type of `sliceP?` that is no object
+type of the first slice (a pointer to volatile, or to a function over
+one, #1190 (a)) has that type's alignment. -/
+theorem check_align_sliceP {fl : Bool} {fn : String} {v : LocalVar} {t : Ty}
+    (h : (checkLocal fn v fl).rejections.isEmpty = true) (ho : QualType.object? v.type = none)
+    (hp : QualType.sliceP? v.type = some t) : v.align = t.size := by
+  cases hv : VerifiedCC.C.hasVolatile v.type
+  case true => simp [checkLocal, hv, rej_append, reject] at h
+  simp only [checkLocal, rej_append, isEmpty_append, checkAlign, hv, Bool.false_eq_true, ↓reduceIte, ho, hp] at h
+  have h2 := h.2
+  split at h2
+  · rename_i hc; exact beq_iff_eq.1 hc
+  · simp [reject_ne] at h2
+
+/-- **A unit of the slice has `Progress.IncomingOK`** (unfolded here):
+its definitions' parameters are received at types that slice as the
+declared ones, as floating types too, and are the declared ones up to
+typedef names and qualifiers (`checkFunction` at `true`). -/
+theorem incomingOK_of_inSlice {p : Program} (h : InSlice p) :
+    ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
+      QualType.slice? q.incoming = QualType.slice? q.var.type ∧ QualType.flt? q.incoming = QualType.flt? q.var.type ∧
+        q.incoming.ty.erase = q.var.type.ty.erase := by
+  intro f hf b hb q hq
+  have hc := check_functionAt (fl := true) h hf (by simp [hb])
+  have := checkFunction_paramsAt hb hc q hq
+  exact ⟨this.2.1, this.2.2 rfl, checkFunction_paramsErase hb hc q hq⟩
 
 /-- A slice type's size, with any table. -/
-theorem slice_objSize {q : QualType} {t : Ty} (h : QualType.slice? q = some t) (cs : Array Composite) :
-    C.objSize Target.x86_64_linux cs q.ty = some t.size := by
+theorem slice_objSize {q : QualType} {t : Ty} (h : QualType.slice? q = some t) (cs : Array Composite) (es : Array EnumInfo) :
+    C.objSize Target.x86_64_linux cs es q.ty = some t.size := by
   obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
 
@@ -288,7 +427,7 @@ theorem slice_objSize {q : QualType} {t : Ty} (h : QualType.slice? q = some t) (
 scalar elements' size times their number (`QualType.object?` flattens an
 array of arrays to its scalar elements). -/
 theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q = some (t, n) →
-    0 < n ∧ ∀ cs, C.objSize Target.x86_64_linux cs q.ty = some (n * t.size)
+    0 < n ∧ ∀ cs es, C.objSize Target.x86_64_linux cs es q.ty = some (n * t.size)
   | .mk (.array ⟨et, eq, ew⟩ (.fixed k)) qs w, t, n, h => by
     -- An array of `float` or `double` (#869): `k` elements of `Ty.flt`.
     by_cases hf : (∃ fk, et = .float fk ∧ fk ≠ .longDouble)
@@ -301,7 +440,7 @@ theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q 
         · rename_i hc
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hc
           cases h
-          exact ⟨hc.2, fun cs => rfl⟩
+          exact ⟨hc.2, fun cs es => rfl⟩
         · cases h
     have hrec : QualType.object? (.mk (.array ⟨et, eq, ew⟩ (.fixed k)) qs w) =
         if Slice.sliceQuals qs && decide (k > 0) then
@@ -316,9 +455,9 @@ theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q 
       obtain ⟨⟨t', m⟩, he, heq⟩ := Option.map_eq_some_iff.1 h
       cases heq
       obtain ⟨hm, hs⟩ := object_size he
-      refine ⟨Nat.mul_pos hc.2 hm, fun cs => ?_⟩
+      refine ⟨Nat.mul_pos hc.2 hm, fun cs es => ?_⟩
       simp only [QualType.ty, C.objSize] at hs ⊢
-      rw [hs cs]; simp [Nat.mul_assoc]
+      rw [hs cs es]; simp [Nat.mul_assoc]
     · cases h
   | .mk (.array _ .incomplete) _ _, _, _, h | .mk (.array _ (.variable _)) _ _, _, _, h
   | .mk (.array _ .unspecified) _ _, _, _, h => by
@@ -330,11 +469,11 @@ theorem object_size : ∀ {q : QualType} {t : Ty} {n : Nat}, QualType.object? q 
     simp only [QualType.object?] at h
     obtain ⟨t', hs, heq⟩ := Option.map_eq_some_iff.1 h
     cases heq
-    exact ⟨by omega, fun cs => by rw [Nat.one_mul]; exact slice_objSize hs cs⟩
+    exact ⟨by omega, fun cs es => by rw [Nat.one_mul]; exact slice_objSize hs cs es⟩
 
 /-- A slice type's size. -/
-theorem slice_size {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
-    C.sizeOf Target.x86_64_linux q.ty = some t.size := by
+theorem slice_size {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :
+    C.sizeOf Target.x86_64_linux es q.ty = some t.size := by
   obtain ⟨t', qs, w, rfl, -, ht⟩ := slice_ty h
   rcases ctype_slice ht with ⟨_, -, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;> rfl
 
@@ -347,8 +486,10 @@ theorem ty_size_pos (t : Ty) : 0 < t.size := by
   | ptr => simp [Ty.size]
   | comp => simp [Ty.size]
   | void => simp [Ty.size]
+  | fn => simp [Ty.size]
   | arr => simp [Ty.size]
   | flt k => cases k <;> decide
+  | vla => simp [Ty.size]
 
 /-- A slice type is its object type, of one element. -/
 theorem object_of_slice {q : QualType} {t : Ty} (h : QualType.slice? q = some t) :

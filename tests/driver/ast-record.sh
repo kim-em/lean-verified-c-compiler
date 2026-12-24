@@ -83,7 +83,11 @@ r = json.load(open("fnv1a.rec"))
 keys = ["format","version","producer","toolchain","pins","ast","intakeInputs","unit","config","object","source"]
 assert list(r) == keys, list(r)
 assert open("fnv1a.rec","rb").read().endswith(b"}\n"), "no final newline"
-assert r["format"] == "vcc-ast-record" and r["version"] == 6
+assert r["format"] == "vcc-ast-record" and r["version"] == 7
+# The FNV fixture includes no file: the preprocessor read none.
+assert r["source"]["reads"] == [], r["source"]["reads"]
+# Nor tested whether a file exists (__has_include).
+assert r["source"]["lookups"] == [], r["source"]["lookups"]
 assert (r["config"]["codegen"]["debugLevel"], r["config"]["codegen"]["dwarfVersion"]) == (0, 0)
 assert r["config"]["codegen"]["debugPrefixMap"] == [] and r["source"]["compDir"] == ""
 assert r["producer"]["input"] == "c-source" and r["ast"]["encoding"] == "cfrontend/ast"
@@ -93,6 +97,7 @@ assert r["object"]["size"] == len(open("fnv1a.o","rb").read())
 assert set(r["config"]["unitTag"]) == {"tag","namespace","root","path"}
 assert r["config"]["profile"]["overflow"] == "undefined"
 assert r["config"]["profile"]["std"] == "c17"
+assert r["config"]["profile"]["flexArrays"] == 0
 assert "LeanCFrontend" in r["pins"]
 assert r["ast"]["sha256"] == hashlib.sha256(r["ast"]["document"].encode()).hexdigest()
 # Nothing is pruned from the FNV fixture: its AST is its unit.
@@ -122,6 +127,15 @@ else fail "record: asmSha256 ($(tail -2 s.log))"; fi
   && "$cc" --check-ast-record=fnv1a99.rec fnv1a99.o > k99.log 2>&1 && has "matches fnv1a99.o" < k99.log \
   && pass "check: a C99 unit's record names the C99 edition and matches its object" \
   || fail "check: the C99 unit's record ($(tail -2 c99.log) $(tail -2 k99.log))"
+# A unit at trailing-array level 3 (`-fstrict-flex-arrays=3`, S2a): its
+# profile names the level, as a number, and the check accepts it; the
+# default record names level 0.
+"$cc" -fstrict-flex-arrays=3 -c fnv1a.c -o fnv1a3.o -fvcc-ast-record=fnv1a3.rec > fx3.log 2>&1 \
+  && [ "$(py 'import json; print(repr(json.load(open("fnv1a3.rec"))["config"]["profile"]["flexArrays"]))')" = 3 ] \
+  && [ "$(py 'import json; print(repr(json.load(open("fnv1a.rec"))["config"]["profile"]["flexArrays"]))')" = 0 ] \
+  && "$cc" --check-ast-record=fnv1a3.rec fnv1a3.o > kfx3.log 2>&1 && has "matches fnv1a3.o" < kfx3.log \
+  && pass "check: a level-3 unit's record names level 3 and matches its object" \
+  || fail "check: the level-3 unit's record ($(tail -2 fx3.log) $(tail -2 kfx3.log))"
 # With the AST given: the record's elaborated AST.
 py 'import json; open("fnv1a.ast.json","w").write(json.load(open("fnv1a.rec"))["ast"]["document"])'
 "$cc" --check-ast-record=fnv1a.rec fnv1a.o --ast=fnv1a.ast.json > k2.log 2>&1 && has "and the AST given" < k2.log \
@@ -166,6 +180,34 @@ if "$cc" -c fnv1a_std.c -o fnv1a_std.o -fvcc-ast-record=fnv1a_std.rec > c3.log 2
    && py 'import json; r = json.load(open("fnv1a_std.rec")); assert any(f.endswith("stdint.h") for f in r["intakeInputs"]["systemFiles"])'; then
   pass "check: a unit including <stdint.h>, with its system files recorded"
 else fail "check: unit with <stdint.h> ($(tail -2 c3.log k3.log))"; fi
+# The files the preprocessor read: the system header among them, sorted,
+# each once, the main file not.
+if py 'import json; r = json.load(open("fnv1a_std.rec")); rs = r["source"]["reads"]; assert any(f.endswith("stdint.h") for f in rs), rs; assert rs == sorted(set(rs)), rs; assert not any(f.endswith("fnv1a_std.c") for f in rs), rs'; then
+  pass "record: the files the preprocessor read (source.reads)"
+else fail "record: source.reads of the unit with <stdint.h>"; fi
+# A quoted header holding macros only: the preprocessor read it, so it is
+# in source.reads, but no token of the unit comes from a system file of
+# it, so it is not in intakeInputs.systemFiles (the two lists differ:
+# reads are files opened, C17 6.10.2p3; systemFiles are tokens' files).
+printf '#define MQ_K 7u\n' > mq.h
+# Read twice (it has no guard) and after a header named later in order
+# (zq.h before aq.h): the list holds each file once, sorted.
+printf '#define ZQ 1\n' > zq.h; printf '#define AQ 1\n' > aq.h
+printf '#include "zq.h"\n#include "mq.h"\n#include "mq.h"\n#include "aq.h"\nunsigned mq(void) { return MQ_K + ZQ + AQ; }\n' > mq.c
+if "$cc" -c mq.c -o mq.o -fvcc-ast-record=mq.rec > c5.log 2>&1 \
+   && py 'import json; r = json.load(open("mq.rec")); rs = r["source"]["reads"]; sf = r["intakeInputs"]["systemFiles"]; q = [f for f in rs if f.endswith(("mq.h", "zq.h", "aq.h"))]; assert len(q) == 3 and q == sorted(q) and q[0].endswith("aq.h") and q[2].endswith("zq.h"), rs; assert rs == sorted(set(rs)), rs; assert not any(f.endswith(("mq.h", "zq.h", "aq.h")) for f in sf), sf'; then
+  pass "record: quoted headers of macros only are in source.reads, each once (one read twice) and sorted (one read later named earlier), not in intakeInputs.systemFiles"
+else fail "record: quoted headers of macros only ($(tail -2 c5.log))"; fi
+# Found by the system search (lean-cc takes no -isystem with C input
+# yet): <stdbool.h>, a header of macros only, read, so in source.reads,
+# but not in intakeInputs.systemFiles, beside <stdint.h>, whose
+# declaration the unit uses, so in both (both are system headers by
+# their search; only the one tokens come from is listed).
+printf '#include <stdbool.h>\n#include <stdint.h>\nuint32_t sm(void) { return true; }\n' > sm.c
+if "$cc" -c sm.c -o sm.o -fvcc-ast-record=sm.rec > c7.log 2>&1 \
+   && py 'import json; r = json.load(open("sm.rec")); rs = r["source"]["reads"]; sf = r["intakeInputs"]["systemFiles"]; assert any(f.endswith("/stdbool.h") for f in rs) and any(f.endswith("/stdint.h") for f in rs), rs; assert any(f.endswith("int.h") or "/bits/" in f for f in sf), sf; assert not any(f.endswith("/stdbool.h") for f in sf), sf'; then
+  pass "record: a system header of macros only (<stdbool.h>) is in source.reads, not systemFiles; one whose declaration is used (<stdint.h>) is read and gives system files"
+else fail "record: system headers of macros only and of declarations ($(tail -2 c7.log))"; fi
 # A unit whose system header has unused definitions (glibc's static inline
 # byte swaps): the intake prunes them, so the elaborated AST is not the
 # unit, and the check replays the pruning.
@@ -182,7 +224,7 @@ if "$cc" -fstack-clash-protection -c scs.c -o lvsc.o -fvcc-ast-record=lvsc.rec >
    && py 'import json; r = json.load(open("lvsc.rec")); assert r["config"]["codegen"]["stackClashProtection"] is True' \
    && "$cc" --check-ast-record=lvsc.rec lvsc.o > k.log 2>&1 && has "matches lvsc.o" < k.log \
    && py 'import json; r = json.load(open("lvsc.rec")); r["config"]["codegen"]["stackClashProtection"] = False; json.dump(r, open("lvscf.rec", "w"))' \
-   && ! "$cc" --check-ast-record=lvscf.rec lvsc.o > k.log 2>&1 && has "stack-clash setting, debug setting, compilation directory or preprocessing than the record" < k.log \
+   && ! "$cc" --check-ast-record=lvscf.rec lvsc.o > k.log 2>&1 && has "stack-clash setting, debug setting, compilation directory, preprocessing or date and time of translation than the record" < k.log \
    && py 'import json; r = json.load(open("lvsc.rec")); del r["config"]["codegen"]["stackClashProtection"]; json.dump(r, open("lvscd.rec", "w"))' \
    && ! "$cc" --check-ast-record=lvscd.rec lvsc.o > k.log 2>&1 && has "no member 'config.codegen.stackClashProtection'" < k.log \
    && py 'import json; r = json.load(open("lvsc.rec")); r["config"]["codegen"]["stackClashProtection"] = None; json.dump(r, open("lvscn.rec", "w"))' \
@@ -225,7 +267,7 @@ expect_refused "a record whose system files are emptied" "not the intake of its 
 py '
 import json, hashlib
 b = bytearray(open("fnv1a.o","rb").read())
-i = b.index(b"vcc-unit-8\0")
+i = b.index(b"vcc-unit-10\0")
 fs = i
 for _ in range(5): fs = b.index(b"\0", fs) + 1
 assert all(chr(c) in "0123456789abcdef" for c in b[fs:fs+16]) and b[fs+16] == 0
@@ -296,9 +338,9 @@ if "$cc" -g -fdebug-prefix-map="$here=/m" -c "$here/lvs.c" -o lvm.o -fvcc-ast-re
    && dbgrec lvm.rec lvmx.rec 'c["debugPrefixMap"] = []' \
    && ! "$cc" --check-ast-record=lvmx.rec lvm.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
    && dbgrec lvm.rec lvmu.rec 'c["debugPrefixMap"] = c["debugPrefixMap"] + [["/vcc-no-such-prefix", "/x"]]' \
-   && ! "$cc" --check-ast-record=lvmu.rec lvm.o > k.log 2>&1 && has "debug setting, compilation directory or preprocessing" < k.log \
+   && ! "$cc" --check-ast-record=lvmu.rec lvm.o > k.log 2>&1 && has "debug setting, compilation directory, preprocessing or date and time of translation" < k.log \
    && dbgrec lvm.rec lvmd.rec 'r["source"]["compDir"] = "/elsewhere"' \
-   && ! "$cc" --check-ast-record=lvmd.rec lvm.o > k.log 2>&1 && has "debug setting, compilation directory or preprocessing" < k.log \
+   && ! "$cc" --check-ast-record=lvmd.rec lvm.o > k.log 2>&1 && has "debug setting, compilation directory, preprocessing or date and time of translation" < k.log \
    && dbgrec lvs.rec lvs0m.rec 'c["debugPrefixMap"] = [["/a", "/b"]]' \
    && ! "$cc" --check-ast-record=lvs0m.rec lvs.o > k.log 2>&1 && has "debug prefix maps at debug level 0" < k.log; then
   pass "check: a -g -fdebug-prefix-map= record names its maps and compilation directory and checks; its maps or directory edited, and maps at level 0, are refused"
@@ -324,7 +366,7 @@ if "$cc" -O1 -fpie -c lvs.c -o lvsp1.o -fvcc-ast-record=lvsp1.rec > r.log 2>&1 &
    && "$cc" --check-ast-record=lvsp1.rec lvsp1.o > k.log 2>&1 && has "matches lvsp1.o" < k.log \
    && "$cc" --check-ast-record=lvsp0.rec lvsp0.o > k.log 2>&1 && has "matches lvsp0.o" < k.log \
    && py 'import json; r = json.load(open("lvsp1.rec")); r["config"]["codegen"]["pie"] = 0; json.dump(r, open("lvsp1x.rec", "w"))' \
-   && ! "$cc" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has "PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record" < k.log; then
+   && ! "$cc" --check-ast-record=lvsp1x.rec lvsp1.o > k.log 2>&1 && has "PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory, preprocessing or date and time of translation than the record" < k.log; then
   pass "check: -O1 -fpie and -O1 -fno-pie records name the level and the PIE level and check; another PIE level is refused"
 else fail "check: -O1 with an explicit PIE level ($(tail -2 r.log k.log))"; fi
 # The level and the PIC-only model together: a -fPIC -O1 record of a
@@ -341,7 +383,7 @@ if "$cc" -O1 -fPIC -c lvc.c -o lvc.o -fvcc-ast-record=lvc.rec > r.log 2>&1 \
    && py 'import json; r = json.load(open("lvc.rec")); r["config"]["codegen"]["pic"] = 0; json.dump(r, open("lvcp.rec", "w"))' \
    && ! "$cc" --check-ast-record=lvcp.rec lvc.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log \
    && py 'import json; r = json.load(open("lvc.rec")); r["source"]["pic"] = 0; json.dump(r, open("lvcs.rec", "w"))' \
-   && ! "$cc" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has "PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record" < k.log \
+   && ! "$cc" --check-ast-record=lvcs.rec lvc.o > k.log 2>&1 && has "PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory, preprocessing or date and time of translation than the record" < k.log \
    && py 'import json; r = json.load(open("lvc.rec")); r["config"]["codegen"]["optLevel"] = "O0"; json.dump(r, open("lvcl.rec", "w"))' \
    && ! "$cc" --check-ast-record=lvcl.rec lvc.o > k.log 2>&1 && has "compiles to other assembly than the record names" < k.log; then
   pass "check: a -fPIC -O1 record names pic 2, PIE level 0 and O1 and checks; its code model, its level or its provenance PIC level edited alone is refused"
@@ -441,6 +483,45 @@ refused_by "another pin" "another toolchain or other pins" fnv1a.rec fnv1a.o 'r[
 refused_by "the right object digest with another size" "the object is not the one the record names" fnv1a.rec fnv1a.o 'r["object"]["size"] += 1'
 refused_by "a unit document not in canonical form (digest right)" "unit document is not the canonical encoding" fnv1a.rec fnv1a.o 'd = json.dumps(json.loads(r["unit"]["document"]), indent=1); r["unit"]["document"] = d; r["unit"]["sha256"] = hashlib.sha256(d.encode()).hexdigest()'
 refused_by "intake inputs of another kind" "intake inputs are of an unknown kind" fnv1a.rec fnv1a.o 'r["intakeInputs"]["kind"] = "origins"'
+# The files read: null (the host preprocessor) is a form the check takes;
+# a list not sorted, repeating a name or of another type is refused.
+refused_by "files read not sorted" "not sorted, each once" fnv1a_std.rec fnv1a_std.o 'r["source"]["reads"] = ["b.h", "a.h"]'
+refused_by "a file read twice" "not sorted, each once" fnv1a_std.rec fnv1a_std.o 'r["source"]["reads"] = ["a.h", "a.h"]'
+refused_by "files read of another type" "files the preprocessor read are not" fnv1a_std.rec fnv1a_std.o 'r["source"]["reads"] = [1]'
+refused_by "files read missing" "no member 'source.reads'" fnv1a_std.rec fnv1a_std.o 'del r["source"]["reads"]'
+if mutate fnv1a_std.rec nullreads.rec 'r["source"]["reads"] = None' \
+   && "$cc" --check-ast-record=nullreads.rec fnv1a_std.o > k4.log 2>&1; then
+  pass "check: files read null (the host preprocessor) is accepted"
+else fail "check: files read null refused ($(tail -2 k4.log))"; fi
+# The file lookups (__has_include, __has_include_next, __has_embed; #1482)
+# likewise: null is accepted; entries
+# out of order, repeated, not in their canonical form (a member missing,
+# reordered or of another type, another operator, a start that is no
+# natural number) or a member that is no list are refused, and so is a
+# record without the member.
+lk_a='{"op": "__has_include", "name": "a.h", "quoted": True, "dir": "", "start": 0, "found": "a.h"}'
+lk_b='{"op": "__has_include", "name": "b.h", "quoted": False, "dir": None, "start": 0, "found": None}'
+lk_e='{"op": "__has_embed", "name": "e.bin", "quoted": True, "dir": "", "start": 0, "found": "e.bin"}'
+lk_refused="file lookups (__has_include, __has_include_next, __has_embed) are not lookups in their canonical form"
+refused_by "lookups not sorted" "$lk_refused" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = [$lk_b, $lk_a]"
+refused_by "a lookup twice" "$lk_refused" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = [$lk_a, $lk_a]"
+refused_by "a lookup without its found member" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; del l['found']; r['source']['lookups'] = [l]"
+refused_by "a lookup with its members reordered" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; r['source']['lookups'] = [dict(reversed(list(l.items())))]"
+refused_by "a lookup by another operator" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; l['op'] = '#embed'; r['source']['lookups'] = [l]"
+refused_by "a __has_embed lookup with an extra member" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_e; l['answer'] = 1; r['source']['lookups'] = [l]"
+refused_by "__has_embed lookups out of order" "$lk_refused" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = [$lk_a, $lk_e]"
+refused_by "a __has_embed lookup twice" "$lk_refused" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = [$lk_e, $lk_e]"
+refused_by "a __has_embed lookup whose quoted is a string" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_e; l['quoted'] = 'yes'; r['source']['lookups'] = [l]"
+refused_by "a lookup whose start is negative" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; l['start'] = -1; r['source']['lookups'] = [l]"
+refused_by "a lookup whose found is a number" "$lk_refused" fnv1a_std.rec fnv1a_std.o "l = $lk_a; l['found'] = 1; r['source']['lookups'] = [l]"
+refused_by "lookups of another type" "__has_embed) are not a list" fnv1a_std.rec fnv1a_std.o "r['source']['lookups'] = {}"
+refused_by "lookups missing" "no member 'source.lookups'" fnv1a_std.rec fnv1a_std.o "del r['source']['lookups']"
+if mutate fnv1a_std.rec nulllookups.rec 'r["source"]["lookups"] = None' \
+   && "$cc" --check-ast-record=nulllookups.rec fnv1a_std.o > k4.log 2>&1 \
+   && mutate fnv1a_std.rec twolookups.rec "r['source']['lookups'] = [$lk_e, $lk_a, $lk_b]" \
+   && "$cc" --check-ast-record=twolookups.rec fnv1a_std.o > k4.log 2>&1; then
+  pass "check: lookups null (the host preprocessor), or canonical (a __has_embed one, a found and an absent __has_include), are accepted"
+else fail "check: lookups null or canonical refused ($(tail -2 k4.log))"; fi
 refused_by "a code-generation setting of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["functionSections"] = "yes"'
 refused_by "a dataSections of another type" "code-generation settings are not all present" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["dataSections"] = "yes"'
 refused_by "an optLevel that is not one of its spellings" "optimisation level is not one this lean-cc compiles at" fnv1a.rec fnv1a.o 'r["config"]["codegen"]["optLevel"] = "O4"'
@@ -449,8 +530,22 @@ refused_by "a profile with no edition" "profile is not one this lean-cc compiles
 refused_by "a profile of an unknown edition" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c23"'
 refused_by "a profile of another edition than its dialect's (C99 for GNU17)" "another edition of C than its dialect selects" fnv1a.rec fnv1a.o 'r["config"]["profile"]["std"] = "c99"'
 refused_by "a profile of another edition than its dialect's (C17 for C99)" "another edition of C than its dialect selects" fnv1a99.rec fnv1a99.o 'r["config"]["profile"]["std"] = "c17"'
+# The trailing-array level (S2a): a record without it or at level 4 is
+# refused, and one at a valid level that is not the object's unit
+# record's is refused by name (the same assembly at both levels).
+refused_by "a profile with no trailing-array level" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'del r["config"]["profile"]["flexArrays"]'
+refused_by "a profile at trailing-array level 4" "profile is not one this lean-cc compiles under" fnv1a.rec fnv1a.o 'r["config"]["profile"]["flexArrays"] = 4'
+refused_by "a profile at level 3 for an object at level 0" "the record's profile names trailing-array level 3 (-fstrict-flex-arrays), the object's unit record level 0" fnv1a.rec fnv1a.o 'r["config"]["profile"]["flexArrays"] = 3'
+refused_by "a profile at level 0 for an object at level 3" "the record's profile names trailing-array level 0 (-fstrict-flex-arrays), the object's unit record level 3" fnv1a3.rec fnv1a3.o 'r["config"]["profile"]["flexArrays"] = 0'
+# The level by value, as the other numeric members: 3.0 is level 3, and
+# 4.0 no level.
+if mutate fnv1a3.rec fx30.rec 'r["config"]["profile"]["flexArrays"] = 3.0' && has -F '"flexArrays":3.0}' < fx30.rec \
+   && "$cc" --check-ast-record=fx30.rec fnv1a3.o > fx30.log 2>&1 && has "matches fnv1a3.o" < fx30.log; then
+  pass "check: a level spelled 3.0 is level 3"
+else fail "check: the level spelled 3.0 ($(tail -2 fx30.log))"; fi
+refused_by "a profile at trailing-array level 4.0" "profile is not one this lean-cc compiles under" fnv1a3.rec fnv1a3.o 'r["config"]["profile"]["flexArrays"] = 4.0'
 # Each provenance field the note records, changed alone.
-for f in path canonical cwd noWarnings cppArgs cpath cIncludePath compDir; do
+for f in path canonical cwd noWarnings cppArgs cpath cIncludePath compDir transDate transTime; do
   case $f in noWarnings) v='True' ;; cppArgs) v='["-DX"]' ;; *) v='"/elsewhere"' ;; esac
   refused_by "a record naming another source.$f" "another source, directory, dialect" fnv1a.rec fnv1a.o "r['source']['$f'] = $v"
 done
@@ -458,21 +553,22 @@ py '
 r = open("fnv1a.rec").read()
 open("nested.rec","w").write(r.replace("\"pinned\":", "\"pinned\":\"x\",\"pinned\":", 1))'
 expect_refused "a record repeating a nested member" "repeats a member name" --check-ast-record=nested.rec fnv1a.o
-# The numeric members by value: each spelled 6.0-style passes; a
-# fractional PIE level does not.
+# The numeric members by value: each spelled 7.0-style passes (the
+# trailing-array level too, 0.0); a fractional PIE level does not.
 if mutate fnv1a.rec num.rec 'pass' && py '
 s = open("num.rec").read()
 import json, re
 r = json.loads(s)
-for k, v in [("\"version\":6,", "\"version\":6.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
-             ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"])]:
+for k, v in [("\"version\":7,", "\"version\":7.0,"), ("\"size\":%d" % r["object"]["size"], "\"size\":%d.0" % r["object"]["size"]),
+             ("\"encodingVersion\":1,", "\"encodingVersion\":10e-1,"), ("\"pie\":%d," % r["source"]["pie"], "\"pie\":%d.0," % r["source"]["pie"]),
+             ("\"flexArrays\":0}", "\"flexArrays\":0.0}")]:
     assert k in s, k; s = s.replace(k, v)
 open("num.rec","w").write(s)' && "$cc" --check-ast-record=num.rec fnv1a.o > r.log 2>&1 && has "matches fnv1a.o" < r.log; then
-  pass "check: the numeric members spelled otherwise (6.0, 10e-1) pass"
+  pass "check: the numeric members spelled otherwise (7.0, 10e-1) pass"
 else fail "check: numeric members by value ($(tail -2 r.log))"; fi
 if mutate fnv1a.rec huge.rec 'pass' && py '
-s = open("huge.rec").read(); assert "\"version\":6," in s
-open("huge.rec","w").write(s.replace("\"version\":6,", "\"version\":6e1000000000,", 1))'; then
+s = open("huge.rec").read(); assert "\"version\":7," in s
+open("huge.rec","w").write(s.replace("\"version\":7,", "\"version\":7e1000000000,", 1))'; then
   expect_refused "a version spelled with a huge exponent (not expanded)" "another version" --check-ast-record=huge.rec fnv1a.o
 else fail "mismatch: the huge-exponent fixture"; fi
 refused_by "a fractional PIE level in source" "another source, directory, dialect, PIE or PIC level" fnv1a.rec fnv1a.o 'r["source"]["pie"] = r["source"]["pie"] + 0.5'
@@ -716,7 +812,7 @@ __attribute__((visibility("default"))) unsigned expdef(unsigned x) { return x + 
 C
 if "$cc" -c expdef.c -o expdef.o -fvcc-ast-record=expdef.rec > ce.log 2>&1; then
   mutate expdef.rec expdefh.rec 'r["config"]["codegen"]["visibility"] = "hidden"'
-  expect_refused "a record whose visibility is not its note's" "PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record" \
+  expect_refused "a record whose visibility is not its note's" "PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory, preprocessing or date and time of translation than the record" \
     --check-ast-record=expdefh.rec expdef.o
 else fail "record: expdef.c ($(tail -2 ce.log))"; fi
 # A record whose unit is another unit's, with every digest made consistent:
@@ -754,17 +850,19 @@ if "$cc" -c stale.c -o stale.o >> c5.log 2>&1 \
 else fail "mismatch: the stale-record fixture ($(tail -2 c5.log))"; fi
 expect_refused "a file that is not a record" "not JSON" --check-ast-record=fnv1a.c fnv1a.o
 expect_refused "another format version" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":7,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":8,/' fnv1a.rec) fnv1a.o
+expect_refused "the format version before the trailing-array level" "another version" \
+  --check-ast-record=<(sed 's/"version":7,/"version":6,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the debug prefix maps" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":5,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":5,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the debug settings" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":4,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":4,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the level in the identity" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":3,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":3,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the visibility" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":2,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":2,/' fnv1a.rec) fnv1a.o
 expect_refused "the format version before the edition" "another version" \
-  --check-ast-record=<(sed 's/"version":6,/"version":1,/' fnv1a.rec) fnv1a.o
+  --check-ast-record=<(sed 's/"version":7,/"version":1,/' fnv1a.rec) fnv1a.o
 
 # --- Invocations the record does not support are refused before anything
 # is written.
@@ -1031,13 +1129,79 @@ if printf 'x' | "$cc" -c pipe.c -o pipe.o -fvcc-ast-record=pipe.rec > r.log 2>&1
   pass "record: a unit embedding piped standard input rebuilt over its earlier record"
 else fail "record: piped standard input: $(tail -2 r.log)"; fi
 # Only a file the compile read counts: a record probed by __has_include
-# but not read is replaced as usual.
-cp fnv1a.rec probed.rec; rm -f probed.o
-printf '#if __has_include("probed.rec")\nint probed(void) { return 1; }\n#endif\n' > probed.c
+# but not read is replaced as usual. The record lists the lookups
+# (source.lookups, #1482), the found one (the record itself) and the
+# absent ones (an angled name, by __has_include_next too), each once
+# (probed.rec is tested twice), sorted, and not as reads.
+cp fnv1a.rec probed.rec; rm -f probed.o probed-absent.h
+printf '#if __has_include("probed.rec")\nint probed(void) { return 1; }\n#endif\n#if __has_include("probed.rec") && !__has_include(<probed-absent.h>) && !__has_include_next(<probed-absent.h>)\nint probed2(void) { return 2; }\n#endif\n' > probed.c
 if "$cc" -c probed.c -o probed.o -fvcc-ast-record=probed.rec > r.log 2>&1 \
-   && "$cc" --check-ast-record=probed.rec probed.o > /dev/null 2>&1; then
-  pass "alias: a record only probed by __has_include is replaced"
+   && "$cc" --check-ast-record=probed.rec probed.o > /dev/null 2>&1 \
+   && py '
+import json
+r = json.load(open("probed.rec"))
+ls = r["source"]["lookups"]
+keys = ["op", "name", "quoted", "dir", "start", "found"]
+assert all(list(l) == keys for l in ls), ls
+assert [json.dumps(l, separators=(",", ":")) for l in ls] == sorted({json.dumps(l, separators=(",", ":")) for l in ls}), ls
+found = [l for l in ls if l["found"] is not None]
+assert [(l["op"], l["name"], l["quoted"], l["dir"], l["found"]) for l in found] == [("__has_include", "probed.rec", True, "", "probed.rec")], ls
+absent = sorted((l["op"], l["name"], l["quoted"], l["dir"]) for l in ls if l["found"] is None)
+assert absent == [("__has_include", "probed-absent.h", False, None), ("__has_include_next", "probed-absent.h", False, None)], ls
+assert not any(f.endswith(("probed.rec", "probed-absent.h")) for f in r["source"]["reads"]), r["source"]["reads"]
+'; then
+  pass "alias: a record only probed by __has_include is replaced; source.lookups lists the found lookup and the absent ones, each once, sorted"
 else fail "alias: a probed record: $(tail -2 r.log)"; fi
+# __has_embed's lookups are listed too (#1482): a resource found and read
+# (supported parameters: also in source.reads), one absent, and one found
+# with a parameter the preprocessor does not support (answered 0, not
+# read: a record there, probed only so, is replaced as usual).
+cp fnv1a.rec embedu.rec; printf 'xy' > embedf.bin; rm -f embeds.o embed-absent.bin
+printf '#if __has_embed("embedf.bin")\nint ef(void) { return 1; }\n#endif\n#if !__has_embed("embed-absent.bin")\nint ea(void) { return 2; }\n#endif\n#if !__has_embed("embedu.rec" vendor::unsupported(1))\nint eu(void) { return 3; }\n#endif\n' > embeds.c
+if "$cc" -std=gnu17 -c embeds.c -o embeds.o -fvcc-ast-record=embedu.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=embedu.rec embeds.o > /dev/null 2>&1 \
+   && py '
+import json
+r = json.load(open("embedu.rec"))
+ls = r["source"]["lookups"]
+assert all(list(l) == ["op", "name", "quoted", "dir", "start", "found"] for l in ls), ls
+assert [json.dumps(l, separators=(",", ":")) for l in ls] == sorted({json.dumps(l, separators=(",", ":")) for l in ls}), ls
+got = [(l["op"], l["name"], l["quoted"], l["dir"], l["start"], l["found"]) for l in ls]
+assert got == [("__has_embed", "embed-absent.bin", True, "", 0, None), ("__has_embed", "embedf.bin", True, "", 0, "embedf.bin"),
+               ("__has_embed", "embedu.rec", True, "", 0, "embedu.rec")], got
+rs = r["source"]["reads"]
+assert any(f.endswith("embedf.bin") for f in rs) and not any(f.endswith(("embedu.rec", "embed-absent.bin")) for f in rs), rs
+'; then
+  pass "record: source.lookups lists __has_embed lookups (a resource found and read, one absent, one found with an unsupported parameter and not read, whose record is replaced)"
+else fail "record: __has_embed lookups: $(tail -2 r.log)"; fi
+# Which conditions report a lookup (#1482): an #elif after an untaken
+# #if is evaluated (its lookup listed); an #elif after a taken arm, and
+# any condition inside a skipped outer group, are not (their sentinels
+# absent). A __has_include_next in a header found through the first of
+# two -I directories goes on from the next entry (start 1) and finds the
+# second's copy. A lookup of a header already read (served from the
+# frontend's contents cache) is listed, the header read once.
+rm -rf lkd1 lkd2; mkdir -p lkd1 lkd2; rm -f lkc.o lkc.rec
+printf '#if __has_include_next(<lknext.h>)\nint lk_next(void) { return 1; }\n#endif\n' > lkd1/lknext.h
+printf '/* the second copy */\n' > lkd2/lknext.h
+printf 'int lk_cached;\n' > lkcached.h
+printf '#include <lknext.h>\n#include "lkcached.h"\n#if __has_include("lkcached.h")\nint lk_c(void) { return 2; }\n#endif\n#if 0\n#elif __has_include("lk-elif-eligible.h")\n#endif\n#if 1\n#elif __has_include("lk-elif-after-taken.h")\n#endif\n#if 0\n#if __has_include("lk-skipped-inner.h")\n#elif __has_include("lk-skipped-inner-elif.h")\n#endif\n#endif\n' > lkc.c
+if "$cc" -std=gnu17 -Ilkd1 -Ilkd2 -c lkc.c -o lkc.o -fvcc-ast-record=lkc.rec > r.log 2>&1 \
+   && "$cc" --check-ast-record=lkc.rec lkc.o > /dev/null 2>&1 \
+   && py '
+import json
+r = json.load(open("lkc.rec"))
+ls = r["source"]["lookups"]
+got = {l["name"]: (l["op"], l["quoted"], l["dir"], l["start"], l["found"]) for l in ls}
+assert len(ls) == 3 and set(got) == {"lknext.h", "lkcached.h", "lk-elif-eligible.h"}, ls
+assert got["lknext.h"] == ("__has_include_next", False, None, 1, "lkd2/lknext.h"), got
+assert got["lkcached.h"] == ("__has_include", True, "", 0, "lkcached.h"), got
+assert got["lk-elif-eligible.h"] == ("__has_include", True, "", 0, None), got
+rs = r["source"]["reads"]
+assert "lkcached.h" in rs and "lkd1/lknext.h" in rs and "lkd2/lknext.h" not in rs, rs
+'; then
+  pass "record: source.lookups lists an #elif after an untaken #if, not one after a taken arm nor any in a skipped group; a __has_include_next from the first -I goes on at start 1 and finds the second; a lookup of a header already read is listed, the header among the reads"
+else fail "record: which conditions report lookups, start, cached lookup: $(tail -2 r.log)"; fi
 # A header that is a FIFO is read once, as an ordinary compile reads it.
 rm -f fifo.h fifo.o fifo.rec; mkfifo fifo.h
 printf '#include "fifo.h"\nint fifo(void) { return FIFO_V; }\n' > fifo.c

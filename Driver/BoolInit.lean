@@ -439,7 +439,7 @@ def ordStep (c : IntNames) (t : Token) (s : ScanSt) : SrcPos ⊕ ScanSt :=
     | _ => false
   if s.str && !strAfter then .inl t.pos
   else if s.pk == some (.punct .star) && afterStarDecl k then .inl t.pos
-  -- A `(` after a `*` (`(char *(__attribute__(())))0`, a parenthesised
+  -- A `(` after a `*` (`(char *(__attribute__(()) *))0`, a parenthesised
   -- declarator: Codex rounds 6 and 7 on PR #795), and after a type
   -- keyword, a typedef name or a tag name: a function declarator or a
   -- parenthesised declarator (`int(int *A, int [_Generic(A, default:

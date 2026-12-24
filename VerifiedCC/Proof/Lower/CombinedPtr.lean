@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Combined
+import VerifiedCC.Proof.Lower.VolAccess
 
 /-!
 # The combined pointer redexes, between the lowered load and store
@@ -166,20 +167,20 @@ end Stages
 
 section Lemmas
 variable {L : C.Linked} {A : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n : Nat} {a : Expr .ptr} {al sz : Nat}
-  {x : C.Val} {m m₁ : C.Mem} {δ : Int} {T : Target} {r : Bool}
+  {x : C.Val} {m m₁ : C.Mem} {δ : Int} {T : Target} {r : Bool} {kd : C.TouchKind}
 
 /-- The rest of a combined pointer redex after its load: `PtrCompoundTail`
 and `PtrIncDecTail` at their offsets. -/
-def PTail (r : Bool) (δ : Int) (sz : Nat) (p : C.Ptr) (fp : C.Footprint) (al b off : Nat) (m₁ : C.Mem) (x : C.Val) : Prop :=
+def PTail (r : Bool) (kd : C.TouchKind) (δ : Int) (sz : Nat) (p : C.Ptr) (fp : C.Footprint) (al b off : Nat) (m₁ : C.Mem) (x : C.Val) : Prop :=
   ∃ q q' m₂, x = .ptr q ∧ m₁.PtrAdd (m₁.norm q) (δ * sz) q' ∧
-    (m₁.commitAdd q (δ * sz)).Store .ptr al p (.ptr q') b off m₂ ∧ ¬ C.WriteClash fp ⟨true, b, off, 8, false, false, r, .plain⟩
+    (m₁.commitAdd q (δ * sz)).Store .ptr al p (.ptr q') b off m₂ ∧ ¬ C.WriteClash fp ⟨true, b, off, 8, false, false, r, kd⟩
 
 theorem ptrCompoundTail_iff {sub : Bool} {p : C.Ptr} {y : Int} {f₁ f₂ : C.Footprint} {b off : Nat} :
-    PtrCompoundTail r sz sub p y f₁ f₂ al b off m₁ x ↔ PTail r (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x :=
+    PtrCompoundTail r kd sz sub p y f₁ f₂ al b off m₁ x ↔ PTail r kd (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x :=
   Iff.rfl
 
 theorem ptrIncDecTail_iff {inc : Bool} {p : C.Ptr} {fp : C.Footprint} {b off : Nat} :
-    PtrIncDecTail r inc sz p fp al b off m₁ x ↔ PTail r (if inc then 1 else -1) sz p fp al b off m₁ x :=
+    PtrIncDecTail r kd inc sz p fp al b off m₁ x ↔ PTail r kd (if inc then 1 else -1) sz p fp al b off m₁ x :=
   Iff.rfl
 
 /-- The stages keep the temporaries below the loaded one. -/
@@ -254,7 +255,8 @@ no completion. -/
 theorem ptrStage_stuck {cs cs' : List St} {i : Instr} {ρ' : Cfg.Temps} {m' : C.Mem} {p : C.Ptr}
     {fp : C.Footprint} {b off : Nat} (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ δ cs ρ' m') (hc : cs = .instr i :: cs')
-    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m' ρ'' m'') (hnv : NoVolMem m₁) : ¬ PTail r δ sz p fp al b off m₁ x := by
+    (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m' ρ'' m'') (hnv : IR.NoVolHit m₁ b off C.Chunk.ptr.size) :
+    ¬ PTail r kd δ sz p fp al b off m₁ x := by
   rintro ⟨q, q', m₂, rfl, hpa, hst, -⟩
   apply hn
   have hld := ptrStage_loaded h
@@ -284,7 +286,7 @@ theorem ptrStage_stuck {cs cs' : List St} {i : Instr} {ρ' : Cfg.Temps} {m' : C.
     obtain ⟨rfl, rfl⟩ := hc
     rename_i q₀' hpa₀
     cases ptrAdd_det hpa hpa₀
-    exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) hx hst ((noVolMem_commitAdd hnv _ _).hit _ _ _)⟩
+    exact ⟨_, _, .store (by rw [← eval_agree hag _ hra]; exact ha) hx hst (hnv.keep (VolKeep.commitAdd _ _ _))⟩
 
 /-- **The lowered store of the stages**: the lowered memory after it is
 the store of the computed pointer into the memory after the `ptrAdd`. -/
@@ -342,11 +344,11 @@ abbrev ptrIncRedex (pre inc : Bool) (l : Ast.Expr) (sz : Nat) (ty : QualType) (p
 
 /-- **`p += i` with conflicting operand accesses** (the read of `p`
 against the writes of `i`): undefined. -/
-theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
-    (hnc : ¬ C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩ f₂) :
+theorem ptrCompound_conflict {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
+    (hnc : ¬ C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩ f₂) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
-  subst hT
+  subst hT hE
   refine .inl ⟨⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩, ?_⟩
   · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
     rcases hk with rfl | rfl <;> rfl
@@ -356,73 +358,73 @@ theorem ptrCompound_conflict (hT : L.target = T) (hv : l.ty.quals.volatile = fal
     | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
     | compoundRead _ _ _ hd => simp [C.RExpr.done] at hd
     | ptrCompound _ hacc' hnc' hl' =>
-      obtain ⟨rfl, rfl⟩ := load_resolve hl hl'
+      obtain ⟨rfl, rfl⟩ := loadV_resolve hl hl'
       exact hnc hnc'
 
 /-- **`p += i` is undefined** if the load's result has no completion. -/
-theorem ptrCompound_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩ f₂)
-    (hl : m.Load .ptr al p b off m₁ x) (ht : ¬ PTail (C.lvRepr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
+theorem ptrCompound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩ f₂)
+    (hl : m.LoadV .ptr al p b off m₁ x) (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKindAt m b off .ptr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
-  subst hT
+  subst hT hE
   exact (combinedLoadUB ⟨L, A⟩).ptrCompound hw hpos hv hacc hnc hl ht
 
 /-- **`++`/`--` on a pointer is undefined** if the load's result has no
 completion. -/
-theorem ptrIncDec_wrong (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
-    (ht : ¬ PTail (C.lvRepr l) (if inc then 1 else -1) sz p fp al b off m₁ x) :
+theorem ptrIncDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
+    (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKindAt m b off .ptr l) (if inc then 1 else -1) sz p fp al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
-  subst hT
+  subst hT hE
   exact (combinedLoadUB ⟨L, A⟩).ptrIncDec hw hpos hv hacc hl ht
 
 /-- **The lowered store of `p += i` is the C step**, in the memory before
 the combined step, with the memory after the lowered store; or the redex
 is undefined. Its value is the stored pointer. -/
-theorem ptrCompound_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
-    (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩ f₂)
-    (hl : m.Load .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
+theorem ptrCompound_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
+    (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩ f₂)
+    (hl : m.LoadV .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if sub then -y else y) cs ρ' m') (hc : cs = [.instr ins])
     (hs : InstrStep G ρ' ins m' ρ'' m₂) :
     (ρ'' = ρ' ∧ ∃ xt q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
       (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧
       C.Red ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, C.lvRepr l, .plain⟩])) m₂) ∨
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩])) m₂) ∨
       C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   obtain ⟨rfl, xt, q, q', b', off', hx, rfl, hpa, hst, hcs⟩ := ptrStage_store ha hra h hc hs
-  by_cases ht : PTail (C.lvRepr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ (.ptr q)
+  by_cases ht : PTail (C.MemberRepr m b off l) (C.touchKindAt m b off .ptr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ (.ptr q)
   · obtain ⟨q₀, q₀', m₂', hq, hpa', hst', hwc⟩ := ht
     cases hq
     cases ptrAdd_det hpa hpa'
     obtain ⟨rfl, rfl⟩ := store_resolve hst' hst
-    subst hT
+    subst hT hE
     exact .inl ⟨rfl, xt, q', hcs, hx, .ptrCompound hv hacc hnc hl hpa hst hwc⟩
-  · exact .inr (ptrCompound_wrong hT hw hpos hv hacc hnc hl ht)
+  · exact .inr (ptrCompound_wrong hT hE hw hpos hv hacc hnc hl ht)
 
 /-- **The lowered store of `++`/`--` on a pointer is the C step**, or the
 redex is undefined. The value is the new pointer for a prefix operator,
 the loaded one for a postfix one. -/
-theorem ptrIncDec_store {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
-    (hT : L.target = T) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T l.ty = some (.ptr, al)) (hl : m.Load .ptr al p b off m₁ x)
+theorem ptrIncDec_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
+    (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if inc then 1 else -1) cs ρ' m') (hc : cs = [.instr ins])
     (hs : InstrStep G ρ' ins m' ρ'' m₂) :
     (ρ'' = ρ' ∧ ∃ xt q q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
       (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧ x = .ptr q ∧
       C.Red ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, C.lvRepr l, .plain⟩, ⟨true, b, off, 8, false, false, C.lvRepr l, .plain⟩])) m₂) ∨
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩])) m₂) ∨
       C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
   obtain ⟨rfl, xt, q, q', b', off', hx, rfl, hpa, hst, hcs⟩ := ptrStage_store ha hra h hc hs
-  by_cases ht : PTail (C.lvRepr l) (if inc then 1 else -1) sz p fp al b off m₁ (.ptr q)
+  by_cases ht : PTail (C.MemberRepr m b off l) (C.touchKindAt m b off .ptr l) (if inc then 1 else -1) sz p fp al b off m₁ (.ptr q)
   · obtain ⟨q₀, q₀', m₂', hq, hpa', hst', hwc⟩ := ht
     cases hq
     cases ptrAdd_det hpa hpa'
     obtain ⟨rfl, rfl⟩ := store_resolve hst' hst
-    subst hT
+    subst hT hE
     exact .inl ⟨rfl, xt, q, q', hcs, hx, rfl, .ptrIncDec hv hacc hl hpa hst hwc⟩
-  · exact .inr (ptrIncDec_wrong hT hw hpos hv hacc hl ht)
+  · exact .inr (ptrIncDec_wrong hT hE hw hpos hv hacc hl ht)
 
 end Redexes
 

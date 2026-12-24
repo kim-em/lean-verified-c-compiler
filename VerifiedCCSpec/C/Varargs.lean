@@ -116,7 +116,7 @@ an integer type of at most 8 bytes or a pointer, two for a 16-byte integer
 type (`__int128`). Other types have no layout here (`none`). -/
 def vaWords (T : Target) (t : CType) : Option Nat :=
   match t with
-  | .int _ | .pointer _ => match scalarSize T t with
+  | .int _ | .pointer _ => match scalarSize T #[] t with
     | some n => if n ≤ 8 then some 1 else if n = 16 then some 2 else none
     | none => none
   | _ => none
@@ -192,11 +192,12 @@ bytes of a vector register holding a `double`) are not written, so stay
 indeterminate: the model's choice (psABI §3.2.3 leaves an INTEGER
 register's excess bits unspecified and gives no value to the rest of a
 vector register). `none` if an
-argument has no layout here. -/
+argument has no layout here. A type with a class (`vaClass`) is no
+enumerated type, so its chunk reads no enum table (`#[]`). -/
 def vaLayout (T : Target) : Nat → Nat → Nat → List VaArg → Option (List VaSlot × Nat)
   | _, _, o, [] => some ([], o)
   | gp, fp, o, x :: xs =>
-    match vaClass T x.ty, chunkOf T x.ty with
+    match vaClass T x.ty, chunkOf T #[] x.ty with
     | some k, some c => match Mem.encode c x.val with
       | some bs =>
         let (pl, gp', fp', o') := vaNext gp fp o k
@@ -240,8 +241,8 @@ def ptrFrags (p : Ptr) : List AByte := (List.range 8).map fun i => .frag p i
 registers, `overflow_arg_area` in the overflow area past the named
 parameters', `reg_save_area` at the start of the register save area. -/
 def vaListBytes (vf : VaFrame) : List AByte :=
-  (bytesOfInt 4 vf.gp).map .int ++ (bytesOfInt 4 vf.fp).map .int ++ ptrFrags (.blk vf.ovf vf.ovfOff) ++
-    ptrFrags (.blk vf.reg 0)
+  (bytesOfInt 4 vf.gp).map .int ++ (bytesOfInt 4 vf.fp).map .int ++ ptrFrags (.blk vf.ovf vf.ovfOff .whole) ++
+    ptrFrags (.blk vf.reg 0 .whole)
 
 /-- `VaCursor m p bo oo`: the `overflow_arg_area` pointer `p` read from a
 `va_list` is at offset `oo` of block `bo`. A pointer the environment
@@ -252,9 +253,9 @@ object after it). It is then either reading, `b₁` at its size or `b₂` at
 which, and `va_arg` from the overflow area reads only at `b₂`, as an
 access does (`Mem.Resolve`). -/
 inductive VaCursor (m : Mem) (p : Ptr) : BlockId → Nat → Prop
-  | blk {b o} : m.norm p = .blk b o → VaCursor m p b o
-  | ambLo {b₁ b₂ i} : m.norm p = .amb b₁ b₂ i → VaCursor m p b₁ (m.blockSize b₁)
-  | ambHi {b₁ b₂ i} : m.norm p = .amb b₁ b₂ i → VaCursor m p b₂ 0
+  | blk {b o s} : m.norm p = .blk b o s → VaCursor m p b o
+  | ambLo {b₁ b₂ i s} : m.norm p = .amb b₁ b₂ i s → VaCursor m p b₁ (m.blockSize b₁)
+  | ambHi {b₁ b₂ i s} : m.norm p = .amb b₁ b₂ i s → VaCursor m p b₂ 0
 
 /-- A `reg_save_area` that `va_start` or `va_copy` may have left: a
 pointer with provenance (not null, as in a `static va_list`). -/
@@ -300,9 +301,12 @@ the offset of the structure, which must be a live object, in bounds and
 aligned (`Mem.Resolve`, as for an access), and its members `gp_offset`,
 read as an `unsigned int` (`Decode`), and `overflow_arg_area` and
 `reg_save_area`, read as pointers (`VaPtrField`). A `gp_offset` that is
-indeterminate, as before `va_start` and after `va_end` while its bytes
-stay so (a character read picks them, `Mem.LoadChar.pick`), has no
-value, so there is no reading. The pointers are checked where they are used:
+indeterminate, as before `va_start` (a character read picks its bytes,
+`Mem.LoadChar.pick`), has no value, so there is no reading; `va_end`
+keeps the bytes, so right after its reduction (its operand evaluated)
+the list reads as one exactly when it did before (one whose `gp_offset`
+was indeterminate still does not); a later reading is of the memory
+then, which a store since may have changed. The pointers are checked where they are used:
 `va_arg` asks the one it reads through to name an area, `va_end` that
 one of them has provenance (`VaStarted`) or that the structure is
 recorded as initialised (`Mem.vaLive`), and `va_copy` nothing more.

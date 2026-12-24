@@ -82,10 +82,10 @@ theorem mLV_int (hT : L.target = Target.x86_64_linux) {x : String} (hx : x = "i"
 /-- `main`'s locals, automatic objects. -/
 theorem mainLocals (hT : L.target = Target.x86_64_linux) : ∀ x ∈ ["i", "start"], ∃ lv n al,
     (Act.start u mainDecl mainBody).localVar x = some lv ∧
-      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) lv n al := by
+      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) (L.enums (Act.start u mainDecl mainBody).unit) lv n al := by
   intro x hx
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-  exact ⟨_, 4, 4, mLV_eq u hx, (mLV_int hT hx).obj.local _⟩
+  exact ⟨_, 4, 4, mLV_eq u hx, (mLV_int hT hx).obj.local _ _⟩
 end
 
 /-! ### The values -/
@@ -112,7 +112,7 @@ theorem pv_cmp {o : CmpOp} {k : CmpKind} {a b : Ast.Expr} {fe : Bool} {ty : Qual
 theorem pv_conv {k : ConvKind} {e : Ast.Expr} {cst fe : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos}
     {k₂ : IntKind} {x : Int} (hk : intConvKind k = true) (he : intTy e.ty = true) (hty : ty.ty = .int k₂)
     (hk' : k ≠ .lvalue) (hx : pureVal X m e = some x) :
-    pureVal X m (.mk (.conv k e cst fe) ty cat l) = some (convInt X.L.target k₂ x) := by
+    pureVal X m (.mk (.conv k e cst fe []) ty cat l) = some (convInt X.L.target k₂ x) := by
   cases k <;> simp_all [pureVal, intConvKind]
 end
 
@@ -126,10 +126,10 @@ theorem pv_mrd {x : String} (hx : x = "i" ∨ x = "start") {c : BlockId} (hc : (
   simp only [pureVal]
   rw [readVal_eq rfl (declVol_mA hx) (by simpa [refBlock] using hc) (access_int hT), hv]
 
-/-- The extent the decay of `text` checks: its 31 bytes, at `char`'s
+/-- The extent the decay of `text` checks: no bytes, at `char`'s
 alignment. -/
 theorem decayExtent_text (a : Act) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.global "text" none)) tText .lvalue l) = (31, 1) := by
+    decayExtent L a M (.mk (.var (.global "text" none)) tText .lvalue l) = (0, 1) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .char) (q := {}) (an := none)
     (n := 31) (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -138,7 +138,7 @@ theorem decayExtent_text (a : Act) (l : SrcPos) :
 
 /-- **`text`, decayed**: the start of its block. -/
 theorem ptrVal_txDecay (hr : L.resolve u "text" = some 0) (hD : TxBlk M) (l₁ l₂ : SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (txDecay l₁ l₂) = some (.blk 0 0) := by
+    ptrVal ⟨L, mA u b⟩ M (txDecay l₁ l₂) = some (.blk 0 0 .whole) := by
   obtain ⟨blk, hb, ha, hk, hs, -, -⟩ := hD
   refine ptrVal_decay rfl (show refBlock ⟨L, mA u b⟩ (.global "text" none) = some 0 from hr) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
@@ -150,7 +150,7 @@ address in `text`'s block. -/
 theorem ptrVal_txAdd (hr : L.resolve u "text" = some 0) (hD : TxBlk M) {x : String} (hx : x = "i" ∨ x = "start")
     {c : BlockId} (hc : (mA u b).locals x = some c) {j : Nat} (hj : j ≤ 31)
     (hv : cellVal M c 4 true 4 = some (j : Int)) (l : List SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (txAdd x l) = some (.blk 0 j) := by
+    ptrVal ⟨L, mA u b⟩ M (txAdd x l) = some (.blk 0 j .whole) := by
   have hD' := hD
   obtain ⟨blk, hb, ha, hk, hs, -, -⟩ := hD'
   rw [txAdd, ptrVal_ptrAdd (ptrVal_txDecay hT hr hD _ _) (pv_mrd hT hx hc hv _ _) hb ha
@@ -194,7 +194,7 @@ theorem argVals_rv {E : EnvSpec} (hL : MLink L E u) (hD : TxBlk M) {j s : Nat} (
     (hi : cellVal M b 4 true 4 = some (j : Int)) (hst : cellVal M (b + 1) 4 true 4 = some (s : Int))
     (la ld : List SrcPos) :
     argVals ⟨L, mA u b⟩ M [txAdd "start" la, .mk (.arith .sub (.signed 32) (rdL "i" ld[0]! ld[1]!)
-      (rdL "start" ld[2]! ld[3]!) false) tInt .rvalue ld[4]!] = some [.ptr (.blk 0 s), .int ((j - s : Nat) : Int)] := by
+      (rdL "start" ld[2]! ld[3]!) false) tInt .rvalue ld[4]!] = some [.ptr (.blk 0 s .whole), .int ((j - s : Nat) : Int)] := by
   have hpv : pureVal ⟨L, mA u b⟩ M (txAdd "start" la) = none := by simp [pureVal]
   have hsub : pureVal ⟨L, mA u b⟩ M (.mk (.arith .sub (.signed 32) (rdL "i" ld[0]! ld[1]!)
       (rdL "start" ld[2]! ld[3]!) false) tInt .rvalue ld[4]!) = some ((j - s : Nat) : Int) := by

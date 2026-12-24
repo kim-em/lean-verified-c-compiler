@@ -27,6 +27,13 @@ function.
   scratch register, the copy into the temporary's register);
 * `inc_select_runs`: that code, run in `Mx.lts`, answers a call in with 41
   by returning 42;
+* a temp entry parameter (`Cfg.Func.resParam`): `idF`, `void *id(void *p)`
+  with `p` in temporary 0, live at the entry, is not zeroed; its entry
+  block moves the first argument's register into the temporary's and
+  stores nothing (`idMx`), and `id_select_runs`: answers a call in with
+  `0x1234` by returning it; `mixF`, with a slot parameter and another
+  temporary live at the entry: that one is zeroed, and the second
+  argument's register is stored to the slot;
 * tile choices: `cmp_signed_l`, `cmp_unsigned_b` (the condition follows the
   signedness), `shr_signed_sar`, `shr_unsigned_shr`, `conv_narrow_free`
   (no code), `conv_widen_sign`, `conv_widen_zero`, `div_tile`, `rem_tile`,
@@ -126,11 +133,11 @@ private def slotTy : Nat → LeanCFrontend.Ast.QualType
 
 def incF : Cfg.Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(0, .cint)], entry := 0, blocks := [(0, incB)] }
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0, blocks := [(0, incB)] }
 
 def incMx : Mx.Func :=
   { name := { name := "inc" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(.b32, paramReg 0)], entry := 1,
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(.b32, paramReg 0)], entry := 1,
     blocks := [
       (1, { params := [],
             body := [.store .b32 { base := .slot 0 } (.reg (paramReg 0))],
@@ -159,7 +166,7 @@ def incMxU : Mx.Unit := { selectWith [] incU with funcs := [incMx] }
           term := .ret (some (.b32, tempReg (ti 1))) })] }]
 
 /-- `inc`'s frame: 16 bytes, slot 0 at `B - 16`. -/
-def fr : FrameLayout := { size := 16, slotOff := fun s => if s = 0 then some 16 else none }
+def fr : FrameLayout := { size := 16, outArea := 0, slotOff := fun s => if s = 0 then some 16 else none }
 
 def FL : FlatLayout :=
   { symAddr := fun s => if s = ⟨none, "inc"⟩ then some 0x1000 else none,
@@ -190,7 +197,7 @@ theorem inc_select_runs : ∃ m', Star L (init FL mem0)
   refine ⟨memAfter, star_some (Step.callIn (f := 0x1000) (args := [.mk 32 41]) (ops := []) (u := 0)
     (fn := incMx) (fr := fr) (sp' := 0x400) (ρ := ρin)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
-    (by decide +kernel) rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    (by decide +kernel) rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
     ⟨rfl, by decide, trivial⟩) ?_⟩
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.jmp rfl) ?_
@@ -199,6 +206,91 @@ theorem inc_select_runs : ∃ m', Star L (init FL mem0)
   refine star_none (Step.exec rfl) ?_
   exact star_some (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h)
     (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)) (.refl _)
+
+/-! ### A temp entry parameter (`Cfg.Func.resParam`) -/
+
+def tp : Temp .ptr := ⟨0⟩
+
+/-- `void *id(void *p) { return p; }`, with `p` received in temporary 0,
+a temp entry parameter, not in a slot. -/
+def idB : Cfg.Block := { params := [], body := [], term := .ret (some ⟨.ptr, .temp tp⟩) }
+
+def idF : Cfg.Func :=
+  { name := { name := "id" }, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [],
+    resParam := some ⟨.ptr, tp⟩, entry := 0, blocks := [(0, idB)] }
+
+-- `p` is live at the entry but not zeroed: the entry block moves the
+-- first argument's register into its register, and stores nothing.
+#guard Cfg.liveIn idF idF.entry = [⟨.ptr, tp⟩]
+#guard zeroTemps idF = []
+#guard (entryBlock idF).body = [.mov .b64 (tempReg tp) (.reg (paramReg 0))]
+#guard (selFunc [] idF).params = [(.b64, paramReg 0)]
+
+def idMx : Mx.Func :=
+  { name := { name := "id" }, sig := { params := [.ptr], ret := some .ptr }, slots := [], params := [(.b64, paramReg 0)],
+    entry := 1,
+    blocks := [
+      (1, { params := [], body := [.mov .b64 (tempReg tp) (.reg (paramReg 0))], term := .jmp ⟨0, []⟩ }),
+      (0, { params := [], body := [], term := .ret (some (.b64, tempReg tp)) })] }
+
+#guard (selFunc [] idF).erasePos = idMx
+
+def idU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [idF] }
+def idMxU : Mx.Unit := { selectWith [] idU with funcs := [idMx] }
+
+#guard (selectWith [] idU).funcs.map Mx.Func.erasePos = idMxU.funcs
+
+/-- `id`'s frame: 16 bytes, no slot. -/
+def frI : FrameLayout := { size := 16, outArea := 0, slotOff := fun _ => none }
+
+def FLi : FlatLayout :=
+  { symAddr := fun s => if s = ⟨none, "id"⟩ then some 0x1000 else none,
+    frame := fun s => if s = ⟨none, "id"⟩ then some frI else none, stackLo := 0x100, top := 0x400, vols := [] }
+
+def Li := lts [idMxU] FLi (.windows FLi)
+
+def ρp : Regs := fun x => if x = paramReg 0 then 0x1234 else 0
+
+theorem star_noneI {s s' s'' : State} {tr : List C.Event} (h : Li.step s none s') (h' : Star Li s' tr s'') :
+    Star Li s tr s'' := .step h h'
+
+theorem star_someI {s s' s'' : State} {e : C.Event} {tr : List C.Event} (h : Li.step s (some e) s')
+    (h' : Star Li s' tr s'') : Star Li s (e :: tr) s'' := .step h h'
+
+/-- The selected `id` returns its argument: the value is in the temp entry
+parameter's register from the entry block on. -/
+theorem id_select_runs : ∃ m', Star Li (init FLi mem0)
+    [.callIn 0x1000 [.mk 64 0x1234] [] 0x100 0x400, .retOut (some (.mk 64 0x1234)) m'] (.wait [] m' 0x400 []) := by
+  have hb : idMx.block 1 = some ⟨[], [.mov .b64 (tempReg tp) (.reg (paramReg 0))], .jmp ⟨0, []⟩⟩ := rfl
+  refine ⟨mem0, star_someI (Step.callIn (f := 0x1000) (args := [.mk 64 0x1234]) (ops := []) (u := 0)
+    (fn := idMx) (fr := frI) (sp' := 0x400) (ρ := ρp)
+    ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
+    (by decide +kernel) rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    ⟨rfl, by decide, trivial⟩) ?_⟩
+  refine star_noneI (Step.exec rfl) ?_
+  refine star_noneI (Step.jmp rfl) ?_
+  exact star_someI (Step.retOut (fun _ _ _ _ _ h => nomatch h) (fun h => nomatch h)
+    (fun _ => ⟨fun _ => rfl, fun _ => rfl⟩) (fun _ _ _ => rfl)) (.refl _)
+
+/-- `mix`, a `Cfg` function of a pointer `p`, in temporary 0, and an `int`
+`a`, in slot 0, that stores temporary 1 to slot 0 and returns `p`:
+temporary 1 is live at the entry with no definition (zero there, as the
+flat semantics starts it). -/
+def mixB : Cfg.Block :=
+  { params := [], body := [.op (.store (.slot 0) (.temp (ti 1)) 4)], term := .ret (some ⟨.ptr, .temp tp⟩) }
+
+def mixF : Cfg.Func :=
+  { name := { name := "mix" }, sig := { params := [.ptr, .cint], ret := some .ptr },
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)],
+    resParam := some ⟨.ptr, tp⟩, entry := 0, blocks := [(0, mixB)] }
+
+-- Both are live at the entry; only `t1` is zeroed. The first argument's
+-- register goes to `p`'s, the second argument's (`paramReg 1`) to slot 0.
+#guard Cfg.liveIn mixF mixF.entry = [⟨.cint, ti 1⟩, ⟨.ptr, tp⟩]
+#guard zeroTemps mixF = [.mov .b32 (tempReg (ti 1)) (.imm 0)]
+#guard (entryBlock mixF).body = [.mov .b32 (tempReg (ti 1)) (.imm 0), .mov .b64 (tempReg tp) (.reg (paramReg 0)),
+  .store .b32 { base := .slot 0 } (.reg (paramReg 1))]
+#guard (selFunc [] mixF).params = [(.b64, paramReg 0), (.b32, paramReg 1)]
 
 /-! ### Entry zeroing: only the temporaries live at the entry -/
 
@@ -305,7 +397,7 @@ theorem undef_select_runs : ∃ m', Star Lu (init FLu mem0)
   refine ⟨mem0, Star.step (L := Lu) (l := some (.callIn 0x1000 [] [] 0x100 0x400)) (Step.callIn (f := 0x1000) (args := []) (ops := []) (u := 0)
     (fn := undefMx) (fr := fr) (sp' := 0x400) (ρ := ρ7)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
-    (by decide +kernel) rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    (by decide +kernel) rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
     trivial) ?_⟩
   refine Star.step (L := Lu) (l := none) (Step.exec rfl) ?_
   refine Star.step (L := Lu) (l := none) (Step.jmp rfl) ?_
@@ -354,15 +446,50 @@ def ot : Temp .offset := ⟨6⟩
 /-- A destination distinct from the base `pt`, as in SSA input. -/
 def pq : Temp .ptr := ⟨8⟩
 
-theorem ptrAdd_scales : (selInstr [] (.ptrAdd pt (.temp pt) (.temp ot) 4 none) 0).1 =
+theorem ptrAdd_scales : (selInstr [] none (.ptrAdd pt (.temp pt) (.temp ot) 4 none) 0).1 =
     [.alu .imul .b64 (tmpReg 0) (tempReg ot) (.imm 4), .alu .add .b64 (tempReg pt) (tempReg pt) (.reg (tmpReg 0))] := by
   decide +kernel
 
-theorem ptrCmp_unsigned : (selInstr [] (.ptrCmp (ti 0) .lt (.temp pt) .null) 0).1 =
+theorem ptrCmp_unsigned : (selInstr [] none (.ptrCmp (ti 0) .lt (.temp pt) .null) 0).1 =
     [.setcc .b64 .b (tempReg (ti 0)) (tempReg pt) (.imm 0)] := by decide +kernel
 
-theorem load_slot_direct : (selInstr [] (.load (ti 0) (.slot 3) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
+theorem load_slot_direct : (selInstr [] none (.load (ti 0) (.slot 3) 4 .plain) 0).1 = [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 3 })] := by
   decide +kernel
+
+/-! ### The varargs builtins (varargs PR 1b-ii)
+
+`va_start` is selected from the function's variadic offsets (a
+synthetic triple, `gp_offset` 16, two INTEGER registers' worth of the
+48-byte general area used; `fp_offset` 64, the first 16 bytes of the
+SSE area used; and named stack arguments ending 32 bytes into the
+incoming area; no single call need give all three): two
+32-bit stores of the offsets, then the overflow-area and
+register-save-area addresses, each made by a `lea` from its base into a
+scratch register and stored with 64 bits. In a function that is not
+variadic it has no code, as `va_end` never has. -/
+
+/-- `va_start` of a slot. -/
+theorem vaStart_slot : (selInstr [] (some (16, 64, 32)) (.vaStart (.slot 0)) 0).1 =
+    [.store .b32 { base := .slot 0 } (.imm 16),
+     .store .b32 { base := .slot 0, disp := 4 } (.imm 64),
+     .lea (tmpReg 0) { base := .inArgs, disp := 32 },
+     .store .b64 { base := .slot 0, disp := 8 } (.reg (tmpReg 0)),
+     .lea (tmpReg 1) { base := .regSave },
+     .store .b64 { base := .slot 0, disp := 16 } (.reg (tmpReg 1))] := by decide +kernel
+
+/-- `va_start` through a pointer temporary, from scratch index 3: the
+two `lea`s take scratch registers 3 and 4, and the next free index is 5. -/
+theorem vaStart_temp : selInstr Rules.opt (some (8, 48, 0)) (.vaStart (.temp pt)) 3 =
+    ([.store .b32 { base := .reg (tempReg pt) } (.imm 8),
+      .store .b32 { base := .reg (tempReg pt), disp := 4 } (.imm 48),
+      .lea (tmpReg 3) { base := .inArgs },
+      .store .b64 { base := .reg (tempReg pt), disp := 8 } (.reg (tmpReg 3)),
+      .lea (tmpReg 4) { base := .regSave },
+      .store .b64 { base := .reg (tempReg pt), disp := 16 } (.reg (tmpReg 4))], 5) := by decide +kernel
+
+/-- No code for `va_start` outside a variadic function, nor for `va_end`. -/
+theorem va_empty : selInstr Rules.opt none (.vaStart (.slot 0)) 2 = ([], 2) ∧
+    selInstr Rules.opt (some (16, 64, 32)) (.vaEnd (.slot 0)) 2 = ([], 2) := by decide +kernel
 
 /-! ### Volatile accesses (volatile part (c), c-1b-ii)
 
@@ -372,19 +499,19 @@ it into another instruction's memory operand, merges two of them, or
 drops one, with or without the optional rules. -/
 
 /-- A volatile load of a slot: one `vload`, no other code. -/
-theorem vload_select : (selInstr Rules.opt (.vload (ti 0) (.slot 3) 4 .plain) 0).1 =
+theorem vload_select : (selInstr Rules.opt none (.vload (ti 0) (.slot 3) 4 .plain) 0).1 =
     [.vload .b32 (tempReg (ti 0)) { base := .slot 3 }] := by decide +kernel
 
 /-- A volatile store of a constant through a pointer temporary. -/
-theorem vstore_select : (selInstr Rules.opt (.vstore (.temp pt) (.const (s := true) (w := .b32) 7) 4) 0).1 =
+theorem vstore_select : (selInstr Rules.opt none (.vstore (.temp pt) (.const (s := true) (w := .b32) 7) 4) 0).1 =
     [.vstore .b32 { base := .reg (tempReg pt) } (.imm 7)] := by decide +kernel
 
 /-- A symbol's address is used directly, with no `lea`: one access
 with the symbol as its base. -/
 theorem vol_sym :
-    (selInstr Rules.opt (.vload (ti 0) (.sym { name := "g" }) 4 .plain) 0).1 =
+    (selInstr Rules.opt none (.vload (ti 0) (.sym { name := "g" }) 4 .plain) 0).1 =
       [.vload .b32 (tempReg (ti 0)) { base := .sym { name := "g" } }] ∧
-    (selInstr Rules.opt (.vstore (.sym { name := "g" }) (.temp (ti 1)) 4) 0).1 =
+    (selInstr Rules.opt none (.vstore (.sym { name := "g" }) (.temp (ti 1)) 4) 0).1 =
       [.vstore .b32 { base := .sym { name := "g" } } (.reg (tempReg (ti 1)))] := by
   decide +kernel
 
@@ -393,10 +520,10 @@ takes scratch register 5, the value (`t1 + t2`) scratch register 6, and
 the next free index is 7; the value's code does not overwrite the
 address's register. -/
 theorem vstore_scratch :
-    selInstr Rules.opt (.vstore .null (.bin .add (.temp (ti 1)) (.temp (ti 2))) 4) 5 =
+    selInstr Rules.opt none (.vstore .null (.bin .add (.temp (ti 1)) (.temp (ti 2))) 4) 5 =
       ([.mov .b64 (tmpReg 5) (.imm 0), .alu .add .b32 (tmpReg 6) (tempReg (ti 1)) (.reg (tempReg (ti 2))),
         .vstore .b32 { base := .reg (tmpReg 5) } (.reg (tmpReg 6))], 7) ∧
-    selInstr [] (.vstore .null (.bin .add (.temp (ti 1)) (.temp (ti 2))) 4) 5 =
+    selInstr [] none (.vstore .null (.bin .add (.temp (ti 1)) (.temp (ti 2))) 4) 5 =
       ([.mov .b64 (tmpReg 5) (.imm 0), .alu .add .b32 (tmpReg 6) (tempReg (ti 1)) (.reg (tempReg (ti 2))),
         .vstore .b32 { base := .reg (tmpReg 5) } (.reg (tmpReg 6))], 7) := by
   decide +kernel
@@ -405,9 +532,9 @@ theorem vstore_scratch :
 one `add` of the immediate with `Rules.opt` (`binSwap`), the baseline's
 `mov` and `add` without; the access is the same. -/
 theorem vstore_opt_value :
-    selInstr Rules.opt (.vstore (.slot 3) (.bin .add (.const 5) (.temp (ti 1))) 4) 0 =
+    selInstr Rules.opt none (.vstore (.slot 3) (.bin .add (.const 5) (.temp (ti 1))) 4) 0 =
       ([.alu .add .b32 (tmpReg 0) (tempReg (ti 1)) (.imm 5), .vstore .b32 { base := .slot 3 } (.reg (tmpReg 0))], 1) ∧
-    selInstr [] (.vstore (.slot 3) (.bin .add (.const 5) (.temp (ti 1))) 4) 0 =
+    selInstr [] none (.vstore (.slot 3) (.bin .add (.const 5) (.temp (ti 1))) 4) 0 =
       ([.mov .b64 (tmpReg 0) (.imm 5), .alu .add .b32 (tmpReg 1) (tmpReg 0) (.reg (tempReg (ti 1))),
         .vstore .b32 { base := .slot 3 } (.reg (tmpReg 1))], 2) := by
   decide +kernel
@@ -415,34 +542,34 @@ theorem vstore_opt_value :
 /-- Every width, for loads and stores: one access of the type's width
 (`char` 1, `short` 2, `int` 4, `long` and pointers 8 bytes). -/
 theorem vol_widths :
-    (selInstr Rules.opt (.vload (t := .int .b8 true) ⟨0⟩ (.slot 3) 1 .plain) 0).1 =
+    (selInstr Rules.opt none (.vload (t := .int .b8 true) ⟨0⟩ (.slot 3) 1 .plain) 0).1 =
       [.vload .b8 (tempReg (t := .int .b8 true) ⟨0⟩) { base := .slot 3 }] ∧
-    (selInstr Rules.opt (.vload (t := .int .b16 true) ⟨0⟩ (.slot 3) 2 .plain) 0).1 =
+    (selInstr Rules.opt none (.vload (t := .int .b16 true) ⟨0⟩ (.slot 3) 2 .plain) 0).1 =
       [.vload .b16 (tempReg (t := .int .b16 true) ⟨0⟩) { base := .slot 3 }] ∧
-    (selInstr Rules.opt (.vload (t := .int .b64 true) ⟨0⟩ (.slot 3) 8 .plain) 0).1 =
+    (selInstr Rules.opt none (.vload (t := .int .b64 true) ⟨0⟩ (.slot 3) 8 .plain) 0).1 =
       [.vload .b64 (tempReg (t := .int .b64 true) ⟨0⟩) { base := .slot 3 }] ∧
-    (selInstr Rules.opt (.vload pq (.slot 3) 8 .plain) 0).1 = [.vload .b64 (tempReg pq) { base := .slot 3 }] ∧
-    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .int .b8 true) ⟨0⟩) 1) 0).1 =
+    (selInstr Rules.opt none (.vload pq (.slot 3) 8 .plain) 0).1 = [.vload .b64 (tempReg pq) { base := .slot 3 }] ∧
+    (selInstr Rules.opt none (.vstore (.slot 3) (.temp (t := .int .b8 true) ⟨0⟩) 1) 0).1 =
       [.vstore .b8 { base := .slot 3 } (.reg (tempReg (t := .int .b8 true) ⟨0⟩))] ∧
-    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .int .b16 true) ⟨0⟩) 2) 0).1 =
+    (selInstr Rules.opt none (.vstore (.slot 3) (.temp (t := .int .b16 true) ⟨0⟩) 2) 0).1 =
       [.vstore .b16 { base := .slot 3 } (.reg (tempReg (t := .int .b16 true) ⟨0⟩))] ∧
-    (selInstr Rules.opt (.vstore (.slot 3) (.temp (ti 0)) 4) 0).1 =
+    (selInstr Rules.opt none (.vstore (.slot 3) (.temp (ti 0)) 4) 0).1 =
       [.vstore .b32 { base := .slot 3 } (.reg (tempReg (ti 0)))] ∧
-    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .int .b64 true) ⟨0⟩) 8) 0).1 =
+    (selInstr Rules.opt none (.vstore (.slot 3) (.temp (t := .int .b64 true) ⟨0⟩) 8) 0).1 =
       [.vstore .b64 { base := .slot 3 } (.reg (tempReg (t := .int .b64 true) ⟨0⟩))] ∧
-    (selInstr Rules.opt (.vstore (.slot 3) (.temp pq) 8) 0).1 = [.vstore .b64 { base := .slot 3 } (.reg (tempReg pq))] := by
+    (selInstr Rules.opt none (.vstore (.slot 3) (.temp pq) 8) 0).1 = [.vstore .b64 { base := .slot 3 } (.reg (tempReg pq))] := by
   decide +kernel
 
 /-- The floating formats: a `float` access is 4 bytes wide, a `double`
 8, the value's bit pattern in its register. -/
 theorem vol_flt_widths :
-    (selInstr Rules.opt (.vload (t := .flt .f32) ⟨0⟩ (.slot 3) 4 .plain) 0).1 =
+    (selInstr Rules.opt none (.vload (t := .flt .f32) ⟨0⟩ (.slot 3) 4 .plain) 0).1 =
       [.vload .b32 (tempReg (t := .flt .f32) ⟨0⟩) { base := .slot 3 }] ∧
-    (selInstr Rules.opt (.vload (t := .flt .f64) ⟨0⟩ (.slot 3) 8 .plain) 0).1 =
+    (selInstr Rules.opt none (.vload (t := .flt .f64) ⟨0⟩ (.slot 3) 8 .plain) 0).1 =
       [.vload .b64 (tempReg (t := .flt .f64) ⟨0⟩) { base := .slot 3 }] ∧
-    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .flt .f32) ⟨0⟩) 4) 0).1 =
+    (selInstr Rules.opt none (.vstore (.slot 3) (.temp (t := .flt .f32) ⟨0⟩) 4) 0).1 =
       [.vstore .b32 { base := .slot 3 } (.reg (tempReg (t := .flt .f32) ⟨0⟩))] ∧
-    (selInstr Rules.opt (.vstore (.slot 3) (.temp (t := .flt .f64) ⟨0⟩) 8) 0).1 =
+    (selInstr Rules.opt none (.vstore (.slot 3) (.temp (t := .flt .f64) ⟨0⟩) 8) 0).1 =
       [.vstore .b64 { base := .slot 3 } (.reg (tempReg (t := .flt .f64) ⟨0⟩))] := by
   decide +kernel
 
@@ -450,11 +577,11 @@ theorem vol_flt_widths :
 or function-pointer load is one `vload` of its type's width, and an
 `int` access with alignment 1 is still 4 bytes wide. -/
 theorem vol_kind_align :
-    (selInstr Rules.opt (.vload (t := .int .b8 true) ⟨0⟩ (.slot 3) 1 .char) 0).1 =
+    (selInstr Rules.opt none (.vload (t := .int .b8 true) ⟨0⟩ (.slot 3) 1 .char) 0).1 =
       [.vload .b8 (tempReg (t := .int .b8 true) ⟨0⟩) { base := .slot 3 }] ∧
-    (selInstr Rules.opt (.vload pq (.slot 3) 8 .fnPtr) 0).1 = [.vload .b64 (tempReg pq) { base := .slot 3 }] ∧
-    (selInstr Rules.opt (.vload (ti 0) (.slot 3) 1 .plain) 0).1 = [.vload .b32 (tempReg (ti 0)) { base := .slot 3 }] ∧
-    (selInstr Rules.opt (.vstore (.slot 3) (.temp (ti 0)) 1) 0).1 =
+    (selInstr Rules.opt none (.vload pq (.slot 3) 8 .fnPtr) 0).1 = [.vload .b64 (tempReg pq) { base := .slot 3 }] ∧
+    (selInstr Rules.opt none (.vload (ti 0) (.slot 3) 1 .plain) 0).1 = [.vload .b32 (tempReg (ti 0)) { base := .slot 3 }] ∧
+    (selInstr Rules.opt none (.vstore (.slot 3) (.temp (ti 0)) 1) 0).1 =
       [.vstore .b32 { base := .slot 3 } (.reg (tempReg (ti 0)))] := by
   decide +kernel
 
@@ -476,18 +603,18 @@ def volBody : List Cfg.Inst :=
    .op (.set (ti 2) (.bin .mul (.temp (ti 1)) (.temp (ti 0)))), .op (.vstore (.temp pt) (.temp (ti 2)) 4)]
 
 theorem vol_no_fusion :
-    ((selBody Rules.opt volBody 0).1.filter memOperand) =
+    ((selBody Rules.opt none volBody 0).1.filter memOperand) =
       [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] ∧
-    ((selBody [] volBody 0).1.filter memOperand) =
+    ((selBody [] none volBody 0).1.filter memOperand) =
       [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] := by
   decide +kernel
 
 /-- The same at block level (`ret none` adds no code), with and without
 the optional rules. -/
 theorem vol_no_fusion_block :
-    ((selBlock Rules.opt { params := [], body := volBody, term := .ret none } 0).1.body.filter memOperand) =
+    ((selBlock Rules.opt none { params := [], body := volBody, term := .ret none } 0).1.body.filter memOperand) =
       [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] ∧
-    ((selBlock [] { params := [], body := volBody, term := .ret none } 0).1.body.filter memOperand) =
+    ((selBlock [] none { params := [], body := volBody, term := .ret none } 0).1.body.filter memOperand) =
       [.vload .b32 (tempReg (ti 0)) { base := .reg (tempReg pt) }, .vstore .b32 { base := .reg (tempReg pt) } (.reg (tempReg (ti 2)))] := by
   decide +kernel
 
@@ -502,15 +629,15 @@ def vol2Code : List Mx.Instr :=
   [.vstore .b32 { base := .slot 3 } (.imm 1), .vstore .b32 { base := .slot 3 } (.imm 2),
    .vload .b32 (tempReg (ti 0)) { base := .slot 3 }, .vload .b32 (tempReg (ti 1)) { base := .slot 3 }]
 
-theorem vol_not_merged : (selBody Rules.opt vol2Body 0).1 = vol2Code ∧ (selBody [] vol2Body 0).1 = vol2Code := by
+theorem vol_not_merged : (selBody Rules.opt none vol2Body 0).1 = vol2Code ∧ (selBody [] none vol2Body 0).1 = vol2Code := by
   decide +kernel
 
 /-- The same at block level: `selBlock` adds only the terminator's code
 after the body's, and `ret none` has none, so the block's body is
 exactly the four accesses. -/
 theorem vol_not_merged_block :
-    (selBlock Rules.opt { params := [], body := vol2Body, term := .ret none } 0).1.body = vol2Code ∧
-    (selBlock [] { params := [], body := vol2Body, term := .ret none } 0).1.body = vol2Code := by
+    (selBlock Rules.opt none { params := [], body := vol2Body, term := .ret none } 0).1.body = vol2Code ∧
+    (selBlock [] none { params := [], body := vol2Body, term := .ret none } 0).1.body = vol2Code := by
   decide +kernel
 
 /-- An ordinary store between two volatile stores to one address: all
@@ -524,40 +651,40 @@ def volMixCode : List Mx.Instr :=
   [.vstore .b32 { base := .slot 3 } (.imm 1), .store .b32 { base := .slot 4 } (.imm 5), .vstore .b32 { base := .slot 3 } (.imm 2)]
 
 theorem vol_ordered :
-    (selBody Rules.opt volMixBody 0).1 = volMixCode ∧ (selBody [] volMixBody 0).1 = volMixCode ∧
-    (selBlock Rules.opt { params := [], body := volMixBody, term := .ret none } 0).1.body = volMixCode ∧
-    (selBlock [] { params := [], body := volMixBody, term := .ret none } 0).1.body = volMixCode := by
+    (selBody Rules.opt none volMixBody 0).1 = volMixCode ∧ (selBody [] none volMixBody 0).1 = volMixCode ∧
+    (selBlock Rules.opt none { params := [], body := volMixBody, term := .ret none } 0).1.body = volMixCode ∧
+    (selBlock [] none { params := [], body := volMixBody, term := .ret none } 0).1.body = volMixCode := by
   decide +kernel
 
 /-! ### The optional rules (`Rules.opt`, PR 6c) -/
 
 /-- A constant offset: one `add` of the immediate `c * scale`. -/
-theorem ptrAdd_imm : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.const 3) 4 none) 0).1 =
+theorem ptrAdd_imm : (selInstr Rules.opt none (.ptrAdd pq (.temp pt) (.const 3) 4 none) 0).1 =
     [.alu .add .b64 (tempReg pq) (tempReg pt) (.imm 12)] := by decide +kernel
 
 /-- A negative constant offset: the immediate wraps at 64 bits. -/
-theorem ptrAdd_imm_neg : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.const (-1)) 8 none) 0).1 =
+theorem ptrAdd_imm_neg : (selInstr Rules.opt none (.ptrAdd pq (.temp pt) (.const (-1)) 8 none) 0).1 =
     [.alu .add .b64 (tempReg pq) (tempReg pt) (.imm (BitVec.ofInt 64 (-8)))] := by decide +kernel
 
 /-- A constant offset at a scale `lea` lacks (`--p` over 12-byte
 elements): still one `add`, of `-12`. -/
-theorem ptrAdd_imm_scale12 : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.const (-1)) 12 none) 0).1 =
+theorem ptrAdd_imm_scale12 : (selInstr Rules.opt none (.ptrAdd pq (.temp pt) (.const (-1)) 12 none) 0).1 =
     [.alu .add .b64 (tempReg pq) (tempReg pt) (.imm (BitVec.ofInt 64 (-12)))] := by decide +kernel
 
 /-- A product that wraps at 64 bits and still needs more than 32:
 `0x2000000020000001 * 8` is `0x100000008` modulo `2 ^ 64`. -/
-theorem ptrAdd_imm_wrap : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.const 0x2000000020000001) 8 none) 0).1 =
+theorem ptrAdd_imm_wrap : (selInstr Rules.opt none (.ptrAdd pq (.temp pt) (.const 0x2000000020000001) 8 none) 0).1 =
     [.alu .add .b64 (tempReg pq) (tempReg pt) (.imm 0x100000008)] := by decide +kernel
 
 /-- A scale of 1, 2, 4 or 8: one `lea` with the offset as the index. -/
-theorem ptrAdd_lea : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.temp ot) 4 none) 0).1 =
+theorem ptrAdd_lea : (selInstr Rules.opt none (.ptrAdd pq (.temp pt) (.temp ot) 4 none) 0).1 =
     [.lea (tempReg pq) { base := .reg (tempReg pt), index := some (tempReg ot, .s4) }] := by decide +kernel
 
-theorem ptrAdd_lea_1 : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.temp ot) 1 none) 0).1 =
+theorem ptrAdd_lea_1 : (selInstr Rules.opt none (.ptrAdd pq (.temp pt) (.temp ot) 1 none) 0).1 =
     [.lea (tempReg pq) { base := .reg (tempReg pt), index := some (tempReg ot, .s1) }] := by decide +kernel
 
 /-- Another scale: `leaScale` rejects it, so the baseline. -/
-theorem ptrAdd_scale_other : (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.temp ot) 12 none) 0).1 =
+theorem ptrAdd_scale_other : (selInstr Rules.opt none (.ptrAdd pq (.temp pt) (.temp ot) 12 none) 0).1 =
     [.alu .imul .b64 (tmpReg 0) (tempReg ot) (.imm 12), .alu .add .b64 (tempReg pq) (tempReg pt) (.reg (tmpReg 0))] := by
   decide +kernel
 
@@ -582,7 +709,7 @@ theorem cmp_const_left_unsigned : (selExpr Rules.opt (.cmp .ge (.const 5) u32) 0
     [.setcc .b32 .be (tmpReg 0) (tempReg (⟨1⟩ : Temp (.int .b32 false))) (.imm 5)] := by decide +kernel
 
 /-- `lea` at every scale it has, and the baseline at others. -/
-def leaAt (sc : Nat) : List Mx.Instr := (selInstr Rules.opt (.ptrAdd pq (.temp pt) (.temp ot) sc none) 0).1
+def leaAt (sc : Nat) : List Mx.Instr := (selInstr Rules.opt none (.ptrAdd pq (.temp pt) (.temp ot) sc none) 0).1
 
 theorem ptrAdd_lea_scales :
     leaAt 1 = [.lea (tempReg pq) { base := .reg (tempReg pt), index := some (tempReg ot, .s1) }] ∧
@@ -641,8 +768,8 @@ def optB : Cfg.Block :=
 
 def optF : Cfg.Func :=
   { name := { name := "opt" }, sig := { params := [.cint, .ptr, .offset], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 1, size := 8, align := 8, volatile := [], type := slotTy 8 },
-      { id := 2, size := 8, align := 8, volatile := [], type := slotTy 8 }],
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }, { id := 1, size := 8, align := 8, type := slotTy 8 },
+      { id := 2, size := 8, align := 8, type := slotTy 8 }],
     params := [(0, .cint), (1, .ptr), (2, .offset)], entry := 0, blocks := [(0, optB)] }
 
 def optU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [optF] }
@@ -704,36 +831,36 @@ def ux32 : Temp (.int .b32 false) := ⟨22⟩
 def uy32 : Temp (.int .b32 false) := ⟨23⟩
 
 /-- A 32-bit copy: one 64-bit `mov` of the source's register. -/
-theorem set64_copy : (selInstr Rules.opt (.set x32 (.temp y32)) 0).1 =
+theorem set64_copy : (selInstr Rules.opt none (.set x32 (.temp y32)) 0).1 =
     [.mov .b64 (tempReg x32) (.reg (tempReg y32))] := by decide +kernel
 
 /-- The same at `-O0` (no optional rule): the baseline's 32-bit `mov`. -/
-theorem set64_copy_baseline : (selInstr [] (.set x32 (.temp y32)) 0).1 =
+theorem set64_copy_baseline : (selInstr [] none (.set x32 (.temp y32)) 0).1 =
     [.mov .b32 (tempReg x32) (.reg (tempReg y32))] := by decide +kernel
 
 /-- A same-width conversion, at each pair of signednesses: the 64-bit
 copy of the operand's register (`convCode` passes it through). -/
 theorem set64_conv :
-    (selInstr Rules.opt (.set ux32 (.conv (.temp y32))) 0).1 = [.mov .b64 (tempReg ux32) (.reg (tempReg y32))] ∧
-    (selInstr Rules.opt (.set x32 (.conv (.temp uy32))) 0).1 = [.mov .b64 (tempReg x32) (.reg (tempReg uy32))] ∧
-    (selInstr Rules.opt (.set x32 (.conv (.temp y32))) 0).1 = [.mov .b64 (tempReg x32) (.reg (tempReg y32))] ∧
-    (selInstr Rules.opt (.set ux32 (.conv (.temp uy32))) 0).1 =
+    (selInstr Rules.opt none (.set ux32 (.conv (.temp y32))) 0).1 = [.mov .b64 (tempReg ux32) (.reg (tempReg y32))] ∧
+    (selInstr Rules.opt none (.set x32 (.conv (.temp uy32))) 0).1 = [.mov .b64 (tempReg x32) (.reg (tempReg uy32))] ∧
+    (selInstr Rules.opt none (.set x32 (.conv (.temp y32))) 0).1 = [.mov .b64 (tempReg x32) (.reg (tempReg y32))] ∧
+    (selInstr Rules.opt none (.set ux32 (.conv (.temp uy32))) 0).1 =
       [.mov .b64 (tempReg ux32) (.reg (tempReg uy32))] := by decide +kernel
 
 /-- A computed value: its tile into a scratch register, then the 64-bit
 copy (the baseline: a 32-bit `mov`). -/
-theorem set64_computed : (selInstr Rules.opt (.set x32 (.bin .sub (.temp y32) (.temp y32))) 0).1 =
+theorem set64_computed : (selInstr Rules.opt none (.set x32 (.bin .sub (.temp y32) (.temp y32))) 0).1 =
     [.alu .sub .b32 (tmpReg 0) (tempReg y32) (.reg (tempReg y32)), .mov .b64 (tempReg x32) (.reg (tmpReg 0))] := by
   decide +kernel
 
 /-- A narrowing conversion of a 64-bit temporary: its register, copied at
 64 bits (the low 32 are the value). -/
-theorem set64_narrow : (selInstr Rules.opt (.set x32 (.conv (.temp (⟨24⟩ : Temp (.int .b64 true))))) 0).1 =
+theorem set64_narrow : (selInstr Rules.opt none (.set x32 (.conv (.temp (⟨24⟩ : Temp (.int .b64 true))))) 0).1 =
     [.mov .b64 (tempReg x32) (.reg (tempReg (⟨24⟩ : Temp (.int .b64 true))))] := by decide +kernel
 
 /-- A widening conversion of a `char`: the `movx` into a scratch register,
 then the 64-bit copy. -/
-theorem set64_widen : (selInstr Rules.opt (.set x32 (.conv (.temp (⟨25⟩ : Temp (.int .b8 true))))) 0).1 =
+theorem set64_widen : (selInstr Rules.opt none (.set x32 (.conv (.temp (⟨25⟩ : Temp (.int .b8 true))))) 0).1 =
     [.movx .sign .b8 (tmpReg 0) (.reg (tempReg (⟨25⟩ : Temp (.int .b8 true)))),
       .mov .b64 (tempReg x32) (.reg (tmpReg 0))] := by decide +kernel
 
@@ -741,33 +868,33 @@ theorem set64_widen : (selInstr Rules.opt (.set x32 (.conv (.temp (⟨25⟩ : Te
 tiles are immediates: the side condition (`setRegSide`) leaves them to
 the baseline's one 32-bit `mov` of the immediate. -/
 theorem set64_const :
-    (selInstr Rules.opt (.set x32 (.const 5)) 0).1 = [.mov .b32 (tempReg x32) (.imm 5)] ∧
-    (selInstr Rules.opt (.set x32 (.conv (.const (5 : BitVec 32) : Expr (.int .b32 false)))) 0).1 =
+    (selInstr Rules.opt none (.set x32 (.const 5)) 0).1 = [.mov .b32 (tempReg x32) (.imm 5)] ∧
+    (selInstr Rules.opt none (.set x32 (.conv (.const (5 : BitVec 32) : Expr (.int .b32 false)))) 0).1 =
       [.mov .b32 (tempReg x32) (.imm 5)] ∧
-    (selInstr Rules.opt (.set x32 (.conv (.const (5 : BitVec 64) : Expr (.int .b64 true)))) 0).1 =
+    (selInstr Rules.opt none (.set x32 (.conv (.const (5 : BitVec 64) : Expr (.int .b64 true)))) 0).1 =
       [.mov .b32 (tempReg x32) (.imm 5)] ∧
-    (selInstr Rules.opt (.set ux32 (.conv (.const (0x1234567800000005 : BitVec 64) : Expr (.int .b64 false)))) 0).1 =
+    (selInstr Rules.opt none (.set ux32 (.conv (.const (0x1234567800000005 : BitVec 64) : Expr (.int .b64 false)))) 0).1 =
       [.mov .b32 (tempReg ux32) (.imm 0x1234567800000005)] := by decide +kernel
 
 /-- `char` and `short` keep the baseline at `-O1`, at both destination
 signednesses, for a copy and for a same-width change of signedness (the
 scope of OPT.md's B1, 32-bit types only). -/
 theorem set64_narrow_types_baseline :
-    (selInstr Rules.opt (.set (⟨26⟩ : Temp (.int .b8 true)) (.conv (.temp (⟨27⟩ : Temp (.int .b8 false))))) 0).1 =
+    (selInstr Rules.opt none (.set (⟨26⟩ : Temp (.int .b8 true)) (.conv (.temp (⟨27⟩ : Temp (.int .b8 false))))) 0).1 =
       [.mov .b8 (tempReg (⟨26⟩ : Temp (.int .b8 true))) (.reg (tempReg (⟨27⟩ : Temp (.int .b8 false))))] ∧
-    (selInstr Rules.opt (.set (⟨28⟩ : Temp (.int .b16 false)) (.conv (.temp (⟨29⟩ : Temp (.int .b16 true))))) 0).1 =
+    (selInstr Rules.opt none (.set (⟨28⟩ : Temp (.int .b16 false)) (.conv (.temp (⟨29⟩ : Temp (.int .b16 true))))) 0).1 =
       [.mov .b16 (tempReg (⟨28⟩ : Temp (.int .b16 false))) (.reg (tempReg (⟨29⟩ : Temp (.int .b16 true))))] ∧
-    (selInstr Rules.opt (.set (⟨26⟩ : Temp (.int .b8 true)) (.temp (⟨30⟩ : Temp (.int .b8 true)))) 0).1 =
+    (selInstr Rules.opt none (.set (⟨26⟩ : Temp (.int .b8 true)) (.temp (⟨30⟩ : Temp (.int .b8 true)))) 0).1 =
       [.mov .b8 (tempReg (⟨26⟩ : Temp (.int .b8 true))) (.reg (tempReg (⟨30⟩ : Temp (.int .b8 true))))] ∧
-    (selInstr Rules.opt (.set (⟨28⟩ : Temp (.int .b16 false)) (.temp (⟨31⟩ : Temp (.int .b16 false)))) 0).1 =
+    (selInstr Rules.opt none (.set (⟨28⟩ : Temp (.int .b16 false)) (.temp (⟨31⟩ : Temp (.int .b16 false)))) 0).1 =
       [.mov .b16 (tempReg (⟨28⟩ : Temp (.int .b16 false))) (.reg (tempReg (⟨31⟩ : Temp (.int .b16 false))))] ∧
-    (selInstr Rules.opt (.set (⟨32⟩ : Temp (.int .b8 false)) (.conv (.temp (⟨33⟩ : Temp (.int .b8 true))))) 0).1 =
+    (selInstr Rules.opt none (.set (⟨32⟩ : Temp (.int .b8 false)) (.conv (.temp (⟨33⟩ : Temp (.int .b8 true))))) 0).1 =
       [.mov .b8 (tempReg (⟨32⟩ : Temp (.int .b8 false))) (.reg (tempReg (⟨33⟩ : Temp (.int .b8 true))))] ∧
-    (selInstr Rules.opt (.set (⟨32⟩ : Temp (.int .b8 false)) (.temp (⟨34⟩ : Temp (.int .b8 false)))) 0).1 =
+    (selInstr Rules.opt none (.set (⟨32⟩ : Temp (.int .b8 false)) (.temp (⟨34⟩ : Temp (.int .b8 false)))) 0).1 =
       [.mov .b8 (tempReg (⟨32⟩ : Temp (.int .b8 false))) (.reg (tempReg (⟨34⟩ : Temp (.int .b8 false))))] ∧
-    (selInstr Rules.opt (.set (⟨35⟩ : Temp (.int .b16 true)) (.conv (.temp (⟨36⟩ : Temp (.int .b16 false))))) 0).1 =
+    (selInstr Rules.opt none (.set (⟨35⟩ : Temp (.int .b16 true)) (.conv (.temp (⟨36⟩ : Temp (.int .b16 false))))) 0).1 =
       [.mov .b16 (tempReg (⟨35⟩ : Temp (.int .b16 true))) (.reg (tempReg (⟨36⟩ : Temp (.int .b16 false))))] ∧
-    (selInstr Rules.opt (.set (⟨35⟩ : Temp (.int .b16 true)) (.temp (⟨37⟩ : Temp (.int .b16 true)))) 0).1 =
+    (selInstr Rules.opt none (.set (⟨35⟩ : Temp (.int .b16 true)) (.temp (⟨37⟩ : Temp (.int .b16 true)))) 0).1 =
       [.mov .b16 (tempReg (⟨35⟩ : Temp (.int .b16 true))) (.reg (tempReg (⟨37⟩ : Temp (.int .b16 true))))] := by
   decide +kernel
 
@@ -820,7 +947,7 @@ theorem nested_swaps : selExpr Rules.opt (.cmp .lt (.const 1) (.bin .add (.const
       .setcc .b32 .g (tmpReg 1) (tmpReg 0) (.imm 1)], .reg (tmpReg 1), 2) := by decide +kernel
 
 /-- Without the optional rules, the baseline: the constant in a register. -/
-theorem ptrAdd_imm_baseline : (selInstr [] (.ptrAdd pt (.temp pt) (.const 3) 4 none) 0).1 =
+theorem ptrAdd_imm_baseline : (selInstr [] none (.ptrAdd pt (.temp pt) (.const 3) 4 none) 0).1 =
     [.mov .b64 (tmpReg 0) (.imm 3), .alu .imul .b64 (tmpReg 1) (tmpReg 0) (.imm 4),
       .alu .add .b64 (tempReg pt) (tempReg pt) (.reg (tmpReg 1))] := by decide +kernel
 
@@ -847,7 +974,7 @@ def allB : Cfg.Block :=
 
 def allF : Cfg.Func :=
   { name := { name := "all" }, sig := { params := [.cint, .ptr], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 1, size := 4, align := 4, volatile := [], type := slotTy 4 }, { id := 2, size := 8, align := 8, volatile := [], type := slotTy 8 }],
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }, { id := 1, size := 4, align := 4, type := slotTy 4 }, { id := 2, size := 8, align := 8, type := slotTy 8 }],
     params := [(0, .cint), (2, .ptr)], entry := 1,
     blocks := [(0, allB), (1, { params := [], body := [], term := .jump ⟨0, [⟨.cint, .temp (ti 1)⟩]⟩ }),
       (2, { params := [], body := [], term := .ret (some ⟨.cint, .temp (ti 1)⟩) }),
@@ -886,7 +1013,7 @@ condition's `setcc`) and block 1's instruction (the addition) both write
 scratch registers. -/
 def twoF : Cfg.Func :=
   { name := { name := "two" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain)],
             term := .branch (.cmp .lt (.temp (ti 0)) (.const 3)) ⟨1, []⟩ ⟨1, []⟩ }),
@@ -904,7 +1031,7 @@ argument) and a jump (its edge argument), each followed by another tile
 that writes scratch. -/
 def callJumpF : Cfg.Func :=
   { name := { name := "cj" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [],
             body := [.op (.load (ti 0) (.slot 0) 4 .plain),
@@ -925,7 +1052,7 @@ scratch register), and block 2, after it in block order, writes scratch
 too. -/
 def retF : Cfg.Func :=
   { name := { name := "r" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain)],
             term := .branch (.temp (ti 0)) ⟨1, []⟩ ⟨2, []⟩ }),
@@ -941,7 +1068,7 @@ argument is moved into a scratch register, and block 2, the false
 edge's target, writes scratch too. -/
 def branchF : Cfg.Func :=
   { name := { name := "b" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, volatile := [], type := slotTy 4 }], params := [(0, .cint)], entry := 0,
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
     blocks := [
       (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain)],
             term := .branch (.temp (ti 0)) ⟨1, [⟨.cint, .const 1⟩]⟩ ⟨2, [⟨.cint, .const 2⟩]⟩ }),
@@ -957,13 +1084,13 @@ chunk, then five 1-byte chunks, each through its own scratch register),
 then another addition. -/
 def copyF : Cfg.Func :=
   { name := { name := "c" }, sig := { params := [.ptr, .ptr], ret := some .cint },
-    slots := [{ id := 0, size := 8, align := 8, volatile := [], type := slotTy 8 }, { id := 1, size := 8, align := 8, volatile := [], type := slotTy 8 }],
+    slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 }, { id := 1, size := 8, align := 8, type := slotTy 8 }],
     params := [(0, .ptr), (1, .ptr)], entry := 0,
     blocks := [
       (0, { params := [],
             body := [.op (.load pt (.slot 0) 8 .plain), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8 .plain),
               .op (.set (ti 2) (.bin .add (.temp (ti 0)) (.const 2))),
-              .op (.copy (.temp pt) (.temp ⟨8⟩) 13), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+              .op (.copy (.temp pt) (.temp ⟨8⟩) 13 []), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
             term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
 
 #guard (scratchDefs (selFunc [] copyF)).length = 8
@@ -984,11 +1111,30 @@ open Lean in
     unless has code impl && !has code spec do
       throwError "the compiled {caller} does not call {impl}only:\n{code}"
 
+/-- A structure assignment's copy with padding offsets 1 and 12: after
+the pieces, byte stores of 0 at those offsets from the register that
+holds the destination (the last piece's base), and no further scratch;
+the destination temporary stays live past it. -/
+def copyPadF : Cfg.Func :=
+  { copyF with
+    blocks := [
+      (0, { params := [],
+            body := [.op (.load pt (.slot 0) 8 .plain), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8 .plain),
+              .op (.copy (.temp pt) (.temp ⟨8⟩) 13 [1, 12]), .op (.load (ti 1) (.temp pt) 4 .plain)],
+            term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
+
+#guard (scratchDefs (selFunc [] copyPadF)).Nodup
+#guard (scratchDefs (selFunc [] copyPadF)).length = (scratchDefs (selFunc [] copyF)).length - 2
+#guard match (selInstr [] none (.copy (.temp pt) (.temp ⟨8⟩) 13 [1, 12]) 0).1.reverse with
+  | .store .b8 a2 (.imm 0) :: .store .b8 a1 (.imm 0) :: .store .b8 a0 (.reg _) :: _ =>
+    a2.disp == 12 && a1.disp == 1 && a2.base == a0.base && a1.base == a0.base && a2.index.isNone && a1.index.isNone
+  | _ => false
+
 /-- The new entry block's label is above all of `allF`'s. -/
 theorem all_entry : (selFunc [] allF).entry = 4 := by decide +kernel
 
 theorem call_args_signedness :
-    (selInstr [] (.call none (.direct { name := "f" }) { params := [.int .b8 true, .int .b8 false], ret := none }
+    (selInstr [] none (.call none (.direct { name := "f" }) { params := [.int .b8 true, .int .b8 false], ret := none }
       [⟨.int .b8 true, .temp ⟨0⟩⟩, ⟨.int .b8 false, .temp ⟨1⟩⟩]) 0).1.getLast? =
     some (.call { name := "f" } [⟨.b8, true, tempReg (⟨0⟩ : Temp (.int .b8 true)), false⟩, ⟨.b8, false, tempReg (⟨1⟩ : Temp (.int .b8 false)), false⟩]
       none) := by decide +kernel
@@ -998,11 +1144,11 @@ result's width, so the machine's return still matches the C one, and
 selects no result move: the call is the last instruction, directly and
 through a pointer. -/
 theorem call_discarded_keeps_width :
-    (selInstr [] (.call none (.direct { name := "f" }) { params := [], ret := some .cint } []) 0).1.getLast? =
+    (selInstr [] none (.call none (.direct { name := "f" }) { params := [], ret := some .cint } []) 0).1.getLast? =
       some (.call { name := "f" } [] (some (.b32, false, none))) := by decide +kernel
 
 theorem callInd_discarded_keeps_width :
-    (selInstr [] (.call none (.indirect (.temp pt)) { params := [], ret := some .cint } []) 0).1.getLast? =
+    (selInstr [] none (.call none (.indirect (.temp pt)) { params := [], ret := some .cint } []) 0).1.getLast? =
       some (.callInd (tempReg pt) [] (some (.b32, false, none))) := by decide +kernel
 
 theorem regs_disjoint : tempReg (⟨0⟩ : Temp .cint) ≠ tempReg (⟨0⟩ : Temp .ptr) ∧
@@ -1016,7 +1162,7 @@ def dummyF : Mx.Func :=
 def dummyFL : FlatLayout := { symAddr := fun _ => none, frame := fun _ => none, stackLo := 0, top := 0, vols := [] }
 
 def dummyAct (ρ : Regs) : Act :=
-  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
+  { unit := 0, fn := dummyF, base := 0, frame := { size := 0, outArea := 0, slotOff := fun _ => none }, outSP := 0, regs := ρ,
     heap := [] }
 
 /-- Run straight-line code from registers `ρ` (no memory access). -/
@@ -1034,7 +1180,7 @@ def od : Temp .offset := ⟨2⟩
 /-- `(a - b) / scale` by the tile, with `a`, `b` in their registers. -/
 def ptrDiffRun (a b : BitVec 64) (scale : Nat) : Option (BitVec 64) :=
   (runCode (fun r => if r = tempReg ptA then a else if r = tempReg ptB then b else 0)
-    ((selInstr [] (.ptrDiff od (.temp ptA) (.temp ptB) scale) 0).1)).map (· (tempReg od))
+    ((selInstr [] none (.ptrDiff od (.temp ptA) (.temp ptB) scale) 0).1)).map (· (tempReg od))
 
 /-- The distance is from the second operand to the first. -/
 theorem ptrDiff_tile_pos : ptrDiffRun 0x1008 0x1000 4 = some 2 := by decide +kernel

@@ -69,14 +69,14 @@ def intPtrTy : QualType := .mk (.pointer (.mk (.int .int) {} none)) {} none
 
 /-- The local pointer `p` (slot 0), read. -/
 def readP : Ast.Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false) intPtrTy .rvalue pos0
+  .mk (.conv .lvalue (.mk (.var (.local "p")) intPtrTy .lvalue pos0) false false []) intPtrTy .rvalue pos0
 
 def ctxP : Lower.ECtx := { T := Target.x86_64_linux, P := default, slotOf := fun x => if x = "p" then some 0 else none }
 
 def qt (k : IntKind) : QualType := .mk (.int k) {} none
 def boolTy : QualType := qt .bool
 def cst (z : Int) (k : IntKind := .int) : Ast.Expr := .mk (.intConst z) (qt k) .rvalue pos0
-def toBoolOf (e : Ast.Expr) : Ast.Expr := .mk (.conv .toBool e false false) boolTy .rvalue pos0
+def toBoolOf (e : Ast.Expr) : Ast.Expr := .mk (.conv .toBool e false false []) boolTy .rvalue pos0
 
 /-- Run the lowered code of `e` (its `set`s; anything else fails) and
 read its result, with `p` (slot 0) holding the address of block 5 and a
@@ -88,7 +88,7 @@ def lowVal (e : Ast.Expr) (truth : Int := 1) : Option (Sty × C.Val) :=
     let run := st.out.toList.foldlM (init := Cfg.Temps.init) fun ρ s =>
       match s with
       | .instr (.set (t := t') d v) => (v.eval G ρ).map fun w => ρ.set ⟨t', d⟩ w
-      | .instr (.load (t := t') d _ _ _) => some (ρ.set ⟨t', d⟩ (.ptr (.blk 7 0)))
+      | .instr (.load (t := t') d _ _ _) => some (ρ.set ⟨t', d⟩ (.ptr (.blk 7 0 .whole)))
       | .instr (.ptrTruth d _) => some (ρ.set ⟨.cint, d⟩ (.int truth))
       | _ => none
     run.bind fun ρ => (x.eval G ρ).map fun v => (t, v)
@@ -132,8 +132,8 @@ def tyY : Typed.Ctx := { P := default, vars := [] }
 
 theorem bool_typed : True := by
   run_tac expectEq (Typed.expr tyY (toBoolOf (cst 3))) true
-  run_tac expectEq (Typed.expr tyY (.mk (.conv .toBool (cst 3) false false) (qt .int) .rvalue pos0)) false
-  run_tac expectEq (Typed.expr tyY (.mk (.conv .assign (cst 3) false false) boolTy .rvalue pos0)) false
+  run_tac expectEq (Typed.expr tyY (.mk (.conv .toBool (cst 3) false false []) (qt .int) .rvalue pos0)) false
+  run_tac expectEq (Typed.expr tyY (.mk (.conv .assign (cst 3) false false []) boolTy .rvalue pos0)) false
   run_tac expectEq (Typed.arithOk (Typed.kindOf .bool) (some (.int .bool))) false
   run_tac expectEq (Typed.arithOk (Typed.kindOf .uchar) (some (.int .uchar))) true
   trivial

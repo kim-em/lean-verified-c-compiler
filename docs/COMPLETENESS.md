@@ -51,10 +51,11 @@ and totality owes it.
 | 3a | `Compile/Lower.lean`, `Lower.unit` (after row 3) | `.internal "lower"` from the lowering's own failure branches: `liftOpt` for a slot (local) or kept global with no object size, a parameter type or definition signature outside the lowering's (`styOf?`, `sigOf?`), and a kept global with a volatile part; and `fail` for malformed input outside its scope (an operand of an unexpected type, a `goto` to a missing label, a `continue` outside a loop, an expression or statement it does not lower) | proved unreachable | `Lower.unit_ok` (`Proof/Lower/Total.lean`), from `Frontend.TypedAt` and no kept global of a volatile part (`Frontend.Bounds.checkGlobal`), through `Lower.total` (lane A), whose premises (`InSlice`, `Bounds`, `Names`, `Typed`, `Scoped`) are the totality premises |
 | 4 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the unit fails emission's `unitChecks` | proved unreachable | `unitChecks_of_lower` (`Proof/Emit/TotalUnit.lean`) for the selected unit, against the sections emission gives the prepared unit (`X64.emitUnit o (X64.prepare m) X64.place`), placeable by `Placeable.emitUnit_placeable'`; then `Destruct.unitChecks_prepare` carries the checks across register allocation and SSA destruction, for those fixed sections, to the prepared unit that `emit` checks: `Main.total_intake` |
 | 5 | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when the asm library's `Program.check` reports a structural problem (`emit`'s first check; the code-model check, `X86Asm.Program.checkCodeModel`, is not run: docs/design/COMPILER-ARCH.md, section 3.5) | proved unreachable | emission's totality (`Emit.total'`, `Proof/Emit/TotalText.lean`), from the checker's specification `CheckSpec` (`Proof.Emit.checkSpec`, `Proof/Asm/CheckSpec.lean`) and the residual facts `emitResidual hok hn` gives, from the prepared machine unit's well-formedness (`hok : Mx.Unit.Ok`) and `NamesOk'` (its hypothesis hn) |
-| 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions, checked after rows 5 and 4 pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
+| 5a | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when `nodupB` finds a name twice among the emitted definitions, checked after rows 5, 4 and 5b pass | proved unreachable, and defensive: the definitions are among the asm program's symbols (`emitUnit_defNames`), so `Program.check` (row 5) reports a duplicate definition first | emission's totality (`Emit.total'`): the names are distinct under `NamesOk` (`emitUnit_defNames`, from `emitUnit_symbolsNodup`) |
+| 5b | `Backend/X64/Emit.lean`, `emit` | `.internal "emit"` when a section has a label of a common symbol (`commLabelFree`), checked after rows 5 and 4 pass | proved unreachable | emission's totality (`Emit.total'`): under `NamesOk` a label of a name that is not a local label's is a symbol defined at it, and a common global's symbol is defined as a common one, named once (`emitUnit_commLabelFree`, `Proof/Emit/TotalText.lean`) |
 | 6 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the unit lacks `Frontend.Typed` or `Proof.Progress.Scoped` | proved unreachable | the totality premise: `WellTyped` with `InSlice` implies both (`Proof.WellTyped.typed_of`, `scoped_of_wt`; `total_of_passes`, hypothesis `intake`; lane A's lowering also checks `Typed`) |
 | 7 | `Compile/Pipeline.lean`, `checkLowered` | `.internal "pipeline"` when the lowered unit is not `Lc.Ok` | proved unreachable | `Lower.total` (lane A) gives `Lc.Ok` of the lowering |
-| 8 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `checkLinearised x64`: `.internal "pipeline"` when the middle end's output (`middleAt o lc`, the unit of `Opt.run o (ssa (linearise lc))`) fails x86-64's premise `x64.ready`, which is `ShapeExtra.check` (`x64_ready`; lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`) and through the schedule by `Proof.Opt.middleAt_x64` (from each scheduled pass's `X64Keeps`): `Main.lin_checks_of_slice`, which `Main.compile_total` uses |
+| 8 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes | `checkLinearised x64`: `.internal "pipeline"` when the middle end's output (`middleAt o lc`, the prune of the unit of `Opt.run o (middle lc)`) fails x86-64's premise `x64.ready`, which is `ShapeExtra.check` (`x64_ready`; lane D) | proved unreachable | `lin_checks_of_lower` (`Proof/Lower/LinChecks.lean`) for the linearised unit, kept by construction (`Proof.Ssa.ssa_shapeExtra`) and through the schedule by `Proof.Opt.middleAt_x64` (from each scheduled pass's `X64Keeps`): `Main.lin_checks_of_slice`, which `Main.compile_total` uses |
 | 9 | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes and once `x64.ready` (row 8) has succeeded | `.internal "pipeline"` when the middle end's output (`middleAt o lc`) fails `progExtra` (lane C's `Bridge.ProgOk` beyond `Cfg.Ok`: slots of positive size, calls agreeing with their signatures, returned values of the result type; and the x86-64 frame's restriction, slots of an alignment dividing 16, which emission's frame layout needs, `FrameLayout.WF`, and `Opt.X64Keeps` carries through the passes) | proved unreachable | `lin_checks_of_lower`: the calls and returns from `Lc.Ok`'s `Stmt.check` through linearisation, the slot sizes from the lowering, the slot alignments, positive and dividing 16, from `Typed.func`'s facts on each parameter and local that gets a slot (`var_facts`, `Proof/Lower/LinChecks.lean`) and then `CStep.localAlign_ok` (lanes A, B); kept by construction (`Proof.Ssa.ssa_progExtra`) and through the schedule by `Proof.Opt.middleAt_x64`: `Main.lin_checks_of_slice` |
 | 9a | `Compile/Pipeline.lean`, `checkLinearised`, after the middle end's passes and the second prune (`Cfg.prune`), once rows 8 and 9 have succeeded | `.internal "pipeline"` when the pruned output fails the dynamic slots' discipline, `IR.Cfg.DynOk.checkUnit` (milestone 9, docs/design/VLA.md section 4.3: frees and returns' `first` in LIFO order, `alloca` only at an empty stack, one site per dynamic slot, uses only while live, one stack per block) | proved unreachable | on the x86-64 path, `ShapeExtra` (row 8) admits no dynamic form (`hasDyn_of_funcExtra`), so every function takes the checker's static fast path: `checkUnit_of_shapeExtra` (`Compile/Pipeline.lean`), which `checkLinearised_ok` uses. A back end whose premise admits dynamic forms owes `Cfg.DynOk` of the pruned unit; `DynOk.checkUnit` decides it of a `Cfg.Ok` unit whose dynamic functions have every block reachable (`DynOk.checkUnit_iff`), which the prune establishes (`Proof.Prune.checkUnit_prune_iff`) |
 
@@ -293,6 +294,110 @@ A rejection (rows 1 and 2) is reported with its reasons and exit status
 status 1. Every unit of `tests/intake/accept` and of the fixtures
 compiles; no internal error occurs across the test suite.
 
+**Refused: the address of a function with external linkage in a PIC
+compile** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-pic]`;
+docs/design/CODE-MODELS.md §10; it is a conservative scan of the
+elaborated function bodies and the flattened static initialisers, not of
+the output: `(void)ext;` is refused though lowering emits no address of
+`ext`, and a static initialiser's condition that the frontend folds is in
+neither, so `static F p = ext ? impl : 0;` and `(&ext != 0) ? impl : 0`
+are admitted, with no reference to `ext` in the output, #862; so is
+`&ext ? impl : 0` since fn-ptr F3b-i: the slice admits `&ext` in the
+retained condition, and the scan sees only `impl`). Under `-fpic` or `-fPIC` (and so in a
+`-shared` link of C sources), a unit that forms the address of a
+function with external linkage, defined in it or only declared, is
+refused: `int (*f)(int) = inc;`, `g = inc;`, `int (*const t[1])(int) =
+{inc};`. A `-shared` library binds its references to its exports
+locally (`-Bsymbolic-functions`), so a non-PIE consumer's canonical PLT
+address of the same function could compare unequal to it (C17 6.5.9p6).
+A direct call `inc(0)` and a `static` function's address are accepted,
+and so is every PIE compile (`-fPIE`, or the host compiler's default where that is PIE) and every non-PIC one (but see the non-PIE link's refusal below). `--emit-c-unit`
+and the reconstruction of `--check-image --c-unit` apply the same
+refusal. It is a driver
+refusal, not one of the compiler Theorem 1 covers, which accepts the
+unit under every code model. The fix needs the GOT slice (`pic`),
+which reaches exports through the GOT (and, for an address word in
+static data, a loader write the model checks), and with it a decision on symbol
+identity: under D1 (CODE-MODELS §10) a locally bound call and a
+preemptible GOT lookup could select different definitions, where the
+source's one external binding of the name (C17 6.2.2p2, 6.9p5) denotes
+one function, and two pointers to it compare equal (6.5.9p6).
+
+**Refused: in a non-PIE link, the address of a function no lean-cc unit
+of the link defines (a shared library's, or another compiler's object's)** (fn-ptr F3a, `Driver.FnAddr`, `[driver.fn-addr-nopie]`;
+docs/design/CODE-MODELS.md §2; the fix is #859). A non-PIE link
+resolves our PC-relative reference in a body to a PLT stub of the
+executable's, and a PLT stub is not the function's canonical address
+unless `ld` made it so: a shared library's own GOT can give it another,
+and the two compare unequal (C17 6.5.9p6; measured, a GCC library's
+`grab()` storing its `inc`'s address). An address word in our data
+(`static F p = f;` alone), with no canonical PLT entry, the link can
+instead leave to the loader, which resolves it to the library's own
+address, where the model, whose block for the function is at the PLT
+entry, has none. Both are refused, by the link: a dynamically linked
+non-PIE executable is refused for the address, in a body or an address
+word, of a function a kept lean-cc C unit only declares and no kept
+lean-cc unit of the link defines with external linkage (a definition in
+an object another compiler made does not count: the check reads the
+lean-cc units' sources; an inline definition alone, C17 6.7.4p7, emits
+no symbol and does not count either). The delivery link's check refuses
+it, `--check-image` of a dynamically linked `ET_EXEC` without `DF_1_PIE`
+too (a PIE GNU ld linked at a fixed address gets its own diagnostic),
+and so does the driver's own `-z lazy` link, which skips the
+linked-image comparison (the common-symbol gate still runs), over the
+units compiled in the invocation and the recorded units it replays, a
+definition counting only from a unit known to be in the image and only
+where the image binds the name in the executable (its dynamic symbol
+table does not hold the name, or its `--wrap` name, undefined: a
+partial link can keep a unit's note and drop its code), so that where
+no readable map settles an occurrence it may refuse a link that would
+pass, or where the only unit defining the function is a recorded one
+whose replay fails (an image with no dynamic segment, a static link, is
+not judged). The address of a function a lean-cc unit of the
+link defines with external linkage, and a direct call, are accepted
+under `-fno-pie` and `-fPIE` alike: neither compile refuses it (a PIC
+compile still does, above), since a `-fno-pie` compile emits, for the same elaborated unit, the code a
+`-fPIE` one does and cannot know what its link defines.
+Compiling as a PIE is no workaround for a shared library's function
+(`putchar`): a PIE takes that address through the GOT too, and `ld`
+refuses our `lea putchar(%rip)` (CODE-MODELS §2) where the output has
+that relocation (a discarded `(void)putchar;` emits none, so `ld`
+accepts it, and a `-fPIE -c` compile of it succeeds; its checked link
+still refuses a used declaration whose function the image does not
+hold, `Open.declsFit`, unless the unit also calls it), so the refusal's PIE
+advice is for a function another compiler's object of the executable
+defines, with every input compiled to allow a PIE (a `-fno-pie` object
+of another compiler's with an absolute relocation is rebuilt `-fPIE` or
+`-fPIC` first).
+For an address taken in a body, the fix takes
+it through the GOT, as GCC does in a PIE or PIC compile (`movq
+inc@GOTPCREL(%rip)` under `-fPIE`; under `-fno-pie` GCC instead writes
+the absolute `movl $inc`, and the link makes the executable's PLT entry
+the canonical address, which fa-grab's gcc control relies on), which
+needs the GOT slice (`pic`) and the canonical-address identity. An
+address word in our data (`static F p = putchar;`) forms no address in
+an instruction, so GOT loads leave it, and its dynamic relocation, as
+they are: it also needs the loader's write to it modelled and checked.
+
+**Failing at the link or the image check: the address of a shared
+library's function in a PIE** (fn-ptr F3a; docs/design/CODE-MODELS.md
+§2). The compile cannot tell a shared library's function from one
+another unit of the executable defines, so it accepts `int (*p)(int) =
+putchar;` in a PIE compile. In a function body, the PC-relative
+reference cannot be linked into a PIE: `ld` refuses it ("relocation
+R_X86_64_PC32 against symbol ... can not be used when making a PIE
+object"), and lean-cc passes that error on. As an address word in our
+data (`static int (*p)(int) = putchar;`), what happens depends on what
+the link makes of the function. When the link gives it no address in
+the image, the model's link has no definition of it
+(`LinkError.undefinedRef`): the word alone. When the loader writes the
+word (a dynamic relocation, as when a direct call gave the function a
+PLT entry), the check refuses that. A body's reference needs the GOT
+slice (`pic`), which reaches such functions through the GOT; an address
+word in our data, `static F p = putchar;`, needs the loader to write an
+image word as well, a decision on initialiser relocations that
+CODE-MODELS §10 leaves separate (tests/run.sh, the `fa-dso` tests).
+
 **Refused by the link check: common definitions with a volatile part**
 (#979). `Driver.CLinkCheck.commonsOKB` (with `volPartB`) checks a
 sufficient condition for `C.Linked.WF.commons`: links it refuses, such
@@ -300,6 +405,92 @@ as two common `volatile int c;`, may satisfy it. Tests:
 `link_commons_vol`, `link_common_vol_alone` in
 `tests/lean/StructsTests.lean`. #979 records the exact comparison that
 would lift the limit.
+
+**Refused: the completeness limits of pointers to volatile** (#1190
+(a); docs/C-SEMANTICS.md, *What the intake admits*, `volatile-pointers`).
+Pointers to volatile objects are admitted, but these forms around them
+are refused by the intake (`Slice.check`, row 1, or `Typed`, row 3):
+* a read-modify-write of the volatile lvalue at the end of the chain
+  (`*p += 1`, `(*p)++`), as of every volatile lvalue (#1346;
+  `vol_ptr_rmw_refused`); an ordinary pointer slot on the way, as `*pp`
+  of `volatile int **pp`, is updated as any pointer object (`(*pp)++`);
+* a conversion of one to an integer (`slice.conv`;
+  `vol_decay_conv_refused`), and of a nonzero integer to one
+  (`(volatile int *)16`, refused by `Slice.check` though `Typed` admits
+  it);
+* an array of them as a standalone object (`volatile int *a[2]`), and
+  the designator or decay of one that is a member (`s.p` of `struct S
+  { volatile int *p[2]; } s`), though such a member is stored, copied and
+  initialised with its aggregate; a pointer to an array of volatile
+  integers, `volatile int (*p)[2]`, is admitted;
+* a `__builtin_memcpy` operand that is one, at any depth
+  (`Slice.checkMemcpyPtr`), checked before the operand's conversion to
+  the builtin's parameter type. So the destination `(void *)vp` and the
+  source `(const void *)vp` are refused, but the source `(void *)vp` (or
+  `(void *)vpp`) is admitted: its implicit conversion to `const void *`
+  is the outer one checked. With a positive count, valid,
+  non-overlapping buffers and an ordinary writable destination, the
+  admitted form agrees with C17 both ways in the storage the semantics
+  tracks (`vol_ptr_memcpy`; `SemTestsMemcpy.memcpy_volPtr_plain_defined`,
+  `memcpy_volPtr_volatile_ub`); for foreign static storage see
+  docs/C-SEMANTICS.md, `c17-60`;
+* an overflow builtin storing through one (`Slice.checkBuiltinTy`;
+  `Typed.ovfTargetOk` is strict);
+* a pointer to a pointer to a function with one in its signature,
+  `int (**)(volatile int *)` (`slice.type`): `Typed` alone admits it,
+  but the intake's value view `Slice.QualType.sliceP?` takes the strict
+  branch for it, as for a callback in a function pointer's signature,
+  whose own signature stays strict;
+* in a function with a variably modified type, a parameter of this type,
+  an automatic local initialised with one, or a value of it used, stored or cast
+  (a discarded `(volatile void *)p` included): under `vla` a function's
+  signatures and every value view are checked at `vol := false` (c-2c's
+  design), so it is refused at every flag, while its plain twin is typed
+  at `vla := true`. Lifting
+  this means typing the `vla` path at `vol` (`Typed.func`'s `vla`
+  clause, `usedDeclsOk`, volatile views of the variably modified types),
+  measured at 45 trusted lines or more;
+* an explicit alignment other than the pointer's own (`_Alignas(16)`,
+  `aligned(32)`; `slice.align`; `vol_ptr_align`).
+Tests: `vol_ptr_rmw_refused`, `vol_decay_conv_refused`, `vol_ptr_memcpy`,
+`vol_ptr_align` and `vol_ptr_limits_refused` in
+`tests/lean/VolFlipTests.lean`. #1370 tracks lifting them.
+
+**Refused: a `const` common definition** (#1077,
+`slice.const-common`). `Slice.checkGlobal` refuses a common definition
+(a tentative definition under `-fcommon` or the `common` attribute,
+`GlobalVar.isCommonDef`) whose type is `const`, as
+`const int x __attribute__((common));`. Without the refusal its lowered
+read-only flag would be a declaration's (the object may be a foreign
+read-only definition's), while
+the symbol's startup block, its own or another unit's definition's, may
+have bits the startup-block model (`C.Block.WritableAt`) lets a store
+change (a type `constCovered` does not accept in the defining unit, which
+may differ from the common's unit). In C such a store, through a
+non-`const` lvalue, is undefined (C17 6.7.3p6); the model's type walk
+cannot establish the full `const` coverage that would say so. The
+lowering keeps the same refusal (`Lower.constCommonCheck`,
+`lower.const-common`) as a guard. GCC's default is `-fno-common` (since
+GCC 10). Test: `tests/intake/reject/const-common.c`.
+
+**Refused by the linked-image check: a foreign override of a common of
+ours** (#1077, `ImageCommons.overrideProblems`, reported as
+`commonProvider`). A link whose model resolves a name one of our units
+leaves common to a regular definition in a foreign component the link
+selects (an object `lean-cc` did not compile, or an archive member the
+link extracts) is refused. A library member the link does not select
+takes no part, and shared objects fall under the dynamic restrictions.
+The statements read the source as the link resolves it (`Main.srcAt`),
+in which such a common is a declaration, and the interface the driver
+passes is that of the units with no common overridden. Lifting the
+limit needs both the C-link gate and the interface to read the
+overridden set computed from the checked link. WinQuake has none, in the
+reference link checked (the tracker row's 66 sources with `chase-unit.c`
+and `glue.c`, GCC 11.5 `-O1 -std=gnu17 -fcommon`, GNU ld 2.41, `-lm`):
+none of its 608 common names has a global definition in glibc 2.34's
+`libc.so.6`, `libm.so.6` or `libc_nonshared.a`, in `libgcc.a`, or in the
+startup objects (glibc's `crt1`, `crti`, `crtn`; GCC's `crtbegin`,
+`crtend`).
 
 **Refused: a unit with two different explicit visibilities** (#245,
 `Driver.VisAttr`). Refused: a unit whose visibility attributes (GNU
@@ -357,6 +548,16 @@ definition there it passes admission, emits no hidden reference, and
 this check does not apply. Workaround: give the definition the same hidden visibility
 (`visibility("hidden")` or `-fvisibility=hidden` in its checked unit),
 or drop the attribute from the declaration.
+
+**Known defect: a system-header definition named only by a retained
+typed initialiser** (#989). `Slice.prune` reaches definitions through
+the flattened initialisers, so it drops a system header's definition
+that only a typed initialiser names after the frontend folded its
+condition away: `static int *p = &fromheader ? &impl : 0;`, and since
+fn-ptr F3a `static F p = fromheader ? impl : 0;` with a header-defined
+function `fromheader`. The frontend's check after pruning then reports
+the unknown symbol, and the driver reports it as a bug of lean-cc: the
+unit is refused loudly, with no output.
 
 **Refused: a hidden reference only in an unused definition of a system
 header** (#245, `Driver.prunedHiddenRef`, round 9 of PR #469). The
@@ -554,27 +755,32 @@ above; lifting the position restrictions also needs the frontend to
 agree with GCC on which entity an attribute applies to (a type-position
 one to none).
 
-**Temporarily refused: three GNU folds the frontend gets wrong (#980).**
+**Temporarily refused: two GNU folds the frontend gets wrong (#980).**
 Until lean-c-frontend fixes them, the driver refuses on the source path
 (`--compile-frozen` has no tokens to scan), by a scan of the
 preprocessed tokens (`Driver/GnuFold.lean`, system headers included; its
 docstring gives the exact shapes):
 GNU `__alignof__` of an expression that may designate a function declared
 `aligned` above 1 (`driver.alignof-function`); GNU `__alignof__` of an
-indirection through a cast of an assignment's result
-(`driver.alignof-assign`); and a statement expression whose last block
-item is a declaration GCC skips, after an expression statement, in the
-operand of `sizeof`, an alignof, `typeof` or `_Generic`
-(`driver.stmt-expr-decl`). The pinned frontend folds each to a value
-other than GCC's (docs/TRUST.md). The scans also refuse some neighbours
-whose value is right, which they cannot tell apart without types and
-scopes (`*(F *)g` with a function typedef `F`, `*(long *)(p = q)`,
-`({ (void)1; typedef int T; })`; the module docstring lists them). TODO: lifted with
-the pin of each fix. Also refused so, from issue #997: a statement
-expression that ends in a GNU attribute statement after an expression
-statement, in the same operands (`sizeof (({ 1L;
-__attribute__((fallthrough)); }))` is 8 in the pinned frontend, GCC 1;
-`driver.stmt-expr-attr`).
+indirection through what may be a cast of an assignment's result
+(`driver.alignof-assign`). The pinned frontend `d4fe3bf7` folds some of
+each to a value other than GCC's: it applies an `aligned` inside a
+parenthesised declarator, which GCC ignores (`void
+(__attribute__((aligned(32))) g)(void);` then `__alignof__(g)`,
+lean-c-frontend#543), and folds a compound assignment whose offset has
+a side effect from the assigned pointer (`*(char *)(p += (i = 0))`,
+lean-c-frontend#541; #1417, docs/TRUST.md). The scans also refuse
+neighbours whose value is right, which they cannot tell apart without
+types and scopes (`__alignof__(g)` with the attribute after the
+declarator, `*(F *)g` with a function typedef `F`, `*(char *)(p = q)`,
+`*(long *)(p = q)`; the module docstring lists them). TODO: lifted with
+the pin of each fix. A third, a statement expression whose last block
+item is a declaration GCC skips after an expression statement
+(`driver.stmt-expr-decl`), is admitted since the pin folds it as GCC
+does (#1135), and so is issue #997's statement expression that ends in
+a `fallthrough` attribute statement after an expression statement
+(`driver.stmt-expr-attr`; `sizeof (({ 1L;
+__attribute__((fallthrough)); }))` is 1, as in GCC 14).
 
 **Newly refused: the dependencies of an unused inline body under another
 `__asm__` name of a used symbol.** Since lean-c-frontend 521a0a90 (#184) the
@@ -593,12 +799,87 @@ compiled.) Lifting them means
 pruning a shared-name body no call can reach, with its dependencies,
 while keeping the unit well typed (#368).
 
+**Newly refused: a foreign function declared `T f();` in a link with a
+call through a pointer that passes an argument** (#1437). Such a call may
+reach `f` by an address foreign code gives and pass the parameters `f`'s
+definition takes, a defined call, so the arity zero its direct calls
+show is no contract for it (`ImageCheck.protosOf`, `argCallInd`). The
+link then has no contract for `f`, and the link model refuses its
+reference (`LinkError.noArity`): `lean-cc` refuses the build, and
+`--check-image` asks for `--foreign=f:N`. Main derived `f:0`, so it
+rejected a truthful `--foreign=f:1` and kept a definition's seven
+INTEGER parameters from the six-INTEGER gate. A call through a pointer
+with no argument does not count. Lifting it for builds means reading the
+foreign definition's arity from the object, or a build-time
+`--foreign`.
+
+**Admitted since the frontend pin of #887: `(void *)0` against a
+function pointer** (fn-ptr F3a, #752). `p == (void *)0`, `(void *)0 ==
+p` (so `p == NULL` with the `<stddef.h>` `NULL` the host's GCC gives, `((void *)0)`; C17 7.19p3 leaves its spelling to the implementation) and `(F)(void *)0` are admitted:
+the pinned frontend converts the null pointer constant by
+`nullToPointer`, as C17 6.3.2.3p3 makes it (tests/intake/accept/funptr.c).
+Before that pin it gave a `pointerToPointer` between `void *` and the
+function pointer type, which the slice refused with its own message; since
+fn-ptr F3b-i such a conversion is refused as every conversion between a
+function pointer and `void *` is (`slice.conv`, J.5.7).
+
+**Still refused, with an explicit guard: a function pointer as a
+`__builtin_memcpy` operand** (fn-ptr F3a, #752). Before F3a it was
+refused with every other use of a function pointer type (`slice.type`);
+F3a gives it its own guard and message: `__builtin_memcpy(b, fp, 8)`, a
+function pointer converted to `void *` or `const void *` as an operand
+(`Slice.checkMemcpyPtr`, `slice.conv`). C17 converts a
+function pointer to `void *` only by a cast of a null one (6.3.2.3p1,
+p4, p8, 6.5.4; the argument's implicit conversion violates 6.5.2.2p2 and
+6.5.16.1p1 whatever the value); any other is no C17 conversion (J.5.7
+lists it as a common extension, routed to gnu-ext), so it stays refused whatever the value, as every
+conversion between a function pointer and an object pointer is; its
+message suggests `&fp` when the operand reaches the slice check (under
+`-std=c17` the frontend rejects an implicit conversion,
+`[conv.incompatible-pointer]`, C17 6.5.2.2p2, 6.5.16.1p1, before it
+can) and its outermost conversion, implicit or explicit, is from the
+function pointer
+(`__builtin_memcpy(b, fp, 8)`, tests/intake/reject/fnptr-memcpy.c, `__builtin_memcpy((void *)fp, b, 8)`,
+`__builtin_memcpy(b, (const void *)fp, 8)`); when the function
+pointer's conversion is inside another, as `(void *)fp` as the source
+is, which the frontend converts again to `const void *`, the inner cast
+gets its own J.5.7 message, without the suggestion (a copy of a function pointer object's bytes through `unsigned char`
+storage is another matter, docs/C-SEMANTICS.md, *Pointers through
+bytes*: `c17-152` for a partly overwritten representation, `c17-157`
+for a whole copy's provenance). `Typed`
+refuses it too (the operand's conversion needs an object pointer), so
+the intake refuses it first. F3a also refused a function pointer as a
+variadic argument (`sink(1, f)` for an `int sink(int n, ...)`,
+`Slice.checkVaArgs`); fn-ptr F3b-i admits that, with function-pointer
+parameters and results.
+
+**Refused since fn-ptr F3b-ii: function types naming twin structures
+or unions** (decision-72 case 2). F3b-ii admits function-pointer types
+whose signatures hold pointers to structures and unions, at any depth
+(`int (*)(struct S *)`; F3a and F3b-i refused them all). It refuses
+such a type (`slice.fnptr-twin`) only when an entry it names has a twin
+(`Slice.compTwin`) in the unit (`Slice.checkTwins`), or in another unit
+of the link that the link check does not find compatible with it
+(`CLinkCheck.twinUnitsOK`): another structure or union of one tag and
+kind, whatever its members, or, untagged, one with the same member
+names, offsets and bit-field layouts, sizes and member types not
+compared (`C.CompMatch` asks for one size where C17 6.2.7p1 does not:
+a flexible array member against `char d[8]`). That is a coarse
+over-approximation of the pairs another unit's single type may be
+compatible with: `ldiv_t`- and `lldiv_t`-shaped untagged pairs are refused
+though no type is compatible with both, and two units' differing
+`struct S`, both named in function types, though no third unit declares
+`struct S` incomplete.
+
 **Refused for missing capabilities** (PR #978): a frozen AST document
 that does not declare every capability of the pinned encoding
-(`sizeof-erased-vm`, `used-externals`), as one from an older frontend
-pin, is refused before the round trip and before anything is written
-(`Driver/Main.lean`, `tests/driver/frozen-ast.sh`); regenerating it with
-the pinned frontend lifts it.
+(`sizeof-erased-vm`, `used-externals`), as one from a frontend before
+those guarantees, is refused before the round trip and before anything
+is written (`Driver/Main.lean`, `tests/driver/frozen-ast.sh`);
+regenerating it with the pinned frontend lifts it. The check bounds the
+encoding, not the producer: a document from another pin that declares
+the capabilities is accepted (docs/LVCC-COMPILE.md, *Frozen units*;
+#1134).
 
 **Refused by the AST record's round trip** (#480, #483): a record
 names its program by the canonical encoding, so `Frozen.roundTrip`
@@ -655,15 +936,62 @@ form the reader does not read is still refused, wherever it is read: in
 the `ld -r` object at the checked link, and in the image at
 `--check-image`.
 
+**Refused under musl's loader: version tables** (MUSL-SH-3). With
+`--check-image=FILE --loader=musl` (`Elf.Loader.musl`), the reader refuses a
+dynamically linked file or shared object that has a version table or
+count: a `DT_VERSYM`, `DT_VERNEED`, `DT_VERNEEDNUM`, `DT_VERDEF` or
+`DT_VERDEFNUM` tag, or a section of type
+`SHT_GNU_versym`, `SHT_GNU_verneed` or `SHT_GNU_verdef`
+(`Elf.File.dynamicErrors`; `ElfTests.dyn_musl_versions`). musl's lookup
+reads the version table only for its hidden bit and ignores version
+names (docs/TRUST.md, *musl's dynamic loader*, *Lookup*), while the
+reader's version checks describe glibc's versioned binding. This is a
+restriction, not a requirement of musl: a musl program linked against a
+library with symbol versions can load, and the check refuses it. musl's
+own `libc.so` defines no versions, so a link against it acquires no
+version requirement from it (the link's own objects can still define
+versions). Lifting the restriction needs a model of musl's
+hidden-bit-only lookup.
+
+**Refused under musl's loader: copy relocations** (MUSL-SH-3). With
+`--check-image=FILE --loader=musl`, an `R_X86_64_COPY` is refused
+(`Elf.File.dynamicErrors`; `ElfTests.dyn_musl_copy`). musl applies it,
+copying from the first eligible definition its lookup finds after the
+executable, but the reader does not check that provider. This is the
+musl profile's rule (docs/design/MUSL-SHARED.md, the PIE ruling), not a
+requirement of musl: for a direct (non-GOT) reference from non-PIC code
+to a library's object, as in link-image's `muslcopy`, GNU ld makes one by
+default (without `-z nocopyreloc`), and the check refuses it. Lifting it is I14.
+
+**Refused under musl's loader: lookups the reader's walk would treat
+otherwise** (MUSL-SH-3). With `--check-image=FILE --loader=musl`, a
+file with neither `DT_GNU_HASH` nor `DT_HASH` is refused (musl's lookup
+reads one unconditionally), and so is a file in which, for some dynamic
+symbol's name, musl's lookup in that file (the name's first entry, if
+`find_sym2` accepts it) and the reader's glibc walk find different
+entries, or the first entry is undefined with a nonzero value
+(`Elf.File.muslLookupDiffers`; `ElfTests.dyn_musl_lookup`,
+`ElfTests.dyn_musl_hash`). Examples, each as the name's first entry in
+its hash chain: an absolute export of value 0, or an indirect function or
+a local entry of nonzero value (which the reader's filter takes and musl
+does not), or any entry musl does not accept followed by one the
+reader's walk takes. musl can load such files. Lifting the
+restriction is I3 and MUSL-SH-5, a model of musl's lookup.
+
 ## Refusals kept for agreement with GCC
 
 * **Temporarily refused: GNU `__alignof__` of an expression with a
   comma** (`driver.alignof-comma`, `Driver/AlignofComma.lean`, PR #978).
-  The pinned frontend (`a467f1b8`) folds the alignment of a comma
+  The frontend at `a467f1b8` folded the alignment of a comma
   expression from its right operand only:
-  `__alignof__(*(char *)(tick(), p))` with `long *p` is 8, where GCC 11
+  `__alignof__(*(char *)(tick(), p))` with `long *p` was 8, where GCC 11
   and 14 and the frontend pin before give 1
-  (`tests/intake/driver-reject/alignof-comma.c`; the control without a
+  (`tests/intake/driver-reject/alignof-comma.c`). The current pin
+  `d4fe3bf7` gives 1 there, but still 8, GCC 14's 1, with a compound
+  literal on the left (`((int){0}, p)`) and for a comma with a side
+  effect in a compound assignment's offset (`p += (i++, 0)`;
+  `alignof-comma-literal.c`, `alignof-comma-effect.c`,
+  lean-c-frontend#541 and lean-c-frontend#542; the control without a
   comma, `tests/intake/driver-accept/alignof-no-comma.c`, is 8 in both).
   The driver refuses every `__alignof__` or `__alignof` token whose
   operand has a `,` inside parentheses, brackets or braces, in the whole

@@ -20,8 +20,8 @@ The definition of `rand_seeded` in the frozen AST (`program`),
 
 and its parts, named, with their shapes, proved by evaluation
 (`randBody_body`). The block-scope static is the unit's object of
-symbol `next.0` (`Start.lean`), which the body names as a global
-(`.global "next.0" none`); the block declares no automatic object. The
+symbol `next.rand_seeded.0` (`Start.lean`), which the body names as a global
+(`.global "next.rand_seeded.0" none`); the block declares no automatic object. The
 `UL` constants are `unsigned long` constants (C17 6.4.4.1p5), `seed` is
 converted to `unsigned long` by the assignment (6.5.16.1p2), and the
 result to `int` by the cast (6.3.1.3p1: in range, so unchanged).
@@ -70,20 +70,20 @@ abbrev rEntry (L : Linked) (u : Nat) (m : Mem) (r s : Int) : Mem :=
 /-! ### The body -/
 
 /-- `next`, an lvalue. -/
-abbrev lvNext (l : SrcPos) : Expr := .mk (.var (.global "next.0" none)) tULong .lvalue l
+abbrev lvNext (l : SrcPos) : Expr := .mk (.var (.global "next.rand_seeded.0" none)) tULong .lvalue l
 
 /-- The rvalue of `next`. -/
-abbrev rdNext (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvNext l₁) false false) tULong .rvalue l₂
+abbrev rdNext (l₁ l₂ : SrcPos) : Expr := .mk (.conv .lvalue (lvNext l₁) false false []) tULong .rvalue l₂
 
 /-- The `unsigned long` constant `k`. -/
 abbrev cUL (k : Int) (l : SrcPos) : Expr := .mk (.intConst k) tULong .rvalue l
 
 /-- `if (reseed) next = seed;`. -/
 abbrev reseedS (l : List SrcPos) : Stmt :=
-  .ite (.mk (.conv .lvalue (.mk (.var (.local "reseed")) tInt .lvalue l[0]!) false false) tInt .rvalue l[1]!)
+  .ite (.mk (.conv .lvalue (.mk (.var (.local "reseed")) tInt .lvalue l[0]!) false false []) tInt .rvalue l[1]!)
     (.expr (.mk (.assign (lvNext l[2]!)
-      (.mk (.conv .assign (.mk (.conv .lvalue (.mk (.var (.local "seed")) tUInt .lvalue l[3]!) false false) tUInt
-        .rvalue l[4]!) false false) tULong .rvalue l[5]!)) tULong .rvalue l[6]!)) .null
+      (.mk (.conv .assign (.mk (.conv .lvalue (.mk (.var (.local "seed")) tUInt .lvalue l[3]!) false false []) tUInt
+        .rvalue l[4]!) false false []) tULong .rvalue l[5]!)) tULong .rvalue l[6]!)) .null
 
 /-- `next * 1103515245UL + 12345UL`. -/
 abbrev stepE (l : List SrcPos) : Expr :=
@@ -98,7 +98,7 @@ abbrev stepS (l ls : List SrcPos) : Stmt := .expr (.mk (.assign (lvNext l[0]!) (
 abbrev valE (l : List SrcPos) : Expr :=
   .mk (.conv .cast (.mk (.arith .rem (.unsigned 64)
     (.mk (.arith .div (.unsigned 64) (rdNext l[0]! l[1]!) (cUL 65536 l[2]!) false) tULong .rvalue l[3]!)
-    (cUL 32768 l[4]!) false) tULong .rvalue l[5]!) true false) tInt .rvalue l[6]!
+    (cUL 32768 l[4]!) false) tULong .rvalue l[5]!) true false []) tInt .rvalue l[6]!
 
 /-- **`rand_seeded`'s body**: the three statements, in a block with no
 declarations. -/

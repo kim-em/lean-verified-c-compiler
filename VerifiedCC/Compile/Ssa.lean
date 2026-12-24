@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Cfg.Live
 import VerifiedCC.Compile.Linearise
+import VerifiedCC.Compile.Prune
 
 /-!
 # SSA construction
@@ -29,11 +30,17 @@ function with no error branch:
    over the joins and pruned by liveness.
 3. **Renaming.** Version `k` of a temporary `x` of type `t` and index `i`
    is the temporary of type `t` and index `i + N·k` (`ver`), `N` one more
-   than the largest index of the function (`modulus`), so a version's
-   original is its index modulo `N` and its type. Version 0 is `x`
-   itself, never assigned: the indeterminate value. Parameters get odd
-   versions and the definitions of the body even ones (`defK`), each from
-   its own counter, so every definition site has its own version. The
+   than the largest index of the function, its blocks' and its temp
+   entry parameter's (`modulus`), so a version's original is its index
+   modulo `N` and its type. Version 0 is `x` itself. For a non-floating
+   temporary no definition site of the body assigns it: it is the
+   indeterminate value, but for the temp entry parameter
+   (`Func.resParam`), which the activation's start assigns the first
+   argument (a definition at the entry). A non-floating temporary's
+   parameters get odd versions and its definitions in the body even ones
+   (`defK`), each from its own counter, so each of its definition sites
+   has its own version. A floating temporary is not renamed: every site
+   of it keeps version 0 (SSA.md 3.4). The
    environment at the start of a block (`Cert.env`) maps each temporary
    live there to its version: at a join, its parameter (new or
    original); at a single-predecessor block, the version its predecessor
@@ -117,7 +124,8 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .ptrToInt x p => .ptrToInt (renT d x) (renE u p)
   | .intToPtr x e => .intToPtr (renT d x) (renE u e)
   | .ptrTruth x p => .ptrTruth (renT d x) (renE u p)
-  | .copy dd s n => .copy (renE u dd) (renE u s) n
+  | .copy dd s n pad => .copy (renE u dd) (renE u s) n pad
+  | .exposeFrags p n => .exposeFrags (renE u p) n
   | .call dst f sig args => .call (dst.map fun x => ⟨x.1, ⟨d x⟩⟩) (renCallee u f) sig (args.map (renA u))
   | .farith x op a b => .farith (renT d x) op (renE u a) (renE u b)
   | .fconv x a => .fconv (renT d x) (renE u a)
@@ -129,6 +137,8 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .astore p v al o => .astore (renE u p) (renE u v) al o
   | .armw op x p v al o fn => .armw op (renT d x) (renE u p) (renE u v) al o fn
   | .afence o => .afence o
+  | .vaStart p => .vaStart (renE u p)
+  | .vaEnd p => .vaEnd (renE u p)
 
 /-! ### Versions and environments -/
 
@@ -172,7 +182,7 @@ def rwInst (N : Nat) (σ : Env) (n : Nat) : Inst → Inst
   | .op i => .op (renI (uRen N σ) (dRen N n) i)
   | .alloc ss => .alloc ss
   | .free ss => .free ss
-  | .dynAlloc s e => .dynAlloc s (renE (uRen N σ) e)
+  | .dynAlloc s e dims => .dynAlloc s (renE (uRen N σ) e) (dims.map (renE (uRen N σ)))
   | .alloca x e => .alloca (renT (dRen N n) x) (renE (uRen N σ) e)
 
 /-- `renI` reads its destination renaming only at the destination. -/
@@ -284,8 +294,12 @@ def rwBlocks (c : Cert) (bs : List (Label × Block)) : List (Label × Block) :=
 
 /-! ### The entry block -/
 
-/-- One more than the largest index of a temporary of `f`. -/
-def modulus (f : Func) : Nat := f.vars.foldl (fun n x => max n (x.2.idx + 1)) 1
+/-- One more than the largest index of a temporary of `f`: of its blocks
+(`Func.vars`) and of its temp entry parameter (`Func.resParam`), which
+the body may not mention, so that no renamed definition lands on the
+entry temporary's index. -/
+def modulus (f : Func) : Nat :=
+  f.vars.foldl (fun n x => max n (x.2.idx + 1)) (max 1 (f.resParam.elim 0 fun x => x.2.idx + 1))
 
 def maxLabel (f : Func) : Label := (f.blocks.map (·.1)).foldl max 0
 
@@ -544,18 +558,36 @@ end Ssa
 /-- **SSA construction of a unit** (docs/design/SSA.md, 3.1). -/
 def ssa (g : IR.Cfg.Unit) : IR.Cfg.Unit := { g with funcs := g.funcs.map Ssa.func }
 
-/-- A function through the middle end: linearised, then in SSA form. -/
-def middleFunc (f : IR.Lc.Func) : IR.Cfg.Func := Ssa.func (lineariseFunc f)
+/-- A function through the middle end: linearised, pruned
+(`Cfg.pruneFunc`), then in SSA form. -/
+def middleFunc (f : IR.Lc.Func) : IR.Cfg.Func := Ssa.func (IR.Cfg.pruneFunc (lineariseFunc f))
 
-/-- **The middle end**: linearisation, then SSA construction. -/
-def middle (lc : IR.Lc.Unit) : IR.Cfg.Unit := ssa (linearise lc)
+/-- **The middle end**: linearisation, the prune (docs/design/VLA.md
+section 4.3), then SSA construction. -/
+def middle (lc : IR.Lc.Unit) : IR.Cfg.Unit := ssa (IR.Cfg.prune (linearise lc))
+
+/-- The prune of a unit is the unit with each function pruned, and the
+prune's import witnesses. -/
+theorem prune_unit (g : IR.Cfg.Unit) :
+    IR.Cfg.prune g = { g with funcs := g.funcs.map IR.Cfg.pruneFunc, imports := (IR.Cfg.prune g).imports } := by
+  by_cases h : g.funcs.any IR.Cfg.Func.hasDyn = true
+  · simp only [IR.Cfg.prune, h, ↓reduceIte]
+  · have hs : g.funcs.map IR.Cfg.pruneFunc = g.funcs := by
+      conv => rhs; rw [← List.map_id g.funcs]
+      refine List.map_congr_left fun f hf => ?_
+      have : f.hasDyn = false := by
+        simpa using fun h' => h (List.any_eq_true.2 ⟨f, hf, h'⟩)
+      simp [IR.Cfg.pruneFunc, this]
+    simp only [IR.Cfg.prune, h, Bool.false_eq_true, ↓reduceIte, hs]
 
 theorem middle_eq (lc : IR.Lc.Unit) :
     middle lc =
       ({ target := lc.target, syms := lc.syms, strs := lc.strs, globals := lc.globals, decls := lc.decls, funcs := lc.funcs.map middleFunc,
-          visAttrs := lc.visAttrs } :
+          visAttrs := lc.visAttrs, imports := (IR.Cfg.prune (linearise lc)).imports } :
         IR.Cfg.Unit) := by
-  simp [middle, ssa, linearise, middleFunc, List.map_map, Function.comp_def]
+  unfold middle
+  rw [prune_unit]
+  simp [ssa, linearise, middleFunc, List.map_map, Function.comp_def]
 
 theorem mem_middle_funcs {lc : IR.Lc.Unit} {F : IR.Cfg.Func} :
     F ∈ (middle lc).funcs ↔ ∃ fn ∈ lc.funcs, middleFunc fn = F := by
@@ -564,12 +596,27 @@ theorem mem_middle_funcs {lc : IR.Lc.Unit} {F : IR.Cfg.Func} :
 theorem mem_middle_of {lc : IR.Lc.Unit} {fn : IR.Lc.Func} (h : fn ∈ lc.funcs) : middleFunc fn ∈ (middle lc).funcs :=
   mem_middle_funcs.2 ⟨fn, h, rfl⟩
 
-theorem syms_middle (lcs : List IR.Lc.Unit) : IR.Cfg.syms (lcs.map middle) = IR.Cfg.syms (lcs.map linearise) := by
-  simp only [IR.Cfg.syms, List.zipIdx_map, List.flatMap_map]; rfl
+@[simp] theorem middle_syms (lc : IR.Lc.Unit) : (middle lc).syms = (linearise lc).syms := by
+  rw [middle_eq]; rfl
+@[simp] theorem middle_strs (lc : IR.Lc.Unit) : (middle lc).strs = (linearise lc).strs := by
+  rw [middle_eq]; rfl
 
-@[simp] theorem middleFunc_name (f : IR.Lc.Func) : (middleFunc f).name = f.name := rfl
-@[simp] theorem middleFunc_sig (f : IR.Lc.Func) : (middleFunc f).sig = f.sig := rfl
-@[simp] theorem middleFunc_params (f : IR.Lc.Func) : (middleFunc f).params = f.params := rfl
-@[simp] theorem middleFunc_slots (f : IR.Lc.Func) : (middleFunc f).slots = f.slots := rfl
+theorem syms_middle (lcs : List IR.Lc.Unit) : IR.Cfg.syms (lcs.map middle) = IR.Cfg.syms (lcs.map linearise) := by
+  simp only [IR.Cfg.syms, List.zipIdx_map, List.flatMap_map, Prod.map, id, middle_syms, middle_strs]
+
+@[simp] theorem middleFunc_name (f : IR.Lc.Func) : (middleFunc f).name = f.name := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_sig (f : IR.Lc.Func) : (middleFunc f).sig = f.sig := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_params (f : IR.Lc.Func) : (middleFunc f).params = f.params := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_va (f : IR.Lc.Func) : (middleFunc f).va = f.va := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_resParam (f : IR.Lc.Func) : (middleFunc f).resParam = f.resParam := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_slots (f : IR.Lc.Func) : (middleFunc f).slots = f.slots := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_tables (f : IR.Lc.Func) : (middleFunc f).tables = f.tables := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
 
 end VerifiedCC.Compile

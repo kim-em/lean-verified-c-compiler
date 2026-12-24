@@ -22,7 +22,8 @@ Regressions for floats PR 3b-2h2's relations with the floats slice
   intake's blanket refusal of the pragma with floats, `Slice.fenvPragmas`);
 - `lowerAt true` keeps the intake's bounds (`bounds.params`);
 - what `Typed` at `false` admits and lowers at the flag, and
-  `SettingAt true` lowers with `lowerAt true`;
+  `SettingAt true` lowers, each unit retaining its retained list
+  (`LowersAt true (Profiles.retained ps)`);
 - `RetsOKAt true` holds (`retsOKAt`), and applies to `int f(double x)`,
   which lowers at the flag only, and to a `double` result;
 - an expression state is matched at the flag through `ExprAtAt.ms` and
@@ -41,8 +42,8 @@ namespace VerifiedCC.Proof.Lower.StepAtTests
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests VerifiedCC.Proof.Lower.TInvTests VerifiedCC.Proof.Lower.MatchAtTests
 
-example : sourceCheckAt true = sourceCheck := sourceCheckAt_true
-example : lowerAt true = lower := lowerAt_true
+example : (sourceCheckAt true · true) = sourceCheck := sourceCheckAt_true
+example : (lowerAt true · true) = lower := lowerAt_true
 
 /-- Whether a source lowers at the flag (`lowerAt true`, which is `lower`),
 and without it (`lowerAt false`). -/
@@ -134,20 +135,21 @@ def many22Src : String :=
   | .ok p => some (let ids := (sourceRejectionsAt false p).map (·.id); !ids.isEmpty && ids.all (· == "slice.type"))
   | .error _ => none) = some true
 
-/-- **The setting at the flag lowers at the flag** (`SettingAt.lower`,
-`lowerAt true`). -/
-example {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true ps us) : ps.mapM (lowerAt true) = .ok us :=
+/-- **The setting at the flags lowers at the flags** (`SettingAt.lower`,
+`LowersAt true vo`, retaining the instance's lists). -/
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true vo ps us) :
+    LowersAt true vo (Profiles.retained ps) ps us :=
   h.lower
 
 /-- **The start of `f`'s body is matched at the flag**: the lowered body,
 in an activation of `f` lowered at `true` (`dbl_fn`), against C at the
 body statement. -/
 example {EM : EMatch} {us : List Lc.Unit} {fn : Lc.Func}
-    (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn) {ρ : Cfg.Temps} {σ : Slots}
+    (h : Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true = .ok fn) {ρ : Cfg.Temps} {σ : Slots}
     {m : C.Mem} :
     MSAt EM [dblUnit] us true (meas fn.body .stop) (.stmt fn.body .stop { unit := 0, fn, slots := σ, temps := ρ } [] m)
       (.stmt dblAct.body.body .stop dblAct [] m) := by
-  obtain ⟨n, hb⟩ := (func_inv h).2.2.2.2
+  obtain ⟨n, hb⟩ := (func_inv h (by decide)).2.2.2.2
   exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run hb (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _) .nil trivial
 
 /-- An expression match whose suspended callers are any (`susp`), to
@@ -159,7 +161,7 @@ above an internal caller, also an activation of `f` lowered at `true`.
 The stack goes through `StkRAt`, `FrameRAt.internal` and `SuspRAt` at
 `true`, whose `ActRAt true` no activation of `f` has without the flag. -/
 example {us : List Lc.Unit} {fn : Lc.Func}
-    (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn) {ρ ρ' : Cfg.Temps} {σ σ' : Slots}
+    (h : Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true = .ok fn) {ρ ρ' : Cfg.Temps} {σ σ' : Slots}
     {m : C.Mem} {X : SCtx} (hX : X.E = (funcCtx Target.x86_64_linux dblUnit dblAct.body).E)
     (hv : X.vars = funcVars dblAct.body) {e : C.RExpr} {c : C.ExprCont} {k : C.Cont} {dst : Option ATemp}
     {K : Lc.Cont} (hd : DstTy dst fn.sig.ret) :
@@ -167,7 +169,7 @@ example {us : List Lc.Unit} {fn : Lc.Func}
       (.stmt fn.body .stop { unit := 0, fn, slots := σ, temps := ρ }
         [.internal dst K { unit := 0, fn, slots := σ', temps := ρ' }] m)
       (.stmt dblAct.body.body .stop dblAct [.internal e c k dblAct] m) := by
-  obtain ⟨n, hb⟩ := (func_inv h).2.2.2.2
+  obtain ⟨n, hb⟩ := (func_inv h (by decide)).2.2.2.2
   exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run hb (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _)
     (.cons (.internal ⟨dblUnit, X, dbl_actR h us ρ' σ', hX, hv, trivial⟩) .nil) ⟨hd, trivial⟩
 
@@ -191,17 +193,18 @@ only**: `int f(double x)` has its result type related (`RetTyRAt true`)
 through `RetsOKAt true`, which a pin of its lowering at `false` could
 not give (`f` does not lower without the flag). -/
 example {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (hf : Lower.func Target.x86_64_linux P d body true = .ok fn) :
+    (hf : Lower.func Target.x86_64_linux P.view d body true = .ok fn)
+    (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false) :
     RetTyRAt true Target.x86_64_linux d.type.ret fn.sig.ret :=
-  retsOKAt true [P] 0 P d body fn rfl hf
+  retsOKAt true [P] 0 P d body fn rfl hm hf
 
 /-- **And to a floating result**: a function that lowers at the flag with
 a `double` result returns its lowered floating type, the result type
 `RetsOKAt true` relates (`AbiTyRAt true`, of `styOf?` at the flag). -/
 example {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    (hf : Lower.func Target.x86_64_linux P d body true = .ok fn) (hr : d.type.ret.ty = .float .double) :
+    (hf : Lower.func Target.x86_64_linux P.view d body true = .ok fn) (hr : d.type.ret.ty = .float .double) :
     fn.sig.ret = (C.fltFmt Target.x86_64_linux .double).map Sty.flt := by
-  rcases retsOKAt true [P] 0 P d body fn rfl hf with ⟨h, -⟩ | ⟨t, ht, hs, -⟩
+  rcases retsOKAt true [P] 0 P d body fn rfl (by rw [hr]; rfl) hf with ⟨h, -⟩ | ⟨t, ht, hs, -⟩
   · rw [hr] at h; cases h
   · rw [ht, ← hs, hr]; rfl
 
@@ -212,27 +215,28 @@ example {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
 at the flag**: `return 1.0;` at its start (`exprMatch_start`, `FullMAt
 true`), through `ExprAtAt.ms`, reached in no step at a smaller index
 (`ReachAt true`). The code still to run is that of the start, whatever
-statement and continuation lay it out (`cfg`). -/
-example {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body true = .ok fn)
+statement and continuation lay it out (`cfg`). Either `vo` supplies the
+invariant. -/
+example {vo : Bool} {fn : Lc.Func} (h : Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body true = .ok fn)
     {us : List Lc.Unit} {ρ : Cfg.Temps} {σ : Slots} {m : C.Mem} {n code r n₁}
     (hl : LowRAt dblX.E true oneD n code r n₁) {S : St} {K : Lc.Cont}
     (hcfg : cfg S K = (code ++ [.ret r], .stop)) {E : C.EnvSpec} {log : List C.Event} {i : Nat}
-    (hi : meas S K < i) :
+    (hi : meas S K < i) (hr : ActRes fn S K) :
     StepOutAt true [dblUnit] us E i (.src oneD) .ret .stop dblAct [] m log S K
       { unit := 0, fn, slots := σ, temps := ρ } [] m none (.stmt S K { unit := 0, fn, slots := σ, temps := ρ } [] m) := by
   have hA := dbl_actR h us ρ σ
   have hf : FullMAt true us dblX (.src oneD) .ret .stop m (cfg S K).1 (cfg S K).2
       { unit := 0, fn, slots := σ, temps := ρ } := by
-    rw [hcfg]; exact exprMatch_start hA rfl (ret_tinv m) (.ret hl (.stop rfl rfl))
+    rw [hcfg]; exact exprMatch_start hA rfl (ret_tinv (vo := vo) m) (.ret (fun _ h => nomatch h) hl (.stop rfl rfl))
   have hE : ExprAtAt true [dblUnit] us (meas S K) S K { unit := 0, fn, slots := σ, temps := ρ } [] m dblAct [] m
-      dblUnit dblX := ⟨hA, rfl, rfl, Nat.le_refl _, .nil, trivial, C.Mem.MemEq.refl m⟩
+      dblUnit dblX .ret := ⟨hA, rfl, rfl, Nat.le_refl _, .nil, trivial, C.Mem.MemEq.refl m, hr, fun _ => rfl⟩
   exact .inl (.inr ⟨meas S K, (.expr (.src oneD) .ret .stop dblAct [] m, log), .inr ⟨.refl _, hi⟩, .inl (hE.ms hf)⟩)
 
 /-- Without the flag no function of `dblUnit` lowers, so `MS` relates no
 activation of it (`ActR`). -/
 example {us : List Lc.Unit} {a' : Lc.Act} : ¬ ActR [dblUnit] us dblUnit dblAct a' := fun h => by
-  have hf : Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body = .ok a'.fn := h.fn
-  have hl : (match Lower.func Target.x86_64_linux dblUnit dblFn dblAct.body with
+  have hf : Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body = .ok a'.fn := h.fn
+  have hl : (match Lower.func Target.x86_64_linux dblUnit.view dblFn dblAct.body with
     | .ok _ => true | .error _ => false) = false := congrArg Prod.snd dbl_lowers
   rw [hf] at hl
   cases hl

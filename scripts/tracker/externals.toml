@@ -1,0 +1,22 @@
+# Theorems of other repositories that prove this repository's statements
+# (docs/design/EXTERNAL-PROOFS.md). Trusted: each row is what the tracker
+# page claims. One [[external]] row per statement, with exactly these keys
+# (scripts/tracker/externalrows.py checks them):
+#
+#   name              the row's key, e.g. "nauty-canon"
+#   statement         the statement constant, a definition of a Prop listed
+#                     in scripts/main-statements.txt and scripts/main-external.txt
+#   statement_module  its module, as those lists give it
+#   summary           the fact in words (one line, at most 120 characters)
+#   programs          the programs.toml rows whose pages show it
+#   repo              "https://github.com/OWNER/NAME"
+#   commit            the commit of repo that proves it (40 hex digits)
+#   theorem           the theorem there, whose type is exactly `statement`
+#   theorem_module    its module
+#   theorem_file      its file, for the page's link
+#   licence           repo's licence, an SPDX identifier
+#
+# scripts/tracker/external-check.py NAME checks a row and writes its record
+# to scripts/tracker/externals-results.json; the page shows the row as
+# current, stale, failed or unchecked from that record and the statement's
+# golden file (tests/statement-deps/).

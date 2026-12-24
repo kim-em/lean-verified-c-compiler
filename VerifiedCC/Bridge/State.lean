@@ -49,6 +49,13 @@ open C IR Flat IR.Cfg
 
 /-! ### Symbols, activations, call stacks -/
 
+/-- A declared static slot's flat address is its frame offset's. -/
+theorem FAct.slotAddr_decl {fa : FAct} {s : SlotId} {d : SlotDecl} (h : fa.fn.slotDecl s = some d) :
+    fa.slotAddr s = slotAddrAt fa.fl fa.base s := by
+  unfold Func.slotDecl at h
+  have h2 : d.id = s := by simpa using List.find?_some h
+  exact FAct.slotAddr_of_slots (List.any_eq_true.2 ⟨d, List.mem_of_find?_eq_some h, by simp [h2]⟩)
+
 /-- Every symbol's block is at the symbol's address. -/
 def SymRel (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) : Prop :=
   ∀ u, AddrRel ta m (Cfg.resolve gs u) fun g => FL.symAddr (Cfg.symOfRef u g)
@@ -85,6 +92,28 @@ theorem NoRevive.freeAll : ∀ (m : Mem) (bs : List BlockId), NoRevive m (m.free
     · exact (NoRevive.free m b _).trans (NoRevive.freeAll _ bs)
     · exact NoRevive.freeAll m bs
 
+/-- `b` is the register save area or the overflow area of a variadic
+activation (`Cfg.Act.va`, varargs-defs 1a-ii). -/
+def IsVaBlock (a : Cfg.Act) (b : BlockId) : Prop := ∃ vf, a.va = some vf ∧ (b = vf.reg ∨ b = vf.ovf)
+
+/-- **The variadic areas of an activation** (varargs-defs 1a-ii): the
+register save area `R` is a live object of `C.vaRegSaveSize` bytes at
+the frame's offset `vaOff` (`Cfg.FAct.inVa`), the overflow area `O` a
+live object of at most `argWindow` bytes at the frame base, the bottom of
+the caller's outgoing area (`Cfg.FAct.inOut`, `VaOutAt`), and at least
+the frame's `overflow_arg_area` offset (`VaFrame.ovfOff`); both are live
+instances of the activation, and distinct. The function's variadic
+offsets (`Func.va`) are the frame's (`VaEntry`), which the flat
+`va_start` stores (`FAct.instr`, varargs-defs 1b-ii). -/
+def VaAt (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct) (vf : VaFrame) : Prop :=
+  ∃ r blkR blkO, fa.fn.va = some (vf.gp, vf.fp, vf.ovfOff) ∧ fa.fl.vaOff = some r ∧
+    m.blocks vf.reg = some blkR ∧ blkR.alive = true ∧ blkR.isObject = true ∧ blkR.size = vaRegSaveSize ∧
+    ta vf.reg = some (fa.base - r) ∧
+    m.blocks vf.ovf = some blkO ∧ blkO.alive = true ∧ blkO.isObject = true ∧
+      (vf.ovfOff ≤ blkO.size ∧ blkO.size ≤ argWindow) ∧
+    ta vf.ovf = some fa.base ∧ vf.reg ≠ vf.ovf ∧ vf.reg ∈ a.live ∧ vf.ovf ∈ a.live ∧
+    (∀ s, a.slots s ≠ some vf.reg) ∧ (∀ s, a.slots s ≠ some vf.ovf)
+
 /-- A source activation and a flat one. -/
 structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct) : Prop where
   unit : fa.unit = a.unit
@@ -92,14 +121,28 @@ structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct)
   frame : FL.frame (Cfg.symOfRef a.unit a.fn.name) = some fa.fl ∧ fa.fl.WF a.fn
   temps : TempsRel ta m a.temps fa.temps
   slots : AddrRel ta m a.slots fa.slotAddr
-  /-- Each live instance is the current instance of a slot: a live object
-  of the slot's size. -/
-  live : ∀ b ∈ a.live, ∃ s d blk, a.slots s = some b ∧ a.fn.slotDecl s = some d ∧ m.blocks b = some blk ∧
-    blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size
+  /-- Each live instance is the current instance of a slot, a live object
+  of the slot's size, or one of a variadic activation's areas. -/
+  live : ∀ b ∈ a.live, (∃ s d blk, a.slots s = some b ∧ a.fn.slotDecl s = some d ∧ m.blocks b = some blk ∧
+    blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size) ∨ IsVaBlock a b
   liveNodup : a.live.Nodup
   /-- A live current instance of a slot is one of the live instances: an
   instance leaves `a.live` only when it dies. -/
   slotLive : ∀ s b, a.slots s = some b → ∃ blk, m.blocks b = some blk ∧ (blk.alive = true → b ∈ a.live)
+  /-- A variadic activation's areas (`VaAt`). -/
+  va : ∀ vf, a.va = some vf → VaAt ta m a fa vf
+
+/-- Each live instance of an activation is a live object. -/
+theorem ActRel.live_obj {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa)
+    {b : BlockId} (hb : b ∈ a.live) : ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true := by
+  rcases h.live b hb with ⟨-, -, blk, -, -, h3, h4, h5, -⟩ | ⟨vf, hvf, hR | hO⟩
+  · exact ⟨blk, h3, h4, h5⟩
+  · subst hR
+    obtain ⟨-, blkR, -, -, -, hR, hRa, hRo, -⟩ := h.va vf hvf
+    exact ⟨blkR, hR, hRa, hRo⟩
+  · subst hO
+    obtain ⟨-, -, blkO, -, -, -, -, -, -, -, hO, hOa, hOo, -⟩ := h.va vf hvf
+    exact ⟨blkO, hO, hOa, hOo⟩
 
 /-- Call stacks, frame by frame. -/
 inductive StackRel (FL : FlatLayout) (ta : TA) (m : Mem) : List Cfg.Frame → List FFrame → Prop
@@ -120,7 +163,7 @@ def OwnedStk (gs : List Cfg.Unit) (FL : FlatLayout) (x : Nat) : Prop := Owned gs
 current state. -/
 structure FrameInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (R : Nat → Bool) : Prop where
   reserved : Avoids ta m R fun _ => true
-  readOnly : Avoids ta m (readOnlyB gs FL) kindWritable
+  readOnly : Avoids ta m (readOnlyB gs FL) wSel
   covered : Covered ta m (OwnedStk gs FL)
   /-- The layout's volatile bytes inside a live object are that object's
   volatile bytes (`VolAt`; volatile part (c), c-1c-ii-b). -/
@@ -152,6 +195,18 @@ theorem SymRel.ext {gs : List Cfg.Unit} {FL : FlatLayout} {ta ta' : TA} {m m' : 
     (hs : SymRel gs FL ta m) : SymRel gs FL ta' m' := fun u => (hs u).ext h
 
 /-- An instruction's memory change keeps an activation's relation. -/
+theorem Block.isObject_keeps {blk blk' : C.Block} (e : blk'.kind = blk.kind) (h : blk.isObject = true) :
+    blk'.isObject = true := by
+  unfold Block.isObject at h ⊢; rw [e]; exact h
+
+theorem VaAt.keeps {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct} {vf : VaFrame}
+    (h : VaAt ta m a fa vf) (hk : Keeps m m') : VaAt ta m' a fa vf := by
+  obtain ⟨r, blkR, blkO, hf, hr, hR, hRa, hRo, hRs, hRt, hO, hOa, hOo, hOs, hOt, hne, hRl, hOl, hRn, hOn⟩ := h
+  obtain ⟨blkR', hR', e1, -, e3, e4, -, -⟩ := hk.kept _ _ hR
+  obtain ⟨blkO', hO', f1, -, f3, f4, -, -⟩ := hk.kept _ _ hO
+  exact ⟨r, blkR', blkO', hf, hr, hR', e3 ▸ hRa, Block.isObject_keeps e4 hRo, e1.trans hRs, hRt, hO', f3 ▸ hOa,
+    Block.isObject_keeps f4 hOo, by rw [f1]; exact hOs, hOt, hne, hRl, hOl, hRn, hOn⟩
+
 theorem ActRel.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct}
     (h : ActRel FL ta m a fa) (he : MemExt ta ta m m') (hk : Keeps m m') : ActRel FL ta m' a fa where
   unit := h.unit
@@ -160,15 +215,16 @@ theorem ActRel.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa 
   temps := h.temps.ext he
   slots := h.slots.ext he
   live b hb := by
-    obtain ⟨s, d, blk, hs, hd, hblk, hal, ho, hsz⟩ := h.live b hb
-    obtain ⟨blk', hb', e1, -, e3, e4, -, -⟩ := hk.kept b blk hblk
-    refine ⟨s, d, blk', hs, hd, hb', e3 ▸ hal, ?_, e1.trans hsz⟩
-    unfold Block.isObject at ho ⊢; rw [e4]; exact ho
+    rcases h.live b hb with ⟨s, d, blk, hs, hd, hblk, hal, ho, hsz⟩ | hv
+    · obtain ⟨blk', hb', e1, -, e3, e4, -, -⟩ := hk.kept b blk hblk
+      exact .inl ⟨s, d, blk', hs, hd, hb', e3 ▸ hal, Block.isObject_keeps e4 ho, e1.trans hsz⟩
+    · exact .inr hv
   liveNodup := h.liveNodup
   slotLive s b hs := by
     obtain ⟨blk, hb, hl⟩ := h.slotLive s b hs
     obtain ⟨blk₁, h₁, r⟩ := NoRevive.ofKeeps hk b blk hb
     exact ⟨blk₁, h₁, fun hal => hl (r hal)⟩
+  va vf hv := (h.va vf hv).keeps hk
 
 theorem StackRel.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} (he : MemExt ta ta m m') (hk : Keeps m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → StackRel FL ta m' stk fstk
@@ -199,6 +255,13 @@ theorem ActRel.addrSym {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem
     funext g; simp only [FAct.symAddr, h.unit]
   rw [e]; exact hs a.unit
 
+/-- What `va_start` reads of an activation (`VaTgts`), from `VaAt`. -/
+theorem ActRel.vaTgts {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct}
+    (h : ActRel FL ta m a fa) : VaTgts ta m (a.ctx gs) fa := by
+  intro vf hvf
+  obtain ⟨r, blkR, blkO, hf, hr, hR, -, -, -, hRt, hO, -, -, hOs, hOt, -⟩ := h.va vf hvf
+  exact ⟨r, hf, hr, ⟨blkO, fa.base, hO, hOt, hOs.1, rfl⟩, ⟨blkR, fa.base - r, hR, hRt, Nat.zero_le _, rfl⟩⟩
+
 /-- **Instructions other than calls**, at the state level: a flat step of
 `.op i` is matched by the source's step to a related state, or the source
 silently goes wrong. -/
@@ -206,10 +269,10 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     {body : List Inst} {term : Term} {fstk : List FFrame} {f : FMem} {a : Cfg.Act} {stk : List Cfg.Frame}
     {m : Mem} {l : Option Event} {fs' : FState} {log : List Event}
     (hr : StateRel gs FL ta (.run fa (.op i :: body) term fstk f) (.run (.op i :: body) term a stk m))
-    (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) kindWritable)
+    (hW : Avoids ta m (fun x => !writableB gs FL fa.heap x) wSel)
     (hWs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
-    (hi : isCall i = false) (hv : isVol i = false) (hd : i.isDyn = false) (hat : i.isAtomic = false)
+    (hi : isCall i = false) (hv : isVol i = false) (hat : i.isAtomic = false)
     (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
       (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧
@@ -220,7 +283,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
   have hρ : TempsRel ta m a.temps fa.temps := ha.temps
   have bad : (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
       Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
-    fun hex => ⟨(.wrong, log ++ []), Sem.Star.single (l := none) ⟨Step.opUB (R := instrSem) hi hv hex, rfl⟩,
+    fun hex => ⟨(.wrong, log ++ []), Sem.Star.single (l := none) ⟨Step.opUB (R := instrSem) hi hv hex (hI.not_exposeFails _ _), rfl⟩,
       Or.inl trivial⟩
   cases hstep with
   | instr hf =>
@@ -228,23 +291,25 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hd hat hs₁
+      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs ha.vaTgts hat hs₁
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
-        ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive⟩, hst.keeps hext hk, hfi.keeps hk⟩
+        ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va⟩, hst.keeps hext hk, hfi.keeps hk⟩
     · exact .inl (bad hex)
   | instrWrong _ _ hf =>
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hd hat hs₁
+      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs ha.vaTgts hat hs₁
       rw [hf] at heq; cases heq
     · exact .inl (bad hex)
   | call => simp [isCall] at hi
   | callWrong => simp [isCall] at hi
   | vol hv' => rw [hv] at hv'; cases hv'
   | volWrong hv' => rw [hv] at hv'; cases hv'
+  | dynFault h => simp [FAct.dynSize] at h
+  | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
 
 /-! ### The initial states -/
 
@@ -258,7 +323,7 @@ theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {
     obtain ⟨a, ha, -⟩ := h.mem.placed b blk hblk
     exact ⟨blk, a, hblk, ha, by show FL.symAddr _ = _; rw [← hta, ha]⟩
   · intro b blk a i hb hal ho hw hta hi
-    exact h.readOnly b blk a i hb hal ho (by rw [isWritable_eq]; exact hw) hta hi
+    exact h.readOnly b blk a i hb hal ho hw hta hi
 
 /-! ### The statement -/
 

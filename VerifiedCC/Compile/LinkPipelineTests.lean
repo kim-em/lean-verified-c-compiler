@@ -63,6 +63,47 @@ theorem rw_main_writable_link : True := by
     expectEq rw []
   trivial
 
+/-! ### A common against a strong read-only provider
+
+A common definition `y` (`GlobalVar.isCommonDef`), lowered by
+`Lower.global` and emitted (`X64.emit`) as `.comm y, 4, 4`, linked
+(`linkWith`) with a foreign strong definition of `y` in `.rodata`: an
+`int y;` is listed writable, and the link refuses it
+(`LinkError.readOnlyObject "y"`), as for the declaration of
+`rw_main_writable_link`. A `const int y;` common is refused by the
+lowering (`lower.const-common`, `Lower.constCommonCheck`). The intake
+refuses common definitions until the intake lift (issue #1077), so the
+unit is built from the lowered global, not compiled from source. -/
+
+/-- The common `y` of type `ty` against a foreign `.rodata` `y`: the
+lowering's refusal ids, or the unit's writable objects and
+contributions and the link errors. -/
+def commonYLink (ty : LeanCFrontend.Ast.QualType) :
+    IO (Except (List String) (List (String × Nat) × List Contribution × List LinkError)) := do
+  match Lower.global LeanCFrontend.Target.x86_64_linux #[] #[] { IR.Lc.LowerTests.constDecl .tentative ty with common := true } with
+  | .error (.rejected rs) => return .error (rs.toList.map (·.id))
+  | .error e => throw (IO.userError s!"y: Lower.global fails: {reprStr e}")
+  | .ok g =>
+    let u : Backend.X64.Mx.Unit := { target := "x86_64-linux", globals := [g], decls := [], funcs := [] }
+    let o ← match Backend.X64.emit { debugLines := false, debugPrefixMap := [], unitTag := "c", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic } u Backend.X64.spillAll with
+      | .ok o => pure o
+      | .error e => throw (IO.userError s!"y: emit fails: {reprStr e}")
+    let ours := o.toObject.component (o.sections.map fun _ => 0x401000)
+    return .ok (o.writable, o.toObject.contributions, errors (linkWith [] [ours, foreignY .rodata 0x402000] envRetL))
+
+theorem common_rodata_link : True := by
+  run_tac do
+    match ← commonYLink IR.Lc.LowerTests.cintTy with
+    | .error ids => expectEq ids ["lower.const-common"]
+    | .ok _ => throwError "const int y: lowered, want lower.const-common"
+    match ← commonYLink IR.Lc.LowerTests.intTy with
+    | .error ids => throwError m!"int y: refused {ids}"
+    | .ok (ws, cs, es) =>
+      expectEq (ws.map (·.1)) ["y"]
+      expectEq cs [{ name := "y", func := false, form := .common 4 4 }]
+      expectEq es [.readOnlyObject "y"]
+  trivial
+
 /-! ### A compiled unit and the main theorems' premises (PR 21's second review)
 
 `int f(int x) { return x; }` compiled by `compileUnit` (tag `u`), its one

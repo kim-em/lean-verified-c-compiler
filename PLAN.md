@@ -214,6 +214,12 @@ repository:
     `@[implemented_by]`).
     It also checks both main theorems' axioms. Benchmarks run
     nightly on the pinned machine, not on shared runners.
+    *Dated note, 22 Dec 2026:* per ledger 200, `ci.yml` runs only the
+    build, dependency pins, the witness modules, the audit, axioms and
+    statement-deps checks and a smoke subset of the tests
+    (`tests/run.sh --only fixtures,intake,emit,workflows`); the full suite
+    runs nightly (`nightly.yml`, job `long`) and in the local gate before
+    each merge (docs/TESTING.md, *CI*).
   - Dependencies are fetched from their public GitHub repositories at the
     commits pinned in `lake-manifest.json`, never through local paths.
     Bumping a dependency is an ordinary commit that CI checks.
@@ -838,6 +844,8 @@ third-party code at test time at the versions pinned in `tests/MANIFEST`,
 with checksums, and never commit it.
 *Dated note, 20 Dec 2026:* except freely licensed sources we modify,
 which may be vendored (see *Ground rules*, ledger 170 Q4).
+*Dated note, 22 Dec 2026:* per ledger 200, CI runs only a smoke subset;
+the rest runs nightly and in the local gate (see *CI*).
 
 1. **Differential testing.** Compare `lean-cc` output, the frontend
    interpreter and `gcc -O0` on:
@@ -1144,6 +1152,10 @@ Csmith seeds with zero disagreements.
    - varargs;
    - volatile;
    - the builtins, including the object-size builtins.
+
+   (21 Dec 2026, #1107) Admitting incomplete-array objects requires first
+   tying an environment block's size to the image in `ImageMem` (a
+   Correctness.lean change, Kim's), plus LinkLoaded's matching fit.
 5. **Driver for real builds:** the driver flag set that real builds
    need, and the Autoconf, CMake and Meson projects. Each flag arrives
    with the slice that implements it: `-fPIC` with milestone 6, for

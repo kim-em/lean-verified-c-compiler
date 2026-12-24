@@ -52,11 +52,15 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 
 /-- A call node of a C state with the invariants has the typing facts of
 `Typed`. -/
-theorem call_typed {fl : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt fl ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
-    ∃ Y, Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl = true ∧
-      Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl = true := by
-  obtain ⟨⟨P, -, htr, -⟩, -⟩ := hinv.typed
+theorem call_typed {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : InvAt fl vo ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+    ∃ Y, Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true ∧
+      Typed.funTypeOk (Frontend.Slice.callType fty cargs) fl vo = true := by
+  obtain ⟨ht, -⟩ := hinv.typed
+  rcases ht with ⟨P, -, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
+  rotate_left
+  · exact absurd rfl (sePre_pos hse hp).not_call
+  · exact absurd rfl (sePost_pos hse hp).not_call
   obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
   refine ⟨actY P a, ?_⟩
   cases fl with
@@ -76,9 +80,9 @@ theorem call_typed {fl : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr
     · simp [AggSrcT] at h
 
 /-- A definition of the units has the typing facts of `Typed.func`. -/
-theorem typed_funDefIn {fl : Bool} {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, TypedAt fl P) {u : Nat}
-    {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl = true := by
+theorem typed_funDefIn {fl vo : Bool} {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true)
+    {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl false vo = true := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -99,8 +103,8 @@ theorem wrapS_fits {n : Nat} (hn : 1 ≤ n) {z : Int} (h : C.FitsSigned n z) : C
   apply Int.bmod_eq_of_le <;> push_cast <;> omega
 
 /-- An `int` argument that fits is its own value at entry. -/
-theorem entryVal_int {z : Int} (h : C.FitsSigned 32 z) :
-    C.entryVal Target.x86_64_linux (.int .int) (.int .int) (.int z) = .int z := by
+theorem entryVal_int {es : Array LeanCFrontend.Ast.EnumInfo} {z : Int} (h : C.FitsSigned 32 z) :
+    C.entryVal Target.x86_64_linux es (.int .int) (.int .int) (.int z) = .int z := by
   show C.Val.int (C.convInt _ .int z) = _
   unfold C.convInt
   rw [ite_eq_right (by decide : ¬ (IntKind.int = IntKind.bool)), ite_eq_left (show Target.x86_64_linux.isSigned .int = true from rfl), show Target.x86_64_linux.intWidth .int = 32 from rfl, wrapS_fits (by decide) h]
@@ -135,24 +139,39 @@ theorem inRange_of_argFits {k : IntKind} (hk : Slice.intKindOk k = true) (hnb : 
 
 /-- An argument of an integer type of the slice, in range, is its own
 value at entry. -/
-theorem entryVal_intK {k k' : IntKind} (hk : Slice.intKindOk k = true) {z : Int}
+theorem entryVal_intK {es : Array LeanCFrontend.Ast.EnumInfo} {k k' : IntKind} (hk : Slice.intKindOk k = true) {z : Int}
     (h : C.InRange Target.x86_64_linux k z) :
-    C.entryVal Target.x86_64_linux (.int k') (.int k) (.int z) = .int z := by
+    C.entryVal Target.x86_64_linux es (.int k') (.int k) (.int z) = .int z := by
   show C.Val.int (C.convInt _ k z) = _
   rw [convInt_id hk h]
 
+/-- A received type that is, up to typedef names (`CType.erase`), a
+declared type of the slice at the flag `vo` is of its shape: the same
+integer type, or a pointer. -/
+theorem incoming_shape {vo : Bool} {q v : QualType} {τ : Slice.Ty} (he : q.ty.erase = v.ty.erase)
+    (hτ : Slice.QualType.sliceAt? vo v = some τ) :
+    (∃ K, Slice.intKindOk K = true ∧ q.ty = .int K ∧ τ = .int K) ∨ ∃ q' τ', q.ty = .pointer q' ∧ τ = .ptr τ' := by
+  obtain ⟨t, qs, w⟩ := q
+  change t.erase = v.ty.erase at he
+  obtain ⟨t', qs', w', rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q', τ', rfl, rfl⟩⟩ := sliceAt_shape hτ
+  · cases t <;> simp [CType.erase, QualType.ty] at he
+    subst he
+    exact .inl ⟨_, hk, rfl, rfl⟩
+  · cases t <;> simp [CType.erase, QualType.ty] at he
+    exact .inr ⟨_, _, rfl, rfl⟩
+
 /-- **The arguments of a call C can make** are their own values at the
 callee's entry. -/
-theorem entryIds_call {fl : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
+theorem entryIds_call {es es' : Array LeanCFrontend.Ast.EnumInfo} {fl vo : Bool} {slotOf : String → Option SlotId} {decls : List SlotDecl} {exc : Bool}
     {L : C.Linked} {u₁ u₂ : Nat} {ccs : Array Composite} :
     ∀ {params : List Param} {cs : List CType} {ts : List Sty} {lps : List (SlotId × Sty)} {vs : List C.Val},
       Pw (AbiTyRAt fl Target.x86_64_linux) cs ts → Pw ArgFits ts vs →
-      Pw (ParamOK Target.x86_64_linux ccs slotOf decls) params lps →
+      Pw (ParamOK Target.x86_64_linux ccs es slotOf decls) params lps →
       C.ArgsOK Target.x86_64_linux (L.CompatTy u₁ u₂) exc false cs (params.map (·.incoming.ty)) vs →
-      (∀ p ∈ params, (Slice.QualType.slice? p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome) →
-      (∀ p ∈ params, Slice.QualType.slice? p.incoming = Slice.QualType.slice? p.var.type) →
-      (∀ p ∈ params, Typed.qIsBool p.var.type = false) →
-      Pw (EntryId Target.x86_64_linux) params vs
+      (∀ p ∈ params, (Slice.QualType.sliceAt? vo p.var.type).isSome ∨ (Slice.QualType.flt? p.var.type).isSome) →
+      (∀ p ∈ params, p.incoming.ty.erase = p.var.type.ty.erase) →
+      (∀ p ∈ params, Typed.qIsBool p.var.type vo = false) →
+      Pw (EntryId Target.x86_64_linux es') params vs
   | [], _, _, _, _, _, _, _, hargs, _, _, _ => by
     cases hargs with
     | nil => exact .nil
@@ -181,8 +200,7 @@ theorem entryIds_call {fl : Bool} {slotOf : String → Option SlotId} {decls : L
               split <;> first | rfl | simp_all
             rw [hp.2.1]
             obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hτ
-            have hct := slice_ctype ((hsl p (List.mem_cons_self ..)).trans hτ)
-            rcases ctype_slice hct with ⟨K, hK, hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
+            rcases incoming_shape (hsl p (List.mem_cons_self ..)) hτ with ⟨K, hK, hpi, rfl⟩ | ⟨q, τ', hpi, rfl⟩
             · rw [hpi]
               cases v with
               | int z =>
@@ -214,7 +232,7 @@ theorem entryIds_call {fl : Bool} {slotOf : String → Option SlotId} {decls : L
                   refine inRange_of_argFits hK ?_ hf
                   rintro rfl
                   have := hnb p (List.mem_cons_self ..)
-                  simp [Typed.qIsBool, hτ] at this
+                  cases vo <;> simp_all [Typed.qIsBool]
                 · obtain ⟨k, k', x, hk, hu, hx, hr, hr'⟩ := hx
                   cases hx
                   rcases hk with ⟨-, hk⟩ | ⟨-, hk⟩
@@ -242,29 +260,24 @@ theorem toAbiList_c {fl : Bool} {T : Target} {tb : Array Composite} {te : Array 
     cases h with
     | cons h1 h2 => exact .cons (toAbiAt_c ht h1) (toAbiList_c hts h2)
 
-/-- A slice type crosses the ABI boundary at its lowered type. -/
-theorem abiTyR_slice {q : QualType} {τ : Slice.Ty} (h : Slice.QualType.slice? q = some τ) :
-    AbiTyR Target.x86_64_linux q.ty (sty τ) :=
-  ⟨styOf?_slice h, noAbiTy_of_styOf (styOf?_slice h)⟩
-
 /-- The call's C result type lowers to its signature's, at the flag `fl`
-(a floating one at `true`). -/
-theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty fl = true)
+(a floating one at `true`), and either flag `vol`. -/
+theorem retTyR_of_sig {fl vo : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTypeOk fty fl vo = true)
     (hsig : sigOf? Target.x86_64_linux fty fl = some sig) : RetTyRAt fl Target.x86_64_linux fty.ret sig.ret := by
   by_cases hv : fty.ret.ty = .void
   · exact .inl ⟨hv, sigOf?_voidTy hsig hv⟩
-  have hr : (Slice.QualType.slice? fty.ret).isSome ∨ (Slice.QualType.flt? fty.ret).isSome ∨
+  have hr : (Slice.QualType.sliceAt? vo fty.ret).isSome ∨ (Slice.QualType.flt? fty.ret).isSome ∨
       Slice.isVoidTy fty.ret = true := by
     cases fl with
     | false =>
       simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
       rcases hft.2 with h | h
-      · exact .inl h
+      · exact .inl (sigTyOk_sliceAt h)
       · exact .inr (.inr h)
     | true =>
       simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
       rcases hft.2 with (h | h) | h
-      · exact .inl h
+      · exact .inl (sigTyOk_sliceAt h)
       · exact .inr (.inl h)
       · exact .inr (.inr h)
   have hret : sig.ret = styOf? Target.x86_64_linux fty.ret.ty fl := by
@@ -281,7 +294,7 @@ theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTy
   | none =>
     rcases hr with hr | hr | hr
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hr
-      have := (abiTyR_slice hτ).1
+      have := (abiTyR_sliceAt hτ).1
       cases fl with
       | false => rw [ht] at this; cases this
       | true =>
@@ -294,7 +307,7 @@ theorem retTyR_of_sig {fl : Bool} {fty : FunType} {sig : Sig} (hft : Typed.funTy
         exfalso
         simp only [Typed.funTypeOk, Bool.and_eq_true, Bool.or_eq_true] at hft
         rcases hft.2 with h | h
-        · exact absurd (Progress.slice_notFlt h) (by rw [hq]; simp [C.isFltTy])
+        · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (sigTyOk_sliceAt h); exact sliceAt_not_float hτ _ hq
         · exact hv (void_of_isVoidTy h)
       | true =>
         rw [hq] at ht

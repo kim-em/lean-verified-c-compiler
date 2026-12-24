@@ -215,15 +215,16 @@ theorem probe_out [Kraken.Labels] [SymbolResolver] {J : X64.Image} {w : Width} {
 /-- Execute permission covers a fetchable sized directive's span. -/
 theorem canExec_of_fetch {J : X64.Image} {k : Nat} {c : Kraken.Sized Directive}
     (hcj : J.exe.program[k]? = some c) (hmem : c ∈ J.exe.directivesAtAddress (J.exe.addrOf k))
-    (hf : Fetch J (J.exe.addrOf k)) (hcode : J.codeHi ≤ 2 ^ 47) :
+    (hf : Fetch J (J.exe.addrOf k)) (hcode : ∀ r ∈ J.code, r.2 ≤ 2 ^ 47) :
     J.canExec ⟨J.exe.addrOf k, J.exe.addrOf (k + 1)⟩ := by
-  obtain ⟨hlo, hhi⟩ := hf.2.2.2 c hmem
+  obtain ⟨r, hr, hlo, hhi⟩ := hf.2.2.2 c hmem
+  have := hcode r hr
   rw [← addrOf_succ_eq hcj]
   have hlt := (J.exe.addrOf k).toBitVec.isLt
   have : (J.exe.addrOf k + Int64.ofNat c.size).toBitVec.toNat = (J.exe.addrOf k).toBitVec.toNat + c.size := by
     rw [Int64.toBitVec_add, BitVec.toNat_add]
     simp; omega
-  refine ⟨hlo, ?_, ?_⟩ <;> simp only [this] <;> omega
+  refine ⟨r, hr, hlo, ?_, ?_⟩ <;> simp only [this] <;> omega
 
 /-- **A step whose every outcome is a permitted guard fault**: at a
 fetchable address of our code that is not the return address of
@@ -259,7 +260,7 @@ permitted fault. -/
 theorem probe_faults {s : MachineState} {k : Nat} {c : Kraken.Sized Directive} {w : Width} {imm : ConstExpr}
     (hov : exeTotal I.base.exe < 2 ^ 64) (hcj : I.base.exe.program[k]? = some c) (hz : 0 < c.size)
     (hf : Fetch I.base (I.base.exe.addrOf k)) (hours : Open.OurCode I (I.base.exe.addrOf k))
-    (hnr : ¬ Open.InnerRet ctl (I.base.exe.addrOf k)) (hcode : I.base.codeHi ≤ 2 ^ 47)
+    (hnr : ¬ Open.InnerRet ctl (I.base.exe.addrOf k)) (hcode : ∀ r ∈ I.base.code, r.2 ≤ 2 ^ 47)
     (hi : c.directive = .instr (.regular .W64 w (.cmp (.mem rspTop) (.imm imm)) false))
     (hpc : s.pc = I.base.exe.addrOf k) (hu : byte s.data.dmem (s.data.regs.get64 .rsp).toNat = none)
     (hgl : I.base.guardLo ≤ (s.data.regs.get64 .rsp).toNat) (hgs : (s.data.regs.get64 .rsp).toNat < I.base.stackLo) :
@@ -316,12 +317,13 @@ end run
 size inside the code range, the directives may be fetched. -/
 theorem fetch_of_single {I : X64.Image} {pc : Int64} {c : Kraken.Sized Directive} {i : Instr}
     (hd : I.exe.directivesAtAddress pc = [c]) (hi : c.directive = .instr i) (hz : 0 < c.size)
-    (hlo : I.codeLo ≤ pc.toBitVec.toNat) (hhi : pc.toBitVec.toNat + c.size ≤ I.codeHi) : Fetch I pc := by
+    {r : Nat × Nat} (hr : r ∈ I.code) (hlo : r.1 ≤ pc.toBitVec.toNat) (hhi : pc.toBitVec.toNat + c.size ≤ r.2) :
+    Fetch I pc := by
   refine ⟨⟨c, by rw [hd]; exact List.mem_singleton_self _, ⟨i, hi⟩, hz⟩, fun d hm i' _ => ?_,
     fun d hm hn => ?_, fun d hm => ?_⟩ <;> rw [hd, List.mem_singleton] at hm <;> subst hm
   · exact hz
   · exact absurd hi (hn i)
-  · exact ⟨hlo, hhi⟩
+  · exact ⟨r, hr, hlo, hhi⟩
 
 /-- `add rsp, k` requests its fetch and then continues with `%rsp` plus
 `k` and the memory unchanged. -/

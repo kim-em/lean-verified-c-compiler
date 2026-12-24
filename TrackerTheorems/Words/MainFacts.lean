@@ -64,8 +64,8 @@ theorem declVol_mA {x : String} (hx : x = "data" ∨ x = "s" ∨ x = "i") :
     declVol ⟨L, mA u b⟩ (.local x) = false := by
   rcases hx with rfl | rfl | rfl <;> rfl
 
-theorem mLV_data_obj (hT : L.target = Target.x86_64_linux) (cs : Array Composite) :
-    LocalObj L.target cs (mLV "data") 32 16 := by
+theorem mLV_data_obj (hT : L.target = Target.x86_64_linux) {es : Array LeanCFrontend.Ast.EnumInfo} (cs : Array Composite) :
+    LocalObj L.target cs es (mLV "data") 32 16 := by
   rw [hT]; exact ⟨rfl, rfl, rfl, rfl, by decide, by decide, .inr (by decide), by decide⟩
 
 theorem mLV_s_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (mLV "s") 4 false := by
@@ -77,13 +77,13 @@ theorem mLV_i_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (mLV "
 /-- `main`'s locals, automatic objects. -/
 theorem mainLocals (hT : L.target = Target.x86_64_linux) : ∀ x ∈ ["data", "s", "i"], ∃ lv n al,
     (Act.start u mainDecl mainBody).localVar x = some lv ∧
-      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) lv n al := by
+      LocalObj L.target (L.comps (Act.start u mainDecl mainBody).unit) (L.enums (Act.start u mainDecl mainBody).unit) lv n al := by
   intro x hx
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
   rcases hx with rfl | rfl | rfl
   · exact ⟨_, 32, 16, mLV_eq u (.inl rfl), mLV_data_obj hT _⟩
-  · exact ⟨_, 4, 4, mLV_eq u (.inr (.inl rfl)), (mLV_s_int hT).obj.local _⟩
-  · exact ⟨_, 4, 4, mLV_eq u (.inr (.inr rfl)), (mLV_i_int hT).obj.local _⟩
+  · exact ⟨_, 4, 4, mLV_eq u (.inr (.inl rfl)), (mLV_s_int hT).obj.local _ _⟩
+  · exact ⟨_, 4, 4, mLV_eq u (.inr (.inr rfl)), (mLV_i_int hT).obj.local _ _⟩
 
 /-- The hexadecimal loop's variables: `s`, the value, and `i`, the
 counter. -/
@@ -93,9 +93,9 @@ theorem hexVars_mA : HexVars L (mA u b) "s" "i" (b + 1) (b + 2) where
   voli := declVol_mA (.inr (.inr rfl))
   volv := declVol_mA (.inr (.inl rfl))
 
-theorem access_mU (hT : L.target = Target.x86_64_linux) : accessOf L.target tU = some (.int 4 false, 4) := by
+theorem access_mU {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tU = some (.int 4 false, 4) := by
   rw [hT]; rfl
-theorem access_mI (hT : L.target = Target.x86_64_linux) : accessOf L.target tI = some (.int 4 true, 4) := by
+theorem access_mI {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tI = some (.int 4 true, 4) := by
   rw [hT]; rfl
 end
 
@@ -105,15 +105,16 @@ end
 block of at least 32 bytes aligned to a multiple of 16. -/
 theorem slotAt_elem {M : Mem} {b : BlockId} (h : CellAt M b 32 16) {j : Nat} (hj : j < 8) :
     SlotAt M b (4 * j) 4 4 := by
-  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol⟩ := h
+  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol, hcf⟩ := h
   exact ⟨blk, hb, ⟨by decide, hal, by simp [Block.isObject, hkd], by omega,
-    Nat.dvd_trans (by decide) hdv, Nat.dvd_mul_right 4 j, by decide, hvol⟩, by simp [Block.isWritable, hkd]⟩
+    Nat.dvd_trans (by decide) hdv, Nat.dvd_mul_right 4 j, by decide, hvol⟩,
+    writableBytes_of_blockConstFree (by simp [Block.isWritable, hkd]) hcf _ _⟩
 
 /-! ### The values -/
 
 /-- `data[i]` names no `volatile` object. -/
 theorem volFree_elemD {L : Linked} {u : Nat} {b : BlockId} (l : List SrcPos) :
-    volFree ⟨L, mA u b⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false)
+    volFree ⟨L, mA u b⟩ (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false [])
       tPU .rvalue l[1]!) (rdV "i" tI l[2]! l[3]!) 4 false) tPU .rvalue l[4]!) true) tU .lvalue l[5]!) = true := by
   simp [volFree, namedObj, ptrObj, pendAcc, subscriptObj, mLV_eq u (.inl rfl), mLV_data_type]
   constructor <;> rfl
@@ -132,10 +133,10 @@ theorem pureVal_ltC {j : Nat} (hi : cellVal M (b + 2) 4 true 4 = some (j : Int))
   rw [pureVal, pureVal_rdI hT hi, show pureVal ⟨L, mA u b⟩ M (cI 8 lc[3]!) = some 8 by simp [pureVal]]
   simp (config := { decide := true }) [cmpNum, cmpIsInt, intTy, Ast.Expr.ty, QualType.ty, QualType.quals]
 
-/-- The extent the decay of `data` checks: its 32 bytes, at `unsigned`'s
+/-- The extent the decay of `data` checks: no bytes, at `unsigned`'s
 alignment. -/
 theorem decayExtent_data (a : Act) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.local "data")) tData .lvalue l) = (32, 4) := by
+    decayExtent L a M (.mk (.var (.local "data")) tData .lvalue l) = (0, 4) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .uint) (q := {}) (an := none)
     (n := 8) (sz := 4) (al := 4) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -143,20 +144,20 @@ theorem decayExtent_data (a : Act) (l : SrcPos) :
   rw [e]; rfl
 
 /-- **`data`, decayed**: the start of its block. -/
-theorem ptrVal_dataD (hD : CellAt M b 32 16) {f₁ f₂ : Bool} {pt : QualType} {cat : ValueCat} (l l' : SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "data" tData l) f₁ f₂) pt cat l') = some (.blk b 0) := by
-  obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, -⟩ := hD
+theorem ptrVal_dataD (hD : CellAt M b 32 16) {f₁ f₂ : Bool} {rp} {pt : QualType} {cat : ValueCat} (l l' : SrcPos) :
+    ptrVal ⟨L, mA u b⟩ M (.mk (.conv .arrayDecay (lvV "data" tData l) f₁ f₂ rp) pt cat l') = some (.blk b 0 .whole) := by
+  obtain ⟨blk, hb, h0, hal, hkd, -, hdv, -, -⟩ := hD
   refine ptrVal_decay rfl (mA_data u b) hb ?_
   show DecayOK blk (decayExtent L (mA u b) M _).1 (decayExtent L (mA u b) M _).2
   rw [decayExtent_data hT]
-  exact ⟨hal, by simp [Block.isObject, hkd], hsz, Nat.dvd_trans (by decide) hdv⟩
+  exact ⟨hal, by simp [Block.isObject, hkd], Nat.zero_le _, Nat.dvd_trans (by decide) hdv⟩
 
 /-- **`data[i]`**, `i = j < 8`: `4 j` bytes into `data`'s block. -/
 theorem locVal_elemD (hD : CellAt M b 32 16) {j : Nat} (hj : j < 8)
     (hi : cellVal M (b + 2) 4 true 4 = some (j : Int)) (l : List SrcPos) :
-    locVal ⟨L, mA u b⟩ M (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false)
+    locVal ⟨L, mA u b⟩ M (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay (lvV "data" tData l[0]!) false false [])
       tPU .rvalue l[1]!) (rdV "i" tI l[2]! l[3]!) 4 false) tPU .rvalue l[4]!) true) tU .lvalue l[5]!) =
-      some (.blk b (4 * j)) := by
+      some (.blk b (4 * j) .whole) := by
   have hD' := hD
   obtain ⟨blk, hb, h0, hal, hkd, hsz, -, -, -⟩ := hD'
   rw [locVal_deref, ptrVal_ptrAdd (ptrVal_dataD hT hD _ _) (pureVal_rdI hT hi _ _) hb hal
@@ -167,7 +168,7 @@ theorem locVal_elemD (hD : CellAt M b 32 16) {j : Nat} (hj : j < 8)
 theorem pureVal_fillR {j : Nat} (hj : j < 8) (hi : cellVal M (b + 2) 4 true 4 = some (j : Int)) (l : List SrcPos) :
     pureVal ⟨L, mA u b⟩ M (opU .mul (.mk (.intConst 2654435769) tU .rvalue l[6]!)
       (.mk (.conv .cast (.mk (.arith .add (.signed 32) (rdV "i" tI l[7]! l[8]!) (cI 1 l[9]!) false) tI .rvalue l[10]!)
-        true false) tU .rvalue l[11]!) l[12]!) = some (word j : Int) := by
+        true false []) tU .rvalue l[11]!) l[12]!) = some (word j : Int) := by
   have hadd : pureVal ⟨L, mA u b⟩ M (.mk (.arith .add (.signed 32) (rdV "i" tI l[7]! l[8]!) (cI 1 l[9]!) false) tI
       .rvalue l[10]!) = some ((j : Int) + 1) := by
     rw [pureVal, pureVal_rdI hT hi]
@@ -175,7 +176,7 @@ theorem pureVal_fillR {j : Nat} (hj : j < 8) (hi : cellVal M (b + 2) 4 true 4 = 
     simp (config := { decide := true }) only [↓reduceIte]
     exact intArith_add_signed ⟨by omega, by omega⟩
   have hcast : pureVal ⟨L, mA u b⟩ M (.mk (.conv .cast (.mk (.arith .add (.signed 32) (rdV "i" tI l[7]! l[8]!)
-      (cI 1 l[9]!) false) tI .rvalue l[10]!) true false) tU .rvalue l[11]!) = some ((j : Int) + 1) := by
+      (cI 1 l[9]!) false) tI .rvalue l[10]!) true false []) tU .rvalue l[11]!) = some ((j : Int) + 1) := by
     simp only [pureVal, intConvKind, intTy, Ast.Expr.ty, QualType.ty, QualType.quals] at hadd ⊢
     rw [hadd]
     simp (config := { decide := true }) only [↓reduceIte, Option.map_some]
@@ -185,7 +186,7 @@ theorem pureVal_fillR {j : Nat} (hj : j < 8) (hi : cellVal M (b + 2) 4 true 4 = 
 
 /-- **`(const unsigned *)data`**: the start of `data`'s block. -/
 theorem ptrVal_dataArg (hD : CellAt M b 32 16) (l : List SrcPos) :
-    ptrVal ⟨L, mA u b⟩ M (dataArg l) = some (.blk b 0) := by
+    ptrVal ⟨L, mA u b⟩ M (dataArg l) = some (.blk b 0 .whole) := by
   have hD' := hD
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, -⟩ := hD'
   rw [dataArg, ptrVal_pconv (ptrVal_dataD hT hD l[0]! l[1]!)]
@@ -197,7 +198,7 @@ theorem ptrVal_dataArg (hD : CellAt M b 32 16) (l : List SrcPos) :
 /-- **The arguments of `checksum(data, 8)`**: the start of `data`'s block
 and `8`. -/
 theorem argVals_ckArgs (hD : CellAt M b 32 16) (l : List SrcPos) :
-    argVals ⟨L, mA u b⟩ M [dataArg l, cI 8 l[5]!] = some [.ptr (.blk b 0), .int 8] := by
+    argVals ⟨L, mA u b⟩ M [dataArg l, cI 8 l[5]!] = some [.ptr (.blk b 0 .whole), .int 8] := by
   have hpv : pureVal ⟨L, mA u b⟩ M (dataArg l) = none := by simp [pureVal, intConvKind]
   have h8 : pureVal ⟨L, mA u b⟩ M (cI 8 l[5]!) = some 8 := by simp [pureVal]
   simp only [argVals, argVal, hpv, ptrVal_dataArg hT hD l, h8, Option.map_some]

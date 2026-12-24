@@ -7,6 +7,8 @@ import Driver.CUnit
 import Driver.CLinkCheck
 import Driver.ImageCert
 import Driver.DebugRead
+import Driver.CommonEvidence
+import VerifiedCC.Target.ImageCommons
 
 /-!
 # The linked-image check in the driver (PLAN.md, *Testing*, item 6)
@@ -38,17 +40,38 @@ The check also runs on its own, on a file linked by hand, against
 registered units (`ImageUnits.registry`):
 
 ```
-lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
+lean-cc --check-image=FILE [--unit=NAME... | [[-O<level>]... --c-unit=FILE.c]... [-fcommon | -fno-common]... | --loader-only | --ast-record=REC... [--certificate=CERT]]
         [--foreign=NAME:N[+M][:sse|:int]]... [--env-ret=LABEL]
-        [--start=SYMBOL] [--objdump=CMD] [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
+        [--start=SYMBOL] [--objdump=CMD] [--link-map=MAP] [--link-dir=DIR] [--loader=glibc|musl]
+        [-DNAME[=VALUE] | -UNAME | -IDIR | -include FILE | -std=STD | -w]...
         [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]... [-fvisibility=hidden | -fvisibility=default]
 lean-cc --emit-unit=NAME [-o FILE]
 lean-cc --emit-c-unit=FILE.c [-o FILE] [-fpie | -fPIE | -fpic | -fPIC | -fno-pie | -fno-PIE | -fno-pic | -fno-PIC]...
-        [-fvisibility=hidden | -fvisibility=default] [-O<level>]
+        [-fvisibility=hidden | -fvisibility=default] [-fcommon | -fno-common]... [-O<level>]
 ```
 
 The `--foreign` contracts (`parseForeign`) are read by the full model
 check only: `--loader-only` parses them and checks none.
+
+`--loader=` names the dynamic loader the image is checked for
+(`Elf.Loader`; default `glibc`): with `musl`, a dynamically linked
+executable must name musl's interpreter `/lib/ld-musl-x86_64.so.1`
+(`Elf.Loader.interp`), and a dynamically linked file is refused with a
+version table or count, an `R_X86_64_COPY`, no `DT_GNU_HASH` or `DT_HASH`
+table, a name musl's lookup finds otherwise than the reader's walk, or
+a name whose first entry is undefined with a nonzero value
+(`Elf.File.dynamicErrors`, `Elf.File.muslLookupDiffers`; docs/TRUST.md,
+*musl's dynamic loader*). The option chooses which loader's facts apply;
+the file never does.
+
+When a unit contributes a common symbol (`ImageCommons.ourCommonNames`),
+the check is the common-aware one (`checkPathWith`,
+docs/design/COMMON-EVIDENCE.md): `--link-map` names the link's GNU ld
+map, and `--link-dir` the directory the link ran in, against which the
+map's relative input paths are read (default: the current directory).
+Without `--link-map` such a check is refused (`commonNoMap`), and with a
+registered `--unit`, which has no source, too (`commonRegistered`,
+first). The driver's own checked links pass their private map.
 
 `--emit-c-unit` prints the verified pipeline's output on a C file
 (`Driver/CUnit.lean`: `compileUnit` on the frontend's unit), or fails
@@ -58,10 +81,12 @@ symbols, writable objects, hidden symbols and volatile-access table, the
 last carried unchecked), as `postLink` does with the units the
 driver compiles. The frontend options given (`frontendArg`: `-D`, `-U`,
 `-I`, `-include`, `-std`, `-w`, `-pthread`, the code-model flags
-`pieArgs`, the visibility flags `visArgs` and the stack-clash flags
-`stackClashArgs`, wherever they appear; without a code-model flag, the host
-gcc's default; without a visibility flag, the default visibility; without
-a stack-clash flag, no dynamic-allocation gate (`CUnit.dynAllocGate`); each
+`pieArgs`, the visibility flags `visArgs`, the stack-clash flags
+`stackClashArgs` and the common-symbol flags `commonArgs`, wherever they
+appear; without a code-model flag, the host gcc's default; without a
+visibility flag, the default visibility; without a stack-clash flag, no
+dynamic-allocation gate (`CUnit.dynAllocGate`); without a common-symbol
+flag, `-fno-common`; each
 applies to every `--c-unit`, while a check from the unit records takes
 each unit's own from its note) replay the units' compilation: every `--c-unit` is elaborated with the frontend options, and emitted with the visibility flag, as the driver
 elaborated it (a unit compiled with `-DVAL=2` is checked with `-DVAL=2`).
@@ -230,13 +255,245 @@ def startFor (p : VerifiedCC.Target.Elf.R VerifiedCC.Target.Elf.File) (opt : Opt
     | .ok f => if f.isShared then none else some defaultStart
     | .error _ => some defaultStart
 
-/-- Check the linked file `path`, with the `--start` option `start`
-(`startFor`); the problems, as lines. Without a
-listing the independent comparison cannot run, and that is a problem.
-Without an environment return label, `envRetFor` chooses one. -/
-def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
+/-! ## Links with our commons (docs/design/COMMON-EVIDENCE.md, sections 2, 5.6 and 5.7)
+
+When a unit contributes a common symbol (`ImageCommons.ourCommonNames`
+nonempty), the check is `ImageCommons.checkFileCommons`, which reads,
+beside the image, the link's input witness (`CommonEvidence.collectWitness`,
+from GNU ld's map) and each unit's replayed object (`UnitObj`): the
+replayed program printed as the compile prints it (`replayAsm`) and
+assembled by the driver's own assembler (`assembleUnitObj`). The legacy
+`ImageCheck.checkFile` refuses such units (`commonEntry`); a link
+without a common of ours is checked by it as before. -/
+
+/-- Where a unit's replayed object comes from, for a link with our
+commons: a unit replayed from its record (a source record or a frozen
+note: the record path, the driver's checked link) or compiled in the
+invocation with that record; an explicit `--c-unit`, which has no record
+and is identified by its tag (section 4); a structural fixture's own
+assembly (the tests, `runWith`); or a registered `--unit`, which has no
+source and is refused (`commonRegistered`). -/
+inductive ReplaySrc where
+  | record (record : String) (ob : VerifiedCC.Backend.X64.Obj)
+  | explicit (tag : String) (ob : VerifiedCC.Backend.X64.Obj)
+  | asm (text : String)
+  | registered
+
+/-- What `checkFileCommons` reads beside the image: the input witness and
+the kept units' replayed objects, in unit order; or the problems that
+stop the check before it runs (`commonInputs`). -/
+abbrev CommonInputs :=
+  Except (List Problem) (VerifiedCC.Target.CommonEvidence.InputWitness × List VerifiedCC.Target.ImageCommons.UnitObj)
+
+/-- Whether `r` is a frozen unit's note (`UnitRecord.FrozenNote`), as the
+driver tells it from a source record. -/
+def frozenNote (r : String) : Bool :=
+  r == UnitRecord.frozenVersion || r.startsWith (UnitRecord.frozenVersion ++ "\x00")
+
+/-- **The replayed unit's assembly**, printed as the compile printed it:
+the program's text (`Obj.asm.print`, `CUnit.emitText`), preceded for a
+source unit by its `.file 0` line (`CUnit.file0Asm` of its record, as
+`compileToAsm` writes it) and followed by its record's note
+(`UnitRecord.noteAsm`), as the compile (`compileToAsm`) and the frozen
+compile (`--compile-frozen`) append it. Not `CompiledUnit.asm`, whose
+program prints a common as a label. -/
+def replayAsm (record : String) (ob : VerifiedCC.Backend.X64.Obj) : Except String String :=
+  if frozenNote record then .ok (ob.asm.print ++ UnitRecord.noteAsm record)
+  else (UnitRecord.decode record).map fun d => CUnit.file0Asm d ob.asm.files ++ ob.asm.print ++ UnitRecord.noteAsm record
+
+/-- **A unit's replayed object** (`UnitObj`): the assembly `text`
+assembled by the driver's own assembler (`gcc -c -x assembler`, as for
+the startup object) into a private directory `scratch` makes, removed
+after, and read back: its sections and symbol rows
+(`CommonEvidence.readRelObj`) and its one lean-cc unit note. Nothing
+assumes this assembler is the compile's: `UnitIdentity` compares the
+tables with the link's input, and a difference refuses the image. -/
+def assembleUnitObj (scratch : IO String) (text : String) :
+    IO (Except String VerifiedCC.Target.ImageCommons.UnitObj) := do
+  let dir ← scratch
+  try
+    CUnit.writeFileChecked (dir ++ "/unit.s") text.toUTF8
+    let r ← IO.Process.output { cmd := "gcc", args := #["-c", "-x", "assembler", dir ++ "/unit.s", "-o", dir ++ "/unit.o"] }
+    if r.exitCode != 0 then
+      return .error s!"the driver's assembler (gcc -c -x assembler) refused its replayed assembly: {r.stderr.trimAscii}"
+    let b ← IO.FS.readBinFile (dir ++ "/unit.o")
+    match Driver.CommonEvidence.readRelObj b, UnitRecord.notesOfElf b with
+    | .error e, _ => return .error s!"its replayed object cannot be read: {e}"
+    | _, .error e => return .error s!"its replayed object's notes cannot be read: {e}"
+    | .ok (secs, syms), .ok [note] => return .ok { note, secs, syms }
+    | .ok _, .ok ns => return .error s!"its replayed object carries {ns.length} lean-cc unit notes, not one"
+  finally
+    IO.FS.removeDirAll dir
+
+/-- The record of an explicit `--c-unit` of tag `tag` (section 4: such a
+unit has no record, and its input is the one whose note has its tag): the
+one distinct source record among the witness's inputs' notes with that
+tag, or why there is none. -/
+def explicitRecord (w : VerifiedCC.Target.CommonEvidence.InputWitness) (tag : String) : Except String String :=
+  let rs := ((w.inputs.flatMap (·.notes)).filter fun r =>
+    !frozenNote r && (UnitRecord.decode r).toOption.any (·.tag == tag)).eraseDups
+  match rs with
+  | [r] => .ok r
+  | [] => .error s!"no selected input carries a unit record with its tag {tag}"
+  | _ => .error s!"{rs.length} different unit records among the selected inputs have its tag {tag}"
+
+/-- **The evidence of a link with our commons** (`CommonInputs`), for
+the units `units` (each with where its replayed object comes from), the
+image's bytes `b`, the text of the link's map (`mapText`; `none`: no
+`--link-map`) and the directory the link ran in (`linkDir`). In order:
+a registered unit (`commonRegistered`, one per such unit: it has no
+source; this precedes the map's absence); no map (`commonNoMap`); the
+image's parse and its dynamic refusals (`ImageCommons.dynProblems`:
+`commonShared`, `commonDynamic`, `commonCopy`, before any map row or
+replay is read); the
+witness (`CommonEvidence.collectWitness`; a map line it cannot read is
+`commonMapUnreadable`, an input it cannot read or identify
+`commonInputUnknown`); then each unit's replayed object
+(`assembleUnitObj`; a replay that cannot be printed or assembled, or an
+explicit unit with no record of its tag, is `commonUnitInput`). -/
+def commonInputs (units : List (CompiledUnit × ReplaySrc)) (b : ByteArray) (mapText : Option String)
+    (linkDir : Option String) (scratch : IO String) : IO CommonInputs := do
+  let regs := units.filterMap fun (u, s) => match s with
+    | .registered => some u.name
+    | _ => none
+  unless regs.isEmpty do return .error (regs.map .commonRegistered)
+  let some text := mapText | return .error [.commonNoMap]
+  let f ← match VerifiedCC.Target.Elf.parse b with
+    | .ok f => pure f
+    | .error e => return .error [.elf e]
+  -- The parsed image's dynamic refusals (section 6), before the map and
+  -- the replays are read: a map or replay error does not mask them.
+  let dyn := VerifiedCC.Target.ImageCommons.dynProblems f
+    (VerifiedCC.Target.ImageCommons.ourCommonNames (units.map (·.1)))
+  unless dyn.isEmpty do return .error dyn
+  let w ← match ← Driver.CommonEvidence.collectWitness text linkDir f with
+    | .ok w => pure w
+    | .error (.map m) => return .error [.commonMapUnreadable m]
+    | .error (.input m) => return .error [.commonInputUnknown m]
+  let mut objs : Array VerifiedCC.Target.ImageCommons.UnitObj := #[]
+  for (u, src) in units do
+    let text ← match src with
+      | .record r ob => pure (replayAsm r ob)
+      | .explicit tag ob => pure (explicitRecord w tag >>= (replayAsm · ob))
+      | .asm t => pure (.ok t)
+      | .registered => pure (.error "a registered unit")
+    let text ← match text with
+      | .ok t => pure t
+      | .error e => return .error [.commonUnitInput u.name e]
+    match ← assembleUnitObj scratch text with
+    | .ok o => objs := objs.push o
+    | .error e => return .error [.commonUnitInput u.name e]
+  return .ok (w, objs.toList)
+
+/-- **The common-aware discard classification** (section 5.6) of the
+units `units`, all of them, before any is filtered out, in an image with
+the symbol tables `syms` and `dynsyms` (`ImageCheck.discardsOf`'s):
+anchored retention is decided as `ImageCheck.discards` decides it, on
+each unit's pieces and regular definitions only (a common definition is
+left out of `unitDiscarded`'s lookup, so a unit whose code is collected
+while its merged common survives is not `discardDefined`; a common-only
+unit, with no pieces, is kept); a unit so discarded whole that has a
+common definition is refused (`commonDiscardedUnit`, before the other
+problems), since its request took part in the link's resolution, and is
+not flagged. The retention of each common is the common check's
+(`commonDiscarded`, `commonAllocation`). -/
+def commonDiscardsOf (hasSymtab : Bool) (syms dynsyms : List VerifiedCC.Target.Elf.Symbol) (units : List CompiledUnit)
+    (copies : List Nat := []) : List Bool × List Problem :=
+  let common (u : CompiledUnit) := u.defs.any (·.form != .regular)
+  let (ds, ps) := discardsOf hasSymtab syms dynsyms
+    (units.map fun u => { u with defs := u.defs.filter (·.form == .regular) }) copies
+  let gone := ((units.zip ds).filter fun (u, d) => d && common u).map (·.1.name)
+  ((units.zip ds).map fun (u, d) => d && !common u, gone.map .commonDiscardedUnit ++ ps)
+
+/-- `commonDiscardsOf` the file's symbol tables, as `ImageCheck.discards`. -/
+def commonDiscards (f : VerifiedCC.Target.Elf.File) (units : List CompiledUnit) (copies : List Nat := []) :
+    List Bool × List Problem :=
+  commonDiscardsOf f.hasSymtab f.definedSymbols f.dynsyms units copies
+
+/-- **A link outside the check's scope with a unit that has a common**
+(settled item 22): the refusal of the final link `out`, outside the
+linked-image check's scope for the reason `why` (`uncheckedReason`: lazy
+binding, `-static` with the C library), when one of its units `units`
+(compiled in the invocation, or replayed from the image's records) has a
+common-form definition: such a unit is checked or refused, never only
+noted. `none` when no unit has one, and the link gets its note as
+before. -/
+def uncheckedCommonRefusal (out why : String) (units : List CompiledUnit) : Option String :=
+  units.findSome? fun u => (u.defs.find? (·.form != .regular)).map fun d =>
+    s!"lean-cc: {out}: the lean-cc unit {u.name} has a common definition ({d.name}), and the link is outside the linked-image check's scope ({why}): a link with a unit that contributes a common symbol is checked or refused, never only noted; link it in the check's scope (with -z now, and without -static)"
+
+/-- Whether the relocatable object `b`'s symbol table has a common row
+(`SHN_COMMON` or `SHN_X86_64_LCOMMON`, read by `CommonEvidence.readRelObj`),
+or `none` when it cannot be read: the pre-scan's verdict on a record's
+owner for a link outside the check's scope (`UnitRecord.prescan`'s
+`walk`; settled item 23). An object with no `SHT_SYMTAB` section (one
+`objcopy --strip-all` made, which keeps the record) has no table to read,
+so `none`, not "no common row": `readRelObj` reads no rows from it, and
+its section list says why (#1115's sixth review). -/
+def commonRowsOf (b : ByteArray) : Option Bool :=
+  match Driver.CommonEvidence.readRelObj b with
+  | .ok (secs, syms) =>
+    if secs.any (·.type == 2) then some (syms.any fun s => s.place matches .common ..) else none
+  | .error _ => none
+
+/-- **`commonUnchecked`** (settled items 22 and 23): the refusal of the
+final link `out`, outside the check's scope for the reason `why`, whose
+recorded unit `unit` cannot be replayed (`e`), judged by its owners'
+verdicts `owners` (`commonRowsOf` of each object the pre-scan found
+carrying its record; `none`, a table that cannot be read or a note with
+no object): refused when an owner has a common row, when one's table
+cannot be read, or when there is no owner; `none` (the link's note, as
+before) when every owner was read and has no common row. `unsure`, when
+given, says why owners the link may not have included are judged too
+(settled item 25 (d): a link with no map the driver can read). -/
+def uncheckedOwnersRefusal (out why unit e : String) (owners : List (Option Bool))
+    (unsure : Option String := none) : Option String :=
+  let what := if owners.isEmpty then some "no object of the link's inputs carrying its record was read"
+    else if owners.any (· == some true) then some "an object carrying its record has a common symbol"
+    else if owners.any (· == none) then some "the symbol table of an object carrying its record cannot be read, or its record is in assembly this link assembles"
+    else none
+  what.map fun w =>
+    s!"lean-cc: {out}: commonUnchecked: the link is outside the linked-image check's scope ({why}), and the lean-cc unit {unit} it includes cannot be replayed ({e}), and {w}{(unsure.map (", " ++ ·)).getD ""}, so it may contribute a common symbol; a link that may hold a unit with a common symbol is checked or refused, never only noted"
+
+/-- What replaying one record of a link outside the check's scope gave:
+its unit, or the name of the unit and why it cannot be replayed. -/
+inductive UncheckedReplay where
+  | unit (u : CompiledUnit)
+  | failed (unit e : String)
+
+/-- **The verdict on a link outside the check's scope** (settled items
+22, 23 and 25 of #1068): the refusal of the final link `out`, for the
+reason `why`, with the units `here` compiled in the invocation and the
+records `recs` of the inputs the link included, each with the verdicts
+on the objects carrying it and why some of them are judged though the
+link may not have included them (`uncheckedOwnersRefusal`), or `none`
+(its note). Each record is replayed by `replay`: a unit that replays is
+judged with `here` (`uncheckedCommonRefusal`); one that fails, or whose
+replay throws, is judged by its owners. -/
+def uncheckedVerdict (out why : String) (here : List CompiledUnit)
+    (recs : List (String × List (Option Bool) × Option String)) (replay : String → IO UncheckedReplay) :
+    IO (Option String) := do
+  let mut seen := here.toArray
+  for (r, owners, unsure) in recs do
+    let res ← try replay r catch ex => pure (.failed (UnitRecord.recordName r) s!"its replay failed: {ex}")
+    match res with
+    | .unit u => seen := seen.push u
+    | .failed unit e =>
+      if let some m := uncheckedOwnersRefusal out why unit e owners unsure then return some m
+  return uncheckedCommonRefusal out why seen.toList
+
+/-- `checkPath`, with the image and model a link with our commons was
+accepted with (`ImageCommons.checkFileCommonsWith`'s, from the run that
+gave the verdict, `checkFileCommons_accepted`; `none` for any other
+link). When a unit
+contributes a common (`ourCommonNames units` nonempty) the check is
+`checkFileCommons`, with the evidence `commons` (`commonInputs`; none
+given: `commonNoMap`); otherwise it is `checkFile`, as before. -/
+def checkPathWith (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
     (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
-    (protos : List ForeignFn := []) (snapshot : Option (ByteArray × IO String) := none) : IO (List String) := do
+    (protos : List ForeignFn := []) (snapshot : Option (ByteArray × IO String) := none)
+    (commons : Option CommonInputs := none) (ld : VerifiedCC.Target.Elf.Loader := .glibc) :
+    IO (List String × Option (VerifiedCC.Target.Elf.File × VerifiedCC.Target.Link.Linked)) := do
   let b ← match snapshot with
     | some (b, _) => pure b
     | none => IO.FS.readBinFile path
@@ -247,7 +504,80 @@ def checkPath (path : String) (units : List CompiledUnit) (foreign : List Foreig
   let (lst, err) := match ← listingOf objdump path snapshot with
     | .ok s => (s, [])
     | .error e => ("", [s!"independent disassembler: {e}"])
-  return err ++ (checkFile b lst units foreign envRet start iface protos).map toString
+  if (VerifiedCC.Target.ImageCommons.ourCommonNames units).isEmpty then
+    return (err ++ (checkFile b lst units foreign envRet start iface protos ld).map toString, none)
+  match commons.getD (.error [.commonNoMap]) with
+  | .error ps => return (err ++ ps.map toString, none)
+  | .ok (w, objs) =>
+    let (ps, acc) := VerifiedCC.Target.ImageCommons.checkFileCommonsWith b lst units foreign envRet start iface protos w objs ld
+    return (err ++ ps.map toString, if err.isEmpty then acc else none)
+
+/-- Check the linked file `path`, with the `--start` option `start`
+(`startFor`); the problems, as lines. Without a
+listing the independent comparison cannot run, and that is a problem.
+Without an environment return label, `envRetFor` chooses one. -/
+def checkPath (path : String) (units : List CompiledUnit) (foreign : List ForeignFn) (envRet : Option String)
+    (start : Option (Option String)) (objdump : String) (iface : Option VerifiedCC.Target.Open.Iface := none)
+    (protos : List ForeignFn := []) (snapshot : Option (ByteArray × IO String) := none)
+    (commons : Option CommonInputs := none) (ld : VerifiedCC.Target.Elf.Loader := .glibc) : IO (List String) :=
+  (·.1) <$> checkPathWith path units foreign envRet start objdump iface protos snapshot commons ld
+
+/-- Is the image `b` a dynamically linked non-PIE executable (`ET_EXEC`
+with a dynamic section, without `DF_1_PIE`)? Its C units' addresses of a
+function none of them defines are refused (`FnAddr.linkNoPieRefusal`).
+An image that does not parse is not, nor is a PIE GNU ld linked at a
+fixed address (`ET_EXEC` with `DF_1_PIE`, `-pie -Wl,-Ttext-segment=`):
+the check refuses each with its own diagnostic. -/
+def dynamicNonPie (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC && !f.dynamic.isEmpty &&
+      ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
+  | .error _ => false
+
+/-- Might the image `b` be a dynamically linked non-PIE executable, for
+a link outside the check's scope, where no check refuses what this
+does not see (`Driver/Main.lean`'s `-z lazy` guard)? Conservative: yes
+unless the image parses and is a shared object or PIE (`ET_DYN`), or an
+`ET_EXEC` with neither a program interpreter nor a dynamic segment
+(`PT_INTERP`, `PT_DYNAMIC`: a static link), or one whose dynamic
+section says `DF_1_PIE`. The ELF reader reads the dynamic table through
+its section (`SHT_DYNAMIC`), so for an image without section headers
+(`-z nosectionheader`), whose `PT_DYNAMIC` segment still holds the
+table, it cannot recover `DF_1_PIE`, and such an `ET_EXEC` counts. -/
+def mayBeDynamicNonPie (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.header.type == VerifiedCC.Target.Elf.ET_EXEC &&
+      f.segments.any (fun g => g.type == VerifiedCC.Target.Elf.PT_INTERP || g.type == VerifiedCC.Target.Elf.PT_DYNAMIC) &&
+      ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
+  | .error _ => true
+
+/-- Does the image `b` bind the executable's references to the symbol `s`
+to a definition of its own, for a link outside the check's scope
+(`Driver/Main.lean`'s `-z lazy` guard)? Not if its dynamic symbol table
+holds `s` undefined (a shared library may supply it at load time: no input
+the link kept defines it, even one whose unit note the image holds, as a
+partial link that dropped its code leaves), nor the name `--wrap=s`
+redirects an undefined reference to (`__wrap_s`), nor, for `__real_s`,
+`s`. Conservative: not if the image does not parse or has no dynamic
+symbol table the reader finds (`-z nosectionheader`). -/
+def dynBound (b : ByteArray) : String → Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f =>
+    if f.dynsymSection.isNone then fun _ => false else
+    let u : Std.HashSet String := Std.HashSet.ofList
+      ((f.dynsyms.filter fun d => d.index != 0 && !d.defined).map (·.name))
+    fun s => !(u.contains s || u.contains ("__wrap_" ++ s) || (s.startsWith "__real_" && u.contains (s.drop 7).toString))
+  | .error _ => fun _ => false
+
+/-- Is the image `b` a shared object (`Elf.File.isShared`, without
+`DF_1_PIE`)? Its C units' addresses of a function with external linkage
+are refused (`FnAddr.sharedRefusal`). An image that does not parse is
+not, nor is a static PIE (`DF_1_PIE` without a program interpreter): the
+check refuses each with its own diagnostic. -/
+def sharedImage (b : ByteArray) : Bool :=
+  match VerifiedCC.Target.Elf.parse b with
+  | .ok f => f.isShared && ((f.tag 0x6ffffffb).getD 0) &&& VerifiedCC.Target.Elf.File.DF_1_PIE == 0
+  | .error _ => false
 
 /-- The bytes of the driver's startup code (`Driver.startupAsm`) after
 its `call main` (`e8` and a 32-bit displacement): `movl %eax, %edi`,
@@ -317,15 +647,25 @@ driver calls it only with units). `display` names the output in the
 diagnostic (the driver checks its staged file, `Driver.build`). The
 startup symbol is `start`, `none` for a shared object, which has none
 (`ImageCheck.sharedStartProblems`; the driver's `-shared` link, milestone
-6, PIC PR 6b). -/
+6, PIC PR 6b). With units that contribute a common (`commons`, the
+link's evidence, `commonInputs`), the check is `checkFileCommons`, and
+its accepted image and model are returned, for the freestanding
+start-call check (`startCallProblemOf`; docs/design/COMMON-EVIDENCE.md,
+section 5.7); otherwise `none`. `snapshot`, the image's bytes read once
+with the scratch directory for the disassembler's copy (`checkPath`'s),
+is given with `commons`, so that the evidence, the listing and the
+verdict are about one byte snapshot. -/
 def postLink (out : String) (units : List CompiledUnit) (foreign : List ForeignFn)
     (iface : Option VerifiedCC.Target.Open.Iface := none) (protos : List ForeignFn := [])
-    (envRet : Option String := none) (start : Option String := some defaultStart) (display : String := out) : IO Unit := do
-  if units.isEmpty then return
-  let ps ← checkPath out units foreign envRet (some start) (← defaultObjdump) iface protos
+    (envRet : Option String := none) (start : Option String := some defaultStart) (display : String := out)
+    (commons : Option CommonInputs := none) (snapshot : Option (ByteArray × IO String) := none) :
+    IO (Option (VerifiedCC.Target.Elf.File × VerifiedCC.Target.Link.Linked)) := do
+  if units.isEmpty then return none
+  let (ps, acc) ← checkPathWith out units foreign envRet (some start) (← defaultObjdump) iface protos snapshot commons
   unless ps.isEmpty do
     throw (IO.userError (String.intercalate "\n"
       (s!"lean-cc: {display}: the linked image does not match the compiled program:" :: ps.map ("  " ++ ·))))
+  return acc
 
 /-- The targets of a shared object's initialisers and finalisers, as
 `ImageCheck.initFiniProblems` reads them: `DT_INIT`, `DT_FINI`, and each
@@ -470,13 +810,17 @@ def sharedProvenance (path : String) (units : List CompiledUnit) (foreign : List
 `ImageCheck.discards`) of the linked file's bytes `b`, one flag per unit,
 with the problems found; `copies`, how many identical records of each
 unit the image carries. A file that cannot be parsed discards nothing
-here: the check reports it. -/
+here: the check reports it. When a unit contributes a common
+(`ourCommonNames`, over every unit given, before any is filtered out),
+the classification is the common-aware one (`commonDiscards`). -/
 def discardFlags (b : ByteArray) (units : List CompiledUnit) (copies : List Nat := []) : List Bool × List Problem :=
   -- No unit to classify: the image is not parsed (#467's tenth review).
   if units.isEmpty then ([], []) else
   match VerifiedCC.Target.Elf.parse b with
   | .error _ => (units.map fun _ => false, [])
-  | .ok f => discards f units copies
+  | .ok f =>
+    if (VerifiedCC.Target.ImageCommons.ourCommonNames units).isEmpty then discards f units copies
+    else commonDiscards f units copies
 
 /-- The distinct records `notes`, in the order first seen, each with how
 many times it occurs: one pass (#467's fourth review). -/
@@ -551,10 +895,11 @@ def replaySidecar (version file text : String) :
 def sidecarOf (version file text : String) : Except String Sidecar :=
   (replaySidecar version file text).2
 
-def lookupUnit (n : String) : Except String CompiledUnit :=
-  match VerifiedCC.Target.ImageUnits.registry.lookup n with
+/-- The unit `n` of the registry `registry` (`--unit`, `--emit-unit`). -/
+def lookupUnit (registry : List (String × CompiledUnit)) (n : String) : Except String CompiledUnit :=
+  match registry.lookup n with
   | some u => .ok u
-  | none => .error s!"lean-cc: unknown unit '{n}' (known: {VerifiedCC.Target.ImageUnits.registry.map (·.1)})"
+  | none => .error s!"lean-cc: unknown unit '{n}' (known: {registry.map (·.1)})"
 
 /-- `NAME:SIG`, the contract `ForeignFn.sig` spells: `NAME:N`, with `N`
 INTEGER arguments and an INTEGER or `void` result (the form of a
@@ -611,20 +956,31 @@ runs (`CUnit.dynAllocGate`): the check of a `--c-unit` re-runs it under
 the setting given, as one from the unit records does under each note's. -/
 def stackClashArgs : List String := ["-fstack-clash-protection", "-fno-stack-clash-protection"]
 
+/-- The common-symbol flags (`LeanCFrontend.Options.fcommon`, the last
+given; `Driver.parse` keeps them with the preprocessor arguments), which
+change whether a tentative definition is a common symbol: the check of a
+`--c-unit` and `--emit-c-unit` compile under the one given, as the
+driver did. -/
+def commonArgs : List String := ["-fcommon", "-fno-common"]
+
 /-- A frontend option that `--check-image` takes for its `--c-unit`s, in
 one argument: `-DNAME[=VALUE]`, `-UNAME`, `-IDIR`, `-std=STD`, `-w`,
 `-pthread` (`_REENTRANT`, `Driver.pthreadFirst`; PR 50's first review)
 and the code-model flags (`pieArgs`)
 (the options `frontendOptions` maps that change the elaborated unit),
 and the visibility flags (`visArgs`), which change its symbol table,
-and the stack-clash flags (`stackClashArgs`), the gate's setting.
+and the stack-clash flags (`stackClashArgs`), the gate's setting,
+the trailing-array level (`-fstrict-flex-arrays`, `flexArraysOf?`),
+the profile's, which the link check compares across the units, and
+the common-symbol flags (`commonArgs`).
 The compilation of the units in the image is replayed with them, as the
 driver ran it (`Driver.parse`, `frontendOptions`), so a unit compiled
 with `-DVAL=2` is checked as compiled. -/
 def frontendArg (a : String) : Bool :=
   (a.startsWith "-D" && a.length > 2) || (a.startsWith "-U" && a.length > 2) || (a.startsWith "-I" && a.length > 2) ||
     a.startsWith "-std=" || a == "-w" || a == "-pthread" || pieArgs.contains a || visArgs.contains a ||
-    stackClashArgs.contains a
+    stackClashArgs.contains a || commonArgs.contains a || a == "-fstrict-flex-arrays" ||
+    a == "-fno-strict-flex-arrays" || a.startsWith "-fstrict-flex-arrays="
 
 /-- Whether the arguments ask for one of this file's modes: the first
 argument is the mode option (only there, so that an option's value is
@@ -662,9 +1018,9 @@ options `o`, at that unit's own level (`cUnitLevels`). -/
 def cUnitOptions (o : Options) (cUnits : Array (String × OptLevel)) : Array (String × Options) :=
   cUnits.map fun (v, lvl) => (v, { o with codegen := { o.codegen with optLevel := lvl } })
 
-/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default] [-f[no-]stack-clash-protection] [-O<level>]`
-(`pieArgs`, `visArgs`, `stackClashArgs`: the last of these is the
-dynamic-allocation gate's setting, `CUnit.dynAllocGate`): the verified pipeline's assembly
+/-- `--emit-c-unit=FILE.c [-o OUT] [CODE-MODEL FLAG…] [-fvisibility=hidden | -fvisibility=default] [-f[no-]stack-clash-protection] [-f[no-]common] [-O<level>]`
+(`pieArgs`, `visArgs`, `stackClashArgs`, `commonArgs`: the stack-clash
+flags are the dynamic-allocation gate's setting, `CUnit.dynAllocGate`): the verified pipeline's assembly
 for a C file (`CUnit.compileC`) at the level given (`levelArgs`; `-O0`
 when none is), its code-model macros (PIE or PIC) the host gcc's default's
 (`hostPieLevel`, `Driver.pieLevelOf`: the bare baseline's default, read
@@ -681,8 +1037,8 @@ def emitC (hostPieLevel : Options → IO Nat)
     match rest with
     | "-o" :: f :: more => out := some f; rest := more
     | a :: more =>
-      if pieArgs.contains a || visArgs.contains a || levelArgs.contains a || stackClashArgs.contains a then flags := flags.push a; rest := more
-      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), -fvisibility=hidden or -fvisibility=default, -f[no-]stack-clash-protection, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
+      if pieArgs.contains a || visArgs.contains a || levelArgs.contains a || stackClashArgs.contains a || commonArgs.contains a then flags := flags.push a; rest := more
+      else return ← fail "lean-cc: --emit-c-unit=FILE takes only -o OUT, the code-model flags (-fpie, -fPIE, -fpic, -fPIC, -fno-pie, -fno-PIE, -fno-pic, -fno-PIC), -fvisibility=hidden or -fvisibility=default, -f[no-]stack-clash-protection, -fcommon or -fno-common, and an optimisation level (-O0, -O1, -O, -O2, -O3, -Os, -Og)"
     | [] => rest := []
   let o ← match Driver.parse flags.toList with
     | .ok o => pure o
@@ -721,14 +1077,23 @@ def replayForeign (foreign derived : List ForeignFn) (mixed : Bool) : List Forei
   if mixed then foreign else
   (foreign ++ derived.filter fun d => !foreign.any (·.name == d.name)).eraseDups
 
-/-- Run `--check-image`, `--emit-unit` or `--emit-c-unit`; the exit
+/-- Run `--check-image`, `--emit-unit` or `--emit-c-unit` (`main`), with
+the registered units `registry` (`--unit`, `--emit-unit`) and the
+structural units `injected`, each with its own assembly: checked as
+replayed units (no record, not registered), whose replayed object is that
+assembly assembled (`ReplaySrc.asm`). `main` passes the public registry
+and none; the tests pass a registry or units holding a common, which the
+public registry must not (`--emit-unit` prints through
+`CompiledUnit.asm`, which prints a common as a label;
+docs/design/COMMON-EVIDENCE.md, section 9). The exit
 status. `scratch` makes the replay's private directory
 (`CUnit.withReplayCpp`; the driver's `mkTempDir`); `hostPieLevel` reads the
 host gcc's compile default (`Driver.pieLevelOf`: of the bare baseline,
 as the driver reads it for a compile; #324), which a C unit
 given none of the code-model flags is compiled with, as the driver
 compiles it (#187's first review); a unit record carries its levels. -/
-def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : String) (args : List String) : IO UInt32 := do
+def runWith (registry : List (String × CompiledUnit)) (injected : List (CompiledUnit × String))
+    (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : String) (args : List String) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
     if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel v rest
@@ -736,13 +1101,27 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
   let mut emit : Option String := none
   let mut out : Option String := none
   let mut units : Array CompiledUnit := #[]
+  -- Where each unit's replayed object comes from, aligned with `units`,
+  -- for a link with our commons (`commonInputs`).
+  let mut replays : Array ReplaySrc := #[]
+  -- The link's map and the directory it ran in (`--link-map`,
+  -- `--link-dir`; docs/design/COMMON-EVIDENCE.md, section 2).
+  let mut linkMap : Option String := none
+  let mut linkDir : Option String := none
   let mut foreign : Array ForeignFn := #[]
   let mut envRet : Option String := none
   -- The `--start` option, if given (`startFor`).
   let mut start : Option (Option String) := none
   let mut loaderOnly := false
+  -- The dynamic loader the image is checked for (`--loader=`, `Elf.Loader`):
+  -- the mode chooses it, never the file.
+  let mut loader : VerifiedCC.Target.Elf.Loader := .glibc
+  let mut loaderGiven := false
   -- The C units' sources, for the interface check (`ImageCheck.ifaceProblems`).
   let mut srcs : Array (LeanCFrontend.Ast.Program × String) := #[]
+  -- Their profiles and names, aligned with `srcs`, for the link check
+  -- (`CLinkCheck.problem`; `C.Linked.WF.flexLevel`).
+  let mut srcProfiles : Array (VerifiedCC.C.Profile × String) := #[]
   let mut registryUnits := false
   let mut objdump ← defaultObjdump
   -- The C units, compiled after every option is read, with the frontend
@@ -766,8 +1145,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
     if let some v := valueOf "--check-image=" a then image := some v
     else if let some v := valueOf "--emit-unit=" a then emit := some v
     else if let some v := valueOf "--unit=" a then
-      match lookupUnit v with
-      | .ok u => units := units.push u; registryUnits := true
+      match lookupUnit registry v with
+      | .ok u => units := units.push u; replays := replays.push .registered; registryUnits := true
       | .error e => return ← fail e
     else if (valueOf "--c-unit=" a).isSome || levelArgs.contains a then pure ()  -- `cUnitLevels`
     else if frontendSeparate.contains a && !rest.isEmpty then
@@ -778,8 +1157,15 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
       | .ok g => foreign := foreign.push g
       | .error e => return ← fail e
     else if let some v := valueOf "--env-ret=" a then envRet := some v
+    else if let some v := valueOf "--link-map=" a then linkMap := some v
+    else if let some v := valueOf "--link-dir=" a then linkDir := some v
     else if let some v := valueOf "--start=" a then start := some (if v.isEmpty then none else some v)
     else if a == "--loader-only" then loaderOnly := true
+    else if let some v := valueOf "--loader=" a then
+      loaderGiven := true
+      if v == "glibc" then loader := .glibc
+      else if v == "musl" then loader := .musl
+      else return ← fail s!"lean-cc: --loader={v}: the loader is glibc or musl"
     else if let some v := valueOf "--objdump=" a then objdump := v
     else if let some v := valueOf "--ast-record=" a then astRecords := astRecords.push v
     else if let some v := valueOf "--certificate=" a then
@@ -791,13 +1177,15 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
   -- a C unit would be compiled for nothing (#187's twenty-third review).
   if emit.isSome && !cUnits.isEmpty then
     return ← fail "lean-cc: --c-unit is an option of --check-image, not of --emit-unit"
+  if emit.isSome && loaderGiven then
+    return ← fail "lean-cc: --loader= is an option of --check-image, not of --emit-unit"
   -- The frozen units are the image's own (their notes, replayed from
   -- their AST records), and the certificate covers exactly those: given
   -- units, the loader's view alone and `--emit-unit` are other modes.
   if (certificate.isSome || !astRecords.isEmpty) && (!units.isEmpty || !cUnits.isEmpty || loaderOnly || emit.isSome || image.isNone) then
     return ← fail "lean-cc: --ast-record= and --certificate= check an image's own frozen units (--check-image=FILE alone): not with --unit, --c-unit, --loader-only or --emit-unit"
   if !cOpts.isEmpty && cUnits.isEmpty then
-    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility= and -f[no-]stack-clash-protection) apply to --c-unit only"
+    return ← fail "lean-cc: the frontend options (-D, -U, -I, -include, -std, -w, -pthread, the code-model flags, -fvisibility=, -f[no-]stack-clash-protection, -f[no-]strict-flex-arrays and -f[no-]common) apply to --c-unit only"
   if levelPending then
     return ← fail "lean-cc: an optimisation level (-O0, -O1, …) applies to the --c-unit options after it only"
   if !cUnits.isEmpty then
@@ -816,8 +1204,11 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
     for (v, ov) in cUnitOptions o cUnits do
       match ← CUnit.compileCSrc v ov used with
       | .ok (p, ob) =>
-        units := units.push (CUnit.unitOfObj v ob); srcs := srcs.push (p, ob.tag); used := used ++ [ob.tag]
+        units := units.push (CUnit.unitOfObj v ob); replays := replays.push (.explicit ob.tag ob)
+        srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push (ov.cProfile, v); used := used ++ [ob.tag]
       | .error e => return ← fail e
+  for (u, t) in injected do
+    units := units.push u; replays := replays.push (.asm t)
   -- Without --unit or --c-unit, the units are the image's own records
   -- (`UnitRecord`, docs/DRIVER.md, *Checking separate links*): a source
   -- unit's recompiled as it was compiled (`CUnit.compileRecorded`), a
@@ -892,7 +1283,8 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
               return ← fail s!"lean-cc: {path}: the frozen unit {fz.root}/{fz.path} (tag {fz.tag}, hash {fz.hash}, PIE level {fz.pie}, optimisation level {optLevelName fz.level}, stack-clash setting {if fz.stackClash then "on" else "off"}) has no AST record among the --ast-record= files whose replay gives its note (a frozen unit is replayed from its AST record, never from source; a stale record gives another tag or hash, a record compiled with another -fpie/-fPIE another PIE level, with another -O another optimisation level, with another -f[no-]stack-clash-protection another stack-clash setting){near}"
           usedSidecars := usedSidecars.set! i true
           frozenOrder := frozenOrder.push s
-          units := units.push (CUnit.unitOfObj s.replay.name s.ob); srcs := srcs.push (s.replay.unit, s.note.tag)
+          units := units.push (CUnit.unitOfObj s.replay.name s.ob); replays := replays.push (.record r s.ob)
+          srcs := srcs.push (s.replay.unit, s.note.tag); srcProfiles := srcProfiles.push (s.replay.profile, s.replay.name)
           recs := recs.push (discardedFrozenLine path fz, n)
           dbg := dbg.push none
           continue
@@ -911,7 +1303,9 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
         | .ok (p, ob, same) =>
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
-          units := units.push (CUnit.unitOfObj d.path ob); srcs := srcs.push (p, ob.tag); recs := recs.push (discardedLine path d, n)
+          units := units.push (CUnit.unitOfObj d.path ob); replays := replays.push (.record r ob)
+          srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push ((CUnit.replayDriverOptions d).cProfile, d.path)
+          recs := recs.push (discardedLine path d, n)
           dbg := dbg.push (some (DebugRead.expectOf d ob.asm.files, n))
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
       -- Every AST record given is the record of a unit of the image.
@@ -950,7 +1344,9 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
           for p in ps do IO.eprintln s!"  {p}"
           return 1
         units := ((units.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
+        replays := ((replays.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         srcs := ((srcs.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
+        srcProfiles := ((srcProfiles.toList.zip ds).filter (!·.2)).map (·.1) |>.toArray
         kept := ds.map (!·)
       -- The debug-section read-back (D1b3b): the DWARF version is an
       -- assembler option outside the record's hash, so the image's
@@ -990,14 +1386,48 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
     -- (#447).
     if !units.isEmpty && !CUnit.hasCheckedBytes units.toList then
       return ← fail "lean-cc: --check-image: the given units (--unit, --c-unit) have no code or data, so nothing would be compared with a model"
+    -- In a dynamically linked non-PIE executable, the C units' addresses
+    -- of a function none of them defines with external linkage
+    -- (`FnAddr.linkNoPieRefusal`); in a shared object, their addresses of
+    -- any function with external linkage (`FnAddr.sharedRefusal`), as a
+    -- PIC compile refuses them. Of one snapshot of the image, which the
+    -- check and the disassembler then read too; only when a C unit takes
+    -- such an address (`FnAddr.firstExternalAddr`), as either refusal
+    -- needs, so that other checks disassemble the file itself, needing
+    -- no scratch directory (fn-ptr F3a's ninth review).
+    if !loaderOnly && srcs.toList.any (fun s => (FnAddr.firstExternalAddr s.1).isSome) then
+      let b ← match imageBytes with
+        | some b => pure b
+        | none => IO.FS.readBinFile path
+      imageBytes := some b
+      if dynamicNonPie b then
+        if let some e := FnAddr.linkNoPieRefusal (srcs.toList.map (·.1)) then return ← fail e
+      if sharedImage b then
+        if let some e := FnAddr.sharedRefusal (srcs.toList.map (·.1)) then return ← fail e
     -- The loader's view alone needs no model (so no environment return
     -- label) and no objdump (PR 18's third review).
     let ifc : Option VerifiedCC.Target.Open.Iface := if registryUnits then none else some (CUnit.ifaceOfTagged srcs.toList)
+    -- A link with our commons (`ourCommonNames`): one snapshot of the
+    -- image for the evidence and the check, and the evidence
+    -- (`commonInputs`: the link's map and inputs, the replayed objects),
+    -- unless a registered unit (`commonRegistered`) or no map
+    -- (`commonNoMap`) refuses it first.
+    let common := !loaderOnly && !(VerifiedCC.Target.ImageCommons.ourCommonNames units.toList).isEmpty
+    let snap ← if common && imageBytes.isNone then pure (some (← IO.FS.readBinFile path)) else pure imageBytes
+    let mut commons : Option CommonInputs := none
+    if common then
+      let regs := replays.any fun r => match r with | .registered => true | _ => false
+      let text ← match linkMap with
+        | some m =>
+          if regs then pure none else
+          try pure (some (← IO.FS.readFile m)) catch e => return ← fail s!"lean-cc: --link-map={m}: {e}"
+        | none => pure none
+      commons := some (← commonInputs (units.toList.zip replays.toList) (snap.getD ByteArray.empty) text linkDir scratch)
     let ps ← if loaderOnly then
         -- One parse for the startup symbol and the check
         -- (`ImageCheck.loaderProblems` of the parsed file).
         let p := VerifiedCC.Target.Elf.parse (← IO.FS.readBinFile path)
-        pure ((match p >>= fun f => f.toRawImage.map (f, ·) with
+        pure ((match p >>= fun f => (f.toRawImage loader).map (f, ·) with
           | .error e => [Problem.elf e]
           | .ok (f, R) => loaderFileProblems f R (startFor p start)).map toString)
       -- With C units only, their source interface is checked too (the
@@ -1005,20 +1435,35 @@ def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : St
       -- `Open.declsFit`; PR 21's second review). A registry unit has no
       -- source, so a mix is checked without it.
       else do
-        -- The C units link as C (`C.Linked.WF`, `CLinkCheck`).
-        let wf := if registryUnits then [] else
-          ((CLinkCheck.problem (srcs.toList.map (·.1))).map (s!"the C units do not link: " ++ ·)).toList
-        pure (wf ++ (← checkPath path units.toList (replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits)
+        -- The C units link as C (`C.Linked.WF`, `CLinkCheck`), with
+        -- registry units too (#1177). In a mixed run it covers the
+        -- `--c-unit` sources alone: a symbol one of them declares and a
+        -- registry unit defines is an unresolved external to it, which
+        -- `C.Linked.WF` allows. So it refuses only a conflict among the
+        -- C units themselves, or a member type of their declarations
+        -- that the slice refuses (`enumUnitsOK`).
+        let wf := ((CLinkCheck.problem ((srcProfiles.toList.map (·.1)).zip (srcs.toList.map (·.1))) ((srcProfiles.toList.map (·.2)).zip (srcs.toList.map (·.2)))).map (s!"the C units do not link: " ++ ·)).toList
+        let fs := replayForeign foreign.toList (CUnit.foreignOf (srcs.toList.map (·.1))) registryUnits
+        -- A function the C units declare `T f();` whose contract is
+        -- withheld and that no declared contract names (issue #1437,
+        -- `CUnit.unprotoMissing`), mentioned by the code or not.
+        let need := CUnit.unprotoMissing (srcs.toList.map (·.1)) fs
+        pure (wf ++ need ++ (← checkPath path units.toList fs
           envRet start objdump ifc (if registryUnits then [] else CUnit.protosOfTagged srcs.toList)
-          (imageBytes.map (·, scratch))))
+          (snap.map (·, scratch)) commons loader))
     if ps.isEmpty then return 0
     IO.eprintln s!"lean-cc: {path}: the linked image does not match the model ({ps.length} problems):"
     for p in ps do IO.eprintln s!"  {p}"
     return 1
   | none, some n =>
-    match lookupUnit n >>= CompiledUnit.asm with
+    match lookupUnit registry n >>= CompiledUnit.asm with
     | .ok s => (match out with | some f => CUnit.writeFileChecked f s.toUTF8 | none => CUnit.writeStdoutChecked s.toUTF8); return 0
     | .error e => fail e
   | _, _ => fail "lean-cc: give exactly one of --check-image=FILE and --emit-unit=NAME"
+
+/-- `runWith` the public registry (`ImageUnits.registry`) and no injected
+units: `lean-cc --check-image`, `--emit-unit` and `--emit-c-unit`. -/
+def main (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : String) (args : List String) : IO UInt32 :=
+  runWith VerifiedCC.Target.ImageUnits.registry [] scratch hostPieLevel version args
 
 end Driver.CheckImage

@@ -61,6 +61,16 @@ inductive Base where
   | slot (s : SlotId)
   /-- A symbol (RIP-relative in the non-PIC small code model). -/
   | sym (g : SymRef)
+  /-- A variadic function's register save area (varargs-defs 1b-ii): the
+  176 bytes at its frame offset (`Bridge.FrameLayout.vaOff`) where the
+  prologue spills the argument registers; `va_start` stores its address
+  in the `va_list` object. No base in a function that is not variadic. -/
+  | regSave
+  /-- The incoming argument area: the frame base, the caller's 16-byte
+  aligned stack pointer at the call, where the arguments passed on the
+  stack start (a variadic function's overflow area starts there;
+  `va_start` stores the address past the named stack arguments). -/
+  | inArgs
   deriving DecidableEq, Repr
 
 /-- Scale of an index register. -/
@@ -252,6 +262,16 @@ structure Func where
   rows before the first positioned code, the prologue). No semantics
   reads it. -/
   declPos : Option LinePos := none
+  /-- For a variadic function, the initial `gp_offset`, `fp_offset` and
+  overflow offset past its named parameters (`Cfg.Func.va`, copied by
+  selection): its entry installs the trailing arguments in its register
+  save area and the caller's overflow area (`Mx.Step.callInt`). -/
+  va : Option (Nat × Nat × Nat) := none
+  /-- The function has a direct call through a variadic prototype
+  (`Cfg.Func.callsVa`, set by selection): it keeps the outgoing argument
+  area (`Frame.callsOut`), where a variadic callee of the units has its
+  overflow area. -/
+  callsVa : Bool := false
   deriving DecidableEq, Repr
 
 /-- The label of the first entry of `pos`, in table order, that is not

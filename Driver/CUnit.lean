@@ -2,12 +2,16 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCCSpec.C.Commons
 import Driver.Frontend
+import Driver.FnAddr
 import Driver.UnitRecord
 import Std.Async.System
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Target.ImageCheck
 import VerifiedCCSpec.Target.X64.Open
+-- Proved `@[csimp]` lemmas: the compiled `Open.ifaceOf` below runs `OpenFast.ifaceOfFast`.
+import VerifiedCC.Target.OpenFast
 
 /-!
 # A C file through the verified pipeline
@@ -161,6 +165,42 @@ def checkHiddenLibrary (path : String) (ob : Backend.X64.Obj) : Except String Ba
   | some n => .error (hiddenLibraryRefusal path n)
   | none => .ok ob
 
+/-- **A definition of a name GNU ld assigns or makes** (issue #984): a
+symbol the object `ob` defines, not local, named as `C.ldAssigned` lists
+(`__bss_start`, `_edata`, `_end`, `_DYNAMIC`, `_GLOBAL_OFFSET_TABLE_`,
+`__GNU_EH_FRAME_HDR`). GNU ld's default scripts assign the first three
+over any definition (`int x __asm__("_edata") = 5;` then names ld's
+address, and a load of `x` reads the bytes there, not 5), and ld makes
+the others itself in some links; what a definition gives depends on the
+link, which a compile cannot see. The source semantics refuses such a
+definition only in a link that is not plain (`ResolveOK.ldAssign`); a
+plain link's mismatch is found by the linked-image check alone, which a
+hosted link with a static glibc or lazy binding does not get
+(`Driver.uncheckedReason`). So the driver refuses it on every path that
+compiles fresh C or a frozen AST to code (`compileToAsm`,
+`Frozen.compile`, `compileC` for `--emit-c-unit`, `compileCSrc`), before
+the hidden-library check, whose advice it would otherwise undercut (a
+restriction). A local definition (`static`) is not refused: the unit's
+references bind to it, and ld's symbol is another. A reference is not
+refused here. -/
+def ldAssignedSymbol (ob : Backend.X64.Obj) : Option String :=
+  ob.asm.symbols.findSome? fun s =>
+    if s.binding != .local && s.definedHere && VerifiedCC.C.ldAssigned.contains s.name then some s.name else none
+
+/-- The refusal of `ldAssignedSymbol`, for the unit `path`
+(`Driver.ldAssignedRefusal`, the intake's). -/
+def ldAssignedRefusal (path n : String) : String := Driver.ldAssignedRefusal path n
+
+/-- `ldAssignedSymbol` as a check. -/
+def ldAssignedGate (path : String) (ob : Backend.X64.Obj) : Except String Unit :=
+  match ldAssignedSymbol ob with
+  | some n => .error (ldAssignedRefusal path n)
+  | none => .ok ()
+
+/-- `ob`, unless `ldAssignedSymbol` or then `hiddenLibrarySymbol` refuses it. -/
+def checkSymbols (path : String) (ob : Backend.X64.Obj) : Except String Backend.X64.Obj :=
+  (ldAssignedGate path ob).bind fun _ => checkHiddenLibrary path ob
+
 /-- **The dynamic-allocation gate** (docs/design/HARDENING.md section 5,
 S2a; docs/DRIVER.md, *The rule*): the refusal of the
 unit `p` of the C file `path` compiled under `-fstack-clash-protection`
@@ -215,20 +255,24 @@ def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
     | .error e => return .error e
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
-  -- The profile of the options (`Codegen.profile`): the edition of
-  -- their `-std=`, and choices that have one value each, which every
-  -- accepted flag selects, so the standalone check derives the semantic
-  -- profile from the dialect alone. The unit it reconstructs still
+  -- The profile of the options (`Options.cProfile`): the edition of
+  -- their `-std=` and the trailing-array level of their
+  -- `-fstrict-flex-arrays`, the two inputs it varies with, the other
+  -- choices having one value each, so the standalone check derives the
+  -- semantic profile from those two. The unit it reconstructs still
   -- depends on the preprocessing flags (`-D`, `-U`, `-I`, ...) and the
   -- PIE and PIC levels (`pieMacros`), which it must be given as at the compile.
   -- The optimisation level is the one given (`o.codegen.optLevel`).
   | .ok p =>
+    -- The driver's function-address refusal (`Driver.FnAddr`), as at
+    -- the compile: PIC (fn-addr-pic).
+    if let some e := FnAddr.addrRefusal (codeModelOf o.pieLevel o.picLevel == .pic) p then return .error e
     let tag := uniqueTag used (← canonical path)
     return ((dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
       (compileProgram path tag o.cProfile
       (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel o.codegen.debugLines
         o.codegen.debugPrefixMap p).bind
-        (checkHiddenLibrary path)).map (p, ·)
+        (checkSymbols path)).map (p, ·)
 
 /-- Elaborate and compile the C file `path` through the verified
 pipeline, with the driver options `o` (`frontendOptions`,
@@ -251,11 +295,14 @@ def compileC (path : String) (o : Options := {}) : IO (Except String (Backend.X6
   match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
   | .error e => return .error e
   | .ok p =>
+    -- The driver's function-address refusal (`Driver.FnAddr`), as at
+    -- the compile: PIC (fn-addr-pic).
+    if let some e := FnAddr.addrRefusal (codeModelOf o.pieLevel o.picLevel == .pic) p then return .error e
     let tag := uniqueTag [] (← canonical path)
     return (dynAllocGate path o.codegen.stackClashProtection p).bind fun _ =>
       (emitText path tag o.cProfile (codeModelOf o.pieLevel o.picLevel) o.codegen.hidden o.codegen.optLevel
         o.codegen.debugLines o.codegen.debugPrefixMap p).bind
-      fun (ob, t) => (checkHiddenLibrary path ob).map (·, t)
+      fun (ob, t) => (checkSymbols path ob).map (·, t)
 
 /-! ## Unit records (docs/DRIVER.md, *Checking separate links*) -/
 
@@ -355,20 +402,27 @@ directory it is compiled in. At a debug level above 0 the record also
 keeps the debug prefix maps (`debugMaps`) and the compilation directory
 the debug sections name (`compDir`, `debugCompDir`: the physical working
 directory under the maps, so that value depends on the directory only
-as the maps leave it); at level 0 both are empty. -/
-def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String) : IO UnitRecord.Record := do
+as the maps leave it); at level 0 both are empty. `transTime` is the
+date and time of translation the intake had, when the unit may have
+used them (`Intake.transTime`: a file it read or a `-D` operand (the whole definition, name and value) names
+`__DATE__` or `__TIME__`, or the preprocessed output holds an
+expansion's text, as a name formed by token pasting leaves it), which the
+replay expands them with (`compileRecorded`). -/
+def recordOf (path : String) (o : Options) (level : OptLevel) (tag asm : String)
+    (transTime : Option (String × String) := none) : IO UnitRecord.Record := do
   let cpath := (← IO.getEnv "CPATH").getD ""
   let cIncludePath := (← IO.getEnv "C_INCLUDE_PATH").getD ""
   let envRelative := relativeSearchPath cpath || relativeSearchPath cIncludePath
   let cwd ← if !path.startsWith "/" || relativeIn o.cppArgs.toList || envRelative then
       (·.toString) <$> IO.currentDir else pure "/"
   pure { path, canonical := ← canonical path, cwd, tag,
-         hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "",
+         hash := UnitRecord.hex16 (UnitRecord.fnv1a64 asm), std := o.std.getD "", flexArrays := o.cProfile.flexArrays,
          noWarnings := o.cppFlags.contains "-w", pie := o.pieLevel, pic := o.picLevel, hidden := o.codegen.hidden,
          stackClash := o.codegen.stackClashProtection, level,
          debugLevel := o.codegen.debugLevel, dwarfVersion := if o.codegen.debugLines then o.codegen.dwarfVersionOf else 0,
          debugMaps := o.codegen.debugPrefixMap, compDir := if o.codegen.debugLines then debugCompDir o else "",
-         cppArgs := o.cppArgs.toList, cpath, cIncludePath }
+         cppArgs := o.cppArgs.toList, cpath, cIncludePath,
+         transDate := (transTime.map (·.1)).getD "", transTime := (transTime.map (·.2)).getD "" }
 
 /-- Write `bytes` to the file `path` (created, or truncated), flushed
 before it returns, so that a write the file system refuses only at the
@@ -485,13 +539,15 @@ def resolveHostCC (cc : String) : IO String := do
   -- review).
   return abs r.stdout
 /-- The driver options of the record `r`: its preprocessor arguments, its
-dialect (and so the edition of its profile, `Options.withStd`), `-w`,
+dialect (and so the edition of its profile, `Options.withStd`), its
+profile's trailing-array level (`Profile.flexArrays`), `-w`,
 its PIE and PIC levels, and its stack-clash setting, under which the
 replay re-checks the dynamic-allocation gate (`dynAllocGate`). -/
 def replayDriverOptions (r : UnitRecord.Record) : Options :=
   ({ cppArgs := r.cppArgs.toArray,
      cppFlags := if r.noWarnings then #["-w"] else #[],
      codegen := { pie := some r.pie, pic := r.pic, stackClashProtection := r.stackClash,
+                  profile := { VerifiedCC.C.Profile.base with flexArrays := r.flexArrays },
                   debugLevel := r.debugLevel,
                   dwarfVersion := if r.debugLevel == 0 then none else some r.dwarfVersion,
                   prefixMaps := (r.debugMaps.map fun (a, b) => s!"-fdebug-prefix-map={a}={b}").toArray } } : Options).withStd (if r.std.isEmpty then none else some r.std)
@@ -653,7 +709,13 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
     (onCompiled : Backend.X64.Obj → IO Unit := fun _ => pure ()) :
     IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj × Bool)) :=
   withReplayCpp scratch r fun fo => do
-    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) with
+    -- A replay, not a fresh compile: the #984 intake check is not run
+    -- (`frontendSliceFull`'s `fresh`); the object gate is the compile's.
+    -- With the compile's date and time of translation, when its record
+    -- has them (`Record.transDate`), so that `__DATE__` and `__TIME__`
+    -- expand as they did there.
+    let transTime := if r.transDate.isEmpty then none else some (r.transDate, r.transTime)
+    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) (transTime := transTime) with
     | .error e => return .error e
     | .ok p =>
       -- The dynamic-allocation gate, under the recorded setting.
@@ -680,13 +742,38 @@ def staleMessage (out : String) (d : UnitRecord.Record) : String :=
   s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) recompiles to other assembly than its object's: its source, a header or an option changed since it was compiled, so the image's bytes of it cannot all be checked; rebuild the object from {d.path}"
 
 /-- The interface of the C units `srcs` (elaborated source and unit tag,
-in link order) with the environment (`Open.ifaceOf`, the statements'
-`Main.ifaceOf`). -/
+in the order the check and its model number the units, which the
+statements' component indexing shares; not necessarily the system
+link's command-line order) with the environment: `Open.ifaceOf` of the raw units
+under the common rule (`C.Linked.dropShadowedCommons`, as `Main.srcJ`),
+each with `Profile.base` (where `Main.srcJ` takes each unit's recorded
+profile). The statements read `Open.ifaceOf` of the resolved source
+`Main.srcAt`, which is `srcJ` with the commons a foreign regular
+definition overrides (`Main.overriddenCommons`) made declarations. The
+two agree here by two facts. First, the linked-image check refuses a
+winning foreign regular definition of a name of our commons
+(`ImageCommons.overrideProblems`, `CommonEvidence.notOverridden`). Those
+names are the compiled units' common requests, which correspond, unit by
+unit and name by name, to the source's common definitions
+(`Links.Setting.contribs_perm`, `Links.Setting.unit_contribs`), and the
+model's resolution of a name is `expectedResolution` of those
+contributions with the foreign ones, by component (`LinkOk.res_eq`,
+`LinkWithFacts.linkWith_resolution`), so for an accepted image
+`Main.overriddenCommons` is empty and `srcAt` is `srcJ`.
+Second, `Open.ifaceOf` reads the units, the target and the retained
+names, never a unit's profile, so `srcJ`'s recorded profiles and the
+`Profile.base` given here yield the same interface. -/
 def ifaceOfTagged (srcs : List (LeanCFrontend.Ast.Program × String)) : Target.Open.Iface :=
-  Target.Open.ifaceOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } (srcs.map (·.2))
+  Target.Open.ifaceOf ({ target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := srcs.map (·.1) } : VerifiedCC.C.Linked).dropShadowedCommons (srcs.map (·.2))
 
-/-- The prototypes of the foreign functions the C units `srcs` refer to
-(`ImageCheck.protosOf`, which takes a unit's prototype only when that
+/-- The prototypes of the foreign functions the C units `srcs` refer to,
+and, for their declarations `T f();` without one and with no parameter
+list (which C17 6.7.6.3p14 says nothing about the parameters of), the
+contract of arity zero the admitted call form, with no argument, gives,
+when no unit has a call through a pointer that passes an argument
+(`ImageCheck.argCallInd`, issue #1437: such a call may reach `f` with
+its definition's parameters)
+(`ImageCheck.protosOf`, which takes a unit's declaration only when that
 unit itself refers to the function, `C.usedSyms`), for the prototype comparison
 (`ImageCheck.arityProblems`). PR C3 removes the link model's arity gates
 (`LinkError.arity`, `noArity`), not this comparison or its inputs: after
@@ -719,25 +806,42 @@ def unitOfObj (name : String) (o : Backend.X64.Obj) : Target.ImageCheck.Compiled
   vols := o.vols
 
 /-- Does a unit among `us` have code or data that the linked-image check
-compares with the image (a piece with a directive of nonzero size)? A
-unit of declarations alone has none, so a check of it alone compares
-nothing (PR 61's second review). -/
+compares with the image (a piece with a directive of nonzero size, or a
+common definition, whose storage the common-aware check establishes:
+docs/design/COMMON-EVIDENCE.md, section 5.6)? A unit of declarations
+alone has none, so a check of it alone compares nothing (PR 61's second
+review). A common-only unit has no piece, and is checked all the same. -/
 def hasCheckedBytes (us : List Target.ImageCheck.CompiledUnit) : Bool :=
-  us.any fun u => u.pieces.any fun p => p.dirs.any (·.size > 0)
+  us.any fun u => u.pieces.any (fun p => p.dirs.any (·.size > 0)) || u.defs.any (·.form != .regular)
 
 /-- The foreign functions the units `ps` refer to, with their contracts:
-the prototyped declarations of external functions no unit defines, each
-in a unit that refers to the function (`ImageCheck.protosOf`), each with its prototype's contract
+the prototyped declarations of external functions no unit defines, and
+those without a prototype and with no parameter list (`T f();`), each
+in a unit that refers to the function (`ImageCheck.protosOf`), each with
+its prototype's contract, or for `T f();` the contract of arity zero its
+admitted calls, which pass no argument, give, when no unit has a call
+through a pointer that passes an argument (`ImageCheck.argCallInd`,
+issue #1437; with one, `f` has no contract here, and the link needs it
+from `--foreign`)
 (`ImageCheck.protoOf`: its numbers of INTEGER-class parameters, pointers
 included, and of SSE-class ones, `float` and `double`, and its result's
-class; of a variadic one, its fixed parameters' (those the prototype specifies)). The compiler refuses
-floating signatures until PR S2b2 (#692), so for the units the driver
-compiles today every contract derived here is INTEGER-only (an AST given
-directly may give others). The contracts stay after PR C3, which
+class; of a variadic one, its fixed parameters' (those the prototype specifies)). The floats
+slice admits `float` and `double` parameters and results, so a contract
+derived here may have SSE-class parameters and an SSE-class result
+(a declared `double ext(double);`). The contracts stay after PR C3, which
 removes the link model's arity gates (`LinkError.arity`, `noArity`) but
 not the prototype comparison that reads them (`ImageCheck.arityProblems`)
 or the contract rule. -/
 def foreignOf (ps : List LeanCFrontend.Ast.Program) : List Target.ImageCheck.ForeignFn :=
   (Target.ImageCheck.protosOf { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).eraseDups
+
+/-- The functions of the C units `ps` whose contract `foreignOf` withholds
+(`ImageCheck.unprotoNeed`, issue #1437) and that no contract of `foreign`
+names, as problems (`ImageCheck.unprotoProblems`): the driver's check
+after a link and `--check-image` refuse the image with any, whether or not
+the lowered code mentions the function. -/
+def unprotoMissing (ps : List LeanCFrontend.Ast.Program) (foreign : List Target.ImageCheck.ForeignFn) : List String :=
+  (Target.ImageCheck.unprotoProblems (Target.ImageCheck.unprotoNeed
+    { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }) foreign).map toString
 
 end Driver.CUnit

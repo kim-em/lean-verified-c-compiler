@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Bridge.StepCases
+import VerifiedCC.Bridge.CallLemmas
 
 /-!
 # The memory bridge: lemmas for terminators
@@ -191,7 +191,7 @@ theorem freeAll_kind {bs : List BlockId} {m : Mem} {b : BlockId} {blk' : C.Block
 /-- Every live block of `m'` is a block of `m`. -/
 def AliveIn (m m' : Mem) : Prop := ∀ b blk, m'.blocks b = some blk → blk.alive = true → m.blocks b = some blk
 
-theorem Avoids.sub {ta : TA} {m m' : Mem} {R R' : Nat → Bool} {sel : BlockKind → Bool} (h : Avoids ta m R sel)
+theorem Avoids.sub {ta : TA} {m m' : Mem} {R R' : Nat → Bool} {sel : C.Block → Bool} (h : Avoids ta m R sel)
     (hm : AliveIn m m') (hR : ∀ x, R' x = true → R x = true) : Avoids ta m' R' sel := by
   intro b blk a i hb hal ho hs hta hi
   have := h b blk a i (hm b blk hb hal) hal ho hs hta hi
@@ -233,27 +233,25 @@ theorem slotDecl_mem {fn : Func} {s : SlotId} {d : SlotDecl} (h : fn.slotDecl s 
   unfold Func.slotDecl at h
   exact ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
 
-/-- A live slot instance of an activation lies in its frame. -/
+/-- A live instance of an activation lies in its frame, or is a variadic
+activation's overflow area, at its base (`CallStep.live_loc`). -/
 theorem live_in {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : Nat}
     (ha : ActRel FL ta m a fa) (hf : Fits FL fa hi) {b : BlockId} (hb : b ∈ a.live) :
-    ∃ x blk, ta b = some x ∧ m.blocks b = some blk ∧ fa.sp ≤ x ∧ x + blk.size ≤ fa.base := by
-  obtain ⟨s, d, blk, hs, hd, hblk, -, -, hsz⟩ := ha.live b hb
-  obtain ⟨blk', x, hblk', hta, hx⟩ := ha.slots s b hs
-  rw [hblk] at hblk'; cases hblk'
-  obtain ⟨hdm, rfl⟩ := slotDecl_mem hd
-  obtain ⟨o, ho, h1, h2, -⟩ := ha.frame.2.slot d hdm
-  have hx' : fa.base - o = x := by
-    simpa only [FAct.slotAddr, slotAddrAt, ho, Option.map_some, Option.some.injEq] using hx
-  have := hf.lo
-  refine ⟨x, blk, hta, hblk, ?_, ?_⟩ <;> (try simp only [FAct.sp]) <;> omega
+    ∃ x blk, ta b = some x ∧ m.blocks b = some blk ∧ fa.sp ≤ x ∧
+      (x + blk.size ≤ fa.base ∨ ∃ vf, a.va = some vf ∧ b = vf.ovf ∧ x = fa.base) := by
+  obtain ⟨y, blk, hta, hblk, -⟩ := ha.live_bounds hf hb
+  have := hf.lo; have := hf.sp_eq
+  rcases CallStep.live_loc ha (by omega) hf.sp_eq hb hblk hta with ⟨h1, h2, -, -⟩ | ⟨vf, hvf, hb', rfl, -⟩
+  · exact ⟨y, blk, hta, hblk, h1, .inl (by omega)⟩
+  · exact ⟨_, blk, hta, hblk, by omega, .inr ⟨vf, hvf, hb', rfl⟩⟩
 
 theorem stkSp_le_top {FL : FlatLayout} : ∀ {fstk : List FFrame}, Nested FL fstk → stkSp FL fstk ≤ FL.top
   | [], _ => Nat.le_refl _
   | fr :: fstk, hN => by
     obtain ⟨hf, hn⟩ := hN
     have := stkSp_le_top hn
-    have := hf.caller; have := hf.hi
-    show (fframeAct fr).base - (fframeAct fr).fl.size ≤ FL.top; omega
+    have := hf.caller; have := hf.hi; have := hf.sp_eq
+    show (fframeAct fr).sp ≤ FL.top; omega
 
 theorem stkLive_cons (fr : Cfg.Frame) (stk : List Cfg.Frame) :
     stkLive (fr :: stk) = (frameAct fr).live ++ stkLive stk := by simp [stkLive]
@@ -270,8 +268,8 @@ theorem stk_above {FL : FlatLayout} {ta : TA} {m : Mem} : ∀ {stk : List Cfg.Fr
     · obtain ⟨x, blk, hta, -, h1, -⟩ := live_in ha hf hb
       exact ⟨x, hta, h1⟩
     · obtain ⟨x, hta, hx⟩ := stk_above hs hn b hb
-      have := hf.caller; have := hf.hi
-      exact ⟨x, hta, by simp only [stkSp, fframeAct, FAct.sp] at *; omega⟩
+      have := hf.caller; have := hf.hi; have := hf.sp_eq
+      exact ⟨x, hta, by simp only [stkSp, fframeAct] at *; omega⟩
   | _, _, .pending ha hs, hN, b, hb => by
     obtain ⟨hf, hn⟩ := hN
     rw [stkLive_cons] at hb
@@ -279,19 +277,45 @@ theorem stk_above {FL : FlatLayout} {ta : TA} {m : Mem} : ∀ {stk : List Cfg.Fr
     · obtain ⟨x, blk, hta, -, h1, -⟩ := live_in ha hf hb
       exact ⟨x, hta, h1⟩
     · obtain ⟨x, hta, hx⟩ := stk_above hs hn b hb
-      have := hf.caller; have := hf.hi
-      exact ⟨x, hta, by simp only [stkSp, fframeAct, FAct.sp] at *; omega⟩
+      have := hf.caller; have := hf.hi; have := hf.sp_eq
+      exact ⟨x, hta, by simp only [stkSp, fframeAct] at *; omega⟩
 
 theorem live_not_stk {FL : FlatLayout} {ta : TA} {m : Mem} {f : FMem} {a : Cfg.Act} {fa : FAct}
     {stk : List Cfg.Frame} {fstk : List FFrame} (hI : MemInv ta m f) (ha : ActRel FL ta m a fa)
-    (hf : Fits FL fa (stkSp FL fstk)) (hs : StackRel FL ta m stk fstk) (hn : Nested FL fstk) {b : BlockId}
+    (hf : Fits FL fa (stkSp FL fstk)) (hs : StackRel FL ta m stk fstk) (hn : Nested FL fstk)
+    (hv : VaOutAt m a fa fstk) {b : BlockId}
     (hb : b ∈ a.live) : b ∉ stkLive stk := by
   intro hb'
   obtain ⟨x, blk, hta, hblk, -, h2⟩ := live_in ha hf hb
-  obtain ⟨y, hta', hy⟩ := stk_above hs hn b hb'
-  rw [hta] at hta'; cases hta'
-  have := hI.pos b blk hblk; have := hf.caller; have := hf.hi
-  omega
+  have hpos := hI.pos b blk hblk
+  rcases h2 with h2 | ⟨vf, hvf, rfl, rfl⟩
+  · obtain ⟨y, hta', hy⟩ := stk_above hs hn b hb'
+    rw [hta] at hta'; cases hta'
+    have := hf.caller; have := hf.hi
+    omega
+  · -- The overflow area lies in the caller's outgoing area (`VaOutAt`),
+    -- below every live instance of the caller and the activations under it.
+    cases hs with
+    | nil => simp [stkLive] at hb'
+    | pending ha' hs' => simp only [VaOutAt] at hv; rw [hv] at hvf; cases hvf
+    | @internal dst body term c fc stk' fstk' hc hs' =>
+      obtain ⟨blk', hb₁, hfb, -, hle, hle'⟩ := hv vf hvf
+      rw [hblk] at hb₁; cases hb₁
+      obtain ⟨hfc, hn'⟩ := hn
+      replace hfc : Fits FL fc (stkSp FL fstk') := hfc
+      have := hfc.lo; have := hfc.sp_eq; have := hfc.caller; have := hfc.hi
+      have := frameBase_le fc.sp
+      rw [stkLive_cons] at hb'
+      rcases List.mem_append.1 hb' with hb' | hb'
+      · obtain ⟨y, blk₂, hy, hblk₂, -⟩ := hc.live_bounds hfc hb'
+        rw [hta] at hy; cases hy
+        rw [hblk] at hblk₂; cases hblk₂
+        rcases CallStep.live_loc hc (by omega) hfc.sp_eq hb' hblk hta with ⟨-, -, h3, -⟩ | ⟨-, -, -, h4, -⟩
+        · omega
+        · omega
+      · obtain ⟨y, hy, hy'⟩ := stk_above hs' hn' vf.ovf hb'
+        rw [hta] at hy; cases hy
+        omega
 
 theorem ActRel.unchanged {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa : FAct}
     (h : ActRel FL ta m a fa) (he : MemExt ta ta m m') (hu : ∀ b ∈ a.live, m'.blocks b = m.blocks b)
@@ -303,13 +327,15 @@ theorem ActRel.unchanged {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} 
   temps := h.temps.ext he
   slots := h.slots.ext he
   live b hb := by
-    obtain ⟨s, d, blk, h1, h2, h3, h4, h5, h6⟩ := h.live b hb
-    exact ⟨s, d, blk, h1, h2, by rw [hu b hb]; exact h3, h4, h5, h6⟩
+    rcases h.live b hb with ⟨s, d, blk, h1, h2, h3, h4, h5, h6⟩ | hv
+    · exact .inl ⟨s, d, blk, h1, h2, by rw [hu b hb]; exact h3, h4, h5, h6⟩
+    · exact .inr hv
   liveNodup := h.liveNodup
   slotLive s b hsb := by
     obtain ⟨blk, hb, hl⟩ := h.slotLive s b hsb
     obtain ⟨blk', hb', hr⟩ := hd b blk hb
     exact ⟨blk', hb', fun hal => hl (hr hal)⟩
+  va vf hvf := VaAt.preserve (h.va vf hvf) he hu
 
 theorem StackRel.unchanged {FL : FlatLayout} {ta : TA} {m m' : Mem} (he : MemExt ta ta m m') (hd : NoRevive m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → (∀ b ∈ stkLive stk, m'.blocks b = m.blocks b) →
@@ -332,7 +358,8 @@ theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f
     (ha : ActRel FL ta m a fa) (hst : StackRel FL ta m stk fstk) (hfi : FrameInv gs FL ta m (accReserved FL fa fstk))
     {C : List ActiveCall} (hown : StackOwn FL ta m (a.live ++ stkLive stk) C) (hfn : FunInv (genvOf gs) gs FL ta m)
     (hC : ∀ x, fa.sp ≤ x → x < fa.base → ∃ c ∈ C, c.Holds x)
-    (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk) (hfm : FrameMem fa.sp fa.base f f') :
+    (hf : Fits FL fa (stkSp FL fstk)) (hn : Nested FL fstk) (hv : VaOutAt m a fa fstk)
+    (hfm : FrameMem fa.sp fa.base f f') :
     MemInv ta (m.freeAll a.live) f' ∧ SymRel gs FL ta (m.freeAll a.live) ∧
       StackRel FL ta (m.freeAll a.live) stk fstk ∧
       FrameInv gs FL ta (m.freeAll a.live)
@@ -340,11 +367,11 @@ theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f
       StackOwn FL ta (m.freeAll a.live) (stkLive stk) C ∧ FunInv (genvOf gs) gs FL ta (m.freeAll a.live) ∧
       MemExt ta ta m (m.freeAll a.live) := by
   have hal : ∀ b ∈ a.live, m.isAlive b := fun b hb => by
-    obtain ⟨s, d, blk, -, -, h3, h4, -⟩ := ha.live b hb; exact ⟨blk, h3, h4⟩
+    obtain ⟨blk, h3, h4, -⟩ := ha.live_obj hb; exact ⟨blk, h3, h4⟩
   obtain ⟨hI', hext⟩ := hI.freeAll a.live hal ha.liveNodup
   have hsub : AliveIn m (m.freeAll a.live) := fun b blk h h' => (freeAll_alive h h').2
   have hunch : ∀ b ∈ stkLive stk, (m.freeAll a.live).blocks b = m.blocks b := fun b hb =>
-    freeAll_not_mem _ (fun h => live_not_stk hI ha hf hst hn h hb)
+    freeAll_not_mem _ (fun h => live_not_stk hI ha hf hst hn hv h hb)
   refine ⟨hI'.fmem ?_, hsr.ext hext, StackRel.unchanged hext (NoRevive.freeAll _ _) hst hunch,
     ⟨Avoids.sub hfi.reserved hsub ?_, Avoids.sub hfi.readOnly hsub (fun _ h => h), Covered.sub hfi.covered hsub,
       VolAt.sub hfi.vol hsub⟩,
@@ -352,14 +379,14 @@ theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f
   · intro b blk x i hb hal' _ hta hi
     obtain ⟨hnot, hb₀⟩ := freeAll_alive hb hal'
     apply (hfm (x + i)).2
-    have hlo := hf.lo; have := hf.caller; have := hf.hi; have htop := stkSp_le_top hn
+    have hlo := hf.lo; have := hf.sp_eq; have := hf.caller; have := hf.hi; have htop := stkSp_le_top hn
     rcases hown b blk x hb₀ hal' hta with ho' | hin | ⟨-, -, -, hnh⟩
-    · unfold OutStack at ho'; simp only [FAct.sp]; omega
+    · unfold OutStack at ho'; omega
     · rcases List.mem_append.1 hin with h | h
       · exact absurd h hnot
       · obtain ⟨y, hy, hle⟩ := stk_above hst hn b h
         rw [hta] at hy; cases hy
-        simp only [FAct.sp]; omega
+        omega
     · rintro ⟨h1, h2⟩
       obtain ⟨c, hc, hh⟩ := hC _ h1 h2
       exact hnh i hi c hc hh
@@ -377,7 +404,7 @@ theorem ret_free {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {f f
   · intro b blk uo x hb hk
     obtain ⟨blk₀, hb₀, hk', hsame⟩ := freeAll_kind hb
     by_cases hin : b ∈ a.live
-    · obtain ⟨s, d, blk₁, -, -, h3, -, h5, -⟩ := ha.live b hin
+    · obtain ⟨blk₁, h3, -, h5⟩ := ha.live_obj hin
       rw [hb₀] at h3; cases h3
       rw [hk] at hk'; unfold Block.isObject at h5; rw [← hk'] at h5; simp at h5
     · obtain rfl := hsame hin

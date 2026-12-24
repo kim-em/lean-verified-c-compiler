@@ -55,16 +55,27 @@ visibility became a theorem input (`Opts.hiddenDefault`, #245); 4 since
 the proof identity names the optimisation level too
 (`config.codegen.optLevel`, `identity`, #424), which version 3's left
 as provenance, and a frozen unit is compiled and replayed at it. A
-record of another version is refused (`producerOf`) before its other
-fields are read; no older version is read compatibly (greenfield), and
-version 4 also required the PIC fields, as this lean-cc's version 6 does
-(`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
+record of another version is refused (`producerOf`) after its JSON is
+parsed and checked for repeated members and its `format` read, and
+before its producer and other fields are read; no older version is read compatibly (greenfield), and
+version 4 also required the PIC fields, as every later version does,
+7 too (`config.codegen.pic`, and in a C source's record `source.pic`; a frozen
 unit's has no `source`). 5 since the debug settings are recorded
 (`config.codegen.debugLevel` and `dwarfVersion`) and the proof identity
 names `Compile.Opts.debugLines` (`identity`, D1b3a); 6 since the debug
 prefix maps are recorded (`config.codegen.debugPrefixMap`) and the proof
-identity names them (`Compile.Opts.debugPrefixMap`, D1b3b). -/
-def formatVersion : Nat := 6
+identity names them (`Compile.Opts.debugPrefixMap`, D1b3b). A C source's
+record names the files its preprocessing read (`source.reads`, for the
+tracker's sample theorems, docs/design/TRACKER-THEOREMS.md section 3.6)
+since version 6 too: the version is no compatibility discriminator
+(docs/LVCC-COMPILE.md). 7 since the profile names its trailing-array
+level (`config.profile.flexArrays`, `C.Profile.flexArrays`; slice S2a of
+#1037), which a record of version 6 lacks and `profileOf?` refuses
+without. The current writer of version 7 also records the
+preprocessing's `__has_include`, `__has_include_next` and `__has_embed`
+lookups (`source.lookups`, #1482), which a record of the earlier
+version-7 writer lacks and the check refuses without. -/
+def formatVersion : Nat := 7
 
 /-- The kind of intake inputs a record of a C source carries: the sorted
 set of presumed file names (which `#line` can change) of tokens with
@@ -114,7 +125,8 @@ def profileJson (p : C.Profile) : Json :=
          ("fpContract", .str (match p.fpContract with | .off => "off")),
          ("loops", .str (match p.loops with | .preserved => "preserved")),
          ("overflow", .str (match p.overflow with | .undefined => "undefined")),
-         ("std", .str (match p.std with | .c99 => "c99" | .c17 => "c17"))]
+         ("std", .str (match p.std with | .c99 => "c99" | .c17 => "c17")),
+         ("flexArrays", .num p.flexArrays.val)]
 
 /-- Is `j` the object `e`, its members in any order (each once)? -/
 def sameMembers (j e : Json) : Bool :=
@@ -122,13 +134,6 @@ def sameMembers (j e : Json) : Bool :=
   | .obj fs, .obj gs =>
     fs.size == gs.size && gs.all (fun (k, v) => (fs.filter (·.1 == k)).map (·.2.render) == #[v.render])
   | _, _ => false
-
-/-- The profile a record names, if it is one (`profileJson`, its members
-in any order): today `C.Profile.ofStd` of an edition, the choice fields
-having one value each. -/
-def profileOf? (j : Json) : Option C.Profile :=
-  [C.Std.c99, .c17].findSome? fun e =>
-    if sameMembers j (profileJson (C.Profile.ofStd e)) then some (C.Profile.ofStd e) else none
 
 def visibilityName : Visibility → String
   | .default => "default" | .hidden => "hidden" | .internal => "internal" | .protected => "protected"
@@ -150,6 +155,22 @@ def natOf? : Json → Option Nat
     else if (-e).toNat > (toString m.toNat).length then none
     else if m.toNat % 10 ^ (-e).toNat == 0 then some (m.toNat / 10 ^ (-e).toNat) else none
   | _ => none
+
+/-- The profile a record names, if it is one (`profileJson`, its members
+in any order, each once): today `C.Profile.ofStd` of an edition at a
+trailing-array level from 0 to 3 (`flexArrays`, a member it must have,
+read by value as the other numeric members are, `natOf?`), the choice
+fields having one value each. -/
+def profileOf? (j : Json) : Option C.Profile := do
+  let .obj fs := j | none
+  let some (_, v) := fs.find? (·.1 == "flexArrays") | none
+  let n ← natOf? v
+  if h : n < 4 then
+    -- The level spelled canonically, so that the members compare as text.
+    let canon := Json.obj (fs.map fun (k, w) => (k, if k == "flexArrays" then .num n else w))
+    ([C.Std.c99, .c17].map fun e => { C.Profile.ofStd e with flexArrays := ⟨n, h⟩ }).find?
+      fun p => sameMembers canon (profileJson p)
+  else none
 
 /-- Debug prefix maps (`Compile.Opts.debugPrefixMap`) as a record holds
 them: a list of `[OLD, NEW]` pairs, in command-line order. -/
@@ -202,6 +223,61 @@ def intakeInputsJson (sys : Std.HashSet String) : Json :=
   .obj #[("kind", .str systemFilesKind),
          ("systemFiles", .arr ((sys.toArray.qsort (· < ·)).map .str))]
 
+/-- The `source.reads` member of a C source's record: the files whose
+contents the frontend's built-in preprocessor read (`Intake.reads`:
+headers and `#embed` resources, not the main file), as it named them,
+sorted and each once; `null` with the host preprocessor, which does not
+report them. -/
+def readsJson : Option (List String) → Json
+  | none => .null
+  | some rs => .arr ((rs.eraseDups.toArray.qsort (· < ·)).map .str)
+
+/-- Is `rs` sorted, each entry once, as `readsJson` writes it? -/
+def readsCanonical (rs : List String) : Bool :=
+  (rs.zip (rs.drop 1)).all fun (a, b) => a < b
+
+/-- One entry of `source.lookups` (`FileLookup`): an object of the
+members `op`, `name`, `quoted`, `dir`, `start` and `found`, in that
+order, `dir` and `found` `null` when there is none. -/
+def lookupJson (l : FileLookup) : Json :=
+  .obj #[("op", .str l.op), ("name", .str l.name), ("quoted", .bool l.quoted),
+         ("dir", (l.dir.map Json.str).getD .null), ("start", num l.start),
+         ("found", (l.found.map Json.str).getD .null)]
+
+/-- The `source.lookups` member of a C source's record: the lookups of
+`__has_include`, `__has_include_next` and `__has_embed` the built-in
+preprocessor made (`Intake.lookups`, issue #1482), a found file and an absent one alike,
+each once, sorted by their JSON text (`lookupJson`, rendered), which
+determines the entry; `null` with the host preprocessor, as `reads`
+is. -/
+def lookupsJson : Option (List FileLookup) → Json
+  | none => .null
+  | some ls =>
+    let es := (ls.toArray.map fun l => let e := lookupJson l; (e.render, e)).qsort (·.1 < ·.1)
+    .arr <| (es.foldl (init := #[]) fun (acc : Array (String × Json)) x =>
+      if acc.back?.map (·.1) == some x.1 then acc else acc.push x).map (·.2)
+
+/-- The lookup an entry of `source.lookups` is (`lookupJson`), if it is
+one: exactly its six members, in their order, of their types, `op` one
+of `fileLookupOps`, `start` a natural number. -/
+def lookupOf? : Json → Option FileLookup
+  | .obj #[("op", .str op), ("name", .str name), ("quoted", .bool quoted), ("dir", dir), ("start", start),
+           ("found", found)] => do
+    unless fileLookupOps.contains op do none
+    let dir ← match dir with | .null => some none | .str d => some (some d) | _ => none
+    let found ← match found with | .null => some none | .str f => some (some f) | _ => none
+    let start ← natOf? start
+    some { op, name, quoted, dir, start, found }
+  | _ => none
+
+/-- Is `es` the `source.lookups` of some lookups, as `lookupsJson` writes
+it: each entry a lookup (`lookupOf?`) in its canonical form, the entries
+sorted by their JSON text, each once? -/
+def lookupsCanonical (es : List Json) : Bool :=
+  es.all (fun e => (lookupOf? e).any (lookupJson · == e)) &&
+    let ts := es.map (·.render)
+    (ts.zip (ts.drop 1)).all fun (a, b) => a < b
+
 /-- **The record** of a unit compiled from C source, as JSON. -/
 def toJson (s : Source) : Except String Json := do
   -- The record names the code model by the PIE and PIC levels (`identity`).
@@ -220,6 +296,9 @@ def toJson (s : Source) : Except String Json := do
   -- the note's level with the record's).
   unless s.note.level == s.opts.optLevel do
     throw "the unit record's optimisation level is not the compile's"
+  -- The trailing-array level, which the check compares likewise.
+  unless s.note.flexArrays == s.opts.profile.flexArrays do
+    throw "the unit record's trailing-array level is not the compile's"
   unless s.codegen.optLevel == s.opts.optLevel do
     throw "the code-generation settings' optimisation level is not the compile's"
   -- The record names `Opts.hiddenDefault` by `codegen.visibility`, which
@@ -274,7 +353,10 @@ def toJson (s : Source) : Except String Json := do
                       ("canonical", .str n.canonical), ("cwd", .str n.cwd), ("std", .str n.std),
                       ("noWarnings", .bool n.noWarnings), ("pie", num n.pie), ("pic", num n.pic),
                       ("cppArgs", .arr (n.cppArgs.toArray.map .str)), ("cpath", .str n.cpath),
-                      ("cIncludePath", .str n.cIncludePath), ("compDir", .str n.compDir)])])
+                      ("cIncludePath", .str n.cIncludePath), ("compDir", .str n.compDir),
+                      ("transDate", .str n.transDate), ("transTime", .str n.transTime),
+                      ("reads", readsJson s.intake.reads),
+                      ("lookups", lookupsJson s.intake.lookups)])])
 
 /-- The record's text: its JSON, then a newline. -/
 def encode (s : Source) : Except String String := return (← toJson s).render ++ "\n"
@@ -591,8 +673,8 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
   -- the dialect, the PIE and PIC levels, the visibility, the stack-clash
   -- setting, the debug level and DWARF version (the pair, compared
   -- exactly, though levels 1 and 2 compile to the same assembly), the
-  -- debug prefix maps, the compilation directory, and the
-  -- preprocessing inputs. (`codegen`'s section switches change no
+  -- debug prefix maps, the compilation directory, the
+  -- preprocessing inputs, and the date and time of translation. (`codegen`'s section switches change no
   -- compiled code and are informational.)
   let jn (b : Bool) : Json := .bool b
   ensure ((← strField j ["source", "noteFormat"]) == UnitRecord.version &&
@@ -604,11 +686,34 @@ def checkSource (j : Json) (sys : List String) (p q : Ast.Program) (doc : String
       hidden == d.hidden && sc == d.stackClash && dl == d.debugLevel && dv == d.dwarfVersion && dm == d.debugMaps &&
       (← strings "preprocessor arguments" (← field j ["source", "cppArgs"])) == d.cppArgs &&
       (← strField j ["source", "cpath"]) == d.cpath && (← strField j ["source", "cIncludePath"]) == d.cIncludePath &&
-      (← strField j ["source", "compDir"]) == d.compDir)
-    "the object's unit record names another source, directory, dialect, PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory or preprocessing than the record"
+      (← strField j ["source", "compDir"]) == d.compDir &&
+      (← strField j ["source", "transDate"]) == d.transDate && (← strField j ["source", "transTime"]) == d.transTime)
+    "the object's unit record names another source, directory, dialect, PIE or PIC level, visibility, stack-clash setting, debug setting, compilation directory, preprocessing or date and time of translation than the record"
+  -- The files the preprocessor read: provenance the note does not
+  -- record and the check cannot replay (it does not preprocess), so
+  -- only their form is checked: `null`, or the sorted names, each once.
+  match ← field j ["source", "reads"] with
+  | .null => pure ()
+  | r => do
+    let rs ← strings "files the preprocessor read" r
+    ensure (readsCanonical rs) "the record's files the preprocessor read are not sorted, each once"
+  -- The lookups of `__has_include`, `__has_include_next` and
+  -- `__has_embed` likewise (issue #1482): `null`, or the canonical
+  -- entries, sorted, each once.
+  match ← field j ["source", "lookups"] with
+  | .null => pure ()
+  | .arr es =>
+    ensure (lookupsCanonical es.toList)
+      "the record's file lookups (__has_include, __has_include_next, __has_embed) are not lookups in their canonical form (op, name, quoted, dir, start, found), sorted by their JSON text, each once"
+  | _ => throw "the record's file lookups (__has_include, __has_include_next, __has_embed) are not a list"
   -- The profile's edition is the one the dialect selects (`editionOf`).
   ensure (editionOf (if d.std.isEmpty then none else some d.std) == some prof.std)
     "the record's profile names another edition of C than its dialect selects"
+  -- And its trailing-array level is the object's unit record's: two
+  -- levels can give the same assembly, so this check binds the level,
+  -- which the planned rules (S2a) can give different bounds.
+  ensure (d.flexArrays == prof.flexArrays)
+    s!"the record's profile names trailing-array level {prof.flexArrays.val} (-fstrict-flex-arrays), the object's unit record level {d.flexArrays.val}"
   -- The tag of a C source unit: derived from its resolved path, with no
   -- namespace or root (those are a frozen unit's).
   ensure ((← field j ["config", "unitTag", "namespace"]) == .null && (← field j ["config", "unitTag", "root"]) == .null)
@@ -660,6 +765,10 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   -- not repeated; one that is not is checked first (its intake's
   -- diagnostic before the comparison's).
   let u ← FrozenIntake.pruned "the record's AST" m r p
+  -- The checks of the definitions the pruning removed, which compare the
+  -- AST with its pruned unit (`FrozenIntake.prunedRefs`), whether or
+  -- not the pruned program is the record's unit.
+  FrozenIntake.prunedRefs "the record's AST" p u
   let same := (Ast.JsonCodec.encodeChecked u).toOption == some doc
   unless same do FrozenIntake.checkPruned "the record's AST" u
   ensure same
@@ -681,6 +790,11 @@ def checkFrozen (j : Json) (m : Pinned.Manifest) (r : Pinned.Record) (p q : Ast.
   -- The profile's edition is the one the manifest's dialect selects.
   ensure ((Frozen.editionOf m).toOption == some prof.std)
     "the record's profile names another edition of C than its manifest's dialect selects"
+  -- The trailing-array level is the manifest's, which has no such field
+  -- yet (a frontend change, docs/design/SUBOBJECT-PTR.md, section 3.8):
+  -- its documented default, 0, which `Frozen.compile` compiles at.
+  ensure (prof.flexArrays == 0)
+    s!"the record's profile names trailing-array level {prof.flexArrays.val} (-fstrict-flex-arrays), but a frozen unit is compiled at level 0: its manifest has no trailing-array field yet, and an absent one means 0"
   let (pie, pic) ← levelsOf j
   -- A frozen compile has no PIC setting: its code model is the PIE
   -- level's (`Frozen.compile`).

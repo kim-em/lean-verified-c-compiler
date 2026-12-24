@@ -226,12 +226,14 @@ def ofFTemps (env : FTemps) : TempVals := fun _ x => toW (env.get x)
 
 /-- A flat activation and an `Mx` activation agree on what tiles read:
 the same unit, frame base and frame layout, and the registers holding the
-flat temporaries. -/
+flat temporaries, and the flat slot addresses the frame's (no dynamic
+slot: selection refuses them, `FuncExtra.dyns`). -/
 structure ActRel (fa : Cfg.FAct) (a : Mx.Act) : Prop where
   unit : a.unit = fa.unit
   base : a.base = fa.base
   frame : a.frame = fa.fl
   regs : RegsHold (ofFTemps fa.temps) a.regs
+  slots : fa.slotAddr = Cfg.slotAddrAt fa.fl fa.base
 
 end Select
 
@@ -332,10 +334,12 @@ inductive MetaV where
   | slot (s : SlotId)
   | nat (n : Nat)
   | whole (w : Option Nat)
+  /-- A list of offsets: a copy's padding offsets (`Instr.copy`). -/
+  | nats (l : List Nat)
 
 /-- The kinds of metadata. -/
 inductive MetaK where
-  | sym | slot | nat | whole
+  | sym | slot | nat | whole | nats
   deriving DecidableEq, Repr
 
 def MetaV.kind : MetaV → MetaK
@@ -343,6 +347,7 @@ def MetaV.kind : MetaV → MetaK
   | .slot _ => .slot
   | .nat _ => .nat
   | .whole _ => .whole
+  | .nats _ => .nats
 
 /-- A match: the holes' bindings in pattern order, and the metadata of
 the matched nodes (outermost first). -/
@@ -454,7 +459,7 @@ def Pat.matchI : Pat → IR.Instr → Option Match
   | .ptrToInt w' s' pp, @IR.Instr.ptrToInt w s _ p => if w = w' ∧ s = s' then pp.matchE p else none
   | .intToPtr w' s' pe, @IR.Instr.intToPtr w s _ e => if w = w' ∧ s = s' then pe.matchE e else none
   | .ptrTruth pp, .ptrTruth _ p => pp.matchE p
-  | .copy pd ps, .copy d s n => withMeta [.nat n] (both (pd.matchE d) (ps.matchE s))
+  | .copy pd ps, .copy d s n pad => withMeta [.nat n, .nats pad] (both (pd.matchE d) (ps.matchE s))
   | .farith f' op' pa pb, @IR.Instr.farith f _ op a b =>
       if f = f' ∧ op = op' then both (pa.matchE a) (pb.matchE b) else none
   | .fconv f₁ f₂ pa, @IR.Instr.fconv f f' _ a => if f = f₁ ∧ f' = f₂ then pa.matchE a else none
@@ -506,6 +511,12 @@ def Match.nat (m : Match) (i : Nat) : Nat :=
   match m.metas[i]? with
   | some (.nat n) => n
   | _ => 0
+
+/-- The `i`-th metadata field as a list of offsets. -/
+def Match.nats (m : Match) (i : Nat) : List Nat :=
+  match m.metas[i]? with
+  | some (.nats l) => l
+  | _ => []
 
 /-- The `i`-th metadata field as a symbol. -/
 def Match.sym (m : Match) (i : Nat) : SymRef :=
@@ -561,7 +572,7 @@ def instrDst : IR.Instr → Option ATemp
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
   | .aload (t := t) x .. | .armw (t := t) _ x .. => some ⟨t, x⟩
-  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ => none
+  | .store .. | .init .. | .copy .. | .exposeFrags .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -674,7 +685,8 @@ def Pat.metaKinds : Pat → List MetaK
   | .load _ a => .nat :: a.metaKinds
   | .store _ a b | .init _ a b => .nat :: (a.metaKinds ++ b.metaKinds)
   | .ptrAdd a b => .nat :: .whole :: (a.metaKinds ++ b.metaKinds)
-  | .ptrDiff a b | .copy a b => .nat :: (a.metaKinds ++ b.metaKinds)
+  | .ptrDiff a b => .nat :: (a.metaKinds ++ b.metaKinds)
+  | .copy a b => .nat :: .nats :: (a.metaKinds ++ b.metaKinds)
   | .ptrCmp _ a b => a.metaKinds ++ b.metaKinds
   | .sym => [.sym]
   | .slot => [.slot]
@@ -708,14 +720,17 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 
 /-! ### Soundness -/
 
-/-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by. -/
+/-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; no
+dynamic pointer operation, which has no tile yet. -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
+  | .ptrAddDyn .. | .ptrDiffDyn .. => False
   | _ => True
 
 /-- The IR facts selection's proof assumes of an instruction
 (`ShapeExtra`, checked by `checkLinearised`): a `ptrDiff`'s scale in
-range. -/
+range, and no dynamic pointer operation (`ptrAddDyn`, `ptrDiffDyn`),
+which selection refuses until milestone 9's PR 5. -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an
@@ -862,13 +877,24 @@ inductive FSig where
   matches one and no tile fuses one into another instruction. -/
   | vload (t : Sty)
   | vstore (t : Sty)
+  /-- The varargs builtins (`IR.Instr.vaStart`, `vaEnd`; varargs-defs
+  PR 1b-ii): `va_start`'s stores of the `va_list` fields read the
+  function's variadic offsets (`Cfg.Func.va`), which no pattern sees, so
+  it is a fixed rule given them; `va_end` has no code. -/
+  | vaStart
+  | vaEnd
   /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
   `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
-  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md): selection refuses them,
-  through `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5
-  (the dynamic forms) and PR A4 (the atomic operations); their fixed
-  rule emits no code and is never reached from a checked unit. -/
+  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md):
+  selection refuses them, through `ShapeExtra` (`Select.instExtra`),
+  until milestone 9's PR 5 (the dynamic forms) and PR A4 (the atomic
+  operations); their fixed rule emits no code and is never reached from
+  a checked unit. -/
   | dyn
+  /-- The exposure of a stored structure result's pointer fragments
+  (`IR.Instr.exposeFrags`): no code, as the flat semantics makes no
+  change for it. -/
+  | expose
   deriving DecidableEq, Repr
 
 /-- A signature of the IR. -/
@@ -956,7 +982,10 @@ instance : HasSig IR.Instr where
     | .fconv (f := f) (f' := f') _ _ => .table (.fconv f f')
     | .vload (t := t) .. => .fixed (.vload t)
     | .vstore (t := t) .. => .fixed (.vstore t)
+    | .vaStart _ => .fixed .vaStart
+    | .vaEnd _ => .fixed .vaEnd
     | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
+    | .exposeFrags .. => .fixed .expose
 
 instance : HasSig Cfg.Inst where
   sigOf
@@ -1021,23 +1050,27 @@ return's result type, a volatile access's accessed type). -/
 def Sigs.fixed : List FSig :=
   (none :: Sty.all.map some).map .callDirect ++ (none :: Sty.all.map some).map .callInd ++ [.alloc, .free, .jump] ++
     ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap] ++
-    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.dyn]
+    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.vaStart, .vaEnd, .dyn, .expose]
 
 /-- Every signature of the IR. -/
 def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
 
 /-! ### Fixed rules
 
-Calls, the lifetime instructions, the terminators (SSA.md 6.2) and the
-volatile accesses: a fixed lowering per signature, parametric in the
-expression tiler, which lowers their operand expressions. Their
-soundness is a simulation-step lemma each (a call suspends the frame, a
-terminator transfers control, a volatile access is a labelled step;
-none is a straight-line `Mx.execs` run): `item_call`
-(`Proof/Select/Calls.lean`), `item_jump`, `item_branch`, `item_ret`,
-`item_trap` (`Proof/Select/Terms.lean`), `item_vol`
-(`Proof/Select/Vol.lean`), and the erasure of `alloc` and `free`
-(`Proof/Select/Correct.lean`, `itemOK`'s cases, by `itemOK_lift`). -/
+Calls, the lifetime instructions, the terminators (SSA.md 6.2), the
+volatile accesses and the varargs builtins: a fixed lowering per
+signature, parametric in the expression tiler, which lowers their
+operand expressions. The soundness of the calls, terminators and
+volatile accesses is a simulation-step lemma each (a call suspends the
+frame, a terminator transfers control, a volatile access is a labelled
+step; none of these is a straight-line `Mx.execs` run):
+`item_call` (`Proof/Select/Calls.lean`), `item_jump`, `item_branch`,
+`item_ret`, `item_trap` (`Proof/Select/Terms.lean`), `item_vol`
+(`Proof/Select/Vol.lean`), and the erasure of `alloc`, `free` and
+`vaEnd` (`Proof/Select/Correct.lean`, `itemOK`'s cases, by
+`itemOK_lift`); `va_start`'s code is a straight-line run, proved with
+the other instructions' tiles (`Select.selInstr_flat`, by
+`vaStart_flat`). -/
 
 /-- An expression tiler: what the fixed rules lower operands with. -/
 abbrev ETiler := (t : Sty) → Expr t → Nat → Tile
@@ -1057,12 +1090,14 @@ def FSig.Node : FSig → Type
   | .trap => Unit
   | .vload t => Temp t × Expr .ptr
   | .vstore t => Expr .ptr × Expr t
-  | .dyn => Unit
+  | .vaStart => Expr .ptr × Option (Nat × Nat × Nat)
+  | .vaEnd => Unit
+  | .dyn | .expose => Unit
 
 /-- What a fixed rule produces: an instruction's code, or a terminator's
 code and `Mx` terminator. -/
 def FSig.Code : FSig → Type
-  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .dyn => List Mx.Instr
+  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .vaStart | .vaEnd | .dyn | .expose => List Mx.Instr
   | _ => List Mx.Instr × Mx.Term
 
 /-- A fixed rule of signature `s`. Its lowering numbers scratch registers

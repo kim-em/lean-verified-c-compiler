@@ -362,8 +362,8 @@ def compileScp (src : String) (scp : Bool) : Except String Frozen.Output :=
 frozen record check, the checked link and `CheckImage.replaySidecar`
 share): the flag-off compile's record replays; the same record naming the
 setting on is refused by the gate, before any note comparison. -/
-def sharedVlaReplay (scp : Bool) : Except String String :=
-  match compileScp sharedVlaSrc false with
+def sharedVlaReplay (scp : Bool) (src : String := sharedVlaSrc) : Except String String :=
+  match compileScp src false with
   | .ok o =>
     let src : AstRecord.FrozenSource := { version := "v", executableSha256 := String.ofList (List.replicate 64 (Char.ofNat 48)), object := .empty, out := o }
     -- The record's Boolean edited in its text (the writer takes it from
@@ -380,6 +380,23 @@ def sharedVlaReplay (scp : Bool) : Except String String :=
   | .error e => .error e
 #guard (sharedVlaReplay false).toOption == some "replayed"
 #guard match sharedVlaReplay true with
+  | .error e => e.startsWith "lean-cc: the record's unit: a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
+  | .ok _ => false
+/-- The same route with a plain `alloca` (the frontend's native node,
+`Builtin.alloca none none`) in the retained inline definition: the
+intake does not check that body either, so the unit keeps the node,
+`hasDynAlloc` counts it, and the gate and the replay's gate treat it as
+the VLA: accepted without the flag, refused with it. -/
+def sharedAllocaSrc : String :=
+  "int g(int n) __asm__(\"f\");\nint g(int n) { return n; }\ninline int f(int n) { void *p = __builtin_alloca(n); return p != 0; }\n"
+#guard (compileScp sharedAllocaSrc false).toOption.map (fun o =>
+    (VerifiedCC.C.hasDynAlloc o.unit, o.unit.sharedFunctions.size,
+      o.unit.sharedFunctions.any fun f => (reprStr f).contains "Builtin.alloca none none")) == some (true, 1, true)
+#guard match compileScp sharedAllocaSrc true with
+  | .error e => e.startsWith "lean-cc: src/m.c (frozen): a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
+  | .ok _ => false
+#guard (sharedVlaReplay false sharedAllocaSrc).toOption == some "replayed"
+#guard match sharedVlaReplay true sharedAllocaSrc with
   | .error e => e.startsWith "lean-cc: the record's unit: a dynamic allocation" && (e.splitOn "under -fstack-clash-protection").length == 2
   | .ok _ => false
 -- The writer takes the record's Boolean from the note, so a hand-built
@@ -472,25 +489,168 @@ def bitsEnum (w : Nat) : Option Ast.Program :=
 -- elaboration never gives, and which the pruning would remove) is
 -- refused by its diagnostic.
 def sysEvents : Array Pinned.Event := #[.query (.find "#include" "h.h" false none 0 (some "frontend/h.h"))]
-def sysSrc : String := "#line 1 \"frontend/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n"
+-- A pinned run names a frontend header found at `frontend/N` as
+-- `<cfrontend-include>/N` (`SystemFiles.presumedName`, #290), so this
+-- synthetic lookup and location pair (the frontend bundles no `h.h`) is
+-- named so too.
+def sysSrc : String := "#line 1 \"<cfrontend-include>/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n"
 def compileProgram' (p : Ast.Program) : Except String Frozen.Output :=
   Frozen.compile { program := p, manifest := plainManifest, package := "p",
                    record := { manifest := plainManifest.digest, main := "src/m.c", events := sysEvents } } { pie := 2 }
 -- (Without the duplicate, the pruning removes `g`.)
 #guard ((compileSrc "c17" sysSrc (events := sysEvents)).toOption.map (·.unit.functions.map (·.name))) == some #["f"]
+-- The checks of the definitions the pruning removes run as on the source
+-- path (`FrozenIntake.prunedRefs`, `Driver.prunedRefRefusal?`; issue
+-- #1133): an unused static function of a system header that is not
+-- inline, which GCC at -O0 emits, refers to `h`, a name with external
+-- linkage, so the unit is refused; one with an asm statement is refused
+-- for its assembly; a `static inline` one, which GCC does not emit
+-- unreferenced, is pruned and the unit accepted.
+def sysRefSrc (g : String) : String :=
+  s!"#line 1 \"<cfrontend-include>/h.h\"\nint h(int x);\n{g}\n#line 4 \"src/m.c\"\nint f(int x) \{ return x; }\n"
+#guard match compileSrc "c17" (sysRefSrc "static int g(int x) { return h(x); }") (events := sysEvents) with
+  | .error e => e.startsWith "lean-cc: src/m.c (frozen): " && (e.splitOn "refers to h, a name with external linkage").length == 2 &&
+      (e.splitOn "[driver.hidden-sysdef]").length == 2
+  | .ok _ => false
+#guard match compileSrc "c17" (sysRefSrc "static void g(void) { __asm__(\"nop\"); }") (events := sysEvents) with
+  | .error e => e.startsWith "lean-cc: src/m.c (frozen): " && (e.splitOn "has assembly (an asm statement)").length == 2 &&
+      (e.splitOn "[driver.hidden-sysdef]").length == 2
+  | .ok _ => false
+#guard ((compileSrc "c17" (sysRefSrc "static inline int g(int x) { return h(x); }") (events := sysEvents)).toOption.map
+  (·.unit.functions.filter (·.body.isSome) |>.map (·.name))) == some #["f"]
+-- `prunedHiddenRef`: `h` declared hidden and not defined, referred to by
+-- an unused `static inline` helper (which `prunedEmittedRef` does not
+-- count), is refused; with a helper that is not inline, both checks find
+-- it, and the hidden reference's diagnostic is the one given.
+def sysHidSrc (g : String) : String :=
+  s!"#line 1 \"<cfrontend-include>/h.h\"\n__attribute__((visibility(\"hidden\"))) int h(int x);\n{g}\n#line 4 \"src/m.c\"\nint f(int x) \{ return x; }\n"
+#guard ["static inline int g(int x) { return h(x); }", "static int g(int x) { return h(x); }"].all fun g =>
+  match compileSrc "c17" (sysHidSrc g) (events := sysEvents) with
+  | .error e => (e.splitOn "refers to h, which this unit declares visibility(\"hidden\")").length == 2 &&
+      (e.splitOn "a name with external linkage").length == 1 && (e.splitOn "[driver.hidden-sysdef]").length == 2
+  | .ok _ => false
+-- The checks run before the checks of the pruned unit: with a kept
+-- definition the slice refuses (a `long double` function), the pruned
+-- helper's refusal is the one given.
+def sysRefSlice : String :=
+  "#line 1 \"<cfrontend-include>/h.h\"\nint h(int x);\nstatic int g(int x) { return h(x); }\n#line 4 \"src/m.c\"\nlong double f(long double x) { return x; }\n"
+#guard match compileSrc "c17" sysRefSlice (events := sysEvents) with
+  | .error e => (e.splitOn "[driver.hidden-sysdef]").length == 2 && (e.splitOn "outside the slice (").length == 1
+  | .ok _ => false
+-- The frozen record's replay (`AstRecord.checkFrozen`) runs them whatever
+-- the record's unit: with the unit the replay recomputes (the branch that
+-- skips the checks of the pruned unit), and with another valid unit (the
+-- branch that runs them first).
+def replayRefused (src : String) (equalUnit : Bool) : Bool :=
+  match LeanCFrontend.elaborate {} src "src/m.c" with
+  | .ok e =>
+    let r : Pinned.Record := { manifest := plainManifest.digest, main := "src/m.c", events := sysEvents }
+    match FrozenIntake.pruned "the record's AST" plainManifest r e.program with
+    | .ok u =>
+      let other := match LeanCFrontend.elaborate {} "int f(int x) { return x; }\n" "src/m.c" with
+        | .ok o => (Ast.JsonCodec.encodeChecked o.program).toOption.getD ""
+        | .error _ => ""
+      let doc := if equalUnit then (Ast.JsonCodec.encodeChecked u).toOption.getD "" else other
+      !doc.isEmpty && match AstRecord.checkFrozen LeanCFrontend.Json.null plainManifest r e.program u doc none with
+        | .error msg => (msg.splitOn "[driver.hidden-sysdef]").length == 2
+        | .ok _ => false
+    | .error _ => false
+  | .error _ => false
+#guard replayRefused (sysRefSrc "static int g(int x) { return h(x); }") true
+#guard replayRefused (sysRefSrc "static int g(int x) { return h(x); }") false
+#guard replayRefused sysRefSlice false
+-- The controls: without the helper's reference the replay passes the
+-- checks (its refusal, if any, is not theirs).
+#guard !replayRefused (sysRefSrc "static inline int g(int x) { return h(x); }") true
+-- A location spelled as the lookup path, `frontend/h.h`, is not the
+-- frontend's header as a pinned run names it, so `g` there is user and kept.
+#guard ((compileSrc "c17" ("#line 1 \"frontend/h.h\"\nstatic int g(int x) { return x; }\n#line 3 \"src/m.c\"\nint f(int x) { return x; }\n")
+    (events := sysEvents)).toOption.map (·.unit.functions.map (·.name))) == some #["g", "f"]
+-- The frontend's own `<math.h>`, elaborated in a pinned environment
+-- (`Pinned.Manifest.env`, the frontend's headers under `frontend/`) over
+-- a system `<math.h>` that defines only the number classification macros
+-- (`FP_NAN`, `FP_INFINITE`, `FP_ZERO`, `FP_SUBNORMAL`, `FP_NORMAL`, C17 7.12p6), for
+-- its `#include_next`: its locations are
+-- `<cfrontend-include>/math.h` (#290), and its unused static inline
+-- helpers (`__lean_cfront_isnan` and the rest, several of whose bodies
+-- the slice refuses for their pragmas) are pruned as system ones, as
+-- the record's lookup of `frontend/math.h` through the frontend's system
+-- root makes them (`SystemFiles.presumedName`). The pinned run's record
+-- of the two lookups is written by hand here; FrozenKernelTests
+-- (`kernel_frontend_system_files`, `kernel_frontend_pruned`) checks the
+-- same unit on the record a pinned run writes (#1112), which
+-- tests/driver/frozen-kernel.sh keeps fresh.
+def mathManifest : Pinned.Manifest :=
+  { roots := #[{ name := "frontend", system := true, kind := .frontend },
+               { name := "sys", system := true, kind := .package "sys" },
+               { name := "src", kind := .package "src" }],
+    source := "src" }
+def mathRecord : Pinned.Record :=
+  { manifest := mathManifest.digest, main := "src/m.c",
+    events := #[.query (.find "#include" "math.h" false none 0 (some "frontend/math.h")),
+                .query (.find "#include_next" "math.h" false none 1 (some "sys/math.h"))] }
+def mathProgram : Option Ast.Program :=
+  let sysMath := "#define FP_NAN 0\n#define FP_INFINITE 1\n#define FP_ZERO 2\n#define FP_SUBNORMAL 3\n#define FP_NORMAL 4\n"
+  let env := { mathManifest.env with
+    files := ({} : Std.HashMap String FileEntry).insert "sys/math.h" { contents := sysMath.toUTF8 } }
+  (LeanCFrontend.elaborate env "#include <math.h>\nint f(int x) { return x; }\n" "src/m.c").toOption.map (·.program)
+-- The control: the frozen program has the helpers, with their bodies, at
+-- the presumed name, and the slice refuses the unpruned program for them
+-- (several carry `#pragma STDC FENV_ACCESS ON`, C17 7.6.1p2, and
+-- `#pragma STDC FENV_ROUND FE_DYNAMIC`, C23 7.6.2).
+#guard (mathProgram.map fun p => p.functions.any fun g =>
+  g.name == "__lean_cfront_isnan" && g.body.isSome && g.loc.file == "<cfrontend-include>/math.h") == some true
+#guard (mathProgram.map fun p => (VerifiedCC.Frontend.Slice.check p).any fun r =>
+  r.id == "slice.pragma" && (r.message.splitOn "STDC FENV_ACCESS ON").length == 2 &&
+    r.loc.map (·.file) == some "<cfrontend-include>/math.h") == some true
+#guard VerifiedCC.Frontend.SystemFiles.systemFiles mathManifest mathRecord == ["<cfrontend-include>/math.h", "sys/math.h"]
+-- The intake prunes every helper with a body (the header's bodiless
+-- declarations of its long double comparisons stay, as declarations) and
+-- rejects nothing, by the specification's intake and by the driver's
+-- frozen compile.
+#guard (mathProgram.map fun p =>
+  let (q, rs) := VerifiedCC.Frontend.SystemFiles.intake mathManifest mathRecord p
+  ((q.functions.filter (·.body.isSome)).map (·.name), rs.size)) == some (#["f"], 0)
+#guard (mathProgram.bind fun p =>
+  (Frozen.compile { program := p, manifest := mathManifest, package := "p", record := mathRecord } { pie := 2 }).toOption.map
+    fun o => (o.unit.functions.filter (·.body.isSome)).map (·.name)) == some #["f"]
+-- A used helper is kept, and the slice refuses its pragmas: the pruning
+-- removes only what nothing reaches.
+#guard (do
+  let env := { mathManifest.env with
+    files := ({} : Std.HashMap String FileEntry).insert "sys/math.h"
+      { contents := "#define FP_NAN 0\n#define FP_INFINITE 1\n#define FP_ZERO 2\n#define FP_SUBNORMAL 3\n#define FP_NORMAL 4\n".toUTF8 } }
+  let e ← (LeanCFrontend.elaborate env "#include <math.h>\nint f(double x) { return isnan(x); }\n" "src/m.c").toOption
+  let (q, rs) := VerifiedCC.Frontend.SystemFiles.intake mathManifest mathRecord e.program
+  return (q.functions.any fun g => g.name == "__lean_cfront_isnan" && g.body.isSome,
+    rs.any (·.id == "slice.pragma"))) == some (true, true)
+-- The header's declarations stay.
+#guard (mathProgram.map fun p =>
+  ((VerifiedCC.Frontend.SystemFiles.intake mathManifest mathRecord p).1.functions.any fun g =>
+    g.name == "__lean_cfront_isgreaterl" && g.body.isNone)) == some true
+-- The frozen compile's record replays (`AstRecord.replayFrozen`, which
+-- computes the classification again from the manifest and the record).
+#guard (mathProgram.bind fun p =>
+  match Frozen.compile { program := p, manifest := mathManifest, package := "p", record := mathRecord } { pie := 2 } with
+  | .ok o =>
+    let src : AstRecord.FrozenSource := { version := "v", executableSha256 := String.ofList (List.replicate 64 (Char.ofNat 48)), object := .empty, out := o }
+    match AstRecord.producerOf ((AstRecord.frozenToJson src).render ++ "\n") with
+    | .ok (j, input) => some (AstRecord.replayFrozen j input "v").2.toOption.isSome
+    | .error _ => some false
+  | .error _ => some false) == some true
 #guard match LeanCFrontend.elaborate {} sysSrc "src/m.c" with
   | .ok e => match compileProgram' { e.program with functions := e.program.functions.filter (·.name == "g") ++ e.program.functions } with
     | .error m => (m.splitOn "the frontend's checker rejects the program").length == 2
     | .ok _ => false
   | .error _ => false
--- The checker runs after the pruning too: a unit it rejects once an
--- system-header object is pruned: a `_Bool` initialised from its address
--- refers to it in the typed initializer, which the flattened reference
--- scan the pruning reads does not show, #503)
--- is refused by the second diagnostic.
-#guard match compileSrc "c17" "#line 1 \"frontend/h.h\"\nstatic int hidden;\n#line 3 \"src/m.c\"\n_Bool b = &hidden;\n" (events := sysEvents) with
-  | .error e => (e.splitOn "after pruning its system-header definitions the reference scan found unused").length == 2
-  | .ok _ => false
+-- A system-header object that only a typed initialiser names (a `_Bool`
+-- initialised from its address, whose flattened form is the byte 1) is
+-- kept by the pruning, whose reference scan reads the typed initialisers
+-- too (`Slice.globalRefs`, #922; before, it was pruned and the checker's
+-- second run refused the unit, #503).
+#guard match compileSrc "c17" "#line 1 \"<cfrontend-include>/h.h\"\nstatic int hidden;\n#line 3 \"src/m.c\"\n_Bool b = &hidden;\n" (events := sysEvents) with
+  | .error _ => false
+  | .ok o => o.unit.globals.map (fun (g : Ast.GlobalVar) => g.name) == #["hidden", "b"]
 -- A manifest built in memory whose text does not read back as itself (the
 -- profile's list out of order) is refused before any record could embed
 -- it.
@@ -531,6 +691,12 @@ def boundSrc (extra : Nat) : String :=
         (UnitRecord.decodeFrozen o.note.encode).toOption == some o.note
     | _, _ => false
   | .error _ => false
+-- A definition of a symbol GNU ld's script assigns (`_edata`) is refused
+-- (issue #984, `CUnit.ldAssignedGate`); a static one is the unit's own.
+#guard match compileScp "int x __asm__(\"_edata\") = 5;\nint f(void) { return x; }\n" false with
+  | .error e => (e.splitOn "a name lean-cc reserves because GNU ld may assign it").length == 2
+  | .ok _ => false
+#guard (compileScp "static int x __asm__(\"_edata\") = 5;\nint f(void) { return x; }\n" false).toOption.isSome
 -- The profile's edition is the manifest dialect's: C99 for `c99`, C17
 -- for `gnu11`; a C23 manifest has none lean-cc implements.
 def compileDialect (d : Dialect) : Except String Frozen.Output :=
@@ -545,6 +711,20 @@ def compileDialect (d : Dialect) : Except String Frozen.Output :=
 #guard ((compileDialect ⟨.c11, true⟩).toOption.map (·.opts.profile.std)) == some .c17
 #guard match compileDialect ⟨.c23, false⟩ with
   | .error e => (e.splitOn "has no edition lean-cc implements").length == 2
+  | .ok _ => false
+-- The trailing-array level (S2a): a frozen unit is compiled at level 0
+-- (its manifest has no level yet, and an absent one means 0), and the
+-- replay of its record (`AstRecord.checkFrozen`) accepts that record and
+-- refuses one whose profile names level 3, by name.
+#guard ((compileDialect ⟨.c11, true⟩).toOption.map (·.opts.profile.flexArrays)) == some 0
+def frozenReplayAt (fx : Fin 4) : Except String Unit := do
+  let o ← compileDialect ⟨.c11, true⟩
+  let o := { o with opts := { o.opts with profile := { o.opts.profile with flexArrays := fx } } }
+  let j := AstRecord.frozenToJson { version := "v", executableSha256 := "", out := o, object := ByteArray.empty }
+  discard <| AstRecord.checkFrozen j o.input.manifest o.input.record o.input.program o.unit o.unitDocument none
+#guard (frozenReplayAt 0).toOption.isSome
+#guard match frozenReplayAt 3 with
+  | .error e => e == "the record's profile names trailing-array level 3 (-fstrict-flex-arrays), but a frozen unit is compiled at level 0: its manifest has no trailing-array field yet, and an absent one means 0"
   | .ok _ => false
 -- A manifest target with the supported name but other facts is refused.
 #guard match compileSrc "c17" "int f(int x) { return x; }\n" { Target.x86_64_linux with charSigned := false } with

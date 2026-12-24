@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.ExprOwnMore
 import VerifiedCC.Proof.Lower.ExprFlt
 import VerifiedCC.Proof.Lower.ExprMidEnter
 import VerifiedCC.Proof.Lower.ExprStepOf
+import VerifiedCC.C.OpaqueFacts
 
 /-!
 # Tests of the match with the flag on
@@ -104,11 +105,11 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     {op ak lv rv ct tc fc ty kl kr n cl a n₁ cr f er n₂ tl al o y z fe}
     (hl : MLAt X G ρ m true kl n cl a n₁) (hr : MRAt X G ρ m true kr n₁ cr (some ⟨.flt f, er⟩) n₂)
     (hs : Seq2 cl kr) (h₁ : styOf? X.T lv.ty.ty true = some tl) (h₂ : styOf? X.T ct.ty true = some (.flt f))
-    (h₃ : lv.ty.ty ≠ .int .bool) (h₄ : C.alignOf X.T lv.ty.ty = some al) (h₅ : C.arithFltOf X.T ak = some f)
+    (h₃ : lv.ty.ty ≠ .int .bool) (h₄ : C.alignOf X.T X.P.enums lv.ty.ty = some al) (h₅ : C.arithFltOf X.T ak = some f)
     (h₆ : fbinOf op = some o) (hy : FltConvR ⟨tl, .temp ⟨n₂⟩⟩ (.flt f) (n₂ + 1) y)
     (hz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) z) :
     MRAt X G ρ m true (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
-      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) a al (readKind X.T lv.ty)), y,
+      (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) a al (readKind X.T X.P.enums lv.ty)), y,
         .instr (.farith ⟨n₂ + 2⟩ o (.temp (⟨n₂ + 1⟩ : Temp (.flt f))) er), z,
         .instr (.store a (.temp (⟨n₂ + 3⟩ : Temp tl)) al)])
       (some ⟨tl, .temp ⟨n₂ + 3⟩⟩) (n₂ + 4) :=
@@ -122,9 +123,9 @@ def dblE : Ast.Expr := .mk (.floatConst (.binary64 0)) dblQ default default
 
 /-- With the flag, a binary64 argument of a `double` expression has its type. -/
 example : ArgsTy true [dblE] [⟨.flt .f64, .temp ⟨0⟩⟩] := by
-  show Pw (fun (e : Ast.Expr) (v : AExpr) => ValOk e.ty (some v) ∧ FltOk e.ty (some v)) _ _
-  have hs : Frontend.Slice.QualType.slice? dblQ = none := by decide
-  exact .cons ⟨(fun τ hτ => by rw [show dblE.ty = dblQ from rfl, hs] at hτ; cases hτ),
+  show Pw (fun (e : Ast.Expr) (v : AExpr) => ValOkAt true e.ty (some v) ∧ FltOk e.ty (some v)) _ _
+  have hs : Frontend.Slice.QualType.sliceV? dblQ = none := by decide
+  exact .cons ⟨(fun τ hτ => by change Frontend.Slice.QualType.sliceV? dblQ = some τ at hτ; rw [hs] at hτ; cases hτ),
     fltOk_styOf (ty := dblQ) (by decide) _⟩ .nil
 
 /-- A binary32 argument of a `double` expression does not. -/
@@ -159,10 +160,10 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fn fty gen ty kf 
 /-- `x++` of a floating object: the value loaded, `n₁`. -/
 example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {inc lv ak ct ty kl n cl a n₁ f al fe}
     (hl : MLAt X G ρ m true kl n cl a n₁) (h₁ : styOf? X.T lv.ty.ty true = some (.flt f))
-    (h₂ : styOf? X.T ct.ty true = some (.flt f)) (h₃ : C.alignOf X.T lv.ty.ty = some al)
+    (h₂ : styOf? X.T ct.ty true = some (.flt f)) (h₃ : C.alignOf X.T X.P.enums lv.ty.ty = some al)
     (h₄ : C.arithFltOf X.T ak = some f) :
     MRAt X G ρ m true (.op (.incDec false inc lv ak ct fe) ty [kl]) n
-      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (readKind X.T lv.ty)),
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (readKind X.T X.P.enums lv.ty)),
         .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
         .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
       (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 2) :=
@@ -171,10 +172,10 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {inc lv ak ct ty k
 /-- `++x` of a floating object: the value stored, `n₁ + 1`. -/
 example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {inc lv ak ct ty kl n cl a n₁ f al fe}
     (hl : MLAt X G ρ m true kl n cl a n₁) (h₁ : styOf? X.T lv.ty.ty true = some (.flt f))
-    (h₂ : styOf? X.T ct.ty true = some (.flt f)) (h₃ : C.alignOf X.T lv.ty.ty = some al)
+    (h₂ : styOf? X.T ct.ty true = some (.flt f)) (h₃ : C.alignOf X.T X.P.enums lv.ty.ty = some al)
     (h₄ : C.arithFltOf X.T ak = some f) :
     MRAt X G ρ m true (.op (.incDec true inc lv ak ct fe) ty [kl]) n
-      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (readKind X.T lv.ty)),
+      (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) a al (readKind X.T X.P.enums lv.ty)),
         .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
         .instr (.store a (.temp (⟨n₁ + 1⟩ : Temp (.flt f))) al)])
       (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2) :=
@@ -221,16 +222,16 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n
 load has not run: the decomposition's head is the load, and the `fneg`
 follows it. -/
 example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
-    {ak e ty x xty kl n p n₁ f al cf fe}
+    {vo : Bool} {ak e ty x xty kl n p n₁ f al cf fe}
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T xty.ty true = some (.flt f))
-    (hal : C.alignOf X.T x.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
-    (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]]))
-    (ht : TRAt Y true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]])) :
-    DecompAt L a X G Y ρ m true (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe) xty [kl]]) n
-      ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (readKind X.T x.ty))] ++
+    (hal : C.alignOf X.T X.P.enums x.ty.ty = some al) (hv : x.ty.quals.volatile = false) (hk : C.arithFltOf X.T ak = some f)
+    (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]))
+    (ht : TRAt Y true vo (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
+    DecompAt L a X G Y ρ m true vo (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
+      ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (readKind X.T X.P.enums x.ty))] ++
         [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
       (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=
-  dec_fneg (MRAt.load hl hs hal) hk (fun _ hg' ht' => DecompAt.own (.load hl hs hal) hg' ht') hg ht
+  dec_fneg (MRAt.load hl hs hal hv) hk (fun _ hg' ht' => DecompAt.own (.load hl hs hal hv) hg' ht') hg ht
 
 /-- `ftruth` of `-0.0` is 0, C's truth value of `-0.0`, false. -/
 example {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} :
@@ -296,7 +297,7 @@ def five : Ast.Expr := .mk (.intConst 5) ulongQ .rvalue default
 /-- `(double)5ul` with its operand lowered unsigned matches as `itof`. -/
 example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} (hT : X.T = Target.x86_64_linux) {fp n}
     (hv : ValR G ρ (.int 5) (some ⟨.int .b64 false, constOf .b64 false 5⟩)) :
-    MRAt X G ρ m true (.op (.conv .cast five false false) dblQ [.val (.int 5) fp]) n
+    MRAt X G ρ m true (.op (.conv .cast five false false []) dblQ [.val (.int 5) fp]) n
       [.instr (.set (⟨n⟩ : Temp (.flt .f64)) (.itof (constOf .b64 false 5)))] (some ⟨.flt .f64, .temp ⟨n⟩⟩) (n + 1) :=
   .fltConv (.inr (.inr (.inr (.inr rfl)))) (.val hv (.some .const) (Nat.le_refl _)) (by rw [hT]; decide)
     (fun h => by cases h) .itof ⟨fun τ hτ => ⟨_, rfl, by cases hτ; rfl⟩, fun k hk => by cases hk⟩
@@ -305,7 +306,7 @@ example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} (hT : X.T = Target
 conversion's match asks the operand's `ValOk`, of the unsigned type. -/
 example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {k : C.RExpr} {n r n'}
     {x : Expr (.int .b64 true)} :
-    ¬ MRAt X G ρ m true (.op (.conv .cast five false false) dblQ [k]) n
+    ¬ MRAt X G ρ m true (.op (.conv .cast five false false []) dblQ [k]) n
       [.instr (.set (⟨n⟩ : Temp (.flt .f64)) (.itof x))] r n' := by
   intro h
   generalize hc : [Lc.Stmt.instr (.set (⟨n⟩ : Temp (.flt .f64)) (.itof x))] = c at h
@@ -378,21 +379,21 @@ stages reach the store, whose value is `0`, and the lowered store is
 C's step to `0` (`Red.fcompound`, through `lcv_conv`). The redex is also
 undefined, by the quiet-NaN choice below, so this checks the step
 itself rather than `fcompStage_store`'s disjunction. -/
-example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
+example (hty : FCompTy L.target (L.enums A.unit) k .add l ct tc fc (.int .b32 true) .f64 .add) (hv : l.ty.quals.volatile = false)
+    (hacc : C.accessOf L.target (L.enums A.unit) l.ty = some (Cfg.chunkOf (.int .b32 true), al))
     (hl : m.LoadV (Cfg.chunkOf (.int .b32 true)) al p b off m₁ (.int 0))
     (hst₀ : ∃ m', m₁.Store (Cfg.chunkOf (.int .b32 true)) al p (.int 0) b off m')
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₄ : C.Mem}
     (hs : InstrStep G ((((fcT₁ ρ 0 (.int .b32 true) (.int 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0)).set
       ⟨.flt .f64, ⟨2⟩⟩ (.f64 0)).set ⟨.int .b32 true, ⟨3⟩⟩ (.int 0)) (.store a (.temp (⟨3⟩ : Temp (.int .b32 true))) al) m₁ ρ'' m₄) :
     C.Red ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 sNaN64) []) m
-        (.val (.int 0) ([] ++ [] ++ [⟨false, b, off, 4, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩,
-          ⟨true, b, off, 4, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩])) m₄ := by
+        (.val (.int 0) ([] ++ [] ++ [⟨false, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩,
+          ⟨true, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩])) m₄ := by
   have hst : FCompStage ρ 0 a al (.int .b32 true) .add er icy icz (.f64 sNaN64) (.int 0)
       (fcompSets 0 a al (.int .b32 true) .add er icy icz).tail.tail.tail _ :=
     .s₄ (zv := .f64 0) (zv' := .int 0) itof_zero (.f64 rfl (by decide +kernel)) (.ftoi (by decide +kernel))
   have hnc : C.CompoundNoConflict [] ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false,
-      C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩ [] :=
+      C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩ [] :=
     ⟨fun i j f g _ hf hg ⟨_, hx, _, hy, _⟩ => by
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all, fun ⟨_, _, _, hy, _⟩ => by simp at hy⟩
   cases hs with
@@ -412,10 +413,11 @@ has no step, so the redex is undefined (`fcompStage_stuck`, by
 `RedUB.fcompoundBack`). Under C17 6.3.1.4p1 a NaN has no integral part
 that can be represented, so its conversion is undefined, this profile
 not claiming Annex F (`docs/design/FLOATS.md`). -/
-example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
-    (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
-    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩ f₂)
+example (hty : FCompTy L.target (L.enums A.unit) k .add l ct tc fc (.int .b32 true) .f64 .add)
+    (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
+    (hnv : IR.NoVolHit m b off (Cfg.chunkOf (.int .b32 true)).size)
+    (hacc : C.accessOf L.target (L.enums A.unit) l.ty = some (Cfg.chunkOf (.int .b32 true), al))
+    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩ f₂)
     (hl : m.LoadV (Cfg.chunkOf (.int .b32 true)) al p b off m₁ (.int 0))
     (hrd : ReadsBelow 0 er) (hy : er.eval G ρ = some (.f64 sNaN64))
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) :
@@ -423,7 +425,7 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
   have hst : FCompStage ρ 0 a al (.int .b32 true) .add er icy icz (.f64 sNaN64) (.int 0)
       (fcompSets 0 a al (.int .b32 true) .add er icy icz).tail.tail _ :=
     .s₃ (zv := .f64 qNaN64) itof_zero (.f64 rfl (by decide +kernel))
-  refine fcompStage_stuck hty hw hpos hv hacc hnc hl .itof .ftoi hrd hy ha hra hst rfl ?_ (noVolMem_loadV hl hnv)
+  refine fcompStage_stuck hty hw hpos hv hacc hnc hl .itof .ftoi hrd hy ha hra hst rfl ?_ (hnv.keep (VolKeep.loadV hl))
   rintro ⟨_, _, h⟩
   cases h with
   | set he =>
@@ -461,13 +463,14 @@ undefined behaviour; of a C redex that is not undefined (`¬ Wrongs`, as
 the C semantics decides: `RedUB.placed` ranges over every placement of
 `m`'s blocks), the path is required to reach the store with C's step to
 `-1.0f`. -/
-example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m)
-    (hty : FCompTy Target.x86_64_linux k .add l ct tc fc (.flt .f32) .f64 .add) (hv : l.ty.quals.volatile = false)
-    (hal : C.alignOf Target.x86_64_linux l.ty.ty = some al) (hrd : ReadsBelow 0 er) (hra : ReadsBelow 0 a)
+example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
+    (hva : VolAccAt L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 mtwo24p1) []) m)
+    (hty : FCompTy Target.x86_64_linux (L.enums A.unit) k .add l ct tc fc (.flt .f32) .f64 .add) (hv : l.ty.quals.volatile = false)
+    (hal : C.alignOf Target.x86_64_linux (L.enums A.unit) l.ty.ty = some al) (hrd : ReadsBelow 0 er) (hra : ReadsBelow 0 a)
     (hq : a.eval G ρ = some (.ptr p)) (hy : ValR G ρ (.f64 mtwo24p1) (some ⟨.flt .f64, er⟩)) {mL : C.Mem}
     (hm : C.Mem.MemEq m mL) {ρ₁ : Cfg.Temps} {mL₁ mL₄ : C.Mem}
     (hdef : ¬ Wrongs L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 mtwo24p1) []) m)
-    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux l.ty)) mL ρ₁ mL₁)
+    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) mL ρ₁ mL₁)
     (hx : ρ₁ ⟨.flt .f32, ⟨0⟩⟩ = .f32 two24f')
     (hs : InstrStep G (((ρ₁.set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 two24d)).set ⟨.flt .f64, ⟨0 + 2⟩⟩ (.f64 mone64)).set
       ⟨.flt .f32, ⟨0 + 3⟩⟩ (.f32 mone32)) (.store a (.temp (⟨0 + 3⟩ : Temp (.flt .f32))) al) mL₁
@@ -475,36 +478,36 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) 
         ⟨.flt .f32, ⟨0 + 3⟩⟩ (.f32 mone32)) mL₄) :
     ∃ h', RStar L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 mtwo24p1) []) m h' m ∧
       ∃ fp mC', C.Red ⟨L, A⟩ h' m (.val (.f32 mone32) fp) mC' ∧ C.Mem.MemEq mC' mL₄ := by
-  have hE : EnterOK L A G ρ m mL true (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux l.ty)) 0
+  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0
       (fcompSets 0 a al (.flt .f32) .add er fcy fcz) (some ⟨.flt .f32, .temp ⟨0 + 3⟩⟩) (0 + 4)
       (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 mtwo24p1) []) :=
-    enter_fcompound hT hty hv hal .fconv .fconv hrd hra (Nat.le_refl _) hq hy hm hnv
+    enter_fcompound rfl hT hty hv hal .fconv .fconv hrd hra (Nat.le_refl _) hq hy hm hva
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
   have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   -- the `fconv` to `double`
-  rcases (MidHAt.step hT hw hpos hnv hM₁).1 _ _
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _
       (.fconv (v := .f32 two24f') (by simp [Expr.eval, hx]) (.f32f64 (a := two24f') (r := two24d) (by decide +kernel)))
     with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
   -- the `farith`, in `double`
-  rcases (MidHAt.step hT hw hpos hnv hM₂).1 _ _
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _
       (.farith (va := .f64 two24d) (vb := .f64 mtwo24p1) (r := .f64 mone64) (by simp [Expr.eval, Cfg.Temps.set])
         (evalB0 hrd hy.1 _) (.f64 rfl (by decide +kernel)))
     with ⟨-, hM₃⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
   -- the `fconv` back to `float`
-  rcases (MidHAt.step hT hw hpos hnv hM₃).1 _ _
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₃).1 _ _
       (.fconv (v := .f64 mone64) (by simp [Expr.eval, Cfg.Temps.set])
         (.f64f32 (a := mone64) (r := mone32) (by decide +kernel)))
     with ⟨-, hM₄⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
   -- the store
-  rcases (MidHAt.step hT hw hpos hnv hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
   · simp at h
   · simp [Expr.eval, Cfg.Temps.set] at hve
     subst hve; exact ⟨fp, mC', hr, hmC⟩
@@ -523,14 +526,15 @@ theorem itof_three : LCv (.int .b32 true) (.flt .f64) (.int 3) (.f64 three64) :=
 same path with an integer lvalue, through the `itof` to `double`
 (`3.0`), the `farith` (`5.5`) and the `ftoi` back (`5`, truncated, C17
 6.3.1.4p1): of a C redex that is not undefined, C's step to `5`. -/
-example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m)
-    (hty : FCompTy Target.x86_64_linux k .add l ct tc fc (.int .b32 true) .f64 .add)
-    (hv : l.ty.quals.volatile = false) (hal : C.alignOf Target.x86_64_linux l.ty.ty = some al)
+example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
+    (hva : VolAccAt L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 two5d) []) m)
+    (hty : FCompTy Target.x86_64_linux (L.enums A.unit) k .add l ct tc fc (.int .b32 true) .f64 .add)
+    (hv : l.ty.quals.volatile = false) (hal : C.alignOf Target.x86_64_linux (L.enums A.unit) l.ty.ty = some al)
     (hrd : ReadsBelow 0 er) (hra : ReadsBelow 0 a) (hq : a.eval G ρ = some (.ptr p))
     (hy : ValR G ρ (.f64 two5d) (some ⟨.flt .f64, er⟩)) {mL : C.Mem} (hm : C.Mem.MemEq m mL)
     {ρ₁ : Cfg.Temps} {mL₁ mL₄ : C.Mem}
     (hdef : ¬ Wrongs L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 two5d) []) m)
-    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.int .b32 true)) a al (readKind Target.x86_64_linux l.ty)) mL ρ₁ mL₁)
+    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.int .b32 true)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) mL ρ₁ mL₁)
     (hx : ρ₁ ⟨.int .b32 true, ⟨0⟩⟩ = .int 3)
     (hs : InstrStep G (((ρ₁.set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 three64)).set ⟨.flt .f64, ⟨0 + 2⟩⟩ (.f64 five5d)).set
       ⟨.int .b32 true, ⟨0 + 3⟩⟩ (.int 5)) (.store a (.temp (⟨0 + 3⟩ : Temp (.int .b32 true))) al) mL₁
@@ -538,34 +542,34 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) 
         ⟨.int .b32 true, ⟨0 + 3⟩⟩ (.int 5)) mL₄) :
     ∃ h', RStar L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 two5d) []) m h' m ∧
       ∃ fp mC', C.Red ⟨L, A⟩ h' m (.val (.int 5) fp) mC' ∧ C.Mem.MemEq mC' mL₄ := by
-  have hE : EnterOK L A G ρ m mL true (.load (⟨0⟩ : Temp (.int .b32 true)) a al (readKind Target.x86_64_linux l.ty)) 0
+  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (.load (⟨0⟩ : Temp (.int .b32 true)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0
       (fcompSets 0 a al (.int .b32 true) .add er icy icz) (some ⟨.int .b32 true, .temp ⟨0 + 3⟩⟩) (0 + 4)
       (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 two5d) []) :=
-    enter_fcompound hT hty hv hal .itof .ftoi hrd hra (Nat.le_refl _) hq hy hm hnv
+    enter_fcompound rfl hT hty hv hal .itof .ftoi hrd hra (Nat.le_refl _) hq hy hm hva
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
   have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   -- the `itof` to `double`
-  rcases (MidHAt.step hT hw hpos hnv hM₁).1 _ _ (fltConvR_of_lcv .itof (by rw [hx]; exact itof_three))
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _ (fltConvR_of_lcv .itof (by rw [hx]; exact itof_three))
     with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
   -- the `farith`, in `double`
-  rcases (MidHAt.step hT hw hpos hnv hM₂).1 _ _
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _
       (.farith (va := .f64 three64) (vb := .f64 two5d) (r := .f64 five5d) (by simp [Expr.eval, Cfg.Temps.set])
         (evalB0 hrd hy.1 _) (.f64 rfl (by decide +kernel)))
     with ⟨-, hM₃⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
   -- the `ftoi` back to `int`
-  rcases (MidHAt.step hT hw hpos hnv hM₃).1 _ _
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₃).1 _ _
       (fltConvR_of_lcv (v := .int 5) .ftoi (by simp [Cfg.Temps.set]; exact .ftoi (by decide +kernel)))
     with ⟨-, hM₄⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
   -- the store
-  rcases (MidHAt.step hT hw hpos hnv hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
   · simp at h
   · simp [Expr.eval, Cfg.Temps.set] at hve
     subst hve; exact ⟨fp, mC', hr, hmC⟩
@@ -577,21 +581,22 @@ comma (settled), but not with the compound assignment's read of `d`, so
 the read conflicts with it (C17 6.5p2, 6.5.16.2p3; `CompoundNoConflict`):
 the lowered load succeeds, and the redex is undefined
 (`fcompound_load`, the check `enter_fcompound` makes). -/
-example (hty : FCompTy L.target k .add l ct tc fc (.flt .f64) .f64 .add)
-    (hal : C.alignOf L.target l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
+example (hty : FCompTy L.target (L.enums A.unit) k .add l ct tc fc (.flt .f64) .f64 .add) (hrt : C.rootedLv l = true)
+    (hal : C.alignOf L.target (L.enums A.unit) l.ty.ty = some al) (hv : l.ty.quals.volatile = false)
     (ha : a.eval G ρ = some (.ptr p)) {ρ₁ : Cfg.Temps} {m₁' : C.Mem} {x₀ : C.Val}
-    (hl₀ : m.Load (.flt .f64) al p b off m₁' x₀)
-    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind L.target l.ty)) m ρ₁ m₁) :
+    (hl₀ : m.LoadV (.flt .f64) al p b off m₁' x₀)
+    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind L.target (L.enums A.unit) l.ty)) m ρ₁ m₁) :
     C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p []
-      (.f64 0x4010000000000000) [⟨true, b, off, 8, true, false, C.lvRepr l, .plain⟩]) m := by
+      (.f64 0x4010000000000000) [⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩]) m := by
   obtain ⟨b', off', x, -, -, hl, hnc | hu⟩ := fcompound_load (L := L) (A := A) (r := r) (fe := fe) (ty := ty)
-    (f₁ := []) (f₂ := [⟨true, b, off, 8, true, false, C.lvRepr l, .plain⟩]) (yv := .f64 0x4010000000000000)
-    rfl hty (by simp) hal hv ha hld
+    (f₁ := []) (f₂ := [⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩]) (yv := .f64 0x4010000000000000)
+    rfl rfl hty (by simp) hal hv ha hld
   · exfalso
-    obtain ⟨hb, ho⟩ := loadV_resolve (.other (by simp) hl₀) hl
-    exact hnc.2 ⟨_, List.mem_singleton_self _, ⟨true, b, off, 8, true, false, C.lvRepr l, .plain⟩, by simp, by
-      simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, C.FFmt.bytes, C.touchKind, C.Chunk.isCplx]
-      try (split <;> simp), by simp⟩
+    obtain ⟨hb, ho⟩ := loadV_resolve hl₀ hl
+    exact hnc.2 ⟨_, List.mem_singleton_self _, ⟨true, b, off, 8, true, false, C.MemberRepr m b off l, .plain⟩, by simp, by
+      simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, C.FFmt.bytes, C.touchKindAt_of_rooted hrt, C.touchKind,
+        C.Chunk.isCplx, C.TouchKind.isOpaque]
+      try (split <;> (try split at *) <;> simp_all), by simp⟩
   · exact hu
 /-- A conversion from `double` to `double` keeps its operand. -/
 theorem cv64 (a : BitVec 64) : IEEEFloat.C.ConvertPermitted IEEEFloat.Format.binary64 IEEEFloat.Format.binary64 a a := by
@@ -608,13 +613,14 @@ to `double` keep their operand, `cv64`): of a C redex that is not undefined, C's
 `z`, the stored value and the lowered result. -/
 theorem fcomp_nan_path {z : BitVec 64}
     (hz : X86Float.C.Double.BinPermitted IEEEFloat.C.BinOp.add (.ofBits 0) (.ofBits sNaN64) (.ofBits z))
-    (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m)
-    (hty : FCompTy Target.x86_64_linux k .add l ct tc fc (.flt .f64) .f64 .add) (hv : l.ty.quals.volatile = false)
-    (hal : C.alignOf Target.x86_64_linux l.ty.ty = some al) (hrd : ReadsBelow 0 er) (hra : ReadsBelow 0 a)
+    (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
+    (hva : VolAccAt L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 sNaN64) []) m)
+    (hty : FCompTy Target.x86_64_linux (L.enums A.unit) k .add l ct tc fc (.flt .f64) .f64 .add) (hv : l.ty.quals.volatile = false)
+    (hal : C.alignOf Target.x86_64_linux (L.enums A.unit) l.ty.ty = some al) (hrd : ReadsBelow 0 er) (hra : ReadsBelow 0 a)
     (hq : a.eval G ρ = some (.ptr p)) (hy : ValR G ρ (.f64 sNaN64) (some ⟨.flt .f64, er⟩)) {mL : C.Mem}
     (hm : C.Mem.MemEq m mL) {ρ₁ : Cfg.Temps} {mL₁ mL₄ : C.Mem}
     (hdef : ¬ Wrongs L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 sNaN64) []) m)
-    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux l.ty)) mL ρ₁ mL₁)
+    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) mL ρ₁ mL₁)
     (hx : ρ₁ ⟨.flt .f64, ⟨0⟩⟩ = .f64 0)
     (hs : InstrStep G (((ρ₁.set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨0 + 2⟩⟩ (.f64 z)).set
       ⟨.flt .f64, ⟨0 + 3⟩⟩ (.f64 z)) (.store a (.temp (⟨0 + 3⟩ : Temp (.flt .f64))) al) mL₁
@@ -622,31 +628,31 @@ theorem fcomp_nan_path {z : BitVec 64}
         ⟨.flt .f64, ⟨0 + 3⟩⟩ (.f64 z)) mL₄) :
     ∃ h', RStar L A (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 sNaN64) []) m h' m ∧
       ∃ fp mC', C.Red ⟨L, A⟩ h' m (.val (.f64 z) fp) mC' ∧ C.Mem.MemEq mC' mL₄ := by
-  have hE : EnterOK L A G ρ m mL true (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux l.ty)) 0
+  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0
       (fcompSets 0 a al (.flt .f64) .add er dcy dcz) (some ⟨.flt .f64, .temp ⟨0 + 3⟩⟩) (0 + 4)
       (fcompRedex .add k l r ct tc fc fe ty p [] (.f64 sNaN64) []) :=
-    enter_fcompound hT hty hv hal .fconv .fconv hrd hra (Nat.le_refl _) hq hy hm hnv
+    enter_fcompound rfl hT hty hv hal .fconv .fconv hrd hra (Nat.le_refl _) hq hy hm hva
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
   have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
-  rcases (MidHAt.step hT hw hpos hnv hM₁).1 _ _
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _
       (.fconv (v := .f64 0) (by simp [Expr.eval, hx]) (.f64f64 (a := (0 : BitVec 64)) (r := (0 : BitVec 64)) (cv64 _)))
     with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
-  rcases (MidHAt.step hT hw hpos hnv hM₂).1 _ _
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _
       (.farith (va := .f64 0) (vb := .f64 sNaN64) (r := .f64 z) (by simp [Expr.eval, Cfg.Temps.set])
         (evalB0 hrd hy.1 _) (.f64 rfl hz))
     with ⟨-, hM₃⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
-  rcases (MidHAt.step hT hw hpos hnv hM₃).1 _ _
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₃).1 _ _
       (.fconv (v := .f64 z) (by simp [Expr.eval, Cfg.Temps.set]) (.f64f64 (a := z) (r := z) (cv64 _)))
     with ⟨-, hM₄⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
-  rcases (MidHAt.step hT hw hpos hnv hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₄).1 _ _ hs with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
   · simp at h
   · simp [Expr.eval, Cfg.Temps.set] at hve
     subst hve; exact ⟨fp, mC', hr, hmC⟩
@@ -667,17 +673,17 @@ evaluation stores to `i` would leave such a write. The operands do not
 conflict at the load (`CompoundNoConflict`), the lowered store has a
 step, and the redex has none (`Red.fcompound` asks `¬ WriteClash`), so it
 is `RedWrong`. -/
-example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
+example (hty : FCompTy L.target (L.enums A.unit) k .add l ct tc fc (.int .b32 true) .f64 .add) (hrt : C.rootedLv l = true)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf L.target l.ty = some (Cfg.chunkOf (.int .b32 true), al))
+    (hacc : C.accessOf L.target (L.enums A.unit) l.ty = some (Cfg.chunkOf (.int .b32 true), al))
     (hl : m.LoadV (Cfg.chunkOf (.int .b32 true)) al p b off m₁ (.int 0))
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₄ : C.Mem}
     (hs : InstrStep G ((((fcT₁ ρ 0 (.int .b32 true) (.int 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0)).set
       ⟨.flt .f64, ⟨2⟩⟩ (.f64 0)).set ⟨.int .b32 true, ⟨3⟩⟩ (.int 0)) (.store a (.temp (⟨3⟩ : Temp (.int .b32 true))) al) m₁ ρ'' m₄) :
-    C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p [⟨true, b, off, 4, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩]
+    C.RedWrong ⟨L, A⟩ (fcompRedex .add k l r ct tc fc fe ty p [⟨true, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩]
       (.f64 0) []) m := by
-  have hnc : C.CompoundNoConflict [⟨true, b, off, 4, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩]
-      ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.lvRepr l, C.touchKind (Cfg.chunkOf (.int .b32 true)) l⟩ [] := by
+  have hnc : C.CompoundNoConflict [⟨true, b, off, 4, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩]
+      ⟨false, b, off, (Cfg.chunkOf (.int .b32 true)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int .b32 true)) l⟩ [] := by
     refine ⟨fun i j f g hij hf hg hcf => ?_, fun ⟨_, _, _, hy, _⟩ => by simp at hy⟩
     obtain ⟨_, hx, _, hy, _⟩ := hcf
     rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp_all
@@ -695,7 +701,8 @@ example (hty : FCompTy L.target k .add l ct tc fc (.int .b32 true) .f64 .add)
       rw [hacc] at hacc'; cases hacc'
       obtain ⟨hb, ho⟩ := loadV_resolve hl hl'
       exact hwc ⟨_, List.mem_append_left _ (List.mem_singleton_self _), rfl, rfl, by
-        simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, Bits.bytes, Bits.n]⟩
+        simp [C.Touch.Same, hb, ho, Cfg.chunkOf, C.Chunk.size, Bits.bytes, Bits.n, C.touchKind_isOpaque, -C.TouchKind.isOpaque,
+          C.touchKindAt_of_rooted hrt]⟩
   · exact hu
 
 /-- `double d = 0.0;`: `d++` adds `1.0`, in temporary 1. -/
@@ -707,8 +714,8 @@ theorem finc_zero : FIncStage ρ 0 a al .f64 true (.f64 0) (fincSets 0 a al .f64
 C's step to the loaded `+0.0` (C17 6.5.2.4p2), or the redex is
 undefined. -/
 example (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf L.target l.ty = some (.flt .f64, al)) (hk : C.arithFltOf L.target k = some .f64)
-    (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.Load (.flt .f64) al p b off m₁ (.f64 0))
+    (hacc : C.accessOf L.target (L.enums A.unit) l.ty = some (.flt .f64, al)) (hk : C.arithFltOf L.target k = some .f64)
+    (hs : C.FltIncDecInSlice L.target k l.ty.ty ct.ty) (hl : m.LoadV (.flt .f64) al p b off m₁ (.f64 0))
     (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow 0 a) {ρ'' : Cfg.Temps} {m₂ : C.Mem}
     (hst : InstrStep G ((ρ.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0x3FF0000000000000))
       (.store a (.temp (⟨1⟩ : Temp (.flt .f64))) al) m₁ ρ'' m₂) :
@@ -716,8 +723,8 @@ example (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
         ((ρ.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨1⟩⟩ (.f64 0x3FF0000000000000)) =
           some (.f64 0x3FF0000000000000) ∧
       (C.Red ⟨L, A⟩ (.op (.incDec false true l k ct fe) ty [.loc p fp]) m
-        (.val (.f64 0) (fp ++ [⟨false, b, off, 8, false, false, C.lvRepr l, C.touchKind (.flt .f64) l⟩,
-          ⟨true, b, off, 8, false, false, C.lvRepr l, C.touchKind (.flt .f64) l⟩])) m₂ ∨
+        (.val (.f64 0) (fp ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (.flt .f64) l⟩,
+          ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (.flt .f64) l⟩])) m₂ ∨
       C.RedWrong ⟨L, A⟩ (.op (.incDec false true l k ct fe) ty [.loc p fp]) m) := by
   refine ⟨by simp [Expr.eval, Cfg.Temps.set], ?_⟩
   rcases fincStage_store (pre := false) hw hpos hv hacc hk hs hl ha hra finc_zero rfl hst with
@@ -730,81 +737,73 @@ example (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
 through `enter_fincDec` and `MidHAt.step`, the `farith` adds `1.0`; of a
 C redex that is not undefined (empty footprint), C's step is to the
 stored `1.0` (C17 6.5.3.1p2), the lowered result in temporary 1. -/
-example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m)
-    (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux l.ty = some (.flt .f64, al))
+example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
+    (hva : VolAccAt L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m)
+    (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux (L.enums A.unit) l.ty = some (.flt .f64, al))
     (hk : C.arithFltOf Target.x86_64_linux k = some .f64)
     (hs : C.FltIncDecInSlice Target.x86_64_linux k l.ty.ty ct.ty) (hra : ReadsBelow 0 a)
     (hq : a.eval G ρ = some (.ptr p)) {mL : C.Mem} (hm : C.Mem.MemEq m mL) {ρ₁ : Cfg.Temps} {mL₁ mL₂ : C.Mem}
     (hdef : ¬ Wrongs L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m)
-    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux l.ty)) mL ρ₁ mL₁)
+    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) mL ρ₁ mL₁)
     (hx : ρ₁ ⟨.flt .f64, ⟨0⟩⟩ = .f64 0)
     (hst : InstrStep G (ρ₁.set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 0x3FF0000000000000))
       (.store a (.temp (⟨0 + 1⟩ : Temp (.flt .f64))) al) mL₁ (ρ₁.set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 0x3FF0000000000000)) mL₂) :
     ∃ h', RStar L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m h' m ∧
       ∃ fp mC', C.Red ⟨L, A⟩ h' m (.val (.f64 0x3FF0000000000000) fp) mC' ∧ C.Mem.MemEq mC' mL₂ := by
-  have hE : EnterOK L A G ρ m mL true (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux l.ty)) 0 (fincSets 0 a al .f64 true)
+  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0 (fincSets 0 a al .f64 true)
       (some (if true then ⟨.flt .f64, .temp ⟨0 + 1⟩⟩ else ⟨.flt .f64, .temp ⟨0⟩⟩)) (0 + 2)
       (.op (.incDec true true l k ct fe) ty [.loc p []]) :=
-    enter_fincDec hT hv hacc hk hs hra (Nat.le_refl _) hq hm hnv
+    enter_fincDec rfl hT hv hacc hk hs hra (Nat.le_refl _) hq hm hva
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
   have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
-  rcases (MidHAt.step hT hw hpos hnv hM₁).1 _ _
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _
       (.farith (va := .f64 0) (vb := C.fltOne .f64) (r := .f64 0x3FF0000000000000) (by simp [Expr.eval, hx])
         (fltOneE_eval .f64) (.f64 rfl (by decide +kernel)))
     with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
-  rcases (MidHAt.step hT hw hpos hnv hM₂).1 _ _ hst with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _ hst with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
   · simp at h
   · simp [Expr.eval, Cfg.Temps.set] at hve
     subst hve; exact ⟨fp, mC', hr, hmC⟩
   · exact absurd hu hnw
 
 /-- **A floating `++` whose lowered store has no step is undefined**: of
-`double d = 0.0; ++d;`, where the store of `1.0` fails (as for a
-read-only object designated by a non-`const` lvalue, C17 6.7.3p6), the
-load and the `farith` step, and `MidHAt.step`'s no-step branch makes C's
-redex go wrong (`Wrongs`). -/
-example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m)
-    (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux l.ty = some (.flt .f64, al))
+`double d = 0.0; ++d;`, at the stage after the `farith` (the loaded `0.0`
+in temporary 0, the sum `1.0` in temporary 1), where the store of `1.0`
+fails (as for a read-only object designated by a non-`const` lvalue, C17
+6.7.3p7), `MidHAt.step`'s no-step branch makes C's redex go wrong. The
+stage is built directly (`FIncStage.s₂`), so the conclusion comes from
+the stuck store, not from an earlier step's undefined-behaviour arm. -/
+example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
+    (hva : VolAccAt L A (.op (.incDec true true l k ct fe) ty [.loc p fp]) m)
+    (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux (L.enums A.unit) l.ty = some (.flt .f64, al))
     (hk : C.arithFltOf Target.x86_64_linux k = some .f64)
     (hs : C.FltIncDecInSlice Target.x86_64_linux k l.ty.ty ct.ty) (hra : ReadsBelow 0 a)
-    (hq : a.eval G ρ = some (.ptr p)) {mL : C.Mem} (hm : C.Mem.MemEq m mL) {ρ₁ : Cfg.Temps} {mL₁ : C.Mem}
-    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux l.ty)) mL ρ₁ mL₁)
-    (hx : ρ₁ ⟨.flt .f64, ⟨0⟩⟩ = .f64 0)
-    (hn : ¬ ∃ ρ' mL', InstrStep G (ρ₁.set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 0x3FF0000000000000))
-      (.store a (.temp (⟨0 + 1⟩ : Temp (.flt .f64))) al) mL₁ ρ' mL') :
-    Wrongs L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m := by
-  have hE : EnterOK L A G ρ m mL true (.load (⟨0⟩ : Temp (.flt .f64)) a al (readKind Target.x86_64_linux l.ty)) 0 (fincSets 0 a al .f64 true)
-      (some (if true then ⟨.flt .f64, .temp ⟨0 + 1⟩⟩ else ⟨.flt .f64, .temp ⟨0⟩⟩)) (0 + 2)
-      (.op (.incDec true true l k ct fe) ty [.loc p []]) :=
-    enter_fincDec hT hv hacc hk hs hra (Nat.le_refl _) hq hm hnv
-  rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
-  · exact hwr
-  have hw' : C.RedWrong ⟨L, A⟩ h' m → Wrongs L A (.op (.incDec true true l k ct fe) ty [.loc p []]) m :=
-    fun hu => ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
-  rcases (MidHAt.step hT hw hpos hnv hM₁).1 _ _
-      (.farith (va := .f64 0) (vb := C.fltOne .f64) (r := .f64 0x3FF0000000000000) (by simp [Expr.eval, hx])
-        (fltOneE_eval .f64) (.f64 rfl (by decide +kernel)))
-    with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
-  rotate_left; · simp at h
-  · exact hw' hu
-  exact hw' ((MidHAt.step hT hw hpos hnv hM₂).2 hn)
+    (hl : m.LoadV (.flt .f64) al p b off m₁ (.f64 0))
+    (hq : a.eval G ρ = some (.ptr p)) {mL : C.Mem} (hm : C.Mem.MemEq m₁ mL)
+    (hn : ¬ ∃ ρ' mL', InstrStep G
+      ((ρ.set ⟨.flt .f64, ⟨0⟩⟩ (.f64 0)).set ⟨.flt .f64, ⟨0 + 1⟩⟩ (.f64 0x3FF0000000000000))
+      (.store a (.temp (⟨0 + 1⟩ : Temp (.flt .f64))) al) mL ρ' mL') :
+    C.RedWrong ⟨L, A⟩ (.op (.incDec true true l k ct fe) ty [.loc p fp]) m :=
+  (MidHAt.step (rest := []) hT hw hpos hva (.fincDec (n₀ := 0) hv hacc hk hs hl hq hra (Nat.le_refl _)
+    (.s₂ (.f64 rfl (by decide +kernel))) hm)).2 hn
 
 /-- **`float d = 0.0f; d--;`, from the lowered load to the store**: the
 load enters `MidHAt true` (`enter_fincDec`); `MidHAt.step` takes the
 `farith` subtracting `1.0f` (`-1.0f`, in temporary 1, which the store
 stores); and of a C redex that is not undefined, C's step is to the
 loaded `+0.0f` (C17 6.5.2.4p2), the lowered result in temporary 0. -/
-example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) (hnv : NoVolMem m)
-    (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux l.ty = some (.flt .f32, al))
+example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m)
+    (hva : VolAccAt L A (.op (.incDec false false l k ct fe) ty [.loc p []]) m)
+    (hv : l.ty.quals.volatile = false) (hacc : C.accessOf Target.x86_64_linux (L.enums A.unit) l.ty = some (.flt .f32, al))
     (hk : C.arithFltOf Target.x86_64_linux k = some .f32)
     (hs : C.FltIncDecInSlice Target.x86_64_linux k l.ty.ty ct.ty) (hra : ReadsBelow 0 a)
     (hq : a.eval G ρ = some (.ptr p)) {mL : C.Mem} (hm : C.Mem.MemEq m mL) {ρ₁ : Cfg.Temps} {mL₁ mL₂ : C.Mem}
     (hdef : ¬ Wrongs L A (.op (.incDec false false l k ct fe) ty [.loc p []]) m)
-    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux l.ty)) mL ρ₁ mL₁)
+    (hld : InstrStep G ρ (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) mL ρ₁ mL₁)
     (hx : ρ₁ ⟨.flt .f32, ⟨0⟩⟩ = .f32 0)
     (hst : InstrStep G (ρ₁.set ⟨.flt .f32, ⟨0 + 1⟩⟩ (.f32 mone32)) (.store a (.temp (⟨0 + 1⟩ : Temp (.flt .f32))) al)
       mL₁ (ρ₁.set ⟨.flt .f32, ⟨0 + 1⟩⟩ (.f32 mone32)) mL₂) :
@@ -813,23 +812,23 @@ example (hT : L.target = Target.x86_64_linux) (hw : C.MInv m) (hpos : ObjPos m) 
       ∃ h', RStar L A (.op (.incDec false false l k ct fe) ty [.loc p []]) m h' m ∧
         ∃ fp mC', C.Red ⟨L, A⟩ h' m (.val (.f32 0) fp) mC' ∧ C.Mem.MemEq mC' mL₂ := by
   refine ⟨by simp [Expr.eval, Cfg.Temps.set], ?_⟩
-  have hE : EnterOK L A G ρ m mL true (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux l.ty)) 0 (fincSets 0 a al .f32 false)
+  have hE : EnterOK L A G ρ m mL true (L.enums A.unit) (.load (⟨0⟩ : Temp (.flt .f32)) a al (readKind Target.x86_64_linux (L.enums A.unit) l.ty)) 0 (fincSets 0 a al .f32 false)
       (some (if false then ⟨.flt .f32, .temp ⟨0 + 1⟩⟩ else ⟨.flt .f32, .temp ⟨0⟩⟩)) (0 + 2)
       (.op (.incDec false false l k ct fe) ty [.loc p []]) :=
-    enter_fincDec hT hv hacc hk hs hra (Nat.le_refl _) hq hm hnv
+    enter_fincDec rfl hT hv hacc hk hs hra (Nat.le_refl _) hq hm hva
   rcases hE.1 ρ₁ mL₁ hld with hwr | ⟨h', hrs, hM₁⟩
   · exact absurd hwr hdef
   have hnw : ¬ C.RedWrong ⟨L, A⟩ h' m := fun hu => hdef ⟨fun x => x, h', m, IsCtx.id, hrs, .inl hu⟩
   refine ⟨h', hrs, ?_⟩
   -- the `farith`, subtracting `1.0f`
-  rcases (MidHAt.step hT hw hpos hnv hM₁).1 _ _
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₁).1 _ _
       (.farith (va := .f32 0) (vb := C.fltOne .f32) (r := .f32 mone32) (by simp [Expr.eval, hx])
         (fltOneE_eval .f32) (.f32 rfl (by decide +kernel)))
     with ⟨-, hM₂⟩ | ⟨h, -⟩ | hu
   rotate_left; · simp at h
   · exact absurd hu hnw
   -- the store
-  rcases (MidHAt.step hT hw hpos hnv hM₂).1 _ _ hst with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
+  rcases (MidHAt.step hT hw hpos (hva.star hrs) hM₂).1 _ _ hst with ⟨h, -⟩ | ⟨-, v, fp, mC', hr, hmC, ⟨hve, -⟩, -⟩ | hu
   · simp at h
   · simp [Expr.eval, Cfg.Temps.set, hx] at hve
     subst hve; exact ⟨fp, mC', hr, hmC⟩
@@ -850,20 +849,23 @@ flag (`own_headOK`): each step of its `load` either advances in
 `MRAt true` or makes C go wrong (as when the read conflicts with an
 unsettled write in the designator's footprint, C17 6.5p2), and a `load`
 with no step makes C go wrong. -/
-example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
-    {ρ : Cfg.Temps} {m : C.Mem} {e ty k n p n₁ al cf fe} (henv : NodeEnv X G L a m)
-    (hg : GR L a (.op (.conv .lvalue e cf fe) ty [k]))
-    (ht : TRAt Y true (.op (.conv .lvalue e cf fe) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
-    (hs : styOf? X.T ty.ty true = some (.flt .f64)) (hal : C.alignOf X.T e.ty.ty = some al) :
-    HeadOKAt L a X G ρ m true (.op (.conv .lvalue e cf fe) ty [k]) n
-      (.instr (.load (⟨n₁⟩ : Temp (.flt .f64)) p al (readKind X.T e.ty))) [] (some ⟨.flt .f64, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
-  own_headOK hP henv hg ht (.load hl hs hal) id (by simp)
+example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+    {ρ : Cfg.Temps} {m : C.Mem} {e ty k n p n₁ al cf fe}
+    (henv : NodeEnv X G L a (.op (.conv .lvalue e cf fe []) ty [k]) m)
+    (hg : GR L a (.op (.conv .lvalue e cf fe []) ty [k]))
+    (ht : TRAt Y true vo (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
+    (hs : styOf? X.T ty.ty true = some (.flt .f64)) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al)
+    (hv : e.ty.quals.volatile = false) :
+    HeadOKAt L a X G ρ m true (.op (.conv .lvalue e cf fe []) ty [k]) n
+      (.instr (.load (⟨n₁⟩ : Temp (.flt .f64)) p al (readKind X.T X.P.enums e.ty))) [] (some ⟨.flt .f64, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
+  own_headOK hP henv hg ht (.load hl hs hal hv) id (by simp)
 
 /-- `-x` of a floating operand whose code has run is a head at the flag
 through `own_headOK` (`head_fneg`). -/
-example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
-    {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n₁} (henv : NodeEnv X G L a m)
-    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y true (.op (.unary .neg ak e) ty [k]))
+example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+    {ρ : Cfg.Temps} {m : C.Mem} {ak e ty k n f x n₁}
+    (henv : NodeEnv X G L a (.op (.unary .neg ak e) ty [k]) m)
+    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y true vo (.op (.unary .neg ak e) ty [k]))
     (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁) (hk : C.arithFltOf X.T ak = some f) :
     HeadOKAt L a X G ρ m true (.op (.unary .neg ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
@@ -880,9 +882,9 @@ floating value (C17 6.3.1.4p1), so it has no rule and goes wrong. This
 is how `head_convInt` handles an integer conversion head facing the
 floating typing at the flag. -/
 example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {k : C.RExpr}
-    {v : Expr (.int .b32 true)} (hn : C.NodeInSlice L.target (.conv .cast dblE false false) intQ)
+    {v : Expr (.int .b32 true)} (hn : C.NodeInSlice L.target (L.enums a.unit) (.conv .cast dblE false false []) intQ)
     (hk : CU L a G ρ k m (some ⟨.int .b32 true, v⟩)) :
-    Wrongs L a (.op (.conv .cast dblE false false) intQ [k]) m :=
+    Wrongs L a (.op (.conv .cast dblE false false []) intQ [k]) m :=
   conv_flt_wrongs (.inr (.inr (.inr (.inr rfl)))) hn rfl rfl hk
 
 /-- A synthetic `double` comparison whose operands caught up to integer
@@ -891,7 +893,7 @@ conversions (C17 6.5.8p3, 6.5.9p4) have already made both operands
 `double`, so integer values left in the redex have no rule. No source
 program gives one; `head_cmpInt` uses this at the flag. -/
 example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op x y ty ka kb} {ea eb : Expr (.int .b32 true)}
-    (hn : C.NodeInSlice L.target (.cmp op .double x y false) ty)
+    (hn : C.NodeInSlice L.target (L.enums a.unit) (.cmp op .double x y false) ty)
     (ha : CU L a G ρ ka m (some ⟨.int .b32 true, ea⟩)) (hb : CU L a G ρ kb m (some ⟨.int .b32 true, eb⟩)) :
     Wrongs L a (.op (.cmp op .double x y false) ty [ka, kb]) m :=
   cmp_nonInt_wrongs (by decide) rfl hn ha hb
@@ -901,12 +903,52 @@ with an instruction (`OwnAt.headOf`): `(int)x` of a `double`, its
 `ftoi`. -/
 example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType} {k n x n₁}
     {cf fe : Bool} (h : MRAt X G ρ m true k n [] (some ⟨.flt .f64, x⟩) n₁) (hs : styOf? X.T ty.ty true = some (.int .b32 true))
-    (hnb : ty.ty ≠ .int .bool) (hv : ValOk e.ty (some ⟨.flt .f64, x⟩) ∧ FltOk e.ty (some ⟨.flt .f64, x⟩)) :
+    (hnb : ty.ty ≠ .int .bool) (hv : ValOkAt true e.ty (some ⟨.flt .f64, x⟩) ∧ FltOk e.ty (some ⟨.flt .f64, x⟩)) :
     HeadOf [.instr (.set (⟨n₁⟩ : Temp (.int .b32 true)) (.ftoi x))] := by
-  rcases OwnAt.headOf (.fltConv (cf := cf) (fe := fe) (.inr (.inr (.inr (.inr rfl)))) h hs hnb .ftoi hv) with
-    h | ⟨_, _, _, hk, _⟩
+  rcases OwnAt.headOf (.fltConv (cf := cf) (fe := fe) (rp := []) (.inr (.inr (.inr (.inr rfl)))) h hs hnb .ftoi hv) with
+    h | ⟨_, _, _, hk, _⟩ | ⟨_, hc, hv, -⟩
   · exact h
   · cases hk
+  · cases hc; cases hv
+
+/-- A volatile `int` read, its lvalue's code run (`OwnAt.vload`): its
+own code is the one `vload` into the node's temporary, classified as a
+volatile head (`VolHead`, not `HeadOf`), and the match's result is that
+temporary (C17 6.3.2.1p2, 5.1.2.3p6). -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType} {k n a n₁ al}
+    {cf fe : Bool} {rp} (hl : MLAt X G ρ m true k n [] a n₁) (hs : styOf? X.T ty.ty true = some (.int .b32 true))
+    (hal : C.alignOf X.T X.P.enums e.ty.ty = some al) (hv : e.ty.quals.volatile = true)
+    (hk : volOk (.int .b32 true) (readKind X.T X.P.enums e.ty) = true) :
+    VolHead (.op (.conv .lvalue e cf fe rp) ty [k])
+        [.instr (.vload (⟨n₁⟩ : Temp (.int .b32 true)) a al (readKind X.T X.P.enums e.ty))] ∧
+      MRAt X G ρ m true (.op (.conv .lvalue e cf fe rp) ty [k]) n
+        [.instr (.vload (⟨n₁⟩ : Temp (.int .b32 true)) a al (readKind X.T X.P.enums e.ty))]
+        (some ⟨.int .b32 true, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
+  have ho : OwnAt X G ρ m true _ _ _ _ _ := .vload (cf := cf) (fe := fe) (rp := rp) hl hs hal hv hk
+  refine ⟨?_, ho.toMR⟩
+  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h
+  · simp [HeadOf, CodeHead, Cfg.isVol] at h
+  · cases hk'
+  · exact h
+
+/-- A volatile `int` assignment, both operands' code run
+(`OwnAt.vstore`): its own code is the one `vstore` of the right
+operand's value, a volatile head (`VolHead`), and the match's result
+is that value, the assignment's value (C17 6.5.16p3). -/
+example {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {lv rv : Ast.Expr} {ty : QualType}
+    {kl kr n a n₁ v n₂ al} (hl : MLAt X G ρ m true kl n [] a n₁)
+    (hs : styOf? X.T lv.ty.ty true = some (.int .b32 true))
+    (hr : MRAt X G ρ m true kr n₁ [] (some ⟨.int .b32 true, v⟩) n₂) (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al)
+    (hv : lv.ty.quals.volatile = true) (hk : volOk (.int .b32 true) (readKind X.T X.P.enums lv.ty) = true) :
+    VolHead (.op (.assign lv rv) ty [kl, kr]) [.instr (.vstore a v al)] ∧
+      MRAt X G ρ m true (.op (.assign lv rv) ty [kl, kr]) n [.instr (.vstore a v al)]
+        (some ⟨.int .b32 true, v⟩) n₂ := by
+  have ho : OwnAt X G ρ m true (.op (.assign lv rv) ty [kl, kr]) _ _ _ _ := .vstore hl hs hr hal hv hk
+  refine ⟨?_, ho.toMR⟩
+  rcases ho.headOf with h | ⟨_, _, _, hk', _⟩ | h
+  · simp [HeadOf, CodeHead, Cfg.isVol] at h
+  · cases hk'
+  · exact h
 
 /-- `d = v` of a `double` `d`, its operands evaluated with no access
 between them: the lowered `store` is C's `Red.assign` to the same
@@ -916,7 +958,7 @@ that value (C17 6.5.16p3). The access is the floating type's
 example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv : Ast.Expr}
     {ty : QualType} {q : C.Ptr} {pa : Expr .ptr} {v : Expr (.flt .f64)} {x : C.Val} {al : Nat}
     (hvol : lv.ty.quals.volatile = false) (hq : lv.ty.ty = .float .double)
-    (hs : styOf? L.target lv.ty.ty true = some (.flt .f64)) (hal : C.alignOf L.target lv.ty.ty = some al)
+    (hs : styOf? L.target lv.ty.ty true = some (.flt .f64)) (hal : C.alignOf L.target (L.enums a.unit) lv.ty.ty = some al)
     (hp : pa.eval G ρ = some (.ptr q)) (hx : v.eval G ρ = some x) (hst : InstrStep G ρ (.store pa v al) m ρ' m') :
     ρ' = ρ ∧ ∃ fp, C.Red ⟨L, a⟩ (.op (.assign lv rv) ty [.loc q [], .val x []]) m (.val x fp) m' := by
   cases hst with
@@ -934,22 +976,24 @@ example {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.
 `own_headOK` at the flag: each step of the lowered `store` advances to a
 match whose result is the stored value `v` (C17 6.5.16p3), or C goes
 wrong. -/
-example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
-    {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv ty kl kr n p n₁ v n₂ al} (henv : NodeEnv X G L a m)
-    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y true (.op (.assign lv rv) ty [kl, kr]))
+example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+    {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {lv rv ty kl kr n p n₁ v n₂ al}
+    (henv : NodeEnv X G L a (.op (.assign lv rv) ty [kl, kr]) m)
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y true vo (.op (.assign lv rv) ty [kl, kr]))
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.T lv.ty.ty true = some (.flt .f64))
-    (hr : MRAt X G ρ m true kr n₁ [] (some ⟨.flt .f64, v⟩) n₂) (hal : C.alignOf X.T lv.ty.ty = some al)
-    (hst : InstrStep G ρ (.store p v al) m ρ' m') :
+    (hr : MRAt X G ρ m true kr n₁ [] (some ⟨.flt .f64, v⟩) n₂) (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al)
+    (hv : lv.ty.quals.volatile = false) (hst : InstrStep G ρ (.store p v al) m ρ' m') :
     AdvAt X L a G true ρ' (.op (.assign lv rv) ty [kl, kr]) m m' n [] (some ⟨.flt .f64, v⟩) n₂ := by
-  simpa [flatS] using (own_headOK hP henv hg ht (.assign hl hs hr hal) id (by simp)).1 ρ' m' _ (.instr hst)
+  simpa [flatS] using (own_headOK hP henv hg ht (.assign hl hs hr hal hv) id (by simp)).1 ρ' m' _ (.instr hst)
 
 /-- The copy of a `double` `?:`'s chosen operand's value into the node's
 temporary, through `own_headOK` at the flag: the `set` advances to a
 match whose result is that temporary, holding C's chosen value (C17
 6.5.15p4), or C goes wrong. -/
-example (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
-    {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {cnd x y ty fp kb n n₂ n₅ eb n₃ n₄} (henv : NodeEnv X G L a m)
-    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y true (.seqd (.cond cnd x y) ty fp kb))
+example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.Ctx}
+    {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {cnd x y ty fp kb n n₂ n₅ eb n₃ n₄}
+    (henv : NodeEnv X G L a (.seqd (.cond cnd x y) ty fp kb) m)
+    (hg : GR L a (.seqd (.cond cnd x y) ty fp kb)) (ht : TRAt Y true vo (.seqd (.cond cnd x y) ty fp kb))
     (hvd : ty.ty ≠ .void) (hn : n ≤ n₂) (h₂₅ : n₂ < n₅) (h₃₄ : n₃ ≤ n₄)
     (hb : MRAt X G ρ m true kb n₅ [] (some ⟨.flt .f64, eb⟩) n₃)
     (hst : InstrStep G ρ (.set (⟨n₂⟩ : Temp (.flt .f64)) eb) m ρ' m') :

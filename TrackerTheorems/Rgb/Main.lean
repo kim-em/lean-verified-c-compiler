@@ -28,15 +28,15 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Tr
 
 /-- The block of `main`'s local `x`, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (M : Mem) : Mem × BlockId :=
-  M.alloc 4 (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type) (volRanges L.target (L.comps u) 4 (mLV x).type)
-    (localKind (mLV x).type) .unit (regLikeIn mainBody (mLV x))
+  M.alloc 4 (localAlign L.target (L.comps u) (L.enums u) (mLV x)) (L.declTy u (mLV x).type)
+    (.object true) .unit (regLikeIn mainBody (mLV x))
 
 section
 variable {L : Linked} {u : Nat} (hT : L.target = Target.x86_64_linux)
 include hT
 
 theorem lAlloc_eq {x : String} (hx : x = "a" ∨ x = "sum") (M : Mem) :
-    lAlloc L u x M = M.alloc 4 4 (L.declTy u (mLV x).type) [] (.object true) .unit (regLikeIn mainBody (mLV x)) := by
+    lAlloc L u x M = M.alloc 4 4 (L.declTy u (mLV x).type) (.object true) .unit (regLikeIn mainBody (mLV x)) := by
   simp only [lAlloc, mLV_type hx]
   rw [hT]; rcases hx with rfl | rfl <;> rfl
 
@@ -112,16 +112,16 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
   have hcellA : CellAt (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1 m₀.next 4 4 := by
     rw [lAlloc_eq hT (.inr rfl)]
     obtain ⟨blk, hblk, hrest⟩ : CellAt (lAlloc L u "a" m₀).1 m₀.next 4 4 := by
-      rw [lAlloc_eq hT (.inl rfl)]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+      rw [lAlloc_eq hT (.inl rfl)]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
     exact ⟨blk, by rw [alloc_blocks_ne (by simp [Mem.alloc]), hblk], hrest⟩
   have hcellS : CellAt (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1 (m₀.next + 1) 4 4 := by
     rw [lAlloc_eq hT (.inr rfl)]
     have : (lAlloc L u "a" m₀).1.next = m₀.next + 1 := by simp [Mem.alloc]
-    rw [← this]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide)
+    rw [← this]; exact cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
   have hold₂ : ∀ c, c < m₀.next → (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1.blocks c = m₀.blocks c := fun c hc => by
     rw [lAlloc_eq hT (.inr rfl), alloc_blocks_ne (by simp [Mem.alloc]; bomega), lAlloc_eq hT (.inl rfl),
       alloc_blocks_ne (by bomega)]
-  have hext₂ : (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1.extDefs = m₀.extDefs := by
+  have hext₂ : (lAlloc L u "sum" (lAlloc L u "a" m₀).1).1.extCalls = m₀.extCalls := by
     rw [lAlloc_eq hT (.inr rfl), lAlloc_eq hT (.inl rfl)]; rfl
   have hfr : ∀ {c blk}, m₀.blocks c = some blk → c < m₀.next := fun h =>
     Nat.lt_of_not_le fun h' => by rw [hok₀.fresh _ h'] at h; cases h
@@ -165,7 +165,7 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
   have hi₀ : RInv L E u bb bp bc bh N b (51 * 0) 0 M₅ := {
     target := hT
     ok := by rw [← hM₅]; exact hokS₄.storeMem (fun blk h => by rw [hbA₄] at h; cases h; rw [hsA₃, hsA]) 4 0
-    ext := hext₀.of_ext (by rw [← hM₅, storeMem_extDefs', storeMem_extDefs', resetOf_extDefs hr, hext₂])
+    ext := hext₀.of_ext (by rw [← hM₅, storeMem_extCalls', storeMem_extCalls', resetOf_extCalls hr, hext₂])
     pb := by
       obtain ⟨⟨blk, hb₁, ha, hk'⟩, ⟨blk', hb₂, ha', hk''⟩, blk'', hb₃, hrest⟩ := hpb₀
       exact ⟨⟨blk, by rw [hold₅ _ (hfr hb₁), hb₁], ha, hk'⟩, ⟨blk', by rw [hold₅ _ (hfr hb₂), hb₂], ha', hk''⟩,
@@ -212,7 +212,7 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
     hPa ?_
   rintro _ ⟨fpa, hfa, rfl⟩
   have hcv : checksum &&& 16777215 < 2 ^ 32 := Nat.lt_of_le_of_lt Nat.and_le_right (by decide)
-  refine reach_ready1_internal notAsm_discard hfa (pr_callsInternal hLp hi₆.pb)
+  refine reach_ready1_internal notAsm_discard (pr_callsInternal hLp hi₆.pb)
     ⟨_, pr_callStep hLp rfl hi₆.ok hi₆.pb rfl hcv hfa⟩ hPa fun st hs => ?_
   rw [pr_callStep_inv hLp hi₆.pb hcv hs]
   have hPl : ∀ p, WritesPre (rgbText (checksum &&& 0xffffff) ++ ['\n']) p → P (log₀ ++ evs₁ ++ p) := fun p hp' => by
@@ -228,9 +228,9 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
   obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩, -⟩ := hi₇.pb
   refine Exec.reach (exec_call1 notAsm_discard
     (show refBlock (mX L u b) (.global "putchar" none) = some bc from hLp.resolvePc) (v := 10) rfl _ .src) hPb ?_
-  rintro _ ⟨fpa', hfa', rfl⟩
-  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa' ⟨blkc, hbc, halc, hkc⟩ rfl
-    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₇.ext.callOK hd₀ rfl _) hok₂.envClosed hPb ?_ ?_
+  rintro _ ⟨fpa', -, rfl⟩
+  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
+    (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₇.ext.callOK hd₀ rfl _) hok₂.envClosed hok₂.sharedResolved hPb ?_ ?_
   · intro sp
     rw [List.append_assoc, ← charArg_nl]
     exact hPl _ (WritesPre.call hw₂)
@@ -240,7 +240,7 @@ theorem main_spec (hL : Link L u bb N) (hLp : PrLink L E u bp bc bh) (hp : Print
       .extRet (some (.mk 32 rv)) ops])) := by
     rw [hout]; exact hw₁.append (hw₂.append (Writes.single hr'))
   have hPc := hP _ (WritesPre.done hw)
-  have hi₈ := hi₇.bindExt hx
+  have hi₈ := hi₇.recordExt hx
   -- `return 0;`
   obtain ⟨blkA', hbA', haA', -⟩ := hi₈.ablk
   obtain ⟨blkS', hbS', haS', -⟩ := hi₈.sblk

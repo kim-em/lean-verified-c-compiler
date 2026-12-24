@@ -125,7 +125,7 @@ theorem pv_cond (h : MAct u b a) (hT : L.target = Target.x86_64_linux) {M : Mem}
 theorem allocLocals_at (h : MAct u b a) (hT : L.target = Target.x86_64_linux) {M : Mem}
     (hpl : ∃ pl, Consistent (lAlloc L u "at" 8 M).1 pl) :
     AllocLocals L a M ["at"] (mAt u b M.next) (lAlloc L u "at" 8 M).1 [M.next] := by
-  have hn : objSize L.target (L.comps a.unit) (mLV "at").type.ty = some 8 := by rw [mLV_at, hT]; rfl
+  have hn : objSize L.target (L.comps a.unit) (L.enums a.unit) (mLV "at").type.ty = some 8 := by rw [mLV_at, hT]; rfl
   have hal := AllocLocals.cons (L := L) (a := a) (m := M) (xs := []) (h.localVar (.inr (.inr rfl))) hn
     (by rw [h.unit, h.body]; exact hpl) .nil
   rw [h.unit, h.body, lAlloc_next, h.bind] at hal
@@ -155,10 +155,10 @@ theorem AInv.keepsE (h : AInv L E u bt bf bp bc N b c x s M) (hlt : ∀ b', b' �
   ca := by rw [hk.cellVal h.cn]; exact h.ca
   cblk := by obtain ⟨blk, hb, ha⟩ := h.cblk; exact ⟨blk, hk.blocks_of h.inv.ok.fresh hb, ha⟩
 
-theorem AInv.bindExt (h : AInv L E u bt bf bp bc N b c x s M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem AInv.recordExt (h : AInv L E u bt bf bp bc N b c x s M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    AInv L E u bt bf bp bc N b c x s (M.bindExt "putchar" hh t knr) :=
-  { h with inv := h.inv.bindExt hx }
+    AInv L E u bt bf bp bc N b c x s (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) :=
+  { h with inv := h.inv.recordExt hx }
 
 theorem freeAll_one_blocks_ne {c c' : BlockId} (hne : c' ≠ c) : (M.freeAll [c]).blocks c' = M.blocks c' := by
   simp only [Mem.freeAll]
@@ -240,7 +240,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     rw [hc]
     have hi₁ : MInv L E u bt bf bp bc N b (j : Int) (lAlloc L u "at" 8 M).1 :=
       hi.of_low hlt (fun c' hc' => lAlloc_blocks_ne M (by bomega)) (by rw [lAlloc_next']; exact Nat.le_succ _) hok₁
-        (hi.ext.of_ext (lAlloc_extDefs _ _ _))
+        (hi.ext.of_ext (lAlloc_extCalls _ _ _))
     have hcell₁ : CellAt (lAlloc L u "at" 8 M).1 c 8 8 := hc ▸ lAlloc_cellAt hT (.inr (.inr ⟨rfl, rfl⟩)) M
     obtain ⟨blkA, hbA, haA, hsA⟩ := lAlloc_blk (L := L) (u := u) hT (.inr (.inr ⟨rfl, rfl⟩)) M
     rw [hc] at hbA
@@ -279,7 +279,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     obtain ⟨blkA₃, hbA₃, haA₃, -⟩ := storeMem_flags hbA₂ 8 (scan j)
     have hi₃ : AInv L E u bt bf bp bc N b c j (scan j) (storeMem M₂ c 8 (scan j)) := {
       inv := hi₂.of_low hlt (fun c' hc' => storeMem_blocks_ne (by bomega)) (by rw [storeMem_next]; exact Nat.le_refl _)
-        (hok₂.storeMem (fun blk h => by rw [hbA₂] at h; cases h; exact hsA) _ _) (hi₂.ext.of_ext storeMem_extDefs')
+        (hok₂.storeMem (fun blk h => by rw [hbA₂] at h; cases h; exact hsA) _ _) (hi₂.ext.of_ext storeMem_extCalls')
       hc := by bomega
       cn := by rw [storeMem_next]; have := hk₂.next_le; bomega
       ca := by rw [cellVal_storeMem' hcell₂, (mLV_at_int hT).wrap hs8]
@@ -292,9 +292,9 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩⟩ := hi₃.inv.pb
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global (a := mAt u b c) hL.pl.resolvePc)
       (pv_digitV hT hi₃.inv.cv (by omega) (by omega) ld') _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₃.inv.ext.callOK hd₀ rfl _) hi₃.inv.ok.envClosed hP₀
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₃.inv.ext.callOK hd₀ rfl _) hi₃.inv.ok.envClosed hi₃.inv.ok.sharedResolved hP₀
       ?_ ?_
     · intro sp
       rw [digit_arg j (by omega)]
@@ -304,7 +304,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     intro sp₁ hh₁ t₁ knr₁ rv₁ ops₁ hx₁ hr₁
     rw [digit_arg j (by omega)] at hr₁ ⊢
     have hw₁ := Writes.single (sp := sp₁) hr₁
-    have hi₄ := hi₃.bindExt hx₁
+    have hi₄ := hi₃.recordExt hx₁
     have hPa : P (log₀ ++ evs ++ [.extCall "putchar" [.mk 32 (charArg j.digitChar)] sp₁,
         .extRet (some (.mk 32 rv₁)) ops₁]) := hPre _ _ _ hline (WritesPre.done hw₁)
     refine reach_of_rule (fun h => only_discardV.exec (exec_nullSeq h)) hPa ?_
@@ -313,9 +313,9 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩⟩ := hi₄.inv.pb
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global (a := mAt u b c) hL.pl.resolvePc) (v := 32) rfl _
       .src) hPa ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₄.inv.ext.callOK hd₀ rfl _) hi₄.inv.ok.envClosed hPa
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₄.inv.ext.callOK hd₀ rfl _) hi₄.inv.ok.envClosed hi₄.inv.ok.sharedResolved hPa
       ?_ ?_
     · intro sp
       rw [← charArg_sp]
@@ -324,7 +324,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     intro sp₂ hh₂ t₂ knr₂ rv₂ ops₂ hx₂ hr₂
     rw [← charArg_sp] at hr₂ ⊢
     have hw₂ := hw₁.append (Writes.single (sp := sp₂) hr₂)
-    have hi₅ := hi₄.bindExt hx₂
+    have hi₅ := hi₄.recordExt hx₂
     have hPb : P (log₀ ++ evs ++ ([.extCall "putchar" [.mk 32 (charArg j.digitChar)] sp₁,
         .extRet (some (.mk 32 rv₁)) ops₁] ++ [.extCall "putchar" [.mk 32 (charArg ' ')] sp₂,
         .extRet (some (.mk 32 rv₂)) ops₂])) := hPre ([j.digitChar] ++ [' ']) _ _ rfl (WritesPre.done hw₂)
@@ -333,10 +333,10 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     -- `print_long(at == 12 ? -1 : at);`
     refine only_exprS.reach hPb ?_
     have hz := reported_bounds (j : Int)
-    have hcond : CondOK (mX L (mAt u b c)) ((M₃.bindExt "putchar" hh₁ t₁ knr₁).bindExt "putchar" hh₂ t₂ knr₂)
+    have hcond : CondOK (mX L (mAt u b c)) ((M₃.recordExt "putchar" hh₁ (ExtCallOK.record hx₁)).recordExt "putchar" hh₂ (ExtCallOK.record hx₂))
         (.mk (.cmp .eq (.signed 64) (rdAt ls[0]! ls[1]!) (cL 12 ls[2]! ls[3]!) false) tI .rvalue ls[4]!)
         (.mk (.conv .usualArith (.mk (.unary .neg (.signed 32) (.mk (.intConst 1) tI .rvalue ls[5]!)) tI .rvalue
-          ls[6]!) false false) tL .rvalue ls[7]!)
+          ls[6]!) false false []) tL .rvalue ls[7]!)
         (rdAt ls[8]! ls[9]!) tL ((if (scan j : Int) = 12 then 1 else 0 : Int) != 0) (reported j) := by
       refine ⟨⟨_, pv_atEq hT hi₅.ca ls, rfl⟩, ?_, ⟨.long, rfl⟩⟩
       rw [reported_eq]
@@ -352,7 +352,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     rintro _ ⟨fpa, hfa, rfl⟩
     have hz0 : -2 ^ 63 ≤ reported j := by omega
     have hz1 : reported j < 2 ^ 63 := by omega
-    refine reach_ready1_internal notAsm_discard hfa (pl_callsInternal hL.pl hi₅.inv.pb)
+    refine reach_ready1_internal notAsm_discard (pl_callsInternal hL.pl hi₅.inv.pb)
       ⟨_, pl_callStep hL.pl rfl hi₅.inv.ok hi₅.inv.pb rfl hz0 hz1 hfa⟩ hPb fun st hs => ?_
     rw [pl_callStep_inv hL.pl hi₅.inv.pb hz0 hz1 hs]
     refine hp hW (reported j) ⟨by omega, by omega⟩ _ _ _ hi₅.inv.ok hi₅.inv.ext hi₅.inv.pb (fun p hp' => ?_)
@@ -375,9 +375,9 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     obtain ⟨-, ⟨blkc, hbc, halc, hkc⟩⟩ := hi₆.inv.pb
     refine Exec.reach (exec_call1 notAsm_discard (refBlock_global (a := mAt u b c) hL.pl.resolvePc) (v := 10) rfl _
       .src) (by simpa only [List.append_assoc] using hPc) ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
-    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₆.inv.ext.callOK hd₀ rfl _) hok₃.envClosed
+    rintro _ ⟨fpa, -, rfl⟩
+    refine reach_putchar hW hL.pl.contract hL.pl.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hi₆.inv.ext.callOK hd₀ rfl _) hok₃.envClosed hok₃.sharedResolved
       (by simpa only [List.append_assoc] using hPc) ?_ ?_
     · intro sp
       rw [← charArg_nl]
@@ -387,7 +387,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     intro sp₄ hh₄ t₄ knr₄ rv₄ ops₄ hx₄ hr₄
     rw [← charArg_nl] at hr₄ ⊢
     have hw₄ := hw₃'.append (Writes.single (sp := sp₄) hr₄)
-    have hi₇ := hi₆.bindExt hx₄
+    have hi₇ := hi₆.recordExt hx₄
     have hlj : [j.digitChar] ++ [' '] ++ longText (reported j) ++ ['\n'] = line j := by rw [hline]; simp
     rw [hlj] at hw₄
     have hwl := hw₄
@@ -396,7 +396,7 @@ theorem loop_spec (hL : MainLink L E u bt bf bp bc N) (hp : PrintSpec L E u bp b
     have hm := hi₇.free hlt
     have hj1 : -2 ^ 31 ≤ (j : Int) + 1 := by omega
     have hj2 : (j : Int) + 1 < 2 ^ 31 := by omega
-    have hinc : Inc (mX L (mAt u b c)) ((M₄.bindExt "putchar" hh₄ t₄ knr₄).freeAll [c]) (lvI "v" lst[0]!) true
+    have hinc : Inc (mX L (mAt u b c)) ((M₄.recordExt "putchar" hh₄ (ExtCallOK.record hx₄)).freeAll [c]) (lvI "v" lst[0]!) true
         (.signed 32) tI (b + 1) 4 true 4 (j : Int) ((j : Int) + 1) .int :=
       ⟨⟨.local "v", tI, lst[0]!, rfl, mAt_v u b c, rfl, declVol_mAt (.inr (.inl rfl)), access_tI hT, rfl⟩, hm.cv,
         ⟨.int, true, 32, rfl, rfl, by

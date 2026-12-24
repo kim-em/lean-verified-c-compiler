@@ -35,13 +35,13 @@ namespace TrackerTheorems.Revcast
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
-theorem freeAll_extDefs : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extDefs = m.extDefs
+theorem freeAll_extCalls : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extCalls = m.extCalls
   | _, [] => rfl
   | m, b :: bs => by
     simp only [Mem.freeAll]
     split
-    · rw [freeAll_extDefs]; rfl
-    · exact freeAll_extDefs m bs
+    · rw [freeAll_extCalls]; rfl
+    · exact freeAll_extCalls m bs
 
 theorem freeAll_next : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).next = m.next
   | _, [] => rfl
@@ -60,7 +60,7 @@ theorem TxHas.congr {m : Mem} {f g : Nat → Int} (h : TxHas m f) (e : ∀ x, x 
 (module documentation). -/
 structure RB (m P : Mem) : Prop where
   ok : MemOK P
-  ext : P.extDefs = m.extDefs
+  ext : P.extCalls = m.extCalls
   low : ∀ c, c < m.next → c ≠ 0 → P.blocks c = m.blocks c
   tx : TxBlk P
   pos : 0 < m.next
@@ -76,7 +76,7 @@ theorem setMem (h : RB m P) {c : BlockId} (hc : c = 0 ∨ m.next ≤ c)
     (hp : ∀ blk, P.blocks c = some blk → blk.shared = false) (off : Nat) (bs : List AByte) :
     RB m (VerifiedCC.Logic.setMem P c off bs) where
   ok := h.ok.setMem hp off bs
-  ext := by rw [setMem_extDefs]; exact h.ext
+  ext := by rw [setMem_extCalls]; exact h.ext
   low c' h1 h2 := by rw [setMem_blocks_ne (by bomega)]; exact h.low c' h1 h2
   tx := by
     rcases hc with rfl | hc
@@ -127,7 +127,7 @@ theorem observed (h : RB m P) (ho : Observed P P') : RB m P' where
 /-- **A block from `m.next + 4` on dies.** -/
 theorem free (h : RB m P) {D : BlockId} (hD : m.next + 4 ≤ D) (hal : P.isAlive D) : RB m (P.freeAll [D]) where
   ok := by obtain ⟨blk, hb, ha⟩ := hal; exact h.ok.freeAll_one hb ha
-  ext := by rw [freeAll_extDefs]; exact h.ext
+  ext := by rw [freeAll_extCalls]; exact h.ext
   low c h1 h2 := by
     rw [freeAll_blocks_notMem _ _ (b := c) (by simp; bomega)]; exact h.low c h1 h2
   tx := h.tx.of_blocks (freeAll_blocks_notMem _ _ (b := 0) (by simp; bomega))
@@ -146,8 +146,8 @@ documentation). -/
 structure RS (m : Mem) (o n : Nat) (f : Nat → Int) (j : Nat) (P : Mem) : Prop where
   rb : RB m P
   has : TxHas P (swF f o n j)
-  lo : ptrCellAt P (m.next + 2) 0 8 = some (.blk 0 (o + j))
-  hi : ptrCellAt P (m.next + 3) 0 8 = some (.blk 0 (o + n - 1 - j))
+  lo : ptrCellAt P (m.next + 2) 0 8 = some (.blk 0 (o + j) .whole)
+  hi : ptrCellAt P (m.next + 3) 0 8 = some (.blk 0 (o + n - 1 - j) .whole)
   slo : SlotAt P (m.next + 2) 0 8 8
   shi : SlotAt P (m.next + 3) 0 8 8
 
@@ -197,14 +197,14 @@ theorem exec_rvLoop (hL : RvLink L u) {o n : Nat} {f : Nat → Int} (hf : Chars 
     have h₁ : RS m o n f j P₁ := h.of_blocks (h.rb.observed ho) (by rw [ho.blocks]) (by rw [ho.blocks])
       (by rw [ho.blocks])
     -- The pass's block: `t` allocated.
-    have hloc : ∀ x ∈ ["t"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) lv n al := by
+    have hloc : ∀ x ∈ ["t"], ∃ lv n al, A.localVar x = some lv ∧ LocalObj L.target (L.comps A.unit) (L.enums A.unit) lv n al := by
       intro x hx
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
       subst hx
-      exact ⟨_, 1, 1, hA.lv_eq (by simp [rvNames]), (rvLV_t hT).obj.local _⟩
+      exact ⟨_, 1, 1, hA.lv_eq (by simp [rvNames]), (rvLV_t hT).obj.local _ _⟩
     obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc h₁.rb.ok
     have hcd₁ : CellAt M₁ P₁.next 1 1 := by
-      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp [rvNames])) ((rvLV_t hT).obj.local _)
+      simpa using hc₁ 0 (by decide) (hA.lv_eq (by simp [rvNames])) ((rvLV_t hT).obj.local _ _)
     refine exec_block hal (exec_nullSeq ?_)
     generalize hD : P₁.next = D at hcd₁ hp₁
     have hDn : m.next + 4 ≤ D := hD ▸ h₁.rb.next
@@ -239,12 +239,12 @@ theorem exec_rvLoop (hL : RvLink L u) {o n : Nat} {f : Nat → Int} (hf : Chars 
       (lv_star hT hA' (by simp [rvNames]) hA'.lo hS₂.lo lsl) (volFree_star lsl) rfl (access_char hT)
       (hS₂.rb.tx.slot hlo₁) (by rw [pv_star hT hA' (by simp [rvNames]) hA'.hi hS₂.hi lsh, hS₂.has _ hhi₁, hw])
     refine exec_assignLStmt ha₁ (exec_nullSeq ?_)
-    generalize hM₃ : VerifiedCC.Logic.setMem M₂ 0 (o + j) ((bytesOfInt 1 w).map VerifiedCC.Spike.AByte.int) = M₃
+    generalize hM₃ : VerifiedCC.Logic.setMem M₂ 0 (o + j) ((bytesOfInt 1 w).map VerifiedCC.C.AByte.int) = M₃
     have hrb₃ : RB m M₃ := hM₃ ▸ hrb₂.setMem (.inl rfl) hS₂.rb.tx.priv _ _
     have hhas₃ := hM₃ ▸ hS₂.has.write hS₂.rb.tx hlo₁ hwc
-    have hlo₃ : ptrCellAt M₃ (m.next + 2) 0 8 = some (.blk 0 (o + j)) := by
+    have hlo₃ : ptrCellAt M₃ (m.next + 2) 0 8 = some (.blk 0 (o + j) .whole) := by
       rw [← hM₃, ptrCellAt_setMem_ne (by have := hrb₂.pos; bomega)]; exact hS₂.lo
-    have hhi₃ : ptrCellAt M₃ (m.next + 3) 0 8 = some (.blk 0 (o + n - 1 - j)) := by
+    have hhi₃ : ptrCellAt M₃ (m.next + 3) 0 8 = some (.blk 0 (o + n - 1 - j) .whole) := by
       rw [← hM₃, ptrCellAt_setMem_ne (by have := hrb₂.pos; bomega)]; exact hS₂.hi
     have htv₃ : cellVal M₃ D 1 true 1 = some v := by
       rw [← hM₃, cellVal_setMem_ne (by bomega)]; exact htv₂
@@ -253,12 +253,12 @@ theorem exec_rvLoop (hL : RvLink L u) {o n : Nat} {f : Nat → Int} (hf : Chars 
       (lv_star hT hA' (by simp [rvNames]) hA'.hi hhi₃ lhl) (volFree_star lhl) rfl (access_char hT)
       (hrb₃.tx.slot hhi₁) (pv_rdT hT hA' htA htv₃ l₁ l₂)
     refine exec_assignLStmt ha₂ (exec_nullSeq ?_)
-    generalize hM₄ : VerifiedCC.Logic.setMem M₃ 0 (o + n - 1 - j) ((bytesOfInt 1 v).map VerifiedCC.Spike.AByte.int) = M₄
+    generalize hM₄ : VerifiedCC.Logic.setMem M₃ 0 (o + n - 1 - j) ((bytesOfInt 1 v).map VerifiedCC.C.AByte.int) = M₄
     have hrb₄ : RB m M₄ := hM₄ ▸ hrb₃.setMem (.inl rfl) hrb₃.tx.priv _ _
     have hhas₄ := hM₄ ▸ hhas₃.write hrb₃.tx hhi₁ hvc
-    have hlo₄ : ptrCellAt M₄ (m.next + 2) 0 8 = some (.blk 0 (o + j)) := by
+    have hlo₄ : ptrCellAt M₄ (m.next + 2) 0 8 = some (.blk 0 (o + j) .whole) := by
       rw [← hM₄, ptrCellAt_setMem_ne (by have := hrb₂.pos; bomega)]; exact hlo₃
-    have hhi₄ : ptrCellAt M₄ (m.next + 3) 0 8 = some (.blk 0 (o + n - 1 - j)) := by
+    have hhi₄ : ptrCellAt M₄ (m.next + 3) 0 8 = some (.blk 0 (o + n - 1 - j) .whole) := by
       rw [← hM₄, ptrCellAt_setMem_ne (by have := hrb₂.pos; bomega)]; exact hhi₃
     have hslo₄ : SlotAt M₄ (m.next + 2) 0 8 8 := hM₄ ▸ slotAt_setMem (hM₃ ▸ slotAt_setMem hS₂.slo)
     have hshi₄ : SlotAt M₄ (m.next + 3) 0 8 8 := hM₄ ▸ slotAt_setMem (hM₃ ▸ slotAt_setMem hS₂.shi)
@@ -266,30 +266,30 @@ theorem exec_rvLoop (hL : RvLink L u) {o n : Nat} {f : Nat → Int} (hf : Chars 
     obtain ⟨blk₀, hb₀, ha₀, hk₀, hs₀, -⟩ := hrb₄.tx
     have hobj₀ : blk₀.isObject = true := by simp [Block.isObject, hk₀]
     have hpi₁ : PInc ⟨L, bindFrom A ["t"] D⟩ M₄ (.mk (.var (.local "lo")) tPC .lvalue i₁) true 1 (m.next + 2) 8
-        (.blk 0 (o + j)) (.blk 0 (o + (j + 1))) := by
+        (.blk 0 (o + j) .whole) (.blk 0 (o + (j + 1)) .whole) := by
       refine ⟨⟨.local "lo", tPC, i₁, rfl, by simp [refBlock, hA'.lo], hA'.declVol (by simp [rvNames]), rfl,
         access_pc hT⟩, hlo₄, hslo₄, ?_⟩
       simp only [addPtr, hb₀, ha₀, hobj₀, hs₀, incBy, ite_true, true_and]
       rw [ite_eq_left ⟨by bomega, by bomega, by bomega⟩]
       congr 2
     refine exec_ptrIncDecStmt hpi₁ (exec_nullSeq ?_)
-    generalize hM₅ : storePtrMem M₄ (m.next + 2) 0 (.blk 0 (o + (j + 1))) = M₅
+    generalize hM₅ : storePtrMem M₄ (m.next + 2) 0 (.blk 0 (o + (j + 1)) .whole) = M₅
     have hrb₅ : RB m M₅ := hM₅ ▸ hrb₄.setMem (.inr (by bomega)) (hrb₄.priv _ (by bomega) (by bomega)) _ _
-    have hhi₅ : ptrCellAt M₅ (m.next + 3) 0 8 = some (.blk 0 (o + n - 1 - j)) := by
+    have hhi₅ : ptrCellAt M₅ (m.next + 3) 0 8 = some (.blk 0 (o + n - 1 - j) .whole) := by
       rw [← hM₅, ptrCellAt_setMem_ne (by bomega)]; exact hhi₄
     have hshi₅ : SlotAt M₅ (m.next + 3) 0 8 8 := hM₅ ▸ slotAt_setMem hshi₄
     -- `hi--;`
     obtain ⟨blk₅, hb₅, ha₅, hk₅, hs₅, -⟩ := hrb₅.tx
     have hobj₅ : blk₅.isObject = true := by simp [Block.isObject, hk₅]
     have hpi₂ : PInc ⟨L, bindFrom A ["t"] D⟩ M₅ (.mk (.var (.local "hi")) tPC .lvalue d₁) false 1 (m.next + 3) 8
-        (.blk 0 (o + n - 1 - j)) (.blk 0 (o + n - 1 - (j + 1))) := by
+        (.blk 0 (o + n - 1 - j) .whole) (.blk 0 (o + n - 1 - (j + 1)) .whole) := by
       refine ⟨⟨.local "hi", tPC, d₁, rfl, by simp [refBlock, hA'.hi], hA'.declVol (by simp [rvNames]), rfl,
         access_pc hT⟩, hhi₅, hshi₅, ?_⟩
       simp only [addPtr, hb₅, ha₅, hobj₅, hs₅, incBy, Bool.false_eq_true, ite_false, true_and]
       rw [ite_eq_left ⟨by bomega, by bomega, by bomega⟩]
       congr 2; bomega
     refine exec_ptrIncDecStmt hpi₂ (exec_nullSeqEnd (exec_nullEnd (exec_nullWhile ?_)))
-    generalize hM₆ : storePtrMem M₅ (m.next + 3) 0 (.blk 0 (o + n - 1 - (j + 1))) = M₆
+    generalize hM₆ : storePtrMem M₅ (m.next + 3) 0 (.blk 0 (o + n - 1 - (j + 1)) .whole) = M₆
     have hrb₆ : RB m M₆ := hM₆ ▸ hrb₅.setMem (.inr (by bomega)) (hrb₅.priv _ (by bomega) (by bomega)) _ _
     -- `t` dies; the next pass.
     have hDal : M₆.isAlive D := by
@@ -319,7 +319,7 @@ end
 other than `text`'s, a `next` no lower, and `text`'s block the same
 object with the `n` bytes from `o` reversed. -/
 def RvRet (m : Mem) (o n : Nat) (f : Nat → Int) (M : Mem) : Prop :=
-  M.extDefs = m.extDefs ∧ (∀ c, c < m.next → c ≠ 0 → M.blocks c = m.blocks c) ∧ m.next ≤ M.next ∧ TxBlk M ∧
+  M.extCalls = m.extCalls ∧ (∀ c, c < m.next → c ≠ 0 → M.blocks c = m.blocks c) ∧ m.next ≤ M.next ∧ TxBlk M ∧
     TxHas M (revF f o n)
 
 /-- **`reverse(text + o, n)` reverses the word** (module documentation):
@@ -363,24 +363,24 @@ theorem rvSpecOK {L : Linked} {E : EnvSpec} {u : Nat} (hL : RvLink L u) : RvSpec
   obtain ⟨l2, lc₁, lc₂, ll, a, c, d, lw, lt, lsl, lsh, a₁, lhl, l₁, l₂, a₂, i₁, i₂, d₁, d₂, hbody⟩ := rvBody_body
   rw [hbody]
   have hloc : ∀ x ∈ ["lo", "hi"], ∃ lv n al, (rvAct u m.next).localVar x = some lv ∧
-      LocalObj L.target (L.comps (rvAct u m.next).unit) lv n al := by
+      LocalObj L.target (L.comps (rvAct u m.next).unit) (L.enums (rvAct u m.next).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
     rcases hx with rfl | rfl
-    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _⟩
-    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _⟩
+    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _ _⟩
+    · exact ⟨_, 8, 8, rfl, (rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hokE
   rw [hEn] at hal hc₁
   refine exec_block hal (exec_nullSeq ?_)
   have hA : RvA u m.next (rvBAct u m.next) := rvA_start
   have hclo : CellAt M₁ (m.next + 2) 8 8 := by
-    simpa using hc₁ 0 (by decide) rfl ((rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _)
+    simpa using hc₁ 0 (by decide) rfl ((rvLV_ptr hT (x := "lo") (.inl rfl)).obj.local _ _)
   have hchi : CellAt M₁ (m.next + 3) 8 8 := by
-    have := hc₁ 1 (by decide) rfl ((rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _)
+    have := hc₁ 1 (by decide) rfl ((rvLV_ptr hT (x := "hi") (.inr rfl)).obj.local _ _)
     simpa [Nat.add_assoc] using this
   have hold : ∀ c, c < m.next + 2 → M₁.blocks c = (rvEntry L u m o n).blocks c := fun c hc =>
     hp₁.old c (by rw [hEn]; exact hc)
-  have hs₁ : ptrCellAt M₁ m.next 0 8 = some (.blk 0 o) := by rw [ptrCellAt_eqB (hold _ (by bomega))]; exact hEs
+  have hs₁ : ptrCellAt M₁ m.next 0 8 = some (.blk 0 o .whole) := by rw [ptrCellAt_eqB (hold _ (by bomega))]; exact hEs
   have hl₁ : cellVal M₁ (m.next + 1) 4 true 4 = some (n : Int) := by
     rw [cellVal_eqB (hold _ (by bomega))]; exact hEl
   have htx₁ : TxBlk M₁ := htx.of_blocks ((hold 0 (by bomega)).trans (hE.old 0 hpos))
@@ -390,15 +390,15 @@ theorem rvSpecOK {L : Linked} {E : EnvSpec} {u : Nat} (hL : RvLink L u) : RvSpec
   -- `char *lo = (char *)s;`
   refine exec_initPtrVar hA.lo (hA.lv_eq (by simp [rvNames])) (rvLV_ptr hT (.inl rfl)) hclo
     (pv_castS hT hA hs₁ lc₁) (exec_nullSeq ?_)
-  generalize hM₂ : storePtrMem M₁ (m.next + 2) 0 (.blk 0 o) = M₂
+  generalize hM₂ : storePtrMem M₁ (m.next + 2) 0 (.blk 0 o .whole) = M₂
   have e₂ : ∀ c, c ≠ m.next + 2 → M₂.blocks c = M₁.blocks c := fun c hc => by rw [← hM₂, setMem_blocks_ne hc]
-  have hs₂ : ptrCellAt M₂ m.next 0 8 = some (.blk 0 o) := by rw [ptrCellAt_eqB (e₂ _ (by bomega))]; exact hs₁
+  have hs₂ : ptrCellAt M₂ m.next 0 8 = some (.blk 0 o .whole) := by rw [ptrCellAt_eqB (e₂ _ (by bomega))]; exact hs₁
   have hl₂ : cellVal M₂ (m.next + 1) 4 true 4 = some (n : Int) := by
     rw [cellVal_eqB (e₂ _ (by bomega))]; exact hl₁
   -- `char *hi = (char *)s + len - 1;`
   refine exec_initPtrVar hA.hi (hA.lv_eq (by simp [rvNames])) (rvLV_ptr hT (.inr rfl)) (cellAt_eqB (e₂ _ (by bomega)) hchi)
     (pv_hiE hT hA (htx₁.of_blocks (e₂ 0 (by bomega))) hs₂ hl₂ (by bomega) h31 lc₂ ll a c d) (exec_nullSeq ?_)
-  generalize hM₃ : storePtrMem M₂ (m.next + 3) 0 (.blk 0 (o + n - 1)) = M₃
+  generalize hM₃ : storePtrMem M₂ (m.next + 3) 0 (.blk 0 (o + n - 1) .whole) = M₃
   have e₃ : ∀ c, c ≠ m.next + 2 → c ≠ m.next + 3 → M₃.blocks c = M₁.blocks c := fun c h2 h3 => by
     rw [← hM₃, setMem_blocks_ne h3, e₂ c h2]
   -- The loop's first state.
@@ -455,7 +455,7 @@ theorem rvSpecOK {L : Linked} {E : EnvSpec} {u : Nat} (hL : RvLink L u) : RvSpec
   · show RvRet m o n f F
     refine ⟨?_, fun c h1 h2 => ?_, ?_, h.rb.tx.of_blocks (eF 0 hpos),
       TxHas.congr (h.has.of_blocks (eF 0 hpos)) fun x _ => swF_half f o n x⟩
-    · rw [← hF, freeAll_extDefs, freeAll_extDefs]; exact h.rb.ext
+    · rw [← hF, freeAll_extCalls, freeAll_extCalls]; exact h.rb.ext
     · rw [eF c h1]; exact h.rb.low c h1 h2
     · rw [← hF, freeAll_next, freeAll_next]; have := h.rb.next; bomega
   · show MemOK F

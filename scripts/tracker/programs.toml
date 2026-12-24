@@ -17,8 +17,17 @@
 #            bench/run.py's (WORKLOADS), so the two agree, and srcs,
 #            root, record and the like are not given. Every listed workload
 #            must have the same build. A program with bench is always
-#            linked (link is not read). A classic with bench (fib, hanoi)
-#            keeps its run, args, stdin and unset_env
+#            linked (link is not read). A program with bench (the
+#            classics bench/run.py times, the library rows) keeps its run, args,
+#            stdin and unset_env
+#   bench_sized  for a classic built from this repository's source (record
+#            "repo", one of srcs, no bench): the bench/run.py workloads
+#            that are a bench-sized build of that same source (defines,
+#            arguments or input its row's build does not have). The row's
+#            build, output and theorem are its own; the tracker shows the
+#            workloads' runtimes and ratios with it, labelled with what
+#            sizes them. A name bench/run.py does not have, or a workload
+#            of another source, is a data error (generate.py, exit 1)
 #   record   other programs: the tests/MANIFEST record, or "repo" for this
 #            repository's own files
 #   root     the directory srcs and incs are relative to: under
@@ -245,6 +254,27 @@ run = true
 stdin = "scripts/tracker/packages/nauty/dreadnaut-dense.dre"
 
 [[program]]
+name = "nauty-dreadnaut-dense-w64"
+title = "nauty 2.9.3 dreadnaut, WORDSIZE 64 (dense graph isomorphism: dense nauty)"
+kind = "software"
+record = "nauty"
+root = "nauty/unpacked/nauty2_9_3"
+# nauty-dreadnaut-dense's units and script, built at WORDSIZE 64 (setword
+# unsigned long; the release's configured nauty.h defaults to 32) with no
+# MAXN, so MAXN is 0 and the arrays are allocated to fit the graph.
+# HAVE_HWLZCNT and HAVE_HWPOPCNT are given as 0, which only repeats the
+# configured nauty.h's own defaults.
+# The script's 121-vertex graphs are two setwords a row (m = 2), so nauty
+# refines with refine (naugraph.c), not refine1, which handles m = 1 only.
+srcs = ["dreadnaut.c", "nauty.c", "nautil.c", "nausparse.c", "naugraph.c", "schreier.c", "naurng.c",
+        "nautinv.c", "gtools.c", "naututil.c", "traces.c"]
+incs = ["."]
+defs = ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
+link = true
+run = true
+stdin = "scripts/tracker/packages/nauty/dreadnaut-dense.dre"
+
+[[program]]
 name = "quake"
 title = "Quake (WinQuake, null drivers; linked, not run)"
 kind = "software"
@@ -255,9 +285,19 @@ root = "quake/unpacked/Quake-bf4ac424ce754894ac8f1dae6a3981954bc9852d/WinQuake"
 # unit that includes them: each unit's becomes a definition (C17 6.9.2p2),
 # more than the one external definition C17 6.9p5 allows in the whole
 # program, so every unit is compiled with
-# -fcommon (each compiler is given it): gcc and clang link it; lean-cc
-# rejects the option by design, which the page shows as the `common`
-# unblocker. Not run: without game data it stops at startup.
+# -fcommon (each compiler is given it): gcc and clang link it. lean-cc
+# accepts -fcommon since Q7 PR 5 (the `common` unblocker is now a const
+# common definition alone); `link = true` asks each compiler for the
+# link, which lean-cc reaches once its units compile. Not run:
+# without game data it stops at startup.
+# Known undefined behaviour (fn-ptr F3e): net_main.c's
+# `pp->procedure(pp->arg)` passes one argument to poll procedures defined
+# `(void)`, which C17 6.5.2.2p6 leaves undefined, so the compiler's
+# guarantee for a safe source program (the safe-program corollary) does
+# not cover a run reaching it: in this build Slist_Send and Slist_Poll
+# (the slist command); under the drivers this row does not compile,
+# Test_Poll and Test2_Poll (net_dgrm.c, the test and test2 commands) and
+# IPX_PollProcedure (net_ipx.c).
 srcs = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c",
         "cl_parse.c", "cl_tent.c", "cmd.c", "common.c", "console.c", "crc.c",
         "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
@@ -269,7 +309,7 @@ srcs = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c",
         "r_edge.c", "r_efrag.c", "r_light.c", "r_main.c", "r_misc.c",
         "r_part.c", "r_sky.c", "r_sprite.c", "r_surf.c", "r_vars.c", "sbar.c",
         "screen.c", "snd_null.c", "sv_main.c", "sv_move.c", "sv_phys.c",
-        "sv_user.c", "sys_null.c", "vid_null.c", "view.c", "wad.c", "world.c",
+        "sv_user.c", "sys_null.c", "vid_null.c", "wad.c", "world.c",
         "zone.c", "net_vcr.c"]
 incs = ["."]
 # The one definition the null build lacks (isDedicated), and chase.c
@@ -278,8 +318,14 @@ incs = ["."]
 # wrapper declared there with a prototype, which converts the call's
 # arguments to its parameter types (C17 6.5.2.2p7), and defined in
 # glue.c, where SV_RecursiveHullCheck's real prototype converts them to
-# its own (the two void * to their pointer types, C17 6.3.2.3p1).
-repo_srcs = ["scripts/tracker/packages/quake/chase-unit.c", "scripts/tracker/packages/quake/glue.c"]
+# its own (the two void * to their pointer types, C17 6.3.2.3p1). And
+# view.c compiled through view-unit.c, which renames, by macros, the
+# three names of view.c's unused `extern int in_forward, in_forward2,
+# in_back;`: cl_input.c defines in_forward and in_back as kbutton_t, and
+# two declarations of one object with incompatible types are undefined
+# (C17 6.2.7p2), which lean-cc's linked-image check refuses.
+repo_srcs = ["scripts/tracker/packages/quake/chase-unit.c", "scripts/tracker/packages/quake/glue.c",
+             "scripts/tracker/packages/quake/view-unit.c"]
 defs = ["-fcommon"]
 libs = ["-lm"]
 link = true
@@ -418,6 +464,7 @@ root = "scripts/tracker/classics"
 srcs = ["hello.c"]
 link = true
 run = true
+bench_sized = ["hello"]
 
 # fib and hanoi are also bench/run.py workloads (docs/BENCHMARKS.md), so
 # their build (sources, defines) is the workload's, sized for runs of
@@ -446,6 +493,7 @@ root = "scripts/tracker/classics"
 srcs = ["sieve.c"]
 link = true
 run = true
+bench_sized = ["sieve"]
 
 [[program]]
 name = "qsort"
@@ -458,6 +506,27 @@ link = true
 run = true
 
 [[program]]
+name = "visit"
+title = "A callback over an array of structures"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["visit.c"]
+link = true
+run = true
+
+[[program]]
+name = "sentinel"
+title = "A table of operations with an integer sentinel"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["sentinel.c"]
+link = true
+run = true
+witness = "fn-ptr"
+
+[[program]]
 name = "wc"
 title = "Word count"
 kind = "classic"
@@ -467,6 +536,7 @@ srcs = ["wc.c"]
 link = true
 run = true
 stdin = "scripts/tracker/classics/wc.input"
+bench_sized = ["wc"]
 
 [[program]]
 name = "strrev"
@@ -478,6 +548,7 @@ srcs = ["strrev.c"]
 link = true
 run = true
 args = ["hello", "lean-cc"]
+bench_sized = ["strrev"]
 
 # The only-blocker demos (docs/TRACKER.md, Unblockers): small programs of
 # our own, each written to be refused by lean-cc for its `witness` alone,
@@ -493,10 +564,7 @@ args = ["hello", "lean-cc"]
 name = "collatz"
 title = "Collatz stopping-time records (printf)"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["collatz.c"]
-link = true
+bench = ["collatz"]
 run = true
 
 [[program]]
@@ -508,6 +576,7 @@ root = "scripts/tracker/classics"
 srcs = ["times.c"]
 link = true
 run = true
+bench_sized = ["times"]
 
 [[program]]
 name = "fizzbuzz"
@@ -518,6 +587,7 @@ root = "scripts/tracker/classics"
 srcs = ["fizzbuzz.c"]
 link = true
 run = true
+bench_sized = ["fizzbuzz"]
 
 [[program]]
 name = "roman"
@@ -528,15 +598,13 @@ root = "scripts/tracker/classics"
 srcs = ["roman.c"]
 link = true
 run = true
+bench_sized = ["roman"]
 
 [[program]]
 name = "listsort"
 title = "Linked-list merge sort"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["listsort.c"]
-link = true
+bench = ["listsort"]
 run = true
 
 [[program]]
@@ -548,6 +616,7 @@ root = "scripts/tracker/classics"
 srcs = ["cells.c"]
 link = true
 run = true
+bench_sized = ["cells"]
 
 [[program]]
 name = "mandel"
@@ -558,6 +627,7 @@ root = "scripts/tracker/classics"
 srcs = ["mandel.c"]
 link = true
 run = true
+bench_sized = ["mandel"]
 
 [[program]]
 name = "dsum"
@@ -568,6 +638,7 @@ root = "scripts/tracker/classics"
 srcs = ["dsum.c"]
 link = true
 run = true
+bench_sized = ["dsum"]
 
 [[program]]
 name = "dnorm"
@@ -578,6 +649,7 @@ root = "scripts/tracker/classics"
 srcs = ["dnorm.c"]
 link = true
 run = true
+bench_sized = ["dnorm"]
 
 [[program]]
 name = "dprint"
@@ -588,6 +660,7 @@ root = "scripts/tracker/classics"
 srcs = ["dprint.c"]
 link = true
 run = true
+bench_sized = ["dprint"]
 
 [[program]]
 name = "dfold"
@@ -607,6 +680,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["ticks.c"]
+link = true
+run = true
+
+[[program]]
+name = "vcount"
+title = "An event counter bumped by a handler (volatile read-modify-write)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["vcount.c"]
 link = true
 run = true
 witness = "volatile"
@@ -631,15 +714,13 @@ root = "scripts/tracker/classics"
 srcs = ["arena.c"]
 link = true
 run = true
+bench_sized = ["arena"]
 
 [[program]]
 name = "bytes"
 title = "FNV-1a hashes, byte by byte through a cast"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["bytes.c"]
-link = true
+bench = ["bytes"]
 run = true
 
 [[program]]
@@ -649,6 +730,26 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["bytetype.c"]
+link = true
+run = true
+
+[[program]]
+name = "membyte"
+title = "A checksum over a record's bytes (a byte view of a member written inline)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["membyte.c"]
+link = true
+run = true
+
+[[program]]
+name = "memflip"
+title = "A record's words scrambled byte by byte (a byte store through a member's view written inline)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["memflip.c"]
 link = true
 run = true
 witness = "provenance"
@@ -662,6 +763,27 @@ root = "scripts/tracker/classics"
 srcs = ["trace.c"]
 link = false
 run = false
+
+[[program]]
+name = "trace-va"
+title = "A variadic trace hook called with trailing arguments"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["trace-va.c"]
+link = true
+run = true
+bench_sized = ["trace-va"]
+
+[[program]]
+name = "vsum"
+title = "Sums of a variadic count of integers (va_arg)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["vsum.c"]
+link = true
+run = true
 witness = "varargs-defs"
 
 [[program]]
@@ -673,6 +795,7 @@ root = "scripts/tracker/classics"
 srcs = ["heapsort.c"]
 link = true
 run = true
+bench_sized = ["heapsort"]
 
 [[program]]
 name = "inssort"
@@ -681,6 +804,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["inssort.c"]
+link = true
+run = true
+
+[[program]]
+name = "tagsort"
+title = "Insertion sort of tagged values (assignment of a structure holding a union)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["tagsort.c"]
 link = true
 run = true
 witness = "aggregates"
@@ -694,16 +827,12 @@ root = "scripts/tracker/classics"
 srcs = ["rpn.c"]
 link = true
 run = true
-witness = "fn-ptr"
 
 [[program]]
 name = "gcdkr"
 title = "GCD and LCM tables (K&R definitions)"
 kind = "classic"
-record = "repo"
-root = "scripts/tracker/classics"
-srcs = ["gcdkr.c"]
-link = true
+bench = ["gcdkr"]
 run = true
 
 [[program]]
@@ -713,6 +842,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["powkr.c"]
+link = true
+run = true
+
+[[program]]
+name = "fwdcall"
+title = "Fibonacci digit sums (calls through old-style forward declarations)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["fwdcall.c"]
 link = true
 run = true
 witness = "functions"
@@ -792,6 +931,7 @@ root = "scripts/tracker/classics"
 srcs = ["lcg.c"]
 link = true
 run = true
+bench_sized = ["lcg"]
 
 [[program]]
 name = "utoa"
@@ -824,6 +964,7 @@ root = "scripts/tracker/classics"
 srcs = ["endian.c"]
 link = true
 run = true
+bench_sized = ["endian"]
 
 [[program]]
 name = "wordbytes"
@@ -845,6 +986,7 @@ root = "scripts/tracker/classics"
 srcs = ["digits.c"]
 link = true
 run = true
+bench_sized = ["digits"]
 
 [[program]]
 name = "cursor"
@@ -866,6 +1008,7 @@ root = "scripts/tracker/classics"
 srcs = ["ptrdiff.c"]
 link = true
 run = true
+bench_sized = ["ptrdiff"]
 
 [[program]]
 name = "revcast"
@@ -876,6 +1019,7 @@ root = "scripts/tracker/classics"
 srcs = ["revcast.c"]
 link = true
 run = true
+bench_sized = ["revcast"]
 
 [[program]]
 name = "rgb"
@@ -886,6 +1030,7 @@ root = "scripts/tracker/classics"
 srcs = ["rgb.c"]
 link = true
 run = true
+bench_sized = ["rgb"]
 
 [[program]]
 name = "words"
@@ -896,6 +1041,7 @@ root = "scripts/tracker/classics"
 srcs = ["words.c"]
 link = true
 run = true
+bench_sized = ["words"]
 
 [[program]]
 name = "records"
@@ -906,6 +1052,7 @@ root = "scripts/tracker/classics"
 srcs = ["records.c"]
 link = true
 run = true
+bench_sized = ["records"]
 
 [[program]]
 name = "popcount"
@@ -921,6 +1068,13 @@ witness = "pic"
 
 [[program]]
 name = "isqrt"
+title = "Integer square roots by Newton's method"
+kind = "classic"
+bench = ["isqrt"]
+run = true
+
+[[program]]
+name = "isqrt-fp"
 title = "Integer square roots (-fno-omit-frame-pointer)"
 kind = "classic"
 record = "repo"
@@ -955,6 +1109,17 @@ witness = "tls"
 
 [[program]]
 name = "crc32"
+title = "CRC-32, table-driven"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["crc32.c"]
+link = true
+run = true
+bench_sized = ["crc32"]
+
+[[program]]
+name = "crc32-g3"
 title = "CRC-32 (-g3)"
 kind = "classic"
 record = "repo"
@@ -999,6 +1164,18 @@ run = true
 witness = "complex"
 
 [[program]]
+name = "constcommon"
+title = "Countdown to a common const (-fcommon)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["constcommon.c"]
+defs = ["-fcommon"]
+link = true
+run = true
+witness = "common"
+
+[[program]]
 name = "tentative"
 title = "Letter tally (-fcommon)"
 kind = "classic"
@@ -1008,7 +1185,6 @@ srcs = ["tentative.c"]
 defs = ["-fcommon"]
 link = true
 run = true
-witness = "common"
 
 [[program]]
 name = "fact128"
@@ -1080,8 +1256,8 @@ witness = "flexible-init"
 # --- Real programs and libraries (docs/TRACKER.md, Packages, *Real
 # programs*): small, permissively licensed third-party code, each a
 # tests/MANIFEST record, pinned and fetched by checksum. The rows with a
-# driver of ours (scripts/tracker/packages/) are linked and run; the rest
-# are compiled only, the backlog of real code that lean-cc does not take
+# driver of ours (the library workloads', bench/libs/, through bench) are
+# linked and run; the rest are compiled only, the backlog of real code that lean-cc does not take
 # yet, each shown with what blocks it. When an unblocker lands, re-survey
 # them and give each one that now compiles a driver.
 
@@ -1089,139 +1265,81 @@ witness = "flexible-init"
 name = "bcon-md5"
 title = "Brad Conte's crypto-algorithms: MD5"
 kind = "software"
-record = "b-con-crypto"
-root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
-srcs = ["md5.c"]
-incs = ["."]
-repo_srcs = ["scripts/tracker/packages/crypto/md5-driver.c"]
-link = true
+bench = ["bcon-md5"]
 run = true
-driver_calls = "md5_init and md5_final 4 times each and md5_update 1002 times: the digests of the empty message and of \"abc\" (one md5_update call), then of 1000 bytes of 'a', fed in 1000 one-byte md5_update calls and in one call"
 
 [[program]]
 name = "bcon-sha1"
 title = "Brad Conte's crypto-algorithms: SHA-1"
 kind = "software"
-record = "b-con-crypto"
-root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
-srcs = ["sha1.c"]
-incs = ["."]
-repo_srcs = ["scripts/tracker/packages/crypto/sha1-driver.c"]
-link = true
+bench = ["bcon-sha1"]
 run = true
-driver_calls = "sha1_init and sha1_final 4 times each and sha1_update 1002 times: the digests of the empty message and of \"abc\" (one sha1_update call), then of 1000 bytes of 'a', fed in 1000 one-byte sha1_update calls and in one call"
 
 [[program]]
 name = "bcon-sha256"
 title = "Brad Conte's crypto-algorithms: SHA-256"
 kind = "software"
-record = "b-con-crypto"
-root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
-srcs = ["sha256.c"]
-incs = ["."]
-repo_srcs = ["scripts/tracker/packages/crypto/sha256-driver.c"]
-link = true
+bench = ["bcon-sha256"]
 run = true
-driver_calls = "sha256_init and sha256_final 4 times each and sha256_update 1002 times: the digests of the empty message and of \"abc\" (one sha256_update call), then of 1000 bytes of 'a', fed in 1000 one-byte sha256_update calls and in one call"
 
 [[program]]
 name = "bcon-md2"
 title = "Brad Conte's crypto-algorithms: MD2"
 kind = "software"
-record = "b-con-crypto"
-root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
-srcs = ["md2.c"]
-incs = ["."]
-repo_srcs = ["scripts/tracker/packages/crypto/md2-driver.c"]
-link = true
+bench = ["bcon-md2"]
 run = true
-driver_calls = "md2_init and md2_final 4 times each and md2_update 1002 times: the digests of the empty message and of \"abc\" (one md2_update call), then of 1000 bytes of 'a', fed in 1000 one-byte md2_update calls and in one call"
 
 [[program]]
 name = "bcon-arcfour"
 title = "Brad Conte's crypto-algorithms: ARCFOUR (RC4)"
 kind = "software"
-record = "b-con-crypto"
-root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
-srcs = ["arcfour.c"]
-incs = ["."]
-repo_srcs = ["scripts/tracker/packages/crypto/arcfour-driver.c"]
-link = true
+bench = ["bcon-arcfour"]
 run = true
-driver_calls = "arcfour_key_setup and arcfour_generate_stream twice each: the keys \"Key\" and \"Wiki\", with 9 and 5 bytes of key stream, each XORed with its plaintext"
 
 [[program]]
 name = "bcon-base64"
 title = "Brad Conte's crypto-algorithms: Base64"
 kind = "software"
-record = "b-con-crypto"
-root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
-srcs = ["base64.c"]
-incs = ["."]
-repo_srcs = ["scripts/tracker/packages/crypto/base64-driver.c"]
-link = true
+bench = ["bcon-base64"]
 run = true
-driver_calls = "base64_encode and base64_decode 6 times each: the prefixes of \"foobar\" of 1 to 6 bytes, encoded and the encoding decoded"
 
 [[program]]
 name = "bcon-rot13"
 title = "Brad Conte's crypto-algorithms: ROT-13"
 kind = "software"
-record = "b-con-crypto"
-root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
-srcs = ["rot-13.c"]
-incs = ["."]
-repo_srcs = ["scripts/tracker/packages/crypto/rot-13-driver.c"]
-link = true
+bench = ["bcon-rot13"]
 run = true
-driver_calls = "rot13 twice on one 56-character string (both alphabets and four other characters), the second call undoing the first"
 
 [[program]]
 name = "wjcrypt-aes"
 title = "WjCryptLib: AES"
 kind = "software"
-record = "wjcryptlib"
-root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
-srcs = ["WjCryptLib_Aes.c"]
-incs = ["."]
-repo_srcs = ["scripts/tracker/packages/crypto/wjaes-driver.c"]
-link = true
+bench = ["wjcrypt-aes"]
 run = true
-driver_calls = "AesInitialise, AesEncrypt and AesDecrypt 3 times each: one 16-byte block under a 128-, a 192- and a 256-bit key, encrypted and decrypted"
 
 [[program]]
 name = "zlib-adler32"
 title = "zlib 1.3.1: Adler-32"
 kind = "software"
-record = "zlib"
-root = "zlib/unpacked/zlib-1.3.1"
-srcs = ["adler32.c"]
-incs = ["."]
-repo_srcs = ["scripts/tracker/packages/zlib-adler32/driver.c"]
-defs = ["-DHAVE_UNISTD_H", "-D_LARGEFILE64_SOURCE=1"]
-link = true
+bench = ["zlib-adler32"]
 run = true
-driver_calls = "adler32 136,434 times (12 of them for the initial value) and adler32_combine once: \"Wikipedia\" (9 bytes); a 100,000-byte input whole, then in pieces of at most 1, 4, 13, 40, 121, 364, 1093 and 3280 bytes (the last piece of a pass can be shorter; 136,418 calls); and its two halves, combined"
 
-# The backlog: compiled only.
+# The backlog when it was surveyed, in its order: the rows with bench
+# (library workloads) now link and run; the rest are compiled only.
 
 [[program]]
 name = "bcon-aes"
-title = "Brad Conte's crypto-algorithms: AES (library)"
+title = "Brad Conte's crypto-algorithms: AES"
 kind = "software"
-record = "b-con-crypto"
-root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
-srcs = ["aes.c"]
-incs = ["."]
+bench = ["bcon-aes"]
+run = true
 
 [[program]]
 name = "bcon-blowfish"
-title = "Brad Conte's crypto-algorithms: Blowfish (library)"
+title = "Brad Conte's crypto-algorithms: Blowfish"
 kind = "software"
-record = "b-con-crypto"
-root = "b-con-crypto/unpacked/crypto-algorithms-cfbde48414baacf51fc7c74f275190881f037d32"
-srcs = ["blowfish.c"]
-incs = ["."]
+bench = ["bcon-blowfish"]
+run = true
 
 [[program]]
 name = "bcon-des"
@@ -1234,30 +1352,24 @@ incs = ["."]
 
 [[program]]
 name = "wjcrypt-aes-modes"
-title = "WjCryptLib: AES-CBC, AES-CTR, AES-OFB (library)"
+title = "WjCryptLib: AES-CBC, AES-CTR, AES-OFB"
 kind = "software"
-record = "wjcryptlib"
-root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
-srcs = ["WjCryptLib_AesCbc.c", "WjCryptLib_AesCtr.c", "WjCryptLib_AesOfb.c"]
-incs = ["."]
+bench = ["wjcrypt-aes-modes"]
+run = true
 
 [[program]]
 name = "wjcrypt-md5"
-title = "WjCryptLib: MD5 (library)"
+title = "WjCryptLib: MD5"
 kind = "software"
-record = "wjcryptlib"
-root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
-srcs = ["WjCryptLib_Md5.c"]
-incs = ["."]
+bench = ["wjcrypt-md5"]
+run = true
 
 [[program]]
 name = "wjcrypt-rc4"
-title = "WjCryptLib: RC4 (library)"
+title = "WjCryptLib: RC4"
 kind = "software"
-record = "wjcryptlib"
-root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
-srcs = ["WjCryptLib_Rc4.c"]
-incs = ["."]
+bench = ["wjcrypt-rc4"]
+run = true
 
 [[program]]
 name = "wjcrypt-sha1"
@@ -1270,21 +1382,17 @@ incs = ["."]
 
 [[program]]
 name = "wjcrypt-sha256"
-title = "WjCryptLib: SHA-256 (library)"
+title = "WjCryptLib: SHA-256"
 kind = "software"
-record = "wjcryptlib"
-root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
-srcs = ["WjCryptLib_Sha256.c"]
-incs = ["."]
+bench = ["wjcrypt-sha256"]
+run = true
 
 [[program]]
 name = "wjcrypt-sha512"
-title = "WjCryptLib: SHA-512 (library)"
+title = "WjCryptLib: SHA-512"
 kind = "software"
-record = "wjcryptlib"
-root = "wjcryptlib/unpacked/WjCryptLib-ea5d1887671b69a0d2c8673b0cdb74572acb94ec/lib"
-srcs = ["WjCryptLib_Sha512.c"]
-incs = ["."]
+bench = ["wjcrypt-sha512"]
+run = true
 
 [[program]]
 name = "siphash"
@@ -1333,12 +1441,10 @@ incs = ["."]
 
 [[program]]
 name = "tiny-aes"
-title = "tiny-AES-c (library)"
+title = "tiny-AES-c"
 kind = "software"
-record = "tiny-aes"
-root = "tiny-aes/unpacked/tiny-AES-c-23856752fbd139da0b8ca6e471a13d5bcc99a08d"
-srcs = ["aes.c"]
-incs = ["."]
+bench = ["tiny-aes"]
+run = true
 
 [[program]]
 name = "tiny-regex"
@@ -1370,19 +1476,14 @@ repo_srcs = ["scripts/tracker/packages/jsmn/unit.c"]
 
 [[program]]
 name = "branchless-utf8"
-title = "branchless-utf8 (library)"
+title = "branchless-utf8"
 kind = "software"
-record = "branchless-utf8"
-root = "branchless-utf8/unpacked/branchless-utf8-e4d82fd5ddae98658f8c129006e3bc5acd0ae9f1"
-srcs = []
-incs = ["."]
-repo_srcs = ["scripts/tracker/packages/branchless-utf8/unit.c"]
+bench = ["branchless-utf8"]
+run = true
 
 [[program]]
 name = "amosnier-sha256"
-title = "sha-2 (amosnier): SHA-256 (library)"
+title = "sha-2 (amosnier): SHA-256"
 kind = "software"
-record = "sha-2"
-root = "sha-2/unpacked/sha-2-565f65009bdd98267361b17d50cddd7c9beb3e6c"
-srcs = ["sha-256.c"]
-incs = ["."]
+bench = ["amosnier-sha256"]
+run = true

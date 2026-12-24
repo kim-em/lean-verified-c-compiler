@@ -19,9 +19,15 @@ namespace VerifiedCC.C.SemTestsVolatile
 
 open LeanCFrontend LeanCFrontend.Ast
 
+/-- A linking of no units has an empty enum table at every unit, whatever
+the activation (`vdecide`). -/
+theorem enums_of_units_nil {L : Linked} (h : L.units = []) (u : Nat) : L.enums u = #[] := by
+  simp [Linked.enums, h]
+
 /-- `decide` by evaluation, for a goal whose free variables (an
 activation's, say) its value does not depend on. -/
-macro "vdecide" : tactic => `(tactic| ((try dsimp only [Act.start, Act.bind]) <;> decide))
+macro "vdecide" : tactic => `(tactic| ((try dsimp only [Act.start, Act.bind]) <;>
+  (try rw [enums_of_units_nil rfl]) <;> decide))
 
 /-- A redex the semantics covers (`RedInSlice`), as `RedUB.volVa` asks:
 its operands are values and its node is of the slice (`NodeInSlice`). -/

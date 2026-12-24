@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Logic.CallIn
 import VerifiedCC.C.SemTestsCallSpec
 import LeanCFrontend.Frontend
+import VerifiedCC.C.RevealSharedFacts
 
 /-! Tests of the call-in bridge (`TrackerTheorems/Logic/CallIn.lean`,
 #729): `h_seven` reproved through it, and
@@ -14,6 +15,54 @@ proved end to end, its body by `c_exec`. -/
 namespace VerifiedCC.CallInTests
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Logic VerifiedCC.Logic.CallIn
+
+/-- No shared block is an object. -/
+private def NoSharedObj (m : Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → blk.shared = true → blk.isObject = false
+
+private theorem noSharedObj_update {m : Mem} {b : BlockId} {blk : Block} (h : NoSharedObj m)
+    (hb : blk.shared = true → blk.isObject = false) : NoSharedObj (m.update b blk) := by
+  intro b' blk' hb'
+  simp only [Mem.update] at hb'
+  split at hb'
+  · cases hb'; exact hb
+  · exact h b' blk' hb'
+
+private theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) : (m.commit p s).blocks = m.blocks := by
+  cases p <;> simp only [Mem.commit] <;> split <;> rfl
+
+private theorem noSharedObj_alloc {m : Mem} (h : NoSharedObj m) (n al : Nat) (ty : DeclTy)
+    (k : BlockKind) (o : Owner) (rl : Bool) : NoSharedObj (m.alloc n al ty k o rl).1 :=
+  noSharedObj_update (m := m) h (fun h => nomatch h)
+
+private theorem noSharedObj_write {m : Mem} (h : NoSharedObj m) (p : Ptr) {b : BlockId} {blk : Block}
+    (hb : m.blocks b = some blk) (off : Nat) (bs : List AByte) :
+    NoSharedObj ((m.commit p true).update b (Mem.setBytes blk off bs)) :=
+  noSharedObj_update (by intro b' blk' hb'; rw [commit_blocks] at hb'; exact h b' blk' hb') (h b blk hb)
+
+private theorem noSharedObj_bind {L : Linked} {a m ps vs a' m' bs} (hb : BindParams L a m ps vs a' m' bs)
+    (h : NoSharedObj m) : NoSharedObj m' := by
+  induction hb with
+  | nil => exact h
+  | cons _ _ _ hi _ ih =>
+    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _ _ _) _ hb _ _)
+  | consFlt _ _ _ _ _ _ _ _ _ hi _ ih =>
+    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _ _ _) _ hb _ _)
+  | consAgg _ _ _ _ _ _ hi _ ih =>
+    cases hi with | mk _ hb _ => exact ih (noSharedObj_write (noSharedObj_alloc h _ _ _ _ _ _) _ hb _ _)
+
+private theorem noSharedObj_freeAll {m : Mem} (bs : List BlockId) (h : NoSharedObj m) : NoSharedObj (m.freeAll bs) := by
+  induction bs generalizing m with
+  | nil => exact h
+  | cons b bs ih =>
+    simp only [Mem.freeAll]
+    split
+    · next blk hb => exact ih (noSharedObj_update h (h b blk hb))
+    · exact ih h
+
+private theorem NoSharedObj.resolved {m : Mem} (h : NoSharedObj m) : m.SharedResolved :=
+  Mem.sharedResolved_of_noFrag fun _ ⟨_, b, blk, _, _, ⟨hb, _, ho, hs, _⟩, _⟩ => by
+    rw [h b blk hb hs] at ho; cases ho
 
 section HSeven
 
@@ -25,7 +74,7 @@ theorem h_seven' : CImplements LH EnvSpec.any hSym (retSpec seven) := by
   refine cImplements_of_exec_ret (n := 4) rfl (by decide) rfl ⟨rfl, h_not_noreturn, _, rfl, rfl⟩ ?_
   intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ _ _ _ _ _ hb
   cases hb
-  exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, .of_forall fun _ => rfl⟩)
+  exact exec_ret (x := 7) rfl (.done ⟨7, _, rfl, rfl, fun _ _ => .of_forall fun _ => rfl⟩)
 
 end HSeven
 
@@ -53,7 +102,7 @@ def xVarAt : LocalVar := { name := "x", source := "x", type := u64, align := 8, 
 def xParamAt : Param := { var := xVarAt f b, incoming := u64, fenvAccess := false }
 
 def rdXAt : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local "x")) u64 .lvalue (pos f b 40)) false false) u64 .rvalue (pos f b 40)
+  .mk (.conv .lvalue (.mk (.var (.local "x")) u64 .lvalue (pos f b 40)) false false []) u64 .rvalue (pos f b 40)
 def kConstAt : Expr := .mk (.intConst 6148914691236517205) ulong .rvalue (pos f b 44)
 def xorEAt : Expr := .mk (.arith .bitXor (.unsigned 64) (rdXAt f b) (kConstAt f b) false) ulong .rvalue (pos f b 42)
 
@@ -131,13 +180,13 @@ binding. -/
 theorem xor_body (f : String) (b : Nat) (us : List Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec)
     (d : FunctionDecl) (stk : List Frame) (log : List Event) (fa : Nat) (args : List AbiVal) (ops : List EnvOp) (lo top : Nat)
     (m₁ m₂ : Mem) (vs : List Val) (a' : Act) (m₃ : Mem) (bs : List BlockId)
-    (hd : OfAbiList Target.x86_64_linux (Linked.comps ⟨Target.x86_64_linux, us, pr⟩ 0)
-      (Linked.enums ⟨Target.x86_64_linux, us, pr⟩ 0) m₁
+    (hd : OfAbiList Target.x86_64_linux (Linked.comps ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) 0)
+      (Linked.enums ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) 0) m₁
       ((xBodyAt f b).params.toList.map (·.incoming.ty.nonAtomic)) args m₂ vs)
-    (hb : BindParams ⟨Target.x86_64_linux, us, pr⟩ (Act.start 0 d (xBodyAt f b)) m₂ (xBodyAt f b).params.toList vs
+    (hb : BindParams ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) (Act.start 0 d (xBodyAt f b)) m₂ (xBodyAt f b).params.toList vs
       a' m₃ bs) :
     ∃ w : BitVec 64, args = [.mk 64 w] ∧
-      Exec ⟨Target.x86_64_linux, us, pr⟩ E (log ++ [.callIn fa args ops lo top])
+      Exec ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) E (log ++ [.callIn fa args ops lo top])
         (fun st => ∃ (x : Int) (k : Cont), st = .ret (.int x) k a' (recordEv stk (.callIn fa args ops lo top)) m₃ ∧
           k.scopes = bs ∧ abiInt 8 x = .mk 64 (w ^^^ xorConst))
         (.stmt (xBodyAt f b).body (.endBlock bs .stop) a' (recordEv stk (.callIn fa args ops lo top)) m₃) := by
@@ -157,14 +206,14 @@ theorem xor_body (f : String) (b : Nat) (us : List Program) (pr : Nat → Verifi
     cases hsz
     cases hacc
     cases hrest
-    have hc : CellAt (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) [] (.object true) .unit false).1 m₁.next 8 8 :=
-      cellAt_alloc (by decide) (by decide) (by decide) (by decide)
-    have hs' : (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) [] (.object true) .unit false).1.Initialise (.int 8 false) 8 (.blk m₁.next 0)
+    have hc : CellAt (m₁.alloc 8 8 (Linked.declTy ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) 0 u64) (.object true) .unit false).1 m₁.next 8 8 :=
+      cellAt_alloc (by decide) (by decide) (by decide) (by decide) (tyVolFree_declared rfl rfl) (tyConstFree_declared rfl rfl)
+    have hs' : (m₁.alloc 8 8 (Linked.declTy ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) 0 u64) (.object true) .unit false).1.Initialise (.int 8 false) 8 (.blk m₁.next 0 .whole)
         (.int (convInt Target.x86_64_linux .ulong (w.toNat : Int))) m₁.next 0 m₃ := hs
     have hm := initialise_cell_inv hc hs'
     subst hm
     -- The memory and the activation after binding.
-    generalize hM : storeMem (m₁.alloc 8 8 (Linked.declTy ⟨Target.x86_64_linux, us, pr⟩ 0 u64) [] (.object true) .unit false).1 m₁.next 8
+    generalize hM : storeMem (m₁.alloc 8 8 (Linked.declTy ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) 0 u64) (.object true) .unit false).1 m₁.next 8
       (convInt Target.x86_64_linux .ulong (w.toNat : Int)) = M
     have hcv : cellVal M m₁.next 8 false 8 = some (w.toNat : Int) := by
       have e1 : Target.x86_64_linux.isSigned .ulong = false := rfl
@@ -174,16 +223,16 @@ theorem xor_body (f : String) (b : Nat) (us : List Program) (pr : Nat → Verifi
       simp only [wrapInt, convInt, wrapU, e1, e2]
       simp
       omega
-    show Exec ⟨Target.x86_64_linux, us, pr⟩ E (log ++ [.callIn fa [.mk 64 w] ops lo top])
+    show Exec ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) E (log ++ [.callIn fa [.mk 64 w] ops lo top])
       (fun st => ∃ (x : Int) (k : Cont), st = .ret (.int x) k ((Act.start 0 d (xBodyAt f b)).bind "x" m₁.next)
         (recordEv stk (.callIn fa [.mk 64 w] ops lo top)) M ∧ k.scopes = [m₁.next] ∧
         abiInt 8 x = .mk 64 (@HXor.hXor (BitVec 64) (BitVec 64) (BitVec 64) _ w xorConst))
       (.stmt (xBodyAt f b).body (.endBlock [m₁.next] .stop) ((Act.start 0 d (xBodyAt f b)).bind "x" m₁.next)
         (recordEv stk (.callIn fa [.mk 64 w] ops lo top)) M)
-    have hv : pureVal ⟨⟨Target.x86_64_linux, us, pr⟩, (Act.start 0 d (xBodyAt f b)).bind "x" m₁.next⟩
+    have hv : pureVal ⟨({ target := Target.x86_64_linux, units := us, profile := pr } : Linked), (Act.start 0 d (xBodyAt f b)).bind "x" m₁.next⟩
         M (xorEAt f b) =
         some ((BitVec.ofInt 64 (w.toNat : Int) ^^^ BitVec.ofInt 64 6148914691236517205).toNat : Int) := by
-      have h1 : pureVal ⟨⟨Target.x86_64_linux, us, pr⟩, (Act.start 0 d (xBodyAt f b)).bind "x" m₁.next⟩
+      have h1 : pureVal ⟨({ target := Target.x86_64_linux, units := us, profile := pr } : Linked), (Act.start 0 d (xBodyAt f b)).bind "x" m₁.next⟩
           M (rdXAt f b) = some (w.toNat : Int) := by
         show readVal _ M (.local "x") u64 = _
         rw [readVal_eq (b := m₁.next) (n := 8) (s := false) (al := 8) rfl rfl (by simp [refBlock, Act.bind]) rfl, hcv]
@@ -200,8 +249,8 @@ theorem xor_body (f : String) (b : Nat) (us : List Program) (pr : Nat → Verifi
 
 theorem xor_not_noreturn (us : List Program) (pr : Nat → VerifiedCC.C.Profile) (d : FunctionDecl)
     (hsym : d.symbol = "lffi_xor") (hnoret : d.noreturn = false)
-    (hdecls : Linked.funDecls ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d)]) :
-    ¬ Linked.NoreturnFn ⟨Target.x86_64_linux, us, pr⟩ d := by
+    (hdecls : Linked.funDecls ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) xSym = [(0, d)]) :
+    ¬ Linked.NoreturnFn ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) d := by
   rintro (h | ⟨_, _, h, h'⟩)
   · rw [hnoret] at h; cases h
   · rw [hsym, show (⟨none, "lffi_xor"⟩ : Sym) = xSym from rfl, hdecls, List.mem_singleton] at h
@@ -217,23 +266,23 @@ theorem xor_impl_at (f : String) (b : Nat) (us : List Program) (pr : Nat → Ver
     (spec : CallSpec)
     (hpost : ∀ ent w, spec.pre ent → ent.args = [.mk 64 w] → ∀ mf tr, spec.post ent (some (.mk 64 (w ^^^ xorConst))) mf tr)
     (d : FunctionDecl) (hty : d.type = xType) (hsym : d.symbol = "lffi_xor") (hnoret : d.noreturn = false)
-    (hdecls : Linked.funDecls ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d)])
-    (hdefs : Linked.funDefs ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d, xBodyAt f b)]) :
-    CImplements ⟨Target.x86_64_linux, us, pr⟩ E xSym spec := by
+    (hdecls : Linked.funDecls ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) xSym = [(0, d)])
+    (hdefs : Linked.funDefs ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) xSym = [(0, d, xBodyAt f b)]) :
+    CImplements ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) E xSym spec := by
   refine cImplements_of_exec_ret (u := 0) (body := xBodyAt f b) (n := 8) hdefs (by rw [hty]; rfl) rfl
     ⟨rfl, xor_not_noreturn us pr d hsym hnoret hdecls, .ulong, by simp only [Act.start, hty]; rfl, rfl⟩ ?_
   intro stk m log fa args ops lo top m₁ m₂ vs a' m₃ bs _ _ _ _ _ _ _ _ _ hpre _ hd hb
   obtain ⟨w, rfl, hE⟩ := xor_body f b us pr E d stk log fa args ops lo top m₁ m₂ vs a' m₃ bs hd hb
   refine hE.mono ?_
   rintro _ ⟨x, k, rfl, hk, hx⟩
-  exact ⟨x, k, rfl, hk, .of_forall fun _ => by rw [hx]; exact hpost _ w hpre rfl _ _⟩
+  exact ⟨x, k, rfl, hk, fun _ _ => .of_forall fun _ => by rw [hx]; exact hpost _ w hpre rfl _ _⟩
 
 /-- **`lffi_xor` implements `xorSpec`**, in any such link (`xor_impl_at`). -/
 theorem xor_spec_at (f : String) (b : Nat) (us : List Program) (pr : Nat → VerifiedCC.C.Profile) (E : EnvSpec)
     (d : FunctionDecl) (hty : d.type = xType) (hsym : d.symbol = "lffi_xor") (hnoret : d.noreturn = false)
-    (hdecls : Linked.funDecls ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d)])
-    (hdefs : Linked.funDefs ⟨Target.x86_64_linux, us, pr⟩ xSym = [(0, d, xBodyAt f b)]) :
-    CImplements ⟨Target.x86_64_linux, us, pr⟩ E xSym xorSpec :=
+    (hdecls : Linked.funDecls ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) xSym = [(0, d)])
+    (hdefs : Linked.funDefs ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) xSym = [(0, d, xBodyAt f b)]) :
+    CImplements ({ target := Target.x86_64_linux, units := us, profile := pr } : Linked) E xSym xorSpec :=
   xor_impl_at f b us pr E xorSpec (fun _ w _ h _ _ => ⟨w, h, rfl⟩) d hty hsym hnoret hdecls hdefs
 
 /-- **`lffi_xor` implements `xorSpec`**, in the hand-built link. -/
@@ -285,7 +334,7 @@ theorem decode_unique {m₂ vs} (h : OfAbiList LX.target (LX.comps 0) (LX.enums 
 
 /-- `x`'s cell (block 1, 8 bytes) can be placed at 128. -/
 theorem consistent :
-    Mem.Consistent (m0.alloc 8 8 (LX.declTy 0 u64) [] (.object true) .unit false).1 (fun b => if b = 0 then 64 else 128) := by
+    Mem.Consistent (m0.alloc 8 8 (LX.declTy 0 u64) (.object true) .unit false).1 (fun b => if b = 0 then 64 else 128) := by
   refine ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, by simp [Mem.alloc, Mem.update, fnMem, mem1]⟩
   · by_cases h0 : b = 0
     · subst h0; simp [Mem.alloc, Mem.update, fnMem, mem1] at hb; subst hb; simp [blk0, Block.Fits, Mem.addrBound]
@@ -361,7 +410,18 @@ theorem runs : ∃ sn c, Star (openLTS LX EnvSpec.any) (.wait [] m0, [])
   have hs : CallerStack (recordEv [] (.callIn 64 [.mk 64 0] [] 0 0)) := CallIn.callerStack_recordEv (stk := []) trivial _
   obtain ⟨l, s', h3⟩ := ret_has_step (log := [] ++ [.callIn 64 [.mk 64 0] [] 0 0]) (E := EnvSpec.any) (x := x)
     hs hf hw₃ ⟨_, expose_int_done hc₃⟩
-  obtain ⟨sn, _, rfl, -, -, rfl⟩ := ret_step hs hf ⟨_, expose_int_done hc₃⟩ h3
+  have hres : (m₃.freeAll k.scopes).SharedResolved :=
+    (noSharedObj_freeAll _ (noSharedObj_bind hb fun b blk hb' _ => by
+      obtain ⟨rfl, rfl⟩ := fnMem_block hb'; rfl)).resolved
+  obtain ⟨-, rfl⟩ | ⟨sn, m₃', m₄, rfl, hx', hr, -, rfl⟩ := ret_step hs hf ⟨_, expose_int_done hc₃⟩ h3
+  · exfalso
+    cases h3 with
+    | retOutMemRefused _ hd' => exact nomatch hf.1.symm.trans hd'
+    | retOutRefused _ _ _ _ hr'' =>
+      obtain ⟨-, -, rk, hret, hsz⟩ := hf
+      exact hr'' ⟨_, _, _, _, by rw [hret]; exact .val (.int hsz), expose_int_done hc₃, .done hres⟩
+  rw [expose_int_eq hc₃ hx'] at hr
+  obtain rfl := hr.eq_of_resolved hres
   rw [hx] at h3
   have h3' : (openLTS LX EnvSpec.any).step (.ret (.int x) k a' (recordEv [] (.callIn 64 [.mk 64 0] [] 0 0)) m₃,
       [] ++ [.callIn 64 [.mk 64 0] [] 0 0]) (some (.retOut (some (.mk 64 (0 ^^^ xorConst))) sn))

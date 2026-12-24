@@ -55,7 +55,7 @@ section
 variable {L : Linked} {E : EnvSpec} {u bp bc bg bl N : Nat} {b : BlockId} {i j l s : Nat} {M : Mem}
 
 theorem pv_cS (hT : L.target = Target.x86_64_linux) {k : Int} (h0 : 0 ≤ k) (h1 : k < 2 ^ 31) (l₁ l₂ : SrcPos) :
-    pureVal (mX L u b) M (.mk (.conv .assign (cI k l₁) false false) tULong .rvalue l₂) = some k := by
+    pureVal (mX L u b) M (.mk (.conv .assign (cI k l₁) false false []) tULong .rvalue l₂) = some k := by
   simp only [pureVal, intConvKind, intTy_tInt, Ast.Expr.ty, Bool.and_self, ↓reduceIte, Option.map_some]
   show some (convInt L.target .ulong k) = _
   rw [convInt_ulong hT h0 (by omega)]
@@ -63,7 +63,7 @@ theorem pv_cS (hT : L.target = Target.x86_64_linux) {k : Int} (h0 : 0 ≤ k) (h1
 /-- `x = k;` for the local `x` of index `n`. -/
 theorem asgM (h : MInv L E u bp bc bg bl N b i j l s M) {x : String} {n : Nat} (hx : mNames[n]? = some x)
     (hn : n < 4) {k : Int} (h0 : 0 ≤ k) (h1 : k < 2 ^ 31) (lp : List SrcPos) :
-    Asg (mX L u b) M (lvU x lp[0]!) (.mk (.conv .assign (cI k lp[1]!) false false) tULong .rvalue lp[2]!) (b + n) 8
+    Asg (mX L u b) M (lvU x lp[0]!) (.mk (.conv .assign (cI k lp[1]!) false false []) tULong .rvalue lp[2]!) (b + n) 8
       false 8 k := by
   have hxm : x ∈ mNames := List.mem_of_getElem? hx
   refine ⟨⟨.local x, tULong, lp[0]!, rfl, ?_, rfl, declVol_mA hxm, access_ulong h.target⟩,
@@ -109,7 +109,7 @@ theorem reach_puReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
   have hP₀ : P log := by simpa using hP [] ⟨[], decimal v, [], rfl, .nil, .inl rfl⟩
   have h0 : (0 : Int) ≤ v := by omega
   have h1 : (v : Int) < 2 ^ 64 := by exact_mod_cast hv
-  refine reach_ready1_internal notAsm_discard hfa (pu_callsInternal hLp hi.pb)
+  refine reach_ready1_internal notAsm_discard (pu_callsInternal hLp hi.pb)
     ⟨_, pu_callStep hLp rfl hi.ok hi.pb he h0 h1 hfa⟩ hP₀ fun st hs => ?_
   rw [pu_callStep_inv hLp hi.pb h0 h1 hs]
   refine pu_spec hLp hW v hv M log _ hi.ok hi.ext hi.pb hP fun evs M₂ hw hk₂ hok₂ hext₂ => ?_
@@ -119,7 +119,7 @@ theorem reach_puReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
 /-- **A ready call of `putchar`** (module documentation). -/
 theorem reach_pcReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi : MInv L E u bp bc bg bl N b i j l s M)
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} (he : e.ty.ty = .int .int) {w : Int}
-    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint} (hfa : Reads fpa)
+    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint}
     (hP : ∀ p, WritesPre [ch] p → P (log ++ p))
     (hk : ∀ evs M', Writes [ch] evs → MInv L E u bp bc bg bl N b i j l s M' →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K (mA u b) [] M', log ++ evs)) :
@@ -133,8 +133,8 @@ theorem reach_pcReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
   have hP₀ : P log := by simpa using hP [] ⟨[], [ch], [], rfl, .nil, .inl rfl⟩
   have hok : ∃ h t' knr, ExtCallOK L E M (mA u b).unit "putchar" pcFty [e.ty.ty] [.int w] h t' knr := by
     rw [he]; exact hi.ext.callOK hd₀ rfl _
-  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ he (scalar_int hT)
-    (signed_int hT) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hP₀ ?_ ?_
+  refine reach_putchar hW hLp.contract hLp.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ he (scalar_int hT)
+    (signed_int hT) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hi.ok.sharedResolved hP₀ ?_ ?_
   · intro sp
     rw [← hch]
     simpa using hP _ (WritesPre.call (ch := ch) (sp := sp) .nil)
@@ -142,7 +142,7 @@ theorem reach_pcReady (hLp : PLink L E u bp bc) (hW : ∀ c, PutW c → W c) (hi
   rw [← hch] at hr ⊢
   rw [he] at hx
   have hw := Writes.single (sp := sp) hr
-  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.bindExt hx))
+  exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw)) (hk _ _ hw (hi.recordExt hx))
 
 /-- **`print_ulong(gcd(i, j));`** (module documentation). -/
 theorem reach_puGcd (hL : MLink L E u bp bc bg bl N) (hW : ∀ c, PutW c → W c)
@@ -191,8 +191,8 @@ theorem reach_sep (hL : MLink L E u bp bc bg bl N) (hW : ∀ c, PutW c → W c)
       (if j = 12 then 10 else 32) :=
     ⟨⟨_, pv_eq12 hT hi.cj ls, rfl⟩, by by_cases h : j = 12 <;> simp [h] <;> rfl, ⟨.int, rfl⟩⟩
   refine Exec.reach (exec_call1Cond notAsm_discard (refBlock_global_m hLp.resolvePc) hok _ .src) hP₀ ?_
-  rintro _ ⟨fpa, hfa, rfl⟩
-  exact reach_pcReady hLp hW hi rfl (sep_arg j) hfa hP hk
+  rintro _ ⟨fpa, -, rfl⟩
+  exact reach_pcReady hLp hW hi rfl (sep_arg j) hP hk
 end
 
 end TrackerTheorems.Gcdkr

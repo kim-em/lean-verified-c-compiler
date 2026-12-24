@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Revcast.MainFacts
-import TrackerTheorems.Revcast.Model
+import TrackerTheorems.Revcast.ScanSt
 import TrackerTheorems.Logic.Call1
 import TrackerTheorems.Logic.Internal
 import TrackerTheorems.Logic.Observed
@@ -21,7 +21,7 @@ any definition of `putchar` already fixed one the calls agree with
 said apart from `MInv` (`TxHas`, `cellVal`). A memory whose blocks
 below `b + 2` other than `text`'s are as they were, with `TxBlk`, keeps
 it (`MInv.of_low`: so the calls of `reverse`, `MInv.rvRet`, and of
-`putchar`, `MInv.bindExt`, and the comparisons a condition records,
+`putchar`, `MInv.recordExt`, and the comparisons a condition records,
 `MInv.observed`), as do writes to the locals (`MInv.storeMem`).
 `reach_pcReadyM` runs a ready call of `putchar` (`reach_putchar`).
 -/
@@ -85,10 +85,10 @@ theorem MInv.rvRet (h : MInv L E u b M) {o n : Nat} {f : Nat → Int} (hR : RvRe
   exact ⟨h.of_low hl htx hn hok (h.ext.of_ext he), hl⟩
 
 /-- The binding of `putchar`'s definition by a call of it keeps `MInv`. -/
-theorem MInv.bindExt (h : MInv L E u b M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem MInv.recordExt (h : MInv L E u b M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    MInv L E u b (M.bindExt "putchar" hh t knr) :=
-  { h with ok := h.ok.bindExt _ _ _ _, ext := ExtInv.bindExt rfl hx }
+    MInv L E u b (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) :=
+  { h with ok := h.ok.recordExt _ _ _, ext := ExtInv.recordExt rfl hx }
 
 /-- The comparisons a condition records keep `MInv`. -/
 theorem MInv.observed (h : MInv L E u b M) (ho : Observed M M') : MInv L E u b M' := by
@@ -102,19 +102,19 @@ theorem MInv.storeMem (h : MInv L E u b M) {c : BlockId} (h1 : b ≤ c) (h2 : c 
     MInv L E u b (VerifiedCC.Logic.storeMem M c n v) := by
   rw [storeMem_eq_setMem]
   have hb := h.lt
-  have hne : ∀ c', c' ≠ c → (VerifiedCC.Logic.setMem M c 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)).blocks c' = M.blocks c' :=
+  have hne : ∀ c', c' ≠ c → (VerifiedCC.Logic.setMem M c 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)).blocks c' = M.blocks c' :=
     fun c' e => setMem_blocks_ne e
   obtain ⟨blk, hb₁, ha, hk⟩ := h.pc
   obtain ⟨blk', hb₂, ha', hk'⟩ := h.rv
   have hc' : ∀ c', ∀ {n' al}, CellAt M c' n' al →
-      CellAt (VerifiedCC.Logic.setMem M c 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)) c' n' al := fun c' n' al hc => by
+      CellAt (VerifiedCC.Logic.setMem M c 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)) c' n' al := fun c' n' al hc => by
     by_cases e : c' = c
     · subst e; exact cellAt_setMem hc
     · exact cellAt_eqB (hne c' e) hc
   exact {
     target := h.target
     ok := h.ok.setMem (h.priv c h1 h2) _ _
-    ext := h.ext.of_ext setMem_extDefs
+    ext := h.ext.of_ext setMem_extCalls
     pc := ⟨blk, by rw [hne _ (by bomega), hb₁], ha, hk⟩
     rv := ⟨blk', by rw [hne _ (by bomega), hb₂], ha', hk'⟩
     tx := h.tx.of_blocks (hne 0 (by bomega))
@@ -128,7 +128,7 @@ theorem MInv.storeMem (h : MInv L E u b M) {c : BlockId} (h1 : b ≤ c) (h2 : c 
         cases hb₀ : M.blocks c' with
         | none => rw [setMem_none hb₀] at hb'; cases hb'
         | some blk₀ =>
-          obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb₀ 0 ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+          obtain ⟨blk'', hb'', -, hs⟩ := setMem_flags hb₀ 0 ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
           rw [hb'] at hb''; cases hb''; rw [hs]; exact h.priv _ h1' h2' blk₀ hb₀
       · exact h.priv c' h1' h2' blk (by rw [← hne c' e]; exact hb') }
 
@@ -166,7 +166,7 @@ with `MInv`, makes the call for `ch`, back with `MInv` and the blocks
 below `b + 2` as they were (`reach_putchar`). -/
 theorem reach_pcReadyM (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (hi : MInv L E u b M)
     {t : QualType} {lv : SrcPos} {pT : QualType} {lf : SrcPos} {e : Ast.Expr} (he : e.ty.ty = .int .int) {w : Int}
-    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint} (hfa : Reads fpa)
+    {ch : Char} (hch : charArg ch = BitVec.ofInt 32 w) {fpa : Footprint}
     (hP : ∀ p, WritesPre [ch] p → P (log ++ p))
     (hk : ∀ evs M', Writes [ch] evs → MInv L E u b M' → (∀ c, M'.blocks c = M.blocks c) →
       Reach (openLTS L E) (fun c => P c.2) W Q (.stmt .null K (mA u b) [] M', log ++ evs)) :
@@ -179,8 +179,8 @@ theorem reach_pcReadyM (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (hi : MIn
   have hP₀ : P log := by simpa using hP [] ⟨[], [ch], [], rfl, .nil, .inl rfl⟩
   have hok : ∃ h t' knr, ExtCallOK L E M (mA u b).unit "putchar" pcFty [e.ty.ty] [.int w] h t' knr := by
     rw [he]; exact hi.ext.callOK hd₀ rfl _
-  refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa hi.pc he (by rw [hT]; rfl)
-    (by rw [hT]; rfl) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hP₀ ?_ ?_
+  refine reach_putchar hW hL.contract hL.noret notAsm_discard hi.pc he (by rw [hT]; rfl)
+    (by rw [hT]; rfl) rfl (by rw [hT]; rfl) hok hi.ok.envClosed hi.ok.sharedResolved hP₀ ?_ ?_
   · intro sp
     rw [← hch]
     simpa using hP _ (WritesPre.call (ch := ch) (sp := sp) .nil)
@@ -189,7 +189,7 @@ theorem reach_pcReadyM (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (hi : MIn
   rw [he] at hx
   have hw := Writes.single (sp := sp) hr
   exact reach_of_rule (fun h' => only_discardV.exec h') (hP _ (WritesPre.done hw))
-    (hk _ _ hw (hi.bindExt hx) fun _ => rfl)
+    (hk _ _ hw (hi.recordExt hx) fun _ => rfl)
 end
 
 end TrackerTheorems.Revcast

@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import TrackerTheorems.Hex
+import TrackerTheorems.Math.Hex
 import TrackerTheorems.Writes
 import TrackerTheorems.Logic.PutcharCall
 import TrackerTheorems.Logic.Open
@@ -84,7 +84,7 @@ abbrev hxPcFty : FunType := .mk hxI [hxI] false true
 `int` and `unsigned`; for a qualified `t` the lvalue conversion's type
 would drop the qualifiers, C17 6.3.2.1p2, and this form is not it). -/
 abbrev hxRd (x : String) (t : QualType) (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false) t .rvalue l₂
+  .mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) false false []) t .rvalue l₂
 
 /-- `i >= 0`. -/
 abbrev hxCond (iv : String) (l : List SrcPos) : Expr :=
@@ -103,14 +103,14 @@ abbrev hxIdx (x iv : String) (l : List SrcPos) : Expr :=
 
 /-- `hex`, decayed to a pointer to its first element. -/
 abbrev hxDecay (l₁ l₂ : SrcPos) : Expr :=
-  .mk (.conv .arrayDecay (.mk (.var (.global "hex" none)) hxHex .lvalue l₁) false false) hxPCC .rvalue l₂
+  .mk (.conv .arrayDecay (.mk (.var (.global "hex" none)) hxHex .lvalue l₁) false false []) hxPCC .rvalue l₂
 
 /-- `hex[(x >> i) & 15u]`, converted to `int`: the argument of the
 loop's call of `putchar`. -/
 abbrev hxDigit (x iv : String) (l : List SrcPos) : Expr :=
   .mk (.conv .assign
     (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (hxDecay l[0]! l[1]!) (hxIdx x iv (l.drop 6)) 1 false) hxPCC
-      .rvalue l[2]!) true) hxCC .lvalue l[3]!) false false) hxC .rvalue l[4]!) false false) hxI .rvalue l[5]!
+      .rvalue l[2]!) true) hxCC .lvalue l[3]!) false false []) hxC .rvalue l[4]!) false false []) hxI .rvalue l[5]!
 
 /-- **The loop** `for (i = …; i >= 0; i -= 4) putchar(hex[(x >> i) & 15u]);`
 as the frontend leaves it after it extracts the expression first clause
@@ -163,7 +163,7 @@ theorem hexPreN_prefix (n v : Nat) {j k : Nat} (h : j ≤ k) : ∃ rest, hexPreN
 bytes, passing the decay's check for `const char[17]`, with no volatile
 bytes, byte `d < 16` the code of `hexDigit d`. -/
 def hxTable (bh : BlockId) (m : Mem) : Prop :=
-  ∃ blk, m.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ blk.volatile = [] ∧
+  ∃ blk, m.blocks bh = some blk ∧ DecayOK blk 17 1 ∧ VerifiedCC.Logic.blockVolFree blk = true ∧
     ∀ d, d < 16 → blk.contents d = .int (BitVec.ofNat 8 (hexDigit d).toNat)
 
 theorem hxTable.of_blocks {bh : BlockId} {m m' : Mem} (h : hxTable bh m) (he : m'.blocks bh = m.blocks bh) :
@@ -189,13 +189,13 @@ theorem hxBytes_digit : ∀ d, d < 16 →
 `hxBytes`**, is a table (`hxTable`); the bytes alone do not make one (a
 dead block may still hold them). -/
 theorem hxTable_of {bh : BlockId} {m : Mem} {blk : Block} (hb : m.blocks bh = some blk) (ha : blk.alive = true)
-    (hk : blk.isObject = true) (hs : blk.size = 17) (hv : blk.volatile = [])
+    (hk : blk.isObject = true) (hs : blk.size = 17) (hv : VerifiedCC.Logic.blockVolFree blk = true)
     (hc : ∀ d, d < 17 → blk.contents d = hxBytes.getD d .undef) : hxTable bh m :=
   ⟨blk, hb, ⟨ha, hk, by rw [hs]; exact Nat.le_refl _, by simp⟩, hv, fun d hd => by
     rw [hc d (by omega)]; exact (hxBytes_digit d hd).1⟩
 
 theorem decayExtent_hxHex {L : Linked} (hT : L.target = Target.x86_64_linux) (a : Act) (M : Mem) (l : SrcPos) :
-    decayExtent L a M (.mk (.var (.global "hex" none)) hxHex .lvalue l) = (17, 1) := by
+    decayExtent L a M (.mk (.var (.global "hex" none)) hxHex .lvalue l) = (0, 1) := by
   rw [decayExtent_arrayVar rfl]
   have e := arrayExtent_int (T := L.target) (P := L.prog a.unit) (k := .char) (q := { const := true }) (an := none)
     (n := 17) (sz := 1) (al := 1) (by rw [hT]; rfl) (by rw [hT]; rfl)
@@ -219,8 +219,8 @@ variable {L : Linked} {a : Act} {x iv : String} {bv bi : BlockId} {M : Mem}
   (hT : L.target = Target.x86_64_linux) (hx : HexVars L a x iv bv bi)
 include hT hx
 
-theorem hx_accessI : accessOf L.target hxI = some (.int 4 true, 4) := by rw [hT]; rfl
-theorem hx_accessU : accessOf L.target hxU = some (.int 4 false, 4) := by rw [hT]; rfl
+theorem hx_accessI : accessOf L.target (L.enums a.unit) hxI = some (.int 4 true, 4) := by rw [hT]; rfl
+theorem hx_accessU : accessOf L.target (L.enums a.unit) hxU = some (.int 4 false, 4) := by rw [hT]; rfl
 
 theorem pureVal_hxRdI {y : Int} (hc : cellVal M bi 4 true 4 = some y) (l₁ l₂ : SrcPos) :
     pureVal ⟨L, a⟩ M (hxRd iv hxI l₁ l₂) = some y := by
@@ -289,9 +289,9 @@ theorem pureVal_hxDigit {P : Program} {g : GlobalVar} {bh : BlockId} (hu : L.uni
   obtain ⟨-, hint, hlt, -⟩ := hxBytes_digit _ hd
   have hsz := hok.2.2.1
   have hrd := pureVal_globalElem (X := ⟨L, a⟩) (m := M) (sz := 1) (sb := true) (el := hxCC) (t := hxHex)
-    (pt := hxPCC) (pt' := hxPCC) (ty := hxC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false)
+    (pt := hxPCC) (pt' := hxPCC) (ty := hxC) (cat := .rvalue) (f₁ := false) (f₂ := false) (f₃ := false) (f₄ := false) (rp := []) (rp₂ := [])
     (n := 1) (sg := true) (al := 1) (l := l[0]!) (l₁ := l[1]!) (l₂ := l[2]!) (l₃ := l[3]!) (l₄ := l[4]!)
-    hu hg hgt rfl rfl rfl hres hb (by rw [decayExtent_hxHex hT]; exact hok)
+    hu hg hgt rfl rfl rfl hres hb (by rw [decayExtent_hxHex hT]; exact ⟨hok.1, hok.2.1, Nat.zero_le _, hok.2.2.2⟩)
     (pureVal_hxIdx hT hx hv hi hi32 (l.drop 6)) (by omega) (by omega) rfl (by rw [hT]; rfl)
   have hcell := cellValAt_oneByte (s := true) hb hok.1 hok.2.1 (k := (v >>> i) &&& 15) (by omega) hvol (hc _ hd)
   have e : ((((v >>> i) &&& 15 : Nat) : Int) * (1 : Nat)).toNat = (v >>> i) &&& 15 := by omega
@@ -357,11 +357,11 @@ a call may first idle any finite number of steps and then return, after
 which the loop goes on (`Reach.wait`); `hk` is not reached when the
 environment instead idles in a call for ever (each state waiting there
 allowed by `W`) or breaks its contract. -/
-theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : Act} (ha : a.unit = u)
+theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a : Act} (ha : a.unit = u) (hod : a.outDest = none)
     {x iv : String} {bv bi : BlockId} (hx : HexVars L a x iv bv bi) {n v : Nat} (hn : n ≤ 8)
     (Inv : Nat → Mem → Prop) (hinv : ∀ j M, Inv j M → HexFacts L E u bc bh bv bi n v j M)
     (hstep : ∀ j M hh t knr y, j < n → Inv j M → ExtCallOK L E M u "putchar" hxPcFty [.int .int] [.int y] hh t knr →
-      Inv (j + 1) (storeMem (M.bindExt "putchar" hh t knr) bi 4 (hexI n (j + 1))))
+      Inv (j + 1) (storeMem (M.recordExt "putchar" hh ⟨u, hxPcFty, [.int .int], [.int y]⟩) bi 4 (hexI n (j + 1))))
     {stk : List Frame} {K : Cont} {gnT gT : QualType} {lc ls ld : List SrcPos} {d e f : SrcPos} (log : List Event)
     {pre rest : List Char} (hP : ∀ p, WritesPre (pre ++ hexText (hexShifts n) v ++ rest) p → P (log ++ p))
     (hk : ∀ evs M, Writes (pre ++ hexText (hexShifts n) v) evs → Inv n M →
@@ -404,10 +404,10 @@ theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a 
     have hdig := pureVal_hxDigit hT hx hu hg hgt hL.resolveHex hf.table hf.cv hci (by omega) ld
     refine Exec.reach (exec_call1 notAsm_discard (show refBlock ⟨L, a⟩ (.global "putchar" none) = some bc
       from hL.resolvePc) hdig _ .src) hP₀ ?_
-    rintro _ ⟨fpa, hfa, rfl⟩
+    rintro _ ⟨fpa, -, rfl⟩
     have hch := (hxBytes_digit ((v >>> (4 * (n - 1 - j))) &&& 15) (Nat.lt_succ_of_le Nat.and_le_right)).2.2.2
-    refine reach_putchar hW hL.contract hL.noret notAsm_discard hfa ⟨blkc, hbc, halc, hkc⟩ rfl
-      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hf.ext.callOK hd₀ rfl _) hf.ok.envClosed hP₀ ?_ ?_
+    refine reach_putchar hW hL.contract hL.noret notAsm_discard ⟨blkc, hbc, halc, hkc⟩ rfl
+      (by rw [hT]; rfl) (by rw [hT]; rfl) rfl (by rw [hT]; rfl) (hf.ext.callOK hd₀ rfl _) hf.ok.envClosed hf.ok.sharedResolved hP₀ ?_ ?_ hod
     · intro sp
       rw [hch]
       have := hPl _ (WritesPre.call (sp := sp) (ch := hexAtN n v j) Writes.nil)
@@ -422,7 +422,7 @@ theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a 
         .extRet (some (.mk 32 rv)) ops]) := by
       have := hPl _ (WritesPre.done (Writes.single (sp := sp) hr))
       simpa only [List.append_assoc] using this
-    have hcpd : Cpd ⟨L, a⟩ (M.bindExt "putchar" hh t' knr) (.mk (.var (.local iv)) hxI .lvalue ls[0]!)
+    have hcpd : Cpd ⟨L, a⟩ (M.recordExt "putchar" hh (ExtCallOK.record hxc)) (.mk (.var (.local iv)) hxI .lvalue ls[0]!)
         (.mk (.intConst 4) hxI .rvalue ls[1]!) .sub (.signed 32) hxI .usualArith .assign bi 4 true 4
         ((4 * (n - 1 - j) : Nat) : Int) 4 ((4 * (n - 1 - j) : Nat) - 4 : Int) .int :=
       ⟨⟨.local iv, hxI, ls[0]!, rfl, hx.bi, rfl, hx.voli, hx_accessI hT hx, rfl⟩, hci, rfl, ⟨rfl, rfl⟩,

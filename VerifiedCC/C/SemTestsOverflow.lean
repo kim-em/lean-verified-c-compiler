@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsR1
 
 /-!
@@ -103,25 +104,25 @@ theorem ovf_values :
 the value is 1 (it did not fit), the store makes `i` `INT_MIN`, and the
 operands' accesses are settled when the builtin returns. -/
 theorem ovf_add_step :
-    ∃ m', Red ctxA (ovfR .add 2147483647 1 (.blk 0 0) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) intObj
+    ∃ m', Red ctxA (ovfR .add 2147483647 1 (.blk 0 0 .whole) [⟨false, 0, 4, 4, false, false, false, .plain⟩]) intObj
         (.val (.int 1) [⟨false, 0, 4, 4, true, true, false, .plain⟩]) m' ∧
-      ∃ m'', m'.Load (.int 4 true) 4 (.blk 0 0) 0 0 m'' (.int (-2147483648)) := by
+      ∃ m'', m'.Load (.int 4 true) 4 (.blk 0 0 .whole) 0 0 m'' (.int (-2147483648)) := by
   unfold ovfR
   refine ⟨_, .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
     (noConflict_first _)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
   exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
     (.int (ints := [0, 0, 0, 128]) (exposeInts _ [0, 0, 0, 128]) rfl)⟩
 
 /-- `__builtin_sub_overflow(0, 1, &u)` with `u` an `unsigned int`: it
 wraps to `UINT_MAX`, so the value is 1. -/
 theorem ovf_unsigned_step :
-    ∃ m', Red ctxA (ovfR .sub 0 1 (.blk 0 0) [] uptrTy) intObj (.val (.int 1) []) m' ∧
-      ∃ m'', m'.Load (.int 4 false) 4 (.blk 0 0) 0 0 m'' (.int 4294967295) := by
+    ∃ m', Red ctxA (ovfR .sub 0 1 (.blk 0 0 .whole) [] uptrTy) intObj (.val (.int 1) []) m' ∧
+      ∃ m'', m'.Load (.int 4 false) 4 (.blk 0 0 .whole) 0 0 m'' (.int 4294967295) := by
   unfold ovfR
   refine ⟨_, .overflow (k := .uint) (pq := uintTy) (c := .int 4 false) (al := 4) (b := 0) (off := 0) rfl rfl rfl
     (noConflict_first _)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
   exact ⟨_, .mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
     (.int (ints := [255, 255, 255, 255]) (exposeInts _ [255, 255, 255, 255]) rfl)⟩
 
@@ -129,7 +130,7 @@ theorem ovf_unsigned_step :
 
 /-- The builtin is in the slice when `*p` is a non-volatile integer
 object (`NodeInSlice`). -/
-theorem ovf_inSlice (o : OverflowOp) : NodeInSlice T (ovfN o) boolTy ∧ NodeInSlice T (ovfN o uptrTy) boolTy :=
+theorem ovf_inSlice (o : OverflowOp) : NodeInSlice T #[] (ovfN o) boolTy ∧ NodeInSlice T #[] (ovfN o uptrTy) boolTy :=
   ⟨⟨.int, intTy, rfl, rfl, rfl⟩, ⟨.uint, uintTy, rfl, rfl, rfl⟩⟩
 
 /-- The builtin unfolds to its three operands (`builtinKids`). -/
@@ -140,7 +141,7 @@ theorem ovf_unfolds (o : OverflowOp) :
 operands are unsequenced with each other, as a call's arguments are. -/
 theorem ovf_operands_conflict_ub (m m' : Mem) (r : RExpr) :
     ¬ Red ctxA (.op (ovfN .add) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 1) [⟨false, 0, 0, 4, false, false, false, .plain⟩],
-      .val (.ptr (.blk 0 4)) []]) m r m' := by
+      .val (.ptr (.blk 0 4 .whole)) []]) m r m' := by
   intro h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -152,7 +153,7 @@ evaluating the destination reads `i`, unsequenced with the increment's
 write of it. -/
 theorem ovf_dest_conflict_ub (m m' : Mem) (r : RExpr) :
     ¬ Red ctxA (.op (ovfN .add) boolTy [.val (.int 0) [⟨true, 0, 0, 4, false, false, false, .plain⟩], .val (.int 1) [],
-      .val (.ptr (.blk 1 0)) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]) m r m' := by
+      .val (.ptr (.blk 1 0 .whole)) [⟨false, 0, 0, 4, false, false, false, .plain⟩]]) m r m' := by
   intro h
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -162,7 +163,7 @@ theorem ovf_dest_conflict_ub (m m' : Mem) (r : RExpr) :
 /-- `__builtin_add_overflow(1, 2, (int *)0)` is undefined: the store has
 no object (`Mem.Store`), and the redex is in the slice. -/
 theorem ovf_null_ub (m : Mem) :
-    RedInSlice T (ovfR .add 1 2 (.addr 0)) ∧ ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.addr 0)) m r m' := by
+    RedInSlice T #[] (ovfR .add 1 2 (.addr 0)) ∧ ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.addr 0)) m r m' := by
   refine ⟨⟨by simp [RExpr.done], (ovf_inSlice .add).1⟩, ?_⟩
   rintro ⟨r, m', h⟩
   cases h with
@@ -176,7 +177,7 @@ through a pointer converted from `const int *`). -/
 def roObj : Mem := mem1 (blk0 (fixTy (fxArr (fxQ .int { const := true }) 2)) 8 4 (.object false) .unit none false)
 
 /-- Storing the result into a read-only object is undefined (C11 6.7.3p6). -/
-theorem ovf_readonly_ub : ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.blk 0 0)) roObj r m' := by
+theorem ovf_readonly_ub : ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.blk 0 0 .whole)) roObj r m' := by
   rintro ⟨r, m', h⟩
   cases h with
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
@@ -186,13 +187,13 @@ theorem ovf_readonly_ub : ¬ ∃ r m', Red ctxA (ovfR .add 1 2 (.blk 0 0)) roObj
       cases hr
       simp only [roObj, mem1, ↓reduceIte, Option.some.injEq] at hb
       subst hb
-      exact absurd hw (by decide)
+      exact absurd hw.1 (by decide)
 
 /-- A pointer to a volatile object is outside the slice: the store would
 be a volatile access, which this slice does not give its event. With the
 operands evaluated, the redex is stuck (`RedInSlice` fails), not
 undefined. -/
-theorem ovf_volatile_stuck : ¬ RedInSlice T (ovfR .add 1 2 (.blk 0 0) [] vptrTy) := by
+theorem ovf_volatile_stuck : ¬ RedInSlice T #[] (ovfR .add 1 2 (.blk 0 0 .whole) [] vptrTy) := by
   rintro ⟨-, k, pq, h, hv, -⟩
   simp only [ovfTarget, pArg, vptrTy, vintTy] at h
   cases h
@@ -204,14 +205,14 @@ theorem ovf_volatile_stuck : ¬ RedInSlice T (ovfR .add 1 2 (.blk 0 0) [] vptrTy
 value has the operands' (settled) accesses only, not its store, so the
 assignment's store does not clash with it (`WriteClash`). -/
 theorem ovf_assign_same_ok :
-    ∃ m₁, Red ctxA (ovfR .add 1 2 (.blk 0 0)) intObj (.val (.int 0) []) m₁ ∧
-      ∃ r m₂, Red ctxA (.op assignNode intTy [.loc (.blk 0 0) [], .val (.int 0) []]) m₁ r m₂ := by
+    ∃ m₁, Red ctxA (ovfR .add 1 2 (.blk 0 0 .whole)) intObj (.val (.int 0) []) m₁ ∧
+      ∃ r m₂, Red ctxA (.op assignNode intTy [.loc (.blk 0 0 .whole) [], .val (.int 0) []]) m₁ r m₂ := by
   unfold ovfR
   refine ⟨_, .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
     (noConflict_first _)
-    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl), ?_⟩
+    (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl), ?_⟩
   refine ⟨_, _, .assign rfl rfl (noConflict_nil_left _) (.mk (.blk rfl rfl rfl (by decide)
-    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl) ?_⟩
+    (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl) ?_⟩
   unfold WriteClash Touch.Same
   decide
 
@@ -219,16 +220,16 @@ theorem ovf_assign_same_ok :
 def iL : Ast.Expr := .mk (.var (.local "i")) intTy .lvalue default
 
 /-- The read of `i`. -/
-def ldR : RExpr := .op (.conv .lvalue iL false false) intTy [.loc (.blk 0 0) []]
+def ldR : RExpr := .op (.conv .lvalue iL false false []) intTy [.loc (.blk 0 0 .whole) []]
 
 def rdI : Footprint := [⟨false, 0, 0, 4, false, false, false, .plain⟩]
 
 /-- `i + __builtin_add_overflow(1, 2, &i)`, with `&i` evaluated. -/
-def bothE : RExpr := .op plusNode intTy [ldR, ovfR .add 1 2 (.blk 0 0)]
+def bothE : RExpr := .op plusNode intTy [ldR, ovfR .add 1 2 (.blk 0 0 .whole)]
 
 /-- The memory after `__builtin_add_overflow(1, 2, &i)` stores 3 into `i`. -/
 def mI3 : Mem :=
-  (intObj.commit (.blk 0 0) true).update 0
+  (intObj.commit (.blk 0 0 .whole) true).update 0
     (Mem.setBytes (blk0 (fxInts 2) 8 4 (.object true) .unit none false) 0 ((bytesOfInt 4 3).map .int))
 
 /-- **Both orders**: in `i + __builtin_add_overflow(1, 2, &i)` (with `i`
@@ -237,23 +238,23 @@ after it, giving 3 (C17 6.5.2.2p10: the call is indeterminately
 sequenced with the read, not unsequenced, so neither is undefined). -/
 theorem ovf_both_orders :
       -- The read first.
-      (Plug bothE ldR (.val (.int 0) rdI) (.op plusNode intTy [.val (.int 0) rdI, ovfR .add 1 2 (.blk 0 0)]) ∧
+      (Plug bothE ldR (.val (.int 0) rdI) (.op plusNode intTy [.val (.int 0) rdI, ovfR .add 1 2 (.blk 0 0 .whole)]) ∧
         (∃ m, Red ctxA ldR intObj (.val (.int 0) rdI) m ∧ m = intObj) ∧
-        Plug (.op plusNode intTy [.val (.int 0) rdI, ovfR .add 1 2 (.blk 0 0)]) (ovfR .add 1 2 (.blk 0 0))
+        Plug (.op plusNode intTy [.val (.int 0) rdI, ovfR .add 1 2 (.blk 0 0 .whole)]) (ovfR .add 1 2 (.blk 0 0 .whole))
           (.val (.int 0) []) (.op plusNode intTy [.val (.int 0) rdI, .val (.int 0) []]) ∧
-        Red ctxA (ovfR .add 1 2 (.blk 0 0)) intObj (.val (.int 0) []) mI3 ∧
+        Red ctxA (ovfR .add 1 2 (.blk 0 0 .whole)) intObj (.val (.int 0) []) mI3 ∧
         Red ctxA (.op plusNode intTy [.val (.int 0) rdI, .val (.int 0) []]) mI3 (.val (.int 0) (rdI ++ [])) mI3) ∧
       -- The store first.
-      (Plug bothE (ovfR .add 1 2 (.blk 0 0)) (.val (.int 0) []) (.op plusNode intTy [ldR, .val (.int 0) []]) ∧
+      (Plug bothE (ovfR .add 1 2 (.blk 0 0 .whole)) (.val (.int 0) []) (.op plusNode intTy [ldR, .val (.int 0) []]) ∧
         Plug (.op plusNode intTy [ldR, .val (.int 0) []]) ldR (.val (.int 3) rdI)
           (.op plusNode intTy [.val (.int 3) rdI, .val (.int 0) []]) ∧
         ∃ m₂, Red ctxA ldR mI3 (.val (.int 3) rdI) m₂ ∧
           Red ctxA (.op plusNode intTy [.val (.int 3) rdI, .val (.int 0) []]) m₂ (.val (.int 3) (rdI ++ [])) m₂) := by
-  have hov : Red ctxA (ovfR .add 1 2 (.blk 0 0)) intObj (.val (.int 0) []) mI3 := by
+  have hov : Red ctxA (ovfR .add 1 2 (.blk 0 0 .whole)) intObj (.val (.int 0) []) mI3 := by
     unfold ovfR
     exact .overflow (k := .int) (pq := intTy) (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl rfl
       (noConflict_first _)
-      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl rfl rfl)
+      (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl (by writable_bytes) rfl)
   refine ⟨⟨.kid (i := 0) rfl .here, ⟨_, .load (c := .int 4 true) (al := 4) rfl rfl
       (.ofLoad (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 4 rfl (Nat.dvd_refl 4) (Nat.dvd_zero 4))) rfl
         (.int (ints := [0, 0, 0, 0]) (exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)) (by simp [WriteClash]), rfl⟩,

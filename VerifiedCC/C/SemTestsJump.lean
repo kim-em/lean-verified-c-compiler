@@ -277,8 +277,8 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
     (h : Step LU E log (.expr (.val (.int 2) fp) (.switchCond sw2) k actF stk m) none s') :
     s' = .wrong ∨
       (s' = .stmt (.case 2 2 sx) (.seq [.null] (.endBlock [m.next] (.endSwitch k))) (actF.bind "y" m.next) stk
-          (m.alloc 4 4 (LU.declTy actF.unit lvy.type) [] (localKind intTy) .unit false).1 ∧
-        ∃ blk, (m.alloc 4 4 (LU.declTy actF.unit lvy.type) [] (localKind intTy) .unit false).1.blocks m.next = some blk ∧ blk.alive = true ∧ ∀ i, blk.contents i = .undef) := by
+          (m.alloc 4 4 (LU.declTy actF.unit lvy.type) (.object true) .unit false).1 ∧
+        ∃ blk, (m.alloc 4 4 (LU.declTy actF.unit lvy.type) (.object true) .unit false).1.blocks m.next = some blk ∧ blk.alive = true ∧ ∀ i, blk.contents i = .undef) := by
   cases h
   case switchV hsel hen =>
     rw [sw2_select] at hsel; cases hsel
@@ -292,9 +292,9 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
           cases hen
           have h1 : actF.localVar "y" = some lvy := rfl
           rw [h1] at hlv; cases hlv
-          have h2 : objSize LU.target (LU.comps actF.unit) lvy.type.ty = some 4 := rfl
+          have h2 : objSize LU.target (LU.comps actF.unit) (LU.enums actF.unit) lvy.type.ty = some 4 := rfl
           rw [h2] at hsz; cases hsz
-          have h3 : localAlign LU.target (LU.comps actF.unit) lvy = 4 := rfl
+          have h3 : localAlign LU.target (LU.comps actF.unit) (LU.enums actF.unit) lvy = 4 := rfl
           rw [h3]
           refine .inr ⟨rfl, ?_⟩
           simp [Mem.alloc, Mem.update]
@@ -304,14 +304,14 @@ theorem switch_enters_scope (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : Lis
   case exprStep hp hr => cases hp.val; cases hr
   case call hc => cases hc <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case atomic => cases ‹PlugRet _ _ _ _›; cases ‹AtomicStep _ _ _ _ _ _›
 
 /-- The memory after `y`'s allocation in `switch_enters_scope`. -/
-def mY (m : Mem) (L : Linked := LU) : Mem := (m.alloc 4 4 (L.declTy actF.unit lvy.type) [] (localKind intTy) .unit false).1
+def mY (m : Mem) (L : Linked := LU) : Mem := (m.alloc 4 4 (L.declTy actF.unit lvy.type) (.object true) .unit false).1
 
 /-- The jump of `switch_enters_scope` where `y` can be placed: then it
 is not also undefined. Its one step is the jump (`switchV`), not
@@ -337,14 +337,14 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
           cases hen'
           have h1 : actF.localVar "y" = some lvy := rfl
           rw [h1] at hlv; cases hlv
-          have h2 : objSize LU.target (LU.comps actF.unit) lvy.type.ty = some 4 := rfl
+          have h2 : objSize LU.target (LU.comps actF.unit) (LU.enums actF.unit) lvy.type.ty = some 4 := rfl
           rw [h2] at hsz; cases hsz
           rfl
   case switchSkip hsel => rw [sw2_select] at hsel; cases hsel
   case switchEnterUB hsel _ hno => rw [sw2_select] at hsel; cases hsel; exact absurd ⟨_, _, _, hen⟩ hno
   case switchUB hv => exact absurd rfl (hv 2)
   case exprStep hp hr => cases hp.val; cases hr
-  case exprUB => rename_i hr hp _; cases plug_val hp; simp [RedInSlice] at hr
+  case exprUB => cases plug_val ‹Plug _ _ _ _›; have hr := ‹RedInSlice _ _ _›; simp [RedInSlice] at hr
   case exprUBSome hr => cases plug_val ‹Plug _ _ _ _›; cases hr with
     | placed _ hr _ => simp [RedInSlice] at hr
     | picked _ _ _ hr _ => simp [RedInSlice] at hr
@@ -357,18 +357,19 @@ theorem switch_placed_defined (E : EnvSpec) (fp : Footprint) (k : Cont) (stk : L
   case exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases plug_val hp
   case callUB => cases plug_val ‹Plug _ _ _ _›
   case callPreUB => cases plug_val ‹Plug _ _ _ _›
-  case volUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹VolRedex _ _› id
+  case callPreCompUB => cases plug_val ‹Plug _ _ _ _›
+  case volUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹VolRedex _ _ _› id
   case stmtExprS => cases plug_val ‹Plug _ _ _ _›
   case stmtExprUB => cases plug_val ‹Plug _ _ _ _›
-  case atomicUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _› id
-  case atomicVolUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _› id
+  case atomicUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _ _› id
+  case atomicVolUB => cases plug_val ‹Plug _ _ _ _›; exact absurd ‹AtomicRedex _ _ _› id
   case atomicUBSome => cases plug_val ‹Plug _ _ _ _›; cases ‹AtomicUBSome _ _ _›
   case exprAggUB => cases plug_val ‹Plug _ _ _ _›
   case condUB hc' _ => rcases hc' with ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, h⟩ | ⟨_, _, _, _, h⟩ <;> cases h
   case call hc' => cases hc' <;> exact absurd (plug_val ‹Plug _ _ _ _›) (by simp)
   case trap => cases plug_val ‹Plug _ _ _ _›
-  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
-  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _›
+  case volRMW => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
+  case volRMWReadConflictUB => cases plug_val ‹Plug2 _ _ _ _ _ _›.plug; cases ‹VolRMW _ _ _ _ _ _ _ _›
   case volRMWUB => cases plug_val ‹Plug _ _ _ _›; exfalso; assumption
   case alloca => first | (cases plugRet_val ‹PlugRet _ _ _ _›) | (cases plug_val ‹Plug _ _ _ _›)
   case allocaUB => cases plug_val ‹Plug _ _ _ _›
@@ -424,7 +425,7 @@ unfold it, no `Red` step, no `RedUB`, and it is not in `NodeInSlice` at
 any type. -/
 theorem label_addr_stuck (X : Ctx) (f l : String) (ty : QualType) (cat : ValueCat) (loc : SrcPos) (m : Mem) :
     kidsOf (.labelAddr f l) = none ∧
-      ¬ NodeInSlice X.L.target (.labelAddr f l) ty ∧
+      ¬ NodeInSlice X.L.target (X.L.enums X.act.unit) (.labelAddr f l) ty ∧
       (¬ ∃ r m', Red X (.src (.mk (.labelAddr f l) ty cat loc)) m r m') ∧
       ¬ RedUB X (.src (.mk (.labelAddr f l) ty cat loc)) m := by
   refine ⟨rfl, fun h => by simp [NodeInSlice] at h, ?_, ?_⟩

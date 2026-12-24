@@ -84,9 +84,12 @@ has a step (`Step.exec`) to a state with `af` set and one with `af` clear
 An `Image` gives the laid-out executable, the external functions and their
 integer-argument counts (at most six in the spike), the exported
 functions, the label `envRet` of the environment's return address, the
-code range `[codeLo, codeHi)` (execute permission: a fetch span
-`[lower, upper)` may execute when `codeLo ≤ lower ≤ upper ≤ codeHi` as
-unsigned addresses, so a span that wraps around `2^64` is refused; a
+code ranges `Image.code`, a list of half-open ranges `[lo, hi)`, one per
+loaded object with `.text` (a single-image link has one, or none without
+`.text`; data may lie between two ranges; execute permission: a
+fetch span `[lower, upper)` may execute when `lo ≤ lower ≤ upper ≤ hi` for
+one range `[lo, hi)` of the list, as unsigned addresses, so a span that
+crosses from one range into another is refused, and so a span that wraps around `2^64` is refused; a
 directive whose size wraps all the way round has an empty span, which only
 `Fetch`, below, refuses), and the stack
 `[stackLo, top)` with an unmapped guard `[guardLo, stackLo)`.
@@ -129,12 +132,16 @@ The semantics assumes these facts of the image and of the initial state
 theorem about a loaded unit (`compile_correct`, `spike_correct`) takes it
 as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
 
-- **Code is not data:** no byte of `[codeLo, codeHi)` is mapped in
-  `s₀.data.dmem`, and `codeHi < 2^64`.
+- **Code is not data:** no byte of any code range `[lo, hi)` is mapped in
+  `s₀.data.dmem`, and every `hi < 2^64`.
+- **Code ranges apart** (`codeDisjoint`): of every two ranges of the
+  list, one's upper endpoint is at or below the other's lower endpoint
+  (an empty range too, so an empty range inside another is refused).
 - **Guard:** no byte of `[guardLo, stackLo)` is mapped.
 - **Stack:** every byte of `[stackLo, top)` is mapped, and `top < 2^64`.
-- **Code outside the guard and stack:** `[codeLo, codeHi)` and
-  `[guardLo, top)` are disjoint (`codeHi ≤ guardLo` or `top ≤ codeLo`), so
+- **Code outside the guard and stack:** for every code range `[lo, hi)`,
+  `hi ≤ guardLo` or `top ≤ lo` (endpoint order: an empty range inside
+  `[guardLo, top)` fails it too), so
   execute permission never covers a guard byte and no stack access is
   excused as exhaustion at an address the image maps as code.
 - **Last byte:** the byte at `2^64 - 1` is not mapped (no access wraps
@@ -204,7 +211,7 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   `envRet` is treated as every other intercepted address: it is the
   address of a stub in the code, not a sentinel outside the image.
   Twenty-third review: an intercepted address lies inside the code,
-  `codeLo ≤ pc < codeHi` (`inCode`, replacing `offStack`, which follows
+  in one of its ranges, `Image.InCode` (`inCode`, replacing `offStack`, which follows
   from it and `codeSep`: `Loaded.offStack` in `Target/Loaded.lean`). With
   only `offStack` an image could still put `envRet` (or an external) at a
   label in mapped non-executable data outside the guard and the stack:
@@ -255,7 +262,7 @@ as a hypothesis; it is also a trust assumption (`docs/TRUST.md`).
   every label the code references is a label of an `ite` or `loop` in the
   same statement, a function of the unit, or an external called, which
   has a stub; `compiles_labels`, `labels_mem_of_compile`).
-- **Canonical addresses** (`canonical`, `Canonical`): `codeHi ≤ 2^47`,
+- **Canonical addresses** (`canonical`, `Canonical`): every code range ends at most at `2^47`,
   `top ≤ 2^47` (so the guard, below `stackLo`, too), and no byte at or
   above `2^47` is mapped: the code, the stack and the data lie in the
   lower canonical half of 48-bit mode, user space. Twenty-fifth review:
@@ -311,7 +318,7 @@ Steps:
   `Directive.interp` of it is its fall-through continuation, on any span,
   data and continuations), and every
   directive at `pc` lies inside the code, its extent computed on natural
-  numbers: `codeLo ≤ pc` and `pc + size ≤ codeHi`. Kraken's step runs
+  numbers: `lo ≤ pc` and `pc + size ≤ hi` for one code range `[lo, hi)`. Kraken's step runs
   every directive at `pc` in order, each on its span `[pc, pc + size)`, so
   a zero-size instruction executes on the empty span `[pc, pc)`, which
   execute permission grants: a zero-size relative jump by `0` returns to
@@ -331,7 +338,7 @@ Steps:
   is a nonzero multiple of `2^64` (a raw image can declare a NOP of size
   `2^64`) has the empty span `[pc, pc)`, which execute permission grants,
   and its step returns to `pc`: a silent self-loop. With it (and
-  `codeHi < 2^64`) every directive at `pc` is shorter than `2^64`, so its
+  every code range ending below `2^64`) every directive at `pc` is shorter than `2^64`, so its
   span does not wrap and is the span execute permission checks. Compiled
   images satisfy it from the layout's code range (`hcode` of
   `compile_correct`). (Eleventh spike review: `exec` and `guard` required
@@ -512,8 +519,10 @@ Steps:
   recorded in the state, and it is never `fault` (`divZero_failHw`).
   A refused fetch is not among these outcomes (twenty-fourth review).
   `hwFault`, like **exec**, requires `Fetch`, which puts every directive
-  at `pc` inside the code `[codeLo, codeHi)` without wrapping, so
-  `Image.canExec` grants each of their fetches and Kraken's step never
+  at `pc` inside one code range, its extent computed on natural numbers;
+  with the loader's `Loaded.codeHi` (every code range ends below `2^64`)
+  no such directive wraps, so `Image.canExec` grants each of their
+  fetches and Kraken's step never
   yields the `noExec` fault there. At a `pc` that is not intercepted and
   whose directives are not all inside the code (a jump to mapped data,
   say), `Fetch` fails and no rule applies: the machine is stuck where it
@@ -643,7 +652,7 @@ behaviour is the same `.stuck tr`, or when the source reaches UB or an
 environment contract violation (`envBad`) after a prefix of `tr`. The
 guarantee is `EndToEnd.spike_no_stuck`: under the hypotheses of
 `spike_correct` (a successful compilation, the image laid out from its
-output with its code inside `[codeLo, codeHi)`, `Loaded I s₀`, the initial
+output with its code inside one code range, `Loaded I s₀`, the initial
 memories related), every machine behaviour is permitted by a source
 behaviour that is not `.stuck` (the source never gets stuck), so a machine
 behaviour `.stuck tr` is possible only when the source reaches UB or an
@@ -658,14 +667,20 @@ Design notes: `docs/design/LINKING.md`. A linked program is again one
 `Image`, so `X64.Step` is unchanged: only where the boundary's labels lie
 changes.
 
-**Pieces and components.** A `Piece` is one placed input section: its
+**Pieces and components.** A `Piece` is one placed input section, or
+storage the link with commons generates for a common allocation
+(`Link.commonPiecesFor`: our prefix and the foreign rest): its
 kind (`SecKind`: `.text`, `.rodata`, `.data`, `.bss`), its load address
 `base`, and its laid-out directives (`Kraken.Sized Directive`). A
 `Component` is one of our compiled units (`foreign = false`) or a foreign
 object, with its pieces and its global and weak symbol definitions
 (`SymDef`: name, weak, function or object, size, and for a foreign
 function our units may call its number of integer arguments, from its
-contract). Our units' pieces are their Kraken directives. A foreign
+contract, and its form: `regular`, with storage or code in the
+component's sections, or `common align`, a common request (`.comm`,
+`SHN_COMMON`) whose storage the linker allocates; `Link.link` reads
+every definition as regular, `Link.linkWith` resolves common requests,
+docs/design/COMMONS.md). Our units' pieces are their Kraken directives. A foreign
 piece is opaque (`opaquePiece`): the labels of its symbols, and between
 them `blank n`, an empty `byteArray` claiming `n` bytes, which Kraken runs
 as a no-op and `Fetch` refuses (no instruction): foreign code is the
@@ -674,7 +689,14 @@ intercepts it. Well-formedness enforces it (`notOpaque`, PR 10's first
 review): a foreign piece holding anything but labels and empty
 `byteArray`s does not link, so no foreign instruction, which the
 linked-image check never compares with the image, can be fetched
-(`foreign_instr`).
+(`foreign_instr`). Since a foreign piece holds no reference, a foreign
+component's `mentions` and `refs` are empty; metadata on the non-local
+names its objects name and do not define is kept apart, in
+`Component.extSyms` (default `[]`), filled by the rule of the reader that
+built the component (docs/TRUST.md, *A foreign component's external
+names*). No step reads it, and no current correctness statement uses a
+foreign component's value: it is for the planned joint statement of an
+executable with `libc.so`.
 
 **One base per section** (lane E6). `Obj.component o bases` places the
 `i`-th section of a compiled unit at `bases[i]` and drops the sections
@@ -720,10 +742,19 @@ every name a unit mentions counts, its own weak functions included,
 since a foreign definition may win: PR 18's third review); no
 object one of our units may modify (`Component.writable`: those it
 defines or declares that are not read-only, `Obj.writable`) overlaps the
-`.rodata` hull (`readOnlyObject`, lane E6): a store the source permits to
+`.rodata` range of a loaded object (`readOnlyObject`, lane E6;
+`Linked.readOnlyObjects`): a store the source permits to
 a non-`const` object (C17 6.7.3p7 (N1570's p6); a declaration and its definition have
 one type, 6.2.7p2) must not fault, so a link where such an object's
-extent meets the hull fails (`link`'s `.rodata` check; this check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
+extent meets such a range fails (`link`'s `.rodata` check; this check comes first, whatever `PT_GNU_RELRO` ranges cover the same bytes).
+The ranges are those `Linked.toImage` maps read-only, one for each
+loaded object with `.rodata` pieces (`Linked.hulls .rodata`), not one
+hull over all the pieces: when the executable and a library mapped above
+it both have `.rodata`, the executable's `.data` lies between the two
+ranges, and the objects our units may modify there pass this check
+(B(iv)a). A link of one object, every link of today's components, is
+checked against its one `.rodata` hull, if it has `.rodata`
+(`Proof.Emit.readOnlyObjects_of_const`).
 A `PT_GNU_RELRO` range alone leaves an otherwise successful link
 successful: a candidate range meeting a byte of the resolved, nonempty
 extent of such a declaration is dropped (`Linked.relroKept`,
@@ -732,15 +763,31 @@ the file (`Problem.relroDropped`). A `const`
 declaration is no entry (lowering marks it read-only, Integration A), so
 it links against foreign `.rodata`. Tests: `Target/LinkTests.lean`
 (`writable_outside_rodata`, `writable_in_rodata_rejected`,
-`writable_foreign_rodata_rejected`, `writable_foreign_unchecked`);
-mutation `link-e6-readonly-object`. The result is a `Linked` program: the
+`writable_foreign_rodata_rejected`, `writable_foreign_unchecked`,
+`two_object_writable_links`, `two_object_own_rodata_rejected`);
+mutations `link-e6-readonly-object` and `link-roobj-one-hull`. The result is a `Linked` program: the
 pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).
 
+**Loaded objects** (`Linked.imageErrors`, the loader assumption's
+`LinkLoaded.images`; not checked by `Link.link`): `Piece.image` numbers
+the loaded objects in load order (`0` the executable, then the shared
+libraries in lookup order, as `C.LinkImages` numbers images), whatever
+their addresses, so a library may lie below the executable
+(`lib_below_exe`). In address order the pieces of each object form one
+run: once a run of an object ends, no later piece is of it
+(`images_interleaved`; the linked-image check refuses a supplied linked
+model that fails it, `ImageCheck.imageRunProblems`, through
+`imageProblems` and the driver's `imageProblemsFast`,
+`image_runs_checked`; the driver today builds its model from one ELF
+file and does not yet combine an executable with its libraries). A static link,
+all of object `0`, meets it (`ImageRuns.imageErrors_of_image0`).
+
 **Well-formedness** (`Linked.wfErrors`, part of the loader assumption):
 each piece, empty or not, starts at or after the previous one's
-exclusive end, and the pieces come in section order (`SecKind.rank`:
+exclusive end, and the pieces of one loaded object (`Piece.image`) consecutive in address
+order come in section order (`SecKind.rank`:
 `.text` and `.rodata` share a rank, so their pieces may come in any
 order, interleaved too, then `.data`, `.bss`; the image check still
 refuses any non-executable section meeting the code range,
@@ -780,9 +827,11 @@ layout's labels are the definitions, the hypothesis of the asm library's
 lowering theorems) hold.
 
 **The image** (`Linked.toImage st`): `exe`; externals `externs`; exported
-`exported`; `envRet`; the code `[codeLo, codeHi)` is the `.text` hull
-(first text piece to the end of the last); `readOnly` is the `.rodata`
-hull, when there are `.rodata` pieces, and the nonempty intervals the
+`exported`; `envRet`; the code ranges are the `.text` hulls of the loaded
+objects (`Linked.hulls .text`: for each object, `Piece.image`, with text,
+its first text piece to the end of its last; one range for a single-image
+link, none for a link with no text); `readOnly` is the `.rodata` hulls
+of the objects with `.rodata` pieces, and the nonempty intervals the
 link keeps of the components' `Component.relro` (`Linked.relro`: kept
 only where they meet no other component's piece and no object our
 units may modify, `Linked.relroKept`; none for our units). The check's
@@ -884,7 +933,12 @@ it grants no execute, and each after being read as any section
 pieces placed at their anchor labels' addresses in the symbol table, every
 other part of an allocated section an opaque foreign piece labelled with
 the image's global and weak symbols in it, the declared foreign functions'
-arities, linked by `link` (well formed: no relocation modifier, an arity
+arities, and as its external names (`Component.extSyms`, whose value
+for this merged component no correctness statement uses, now or in the
+planned joint statement with `libc.so`; docs/TRUST.md, *A foreign
+component's external names*) the non-local
+symbols the image's retained relocations of allocated sections name
+outside our pieces, less its own definitions, linked by `link` (well formed: no relocation modifier, an arity
 for every foreign function our units refer to); plus every retained
 relocation in our pieces a static kind, and every one of our instructions
 read back from the image by the asm library's decoder and by `objdump`
@@ -945,10 +999,19 @@ no unit defines, in a unit that uses them (`C.usedSyms`), whatever their
 type. They carry no signature, so the interface asks nothing of an
 unused header declaration, and nothing of a used one's arity: how a call
 appears on the machine is `AbiMatch`'s. `objs`: the objects our units
-declare, no unit defines and some unit uses (as `C.InitBlock.objEnv`),
-with the size of each complete declaration and its alignment;
-`objAligns`: the alignments and element sizes of their declarations of
-no size; `vols`: the objects with a volatile part (*Volatile accesses*
+declare, no unit defines and some unit uses or retains (as
+`C.InitBlock.objEnv`), with the size `C.objSize` gives each of their
+declarations and its alignment; `objAligns`: (label, alignment) pairs,
+the alignments of their declarations to which `C.objSize` gives no
+size. A retained declaration (`C.Linked.retained`) is a common that a
+rewrite of the source made a declaration, of one of two origins: the
+statements' `srcAt` makes it a declaration of an object foreign code
+provides (`C.Linked.overrideCommons`), and its object, which no unit
+then defines, is in `objs` when `C.objSize` gives the declaration's
+type a size and has its alignment in `objAligns` when it gives none
+(`Open.objsOf`, `Open.objAlignsOf`); `srcJ` makes it a declaration of an object
+another unit defines strongly (`C.Linked.dropShadowedCommons`), and its
+object, which that unit defines, is in neither list; `vols`: the objects with a volatile part (*Volatile accesses*
 below). The open process `image L st F` records our code (`ourText`:
 our `.text` pieces), the foreign code (the foreign `.text` pieces), every
 piece's range, the foreign function symbols' addresses (`foreignFuns`),
@@ -1284,15 +1347,23 @@ is syntactic) must have an address too; the image check's contract rule
 already refuses an image without one, so this missing-address
 strengthening makes the driver accept no fewer images (an external
 always has one). The image check models a foreign function with a
-contract as a function unless the ELF type of the symbol the reader
-selected is an object's: a function's (`STT_FUNC`), none (`STT_NOTYPE`:
-an assembly label may have no type), or the rare section-backed
-`STT_COMMON`, which a gate on the kind's value would refuse (#552); an
-`STT_OBJECT` stays an object, whether
-global, weak, or a shared object's localised definition the reader keeps
-(`RawSym.obj`), and its contract is refused ("declared foreign function
-get is not a function defined outside our units", tests/link-image.sh
-`get-obj.s`, statically and in a shared object). That object-kind rule
+contract as a function only when the ELF type of the symbol the reader
+selected is a function's (`STT_FUNC`) or none (`STT_NOTYPE`, `RawSym.notype`:
+an assembly label may have no type). An object stays an object: an
+`STT_OBJECT`, or an allocated `STT_COMMON` (the ELF gABI's *Symbol
+Table* has a link editor that allocates a common symbol keep the type
+`STT_COMMON`, which the reader classifies as an object, `RawSym.obj`),
+even in an executable section (#1068), whether global, weak, or a shared
+object's localised definition the reader keeps. A symbol of any other
+type the reader keeps is not made a function either. Such a symbol's
+contract is refused ("declared foreign function
+get is not a function defined outside our units": tests/link-image.sh
+`get-obj.s` for an `STT_OBJECT`, statically and in a shared object;
+ImageTests `contract_kind_by_type` and ElfTests `common_is_object` for a
+synthetic final-image `STT_COMMON` row and another type, since in a
+probed x86-64 final link GNU ld 2.41 wrote an allocated common's output
+row as `STT_OBJECT`, also from an `STT_COMMON` input of
+`as --elf-stt-common=yes` placed in `.text` by a linker script). That object-kind rule
 is a refusal the driver did not make before C2c (C17 6.2.7p2). The ELF
 reader refuses `STT_GNU_IFUNC` symbols.
 (d) every entry of `F.objAligns` (a declaration of a linked object
@@ -1306,6 +1377,28 @@ at a misaligned address (OpenTests `decls_incomplete_aligned`,
 operands, branch targets, data words) has an address. The pieces are
 those the link placed: a link resolves every reference of a section it
 keeps, and none of a section `--gc-sections` discarded.
+(f) when the link has a split common tail (`Link.Linked.commonTails`:
+the foreign suffix `[b + o, b + s)` of a common allocation whose first
+`o` bytes are our units' object, `Link.commonTailFor`; the
+environment's storage outside the interface, which it may change
+unlisted), every interface range `[lo, hi)` ends at or before each
+tail's start or starts at or past its end (`hi ≤ tlo` or `thi ≤ lo`, for
+the tail `[tlo, thi)`): both the source extent `[a, a + n)` of an entry
+of `F.objs` and the recorded range of an object symbol the interface
+declares (`objRanges`, the symbol table's address and size, the ranges
+of `Image.visible` besides our pieces). A range may end exactly at a
+tail's start or begin exactly at its end; an empty range strictly
+inside a tail fails both inequalities and is refused, though it holds
+no byte. A symbol whose recorded size reaches into a tail is refused
+even when its source extent ends before it; and the label of an `F.objAligns`
+entry with no `F.objs` entry has an address at or past the end of every
+tail, since the C semantics gives its block a positive size
+(`C.InitBlock.objEnv`) with no checked extent, and a block starting
+there cannot reach back into a tail. A link with no common allocation
+has no tail, and (f) holds at once (OpenTests `tail_source_range`,
+`tail_recorded_range`, `tail_boundary_ok`, `tail_objAligns_only`,
+`tail_objAligns_at_end`, `tail_objAligns_at_start`,
+`tail_objAligns_two_tails`, `tail_objAligns_sized_label`).
 Every foreign function our units refer to is an
 external: `link` fails with `LinkError.noArity` on a foreign function
 our units refer to that has no arity, and `externs` holds every winning
@@ -1334,7 +1427,7 @@ addresses the loaded program occupies, from the link and the loader
 alone: for an executable the stack with the 16 bytes below it
 (`[stackLo - 16, top)`), for a shared object (`Link.Linked.profile =
 .lib`) only those 16 bytes (`[stackLo - 16, stackLo)`), the
-`.text` hull (`[codeLo, codeHi)`), our pieces of every kind and the
+`.text` hulls (`Linked.hulls .text`, one per loaded object with `.text` pieces), our pieces of every kind and the
 extent of every object of the symbol table (`ourRanges L ++ objRanges L
 fun _ => true`: wider than `Image.visible`, so it reserves the foreign
 objects no unit declares too; the half-open extents, so a symbol of
@@ -1473,41 +1566,30 @@ volatile part (`C.hasVolatile`: a
 volatile-qualified type or an array of volatile elements; members of a
 structure or union are not looked at, unlike the C semantics' byte
 masks, `C.volRanges`, and the slice has no volatile member) that a unit defines, or declares and uses,
+or declares and retains (`C.Linked.retained`: a common `srcAt` makes a
+declaration of an object foreign code provides keeps its range, as it
+keeps its symbol),
 at their labels (the symbol for external linkage, `localLabel` of the
-unit's tag otherwise), with their extents (`Open.VolExtent`): `size n`,
-the size `C.objSize` gives (an array of unknown length takes the size a
-complete declaration of the same object in any unit gives it,
-`completeSize`), or, for an array of unknown length that no declaration
-completes, `elems k`, its element size (`C.scalarSize`, as
-`C.InitBlock.objEnv` reads it; `1` for another element). The selection
+unit's tag otherwise), with their sizes (`C.objSize`: a definition and
+a used declaration have one, `C.Linked.WF`; the semantics has no object
+of incomplete array type, #1107; a retained declaration keeps the type
+of the common it was rewritten from, and, like every selected
+declaration, has an entry only when `C.objSize` gives that type a size,
+`Open.volsOf`). The selection
 does not look at storage duration; these are objects of static storage
 duration because the slice refuses `_Thread_local`. The boundary
 relation's volatile ranges (`Ctx.volRanges`, `volRangesOf` of the
-units' interface) are their extents at their labels' addresses;
-an `elems` object takes its symbol's size in the symbol table, of which
-the loader assumption (`LinkLoaded.volsFit`) asks: a positive multiple
-of `k` (the C semantics gives such an object a positive whole number of
-elements the environment chooses, so a symbol of size zero would leave
-its bytes to unmatched accesses, and an oversized or misshapen one would
-not be the object), an object symbol, and, at an address, an extent
-inside one foreign piece that is not `.text` (so neither our units'
-storage nor the stack) disjoint from every other object our units declare
-and no unit defines (`Iface.objs` at its declared size; a declaration of
-no size, volatile or not, of `Iface.objAligns` that `Iface.objs` does
-not list, at its symbol's size, which must be a positive whole number
-of the declaration's elements, `objEnv`'s requirement: a symbol of size
-zero, or of a size no number of elements has, does not give that
-declaration's extent; Codex's seventh review) and every other `elems`
-object. A `size n` object, ours or foreign, at an address `a` has
-`[a, a + n)` disjoint in the same way from those other objects, the
-declarations of no size included (`LinkLoaded.declsFit` compares only
-the extents of `Iface.objs`, so an overlapping foreign definition of an
-array of unknown length would otherwise leave ordinary accesses to it
-inside the volatile range, unmatched; Codex's sixth review of PR #142). A symbol
-the loader rejects for this need not be undefined C (an ELF symbol
-without a size, say): the image is rejected because the loader cannot
-establish the object's extent from it. It holds when the units have no
-volatile object, and the linked-image check does not check it. These are
+units' interface) are their extents at their labels' addresses. The
+loader assumption (`LinkLoaded.volsFit`) asks each one, at an address
+`a` and of size `n`, to keep `[a, a + n)` apart from the declared extent
+of every other object our units declare and no unit defines
+(`Iface.objs`): `LinkLoaded.declsFit`'s non-overlap clause, (b),
+compares only the extents of `Iface.objs` (clause (f) also reads
+recorded ranges and the placement of size-free declarations, but only
+against split common tails), so an overlapping foreign definition would otherwise leave
+ordinary accesses to it inside the volatile range, unmatched (Codex's
+sixth review of PR #142). It holds when the units have no volatile
+object, and the linked-image check does not check it. These are
 taken from the source and the link, not from the compiler.
 
 **Matching** (`Abi.AccsMatch`, through `Abi.EvMatch.mem`; since PR C2c,
@@ -1556,10 +1638,10 @@ undefined (C17 6.7.3p7 (N1570's p6), `C.RedUB.volObj`, `C.VolTouch`), so an
 unmatched target access there, which ends the matched part, is allowed
 for the storage both models track: the objects of our units with static
 storage whose type has a volatile part (here) and whose blocks record
-those bytes (`Block.volatile`). Storage the C semantics records no range
-for (a foreign unit's private static, or an object with no linked symbol
+those bits (`Block.VolatileAt` of the block's declared type). Storage
+the C semantics gives no declared type (a foreign unit's private static, or an object with no linked symbol
 of ours, docs/C-SEMANTICS.md, *Volatile accesses*) is not covered by this
-correspondence; a volatile bit-field, whose bytes the C semantics
+correspondence; a volatile bit-field, whose bits the C semantics
 records, is outside it because the intake refuses every volatile member
 (`Slice.memberOk`), whether or not the program names it. A defined
 program's C code makes the accesses the volatility check covers
@@ -1574,15 +1656,16 @@ through a non-volatile `_Atomic` lvalue of a volatile object
 (docs/C-SEMANTICS.md, *Atomics*, *Volatile*); the intake refuses atomic
 types and operations, so no accepted program makes one.
 
-Until volatile part (c)'s c-2, compiling C through the intake and the
-lowering emits no volatile access, so the tables of objects compiled
-from C are empty (an `Mx` unit with `vload`s and `vstore`s emits a
-nonempty one, as the emission tests' does), and the lowering lowers no
-global object with a volatile part (`Lower.global`; the intake's
-`Bounds.checkGlobal` refuses one, `bounds.volatile`), so for programs
-compiled from C the boundary relation has no volatile range
-(`Main.ifaceOf_vols`: `Open.volRangesOf` is empty), and every
-ordinary access is `skip`ped. Since c-1c-iii the emission proof runs
+Since volatile part (c)'s c-2c, the lowering lowers a global object
+with a volatile part of the shape `Compile.volScopeB` accepts (an
+integer, a pointer, or a fixed array of them; `Lower.global`, and the
+intake's `Bounds.checkGlobal` refuses the rest, `bounds.volatile`), so
+for programs compiled from C the boundary relation can have volatile
+ranges. The chain does not assume any are empty:
+the layout's facts about the ranges (`Main.vols_in`,
+`Main.vols_correspond`) are proved for any volatile entries of the
+units' interface, each a global the lowering admits, of its own type's
+size (`Proof.Iface.volsOf_mem`; c-2b-i). Since c-1c-iii the emission proof runs
 the source under the link's ranges (`Emit.layout`'s `vols` is
 `Open.volRangesOf`, and the boundary context is `ECtx.X`), and makes no
 assumption that they are empty: every access of an ordinary instruction
@@ -1635,9 +1718,15 @@ part (b)*, with `m4vb-vol-entry`, is historical).
   (`Open.argWindow`); an internal call creates no pending call and no
   such permission. `AbiMatch` covers stack arguments, but no aggregate
   arguments or results.
-- Linked programs: the model has no GOT, TLS, common symbols, undefined
-  weak references, and no PLT or RELRO as
-  section kinds (milestones 6 and 9; hooks in `Linked.model` and
+- Linked programs: the model has no GOT, TLS or undefined weak
+  references. `Link.link`, the opaque image checker's model, has no
+  common symbols (it reads every definition as regular). `Link.linkWith`,
+  the link with commons (docs/design/COMMONS.md) and the link the main
+  correctness statements read (`LinkedFrom`), lifts that restriction:
+  it resolves common requests as GNU ld does and places their storage
+  at the allocation it is given (our compiler still refuses common
+  definitions of its own). The model has no PLT or RELRO as section
+  kinds (milestones 6 and 9; hooks in `Linked.model` and
   `Linked.exe`). The image check still accepts what the loader makes of
   them in an eagerly bound executable or shared object (a shared
   object's `R_X86_64_JUMP_SLOT` fields on the pages `PT_GNU_RELRO` protects, docs/TRUST.md,

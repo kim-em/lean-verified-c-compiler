@@ -77,20 +77,22 @@ variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ
 
 /-- The typing of an overflow-checking builtin, at either flag: no
 floating node. -/
-theorem ovf_node {fl : Bool} {o : OverflowOp} {args : Array Ast.Expr} {nm : String} {fe : Bool} {ty : QualType}
-    {ks : List C.RExpr} (ht : TRAt Y fl (.op (.builtin (.overflow o) args nm fe) ty ks)) :
-    Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl = true :=
-  (tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl)).resolve_left fun h => by simp [Typed.fltNode] at h
+theorem ovf_node {vo : Bool} {fl : Bool} {o : OverflowOp} {args : Array Ast.Expr} {nm : String} {fe : Bool} {ty : QualType}
+    {ks : List C.RExpr} (ht : TRAt Y fl vo (.op (.builtin (.overflow o) args nm fe) ty ks)) :
+    Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo = true := by
+  obtain ⟨⟨c, l, hs⟩, -⟩ := tr_op ht
+  exact node'_builtin hs
 
 /-- **The tail of an overflow-checking builtin**: a `set`, or the store. -/
-theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y : Int} {q : C.Ptr}
+theorem ovf_tail {fl vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : Array Ast.Expr} {ty : QualType} {x y : Int} {q : C.Ptr}
     {f₁ f₂ f₃ : C.Footprint} {n n₀ : Nat} {wa : Bits} {sa : Bool} {wb : Bits} {sb : Bool}
     {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)} {ep : Expr .ptr} {k : IntKind} {pq : QualType}
     {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr} {i : Nat} {s : St} {rest : List St}
-    (henv : NodeEnv X G L a m) (hnis : C.NodeInSlice L.target (.builtin (.overflow o) args nm fe) ty)
-    (hty : Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl = true)
+    (henv : NodeEnv X G L a (.op (.builtin (.overflow o) args nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) m)
+    (hnis : C.NodeInSlice L.target (L.enums a.unit) (.builtin (.overflow o) args nm fe) ty)
+    (hty : Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo = true)
     (hk : C.ovfTarget args.toList = some (k, pq)) (hs : styOf? X.T pq.ty fl = some (.int wk sk))
-    (hal : C.alignOf X.T pq.ty = some al) (hot : OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i)
+    (hal : C.alignOf X.T X.P.enums pq.ty = some al) (hot : OvfTail G ρ o x y q n n₀ ea eb ep wk sk es i)
     (hc : s :: rest = Overflow.setsFrom (n₀ + i) (es.drop i) ++
       [.instr (.store ep (.temp (⟨n₀ + Overflow.rkOff o⟩ : Temp (.int wk sk))) al)]) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
@@ -155,8 +157,8 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
         simp only [Typed.node', Bool.and_eq_true, Typed.ovfTargetOk, hk, beq_iff_eq] at hty
         exact ⟨_, hty.1.2⟩
     rw [styOf?_slice_fl fl hτ, hT] at hs
-    rw [hT] at hal
-    obtain ⟨c, hacc', hcr⟩ := slice_access henv.T hτ hs hal hacc
+    rw [hT, ← henv.enums] at hal
+    obtain ⟨c, hacc', hcr⟩ := access_chunkR henv.T hs hal hacc
     have hsk : styOf? L.target (.int k) = some (.int wk sk) := by rw [← hpk]; exact hs
     have hv : ovfVal o x y wk sk (Overflow.rkOff o) = C.convInt L.target k (C.ovfOp o x y) := by
       rw [← convTo_convInt hsk hkb]; exact ovfVal_store o x y wk sk hot.fx hot.fy
@@ -167,7 +169,7 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
     have h10 : ρ ⟨.int .b8 false, ⟨n₀ + (Overflow.rkOff o + 3)⟩⟩ = .int (ovfVal o x y wk sk (Overflow.rkOff o + 3)) :=
       hot.done.get _ (by unfold ovfLen; omega) _ (by simp [ovfTy])
     rw [ovfVal_flag o x y wk sk hot.fx hot.fy] at h10
-    have hin : C.RedInSlice L.target
+    have hin : C.RedInSlice L.target (L.enums a.unit)
         (.op (.builtin (.overflow o) ⟨al₀⟩ nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) :=
       ⟨fun k hk => by simp only [List.mem_cons, List.not_mem_nil, or_false] at hk; rcases hk with rfl | rfl | rfl <;> rfl,
         ⟨_, _, hk, hvol, hacc⟩⟩
@@ -194,7 +196,10 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
             | overflow _ _ _ hnc' _ => exact hnc hnc'
             | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
             | _ => simp_all
-    · refine Wrongs.of_nored hin ?_
+    · by_cases hu : C.RedUB ⟨L, a⟩
+          (.op (.builtin (.overflow o) ⟨al₀⟩ nm fe) ty [.val (.int x) f₁, .val (.int y) f₂, .val (.ptr q) f₃]) m
+      · exact Wrongs.of_ub hu
+      refine Wrongs.of_nored hin ?_
       rintro ⟨r', m'', hr⟩
       cases hr with
       | overflow hk₂ _ hacc'' _ hst' =>
@@ -204,21 +209,24 @@ theorem ovf_tail {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {args : 
         have hacc₂ := hacc'.symm.trans hacc''
         simp only [Option.some.injEq, Prod.mk.injEq] at hacc₂
         obtain ⟨rfl, rfl⟩ := hacc₂
-        exact h.2 ⟨_, _, .store hot.vp h7 (hcr.store_iff.1 hst') (henv.novol.hit _ _ _)⟩
+        exact h.2 ⟨_, _, .store hot.vp h7 (hcr.store_iff.1 hst')
+          (hcr.size ▸ henv.volAcc.here (.scalar (e := al₀[2]?.bind C.addrObj) (by simp [C.accessed, hk]) hvol hacc'
+            (resolve_of_store hst') hin) hu)⟩
       | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
       | _ => simp_all
 
 /-- **The start of an overflow-checking builtin**: C catches up on the
 operands, then the tail with no `set` run. -/
-theorem ovf_start {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a₂ a₃ : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat}
+theorem ovf_start {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a₂ a₃ : Ast.Expr} {ty : QualType} {ks : List C.RExpr} {n n₁ : Nat}
     {wa : Bits} {sa : Bool} {wb : Bits} {sb : Bool} {ea : Expr (.int wa sa)} {eb : Expr (.int wb sb)}
     {ep : Expr .ptr} {k : IntKind} {pq : QualType} {wk : Bits} {sk : Bool} {al : Nat} {es : List AExpr}
     {s : St} {rest : List St}
-    (henv : NodeEnv X G L a m) (hg : GR L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
+    (henv : NodeEnv X G L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks) m)
+    (hg : GR L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
+    (ht : TRAt Y fl vo (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty ks))
     (hk : C.ovfTarget [a₁, a₂, a₃] = some (k, pq))
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.int wa sa, ea⟩, ⟨.int wb sb, eb⟩, ⟨.ptr, ep⟩] n₁)
-    (hs : styOf? X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T pq.ty = some al)
+    (hs : styOf? X.T pq.ty fl = some (.int wk sk)) (hal : C.alignOf X.T X.P.enums pq.ty = some al)
     (hes : Overflow.sets o ea eb wk sk n₁ = some es)
     (hc : s :: rest = Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
@@ -248,7 +256,8 @@ theorem ovf_start {fl : Bool} {nm : String} {fe : Bool} {o : OverflowOp} {a₁ a
           va := h₁.1, vb := h₂.1, vp := h₃.1
           fx := in64_of_fits h₁.2.fits, fy := in64_of_fits h₂.2.fits
           done := fun j hj => absurd hj (Nat.not_lt_zero _) }
-      obtain ⟨hS, hW⟩ := ovf_tail henv hnis (ovf_node ht) hk hs hal hot (by rw [Nat.add_zero, List.drop_zero]; exact hc)
+      obtain ⟨hS, hW⟩ := ovf_tail (henv.star hst) hnis (ovf_node ht) hk hs hal hot
+        (by rw [Nat.add_zero, List.drop_zero]; exact hc)
       exact ⟨fun ρ' m' s' h => (hS ρ' m' s' h).pre hst, fun h => (hW h).pre hst⟩
     · have hw : Wrongs L a (.op (.builtin (.overflow o) ⟨[a₁, a₂, a₃]⟩ nm fe) ty
           [.val w₁ g₁, .val w₂ g₂, .val w₃ g₃]) m := by
@@ -267,7 +276,7 @@ end
 
 /-- **The own code of the overflow-checking builtins**, at either flag. -/
 theorem ovf_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => OvfHeadAt X G ρ m fl) := by
-  intro L a X G Y ρ m k n s rest r n' henv hg ht hh
+  intro vo L a X G Y ρ m k n s rest r n' henv hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start hk hargs hs hal hes => exact ovf_start henv hg ht hk hargs hs hal hes hc

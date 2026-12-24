@@ -58,7 +58,7 @@ theorem Dge (h : PS m bd bl D P nv pl un t) : m.next + 5 ≤ D := by
 /-- **A letter written.** -/
 theorem put (h : PS m bd bl D P nv pl un t) (htl : t.length < 16) {c : Char} (hc : c.toNat < 128) :
     PS m bd bl D (setMem (storeMem P (m.next + 2) 4 ((t.length : Int) + 1)) bd t.length
-      ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.Spike.AByte.int)) nv pl un (t ++ [c]) := by
+      ((bytesOfInt 1 (c.toNat : Int)).map VerifiedCC.C.AByte.int)) nv pl un (t ++ [c]) := by
   obtain ⟨mc, E, F, M, hf, hD, hv⟩ := h
   refine ⟨_, _, _, _, (hf.storeL (c := m.next + 2) (by bomega) (by bomega) 4 _).write _ _, ?_, hv.put htl hc⟩
   rw [setMem_next, storeMem_next, hD]
@@ -130,7 +130,7 @@ theorem idx_place {p : Int} (hv : RV b bd bl P nv p un t) (w : Int) (l₁ l₂ :
     allSub_conv (va_rdVar (b := b + 3) (by simp [refBlock, hA.place]) (storeMem_blocks_ne (by bomega)))
       (allSub_var va_var),
     allSub_conv (la_rdVar (b := b + 3) (by simp [refBlock, hA.place]) (by bomega))
-      (allSub_var (la_other fun _ _ _ _ _ _ h => by cases h))⟩
+      (allSub_var (la_other fun _ _ _ _ _ _ _ h => by cases h))⟩
 
 /-- The index `place + k`. -/
 theorem idx_placeK {p : Int} (hv : RV b bd bl P nv p un t) {k : Int} (hk : FitsSigned 32 (p + k)) (w : Int)
@@ -141,8 +141,8 @@ theorem idx_placeK {p : Int} (hv : RV b bd bl P nv p un t) {k : Int} (hk : FitsS
   obtain ⟨-, hag, hla⟩ := idx_place hT hA hv w l[0]! l[1]!
   exact ⟨pv_placeK hT hA hv.place hk l,
     allSub_arith (va_arith (hag _ .refl) va_const) hag (allSub_const va_const),
-    allSub_arith (la_other fun _ _ _ _ _ _ h => by cases h) hla
-      (allSub_const (la_other fun _ _ _ _ _ _ h => by cases h))⟩
+    allSub_arith (la_other fun _ _ _ _ _ _ _ h => by cases h) hla
+      (allSub_const (la_other fun _ _ _ _ _ _ _ h => by cases h))⟩
 end
 
 section

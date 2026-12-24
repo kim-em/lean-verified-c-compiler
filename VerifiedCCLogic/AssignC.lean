@@ -32,7 +32,7 @@ condition `rhs`, into cell `b`, read with chunk `.int n s` and
 alignment `al`. -/
 structure AsgCnd (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b n : Nat) (s : Bool) (al : Nat) (v : Int) : Prop where
   var : ∃ r t l, lhs = .mk (.var r) t .lvalue l ∧ refBlock X r = some b ∧ intTy t = true ∧ declVol X r = false ∧
-    accessOf X.L.target t = some (.int n s, al)
+    accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)
   cell : CellAt m b n al
   val : condVal X m rhs = some v
 
@@ -85,18 +85,18 @@ theorem AsgCnd.red_val (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {kl k
     | (simp [Ast.Expr.ty, htk] at *; done)
     | (cases hl; done)
     | skip
-  have hacc := ‹accessOf X.L.target (Expr.mk _ t _ _).ty = some _›
+  have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
   have hst := ‹m.Store _ _ _ _ _ _ _›
   simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at hacc
   obtain ⟨rfl, rfl⟩ := hacc
   obtain ⟨b'', hb'', hkl⟩ := hl.var_done (by simp [RExpr.done])
   rw [hb] at hb''; cases hb''; cases hkl
-  obtain ⟨x, f₂, hx, hf, hkr⟩ := hr.done_val (by simp [RExpr.done])
+  obtain ⟨x, f₂, hx, hf, hkr⟩ := hr.done_val (by simp [RExpr.done]) (by simp [hv])
   cases hkr
   rw [hv] at hx; cases hx
   obtain ⟨rfl, rfl, rfl⟩ := store_cell_inv hcell hst
   refine ⟨rfl, rfl, ?_, ?_⟩
-  · simp [asgTouch, Chunk.size]
+  · simp [asgTouch, Chunk.size, MemberRepr, memberPath, touchKindAt, rootedLv]
   · simpa using hf
 
 /-- **The steps of the node**: the store, made or deferred. -/
@@ -120,8 +120,8 @@ theorem AsgCnd.red_node (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {kl 
         rw [hb] at hb₁; have hbe := Option.some.inj hb₁; subst hbe
         simp [storeMem, hb, Mem.update] at hb₂
         subst hb₂
-        have hlen : ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int).length = n := by simp [bytesOfInt]
-        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.Spike.AByte.int)
+        have hlen : ((bytesOfInt n v).map VerifiedCC.C.AByte.int).length = n := by simp [bytesOfInt]
+        have := getBytes_setBytes blk ((bytesOfInt n v).map VerifiedCC.C.AByte.int)
         rw [hlen] at this
         simp [asgPend, this, rmwNode]
       · obtain ⟨blk, hb, hok⟩ := h.cell
@@ -147,7 +147,7 @@ theorem AsgCnd.red_exists (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {k
   obtain ⟨ik, htk, hkb, htv⟩ := intTy_ty hit
   obtain ⟨b', hb', rfl⟩ := hl.var_done hdl
   rw [hb] at hb'; cases hb'
-  obtain ⟨x, f₂, hx, hf, rfl⟩ := hr.done_val hdr
+  obtain ⟨x, f₂, hx, hf, rfl⟩ := hr.done_val hdr (by simp [h.val])
   exact ⟨_, _, .assign (by simpa [Ast.Expr.ty] using htv) (by simpa [Ast.Expr.ty] using ha)
     (noConflict_reads (by simp [reads_nil, hf])) (store_cell hc x) (not_writeClash_reads (by simpa using hf) _)⟩
 
@@ -174,7 +174,7 @@ theorem AsgCnd.not_redUB (h : AsgCnd X m lhs rhs b n s al v) {ty : QualType} {kl
     subst hbe
     obtain ⟨blk, hbk, hok⟩ := hcell
     rw [hbk] at hb₁; cases hb₁
-    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2 hvt
+    exact not_volTouch (by simpa using namedObj_var hdv) hok.2.2.2.2.2.2.1 hvt
   | volCplxStore hvol => simp [Ast.Expr.ty, htv] at hvol
   | nullptrAccess hn =>
     rcases hl.var_cases with rfl | ⟨_, _, rfl⟩ <;> cases kr <;> simp [NullptrRedex, Ast.Expr.ty, htk] at hn
@@ -217,7 +217,7 @@ theorem AsgCnd.inert_node (h : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v) {ty : Qua
       cases he
       simp [AggNodeIn, Ast.Expr.ty, htk] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := h.not_redUB hl hr
     slice := fun hs => h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp)) h.cell }
@@ -241,7 +241,7 @@ theorem AsgCnd.inert_pend (h : AsgCnd ⟨L, a⟩ m lhs rhs b n s al v) {fp : Foo
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu

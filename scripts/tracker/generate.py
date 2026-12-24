@@ -23,6 +23,7 @@ import hashlib
 import html
 import importlib.util
 import json
+import math
 import os
 import re
 import shlex
@@ -34,6 +35,7 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I omits it
 import tomlsubset  # noqa: E402
 import theoremrows  # noqa: E402
+import externalrows  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -51,8 +53,9 @@ RUN_LEVELS = ["-O0", "-O1", "-O2", "-O3"]
 MAX_SHOWN_DIAGS = 50
 STATIC = ["chota.min.css", "style.css", "tracker.css", "LICENSE-chota.txt", "banner.webp"]
 # An identifier in quotes, in a diagnostic: masked when reasons are
-# grouped, so that "the function 'f' has a variadic definition" and "the
-# function 'g' has a variadic definition" are one reason. Quoted types ('pointer to const char')
+# grouped, so that "the function 'f' is a variadic definition without a
+# prototype" and "the function 'g' is a variadic definition without a
+# prototype" are one reason. Quoted types ('pointer to const char')
 # contain spaces and are kept.
 # The quoted parts of a diagnostic ('pointer to const char'), paired from
 # the left.
@@ -333,7 +336,8 @@ def bench_key(b):
         return None  # a driver name that selects another mode (clang-cl, clang++)
     if comp == "clang" and not clang_config_ruled_out(b, cflags):
         return None
-    if comp == "clang" and not set(bench_run().UNSET_ENV) <= set(b.get("protocol", {}).get("unset_env") or []):
+    ue = b.get("protocol", {}).get("unset_env") if isinstance(b.get("protocol"), dict) else None
+    if comp == "clang" and not (isinstance(ue, list) and set(bench_run().UNSET_ENV) <= {v for v in ue if isinstance(v, str)}):
         return None  # CCC_OVERRIDE_OPTIONS, or CL mode's CL and _CL_, may have rewritten the recorded flags
     opt, _ = split_flags(cflags)
     level = {"-O": "-O1"}.get(opt, opt) if opt else "-O0"
@@ -349,16 +353,30 @@ def load_bench(paths):
     for path in paths:
         with open(path, encoding="utf-8") as f:
             b = json.load(f)
+        try:
+            # Text the page cannot be written in (a lone surrogate, from an
+            # escape): a defined error, not one when the page is written.
+            json.dumps(b, ensure_ascii=False).encode("utf-8")
+        except UnicodeEncodeError as e:
+            raise DataError(f"{path}: text that is not UTF-8 ({e.reason})")
         if not isinstance(b, dict) or b.get("schema") != BENCH_SCHEMA:
             raise DataError(f"{path}: not a {BENCH_SCHEMA} file")
         key = bench_key(b)
         if key is None:
             continue
         b["_file"] = os.path.basename(path)
+        b["_path"] = path
         slot = out.setdefault(key, {"runtime": [], "size": []})
         slot["size"].append(b)
         if not b.get("protocol", {}).get("size_only"):
             slot["runtime"].append(b)
+    # Files of one name from different directories are named by the path
+    # given, so the pages can tell them apart.
+    files = [b for slot in out.values() for b in slot["size"]]
+    names = [b["_file"] for b in files]
+    for b in files:
+        if names.count(b["_file"]) > 1:
+            b["_file"] = b["_path"]
     return out
 
 
@@ -431,13 +449,50 @@ def repo_inputs():
     return _REPO_INPUTS
 
 
+def workload_suite(workload):
+    """WORKLOAD's suite in bench/run.py's table (the recipe's, not a results
+    file's label), or None."""
+    return next((w["suite"] for w in bench_run().WORKLOADS if w["name"] == workload), None)
+
+
+def workload_repo_inputs(workload):
+    """The repository inputs (REPO_INPUTS) that WORKLOAD's build and run
+    read, as far as bench/run.py's table says: its repository sources and
+    arguments, the REPO_INPUTS in a repository include directory of it, and
+    the headers among them in the directory of one of its repository
+    sources (which that source can include as "...") and the REPO_INPUTS
+    beside a repository argument. Every REPO_INPUT for a name the table does not have,
+    so that an unknown workload is never compared on fewer fingerprints."""
+    ws = [w for w in bench_run().WORKLOADS if w["name"] == workload]
+    if not ws:
+        return repo_inputs()
+    return bench_run().compared_inputs(bench_run().target_mode(ws[0]))
+
+
+# The options that add a directory or file to the preprocessor's search,
+# through which a build can read repository files the workload table does
+# not name (C17 6.10.2).
+INCLUDE_OPTS = re.compile(r"-(?:I|iquote|isystem|idirafter|include|imacros|iprefix|iwithprefix|iwithprefixbefore)")
+
+
+def pair_repo_inputs(a, b, workload):
+    """The repository inputs whose fingerprints results files A and B must
+    both record, and agree on, for WORKLOAD: the workload's
+    (workload_repo_inputs), or all of them when a file's flags add an
+    include directory or file (which may be in the repository)."""
+    flags = [f for x in (a, b) for k in ("cflags", "ldflags") for f in (x.get(k) or []) if isinstance(f, str)]
+    if any(INCLUDE_OPTS.match(f) for f in flags):
+        return repo_inputs()
+    return workload_repo_inputs(workload)
+
+
 def pair_problem(bench, new_key, base_key, workload, timed):
     """Why WORKLOAD's measurement under NEW_KEY cannot be compared with
     BASE_KEY's (None if it can): both files must be of one protocol
     version, with the same inputs, the same flags apart from the -O level,
     the same build of the workload, and the same recorded OS and C library
-    release; a runtime also needs target mode, the same arguments and the
-    same recorded host."""
+    release; a runtime also needs target mode, the same arguments, the
+    same standard input (and the table's) and the same recorded host."""
     kind = "runtime" if timed else "size"
     a, b = bench_file(bench, new_key, kind, workload), bench_file(bench, base_key, kind, workload)
     if not a and not b:
@@ -451,24 +506,32 @@ def pair_problem(bench, new_key, base_key, workload, timed):
     pa, pb = a.get("protocol", {}), b.get("protocol", {})
     if pa.get("version") is None or pa.get("version") != pb.get("version"):
         return "different protocol versions"
+    if any(isinstance(f, str) and (INCLUDE_OPTS.match(f) or re.match(r"-[Ll]|-Wl,", f))
+           for x in (a, b) for k in ("cflags", "ldflags") if isinstance(x.get(k), list) for f in x[k]):
+        # The files such a flag selects are not recorded, so whether both
+        # builds read the same ones cannot be established (C17 6.10.2).
+        return "include or library search flags (the files they select are not recorded)"
     ia, ib = pa.get("inputs"), pb.get("inputs")
     if not isinstance(ia, dict) or not isinstance(ib, dict) \
             or not isinstance(ia.get("repo"), dict) or not isinstance(ib.get("repo"), dict):
         return "inputs not recorded"  # the manifest's and the repository inputs' fingerprints
-    missing = [k for k in repo_inputs() for x in (ia, ib) if not re.fullmatch(r"[0-9a-f]{64}", str(x["repo"].get(k)))]
+    need = pair_repo_inputs(a, b, workload)
+    missing = [k for k in need for x in (ia, ib)
+               if not re.fullmatch(r"[0-9a-f]{64}", str(x["repo"].get(k)))]
     if missing:
         return "inputs not recorded (no fingerprint of " + ", ".join(sorted(set(missing))) + ")"
     if not all(re.fullmatch(r"[0-9a-f]{64}", str(x.get("manifest_sha256"))) for x in (ia, ib)):
         return "inputs not recorded (no fingerprint of tests/MANIFEST)"
     if ia.get("manifest_sha256") != ib.get("manifest_sha256"):
         return "different inputs (re-measure the baselines with the same tests/MANIFEST)"
-    if ia != ib:
-        ra, rb = ia.get("repo"), ib.get("repo")
-        if isinstance(ra, dict) and isinstance(rb, dict) and set(ia) == set(ib) == {"manifest_sha256", "repo"}:
-            diff = sorted(k for k in set(ra) | set(rb) if ra.get(k) != rb.get(k))
-            return ("different repository inputs (re-measure with the same "
-                    + ", ".join(str(k) for k in diff) + ")")
+    # Both presence and equality only for the repository inputs the
+    # workload reads: a fingerprint of an input it does not read neither
+    # stops nor allows the comparison.
+    if set(ia) != set(ib) or any(ia[k] != ib[k] for k in ia if k not in ("manifest_sha256", "repo")):
         return "different inputs"
+    diff = sorted(k for k in need if ia["repo"][k] != ib["repo"][k])
+    if diff:
+        return "different repository inputs (re-measure with the same " + ", ".join(diff) + ")"
     if any(not isinstance(x.get(k), list) for x in (a, b) for k in ("cflags", "ldflags")):
         return "flags not recorded"
     if other_flags(a) != other_flags(b):
@@ -486,6 +549,17 @@ def pair_problem(bench, new_key, base_key, workload, timed):
         return "different builds or arguments"
     if timed and (not isinstance(wa.get("args"), list) or wa.get("args") != wb.get("args")):
         return "different builds or arguments"
+    # The standard input (bench/run.py's workload `stdin`: a repository
+    # file, fingerprinted with the workload's inputs, and its repeat count):
+    # a runtime needs the same on both sides, and the one the current table
+    # gives, when it gives one (a file from before the field has none).
+    if timed and (wa.get("stdin") != wb.get("stdin") or wa.get("stdin") != recipe_stdin(workload)):
+        return "different standard input"
+    if timed and workload_suite(workload) == "Lua" and not all(
+            isinstance(x.get("protocol", {}).get("unset_env"), list)
+            and set(bench_run().RUN_UNSET_ENV) <= {v for v in x["protocol"]["unset_env"] if isinstance(v, str)}
+            for x in (a, b)):
+        return "Lua's startup code (LUA_INIT) not recorded as removed"
     return None
 
 
@@ -516,6 +590,117 @@ def provenance(b):
     return (f"protocol {p.get('version')}, {p.get('mode')} mode"
             + (", sizes only" if p.get("size_only") else "")
             + f", {h.get('cpu_model')}, {h.get('os')}, {b.get('date')}")
+
+
+# compare.py's NOISY_SPREAD: a workload whose relative spread exceeds it
+# in a results file is noisy, and that file is not protocol-grade for it
+# (docs/BENCHMARKS.md, Variance).
+NOISY_SPREAD = 0.05
+# The anchor of the program page's list of the results files it reads.
+PROGRAM_FILES_ID = "results-files"
+
+
+def ratio_grade(bench, new_key, base_key, workload, timed):
+    """Why the ratio of WORKLOAD's measurements under NEW_KEY and BASE_KEY
+    is not protocol-grade: a file that does not record GCC's search-path
+    variables removed (bench/run.py SEARCH_UNSET_ENV: they change the
+    headers and libraries a build reads); and, for a runtime, a file whose
+    host was not quiet (grade_problem) or with a noisy runtime of any
+    workload (a protocol-grade result has none: docs/BENCHMARKS.md,
+    Variance; a size does not depend on the host's load); [] if none."""
+    out = []
+    for k in (new_key, base_key):
+        f = bench_file(bench, k, "runtime" if timed else "size", workload)
+        if f is None:
+            continue
+        # A size does not depend on the host's load, but one measured on a
+        # host recorded as not the pinned machine is not protocol-grade.
+        g = grade_problem(f) if timed else host_note_problem(f)
+        if g:
+            out.append(f"{' '.join(k)}: {g}")
+        ue = (f.get("protocol") or {}).get("unset_env") if isinstance(f.get("protocol"), dict) else None
+        if not (isinstance(ue, list) and set(bench_run().SEARCH_UNSET_ENV) <= {v for v in ue if isinstance(v, str)}):
+            # (a file of an older bench/run.py: its builds may have read
+            # headers or libraries through CPATH and the like)
+            out.append(f"{' '.join(k)}: compiler search-path environment not recorded as removed")
+        if not timed:
+            continue
+        for wn in sorted(f.get("workloads") or {}, key=lambda n: (n != workload, n)):
+            m = measured(f, wn)
+            if m is None:
+                continue
+            rt = m.get("runtime")
+            sp = as_float(rt.get("rel_spread")) if isinstance(rt, dict) else None
+            if sp is None or sp < 0:
+                # ((max - min) / median is never negative: a negative one
+                # is no evidence of a quiet run.)
+                out.append(f"{' '.join(k)}: no spread recorded for {wn}" if sp is None
+                           else f"{' '.join(k)}: an invalid spread recorded for {wn} ({sp:g})")
+            elif sp > NOISY_SPREAD:
+                out.append(f"{' '.join(k)}: noisy {'' if wn == workload else wn + ' '}"
+                           f"(spread {sp:.1%}, limit {NOISY_SPREAD:.0%})")
+    return out
+
+
+def grade_mark(reasons, anchor):
+    """The † after a ratio that is not protocol-grade (REASONS, its title),
+    linking ANCHOR, the list of the files read; "" for none."""
+    if not reasons:
+        return ""
+    return f'<sup title="not protocol-grade: {esc("; ".join(reasons))}"><a href="#{anchor}">†</a></sup>'
+
+
+def as_float(x):
+    """X as a finite float, if it is a number one holds (not a bool, NaN, an
+    infinity, or an integer too large: no overflow); else None."""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    try:
+        v = float(x)
+    except OverflowError:
+        return None
+    return v if math.isfinite(v) else None
+
+
+def host_note_problem(b):
+    """Why results file B's host is not the pinned machine by its own
+    record (host.note, bench/run-all.sh's --host-note), or None."""
+    h = b.get("host")
+    note = h.get("note") if isinstance(h, dict) else None
+    if note is None:
+        return None
+    return f"measured on {note}" if isinstance(note, str) else "a host note that is not text"
+
+
+def grade_problem(b):
+    """Why results file B is not protocol-grade as to its host: a host it
+    records as not the pinned machine (host_note_problem), and its
+    recorded load averages (bench/run.py idle_problem); or None."""
+    h = b.get("host")
+    why = bench_run().idle_problem(h) if isinstance(h, dict) else "host not recorded"
+    on = host_note_problem(b)
+    if on:
+        why = f"{on}; {why}" if why else on
+    return why
+
+
+def origin_html(b, repo):
+    """Where results file B comes from (bench/run.py's `source`: the
+    measured checkout's commit and the workflow run, docs/TRACKER.md,
+    *Benchmark results*), when, and whether its host was quiet."""
+    src = b.get("source") if isinstance(b.get("source"), dict) else {}
+    c, run = src.get("commit"), src.get("run")
+    at = (a_href(f"{repo}/commit/{c}", f"<code>{esc(c[:12])}</code>") if isinstance(c, str) and SHA.fullmatch(c)
+          else "a commit not recorded")
+    if src.get("clean") is False:
+        at += " (with local changes)"
+    where = (", " + a_href(run, "its workflow run") if isinstance(run, str)
+             and re.fullmatch(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/actions/runs/[0-9]+", run)
+             else "")
+    g = grade_problem(b)
+    return (f"measured {esc(b.get('date'))} at {at}{where}; "
+            + ("its host quiet (protocol-grade as to the idle rule)" if g is None
+               else f"<strong>not protocol-grade</strong>: {esc(g)}"))
 
 
 # --- Analysis ------------------------------------------------------------
@@ -812,9 +997,142 @@ def ctime(p, comp, level):
     return r.get("compile_seconds") if r and r.get("status") == "ok" else None
 
 
+def shown_workloads(p):
+    """The workloads whose results a row shows: its own build's (`bench`),
+    or else the bench-sized builds of its source (`bench_sized`,
+    load_bench_sized), whose ratios are labelled with what sizes them
+    (defines, arguments, standard input)."""
+    return list(p.get("bench") or p.get("bench_sized") or [])
+
+
 def bench_workload(p):
-    b = p.get("bench") or []
+    b = shown_workloads(p)
     return b[0] if b else None
+
+
+# The keys a row with bench_sized may have (theorem-ast.py's REPO_KEYS):
+# its build is then its one repository source alone, compiled with no
+# other argument, so a bench-sized workload of that source differs from it
+# only in what sizes it. Any other key (defines, include directories, a
+# driver, a generation step, libraries) is refused unless it is an empty
+# list.
+SIZED_ROW_KEYS = {"name", "title", "kind", "record", "root", "srcs", "link", "run", "witness",
+                  "args", "stdin", "unset_env", "inputs", "bench_sized"}
+
+
+def load_bench_sized(path=None):
+    """{program: [workload]} of programs.toml's `bench_sized` (docs/TRACKER.md):
+    the bench/run.py workloads that are a bench-sized build of the row's
+    own source (its one repository source, with defines, arguments or input
+    the row's run does not have). The row's build, output and theorem stay
+    its own. A DataError: a name bench/run.py's table does not have, named
+    twice or by two rows; a workload of another source, or one that the
+    row's own build and run already are; a row that also has the key
+    `bench`, or whose build is not its one source alone (SIZED_ROW_KEYS)."""
+    path = path or os.path.join(HERE, "programs.toml")
+    with open(path, encoding="utf-8") as f:
+        rows = tomlsubset.loads(f.read()).get("program", [])
+    table = {w["name"]: w for w in bench_run().WORKLOADS}
+    out, owner = {}, {}
+    for q in rows:
+        if not isinstance(q, dict) or "bench_sized" not in q:
+            continue
+        name, ws = q.get("name"), q["bench_sized"]
+        if not (isinstance(ws, list) and ws and all(isinstance(x, str) for x in ws)):
+            raise DataError(f"{path}: {name}: bench_sized is not a list of workload names")
+        if len(set(ws)) != len(ws):
+            raise DataError(f"{path}: {name}: bench_sized names a workload twice")
+        if "bench" in q:
+            raise DataError(f"{path}: {name}: has both bench and bench_sized")
+        if not (isinstance(q.get("root", ""), str) and isinstance(q.get("srcs", []), list)
+                and all(isinstance(x, str) for x in q.get("srcs", []))
+                and isinstance(q.get("args", []), list) and all(isinstance(x, str) for x in q.get("args", []))
+                and isinstance(q.get("stdin", ""), str)):
+            raise DataError(f"{path}: {name}: root, srcs, args or stdin is not of its type (a string, or a list "
+                            "of strings)")
+        extra = sorted(k for k in q if k not in SIZED_ROW_KEYS and q[k] != [])
+        if extra:
+            raise DataError(f"{path}: {name}: its build is not its one source alone ({', '.join(extra)}), "
+                            "so no workload is a bench-sized build of it")
+        missing = [x for x in ws if x not in table]
+        if missing:
+            raise DataError(f"{path}: {name}: bench_sized names {', '.join(missing)}, not a bench/run.py workload")
+        srcs = q.get("srcs") if isinstance(q.get("srcs"), list) else []
+        own = ([("repo", os.path.normpath(os.path.join(q.get("root", ""), x))) for x in srcs]
+               if q.get("record") == "repo" and len(srcs) == 1 else None)
+        for x in ws:
+            w = table[x]
+            if not own or [(root, os.path.normpath(rel)) for root, rel in w["srcs"]] != own:
+                raise DataError(f"{path}: {name}: bench_sized workload {x} is not a build of the row's own "
+                                "repository source")
+            # Sized by what sized_label names, on the workload's side:
+            # defines, arguments other than the row's, or a standard input
+            # other than the row's (another file, or repeated).
+            st = w.get("stdin")
+            sized = (w.get("defs")
+                     or (st and (st["repeat"] != 1 or st["file"][1] != q.get("stdin")))
+                     or bench_run().recorded_args(w) != list(q.get("args", [])))
+            if not sized or w.get("incs") or w.get("libs"):
+                raise DataError(f"{path}: {name}: bench_sized workload {x} is not the row's own build sized by "
+                                "defines, arguments or standard input alone")
+            if x in owner:
+                raise DataError(f"{path}: {name}: bench_sized workload {x} is also {owner[x]}'s")
+            owner[x] = name
+        out[name] = list(ws)
+    return out
+
+
+def sized_source(wl):
+    """The one repository source of bench-sized workload WL (load_bench_sized
+    checks it has one), normalized, or None."""
+    w = next((x for x in bench_run().WORKLOADS if x["name"] == wl), None)
+    srcs = w["srcs"] if w else []
+    return os.path.normpath(srcs[0][1]) if len(srcs) == 1 and srcs[0][0] == "repo" else None
+
+
+def recipe_stdin(wl):
+    """The standard input bench/run.py's table gives workload WL, as a
+    results file records it ({"file", "repeat"}), or None."""
+    w = next((x for x in bench_run().WORKLOADS if x["name"] == wl), None)
+    s_ = w.get("stdin") if w else None
+    return dict(file=s_["file"][1], repeat=s_["repeat"]) if s_ else None
+
+
+def recorded_as_table(f, wl, timed):
+    """Whether results file F's record of workload WL is the build (and,
+    for a runtime, the arguments and standard input) bench/run.py's
+    current table gives it, so the table's label describes it."""
+    w = next((x for x in bench_run().WORKLOADS if x["name"] == wl), None)
+    rec = ((f or {}).get("workloads") or {}).get(wl)
+    if w is None or not isinstance(rec, dict) or rec.get("build_id") != bench_run().build_id(w):
+        return False
+    return not timed or (rec.get("args") == bench_run().recorded_args(w) and rec.get("stdin") == recipe_stdin(wl))
+
+
+OTHER_BUILD_LABEL = ("bench-sized; a file does not record the current table's build and run, so its sizing is "
+                     "not shown")
+
+
+def ratio_sized_label(bench, base, wl, timed):
+    """The label of bench-sized workload WL's ratio against BASE: what the
+    current table sizes it by, when both files record the table's build
+    (and, for a runtime, its arguments and input); else that it is not
+    known."""
+    kind = "runtime" if timed else "size"
+    fs = [bench_file(bench, k, kind, wl) for k in (("lean-cc", "-O1"), base)]
+    return sized_label(wl) if all(recorded_as_table(f, wl, timed) for f in fs) else OTHER_BUILD_LABEL
+
+
+def sized_label(wl):
+    """What makes workload WL bench-sized: its defines, arguments and
+    standard input (bench/run.py), as the ratios' label."""
+    w = next((x for x in bench_run().WORKLOADS if x["name"] == wl), None)
+    if w is None:
+        return f"bench-sized ({wl})"
+    parts = list(w.get("defs", [])) + [x if isinstance(x, str) else x[1] for x in w.get("args", [])]
+    if "stdin" in w:
+        parts.append(f"< {w['stdin']['file'][1]} \u00d7 {w['stdin']['repeat']}")
+    return "bench-sized: " + " ".join(parts)
 
 
 # --- What the runtimes measure (docs/TRACKER.md) --------------------------
@@ -1106,6 +1424,11 @@ def host_measured_html(p, results, ctx):
         drv = ", ".join(source_html(d, ctx) for d in b.get("driver") or [])
         out.append(f"<li>The library has no <code>main</code>; the timed program is our driver {drv}, "
                    f"which, in one run, calls {esc(b['driver_calls'])}.</li>")
+    else:
+        # A benchmark row's driver is bench/run.py's (HARNESS_CALLS).
+        for c in sorted({HARNESS_CALLS[x["repo"]] for x in srcs
+                         if isinstance(x, dict) and x.get("repo") in HARNESS_CALLS}):
+            out.append(f"<li>{c}</li>")
     out.append(records_html(srcs + b.get("gen_inputs", []), ctx))
     incs = [source_html(i, ctx, tree=True) for i in b.get("incs", [])]
     if incs:
@@ -1188,6 +1511,8 @@ def bench_run_html(recipe, ctx, label):
     return ("<li>Run (" + esc(label) + "), from its build directory: <code>./PROGRAM</code> "
             + (args_html(recipe.get("args", []), ctx) or "with no arguments")
             + (" (REPO: the repository's top directory; CACHE: the benchmark cache)" if files else "")
+            + (", its standard input " + source_html(bench_source(recipe["stdin"]["file"]), ctx)
+               + f" repeated {esc(recipe['stdin']['repeat'])} times" if isinstance(recipe.get("stdin"), dict) else "")
             + (", after an untimed run at " + cmd_html(ref["args"]) + " whose output must equal "
                "the upstream reference " + source_html(bench_source(("cache", ref["file"])), ctx) if ref else "")
             + (", and an untimed validation run at " + cmd_html(val["args"]) + " of a validation build, whose "
@@ -1210,6 +1535,92 @@ HARNESS_CALLS = {
     "body, unless a results file's CFLAGS define it), <code>benchmark</code> and <code>verify_benchmark</code> "
     "once each.",
 }
+
+# What each library workload's driver (bench/libs/, bench/run.py's
+# LIBRARIES) calls: its known-answer checks, then what one of its
+# BENCH_PASSES passes over the 64 KiB buffer calls.
+LIB_CALLS = {
+    "bcon-md5": ("the MD5 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 one-byte "
+                 "<code>md5_update</code> calls and in one", "<code>md5_init</code>, one <code>md5_update</code> of the "
+                 "buffer and <code>md5_final</code>"),
+    "bcon-sha1": ("the SHA-1 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 one-byte "
+                  "<code>sha1_update</code> calls and in one", "<code>sha1_init</code>, one <code>sha1_update</code> of the "
+                  "buffer and <code>sha1_final</code>"),
+    "bcon-sha256": ("the SHA-256 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 "
+                    "one-byte <code>sha256_update</code> calls and in one", "<code>sha256_init</code>, one "
+                    "<code>sha256_update</code> of the buffer and <code>sha256_final</code>"),
+    "bcon-md2": ("the MD2 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 one-byte "
+                 "<code>md2_update</code> calls and in one", "<code>md2_init</code>, one <code>md2_update</code> of the "
+                 "buffer and <code>md2_final</code>"),
+    "bcon-arcfour": ("three published RC4 examples (keys \"Key\", \"Wiki\" and \"Secret\") through "
+                     "<code>arcfour_key_setup</code> and <code>arcfour_generate_stream</code>",
+                     "<code>arcfour_key_setup</code> with a 128-bit key from the buffer and one "
+                     "<code>arcfour_generate_stream</code> of 65 536 bytes"),
+    "bcon-base64": ("RFC 4648's six nonempty examples (the prefixes of \"foobar\"), each through <code>base64_encode</code> and "
+                    "<code>base64_decode</code>", "one <code>base64_encode</code> of the buffer and one "
+                    "<code>base64_decode</code> of the encoding, its length and contents compared with the buffer's"),
+    "bcon-rot13": ("<code>rot13</code> of \"Hello, World!\", twice, and of both alphabets with digits and punctuation", "one <code>rot13</code> of a 65 536-character "
+                   "string"),
+    "bcon-aes": ("FIPS-197 appendix C's AES-128, -192 and -256 examples through <code>aes_key_setup</code>, "
+                 "<code>aes_encrypt</code> and <code>aes_decrypt</code>", "<code>aes_key_setup</code> of a 128-bit key "
+                 "from the buffer and one <code>aes_encrypt_cbc</code> of the buffer"),
+    "bcon-blowfish": ("three of Eric Young's Blowfish vectors through <code>blowfish_key_setup</code>, "
+                      "<code>blowfish_encrypt</code> and <code>blowfish_decrypt</code>",
+                      "<code>blowfish_key_setup</code> of a 128-bit key from the buffer and 8192 "
+                      "<code>blowfish_encrypt</code> calls (CBC mode, the chaining the driver's)"),
+    "wjcrypt-aes": ("FIPS-197 appendix C's AES-128, -192 and -256 examples through <code>AesInitialise</code>, "
+                    "<code>AesEncrypt</code> and <code>AesDecrypt</code>", "<code>AesInitialise</code> with a 128-bit "
+                    "key from the buffer and 4096 <code>AesEncryptInPlace</code> calls (CBC mode, the chaining the "
+                    "driver's)"),
+    "wjcrypt-aes-modes": ("NIST SP 800-38A's AES-128 CBC and OFB examples' first block (<code>AesCbcEncrypt</code>, "
+                          "<code>AesCbcDecrypt</code>, <code>AesOfbXor</code>) and AES-CTR's known output for one "
+                          "64-byte and four 16-byte <code>AesCtrXor</code> calls", "<code>AesInitialise</code> with a "
+                          "128-bit key from the buffer, then one <code>AesCbcEncrypt</code>, one <code>AesOfbXor</code> "
+                          "and one <code>AesCtrXor</code> of 65 536 bytes, each of the previous one's output"),
+    "wjcrypt-md5": ("the MD5 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 one-byte "
+                    "<code>Md5Update</code> calls and through <code>Md5Calculate</code>", "<code>Md5Initialise</code>, "
+                    "one <code>Md5Update</code> of the buffer and <code>Md5Finalise</code>"),
+    "wjcrypt-rc4": ("three published RC4 examples (keys \"Key\", \"Wiki\" and \"Secret\") through "
+                    "<code>Rc4XorWithKey</code>", "<code>Rc4Initialise</code> with a 128-bit key from the buffer and "
+                    "one <code>Rc4Xor</code> of the buffer"),
+    "wjcrypt-sha256": ("the SHA-256 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 "
+                       "one-byte <code>Sha256Update</code> calls and through <code>Sha256Calculate</code>",
+                       "<code>Sha256Initialise</code>, one <code>Sha256Update</code> of the buffer and "
+                       "<code>Sha256Finalise</code>"),
+    "wjcrypt-sha512": ("the SHA-512 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' fed in 1000 "
+                       "one-byte <code>Sha512Update</code> calls and through <code>Sha512Calculate</code>",
+                       "<code>Sha512Initialise</code>, one <code>Sha512Update</code> of the buffer and "
+                       "<code>Sha512Finalise</code>"),
+    "tiny-aes": ("FIPS-197 appendix C.1 through <code>AES_ECB_encrypt</code> and <code>AES_ECB_decrypt</code>, and NIST "
+                 "SP 800-38A's AES-128 CBC and CTR examples' first block", "<code>AES_init_ctx_iv</code> with a key "
+                 "from the buffer, one <code>AES_CBC_encrypt_buffer</code> and, after <code>AES_ctx_set_iv</code>, one "
+                 "<code>AES_CTR_xcrypt_buffer</code> of 65 536 bytes"),
+    "amosnier-sha256": ("the SHA-256 digests of the empty message and of \"abc\", and of 1000 bytes of 'a' written in "
+                        "1000 one-byte <code>sha_256_write</code> calls and through <code>calc_sha_256</code>",
+                        "one <code>calc_sha_256</code> of the buffer"),
+    "branchless-utf8": ("<code>utf8_decode</code> of one character of each length and of an overlong encoding and a "
+                        "surrogate half (each valid one returning the address after its character)",
+                        "<code>utf8_decode</code> of every character of a valid UTF-8 text of about 54 KB"),
+    "zlib-adler32": ("<code>adler32</code> of \"Wikipedia\" and of nothing, <code>adler32_combine</code> of the "
+                     "buffer's halves' checksums and <code>adler32</code> continued over the buffer in pieces, each "
+                     "against <code>adler32</code> of the whole",
+                     "one <code>adler32</code> of the buffer, continuing the running checksum"),
+}
+# How a library driver's pass feeds the next (bench/libs/); the others
+# fold the pass's result into the buffer the next pass reads.
+LIB_FEED = {
+    "bcon-arcfour": "XORing the key stream's last 16 bytes into the key the next pass sets up",
+    "wjcrypt-rc4": "XORing the output's last 16 bytes into the key the next pass sets up",
+    "bcon-rot13": "then replacing the character at a position that moves with the pass by the next printable one",
+    "branchless-utf8": "folding each code point into a checksum that runs across the passes, which then picks an "
+                       "ASCII character of the text and its replacement, so that each pass decodes a different text",
+}
+HARNESS_CALLS.update({
+    f"bench/libs/{name}.c": f"<code>main</code> is our driver <code>bench/libs/{esc(name)}.c</code>, which, in one run, "
+    f"checks {checks} (exiting 1 if a result differs from the expected one, a library call's report of an error included), then, "
+    "<code>BENCH_PASSES</code> times (a define of the build), calls "
+    f"{each}, {LIB_FEED.get(name, 'folding the pass' + chr(39) + 's result into the buffer the next pass reads')}."
+    for name, (checks, each) in LIB_CALLS.items()})
 
 
 def file_mode(f):
@@ -1237,7 +1648,15 @@ def bench_build_html(recipe, ctx):
             inside = [x for x in ctx["repo_inputs"] if os.path.dirname(x) == s["repo"]]
             used += inside
             incs[-1] += " (" + ", ".join(source_html({"repo": x}, ctx) for x in inside) + ")"
+    # The headers beside a repository source, which it can include as
+    # "..." (C17 6.10.2p3): the same set workload_repo_inputs compares on.
+    srcdirs = {os.path.dirname(x["repo"]) for x in srcs if "repo" in x}
+    beside = [x for x in ctx["repo_inputs"] if x.endswith(".h") and os.path.dirname(x) in srcdirs and x not in used]
+    used += beside
     ul = ["<li>Sources: " + sources_html(srcs, ctx) + ".</li>"]
+    if beside:
+        ul.append("<li>Headers beside the repository sources: "
+                  + ", ".join(source_html({"repo": x}, ctx) for x in beside) + ".</li>")
     if incs:
         ul.append("<li>Include directories (each as <code>-IDIR</code>): " + ", ".join(incs) + ".</li>")
     defs = list(recipe.get("defs", [])) + ([Ph("'-DFLAGS_STR=\"CFLAGS\"'")] if recipe.get("flags_str") else [])
@@ -1252,7 +1671,7 @@ def bench_measured_html(p, bench, results, ctx):
     (the results' `workloads`), in the modes of the results files shown,
     checked against what those files recorded, and how each file timed
     it."""
-    wls = p.get("bench") or []
+    wls = shown_workloads(p)
     if not wls:
         return ""
     out = [f'<h3 id="{BENCH_ID}">What the protocol runtimes measure</h3>',
@@ -1263,7 +1682,8 @@ def bench_measured_html(p, bench, results, ctx):
            + ": every source compiled as "
            + cmd_html([Ph("CC"), Ph("CFLAGS"), INC_PH, Ph("DEFINES"), "-c", "-x", "c", Ph("SOURCE"), "-o", Ph("SOURCE.o")])
            + ", linked as " + cmd_html([Ph("CC"), Ph("CFLAGS"), Ph("LDFLAGS"), Ph("OBJECTS"), "-o", Ph("PROGRAM"), Ph("LIBS")])
-           + ", then run as a whole process (standard input empty, standard output and error to files; wall clock from "
+           + ", then run as a whole process (standard input empty unless the run names one, standard output and "
+           "error to files; wall clock from "
            "its launch to its <code>wait4</code>), the warm-up and each timed run's output "
            "checked against the workload's expected value in " + source_html({"repo": "bench/expected.tsv"}, ctx)
            + " (except where a results file below says the first run of the measured recipe supplied that "
@@ -1303,6 +1723,8 @@ def bench_measured_html(p, bench, results, ctx):
         arg_files = []
         for m in cand:
             fs = [bench_source(x) for x in modes[m]["args"] if not isinstance(x, str)]
+            if isinstance(modes[m].get("stdin"), dict):
+                fs.append(bench_source(modes[m]["stdin"]["file"]))
             arg_files += fs
             used_by[m] += [s["repo"] for s in fs if "repo" in s]
         repo_used = sorted({x for m in cand for x in used_by[m]})
@@ -1318,10 +1740,11 @@ def bench_measured_html(p, bench, results, ctx):
         for c in calls:
             ul.append(f"<li>{c}</li>")
         if any(s.get("record") == "lua" for s in rec_srcs):
-            ul.append("<li>The Lua interpreter also runs, inside each timed process, any startup code that "
-                      "<code>LUA_INIT_5_4</code> (or, if that is unset, <code>LUA_INIT</code>) names in bench/run.py's environment (it "
-                      "does not pass <code>-E</code>); the results files do not record the environment, so this is "
-                      "not checked.</li>")
+            ul.append("<li>The Lua interpreter runs, inside each timed process, any startup code that "
+                      "<code>LUA_INIT_5_4</code> (or, if that is unset, <code>LUA_INIT</code>) names; bench/run.py "
+                      "removes both from its environment and records that (<code>protocol.unset_env</code>). "
+                      "A file that does not record it (an older one) may have run such code, and its Lua runtimes "
+                      "are not compared.</li>")
         # What the results files recorded against the collection's
         # revision: a build, arguments, untimed runs or repository input
         # that differs is named; the third-party files are pinned by
@@ -1346,6 +1769,13 @@ def bench_measured_html(p, bench, results, ctx):
                     probs.append(f"{who}: it records no arguments")
                 elif rec["args"] != want["recorded_args"]:
                     probs.append(f"{who}: it ran {args_text(rec['args'])}, not the recipe's arguments")
+                # The standard input: the file and repeat the recipe gives
+                # (a JSON pair, ["repo", path]), as bench/run.py records them.
+                ws_ = want.get("stdin") if isinstance(want.get("stdin"), dict) else None
+                want_in = dict(file=ws_["file"][1], repeat=ws_["repeat"]) if ws_ else None
+                if rec.get("stdin") != want_in:
+                    probs.append(f"{who}: its standard input ({rec.get('stdin') or 'none'}) is not the recipe's "
+                                 f"({want_in or 'none'})")
                 for key, part, fields in (("reference_check", "reference", ("args", "file")),
                                           ("validation_run", "validate", ("args",))):
                     got = rec.get(key) if isinstance(rec.get(key), dict) else None
@@ -1436,7 +1866,8 @@ def bench_measured_html(p, bench, results, ctx):
                       f"recorded median{stat_note} of {runs} after "
                       f"{warm}{chk}, {esc(mode_label)}, "
                       f"protocol {esc(pr.get('version'))}, {pin} "
-                      f"{esc(h.get('cpu_model'))} (<code>{esc(f.get('_file'))}</code>).</li>")
+                      f"{esc(h.get('cpu_model'))} (<code>{esc(f.get('_file'))}</code>, "
+                      f"{origin_html(f, ctx['repo'])}).</li>")
         ul.append("</ul>")
         out.append("".join(x for x in ul if x))
     return "\n".join(out)
@@ -1512,7 +1943,8 @@ def runtimes_html(results, repo, ctx):
                "the timed "
                "runs after the warm-up. The repository's own inputs are the Embench harness "
                + source_html({"repo": "bench/embench"}, ctx, tree=True) + ", the Lua scripts "
-               + source_html({"repo": "bench/lua"}, ctx, tree=True) + " and the classics in "
+               + source_html({"repo": "bench/lua"}, ctx, tree=True) + ", the library drivers "
+               + source_html({"repo": "bench/libs"}, ctx, tree=True) + " and the classics in "
                + source_html({"repo": "scripts/tracker/classics"}, ctx, tree=True) + ".</p>")
     return "\n".join(out)
 
@@ -1557,8 +1989,41 @@ def program_groups(progs, per_prog, ubs):
     return [(label, g) for label, g in groups if g]
 
 
-def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
+BENCH_FILES_ID = "runtime-files"
+
+
+def index_bench_files_html(progs, bench, repo):
+    """The index's account of the results files its runtime columns read:
+    for lean-cc -O1 and each baseline, each file one of PROGS's ratios
+    comes from, with where and when it was measured and whether it is
+    protocol-grade (a ratio from a file that is not is marked †)."""
+    items = []
+    for key in [("lean-cc", "-O1")] + [b for b, _ in INDEX_PAIRS]:
+        seen = []
+        for p in progs:
+            w = bench_workload(p)
+            f = bench_file(bench, key, "runtime", w) if w else None
+            if f is not None and not any(f is x for x in seen):
+                seen.append(f)
+        for f in seen:
+            items.append(f"<li>{esc(key[0])} {esc(key[1])}: <code>{esc(f.get('_file'))}</code>, "
+                         f"{origin_html(f, repo)}.</li>")
+    if not items:
+        return ""
+    return (f'<p id="{BENCH_FILES_ID}">For each workload, the runtime columns compare the last results file of '
+            "each configuration that attempted it, in the order the files are given to the generator (the "
+            "tracker workflow gives the committed results, bench/results). A ratio is marked † when a file it "
+            "comes from had a host that was not quiet (its recorded load averages) or that it records as not "
+            "the pinned machine (bench/run-all.sh's runs on the shared development host), a noisy runtime "
+            f"of any workload (spread over {NOISY_SPREAD:.0%}), or does not record GCC's search-path variables "
+            "removed; the tracker checks no other condition of the protocol (bench/compare.py --targets does). "
+            "The files read:</p><ul class=\"small\">"
+            + "".join(items) + "</ul>")
+
+
+def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None, exts=None):
     thms = thms or {}
+    exts = exts or {}
     comps = results.get("compilers", {})
     progs = results.get("programs", [])
     sts = [program_status(p) for p in progs]
@@ -1576,6 +2041,17 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
                f'<span class="tag is-large bg-error">{n_ref} refused</span> '
                + (f'<span class="tag is-large bg-warning">{n_other} other</span> ' if n_other else "") +
                f'<span class="tag is-large">{len(progs)} programs</span></p>')
+    # The external theorems, once each (a row may show on several programs).
+    ext_all = {x["name"]: x for xs in exts.values() for x in xs}
+    if ext_all:
+        # Only a current check counts, and apart from the in-repository
+        # proofs (externalrows.counts).
+        n_chk, n_un = externalrows.counts(x["status"] for x in ext_all.values())
+        out.append(f'<p class="is-center"><span class="tag bg-success">{n_chk} checked externally by the tracker'
+                   f'</span> <span class="tag">{n_un} external, counted as unproved</span> statements of this'
+                   " repository registered as having a theorem in another repository (shown on their"
+                   " programs' pages, for the programs this collection has; only a current check counts,"
+                   " apart from this repository's own proofs)</p>")
     tool = [f"<li>lean-cc: {esc(comps.get('lean-cc', {}).get('version') or 'unknown')}</li>",
             f"<li>gcc: {esc(comps.get('gcc', {}).get('version') or 'unknown')}</li>"]
     if clang_ok:
@@ -1612,6 +2088,8 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
     if not perf:
         out.append("<p>No lean-cc benchmark results yet, so there are no benchmark-protocol runtime "
                    "columns; each benchmark's page shows its gcc baselines and code sizes.</p>")
+    if perf:
+        out.append(index_bench_files_html(compiles[0] if compiles else [], bench, repo))
     host = any(htime(p, "lean-cc", "-O1") is not None for p in progs)
     if host:
         out.append(f"<p>Host runtime: lean-cc -O1 against gcc -O1 and clang -O1, median of the timed "
@@ -1622,8 +2100,9 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
     # --only), with a row saying so.
     head2 = '<th class="num">gcc</th><th class="num">clang</th>'
     head1 = ("<th rowspan=2>Program</th><th rowspan=2>Kind</th><th rowspan=2>lean-cc</th>"
-             "<th rowspan=2 title=\"About the unit recorded in the program's TrackerTheorems module, not the"
-             " binaries of this page\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
+             "<th rowspan=2 title=\"The program's sample theorem, about the unit recorded in its TrackerTheorems"
+             " module, not the binaries of this page; and the external theorems registered for the program,"
+             " each with its check's status\">Theorem</th><th colspan=2 class=\"text-center\">compile time vs</th>")
     if host:
         head1 += f'<th colspan=2 class="text-center"><a href="#{RUNTIMES_ID}">host runtime</a> vs</th>'
         head2 += '<th class="num">gcc</th><th class="num">clang</th>'
@@ -1640,7 +2119,7 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
         name = p["name"]
         lc = ctime(p, "lean-cc", "-O1")
         cells = [name_cell(p), kind_cell(p), status_cell(program_status(p)),
-                 theorem_cell(theorem_of(thms, p), results, repo),
+                 theorem_cell(theorem_of(thms, p), results, repo, ext=exts.get(name, ())),
                  f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'gcc', '-O1')))}</td>",
                  f"<td class=\"num\">{fmt_ratio(ratio(lc, ctime(p, 'clang', '-O1')))}</td>"]
         # A runtime ratio links to its program page's account of what
@@ -1654,7 +2133,12 @@ def index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms=None):
             w = bench_workload(p)
             for base, timed in INDEX_PAIRS:
                 r = bench_ratio(bench, ("lean-cc", "-O1"), base, w, timed)
-                cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}</td>')
+                mark = (grade_mark(ratio_grade(bench, ("lean-cc", "-O1"), base, w, timed), BENCH_FILES_ID)
+                        if r is not None else "")
+                lab = (f'<br><span class="small sized-label">{esc(ratio_sized_label(bench, base, w, timed))}</span>'
+                       if r is not None and p.get("bench_sized") and not p.get("bench") else "")
+                cells.append(f'<td class="num">{ratio_link(r, name, BENCH_ID + "-" + w if w else BENCH_ID)}'
+                             f'{mark}{lab}</td>')
         cells.append('<td class="spacer-col"></td>')
         out.append("<tr>" + "".join(cells) + "</tr>")
     out.append("</tbody></table></div>")
@@ -1918,6 +2402,12 @@ def statement_body(text, defline, last):
     return "\n".join(text.split("\n")[defline - 1:last])
 
 
+# A program module's doc-comment metadata, as theorem-ast.py writes it
+# (theoremrows.comment), read back; and whether a text is exactly that.
+uncomment = theoremrows.uncomment
+encoded = theoremrows.encoded
+
+
 def load_theorems(path=THEOREMS, root=REPO):
     """{program: {"file", "ast", "statements": [(name, first, last)],
     "summary", "fact", "proofs", "rev", "bench"}} of theorems.toml (docs/TRACKER.md,
@@ -1929,19 +2419,27 @@ def load_theorems(path=THEOREMS, root=REPO):
     result by both). `rev` also asks the program module to be the
     revision's. Each statement's `def NAME` is in
     the row's namespace (statement_lines), so it is `NAMESPACE.NAME`, the
-    declaration theorem-proofs.py checks."""
-    try:
-        rows = theoremrows.load(path, os.path.join(HERE, "programs.toml"))
-    except ValueError as e:
-        raise DataError(str(e)) from e
+    declaration theorem-proofs.py checks. A general row (theoremrows.GENERAL)
+    is not among them: the Theorem column shows one fact of a sample run.
+    An entry of externals.toml, a general statement's or another's, shows
+    on the pages of the programs it names, with its status, whatever that
+    is (load_externals)."""
+    # The table is read once: the rows are parsed from, and the revision
+    # checked against, the same bytes.
     with open(path, encoding="utf-8") as f:
         table = f.read()
+    try:
+        rows = theoremrows.load(path, os.path.join(HERE, "programs.toml"), text=table)
+    except ValueError as e:
+        raise DataError(str(e)) from e
     with open(os.path.join(HERE, "programs.toml"), encoding="utf-8") as f:
         programs_bench = {q.get("name"): q.get("bench") for q in tomlsubset.loads(f.read()).get("program", [])
                           if isinstance(q, dict)}
     table_rev = checkout_rev(root, os.path.relpath(os.path.realpath(path), os.path.realpath(root)), table)
     out = {}
     for r in rows:
+        if r["kind"] == theoremrows.GENERAL:
+            continue
         prog, file, names, ns, ast, proofs = (r["program"], r["file"], r["statements"], r["namespace"], r["ast"],
                                               r["proofs"])
         with open(os.path.join(root, file), encoding="utf-8") as f:
@@ -1962,12 +2460,16 @@ def load_theorems(path=THEOREMS, root=REPO):
         # path all of the rest of the line), normalized as collect.py's
         # display_path normalizes a repository source.
         srcm = re.search(r"^Source: ([0-9a-f]{64})  (.+)$", ast_text, re.M) if ast_text is not None else None
-        src = os.path.normpath(srcm.group(2)) if srcm else None
+        cmdm = re.search(r"^    (lean-cc .*)$", ast_text, re.M) if ast_text is not None else None
+        legacy = [m.group(i) for m, i in ((srcm, 2), (cmdm, 1)) if m and not encoded(m.group(i))]
+        if legacy:
+            raise DataError(f"{ast}: its metadata ({legacy[0]!r}) is not in theorem-ast.py's escaping (an older"
+                            " generator's?); regenerate it with scripts/tracker/theorem-ast.py")
+        src = os.path.normpath(uncomment(srcm.group(2))) if srcm else None
         src_sha = srcm.group(1) if srcm else None
         # The defines of the command it records (`    lean-cc ARGS`).
-        cmdm = re.search(r"^    (lean-cc .*)$", ast_text, re.M) if ast_text is not None else None
         try:
-            defs = [x for x in shlex.split(cmdm.group(1)) if x.startswith(("-D", "-U"))] if cmdm else None
+            defs = [x for x in shlex.split(uncomment(cmdm.group(1))) if x.startswith(("-D", "-U"))] if cmdm else None
         except ValueError:
             defs = None
         out[prog] = {"file": file, "ast": ast, "proofs": list(proofs), "rev": rev, "summary": r["summary"],
@@ -2008,20 +2510,142 @@ def theorem_of(thms, p):
     units = p.get("units")
     # A row whose program is no workload (theorem-ast.py's repository-source
     # classic) matches a result built from this repository's files with no
-    # workload; a workload row only a result of its workloads.
+    # workload; a workload row only a result of its workloads. Either way
+    # the result's recorded build is the plain one-unit recipe (repo_recipe:
+    # no include directories, FLAGS_STR, libraries, generation step or
+    # driver), so a result of an older workload definition with, say, an
+    # extra -I has none.
     b = p.get("build")
-    built = t is not None and ((t.get("bench") and p.get("bench") == t["bench"])
+    built = t is not None and ((t.get("bench") and p.get("bench") == t["bench"] and repo_recipe(b, t))
                                or (not t.get("bench") and p.get("bench") == [] and p.get("record") == "repo"
                                    and p.get("kind") == "classic" and repo_recipe(b, t)))
     ok = (built and t.get("src")
           and isinstance(units, list) and len(units) == 1 and isinstance(units[0], str)
           and os.path.normpath(units[0]) == t["src"]
           and t.get("src_sha") and p.get("unit_sha256") == [t["src_sha"]]
-          and t.get("defs") is not None and p.get("defs") == t["defs"])
+          and t.get("defs") is not None and p.get("defs") == t["defs"]
+          # A result whose defines were redacted for publication (a host
+          # path in one) has no identity to compare: no theorem. Only a
+          # result that records it was not (`defs_redacted` false) has
+          # one; an older result, without the field, has none.
+          and p.get("defs_redacted") is False)
     return t if ok else None
 
 
-def theorem_cell(t, results, repo, page=False):
+EXT_CHIP = {"current": "bg-success", "stale": "bg-warning", "failed": "bg-error", "unchecked": ""}
+
+
+def load_externals(root=REPO, rev=None, externals=None, results=None, paths=None):
+    """{program: [item]} of the rows of scripts/tracker/externals.toml
+    (externalrows.load, with its checks; a bad table is a DataError), each
+    item a row with its check record (`record`, or None) and its status
+    (`status`, `why`). A row with no record, a record of another identity
+    or a failed one has its status from the record alone
+    (externalrows.status). A proved record is compared, as current or
+    stale, only with the statement's golden file (tests/statement-deps/)
+    as committed at the published revision `rev` (the results' commit, the
+    full hash; None for none): the checkout `root` must be at that
+    revision, with the file on disk its committed one. Otherwise the
+    record is unchecked, so counted as unproved, with the reason. Git runs
+    without the caller's GIT_* variables, which could point it at another
+    repository. `externals`, `results` and `paths` (keyword arguments of
+    externalrows.load) are for tests."""
+    try:
+        entries = (externalrows.load(**(paths or {})) if externals is None
+                   else externalrows.load(externals, **(paths or {})))
+        recs = externalrows.load_results(results or externalrows.RESULTS, entries)
+    except (OSError, ValueError) as e:
+        raise DataError(str(e)) from e
+    genv = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+    def git(*args):
+        return subprocess.run(["git", "-C", root, *args], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              env=genv, check=True).stdout
+    # The checkout's commit, resolved once.
+    try:
+        head = git("rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    except (OSError, subprocess.CalledProcessError, UnicodeDecodeError):
+        head = None
+    if head is not None and not REV.fullmatch(head):
+        head = None
+    out = {}
+    for e in entries:
+        rel = os.path.join("tests", "statement-deps", e["statement"] + ".txt")
+        rec = recs.get(e["name"])
+        grev = None
+        if not externalrows.needs_listing(e, rec):
+            st, why = externalrows.status(e, rec, None)
+        elif not (isinstance(rev, str) and REV.fullmatch(rev)):
+            st, why = "unchecked", "the results name no published revision to compare the check with"
+        elif head is None or rev != head:
+            st, why = "unchecked", (f"the generating checkout is at {head[:12] if head else 'no commit'}, not at the"
+                                    " published revision, whose statement listing the check is compared with")
+        else:
+            try:
+                blob = git("cat-file", "blob", f"{head}:{rel}") if git("ls-tree", head, "--", rel).strip() else None
+            except (OSError, subprocess.CalledProcessError) as err:
+                raise DataError(f"cannot read {rel} at {head[:12]}: {err}") from err
+            try:
+                with open(os.path.join(root, rel), "rb") as f:
+                    disk = f.read()
+            except (FileNotFoundError, IsADirectoryError):
+                disk = None
+            except OSError as err:
+                raise DataError(f"cannot read {rel}: {err}") from err
+            if disk != blob:
+                st, why = "unchecked", "the statement listing in the generating checkout is not its committed file"
+            else:
+                st, why = externalrows.status(e, rec, blob)
+                grev = head
+        item = dict(e, record=rec, status=st, why=why, golden_rev=grev)
+        for prog in e["programs"]:
+            out.setdefault(prog, []).append(item)
+    return out
+
+
+def aedt(stamp):
+    """A record's UTC time `YYYY-MM-DDTHH:MM:SSZ`, in Sydney time (AEDT or
+    AEST), or UTC if this host has no time zone data."""
+    import datetime
+    t = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    try:
+        import zoneinfo
+        loc = t.astimezone(zoneinfo.ZoneInfo("Australia/Sydney"))
+    except Exception:  # no zoneinfo module or no tz data: UTC, said so
+        return t.strftime("%Y-%m-%d %H:%M UTC")
+    return loc.strftime("%Y-%m-%d %H:%M ") + (loc.tzname() or "")
+
+
+def external_html(x, page=False):
+    """An external theorem (load_externals' item): its summary, the
+    theorem linked at the external repository's commit, and its status
+    (externalrows.LABEL: "checked externally by the tracker" if current,
+    else counted as unproved, never just "proved");
+    on a program's page (`page`) also when and against which lvcc commit it
+    was checked, its axioms and the status's reason."""
+    st, rec = x["status"], x["record"]
+    url = f'{x["repo"]}/blob/{x["commit"]}/{x["theorem_file"]}'
+    short = x["repo"].rsplit("/", 1)[-1]
+    chip = (f'<span class="tag {EXT_CHIP[st]}">{esc(externalrows.LABEL[st])}</span>'
+            .replace('class="tag "', 'class="tag"'))
+    head = (f'<br><span class="tag">external</span> <span class="summary">{esc(x["summary"])}</span>: '
+            f'<a href="{esc(url)}"><code>{esc(x["theorem"])}</code></a> in {esc(short)}@'
+            f'<code>{esc(x["commit"][:12])}</code> {chip}')
+    if not page:
+        return head
+    more = []
+    if rec is not None and st != "unchecked":
+        lc = rec.get("lvcc_commit")
+        more.append(f"checked {esc(aedt(rec['checked_at']))}"
+                    + (f" against lvcc <code>{esc(lc[:12])}</code>" if lc else ""))
+        if rec.get("axioms") and st != "failed":
+            more.append("axioms: " + ", ".join(f"<code>{esc(a)}</code>" for a in rec["axioms"]))
+    more.append(esc(x["why"]))
+    more.append(f'target statement <code>{esc(x["statement"])}</code>, licence {esc(x["licence"])}')
+    return head + '<br><span class="small">' + "; ".join(more) + "</span>"
+
+
+def theorem_cell(t, results, repo, page=False, ext=()):
     """The Theorem column's cell: the row's summary (the fact, in words),
     linked to the C statement's lines at the revision published, if the
     lines were read at that revision (no link otherwise, and a note that
@@ -2030,9 +2654,11 @@ def theorem_cell(t, results, repo, page=False):
     not check them; tests/run.sh's theorems area does); a dash for a
     program with no theorem. On a program's page (`page`), also the C
     statement's text, each statement linked, the proofs named, and what
-    the theorem is about."""
+    the theorem is about. Then the external theorems shown with the
+    program (`ext`, external_html), if any."""
+    more = "".join(external_html(x, page) for x in ext)
     if t is None:
-        return "<td>—</td>"
+        return f'<td class="thm">{more}</td>' if more else "<td>—</td>"
     rev = results.get("commit")
     link = isinstance(rev, str) and REV.match(rev) and t.get("rev") is not None and t["rev"].startswith(rev)
 
@@ -2048,7 +2674,7 @@ def theorem_cell(t, results, repo, page=False):
                  " published revision</span>")
     if not page:
         mark = "" if t["proofs"] else ' <span class="tag">no proof named yet</span>'
-        return f'<td class="thm">{summary}{other}{mark}</td>'
+        return f'<td class="thm">{summary}{other}{mark}{more}</td>'
     parts = [f'<a href="{url(lo, hi)}"><code>{esc(n)}</code></a>' if link else f"<code>{esc(n)}</code>"
              for n, lo, hi in t["statements"]]
     fact = f'<br><code class="fact">{esc(t["fact"])}</code>' if t.get("fact") else ""
@@ -2058,10 +2684,10 @@ def theorem_cell(t, results, repo, page=False):
         mark = ' <span class="tag">no proof named yet</span>'
     about = (f'<br>About the unit recorded in <code>{esc(t["ast"])}</code> (lean-cc -O1 on the host whose'
              " headers it lists), not this page's binaries.")
-    return f'<td class="thm">{summary}{fact}<br>{" ".join(parts)}{other}{mark}{about}</td>'
+    return f'<td class="thm">{summary}{fact}<br>{" ".join(parts)}{other}{mark}{about}{more}</td>'
 
 
-def program_html(p, results, bench, ubs, rs, repo, thm=None):
+def program_html(p, results, bench, ubs, rs, repo, thm=None, ext=()):
     ctx = link_context(results, repo)
     comps = results.get("compilers", {})
     levels = results.get("levels", [])
@@ -2091,9 +2717,16 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
         out.append(f"<tr><th>Source</th><td>{units}{' (this repository)' if ours else ''}</td></tr>")
     if p.get("bench"):
         out.append(f"<tr><th>Benchmark workloads</th><td>{esc(', '.join(p['bench']))}</td></tr>")
+    elif p.get("bench_sized"):
+        out.append("<tr><th>Bench-sized workloads</th><td>"
+                   + "; ".join(f"{esc(x)} ({esc(sized_label(x))})" for x in p["bench_sized"])
+                   + " (this row's own build is the source without them)</td></tr>")
     out.append(f"<tr><th>Units</th><td>{len(p.get('units', []))}</td></tr>")
     if thm is not None:
         out.append("<tr><th>Theorem</th>" + theorem_cell(thm, results, repo, page=True) + "</tr>")
+    if ext:
+        out.append("<tr><th>External theorem" + ("s" if len(ext) > 1 else "") + "</th>"
+                   + theorem_cell(None, results, repo, page=True, ext=ext) + "</tr>")
     out.append("</tbody></table>")
     if p.get("missing"):
         # collect.py records a failed generation step as one entry,
@@ -2177,8 +2810,18 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                    "(docs/BENCHMARKS.md), which this page does not check; a smoke-mode or other "
                    "median is labelled as such "
                    "(median wall-clock seconds; total loadable size in bytes).</p>")
-        for wl in p.get("bench", []):
-            out.append(f"<h3>{esc(wl)}</h3>")
+        sized = bool(p.get("bench_sized")) and not p.get("bench")
+        if sized:
+            out.append("<p>This row's own build (above) is its source as the tracker compiles it; these are "
+                       "bench-sized builds of the same source (bench/run.py's defines, arguments or input, named "
+                       "with each), so their runtimes and ratios are of that build, not of this row's.</p>")
+        for wl in shown_workloads(p):
+            # The table's label only if every file shown records its build
+            # (and, for a runtime, its arguments and input).
+            shown_ok = all(recorded_as_table(f, wl, kind == "runtime") for key in bench
+                           for kind in ("runtime", "size") for f in [bench_file(bench, key, kind, wl)] if f)
+            out.append(f"<h3>{esc(wl)}" + (f" ({esc(sized_label(wl) if shown_ok else OTHER_BUILD_LABEL)})"
+                                           if sized else "") + "</h3>")
             out.append('<table class="striped"><thead><tr><th>Compiler</th>'
                        + "".join(f'<th class="num">{esc(lv)}</th>' for lv in RUN_LEVELS + ["-Os"])
                        + "</tr></thead><tbody>")
@@ -2208,26 +2851,31 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                         offered = ((comp, lv), timed) in offered_pairs()
                         r = bench_ratio(bench, ("lean-cc", "-O1"), (comp, lv), wl, timed) if offered else None
                         txt = fmt_ratio(r) if offered else ""
-                        if timed and r is not None:
-                            txt = a_href(f"#{BENCH_ID}-{wl}", txt)
+                        if r is not None:
+                            txt = (a_href(f"#{BENCH_ID}-{wl}", txt) if timed else txt) + grade_mark(
+                                ratio_grade(bench, ("lean-cc", "-O1"), (comp, lv), wl, timed), PROGRAM_FILES_ID)
                         cells.append(f'<td class="num">{txt}</td>')
                     out.append(f"<tr><td>{esc(label)}</td>{''.join(cells)}</tr>")
                 out.append("</tbody></table>")
         prov = []
-        for wl in p.get("bench", []):
+        for wl in shown_workloads(p):
             for key in sorted(bench):
                 for kind in ("runtime", "size"):
                     b = bench_file(bench, key, kind, wl)
                     if b is not None:
                         state = "" if measured(b, wl) else " (recorded as failed)"
                         prov.append(f"<li>{esc(wl)}, {esc(kind)}, {esc(key[0])} {esc(key[1])}: "
-                                    f"<code>{esc(b.get('_file'))}</code>{esc(state)}, {esc(provenance(b))}</li>")
+                                    f"<code>{esc(b.get('_file'))}</code>{esc(state)}, {esc(provenance(b))}, "
+                                    f"{origin_html(b, repo)}</li>")
         if prov:
-            out.append('<p class="small">Results files read:</p><ul class="small">' + "".join(prov) + "</ul>")
+            out.append(f'<p class="small" id="{PROGRAM_FILES_ID}">Results files read (a ratio from a file that does '
+                       "not record GCC's search-path variables removed is marked †, and a runtime ratio from a file "
+                       "whose host was not quiet or not the pinned machine, or with a noisy runtime):</p>"
+                       '<ul class="small">' + "".join(prov) + "</ul>")
         out.append(bench_measured_html(p, bench, results, ctx))
         if any(k[0] == "lean-cc" for k in bench):
             probs = []
-            for wl in p.get("bench", []):
+            for wl in shown_workloads(p):
                 absent = []
                 for base, timed in offered_pairs():
                     why = pair_problem(bench, ("lean-cc", "-O1"), base, wl, timed)
@@ -2287,16 +2935,35 @@ def program_html(p, results, bench, ubs, rs, repo, thm=None):
                 results, repo)
 
 
-def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None):
+def sized_row(p, sized):
+    """Whether collected row P is the row SIZED (load_bench_sized) links
+    bench-sized workloads to: of its name, no workload of its own (bench),
+    record repo, and its one recorded unit those workloads' one repository
+    source."""
+    ws = sized.get(p.get("name")) or []
+    units = p.get("units")
+    return (bool(ws) and not p.get("bench") and p.get("record") == "repo"
+            and isinstance(units, list) and len(units) == 1 and isinstance(units[0], str)
+            and all(os.path.normpath(units[0]) == sized_source(w) for w in ws))
+
+
+def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None, sized=None, exts=None):
     if not URL.fullmatch(repo):
         raise DataError(f"bad --repo-url {repo!r}")
     if thms is None:
         thms = load_theorems()
+    if exts is None:
+        exts = load_externals(rev=results.get("commit"))
     # Every demo row is checked (a DataError) before it is analysed and
     # before any page is written, so a bad one leaves an earlier site as
     # it was.
     check_witness_rows(results, ubs)
     check_build_rows(results)
+    # The rows' bench-sized workloads (programs.toml), shown with a row
+    # whose own build is no workload.
+    sized = load_bench_sized() if sized is None else sized
+    results = dict(results, programs=[dict(p, bench_sized=sized[p["name"]]) if sized_row(p, sized) else p
+                                      for p in results.get("programs", [])])
     per_prog, ustats, rstats = analyse(results, ubs, rules)
     os.makedirs(os.path.join(out_dir, "p"), exist_ok=True)
     os.makedirs(os.path.join(out_dir, "static"), exist_ok=True)
@@ -2306,10 +2973,11 @@ def generate(results, bench, ubs, rules, out_dir, repo=REPO_URL, thms=None):
     # repository) is distributed.
     shutil.copyfile(os.path.join(REPO, "LICENSE"), os.path.join(out_dir, "static", "LICENSE-Apache-2.0.txt"))
     with open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8") as f:
-        f.write(index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms))
+        f.write(index_html(results, bench, ubs, per_prog, ustats, rstats, repo, thms, exts))
     for p in results.get("programs", []):
         with open(os.path.join(out_dir, "p", p["name"] + ".html"), "w", encoding="utf-8") as f:
-            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo, theorem_of(thms, p)))
+            f.write(program_html(p, results, bench, ubs, per_prog.get(p["name"], {}), repo, theorem_of(thms, p),
+                                 exts.get(p["name"], ())))
     # GitHub Pages: serve the files as they are (no Jekyll).
     open(os.path.join(out_dir, ".nojekyll"), "w").close()
 

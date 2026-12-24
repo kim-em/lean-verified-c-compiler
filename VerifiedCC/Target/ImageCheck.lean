@@ -466,6 +466,65 @@ inductive Problem where
   entry of a table one names) fails `initFiniProblems` for the reason
   `why`. -/
   | initFini (what why : String)
+  -- The refusals of a link with commons (docs/design/COMMON-EVIDENCE.md,
+  -- section 8; `ImageCommons.checkFileCommons`).
+  /-- A standalone check with our commons and no link map (`--link-map`). -/
+  | commonNoMap
+  /-- A check with our commons that includes a registered `--unit`, `unit`
+  (no source: `ourCommonNames` and `srcAt` are source-relative). -/
+  | commonRegistered (unit : String)
+  /-- A line of a table the map parser reads fits none of its records. -/
+  | commonMapUnreadable (line : String)
+  /-- A section the evidence of `name` reads (`what`) has no map row. -/
+  | commonMapIncomplete (name : Label) (what : String)
+  /-- An input the evidence needs cannot be identified or read (`what`). -/
+  | commonInputUnknown (what : String)
+  /-- Two occurrences share the spelling `input`, where ownership is read. -/
+  | commonInputAmbiguous (input : String)
+  /-- The relative input order of the relevant occurrences cannot be read
+  from one `SORT`-free statement (`why`). -/
+  | commonOrderUnknown (why : String)
+  /-- The input `input` has a row of our name `name` outside the admitted
+  forms (`why`). -/
+  | commonInputForm (input : String) (name : Label) (why : String)
+  /-- Unit `unit`'s input cannot be shown to be its object (`why`). -/
+  | commonUnitInput (unit : String) (why : String)
+  /-- The foreign component of the input `input` lists the external names
+`got` (`Component.extSyms`), not the input's own, `want`
+(`ImageCommons.inputExtSyms`). -/
+  | foreignExtSyms (input : String) (got want : List Label)
+  /-- The section of a regular row of `name` in `input` is not placed
+  once, at its size (`why`). -/
+  | commonInputSection (input : String) (name : Label) (why : String)
+  /-- The common allocation of `name` is not witnessed (`why`). -/
+  | commonAllocation (name : Label) (why : String)
+  /-- An active script assignment targets our name `name`. -/
+  | commonAssigned (name : Label)
+  /-- The regular provider of `name` is not the witnessed row where the
+  image and the model put it (`why`). -/
+  | commonProvider (name : Label) (why : String)
+  /-- A foreign regular winner of `name` with input `st_size = 0`. -/
+  | commonProviderUnsized (name : Label)
+  /-- A function wins over our object common `name`. -/
+  | commonProviderKind (name : Label)
+  /-- The image row of `name` differs from the model's (`why`). -/
+  | commonRow (name : Label) (why : String)
+  /-- The model's and the witness's contributions to `name` differ. -/
+  | commonContribution (name : Label)
+  /-- A row of `name`'s evidence is in the discarded list (`why`). -/
+  | commonDiscarded (name : Label) (why : String)
+  /-- A unit discarded whole has a common definition. -/
+  | commonDiscardedUnit (unit : String)
+  /-- A shared object (`lib`) check with our commons. -/
+  | commonShared
+  /-- Our name `name` is in the image's `.dynsym`. -/
+  | commonDynamic (name : Label)
+  /-- An `R_X86_64_COPY` relocation names our name `name`, or copies into
+  one of the link's common pieces. -/
+  | commonCopy (name : Label)
+  /-- `checkFile` (the common-free entry) is given unit `unit` with the
+  common-form definition `name`. -/
+  | commonEntry (unit : String) (name : Label)
   deriving Repr, BEq
 
 instance : ToString Problem where
@@ -494,7 +553,7 @@ instance : ToString Problem where
       s!"our code branches to {", ".intercalate ns} (at {Elf.hex a}, reaching {(d.map Elf.hex).getD "no address"}), " ++
         "which is neither a declared foreign function's address nor the start of an instruction of ours"
     | .weakTie n => s!"our weak definition of {n} lost to a weak foreign one: the winner depends on the link order (our units must come first)"
-    | .foreignConflict n a b => s!"foreign function {n} is declared with conflicting contracts {n}:{a.sig} and {n}:{b.sig} (--foreign)"
+    | .foreignConflict n a b => s!"foreign function {n} is declared with conflicting contracts {n}:{a.sig} and {n}:{b.sig} (--foreign, or our units' declarations)"
     | .notFetchable n => s!"exported function {n}: no instruction of ours to fetch at its address"
     | .foreignMissing n => s!"declared foreign function {n} is not a function defined outside our units"
     | .boundary n w => s!"declared foreign function {n}: {w}"
@@ -544,16 +603,45 @@ instance : ToString Problem where
     | .dynSection lo hi => s!"the dynamic section [{Elf.hex lo}, {Elf.hex hi}), which the dynamic loader writes (DT_DEBUG), meets our pieces"
     | .declsFit os fs us =>
       s!"Open.declsFit: the foreign definitions of our units' declarations are not where they say (objects {os}: " ++
-        "misaligned, outside one foreign data piece, not an object, or overlapping; functions " ++
+        "misaligned, outside one foreign data piece, not an object, or overlapping; or, when the link has a split common tail " ++
+        "[s, e) (the foreign suffix of a common allocation), meeting it: a declared extent or recorded symbol range [lo, hi) " ++
+        "with neither hi <= s nor e <= lo, or a declaration whose label has an alignment and no sized entry that has no " ++
+        "address or an address below e, as such a label must be placed at or past the end of every split common tail; functions " ++
         s!"{fs}: with no address, outside a foreign .text piece that labels them, or not a function symbol; labels our pieces " ++
         s!"mention with no address: {us})"
     | .pieceAtZero f hi =>
       s!"a {if f then "foreign" else "compiled"} piece of the program starts at address 0 (ending at {Elf.hex hi}): " ++
         "the loader maps nothing there"
     | .arity n d p =>
-      s!"foreign function {n} is declared as {n}:{d.sig} (--foreign), but our units' prototype gives {n}:{p.sig}"
+      s!"foreign function {n} is declared as {n}:{d.sig} (--foreign, or one of our units' declarations), but our units' declarations give {n}:{p.sig}"
     | .sseArity n k =>
       s!"foreign function {n} is declared with {k} SSE arguments (--foreign), more than the {maxSse} registers %xmm0-%xmm7"
+    | .commonNoMap => "our units contribute a common symbol, and the check has no link map (--link-map): the link's resolution of it cannot be established"
+    | .commonRegistered u => s!"our units contribute a common symbol, and the check includes the registered unit {u} (--unit), which has no source"
+    | .commonMapUnreadable l => s!"link map: the line {reprStr l} fits none of the records the check reads"
+    | .commonMapIncomplete n w => s!"common {n}: {w} has no row in the link map (kept or discarded)"
+    | .commonInputUnknown w => s!"link with our commons: {w}"
+    | .commonInputAmbiguous i => s!"link with our commons: two selected inputs are spelled {i}, and the map cannot tell their rows apart"
+    | .commonOrderUnknown w => s!"link with our commons: the input order cannot be identified: {w}"
+    | .commonInputForm i n w => s!"common {n}: the input {i} has a row of it the check does not admit: {w}"
+    | .commonUnitInput u w => s!"unit {u}: its input in the link cannot be shown to be its object: {w}"
+    | .foreignExtSyms i g w =>
+      s!"the foreign component of the input {i} lists the external names {g}, and its symbol table names {w}"
+    | .commonInputSection i n w => s!"common {n}: the section of its row in {i}: {w}"
+    | .commonAllocation n w => s!"common {n}: its allocation is not witnessed: {w}"
+    | .commonAssigned n => s!"common {n}: a script assignment of the link sets it"
+    | .commonProvider n w => s!"common {n}: its regular provider: {w}"
+    | .commonProviderUnsized n => s!"common {n}: the foreign definition that wins it has st_size 0 in its input, so its input extent is unknown, and GNU ld can give the output row a size that depends on the input order"
+    | .commonProviderKind n => s!"common {n}: a function wins over our object common"
+    | .commonRow n w => s!"common {n}: the image's symbol row: {w}"
+    | .commonContribution n => s!"common {n}: the model's contributions are not the link's (the input witness's)"
+    | .commonDiscarded n w => s!"common {n}: {w} is in the map's discarded list"
+    | .commonDiscardedUnit u => s!"unit {u}: discarded whole, and it has a common definition, whose request took part in the link's resolution"
+    | .commonShared => "a shared object (lib) check with our common symbols is not supported"
+    | .commonDynamic n => s!"common {n}: it is in the image's dynamic symbol table, so its binding could be dynamic"
+    | .commonCopy n => s!"common {n}: an R_X86_64_COPY relocation names it or copies into a common allocation"
+    | .commonEntry u n =>
+      s!"unit {u}: {n} is a common definition, which only the common-aware check (checkFileCommons, with the link map) admits"
 
 /-- The label that places a piece: its first directive, a label of size 0. -/
 def UnitPiece.anchor? (p : UnitPiece) : Option Label :=
@@ -757,12 +845,13 @@ def pieceWhat (R : RawImage) (p : Piece) : String :=
 `Linked.wfErrors`): of the pieces `ps` in address order (one stable sort,
 `sortByFast`, which is `sortBy`, `sortByFast_eq`),
 each adjacent pair the check refuses, in order, with why: whether they
-overlap or are out of the section order (`SecKind.rank`: `.text` and
-`.rodata`, in any order, then `.data`, then `.bss`). -/
+overlap or, of one loaded object (`Piece.image`), are out of the section
+order (`SecKind.rank`: `.text` and `.rodata`, in any order, then
+`.data`, then `.bss`). -/
 def layoutPairs (R : RawImage) (ps : List Piece) : List (Nat × String) :=
   let sorted := sortByFast (·.base) ps
   (sorted.zip sorted.tail).filterMap fun (p, q) =>
-    if p.hi ≤ q.base && p.kind.rank ≤ q.kind.rank then none
+    if p.hi ≤ q.base && (p.image != q.image || p.kind.rank ≤ q.kind.rank) then none
     else if q.base < p.hi && q.size == 0 then some (q.base, s!"{pieceWhat R q}, empty, starts inside {pieceWhat R p}")
     else if q.base < p.hi then some (q.base, s!"{pieceWhat R q} overlaps {pieceWhat R p}")
     else some (q.base, s!"{pieceWhat R q} comes after {pieceWhat R p}, against the model's section order (.text and .rodata, then .data, then .bss)")
@@ -1171,11 +1260,71 @@ def relroRanges (f : Elf.File) : List (Nat × Nat) :=
     let hi := (g.vaddr + g.memsz) / 4096 * 4096
     (lo, hi)
 
+/-- The ranges `[base, hi)` of the pieces `ps` that are nonempty, sorted
+by start and merged where they meet or overlap: disjoint and increasing,
+for `inRanges`. -/
+def rangesOf (ps : List Piece) : Array (Nat × Nat) :=
+  (sortByFast (·.1) ((ps.map fun p => (p.base, p.hi)).filter fun (b, h) => b < h)).foldl
+    (fun acc (b, h) =>
+      match acc.back? with
+      | some (b', h') => if b ≤ h' then acc.pop.push (b', max h h') else acc.push (b, h)
+      | none => acc.push (b, h)) #[]
+
+/-- The last range of `a` starting at or below `v`, by bisection: of the
+indices `[lo, hi)` still open, every one below `lo` starts at or below
+`v` and every one from `hi` above it; each step closes at least one, so
+`fuel` at least `hi - lo` suffices. -/
+def lastAtOrBelow (a : Array (Nat × Nat)) (v : Nat) : Nat → Nat → Nat → Option (Nat × Nat)
+  | 0, lo, _ => if lo = 0 then none else a[lo - 1]?
+  | fuel + 1, lo, hi =>
+    if lo < hi then
+      let mid := (lo + hi) / 2
+      match a[mid]? with
+      | some (b, _) => if b ≤ v then lastAtOrBelow a v fuel (mid + 1) hi else lastAtOrBelow a v fuel lo mid
+      | none => lastAtOrBelow a v fuel lo mid
+    else if lo = 0 then none else a[lo - 1]?
+
+/-- `v` lies in one of the ranges `a` (as `rangesOf` makes them): in the
+last one starting at or below it, the only one that can hold it. -/
+def inRanges (a : Array (Nat × Nat)) (v : Nat) : Bool :=
+  match lastAtOrBelow a v a.size 0 a.size with
+  | some (b, h) => b ≤ v && v < h
+  | none => false
+
+/-- **The external names of an image's foreign part** (`Component.extSyms`
+of the foreign component `modelWith` builds, and of the opaque component of
+`ImageCommons.modelCommons`): the names of the non-local symbols (not
+`STB_LOCAL`, not entry 0, not unnamed) of the image's `.symtab` that a
+retained relocation (`ld --emit-relocs`) of an allocated section names at
+an address outside the ranges `excl` (our pieces; for the opaque component
+also the evidence pieces and the common allocations, whose components are
+built from their inputs), less the names `own` (the component's
+definitions); each once, in the order the file lists the relocations.
+Debug and other unallocated sections' relocations are left out: they are
+no reference the program makes. A symbol whose binding the link made
+`STB_LOCAL` (as GNU ld may do for a hidden definition) is not listed, and an
+image linked without `--emit-relocs` has no retained relocation, so none
+is. No current theorem reads it. -/
+def imageExtSyms (f : Elf.File) (excl : Array (Nat × Nat)) (own : List Label) : List Label :=
+  let syms : Std.HashMap Nat Elf.Symbol := f.symbols.foldl (fun m s => m.insert s.index s) {}
+  let ownSet : Std.HashSet Label := Std.HashSet.ofList own
+  let ext (s : Elf.Symbol) : Bool :=
+    s.index != 0 && s.bind != Elf.STB_LOCAL && s.name != "" && !ownSet.contains s.name
+  let allocRel (rs : Elf.RelocSection) : Bool := (f.sections[rs.target]?).any (·.alloc)
+  let targets := ((f.relocs.filter allocRel).flatMap (·.relocs)).filterMap fun r =>
+    if inRanges excl r.offset then none
+    else (syms[r.sym]?).bind fun s => if ext s then some s.name else none
+  (targets.foldl (fun (p : Std.HashSet Label × List Label) n =>
+    if p.1.contains n then p else (p.1.insert n, n :: p.2)) ({}, [])).2.reverse
+
 /-- `model` with the foreign pieces built by `fp` (`foreignPieces`, or
-`foreignPiecesFast`, equal to it). -/
+`foreignPiecesFast`, equal to it), linked by `lk` (`Link.link`; the
+tests also run it with `linkWith []` on the same components, the
+opaque path's transfer, `ImageOpaque.checkFile_nil_linkWith`). -/
 def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Piece) (f : Elf.File) (R : RawImage)
     (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : Label) : Except (List Problem) (List Problem × Linked) := do
+    (envRet : Label) (lk : List Component → Label → Except (List LinkError) Linked := link) :
+    Except (List Problem) (List Problem × Linked) := do
   let syms := f.definedSymbols
   let ours ← (units.mapM (place f.sections syms)).mapError ([·])
   let ourPieces := ours.flatMap (·.pieces)
@@ -1214,19 +1363,23 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
     !strongOurs.contains s.name && inForeign s.value
   -- A declared foreign function is a function with its contract's arity
   -- when the ELF type of the symbol the reader selected is a function's
-  -- or none (an assembly label may be `STT_NOTYPE`); an `STT_OBJECT`
-  -- stays an object, whatever section it is in, a shared object's
-  -- localised definition included (C17 6.2.7p2: a function's
-  -- declaration does not fit an object's definition).
+  -- or none (an assembly label may be `STT_NOTYPE`, `RawSym.notype`); an
+  -- object (`STT_OBJECT`, or an allocated `STT_COMMON`, which keeps the
+  -- type `STT_COMMON`: ELF gABI, *Symbol Table*; the reader classifies
+  -- it as an object, `RawSym.obj`) stays one, whatever section it is in, a shared object's localised definition included (C17
+  -- 6.2.7p2: a function's declaration does not fit an object's
+  -- definition); a symbol of any other type is not made a function
+  -- either.
   let fdefs : List SymDef := fsyms.map fun s =>
     let decl := (foreign.find? (·.name == s.name)).map (·.arity)
-    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && !s.obj), size := s.size, arity := decl }
+    { name := s.name, weak := s.weak, func := s.func || (decl.isSome && s.notype), size := s.size, arity := decl }
   let envLabel ← match syms.filter (·.name == envRet) with
     | [s] => pure (if fsyms.any (·.name == envRet) then [] else [(envRet, s.value)])
     | _ => throw [Problem.envRetMissing envRet]
   let fc : Component :=
     { foreign := true, pieces := fp R ourPieces (fsyms.map (fun s => (s.name, s.value)) ++ envLabel),
-      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi }
+      defs := fdefs, relro := (relroRanges f).filter fun (lo, hi) => lo < hi,
+      extSyms := imageExtSyms f (rangesOf ourPieces) (fdefs.map (·.name)) }
   let missing := foreign.filter (fun g => !fdefs.any fun d => d.name == g.name && d.func)
     |>.map (Problem.foreignMissing ·.name)
   -- Every foreign label in code our units refer to (a call's or jump's
@@ -1240,7 +1393,7 @@ def modelWith (fp : RawImage → List Piece → List (Label × Nat) → List Pie
     visProblems syms units (ours ++ [fc]) f.isShared localised f.isDynamic ++
     weakTies fsyms weakOurs ++ symTypeProblems syms (ours ++ [fc]) ++
     (alignErrors (placements units ours)).map .image
-  match link (ours ++ [fc]) envRet with
+  match lk (ours ++ [fc]) envRet with
   -- Each nonempty candidate the link dropped (`Linked.relroKept`) is
   -- recorded as `relroDropped`, whatever the foreign symbols' recorded
   -- sizes (`--unit` checks no `Open.objsFit`).
@@ -1401,20 +1554,20 @@ def sharedStartProblems : Option Label → List Problem
 def entryProblemsOf (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   if f.isShared then sharedStartProblems start else entryProblems f.definedSymbols R L f.header.entry start
 
-/-- `fetchOk` of the directives `ds` at `pc`, in the code range `hull`. -/
-def fetchOkOn (hull : Nat × Nat) (ds : List SDir) (pc : Int64) : Bool :=
+/-- `fetchOk` of the directives `ds` at `pc`, in the code ranges `code`. -/
+def fetchOkOn (code : List (Nat × Nat)) (ds : List SDir) (pc : Int64) : Bool :=
   ds.any (fun d => match d.directive with | .instr _ => 0 < d.size | _ => false) && ds.all fun d =>
     (match d.directive with
       | .instr _ => 0 < d.size | .label _ => true | .byteArray arr => arr.isEmpty | _ => false) &&
-      hull.1 ≤ pc.toBitVec.toNat && pc.toBitVec.toNat + d.size ≤ hull.2
+      code.any fun r => r.1 ≤ pc.toBitVec.toNat && pc.toBitVec.toNat + d.size ≤ r.2
 
 /-- **The directives at `pc` may be fetched**, checked: one is an
 instruction of positive size, every instruction there has a positive
 size, every other directive there is a label or empty data (the erased
 label of a preempted definition, `Link.erase`: an export may share its
 address with a losing weak alias; PR 18's third review), and each lies
-in the model's code range. Implies `X64.Fetch` (`fetchOk_spec`). -/
-def fetchOk (L : Linked) (pc : Int64) : Bool := fetchOkOn (L.hull .text) (L.exe.directivesAtAddress pc) pc
+in one of the model's code ranges. Implies `X64.Fetch` (`fetchOk_spec`). -/
+def fetchOk (L : Linked) (pc : Int64) : Bool := fetchOkOn (L.hulls .text) (L.exe.directivesAtAddress pc) pc
 
 /-- **Our exported functions are fetchable** (`X64.Boundary.entryFetch`):
 each has an address where `fetchOk` holds. A label at the end of a piece
@@ -1608,26 +1761,38 @@ def callTargetProblemsFast (L : Linked) : List Problem :=
     let ws := addressed L
     let labels := ofFirst (labelsAt ws)
     let starts := ofFirst (startsAt ws)
-    let hull := L.hull .text
-    callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn hull (starts[pc]?.getD []) pc)
+    let code := L.hulls .text
+    callTargetProblemsWith L (fun l => labels[l]?) (fun pc => fetchOkOn code (starts[pc]?.getD []) pc)
       fun p => addrsOf p.base p.dirs
   else []
 
 theorem fastFetch_eq (L : Linked) (pc : Int64) :
-    fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc = fetchOk L pc := by
+    fetchOkOn (L.hulls .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc = fetchOk L pc := by
   rw [ofFirst_get, startsAt_find]
   rfl
 
 /-- **`callTargetProblemsFast` is `callTargetProblems`.** -/
 theorem callTargetProblemsFast_eq (L : Linked) : callTargetProblemsFast L = callTargetProblems L := by
   have ha : (fun l => (ofFirst (labelsAt L.exe.withAddresses))[l]?) = L.addr := funext (fastAddr_eq L)
-  have hf : (fun pc => fetchOkOn (L.hull .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc) =
+  have hf : (fun pc => fetchOkOn (L.hulls .text) ((ofFirst (startsAt L.exe.withAddresses))[pc]?.getD []) pc) =
       fetchOk L := funext (fastFetch_eq L)
   unfold callTargetProblemsFast
   split
   · simp only [callTargetProblems, addressed_eq]
     rw [ha, hf, addrsOf_withAddrs]
   · next hb => exact (callTargetProblems_of_not_hasBranches (by simpa using hb)).symm
+
+/-- **The loaded objects do not interleave** (`Linked.imageErrors`, the
+`images` part of `Link.LinkLoaded`): a piece of an object after another
+object's pieces, its object having an earlier run, is refused at its
+address. -/
+def imageRunProblems (L : Linked) : List Problem :=
+  L.imageErrors.map fun e => match e with
+    | .layout b => .layout b "a piece of a loaded object after another object's pieces: the loaded objects interleave"
+    | e => .link e
+
+theorem imageRunProblems_nil {L : Linked} (h : imageRunProblems L = []) : L.imageErrors = [] :=
+  List.map_eq_nil_iff.mp h
 
 /-- **No piece of the program at address 0** (PR 21's third review): the
 static half of `Link.LinkLoaded.pieces` (the loader maps nothing at 0,
@@ -2023,15 +2188,24 @@ units declare (`Open.Iface.objs`, `objAligns`) divides the alignment
 every bias is a multiple of (`Elf.File.biasAlign`): a PIE's
 `Elf.File.loadAlign`, the larger of the page and the largest `p_align`
 of the loadable segments, which the kernel's bias is a multiple of, or
-a shared object's page. The declared objects are checked only when an
-interface is supplied (`iface`); without one, the pieces alone. -/
-def biasAlignProblems (f : Elf.File) (units : List CompiledUnit) (iface : Option Open.Iface) : List Problem :=
+a shared object's page. The units' pieces and the supplied common
+alignments are always checked; an interface (`iface`) adds its declared
+objects. The common alignments `commonAligns` are the winning ones of a
+link with commons (`Link.Linked.resolution`; docs/design/COMMONS.md,
+section 5), foreign requests included: a common base moves with the
+bias, so its alignment must divide every bias
+(`PieTransfer.Rebase.linkWith_rebase`). The checker's own links have no
+common yet, so it passes none; PR 2 (#1068) passes the foreign ones. -/
+def biasAlignProblems (f : Elf.File) (units : List CompiledUnit) (iface : Option Open.Iface)
+    (commonAligns : List (Label × Nat) := []) : List Problem :=
   (units.flatMap fun u => u.pieces.filterMap fun p =>
     if p.align != 0 && f.biasAlign % p.align == 0 then none else some (.biasAlign s!"a piece of unit {u.name}" p.align)) ++
   (match iface with
-   | some F => (F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++ F.objAligns.map (fun (x : Label × Nat × Nat) => (x.1, x.2.1))).filterMap fun (x : Label × Nat) =>
+   | some F => (F.objs.map (fun (x : Label × Nat × Nat) => (x.1, x.2.2)) ++ F.objAligns).filterMap fun (x : Label × Nat) =>
        if x.2 != 0 && f.biasAlign % x.2 == 0 then none else some (.biasAlign s!"the declared object {x.1}" x.2)
-   | none => [])
+   | none => []) ++
+  commonAligns.filterMap fun (n, a) =>
+    if a != 0 && f.biasAlign % a == 0 then none else some (.biasAlign s!"the common allocation {n}" a)
 
 /-- **Rule 4: every piece ends inside the loadable segments.** Each
 piece of the model, ours or foreign, ends by the end of some loadable
@@ -2042,9 +2216,10 @@ def beyondLoadsProblems (f : Elf.File) (L : Linked) : List Problem :=
   L.pieces.filterMap fun p => if f.loads.any (p.hi ≤ ·.pages.2) then none else some (.beyondLoads p.base)
 
 /-- **The checks of a PIE** (rules 1–4; none for an `ET_EXEC` file). -/
-def pieProblems (f : Elf.File) (L : Linked) (units : List CompiledUnit) (iface : Option Open.Iface) : List Problem :=
+def pieProblems (f : Elf.File) (L : Linked) (units : List CompiledUnit) (iface : Option Open.Iface)
+    (commonAligns : List (Label × Nat) := []) : List Problem :=
   if f.isPie then
-    absCodeProblems L ++ relativeProblems f L ++ biasAlignProblems f units iface ++ beyondLoadsProblems f L
+    absCodeProblems L ++ relativeProblems f L ++ biasAlignProblems f units iface commonAligns ++ beyondLoadsProblems f L
   else []
 
 /-- `absWordValue` in the link model `M` (the fast check passes the
@@ -2397,13 +2572,16 @@ theorem relativeProblemsFast_nil {f : Elf.File} {L : Linked}
 
 /-- `pieProblems` with `absCodeProblemsFast` and `relativeProblemsFast`. -/
 def pieProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (L : Linked) (units : List CompiledUnit)
-    (iface : Option Open.Iface) : List Problem :=
+    (iface : Option Open.Iface) (commonAligns : List (Label × Nat) := []) : List Problem :=
   if f.isPie then
-    absCodeProblemsFast L ++ relativeProblemsFast m f L ++ biasAlignProblems f units iface ++ beyondLoadsProblems f L
+    absCodeProblemsFast L ++ relativeProblemsFast m f L ++ biasAlignProblems f units iface commonAligns ++
+      beyondLoadsProblems f L
   else []
 
 theorem pieProblemsFast_nil {f : Elf.File} {L : Linked} {units : List CompiledUnit} {iface : Option Open.Iface}
-    (h : pieProblemsFast (labelMap L) f L units iface = []) : pieProblems f L units iface = [] := by
+    {commonAligns : List (Label × Nat)}
+    (h : pieProblemsFast (labelMap L) f L units iface commonAligns = []) :
+    pieProblems f L units iface commonAligns = [] := by
   unfold pieProblemsFast at h
   unfold pieProblems
   split at h
@@ -2420,7 +2598,15 @@ types are checked in `model`, which knows the winners). -/
 def imageProblems (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) : List Problem :=
   boundaryProblems L R ++ segmentProblems f L ++ roSegmentProblems f L ++
     entryProblemsOf f R L start ++ exportProblems L ++ callTargetProblemsFast L ++
-    zeroPieceProblems L ++ dynamicProblems f L
+    zeroPieceProblems L ++ imageRunProblems L ++ dynamicProblems f L
+
+/-- **A checked image's loaded objects do not interleave**: the `images`
+part of `Link.LinkLoaded` (`imageRunProblems_nil`). -/
+theorem imageErrors_of_imageProblems {f : Elf.File} {R : RawImage} {L : Linked} {start : Option Label}
+    (h : imageProblems f R L start = []) : L.imageErrors = [] := by
+  unfold imageProblems at h
+  simp only [List.append_eq_nil_iff] at h
+  exact imageRunProblems_nil h.1.2
 
 /-- `imageProblems` with the labels' addresses looked up in `m`
 (`labelMap L`, issue #116) by the boundary's, the exports' and the
@@ -2431,7 +2617,8 @@ def imageProblemsFast (m : Std.HashMap Label Int64) (f : Elf.File) (R : RawImage
     (start : Option Label) : List Problem :=
   boundaryProblemsWith (fun l => m[l]?) L R ++ segmentProblems f L ++ roSegmentProblems f L ++
     entryProblemsOf f R L start ++ exportProblemsWith (fun l => m[l]?) L ++
-    callTargetProblemsFast L ++ zeroPieceProblems L ++ dynamicProblemsWith (fun l => m[l]?) f L
+    callTargetProblemsFast L ++ zeroPieceProblems L ++ imageRunProblems L ++
+    dynamicProblemsWith (fun l => m[l]?) f L
 
 theorem imageProblemsFast_eq (f : Elf.File) (R : RawImage) (L : Linked) (start : Option Label) :
     imageProblemsFast (labelMap L) f R L start = imageProblems f R L start := by
@@ -2461,9 +2648,116 @@ def protoOf (T : LeanCFrontend.Target) (g : Label) (ft : LeanCFrontend.Ast.FunTy
   { name := g, arity := (ft.params.filter fun q => !sseTy T q.ty).length,
     sse := (ft.params.filter fun q => sseTy T q.ty).length, sseRet := sseTy T ft.ret.ty }
 
-/-- The foreign functions linked C units declare with a prototype, with
-external linkage, no unit defining them and some unit using them (as
-`Open.extNamesOf`), with their prototypes' contracts (`protoOf`; of a
+/-- A callee expression names a function directly, `f` in `f(...)`, the
+form the intake's direct calls have (`Slice.unprotoCallOk`; as
+`C.directCallee`). -/
+def directCallee? : LeanCFrontend.Ast.Expr → Bool
+  | .mk (.conv .functionDecay (.mk (.var (.global _ none)) _ _ _) _ _ _) _ _ _ => true
+  | _ => false
+
+open LeanCFrontend.Ast in
+mutual
+/-- An expression has a call that passes an argument and does not name
+its callee directly (`directCallee?`): a call through a pointer, whose
+target the units do not fix, and which may reach a foreign function the
+units declare without a prototype (`T f();`, `protosOf`). Every form of
+the frontend's is matched, with no catch-all, so a new form with
+subexpressions does not compile until it is added. -/
+def exprArgCallInd : Expr → Bool
+  | .mk n _ _ _ => nodeArgCallInd n
+
+def nodeArgCallInd : ExprNode → Bool
+  | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
+  | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
+  | .atomicLoad e _ _ => exprArgCallInd e
+  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
+  | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
+      exprArgCallInd a || exprArgCallInd b
+  | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
+  | .vmPtrCompoundAssign a b c _ =>
+      exprArgCallInd a || exprArgCallInd b || exprArgCallInd c
+  | .call f args _ _ => !directCallee? f && !args.isEmpty || exprArgCallInd f || exprArrArgCallInd args
+  | .builtin _ args _ _ => exprArrArgCallInd args
+  | .compoundLit _ steps => stepArrArgCallInd steps
+  | .stmtExpr _ body v => stmtArrArgCallInd body || optArgCallInd v
+  | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
+  | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => false
+
+def exprArrArgCallInd : Array Expr → Bool
+  | ⟨es⟩ => exprListArgCallInd es
+
+def exprListArgCallInd : List Expr → Bool
+  | [] => false
+  | e :: es => exprArgCallInd e || exprListArgCallInd es
+
+def optArgCallInd : Option Expr → Bool
+  | none => false
+  | some e => exprArgCallInd e
+
+def stepArrArgCallInd : Array InitStep → Bool
+  | ⟨st⟩ => stepListArgCallInd st
+
+def stepListArgCallInd : List InitStep → Bool
+  | [] => false
+  | .store _ e :: st => exprArgCallInd e || stepListArgCallInd st
+  | _ :: st => stepListArgCallInd st
+
+/-- A statement has such a call (`exprArgCallInd`). -/
+def stmtArgCallInd : Stmt → Bool
+  | .expr e => exprArgCallInd e
+  | .init _ steps => stepArrArgCallInd steps
+  | .block _ body => stmtArrArgCallInd body
+  | .ite c t e => exprArgCallInd c || stmtArgCallInd t || stmtArgCallInd e
+  | .while c b | .switch c b => exprArgCallInd c || stmtArgCallInd b
+  | .doWhile b c => stmtArgCallInd b || exprArgCallInd c
+  | .for c st b _ => optArgCallInd c || optArgCallInd st || stmtArgCallInd b
+  | .case _ _ b | .default b | .label _ b => stmtArgCallInd b
+  | .ret e => optArgCallInd e
+  | .vlaBound _ e | .vlaAlloc _ e _ => exprArgCallInd e
+  | .vlaExit _ j => stmtArgCallInd j
+  | .asm _ outs ins => exprArrArgCallInd outs || exprArrArgCallInd ins
+  | .computedGoto e => exprArgCallInd e
+  | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => false
+
+def stmtArrArgCallInd : Array Stmt → Bool
+  | ⟨ss⟩ => stmtListArgCallInd ss
+
+def stmtListArgCallInd : List Stmt → Bool
+  | [] => false
+  | st :: ss => stmtArgCallInd st || stmtListArgCallInd ss
+end
+
+/-- Some function definition of the units of `S` has a call through a
+pointer that passes an argument (`stmtArgCallInd`). -/
+def argCallInd (S : C.Linked) : Bool :=
+  S.units.any fun P => P.functions.toList.any fun f => match f.body with
+    | some b => stmtArgCallInd b.body
+    | none => false
+
+/-- The foreign functions linked C units declare with a prototype, or
+without one and with no parameter list (`T f();`, which the intake
+admits only called with no arguments, `Slice.unprotoDeclOk`,
+`Slice.unprotoCallOk`), with external linkage and no unit defining
+them, each declaration counted only when its own unit uses the symbol
+(as `Open.extNamesOf`). A contract comes from a prototype (`protoOf`),
+or, for `T f();`, which says nothing of the parameters (C17 6.7.6.3p14),
+from the admitted call form when every call of the units that may reach
+`f` passes no argument: arity zero, as its direct calls pass none (the
+intake admits no other, `Slice.unprotoCallOk`, and no address of `f`,
+`Slice.unprotoDeclAddr`), with its result's class (`protoOf` of the
+empty list). A call through a pointer may reach `f` all the same, by an
+address foreign code gives (a `get()` that returns `f`), and pass the
+arguments `f`'s definition takes, a defined call (C17 6.5.2.2p6, `f`'s
+declaration being compatible with its definition, 6.7.6.3p15; issue
+#1437): so when some unit has a call through a pointer that passes an
+argument (`argCallInd`), `T f();` gives no contract, and the function's
+must come from the foreign metadata (`--foreign`; without it the link
+model refuses the reference, `LinkError.noArity`). A call through a
+pointer with no argument does not count: it reaches a definition with
+parameters only by a call C17 makes undefined (6.5.2.2p6, or 6.5.2.2p9
+through a prototype). Of a
 variadic one, `printf`, its fixed parameters' (those the prototype specifies): a call passes them and
 its trailing arguments, `Slice.callType`; the open semantics' event is
 the machine state at the call, which `Abi.AbiMatch` relates to the
@@ -2474,10 +2768,37 @@ PR C3 (docs/design/ABI-MATCH.md, section 10) removes the link model's
 arity gates, not this comparison or its inputs. -/
 def protosOf (S : C.Linked) : List ForeignFn :=
   S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
-    if f.linkage == .external && f.type.prototyped && (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+    if f.linkage == .external &&
+        (f.type.prototyped || f.type.params.isEmpty && !f.type.variadic && !argCallInd S) &&
+        (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
         (C.usedSyms P).contains f.symbol then
       some (protoOf S.target f.symbol f.type)
     else none
+
+/-- **The functions whose contract `protosOf` withholds** (issue #1437):
+each used, undefined external `T f();` of a unit when some unit has a
+call through a pointer that passes an argument (`argCallInd`). Each needs
+a contract from elsewhere, another unit's prototype or the foreign
+metadata, whether or not the lowered code mentions it: the link model asks
+a contract only of the names our code mentions (`contractProblems`,
+`LinkError.noArity`), and lowering removes a direct reference that
+cannot run (`goto l; f(); l:`), while the call through the pointer still
+reaches `f` (`unprotoProblems`). -/
+def unprotoNeed (S : C.Linked) : List Label :=
+  if argCallInd S then
+    (S.units.flatMap fun P => P.functions.toList.filterMap fun f =>
+      if f.linkage == .external && !f.type.prototyped && f.type.params.isEmpty && !f.type.variadic &&
+          (S.funDefs ⟨none, f.symbol⟩).isEmpty &&
+          (C.usedSyms P).contains f.symbol then
+        some f.symbol
+      else none).eraseDups
+  else []
+
+/-- The names of `need` (`unprotoNeed`) that no contract of `foreign` (the
+contracts the check declares) names, each refused as the link model
+refuses a mentioned one with none (`LinkError.noArity`). -/
+def unprotoProblems (need : List Label) (foreign : List ForeignFn) : List Problem :=
+  (need.filter fun n => !foreign.any (·.name == n)).map fun n => .link (.noArity n)
 
 /-- **The declared contracts agree with the units' prototypes** (PR 21's
 third review): every foreign function of the units' prototypes (`protos`,
@@ -2514,9 +2835,28 @@ model's INTEGER bound (`LinkError.arity`). -/
 def sseProblems (foreign : List ForeignFn) : List Problem :=
   (foreign.filter fun d => maxSse < d.sse).map fun d => .sseArity d.name d.sse
 
+/-- The object symbols of `L` whose label satisfies `keep`, each with its
+extent at the labels' addresses `addr` (and no entry for one with no
+address): one pass over the symbol table, an address lookup each. Its
+extents at `Open.addrNat L` are `Open.objRanges` (`objRangesNamed_addrNat`);
+the mirrors of `declsFit` (f) and its diagnostic read them. -/
+def objRangesNamed (addr : Label → Option Nat) (L : Linked) (keep : Label → Bool) : List (Label × Nat × Nat) :=
+  L.symbols.filterMap fun d => if d.func || !keep d.name then none else (addr d.name).map fun a => (d.name, a, a + d.size)
+
+theorem objRangesNamed_addrNat (L : Linked) (keep : Label → Bool) :
+    (objRangesNamed (Open.addrNat L) L keep).map (·.2) = Open.objRanges L keep := by
+  unfold objRangesNamed Open.objRanges Open.addrNat
+  rw [List.map_filterMap]
+  congr 1
+  funext d
+  split
+  · rfl
+  · cases L.addr d.name <;> rfl
+
 /-- `Open.declsFit` with the labels' addresses `addr` (`Open.addrNat L`,
 or a one-pass map of them, `labelMap`): the same conjuncts, in the same
-order (`declsFitWith_addrNat`). -/
+order, the recorded ranges of (f) by `objRangesNamed`
+(`declsFitWith_addrNat`). -/
 def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : Bool :=
   (F.objs.all fun (l, n, al) => decide (0 < al) &&
     match addr l with
@@ -2535,13 +2875,23 @@ def declsFitWith (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
         decide (a < p.hi)) &&
       L.symbols.any fun d => d.name == g && d.func
     | none => false) &&
-  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
+  (F.objAligns.all fun (l, al) => decide (0 < al) &&
     match addr l with
     | some a => decide (a % al = 0)
     | none => false) &&
-  (Open.ourMentionsOf L).all fun l => (addr l).isSome
+  (Open.ourMentionsOf L).all (fun l => (addr l).isSome) &&
+  (L.commonTails.isEmpty ||
+    F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
+      match addr l with
+      | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
+      | none => false) &&
+    ((F.objs.filterMap fun (l, n, _) => (addr l).map fun a => (a, a + n)) ++
+        (objRangesNamed addr L F.declares).map (·.2)).all
+      fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
-theorem declsFitWith_addrNat (L : Linked) (F : Open.Iface) : declsFitWith (Open.addrNat L) L F = Open.declsFit L F :=
+theorem declsFitWith_addrNat (L : Linked) (F : Open.Iface) : declsFitWith (Open.addrNat L) L F = Open.declsFit L F := by
+  unfold declsFitWith
+  rw [objRangesNamed_addrNat]
   rfl
 
 /-- The labels of foreign `.text` pieces whose address (`addr`) lies in
@@ -2616,17 +2966,25 @@ def declsFitFast (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) : B
     | some a, some a' => decide (a + n ≤ a') || decide (a' + n' ≤ a)
     | _, _ => true) &&
   ((F.extNames ++ L.externs.map (·.1)).all (funFits addr tl fs)) &&
-  (F.objAligns.all fun (l, al, _) => decide (0 < al) &&
+  (F.objAligns.all fun (l, al) => decide (0 < al) &&
     match addr l with
     | some a => decide (a % al = 0)
     | none => false) &&
-  (Open.ourMentionsOf L).all fun l => (addr l).isSome
+  (Open.ourMentionsOf L).all (fun l => (addr l).isSome) &&
+  (L.commonTails.isEmpty ||
+    F.objAligns.all (fun (l, _) => F.objs.any (·.1 == l) ||
+      match addr l with
+      | some a => L.commonTails.all fun (_, thi) => decide (thi ≤ a)
+      | none => false) &&
+    ((F.objs.filterMap fun (l, n, _) => (addr l).map fun a => (a, a + n)) ++
+        (objRangesNamed addr L F.declares).map (·.2)).all
+      fun (lo, hi) => L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
 
 theorem declsFitFast_eq (addr : Label → Option Nat) (L : Linked) (F : Open.Iface) :
     declsFitFast addr L F = declsFitWith addr L F := by
   unfold declsFitFast declsFitWith
   simp only
-  congr 3
+  congr 4
   exact congrArg (List.all _) (funext (funFits_eq addr L))
 
 /-- The labels' addresses from the one-pass map (`labelMap`), as numbers. -/
@@ -2670,12 +3028,28 @@ def ifaceProblems (L : Linked) (F : Open.Iface) (addr : Label → Option Nat := 
       | some a, some a' => !(decide (a + x.2.1 ≤ a') || decide (a' + y.2.1 ≤ a))
       | _, _ => false
     -- (d): an incomplete declaration's alignment.
-    let alignBad (x : Label × Nat × Nat) : Bool := !(decide (0 < x.2.1) &&
+    let alignBad (x : Label × Nat) : Bool := !(decide (0 < x.2) &&
       match addr x.1 with
-      | some a => decide (a % x.2.1 = 0)
+      | some a => decide (a % x.2 = 0)
       | none => false)
+    -- (f), computed only when the link has a split common tail: the
+    -- declared extents (`F.objs`) and the recorded symbol ranges that meet
+    -- a tail, and the labels with an alignment and no sized entry that have
+    -- no address or an address before some tail's end.
+    let meetsTail (lo hi : Nat) : Bool :=
+      !(L.commonTails.all fun (tlo, thi) => decide (hi ≤ tlo) || decide (thi ≤ lo))
+    let tailBad : List Label := if L.commonTails.isEmpty then [] else
+      (F.objs.filter fun (l, n, _) =>
+        match addr l with
+        | some a => meetsTail a (a + n)
+        | none => false).map (·.1) ++
+      (F.objAligns.filter fun (l, _) => !(F.objs.any (·.1 == l)) &&
+        match addr l with
+        | some a => !(L.commonTails.all fun (_, thi) => decide (thi ≤ a))
+        | none => true).map (·.1) ++
+      ((objRangesNamed addr L F.declares).filter fun (_, lo, hi) => meetsTail lo hi).map (·.1)
     let objs := ((F.objs.filter fun x => placedBad x || overlaps x).map (·.1) ++
-      (F.objAligns.filter alignBad).map (·.1)).eraseDups
+      (F.objAligns.filter alignBad).map (·.1) ++ tailBad).eraseDups
     [.declsFit objs funs unaddressed])
 
 theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {addr : Label → Option Nat} (ha : addr = Open.addrNat L)
@@ -2692,37 +3066,6 @@ theorem ifaceProblems_nil {L : Linked} {F : Open.Iface} {addr : Label → Option
     cases h' : declsFitFast (Open.addrNat L) L F
     · rw [h'] at h2; simp at h2
     · rfl
-
-/-- The ranges `[base, hi)` of the pieces `ps` that are nonempty, sorted
-by start and merged where they meet or overlap: disjoint and increasing,
-for `inRanges`. -/
-def rangesOf (ps : List Piece) : Array (Nat × Nat) :=
-  (sortByFast (·.1) ((ps.map fun p => (p.base, p.hi)).filter fun (b, h) => b < h)).foldl
-    (fun acc (b, h) =>
-      match acc.back? with
-      | some (b', h') => if b ≤ h' then acc.pop.push (b', max h h') else acc.push (b, h)
-      | none => acc.push (b, h)) #[]
-
-/-- The last range of `a` starting at or below `v`, by bisection: of the
-indices `[lo, hi)` still open, every one below `lo` starts at or below
-`v` and every one from `hi` above it; each step closes at least one, so
-`fuel` at least `hi - lo` suffices. -/
-def lastAtOrBelow (a : Array (Nat × Nat)) (v : Nat) : Nat → Nat → Nat → Option (Nat × Nat)
-  | 0, lo, _ => if lo = 0 then none else a[lo - 1]?
-  | fuel + 1, lo, hi =>
-    if lo < hi then
-      let mid := (lo + hi) / 2
-      match a[mid]? with
-      | some (b, _) => if b ≤ v then lastAtOrBelow a v fuel (mid + 1) hi else lastAtOrBelow a v fuel lo mid
-      | none => lastAtOrBelow a v fuel lo mid
-    else if lo = 0 then none else a[lo - 1]?
-
-/-- `v` lies in one of the ranges `a` (as `rangesOf` makes them): in the
-last one starting at or below it, the only one that can hold it. -/
-def inRanges (a : Array (Nat × Nat)) (v : Nat) : Bool :=
-  match lastAtOrBelow a v a.size 0 a.size with
-  | some (b, h) => b ≤ v && v < h
-  | none => false
 
 /-- **A shared object's exports** (docs/design/CODE-MODELS.md, section
 10; none for an executable). Each dynamic symbol (`.dynsym`, not entry
@@ -2802,7 +3145,7 @@ def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Lin
       else none
     else if d.shndx == Elf.SHN_ABS then
       if (d.isGlobal || d.bind == Elf.STB_GNU_UNIQUE) && Elf.File.lookupCandidate d then
-        some (.sharedExport d.name "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which the load bias does not move (refused by the checker's profile)")
+        some (.sharedExport d.name "an absolute (SHN_ABS) symbol, global, weak or unique and of a type glibc's lookup returns, which glibc's loader does not move by the load bias (refused by the checker's profile, for either loader)")
       else none
     else if !inOurs d.value then
       -- Outside our pieces, a name of our definitions glibc's lookup
@@ -2827,6 +3170,24 @@ def sharedExportProblems (addr : Label → Option Int64) (f : Elf.File) (L : Lin
         else none
       why.map (.sharedExport d.name ·)
 
+/-- **The legacy entry's gate** (docs/design/COMMON-EVIDENCE.md, section
+5.1): `checkFile` reads every definition as regular (`Link.link`), so a
+unit with a common-form definition gets one `commonEntry` for each such
+definition. `checkFile` appends them to its problems, after every other
+check has run and reported; the common-aware entry is
+`ImageCommons.checkFileCommons`. -/
+def commonEntryProblems (units : List CompiledUnit) : List Problem :=
+  units.flatMap fun u => (u.defs.filter (·.form != .regular)).map fun d => .commonEntry u.name d.name
+
+theorem commonEntryProblems_nil {units : List CompiledUnit} (h : commonEntryProblems units = []) :
+    ∀ u ∈ units, ∀ d ∈ u.defs, d.form = .regular := by
+  intro u hu d hd
+  unfold commonEntryProblems at h
+  rw [List.flatMap_eq_nil_iff] at h
+  have := h u hu
+  rw [List.map_eq_nil_iff, List.filter_eq_nil_iff] at this
+  simpa using this d hd
+
 /-- **The linked-image check of a file** `b`, with `objdump`'s listing of
 it and the startup symbol `start` the entry point must be (none: no
 startup contract): every problem found; `[]` when the image is the linked program of our
@@ -2841,11 +3202,15 @@ boundary's, the exports' and the dynamic loader's checks with a merge
 sort and that map (`modelFast`, `imageProblemsFast`; issue #116), proved
 equal to `LinkCheck.check`, `relocProblems`, `readBackProblems`, `model`
 and `imageProblems`, in whose terms `checkFile_nil` states what a passing
-check establishes. -/
+check establishes. A unit with a common-form definition is refused
+(`commonEntryProblems`, appended after the other problems, so a model
+that builds still reports them); a model that does not build returns its
+own problems before that append, which a unit with a common can reach
+(`Link.link` has no common). -/
 def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (foreign : List ForeignFn)
-    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List ForeignFn := []) :
-    List Problem :=
-  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+    (envRet : Label) (start : Option Label) (iface : Option Open.Iface := none) (protos : List ForeignFn := [])
+    (ld : Elf.Loader := .glibc) : List Problem :=
+  match Elf.parse b >>= fun f => (f.toRawImage ld).map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) =>
     match modelFast f R units foreign envRet with
@@ -2855,7 +3220,7 @@ def checkFile (b : ByteArray) (listing : String) (units : List CompiledUnit) (fo
       ps ++ (checkFast m L R).map .image ++ relocProblemsFast f L ++ readBackProblemsFast m L R listing ++
         imageProblemsFast m f R L start ++ arityProblems protos foreign ++ sseProblems foreign ++
         (match iface with | some F => ifaceProblems L F (addrOfMap m) | none => []) ++
-        pieProblemsFast m f L units iface ++ sharedExportProblems (m[·]?) f L units
+        pieProblemsFast m f L units iface ++ sharedExportProblems (m[·]?) f L units ++ commonEntryProblems units
 
 /-- `loaderProblems` of the parsed file `f` and its loader's view `R`. -/
 def loaderFileProblems (f : Elf.File) (R : RawImage) (start : Option Label) : List Problem :=
@@ -2872,8 +3237,8 @@ has none, `sharedStartProblems`), and `relroMapProblems` and `relroExecProblems`
 eighth and ninth reviews), and a shared object's `sharedLoadProblems`. No model is built (so no environment return label is needed) and
 nothing is disassembled (so no `objdump`): with no unit of ours, there is
 nothing to compare (PR 18's third review). -/
-def loaderProblems (b : ByteArray) (start : Option Label) : List Problem :=
-  match Elf.parse b >>= fun f => f.toRawImage.map (f, ·) with
+def loaderProblems (b : ByteArray) (start : Option Label) (ld : Elf.Loader := .glibc) : List Problem :=
+  match Elf.parse b >>= fun f => (f.toRawImage ld).map (f, ·) with
   | .error e => [.elf e]
   | .ok (f, R) => loaderFileProblems f R start
 
@@ -3031,10 +3396,10 @@ theorem fetchOk_spec {L : Linked} {pc : Int64} (h : fetchOk L pc = true) (st : L
   refine ⟨⟨d, by rw [he]; exact hd, ?_⟩, fun d' hd' i hi' => ?_, fun d' hd' hn => ?_, fun d' hd' => ?_⟩
   · revert hi; cases hdd : d.directive <;> simp_all
   · rw [he] at hd'
-    have := (hall d' hd').1.1
+    have := (hall d' hd').1
     rw [hi'] at this; simpa using this
   · rw [he] at hd'
-    have := (hall d' hd').1.1
+    have := (hall d' hd').1
     revert this hn
     cases hdd : d'.directive with
     | label l => intro _ _ s p next jmp; rfl
@@ -3045,8 +3410,8 @@ theorem fetchOk_spec {L : Linked} {pc : Int64} (h : fetchOk L pc = true) (st : L
     | _ => intro _ h; simp at h
   · rw [he] at hd'
     have := hall d' hd'
-    simp only [decide_eq_true_eq] at this
-    exact ⟨this.1.2, this.2⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at this
+    exact this.2
 
 /-- `exportProblems`: every exported function has an address the model
 can fetch at (`X64.Boundary.entryFetch`). -/
@@ -3117,10 +3482,10 @@ executable section, outside our pieces, and (with a startup contract)
 at the startup symbol. A shared object's exports pass
 `sharedExportProblems` (at the model's addresses, `Linked.addr`).
 `L.wfErrors = []` is the `wf` part of `Link.LinkLoaded`. -/
-theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledUnit}
+theorem checkFile_nil {ld : Elf.Loader} {b : ByteArray} {listing : String} {units : List CompiledUnit}
     {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
-    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos = []) :
-    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
+    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos ld = []) :
+    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage ld = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
       (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
         link (ours ++ [fc]) envRet = .ok L) ∧
       check L R = [] ∧ relocProblems f L = [] ∧ readBackProblems L R listing = [] ∧
@@ -3140,13 +3505,14 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       (∀ p ∈ L.pieces, 0 < p.base) ∧
       (∀ p ∈ protos, ∀ d ∈ foreign, d.name = p.name → d = p) ∧
       (∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true) ∧
-      sharedExportProblems L.addr f L units = [] := by
+      sharedExportProblems L.addr f L units = [] ∧
+      (∀ u ∈ units, ∀ d ∈ u.defs, d.form = .regular) := by
   unfold checkFile at h
   simp only [modelFast_eq, imageProblemsFast_eq] at h
   cases hp : Elf.parse b with
   | error e => simp [hp, bind, Except.bind] at h
   | ok f =>
-    cases hr : f.toRawImage with
+    cases hr : f.toRawImage ld with
     | error e => simp [hp, hr, bind, Except.bind, Except.map] at h
     | ok R =>
       simp only [hp, hr, bind, Except.bind, Except.map] at h
@@ -3155,7 +3521,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
       | ok r =>
         obtain ⟨ps, L⟩ := r
         simp only [hm, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, har⟩, -⟩, hif⟩, hpie⟩, hsh⟩ := h
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hps, hc⟩, hrel⟩, hrb⟩, him⟩, har⟩, -⟩, hif⟩, hpie⟩, hsh⟩, hce⟩ := h
         try rw [checkFast_eq] at hc
         try rw [relocProblemsFast_eq] at hrel
         try rw [readBackProblemsFast_eq] at hrb
@@ -3165,7 +3531,7 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
         have him' := him
         unfold imageProblems at him'
         simp only [List.append_eq_nil_iff] at him'
-        obtain ⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩ := him'
+        obtain ⟨⟨⟨⟨⟨⟨⟨⟨hb, hs⟩, hro⟩, he⟩, hx⟩, -⟩, hz⟩, -⟩, -⟩ := him'
         have hent := fun (hsf : f.isShared = false) =>
           entryProblems_nil (by simpa only [entryProblemsOf, hsf, Bool.false_eq_true, ite_false] using he)
         exact ⟨f, R, L, rfl, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, hpie, link_wf hl,
@@ -3173,7 +3539,139 @@ theorem checkFile_nil {b : ByteArray} {listing : String} {units : List CompiledU
           boundaryProblems_nil hb, exportProblems_nil hx, fun hsf => (hent hsf).1, fun hsf => (hent hsf).2.1,
           fun hsf => (hent hsf).2.2, zeroPieceProblems_nil hz,
           arityProblems_nil har, fun F hF => ifaceProblems_nil (addrOfMap_labelMap L) (by subst hF; exact hif),
-          by rwa [labelMap_get] at hsh⟩
+          by rwa [labelMap_get] at hsh, commonEntryProblems_nil hce⟩
+
+/-! ## The facts about the linked program (docs/design/COMMON-EVIDENCE.md, section 5.7) -/
+
+/-- **The facts an accepted verdict states about the linked program `L`
+and the image** (`f`, its loader view `R`), parameterised by every input
+they read: `objdump`'s `listing`, the startup symbol `start`, the
+interface `iface`, the prototypes `protos` and the declared foreign
+contracts `contracts` (`arityProblems`), and the units (`pieProblems`,
+`sharedExportProblems`). They are `checkFile_nil`'s conclusions after
+its model and link equations, factored out so that the opaque path
+(`checkFile_nil_facts`) and the common path
+(`ImageCommons.checkFileCommons_nil`) state the same ones; each
+builder's own success is stated beside them. `commonAlign` is
+obligation (a) (section 5.5): in a PIE, the alignment of each common
+allocation of `L` (`Linked.resolution`, foreign requests included)
+divides every load bias; it holds vacuously of a link with no common
+storage, such as `link`'s (no input definitions). -/
+structure ImageFacts (f : Elf.File) (R : RawImage) (L : Linked) (listing : String) (start : Option Label)
+    (iface : Option Open.Iface) (protos contracts : List ForeignFn) (units : List CompiledUnit) : Prop where
+  check : check L R = []
+  reloc : relocProblems f L = []
+  readBack : readBackProblems L R listing = []
+  image : imageProblems f R L start = []
+  pie : pieProblems f L units iface = []
+  wf : L.wfErrors = []
+  initMem : InitMem L R.dataByte
+  codeUnmapped : ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 → R.dataByte a = none
+  segCode : ∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, (L.hull .text).1 ≤ a →
+    a < (L.hull .text).2 → ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)
+  segRo : ∀ g ∈ f.loads, (g.write = true ∨ g.exec = true) → ∀ a, (L.hull .rodata).1 ≤ a →
+    a < (L.hull .rodata).2 → ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)
+  boundary : ∀ st, BoundaryAddrs (L.toImage st) R
+  exported : ∀ st g, (L.toImage st).exported g → ∃ pc, (L.toImage st).addr g = some pc ∧ Fetch (L.toImage st) pc
+  entryExec : f.isShared = false → (R.codeByte f.header.entry).isSome
+  entryOutside : f.isShared = false → ∀ p ∈ L.pieces, p.foreign = false →
+    ¬ (p.base ≤ f.header.entry ∧ f.header.entry < p.hi)
+  entryStart : f.isShared = false → ∀ l, start = some l →
+    ∃ s ∈ f.definedSymbols, s.name = l ∧ s.isGlobal = true ∧ s.value = f.header.entry
+  piecesAbove : ∀ p ∈ L.pieces, 0 < p.base
+  arity : ∀ p ∈ protos, ∀ d ∈ contracts, d.name = p.name → d = p
+  ifaceFits : ∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true
+  sharedExport : sharedExportProblems L.addr f L units = []
+  commonAlign : f.isPie = true → ∀ n s a, L.resolution n = some (.commonStorage s a) →
+    a ≠ 0 ∧ f.biasAlign % a = 0
+
+/-- `L` without its input definitions, the pieces' owners and the common
+pieces, which only `linkWith` records: what every fact of `ImageFacts`
+but `commonAlign` reads. The split tails (`commonTails`) are kept, since
+`ifaceFits` reads them (`Open.declsFit` (f)). -/
+def stripLinked (L : Linked) : Linked :=
+  { L with inputs := [], owners := [], commonPieces := [] }
+
+/-- `link` records none of what `stripLinked` drops. -/
+theorem link_strip {cs : List Component} {envRet : Label} {prof : Profile} {L : Linked}
+    (h : link cs envRet prof = .ok L) : stripLinked L = L := by
+  unfold link at h
+  obtain ⟨-, rfl⟩ := ite_ok h
+  rfl
+
+/-- `link` keeps no input definitions, so no name resolves. -/
+theorem link_resolution {cs : List Component} {envRet : Label} {prof : Profile} {L : Linked}
+    (h : link cs envRet prof = .ok L) (n : Label) : L.resolution n = none := by
+  unfold link at h
+  obtain ⟨-, rfl⟩ := ite_ok h
+  simp [Linked.resolution, expectedResolution, commonRequests]
+
+/-- **`ImageFacts` moves along `stripLinked`**: every fact but
+`commonAlign` reads only what `strip` keeps (each by `rfl`), and
+`commonAlign` moves with the common resolutions (`hres`). -/
+theorem ImageFacts.of_strip {f : Elf.File} {R : RawImage} {L L' : Linked} {listing : String}
+    {start : Option Label} {iface : Option Open.Iface} {protos contracts : List ForeignFn}
+    {units : List CompiledUnit} (h : ImageFacts f R L listing start iface protos contracts units)
+    (hs : (stripLinked L) = (stripLinked L'))
+    (hres : ∀ n s a, L'.resolution n = some (.commonStorage s a) → L.resolution n = some (.commonStorage s a)) :
+    ImageFacts f R L' listing start iface protos contracts units := by
+  have e : ∀ {α : Type} (F : Linked → α), F L = F (stripLinked L) → F L' = F (stripLinked L') → F L = F L' :=
+    fun F h1 h2 => by rw [h1, h2, hs]
+  have ep : ∀ (F : Linked → Prop), F L = F (stripLinked L) → F L' = F (stripLinked L') → F L → F L' :=
+    fun F h1 h2 hx => (e F h1 h2) ▸ hx
+  have hstrip : (stripLinked L') = (stripLinked L) := hs.symm
+  have hp : L'.pieces = L.pieces := by have := congrArg Linked.pieces hstrip; exact this
+  have hd : ∀ x a, L'.dirBytes x a = L.dirBytes x a := fun x a => by
+    show L'.dirBytes x a = L.dirBytes x a
+    have : (stripLinked L').dirBytes x a = (stripLinked L).dirBytes x a := by rw [hstrip]
+    exact this
+  refine
+    { check := ep (fun L => LinkCheck.check L R = []) rfl rfl h.check
+      reloc := ep (fun L => relocProblems f L = []) rfl rfl h.reloc
+      readBack := ep (fun L => readBackProblems L R listing = []) rfl rfl h.readBack
+      image := ep (fun L => imageProblems f R L start = []) rfl rfl h.image
+      pie := ep (fun L => pieProblems f L units iface = []) rfl rfl h.pie
+      wf := ep (fun L => L.wfErrors = []) rfl rfl h.wf
+      initMem := ⟨fun p hp' => h.initMem.mapped p (hp ▸ hp'), fun p hp' hf hk x hx => by
+          obtain ⟨bs, hb, hm⟩ := h.initMem.bytes p (hp ▸ hp') hf hk x hx
+          exact ⟨bs, (hd _ _).trans hb, hm⟩,
+        fun p hp' => h.initMem.zero p (hp ▸ hp')⟩
+      codeUnmapped := ep (fun L => ∀ a, (L.hull .text).1 ≤ a → a < (L.hull .text).2 → R.dataByte a = none)
+        rfl rfl h.codeUnmapped
+      segCode := ep (fun L => ∀ g ∈ f.loads, (g.exec = false ∨ g.write = true) → ∀ a, (L.hull .text).1 ≤ a →
+        a < (L.hull .text).2 → ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)) rfl rfl h.segCode
+      segRo := ep (fun L => ∀ g ∈ f.loads, (g.write = true ∨ g.exec = true) → ∀ a, (L.hull .rodata).1 ≤ a →
+        a < (L.hull .rodata).2 → ¬ (g.pages.1 ≤ a ∧ a < g.pages.2)) rfl rfl h.segRo
+      boundary := ep (fun L => ∀ st, BoundaryAddrs (L.toImage st) R) rfl rfl h.boundary
+      exported := ep (fun L => ∀ st g, (L.toImage st).exported g →
+        ∃ pc, (L.toImage st).addr g = some pc ∧ Fetch (L.toImage st) pc) rfl rfl h.exported
+      entryExec := h.entryExec
+      entryOutside := ep (fun L => f.isShared = false → ∀ p ∈ L.pieces, p.foreign = false →
+        ¬ (p.base ≤ f.header.entry ∧ f.header.entry < p.hi)) rfl rfl h.entryOutside
+      entryStart := h.entryStart
+      piecesAbove := ep (fun L => ∀ p ∈ L.pieces, 0 < p.base) rfl rfl h.piecesAbove
+      arity := h.arity
+      ifaceFits := ep (fun L => ∀ F, iface = some F → Open.objsFit L F = true ∧ Open.declsFit L F = true)
+        rfl rfl h.ifaceFits
+      sharedExport := ep (fun L => sharedExportProblems L.addr f L units = []) rfl rfl h.sharedExport
+      commonAlign := fun hpie n s a hr => h.commonAlign hpie n s a (hres n s a hr) }
+
+/-- **`checkFile_nil`'s facts as `ImageFacts`**, with the declared
+contracts `foreign` as `contracts`: a passing common-free check
+establishes them of `model`'s `L`. -/
+theorem checkFile_nil_facts {ld : Elf.Loader} {b : ByteArray} {listing : String} {units : List CompiledUnit}
+    {foreign : List ForeignFn} {envRet : Label} {start : Option Label} {iface : Option Open.Iface}
+    {protos : List ForeignFn} (h : checkFile b listing units foreign envRet start iface protos ld = []) :
+    ∃ f R L, Elf.parse b = .ok f ∧ f.toRawImage ld = .ok R ∧ model f R units foreign envRet = .ok ([], L) ∧
+      (∃ ours fc, units.mapM (place f.sections f.definedSymbols) = .ok ours ∧ fc.foreign = true ∧
+        link (ours ++ [fc]) envRet = .ok L) ∧
+      ImageFacts f R L listing start iface protos foreign units ∧
+      (∀ u ∈ units, ∀ d ∈ u.defs, d.form = .regular) := by
+  obtain ⟨f, R, L, hp, hr, hm, ⟨ours, fc, hu, hf, hl⟩, hc, hrel, hrb, him, hpie, hwf, hinit, hcu, hseg, hro, hb,
+    hx, he1, he2, he3, hz, har, hif, hsh, hreg⟩ := checkFile_nil h
+  exact ⟨f, R, L, hp, hr, hm, ⟨ours, fc, hu, hf, hl⟩,
+    ⟨hc, hrel, hrb, him, hpie, hwf, hinit, hcu, hseg, hro, hb, hx, he1, he2, he3, hz, har, hif, hsh,
+      fun _ n s a hres => by rw [link_resolution hl n] at hres; cases hres⟩, hreg⟩
 
 /-! ## The unit as assembly source -/
 
