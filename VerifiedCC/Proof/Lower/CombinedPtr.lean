@@ -346,7 +346,7 @@ abbrev ptrIncRedex (pre inc : Bool) (l : Ast.Expr) (sz : Nat) (ty : QualType) (p
 against the writes of `i`): undefined. -/
 theorem ptrCompound_conflict {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
-    (hnc : ¬ C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂) :
+    (hnc : ¬ C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩ f₂) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   subst hT hE
   refine .inl ⟨⟨fun k hk => ?_, hv, by rw [hacc]; rfl⟩, ?_⟩
@@ -363,8 +363,8 @@ theorem ptrCompound_conflict {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.tar
 
 /-- **`p += i` is undefined** if the load's result has no completion. -/
 theorem ptrCompound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂)
-    (hl : m.LoadV .ptr al p b off m₁ x) (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩ f₂)
+    (hl : m.LoadV .ptr al p b off m₁ x) (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKindAt m b off .ptr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   subst hT hE
   exact (combinedLoadUB ⟨L, A⟩).ptrCompound hw hpos hv hacc hnc hl ht
@@ -373,7 +373,7 @@ theorem ptrCompound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target
 completion. -/
 theorem ptrIncDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hl : m.LoadV .ptr al p b off m₁ x)
-    (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if inc then 1 else -1) sz p fp al b off m₁ x) :
+    (ht : ¬ PTail (C.MemberRepr m b off l) (C.touchKindAt m b off .ptr l) (if inc then 1 else -1) sz p fp al b off m₁ x) :
     C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
   subst hT hE
   exact (combinedLoadUB ⟨L, A⟩).ptrIncDec hw hpos hv hacc hl ht
@@ -383,17 +383,17 @@ the combined step, with the memory after the lowered store; or the redex
 is undefined. Its value is the stored pointer. -/
 theorem ptrCompound_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {ins : Instr} {ρ' ρ'' : Cfg.Temps} {m' m₂ : C.Mem}
     (hT : L.target = T) (hE : L.enums A.unit = es) (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
-    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩ f₂)
+    (hacc : C.accessOf T es l.ty = some (.ptr, al)) (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩ f₂)
     (hl : m.LoadV .ptr al p b off m₁ x) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n a)
     (h : PtrStage G ρ n a al sz x m₁ (if sub then -y else y) cs ρ' m') (hc : cs = [.instr ins])
     (hs : InstrStep G ρ' ins m' ρ'' m₂) :
     (ρ'' = ρ' ∧ ∃ xt q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
       (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧
       C.Red ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m
-        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩])) m₂) ∨
+        (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩])) m₂) ∨
       C.RedWrong ⟨L, A⟩ (ptrCompRedex l i sz sub ty p f₁ y f₂) m := by
   obtain ⟨rfl, xt, q, q', b', off', hx, rfl, hpa, hst, hcs⟩ := ptrStage_store ha hra h hc hs
-  by_cases ht : PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ (.ptr q)
+  by_cases ht : PTail (C.MemberRepr m b off l) (C.touchKindAt m b off .ptr l) (if sub then -y else y) sz p (f₁ ++ f₂) al b off m₁ (.ptr q)
   · obtain ⟨q₀, q₀', m₂', hq, hpa', hst', hwc⟩ := ht
     cases hq
     cases ptrAdd_det hpa hpa'
@@ -414,10 +414,10 @@ theorem ptrIncDec_store {es : Array LeanCFrontend.Ast.EnumInfo} {cs : List St} {
     (ρ'' = ρ' ∧ ∃ xt q q', cs = [.instr (.store a (.temp (⟨xt⟩ : Temp .ptr)) al)] ∧
       (Expr.temp (⟨xt⟩ : Temp .ptr)).eval G ρ' = some (.ptr q') ∧ x = .ptr q ∧
       C.Red ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m
-        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩, ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKind .ptr l⟩])) m₂) ∨
+        (.val (.ptr (if pre then q' else q)) (fp ++ [⟨false, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, C.MemberRepr m b off l, C.touchKindAt m b off .ptr l⟩])) m₂) ∨
       C.RedWrong ⟨L, A⟩ (ptrIncRedex pre inc l sz ty p fp) m := by
   obtain ⟨rfl, xt, q, q', b', off', hx, rfl, hpa, hst, hcs⟩ := ptrStage_store ha hra h hc hs
-  by_cases ht : PTail (C.MemberRepr m b off l) (C.touchKind .ptr l) (if inc then 1 else -1) sz p fp al b off m₁ (.ptr q)
+  by_cases ht : PTail (C.MemberRepr m b off l) (C.touchKindAt m b off .ptr l) (if inc then 1 else -1) sz p fp al b off m₁ (.ptr q)
   · obtain ⟨q₀, q₀', m₂', hq, hpa', hst', hwc⟩ := ht
     cases hq
     cases ptrAdd_det hpa hpa'

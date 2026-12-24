@@ -87,8 +87,8 @@ theorem Step.callIn_covered {L E log stk m f args ops lo top s}
 theorem ToAbi.not_unread {T cs es m t v m' a} (h : ToAbi T cs es m t v m' a) : a.isUnread = false := by
   induction h <;> simp_all [AbiVal.isUnread]
 
-theorem VolAbi.not_unread {T m t v m' a} (h : VolAbi T m t v m' a) : a.isUnread = false := by
-  cases h <;> rfl
+theorem VolAbi.not_unread {T es m t v m' a} (h : VolAbi T es m t v m' a) : a.isUnread = false := by
+  induction h <;> first | rfl | assumption
 
 theorem ToAbiList.not_unread {T cs es m vs m' as} (h : ToAbiList T cs es m vs m' as) :
     ∀ a ∈ as, a.isUnread = false := by

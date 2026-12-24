@@ -370,7 +370,6 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
   have htf := typed_func' ht hf hb
   simp only [Frontend.Typed.func, Bool.and_eq_true] at htf
   have h1 : fn.body.Every (IGood p (C.usedSyms p) true) (CGood p (C.usedSyms p)) (RGood p (C.usedSyms p)) := by
-    -- By `funcMem`, the entry's load of the result slot first.
     have hbody : ∀ n bd n', LowSAt true (funcCtx Target.x86_64_linux p b) b.body n bd n' →
         bd.Every (IGood p (C.usedSyms p) true) (CGood p (C.usedSyms p)) (RGood p (C.usedSyms p)) :=
       fun _ _ _ hl => lowS_good (vo := true) (E := (funcCtx Target.x86_64_linux p b).E)
@@ -379,9 +378,8 @@ theorem body_good (ht : Frontend.Typed p) {f : FunctionDecl} {b : FunctionBody} 
     cases hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty
     · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
       exact hbody _ _ _ hl
-    · obtain ⟨rs, bd, -, hb', n, hl⟩ := funcMem_body hfn hm
-      rw [hb']
-      exact ⟨by simp [Lc.Stmt.Every, IGood, ISyms, CallGood, ESyms], hbody _ _ _ hl⟩
+    · obtain ⟨n, hl⟩ := funcMem_body hfn hm
+      exact hbody _ _ _ hl
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)).mono (fun _ h => ⟨⟨h.1.1, callK_of_callGood h.1.2⟩, h.2⟩)

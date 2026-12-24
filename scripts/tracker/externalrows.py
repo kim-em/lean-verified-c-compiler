@@ -54,6 +54,8 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import list_grammar  # noqa: E402
 import theoremrows  # noqa: E402
 import tomlsubset  # noqa: E402
 
@@ -99,23 +101,13 @@ REASON_MAX = 300
 
 
 def read_list(path):
-    """The (module, name) pairs of a statement list (scripts/main-*.txt):
-    each line not blank and not starting with `#` is two words. Only the
-    shape is checked (scripts/main-theorems.sh checks the lists
-    themselves); ValueError on a line of another shape, or a name given
-    twice."""
-    out = []
-    with open(path, encoding="utf-8") as f:
-        for i, line in enumerate(f, 1):
-            w = line.split()
-            if not w or w[0].startswith("#"):
-                continue
-            if len(w) != 2:
-                raise ValueError(f"{path}:{i}: malformed line (want MODULE NAME): {line.rstrip()!r}")
-            if any(n == w[1] for _, n in out):
-                raise ValueError(f"{path}:{i}: {w[1]} listed twice")
-            out.append((w[0], w[1]))
-    return out
+    """The (module, name) pairs of a statement list (scripts/main-*.txt),
+    read by scripts/list_grammar.py, the lists' one grammar, which
+    scripts/main-theorems.sh applies too (fields separated by spaces and
+    tabs; a line with any other whitespace or control character refused,
+    comments included; two fields; no name listed twice); ValueError
+    otherwise. Read by the tracker's theorem-proofs.py too."""
+    return [(m, n) for m, n in list_grammar.read(path, 2)]
 
 
 def elided_statements(path):

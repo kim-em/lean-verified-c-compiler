@@ -125,13 +125,13 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
     (ht : styOf? X.E.T sty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums sty.ty = some al)
     (hl : LowRAt X.E fl ex n₀ code (some ⟨t, v⟩) n₁) (ho : OffR (.slot s) off n₁ co addr n₂)
     (his : LowIsAt fl X s ty rest n₂ sts n₃) (hk : LowKAt fl X k L B)
-    (hc : cfg S K = ((seqList (code ++ co ++ [.instr (.init addr v al)]) :: sts).flatMap flatS ++ L, B))
+    (hc : cfg S K = ((seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :: sts).flatMap flatS ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m) ≤ n)
     (hinv : InvAt fl vo ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' := by
-  have hat : Atoms (code ++ co ++ [.instr (.init addr v al)]) :=
+  have hat : Atoms (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :=
     ((lowR_atoms hl).append (offR_atoms ho)).append (.instr _)
   simp only [List.flatMap_cons, hat.seqList] at hc
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
@@ -167,7 +167,7 @@ theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t'
     (hc : cfg S K = ((.instr ins :: rest) ++ sts.flatMap flatS ++ L, B))
     (hz : ZeroRun (a'.ctx us) a'.temps m' (.instr ins :: rest) m) (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk') (hn : ¬ Stutter S K)
-    (hr : ActRes a'.fn a'.temps S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hr : ActRes a'.fn S K) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn (by simpa using hc)
   cases hz with

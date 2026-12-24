@@ -13,14 +13,14 @@ Along related paths (`PathRAt`), the lowered `switch`'s entry
 `C.Cont.endSwitch`): each `scope` allocates its slots as C's block
 allocates its objects (`allocSlots_allocLocals`), the entered
 continuations are related (`LowKAt`), the memories equal but for
-`extDefs` (`enterR`); and C's entry has a lowered one (`enterR_c`).
+`extCalls` (`enterR`); and C's entry has a lowered one (`enterR_c`).
 These transfer the existence of an entry; that a missing entry is
 undefined in C (`switchEnterUB`) takes `PathSized` besides, which
 `done_switch` gets from the progress invariant. Each takes premises
 beyond the related paths. `enterR`: the slots the context gives the
 objects (`SlotsOK`, `SlotR`), a declaration in the activation's body of
 each block object (`a.localVar`; the entry itself allocates its live
-instance, C17 6.2.4p6), the memories equal but for `extDefs` (`MemEq`), the continuations
+instance, C17 6.2.4p6), the memories equal but for `extCalls` (`MemEq`), the continuations
 related (`LowKAt`) and a lowered entry. `enterR_c`: `SlotsOK`, `MemEq`
 (likewise) and C's entry, which gives a lowered entry with any target
 continuation.
@@ -44,7 +44,7 @@ theorem allocLocals_keeps {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (
 /-- C's allocation of a block's objects, with other outside definitions
 (`C.AllocLocals.ext`). -/
 theorem allocLocals_withExt {L : C.Linked} {a a' : C.Act} {m m₁ : C.Mem} {xs bs}
-    (h : C.AllocLocals L a m xs a' m₁ bs) (d : String → Option (Nat × Ast.FunType × Bool)) :
+    (h : C.AllocLocals L a m xs a' m₁ bs) (d : String → Option (Nat × List C.ExtCall)) :
     C.AllocLocals L a (m.withExt d) xs a' (m₁.withExt d) bs := by
   induction h with
   | nil => exact .nil
@@ -100,11 +100,11 @@ theorem enterR {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.
     | @scope _ _ _ _ _ σ₁ m₁ bs _ _ _ hal he =>
     obtain ⟨a₁, hal', hr₁, hfn, hbd, hu⟩ :=
       allocSlots_allocLocals (L := L) hok.1 hok.2 hr hxs (hlv xs (List.mem_cons_self ..)) hal
-    have hal'' := allocLocals_withExt hal' m.extDefs
+    have hal'' := allocLocals_withExt hal' m.extCalls
     rw [← hm.eq_withExt] at hal''
     have hk' : LowKAt fl X (.endBlock bs k) (kflat (.scope bs K)).1 (kflat (.scope bs K)).2 := .endBlock hk
     obtain ⟨a₂, m₂, k₂, he', hr₂, hfn₂, hbd₂, hu₂, hm₂, hk₂⟩ :=
-      ih (a := a₁) (a' := { a' with slots := σ₁ }) (m := m₁.withExt m.extDefs) (mL := m₁)
+      ih (a := a₁) (a' := { a' with slots := σ₁ }) (m := m₁.withExt m.extCalls) (mL := m₁)
         ⟨by rw [hu]; exact hok.1, by rw [hu]; exact hok.2.congr hbd⟩ hr₁ (fun ys hy x hx => by
           rw [localVar_congr hbd]; exact hlv ys (List.mem_cons_of_mem _ hy) x hx) rfl hk' he
     exact ⟨a₂, m₂, k₂, .block hal'' he', hr₂, hfn₂.trans hfn, hbd₂.trans hbd, hu₂.trans hu, hm₂, hk₂⟩
@@ -181,12 +181,12 @@ theorem enterR_c {L : C.Linked} {X : SCtx} {fs : List C.PathFrame} {fs' : List L
     intro a a' m mL k K a₂ m₂ k₂ hok hm he
     cases he with
     | @block _ _ _ _ _ a₁ m₁ bs _ _ _ hal he =>
-    have hal' := allocLocals_withExt hal mL.extDefs
+    have hal' := allocLocals_withExt hal mL.extCalls
     rw [hm] at hal'
     obtain ⟨σ', h'⟩ := allocLocals_allocSlots (σ := a'.slots) hal' hok.1 hok.2 hxs
     obtain ⟨_, hbd, hu⟩ := allocLocals_keeps hal
-    obtain ⟨a₂', mL₂, K₂, he'⟩ := ih (a' := { a' with slots := σ' }) (mL := m₁.withExt mL.extDefs) (K := .scope bs K)
-      ⟨by rw [hu]; exact hok.1, by rw [hu]; exact hok.2.congr hbd⟩ (MemEq.of_withExt m₁ m₁.extDefs mL.extDefs) he
+    obtain ⟨a₂', mL₂, K₂, he'⟩ := ih (a' := { a' with slots := σ' }) (mL := m₁.withExt mL.extCalls) (K := .scope bs K)
+      ⟨by rw [hu]; exact hok.1, by rw [hu]; exact hok.2.congr hbd⟩ (MemEq.of_withExt m₁ m₁.extCalls mL.extCalls) he
     exact ⟨a₂', mL₂, K₂, .scope h' he'⟩
   | loopWhile _ _ _ ih =>
     intro a a' m mL k K a₂ m₂ k₂ hok hm he

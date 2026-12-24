@@ -42,7 +42,7 @@ def rmwForm (e : Ast.Expr) : String :=
 def rmwB (T : Target) (es : Array EnumInfo) : RExpr → Bool
   | .op (.compoundAssign _ k l _ ct _ _ _) _ [.loc _ _, .val _ _] | .op (.incDec _ _ l k ct _) _ [.loc _ _] =>
       l.ty.quals.volatile && (accessOf T es l.ty).isSome && (arithIntOf k).isSome &&
-        (match l.ty.ty with | .int _ => true | _ => false) && (match ct.ty with | .int _ => true | _ => false)
+        (intKindIn es l.ty.ty).isSome && (match ct.ty with | .int _ => true | _ => false)
   | .op (.ptrCompoundAssign l ..) _ [.loc _ _, .val _ _] | .op (.ptrIncDec _ _ l _) _ [.loc _ _]
   | .op (.vmPtrCompoundAssign l ..) _ [.loc _ _, .val _ _, .val _ _]
   | .op (.vmPtrIncDec _ _ l _) _ [.loc _ _, .val _ _] =>

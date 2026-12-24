@@ -90,7 +90,7 @@ theorem ambRep {m m' : Mem} (h : Observed m m') : m'.ambRep = m.ambRep := by
 theorem ambNext {m m' : Mem} (h : Observed m m') : m'.ambNext = m.ambNext := by
   obtain ⟨cs, rfl, -⟩ := h; rfl
 
-theorem extDefs {m m' : Mem} (h : Observed m m') : m'.extDefs = m.extDefs := by
+theorem extCalls {m m' : Mem} (h : Observed m m') : m'.extCalls = m.extCalls := by
   obtain ⟨cs, rfl, -⟩ := h; rfl
 
 /-- Everything but the constraints is as it was. -/

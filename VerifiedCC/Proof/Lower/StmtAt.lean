@@ -66,13 +66,12 @@ theorem stmtAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : Setting
 
 /-- **The steps of a matching state at the flag `fl`**: every step of
 the target from a state matched by `MSAt` at `fl` (at a statement, an
-expression, the entry of a definition whose result is returned in
-memory, a return or the environment), with the source invariant and the
-target's `LcRes`, is matched (`ReachAt fl`). The expression's steps are
-`exprMatch_step_all` and, at a call instruction, `exprMatch_call` then
-`call_reach`; the entry's are `entry_reach`; the returns' and the
-environment's are `ret_step` and `wait_step`; the windows of the return
-of a result in memory (`MSAt.retMem`) are `retMemWin_reach`. -/
+expression, a return or the environment), with the source invariant and
+the target's `LcRes`, is matched (`ReachAt fl`). The expression's steps
+are `exprMatch_step_all` and, at a call instruction, `exprMatch_call`
+then `call_reach`; the returns' and the environment's are `ret_step` and
+`wait_step`; the windows of the return of a result in memory
+(`MSAt.retMem`) are `retMemWin_reach`. -/
 theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
     {E : C.EnvSpec} {log i t s₁ l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (hlr : LcRes t)
@@ -80,7 +79,6 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
     ReachAt fl (exprMatchAt fl us) ps us E i (s₁, log) l t' := by
   cases hms with
   | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS (.stmt hA hX hV hs hi hstk hd) hinv hlr h
-  | entry hp hA hX hV hst hb hS' hex huq hi hstk hd => exact (entry_reach hp hA hX hV hst hb hS' hex huq hi hstk hd h).2
   | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd hrn =>
     have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd hrn
     rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩

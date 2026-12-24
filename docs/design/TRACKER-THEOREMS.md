@@ -280,7 +280,7 @@ contract installs the home unit's own spelling of the checked type
 (the library type rebased into that table, as PLAN.md's contract
 libraries rebase), not the library's indices. A positive fixture puts
 `_IO_FILE` at different indices in the library and in the home unit.
-Section 8.4's `extDefs` record uses the same installed pair.
+Section 8.4's `extCalls` record uses the same home.
 
 ### 3.2 Symbol addresses
 
@@ -827,7 +827,11 @@ check. The requirements:
    AST record together with dependency output
    (`Driver.astRecordRefusal?`). The record's producer and its verifier
    (`--check-ast-record`) change together. Since a file only asked about
-   (`__has_include`) is not read, no file inventory fixes the AST, so
+   (`__has_include`) is not read, and an absent one has a name but no
+   resolved path (the record lists the lookups, `__has_embed`'s too,
+   `source.lookups`, #1482, found or not, but the module comparison uses
+   the post-intake document regenerated on the checking host), no
+   file inventory fixes the AST, so
    the page compares an identity of the AST document itself, one that
    is the same on two hosts with the same inputs: host paths (the
    frontend's own header cache under `$XDG_CACHE_HOME` or `$HOME`
@@ -2024,13 +2028,12 @@ calls. So `Inv` is:
   contents and too small a block for `masks[3]`, which `E2 82 AC`
   selects, or `lengths[28]` the value 1, so that the decoder returns
   `buf + 1` (C17 6.2.4p3, 6.5.6p8). These are preserved through yields;
-- for each library function the body calls, its external definition
-  (`m.extDefs f`) absent or exactly the record the call would make: the
-  triple `(home, type, knr)` of its contract, which is what
-  `ExtDefAgrees` compares. A compatible but different record (another
-  home unit, another `knr` bit) is not enough. A successful call records
-  the definition, so the invariant is the disjunction, preserved through
-  the body, as `Logic/PutcharCall.lean` does for `putchar`.
+- for each library function the body calls, its record of calls
+  (`m.extCalls f`) absent or with the home of its contract and calls that
+  each match the contract's type, which is what `ExtDefAgrees` checks.
+  A successful call adds itself to the record, so the invariant is the
+  disjunction, preserved through the body, as `Logic/PutcharCall.lean`
+  does for `putchar` (`ExtInv`).
 
 The placement capacity of section 3.5's headroom alternative is not part
 of `Inv`, and is a labelled sketch here, settled by that alternative's
@@ -2086,7 +2089,7 @@ the bridge, part of the alternative's cost (Q5).
 - it holds at every yield inside the invocation, as `CImplementsFrom`'s
   `KeepsInv` requires: the call out to `memcpy` in `Md5Calculate` is one,
   though its contract admits no callback. The body's derivation proves it
-  at each yield, the `extDefs` component included.
+  at each yield, the `extCalls` component included.
 
 `CallSpec.pre` sees the waiting memory before the entry's operations,
 together with those operations (`CallEntry.ops`). So the precondition

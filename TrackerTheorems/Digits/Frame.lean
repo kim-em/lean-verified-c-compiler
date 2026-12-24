@@ -13,7 +13,7 @@ import TrackerTheorems.Logic.Statics
 for the globals' blocks `bB`, `bL` and `bP` (`buf`, `len`, `pending`),
 whose bytes alone may have changed. A call of `print_ulong` keeps its
 caller's memory so (`print_ulong` and `next_digit` store into the
-globals; `putchar` binds an external definition), and so keeps the
+globals; a `putchar` call is recorded), and so keeps the
 globals' cells (`GCells.gf`) and the caller's other blocks.
 -/
 
@@ -76,8 +76,8 @@ theorem storeMem (h : GF bB bL bP m M) {b : BlockId} (hb : b ∈ [bB, bL, bP]) (
     GF bB bL bP m (VerifiedCC.Logic.storeMem M b n v) := by
   rw [storeMem_eq_setMem]; exact h.setMem hb _ _
 
-theorem bindExt (h : GF bB bL bP m M) (sym : String) (hh : Nat) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
-    GF bB bL bP m (M.bindExt sym hh t knr) :=
+theorem recordExt (h : GF bB bL bP m M) (sym : String) (hh : Nat) (c : VerifiedCC.C.ExtCall) :
+    GF bB bL bP m (M.recordExt sym hh c) :=
   ⟨h.next_le, h.old, h.flags⟩
 
 /-- The frame survives the death of a block of the callee's. -/

@@ -208,10 +208,10 @@ theorem keeps (h : MemOK m) {m₂ : Mem} (hk : Keeps m m₂) (hpl : ∃ pl, Cons
   · have hlt : b < m.next := Nat.lt_of_not_le fun hle => by rw [h.fresh b hle] at hb; cases hb
     exact ⟨blk, by rw [hk.old b hlt]; exact hb, hs⟩
 
-/-- A definition bound by an external call. -/
-theorem bindExt (h : MemOK m) (sym : String) (hh : Nat) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
-    MemOK (m.bindExt sym hh t knr) :=
-  ⟨(VerifiedCC.Proof.CStep.bindExt_pres m sym hh t knr h.minv).1, h.clocked, h.cons, h.exposed, h.words, h.frags⟩
+/-- A call recorded by an external call step. -/
+theorem recordExt (h : MemOK m) (sym : String) (hh : Nat) (c : VerifiedCC.C.ExtCall) :
+    MemOK (m.recordExt sym hh c) :=
+  ⟨(VerifiedCC.Proof.CStep.recordExt_pres m sym hh c h.minv).1, h.clocked, h.cons, h.exposed, h.words, h.frags⟩
 
 /-- The environment's operations that read nothing keep the invariant's
 other parts. -/
@@ -458,13 +458,13 @@ end MemOK
 
 /-! ### Flags and external definitions kept -/
 
-theorem resetOf_extDefs {m m' : Mem} {b : BlockId} {n : Nat} (hr : ResetOf m b n m') : m'.extDefs = m.extDefs := by
+theorem resetOf_extCalls {m m' : Mem} {b : BlockId} {n : Nat} (hr : ResetOf m b n m') : m'.extCalls = m.extCalls := by
   rcases hr with rfl | ⟨blk, -, -, -, rfl⟩ <;> rfl
 
-theorem storeMem_extDefs (m : Mem) (b : BlockId) (n : Nat) (v : Int) : (storeMem m b n v).extDefs = m.extDefs := by
+theorem storeMem_extCalls (m : Mem) (b : BlockId) (n : Nat) (v : Int) : (storeMem m b n v).extCalls = m.extCalls := by
   unfold storeMem; split <;> rfl
 
-theorem alloc_extDefs (m : Mem) {size align ty kd o rl} : (m.alloc size align ty kd o rl).1.extDefs = m.extDefs := rfl
+theorem alloc_extCalls (m : Mem) {size align ty kd o rl} : (m.alloc size align ty kd o rl).1.extCalls = m.extCalls := rfl
 
 /-- A block's flags, alive and not shared, survive a store to it. -/
 theorem storeMem_flags {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) (n : Nat) (v : Int) :

@@ -178,7 +178,7 @@ theorem incR_no_step_at_max : ¬ ∃ r' m', Red ctxA incR (pick4Mem maxBytes) r'
     rw [acc_int] at hacc; cases hacc
     obtain ⟨-, -, rfl, he⟩ := pick4_stable hl
     cases he
-    simp only [lc, intTy, Ast.Expr.ty, QualType.ty, CType.int.injEq] at htl htc; subst htl; subst htc
+    simp only [lc, intTy, Ast.Expr.ty, QualType.ty, CType.int.injEq, intKindIn, Option.some.injEq] at htl htc; subst htl; subst htc
     simp [arithIntOf] at hk; obtain ⟨rfl, rfl⟩ := hk
     have hov : intArith .add true 32 (convInt ctxA.L.target .int (intOfBytes true [255, 255, 255, 127])) 1 = none := by decide
     simp only [if_true] at har; rw [hov] at har; cases har

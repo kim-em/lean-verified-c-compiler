@@ -5,17 +5,18 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.IR.Lc.Sem
 
 /-!
-# Memories equal but for the external definitions
+# Memories equal but for the record of external calls
 
-The C semantics records, in `Mem.extDefs`, the definition of each
-external function that a call has fixed (`C.ExtCallOK`, `Mem.bindExt`);
+The C semantics records, in `Mem.extCalls`, the home and the calls of
+each external function an execution has called (`C.ExtCallOK`,
+`Mem.recordExt`);
 `Lc` neither checks nor records it (`Lc.CallStep.external`), so its
-memories keep the startup `extDefs`. `Lower.correct` relates memories
-equal but for `extDefs` (`MemEq`).
+memories keep the startup `extCalls`. `Lower.correct` relates memories
+equal but for `extCalls` (`MemEq`).
 
-No operation of either semantics other than `bindExt` reads or writes
-`extDefs`: each memory relation the environment's steps use holds of
-the memories with any other `extDefs` (`withExt`), the same operations
+No operation of either semantics other than `recordExt` reads or writes
+`extCalls`: each memory relation the environment's steps use holds of
+the memories with any other `extCalls` (`withExt`), the same operations
 giving the same results but for it (`EnvOps.ext`, `EnvBadOps.ext`,
 `OfAbi.ext`, the conversions to ABI values, `ExposeClosure.ext`,
 allocation, stores and initialisation).
@@ -28,24 +29,24 @@ namespace VerifiedCC.C.Mem
 open LeanCFrontend
 
 /-- The memory `m` with the external definitions `d`. -/
-def withExt (m : Mem) (d : String → Option (Nat × Ast.FunType × Bool)) : Mem := { m with extDefs := d }
+def withExt (m : Mem) (d : String → Option (Nat × List ExtCall)) : Mem := { m with extCalls := d }
 
 @[simp] theorem withExt_blocks (m : Mem) (d) : (m.withExt d).blocks = m.blocks := rfl
-@[simp] theorem withExt_extDefs (m : Mem) (d) : (m.withExt d).extDefs = d := rfl
+@[simp] theorem withExt_extCalls (m : Mem) (d) : (m.withExt d).extCalls = d := rfl
 @[simp] theorem withExt_withExt (m : Mem) (d d') : (m.withExt d).withExt d' = m.withExt d' := rfl
-@[simp] theorem withExt_self (m : Mem) : m.withExt m.extDefs = m := rfl
+@[simp] theorem withExt_self (m : Mem) : m.withExt m.extCalls = m := rfl
 @[simp] theorem withAddrs_withExt (m : Mem) (f d) : (m.withAddrs f).withExt d = (m.withExt d).withAddrs f := rfl
-@[simp] theorem withAddrs_extDefs (m : Mem) (f) : (m.withAddrs f).extDefs = m.extDefs := rfl
+@[simp] theorem withAddrs_extCalls (m : Mem) (f) : (m.withAddrs f).extCalls = m.extCalls := rfl
 
-/-- `mC` and `mL` are equal but for `extDefs`. -/
-def MemEq (mC mL : Mem) : Prop := mC.withExt mL.extDefs = mL
+/-- `mC` and `mL` are equal but for `extCalls`. -/
+def MemEq (mC mL : Mem) : Prop := mC.withExt mL.extCalls = mL
 
 theorem MemEq.refl (m : Mem) : MemEq m m := rfl
 
 theorem MemEq.symm {mC mL : Mem} (h : MemEq mC mL) : MemEq mL mC := by
   unfold MemEq at *; rw [← h]; rfl
 
-theorem MemEq.eq_withExt {mC mL : Mem} (h : MemEq mC mL) : mC = mL.withExt mC.extDefs := by
+theorem MemEq.eq_withExt {mC mL : Mem} (h : MemEq mC mL) : mC = mL.withExt mC.extCalls := by
   have := h.symm; unfold MemEq at this; exact this.symm
 
 theorem MemEq.of_withExt (m : Mem) (d d') : MemEq (m.withExt d) (m.withExt d') := rfl
@@ -55,17 +56,17 @@ theorem MemEq.blocks {mC mL : Mem} (h : MemEq mC mL) : mC.blocks = mL.blocks := 
 theorem MemEq.shapeAddrs {mC mL : Mem} (h : MemEq mC mL) (f) : mC.ShapeAddrs f ↔ mL.ShapeAddrs f := by
   rw [← h]; exact Iff.rfl
 
-/-- The shared view has no `extDefs` (`Mem.sharedView`). -/
+/-- The shared view has no `extCalls` (`Mem.sharedView`). -/
 theorem MemEq.sharedView {mC mL : Mem} (h : MemEq mC mL) : mC.sharedView = mL.sharedView := by rw [← h]; rfl
 
 theorem MemEq.argView {mC mL : Mem} (h : MemEq mC mL) : mC.argView = mL.argView := by
-  rw [← h]; exact (Mem.argView_extDefs mC _).symm
+  rw [← h]; exact (Mem.argView_extCalls mC _).symm
 
 theorem MemEq.trans {m₁ m₂ m₃ : Mem} (h₁ : MemEq m₁ m₂) (h₂ : MemEq m₂ m₃) : MemEq m₁ m₃ := by
   unfold MemEq at *; rw [← h₂, ← h₁]; rfl
 
-/-- The `extDefs` an execution's calls fix change none of the rest. -/
-theorem MemEq.bindExt {mC mL : Mem} (h : MemEq mC mL) (sym u t knr) : MemEq (mC.bindExt sym u t knr) mL := by
+/-- Recording an external call (`extCalls`) changes none of the rest. -/
+theorem MemEq.recordExt {mC mL : Mem} (h : MemEq mC mL) (sym u c) : MemEq (mC.recordExt sym u c) mL := by
   unfold MemEq at *; rw [← h]; rfl
 
 /-- Pushing or popping a view at a handoff (#699) on both sides keeps
@@ -78,7 +79,7 @@ theorem MemEq.popView {mC mL : Mem} (h : MemEq mC mL) : MemEq mC.popView mL.popV
 
 /-! ### The operations, with other external definitions -/
 
-variable (d : String → Option (Nat × Ast.FunType × Bool))
+variable (d : String → Option (Nat × List ExtCall))
 
 theorem update_ext (m : Mem) (b blk) : (m.update b blk).withExt d = (m.withExt d).update b blk := rfl
 theorem alloc_ext (m : Mem) (n al ty k o rl) :
@@ -105,7 +106,7 @@ theorem freeAll_ext : ∀ (bs : List BlockId) (m : Mem), (m.freeAll bs).withExt 
 
 theorem norm_ext (m : Mem) (p : Ptr) : (m.withExt d).norm p = m.norm p := rfl
 
-/-- A snapshot of the memory does not depend on `extDefs`. -/
+/-- A snapshot of the memory does not depend on `extCalls`. -/
 theorem SnapOK.ext {m : Mem} {s : Snapshot} (h : m.SnapOK s) : (m.withExt d).SnapOK s := h
 
 theorem Reveal.ext {m m' : Mem} {b a} (h : Reveal m b m' a) : Reveal (m.withExt d) b (m'.withExt d) a := by
@@ -264,7 +265,7 @@ namespace VerifiedCC.C
 
 open VerifiedCC.C.Mem
 
-variable (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × List ExtCall))
 
 theorem OfAbi.ext {T : LeanCFrontend.Target} {cs es} {m m' : Mem} {t a v} (h : OfAbi T cs es m t a m' v) :
     OfAbi T cs es (m.withExt d) t a (m'.withExt d) v := by
@@ -311,7 +312,7 @@ namespace VerifiedCC.IR
 
 open VerifiedCC.C VerifiedCC.C.Mem
 
-variable (d : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool))
+variable (d : String → Option (Nat × List ExtCall))
 
 theorem Cfg.OfAbi.ext {m m' : Mem} {t a v} (h : Cfg.OfAbi m t a m' v) : Cfg.OfAbi (m.withExt d) t a (m'.withExt d) v := by
   cases h with

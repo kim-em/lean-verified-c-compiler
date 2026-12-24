@@ -1421,8 +1421,8 @@ the new mutants are rejected by their own test, not before it.
 | `c-r4-env-ptr-init` | C/Program | EnvBytes: a foreign static initialiser holds only integer bytes, so int (*p)(void) = f; in a foreign unit gives no callable pointer | C/SemTestsR4 `foreign_fnptr_bytes` | none |
 | `c-r4-fn-ints` | C/Mem | Decode.fnInts: integer bytes read as a function pointer find objects only (as IntToPtr), so a callback the environment stored cannot be called | C/SemTestsR4 `env_callback_bytes` | none |
 | `c-r4-fn-chunk` | C/Value | chunkOf: a function pointer is accessed with the object-pointer chunk | C/SemTestsR4 `env_callback_bytes` | none |
-| `c-r4-ext-def-agree` | C/Step | ExtDefAgrees: each call picks a fresh definition, so f() and f(1) both complete | C/SemTestsR4 `ext_def_fixed` | none |
-| `c-r4-ext-def-bind` | C/Step | CallStep.external: the definition a call found is not recorded for later calls | C/SemTestsR4 `ext_call_binds` | none |
+| `c-r4-ext-def-agree` | C/Step | ExtDefAgrees: the recorded calls constrain nothing, so f() and f(1) both complete | C/SemTestsR4 `ext_def_fixed` | none |
+| `c-r4-ext-def-bind` | C/Step | CallStep.external: the call is not recorded for later calls | C/SemTestsR4 `ext_call_recorded` | none |
 | `c-r4-pre-log` | C/Step | CallStep.external: the precondition does not see the trace, so a second exit is defined | C/SemTestsR4 `second_call_pre_ub` | none |
 | `c-r4-mainret-pre` | C/Closed | CStep.mainRet: returning from main calls exit without checking its precondition | C/SemTestsR4 `main_ret_pre_checked` | none |
 | `c-r4-mainret-ub` | C/Closed | CStep.mainRetUB: a failed precondition of the implicit exit is not undefined | C/SemTestsR4 `main_ret_pre_ub` | none |
@@ -1476,18 +1476,18 @@ the new argument of `Mem.EnvOps` and `Mem.EnvBadOps`.
 | `c-c4-area-envops` | C/Env | EnvOps.alloc: the environment may allocate over the image's area | C/SemTestsR4 `env_alloc_over_stack_bad` | not measured |
 | `c-c4-area-step` | C/Step | EnvViolation: the environment's operations are checked without the image's area | C/SemTestsR4 `env_alloc_area_violation` | not measured |
 
-### Milestone 3, lane A7: contracts do not see `Mem.extDefs`; milestone 14, the shared view (#237)
+### Milestone 3, lane A7: contracts do not see `Mem.extCalls`; milestone 14, the shared view (#237)
 
 The precondition of a contract was first given the memory with the
-definitions the execution's calls bound erased (`Mem.envView`). Since
+record of the execution's external calls erased (`Mem.envView`). Since
 #237, every external and top-level contract is given the shared view
-(`Mem.sharedView`), which has no `extDefs` field, so a contract cannot
+(`Mem.sharedView`), which has no `extCalls` field, so a contract cannot
 read the bookkeeping directly. A change to `Mem.sharedView` could still
-make its blocks or bytes depend on the bindings, and then
-`Mem.sharedView_extDefs` would fail to elaborate; a change to
+make its blocks or bytes depend on the record, and then
+`Mem.sharedView_extCalls` would fail to elaborate; a change to
 `Mem.argView` (or `Mem.ptrView`) that did so would break
-`Mem.argView_extDefs`; and
-`SemTestsR4.env_view_ignores_extDefs` uses them. The A7 mutation of
+`Mem.argView_extCalls`; and
+`SemTestsR4.env_view_ignores_extCalls` uses them. The A7 mutation of
 `CStep.mainRet` is removed, and the one of `CallStep.external` now checks
 that the precondition sees the memory after the call has shared its
 arguments' blocks (docs/C-SEMANTICS.md, *External contracts*, *The shared
@@ -5710,19 +5710,34 @@ compiler accepts: `typed1-void-cond`, `typed1-null-void`,
 
 The environment's definition of a function is read in the composite and
 enumeration table of a home unit, chosen by the first call and recorded
-in `Mem.extDefs` (`ExtDefOK`, `ExtDefAgrees`, `ExtCallOK`). Each mutant
+with the calls in `Mem.extCalls` (`ExtDefOK`, `ExtDefAgrees`, `ExtCallOK`). Each mutant
 was run once (`scripts/mutation_check.py`) and killed by the named test.
 
 | id | file | mutation | killing test | trusted/untrusted |
 |---|---|---|---|---|
 | `extdef-decl-home` | C/Step | ExtDefOK: declarations compared in their own tables | C/SemTestsExtDef `ext_send_from_1` | not measured |
-| `extdef-call-home` | C/Step | ExtCallOK: the call checked in the caller's table | C/SemTestsExtDef `ext_bind_second_ub` | not measured |
-| `extdef-agree-home` | C/Step | ExtDefAgrees: the home is not part of the record | C/SemTestsExtDef `ext_bind_second_ub` | not measured |
+| `extdef-call-home` | C/Step | ExtCallOK: the call checked in the caller's table (since #1404 PR 2, `ext_bind_second_ub` is proved through `union_call_home0_ub`) | C/SemTestsExtDef `union_call_home0_ub` | not measured |
+| `extdef-agree-home` | C/Step | ExtDefAgrees: a later call may choose another home than the first call's (since #1404 PR 2; the test was `ext_bind_second_ub`, which the re-check of the recorded calls now also gives; `ext_home_pinned` is its instance) | C/SemTestsExtDef `union_call_home0_ub` | not measured |
 | `extdef-home-unit` | C/Step | ExtDefOK: the home need not be a unit | C/SemTestsExtDef `ext_def_home_in_units` | not measured |
 | `extdef-contract-home` | C/Step | ExtDefOK: a contract's type read in any unit's table | C/SemTestsExtDef `ext_contract_home` | not measured |
 | `extdef-byval-complete` | C/Step | ExtDefOK: by-value parameters need not be complete | C/SemTestsExtDef `ext_def_incomplete_param` | not measured |
 | `extdef-ret-complete` | C/Step | ExtDefOK: a structure or union result need not be complete | C/SemTestsExtDef `ext_def_incomplete_ret` | not measured |
 | `extdef-enum-complete` | C/Step | byValComplete: an enumerated type need not be complete | C/SemTestsExtDef `ext_def_incomplete_enum` | not measured |
+
+## Re-choosing the definition at each call (#1404 PR 2)
+
+Without a contract type each call chooses the definition's type again,
+and it must match every earlier call, which `Mem.extCalls` records
+(`ExtDefAgrees`, docs/C-SEMANTICS.md c17-1356-1). Registered on the PR:
+`tests/mutation_check_test.py` checks that each hunk applies exactly
+once.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ext-recheck-home-only` | C/Step | ExtDefAgrees: only the home is kept, the earlier calls are not checked against the definition | C/SemTestsR4 `ext_def_fixed` | not measured |
+| `ext-record-latest-only` | C/Step | Mem.recordExt: a call replaces the earlier calls, so only the latest is checked | C/SemTestsExtDef `ext_later_incompatible` | not measured |
+| `ext-recheck-no-exc` | C/Step | ExtDefAgrees: an earlier call without a prototype is re-checked without 6.5.2.2p6's exceptions | C/SemTestsExtDef `ext_unproto_arg_both` | not measured |
+| `ext-recheck-knr-only` | C/Step | ExtDefAgrees: an earlier call is re-checked with the chosen definition's `knr` alone, not the exceptions every call without a contract type takes | C/SemTestsExtDef `ext_unproto_arg_both` | not measured |
 
 ## Function pointers to types without a prototype (fn-ptr F3e, #1356)
 
@@ -5735,26 +5750,13 @@ merge policy runs mutations weekly on the hosted runner, never on the
 merge path), so for them each "Killed by" entry is the test the mutant
 is meant to fail, not a verified kill.
 
-#1404 added the `indirect-rigid-*` and `twin-untagged-offsets` rows and
-rebased `unproto-callee-unwalked`'s hunk onto the new `compNode` call
-case; the five `indirect-rigid-*` mutants and the rebased
-`unproto-callee-unwalked` were run on that PR (`-j 4`, without the
-artifact cache) and killed by their named tests, as were
-`twin-untagged-offsets` and the rebased `indirect-rigid-args`,
-`-params` and `-ret` after round 2.
-
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `unproto-ptr-params` | Frontend/Slice | CType.slice?: a pointer to a function type without a prototype that lists parameter types is a slice type | tests/lean/IntakeTests `unproto_ptr_slice` | not measured |
 | `unproto-ind-fnptr-arg` | Frontend/Slice | unprotoPtrArg: a call without a prototype through a pointer may pass a pointer to a function | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `unproto-ind-any-arg` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass any argument | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `unproto-ind-unbounded` | Frontend/Slice | unprotoIndirectOk: a call without a prototype through a pointer may pass more than `maxCallArgs` arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
-| `indirect-rigid-args` | Frontend/Slice | checkIndirectRigid: a call through a pointer to a type without a prototype may pass arguments | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
-| `indirect-rigid-fn` | Frontend/Slice | rigidTy: a function or array type below a call's parameter or result types is rigid | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
-| `indirect-rigid-params` | Frontend/Slice | checkIndirectRigid: a call's parameter types are not checked | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
-| `indirect-rigid-ret` | Frontend/Slice | checkIndirectRigid: a call's result type is not checked | tests/lean/IntakeTests `indirect_rigid_checked` | not measured |
-| `indirect-rigid-unwired` | Frontend/Slice | compNode: a call through a pointer is not checked for a rigid type | tests/lean/IntakeTests `indirect_rigid_wired` | not measured |
-| `twin-untagged-offsets` | Frontend/Slice | compKeys: untagged twin candidates are compared by member offsets, so an `__attribute__((packed))` copy is no twin (#1404) | tests/lean/IntakeTests `fnptr_twin_offsets` | not measured |
+| `twin-untagged-offsets` | Frontend/Slice | compKeys: untagged twin candidates are compared by member offsets, so an `__attribute__((packed))` copy is no twin (#1404; killed once on PR 1, `-j 4`, without the artifact cache) | tests/lean/IntakeTests `fnptr_twin_offsets` | not measured |
 | `unproto-ind-params` | Frontend/Slice | unprotoCallOk: a call through a pointer to a type without a prototype is accepted whatever its arguments | tests/lean/IntakeTests `unproto_indirect_checked` | not measured |
 | `proto-params-unchecked` | Frontend/Slice | checkProtoParams: a definition's parameter may have another slice type than its function type's | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
 | `proto-params-exempt-all` | Frontend/Slice | checkProtoParams: the declared-side exemption replaced by `true`, so every pair is exempt | tests/lean/IntakeTests `unproto_param_merge_checked` | not measured |
@@ -6064,6 +6066,39 @@ compiler's proofs were not run against the mutants.
 | `en-slice-ptrtoint` | C/Value | ConvInSlice: a pointer to an enumerated type's conversion is outside the slice | C/SemTestsEnumConv `ptr_enum_inSlice` | not measured |
 | `en-slice-inttoptr` | C/Value | ConvInSlice: an enumerated value's conversion to a pointer is outside the slice | C/SemTestsEnumConv `ptr_enum_inSlice` | not measured |
 | `en-int64-enum` | C/Value | IsInt64: an enumerated type is no integer type of at most 64 bits | C/SemTestsEnumConv `uenum_inSlice` | not measured |
+
+## Enumerated types: accesses (ENUMS.md E2a)
+
+Mutations of the accesses of an enumerated type (docs/C-SEMANTICS.md,
+*Enumerated types*, *Accesses*): `chunkOf`'s enumerated arm,
+`VolAbi.enum` and the enum table the volatile rules pass it, and the
+readings of an lvalue's integer kind through `intKindIn` in `Red.incDec`,
+`NodeInSlice`, `VolRMWRedex` and `VolRMW.incDec`. `VolAbi` now takes the
+enum table, so the earlier mutations whose text names it were
+re-anchored and rerun (`m4v-store-value`, `m4v-ptr-expose-init`,
+`m4v-ptr-expose-load`, `m4v-ptr-expose-store`, `m4v-param-unrevealed`,
+`flt-vol-bits`, `atom-initvol-nonatomic`, `ix-volrmw-compound-load`,
+`ix-volrmw-incdec-load`, `ix-volrmwread-load`), each killed by its named
+test. Each mutant below was run once (`scripts/mutation_check.py`,
+`-j 4`, without the artifact cache) and killed by the named test. The compiler's proofs were not run against the mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `ea-chunk-enum` | C/Value | chunkOf: a complete enumerated type has no chunk (no access) | C/SemTestsEnumAccess `enum_load_steps` | not measured |
+| `ea-chunk-onebyte` | C/Value | chunkOf: a one-byte enumerated type has its compatible type's chunk | C/SemTestsEnumAccess `access_penum_none` | not measured |
+| `ea-chunk-bits` | C/Value | chunkOf: an enumerated type with a bit-precise compatible type has that type's integer chunk | C/SemTestsEnumAccess `access_bits_enum_none` | not measured |
+| `ea-chunk-sign` | C/Value | chunkOf: an enumerated type's chunk is unsigned whatever its compatible type | C/SemTestsEnumAccess `senum_load_negative` | not measured |
+| `ea-volabi-width` | C/Value | VolAbi.enum: an enumerated value's event is `int`'s width, not its compatible type's | C/SemTestsEnumAccess `vol_wenum_abi` | not measured |
+| `ea-volabi-load-table` | C/Step | VolStep.load: the event's value is read with no enum table | C/SemTestsEnumAccess `vol_enum_read_event` | not measured |
+| `ea-volabi-store-table` | C/Step | VolStep.store: the event's value is read with no enum table | C/SemTestsEnumAccess `vol_enum_store_event` | not measured |
+| `ea-incdec-kind` | C/Expr | Red.incDec: the lvalue's kind is an integer type's only | C/SemTestsEnumAccess `enum_inc_steps` | not measured |
+| `ea-slice-compound` | C/Expr | NodeInSlice compoundAssign: an enumerated lvalue is outside the integer domain | C/SemTestsEnumAccess `enum_compound_inSlice` | not measured |
+| `ea-slice-incdec` | C/Expr | NodeInSlice incDec: an enumerated lvalue is outside the integer domain | C/SemTestsEnumAccess `enum_incDec_inSlice` | not measured |
+| `ea-slice-intptradd` | C/Expr | NodeInSlice intPtrAddAssign: an enumerated lvalue is in GNU `i += p`'s domain (GCC rejects `e += p`) | C/SemTestsEnumAccess `enum_intPtrAdd_not_inSlice` | not measured |
+| `ea-intptradd-int` | C/Expr | Red.intPtrAdd: an enumerated lvalue's `e += p` steps | C/SemTestsEnumAccess `enum_intPtrAdd_no_step` | not measured |
+| `ea-rmw-redex` | C/VolRMW | VolRMWRedex: a volatile enumerated lvalue's `++` is no read-modify-write | C/SemTestsEnumAccess `vol_enum_rmw_redex` | not measured |
+| `ea-rmw-compound-table` | C/VolRMW | VolRMW.compound: the read's event is made with no enum table | C/SemTestsEnumAccess `vol_senum_add_events` | not measured |
+| `ea-rmw-incdec` | C/VolRMW | VolRMW.incDec: a volatile enumerated lvalue has no read-modify-write | C/SemTestsEnumAsm `vol_enum_postinc_events` | not measured |
 
 ## Enumerated types at the boundary
 
@@ -6510,6 +6545,7 @@ withdrawn.
 | `q5-inargs-scalar-retinmem` | C/Step | InArgs.scalar: a result returned in memory read without its address | C/SemTestsRetMem `no_inArgs_nil` | not measured |
 | `q5-inargs-mem-resolve` | C/Step | InArgs.mem: the address need not resolve to an object of the result's size and alignment | C/SemTestsRetMem `short_no_inArgs` | not measured |
 | `q5-inargs-mem-volatile` | C/Step | InArgs.mem: the result object may have a volatile part | C/SemTestsRetMem `vol_no_inArgs` | not measured |
+| `q5-callin-noslot` | C/Step | Step.callIn: a call in allocates a hidden block before it binds the parameters, as the removed result slot did | C/SemTestsRetMem `good_callIn` | not measured |
 | `q5-respok-resolve` | C/Step | EnvRespOK: a call in's result object looked for in the memory before its operations | C/SemTestsRetMem `bad_respOK` | not measured |
 | `q5-retout-nodest` | C/Step | Step.retOut: a return with a result object may skip the store | C/SemTestsRetMem `ret_dest_steps` | not measured |
 | `c17-gone-writable` | C/Step | Step.retOutMemGone: a result object with a const bit is no violation (stuck return) | C/SemTestsRetMem `const_gone_envWrong` | not measured |
@@ -6642,6 +6678,12 @@ conversions between pointer types of the slice pass the type check
 | `c2-pun2-deref` | Frontend/Slice | Expr.facts: a converted `*q` admitted only by memberPun does not count for pun2 | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-memberpun-base` | Frontend/Slice | memberPun: no member of `*q` admitted | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `c2-memberpun-addrpath` | Frontend/Slice | memberPun: an element of a member array not admitted by `C.addrPath` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
+| `pun-rd-off` | Frontend/Slice | checkCondArms: a read in place is not exempt (the `slice.pun` read lift undone) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-member` | Frontend/Slice | checkNode's `.member` arm: the member access's own check takes it as read in place (a byte member store through a converted pointer is in) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-decay-value` | Frontend/Slice | checkNode's `.conv` arm: an array decay passes `rd` although its value is used | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-ptradd` | Frontend/Slice | checkNode's `.ptrAdd` arm: pointer arithmetic passes `rd` to its pointer operand unread | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-rd-deref` | Frontend/Slice | checkNode's `.deref` arm: a dereference of a decay passes `rd` although its designation is not read (`&*` of a member array) | tests/lean/IntakeTests `pun_read_in_place` | not measured |
+| `pun-premise-deref` | Frontend/Slice | Expr.derefBase: a write through a dereference is not risky (the read lift's premise) | tests/lean/IntakeTests `pun_read_premise` | not measured |
 | `vp-pun-index` | Frontend/Slice | goodPun: an index on a recognised chain not recognised | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-tcin-void` | Frontend/Slice | tcIn: a conversion to `void *` is judged by `startsTC` | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
 | `vp-tcin-arith` | Frontend/Slice | tcIn: pointer arithmetic not walked | tests/lean/VoidPtrTests `voidptr_outside` | not measured |
