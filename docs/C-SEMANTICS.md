@@ -5678,7 +5678,7 @@ opacity is one without it (VerifiedCC/C/OpaqueFacts.lean:
 `aggSrcOverlap_iff_base`, `memberFp_base`). So an evaluation is undefined
 only where it was before, with the same steps otherwise. With `union {
 int a; float f; } u; int *p = &u.a; float *q = &u.f;`, `(*p = 1) + (*q
-= 2.0f)` is defined: the two are distinct members. <a id="c17-1519-1"></a>*More defined than C17 (6.5p2, 6.2.5p20): forbids* treating as undefined two unsequenced accesses, one a write, of which one is `opaque` (through an lvalue that is not rooted, on a byte two members of a union may share in the block's declared layout, or where the layout is uncertain as listed above), when both are in fact to the same scalar object (`(p->x = 1) + (p->x = 2)` with `p` pointing into a declared union, and `(*p = 1) + (u.a = 2)` with `p = &u.a`), including an aggregate read or assignment's byte and bit touches against a member of the aggregate (`union { struct S { int x; } s; int i; } u;`, `p = &u.s`, `sink(*p, u.s.x = 2)`; a bit-field of `S` likewise), or when one is in fact a character access to the representation of the other's object (`*q = (u.i = 2)` with `q = (unsigned char *)&u.i`), and assuming that they do not overlap; either order of the two stays allowed. Since UA2′ the intake admits these member addresses of a declared union (`slice.union-addr` refuses only those taken through an lvalue that is not rooted, *The decision-72 refusals*), so the examples are reachable from the units. The fix is for pointer values to carry the designated object (docs/design/SUBOBJECT-PTR.md, S3).
+= 2.0f)` is defined: the two are distinct members. <a id="c17-1519-1"></a>*More defined than C17 (6.5p2, 6.2.5p20): forbids* treating as undefined two unsequenced accesses, one a write, of which one is `opaque` (through an lvalue that is not rooted, on a byte two members of a union may share in the block's declared layout, or where the layout is uncertain as listed above), when both are in fact to the same scalar object (`(p->x = 1) + (p->x = 2)` with `p` pointing into a declared union, and `(*p = 1) + (u.a = 2)` with `p = &u.a`), including an aggregate read or assignment's byte and bit touches against a member of the aggregate (`union { struct S { int x; } s; int i; } u;`, `p = &u.s`, `sink(*p, u.s.x = 2)`; a bit-field of `S` likewise), or when one is in fact a character access to the representation of the other's object (`*q = (u.i = 2)` with `q = (unsigned char *)&u.i`), and assuming that they do not overlap; either order of the two stays allowed. Since UA2′ the intake admits the member addresses of a declared union these examples take (`slice.union-addr` refuses an address taken through an lvalue that is not rooted, unless it is dereferenced directly there or passed to a confined parameter, and, separately, a pointer comparison or difference with an operand traced to a union member's address, *The decision-72 refusals*), so the scalar and character examples are reachable from the units; the aggregate one and its bit-field variant stay semantics witnesses (a structure argument is refused by `slice.type`, a bit-field access by `slice.expr`). The fix is for pointer values to carry the designated object (docs/design/SUBOBJECT-PTR.md, S3).
 
 The conflict is undefined as soon as both conflicting accesses have
 been made, not only when the node combining the operands reduces
@@ -15063,7 +15063,7 @@ that direction are under *Restrictions of the supported domain* and
 | [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.volatile`, the automatic object with a volatile part and its initialiser (`Slice.checkLocal`, `Slice.compInitStep`, since c-2c; `Slice.strArrOk`'s `slice.init` behind them; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean), for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); since c-2c it is in the slice (*Volatile accesses*, *What the intake admits*) |
 | [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: automatic (see `C.Step.initString`): `slice.init` (`Slice.strArrOk`); static, standalone or a member (an intake restriction): `slice.init` (`Slice.checkGlobalEnumStr`) (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
-| [Known imprecisions, *Pointer equality across union members*](#c17-1594-1) (two pointers to distinct union members' subobjects at one offset, or one past one member's array where another's ends, compare equal, `Mem.PtrEq.sameBlock`, where C17 has them unequal) | 6.5.9p6 | `slice.union-addr` where an operand is a union member's address within the comparison's expression (`Slice.unionCmp`, tests/intake/reject/union-addr-ptrcmp.c); not yet kept out for such a pointer stored in an object first and compared later, passed through a call or converted back from an integer that was stored or computed on, nor for a converted pointer to the whole union ([#1506](https://github.com/kim-em/lean-verified-c-compiler/issues/1506); *Not yet kept out*) |
+| [Known imprecisions, *Pointer equality across union members*](#c17-1594-1) (two pointers to distinct union members' subobjects at one offset, or one past one member's array where another's ends, compare equal, `Mem.PtrEq.sameBlock`, where C17 has them unequal) | 6.5.9p6 | `slice.union-addr` where an operand is a union member's address within the comparison's expression (`Slice.unionCmp`, tests/intake/reject/union-addr-ptrcmp.c); not yet kept out where neither operand is so traced, as for pointers stored in an object first and compared later, passed through a call or converted back from an integer that was stored or computed on, or converted from a pointer to the whole union ([#1506](https://github.com/kim-em/lean-verified-c-compiler/issues/1506); *Not yet kept out*) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c, tests/intake/accept/union-unseq-one.c; `d72_union_unseq`, `d72_union_unseq_members`; 6.5p7 for the character access) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
@@ -15899,12 +15899,13 @@ over-approximation, and refuses more than the programs it is for:
   *Known imprecisions*, *Pointer equality across union members*). The
   refusal is conservative: it also takes in comparisons C17 defines as
   the semantics does, such as two pointers to the beginning of one
-  member. It follows the address only within the comparison's
-  expression: the gap is *not yet kept out* for such pointers stored in
-  an object first and compared later (`q = u.a.x + 2; ... q == r`),
-  passed through a call, or converted to an integer that is stored or
-  computed on before it is converted back, nor for a converted pointer
-  to the whole union (*Known imprecisions*, *Pointer equality across
+  member. It traces each operand only within the comparison's
+  expression, and refuses when either operand is traced: the gap is
+  *not yet kept out* where neither is, as for pointers stored in an
+  object first and compared later (`q = u.a.x + 2; ... q == r` with `r`
+  also stored), passed through a call, or converted to an integer that
+  is stored or computed on before it is converted back, or for a
+  converted pointer to the whole union (*Known imprecisions*, *Pointer equality across
   union members*; *Not yet kept out*; [#1506](https://github.com/kim-em/lean-verified-c-compiler/issues/1506)). The rest of this entry is
   about the addresses still refused, written through a pointer `gp` to
   a union `g`, which are exempt when dereferenced directly there
@@ -17312,14 +17313,16 @@ profile refusal):
   compares two pointers into one block by their offsets
   (`Mem.PtrEq.sameBlock`), so pointers to distinct members' subobjects
   at one offset compare equal where C17 has them unequal (6.5.9p6).
-  `slice.union-addr` refuses the comparison when an operand is such an
-  address within its expression (`Slice.unionCmp`); a pointer stored in
-  an object first and compared later (`q = u.a.x + 2; ... q == r`),
+  `slice.union-addr` refuses the comparison when either operand is such
+  an address within its expression (`Slice.unionCmp`); it admits the
+  comparison when neither is, as for a pointer stored in an object first
+  and compared later (`q = u.a.x + 2; ... q == r` with `r` also stored),
   passed through a call, or converted to an integer that is stored or
-  computed on before it is converted back, and a converted pointer to
-  the whole union (`((struct A *)&u)->x + 2`), are not refused. Keeping
-  them out syntactically means refusing pointer comparisons whose
-  operands may point into a union. The fix is for pointer values to
+  computed on before it is converted back, and for a converted pointer
+  to the whole union (`((struct A *)&u)->x + 2`). Keeping them out
+  syntactically means refusing every comparison of two pointers that
+  may point into one union, other than one with a null pointer constant
+  (an object pointer compares unequal to null, 6.3.2.3p3). The fix is for pointer values to
   carry the designated object (docs/design/SUBOBJECT-PTR.md).
 
 * *`__builtin_expect`'s erased call boundary and dropped hint* (issue #358).
