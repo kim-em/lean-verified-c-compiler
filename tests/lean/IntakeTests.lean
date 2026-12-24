@@ -6089,7 +6089,7 @@ non-volatile local (`retMemOperand`), only in such a definition
 (`memRes`). A call in the units of a function with such a result is
 refused at the call's structure value (`checkExpr`), and a declaration
 of one without a body where the unit uses it (`checkFunType`), until PR
-C2. docs/C-SEMANTICS.md, `c17-PR4-1`; docs/COMPLETENESS.md, *Refused:
+C2. docs/C-SEMANTICS.md, `c17-1526-1`; docs/COMPLETENESS.md, *Refused:
 results returned in memory*. -/
 
 /-- The struct of three `long`s, 24 bytes. -/
