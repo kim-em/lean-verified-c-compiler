@@ -516,12 +516,14 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
   case vlaExitS => exact ⟨hs.1, hs.2.1, hs.2.2⟩
   case gotoLeave =>
     obtain ⟨sym, hdef⟩ := hi.2.1.defn
-    -- vol := false, as the calls' entries above
+    -- No volatile parameter (`AutoNoVol`, `def_noVolParam`), as the calls' entries above;
+    -- generalised by c-2a-iii-2d.
     have hp := seek_ppt _ (stmtPT_entry (hB _ _ _ _ hdef) (Progress.def_noVolParam hAN hdef)) ‹seek _ _ = _›
     exact ⟨stmtPT_goto, (keptPart_eq_kpt ‹keptPart _ _ _ _ = _› hp hs.2.1.base).1, hs.2.2⟩
   case gotoS =>
     obtain ⟨sym, hdef⟩ := hi.2.1.defn
-    -- vol := false, as the calls' entries above
+    -- No volatile parameter (`AutoNoVol`, `def_noVolParam`), as the calls' entries above;
+    -- generalised by c-2a-iii-2d.
     have hp := seek_ppt _ (stmtPT_entry (hB _ _ _ _ hdef) (Progress.def_noVolParam hAN hdef)) ‹seek _ _ = _›
     have := keptPart_eq_kpt ‹keptPart _ _ _ _ = _› hp hs.2.1.base
     have hen := ‹Enter _ _ _ _ _ _ _ _›

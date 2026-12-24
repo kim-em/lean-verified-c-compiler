@@ -10,16 +10,17 @@ import VerifiedCC.Proof.Progress.VolEntry
 
 A `goto l` jumps along the path to its label from the top of the
 statement the function runs (`entryS`: its body, or `C.volEntry`'s block
-around it for a function with volatile parameters; `seek`), keeping the part of the path whose blocks it is
-in (`keptPart`) on top of the outermost frame of its continuation
-(`Cont.base`), the end of the body with the parameters' blocks.
+around it for a function with volatile parameters; `seek`), keeping the
+part of the path whose blocks it is in (`keptPart`) on top of the
+outermost frame of its continuation (`Cont.base`), the end of the body
+with the parameters' blocks.
 
-* The function body is `GoodS` with the parameters in scope
-  (`body_good`, from `ActOK.defn` and the units' `Typed` and
-  `Scoped`), and so is the statement it runs (`entry_good`, from
-  `entryS_facts`), so the path is `PathGood` (`seek_good`); its label is one
-  of the body's (`GoodS`'s last conjunct), so `seek` finds it
-  (`seek_label`).
+* The function body is `GoodSAt` at the units' flags with the
+  parameters in scope (`body_good`, from `ActOK.defn` and the units'
+  `Typed` and `Scoped`), and so is the statement it runs (`entry_good`,
+  from `entryS_facts`), so the path is `PathGood` (`seek_good`); its
+  label is one of the body's (`GoodSAt`'s last conjunct), so `seek` finds
+  it (`seek_label`, `labelNames_entryS`).
 * The outermost frame of a `GoodK` continuation is the end of the body,
   with the parameters' names in scope and blocks (`GoodKAt.base`).
 * The kept part is a `GoodK` continuation, and the rest of the path is
@@ -111,7 +112,8 @@ theorem body_good (hU : UnitsAt ⟨fl, vo, false⟩ L) {m : Mem} (hact : ActOK L
     (List.nodup_append.1 hnd).2.1, facts.refs, func_gotos facts.func⟩, func_jumps facts.func, hnd⟩
 
 /-- **The statement the function runs** (`entryS`) of an activation of
-the units is `GoodS` with the parameters in scope, as its body is
+the units is `GoodSAt` at the units' flags with the parameters in
+scope, as its body is
 (`body_good`): `C.volEntry`'s block declares nothing, and its block
 variables, references and `goto` targets are the body's
 (`entryS_facts`). -/
