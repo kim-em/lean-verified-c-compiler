@@ -1748,7 +1748,10 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   definition (an operator's result, a pointer instruction's, a load
   that is replaced, a copy of a certified temporary) and per edge for
   block parameters, and is re-checked rather than trusted (a circular
-  claim is sound by induction over the execution, from SSA); a load
+  claim is sound because M3-c-2 uses `claims_spec` as a step-indexed
+  invariant, every claimed temporary assigned so far holding a
+  determinate value, so a cycle only carries values an earlier step
+  established); a load
   whose reaching value is not certified (a parameter's copy, a call's
   result) stays a memory load, which is sound because memory is
   exact. An `intToPtr` of an integer not exposed as an address gives a

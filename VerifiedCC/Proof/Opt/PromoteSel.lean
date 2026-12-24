@@ -431,7 +431,12 @@ theorem flow_spec {f : Func} {σ : Sel} (h : selOk f σ = true) {s : SlotId} {c 
 
 /-- **The claims' justification**, in each block: each instruction's in
 the state the check reaches before it, each edge's of its target's
-parameters. -/
+parameters. Its use (M3-c-2) is the invariant, by induction on the
+number of steps executed, that every claimed temporary assigned so far
+holds a determinate value (`Determ`): a definition's justification reads
+only temporaries assigned at earlier steps (SSA), so a cycle of claims
+(`y := x; x := y` in a loop) only carries values an earlier step
+established, and is not assumed. -/
 theorem claims_spec {f : Func} {σ : Sel} (h : selOk f σ = true) :
     ∀ lb ∈ f.blocks, (∀ e ∈ lb.2.term.edges, edgeDetOk f σ.claims e = true) ∧
       ∀ pre i post, lb.2.body = pre ++ i :: post →
