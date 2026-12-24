@@ -310,6 +310,9 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   /-- `__builtin_va_end(ap)`: its operand, then the `vaEnd`. -/
   | vaEnd {fl e ty k n code p n₁ nm fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
       MRAt fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.vaEnd p)]) none n₁
+  /-- `__builtin_va_copy(dest, src)`: its operands, then the `vaCopy`. -/
+  | vaCopy {fl d s ty ks n ca pd ps n₁ nm fe} : MArgsAt fl ks n ca [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁ →
+      MRAt fl (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) n (ca ++ [.instr (.vaCopy pd ps)]) none n₁
   /-- `__builtin_trap()`, unfolded: its code is the `trap`. -/
   | trap {fl ty n nm fe} : MRAt fl (.op (.builtin .trap ⟨[]⟩ nm fe) ty []) n [.trap] none n
   | logNot {fl e ty k n code v n₁ cc cv n₂} : MRAt fl k n code (some v) n₁ → CondRAt fl v n₁ cc cv n₂ →
@@ -645,6 +648,7 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _
   | _, _, _, _, _, .ovfTail .., hc, _ | _, _, _, _, _, .memcpy .., hc, _
   | _, _, _, _, _, .vaStart .., hc, _ | _, _, _, _, _, .vaEnd .., hc, _ | _, _, _, _, _, .vaArg .., hc, _
+  | _, _, _, _, _, .vaCopy .., hc, _
   | _, _, _, _, _, .assignAgg .., hc, _ | _, _, _, _, _, .assignAggOp .., hc, _
   | _, _, _, _, _, .vload .., hc, _ | _, _, _, _, _, .vassign .., hc, _
   | _, _, _, _, _, .fltConv .., hc, _ | _, _, _, _, _, .fneg .., hc, _ | _, _, _, _, _, .farith .., hc, _
@@ -847,6 +851,9 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .some (h₃ _ (by simp))⟩
   | _, _, _, _, _, .vaStart h | _, _, _, _, _, .vaEnd h => by
     obtain ⟨h₁, h₂, -⟩ := MRAt.bounds h
+    exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .none⟩
+  | _, _, _, _, _, .vaCopy ha => by
+    obtain ⟨h₁, h₂, -⟩ := MArgsAt.bounds ha
     exact ⟨h₁, h₂.append (.instr (by simp [Instr.dst])), .none⟩
   | _, _, _, _, _, .assignAgg _ hl he _ => by
     obtain ⟨h₁, h₂, -⟩ := MLAt.bounds hl

@@ -56,7 +56,7 @@ theorem FrameOK.out_le {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) :
   have := L.outEnd
   have hsz : a.frame.size = (Frame.ofFunc a.fn (E.al a.fn)).size := by rw [hok.2.1]; rfl
   have hin := hok.2.2.2.2.1
-  unfold Mx.Act.sp; omega
+  rw [hok.sp]; omega
 
 /-- **A compiled call out's window lies in the stack**: the caller's
 frame holds its outgoing area, below the top, so the window is not cut
@@ -98,7 +98,7 @@ theorem reserved_of_window {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (h0 : a.v
       show ¬ (decide (a.base - off ≤ x) && decide (x < a.base - off + d.size)) = true
       simp only [Bool.and_eq_true, decide_eq_true_eq, not_and]
       intro h; omega
-  simp [h1, hxb, hns, hva, hvo]
+  simp [h1, hxb, hns, hva, hvo, Mx.Act.inDyn, hok.dyn]
 
 /-- The spill homes lie above the outgoing area. -/
 theorem actHomes_congr_window {E : ECtx} (hV : AlValid E) {a : Mx.Act} (hok : FrameOK E a)

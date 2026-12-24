@@ -69,7 +69,9 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   wrapping, the bitwise operations, exchange of a pointer, no integer
   result from a pointer or an indeterminate value), `lc_armw_add`
   (`InstrStep.armw`: the old value, the new one stored), `lc_astore_const`,
-  `lc_armw_ptr_add` (no step), `lc_aload_fnPtr`, `lc_armw_xchg_fnPtr`
+  `lc_armw_ptr_add` (no step), `lc_armw_undef` (no step on an
+  indeterminate old value), `lc_armw_frag` (a pointer's fragment read as
+  an integer byte), `lc_aload_fnPtr`, `lc_armw_xchg_fnPtr`
   (`aChunk`: C's chunk of a pointer to a function), `lc_afence` (`InstrStep.afence`),
   `lc_atomic_isAtomic` (`Instr.isAtomic`);
 * the varargs builtins (varargs-defs PR 1b-i): `lc_vaStart_vaEnd`
@@ -2831,12 +2833,75 @@ theorem lc_armw_xchg_fnPtr {X ρ} {x : Temp .ptr} {p e : Expr .ptr} {al o m ρ' 
 /-- A fence steps and changes nothing (`InstrStep.afence`). -/
 theorem lc_afence : InstrStep ctxArr ρ₁ (.afence .seqCst) memArr ρ₁ memArr := .afence
 
+/-- A read-modify-write whose old value is not an integer has no step
+for an integer operation: here `a[1]` of `memArr` was never written,
+so its bytes are indeterminate and read as no integer (`Mem.Decode.indet`),
+and `ARmwOp.apply` gives no new value (`lc_armw_apply`). The source is
+undefined; the flat machine still adds the words its bytes spell
+(`IR.ARmwOp.bits`, in `IR/Cfg/Flat.lean`), which refines it. -/
+theorem lc_armw_undef :
+    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.armw .add (t := .cint) ⟨3⟩ (.temp ⟨1⟩) (ci 5) 4 .seqCst false) memArr ρ' m' := by
+  rintro ⟨ρ', m', h⟩
+  cases h with
+  | @armw _ _ _ _ _ _ _ _ _ _ _ _ _ _ v _ _ _ _ hL hA _ _ =>
+    cases v with
+    | int a =>
+      cases hL with
+      | @mk blk _ _ _ hb hD =>
+        have harr : blk = arr := by
+          unfold memArr at hb; dsimp only at hb; split at hb
+          · cases hb; rfl
+          · cases hb
+        subst harr
+        generalize hv : (Val.int a) = V at hD
+        cases hD with
+        | int _ hib =>
+          have h4 : (aChunk false Sty.cint).size = 4 := rfl
+          rw [h4] at hib
+          simp [Mem.getBytes, arr, Mem.intBytes, Mem.intByte, List.range, List.range.loop, List.mapM_cons] at hib
+        | indet _ _ _ _ => split at hv <;> cases hv
+    | _ => simp [ARmwOp.apply] at hA
+
+/-- A block whose first byte is the first fragment of a pointer to
+itself, at address 0x1234, read through a byte-sized view of it (the
+block keeps `arr`'s `int[4]`; an access of a character type, C17
+6.5p7). -/
+def fragBlk : Block :=
+  { arr with contents := fun i => if i = 0 then .frag (.blk 0 0 .whole) 0 else .int 0, addr := some 0x1234 }
+
+def memFrag : Mem := { memArr with blocks := fun b => if b = 0 then some fragBlk else none }
+
+/-- Temporary 1 holds `&a[0]`. -/
+abbrev ρF : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))
+
+/-- A read-modify-write whose old value is a pointer's fragment read as
+an integer is defined: the byte reads as the address's byte, 0x34
+(exposing the block, `Mem.ExposeFrags.fragLive`), and the memory after
+it holds `0x35` there, with the block exposed, as the flat machine,
+which holds the address's bytes, computes it. -/
+theorem lc_armw_frag :
+    ∃ m', InstrStep ctxArr ρF (.armw .add (t := .int .b8 false) ⟨3⟩ (.temp ⟨1⟩) (.const (w := .b8) (s := false) 1) 1
+      .seqCst false) memFrag (ρF.set ⟨.int .b8 false, ⟨3⟩⟩ (.int 0x34)) m' := by
+  have hb : memFrag.blocks 0 = some fragBlk := by simp [memFrag]
+  let mE : Mem := memFrag.update 0 { fragBlk with exposed := true }
+  have hbE : mE.blocks 0 = some { fragBlk with exposed := true } := rfl
+  have hal : ∀ M : Mem, M.blocks 0 = some fragBlk ∨ M.blocks 0 = some { fragBlk with exposed := true } →
+      Mem.Aligned M (.blk 0 0 .whole) 1 := by
+    intro M _ pl _; exact Nat.mod_one _
+  refine ⟨_, .armw (q := .blk 0 0 .whole) (y := .int 1) (v := .int 0x34) (z := .int 0x35) (by decide) (by decide)
+    (Mem.Load.mk (.blk hb rfl rfl (by decide) (hal _ (.inl hb))) hb (.int (m' := mE) (ints := [0x34]) ?_ ?_))
+    (by decide)
+    (.mk (blk := { fragBlk with exposed := true }) (.blk hbE rfl rfl (by decide) (hal _ (.inr hbE))) hbE
+      (by writable_bytes) rfl)
+    (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k)⟩
+  · exact .fragLive ⟨fragBlk, hb, rfl⟩ (.blk hb (Nat.zero_le _) (.mk (.known hb rfl rfl) hb)) .nil
+  · rfl
+
 /-- The atomic operations are told apart from the ordinary ones
-(`Instr.isAtomic`), which the bridge's `StaticInst` reads to refuse
-them; selection's `scaleOkB` matches the constructors itself, and an
-instruction it accepts is not atomic (`isAtomic_of_scaleOkB`); until PRs
-A2 and A4
-(docs/design/ATOMICS.md; the flat refusal is `Bridge.FlatTests.atomic_wrong`). -/
+(`Instr.isAtomic`); selection's `scaleOkB` matches the constructors
+itself, and an instruction it accepts is not atomic
+(`isAtomic_of_scaleOkB`), until docs/design/ATOMICS.md's PR A4. The
+flat machine runs them since PR A2 (`Bridge.FlatTests`). -/
 theorem lc_atomic_isAtomic :
     (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false).isAtomic = true ∧
     (Instr.afence .relaxed).isAtomic = true ∧

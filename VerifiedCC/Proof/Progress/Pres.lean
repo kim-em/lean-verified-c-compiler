@@ -7,6 +7,7 @@ import VerifiedCC.Proof.Progress.Goto
 import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.Proof.CStep.VaEntry
 import VerifiedCC.Proof.Progress.MemRes
+import VerifiedCC.Proof.Progress.VolEntry
 
 /-!
 # Every step keeps the progress invariant
@@ -179,18 +180,18 @@ theorem param_notEnum {es : Array EnumInfo} {q : QualType}
   · exact sliceAt_notEnum h hne
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h; rw [(flt?_inv hk).1]; intro e hc; cases hc
 
-/-- A function of the units has no volatile parameter, at every flag
-`vo`: the intake refuses one (`UnitsAt.noVolObj`, of `Slice.checkLocal`),
-not the typing at `vol := false`. Volatile parameters stay refused
-through the first flip of `vol` (c-2c PR 2, ruling L2); c-2a-iii-2d
-admits them. -/
-theorem def_noVolParam (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
-    (hdef : L.funDefIn u sym = some (d, body)) : hasVolParam body = false := by
+/-- A function of units with no volatile part in a parameter or an
+automatic object (`AutoNoVol`, which the Lower proof's `ObjsNoVol.auto`
+carries from the intake's `Slice.checkLocal`) has no volatile parameter.
+Progress does not read it: the C entry of a function with volatile
+parameters (`entryS`) is handled as any other. -/
+theorem def_noVolParam (hA : ∀ P ∈ L.units, AutoNoVol L.target P) {u : Nat} {sym : String} {d : FunctionDecl}
+    {body : FunctionBody} (hdef : L.funDefIn u sym = some (d, body)) : hasVolParam body = false := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   simp only [hasVolParam, List.any_eq_false, Bool.not_eq_true]
   intro p hp
-  exact hU.noVolObj P (List.mem_of_getElem? hP) d hd body hbd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
+  exact hA P (List.mem_of_getElem? hP) d hd body hbd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
     [] 0 p.var.type rfl
 
 /-- A definition of the units that does not return its result in memory,
@@ -369,13 +370,15 @@ theorem act_retClause (hU : UnitsAt fl vo L) {a : Act} {m : Mem} (h : ActOK L a 
     obtain ⟨al, hal⟩ := Option.isSome_iff_exists.1 hal
     exact .inr ⟨rfl, by rw [← h.resDest, hd]; rfl, hl, n, al, hn, hal, hv n hn⟩
 
-/-- **Entering a function** of the units, by a call or a callback. -/
+/-- **Entering a function** of the units, by a call or a callback, at its
+entry statement (`entryS`: `C.volEntry` for a function with a volatile
+parameter, else its body). -/
 theorem enter_fun (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOKAt fl vo L m [] stk)
     {vs : List Val} {a' : Act} {bs : List BlockId}
     (hb : BindParams L (Act.start u d body) m body.params.toList vs a' m' bs)
     (hrm : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false) :
-    SInvAt fl vo L (.stmt body.body (.endBlock bs .stop) a' stk m') := by
+    SInvAt fl vo L (.stmt (entryS body) (.endBlock bs .stop) a' stk m') := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
@@ -394,10 +397,11 @@ theorem enter_fun (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : FunctionD
     P, pnames body,
     by rw [hunit]; exact hP, ?_, .inl ?_⟩
   · rw [hbody, hU.target, hunit, comps_of_unit hP, enums_of_unit hP]; exact hsizes
-  · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
-      (List.nodup_append.1 hnd).2.1, facts.refs, ?_⟩
-    · unfold ctxOf; rw [hbody, hfn]; exact hst
-    · rw [hbody]; exact (func_gotos facts.func)
+  · obtain ⟨hst', hsc, hbv, hrf, hgo, -, -⟩ := entryS_facts facts
+    refine ⟨?_, hsc, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x (by rwa [hbv] at hx) rfl,
+      by rw [hbv]; exact (List.nodup_append.1 hnd).2.1, hrf, ?_⟩
+    · unfold ctxOf; rw [hbody, hfn]; exact hst'
+    · rw [hbody, hgo]; exact (func_gotos facts.func)
   · exact ⟨pnames body, [], (List.append_nil _).symm, af.bound, .inl ⟨rfl, by rw [hbody]; rfl, rfl,
     fun b hb => .inl (af.onto (List.nodup_append.1 hnd).1 b hb)⟩⟩
 
@@ -409,7 +413,7 @@ theorem enter_funMem (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Functi
     {p : Ptr} {vs : List Val} {a' : Act} {bs : List BlockId}
     (hb : BindParams L (Act.startIn u d body (some p)) m body.params.toList vs a' m' bs)
     (hrm : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true) :
-    SInvAt fl vo L (.stmt body.body (.endBlock bs .stop) a' stk m') := by
+    SInvAt fl vo L (.stmt (entryS body) (.endBlock bs .stop) a' stk m') := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
@@ -429,10 +433,11 @@ theorem enter_funMem (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Functi
     P, pnames body,
     by rw [hunit]; exact hP, ?_, .inl ?_⟩
   · rw [hbody, hU.target, hunit, comps_of_unit hP, enums_of_unit hP]; exact hsizes
-  · refine ⟨?_, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
-      (List.nodup_append.1 hnd).2.1, facts.refs, ?_⟩
-    · unfold ctxOf; rw [hbody, hfn]; exact hst
-    · rw [hbody]; exact (func_gotos facts.func)
+  · obtain ⟨hst', hsc, hbv, hrf, hgo, -, -⟩ := entryS_facts facts
+    refine ⟨?_, hsc, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x (by rwa [hbv] at hx) rfl,
+      by rw [hbv]; exact (List.nodup_append.1 hnd).2.1, hrf, ?_⟩
+    · unfold ctxOf; rw [hbody, hfn]; exact hst'
+    · rw [hbody, hgo]; exact (func_gotos facts.func)
   · exact ⟨pnames body, [], (List.append_nil _).symm, af.bound, .inl ⟨rfl, by rw [hbody]; rfl, rfl,
     fun b hb => .inl (af.onto (List.nodup_append.1 hnd).1 b hb)⟩⟩
 
@@ -446,7 +451,7 @@ theorem enter_funVa (hU : UnitsAt fl vo L) {u : Nat} {sym : String} {d : Functio
     {osz : Nat} {lay : List VaSlot} {gp fo o : Nat}
     (hc : ∃ pl, Mem.Consistent ((m'.alloc vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc osz 16
       .untyped (.object true) .unit false).1 pl) :
-    SInvAt fl vo L (.stmt body.body (.endBlock (bs ++ [m'.next, m'.next + 1]) .stop)
+    SInvAt fl vo L (.stmt (entryS body) (.endBlock (bs ++ [m'.next, m'.next + 1]) .stop)
       { a' with va := some ⟨m'.next, m'.next + 1, gp, fo, o⟩ } stk (CStep.vaEntryMem m' osz lay)) := by
   obtain ⟨hm', hact, P, B, hP, hg, hk⟩ := enter_fun hU hdef hm hb (retInMem_of_notComp (def_retNotComp hU hdef (.inr hv)))
   obtain ⟨hw', ⟨hnd, hal⟩, hfr⟩ := hm'
@@ -613,11 +618,11 @@ theorem GoodStepAt.initCtx (hU : UnitsAt fl vo L) {P : Program} {a : Act} {B : L
     | true => exact fun _ => hU.target ▸ sliceAtFlt_notCplx (vo := true) hsl
 
 /-- **The object an `.init` context initialises is not volatile**, at
-every flag `vo`: it is a subobject of an automatic object of the
-activation (`GoodCAt`'s `.init` link), and the intake refuses a volatile
-part of one (`AutoNoVol`, `UnitsAt.noVolObj`), not the typing at
-`vol := false`. Automatic volatile objects stay refused through the
-first flip of `vol` (c-2c PR 2, ruling L2); c-2a-iii-2d admits them. -/
+every flag `vo`, in units with no volatile part in an automatic object
+(`AutoNoVol`, the Lower proof's `ObjsNoVol.auto`): it is a subobject of
+an automatic object of the activation (`GoodCAt`'s `.init` link), not by
+the typing at `vol := false`. Progress does not read it (`Step.initVol`
+keeps `SInvAt` as any volatile store does). -/
 theorem GoodCAt.init_notVol {P : Program} {a : Act} {m : Mem} {B : List String} {b : BlockId} {off : Nat}
     {ty : QualType} (hA : AutoNoVol L.target P) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
     (hc : GoodCAt fl vo L P a B (.init b off ty)) : ty.quals.volatile = false := by
@@ -1004,7 +1009,7 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
   | volRMW _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug he).1.not_volRMW hv).elim
-  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB => trivial
+  | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
   | atomic _ hp _ ha =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
@@ -1021,10 +1026,23 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
   | call _ hc =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hgc, hk⟩ := hs
     cases hc with
-    -- vol := false: generalised by c-2a-iii-2d
-    | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ hv _ => rw [def_noVolParam hU hdef] at hv; cases hv
-    -- vol := false: generalised by c-2a-iii-2d
+    | internalVol hp _ _ _ _ _ _ hdef _ hcmp _ _ hv _ hbind =>
+      -- A function with volatile parameters is entered at `volEntry`
+      -- (`entryS`), as `internal`.
+      have hsusp := suspend hp hP hact he hh hl hgc hk nofun
+      have hm₁ : MemOKAt fl vo L _ [] (.internal _ _ _ _ :: _) :=
+        ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
+          fun f hf => by
+            rcases List.mem_cons.1 hf with rfl | hf
+            · exact hsusp
+            · exact hm.2.2 f hf⟩
+      have := enter_fun hU hdef hm₁ hbind (internal_retNotComp hp he hcmp)
+      rwa [entryS_of_vol hv] at this
+    -- The slice admits no internal call returned in memory.
+    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      rw [internal_retNotComp hp he hcmp] at hr; cases hr
     | internalVa hp _ _ _ _ _ _ hdef hvar _ _ _ _ hbind _ _ hc _ =>
+      -- The entry is `entryS`'s, whether or not a parameter is volatile.
       have hsusp := suspend hp hP hact he hh hl hgc hk nofun
       have hm₁ : MemOKAt fl vo L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
@@ -1032,9 +1050,8 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
             rcases List.mem_cons.1 hf with rfl | hf
             · exact hsusp
             · exact hm.2.2 f hf⟩
-      rw [def_noVolParam hU hdef]
       exact enter_funVa hU hdef hm₁ hbind hvar hc
-    | internal hp _ _ _ _ _ _ hdef _ hcmp _ _ _ hbind =>
+    | internal hp _ _ _ _ _ _ hdef _ hcmp _ _ hnv _ hbind =>
       have hsusp := suspend hp hP hact he hh hl hgc hk nofun
       have hm₁ : MemOKAt fl vo L _ [] (.internal _ _ _ _ :: _) :=
         ⟨hm.1, by simpa [stkScopes_cons, Frame.scopes] using hm.2.1,
@@ -1042,7 +1059,8 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
             rcases List.mem_cons.1 hf with rfl | hf
             · exact hsusp
             · exact hm.2.2 f hf⟩
-      exact enter_fun hU hdef hm₁ hbind (internal_retNotComp hp he hcmp)
+      have := enter_fun hU hdef hm₁ hbind (internal_retNotComp hp he hcmp)
+      rwa [entryS_of_noVol hnv] at this
     | placeRefused => trivial
     | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
       exact absurd hr (by rw [retInMem_call_false (plug_GR hp he).1.call_retNotComp]; decide)
@@ -1056,6 +1074,9 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
           · exact hsusp.sk (Keep.sizeKeep hkp)
           · exact hm'.2.2 f hf⟩
   -- Full expressions.
+  -- No slice state has temporaries (`GoodCAt`).
+  | tmpsEnd =>
+    obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs
   | discardV =>
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
     exact ⟨hm, hact, P, B, hP, goodS_null, .inl hk⟩
@@ -1093,12 +1114,13 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
     obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
     obtain ⟨hm', hkp⟩ := hm.pres (initialise_pres hst)
     exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, .inl hk⟩
-  -- vol := false: generalised by c-2a-iii-2d
-  | initVol _ hv =>
-    -- A volatile automatic object's initialisation: the intake refuses
-    -- one (`UnitsAt.noVolObj`), at every flag.
-    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hs
-    rw [hc.init_notVol (hU.noVolObj P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
+  | initVol _ _ hst hr ha =>
+    -- A volatile object's initialisation: the memory kept through the
+    -- store, the reveal and the event's value (as `VolStep.store`'s),
+    -- the event recorded in the frames.
+    obtain ⟨hm, hact, P, B, hP, -, -, -, -, hk⟩ := hs
+    obtain ⟨hm', hkp⟩ := (hm.recordEv _).pres ((initialise_pres hst).trans ((reveal_pres hr).trans (volAbi_pres ha)))
+    exact ⟨hm', hact.sk (Keep.sizeKeep hkp), P, B, hP, goodS_null, .inl hk⟩
   | initUB => trivial
   | initBFV =>
     obtain ⟨_, _, _, _, _, _, _, _, hc, _⟩ := hs
@@ -1129,7 +1151,7 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
   | initAggUB => trivial
   | exprAggUB => trivial
   -- Returns.
-  | retInternal _ hp =>
+  | retInternal _ _ hp =>
     obtain ⟨⟨hw, hsc, hfr⟩, -⟩ := hs
     have hframe := hfr _ (List.mem_cons_self ..)
     have hm₁ : MemOKAt fl vo L _ (_ ++ _) _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
@@ -1137,6 +1159,24 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
     obtain ⟨hm', hsk⟩ := MemOKAt.freeAll hm₁
     obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
     exact ⟨hm', hact.sk hsk, P, B, hP, .inl rest.1, rest.2.1, rest.2.2.1, .inl rest.2.2.2.1, rest.2.2.2.2⟩
+  | retInternalMem _ _ _ _ _ _ hst hf hp =>
+    obtain ⟨⟨hw, hsc, hfr⟩, -⟩ := hs
+    have hframe := hfr _ (List.mem_cons_self ..)
+    have hm₀ : MemOKAt fl vo L _ (_ ++ _) _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
+      fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
+    obtain ⟨hm₁, hk₁⟩ := MemOKAt.pres hm₀ ((storeAgg_pres hst).trans (exposeFrags_pres hf))
+    obtain ⟨hm', hsk⟩ := MemOKAt.freeAll hm₁
+    obtain ⟨hact, P, B, hP, rest⟩ := resume hp (hframe.sk (Keep.sizeKeep hk₁))
+    exact ⟨hm', hact.sk hsk, P, B, hP, .inl rest.1, rest.2.1, rest.2.2.1, .inl rest.2.2.2.1, rest.2.2.2.2⟩
+  | retInternalMemMissing _ _ hp =>
+    obtain ⟨⟨hw, hsc, hfr⟩, -⟩ := hs
+    have hframe := hfr _ (List.mem_cons_self ..)
+    have hm₁ : MemOKAt fl vo L _ (_ ++ _) _ := ⟨hw, by simpa [stkScopes_cons, Frame.scopes] using hsc,
+      fun f hf => hfr f (List.mem_cons_of_mem _ hf)⟩
+    obtain ⟨hm', hsk⟩ := MemOKAt.freeAll hm₁
+    obtain ⟨hact, P, B, hP, rest⟩ := resume hp hframe
+    exact ⟨hm', hact.sk hsk, P, B, hP, .inl rest.1, rest.2.1, rest.2.2.1, .inl rest.2.2.2.1, rest.2.2.2.2⟩
+  | retInternalMemRefused | retInternalMemShareUB => trivial
   | retIndetUB => trivial
   | retOut _ _ hto hcl hrs =>
     obtain ⟨hm₁, -⟩ := MemOKAt.pres hs.1 (toAbiRet_pres hto)
@@ -1171,12 +1211,21 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
     obtain ⟨hm', hkp⟩ := hm₁.pres (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _))
     exact ⟨hm', hact.sk (Keep.sizeKeep (by
       obtain ⟨-, hk⟩ := (((envOps_pres hops).trans (ofAbiRet_pres hof)).trans (popView_pres _)) hw; exact hk)), P, B, hP, .inl rest.1, rest.2.1, rest.2.2.1, .inl rest.2.2.2.1, rest.2.2.2.2⟩
-  -- vol := false: generalised by c-2a-iii-2d
-  | callInVol _ ht _ _ _ hv =>
+  | callInVol _ ht _ hops hin hv hbind =>
+    -- A callback into a function with volatile parameters, entered at
+    -- `volEntry` (`entryS`), as `callIn`.
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
-    rw [def_noVolParam hU hdef] at hv; cases hv
-  | callIn _ ht _ hops hin _ hbind =>
+    rw [← entryS_of_vol hv]
+    cases hin with
+    | scalar hrm hof =>
+      obtain ⟨hm', -⟩ := hs.pres ((envOps_pres hops).trans (ofAbiList_pres hof))
+      exact enter_fun hU hdef (hm'.recordEv _) hbind hrm
+    | mem hrm hof₀ _ _ _ _ _ _ hof =>
+      obtain ⟨hm', -⟩ := hs.pres (((envOps_pres hops).trans (ofAbi_pres hof₀)).trans (ofAbiList_pres hof))
+      exact enter_funMem hU hdef (hm'.recordEv _) hbind hrm
+  | callIn _ ht _ hops hin hnv hbind =>
     obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht
+    rw [← entryS_of_noVol hnv]
     cases hin with
     | scalar hrm hof =>
       obtain ⟨hm', -⟩ := hs.pres ((envOps_pres hops).trans (ofAbiList_pres hof))
@@ -1205,6 +1254,7 @@ theorem SInvGR.step (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l 
   | asmEnter =>
     simp [SInvGR, GoodCAt] at hs
   | asmConflictUB => trivial
+  | asmConflictTmpsUB => trivial
   | asmUB => trivial
   | asmVolUB => trivial
   | asmS0UB => trivial

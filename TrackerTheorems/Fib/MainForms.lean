@@ -418,7 +418,7 @@ theorem fib_callStep_main (hL : Link L u bf N) {pl : BlockId → Nat} {Y : Nat} 
   have h0 : -2 ^ 31 ≤ (j : Int) := by omega
   have h1 : (j : Int) < 2 ^ 31 := by omega
   refine ⟨_, .internal hp' rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn rfl
-    (hu ▸ hL.compat) ?_ (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl
+    (hu ▸ hL.compat) ?_ (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) rfl rfl
     (bindParams_fib hL.target h0 h1 (entry_alloc_consistent hp))⟩
   rw [hu]
   exact .cons (.inl hL.argCompat) .nil

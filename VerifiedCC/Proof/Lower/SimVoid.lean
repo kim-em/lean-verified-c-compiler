@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.CatchUp
+import VerifiedCC.Proof.Lower.VlaTyped
 import VerifiedCC.Frontend.IdentityCastFacts
 
 /-!
@@ -115,6 +116,10 @@ lowered result.** -/
 theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
     ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.expr Y e fl false vo = true → e.ty.ty = .void → r = none
   | _, _, _, _, _, _, .toVoid _, _, _ => rfl
+  | _, _, _, _, _, _, .vlaSizeof .., ht, _ | _, _, _, _, _, _, .vlaBoundExpr .., ht, _
+  | _, _, _, _, _, _, .vmPtrAdd .., ht, _ | _, _, _, _, _, _, .vmPtrDiff .., ht, _
+  | _, _, _, _, _, _, .vmPtrCompound .., ht, _ | _, _, _, _, _, _, .vmPtrIncDec .., ht, _ =>
+    (typed_not_vlaNode ht trivial).elim
   | fl, _, _, _, _, _, .vload _ hs _ _ _, _, hv => by
     simp only [Ast.Expr.ty] at hv; rw [hv] at hs; cases fl <;> simp [styOf?] at hs
   | _, _, _, _, _, _, .vassign _ hs _ _ _ _, ht, hv => by
@@ -160,7 +165,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {vo : Bool} :
   | _, _, _, _, _, _, .condVoid .., _, _ => rfl
   | _, _, _, _, _, _, .callVoid .., _, _ => rfl
   | _, _, _, _, _, _, .unreachable, _, _ => rfl
-  | _, _, _, _, _, _, .vaStart _, _, _ | _, _, _, _, _, _, .vaEnd _, _, _ => rfl
+  | _, _, _, _, _, _, .vaStart _, _, _ | _, _, _, _, _, _, .vaEnd _, _, _ | _, _, _, _, _, _, .vaCopy _, _, _ => rfl
   | fl, _, _, _, _, _, .vaArg hs _ _, _, hv => by
     simp only [Ast.Expr.ty] at hv; rw [hv] at hs; cases fl <;> simp [styOf?] at hs
   | _, _, _, _, _, _, .trap, _, _ => rfl

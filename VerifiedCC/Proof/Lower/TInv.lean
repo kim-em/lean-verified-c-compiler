@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.ExprInstr
 import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.Proof.Lower.Syms
 import VerifiedCC.Proof.Lower.SEStep
+import VerifiedCC.Proof.Progress.VolEntry
 
 /-!
 # The typing invariant of C's states
@@ -101,6 +102,8 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) (e : C.REx
   | .asmOp .. => False
   -- Variable length arrays are outside the slice: no such context is typed.
   | .vlaBound .. | .vlaAlloc .. => False
+  -- A call returned in memory is outside the slice: no temporaries.
+  | .tmps .. => False
   | .initHold _ ty pre path e' post => (∀ sl ∈ pre ++ post, Typed.initStep Y ty (slotStep sl) fl false vo = true) ∧
       Typed.initStep Y ty (.store path e') fl false vo = true
 
@@ -278,114 +281,6 @@ theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ 
       obtain ⟨b, hfb, rfl, rfl⟩ := hd
       exact Typed.func_noVolParamAt (typed_func (hT P (List.mem_of_getElem? hP)) hf hfb)
 
-/-! ### Entering a function with volatile parameters -/
-
-theorem find?_name_of_nodup {v : LocalVar} :
-    ∀ {l : List LocalVar}, (l.map (·.name)).Nodup → v ∈ l → l.find? (·.name == v.name) = some v
-  | [], _, hv => nomatch hv
-  | w :: l, hn, hv => by
-    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hn
-    rcases List.mem_cons.1 hv with rfl | hv
-    · simp
-    · have hne : (w.name == v.name) = false := by
-        simp only [beq_eq_false_iff_ne]; rintro h; exact hn.1 ⟨v, hv, h.symm⟩
-      simp only [List.find?_cons, hne]; exact find?_name_of_nodup hn.2 hv
-
-theorem stmtList_append {X : Typed.Ctx} {ret : QualType} {fl vl vo : Bool} :
-    ∀ {a b : List Stmt}, Typed.stmtList X ret (a ++ b) fl vl vo = (Typed.stmtList X ret a fl vl vo && Typed.stmtList X ret b fl vl vo)
-  | [], _ => by simp [Typed.stmtList]
-  | s :: a, b => by
-    simp only [List.cons_append, Typed.stmtList, stmtList_append (a := a), Bool.and_assoc]
-
-theorem sigTyOk_true_isSome {es : Array EnumInfo} {q : QualType} (h : Typed.sigTyOk es q true = true) :
-    (Slice.QualType.sliceV? es q).isSome = true := by
-  simp only [Typed.sigTyOk, Bool.and_eq_true] at h; exact h.2
-
-/-- The facts of `Typed.func` at `vol := true` that the entry of a
-function with volatile parameters (`C.volEntry`) reads. -/
-theorem func_volFacts {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
-    (h : Typed.func T P f b fl false true = true) :
-    ((b.params.toList.map (·.var) ++ b.locals.toList).map (·.name)).Nodup ∧
-      (∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, (C.objSize T P.composites P.enums v.type.ty).isSome = true) ∧
-      ∀ p ∈ b.params.toList, (Slice.QualType.sliceV? P.enums p.var.type).isSome = true ∨ (Slice.QualType.flt? p.var.type).isSome = true := by
-  cases fl <;> simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, Bool.or_eq_true] at h
-  · exact ⟨h.1.1.1.1.1.1.1.1.1.2, fun v hv => (h.1.1.1.1.1.1.1.1.2 v hv).1.1, fun p hp => .inl (sigTyOk_true_isSome (h.1.1.1.1.1.1.1.2 p hp))⟩
-  · exact ⟨h.1.1.1.1.1.1.1.1.1.1.2, fun v hv => (h.1.1.1.1.1.1.1.1.1.2 v hv).1.1, fun p hp => (h.1.1.1.1.1.1.1.1.2 p hp).imp_left sigTyOk_true_isSome⟩
-
-theorem flt?_volatile {q : QualType} (h : q.quals.volatile = true) : Slice.QualType.flt? q = none := by
-  obtain ⟨t, qs, w⟩ := q
-  simp only [QualType.quals] at h
-  unfold Slice.QualType.flt?
-  split <;> simp_all [Slice.sliceQuals]
-
-theorem stmtList_of_forall {X : Typed.Ctx} {ret : QualType} {fl vl vo : Bool} :
-    ∀ {l : List Stmt}, (∀ s ∈ l, Typed.stmt X ret s fl vl vo = true) → Typed.stmtList X ret l fl vl vo = true
-  | [], _ => by simp [Typed.stmtList]
-  | s :: l, h => by
-    simp only [Typed.stmtList, Bool.and_eq_true]
-    exact ⟨h s (by simp), stmtList_of_forall fun s' hs' => h s' (List.mem_cons_of_mem _ hs')⟩
-
-/-- A volatile parameter's read on entry (`C.paramRead`) is typed at
-`vol := true`, of the parameter's slice type, and not floating. -/
-theorem paramRead_typed {X : Typed.Ctx} {fl : Bool} {p : Param} {τ : Slice.Ty}
-    (hx : X.varTy p.var.name = some p.var.type) (hs : Slice.QualType.sliceV? X.P.enums p.var.type = some τ) :
-    Typed.expr X (C.paramRead p) fl false true = true ∧ Typed.tyOf X.P.enums (C.paramRead p) true = some τ ∧
-      Slice.QualType.flt? (C.paramRead p).ty = none := by
-  obtain ⟨t, qs, w, hq, ht⟩ := sliceV_ty hs
-  have hqs : Slice.sliceQualsAt true qs = true := by
-    have h' := hs; rw [hq] at h'; simp only [Slice.QualType.sliceV?] at h'
-    split at h'
-    · exact sliceQualsAt_true_of ‹_›
-    · cases h'
-  obtain ⟨⟨x, src, ty, rest⟩, inc⟩ := p
-  simp only at hq hx; subst hq
-  simp only [Slice.sliceQualsAt, Bool.true_or, Bool.true_and, Bool.and_eq_true] at hqs
-  rcases ctype_sliceV ht with ⟨k, -, (rfl | ⟨e, rfl, he⟩), rfl⟩ | ⟨q', τ', rfl, rfl⟩ <;>
-    cases fl <;> simp_all [C.paramRead, Typed.expr, Typed.node', Typed.lvalue, Typed.isScalar, Typed.tyOf,
-      Slice.QualType.sliceV?, Slice.sliceQualsAt, Typed.fltNode, Typed.isFlt, Typed.fltOf, Slice.QualType.flt?,
-      QualType.ty, QualType.quals, QualType.written, Expr.ty]
-
-/-- **The entry of a function with volatile parameters** (`C.volEntry`:
-each volatile parameter's initialisation from its binding, then the body)
-is typed at `vol := true` when the function is. -/
-theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl : Bool}
-    (h : Typed.func Target.x86_64_linux P f b fl false true = true) :
-    Typed.stmt { T := Target.x86_64_linux, P, vars := b.params.toList.map (·.var) ++ b.locals.toList } f.type.ret
-      (C.volEntry b) fl false true = true := by
-  have hb : Typed.stmt { T := Target.x86_64_linux, P, vars := b.params.toList.map (·.var) ++ b.locals.toList }
-      f.type.ret b.body fl false true = true := by
-    cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.1.1.2
-  obtain ⟨hn, hsz, hp⟩ := func_volFacts h
-  unfold C.volEntry
-  simp only [Typed.stmt, List.all_nil, Bool.true_and]
-  rw [show ∀ (l : List Stmt) (s : Stmt), l.toArray.push s = (l ++ [s]).toArray from fun l s => by simp]
-  simp only [Typed.stmts, stmtList_append, Bool.and_eq_true]
-  refine ⟨stmtList_of_forall fun s hs => ?_, by simp only [Typed.stmtList, hb, Bool.and_true]⟩
-  obtain ⟨p, hpm, hps⟩ := List.mem_filterMap.1 hs
-  split at hps
-  · rename_i hv
-    cases hps
-    have hmem : p.var ∈ b.params.toList.map (·.var) ++ b.locals.toList :=
-      List.mem_append_left _ (List.mem_map_of_mem hpm)
-    have hx : Typed.Ctx.varTy { T := Target.x86_64_linux, P, vars := b.params.toList.map (·.var) ++ b.locals.toList }
-        p.var.name = some p.var.type := by
-      simp only [Typed.Ctx.varTy, find?_name_of_nodup hn hmem, Option.map_some]
-    have hsv : (Slice.QualType.sliceV? P.enums p.var.type).isSome = true := by
-      rcases hp p hpm with h' | h'
-      · exact h'
-      · rw [flt?_volatile hv] at h'; cases h'
-    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hsv
-    obtain ⟨hte, hty, hfl⟩ := paramRead_typed (fl := fl) hx hτ
-    obtain ⟨t, qs, w, hq, ht⟩ := sliceV_ty hτ
-    have hhc : C.holdsComp p.var.type.ty = false := by
-      rw [hq]; rcases ctype_sliceV ht with ⟨k, -, (rfl | ⟨e, rfl, -⟩), -⟩ | ⟨q', -, rfl, -⟩ <;> rfl
-    obtain ⟨N, hN⟩ := Option.isSome_iff_exists.1 (hsz _ hmem)
-    have hty' : Slice.QualType.sliceV? P.enums (C.paramRead p).ty = some τ := hty
-    cases fl <;>
-      simp [Typed.stmt, hx, C.initPre, hhc, Typed.initStep, C.subobject, hτ, hte, hty', Typed.fits, hN,
-        Typed.sameVal, hfl, flt?_volatile hv, Typed.tyOf]
-  · cases hps
-
 /-- **Entering a definition with volatile parameters** (`C.volEntry`):
 typed, with the end of the function's block. At `vol := false` there is
 no such definition (`tinv_noVolParam`). -/
@@ -409,7 +304,7 @@ theorem tinv_volEntry {ps : List Program} [Profiles ps] {fl vo : Bool} (hT : ∀
       have h := typed_func (hT P (List.mem_of_getElem? hP)) hf hfb
       refine ⟨P, by rw [hu]; exact hP, ?_, trivial⟩
       subst hu hfn hb
-      exact volEntry_typed h
+      exact Progress.volEntry_typed h
 
 /-- `tinv_entry` and `tinv_volEntry`, for the statement a definition
 is entered at (`CallStep.internalVa`). -/
@@ -458,7 +353,7 @@ theorem RStepA.notSrc {fl vo : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} 
 expression is no longer unevaluated. -/
 theorem TypedCAt.notSrc {Y : Typed.Ctx} {ret : QualType} {fl vo : Bool} {e e' : C.RExpr} {c : C.ExprCont}
     (h : TypedCAt Y ret fl vo e c) (he : NotSrc e') : TypedCAt Y ret fl vo e' c := by
-  cases c <;> first | exact h | exact fun e₀ h₀ => absurd h₀ (he e₀)
+  cases c <;> first | exact h | exact fun e₀ h₀ => absurd h₀ (he e₀) | exact h.elim
 
 theorem TInvAt.rstep {ps : List Program} {fl vo : Bool} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
     (h : TInvAt ps fl vo (.expr e c k a stk m)) (hs : RStepA L a e m e' m') : TInvAt ps fl vo (.expr e' c k a stk m') := by

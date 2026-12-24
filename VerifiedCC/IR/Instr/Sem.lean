@@ -42,6 +42,7 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `afence` | nothing (`AtomicStep.fence`) |
 | `vaStart` | `Mem.Resolve`, `NoVolHit`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
 | `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
+| `vaCopy` | `Mem.Resolve` of both, `NoVolHit` of both, `Mem.commit` of both, `Mem.setAt` of the source's bytes, `Mem.setLive` (`Red.vaCopy`) |
 | `vaArg` | `VaListGet` (`VaListGetFp` for the SSE class), `Mem.PtrAdd` or `VaCursor`, `Mem.Load` at `aChunk`, `NoVolHit`, `Mem.setAt` of the moved cursor (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`; not the slot's record, `VaEnvArea`, `VaArgOK`, `VaShape`) |
 | `exposeFrags` | `Mem.ExposeFrags` of a live object's bytes (`Step.retOutMem`, `Step.retOutMemRefused`, `Step.retOutMemShareUB`); no byte changes |
 
@@ -479,6 +480,19 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       (m.vaLive b off = true ∨ ∃ m₁ gp ovf reg, C.VaListGet m q b off m₁ gp ovf reg ∧ C.VaStarted ovf reg) →
       InstrStep X ρ (.vaEnd p) m ρ
         ((m.commit q true).setLive b off false)
+  /-- `va_copy` (`C.Red.vaCopy`): the 24 bytes of the structure at `s`, a
+  live object in bounds and aligned, are copied as they are into the
+  live writable structure at `d`, which is marked initialised; both
+  pointers resolved before the step, then their resolutions committed,
+  `s`'s first. As for `vaStart`,
+  undefined on a volatile bit of either structure (`NoVolHit`,
+  `RedUB.volVa`). -/
+  | vaCopy {d s m qd qs bs os sblk bd od dblk} : d.eval X ρ = some (.ptr qd) → s.eval X ρ = some (.ptr qs) →
+      m.Resolve (m.norm qs) C.vaListSize 8 bs os → m.blocks bs = some sblk →
+      m.Resolve (m.norm qd) C.vaListSize 8 bd od → m.blocks bd = some dblk → dblk.WritableBytes od C.vaListSize →
+      NoVolHit m bs os C.vaListSize → NoVolHit m bd od C.vaListSize →
+      InstrStep X ρ (.vaCopy d s) m ρ
+        ((((m.commit qs true).commit qd true).setAt bd od (Mem.getBytes sblk os C.vaListSize)).setLive bd od true)
   /-- `va_arg` of the INTEGER class from the register save area
   (`C.Red.vaArgReg`, for a `T` of one eightbyte): with `gp_offset` at
   most `48 - 8`, the value is read at `reg_save_area + gp_offset` and

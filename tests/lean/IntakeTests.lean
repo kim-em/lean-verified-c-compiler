@@ -2434,7 +2434,18 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned char *r = &p->c; return (*r = 1) + (q->i = 2); }" == some []
 #guard ids? "struct A { long x; }; struct B { long long y; }; static union U { struct A a; struct B b; } u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)&p->x; return (*(long *)n = 1) + (q->y = 2); }" == some []
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.union-unseq"]
-#guard ids? "union U { int i; unsigned u; } g; int f(void) { return *(int *)(unsigned long)&g + (g.u = 1); }" == some ["slice.union-unseq"]
+-- A member reached through a converted pointer to the union (6.7.2.1p16)
+-- beside a store to another member of a type 6.5p7 does not let it
+-- alias, with no character access: the recorded gap (#455;
+-- docs/C-SEMANTICS.md, *Union members of the same size at the same
+-- offset*), inline (through an integer, 6.3.2.3p5 and p6) and through a
+-- variable.
+#guard ids? "union U { long l; long long ll; } g; long f(void) { return *(long *)(unsigned long)&g + (g.ll = 1); }" == some []
+#guard ids? "union U { long l; long long ll; } g; long f(void) { long *p = (long *)&g; return *p + (g.ll = 1); }" == some []
+-- The same pointer obtained by reinterpreting the representation of a
+-- pointer to the union through another union's member (6.5.2.3p3): the
+-- same gap (#455, ruling on #1086 round 1).
+#guard ids? "union U { long l; long long ll; } g; union P { union U *pu; long *pl; } x; long f(void) { x.pu = &g; long *p = x.pl; return *p + (g.ll = 1); }" == some []
 #guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some []
 -- A byte read in place beside an unsequenced store to a declared scalar
 -- (`FullFacts.riskyWrite` false) is in (the `slice.pun` read lift).
@@ -4013,10 +4024,13 @@ theorem fnptr_call_bounds :
 #guard (ids? "void *__builtin_memcpy(void *, const void *, unsigned long); int __builtin_abs(int); typedef int (*A)(int); typedef void *(*M)(void *, const void *, unsigned long); static int apply(A f, int x) { return f(x); } M m(void) { return &__builtin_memcpy; } A r(void) { return __builtin_abs; } int h(void) { return apply(__builtin_abs, -1); }").isNone
 -- `&*p` reads no object through `p` (C17 6.5.3.2p3), so it is no union
 -- access beside a union member's write (`Expr.facts`); `*p == 0` and a
--- `*q` load are the controls.
+-- `*q` character load beside a store through a union pointer are the
+-- controls (an `int` load beside a variable's member is admitted since
+-- d72-unions U1, which needs a character access).
 #guard ids? "typedef int (*F)(int); static int id(int x) { return x; } int h(void) { union { int n; unsigned u; } a = {0}; F p = id; return (a.n = 1) + (&*p == 0); }" == some []
 #guard ids? "int h(void) { union { int n; unsigned u; } a = {0}; int x = 0; int *q = &x; return (a.n = 1) + (&*q == 0) + (&q[0] == 0); }" == some []
-#guard ids? "int h(void) { union { int n; unsigned u; } a = {0}; int x = 0; int *q = &x; return (a.n = 1) + *q; }" == some ["slice.union-unseq"]
+#guard ids? "int h(void) { union { int n; unsigned u; } a = {0}; int x = 0; int *q = &x; return (a.n = 1) + *q; }" == some []
+#guard ids? "union A { int n; unsigned u; }; int h(union A *pa) { unsigned char x = 0; unsigned char *q = &x; return (pa->n = 1) + *q; }" == some ["slice.union-unseq"]
 #guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
 #guard ids? "typedef int (*F)(int); static F *make(void) { return 0; } int h(void) { (void)&*make(); return 0; }" == some ["slice.expr"]
 #guard ids? "static int *make(void) { return 0; } int h(void) { (void)&*(&make)(); return 0; }" == some ["slice.expr"]
@@ -6368,7 +6382,7 @@ non-volatile local (`retMemOperand`), only in such a definition
 (`memRes`). A call in the units of a function with such a result is
 refused at the call's structure value (`checkExpr`), and a declaration
 of one without a body where the unit uses it (`checkFunType`), until PR
-C2. docs/C-SEMANTICS.md, `c17-PR4-1`; docs/COMPLETENESS.md, *Refused:
+C2. docs/C-SEMANTICS.md, `c17-1526-1`; docs/COMPLETENESS.md, *Refused:
 results returned in memory*. -/
 
 /-- The struct of three `long`s, 24 bytes. -/
@@ -6633,7 +6647,7 @@ theorem pun_read_premise : True := by
       ((rdS ++ "int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (*q = 1); }"), some ["slice.pun-unseq"]),
       ((rdS ++ "struct S *r; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (r->n = 1); }"), some ["slice.pun-unseq"]),
       ((rdS ++ "int a[2]; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (a[1] = 1); }"), some ["slice.pun-unseq"]),
-      ((rdS ++ "union V { int i; unsigned u; } v; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (v.i = 1); }"), some ["slice.union-unseq", "slice.pun-unseq"]),
+      ((rdS ++ "union V { int i; unsigned u; } v; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (v.i = 1); }"), some ["slice.pun-unseq"]),
       -- Not risky: a declared scalar and a member of a declared structure (the
       -- root store of the full expression is sequenced, so not counted).
       ((rdS ++ "int x; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (x = 1); }"), some []),

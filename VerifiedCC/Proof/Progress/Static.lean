@@ -1268,7 +1268,15 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       · exact ge_expr hc fl vo y hy h₂.2.1 (refs_sub (refs_sub h₃).2).1
       · exact ge_expr hc fl vo z hz h₂.2.2 (by simpa using (refs_sub (refs_sub h₃).2).2)
     all_goals simp [Typed.node'] at h₁
-  | fl, vo, _, _, _, .builtin _ ⟨[_, _]⟩ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
+  | fl, vo, _, _, _, .builtin b ⟨[x, y]⟩ _ _, h₁, h₂, h₃ => by
+    cases b <;> (try (cases fl <;> simp [Typed.node'] at h₁; done))
+    -- `va_copy` (varargs-defs PR 3).
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN, scArgs, scList, Bool.and_eq_true, Bool.and_true] at h₂
+    simp only [nodeRefs, exprArrRefs, exprListRefs] at h₃
+    exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target]; rfl))
+      rfl (ge_expr hc fl vo x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
+      (ge_expr hc fl vo y h₁.1.1.2 h₂.2 (by simpa using (refs_sub h₃).2))
   | fl, vo, _, _, _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
   | fl, vo, ty, _, _, .vaArg ap, h₁, h₂, h₃ => by
     -- `va_arg(ap, T)` at an integer or pointer type (`Red.vaArgReg`, `Red.vaArgOvf`).

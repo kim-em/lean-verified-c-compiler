@@ -189,7 +189,11 @@ theorem lowS_writes {fl : Bool} : ∀ {X : SCtx} {s n S n'}, LowSAt fl X s n S n
     exact ⟨by omega, sWrites_loop (sWrites_seq sWrites_skip
       (sWrites_seq (sWrites_block (w₂.mono (Nat.le_refl _) h₃)) (w₃.mono h₂ (Nat.le_refl _))))⟩
   | _, _, _, _, _, .brk _ | _, _, _, _, _, .cont _ | _, _, _, _, _, .retNone | _, _, _, _, _, .null
-  | _, _, _, _, _, .goto _ => ⟨Nat.le_refl _, fun i hi => by simp [stWrites] at hi⟩
+  | _, _, _, _, _, .goto _ | _, _, _, _, _, .vmDecl | _, _, _, _, _, .vmStatic =>
+    ⟨Nat.le_refl _, fun i hi => by simp [stWrites] at hi⟩
+  | _, _, _, _, _, .vlaBound hl _ _ => by
+    obtain ⟨h₁, w₁, -⟩ := lowR_temps hl
+    exact ⟨h₁, sWrites_seqList (w₁.append (.instr (by simp [Instr.dst])))⟩
   | _, _, _, _, _, .retSome _ hl => by
     obtain ⟨h₁, w₁, -⟩ := lowR_temps hl
     exact ⟨h₁, sWrites_seq (sWrites_seqList w₁) (fun i hi => by simp [stWrites] at hi)⟩

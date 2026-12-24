@@ -6,6 +6,7 @@ import VerifiedCC.Proof.Lower.Rvalue
 import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.BitOps
 import VerifiedCC.Proof.Lower.VolTyped
+import VerifiedCC.Proof.Lower.VlaTyped
 import VerifiedCC.Proof.Lower.SliceV
 
 /-!
@@ -80,9 +81,13 @@ volatile access's (`vload`, `vassign`, ...) as its ordinary twin's. -/
 theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {vo : Bool} :
     ∀ (e : Ast.Expr) {n code r n'}, LowR X e n code r n' → Typed.expr Y e false false vo = true → ValOkAt Y.P.enums vo e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
+    have ht0 := ht
     simp only [Typed.expr] at ht
     change ValOkAt Y.P.enums vo ty r
     cases h with
+    | vlaSizeof _ | vlaBoundExpr _ _ _ _ | vmPtrAdd _ _ _ | vmPtrDiff _ _ _ _ | vmPtrCompound _ _ _ _ _
+    | vmPtrIncDec _ _ _ _ =>
+      exact (typed_not_vlaNode ht0 trivial).elim
     | vload _ hs _ _ _ => exact valOkAt_styOf (hE ▸ hT ▸ hs) _
     | @vassign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>
       simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
@@ -159,7 +164,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       simp only [sty, Sty.int.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
       exact valOkAt_some fun τ hτ => by rw [h1, hres τ hτ]
-    | vaStart _ | vaEnd _ =>
+    | vaStart _ | vaEnd _ | vaCopy _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht
       exact valOkAt_none (sliceAt_void ht.2)
     | unreachable =>
@@ -494,9 +499,13 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
     ∀ (e : Ast.Expr) {n code r n'}, LowRAt X true e n code r n' → Typed.expr Y e true false vo = true →
       ValOkAt Y.P.enums vo e.ty r ∧ FltOk Y.P.enums e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
+    have ht0 := ht
     simp only [Typed.expr] at ht
     change ValOkAt Y.P.enums vo ty r ∧ FltOk Y.P.enums ty r
     cases h with
+    | vlaSizeof _ | vlaBoundExpr _ _ _ _ | vmPtrAdd _ _ _ | vmPtrDiff _ _ _ _ | vmPtrCompound _ _ _ _ _
+    | vmPtrIncDec _ _ _ _ =>
+      exact (typed_not_vlaNode ht0 trivial).elim
     | vload _ hs _ _ _ => exact valOkTAt_styOf (hE ▸ hT ▸ hs) _
     | @vassign _ lv _ _ _ _ _ _ _ _ _ _ _ _ _ _ hs _ _ _ _ =>
       split at ht
@@ -630,7 +639,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
       simp only [sty, Sty.int.injEq] at hs
       obtain ⟨rfl, rfl⟩ := hs
       exact ⟨valOkAt_some fun τ hτ => by rw [h1, hres τ hτ], fltOk_none (isSomeAt_flt? (vo := vo) hsome)⟩
-    | vaStart _ | vaEnd _ =>
+    | vaStart _ | vaEnd _ | vaCopy _ =>
       simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true] at ht
       exact valOkTAt_none (sliceAt_void ht.2) (isVoidTy_flt? ht.2)
     | unreachable =>

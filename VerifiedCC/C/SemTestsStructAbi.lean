@@ -2131,7 +2131,7 @@ theorem call_agg_internal (E : EnvSpec) (log : List Event) (c : ExprCont) (k : C
   refine ⟨_, _, .call (VerifiedCC.C.SemTestsR1.noExprConflict_vals _ _ _ (by simp))
     (.internal (p := .blk 0 0 .whole) (b := 0) (u := 0) (sym := "h") .here rfl
       (VerifiedCC.C.SemTestsR1.noConflict_empty [[], []] (by simp)) rfl rfl rfl rfl rfl rfl
-      (lh_compat (by decide)) (.cons (.inl (lh_compat (by decide))) .nil) (by simp [Passable, Val.Indet]) rfl
+      (lh_compat (by decide)) (.cons (.inl (lh_compat (by decide))) .nil) (by simp [Passable, Val.Indet]) rfl rfl
       (.consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) ones_def)
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)) rfl,
@@ -2306,16 +2306,17 @@ theorem assign_vol_value_out (r : Ast.Expr) (bs : List AByte) :
       (.here rfl) (.inl rfl))
   · simp at hm
 
-/-- And `return p;` from `h` (the parameter's 16 bytes, read before its
-block dies) fills the caller's hole with the value while the parameter's
+/-- And `return p;` from `h`, whose result is not returned in memory (the
+parameter's 16 bytes, read before its block dies), fills the caller's hole with the value while the parameter's
 block is freed (`Step.retInternal`, C11 6.2.4p2): the value is the
 bytes, not the object, so the caller's `h(t).x` reads them
 (`member_val_agg_source`, `Red.memberVal`). -/
 theorem ret_agg_internal (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) (a' : Act)
-    (m' : Mem) (bs : List AByte := ones) :
+    (m' : Mem) (hrm : retInMem Lh.target (Lh.comps a'.unit) (Lh.enums a'.unit) a'.fn.type.ret.ty = false)
+    (bs : List AByte := ones) :
     Step Lh E log (.ret (.agg bs) (.endBlock [1] .stop) a' (.internal (.hole []) c k X.act :: stk) m') none
       (.expr (.val (.agg bs) []) c k X.act stk (m'.freeAll (Cont.endBlock [1] .stop).scopes)) :=
-  .retInternal (by simp [Passable, Val.Indet]) .here
+  .retInternal hrm (by simp [Passable, Val.Indet]) .here
 
 /-- A node with one operand, itself no node, has no conflict. -/
 theorem noExprConflict_one (n : ExprNode) (ty : QualType) (k : RExpr)
@@ -2381,7 +2382,8 @@ theorem call_missing_variadic_ub (E : EnvSpec) (log : List Event) (c : ExprCont)
     exact (hp .void (by simp)).1 rfl
   · rintro ⟨l, s, h⟩
     cases h with
-    | internal hp hv _ hn hb _ hk hd hnv | internalVol hp hv _ hn hb _ hk hd hnv =>
+    | internal hp hv _ hn hb _ hk hd hnv | internalVol hp hv _ hn hb _ hk hd hnv
+    | internalMem hp hv _ hn hb _ hk hd hnv | internalMemVol hp hv _ hn hb _ hk hd hnv =>
       cases hp with
       | here =>
         obtain ⟨rfl, -⟩ := hvals hv
@@ -2483,7 +2485,8 @@ theorem loadAgg_blk1 {m : Mem} {blk : Block} {bs : List AByte} (hb : m.blocks 1 
 theorem call_agg_t123 (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     ∃ a' m' m'', Step Lh E log (.expr (.op hCall ptTy [.val (.ptr (.blk 0 0 .whole)) [], .val (.agg t123) []]) c k X.act stk hMem)
         none (.stmt hBody.body (.endBlock [1] .stop) a' (.internal (.hole []) c k X.act :: stk) m') ∧
-      a'.unit = 0 ∧ a'.locals "p" = some 1 ∧ m'.LoadAgg 16 8 (.blk 1 0 .whole) 1 0 m'' t123 := by
+      a'.unit = 0 ∧ retInMem Lh.target (Lh.comps a'.unit) (Lh.enums a'.unit) a'.fn.type.ret.ty = false ∧
+      a'.locals "p" = some 1 ∧ m'.LoadAgg 16 8 (.blk 1 0 .whole) 1 0 m'' t123 := by
   have hs : VerifiedCC.C.SemTestsR1.Small hMem := by
     refine ⟨fun b blk hb => ?_, rfl⟩
     simp only [hMem] at hb
@@ -2494,11 +2497,11 @@ theorem call_agg_t123 (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont)
   refine ⟨_, _, _, .call (VerifiedCC.C.SemTestsR1.noExprConflict_vals _ _ _ (by simp))
     (.internal (p := .blk 0 0 .whole) (b := 0) (u := 0) (sym := "h") .here rfl
       (VerifiedCC.C.SemTestsR1.noConflict_empty [[], []] (by simp)) rfl rfl rfl rfl rfl rfl
-      (lh_compat (by decide)) (.cons (.inl (lh_compat (by decide))) .nil) (by simp [Passable, Val.Indet]) rfl
+      (lh_compat (by decide)) (.cons (.inl (lh_compat (by decide))) .nil) (by simp [Passable, Val.Indet]) rfl rfl
       (.consAgg (c := 0) (n := 16) rfl pt_novol rfl (by decide) ⟨_, VerifiedCC.C.SemTestsR1.small_consistent _ h₁⟩
         (padStore_refl (laidOut_flat rfl rfl) t123_def)
         (.mk (.blk rfl rfl rfl (by decide) (aligned_of _ _ _ 0 8 rfl (by decide) (Nat.dvd_zero 8))) rfl rfl) .nil)) rfl,
-    rfl, rfl, loadAgg_blk1 rfl rfl rfl (by decide) (by decide) (by decide)⟩
+    rfl, rfl, rfl, loadAgg_blk1 rfl rfl rfl (by decide) (by decide) (by decide)⟩
 
 /-- With distinct members, `h(t).x` reads `x`'s own bytes, 2, neither
 `c`'s nor `y`'s (`Red.memberVal` at the member's offset; the shapes are
@@ -2539,9 +2542,9 @@ theorem echo_round_trip (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Con
         (.expr (.val (.agg t123) []) c k X.act stk (m''.freeAll kb.scopes)) ∧
       Red ⟨Lh, X.act⟩ (.op (.member (.mk hCall ptTy .rvalue default) 0 1) intTy [.val (.agg t123) []])
         (m''.freeAll kb.scopes) (.val (.int 2) []) (m''.freeAll kb.scopes) := by
-  obtain ⟨a', m', m'', hc, hu, hl, hld⟩ := call_agg_t123 E log c k stk
+  obtain ⟨a', m', m'', hc, hu, hd, hl, hld⟩ := call_agg_t123 E log c k stk
   obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := echo_body E log (.internal (.hole []) c k X.act) stk a' m' m'' hu hl hld
-  exact ⟨a', m', m'', hc, h₁, h₂, h₃, h₄, h₅, ret_agg_internal E log c k stk a' m'' t123,
+  exact ⟨a', m', m'', hc, h₁, h₂, h₃, h₄, h₅, ret_agg_internal E log c k stk a' m'' hd t123,
     echo_member_distinct X.act rfl _⟩
 
 end VerifiedCC.C.SemTestsStructAbi

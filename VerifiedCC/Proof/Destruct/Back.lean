@@ -100,7 +100,7 @@ theorem sr_enter {u : Nat} {fn : Func} {fr : Bridge.FrameLayout} {B o : Nat} {ρ
     SR FL (idx fn b.term) (.run (enter u (func fn) fr B o ρ h) (dB fn fn.entry b).body (dB fn fn.entry b).term stk' m)
       (.run (enter u fn fr B o ρ h) b.body b.term stk m) :=
   .run (RunRel.body (a' := enter u (func fn) fr B o ρ h) (a := enter u fn fr B o ρ h)
-    (same_ofFn rfl rfl rfl rfl rfl rfl rfl) rfl hok (agree_refl _ _) (Pos.start hb)) hstk
+    (same_ofFn rfl rfl rfl rfl rfl rfl rfl rfl rfl) rfl hok (agree_refl _ _) (Pos.start hb)) hstk
 
 /-- `sr_enter`, at equal frame bases and heaps. -/
 theorem sr_enter' {u : Nat} {fn : Func} {fr : Bridge.FrameLayout} {B' B o : Nat} {ρ : Regs} {h' h : Bridge.Flat.Heap}
@@ -142,7 +142,7 @@ theorem sr_resume {c' c : Act} {ret' ret : Option (Bits × Bool × Option VReg)}
     ∃ n, SR FL n (.run { c' with regs := ρ', heap := h' } is' t' stk' m) (.run { c with regs := ρ, heap := h } is t stk m) := by
   obtain ⟨l, b, hpos, rfl, rfl⟩ := hs.pos
   exact ⟨_, .run (RunRel.body (a' := { c' with regs := ρ', heap := h' }) (a := { c with regs := ρ, heap := h }) ⟨hs.same.unit, hs.same.base, hs.same.frame, hs.same.outSP, hh, hs.same.slots,
-    hs.same.sig, hs.same.va, hs.same.vaOut⟩ hs.fn hs.ok hr hpos) hstk⟩
+    hs.same.sig, hs.same.va, hs.same.vaOut, hs.same.sp, hs.same.dyn⟩ hs.fn hs.ok hr hpos) hstk⟩
 
 theorem retVal_agree {f : Func} {v : Option (Bits × VReg)} {l : IR.Label} {b : Block}
     (hpos : Pos f [] (.ret v) l b) {ρ' ρ : Regs} (hr : Agree f ρ' ρ) (fl : Bool) :
@@ -283,6 +283,42 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
   | callIndWrong h =>
     simp only [symAt_unit, callInd_target hpos hrg, findDef_unit, Option.map_eq_none_iff, declFits_unit] at h
     exact ⟨_, _, Step.callIndWrong h, .wrong⟩
+  | @dynAlloc _ d mk n _ _ _ _ h1 h2 =>
+    have hn : dynBytes a' n = dynBytes a n := by
+      unfold dynBytes; rw [hpos.uses hrg n (by simp [Mx.Instr.uses])]
+    rw [hn] at h1 h2 ⊢
+    rw [hs.sp, hs.frame] at h2
+    rw [hs.sp]
+    exact ⟨_, _, Step.dynAlloc h1 h2, .run (RunRel.body (Proof.Alloc.Same.push hs _ _ _ _) hfn hok
+      (agree_set (agree_set hrg _ _) _ _) hpos.next) hstk⟩
+  | @alloca _ d n _ _ _ _ h1 h2 =>
+    have hn : dynBytes a' n = dynBytes a n := by
+      unfold dynBytes; rw [hpos.uses hrg n (by simp [Mx.Instr.uses])]
+    rw [hn] at h1 h2 ⊢
+    rw [hs.sp, hs.frame] at h2
+    rw [hs.sp]
+    exact ⟨_, _, Step.alloca h1 h2, .run (RunRel.body (Proof.Alloc.Same.push hs _ _ _ _) hfn hok
+      (agree_set hrg _ _) hpos.next) hstk⟩
+  | @dynFault _ _ _ _ _ _ n h0 h1 h2 =>
+    have hn : dynBytes a' n = dynBytes a n := by
+      unfold dynBytes; rw [hpos.uses hrg n (Proof.Alloc.Instr.dynSizeReg_uses h0)]
+    rw [hn] at h1 h2
+    rw [hs.sp, hs.frame] at h2
+    exact ⟨_, _, Step.dynFault h0 h1 h2, .fault⟩
+  | @dynWrong _ _ _ _ _ _ n h0 h1 =>
+    have hn : dynBytes a' n = dynBytes a n := by
+      unfold dynBytes; rw [hpos.uses hrg n (Proof.Alloc.Instr.dynSizeReg_uses h0)]
+    rw [hn] at h1
+    exact ⟨_, _, Step.dynWrong h0 h1, .wrong⟩
+  | @release _ mk _ _ _ _ rest m' h1 h2 =>
+    have hv := hpos.uses hrg mk (by simp [Mx.Instr.uses])
+    rw [hv, hs.dyn] at h1
+    rw [hv, hs.sp] at h2
+    rw [hv]
+    exact ⟨_, _, Step.release h1 h2, .run (RunRel.body (Proof.Alloc.Same.release hs _ _) hfn hok hrg hpos.next) hstk⟩
+  | @releaseWrong _ mk _ _ _ _ h1 =>
+    rw [hpos.uses hrg mk (by simp [Mx.Instr.uses]), hs.dyn] at h1
+    exact ⟨_, _, Step.releaseWrong h1, .wrong⟩
 
 end
 
