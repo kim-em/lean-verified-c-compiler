@@ -63,7 +63,8 @@ concrete links (#1260). Fixtures:
   world with `stdout` modelled and no `fputs` (`wM`), a kept step
   accepted and a changing one refused, and `LibFits` asks a glibc
   `stdout` (accepted for `uFile`; refused for a defined one, one of
-  another type, and a unit with no `FILE` home);
+  another type, and a unit with no `FILE` home); with `getchar` too
+  (`wMG`), that link passes both `StdinFits` and `LibFits`;
 * `CallsOK`: an external call of `puts`, unlisted, at a reachable state
   breaks it.
 -/
@@ -558,6 +559,12 @@ example : LibFits (link [uFile]) wM := by decide
 example : ¬ LibFits (link [uStdout fun g => { g with status := .definition }]) wM := by decide
 example : ¬ LibFits (link [uStdout fun g => { g with type := .mk (.pointer intT) {} none }]) wM := by decide
 example : ¬ LibFits (link [uOther]) wM := by decide
+
+/-- `wM` with `getchar` and a `stdin`: one link whose unit uses glibc's `stdout`
+(`uFile`) passes both `StdinFits` and `LibFits` in it. -/
+def wMG : World := { libc := [.putchar, .getchar], stdin := some [], stdoutModelled := true }
+instance (S : C.Linked) : Decidable (LibFits S wMG) := by unfold LibFits; infer_instance
+example : StdinFits (link [uFile]) wMG = true ∧ LibFits (link [uFile]) wMG := ⟨by decide, by decide⟩
 
 -- A world without `fputs` asks nothing of a step, even one that changes a byte at `stdout`'s address.
 example (S : C.Linked) (syms : String → Nat) (m m' : Mem) (blk blk' : Block) (h : m.blocks 0 = some blk)

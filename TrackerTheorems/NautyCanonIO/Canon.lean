@@ -48,11 +48,13 @@ counts, each block rounded up to `malloc`'s alignment 16:
 - at each level of the search, at most `n` of them, a `tcnode` (16 bytes) and a
   `set` of `m` words (nauty.c's `firstpathnode`, `ALLOCS(alloc_m, sizeof(set))`).
 
-At `n = 2^23` that is 26,389,973,565,504 bytes, `3.0002·2^43`, in 16,777,242
+At `n = 2^23` that is 26,389,973,565,504 bytes, about `3.0002·2^43`, in 16,777,242
 blocks. With the static storage at its largest `StartupClass` admits (fewer than
 `2^26` objects, each in a `startStride = 2^20` slot: `2^46`) and 1 KiB of automatic
-storage per search level (`2^10·(n+1)`), the total is 96,767,307,678,784 bytes,
-`0.69·2^47`. At `2^24` the heap budget alone is `12·2^43` and the budget exceeds
+storage per search level (`2^10·(n+1)`, generous for the activations of
+`firstpathnode`, `othernode` and their callees live at one level), the total is
+96,767,307,678,784 bytes, about `0.69·2^47`. At `2^24` the heap budget alone is
+105,556,505,264,192 bytes, about `12·2^43`, and the budget exceeds
 `2^47`, which is why the bound is not larger (it does not show that no placement
 exists there). The budget includes the seven `schreier.c` arrays, which no run
 allocates, and bounds static storage by `StartupClass`'s limit, not this link's.

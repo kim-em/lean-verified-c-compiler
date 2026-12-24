@@ -9066,16 +9066,18 @@ c16_cases_ = [
     ("a character outside graph6's alphabet fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1)[:1]
      + bytes([c16_rook_.group(1)[1] - 64]) + c16_rook_.group(1)[2:]), None, 1),
     ("an overlong graph6 string fails", lambda b: b.replace(c16_rook_.group(1), c16_rook_.group(1) + b"?"), None, 1)]
-for d_, dre_, hdr_, want_ in c16_cases_:
+check("packages: dreadnaut-dense.dre has the rook's and the Shrikhande graphs' titled graph6 strings",
+      c16_rook_ is not None and c16_shr_ is not None)
+for d_, dre_, hdr_, want_ in c16_cases_ if c16_rook_ is not None and c16_shr_ is not None else ():
     r_ = c16_run_(dre_, hdr_)
-    check(f"packages: canon16.py --check: {d_}", c16_rook_ is not None and c16_shr_ is not None and r_.returncode == want_)
+    check(f"packages: canon16.py --check: {d_}", r_.returncode == want_)
 # The graph checks themselves, run without --check (which also fails on the
 # header being stale): each refusal is the generator's own diagnostic.
-for d_, dre_, why_ in (c16_cases_[3][0], c16_cases_[3][1], "rook: 0 4-cliques, not 8"), \
-        (c16_cases_[4][0], c16_cases_[4][1], "rook: not srg(16, 6, 2, 2)"):
+for d_, dre_, why_ in ((c16_cases_[3][0], c16_cases_[3][1], "rook: 0 4-cliques, not 8"),
+                       (c16_cases_[4][0], c16_cases_[4][1], "rook: not srg(16, 6, 2, 2)")) \
+        if c16_rook_ is not None and c16_shr_ is not None else ():
     r_ = c16_run_(dre_, None, arg=None)
-    check(f"packages: canon16.py: {d_}, with its diagnostic", c16_rook_ is not None and r_.returncode == 1
-          and r_.stdout == "" and why_ in r_.stderr)
+    check(f"packages: canon16.py: {d_}, with its diagnostic", r_.returncode == 1 and r_.stdout == "" and why_ in r_.stderr)
 shutil.rmtree(c16_dir_)
 # The theorem rows' random numbers: nauty-canon16 and nauty-canonio link our
 # lvccrng.c in place of nauty's naurng.c (its licence is unverified,
@@ -9109,10 +9111,13 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
         rng_ver_ok_, rng_ver_out_ = childenv.verify_records(["nauty"], cache=rng_cache_, tmpdir=rng_dir_)
         if not rng_ver_ok_:
             rng_bad_.append("bench/fetch.sh --verify-only refuses the nauty record")
+        # Each row's registered include directories, in its order
+        # (programs.toml: repo_incs, then incs).
+        rng_incs_ = {"canon16": ["-I", rng_pkg_, "-I", rng_root_], "canonio": ["-I", rng_root_]}
         for drv_ in ("canon16", "canonio") if rng_ver_ok_ else ():
             for rng_ in ("naurng", "lvccrng"):
-                cmd_ = (["gcc", "-std=gnu17", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0",
-                         "-I", rng_root_, "-I", rng_pkg_, "-o", os.path.join(rng_dir_, f"{drv_}-{rng_}")]
+                cmd_ = (["gcc", "-std=gnu17", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
+                        + rng_incs_[drv_] + ["-o", os.path.join(rng_dir_, f"{drv_}-{rng_}")]
                         + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c", "schreier.c")]
                         + [os.path.join(rng_root_ if rng_ == "naurng" else rng_pkg_, rng_ + ".c"),
                            os.path.join(rng_pkg_, drv_ + ".c")])
@@ -9213,22 +9218,34 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
             # The drivers' own branches, through stubs (-O0, so that glibc's
             # extern-inline putchar is not used): canonio.c and canon16.c
             # built with malloc, densenauty and putchar renamed to wrappers
-            # that reach allocation only as exit status 3 (LVCC_T_NOALLOC),
-            # set stats.errstatus at the Nth densenauty call (LVCC_T_ERR_AT),
-            # or return EOF at the Nth putchar (LVCC_T_EOF_AT), writing nothing.
+            # (the driver alone: nauty's own calls are not renamed) that make
+            # reaching allocation exit status 3 (LVCC_T_NOALLOC), return null
+            # at the Nth allocation (LVCC_T_NULL_AT), set stats.errstatus at
+            # the Nth densenauty call and exit 4 at a call after it
+            # (LVCC_T_ERR_AT), or return EOF at the Nth putchar, writing
+            # nothing (LVCC_T_EOF_AT) or its byte (LVCC_T_EOF_WRITTEN_AT; both
+            # Libc.putcharS's EOF responses), and exit 5 at a putchar after it.
+            # The parent's LVCC_T_* variables are not passed on.
             with open(os.path.join(rng_dir_, "stub.c"), "w") as f:
                 f.write("#include <stdio.h>\n#include <stdlib.h>\n#include \"nauty.h\"\n"
-                        "static long dn, pc;\n"
-                        "void *lvcc_t_malloc(size_t n) { if (getenv(\"LVCC_T_NOALLOC\")) exit(3); return malloc(n); }\n"
+                        "static long dn, pc, ma, erred;\n"
+                        "void *lvcc_t_malloc(size_t n) {\n  const char *e = getenv(\"LVCC_T_NULL_AT\");\n"
+                        "  if (getenv(\"LVCC_T_NOALLOC\")) exit(3);\n"
+                        "  if (e && atol(e) == ++ma) return NULL;\n  return malloc(n);\n}\n"
                         "void lvcc_t_densenauty(graph *g, int *lab, int *ptn, int *orbits, optionblk *o, statsblk *st,"
                         " int m, int n, graph *h) {\n  const char *e = getenv(\"LVCC_T_ERR_AT\");\n"
+                        "  if (erred) exit(4);\n"
                         "  densenauty(g, lab, ptn, orbits, o, st, m, n, h);\n"
-                        "  if (e && atol(e) == ++dn) st->errstatus = 1;\n}\n"
-                        "int lvcc_t_putchar(int c) { const char *e = getenv(\"LVCC_T_EOF_AT\");"
-                        " if (e && atol(e) == ++pc) return EOF; return putchar(c); }\n")
+                        "  if (e && atol(e) == ++dn) { st->errstatus = 1; erred = 1; }\n}\n"
+                        "int lvcc_t_putchar(int c) {\n  const char *e = getenv(\"LVCC_T_EOF_AT\");\n"
+                        "  const char *w = getenv(\"LVCC_T_EOF_WRITTEN_AT\");\n  ++pc;\n"
+                        "  if (e && atol(e) == pc) return EOF;\n"
+                        "  if (w && atol(w) == pc) { putchar(c); return EOF; }\n"
+                        "  if ((e && atol(e) < pc) || (w && atol(w) < pc)) exit(5);\n"
+                        "  return putchar(c);\n}\n")
             for drv_ in ("canon16", "canonio"):
-                gcc_ = ["gcc", "-std=gnu17", "-O0", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0",
-                        "-I", rng_root_, "-I", rng_pkg_]
+                gcc_ = ["gcc", "-std=gnu17", "-O0", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"] \
+                    + rng_incs_[drv_]
                 # Only the driver is compiled with the renames.
                 for what_, cmd_ in (("compile", gcc_ + ["-Dmalloc=lvcc_t_malloc", "-Ddensenauty=lvcc_t_densenauty",
                                                        "-Dputchar=lvcc_t_putchar", "-c", "-o",
@@ -9251,8 +9268,9 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
 
             def rng_stub_(exe_, stdin_, **env_):
                 try:
+                    base_ = {k_: v_ for k_, v_ in os.environ.items() if not k_.startswith("LVCC_T_")}
                     r_ = procgroup.run_group([os.path.join(rng_dir_, exe_)], 120, input=stdin_, tmpdir=rng_dir_,
-                                             env=dict(os.environ, **env_))
+                                             env=dict(base_, **env_))
                     return r_.returncode, r_.stdout
                 except subprocess.TimeoutExpired:
                     return "timeout", b""
@@ -9266,6 +9284,12 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                      (1, full_[:1])),
                     ("canonio, EOF at a graph byte", "canonio-stub", rng_rook_in_, {"LVCC_T_EOF_AT": "70"},
                      (1, full_[:69])),
+                    ("canonio, EOF after writing a label byte", "canonio-stub", rng_rook_in_,
+                     {"LVCC_T_EOF_WRITTEN_AT": "2"}, (1, full_[:2])),
+                    ("canonio, EOF after writing a graph byte", "canonio-stub", rng_rook_in_,
+                     {"LVCC_T_EOF_WRITTEN_AT": "70"}, (1, full_[:70])),
+                    *((f"canonio, allocation {k_} of 5 null", "canonio-stub", rng_rook_in_, {"LVCC_T_NULL_AT": str(k_)},
+                       (1, b"")) for k_ in range(1, 6)),
                     ("canonio, no error", "canonio-stub", rng_rook_in_, {}, (0, full_)),
                     ("canonio, n = 2^23 reaches allocation", "canonio-stub", (2 ** 23).to_bytes(4, "little"),
                      {"LVCC_T_NOALLOC": "1"}, (3, b"")),
@@ -9474,20 +9498,37 @@ for lh_, ltag2_ in (("0" * 40, "wrong"), (lsha_.group(1) if lsha_ else "", "righ
               lp3_.returncode == 1 and "unknown identifier 'nope'" in lp3_.stdout)
 shutil.rmtree(lfake_, ignore_errors=True)
 # (4) the five new tool records are fetched only by the tracker workflow:
-# not by the gate, CI, the nightly job or tests/run.sh.
+# not by the gate, CI, the nightly job or tests/run.sh, with one exception.
+# tests/run.sh's theorems area fetches nauty (bench/fetch.sh --kind=tool --
+# nauty, verified against tests/MANIFEST), because nauty-canon16 and
+# nauty-canonio are the first theorem rows on a fetched record, and their
+# parse trees' replay (theorem-ast.py --check) must stay byte for byte
+# under the gate (ledger 217 c). The exception is that one command, of that
+# one record, inside that area, once; nothing else mentions a record.
 others_ = {}
 for rel_ in ["tests/run.sh"] + [os.path.relpath(x, ROOT) for x in glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml"))]:
     if rel_.endswith("tracker.yml"):
         continue
     with open(os.path.join(ROOT, rel_), encoding="utf-8") as f:
         others_[rel_] = f.read()
-check("packages: the five new tool records are fetched by the tracker workflow only, never by the gate, CI, the nightly job or tests/run.sh",
-      all(r_ in fetch_ for r_ in PACKAGE_RECORDS)
+THEOREM_FETCH = 'bash "$root/bench/fetch.sh" --kind=tool -- nauty'
+run_thm_ = re.search(r"(?ms)^if area theorems; then\n(.*?)^fi # theorems$", others_["tests/run.sh"])
+fetch_once_ = others_["tests/run.sh"].count(THEOREM_FETCH) == 1 and run_thm_ is not None \
+    and THEOREM_FETCH in run_thm_.group(1)
+others_["tests/run.sh"] = others_["tests/run.sh"].replace(THEOREM_FETCH, "")
+others_["tests/run.sh"] = re.sub(r"theorem rows' record nauty|the record nauty", "", others_["tests/run.sh"])
+check("packages: the five new tool records are fetched by the tracker workflow only, never by the gate, CI, the nightly job"
+      " or tests/run.sh, but nauty, once, in tests/run.sh's theorems area (the theorem rows' record)",
+      all(r_ in fetch_ for r_ in PACKAGE_RECORDS) and fetch_once_
       and not [(rel_, r_) for rel_, t_ in others_.items() for r_ in PACKAGE_RECORDS
                if re.search(rf"(?<![\w-]){re.escape(r_)}(?![\w-])", t_)])
-# (1) our stand-ins, drivers and steps say they copy nothing.
+# (1) our stand-ins, drivers and steps say they copy nothing. Binary data
+# files, which cannot carry a header, are listed here one by one, each with
+# the check that pins its content: nauty-canonio's stdin is canon16.h's
+# rook's graph ("canonio-rook.in is canon16.h's rook's graph", above).
+PACKAGE_BINARY_DATA = ["scripts/tracker/packages/nauty/canonio-rook.in"]
 pk_ = sorted(x for x in glob.glob(os.path.join(ROOT, "scripts", "tracker", "packages", "**", "*"), recursive=True)
-             if os.path.isfile(x))
+             if os.path.isfile(x) and os.path.relpath(x, ROOT) not in PACKAGE_BINARY_DATA)
 def head_(x):
     """X's first lines, with comment line breaks (`\\n *`, `\\n#`) as spaces."""
     with open(x, encoding="utf-8") as f:

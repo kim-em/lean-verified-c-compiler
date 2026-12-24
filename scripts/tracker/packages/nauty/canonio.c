@@ -3,7 +3,8 @@
 
    scripts/tracker/packages/nauty/canonio.c: the driver of nauty's general
    theorem (TrackerTheorems/NautyCanonIO/Canon.lean), the tracker's
-   nauty-canonio row (programs.toml), linked after nauty 2.9.3's nauty.c,
+   nauty-canonio row (programs.toml), written for this repository; no code
+   was copied from nauty. Linked after nauty 2.9.3's nauty.c,
    nautil.c, naugraph.c and schreier.c and our lvccrng.c (in place of
    naurng.c), all built with
    -DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0 and no MAXN (MAXN 0:

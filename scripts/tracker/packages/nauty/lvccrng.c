@@ -4,7 +4,9 @@
    scripts/tracker/packages/nauty/lvccrng.c: the random numbers of the
    tracker's nauty-canon16 and nauty-canonio rows (programs.toml), linked in
    place of nauty 2.9.3's naurng.c, whose licence tests/MANIFEST records as
-   unverified. It provides naurng.c's functions with naurng.h's signatures:
+   unverified. Written for this repository; no code was copied from nauty.
+   It provides the functions of naurng.c these units need, with naurng.h's
+   signatures:
    ran_nextran (NEXTRAN, KRAN and GETKRAN in naurng.h, which schreier.c
    uses), ran_init and ran_init_2. ran_init_time, which reads the clock, is
    left out: none of the units of these rows calls it.

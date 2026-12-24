@@ -288,6 +288,7 @@ root = "nauty/unpacked/nauty2_9_3"
 srcs = ["nauty.c", "nautil.c", "naugraph.c", "schreier.c"]
 repo_srcs = ["scripts/tracker/packages/nauty/lvccrng.c", "scripts/tracker/packages/nauty/canon16.c"]
 repo_incs = ["scripts/tracker/packages/nauty"]
+inputs = ["scripts/tracker/packages/nauty/canon16.h"]
 incs = ["."]
 defs = ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
 link = true

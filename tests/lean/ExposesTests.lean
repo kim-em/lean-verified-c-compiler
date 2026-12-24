@@ -60,9 +60,11 @@ import VerifiedCC.C.SemTests
   `hostedTopS`, under `noEntryWrite` for `entryWrites := false`
   (`fibLike_model_caller`, `arena_model_caller` with `noEntryAlloc`); its
   caller refuses a write and a loader write at the entry, which `{}`'s
-  admits (`model_write_refused`, `model_loaderWrite_refused`), and admits
-  an entry with no operation (`model_ok`); `StdinFits` admits `getchar`
-  beside it, not beside `fputs`.
+  admits (`model_write_refused`, `model_loaderWrite_refused`), and a
+  write after a legal operation (`model_mixed_refused`); it admits an entry
+  with no operation (`model_ok`) and a write in the `.exit` after the
+  return (`model_exit_write_ok`); `StdinFits` admits `getchar` beside it,
+  not beside `fputs`.
 -/
 
 namespace TrackerTheorems.ExposesTests
@@ -305,6 +307,21 @@ theorem model_ok (A : Nat → Prop) (V : SharedView) :
       (.callIn 64 [] [] 0 0) := by
   rw [fibLike_model_caller]
   simp [Libc.noEntryWrite, Libc.NoWrites, Libc.hostedTopS, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+
+/-- … refuses a write after a legal operation in the same call in, … -/
+theorem model_mixed_refused (A : Nat → Prop) (V : SharedView) :
+    ¬ (envOf wModel (link fibLikeUnit) (fun s => if s = "main" then 64 else 200) A).topLevel [] V V
+      (.callIn 64 [] [.output 1 65, .write 300 0] 0 0) := by
+  rw [fibLike_model_caller]; simp [Libc.noEntryWrite, Libc.NoWrites]
+
+/-- … and leaves the `.exit` after `main`'s return as the wrapped caller has it: a
+write there (not to `stdout`) is admitted. -/
+theorem model_exit_write_ok (sn : Snapshot) (A : Nat → Prop) (V : SharedView) :
+    (envOf wModel (link fibLikeUnit) (fun s => if s = "main" then 64 else 200) A).topLevel
+      [.callIn 64 [] [] 0 0, .retOut (some (.mk 32 0)) sn] V V (.exit 0 [.write 300 0]) := by
+  rw [fibLike_model_caller]
+  simp only [Libc.noEntryWrite, Libc.hostedTopS, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
+  exact ⟨⟨⟨[.callIn 64 [] [] 0 0], sn, rfl⟩, by simp⟩, by simp [Libc.StdoutRange]⟩
 
 /-- `getchar` may stand beside a modelled `stdout`, not beside `fputs`. -/
 example : StdinFits (link fibLikeUnit) wModel = true := by decide

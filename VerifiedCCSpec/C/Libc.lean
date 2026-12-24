@@ -480,15 +480,17 @@ with no write in the operations of a call in (`NoWrites`: no
 `.exit` after the return) are `T`'s.
 
 *Why.* `hostedTop` lets the call in write any byte the environment may
-write (`Mem.EnvOps.write`: a byte of a shared block, such as an object
-with external linkage), so that every object of the units is, when
-`main` starts, whatever the environment stored. A program whose result
-depends on the initial values of its external objects (nauty's
-dispatch vector `dispatch_graph`, a table of bit masks, a flag that
-aborts the search) has then no fixed result at the entry. This caller
-fixes them: when `main` starts, every object of the program holds its
-initial value (C17 5.1.2p1: all objects with static storage duration are
-initialized before program startup).
+write (`Mem.EnvOps.write`: a byte of a shared writable block, such as
+an object with external linkage), so that each such object is, when
+`main` starts, whatever the environment stored (a private static object
+whose address has not escaped is not shared, and keeps its initial
+value under `hostedTop` too). A program whose result depends on the
+initial values of its external objects (nauty's dispatch vector
+`dispatch_graph`, a table of bit masks, a flag that aborts the search)
+has then no fixed result at the entry. Under this caller every object of
+the program holds its initial value when `main` starts (C17 5.1.2p1
+gives the initialization before startup; that nothing stores after it,
+before `main`, is this caller's premise, below).
 
 *Premise on the environment.* The startup performs no store at all in
 the call in of `main`: no `EnvOp.write` and no `EnvOp.loaderWrite`, by

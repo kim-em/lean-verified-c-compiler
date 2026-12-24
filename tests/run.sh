@@ -8704,6 +8704,23 @@ if area theorems; then
 # The negative tables below are checked whatever the stages' verdicts.
 gate=()
 if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate=(--gate); fi
+# The record of the theorem rows built on a fetched record (the first such
+# rows: nauty-canon16 and nauty-canonio), provisioned into the bench
+# cache theorem-ast.py reads ($BENCH_CACHE, or .cache/bench; the gate's
+# environment has none), so that their replay stays byte for byte under the
+# gate. bench/fetch.sh keeps a copy whose every sha matches tests/MANIFEST
+# and fetches the rest; one it cannot provision verified (a mismatch it
+# cannot repair, no network) is a FAIL under the gate, and elsewhere a note,
+# theorem-ast.py then judging the rows (a SKIP with no record, a FAIL for
+# one that does not verify). tests/tracker_test.py's check (4) allows this
+# one fetch, of this one record, in this area only.
+if TMPDIR=${TMPDIR:-/var/tmp} bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
+  pass "theorems: bench/fetch.sh provides the theorem rows' record nauty, verified against tests/MANIFEST"
+elif [ "${#gate[@]}" -gt 0 ]; then
+  fail "theorems: bench/fetch.sh could not provide the theorem rows' record nauty verified (a missing prerequisite under the gate): $(tail -n 1 "$out/theorem-fetch.log")"
+else
+  echo "SKIP theorems: bench/fetch.sh could not provide the record nauty, so theorem-ast.py judges its rows: $(tail -n 1 "$out/theorem-fetch.log")"
+fi
 proofs_ran=0
 for tn in theorem-ast theorem-proofs; do
   if [ "$tn" = theorem-ast ]; then targs=(--lean-cc "$cc" --check "${gate[@]}")
