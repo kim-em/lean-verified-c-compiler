@@ -13,8 +13,9 @@ bytes, on x86-64 (`retInMem`), passes the address of a temporary of the
 caller's as the first argument (`CallStep.externalMem`); the pending
 frame's activation keeps it (`Act.outDest`); the response gives the
 address back in INTEGER bits (`RetShape`), and `Step.extRet` reads the
-result from the temporary, frees it, and resumes with no temporary
-(`ExtRetVal`). The fixture is `SemTestsRetMem`'s: `struct t { long a,
+result from the temporary and resumes with no temporary (`ExtRetVal`);
+the temporary lives until the end of the full expression
+(`ExprCont.tmps`, `Step.tmpsEnd`, PR C2-ext). The fixture is `SemTestsRetMem`'s: `struct t { long a,
 b, c; }`, 24 bytes, entry 0 of unit 0's table.
 
 * **Such a call is covered** (`sig_outbound_mem`), and only out, on
@@ -25,8 +26,8 @@ b, c; }`, 24 bytes, entry 0 of unit 0's table.
 * **Such a call is always the memory path** (`call_out_mem`): never
   `CallStep.external`.
 * **The response is INTEGER bits** (`retShape_mem`, `not_retShape_agg`).
-* **The result is read from the temporary, which is freed**
-  (`extRetVal_reads`, `extRetVal_frees`).
+* **The result is read from the temporary, which the return does not
+  free** (`extRetVal_reads`, `extRetVal_keeps`).
 * **A well-formed memory return is no environment violation, and
   `EnvRespOK` admits it** (`mem_ret_no_violation`, `mem_ret_respOK`).
 * **The resumed activation has no temporary** (`extRet_outDest`), so a
@@ -58,6 +59,13 @@ b, c; }`, 24 bytes, entry 0 of unit 0's table.
   undefined behaviour. The precondition is judged first: where the
   contract's precondition fails, no call is refused (`refused_needs_pre`),
   and a call whose arguments are prepared is undefined (`mem_call_preUB`).
+* **The temporary lives until the end of the full expression** (PR
+  C2-ext, C17 6.2.4p8): the call records it among the full expression's
+  temporaries and in the caller's base (`call_out_mem_tmps`); the return
+  leaves it alive and `Step.tmpsEnd` frees it (`ret_then_end`); a
+  `break` out of a statement expression that abandons the full
+  expression leaves it alive and among the scopes the activation's
+  return frees (`break_keeps`).
 -/
 
 namespace VerifiedCC.C.SemTestsCallOutMem
@@ -137,25 +145,27 @@ theorem tmp_resolve : Mem.Resolve mT (mT.norm (.blk 1 0 .whole)) 24 8 1 0 :=
 
 /-- **The result is read from the temporary.** -/
 theorem extRetVal_reads :
-    ExtRetVal LS mT aT tTy (some (.mk 64 4096)) (mT.free 1 tmpBlk) (.agg (Mem.getBytes tmpBlk 0 24)) := by
+    ExtRetVal LS mT aT tTy (some (.mk 64 4096)) mT (.agg (Mem.getBytes tmpBlk 0 24)) := by
   unfold ExtRetVal
   split
   case isFalse hc => exact absurd rfl hc
-  exact ⟨⟨_, rfl⟩, _, 24, 8, 1, 0, mT, _, tmpBlk, rfl, rfl, rfl, .mk tmp_resolve rfl, rfl, rfl, rfl⟩
+  exact ⟨⟨_, rfl⟩, _, 24, 8, 1, 0, _, rfl, rfl, rfl, .mk tmp_resolve rfl, rfl⟩
 
-/-- **And the temporary is freed**: whatever the result read, the block
-the temporary resolves to is dead after. -/
-theorem extRetVal_frees {r : Option AbiVal} {m₂ : Mem} {v : Val} (h : ExtRetVal LS mT aT tTy r m₂ v) :
-    ∃ blk, m₂.blocks 1 = some blk ∧ blk.alive = false := by
+/-- **And the temporary is not freed** by the return (C17 6.2.4p8: it
+lives until the end of the full expression, `Step.tmpsEnd`): whatever
+the result read, the block the temporary resolves to is still alive
+after. -/
+theorem extRetVal_keeps {r : Option AbiVal} {m₂ : Mem} {v : Val} (h : ExtRetVal LS mT aT tTy r m₂ v) :
+    ∃ blk, m₂.blocks 1 = some blk ∧ blk.alive = true := by
   unfold ExtRetVal at h
   split at h
   case isFalse hc => exact absurd rfl hc
-  obtain ⟨-, p, n, al, b, off, m', bs, blk, hp, hn, -, hl, hb, rfl, -⟩ := h
+  obtain ⟨-, p, n, al, b, off, bs, hp, hn, -, hl, -⟩ := h
   cases hp; cases hn
   cases hl with
   | mk hr _ =>
     cases hr
-    exact ⟨_, by simp [Mem.free, Mem.update]; rfl, rfl⟩
+    exact ⟨_, rfl, rfl⟩
 
 /-- With no temporary, no result is read for `struct t`. -/
 theorem extRetVal_needs_temp {m : Mem} {r : Option AbiVal} {m₂ : Mem} {v : Val} :
@@ -163,7 +173,7 @@ theorem extRetVal_needs_temp {m : Mem} {r : Option AbiVal} {m₂ : Mem} {v : Val
   unfold ExtRetVal
   split
   case isFalse hc => exact absurd rfl hc
-  rintro ⟨-, _, _, _, _, _, _, _, _, hp, -⟩
+  rintro ⟨-, _, _, _, _, _, _, hp, -⟩
   cases hp
 
 /-- **A well-formed memory return is no violation of the environment's**:
@@ -237,11 +247,11 @@ temporary, as `ExtRetVal` reads it. -/
 theorem noreturn_mem_ret_ub (hbr : ¬ RetBreach log mT) :
     Step LN EnvSpec.any log (.wait [.pending "g" [] [] tTy (.hole []) .discard .stop aT] mT)
       (some (.extRet (some (.mk 64 4096)) [])) .wrong := by
-  refine .extRetNoreturnUB (m₂ := mT.free 1 tmpBlk) (v := .agg (Mem.getBytes tmpBlk 0 24)) trivial .nil ?_ g_noreturn hbr
+  refine .extRetNoreturnUB (m₂ := mT) (v := .agg (Mem.getBytes tmpBlk 0 24)) trivial .nil ?_ g_noreturn hbr
   unfold ExtRetVal
   split
   case isFalse hc => exact absurd rfl hc
-  exact ⟨⟨_, rfl⟩, _, 24, 8, 1, 0, mT, _, tmpBlk, rfl, rfl, rfl, .mk tmp_resolve rfl, rfl, rfl, rfl⟩
+  exact ⟨⟨_, rfl⟩, _, 24, 8, 1, 0, _, rfl, rfl, rfl, .mk tmp_resolve rfl, rfl⟩
 
 /-- **A return of the structure's bytes is no return `extRet` would
 take, so not undefined either**: `RetShape` rejects it. -/
@@ -446,5 +456,65 @@ theorem mem_call_preUB {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k 
     (hrmw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong :=
   .callPreUB hp hv hnc hn hb hal hk hx hna hnaa hva (hE _ _ _ _ _) hta hl hcl hrs hrmw
+
+/-! ### The temporary's lifetime (PR C2-ext, C17 6.2.4p8) -/
+
+/-- **The call records the temporary in the full expression and in the
+caller's base**: the pending frame resumes the full expression with the
+temporary among its temporaries (`ExprCont.addTmp`), and the caller's
+continuation with it in its base (`Cont.addBase`). -/
+theorem call_out_mem_tmps {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
+    {l : Option Event} {sym : String} {abis : List AbiVal} {hist : List Event} {rt : QualType} {e' : RExpr}
+    {c' : ExprCont} {k' : Cont} {a' : Act} {stk' : List Frame} {m' : Mem} (ha : a.unit = 0) (hrt : rt.ty = .composite 0)
+    (hs : CallStep LS E log e c k a stk m l (.wait (.pending sym abis hist rt e' c' k' a' :: stk') m')) :
+    ∃ bt, a'.outDest = some (.blk bt 0 .whole) ∧ c' = c.addTmp bt ∧ k' = k.addBase bt := by
+  cases hs with
+  | external _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    rw [ha, hrt] at hr; exact absurd hr (by decide)
+  | externalMem => exact ⟨_, rfl, rfl, rfl⟩
+
+/-- The caller's continuation in the fixture: a block whose base holds
+the temporary, block 1 (`Cont.addBase 1 (.endBlock [] .stop)`). -/
+def kT : Cont := (Cont.endBlock [] .stop).addBase 1
+
+theorem kT_eq : kT = .endBlock [1] .stop := rfl
+
+/-- The result `extRet` gives the full expression. -/
+def resT : RExpr := .val (.agg (Mem.getBytes tmpBlk 0 24)) (Footprint.settleCall [])
+
+/-- **The return leaves the temporary alive, and the end of the full
+expression frees it**: from the pending call `g()` as a discarded full
+expression with block 1 its temporary, `Step.extRet` resumes it with
+block 1 still alive (C17 6.2.4p8: its lifetime has not ended), and
+`Step.tmpsEnd` then frees block 1 and drops it from the caller's
+base. -/
+theorem ret_then_end (hbr : ¬ RetBreach log mT) :
+    Step LS EnvSpec.any log (.wait [.pending "g" [] [] tTy (.hole []) (.tmps [1] .discard) kT aT] mT)
+        (some (.extRet (some (.mk 64 4096)) []))
+        (.expr resT (.tmps [1] .discard) kT { aT with outDest := none } [] mT.popView) ∧
+    (mT.popView.blocks 1).map (·.alive) = some true ∧
+    Step LS EnvSpec.any log (.expr resT (.tmps [1] .discard) kT { aT with outDest := none } [] mT.popView) none
+        (.expr resT .discard (.endBlock [] .stop) { aT with outDest := none } [] (mT.popView.freeAll [1])) ∧
+    ((mT.popView.freeAll [1]).blocks 1).map (·.alive) = some false :=
+  ⟨.extRet trivial .nil extRetVal_reads .here hbr, rfl, .tmpsEnd rfl, rfl⟩
+
+/-- **A jump that abandons the full expression keeps the temporary until
+the activation returns**: a `break` out of a statement expression
+(`({ … break; … })` inside a loop) whose enclosing full expression
+holds block 1 as a temporary leaves that full expression without
+`Step.tmpsEnd`, and frees none of the statement expression's or loop's
+blocks here; block 1 stays alive and among the continuation's scopes
+(`Cont.addBase`), and the activation's return frees the scopes
+(`Step.retInternal`, `Step.retOut` free `k.scopes`), so block 1 is dead
+after. -/
+theorem break_keeps (cnd : Ast.Expr) (body : Stmt) (v : Option Ast.Expr) (sbody : List Stmt) (e : RExpr) :
+    Step LS EnvSpec.any log
+        (.stmt .break (.stmtExpr [] v sbody e (.tmps [1] .discard) ((Cont.loopWhile cnd body (.endBlock [] .stop)).addBase 1))
+          { aT with outDest := none } [] mT)
+        none (.stmt .null kT { aT with outDest := none } [] (mT.freeAll [])) ∧
+    ((mT.freeAll []).blocks 1).map (·.alive) = some true ∧
+    1 ∈ kT.scopes ∧
+    (((mT.freeAll []).freeAll kT.scopes).blocks 1).map (·.alive) = some false :=
+  ⟨.breakS rfl, rfl, by simp [kT, Cont.addBase, Cont.scopes], rfl⟩
 
 end VerifiedCC.C.SemTestsCallOutMem

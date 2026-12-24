@@ -3286,6 +3286,30 @@ destination's padding through a character type is defined. Indeterminate member 
   object's end), the return is undefined (`Step.retInternalMemShareUB`,
   as `Step.retOutMemShareUB`). While the memory after the store has a
   bounded consistent placement, the exposure succeeds.
+* <a id="c17-C2E-1"></a>**The lifetime of a call out's result
+  temporary (C17 6.2.4p8; Quake Q5 PR C2-ext).** A call to the
+  environment whose result `retInMem` puts in memory passes a temporary
+  for the result (`CallStep.externalMem`). The temporary lives until
+  the evaluation of the containing full expression ends, as the result
+  object of an internal call does ([c17-1544-1](#c17-1544-1)): the call
+  records it in the full expression's temporaries (`ExprCont.addTmp`)
+  and in the caller's activation (`Cont.addBase`), `Step.extRet` reads
+  the result from it as bytes (`ExtRetVal`) without freeing it, and
+  `Step.tmpsEnd` frees it. Before this row the return freed it. No C
+  rule reaches the temporary between the return and the end of the full
+  expression (the caller gets the result as a value, `.agg`), so no C
+  outcome changes. The temporary stays shared with the environment
+  until it is freed, so a later call out or callback in the same full
+  expression sees it as live (`Mem.sharedView`), and the environment's
+  accesses to it are within its operations (`Mem.EnvOps`) until then;
+  before this row they were accesses to a dead block. A jump out of a
+  statement expression that abandons the full expression leaves the
+  temporary allocated until the caller's activation returns, as
+  [c17-1544-1](#c17-1544-1) says for an internal call. Placing a later
+  object of the same full expression can fail where it could reuse the
+  temporary's addresses before; such a failure is a refusal or
+  restriction 1, as for any automatic object, and C17 has both objects
+  alive together. No C17 behaviour becomes undefined.
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).

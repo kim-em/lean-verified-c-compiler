@@ -2058,8 +2058,17 @@ assumes of the other code in the process:
   bytes too, shares it, and passes its
   address as the first, INTEGER, argument; the pending activation keeps
   it (`Act.outDest`). The return is INTEGER 64 bits, and `C.Step.extRet`
-  reads the result from the temporary, frees it, and resumes with none.
-  The relation is unchanged (`Abi.AbiMatch`). The environment cannot free
+  reads the result from the temporary and resumes with none. The
+  temporary is not freed by the return: it lives until the end of the
+  call's full expression (C17 6.2.4p8; `C.ExprCont.tmps`,
+  `C.Step.tmpsEnd`; PR C2-ext, docs/C-SEMANTICS.md, c17-C2E-1), and it
+  stays shared until then. So the premise lets the environment read and
+  write the temporary after it returns, for as long as the caller's full
+  expression is still being evaluated: during a later call out or
+  callback in the same expression, the temporary is a live shared
+  object, and the contracts of those calls are judged on views that
+  include it. Before PR C2-ext the temporary was dead after the return,
+  and any such access was a violation of the premise. The relation is unchanged (`Abi.AbiMatch`). The environment cannot free
   the temporary (`Mem.EnvOps.free` frees only its own blocks). The premise
   also has what the semantics does not check: the callee returns the
   temporary's address (psABI §3.2.3), and the semantics reads the

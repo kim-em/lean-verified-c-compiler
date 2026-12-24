@@ -421,7 +421,11 @@ theorem JInv.step_gr (hU : UnitsAt fl vo L) {log : List Event} {s s' : State} {l
         rcases List.mem_cons.1 hf with rfl | hf
         · exact ⟨hj.1, hj.2.1⟩
         · exact hj.2.2 f hf⟩
-    | external | externalMem =>
+    -- Nor a call out returned in memory.
+    | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      obtain ⟨-, -, -, -, -, he, -⟩ := hs
+      rw [retInMem_of_notComp (call_retNotComp hp he)] at hr; cases hr
+    | external =>
       intro f hf
       rcases List.mem_cons.1 hf with rfl | hf
       · exact ⟨hj.1, hj.2.1⟩

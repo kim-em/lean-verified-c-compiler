@@ -116,7 +116,7 @@ inductive ExprCont where
   -- Temporaries (C17 6.2.4p8; docs/C-SEMANTICS.md, c17-1544-1).
   /-- The full expression whose value `c` takes has allocated the
   objects `bs` for the results of calls returned in memory
-  (`CallStep.internalMem`). Their lifetimes end when its evaluation ends,
+  (`CallStep.internalMem`, `CallStep.externalMem`). Their lifetimes end when its evaluation ends,
   before `c` takes the value (`Step.tmpsEnd`). -/
   | tmps (bs : List BlockId) (c : ExprCont)
 
@@ -321,7 +321,8 @@ def Cont.addBase (b : BlockId) : Cont → Cont
 /-- Remove the blocks `bs` from the outermost frame of an activation's
 continuation (`Cont.base`), the inverse of `Cont.addBase` for blocks
 not already there (a fresh block is not): the temporaries of a full expression whose lifetimes end with it
-(`Step.tmpsEnd`), which `CallStep.internalMem` also adds there so that
+(`Step.tmpsEnd`), which `CallStep.internalMem` and
+`CallStep.externalMem` also add there so that
 a jump that abandons the full expression leaves them to the activation's
 return. -/
 def Cont.dropBase (bs : List BlockId) : Cont → Cont
@@ -862,15 +863,16 @@ inductive OfAbiRet (cs : Array Composite) (es : Array EnumInfo) : Mem → CType 
 /-- **The value an external call returns** to the activation `a` that
 made it, with result type `rt`, read in `m` (giving `m₂`). A structure
 result returned in memory (`retInMem`) is read from the temporary the
-call passed (`a.outDest`, `CallStep.externalMem`), which is then freed;
-the result `r` must be INTEGER bits of 64, whose value is not read. Any
+call passed (`a.outDest`, `CallStep.externalMem`), which lives on until
+the end of the containing full expression (`ExprCont.tmps`,
+`Step.tmpsEnd`); the result `r` must be INTEGER bits of 64, whose value is not read. Any
 other is `OfAbiRet`'s. -/
 def ExtRetVal (m : Mem) (a : Act) (rt : QualType) (r : Option AbiVal) (m₂ : Mem) (v : Val) : Prop :=
   if retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty then
     (∃ w, r = some (.mk 64 w)) ∧
-    ∃ p n al b off m' bs blk, a.outDest = some p ∧ objSize L.target (L.comps a.unit) (L.enums a.unit) rt.ty = some n ∧
-      objAlign L.target (L.comps a.unit) (L.enums a.unit) rt.ty = some al ∧ Mem.LoadAgg m n al p b off m' bs ∧
-      m'.blocks b = some blk ∧ m₂ = m'.free b blk ∧ v = .agg bs
+    ∃ p n al b off bs, a.outDest = some p ∧ objSize L.target (L.comps a.unit) (L.enums a.unit) rt.ty = some n ∧
+      objAlign L.target (L.comps a.unit) (L.enums a.unit) rt.ty = some al ∧ Mem.LoadAgg m n al p b off m₂ bs ∧
+      v = .agg bs
   else OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v
 
 /-- A call from unit `u` through the function type `fty`, with arguments
@@ -1488,7 +1490,10 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   access to it is C17 6.5p6's for storage with no declared type); its
   address is converted (`ToAbi`, exposing it)
   and passed first, and its block shared; the pending call's caller
-  keeps it (`Act.outDest`) for `Step.extRet`. Where the temporary cannot
+  keeps it (`Act.outDest`) for `Step.extRet`, and the full expression
+  keeps it until its end (`ExprCont.tmps`, `Step.tmpsEnd`, C17 6.2.4p8;
+  also in the caller's base, `Cont.addBase`, for a jump that abandons the
+  full expression). Where the temporary cannot
   be placed, `CallStep.placeMemRefused`. Sketch; the premises are
   normative. -/
   | externalMem {e c k a stk m fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂ m₃ sp n al m₃' bt m₄ r₀ m₅} :
@@ -1506,7 +1511,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ →
       m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅ →
       CallStep log e c k a stk m (some (.extCall sym (r₀ :: abis) sp))
-        (.wait (.pending sym (r₀ :: abis) [] fty.ret e' c k { a with outDest := some (.blk bt 0 .whole) } :: stk)
+        (.wait (.pending sym (r₀ :: abis) [] fty.ret e' (c.addTmp bt) (k.addBase bt)
+            { a with outDest := some (.blk bt 0 .whole) } :: stk)
           (m₅.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩).pushView)
   /-- The placement refusal of `CallStep.externalMem` (issue #309): the
   temporary for the result has no address (`ToAbi`, `Mem.PtrToInt`: no
@@ -2394,7 +2400,8 @@ inductive Step : State → Option Event → State → Prop
   results of calls returned in memory (`ExprCont.tmps`): their lifetimes
   end (C17 6.2.4p8: "when the evaluation of the containing full
   expression ... ends"), and they leave the activation's base
-  (`Cont.dropBase`, undoing `CallStep.internalMem`'s `Cont.addBase`),
+  (`Cont.dropBase`, undoing the `Cont.addBase` of `CallStep.internalMem`
+  or `CallStep.externalMem`),
   before the value goes on to the full expression's own continuation. A
   value or a location (`RExpr.done`): an operand of an `asm` statement
   (GCC, *Extended Asm*), which the model gives its own lifetime boundary

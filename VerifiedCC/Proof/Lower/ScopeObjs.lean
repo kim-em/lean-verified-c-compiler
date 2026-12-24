@@ -465,8 +465,8 @@ theorem funBack_ofAbiRet {L : Linked} {cs es} {m m' : Mem} {t r v} (h : OfAbiRet
 theorem funBack_extRetVal {L : Linked} {m m' : Mem} {a rt r v} (h : ExtRetVal L m a rt r m' v) : FunBack m m' := by
   unfold ExtRetVal at h
   split at h
-  · obtain ⟨-, _, _, _, _, _, _, _, _, -, -, -, hl, hb, rfl, -⟩ := h
-    exact (funBack_loadAgg hl).trans (funBack_free hb)
+  · obtain ⟨-, _, _, _, _, _, _, -, -, -, hl, -⟩ := h
+    exact funBack_loadAgg hl
   · exact funBack_ofAbiRet h
 
 theorem funBack_allocEq {m m' : Mem} {n al ty w o rl b} (h : m.alloc n al ty (.object w) o rl = (m', b)) :
@@ -803,10 +803,18 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
       exact this
     | externalMem _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs _ _ _ hal hr hx' =>
-      have := ScopeObjs.back hs (((((funBack_toAbiList ht).trans (funBack_exposeClosure hx)).trans
-        (funBack_revealShared hrs)).trans (funBack_allocEq hal)).trans ((funBack_toAbi hr).trans (funBack_exposeClosure hx')))
+      simp only [StateObjs] at hs
+      have h0 := hs.back ((((funBack_toAbiList ht).trans (funBack_exposeClosure hx)).trans
+        (funBack_revealShared hrs)).trans (funBack_allocEq hal))
+      have h1 := (h0.append (alloc_objs_eq hal)).back ((funBack_toAbi hr).trans (funBack_exposeClosure hx'))
       simp only [StateObjs, stkScopes_cons, Frame.scopes]
-      exact this
+      intro x hx blk hblk
+      refine h1 x ?_ blk hblk
+      rcases List.mem_append.1 hx with hx | hx
+      · rcases mem_scopes_addBase hx with hx | rfl
+        · exact List.mem_append_left _ (List.mem_append_left _ hx)
+        · exact List.mem_append_right _ (List.mem_singleton_self _)
+      · exact List.mem_append_left _ (List.mem_append_right _ hx)
   | initV _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
   | initNullptr _ _ _ hi => exact ScopeObjs.back hs (funBack_initialise hi)
   | initIndet _ _ _ hb => exact ScopeObjs.back hs (funBack_update_of hb (by rfl))

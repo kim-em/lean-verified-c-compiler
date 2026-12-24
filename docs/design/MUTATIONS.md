@@ -6757,7 +6757,9 @@ with the same named targets:
 | `q5-extmem-dest` | C/Step | CallStep.externalMem: the pending frame does not keep the temporary | C/SemTestsCallOutMem `call_out_mem` | not measured |
 | `q5-retshape-mem` | C/Step | RetShape: a result returned in memory answered in the result type's shape | C/SemTestsCallOutMem `retShape_mem` | not measured |
 | `q5-extretval-ofabiret` | C/Step | ExtRetVal: a result returned in memory read as OfAbiRet reads it | C/SemTestsCallOutMem `extRetVal_reads` | not measured |
-| `q5-extretval-nofree` | C/Step | ExtRetVal: the temporary not freed | C/SemTestsCallOutMem `extRetVal_frees` | not measured |
+| `q5-c2e-extretval-free` | C/Step | ExtRetVal: the return frees the temporary before the end of the full expression (PR C2-ext) | C/SemTestsCallOutMem `extRetVal_keeps` | not measured |
+| `q5-c2e-extmem-tmp` | C/Step | CallStep.externalMem: the temporary not among the full expression's temporaries (PR C2-ext) | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
+| `q5-c2e-extmem-base` | C/Step | CallStep.externalMem: the temporary not in the caller's base (PR C2-ext) | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
 | `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its temporary | C/SemTestsCallOutMem `extRet_outDest` | not measured |
 | `q5-noreturn-extretval` | C/Step | Step.extRetNoreturnUB: the result read as OfAbiRet reads it | C/SemTestsCallOutMem `noreturn_mem_ret_ub` | not measured |
 | `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
