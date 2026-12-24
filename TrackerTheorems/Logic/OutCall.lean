@@ -95,7 +95,7 @@ theorem reach_outWait {L : Linked} {E : EnvSpec} {P : List Event → Prop} {W Q 
     have hof' : OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v := by
       unfold ExtRetVal at hof
       split at hof
-      · obtain ⟨-, _, _, _, _, _, _, _, _, hp', -⟩ := hof
+      · obtain ⟨-, _, _, _, _, _, _, hp', -⟩ := hof
         rw [hod] at hp'; cases hp'
       · exact hof
     have ha : { a with outDest := none } = a := by cases a; cases hod; rfl
