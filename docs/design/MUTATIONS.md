@@ -6724,8 +6724,9 @@ with their tests kept (adapted to the new premises).
 The rules mutated here are `C.CallStep.external`,
 `C.CallStep.externalMem` and `C.CallStep.placeMemRefused`, `C.RetShape`, `C.ExtRetVal`, `C.Step.extRet`,
 `C.Step.extRetNoreturnUB`, `C.EnvViolation`, `C.EnvRespOK` and
-`C.SigCovered`; see their definitions. The fifteen mutations below are
-not yet run (the weekly hosted run takes them); each changes a rule one
+`C.SigCovered`; see their definitions. The fourteen mutations below (a fifteenth, `q5-extretval-nofree`, was removed by PR C2-ext, below) have
+not yet had a hosted run (the weekly hosted run takes them; local runs
+are recorded under PR C2-ext, below); each changes a rule one
 assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` or
 `VerifiedCC/C/SemTestsHandoff.lean` is meant to reject. The trackers'
 `ExtCallAt.mem` has none: `TrackerTheorems/` is outside the mutations'
@@ -6766,7 +6767,6 @@ with the same named targets:
 | `q5-extmem-dest` | C/Step | CallStep.externalMem: the pending frame does not keep the temporary | C/SemTestsCallOutMem `call_out_mem` | not measured |
 | `q5-retshape-mem` | C/Step | RetShape: a result returned in memory answered in the result type's shape | C/SemTestsCallOutMem `retShape_mem` | not measured |
 | `q5-extretval-ofabiret` | C/Step | ExtRetVal: a result returned in memory read as OfAbiRet reads it | C/SemTestsCallOutMem `extRetVal_reads` | not measured |
-| `q5-extretval-nofree` | C/Step | ExtRetVal: the temporary not freed | C/SemTestsCallOutMem `extRetVal_frees` | not measured |
 | `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its temporary | C/SemTestsCallOutMem `extRet_outDest` | not measured |
 | `q5-noreturn-extretval` | C/Step | Step.extRetNoreturnUB: the result read as OfAbiRet reads it | C/SemTestsCallOutMem `noreturn_mem_ret_ub` | not measured |
 | `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
@@ -6777,6 +6777,32 @@ with the same named targets:
 | `q5-extmem-untyped` | C/Step | CallStep.externalMem: the temporary has the result's declared type, so the callee cannot write a `const` member's bytes, and a `volatile` member keeps the temporary from being a callback's result object | C/SemTestsCallOutMem `call_out_mem_untyped` | not measured |
 | `q5-extmem-push` | C/Step | CallStep.externalMem: the call out pushes no view | C/SemTestsHandoff `external_pushes` | not measured |
 | `q5-placemem-pre` | C/Step | CallStep.placeMemRefused: refused whether or not the precondition holds | C/SemTestsCallOutMem `refused_needs_pre` | not measured |
+
+## Quake Q5 PR C2-ext: a call out's result buffer lives until the end of the full expression
+
+The rules mutated here are `C.CallStep.externalMem` and `C.ExtRetVal`.
+PR C2-ext removed `q5-extretval-nofree` (the return no longer frees the
+buffer), re-anchored `q5-extmem-dest`, `q5-extmem-untyped`,
+`q5-extmem-push`, `q5-placemem-refused` and `q5-placemem-noplace` on
+the new text of `externalMem` and `placeMemRefused` (the buffer is
+placed with `Mem.Reveal` and shared, not exposed, and no longer converted
+with `ToAbi`), with the same named targets, and added the four below,
+each killed by its named test in VerifiedCC/C/SemTestsCallOutMem.lean
+when run locally.
+
+Known ELSEWHERE: `q5-placemem-refused` (the refusal of an unplaceable
+buffer made undefined) is rejected first by an unchanged proof,
+`VerifiedCC/C/SemTestsVarargs.lean:2324` (`| call _ hcs => subst hw;
+cases hcs`), whose claim no longer holds once `placeMemRefused` goes to
+`.wrong`, so its named test `call_mem_refused` is not reached. This
+predates PR C2-ext and is passed to the test infrastructure.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q5-c2e-extretval-free` | C/Step | ExtRetVal: the return frees the temporary before the end of the full expression | C/SemTestsCallOutMem `extRetVal_keeps` | not measured |
+| `q5-c2e-extmem-tmp` | C/Step | CallStep.externalMem: the temporary not among the full expression's temporaries | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
+| `q5-c2e-extmem-base` | C/Step | CallStep.externalMem: the temporary not in the caller's base | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
+| `q5-c2e-extmem-exposed` | C/Step | CallStep.externalMem: the buffer is exposed, so it becomes a candidate for an integer-to-pointer conversion | C/SemTestsCallOutMem `call_out_mem_unexposed` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 

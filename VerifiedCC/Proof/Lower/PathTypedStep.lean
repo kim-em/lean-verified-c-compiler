@@ -380,9 +380,12 @@ theorem pt_call {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c 
       · exact hB _ _ _ _ hdef
     · simp only [List.mem_cons, forall_eq_or_imp]
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, hc, hk⟩, hf⟩
-  | external hp | externalMem hp =>
+  | external hp =>
     simp only [StatePT, List.mem_cons, forall_eq_or_imp]
     exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, hc, hk⟩, hf⟩
+  | externalMem hp =>
+    simp only [StatePT, List.mem_cons, forall_eq_or_imp]
+    exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, cpt_addTmp hc, kpt_addBase hk⟩, hf⟩
   | placeRefused | placeMemRefused => trivial
 
 /-! ### Every step -/

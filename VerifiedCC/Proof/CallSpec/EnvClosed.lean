@@ -218,6 +218,43 @@ theorem envClosed_free {m : Mem} {b : BlockId} {blk : Block} (h : m.EnvClosed) :
     refine h b₀ blk₀ (reach_transfer (m' := m.free b blk) rfl hB (fun blk' i hb ha => ?_) e hr) hb₀
     simp [Mem.free, Mem.update] at hb; subst hb; simp at ha
 
+/-- Sharing a block that holds no pointer keeps `EnvClosed`: the blocks
+`m'` has but for `x` are `m`'s, and `x`, now shared, makes nothing
+reachable. -/
+theorem envClosed_shareFresh {m m' : Mem} {x : BlockId} {blk : Block} (h : m.EnvClosed)
+    (hc : (m'.update x { blk with shared := true }).choiceOf = m.choiceOf)
+    (hB : ∀ b, b ≠ x → m'.blocks b = m.blocks b) (hcont : blk.contents = fun _ => .undef) :
+    (m'.update x { blk with shared := true }).EnvClosed := by
+  intro b₀ blk₀ hr hb₀
+  by_cases e : b₀ = x
+  · subst e; simp [Mem.update] at hb₀; subst hb₀; rfl
+  · have hB' : ∀ b, b ≠ x → (m'.update x { blk with shared := true }).blocks b = m.blocks b :=
+      fun b e => by simp [Mem.update, e, hB b e]
+    rw [hB' b₀ e] at hb₀
+    refine h b₀ blk₀ (reach_transfer hc hB' (fun blk' i hb _ => ?_) e hr) hb₀
+    simp [Mem.update] at hb; subst hb
+    simp only [Mem.getBytes, hcont]
+    rfl
+
+/-- The memory `CallStep.externalMem` waits in, before its record, keeps
+`EnvClosed`: the fresh result buffer, placed, holds no pointer. -/
+theorem envClosed_extTmp {m₃ m₃' m₄ : Mem} {n al : Nat} {bt : BlockId} {a₀ : Nat} {blkT : Block}
+    (h : m₃.EnvClosed) (hal : m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt))
+    (hr : m₃'.Reveal bt m₄ a₀) (hb : m₄.blocks bt = some blkT) :
+    (m₄.update bt { blkT with shared := true }).EnvClosed := by
+  have h1 : m₃' = (m₃.alloc n al .untyped (.object true) .unit false).1 := by rw [hal]
+  have h2 : bt = (m₃.alloc n al .untyped (.object true) .unit false).2 := by rw [hal]
+  subst h1 h2
+  cases hr with
+  | known hb' =>
+    rw [hb] at hb'; cases hb'
+    refine envClosed_shareFresh h rfl (fun b e => by simp [Mem.alloc, Mem.update] at e ⊢; simp [e]) ?_
+    simp [Mem.alloc, Mem.update] at hb; rw [← hb]
+  | fresh hb' =>
+    simp [Mem.update] at hb; subst hb
+    refine envClosed_shareFresh h rfl (fun b e => by simp [Mem.alloc, Mem.update] at e ⊢; simp [e]) ?_
+    simp [Mem.alloc, Mem.update] at hb'; rw [← hb']
+
 /-- Recording a dead block's address keeps `EnvClosed`: a dead block is
 never reachable. -/
 theorem envClosed_revealDead {m m' : Mem} {p : Ptr} (hr : Mem.RevealDead m p m') (h : m.EnvClosed) :
@@ -394,6 +431,8 @@ theorem good_callStep {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {
   all_goals first
     | exact fun _ => (envClosed_recordExt (envClosed_of_exposeClosure (by assumption))).pushView
     | exact fun _ => (envClosed_recordExt (envClosed_revealShared (by assumption) (envClosed_of_exposeClosure (by assumption)))).pushView
+    | exact fun _ => (envClosed_recordExt (envClosed_extTmp (envClosed_revealShared (by assumption)
+        (envClosed_of_exposeClosure (by assumption))) (by assumption) (by assumption) (by assumption))).pushView
 
 /-- **Every step keeps `Good`.** -/
 theorem good_step {log : List Event} {s s' : State} {l : Option Event} (h : Step L E log s l s') (hg : Good s) :
