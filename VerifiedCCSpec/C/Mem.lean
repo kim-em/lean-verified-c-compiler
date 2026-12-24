@@ -251,9 +251,9 @@ def Chunk.isByte (c : Chunk) : Bool := c.size == 1
 
 /-- A chunk of more than one byte every bit pattern of which is a value
 of its type on the target: an integer type other than a character type
-(`.int n s` with `n > 1`, `__int128` among them; an enumerated type has
-no chunk yet, `chunkOf`, and an access through its compatible integer
-type uses that type's), with no padding bits and
+(`.int n s` with `n > 1`, `__int128` among them, and a complete
+enumerated type wider than a byte, which has its compatible integer
+type's chunk, `chunkOf`), with no padding bits and
 no trap representation (C17 6.2.6.2p1, p2: two's complement, the sign
 bit and value bits only), and `float`, `double` and their complex types
 (binary32 and binary64: every pattern a value, a NaN included,
@@ -399,6 +399,16 @@ structure SharedView where
   (`Mem.vaLive`). -/
   vaLive : Nat → Prop
 
+/-- A call of a function the environment defines, as an execution made
+it (`CallStep.external`, `Mem.recordExt`): from unit `unit`, through the
+function type `fty`, with arguments of the types `argTys` (as the call
+converted or promoted them) and the values `vals`. -/
+structure ExtCall where
+  unit : Nat
+  fty : LeanCFrontend.Ast.FunType
+  argTys : List LeanCFrontend.Ast.CType
+  vals : List Val
+
 /-- The empty shared view: no block, no byte. -/
 def SharedView.empty : SharedView where
   blocks _ := False
@@ -418,13 +428,14 @@ structure Mem where
   ambRep : Nat → Nat
   ambNext : Nat := 0
   constraints : List PlaceCon := []
-  /-- The definition of each external function, once a call has fixed
-  it: its home unit, whose composite table its type is read in, its type,
-  and whether it is old-style (`ExtCallOK`). The
-  environment's definitions do not change during an execution (C11
-  6.5.2.2p6, p9 are about the one definition of the function), so every
-  later call is checked against the same one. -/
-  extDefs : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool) := fun _ => none
+  /-- The calls of each external function the execution has made, once
+  one has: the home unit the first call chose, whose composite table the
+  function's type is read in, and the calls, latest first
+  (`Mem.recordExt`). The environment defines each function once (C17
+  6.5.2.2p6, p9 are about the one definition of the function), so a call
+  is defined only if some definition in that home matches it and every
+  earlier call too (`ExtDefAgrees`). -/
+  extCalls : String → Option (Nat × List ExtCall) := fun _ => none
   -- Varargs (docs/C-SEMANTICS.md, *Variadic functions*).
   /-- The variadic argument slots of the register save areas and overflow
   areas of the variadic activations (`Mem.vaInstall`): the slot at offset

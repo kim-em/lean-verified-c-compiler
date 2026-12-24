@@ -125,7 +125,7 @@ inductive StartAt (fl : Bool) (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont �
       C.alignOf X.E.T X.E.P.enums sty.ty = some al → LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
       LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy fl sty = true →
       StartAt fl G X e (.init b off sty) (.initRest b ty rest k)
-        (code ++ co ++ [.instr (.init addr v al)] ++ sts.flatMap flatS ++ L) B
+        (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)] ++ sts.flatMap flatS ++ L) B
   /-- The controlling expression of `switch` (`C.Step.switchS`), of
   integer result `x`. -/
   | switchCond {X e body k n code w sg x n₁ b n₂ L B} : LowRAt X.E fl e n code (some ⟨.int w sg, x⟩) n₁ →
@@ -215,7 +215,7 @@ def ArgFits : Sty → C.Val → Prop
 /-- **A call ready to be made.** At the instruction `call dst f sig args`
 of the lowered code (in continuation `K`, activation `a'`), C, at the
 full expression `e`, silently goes wrong, or catches up, to a memory
-equal to the target's but for `extDefs`, to `e₁` whose redex is the call's node: its operands are
+equal to the target's but for `extCalls`, to `e₁` whose redex is the call's node: its operands are
 values, the callee's that of `f`, the arguments' those of `args` (of
 their lowered types: `AbiTyR`, `ArgFits`); it is the only call node at
 an evaluable position of `e₁` with evaluated operands (so a call C can

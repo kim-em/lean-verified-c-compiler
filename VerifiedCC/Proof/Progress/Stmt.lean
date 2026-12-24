@@ -441,36 +441,30 @@ theorem GoodSlotAt.congr {a' : Act} {ty : QualType} {sl : InitSlot} (hb : a'.bod
   cases sl <;> exact GoodStepAt.congr hb h
 
 /-- `GoodK` depends on the activation only through its function, its
-variadic areas (`Act.va`), the bindings of the names in scope, and the
-result slot: a block of the continuation's scopes that is `SlotBlock`
-stays so. -/
+variadic areas (`Act.va`) and the bindings of the names in scope. -/
 theorem GoodKAt.congr {a' : Act} (hb : a'.body = a.body) (hf : a'.fn = a.fn) (hv : a'.va = a.va) :
-    ∀ {B : List String} {k : Cont}, (∀ x ∈ B, a'.locals x = a.locals x) →
-      (∀ b ∈ k.scopes, SlotBlock a b → SlotBlock a' b) → GoodKAt fl vo P a B k → GoodKAt fl vo P a' B k
-  | _, .stop, _, _, h => h
-  | _, .seq _ k, hl, hs, h => ⟨fun s hs => (h.1 s hs).congr hb hf, GoodKAt.congr hb hf hv (k := k) hl hs h.2⟩
-  | _, .loopWhile _ _ k, hl, hs, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl hs h.2⟩
-  | _, .initRest _ _ _ k, hl, hs, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
+    ∀ {B : List String} {k : Cont}, (∀ x ∈ B, a'.locals x = a.locals x) → GoodKAt fl vo P a B k → GoodKAt fl vo P a' B k
+  | _, .stop, _, h => h
+  | _, .seq _ k, hl, h => ⟨fun s hs => (h.1 s hs).congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
+  | _, .loopWhile _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
+  | _, .initRest _ _ _ k, hl, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
     ⟨fun st hs => (h₁ st hs).congr hb, ⟨x, lv, hx, (hl x hx).trans hxb,
-      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf hv (k := k) hl hs h₃⟩
-  | _, .initSlots _ _ _ k, hl, hs, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
+      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf hv (k := k) hl h₃⟩
+  | _, .initSlots _ _ _ k, hl, ⟨h₁, ⟨x, lv, hx, hxb, hlv, hty⟩, h₃⟩ =>
     ⟨fun sl hs => (h₁ sl hs).congr hb, ⟨x, lv, hx, (hl x hx).trans hxb,
-      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf hv (k := k) hl hs h₃⟩
-  | _, .endBlock bs k, hl, hs, ⟨xs, B', he, hxs, hk⟩ => by
+      by unfold Act.localVar at *; rw [hb]; exact hlv, hty⟩, GoodKAt.congr hb hf hv (k := k) hl h₃⟩
+  | _, .endBlock bs k, hl, ⟨xs, B', he, hxs, hk⟩ => by
     subst he
     exact ⟨xs, B', rfl, fun x hx => by rw [hl x (List.mem_append_left _ hx)]; exact hxs x hx,
       hk.imp (fun ⟨h₁, h₂, h₃, h₄⟩ => ⟨h₁, by rw [hb]; exact h₂, h₃, fun b hb' => by
-          rcases h₄ b hb' with ⟨x, hx, he⟩ | hva | hsl
+          rcases h₄ b hb' with ⟨x, hx, he⟩ | hva
           · exact .inl ⟨x, hx, by rw [hl x (List.mem_append_left _ hx)]; exact he⟩
-          · exact .inr (.inl (by unfold vaBlocks at *; rw [hv]; exact hva))
-          · exact .inr (.inr (hs b (List.mem_append_left _ hb') hsl))⟩)
-        (GoodKAt.congr hb hf hv (k := k) (fun x hx => hl x (List.mem_append_right _ hx))
-          (fun b hb' => hs b (List.mem_append_right _ hb')))⟩
-  | _, .loopDo _ _ k, hl, hs, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl hs h.2⟩
-  | _, .loopFor _ _ _ _ k, hl, hs, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl hs h.2⟩
-  | _, .endSwitch k, hl, hs, h => GoodKAt.congr hb hf hv (k := k) hl hs h
-  | _, .stmtExpr _ _ _ _ _ k, hl, hs, ⟨h₁, h₂, h₃, h₄, h₅, hk⟩ =>
-    ⟨h₁, h₂, h₃, h₄, h₅, GoodKAt.congr hb hf hv (k := k) hl (fun b hb' => hs b (by subst h₁; exact hb')) hk⟩
+          · exact .inr (by unfold vaBlocks at *; rw [hv]; exact hva)⟩)
+        (GoodKAt.congr hb hf hv (k := k) (fun x hx => hl x (List.mem_append_right _ hx)))⟩
+  | _, .loopDo _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
+  | _, .loopFor _ _ _ _ k, hl, h => ⟨h.1.congr hb hf, GoodKAt.congr hb hf hv (k := k) hl h.2⟩
+  | _, .endSwitch k, hl, h => GoodKAt.congr hb hf hv (k := k) hl h
+  | _, .stmtExpr _ _ _ _ _ k, hl, ⟨h₁, h₂, h₃, h₄, h₅, hk⟩ => ⟨h₁, h₂, h₃, h₄, h₅, GoodKAt.congr hb hf hv (k := k) hl hk⟩
 
 theorem GoodCAt.congr {a' : Act} {c : ExprCont} (hb : a'.body = a.body) (hf : a'.fn = a.fn)
     (hu : a'.unit = a.unit) (hl : ∀ x ∈ B, a'.locals x = a.locals x) (hr : a'.resDest = a.resDest) (h : GoodCAt fl vo L P a B c) :

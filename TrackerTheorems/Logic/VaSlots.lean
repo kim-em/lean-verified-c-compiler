@@ -36,7 +36,7 @@ open VerifiedCC.C VerifiedCC.C.Mem
   unfold Mem.setAt; split <;> rfl
 @[simp] theorem setLive_va (m : Mem) (b off x) : (m.setLive b off x).vaSlots = m.vaSlots := rfl
 @[simp] theorem asmKill_va (rs) (m : Mem) : (asmKill rs m).vaSlots = m.vaSlots := rfl
-@[simp] theorem bindExt_va (m : Mem) (s h t k) : (m.bindExt s h t k).vaSlots = m.vaSlots := rfl
+@[simp] theorem recordExt_va (m : Mem) (s h c) : (m.recordExt s h c).vaSlots = m.vaSlots := rfl
 @[simp] theorem recordRet_va (m : Mem) : m.recordRet.vaSlots = m.vaSlots := rfl
 
 end VerifiedCC.Logic.VaSlots
@@ -238,7 +238,7 @@ theorem RedStar.va {X r m r' m'} (h : RedStar X r m r' m') : m'.vaSlots = m.vaSl
 
 theorem ToAbi.va {T cs es m t v m' a} (h : ToAbi T cs es m t v m' a) : m'.vaSlots = m.vaSlots := by
   induction h <;> va_close
-theorem VolAbi.va {T m t v m' a} (h : VolAbi T m t v m' a) : m'.vaSlots = m.vaSlots := by
+theorem VolAbi.va {T es m t v m' a} (h : VolAbi T es m t v m' a) : m'.vaSlots = m.vaSlots := by
   induction h <;> va_close [ToAbi.va]
 theorem ToAbiList.va {T cs es m vs m' as} (h : ToAbiList T cs es m vs m' as) : m'.vaSlots = m.vaSlots := by
   induction h <;> va_close [ToAbi.va]

@@ -58,6 +58,16 @@ keeping the memory. -/
 def Ent (L : C.Linked) (a : C.Act) (h : C.RExpr) (m : C.Mem) (P : C.RExpr → Prop) : Prop :=
   Wrongs L a h m ∨ ∃ h', RStar L a h m h' m ∧ P h'
 
+/-- An integer kind read through `intKindIn` at a type the lowering
+has a scalar type for (`styOf?`, which has no enumerated arm yet) is
+the type's own: the type is `.int k`. -/
+theorem int_of_intKindIn_sty {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {t : CType} {k : IntKind}
+    {fl : Bool} {s : Sty} (hk : C.intKindIn es t = some k) (hs : styOf? T t fl = some s) : t = .int k := by
+  cases t with
+  | int k' => simp only [C.intKindIn, Option.some.injEq] at hk; rw [hk]
+  | enum e => cases fl <;> simp [styOf?] at hs
+  | _ => simp [C.intKindIn] at hk
+
 theorem Ent.pre {k k₁ : C.RExpr} {P : C.RExpr → Prop} (hs : RStar L a k m k₁ m) :
     Ent L a k₁ m P → Ent L a k m P
   | .inl hw => .inl (hw.pre hs)
@@ -175,7 +185,7 @@ theorem enter_incDec {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums a.uni
     exact .inr ⟨_, .refl, .incDec hty hv hacc (loadAt_readKind hacc hl) hq hra hn₀ .s₁ hmC⟩
   · have hns : C.NodeInSlice L.target (L.enums a.unit) (.incDec pre inc lv ak ct fe) ty := by
       rw [hT]
-      exact ⟨hv, by rw [hacc]; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩
+      exact ⟨hv, by rw [hacc]; rfl, .inl ⟨by rw [kindR_arith hty.kind]; rfl, ⟨_, by rw [hty.hl]; rfl⟩, ⟨_, hty.hct⟩⟩⟩
     have hacc₀ := hacc
     rw [← hT] at hacc₀
     refine Wrongs.of_ub_or fun hu => ?_
@@ -230,7 +240,7 @@ theorem enter_ptrCompound {es : Array LeanCFrontend.Ast.EnumInfo} (hE : L.enums 
     obtain ⟨b, off, x, rfl, hl⟩ := load_inv hq hsC
     by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, C.MemberRepr m b off lv, C.touchKindAt m b off .ptr lv⟩ f₂
     · exact .inr ⟨_, .refl, .ptrCompound hv hacc hnc hl hq hra hn₀
-        (ptrCompound_start (a := a') (al := al) (x := x) (m₁ := mL'.withExt m.extDefs) hx hye hek hf) hmC
+        (ptrCompound_start (a := a') (al := al) (x := x) (m₁ := mL'.withExt m.extCalls) hx hye hek hf) hmC
         ⟨cx, rfl⟩ hxr (by omega)⟩
     · exact .inl (Wrongs.of_redWrong (ptrCompound_conflict hT rfl hv hacc hl hnc))
   · have hacc₀ := hacc
@@ -416,6 +426,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     replace hty := hty.1
     replace h₁ := styOf?_unflag h₁ (fun _ h => by cases h)
     replace h₂ := styOf?_unflag h₂ (fun _ h => by cases h)
+    replace hkl := int_of_intKindIn_sty hkl h₁
     have hconv : Typed.compoundConv tc fc = true := hty.2.1
     have hnbl : kl ≠ .bool := ne_bool_ofAt hty.1.1.1.1.1.2 hty.2.2 hkl
     have hnbc : kc ≠ .bool := ne_bool_arithAt hty.1.1.1.1.1.1.1 hkc
@@ -446,6 +457,7 @@ theorem own_enter {fl : Bool} {vo : Bool} {h : C.RExpr} {n₀ c₀ r₀ n₀' mL
     replace hty := hty.1
     replace h₁ := styOf?_unflag h₁ (fun _ h => by cases h)
     replace h₂ := styOf?_unflag h₂ (fun _ h => by cases h)
+    replace hkl := int_of_intKindIn_sty hkl h₁
     have hnbl : kl ≠ .bool := ne_bool_ofAt hty.1.1.2 hty.2.2 hkl
     have hnbc : kc ≠ .bool := ne_bool_arithAt hty.1.1.1.1 hkc
     rw [hXT] at h₁ h₂ hal

@@ -80,7 +80,7 @@ theorem setBytes_append (blk : C.Block) (off : Nat) (bs cs : List C.AByte) :
 
 theorem memEq_update {mC mL : C.Mem} (h : MemEq mC mL) (b : C.BlockId) (blk : C.Block) :
     MemEq (mC.update b blk) (mL.update b blk) := by
-  show (mC.update b blk).withExt mL.extDefs = mL.update b blk
+  show (mC.update b blk).withExt mL.extCalls = mL.update b blk
   rw [update_ext, h]
 
 /-- **The lowered zero** of `wd` bytes is stored as `wd` zero bytes. -/

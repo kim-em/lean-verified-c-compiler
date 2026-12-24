@@ -335,7 +335,7 @@ theorem memP_load : memP.Load .ptr 8 (.blk 0 0 .whole) 0 0 memP (.ptr (.blk 1 0 
 theorem memP_loadV : memP.LoadV .ptr 8 (.blk 0 0 .whole) 0 0 memP (.ptr (.blk 1 0 .whole)) :=
   .ofLoad memP_load (by simp)
 
-theorem memP_volAbi : VolAbi T memP vptrTy.ty (.ptr (.blk 1 0 .whole)) memP (.mk 64 32) :=
+theorem memP_volAbi {es : Array LeanCFrontend.Ast.EnumInfo} : VolAbi T es memP vptrTy.ty (.ptr (.blk 1 0 .whole)) memP (.mk 64 32) :=
   .ptr (show memP.LivePtr (.blk 1 0 .whole) from ⟨_, rfl, rfl⟩) (.blk (.known rfl rfl rfl)) rfl
 
 /-- **`p++` reads the pointer and writes it advanced by one element,**
@@ -1506,7 +1506,7 @@ theorem memR_load : memR.Load .ptr 8 (.blk 0 0 .whole) 0 0 memR (.ptr (.blk 1 0 
 theorem memR_loadV : memR.LoadV .ptr 8 (.blk 0 0 .whole) 0 0 memR (.ptr (.blk 1 0 .whole)) :=
   .ofLoad memR_load (by simp)
 
-theorem memR_volAbi : VolAbi T memR vptrTy.ty (.ptr (.blk 1 0 .whole)) memR (.mk 64 32) :=
+theorem memR_volAbi {es : Array LeanCFrontend.Ast.EnumInfo} : VolAbi T es memR vptrTy.ty (.ptr (.blk 1 0 .whole)) memR (.mk 64 32) :=
   .ptr (show memR.LivePtr (.blk 1 0 .whole) from ⟨_, rfl, rfl⟩) (.blk (.known rfl rfl rfl)) rfl
 
 /-- `p`'s bytes after an update: those of a pointer to `x`'s row at `o`. -/

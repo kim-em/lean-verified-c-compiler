@@ -67,11 +67,11 @@ theorem lt : ∀ b ∈ [bB, bL, bP], b < M.next := fun b hb => Nat.lt_of_lt_of_l
 
 theorem storeMem {c : BlockId} (hc : c ∈ [bB, bL, bP]) (n : Nat) (v : Int) :
     PIn L E u bB bL bP m₁ (VerifiedCC.Logic.storeMem M c n v) :=
-  ⟨h.gf.storeMem hc n v, h.ok.storeMem ((h.gc he).privF hc) n v, h.ext.of_ext storeMem_extDefs'⟩
+  ⟨h.gf.storeMem hc n v, h.ok.storeMem ((h.gc he).privF hc) n v, h.ext.of_ext storeMem_extCalls'⟩
 
 theorem setMem {c : BlockId} (hc : c ∈ [bB, bL, bP]) (off : Nat) (bs : List AByte) :
     PIn L E u bB bL bP m₁ (VerifiedCC.Logic.setMem M c off bs) :=
-  ⟨h.gf.setMem hc off bs, h.ok.setMem ((h.gc he).privF hc) off bs, h.ext.of_ext setMem_extDefs⟩
+  ⟨h.gf.setMem hc off bs, h.ok.setMem ((h.gc he).privF hc) off bs, h.ext.of_ext setMem_extCalls⟩
 
 theorem keeps (hk : Keeps M M') (hok : MemOK M') : PIn L E u bB bL bP m₁ M' :=
   ⟨h.gf.trans (GF.of_keeps hk (h.lt he)), hok, h.ext.of_ext hk.ext⟩
@@ -294,7 +294,7 @@ theorem reach_pr {P : List Event → Prop} {W Q : State × List Event → Prop} 
     rw [List.append_assoc]
     have hPb := hP _ (hpre' ▸ (WritesPre.done hw').append _)
     refine only_discardV.reach hPb (reach_of_rule (fun h => exec_nullWhile h) hPb ?_)
-    refine ih _ _ _ ⟨hM₂.gf.bindExt _ _ _ _, hM₂.ok.bindExt _ _ _ _, ExtInv.bindExt rfl hx⟩ ?_ (by omega) ?_ hpre' hw'
+    refine ih _ _ _ ⟨hM₂.gf.recordExt _ _ _, hM₂.ok.recordExt _ _ _, ExtInv.recordExt rfl hx⟩ ?_ (by omega) ?_ hpre' hw'
     · show cellVal (VerifiedCC.Logic.storeMem M bL 4 _) bL 4 true 4 = _
       rw [cellVal_storeMem' (hP'.gc he).len]
       show some (wrapInt true 4 (convInt L.target .int (j : Int))) = _
@@ -304,13 +304,13 @@ theorem reach_pr {P : List Event → Prop} {W Q : State × List Event → Prop} 
       rw [cellValAt_storeMem_ne hne.1]; exact hby i (by omega)
 end
 
-theorem freeAll_extDefs : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extDefs = m.extDefs
+theorem freeAll_extCalls : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extCalls = m.extCalls
   | _, [] => rfl
   | m, b :: bs => by
     simp only [Mem.freeAll]
     split
-    · rw [freeAll_extDefs]; rfl
-    · exact freeAll_extDefs m bs
+    · rw [freeAll_extCalls]; rfl
+    · exact freeAll_extCalls m bs
 
 section
 variable {L : Linked} {E : EnvSpec} {u bB bL bP bc bn bp : Nat}
@@ -344,7 +344,7 @@ theorem pu_spec (hL : DLink L E u bB bL bP bc bn bp) {P : List Event → Prop} {
     ⟨hgc.gf hgf₀, hdb.gf hgc hok.fresh hgf₀, hok₁.fresh,
       fun b hb => Nat.lt_of_lt_of_le (hlt b hb) (by rw [pu_entry_next]; bomega)⟩
   have hP₁ : PIn L E u bB bL bP (puEntry L u m v) (puEntry L u m v) :=
-    ⟨GF.refl _, hok₁, hext.of_ext (pu_entry_extDefs _)⟩
+    ⟨GF.refl _, hok₁, hext.of_ext (pu_entry_extCalls _)⟩
   have hP₀ : P log := by simpa using hP [] ⟨[], decimal v, [], rfl, .nil, .inl rfl⟩
   have hv₁ := pu_cell (L := L) (u := u) (m := m) (v := (v : Int)) (by omega) (by exact_mod_cast hv)
   -- `len = 0;` and `pending = v;`
@@ -383,7 +383,7 @@ theorem pu_spec (hL : DLink L E u bB bL bP bc bn bp) {P : List Event → Prop} {
     rw [hP₂'.gf.old m.next (by rw [pu_entry_next]; bomega) (by have := hlt bB (by simp); bomega)
       (by have := hlt bL (by simp); bomega) (by have := hlt bP (by simp); bomega), hbv]
   refine hk evs _ hw ((hgf₀.trans hP₂'.gf).freeAll hlt (Nat.le_refl _)) (hP₂'.ok.freeAll_one hbv' halv) ?_
-  exact hP₂'.ext.of_ext (freeAll_extDefs _ _)
+  exact hP₂'.ext.of_ext (freeAll_extCalls _ _)
 end
 
 end TrackerTheorems.Digits

@@ -72,9 +72,9 @@ theorem memOK_tblMem {n : Nat} (hok : MemOK m) (h : ArrBlk bt n m) : ∀ j, MemO
   | 0 => hok
   | j + 1 => (memOK_tblMem hok h j).setMem ((h.tblMem j).shared) _ _
 
-theorem tblMem_extDefs : ∀ j, (tblMem bt m j).extDefs = m.extDefs
+theorem tblMem_extCalls : ∀ j, (tblMem bt m j).extCalls = m.extCalls
   | 0 => rfl
-  | j + 1 => by rw [tblMem, setMem_extDefs, tblMem_extDefs j]
+  | j + 1 => by rw [tblMem, setMem_extCalls, tblMem_extCalls j]
 
 /-- A value in range is stored as itself. -/
 theorem wrapInt_unsigned {n : Nat} {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ (8 * n)) : wrapInt false n x = x := by

@@ -137,17 +137,17 @@ def CallsExternal (m : Mem) (r : RExpr) : Prop :=
 /-- **A call to the environment** (`CallStep.external`) with integer
 arguments: its event, and the environment has control, the memory
 changed only by the resolution of the shared bytes' dead fragments
-(`Mem.RevealShared`) and the definition the call binds; or, where no
+(`Mem.RevealShared`) and the record of the call; or, where no
 resolution exists, the placement refusal (`CallStep.placeRefused`). -/
 theorem callStep_external {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {c : ExprCont} {k : Cont}
     {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
     (hx : CallsExternal m r) (hcl : m.EnvClosed) (hs : CallStep L E log r c k a stk m l s) :
-    (l = none ∧ s = .refused) ∨ ∃ fn args fty gen ty kids e' p vs fps sym abis sp h t knr m₃,
+    (l = none ∧ s = .refused) ∨ ∃ fn args fty gen ty kids e' p vs fps sym abis sp h m₃,
       Plug r (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' ∧
       valsOf kids = some (.ptr p :: vs, fps) ∧
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m abis ∧
       m.RevealShared m₃ ∧
-      l = some (.extCall sym abis sp) ∧ s = .wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView := by
+      l = some (.extCall sym abis sp) ∧ s = .wait (.pending sym abis [] fty.ret e' c k a :: stk) (m₃.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩).pushView := by
   cases hs with
   | internal hp hv _ hn hb _ hk =>
     obtain ⟨⟨sym, hk'⟩, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
@@ -165,7 +165,7 @@ theorem callStep_external {L : Linked} {E : EnvSpec} {log : List Event} {r : REx
     obtain ⟨-, hvs, hints, -⟩ := hx _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨_, hn⟩ hb
     have e₁ := toAbiList_ints hints hta; subst e₁
     have e₂ := exposeClosure_ints hvs hcl hcl'; subst e₂
-    exact .inr ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, hta, hrs, rfl, rfl⟩
+    exact .inr ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hp, hv, hta, hrs, rfl, rfl⟩
   | placeRefused => exact .inl ⟨rfl, rfl⟩
 
 /-- `putchar`'s result as an `int`: the memory unchanged, the value the

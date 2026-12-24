@@ -1886,13 +1886,14 @@ format has no rule). -/
       ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ →
       Red X (.op (.ptrCompoundAssign l i sz sub) ty [.loc p f₁, .val (.int n) f₂]) m
         (.val (.ptr q') (f₁ ++ f₂ ++ [⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩, ⟨true, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩])) m₂
-  /-- `++`/`--` on an integer lvalue (C11 6.5.2.4, 6.5.3.1): computed in
-  `k` on the promoted value and converted back; a prefix operator's
+  /-- `++`/`--` on an integer lvalue, or an enumerated one as its
+  compatible integer type (`intKindIn`, C17 6.7.2.2p4) (C11 6.5.2.4,
+  6.5.3.1): computed in `k` on the promoted value and converted back; a prefix operator's
   value is the new value, a postfix one's the old (6.5.2.4p2). The update
   is unsequenced with the side effects of the lvalue operand
   (`WriteClash`: `a[a[0]++]++`, 6.5p2). -/
   | incDec {pre inc l k ct fe ty p fp m c al b off m₁ x kl kc s w r m₂} : l.ty.quals.volatile = false →
-      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → l.ty.ty = .int kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
+      accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (c, al) → intKindIn (X.L.enums X.act.unit) l.ty.ty = some kl → ct.ty = .int kc → arithIntOf k = some (s, w) →
       m.LoadV c al p b off m₁ (.int x) → intArith (if inc then .add else .sub) s w (convInt X.L.target kc x) 1 = some r →
       m₁.Store c al p (.int (convInt X.L.target kl r)) b off m₂ → ¬ WriteClash fp ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
       Red X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
@@ -2312,7 +2313,9 @@ format has no rule). -/
   bits, a choice, docs/C-SEMANTICS.md; or `toBool` for a `_Bool` `l`)
   and stored; `p` has a pointer to an object type (GNU's arithmetic on a
   function pointer has no rule, whatever the value's provenance, as
-  `NodeInSlice` has it). The value is the stored value;
+  `NodeInSlice` has it), and `l` has an integer type, not an enumerated
+  one (GCC rejects `e += p` for an enumerated `e`, even with
+  `-fpermissive`). The value is the stored value;
   `l` is read once, and that read takes part in the conflict check, as
   for `compound` (`CompoundNoConflict`: a write in `p` that a call
   settled comes before the read, `i += g(i = 1)`). -/
@@ -2321,7 +2324,7 @@ format has no rule). -/
       m.LoadV c al p b off m₁ (.int x) → m₁.PtrAdd (m₁.norm q) (x * sz) q' →
       Conv X.L.target (X.L.prog X.act.unit) (m₁.commitAdd q (x * sz)) fc r.ty.ty l.ty.ty (.ptr q') m₂ z →
       m₂.Store c al p z b off m₃ → ¬ WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩ →
-      (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) →
+      (∀ q₀ f, r.ty.ty = .pointer q₀ → q₀.ty ≠ .function f) → (∃ k, l.ty.ty = .int k) →
       Red X (.op (.intPtrAddAssign l r sz fc) ty [.loc p f₁, .val (.ptr q) f₂]) m
         (.val z (f₁ ++ f₂ ++ [⟨false, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩, ⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₃
   /-- The lvalue conversion of a non-volatile `nullptr_t` object (C23
@@ -3028,10 +3031,10 @@ def NodeInSlice (T : Target) (es : Array EnumInfo) : ExprNode → QualType → P
       l.ty.quals.volatile = false ∧ (accessOf T es l.ty).isSome
   | .compoundAssign o k l _ ct tc fc _, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T es l.ty).isSome ∧ (((arithIntOf k).isSome ∧
-        (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltCompoundInSlice T es o k l.ty.ty ct.ty tc fc)
+        (∃ kl, intKindIn es l.ty.ty = some kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltCompoundInSlice T es o k l.ty.ty ct.ty tc fc)
   | .incDec _ _ l k ct _, _ =>
       l.ty.quals.volatile = false ∧ (accessOf T es l.ty).isSome ∧ (((arithIntOf k).isSome ∧
-        (∃ kl, l.ty.ty = .int kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltIncDecInSlice T k l.ty.ty ct.ty)
+        (∃ kl, intKindIn es l.ty.ty = some kl) ∧ ∃ kc, ct.ty = .int kc) ∨ FltIncDecInSlice T k l.ty.ty ct.ty)
   -- GNU `i += p` on a non-volatile integer object and a pointer to an
   -- object (`Red.intPtrAdd`). GNU's arithmetic on a function pointer (as
   -- if of size 1, `i += &g`) has no rule: outside the slice, stuck.

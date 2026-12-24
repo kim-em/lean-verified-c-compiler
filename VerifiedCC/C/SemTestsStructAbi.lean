@@ -155,8 +155,8 @@ def wComp : Composite :=
 def cs2 : Array Composite := cs ++ #[bcComp, ubComp, vsComp, aComp, bComp, mdComp, ldComp, eComp, wComp]
 
 /-- A complete enum table whose entry 0 is `enum E { A }`, compatible with
-`unsigned int`: the enumerated members below are refused although their
-type is complete. -/
+`unsigned int`: since E2a the enumerated members below have that type's
+access (`chunkOf`). -/
 def esE : Array EnumInfo :=
   #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
 
@@ -1097,18 +1097,16 @@ theorem agg_node_vol_member (bs : List AByte) :
 
 def eCall : Ast.Expr := .mk (.var (.local "f")) (.mk (.composite 11) {} none) .rvalue default
 
-/-- `f().e`, for `struct e { enum E e; char c; }`: with a value, no node
-on structure values (no rule selects an enumerated member, outside the
-domain); with the missing value of a call, one, so undefined (C17
-6.9.1p12) before the member's type matters. -/
+/-- `f().e`, for `struct e { enum E e; char c; }`: since E2a an
+enumerated member of a complete entry wider than a byte has its
+compatible type's access (`chunkOf`), so with a value the node is on
+structure values (`Red.memberVal` reads it); with the missing value of a
+call it is too, so undefined (C17 6.9.1p12) before the member's type
+matters. -/
 theorem agg_node_enum_member (bs : List AByte) :
-    ¬ AggNodeIn T cs2 esE (.member eCall 11 0) (.mk (.enum 0) {} none) [.val (.agg bs) []] ∧
-      AggNodeIn T cs2 esE (.member eCall 11 0) (.mk (.enum 0) {} none) [.val .void []] := by
-  refine ⟨?_, ⟨rfl, _, rfl, .inr ⟨[], by simp⟩⟩⟩
-  rintro ⟨-, mb, hm, ⟨-, hacc | ⟨⟨_, hc⟩, -⟩⟩ | ⟨_, hk⟩⟩
-  · cases hm; cases hacc
-  · cases hm; cases hc
-  · simp at hk
+    AggNodeIn T cs2 esE (.member eCall 11 0) (.mk (.enum 0) {} none) [.val (.agg bs) []] ∧
+      AggNodeIn T cs2 esE (.member eCall 11 0) (.mk (.enum 0) {} none) [.val .void []] :=
+  ⟨⟨rfl, _, rfl, .inl ⟨rfl, .inl rfl⟩⟩, ⟨rfl, _, rfl, .inr ⟨[], by simp⟩⟩⟩
 
 def aTy : QualType := .mk (.composite 7) {} none
 def bTy : QualType := .mk (.composite 8) {} none
@@ -1863,7 +1861,7 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
     (hcl : m.ExposeClosure [.agg zeros4] m₂) (hrs : m₂.RevealShared m₃)
     (hrm : retInMem L2u.target (L2u.comps a.unit) (L2u.enums a.unit) fty.ret.ty = false) :
     CallStep L2u E log e c k a stk m (some (.extCall sym [.agg (List.replicate 4 0)] 0))
-      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView) :=
+      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₃.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), [.agg zeros4]⟩).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) (by rw [ha, hargs]; exact hpre)
     (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl hrs hrm
 

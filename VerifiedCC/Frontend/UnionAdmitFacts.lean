@@ -444,7 +444,7 @@ theorem desig?_memberRepr {size : QualType → Option Nat} {addr ws : List Strin
 theorem chunkOf_isCplx {T : Target} {es : Array EnumInfo} {t : CType} {c : C.Chunk} (h : C.chunkOf T es t = some c) :
     c.isCplx = true ↔ ∃ k, t = .complex k := by
   unfold C.chunkOf at h
-  split at h <;> (try split at h) <;>
+  split at h <;> (try split at h) <;> (try split at h) <;>
     first
       | (simp only [Option.some.injEq] at h; subst h; simp [C.Chunk.isCplx])
       | (cases h)

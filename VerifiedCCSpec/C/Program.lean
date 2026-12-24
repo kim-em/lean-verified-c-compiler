@@ -898,7 +898,7 @@ structure InitMem (L : Linked) (m : Mem) : Prop where
   ambRepId : ∀ i, m.ambRep i = i
   ambNext : m.ambNext = 0
   constraints : m.constraints = []
-  extDefs : ∀ f, m.extDefs f = none
+  extCalls : ∀ f, m.extCalls f = none
   /-- No return to the environment yet, so no snapshot mask (`Mem.retMasks`, #699). -/
   retMasks : m.retMasks = []
   /-- Control is the environment's from the start, with nothing pending,
