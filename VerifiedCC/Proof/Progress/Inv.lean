@@ -403,11 +403,9 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   -- A volatile object's initialisation at `vol := true` (`Step.initVol`,
   -- `Step.initVolUB`), not of a complex type, whose initialisation by a
   -- value has no rule; none at `vol := false`. The intake refuses a
-  -- volatile complex object: `Typed.initStep`'s `.store`
-  -- (VerifiedCCSpec/Frontend/Typed.lean:773) asks a slice type at the
-  -- flag or a floating one, and `Slice.CType.sliceV?`
-  -- (VerifiedCCSpec/Frontend/Slice.lean:573) has no complex type
-  -- (`sliceAtFlt_notCplx`). At every flag, the initialised subobject is
+  -- volatile complex object: `Typed.initStep`'s `.store` case asks a
+  -- slice type at the flag or a floating one, and `Slice.CType.sliceV?`
+  -- has no complex type (`sliceAtFlt_notCplx`). At every flag, the initialised subobject is
   -- one of an automatic object of the activation in scope (`x ∈ B`), at
   -- a path (`subobject`) from its declared type.
   | .init b off ty => (accessOf L.target (L.enums a.unit) ty).isSome ∧

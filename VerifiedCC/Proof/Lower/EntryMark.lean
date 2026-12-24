@@ -78,8 +78,8 @@ end
 
 The statements before the body are initialisations (`entryInits_init`):
 they add no label of the lowering (`labs`, `nlabels`), so `C.volEntry`
-has the body's. (When executed they do write memory and make volatile
-events.) The typing's labels, block variables and jumps are
+has the body's. (A successful `Step.initVol` writes memory and emits a
+volatile event.) The typing's labels, block variables and jumps are
 `Progress.labelNames_volEntry` and the rest. -/
 
 /-- The statements of `C.volEntry` before the body are initialisations. -/

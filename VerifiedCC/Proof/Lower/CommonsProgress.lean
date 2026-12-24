@@ -9,14 +9,17 @@ import VerifiedCC.Proof.Progress.Main
 # Progress at the linked source the statements read (`srcAt`)
 
 Lane A's progress (`C.progress`) is stated of any linked units with the
-facts of `UnitsAt fl`: their target, and per unit `TypedAt fl`, `Scoped`
-the incoming parameter types (their floating types only at
-`fl = true`), which `IncomingOK` gives unconditionally;
-`unitsAt_srcAt` is the instance at `true` (and `vol := false`). The
-commons' rewrites of `srcAt` keep each: `typed_rewriteProg` and
-`scoped_rewriteProg` (`CommonsIntake.lean`), and `IncomingOK` reads
-only the functions, which the rewrites keep. So `unitsAt_srcAt`: the units as the link resolves
-them have the facts when the units as elaborated do.
+facts of `UnitsAt fl vo`: their target, and per unit
+`Typed.checkAt fl P false vo`, `Scoped`, the incoming parameter types
+(their floating types only at `fl = true`, and up to `CType.erase`),
+which `IncomingOK` gives unconditionally, `C.NoSret`, and the result
+facts of the definitions returning their result in memory (`MemResOK`,
+vacuous under `C.NoSret`, `memRes_of_noSret`). `unitsAt_srcAt` is the
+instance at `fl = true` and `vo = true`. The commons' rewrites of
+`srcAt` keep each: `typed_rewriteProg` and `scoped_rewriteProg`
+(`CommonsIntake.lean`), and `IncomingOK` and `C.NoSret` read only the
+functions, which the rewrites keep. So `unitsAt_srcAt`: the units as the
+link resolves them have the facts when the units as elaborated do.
 -/
 
 namespace VerifiedCC.Proof.Lower

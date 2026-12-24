@@ -10,17 +10,24 @@ import VerifiedCC.Proof.Progress.Unit
 A function with a volatile parameter is entered at `C.volEntry`
 (`C.CallStep.internalVol`, `C.CallStep.internalVa`, `C.Step.callInVol`):
 the volatile parameters' initialisations from their bindings
-(`C.paramRead`), then the body. The facts of the entry statement that
-the invariants of a function's statement (`GoodSAt`, `JInv`) read:
+(`C.paramRead`), then the body. Its facts:
 
 - it is typed at `vol := true` when the function is (`volEntry_typed`);
 - its initialisations declare, label and jump to nothing, so its block
   variables, `goto` targets, labels, `case` ranges and jumps are the
-  body's (`blockVars_volEntry` and the rest), and it references the
-  body's symbols (`stmtRefs_volEntry`);
-- it uses only locals in the parameters' scope (`scS_volEntry`).
+  body's (`blockVars_volEntry` and the rest), and it references only
+  the body's symbols (`stmtRefs_volEntry`);
+- its initialisations name only parameters, so it is scoped in the
+  parameters whenever the body is (`scS_volEntry`), the body's own
+  block-scope locals staying in their blocks' scope.
 
-`entryS` is the statement a definition is entered at, either way.
+`entryS` is the statement a definition is entered at, either way, and
+`entryS_facts` collects what its statement invariant reads. `GoodSAt`
+(`enter_fun`) reads the typing, the scoping, the block variables, the
+references (at the unit's level, `usedSyms`) and the `goto` targets,
+which it checks against the labels of the original body. `JInv.step_gr`
+reads the jumps (`fun_jumpsE`, `fun_jumpsV`, from `jumps_volEntry`). The
+`case` ranges and the lowering's labels are for Lower's `entryStmt_succ`.
 
 Owner: lane A.
 -/
@@ -145,8 +152,9 @@ theorem scSL_inits {B : List String} {s : Stmt} :
     obtain ⟨h₁, h₂⟩ := hx x (by simp)
     rw [List.cons_append, scSL, h₁, h₂, List.nil_append, scSL_inits xs (fun y hy => hx y (by simp [hy])) h]; rfl
 
-/-- **`C.volEntry` uses only locals in the parameters' scope** when the
-body does: its initialisations name the parameters. -/
+/-- **`C.volEntry` is scoped in the parameters when the body is**: its
+generated initialisations name only parameters, and the body keeps its
+own scoping (its block-scope locals in their blocks). -/
 theorem scS_volEntry {body : FunctionBody} (h : scS (pnames body) body.body = true) :
     scS (pnames body) (volEntry body) = true := by
   rw [volEntry_block]
@@ -275,8 +283,9 @@ theorem volEntry_typed {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl :
 statement invariant reads: typed as the body is (at `vol := false` a
 typed function has no volatile parameter, `Typed.func_noVolParamAt`, so
 its entry is its body), scoped in the parameters, with the body's block
-variables, `goto` targets, labels and jumps, and referencing what the
-body does. -/
+variables, `goto` targets, labels and jumps, and referencing only
+symbols the unit uses (`usedSyms P`; `stmtRefs_volEntry` gives the
+inclusion in the body's own references). -/
 theorem entryS_facts {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
     (facts : DefFactsAt fl vo P d body) :
     Typed.stmt { P, vars := body.params.toList.map (·.var) ++ body.locals.toList } d.type.ret (entryS body) fl false vo = true ∧

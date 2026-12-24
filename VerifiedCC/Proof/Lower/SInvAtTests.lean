@@ -110,20 +110,29 @@ example {vo : Bool} {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C
 example {vo : Bool} : Progress.GoodSAt true vo dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
   cases vo <;> (unfold Progress.GoodSAt; decide +kernel)
 
-/-- **Entering a function of `dblUnit` at `vol := true`**: its entry
-statement (`entryS`) has `SInvAt true true` (`enter_fun`, generic in `vo`
-since c-2a-iii-2b-1, through `UnitsAt true true`). -/
+/-- **Entering a function of `dblUnit` at `vol := true`**: the start of
+its body has `SInvAt true true` (`enter_fun`, generic in `vo` since
+c-2a-iii-2b-1, through `UnitsAt true true`, at the entry statement
+`entryS`, which is the body itself: `f` has no volatile parameter). -/
 example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : (srcL [dblUnit]).funDefIn u sym = some (d, body)) {m m' : C.Mem} {stk : List C.Frame}
     {vs : List C.Val} {a' : C.Act} {bs : List C.BlockId}
     (hm : Progress.MemOKAt true true (srcL [dblUnit]) m [] stk)
     (hb : C.BindParams (srcL [dblUnit]) (C.Act.start u d body) m body.params.toList vs a' m' bs) :
-    Progress.SInvAt true true (srcL [dblUnit]) (.stmt (Progress.entryS body) (.endBlock bs .stop) a' stk m') := by
+    Progress.SInvAt true true (srcL [dblUnit]) (.stmt body.body (.endBlock bs .stop) a' stk m') := by
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
   obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
   have hns := (dblUnit_unitsAt (vo := true)).noSret P (List.mem_of_getElem? hP) _ hd _ hbd
   rw [← (dblUnit_unitsAt (vo := true)).target, ← CStep.comps_of_unit hP] at hns
-  exact Progress.enter_fun dblUnit_unitsAt hdef hm hb hns
+  have hnv : C.hasVolParam body = false := by
+    have hPm := List.mem_of_getElem? hP
+    simp only [List.mem_singleton] at hPm; subst hPm
+    have hd' : d = dblFn := by simpa [dblUnit] using hd
+    subst hd'
+    simp only [dblFn, Option.some.injEq] at hbd; subst hbd
+    rfl
+  have := Progress.enter_fun dblUnit_unitsAt hdef hm hb hns
+  rwa [Progress.entryS_of_noVol hnv] at this
 
 /-- **The body of any activation of `dblUnit`** has the statement facts at
 `vol := true` (`body_good`, which a `goto` needs). -/

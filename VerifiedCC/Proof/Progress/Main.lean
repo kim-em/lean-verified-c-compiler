@@ -31,9 +31,12 @@ lifts that to `ProgressStatement`.
 `IncomingOK`, from `InSlice`'s `Slice.checkFunction`, gives a variadic
 definition's named parameters a `va_list` layout; `NoSret`, from
 `InSlice` too, excludes definitions returning their result in memory
-until Quake Q5 PR C1b-ii-b's fourth PR). Progress needs no fact of
-volatile parameters or automatic objects: their entry (`C.volEntry`) and
-initialisations (`Step.initVol`) keep its invariant. `InSlice` alone does not require a variable to be used inside its
+until Quake Q5 PR C1b-ii-b's fourth PR). Progress needs no separate
+`AutoNoVol` intake premise: the entry of a function with volatile
+parameters (`C.volEntry`, chosen by `hasVolParam`) and a volatile
+object's initialisation (`Step.initVol`, whose volatility and
+non-complex facts `GoodCAt`'s `.init` context carries from the typing)
+keep its invariant. `InSlice` alone does not require a variable to be used inside its
 scope (`ScopeTests.checkGap` checks such an AST), and the C semantics
 has no rule for such a use (`Red.localVar` needs the binding; see
 `Frontend/Scoped.lean`). `Typed` now checks

@@ -1066,10 +1066,12 @@ def ProgressStatement : Prop :=
 /-- Lane A's progress (`C.progress`, `Proof/Progress/Main.lean`) at the
 source the link resolves (`srcAt`), for the open semantics with the
 trace: from a startup memory, with the empty trace, at `.wait [] m₀`, for
-units with `Typed`, `Scoped`, `Proof.Progress.IncomingOK` and `C.NoSret`
-(which `Intake`'s `InSlice` gives, `Lower.SliceCheck.incomingOK_of_inSlice`
+units with `Typed`, `Scoped`, `Proof.Progress.IncomingOK` and `C.NoSret`.
+`Intake` gives `Typed` and `Scoped` directly, and `IncomingOK` and
+`C.NoSret` through its `InSlice` (`Lower.SliceCheck.incomingOK_of_inSlice`
 and `Lower.SliceCheck.noSret_of_check`; `C.NoSret` until Quake Q5 PR
-C1b-ii-b's fourth PR). `Main.progressUnits` (`Main/Theorems.lean`) proves
+C1b-ii-b's fourth PR); `InSlice` alone gives no `Scoped`
+(`ScopeTests.checkGap`). `Main.progressUnits` (`Main/Theorems.lean`) proves
 it from `C.progress`: the commons' rewrites keep each of the four
 (`Proof.Lower.unitsAt_srcAt`). The startup memory is
 one up to recorded placement facts (`Proof.Progress.InitMemUpTo`), as the
