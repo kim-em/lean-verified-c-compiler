@@ -137,6 +137,14 @@ theorem selArgs_length' (T : Rules.ETiler) (args : List AExpr) (k : Nat) :
     (selArgs T args k).2.1.length = args.length := by
   have := congrArg List.length (selArgs_w T args k); simpa using this
 
+
+/-- `va_arg`'s code has no dynamic-stack instruction. -/
+theorem vaArgCode_notDyn {t : Sty} {d : Mx.VReg} {a : Mx.Addr} {k : Nat} {y : Mx.Instr}
+    (hy : y ∈ Rules.vaArgCode t d a k) : y.isDyn = false := by
+  simp only [Rules.vaArgCode, List.mem_cons, List.not_mem_nil, or_false] at hy
+  rcases hy with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
+    rfl | rfl <;> rfl
+
 /-- The instruction is no call. -/
 def IRNotCall : IR.Instr → Prop
   | .call .. => False
@@ -180,8 +188,9 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
       refine (MxSyms.of_codeIn ha.1).append ?_
       intro y hy
       obtain ⟨hs, hc₁, hc₂⟩ := vaArgCode_mem hy
+      have hnd := vaArgCode_notDyn hy
       refine ⟨fun g hg => ha.2.2 g (hs g (by rwa [instrSyms_eq] at hg)), ?_⟩
-      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl
+      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl | simp [Mx.Instr.isDyn] at hnd
     | _ => simp [IR.Instr.isVa] at hva
   cases hv : Cfg.isVol i
   · rw [selInstr_tile opt va hnc hv (by simpa using hva)]
