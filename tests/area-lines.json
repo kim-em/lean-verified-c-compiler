@@ -2271,7 +2271,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "c16619955b409b6c7ea497a0250baa2bf2b2bc639ae85f88a0b04bd847822119",
+  "digest": "95d95ba8f00460ce5f2eaff736f2b323a7ac25827709d4509554353f681e621c",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2690,7 +2690,7 @@
    "# va-copy-env.c's va_copy (line 16), whose cast to a va_list pointer is",
    "# whose indirect calls are variadic (fn-ptr F3d), va-arg-sum.c,",
    "cat > \"$vs/memcpy.c\" <<'VAEOF'",
-   "else fail \"intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 \"$e\" 2>/dev/null)\"; fi",
+   "else fail \"intake: memcpy-volatile-dst.c: expected the operand's refusal alone, exit 1 (exit $(cat \"$e.st\" 2>/dev/null)); $(head -3 \"$e\" 2>/dev/null)\"; fi",
    "for c in \"va-copy-env.c|16:$vc_re|2|operand (slice.expr)\" \"va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)\"; do",
    "for t in \"twin-get twin-call foreign.o:twin-get.c:10:\" \"twin-flex-get twin-flex-call :twin-flex-get.c:10:\" \\\n\"ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:\" \\\n\"twin-packed-get twin-packed-call :twin-packed-get.c:10:\"; do",
    "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\"",

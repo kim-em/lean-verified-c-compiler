@@ -6136,7 +6136,7 @@ for c in "ext-bind-twin-unit:20" "fnptr-twin-packed:15"; do
   e="$rt/$f.err"
   "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; st=$?
   if [ "$st" = 0 ]; then
-    fail "intake: $f.c must be refused (slice.fnptr-twin)"
+    fail "intake: $f.c must be refused (slice.fnptr-twin) (exit $st)"
   elif [ "$st" = 1 ] && [ "$(after "$root/tests/intake/reject/$f.c:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = 1 ] \
        && has -Fx -- "lean-cc: $root/tests/intake/reject/$f.c: outside the slice (1 reason above)" < "$e" \
        && after "$root/tests/intake/reject/$f.c:" < "$e" | grep -E -- "^$ln:[0-9]+: error: " \
@@ -6520,14 +6520,15 @@ else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head 
 # memcpy-volatile-dst.c's one refusal is its operand's (Slice.checkMemcpyPtr),
 # at the call (line 12): the volatile array itself is in the slice. Its
 # one located error, by the fixture's own path (`after`, a literal
-# prefix), and the intake summary's one reason, unlocated ones included.
+# prefix), and the intake summary's one reason, unlocated ones included,
+# with the reject loop's saved exit status 1.
 e="$out/reject-memcpy-volatile-dst.c.err"; mvp="$root/tests/intake/reject/memcpy-volatile-dst.c"
-if [ -f "$e" ] && [ "$(after "$mvp:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = 1 ] \
+if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && [ "$(after "$mvp:" < "$e" | grep -cE -- '^[0-9]+:[0-9]+: error: ')" = 1 ] \
    && has -Fx -- "lean-cc: $mvp: outside the slice (1 reason above)" < "$e" \
    && after "$mvp:" < "$e" | grep -E -- '^12:[0-9]+: error: ' \
       | grep -F -- "a __builtin_memcpy operand" | has -E -- '\[slice\.volatile\]$'; then
   pass "intake: memcpy-volatile-dst.c is refused for its operand alone"
-else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 "$e" 2>/dev/null)"; fi
+else fail "intake: memcpy-volatile-dst.c: expected the operand's refusal alone, exit 1 (exit $(cat "$e.st" 2>/dev/null)); $(head -3 "$e" 2>/dev/null)"; fi
 # fnptr-qual-call.c's global declaration gives a slice.type of its own;
 # the call `p(1)` (line 9) must give one too, naming the qualified
 # function type (fn-ptr F3a's seventeenth review): since LeanCFrontend
