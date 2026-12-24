@@ -9387,3 +9387,54 @@ tests/lean/IntakeTests.lean. Registered and run on the PR.
 | `q5-retmem-quals` | Frontend/Slice | retMemDefOk: a result with a recorded qualifier passes | IntakeTests `retmem_quals` | not measured |
 | `q5-bounds-hidden` | Frontend/Bounds | tooMany: the result's address not counted | IntakeTests `retmem_bounds_hidden` | not measured |
 | `q5-bounds-hidden-def` | Frontend/Bounds | check: a memory-result definition passes no hidden parameter | IntakeTests `retmem_bounds_hidden` | not measured |
+
+## Bit-fields BF-3: `Typed`'s `bf` flag
+
+The arms of `Typed.node'` at `bf := true` (the lvalue conversion and
+assignment, at both `vla`, the compound assignment and `++`/`--` of a
+bit-field designator) and their helpers (`bfLvalue`, `bfMemberOk`).
+Each mutation is killed by its named test in
+tests/lean/BfTypedTests.lean, which imports no proof. Registered and
+run on the PR. The `bf3-flag-*` mutations admit a bit-field at
+`bf := false`; `bf3-pin` unpins `check`; the `-lt` ones move a bound
+by one. The threading of the
+flag changed the text of 37 earlier Typed mutations (`typed1-*`,
+`typed-vol-*`, `vla-typed-bound-expr-obj`, `m4*`, `agg-b-typed-*`,
+`ei-*`, `a52-*`); their hunks carry the new argument, with the same
+change, and a hunk that now occurs in both the `bf := false` and the
+`bf := true` arm of a node is applied to both.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `bf3-flag-load` | Frontend/Typed | the lvalue conversion of a bit-field is typed at bf := false | BfTypedTests `bf_load_typed` | not measured |
+| `bf3-flag-store` | Frontend/Typed | the assignment of a bit-field is typed at bf := false | BfTypedTests `bf_store_typed` | not measured |
+| `bf3-flag-compound` | Frontend/Typed | the compound assignment of a bit-field is typed at bf := false | BfTypedTests `bf_rmw_typed` | not measured |
+| `bf3-load` | Frontend/Typed | the lvalue conversion of a bit-field is not typed at bf := true | BfTypedTests `bf_load_typed` | not measured |
+| `bf3-load-vla` | Frontend/Typed | the lvalue conversion of a bit-field is not typed at bf := true, vla := true | BfTypedTests `bf_load_typed` | not measured |
+| `bf3-store` | Frontend/Typed | the assignment of a bit-field is not typed at bf := true | BfTypedTests `bf_store_typed` | not measured |
+| `bf3-store-vla` | Frontend/Typed | the assignment of a bit-field is not typed at bf := true, vla := true | BfTypedTests `bf_store_typed` | not measured |
+| `bf3-compound` | Frontend/Typed | the compound assignment of a bit-field is not typed at bf := true | BfTypedTests `bf_rmw_typed` | not measured |
+| `bf3-incdec` | Frontend/Typed | the increment or decrement of a bit-field is not typed at bf := true | BfTypedTests `bf_rmw_typed` | not measured |
+| `bf3-lv-designator` | Frontend/Typed | bfLvalue: the object need not be a designator (lvalue) | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-lv-cat` | Frontend/Typed | bfLvalue: a bit-field of a structure value (an rvalue) is typed | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-lv-comp` | Frontend/Typed | bfLvalue: the object need not be of the structure the node names | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-lv-volobj` | Frontend/Typed | bfLvalue: a bit-field of a volatile object is typed | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-lv-volty` | Frontend/Typed | bfLvalue: a bit-field of a volatile type is typed | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-lv-member` | Frontend/Typed | bfLvalue: the member need not be a bit-field of the slice (bfMemberOk) | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-m-ty` | Frontend/Typed | bfMemberOk: the node's type need not be the field's | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-kind` | Frontend/Typed | bfMemberOk: a bit-field of a 128-bit type is typed | BfTypedTests `bf_member_types` | not measured |
+| `bf3-m-bool` | Frontend/Typed | bfMemberOk: a _Bool bit-field is typed | BfTypedTests `bf_member_types` | not measured |
+| `bf3-m-width0` | Frontend/Typed | bfMemberOk: a bit-field of width 0 is typed | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-wide` | Frontend/Typed | bfMemberOk: a bit-field may be wider than its type | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-wide-lt` | Frontend/Typed | bfMemberOk: a bit-field as wide as its type is refused | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-signed` | Frontend/Typed | bfMemberOk: a bit-field's signedness need not be its type's | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-cover` | Frontend/Typed | bfMemberOk: a bit-field may cover more than 8 bytes | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-cover-lt` | Frontend/Typed | bfMemberOk: a bit-field covering 8 bytes is refused | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-end` | Frontend/Typed | bfMemberOk: a bit-field may extend past the end of its structure | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-end-lt` | Frontend/Typed | bfMemberOk: a bit-field ending at its structure's last byte is refused | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-offset` | Frontend/Typed | bfMemberOk: a bit-field at an offset of 2 ^ 62 or more is typed | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-layout` | Frontend/Typed | bfMemberOk: a member with no bit-field layout passes | BfTypedTests `bf_member_types` | not measured |
+| `bf3-flag-load-vla` | Frontend/Typed | the lvalue conversion of a bit-field is typed at bf := false, vla := true | BfTypedTests `bf_load_typed` | not measured |
+| `bf3-flag-store-vla` | Frontend/Typed | the assignment of a bit-field is typed at bf := false, vla := true | BfTypedTests `bf_store_typed` | not measured |
+| `bf3-flag-incdec` | Frontend/Typed | the increment or decrement of a bit-field is typed at bf := false | BfTypedTests `bf_rmw_typed` | not measured |
+| `bf3-pin` | Frontend/Typed | check: bf := true | BfTypedTests `bf_check_pinned` | not measured |
