@@ -208,6 +208,17 @@ returned in memory: its value's conversion alone. -/
 theorem RetPrep.plain {rt : Option Sty} {m : Mem} {v : Val} {m₁ : Mem} {r : Option AbiVal}
     (h : ToAbiRet m rt v m₁ r) : RetPrep none rt m v m₁ r := ⟨m, .plain, h⟩
 
+/-- A return with no value exposes nothing, whatever the definition. -/
+theorem RetExpose.void (rb : Option Nat) (m : Mem) : RetExpose rb m .void m := by
+  cases rb with
+  | none => exact .plain
+  | some _ => exact .missing
+
+/-- A return with no value prepares its return as its conversion alone. -/
+@[simp] theorem retPrep_void {rb : Option Nat} {rt : Option Sty} {m : Mem} {m₁ : Mem} {r : Option AbiVal} :
+    RetPrep rb rt m .void m₁ r ↔ ToAbiRet m rt .void m₁ r :=
+  ⟨fun ⟨_, he, ht⟩ => by cases he <;> exact ht, fun h => ⟨m, .void rb m, h⟩⟩
+
 /-- A definition whose result is not returned in memory prepares its
 return as its value's conversion alone. -/
 @[simp] theorem retPrep_none {rt : Option Sty} {m : Mem} {v : Val} {m₁ : Mem} {r : Option AbiVal} :

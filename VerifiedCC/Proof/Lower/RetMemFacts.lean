@@ -497,6 +497,21 @@ theorem ActRAt.sigRet_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : Li
     {a' : Lc.Act} (hA : ActRAt fl ps us P a a') {p : C.Ptr} (hp : a.resDest = some p) : a'.fn.sig.ret = some .ptr :=
   funcMem_sigRet hA.fn (by rw [hA.res, hp]; rfl)
 
+/-- An activation with no result object runs a lowering that records
+no result in memory. -/
+theorem ActRAt.resBytes_none {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
+    {a' : Lc.Act} (hA : ActRAt fl ps us P a a') (hd : a.resDest = none) : a'.fn.resBytes = none :=
+  func_resBytes hA.fn (by rw [hA.res, hd]; rfl)
+
+/-- An activation with a result object runs a lowering that records the
+result's size (`Lc.Func.resBytes`). -/
+theorem ActRAt.resBytes_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
+    {a' : Lc.Act} (hA : ActRAt fl ps us P a a') (hT : (srcL ps).target = Target.x86_64_linux) {p : C.Ptr}
+    (hp : a.resDest = some p) {n : Nat}
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n) :
+    a'.fn.resBytes = some n := by
+  rw [funcMem_resBytes hA.fn (by rw [hA.res, hp]; rfl), ← hn, hT, CStep.comps_of_unit hA.prog, CStep.enums_of_unit hA.prog]
+
 /-- **A returning activation with a result object has no internal
 caller** (`InvAt.intRes`): neither stack has an internal frame on top. -/
 theorem notInternal_of_res {EM : EMatch} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
@@ -563,5 +578,54 @@ theorem retMem_lcShape {fl vo : Bool} {ps : List Program} [Profiles ps] {bs k a 
   have hw : C.MInv mX := ((storeAgg_pres hst).trans (exposeFrags_pres hef) (minv_of_sinv hinv.sinv rfl)).1
   exact retShape_of_pinned sc hP hbL (by rw [ha']; exact hal) (by rw [hs']; omega)
     (fun b' hb'' => by rw [← hm] at hb'' ⊢; exact hw.bounded b' hb'')
+
+/-! ### The moved exposure -/
+
+/-- **The moved exposure, at a pair of memories equal but for
+`extCalls`** (Quake Q5 PR C2, #1544's F1): where the address `p` is
+pinned to a live object `b` whose `n` bytes at `off` are `bs'`, `Lc`'s
+exposure at its return of `p` (`Cfg.RetExpose`) is C's exposure of
+`bs'` (`Mem.ExposeFrags`, as `C.Step.retOutMem` asks), both ways. -/
+theorem retExpose_core {MS ML : C.Mem} {p : C.Ptr} {b : C.BlockId} {off n : Nat} {blk : C.Block} {bs' : List C.AByte}
+    (hm : MemEq MS ML) (hP : Pinned ML p b off) (hb : MS.blocks b = some blk) (hal : blk.alive = true)
+    (ho : blk.isObject = true) (hsz : off + n ≤ blk.size) (hg : getBytes blk off n = bs') :
+    (∀ {M}, Cfg.RetExpose (some n) ML (.ptr p) M → MS.ExposeFrags bs' (M.withExt MS.extCalls)) ∧
+      (∀ {M}, MS.ExposeFrags bs' M → Cfg.RetExpose (some n) ML (.ptr p) (M.withExt ML.extCalls)) := by
+  obtain ⟨s, hns⟩ := hP.norm
+  have hbL : ML.blocks b = some blk := by rw [← hm.blocks]; exact hb
+  refine ⟨fun {M} h => ?_, fun {M} hef => ?_⟩
+  · cases h with
+    | expose hn' hb' _ _ _ hef =>
+      rw [hns] at hn'; cases hn'
+      rw [hbL] at hb'; cases hb'
+      rw [hg] at hef
+      have := hef.ext (d := MS.extCalls)
+      rwa [← hm.eq_withExt] at this
+  · have := hef.ext (d := ML.extCalls)
+    rw [hm] at this
+    exact .expose hns hbL hal ho hsz (by rw [hg]; exact this)
+
+/-- **The moved exposure after the copy** (`retExpose_core`): `Lc`'s
+exposure at its return of the result object's address is C's exposure
+of the stored bytes, both ways. -/
+theorem retMem_expose {m mS mL : C.Mem} {p : C.Ptr} {n al : Nat} {bs' : List C.AByte} {b : C.BlockId} {off : Nat}
+    (hst : m.StoreAgg n al p bs' b off mS) (hn0 : 0 < n) (hm : MemEq mS mL) :
+    (∀ {M}, Cfg.RetExpose (some n) mL (.ptr p) M → mS.ExposeFrags bs' (M.withExt mS.extCalls)) ∧
+      (∀ {M}, mS.ExposeFrags bs' M → Cfg.RetExpose (some n) mL (.ptr p) (M.withExt mL.extCalls)) := by
+  obtain ⟨hP, blk, hb, h1, h2, h3, hg⟩ := storeAgg_facts hst hn0
+  exact retExpose_core hm (by rw [← hm]; exact hP.keep (pk_withExt _ _)) hb h1 h2 h3 hg
+
+/-- `retMem_expose` at any choice of addresses (`Mem.withAddrs`), which
+changes no byte. -/
+theorem retMem_expose_at {m mS mL : C.Mem} {p : C.Ptr} {n al : Nat} {bs' : List C.AByte} {b : C.BlockId} {off : Nat}
+    (f : C.BlockId → Option Nat) (hst : m.StoreAgg n al p bs' b off mS) (hn0 : 0 < n) (hm : MemEq mS mL) :
+    (∀ {M}, Cfg.RetExpose (some n) (mL.withAddrs f) (.ptr p) M → (mS.withAddrs f).ExposeFrags bs' (M.withExt mS.extCalls)) ∧
+      (∀ {M}, (mS.withAddrs f).ExposeFrags bs' M → Cfg.RetExpose (some n) (mL.withAddrs f) (.ptr p) (M.withExt mL.extCalls)) := by
+  obtain ⟨hP, blk, hb, h1, h2, h3, hg⟩ := storeAgg_facts hst hn0
+  have hm' : MemEq (mS.withAddrs f) (mL.withAddrs f) := by
+    show (mS.withAddrs f).withExt (mL.withAddrs f).extCalls = mL.withAddrs f
+    rw [withAddrs_withExt, withAddrs_extCalls, hm]
+  have hb' : (mS.withAddrs f).blocks b = some { blk with addr := blk.addr <|> f b } := by simp [withAddrs, hb]
+  exact retExpose_core hm' (by rw [← hm']; exact (hP.keep (pk_withAddrs _ f)).keep (pk_withExt _ _)) hb' h1 h2 h3 hg
 
 end VerifiedCC.Proof.Lower

@@ -63,9 +63,8 @@ target's stuttering steps decrease), but for a refusal of the target:
   `.ret (.agg bs)`, with its store into the result object still to make
   (`StoreAgg`, of the padded bytes `bs'`), and `Lc` in one of three
   windows (`RetWin`): after its `copy`, with its memory that of C's
-  store (`copied`); after its exposure of the stored pointer fragments,
-  with its memory that of C's exposure (`exposed`); and at its return
-  of the object's address (`ret`);
+  store (`copied`), and at its return of the object's address (`ret`),
+  which exposes the stored pointer fragments as C's does;
 * the environment in control; termination.
 
 In each, the activations are related (`ActR`), the stacks (`StkR`), the
@@ -74,7 +73,7 @@ an internal caller's that of the activation above it; in the
 environment's states, whatever that is, as no internal caller is on
 top), and the memories are equal but for `extCalls` (`MemEq`; for statements and full expressions, as `StR` and `EM.cur` say;
 for the return of a result in memory, `Lc`'s memory is compared with
-the memory after C's pending store or exposure that `RetWin` selects,
+the memory after C's pending store,
 not with C's state memory). The trace logs are
 equal (`Rel`), which the environment's contracts see. The invariants
 (`Inv`): the C semantics' progress invariant (`Progress.SInvAt`, which
@@ -450,19 +449,19 @@ theorem ActRAt.frameDst {fl : Bool} {ps : List Program} [Profiles ps] {us : List
 (`LowSAt.retMem`; `MSAt.retMem`), of the activation `a'` on the stack
 `stk'`, whose result object is at `p` (`resTemp`), of `n` bytes; the
 scopes to free are `sc`, and `bs'` are the bytes C stores, into the
-memory `mS`. `copied`: before the exposure of the stored fragments,
-`Lc`'s memory equal up to `extCalls` (`MemEq`) to `mS`, the result of C's
-store still pending, not to C's state memory; `exposed`: after it, the memory C's `ExposeFrags` gives
-of `mS` (`mX`); `ret`: the return of the address, at a positive index
-(so that a refusal of `Lc` there is a stutter, `reach_refused`). -/
+memory `mS`. In both, `Lc`'s memory is equal up to `extCalls` (`MemEq`)
+to `mS`, the result of C's store still pending, not to C's state memory:
+the code exposes nothing, and `Lc`'s return to the environment exposes
+the stored fragments (`Cfg.RetExpose`) as C's `retOutMem` does.
+`copied`: before the `return` of the address; `ret`: the return of the
+address, at a positive index (so that a refusal of `Lc` there is a
+stutter, `reach_refused`). -/
 inductive RetWin (p : C.Ptr) (n : Nat) (sc : List C.BlockId) (bs' : List C.AByte) (mS : C.Mem) (a' : Lc.Act)
     (stk' : List Lc.Frame) : Nat → Lc.State → Prop
   | copied {i S K L B mL} :
-      cfg S K = (.instr (.exposeFrags (.temp resTemp) n) :: .ret (some ⟨.ptr, .temp resTemp⟩) :: L, B) →
+      cfg S K = (.ret (some ⟨.ptr, .temp resTemp⟩) :: L, B) →
       B.scopes = sc → MemEq mS mL → meas S K ≤ i → RetWin p n sc bs' mS a' stk' i (.stmt S K a' stk' mL)
-  | exposed {i S K L B mX mL} : cfg S K = (.ret (some ⟨.ptr, .temp resTemp⟩) :: L, B) → B.scopes = sc →
-      mS.ExposeFrags bs' mX → MemEq mX mL → meas S K ≤ i → RetWin p n sc bs' mS a' stk' i (.stmt S K a' stk' mL)
-  | ret {i K mX mL} : K.scopes = sc → mS.ExposeFrags bs' mX → MemEq mX mL → 0 < i →
+  | ret {i K mL} : K.scopes = sc → MemEq mS mL → 0 < i →
       RetWin p n sc bs' mS a' stk' i (.ret (.ptr p) K a' stk' mL)
 
 section
@@ -590,7 +589,6 @@ theorem MSAt.stmt_pos {fl : Bool} {i : Nat} {S K a' stk' m'} {s : C.State}
   | retMem _ _ _ _ _ _ _ _ hw =>
     cases hw with
     | copied _ _ _ hle => have := hS S; simp only [meas] at hle; omega
-    | exposed _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
 
 /-- **A refusal of a statement state of the target** (`Lc.Step.exposeRefused`)
 is matched as `Sem.BSim.step` asks, in one of two ways. Either C has

@@ -128,18 +128,18 @@ transition itself, with satisfiable premises, is `SimRetMemTests`; under
 `UnitsAt` and `InvAt`, with an admitted unit, Quake Q5 PR 4b's
 whole-invariant tests. -/
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
-    {E log i l t' bs k a stk m a' stk' P p n al bs' b off mS K mX mL}
+    {E log i l t' bs k a stk m a' stk' P p n al bs' b off mS K mL}
     (hinv : InvAt true vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p)
     (hA : ActRAt true ps us P a a')
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al)
     (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt (exprMatchAt true us) ps us true stk stk')
-    (hdc : DstChain a'.fn.sig.ret stk') (hk : K.scopes = k.scopes) (hef : mS.ExposeFrags bs' mX)
-    (hm : C.Mem.MemEq mX mL) (hi : 0 < i) (hlr : LcRes (.ret (.ptr p) K a' stk' mL))
+    (hdc : DstChain a'.fn.sig.ret stk') (hk : K.scopes = k.scopes)
+    (hm : C.Mem.MemEq mS mL) (hi : 0 < i) (hlr : LcRes (.ret (.ptr p) K a' stk' mL))
     (h : Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t') :
     ReachAt true (exprMatchAt true us) ps us E i (.ret (.agg bs) k a stk m, log) l t' :=
-  msAt_reach hS (.retMem hp hA hn hal hps hst hs hdc (.ret hk hef hm hi)) hinv hlr h
+  msAt_reach hS (.retMem hp hA hn hal hps hst hs hdc (.ret hk hm hi)) hinv hlr h
 
 /-! ### Calls, returns and the environment at `true` -/
 

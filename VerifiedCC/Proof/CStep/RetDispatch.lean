@@ -12,8 +12,7 @@ A return into a caller of the units (a `.ret` state over a
 `Frame.internal`) is chosen by the returning function's result type:
 `Step.retInternal` when its result is not returned in memory (`retInMem`
 false), the `Step.retInternalMem` family (`retInternalMem`,
-`retInternalMemMissing`, `retInternalMemRefused`,
-`retInternalMemShareUB`) when it is, at the activation's result object
+`retInternalMemMissing`) when it is, at the activation's result object
 (`Act.resDest`).
 
 * **The two never both apply** (`ret_notMem_steps`, `ret_mem_steps`): with

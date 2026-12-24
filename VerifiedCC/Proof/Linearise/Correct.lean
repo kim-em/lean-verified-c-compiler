@@ -239,17 +239,17 @@ theorem run_progress {s k a stk stk' m env T Δ L} {t : Tail} (lg : List Event) 
         · exact .inr ⟨none, _, .retInternal hrv hi⟩
       · have hn : ∀ dst body term a' stk₀, stk ≠ .internal dst body term a' :: stk₀ :=
           fun dst body term a' stk₀ h => hint ⟨dst, body, term, a', stk₀, h⟩
-        by_cases hex : ∃ m₁ x m₃ m₄ sn, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+        by_cases hex : ∃ m₁ x m₃ m₄ sn, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x ∧
             (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ ∧ m₄.SnapOK sn
         · obtain ⟨m₁, x, m₃, m₄, sn, hT, hE, hrs, hsn⟩ := hex
           exact .inr ⟨_, _, .retOut hn hrv hT hE hrs hsn⟩
-        by_cases hrf : (∃ f' m₁ x m₃, Cfg.ToAbiRet (m.withAddrs f') a.fn.sig.ret v m₁ x ∧
+        by_cases hrf : (∃ f' m₁ x m₃, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f') v m₁ x ∧
             (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃) ∧
-            ¬ ∃ m₁ x m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+            ¬ ∃ m₁ x m₃ m₄, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x ∧
               (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
         · obtain ⟨⟨f', m₁, x, m₃, hT, hE⟩, hno⟩ := hrf
           exact .inr ⟨_, _, .retOutRefused hn hrv hT hE hno⟩
-        · by_cases hT : ∃ f' m₁ x, Cfg.ToAbiRet (m.withAddrs f') a.fn.sig.ret v m₁ x
+        · by_cases hT : ∃ f' m₁ x, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f') v m₁ x
           · obtain ⟨f', m₁, x, hT⟩ := hT
             obtain ⟨kk, mm, h1, -, hA, hB⟩ := hX v hrv
             refine .inl ⟨_, h1, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], ?_⟩
