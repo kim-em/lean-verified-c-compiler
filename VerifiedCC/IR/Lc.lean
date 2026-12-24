@@ -126,9 +126,10 @@ inductive Stmt where
   declared type, after the arguments are evaluated (and for a call out
   shared and placed), as C does; `dst` gets its address, which the
   callee receives first (`Func.resParam`; a call out, as INTEGER bits),
-  and the activation keeps it among the full expression's objects
-  (`Act.tmps`) until `endFull`. The callee's returned pointer or bits
-  are not read: the caller copies the result from the object at `dst`.
+  and the activation keeps it among the objects `endFull` frees
+  (`Act.tmps`). The callee's returned pointer or bits are not read: a
+  caller that uses the result copies it from the object at `dst`; one
+  that discards it goes on to `endFull`.
   `sig` is the callee's entry signature (`Lower.entryType`: a pointer
   first and as the result). -/
   | callMem (dst : Temp .ptr) (f : Callee) (sig : Sig) (n al : Nat) (args : List AExpr)
@@ -1002,7 +1003,8 @@ theorem lookup_mem' {β : Type} : ∀ {xs : List (Nat × β)} {l : Nat} {b : β}
       simp only [List.lookup, hb'] at h
       exact List.mem_cons_of_mem _ (lookup_mem' h)
 
-/-- A static statement has no allocation site. -/
+/-- A static statement has no dynamic-slot allocation site (a `callMem`
+allocates its result object, but is no such site). -/
 theorem Stmt.dynSites_of_static : ∀ {s : Stmt}, s.isStatic = true → s.dynSites = []
   | .skip, _ | .exit _, _ | .ret _, _ | .instr _, _ | .callMem .., _ | .endFull, _ | .goto _ _, _ | .trap, _ => rfl
   | .seq a b, h | .ite _ a b, h => by

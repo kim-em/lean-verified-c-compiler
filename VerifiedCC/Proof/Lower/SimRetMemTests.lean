@@ -69,7 +69,8 @@ theorem lc_snap : (C.SemTestsRetMemRefused.memD (some bufStored) { smallH with a
   · right; simp [bufStored, bs24, C.Mem.setBytes, bufBlk, hi]
 
 /-- **`Lc` returns to the environment at the last window**, for any
-activation whose signature returns a pointer. -/
+activation whose signature returns a pointer and that has no pending
+result object (`Lc.Act.tmps`). -/
 theorem lc_retOut {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {a' : Lc.Act}
     (hsig : a'.fn.sig.ret = some .ptr) (htm : a'.tmps = []) :
     ∃ r s t', Lc.Step us E log (.ret (.ptr pRes) .stop a' [] mS) (some (.retOut r s)) t' :=

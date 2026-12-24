@@ -101,9 +101,13 @@ structure Act where
   `IR.VaEntry`); `none` for every other. -/
   va : Option C.VaFrame := none
   /-- The result objects of the calls of `Stmt.callMem` (Quake Q5 PR
-  C2-low) in the current full expression, oldest first, which
-  `Stmt.endFull` frees (`C.ExprCont.tmps`), or else the activation's
-  return, after its scopes' blocks (`C.Cont.addBase`). -/
+  C2-low) since the last `Stmt.endFull`, oldest first, which the next
+  `endFull` frees, or else the activation's return, after its scopes'
+  blocks. Lowered code runs no jump between a `callMem` and its
+  `endFull` (the arguments have no effect, and the callee is evaluated
+  before the call), so there these are the current full expression's
+  (`C.ExprCont.tmps`); `Lc` itself has no full expressions, and keeps
+  objects a jump leaves behind until the next `endFull`. -/
   tmps : List BlockId := []
 
 /-- The evaluation context of an activation. -/
@@ -409,8 +413,8 @@ inductive CallMemStep (log : List Event) (a : Act) (k : Cont) (stk : List Frame)
         m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃) →
       CallMemStep log a k stk m dst f sig n al args none .refused
   /-- The refusal for want of a placement of the result object (C's
-  `CallStep.placeMemRefused`): the arguments are prepared, the object
-  has no address (`Mem.Reveal`). -/
+  `CallStep.placeMemRefused`): the arguments are prepared, and no
+  `Mem.Reveal` gives the fresh object an address. -/
   | placeMemRefused {v vs b sym m₁ abis m₂ m₃ m₃' bt} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
@@ -543,8 +547,9 @@ inductive Step : State → Option Event → State → Prop
   /-- Such a call that cannot be made is undefined, as `callUB`. -/
   | callMemUB {dst f sig n al args k a stk m} : (¬ ∃ l s, CallMemStep us log a k stk m dst f sig n al args l s) →
       Step (.stmt (.callMem dst f sig n al args) k a stk m) none .wrong
-  /-- The end of a full expression frees its result objects, oldest
-  first (C's `Step.tmpsEnd`, `Mem.freeAll`). -/
+  /-- The end of a full expression frees the result objects of the
+  `callMem`s since the last `endFull` (`Act.tmps`), oldest first (as C's
+  `Step.tmpsEnd`, `Mem.freeAll`, for lowered code). -/
   | endFull {k a stk m} : Step (.stmt .endFull k a stk m) none (.stmt .skip k { a with tmps := [] } stk (m.freeAll a.tmps))
   /-- A conditional branches on its condition's truth value (C11
   6.8.4.1p2, `C.truth`). -/
@@ -671,7 +676,7 @@ inductive Step : State → Option Event → State → Prop
       Step (.stmt (.alloca x n) k a stk m) none .wrong
   -- Returns (`C.Step.retInternal`, `retIndetUB`, `retOut`, `retOutUB`). A return frees the
   -- scopes' blocks, then the result objects of `callMem` that no `endFull` freed (`Act.tmps`,
-  -- oldest first), as C's activation base holds them last (`C.Cont.addBase`).
+  -- oldest first). Lowered code returns with none pending.
   | retInternal {v k a dst k' a' stk m} : ¬ v.Indet →
       Step (.ret v k a (.internal dst k' a' :: stk) m) none
         (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll (k.scopes ++ a.tmps)))

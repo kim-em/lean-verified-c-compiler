@@ -797,7 +797,8 @@ theorem two_tmps_end :
 completes, and the activation's exit frees it once**: a `break` out of a
 statement expression abandons the full expression holding block 1
 (which stays alive, in the outermost block's base); the next statement's
-full expression, whose call recorded block 2 (`second_call_tmps`), ends
+full expression, whose call recorded block 2 in an empty list of its own
+temporaries (`call_out_mem_tmps`, with block 1 still in the base), ends
 normally, and `Step.tmpsEnd` frees block 2 only, at clock 1, keeping
 block 1 in the base; the end of the outermost block then frees block 1,
 at clock 2, and the activation returns with the clock at 3. -/
@@ -843,8 +844,8 @@ theorem cast_4096 :
   .conv (.intToPtr rfl (fun _ h => by cases h) (.none fun b blk a h => no_cand _ b blk a h))
 
 /-- **`!p` of that pointer is 0** (C17 6.5.3.3p5, `Red.logNot`), before
-and after the end of the full expression frees the temporary: a pointer
-with no provenance is not null. -/
+and after the end of the full expression frees the temporary: the
+pointer `.addr 4096` is nonzero, so not null (`.addr 0` would be). -/
 theorem not_redex (e : Ast.Expr) :
     Red ctxT (.op (.logNot e) (.mk (.int .int) {} none) [.val (.ptr (.addr (BitVec.ofInt 64 4096))) []]) mT.popView
         (.val (.int 0) []) mT.popView ∧
@@ -879,9 +880,10 @@ theorem adj_cand {b : BlockId} {blk : Block} {a : Nat} (h : Mem.Cand mAdj 4096 b
 theorem adj_cand_4096 : Mem.Cand mAdj 4096 2 adjBlk 4088 := ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
 
 /-- **Beside an adjacent exposed object, the integer converts to that
-object's one-past pointer** (TS 6010: the one exposed candidate), and
-to no other pointer: never to one with the temporary's provenance
-(C17 6.5.6p8: a pointer one past an object may compare equal to one to
+object's one-past pointer** (`Mem.IntToPtr.one`: the one exposed
+candidate; the conversion is implementation-defined, C17 6.3.2.3p5), and
+to no other pointer: never to one with the temporary's provenance (C17
+6.5.9p6: a pointer one past an object may compare equal to a pointer to
 another object that follows it). -/
 theorem adj_intToPtr : Mem.IntToPtr mAdj 4096 (.blk 2 8 .whole) :=
   .one (b := 2) (blk := adjBlk) (a := 4088) adj_cand_4096 fun _ _ _ h => (adj_cand h).1
@@ -903,8 +905,9 @@ theorem onePast_no_resolve {m₀ : Mem} {n al : Nat} {b : BlockId} {off : Nat} (
 /-- **So a call in whose hidden result argument is 4096 beside the
 adjacent object has no decoded arguments** (`InArgs.mem`): the
 destination would be the adjacent object's one-past pointer, which
-designates no 24 bytes; such a call in is the environment's violation
-(`EnvViolation`). -/
+designates no 24 bytes, so `InArgs` fails in `mAdj`; a call in of the
+right shapes with that memory after its operations is then the
+environment's violation (`EnvViolation`). -/
 theorem adj_no_inArgs {d : FunctionDecl} {body : FunctionBody} {args : List AbiVal} {m₂ : Mem} {vs : List Val}
     {p : Option Ptr} (hd : d.type.ret = tTy) :
     ¬ InArgs LS mAdj 0 d body (.mk 64 4096 :: args) m₂ vs p := by
@@ -969,8 +972,9 @@ a write of `0xAB`, the call staying pending), **and its return is judged
 against the view at the call, not the current one**: `cH.allowed` holds
 of the return with the handoff view (`Mem.lastView`, in which the byte had
 no value) and the current view (in which it is `0xAB`), and would not
-with the current view in both places. `Step.extRet` then resumes the full
-expression, whose end frees the temporary (`Step.tmpsEnd`). -/
+with the current view in both places. The trace ends where `Step.extRet`
+resumes the full expression; its end (`Step.tmpsEnd`) is
+`tmp_gone_after_end`'s. -/
 theorem h_trace :
     Step LS EH [] (.wait [pH []] mT.pushView) (some (.envStep [.write 4096 0xAB]))
         (.wait [pH [.envStep [.write 4096 0xAB]]] mH) ∧
@@ -1006,11 +1010,15 @@ def wallAt (a n : Nat) : Block :=
   { size := n, align := 1, contents := fun _ => .undef, alive := true, addr := some a, exposed := false, born := 0,
     died := none, shared := false, kind := .object true, owner := .unit, ty := .unknown }
 
+/-- The external function `g`'s block (`LN`'s `_Noreturn struct t g(void)`,
+which the environment defines), at 64. -/
+def gBlk : Block := { sBlk with kind := .function none "g" }
+
 /-- The address space below the bound with one hole of 24 bytes left, at
-`[4096, 4120)`: `s` at 64, and objects filling `[8, 64)`, `[65, 4096)`
+`[4096, 4120)`: `g` at 64, and objects filling `[8, 64)`, `[65, 4096)`
 and `[4120, addrBound)` (`[1, 8)` is too small for anything of 8 bytes). -/
 def mPre : Mem :=
-  { mem fun b => if b = 0 then some sBlk else if b = 1 then some (wallAt 8 56) else
+  { mem fun b => if b = 0 then some gBlk else if b = 1 then some (wallAt 8 56) else
       if b = 2 then some (wallAt 65 4031) else if b = 3 then some (wallAt 4120 (Mem.addrBound - 4120)) else none with
     next := 4 }
 
@@ -1027,12 +1035,12 @@ theorem mA_placement : Mem.Placement mA plX := by
   refine Mem.placement_of_bounded ⟨fun b blk hb => ?_, fun b b' blk blk' hne hb hb' _ _ => ?_, fun c hc => by
     simp [mA, mPre, mem, Mem.alloc, Mem.update] at hc⟩ fun b blk hb => ?_
   · rcases b with _ | _ | _ | _ | _ | b <;> simp [mA, mPre, mem, Mem.alloc, Mem.update] at hb <;> subst hb <;>
-      simp [plX, sBlk, wallAt, Block.Fits, Mem.addrBound]
+      simp [plX, gBlk, sBlk, wallAt, Block.Fits, Mem.addrBound]
   · rcases b with _ | _ | _ | _ | _ | b <;> simp [mA, mPre, mem, Mem.alloc, Mem.update] at hb <;> subst hb <;>
       rcases b' with _ | _ | _ | _ | _ | b' <;> simp [mA, mPre, mem, Mem.alloc, Mem.update] at hb' <;> subst hb' <;>
-      simp_all [plX, sBlk, wallAt, Mem.addrBound]
+      simp_all [plX, gBlk, sBlk, wallAt, Mem.addrBound]
   · rcases b with _ | _ | _ | _ | _ | b <;> simp [mA, mPre, mem, Mem.alloc, Mem.update] at hb <;> subst hb <;>
-      simp [plX, sBlk, wallAt, Mem.addrBound]
+      simp [plX, gBlk, sBlk, wallAt, Mem.addrBound]
 
 /-- **The first call's temporary fills the last hole**: its block is
 placed at 4096 (`Mem.Reveal.fresh`). -/
@@ -1040,7 +1048,7 @@ theorem first_fills : ∃ blk, mA.blocks 4 = some blk ∧ mA.Reveal 4 (mA.update
   refine ⟨_, rfl, .fresh rfl rfl rfl ⟨by decide, by decide, by simp [Mem.addrBound], ?_, plX, mA_placement, rfl⟩⟩
   intro b' blk' a' hne hb' ha' _
   rcases b' with _ | _ | _ | _ | _ | b' <;> simp [mA, mPre, mem, Mem.alloc, Mem.update] at hb' hne <;> subst hb' <;>
-    simp [sBlk, wallAt] at ha' <;> subst ha' <;> simp [sBlk, wallAt, Mem.addrBound]
+    simp [gBlk, sBlk, wallAt] at ha' <;> subst ha' <;> simp [gBlk, sBlk, wallAt, Mem.addrBound]
 
 /-- The first call's temporary as allocated: born at clock 1, not yet placed. -/
 def tmpA : Block :=
@@ -1071,34 +1079,39 @@ theorem full_unplaceable {m : Mem} (hm : m.blocks = mFull.blocks) (hnx : 4 < m.n
     have hne : ∀ b, b ≤ 4 → b ≠ (m.alloc n al t (.object true) .unit false).2 := fun b hb => Nat.ne_of_lt (Nat.lt_of_le_of_lt hb hnx)
     have hb : ∀ b, b ≤ 4 → (m.alloc n al t (.object true) .unit false).1.blocks b = mFull.blocks b := by
       intro b hb; simp [Mem.alloc, Mem.update, hm, Nat.ne_of_lt (Nat.lt_of_le_of_lt hb hnx)]
-    have e0 := hdis 0 sBlk 64 (hne 0 (by decide)) (by rw [hb 0 (by decide)]; rfl) rfl trivial
+    have e0 := hdis 0 gBlk 64 (hne 0 (by decide)) (by rw [hb 0 (by decide)]; rfl) rfl trivial
     have e1 := hdis 1 (wallAt 8 56) 8 (hne 1 (by decide)) (by rw [hb 1 (by decide)]; rfl) rfl trivial
     have e2 := hdis 2 (wallAt 65 4031) 65 (hne 2 (by decide)) (by rw [hb 2 (by decide)]; rfl) rfl trivial
     have e3 := hdis 3 (wallAt 4120 (Mem.addrBound - 4120)) 4120 (hne 3 (by decide)) (by rw [hb 3 (by decide)]; rfl) rfl
       trivial
     have e4 := hdis 4 { tmpA with addr := some 4096, shared := true } 4096 (hne 4 (by decide)) (by rw [hb 4 (by decide)]; rfl) rfl trivial
-    simp [sBlk, wallAt, tmpA, Mem.addrBound] at e0 e1 e2 e3 e4 hle
+    simp [gBlk, sBlk, wallAt, tmpA, Mem.addrBound] at e0 e1 e2 e3 e4 hle
     omega
+
+/-- The callee of the second call: `g`, the environment's function, live
+in `mFull` (the preparation of a call keeps the callee's block). -/
+theorem mFull_callee : mFull.blocks 0 = some gBlk ∧ gBlk.alive = true ∧ gBlk.kind = .function none "g" :=
+  ⟨rfl, rfl, rfl⟩
 
 /-- **So a second call out with a result in memory in the same full
 expression is refused** (`CallStep.placeMemRefused`), its precondition
-holding: the retained temporary filled the last hole. The call's
-premises are as `call_mem_refused`'s; the prepared memory has `mFull`'s
-blocks. -/
+holding: the retained temporary filled the last hole. The call is one
+to `g` in `LN` (`mFull_callee`); its premises are as `call_mem_refused`'s,
+and the prepared memory has `mFull`'s blocks. -/
 theorem second_mem_refused {E : EnvSpec} {e : RExpr} {a : Act} {stk : List Frame} {m : Mem}
     {fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂} {m₃ : Mem}
     (ha : a.unit = 0) (hrt : fty.ret.ty = .composite 0)
     (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0 s) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none sym)
-    (hx : ExtCallOK LS E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr)
+    (hx : ExtCallOK LN E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr)
     (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)))
-    (hpre : (E.contract sym).pre (LS.profile a.unit).std (Event.eraseLog (m₃.histView log))
-      (m₃.argViewsAt LS.target (LS.comps a.unit) (LS.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView)
-    (hta : ToAbiList LS.target (LS.comps a.unit) (LS.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis)
+    (hpre : (E.contract sym).pre (LN.profile a.unit).std (Event.eraseLog (m₃.histView log))
+      (m₃.argViewsAt LN.target (LN.comps a.unit) (LN.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView)
+    (hta : ToAbiList LN.target (LN.comps a.unit) (LN.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis)
     (hl : abis.length = vs.length) (hcl : m₁.ExposeClosure vs m₂) (hrs : m₂.RevealShared m₃)
     (hm₃ : m₃.blocks = mFull.blocks) (hnx : 4 < m₃.next) :
-    CallStep LS E log e (.tmps [4] .discard) (.endBlock [4] .stop) a stk m none .refused :=
+    CallStep LN E log e (.tmps [4] .discard) (.endBlock [4] .stop) a stk m none .refused :=
   .placeMemRefused (n := 24) (al := 8) hp hv hnc hn hb hal hk hx (by rw [hrt]; rfl) hva hpre hta hl hcl hrs
     (by rw [ha, hrt]; rfl) (by rw [ha, hrt]; rfl) (by rw [ha, hrt]; rfl) rfl
     (full_unplaceable hm₃ hnx (by decide) _ _)
@@ -1113,15 +1126,15 @@ theorem mB_placement : Mem.Placement mB plX := by
     simp [mB, mFull, mA, mPre, mem, Mem.alloc, Mem.update, Mem.freeAll, Mem.free] at hc⟩ fun b blk hb => ?_
   · rcases b with _ | _ | _ | _ | _ | _ | b <;>
       simp [mB, mFull, mA, mPre, mem, Mem.alloc, Mem.update, Mem.freeAll, Mem.free] at hb <;> subst hb <;>
-      simp [plX, sBlk, wallAt, tmpA, Block.Fits, Mem.addrBound]
+      simp [plX, gBlk, sBlk, wallAt, tmpA, Block.Fits, Mem.addrBound]
   · rcases b with _ | _ | _ | _ | _ | _ | b <;>
       simp [mB, mFull, mA, mPre, mem, Mem.alloc, Mem.update, Mem.freeAll, Mem.free] at hb <;> subst hb <;>
       rcases b' with _ | _ | _ | _ | _ | _ | b' <;>
       simp [mB, mFull, mA, mPre, mem, Mem.alloc, Mem.update, Mem.freeAll, Mem.free] at hb' <;> subst hb' <;>
-      simp_all [plX, sBlk, wallAt, tmpA, Mem.addrBound, Mem.lifetimesOverlap]
+      simp_all [plX, gBlk, sBlk, wallAt, tmpA, Mem.addrBound, Mem.lifetimesOverlap]
   · rcases b with _ | _ | _ | _ | _ | _ | b <;>
       simp [mB, mFull, mA, mPre, mem, Mem.alloc, Mem.update, Mem.freeAll, Mem.free] at hb <;> subst hb <;>
-      simp [plX, sBlk, wallAt, tmpA, Mem.addrBound]
+      simp [plX, gBlk, sBlk, wallAt, tmpA, Mem.addrBound]
 
 /-- **Once the first temporary is freed, the same allocation can be
 placed**, at the first's address (C17 6.2.4p2: its lifetime has ended,
@@ -1132,7 +1145,7 @@ theorem after_free_places :
   intro b' blk' a' hne hb' ha' ho
   rcases b' with _ | _ | _ | _ | _ | _ | b' <;>
     simp [mB, mFull, mA, mPre, mem, Mem.alloc, Mem.update, Mem.freeAll, Mem.free] at hb' hne <;> subst hb' <;>
-    simp [sBlk, wallAt] at ha' <;> subst ha' <;> simp_all [sBlk, wallAt, tmpA, Mem.addrBound, Mem.lifetimesOverlap, mFull, mA, mPre, mem,
+    simp [gBlk, sBlk, wallAt] at ha' <;> subst ha' <;> simp_all [gBlk, sBlk, wallAt, tmpA, Mem.addrBound, Mem.lifetimesOverlap, mFull, mA, mPre, mem,
       Mem.alloc, Mem.update, Mem.freeAll, Mem.free]
 
 end VerifiedCC.C.SemTestsCallOutMem

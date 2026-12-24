@@ -3218,7 +3218,8 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
 #guard !(bodyTagsAny "struct big { long a, b, c; }; struct big g(int, ...); void f(int x) { g(x); }" "f").contains "callMem"
 #guard !(bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; int z; z = (y = g(x), 1); }") "f").contains "callMem"
 
--- A 16-byte structure is returned in registers (`C.retInMem` is false):
+-- The fixture's 16-byte structure, two naturally aligned `long`s, is returned
+-- in registers (the model's `C.retInMem` is false for it):
 -- no `callMem`.
 #guard !(bodyTagsAny "struct sm { long a, b; }; struct sm g(int); void f(int x) { g(x); }" "f").contains "callMem"
 

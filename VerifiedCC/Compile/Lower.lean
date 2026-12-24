@@ -1328,8 +1328,9 @@ def calleeOf (X : ECtx) (fn : Ast.Expr) (fl : Bool) : LM Callee :=
     pure (Callee.direct (← symRef X f))
   | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
 
-/-- A call whose result is returned in memory: the callee and the
-arguments, of no effect (`noEffect`), then `Lc.Stmt.callMem`, which
+/-- A call whose result is returned in memory: the callee, evaluated
+first, then the arguments, which must have no effect (`noEffect`; the
+callee is not checked), then `Lc.Stmt.callMem`, which
 allocates the result object, of the result type's size and alignment,
 and puts its address in a fresh temporary, the value. Not through a
 variadic prototype. -/
