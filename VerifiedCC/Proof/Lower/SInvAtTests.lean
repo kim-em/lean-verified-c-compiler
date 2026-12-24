@@ -161,30 +161,30 @@ example : C.noAbiTy (srcL [dblUnit]).target dblFn.type.ret.ty = false ∧
 
 /-- A `double` crosses the ABI boundary at `true`, to its floating IR
 type, and not at `false`. -/
-example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
-    AbiTyRAt true Target.x86_64_linux (.float .double) (.flt f) :=
+example  {es : Array EnumInfo}{f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
+    AbiTyRAt es true Target.x86_64_linux (.float .double) (.flt f) :=
   ⟨by simp [Compile.Lower.styOf?, hf], rfl⟩
 
-example {t : IR.Sty} : ¬ AbiTyR Target.x86_64_linux (.float .double) t := fun h => by
+example  {es : Array EnumInfo}{t : IR.Sty} : ¬ AbiTyR es Target.x86_64_linux (.float .double) t := fun h => by
   simp [AbiTyRAt, Compile.Lower.styOf?] at h
 
 /-- On a target where `long double` has the format of a `double`, the
 lowering gives it the floating IR type of its storage (`styOf?`), but it
 does not cross the ABI boundary (`C.abiFmt`, `C.noAbiTy`): no IR type
 relates to it. -/
-example : Compile.Lower.styOf? Target.x86_64_linux_ldbl64 (.float .longDouble) true =
+example  {es : Array EnumInfo}: Compile.Lower.styOf? es Target.x86_64_linux_ldbl64 (.float .longDouble) true =
     (C.fltFmt Target.x86_64_linux_ldbl64 .double).map IR.Sty.flt := rfl
 
-example {t : IR.Sty} : ¬ AbiTyRAt true Target.x86_64_linux_ldbl64 (.float .longDouble) t :=
+example  {es : Array EnumInfo}{t : IR.Sty} : ¬ AbiTyRAt es true Target.x86_64_linux_ldbl64 (.float .longDouble) t :=
   fun h => absurd h.2 (by decide)
 
 /-- A `double` result relates to its floating IR type at `true`, not at
 `false`. -/
-example {f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
-    RetTyRAt true Target.x86_64_linux dblTy (some (.flt f)) :=
+example  {es : Array EnumInfo}{f : C.FFmt} (hf : C.fltFmt Target.x86_64_linux .double = some f) :
+    RetTyRAt es true Target.x86_64_linux dblTy (some (.flt f)) :=
   .inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], rfl⟩
 
-example {rt' : Option IR.Sty} : ¬ RetTyR Target.x86_64_linux dblTy rt' := by
+example  {es : Array EnumInfo}{rt' : Option IR.Sty} : ¬ RetTyR es Target.x86_64_linux dblTy rt' := by
   rintro (⟨h, -⟩ | ⟨t, -, h, -⟩)
   · cases h
   · simp [Compile.Lower.styOf?, dblTy, QualType.ty] at h

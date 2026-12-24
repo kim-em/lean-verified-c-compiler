@@ -45,7 +45,7 @@ theorem fnCallee (hL : FLink L u bf) (E : EnvSpec) (log : List Event) {a : Act} 
   internal hok hI hb := by
     obtain ⟨blk', hb', -, hkd⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, "fnv1a", fnDecl, fnBody, hkd, hL.defn, fnDecl_variadic, fnBody_hasVolParam⟩
+    exact ⟨u, "fnv1a", fnDecl, fnBody, hkd, hL.defn, fnDecl_variadic, fnBody_hasVolParam, rfl⟩
   step := by
     intro m r c k stk fn gen ty kas x e' hok hI hp hargs
     obtain ⟨fps, hv, hfps⟩ := hargs.valsOf
@@ -55,7 +55,7 @@ theorem fnCallee (hL : FLink L u bf) (E : EnvSpec) (log : List Event) {a : Act} 
     have hc : L.CompatTy a.unit u (.int .ulong) (.int .ulong) := by rw [ha]; exact hL.argCompat
     refine ⟨_, .internal hp' (show valsOf (.val (.ptr (.blk bf 0 .whole)) [] :: kas) =
       some (.ptr (.blk bf 0 .whole) :: [.int (key : Int)], [] :: fps) by simp [valsOf, hv]) (noConflict_reads ?_) rfl hblk hal hkd hL.defn fnDecl_variadic
-      (by rw [ha, fnDecl_type]; exact hL.compat) ?_ ?_ fnBody_hasVolParam (bindParams_fn hL.target hk hs)⟩
+      (by rw [ha, fnDecl_type]; exact hL.compat) ?_ ?_ fnBody_hasVolParam rfl (bindParams_fn hL.target hk hs)⟩
     · intro f hf
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf
@@ -74,7 +74,7 @@ theorem fnCallee (hL : FLink L u bf) (E : EnvSpec) (log : List Event) {a : Act} 
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_fn_inv hL.target hk hbind
     refine fnSpecOK (u := u) hL.target key hk _ log _ hok fun k m₂ a' hfn hK hokF => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact fnDecl_noreturn L
-    exact exec_retInternal (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk' _ fp e' hK hokF hpr
+    exact exec_retInternal (by rw [hfn]; rfl) (by simp [Passable, Val.Indet]) hnr hex fun fp e' hpr => hk' _ fp e' hK hokF hpr
 end
 
 end TrackerTheorems.Bytes

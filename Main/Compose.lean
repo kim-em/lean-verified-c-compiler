@@ -345,10 +345,7 @@ theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Brid
   refine ⟨h.dyns, fun l blk hb => ⟨fun i hi => ?_, ?_⟩⟩
   · have hx := h.insts (l, blk) hb i hi
     cases i with
-    | op i =>
-      simp only [X64.Select.instExtra, Bool.and_eq_true] at hx
-      exact X64.Select.isAtomic_of_scaleOkB hx.1
-    | alloc | free => trivial
+    | op i | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb
     cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]
@@ -396,8 +393,11 @@ theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBod
       obtain ⟨t₀, ht₀, hst⟩ := Proof.Lower.SF.func_param hf hq
       rw [hj] at ht₀; cases ht₀
       have hmem := List.mem_of_getElem? hq
-      rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl q hmem)]
-      exact Proof.Lower.vaClass_of_styOf? hst
+      rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl.1 q hmem)]
+      refine Proof.Lower.vaClass_of_styOf? hst fun e he => ?_
+      have hn := hpsl.2 q hmem
+      rw [he] at hn
+      simp [Frontend.Slice.CType.enumHeld] at hn
     · cases h
   · cases h
 

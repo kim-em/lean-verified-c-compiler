@@ -79,6 +79,11 @@ inductive OrdAccess (X : C.Ctx) (r : C.RExpr) (m : C.Mem) : C.BlockId → Nat �
   varargs-defs PR 1b). -/
   | va {args nm fe ty p fp b off} : r = .op (.builtin .vaStart args nm fe) ty [.val (.ptr p) fp] →
       m.Resolve (m.norm p) vaListSize 8 b off → RedInSlice X.L.target (X.L.enums X.act.unit) r → OrdAccess X r m b off vaListSize
+  /-- `va_copy`'s read of the source structure and store of the
+  destination's (`Red.vaCopy`, `RedUB.volVa`; varargs-defs PR 3). -/
+  | vaCopy {args nm fe ty d s fd fs q b off} :
+      r = .op (.builtin .vaCopy args nm fe) ty [.val (.ptr d) fd, .val (.ptr s) fs] → (q = d ∨ q = s) →
+      m.Resolve (m.norm q) vaListSize 8 b off → RedInSlice X.L.target (X.L.enums X.act.unit) r → OrdAccess X r m b off vaListSize
   /-- `va_arg`'s read and store of the structure (`Red.vaArgReg` and the
   others, `RedUB.volVa`; varargs PR 2-i). -/
   | vaArg {ap ty p fp b off} : r = .op (.vaArg ap) ty [.val (.ptr p) fp] →

@@ -129,8 +129,8 @@ def InitVolMAt (fl : Bool) (us : List Lc.Unit) (X : SCtx) (e : C.RExpr) (c : C.E
     (code : List St) (B : Lc.Cont) (a' : Lc.Act) : Prop :=
   ∃ x fp b off ty s t al, ∃ (addr : Expr .ptr) (v : Expr t), ∃ ty₀ rest n sts n₁ k' L,
     e = .val x fp ∧ c = .init b off ty ∧ k = .initRest b ty₀ rest k' ∧ ty.quals.volatile = true ∧
-    (a'.ctx us).slot s = some b ∧ styOf? X.E.T ty.ty fl = some t ∧ C.alignOf X.E.T X.E.P.enums ty.ty = some al ∧
-    initTy fl ty = true ∧ addr.eval (a'.ctx us) a'.temps = some (.ptr (.blk b off .whole)) ∧
+    (a'.ctx us).slot s = some b ∧ styOf? X.E.P.enums X.E.T ty.ty fl = some t ∧ C.alignOf X.E.T X.E.P.enums ty.ty = some al ∧
+    initTy X.E.P.enums fl ty = true ∧ addr.eval (a'.ctx us) a'.temps = some (.ptr (.blk b off .whole)) ∧
     v.eval (a'.ctx us) a'.temps = some x ∧ LowIsAt fl X s ty₀ rest n sts n₁ ∧ LowKAt fl X k' L B ∧
     code = .instr (.vstore addr v al) :: (sts.flatMap flatS ++ L) ∧ MemEq m mL
 

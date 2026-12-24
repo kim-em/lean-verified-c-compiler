@@ -42,7 +42,7 @@ def CallSearchAt (fl : Bool) : Prop :=
     InvAt fl vo ps (.expr e c k a stk m) → MemEq m m' →
     MRAt X.E (a'.ctx us) a'.temps m fl e n (.instr (.call dst f sig args) :: rest) r n' →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (kflat K).2 → (kflat K).1 = rest ++ tail →
-    CallReadyAt fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m
+    CallReadyAt ((srcL ps).enums a.unit) fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m
 
 /-- `CallSearchAt` without the floats slice. -/
 abbrev CallSearch := CallSearchAt false
@@ -112,7 +112,7 @@ theorem exprMatch_call_of {vo : Bool} (hC : CallSearchAt fl) {ps us} [Profiles p
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
     (hinv : InvAt fl vo ps (.expr e c k a stk m)) :
-    CallReadyAt fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+    CallReadyAt ((srcL ps).enums a.unit) fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') := by
   have hcall : Cfg.isCall (.call dst f sig args) = true := rfl
   have hcode : (cfg (.instr (.call dst f sig args)) K).1 = .instr (.call dst f sig args) :: (kflat K).1 := rfl

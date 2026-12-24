@@ -252,7 +252,7 @@ theorem ph_callsInternal (hL : CLink L E u I) (hb : PhBlock u I.ph m) :
   simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
   simp [Mem.norm] at hn; subst hn
   rw [hb₀] at hb'; cases hb'
-  exact ⟨u, "print_hex", phDecl, phBody, hk₀, hL.defnPh, phDecl_variadic, phBody_hasVolParam⟩
+  exact ⟨u, "print_hex", phDecl, phBody, hk₀, hL.defnPh, phDecl_variadic, phBody_hasVolParam, rfl⟩
 
 theorem bindParams_ph (hT : L.target = Target.x86_64_linux) {v : Nat} (hv : v < 2 ^ 32)
     {pl : BlockId → Nat} {X : Nat} (hs : CallSlot m pl X) :
@@ -278,7 +278,7 @@ theorem ph_callStep (hL : CLink L E u I) (hu : a.unit = u) (hok : MemOK m) (hb :
   obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defnPh
     phDecl_variadic (by rw [hu, phDecl_type]; exact hL.compatPh) ?_
-    (fun w hw => by simp at hw; subst hw; simp [Passable, Val.Indet]) phBody_hasVolParam
+    (fun w hw => by simp at hw; subst hw; simp [Passable, Val.Indet]) phBody_hasVolParam rfl
     (bindParams_ph hL.target hv hs)
   rw [phBody_incoming]
   simp only [List.map, he]
@@ -317,7 +317,7 @@ theorem reach_phReady (hL : CLink L E u I) {P : List Event → Prop} {W Q : Stat
     ⟨_, ph_callStep hL hu hok hph he hv hfa⟩ hP₀ fun s hs => ?_
   rw [ph_callStep_inv hL hph hv hs]
   refine ph_spec hL hW v hv m log _ hok hext hpc htb hP fun evs m₂ hw hk₂ hok₂ hext₂ => ?_
-  exact reach_of_rule (fun h => exec_retVoid (phDecl_noreturn L) h) (hP _ (WritesPre.done hw))
+  exact reach_of_rule (fun h => exec_retVoid rfl (phDecl_noreturn L) h) (hP _ (WritesPre.done hw))
     (hk evs m₂ hw hk₂ hok₂ hext₂)
 end
 

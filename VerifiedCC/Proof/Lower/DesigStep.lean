@@ -111,8 +111,10 @@ theorem memGrow_step (hV : ObjsVolOK ps)
     · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       cases hm'; obtain ⟨h₁, h₂, -⟩ := bindParams_grow hb (hV.params hdef) (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
+    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      exact (no_internalMem hinv.sinv hp hcmp hr).elim
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb _ _ hc =>
       cases hm'
       obtain ⟨h₁, h₂, hw'⟩ := bindParams_grow hb (hV.params hdef) (hw _ rfl)
@@ -133,7 +135,9 @@ theorem memGrow_step (hV : ObjsVolOK ps)
   | initAggV _ _ _ _ _ hi => cases hm'; exact kp rfl (TyKeep.initAgg hi)
   | initVol _ _ hi hr ha =>
     cases hm'; exact kp rfl ((TyKeep.initialise hi).trans ((TyKeep.reveal hr).trans (TyKeep.volAbi ha)))
-  | retInternal => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  | retInternal | tmpsEnd => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
+  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
+  | retInternalMem _ hp | retInternalMemMissing _ hp => cases hinv.intRes.1.symm.trans hp
   | retOutMem _ _ _ _ _ _ hst hef hto hx hrs =>
     cases hm'
     exact kp rfl ((((((TyKeep.storeAgg hst).trans (TyKeep.exposeFrags hef)).trans (TyKeep.toAbi hto)).trans
@@ -231,12 +235,14 @@ theorem resDests_step (hV : ObjsVolOK ps)
   | block hal => exact ⟨hs.1.allocLocals hal, hs.2⟩
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       refine ⟨resDestOK_start.bindParams hb, fun f hf => ?_⟩
       simp only [List.mem_cons] at hf
       rcases hf with rfl | hf
       · exact hs.1
       · exact hs.2 f hf
+    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      exact (no_internalMem hinv.sinv hp hcmp hr).elim
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       have ha := ResDestOK.bindParams hb (resDestOK_start (m := m'))
       refine ⟨ha, fun f hf => ?_⟩
@@ -252,6 +258,8 @@ theorem resDests_step (hV : ObjsVolOK ps)
       · exact hs.1
       · exact hs.2 f hf
   | retInternal => exact ⟨hs.2 _ (List.mem_cons_self ..), fun f hf => hs.2 f (List.mem_cons_of_mem _ hf)⟩
+  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
+  | retInternalMem _ hp | retInternalMemMissing _ hp => cases hinv.intRes.1.symm.trans hp
   | retOut => exact resDests_recordEv hs.2 _
   | vol => exact ⟨hs.1, resDests_recordEv hs.2 _⟩
   | volRMW => exact ⟨hs.1, resDests_recordEvs hs.2 _⟩
@@ -390,7 +398,7 @@ theorem localTys_step (hV : ObjsVolOK ps)
     · exact .inl (.inr ha₀)
   | call _ hc =>
     cases hc with
-    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
+    | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
       obtain ⟨-, -, hb₁, hu₁, hl₁⟩ := bindParams_tys hb (params_bodyVars _) hw
       intro a₀ ha₀
@@ -399,6 +407,8 @@ theorem localTys_step (hV : ObjsVolOK ps)
       · exact .inr (localTys_start.of_new hb₁ hu₁ hl₁)
       · exact .inl (.inl rfl)
       · exact .inl (.inr ha₀)
+    | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
+      exact (no_internalMem hinv.sinv hp hcmp hr).elim
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb _ _ hc =>
       simp only [memOf, Option.some.injEq] at hm hm'; subst hm hm'
       obtain ⟨hw', -, hb₁, hu₁, hl₁⟩ := bindParams_tys hb (params_bodyVars _) hw
@@ -436,6 +446,12 @@ theorem localTys_step (hV : ObjsVolOK ps)
   | vlaBoundV | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
+  -- A returning activation with a result object has no internal caller (`InvAt.intRes`).
+  | retInternalMem _ hp | retInternalMemMissing _ hp => cases hinv.intRes.1.symm.trans hp
+  -- No slice state has temporaries (`GoodCAt`).
+  | tmpsEnd =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hinv.sinv
+    rcases hc with hc | hc <;> simp [Progress.GoodCAt, Progress.RetMemAt] at hc
   | _ =>
     first
       | (simp [memOf] at hm'; done)

@@ -258,19 +258,42 @@ theorem retWidthOk_dT (f : Func) (l : IR.Label) (t : Term) : retWidthOk (func f)
   | ret v => cases v <;> rfl
   | _ => rfl
 
+/-- Destruction keeps the release-only condition: its moves are no
+`release`, and it keeps every allocation (no allocation is a
+self-move). -/
+theorem releaseOk_func {f : Func} (h : releaseOk f = true) : releaseOk (func f) = true := by
+  simp only [releaseOk, Bool.or_eq_true, Bool.not_eq_true'] at h ⊢
+  by_cases hr : (func f).releases = false
+  · exact .inl hr
+  · right
+    have hr' : f.releases = true := by
+      simp only [Func.releases, Bool.not_eq_false, List.any_eq_true] at hr ⊢
+      obtain ⟨lb, hlb, i, hi, hir⟩ := hr
+      rcases mem_body hlb hi with ⟨lb0, h0, hi0⟩ | ⟨d, s, rfl⟩
+      · exact ⟨lb0, h0, i, hi0, hir⟩
+      · simp [mv, Mx.Instr.isRelease] at hir
+    have hd := h.resolve_left (by rw [hr']; decide)
+    simp only [Func.dynamic, List.any_eq_true] at hd ⊢
+    obtain ⟨lb0, h0, i, hi, hia⟩ := hd
+    refine ⟨(lb0.1, dB f lb0.1 lb0.2), ?_, i, ?_, hia⟩
+    · rw [func_blocks]; exact List.mem_append_left _ (List.mem_map.mpr ⟨lb0, h0, rfl⟩)
+    · rw [dB_eq]
+      refine List.mem_append_left _ (List.mem_filter.mpr ⟨hi, ?_⟩)
+      cases i <;> simp_all [isSelf, Mx.Instr.isDynAlloc]
+
 /-- **Emission's checks of the destructed unit**, against the same
 sections, from the original's. -/
 theorem unitChecks_unit {m : Mx.Unit} {secs : List ObjSection} (h : unitChecks m secs = true) :
     unitChecks (Destruct.unit m) secs = true := by
   unfold unitChecks at h ⊢
   simp only [Bool.and_eq_true, List.all_eq_true] at h ⊢
-  obtain ⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h7⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩, h7⟩, h8⟩ := h
   have hfun : ∀ f ∈ (Destruct.unit m).funcs, ∃ f0 ∈ m.funcs, f = func f0 := by
     intro f hf
     simp only [unit_funcs, List.mem_map] at hf
     obtain ⟨f0, hf0, rfl⟩ := hf
     exact ⟨f0, hf0, rfl⟩
-  refine ⟨⟨⟨⟨⟨?_, h2⟩, ?_⟩, h4⟩, h5⟩, ?_⟩
+  refine ⟨⟨⟨⟨⟨⟨?_, h2⟩, ?_⟩, h4⟩, h5⟩, ?_⟩, ?_⟩
   · intro f hf
     obtain ⟨f0, hf0, rfl⟩ := hfun f hf
     refine ⟨(h1 f0 hf0).1, fun lb hlb => ⟨fun i hi => ?_, ?_⟩⟩
@@ -294,5 +317,8 @@ theorem unitChecks_unit {m : Mx.Unit} {secs : List ObjSection} (h : unitChecks m
         cases i <;> simp only [callDeclared, any_name_unit, unit_decls]]
       exact h7 f0 hf0 lb0 h0 i hi0
     · rfl
+  · intro f hf
+    obtain ⟨f0, hf0, rfl⟩ := hfun f hf
+    exact releaseOk_func (h8 f0 hf0)
 
 end VerifiedCC.Proof.Destruct

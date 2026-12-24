@@ -142,8 +142,8 @@ theorem run_sub {x : LM α} {s st a s'} (h : (sub x).run s = .ok ((st, a), s')) 
   | error e => simp [hx] at h; cases h
   | ok p => simp [hx] at h; cases h; exact ⟨p.2, rfl, rfl, rfl, rfl⟩
 
-theorem run_styOf {T : Target} {q : QualType} {fl : Bool} {s t s'} (h : (styOf T q fl).run s = .ok (t, s')) :
-    styOf? T q.ty fl = some t ∧ s' = s := by
+theorem run_styOf {es : Array LeanCFrontend.Ast.EnumInfo} {T : Target} {q : QualType} {fl : Bool} {s t s'} (h : (styOf es T q fl).run s = .ok (t, s')) :
+    styOf? es T q.ty fl = some t ∧ s' = s := by
   unfold styOf at h; split at h
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h
@@ -154,8 +154,8 @@ theorem run_alignOfQ {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : Q
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h
 
-theorem run_sigOf {T : Target} {f : FunType} {fl : Bool} {s sig s'} (h : (sigOf T f fl).run s = .ok (sig, s')) :
-    sigOf? T f fl = some sig ∧ s' = s := by
+theorem run_sigOf {es : Array LeanCFrontend.Ast.EnumInfo} {T : Target} {f : FunType} {fl : Bool} {s sig s'} (h : (sigOf es T f fl).run s = .ok (sig, s')) :
+    sigOf? es T f fl = some sig ∧ s' = s := by
   unfold sigOf at h; split at h
   · cases h; exact ⟨by assumption, rfl⟩
   · cases h
@@ -172,6 +172,21 @@ theorem run_asInt {e : AExpr} {s a s'} (h : (Lower.asInt e).run s = .ok (a, s'))
   unfold Lower.asInt at h; split at h
   · cases h; exact ⟨rfl, rfl⟩
   · cases h
+
+/-- The initialisation of a hidden bound object (`boundInit`): its slot,
+`size_t`'s alignment, and the one `init`. -/
+theorem run_boundInit {slotOf : String → Option SlotId} {T : Target} {es : Array EnumInfo} {x : String}
+    {w : Bits} {sg : Bool} {e : Expr (.int w sg)} {s u s'} (h : (boundInit slotOf T es x e).run s = .ok (u, s')) :
+    ∃ sl al, slotOf x = some sl ∧ C.alignOf T es (.int T.sizeT) = some al ∧ s'.next = s.next ∧
+      s'.out = s.out.push (.instr (.init (.slot sl) (.conv e : Expr .size) al)) := by
+  unfold boundInit at h; split at h
+  · exact (run_fail h).elim
+  · rename_i sl hsl
+    split at h
+    · rename_i al hal
+      obtain ⟨h₁, h₂⟩ := run_emitI h
+      exact ⟨sl, al, hsl, hal, h₁, h₂⟩
+    · exact (run_fail h).elim
 
 theorem run_needVal {r : Option AExpr} {s v s'} (h : (needVal r).run s = .ok (v, s')) : r = some v ∧ s' = s := by
   unfold needVal at h; split at h

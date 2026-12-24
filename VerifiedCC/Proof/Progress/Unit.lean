@@ -109,7 +109,7 @@ def pnames (body : FunctionBody) : List String := body.params.toList.map (·.var
 give. -/
 structure DefFactsAt (fl : Bool) (vo : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) : Prop where
   func : Typed.func Target.x86_64_linux P d body fl false vo = true
-  scope : scS (pnames body) body.body = true
+  scope : scS P.enums (pnames body) body.body = true
   refs : ∀ r ∈ stmtRefs body.body, r ∈ usedSyms P
 
 /-- `DefFactsAt` without the floats slice, at `vol := false`. -/

@@ -53,7 +53,7 @@ theorem pl_callsInternal (hL : PlLink L E u bp bc) (hb : PlBlocks u bp bc m) {y 
   simp [valsOf] at hv; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv
   simp [Mem.norm] at hn; subst hn
   rw [hb₀] at hb'; cases hb'
-  exact ⟨u, "print_long", plDecl, plBody, hk₀, hL.defn, plDecl_variadic, plBody_hasVolParam⟩
+  exact ⟨u, "print_long", plDecl, plBody, hk₀, hL.defn, plDecl_variadic, plBody_hasVolParam, rfl⟩
 
 /-- **The call of `print_long`** enters its body, in the frame
 `PrintSpec` starts from: its parameter in a cell at `m.next`
@@ -67,7 +67,7 @@ theorem pl_callStep (hL : PlLink L E u bp bc) (hu : a.unit = u) (hok : MemOK m) 
   obtain ⟨pl, X, hs, -⟩ := CallSlot.of_memOK hok
   refine .internal .here rfl (noConflict_reads (by simp; exact ⟨reads_nil, hfa⟩)) rfl hblk hal hkd hL.defn
     plDecl_variadic (by rw [hu, ← plDecl_type]; exact hL.compat) ?_
-    (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) plBody_hasVolParam
+    (fun v hv => by simp at hv; subst hv; simp [Passable, Val.Indet]) plBody_hasVolParam rfl
     (bindParams_pl hL.target h0 h1 hs)
   rw [hu, plBody_incoming]
   simp only [List.map, he]

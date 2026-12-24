@@ -275,6 +275,9 @@ theorem lowS_allOK {fn X s n S₀ n' B} (h : LowSAt fl X s n S₀ n') (hc : CtxO
       exact (lowR_plain hl).allOK.append (AllOK.cons (switch_stOK _ hb hc.slots) AllOK.nil)
   | .case .. | .dflt .. | .label .. => AllOK.cons trivial AllOK.nil
   | .goto hl => AllOK.cons (hc.slots.2 _ _ hl) AllOK.nil
+  | .vlaBound hl _ _ => by
+    rw [((lowR_plain hl).append (Plain.instr _)).seqFlat]; exact ((lowR_plain hl).append (Plain.instr _)).allOK
+  | .vmDecl | .vmStatic => AllOK.nil
 
 theorem lowSL_allOK {fn X B} (hc : CtxOK fn X B) :
     ∀ {ss n sts n'}, LowSLAt fl X ss n sts n' → AllOK fn (sts.flatMap flatS) B

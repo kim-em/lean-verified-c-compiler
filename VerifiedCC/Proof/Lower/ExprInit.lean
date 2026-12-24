@@ -114,12 +114,12 @@ theorem eval_constOf_off {G : Cfg.Ctx} {ρ : Cfg.Temps} {off : Nat} (h : off < 2
 /-- **The C access of a slice-typed subobject** is related to the chunk
 of its lowered type (`ChunkR`): the same chunk, but for `_Bool`'s
 `.bool`, which initialises as the lowered unsigned byte. -/
-theorem accessOf_slice {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualType.sliceAt? vo ty).isSome = true)
-    (ht : styOf? Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
+theorem accessOf_slice {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {ty : QualType} {t : Sty} {al : Nat} (hs : (Slice.QualType.sliceAt? es vo ty).isSome = true)
+    (ht : styOf? es Target.x86_64_linux ty.ty = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
     ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
-  obtain ⟨t', qs, w, rfl, ⟨k, hk, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩⟩ := sliceAt_shape hτ
-  · change styOf? _ (.int k) = some t at ht
+  obtain ⟨t', qs, w, rfl, ⟨k, hk, rfl | ⟨en, rfl, hen⟩, rfl⟩ | ⟨q, τ', rfl, rfl⟩⟩ := sliceAt_shape hτ
+  · change styOf? _ _ (.int k) = some t at ht
     by_cases hb : k = .bool
     · subst hb; rw [styOf_bool] at ht; cases ht
       refine ⟨.bool, ?_, .inr (.inl ⟨rfl, rfl⟩)⟩
@@ -127,6 +127,12 @@ theorem accessOf_slice {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {ty :
     rw [styOf?_int hk] at ht
     cases ht
     exact ⟨_, accessOf_int rfl (styOf?_int hk) hb ha, .refl _⟩
+  · -- An enumerated type of the slice: as its compatible integer type.
+    change styOf? _ _ (.enum en) = some t at ht
+    rw [styOf?_enum_int hen, styOf?_int hk] at ht; cases ht
+    simp only [QualType.ty] at ha
+    rw [Frontend.Slice.accessOf_enum_slice hen]; rw [Frontend.Slice.alignOf_enum_slice hen] at ha
+    exact ⟨_, accessOf_int rfl (styOf?_int hk) (Frontend.Slice.enumSliceKind?_ne_bool hen) ha, .refl _⟩
   · cases ht
     obtain ⟨qt, qq, qw⟩ := q
     unfold C.accessOf
@@ -143,14 +149,14 @@ theorem accessOf_slice {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {ty :
 initialises as the lowered unsigned byte (`ChunkR.init_iff`), and a
 pointer to a function's `.fnPtr`, the lowered pointer's marked access; a
 floating one's is its format's (`flt_access`). -/
-theorem accessOf_initTy {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy fl ty = true)
-    (ht : styOf? Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
+theorem accessOf_initTy {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty : QualType} {t : Sty} {al : Nat} (hi : initTy es fl ty = true)
+    (ht : styOf? es Target.x86_64_linux ty.ty fl = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
     ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
-  have hsl : (Slice.QualType.sliceV? ty).isSome = true →
+  have hsl : (Slice.QualType.sliceV? es ty).isSome = true →
       ∃ c, C.accessOf Target.x86_64_linux es ty = some (c, al) ∧ ChunkR c t := by
     intro hs
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
-    have ht' : styOf? Target.x86_64_linux ty.ty = some t := by
+    have ht' : styOf? es Target.x86_64_linux ty.ty = some t := by
       rwa [styOf?_sliceAtFl (vo := true) hτ, ← styOf?_sliceAt (vo := true) hτ] at ht
     exact accessOf_slice (vo := true) hs ht' ha
   cases fl
@@ -169,9 +175,9 @@ the non-atomic type equality between `C.Step.initVol`'s event type
 (`ty.ty.nonAtomic`) and the type of the shared store half
 (`vstore_half`), and of a lowered type the volatile store admits
 (`volOk`). -/
-theorem initTy_vol {fl : Bool} {ty : QualType} {t : Sty} (hsl : initTy fl ty = true) (hv : ty.quals.volatile = true)
-    (hst : styOf? Target.x86_64_linux ty.ty fl = some t) : ty.ty.nonAtomic = ty.ty ∧ volOk t .plain = true := by
-  have hs : (Slice.QualType.sliceV? ty).isSome = true := by
+theorem initTy_vol {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty : QualType} {t : Sty} (hsl : initTy es fl ty = true) (hv : ty.quals.volatile = true)
+    (hst : styOf? es Target.x86_64_linux ty.ty fl = some t) : ty.ty.nonAtomic = ty.ty ∧ volOk t .plain = true := by
+  have hs : (Slice.QualType.sliceV? es ty).isSome = true := by
     cases fl
     · exact hsl
     · simp only [initTy, Bool.or_eq_true] at hsl
@@ -183,7 +189,8 @@ theorem initTy_vol {fl : Bool} {ty : QualType} {t : Sty} (hsl : initTy fl ty = t
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
   have h2 := styOf?_sliceAtFl (vo := true) (fl := fl) hτ
   rw [hst] at h2; cases h2
-  obtain ⟨t', qs, w, rfl, ⟨k, -, rfl, rfl⟩ | ⟨q, τ', rfl, rfl⟩⟩ := sliceAt_shape (vo := true) hτ
+  obtain ⟨t', qs, w, rfl, ⟨k, -, rfl | ⟨en, rfl, -⟩, rfl⟩ | ⟨q, τ', rfl, rfl⟩⟩ := sliceAt_shape (vo := true) hτ
+  · exact ⟨rfl, by simp [sty, volOk]⟩
   · exact ⟨rfl, by simp [sty, volOk]⟩
   · exact ⟨rfl, rfl⟩
 
@@ -259,7 +266,8 @@ theorem initVol_step {i S K a' stk' m' a stk m P X l t'} {s₀ : C.State × List
     (hss : Star (C.openLTS (srcL ps) E) s₀ [] (.expr (.val x fp) (.init b off ty) (.initRest b ty₀ rest k') a stk m, log))
     (hvol : ty.quals.volatile = true) (hb : (a'.ctx us).slot s = some b)
     (hacc : C.accessOf (srcL ps).target ((srcL ps).enums a.unit) ty = some (c, al)) (hcr : ChunkR c t)
-    (hst' : styOf? Target.x86_64_linux ty.ty fl = some t) (hsl : initTy fl ty = true)
+    (hst' : styOf? ((srcL ps).enums a.unit) Target.x86_64_linux ty.ty fl = some t)
+    (hsl : initTy ((srcL ps).enums a.unit) fl ty = true)
     (hp : addr.eval (a'.ctx us) a'.temps = some (.ptr (.blk b off .whole)))
     (hv : v.eval (a'.ctx us) a'.temps = some x) (his : LowIsAt fl X s ty₀ rest n₂ sts n₃) (hk : LowKAt fl X k' L B)
     (hT : (cfg S K).1 = .instr (.vstore addr v al) :: (sts.flatMap flatS ++ L)) (hB : (cfg S K).2 = B)
@@ -267,7 +275,7 @@ theorem initVol_step {i S K a' stk' m' a stk m P X l t'} {s₀ : C.State × List
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i s₀ l t' := by
   obtain ⟨hτ, hkd⟩ := initTy_vol hsl hvol hst'
-  have hs' : styOf? (srcL ps).target ty.ty.nonAtomic fl = some t := by rw [hτ]; exact hst'
+  have hs' : styOf? ((srcL ps).enums a.unit) (srcL ps).target ty.ty.nonAtomic fl = some t := by rw [hτ]; exact hst'
   have hcx : ¬ C.IsCplx (srcL ps).target ty.ty := hτ ▸ volOk_notCplx hs' hkd
   obtain ⟨rfl, hK₁⟩ := cfg_consD hT hns
   have hKB : (kflat K).2 = B := by simpa [cfg, flatS] using hB
@@ -311,7 +319,7 @@ theorem initVolM_step {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m'
     hp, hv, his, hk, hT, -⟩ := h
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
-  rw [← hA.enums] at hal
+  rw [← hA.enums] at hal hsl hst'
   obtain ⟨ch, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst') (hA.T ▸ hal)
   exact initVol_step hx hnc hns (.refl _) hvol hb hacc hcr (hA.T ▸ hst') hsl hp hv his hk hT rfl
     (fun blk hblk => InvAt.initWritable hS.novol hinv hvol blk hblk ch.size) hst
@@ -333,9 +341,9 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hinv : InvAt fl vo ps (.expr e (.init b off ty) k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K)
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some ⟨t, v⟩) n')
-    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
+    (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.P.enums X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)
     (ho : OffR (.slot s) off n' co addr n₁) (his : LowIsAt fl X s ty₀ rest n₂ sts n₃) (hk : LowKAt fl X k' L B)
-    (hsl : initTy fl ty = true) (hkk : k = .initRest b ty₀ rest k')
+    (hsl : initTy X.E.P.enums fl ty = true) (hkk : k = .initRest b ty₀ rest k')
     (hT : (cfg S K).1 = co ++ [.instr (initInstr addr v al ty.quals.volatile)] ++ (sts.flatMap flatS ++ L))
     (hB : (cfg S K).2 = B) (hlst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e (.init b off ty) k a stk m log S K a' stk' m' l t' := by
@@ -343,7 +351,9 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
   have hA := hx.act.atomR hS.lower
   rw [← hx.ctx] at hA
   have hal' := hal
-  rw [← hA.enums] at hal
+  have hslX := hsl
+  have hstX := hst
+  rw [← hA.enums] at hal hsl hst
   obtain ⟨c, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst) (hA.T ▸ hal)
   have hw : C.MInv m := hinv.sinv.1.1
   have hrv : ReadsBelow n' v := (MRAt.bounds hmr).2.2 _ rfl
@@ -364,7 +374,7 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
   · simp only [hvol, initInstr, ↓reduceIte] at hT
     have hwr : ∀ blk, m.blocks b = some blk → blk.WritableBytes off c.size :=
       fun blk hblk => InvAt.initWritable hS.novol hinv hvol blk hblk c.size
-    have hst₀ : styOf? Target.x86_64_linux ty.ty fl = some t := hA.T ▸ hst
+    have hst₀ : styOf? ((srcL ps).enums a.unit) Target.x86_64_linux ty.ty fl = some t := hA.T ▸ hst
     by_cases hI : ∃ m'', m.Initialise c al (.blk b off .whole) x b off m''
     rotate_left
     · exact .inl (.inl ⟨(.wrong, log), hs.trans (cstep_plusD (.initUB hacc hI)).star, .inl trivial⟩)
@@ -394,7 +404,7 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
           · have := hx.meas; simp only [meas, stSize] at this ⊢; omega
           · refine .expr (hx.stepActNC hnc hlst₀) hx.ctx hx.vars
               (.inr (.inr ⟨x, fp, b, off, ty, s, t, al, .temp ⟨n'⟩, v, ty₀, rest, n₂, sts, n₃, k', L, rfl, rfl, rfl,
-                hvol, hb, hst, hal', hsl, eval_temp_set, hagv _ (agree_set (Nat.le_refl _) _), his,
+                hvol, hb, hstX, hal', hslX, eval_temp_set, hagv _ (agree_set (Nat.le_refl _) _), his,
                 by subst hB; simpa [cfg, flatS] using hk, by simp [cfg, flatS, hK₁], hx.mem⟩)) (Nat.le_refl _) hx.stk hx.dst hx.retRes
       | instrUB _ _ hno =>
         exact absurd ⟨_, _, .ptrAdd hs0 (eval_constOf_off hsm) (fun _ h => by cases h) hpa'⟩ hno

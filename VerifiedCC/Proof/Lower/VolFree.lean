@@ -113,10 +113,10 @@ open SliceCheck (rej_append isEmpty_append reject_ne reject_append_ne foldl_empt
 either flag, whose structures and unions `checkCompObj` admits, is
 `Good`. -/
 theorem good_of_checks {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {cs : Array Composite} {loc loc' : SrcPos} {what what' : String} {q : QualType}
-    {al : Nat} (hv : hasVolatile q = false) (h1 : (checkObjTy loc what q fl).rejections.isEmpty = true)
+    {al : Nat} (hv : hasVolatile q = false) (h1 : (checkObjTy es loc what q fl).rejections.isEmpty = true)
     (h2 : (checkCompObj cs es loc' what' q al).rejections.isEmpty = true) : Good cs es q := by
   unfold checkObjTy at h1
-  cases ho : QualType.object? q with
+  cases ho : QualType.object? es q with
   | some tn => exact (good_of_object ho).1
   | none =>
     rw [ho] at h1
@@ -141,10 +141,10 @@ theorem good_of_checks {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {cs :
         split at hτ
         · obtain ⟨t', qs', w', he, ht⟩ := Proof.Lower.sliceV_ty hτ
           cases he
-          rcases Proof.Lower.ctype_sliceV ht with ⟨k, -, rfl, -⟩ | ⟨p, τ', rfl, -⟩ <;> cases hc
+          rcases Proof.Lower.ctype_sliceV ht with ⟨k, -, rfl | ⟨_, rfl, -⟩, -⟩ | ⟨p, τ', rfl, -⟩ <;> cases hc
         · obtain ⟨t', qs', w', he, -, ht⟩ := Proof.Lower.slice_ty hτ
           cases he
-          rcases Proof.Lower.ctype_slice ht with ⟨k, -, rfl, -⟩ | ⟨p, τ', rfl, -⟩ <;> cases hc
+          rcases Proof.Lower.ctype_slice ht with ⟨k, -, rfl | ⟨_, rfl, -⟩, -⟩ | ⟨p, τ', rfl, -⟩ <;> cases hc
       split at h1
       · simp [reject_ne] at h1
       cases fl with
@@ -350,19 +350,22 @@ theorem global_checkedAt {fl : Bool} {p : Program} (h : InSliceAt fl p) {g : Glo
       rw [rej_append, isEmpty_append] at hdc
       have hgs := hdc.1
       have := (foldl_empty _ (fun g => if g.status == .declaration && (defsOf fl p).refs.toList.contains g.symbol
-        then (checkGlobal p.enums g fl).rejections else #[]) (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
+        then (checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g).rejections else #[])
+        (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
       have hm : g.symbol ∈ (defsOf fl p).refs := by simpa using hused hdecl
       rw [ite_eq_left_of_eq_true _ _ (eq_true (by simp [hdecl, hm]))] at this
-      exact this
+      exact (isEmpty_append.1 (by rw [← rej_append]; exact this)).1
     · unfold defsOf at hd
       rw [rej_append, isEmpty_append] at hd
       have hd := hd.1
       unfold defs₀Of at hd
       rw [rej_append, isEmpty_append] at hd
       have hgs := hd.1
-      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else (checkGlobal p.enums g fl).rejections)
+      have := (foldl_empty _ (fun g => if g.status == .declaration then #[] else
+          (checkGlobal p.enums g fl ++ checkGlobalEnumStr p.composites p.enums g).rejections)
         (fun acc g => by split <;> simp [rej_append]) _ _ hgs).2 g hg
-      simpa [hdecl] using this
+      simp only [hdecl, Bool.false_eq_true, ↓reduceIte] at this
+      exact (isEmpty_append.1 (by rw [← rej_append]; exact this)).1
   · have hcc := check_compsAt h
     unfold checkComps at hcc
     rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
@@ -403,11 +406,11 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
     ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, Good P.composites P.enums v.type := by
   have hcf := check_functionAt hc hd (by simp [hb])
   have hps := checkFunction_paramsAt hb hcf
-  have hls : ∀ v ∈ b.locals.toList, (checkLocal d.name v fl).rejections.isEmpty = true := by
+  have hls : ∀ v ∈ b.locals.toList, (checkLocal P.enums d.name v fl).rejections.isEmpty = true := by
     simp only [checkFunction, hb, rej_append, isEmpty_append] at hcf
     obtain ⟨-, ⟨⟨⟨⟨-, -⟩, hls⟩, -⟩, -⟩⟩ := hcf
     rw [← Array.foldl_toList] at hls
-    exact (foldl_empty _ (fun v => (checkLocal d.name v fl).rejections) (fun acc v => rfl) _ _ hls).2
+    exact (foldl_empty _ (fun v => (checkLocal P.enums d.name v fl).rejections) (fun acc v => rfl) _ _ hls).2
   have hcc := check_compsAt hc
   unfold checkComps at hcc
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
@@ -420,7 +423,7 @@ theorem def_vars_good {fl : Bool} {P : Program} (hc : InSliceAt fl P) {d : Funct
   have hvo := (foldl_empty _ (fun v : LocalVar => (checkCompObj P.composites P.enums v.loc
       s!"'{v.name}' in '{d.name}'" v.type v.align).rejections) (fun acc v => rej_append _ _) _ _ hvo).2
   intro v hv
-  have hloc : (checkLocal d.name v fl).rejections.isEmpty = true := by
+  have hloc : (checkLocal P.enums d.name v fl).rejections.isEmpty = true := by
     rcases List.mem_append.1 hv with h | h
     · obtain ⟨pa, hpa, rfl⟩ := List.mem_map.1 h
       exact (hps pa hpa).1

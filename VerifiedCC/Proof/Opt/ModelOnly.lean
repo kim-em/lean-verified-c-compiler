@@ -235,7 +235,7 @@ def instrOps : Instr → List AExpr
   | .ptrToInt _ p => [⟨_, p⟩]
   | .intToPtr _ e => [⟨_, e⟩]
   | .ptrTruth _ p => [⟨_, p⟩]
-  | .copy d s _ _ => [⟨_, d⟩, ⟨_, s⟩]
+  | .copy d s _ _ | .vaCopy d s => [⟨_, d⟩, ⟨_, s⟩]
   | .exposeFrags p _ => [⟨_, p⟩]
   | .call _ (.direct _) _ args => args
   | .call _ (.indirect p) _ args => ⟨_, p⟩ :: args

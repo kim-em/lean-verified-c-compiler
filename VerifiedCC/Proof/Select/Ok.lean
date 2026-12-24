@@ -150,6 +150,15 @@ theorem vaArgCode_mem {t : Sty} {d : Mx.VReg} {a : Mx.Addr} {k : Nat} {y : Mx.In
     refine ⟨fun g hg => ?_, fun _ _ _ => Mx.Instr.noConfusion, fun _ _ _ => Mx.Instr.noConfusion⟩ <;>
     simp_all [Mx.Instr.refSyms, Mx.Opnd.refSyms, Mx.Addr.refSyms]
 
+/-- `va_copy`'s code names only its two addresses' symbols, and calls nothing. -/
+theorem vaCopyCode_mem {d a : Mx.Addr} {k : Nat} {y : Mx.Instr} (hy : y ∈ Rules.vaCopyCode d a k) :
+    (∀ g ∈ y.refSyms, g ∈ d.refSyms ∨ g ∈ a.refSyms) ∧ (∀ f args r, y ≠ .call f args r) ∧
+      (∀ f args r, y ≠ .callInd f args r) := by
+  simp only [Rules.vaCopyCode, List.mem_cons, List.not_mem_nil, or_false] at hy
+  rcases hy with rfl | rfl | rfl | rfl | rfl | rfl <;>
+    refine ⟨fun g hg => ?_, fun _ _ _ => Mx.Instr.noConfusion, fun _ _ _ => Mx.Instr.noConfusion⟩ <;>
+    simp_all [Mx.Instr.refSyms, Mx.Opnd.refSyms, Mx.Addr.refSyms]
+
 theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).1 (instrSlots i) := by
   cases i with
   | call dst f sig args =>
@@ -190,6 +199,20 @@ theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).
     rcases hs with hs | hs | hs | hs | hs | hs <;>
       first | exact h.2.1 s hs | simp [Mx.Addr.slots] at hs
   | vaEnd p => rw [selInstr_vaEnd]; exact .nil
+  | vaCopy d e =>
+    rw [selInstr_vaCopy]
+    have h := selAddr_in (S := (· ∈ exprSlots d)) (G := fun _ => True) opt d k (exprIn_slots fun _ h => h)
+    have h' := selAddr_in (S := (· ∈ exprSlots e)) (G := fun _ => True) opt e (selAddr (ET opt) d k).2.2
+      (exprIn_slots fun _ h => h)
+    refine (((CodeIn.slotsIn h.1).mono sub_l).append ((CodeIn.slotsIn h'.1).mono sub_r)).append ?_
+    generalize (selAddr (ET opt) d k).2.1 = a at h ⊢
+    generalize (selAddr (ET opt) e (selAddr (ET opt) d k).2.2).2.1 = b at h' ⊢
+    have e₁ : ∀ x : Mx.Addr, ∀ dsp, Mx.Addr.slots { x with disp := dsp } = x.slots := fun _ _ => rfl
+    intro s hs
+    simp only [Rules.vaCopyCode, List.flatMap_cons, List.flatMap_nil, Mx.Instr.slots, Mx.Opnd.slots,
+      e₁, List.append_nil, List.mem_append] at hs
+    rcases hs with hs | hs | hs | hs | hs | hs <;>
+      first | exact sub_l s (h.2.1 s hs) | exact sub_r s (h'.2.1 s hs) | simp [Mx.Addr.slots] at hs
   | vaArg x p fn =>
     rw [selInstr_vaArg]
     have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
