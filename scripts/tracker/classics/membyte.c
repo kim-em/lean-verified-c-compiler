@@ -6,12 +6,12 @@
  * record's words, read through a byte view of each member written
  * inline (software tracker, docs/TRACKER.md).
  *
- * The provenance demo: its only construct outside lean-cc's intake is a
- * byte view of a structure member written inline,
- * ((const unsigned char *)&r->words[i])[k] (C17 6.5p7; slice.pun, until
- * subobject provenance, decision 52). It took over from bytetype.c once
- * #599's C2 admitted byte members reached through a cast. It prints with
- * putchar.
+ * The provenance demo until the slice.pun read lift: its only construct
+ * outside lean-cc's intake was a byte view of a structure member written
+ * inline, ((const unsigned char *)&r->words[i])[k] (C17 6.5p7; slice.pun),
+ * a read in place, which the intake takes since; memflip.c took over. It
+ * took over from bytetype.c once #599's C2 admitted byte members reached
+ * through a cast. It prints with putchar.
  */
 #include <stdio.h>
 

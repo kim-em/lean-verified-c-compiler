@@ -594,6 +594,7 @@ import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
 import VerifiedCC.C.VolFacts
+import VerifiedCC.C.OpaqueFacts
 import VerifiedCC.C.VolChecks
 import VerifiedCC.C.SemTestsVolBits
 import VerifiedCC.C.SemTestsVolBitsAsm
@@ -613,6 +614,11 @@ import VerifiedCC.C.SemTestsVlaFrontend
 import VerifiedCC.C.SemTestsEnumAbi
 import VerifiedCC.C.SemTestsEnumAbiFrontend
 import VerifiedCC.C.SemTestsEnumSize
+import VerifiedCC.C.SemTestsEnumAccess
+import VerifiedCC.C.SemTestsEnumAsm
+import VerifiedCC.C.SemTestsEnumAgg
+import VerifiedCC.C.SemTestsEnumInit
+import VerifiedCC.C.SemTestsEnumAlloc
 import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
@@ -673,6 +679,7 @@ import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCC.Proof.Destruct.Names
 import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsMemberRepr
+import VerifiedCC.C.SemTestsOpaque
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsEvalOrderSteps
 import VerifiedCC.C.SemTestsR1Base

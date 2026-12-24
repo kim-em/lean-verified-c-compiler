@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Frontend.UnionAdmit
 import VerifiedCC.Frontend.MemberReprFacts
+import VerifiedCC.C.OpaqueFacts
 
 /-!
 # The pair classifier is sound (ledger 188 H a)
@@ -38,7 +39,7 @@ theorem Touch.same_overlap {t₁ t₂ : C.Touch} (k₁ : t₁.kind = .plain)
     (s₁ : 0 < t₁.size) (h : t₁.Same t₂) :
     t₁.blk = t₂.blk ∧ t₁.off < t₂.off + t₂.size ∧ t₂.off < t₁.off + t₁.size := by
   unfold C.Touch.Same at h
-  obtain ⟨hb, h⟩ := h
+  obtain ⟨-, -, hb, h⟩ := h
   refine ⟨hb, ?_⟩
   rcases h with ⟨ho, hs, _⟩ | ⟨h1, _, h2, h3⟩ | ⟨h1, _, h2, h3⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
   · omega
@@ -53,7 +54,7 @@ theorem Touch.not_same_sizes {t₁ t₂ : C.Touch} (k₁ : t₁.kind = .plain)
     (hs : t₁.size ≠ t₂.size) (r₁ : ¬ (t₁.size = 1 ∧ t₁.repr = true))
     (r₂ : ¬ (t₂.size = 1 ∧ t₂.repr = true)) : ¬ t₁.Same t₂ := by
   unfold C.Touch.Same
-  rintro ⟨_, h⟩
+  rintro ⟨_, _, _, h⟩
   rcases h with ⟨_, h, _⟩ | ⟨h1, h2, _⟩ | ⟨h1, h2, _⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
   · exact hs h
   · exact r₁ ⟨h1, h2⟩
@@ -71,7 +72,7 @@ theorem Touch.same_iff_eq_size {t₁ t₂ : C.Touch} (k₁ : t₁.kind = .plain)
     obtain ⟨hb, h1, h2⟩ := Touch.same_overlap k₁ s₁ h
     refine ⟨hb, ?_⟩
     unfold C.Touch.Same at h
-    obtain ⟨_, h⟩ := h
+    obtain ⟨_, _, _, h⟩ := h
     rcases h with ⟨ho, _, _⟩ | ⟨h1, _, h2, h3⟩ | ⟨h1, _, h2, h3⟩ | ⟨hk, _⟩ | ⟨hk, _⟩
     · exact ho
     · omega
@@ -80,7 +81,7 @@ theorem Touch.same_iff_eq_size {t₁ t₂ : C.Touch} (k₁ : t₁.kind = .plain)
     · rw [k₁] at hk; cases hk
   · rintro ⟨hb, ho⟩
     unfold C.Touch.Same
-    exact ⟨hb, Or.inl ⟨ho, hs, by rw [k₁, k₂]⟩⟩
+    exact ⟨by rw [k₁]; rfl, by rw [k₂]; rfl, hb, Or.inl ⟨ho, hs, by rw [k₁, k₂]⟩⟩
 
 /-! ## Paths -/
 
@@ -314,6 +315,7 @@ theorem cmpPaths_sound {cs : Array Composite} {d₁ d₂ : Desig} {v : DVal}
 theorem classify_sound' {cs : Array Composite} {d₁ d₂ : Desig} {v : DVal} (hv : v.Wf)
     {t₁ t₂ : C.Touch} {rs₁ rs₂ : List RStep}
     (h₁ : d₁.At cs v t₁) (h₂ : d₂.At cs v t₂)
+    (hn₁ : t₁.kind.isOpaque = false) (hn₂ : t₂.kind.isOpaque = false)
     (hr₁ : resolve v d₁.path = some rs₁) (hr₂ : resolve v d₂.path = some rs₂) :
     (classify cs d₁ d₂ = .disjoint → ¬ t₁.Same t₂ ∧ (d₁.root, rs₁) ≠ (d₂.root, rs₂)) ∧
     (classify cs d₁ d₂ = .exact → (t₁.Same t₂ ↔ (d₁.root, rs₁) = (d₂.root, rs₂))) := by
@@ -326,11 +328,11 @@ theorem classify_sound' {cs : Array Composite} {d₁ d₂ : Desig} {v : DVal} (h
   rw [ite_eq_right hpre]
   simp only [not_or, ne_eq, Decidable.not_not] at hpre
   obtain ⟨pk₁, pk₂, pz₁, pz₂⟩ := hpre
-  have tk₁ : t₁.kind = .plain := hkd₁.trans pk₁
-  have tk₂ : t₂.kind = .plain := hkd₂.trans pk₂
+  have tk₁ : t₁.kind = .plain := (C.TouchKind.base_of_not_opaque hn₁).symm.trans (hkd₁.trans pk₁)
+  have tk₂ : t₂.kind = .plain := (C.TouchKind.base_of_not_opaque hn₂).symm.trans (hkd₂.trans pk₂)
   have z₁ : 0 < d₁.size := Nat.pos_of_ne_zero pz₁
   have z₂ : 0 < d₂.size := Nat.pos_of_ne_zero pz₂
-  have blk_ne : t₁.blk ≠ t₂.blk → ¬ t₁.Same t₂ := fun hne h => hne h.1
+  have blk_ne : t₁.blk ≠ t₂.blk → ¬ t₁.Same t₂ := fun hne h => hne h.2.2.1
   by_cases hroot : d₁.root = d₂.root
   · rw [ite_eq_left hroot]
     have hb₂' := hb₂
@@ -397,10 +399,13 @@ theorem classify_sound' {cs : Array Composite} {d₁ d₂ : Desig} {v : DVal} (h
 /-- **The admission lemma.** A pair that `classify` places in `disjoint`
 is not one object in the semantics, and has distinct syntactic referents
 (`Desig.ref`). A pair in `exact` is one object in the semantics exactly
-when its syntactic referents are equal. -/
+when its syntactic referents are equal, for touches that are not opaque
+(an opaque touch, `C.touchKindAt`, is the same object as no other in the
+semantics, `C.Touch.Same`, the more defined direction). -/
 theorem classify_sound {cs : Array Composite} {d₁ d₂ : Desig} {v : DVal} (hv : v.Wf)
     {t₁ t₂ : C.Touch} {r₁ r₂ : DRoot × List RStep}
     (h₁ : d₁.At cs v t₁) (h₂ : d₂.At cs v t₂)
+    (hn₁ : t₁.kind.isOpaque = false) (hn₂ : t₂.kind.isOpaque = false)
     (hr₁ : d₁.ref v = some r₁) (hr₂ : d₂.ref v = some r₂) :
     match classify cs d₁ d₂ with
     | .disjoint => ¬ t₁.Same t₂ ∧ r₁ ≠ r₂
@@ -409,7 +414,7 @@ theorem classify_sound {cs : Array Composite} {d₁ d₂ : Desig} {v : DVal} (hv
   simp only [Desig.ref, Option.map_eq_some_iff] at hr₁ hr₂
   obtain ⟨rs₁, hrs₁, rfl⟩ := hr₁
   obtain ⟨rs₂, hrs₂, rfl⟩ := hr₂
-  obtain ⟨hd, he⟩ := classify_sound' hv h₁ h₂ hrs₁ hrs₂
+  obtain ⟨hd, he⟩ := classify_sound' hv h₁ h₂ hn₁ hn₂ hrs₁ hrs₂
   revert hd he
   cases classify cs d₁ d₂ with
   | disjoint => exact fun hd _ => hd rfl
@@ -439,7 +444,7 @@ theorem desig?_memberRepr {size : QualType → Option Nat} {addr ws : List Strin
 theorem chunkOf_isCplx {T : Target} {es : Array EnumInfo} {t : CType} {c : C.Chunk} (h : C.chunkOf T es t = some c) :
     c.isCplx = true ↔ ∃ k, t = .complex k := by
   unfold C.chunkOf at h
-  split at h <;> (try split at h) <;>
+  split at h <;> (try split at h) <;> (try split at h) <;>
     first
       | (simp only [Option.some.injEq] at h; subst h; simp [C.Chunk.isCplx])
       | (cases h)

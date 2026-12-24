@@ -95,9 +95,9 @@ theorem volOk_cases {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : C
 
 /-- **An Lc event value of a defined value is C's** (`C.VolAbi`), at the
 types the lowering admits. -/
-theorem volAbi_of_volVal {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
+theorem volAbi_of_volVal {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
     {x : BitVec t.width} (hs : styOf? T τ fl = some t) (hk : volOk t k = true) (hv : VolVal m t v m' x)
-    (hd : VolDef m t v) : C.VolAbi T m τ v m' (.mk t.width x) := by
+    (hd : VolDef m t v) : C.VolAbi T es m τ v m' (.mk t.width x) := by
   rcases volOk_cases hs hk with ⟨ik, w, s, rfl, rfl, hsz, hw⟩ | ⟨q, rfl, rfl⟩
   · cases hv with
     | int => simp only [Sty.width]; rw [hw]; exact .int hsz
@@ -108,8 +108,8 @@ theorem volAbi_of_volVal {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : Lo
 
 /-- **A C event value is an Lc one**, of a defined value, with the same
 bits, at the types the lowering admits. -/
-theorem volVal_of_volAbi {T : Target} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
-    {av : C.AbiVal} (hs : styOf? T τ fl = some t) (hk : volOk t k = true) (h : C.VolAbi T m τ v m' av) :
+theorem volVal_of_volAbi {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {τ : CType} {fl : Bool} {t : Sty} {k : LoadKind} {m m' : C.Mem} {v : C.Val}
+    {av : C.AbiVal} (hs : styOf? T τ fl = some t) (hk : volOk t k = true) (h : C.VolAbi T es m τ v m' av) :
     VolDef m t v ∧ ∃ x : BitVec t.width, av = .mk t.width x ∧ VolVal m t v m' x := by
   rcases volOk_cases hs hk with ⟨ik, w, s, rfl, rfl, hsz, hw⟩ | ⟨q, rfl, rfl⟩
   · cases h with
@@ -146,10 +146,10 @@ theorem vload_volStep {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qual
       VolVal m₂ t v m' bits ∧ ev = .vol false (base + off) (.mk t.width bits) ∧ ρ' = ρ.set ⟨_, x⟩ v ∧
       (VolDef m₂ t v →
         ¬ C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.MemberRepr m b off e,
-            C.touchKind (Cfg.chunkOf t) e⟩ →
+            C.touchKindAt m b off (Cfg.chunkOf t) e⟩ →
         C.VolStep L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m ev
           (.val v (fp ++ [⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.MemberRepr m b off e,
-            C.touchKind (Cfg.chunkOf t) e⟩])) m') := by
+            C.touchKindAt m b off (Cfg.chunkOf t) e⟩])) m') := by
   cases h with
   | @load _ _ _ _ _ _ q' b off m₁ v base m₂ _ bits hp' hl hr hvv =>
     rw [hp] at hp'; cases hp'
@@ -178,9 +178,9 @@ theorem vstore_volStep {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} 
     ρ' = ρ ∧ ∃ b off m₁ base m₂ bits, m.Store c al q v b off m₁ ∧ m₁.Reveal b m₂ base ∧
       VolVal m₂ t v m' bits ∧ ev = .vol true (base + off) (.mk t.width bits) ∧
       (VolDef m₂ t v → C.NoConflict [f₁, f₂] →
-        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKind c l⟩ →
+        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩ →
         C.VolStep L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m ev
-          (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKind c l⟩])) m') := by
+          (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩])) m') := by
   cases h with
   | @store _ _ _ _ _ q' v' b off m₁ base m₂ _ bits hp' he' hst hr hvv =>
     rw [hp] at hp'; cases hp'
@@ -263,8 +263,8 @@ theorem volUB_load {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType} {q : C.Pt
     (hcx : ¬ C.IsCplx L.target e.ty.ty)
     (hrp : C.RevealPick L.target (L.enums a.unit) (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m m₃)
     (hno : ∀ b off m₁ v m₄ base m₅ av, m₃.LoadV c al q b off m₁ v →
-      ¬ C.WriteClash fp ⟨false, b, off, c.size, false, false, C.MemberRepr m₃ b off e, C.touchKind c e⟩ →
-      m₁.Reveal b m₄ base → C.VolAbi L.target m₄ e.ty.ty v m₅ av → False) :
+      ¬ C.WriteClash fp ⟨false, b, off, c.size, false, false, C.MemberRepr m₃ b off e, C.touchKindAt m₃ b off c e⟩ →
+      m₁.Reveal b m₄ base → C.VolAbi L.target (L.enums a.unit) m₄ e.ty.ty v m₅ av → False) :
     VolUBAt L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m :=
   ⟨⟨hv, by rw [hacc]; rfl, hcx⟩, m₃, hrp, fun ⟨_, _, _, h⟩ => by
     cases h with
@@ -277,8 +277,8 @@ theorem volUB_store {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v : C.Val} {f�
     (hv : l.ty.quals.volatile = true) (hacc : C.accessOf L.target (L.enums a.unit) l.ty = some (c, al))
     (hcx : ¬ C.IsCplx L.target l.ty.ty)
     (hno : ∀ b off m₁ m₄ base m₅ av, C.NoConflict [f₁, f₂] → m.Store c al q v b off m₁ →
-      ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKind c l⟩ →
-      m₁.Reveal b m₄ base → C.VolAbi L.target m₄ l.ty.ty v m₅ av → False) :
+      ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩ →
+      m₁.Reveal b m₄ base → C.VolAbi L.target (L.enums a.unit) m₄ l.ty.ty v m₅ av → False) :
     VolUBAt L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m :=
   ⟨⟨hv, by rw [hacc]; rfl, hcx⟩, m, .reveal .refl, fun ⟨_, _, _, h⟩ => by
     cases h with
@@ -311,12 +311,12 @@ theorem vload_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType
     (∃ v b off, ρ' = ρ.set ⟨_, x⟩ v ∧
       C.VolStep L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m ev
         (.val v (fp ++ [⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.MemberRepr m b off e,
-          C.touchKind (Cfg.chunkOf t) e⟩])) m') ∨
+          C.touchKindAt m b off (Cfg.chunkOf t) e⟩])) m') ∨
       VolUBAt L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m := by
   obtain ⟨b, off, m₁, v, base, m₂, bits, hlv, hr, -, rfl, rfl, hstep⟩ :=
     vload_volStep (cst := cst) (fe := fe) (rp := rp) (ty := ty) (fp := fp) hv hacc hs hk hp h
   by_cases hok : VolDef m₂ t v ∧ ¬ C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false,
-      C.MemberRepr m b off e, C.touchKind (Cfg.chunkOf t) e⟩
+      C.MemberRepr m b off e, C.touchKindAt m b off (Cfg.chunkOf t) e⟩
   · exact .inl ⟨v, b, off, rfl, hstep hok.1 hok.2⟩
   refine .inr ?_
   obtain ⟨m₃, hfix, hdet⟩ := CStep.loadV_placed hw hpos hlv
@@ -325,7 +325,8 @@ theorem vload_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : QualType
     · exact .reveal hmore
     · exact .pick hmore ⟨e.ty, q, _, al, rfl, hacc, hpc, hsz, hsz ▸ hres⟩ hpick
   · obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ hl
-    rw [← Frontend.MemberReprFacts.MemberRepr_congr (CStep.fixed_ty hfix _)] at hwc
+    rw [← Frontend.MemberReprFacts.MemberRepr_congr (CStep.fixed_ty hfix _),
+          ← Frontend.MemberReprFacts.touchKindAt_congr (CStep.fixed_ty hfix _)] at hwc
     exact hok ⟨(reveal_volDef hr _ _).2 ((reveal_volDef hr' _ _).1 (volVal_of_volAbi hs hk ha).1), hwc⟩
 
 /-- **A volatile store of the lowered code is C's, or C's is undefined**:
@@ -339,13 +340,13 @@ theorem vstore_sim {fl : Bool} {l r : Ast.Expr} {ty : QualType} {q : C.Ptr} {v :
     (hp : pa.eval G ρ = some (.ptr q)) (he : e.eval G ρ = some v)
     (h : VolInstrStep G ρ (.vstore pa e al) m ev ρ' m') :
     ρ' = ρ ∧ ((∃ b off, C.VolStep L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m ev
-        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKind c l⟩])) m') ∨
+        (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩])) m') ∨
       VolUBAt L a (.op (.assign l r) ty [.loc q f₁, .val v f₂]) m) := by
   obtain ⟨rfl, b, off, m₁, base, m₂, bits, hst, hr, -, rfl, hstep⟩ :=
     vstore_volStep (r := r) (ty := ty) (f₁ := f₁) (f₂ := f₂) hv hacc hcr hs hk hp he h
   refine ⟨rfl, ?_⟩
   by_cases hok : VolDef m₂ t v ∧ C.NoConflict [f₁, f₂] ∧ ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false,
-      false, C.MemberRepr m b off l, C.touchKind c l⟩
+      false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩
   · exact .inl ⟨b, off, hstep hok.1 hok.2.1 hok.2.2⟩
   refine .inr (volUB_store hv hacc (volOk_notCplx hs hk) fun b' off' m₁' m₄ base' m₅ av hnc hst' hwc hr' ha => ?_)
   obtain ⟨rfl, rfl, rfl⟩ := store_det hst hst'
@@ -384,7 +385,7 @@ theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qua
     (∃ v b off, ρ' = ρ.set ⟨_, x⟩ v ∧
       C.VolStep L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m ev
         (.val v (fp ++ [⟨false, b, off, C.Chunk.bool.size, false, false, C.MemberRepr m b off e,
-          C.touchKind .bool e⟩])) m') ∨
+          C.touchKindAt m b off .bool e⟩])) m') ∨
       VolUBAt L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m := by
   have hf : readKind L.target (L.enums a.unit) e.ty = .plain := by unfold readKind; rw [hacc]; rfl
   have hk : volOk (.int .b8 false) (readKind L.target (L.enums a.unit) e.ty) = true := by rw [hf]; rfl
@@ -396,7 +397,7 @@ theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qua
     obtain ⟨hmore, hdet⟩ := CStep.load_placed hw hpos hl
     have hub : (m.Load .bool al q b off m₁ v → VolDef m₂ (.int .b8 false) v →
         ¬ C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false, false, C.MemberRepr m b off e,
-          C.touchKind .bool e⟩ → False) →
+          C.touchKindAt m b off .bool e⟩ → False) →
         (∀ v', (CStep.fillAddr m m₁).Load .bool al q b off m₁ v' → v' = v → m.Load .bool al q b off m₁ v) →
         VolUBAt L a (.op (.conv .lvalue e cst fe rp) ty [.loc q fp]) m := by
       intro hbad hback
@@ -406,12 +407,13 @@ theorem vload_bool_sim {fl : Bool} {e : Ast.Expr} {cst fe : Bool} {rp} {ty : Qua
       | wide hwd => simp [C.Chunk.wide] at hwd
       | other _ hl' =>
         obtain ⟨rfl, rfl, rfl, rfl⟩ := hdet _ _ _ _ (load_bool_int hl')
-        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
+        rw [← Frontend.MemberReprFacts.MemberRepr_congr (Frontend.MemberReprFacts.revealMore_ty hmore _),
+          ← Frontend.MemberReprFacts.touchKindAt_congr (Frontend.MemberReprFacts.revealMore_ty hmore _)] at hwc
         exact hbad (hback _ hl' rfl)
           ((reveal_volDef hr _ _).2 ((reveal_volDef hr' _ _).1 (volVal_of_volAbi hs hk ha).1)) hwc
     rcases load_int1_bool hl with hbool | ⟨y, rfl, hy⟩
     · by_cases hok : VolDef m₂ (.int .b8 false) v ∧ ¬ C.WriteClash fp ⟨false, b, off, C.Chunk.bool.size, false,
-          false, C.MemberRepr m b off e, C.touchKind .bool e⟩
+          false, C.MemberRepr m b off e, C.touchKindAt m b off .bool e⟩
       · exact .inl ⟨v, b, off, rfl,
           .load hv hacc (.other (by simp) hbool (fun h => by simp [C.Chunk.wide] at h)) hok.2 hr (volAbi_of_volVal hs hk hvv hok.1)⟩
       · exact .inr (hub (fun _ hd hc => hok ⟨hd, hc⟩) fun _ _ _ => hbool)

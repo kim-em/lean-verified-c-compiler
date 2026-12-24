@@ -133,7 +133,7 @@ def NodeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (n : ExprNo
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
       (∀ c, fty.ret.ty ≠ .composite c) ∧
-      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T es x.ty.ty).isSome) ∨
+      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T #[] x.ty.ty).isSome) ∨
     (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs es n ty ∨ VolOK T es n ty
 
 /-- The operands a sequenced operator may evaluate after its first: for

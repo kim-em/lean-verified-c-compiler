@@ -165,7 +165,7 @@ theorem compoundTail_iff {X : C.Ctx} (hty : CompTy X.L.target k l ct tc fc wl wc
     CompoundTail X o k l ct tc fc p y f₁ f₂ c al b off m m₁ x ↔
       ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store c al p (.int (convTo wl sl z)) b off m₄ ∧
-        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKind c l⟩ := by
+        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, c.size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off c l⟩ := by
   have hk := kindR_arith hty.kind
   constructor
   · rintro ⟨m₂, a', s, w, z, m₃, z', m₄, hc₁, hk', hi, hc₂, hs, hwc⟩
@@ -236,7 +236,7 @@ theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} 
     (h : InstrStep G ρ (.load (⟨n₂⟩ : Temp (.int wl sl)) a al (readKind T es l.ty)) m ρ' m₁) :
     ∃ b off x, ρ' = compT₁ ρ n₂ x wl sl ∧ C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al) ∧
       m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x ∧
-      (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂ ∨
+      (C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩ f₂ ∨
         C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m) := by
   cases h with
   | @load _ _ _ _ _ _ _ b off _ _ ha' hl =>
@@ -253,13 +253,13 @@ theorem compound_load {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' : Cfg.Temps} 
       rw [hc, hal]
     replace hl := loadAt_readKind hacc hl
     refine ⟨_, _, _, rfl, hacc, hl, ?_⟩
-    by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂
+    by_cases hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩ f₂
     · exact .inl hnc
     · refine .inr (.inl ⟨⟨fun k hk => ?_, ?_⟩, ?_⟩)
       · simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
         rcases hk with rfl | rfl <;> rfl
       · subst hT hE
-        refine ⟨hv, by rw [hacc]; rfl, .inl ⟨?_, ⟨_, hty.hl⟩, ⟨_, hty.hct⟩⟩⟩
+        refine ⟨hv, by rw [hacc]; rfl, .inl ⟨?_, ⟨_, by rw [hty.hl]; rfl⟩, ⟨_, hty.hct⟩⟩⟩
         rw [kindR_arith hty.kind]; rfl
       · refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) fun r' m' hr hnp => ?_
         cases hr with
@@ -323,14 +323,14 @@ result `x` has no completion: `CombinedLoadUB`. -/
 theorem compound_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al))
-    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
+    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
     (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
-        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩) :
+        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩) :
     C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
   subst hT hE
-  refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, hty.hl⟩ ⟨_, hty.hct⟩ hnc hl ?_
+  refine (combinedLoadUB ⟨L, A⟩).compound hw hpos hv hacc ?_ ⟨_, by rw [hty.hl]; rfl⟩ ⟨_, hty.hct⟩ hnc hl ?_
   · rw [kindR_arith hty.kind]; rfl
   · exact fun h => ht ((compoundTail_iff (X := ⟨L, A⟩) hty).1 h)
 
@@ -350,7 +350,7 @@ theorem compStage_stuck {op : ArithOp} {ρ' : Cfg.Temps} {cs cs' : List St} {i :
     (hn : ¬ ∃ ρ'' m'', InstrStep G ρ' i m₁ ρ'' m'') (hnv : IR.NoVolHit m₁ b off (Cfg.chunkOf (.int wl sl)).size) :
     ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith op sc wc.n (convTo wc sc xi) y = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
-        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ := by
+        ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩ := by
   rintro ⟨xi, z, m₄, rfl, hi, hs, -⟩
   apply hn
   have hag := compStage_agree h
@@ -383,7 +383,7 @@ theorem compStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.
     (hT : L.target = T) (hE : L.enums A.unit = es) (hty : CompTy T k l ct tc fc wl wc sl sc kl kc)
     (hw : C.MInv m) (hpos : ObjPos m) (hv : l.ty.quals.volatile = false)
     (hacc : C.accessOf T es l.ty = some (Cfg.chunkOf (.int wl sl), al))
-    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
+    (hnc : C.CompoundNoConflict f₁ ⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩ f₂)
     (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (har : ArithR o ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩) (hvr : ReadsBelow n₂ vr.2)
     (hy : vr.2.eval G ρ = some (.int y)) (ha : a.eval G ρ = some (.ptr p)) (hra : ReadsBelow n₂ a)
@@ -391,8 +391,8 @@ theorem compStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.
     (hs : InstrStep G ρ' i m₁ ρ'' m₄) :
     (ρ'' = ρ' ∧ ∃ v, (Expr.temp (⟨n₂ + 3⟩ : Temp (.int wl sl))).eval G ρ' = some v ∧
       C.Red ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m
-        (.val v (f₁ ++ f₂ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩,
-          ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩])) m₄) ∨
+        (.val v (f₁ ++ f₂ ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩,
+          ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩])) m₄) ∨
       C.RedWrong ⟨L, A⟩ (compRedex o k l r ct tc fc fe ty p f₁ y f₂) m := by
   have hag := compStage_agree h
   cases h with
@@ -413,7 +413,7 @@ theorem compStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.
         | some z₀ => rw [h'] at hz'; cases hz'; rfl
       by_cases ht : ∃ xi z m₄, x = .int xi ∧ C.intArith o sc wc.n (convTo wc sc xi) y = some z ∧
           m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
-          ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩
+          ¬ C.WriteClash (f₁ ++ f₂) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩
       · obtain ⟨xi', z', m₄', hx', hi', hs', hwc⟩ := ht
         rw [hx] at hx'; cases hx'
         rw [hi] at hi'; cases hi'
@@ -482,10 +482,10 @@ theorem incDec_wrong {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = T)
     (hl : m.LoadV (Cfg.chunkOf (.int wl sl)) al p b off m₁ x)
     (ht : ¬ ∃ xi z m₄, x = .int xi ∧ C.intArith (if inc then .add else .sub) sc wc.n (convTo wc sc xi) 1 = some z ∧
         m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
-        ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩) :
+        ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩) :
     C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct fe ty p fp) m := by
   subst hT hE
-  refine (combinedLoadUB ⟨L, A⟩).incDec hw hpos hv hacc ?_ ⟨_, hty.hl⟩ ⟨_, hty.hct⟩ hl ?_
+  refine (combinedLoadUB ⟨L, A⟩).incDec hw hpos hv hacc ?_ ⟨_, by rw [hty.hl]; rfl⟩ ⟨_, hty.hct⟩ hl ?_
   · rw [kindR_arith hty.kind]; rfl
   · rintro ⟨kl', kc', s, w, xi, r, m₂, hl', hc', hk, rfl, hi, hs, hwc⟩
     rw [hty.hl] at hl'; cases hl'
@@ -508,8 +508,8 @@ theorem incStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.T
     (hs : InstrStep G ρ' i m₁ ρ'' m₄) :
     (ρ'' = ρ' ∧ ∃ v, ValR G ρ' v (some (if pre then ⟨.int wl sl, .temp ⟨n₁ + 3⟩⟩ else ⟨.int wl sl, .temp ⟨n₁⟩⟩)) ∧
       C.Red ⟨L, A⟩ (incRedex pre inc l k ct fe ty p fp) m
-        (.val v (fp ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩,
-          ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩])) m₄) ∨
+        (.val v (fp ++ [⟨false, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩,
+          ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩])) m₄) ∨
       C.RedWrong ⟨L, A⟩ (incRedex pre inc l k ct fe ty p fp) m := by
   have hag := compStage_agree h
   have har := incEr_arithR inc n₁ wc sc
@@ -532,7 +532,7 @@ theorem incStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.T
       by_cases ht : ∃ xi z m₄, x = .int xi ∧
           C.intArith (if inc then .add else .sub) sc wc.n (convTo wc sc xi) 1 = some z ∧
           m₁.Store (Cfg.chunkOf (.int wl sl)) al p (.int (convTo wl sl z)) b off m₄ ∧
-          ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKind (Cfg.chunkOf (.int wl sl)) l⟩
+          ¬ C.WriteClash (fp ++ []) ⟨true, b, off, (Cfg.chunkOf (.int wl sl)).size, false, false, C.MemberRepr m b off l, C.touchKindAt m b off (Cfg.chunkOf (.int wl sl)) l⟩
       · obtain ⟨xi', z', m₄', hx', hi', hs', hwc⟩ := ht
         rw [hx] at hx'; cases hx'
         rw [hi] at hi'; cases hi'
@@ -551,7 +551,7 @@ theorem incStage_store {es : Array LeanCFrontend.Ast.EnumInfo} {ρ' ρ'' : Cfg.T
               .int (if pre then C.convInt L.target kl z else xi) := by
             cases pre <;> simp [convTo_convInt hty.sl' hty.nbl]
           rw [e]
-          refine C.Red.incDec hv hacc hty.hl hty.hct (kindR_arith hty.kind) hl ?_ ?_ (by simpa using hwc)
+          refine C.Red.incDec hv hacc (by rw [hty.hl]; rfl) hty.hct (kindR_arith hty.kind) hl ?_ ?_ (by simpa using hwc)
           · rw [← convTo_convInt hty.sc' hty.nbc]; exact hi
           · rw [← convTo_convInt hty.sl' hty.nbl]; exact hst
       · exact .inr (incDec_wrong hT hE hty hw hpos hv hacc hl ht)

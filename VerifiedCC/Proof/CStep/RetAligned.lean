@@ -213,7 +213,7 @@ theorem rm_conv {T P} {m m' : Mem} {k s d v v'} (h : Conv T P m k s d v m' v') :
   induction h <;> rm_sat <;> rm_close
 theorem rm_toAbi {T cs es} {m m' : Mem} {t v a} (h : ToAbi T cs es m t v m' a) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
-theorem rm_volAbi {T} {m m' : Mem} {t v a} (h : VolAbi T m t v m' a) : m'.retMasks = m.retMasks := by
+theorem rm_volAbi {T es} {m m' : Mem} {t v a} (h : VolAbi T es m t v m' a) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
 theorem rm_toAbiList {T cs es} {m m' : Mem} {vs as} (h : ToAbiList T cs es m vs m' as) : m'.retMasks = m.retMasks := by
   induction h <;> rm_sat <;> rm_close
