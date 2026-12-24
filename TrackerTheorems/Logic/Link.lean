@@ -553,18 +553,15 @@ theorem volStep_agree {a : Act} (hA : AgreeAt L L' a.unit) {r m ev r' m'} (h : V
     VolStep L' a r m ev r' m' := by
   cases h <;> apply_case_ctor VolStep <;> (try simp only [hA.target, hA.enums]) <;> assumption
 
+theorem hitEv_agree {a : Act} (hA : AgreeAt L L' a.unit) {r acc m ev m'} (h : HitEv L a r acc m ev m') :
+    HitEv L' a r acc m ev m' := by
+  cases h <;> apply_case_ctor HitEv <;> (try simp only [hA.target, hA.enums]) <;> assumption
+
 theorem atomicVolStep_agree {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r m ev r' m'} (hN : NB B m)
     (h : AtomicVolStep L a r m ev r' m') : AtomicVolStep L' a r m ev r' m' := by
   have hT := hA.at_.target
   cases h <;> apply_case_ctor AtomicVolStep <;> (try simp only [hT, hA.at_.enums]) <;>
-    first | assumption | exact atomicStep_agree hA hN ‹_›
-
-/-- `Step.atomicVolUB`'s volatile premise: a volatile-lvalue redex, or an
-atomic access that hits a volatile bit, under either link. -/
-theorem atomicVolHit_agree {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r m} (hN : NB B m)
-    (h : AtomicVolRedex r ∨ ∃ acc r'' m', AtomicStep ⟨L, a⟩ r m acc r'' m' ∧ acc.VolHit m) :
-    AtomicVolRedex r ∨ ∃ acc r'' m', AtomicStep ⟨L', a⟩ r m acc r'' m' ∧ acc.VolHit m :=
-  h.imp id fun ⟨acc, r'', m', hs, hv⟩ => ⟨acc, r'', m', atomicStep_agree hA hN hs, hv⟩
+    first | assumption | exact atomicStep_agree hA hN ‹_› | exact hitEv_agree hA.at_ ‹_›
 
 theorem pathSized_agree {a : Act} (hA : AgreeAt L L' a.unit) {fs} : PathSized L' a fs ↔ PathSized L a fs := by
   simp only [PathSized, hA.target, hA.comps, hA.enums]

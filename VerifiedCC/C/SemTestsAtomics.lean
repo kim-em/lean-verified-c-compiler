@@ -145,8 +145,9 @@ def aMem (x e : Int) (o : Nat := 0) (b0 : Option Block := none) (b1 : Option Blo
     next := 6, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- **An atomic access hits no volatile bit of a memory none of whose
-blocks has a volatile part** (`AtomicAcc.VolHit`), so `Step.atomic`
-applies there. -/
+blocks has a volatile part** (`AtomicAcc.VolHit`): it discharges
+`Step.atomic`'s hit premise (an access through a volatile lvalue is
+still `Step.atomicVol`'s, `AtomicVolRedex`). -/
 theorem noHit_of_volFree {m : Mem} (h : ∀ b blk, m.blocks b = some blk → blk.volFree = true) (acc : AtomicAcc) :
     ¬ acc.VolHit m := by
   cases acc <;> first
@@ -1579,7 +1580,7 @@ theorem avbload_no_step :
     ¬ ∃ ev r' m', AtomicVolStep L2 actA avbload (SemTestsVolatile.bmemAt 0x1002 (fixTy avBoolTy)) ev r' m' := by
   rintro ⟨ev, r', m', h⟩
   cases h with
-  | hitLoad hv => exact absurd hv (by decide)
+  | hitLoad _ _ he => cases he with | load hv => exact absurd hv (by decide)
   | load _ hs _ _ =>
     cases hs with
     | load _ hacc hl =>
@@ -1609,8 +1610,8 @@ where block 1 is; placed at `0x1002`, the byte is 2, no `_Bool` value
 (6.2.6.1p5), so the `seq_cst` load, valid in its order, is undefined. -/
 theorem atomic_vol_placement_ub (E : EnvSpec) (log : List Event) (k : Cont) :
     Step L2 E log (.expr avbload .discard k actA [] (SemTestsVolatile.bmem (fixTy avBoolTy))) none .wrong :=
-  .atomicVolUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩
-    (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) (.inl rfl) avbload_no_step rfl
+  .atomicVolUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ rfl
+    (.step (SemTestsVolatile.bmem_reveal 0x1002 (by decide) (by decide)) .refl) avbload_no_step rfl
 
 /-! #### Volatile atomic loads and stores -/
 
@@ -1763,14 +1764,16 @@ theorem tas_vol_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : REx
 
 /-- **A volatile atomic load is not a silent step:** `Step.atomic` asks
 an operation that is not a volatile load or store (`AtomicVolRedex`), so
-the load has no step to its value without its event. -/
+the load has no step to its value without its event. Its bytes are
+plain (`tasTy`, no volatile bit, so no `AtomicAcc.VolHit`): the
+qualification alone rules the silent step out. -/
 theorem atomic_vol_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : RExpr) (m' : Mem) :
-    ¬ Step SemTestsVolatile.L E log (.expr (vaload .seqCst) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven vaI2))
+    ¬ Step SemTestsVolatile.L E log (.expr (vaload .seqCst) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy))
       none (.expr e' .discard k actA [] m') := by
   intro h
   -- `Step.alloca` changes the continuation, which `cases` cannot unify
   -- with the target's `k` without a fresh name for it.
-  obtain ⟨k', hk', h⟩ : ∃ k', k' = k ∧ Step SemTestsVolatile.L E log (.expr (vaload .seqCst) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven vaI2))
+  obtain ⟨k', hk', h⟩ : ∃ k', k' = k ∧ Step SemTestsVolatile.L E log (.expr (vaload .seqCst) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy))
       none (.expr e' .discard k' actA [] m') := ⟨k, rfl, h⟩
   cases h with
   | alloca _ _ _ hp _ =>
@@ -1800,14 +1803,14 @@ theorem atomic_vol_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : 
 def vastore : RExpr := .op (.atomicStore (lv vaIntTy) vE .seqCst false) voidTy [.loc (.blk 0 4 .whole) [], .val (.int 5) []]
 
 /-- **Nor is a volatile atomic store:** it has no step to its value
-without its write event. -/
+without its write event, on plain bytes too (`tasTy`). -/
 theorem atomic_vol_store_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : RExpr) (m' : Mem) :
-    ¬ Step SemTestsVolatile.L E log (.expr vastore .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven vaI2))
+    ¬ Step SemTestsVolatile.L E log (.expr vastore .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy))
       none (.expr e' .discard k actA [] m') := by
   intro h
   -- `Step.alloca` changes the continuation, which `cases` cannot unify
   -- with the target's `k` without a fresh name for it.
-  obtain ⟨k', hk', h⟩ : ∃ k', k' = k ∧ Step SemTestsVolatile.L E log (.expr vastore .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven vaI2))
+  obtain ⟨k', hk', h⟩ : ∃ k', k' = k ∧ Step SemTestsVolatile.L E log (.expr vastore .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven tasTy))
       none (.expr e' .discard k' actA [] m') := ⟨k, rfl, h⟩
   cases h with
   | alloca _ _ _ hp _ =>
@@ -1867,12 +1870,12 @@ theorem atomicVol_comma_before_call (E : EnvSpec) (log : List Event) (k : Cont) 
 theorem step_atomicVolUB (E : EnvSpec) (log : List Event) (k : Cont) :
     Step SemTestsVolatile.L E log
       (.expr (vaload .release) .discard k actA [] (SemTestsVolatile.mem 8 SemTestsVolatile.seven vaI2)) none .wrong :=
-  .atomicVolUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ .refl (.inl rfl)
+  .atomicVolUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [RExpr.done], rfl⟩ rfl .refl
     (by
       rintro ⟨_, _, _, h⟩
       cases h with
       | load _ ha => cases ha with | load ho => exact absurd ho (by decide)
-      | hitLoad hv => exact absurd hv (by decide)) rfl
+      | hitLoad _ _ he => cases he with | load hv => exact absurd hv (by decide)) rfl
 
 /-- **`volatile _Atomic int v = 7;` writes 7**, a volatile write with its
 event, the value as an `int` (`Step.initVol` takes the ABI value of the
@@ -2160,7 +2163,7 @@ theorem atomic_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : V
     (fun _ h => by cases h <;> first | (cases ‹BFRedex _ _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
-  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
@@ -2195,7 +2198,7 @@ theorem call_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v : Val
       rcases i with _ | _ | _ | i <;> rcases j with _ | _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
   cases h
-  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
@@ -2225,7 +2228,7 @@ theorem atomic_vol_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v
       cases h <;> first | (cases ‹BFRedex _ _ _›; done) | simp_all [RedInSlice, NodeInSlice, NullptrRedex, accessed, bfAccessed, vaAccessed, compoundLhs, RExpr.done])
     (fun ⟨i, j, _, _, hij, hi, hj, _⟩ => by rcases i with _ | i <;> rcases j with _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij)
   cases h
-  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
@@ -2257,7 +2260,7 @@ theorem atomic_ub_some_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (
       rcases i with _ | _ | i <;> rcases j with _ | _ | j <;> simp [unseqKids, vmStride, plusNode, callNodeI] at hi hj hij <;> subst hi hj <;>
         simp [RExpr.touched, Conflict] at hc)
   cases h
-  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | allocaUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome | allocaUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprConflictUB hc =>
     obtain ⟨_, _, _, _, _, hp, hc⟩ := hc
@@ -2301,7 +2304,7 @@ theorem stmt_expr_ub_rmw_blocked (E : EnvSpec) (log : List Event) (k : Cont) (v 
     fun _ h => let ⟨_, hb, ha⟩ := hm; reveal_alive h hb ha
   intro h
   cases h
-  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicUBSome | stmtExprUB =>
+  case call | callUB | callPreUB | callPreCompUB | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome | stmtExprUB =>
     exact absurd (hrw.symm.trans ‹RExpr.rmwOpen _ = false›) (by decide)
   case exprUB =>
     have hp := ‹Plug _ _ _ _›; have hin := ‹RedInSlice _ _ _›; have hno := ‹¬ ∃ _ _, Red _ _ _ _ _›

@@ -793,7 +793,9 @@ Notes:
   written, only when the tag is set. Which instructions set it is the
   target's: since PR C2c, an `xchg` with a memory operand
   (`Open.xchgAt`). A volatile
-  atomic exchange (`C.Event.volRMW`) still has no case: the intake
+  atomic exchange (`C.Event.volRMW`) had no case until A5-1c-i
+  (docs/design/ATOMICS.md), which adds `AccsMatch.rmw`: an instruction's
+  read and then write of one span to one `volRMW`; the intake still
   refuses every atomic operation;
 - the TLS base of a spawned thread (`fsBase`): *concurrency work, not
   PR C's.* The planned form is carried by the operation itself on both

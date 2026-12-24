@@ -665,7 +665,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     obtain ⟨_, _, ht₀, -⟩ := ht₀
     replace he := gr_of_typed he ht₀
     exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-  | atomicUB | atomicVolUB | atomicUBSome => trivial
+  | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB | callPreCompUB => trivial
   | call _ hc =>
     cases hc with

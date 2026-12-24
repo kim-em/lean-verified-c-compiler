@@ -1492,9 +1492,9 @@ A volatile event of the C semantics is `C.Event.vol write addr v`
 (docs/C-SEMANTICS.md, *Volatile accesses*) or `C.Event.volRMW addr old
 new`, the one event of a volatile scalar atomic exchange,
 read-modify-write or compare-exchange of the non-buffer form
-(`C.AtomicVolStep.exchange`, `hitExchange`, `hitRMW`, `hitCasOk`,
-`hitCasFail`, whose premises give the rest; docs/C-SEMANTICS.md,
-*Atomics*). Which accesses make events is
+(`C.AtomicVolStep.exchange`, and `C.HitEv` for the hits of
+`hitExchange`, `hitRMW` and `hitCas`, whose premises give the rest;
+docs/C-SEMANTICS.md, *Atomics*). Which accesses make events is
 the profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
 (N1570's p7)), as the step rules define it: in the initialisation of an
 automatic volatile structure or union object, a write into the object
@@ -1615,9 +1615,12 @@ accs` event is matched to a block of the source's events, in order:
 - an instruction's read and then write of one span match one source
   `volRMW addr old new` when the bytes read are `old`'s and the bytes
   written `new`'s, all determined (`rmw`): the one event of a volatile
-  atomic exchange, read-modify-write or compare-exchange, which x86-64
-  makes in one locked instruction (`xchg`, `lock xadd`, a `lock`ed
-  arithmetic or bitwise instruction, `lock cmpxchg`). A failed
+  atomic exchange, read-modify-write or compare-exchange where x86-64
+  makes it in one locked instruction (`xchg`, `lock xadd`, a `lock`ed
+  arithmetic or bitwise instruction, `lock cmpxchg`); one lowered to a
+  `cmpxchg` loop (an atomic `x *= 3`, a bitwise fetch whose old value is
+  used) matches no one `volRMW`, and its simulation is A7's
+  (docs/design/ATOMICS.md). A failed
   compare-exchange's event has the value read as both, as `lock
   cmpxchg` writes the bytes it read back into its destination when the
   comparison fails (Intel SDM, `CMPXCHG`: "the destination operand is
@@ -1667,8 +1670,9 @@ of them is undefined, `Step.asmVolUB`, `Step.asmRetVolUB`; what an `asm`
 block itself does to memory while it has control, through a memory
 operand or a `"memory"` clobber, is the environment's, not a C access).
 An atomic access through a non-volatile `_Atomic` lvalue of them
-(`*(_Atomic int *)(void *)&v`) is not undefined but a volatile access
-with its event (`C.AtomicAcc.VolHit`; docs/C-SEMANTICS.md, *Atomics*,
+(`*(_Atomic int *)(void *)&v`) is not undefined for being one but a
+volatile access with its event (undefined still if the operation's other
+premises fail, an overflowing `x += 1` say) (`C.AtomicAcc.VolHit`; docs/C-SEMANTICS.md, *Atomics*,
 *Hits*), more defined than C17, and is matched as the volatile accesses
 are; the intake refuses atomic types and operations, so no accepted
 program makes one.

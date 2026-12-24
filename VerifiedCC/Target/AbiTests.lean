@@ -2048,8 +2048,9 @@ theorem not_accsMatch_rmw_none :
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
   | rmw _ _ _ _ _ h₁ _ => cases h₁
 
-/-- Two plain events (`v += 1` of a non-atomic volatile object) are not
-one `volRMW`, and the tagless pair matches them, not it. -/
+/-- The same tagless pair also matches two plain events (`v += 1` of a
+non-atomic volatile object), by the existing `vol` rule: which one the
+pair matches is the source trace's (`accsMatch_rmw` for one `volRMW`). -/
 theorem accsMatch_rmw_two_events :
     AccsMatch X false [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 4 (some [8, 0, 0, 0])]
       [.vol false 0x3000 (.mk 32 7), .vol true 0x3000 (.mk 32 8)] :=

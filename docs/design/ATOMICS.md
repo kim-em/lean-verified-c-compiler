@@ -4,8 +4,8 @@ Status: **design note for milestone 9's atomics slice** (PLAN.md,
 *Milestones* 9: "atomics under the sequential semantics"), written on
 2026-12-20 against `main` at `cd3ad8e84`. It fixes the intermediate
 forms, the PR sequence and the interim refusals. The C semantics is
-merged (#165, `VerifiedCCSpec/C/Atomic.lean`); this note does not change
-it. docs/design/CONCURRENCY.md is the design of the whole: its 4.1–4.2
+merged (#165, `VerifiedCCSpec/C/Atomic.lean`); this note did not change
+it when written (A5-1b and A5-1c-i, below, have since changed its rules). docs/design/CONCURRENCY.md is the design of the whole: its 4.1–4.2
 (the sequential rules and their labels), 1.4 (the restrictions and the
 intake's refusals), 7.1 (the mapping of each operation to x86-64) and 9
 (the concurrency PRs, of which this slice's lowering is a prerequisite
@@ -14,7 +14,9 @@ of C7b). This note does not restate them.
 ## 1. The layering
 
 - **Sequential first.** Every theorem of this slice is the sequential
-  one: an atomic operation is one silent step (`Step.atomic`), its order
+  one: an atomic operation is one step, silent (`Step.atomic`) unless
+  its access is volatile (`Step.atomicVol`: through a volatile lvalue,
+  or hitting a volatile bit, A5-1c), its order
   changes nothing (`Mem.ALoad`, `Mem.AStore`, `Mem.ARmw` are the
   ordinary read and store, `Mem.LoadV` and `Mem.Store`: an indeterminate
   byte is picked as an ordinary read picks it, and an operation with no
@@ -88,7 +90,7 @@ instruction only for a dead result and refuses the rest.
 | A3-ii | `Mx` atomic operations through emission: `mov`'s sequence for `aload`, `X86Asm.Atomic`'s directives, emitted literally, for the others; removes A3-i's interim refusals (section 4) | no | the emission simulation, by Proof/Emit's own stepping lemmas (Proof/Emit/SeqAtomic.lean; `simAt_atomMem` and the forms' cases in Proof/Emit/SimMem.lean); encodability |
 | A4 | selection by 7.1's table, but for a used bitwise result (above); `scaleOkB` no longer refuses them | no | the selection simulation |
 | A5-1 | lowering, C to `Lc`, of the value-form nodes on scalar `_Atomic` integers and pointers (load, store, exchange, fetch and compound add, sub, and, or, xor, fences), and of `_Atomic` objects (globals, locals, arrays, scalar members, static initialisers); `LowRAt`'s atomic constructors and their inversion; the instruction-level simulation (`AtomSim.lean`) | no | `AtomSim`: each lowered atomic instruction (`aload`, `astore`, `armw`, `afence`) is C's `AtomicStep`, or C's step is undefined (`AtomNoStep`, the memory part of `Step.atomicUB`'s premises); the pure `set`s around an `armw` are the operand's conversion and, for a new-value result, its recomputation (`armwNew_sets`); the typing consumers dismiss the atomic cases (section 5) |
-| A5-1c-i | C: an atomic access through a non-volatile lvalue whose bytes hit a volatile bit (`AtomicAcc.VolHit`, the raw `Block.VolBits`) is a volatile atomic access with one event (`AtomicVolStep`'s `hit` rules: a load `vol false`, a store `vol true`, an exchange, read-modify-write and successful compare-exchange `volRMW old new`, a failed one `volRMW old old`); `Step.atomic` excludes a hit; the target matches `volRMW` to one instruction's read and write of one span (`Abi.AccsMatch.rmw`); a more-defined row (docs/C-SEMANTICS.md, *Atomics*, *Hits*) | `Step.lean`, `Atomic.lean`, `Abi.lean`, C-SEMANTICS, TARGET-SEMANTICS, TRUST | the cases of the existing proofs; `SemTestsAtomicHit`, `AbiTests`' `rmw` cases |
+| A5-1c-i | C: an atomic access through a non-volatile lvalue whose bytes hit a volatile bit (`AtomicAcc.VolHit`, the raw `Block.VolBits`) is a volatile atomic access with one event (`AtomicVolStep`'s `hit` rules, with `HitEv`'s event: a load `vol false`, a store `vol true`, an exchange, read-modify-write and successful compare-exchange `volRMW old new`, a failed one `volRMW old old`); `Step.atomic` excludes a hit; a hit outcome with no event is undefined, judged per outcome (`Step.atomicHitUB`); the target matches `volRMW` to one instruction's read and write of one span (`Abi.AccsMatch.rmw`; a `cmpxchg` loop is A7's); a more-defined row (docs/C-SEMANTICS.md, *Atomics*, *Hits*) | `Step.lean`, `Atomic.lean`, `Abi.lean`, C-SEMANTICS, TARGET-SEMANTICS, TRUST | the cases of the existing proofs; `SemTestsAtomicHit`, `AbiTests`' `rmw` cases |
 | A5-1c-ii | `Lc` and `Cfg`: `aload`, `astore` and `armw` on a volatile bit (`¬ NoVolHit`) make the event (a separate `AtomVolInstrStep`, `Reveal` and `VolVal` as `vload`/`vstore`), no longer undefined | no | the existing atomic lemmas' cases |
 | A5-1c-iii | `Flat` and `Mx`: each frame records its slots' volatile ranges, and an atomic `Mx` form touching `FlatLayout.volB` or them makes the event (as `vexec`); emission matches `mov`, `xchg`, `lock xadd`, `lock op` through `AccsMatch.vol`, `xchg` and `rmw` | no | the bridge's atomic cases, both directions (a hit is the `Mx` check, `NoVolHit` its negation); the emission simulation |
 | A5-2 | `Typed`'s `atom` flag: the typing of A5-1's nodes, `Typed.check` kept at `atom := false` | `Typed.lean` | the `atom := false` instances unchanged |

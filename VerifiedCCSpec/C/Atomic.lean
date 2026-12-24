@@ -52,7 +52,9 @@ namespace VerifiedCC.C
 open LeanCFrontend LeanCFrontend.Ast
 
 /-- What an atomic operation did, for the concurrency milestone. The
-sequential semantics does not observe it. -/
+sequential semantics observes only the span it accessed: an access
+whose span hits a volatile bit (`AtomicAcc.VolHit`) is a volatile one,
+with its event (`Step.atomicVol`, `HitEv`). -/
 inductive AtomicAcc where
   /-- An atomic access with `order` to the `size` bytes at `off` of the
   object `blk`: the value it read (none for a store) and the value it
@@ -103,7 +105,7 @@ def Mem.VolHitAt (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
 the bytes of its object it reads or writes; not of `*expected`, whose
 access is ordinary): it is then a volatile atomic access too
 (`Step.atomicVol`, `AtomicVolStep.hitLoad` and the other `hit`
-rules). A fence accesses nothing. -/
+rules, with `HitEv`'s event). A fence accesses nothing. -/
 def AtomicAcc.VolHit (m : Mem) : AtomicAcc → Prop
   | .access _ b off sz _ _ | .casOk _ b off sz _ _ _ _ _ | .casFail _ b off sz _ _ _ _ => m.VolHitAt b off sz
   | .fence _ | .signalFence _ => False
@@ -292,9 +294,12 @@ inductive AtomicSame : Mem → Val → Val → Mem → Bool → Prop
 
 /-- One atomic operation, with its operands evaluated: its result, its
 effect on memory, and its label. Silent in the sequential semantics
-(`Step.atomic`; `Step.atomicVol` for a volatile load or store, which also
-makes the volatile event); a redex of `AtomicRedex` with no step is
-undefined (`Step.atomicUB`, `Step.atomicVolUB`). -/
+(`Step.atomic`) unless volatile (`Step.atomicVol`, which also makes the
+volatile event: a load, store or exchange through a volatile lvalue,
+`AtomicVolStep.load`, `store`, `exchange`, or any operation whose access
+hits a volatile bit, the `hit` rules, `HitEv`); a redex of `AtomicRedex`
+with no step is undefined (`Step.atomicUB`, `Step.atomicVolUB`), and so
+is a hit outcome with no event (`Step.atomicHitUB`). -/
 inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem → Prop
   /-- An atomic load (7.17.7.2, 6.3.2.1p2): the object's value, as an
   ordinary read reads it (`Mem.LoadV`: undefined for a dead, out-of-bounds
@@ -485,8 +490,8 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   function's `expected` is a `C *`, not a pointer to volatile
   (7.17.7.4p1). The object operand is not judged so: an atomic access
   that hits bytes of an object defined `volatile` is a volatile access,
-  with its event (`AtomicAcc.VolHit`, `AtomicVolStep.hitCasOk`,
-  `AtomicVolStep.hitCasFail`), as the generic functions, which take it
+  with its event (`AtomicAcc.VolHit`, `AtomicVolStep.hitCas`,
+  `HitEv.casOk`, `HitEv.casFail`), as the generic functions, which take it
   as a `volatile A *` (7.17.7), access it through a volatile lvalue, and
   so is every operator form's, more defined than C17 (docs/C-SEMANTICS.md,
   *Atomics*, *Volatile*). -/

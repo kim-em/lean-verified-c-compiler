@@ -9379,9 +9379,10 @@ fetch builtins, as arithmetic in the unsigned type, so `atomic_fetch_add`
 and `atomic_fetch_sub` on such an object have a step for every pick and
 are not undefined by it. A pick does not itself take away the step of a
 load or an exchange that is otherwise defined (its order, 7.17.7.2p2, and
-the object's writability, 6.7.3p6, are checked apart from it). A volatile
-load or exchange is not judged over picks, though its object read is
-`Mem.LoadV` too. A compare-exchange
+the object's writability, 6.7.3p6, are checked apart from it). A load
+or exchange through a volatile lvalue is not judged over picks, though
+its object read is `Mem.LoadV` too; one through a non-volatile lvalue
+whose access hits a volatile bit is (*Hits*). A compare-exchange
 of an `_Atomic _Bool` reads at `casChunk`, `.int 1 false`, and so picks:
 it compares representations (7.17.7.4p3, NOTE p4), and `_Bool` has
 non-value representations (6.2.6.1p5), so the pick adds no undefined
@@ -9517,7 +9518,7 @@ undefined); the semantics takes the more defined reading for all of them
 buffer `*v`, which GCC copies), which GCC's `<stdatomic.h>` maps C17's
 generic functions to, are nodes of their own since lean-c-frontend
 1c6036c (`buffer`, kim-em/lean-c-frontend#154; `frontend_buffer_forms`)
-and have no rule yet (*Buffer and write-back forms*). <a id="c17-66"></a>*More defined than C17 (7.1.4p1, 6.3.2.1p2): forbids* treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`). The label (`AtomicAcc.casFail`) carries the three
+and have no rule yet (*Buffer and write-back forms*). <a id="c17-66"></a>*More defined than C17 (7.1.4p1, 6.3.2.1p2): forbids* treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`); and an operand that a hit (*Hits*) writes to a volatile bit must have an ABI value for its event, else the operation is undefined (`Step.atomicHitUB`). The label (`AtomicAcc.casFail`) carries the three
 accesses, in the order the rule makes them: the atomic read of the
 object, the plain read of `*expected` with its value, and the plain
 write of `*expected` (`AtomicAcc.casOk`, the label of an ordinary
@@ -9650,8 +9651,8 @@ plain `expected`).
 **Hits.** An atomic operation through a non-volatile lvalue whose access
 hits a volatile bit is a volatile atomic access, with one event
 (`AtomicAcc.VolHit`, `Mem.VolHitAt`; `AtomicVolStep.hitLoad`,
-`hitStore`, `hitExchange`, `hitRMW`, `hitCasOk`, `hitCasFail`), and
-`Step.atomic` excludes it, so it has no silent step. The trigger is the
+`hitStore`, `hitExchange`, `hitRMW`, `hitCas`, with `HitEv`'s event),
+and `Step.atomic` excludes it, so it has no silent step. The trigger is the
 bytes of the access, as the block's marks record them: some bit of a
 byte the access reads or writes is a bit of an object defined
 `volatile` (`Block.VolBits`, at every bit of each byte; `VolatileAt`: a
@@ -9660,11 +9661,12 @@ designates. So a byte of `union { volatile int v; _Atomic int a; }` is no
 volatile bit (`a` covers it too) and `u.a = 1` is a plain atomic store,
 and an access that reaches one volatile byte among others, through a
 cast pointer straddling the object's start, is one event of the whole
-access's width. The events are those of the volatile-lvalue forms: a
-load `vol false`, a store `vol true`, an exchange, a read-modify-write
-and a successful compare-exchange `volRMW` with the old value and the
-new, one indivisible access (7.17.7.5p2, 6.5.16.2p3), not the two
-events of `VolRMW`. A failed compare-exchange is `volRMW` with the
+access's width. A load, a store and an exchange have the events of the
+volatile-lvalue forms (`vol false`, `vol true`, `volRMW` with the old
+value and the new). A read-modify-write and a successful
+compare-exchange, which have no volatile-lvalue form with a step, are
+one `volRMW` with the old value and the new too, one indivisible access
+(7.17.7.5p2, 6.5.16.2p3), not the two events of `VolRMW`. A failed compare-exchange is `volRMW` with the
 value read as both: what constitutes an access to a volatile object is
 implementation-defined (C17 6.7.3p8, N1570's p7), and the profile reads
 the operation as the locked `cmpxchg` makes it, which writes its
@@ -9677,14 +9679,21 @@ undefined (`Step.atomicUB`: `x += 1` on an `_Atomic int` holding
 `INT_MAX`, `hit_compound_max_ub`), while the fetch functions wrap
 (`hit_fetch_add_max_steps`), and the picks are judged too
 (`AtomicUBSome.pickedRMW` and its siblings quantify over `AtomicStep`).
-A hit whose value has no ABI value (an indeterminate one, a dangling
-pointer) is undefined (`Step.atomicVolUB`). The generic functions take
-the object as a `volatile A *` (7.17.7), so
-`atomic_load((_Atomic int *)(void *)&v)` for `volatile _Atomic int v`
-accesses `v` through a volatile lvalue, and C17 makes it a volatile
-access; the operators on an `_Atomic` lvalue, `*(_Atomic int *)(void
-*)&v`, are undefined there (6.7.3p7, N1570's p6), and the nodes do not
-tell them apart, so both have the volatile access. No program the
+A hit whose outcome has no event (a value read or written with no ABI
+value: an indeterminate one, a dangling pointer) is undefined, as C17
+has the access (6.7.3p7, N1570's p6), whether or not another outcome has
+one (`Step.atomicHitUB`, judged per outcome as `AtomicUBSome.casFailBack`
+judges a branch: a weak compare-exchange storing an indeterminate
+`desired` is undefined though its spurious failure has its event,
+`weak_cas_undef_ub`; `hit_store_undef_ub`). The generic functions take
+the object as a `volatile A *` (7.17.7), so C17 makes
+`atomic_load((_Atomic int *)(void *)&v)` for `volatile _Atomic int v` a
+volatile access; the operators on an `_Atomic` lvalue, `*(_Atomic int
+*)(void *)&v`, are undefined there (6.7.3p7, N1570's p6). A value-form
+node written directly (`__c11_atomic_load`, `__atomic_load_n`) does not
+tell them apart, so both have the volatile access; through GCC 11's
+`<stdatomic.h>`, `atomic_load` elaborates to the buffer form, which has
+no rule (*Buffer and write-back forms*, a coverage restriction). No program the
 intake accepts reaches either: the frontend's profile rejects atomic
 types and operations (reject tests
 `tests/intake/reject/atomic-cast-away-volatile.c`, the operator, and
@@ -14939,7 +14948,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Atomics](#c17-63) | 6.5p2, 6.5.5p5 | (withdrawn: lean-c-frontend 83f9764 evaluates every non-constant order, and the GNU `weak` operand of a sized compare-exchange, `_n` or of 1, 2, 4, 8 or 16 bytes, `__int128` included, #152, #158; the unsized generic `libatomic` call, of another size, drops `weak`, as GCC does) |
 | [Atomics](#c17-64) | 7.17.7.1p2, 7.17.7.2p2, 7.17.7.4p2, 7.17.8.2p2 | treating an atomic operation as unreachable because its runtime order argument is one the operation does not allow, as the frontend's helper call reaches no order check, and likewise for `atomic_flag_clear_explicit(p, order)` with a runtime `memory_order_acquire` on an environment's `atomic_flag`, whose `__atomic_clear` the frontend's `memOrderOf` turns into a `seq_cst` store that `AtomicStep.store` accepts |
 | [Atomics](#c17-65) | 7.1.4p1 | treating an otherwise valid compare-exchange with a read-only `*expected` that cannot fail as unreachable (a weak one whose spurious failure would write `*expected` stays undefined, `AtomicUBSome.casFailBack`) |
-| [Atomics](#c17-66) | 7.1.4p1, 6.3.2.1p2 | treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`) |
+| [Atomics](#c17-66) | 7.1.4p1, 6.3.2.1p2 | treating a value operand of C17's by-value atomic functions (the value stored or exchanged, a compare-exchange's `desired`) whose evaluation or passing is undefined (an indeterminate value where 6.3.2.1p2 applies, a dangling pointer) as unreachable (an unspecified value, such as a byte read through `unsigned char *` from uninitialised allocated storage, is a valid operand and not this case); the pointers to `object` and `expected` must still resolve to live storage (`Mem.AStore`), and a hit's written operand must have an ABI value (`Step.atomicHitUB`) |
 | [Atomics](#c17-67) | 6.7.3p6 | assuming that a `const` atomic member keeps its value across an atomic operation through a pointer to it, as for an ordinary `const` member (*Writability*) |
 | [Atomics](#c17-68) | 6.5p2 | treating an unsequenced update of an `_Atomic` object by an operator, with another access to it, as undefined (`x = x++`) |
 | [Atomics](#c17-69) | 6.5.5p5, 7.1.4p1 | treating a folded lock-free query as undefined on the basis of its dropped argument's evaluation (the AST semantics never sees it), apart from the wrong result when a dropped argument, one GCC does not evaluate either, has defined side effects |
@@ -19479,10 +19488,11 @@ refusal.
 * Atomics (*Atomics*): the operators on `_Atomic` objects are sequenced
   like the generic functions, which is more defined than C17 6.5p2; the
   atomic versions of structures, unions and (on the baseline target)
-  `long double`, and the volatile read-modify-writes and
-  compare-exchanges, and the volatile exchanges other than the
-  value-form one `AtomicVolStep.exchange` makes (`Event.volRMW`,
-  `tas_void_steps`), are outside. The `libatomic` calls (non-lock-free
+  `long double`, and the read-modify-writes and compare-exchanges
+  through a volatile lvalue, and the exchanges through one other than
+  the value-form one `AtomicVolStep.exchange` makes (`Event.volRMW`,
+  `tas_void_steps`), are outside (the same operations through a
+  non-volatile lvalue that hit a volatile bit have their event, *Hits*). The `libatomic` calls (non-lock-free
   objects, non-constant orders) are of two kinds. Those with evaluable
   arguments (a load, the generic buffer builtins with a runtime order or a
   buffer of another type) are ordinary calls of the symbol: where it

@@ -345,10 +345,11 @@ order (`xchg`: the instruction is an `xchg` with a memory operand):
   volatile read-modify-write event `volRMW addr old new` (`rmw`): the
   bytes read are `old`'s and the bytes written `new`'s. It is the event
   of a volatile atomic exchange, read-modify-write or compare-exchange
-  (`C.AtomicVolStep`), which x86-64 makes in one locked instruction
+  (`C.AtomicVolStep`), where x86-64 makes it in one locked instruction
   (`xchg`, `lock xadd`, a `lock`ed arithmetic or bitwise instruction,
   `lock cmpxchg`, which writes back the bytes read when the comparison
-  fails, so a failed compare-exchange's event has the value read as both).
+  fails, so a failed compare-exchange's event has the value read as both;
+  one lowered to a `cmpxchg` loop matches no one `volRMW`).
   A separate load and store are two instructions, each with one access,
   and match no such event;
 * an access that performs no event and touches a volatile range ends

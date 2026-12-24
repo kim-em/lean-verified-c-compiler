@@ -10,7 +10,7 @@ import VerifiedCC.C.SemTestsAtomics
 An atomic operation through a non-volatile `_Atomic` lvalue whose access
 hits a bit of an object defined `volatile`, as the block's marks record
 it (`AtomicAcc.VolHit`, `Mem.VolHitAt`), is a volatile atomic access with
-one event (`AtomicVolStep.hitLoad` and the other `hit` rules,
+one event (`AtomicVolStep.hitLoad` and the other `hit` rules, with `HitEv`'s event,
 docs/C-SEMANTICS.md, *Atomics*, *Hits*). Over the volatile tests' 8-byte
 object (`SemTestsVolatile.mem`, block 0 revealed at 16) declared
 `volatile _Atomic int[2]` (`SemTestsAtomics.vaI2`), reached through a
@@ -24,6 +24,12 @@ plain `_Atomic int` lvalue, as through a cast pointer:
 * `hit_compound_max_no_step`, `hit_compound_max_ub`: `x += 1` on
   `INT_MAX` has no step (6.5p5), so it is undefined (`Step.atomicUB`):
   the value read is the object's modelled bytes, not the environment's;
+* `hit_store_undef_ub`, `weak_cas_undef_fail_event`, `weak_cas_undef_ub`,
+  `strong_cas_pick_undef_ub`: an outcome whose value has no ABI value has
+  no event and is undefined (`Step.atomicHitUB`), judged per outcome: a
+  weak compare-exchange storing `.undef` is undefined though its spurious
+  failure has its event, and so is a strong one whose pick of the
+  object's indeterminate bytes equals `*expected`;
 * `straddle_hit`, `straddle_load`: an 8-byte access of `struct { int a;
   volatile int v; }` that reaches `v`'s bytes is one event of its whole
   width, while its first four bytes alone hit nothing;
@@ -60,13 +66,13 @@ theorem hit4 : (VM SemTestsVolatile.seven vaI2).VolHitAt 0 4 4 :=
 def hload : RExpr := .op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.loc (.blk 0 4 .whole) []]
 
 /-- **An atomic load through a non-volatile lvalue of a volatile object
-is a volatile read** (`AtomicVolStep.hitLoad`): one event, the address
+is a volatile read** (`AtomicVolStep.hitLoad`, `HitEv.load`): one event, the address
 20 (16 plus 4) and the value 7. -/
 theorem hit_load :
     AtomicVolStep LV actA hload (VM SemTestsVolatile.seven vaI2) (.vol false 20 (.mk 32 7)) (.val (.int 7) [])
       (VM SemTestsVolatile.seven vaI2) :=
-  .hitLoad rfl (.load rfl rfl (.ofLoad (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl SemTestsVolatile.decode7) (by simp)))
-    hit4 (.known rfl rfl rfl) (.int rfl)
+  .hitLoad (.load rfl rfl (.ofLoad (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl SemTestsVolatile.decode7) (by simp)))
+    hit4 (.load rfl (.known rfl rfl rfl) (.int rfl))
 
 /-- **It has no silent step** (`Step.atomic` asks `¬ AtomicAcc.VolHit`). -/
 theorem hit_load_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : RExpr) (m' : Mem) :
@@ -108,15 +114,15 @@ theorem hit_load_not_silent (E : EnvSpec) (log : List Event) (k : Cont) (e' : RE
   | call _ hc => cases hc
 
 /-- **An atomic store through a non-volatile lvalue of a volatile object
-is a volatile write** (`AtomicVolStep.hitStore`), with the stored value. -/
+is a volatile write** (`HitEv.store`), with the stored value. -/
 theorem hit_store :
     ∃ m', AtomicVolStep LV actA
       (.op (.atomicStore (lv aIntTy) vE .seqCst false) voidQ [.loc (.blk 0 4 .whole) [], .val (.int 5) []])
       (VM SemTestsVolatile.seven vaI2) (.vol true 20 (.mk 32 5)) (.val .void []) m' :=
-  ⟨_, .hitStore (b := 0) (off := 4) (base := 16) rfl
+  ⟨_, .hitStore
     (.store (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_nil_right _)
       (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl))
-    hit4 (.known rfl rfl rfl) (.int rfl)⟩
+    hit4 (.store (base := 16) rfl (.known rfl rfl rfl) (.int rfl))⟩
 
 /-! ### Read-modify-writes on `INT_MAX` -/
 
@@ -138,7 +144,7 @@ def rmwH (op : AtomicRMWOp) (old : Bool) (y : Int) : RExpr :=
 
 /-- **`atomic_fetch_add` on a volatile `INT_MAX` steps and wraps**
 (7.17.7.5p3: computed in `unsigned int`): one read-modify-write event,
-`INT_MAX` read and `INT_MIN` written (`AtomicVolStep.hitRMW`). -/
+`INT_MAX` read and `INT_MIN` written (`HitEv.rmw`). -/
 theorem hit_fetch_add_max_steps :
     ∃ m', AtomicVolStep LV actA (rmwH fetchAddOp true 1) (VM maxC vaI2)
       (.volRMW 20 (.mk 32 (BitVec.ofInt 32 2147483647)) (.mk 32 (BitVec.ofInt 32 (-2147483648))))
@@ -150,7 +156,7 @@ theorem hit_fetch_add_max_steps :
       (conv_int (.inr (.inr (.inr (.inl rfl)))) .uint .int 2147483648))
     (m := VM maxC vaI2) ⟨.ofLoad (load_max (ty := vaI2)) (by simp), .mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl⟩
   rw [intMax, show convInt T .int 2147483648 = -2147483648 from by decide] at hs
-  exact ⟨_, .hitRMW hs maxHit (.known rfl rfl rfl) (.int rfl) (.int rfl)⟩
+  exact ⟨_, .hitRMW hs maxHit (.rmw (.known rfl rfl rfl) (.int rfl) (.int rfl))⟩
 
 /-- **`x += 1` on a volatile `INT_MAX` through an `_Atomic int` lvalue
 has no step** (6.5p5, 6.5.16.2p3): the value read is the object's
@@ -230,7 +236,7 @@ theorem hitCM (e : Int) : (CM e).VolHitAt 0 4 4 :=
   ⟨_, rfl, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩
 
 /-- **A successful compare-exchange of a volatile object through an
-`_Atomic int` lvalue is one read-modify-write event** (`hitCasOk`): 7
+`_Atomic int` lvalue is one read-modify-write event** (`HitEv.casOk`): 7
 read, `desired` 9 written; `*expected`'s read makes none. -/
 theorem hit_cas_ok :
     ∃ m', AtomicVolStep LV actA (casH 9) (CM 7) (.volRMW 20 (.mk 32 7) (.mk 32 9)) (.val (.int 1) []) m' := by
@@ -239,10 +245,10 @@ theorem hit_cas_ok :
     rfl rfl rfl rfl (noConflict_first []) (SemTestsAtomics.loadE 0 7 0 (CM 7) rfl)
     (by rw [SemTestsAtomics.int7]; exact SemTestsAtomics.same_int _ 7)
     ⟨.ofLoad (loadCM 7) (by simp), .mk (resolveCM 7) rfl (by writable_bytes) rfl⟩
-  exact ⟨_, .hitCasOk hs (hitCM 7) (.known rfl rfl rfl) (.int rfl) (.int rfl)⟩
+  exact ⟨_, .hitCas hs (hitCM 7) (.casOk (.known rfl rfl rfl) (.int rfl) (.int rfl))⟩
 
 /-- **A failed one is one read-modify-write event that writes back the
-value read** (`hitCasFail`, D2): 7 read, and 7 as the value written,
+value read** (`HitEv.casFail`, D2): 7 read, and 7 as the value written,
 though `desired` is 9; the copy into `*expected` (3 there) makes none. -/
 theorem hit_cas_fail :
     ∃ m', AtomicVolStep LV actA (casH 9) (CM 3) (.volRMW 20 (.mk 32 7) (.mk 32 7)) (.val (.int 0) []) m' := by
@@ -253,7 +259,120 @@ theorem hit_cas_fail :
     (by rw [show intOfBytes true (bytesOfInt 4 3) = 3 by decide]; exact SemTestsAtomics.same_int_ne _ (by decide))
     (.inl rfl) (fun h => by cases h)
     ⟨_, _, rfl, rfl, Block.writableBytes_of_constFree rfl (by decide +kernel) _ _, rfl⟩
-  exact ⟨_, .hitCasFail hs (hitCM 3) (.known rfl rfl rfl) (.int rfl)⟩
+  exact ⟨_, .hitCas hs (hitCM 3) (.casFail (.known rfl rfl rfl) (.int rfl))⟩
+
+/-! ### Outcomes with no event -/
+
+def ustore : RExpr :=
+  .op (.atomicStore (lv aIntTy) vE .seqCst false) voidQ [.loc (.blk 0 4 .whole) [], .val .undef []]
+
+/-- **A hit store of an indeterminate value is undefined**
+(`Step.atomicHitUB`): the store has an `AtomicStep`, but `.undef` has no
+ABI value, so no event (`HitEv`). -/
+theorem hit_store_undef_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    Step LV E log (.expr ustore .discard k actA [] (VM SemTestsVolatile.seven vaI2)) none .wrong :=
+  .atomicHitUB (r' := .hole []) (e' := .hole []) .here ⟨by simp [ustore, RExpr.done], rfl⟩ (fun h => by cases h) .refl
+    (.store (f₁ := []) (f₂ := []) (c := .int 4 true) (al := 4) rfl rfl (noConflict_nil_right _)
+      (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl))
+    hit4 (by rintro ⟨_, _, he⟩; cases he with | store _ _ hv => cases hv) rfl
+
+/-- A compare-exchange of the volatile object (`CM`), `weak` or strong,
+with `desired` the value `d`. -/
+def casW (weak : Bool) (d : Val) : RExpr :=
+  .op (.atomicCompareExchange (lv aIntTy) (lv intTy) vE weak .seqCst .relaxed false false) intTy
+    [.loc (.blk 0 4 .whole) [], .loc (.blk 1 0 .whole) [], .val d []]
+
+/-- The weak compare-exchange of 7 against 7 succeeds, storing `.undef`. -/
+theorem casW_ok_step :
+    ∃ r' m', AtomicStep ⟨LV, actA⟩ (casW true .undef) (CM 7) (.casOk .seqCst 0 4 4 (.int 7) .undef 1 0 (.int 7)) r' m' :=
+  ⟨_, _, AtomicStep.casOk (X := ⟨LV, actA⟩) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := true)
+    (so := .seqCst) (fo := .relaxed) (ty := intTy) (f₁ := []) (f₂ := []) (f₃ := []) (d := .undef) (m := CM 7)
+    rfl rfl rfl rfl (noConflict_first []) (SemTestsAtomics.int7 ▸ SemTestsAtomics.loadE 0 7 0 (CM 7) rfl)
+    (SemTestsAtomics.same_int _ 7)
+    ⟨.ofLoad (loadCM 7) (by simp), .mk (resolveCM 7) rfl (by writable_bytes) rfl⟩⟩
+
+/-- **Its spurious failure has its event** (7.17.7.4p5: a weak
+compare-exchange may fail although the values are the same): 7 read and
+written back. -/
+theorem weak_cas_undef_fail_event :
+    ∃ m', AtomicVolStep LV actA (casW true .undef) (CM 7) (.volRMW 20 (.mk 32 7) (.mk 32 7)) (.val (.int 0) []) m' := by
+  have hs := AtomicStep.casFail (X := ⟨LV, actA⟩) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := true)
+    (wb := false) (so := .seqCst) (fo := .relaxed) (ty := intTy) (f₁ := []) (f₂ := []) (f₃ := []) (d := .undef)
+    (m := CM 7) rfl rfl rfl rfl (noConflict_first []) (.ofLoad (loadCM 7) (by simp)) ⟨_, rfl, by writable_bytes⟩
+    (SemTestsAtomics.int7 ▸ SemTestsAtomics.loadE 0 7 0 (CM 7) rfl) (SemTestsAtomics.same_int _ 7)
+    (.inr rfl) (fun h => by cases h)
+    ⟨_, _, rfl, rfl, Block.writableBytes_of_constFree rfl (by decide +kernel) _ _, rfl⟩
+  exact ⟨_, .hitCas hs (hitCM 7) (.casFail (.known rfl rfl rfl) (.int rfl))⟩
+
+/-- **But its success, which stores `.undef`, has no event, so the
+operation is undefined** (`Step.atomicHitUB`, judged per outcome): the
+failure's event does not make the success defined. -/
+theorem weak_cas_undef_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    Step LV E log (.expr (casW true .undef) .discard k actA [] (CM 7)) none .wrong := by
+  obtain ⟨_, _, hs⟩ := casW_ok_step
+  exact .atomicHitUB (r' := .hole []) (e' := .hole []) .here
+    ⟨by simp [casW, RExpr.done], ⟨_, _, _, rfl, rfl, rfl⟩⟩ (fun h => by cases h) .refl hs (hitCM 7)
+    (by rintro ⟨_, _, he⟩; cases he with | casOk _ _ h₂ => cases h₂) rfl
+
+/-- Bytes 4 to 8 never written (`.undef`), the rest 0. -/
+def UC : Nat → AByte := fun i => if 4 ≤ i ∧ i < 8 then .undef else .int 0
+
+/-- Block 0 the volatile object with `UC`'s bytes, block 1 `*expected`
+holding 7. -/
+def CU : Mem :=
+  { VM UC vaI2 with
+    blocks := fun b => if b = 0 then some (SemTestsVolatile.blk 8 UC vaI2)
+      else if b = 1 then some (SemTestsAtomics.cell 7) else none,
+    next := 2 }
+
+/-- The object's block with its bytes picked as `xs`. -/
+def B0p (xs : List (BitVec 8)) : Block :=
+  Mem.setBytes (SemTestsVolatile.blk 8 UC vaI2) 4 (Mem.fillUndef (Mem.getBytes (SemTestsVolatile.blk 8 UC vaI2) 4 4) xs)
+
+/-- `CU` with the object's bytes picked as `xs`. -/
+def CUp (xs : List (BitVec 8)) : Mem := CU.update 0 (B0p xs)
+
+theorem CUp_b0 (xs : List (BitVec 8)) : (CUp xs).blocks 0 = some (B0p xs) := by simp [CUp, Mem.update]
+
+theorem resolveCU : CU.Resolve (.blk 0 4 .whole) 4 4 0 4 :=
+  .blk rfl rfl rfl (by simp [SemTestsVolatile.blk]) (SemTestsVolatile.aligned0 rfl rfl (by decide))
+
+theorem resolveCUp (xs : List (BitVec 8)) : (CUp xs).Resolve (.blk 0 4 .whole) 4 4 0 4 :=
+  .blk (CUp_b0 xs) rfl rfl (by simp [B0p, Mem.setBytes, SemTestsVolatile.blk])
+    (SemTestsVolatile.aligned0 (CUp_b0 xs) rfl (by decide))
+
+theorem hitCU : CU.VolHitAt 0 4 4 :=
+  ⟨_, rfl, Block.volBits_255 4 (by decide) (by decide) (by decide +kernel)⟩
+
+/-- **The strong compare-exchange's read picks 7, the value of
+`*expected`, so it succeeds, storing `desired`** (`.undef`). -/
+theorem casU_ok_step :
+    ∃ r' m', AtomicStep ⟨LV, actA⟩ (casW false .undef) CU (.casOk .seqCst 0 4 4 (.int 7) .undef 1 0 (.int 7)) r' m' := by
+  have hl : CU.LoadV (.int 4 true) 4 (.blk 0 4 .whole) 0 4 (CUp [7, 0, 0, 0]) (.int 7) :=
+    .wide (xs := [7, 0, 0, 0]) rfl
+      (.mk resolveCU rfl (.indet (by simp) (by simp)
+        (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
+          (.other (fun _ _ h => by cases h) .nil))))
+        (by simp [Mem.intBytes, Mem.intByte, Mem.getBytes, SemTestsVolatile.blk, UC, Chunk.size,
+          show List.range 4 = [0, 1, 2, 3] from rfl])))
+      rfl (.mk rfl rfl rfl ⟨0, by simp, by simp [SemTestsVolatile.blk, UC]⟩)
+      (.mk (resolveCUp _) (CUp_b0 _)
+        (.int (SemTestsVolatile.exposeInts _ [7, 0, 0, 0]) rfl))
+  exact ⟨_, _, AtomicStep.casOk (X := ⟨LV, actA⟩) (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false)
+    (so := .seqCst) (fo := .relaxed) (ty := intTy) (f₁ := []) (f₂ := []) (f₃ := []) (d := .undef) (m := CU)
+    rfl rfl rfl rfl (noConflict_first []) (SemTestsAtomics.int7 ▸ SemTestsAtomics.loadE 0 7 0 (CUp [7, 0, 0, 0]) rfl)
+    (SemTestsAtomics.same_int _ 7)
+    ⟨hl, .mk (resolveCUp _) (CUp_b0 _) (by writable_bytes) rfl⟩⟩
+
+/-- **So the strong compare-exchange is undefined** (`Step.atomicHitUB`):
+the pick of 7 makes it succeed and store `.undef`, with no event,
+whether or not another pick fails with its event. -/
+theorem strong_cas_pick_undef_ub (E : EnvSpec) (log : List Event) (k : Cont) :
+    Step LV E log (.expr (casW false .undef) .discard k actA [] CU) none .wrong := by
+  obtain ⟨_, _, hs⟩ := casU_ok_step
+  exact .atomicHitUB (r' := .hole []) (e' := .hole []) .here
+    ⟨by simp [casW, RExpr.done], ⟨_, _, _, rfl, rfl, rfl⟩⟩ (fun h => by cases h) .refl hs hitCU
+    (by rintro ⟨_, _, he⟩; cases he with | casOk _ _ h₂ => cases h₂) rfl
 
 /-! ### An access that straddles volatile bytes -/
 
@@ -290,7 +409,7 @@ bytes** at the object's address, 16. -/
 theorem straddle_load :
     AtomicVolStep LV actA lload (VM SemTestsVolatile.zeros SemTestsVolatile.sDefTy) (.vol false 16 (.mk 64 0))
       (.val (.int 0) []) (VM SemTestsVolatile.zeros SemTestsVolatile.sDefTy) :=
-  .hitLoad rfl (.load rfl rfl (.ofLoad straddle_l (by simp))) straddle_hit.1 (.known rfl rfl rfl) (.int rfl)
+  .hitLoad (.load rfl rfl (.ofLoad straddle_l (by simp))) straddle_hit.1 (.load rfl (.known rfl rfl rfl) (.int rfl))
 
 /-! ### A union whose bits are not volatile -/
 
