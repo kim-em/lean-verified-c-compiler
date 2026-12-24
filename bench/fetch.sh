@@ -389,12 +389,13 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     while [[ "$e" == */* ]]; do e=${e%/*}; allowed["$e"]=d; done
   done
   ((${#unpacks[@]})) && allowed[unpacked]=d
-  # find runs from the caller's directory, as every program here does. Its
-  # -path operand is a pattern, so the record's path is escaped in it
-  # (each backslash, '*', '?' and '['): unescaped, a cache path with '[' or
-  # '*' in it would miss unpacked, or prune another directory whose path
-  # the pattern matches, its files unseen (#1580). (A relative path is
-  # given as ./PATH, so that one starting with '-' is never an option.)
+  # The scan's find starts in the caller's directory (no record is
+  # entered). Its -path operand is a pattern, so the record's path is
+  # escaped in it (each backslash, '*', '?' and '['): unescaped, a cache
+  # path with '[' or '*' in it would miss unpacked, or prune another
+  # directory whose path the pattern matches, its files unseen (#1580).
+  # (A relative path is given as ./PATH, so that one starting with '-'
+  # is never an option.)
   local sdir=$dir pat bs='\'
   [[ "$sdir" == /* ]] || sdir=./$sdir
   pat=${sdir//"$bs"/"$bs$bs"}; pat=${pat//'*'/"$bs*"}; pat=${pat//'?'/"$bs?"}; pat=${pat//'['/"$bs["}

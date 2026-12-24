@@ -301,14 +301,14 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
         i.create_system, i.external_attr = 3, mode << 16 | (0x10 if name.endswith("/") else 0)
         z.writestr(i, data)' "$zc/zdemo/z.zip"
 printf '[zdemo]\nkind: bench\nfetch: %s z.zip https://example.invalid/z.zip\nunpack: z.zip\n' "$(sha "$zc/zdemo/z.zip")" > "$t/ZMANIFEST"
-# (Both runs offline, each verifying the record, and the tree's file as
-# archived.)
+# (Both runs offline, each printing the record's verdict and the final
+# one, and the tree's file byte for byte as archived.)
 rm -f "$t/znonet.log"
 if PATH="$t/nonet:$PATH" NONET_LOG="$t/znonet.log" BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh zdemo > "$t/v.log" 2>&1 \
-   && grep -q "^  ok: 1 fetched, 1 unpacked" "$t/v.log" && grep -q "all checksums verified" "$t/v.log" \
+   && grep -qx "  ok: 1 fetched, 1 unpacked trees and 0 selected files verified" "$t/v.log" && grep -qx "fetch.sh: all checksums verified" "$t/v.log" \
    && PATH="$t/nonet:$PATH" NONET_LOG="$t/znonet.log" BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh --verify-only zdemo > "$t/v2.log" 2>&1 \
-   && grep -q "^  ok: 1 fetched, 1 unpacked" "$t/v2.log" && grep -q "all checksums verified" "$t/v2.log" \
-   && [ "$(cat "$zc/zdemo/unpacked/pkg/z.c")" = "int z;" ] && [ ! -e "$t/znonet.log" ]; then
+   && grep -qx "  ok: 1 fetched, 1 unpacked trees and 0 selected files verified" "$t/v2.log" && grep -qx "fetch.sh: all checksums verified" "$t/v2.log" \
+   && printf 'int z;\n' | cmp -s - "$zc/zdemo/unpacked/pkg/z.c" && [ ! -e "$t/znonet.log" ]; then
   pass "fetch.sh unpacks and verifies a zip record offline"
   expect_listing_refused "fetch.sh refuses a zip archive whose member-path listing fails" \
     unzip "-Z1" 1 "cannot list $zc/zdemo/z.zip: unzip -Z1 exited with status 3" "$zc" env BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh --verify-only zdemo
@@ -330,7 +330,8 @@ if BENCH_CACHE="$rel/gl[x]" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1;
 else fail "fetch.sh --verify-only with '[x]' in the cache path: $(tail -1 "$t/v.log")"; fi
 printf '#error stale\n' > "$gb/demo/stdio.h"
 if BENCH_CACHE="$rel/gl[x]" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only with '[x]' in the cache path must refuse a stray file"
-elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: demo: unexpected file in the cache: $rel/gl[x]/demo/stdio.h (not in tests/MANIFEST; remove it)" ]; then
+elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: demo: unexpected file in the cache: $rel/gl[x]/demo/stdio.h (not in tests/MANIFEST; remove it)" ] \
+     && ! grep -q "^  ok: " "$t/v.log" && ! grep -q "all checksums verified" "$t/v.log"; then
   pass "fetch.sh --verify-only with '[x]' in the cache path refuses a stray file in the record"
 else fail "fetch.sh --verify-only, '[x]' in the cache path, a stray file: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
 gsr="$rel/gs*" gs="$t/gs*"; mkdir -p "$gs/nest/x/nest/unpacked" && printf 'f\n' > "$gs/nest/x/nest/unpacked/f.txt"
@@ -351,8 +352,8 @@ else fail "fetch.sh --verify-only with '*' in the cache path, before the stray f
 # refused as an unexpected file (fetch.sh starts in the repository, which
 # has neither). The launcher is found through a relative PATH entry and is
 # run (its log). And a record directory that cannot be read (mode 300;
-# skipped as root, whom none is denied) is refused as one find could not
-# list, before any verdict.
+# skipped for uid 0, which can usually bypass the permission) is refused
+# as one find could not list, before any verdict.
 pc="$rel/pcache"; printf '[pdemo]\nkind: bench\n' > "$t/PMANIFEST"
 for planted in find bash; do
   rm -rf "$pc/pdemo" "$t/launch.log"
@@ -385,7 +386,8 @@ fi
 # 555), ro/hid/ (000) and ro/wx/ (300), each with a file, and its
 # second's member-type listing fails (call 4 of tar -tvzf: each archive is
 # listed twice). Both for a fetch and with --verify-only (after a fetch
-# that made the tree, checked). Skipped as root, whom no mode denies.
+# that made the tree, checked; under umask 022, so that the modes are the
+# archive's). Skipped for uid 0, which can usually bypass the modes.
 rc_="$t/rocache"; mkdir -p "$rc_/rodemo"
 python3 -I -c 'import io, sys, tarfile
 def add(t, name, mode, data=None):
@@ -401,7 +403,7 @@ with tarfile.open(sys.argv[2], "w:gz") as t:
 printf '[rodemo]\nkind: bench\nfetch: %s a.tar.gz https://example.invalid/a.tar.gz\nfetch: %s b.tar.gz https://example.invalid/b.tar.gz\nunpack: a.tar.gz\nunpack: b.tar.gz\n' \
   "$(sha "$rc_/rodemo/a.tar.gz")" "$(sha "$rc_/rodemo/b.tar.gz")" > "$t/RMANIFEST"
 if [ "$(id -u)" = 0 ]; then :
-elif PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" BENCH_CACHE="$rc_" BENCH_MANIFEST="$t/RMANIFEST" bench/fetch.sh rodemo > "$t/v.log" 2>&1 \
+elif (umask 022 && PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" BENCH_CACHE="$rc_" BENCH_MANIFEST="$t/RMANIFEST" bench/fetch.sh rodemo) > "$t/v.log" 2>&1 \
      && [ "$(cat "$rc_/rodemo/unpacked/ro/r.txt")" = r ] && [ "$(stat -c %a "$rc_/rodemo/unpacked/ro" "$rc_/rodemo/unpacked/ro/hid" "$rc_/rodemo/unpacked/ro/wx" | tr '\n' ' ')" = "555 0 300 " ]; then
   for vo in "" --verify-only; do
     expect_listing_refused "fetch.sh ${vo:-(fetch)} removes scratch holding restrictive directories when a later listing fails" \
