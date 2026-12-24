@@ -2271,7 +2271,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "bd88d93590c261a22266d8e36f62f2331252b705fb4a1842e9f6b7c1805eb5fc",
+  "digest": "b51eb96b0aaa2531b0cb6e770795cf8a79167c0558a923a892f476349b71bda6",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2551,7 +2551,6 @@
    "lake_bg \"$lk/pkg/.lake/build/bin/lakefx\" > \"$lk/got.txt\"; run_rc=$?",
    "pass \"lake: the package builds with lean-cc for its extern_lib (given Lake's -c -o, the include pair and the exact leanc set), links under Lake, and its test passes\"",
    "else fail \"lake: the package (exit $run_rc; stdout $(od -c \"$lk/got.txt\" | head -2 | tr -s ' \\n' ' '); lean-cc got: $(tr '\\0' ' ' < \"$ccl.args\" 2>&1))\"; fi",
-   "lake_run lake --no-build build > \"$lk/b2.log\" 2>&1; r=$?",
    "if [ \"$r\" -eq 0 ]; then pass \"lake: an unchanged package is up to date (lake --no-build build)\"",
    "else fail \"lake: an unchanged package is not up to date (exit $r): $(tail -2 \"$lk/b2.log\" | tr '\\n' ' ')\"; fi",
    "pass \"lake: the traced compiler file with other bytes (same size and time) recompiles the C file\"",
@@ -2669,7 +2668,6 @@
    "\"libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc\"",
    "# fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and",
    "# return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,",
-   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
    "# (Driver/Main.lean). With a shared library's function's address it is",
    "# by the check (docs/COMPLETENESS.md).",
    "\"${fcc[@]}\" \"$root/tests/freestanding/putchar.c\" -o \"$out/putchar.o\" && as \"$root/tests/link-image/start.s\" -o \"$out/start.o\" \\\n|| fail \"compile the freestanding foreign components\"",
@@ -2691,8 +2689,8 @@
    "else fail \"intake: memcpy-volatile-dst.c: expected the operand's refusal alone; $(head -3 \"$e\" 2>/dev/null)\"; fi",
    "for c in \"va-copy-env.c|16:$vc_re|2|operand (slice.expr)\" \"va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)\"; do",
    "for t in \"twin-get twin-call foreign.o:twin-get.c:10:\" \"twin-flex-get twin-flex-call :twin-flex-get.c:10:\" \\\n\"ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:\" \\\n\"twin-packed-get twin-packed-call :twin-packed-get.c:10:\"; do",
-   "if [ -f \"$e\" ] && [ \"$(grep -c -- ': error: ' \"$e\")\" = 1 ] \\\n&& has -F -- \"memcpy-volatile-dst.c:12:\" < \"$e\" \\\n&& grep -F -- \"memcpy-volatile-dst.c:12:\" \"$e\" | grep -F -- \"a __builtin_memcpy operand\" | has -E -- '\\[slice\\.volatile\\]$'; then",
-   "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\""
+   "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\"",
+   "e=\"$out/reject-memcpy-volatile-dst.c.err\"; mvp=\"$root/tests/intake/reject/memcpy-volatile-dst.c\""
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -2822,7 +2820,9 @@
    "if command -v lake > /dev/null && ! (cd \"$root\" && lake --no-build build lean-cc > /dev/null 2>&1); then",
    "lake_bg env -C \"$lk/pkg\" -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN -u LEAN_SYSROOT -u LEAN -u LEAN_PATH \\\n-u LEAN_SRC_PATH -u LEAN_GITHASH LAKE_ARTIFACT_CACHE=false elan run \"$lake_tc\" \"$@\"; }",
    "if fp -pie scc $c1 $c2 -fvcc-require-image-check \"$shd/fa-init.c\" -o \"$shd/fa-pie\" --time-report=\"$shd/time.jsonl\" 2>\"$shd/err\" \\\n&& LC_ALL=C readelf -h \"$shd/fa-pie\" 2>&1 | has \"Type: *DYN\" \\\n&& python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p[\"pass\"] == \"check-image\" for p in r[\"passes\"])' \"$shd/time.jsonl\" 2>/dev/null \\\n&& \"$shd/fa-pie\"; then",
-   "if gcc -Wl,-z,now \"$o/lean.o\" \"${env[@]}\" -o \"$o/now\" 2>\"$o/now.err\" \\\n&& \"$cc\" --check-image=\"$o/now\" --c-unit=\"$f\" --foreign=ext_klen:1 2>>\"$o/now.err\"; then"
+   "if gcc -Wl,-z,now \"$o/lean.o\" \"${env[@]}\" -o \"$o/now\" 2>\"$o/now.err\" \\\n&& \"$cc\" --check-image=\"$o/now\" --c-unit=\"$f\" --foreign=ext_klen:1 2>>\"$o/now.err\"; then",
+   "lake_run lake --no-build build > \"$lk/b2.log\" 2>&1; r=$?",
+   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?"
   ],
   "target:opt-timer": [
    "timer_refuses \"not an option opt-timer takes\" -fno-plt \"$fx/b.c\"",

@@ -98,6 +98,19 @@ System headers: 44
     da6cfd69bbbc50d62c6fcc6a722c26b54e17f95cdadb5440c3ec331bda1eebf6  /usr/lib/gcc/x86_64-amazon-linux/11/include/stdarg.h
     8fe9e3ecaf491fa5fb1c8e7d7caf8fb0c69b13bec84cbf1f8ff7e399fc0c8bc7  /usr/lib/gcc/x86_64-amazon-linux/11/include/stddef.h
 
+The files of this repository, other than its units, that its units
+include or find by a lookup, or its run reads (the row's inputs;
+generate.py attaches the theorem only to a result whose inputs have
+these digests):
+
+Input: 7788fb30bc4058c22ff1f9d9ebf604ce9aca975621ca2fcae920429660cac60b  repo/scripts/tracker/packages/nauty/canon16.h
+
+The fetched record's pin (theoremrows.record_pin: a conservative set of
+its tests/MANIFEST lines, those that fix its files), against whose
+manifest its units and headers are verified:
+
+Record: b2a63f7dd87fd166a0dc6e6fbf7124168df387b48206826e5fc003ccd2a80699  nauty
+
 The tracker's own compile reads its runner's headers, and names the
 sources by other paths, so its units need not be these byte for byte.
 -/
