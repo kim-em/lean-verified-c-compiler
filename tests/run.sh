@@ -6045,7 +6045,7 @@ done
 # call or the parameter, so that a refusal of the body cannot stand in
 # for it. From the loop's run.
 rr="the result of 'f' has type"
-for t in "retmem-complex:5:10:slice.type:$rr" "retmem-enum-member:6:10:slice.type:$rr" \
+for t in "retmem-complex:5:10:slice.type:$rr" \
          "retmem-flex:5:10:slice.type:$rr" "retmem-knr:5:10:slice.type:$rr" \
          "retmem-long-double:5:10:slice.type:$rr" "retmem-union:4:9:slice.type:$rr" \
          "retmem-variadic:5:10:slice.type:$rr" "retmem-volatile-member:6:10:slice.type:$rr" \

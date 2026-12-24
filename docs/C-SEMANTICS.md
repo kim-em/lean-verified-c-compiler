@@ -2559,12 +2559,19 @@ expression or on a path from its root through successive comma
 operands and casts to `void`, as in `(0, (void)(x = y));`, where
 a comma whose right operand is a structure assignment has the structure's type (6.5.17p2) and is refused by its type, `slice.type`, so `(0, x = y);` and `(void)(0, x = y);` are refused; its
 operands holding no store, call (whatever its body does), builtin (even
-a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and one with a store in its hint is a statement expression, refused, #358): `Slice.aggPlaced`), of a
-structure of the slice (`Slice.compOk`) of 1 to 4096 bytes with no
-padding byte whose members, at any depth, are only of integer, pointer,
-`float` and `double` (since #949), array (of a nonzero length) or such structure types, none a bit-field or
-`volatile` (so no union, `long double`, enumerated, atomic or complex member,
-and no flexible array member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
+a pure one) or `volatile` read (a check on elaborated AST nodes: `__builtin_expect` and `__builtin_constant_p` are elaborated away before it, so `a[__builtin_expect(i, 0)] = a[0]` is admitted, and one with a store in its hint is a statement expression, refused, #358): `Slice.Expr.aggPlaced`, `Slice.checkAggPlaced`), of a
+structure of the slice (`Slice.compOk`) of 1 to 4096 bytes, padding
+bytes allowed (since the nauty padding lift: the lowered copy writes 0
+at each, `Compile.aggPad`, one of the stores `PadStore` allows), whose members, at any depth, are only of integer, pointer,
+`float` and `double` (since #949), enumerated with a kind of the slice
+(complete, its compatible type wider than a byte, `Slice.enumSliceKind?`;
+docs/design/ENUMS.md E4: its bytes are its compatible type's, none of
+them padding, `C.PadAt`, so the copy keeps them), array (of a nonzero
+length) or such structure types, none a bit-field or `volatile` (so no
+union, `long double`, atomic or complex member, no enumerated one of no
+kind of the slice, one byte wide, bit-precise, 128-bit, incomplete or a
+GNU enumeration with a constant outside `int`, and no flexible array
+member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
 the overlap rule's exact overlap, `x = x`, also runs, 6.5.16.1p3).
 These rules are gates in addition to the slice's other refusals, which
 still apply: with `union U { struct S s; int a; } g;`, `(g.s = src, g.a
@@ -2972,8 +2979,8 @@ destination's padding through a character type is defined. Indeterminate member 
   undefined, with no bytes to lay out (`Step.initAggUB`, `AggNodeIn`;
   `init_enum_missing_wrong`, `assign_enum_missing_node`). The intake
   admits multi-byte enumerated members since docs/design/ENUMS.md E3-i,
-  but refuses copying a structure with one (`Slice.copyTyOk`, until E4). The missing value is undefined in the
-  same way for a structure or union with a volatile part, before any
+  and copies a structure with one of a kind of the slice since E4
+  (`Slice.copyTyOk`). The missing value is undefined in the same way for a structure or union with a volatile part, before any
   volatile store would be made (`init_vol_missing_wrong`,
   `assign_vol_missing_node`); a value assigned to one has no step
   (`assign_vol_value_out`).

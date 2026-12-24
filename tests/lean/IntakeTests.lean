@@ -6412,12 +6412,11 @@ private def refusedWith? (src id pre : String) : Option Bool :=
 -- type, C17 6.7.6.3p5); the trace_t shape with `unsigned` flags.
 theorem retmem_admission : True := by
   run_tac chk "a 24-byte result admitted" ((ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some []))
-  -- With no local and no return operand, only the result's refusal: the
-  -- enumerated member is of the slice since docs/design/ENUMS.md E3-i (no
-  -- link-reachability refusal), but a structure holding one is not copied
-  -- until E4 (`copyTyOk`), so `retMemDefOk` does not admit the result.
-  run_tac chk "an enumerated member: the result refused (Enums E4 will lift it)" ((ids? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { }" ==
-    some ["slice.type"]))
+  -- An enumerated member of a kind of the slice: a member since
+  -- docs/design/ENUMS.md E3-i, copied since E4 (`copyTyOk`), so
+  -- `retMemDefOk` admits the result.
+  run_tac chk "an enumerated member: admitted (Enums E4)" ((ids? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { }" ==
+    some []))
   run_tac chk "a volatile member: the result refused (copyOk)" ((ids? "struct S { volatile long a; long b, c; }; struct S f(long x) { }" == some ["slice.type"]))
   run_tac chk "no local: admitted" ((ids? (s24 ++ "struct S f(long x) { }") == some []))
   trivial
@@ -6486,8 +6485,8 @@ theorem retmem_return_guard : True := by
 -- not by a refusal of the body:
 -- a union result (`retInMem` is false; it is also outside the ABI domain);
 #guard resultRefused? "union U { long a[3]; double d; }; union U f(long x) { union U u; u.a[0] = x; return u; }" == some true
--- an enumerated member (Enums E4 will lift it: `copyTyOk`);
-#guard resultRefused? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { struct S s; s.b = qtrue; s.a = x; s.c = x; return s; }" == some true
+-- (an enumerated member of a kind of the slice is admitted since Enums
+-- E4: `copyTyOk`; see the admitted controls below);
 -- a volatile member: C17 defines the return, `C.Red.loadAgg` has no rule;
 #guard resultRefused? "struct S { volatile long a; long b, c; }; struct S f(long x) { struct S s; s.b = x; s.c = x; return s; }" == some true
 -- a flexible array member, a complex member, a `long double` member;
@@ -6499,7 +6498,10 @@ theorem retmem_return_guard : True := by
 -- a K&R definition (no prototype) and a variadic one;
 #guard resultRefused? (s24 ++ "struct S f(x) short x; { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some true
 #guard resultRefused? (s24 ++ "struct S f(long x, ...) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some true
--- the admitted controls: no result refusal.
+-- the admitted controls: no result refusal, also with an enumerated
+-- member (Enums E4) and Quake's `trace_t` with `qboolean` flags.
+#guard resultRefused? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { struct S s; s.b = qtrue; s.a = x; s.c = x; return s; }" == some false
+#guard ids? "typedef enum { qfalse, qtrue } qboolean; typedef float vec3_t[3]; typedef struct { vec3_t normal; float dist; unsigned char type, signbits, pad[2]; } mplane_t; typedef struct { qboolean allsolid, startsolid, inopen, inwater; float fraction; vec3_t endpos; mplane_t plane; void *ent; } trace_t; trace_t g(int k) { trace_t t; t.allsolid = qtrue; t.fraction = 1.0f; t.ent = 0; return t; }" == some []
 #guard resultRefused? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some false
 -- a volatile parameter (`slice.volatile`, the parameter's own refusal);
 #guard (ids? (s24 ++ "struct S f(volatile long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")) == some ["slice.volatile"]

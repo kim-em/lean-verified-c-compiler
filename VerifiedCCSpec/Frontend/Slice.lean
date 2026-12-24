@@ -201,7 +201,9 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
   `__builtin_expect` and `__builtin_constant_p` being elaborated away
   before, #358; `checkAggPlaced`), of a structure
   of 1 to `maxCopySize` bytes whose members at any
-  depth are only of integer, pointer, `float`, `double`, nonempty array or such structure
+  depth are only of integer, pointer, `float`, `double`, enumerated
+  (with a kind of the slice, `enumSliceKind?`, since ENUMS.md E4),
+  nonempty array or such structure
   types, none a bit-field or volatile (`copyOk`), from the lvalue
   conversion of a designator of the same type.
   Not: another assignment or lvalue conversion of a structure or union
@@ -4829,7 +4831,12 @@ def maxCopySize : Nat := 4096
 known (`C.LaidOut`), for a structure assignment
 (`copyOk`): an integer, pointer, `float` or `double` type (no
 `long double`, whose bytes past its format's ten are padding,
-`C.PadAt.flt`); an array of a fixed, nonzero
+`C.PadAt.flt`); an enumerated type with a kind of the slice
+(`enumSliceKind?`: complete, its compatible type, C17 6.7.2.2p4, a kind
+of the slice wider than a byte, whose representations on the pinned
+x86-64 target have no padding bits and no trap representation, so the
+byte copy keeps its value, 6.2.6.2p1–2; docs/design/ENUMS.md, E4); an
+array of a fixed, nonzero
 number of such elements, not volatile; or a complete structure (no
 union) of at most `maxCopySize` bytes without a flexible array member or
 bit-fields, whose members are of such types, not volatile, each with its
@@ -4843,10 +4850,13 @@ well-formed table (acyclic in by-value containment, the only edges
 `copyTyOk` follows, as every table the frontend builds is: a structure
 cannot hold itself, though it may hold a pointer to itself, C17
 6.7.2.1p3) nests structures at most `cs.size` deep,
-so no such table exhausts it. `long double`, enumerated, complex and
-atomic members, and nested unions, are refused. -/
+so no such table exhausts it. `long double`, complex and atomic
+members, enumerated ones with no kind of the slice (one byte wide,
+bit-precise, 128-bit, incomplete, or a GNU enumeration with a constant
+outside `int`), and nested unions, are refused. -/
 def copyTyOk (cs : Array Composite) (es : Array EnumInfo) : Nat → CType → Bool
   | _, .int _ | _, .pointer _ | _, .float .float | _, .float .double => true
+  | _, .enum e => (enumSliceKind? es e).isSome
   | fuel, .array (.mk t q _) (.fixed n) => decide (0 < n) && !q.volatile && copyTyOk cs es fuel t
   | fuel + 1, .composite c =>
     match cs[c]? with
@@ -4904,7 +4914,7 @@ def checkAggAssign (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (
   | .composite c =>
     if copyOk cs es c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer types other than the enumerated ones (until docs/design/ENUMS.md E4), pointer, float, double, fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, enumerated (with a supported compatible integer kind: not one byte wide, bit-precise, 128-bit, incomplete, or a GNU enumeration with a constant outside int), fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as

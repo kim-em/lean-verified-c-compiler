@@ -418,10 +418,11 @@ reported:
   would be stuck where C17 defines the behaviour (decision 72).
   `slice.type` at the result (`Slice.checkFunType`, as
   `retMemDefOk` fails);
-* one with an enumerated, complex, atomic, `long double`, bit-field or
-  flexible array member, or a nested union (`Slice.copyTyOk`; Enums E4
-  will lift the enumerated members), a union result, and one of more
-  than `maxCopySize` bytes: `slice.type` at the result, as above;
+* one with a complex, atomic, `long double`, bit-field or flexible array
+  member, or a nested union (`Slice.copyTyOk`; enumerated members of a
+  kind of the slice are admitted since Enums E4), a union result, and
+  one of more than `maxCopySize` bytes: `slice.type` at the result, as
+  above;
 * a result with a recorded qualifier, and a definition with an ellipsis
   or without a prototype: `slice.type` at the result, as above. The
   frontend strips an ordinary top-level qualifier (C17 6.7.6.3p5), so the

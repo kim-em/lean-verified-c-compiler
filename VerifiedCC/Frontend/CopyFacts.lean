@@ -66,7 +66,8 @@ theorem copyTyOk_laidOut {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Com
     obtain ⟨d, hd, -, -, -, hm⟩ := copyTyOk_comp h
     exact .comp hd (fun mb hmb _ _ => (hm mb hmb).2.2.1)
       (fun mb hmb _ => copyTyOk_laidOut fuel mb.type.ty (hm mb hmb).2.2.2)
-  | _, .void, h | _, .enum _, h | _, .complex _, h | _, .function _, h | _, .nullptr, h
+  | _, .enum _, _ => .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
+  | _, .void, h | _, .complex _, h | _, .function _, h | _, .nullptr, h
   | _, .atomic .., h => by simp [Slice.copyTyOk] at h
 termination_by fuel t => (fuel, sizeOf t)
 decreasing_by
@@ -150,7 +151,9 @@ theorem padB_iff {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} 
         · left; cases hb : Compile.memberCoversB Target.x86_64_linux cs es mb o
           · rfl
           · exact absurd (memberCoversB_iff.1 hb) hc
-  | _, .void, _, h | _, .enum _, _, h | _, .complex _, _, h | _, .function _, _, h | _, .nullptr, _, h
+  | _, .enum _, _, _ => by
+    simp only [Compile.padB, Bool.false_eq_true, false_iff]; intro h; cases h
+  | _, .void, _, h | _, .complex _, _, h | _, .function _, _, h | _, .nullptr, _, h
   | _, .atomic .., _, h => by simp [Slice.copyTyOk] at h
 termination_by fuel t => (fuel, sizeOf t)
 decreasing_by
