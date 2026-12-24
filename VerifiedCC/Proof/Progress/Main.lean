@@ -9,8 +9,10 @@ import VerifiedCC.Proof.Progress.Step
 
 `C.progress`: linked units satisfying `UnitsAt fl` (see it: the linked
 target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
-parameters' received types (`incoming`) and the result facts of
-definitions returning in memory (`memRes`))
+parameters' received types (`incoming`, and up to typedef names and
+qualifiers `incomingTy`), the result facts of definitions returning in
+memory (`memRes`) and no volatile parameter or automatic object
+(`noVolObj`))
 never get stuck in the open semantics from
 a startup memory. Every reachable state satisfies
 the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying
@@ -31,7 +33,9 @@ lifts that to `ProgressStatement`.
 `IncomingOK`, from `InSlice`'s `Slice.checkFunction`, gives a variadic
 definition's named parameters a `va_list` layout; `MemResOK`, from
 `InSlice`'s `Slice.retMemDefOk`, the results returned in memory a layout,
-a size and an alignment; `AutoNoVol`, from
+a size, an alignment, no volatile part (`VolIn`, which the aggregate load
+of `return x;` checks) and `Slice.copyTyOk` (which the lowered copy's
+padding mask needs); `AutoNoVol`, from
 `InSlice`'s `Slice.checkLocal`, no volatile parameter or automatic
 object, at every flag of `vol`). `InSlice` alone does not require a variable to be used inside its
 scope (`ScopeTests.checkGap` checks such an AST), and the C semantics

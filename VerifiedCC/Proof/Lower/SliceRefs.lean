@@ -592,9 +592,9 @@ theorem used_decl_checked {fl : Bool} {p : Program} (h : InSliceAt fl p) {f : Fu
       obtain ⟨h1, h2⟩ := hc
       simp only [Bool.and_eq_true, List.contains_iff_mem, Array.mem_toList_iff]
       refine ⟨⟨by simpa using h1, by revert h2; cases f.definition <;> decide⟩, hr⟩
-    rw [if_pos hc'] at this
+    rw [ite_eq_left hc'] at this
     have hm : retMemDefOk p f = false := by
-      simp only [Bool.and_eq_true, beq_iff_eq] at hc'
+      simp only [Bool.and_eq_true] at hc'
       simp [retMemDefOk, Option.isNone_iff_eq_none.1 hc'.1.1]
     rw [hm]; exact this
 

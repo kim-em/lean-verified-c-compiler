@@ -6124,13 +6124,16 @@ by the call's own check as by `Bounds`. -/
 /-! ### Results returned in memory (Quake Q5 PR 4)
 
 `Slice.retMemDefOk` admits a definition whose structure result is
-returned in memory (`C.retInMem`: over 16 bytes, not a union) when the
-result is a structure the slice assigns (`copyOk`), with a prototype and
-no ellipsis; `checkStmt` admits its `return x;` of a non-volatile local
-(`retMemOperand`), only in such a definition (`memRes`). Every call in
-the units, and every used declaration without a body, stays refused
-until PR C2. docs/C-SEMANTICS.md, `c17-PR4-1`; docs/COMPLETENESS.md,
-*Refused: results returned in memory*. -/
+returned in memory (`C.retInMem`: the slice's structures of over 16
+bytes) when the result is a structure the slice assigns (`copyOk`), its
+type has a prototype (possibly from a compatible earlier declaration,
+C17 6.2.7) and no ellipsis; `checkStmt` admits its `return x;` of a
+non-volatile local (`retMemOperand`), only in such a definition
+(`memRes`). A call in the units of a function with such a result is
+refused at the call's structure value (`checkExpr`), and a declaration
+of one without a body where the unit uses it (`checkFunType`), until PR
+C2. docs/C-SEMANTICS.md, `c17-PR4-1`; docs/COMPLETENESS.md, *Refused:
+results returned in memory*. -/
 
 /-- The struct of three `long`s, 24 bytes. -/
 private def s24 : String := "struct S { long a, b, c; }; "
@@ -6140,18 +6143,31 @@ open Lean Elab Tactic in
 private def chk (what : String) (ok : Bool) : TacticM Unit :=
   unless ok do throwError "failed: {what}"
 
+/-- Whether `check` refuses the result of the function `fn` at its
+declaration (`checkFunType`'s `slice.type`, at `fn`'s location), whatever
+else it refuses: a refusal of the return operand or of a local does not
+count. -/
+private def resultRefused? (src : String) (fn : String := "f") : Option Bool :=
+  (elab? src).map fun p =>
+    let loc := (p.functions.toList.find? (·.name == fn)).map (·.loc)
+    (check p).toList.any fun r =>
+      r.id == "slice.type" && r.message.startsWith s!"the result of '{fn}'" && r.loc == loc
+
+/-- Whether `check` gives a refusal `id` whose message starts with `pre`. -/
+private def refusedWith? (src id pre : String) : Option Bool :=
+  (elab? src).map fun p => (check p).toList.any fun r => r.id == id && r.message.startsWith pre
+
 -- Admitted: the definition and its `return x;`, also through `_Generic`;
 -- a `const` written on the result (the frontend records the unqualified
 -- type, C17 6.7.6.3p5); the trace_t shape with `unsigned` flags.
 theorem retmem_admission : True := by
   run_tac chk "a 24-byte result admitted" ((ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some []))
-  run_tac chk "an enumerated member refused (copyOk)" (((ids? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { struct S s; s.b = qtrue; s.a = x; s.c = x; return s; }").map (·.contains "slice.type") == some true))
-  run_tac chk "a volatile member refused (copyOk)" (((ids? "struct S { volatile long a; long b, c; }; struct S f(long x) { struct S s; s.b = x; s.c = x; return s; }").map (·.contains "slice.type") == some true))
-  -- With no local: the result's refusal, and for the enumerated member the
-  -- composite check's (`compFunction`).
-  run_tac chk "an enumerated member: the result refused" ((ids? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { }" ==
+  -- With no local and no return operand, only the result's refusals: for
+  -- the enumerated member also the link-reachability check's
+  -- (`checkLinkReach`, through the function's result type).
+  run_tac chk "an enumerated member: the result refused (Enums E4 will lift it)" ((ids? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { }" ==
     some ["slice.type", "slice.type"]))
-  run_tac chk "a volatile member: the result refused" ((ids? "struct S { volatile long a; long b, c; }; struct S f(long x) { }" == some ["slice.type"]))
+  run_tac chk "a volatile member: the result refused (copyOk)" ((ids? "struct S { volatile long a; long b, c; }; struct S f(long x) { }" == some ["slice.type"]))
   run_tac chk "no local: admitted" ((ids? (s24 ++ "struct S f(long x) { }") == some []))
   trivial
 #guard ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return _Generic(x, long: s); }") == some []
@@ -6160,11 +6176,48 @@ theorem retmem_admission : True := by
 -- Falling off the end (`C.Step.retOutMemMissing`) is admitted.
 #guard ids? (s24 ++ "struct S f(long x) { if (x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } }") == some []
 
+/-- A definition written with `()` whose type has a prototype from a
+compatible declaration (C17 6.2.7), before or after it: admitted, and
+its type is the prototyped one of `f(void)`. -/
+private def emptyBefore : String := s24 ++ "struct S f(void); struct S f() { struct S s; s.a = 1; s.b = 2; s.c = 3; return s; }"
+private def emptyAfter : String := s24 ++ "struct S f() { struct S s; s.a = 1; s.b = 2; s.c = 3; return s; } struct S f(void);"
+private def protoOf? (src : String) : Option (Bool × Nat) :=
+  (elab? src).bind fun p => (p.functions.toList.find? (·.name == "f")).map fun f => (f.type.prototyped, f.type.params.length)
+#guard [emptyBefore, emptyAfter].map ids? == [some [], some []]
+#guard [emptyBefore, emptyAfter].map protoOf? == [some (true, 0), some (true, 0)]
+#guard protoOf? (s24 ++ "struct S f(void) { struct S s; s.a = 1; s.b = 2; s.c = 3; return s; }") == some (true, 0)
+
+/-- `f` of an elaborated program with the result's recorded qualifiers
+`q`: the frontend strips ordinary top-level qualifiers, so only such a
+program has them. -/
+private def withRetQuals (p : Ast.Program) (q : Quals) : Ast.Program :=
+  { p with functions := p.functions.map fun f =>
+      if f.name == "f" then
+        match f.type with
+        | .mk (.mk t _ w) ps v pr => { f with type := .mk (.mk t q w) ps v pr }
+      else f }
+
+-- **The qualifier guard** (`f.type.ret.quals == {}`, #1396): an otherwise
+-- admitted definition with a recorded `const` or `volatile` on its result
+-- is refused at the result.
+theorem retmem_quals : True := by
+  run_tac chk "unqualified: admitted" (((elab? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map fun p =>
+    p.functions.toList.map (retMemDefOk p)) == some [true])
+  run_tac chk "a recorded const: not admitted" (((elab? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map fun p =>
+    let p' := withRetQuals p { const := true }; p'.functions.toList.map (retMemDefOk p')) == some [false])
+  run_tac chk "a recorded volatile: not admitted" (((elab? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map fun p =>
+    let p' := withRetQuals p { volatile := true }; p'.functions.toList.map (retMemDefOk p')) == some [false])
+  run_tac chk "a recorded const: the result refused" (((elab? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map fun p =>
+    (check (withRetQuals p { const := true })).toList.any fun r => r.id == "slice.type" && r.message.startsWith "the result of 'f'") == some true)
+  trivial
+
 -- **The guard of `return x;`** (`memRes`): in a definition `retMemDefOk`
--- refuses (a 16-byte structure, returned in registers), the return is
--- refused too, as any expression of a structure type is (`checkExpr`), not
--- only the result; with the guard dropped it would be admitted. The
--- statement check itself admits the return only with `memRes`.
+-- refuses (a 16-byte structure, returned in registers), the result is
+-- refused and the ordinary value-expression checks (`checkExpr`) refuse
+-- the return's lvalue conversion of the structure; with the guard dropped
+-- the return would be admitted. The statement check itself admits the
+-- return only with `memRes`. With `memRes`, a return inside a statement
+-- expression stays refused (`seStmtsOk`).
 theorem retmem_return_guard : True := by
   run_tac chk "a 16-byte result and its return refused" ((ids? "struct T { long a, b; }; struct T f(long x) { struct T s; s.a = x; s.b = x; return s; }" ==
     some ["slice.type", "slice.type", "slice.abi"]))
@@ -6173,43 +6226,61 @@ theorem retmem_return_guard : True := by
       | some b => (idsOf (checkStmt p.enums f.loc b.body).rejections,
           idsOf (checkStmt p.enums f.loc b.body false true).rejections)
       | none => ([], [])) == some [(["slice.type"], [])]))
+  run_tac chk "({ return s; }) refused in a memory-result definition" ((ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; ({ return s; }); }") ==
+    some ["slice.stmt-expr"]))
   trivial
 
--- Refused (docs/COMPLETENESS.md, *Refused: results returned in memory*),
--- the result with `slice.type`:
+-- **Refused** (docs/COMPLETENESS.md, *Refused: results returned in
+-- memory*), each asserted at the result's declaration (`resultRefused?`),
+-- not by a refusal of the body:
 -- a union result (`retInMem` is false; it is also outside the ABI domain);
-#guard (ids? "union U { long a[3]; double d; }; union U f(long x) { union U u; u.a[0] = x; return u; }").map (·.contains "slice.type") == some true
+#guard resultRefused? "union U { long a[3]; double d; }; union U f(long x) { union U u; u.a[0] = x; return u; }" == some true
 -- an enumerated member (Enums E4 will lift it: `copyTyOk`);
-#guard (ids? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { struct S s; s.b = qtrue; s.a = x; s.c = x; return s; }").map (·.contains "slice.type") == some true
+#guard resultRefused? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { struct S s; s.b = qtrue; s.a = x; s.c = x; return s; }" == some true
 -- a volatile member: C17 defines the return, `C.Red.loadAgg` has no rule;
-#guard (ids? "struct S { volatile long a; long b, c; }; struct S f(long x) { struct S s; s.b = x; s.c = x; return s; }").map (·.contains "slice.type") == some true
+#guard resultRefused? "struct S { volatile long a; long b, c; }; struct S f(long x) { struct S s; s.b = x; s.c = x; return s; }" == some true
 -- a flexible array member, a complex member, a `long double` member;
-#guard (ids? "struct S { long a, b, c; long d[]; }; struct S f(long x) { struct S s; s.a = x; return s; }").map (·.contains "slice.type") == some true
-#guard (ids? "struct S { long a, b; _Complex double z; }; struct S f(long x) { struct S s; s.a = x; return s; }").map (·.contains "slice.type") == some true
-#guard (ids? "struct S { long a, b; long double z; }; struct S f(long x) { struct S s; s.a = x; return s; }").map (·.contains "slice.type") == some true
+#guard resultRefused? "struct S { long a, b, c; long d[]; }; struct S f(long x) { struct S s; s.a = x; return s; }" == some true
+#guard resultRefused? "struct S { long a, b; _Complex double z; }; struct S f(long x) { struct S s; s.a = x; return s; }" == some true
+#guard resultRefused? "struct S { long a, b; long double z; }; struct S f(long x) { struct S s; s.a = x; return s; }" == some true
 -- a structure of more than `maxCopySize` bytes;
-#guard (ids? "struct S { long a[513]; }; struct S f(long x) { struct S s; s.a[0] = x; return s; }").map (·.contains "slice.type") == some true
+#guard resultRefused? "struct S { long a[513]; }; struct S f(long x) { struct S s; s.a[0] = x; return s; }" == some true
 -- a K&R definition (no prototype) and a variadic one;
-#guard (ids? (s24 ++ "struct S f(x) short x; { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map (·.contains "slice.type") == some true
-#guard (ids? (s24 ++ "struct S f(long x, ...) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map (·.contains "slice.type") == some true
+#guard resultRefused? (s24 ++ "struct S f(x) short x; { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some true
+#guard resultRefused? (s24 ++ "struct S f(long x, ...) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some true
+-- the admitted controls: no result refusal.
+#guard resultRefused? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some false
 -- a volatile parameter (`slice.volatile`, the parameter's own refusal);
-#guard (ids? (s24 ++ "struct S f(volatile long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map (·.contains "slice.volatile") == some true
--- a return of another expression (#1359): a global, a volatile local, a call;
+#guard (ids? (s24 ++ "struct S f(volatile long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")) == some ["slice.volatile"]
+-- a return of another expression (#1359), refused at the operand: a
+-- global, a volatile local, a call;
 #guard ids? (s24 ++ "struct S g; struct S f(long x) { return g; }") == some ["slice.type"]
-#guard (ids? (s24 ++ "struct S f(long x) { volatile struct S s; return s; }")).map (·.contains "slice.type") == some true
-#guard (ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } struct S g(long x) { return f(x); }")).map (·.contains "slice.type") == some true
--- every call in the units, and a used declaration without a body.
-#guard (ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } long use(long x) { struct S t; t = f(x); return t.a; }")).map (·.contains "slice.type") == some true
-#guard (ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } long use(long x) { f(x); return x; }")).map (·.contains "slice.type") == some true
-#guard (ids? (s24 ++ "struct S h(long x); void *p = (void *)h;")).map (·.contains "slice.type") == some true
+#guard refusedWith? (s24 ++ "struct S f(long x) { volatile struct S s; return s; }") "slice.type" "the lvalue conversion has type" == some true
+#guard refusedWith? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } struct S g(long x) { return f(x); }") "slice.type" "a call has type" == some true
+-- a call in the units of a function with a structure result, direct or
+-- through a pointer, at the call's structure value (`checkExpr`), and a
+-- used declaration without a body at its result (an unused one passes).
+#guard ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } long use(long x) { f(x); return x; }") == some ["slice.type"]
+#guard refusedWith? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } long use(long x) { f(x); return x; }") "slice.type" "a call has type" == some true
+#guard refusedWith? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } long use(long x) { return ((struct S (*)(long))f)(x).a; }") "slice.type" "a call has type" == some true
+#guard resultRefused? (s24 ++ "struct S h(long x); void *p = (void *)h;") "h" == some true
+#guard ids? (s24 ++ "struct S h(long x); long k(long x) { return x; }") == some []
 
 /-- `Bounds` counts the result's address as an INTEGER parameter: 21
-others are admitted, 22 refused (`bounds.params`). A scalar result with
-22 is admitted. -/
-private def params (n : Nat) : String :=
-  ", ".intercalate ((List.range n).map fun i => s!"long a{i}")
+other INTEGER parameters are admitted, with up to 8 SSE ones; 22 INTEGER
+(or 21 and 9 SSE) are refused (`bounds.params`). A scalar result with 22
+INTEGER is admitted. The message names the address only when it counts. -/
+private def params (n : Nat) (ty : String := "long") (pre : String := "a") : String :=
+  ", ".intercalate ((List.range n).map fun i => s!"{ty} {pre}{i}")
+private def boundsMsgs (p : Program) : List String := (VerifiedCC.Frontend.Bounds.check p).toList.map (·.message)
 theorem retmem_bounds_hidden : True := by
-  run_tac chk "21 parameters and the address admitted" (((elab? (s24 ++ s!"struct S f({params 21}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some []))
-  run_tac chk "22 parameters and the address refused" (((elab? (s24 ++ s!"struct S f({params 22}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some ["bounds.params"]))
-  run_tac chk "a scalar result with 22 admitted" (((elab? s!"long f({params 22}) \{ return a0; }").map boundsOf == some []))
+  run_tac chk "21 INTEGER parameters and the address admitted" (((elab? (s24 ++ s!"struct S f({params 21}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some []))
+  run_tac chk "22 INTEGER parameters and the address refused" (((elab? (s24 ++ s!"struct S f({params 22}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some ["bounds.params"]))
+  run_tac chk "a scalar result with 22 INTEGER admitted" (((elab? s!"long f({params 22}) \{ return a0; }").map boundsOf == some []))
+  run_tac chk "21 INTEGER and 8 SSE admitted" (((elab? (s24 ++ s!"struct S f({params 21}, {params 8 "double" "d"}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some []))
+  run_tac chk "21 INTEGER and 9 SSE refused" (((elab? (s24 ++ s!"struct S f({params 21}, {params 9 "double" "d"}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some ["bounds.params"]))
+  run_tac chk "the memory result's message" (((elab? (s24 ++ s!"struct S f({params 22}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsMsgs ==
+    some ["the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE; the slice passes at most 22 (six in registers and the rest on the stack) and 8 (all in registers)"]))
+  run_tac chk "the scalar message" (((elab? s!"long f({params 23}) \{ return a0; }").map boundsMsgs ==
+    some ["the function 'f' has 23 parameters of class INTEGER and 0 of class SSE; the slice passes at most 22 (six in registers and the rest on the stack) and 8 (all in registers)"]))
   trivial

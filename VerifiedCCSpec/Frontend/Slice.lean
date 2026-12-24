@@ -1276,10 +1276,14 @@ called (the varargs calls slice, docs/design/SLICES.md) and defined
 (varargs-defs PR 1a; the varargs builtins stay refused, `checkExpr`). It need not be prototyped: a function without a
 prototype is kept to a definition of the unit (`checkFunction`),
 and a call through such a type to the definition's parameters
-(`checkUnprotoCall`). With `memRes`, the result is not checked: the
-definition's structure result is returned in memory and admitted by
-`retMemDefOk` (`defsCheck`; Quake Q5 PR 4). Every other use of the
-function type, a declaration or a call, checks it. -/
+(`checkUnprotoCall`). With the default flag the result is checked.
+`defsCheck` passes `memRes` only for a definition `retMemDefOk` admits,
+whose structure result is returned in memory (Quake Q5 PR 4): that result
+is not checked here. A declaration without a body is checked with the
+default flag where the unit uses it (`checkAt`), so a used declaration
+of such a function stays refused and an unused one passes. A call of
+it is refused on its own, at the call's structure value (`checkExpr`),
+which refuses the structure-typed node without reaching `checkCallee`. -/
 def checkFunType (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) (memRes : Bool := false) : Result :=
   (if isVoidTy f.ret || memRes then ok else checkTy loc s!"the result of '{name}'" f.ret floats) ++
   f.params.foldl (fun acc q => acc ++ checkTy loc s!"a parameter of '{name}'" q floats) ok
@@ -3745,8 +3749,9 @@ statements, which are checked as statements (`seStmtsOk` and
 `checkStmts`), with the expression around it (`checkSEShell`). With
 `memRes`, the body is a definition's that `retMemDefOk` admits
 (`checkFunction`), and `return x;` of its structure result is admitted
-(`retMemOperand`); elsewhere (the default) such a return is refused as
-any expression of a structure type is (`checkExpr`). -/
+(`retMemOperand`). Elsewhere (the default) the ordinary value-expression
+checks (`checkExpr`) refuse the structure's lvalue conversion in such a
+return. -/
 def checkStmt (es : Array EnumInfo) (loc : SrcPos) : Stmt → (floats : Bool := false) → (memRes : Bool := false) → Result
   | .expr e, fl, mr =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
@@ -4591,14 +4596,20 @@ def copyOk (cs : Array Composite) (es : Array EnumInfo) (c : Nat) : Bool :=
 
 /-- **A definition whose structure result is returned in memory**
 (`C.retInMem`, psABI §3.2.3, class MEMORY; Quake Q5 PR 4): it has a body
-(a declaration without one, and so every call of such a function in the
-units, stays refused: `checkFunType`, `checkCallee`), a prototype and no
-ellipsis (`Typed.defRetMemOk` asks the same), and an unqualified result
-(no `_Atomic`, `const` or `volatile` recorded on it: C17 6.7.6.3p5 makes
-the function return the unqualified type, which the frontend records, so
-this is defensive; #1396) of
+(a declaration without one stays refused where the unit uses it,
+`checkFunType` from `checkAt`; a call of such a function is refused on
+its own, at the call's structure value, `checkExpr`), its type has a
+prototype (possibly from a compatible earlier declaration, C17 6.2.7)
+and no ellipsis (`Typed.defRetMemOk` asks the same), and its result is
+unqualified (`f.type.ret.quals == {}`, #1396). The frontend strips an
+ordinary top-level qualifier (`const struct S f(...)`, C17 6.7.6.3p5),
+so for those the check is defensive. `_Atomic struct S` is an atomic type
+constructor, not a qualifier: with atomics enabled at elaboration it
+fails the `.composite` match, and the shipped profile refuses it earlier
+(`profile.atomics`). The result is of
 a structure the slice assigns (`copyOk`: of
-the slice, of 17 to `maxCopySize` bytes here, with no union, bit-field,
+the slice, of 17 to `maxCopySize` bytes here, the slice's subset of
+class MEMORY, with no union, bit-field,
 flexible array member, `long double`, enumerated, complex or atomic
 member, and no volatile part, at any depth). A call in from the
 environment enters it as `C.Step.callIn` does any definition, with the

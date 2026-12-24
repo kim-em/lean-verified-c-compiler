@@ -167,7 +167,7 @@ theorem settingAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
   exact ⟨hl, ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
-    fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb, 
+    fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb,
     fun P hP => SF.memResAt hl hP,
     fun P hP _ hd _ hb => SF.defIncomingTyAt hl hP hd hb,
     autoNoVol_of_lower hl⟩, hD, hR, hO, hwf,

@@ -448,7 +448,7 @@ theorem bounds_mem (h : Bounds p) {f : FunctionDecl} (hf : f ∈ p.functions.toL
     Slice.intCount (Slice.defType f b).params + 1 ≤ Bounds.maxParams ∧ Slice.sseCount (Slice.defType f b).params ≤ 8 := by
   have := (bounds_parts h).1 f hf
   unfold funRej at this
-  rw [hb] at this; simp only [hm, if_true] at this
+  rw [hb] at this; simp only [hm, ite_true] at this
   exact tooMany_ok (isEmpty_append.1 this).1
 
 /-- **`Bounds` bounds the classes of every function the unit keeps**,
@@ -1064,8 +1064,6 @@ theorem funcsFit_of (hq : lower p = .ok q) :
   obtain ⟨-, hb, -, ht, hu⟩ := src_of_lower hq
   intro f hf
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
-  have hc := (Proof.Lower.SliceCheck.isEmpty_append.1
-    (Proof.Lower.SliceCheck.isEmpty_append.1 (Proof.Lower.lower_ok hq).1).1).1
   have hk : fd.body.isSome = true ∨ fd.symbol ∈ C.usedSyms p := .inl (by simp [hbd])
   cases hm : C.retInMem Target.x86_64_linux p.composites p.enums fd.type.ret.ty
   · have hsig := (Proof.Lower.func_inv hfb hm).2.1
@@ -1079,7 +1077,7 @@ theorem funcsFit_of (hq : lower p = .ok q) :
     have hq := params_ok ht hfd hk
     rw [funTy_some hbd] at hq
     simp only [Lower.entryType] at hsig
-    rw [if_pos (by exact hm)] at hsig
+    rw [ite_eq_left (by exact hm)] at hsig
     generalize Slice.defType fd b = dt at hsig hbm hq
     obtain ⟨r, ps, v, pp⟩ := dt
     simp only [FunType.params] at hsig hbm hq

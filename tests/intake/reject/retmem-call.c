@@ -3,4 +3,4 @@
    expect: slice.type */
 struct S { long a, b, c; };
 struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }
-long use(long x) { struct S t; t = f(x); return t.a; }
+long use(long x) { f(x); return x; }

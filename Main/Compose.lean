@@ -1067,8 +1067,10 @@ def ProgressStatement : Prop :=
 source the link resolves (`srcAt`), for the open semantics with the
 trace: from a startup memory, with the empty trace, at `.wait [] m₀`, for
 units with `Typed`, `Scoped`, `Proof.Progress.IncomingOK`,
-`Proof.Progress.MemResOK` and `Proof.Progress.AutoNoVol` (which `Intake`'s
-`InSlice` gives, `Lower.SliceCheck.incomingOK_of_inSlice`,
+`Proof.Progress.MemResOK` and `Proof.Progress.AutoNoVol`. `Intake` gives
+`Typed` and `Scoped` (`InSlice` alone does not give `Scoped`:
+`ScopeTests.checkGap`), and its `InSlice` conjunct the other three
+(`Lower.SliceCheck.incomingOK_of_inSlice`,
 `Lower.SliceCheck.memRes_of_check` and `Lower.autoNoVol_of_inSlice`). `Main.progressUnits` (`Main/Theorems.lean`) proves it from
 `C.progress`: the commons' rewrites keep each of the five
 (`Proof.Lower.unitsAt_srcAt`). The startup memory is

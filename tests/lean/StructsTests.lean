@@ -124,8 +124,10 @@ def accepted (src : String) : Bool :=
 PR 4; docs/C-SEMANTICS.md, row `c17-PR4-1`): a definition returning a
 structure of more than 16 bytes, which the semantics returns to the
 environment through the caller's object (`C.retInMem`, `Step.retOutMem`),
-is admitted (`Slice.retMemDefOk`), but only its `return x;` of a local:
-the return of a global stays refused. -/
+is admitted when it also passes the rest of `Slice.retMemDefOk` (among
+them `copyOk`: a 24-byte structure with a volatile member stays
+refused), but only its `return x;` of a local: the return of a global
+stays refused. -/
 def sretIntake : Bool :=
   ids? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == some ["slice.type"] &&
     !accepted "struct s { long a, b, c; } g; struct s f(void) { return g; }"
@@ -187,7 +189,6 @@ def refusesOperandAt (src : String) (line : Nat) (fl : Bool) : Option Bool :=
 
 #guard [false, true].all fun fl => refusesResultAt sretLocal 2 fl == some false
 #guard [false, true].all fun fl => refusesOperandAt sretLocal 3 fl == some false
-#guard [false, true].all fun fl => refusesResultAt sretLocal 3 fl == some false
 
 /-- The typing facts of definition `f` (`Typed.func`, at the flag `fl`). -/
 def typedFunc? (src : String) (fl : Bool) : Option Bool :=

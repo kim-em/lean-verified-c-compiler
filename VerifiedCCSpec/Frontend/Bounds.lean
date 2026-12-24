@@ -76,7 +76,7 @@ memory (`C.retInMem`, psABI §3.2.3: the first INTEGER argument). -/
 def tooMany (loc : SrcPos) (what : String) (f : FunType) (hidden : Nat := 0) : Array Rejection :=
   if Slice.intCount f.params + hidden ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else
     #[{ id := "bounds.params", loc := some loc,
-        message := s!"{what} has {Slice.intCount f.params + hidden} parameters of class INTEGER (a result's address returned in memory included) and {Slice.sseCount f.params} of class SSE; the slice passes at most {maxParams} (six in registers and the rest on the stack) and {Slice.maxSseArgs} (all in registers)" }]
+        message := s!"{what} has {Slice.intCount f.params + hidden} parameters of class INTEGER{if hidden > 0 then " (including the address of the memory result)" else ""} and {Slice.sseCount f.params} of class SSE; the slice passes at most {maxParams} (six in registers and the rest on the stack) and {Slice.maxSseArgs} (all in registers)" }]
 
 mutual
 /-- The calls of an expression whose function type has too many

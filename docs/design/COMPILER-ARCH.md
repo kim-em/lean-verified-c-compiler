@@ -273,7 +273,7 @@ the target of its simulation).
   `SilentBad` disjunct. Also lane A: progress, that the C execution is
   never stuck, for the no-stuck theorem *(proved, `Proof/Progress/*`)*:
   `C.progress_units` takes `Typed`, `Scoped`
-  (`VerifiedCCSpec/Frontend/Scoped.lean`), `IncomingOK` and `MemResOK` of
+  (`VerifiedCCSpec/Frontend/Scoped.lean`), `IncomingOK`, `MemResOK` and `AutoNoVol` of
   each unit and the startup premise `InitMemUpTo`, and excludes `.stuck` from the initial state
   `(.wait [] m₀, [])`, for the units linked at `Target.x86_64_linux`
   with any profile for each unit (the units' own, `srcOf`'s, in the

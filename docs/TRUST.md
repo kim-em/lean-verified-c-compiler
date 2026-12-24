@@ -1982,11 +1982,15 @@ assumes of the other code in the process:
   units, direct or through a pointer, so the units' own callers of one
   (Quake's `trace_t` callers among them) need PR C2.
 
-  A return with a value would have no step if the store had no padding
-  layout (#972). The admission asks `Slice.copyOk` of the result, which
-  gives it one (`C.LaidOut`), so the store has a `C.PadStore` outcome
-  and the progress theorem covers every such return of the admitted
-  units (`Proof.Progress.UnitsAt.memRes`). On AArch64, AAPCS64
+  A return with a value into a writable destination would have no
+  aggregate-store rule if the result type had no padding layout
+  (`C.LaidOut`, #972); an unwritable destination takes
+  `C.Step.retOutMemGone` either way, whose premises ask no layout. The
+  admission asks `Slice.copyOk` of the result, from which
+  `Proof.Progress.MemResOK` gives the layout, size and alignment, so
+  `padStore_exists` gives the store a `C.PadStore` outcome and the
+  progress theorem covers every such return of the admitted units
+  (`Proof.Progress.UnitsAt.memRes`). On AArch64, AAPCS64
   passes the address of an indirect result in `x8`, no argument
   register: a later branch (docs/design/AARCH64.md).
 - **A call out whose result is returned in memory (psABI §3.2.3; Quake
