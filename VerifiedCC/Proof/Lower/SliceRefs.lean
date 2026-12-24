@@ -149,7 +149,7 @@ theorem memcpy_rc {es : Array LeanCFrontend.Ast.EnumInfo} {nm : String} {fe fl :
         reject "slice.vla" k.loc
           "a sizeof or alignof whose operand, which the frontend drops, had a variable length array declarator's size expression or a variably modified typeof operand (erasedVM) is outside the slice"
       else reject "slice.expr" loc
-        "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice, not volatile (not an enumerated one); other constant expressions, such as 1 + 1, are refused")
+        "the size of __builtin_memcpy must be an integer literal (possibly cast) or a sizeof, from 0 to 4096, and a converted literal must have an integer type of the slice (an enumerated one of the slice included), not volatile; other constant expressions, such as 1 + 1, are refused")
       (C.exprRefs k) := by
     split
     · rename_i hk

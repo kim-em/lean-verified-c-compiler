@@ -226,9 +226,11 @@ def cHasBool : CType → Bool
   | _ => false
 end
 
-/-- The type holds integer objects: an integer type, or an array of one. -/
+/-- The type holds integer objects: an integer or enumerated type (C17
+6.2.5p17; in the slice since docs/design/ENUMS.md E3-i), or an array of
+one. -/
 def cHasInt : CType → Bool
-  | .int _ => true
+  | .int _ | .enum _ => true
   | .array (.mk t _ _) _ => cHasInt t
   | _ => false
 

@@ -994,7 +994,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       · -- Between two pointers to functions (fn-ptr F3b-i).
         exact ⟨fnPtr_ty (q := e.ty) h.1, fnPtr_ty h.2⟩
     exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using hpp)) rfl
-      (ge_expr hc fl vo e h₁.1 h₂.2 (by simpa [nodeRefs] using h₃))
+      (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
   | fl, vo, ty, _, _, .conv .intPromotion e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
   | fl, vo, ty, _, _, .conv .usualArith e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
   | fl, vo, ty, _, _, .conv .defaultArgPromotion e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
