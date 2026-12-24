@@ -60,7 +60,8 @@ theorem exported_ext_pointer_refused : ¬ StartupClass LPtrExt := by
   simp [show LPtrExt.syms[0]? = some ⟨none, "w"⟩ by decide] at H
   all_goals (revert H; decide)
 
-/-- `extern int w; int *p = &w;`: the address of an object no unit defines, the environment's. -/
+/-- `int w;` declared only (a declaration with external linkage that is no definition), and
+`int *p = &w;`: the address of an object no unit defines, the environment's. -/
 def wDecl : GlobalVar := gv "w" .external .declaration
 def LPtrEnv : Linked := LOf [unitOf #[wDecl, pDef] #[]]
 
