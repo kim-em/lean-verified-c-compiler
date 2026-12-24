@@ -153,6 +153,7 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
       simp only [Typed.node', Bool.and_eq_true] at ht
       exact valOkAt_voidPtr ht.2 _
     | ptrToInt _ hs => exact valOkAt_styOf (hT ▸ hs) _
+    | vaArg hs _ _ => exact valOkAt_styOf (hT ▸ hs) _
     | intToPtr _ =>
       simp only [Typed.node', Bool.and_eq_true] at ht; exact valOkAt_ptr ht.2 _
     | convInt _ _ hs => exact valOkAt_styOf (hT ▸ hs) _
@@ -577,6 +578,7 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
     | alignofType hs => exact valOkTAt_styOf (hT ▸ hs) _
     | load _ hs _ => exact valOkTAt_styOf (hT ▸ hs) _
     | ptrToInt _ hs => exact valOkTAt_styOf (hT ▸ hs) _
+    | vaArg hs _ _ => exact valOkTAt_styOf (hT ▸ hs) _
     | convInt _ _ hs => exact valOkTAt_styOf (hT ▸ hs) _
     | convPtr _ _ hs => exact valOkTAt_styOf (hT ▸ hs) _
     | ptrDiff _ _ hs => exact valOkTAt_styOf (hT ▸ hs) _

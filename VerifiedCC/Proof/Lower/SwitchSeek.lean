@@ -85,6 +85,7 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
   | .unary h _ => (lowR_jf h).append (.instr _)
   | .builtin h _ => (lowR_jf h).append (.instr _)
   | .vaStart h | .vaEnd h => (lowR_jf h).append (.instr _)
+  | .vaArg _ _ h => (lowR_jf h).append (.instr _)
   | .unreachable => .nil
   | .trap => rfl
   | .overflow _ ha _ _ _ => (lowArgs_jf ha).append (ovfCode_jf _ _ _ _ _ _ _)

@@ -793,6 +793,14 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     · simp only [List.mem_singleton] at hs; subst hs
       have h2 := this.2
       simp_all [Lc.Stmt.Every, IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
+  | _, _, _, _, _, _, .vaArg _ _ h, ht => by
+    have := lowR_ok h (by typed_op ht)
+    refine ⟨fun st hs => ?_, by simp [ROk]⟩
+    rcases List.mem_append.1 hs with hs | hs
+    · exact this.1 st hs
+    · simp only [List.mem_singleton] at hs; subst hs
+      have h2 := this.2
+      simp_all [Lc.Stmt.Every, IOkAt, Cfg.isVol, scaleOkB, instrSlots, SlotsLt]
   | _, _, _, _, _, _, .unreachable, ht => by simp_all
   | _, _, _, _, _, _, .trap, ht => ⟨fun st hst => by simp at hst; subst hst; trivial, fun _ h => by cases h⟩
   | _, _, _, _, _, _, .logNot h hc, ht => by
@@ -1212,6 +1220,21 @@ theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     exact codeOk_cons.2 ⟨lowS_ok h hN hV ht.1, lowSL_ok hs hN hV ht.2⟩
 end
 
+/-- `lowS_ok` for the entry statement's lowering (`LowEntryAt`): the
+body's, or `C.volEntry`'s, marked. The predicates checked here (`IOkAt`,
+`COk`, `ROk`) do not look at a load's kind, so the marking preserves
+them (`markInits_congr`). -/
+theorem lowEntry_ok {ret : QualType} {fl : Bool} {X : SCtx} {b : FunctionBody} {n S n'}
+    (h : LowEntryAt fl X b n S n') (hN : ∀ x s, X.E.slotOf x = some s → s < N) (hV : LocNV true X)
+    (ht : Typed.stmt Y ret b.body fl false true = true)
+    (hvt : C.hasVolParam b = true → Typed.stmt Y ret (C.volEntry b) fl false true = true) :
+    S.Every (IOkAt true N) (COk N) (ROk N) := by
+  rcases h with ⟨-, h⟩ | ⟨hv, S₀, h, rfl⟩
+  · exact lowS_ok h hN hV ht
+  · rw [markInits_congr (fun s => s.Every (IOkAt true N) (COk N) (ROk N)) (fun _ _ _ _ => rfl)
+      (fun a b a' b' ha hb => by simp only [Lc.Stmt.Every, ha, hb]) (fun ss t t' ht => by simp only [Lc.Stmt.Every, ht])]
+    exact lowS_ok h hN hV (hvt hv)
+
 end stmts
 
 /-! ## Lowered functions -/
@@ -1246,15 +1269,15 @@ theorem body_every (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body =
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true] at htf
   have h1 : fn.body.Every (IOkAt true fn.slots.length) (COk fn.slots.length) (ROk fn.slots.length) := by
-    obtain ⟨n₀, n, hl⟩ : ∃ n₀ n, LowSAt true (funcCtx Target.x86_64_linux p b) b.body n₀ fn.body n := by
+    obtain ⟨n₀, n, hl⟩ : ∃ n₀ n, LowEntryAt true (funcCtx Target.x86_64_linux p b) b n₀ fn.body n := by
       cases hm : C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty
       · obtain ⟨-, -, -, -, n, hl⟩ := func_inv hfn hm
         exact ⟨0, n, hl⟩
       · obtain ⟨n, hl⟩ := funcMem_body hfn hm
         exact ⟨1, n, hl⟩
     rw [slots_length hfn]
-    exact lowS_ok (vo := true) (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
-      hl (fun x s hs => slotOf_lt hs) (fun h => nomatch h) htf.1.1.1.2
+    exact lowEntry_ok (N := (funcVars b).length) (Y := { T := Target.x86_64_linux, P := p, vars := funcVars b })
+      hl (fun x s hs => slotOf_lt hs) (fun h => nomatch h) htf.1.1.1.2 (fun _ => volEntry_typed (typed_func' ht hf hb))
   have h2 : fn.body.check fn.sig.ret 0 = true := by
     simp only [Lc.Func.check, Bool.and_eq_true] at hck; exact hck.1.1.1.1.1.2
   exact (h1.and _ (Lc.Stmt.Every.of_check _ h2 h1.isStatic)) |>.mono (fun _ h => h) (fun _ h => h) (fun _ h => h)

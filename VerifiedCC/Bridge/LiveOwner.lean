@@ -111,6 +111,13 @@ theorem commit_blocks (m : Mem) (p : Ptr) (s : Bool) : (m.commit p s).blocks = m
     · rfl
   · rfl
 
+/-- `va_arg`'s moved overflow cursor (`C.VaOvfNext`): nothing, or a
+reveal. -/
+theorem vaOvfNext {m m' : Mem} {b : BlockId} {o : Nat} {np : Ptr} (h : C.VaOvfNext m b o m' np) : OwnK m m' := by
+  cases h with
+  | inBlock => exact refl _
+  | past _ _ hr => exact ofGrow (reveal_grow hr)
+
 theorem zeroPick {m m' : Mem} {ok p b} (h : Mem.ZeroPick m ok p b m') : OwnK m m' := by
   rcases h.memEq with rfl | ⟨q, c, rfl⟩
   · exact refl _
@@ -156,6 +163,24 @@ theorem load {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat
   cases h with
   | mk _ _ hd => exact (commit m p true).trans (decode hd)
 
+/-- A pointer member of a `va_list`, read (`C.VaPtrField`). -/
+theorem vaPtrField {m : Mem} {bs : List AByte} {m' : Mem} {q : Ptr} (h : C.VaPtrField m bs m' q) : OwnK m m' := by
+  cases h with
+  | dec hd => exact decode hd
+  | none _ => exact refl _
+
+/-- A `va_list` read (`C.VaListGet`). -/
+theorem vaListGet {m : Mem} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {gp : Nat} {ovf reg : Ptr}
+    (h : C.VaListGet m p b off m' gp ovf reg) : OwnK m m' := by
+  cases h with
+  | mk _ _ hd h₁ h₂ => exact (commit m p true).trans ((decode hd).trans ((vaPtrField h₁).trans (vaPtrField h₂)))
+
+/-- A `va_list` read at `fp_offset` (`C.VaListGetFp`). -/
+theorem vaListGetFp {m : Mem} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {fo : Nat} {ovf reg : Ptr}
+    (h : C.VaListGetFp m p b off m' fo ovf reg) : OwnK m m' := by
+  cases h with
+  | mk _ _ hd h₁ h₂ => exact (commit m p true).trans ((decode hd).trans ((vaPtrField h₁).trans (vaPtrField h₂)))
+
 /-- A read that may pick (`Mem.LoadV`): a load, or a pick, which
 rewrites bytes of the block, then a load. -/
 theorem loadV {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : BlockId} {off : Nat} {m' : Mem} {v : Val}
@@ -175,7 +200,7 @@ theorem loadAt {ch : LoadKind} {m : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b : B
     rcases h.fnPtr_cases with h | h
     · exact loadV h
     · exact load h
-  exact loadV h
+  all_goals exact loadV h
 
 theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat} (h : Mem.SameObj m p q m' b o₁ o₂) :
     OwnK m m' := by
@@ -200,6 +225,12 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | afence => exact refl _
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
   | vaEnd => exact (commit _ _ _).trans (ofEq rfl rfl)
+  | vaArgReg _ _ hg _ _ hL => exact (vaListGet hg).trans ((commitAdd _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
+  | vaArgOvf _ _ hg _ _ hL _ _ _ _ hn =>
+    exact (vaListGet hg).trans ((commit _ _ _).trans ((load hL).trans ((vaOvfNext hn).trans (setAt _ _ _ _))))
+  | vaArgSse _ _ hg _ _ hL => exact (vaListGetFp hg).trans ((commitAdd _ _ _).trans ((load hL).trans (setAt _ _ _ _)))
+  | vaArgSseOvf _ _ hg _ _ hL _ _ _ _ hn =>
+    exact (vaListGetFp hg).trans ((commit _ _ _).trans ((load hL).trans ((vaOvfNext hn).trans (setAt _ _ _ _))))
   | ptrToInt _ _ hP _ => exact ofGrow (ptrToInt_grow hP)
   | intToPtr => exact ofEq rfl rfl
   | ptrTruth => exact refl _
@@ -214,7 +245,7 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
 theorem vinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
     (h : VolInstrStep X ρ i m ev ρ' m') : OwnK m m' := by
   cases h with
-  | load _ hL hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | load _ _ hL hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
   | store _ _ hS hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
 
 theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a v m') : OwnK m m' := by
@@ -364,6 +395,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   cases hs with
   | op _ _ hx => exact Good.mono (OwnK.instr hx) h
   | opUB => exact good_nil _
+  | vaArgPlacedUB => exact good_nil _
   | exposeRefused => exact good_nil _
   | vol _ _ hx =>
     have h' := Good.mono (OwnK.vinstr hx) h

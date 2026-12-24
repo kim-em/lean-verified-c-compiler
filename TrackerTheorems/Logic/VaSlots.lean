@@ -159,6 +159,10 @@ theorem Mem.ARmw.va₂ {o m c al p b off m₁ x m₂ z m₃} (h : Mem.ARmw o m c
     m₃.vaSlots = m₂.vaSlots := Mem.Store.va h.2
 theorem Mem.ACasFail.va {o m c al p b off m' v} (h : Mem.ACasFail o m c al p b off m' v) :
     m'.vaSlots = m.vaSlots := Mem.Load.va h
+theorem VaOvfNext.va {m b o m' np} (h : VaOvfNext m b o m' np) : m'.vaSlots = m.vaSlots := by
+  cases h with
+  | inBlock => rfl
+  | past _ _ hr => exact Mem.Reveal.va hr
 theorem Mem.CasWriteBack.va {m b off size eb eoff m'} (h : Mem.CasWriteBack m b off size eb eoff m') :
     m'.vaSlots = m.vaSlots := by
   obtain ⟨_, _, _, _, _, rfl⟩ := h; simp
@@ -177,7 +181,7 @@ elab "va_close" " [" extra:ident,* "]" : tactic => withMainContext do
     ``Mem.Decode.va, ``Mem.Load.va, ``Mem.LoadChar.va, ``Mem.PickAt.va, ``Mem.LoadV.va, ``Mem.Store.va,
     ``Mem.Initialise.va, ``Mem.LoadAgg.va, ``Mem.StoreAgg.va, ``Mem.InitAgg.va, ``Mem.ExposeStep.va,
     ``Mem.ExposeClosure.va, ``Mem.RevealShared.va, ``VaPtrField.va, ``VaListGet.va, ``VaListGetFp.va, ``Conv.va, ``Mem.BFRead.va, ``Mem.BFWrite.va,
-    ``Mem.ALoad.va, ``Mem.AStore.va, ``Mem.ARmw.va₁, ``Mem.ARmw.va₂, ``Mem.ACasFail.va, ``Mem.CasWriteBack.va]
+    ``Mem.ALoad.va, ``Mem.AStore.va, ``Mem.ARmw.va₁, ``Mem.ARmw.va₂, ``Mem.ACasFail.va, ``Mem.CasWriteBack.va, ``VaOvfNext.va]
   let extra : Array Name ← extra.getElems.mapM fun x => realizeGlobalConstNoOverloadWithInfo x
   let lemmas := lemmas ++ extra
   -- Each lemma, keyed by the head of the relation it reads.

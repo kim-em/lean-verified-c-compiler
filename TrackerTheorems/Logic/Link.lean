@@ -394,6 +394,50 @@ theorem red_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit
   case vaArgSseOvf => agree_va_ovf Red.vaArgSseOvf
   all_goals agree_cases
 
+/-- `VaArgLoad` reads its link only for the target. -/
+theorem vaArgLoad_agree {L L' : Linked} {a : Act} (hT : L'.target = L.target) (hE : L'.enums a.unit = L.enums a.unit) {m : Mem} {p : Ptr} {ty : QualType}
+    {c : Chunk} {bq : BlockId} {oq : Nat} {m₂ : Mem} (h : VaArgLoad ⟨L, a⟩ m p ty c bq oq m₂) :
+    VaArgLoad ⟨L', a⟩ m p ty c bq oq m₂ := by
+  cases h with
+  | reg h1 h2 h3 h4 h5 h6 =>
+    exact .reg (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6
+  | ovf h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+    exact .ovf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6 h7 h8 h9
+  | sse h1 h2 h3 h4 h5 h6 =>
+    exact .sse (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6
+  | sseOvf h1 h2 h3 h4 h5 h6 =>
+    exact .sseOvf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6
+
+/-- `VaArgRead` reads its link for the target and the type check of the
+slot read (`CtxAgree.va`, a unit below `B`: `NB`): the reads at `L'`
+have checks that imply those at `L`. -/
+theorem vaArgRead_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {m : Mem} {p : Ptr}
+    {ty : QualType} {Ck : Prop} (hN : NB B m) (h : VaArgRead ⟨L, a⟩ m p ty Ck) :
+    ∃ Ck', VaArgRead ⟨L', a⟩ m p ty Ck' ∧ (Ck' → Ck) := by
+  have hT := hA.at_.target
+  have hE := hA.at_.enums
+  cases h with
+  | reg h1 h2 h3 h4 h5 h6 =>
+    refine ⟨_, .reg (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
+    rintro ⟨⟨bo, oo, u, t, sf, ⟨hc, hs, hk⟩ | he'⟩, hsh⟩
+    · exact ⟨⟨bo, oo, u, t, sf, .inl ⟨hc, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩⟩, hsh⟩
+    · exact ⟨⟨bo, oo, u, t, sf, .inr he'⟩, hsh⟩
+  | ovf h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+    refine ⟨_, .ovf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6 h7 h8 h9, ?_⟩
+    rintro ⟨⟨u, t, sf, hs, hk⟩ | he', hsh⟩
+    · exact ⟨.inl ⟨u, t, sf, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩, hsh⟩
+    · exact ⟨.inr he', hsh⟩
+  | sse h1 h2 h3 h4 h5 h6 =>
+    refine ⟨_, .sse (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
+    rintro ⟨bo, oo, u, t, sg, ⟨hc, hs, hk⟩ | he'⟩
+    · exact ⟨bo, oo, u, t, sg, .inl ⟨hc, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩⟩
+    · exact ⟨bo, oo, u, t, sg, .inr he'⟩
+  | sseOvf h1 h2 h3 h4 h5 h6 =>
+    refine ⟨_, .sseOvf (by dsimp only; rw [hT]; exact h1) (by dsimp only; rw [hT, hE]; exact h2) h3 h4 h5 h6, ?_⟩
+    rintro (⟨u, t, sg, hs, hk⟩ | he')
+    · exact .inl ⟨u, t, sg, hs, (hA.va _ (NB.slot hN (by va_close) hs) _ _ _).1 hk⟩
+    · exact .inr he'
+
 set_option maxHeartbeats 8000000 in
 theorem redUB_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r : RExpr} {m : Mem}
     (hN : NB B m) (h : RedUB ⟨L, a⟩ r m) : RedUB ⟨L', a⟩ r m := by
@@ -403,7 +447,12 @@ theorem redUB_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.un
   have hFwd : ∀ {r m r' m'}, NB B m → Red ⟨L, a⟩ r m r' m' → Red ⟨L', a⟩ r m r' m' := fun hn h => red_agree hA hn h
   revert hN
   induction h <;> intro hN
-  agree_cases
+  case volVaArg hr hl hb ht hs =>
+    exact .volVaArg hr (vaArgLoad_agree hT hE hl) hb (by rw [hVT]; exact ht) (by dsimp only; rw [hT, hE]; exact hs)
+  case vaArgBad hr hrd hnc hs =>
+    obtain ⟨Ck', h', himp⟩ := vaArgRead_agree hA (NB.of_eq hN (Mem.RevealMore.va hr)) hrd
+    exact .vaArgBad hr h' (fun hc => hnc (himp hc)) (by dsimp only; rw [hT, hE]; exact hs)
+  all_goals agree_cases
 
 set_option maxHeartbeats 8000000 in
 theorem atomicStep_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r : RExpr} {m : Mem}

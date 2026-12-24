@@ -281,6 +281,11 @@ theorem step_back (hG : Good) (hall : AllOk gs) {k : Nat} {t s : State} {lb : Op
         change ExposeFails (instrSem.eval _ _) _ _
         rw [h.same.ctx]
         exact (exposeFails_ren h.uses).2 hs
+    | vaArgPlacedUB hva hrm hno =>
+      obtain ⟨i, rest, rfl, rfl, rfl⟩ := h.op_inv
+      refine .inl ⟨_, 0, .vaArgPlacedUB (by rwa [isVaArg_renI] at hva) hrm ?_, .wrong⟩
+      rintro ⟨ρs', m', hx⟩
+      exact hno ⟨_, m', by change InstrStep _ _ _ _ _ _; rw [h.same.ctx]; exact (step_ren' h.uses hx).choose_spec.1⟩
     | exposeRefused hf =>
       obtain ⟨i, rest, rfl, hi, rfl⟩ := h.op_inv
       change ExposeFails (instrSem.eval _ _) _ _ at hf
