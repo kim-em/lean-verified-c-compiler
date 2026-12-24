@@ -9647,7 +9647,7 @@ for name in ("shallow", "deep"):
 row = {"program": "deep", "namespace": "TrackerTheorems.ScratchDeep",
        "recipe": {"units": [("shallow", "repo", "shallow.c"), ("deep", "repo", "deep.c")], "incs": [], "defs": [],
                   "record": "repo"}}
-text = ta.units_module_text(row, docs, [], ["0" * 64, "0" * 64])
+text = ta.units_module_text(row, docs, [], ["0" * 64, "0" * 64], [])
 line = "set_option maxRecDepth 200000 in\n"
 k = text.rindex(line)
 ok = text.count(line) == 2 and text.index(line) < text.index("def shallow ") < k < text.index("def deep ")
