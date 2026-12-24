@@ -14,9 +14,15 @@ and statements (`LowSAt.vlaBound`, `vmDecl`, `vmStatic`). `Typed` types
 them only with its flag `vla` (`Typed.node'`, `Typed.stmt`), and the
 lowering's proofs are at `vla := false`, so the proofs that take `Typed`
 dismiss those constructors with `typed_not_vlaNode` and
-`typed_not_vlaStmt`. PR 2b threads the flag through the lowering's
-typing invariants; PR 2c proves the simulation of each form at
-`vla := true`, and totality.
+`typed_not_vlaStmt`. PR 2b-i states the result types of the lowered
+code at either flag (`lowR_valOkAt`, `lowR_valOkTAt`, `lowR_void`:
+`VlaViews.lean`), dismissing only at `false`; the checks after
+linearisation (`LinChecks.lean`) and the emission facts
+(`EmitFacts.lean`) stay at `false` until selection takes the dynamic
+instructions (PR 5) and emission the calls through variably modified
+parameter types (PRs 6a, 7b). PR 2b-ii threads the flag through the
+typing invariant of C's states; PR 2c proves the simulation of each form
+at `vla := true`, and totality.
 -/
 
 namespace VerifiedCC.Proof.Lower

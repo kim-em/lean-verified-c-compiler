@@ -400,6 +400,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
   case sizeofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case alignofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case vlaSizeof | vlaBoundExpr | vmPtrAdd | vmPtrDiff | vmPtrCompound | vmPtrIncDec =>
+    -- At `vla := false` only until VLA PRs 6a/7b: `CallGood`'s `funTypeOk` refuses variably modified parameters.
     intros; exact (typed_not_vlaNode ‹Typed.expr Y _ _ false vo = true› (by simp [VlaNode])).elim
   case vload =>
     intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ _ ih ht hr
@@ -1036,6 +1037,7 @@ theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = 
   case goto =>
     intros; trivial
   case vlaBound | vmDecl | vmStatic =>
+    -- At `vla := false` only until VLA PRs 6a/7b, with `lowR_good` (`CallGood`'s `funTypeOk`).
     intros; exact (typed_not_vlaStmt ‹Typed.stmt Y _ _ _ false vo = true› (by simp [VlaStmt])).elim
   case some =>
     intro X e n code r n₁ hR hE ht hr
