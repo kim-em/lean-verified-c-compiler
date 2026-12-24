@@ -386,6 +386,23 @@ theorem instr_probed {c : SCtx} (hc : HomesOk c.toFCtx) (i : Mx.Instr) : StackPr
   | dynAlloc _ _ _ => exact QCode.stackProbed QCode_nil
   | alloca _ _ => exact QCode.stackProbed QCode_nil
   | release _ => exact QCode.stackProbed QCode_nil
+  | astore w o a s =>
+    apply QCode.stackProbed
+    simp only [SCtx.instr, QCode_append]
+    exact ⟨⟨ld _ (by decide) _, addr_q _⟩, by cases w <;> cases o <;> decide⟩
+  | axchg w d a s =>
+    apply QCode.stackProbed
+    simp only [SCtx.instr, QCode_append]
+    exact ⟨⟨⟨⟨ld _ (by decide) _, addr_q _⟩, by cases w <;> decide⟩, zext_q _ (by decide)⟩, st _ _⟩
+  | axadd sub w d a s =>
+    apply QCode.stackProbed
+    simp only [SCtx.instr, QCode_append]
+    exact ⟨⟨⟨⟨ld _ (by decide) _, addr_q _⟩, by cases sub <;> cases w <;> decide⟩, zext_q _ (by decide)⟩, st _ _⟩
+  | alock op w a s =>
+    apply QCode.stackProbed
+    simp only [SCtx.instr, QCode_append]
+    exact ⟨⟨ld _ (by decide) _, addr_q _⟩, by cases op <;> cases w <;> decide⟩
+  | afence => exact QCode.stackProbed (show QCode (X86Asm.Atomic.fenceProg .seqCst) by decide)
   | _ =>
     apply QCode.stackProbed
     simp only [SCtx.instr, QCode_append, QCode_cons, QCode_nil, and_true]

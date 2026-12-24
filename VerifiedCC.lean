@@ -136,6 +136,7 @@ import VerifiedCC.Proof.Prune.Basic
 import VerifiedCC.Proof.Prune.Sim
 import VerifiedCC.Proof.Prune.Pipeline
 import VerifiedCC.Compile.Opt.Fold
+import VerifiedCC.Compile.Opt.CmpBranch
 import VerifiedCC.Compile.Opt.Pass
 import VerifiedCC.Compile.Opt.Plan
 import VerifiedCC.Compile.Opt.Refs
@@ -150,17 +151,21 @@ import VerifiedCC.Proof.Opt.Pass
 import VerifiedCC.Proof.Opt.ExprMap
 import VerifiedCC.Proof.Opt.MapSsa
 import VerifiedCC.Proof.Opt.Fold
+import VerifiedCC.Proof.Opt.CmpBranchCode
+import VerifiedCC.Proof.Opt.CmpBranch
 import VerifiedCC.Proof.Opt.Schedule
 import VerifiedCC.Proof.Opt.Slots
 import VerifiedCC.Proof.Opt.SlotsDyn
 import VerifiedCC.Proof.Opt.DynOkKeep
 import VerifiedCC.Proof.Opt.SlotsSsa
+import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.X64
 import VerifiedCC.Proof.Opt.PassTests
 import VerifiedCC.Proof.Opt.FoldTests
+import VerifiedCC.Proof.Opt.CmpBranchTests
 import VerifiedCC.Proof.Opt.ModelOnlyTests
 import VerifiedCC.Proof.Opt.PlanTests
 import VerifiedCC.Proof.Opt.SimTests
@@ -288,6 +293,7 @@ import VerifiedCC.Bridge.Expr
 import VerifiedCC.Bridge.AtomicMem
 import VerifiedCC.Backend.X64.Mx.Sem
 import VerifiedCC.Backend.X64.Mx.SemTests
+import VerifiedCC.Backend.X64.Mx.SemTestsAtomics
 import VerifiedCC.Backend.X64.RefLabelTests
 import VerifiedCC.Backend.X64.Mx.SelectTests
 import VerifiedCC.Backend.X64.RulesTests
@@ -392,6 +398,7 @@ import VerifiedCC.Proof.Ssa.Consistent
 import VerifiedCC.Proof.Ssa.Rel
 import VerifiedCC.Proof.Ssa.Steps
 import VerifiedCC.Proof.Ssa.Calls
+import VerifiedCC.Proof.Ssa.Ident
 import VerifiedCC.Proof.Ssa.Back
 import VerifiedCC.Proof.Ssa.Fwd
 import VerifiedCC.Proof.Ssa.Facts
@@ -669,6 +676,8 @@ import VerifiedCC.Proof.Lower.PathTypedStep
 import VerifiedCC.Proof.Lower.Desig
 import VerifiedCC.Proof.Lower.DesigRoot
 import VerifiedCC.Proof.Lower.DesigTyped
+import VerifiedCC.Proof.Lower.AutoVol
+import VerifiedCC.Proof.Lower.AutoVolTests
 import VerifiedCC.Proof.Lower.DesigMem
 import VerifiedCC.Proof.Lower.DesigSyms
 import VerifiedCC.Proof.Lower.DesigAcc

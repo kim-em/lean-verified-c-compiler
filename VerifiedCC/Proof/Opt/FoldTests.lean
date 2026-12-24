@@ -285,7 +285,7 @@ def withBlocks (bs : List (IR.Label × Cfg.Block)) : Cfg.Unit :=
   let g := mid "int f(void) { return 2 * 3; }"
   let atL (l : OptLevel) := Opt.run { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l } g
   (atL .O0).2.isEmpty && sets (atL .O0).1 == sets g &&
-    [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => (atL l).2 == [("fold", 1, 0, 0)] && sets (atL l).1 == sets (fold.unit g)
+    [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => (atL l).2 == [("fold", 1, 0, 0), ("cmpbr", 0, 1, 0)] && sets (atL l).1 == sets (fold.unit g)
 
 
 /-! ### A pass that needs SSA, in a schedule (M2)

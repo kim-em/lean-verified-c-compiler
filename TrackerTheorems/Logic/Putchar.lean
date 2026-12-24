@@ -74,7 +74,7 @@ theorem step_putcharWait {L : Linked} {E : EnvSpec} {log : List Event} {cv : Bit
     have ha : { a with outDest := none } = a := by cases a; cases hod; rfl
     unfold ExtRetVal at hof
     split at hof
-    · obtain ⟨-, _, _, _, _, _, _, _, _, hp', -⟩ := hof
+    · obtain ⟨-, _, _, _, _, _, _, hp', -⟩ := hof
       rw [hod] at hp'; cases hp'
     · exact .inr (.inr ⟨_, _, _, _, _, _, rfl, hr, hof, hp, by rw [ha]⟩)
   | callIn hok => simp [ContractOK, hE, Libc.putchar] at hok

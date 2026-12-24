@@ -7487,12 +7487,13 @@ reading's `reg_save_area` fixed (`VaArgRead`); admitting such lists is a
 completeness limit not yet lifted. `Stmt.vaEsc`
 restricts the references to the named object, not its writes: a list of
 the function's own that never escapes, and into which `va_copy` copies
-only such lists, is written only by that function (its declaration's
-initialiser, if any, which needs no escaping reference, its `va_start`,
-its `va_copy` and its `va_arg`), with bytes only that function wrote,
-and no other function reaches its storage. A `va_start` or `va_copy`
-elsewhere is matched by a `va_end` in its own function (C17 7.16.1.2p2,
-7.16.1.3p2). A completeness limit. -/
+only such lists, is written only by that function, and its usable
+cursor only by its `va_start`, its `va_copy` and its `va_arg` (its
+declaration otherwise zeroes it or leaves it indeterminate; an
+initialiser is refused, `vaListInitMsg`), with bytes only that function
+wrote, and no other function reaches its storage. A `va_start` or
+`va_copy` elsewhere is matched by a `va_end` in its own function (C17
+7.16.1.2p2, 7.16.1.3p2). A completeness limit. -/
 def vaArgListMsg : String :=
   "a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)"
 
@@ -7790,15 +7791,41 @@ def vaTainted (cs : Array Composite) (xs : List String) (s : Stmt) : List String
     xs.filter (fun x => t.contains x || t.any (fun y => Stmt.vaCopyInto cs x y s)))
     (xs.filter (fun x => Stmt.vaEsc cs x s))
 
+/-- The type is a `va_list` (`__builtin_va_list`): an array of one
+built-in `va_list` structure (`C.isVaListParam`, psABI §3.5.7), with any
+qualifiers on the array or its element; an array of another length is
+not one (`Expr.vaObj?` never names it). -/
+def vaListTy (cs : Array Composite) : QualType → Bool
+  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)
+  | _ => false
+
+/-- `Slice.checkVaUses`'s message for an automatic `va_list` object
+declared with an initialiser (code `slice.va-list-init`). C17 allows an
+ordinary initialiser of a `va_list` object (6.7.9), but a list is fit
+for `va_arg` only once `va_start` or `va_copy` initialised it
+(7.16.1.1p2: `va_arg` on any other is undefined). The semantics reads a
+list by its bytes (`VaListGet`) and reads a slot in an area the units do
+not own without a record (`VaEnvArea`), so an initialiser can write a
+list whose `reg_save_area` or `overflow_arg_area` names storage the
+environment owns (`va_list ap = {{0, 48, 0, argv[0]}};`), on which a
+`va_arg` whose selected load succeeds is defined where C17 makes it
+undefined (decision 72). The slice refuses every such initialiser, of a
+list `va_arg` reads or not: a blanket policy, simpler than tracking
+where the list goes. -/
+def vaListInitMsg : String :=
+  "an automatic va_list object with an initialiser is outside the slice (an initialiser can write a list the semantics' va_arg accepts, though only va_start and va_copy make a list fit for va_arg, C17 7.16.1.1p2; decision 72)"
+
 /-- The restriction on `va_start`, `va_end` and `va_copy`, and the checks
-of `va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); and,
-at its declaration, each automatic `va_list` object that `va_arg` reads
+of `va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); at
+its declaration, each automatic `va_list` object that `va_arg` reads
 and that another function may have written: one that escapes
 (`Stmt.vaEsc`) or that a `va_copy` copies such a one into
-(`vaTainted`, `vaArgListMsg`). -/
+(`vaTainted`, `vaArgListMsg`); and each automatic `va_list` object
+declared with an initialiser (`stmtInits`, `vaListInitMsg`). -/
 def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
   | some b =>
+      let inits := stmtInits b.body
       let tainted := vaTainted p.composites
         ((b.locals.toList.filter (fun v => vaListObjTy p.composites v.type)).map (·.name)) b.body
       Stmt.foldFull (checkVaFull p.composites) b.body ++
@@ -7806,6 +7833,10 @@ def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
         if vaListObjTy p.composites v.type && Stmt.vaArgReads p.composites v.name b.body &&
             tainted.contains v.name then
           acc ++ reject "slice.va-arg-list" v.loc vaArgListMsg
+        else acc) ok ++
+      b.locals.toList.foldl (fun acc v =>
+        if vaListTy p.composites v.type && inits.contains v.name then
+          acc ++ reject "slice.va-list-init" v.loc vaListInitMsg
         else acc) ok
   | none => ok
 

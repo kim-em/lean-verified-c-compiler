@@ -16,8 +16,9 @@ labels a common symbol (`commLabelFree`), a symbol is defined twice (the checker
 program and model (`emit_ok_eq`). Totality therefore needs the
 checker's acceptance of `(emitUnit o u alloc).asm`, `unitChecks`, which
 can refuse a unit the checker accepts (23 parameters, say),
-`commLabelFree`, which `Emit.total'` derives from the units' names, and
-the interim `Emit.NoDynForms`, a premise of `Emit.total'`.
+`commLabelFree`, which `Emit.total'` derives from the units' names, the
+distinct definitions, which `Emit.total_of_spec` derives from `NamesOk`,
+and the interim `Emit.NoDynForms`, a premise of `Emit.total'`.
 `Emit.total'` (Proof/Emit/TotalText.lean; COMPILER-ARCH.md, section 3.5)
 states it with all its premises, from `checkSpec`
 (Proof/Asm/CheckSpec.lean), the checker's specification on emission's

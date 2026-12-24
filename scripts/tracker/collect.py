@@ -637,11 +637,15 @@ def parse_diagnostics(text, lean=False, lines=None):
 
 
 def file_sha256(path):
-    """The SHA-256 of the file at `path`, or None if it is no file."""
+    """The SHA-256 of the file at `path`, or None if it is no file (or
+    cannot be read: one removed or made unreadable after the check)."""
     if not os.path.isfile(path):
         return None
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return None
 
 
 def display_path(path, roots):
@@ -926,6 +930,14 @@ class Program:
         if dots:
             raise SystemExit(f"collect: {self.name}: the source {dots[0]!r} has a '..' component, which names, as"
                              " shown, possibly another file than the one compiled")
+        # The same for an include directory, the standard input and an input
+        # (#1534: a theorem's row of several units is matched by them, as
+        # shown).
+        dots = [x for x in self.incs + ([self.stdin] if self.stdin else []) + list(spec.get("inputs", []))
+                if ".." in x.split(os.sep)]
+        if dots:
+            raise SystemExit(f"collect: {self.name}: the path {dots[0]!r} has a '..' component, which names, as"
+                             " shown, possibly another file than the one used")
         # A level in defs (a row's or its workload's) comes after the
         # column's and overrides it: the results would be shown under a level
         # they were not built at.
@@ -1645,6 +1657,11 @@ def _collect(argv):
             # a build of the source and defines its program module records).
             entry["defs"], entry["defs_redacted"] = published_defs(prog)
             entry["unit_sha256"] = [file_sha256(s) for s in prog.srcs]
+            # And of each of its inputs (files of this repository its run
+            # reads or its units include as data, as `build.inputs` names
+            # them): a row of several units' theorem attaches only to a
+            # build of the inputs its program module records (Input lines).
+            entry["input_sha256"] = [file_sha256(os.path.join(REPO, x)) for x in prog.inputs]
             if "witness" in prog.spec:
                 entry["witness"] = prog.spec["witness"]
             missing = [s for s in prog.srcs if not os.path.isfile(s)]
@@ -1689,6 +1706,8 @@ def _collect(argv):
                         # run is not seen).
                         entry["unit_sha256"] = [h if h is not None and file_sha256(s) == h else None
                                                 for s, h in zip(prog.srcs, entry["unit_sha256"])]
+                        entry["input_sha256"] = [h if h is not None and file_sha256(os.path.join(REPO, x)) == h
+                                                 else None for x, h in zip(prog.inputs, entry["input_sha256"])]
                     res, exe, diags, other = build(prog, c["path"], lv, bdir, a.reps, keep,
                                                    lean=cname == "lean-cc", cc_flags=c.get("flags", ()),
                                                    around=around)
@@ -1723,6 +1742,11 @@ def _collect(argv):
                     entry["results"][cname][lv] = res
                     shutil.rmtree(bdir, ignore_errors=True)
                     print(f"  {cname} {lv}: {res['status']} {res['compile_seconds']:.3f}s", flush=True)
+            # The inputs once more, once after all of the row's builds and
+            # runs (a run reads its data files; there is no sample between
+            # runs): one that differs now has no digest.
+            entry["input_sha256"] = [h if h is not None and file_sha256(os.path.join(REPO, x)) == h else None
+                                     for x, h in zip(prog.inputs, entry["input_sha256"])]
             entry["build"]["verified"] = sorted(before & clean_at(commit, repo_paths(entry["build"]) + row_paths))
             out["programs"].append(entry)
     finally:
