@@ -1141,6 +1141,12 @@ def entryReadsOf (fl : Bool) (src : String) : Option (Bool × Nat) :=
   [some (true, 1), some (true, 1)]
 #guard [false, true].map (entryReadsOf · "int f(volatile int *p, int x) { volatile int y = x; return *p + y; }") =
   [some (true, 0), some (true, 0)]
+-- A read-modify-write of a volatile parameter reads it by `readKind`, a
+-- `vload`, not `entry` (`convKind` tests the read's shape, and the
+-- operand of `x++` or `x += 2` is `x` at its declared volatile type): the
+-- only `entry` read is the prologue's.
+#guard [false, true].map (entryReadsOf · "int f(volatile int x) { x++; x += 2; --x; return x; }") =
+  [some (true, 1), some (true, 1)]
 -- The scan rejects an ordinary `entry` load whose operand is not a
 -- literal slot address (here a temporary) ...
 #guard entryReads (.instr (.load (t := .int .b32 true) ⟨2⟩ (.temp ⟨1⟩) 4 .entry)) = (false, 1)
