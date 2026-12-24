@@ -84,8 +84,7 @@ instruction that is no call and has no `InstrStep` (a volatile access,
 which has a `VolInstrStep` instead, included), or an `ite` whose
 condition has no truth value. For a non-volatile head (`CodeHead`),
 `lcStep_code` gives the target's outcome: it goes wrong
-(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`) or, at a failed exposure, refuses
-(`Lc.Step.exposeRefused`). -/
+(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`). -/
 def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
   | .instr i => Cfg.isCall i = false ∧ InstrStuck G ρ i m
   | .ite c _ _ => ∀ v, c.eval G ρ = some v → C.truth m v = none

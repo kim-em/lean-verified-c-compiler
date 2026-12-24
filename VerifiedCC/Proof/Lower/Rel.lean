@@ -567,7 +567,7 @@ theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s 
     · exact .inr ⟨i', _, ⟨rfl, .inr ⟨s₂, .refl _, hms', hinv', hres' hres⟩⟩, .inl hp⟩
 
 /-- **A refusal of the target** (a silent step to `.refused`, such as a
-failed exposure, `Lc.Step.exposeRefused`) is matched by no C step: the
+placement refusal at a return, `Lc.Step.retOutRefused`) is matched by no C step: the
 refused state matches every C state (`MSAt.refused`), at the index `0`,
 below every positive index. -/
 theorem RelAt.refused_step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
@@ -577,34 +577,6 @@ theorem RelAt.refused_step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Ev
   obtain ⟨hlog, hb | ⟨s₁, hs, -, hinv⟩⟩ := h
   · exact ⟨0, s, RelAt.bad hlog hb, .inr ⟨.refl _, hi⟩⟩
   · exact ⟨0, s, ⟨hlog, .inr ⟨s₁, hs, .refused, hinv.1, trivial⟩⟩, .inr ⟨.refl _, hi⟩⟩
-
-/-- The index of a matched statement state is positive: it bounds the
-statement's measure (`meas`), which is. -/
-theorem MSAt.stmt_pos {fl : Bool} {i : Nat} {S K a' stk' m'} {s : C.State}
-    (h : MSAt EM ps us fl i (.stmt S K a' stk' m') s) : 0 < i := by
-  have hS : ∀ S : St, 0 < stSize S := fun S => by cases S <;> simp only [stSize] <;> omega
-  cases h with
-  | stmt _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
-  | expr _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
-  | retMem _ _ _ _ _ _ _ _ hw =>
-    cases hw with
-    | copied _ _ _ hle => have := hS S; simp only [meas] at hle; omega
-
-/-- **A refusal of a statement state of the target** (`Lc.Step.exposeRefused`)
-is matched as `Sem.BSim.step` asks, in one of two ways. Either C has
-already gone wrong (`SilentBad`: a silent run of C reaches undefined
-behaviour or a contract violation of the environment; no index is
-given), or C takes no step (`Star.refl`) to a state that the refused
-target matches (`MSAt.refused`) at the index `0`, below the current
-index, which bounds the statement's measure and so is positive
-(`MSAt.stmt_pos`). -/
-theorem RelAt.refused_stmt {fl : Bool} {i : Nat} {S K a' stk' m'} {log : List C.Event} {s : C.State × List C.Event}
-    (h : RelAt EM ps us fl vo E i (.stmt S K a' stk' m', log) s) :
-    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl vo E i' (.refused, log) s' ∧
-      (Plus (C.openLTS (srcL ps) E) s [] s' ∨ (Star (C.openLTS (srcL ps) E) s [] s' ∧ i' < i)) := by
-  obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
-  · exact .inl hb
-  · exact .inr (RelAt.refused_step ⟨hlog, .inr ⟨s₁, hs, hms, hinv⟩⟩ hms.stmt_pos)
 
 /-- A silent C step, to a state with the invariants, matches a refusal
 of the target (for `RelAt.step`, at the index `0`, whatever the target's). -/

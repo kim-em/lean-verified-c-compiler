@@ -68,10 +68,7 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
       | false =>
         by_cases h : ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m'
         · obtain ⟨ρ', m', h⟩ := h; exact ⟨_, _, .instr h⟩
-        · by_cases hx : Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m i
-          · cases i <;> simp only [Cfg.ExposeFails] at hx
-            exact ⟨_, _, .exposeRefused hx⟩
-          · exact ⟨_, _, .instrUB hi hv h hx⟩
+        · exact ⟨_, _, .instrUB hi hv h⟩
   | seq => exact ⟨_, _, .seq⟩
   | ite c s₁ s₂ =>
     by_cases h : ∃ v b, c.eval (a.ctx us) a.temps = some v ∧ C.truth m v = some b

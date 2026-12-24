@@ -80,7 +80,6 @@ def Instr.tag : Instr → String
   | .intToPtr .. => "intToPtr"
   | .ptrTruth .. => "ptrTruth"
   | .copy _ _ n pad => s!"copy {n}{if pad.isEmpty then "" else s!" pad {pad}"}"
-  | .exposeFrags _ n => s!"exposeFrags {n}"
   | .call _ (.direct f) _ args => s!"call {f.name}/{args.length}"
   | .call .. => "call indirect"
   | .farith _ op _ _ => s!"farith {reprStr op}"

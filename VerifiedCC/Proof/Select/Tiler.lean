@@ -479,9 +479,6 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨_, -, _, -, -, _, -, _, -, rfl, -⟩ := hi; rfl
-  case exposeFrags =>
-    simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
-    obtain ⟨rfl, -⟩ := hi; rfl
   case vaArg =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
@@ -567,9 +564,6 @@ theorem tileInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h
     -- varargs builtins are `selInstr`'s own.
     all_goals first | (simp [Legal, ScaleLegal] at hs; done) | (simp [IR.Instr.isVa] at hva; done) |
       simp [Cfg.FAct.instr] at hi
-    -- The exposure: no code, no change.
-    obtain ⟨rfl, rfl⟩ := hi
-    exact ⟨a.regs, rfl, h.regs⟩
 
 /-! ### `va_start` -/
 
@@ -1202,7 +1196,7 @@ and the atomic operations, refused until docs/design/ATOMICS.md's PR A4:
 their rule emits no code; the varargs builtins are `selInstr`'s own). -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
     (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.isAtomic = false) (hva : i.isVa = false)
-    (hx : ∀ p n, i ≠ .exposeFrags p n) (k : Nat) :
+    (k : Nat) :
     (tileInstr opt i k).1 ≠ [] := by
   unfold tileInstr
   split
@@ -1216,7 +1210,6 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
     cases i <;> simp only [sigOf, reduceCtorEq] at hsig
     all_goals first
       | exact absurd rfl (hi _ _ _ _)
-      | exact absurd rfl (hx _ _)
       | (simp [IR.Instr.isDyn] at hd; done)
       | (simp [IR.Instr.isAtomic] at ha; done)
       | (simp [IR.Instr.isVa] at hva; done)
@@ -1224,12 +1217,12 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
 
 /-- The code of an instruction is never empty (but for milestone 9's
 dynamic pointer arithmetic and the atomic operations, as
-`tileInstr_ne_nil`, `va_end` and the exposure, which have no code, and
+`tileInstr_ne_nil`, `va_end`, which has no code, and
 `va_start` in a function that is not variadic, where the flat
 `va_start` is undefined). -/
 theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.isDyn = false)
     (ha : i.isAtomic = false) (hvs : ∀ p, i = .vaStart p → va.isSome = true) (hve : ∀ p, i ≠ .vaEnd p)
-    (hx : ∀ p n, i ≠ .exposeFrags p n) (k : Nat) :
+    (k : Nat) :
     (selInstr opt va i k).1 ≠ [] := by
   cases i with
   | call dst f sig args =>
@@ -1247,8 +1240,7 @@ theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.i
     exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vaEnd p => exact absurd rfl (hve p)
   | vaCopy => rw [selInstr_vaCopy]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
-  | exposeFrags => exact absurd rfl (hx _ _)
   | _ => rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl]
-         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha rfl hx k
+         exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha rfl k
 
 end VerifiedCC.Backend.X64.Select

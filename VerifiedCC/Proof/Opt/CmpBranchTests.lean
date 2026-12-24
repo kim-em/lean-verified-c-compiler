@@ -218,7 +218,7 @@ theorem src_undef (gs : List Cfg.Unit) (E : C.EnvSpec) (log : List C.Event) (a :
     | vol hv => cases hv
     | volUB hv => cases hv
   · rintro ⟨rfl, rfl⟩
-    exact .opUB rfl rfl (CmpBr.set_step_none he) (by simp [ExposeFails])
+    exact .opUB rfl rfl (CmpBr.set_step_none he)
 
 /-- **The output's branch on an undefined comparison is undefined**: its
 only step goes to `.wrong`, silently. The code is the pass's own output

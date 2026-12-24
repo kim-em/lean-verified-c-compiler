@@ -203,7 +203,6 @@ theorem instr_inv {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {ins 
   | instr hst => exact ⟨rfl, _, _, hst, rfl⟩
   | instrUB _ _ hno => exact absurd hex hno
   | vaArgPlacedUB hv => rw [hva] at hv; cases hv
-  | exposeRefused hf => obtain ⟨_, _, hs⟩ := hex; exact absurd hf hs.not_exposeFails
   | call hc => cases hc <;> simp [Cfg.isCall] at hnc
   | callUB hc => rw [hnc] at hc; cases hc
   | vol hv => obtain ⟨_, _, hs⟩ := hex; have h' := hv.isVol; rw [hs.isVol] at h'; cases h'
