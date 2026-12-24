@@ -757,7 +757,7 @@ theorem inSlice : C.NodeInSlice L.target (L.enums ap.unit) node boolTy := ⟨_, 
 
 theorem target : C.ovfTarget args.toList = some (.int, intTy) := rfl
 
-theorem sty : styOf? ctxP.T intTy.ty false = some (.int .b32 true) := rfl
+theorem sty {es : Array EnumInfo} : styOf? es ctxP.T intTy.ty false = some (.int .b32 true) := rfl
 
 theorem align : C.alignOf ctxP.T ctxP.P.enums intTy.ty = some 4 := rfl
 
@@ -809,7 +809,7 @@ wrong. -/
 theorem ovf_witness {a : Act} (henv : NodeEnv ctxP Gp L a red (mem 8 seven vI2)) :
     Wrongs L a red (mem 8 seven vI2) := by
   obtain ⟨es, -, hot, hc⟩ := tail
-  exact (ovf_tail (Y := ctxPv) henv inSlice typed target sty align hot hc).2 store_stuck
+  exact (ovf_tail (Y := ctxPv) henv rfl inSlice typed target sty align hot hc).2 store_stuck
 
 end Ovf
 

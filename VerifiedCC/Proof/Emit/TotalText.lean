@@ -467,6 +467,9 @@ theorem instr_ok {c : SCtx} {i : Mx.Instr}
     simp only [instrSyms, List.mem_append] at hs
     exact ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok _ _ (fun g hg => hs g (.inr hg)),
       addr_ok (fun g hg => hs g (.inl hg))⟩, storeAt_ok _⟩
+  | dynAlloc _ _ _ => exact ICode_nil
+  | alloca _ _ => exact ICode_nil
+  | release _ => exact ICode_nil
   -- atom: removed by A3-ii
   | aload | astore | axchg | axadd | alock | afence => exact ICode_nil
   | fbin f op d a b =>
@@ -2430,13 +2433,16 @@ theorem emitResidual {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (hok
 /-- **`Emit.total`**: from the checker's specification on emission's
 fragment (`CheckSpec`, requested from the asm library), emission succeeds
 on every `Mx.Ok` unit satisfying `NamesOk'` and emission's checks
-(`unitChecks`, owed) with no atomic operation (`Emit.NoAtomForms`, the
-interim condition until docs/design/ATOMICS.md's PR A3-ii: `emit`'s
-interim branch refuses a unit with one). -/
+(`unitChecks`, owed) with no dynamic-stack instruction (`Emit.NoDynForms`,
+the interim condition: `emit` refuses every other unit) and no atomic
+operation (`Emit.NoAtomForms`, the interim condition until
+docs/design/ATOMICS.md's PR A3-ii: `emit`'s interim branch refuses a unit
+with one). -/
 theorem Emit.total' (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} :
-    Mx.Unit.Ok m → NamesOk' o m → unitChecks m (emitUnit o m al).sections = true → Emit.NoAtomForms m →
+    Mx.Unit.Ok m → NamesOk' o m → unitChecks m (emitUnit o m al).sections = true → Emit.NoDynForms m →
+      Emit.NoAtomForms m →
       ∃ obj, emit o m al = .ok obj :=
-  fun hok hn hc ha =>
-    Emit.total hspec hok hn.toNamesOk (emitResidual hok hn) hc (emitUnit_commLabelFree hn.toNamesOk) ha
+  fun hok hn hc hd ha =>
+    Emit.total hspec hok hn.toNamesOk (emitResidual hok hn) hc (emitUnit_commLabelFree hn.toNamesOk) hd ha
 
 end VerifiedCC.Proof.Emit

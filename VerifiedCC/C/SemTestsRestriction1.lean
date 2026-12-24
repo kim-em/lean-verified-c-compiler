@@ -86,12 +86,15 @@ def table : List (Name × Class) := [
   (``Step.retOutShareUB, neither),  -- judged at every choice of addresses (#1132)
   (``Step.retOutMemShareUB, neither),  -- judged at every choice of addresses (#1132)
   (``Step.retOutMemMissingShareUB, neither),  -- judged at every choice of addresses (#1132)
+  (``Step.retInternalMemShareUB, neither),  -- judged at every choice of addresses (#1132)
   (``Step.callInUB, alloc),
   (``Step.envPlaceUB, reveal),
   (``Step.stmtExprUB, alloc),
   (``Step.gotoInUB, alloc),
   (``Step.asmConflictUB, neither),  -- an asm operand conflict
   (``Step.asmVolRMWConflictUB, neither),  -- an operand conflict after a made read
+  (``Step.asmConflictTmpsUB, neither),  -- as asmConflictUB, under a call's temporaries
+  (``Step.asmVolRMWConflictTmpsUB, neither),  -- as asmVolRMWConflictUB, under a call's temporaries
   (``Step.asmUB, neither),  -- after `AllPlaced` only `Reveal.known` applies
   (``Step.asmS0UB, neither),  -- after `AllPlaced` only `Reveal.known` applies
   (``Step.asmPlaceUB, reveal),
@@ -207,7 +210,7 @@ def excluded : List Name := [
   ``Step.vlaExitS, ``Step.vmDeclS, ``Step.vmStaticS, ``Step.alloca, ``Step.exprStep, ``Step.trap, ``Step.vol,
   ``Step.atomic, ``Step.atomicVol, ``Step.discardV, ``Step.discardL, ``Step.iteV, ``Step.whileV, ``Step.doV,
   ``Step.forV, ``Step.forStepV, ``Step.switchV, ``Step.switchSkip, ``Step.retV, ``Step.initV, ``Step.initVol,
-  ``Step.initAggV, ``Step.retInternal, ``Step.retOut, ``Step.retOutMem, ``Step.retOutMemMissing,
+  ``Step.initAggV, ``Step.retInternal, ``Step.retInternalMem, ``Step.retInternalMemMissing, ``Step.tmpsEnd, ``Step.retOut, ``Step.retOutMem, ``Step.retOutMemMissing,
   ``Step.retOutMemGone, ``Step.extRet, ``Step.callIn, ``Step.callInVol,
   ``Step.exit, ``Step.abort, ``Step.envIdle, ``Step.envStep, ``Step.envBad, ``Step.stmtExprS,
   ``Step.stmtExprEnd, ``Step.stmtExprVal, ``Step.stmtExprLoc, ``Step.stmtExprVoid, ``Step.gotoInLeave,
@@ -215,7 +218,7 @@ def excluded : List Name := [
   ``Step.asmIdle, ``Step.asmTrap, ``Step.asmBad, ``Step.volRMW, ``Step.initIndet, ``Step.initNullptr,
   ``Step.pragmaS, ``Step.call, ``CStep.boot, ``CStep.mainRet,
   -- The placement refusal at a return (C2b), with or without a result object: a fault, `State.refused`, not UB.
-  ``Step.retOutRefused, ``Step.retOutMemRefused, ``Step.retOutMemMissingRefused]
+  ``Step.retOutRefused, ``Step.retOutMemRefused, ``Step.retOutMemMissingRefused, ``Step.retInternalMemRefused]
 
 /-- Whether a constructor's target, reduced, names `State.wrong`; the
 binders in it whose type mentions `State` or `CState` (states it passes

@@ -257,7 +257,7 @@ theorem reserved_low {E : ECtx} {a : Mx.Act} (hok : FrameOK E a) (h0 : a.vaOut =
   unfold Mx.Act.reserved
   have hx : x < a.base := by omega
   simp only [decide_eq_true h1, decide_eq_true hx, Bool.true_and, Bool.not_eq_true', hva, hvo, Bool.not_false,
-    Bool.and_true]
+    Bool.and_true, Mx.Act.inDyn, hok.dyn, List.any_nil]
   unfold Mx.Act.inSlot
   rw [List.any_eq_false]
   intro d _
@@ -378,7 +378,7 @@ theorem frameAv_at {E : ECtx} (hP : Placed E) {a : Mx.Act} (hok : FrameOK E a) {
   intro lo n h1 h2 acc e1 e2
   rw [hsp] at h1 h2
   exact hP.spanAvoid_stack (by have := hin.1; omega)
-    (by have := hin.2.1; have := hin.2.2.1; unfold Mx.Act.sp at h1 h2; omega)
+    (by have := hin.2.1; have := hin.2.2.1; rw [hok.sp] at h1 h2; omega)
 
 /-- **`jmp` at the terminator's body position**: the edge's moves and the
 jump run to the target block's first body position, matching the
@@ -494,7 +494,7 @@ theorem simAt_jmp_body {E : ECtx} (hP : Placed E) (hI : TermInv E) {s : MachineS
   have hfrr : (fctx E a).fr = Frame.ofFunc a.fn (E.al a.fn) := rfl
   have L := ofFunc_layout a.fn (E.al a.fn)
   have hsz : a.frame.size = (fctx E a).fr.size := by rw [hfr, frameOf_size]; rfl
-  have hspd : a.sp = a.base - a.frame.size := rfl
+  have hspd : a.sp = a.base - a.frame.size := hrest.frameOK.sp
   have hfits := edge_fits (c := fctx E a) (f := a.fn) rfl hbm he (c.params e.target)
   rw [hlenz] at hfits
   have hsb8 := spill_below_ret (f := a.fn) (a := E.al a.fn) 0

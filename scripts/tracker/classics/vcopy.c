@@ -5,11 +5,10 @@
  * variadic call, through a copy of its argument list (va_copy; software
  * tracker, docs/TRACKER.md).
  *
- * The varargs-defs demo: varargs-defs PR 2 admits va_arg (vsum.c, which
- * lean-cc compiles), and this program's only construct outside lean-cc's
- * intake is va_copy (C17 7.16.1.2), so it needs no other unblocker. The
- * lists are passed to vprintf, which reads them; the function itself
- * reads no argument.
+ * The varargs-defs demo until varargs-defs PR 3 admitted va_copy (C17
+ * 7.16.1.2), which lean-cc now compiles; vpoints.c (a va_arg of a
+ * structure pointer) is the demo now. The lists are passed to vprintf,
+ * which reads them; the function itself reads no argument.
  */
 #include <stdarg.h>
 #include <stdio.h>

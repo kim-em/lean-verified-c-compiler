@@ -105,7 +105,9 @@ theorem emit_tag {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {obj 
     · split at h
       · split at h
         · split at h
-          · cases h; rfl
+          · split at h
+            · cases h; rfl
+            · cases h
           · cases h
         · cases h
       · cases h
@@ -1119,13 +1121,16 @@ theorem placed_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {base
     obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
     have h := emit_unitChecks heo
     simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-    exact h.1.1.1.2 f hf lb hlb i hi
+    exact h.1.1.1.1.2 f hf lb hlb i hi
   retsOk u un f hu hf lb hlb := by
     obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
     have h := emit_unitChecks heo
     simp only [unitChecks, Bool.and_eq_true, List.all_eq_true] at h
-    exact ((h.1.1.1.1.1 f hf).2 lb hlb).2
+    exact ((h.1.1.1.1.1.1 f hf).2 lb hlb).2
   volsOff := hvo
+  noDyn u un hu := by
+    obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu
+    exact emit_noDynForms heo
   -- atom: removed by A3-ii
   noAtom u un hu := by
     obtain ⟨o, -, heo⟩ := objs_get os ms objs he hl u un hu

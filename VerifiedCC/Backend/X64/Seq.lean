@@ -487,6 +487,11 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   -- atom: removed by A3-ii. The atomic operations have no sequence yet:
   -- `emit` refuses a unit containing one (`Emit.NoAtomForms`).
   | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. | .afence => []
+  -- The dynamic stack (docs/design/VLA.md section 5.3) has no sequence
+  -- yet: the public `emit` refuses a unit containing one
+  -- (`Emit.NoDynForms`) until 7b composes it with the dynamic frame's
+  -- emission.
+  | .dynAlloc .. | .alloca .. | .release .. => []
 
 /-- The code of instruction `j` of block `l`: `SCtx.instr`'s, with, for
 a volatile access, its label (`volLabel`) just before the access

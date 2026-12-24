@@ -234,7 +234,7 @@ a base whose object's lifetime has ended (6.2.4p2), a member outside
 the block, or a block too small for the aggregate (a 4-byte block as
 the base of an 8-byte structure); or C's catch-up on the operand goes
 wrong first. -/
-theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
+theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
     {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl vo h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
       (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
@@ -248,7 +248,7 @@ theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hw : C.MInv m) (
   have hK := isCtx_one (.member e cc i) ty
   refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),
     rfl, fun _ h => by cases h; rfl, ?_⟩
-  rcases MLAt.catchUp hA hk rfl hg' ht' with ⟨q, fp, hsk, hq⟩ | hwk
+  rcases MLAt.catchUp hA hE hk rfl hg' ht' with ⟨q, fp, hsk, hq⟩ | hwk
   rotate_left
   · exact ⟨fun _ _ _ _ => .inl (hwk.ctx hK), fun _ => hwk.ctx hK⟩
   have hsk' := hsk.ctx hK
@@ -349,11 +349,11 @@ code of one volatile instruction is one of them. -/
 theorem OwnAt.volCases {fl : Bool} {k n i r n'} (ho : OwnAt X G ρ m fl k n [.instr i] r n')
     (hi : Cfg.isVol i = true) :
     (∃ e cf fe rp ty kid a n₁ t al, k = .op (.conv .lvalue e cf fe rp) ty [kid] ∧ MLAt X G ρ m fl kid n [] a n₁ ∧
-      styOf? X.T ty.ty fl = some t ∧ C.alignOf X.T X.P.enums e.ty.ty = some al ∧ e.ty.quals.volatile = true ∧
+      styOf? X.P.enums X.T ty.ty fl = some t ∧ C.alignOf X.T X.P.enums e.ty.ty = some al ∧ e.ty.quals.volatile = true ∧
       volOk t (readKind X.T X.P.enums e.ty) = true ∧ i = .vload (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty) ∧
       r = some ⟨t, .temp ⟨n₁⟩⟩ ∧ n' = n₁ + 1) ∨
     (∃ lv rv ty kl kr a n₁ t v n₂ al, k = .op (.assign lv rv) ty [kl, kr] ∧ MLAt X G ρ m fl kl n [] a n₁ ∧
-      styOf? X.T lv.ty.ty fl = some t ∧ MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂ ∧
+      styOf? X.P.enums X.T lv.ty.ty fl = some t ∧ MRAt X G ρ m fl kr n₁ [] (some ⟨t, v⟩) n₂ ∧
       C.alignOf X.T X.P.enums lv.ty.ty = some al ∧ lv.ty.quals.volatile = true ∧ volOk t (readKind X.T X.P.enums lv.ty) = true ∧
       i = .vstore a v al ∧ r = some ⟨t, v⟩ ∧ n' = n₂) := by
   rcases ho.headOf with hh | ⟨_, _, _, -, hct⟩ | ⟨i', hi', -, hk⟩
@@ -506,6 +506,7 @@ theorem exprCode_volStep {vo : Bool}
       (fun ρ' m' e c => MRPAt X.E (a'.ctx us) fl n r n' ρ' m' e (c ++ tail₀)))
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
+  have hE : X.E.P.enums = (actY P a).P.enums := by rw [hx.ctx]; rfl
   have hmi : C.MInv m := hinv.sinv.1.1
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have hTL : X.E.T = (srcL ps).target := hAt.T.trans hAt.LT.symm
@@ -516,13 +517,13 @@ theorem exprCode_volStep {vo : Bool}
     have bl := MLAt.bounds hl
     obtain ⟨-, hτ, hacc, hcx⟩ := gr_volOK_load hgh hv
     rw [hTL] at hs hal hk hst
-    rw [← hAt.enums] at hal hk hst
+    rw [← hAt.enums] at hs hal hk hst
     obtain ⟨hs', hch⟩ := volOK_access hτ hacc hs hal hk
     obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target ((srcL ps).enums a.unit) e'.ty = some (c, al) ∧ ChunkR c t := by
       rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
       · exact ⟨_, h, .refl _⟩
       · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
-    rcases MLAt.catchUp (m := m) hAt hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
+    rcases MLAt.catchUp (m := m) hAt hE hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
       ⟨q, fp, hsk, hpq⟩ | hw
     rotate_left
     · exact .inl (.inl (((hw.ctx (isCtx_one _ _)).ctx hK).pre hrs).bad)
@@ -568,18 +569,18 @@ theorem exprCode_volStep {vo : Bool}
     have br := MRAt.bounds hr
     obtain ⟨-, ⟨τ, -, hτ⟩, hacc, hcx⟩ := gr_volOK_assign hgh hv
     rw [hTL] at hs hal hk
-    rw [← hAt.enums] at hal hk
+    rw [← hAt.enums] at hs hal hk
     obtain ⟨hs', hch⟩ := volOK_access (ty := lv.ty) ⟨τ, hτ, hτ⟩ hacc hs hal hk
     obtain ⟨c₀, hacc₀, hcr₀⟩ : ∃ c, C.accessOf (srcL ps).target ((srcL ps).enums a.unit) lv.ty = some (c, al) ∧ ChunkR c t := by
       rcases hch with ⟨-, h⟩ | ⟨-, rfl, h⟩
       · exact ⟨_, h, .refl _⟩
       · exact ⟨_, h, .inr (.inl ⟨rfl, rfl⟩)⟩
-    rcases MLAt.catchUp (m := m) hAt hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
+    rcases MLAt.catchUp (m := m) hAt hE hl rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
       ⟨q, f₁, hskl, hpq⟩ | hw
     rotate_left
     · exact .inl (.inl (((hw.ctx (isCtx_two_left _ _ _)).ctx hK).pre hrs).bad)
     have hrsl := hrs.trans ((hskl.ctx (isCtx_two_left _ _ _)).ctx hK)
-    rcases MRAt.catchUp (m := m) hAt hr rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
+    rcases MRAt.catchUp (m := m) hAt hE hr rfl (gr_kid hgh (by simp)) (tr_kid hth (by simp)) with
       ⟨v₀, f₂, hskr, hvr⟩ | hw
     rotate_left
     · exact .inl (.inl (((hw.ctx (isCtx_two_right _ _ _)).ctx hK).pre hrsl).bad)
@@ -629,13 +630,14 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
   have hmi : C.MInv m := hinv.sinv.1.1
+  have hE : X.E.P.enums = (actY P a).P.enums := by rw [hx.ctx]; rfl
   rcases hinv.decomp hAt hx.act.prog hmr hne with hw | ⟨Kx, h, n₀, c₀, r₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩ |
     ⟨Kx, h, n₀, c₀, p₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩
   · exact .inl (.inl hw.bad)
   rotate_left
   · have hcs : (srcL ps).comps a.unit = X.E.P.composites := by
       rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl
-    obtain ⟨s, rfl, hwr, hsh, -, hok₁, hok₂⟩ := ownL_step hAt hmi hcs ho hgh hth
+    obtain ⟨s, rfl, hwr, hsh, -, hok₁, hok₂⟩ := ownL_step hAt hE hmi hcs ho hgh hth
     rw [hc] at hcode
     obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
     obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
@@ -677,7 +679,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a h m :=
     ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
       by rw [CStep.enums_of_unit hx.act.prog, hx.ctx]; rfl, (hinv.volAcc.star hrs).ctx hK, hinv.expAddr m rfl⟩
-  have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
+  have hok := own_headOK hP henv hE hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
   rotate_left

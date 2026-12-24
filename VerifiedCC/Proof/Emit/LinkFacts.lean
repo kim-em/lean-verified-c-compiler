@@ -386,7 +386,9 @@ theorem emit_writable {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} 
     · split at h
       · split at h
         · split at h
-          · cases h; rfl
+          · split at h
+            · cases h; rfl
+            · cases h
           · cases h
         · cases h
       · cases h
@@ -475,7 +477,9 @@ theorem emit_vols_eq {o : Opts} {u : Mx.Unit} {alloc : Mx.Func → Assignment} {
     · split at h
       · split at h
         · split at h
-          · cases h; rfl
+          · split at h
+            · cases h; rfl
+            · cases h
           · cases h
         · cases h
       · cases h

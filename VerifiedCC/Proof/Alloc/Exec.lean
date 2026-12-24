@@ -32,14 +32,42 @@ structure Same (a' a : Act) : Prop where
   sig : a'.fn.sig = a.fn.sig
   va : a'.fn.va = a.fn.va
   vaOut : a'.vaOut = a.vaOut
-
-theorem Same.sp {a' a : Act} (h : Same a' a) : a'.sp = a.sp := by
-  unfold Act.sp; rw [h.base, h.frame]
+  sp : a'.sp = a.sp
+  dyn : a'.dyn = a.dyn
 
 theorem Same.reserved {a' a : Act} (h : Same a' a) : a'.reserved = a.reserved := by
   funext x
-  unfold Act.reserved Act.inSlot Act.inVa Act.inOut
-  rw [h.sp, h.base, h.slots, h.frame, h.va, h.vaOut]
+  unfold Act.reserved Act.inSlot Act.inVa Act.inOut Act.inDyn
+  rw [h.sp, h.base, h.slots, h.frame, h.va, h.vaOut, h.dyn]
+
+/-! ### The dynamic stack (docs/design/VLA.md section 4.5) -/
+
+theorem Same.push {a' a : Act} (h : Same a' a) (b : Nat) (mk : Option Nat) (ρ' ρ : Regs) :
+    Same { a'.push b mk with regs := ρ' } { a.push b mk with regs := ρ } :=
+  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut,
+    by simp only [Act.push, h.sp, h.frame], by simp only [Act.push, h.sp, h.dyn]⟩
+
+theorem Same.release {a' a : Act} (h : Same a' a) (v : Nat) (rest : List Dyn) :
+    Same { a' with sp := v, dyn := rest } { a with sp := v, dyn := rest } :=
+  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut, rfl, rfl⟩
+
+theorem Instr.dynSizeReg_rename (σ : VReg → VReg) (i : Mx.Instr) : (i.rename σ).dynSizeReg = i.dynSizeReg.map σ := by
+  cases i <;> rfl
+
+theorem Instr.dynSizeReg_uses {i : Mx.Instr} {n : VReg} (h : i.dynSizeReg = some n) : n ∈ i.uses := by
+  cases i <;> simp_all [Instr.dynSizeReg, Instr.uses]
+
+theorem Instr.rename_dynAlloc_inv {σ : VReg → VReg} {i : Mx.Instr} {d mk n : VReg} (h : i.rename σ = .dynAlloc d mk n) :
+    ∃ d0 mk0 n0, i = .dynAlloc d0 mk0 n0 ∧ d = σ d0 ∧ mk = σ mk0 ∧ n = σ n0 := by
+  cases i <;> cases h; exact ⟨_, _, _, rfl, rfl, rfl, rfl⟩
+
+theorem Instr.rename_alloca_inv {σ : VReg → VReg} {i : Mx.Instr} {d n : VReg} (h : i.rename σ = .alloca d n) :
+    ∃ d0 n0, i = .alloca d0 n0 ∧ d = σ d0 ∧ n = σ n0 := by
+  cases i <;> cases h; exact ⟨_, _, rfl, rfl, rfl⟩
+
+theorem Instr.rename_release_inv {σ : VReg → VReg} {i : Mx.Instr} {mk : VReg} (h : i.rename σ = .release mk) :
+    ∃ mk0, i = .release mk0 ∧ mk = σ mk0 := by
+  cases i <;> cases h; exact ⟨_, rfl, rfl⟩
 
 variable {σ : VReg → VReg}
 
@@ -312,6 +340,9 @@ theorem exec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Boo
       | wrong => trivial
       | stuck => trivial
   | afence => exact ⟨rfl, upd_none _ _⟩
+  | dynAlloc _ _ _ => trivial
+  | alloca _ _ => trivial
+  | release _ => trivial
 
 /-! ### Volatile accesses -/
 

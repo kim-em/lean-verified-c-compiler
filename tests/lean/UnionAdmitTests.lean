@@ -43,7 +43,7 @@ def lastBody (p : Ast.Program) : Option (Stmt × List Expr) := do
 /-- A designation's class against another: unresolved if either has none. -/
 def classOf (cs : Array Composite) (addr : List String) (e : Expr) (pq : List Nat × List Nat) :
     PairClass :=
-  match occDesig accessSize addr e pq.1, occDesig accessSize addr e pq.2 with
+  match occDesig (accessSize #[]) addr e pq.1, occDesig (accessSize #[]) addr e pq.2 with
   | some d₁, some d₂ => classify cs d₁ d₂
   | _, _ => .unresolved
 
@@ -72,7 +72,7 @@ def floatSize (q : QualType) : Option Nat := match q.ty with
   | .complex .float => some 8
   | .float .float => some 4
   | .complex _ | .float _ => none
-  | _ => accessSize q
+  | _ => accessSize #[] q
 
 /-- For each pair of each expression `lastBody` selects, with sizes from
 `size`: the kinds and sizes of its two designations, and its class. -/

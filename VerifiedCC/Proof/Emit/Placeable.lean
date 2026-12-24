@@ -526,6 +526,9 @@ theorem enc_instr (c : SCtx) (i : Mx.Instr) : Enc (c.instr i) := by
       (Enc.of_all (by cases cc <;> decide +kernel))).append (enc_zext _ _)).append (enc_stV _ _ _)
   | call f args ret => exact enc_callSeq _ _ _ _
   | callInd f args ret => exact enc_callIndSeq _ _ _ _
+  | dynAlloc _ _ _ => exact Enc.nil
+  | alloca _ _ => exact Enc.nil
+  | release _ => exact Enc.nil
   | fbin f op d a b =>
     exact (((enc_ldV _ _ hc _).append (enc_ldV _ _ ha _)).append
       (Enc.of_all (by cases f <;> cases op <;> decide +kernel))).append (enc_stV _ _ _)

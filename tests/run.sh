@@ -4446,10 +4446,11 @@ for f in "$root"/tests/intake/accept/*.c; do
   # floating element accesses (#869, #870) the same rules see, and
   # fnptr-float.c and fnptr-float-env.c, whose indirect calls pass and
   # return SSE values (fn-ptr F3c), and fnptr-va.c and fnptr-va-env.c,
-  # whose indirect calls are variadic (fn-ptr F3d), and va-arg-sum.c,
+  # whose indirect calls are variadic (fn-ptr F3d), va-arg-sum.c,
   # whose va_arg reads INTEGER, SSE and function-pointer arguments
-  # (varargs-defs PR 2).
-  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env|va-arg-sum)
+  # (varargs-defs PR 2), and va-copy.c, whose copies of a list read it
+  # again (varargs-defs PR 3).
+  case $n in const-left|ptr-scaled|float-arrays|float-quals|struct-assign-pad|fnptr-float|fnptr-float-env|fnptr-va|fnptr-va-env|va-arg-sum|va-copy)
     "$cc" -O1 -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn1" 2>"$o/dyn1.err" \
       && check_run "accept $n: lean-cc -O1 link with the C library, the image checked, runs as gcc's (within 60 s)" "$o/dyn1" 60 \
       || fail "accept $n: -O1 link with the C library: $(head -3 "$o/dyn1.err")" ;;
@@ -5758,18 +5759,19 @@ if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \
    && ! has -F -- "[profile.alloca]" < "$e"; then
   pass "intake: alloca-redeclaration.c is refused by an error at the call, not by profile.alloca"
 else fail "intake: alloca-redeclaration.c: expected the error at the call and no profile.alloca; $(head -3 "$e" 2>/dev/null)"; fi
-# The keep-out of c17-167 (docs/C-SEMANTICS.md, Variadic functions;
-# varargs-defs PRs 1a and 1b) is pinned at its own site, not only by the
-# file's slice.expr: va-copy-env.c's va_copy (line 14), with no other
-# refusal (its va_end on line 15 is admitted).
-vc_re=": error: va_copy is outside the slice \\[slice\\.expr\\]$"
-for c in "va-copy-env.c|14:$vc_re|1"; do
-  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; cnt=${rest#*|}
+# va_copy's operand limit (varargs-defs PR 3, Slice.vaOperandMsg) is
+# pinned at its own site, not only by the file's slice.expr:
+# va-copy-env.c's va_copy (line 16), whose cast to a va_list pointer is
+# its only other refusal (its va_end on line 17 is admitted).
+vc_re=": error: a va_start, va_end or va_copy whose operands are not automatic va_list objects of the function, neither const nor volatile, named directly, is outside the slice \\[slice\\.expr\\]$"
+vp_re=": error: the conversion between different pointer types has type .* \\[slice\\.va-list-ptr\\]$"
+for c in "va-copy-env.c|16:$vc_re|2|operand (slice.expr)" "va-copy-env.c|16:$vp_re|2|cast (slice.va-list-ptr)"; do
+  n=${c%%|*}; rest=${c#*|}; r1=${rest%%|*}; rest=${rest#*|}; cnt=${rest%%|*}; what=${rest#*|}
   e="$out/reject-$n.err"
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] && has -E -- "$n:${r1%%:*}:[0-9]+${r1#*:}" 2>/dev/null < "$e" \
      && [ "$(grep -c ': error: ' "$e")" = "$cnt" ]; then
-    pass "intake: $n is refused at its pinned site, and for nothing else"
-  else fail "intake: $n: expected its pinned slice.expr refusal and no other; $(head -3 "$e" 2>/dev/null)"; fi
+    pass "intake: $n is refused for its $what at its pinned site, with $cnt refusals in all"
+  else fail "intake: $n: expected its pinned refusal for its $what, and $cnt in all; $(head -3 "$e" 2>/dev/null)"; fi
 done
 # A va_list's cursor state is its 24 bytes (#1378; C/SemTestsVarargs.lean,
 # va_arg_memcpy_copy and va_arg_other_function): GCC's va_arg on a byte
@@ -5992,9 +5994,10 @@ for t in "va-arg-comp:15:slice.va-arg-comp:a va_arg of a type that names a struc
          "va-arg-struct:10:slice.expr:a va_arg of a structure or union type is outside the slice" \
          "va-arg-other:10:slice.expr:a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice" \
          "va-arg-operand:11:slice.expr:a va_arg whose operand is not a pointer to a va_list structure, neither const nor volatile, is outside the slice" \
-         "va-arg-list-shared:10:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
-         "va-arg-list-addr:9:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
-         "va-arg-list-decay:8:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"; do
+         "va-arg-list-shared:10:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
+         "va-arg-list-addr:9:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
+         "va-arg-list-decay:8:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)" \
+         "va-arg-list-copy:11:slice.va-arg-list:a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"; do
   n=${t%%:*}; r=${t#*:}; ln=${r%%:*}; r=${r#*:}; id=${r%%:*}; msg=${r#*:}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && grep -F -- "$f:$ln:" "$e" | grep -F -- "$msg" | has -F -- "[$id]"; then
@@ -6042,7 +6045,7 @@ done
 # call or the parameter, so that a refusal of the body cannot stand in
 # for it. From the loop's run.
 rr="the result of 'f' has type"
-for t in "retmem-complex:5:10:slice.type:$rr" "retmem-enum-member:6:10:slice.type:$rr" \
+for t in "retmem-complex:5:10:slice.type:$rr" \
          "retmem-flex:5:10:slice.type:$rr" "retmem-knr:5:10:slice.type:$rr" \
          "retmem-long-double:5:10:slice.type:$rr" "retmem-union:4:9:slice.type:$rr" \
          "retmem-variadic:5:10:slice.type:$rr" "retmem-volatile-member:6:10:slice.type:$rr" \
@@ -8172,20 +8175,21 @@ code = blank(body[0] if body else "")
 # its row.
 GUARDS = {"check": "VerifiedAsm.Program.check", "unitChecks": "VerifiedCC.Backend.X64.unitChecks",
           "commLabelFree": "VerifiedCC.Backend.X64.commLabelFree", "nodupB": "VerifiedCC.Backend.X64.nodupB",
-          "noAtomForms": "VerifiedCC.Backend.X64.Emit.noAtomForms"}
+          "noDynForms": "VerifiedCC.Backend.X64.Emit.noDynForms", "noAtomForms": "VerifiedCC.Backend.X64.Emit.noAtomForms"}
 # Each guard's callee as emit spells it: `check` as the projection
 # `e.asm.check` (e.asm a VerifiedAsm.Program), the others unqualified (in
 # emit's namespace); another `X.check` is not the first guard.
 SPELL = {"check": r"(?<![\w'.])e\.asm\.check(?![\w'])", "unitChecks": r"(?<![\w'.])unitChecks(?![\w'])",
          "commLabelFree": r"(?<![\w'.])commLabelFree(?![\w'])", "nodupB": r"(?<![\w'.])nodupB(?![\w'])",
-         "noAtomForms": r"(?<![\w'.])Emit\.noAtomForms(?![\w'])"}
+         "noDynForms": r"(?<![\w'.])Emit\.noDynForms(?![\w'])", "noAtomForms": r"(?<![\w'.])Emit\.noAtomForms(?![\w'])"}
 # And each guard's whole condition, as emit has it: a conjunct added to a
 # known guard is a branch the census does not describe.
 CONDS = {"check": "e.asm.check.isEmpty = true", "unitChecks": "unitChecks u e.sections = true",
          "commLabelFree": "commLabelFree o u e.sections = true", "nodupB": "nodupB (e.defs.map (·.name)) ∅ = true",
-         "noAtomForms": "Emit.noAtomForms u = true"}
-# (A guard may be a plain `if COND then`, unannotated, as the atomics'
-# interim `Emit.noAtomForms` is.)
+         "noDynForms": "Emit.noDynForms u = true", "noAtomForms": "Emit.noAtomForms u = true"}
+# (A guard may be a plain `if COND then`, unannotated, as the dynamic
+# stack's interim `Emit.noDynForms` and the atomics' interim
+# `Emit.noAtomForms` are.)
 conds = re.findall(r"^\s*if (?:\w+ : )?(.*?) then\s*$", code, re.M)
 errors = len(re.findall(r"\.error\b", code))
 rows = [l for l in doc.splitlines() if re.match(r"\| \w+ \| `Backend/X64/Emit\.lean`, `emit` \|", l)]
@@ -8304,14 +8308,14 @@ if census=$(python3 -I -X utf8 -c "$census_py" "$root" "$cdoc") && census_ctl "$
    && census_ctl "$out/census/other-check.md" "the branch on VerifiedAsm.Program.check has 0 rows" \
    && census_ctl "$out/census/code-model.md" "code-model check" \
    && census_ctl "$out/census/ordinal.md" "calls its branch emit's second check; it is the first" \
-   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "6 error branches, 6 guards" "$out/census/Emit4.lean" \
+   && cp "$cdoc" "$out/census/four.md" && census_ctl "$out/census/four.md" "7 error branches, 7 guards" "$out/census/Emit4.lean" \
    && cp "$cdoc" "$out/census/cm.md" && census_ctl "$out/census/cm.md" "emit calls the code-model check" "$out/census/EmitCM.lean" \
    && cp "$cdoc" "$out/census/other-guard.md" && census_ctl "$out/census/other-guard.md" "is not one the census check knows" "$out/census/EmitOther.lean" \
    && cp "$cdoc" "$out/census/conj.md" && census_ctl "$out/census/conj.md" "is not the census's condition for VerifiedAsm.Program.check" "$out/census/EmitConj.lean" \
    && census_ctl "$out/census/commented.md" "\`census_commented_out\` names no declaration" "" "$out/census/Commented.lean" \
    && census_ctl "$out/census/nested.md" "\`census_nested_out\` names no declaration" "" "$out/census/Commented.lean" \
    && python3 -I -X utf8 -c "$census_py" "$root" "$cdoc" "$out/census/EmitProse.lean" > "$out/census/prose.out" 2>&1; then
-  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a sixth branch, and ignores .error in prose (a nested comment's too)"
+  pass "completeness: the census has one row per error branch of X64.emit ($census), each citing its declaration; it fails without row 5a, with row 5 twice, with an unknown name, with another check cited, with a branch's place misstated, with the code-model check called in a guard, with another check as the first guard, with a conjunct added to it, citing a commented-out declaration (in a nested comment too), and for a seventh branch, and ignores .error in prose (a nested comment's too)"
 else fail "completeness: emission's census rows: ${census:-} / the controls: $(cat "$out/census/"*.out 2>/dev/null | head -c 400)"; fi
 
 # --- No test script names a hard-coded /var/tmp parent for its scratch,

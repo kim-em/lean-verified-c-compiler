@@ -45,6 +45,8 @@ def Instr.uses : Instr → List VReg
   | .aload _ _ a => a.vregs
   | .astore _ _ a s | .axchg _ _ a s | .axadd _ _ _ a s | .alock _ _ a s => a.vregs ++ [s]
   | .afence => []
+  | .dynAlloc _ _ n | .alloca _ n => [n]
+  | .release mk => [mk]
 
 /-- The registers an instruction writes. -/
 def Instr.defs : Instr → List VReg
@@ -59,6 +61,9 @@ def Instr.defs : Instr → List VReg
   | .vstore .. => []
   | .aload _ d _ | .axchg _ d _ _ | .axadd _ _ d _ _ => [d]
   | .astore .. | .alock .. | .afence => []
+  | .dynAlloc d mk _ => [mk, d]
+  | .alloca d _ => [d]
+  | .release _ => []
 
 /-- A full-width register copy `d := s`: afterwards `d` and `s` hold the
 same value, so they need not differ (Chaitin's copy rule). -/

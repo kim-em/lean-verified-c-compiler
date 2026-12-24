@@ -2964,7 +2964,7 @@ test.
 
 **As built.**
 - The trusted change is the list above, and nothing else.
-- In the proofs, `sty (.flt k)` and `stySl (.flt k)` are `.ptr`, the
+- In the proofs, `sty (.flt k)` is `.ptr`, the
   placeholder of the other pointee-only types: `.flt` is never a value's
   type. `elem_compat` has a floating case: compatible floating elements
   are the same `Ty.flt`.
