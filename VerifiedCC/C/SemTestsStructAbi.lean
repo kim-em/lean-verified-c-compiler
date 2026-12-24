@@ -56,8 +56,9 @@ values*):
   indeterminate padding byte is stored as an unspecified one, C17
   6.2.6.1p6), `pad_store_no_frag` (so is a pointer fragment), `pad_at_md` (padding
 after a two-dimensional array member), `pad_at_ldouble` (and after a
-`long double` member), `pad_store_enum_out` (an enumerated member: not
-laid out, `LaidOut`);
+`long double` member), `pad_store_enum_incomplete_out` (a member of an
+enumerated type with an incomplete table entry or none: not laid out, `LaidOut`), `layoutSize_enum_member`
+(a complete one has its compatible type's storage);
 * entry and initialisation: `bind_agg_param` (`BindParams.consAgg`
   stores the argument's bytes), `bind_agg_param_ok` (and can),
   `bind_vol_member_param` (a structure with a volatile member is not
@@ -152,6 +153,12 @@ def wComp : Composite :=
     size := 4, align := 4, complete := true, hasFlexibleArray := false, packed := false }
 
 def cs2 : Array Composite := cs ++ #[bcComp, ubComp, vsComp, aComp, bComp, mdComp, ldComp, eComp, wComp]
+
+/-- A complete enum table whose entry 0 is `enum E { A }`, compatible with
+`unsigned int`: since E2a the enumerated members below have that type's
+access (`chunkOf`). -/
+def esE : Array EnumInfo :=
+  #[{ tag := some "E", compatible := .uint, fixedUnderlying := false, enumerators := #[("A", 0)], complete := true }]
 
 def vsTy : QualType := .mk (.composite 6) {} none
 
@@ -263,10 +270,10 @@ def leafTy : CType → Bool
   | _ => true
 
 /-- A structure or union whose members are all sized leaves is laid out. -/
-theorem laidOut_flat {cs' : Array Composite} {c : CompositeId} {d : Composite} (hd : cs'[c]? = some d)
-    (h : d.members.toList.all (fun mb => (layoutSize T cs' mb.type.ty).isSome && leafTy mb.type.ty) = true) :
-    LaidOut T cs' (.composite c) := by
-  have hm : ∀ mb ∈ d.members, (layoutSize T cs' mb.type.ty).isSome = true ∧ leafTy mb.type.ty = true := fun mb hmb => by
+theorem laidOut_flat {cs' : Array Composite} {es' : Array EnumInfo} {c : CompositeId} {d : Composite} (hd : cs'[c]? = some d)
+    (h : d.members.toList.all (fun mb => (layoutSize T cs' es' mb.type.ty).isSome && leafTy mb.type.ty) = true) :
+    LaidOut T cs' es' (.composite c) := by
+  have hm : ∀ mb ∈ d.members, (layoutSize T cs' es' mb.type.ty).isSome = true ∧ leafTy mb.type.ty = true := fun mb hmb => by
     have := List.all_eq_true.mp h mb (Array.mem_toList_iff.mpr hmb)
     simpa only [Bool.and_eq_true] using this
   refine .comp hd (fun mb hmb _ _ => (hm mb hmb).1) fun mb hmb _ => ?_
@@ -276,7 +283,7 @@ theorem laidOut_flat {cs' : Array Composite} {c : CompositeId} {d : Composite} (
 /-- `struct fam { int n; int a[]; }` is laid out, its flexible array
 member having no size: a whole `struct fam` value is copied without it
 (C11 6.7.2.1p18). -/
-theorem laidOut_fam : LaidOut T #[VerifiedCC.C.SemTestsStructs.famComp] (.composite 0) := by
+theorem laidOut_fam : LaidOut T #[VerifiedCC.C.SemTestsStructs.famComp] #[] (.composite 0) := by
   refine .comp rfl (fun mb hmb _ hne => ?_) fun mb hmb _ => .leaf ?_ ?_
   · simp [VerifiedCC.C.SemTestsStructs.famComp] at hmb
     rcases hmb with rfl | rfl
@@ -301,7 +308,7 @@ def ftComp : Composite :=
 them, and its bytes within the structure are padding (`PadAt.fam`; a
 copy ignores it, C11 6.7.2.1p18), so an indeterminate one may be stored
 as any byte (6.2.6.1p6). -/
-theorem fam_tail_pad {o : Nat} (h₁ : 9 ≤ o) (h₂ : o < 16) : PadAt T #[ftComp] (.composite 0) o := by
+theorem fam_tail_pad {o : Nat} (h₁ : 9 ≤ o) (h₂ : o < 16) : PadAt T #[ftComp] #[] (.composite 0) o := by
   refine .comp rfl h₂ (fun mb hmb hc => ?_) (fun mb hmb hc => ?_) <;>
   · simp [ftComp] at hmb
     rcases hmb with rfl | rfl | rfl
@@ -323,7 +330,7 @@ and whose `x` has an indeterminate first byte. -/
 def ppBytes : List AByte :=
   (List.range 8).map (fun i => .frag pp0 i) ++ [.undef, .int 0, .int 0, .int 0] ++ List.replicate 4 .undef
 
-theorem pp_nopad {o : Nat} (ho : o < 12) : ¬ PadAt T #[ppComp] (.composite 0) o := by
+theorem pp_nopad {o : Nat} (ho : o < 12) : ¬ PadAt T #[ppComp] #[] (.composite 0) o := by
   intro h
   cases h with
   | comp hd _ _ hp =>
@@ -331,11 +338,11 @@ theorem pp_nopad {o : Nat} (ho : o < 12) : ¬ PadAt T #[ppComp] (.composite 0) o
     by_cases h8 : o < 8
     · have := hp { name := some "p", type := .mk (.pointer intTy) {} none, offset := 0, align := 8 }
         (by simp [ppComp]) ⟨Nat.zero_le _, fun s hs => by
-          rw [show layoutSize T #[ppComp] (QualType.mk (CType.pointer intTy) {} none).ty = some 8 from rfl] at hs; cases hs; dsimp only; omega⟩
+          rw [show layoutSize T #[ppComp] #[] (QualType.mk (CType.pointer intTy) {} none).ty = some 8 from rfl] at hs; cases hs; dsimp only; omega⟩
       cases this
     · have := hp { name := some "x", type := intTy, offset := 8, align := 4 } (by simp [ppComp])
         ⟨by dsimp only; omega, fun s hs => by
-          dsimp only at hs; rw [show layoutSize T #[ppComp] intTy.ty = some 4 from rfl] at hs; cases hs; dsimp only; omega⟩
+          dsimp only at hs; rw [show layoutSize T #[ppComp] #[] intTy.ty = some 4 from rfl] at hs; cases hs; dsimp only; omega⟩
       cases this
 
 /-- Storing it (an assignment's or initialisation's `PadStore`) keeps
@@ -343,7 +350,7 @@ its first 12 bytes, those of members, as they are: the pointer's
 fragments and the indeterminate byte. Only padding takes unspecified
 values (C17 6.2.6.1p6). So the copy's `p` is read back as the same
 pointer, provenance included (`Mem.Decode.ptrWhole`). -/
-theorem pad_store_ptr_kept {ws : List AByte} (m : Mem) (h : PadStore T #[ppComp] (.composite 0) ppBytes ws) :
+theorem pad_store_ptr_kept {ws : List AByte} (m : Mem) (h : PadStore T #[ppComp] #[] (.composite 0) ppBytes ws) :
     ws.take 12 = ppBytes.take 12 ∧ Mem.Decode m .ptr (ws.take 8) m (.ptr pp0) := by
   obtain ⟨-, hlen, hall⟩ := h
   have hlen' : ppBytes.length = 16 := rfl
@@ -425,9 +432,9 @@ def upComp : Composite :=
 6.2.6.1p6), and a store keeps it (`PadStore`); byte 2, padding in `p`
 and outside `raw`, is padding of the union. -/
 theorem union_pad_covered :
-    ¬ PadAt T (cs2.push upComp) (.composite 13) 1 ∧ PadAt T (cs2.push upComp) (.composite 13) 2 ∧
-      ∀ bs ws b b', PadStore T (cs2.push upComp) (.composite 13) bs ws → bs[1]? = some b → ws[1]? = some b' → b' = b := by
-  have hn : ¬ PadAt T (cs2.push upComp) (.composite 13) 1 := by
+    ¬ PadAt T (cs2.push upComp) #[] (.composite 13) 1 ∧ PadAt T (cs2.push upComp) #[] (.composite 13) 2 ∧
+      ∀ bs ws b b', PadStore T (cs2.push upComp) #[] (.composite 13) bs ws → bs[1]? = some b → ws[1]? = some b' → b' = b := by
+  have hn : ¬ PadAt T (cs2.push upComp) #[] (.composite 13) 1 := by
     intro h
     cases h with
     | comp hd _ _ hp =>
@@ -456,20 +463,20 @@ theorem union_pad_covered :
     · exact absurd hp hn
 
 /-- Bytes with no indeterminate one are stored as they are. -/
-theorem padStore_refl {cs' : Array Composite} {t : CType} {bs : List AByte} (hl : LaidOut T cs' t)
-    (h : ∀ b ∈ bs, ∃ v, b = .int v) : PadStore T cs' t bs bs :=
+theorem padStore_refl {cs' : Array Composite} {es' : Array EnumInfo} {t : CType} {bs : List AByte} (hl : LaidOut T cs' es' t)
+    (h : ∀ b ∈ bs, ∃ v, b = .int v) : PadStore T cs' es' t bs bs :=
   ⟨hl, rfl, fun _ b b' h1 h2 => .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm,
     fun _ => h b (List.mem_of_getElem? h1)⟩⟩
 
 /-- So are any bytes of a type without padding. -/
-theorem padStore_noPad {cs' : Array Composite} {t : CType} {bs : List AByte} (hl : LaidOut T cs' t)
-    (hn : ∀ i, ¬ PadAt T cs' t i) : PadStore T cs' t bs bs :=
+theorem padStore_noPad {cs' : Array Composite} {es' : Array EnumInfo} {t : CType} {bs : List AByte} (hl : LaidOut T cs' es' t)
+    (hn : ∀ i, ¬ PadAt T cs' es' t i) : PadStore T cs' es' t bs bs :=
   ⟨hl, rfl, fun i b b' h1 h2 => .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm,
     fun h => absurd h (hn i)⟩⟩
 
 /-- And only as they are. -/
-theorem padStore_noPad_eq {cs' : Array Composite} {t : CType} {bs bs' : List AByte}
-    (hn : ∀ i, ¬ PadAt T cs' t i) (h : PadStore T cs' t bs bs') : bs' = bs := by
+theorem padStore_noPad_eq {cs' : Array Composite} {es' : Array EnumInfo} {t : CType} {bs bs' : List AByte}
+    (hn : ∀ i, ¬ PadAt T cs' es' t i) (h : PadStore T cs' es' t bs bs') : bs' = bs := by
   obtain ⟨-, hl, h⟩ := h
   refine List.ext_getElem? fun i => ?_
   cases h1 : bs[i]? with
@@ -487,7 +494,7 @@ theorem ones_def : ∀ b ∈ ones, ∃ v, b = .int v := by
 
 /-! ### Lvalue conversion -/
 
-theorem pt_size : objSize T cs2 ptTy.ty = some 16 := rfl
+theorem pt_size : objSize T cs2 #[] ptTy.ty = some 16 := rfl
 
 /-- `s` read whole: its 16 bytes, the indeterminate padding byte
 included (C17 6.2.6.1p6: a structure value is never a trap
@@ -507,11 +514,11 @@ theorem load_agg_oob_ub (r : RExpr) (m' : Mem) :
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc =>
-    have e : accessOf X.L.target (lv ptTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | loadNullptr _ ht => cases ht
   | loadAgg _ _ _ hn _ hl =>
-    have e : objSize X.L.target (X.L.comps X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
+    have e : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
     rw [e] at hn; cases hn
     cases hl with
     | mk hr _ =>
@@ -537,12 +544,12 @@ theorem load_agg_misaligned (r : RExpr) (m' : Mem) :
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc =>
-    have e : accessOf X.L.target (lv ptTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | loadNullptr _ ht => cases ht
   | loadAgg _ _ _ hn ha hl =>
-    have e : objSize X.L.target (X.L.comps X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
-    have e' : objAlign X.L.target (X.L.comps X.act.unit) (lv ptTy).ty.ty = some 8 := rfl
+    have e : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
+    have e' : objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv ptTy).ty.ty = some 8 := rfl
     rw [e] at hn; cases hn
     rw [e'] at ha; cases ha
     cases hl with
@@ -559,12 +566,12 @@ theorem assign_agg_misaligned (r : RExpr) (m' : Mem) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
-    have e : accessOf X.L.target (lv ptTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | assignNullptr _ ht => cases ht
   | assignAgg _ _ _ hn ha _ _ hs =>
-    have e : objSize X.L.target (X.L.comps X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
-    have e' : objAlign X.L.target (X.L.comps X.act.unit) (lv ptTy).ty.ty = some 8 := rfl
+    have e : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
+    have e' : objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv ptTy).ty.ty = some 8 := rfl
     rw [e] at hn; cases hn
     rw [e'] at ha; cases ha
     cases hs with
@@ -584,24 +591,31 @@ theorem load_agg_clash (r : RExpr) (m' : Mem) :
   | defer => exact hnp _ _ rfl
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc =>
-    have e : accessOf X.L.target (lv ptTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | loadNullptr _ ht => cases ht
   | loadAgg _ _ _ hn _ hl hc =>
-    have e : objSize X.L.target (X.L.comps X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
+    have e : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
     rw [e] at hn; cases hn
     cases hl with
     | mk hr _ =>
       cases hr with
       | blk =>
         exact hc ⟨false, 0, 4, 1, false, false, true, .plain⟩ (List.mem_append_right _ (List.mem_map.2 ⟨4, by simp, rfl⟩))
-          ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
+          ⟨_, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
 
 /-- A whole access touches every byte: it conflicts (C17 6.5p2) with an
 unsequenced store to a member, `x` at offset 4. -/
 theorem load_agg_touches : Conflict (aggTouches false 0 0 16) [⟨true, 0, 4, 4, false, false, false, .plain⟩] :=
   ⟨⟨false, 0, 4, 1, false, false, true, .plain⟩, by decide, ⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp,
-    ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inr rfl⟩
+    ⟨rfl, rfl, rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inr rfl⟩
+
+/-- `load_agg_touches` for the bytes `Red.loadAgg` and `Red.assignAgg`
+record (`aggTouchesAt`): through the declared `s` each byte access is
+plain, and the copy meets the store to `x` as before. -/
+theorem load_agg_touches_at :
+    Conflict (aggTouchesAt Mem.empty (lv ptTy) false 0 0 16) [⟨true, 0, 4, 4, false, false, false, .plain⟩] := by
+  unfold Conflict Touch.Same; decide
 
 def wTy : QualType := .mk (.composite 12) {} none
 
@@ -623,11 +637,11 @@ theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
     Conflict f (bfFoot wBf true 0 0) := by
   cases h with
   | load _ hacc =>
-    have e : accessOf X.L.target (lv wTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv wTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | loadNullptr _ ht => cases ht
   | loadAgg _ _ _ hn _ hl =>
-    have e : objSize X.L.target (X.L.comps X.act.unit) (lv wTy).ty.ty = some 4 := rfl
+    have e : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv wTy).ty.ty = some 4 := rfl
     rw [e] at hn; cases hn
     cases hl with
     | mk hr _ =>
@@ -637,7 +651,7 @@ theorem load_agg_bitfield_conflict {v : Val} {f : Footprint} {m' : Mem}
         · simp only [List.nil_append, List.mem_append, aggBits]
           exact .inl (List.mem_map.2 ⟨0, by simp, rfl⟩)
         · simp [bfFoot]
-        · exact ⟨rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
+        · exact ⟨rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
 
 /-- `s[s[0].b++]` for `struct w s[...]`, `s[0].b` zero, read whole: the
 read of `s[0]` is a value computation unsequenced with the pending store
@@ -650,18 +664,18 @@ theorem load_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | defer hs => simp [storeLhs] at hs
   | load _ hacc =>
-    have e : accessOf X.L.target (lv wTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv wTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | loadNullptr _ ht => cases ht
   | loadAgg _ _ _ hn _ hl hc =>
-    have e : objSize X.L.target (X.L.comps X.act.unit) (lv wTy).ty.ty = some 4 := rfl
+    have e : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv wTy).ty.ty = some 4 := rfl
     rw [e] at hn; cases hn
     cases hl with
     | mk hr _ =>
       cases hr with
       | blk =>
         exact hc ⟨false, 0, bfTouchBase, 1, false, false, true, .plain⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
-          ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl,
+          ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl,
             .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
 
 /-! ### Assignment -/
@@ -678,7 +692,7 @@ theorem assign_agg_stores :
   · intro i j f g _ hf hg
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
   · intro t _ ⟨x, hx, _⟩; simp at hx
-  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches] at hdrop
+  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches, Footprint.base, TouchKind.base] at hdrop
   · decide
   · rfl
 
@@ -692,7 +706,7 @@ theorem assign_agg_readonly_ub (r : RExpr) (m' : Mem) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
-    have e : accessOf X.L.target (lv ptTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | assignNullptr _ ht => cases ht
   | assignAgg _ _ _ _ _ _ _ hs =>
@@ -714,11 +728,11 @@ theorem assign_agg_overlap_ub (bs : List AByte) (r : RExpr) (m' : Mem) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
-    have e : accessOf X.L.target (lv ptTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | assignNullptr _ ht => cases ht
   | assignAgg _ _ _ hn _ _ _ hs _ hov =>
-    have e : objSize X.L.target (X.L.comps X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
+    have e : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
     rw [e] at hn; cases hn
     cases hs with
     | mk hr _ _ _ =>
@@ -771,7 +785,7 @@ theorem cast_agg_tmp :
   refine ⟨.castAgg rfl rfl (.inl ⟨ha_arr, rfl⟩), ?_⟩
   rintro ⟨off', h, -⟩
   have := congrArg (fun l => (l[23]?).map Touch.size) h
-  simp [aggTouches, tmpMark] at this
+  simp [aggTouches, tmpMark, Footprint.base, TouchKind.base] at this
 
 /-- `(struct pt)s`: `struct pt` has no array part, so the value keeps
 its footprint (`Red.castAgg`). -/
@@ -793,7 +807,7 @@ theorem cast_agg_void_none :
     | fltToFlt _ h => cases h
     | fltToWide _ h => cases h
     | fltToCplx _ h | cplxToCplx _ h | cplxToFlt _ h | cplxToInt _ h | cplxToWide _ h => cases h
-  | convEnumFlt _ hs => cases hs
+    | toBoolEnum _ h => rcases h with h | h <;> cases h
 
 /-- `u.a = flag ? seed : (0, u.c).s` with `flag` false (Codex round
 19): `u.c`, a `struct ha` read whole at offset 0, has an array member,
@@ -823,7 +837,7 @@ theorem cond_tmp_branch (flag seed : Ast.Expr) :
   rintro ⟨off', h, -⟩
   simp only [e] at h
   have := congrArg (fun l => (l[15]?).map Touch.size) h
-  simp [aggTouches, tmpMark] at this
+  simp [aggTouches, tmpMark, Footprint.base] at this
 
 /-- With `flag` true (Codex round 18), `u.b.s` is an lvalue, read from
 `u` (`Red.loadAgg`, here at offset 8), and `?:` of `struct pt` adds
@@ -860,10 +874,10 @@ theorem assign_agg_self :
       (padStore_refl (laidOut_flat rfl rfl) h7) (.mk (.blk rfl rfl rfl (by decide) hal) rfl (by writable_bytes) rfl) ?_
       (fun ⟨off', h, hne, _⟩ => by
         have := congrArg (·[0]?) h
-        simp [aggTouches] at this
+        simp [aggTouches, Footprint.base, TouchKind.base] at this
         exact hne this.symm), _, rfl, by decide⟩
   intro t _ ⟨x, hx, hw, _⟩
-  simp [aggTouches, aggBits] at hx
+  simp [aggTouchesAt, aggBitsAt, aggTouches, aggBits] at hx
   rcases hx with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hw
 
 /-- `s = s` (an exact overlap) is no overlap that 6.5.16.1p3 makes
@@ -871,7 +885,7 @@ undefined. -/
 theorem assign_agg_exact_ok : ¬ AggSrcOverlap (aggTouches false 0 0 16) 0 0 16 := by
   rintro ⟨off', h, hne, -, -⟩
   have := congrArg (·[0]?) h
-  simp [aggTouches] at this
+  simp [aggTouches, Footprint.base, TouchKind.base] at this
   exact hne this.symm
 
 /-- The read the value comes from is found through `?:` and the comma
@@ -894,17 +908,17 @@ theorem assign_agg_clash_ub (r : RExpr) (m' : Mem) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
-    have e : accessOf X.L.target (lv ptTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | assignNullptr _ ht => cases ht
   | assignAgg _ _ _ hn _ _ _ hs hcl _ =>
-    have e : objSize X.L.target (X.L.comps X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
+    have e : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv ptTy).ty.ty = some 16 := rfl
     rw [e] at hn; cases hn
     cases hs with
     | mk hr _ _ _ =>
       cases hr
       exact hcl ⟨true, 0, 4, 1, false, false, true, .plain⟩ (by decide)
-        ⟨⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
+        ⟨⟨true, 0, 4, 4, false, false, false, .plain⟩, by simp, rfl, rfl, rfl, rfl, rfl, .inr (.inr (.inl ⟨rfl, rfl, by decide, by decide⟩))⟩
 
 /-- `a[a[0].b++] = t` for `struct w a[...]`: the assignment's store to
 `a[0]` is unsequenced with the pending store to its bit-field `b`
@@ -919,17 +933,17 @@ theorem assign_agg_bf_clash_ub (r : RExpr) (m' : Mem) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
-    have e : accessOf X.L.target (lv wTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv wTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | assignNullptr _ ht => cases ht
   | assignAgg _ _ _ hn _ _ _ hs hcl _ =>
-    have e : objSize X.L.target (X.L.comps X.act.unit) (lv wTy).ty.ty = some 4 := rfl
+    have e : objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) (lv wTy).ty.ty = some 4 := rfl
     rw [e] at hn; cases hn
     cases hs with
     | mk hr _ _ _ =>
       cases hr
       exact hcl ⟨false, 0, bfTouchBase, 1, false, false, true, .plain⟩ (List.mem_append_left _ (List.mem_map.2 ⟨0, by simp, rfl⟩))
-        ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
+        ⟨bfTouch wBf true 0 0, List.mem_singleton_self _, rfl, rfl, rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩
 
 /-- `struct w` has no volatile part. -/
 theorem w_novol : ¬ VolIn cs2 wTy := by
@@ -959,9 +973,9 @@ theorem assign_agg_offset_bits :
   · intro i j f g _ hf hg
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp [Conflict]
   · intro t _ ⟨x, hx, _⟩; simp at hx
-  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches] at hdrop
+  · exact fun ⟨off', hdrop, _⟩ => by simp [aggTouches, Footprint.base, TouchKind.base] at hdrop
   · exact ⟨⟨true, 0, bfTouchBase + 32, 1, false, false, true, .plain⟩, List.mem_map.2 ⟨0, by simp, rfl⟩,
-      bfTouch wBf false 0 4, List.mem_singleton_self _, ⟨rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩, .inl rfl⟩
+      bfTouch wBf false 0 4, List.mem_singleton_self _, ⟨rfl, rfl, rfl, .inl ⟨by simp [bfTouch, wBf], by simp [bfTouch, wBf]⟩⟩, .inl rfl⟩
   · rintro ⟨x, hx, y, hy, ⟨_, h⟩, _⟩
     simp only [aggBitWrites, List.mem_map, List.mem_range] at hx
     obtain ⟨j, hj, rfl⟩ := hx
@@ -981,12 +995,12 @@ theorem assign_agg_conflict_ub (r : RExpr) (m' : Mem) :
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | compoundRead _ _ _ hd => simp [RExpr.done] at hd
   | assign _ hacc =>
-    have e : accessOf X.L.target (lv ptTy).ty = none := rfl
+    have e : accessOf X.L.target (X.L.enums X.act.unit) (lv ptTy).ty = none := rfl
     rw [e] at hacc; cases hacc
   | assignNullptr _ ht => cases ht
   | assignAgg _ _ _ _ _ hnc =>
     exact hnc 0 1 _ _ (by decide) rfl rfl
-      ⟨⟨false, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨true, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩
+      ⟨⟨false, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨true, 0, 20, 4, false, false, false, .plain⟩, by simp, ⟨rfl, rfl, rfl, .inl ⟨rfl, rfl, Iff.rfl⟩⟩, .inr rfl⟩
 
 /-! ### Members of values that are not lvalues -/
 
@@ -1010,7 +1024,7 @@ theorem member_val_reads :
 
 /-- `f().x` is a node on structure values: with no step (the missing
 value of a call, `.void`) it is undefined. -/
-theorem agg_node_member {kids : List RExpr} : AggNodeIn T cs2 (.member fcall 0 1) intTy kids :=
+theorem agg_node_member {kids : List RExpr} : AggNodeIn T cs2 #[] (.member fcall 0 1) intTy kids :=
   ⟨rfl, _, rfl, .inl ⟨rfl, .inl rfl⟩⟩
 
 def vsCall : Ast.Expr := .mk (.var (.local "f")) vsTy .rvalue default
@@ -1077,24 +1091,22 @@ theorem member_val_agg_vol (m : Mem) :
 /-- So `f().s` is a node on structure values, with a value as with the
 missing value of a call (undefined, C17 6.9.1p12). -/
 theorem agg_node_vol_member (bs : List AByte) :
-    AggNodeIn T (cs2.push vwComp) (.member vwCall 13 0) vsTy [.val (.agg bs) []] ∧
-      AggNodeIn T (cs2.push vwComp) (.member vwCall 13 0) vsTy [.val .void []] :=
+    AggNodeIn T (cs2.push vwComp) #[] (.member vwCall 13 0) vsTy [.val (.agg bs) []] ∧
+      AggNodeIn T (cs2.push vwComp) #[] (.member vwCall 13 0) vsTy [.val .void []] :=
   ⟨⟨rfl, _, rfl, .inl ⟨rfl, .inr ⟨⟨_, rfl⟩, rfl⟩⟩⟩, ⟨rfl, _, rfl, .inl ⟨rfl, .inr ⟨⟨_, rfl⟩, rfl⟩⟩⟩⟩
 
 def eCall : Ast.Expr := .mk (.var (.local "f")) (.mk (.composite 11) {} none) .rvalue default
 
-/-- `f().e`, for `struct e { enum E e; char c; }`: with a value, no node
-on structure values (no rule selects an enumerated member, outside the
-domain); with the missing value of a call, one, so undefined (C17
-6.9.1p12) before the member's type matters. -/
+/-- `f().e`, for `struct e { enum E e; char c; }`: since E2a an
+enumerated member of a complete entry wider than a byte has its
+compatible type's access (`chunkOf`), so with a value the node is on
+structure values (`Red.memberVal` reads it); with the missing value of a
+call it is too, so undefined (C17 6.9.1p12) before the member's type
+matters. -/
 theorem agg_node_enum_member (bs : List AByte) :
-    ¬ AggNodeIn T cs2 (.member eCall 11 0) (.mk (.enum 0) {} none) [.val (.agg bs) []] ∧
-      AggNodeIn T cs2 (.member eCall 11 0) (.mk (.enum 0) {} none) [.val .void []] := by
-  refine ⟨?_, ⟨rfl, _, rfl, .inr ⟨[], by simp⟩⟩⟩
-  rintro ⟨-, mb, hm, ⟨-, hacc | ⟨⟨_, hc⟩, -⟩⟩ | ⟨_, hk⟩⟩
-  · cases hm; cases hacc
-  · cases hm; cases hc
-  · simp at hk
+    AggNodeIn T cs2 esE (.member eCall 11 0) (.mk (.enum 0) {} none) [.val (.agg bs) []] ∧
+      AggNodeIn T cs2 esE (.member eCall 11 0) (.mk (.enum 0) {} none) [.val .void []] :=
+  ⟨⟨rfl, _, rfl, .inl ⟨rfl, .inl rfl⟩⟩, ⟨rfl, _, rfl, .inr ⟨[], by simp⟩⟩⟩
 
 def aTy : QualType := .mk (.composite 7) {} none
 def bTy : QualType := .mk (.composite 8) {} none
@@ -1145,7 +1157,7 @@ theorem member_val_agg_source :
     rfl rfl (by decide) (.inr ⟨b_noArr, rfl⟩), ?_⟩
   rintro ⟨off', h, hne, -, -⟩
   have := congrArg (·[0]?) h
-  simp [aggTouches] at this
+  simp [aggTouches, Footprint.base, TouchKind.base] at this
   exact hne this.symm
 
 /-- `struct c3 { int x; struct a s; }`: `s` at offset 4. -/
@@ -1193,14 +1205,14 @@ theorem member_val_agg_offset :
     exact this
   · rintro ⟨off', h, hne, -, -⟩
     have := congrArg (·[0]?) h
-    simp [aggTouches] at this
+    simp [aggTouches, Footprint.base, TouchKind.base] at this
     exact hne this.symm
 
 /-! ### The nodes on structure values -/
 
 /-- The lvalue conversion of a `struct pt` is a node on structure values
 (`Step.exprAggUB`: with no step, undefined). -/
-theorem agg_node_load {kids : List RExpr} : AggNodeIn T cs2 (.conv .lvalue (lv ptTy) false false []) ptTy kids :=
+theorem agg_node_load {kids : List RExpr} : AggNodeIn T cs2 #[] (.conv .lvalue (lv ptTy) false false []) ptTy kids :=
   ⟨rfl, pt_novol, ⟨0, rfl⟩, rfl⟩
 
 /-- So the whole read of a `struct pt` from an 8-byte object, which has
@@ -1214,14 +1226,14 @@ theorem load_agg_oob_wrong (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
 /-- A structure with a volatile member is not: its whole read would
 access the volatile member, whose accesses are events. -/
 theorem agg_node_volatile_member {kids : List RExpr} :
-    ¬ AggNodeIn T cs2 (.conv .lvalue (lv vsTy) false false []) vsTy kids := by
+    ¬ AggNodeIn T cs2 #[] (.conv .lvalue (lv vsTy) false false []) vsTy kids := by
   rintro ⟨-, hv, -⟩
   exact hv (.member (i := 0) (mb := { name := some "v", type := vintTy, offset := 0, align := 4 }) rfl rfl (.here rfl) (.inl rfl))
 
 /-! ### The boundary -/
 
 /-- `struct bc { _Bool b; char c; }` has no padding. -/
-theorem bc_noPad : ∀ i, ¬ PadAt T cs2 (.composite 4) i := by
+theorem bc_noPad {es' : Array EnumInfo} : ∀ i, ¬ PadAt T cs2 es' (.composite 4) i := by
   intro i h
   cases h with
   | comp hd hlt _ hp =>
@@ -1229,15 +1241,15 @@ theorem bc_noPad : ∀ i, ¬ PadAt T cs2 (.composite 4) i := by
     rcases i with _ | _ | i
     · have := hp { name := some "b", type := boolTy, offset := 0, align := 1 } (by simp [bcComp])
         ⟨Nat.le_refl _, fun s hs => by
-          rw [show layoutSize T cs2 boolTy.ty = some 1 from rfl] at hs; cases hs; decide⟩
+          rw [show layoutSize T cs2 es' boolTy.ty = some 1 from rfl] at hs; cases hs; decide⟩
       cases this
     · have := hp { name := some "c", type := charTy, offset := 1, align := 1 } (by simp [bcComp])
         ⟨Nat.le_refl _, fun s hs => by
-          rw [show layoutSize T cs2 charTy.ty = some 1 from rfl] at hs; cases hs; decide⟩
+          rw [show layoutSize T cs2 es' charTy.ty = some 1 from rfl] at hs; cases hs; decide⟩
       cases this
     · have : bcComp.size = 2 := rfl; omega
 
-theorem laidOut_bc : LaidOut T cs2 (.composite 4) := laidOut_flat rfl rfl
+theorem laidOut_bc {es' : Array EnumInfo} : LaidOut T cs2 es' (.composite 4) := laidOut_flat rfl rfl
 
 /-- An indeterminate byte of a structure passed to the environment is any
 byte. -/
@@ -1419,7 +1431,7 @@ theorem extRet_agg_unit_table (E : EnvSpec) (log : List Event) {m m₁ : Mem} {o
   have hv : OfAbiRet L2u (L2u.comps a.unit) (L2u.enums a.unit) m₁ (.composite 0) (some (.agg (List.replicate 4 0))) m₁
       (.agg ((List.replicate 4 0).map .int)) := by rw [ha]; exact .val (.agg rfl)
   refine ⟨fun h => ?_, ?_, hv⟩
-  · have h₁ : (if retInMem L2u.target (L2u.comps a.unit) (.composite 0) then some (.int 64)
+  · have h₁ : (if retInMem L2u.target (L2u.comps a.unit) (L2u.enums a.unit) (.composite 0) then some (.int 64)
         else tyShape L2u.target (L2u.comps a.unit) (L2u.enums a.unit) (.composite 0)) = some (.agg 16) := h.1
     rw [ha] at h₁
     exact absurd h₁ (by decide)
@@ -1527,7 +1539,7 @@ theorem toAbiRet_missing_agg (bs : List (BitVec 8)) (h : bs.length = 16) (m' : M
 
 /-- Byte 1 of a `struct pt` (after `c`) is padding; byte 4 (`x`'s first)
 is not. -/
-theorem pad_at_padding : PadAt T cs2 (.composite 0) 1 ∧ ¬ PadAt T cs2 (.composite 0) 4 := by
+theorem pad_at_padding {es' : Array EnumInfo} : PadAt T cs2 es' (.composite 0) 1 ∧ ¬ PadAt T cs2 es' (.composite 0) 4 := by
   refine ⟨.comp rfl (by decide) (fun mb hmb hc => ?_) (fun mb hmb hc => ?_), fun h => ?_⟩
   · simp [cs2, cs, ptComp] at hmb
     rcases hmb with rfl | rfl | rfl <;> simp [memberCovers] at hc <;> (try have := hc _ rfl) <;> first | omega | exact absurd this (by decide)
@@ -1542,7 +1554,7 @@ theorem pad_at_padding : PadAt T cs2 (.composite 0) 1 ∧ ¬ PadAt T cs2 (.compo
 
 /-- Tail padding after a two-dimensional array member is padding too
 (`layoutSize`). -/
-theorem pad_at_md : PadAt T cs2 (.composite 9) 5 := by
+theorem pad_at_md : PadAt T cs2 #[] (.composite 9) 5 := by
   refine .comp rfl (by show 5 < 8; decide) (fun mb hmb hc => ?_) (fun mb hmb hc => ?_)
   all_goals
     simp [cs2, cs, mdComp] at hmb
@@ -1551,7 +1563,7 @@ theorem pad_at_md : PadAt T cs2 (.composite 9) 5 := by
 
 /-- So is tail padding after a `long double` member, which occupies its
 16 bytes though no rule reads it (`layoutSize`). -/
-theorem pad_at_ldouble : PadAt T cs2 (.composite 10) 17 := by
+theorem pad_at_ldouble : PadAt T cs2 #[] (.composite 10) 17 := by
   refine .comp rfl (by show 17 < 32; decide) (fun mb hmb hc => ?_) (fun mb hmb hc => ?_)
   all_goals
     simp [cs2, cs, ldComp] at hmb
@@ -1560,7 +1572,7 @@ theorem pad_at_ldouble : PadAt T cs2 (.composite 10) 17 := by
 
 /-- Within a `long double` member, the six bytes after its ten value
 bytes (x87 extended) are padding too (`PadAt.flt`). -/
-theorem pad_at_ldouble_tail : PadAt T cs2 (.composite 10) 12 ∧ ¬ PadAt T cs2 (.float .longDouble) 9 := by
+theorem pad_at_ldouble_tail : PadAt T cs2 #[] (.composite 10) 12 ∧ ¬ PadAt T cs2 #[] (.float .longDouble) 9 := by
   refine ⟨.comp rfl (by show 12 < 32; decide) (fun mb hmb hc => ?_) (fun mb hmb hc => ?_), fun h => ?_⟩
   · simp [cs2, cs, ldComp] at hmb
     rcases hmb with rfl | rfl <;> simp [memberCovers] at hc ⊢ <;>
@@ -1574,7 +1586,7 @@ theorem pad_at_ldouble_tail : PadAt T cs2 (.composite 10) 12 ∧ ¬ PadAt T cs2 
 
 /-- A bit-field covers the bytes holding its bits, not its whole storage
 unit: in `struct w { unsigned b : 1; }`, byte 1 is padding, byte 0 is not. -/
-theorem pad_at_bitfield : PadAt T cs2 (.composite 12) 1 ∧ ¬ PadAt T cs2 (.composite 12) 0 := by
+theorem pad_at_bitfield : PadAt T cs2 #[] (.composite 12) 1 ∧ ¬ PadAt T cs2 #[] (.composite 12) 0 := by
   refine ⟨.comp rfl (by show 1 < 4; decide) (fun mb hmb hc => ?_) (fun mb hmb hc => ?_), fun h => ?_⟩
   · simp [cs2, cs, wComp] at hmb; subst hmb; simp [memberCovers, wMb, bf1] at hc
   · simp [cs2, cs, wComp] at hmb; subst hmb; simp [memberCovers, wMb, bf1] at hc
@@ -1599,7 +1611,7 @@ def uwComp : Composite :=
 store of the structure may change them (6.2.6.1p6, `PadStore`): byte 1
 of `struct uw` is padding, unlike byte 0 of `struct w` (`pad_at_bitfield`),
 which a named bit-field's bit is in. -/
-theorem pad_at_unnamed_bitfield : PadAt T (cs2.push uwComp) (.composite 13) 1 := by
+theorem pad_at_unnamed_bitfield : PadAt T (cs2.push uwComp) #[] (.composite 13) 1 := by
   refine .comp rfl (by show 1 < 3; decide) (fun mb hmb hc => ?_) (fun mb hmb hc => ?_)
   all_goals
     have hmb' : mb ∈ uwComp.members.toList := Array.mem_def.1 hmb
@@ -1607,18 +1619,29 @@ theorem pad_at_unnamed_bitfield : PadAt T (cs2.push uwComp) (.composite 13) 1 :=
     rcases hmb' with rfl | rfl | rfl <;> simp [memberCovers] at hc <;>
       first | omega | (have := hc _ rfl; first | omega | exact absurd this (by decide))
 
-/-- A structure with an enumerated member is not laid out (`LaidOut`):
-where its padding is is unknown, so no rule stores it whole (outside the
-domain; the intake refuses enumerated members). -/
-theorem pad_store_enum_out (bs bs' : List AByte) : ¬ PadStore T cs2 (.composite 11) bs bs' := by
+/-- The table entry 0 as an incomplete `enum E`. -/
+def esI : Array EnumInfo := #[{ esE[0]! with enumerators := #[], complete := false }]
+
+/-- A structure with a member of an enumerated type without a size (an
+incomplete entry, `esI`, or no entry, `#[]`) is not laid out
+(`LaidOut`): its padding layout is unknown, so no rule stores it
+whole. -/
+theorem pad_store_enum_incomplete_out (es : Array EnumInfo) (hes : es = #[] ∨ es = esI) (bs bs' : List AByte) :
+    ¬ PadStore T cs2 es (.composite 11) bs bs' := by
   rintro ⟨hl, -⟩
   cases hl with
   | comp hd hs _ =>
     rw [show cs2[11]? = some eComp from rfl] at hd; cases hd
     have := hs { name := some "e", type := .mk (.enum 0) {} none, offset := 0, align := 4 } (by simp [eComp]) rfl
       (fun _ h => by cases h)
-    exact absurd this (by decide)
+    rcases hes with rfl | rfl <;> exact absurd this (by decide)
   | leaf h _ => exact h 11 rfl
+
+/-- A member of a complete enumerated type has its compatible type's
+storage (`layoutSize`, C17 6.7.2.2p4): `enum E { A }`, compatible with
+`unsigned int`, takes four bytes, so `LaidOut`'s size condition holds
+for `struct e`'s member `e`. -/
+theorem layoutSize_enum_member : layoutSize T cs2 esE (.enum 0) = some 4 := by decide
 
 def bsU : List AByte := [.int 7, .undef] ++ List.replicate 14 (.int 7)
 
@@ -1626,7 +1649,7 @@ def bsF : List AByte := [.int 7, .frag (.blk 0 0 .whole) 0] ++ List.replicate 14
 
 /-- Nor is a pointer fragment in padding: a kept padding byte must be an
 integer byte (`PadStore`), and a fragment is not one. -/
-theorem pad_store_no_frag : ¬ PadStore T cs2 (.composite 0) bsF bsF := by
+theorem pad_store_no_frag : ¬ PadStore T cs2 #[] (.composite 0) bsF bsF := by
   rintro ⟨_, _, h⟩
   rcases h 1 _ _ rfl rfl with ⟨-, h⟩ | ⟨-, v, h⟩
   · obtain ⟨v, hv⟩ := h pad_at_padding.1; cases hv
@@ -1635,7 +1658,7 @@ theorem pad_store_no_frag : ¬ PadStore T cs2 (.composite 0) bsF bsF := by
 /-- Any byte `x` at the padding byte 1 of a `struct pt` may be stored as
 0, the other bytes as they are. -/
 theorem padStore_byte1 (x : AByte) :
-    PadStore T cs2 (.composite 0) ([.int 7, x] ++ List.replicate 14 (.int 7))
+    PadStore T cs2 #[] (.composite 0) ([.int 7, x] ++ List.replicate 14 (.int 7))
       ([.int 7, .int 0] ++ List.replicate 14 (.int 7)) := by
   refine ⟨laidOut_flat rfl rfl, rfl, fun i b b' h1 h2 => ?_⟩
   by_cases hi : i = 1
@@ -1656,7 +1679,7 @@ theorem padStore_byte1 (x : AByte) :
 /-- A copy's indeterminate padding byte is not stored as such: it takes
 an unspecified (readable) value (C17 6.2.6.1p6). -/
 theorem pad_store_fills :
-    ¬ PadStore T cs2 (.composite 0) bsU bsU ∧ PadStore T cs2 (.composite 0) bsU ([.int 7, .int 0] ++ List.replicate 14 (.int 7)) := by
+    ¬ PadStore T cs2 #[] (.composite 0) bsU bsU ∧ PadStore T cs2 #[] (.composite 0) bsU ([.int 7, .int 0] ++ List.replicate 14 (.int 7)) := by
   refine ⟨fun ⟨_, _, h⟩ => ?_, padStore_byte1 _⟩
   rcases h 1 .undef .undef rfl rfl with ⟨-, h⟩ | ⟨-, v, h⟩
   · obtain ⟨v, hv⟩ := h pad_at_padding.1; cases hv
@@ -1696,15 +1719,15 @@ def allocBlk (n al : Nat) (k : BlockKind) (ty : DeclTy) : Block :=
 /-- A `struct pt` parameter: its 16-byte object, block 0, holds the
 bytes the argument's store writes (`PadStore`). -/
 theorem bind_agg_param (a' : Act) (m' : Mem) (bs : List BlockId) (h : BindParams L X.act Mem.empty [ptParam] [.agg ones] a' m' bs) :
-    bs = [0] ∧ ∃ ws, PadStore T cs2 ptTy.ty ones ws ∧
+    bs = [0] ∧ ∃ ws, PadStore T cs2 #[] ptTy.ty ones ws ∧
       m'.blocks 0 = some (Mem.setBytes (allocBlk 16 8 (.object true) (L.declTy X.act.unit ptTy)) 0 ws) := by
   cases h with
   | cons _ hacc =>
-    have e : accessOf L.target ptParam.var.type = none := rfl
+    have e : ∀ es, accessOf L.target es ptParam.var.type = none := fun _ => rfl
     rw [e] at hacc; cases hacc
   | consFlt _ _ _ _ hty => cases hty
   | consAgg _ _ hn _ _ hps hi hrest =>
-    have e : objSize L.target (L.comps X.act.unit) ptParam.var.type.ty = some 16 := rfl
+    have e : objSize L.target (L.comps X.act.unit) (L.enums X.act.unit) ptParam.var.type.ty = some 16 := rfl
     rw [e] at hn; cases hn
     cases hrest
     cases hi with
@@ -1742,7 +1765,7 @@ theorem bind_vol_member_param (a' : Act) (m' : Mem) (bs : List BlockId) :
   intro h
   cases h with
   | cons _ hacc =>
-    have e : accessOf L.target vsParam.var.type = none := rfl
+    have e : ∀ es, accessOf L.target es vsParam.var.type = none := fun _ => rfl
     rw [e] at hacc; cases hacc
   | consFlt _ _ _ _ hty => cases hty
   | consAgg _ hv =>
@@ -1816,7 +1839,7 @@ theorem toAbi_agg_unit1 (m : Mem) :
   | cons h _ =>
     cases h with
     | agg hn hps _ hb =>
-      have e : objSize L2u.target (L2u.comps 0) (.composite 0) = some 16 := rfl
+      have e : objSize L2u.target (L2u.comps 0) (L2u.enums 0) (.composite 0) = some 16 := rfl
       rw [e] at hn
       have h1 := abiBytes_length hb
       have h2 := hps.2.1
@@ -1834,11 +1857,11 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
     (hx : ExtCallOK L2u E m a.unit sym fty (args.toList.map (·.ty.ty)) [.agg zeros4] h t knr)
     (hr : noAbiTy L2u.target fty.ret.ty = false) (hpar : t.params.length = 1)
     (hpre : (E.contract sym).pre .c17 (Event.eraseLog (m₃.histView log))
-      (m₃.argViewsAt L2u.target (L2u.comps 1) [.composite 0] [.agg zeros4]) m₃.sharedView)
+      (m₃.argViewsAt L2u.target (L2u.comps 1) (L2u.enums 1) [.composite 0] [.agg zeros4]) m₃.sharedView)
     (hcl : m.ExposeClosure [.agg zeros4] m₂) (hrs : m₂.RevealShared m₃)
-    (hrm : retInMem L2u.target (L2u.comps a.unit) fty.ret.ty = false) :
+    (hrm : retInMem L2u.target (L2u.comps a.unit) (L2u.enums a.unit) fty.ret.ty = false) :
     CallStep L2u E log e c k a stk m (some (.extCall sym [.agg (List.replicate 4 0)] 0))
-      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView) :=
+      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₃.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), [.agg zeros4]⟩).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) (by rw [ha, hargs]; exact hpre)
     (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl hrs hrm
 
@@ -1860,16 +1883,19 @@ theorem retOut_agg_step (E : EnvSpec) (log : List Event) {k : Cont} {a : Act} {s
 
 def eTy : QualType := .mk (.composite 11) {} none
 
-/-- A whole assignment of a structure with an enumerated member is no
-node on structure values (`AggNodeIn`), so `Step.exprAggUB` does not make
-it undefined (unless its value is the missing value of a call,
-`assign_enum_missing_wrong`); nor do the call, callback, initialisation
-and return rules (`AggsLaidOut`): it is outside the domain. -/
-theorem enum_struct_out (r : Ast.Expr) (bs : List AByte) :
-    ¬ AggNodeIn T cs2 (.assign (lv eTy) r) eTy [.loc (.blk 0 0 .whole) [], .val (.agg bs) []] ∧
-      ¬ AggsLaidOut T cs2 [eTy.ty] := by
-  have hno : ¬ LaidOut T cs2 (.composite 11) := fun hl => by
-    exact pad_store_enum_out [] [] ⟨hl, rfl, fun _ _ _ h => by simp at h⟩
+/-- A whole assignment of a structure with a member of an enumerated type
+without a size (an incomplete table entry, or none:
+`pad_store_enum_incomplete_out`) is no node on structure values
+(`AggNodeIn`), so
+`Step.exprAggUB` does not make it undefined (unless its value is the
+missing value of a call, `assign_enum_missing_wrong`); nor do the call,
+callback, initialisation and return rules (`AggsLaidOut`): it is outside
+the domain. -/
+theorem enum_struct_out (es : Array EnumInfo) (hes : es = #[] ∨ es = esI) (r : Ast.Expr) (bs : List AByte) :
+    ¬ AggNodeIn T cs2 es (.assign (lv eTy) r) eTy [.loc (.blk 0 0 .whole) [], .val (.agg bs) []] ∧
+      ¬ AggsLaidOut T cs2 es [eTy.ty] := by
+  have hno : ¬ LaidOut T cs2 es (.composite 11) := fun hl => by
+    exact pad_store_enum_incomplete_out es hes [] [] ⟨hl, rfl, fun _ _ _ h => by simp at h⟩
   refine ⟨fun h => ?_, fun h => hno (h _ (List.mem_singleton_self _) 11 rfl)⟩
   rcases h.2.2 with ⟨-, -, hl⟩ | ⟨_, hm⟩
   · exact hno hl
@@ -2174,7 +2200,7 @@ theorem init_vol_inner_waits (E : EnvSpec) (log : List Event) (k : Cont) (stk : 
   intro hs
   cases h with
   | initStore hsub =>
-    have e : subobject Lo.target (Lo.comps X.act.unit) o2Ty [.member 13 0] = some (0, vintTy) := rfl
+    have e : subobject Lo.target (Lo.comps X.act.unit) (Lo.enums X.act.unit) o2Ty [.member 13 0] = some (0, vintTy) := rfl
     rw [e] at hsub; cases hsub; simp at hs
   | _ => cases hs
 
@@ -2252,7 +2278,7 @@ theorem init_enum_missing_wrong (E : EnvSpec) (log : List Event) (k : Cont) (stk
 
 /-- So is the assignment `x = f()` (`AggNodeIn`, `Step.exprAggUB`). -/
 theorem assign_enum_missing_node (r : Ast.Expr) :
-    AggNodeIn T cs2 (.assign (lv eTy) r) eTy [.loc (.blk 0 0 .whole) [], .val .void []] :=
+    AggNodeIn T cs2 #[] (.assign (lv eTy) r) eTy [.loc (.blk 0 0 .whole) [], .val .void []] :=
   ⟨⟨11, rfl⟩, rfl, .inr ⟨[], by simp⟩⟩
 
 /-- The block of `const struct vs s` (4 bytes, `v` volatile). -/
@@ -2268,13 +2294,13 @@ theorem init_vol_missing_wrong (E : EnvSpec) (log : List Event) (k : Cont) (stk 
 
 /-- So is the assignment `s = f()` (`AggNodeIn`, `Step.exprAggUB`). -/
 theorem assign_vol_missing_node (r : Ast.Expr) :
-    AggNodeIn T cs2 (.assign (lv vsTy) r) vsTy [.loc (.blk 0 0 .whole) [], .val .void []] :=
+    AggNodeIn T cs2 #[] (.assign (lv vsTy) r) vsTy [.loc (.blk 0 0 .whole) [], .val .void []] :=
   ⟨⟨6, rfl⟩, rfl, .inr ⟨[], by simp⟩⟩
 
 /-- But not the assignment of a value to it: no node on structure values
 (it would write the volatile member), outside the domain. -/
 theorem assign_vol_value_out (r : Ast.Expr) (bs : List AByte) :
-    ¬ AggNodeIn T cs2 (.assign (lv vsTy) r) vsTy [.loc (.blk 0 0 .whole) [], .val (.agg bs) []] := by
+    ¬ AggNodeIn T cs2 #[] (.assign (lv vsTy) r) vsTy [.loc (.blk 0 0 .whole) [], .val (.agg bs) []] := by
   rintro ⟨-, -, ⟨-, hv, -⟩ | ⟨_, hm⟩⟩
   · exact hv (.member (c := 6) (i := 0) (mb := { name := some "v", type := vintTy, offset := 0, align := 4 }) rfl rfl
       (.here rfl) (.inl rfl))
@@ -2416,9 +2442,9 @@ theorem echo_body (E : EnvSpec) (log : List Event) (F : Frame) (stk : List Frame
     (fun _ _ ⟨_, hx, _⟩ => by cases hx))
   · show ¬ VolIn (Lh.comps a'.unit) ptTy
     rw [hc]; exact pt_novol
-  · show objSize T (Lh.comps a'.unit) ptTy.ty = some 16
+  · show objSize T (Lh.comps a'.unit) (Lh.enums a'.unit) ptTy.ty = some 16
     rw [hc]; rfl
-  · show objAlign T (Lh.comps a'.unit) ptTy.ty = some 8
+  · show objAlign T (Lh.comps a'.unit) (Lh.enums a'.unit) ptTy.ty = some 8
     rw [hc]; rfl
 
 /-- And the caller's `h(t).x` reads `x` (offset 4) from those bytes

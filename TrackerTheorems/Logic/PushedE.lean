@@ -11,9 +11,9 @@ import TrackerTheorems.Logic.Frame
 pushed (the parameters, then a block's locals); stores to the pushed
 blocks keep it (`Pushed.store`), and so does a declaration with no
 initialiser that resets one (`Pushed.resetOf`). A body that calls the
-environment also binds the definitions of the functions it calls
-(`Mem.bindExt`): `PushedE m M k` is `Pushed` with the definitions bound
-set aside, as `KeepsE` is `Keeps` (`PushedE.bindExt`). At the return the
+environment also records its calls of the environment's functions
+(`Mem.recordExt`): `PushedE m M k` is `Pushed` with the record of the
+calls set aside, as `KeepsE` is `Keeps` (`PushedE.recordExt`). At the return the
 frame's blocks die and the caller's memory is kept (`KeepsE.frame`), and
 so it is if the body made calls since its last store to the frame,
 those calls together keeping its memory (`KeepsE M M₂`,
@@ -25,13 +25,13 @@ namespace VerifiedCC.Logic
 open VerifiedCC.C
 
 /-- Frees keep the definitions bound. -/
-theorem extDefs_freeAll : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extDefs = m.extDefs
+theorem extCalls_freeAll : ∀ (m : Mem) (bs : List BlockId), (m.freeAll bs).extCalls = m.extCalls
   | _, [] => rfl
   | m, b :: bs => by
     simp only [Mem.freeAll]
     split
-    · rw [extDefs_freeAll]; rfl
-    · exact extDefs_freeAll m bs
+    · rw [extCalls_freeAll]; rfl
+    · exact extCalls_freeAll m bs
 
 /-- An update of a pushed block that keeps its sharing, exposure and
 lifetime. -/
@@ -67,7 +67,7 @@ theorem Pushed.resetOf {m M M' : Mem} {k : Nat} (h : Pushed m M k) {b : BlockId}
 
 /-- **The memory `M` is `m` with `k` blocks pushed**, the definitions
 the calls of the environment bind aside (module documentation). -/
-def PushedE (m M : Mem) (k : Nat) : Prop := Pushed m { M with extDefs := m.extDefs } k
+def PushedE (m M : Mem) (k : Nat) : Prop := Pushed m { M with extCalls := m.extCalls } k
 
 namespace PushedE
 
@@ -76,13 +76,13 @@ variable {m M : Mem} {k : Nat}
 theorem of_pushed (h : Pushed m M k) : PushedE m M k := by
   unfold PushedE; rw [← h.ext]; exact h
 
-theorem bindExt (h : PushedE m M k) (sym : String) (hh : Nat) (t : LeanCFrontend.Ast.FunType) (knr : Bool) :
-    PushedE m (M.bindExt sym hh t knr) k := h
+theorem recordExt (h : PushedE m M k) (sym : String) (hh : Nat) (c : VerifiedCC.C.ExtCall) :
+    PushedE m (M.recordExt sym hh c) k := h
 
 theorem store (h : PushedE m M k) {b : BlockId} (hb : m.next ≤ b) (n : Nat) (v : Int) :
     PushedE m (storeMem M b n v) k := by
   unfold PushedE at h ⊢
-  have e : storeMem { M with extDefs := m.extDefs } b n v = { storeMem M b n v with extDefs := m.extDefs } := by
+  have e : storeMem { M with extCalls := m.extCalls } b n v = { storeMem M b n v with extCalls := m.extCalls } := by
     unfold storeMem
     cases M.blocks b <;> simp [Mem.update]
   have := Pushed.store h hb n v
@@ -109,11 +109,11 @@ the definitions bound (`KeepsE`). -/
 theorem KeepsE.frame {m E M : Mem} {k j : Nat} (hf : Mem.Fresh m) (hfE : Mem.Fresh E) (hp : Pushed m E k)
     (hl : PushedE E M j) (hfM : Mem.Fresh M) :
     KeepsE m ((M.freeAll (List.range' E.next j)).freeAll (List.range' m.next k)) := by
-  have hl' : Pushed E { M with extDefs := m.extDefs } j := by
+  have hl' : Pushed E { M with extCalls := m.extCalls } j := by
     have := hl; unfold PushedE at this; rwa [hp.ext] at this
-  have hk := Keeps.frame hf hfE hp hl' (Keeps.refl (m := { M with extDefs := m.extDefs }) hfM)
+  have hk := Keeps.frame hf hfE hp hl' (Keeps.refl (m := { M with extCalls := m.extCalls }) hfM)
   unfold KeepsE
-  rwa [freeAll_setExt m.extDefs M, freeAll_setExt m.extDefs (M.freeAll _)] at hk
+  rwa [freeAll_setExt m.extCalls M, freeAll_setExt m.extCalls (M.freeAll _)] at hk
 
 /-- **A call's frame dies at its return**, its body having made calls
 since its last store to the frame: the caller's memory `m` with the
@@ -123,7 +123,7 @@ itself, say); the parameters die, and the caller's memory is kept but
 for the definitions bound. -/
 theorem KeepsE.frame_keeps {m M M₂ : Mem} {k : Nat} (hf : Mem.Fresh m) (hp : PushedE m M k) (hk : KeepsE M M₂) :
     KeepsE m (M₂.freeAll (List.range' m.next k)) := by
-  have h := Keeps.frame (k := 0) hf hf (Pushed.refl m) hp (Keeps.setExt hk m.extDefs)
+  have h := Keeps.frame (k := 0) hf hf (Pushed.refl m) hp (Keeps.setExt hk m.extCalls)
   unfold KeepsE
   rw [← freeAll_setExt]
   exact h

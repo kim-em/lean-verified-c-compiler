@@ -155,8 +155,9 @@ example {G : Cfg.Ctx} {rt : Option Sty} {X : SCtx} (hT : X.E.T = Target.x86_64_l
 def cDblTy : Ast.QualType := .mk (.float .double) { const := true } none
 
 /-- `volatile double`, refused as an initialised subobject by
-`Typed.initStep` (`sliceQuals` excludes `volatile`, #1004), though the
-lowering stores to it. -/
+`Typed.initStep` (`sliceQuals` excludes `volatile`, #1004); the
+lowering refuses its initialisation too (`initI`: a volatile floating
+access is outside `volOk`). -/
 def vDblTy : Ast.QualType := .mk (.float .double) { volatile := true } none
 
 /-- The match's guard, `initTy`, independently of the scalar lowering: at
@@ -226,7 +227,7 @@ example {us : List Lc.Unit} {X : SCtx} {e c k a dst code B a'} :
 (`MidHAt … true`, as the floating ones are), is a `MidMAt true` match:
 the redex at the top, its own code, then the full expression's use. -/
 example {us : List Lc.Unit} {X : SCtx} {h : C.RExpr} {c k m mL B a'} {ρ₀ n₀ cs r₀ n₀'}
-    (hh : MidHAt (a'.ctx us) ρ₀ m true h n₀ a'.temps mL cs r₀ n₀')
+    (hh : MidHAt (a'.ctx us) ρ₀ m X.E.P.enums true h n₀ a'.temps mL cs r₀ n₀')
     (hf : FullRAt true (a'.ctx us) a'.fn.sig.ret X c k r₀ n₀' [] B) :
     MidMAt true us X h c k m mL (cs ++ []) B a' :=
   ⟨n₀, cs ++ [], r₀, n₀', [], ⟨fun x => x, h, ρ₀, n₀, cs, r₀, n₀', [], CStep.IsCtx.id, rfl, rfl, hh,

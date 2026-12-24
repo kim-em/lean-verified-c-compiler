@@ -59,7 +59,7 @@ definition. -/
 def ObjsPos (ps : List Program) [Profiles ps] : Prop :=
   ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
-      C.objSize Target.x86_64_linux ((srcL ps).comps u) v.type.ty = some n → 0 < n
+      C.objSize Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) v.type.ty = some n → 0 < n
 
 /-- The setting of `Lower.correct`, at the flag `fl` of the lowering
 and the flag `vo` of volatile lvalues: the units `ps` lower to `us`, each
@@ -121,11 +121,11 @@ inductive StartAt (fl : Bool) (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont �
   /-- The first remaining initialiser of an automatic object, in slot
   `s` of block `b` (`C.Step.initStore` of the first step). -/
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
-      C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → styOf? X.E.T sty.ty fl = some t →
-      C.alignOf X.E.T sty.ty = some al → LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
+      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → styOf? X.E.T sty.ty fl = some t →
+      C.alignOf X.E.T X.E.P.enums sty.ty = some al → LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
       LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy fl sty = true →
       StartAt fl G X e (.init b off sty) (.initRest b ty rest k)
-        (code ++ co ++ [.instr (.init addr v al)] ++ sts.flatMap flatS ++ L) B
+        (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)] ++ sts.flatMap flatS ++ L) B
   /-- The controlling expression of `switch` (`C.Step.switchS`), of
   integer result `x`. -/
   | switchCond {X e body k n code w sg x n₁ b n₂ L B} : LowRAt X.E fl e n code (some ⟨.int w sg, x⟩) n₁ →
@@ -215,7 +215,7 @@ def ArgFits : Sty → C.Val → Prop
 /-- **A call ready to be made.** At the instruction `call dst f sig args`
 of the lowered code (in continuation `K`, activation `a'`), C, at the
 full expression `e`, silently goes wrong, or catches up, to a memory
-equal to the target's but for `extDefs`, to `e₁` whose redex is the call's node: its operands are
+equal to the target's but for `extCalls`, to `e₁` whose redex is the call's node: its operands are
 values, the callee's that of `f`, the arguments' those of `args` (of
 their lowered types: `AbiTyR`, `ArgFits`); it is the only call node at
 an evaluable position of `e₁` with evaluated operands (so a call C can

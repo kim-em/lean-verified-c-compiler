@@ -96,10 +96,10 @@ inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSit
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
       abis.length = vs.length → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
-      retInMem L.target (L.comps a.unit) fty.ret.ty = false →
+      retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false →
       ExtCallAt L E (.expr e c k a stk m, log) ⟨a.unit, a, sym, fty, args.toList, args.toList.map (·.ty.ty), vs, m₃, log⟩
   | mem {e c k a stk m fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt m₄ r₀ m₅ log} :
       ¬ ExprConflict e → e.rmwOpen = false →
@@ -109,11 +109,11 @@ inductive ExtCallAt (L : Linked) (E : EnvSpec) : State × List Event → CallSit
       ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →
       ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis →
       abis.length = vs.length → m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
-      retInMem L.target (L.comps a.unit) fty.ret.ty = true →
-      objSize L.target (L.comps a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) fty.ret.ty = some al →
+      retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = true →
+      objSize L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some n → objAlign L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = some al →
       m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt) →
       ToAbi L.target (L.comps a.unit) (L.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀ →
       m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅ →

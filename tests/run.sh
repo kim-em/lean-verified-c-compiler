@@ -4414,6 +4414,28 @@ for f in "$root"/tests/intake/accept/*.c; do
   "$cc" -c "$f" -o "$o/lean.o" && gcc "$o/lean.o" "${env[@]}" -o "$o/lean-run" \
     && run_as_gcc "accept $n: compiled by lean-cc (-c), linked by gcc with the C library, runs as gcc's" "$o/lean-run" \
     || fail "accept $n: lean-cc -c and gcc link"
+  # ext-bind-unproto-arg.c declares only `int ext_klen();` and calls it
+  # through a pointer with an argument, so ext_klen's arity must come from
+  # the foreign metadata (issue #1437, as tests/separate-link/foreign-unproto):
+  # lean-cc's own links, which take none, refuse it, and the image check of
+  # gcc's link of lean-cc's object takes the truthful --foreign=ext_klen:1.
+  if [ "$n" = ext-bind-unproto-arg ]; then
+    if "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err"; then
+      fail "accept $n: lean-cc's link with the C library must refuse ext_klen, which has no contract"
+    elif has -F 'LinkError.noArity "ext_klen"' < "$o/dyn.err"; then
+      pass "accept $n: lean-cc's link with the C library refuses ext_klen for want of a contract"
+    else fail "accept $n: link with the C library: wrong refusal: $(head -3 "$o/dyn.err")"; fi
+    if "$cc" -nostdlib -fvcc-require-image-check "$f" "${env[@]}" "$out/putchar.o" -o "$o/free" 2>"$o/free.err"; then
+      fail "accept $n: lean-cc's freestanding link must refuse ext_klen, which has no contract"
+    elif has -F 'LinkError.noArity "ext_klen"' < "$o/free.err"; then
+      pass "accept $n: lean-cc's freestanding link refuses ext_klen for want of a contract"
+    else fail "accept $n: freestanding link: wrong refusal: $(head -3 "$o/free.err")"; fi
+    if gcc -Wl,-z,now "$o/lean.o" "${env[@]}" -o "$o/now" 2>"$o/now.err" \
+       && "$cc" --check-image="$o/now" --c-unit="$f" --foreign=ext_klen:1 2>>"$o/now.err"; then
+      run_as_gcc "accept $n: gcc's link of lean-cc's object, the image checked with --foreign=ext_klen:1, runs as gcc's" "$o/now"
+    else fail "accept $n: the image check with --foreign=ext_klen:1: $(head -3 "$o/now.err")"; fi
+    continue
+  fi
   "$cc" -fvcc-require-image-check "$f" "${env[@]}" -o "$o/dyn" 2>"$o/dyn.err" \
     && run_as_gcc "accept $n: lean-cc link with the C library, the image checked, runs as gcc's" "$o/dyn" \
     || fail "accept $n: link with the C library: $(head -3 "$o/dyn.err")"
@@ -6008,17 +6030,38 @@ if gcc -std=c17 -w "$root/tests/intake/reject/fnptr-twin-tag.c" "$root/tests/int
    && got=$("$tt/gcc-run") && [ "$got" = ok ]; then
   pass "intake: fnptr-twin-tag.c's call through the cast, linked by GCC with its foreign unit, prints ok and exits 0"
 else fail "intake: fnptr-twin-tag.c with its foreign unit: $(head -3 "$tt/err")"; fi
+# The twin refusals of #1404's fixtures at their sites, each fixture's one
+# refusal, so that a misplaced twin diagnostic fails (docs/C-SEMANTICS.md,
+# the home of an external definition).
+rt="$out/twin-sites"; mkdir -p "$rt"
+for c in "ext-bind-twin-unit:20" "fnptr-twin-packed:15"; do
+  IFS=: read -r f ln <<< "$c"
+  e="$rt/$f.err"
+  if "$cc" -c "$root/tests/intake/reject/$f.c" -o "$rt/$f.o" 2>"$e"; then
+    fail "intake: $f.c must be refused (slice.fnptr-twin)"
+  elif [ "$(grep -c -- ': error: ' "$e")" = 1 ] && grep -F -- ": error: " "$e" | grep -F -- "$f.c:$ln:" \
+       | grep -F -- "whose function type names" | has -F -- "[slice.fnptr-twin]"; then
+    pass "intake: $f.c is refused once, at line $ln, [slice.fnptr-twin]"
+  else fail "intake: $f.c: expected one [slice.fnptr-twin] refusal at line $ln; $(head -3 "$e")"; fi
+done
 # Twins in two units (fn-ptr F3b-ii; Driver.CLinkCheck.twinUnitsOK):
 # tests/link-units/twin-get.c's `struct S` and twin-call.c's, with a
 # foreign `f` taking an incomplete `struct S` (twin-foreign.c), and
 # twin-flex-get.c's and twin-flex-call.c's untagged structures of sizes 4
-# and 12. Each pair is refused by the link check at the conversion in its
+# and 12, and the struct case of #1404, ext-bind-twin-a.c's first direct
+# call of f with its struct S and ext-bind-twin-b.c's later call through
+# a cast naming its other struct S (docs/C-SEMANTICS.md, the home of an
+# external definition), and
+# twin-packed-get.c's untagged structure against twin-packed-call.c's
+# `__attribute__((packed))` copy, twins without offsets since #1404. Each pair is refused by the link check at the conversion in its
 # first unit; GCC's build of each prints 41 and exits 0. The control,
 # twin-plain-a.c and twin-plain-b.c, has the tagged twins and no function
 # type naming them, and links.
 lu="$root/tests/link-units"; tx="$out/twin-link"; mkdir -p "$tx"
 gcc -fPIE -c "$lu/twin-foreign.c" -o "$tx/foreign.o"
-for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:"; do
+for t in "twin-get twin-call foreign.o:twin-get.c:10:" "twin-flex-get twin-flex-call :twin-flex-get.c:10:" \
+         "ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:" \
+         "twin-packed-get twin-packed-call :twin-packed-get.c:10:"; do
   read -r ua ub uf <<< "${t%%:*}"; pos=${t#*:}
   extra=(); gsrc=("$lu/$ua.c" "$lu/$ub.c")
   if [ -n "$uf" ]; then extra=("$tx/$uf"); gsrc+=("$lu/twin-foreign.c"); fi

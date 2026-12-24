@@ -646,6 +646,29 @@ inductive VRel (ta : TA) (m : Mem) : List Val → List FVal → Prop
   | nil : VRel ta m [] []
   | cons {sv fv svs vs} : TRel ta m fv.1 sv fv.2 → VRel ta m svs vs → VRel ta m (sv :: svs) (fv :: vs)
 
+theorem VRel.drop {ta : TA} {m : Mem} : ∀ (n : Nat) {svs : List Val} {vs : List FVal}, VRel ta m svs vs →
+    VRel ta m (svs.drop n) (vs.drop n)
+  | 0, _, _, h => h
+  | _ + 1, _, _, .nil => .nil
+  | n + 1, _, _, .cons _ h => VRel.drop n h
+
+/-- Related arguments, at the parameters' types (`Func.paramTys`), give
+related temporaries at the entry (`Cfg.Temps.start`, `FTemps.start`). -/
+theorem VRel.start {ta : TA} {m : Mem} {svs : List Val} {vs : List FVal} (h : VRel ta m svs vs)
+    (r : Option ATemp) {rest : List Sty} (hty : vs.map (·.1) = resTys r ++ rest) :
+    TempsRel ta m (Cfg.Temps.start r svs) (FTemps.start r vs) := by
+  refine tempsRel_start fun x v vs' hr hv => ?_
+  subst hr hv
+  cases vs with
+  | nil => cases h
+  | cons fv ws =>
+    obtain ⟨t, w⟩ := fv
+    cases h with
+    | cons hv' _ =>
+      simp only [List.map_cons, resTys_some, List.cons_append, List.cons.injEq] at hty
+      obtain ⟨rfl, -⟩ := hty
+      exact ⟨w, ws, rfl, hv'⟩
+
 theorem VRel.ext {ta ta' : TA} {m m' : Mem} (h : MemExt ta ta' m m') :
     ∀ {svs vs}, VRel ta m svs vs → VRel ta' m' svs vs
   | _, _, .nil => .nil
@@ -1197,7 +1220,7 @@ holds of arguments of the parameters' shapes: the block semantics' callee
 there, if any, is the same function. -/
 theorem callInShape_found (hwf : FL.WF gs) (hn : FuncSymsUnique gs) {ta : TA} {m : Mem} {f : FMem}
     (hI : MemInv ta m f) (hfun : FunInv (genvOf gs) gs FL ta m) {fa u : Nat} {fn : Func}
-    {args : List AbiVal} (hf : findByAddr gs FL fa = some (u, fn)) (hfit : ArgsFit (fn.params.map (·.2)) args) :
+    {args : List AbiVal} (hf : findByAddr gs FL fa = some (u, fn)) (hfit : ArgsFit fn.paramTys args) :
     CallInShape gs m fa args := by
   by_cases hex : ∃ u' fn', CallInTarget gs m fa u' fn'
   · obtain ⟨u', fn', hct⟩ := hex
@@ -1616,7 +1639,7 @@ theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : Live
     {fvs : List FVal}
     (hn : FuncSymsUnique gs) (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m) log)
     (hfind : findByAddr gs FL fname = some (u, fn))
-    (hR : EnvResp gs FL fstk sp f H ops f₁) (hargs : ofAbiList (fn.params.map (·.2)) args = some fvs)
+    (hR : EnvResp gs FL fstk sp f H ops f₁) (hargs : ofAbiList fn.paramTys args = some fvs)
     (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops lo top)) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops lo top)) .fault := by
   have hfit := argsFit_of_ofAbiList hargs
@@ -1631,7 +1654,7 @@ theorem callInFault_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : Live
     Classical.byContradiction fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inr (.inl ⟨u, fn, hct, h⟩))⟩)
   have hbr : ¬ m₁.EnvMeets lo top := fun h => hv (.inr ⟨m₁, hops, hsh, .inr (.inr (.inr h))⟩)
   obtain ⟨eb, heb, -⟩ := (funcOk_of hok (callInTarget_spec hmi₁ hfn₁ hct).1).entry
-  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn u (fun _ => none) m₂ fn.params vs σ m₃ bs
+  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn u (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ m₃ bs
   · obtain ⟨σ, m₃, bs, hB⟩ := hB
     exact .inr ⟨_, .inr (.inl rfl), plus1 (.callIn hc hct hops hoal hB heb hbr)⟩
   · exact .inr ⟨_, .inr (.inl rfl), plus1 (.callInUB hc hct hops hoal hB hbr)⟩
@@ -1659,12 +1682,12 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     {fl : FrameLayout} {f' : FMem} {blk : Cfg.Block} {H : Heap} {log : List Event}
     (hI : Inv gs E FL m₀ ta (.wait fstk f sp H) (.wait stk m) log) (hni : NotInternal fstk)
     (hfind : findByAddr gs FL fname = some (u, fn)) (hR : EnvResp gs FL fstk sp f H ops f₁)
-    (hargs : ofAbiList (fn.params.map (·.2)) args = some vs) (hsp : EnvSP FL fstk sp sp')
+    (hargs : ofAbiList fn.paramTys args = some vs) (hsp : EnvSP FL fstk sp sp')
     (hfr : FL.frame (symOfRef u fn.name) = some fl) (hlo : FL.stackLo + fl.size ≤ sp')
-    (hbp : bindParams (slotAddrAt fl sp') f₁ fn.params vs = some f') (hblk : fn.blocks.lookup fn.entry = some blk)
+    (hbp : bindParams (slotAddrAt fl sp') f₁ fn.params (fn.slotArgs vs) = some f') (hblk : fn.blocks.lookup fn.entry = some blk)
     (hv : ¬ EnvViolation gs E log stk m (.callIn fname args ops FL.stackLo sp')) :
     StepGoal gs E FL m₀ (.wait stk m) log (some (.callIn fname args ops FL.stackLo sp'))
-      (.run ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, [], 0⟩ blk.body blk.term fstk f') := by
+      (.run ⟨u, fn, fl, sp', sp, FTemps.start fn.resParam vs, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, [], 0⟩ blk.body blk.term fstk f') := by
   have hfit := argsFit_of_ofAbiList hargs
   rcases resp_of_inv hwf hA hlu hI hR with hb | ⟨ta₁, m₁, hops, hI₁, hsym₁, hsr₁, hfi₁, hown₁, hfn₁, -, hp₁, hmap₁, hH₁⟩
   · exact absurd (.inl ⟨callInShape_found hwf hn hI.rel.1 hI.fn hfind hfit, hb⟩) hv
@@ -1678,8 +1701,9 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
   obtain ⟨h1, h2⟩ := callInTarget_find hwf hn hI₁ hfn₁ hct hfind
   rw [h1, h2] at hct
   obtain ⟨hmem, -⟩ := findByAddr_spec hfind
-  obtain ⟨m₂, svs, hoal, hb₂, hI₂, -, hvr⟩ := ofAbiList_sim (ts := fn.abiParams) hI₁ (by rw [Cfg.Func.abiParams_ty]; exact hargs)
-  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn u (fun _ => none) m₂ fn.params svs σ m₃ bs
+  obtain ⟨m₂, svs, hoal, hb₂, hI₂, hty, hvr⟩ := ofAbiList_sim (ts := fn.abiParams) hI₁ (by rw [Cfg.Func.abiParams_ty]; exact hargs)
+  rw [Cfg.Func.abiParams_ty] at hty
+  by_cases hB : ∃ σ m₃ bs, Cfg.BindParams fn u (fun _ => none) m₂ fn.params (fn.slotArgs svs) σ m₃ bs
   case neg =>
     refine .inr ⟨_, .inl ?_, plus1 (.callInUB hc hct hops hoal hB hbr)⟩
     exact ⟨_, .refl _, .inl trivial⟩
@@ -1706,9 +1730,9 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     · have := env_above hI₁ hH₁ hbr hb hal how hta hlo' hpos; omega
   obtain ⟨ta₃, hI₃, he₃, hk₃, hmap₃, hσ₃, -, hnew, -, hnd, hns, hσo⟩ :=
     bindParams_sim hflwf hposd hlo hsp.1 (by omega) hwf.top.2.2 hlo16 hB hI₂ hmap₁ hfok.paramsNodup hcl
-      (fun _ _ h => by cases h) hvr hbp
+      (fun _ _ h => by cases h) (hvr.drop _) hbp
   have hs : Step instrSem gs E log (.wait stk m) (some (.callIn fname args ops FL.stackLo sp'))
-      (.run blk.body blk.term (Act.start u fn σ bs) (recordEv stk (.callIn fname args ops FL.stackLo sp')) m₃) :=
+      (.run blk.body blk.term (Act.start u fn σ bs svs) (recordEv stk (.callIn fname args ops FL.stackLo sp')) m₃) :=
     .callIn hc hct hops hoal hB hblk hbr
   have he₁₃ : MemExt ta₁ ta₃ m₁ m₃ := (MemExt.ofBlocks hb₂).trans he₃
   have hk₁₃ : Kept m₁ m₃ := (Kept.ofBlocks hb₂).trans hk₃
@@ -1745,9 +1769,9 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     rw [hid, ho] at ho'; cases ho'
     exact ⟨hdm, hid, h1, h2⟩
   -- the new activation
-  have ha' : ActRel FL ta₃ m₃ (Act.start u fn σ bs) ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, [], 0⟩ := by
+  have ha' : ActRel FL ta₃ m₃ (Act.start u fn σ bs svs) ⟨u, fn, fl, sp', sp, FTemps.start fn.resParam vs, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, [], 0⟩ := by
     have hdyn : fn.dyns = [] := (hok.static u fn (findByAddr_spec hfind).1).1
-    refine ⟨rfl, rfl, ⟨hfr, hflwf⟩, fun t x => ⟨trivial, (fun i h => by cases h), (fun p h => by cases h), trivial⟩,
+    refine ⟨rfl, rfl, ⟨hfr, hflwf⟩, ((hvr.ext he₃).start fn.resParam hty),
       fun g b h => by simpa [FAct.slotAddr, FAct.isDynSlot, hdyn] using hσ₃ g b h, fun b hb => ?_, hnd, fun s b hsb => ?_, ?_⟩
     · obtain ⟨s, -, hσs, d, blk', o, hd, hb', hal, hk, -, hsz, -, -⟩ := hns b hb
       exact .inl ⟨s, d, blk', hσs, hd, hb', hal, by unfold Block.isObject; rw [hk], hsz⟩
@@ -1758,7 +1782,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
     · intro vf h; cases h
   have hs' : StackRel FL ta₃ m₃ (recordEv stk (.callIn fname args ops FL.stackLo sp')) fstk :=
     stackRel_recordEv (hk₁₃.stackRel he₁₃ hsr₁)
-  have hf' : Fits FL ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, [], 0⟩ (stkSp FL fstk) := ⟨⟨rfl, rfl⟩, hsp.1, hlo, hsp'sp, hg.1⟩
+  have hf' : Fits FL ⟨u, fn, fl, sp', sp, FTemps.start fn.resParam vs, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, [], 0⟩ (stkSp FL fstk) := ⟨⟨rfl, rfl⟩, hsp.1, hlo, hsp'sp, hg.1⟩
   -- the calls in progress: the call in starts one
   have hcin : callsOf FL none sp' fstk = ⟨FL.stackLo, sp', none⟩ :: waitCalls FL fstk :=
     callsOf_none_of_notInternal hni
@@ -1801,8 +1825,8 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
       omega
   have hH₃ := hH₃₀.drop hno
   have hcalls : activeCalls log = waitCalls FL fstk := hI.calls
-  have hvaR : VaOutAt m₃ (Act.start u fn σ bs)
-      ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, [], 0⟩ fstk ∧
+  have hvaR : VaOutAt m₃ (Act.start u fn σ bs svs)
+      ⟨u, fn, fl, sp', sp, FTemps.start fn.resParam vs, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, [], 0⟩ fstk ∧
       VaOutStk m₃ (recordEv stk (.callIn fname args ops FL.stackLo sp')) fstk :=
     ⟨VaOutAt.of_none rfl, VaOutStk.recordEv _ (VaOutStk.sized (fun b blk h => by
       obtain ⟨blk', h', e, -⟩ := hk₁₃.kept b blk h; exact ⟨blk', h', e⟩) hva₁)⟩
@@ -1813,7 +1837,7 @@ theorem callIn_case (hwf : FL.WF gs) (hA : ImageAreaOK gs E FL) (hlu : LiveNotEn
       hvaR⟩
   · -- the frame invariant
     refine ⟨reserved_run hwf.stackLo.2 hf' hg.2 hown' ha' hs' hvaR
-      (accReserved_heap (a := ⟨u, fn, fl, sp', sp, FTemps.zero, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, [], 0⟩) hH₃ hf' hg.2 hI.room.1),
+      (accReserved_heap (a := ⟨u, fn, fl, sp', sp, FTemps.start fn.resParam vs, heapDrop FL.stackLo sp' (heapAfter H ops), sp' - fl.size, [], 0⟩) hH₃ hf' hg.2 hI.room.1),
       fun b blk a i hb hal ho hw hta hi => ?_, fun b blk a hb hal hadd hta i hi => ?_,
       fun b blk a i hb hal ho hta hi hv => ?_⟩
     · rcases hcls b blk hb with ⟨blk₁, hb₁, e1, e3, e4, et, -, -, eta⟩ | ⟨-, s, d, o, -, hd, -, -, hsz, ho, hta'⟩

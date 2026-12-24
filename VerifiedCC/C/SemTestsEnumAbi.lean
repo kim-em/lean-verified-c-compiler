@@ -28,8 +28,8 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   impossible, no violation, and `extRet` does not take it),
   `callIn_enum_readable` (an `enum u` argument of 32 bits is readable,
   one of 64 bits is not);
-* `enum_toBool`: an enumerated result converts to `_Bool`, and its
-  conversion to `int` has no rule;
+* `enum_toBool`: an enumerated result converts to `_Bool`, and to `int`
+  as its compatible type;
 * passing (`ToAbi.enum`): `toAbi_enum_compatible` (an enumerated value
   is passed as its compatible type's bits; an indeterminate one has no
   ABI value), `toAbiRet_missing_enum` (`ToAbiRet.missingEnum`: the
@@ -40,16 +40,17 @@ enumerated type's compatible integer type (C17 6.7.2.2p4,
   wide, unit 0's 8: `Step.extRet`, `Step.retOut` and
   `CallStep.external` use the table of the activation's unit, and the
   shape rule `RetShape` its table too);
-* the parameters no rule binds (`EnumParams`): `enum_compat_ty` and
+* the parameters no rule binds (`EnumParams`: atomic, or with no chunk,
+  such as the packed `enum c`): `enum_compat_ty` and
   `enum_fun_compat` (an enumerated type and its compatible integer type
   are compatible, at any depth, by `Linked.CompatTy`), `int_enum_param_not_ub`
-  (a call from the units into a definition with an `enum` parameter
+  (a call from the units into a definition with such a parameter
   that could be valid is not undefined, `IntEnumCall` in `CallUBGuard`),
-  `int_enum_incompat_ub` (one through an incompatible type is, and
-  `int_enum_arity_ub` one with too few arguments), `cb_noproto_not_ub`
-  (a concrete call through an unprototyped type that the guard leaves
-  out), `cbk_knr_not_ub` (an old-style definition with an `enum`
-  parameter, called compatibly), `take_ext_call_ok`, `take_enum_step`,
+  `cb_cross_unit_not_ub` (from another unit, read in the callee's
+  tables), `int_enum_incompat_ub` (one through an incompatible type is, and
+  `int_enum_arity_ub` one with too few arguments), `cb_cbk_not_enumCall`
+  (`cb`'s and `cbk`'s `enum u`, wider than a byte, are bound: no call
+  into them is in this case), `take_ext_call_ok`, `take_enum_step`,
   `get_take_roundtrip`, `get_ext_call_ok`, `get_call_step` and
   `take_get_trace` (an external `take(get())`: the call of `get`, its
   return, then the call of `take`),
@@ -186,12 +187,13 @@ theorem callIn_enum_readable (m : Mem) :
   | cons h _ => exact (ofAbi_enum_width m _ _ 5 0 0).1 h
 
 /-- An enumerated result converts to `_Bool` (`Conv.toBool`, C17
-6.3.1.2: `_Bool f(void) { return get(); }`); its conversion to an integer
-type has no rule (`Conv.int` asks an integer source type). -/
-theorem enum_toBool (m m' : Mem) (v : Val) :
+6.3.1.2: `_Bool f(void) { return get(); }`), and to an integer type as
+its compatible type does (`Conv.int` through `intKindIn`: `int f(void) {
+return get(); }`). -/
+theorem enum_toBool (m : Mem) (hP : enumKind P.enums 0 = some .uint) :
     Conv T P m .toBool (.enum 0) (.int .bool) (.int 7) m (.int 1) ∧
-      ¬ Conv T P m .assign (.enum 0) (.int .int) (.int 7) m' v :=
-  ⟨.toBool (t := true) rfl, fun h => by cases h <;> simp_all⟩
+      Conv T P m .assign (.enum 0) (.int .int) (.int 7) m (.int (convInt T .int 7)) :=
+  ⟨.toBool (t := true) rfl, .int (k₁ := .uint) (.inr (.inr (.inr (.inl rfl)))) (by simp [intKindIn, hP]) rfl⟩
 
 /-! ### Passing an enumerated value (`ToAbi.enum`, `ToAbiRet.missingEnum`) -/
 
@@ -277,6 +279,35 @@ def L2e : Linked :=
   { target := T,
     profile := fun _ => VerifiedCC.C.Profile.base,
     units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbDecl, takeDecl, getDecl, cbkDecl, stopDecl] }] }
+
+/-- `void cbc(enum c x) { return; }`, of unit 1: `enum c` is entry 2 of
+`enums`, a packed enumeration of compatible type `unsigned char`, one
+byte wide, so a parameter no rule binds (`EnumParams`, `chunkOf`; E5's,
+docs/design/ENUMS.md, ruling 5). Unit 0's table has no entry 2. -/
+def cbcTy : FunType := .mk (.mk .void {} none) [eTy 2] false true
+
+def cbcBody : FunctionBody :=
+  { params := #[⟨{ name := "x", type := eTy 2, align := 1, loc := default }, eTy 2, false, none⟩], locals := #[],
+    body := .ret none }
+
+def cbcDecl : FunctionDecl := { fd "cbc" .external .external (some cbcBody) with type := cbcTy }
+
+/-- The old-style `void cbkx(x, y) enum c x; unsigned y; { return; }`:
+`x` passed as `int` (the promoted type of `unsigned char`), `y` as
+`unsigned int`. -/
+def cbkxBody : FunctionBody :=
+  { params := #[⟨{ name := "x", type := eTy 2, align := 1, loc := default }, .mk (.int .int) {} none, false, none⟩,
+      ⟨{ name := "y", type := .mk (.int .uint) {} none, align := 4, loc := default }, .mk (.int .uint) {} none, false, none⟩],
+    locals := #[], knr := true, body := .ret none }
+
+def cbkxDecl : FunctionDecl :=
+  { fd "cbkx" .external .external (some cbkxBody) with type := .mk (.mk .void {} none) [] false false }
+
+/-- As `L2e`, unit 1 defining `cbc` and `cbkx`. -/
+def L2c : Linked :=
+  { target := T,
+    profile := fun _ => VerifiedCC.C.Profile.base,
+    units := [{ unitA with enums := #[eInfo .uchar #[("C", 200)]] }, { unitE with functions := #[cbcDecl, cbkxDecl] }] }
 
 /-- An activation of unit 1, of a function returning its enum 0. -/
 def act1 : Act :=
@@ -388,11 +419,11 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
     (hx : ExtCallOK L2e E m act1.unit sym fty (args.toList.map (·.ty.ty)) [.int 7] h t knr)
     (hr : noAbiTy L2e.target fty.ret.ty = false)
     (hpre : (E.contract sym).pre (L2e.profile act1.unit).std (Event.eraseLog (m₃.histView log))
-      (m₃.argViewsAt L2e.target (L2e.comps act1.unit) [.enum 0] [.int 7]) m₃.sharedView)
+      (m₃.argViewsAt L2e.target (L2e.comps act1.unit) (L2e.enums act1.unit) [.enum 0] [.int 7]) m₃.sharedView)
     (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
-    (hrm : retInMem L2e.target (L2e.comps act1.unit) fty.ret.ty = false) :
+    (hrm : retInMem L2e.target (L2e.comps act1.unit) (L2e.enums act1.unit) fty.ret.ty = false) :
     CallStep L2e E log e c k act1 stk m (some (.extCall sym [.mk 32 7] 0))
-      (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₃.bindExt sym h t knr).pushView) :=
+      (.wait (.pending sym [.mk 32 7] [] fty.ret e' c k act1 :: stk) (m₃.recordExt sym h ⟨act1.unit, fty, args.toList.map (·.ty.ty), [.int 7]⟩).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs]; rintro ⟨_, h, c, rfl⟩; have := List.mem_of_mem_drop h; simp at this) (by rw [hargs]; exact hpre)
     (by rw [hargs]; exact .cons (.enum rfl rfl (.int (n := 4) rfl)) .nil) rfl hcl hrs hrm
 
@@ -401,7 +432,7 @@ theorem extCall_enum_step (E : EnvSpec) {e e' : RExpr} {c : ExprCont} {k : Cont}
 `take(get())` for an `enum u` operand compatible with it and its
 argument agreeing),
 before any call has fixed the definition. -/
-theorem take_ext_call_ok (m : Mem) (hm : m.extDefs "take" = none) :
+theorem take_ext_call_ok (m : Mem) (hm : m.extCalls "take" = none) :
     ExtCallOK L2e EnvSpec.any m 1 "take" cbTy [.enum 0] [.int 7] 1 cbTy false := by
   refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
     fun d hd => ?_, ⟨Linked.compatTy_none (by decide +kernel),
@@ -416,7 +447,7 @@ theorem take_ext_call_ok (m : Mem) (hm : m.extDefs "take" = none) :
 /-- **So `take(get())` from unit 1, once `get()` has returned 7 (an
 operand value, not an enumerated object: `get_take_roundtrip`), makes the event
 `extCall "take" [.mk 32 7]`** (`CallStep.external`, with the concrete
-`ExtCallOK` above), and fixes the definition. -/
+`ExtCallOK` above), and records the call. -/
 theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m m₂ m₃ : Mem}
     {fn : Ast.Expr} {args : Array Ast.Expr} {ty : QualType} {kids : List RExpr} {p : Ptr}
     {fps : List Footprint} {b : BlockId} {blk : Block}
@@ -424,9 +455,9 @@ theorem take_enum_step {e e' : RExpr} {c : ExprCont} {k : Cont} {stk : List Fram
     (hp : Plug e (.op (.call fn args cbTy false) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: [.int 7], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
-    (hm : m.extDefs "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃) :
+    (hm : m.extCalls "take" = none) (hcl : m.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃) :
     CallStep L2e EnvSpec.any log e c k act1 stk m (some (.extCall "take" [.mk 32 7] 0))
-      (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₃.bindExt "take" 1 cbTy false).pushView) :=
+      (.wait (.pending "take" [.mk 32 7] [] cbTy.ret e' c k act1 :: stk) (m₃.recordExt "take" 1 ⟨act1.unit, cbTy, args.toList.map (·.ty.ty), [.int 7]⟩).pushView) :=
   extCall_enum_step log EnvSpec.any hargs hp hv hnc hn hb hal hk (by rw [hargs]; exact take_ext_call_ok m hm) rfl
     trivial hcl hrs rfl
 
@@ -448,7 +479,7 @@ theorem get_take_roundtrip (m : Mem) (x : BitVec 32) :
 
 /-- **The environment's `enum u get(void)` matches unit 1's declaration**
 (`ExtCallOK`), before any call has fixed its definition. -/
-theorem get_ext_call_ok (m : Mem) (hm : m.extDefs "get" = none) :
+theorem get_ext_call_ok (m : Mem) (hm : m.extCalls "get" = none) :
     ExtCallOK L2e EnvSpec.any m 1 "get" getTy [] [] 1 getTy false := by
   refine ⟨⟨by decide, rfl, by decide, fun h' t' ht => by simp [EnvSpec.any, Contract.any] at ht, fun d hd => ?_⟩,
     fun d hd => ?_, ⟨Linked.compatTy_none (by decide +kernel), fun _ => ArgsOK.nil⟩⟩
@@ -466,12 +497,12 @@ no arguments (`extCall "get" []`) and leaves it pending in the hole of
 theorem get_call_step {m m₂ m₃ : Mem} {fn fnG : Ast.Expr} {args : Array Ast.Expr} {ty tyG : QualType} {p pG : Ptr}
     {b : BlockId} {blk : Block}
     (hn : m.norm pG = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "get")
-    (hm : m.extDefs "get" = none) (hcl : m.ExposeClosure [] m₂) (hrs : m₂.RevealShared m₃) :
+    (hm : m.extCalls "get" = none) (hcl : m.ExposeClosure [] m₂) (hrs : m₂.RevealShared m₃) :
     CallStep L2e EnvSpec.any log
       (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .op (.call fnG #[] getTy false) tyG [.val (.ptr pG) []]]) .discard .stop
       act1 [] m (some (.extCall "get" [] 0))
       (.wait [.pending "get" [] [] getTy.ret (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1]
-        (m₃.bindExt "get" 1 getTy false).pushView) := by
+        (m₃.recordExt "get" 1 ⟨act1.unit, getTy, (#[] : Array Ast.Expr).toList.map (·.ty.ty), []⟩).pushView) := by
   have hnc : NoConflict [[]] := by
     intro i j f g hij hf hg _
     rcases i with _ | i <;> rcases j with _ | j <;> simp at hf hg hij
@@ -488,7 +519,7 @@ theorem take_get_trace {m m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Exp
     {b : BlockId} {blk : Block}
     (hargs : args.toList.map (·.ty.ty) = [.enum 0])
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive) (hk : blk.kind = .function none "take")
-    (hm : m.extDefs "take" = none) (hcl : m.popView.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
+    (hm : m.extCalls "take" = none) (hcl : m.popView.ExposeClosure [.int 7] m₂) (hrs : m₂.RevealShared m₃)
     (hbr : ¬ RetBreach log m) :
     Step L2e EnvSpec.any log
         (.wait [.pending "get" [] [] (eTy 0) (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .hole []]) .discard .stop act1] m)
@@ -496,7 +527,7 @@ theorem take_get_trace {m m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Exp
         (.expr (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop act1 [] m.popView) ∧
       CallStep L2e EnvSpec.any log (.op (.call fn args cbTy false) ty [.val (.ptr p) [], .val (.int 7) []]) .discard .stop
         act1 [] m.popView (some (.extCall "take" [.mk 32 7] 0))
-        (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₃.bindExt "take" 1 cbTy false).pushView) := by
+        (.wait [.pending "take" [.mk 32 7] [] cbTy.ret (.hole []) .discard .stop act1] (m₃.recordExt "take" 1 ⟨act1.unit, cbTy, args.toList.map (·.ty.ty), [.int 7]⟩).pushView) := by
   refine ⟨.extRet trivial .nil (.val (.enum rfl rfl (OfAbi.int (n := 4) (v := 7) (by decide) rfl rfl)))
     (PlugRet.kid (i := 1) rfl .here) hbr, ?_⟩
   have hnc : NoConflict [[], []] := by
@@ -504,35 +535,37 @@ theorem take_get_trace {m m₂ m₃ : Mem} {fn : Ast.Expr} {args : Array Ast.Exp
     rcases i with _ | _ | i <;> simp at hf <;> subst hf <;> simp at hx
   exact take_enum_step log (fps := [[], []]) hargs .here rfl hnc hn hb hal hk hm hcl hrs
 
-/-- **A callback into unit 1's `cb`, whose parameter has an enumerated
-type, is outside the ABI relation's domain** (`DefCovered`): its event is
+/-- **A callback into unit 1's `cbc`, whose parameter has an enumerated
+type no rule binds (a packed one, one byte wide), is outside the ABI
+relation's domain** (`DefCovered`; `cb`'s `enum u`, wider, is covered,
+`SemTestsEnumParams.defCovered_enum`): its event is
 `callInUncovered`, the environment's violation (with operations the
-environment keeps), and a `callIn` event at `cb` is impossible, of any
+environment keeps), and a `callIn` event at `cbc` is impossible, of any
 arguments (`CallInShape`): neither a violation nor a step. The target is
 asked for in each memory it is judged in (`CallInMem`, issue #487). -/
 theorem callIn_enum_param_uncovered (E : EnvSpec) (stk : List Frame) {m m₁ : Mem} {f : Nat} {ops}
     (hops : m.EnvOps (E.area log) ops m₁)
-    (ht : ∀ m', CallInMem (E.area log) m ops m' → CallInTarget L2e m' f 1 cbDecl cbBody)
+    (ht : ∀ m', CallInMem (E.area log) m ops m' → CallInTarget L2c m' f 1 cbcDecl cbcBody)
     (huniq : ∀ m', CallInMem (E.area log) m ops m' →
-      ∀ u d body, CallInTarget L2e m' f u d body → u = 1 ∧ body = cbBody) (args : List AbiVal) (lo top : Nat) :
-    EnvViolation L2e E log stk m (.callInUncovered f ops) ∧
-      ¬ EnvViolation L2e E log stk m (.callIn f args ops lo top) ∧
-      ∀ s, ¬ Step L2e E log (.wait stk m) (some (.callIn f args ops lo top)) s := by
-  have hnc : ∀ m', CallInMem (E.area log) m ops m' → ∀ u d body, CallInTarget L2e m' f u d body →
-      DefCovered L2e.target (L2e.comps u) (L2e.enums u) d.type body = false := by
+      ∀ u d body, CallInTarget L2c m' f u d body → u = 1 ∧ body = cbcBody) (args : List AbiVal) (lo top : Nat) :
+    EnvViolation L2c E log stk m (.callInUncovered f ops) ∧
+      ¬ EnvViolation L2c E log stk m (.callIn f args ops lo top) ∧
+      ∀ s, ¬ Step L2c E log (.wait stk m) (some (.callIn f args ops lo top)) s := by
+  have hnc : ∀ m', CallInMem (E.area log) m ops m' → ∀ u d body, CallInTarget L2c m' f u d body →
+      DefCovered L2c.target (L2c.comps u) (L2c.enums u) d.type body = false := by
     intro m' hm' u d body h
     obtain ⟨rfl, rfl⟩ := huniq m' hm' u d body h
     simp only [DefCovered, Bool.and_eq_false_iff, List.all_eq_false]
     exact .inr ⟨_, List.mem_singleton_self _, by decide⟩
-  have hns : ∀ m', CallInMem (E.area log) m ops m' → ¬ CallInShape L2e m' f args := by
+  have hns : ∀ m', CallInMem (E.area log) m ops m' → ¬ CallInShape L2c m' f args := by
     rintro m' hm' (hn | ⟨u, d, body, h, hc, -⟩)
     · exact hn ⟨_, _, _, ht m' hm'⟩
     · rw [hnc m' hm' u d body h] at hc; cases hc
-  have hnv : ¬ EnvViolation L2e E log stk m (.callIn f args ops lo top) := by
+  have hnv : ¬ EnvViolation L2c E log stk m (.callIn f args ops lo top) := by
     rintro (⟨h, -⟩ | ⟨m', h', h, -⟩)
     · exact hns m (.inl rfl) h
     · exact hns m' (.inr h') h
-  refine ⟨.inr ⟨m₁, hops, 1, cbDecl, cbBody, ht m₁ (.inr hops), rfl⟩, hnv, fun s h => ?_⟩
+  refine ⟨.inr ⟨m₁, hops, 1, cbcDecl, cbcBody, ht m₁ (.inr hops), rfl⟩, hnv, fun s h => ?_⟩
   cases h with
   | callIn _ h hc hops' => rw [hnc _ (.inr hops') _ _ _ h] at hc; cases hc
   | callInVol _ h hc hops' => rw [hnc _ (.inr hops') _ _ _ h] at hc; cases hc
@@ -560,11 +593,11 @@ theorem enum_compat_ty :
   refine ⟨Linked.compatTy_none (by decide), Linked.compatTy_none (by decide),
     Linked.compatTy_none (by decide), ?_, ?_, ?_, ?_⟩
   · rintro ⟨R, -, -, h⟩
-    simp [tyCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
+    simp [tyCompatIn, Linked.enumRel, Linked.enumInt, enumKind] at h; exact absurd h (by decide)
   · rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
   · rintro ⟨R, -, -, h⟩; simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel] at h
   · rintro ⟨R, -, -, h⟩
-    simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt] at h; exact absurd h (by decide)
+    simp [eTy, tyCompatIn, qtCompatIn, Linked.enumRel, Linked.enumInt, enumKind] at h; exact absurd h (by decide)
 
 /-- Function types against `cb`'s `void (enum u)`: `void (unsigned)` is
 compatible with it (`Linked.CompatTy`, so pointers to them are too,
@@ -611,72 +644,59 @@ theorem int_enum_param_not_ub (L : Linked) (E : EnvSpec) {u₀ m args fty kids}
     ¬ CallUBGuard L E log u₀ m args fty kids :=
   fun ⟨_, h⟩ => h hx
 
-/-- **Across units: `((void (*)(unsigned))cb)(1u)` from unit 0 is not
-undefined**: `cb`'s `enum u` is read in its own unit's table (unit 1,
-`unsigned int`), not the caller's, where enum 0 is `unsigned char`; so
-the call's type and argument are compatible with `cb`'s (C17 6.2.7p1,
-6.7.2.2p4), `IntEnumCall` holds and the guard of `Step.callUB` fails. -/
+/-- `void (unsigned char)`, the type of a call into `cbc` through its
+parameter's compatible type. -/
+def ucTy : FunType := .mk (.mk .void {} none) [.mk (.int .uchar) {} none] false true
+
+/-- **Across units: `((void (*)(unsigned char))cbc)(1)` from unit 0 is not
+undefined**: `cbc`'s `enum c`, entry 2, is read in its own unit's table
+(unit 1, `unsigned char`), not the caller's, which has no entry 2; so the
+call's type and argument are compatible with `cbc`'s (C17 6.2.7p1,
+6.7.2.2p4), `IntEnumCall` holds (`cbc`'s parameter, one byte wide, is one
+no rule binds) and the guard of `Step.callUB` fails. -/
 theorem cb_cross_unit_not_ub (E : EnvSpec) {m args kids p fps b blk}
-    (hargs : args.toList.map (·.ty.ty) = [.int .uint])
+    (hargs : args.toList.map (·.ty.ty) = [.int .uchar])
     (hv : valsOf kids = some (.ptr p :: [.int 1], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive = true)
-    (hk : blk.kind = .function (some 1) "cb") :
-    IntEnumCall L2e 0 m args uTy kids ∧ ¬ CallUBGuard L2e E log 0 m args uTy kids := by
-  have hx : IntEnumCall L2e 0 m args uTy kids := by
-    refine ⟨p, [.int 1], fps, b, .whole, blk, 1, "cb", cbDecl, cbBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
-      ⟨cbBody.params[0], by simp [cbBody], 0, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
+    (hk : blk.kind = .function (some 1) "cbc") :
+    IntEnumCall L2c 0 m args ucTy kids ∧ ¬ CallUBGuard L2c E log 0 m args ucTy kids := by
+  have hx : IntEnumCall L2c 0 m args ucTy kids := by
+    refine ⟨p, [.int 1], fps, b, .whole, blk, 1, "cbc", cbcDecl, cbcBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
+      ⟨cbcBody.params[0], by simp [cbcBody], 2, rfl, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_singleton] at hv'
       subst hv'
       exact ⟨by simp, by simp [Passable, Val.Indet]⟩
     · rw [hargs]
       exact .cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil
-  exact ⟨hx, int_enum_param_not_ub log L2e E hx⟩
+  exact ⟨hx, int_enum_param_not_ub log L2c E hx⟩
 
-/-- **Concretely: `((void (*)())cb)(1u)` from unit 1 is not undefined**
-(C17 6.5.2.2p6, 6.7.6.3p15: `cb`'s `enum u` has compatible type `unsigned
-int`, which the promotions leave alone, and the `unsigned int` argument
-agrees with it): for a live block of `cb` and these operands,
-`IntEnumCall` holds and the guard of `Step.callUB` fails. -/
-theorem cb_noproto_not_ub (E : EnvSpec) {m args kids p fps b blk}
-    (hargs : args.toList.map (·.ty.ty) = [.int .uint])
-    (hv : valsOf kids = some (.ptr p :: [.int 1], fps)) (hnc : NoConflict fps)
-    (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive = true)
-    (hk : blk.kind = .function (some 1) "cb") :
-    IntEnumCall L2e 1 m args npTy kids ∧ ¬ CallUBGuard L2e E log 1 m args npTy kids := by
-  have hx : IntEnumCall L2e 1 m args npTy kids := by
-    refine ⟨p, [.int 1], fps, b, .whole, blk, 1, "cb", cbDecl, cbBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
-      ⟨cbBody.params[0], by simp [cbBody], 0, rfl⟩, enum_fun_compat.2.2.2.1, ?_⟩
-    · intro v hv'
-      simp only [List.mem_singleton] at hv'
-      subst hv'
-      exact ⟨by simp, by simp [Passable, Val.Indet]⟩
-    · rw [hargs]
-      exact .cons (.inl (.inl enum_compat_ty.2.1)) .nil
-  exact ⟨hx, int_enum_param_not_ub log L2e E hx⟩
-
-/-- **And `((void (*)(unsigned))cbk)(1u)` into the old-style `cbk` is not
-undefined** (C17 6.5.2.2p6, 6.7.6.3p15: the prototype's `unsigned int`
-is the promoted type of `cbk`'s `enum u x`): the call is ready by
-`Linked.CompatTy` itself, and `cbk`'s parameter is declared `enum u`
-(`EnumParams` asks the declared type, not the incoming `unsigned int`),
-so no rule binds it and the guard of `Step.callUB` fails. -/
-theorem cbk_knr_not_ub (E : EnvSpec) {m args kids p fps b blk}
-    (hargs : args.toList.map (·.ty.ty) = [.int .uint])
-    (hv : valsOf kids = some (.ptr p :: [.int 1], fps)) (hnc : NoConflict fps)
-    (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive = true)
-    (hk : blk.kind = .function (some 1) "cbk") :
-    IntEnumCall L2e 1 m args uTy kids ∧ ¬ CallUBGuard L2e E log 1 m args uTy kids := by
-  have hx : IntEnumCall L2e 1 m args uTy kids := by
-    refine ⟨p, [.int 1], fps, b, .whole, blk, 1, "cbk", cbkDecl, cbkBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
-      ⟨cbkBody.params[0], by simp [cbkBody], 0, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
-    · intro v hv'
-      simp only [List.mem_singleton] at hv'
-      subst hv'
-      exact ⟨by simp, by simp [Passable, Val.Indet]⟩
-    · rw [hargs]
-      exact .cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil
-  exact ⟨hx, int_enum_param_not_ub log L2e E hx⟩
+/-- **`cb`'s `enum u` and `cbk`'s, wider than a byte, have a chunk**
+(`BindParams` binds them at their compatible type's): neither `cb` nor
+`cbk` has a parameter no rule binds (`EnumParams` fails), so no call
+into either is in `IntEnumCall`, and `Step.callUB`'s guard does not
+exempt them. -/
+theorem cb_cbk_not_enumCall {u₀ m args fty kids} :
+    ¬ EnumParams T enums cbBody ∧ ¬ EnumParams T enums cbkBody ∧
+      ∀ p vs fps b s blk sym d body, valsOf kids = some (.ptr p :: vs, fps) → m.norm p = .blk b s .whole →
+        m.blocks b = some blk → blk.kind = .function (some 1) sym → L2e.funDefIn 1 sym = some (d, body) →
+        (body = cbBody ∨ body = cbkBody) → ¬ IntEnumCall L2e u₀ m args fty kids := by
+  have hcb : ¬ EnumParams T enums cbBody := by
+    rintro ⟨q, hq, e, he, hc⟩
+    simp [cbBody] at hq; subst hq; exact absurd hc (by decide)
+  have hcbk : ¬ EnumParams T enums cbkBody := by
+    rintro ⟨q, hq, e, he, hc⟩
+    simp [cbkBody] at hq; subst hq; exact absurd hc (by decide)
+  refine ⟨hcb, hcbk, fun p vs fps b s blk sym d body hv hn hb hk hd hbody => ?_⟩
+  rintro ⟨p', vs', fps', b', s', blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', he, -⟩
+  rw [hv] at hv'; cases hv'
+  rw [hn] at hn'; cases hn'
+  rw [hb] at hb'; cases hb'
+  rw [hk] at hk'; cases hk'
+  rw [hd] at hd'; cases hd'
+  rcases hbody with rfl | rfl
+  · exact hcb he
+  · exact hcbk he
 
 /-- `void cba(_Atomic enum u x, _Atomic int y) { return; }`, the only
 function of unit 1 of `L2a` (unit 0 as in `L2e`). -/
@@ -709,8 +729,8 @@ theorem cba_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
     (hv : valsOf kids = some (.ptr p :: [.int 1, .int 1], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hk : blk.kind = .function (some 1) "cba") :
-    EnumParams cbaBody ∧ IntEnumCall L2a 1 m args cbaTy kids ∧ ¬ CallUBGuard L2a E log 1 m args cbaTy kids := by
-  have he : EnumParams cbaBody := ⟨cbaBody.params[0], by simp [cbaBody], 0, rfl⟩
+    EnumParams L2a.target (L2a.enums 1) cbaBody ∧ IntEnumCall L2a 1 m args cbaTy kids ∧ ¬ CallUBGuard L2a E log 1 m args cbaTy kids := by
+  have he : EnumParams L2a.target (L2a.enums 1) cbaBody := ⟨cbaBody.params[0], by simp [cbaBody], 0, rfl, rfl⟩
   have hx : IntEnumCall L2a 1 m args cbaTy kids := by
     refine ⟨p, [.int 1, .int 1], fps, b, .whole, blk, 1, "cba", cbaDecl, cbaBody, hv, hnc, hn, hb, hal, ?_, hk, rfl,
       he, Linked.compatTy_none (by decide), ?_⟩
@@ -772,7 +792,7 @@ theorem cbka_knr_atomic_not_ub (E : EnvSpec) {m args kids p fps b blk}
         simp only [List.mem_singleton] at hv'
         subst hv'
         exact ⟨by simp, by simp [Passable, Val.Indet]⟩,
-      hk, rfl, ⟨cbkaBody.params[0], by simp [cbkaBody], 2, rfl⟩, Linked.compatTy_none (by decide),
+      hk, rfl, ⟨cbkaBody.params[0], by simp [cbkaBody], 2, rfl, rfl⟩, Linked.compatTy_none (by decide),
       by rw [hargs]; exact ArgsOK.cons (Or.inl (Or.inr ⟨rfl, rfl⟩)) ArgsOK.nil⟩
   exact ⟨hx, int_enum_param_not_ub log L2b E hx⟩
 
@@ -893,19 +913,20 @@ theorem cbkm_knr_mixed_ub (E : EnvSpec) {m args kids p fps b blk z}
                     · cases h
                     · exact hx _ h
 
-/-- **`((void (*)())cbk)(1)` is not undefined, `((void (*)())cbk)(-1)` is**
-(C17 6.5.2.2p6: `cbk`'s parameter, declared `enum u`, has the promoted
-type `unsigned int`; an `int` argument is allowed when its value is
-representable in both types): with `1` the call could be valid
-(`IntEnumCall`, by `ArgExc`), so the guard fails; with `-1` it holds. -/
+/-- **`((void (*)())cbkx)(1, 1)` is not undefined, `((void (*)())cbkx)(1, -1)` is**
+(C17 6.5.2.2p6: `cbkx`'s `x`, declared `enum c`, a parameter no rule
+binds, has the promoted type `int`; `y` has `unsigned int`, and an `int`
+argument for it is allowed when its value is representable in both
+types): with `1` the call could be valid (`IntEnumCall`, by `ArgExc`),
+so the guard fails; with `-1` it holds. -/
 theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
-    (hargs : args.toList.map (·.ty.ty) = [.int .int]) (hnc : NoConflict fps)
+    (hargs : args.toList.map (·.ty.ty) = [.int .int, .int .int]) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive = true)
-    (hk : blk.kind = .function (some 1) "cbk") :
-    (valsOf kids = some (.ptr p :: [.int 1], fps) → ¬ CallUBGuard L2e E log 1 m args npTy kids) ∧
-      (valsOf kids = some (.ptr p :: [.int (-1)], fps) → CallUBGuard L2e E log 1 m args npTy kids) := by
-  have hp : cbkBody.params.toList.map (·.incoming.ty) = [.int .uint] := rfl
-  have hc : ¬ L2e.CompatTy 1 1 (.int .int) (.int .uint) := by
+    (hk : blk.kind = .function (some 1) "cbkx") :
+    (valsOf kids = some (.ptr p :: [.int 1, .int 1], fps) → ¬ CallUBGuard L2c E log 1 m args npTy kids) ∧
+      (valsOf kids = some (.ptr p :: [.int 1, .int (-1)], fps) → CallUBGuard L2c E log 1 m args npTy kids) := by
+  have hp : cbkxBody.params.toList.map (·.incoming.ty) = [.int .int, .int .uint] := rfl
+  have hc : ¬ L2c.CompatTy 1 1 (.int .int) (.int .uint) := by
     rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h; exact absurd h (by decide)
   have hx : ¬ ArgExc T (.int .int) (.int .uint) (.int (-1)) := by
     rintro (⟨k, k', x, (⟨h₁, h₂⟩ | ⟨h₁, h₂⟩), hcu, hv, hr, hr'⟩ | ⟨h, -⟩)
@@ -913,14 +934,16 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
     · cases h₁; cases h₂; cases hcu
     · cases h
   refine ⟨fun hv => ?_, fun hv => ⟨.inr ?_, ?_⟩⟩
-  · refine int_enum_param_not_ub log L2e E ⟨p, [.int 1], fps, b, .whole, blk, 1, "cbk", cbkDecl, cbkBody, hv, hnc, hn, hb,
-      hal, ?_, hk, rfl, ⟨cbkBody.params[0], by simp [cbkBody], 0, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
+  · refine int_enum_param_not_ub log L2c E ⟨p, [.int 1, .int 1], fps, b, .whole, blk, 1, "cbkx", cbkxDecl, cbkxBody, hv,
+      hnc, hn, hb, hal, ?_, hk, rfl, ⟨cbkxBody.params[0], by simp [cbkxBody], 2, rfl, rfl⟩,
+      Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
-      simp only [List.mem_singleton] at hv'
+      simp only [List.mem_cons, List.not_mem_nil, or_false, or_self] at hv'
       subst hv'
       exact ⟨by simp, by simp [Passable, Val.Indet]⟩
     · rw [hargs, hp]
-      exact .cons (.inr ⟨rfl, .inl ⟨.int, .uint, 1, .inl ⟨rfl, rfl⟩, rfl, rfl, by decide, by decide⟩⟩) .nil
+      exact .cons (.inl (.inl (Linked.compatTy_none (by decide))))
+        (.cons (.inr ⟨rfl, .inl ⟨.int, .uint, 1, .inl ⟨rfl, rfl⟩, rfl, rfl, by decide, by decide⟩⟩) .nil)
   · rintro ⟨p', vs', fps', b', _, blk', hv', -, hn', hb', -, -, h⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
@@ -929,11 +952,60 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
     · rw [hk] at hk'; cases hk'
     · rw [hk] at hk'; cases hk'
       cases hd'
-      rw [hargs, show cbkBody.params.toList.map (·.incoming.ty.nonAtomic) = [.int .uint] from rfl] at ha
+      rw [hargs, show cbkxBody.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .int .uint] from rfl] at ha
+      cases ha with
+      | cons _ ha => cases ha with
+        | cons h _ => rcases h with h | ⟨-, h⟩
+                      · exact hc h
+                      · exact hx h
+  · rintro ⟨p', vs', fps', b', _, blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
+    rw [hv] at hv'; cases hv'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rw [hk] at hk'; cases hk'
+    cases hd'
+    rw [hargs, hp] at ha
+    cases ha with
+    | cons _ ha => cases ha with
+      | cons h _ => rcases h with (h | ⟨-, h⟩) | ⟨-, h⟩
+                    · exact hc h
+                    · cases h
+                    · exact hx h
+
+/-- **`((void (*)())cbkx)(1.0, 1u)` is undefined** (C17 6.5.2.2p6):
+the function type is compatible with the old-style `cbkx`'s and the
+number of arguments agrees, but the promoted `double` argument is
+compatible neither with `x`'s promoted type `int` nor with `enum c`, and
+no exception admits it. `x`, of the packed `enum c`, is a parameter no
+rule binds, so `EnumParams` holds and only the argument check keeps the
+call out of `IntEnumCall`: the guard holds. -/
+theorem cbkx_noproto_double_ub (E : EnvSpec) {m args kids p fps b blk x}
+    (hargs : args.toList.map (·.ty.ty) = [.float .double, .int .uint])
+    (hv : valsOf kids = some (.ptr p :: [.f64 x, .int 1], fps)) (hn : m.norm p = .blk b 0 .whole)
+    (hb : m.blocks b = some blk) (hk : blk.kind = .function (some 1) "cbkx") :
+    CallUBGuard L2c E log 1 m args npTy kids := by
+  have hp : cbkxBody.params.toList.map (·.incoming.ty) = [.int .int, .int .uint] := rfl
+  have hc : ¬ L2c.CompatTy 1 1 (.float .double) (.int .int) := by
+    rintro ⟨R, -, -, h⟩; simp [tyCompatIn] at h
+  have hx : ∀ v, ¬ ArgExc T (.float .double) (.int .int) v := by
+    rintro v (⟨k, k', x, (⟨h₁, -⟩ | ⟨h₁, -⟩), -⟩ | ⟨h, -⟩)
+    · cases h₁
+    · cases h₁
+    · cases h
+  refine ⟨.inr ?_, ?_⟩
+  · rintro ⟨p', vs', fps', b', _, blk', hv', -, hn', hb', -, -, h⟩
+    rw [hv] at hv'; cases hv'
+    rw [hn] at hn'; cases hn'
+    rw [hb] at hb'; cases hb'
+    rcases h with ⟨_, _, _, _, hk', -⟩ | ⟨u', sym', d', body', hk', hd', -, ha⟩
+    · rw [hk] at hk'; cases hk'
+    · rw [hk] at hk'; cases hk'
+      cases hd'
+      rw [hargs, show cbkxBody.params.toList.map (·.incoming.ty.nonAtomic) = [.int .int, .int .uint] from rfl] at ha
       cases ha with
       | cons h _ => rcases h with h | ⟨-, h⟩
                     · exact hc h
-                    · exact hx h
+                    · exact hx _ h
   · rintro ⟨p', vs', fps', b', _, blk', u', sym', d', body', hv', -, hn', hb', -, -, hk', hd', -, -, ha⟩
     rw [hv] at hv'; cases hv'
     rw [hn] at hn'; cases hn'
@@ -945,7 +1017,7 @@ theorem cbk_noproto_signed (E : EnvSpec) {m args kids p fps b blk}
     | cons h _ => rcases h with (h | ⟨-, h⟩) | ⟨-, h⟩
                   · exact hc h
                   · cases h
-                  · exact hx h
+                  · exact hx _ h
 
 /-- **`((void (*)())cb)(1.0)` is undefined** (C17 6.5.2.2p6): the
 function type is compatible with `cb`'s and the number of arguments
@@ -1023,21 +1095,22 @@ theorem unpassable_args (m : Mem) (q : Ptr) (hq : ¬ m.LivePtr (m.norm q)) :
     ¬ Passable m .undef ∧ ¬ Passable m (.ptr q) :=
   ⟨fun h => h trivial, hq⟩
 
-/-- A callback into a definition with a parameter of enumerated type has
-no step to undefined behaviour: the definition is not covered
-(`DefCovered`, which `Step.callInUB` needs), so it is outside the domain,
-and its call in is `callInUncovered`. -/
+/-- A callback into a definition with a parameter of enumerated type that
+no rule binds has no step to undefined behaviour: the definition is not
+covered (`DefCovered`, which `Step.callInUB` needs), so it is outside the
+domain, and its call in is `callInUncovered`. -/
 theorem callIn_enum_param_no_ub (L : Linked) (E : EnvSpec) {stk m f args ops lo top}
-    (hv : ∀ m', CallInMem (E.area log) m ops m' → ∀ u d body, CallInTarget L m' f u d body → EnumParams body) :
+    (hv : ∀ m', CallInMem (E.area log) m ops m' → ∀ u d body, CallInTarget L m' f u d body →
+      EnumParams L.target (L.enums u) body) :
     ¬ Step L E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   intro h
   have key : ∀ m', CallInMem (E.area log) m ops m' → ∀ u d body, CallInTarget L m' f u d body →
       DefCovered L.target (L.comps u) (L.enums u) d.type body = true → False := by
     intro m' hm' u d body ht hc
-    obtain ⟨q, hq, e, he⟩ := hv m' hm' _ _ _ ht
+    obtain ⟨q, hq, e, he, hch⟩ := hv m' hm' _ _ _ ht
     simp only [DefCovered, Bool.and_eq_true, List.all_eq_true] at hc
     have := hc.2 q hq
-    simp [isEnum, he] at this
+    simp [isEnum, he, hch] at this
   cases h with
   | callInUB _ ht hc hops _ _ => exact key _ (.inr hops) _ _ _ ht hc
   | envPlaceUB _ _ hr => obtain ⟨_, _, _, ht, hc, -⟩ := hr; exact key _ (.inl rfl) _ _ _ ht hc

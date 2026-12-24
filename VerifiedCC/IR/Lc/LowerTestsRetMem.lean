@@ -11,10 +11,11 @@ import VerifiedCC.IR.Cfg.Live
 Quake Q5 PR C1b-ii-b (`Lower.func`, `Lower.retMem`): a definition whose
 result `C.retInMem` puts in memory (in the model, a non-union structure
 of more than 16 bytes; psABI §3.2.3 puts more in memory, such as one with
-unaligned members, which the model does not cover) is lowered with the
-result slot (`Lower.resSlot`) as its first parameter, after every object
-of the source, and a pointer result. Its body's entry load is the only
-write to `Lower.resTemp`, which the returns read: `return x;` copies `x`
+unaligned members, which the model does not cover) is lowered with
+`Lower.resTemp` as its temp entry parameter (`Lc.Func.resParam`), which
+receives the result object's address before the slot parameters, with no
+slot for it, and a pointer result. No code of the body writes
+`Lower.resTemp`, which the returns read: `return x;` copies `x`
 into the result object, exposes the stored pointer fragments and returns
 the object's address.
 
@@ -51,7 +52,7 @@ def funcOf (src : String) (f : String) : Option Lc.Func := (lowerOf src f).bind 
 
 /-- The definition's result is returned in memory (`C.retInMem`). -/
 def inMem (src : String) (f : String) : Option Bool :=
-  (defOf src f).map fun (p, d, _) => C.retInMem Target.x86_64_linux p.composites d.type.ret.ty
+  (defOf src f).map fun (p, d, _) => C.retInMem Target.x86_64_linux p.composites p.enums d.type.ret.ty
 
 /-- The lowering failed with an internal error (`CompileError.internal`). -/
 def internalErr : Option (Except CompileError Lc.Func) → Bool
@@ -63,16 +64,13 @@ def failed : Option (Except CompileError Lc.Func) → Bool
   | some (.error _) => true
   | _ => false
 
-/-- The body's entry load (`.load resTemp (.slot s) a .plain` first):
-the slot and the alignment. -/
-def entryLoad : Lc.Stmt → Option (Nat × Nat)
-  | .seq (.instr (.load (t := .ptr) ⟨0⟩ (.slot s) a .plain)) _ => some (s, a)
-  | _ => none
-
-/-- The body's code after its entry load, if it has one. -/
-def afterEntry : Lc.Stmt → Option Lc.Stmt
-  | .seq (.instr (.load (t := .ptr) ⟨0⟩ (.slot _) _ .plain)) b => some b
-  | _ => none
+/-- Some load of the statement, from any address, writes `resTemp`. -/
+def loadsRes : Lc.Stmt → Bool
+  | .instr (.load (t := .ptr) ⟨0⟩ _ _ _) => true
+  | .seq a b | .ite _ a b => loadsRes a || loadsRes b
+  | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b
+  | .dynExit _ b => loadsRes b
+  | _ => false
 
 /-- The returns through the result object, in order: for each, the slot
 the copy reads, its size and padding, if the copy writes, the exposure
@@ -112,23 +110,25 @@ def src₁ : String :=
 -- A function-pointer parameter keeps its marker after the hidden pointer.
 #guard (funcOf "struct S { long a, b, c; }; struct S f(long (*g)(long)) { struct S s; s.a = g(1); \
     s.b = 2; s.c = 3; return s; }" "f").map (·.sig.fnParams) = some [false, true]
--- The result slot is slot 2, after `x` (0) and `s` (1), the first parameter.
-#guard (funcOf src₁ "f").map (·.params) = some [(2, .ptr), (0, .int .b64 true)]
+-- The address is received in `resTemp`, the temp entry parameter; the
+-- slot parameters are those of the source, and the slots are exactly the
+-- source's objects, `x` (0) and `s` (1): no slot holds the address.
+#guard (funcOf src₁ "f").map (·.resParam) = some (some ⟨.ptr, ⟨0⟩⟩)
+#guard (funcOf src₁ "f").map (·.params) = some [(0, .int .b64 true)]
 #guard (funcOf src₁ "f").map (fun fn => fn.slots.map (fun d => (d.id, d.size, d.align))) =
-  some [(0, 8, 8), (1, 24, 8), (2, 8, 8)]
--- Of the type `C.BindRes` gives it, a pointer to the result type.
-#guard ((defOf src₁ "f").bind fun (_, d, _) => (funcOf src₁ "f").map fun fn =>
-  decide (fn.slots.getLast?.map (·.type) = some (C.resSlotTy d))) = some true
--- The body: the slot loaded on entry into `resTemp`, at the slot's
--- alignment; `return s;` a copy of `s`'s 24 bytes into the result
--- object, the exposure of their fragments, and the return of its address.
-#guard (funcOf src₁ "f").map (fun fn => entryLoad fn.body) = some (some (2, 8))
+  some [(0, 8, 8), (1, 24, 8)]
+#guard (funcOf src₁ "f").map (·.paramTys) = some [.ptr, .int .b64 true]
+-- The body: no load into `resTemp`; `return s;` a copy of `s`'s 24
+-- bytes into the result object, the exposure of their fragments, and
+-- the return of its address.
+#guard (funcOf src₁ "f").map (fun fn => loadsRes fn.body) = some false
 #guard (funcOf src₁ "f").map (fun fn => memRets fn.body) = some [some (1, 24, [])]
 #guard (funcOf src₁ "f").map (fun fn => (tags fn.body).drop ((tags fn.body).length - 4)) = some
   ["copy 24", "exposeFrags 24", "ret value", "end"]
 
--- The lowered definition is well formed (`Lc.Func.check`: the result
--- slot is declared, the returns are of the pointer result).
+-- The lowered definition is well formed (`Lc.Func.check`: the temp
+-- entry parameter's type is the signature's first, the returns are of
+-- the pointer result).
 #guard (funcOf src₁ "f").map (·.check) = some true
 
 -- The definition is `Typed` at either flag (`Typed.defRetMemOk`, and
@@ -150,20 +150,19 @@ def srcFlt : String :=
 #guard (defOf srcFlt "f").map (fun (p, d, b) =>
   (Lower.func Target.x86_64_linux p.view d b true).toOption.map (·.sig.params)) = some (some [.ptr, .flt .f64])
 
--- The body past the entry load writes no `resTemp` (temporary 0), with
--- calls, conditions and a second return; each return copies its own
+-- The body writes no `resTemp` (temporary 0), with calls, conditions
+-- and a second return; each return copies its own
 -- object, `t` (slot 2) then `s` (slot 1).
 def src₂ : String :=
   "struct S { long a, b, c; }; long g(long); struct S f(long x) { struct S s, t; s.a = g(x) + 1; \
    t.a = x ? g(2) : 3; if (x > 4) return t; return s; }"
-#guard (funcOf src₂ "f").map (fun fn => (afterEntry fn.body).map fun b => (sets b).contains 0) = some (some false)
-#guard (funcOf src₂ "f").map (fun fn => (afterEntry fn.body).map fun b => decide ((sets b).length > 0)) =
-  some (some true)
+#guard (funcOf src₂ "f").map (fun fn => (sets fn.body).contains 0) = some false
+#guard (funcOf src₂ "f").map (fun fn => decide ((sets fn.body).length > 0)) = some true
 #guard (funcOf src₂ "f").map (fun fn => memRets fn.body) = some [some (2, 24, []), some (1, 24, [])]
 #guard (funcOf src₂ "f").map (·.check) = some true
 
 -- A structure of 16 bytes or less (two `long`s, below `C.retInMem`'s
--- cutoff) is not returned in memory: no result slot is added, and the
+-- cutoff) is not returned in memory: no temp entry parameter is added, and the
 -- lowering refuses the structure result (outside the lowering's types,
 -- `sigOf?`).
 def src₁₆ : String := "struct T { long a, b; }; struct T f(void) { struct T t; t.a = 1; t.b = 2; return t; }"
@@ -189,20 +188,22 @@ def srcVa : String :=
   "f").map (fun fn => memRets fn.body) =
   some [some (0, 32, [1, 2, 3, 4, 5, 6, 7, 17, 18, 19, 20, 21, 22, 23])]
 
--- A function falling off its end without a return: the entry load and the
--- body's empty scope, with the pointer result (`C.Step.retOutMemMissing`
--- gives any INTEGER bits).
+-- A function falling off its end without a return: the body's empty
+-- scope, with the pointer result (`C.Step.retOutMemMissing` gives any
+-- INTEGER bits), and no slot at all.
 def srcEnd : String := "struct S { long a, b, c; }; struct S f(void) { }"
-#guard (funcOf srcEnd "f").map (fun fn => tags fn.body) = some ["load VerifiedCC.IR.Sty.ptr", "scope []", "end"]
+#guard (funcOf srcEnd "f").map (fun fn => tags fn.body) = some ["scope []", "end"]
 #guard (funcOf srcEnd "f").map (·.sig.ret) = some (some .ptr)
+#guard (funcOf srcEnd "f").map (·.resParam) = some (some ⟨.ptr, ⟨0⟩⟩)
+#guard (funcOf srcEnd "f").map (fun fn => (fn.slots.length, fn.params.length)) = some (0, 0)
 
 -- The unit's lowering takes `funcMem` too; the compiler's lowering,
 -- with the intake, refuses the unit (`Compile.lower`'s `sourceCheck`).
 #guard (match parse src₁ with
   | .ok p => match Lower.unit Target.x86_64_linux p with
     | .error _ => false
-    | .ok q => q.funcs.map (fun fn => (fn.sig.params, fn.sig.ret, entryLoad fn.body)) =
-        [([.ptr, .int .b64 true], some .ptr, some (2, 8))]
+    | .ok q => q.funcs.map (fun fn => (fn.sig.params, fn.sig.ret, fn.resParam, fn.slots.length)) =
+        [([.ptr, .int .b64 true], some .ptr, some ⟨.ptr, ⟨0⟩⟩, 2)]
   | .error _ => false)
 -- The refusal is the result type's alone (`srcEnd` has no other).
 #guard (match parse srcEnd with
@@ -211,8 +212,8 @@ def srcEnd : String := "struct S { long a, b, c; }; struct S f(void) { }"
     | _ => false
   | .error _ => false)
 
--- Other definitions are lowered by `funcScalar`: no result slot,
--- temporaries from 0.
+-- Other definitions are lowered by `funcScalar`: no temp entry
+-- parameter, temporaries from 0.
 def srcScalar : String := "long f(long x) { long y = x + 1; return y; }"
 #guard (funcOf srcScalar "f").map (·.params) = some [(0, .int .b64 true)]
 #guard ((lowerOf srcScalar "f").bind (·.toOption)).map (fun fn => toString (repr fn)) =
@@ -220,6 +221,7 @@ def srcScalar : String := "long f(long x) { long y = x + 1; return y; }"
     (fun r => r.toOption.map fun fn => toString (repr fn))
 #guard (funcOf srcScalar "f").map (fun fn => (sets fn.body).contains 0) = some true
 #guard (funcOf srcScalar "f").map (fun fn => fn.slots.length) = some 2
+#guard (funcOf srcScalar "f").map (·.resParam) = some none
 -- The tables, which `repr` does not show, of a unit with a structure.
 def srcScalarT : String := "struct T { long a, b; }; long g(struct T *p) { return p->b; }"
 #guard ((lowerOf srcScalarT "g").bind (·.toOption)).map (fun fn =>
@@ -228,7 +230,8 @@ def srcScalarT : String := "struct T { long a, b; }; long g(struct T *p) { retur
     (Target.x86_64_linux.name, toString (repr p.composites), toString (repr p.enums)))
 #guard (defOf srcScalarT "g").map (fun (p, _, _) => decide (0 < p.composites.size)) = some true
 
--- Source positions: the entry's nodes at the definition, the body's at their lines.
+-- Source positions: the body's nodes are not all at one line (a
+-- nonuniformity check; it does not say which node is at which line).
 #guard (funcOf "struct S { long a, b, c; };\nstruct S f(void) {\n  struct S s;\n  s.a = 1;\n  return s;\n}"
   "f").map (fun fn => decide ((fn.pos.map (·.line)).eraseDups.length > 1)) = some true
 

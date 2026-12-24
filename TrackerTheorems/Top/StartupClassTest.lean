@@ -110,7 +110,7 @@ theorem env_incomplete_refused : ¬ StartupClass LInc := fun h => by
   have he : (LInc.objDecls ⟨none, "counter"⟩).head? = some (0, incDecl) := rfl
   rw [he, Option.mem_some_iff] at hd
   subst hd
-  have hz : objSize LInc.target (LInc.comps 0) incDecl.type.ty = none := rfl
+  have hz : objSize LInc.target (LInc.comps 0) (LInc.enums 0) incDecl.type.ty = none := rfl
   rw [hz] at hn; cases hn
 
 /-- The decision procedure refuses it too. -/
@@ -130,7 +130,7 @@ theorem env_over_stride_refused : ¬ StartupClass (LEnvArr (startStride + 1)) :=
   have he : ((LEnvArr (startStride + 1)).objDecls ⟨none, "counter"⟩).head? = some (0, envArr (startStride + 1)) := rfl
   rw [he, Option.mem_some_iff] at hd
   subst hd
-  have hz : objSize (LEnvArr (startStride + 1)).target ((LEnvArr (startStride + 1)).comps 0)
+  have hz : objSize (LEnvArr (startStride + 1)).target ((LEnvArr (startStride + 1)).comps 0) ((LEnvArr (startStride + 1)).enums 0)
       (envArr (startStride + 1)).type.ty = some (startStride + 1) := by decide
   rw [hz] at hn
   cases hn

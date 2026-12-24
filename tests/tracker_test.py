@@ -63,7 +63,7 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("membyte", "provenance"), ("vsum", "varargs-defs"), ("tagsort", "aggregates"),
+        ("memflip", "provenance"), ("vsum", "varargs-defs"), ("tagsort", "aggregates"),
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordbytes", "d72-unions"),
@@ -100,13 +100,15 @@ DEMOS = {
 # single-unit tally built under -fcommon, Q7 PR 5, which accepts the
 # option; constcommon took the common demo's role over; ticks: static
 # volatile objects read and stored, c-2c's first flip, vcount.c, a
-# volatile read-modify-write, the demo now).
+# volatile read-modify-write, the demo now; membyte: a byte view of a
+# member read inline, the slice.pun read lift, memflip.c, a store through
+# one, the demo now).
 # Former demos that are library units (compiled with -c, neither linked
 # nor run): trace.c, varargs-defs' demo before PR 1a admitted its
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks"]
+           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "membyte"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -791,8 +793,8 @@ check("classify: fn-ptr's refusals (F5, a member of a type outside the slice) ar
 check("classify: the twin refusal (slice.fnptr-twin, fn-ptr F3b-ii) is fn-ptr's",
       ca_("slice.fnptr-twin", "an expression has type 'pointer to a function type', whose function type names "
           "'struct S' (defined at t.c:15:3), and the unit has another structure or union, 'struct S' (defined at "
-          "t.c:12:1), of the same tag and kind or, untagged, of the same member names, offsets and bit-field "
-          "layouts: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call "
+          "t.c:12:1), of the same tag and kind or, untagged, of the same member names and bit-field "
+          "widths: a type of another translation unit may be compatible with both (C17 6.2.7p1), and then a call "
           "through a pointer converted between function types naming the two may be defined in C17 where the "
           "semantics, which compares them as distinct types when this unit is the home of the function's "
           "definition, leaves it undefined; refused as a conservative test for that possible mismatch (decision "
@@ -1791,8 +1793,8 @@ try:
               "the child is killed and reaped by run_bounded", held_output_())
 
         strict_bad_ = []
-        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; visit, fn-ptr F3b-ii; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1) keeps its strict check.
-        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c"), ("tentative", "tentative.c")]:
+        # A classic the intake now takes (ptrdiff, #706; rgb, #755; words, #755 PR 2; records, #755 PR 3; rpn, fn-ptr F3a; qsort, fn-ptr F3b-i; visit, fn-ptr F3b-ii; mandel, #692's S3b; gcdkr, the functions unblocker's PR B; powkr, its definitions at any linkage; dsum, #869; dnorm, #870; revcast, #808; digits, d72-sequencing S1; endian, d72-unions U2; dprint, #868; bytes, #361 P1; membyte, the slice.pun read lift) keeps its strict check.
+        for n_, s_ in [(n_, s_) for n_, (s_, _) in DEMOS.items()] + [("ptrdiff", "ptrdiff.c"), ("rgb", "rgb.c"), ("words", "words.c"), ("records", "records.c"), ("rpn", "rpn.c"), ("qsort", "qsort.c"), ("visit", "visit.c"), ("mandel", "mandel.c"), ("gcdkr", "gcdkr.c"), ("powkr", "powkr.c"), ("dsum", "dsum.c"), ("dnorm", "dnorm.c"), ("revcast", "revcast.c"), ("digits", "digits.c"), ("endian", "endian.c"), ("dprint", "dprint.c"), ("bytes", "bytes.c"), ("bytetype", "bytetype.c"), ("tentative", "tentative.c"), ("membyte", "membyte.c")]:
             if n_ in NOT_STRICT:
                 continue
             try:
@@ -1937,7 +1939,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype", "tentative",
-                                      "trace-va", "trace", "ticks"]:
+                                      "trace-va", "trace", "ticks", "membyte"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)
@@ -3212,6 +3214,27 @@ try:
                                                                               "theorem-ast.py"))
     tam_ = importlib.util.module_from_spec(tas_)
     tas_.loader.exec_module(tam_)
+    # The record reader refuses what lean-cc's JSON reader refuses, and reads
+    # a number as lean-cc's form checks do (load_record).
+    def lr_(t_):
+        try:
+            return tam_.load_record(io.StringIO(t_))
+        except RuntimeError as e:
+            return "refused: " + str(e)
+    lr_bad_ = [lr_(t_) for t_ in ('{"a":1,"a":1}', '{"source":{"reads":[],"reads":[]}}',
+                                  '{"l":[{"name":"x","name":"x"}]}', '{"s":"\\udc80"}', '{"\\ud800":1}',
+                                  '{"l":["\\udfff"]}', '{"n":NaN}', '{"n":-Infinity}', '{"n":' + "1" * 1001 + '}',
+                                  '{"n":1e' + "1" * 1001 + '}')]
+    lr_ok_ = [lr_(t_) for t_ in ('{"n":0e0}', '{"n":-0}', '{"n":1.0e1}', '{"n":7E+0}', '{"n":10e-1}', '{"n":0.0}',
+                                 '{"n":' + "1" * 1000 + '}', '{"s":"\\ud83d\\ude00"}')]
+    check("theorem-ast load_record: a repeated member (at any depth), a lone surrogate (in a value or a member"
+          " name), NaN, Infinity and a number past the reader's digit limit are refused",
+          all(isinstance(x_, str) and x_.startswith("refused: ") for x_ in lr_bad_))
+    check("theorem-ast load_record: a number is lean-cc's .num, an integer when its exponent less its fraction's"
+          " length is 0; a surrogate pair is one character",
+          lr_ok_[:4] == [{"n": 0}, {"n": 0}, {"n": 10}, {"n": 7}] and all(type(x_["n"]) is int for x_ in lr_ok_[:4])
+          and type(lr_ok_[4]["n"]) is float and type(lr_ok_[5]["n"]) is float and lr_ok_[6] == {"n": int("1" * 1000)}
+          and lr_ok_[7] == {"s": "\U0001F600"})
     real_sha_ = tam_.sha256_file
     tam_.sha256_file = lambda p_: ("0" * 64 if p_.startswith("/usr/") else real_sha_(p_))
     try:
@@ -4827,13 +4850,15 @@ try:
     el_cache_ = os.path.join(work, "el-cache")
     os.makedirs(os.path.join(el_cache_, "r"), exist_ok=True)
 
-    def el_(reads, noobj=False, cache=None, src="scripts/tracker/classics/wc.c", source=None):
+    def el_(reads, noobj=False, cache=None, src="scripts/tracker/classics/wc.c", source=None, lookups=()):
         doc_ = "unit document"
         rec_ = os.path.join(work, "el-rec.json")
         with open(rec_, "w") as f:
             json.dump({"unit": {"document": doc_, "sha256": hashlib.sha256(doc_.encode()).hexdigest()},
                        "intakeInputs": {"kind": "system-files", "systemFiles": []},
-                       "source": dict({"reads": reads, "cpath": "", "cIncludePath": ""}, **(source or {}))}, f)
+                       "source": dict({"reads": reads, "cpath": "", "cIncludePath": "",
+                                       "lookups": list(lookups) if isinstance(lookups, tuple) else lookups},
+                                      **(source or {}))}, f)
         saved_ = {k_: os.environ.get(k_) for k_ in ("BENCH_CACHE",)}
         with open(el_bin_ + ".erec", "w") as f:
             f.write(rec_)
@@ -4939,6 +4964,57 @@ try:
           and el_rel_ is not None and "includes a fetched record's file (.cache/bench/r/x.h)" in el_rel_
           and el_abs_ is not None and "includes a fetched record's file" in el_abs_
           and el_none_ is not None and "source.reads" in el_none_)
+    # The file lookups (source.lookups, #1482: __has_include,
+    # __has_include_next, __has_embed): a found file is
+    # held to a read's rule (a fetched record's file is refused, though
+    # nothing read it), an absent lookup is accepted, a lookup of a file of
+    # this repository too; a record with no lookup list, or with an entry
+    # that is not a lookup, is refused.
+
+    def lk_(name, found, op="__has_include", quoted=True, d="scripts/tracker/classics/", start=0):
+        return {"op": op, "name": name, "quoted": quoted, "dir": d, "start": start, "found": found}
+    el_lk_ok_ = el_(["/usr/include/stdio.h"], lookups=[lk_("wc.c", "scripts/tracker/classics/wc.c"),
+                                                       lk_("absent.h", None, op="__has_include_next", quoted=False,
+                                                           d=None)])
+    el_lk_abs_ = el_(["/usr/include/stdio.h"], lookups=[lk_(os.path.join(el_cache_, "r", "nothere.h"), None, d=None)],
+                     cache=el_cache_)
+    el_lk_rel_ = el_(["/usr/include/stdio.h"], lookups=[lk_("x.h", ".cache/bench/r/x.h", d=".cache/bench/r/")])
+    el_lk_cache_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                       lookups=[lk_(os.path.join(el_cache_, "r", "x.c"), os.path.join(el_cache_, "r", "x.c"), d=None)])
+    el_lk_link_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                      lookups=[lk_("zlib.h", os.path.join(el_cache_, "r", "leaf.h"), quoted=False, d=None, start=2)])
+    el_lk_emb_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                     lookups=[lk_("x.c", os.path.join(el_cache_, "r", "x.c"), op="__has_embed", quoted=False, d=None)])
+    el_lk_emb_abs_ = el_(["/usr/include/stdio.h"],
+                         lookups=[lk_("absent.bin", None, op="__has_embed"),
+                                  lk_("wc.c", "scripts/tracker/classics/wc.c", op="__has_embed")])
+    el_lk_next_ = el_(["/usr/include/stdio.h"], cache=el_cache_,
+                      lookups=[lk_("x.c", os.path.join(el_cache_, "r", "x.c"), op="__has_include_next", quoted=False,
+                                   d=None, start=1)])
+    # Not in the canonical order (--check-ast-record's): reversed, or one
+    # lookup twice.
+    el_lk_rev_ = el_(["/usr/include/stdio.h"], lookups=[lk_("b.h", None), lk_("a.h", None)])
+    el_lk_dup_ = el_(["/usr/include/stdio.h"], lookups=[lk_("a.h", None), lk_("a.h", None)])
+    el_lk_none_ = el_(["/usr/include/stdio.h"], lookups=None)
+    el_lk_bad_ = [el_(["/usr/include/stdio.h"], lookups=[b_]) for b_ in (
+        dict(lk_("a.h", None), op="#embed"), dict(lk_("a.h", None, op="__has_embed"), answer=1), {k_: v_ for k_, v_ in lk_("a.h", None).items() if k_ != "found"},
+        dict(lk_("a.h", None), start=-1), dict(lk_("a.h", None), start=True), dict(lk_("a.h", None), found=1),
+        dict(reversed(list(lk_("a.h", None).items()))), "a.h")]
+    check("theorem-ast: a file a __has_include, __has_include_next or __has_embed lookup found is held to a read's"
+          " rule (a fetched record's file, under .cache/bench, the configured cache or through a link in it, is"
+          " refused, though nothing read it, the refusal naming the lookup's operator); an absent lookup is accepted,"
+          " in the cache too, and a found file of this repository; a record with no lookup list, an entry that is"
+          " not a lookup, or a list reversed or repeating a lookup, is refused",
+          el_lk_ok_ is None and el_lk_abs_ is None
+          and all(x_ is not None and "whose preprocessing's lookup finds a fetched record's file" in x_
+                  for x_ in (el_lk_rel_, el_lk_cache_, el_lk_link_, el_lk_emb_, el_lk_next_))
+          and el_lk_emb_abs_ is None
+          and el_lk_rel_ is not None and "(.cache/bench/r/x.h by __has_include)" in el_lk_rel_
+          and el_lk_emb_ is not None and " by __has_embed)" in el_lk_emb_
+          and el_lk_next_ is not None and " by __has_include_next)" in el_lk_next_
+          and all(x_ is not None and "not sorted by their JSON text, each once" in x_ for x_ in (el_lk_rev_, el_lk_dup_))
+          and el_lk_none_ is not None and "source.lookups" in el_lk_none_
+          and all(x_ is not None and "file lookup that is not one" in x_ for x_ in el_lk_bad_))
     check("theorem-ast: a read under a sibling of the bench cache whose name starts with the cache's is no"
           " fetched file; a primary source that resolves (by a symbolic link) into the cache is refused",
           el_sib_ is None and el_src_ is not None and "resolves to a fetched record's file" in el_src_)
@@ -5611,8 +5687,9 @@ try:
             mu_sysln_ = os.path.join(mu_dir_, "sysln")
             os.symlink(mu_stdio_dir_, mu_sysln_)
 
-            def mu_ok_(reads_, sd_=mu_sd_, rr_=mu_rr_):
-                return tam_.units_reads_ok(rr_, {"source": {"reads": reads_}}, mu_cwd_, sd_, mu_fe_)
+            def mu_ok_(reads_, sd_=mu_sd_, rr_=mu_rr_, lookups_=()):
+                return tam_.units_reads_ok(rr_, {"source": {"reads": reads_, "lookups": list(lookups_)}}, mu_cwd_,
+                                           sd_, mu_fe_)
             mu_rd_ = [mu_ok_(rd_) for rd_ in
                       (["cache/fx/src/lib.h", mu_stdio_, "repo/tests/tracker-units/include/cfg.h",
                         os.path.join(mu_fe_inc_, "math.h")],
@@ -5633,6 +5710,62 @@ try:
             # Accepted: a root listed through a link, and overlapping roots.
             mu_rd_ok_ = [mu_ok_([os.path.join(mu_sysln_, "stdio.h")], sd_=[mu_sysln_]),
                          mu_ok_([mu_stdio_], sd_=["/", mu_stdio_dir_, mu_stdio_dir_ + "/"])]
+            # The lookups of __has_include, __has_include_next and
+            # __has_embed (source.lookups, #1482): a found file is held to
+            # a read's rule; an absent lookup is accepted; a record without
+            # a well-formed lookup list is refused.
+
+            def mu_lk_(found_, op_="__has_include", name_="x.h"):
+                return {"op": op_, "name": name_, "quoted": True, "dir": None, "start": 0, "found": found_}
+            mu_lk_bad_ = [mu_ok_([], lookups_=[mu_lk_("cache/other/x.h")]),
+                          mu_ok_([], lookups_=[mu_lk_(os.path.join(mu_dir_, "host", "sdk.h"), op_="__has_embed")]),
+                          mu_ok_([], lookups_=[mu_lk_(os.path.join(ROOT, "tests", "run.sh"), op_="__has_include_next")]),
+                          mu_ok_([], lookups_=[mu_lk_("other/x.h")]),
+                          mu_ok_([], rr_=mu_repo_rr_, lookups_=[mu_lk_("cache/fx/src/lib.h")]),
+                          # A NUL in a path: refused, before any filesystem call raises on it.
+                          mu_ok_([], lookups_=[mu_lk_("repo/a\0b.h")])]
+            # The accepted list in the canonical order (sorted by compact
+            # JSON text, as lean-cc writes it).
+            mu_lk_ok_list_ = sorted([
+                mu_lk_(None), mu_lk_(None, op_="__has_embed", name_="absent.bin"),
+                mu_lk_("cache/fx/src/lib.h"), mu_lk_(mu_stdio_, op_="__has_include_next", name_="stdio.h"),
+                mu_lk_("repo/tests/tracker-units/include/cfg.h", op_="__has_embed", name_="cfg.h")],
+                key=tam_.lookup_text)
+            mu_lk_ok_ = mu_ok_(["cache/fx/src/lib.h"], lookups_=mu_lk_ok_list_)
+            # A row of this repository's files names no cache/... allowance.
+            mu_lk_repo_rd_ = mu_ok_(["cache/fx/src/lib.h"], rr_=mu_repo_rr_)
+            mu_lk_raise_ = []
+            for src_ in ({"reads": []}, {"reads": [], "lookups": None},
+                         {"reads": [], "lookups": [dict(mu_lk_(None), answer=0)]},
+                         {"reads": [], "lookups": [mu_lk_(None, op_="#embed")]},
+                         {"reads": [], "lookups": list(reversed(mu_lk_ok_list_))},
+                         {"reads": [], "lookups": [mu_lk_(None), mu_lk_(None)]}):
+                try:
+                    tam_.units_reads_ok(mu_rr_, {"source": src_}, mu_cwd_, mu_sd_, mu_fe_)
+                    mu_lk_raise_.append(None)
+                except RuntimeError as e:
+                    mu_lk_raise_.append(str(e))
+            # Through the replay of the row's units: the first unit's record
+            # is clean, the second's lookup found a refused file; the row
+            # fails, named by the second unit.
+            saved_ro_ = tam_.record_of
+            mu_want_ = ["-I" + tam_.spelled(b_, i_) for b_, i_ in mu_rr_["incs"]] + ["-DSCALE=3"]
+            mu_calls_ = []
+
+            def mu_lk_ro_(*a_, **kw_):
+                mu_calls_.append(1)
+                lk_l_ = [] if len(mu_calls_) == 1 else [mu_lk_("cache/other/x.h", op_="__has_embed")]
+                return {"unit": {"document": "d"}, "intakeInputs": {"kind": "system-files", "systemFiles": []},
+                        "source": {"reads": [], "cppArgs": mu_want_, "lookups": lk_l_}}
+            tam_.record_of = mu_lk_ro_
+            mu_second_ = mu_rr_["units"][1][0]
+            try:
+                tam_.elaborate_units(dict(recipe=dict(mu_rr_, defs=["-DSCALE=3"])), mu_cc_)
+                mu_lk_units_ = None
+            except RuntimeError as e:
+                mu_lk_units_ = str(e)
+            finally:
+                tam_.record_of = saved_ro_
             saved_ro_ = tam_.record_of
             tam_.record_of = lambda *a_, **kw_: {"unit": {"document": "d"}, "intakeInputs": {"kind": "system-files",
                                                                                      "systemFiles": []},
@@ -5660,6 +5793,25 @@ try:
                                         for x_ in mu_rd_[1:])
               and mu_rd_ok_ == [None, None]
               and mu_cpp_ is not None and "lib: the record's preprocessor arguments" in mu_cpp_)
+        check("theorem-ast: a unit of several whose __has_include, __has_include_next or __has_embed found a file a"
+              " read could not be (another record's, a host file outside the system directories, the repository's"
+              " by an absolute spelling, a name under neither repo/ nor cache/, a fetched file for a row of this"
+              " repository's files) is refused, and its row fails through the replay of its units; absent lookups"
+              " and found files a read may be are accepted (the list in its canonical order); a record with no lookup"
+              " list, a malformed one, or one reversed or repeating a lookup, is refused; the first unit clean, the"
+              " second's hit fails the row under its name; a row of this repository's files is offered no cache/..."
+              " allowance"
+              + "".join(f" [{k_}: {x_}]" for k_, x_ in enumerate(mu_lk_bad_) if x_ is None or "may find only" not in x_)
+              + (f" [ok: {mu_lk_ok_}]" if mu_lk_ok_ is not None else "") + f" [units: {mu_lk_units_}]",
+              all(x_ is not None and "__has_embed may find only files of this repository" in x_ for x_ in mu_lk_bad_)
+              and mu_lk_ok_ is None
+              and mu_lk_units_ is not None and mu_lk_units_.startswith(mu_second_ + ": ")
+              and "may find only" in mu_lk_units_ and "cache/other/x.h (by __has_embed)" in mu_lk_units_
+              and len(mu_calls_) == 2
+              and "cache/..." not in mu_lk_bad_[4] and mu_lk_repo_rd_ is not None
+              and "a unit may read only files of this repository (repo/...) and the host's system headers, not"
+              in mu_lk_repo_rd_ and "cache/...)" in mu_lk_bad_[0]
+              and all(x_ is not None and ("source.lookups" in x_) for x_ in mu_lk_raise_))
         # A checkout inside the bench cache ($BENCH_CACHE=WORK, the checkout
         # WORK/lvcc; collect.py's root precedence): its files are the
         # repository's, not fetched, but a repository spelling that enters a
@@ -5689,16 +5841,16 @@ try:
         os.environ["BENCH_CACHE"] = mu_wk_
         try:
             mu_prec_ = [tam_.unit_source_ok(mu_rr_, "repo", "drv.c"),
-                        tam_.units_reads_ok(mu_rr_, {"source": {"reads": ["repo/inc/a.h", "cache/fx/src/x.h"]}},
+                        tam_.units_reads_ok(mu_rr_, {"source": {"lookups": [], "reads": ["repo/inc/a.h", "cache/fx/src/x.h"]}},
                                             mu_cwd2_, mu_sd_, mu_fe_)]
-            mu_prec_bad_ = [tam_.units_reads_ok(mu_rr_, {"source": {"reads": ["repo/inc/rl.h"]}}, mu_cwd2_, mu_sd_,
+            mu_prec_bad_ = [tam_.units_reads_ok(mu_rr_, {"source": {"lookups": [], "reads": ["repo/inc/rl.h"]}}, mu_cwd2_, mu_sd_,
                                                 mu_fe_),
                             tam_.unit_source_ok(mu_rr_, "repo", "inc/rl.h")]
             tam_.REPO = mu_frepo2_
             os.environ["BENCH_CACHE"] = mu_cache_
-            mu_prec_bad_.append(tam_.units_reads_ok(mu_rr_, {"source": {"reads": [
+            mu_prec_bad_.append(tam_.units_reads_ok(mu_rr_, {"source": {"lookups": [], "reads": [
                 os.path.join(mu_frepo2_, "sys", "stdio.h")]}}, mu_cwd2_, ["/"], mu_fe_))
-            mu_prec_alias_ok_ = tam_.units_reads_ok(mu_rr_, {"source": {"reads": [mu_stdio_]}}, mu_cwd2_, ["/"],
+            mu_prec_alias_ok_ = tam_.units_reads_ok(mu_rr_, {"source": {"lookups": [], "reads": [mu_stdio_]}}, mu_cwd2_, ["/"],
                                                     mu_fe_)
         finally:
             tam_.REPO = mu_repo_saved_
@@ -5722,7 +5874,7 @@ try:
         os.environ["BENCH_CACHE"] = mu_frepo_
         try:
             mu_eq_ = [mu_refused_(lambda: tam_.unit_source_ok(mu_rr_, "repo", "fx/src/a.c")),
-                      mu_refused_(lambda: tam_.units_reads_ok(mu_rr_, {"source": {"reads": ["repo/fx/src/x.h"]}},
+                      mu_refused_(lambda: tam_.units_reads_ok(mu_rr_, {"source": {"lookups": [], "reads": ["repo/fx/src/x.h"]}},
                                                               mu_cwd2_, mu_sd_, mu_fe_)),
                       mu_refused_(lambda: tam_.fetched_reads({"source": {"reads": ["fx/src/x.h"]}}) or None)]
         finally:

@@ -221,6 +221,7 @@ import VerifiedCC.IR.Lc.SemTestsExpose
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
 import VerifiedCC.IR.Lc.LowerTestsRetMem
+import VerifiedCC.IR.Lc.LowerTestsRetMemEntry
 import VerifiedCC.Frontend.TypedFacts
 import VerifiedCC.Frontend.ElemFacts
 import VerifiedCC.Frontend.CopyFacts
@@ -516,6 +517,7 @@ import VerifiedCC.Proof.CStep.ResDestSteps
 import VerifiedCC.C.SemTestsCallInMem
 import VerifiedCC.C.SemTestsCallInVis
 import VerifiedCC.C.SemTestsRetMem
+import VerifiedCC.C.SemTestsRetMemEntry
 import VerifiedCC.C.SemTestsCallOutMem
 import VerifiedCC.Proof.CStep.Plug
 import VerifiedCC.Proof.CStep.Jump
@@ -586,12 +588,13 @@ import VerifiedCC.C.SemTestsSmallGapsFrontend
 import VerifiedCC.C.SemTestsStructAbiFrontend
 import VerifiedCC.C.SemTestsExtDef
 import VerifiedCC.C.SemTestsInt128Float
-import VerifiedCC.C.SemTestsEnumFloat
+import VerifiedCC.C.SemTestsEnumConv
 import VerifiedCC.C.SemTestsQualCmp
 import VerifiedCC.C.SemTestsPtrBytes
 import VerifiedCC.C.SemTestsPtrBytesRed
 import VerifiedCC.C.MemRep
 import VerifiedCC.C.VolFacts
+import VerifiedCC.C.OpaqueFacts
 import VerifiedCC.C.VolChecks
 import VerifiedCC.C.SemTestsVolBits
 import VerifiedCC.C.SemTestsVolBitsAsm
@@ -610,6 +613,13 @@ import VerifiedCC.C.SemTestsVla
 import VerifiedCC.C.SemTestsVlaFrontend
 import VerifiedCC.C.SemTestsEnumAbi
 import VerifiedCC.C.SemTestsEnumAbiFrontend
+import VerifiedCC.C.SemTestsEnumSize
+import VerifiedCC.C.SemTestsEnumAccess
+import VerifiedCC.C.SemTestsEnumAsm
+import VerifiedCC.C.SemTestsEnumAgg
+import VerifiedCC.C.SemTestsEnumInit
+import VerifiedCC.C.SemTestsEnumAlloc
+import VerifiedCC.C.SemTestsEnumParams
 import VerifiedCC.C.SemTestsAbiShape
 import VerifiedCC.C.SemTestsAtomics
 import VerifiedCC.C.SemTestsAtomicsFrontend
@@ -670,6 +680,7 @@ import VerifiedCC.Proof.Destruct.Prepare
 import VerifiedCC.Proof.Destruct.Names
 import VerifiedCC.C.SemTestsCharMember
 import VerifiedCC.C.SemTestsMemberRepr
+import VerifiedCC.C.SemTestsOpaque
 import VerifiedCC.C.SemTestsEvalOrder
 import VerifiedCC.C.SemTestsEvalOrderSteps
 import VerifiedCC.C.SemTestsR1Base

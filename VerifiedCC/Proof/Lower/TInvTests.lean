@@ -229,7 +229,7 @@ example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : 
     (hlv : a.localVar x = some lv) (hty : lv.type = volParam.var.type) :
     Progress.GoodCAt false true L P a B (.init b 0 volParam.var.type) ∧
       ¬ Progress.GoodCAt false false L P a B (.init b 0 volParam.var.type) := by
-  refine ⟨⟨by rw [hT]; decide, fun _ h => by simp [volParam, C.IsCplx, QualType.ty] at h,
+  refine ⟨⟨by rw [hT]; rfl, fun _ h => by simp [volParam, C.IsCplx, QualType.ty] at h,
     x, lv, [], hx, hb, hlv, by rw [hty]; rfl⟩, fun h => ?_⟩
   have h2 : volParam.var.type.quals.volatile = false := h.2.1
   revert h2; decide
@@ -242,8 +242,8 @@ not good at `vol := true`, though the type has an access: the guard
 `¬ IsCplx` refuses it (no `Step.initVol` event for a complex value). -/
 example {L : C.Linked} (hT : L.target = Target.x86_64_linux) {P : Program} {a : C.Act} {B : List String}
     {b : C.BlockId} {off : Nat} :
-    (C.accessOf L.target vcplxTy).isSome = true ∧ ¬ Progress.GoodCAt false true L P a B (.init b off vcplxTy) := by
-  refine ⟨by rw [hT]; decide, fun h => ?_⟩
+    (C.accessOf L.target (L.enums a.unit) vcplxTy).isSome = true ∧ ¬ Progress.GoodCAt false true L P a B (.init b off vcplxTy) := by
+  refine ⟨by rw [hT]; rfl, fun h => ?_⟩
   exact h.2.1 rfl (by rw [hT]; simp only [vcplxTy, QualType.ty, C.IsCplx]; decide)
 
 end VerifiedCC.Proof.Lower.TInvTests

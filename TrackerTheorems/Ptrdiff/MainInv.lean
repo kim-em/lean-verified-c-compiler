@@ -15,7 +15,7 @@ holding the table), `end` (in the block `b`) holds the pointer one past
 blocks below `b + 2` are as they were keeps `MInv` (`MInv.of_low`): so
 do the calls (`MInv.keepsE`, `MInv.keepsP`), the loop body's block for
 `at`, its store and its free. So do a call of `putchar`'s binding of its
-definition (`MInv.bindExt`) and a store to `v` (`MInv.storeV`). The
+definition (`MInv.recordExt`) and a store to `v` (`MInv.storeV`). The
 values of `table`, `end` and `table + 12` (`ptrVal_*`).
 -/
 
@@ -103,10 +103,10 @@ theorem MInv.keepsP (h : MInv L E u bt bf bp bc N b x M) (hlt : ∀ b', b' ∈ [
   h.of_low hlt (fun c hc => hk.old (by have := h.next; bomega)) hk.next_le hok (h.ext.of_ext hk.ext)
 
 /-- The binding of `putchar`'s definition by a call of it keeps `MInv`. -/
-theorem MInv.bindExt (h : MInv L E u bt bf bp bc N b x M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
+theorem MInv.recordExt (h : MInv L E u bt bf bp bc N b x M) {hh : Nat} {t : FunType} {knr : Bool} {y : Int}
     (hx : ExtCallOK L E M u "putchar" pcFty [.int .int] [.int y] hh t knr) :
-    MInv L E u bt bf bp bc N b x (M.bindExt "putchar" hh t knr) :=
-  { h with ok := h.ok.bindExt _ _ _ _, ext := ExtInv.bindExt rfl hx }
+    MInv L E u bt bf bp bc N b x (M.recordExt "putchar" hh ⟨u, pcFty, [.int .int], [.int y]⟩) :=
+  { h with ok := h.ok.recordExt _ _ _, ext := ExtInv.recordExt rfl hx }
 
 /-- A store to `v` of an `int`. -/
 theorem MInv.storeV (h : MInv L E u bt bf bp bc N b x M) (hlt : ∀ b', b' ∈ [bt, bf, bp, bc] → b' < N) {x' : Int}
@@ -116,7 +116,7 @@ theorem MInv.storeV (h : MInv L E u bt bf bp bc N b x M) (hlt : ∀ b', b' ∈ [
   obtain ⟨blk', hb', ha', hs'⟩ := storeMem_flags hb 4 x'
   exact h.of_frame (fun b' hb'' => storeMem_blocks_ne (by have := hlt b' hb''; bomega))
     (storeMem_blocks_ne (by bomega)) (by rw [storeMem_next]; exact Nat.le_refl _)
-    (h.ok.storeMem (fun blk₀ h₀ => by rw [hb] at h₀; cases h₀; exact hs) _ _) (h.ext.of_ext storeMem_extDefs')
+    (h.ok.storeMem (fun blk₀ h₀ => by rw [hb] at h₀; cases h₀; exact hs) _ _) (h.ext.of_ext storeMem_extCalls')
     (by rw [cellVal_storeMem' (cellAt_of_cellVal h.cv), (mLV_v_int h.target).wrap hx])
     ⟨blk', hb', ha'.trans ha, hs'.trans hs⟩
 
@@ -186,7 +186,7 @@ end
 
 /-- The block of `main`'s local `x`, of `n` bytes, allocated in `M`. -/
 abbrev lAlloc (L : Linked) (u : Nat) (x : String) (n : Nat) (M : Mem) : Mem × BlockId :=
-  M.alloc n (localAlign L.target (L.comps u) (mLV x)) (L.declTy u (mLV x).type)
+  M.alloc n (localAlign L.target (L.comps u) (L.enums u) (mLV x)) (L.declTy u (mLV x).type)
     (.object true) .unit (regLikeIn mainBody (mLV x))
 
 section
@@ -210,7 +210,7 @@ theorem lAlloc_blocks_ne {x : String} {n : Nat} (M : Mem) {c : BlockId} (hc : c 
     (lAlloc L u x n M).1.blocks c = M.blocks c := alloc_blocks_ne hc
 
 omit hT in
-theorem lAlloc_extDefs (x : String) (n : Nat) (M : Mem) : (lAlloc L u x n M).1.extDefs = M.extDefs := rfl
+theorem lAlloc_extCalls (x : String) (n : Nat) (M : Mem) : (lAlloc L u x n M).1.extCalls = M.extCalls := rfl
 
 theorem lAlloc_memOK {x : String} {n : Nat} (hx : (x = "end" ∧ n = 8) ∨ (x = "v" ∧ n = 4) ∨ (x = "at" ∧ n = 8))
     {M : Mem} (hok : MemOK M) : MemOK (lAlloc L u x n M).1 := by

@@ -152,8 +152,8 @@ theorem main_spec (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (log₀ : List
   have hold : ∀ c, c < m₀.next → M₁.blocks c = m₀.blocks c := hp₁.old
   have hI₁ : MInv L E u m₀.next M₁ := by
     have hc0 : CellAt M₁ m₀.next 4 4 := by
-      simpa using hc₁ 0 (by decide) (mLV_eq u (.inl rfl)) ((mLV_int hT (.inl rfl)).obj.local _)
-    have hc1 : CellAt M₁ (m₀.next + 1) 4 4 := hc₁ 1 (by decide) (mLV_eq u (.inr rfl)) ((mLV_int hT (.inr rfl)).obj.local _)
+      simpa using hc₁ 0 (by decide) (mLV_eq u (.inl rfl)) ((mLV_int hT (.inl rfl)).obj.local _ _)
+    have hc1 : CellAt M₁ (m₀.next + 1) 4 4 := hc₁ 1 (by decide) (mLV_eq u (.inr rfl)) ((mLV_int hT (.inr rfl)).obj.local _ _)
     obtain ⟨blk₁, hb₁, ha₁, hk₁⟩ := hpc₀
     obtain ⟨blk₂, hb₂, ha₂, hk₂⟩ := hrv₀
     exact {
@@ -221,10 +221,10 @@ theorem main_spec (hL : MLink L E u) (hW : ∀ c, PutW c → W c) (log₀ : List
   have hw' : Writes output (evs ++ [.extCall "putchar" [.mk 32 (charArg '\n')] sp, .extRet (some (.mk 32 rv)) ops]) := by
     simpa [output] using hw.append (Writes.single hr')
   have hPc := hP _ (WritesPre.done hw')
-  have hI₉ := hI.bindExt hx
+  have hI₉ := hI.recordExt hx
   -- `return 0;`
   rw [show ["i", "start"].length = 2 from rfl]
-  have hal₉ : ∀ c ∈ List.range' b 2, (M.bindExt "putchar" hh t' knr).isAlive c := by
+  have hal₉ : ∀ c ∈ List.range' b 2, (M.recordExt "putchar" hh (ExtCallOK.record hx)).isAlive c := by
     intro c hc
     have hc' : c = b ∨ c = b + 1 := by simp [List.mem_range'] at hc; omega
     rcases hc' with rfl | rfl

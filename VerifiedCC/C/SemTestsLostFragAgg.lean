@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.SemTestsLostFrag
 import VerifiedCC.C.SemTestsStructAbi
+import VerifiedCC.C.OpaqueFacts
 
 /-!
 # Regression tests of the C semantics: a pointer's fragment copied by structure assignment
@@ -98,7 +99,7 @@ def assignR (v : List AByte) : RExpr :=
 
 theorem b_novol : ¬ VolIn (X.L.comps X.act.unit) bTy := novol_flat (d := bComp) rfl rfl rfl rfl
 
-theorem b_nopad (i : Nat) : ¬ PadAt T #[bComp] (.composite 0) i := by
+theorem b_nopad (i : Nat) : ¬ PadAt T #[bComp] #[] (.composite 0) i := by
   intro h
   cases h with
   | comp hd hlt _ hp =>
@@ -106,7 +107,7 @@ theorem b_nopad (i : Nat) : ¬ PadAt T #[bComp] (.composite 0) i := by
     have hlt' : i < 1 := hlt
     have := hp { name := some "c", type := ucQT, offset := 0, align := 1 } (by simp [bComp])
       ⟨Nat.zero_le _, fun s hs => by
-        rw [show layoutSize T #[bComp] ucQT.ty = some 1 from rfl] at hs; cases hs; dsimp only; omega⟩
+        rw [show layoutSize T #[bComp] #[] ucQT.ty = some 1 from rfl] at hs; cases hs; dsimp only; omega⟩
     cases this
 
 /-- The one copy step from `m`: the read of `u.b` gives `p`'s fragment
@@ -116,11 +117,14 @@ theorem copy_steps (m : Mem) (hp : m.blocks 0 = some pBlk) (hs : m.blocks 1 = so
       Red X (assignR [.frag (.blk 2 0 .whole) 0]) m
         (.val (.agg [.frag (.blk 2 0 .whole) 0]) ([] ++ readFp ++ aggBitWrites 1 0 1 ++ aggTouches true 1 0 1))
         (m.update 1 (Mem.setBytes savedBlk 0 (Mem.getBytes pBlk 0 1))) := by
+  have hr1 : rootedLv ubL = true := rfl
+  have hr2 : rootedLv outL = true := rfl
   refine ⟨?_, ?_⟩
   · have := Red.loadAgg (X := X) (e := ubL) (cst := false) (fe := false) (rp := []) (ty := bTy) (p := .blk 0 0 .whole) (fp := [])
       (c := 0) (n := 1) (al := 1) rfl b_novol rfl rfl rfl
       (.mk (.blk hp rfl rfl (by decide) (aligned_one _ _)) hp) (fun _ _ ⟨_, hx, _⟩ => by cases hx)
-    simpa [readUB, readFp, Mem.getBytes, pBlk, objN, Mem.commit] using this
+    simpa [readUB, readFp, Mem.getBytes, pBlk, objN, Mem.commit, aggTouchesAt_of_rooted hr1,
+      aggBitsAt_of_rooted_read hr1] using this
   · have hst := Red.assignAgg (X := X) (l := outL) (r := .mk (.conv .lvalue ubL false false []) bTy .rvalue default)
       (ty := bTy) (p := .blk 1 0 .whole) (bs := [.frag (.blk 2 0 .whole) 0]) (bs' := [.frag (.blk 2 0 .whole) 0]) (f₁ := []) (f₂ := readFp)
       (c := 0) (n := 1) (al := 1) rfl b_novol rfl rfl rfl (VerifiedCC.C.SemTestsR1.noConflict_nil_left _)
@@ -129,10 +133,11 @@ theorem copy_steps (m : Mem) (hp : m.blocks 0 = some pBlk) (hs : m.blocks 1 = so
       (.mk (.blk hs rfl rfl (by decide) (aligned_one _ _)) hs (by writable_bytes) rfl)
       (by
         intro t _ ⟨x, hx, hw, _⟩
-        simp [readFp, aggTouches, aggBits] at hx
+        simp [readFp, aggTouches, aggBits, aggTouchesAt, aggBitsAt] at hx
         rcases hx with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hw)
-      (fun ⟨off', h, _⟩ => by simp [readFp, aggTouches, aggBits] at h)
-    simpa [assignR, Mem.getBytes, pBlk, objN, Mem.commit] using hst
+      (fun ⟨off', h, _⟩ => by simp [readFp, aggTouches, aggBits, Footprint.base] at h)
+    simpa [assignR, Mem.getBytes, pBlk, objN, Mem.commit, aggTouchesAt_of_rooted hr2,
+      aggBitsAt_of_rooted_write hr2] using hst
 
 /-- **The first copy of a fragment byte** (`c17-143`): `out = u.b` while
 `local` lives reads `p`'s fragment 0 and stores it into `out`, giving

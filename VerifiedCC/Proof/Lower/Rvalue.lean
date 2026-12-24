@@ -43,8 +43,8 @@ theorem succ_styOfAt {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} 
     (h : Slice.QualType.sliceAt? vo q = some τ) : Succ (styOf T q fl) (· = sty τ) := by
   subst hT; unfold styOf; rw [styOf?_sliceAtFl h]; exact Succ.pure rfl
 
-theorem succ_alignOfQAt {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
-    (h : Slice.QualType.sliceAt? vo q = some τ) : Succ (alignOfQ T q) (fun _ => True) := by
+theorem succ_alignOfQAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
+    (h : Slice.QualType.sliceAt? vo q = some τ) : Succ (alignOfQ T es q) (fun _ => True) := by
   subst hT; unfold alignOfQ
   obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (alignOf_sliceAt h)
   rw [ha]; exact Succ.pure trivial
@@ -62,9 +62,17 @@ theorem succ_loadIAt {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : Load
 
 /-- A store through an lvalue of type `q` (`storeI`), volatile or not: a
 volatile one is a `vstore` when the lowering makes the access (`volOk`). -/
-theorem succ_storeIAt {t : Sty} (T : Target) (a : Expr .ptr) (v : Expr t) (al : Nat) {q : QualType}
-    (hv : q.quals.volatile = true → volOk t (readKind T q) = true) : Succ (storeI T a v al q) (fun _ => True) := by
+theorem succ_storeIAt {t : Sty} (T : Target) (es : Array LeanCFrontend.Ast.EnumInfo) (a : Expr .ptr) (v : Expr t) (al : Nat) {q : QualType}
+    (hv : q.quals.volatile = true → volOk t (readKind T es q) = true) : Succ (storeI T es a v al q) (fun _ => True) := by
   unfold storeI stInstr
+  cases hq : q.quals.volatile
+  · simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]; exact succ_emitI _
+  · simp only [hv hq, Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    exact succ_emitI _
+
+theorem succ_initI {t : Sty} (T : Target) (es : Array LeanCFrontend.Ast.EnumInfo) (a : Expr .ptr) (v : Expr t) (al : Nat) {q : QualType}
+    (hv : q.quals.volatile = true → volOk t (readKind T es q) = true) : Succ (initI T es a v al q) (fun _ => True) := by
+  unfold initI initInstr
   cases hq : q.quals.volatile
   · simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]; exact succ_emitI _
   · simp only [hv hq, Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
@@ -78,8 +86,8 @@ theorem volOk_of {t : Sty} {k : LoadKind} (ht : ∀ f, t ≠ .flt f) (hk : k ≠
 
 /-- A read through an lvalue whose chunk is not a function pointer's
 (`C.Chunk.fnPtr`) is not read as one (`readKind`). -/
-theorem readKind_ne_fnPtr {T : Target} {q : QualType} (h : C.chunkOf T q.ty ≠ some .fnPtr) :
-    readKind T q ≠ .fnPtr := by
+theorem readKind_ne_fnPtr {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} (h : C.chunkOf T es q.ty ≠ some .fnPtr) :
+    readKind T es q ≠ .fnPtr := by
   unfold readKind C.accessOf
   split
   · rename_i heq; split at heq
@@ -93,8 +101,8 @@ flag** (`volOk`): a volatile lvalue of a type of `sliceAt? vo` is an
 integer or a pointer to an object, never floating (`sliceAt_ne_flt`) nor
 a pointer to a function (`Slice.volOkTy`, #1370: `sliceV?` refuses a
 volatile one). At `vo := false` no slice type is volatile. -/
-theorem volOk_sliceAt {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
-    (h : Slice.QualType.sliceAt? vo q = some τ) : q.quals.volatile = true → volOk (sty τ) (readKind T q) = true := by
+theorem volOk_sliceAt {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty}
+    (h : Slice.QualType.sliceAt? vo q = some τ) : q.quals.volatile = true → volOk (sty τ) (readKind T es q) = true := by
   subst hT
   intro hv
   cases vo
@@ -755,7 +763,7 @@ theorem styOf?_noComp {T : Target} {t : CType} {fl : Bool} {s : Sty} (h : styOf?
   rintro k rfl; rw [styOf?_comp] at h; cases h
 
 /-- The size a structure the slice assigns has (`Slice.copyOk`). -/
-theorem copyOk_size {cs : Array Composite} {c : Nat} (h : Slice.copyOk cs c = true) :
+theorem copyOk_size {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {c : Nat} (h : Slice.copyOk cs es c = true) :
     ∃ n, C.compSize cs c = some n ∧ 0 < n ∧ n ≤ Slice.maxCopySize := by
   unfold Slice.copyOk at h
   simp only [Bool.and_eq_true] at h
@@ -777,7 +785,7 @@ theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l fl 
     refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfAt hc.T hτ) fun t ht => ?_
     subst ht
     refine Succ.bindValAt (ihr hr) hτr fun v hv => Succ.bind (succ_asTy hv) fun _ _ => ?_
-    refine Succ.bind (succ_alignOfQAt hc.T hτ) fun _ _ => Succ.bind (succ_storeIAt _ _ _ _ (volOk_sliceAt hc.T hτ)) fun _ _ => ?_
+    refine Succ.bind (succ_alignOfQAt hc.T hτ) fun _ _ => Succ.bind (succ_storeIAt _ _ _ _ _ (volOk_sliceAt hc.T hτ)) fun _ _ => ?_
     exact Succ.pure (valOkAt_sty (hty.trans hτ) _)
   · -- A structure assignment: the two designators' addresses, then the copy.
     unfold Typed.aggAssignOk at h

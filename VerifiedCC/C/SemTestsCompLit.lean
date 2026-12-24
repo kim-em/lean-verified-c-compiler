@@ -144,7 +144,7 @@ theorem noVol_int2 (cs : Array Composite) : ¬ VolPart cs int2Ty := by
 for its access (`Red.litPick`). -/
 theorem pickAligned (ty : QualType) (n off : Nat) (h : 4 ∣ off) :
     ∀ b, (XL ty).act.locals litName = some b →
-      ∃ c al, accessOf (XL ty).L.target intTy = some (c, al) ∧ Mem.Aligned (litMem ty n) (.blk b off .whole) al := by
+      ∃ c al, accessOf (XL ty).L.target ((XL ty).L.enums (XL ty).act.unit) intTy = some (c, al) ∧ Mem.Aligned (litMem ty n) (.blk b off .whole) al := by
   intro b hb
   simp [XL, actOf] at hb; subst hb
   exact ⟨_, _, rfl, aligned_of _ 0 _ off 4 rfl ⟨2, rfl⟩ h⟩
@@ -296,7 +296,7 @@ theorem lit_conv_waits (a x : Ast.Expr) (fp : Footprint) (r' : RExpr) (m' : Mem)
     rcases i with _ | _ | i <;> simp [stA, stB] at hst
     · obtain ⟨rfl, rfl⟩ := hst; exact ⟨rfl, rfl⟩
     · obtain ⟨rfl, rfl⟩ := hst
-      have hbf : bfSubobject (XL int2Ty).L.target ((XL int2Ty).L.comps (XL int2Ty).act.unit) lv.type
+      have hbf : bfSubobject (XL int2Ty).L.target ((XL int2Ty).L.comps (XL int2Ty).act.unit) ((XL int2Ty).L.enums (XL int2Ty).act.unit) lv.type
           [.element 1] = some (off, bf) := by assumption
       cases hlv
       exact (bfNone hbf rfl).elim
@@ -341,10 +341,10 @@ theorem lit_write_first (a b : Ast.Expr) (u v : Val) (fp : Footprint) (r' : RExp
     have e : (XL int2Ty).act.localVar litName = some (lvOf int2Ty) := rfl
     rw [e] at hl; cases hl
     simp [stA] at hs; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hs
-    have es : subobject (XL int2Ty).L.target ((XL int2Ty).L.comps (XL int2Ty).act.unit) int2Ty [.element 0] =
+    have es : subobject (XL int2Ty).L.target ((XL int2Ty).L.comps (XL int2Ty).act.unit) ((XL int2Ty).L.enums (XL int2Ty).act.unit) int2Ty [.element 0] =
       some (0, intTy) := rfl
     simp only [lvOf] at hsub; rw [es] at hsub; cases hsub
-    have ea : accessOf (XL int2Ty).L.target intTy = some (.int 4 true, 4) := rfl
+    have ea : accessOf (XL int2Ty).L.target ((XL int2Ty).L.enums (XL int2Ty).act.unit) intTy = some (.int 4 true, 4) := rfl
     rw [ea] at hacc; cases hacc; rfl
   | litZero _ _ hs => simp [stA] at hs
   | litZeroAgg _ _ hs => simp [stA] at hs
@@ -438,7 +438,7 @@ after the start of a literal whose steps are `steps`, from contents
 `old`. -/
 def aggStart (steps : Array InitStep) (old : Nat → AByte) : Block :=
   Mem.setBytes (litBlk ptTy 16 old) 0 ((List.range 16).map fun j =>
-    if stepsCover T SemTestsStructs.cs ptTy steps.toList j || old j != .undef then old j else .int 0)
+    if stepsCover T SemTestsStructs.cs #[] ptTy steps.toList j || old j != .undef then old j else .int 0)
 
 /-- A `struct pt` literal (16 bytes) first sets the bytes no step
 initialises to zero (its padding: as `Step.initAgg` for a declared
@@ -458,7 +458,7 @@ theorem lit_agg_zeroes (steps : Array InitStep) (r' : RExpr) (m' : Mem)
     simp only [XL, actOf, ↓reduceIte, Option.some.injEq] at hb; subst hb
     have e : (XL ptTy).act.localVar litName = some (lvOf ptTy) := rfl
     rw [e] at hl; cases hl
-    have e' : objSize (XL ptTy).L.target ((XL ptTy).L.comps (XL ptTy).act.unit) (lvOf ptTy).type.ty = some 16 := rfl
+    have e' : objSize (XL ptTy).L.target ((XL ptTy).L.comps (XL ptTy).act.unit) ((XL ptTy).L.enums (XL ptTy).act.unit) (lvOf ptTy).type.ty = some 16 := rfl
     rw [e'] at hn; cases hn
     simp only [litMem, memOf, ↓reduceIte, Option.some.injEq] at hblk; subst hblk
     exact ⟨rfl, rfl⟩
@@ -468,7 +468,7 @@ steps initialise are those of `c` (byte 0), `x` (4 to 7) and `y` (8 to
 15), so its start (`lit_agg_zeroes`) zeroes only the padding, bytes 1 to
 3, and keeps the members' old bytes until their own steps. -/
 theorem lit_agg_keeps_members (a b d : Ast.Expr) :
-    (List.range 16).map (stepsCover T SemTestsStructs.cs ptTy
+    (List.range 16).map (stepsCover T SemTestsStructs.cs #[] ptTy
         [.store #[.member 0 0] a, .store #[.member 0 1] b, .store #[.member 0 2] d]) =
       [true, false, false, false, true, true, true, true, true, true, true, true, true, true, true, true] := by
   simp [stepsCover, subobject, memberOf, SemTestsStructs.cs, SemTestsStructs.ptComp, ptTy, SemTestsStructs.ptTy,
@@ -506,7 +506,7 @@ theorem lit_zero_conflicts_alias (E : EnvSpec) (log : List Event) (c : ExprCont)
   .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl,
     ⟨⟨true, 0, 4, 1, true, false, true, .plain⟩, by simp [RExpr.touched, touchedList, byteWrites, List.range, List.range.loop], _,
       List.mem_singleton_self _,
-      ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
+      ⟨rfl, rfl, rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
 
 /-- A zero step over a subobject that holds a structure, here the whole
 `struct pt` (`(struct pt){}`), sets its 16 bytes, padding included
@@ -568,7 +568,7 @@ theorem lit_zero_array_alias (E : EnvSpec) (log : List Event) (c : ExprCont) (k 
   .exprConflictUB ⟨_, _, _, .val .void [], .val .void [], .here, 0, 1, _, _, by decide, rfl, rfl,
     ⟨⟨true, 0, 4, 1, true, false, true, .plain⟩, by simp [RExpr.touched, touchedList, byteWrites, List.range, List.range.loop], _,
       List.mem_singleton_self _,
-      ⟨rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
+      ⟨rfl, rfl, rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inl rfl⟩⟩
 
 def char4Ty : QualType := .mk (.array SemTestsStructs.charTy (.fixed 4)) {} none
 
@@ -725,7 +725,7 @@ def XV (ty : QualType) : Ctx :=
 /-- A literal with a volatile member (at any depth: `hasVolatile` alone
 does not look into members) has no start: outside the domain, stuck. -/
 theorem lit_volatile_member_stuck (steps : Array InitStep) (m : Mem) :
-    ¬ RedInSlice T (litSrc vmTy steps) ∧ ¬ ∃ r' m', Red (XV vmTy) (litSrc vmTy steps) m r' m' := by
+    ¬ RedInSlice T #[] (litSrc vmTy steps) ∧ ¬ ∃ r' m', Red (XV vmTy) (litSrc vmTy steps) m r' m' := by
   refine ⟨by simp [RedInSlice, litSrc], ?_⟩
   rintro ⟨r', m', h⟩
   have e : (XV vmTy).act.localVar litName = some { lvOf vmTy with align := 1 } := rfl
@@ -800,7 +800,7 @@ the `int` access there is misaligned in a placement of the block (at 8),
 so `Red.litStore` could not make it. Packed layouts are outside the
 domain, so the literal is stuck, not undefined. -/
 theorem lit_packed_stuck (e : Ast.Expr) :
-    ¬ RedInSlice T (.op (litN #[.store #[.member 1 1] e]) pkTy [.val .void [], litOpen litName pkTy]) ∧
+    ¬ RedInSlice T #[] (.op (litN #[.store #[.member 1 1] e]) pkTy [.val .void [], litOpen litName pkTy]) ∧
       ¬ ∃ r' m', Red (XV pkTy) (.op (litN #[.store #[.member 1 1] e]) pkTy [.val .void [], litOpen litName pkTy])
         pkMem r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
@@ -812,12 +812,12 @@ theorem lit_packed_stuck (e : Ast.Expr) :
     rw [el] at hl; cases hl
     rcases i with _ | i <;> simp at hst
     obtain ⟨rfl, rfl⟩ := hst
-    have es : subobject (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) pkTy [.member 1 1] =
+    have es : subobject (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) ((XV pkTy).L.enums (XV pkTy).act.unit) pkTy [.member 1 1] =
         some (1, intTy) := rfl
     simp only [lvOf] at hsub
     rw [es] at hsub; cases hsub
     obtain ⟨c, al, hacc, ha⟩ := hal 0 rfl
-    have e2 : accessOf (XV pkTy).L.target intTy = some (.int 4 true, 4) := rfl
+    have e2 : accessOf (XV pkTy).L.target ((XV pkTy).L.enums (XV pkTy).act.unit) intTy = some (.int 4 true, 4) := rfl
     rw [e2] at hacc; cases hacc
     have ha := ha (fun _ => 8)
       (SemTests.placement_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
@@ -839,12 +839,12 @@ out of the list, as in `(struct pk){.c = 1}`), is not taken either: the
 store (`lit_packed_stuck`), so the literal is stuck, not zeroed and
 then undefined at a later load of `x`. -/
 theorem lit_packed_zero_stuck :
-    ¬ RedInSlice T (.op (litN #[.zero #[.member 1 1]]) pkTy [.val .void [], litOpen litName pkTy]) ∧
+    ¬ RedInSlice T #[] (.op (litN #[.zero #[.member 1 1]]) pkTy [.val .void [], litOpen litName pkTy]) ∧
       ¬ ∃ r' m', Red (XV pkTy) (.op (litN #[.zero #[.member 1 1]]) pkTy [.val .void [], litOpen litName pkTy])
         pkMem r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
-  have es : subobject (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) pkTy [.member 1 1] =
+  have es : subobject (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) ((XV pkTy).L.enums (XV pkTy).act.unit) pkTy [.member 1 1] =
       some (1, intTy) := rfl
   have el : (XV pkTy).act.localVar litName = some { lvOf pkTy with align := 1 } := rfl
   cases h with
@@ -857,7 +857,7 @@ theorem lit_packed_zero_stuck :
     rw [es] at hsub; cases hsub
     simp [XV, actOf] at hb; subst hb
     obtain ⟨al, hal, ha⟩ := ha
-    have e2 : objAlign (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) intTy.ty = some 4 := rfl
+    have e2 : objAlign (XV pkTy).L.target ((XV pkTy).L.comps (XV pkTy).act.unit) ((XV pkTy).L.enums (XV pkTy).act.unit) intTy.ty = some 4 := rfl
     rw [e2] at hal; cases hal
     have ha := ha (fun _ => 8)
       (SemTests.placement_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
@@ -881,12 +881,12 @@ elements there are misaligned in a placement of the block (at 8), as for
 a store or a zero step, so the literal is stuck, not initialised and then
 undefined at a later access to `y`. -/
 theorem lit_packed_wstring_stuck :
-    ¬ RedInSlice T (.op (litN #[.string #[.member 2 1] #[97, 0] 2]) pkwTy [.val .void [], litOpen litName pkwTy]) ∧
+    ¬ RedInSlice T #[] (.op (litN #[.string #[.member 2 1] #[97, 0] 2]) pkwTy [.val .void [], litOpen litName pkwTy]) ∧
       ¬ ∃ r' m', Red (XV pkwTy) (.op (litN #[.string #[.member 2 1] #[97, 0] 2]) pkwTy
         [.val .void [], litOpen litName pkwTy]) pkwMem r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
   rintro ⟨r', m', h⟩
-  have es : subobject (XV pkwTy).L.target ((XV pkwTy).L.comps (XV pkwTy).act.unit) pkwTy [.member 2 1] =
+  have es : subobject (XV pkwTy).L.target ((XV pkwTy).L.comps (XV pkwTy).act.unit) ((XV pkwTy).L.enums (XV pkwTy).act.unit) pkwTy [.member 2 1] =
       some (1, int2Ty) := rfl
   have el : (XV pkwTy).act.localVar litName = some { lvOf pkwTy with align := 1 } := rfl
   cases h with
@@ -901,7 +901,7 @@ theorem lit_packed_wstring_stuck :
     rw [es] at hsub; cases hsub
     simp [XV, actOf] at hb; subst hb
     obtain ⟨al, hal, ha⟩ := ha
-    have e2 : objAlign (XV pkwTy).L.target ((XV pkwTy).L.comps (XV pkwTy).act.unit) int2Ty.ty = some 4 := rfl
+    have e2 : objAlign (XV pkwTy).L.target ((XV pkwTy).L.comps (XV pkwTy).act.unit) ((XV pkwTy).L.enums (XV pkwTy).act.unit) int2Ty.ty = some 4 := rfl
     rw [e2] at hal; cases hal
     have ha := ha (fun _ => 8)
       (SemTests.placement_one _ 8 (by decide) (by decide) (by decide) (by simp [SemTests.blk0]))
@@ -990,7 +990,7 @@ theorem lit_p15_twice (E : EnvSpec) (log : List Event) (stk : List Frame) (e : A
     simp [init0, xInit, Mem.update, Mem.commit]
   have hal0 : Mem.Aligned xMem (.blk 0 0 .whole) 4 := aligned_of _ 0 _ 0 4 rfl (by decide) (by decide)
   have pa : ∀ m, Mem.Aligned m (.blk 0 0 .whole) 4 → ∀ b, X.act.locals "x" = some b →
-      ∃ c al, accessOf X.L.target intTy = some (c, al) ∧ Mem.Aligned m (.blk b 0 .whole) al := by
+      ∃ c al, accessOf X.L.target (X.L.enums X.act.unit) intTy = some (c, al) ∧ Mem.Aligned m (.blk b 0 .whole) al := by
     intro m h b hb'
     simp [X, actF] at hb'; subst hb'
     exact ⟨_, _, rfl, h⟩
@@ -1115,7 +1115,7 @@ theorem noFlex_u : ¬ FlexPart (XU.L.comps XU.act.unit) ulTy := by
     · cases hm; cases hv
     · cases hm
 
-theorem noMis_u : ¬ MisalignedPart XU.L.target (XU.L.comps XU.act.unit) ulTy := by
+theorem noMis_u : ¬ MisalignedPart XU.L.target (XU.L.comps XU.act.unit) (XU.L.enums XU.act.unit) ulTy := by
   intro h
   cases h with
   | @here _ _ _ d i mb al hd hm _ hal hne =>
@@ -1123,11 +1123,11 @@ theorem noMis_u : ¬ MisalignedPart XU.L.target (XU.L.comps XU.act.unit) ulTy :=
     rw [e] at hd; cases hd
     rcases i with _ | _ | i
     · simp [ulComp] at hm; subst hm
-      have e2 : objAlign XU.L.target (XU.L.comps XU.act.unit) intTy.ty = some 4 := rfl
+      have e2 : objAlign XU.L.target (XU.L.comps XU.act.unit) (XU.L.enums XU.act.unit) intTy.ty = some 4 := rfl
       rw [e2] at hal; cases hal
       revert hne; decide
     · simp [ulComp] at hm; subst hm
-      have e2 : objAlign XU.L.target (XU.L.comps XU.act.unit) SemTestsStructs.longTy.ty = some 8 := rfl
+      have e2 : objAlign XU.L.target (XU.L.comps XU.act.unit) (XU.L.enums XU.act.unit) SemTestsStructs.longTy.ty = some 8 := rfl
       rw [e2] at hal; cases hal
       revert hne; decide
     · simp [ulComp] at hm
@@ -1200,7 +1200,7 @@ theorem noFlex_s : ¬ FlexPart (XS.L.comps XS.act.unit) sTy := by
     · cases hm; cases hv
     · cases hm
 
-theorem noMis_s : ¬ MisalignedPart XS.L.target (XS.L.comps XS.act.unit) sTy := by
+theorem noMis_s : ¬ MisalignedPart XS.L.target (XS.L.comps XS.act.unit) (XS.L.enums XS.act.unit) sTy := by
   intro h
   cases h with
   | @here _ _ _ d i mb al hd hm _ hal hne =>
@@ -1208,7 +1208,7 @@ theorem noMis_s : ¬ MisalignedPart XS.L.target (XS.L.comps XS.act.unit) sTy := 
     rw [e] at hd; cases hd
     rcases i with _ | i
     · simp [sComp] at hm; subst hm
-      have e2 : objAlign XS.L.target (XS.L.comps XS.act.unit) intTy.ty = some 4 := rfl
+      have e2 : objAlign XS.L.target (XS.L.comps XS.act.unit) (XS.L.enums XS.act.unit) intTy.ty = some 4 := rfl
       rw [e2] at hal; cases hal
       revert hne; decide
     · simp [sComp] at hm
@@ -1259,8 +1259,8 @@ theorem lit_p15_struct (e : Ast.Expr)
       (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, litBlk] <;> decide) (aligned_of _ 0 _ 0 4 rfl (by simp [Mem.setBytes, litBlk] <;> decide) (by simp [Mem.setBytes, litBlk] <;> decide))) rfl rfl)
       slots_nil,
     .litDone rfl, ?_⟩
-  have hc : ∀ j, stepsCover XS.L.target (XS.L.comps XS.act.unit) (lvOf sTy).type [.store #[.member 0 0] e] j =
-      stepsCover XS.L.target (XS.L.comps XS.act.unit) (lvOf sTy).type [.store #[.member 0 0] seven] j := fun _ => rfl
+  have hc : ∀ j, stepsCover XS.L.target (XS.L.comps XS.act.unit) (XS.L.enums XS.act.unit) (lvOf sTy).type [.store #[.member 0 0] e] j =
+      stepsCover XS.L.target (XS.L.comps XS.act.unit) (XS.L.enums XS.act.unit) (lvOf sTy).type [.store #[.member 0 0] seven] j := fun _ => rfl
   simp only [Array.toList, hc]
   simp [Mem.update, Mem.commit]
   decide
@@ -1387,7 +1387,7 @@ theorem lit_void_store_ub :
     rw [e] at hl; cases hl
     simp [st7] at hst; obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hst
     simp [subobject, lvOf] at hs; obtain ⟨rfl, rfl⟩ := hs
-    have ea : accessOf (XL intTy).L.target intTy = some (.int 4 true, 4) := rfl
+    have ea : accessOf (XL intTy).L.target ((XL intTy).L.enums (XL intTy).act.unit) intTy = some (.int 4 true, 4) := rfl
     rw [ea] at ha; cases ha
     cases hi with
     | mk _ _ he => cases he
@@ -1402,7 +1402,7 @@ theorem lit_void_store_ub :
 never picked (no step), and the node is not in the slice, so it is stuck,
 not undefined. -/
 theorem lit_volatile_stuck :
-    ¬ RedInSlice T (.op (litN #[st7]) volIntTy [.val .void [], op1 volIntTy]) ∧
+    ¬ RedInSlice T #[] (.op (litN #[st7]) volIntTy [.val .void [], op1 volIntTy]) ∧
       ¬ ∃ r' m', Red (XL volIntTy) (.op (litN #[st7]) volIntTy [.val .void [], op1 volIntTy])
         (litMem volIntTy 4) r' m' := by
   refine ⟨by simp [RedInSlice, NodeInSlice, litN], ?_⟩
@@ -1561,7 +1561,7 @@ theorem stmt_expr_volatile_lvalue_stuck (E : EnvSpec) (log : List Event) (n : Ex
   case exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   all_goals (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;> (try cases ‹PlugRet _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
-    (try cases ‹BFRedex _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _ _›) <;>
+    (try cases ‹BFRedex _ _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _ _ _›) <;>
     (try simp [RedInSlice, VolRMWRedex, NullptrRedex, accessed, bfAccessed, vaAccessed] at *) <;>
     (try cases ‹PlugRet _ _ _ _›) <;> (try cases ‹AtomicStep _ _ _ _ _ _›) <;>
     (try cases ‹AtomicVolStep _ _ _ _ _ _ _›) <;> (try simp [AtomicRedex] at *) <;> (try cases ‹AtomicUBSome _ _ _›)
@@ -1593,7 +1593,7 @@ theorem stmt_expr_own_lvalue_stuck (E : EnvSpec) (log : List Event) (n : ExprNod
   case exprConflictUB hx => obtain ⟨_, _, _, _, _, hp, -⟩ := hx; cases hp
   all_goals (try cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›) <;> (try cases ‹Plug _ _ _ _›) <;> (try cases ‹PlugRet _ _ _ _›) <;>
     (try simp_all [RedInSlice, VolRedex, Mem.norm]) <;> (try cases ‹Red _ _ _ _ _›) <;> (try cases ‹RedUB _ _ _›) <;>
-    (try cases ‹BFRedex _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _ _›) <;>
+    (try cases ‹BFRedex _ _ _›) <;> (try cases ‹VolStep _ _ _ _ _ _ _›) <;> (try cases ‹Plug2 _ _ _ _ _ _›) <;> (try cases ‹VolRMW _ _ _ _ _ _ _ _›) <;>
     (try simp [RedInSlice, VolRMWRedex, NullptrRedex, accessed, bfAccessed, vaAccessed] at *) <;>
     (try cases ‹PlugRet _ _ _ _›) <;> (try cases ‹AtomicStep _ _ _ _ _ _›) <;>
     (try cases ‹AtomicVolStep _ _ _ _ _ _ _›) <;> (try simp [AtomicRedex] at *) <;> (try cases ‹AtomicUBSome _ _ _›)
@@ -1716,7 +1716,7 @@ theorem big_no_alloc (m : Mem) : ¬ ∃ a' m' bs, AllocLocals LS actBig m ["big"
   | cons hl hn hp _ =>
     have e : actBig.localVar "big" = some bigLv := rfl
     rw [e] at hl; cases hl
-    have e' : objSize LS.target (LS.comps actBig.unit) bigLv.type.ty = some (2 ^ 47) := rfl
+    have e' : objSize LS.target (LS.comps actBig.unit) (LS.enums actBig.unit) bigLv.type.ty = some (2 ^ 47) := rfl
     rw [e'] at hn; cases hn
     exact big_unplaceable _ _ _ hp
 

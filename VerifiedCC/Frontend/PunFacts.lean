@@ -34,7 +34,7 @@ theorem Touch.same_repr_left (x y : Touch) (b : Bool) (hx : x.size ≠ 1) :
     Touch.Same { x with repr := b } y ↔ Touch.Same x y := by
   unfold Touch.Same
   simp only
-  constructor <;> rintro ⟨hb, h⟩ <;> refine ⟨hb, ?_⟩ <;>
+  constructor <;> rintro ⟨hx₀, hy₀, hb, h⟩ <;> refine ⟨hx₀, hy₀, hb, ?_⟩ <;>
     rcases h with h | h | h | h | h
   all_goals first
     | exact Or.inl h
@@ -48,7 +48,7 @@ theorem Touch.same_repr_right (x y : Touch) (b : Bool) (hy : y.size ≠ 1) :
     Touch.Same x { y with repr := b } ↔ Touch.Same x y := by
   unfold Touch.Same
   simp only
-  constructor <;> rintro ⟨hb, h⟩ <;> refine ⟨hb, ?_⟩ <;>
+  constructor <;> rintro ⟨hx₀, hy₀, hb, h⟩ <;> refine ⟨hx₀, hy₀, hb, ?_⟩ <;>
     rcases h with h | h | h | h | h
   all_goals first
     | exact Or.inl h
@@ -75,8 +75,8 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend.Slice
 /-- An access of a type the intake admits by `Slice.wideChunk` is of a
 chunk of a size other than one byte, so its touches' `repr` is not read
 (`C.Touch.same_repr_left`, `C.Touch.same_repr_right`). -/
-theorem wideChunk_size {ty : QualType} {c : C.Chunk} {al : Nat}
-    (hw : wideChunk ty = true) (ha : C.accessOf Target.x86_64_linux ty = some (c, al)) :
+theorem wideChunk_size {es : Array EnumInfo} {ty : QualType} {c : C.Chunk} {al : Nat}
+    (hw : wideChunk es ty = true) (ha : C.accessOf Target.x86_64_linux es ty = some (c, al)) :
     c.size ≠ 1 := by
   unfold wideChunk at hw
   unfold C.accessOf at ha

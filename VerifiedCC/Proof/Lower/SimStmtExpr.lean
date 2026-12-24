@@ -125,7 +125,7 @@ memory (`ActOK.resDest`). -/
 theorem InvAt.retNone_of_val {vo : Bool} {ex k a stk m} (hinv : InvAt fl vo ps (.stmt (.ret (some ex)) k a stk m))
     (hnc : ∀ k, ex.ty.ty ≠ .composite k) : a.resDest = none := by
   obtain ⟨⟨_, _, ht, -⟩, -⟩ := hinv.typed
-  have hr := C.retInMem_of_notComp (T := (srcL ps).target) (cs := (srcL ps).comps a.unit) (ret_notComp_of_val ht hnc)
+  have hr := C.retInMem_of_notComp (T := (srcL ps).target) (cs := (srcL ps).comps a.unit) (es := (srcL ps).enums a.unit) (ret_notComp_of_val ht hnc)
   have h := hinv.sinv.2.1.resDest
   rw [hr] at h
   cases hd : a.resDest with

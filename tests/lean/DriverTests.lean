@@ -3482,6 +3482,40 @@ def wfOf? (srcs : List String) : Option Bool :=
   (srcs.mapM elabUnit?).map fun ps =>
     CLinkCheck.wfCore { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }
 
+/-- **Enumerated objects link with their size** (docs/design/ENUMS.md §5,
+stage E1b): a complete enumerated type has its compatible integer type's
+size (C17 6.7.2.2p4), so an initialised `enum E e = B;` passes source link
+admission (`wfCore`: `C.Linked.WF.initOK` and `objTypes`), alone and with
+another unit's declaration of `e` as `enum E` or `unsigned` (compatible,
+6.7.2.2p4); a declaration as `unsigned char` does not agree. Two common
+definitions `enum E c` and `unsigned c` agree in size and volatile bytes
+(`WF.commons`); a volatile pair is refused by the check's limit
+(`volPartB`, #979). Each declaration is sized with its own unit's table:
+`E` at another index in one unit (after a one-byte `enum Z`) still
+agrees. -/
+theorem link_enum_sized : True := by
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A }; enum E e[4] = { A };"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"enum E \{ A, B }; {declKw} enum E e; int main(void) \{ return e; }"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"{declKw} unsigned e; int main(void) \{ return e; }"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"{declKw} unsigned char e; int main(void) \{ return e; }"]) (some false)
+  run_tac expectEq (wfOf? ["enum E { A }; __attribute__((common)) enum E c;",
+    "__attribute__((common)) unsigned c;"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A }; __attribute__((common)) volatile enum E c;",
+    "__attribute__((common)) volatile unsigned c;"]) (some false)
+  -- Each unit's own table: a one-byte `enum Z` before `E` in one unit
+  -- only, so `E` is entry 1 there and entry 0 in the other.
+  run_tac expectEq (wfOf? ["enum E { A, B }; enum E e = B;",
+    s!"enum __attribute__((packed)) Z \{ Q }; enum E \{ A, B }; {declKw} enum E e; int main(void) \{ return e; }"]) (some true)
+  run_tac expectEq (wfOf? ["enum E { A }; __attribute__((common)) enum E c;",
+    "enum __attribute__((packed)) Z { Q }; enum E { A }; __attribute__((common)) enum E c;"]) (some true)
+  run_tac expectEq (wfOf? ["enum __attribute__((packed)) Z { Q }; enum E { A }; __attribute__((common)) enum E c;",
+    "__attribute__((common)) unsigned c;"]) (some true)
+  trivial
+
 def hidDecl : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int g(void);"
 def hidObj : String := s!"__attribute__((visibility(\"hidden\"))) {declKw} int hx;"
 
@@ -5628,6 +5662,33 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard Driver.AstRecord.readsJson (some ["z.h", "a.h", "z.h"]) ==
   LeanCFrontend.Json.arr #[.str "a.h", .str "z.h"]
 #guard Driver.AstRecord.readsCanonical ["a.h", "z.h"] && !Driver.AstRecord.readsCanonical ["a.h", "a.h"]
+-- `source.lookups` likewise (#1482): each lookup once, sorted by its
+-- JSON text, which the reader accepts (a `__has_embed` one too); it
+-- refuses a repeat, the reverse order and an entry of another operator.
+#guard
+  let a : Driver.FileLookup := { op := "__has_include", name := "a.h", quoted := true, dir := some "",
+                                       start := 0, found := some "a.h" }
+  let b : Driver.FileLookup := { op := "__has_include_next", name := "b.h", quoted := false, dir := none,
+                                       start := 2, found := none }
+  let w := Driver.AstRecord.lookupsJson (some [b, a, b])
+  let ja := Driver.AstRecord.lookupJson a
+  let jb := Driver.AstRecord.lookupJson b
+  w == .arr #[ja, jb] && Driver.AstRecord.lookupsCanonical [ja, jb] &&
+    !Driver.AstRecord.lookupsCanonical [jb, ja] && !Driver.AstRecord.lookupsCanonical [ja, ja] &&
+    Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "__has_embed" }] &&
+    !Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "#embed" }] &&
+    Driver.AstRecord.lookupOf? jb == some b && Driver.AstRecord.lookupsJson none == .null
+-- The order is the entries' JSON text, not their fields': two lookups
+-- equal through `dir` with `start` 2 and 10 are written 10 first
+-- (`"start":10` sorts before `"start":2`), and the reader takes only that
+-- order.
+#guard
+  let c : Driver.FileLookup := { op := "__has_include_next", name := "c.h", quoted := false, dir := none,
+                                 start := 2, found := none }
+  let j2 := Driver.AstRecord.lookupJson c
+  let j10 := Driver.AstRecord.lookupJson { c with start := 10 }
+  Driver.AstRecord.lookupsJson (some [c, { c with start := 10 }]) == .arr #[j10, j2] &&
+    Driver.AstRecord.lookupsCanonical [j10, j2] && !Driver.AstRecord.lookupsCanonical [j2, j10]
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":7,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
@@ -5837,7 +5898,7 @@ def bitsEnumProg : Option LeanCFrontend.Ast.Program :=
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) (lvl : VerifiedCC.Compile.OptLevel := .O0) :
     Option Driver.AstRecord.Source := do
   let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
-  let ik : Driver.Intake := ⟨p, ∅, p, none, none⟩
+  let ik : Driver.Intake := { elaborated := p, systemFiles := ∅, unit := p }
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm, false, lvl, false, []⟩
   let cg : Driver.Codegen := { optLevel := lvl }
   -- The unit document is the unit's canonical encoding (`AstRecord.toJson` checks it).

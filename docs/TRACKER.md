@@ -801,7 +801,7 @@ current rules, so an old diagnostic may land in another unblocker.
 A lean-c-frontend diagnostic that no more
 specific rule matches goes to the `frontend` unblocker (some frontend
 codes have rules of their own: `profile.atomics`, for one, goes to
-`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `abi-domain` (for example an enumerated or `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). Variadic definitions are in the slice since varargs-defs PR 1a; one without a prototype gets `slice.function`'s "is a variadic definition without a prototype", which goes to `functions`, and the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`) get `slice.expr`, which goes to `varargs-defs`. A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones (the slice counts every argument but a `float` or `double`, with or without the slice's qualifiers, as INTEGER, `Slice.sseTy` through `QualType.flt?`, one of a type outside the slice, such as a structure or a `long double`, included, so 22 INTEGER arguments and a trailing `long double` get both `slice.call` and `slice.type`), is `slice.call`, under `unclassified` since `bounds` was retired (#755 PR 3; the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` counts against the eight SSE ones (since S2b2b) and is no longer refused by its type (since #868), so 22 INTEGER arguments and a trailing `double` are accepted, and 23 INTEGER arguments and a trailing `double` get `slice.call` alone; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a structure or `long double` trailing argument is `slice.type`, under `aggregates` or `unsupported` (as everywhere) by its type. The messages are this revision's: a results file collected before it (whose variadic definitions were `slice.function`'s "has a variadic definition" and `slice.abi`'s "is variadic", whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
+`atomics`), and a refusal with no code goes to `unclassified`: a program's, or one unit's even when another unit's refusal has a code (that unit's reason is unknown, so the coded unblocker is not the program's only blocker). `slice.abi`, a definition outside the ABI relation's domain, goes to `abi-domain` (for example an enumerated parameter with no access, one that is one byte wide, bit-precise, incomplete or atomic, or a `va_list` parameter, an aggregate or `long double` parameter or result, or an old-style definition's parameter recorded with an atomic type that the default argument promotions change, such as `_Atomic short`, while an ordinary promoted one, `short` or `float`, is covered; `VerifiedCCSpec/C/AbiDomain.lean`, `DefCovered`, is the definition). Variadic definitions are in the slice since varargs-defs PR 1a; one without a prototype gets `slice.function`'s "is a variadic definition without a prototype", which goes to `functions`, and the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`) get `slice.expr`, which goes to `varargs-defs`. A direct call of a variadic function that passes more than 22 INTEGER arguments, or more than eight SSE ones (the slice counts every argument but a `float` or `double`, with or without the slice's qualifiers, as INTEGER, `Slice.sseTy` through `QualType.flt?`, one of a type outside the slice, such as a structure or a `long double`, included, so 22 INTEGER arguments and a trailing `long double` get both `slice.call` and `slice.type`), is `slice.call`, under `unclassified` since `bounds` was retired (#755 PR 3; the slice's bounds, counted per class since floats S2b2b: `Slice.maxCallArgs` INTEGER ones, six in registers and 16 on the stack, and `Slice.maxSseArgs` SSE ones, all in registers, implementation limits as the parameter bounds are; a trailing `double` counts against the eight SSE ones (since S2b2b) and is no longer refused by its type (since #868), so 22 INTEGER arguments and a trailing `double` are accepted, and 23 INTEGER arguments and a trailing `double` get `slice.call` alone; the `varargs-calls` unblocker was retired when calls passed stack arguments, no tracked program calling with more); a structure or `long double` trailing argument is `slice.type`, under `aggregates` or `unsupported` (as everywhere) by its type. The messages are this revision's: a results file collected before it (whose variadic definitions were `slice.function`'s "has a variadic definition" and `slice.abi`'s "is variadic", whose variadic calls were `slice.function`'s "is variadic", or, before call-stack-args, `slice.call`'s refusals of calls of seven to 22 arguments, which no longer get `slice.call` for their count) is not reclassified correctly, and is to be collected again.
 A diagnostic whose quoted type names more than one restricted feature
 (`pointer to volatile __int128`, `aligned(16) float`, `array of array of
 an enumerated type`) counts under each of their unblockers: a rule marked
@@ -883,7 +883,9 @@ byte view of an integer variable written inline (#361 P1,
 type-changing pointer conversion written inline, as expat's
 `SB_BYTE_TYPE` reads it, and `bytetype.c`, once the intake took those
 (#599 C2), by `membyte.c`, a byte view of an array element member
-written inline; and `gcdkr.c`, the `functions` demo until the
+written inline, and `membyte.c`, once the intake took reads in place
+(the `slice.pun` read lift), by `memflip.c`, a store through such a
+view; and `gcdkr.c`, the `functions` demo until the
 intake took static definitions without a prototype (PR B), by
 `powkr.c`, external ones, and `powkr.c`, once the intake took those, by
 `fwdcall.c`, calls through `T f();` declarations of later
@@ -1202,13 +1204,21 @@ that row's FAIL before anything else is checked, and, when the recording
 compile runs (the listed headers match this host's, or there are none,
 so a host-header SKIP stops the check before it), a compile that writes
 no object or an empty one, a source that resolves outside the repository or into a
-fetched record's files, and a unit whose preprocessing read a fetched
-record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`)
-are that row's FAIL; a name is a fetched record's if, among the names
+fetched record's files, and, for a row of one unit (a row of several has
+its own rule, below), a unit whose preprocessing read a fetched
+record's file (`source.reads` under `.cache/bench` or `$BENCH_CACHE`),
+and one whose `__has_include`, `__has_include_next` or `__has_embed`
+found one
+(`source.lookups`, #1482: a found file is held to a read's rule; an
+absent lookup is accepted, the record keeping it; a record without the
+list, or with one not in its canonical form, docs/LVCC-COMPILE.md, *The
+record*, `source`, is refused) are that row's FAIL; a name is a fetched record's if, among the names
 the kernel passes through to open it (each component, and each
 component of a symbolic link's target in turn, `bench/run.py`'s
 `kernel_names`), one inside a bench cache is a symbolic link, as
-`bench/run.py` refuses such a name, or if it resolves into a cache; a
+`bench/run.py` refuses such a name, or if it resolves into a cache, the
+innermost root deciding when a cache contains the checkout (a file of
+the checkout there is the repository's, not fetched); a
 source spelled with a `..` component is refused, since the kernel applies
 it after the links before it; each verdict is one line, a line break in
 a path written `\uXXXX`, and lean-cc's output goes to stderr).
@@ -1260,7 +1270,12 @@ include of a local SDK's header, a link of the repository's or the
 record's pointing outside, an alias of a system header through a link
 outside the search list) and a file of the row's own by an absolute
 spelling are refused, as is an absolute name whose route passes through
-a symbolic link inside this repository. When the bench cache contains
+a symbolic link inside this repository. A file a unit's
+`__has_include`, `__has_include_next` or `__has_embed` found
+(`source.lookups`, #1482) is held to the same rule; an absent lookup is
+accepted, the record keeping it, and a record without a well-formed
+lookup list (each entry canonical, sorted by its JSON text, each once:
+docs/LVCC-COMPILE.md, *The record*, `source`) is refused. When the bench cache contains
 the checkout, the innermost of the two decides whether a file is the
 repository's, as in `collect.py`. The compiles, the search-list probe
 and `bench/fetch.sh` each get an environment built from nothing

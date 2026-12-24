@@ -46,8 +46,8 @@ theorem slice_size_dvd {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = s
   · cases k <;> simp [Slice.intKindOk] at hk <;> decide
   · simp [Slice.Ty.size]
 
-theorem good_of_slice {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
-    Good cs q := by
+theorem good_of_slice {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice.QualType.slice? q = some τ) :
+    Good cs es q := by
   have hq := slice_quals h
   obtain ⟨t, qs, w, rfl, -, ht⟩ := Lower.slice_ty h
   simp only [QualType.quals] at hq
@@ -57,8 +57,8 @@ theorem good_of_slice {cs : Array Composite} {q : QualType} {τ : Ty} (h : Slice
     refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem, hv], ?_⟩
     intro c hc; cases hc
 
-theorem good_array {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Quals} {w : Option String}
-    (hv : qs.volatile = false) (h : Good cs e) : Good cs ⟨.array e n, qs, w⟩ := by
+theorem good_array {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Quals} {w : Option String}
+    (hv : qs.volatile = false) (h : Good cs es e) : Good cs es ⟨.array e n, qs, w⟩ := by
   refine ⟨?_, fun c hc => h.2 c ((heldComp_ty e).symm.trans hc)⟩
   have := h.1
   rw [hasVolatile_eq] at this ⊢
@@ -66,13 +66,13 @@ theorem good_array {cs : Array Composite} {e : QualType} {n : ArrayLen} {qs : Qu
 
 /-- A floating type with the slice's qualifiers (`Slice.Ty.flt`'s, #869;
 qualified since #870) is `Good`. -/
-theorem good_float {cs : Array Composite} {k : FloatKind} {q : Quals} {w : Option String}
-    (hp : Slice.sliceQuals q = true) : Good cs ⟨.float k, q, w⟩ := by
+theorem good_float {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {k : FloatKind} {q : Quals} {w : Option String}
+    (hp : Slice.sliceQuals q = true) : Good cs es ⟨.float k, q, w⟩ := by
   refine ⟨by simp [hasVolatile_eq, Slice.QualType.volatileHeld, Slice.CType.volatileElem, sliceQuals_vol hp], ?_⟩
   intro c hc; cases hc
 
-theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
-    (h : Slice.QualType.object? q = some (τ, n)) : Good cs q ∧ 16 % τ.size = 0 := by
+theorem good_of_object {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
+    (h : Slice.QualType.object? q = some (τ, n)) : Good cs es q ∧ 16 % τ.size = 0 := by
   generalize hq : q = q' at h ⊢
   obtain ⟨t, qs, w⟩ := q'
   unfold Slice.QualType.object? at h
@@ -94,7 +94,7 @@ theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
       simp only [Bool.and_eq_true] at hc
       obtain ⟨⟨τ', m⟩, hτ, he⟩ := Option.map_eq_some_iff.1 h
       cases he
-      have ih := good_of_object (cs := cs) hτ
+      have ih := good_of_object (cs := cs) (es := es) hτ
       exact ⟨good_array (sliceQuals_vol hc.1) ih.1, ih.2⟩
     · cases h
   · obtain ⟨τ', hτ, he⟩ := Option.map_eq_some_iff.1 h
@@ -103,17 +103,17 @@ theorem good_of_object {cs : Array Composite} {q : QualType} {τ : Ty} {n : Nat}
 termination_by sizeOf q
 decreasing_by all_goals (subst_vars; simp_wf; omega)
 
-theorem good_of_comp {cs : Array Composite} {q : QualType} {c n : Nat}
-    (hco : Slice.QualType.compObject? q = some (c, n)) (hok : Slice.compOk cs c = true) : Good cs q := by
-  have reach : ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Slice.compShallowOk cs d = true :=
+theorem good_of_comp {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {c n : Nat}
+    (hco : Slice.QualType.compObject? q = some (c, n)) (hok : Slice.compOk cs es c = true) : Good cs es q := by
+  have reach : ∀ c', Reach cs c c' → ∃ d, cs[c']? = some d ∧ Slice.compShallowOk cs es d = true :=
     fun _ hr => deepAll_reach hok hr
   refine ⟨compObject_hasVolatile hco, ?_⟩
   intro c₀ h₀
   rw [Slice.compObject_heldComp hco] at h₀
   cases h₀; exact reach
 
-theorem good_of_flt {cs : Array Composite} {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
-    Good cs q := by
+theorem good_of_flt {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {q : QualType} {k : FloatKind} (h : Slice.QualType.flt? q = some k) :
+    Good cs es q := by
   obtain ⟨hq, hty, -⟩ := flt_parts h
   obtain ⟨t, qs, w⟩ := q
   simp only [QualType.quals, QualType.ty] at hq hty
@@ -130,11 +130,11 @@ theorem fltAlign_ok {k : FloatKind} (hk : k ≠ .longDouble) : 0 < Slice.fltAlig
 
 /-- The facts of a local object the slice admits (`Slice.checkLocal`,
 `Slice.checkCompObj`), at the invariant's object types. -/
-theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : String} {v : LocalVar}
+theorem local_ok {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} {fn : String} {loc : SrcPos} {what : String} {v : LocalVar}
     (h1 : (Slice.checkLocal fn v true).rejections.isEmpty = true)
-    (h2 : (Slice.checkCompObj cs loc what v.type v.align).rejections.isEmpty = true) :
+    (h2 : (Slice.checkCompObj cs es loc what v.type v.align).rejections.isEmpty = true) :
     ObjTyV true v.type ∧
-      Good cs v.type ∧ (C.objSize Target.x86_64_linux cs v.type.ty).any (0 < ·) = true ∧
+      Good cs es v.type ∧ (C.objSize Target.x86_64_linux cs es v.type.ty).any (0 < ·) = true ∧
       0 < v.align ∧ 16 % v.align = 0 := by
   unfold Slice.checkLocal at h1
   simp only [rej_append, isEmpty_append] at h1
@@ -197,7 +197,7 @@ theorem local_ok {cs : Array Composite} {fn : String} {loc : SrcPos} {what : Str
       | none => rw [hfk] at hobj; simp [reject_ne] at hobj
       | some k =>
         have hfs : (Slice.QualType.flt? v.type).isSome = true := by simp [hfk]
-        obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) hfs
+        obtain ⟨n, hn, hpos⟩ := flt_objSize (cs := cs) (es := es) hfs
         unfold Slice.checkAlign at hal
         simp only [hvf, Bool.false_eq_true, ↓reduceIte] at hal
         rw [ho] at hal
@@ -465,12 +465,12 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   unfold Slice.checkComps at hcc
   rw [rej_append, isEmpty_append, rej_append, isEmpty_append] at hcc
   have hfs := hcc.1.2
-  have hcomp := (foldl_empty _ (fun f => (Slice.compFunction p.composites p.functions f true).rejections)
+  have hcomp := (foldl_empty _ (fun f => (Slice.compFunction p.composites p.enums p.functions f true).rejections)
     (fun acc f => rej_append _ _) _ _ hfs).2 f hf
   unfold Slice.compFunction at hcomp
   simp only [hb, rej_append, isEmpty_append] at hcomp
   obtain ⟨⟨hvo, -⟩, hcs⟩ := hcomp
-  have hvo := (foldl_empty _ (fun v : LocalVar => (Slice.checkCompObj p.composites v.loc
+  have hvo := (foldl_empty _ (fun v : LocalVar => (Slice.checkCompObj p.composites p.enums v.loc
       s!"'{v.name}' in '{f.name}'" v.type v.align).rejections) (fun acc v => rej_append _ _) _ _ hvo).2
   let vars := b.params.toList.map (·.var) ++ b.locals.toList
   have hloc : ∀ v ∈ vars, (Slice.checkLocal f.name v true).rejections.isEmpty = true := by
@@ -495,7 +495,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       nonvol := fun v hv => (hok v hv).2.1.1
       size := fun v hv => by
         have := (hok v hv).2.2.1
-        cases h : C.objSize Target.x86_64_linux p.composites v.type.ty <;> simp_all
+        cases h : C.objSize Target.x86_64_linux p.composites p.enums v.type.ty <;> simp_all
       ret := hfP.2.elim (fun h => .inl (.inl h)) fun h => h.elim (fun h => .inl (.inr h)) .inr }
   have hrefs : ∀ x ∈ C.stmtRefs b.body, x ∈ C.usedSyms p := fun x hx =>
     List.mem_append_left _ (List.mem_flatMap.2 ⟨f, hf, by simp [hb, hx]⟩)
@@ -569,7 +569,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
     exact notBool_of (ite_ok this.1.1.2)
   · intro v hv
     obtain ⟨-, -, hsz, hpos, hdvd⟩ := hok v hv
-    cases h : C.objSize Target.x86_64_linux p.composites v.type.ty with
+    cases h : C.objSize Target.x86_64_linux p.composites p.enums v.type.ty with
     | none => rw [h] at hsz; cases hsz
     | some n =>
       rw [h] at hsz

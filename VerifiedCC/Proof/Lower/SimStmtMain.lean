@@ -33,7 +33,7 @@ def ZeroSubHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : L
   ∀ {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P s b ty path rest k a stk m m' off sty kk es co base n n₁ cs n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
     InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) → MemEq m m' →
-    C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → ZeroSize X.E.T X.E.P.composites sty kk es →
+    C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → ZeroSize X.E.T X.E.P.composites X.E.P.enums sty kk es →
     OffR (.slot s) off n co base n₁ → ZeroL base es kk n₁ cs n₂ →
     ∃ m₂, C.Step (srcL ps) E log (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) none
       (.stmt .null (.initRest b ty rest k) a stk m₂) ∧
@@ -50,7 +50,7 @@ def ZeroAggHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : L
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     (a'.ctx us).slot s = some b → a.locals x = some b → X.vars.find? (·.name == x) = some lv →
     InvAt fl vo ps (.stmt (.init x steps) k a stk m) → C.holdsComp lv.type.ty = true → MemEq m m' →
-    ZeroSize X.E.T X.E.P.composites lv.type kk es → OffR (.slot s) 0 n co base n₁ → ZeroL base es kk n₁ cs n₂ →
+    ZeroSize X.E.T X.E.P.composites X.E.P.enums lv.type kk es → OffR (.slot s) 0 n co base n₁ → ZeroL base es kk n₁ cs n₂ →
     ∃ m₂, C.Step (srcL ps) E log (.stmt (.init x steps) k a stk m) none
       (.stmt .null (.initRest b lv.type steps.toList k) a stk m₂) ∧
       ∀ code B S K, cfg S K = (co ++ cs ++ code, B) → ∃ N, ZeroRunS (a'.ctx us) (code, B) m₂ N S K a'.temps m'
@@ -67,7 +67,7 @@ def ZeroRunHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : L
     {P s b ty path zs rest k a stk m m' off sty kk es K co base n n₁ cs n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
     InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: (zs ++ rest)) k) a stk m) → MemEq m m' →
-    C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → ZeroSize X.E.T X.E.P.composites sty kk es →
+    C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → ZeroSize X.E.T X.E.P.composites X.E.P.enums sty kk es →
     ZRun X ty (off + kk * es) es zs K → OffR (.slot s) off n co base n₁ → ZeroL base es (kk + K) n₁ cs n₂ →
     ∃ m₂, Plus (C.openLTS (srcL ps) E) (.stmt .null (.initRest b ty (.zero path :: (zs ++ rest)) k) a stk m, log) []
         (.stmt .null (.initRest b ty rest k) a stk m₂, log) ∧
@@ -85,7 +85,7 @@ def StrHAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (us : List 
     {P s b ty path units count rest k a stk m m' off sty kk N n cs n₁ cf n₂},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → (a'.ctx us).slot s = some b →
     InvAt fl vo ps (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m) → MemEq m m' →
-    C.subobject X.E.T X.E.P.composites ty path.toList = some (off, sty) → strArr? sty.ty = some (kk, N) →
+    C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → strArr? sty.ty = some (kk, N) →
     StrSt s off (strData (C.unitSize X.E.T kk) units count) n cs n₁ →
     StrFill s (off + count * C.unitSize X.E.T kk) (C.unitSize X.E.T kk) count N n₁ cf n₂ →
     ∃ m₂, C.Step (srcL ps) E log (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m) none
@@ -179,7 +179,7 @@ theorem init_case {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) 
   | nil => exact initNil_init hS IH hA hX hV hk (by simpa using hc) hm hi hstk hd hlt hinv hlr h
   | cons hI his' =>
     cases hI with
-    | store hsub ht hal hl ho => exact initStore_init F hS hcall IH hA hX hV hb hsub ht hal hl ho his' hk hc hm hi hstk hd hlt hinv hlr h
+    | store hsub ht hal hl ho _ => exact initStore_init F hS hcall IH hA hX hV hb hsub ht hal hl ho his' hk hc hm hi hstk hd hlt hinv hlr h
     | @zero _ _ _ _ _ _ co _ _ cs _ hsub hz ho hzr =>
       obtain ⟨m₂, hst, hrun⟩ := hZ.1 (log := log) hA hX hb hinv hm hsub hz ho hzr
       have hat : Atoms (co ++ cs) := (offR_atoms ho).append (zeroL_atoms hzr)
@@ -329,7 +329,6 @@ theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us)
         cases hz with
         | done hc hm hmN => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm (by omega) hstk hd hle hinv hlr h
         | step _ _ hform hnext => exact (zeroS_next hA hX hV hb his hk rfl hform hnext hN hstk hd hlr.1 h).2
-    | entry hp hA hX hV hst' hb hS' hex huq hi hstk hd => exact (entry_reach hp hA hX hV hst' hb hS' hex huq hi hstk hd h).2
 
 /-- **The statements' steps**, from the step lemmas of calls (`CallHAt`)
 and of the start of a zero initialisation (`ZeroHAt`):

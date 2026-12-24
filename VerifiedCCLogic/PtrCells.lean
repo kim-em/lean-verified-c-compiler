@@ -87,7 +87,7 @@ theorem setMem_eq : setMem m b off bs = { m with blocks := (setMem m b off bs).b
 @[simp] theorem setMem_clock : (setMem m b off bs).clock = m.clock := by unfold setMem; split <;> rfl
 @[simp] theorem setMem_constraints : (setMem m b off bs).constraints = m.constraints := by
   unfold setMem; split <;> rfl
-@[simp] theorem setMem_extDefs : (setMem m b off bs).extDefs = m.extDefs := by unfold setMem; split <;> rfl
+@[simp] theorem setMem_extCalls : (setMem m b off bs).extCalls = m.extCalls := by unfold setMem; split <;> rfl
 
 theorem setMem_none {b' : BlockId} (hb : m.blocks b' = none) : (setMem m b off bs).blocks b' = none := by
   rw [setMem_blocks]; split

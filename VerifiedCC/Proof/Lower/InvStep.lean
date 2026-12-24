@@ -45,7 +45,7 @@ theorem objPos_commitAdd {m : Mem} (hp : ObjPos m) (p : Ptr) (k : Int) : ObjPos 
 
 theorem objPos_bumpAmb {m : Mem} (hp : ObjPos m) : ObjPos m.bumpAmb := hp
 
-theorem objPos_bindExt {m : Mem} (hp : ObjPos m) (sym h t knr) : ObjPos (m.bindExt sym h t knr) := hp
+theorem objPos_recordExt {m : Mem} (hp : ObjPos m) (sym h c) : ObjPos (m.recordExt sym h c) := hp
 
 /-- Pushing or popping a view at a handoff (#699) keeps the blocks. -/
 theorem objPos_pushView {m : Mem} (hp : ObjPos m) : ObjPos m.pushView := hp
@@ -135,11 +135,12 @@ theorem objPos_vaListGetFp {m m' : Mem} {p : Ptr} {b : BlockId} {off fo : Nat} {
 
 /-- A volatile load or assignment (`VolStep`) keeps live objects of
 positive size. -/
-theorem objPos_volStep {L : Linked} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L r m ev r' m')
+theorem objPos_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r m ev r' m')
     (hp : ObjPos m) : ObjPos m' := by
-  have hab : ∀ {T t v m₁ m₂ av}, VolAbi T m₁ t v m₂ av → ObjPos m₁ → ObjPos m₂ := fun ha hp => by
-    cases ha with
+  have hab : ∀ {T es t v m₁ m₂ av}, VolAbi T es m₁ t v m₂ av → ObjPos m₁ → ObjPos m₂ := fun ha hp => by
+    induction ha with
     | ptr _ hr _ => exact objPos_revealPtr hr hp
+    | enum _ _ ih => exact ih
     | _ => exact hp
   cases h with
   | load _ _ hl _ hr ha => exact hab ha (objPos_reveal hr (objPos_loadV hl hp))
@@ -154,7 +155,6 @@ theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (
   | vmCompoundHeld _ _ hb _ ih => exact ih (objPos_setBytes hp hb _ _)
   | load _ _ hl => exact objPos_loadV hl hp
   | conv hc => exact objPos_conv hc hp
-  | convEnumFlt _ _ hc => exact objPos_conv hc hp
   | ptrRel _ _ hs => exact objPos_sameObj hs hp
   | ptrAdd => exact objPos_commitAdd hp _ _
   | member => exact objPos_commitAdd hp _ _
@@ -217,7 +217,7 @@ theorem objPos_toAbiList {T : Target} {cs es} {m m' : Mem} {vs as} (h : ToAbiLis
 
 /-- Allocating objects of positive sizes. -/
 theorem objPos_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs)
-    (hpos : ∀ x lv, a.localVar x = some lv → ∀ n, objSize L.target (L.comps a.unit) lv.type.ty = some n → 0 < n)
+    (hpos : ∀ x lv, a.localVar x = some lv → ∀ n, objSize L.target (L.comps a.unit) (L.enums a.unit) lv.type.ty = some n → 0 < n)
     (hp : ObjPos m) :
     ObjPos m' := by
   induction h with
@@ -227,14 +227,14 @@ theorem objPos_allocLocals {L : Linked} {a a' : Act} {m m' : Mem} {xs bs} (h : A
 end
 
 theorem ObjsPos.locals {ps : List Program} [Profiles ps] (h : ObjsPos ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
-    ∀ x lv, a.localVar x = some lv → ∀ n, C.objSize Target.x86_64_linux ((srcL ps).comps a.unit) lv.type.ty = some n →
+    ∀ x lv, a.localVar x = some lv → ∀ n, C.objSize Target.x86_64_linux ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) lv.type.ty = some n →
       0 < n := by
   intro x lv hlv
   obtain ⟨sym, hd⟩ := ha
   exact h _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
 
 theorem ObjsPos.params {ps : List Program} [Profiles ps] (h : ObjsPos ps) {u sym d body} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux p.var.type.ty = some n → 0 < n :=
+    ∀ p ∈ body.params.toList, ∀ n, C.sizeOf Target.x86_64_linux ((srcL ps).enums u) p.var.type.ty = some n → 0 < n :=
   fun p hp n hn => h _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) n (objSize_of_sizeOf hn)
 
 variable {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event} {vo : Bool}
@@ -299,7 +299,7 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
       exact objPos_vaInstall (objPos_alloc (objPos_alloc (objPos_bindParams hb (hO.params hdef) (hp _ rfl))
         (by decide)) (Nat.lt_of_lt_of_le Nat.zero_lt_one (Nat.le_max_right _ _))) _ _ _
     | external _ _ _ _ _ _ _ _ _ _ _ ht _ hx hrs =>
-      cases hm'; exact objPos_pushView (objPos_bindExt (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl)))) _ _ _ _)
+      cases hm'; exact objPos_pushView (objPos_recordExt (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_toAbiList ht (hp _ rfl)))) _ _ _)
     | placeRefused => cases hm'
     | externalMem hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr | placeMemRefused hpl _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
       obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
@@ -327,10 +327,9 @@ theorem objPos_step (hO : ObjsPos ps) (hV : ObjsNoVol ps)
     cases hm'
     exact objPos_popView (objPos_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest)
       (objPos_envOps hops (hp _ rfl)))
-  | callIn _ ht _ hops hv hr _ hb | callInVol _ ht _ hops hv hr _ hb =>
+  | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
-    cases hm'
-    exact objPos_bindParams hb (hO.params hdef) (objPos_bindRes hr (show 0 < Target.x86_64_linux.pointer.size by decide) (objPos_inArgs hv (objPos_envOps hops (hp _ rfl))))
+    cases hm'; exact objPos_bindParams hb (hO.params hdef) (objPos_inArgs hv (objPos_envOps hops (hp _ rfl)))
   | envStep _ hops => cases hm'; exact objPos_envOps hops (hp _ rfl)
   | emitCons | emitNil => exact hp _ hm'
   | gotoLeave => cases hm'; exact objPos_freeAll _ (hp _ rfl)

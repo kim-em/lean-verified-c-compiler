@@ -90,8 +90,8 @@ theorem main_spec (hL : CkLink L u bb) (hH : HexLink L E u bc bh) (hrk : L.resol
     have hold := hp₁.old
     have hc0 : CellAt M₁ m₀.next 48 16 := by
       simpa using hc₁ 0 (by decide) (mLV_eq u (.inl rfl)) (mLV_recs_obj hT hL.comps)
-    have hc1 : CellAt M₁ (m₀.next + 1) 4 4 := hc₁ 1 (by decide) (mLV_eq u (.inr (.inl rfl))) ((mLV_s_int hT).obj.local _)
-    have hc2 : CellAt M₁ (m₀.next + 2) 4 4 := hc₁ 2 (by decide) (mLV_eq u (.inr (.inr rfl))) ((mLV_i_int hT).obj.local _)
+    have hc1 : CellAt M₁ (m₀.next + 1) 4 4 := hc₁ 1 (by decide) (mLV_eq u (.inr (.inl rfl))) ((mLV_s_int hT).obj.local _ _)
+    have hc2 : CellAt M₁ (m₀.next + 2) 4 4 := hc₁ 2 (by decide) (mLV_eq u (.inr (.inr rfl))) ((mLV_i_int hT).obj.local _ _)
     obtain ⟨blk₁, hb₁, ha₁, hk₁⟩ := hbo₀
     obtain ⟨blk₂, hb₂, ha₂, hk₂⟩ := hck₀
     obtain ⟨blk₃, hb₃, ha₃, hk₃⟩ := hpc₀
@@ -179,9 +179,9 @@ theorem main_spec (hL : CkLink L u bb) (hH : HexLink L E u bc bh) (hrk : L.resol
   rw [show log₀ = log₀ ++ ([] : List Event) from (List.append_nil _).symm]
   refine hexLoop_spec hH hW (mA_unit u b) rfl hexVars_mA (n := 8) (v := sumTo 6) (by decide) Inv
     (fun j M hi => ⟨hi.1.ok, hi.1.ext, hi.2.2, hi.2.1, hi.1.pc, hi.1.table⟩)
-    (fun j M hh t knr y hj hi hx => ⟨(hi.1.bindExt hx).storeMem hlt (by bomega) (by bomega) 4 _,
+    (fun j M hh t knr y hj hi hx => ⟨(hi.1.recordExt hx).storeMem hlt (by bomega) (by bomega) 4 _,
       by rw [cellVal_storeMem_ne (by bomega)]; exact hi.2.1,
-      by rw [cellVal_storeMem' (hi.1.bindExt hx).ci, (mLV_i_int hT).wrap (by simp only [Fits, hexI, ↓reduceIte]; omega)]⟩)
+      by rw [cellVal_storeMem' (hi.1.recordExt hx).ci, (mLV_i_int hT).wrap (by simp only [Fits, hexI, ↓reduceIte]; omega)]⟩)
     log₀ (pre := []) (rest := ['\n']) (fun p hp => hP p (by rw [← output_hex]; exact hp))
     (fun evs M hw hi => ?_) 8 0 rfl _ [] hInv₀ (by simpa [hexPreN] using Writes.nil)
   obtain ⟨hW₈, -, -⟩ := hi
@@ -204,9 +204,9 @@ theorem main_spec (hL : CkLink L u bb) (hH : HexLink L E u bc bh) (hrk : L.resol
   have hw : Writes output (evs ++ [.extCall "putchar" [.mk 32 (charArg '\n')] sp, .extRet (some (.mk 32 rv)) ops]) := by
     rw [← output_hex]; simpa using hw₁.append (Writes.single hr')
   have hPc := hP _ (WritesPre.done hw)
-  have hW₉ := hW₈.bindExt hx
+  have hW₉ := hW₈.recordExt hx
   -- `return 0;`
-  have hal₉ : ∀ c ∈ List.range' b 3, (M.bindExt "putchar" hh t' knr).isAlive c := by
+  have hal₉ : ∀ c ∈ List.range' b 3, (M.recordExt "putchar" hh (ExtCallOK.record hx)).isAlive c := by
     intro c hc
     have hc' : c = b ∨ c = b + 1 ∨ c = b + 2 := by simp [List.mem_range'] at hc; omega
     rcases hc' with rfl | rfl | rfl

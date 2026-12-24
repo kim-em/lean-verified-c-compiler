@@ -97,8 +97,8 @@ theorem pu_cell {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
   simp [wrapInt]
   omega
 
-theorem pu_entryVal {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
-    entryVal L.target puParam.incoming.ty puParam.var.type.ty (.int v) = .int v := by
+theorem pu_entryVal {es : Array EnumInfo} {v : Int} (h0 : 0 ≤ v) (h1 : v < 2 ^ 64) :
+    entryVal L.target es puParam.incoming.ty puParam.var.type.ty (.int v) = .int v := by
   rw [puParam_incoming, puParam_type]
   show Val.int (convInt L.target .ulong v) = _
   rw [convInt_ulong hT h0 h1]
@@ -130,7 +130,7 @@ theorem pu_entry_blocks_ne (v : Int) {b : BlockId} (hb : b ≠ m.next) : (puEntr
 theorem pu_entry_next (v : Int) : (puEntry L u m v).next = m.next + 1 := by
   simp [puEntry, storeMem_next]
 
-theorem pu_entry_extDefs (v : Int) : (puEntry L u m v).extDefs = m.extDefs := by
+theorem pu_entry_extCalls (v : Int) : (puEntry L u m v).extCalls = m.extCalls := by
   simp only [puEntry, storeMem]; split <;> rfl
 
 theorem pu_entry_block (v : Int) : ∃ blk, (puEntry L u m v).blocks m.next = some blk ∧ blk.alive = true := by

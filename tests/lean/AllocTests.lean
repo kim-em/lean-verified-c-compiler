@@ -317,8 +317,8 @@ example : Libc.free.pre .c17 logM [.ptr ⟨some 0, []⟩] SharedView.empty ∧
 
 -- `pre`'s `ArgView` of a pointer argument is `Mem.argView`'s `.ptr (m.ptrView p)` (no structure
 -- argument is involved). This unfolds `argViewAt` only; it does not relate the view to `ToAbi.ptr`.
-example (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (m : Mem)
-    (t : LeanCFrontend.Ast.CType) (p : Ptr) : m.argViewAt T cs t (.ptr p) = .ptr (m.ptrView p) := rfl
+example (T : LeanCFrontend.Target) (cs : Array LeanCFrontend.Ast.Composite) (es : Array LeanCFrontend.Ast.EnumInfo)
+    (m : Mem) (t : LeanCFrontend.Ast.CType) (p : Ptr) : m.argViewAt T cs es t (.ptr p) = .ptr (m.ptrView p) := rfl
 
 /-! ### The library -/
 

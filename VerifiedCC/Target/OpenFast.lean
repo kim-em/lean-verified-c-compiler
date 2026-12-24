@@ -142,7 +142,7 @@ def objsFast (S : C.Linked) (defs : Std.HashSet String) (syms : Std.HashSet C.Sy
     List (Label × Nat × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && !defs.contains g.symbol && syms.contains ⟨none, g.symbol⟩ then
-      (C.objSize S.target P.composites g.type.ty).map fun n => (g.symbol, n, g.align)
+      (C.objSize S.target P.composites P.enums g.type.ty).map fun n => (g.symbol, n, g.align)
     else none
 
 /-- `Open.objAlignsOf`, given the same sets as `objsFast`. -/
@@ -150,7 +150,7 @@ def objAlignsFast (S : C.Linked) (defs : Std.HashSet String) (syms : Std.HashSet
     List (Label × Nat) :=
   S.units.flatMap fun P => P.globals.toList.filterMap fun g =>
     if g.linkage == .external && !defs.contains g.symbol && syms.contains ⟨none, g.symbol⟩ &&
-        (C.objSize S.target P.composites g.type.ty).isNone then
+        (C.objSize S.target P.composites P.enums g.type.ty).isNone then
       some (g.symbol, g.align)
     else none
 

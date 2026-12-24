@@ -29,7 +29,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 read with chunk `.int n s` and alignment `al`. -/
 structure Asg (X : Ctx) (m : Mem) (lhs rhs : Ast.Expr) (b n : Nat) (s : Bool) (al : Nat) (v : Int) : Prop where
   var : ∃ r t l, lhs = .mk (.var r) t .lvalue l ∧ refBlock X r = some b ∧ intTy t = true ∧ declVol X r = false ∧
-    accessOf X.L.target t = some (.int n s, al)
+    accessOf X.L.target (X.L.enums X.act.unit) t = some (.int n s, al)
   cell : CellAt m b n al
   val : pureVal X m rhs = some v
 
@@ -81,7 +81,7 @@ theorem Asg.red_val (h : Asg X m lhs rhs b n s al v) {ty : QualType} {kl kr : RE
     | (simp [Ast.Expr.ty, htk] at *; done)
     | (cases hl; done)
     | skip
-  have hacc := ‹accessOf X.L.target (Expr.mk _ t _ _).ty = some _›
+  have hacc := ‹accessOf X.L.target (X.L.enums X.act.unit) (Expr.mk _ t _ _).ty = some _›
   have hst := ‹m.Store _ _ _ _ _ _ _›
   simp only [Ast.Expr.ty, ha, Option.some.injEq, Prod.mk.injEq] at hacc
   obtain ⟨rfl, rfl⟩ := hacc
@@ -92,7 +92,7 @@ theorem Asg.red_val (h : Asg X m lhs rhs b n s al v) {ty : QualType} {kl kr : RE
   rw [hv] at hx; cases hx
   obtain ⟨rfl, rfl, rfl⟩ := store_cell_inv hcell hst
   refine ⟨rfl, rfl, ?_, ?_⟩
-  · simp [asgTouch, Chunk.size, MemberRepr, memberPath]
+  · simp [asgTouch, Chunk.size, MemberRepr, memberPath, touchKindAt, rootedLv]
   · simpa using hf
 
 /-- **The steps of the node**: the store, made or deferred. -/
@@ -237,7 +237,7 @@ theorem Asg.inert_node (h : Asg ⟨L, a⟩ m lhs rhs b n s al v) {ty : QualType}
       cases he
       simp [AggNodeIn, Ast.Expr.ty, htk] at hagg
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := h.not_redUB hl hr
     slice := fun hs => h.red_exists hl hr (hs.1 _ (by simp)) (hs.1 _ (by simp)) h.cell }
@@ -271,7 +271,7 @@ theorem Asg.inert_pend (h : Asg ⟨L, a⟩ m lhs rhs b n s al v) {fp : Footprint
     notAtomicUBSome := by intro _ _ h; cases h
     notAgg := by intros; simp_all
     notStmtExpr := by intros; simp
-    notVolRMW := by intro _ _ _ _ _ _ h; cases h
+    notVolRMW := by intro _ _ _ _ _ _ _ h; cases h
     notVolRMWRedex := by simp [VolRMWRedex]
     notUB := by
       intro hu

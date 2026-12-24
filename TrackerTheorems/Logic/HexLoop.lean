@@ -219,8 +219,8 @@ variable {L : Linked} {a : Act} {x iv : String} {bv bi : BlockId} {M : Mem}
   (hT : L.target = Target.x86_64_linux) (hx : HexVars L a x iv bv bi)
 include hT hx
 
-theorem hx_accessI : accessOf L.target hxI = some (.int 4 true, 4) := by rw [hT]; rfl
-theorem hx_accessU : accessOf L.target hxU = some (.int 4 false, 4) := by rw [hT]; rfl
+theorem hx_accessI : accessOf L.target (L.enums a.unit) hxI = some (.int 4 true, 4) := by rw [hT]; rfl
+theorem hx_accessU : accessOf L.target (L.enums a.unit) hxU = some (.int 4 false, 4) := by rw [hT]; rfl
 
 theorem pureVal_hxRdI {y : Int} (hc : cellVal M bi 4 true 4 = some y) (l₁ l₂ : SrcPos) :
     pureVal ⟨L, a⟩ M (hxRd iv hxI l₁ l₂) = some y := by
@@ -361,7 +361,7 @@ theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a 
     {x iv : String} {bv bi : BlockId} (hx : HexVars L a x iv bv bi) {n v : Nat} (hn : n ≤ 8)
     (Inv : Nat → Mem → Prop) (hinv : ∀ j M, Inv j M → HexFacts L E u bc bh bv bi n v j M)
     (hstep : ∀ j M hh t knr y, j < n → Inv j M → ExtCallOK L E M u "putchar" hxPcFty [.int .int] [.int y] hh t knr →
-      Inv (j + 1) (storeMem (M.bindExt "putchar" hh t knr) bi 4 (hexI n (j + 1))))
+      Inv (j + 1) (storeMem (M.recordExt "putchar" hh ⟨u, hxPcFty, [.int .int], [.int y]⟩) bi 4 (hexI n (j + 1))))
     {stk : List Frame} {K : Cont} {gnT gT : QualType} {lc ls ld : List SrcPos} {d e f : SrcPos} (log : List Event)
     {pre rest : List Char} (hP : ∀ p, WritesPre (pre ++ hexText (hexShifts n) v ++ rest) p → P (log ++ p))
     (hk : ∀ evs M, Writes (pre ++ hexText (hexShifts n) v) evs → Inv n M →
@@ -422,7 +422,7 @@ theorem hexLoop_spec (hL : HexLink L E u bc bh) (hW : ∀ c, PutW c → W c) {a 
         .extRet (some (.mk 32 rv)) ops]) := by
       have := hPl _ (WritesPre.done (Writes.single (sp := sp) hr))
       simpa only [List.append_assoc] using this
-    have hcpd : Cpd ⟨L, a⟩ (M.bindExt "putchar" hh t' knr) (.mk (.var (.local iv)) hxI .lvalue ls[0]!)
+    have hcpd : Cpd ⟨L, a⟩ (M.recordExt "putchar" hh (ExtCallOK.record hxc)) (.mk (.var (.local iv)) hxI .lvalue ls[0]!)
         (.mk (.intConst 4) hxI .rvalue ls[1]!) .sub (.signed 32) hxI .usualArith .assign bi 4 true 4
         ((4 * (n - 1 - j) : Nat) : Int) 4 ((4 * (n - 1 - j) : Nat) - 4 : Int) .int :=
       ⟨⟨.local iv, hxI, ls[0]!, rfl, hx.bi, rfl, hx.voli, hx_accessI hT hx, rfl⟩, hci, rfl, ⟨rfl, rfl⟩,

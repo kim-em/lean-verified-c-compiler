@@ -11,8 +11,8 @@ The code of `LowSAt fl X s n S n'` sets only temporaries numbered from
 `n` to below `n'` (`lowS_writes`), as the code of an expression does
 (`lowR_temps`). A definition whose result is returned in memory
 (`Lower.funcMem`) lowers its body from temporary 1, so no code of its
-body sets `resTemp` (temporary 0), which its entry load sets: the
-static half of the invariant that keeps the result object's address in
+body sets `resTemp` (temporary 0), which the entry sets to the result
+object's address (`Func.resParam`, `Lc.Act.start`): the static half of the invariant that keeps the result object's address in
 `resTemp` for the whole body (Quake Q5 PR C1b-ii-b 2c-ii-a, `NoSetRes`).
 
 Owner: lane A (`Lower.correct`).
@@ -91,7 +91,7 @@ theorem lowI_writes {fl : Bool} {X : SCtx} {s : SlotId} {ty : QualType} {i n st 
     obtain ⟨h₁, w₁, -⟩ := lowR_temps hl
     obtain ⟨h₂, w₂⟩ := offR_writes ho
     refine ⟨by omega, sWrites_seqList (((w₁.mono (Nat.le_refl _) h₂).append (w₂.mono h₁ (Nat.le_refl _))).append
-      (WritesIn.instr fun x hx => by simp [Instr.dst] at hx))⟩
+      (WritesIn.instr fun x hx => by unfold initInstr at hx; split at hx <;> simp [Instr.dst] at hx))⟩
   | zero _ _ ho hz =>
     obtain ⟨h₁, w₁⟩ := offR_writes ho
     obtain ⟨h₂, w₂⟩ := zeroL_writes hz
@@ -222,21 +222,17 @@ def contWrites : Lc.Cont → List Nat
   | .block k | .scope _ k => contWrites k
   | .loop b k => stWrites b ++ contWrites k
 
-/-- The function is lowered by `Lower.funcMem`, as far as `Lc` sees it: its
-body loads `resTemp` and then runs code that sets no `resTemp`. -/
-def MemBody (fn : Lc.Func) : Prop :=
-  ∃ s al bd, fn.body = .seq (.instr (.load resTemp (.slot s) al .plain)) bd ∧ resTemp.idx ∉ stWrites bd
+/-- The function's body sets no `resTemp`. Any function with that
+property satisfies it, a scalar one included, whose `Lc.Act.start`
+leaves `resTemp` undefined; for a function lowered by `Lower.funcMem`
+the result object's address is in `resTemp` from the entry
+(`Func.resParam`, `ActRAt.resVal`, `actR_entry_mem`). -/
+def MemBody (fn : Lc.Func) : Prop := resTemp.idx ∉ stWrites fn.body
 
-/-- When `fn` is `MemBody`, the continuation `K` of an activation of `fn`
-with temporaries `ρ` sets no `resTemp`, and either `S` sets none or
-`resTemp` is `.undef` and `S` is the function's body or a plain load of
-`resTemp` from a slot. (On reachable runs that load is the body's own
-entry load, by `Act.start` and the sequence step; the predicate does not
-say so.) -/
-def ActRes (fn : Lc.Func) (ρ : Cfg.Temps) (S : St) (K : Lc.Cont) : Prop :=
-  MemBody fn → resTemp.idx ∉ contWrites K ∧
-    (resTemp.idx ∉ stWrites S ∨ (ρ ⟨.ptr, resTemp⟩ = .undef ∧
-      (S = fn.body ∨ ∃ s al, S = .instr (.load resTemp (.slot s) al .plain))))
+/-- When `fn` is `MemBody`, neither the statement `S` of an activation of
+`fn` nor its continuation `K` sets `resTemp`. -/
+def ActRes (fn : Lc.Func) (S : St) (K : Lc.Cont) : Prop :=
+  MemBody fn → resTemp.idx ∉ contWrites K ∧ resTemp.idx ∉ stWrites S
 
 /-- A suspended caller whose own function is `fn`: when `fn` is
 `MemBody`, the rest of its code, and the destination of the call's
@@ -251,9 +247,9 @@ def FramesRes : List Lc.Frame → Prop
   | .pending _ _ _ _ dst k a :: stk => FrameRes a.fn dst k ∧ FramesRes stk
 
 /-- **`NoSetRes`**: no code a memory-result activation still runs sets
-`resTemp`, but its entry load (Quake Q5 PR C1b-ii-b 2c-ii-a). -/
+`resTemp` (Quake Q5 PR C1b-ii-b 2c-ii-a). -/
 def LcRes : Lc.State → Prop
-  | .stmt S K a stk _ => ActRes a.fn a.temps S K ∧ FramesRes stk
+  | .stmt S K a stk _ => ActRes a.fn S K ∧ FramesRes stk
   | .ret _ K a stk _ => (MemBody a.fn → resTemp.idx ∉ contWrites K) ∧ FramesRes stk
   | .wait stk _ => FramesRes stk
   | _ => True
@@ -440,16 +436,13 @@ theorem selectCase_writes {n : Int} {body : St} {fs t} (h : Lc.selectCase n body
     simp only [Option.orElse_none] at h
     exact seek_writes h
 
-/-- A `goto` target in the body of a memory-result function is in the
-code after the entry load. -/
+/-- A `goto` target in the body of a memory-result function sets no
+`resTemp`. -/
 theorem seek_memBody {fn : Lc.Func} (hm : MemBody fn) {J : Lc.JumpTo} {fs t}
     (h : Lc.seek J fn.body = some (fs, t)) :
     resTemp.idx ∉ pathWrites fs ∧ resTemp.idx ∉ stWrites t := by
-  obtain ⟨s, al, bd, hb, hr⟩ := hm
-  rw [hb] at h
-  simp only [Lc.seek] at h
   obtain ⟨h₁, h₂⟩ := seek_writes h
-  exact ⟨fun hi => hr (h₁ _ hi), fun hi => hr (h₂ _ hi)⟩
+  exact ⟨fun hi => hm (h₁ _ hi), fun hi => hm (h₂ _ hi)⟩
 
 theorem framesRes_recordEv : ∀ {stk : List Lc.Frame} (ev : C.Event), FramesRes stk → FramesRes (Lc.recordEv stk ev)
   | [], _, _ => trivial
@@ -469,39 +462,29 @@ theorem setDst_resTemp {a : Lc.Act} {dst : Option ATemp} (h : ∀ d ∈ dst, d.2
     have hne : (⟨.ptr, resTemp⟩ : ATemp) ≠ d := fun e => h d rfl (by subst e; rfl)
     simp [Lc.Act.setDst, Cfg.Temps.set, hne]
 
-theorem ActRes.plain {fn ρ S K ρ' S' K'} (h : ActRes fn ρ S K) (hS : ∀ a b, S ≠ .seq a b) (hI : ∀ i, S ≠ .instr i)
+theorem ActRes.plain {fn S K S' K'} (h : ActRes fn S K)
     (hw : resTemp.idx ∉ contWrites K → resTemp.idx ∉ stWrites S →
-      resTemp.idx ∉ contWrites K' ∧ resTemp.idx ∉ stWrites S') : ActRes fn ρ' S' K' := fun hm => by
-  obtain ⟨hk, hs | ⟨-, hs | ⟨s, al, hs⟩⟩⟩ := h hm
-  · exact (hw hk hs).imp_right .inl
-  · obtain ⟨_, _, _, hb, _⟩ := hm; exact absurd (hs.trans hb) (hS _ _)
-  · exact absurd hs (hI _)
+      resTemp.idx ∉ contWrites K' ∧ resTemp.idx ∉ stWrites S') : ActRes fn S' K' := fun hm =>
+  hw (h hm).1 (h hm).2
 
-theorem ActRes.skip {fn ρ S K ρ' K'} (h : ActRes fn ρ S K) (hK : resTemp.idx ∉ contWrites K → resTemp.idx ∉ contWrites K') :
-    ActRes fn ρ' .skip K' := fun hm => ⟨hK (h hm).1, .inl (by simp [stWrites])⟩
+theorem ActRes.skip {fn S K K'} (h : ActRes fn S K) (hK : resTemp.idx ∉ contWrites K → resTemp.idx ∉ contWrites K') :
+    ActRes fn .skip K' := fun hm => ⟨hK (h hm).1, by simp [stWrites]⟩
 
-theorem ActRes.seq {fn ρ s₁ s₂ K} (h : ActRes fn ρ (.seq s₁ s₂) K) : ActRes fn ρ s₁ (.seq s₂ K) := fun hm => by
-  obtain ⟨hk, hs | ⟨hu, hs | ⟨s, al, hs⟩⟩⟩ := h hm
-  · simp only [stWrites, List.mem_append, not_or] at hs
-    exact ⟨by simp [contWrites, hs.2, hk], .inl hs.1⟩
-  · obtain ⟨s, al, bd, hb, hr⟩ := hm
-    rw [hb] at hs
-    cases hs
-    exact ⟨by simp [contWrites, hr, hk], .inr ⟨hu, .inr ⟨s, al, rfl⟩⟩⟩
-  · cases hs
+theorem ActRes.seq {fn s₁ s₂ K} (h : ActRes fn (.seq s₁ s₂) K) : ActRes fn s₁ (.seq s₂ K) := fun hm => by
+  obtain ⟨hk, hs⟩ := h hm
+  simp only [stWrites, List.mem_append, not_or] at hs
+  exact ⟨by simp [contWrites, hs.2, hk], hs.1⟩
 
 /-- The caller of a call keeps the invariant as a frame: when its function
-is `MemBody`, the call is not the entry load, so its destination's index
-is not `resTemp`'s. -/
-theorem ActRes.call {fn : Lc.Func} {ρ dst f sig args K} (h : ActRes fn ρ (.instr (.call dst f sig args)) K) :
+is `MemBody`, the call sets no `resTemp`, so its destination's index is
+not `resTemp`'s. -/
+theorem ActRes.call {fn : Lc.Func} {dst f sig args K} (h : ActRes fn (.instr (.call dst f sig args)) K) :
     FrameRes fn dst K := fun hm => by
-  obtain ⟨hk, hs | ⟨-, hs | ⟨s, al, hs⟩⟩⟩ := h hm
-  · refine ⟨hk, fun d hd he => hs ?_⟩
-    simp only [Option.mem_def] at hd
-    subst hd
-    simp [stWrites, Instr.dst, he]
-  · obtain ⟨_, _, _, hb, _⟩ := hm; rw [hb] at hs; cases hs
-  · cases hs
+  obtain ⟨hk, hs⟩ := h hm
+  refine ⟨hk, fun d hd he => hs ?_⟩
+  simp only [Option.mem_def] at hd
+  subst hd
+  simp [stWrites, Instr.dst, he]
 
 theorem actRes_goto {a : Lc.Act} {l : Nat} {k : Lc.Cont} {fs t k₁ rest} (hs : Lc.seek (.label l) a.fn.body = some (fs, t))
     (hk : Lc.keptPart a k.scopes fs k.base = (k₁, rest)) :
@@ -517,7 +500,7 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
     (h : LcRes t) (hst : Lc.Step us E log t l t') : LcRes t' := by
   cases hst <;> simp only [LcRes, FramesRes] at h ⊢
   case skipSeq | skipBlock | skipLoop | skipScope | block | loop | labelS | caseS | dfltS | scope | dynExit =>
-    exact ⟨h.1.plain (by simp) (by simp) (fun hk hs => by simp_all [stWrites, contWrites]), h.2⟩
+    exact ⟨h.1.plain (fun hk hs => by simp_all [stWrites, contWrites]), h.2⟩
   case skipStop => exact ⟨fun _ => by simp [contWrites], h.2⟩
   case seq => exact ⟨h.1.seq, h.2⟩
   case instr | dynAlloc | dynFree => exact ⟨h.1.skip id, h.2⟩
@@ -525,39 +508,40 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
   case alloca => exact ⟨h.1.skip (by rw [contWrites_addBase]; exact id), h.2⟩
   case switchSkip => exact ⟨h.1.skip id, h.2⟩
   case ite b _ _ =>
-    exact ⟨h.1.plain (by simp) (by simp) (fun hk hs => by cases b <;> simp_all [stWrites]), h.2⟩
+    exact ⟨h.1.plain (fun hk hs => by cases b <;> simp_all [stWrites]), h.2⟩
   case exit hx =>
-    exact ⟨h.1.plain (by simp) (by simp) (fun hk _ => ⟨fun hi => hk (contWrites_exitOut hx _ hi), by simp [stWrites]⟩),
+    exact ⟨h.1.plain (fun hk _ => ⟨fun hi => hk (contWrites_exitOut hx _ hi), by simp [stWrites]⟩),
       h.2⟩
   case retNone | retSome => exact ⟨fun hm => (h.1 hm).1, h.2⟩
   case call hc =>
     cases hc
-    · exact ⟨fun _ => ⟨by simp [contWrites], .inr ⟨rfl, .inl rfl⟩⟩, h.1.call, h.2⟩
+    · exact ⟨fun hm => ⟨by simp [contWrites], hm⟩, h.1.call, h.2⟩
     · exact ⟨h.1.call, h.2⟩
     · trivial
   case switchV hsel he =>
     rw [(enter_writes he).2.1]
-    refine ⟨h.1.plain (by simp) (by simp) fun hk hs => ⟨fun hi => ?_, fun hi => ?_⟩, h.2⟩
+    refine ⟨h.1.plain fun hk hs => ⟨fun hi => ?_, fun hi => ?_⟩, h.2⟩
     · rcases (enter_writes he).1 _ hi with h' | h'
       · exact hk (by simpa [contWrites] using h')
       · exact hs (by simpa [stWrites] using (selectCase_writes hsel).1 _ h')
     · exact hs (by simpa [stWrites] using (selectCase_writes hsel).2 _ hi)
   case gotoLeave hs hk _ =>
-    exact ⟨fun hm => ⟨fun hi => actRes_goto hs hk hm _ (.inl hi) rfl, .inl (by simp [stWrites])⟩, h.2⟩
+    exact ⟨fun hm => ⟨fun hi => actRes_goto hs hk hm _ (.inl hi) rfl, by simp [stWrites]⟩, h.2⟩
   case gotoS hs hk _ he =>
     rw [(enter_writes he).2.1]
-    refine ⟨fun hm => ⟨fun hi => ?_, .inl (seek_memBody hm hs).2⟩, h.2⟩
+    refine ⟨fun hm => ⟨fun hi => ?_, (seek_memBody hm hs).2⟩, h.2⟩
     rcases (enter_writes he).1 _ hi with h' | h'
     · exact actRes_goto hs hk hm _ (.inl h') rfl
     · exact actRes_goto hs hk hm _ (.inr h') rfl
   case retInternal =>
     rw [setDst_fn]
-    exact ⟨fun hm => ⟨(h.2.1 hm).1, .inl (by simp [stWrites])⟩, h.2.2⟩
+    exact ⟨fun hm => ⟨(h.2.1 hm).1, by simp [stWrites]⟩, h.2.2⟩
   case extRet =>
     rw [setDst_fn]
-    exact ⟨fun hm => ⟨(h.1 hm).1, .inl (by simp [stWrites])⟩, h.2⟩
+    exact ⟨fun hm => ⟨(h.1 hm).1, by simp [stWrites]⟩, h.2⟩
   case retOut => exact framesRes_recordEv _ h.2
-  case callIn => exact ⟨fun _ => ⟨by simp [contWrites], .inr ⟨rfl, .inl rfl⟩⟩, framesRes_recordEv _ h⟩
+  case callIn =>
+    exact ⟨fun hm => ⟨by simp [contWrites], hm⟩, framesRes_recordEv _ h⟩
   case envIdle | envStep => exact h
 
 /-- A volatile access sets at most its destination. -/

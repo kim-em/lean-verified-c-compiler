@@ -72,9 +72,9 @@ theorem memOK_tblMem {n : Nat} (hok : MemOK m) (h : ArrBlk bt n m) : ∀ j, MemO
   | 0 => hok
   | j + 1 => (memOK_tblMem hok h j).setMem ((h.tblMem j).shared) _ _
 
-theorem tblMem_extDefs : ∀ j, (tblMem bt m j).extDefs = m.extDefs
+theorem tblMem_extCalls : ∀ j, (tblMem bt m j).extCalls = m.extCalls
   | 0 => rfl
-  | j + 1 => by rw [tblMem, setMem_extDefs, tblMem_extDefs j]
+  | j + 1 => by rw [tblMem, setMem_extCalls, tblMem_extCalls j]
 
 /-- A value in range is stored as itself. -/
 theorem wrapInt_unsigned {n : Nat} {x : Int} (h0 : 0 ≤ x) (h1 : x < 2 ^ (8 * n)) : wrapInt false n x = x := by
@@ -400,18 +400,18 @@ theorem mt_body (hL : CLink L E u I) {m : Mem} (hok : MemOK m) (hbt : I.tbl < m.
   obtain ⟨lz, lc, li, lci, lk, lc', li', lo, lp, lh, lh', l, a, b, lt, hbody⟩ := mtBody_body
   rw [hbody]
   have hloc : ∀ x ∈ ["i", "k", "c"], ∃ lv n al, (Act.start u mtDecl mtBody).localVar x = some lv ∧
-      LocalObj L.target (L.comps (Act.start u mtDecl mtBody).unit) lv n al := by
+      LocalObj L.target (L.comps (Act.start u mtDecl mtBody).unit) (L.enums (Act.start u mtDecl mtBody).unit) lv n al := by
     intro x hx
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-    exact ⟨_, 4, 4, mtA_lv (u := u) (b := 0) hx, (mtLV_int hT hx).obj.local _⟩
+    exact ⟨_, 4, 4, mtA_lv (u := u) (b := 0) hx, (mtLV_int hT hx).obj.local _ _⟩
   obtain ⟨M₁, hal, hp₁, hc₁, hok₁⟩ := allocLocals_memOK hloc hok
   refine exec_block hal ?_
   have hc0 : CellAt M₁ m.next 4 4 := by
-    simpa using hc₁ 0 (by decide) (mtA_lv (u := u) (b := 0) (.inl rfl)) ((mtLV_int hT (.inl rfl)).obj.local _)
+    simpa using hc₁ 0 (by decide) (mtA_lv (u := u) (b := 0) (.inl rfl)) ((mtLV_int hT (.inl rfl)).obj.local _ _)
   have hc1 : CellAt M₁ (m.next + 1) 4 4 :=
-    hc₁ 1 (by decide) (mtA_lv (u := u) (b := 0) (.inr (.inl rfl))) ((mtLV_int hT (.inr (.inl rfl))).obj.local _)
+    hc₁ 1 (by decide) (mtA_lv (u := u) (b := 0) (.inr (.inl rfl))) ((mtLV_int hT (.inr (.inl rfl))).obj.local _ _)
   have hc2 : CellAt M₁ (m.next + 2) 4 4 :=
-    hc₁ 2 (by decide) (mtA_lv (u := u) (b := 0) (.inr (.inr rfl))) ((mtLV_int hT (.inr (.inr rfl))).obj.local _)
+    hc₁ 2 (by decide) (mtA_lv (u := u) (b := 0) (.inr (.inr rfl))) ((mtLV_int hT (.inr (.inr rfl))).obj.local _ _)
   have hpriv : ∀ {X : Mem}, Pushed m X 3 → ∀ c, m.next ≤ c → c < m.next + 3 →
       ∀ blk, X.blocks c = some blk → blk.shared = false := by
     intro X hX c h1 h2 blk hb

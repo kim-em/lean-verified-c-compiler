@@ -277,7 +277,7 @@ call waits in, the block the pending frame's activation keeps has none
 theorem call_out_mem_untyped {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
     {stk : List Frame} {m : Mem} {l : Option Event} {sym : String} {abis : List AbiVal} {hist : List Event}
     {rt : QualType} {e' : RExpr} {c' : ExprCont} {k' : Cont} {a' : Act} {stk' : List Frame} {m' : Mem}
-    (hrm : retInMem L.target (L.comps a.unit) rt.ty = true)
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = true)
     (hs : CallStep L E log e c k a stk m l (.wait (.pending sym abis hist rt e' c' k' a' :: stk') m')) :
     ∃ bt blk, a'.outDest = some (.blk bt 0 .whole) ∧ m'.blocks bt = some blk ∧ blk.ty = .untyped := by
   cases hs with
@@ -309,7 +309,7 @@ def cComp : Composite :=
 
 /-- `struct c` is returned in memory, so a call out with that result
 takes `CallStep.externalMem`, whose temporary is untyped. -/
-theorem retInMem_c : retInMem Target.x86_64_linux #[cComp] (.composite 0) = true := by decide
+theorem retInMem_c : retInMem Target.x86_64_linux #[cComp] #[] (.composite 0) = true := by decide
 
 /-- **A byte write to the untyped temporary is permitted**: the
 environment's write of byte 0 of the fixture's temporary, where
@@ -398,7 +398,7 @@ theorem call_mem_refused {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a 
     (hx : ExtCallOK LS E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr)
     (hva : ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)))
     (hpre : (E.contract sym).pre (LS.profile a.unit).std (Event.eraseLog (m₃.histView log))
-      (m₃.argViewsAt LS.target (LS.comps a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView)
+      (m₃.argViewsAt LS.target (LS.comps a.unit) (LS.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView)
     (hta : ToAbiList LS.target (LS.comps a.unit) (LS.enums a.unit) m ((args.toList.map (·.ty.ty)).zip vs) m₁ abis)
     (hl : abis.length = vs.length) (hcl : m₁.ExposeClosure vs m₂) (hrs : m₂.RevealShared m₃)
     (hw : m₃.blocks w = some wallBlk) (hne : w ≠ m₃.next) :

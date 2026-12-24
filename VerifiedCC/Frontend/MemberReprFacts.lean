@@ -59,8 +59,8 @@ offset, is no representation access. -/
 theorem MemberRepr_declared {m : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr} {blk : Block}
     {O : ObjType} {c : Nat} {s : List (Option Nat)}
     (hb : m.blocks b = some blk) (ht : blk.ty = .declared O) (hd : memberPath e = some (c, s))
-    (hc : (O.type.ty == .composite c) = true) (hz : objSize O.target O.comps O.type.ty = some blk.size)
-    (hn : s.count none ≤ 1) (hs : pathAt O.target O.comps O.type.ty off s e.ty.ty = true) :
+    (hc : (O.type.ty == .composite c) = true) (hz : objSize O.target O.comps O.enums O.type.ty = some blk.size)
+    (hn : s.count none ≤ 1) (hs : pathAt O.target O.comps O.enums O.type.ty off s e.ty.ty = true) :
     MemberRepr m b off e = false := by
   simp [MemberRepr, hb, ht, hd, hs, hz, hc, hn]
 
@@ -78,6 +78,30 @@ theorem MemberRepr_congr {m m' : Mem} {b : BlockId} {off : Nat} {e : Ast.Expr}
   · rename_i k k'
     simp only [Option.some.injEq, tyz, Prod.mk.injEq] at h
     rw [h.1, h.2]
+
+/-- `SharedBytes` reads only the declared type and the size of the block. -/
+theorem SharedBytes_congr {m m' : Mem} {b : BlockId} {off n : Nat}
+    (h : (m.blocks b).map tyz = (m'.blocks b).map tyz) :
+    SharedBytes m b off n = SharedBytes m' b off n := by
+  unfold SharedBytes
+  cases hb : m.blocks b <;> cases hb' : m'.blocks b <;> simp only [hb, hb', Option.map] at h ⊢
+  · simp at h
+  · simp at h
+  · rename_i k k'
+    simp only [Option.some.injEq, tyz, Prod.mk.injEq] at h
+    rw [h.1, h.2]
+
+/-- `touchKindAt` reads only the declared type and the size of the block. -/
+theorem touchKindAt_congr {m m' : Mem} {b : BlockId} {off : Nat} {c : Chunk} {e : Ast.Expr}
+    (h : (m.blocks b).map tyz = (m'.blocks b).map tyz) :
+    touchKindAt m b off c e = touchKindAt m' b off c e := by
+  simp only [touchKindAt, SharedBytes_congr h]
+
+/-- `aggKindAt` reads only the declared type and the size of the block. -/
+theorem aggKindAt_congr {m m' : Mem} {b : BlockId} {e : Ast.Expr} {off : Nat}
+    (h : (m.blocks b).map tyz = (m'.blocks b).map tyz) :
+    aggKindAt m b e off = aggKindAt m' b e off := by
+  simp only [aggKindAt, SharedBytes_congr h]
 
 /-- Updating a block with one of the same declared type and size keeps
 every block's declared type and size. -/

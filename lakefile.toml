@@ -10,7 +10,7 @@ rev = "ced3a53db983040c1c1d5966c343cbd983cd133a"
 [[require]]
 name = "LeanCFrontend"
 git = "https://github.com/kim-em/lean-c-frontend"
-rev = "90bacbb9b2e9b851004d73cac411938bcc232c0c"
+rev = "3e8cb26e78edd80e847d794c404c5e9216d6f01c"
 
 # The floating-point model: the C view (C11 Annex F) of binary32 and
 # binary64 that the C semantics uses (docs/C-SEMANTICS.md, *Floating

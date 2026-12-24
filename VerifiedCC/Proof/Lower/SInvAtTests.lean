@@ -205,17 +205,17 @@ example {vo : Bool} {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt true vo (srcL
 def param (inc t : QualType) : Param := { incoming := inc, var := { name := "x", type := t, align := 8, loc := pos0 } }
 
 /-- `ParamOK` refuses a K&R `float` parameter passed as a `double`. -/
-example {T cs slotOf decls st} :
-    ¬ ParamOK T cs slotOf decls (param dblTy (.mk (.float .float) {} none)) st :=
+example {T cs es slotOf decls st} :
+    ¬ ParamOK T cs es slotOf decls (param dblTy (.mk (.float .float) {} none)) st :=
   fun h => by have := h.2.2.2 .double .float rfl rfl; cases this
 
 /-- And admits a `double` parameter passed as a `double`, bound to a
 slot of the floating IR type: its slot, of the size, alignment and
 access of a `double`. -/
-example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
-    ParamOK Target.x86_64_linux #[] (fun n => if n = "x" then some 0 else none)
+example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux #[] dblTy = some (Cfg.chunkOf (.flt fm), 8)) :
+    ParamOK Target.x86_64_linux #[] #[] (fun n => if n = "x" then some 0 else none)
       [{ id := 0, size := 8, align := 8, type := dblTy }] (param dblTy dblTy) (0, .flt fm) := by
-  refine ⟨rfl, rfl, ⟨_, rfl, rfl, rfl, ⟨_, ha, .inl rfl⟩, rfl⟩, ?_⟩
+  refine ⟨rfl, fun _ => rfl, ⟨_, rfl, rfl, rfl, ⟨_, ha, .inl rfl⟩, rfl⟩, ?_⟩
   intro fk₁ fk₂ h₁ h₂
   simp only [param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
   cases h₁; cases h₂; rfl
@@ -223,7 +223,7 @@ example {fm : C.FFmt} (ha : C.accessOf Target.x86_64_linux dblTy = some (Cfg.chu
 /-- Its access hypothesis holds: a `double` is read and written by the
 chunk of its floating IR type. -/
 example : ∃ fm, C.fltFmt Target.x86_64_linux .double = some fm ∧
-    C.accessOf Target.x86_64_linux dblTy = some (Cfg.chunkOf (.flt fm), 8) := ⟨_, rfl, rfl⟩
+    C.accessOf Target.x86_64_linux #[] dblTy = some (Cfg.chunkOf (.flt fm), 8) := ⟨_, rfl, rfl⟩
 
 /- The intake at the flag refuses a K&R definition with a `float`
 parameter, whose argument C converts at entry (C17 6.9.1p10,
@@ -374,10 +374,11 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
       simp only [dblFn, Option.some.injEq] at hb; exact hb.symm
     subst hbody
     refine ⟨fun _ => ?_, fun h => absurd h (by decide)⟩
-    have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf (by decide)]; rfl)
-    exact ⟨by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, SF.func_slotsOK hf (by decide)⟩,
+    have hp : fn.params = [] := List.eq_nil_of_length_eq_zero (by rw [SF.params_length hf]; rfl)
+    exact ⟨by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, fun a ha => slotsOK_of_func hf ha⟩,
       fun p hp => by simp [jumpBody] at hp, by decide,
-      by rw [Lc.Func.abiParams, hp]; rfl, (fun _ h => nomatch h), fun p hp => by simp [jumpBody] at hp⟩
+      by rw [Lc.Func.abiParams, Lc.Func.paramTys, func_resParam hf (by decide), hp]; rfl, (fun _ h => nomatch h),
+      fun p hp => by simp [jumpBody] at hp, func_resParam hf (by decide)⟩
 
 /-- So `f` and its lowering at the flag are `DefOKAt true`. -/
 example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit.view dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
@@ -433,10 +434,10 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
     refine ⟨fun _ => ?_, fun h => absurd h (by decide)⟩
-    refine ⟨?_, ⟨?_, SF.func_slotsOK hf (by decide)⟩, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨?_, ⟨?_, fun a ha => slotsOK_of_func hf ha⟩, ?_, ?_, ?_, ?_, ?_, func_resParam hf (by decide)⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
-      refine .cons ⟨rfl, rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, ⟨_, rfl, .inl rfl⟩, rfl⟩, ?_⟩ .nil
+      refine .cons ⟨rfl, fun _ => rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, ⟨_, rfl, .inl rfl⟩, rfl⟩, ?_⟩ .nil
       intro fk₁ fk₂ h₁ h₂
       simp only [xParam, param, dblTy, QualType.ty, CType.nonAtomic] at h₁ h₂
       cases h₁; cases h₂; rfl
@@ -448,7 +449,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
       -- relation's domain.
       decide
     · -- Its `double` parameter is read from the ABI unmarked.
-      rw [Lc.Func.abiParams, hp, sigOf?_fnParams (func_inv hf (by decide)).2.1]; rfl
+      rw [Lc.Func.abiParams, Lc.Func.paramTys, func_resParam hf (by decide), hp, sigOf?_fnParams (func_inv hf (by decide)).2.1]; rfl
     · exact fun _ h => nomatch h
     · -- Its `double` parameter has no volatile bit.
       intro p hp

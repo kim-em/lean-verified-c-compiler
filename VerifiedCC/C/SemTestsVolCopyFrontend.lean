@@ -273,7 +273,7 @@ theorem copy_d_not_ub : ¬ RedUB ctxF (copyR nodeD) SemTestsMemcpy.mcMem := by
     · rcases hv with h | h
       · cases h.1
       · obtain ⟨r, hr, -⟩ := h
-        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) k intT = [] := fun _ => rfl
+        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) (ctxF.L.enums ctxF.act.unit) k intT = [] := fun _ => rfl
         simp only [h0] at hr
         cases hr
 
@@ -477,7 +477,7 @@ theorem copy_ptr_plain_not_ub (dst : Ast.Expr) (h : addrObj dst = none) : ¬ Red
     · rcases hv with h | h
       · cases h.1
       · obtain ⟨r, hr, -⟩ := h
-        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) k intT = [] := fun _ => rfl
+        have h0 : ∀ k, volRanges ctxF.L.target (ctxF.L.comps ctxF.act.unit) (ctxF.L.enums ctxF.act.unit) k intT = [] := fun _ => rfl
         simp only [h0] at hr
         cases hr
 
@@ -647,7 +647,7 @@ def memVP : Mem :=
     next := 3, clock := 3, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
 
 /-- The footprint of the read of `vp`: its 8 bytes, read. -/
-def fpVp : Footprint := [⟨false, 2, 0, 8, false, false, MemberRepr memVP 2 0 lvVp, touchKind (.ptr) lvVp⟩]
+def fpVp : Footprint := [⟨false, 2, 0, 8, false, false, MemberRepr memVP 2 0 lvVp, touchKindAt memVP 2 0 (.ptr) lvVp⟩]
 
 /-- **The source operand gives the pointer to `s`, with the footprint of
 the read of `vp` alone**: the read, then each conversion, whatever step
@@ -672,13 +672,11 @@ theorem vp_src_operand :
     | conv hc =>
       cases hc <;> first | exact ⟨rfl, rfl⟩ | (exfalso; simp_all)
     | pendLift _ hk => have h := List.mem_of_getElem? hk; simp at h
-    | convEnumFlt hk => simp at hk
   · intro r m' h
     cases h with
     | conv hc =>
       cases hc <;> first | exact ⟨rfl, rfl⟩ | (exfalso; simp_all)
     | pendLift _ hk => have h := List.mem_of_getElem? hk; simp at h
-    | convEnumFlt hk => simp at hk
     | convQualImplicit _ => exact ⟨rfl, rfl⟩
 
 theorem noConflict_vp : NoConflict [[], fpVp, []] := by

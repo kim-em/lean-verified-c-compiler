@@ -53,12 +53,12 @@ def cs : Array Composite := #[pComp]
 
 abbrev T : Target := Target.x86_64_linux
 
-theorem p_copy : Slice.copyTyOk cs (cs.size + 1) (.composite 0) = true := by
-  show Slice.copyTyOk #[pComp] 2 (.composite 0) = true
+theorem p_copy : Slice.copyTyOk cs #[] (cs.size + 1) (.composite 0) = true := by
+  show Slice.copyTyOk #[pComp] #[] 2 (.composite 0) = true
   simp [Slice.copyTyOk, pComp, mem, charTy, longTy, Slice.maxCopySize, QualType.ty]
   decide
 
-theorem p_laidOut : LaidOut T cs (.composite 0) := by
+theorem p_laidOut : LaidOut T cs #[] (.composite 0) := by
   have hty : ∀ mb ∈ pComp.members, mb.type = charTy ∨ mb.type = longTy := by
     intro mb hmb
     simp only [pComp, mem, List.mem_toArray, List.mem_cons, List.not_mem_nil, or_false] at hmb
@@ -71,16 +71,16 @@ theorem p_laidOut : LaidOut T cs (.composite 0) := by
   · rcases hty mb hmb with h | h <;> rw [h] <;> exact .leaf (fun _ h => by cases h) (fun _ _ h => by cases h)
 
 /-- The padding offsets of the lowered copy are `PadAt`'s. -/
-theorem p_pad (o : Nat) : o ∈ aggPad T cs 0 24 ↔ o < 24 ∧ PadAt T cs (.composite 0) o := by
+theorem p_pad (o : Nat) : o ∈ aggPad T cs #[] 0 24 ↔ o < 24 ∧ PadAt T cs #[] (.composite 0) o := by
   rw [mem_aggPad]
   exact and_congr_right fun _ => Frontend.padB_iff _ _ _ p_copy
 
 /-- `padB` at `struct p`: the bytes 1 to 7. -/
-theorem p_padB (o : Nat) : padB T cs 2 (.composite 0) o = decide (1 ≤ o ∧ o < 8) := by
-  have hc : ∀ f o, padB T cs f (.int .char) o = false := fun f o => by unfold padB; rfl
-  have hl : ∀ f o, padB T cs f (.int .long) o = false := fun f o => by unfold padB; rfl
-  have hsc : layoutSize T cs (.int .char) = some 1 := rfl
-  have hsl : layoutSize T cs (.int .long) = some 8 := rfl
+theorem p_padB (o : Nat) : padB T cs #[] 2 (.composite 0) o = decide (1 ≤ o ∧ o < 8) := by
+  have hc : ∀ f o, padB T cs #[] f (.int .char) o = false := fun f o => by unfold padB; rfl
+  have hl : ∀ f o, padB T cs #[] f (.int .long) o = false := fun f o => by unfold padB; rfl
+  have hsc : layoutSize T cs #[] (.int .char) = some 1 := rfl
+  have hsl : layoutSize T cs #[] (.int .long) = some 8 := rfl
   have hd : cs[0]? = some pComp := rfl
   rw [padB, hd]
   simp only [pComp, mem, memberCoversB, charTy, longTy, hc, hl, hsc, hsl, QualType.ty, List.all_toArray, List.all_cons,
@@ -91,9 +91,9 @@ theorem p_padB (o : Nat) : padB T cs 2 (.composite 0) o = decide (1 ≤ o ∧ o 
   · have : ¬ (1 ≤ o ∧ o < 8) := by omega
     simp [h24, this]
 
-theorem p_aggPad : aggPad T cs 0 24 = [1, 2, 3, 4, 5, 6, 7] := by
+theorem p_aggPad : aggPad T cs #[] 0 24 = [1, 2, 3, 4, 5, 6, 7] := by
   simp only [aggPad, padOffsets, show cs.size + 1 = 2 from rfl]
-  rw [show padB T cs 2 (.composite 0) = fun o => decide (1 ≤ o ∧ o < 8) from funext p_padB]
+  rw [show padB T cs #[] 2 (.composite 0) = fun o => decide (1 ≤ o ∧ o < 8) from funext p_padB]
   decide
 
 /-! ### The bytes -/
@@ -102,16 +102,16 @@ theorem p_aggPad : aggPad T cs 0 24 = [1, 2, 3, 4, 5, 6, 7] := by
 def srcBs : List AByte := (List.range 24).map fun i => .int (BitVec.ofNat 8 (i + 1))
 
 /-- The bytes `Lc`'s copy stores. -/
-def outBs : List AByte := zeroPad (aggPad T cs 0 24) srcBs
+def outBs : List AByte := zeroPad (aggPad T cs #[] 0 24) srcBs
 
 /-- **C's witness**: the stored bytes are a `PadStore` of the source's. -/
-theorem p_padStore : PadStore T cs (.composite 0) srcBs outBs := by
+theorem p_padStore : PadStore T cs #[] (.composite 0) srcBs outBs := by
   refine Frontend.padStore_of p_laidOut (zeroPad_length _ _) fun j hj => ?_
   simp only [outBs]
   rw [zeroPad_getElem?, List.getElem?_eq_getElem hj]
-  by_cases hpj : PadAt T cs (.composite 0) j
+  by_cases hpj : PadAt T cs #[] (.composite 0) j
   · exact .inr ⟨hpj, by simp [(p_pad j).2 ⟨by simpa [srcBs] using hj, hpj⟩]⟩
-  · exact .inl ⟨hpj, by simp [show j ∉ aggPad T cs 0 24 from fun h => hpj ((p_pad j).1 h).2]⟩
+  · exact .inl ⟨hpj, by simp [show j ∉ aggPad T cs #[] 0 24 from fun h => hpj ((p_pad j).1 h).2]⟩
 
 /-- Offset 1, padding, is zeroed, where the source holds 2. -/
 theorem out_pad : srcBs[1]? = some (.int 2) ∧ outBs[1]? = some (.int 0) := by
@@ -149,7 +149,7 @@ theorem noVol {b : BlockId} {off n : Nat} : NoVolHit m b off n :=
 /-- **`Lc`'s copy steps, storing `outBs` into the result object**: offset
 1 zeroed, the member bytes kept (`out_pad`, `out_members`), the bytes of
 C's `PadStore` (`p_padStore`). -/
-theorem lc_copy_pad : ∃ m', InstrStep G ρ (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 24 (aggPad T cs 0 24)) m ρ m' ∧
+theorem lc_copy_pad : ∃ m', InstrStep G ρ (.copy (.temp ⟨1⟩) (.temp ⟨2⟩) 24 (aggPad T cs #[] 0 24)) m ρ m' ∧
     (m'.blocks 1).map (fun blk => Mem.getBytes blk 0 24) = some outBs := by
   refine ⟨_, .copy (pd := .blk 1 0 .whole) (ps := .blk 0 0 .whole) (bd := 1) (od := 0) (bs := 0) (os := 0)
     (blkd := SemTestsRetMem.bufBlk) (blks := srcBlk) (by decide) (fun o ho => ((p_pad o).1 ho).1) (by decide) (by decide)

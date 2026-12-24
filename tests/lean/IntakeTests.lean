@@ -1193,16 +1193,16 @@ private def shortS : Composite :=
 `compInitStep` itself (`rowsOnPath`), though `strArrOk` admits the row;
 the same step into a one-dimensional array is accepted. -/
 theorem string_init_rows :
-    (idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
-      idsOf (compInitStep #[] #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
+    (idsOf (compInitStep #[] #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections,
+      idsOf (compInitStep #[] #[] #[] (at_ "t.c") (arrOf chQ 3) (.string #[] #[97, 0] 2)).rejections) =
       (["slice.init"], []) := by
   decide +kernel
 
 -- A path through the rows that names no subobject (row 2 of a
 -- `char[2][3]`) gets the missing-subobject reason, and a valid row the
 -- row reason.
-#guard ((compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
-    (·.message), (compInitStep #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
+#guard ((compInitStep #[] #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 2] #[97, 0] 2)).rejections.toList.map
+    (·.message), (compInitStep #[] #[] #[] (at_ "t.c") (arrOf (arrOf chQ 3) 2) (.string #[.element 0] #[97, 0] 2)).rejections.toList.map
     (·.message)) =
   (["an initialiser of this subobject is outside the slice"],
    ["a string initialiser into or through an array of arrays is outside the slice"])
@@ -1210,7 +1210,7 @@ theorem string_init_rows :
 /-- A static array's typed string initialiser node (`StaticInit.string`)
 is accepted. -/
 theorem static_string_init_accepted :
-    idsOf (checkStaticInit (at_ "t.c") (.string #[104, 105, 0])).rejections = [] := by
+    idsOf (checkStaticInit #[] (at_ "t.c") (.string #[104, 105, 0])).rejections = [] := by
   decide +kernel
 
 /-! `switch`, `case` and `default` (C17 6.8.4.2, milestone 4) are in the
@@ -1447,8 +1447,8 @@ private theorem sort_two (p : SrcPos) (le : SrcPos → SrcPos → Bool) : [p, p]
   (List.perm_replicate (n := 2) (a := p)).mp (List.mergeSort_perm [p, p] le)
 
 theorem range_replicated_rejected :
-    (idsOf (checkStmt (at_ "t.c") (.init "a" twoReads.toArray)).rejections,
-      idsOf (checkStmt (at_ "t.c") (.init "a" twoConsts.toArray)).rejections) =
+    (idsOf (checkStmt #[] (at_ "t.c") (.init "a" twoReads.toArray)).rejections,
+      idsOf (checkStmt #[] (at_ "t.c") (.init "a" twoConsts.toArray)).rejections) =
     (["slice.range"], []) := by
   have hr : replicatedAt? twoReads = some (at_ "t.c") := by
     unfold replicatedAt?
@@ -2260,10 +2260,12 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard idsAt? true "double f(double *p) { return *(double *)p; }" == some []
 #guard ids? "int f(void) { int a[2]; int *p = 0; int *e = a + 2; return (int *)p == 0 && (int *)e != a; }" == some []
 -- An identity cast hides no refused conversion under it: mixed-arm
--- representation access, a type-punned character access written inline,
--- and a back-cast to a structure stay refused.
+-- representation access, a type-punned character store written inline,
+-- and a back-cast to a structure stay refused (the read is in place, in
+-- since the `slice.pun` read lift).
 #guard ids? "int f(int *p, int k) { int x = 0; return *(int *)(int *)(void *)(k ? &x : p); }" == some ["slice.expr"]
-#guard ids? "struct T { int i; } y; int f(void) { return *(char *)(char *)&y.i; }" == some ["slice.pun"]
+#guard ids? "struct T { int i; } y; int f(void) { return *(char *)(char *)&y.i; }" == some []
+#guard ids? "struct T { int i; } y; void f(void) { *(char *)(char *)&y.i = 1; }" == some ["slice.pun"]
 -- (A byte view of an integer variable is in since #361 P1, through an
 -- identity cast too, `Slice.varView`.)
 #guard ids? "int f(void) { int x = 1; return *(char *)(char *)&x; }" == some []
@@ -2337,11 +2339,13 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "int f(unsigned long n) { int *v[3] = { (int *)n, 0, (int *)0 }; return v[0] == v[1]; }" == some []
 #guard ids? "int f(unsigned long n) { int *v[2] = { [0] = (int *)n, [1] = 0 }; return !v[1]; }" == some []
 #guard ids? "int f(unsigned long n) { int *v[2] = { [1] = (int *)n, [1] = 0, [0] = 0 }; return !v[0]; }" == some []
--- Byte element-access spellings outside `goodPun`'s forms stay refused:
--- a conditional. Since #361 P1 any pointer arithmetic and `&*` in the
--- chain are among its forms (`Slice.punBase`), and an access wider than a
--- byte is admitted in any form (`Slice.wideChunk`).
-#guard ids? "unsigned char f(int k, unsigned char *p, unsigned long n) { return *(k ? p : (unsigned char *)n); }" == some ["slice.pun"]
+-- Byte element-access spellings outside `goodPun`'s forms are admitted
+-- only as reads in place (since the `slice.pun` read lift): a conditional. Since
+-- #361 P1 any pointer arithmetic and `&*` in the chain are among its
+-- forms (`Slice.punBase`), and an access wider than a byte is admitted
+-- in any form (`Slice.wideChunk`).
+#guard ids? "unsigned char f(int k, unsigned char *p, unsigned long n) { return *(k ? p : (unsigned char *)n); }" == some []
+#guard ids? "void f(int k, unsigned char *p, unsigned long n) { *(k ? p : (unsigned char *)n) = 1; }" == some ["slice.pun"]
 #guard ids? "unsigned char f(unsigned long n) { return *((unsigned char *)n + 1 + 1); }" == some []
 #guard ids? "unsigned char f(unsigned long n) { return *&*(unsigned char *)n; }" == some []
 #guard ids? "int f(unsigned long n) { return *((int *)n + 1 + 1); }" == some []
@@ -2380,21 +2384,24 @@ private def withGen : ExprNode → Bool → ExprNode
 -- conflict with an unsequenced store to the overlapping bytes of another
 -- union member reached through another structure pointer, where C17
 -- 6.5p2 does not make the expression undefined. The conditional form is
--- refused too; an element access through the conversion is admitted
+-- refused too (since the `slice.pun` read lift a store also by `slice.pun-unseq`,
+-- with the unsequenced store; a read in place is admitted, and the
+-- `&` of one stays refused); an element access through the conversion is admitted
 -- (`C.elemRepr` classifies it as `*p`), and so is the same expression
 -- through the pointer variables (#440 PR 3b).
-#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return (((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun"]
-#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(int k) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return ((k ? p : (struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return (((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun-unseq"]
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(int k) { void *v = &u; struct A *p = v; struct B *q = v; unsigned long n = (unsigned long)p; return ((k ? p : (struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun", "slice.pun-unseq"]
 #guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct A *p = v; struct B *q = v; return (p->c = 1) + (q->i = 2); }" == some []
-#guard ids? "struct S { unsigned char a; } s; unsigned char f(unsigned long n) { return ((struct S *)n)->a; }" == some ["slice.pun"]
-#guard ids? "struct S { unsigned char a; } s; unsigned char f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some ["slice.pun", "slice.pun"]
+#guard ids? "struct S { unsigned char a; } s; unsigned char f(unsigned long n) { return ((struct S *)n)->a; }" == some []
+#guard ids? "struct S { unsigned char a; } s; void f(unsigned long n) { ((struct S *)n)->a = 1; }" == some ["slice.pun"]
+#guard ids? "struct S { unsigned char a; } s; unsigned char f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some ["slice.pun"]
 -- An access wider than a byte is admitted (`Slice.wideChunk`, #361 P1).
 #guard ids? "struct S { int a; } s; int f(unsigned long n) { return ((struct S *)n)->a; }" == some []
 #guard ids? "struct S { int a; } s; int f(unsigned long n) { return (&((struct S *)n)->a)[0]; }" == some []
 -- Not only integer chunks: a pointer and a `double` member.
 #guard ids? "struct S { int a; int *p; } s; int f(void *v) { return ((struct S *)v)->p != 0; }" == some []
 #guard ids? "struct S { int a; double d; } s; double f(void *v) { return ((struct S *)v)->d; }" == some []
-#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct B *q = v; unsigned long n = (unsigned long)v; return (*&((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun"]
+#guard ids? "struct A { unsigned char c; }; struct B { unsigned i; }; union U { struct A a; struct B b; }; static union U u; int f(void) { void *v = &u; struct B *q = v; unsigned long n = (unsigned long)v; return (*&((struct A *)n)->c = 1) + (q->i = 2); }" == some ["slice.pun", "slice.pun", "slice.pun-unseq"]
 #guard ids? "int f(unsigned long n) { return *(int *)n + ((unsigned char *)n)[1] + *((int *)n + 1); }" == some []
 -- Where the conditional's arms are classified differently and a
 -- qualifier conversion is above them, the refusal is `slice.expr`'s
@@ -2413,15 +2420,18 @@ private def withGen : ExprNode → Bool → ExprNode
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return ((union U *)(unsigned long)&g)->i + (g.u = 1); }" == some ["slice.union-unseq"]
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return *(int *)(unsigned long)&g + (g.u = 1); }" == some ["slice.union-unseq"]
 #guard ids? "struct S { int a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some []
-#guard ids? "struct S { unsigned char a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some ["slice.pun"]
+-- A byte read in place beside an unsequenced store to a declared scalar
+-- (`FullFacts.riskyWrite` false) is in (the `slice.pun` read lift).
+#guard ids? "struct S { unsigned char a; int b; } s; int f(void) { return ((struct S *)(unsigned long)&s)->a + (s.b = 1); }" == some []
 -- docs/C-SEMANTICS.md `c17-144` (ledger 104 a): a read wider than a byte
 -- of a pointer object after its pointee dies is admitted written inline
 -- (#361 P1, `Slice.wideChunk`) as through an `unsigned *` held in a
--- variable (the same touch and value); the inline byte read stays
--- refused (`Slice.varView` takes integer variables only).
+-- variable (the same touch and value); the inline byte read is in since
+-- the `slice.pun` read lift (a read in place), the inline byte store stays refused.
 #guard ids? "static int *p; unsigned f(void) { { int x; p = &x; } return *(unsigned *)(void *)&p; }" == some []
 #guard ids? "static int *p; unsigned f(void) { unsigned *q = (unsigned *)(void *)&p; { int x; p = &x; } return *q; }" == some []
-#guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" == some ["slice.pun"]
+#guard ids? "static int *p; int f(void) { { int x; p = &x; } return ((unsigned char *)&p)[0] != 0; }" == some []
+#guard ids? "static int *p; void f(void) { ((unsigned char *)&p)[0] = 0; }" == some ["slice.pun"]
 -- A bit-field in a one-byte storage unit through a type-changing cast
 -- stays refused: bit-fields are outside the slice (`ExprNode.forbidden?`),
 -- and `bfTouch` never reads the representation classification.
@@ -2490,7 +2500,7 @@ name it is not forbidden. -/
 theorem asm_shared_rejected :
     ((ExprNode.forbidden? (.var (.global "s" (some "y")))).map (·.1),
       (ExprNode.forbidden? (.var (.global "s" none))).map (·.1),
-      idsOf (checkNode (at_ "t.c") intQ (.var (.global "s" (some "y")))).rejections,
+      idsOf (checkNode #[] (at_ "t.c") intQ false (.var (.global "s" (some "y")))).rejections,
       idsOf (checkCallee (at_ "t.c") (.mk (.conv .functionDecay (.mk (.var (.global "t" (some "h"))) intQ .lvalue
         (at_ "t.c")) false false []) intQ .rvalue (at_ "t.c")) (.mk intQ [] false true) #[]).rejections) =
     (some "slice.asm-shared", none, ["slice.asm-shared"], ["slice.asm-shared"]) := by
@@ -2593,7 +2603,8 @@ theorem identity_cast_int :
 /-- An integer-to-pointer conversion is a type-changing conversion for
 `slice.pun` (`tcIn`) and a base of an element access it admits
 (`punBase`): `*(int *)n` is in (#440 PR 3b), and a byte member through
-`(struct s *)n` stays refused (`slice.pun`, `.base` mode). -/
+`(struct s *)n` is no recognised form (`.base` mode; the intake refuses it
+only when it is not read in place, since the `slice.pun` read lift). -/
 theorem intToPtr_pun :
     (tcIn (ex (.conv .intToPointer i0 false false []) ipQ), punBase (ex (.conv .intToPointer i0 false false []) ipQ)) =
       (true, true) := by
@@ -2613,14 +2624,14 @@ private def ucView (q : QualType) : Expr :=
 `&*` (`(unsigned char *)n + 1`, `&*(unsigned char *)n`); `varView` takes
 the address of a variable of a scalar type, through a conversion and
 pointer arithmetic, but not of a structure or a pointer (`c17-144`'s
-inline byte read stays out); `wideChunk` holds of an
+inline byte read is no `varView`, and passes only as a read in place); `wideChunk` holds of an
 access wider than a byte only, not of a byte or a structure. -/
 theorem pun_p1_forms :
     punBase (ex (.ptrAdd ucN i0 1 false) ucpQ) = true ∧
       punBase (ex (.addrOf (ex (.deref ucN false) ucQ)) ucpQ) = true ∧
-      varView (ucView uQ) = true ∧ varView (ex (.ptrAdd (ucView uQ) i0 1 false) ucpQ) = true ∧
-      varView (ucView sQ) = false ∧ varView (ucView ucpQ) = false ∧
-      wideChunk uQ = true ∧ wideChunk ucQ = false ∧ wideChunk sQ = false := by
+      varView #[] (ucView uQ) = true ∧ varView #[] (ex (.ptrAdd (ucView uQ) i0 1 false) ucpQ) = true ∧
+      varView #[] (ucView sQ) = false ∧ varView #[] (ucView ucpQ) = false ∧
+      wideChunk #[] uQ = true ∧ wideChunk #[] ucQ = false ∧ wideChunk #[] sQ = false := by
   decide
 
 private def longQ : QualType := .mk (.int .long) {} none
@@ -2684,7 +2695,7 @@ checked. -/
 theorem const_common_bit_only :
     (idsOf (check (unitG #[{ mkGlob "g" constIntQ .definition (some { typed := .zero, flat := #[.zeros 4] })
         with align := 4, common := true }] #[])),
-      idsOf (VerifiedCC.Frontend.Slice.checkGlobal { mkGlob "g" constIntQ .declaration with align := 4, common := true }).rejections,
+      idsOf (VerifiedCC.Frontend.Slice.checkGlobal #[] { mkGlob "g" constIntQ .declaration with align := 4, common := true }).rejections,
       idsOf (check (unitG #[{ mkGlob "g" constIntQ with align := 4, common := true, linkage := .internal }] #[]))) =
       ([], [], []) := by
   decide +kernel
@@ -2948,8 +2959,10 @@ private def idsPerm? (src : String) : Option (List String) :=
   if ds'.any (·.severity == .error) then none else some ((check p).toList.map (·.id))
 
 -- An enumerated parameter: of a definition, and of a declaration a call uses
--- (`Step.callUB` has no binding for it).
-#guard ids? "enum e { A }; int f(enum e x) { return 0; }" == some ["slice.type", "slice.type", "slice.abi"]
+-- (refused by the type; since ENUMS.md E2c a definition binding an `enum e`
+-- parameter, wider than a byte, is in the ABI relation's domain, `DefCovered`,
+-- so no `slice.abi`).
+#guard ids? "enum e { A }; int f(enum e x) { return 0; }" == some ["slice.type", "slice.type"]
 #guard ((ids? "enum e { A }; int g(enum e); int f(void) { return g(A); }").map (·.contains "slice.type")) == some true
 -- GNU `i += p`: an error without `-fpermissive` (which `lean-cc` does not
 -- pass), and with it refused, for a narrowing `int` and for a function pointer.
@@ -3266,8 +3279,8 @@ private def flexG (n : Nat) : GlobalVar :=
 /-- GCC's static initialiser of a flexible array member is refused
 (`slice.init`) from one element on, and not with none. -/
 theorem flex_init_rejected :
-    (idsOf (checkGlobal (flexG 1)).rejections, idsOf (checkGlobal (flexG 2)).rejections,
-      idsOf (checkGlobal (flexG 0)).rejections) =
+    (idsOf (checkGlobal #[] (flexG 1)).rejections, idsOf (checkGlobal #[] (flexG 2)).rejections,
+      idsOf (checkGlobal #[] (flexG 0)).rejections) =
     (["slice.init"], ["slice.init"], []) := by
   decide +kernel
 
@@ -3308,7 +3321,7 @@ private def gotoMsg : String := "a computed goto ('goto *', a GNU extension) is 
 #guard (elab? "int f(void) { static _Bool b = &&L; L: return b; }").map (fun p =>
   p.globals.toList.map fun g =>
     (g.labelOwner, g.init.map (fun i => i.flat.any fun | .labelAddr .. => true | _ => false),
-      (checkGlobal g).rejections.toList.map (·.message))) ==
+      (checkGlobal #[] g).rejections.toList.map (·.message))) ==
   some [(some "f", some false,
     ["the initialiser of the global 'b' takes the address of a label ('&&label', a GNU extension), outside the slice",
      labelMsg])]
@@ -3344,9 +3357,9 @@ item (with the generic `slice.init`, as `DataItem.inSlice` is false for
 it). -/
 theorem label_values_rejected :
     ((ExprNode.forbidden? (.labelAddr "f" "L")).map (·.1),
-      idsOf (checkStmt (at_ "t.c") (.computedGoto (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))).rejections,
-      idsOf (checkGlobal labelOwnerG).rejections, idsOf (checkGlobal labelDataG).rejections,
-      idsOf (checkGlobal { labelOwnerG with labelOwner := none }).rejections) =
+      idsOf (checkStmt #[] (at_ "t.c") (.computedGoto (.mk (.intConst 0) intQ .rvalue (at_ "t.c")))).rejections,
+      idsOf (checkGlobal #[] labelOwnerG).rejections, idsOf (checkGlobal #[] labelDataG).rejections,
+      idsOf (checkGlobal #[] { labelOwnerG with labelOwner := none }).rejections) =
     (some "slice.label-address", ["slice.computed-goto"], ["slice.label-address"],
       ["slice.label-address", "slice.init"], []) := by
   decide +kernel
@@ -4001,9 +4014,9 @@ type (C17 6.5.3.2p3): at another slice type, it is refused
 qualifiers, so a C type differing only in them passes this check; the
 frontend's typing (`WellTyped`) checks the elaborated C type. -/
 theorem fnptr_addr_type :
-    (idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy [intQ]))
+    (idsOf (checkNode #[] (at_ "t.c") (fnPtrQ (fnTy [intQ])) false
         (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections,
-      idsOf (checkNode (at_ "t.c") (fnPtrQ (fnTy []))
+      idsOf (checkNode #[] (at_ "t.c") (fnPtrQ (fnTy [])) false
         (.addrOf (.mk (.var (.global "f" none)) (.mk (.function (fnTy [intQ])) {} none) .lvalue (at_ "t.c")))).rejections) =
     ([], ["slice.expr"]) := by
   decide +kernel
@@ -4157,10 +4170,18 @@ private def tCompBits : Composite :=
   let m : Member := { name := some "a", type := intQ, offset := 0, bitField := some bf }
   { tComp none [("a", 0)] 4 with members := #[m] }
 
+/-- An untagged entry of one bit-field `a` of width `w`, its storage unit
+at `uo` of size `us`, at bit `bp`, and an entry of size `sz`. -/
+private def tCompBitsAt (w uo us bp sz : Nat) : Composite :=
+  let bf : BitFieldLayout := { unitOffset := uo, unitSize := us, bitPos := bp, width := w, signed := true }
+  let m : Member := { name := some "a", type := intQ, offset := uo, bitField := some bf }
+  { tComp none [("a", 0)] sz with members := #[m] }
+
 /-- Twins (`compTwin`): one tag and kind whatever the members; untagged
-of the same member names, offsets and bit-field layouts, member types aside (an `ldiv_t`- and
-`lldiv_t`-shaped pair) and sizes aside (a flexible array member against
-`char d[8]`), not of other names or offsets. -/
+of the same member names and bit-field widths, member types aside (an `ldiv_t`- and
+`lldiv_t`-shaped pair), sizes aside (a flexible array member against
+`char d[8]`) and offsets aside (a packed layout, #1404), not of other
+names; structures in declaration order, unions as a multiset. -/
 theorem fnptr_twin_comp :
     (compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8),
       compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true),
@@ -4170,6 +4191,15 @@ theorem fnptr_twin_comp :
       compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true),
       compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)) =
       (true, false, true, false, false, true, true) := by
+  decide +kernel
+
+/-- Untagged twins without offsets (#1404): `{ char c; int i; }` and its
+`__attribute__((packed))` copy, `i` at offsets 4 and 1, are twins; other
+names still are not. -/
+theorem fnptr_twin_offsets :
+    (compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("i", 1)] 5),
+      compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("j", 1)] 5)) =
+      (true, false) := by
   decide +kernel
 
 private def twinUnit (cs : Array Composite) : Program :=
@@ -4216,10 +4246,13 @@ theorem fnptr_twin_vla :
 #guard compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("b", 0), ("c", 4)] 8)
 #guard !compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "S") [("a", 0)] 4 true)
 #guard !compTwin (tComp (some "S") [("a", 0)] 4) (tComp (some "T") [("a", 0)] 4)
--- Untagged: the same member names, offsets and bit-field layouts; the member types are not
--- compared, so `ldiv_t`- and `lldiv_t`-shaped entries are twins; other
--- names or offsets are not; a union's members in any order.
+-- Untagged: the same member names and bit-field widths; the member types are not
+-- compared, so `ldiv_t`- and `lldiv_t`-shaped entries are twins; nor are
+-- offsets (since #1404: GNU layout attributes change them between
+-- compatible types), so a packed layout is a twin; other names or
+-- another order are not; a union's members in any order.
 #guard compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4)
+#guard compTwin (tComp none [("c", 0), ("i", 4)] 8) (tComp none [("c", 0), ("i", 1)] 5)
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp none [("b", 0)] 4)
 #guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("b", 0), ("a", 4)] 8)
 #guard compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("b", 0), ("a", 0)] 4 true)
@@ -4227,12 +4260,18 @@ theorem fnptr_twin_vla :
 #guard !compTwin (tComp none [("a", 0)] 4) (tComp none [("a", 0)] 4 true)
 -- Unions of as many members, of other names: not twins.
 #guard !compTwin (tComp none [("a", 0), ("b", 0)] 4 true) (tComp none [("a", 0), ("c", 0)] 4 true)
--- Each checked key alone: one name and order, another offset; one
--- member, one with a bit-field layout; and what is not compared: the size
--- (`struct { int n; char d[]; }` against `char d[8]`, compatible in C17
--- though `C.CompMatch` asks for one size) and the alignment.
-#guard !compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("a", 0), ("b", 8)] 12)
+-- Each checked key alone: one name and order; one member, one a
+-- bit-field (of width 3); and what is not compared: the offset (since
+-- #1404), the size (`struct { int n; char d[]; }` against `char d[8]`,
+-- compatible in C17 though `C.CompMatch` asks for one size) and the
+-- alignment.
+#guard compTwin (tComp none [("a", 0), ("b", 4)] 8) (tComp none [("a", 0), ("b", 8)] 12)
 #guard !compTwin (tComp none [("a", 0)] 4) tCompBits
+-- Two bit-fields: of widths 3 and 4 at one place, no twins; of one
+-- width in other storage units (a packed or aligned layout), twins.
+#guard !compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 4 0 4 0 4)
+#guard compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 3 0 1 0 1)
+#guard compTwin (tCompBitsAt 3 0 4 0 4) (tCompBitsAt 3 8 8 5 16)
 #guard compTwin (tComp none [("n", 0), ("d", 4)] 4) (tComp none [("n", 0), ("d", 4)] 12)
 #guard compTwin (tComp none [("a", 0)] 4) { tComp none [("a", 0)] 4 with align := 8 }
 #guard ids? "typedef struct { long quot; long rem; } L; typedef struct { long long quot; long long rem; } LL; int (*p)(L *); int h(void) { return 0; }" == some ["slice.fnptr-twin"]
@@ -4503,11 +4542,11 @@ unit that calls the static one without defining it still gets
 `slice.static`, C17 6.9p3); a K&R definition with a prototype does not.
 The other results are `unproto_decl_result_checked`'s. -/
 theorem unproto_function_checked :
-    (idsOf (checkFunction (knrFn [intQ])).rejections,
-      idsOf (checkFunction (knrFn [intQ] (linkage := .external))).rejections,
-      idsOf (checkFunction { knrFn [intQ] with body := none, definition := .none }).rejections,
-      idsOf (checkFunction { knrFn [intQ] (linkage := .external) with body := none, definition := .none }).rejections,
-      idsOf (checkFunction { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
+    (idsOf (checkFunction #[] (knrFn [intQ])).rejections,
+      idsOf (checkFunction #[] (knrFn [intQ] (linkage := .external))).rejections,
+      idsOf (checkFunction #[] { knrFn [intQ] with body := none, definition := .none }).rejections,
+      idsOf (checkFunction #[] { knrFn [intQ] (linkage := .external) with body := none, definition := .none }).rejections,
+      idsOf (checkFunction #[] { knrFn [intQ] with type := .mk intQ [intQ] false true }).rejections) =
     ([], [], [], [], ["slice.function"]) := by
   decide +kernel
 
@@ -4517,9 +4556,9 @@ refusals, of a result outside the slice); an external K&R definition of
 an `int *` result is admitted (`unprotoDeclOk` is for declarations, a
 definition needs none of it). -/
 theorem unproto_decl_result_checked :
-    ((idsOf (checkFunction (unprotoDecl (.mk (.pointer intQ) {} none))).rejections).contains "slice.function",
-      (idsOf (checkFunction (unprotoDecl (.mk (.composite 0) {} none))).rejections).contains "slice.function",
-      idsOf (checkFunction { knrFn [intQ] (linkage := .external) with
+    ((idsOf (checkFunction #[] (unprotoDecl (.mk (.pointer intQ) {} none))).rejections).contains "slice.function",
+      (idsOf (checkFunction #[] (unprotoDecl (.mk (.composite 0) {} none))).rejections).contains "slice.function",
+      idsOf (checkFunction #[] { knrFn [intQ] (linkage := .external) with
         type := .mk (.mk (.pointer intQ) {} none) [] false false }).rejections) =
     (true, true, []) := by
   decide +kernel
@@ -4607,10 +4646,10 @@ not defined, takes the address `unprotoDeclAddr` refuses, though the
 call itself, through `int (*)()` with no argument, is in the slice; the
 direct call `g()` is not walked and passes. -/
 theorem unproto_callee_walked :
-    (idsOf (compExpr #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
+    (idsOf (compExpr #[] #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
         (.call (.mk (.addrOf (.mk (.var (.global "g" none)) intQ .lvalue (at_ "t.c"))) fpQ .rvalue (at_ "t.c"))
           #[] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections,
-      idsOf (compExpr #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
+      idsOf (compExpr #[] #[] #[{ knrFn [] with body := none, definition := .none }] (.mk
         (.call vaFn #[] unprotoTy false) intQ .rvalue (at_ "t.c"))).rejections) =
     (["slice.function"], []) := by
   decide +kernel
@@ -4777,9 +4816,9 @@ refused as passed with another type (`slice.function`, besides the
 types' `slice.type`); a `double` one passed as itself is refused for its
 type alone. -/
 theorem unproto_param_passed :
-    ((idsOf (checkFunction knrFltFn).rejections).contains "slice.function",
-      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.function",
-      (idsOf (checkFunction (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
+    ((idsOf (checkFunction #[] knrFltFn).rejections).contains "slice.function",
+      (idsOf (checkFunction #[] (knrFn [dblQ])).rejections).contains "slice.function",
+      (idsOf (checkFunction #[] (knrFn [dblQ])).rejections).contains "slice.type") = (true, false, true) := by
   decide +kernel
 
 /-! ### The VLA statements' and nodes' operands (pre-7b-4a)
@@ -5012,7 +5051,7 @@ theorem vla_operands_float_pairs :
 `checkAt` checks: a callee named only in a declarator's bound or a type
 name's bound is among them. -/
 private def fRefs? (src : String) : Option (List String) :=
-  (elab? src).bind fun p => (p.functions.find? (·.name == "f")).map fun f => (checkFunction f true).refs.toList
+  (elab? src).bind fun p => (p.functions.find? (·.name == "f")).map fun f => (checkFunction #[] f true).refs.toList
 #guard (fRefs? "int g(void); int f(void) { int a[(g(), 1)]; return sizeof a; }").any (·.contains "g")
 #guard (fRefs? "int g(void); int f(void) { return (int)sizeof(int[(g(), 1)]); }").any (·.contains "g")
 #guard (fRefs? "int g(void); int f(void) { int a[2]; return sizeof a; }").any (!·.contains "g")
@@ -5122,7 +5161,7 @@ branches set: the root's read and write, the read-modify-writes, the
 writes through a union member and through what may overlap another
 object, the writes counted, and the accesses. -/
 private def summ (n : ExprNode) (root : Bool := false) :=
-  let f := ExprNode.facts uCs [] true n root
+  let f := ExprNode.facts uCs #[] [] true n root
   (f.rootRead, f.rootWrite, f.rmw, f.unionWrite, f.riskyWrite, f.nWrites, f.accs)
 
 private def pAcc : Access := (some (true, "p"), none)
@@ -5157,7 +5196,7 @@ private def retWrites? (src : String) : Option (List (Option (Bool × String) ×
     match b.body with
     | .block _ ss => ss.findSome? fun
       | .ret (some e) | .vlaExit _ (.ret (some e)) =>
-        some ((Expr.facts p.composites (Stmt.addrLocals b.body) true e (root := true)).nestedWrites.map
+        some ((Expr.facts p.composites p.enums (Stmt.addrLocals b.body) true e (root := true)).nestedWrites.map
           fun w => (w.access.1, w.reach))
       | _ => none
     | _ => none
@@ -5183,10 +5222,10 @@ private def vmPre : String := "int one(void); int f(int n) { int a[2][n]; int (*
 #guard retWrites? (vmPre ++ "((*&p) += 1) != a; }") == some [(some (false, "p"), false)]
 -- A call-free nested update's access is among those no call may run with
 -- (`FullFacts.accsN`); at the root, it is not counted.
-#guard (ExprNode.facts uCs [] true (.vmPtrIncDec true true vpLv i0)).accsN == [(pAcc, 1)]
-#guard (ExprNode.facts uCs [] true (.vmPtrCompoundAssign vpLv i0 i0 false)).accsN == [(pAcc, 1)]
-#guard (ExprNode.facts uCs [] true (.vmPtrIncDec true true vpLv i0) true).accsN == []
-#guard (ExprNode.facts uCs [] true (.vmPtrCompoundAssign vpLv i0 i0 false) true).accsN == []
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrIncDec true true vpLv i0)).accsN == [(pAcc, 1)]
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrCompoundAssign vpLv i0 i0 false)).accsN == [(pAcc, 1)]
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrIncDec true true vpLv i0) true).accsN == []
+#guard (ExprNode.facts uCs #[] [] true (.vmPtrCompoundAssign vpLv i0 i0 false) true).accsN == []
 
 /-! ### `prune` keeps the backing global of a retained `vmStatic` marker
 
@@ -5828,8 +5867,12 @@ private def puns : String := "struct S { char c; int i; }; struct S s; "
     (fun l => (l.contains "slice.pun", !l.isEmpty, l.all (· ∈ ["slice.type", "slice.volatile"]))) == some (false, true, true)
 #guard ids? (puns ++ "int f(void) { return ((const struct S *)&s)->c; }") == some []
 -- (Since #599's C2 a member path the semantics recognises is in,
--- `Slice.memberPun`, so these use a call's result, which it does not.)
+-- `Slice.memberPun`, so these use a call's result, which it does not;
+-- since the `slice.pun` read lift a read in place through one is in too, so the
+-- refused forms are stores.)
 #guard ids? (puns ++ "struct S *h(void); struct T { char d; int j; }; int f(void) { return ((struct T *)h())->d; }") ==
+  some []
+#guard ids? (puns ++ "struct S *h(void); struct T { char d; int j; }; void f(void) { ((struct T *)h())->d = 1; }") ==
   some ["slice.pun"]
 -- The original forms: `((struct T *)&s)->d` is in (the read steps and keeps
 -- its flag, `SemTestsMemberRepr.pun1034_load_steps`, `pun1034_repr`); the
@@ -5920,8 +5963,8 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
   some ["slice.volatile"]
 -- Its non-volatile twin, an endpoint outside the slice by a GNU aligned
 -- typedef: a genuinely type-changing conversion with an endpoint outside
--- the slice is still `slice.pun`, beside the type checks' refusals.
-#guard (ids? (puns ++ "struct T { char d; int j; }; struct T *h(void); typedef struct S __attribute__((aligned(16))) AS; int f(void) { return ((AS *)h())->c; }")).map
+-- the slice is still `slice.pun` (stored through), beside the type checks' refusals.
+#guard (ids? (puns ++ "struct T { char d; int j; }; struct T *h(void); typedef struct S __attribute__((aligned(16))) AS; void f(void) { ((AS *)h())->c = 1; }")).map
     (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
 
 -- The array shapes the tracker credits to aggregates (#1034), with the
@@ -5949,11 +5992,11 @@ private def dpQ (q : Quals := {}) : QualType := .mk (.pointer (dQ q)) {} none
   some ["slice.volatile"]
 -- Their non-volatile twins (an aligned-typedef endpoint): the chain is
 -- followed through a `void *` hop (no `slice.pun`), while an intermediate
--- conversion to `char *` is judged on its own (`slice.pun`); both units
--- are refused by the type checks.
+-- conversion to `char *` is judged on its own (`slice.pun`, for a
+-- store); both units are refused by the type checks.
 #guard (ids? (puns ++ "typedef struct S __attribute__((aligned(16))) AS; int f(void) { return ((AS *)(void *)&s)->c; }")).map
     (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (false, true)
-#guard (ids? (puns ++ "typedef struct S __attribute__((aligned(16))) AS; struct S *h(void); int f(void) { return ((AS *)(char *)h())->c; }")).map
+#guard (ids? (puns ++ "typedef struct S __attribute__((aligned(16))) AS; struct S *h(void); void f(void) { ((AS *)(char *)h())->c = 1; }")).map
     (fun l => (l.contains "slice.pun", l.contains "slice.type")) == some (true, true)
 
 -- Below the pointer and array layers `CType.same` decides: qualifiers
@@ -6033,3 +6076,136 @@ by the call's own check as by `Bounds`. -/
 #guard ids? "typedef double (*F8)(double, double, double, double, double, double, double, double); double h(F8 f) { return f(1, 2, 3, 4, 5, 6, 7, 8); }" == some []
 #guard anyMsg? "typedef double (*F9)(double, double, double, double, double, double, double, double, double); double h(F9 f) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }"
   "with 9 parameters of class SSE; the slice passes at most 8" == some true
+
+private def rdS : String := "struct S { unsigned char c; unsigned char a[4]; int n; }; struct S g; void *p = &g; int *q; struct S h; "
+
+/-- **The `slice.pun` read lift: accesses read in place.**
+
+A byte or aggregate access through a type-changing pointer conversion
+written inline, outside `Slice.goodPun`, `Slice.wideChunk` and
+`Slice.memberPun`, is admitted only when it is read in place
+(`Slice.checkExpr`'s `rd`): the operand of an lvalue conversion, through
+`.member` and through `*` of an array decay or of a decay plus an index.
+It stays under `slice.pun-unseq` (docs/C-SEMANTICS.md, *Accesses read in
+place*). The roots are pointer arithmetic, `(struct S *)((unsigned char
+*)p + 1 - 1)`, which `Slice.memberPun` does not recognise. -/
+theorem pun_read_in_place : True := by
+  run_tac do
+    let cases : List (String × Option (List String)) := [
+      -- Reads in place: a member, an element of a member array (by `[]` and
+      -- by `*` of the decay plus an index), a byte of a declared object, and
+      -- a member of an aggregate designated through the conversion.
+      ((rdS ++ "int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c; }"), some []),
+      ((rdS ++ "int f(int i) { return ((struct S *)((unsigned char *)p + 1 - 1))->a[i]; }"), some []),
+      ((rdS ++ "int f(int i) { return *(((struct S *)((unsigned char *)p + 1 - 1))->a + i); }"), some []),
+      ((rdS ++ "int f(int i) { return ((unsigned char *)&g.n)[i]; }"), some []),
+      ((rdS ++ "struct T { long a; long b; } t; int f(void) { return (*(struct S *)(&t.b + 1 - 1)).c; }"), some []),
+      -- `*` of the bare decay, and a fresh read in place inside a call's
+      -- argument.
+      ((rdS ++ "int f(void) { return *((struct S *)((unsigned char *)p + 1 - 1))->a; }"), some []),
+      ((rdS ++ "int sink(int); int f(void) { return sink(*((struct S *)((unsigned char *)p + 1 - 1))->a); }"), some []),
+      -- Everything else stays refused: a store, a read-modify-write (compound
+      -- assignment, increment), `&`, `&*`, an array decay used as a value (also
+      -- plus an index), and an aggregate assignment's right operand.
+      ((rdS ++ "void f(void) { ((struct S *)((unsigned char *)p + 1 - 1))->c = 1; }"), some ["slice.pun"]),
+      ((rdS ++ "void f(void) { ((unsigned char *)&g.n)[0] = 1; }"), some ["slice.pun"]),
+      ((rdS ++ "void f(void) { ((struct S *)((unsigned char *)p + 1 - 1))->c += 1; }"), some ["slice.pun"]),
+      ((rdS ++ "void f(void) { ((struct S *)((unsigned char *)p + 1 - 1))->c++; }"), some ["slice.pun"]),
+      ((rdS ++ "unsigned char *f(void) { return &((struct S *)((unsigned char *)p + 1 - 1))->c; }"), some ["slice.pun"]),
+      ((rdS ++ "unsigned char *f(void) { return &*(unsigned char *)&g.n; }"), some ["slice.pun"]),
+      ((rdS ++ "unsigned char *f(void) { return &*((struct S *)((unsigned char *)p + 1 - 1))->a; }"), some ["slice.pun", "slice.pun"]),
+      ((rdS ++ "unsigned char *f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->a; }"), some ["slice.pun"]),
+      ((rdS ++ "unsigned char *f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->a + 1; }"), some ["slice.pun"]),
+      ((rdS ++ "struct T { long a; long b; } t; void f(void) { h = *(struct S *)(&t.b + 1 - 1); }"), some ["slice.pun"]),
+      -- A converted aggregate destination; a decay passed as an argument,
+      -- stored, and passed through a cast, a comma and a conditional.
+      ((rdS ++ "struct T { long a; long b; } t; void f(void) { *(struct S *)(&t.b + 1 - 1) = h; }"), some ["slice.pun"]),
+      ((rdS ++ "int sink(unsigned char *); int f(void) { return sink(((struct S *)((unsigned char *)p + 1 - 1))->a); }"), some ["slice.pun"]),
+      ((rdS ++ "unsigned char *r; void f(void) { r = ((struct S *)((unsigned char *)p + 1 - 1))->a; }"), some ["slice.pun"]),
+      ((rdS ++ "void *f(void) { return (void *)((struct S *)((unsigned char *)p + 1 - 1))->a; }"), some ["slice.pun"]),
+      ((rdS ++ "unsigned char *f(void) { return (0, ((struct S *)((unsigned char *)p + 1 - 1))->a); }"), some ["slice.pun"]),
+      ((rdS ++ "unsigned char *f(int k) { return k ? ((struct S *)((unsigned char *)p + 1 - 1))->a : g.a; }"), some ["slice.pun"]),
+      -- The three programs design v1 was refuted by stay refused: a `memcpy`
+      -- source operand (the address of a byte, c17-143), an escaping member
+      -- address (#455), and a byte store into a function pointer object
+      -- (c17-152).
+      ("int f(void) { int a[65]; a[0] = 42; int *p = a, *q = a + 64; __builtin_memcpy(&p, &((unsigned char *)&q)[0], 1); return *p; }", some ["slice.pun"]),
+      ("struct S { unsigned char c; }; static union U { unsigned i; struct S s; } g = { .i = 0 }; int f(void) { unsigned *q = (unsigned *)&g; unsigned char *p = &((struct S *)&g + 1 - 1)->c; return ((*q = 1u) != 0) + ((*p = 1) != 0); }", some ["slice.pun", "slice.pun"]),
+      ("typedef int (*F)(int); static int f(int x) { return x + 1; } int g(void) { F p = f; ((unsigned char *)&p)[sizeof p - 1] = 0; return p(43); }", some ["slice.pun"]),
+      -- The evidence shapes (membyte.c; quake common.c and sv_move.c; sqlite's
+      -- `MemPage` read), refused by `slice.pun` before the lift.
+      ("struct record { unsigned words[4]; unsigned tag; };
+        unsigned byte_sum(const struct record *r) { unsigned s = 0; int i, k;
+          for (i = 0; i < 4; i++) for (k = 0; k < 4; k++) s = s * 33u + ((const unsigned char *)&r->words[i])[k];
+          return s; }", some []),
+      ("typedef unsigned char byte; typedef struct { char name[56]; int filepos, filelen; } dpackfile_t;
+        void CRC_ProcessByte(unsigned short *crc, byte data);
+        void f(int n) { dpackfile_t info[64]; unsigned short crc = 0; int i;
+          for (i = 0; i < n; i++) CRC_ProcessByte(&crc, ((byte *)info)[i]); }", some []),
+      ("typedef unsigned char byte; typedef struct { float origin[3]; int enemy; } entvars_t;
+        typedef struct edict_s { int free; entvars_t v; } edict_t;
+        struct server { edict_t *edicts; } sv;
+        float f(edict_t *ent) { return ent->v.origin[2] - ((edict_t *)((byte *)sv.edicts + ent->v.enemy))->v.origin[2]; }", some []),
+      ("typedef struct MemPage { unsigned char isInit; int x; } MemPage;
+        void *getExtra(void *p);
+        int f(void *p) { return ((MemPage *)getExtra(p))->isInit != 0; }", some [])
+    ]
+    for (src, want) in cases do
+      let got := ids? src
+      unless got == want do throwError m!"{src}: got {repr got}, want {repr want}"
+      -- The integer slice (`checkExpr`'s other arm) agrees on the programs
+      -- without floating types.
+      unless (src.splitOn "float").length > 1 do
+        let got := idsAt? false src
+        unless got == want do throwError m!"{src} (integer slice): got {repr got}, want {repr want}"
+  trivial
+
+-- A whole aggregate read by value through the conversion is outside the
+-- slice anyway (`slice.type`, without `slice.pun`): an aggregate is only a
+-- designator on the way to a scalar read in the read lift.
+#guard (ids? (rdS ++ "int use(struct S); int f(void) { return use(*(struct S *)((unsigned char *)p + 1 - 1)); }")).map
+    (fun l => (l.contains "slice.type", l.contains "slice.pun")) == some (true, false)
+#guard (ids? (rdS ++ "int f(void) { struct S x = *(struct S *)((unsigned char *)p + 1 - 1); return x.c; }")).map
+    (fun l => (l.contains "slice.type", l.contains "slice.pun")) == some (true, false)
+
+/-- `pun_read_premise`'s definitional half: `Expr.mayOverlap` as the
+argument reads it. -/
+theorem pun_read_premise_def : @Expr.mayOverlap = fun cs e => Expr.unionPath cs e || Expr.derefBase e := rfl
+
+/-- **`pun_read_premise`.** The read lift's soundness argument (docs/C-SEMANTICS.md, *Accesses read
+in place*, **Premise**) relies on `Slice.Expr.mayOverlap` and
+`Slice.FullFacts.riskyWrite` as they are: a nested write that is not
+risky is to a declared object, or a member of one, with no union and no
+dereference on the way. These cases pin both; a change that fails one
+needs the argument re-checked. -/
+theorem pun_read_premise : True := by
+  run_tac do
+    let cases : List (String × Option (List String)) := [
+      -- Risky: a write through a dereference, a member reached through one,
+      -- and a union member, beside a read in place.
+      ((rdS ++ "int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (*q = 1); }"), some ["slice.pun-unseq"]),
+      ((rdS ++ "struct S *r; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (r->n = 1); }"), some ["slice.pun-unseq"]),
+      ((rdS ++ "int a[2]; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (a[1] = 1); }"), some ["slice.pun-unseq"]),
+      ((rdS ++ "union V { int i; unsigned u; } v; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (v.i = 1); }"), some ["slice.union-unseq", "slice.pun-unseq"]),
+      -- Not risky: a declared scalar and a member of a declared structure (the
+      -- root store of the full expression is sequenced, so not counted).
+      ((rdS ++ "int x; int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (x = 1); }"), some []),
+      ((rdS ++ "int f(void) { return ((struct S *)((unsigned char *)p + 1 - 1))->c + (g.n = 1); }"), some []),
+      ((rdS ++ "int x; void f(void) { x = ((struct S *)((unsigned char *)p + 1 - 1))->c; }"), some []),
+      -- The root exemption with a destination that would be risky when
+      -- nested: a store and a compound assignment through `*q` at the
+      -- root (also under a cast to `void`), and the same nested.
+      ((rdS ++ "void f(void) { q = &g.n; *q = ((unsigned char *)&g.n)[0]; }"), some []),
+      ((rdS ++ "void f(void) { (void)(*q = ((unsigned char *)&g.n)[0]); }"), some []),
+      ((rdS ++ "void f(void) { *q += ((unsigned char *)&g.n)[0]; }"), some []),
+      ((rdS ++ "void f(int k) { (void)(k ? (*q += ((unsigned char *)&g.n)[0]) : 0); }"), some ["slice.pun-unseq"]),
+      ((rdS ++ "int x; void f(void) { x = (*q = ((unsigned char *)&g.n)[0]); }"), some ["slice.pun-unseq"]),
+      -- A builtin's own write is a callee's (not in the footprint); a
+      -- writer in its operands is nested.
+      ((rdS ++ "int f(void) { return ((unsigned char *)&g.n)[0] + __builtin_add_overflow(2, 3, &g.n); }"), some []),
+      ((rdS ++ "int y; int f(void) { return __builtin_add_overflow(((unsigned char *)&g.n)[0], *q = 1, &y); }"), some ["slice.pun-unseq"])
+    ]
+    for (src, want) in cases do
+      let got := ids? src
+      unless got == want do throwError m!"{src}: got {repr got}, want {repr want}"
+  trivial

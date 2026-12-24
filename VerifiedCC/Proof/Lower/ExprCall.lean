@@ -80,7 +80,7 @@ theorem fullR_head {G rt X c k r n tail B} (h : FullRAt fl G rt X c k r n tail B
   | init _ _ _ ho =>
     obtain ⟨_, h⟩ := offR_head ho (by simpa only [List.append_assoc] using he) hi
     simp only [List.cons_append, List.cons.injEq, Lc.Stmt.instr.injEq] at h
-    obtain ⟨rfl, -⟩ := h; simp [Cfg.isCall] at hi
+    obtain ⟨rfl, -⟩ := h; unfold initInstr at hi; split at hi <;> simp [Cfg.isCall] at hi
 
 /-- **An expression statement's code has run, its continuation calls**:
 C catches up and discards the value, and the `null` statement it reaches

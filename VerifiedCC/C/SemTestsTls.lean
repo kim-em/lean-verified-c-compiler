@@ -573,7 +573,7 @@ theorem x_block_bytes {blk : Block} (h : InitBlock LT ⟨none, "x"⟩ blk) :
   | fnEnv hd => exact absurd hd (by decide)
   | objUnit hd hs hb hsz _ _ _ hc =>
     rw [hdef] at hd; cases hd
-    have hs' : objSize LT.target (LT.comps 0) (gv "x" .external .definition true init3).type.ty = some 4 := rfl
+    have hs' : objSize LT.target (LT.comps 0) (LT.enums 0) (gv "x" .external .definition true init3).type.ty = some 4 := rfl
     rw [hs'] at hs; cases hs
     have : initBytes LT 0 (gv "x" .external .definition true init3) 4 = some bytes3 := by decide
     rw [this] at hb; cases hb
@@ -637,7 +637,7 @@ theorem tlsBlockOf_init {L : Linked} {s : Sym} {t : Nat} {blk : Block} (h : L.tl
 defines is determined by the definition (`InitBlock.objUnit`). -/
 theorem objUnit_eq {L : Linked} {s : Sym} {u : Nat} {g : GlobalVar} {blk : Block} (hw : L.WF) (hsym : s ∈ L.syms)
     (hd : L.objDefs s = [(u, g)]) (h : InitBlock L s blk) :
-    ∃ n bs, objSize L.target (L.comps u) g.type.ty = some n ∧ initBytes L u g n = some bs ∧ blk.size = n ∧
+    ∃ n bs, objSize L.target (L.comps u) (L.enums u) g.type.ty = some n ∧ initBytes L u g n = some bs ∧ blk.size = n ∧
       blk.align = g.align ∧ blk.kind = .object true ∧ blk.owner = .unit ∧ (∀ i, blk.contents i = bs.getD i .undef) ∧
       blk.ty = L.declTy u g.type := by
   have hne : L.objDecls s ≠ [] := fun h0 => by simp [Linked.objDefs, h0] at hd
@@ -943,7 +943,6 @@ theorem lvs_not_wrong {X : Ctx} {r : RExpr} {m : Mem} (h : LVS r) : ¬ RedWrong 
     | earlyRead => cases h
     | earlyVolObj => cases h
     | bitFieldAt => cases h
-    | enumFlt => cases h
     | litStoreUB => cases h
     | litStoreBFUB => cases h
     | litZeroBFUB => cases h
@@ -1490,7 +1489,7 @@ theorem atexit_reads_main_tls :
     ⟨_, .step (.callIn (u := 0) (d := hFd) (body := hBody)
         (show ContractOK LH exitE (logH ++ [.extCall "exit" [.mk 32 0] 0]) mH7x [exitFrame (.mk 32 0) aMain] (.callIn 64 [] [] 0 0) from
           fun _ => ⟨[], [.extCall "exit" [.mk 32 0] 0], rfl⟩)
-        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl .nil) .none rfl .nil (Mem.not_envMeets_zero _ _))
+        ⟨3, hBlk, "h", hh, rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl .nil (.scalar rfl .nil) rfl .nil (Mem.not_envMeets_zero _ _))
       (by simp) (fun _ _ _ _ _ _ _ h' => by cases h') (fun _ _ _ _ _ _ _ _ _ _ _ h' => by cases h')
       (fun _ _ _ h' => by cases h') (fun _ _ _ _ h' => by cases h'), ?_⟩, fun h => absurd (h rfl) regH_not_exit,
       fun h => absurd (h rfl) regH_not_failed⟩
@@ -1841,7 +1840,7 @@ theorem threadStart_huge_none (m' : Mem) (t : Nat) (τ : TlsMap) : ¬ ThreadStar
   have hs : LBig.tlsSyms = [(0, ⟨none, "big"⟩)] := by decide
   have e1 : (LBig.objDecls ⟨none, "big"⟩).any (·.2.threadLocal) = true := by decide
   have e2 : LBig.objDefs ⟨none, "big"⟩ = [(0, bigTls)] := rfl
-  have e3 : objSize LBig.target (LBig.comps 0) bigTls.type.ty = some (2 ^ 47) := rfl
+  have e3 : objSize LBig.target (LBig.comps 0) (LBig.enums 0) bigTls.type.ty = some (2 ^ 47) := rfl
   have e4 : initBytes LBig 0 bigTls (2 ^ 47) = some [] := rfl
   have hb : ∃ blk, (mT0.threadStart LBig).1.blocks 1 = some blk ∧ blk.size = 2 ^ 47 ∧ blk.align = 1 := by
     simp only [Mem.threadStart, hs, Mem.startTls, Mem.allocTls, Linked.tlsBlockOf, e1, e2, e3, e4]

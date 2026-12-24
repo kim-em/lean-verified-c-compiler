@@ -18,7 +18,7 @@ and with the floats slice a format conversion (`fconv`) or a floating
 operation (`farith`), keeps C where it is, and the match is `MidMAt`
 again, at a smaller index. At the `store`, either C takes its combined
 step (`C.Red`, in the context of the redex) and the match is `FullMAt`
-again, with the memories equal but for `extDefs`, or C silently goes
+again, with the memories equal but for `extCalls`, or C silently goes
 wrong, the store succeeding in the target all the same. Two checks can
 fail: the redex's own, when it conflicts with an unsettled write in its
 operand's footprint (C17 6.5p2; `MatchTests`' unsettled-write example),
@@ -51,7 +51,7 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas S K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hrn : c = .ret → a.resDest = none) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (_hnc : NotCall S) (hns : NoStutter S K)
-    (hrs : ActRes a'.fn a'.temps S K) (hmid : MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
+    (hrs : ActRes a'.fn S K) (hmid : MidMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
   obtain ⟨n, _, r, n', tail, ⟨Kc, hd, ρ₀, n₀, cs, r₀, n₀', tail₀, hK, rfl, rfl, hH, hctx⟩, hcode, hfull⟩ := hmid
@@ -59,7 +59,8 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
   obtain ⟨rfl, hkf⟩ := cfg_consD (by rw [hcode]; rfl) hns
   have hw : C.MInv m := hinv.sinv.1.1
   have hpos : ObjPos m := hinv.pos m rfl
-  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos (hinv.volAcc.ctx hK) hH
+  have hE : (srcL ps).enums a.unit = X.E.P.enums := by rw [CStep.enums_of_unit hA.prog, hX]; rfl
+  have hstep := MidHAt.step (L := srcL ps) (A := a) hS.units.target hw hpos (hinv.volAcc.ctx hK) (hE ▸ hH)
   have hcfg : (cfg .skip K).1 = rest ++ tail₀ ++ tail := by simp [cfg, flatS, hkf]
   have hcfg2 : (cfg .skip K).2 = (cfg (.instr i₀) K).2 := rfl
   have hlt : meas .skip K < meas (.instr i₀) K := by simp [meas, stSize]
@@ -68,7 +69,7 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
     rcases hstep.1 _ _ hs with ⟨hr, hH'⟩ | ⟨hr, v, fp, mC', hred, hmC, hv, hrb, hle, hag⟩ | hwr
     · refine .inl (.inr ⟨meas .skip K, _, .inr ⟨.refl _, by omega⟩, .inl ?_⟩)
       refine .expr (hA.temps _ (hA.stepStk_resTemp hrs (Lc.Step.instr (E := E) (log := log) (stk := stk') hs))) hX hV (.inr ⟨n, rest ++ tail₀, r, n', tail,
-        ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hH', hctx⟩, hcfg, ?_⟩) (Nat.le_refl _) hstk hdc hrn
+        ⟨Kc, hd, ρ₀, n₀, rest, r₀, n₀', tail₀, hK, rfl, rfl, hE ▸ hH', hctx⟩, hcfg, ?_⟩) (Nat.le_refl _) hstk hdc hrn
       rw [hcfg2]; exact hfull
     · subst hr
       obtain ⟨e₁, hs₁, hse⟩ := RStepA.ctx hK (RStepA.red hred)

@@ -27,8 +27,8 @@ variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool}
 
 /-- A subobject lies inside its object (`Typed.fits`). -/
 theorem fits_bound {X : Typed.Ctx} {ty sty : QualType} {off N : Nat} (h : Typed.fits X ty off sty = true)
-    (hN : C.objSize X.T X.P.composites ty.ty = some N) :
-    ∃ n, C.objSize X.T X.P.composites sty.ty = some n ∧ off + n ≤ N := by
+    (hN : C.objSize X.T X.P.composites X.P.enums ty.ty = some N) :
+    ∃ n, C.objSize X.T X.P.composites X.P.enums sty.ty = some n ∧ off + n ≤ N := by
   unfold Typed.fits at h
   split at h
   · rename_i n N' hn hN'
@@ -171,7 +171,7 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
           · exact ⟨_, _, .retV fun h => absurd h hv⟩
         | init b off ty =>
           replace hc := hc.resolve_right (by simp)
-          obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target ty).isSome = true from hc.1)
+          obtain ⟨⟨c', al⟩, hca⟩ := Option.isSome_iff_exists.1 (show (accessOf L.target (L.enums a.unit) ty).isSome = true from hc.1)
           cases hvol : ty.quals.volatile
           · by_cases hst : ∃ m', m.Initialise c' al (.blk b off .whole) v b off m'
             · obtain ⟨m', hst⟩ := hst
@@ -184,7 +184,7 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
                 rw [hvol] at h2; cases h2
               · exact hc.2.1 hvol
             by_cases hst : ∃ m₁ base m₂ m₃ av, m.Initialise c' al (.blk b off .whole) v b off m₁ ∧ m₁.Reveal b m₂ base ∧
-                VolAbi L.target m₂ ty.ty.nonAtomic v m₃ av
+                VolAbi L.target (L.enums a.unit) m₂ ty.ty.nonAtomic v m₃ av
             · obtain ⟨m₁, base, m₂, m₃, av, h₁, h₂, h₃⟩ := hst
               exact ⟨_, _, .initVol hca hvol h₁ h₂ h₃⟩
             · exact ⟨_, _, .initVolUB hca hvol hcx hst⟩
@@ -275,11 +275,11 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
           | store path e =>
             cases fl <;> simp only [Typed.initStep] at h₁ <;> split at h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP]; exact hsub)
+              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
                 (fun c hc => absurd hc (sliceAt_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP]; exact hsub)
+              exact ⟨_, _, .initStore (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
                 (fun c hc => absurd hc (sliceAtFlt_notComp (by
                   simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
@@ -289,15 +289,15 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
             · rename_i off sty hsub
               simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
               obtain ⟨h₁, hnv⟩ := h₁
-              replace hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) := by
-                rw [hU.target, comps_of_unit hP]; exact hsub
+              replace hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) := by
+                rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub
               obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
               rw [hlv] at hlv'
               cases hlv'
-              rw [hty, hU.target, comps_of_unit hP] at hsz
+              rw [hty, hU.target, comps_of_unit hP, enums_of_unit hP] at hsz
               obtain ⟨n, hn, hle⟩ := fits_bound (X := ctxOf P a) h₁ hsz
-              replace hn : objSize L.target (L.comps a.unit) sty.ty = some n := by
-                rw [hU.target, comps_of_unit hP]; exact hn
+              replace hn : objSize L.target (L.comps a.unit) (L.enums a.unit) sty.ty = some n := by
+                rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hn
               obtain ⟨b', hb'm, hb'⟩ := GoodKAt.bound hk' x hx
               rw [hb] at hb'
               cases hb'
@@ -308,14 +308,14 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
             · cases h₁
           | string path units count =>
             obtain ⟨off, sty, ek, qs, al, n, hsub, hsty, -, hnv, hva, hc, hn, hf⟩ := Typed.strStep_facts h₁
-            replace hsub : subobject L.target (L.comps a.unit) ty path.toList = some (off, sty) := by
-              rw [hU.target, comps_of_unit hP]; exact hsub
+            replace hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) := by
+              rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub
             replace hva : volAbove (L.comps a.unit) ty path.toList = false := by
               rw [comps_of_unit hP]; exact hva
             obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hb
             rw [hlv] at hlv'
             cases hlv'
-            rw [hty, hU.target, comps_of_unit hP] at hsz
+            rw [hty, hU.target, comps_of_unit hP, enums_of_unit hP] at hsz
             obtain ⟨sz, hsz', hle⟩ := fits_bound (X := ctxOf P a) hf hsz
             rw [hsty] at hsz'
             simp only [objSize, scalarSize, Option.map_some, Option.some.injEq] at hsz'
@@ -338,11 +338,11 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
             obtain ⟨h₁, -⟩ := hsl _ (List.mem_cons_self ..)
             cases fl <;> simp only [Typed.initStep] at h₁ <;> split at h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP]; exact hsub)
+              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
                 (fun c hc => absurd hc (sliceAt_notComp (by simp only [Bool.and_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁
             · rename_i off sty hsub
-              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP]; exact hsub)
+              exact ⟨_, _, .initSlotsHeld (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub)
                 (fun c hc => absurd hc (sliceAtFlt_notComp (by
                   simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁; exact h₁.1.1.1) c))⟩
             · cases h₁

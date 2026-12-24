@@ -1546,10 +1546,24 @@ constraints in `Typed` itself, so the API boundary enforces them.)
   on the listed headers is checked by `scripts/libc/headers.py --check`
   (the `libc` area of `tests/run.sh`) and `scripts/tracker/theorem-ast.py
   --check` (the `theorems` area). The files a unit may depend on are
-  taken from lean-cc's AST record, whose `source.reads` lists the files
-  its preprocessing read, not existence-only lookups (`__has_include`):
-  a header whose existence alone changes the AST is not checked
-  (#1482). The compilers, probes and verifiers the script runs are the
+  taken from lean-cc's AST record: `source.reads`, the files its
+  preprocessing read, and `source.lookups`, every `__has_include`,
+  `__has_include_next` and `__has_embed` lookup with the file it found
+  or none (#1482; a `__has_embed` that finds a resource with a parameter
+  it does not support makes no read of its own, and its lookup records
+  the resource, though an operand of it, a nested query in `limit(...)`,
+  may have read one). A found file is held to the rule a read is,
+  for both kinds of row: a row of one unit may not read or find a
+  fetched record's file, and a unit of a row of several may read or find
+  only this repository's files, its row's record's and the host's system
+  headers (`units_reads_ok`). An absent lookup is accepted, the record
+  keeping it. Both lists are lean-cc's own report of its built-in
+  preprocessor (`frontendSliceFull` in `Driver/Frontend.lean`): `reads`
+  the successful content reads (`Host.readFile`), `lookups` the distinct
+  completed searches of the three operators (`Host.onQuery`, made once
+  for each search, whether the host or the contents cache answered it;
+  not the individual candidates asked of the host), and they are trusted
+  to be complete. The compilers, probes and verifiers the script runs are the
   ones the host's `PATH` selects (`lean-cc`'s host preprocessor `gcc`,
   and `bash` for `bench/fetch.sh`): each child gets only an allowlisted
   environment (`scripts/tracker/childenv.py`: `PATH`, `HOME`,
@@ -1768,7 +1782,7 @@ are written to be read.
     precondition and the admission condition `CallAdmits` (for every
     covered eligible target, in every outcome of the operations over
     `E.imageArea`, every successful decoding of the arguments binds the
-    result slot, if any (`C.BindRes`), and then the parameter list, so
+    parameter list, so
     the entry is no `callInUB`; it says nothing of a call whose
     arguments do not decode) are hypotheses of
     their own, which the contract need not enforce; their check by the
@@ -2001,33 +2015,15 @@ assumes of the other code in the process:
     units there (a local whose address they gave the environment) can
     still be the destination when it meets `C.InArgs.mem`.
 
-  In the source model, the callee keeps the address in an automatic
-  object of its activation, the result slot (`C.BindRes`, bound before
-  the parameters, freed at the body's exit; docs/C-SEMANTICS.md,
-  [the result slot](C-SEMANTICS.md#c17-1360-1)). This is the model's choice
-  of storage for the psABI's hidden pointer. It is an 8-byte object that
-  ordinary C evaluation never reads, and that the projected boundary
-  observations (`SharedView`, `Mem.histView`) never show. Raw observers
-  can see it: a trusted `asm` precondition over `envView`, or a
-  raw-memory invariant (the C-SEMANTICS row lists the cases). To
-  ordinary C and the projected observations, it changes no observable
-  event and no defined behaviour except by running out of address
-  space, as every automatic object does:
-  - a slot that cannot be placed at entry is `C.Step.callInUB`, as a
-    parameter is (restriction 1 (a));
-  - a later reveal or exposure it makes fail takes restriction 1 (b);
-  - a foreign allocation that needs its hole is `EnvBadOps.allocBad`.
-
-  It changes the memory's `next`, `clock` and lifetime history, and it
-  narrows the set of consistent bounded placements in the same way. When
-  it removes the last bounded one, `C.Mem.Placement` ranges over every
-  consistent placement. A `Mem.Aligned` premise can then fail, and
-  `KeepsBound` holds vacuously, as the row describes. PR C1b-ii-b will
-  admit the supported memory-result structure definitions for calls in
-  from the environment only. The slice refuses every call with a
-  structure or union result in the units, direct or through a pointer,
-  so the units' own callers of one (Quake's `trace_t` callers among
-  them) need PR C2.
+  In the source model, the address is call metadata of the callee's
+  activation (`C.Act.resDest`), which only the return reads
+  (docs/C-SEMANTICS.md, [the result pointer](C-SEMANTICS.md#c17-1504-1)).
+  No automatic object holds it, so it costs no address space and adds no
+  placement case to `C.Step.callInUB`. PR C1b-ii-b will admit the
+  supported memory-result structure definitions for calls in from the
+  environment only. The slice refuses every call with a structure or
+  union result in the units, direct or through a pointer, so the units'
+  own callers of one (Quake's `trace_t` callers among them) need PR C2.
 
   A return with a value can have no step when the store has no padding
   layout (#972); PR C1b closes that before the slice admits structure
@@ -2300,7 +2296,7 @@ assumes of the other code in the process:
   passes `m.lastView m.sharedView`. `C.CallStep.external`,
   `C.Step.asmEnter` and `C.Step.asmS0` push the memory's view
   (`Mem.pushView`), and `Mem.envView`, which `AsmContract.pre` receives,
-  erases the views and the per-return masks as it erases `extDefs` (an
+  erases the views and the per-return masks as it erases `extCalls` (an
   `asm` precondition sees past returns only through the projected
   history); `C.Step.extRet` and `C.Step.asmRet` pop it
   (`Mem.popView`); `C.Step.retOut` replaces the innermost one with the

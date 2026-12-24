@@ -417,7 +417,7 @@ starts with the call type's prototype's, the definition's
 theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {x : Nat × Nat × Nat}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
-    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
     (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hva : fn.va = some x) :
@@ -480,7 +480,7 @@ call's (`Common.funCompatIn_retOnly`), so both are their results alone
 (`Common.retOnly`), which lower alike. -/
 theorem call_sig_noArg {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
-    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites d.type.ret.ty = false)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
     (htf : Typed.func Target.x86_64_linux P d body fl false vo = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
     (hsig : sigOf? Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
@@ -563,8 +563,8 @@ theorem vaInstall_ext {d} (R O : Nat) (lay : List C.VaSlot) :
 
 /-- **The memory of a variadic entry, up to the environment's
 definitions**: C's areas and layout after its binding (on `Lc`'s memory
-with C's `extDefs`) are `Lc`'s (`IR.vaAlloc`). -/
-theorem memEq_vaEntry (m : C.Mem) (e : String → Option (Nat × Ast.FunType × Bool)) (osz : Nat) (lay : List C.VaSlot) :
+with C's `extCalls`) are `Lc`'s (`IR.vaAlloc`). -/
+theorem memEq_vaEntry (m : C.Mem) (e : String → Option (Nat × List C.ExtCall)) (osz : Nat) (lay : List C.VaSlot) :
     C.Mem.MemEq ((((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped
         (.object true) .unit false).1.vaInstall ((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).2
         (((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped

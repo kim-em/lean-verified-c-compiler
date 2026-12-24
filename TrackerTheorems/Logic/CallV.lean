@@ -106,7 +106,7 @@ argument was passed, what it reaches shared and its fragments
 resolved, its definition bound; or `CallStep.placeRefused`'s, where the
 call has no preparation (`ExtPrep`). -/
 theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.kind = .function none sym)
-    (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false)
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false)
     {l : Option Event} {s : State} (hs : CallStep L E log (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m l s) :
     (l = none ∧ s = .refused ∧ ¬ ExtPrep L a.unit m [e.ty.ty] [x]) ∨
     ∃ sp h t' knr m₁ abis m₂ m₃, l = some (.extCall sym abis sp) ∧
@@ -114,8 +114,8 @@ theorem callStep_readyV {sym : String} (hblk : ∃ blk, m.blocks bf = some blk �
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m [(e.ty.ty, x)] m₁ abis ∧ m₁.ExposeClosure [x] m₂ ∧
       m₂.RevealShared m₃ ∧
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) [e.ty.ty] [x]) m₃.sharedView ∧
-      s = .wait (.pending sym abis [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk) (m₃.bindExt sym h t' knr).pushView := by
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) [e.ty.ty] [x]) m₃.sharedView ∧
+      s = .wait (.pending sym abis [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk) (m₃.recordExt sym h ⟨a.unit, fty, [e.ty.ty], [x]⟩).pushView := by
   obtain ⟨blk, hb, hkd⟩ := hblk
   cases hs with
   | internal hp hv _ hn hb' _ hk =>
@@ -163,22 +163,22 @@ theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
     {sym : String} {P : List Event → Prop} {W Q : State × List Event → Prop}
     (hc : NotAsm c)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none sym)
-    (hna : noAbiTy L.target fty.ret.ty = false) (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false)
+    (hna : noAbiTy L.target fty.ret.ty = false) (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false)
     (hpre : PreOK L E log (readyV r t lv pT lf e fty gen ty bf x fpa) a m)
     (hex : ∃ h t' knr m₁ abis m₂ m₃, ExtCallOK L E m a.unit sym fty [e.ty.ty] [x] h t' knr ∧
       ¬ VarAggs t'.params.length [e.ty.ty] ∧
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m [(e.ty.ty, x)] m₁ abis ∧ abis.length = 1 ∧
       m₁.ExposeClosure [x] m₂ ∧ m₂.RevealShared m₃ ∧
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) [e.ty.ty] [x]) m₃.sharedView)
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) [e.ty.ty] [x]) m₃.sharedView)
     (hP : P log)
     (hk : ∀ sp h t' knr m₁ abis m₂ m₃, ExtCallOK L E m a.unit sym fty [e.ty.ty] [x] h t' knr →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m [(e.ty.ty, x)] m₁ abis → m₁.ExposeClosure [x] m₂ →
       m₂.RevealShared m₃ →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) [e.ty.ty] [x]) m₃.sharedView →
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) [e.ty.ty] [x]) m₃.sharedView →
       Reach (openLTS L E) (fun c => P c.2) W Q
-        (.wait (.pending sym abis [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk) (m₃.bindExt sym h t' knr).pushView,
+        (.wait (.pending sym abis [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk) (m₃.recordExt sym h ⟨a.unit, fty, [e.ty.ty], [x]⟩).pushView,
           log ++ [.extCall sym abis sp])) :
     Reach (openLTS L E) (fun c => P c.2) W Q (.expr (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m, log) := by
   obtain ⟨blk, hb, hal, hkd⟩ := hblk
@@ -186,7 +186,7 @@ theorem reach_readyV {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
   have hcs : CallStep L E log (readyV r t lv pT lf e fty gen ty bf x fpa) c kk a stk m
       (some (.extCall sym abis₀ 0))
       (.wait (.pending sym abis₀ [] fty.ret (.hole [[], fpa].flatten) c kk a :: stk)
-        (m₃₀.bindExt sym h₀ t₀ knr₀).pushView) :=
+        (m₃₀.recordExt sym h₀ ⟨a.unit, fty, [e.ty.ty], [x]⟩).pushView) :=
     .external .here rfl noConflict_nil_pair (by simp [Mem.norm]; rfl) hb hal hkd hx₀ hna (by simpa using hva₀)
       (by simpa using hpre₀) (by simpa using hta₀) (by simpa using hlen₀) hxc₀ hrs₀ hrm (sp := 0)
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
@@ -231,7 +231,7 @@ arguments**, whose result is not returned in memory (`hrm`): its call
 steps are `CallStep.external`'s and `CallStep.placeRefused`'s. -/
 theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.kind = .function none sym)
-    (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false)
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false)
     {l : Option Event} {s : State} (hs : CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m l s) :
     (l = none ∧ s = .refused ∧ ¬ ExtPrep L a.unit m (es.toList.map (·.ty.ty)) vs) ∨
     ∃ sp h t' knr m₁ abis m₂ m₃ e', l = some (.extCall sym abis sp) ∧
@@ -241,8 +241,8 @@ theorem callStep_readyN {sym : String} (hav : ArgVals kas vs)
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((es.toList.map (·.ty.ty)).zip vs) m₁ abis ∧
       m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃ ∧
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) (es.toList.map (·.ty.ty)) vs) m₃.sharedView ∧
-      s = .wait (.pending sym abis [] fty.ret e' c kk a :: stk) (m₃.bindExt sym h t' knr).pushView := by
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (es.toList.map (·.ty.ty)) vs) m₃.sharedView ∧
+      s = .wait (.pending sym abis [] fty.ret e' c kk a :: stk) (m₃.recordExt sym h ⟨a.unit, fty, es.toList.map (·.ty.ty), vs⟩).pushView := by
   obtain ⟨blk, hb, hkd⟩ := hblk
   obtain ⟨fps, hvk, -⟩ := hav.valsOf
   cases hs with
@@ -289,24 +289,24 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
     {sym : String} {P : List Event → Prop} {W Q : State × List Event → Prop}
     (hc : NotAsm c) (hav : ArgVals kas vs)
     (hblk : ∃ blk, m.blocks bf = some blk ∧ blk.alive = true ∧ blk.kind = .function none sym)
-    (hna : noAbiTy L.target fty.ret.ty = false) (hrm : retInMem L.target (L.comps a.unit) fty.ret.ty = false)
+    (hna : noAbiTy L.target fty.ret.ty = false) (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = false)
     (hpre : PreOK L E log (readyN r t lv pT lf es fty gen ty bf kas) a m)
     (hex : ∃ h t' knr m₁ abis m₂ m₃, ExtCallOK L E m a.unit sym fty (es.toList.map (·.ty.ty)) vs h t' knr ∧
       ¬ VarAggs t'.params.length (es.toList.map (·.ty.ty)) ∧
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((es.toList.map (·.ty.ty)).zip vs) m₁ abis ∧
       abis.length = vs.length ∧ m₁.ExposeClosure vs m₂ ∧ m₂.RevealShared m₃ ∧
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) (es.toList.map (·.ty.ty)) vs) m₃.sharedView)
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (es.toList.map (·.ty.ty)) vs) m₃.sharedView)
     (hP : P log)
     (hk : ∀ fps, C.valsOf kas = some (vs, fps) → ∀ sp h t' knr m₁ abis m₂ m₃,
       ExtCallOK L E m a.unit sym fty (es.toList.map (·.ty.ty)) vs h t' knr →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m ((es.toList.map (·.ty.ty)).zip vs) m₁ abis →
       m₁.ExposeClosure vs m₂ → m₂.RevealShared m₃ →
       (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))
-        (m₃.argViewsAt L.target (L.comps a.unit) (es.toList.map (·.ty.ty)) vs) m₃.sharedView →
+        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (es.toList.map (·.ty.ty)) vs) m₃.sharedView →
       Reach (openLTS L E) (fun c => P c.2) W Q
         (.wait (.pending sym abis [] fty.ret (.hole ([] :: fps).flatten) c kk a :: stk)
-          (m₃.bindExt sym h t' knr).pushView, log ++ [.extCall sym abis sp])) :
+          (m₃.recordExt sym h ⟨a.unit, fty, es.toList.map (·.ty.ty), vs⟩).pushView, log ++ [.extCall sym abis sp])) :
     Reach (openLTS L E) (fun c => P c.2) W Q (.expr (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m, log) := by
   obtain ⟨blk, hb, hal, hkd⟩ := hblk
   obtain ⟨h₀, t₀, knr₀, m₁₀, abis₀, m₂₀, m₃₀, hx₀, hva₀, hta₀, hlen₀, hxc₀, hrs₀, hpre₀⟩ := hex
@@ -314,7 +314,7 @@ theorem reach_readyN {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m 
   have hcs : CallStep L E log (readyN r t lv pT lf es fty gen ty bf kas) c kk a stk m
       (some (.extCall sym abis₀ 0))
       (.wait (.pending sym abis₀ [] fty.ret (.hole ([] :: fps).flatten) c kk a :: stk)
-        (m₃₀.bindExt sym h₀ t₀ knr₀).pushView) :=
+        (m₃₀.recordExt sym h₀ ⟨a.unit, fty, es.toList.map (·.ty.ty), vs⟩).pushView) :=
     .external (p := .blk bf 0 .whole) (vs := vs) (fps := [] :: fps) .here (by simp [valsOf, hvk]) (noConflict_reads (by simpa [reads_nil] using hrd))
       (by simp [Mem.norm]; rfl) hb hal hkd hx₀ hna hva₀ hpre₀ hta₀ hlen₀ hxc₀ hrs₀ hrm (sp := 0)
   refine .step hP (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])

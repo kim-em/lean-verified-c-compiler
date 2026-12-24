@@ -65,15 +65,13 @@ target's stuttering steps decrease), but for a refusal of the target:
   store (`copied`); after its exposure of the stored pointer fragments,
   with its memory that of C's exposure (`exposed`); and at its return
   of the object's address (`ret`);
-* the entry of a definition whose result is returned in memory
-  (`MSAt.entry`);
 * the environment in control; termination.
 
 In each, the activations are related (`ActR`), the stacks (`StkR`), the
 destinations of the `Lc` stack's calls fit their results (`DstChain`:
 an internal caller's that of the activation above it; in the
 environment's states, whatever that is, as no internal caller is on
-top), and the memories are equal but for `extDefs` (`MemEq`; for statements and full expressions, as `StR` and `EM.cur` say;
+top), and the memories are equal but for `extCalls` (`MemEq`; for statements and full expressions, as `StR` and `EM.cur` say;
 for the return of a result in memory, `Lc`'s memory is compared with
 the memory after C's pending store or exposure that `RetWin` selects,
 not with C's state memory). The trace logs are
@@ -106,7 +104,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem
 list of instructions other than calls, run in the evaluation context `G`
 from the temporaries `ρ` and the memory `mL`: each has a step, and every
 step leads to a run of the rest; at the end, the memory is `mC` but for
-`extDefs`. The initialisation of a scalar subobject from an expression
+`extCalls`. The initialisation of a scalar subobject from an expression
 is one C step and an address and a store of the lowered code
 (`ExprInit.lean`); C takes its step first, and the lowered code catches
 up (`StR.zero`). -/
@@ -120,7 +118,7 @@ loop of a zero initialisation (`zeroLoop`), after C's one step
 (`C.Step.initZero`, `C.Step.initAgg`). From `S` in `K` with the
 temporaries `ρ` and the memory `mL`, in the evaluation context `G`:
 either the code is at the target `tgt` (`cfg`) with the memory `mC` but
-for `extDefs`, or the state has a step, and every step is silent, keeps
+for `extCalls`, or the state has a step, and every step is silent, keeps
 the activation but for its temporaries, and leads to a run of smaller
 fuel. The fuel bounds `meas`, so the relation's index can be the fuel
 (`StR.zeroS`). -/
@@ -286,7 +284,7 @@ theorem InvAt.initNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps
 volatile bit (`NoVolHit`), where its pointer resolves. -/
 theorem ResDestOK.noVolHit {L : C.Linked} {m : C.Mem} {a : C.Act} (h : ResDestOK L m a) {p : C.Ptr} {n al : Nat}
     {b : C.BlockId} {off : Nat} (hp : a.resDest = some p)
-    (hn : C.objSize L.target (L.comps a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
+    (hn : C.objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
     (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
   fun blk hb => h p hp n hn b off (resPos_of_resolve hr hpos) blk hb
 
@@ -295,33 +293,30 @@ where its pointer resolves (`NoVolHit`), for the lowered return's `copy`. -/
 theorem InvAt.resNoVolHit {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
     (h : InvAt fl vo ps (.ret v k a stk m)) {p : C.Ptr} {n al : Nat} {b : C.BlockId} {off : Nat}
     (hp : a.resDest = some p)
-    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
     (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
   (h.resDests m rfl).1.noVolHit hp hn hpos hr
 
 /-! ### `resTemp` in an activation with a result object -/
 
 /-- A related activation with a result object runs a body lowered by
-`funcMem` (`ActRAt.res`), which sets no `resTemp` after its entry load. -/
+`funcMem` (`ActRAt.res`), which sets no `resTemp`. -/
 theorem ActRAt.memBody {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
     {a' : Lc.Act} (hA : ActRAt fl ps us P a a') {p : C.Ptr} (hp : a.resDest = some p) : MemBody a'.fn := by
-  have hm : C.retInMem Target.x86_64_linux P.composites a.fn.type.ret.ty = true := by rw [hA.res, hp]; rfl
-  obtain ⟨rs, bd, -, hb, n, hS⟩ := funcMem_body hA.fn hm
-  exact ⟨_, _, bd, hb, lowS_noSetRes hS⟩
+  have hm : C.retInMem Target.x86_64_linux P.composites P.enums a.fn.type.ret.ty = true := by rw [hA.res, hp]; rfl
+  obtain ⟨n, hS⟩ := funcMem_body hA.fn hm
+  exact lowS_noSetRes hS
 
-/-- In a related activation with a result object, whose `resTemp` holds
-the result object's address (`ActRAt.resVal`), so is past the entry
-load, the code sets no `resTemp` (`ActRes`). -/
+/-- In a related activation with a result object the code sets no
+`resTemp` (`ActRes`). -/
 theorem ActRAt.resW {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
-    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn a'.temps S K) {p : C.Ptr}
-    (hp : a.resDest = some p) : resTemp.idx ∉ stWrites S ∧ resTemp.idx ∉ contWrites K := by
-  obtain ⟨hk, hs | ⟨hu, -⟩⟩ := hr (hA.memBody hp)
-  · exact ⟨hs, hk⟩
-  · rw [hA.resVal p hp] at hu; cases hu
+    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn S K) {p : C.Ptr}
+    (hp : a.resDest = some p) : resTemp.idx ∉ stWrites S ∧ resTemp.idx ∉ contWrites K :=
+  (hr (hA.memBody hp)).symm
 
 /-- So a step of it, other than a call, keeps `resTemp` (`lcStep_resTemp`). -/
 theorem ActRAt.step_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
-    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn a'.temps S K)
+    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn S K)
     {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {stk m l S' K' a'' stk' m'}
     (hst : Lc.Step us' E log (.stmt S K a' stk m) l (.stmt S' K' a'' stk' m'))
     (hnc : ∀ i, S = .instr i → Cfg.isCall i = false) :
@@ -330,7 +325,7 @@ theorem ActRAt.step_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : 
 
 /-- So does a step that keeps the stack (`lcStep_resTemp_stk`). -/
 theorem ActRAt.stepStk_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}
-    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn a'.temps S K)
+    {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn S K)
     {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {stk m l S' K' a'' m'}
     (hst : Lc.Step us' E log (.stmt S K a' stk m) l (.stmt S' K' a'' stk m')) :
     ∀ p, a.resDest = some p → a''.temps ⟨.ptr, resTemp⟩ = a'.temps ⟨.ptr, resTemp⟩ :=
@@ -348,7 +343,7 @@ theorem ActRAt.frameDst {fl : Bool} {ps : List Program} [Profiles ps] {us : List
 `stk'`, whose result object is at `p` (`resTemp`), of `n` bytes; the
 scopes to free are `sc`, and `bs'` are the bytes C stores, into the
 memory `mS`. `copied`: before the exposure of the stored fragments,
-`Lc`'s memory equal up to `extDefs` (`MemEq`) to `mS`, the result of C's
+`Lc`'s memory equal up to `extCalls` (`MemEq`) to `mS`, the result of C's
 store still pending, not to C's state memory; `exposed`: after it, the memory C's `ExposeFrags` gives
 of `mS` (`mX`); `ret`: the return of the address, at a positive index
 (so that a refusal of `Lc` there is a stutter, `reach_refused`). -/
@@ -381,34 +376,15 @@ inductive MSAt (fl : Bool) : Nat → Lc.State → C.State → Prop
       MSAt fl i (.ret v K a' stk' m') (.ret v k a stk m)
   | wait {i stk m stk' m'} : StkRAt EM ps us fl stk stk' → (∀ rt, DstChain rt stk') → MemEq m m' →
       MSAt fl i (.wait stk' m') (.wait stk m)
-  /-- **The entry of a definition whose result is returned in memory**
-  (`Lower.funcMem`): `Lc` is at the lowered body, or at its first
-  statement, the load of the result slot into `resTemp`, which reads the
-  result object's address `p` and keeps the memory; C is at the source
-  body (after binding the result slot and the parameters). The C
-  activation is related to the lowered one after the load, and so is
-  the C state to the lowered one after it (the body `bd` in the
-  parameters' scope `Kb`, after the load's `skip`). -/
-  | entry {i s k a stk m S K a' stk' m' P X p sl al bd Kb} : a.resDest = some p →
-      ActRAt fl ps us P a { a' with temps := a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p) } →
-      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
-      StRAt fl (a'.ctx us) (a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p)) X (meas .skip (.seq bd Kb)) s k m .skip (.seq bd Kb) m' →
-      a'.fn.body = .seq (.instr (.load resTemp (.slot sl) al .plain)) bd →
-      ((S = a'.fn.body ∧ K = Kb) ∨ (S = .instr (.load resTemp (.slot sl) al .plain) ∧ K = .seq bd Kb)) →
-      (∃ ρ' m'', InstrStep (a'.ctx us) a'.temps (.load resTemp (.slot sl) al .plain) m' ρ' m'') →
-      (∀ ρ' m'', InstrStep (a'.ctx us) a'.temps (.load resTemp (.slot sl) al .plain) m' ρ' m'' →
-        ρ' = a'.temps.set ⟨.ptr, resTemp⟩ (.ptr p) ∧ m'' = m') →
-      meas S K ≤ i → StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
-      MSAt fl i (.stmt S K a' stk' m') (.stmt s k a stk m)
   /-- **The return of a result in memory** (`LowSAt.retMem`): C has
 read `x`'s bytes `bs` and is at the return (`C.Step.retOutMem`), whose
 store of `bs'` (a padding store of them, `PadStore`) into the result
 object at `p` gives `mS`; `Lc` is past its `copy` into the object
 (`RetWin`). -/
   | retMem {i t bs k a stk m a' stk' P p n al bs' b off mS} : a.resDest = some p → ActRAt fl ps us P a a' →
-      C.objSize (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some n →
-      C.objAlign (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty = some al →
-      C.PadStore (srcL ps).target ((srcL ps).comps a.unit) a.fn.type.ret.ty bs bs' →
+      C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n →
+      C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al →
+      C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs' →
       m.StoreAgg n al p bs' b off mS → StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
       RetWin p n k.scopes bs' mS a' stk' i t → MSAt fl i t (.ret (.agg bs) k a stk m)
   | halted {i} : MSAt fl i .halted .halted
@@ -503,7 +479,6 @@ theorem MSAt.stmt_pos {fl : Bool} {i : Nat} {S K a' stk' m'} {s : C.State}
   cases h with
   | stmt _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
   | expr _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
-  | entry _ _ _ _ _ _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
   | retMem _ _ _ _ _ _ _ _ hw =>
     cases hw with
     | copied _ _ _ hle => have := hS S; simp only [meas] at hle; omega
