@@ -85,7 +85,7 @@ def Opnd.refSyms : Opnd → List SymRef
   | _ => []
 
 /-- The symbols an `Mx` instruction names: its addresses' (a volatile
-access's included) and a direct call's target. -/
+or atomic access's included) and a direct call's target. -/
 def Instr.refSyms : Instr → List SymRef
   | .mov _ _ src | .movx _ _ _ src => src.refSyms
   | .store _ a src => a.refSyms ++ src.refSyms
@@ -94,6 +94,7 @@ def Instr.refSyms : Instr → List SymRef
   | .call f _ _ => [f]
   | .vload _ _ a => a.refSyms
   | .vstore _ a src => a.refSyms ++ src.refSyms
+  | .aload _ _ a | .astore _ _ a _ | .axchg _ _ a _ | .axadd _ _ _ a _ | .alock _ _ a _ => a.refSyms
   | _ => []
 
 end Mx
