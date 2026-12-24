@@ -529,7 +529,7 @@ theorem wholeInit_false {P : Program} {a : Act} {B : List String} {ty : QualType
           | array => rfl
           | _ => simp [holdsComp] at hc
         · rfl
-      cases fl <;> cases vo <;> simp [Typed.initStep, hp', C.subobject, hs, hsV, hf] at hg
+      cases fl <;> cases vo <;> simp [Typed.initStep, Typed.atomView, hp', C.subobject, hs, hsV, hf] at hg
   · rfl
 
 theorem localVar_mem {a : Act} {x : String} {lv : LocalVar} (h : a.localVar x = some lv) :

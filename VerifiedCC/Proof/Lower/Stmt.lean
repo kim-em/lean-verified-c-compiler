@@ -247,7 +247,7 @@ theorem initGroups_mem {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs 
 /-- A store of a scalar or floating value, with the flag. -/
 theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotId} {ty : QualType} {path e}
     (h : Typed.initStep Y ty (.store path e) true false vo = true) : Succ (initStep X s ty (.store path e) true) StOk := by
-  simp only [Typed.initStep] at h
+  simp only [Typed.initStep, Typed.atomView, Bool.false_eq_true, ↓reduceIte] at h
   rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
   rw [hc.T] at h
   split at h
@@ -285,7 +285,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
   | store path e =>
     cases fl
     case true => exact succ_initStoreT hc h
-    simp only [Typed.initStep] at h
+    simp only [Typed.initStep, Typed.atomView, Bool.false_eq_true, ↓reduceIte] at h
     rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
     rw [hc.T] at h
     split at h
@@ -305,7 +305,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       exact Succ.pure hr.2
     · cases h
   | zero path =>
-    simp only [Typed.initStep] at h
+    simp only [Typed.initStep, Typed.atomView, Bool.false_eq_true, ↓reduceIte] at h
     rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
     rw [hc.T] at h
     split at h

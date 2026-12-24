@@ -114,7 +114,7 @@ root = "LineRows"
 [[lean_lib]]
 name = "Tests"
 srcDir = "tests/lean"
-roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "UnionAdmitTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "HandoffImage", "LogicTests", "CallInTests", "ImageGuaranteeTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests", "LibcTests", "StdioTests", "AllocTests", "ExposesTests", "StdioWorldTests", "SrcAtTests", "VolFlipTests", "VolMirrorTests", "VolReachTests", "HandoffCommonsTests", "HandoffCommonsImage"]
+roots = ["FrozenTests", "SystemFilesTests", "IntakeLeanHUnit", "IntakeLeanHTests", "ImageCertTests", "DriverPlanTests", "IntakeTests", "UnionAdmitTests", "ImageStartTests", "CompiledLoadedTests", "IntsTests", "BoolTests", "StructsTests", "LinkConjunctTests", "VoidPtrTests", "MultidimTests", "HandoffTests", "HandoffImage", "LogicTests", "CallInTests", "ImageGuaranteeTests", "LvalueTests", "TrackerCommonTests", "HeapTests", "VolsTests", "LibcTests", "StdioTests", "AllocTests", "ExposesTests", "StdioWorldTests", "SrcAtTests", "VolFlipTests", "AtomTypedTests", "VolMirrorTests", "VolReachTests", "HandoffCommonsTests", "HandoffCommonsImage"]
 
 # Fixture libraries (issue #1109). The test modules below read repository
 # files while they elaborate (`#eval`, `run_tac`, `include_c`). A module's
