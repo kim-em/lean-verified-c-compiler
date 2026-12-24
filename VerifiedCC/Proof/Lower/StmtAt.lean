@@ -102,7 +102,7 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
   | retMem hp hA hn hal hps hst hstk hd hw =>
     exact retMemWin_reach hS.units hS.novol hinv hp hA hn hal hps hst hstk hd hw h
   | wait hstk hd hm =>
-    exact Matched.reach (wait_step (i := i) hS.units hS.novol hS.autoNoVol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
+    exact Matched.reach (wait_step (i := i) hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) (.wait hstk hd hm)
       hinv hlr h)
   | halted => cases h
   | trapped => cases h

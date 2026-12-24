@@ -1088,7 +1088,7 @@ result returned in memory, the destination (`InArgs.mem`: unresolved,
 too few writable bytes, misaligned or volatile), it does so too
 (`.envWrong`). -/
 theorem callIn_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
-    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P) (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
+    (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops lo top u fn m₁ m₂ vs σ' m₃ bs}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
@@ -1105,8 +1105,6 @@ theorem callIn_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : 
     rotate_left
     · -- A callback the pending call's contract, at the calling unit's edition, does not allow.
       exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, fits_params hv⟩), .inl hc⟩), .inr (.inl rfl)⟩
-    have hnv : C.hasVolParam body = false := by
-      obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht'; exact Progress.def_noVolParam hAN hdef
     have hcs : (srcL ps).comps u = P.composites := CStep.comps_of_unit (L := srcL ps) hP
     cases hrm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty
     · have hok := hok.1 hrm
@@ -1122,11 +1120,14 @@ theorem callIn_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : 
             have h₃ := (h₃.scalar_of_notComp hok.retNotComp).1; rw [hok.incoming_nonAtomic] at h₃; exact h₃)⟩))⟩),
           .inr (.inl rfl)⟩
       obtain ⟨a', hb', hA, hbody⟩ := actR_entry (us := us) hP hf hok.entry (C.retInMem_of_notComp hok.retNotComp) (entryIds hok.entry.params hv') (hb.ext m.extCalls)
-      have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP (callInTarget_variadic ht')) hops'
-        (.of_notComp hok.retNotComp (by rw [hok.incoming_nonAtomic]; exact hv')) hnv hb' (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
+      -- C enters `entrySrc body`: the body (`callIn`) or `volEntry body` (`callInVol`).
+      have hst := entrySrc_cases (P := fun s => C.Step (srcL ps) E log _ _ (.stmt s _ _ _ _))
+        (fun hvp => C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP (callInTarget_variadic ht')) hops'
+          (.of_notComp hok.retNotComp (by rw [hok.incoming_nonAtomic]; exact hv')) hvp hb' (fun h => hbr ((envMeets_withExt _ _ _ _).1 h)))
+        (fun hvp => C.Step.callInVol (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP (callInTarget_variadic ht')) hops'
+          (.of_notComp hok.retNotComp (by rw [hok.incoming_nonAtomic]; exact hv')) hvp hb' (fun h => hbr ((envMeets_withExt _ _ _ _).1 h)))
       obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf (C.retInMem_of_notComp hok.retNotComp)
-      -- vol := false: generalised by c-2a-iii-2d
-      replace hS := hS.noVol hnv
+      replace hS := hS.src
       refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
         (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
         (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
@@ -1175,11 +1176,13 @@ theorem callIn_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : 
           .mem hrm' h0c h1 h2 h3 h4 h5 h6 (by rw [hok.incoming_nonAtomic]; exact htl')
         obtain ⟨a', hb', hA, hbody, -⟩ :=
           actR_entry_mem (us := us) hP hf hok.entry hrm (entryIds hok.entry.params htl') (hb.ext m.extCalls)
-        have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP) hops' hin hnv hb'
-          (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
+        have hst := entrySrc_cases (P := fun s => C.Step (srcL ps) E log _ _ (.stmt s _ _ _ _))
+          (fun hvp => C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP) hops' hin hvp hb'
+            (fun h => hbr ((envMeets_withExt _ _ _ _).1 h)))
+          (fun hvp => C.Step.callInVol (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP) hops' hin hvp hb'
+            (fun h => hbr ((envMeets_withExt _ _ _ _).1 h)))
         obtain ⟨-, n, hS⟩ := hok.entry.res
-        -- vol := false: generalised by c-2a-iii-2d
-        replace hS := hS.noVol hnv
+        replace hS := hS.src
         refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
           (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
           (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
@@ -1277,14 +1280,14 @@ theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
 /-- **The environment's steps.** Every step of a matching `Lc` state in
 which the environment has control is matched. -/
 theorem wait_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
-    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P) (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
+    (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
     (hres : ResumesExt EM) {i stk m stk' m' l t'}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
     (hlr : LcRes (.wait stk' m'))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt EM ps us fl vo E log (.wait stk m) l t' := by
   cases h with
   | extRet hops hv hbr => exact extRet_step hU hV hres hms hinv hlr hops hv hbr
-  | callIn _ ht hops hv hb hbr => exact callIn_step hU hV hAN hl hD hms hinv ht hops hv hb hbr
+  | callIn _ ht hops hv hb hbr => exact callIn_step hU hV hl hD hms hinv ht hops hv hb hbr
   | callInUB _ ht hops hv hno hbr => exact callInUB_step hl hD hms hinv ht hops hv hno hbr
   | exit_ _ hops => exact exit_step hU hV hms hinv hops
   | abort _ hops => exact abort_step hU hV hms hinv hops

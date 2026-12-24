@@ -58,6 +58,15 @@ theorem LowEntryAt.src {fl : Bool} {X : SCtx} {body : FunctionBody} {n : Nat} {S
     (h : LowEntryAt fl X body n S n') : LowSAt fl X (entrySrc body) n S n' := by
   rcases h with ⟨hv, h⟩ | ⟨hv, h⟩ <;> simpa [entrySrc, hv] using h
 
+/-- **A fact of the entry statement, by cases** (`entrySrc`): from the
+body's when no parameter is volatile and from `C.volEntry`'s when one
+is. -/
+theorem entrySrc_cases {body : FunctionBody} {P : Ast.Stmt → Prop} (h0 : C.hasVolParam body = false → P body.body)
+    (h1 : C.hasVolParam body = true → P (C.volEntry body)) : P (entrySrc body) := by
+  cases hv : C.hasVolParam body
+  · simpa [entrySrc, hv] using h0 hv
+  · simpa [entrySrc, hv] using h1 hv
+
 theorem LowEntryAt.setPaths {fl : Bool} {X : SCtx} {body : FunctionBody} {n : Nat} {S : Lc.Stmt} {n' : Nat} (B : Lc.Stmt)
     (h : LowEntryAt fl X body n S n') : LowEntryAt fl X body n (setPaths B S) n' := by
   rcases h with ⟨hv, h⟩ | ⟨hv, h⟩
