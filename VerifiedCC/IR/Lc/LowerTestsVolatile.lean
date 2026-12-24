@@ -395,10 +395,11 @@ def accPub (src : String) (f : String := "f") : List String :=
 
 The accesses c-2a-ii's `VolAccAt` does not cover (#1225) stay refused at
 every flag (`typedFlags`: `floats`, `vla`, `vol`), `vol := true`
-included: `Typed` types no bit-field member, `va_arg`, `va_copy` or
-compound literal node (`typed_not_uncovered`). `va_start` and `va_end`
-are typed since varargs-defs PR 1b, at the flags their function's other
-code is (`VolAccAt` covers `va_start`'s store, `OrdAccess.va`). The
+included: `Typed` types no bit-field member, `va_copy` or compound
+literal node (`typed_not_uncovered`). `va_start` and `va_end` are typed
+since varargs-defs PR 1b, and `va_arg` since PR 2, at the flags their
+function's other code is (`VolAccAt` covers `va_start`'s store,
+`OrdAccess.va`, and `va_arg`'s accesses, `OrdAccess.vaArg`). The
 plain controls are refused too: these are completeness limits of the
 slice, not volatile-specific refusals; a volatile scalar is typed at
 `vol := true` (the last control). -/
@@ -414,12 +415,12 @@ slice, not volatile-specific refusals; a volatile scalar is typed at
 -- declaration alone (its initialisation: the zero of an object with
 -- volatile parts), so no typed program has one. Each operation is
 -- refused on its own, at `vol := true` too, beside a volatile array that
--- the control types there, but for `va_start` and `va_end`, typed where
--- the control is.
+-- the control types there, but for `va_start`, `va_arg` and `va_end`,
+-- typed where the control is.
 #guard typedFlags "int f(int n, ...) { volatile __builtin_va_list ap; return n; }" = some [false, false, false, false, false, false, false, false]
 #guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; return k[0]; }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; __builtin_va_start(ap, n); return k[0]; }" = some [false, true, false, false, false, true, false, false]
-#guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; return k[0] + __builtin_va_arg(ap, int); }" = some [false, false, false, false, false, false, false, false]
+#guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; return k[0] + __builtin_va_arg(ap, int); }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; __builtin_va_end(ap); return k[0]; }" = some [false, true, false, false, false, true, false, false]
 #guard typedFlags "int f(int n, ...) { __builtin_va_list ap, aq; volatile int k[1] = {1}; __builtin_va_copy(aq, ap); return k[0]; }" = some [false, false, false, false, false, false, false, false]
 -- The C17 sequence, each list started and ended (7.16.1), is refused too.

@@ -85,7 +85,7 @@ theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
   all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
     calleeCompat_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_enums, rewriteProg_strings,
     rewriteProg_functions, *])
-  case case73 =>
+  next =>
     rename_i _ b _ _ _ _ _ _ h1 h2 ih
     cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih]
 

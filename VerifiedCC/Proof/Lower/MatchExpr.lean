@@ -302,6 +302,11 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   /-- `__builtin_va_start(ap, ..)`: its operand, then the `vaStart`. -/
   | vaStart {fl e ty k n code p n₁ nm fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
       MRAt fl (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.vaStart p)]) none n₁
+  /-- `va_arg(ap, T)`: its operand, then the `vaArg`. -/
+  | vaArg {fl e ty k n code p n₁ t} : styOf? X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
+      MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
+      MRAt fl (.op (.vaArg e) ty [k]) n (code ++ [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))])
+        (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   /-- `__builtin_va_end(ap)`: its operand, then the `vaEnd`. -/
   | vaEnd {fl e ty k n code p n₁ nm fe} : MRAt fl k n code (some ⟨.ptr, p⟩) n₁ →
       MRAt fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (code ++ [.instr (.vaEnd p)]) none n₁
@@ -639,7 +644,7 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
   | _, _, _, _, _, .compound .., hc, _ | _, _, _, _, _, .ptrCompound .., hc, _ | _, _, _, _, _, .incDec .., hc, _
   | _, _, _, _, _, .ptrIncDec .., hc, _ | _, _, _, _, _, .callVoid .., hc, _ | _, _, _, _, _, .callVal .., hc, _
   | _, _, _, _, _, .ovfTail .., hc, _ | _, _, _, _, _, .memcpy .., hc, _
-  | _, _, _, _, _, .vaStart .., hc, _ | _, _, _, _, _, .vaEnd .., hc, _
+  | _, _, _, _, _, .vaStart .., hc, _ | _, _, _, _, _, .vaEnd .., hc, _ | _, _, _, _, _, .vaArg .., hc, _
   | _, _, _, _, _, .assignAgg .., hc, _ | _, _, _, _, _, .assignAggOp .., hc, _
   | _, _, _, _, _, .vload .., hc, _ | _, _, _, _, _, .vassign .., hc, _
   | _, _, _, _, _, .fltConv .., hc, _ | _, _, _, _, _, .fneg .., hc, _ | _, _, _, _, _, .farith .., hc, _
@@ -690,7 +695,8 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
     exact ⟨h₁, h₂, .some (fun p hp => by simp [Expr.temps] at hp)⟩
   | _, _, _, _, _, .ptrPtr h | _, _, _, _, _, .convPtr _ h _ | _, _, _, _, _, .nullKeep h => MRAt.bounds h
   | _, _, _, _, _, .ptrToInt h _ | _, _, _, _, _, .intToPtr h | _, _, _, _, _, .convInt _ h _
-  | _, _, _, _, _, .unary h _ | _, _, _, _, _, .builtin h _ | _, _, _, _, _, .fneg h _ => by
+  | _, _, _, _, _, .unary h _ | _, _, _, _, _, .builtin h _ | _, _, _, _, _, .fneg h _
+  | _, _, _, _, _, .vaArg _ _ h => by
     obtain ⟨h₁, h₂, -⟩ := MRAt.bounds h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
   | _, _, _, _, _, .logNot h hc | _, _, _, _, _, .toBool h hc => by

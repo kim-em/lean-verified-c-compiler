@@ -90,6 +90,135 @@ theorem cond_of {Γ : Env} (hS : Setting Γ X) {c : Expr} (hcd : CondExprOK Γ c
     obtain ⟨τ, hτ⟩ := hv.sliceV
     simp [he, Typed.isScalar, Typed.tyOf, hτ]
 
+/-! ### The checks of `va_start`, `va_end` and `va_arg` over statements
+
+`Slice.checkVaUses` checks a body's full expressions (`Stmt.foldFull`,
+`checkVaFull`); a statement expression's statements are checked inside
+its expression (`vaStmt`, not at the root). Both give `VaOk` of each
+full expression (`vaStmt_fold`). -/
+
+theorem foldl_empty_of {α : Type} (st : Slice.Result → α → Slice.Result) (r : α → Array Slice.Rejection)
+    (hst : ∀ acc x, (st acc x).rejections = acc.rejections ++ r x) :
+    ∀ (l : List α) (init : Slice.Result), init.rejections.isEmpty = true → (∀ x ∈ l, (r x).isEmpty = true) →
+      (l.foldl st init).rejections.isEmpty = true
+  | [], _, h, _ => h
+  | x :: l, init, h, hx => foldl_empty_of st r hst l _
+      (by rw [hst, isEmpty_append]; exact ⟨h, hx x (by simp)⟩) (fun y hy => hx y (by simp [hy]))
+
+/-- `vaExpr` finds nothing at the root where it finds nothing elsewhere:
+the root only admits `va_start` and `va_end` there. -/
+theorem vaExpr_root {cs : Array Composite} {e : Expr} (h : (Slice.vaExpr cs false e).rejections.isEmpty = true)
+    (r : Bool) : (Slice.vaExpr cs r e).rejections.isEmpty = true := by
+  obtain ⟨n, ty, c, l⟩ := e
+  simp only [Slice.vaExpr, rej_append, isEmpty_append] at h ⊢
+  refine ⟨h.1, ?_⟩
+  have h2 := h.2
+  cases n <;> simp only [Slice.vaNode] at h2 ⊢ <;> try exact h2
+  simp only [rej_append, isEmpty_append, Bool.not_false, Bool.and_true] at h2 ⊢
+  refine ⟨?_, h2.2⟩
+  have h21 := h2.1
+  split at h21
+  · simp [reject_ne] at h21
+  · rename_i hse
+    split
+    · rename_i hse'; simp only [Bool.and_eq_true] at hse'; exact absurd hse'.1 (by simpa using hse)
+    · exact h21
+
+theorem vaStepList_fold {cs : Array Composite} : ∀ {l : List InitStep}, (Slice.vaStepList cs l).rejections.isEmpty = true →
+    ∀ x ∈ l, (stepVa cs x : Slice.Result).rejections.isEmpty = true
+  | [], _, _, h => by cases h
+  | st :: l, h, x, hx => by
+    cases st with
+    | store _ v =>
+      simp only [Slice.vaStepList, rej_append, isEmpty_append] at h
+      rcases List.mem_cons.1 hx with rfl | hx
+      · exact h.1
+      · exact vaStepList_fold h.2 x hx
+    | _ =>
+      simp only [Slice.vaStepList] at h
+      rcases List.mem_cons.1 hx with rfl | hx
+      · rfl
+      · exact vaStepList_fold h x hx
+
+/-- A statement expression at statement position: `vaExpr` checks its
+statements (`vaStmts`). -/
+theorem view_va {cs : Array Composite} {e : Expr} {body : Array Stmt} {r : Bool}
+    (hv : Stmt.voidStmtExpr? (.expr e) = some body) (h : (Slice.checkVaFull cs r e).rejections.isEmpty = true) :
+    (Slice.vaStmtList cs body.toList).rejections.isEmpty = true := by
+  have hs : Slice.vaStmts cs body = Slice.vaStmtList cs body.toList := by cases body; rfl
+  rcases VerifiedCC.Proof.view_shape hv with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, _, rfl⟩ |
+    ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ <;>
+  simp only [Slice.checkVaFull, Slice.vaExpr, Slice.vaNode, hs, rej_append, isEmpty_append] at h <;>
+  simp_all
+
+mutual
+/-- **`vaStmt` gives `checkVaUses`'s form** (`Stmt.foldFull` of
+`checkVaFull`). -/
+theorem vaStmt_fold {cs : Array Composite} : ∀ s : Stmt, (Slice.vaStmt cs s).rejections.isEmpty = true →
+    (Slice.Stmt.foldFull (Slice.checkVaFull cs) s).rejections.isEmpty = true
+  | .expr e, h => by simp only [Slice.vaStmt] at h; exact vaExpr_root h true
+  | .init _ ⟨steps⟩, h => by
+    simp only [Slice.vaStmt, Slice.vaSteps] at h
+    simp only [Slice.Stmt.foldFull]
+    rw [← Array.foldl_toList]
+    exact foldl_empty_of _ (fun st => (stepVa cs st).rejections) (fun _ st => by cases st <;> rfl) _ Slice.ok rfl
+      (vaStepList_fold h)
+  | .block _ ⟨ss⟩, h => by
+    simp only [Slice.vaStmt, Slice.vaStmts] at h
+    simp only [Slice.Stmt.foldFull, Slice.Stmt.arrFoldFull]
+    exact vaStmtList_fold ss h
+  | .ite c t e, h => by
+    simp only [Slice.vaStmt, rej_append, isEmpty_append] at h
+    simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append]
+    exact ⟨⟨h.1.1, vaStmt_fold t h.1.2⟩, vaStmt_fold e h.2⟩
+  | .while c b, h | .switch c b, h => by
+    simp only [Slice.vaStmt, rej_append, isEmpty_append] at h
+    simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append]
+    exact ⟨h.1, vaStmt_fold b h.2⟩
+  | .doWhile b c, h => by
+    simp only [Slice.vaStmt, rej_append, isEmpty_append] at h
+    simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append]
+    exact ⟨vaStmt_fold b h.1, h.2⟩
+  | .for c st b _, h => by
+    simp only [Slice.vaStmt, rej_append, isEmpty_append] at h
+    simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append]
+    refine ⟨⟨?_, ?_⟩, vaStmt_fold b h.2⟩
+    · cases c with
+      | none => rfl
+      | some e => exact h.1.1
+    · cases st with
+      | none => rfl
+      | some e => exact h.1.2
+  | .case _ _ b, h | .default b, h | .label _ b, h | .vlaExit _ b, h => by
+    simp only [Slice.vaStmt] at h
+    simp only [Slice.Stmt.foldFull]
+    exact vaStmt_fold b h
+  | .ret e, h => by
+    cases e with
+    | none => rfl
+    | some e => simpa [Slice.vaStmt, Slice.vaOpt, Slice.Stmt.foldFull, Slice.checkVaFull] using h
+  | .vlaBound _ e, h | .vlaAlloc _ e _, h | .computedGoto e, h => by
+    simpa [Slice.vaStmt, Slice.Stmt.foldFull, Slice.checkVaFull] using h
+  | .asm _ ⟨outs⟩ ⟨ins⟩, h => by
+    simp only [Slice.vaStmt, Slice.vaArgs, rej_append, isEmpty_append] at h
+    simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append]
+    rw [← Array.foldl_toList, ← Array.foldl_toList]
+    exact ⟨foldl_empty_of _ (fun e => (Slice.checkVaFull cs false e).rejections) (fun _ _ => rej_append _ _) _ Slice.ok rfl
+        fun x hx => WellTyped.vaList_mem h.1 hx,
+      foldl_empty_of _ (fun e => (Slice.checkVaFull cs false e).rejections) (fun _ _ => rej_append _ _) _ Slice.ok rfl
+        fun x hx => WellTyped.vaList_mem h.2 hx⟩
+  | .goto _, _ | .break, _ | .continue, _ | .null, _ | .vlaFree _, _ | .vmDecl _, _ | .vmStatic .., _
+  | .pragma _, _ => rfl
+
+theorem vaStmtList_fold {cs : Array Composite} : ∀ ss : List Stmt, (Slice.vaStmtList cs ss).rejections.isEmpty = true →
+    (Slice.Stmt.listFoldFull (Slice.checkVaFull cs) ss).rejections.isEmpty = true
+  | [], _ => rfl
+  | s :: ss, h => by
+    simp only [Slice.vaStmtList, rej_append, isEmpty_append] at h
+    simp only [Slice.Stmt.listFoldFull, rej_append, isEmpty_append]
+    exact ⟨vaStmt_fold s h.1, vaStmtList_fold ss h.2⟩
+end
+
 theorem init_zero (hO : Objs X ret mr) {v : LocalVar} (hv : v ∈ X.vars) :
     Typed.initStep X v.type (.zero #[]) true false true = true := by
   obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 (hO.size v hv)
@@ -174,8 +303,10 @@ mutual
 theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X → Γ.ret = ret →
     StmtWT Γ s → (Slice.checkStmt X.P.enums loc s true mr).rejections.isEmpty = true →
     (Slice.compStmt X.P.composites X.P.enums X.P.functions X.vars loc' s true).rejections.isEmpty = true →
-    (∀ x ∈ C.stmtRefs s, x ∈ C.usedSyms X.P) → Typed.stmt X ret s true false true = true
-  | .expr e, Γ, _, _, hS, hR, hw, hc, hm, hr => by
+    (∀ x ∈ C.stmtRefs s, x ∈ C.usedSyms X.P) →
+    (Slice.Stmt.foldFull (Slice.checkVaFull X.P.composites) s).rejections.isEmpty = true →
+    Typed.stmt X ret s true false true = true
+  | .expr e, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     rw [Slice.checkStmt] at hc
     rw [Slice.compStmt] at hm
     rw [Typed.stmt]
@@ -200,7 +331,8 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
           rw [Slice.compStmts] at hm
           rw [Typed.stmts, hse, Bool.true_and]
           exact stmtList_of hO ss (Γ := Γ.enterStmtExpr #[] ⟨ss⟩) (hS.mod rfl rfl rfl) hR (VerifiedCC.Proof.view_wt he hv)
-            hc hm fun x h => hr x (by simpa [C.stmtRefs, C.stmtArrRefs, VerifiedCC.Proof.view_refs hv] using h)
+            hc hm (fun x h => hr x (by simpa [C.stmtRefs, C.stmtArrRefs, VerifiedCC.Proof.view_refs hv] using h))
+            (vaStmtList_fold ss (view_va hv hva))
         · next hn => rw [hv] at hn; cases hn
       · next hn => rw [hv] at hn; cases hn
     · next hv =>
@@ -209,8 +341,8 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
       · split at hm
         · next body hv' => rw [hv] at hv'; cases hv'
         · simp only [rej_append, isEmpty_append] at hc
-          exact res_disc hS e he ⟨⟨_, hc.2⟩, hm, hr⟩ (discarded_rvalue hc.1)
-  | .init x steps, _, loc, loc', hS, _, hw, hc, hm, hr => by
+          exact res_disc hS e he ⟨⟨_, hc.2⟩, hm, hr, ⟨true, hva⟩⟩ (discarded_rvalue hc.1)
+  | .init x steps, _, loc, loc', hS, _, hw, hc, hm, hr, hva => by
     cases hw
     case init v hv hn _ _ hst =>
       subst hn
@@ -226,6 +358,10 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
       have hcs := (foldl_empty (fun acc st => acc ++ Slice.checkInitStep X.P.enums loc st true)
         (fun st => (Slice.checkInitStep X.P.enums loc st true).rejections)
         (fun _ _ => rej_append _ _) _ _ hc).2
+      simp only [Slice.Stmt.foldFull] at hva
+      rw [← Array.foldl_toList] at hva
+      have hvs := (foldl_empty _ (fun st => (stepVa X.P.composites st).rejections)
+        (fun _ st => by cases st <;> exact rej_append _ _) _ _ hva).2
       vo_simp [Typed.stmt, Typed.Ctx.varTy, hfind, Option.map_some, List.all_eq_true]
       intro st hst'
       unfold C.initPre at hst'
@@ -236,54 +372,58 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
       · refine initStep_of hS hO.target (hO.good v hv) (by
           by_cases hsc : ScalV v.type
           · exact .inr hsc
-          · exact .inl ((hO.obj v hv).strict (hO.nonvol v hv) hsc)) (hst st h) (hcs st h) (hms st h) ?_
+          · exact .inl ((hO.obj v hv).strict (hO.nonvol v hv) hsc)) (hst st h) (hcs st h) (hms st h) (hvs st h) ?_
         intro s hs
         have harr : C.stepArrRefs steps = C.stepListRefs steps.toList := by cases steps; rfl
         exact hr s (by simp only [C.stmtRefs, harr]; exact stepListRefs_mem h s hs)
-  | .block xs ⟨ss⟩, Γ, _, _, hS, hR, hw, hc, hm, hr => by
+  | .block xs ⟨ss⟩, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     simp only [Slice.checkStmt, Slice.checkStmts] at hc
     simp only [Slice.compStmt, Slice.compStmts] at hm
     simp only [C.stmtRefs, C.stmtArrRefs] at hr
     cases hw with
     | block hb h =>
       vo_simp [Typed.stmt, Typed.stmts, Bool.and_eq_true, List.all_eq_true]
-      refine ⟨fun x hx => ?_, (stmtList_of hO ss (Γ := Γ.enterBlock xs) (hS.mod rfl rfl rfl) hR h hc hm hr :)⟩
+      refine ⟨fun x hx => ?_, (stmtList_of hO ss (Γ := Γ.enterBlock xs) (hS.mod rfl rfl rfl) hR h hc hm hr
+        (by simpa [Slice.Stmt.foldFull, Slice.Stmt.arrFoldFull] using hva) :)⟩
       obtain ⟨-, v, hv, hn, -⟩ := (hb.2 x hx)
       rw [hS.vars] at hv
       simp only [Typed.Ctx.varTy, Option.isSome_map, List.find?_isSome]
       exact ⟨v, hv, by simp [hn]⟩
-  | .ite c t e, Γ, _, _, hS, hR, hw, hc, hm, hr => by
+  | .ite c t e, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
     simp only [Slice.compStmt, rej_append, isEmpty_append] at hm
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw with
     | ite hcd hc' ht he =>
-      have := cond_of  hS hcd hc' ⟨⟨_, hc.1.1⟩, hm.1.1, fun s h => hr s (.inl (.inl h))⟩
+      simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append] at hva
+      have := cond_of  hS hcd hc' ⟨⟨_, hc.1.1⟩, hm.1.1, fun s h => hr s (.inl (.inl h)), ⟨false, hva.1.1⟩⟩
       simp only [Bool.and_eq_true] at this
       vo_simp [Typed.stmt, Bool.and_eq_true]
-      exact ⟨⟨this, (stmt_of hO t hS hR ht hc.1.2 hm.1.2 fun s h => hr s (.inl (.inr h)) :)⟩,
-        (stmt_of hO e hS hR he hc.2 hm.2 fun s h => hr s (.inr h) :)⟩
-  | .while c b, Γ, _, _, hS, hR, hw, hc, hm, hr => by
+      exact ⟨⟨this, (stmt_of hO t hS hR ht hc.1.2 hm.1.2 (fun s h => hr s (.inl (.inr h))) hva.1.2 :)⟩,
+        (stmt_of hO e hS hR he hc.2 hm.2 (fun s h => hr s (.inr h)) hva.2 :)⟩
+  | .while c b, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
     simp only [Slice.compStmt, rej_append, isEmpty_append] at hm
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw with
     | «while» hcd hc' hb =>
-      have := cond_of  hS hcd hc' ⟨⟨_, hc.1⟩, hm.1, fun s h => hr s (.inl h)⟩
+      simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append] at hva
+      have := cond_of  hS hcd hc' ⟨⟨_, hc.1⟩, hm.1, fun s h => hr s (.inl h), ⟨false, hva.1⟩⟩
       simp only [Bool.and_eq_true] at this
       vo_simp [Typed.stmt, Bool.and_eq_true]
-      exact ⟨this, (stmt_of hO b (Γ := Γ.enterLoop) (hS.mod rfl rfl rfl) hR hb hc.2 hm.2 fun s h => hr s (.inr h) :)⟩
-  | .doWhile b c, Γ, _, _, hS, hR, hw, hc, hm, hr => by
+      exact ⟨this, (stmt_of hO b (Γ := Γ.enterLoop) (hS.mod rfl rfl rfl) hR hb hc.2 hm.2 (fun s h => hr s (.inr h)) hva.2 :)⟩
+  | .doWhile b c, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
     simp only [Slice.compStmt, rej_append, isEmpty_append] at hm
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw with
     | doWhile hcd hc' hb =>
-      have := cond_of  hS hcd hc' ⟨⟨_, hc.2⟩, hm.2, fun s h => hr s (.inr h)⟩
+      simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append] at hva
+      have := cond_of  hS hcd hc' ⟨⟨_, hc.2⟩, hm.2, fun s h => hr s (.inr h), ⟨false, hva.2⟩⟩
       simp only [Bool.and_eq_true] at this
       vo_simp [Typed.stmt, Bool.and_eq_true]
-      exact ⟨this, (stmt_of hO b (Γ := Γ.enterLoop) (hS.mod rfl rfl rfl) hR hb hc.1 hm.1 fun s h => hr s (.inl h) :)⟩
-  | .for c st b _, Γ, _, _, hS, hR, hw, hc, hm, hr => by
+      exact ⟨this, (stmt_of hO b (Γ := Γ.enterLoop) (hS.mod rfl rfl rfl) hR hb hc.1 hm.1 (fun s h => hr s (.inl h)) hva.1 :)⟩
+  | .for c st b _, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     rw [Slice.checkStmt.eq_def] at hc
     simp only [rej_append, isEmpty_append] at hc
     rw [Slice.compStmt.eq_def] at hm
@@ -293,27 +433,30 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
     | «for» hcd hc' hst hb =>
       rw [Typed.stmt.eq_def]
       simp only [Bool.and_eq_true]
-      refine ⟨⟨?_, ?_⟩, (stmt_of hO b (Γ := Γ.enterLoop) (hS.mod rfl rfl rfl) hR hb hc.2 hm.2 fun s h => hr s (.inr h) :)⟩
+      simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append] at hva
+      refine ⟨⟨?_, ?_⟩, (stmt_of hO b (Γ := Γ.enterLoop) (hS.mod rfl rfl rfl) hR hb hc.2 hm.2
+        (fun s h => hr s (.inr h)) hva.2 :)⟩
       · cases c with
         | none => rfl
         | some c =>
           have := cond_of  hS (hcd c rfl) (hc' c rfl)
-            ⟨⟨_, hc.1.1⟩, hm.1.1, fun s h => hr s (.inl (.inl (by simpa [C.optRefs] using h)))⟩
+            ⟨⟨_, hc.1.1⟩, hm.1.1, fun s h => hr s (.inl (.inl (by simpa [C.optRefs] using h))), ⟨false, hva.1.1⟩⟩
           simpa only [Bool.and_eq_true] using this
       · cases st with
         | none => rfl
         | some e =>
           simp only [rej_append, isEmpty_append] at hc
           exact res_disc hS e (hst e rfl)
-            ⟨⟨_, hc.1.2.2⟩, hm.1.2, fun s h => hr s (.inl (.inr (by simpa [C.optRefs] using h)))⟩
+            ⟨⟨_, hc.1.2.2⟩, hm.1.2, fun s h => hr s (.inl (.inr (by simpa [C.optRefs] using h))), ⟨false, hva.1.2⟩⟩
             (discarded_rvalue hc.1.2.1)
-  | .switch e b, Γ, _, _, hS, hR, hw, hc, hm, hr => by
+  | .switch e b, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     simp only [Slice.checkStmt, rej_append, isEmpty_append] at hc
     simp only [Slice.compStmt, rej_append, isEmpty_append] at hm
     simp only [C.stmtRefs, List.mem_append] at hr
     cases hw
     case switch k hcat hk he _ hb =>
-      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨⟨_, hc.1.1⟩, hm.1, fun s h => hr s (.inl h)⟩).1 hcat
+      simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append] at hva
+      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨⟨_, hc.1.1⟩, hm.1, fun s h => hr s (.inl h), ⟨false, hva.1⟩⟩).1 hcat
       have hty : e.ty.ty = .int k := by
         cases h : e.ty.ty <;> rw [h] at hk <;> simp only [switchKindOf, reduceCtorEq] at hk
         split at hk
@@ -324,7 +467,8 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
       have hcs := cases_of b hb rfl
       vo_simp [Typed.stmt, Bool.and_eq_true, List.all_eq_true]
       refine ⟨⟨⟨hex, isIntTy_of_slice hsl⟩,
-        (stmt_of hO b (Γ := Γ.enterSwitch k) (hS.mod rfl rfl rfl) hR hb hc.1.2 hm.2 fun s h => hr s (.inr h) :)⟩, fun r hr' => ?_⟩
+        (stmt_of hO b (Γ := Γ.enterSwitch k) (hS.mod rfl rfl rfl) hR hb hc.1.2 hm.2 (fun s h => hr s (.inr h)) hva.2 :)⟩,
+        fun r hr' => ?_⟩
       have hT : (Γ.enterSwitch k).target = Target.x86_64_linux := hS.target
       obtain ⟨h1, h2⟩ := hcs r hr'
       rw [hT] at h1 h2
@@ -332,25 +476,25 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
       have c2 := constOk_of hsl h2
       simp only [Bool.and_eq_true] at c1 c2
       exact ⟨c1.2, c2.2⟩
-  | .case _ _ b, _, _, _, hS, hR, hw, hc, hm, hr => by
+  | .case _ _ b, _, _, _, hS, hR, hw, hc, hm, hr, hva => by
     simp only [Slice.checkStmt] at hc
     simp only [Slice.compStmt] at hm
     simp only [C.stmtRefs] at hr
     cases hw with
-    | case _ _ _ _ hb => vo_simp [Typed.stmt]; exact (stmt_of hO b hS hR hb hc hm hr :)
-  | .default b, _, _, _, hS, hR, hw, hc, hm, hr => by
+    | case _ _ _ _ hb => vo_simp [Typed.stmt]; exact (stmt_of hO b hS hR hb hc hm hr (by simpa [Slice.Stmt.foldFull] using hva) :)
+  | .default b, _, _, _, hS, hR, hw, hc, hm, hr, hva => by
     simp only [Slice.checkStmt] at hc
     simp only [Slice.compStmt] at hm
     simp only [C.stmtRefs] at hr
     cases hw with
-    | default _ hb => vo_simp [Typed.stmt]; exact (stmt_of hO b hS hR hb hc hm hr :)
-  | .label _ b, _, _, _, hS, hR, hw, hc, hm, hr => by
+    | default _ hb => vo_simp [Typed.stmt]; exact (stmt_of hO b hS hR hb hc hm hr (by simpa [Slice.Stmt.foldFull] using hva) :)
+  | .label _ b, _, _, _, hS, hR, hw, hc, hm, hr, hva => by
     simp only [Slice.checkStmt] at hc
     simp only [Slice.compStmt] at hm
     simp only [C.stmtRefs] at hr
     cases hw with
-    | label hb => vo_simp [Typed.stmt]; exact (stmt_of hO b hS hR hb hc hm hr :)
-  | .ret (some e), Γ, _, _, hS, hR, hw, hc, hm, hr => by
+    | label hb => vo_simp [Typed.stmt]; exact (stmt_of hO b hS hR hb hc hm hr (by simpa [Slice.Stmt.foldFull] using hva) :)
+  | .ret (some e), Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     rw [Slice.checkStmt] at hc
     split at hc
     · -- `return x;` of a structure returned in memory (`Typed.retMem`).
@@ -368,7 +512,7 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
       intro h; have := hc.1; rw [h] at this; simp [reject_ne] at this
     cases hw with
     | retSome hcat hte _ _ he =>
-      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨⟨_, hc.2⟩, hm, hr⟩).1 hcat
+      obtain ⟨hex, hvv⟩ := (res_expr hS e he ⟨⟨_, hc.2⟩, hm, hr, ⟨false, hva⟩⟩).1 hcat
       rw [hR] at hte
       cases hmr : mr
       case true =>
@@ -388,7 +532,7 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
         simp only [Typed.sameVal, hsm.1, hsm.2.1, beq_self_eq_true, Bool.and_self, hex, hrs, Bool.true_or]
       · rw [(void_quals h).2] at hte
         exact absurd (erase_eq_void hte) hne
-  | .ret none, Γ, _, _, _, hR, hw, _, _, _ => by
+  | .ret none, Γ, _, _, _, hR, hw, _, _, _, _ => by
     cases hw with
     | retNone hv _ =>
       rw [hR] at hv
@@ -399,14 +543,14 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
       rcases hO.ret hmr with h | h
       · exact absurd hv h.not_void
       · rw [Typed.stmt]; exact h
-  | .null, _, _, _, _, _, _, _, _, _ | .break, _, _, _, _, _, _, _, _, _
-  | .continue, _, _, _, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _, _, _, _ => by simp [Typed.stmt]
-  | .vlaBound .., _, _, _, _, _, _, hc, _, _ | .vlaAlloc .., _, _, _, _, _, _, hc, _, _
-  | .vlaFree _, _, _, _, _, _, _, hc, _, _
-  | .vmDecl _, _, _, _, _, _, _, hc, _, _ | .vmStatic .., _, _, _, _, _, _, hc, _, _
-  | .asm .., _, _, _, _, _, _, hc, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _ | .computedGoto _, _, _, _, _, _, _, hc, _, _ => by
+  | .null, _, _, _, _, _, _, _, _, _, _ | .break, _, _, _, _, _, _, _, _, _, _
+  | .continue, _, _, _, _, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _, _, _, _, _ => by simp [Typed.stmt]
+  | .vlaBound .., _, _, _, _, _, _, hc, _, _, _ | .vlaAlloc .., _, _, _, _, _, _, hc, _, _, _
+  | .vlaFree _, _, _, _, _, _, _, hc, _, _, _
+  | .vmDecl _, _, _, _, _, _, _, hc, _, _, _ | .vmStatic .., _, _, _, _, _, _, hc, _, _, _
+  | .asm .., _, _, _, _, _, _, hc, _, _, _ | .pragma _, _, _, _, _, _, _, hc, _, _, _ | .computedGoto _, _, _, _, _, _, _, hc, _, _, _ => by
     simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne] at hc
-  | .vlaExit .., _, _, _, _, _, _, hc, _, _ => by
+  | .vlaExit .., _, _, _, _, _, _, hc, _, _, _ => by
     rw [VerifiedCC.Proof.Lower.SliceCheck.vlaExit_ne] at hc
     cases hc
   termination_by s => sizeOf s
@@ -421,17 +565,20 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
 theorem stmtList_of (hO : Objs X ret mr) : ∀ (ss : List Stmt) {Γ : Env} {loc loc' : SrcPos}, Setting Γ X →
     Γ.ret = ret → StmtsWT Γ ss → (Slice.checkStmtList X.P.enums loc ss true mr).rejections.isEmpty = true →
     (Slice.compStmtList X.P.composites X.P.enums X.P.functions X.vars loc' ss true).rejections.isEmpty = true →
-    (∀ x ∈ C.stmtListRefs ss, x ∈ C.usedSyms X.P) → Typed.stmtList X ret ss true false true = true
-  | [], _, _, _, _, _, _, _, _, _ => by rw [Typed.stmtList]
-  | s :: ss, Γ, _, _, hS, hR, hw, hc, hm, hr => by
+    (∀ x ∈ C.stmtListRefs ss, x ∈ C.usedSyms X.P) →
+    (Slice.Stmt.listFoldFull (Slice.checkVaFull X.P.composites) ss).rejections.isEmpty = true →
+    Typed.stmtList X ret ss true false true = true
+  | [], _, _, _, _, _, _, _, _, _, _ => by rw [Typed.stmtList]
+  | s :: ss, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     simp only [Slice.checkStmtList, rej_append, isEmpty_append] at hc
     simp only [Slice.compStmtList, rej_append, isEmpty_append] at hm
     simp only [C.stmtListRefs, List.mem_append] at hr
     cases hw
     case cons h1 h2 =>
       vo_simp [Typed.stmtList, Bool.and_eq_true]
-      exact ⟨(stmt_of hO s hS hR h1 hc.1 hm.1 fun x h => hr x (.inl h) :),
-        (stmtList_of hO ss (Γ := Γ.after s) (hS.mod rfl rfl rfl) hR h2 hc.2 hm.2 fun x h => hr x (.inr h) :)⟩
+      simp only [Slice.Stmt.listFoldFull, rej_append, isEmpty_append] at hva
+      exact ⟨(stmt_of hO s hS hR h1 hc.1 hm.1 (fun x h => hr x (.inl h)) hva.1 :),
+        (stmtList_of hO ss (Γ := Γ.after s) (hS.mod rfl rfl rfl) hR h2 hc.2 hm.2 (fun x h => hr x (.inr h)) hva.2 :)⟩
     all_goals simp [Slice.checkStmt, reject_ne, VerifiedCC.Proof.Lower.SliceCheck.reject_append_ne', rej_append, Slice.reject] at hc
   termination_by ss => sizeOf ss
 end

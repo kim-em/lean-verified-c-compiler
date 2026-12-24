@@ -598,7 +598,9 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       refine ⟨Bool.or_eq_true_iff.2 (.inr ?_), variadicProto_of_checkFunction hb hcf₀⟩
       simp only [Typed.defRetMemOk, Bool.and_eq_true, List.all_eq_true, hr, hp, hv, Bool.not_false]
       exact ⟨⟨⟨trivial, trivial⟩, trivial⟩, fun q hq => hdpar q hq⟩
-  · exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs
+  · have hva := Lower.SliceCheck.check_vaUsesAt (fl := true) hs hf (by simp [hb])
+    simp only [Slice.checkVaUses, hb] at hva
+    exact stmt_of hO b.body hS rfl hFW.body hst hcs hrefs (isEmpty_append.1 (rej_append _ _ ▸ hva)).1
   · exact scoped_of b.body hFW.body ⟨fun n h => (by cases h), (by simp [Env.ofFunction, hinl])⟩
       (fun x hx => hx) hst
   · exact jumps_of b.body hFW.body

@@ -153,6 +153,17 @@ theorem check_functionAt' {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty 
   simp only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] at h₁
   exact ⟨h₁.1.1, h₁.1.2⟩
 
+/-- `checkVaUses` of a definition, at the flag `fl` of the floats slice. -/
+theorem check_vaUsesAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
+    (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) : (checkVaUses p f).rejections.isEmpty = true := by
+  simp only [checkAt, defsCheck, rej_append, isEmpty_append] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨-, ⟨-, hfs⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h
+  have h₁ := (foldl_empty _ (fun f => if f.body.isSome || f.definition != .none then
+    (checkFunction p.enums f fl (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f).rejections else #[])
+    (fun acc f => by split <;> simp [rej_append]) _ _ hfs).2 f hf
+  simp only [hb, Bool.true_or, ite_true, rej_append, isEmpty_append] at h₁
+  exact h₁.2
+
 /-- `check_function` at the flag `fl` of the floats slice. -/
 theorem check_functionAt {fl : Bool} {p : Program} (h : (checkAt fl p).isEmpty = true) {f : FunctionDecl}
     (hf : f ∈ p.functions.toList) (hb : f.body.isSome = true) :

@@ -303,6 +303,16 @@ def volOk : Sty → LoadKind → Bool
   | _, .entry => false
   | _, _ => true
 
+/-- A `va_arg` type the lowering reads with one `vaArg`: a promoted
+type of one eightbyte (`int`, `long`, `long long`, their unsigned types,
+a pointer) or `double`, whose C chunk is the IR type's (`aChunk`); not
+`_Bool`, `char`, `short` or `float`, which no argument has after the
+default argument promotions and whose chunks differ. -/
+def vaArgTyOk : CType → Bool
+  | .int .int | .int .uint | .int .long | .int .ulong | .int .llong | .int .ullong | .pointer _
+  | .float .double => true
+  | _ => false
+
 /-- The read `x := *a`, read as `k`: `vload` through a volatile lvalue
 (`vol`; `C.VolStep.load`), else `load`. -/
 def ldInstr {t : Sty} (x : Temp t) (a : Expr .ptr) (al : Nat) (k : LoadKind) (vol : Bool) : Instr :=
@@ -955,6 +965,19 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let p ← asTy .ptr (← needVal (← rvalue X e fl))
     emitI (.vaEnd p)
     pure none
+  | .vaArg e, fl => do
+    -- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
+    -- `vaArgSseOvf`): the pointer `ap` elaborates to, then a `vaArg` at
+    -- `T`'s IR type, for a promoted `T` of one eightbyte or `double`
+    -- (`vaArgTyOk`); `fn` for a pointer to a function type,
+    -- read at C's chunk of one (`C.Chunk.fnPtr`).
+    let t ← styOf X.T ty fl
+    if vaArgTyOk ty.ty then
+      let p ← asTy .ptr (← needVal (← rvalue X e fl))
+      let x ← fresh t
+      emitI (.vaArg x p (isFnPtr ty.ty))
+      pure (some ⟨t, .temp x⟩)
+    else fail "a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double"
   | .builtin b ⟨[e]⟩ _ _, fl => do
     -- A byte swap or bit count (`Red.builtin`, `C.bitBuiltin`): one `set`
     -- of its tree (`BitOps.bitExpr?`).
@@ -1009,7 +1032,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .deref .., _ => fail "a dereference used as a value"
   | .floatConst _, false | .complexConst .., _ | .stringLit _, _ | .vlaSizeof .., _ | .vmPtrAdd .., _
   | .vmPtrDiff .., _ | .vlaBoundExpr .., _ | .vmPtrCompoundAssign .., _ | .vmPtrIncDec .., _ | .member _ _ _, _ | .bitField _ _ _, _ | .complexPart .., _ | .intPtrAddAssign .., _
-  | .builtin .., _ | .vaArg _, _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
+  | .builtin .., _ | .compoundLit _ _, _ | .stmtExpr _ _ _, _ | .atomicLoad .., _
   | .atomicStore .., _ | .atomicExchange .., _ | .atomicRMW .., _ | .atomicCompareExchange .., _
   | .atomicFence _, _ | .atomicSignalFence _, _ | .labelAddr .., _ =>
     fail "an expression outside the lowering's scope"

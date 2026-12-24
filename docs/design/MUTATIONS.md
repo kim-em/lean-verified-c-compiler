@@ -3952,6 +3952,9 @@ reject them).
 | `va-arg-ovf-commit` | C/Expr | Red.vaArgOvf: a read through an ambiguous overflow_arg_area does not commit it | C/SemTestsVarargs `va_arg_ovf_commits` | not measured |
 | `va-arg-env-cursor` | C/Expr | Red.vaArgReg: an environment's register read needs a resolvable `overflow_arg_area` | C/SemTestsVarargs `va_arg_env_no_cursor` | not measured |
 | `va-ovf-addr-round` | C/Varargs | vaOvfOff: a placed overflow area's offset is rounded, not its address | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
+| `va-ovf-next-end` | C/Varargs | VaOvfNext.inBlock: a cursor one past the overflow area's end is not a pointer into it | C/SemTestsVarargs `va_arg_overflow_int128` | not measured |
+| `va-ovf-next-past-ptr` | C/Varargs | VaOvfNext.past: a cursor past the area's end stays a pointer into it | C/SemTestsVarargs `va_arg_ovf_past_end` | not measured |
+| `va-ovf-next-past-addr` | C/Varargs | VaOvfNext.past: the address-only cursor is the offset, not the area's address plus it | C/SemTestsVarargs `va_arg_ovf_past_end` | not measured |
 | `va-ovf-addr-placed` | C/Expr | Red.vaArgOvf: a 16-byte read needs an area aligned to 16, even a placed one | C/SemTestsVarargs `va_arg_env_ovf_rounds` | not measured |
 | `va-callout-bind` | C/Step | VaCallOut: no placement of the named parameters asked | C/SemTestsVarargs `vaCallOut_binds` | not measured |
 | `va-init-live` | C/Program | InitMem: a va_list may be initialised at startup | C/SemTestsVarargs `init_no_va` | not measured |
@@ -8946,6 +8949,34 @@ first; these mutate the record routes. Registered and run once on the PR.
 | `drv-flex-check-source` | Driver/AstRecord | AstRecord.checkSource: the AST record's trailing-array level need not be the object's unit record's | tests/lean/DriverTests `flex_record_levels` | not measured |
 | `drv-flex-profile-missing` | Driver/AstRecord | AstRecord.profileJson: the profile has no trailing-array member, so a record's profile, which has one, is no profile profileOf? reads | tests/lean/DriverTests `flex_profile_record` | not measured |
 | `drv-flex-replay-level` | Driver/CUnit | CUnit.replayDriverOptions: a separately compiled unit is replayed at level 0, not at its unit record's level | tests/lean/DriverTests `unit_records` | not measured |
+
+## The intake's `va_arg` (varargs-defs PR 2)
+
+The checks `Slice.checkVaUses` runs on each `va_arg` (`Slice.vaArgAt`:
+the operand, `vaArgOperandOk`; the type, `vaArgTyMsg?`; and the
+decision-72 refusals of a type naming a structure or union,
+`CType.namesComp`, `slice.va-arg-comp`, and of a list another function
+could write, `Expr.vaObj?` and `Stmt.vaEsc`, `slice.va-arg-list`) and
+`Typed`'s `vaArg` arms.
+Registered and run once on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `va-arg-float-in` | Slice | vaArgTyMsg?: a va_arg of float is in the slice | LowerTests `va_arg_ty_msgs` | not measured |
+| `va-arg-short-in` | Slice | vaArgTyMsg?: a va_arg of short is in the slice | LowerTests `va_arg_ty_msgs` | not measured |
+| `va-arg-names-ptr` | Slice | CType.namesComp: a pointer to a structure names none | LowerTests `va_arg_names_comp` | not measured |
+| `va-arg-names-fn` | Slice | CType.namesComp: a function type's parameters name none | LowerTests `va_arg_names_comp` | not measured |
+| `va-arg-comp-unchecked` | Slice | vaArgAt: a va_arg type naming a structure or union is not refused | LowerTests `va_arg_at` | not measured |
+| `va-arg-operand-volatile` | Slice | vaArgOperandOk: a pointer to a volatile va_list structure is in the slice | LowerTests `va_arg_at` | not measured |
+| `va-arg-operand-any` | Slice | vaArgOperandOk: any pointer is a va_list operand | LowerTests `va_arg_at` | not measured |
+| `va-arg-unchecked` | Slice | vaExpr: va_arg's checks are not run | LowerTests `va_arg_at` | not measured |
+| `va-arg-typed-ty` | Typed | node': a va_arg of any integer type of the slice is typed | LowerTests `va_arg_typed` | not measured |
+| `va-arg-typed-float` | Typed | nodeF: a va_arg of float is typed | LowerTests `va_arg_typed` | not measured |
+| `va-arg-operand-unchecked` | Slice | checkNode: va_arg's operand is not checked as an expression | LowerTests `va_arg_operand_checked` | not measured |
+| `va-arg-scoped` | Scoped | scN: the operand of a va_arg is not scoped | ScopeTests `scN_vaArg` | not measured |
+| `va-arg-list-escape` | Slice | Expr.vaEsc: a va_list named outside va_start, va_end and va_arg does not escape | LowerTests `va_arg_list_esc` | not measured |
+| `va-arg-list-operand` | Slice | vaArgAt: va_arg through any pointer to a va_list structure, not only an automatic list named directly | LowerTests `va_arg_at` | not measured |
+| `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |
 
 ## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
 

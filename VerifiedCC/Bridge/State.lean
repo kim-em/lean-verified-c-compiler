@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Bridge.Instr
+import VerifiedCC.Bridge.VaArgSim
 import VerifiedCC.IR.Cfg.Lts
 
 /-!
@@ -287,13 +287,21 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
       Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
     fun hex => ⟨(.wrong, log ++ []), Sem.Star.single (l := none) ⟨Step.opUB (R := instrSem) hi hv hex (hI.not_exposeFails _ _), rfl⟩,
       Or.inl trivial⟩
+  have placed : ∀ {M}, i.isVaArg = true → C.Mem.RevealMore m M →
+      (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i M ρ' m') →
+      Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
+    fun hva hrm hno => ⟨(.wrong, log ++ []),
+      Sem.Star.single (l := none) ⟨Step.vaArgPlacedUB (R := instrSem) hva hrm hno, rfl⟩, Or.inl trivial⟩
   cases hstep with
   | instr hf =>
     rename_i temps f'
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hVs ha.vaTgts hat hs₁
+      rcases instr_sim_va hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hVs ha.vaTgts hat hs₁ with
+        ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ | ⟨hva, M, hrm, hno⟩
+      rotate_left
+      · exact .inl (placed hva hrm hno)
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
@@ -303,8 +311,10 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      obtain ⟨_, _, _, _, heq, _⟩ := instr_sim hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hVs ha.vaTgts hat hs₁
-      rw [hf] at heq; cases heq
+      rcases instr_sim_va hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hVs ha.vaTgts hat hs₁ with
+        ⟨_, _, _, _, heq, _⟩ | ⟨hva, M, hrm, hno⟩
+      · rw [hf] at heq; cases heq
+      · exact .inl (placed hva hrm hno)
     · exact .inl (bad hex)
   | call => simp [isCall] at hi
   | callWrong => simp [isCall] at hi

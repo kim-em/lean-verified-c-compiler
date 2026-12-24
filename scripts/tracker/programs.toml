@@ -784,6 +784,16 @@ root = "scripts/tracker/classics"
 srcs = ["vsum.c"]
 link = true
 run = true
+
+[[program]]
+name = "vcopy"
+title = "A log line printed twice through a copied argument list (va_copy)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["vcopy.c"]
+link = true
+run = true
 witness = "varargs-defs"
 
 [[program]]

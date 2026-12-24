@@ -338,9 +338,15 @@ that only occupies storage), `volatile` floating types (#1004) and the
 floating builtins stay refused, and of the trailing arguments of a
 variadic call only a `double` one is in, since #868, a `float` one
 reaching the call promoted to it (an automatic initialisation through an
-array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), `va_arg` and `va_copy` in the intake
+array of arrays is refused for every element type, `Slice.rowsOnPath`), docs/TRUST.md, *The floats slice's flag*), `va_copy`, and `va_arg` beyond the operands and types PR 2 admits, in the intake
 (the semantics has their rules: *Variadic functions*; variadic
-definitions are in the slice since varargs-defs PR 1a, `va_start` and
+definitions are in the slice since varargs-defs PR 1a, `va_arg` since PR 2
+through a pointer to a `va_list` structure neither const nor volatile, at
+`int`, `long`, `long long`, their unsigned types, a pointer and `double`,
+naming no structure or union, on the decay of an automatic `va_list`
+object of the function, named directly and used only as the operand of
+`va_start`, `va_end` and `va_arg` (`Slice.checkVaUses`, `slice.expr`,
+`slice.va-arg-comp`, `slice.va-arg-list`), `va_start` and
 `va_end` since PR 1b, each, in the elaborated tree, the whole
 expression of an expression statement, not inside a statement
 expression or compound literal, with an operand that is the decay of an automatic `va_list` object of the function, named directly
@@ -710,9 +716,9 @@ rule*), apart from the character read below:
     environment's argument area (`VaEnvArea`) is checked for its owner
     only, with no slot record, so a character `T` read there of an
     indeterminate byte stays indeterminate, an approximation of
-    7.16.1.1p2 recorded with the foreign varargs follow-up; `va_arg`
-    itself is outside the slice (`slice.expr`, which refuses the varargs
-    builtins, also in a function that is passed a `va_list`, 7.16p3);
+    7.16.1.1p2 recorded with the foreign varargs follow-up; the slice
+    admits `va_arg` at no character type (since varargs-defs PR 2 it reads
+    the promoted types and `double` only, `Slice.vaArgTyMsg?`, `slice.expr`);
   * a character member of an aggregate value (`f().c`, `(0, s).c`):
     the member is a value (6.5.2.3p3), of a temporary object only when
     the aggregate has an array member (6.2.4p8); `Red.memberVal` decodes the member's bytes from the aggregate value
@@ -7450,7 +7456,21 @@ activation has none.
   `reg_save_area + fp_offset` and adds 16 to `fp_offset`; otherwise it
   reads at `overflow_arg_area` and moves it past 8 bytes (`va_arg_double_last_reg`; an
   environment-owned area is read without the record's checks,
-  `va_arg_double_env_area`, `va_arg_double_env_no_reg`). The SSE rules
+  `va_arg_double_env_area`, `va_arg_double_env_no_reg`). The moved
+  `overflow_arg_area` is the address past the argument's eightbytes, as
+  the machine computes it (`VaOvfNext`): a pointer into the area's block
+  while it is in the block or one past its end, as every area a call
+  lays out keeps it, and otherwise the address alone (the block's
+  address, revealed without exposing it, `Mem.Reveal`, plus the offset),
+  as when the program points `overflow_arg_area` at an `int` in the last
+  four bytes of a block (a 12-byte block at `0x1000`, an `int` at offset
+  8: the cursor is `0x1010`, `va_arg_ovf_past_end`). *An extension
+  (7.16p3, 6.5.6p8):* C17 leaves the list's members unspecified and
+  makes no such list valid; here its bits are the machine's, read,
+  copied and compared exactly as the machine does, and the address-only
+  cursor designates no object, so a later `va_arg` through it, or an
+  access, has no step (`va_arg_after_past_end_no_step`); the source's
+  own pointer arithmetic past one-past stays undefined (6.5.6p8). The SSE rules
   read the structure through `VaListGetFp`, which decodes `fp_offset`
   and the two pointers but not `gp_offset`, which they do not use, as
   GCC's expansion of a `double` read does not load it: a list whose
@@ -7677,7 +7697,77 @@ the whole `va_list` object, all 24 bytes, whichever fields its rule
 reads or writes (C17 7.16.1.1p2: `va_arg` modifies `ap`), so one whose
 list overlaps an object defined `volatile` is undefined even where the
 rule leaves those bytes alone, as an SSE `va_arg` leaves `gp_offset`
-(`RedUB.volVa`, *Volatile accesses*).
+(`RedUB.volVa`, *Volatile accesses*). A `va_arg` whose read of the
+argument, the `c.size` bytes at the chunk of `T` that the register save
+area or the overflow area gives (`VaArgLoad`), at some placement of the
+addresses the reads reveal (as `RedUB.placed`), touches an object defined
+`volatile` is undefined too (`RedUB.volVaArg`). Only byte-level
+corruption of the list reaches it: the slots a list's own `va_start` and
+`va_arg` give are no volatile objects, so a slot that touches one comes
+from bytes written into the list, which C17 gives no meaning (7.16.1.1p2
+reads the next argument). A `reg_save_area` written as `&g`, for a
+`static volatile long g`, with a `gp_offset` of 0, then
+`va_arg(ap, long)`, or an `overflow_arg_area` pointed at `g` with the
+registers used up, would read `g`
+(`va_arg_vol_arg_ub`, C/SemTestsVolCases.lean; the compiled read of a
+slot is an ordinary load, as GCC's, which the target refuses on volatile
+bytes).
+
+*(Sketch; `RedUB.vaArgBad` and `VaArgRead` are normative.)* A `va_arg`
+is undefined, too, when at some placement of the addresses its reads
+reveal (`Mem.RevealMore`, as `RedUB.placed`) the values read fail the
+checks of the rule they select: no next argument of `T` there
+(7.16.1.1p2). The reads, and so the checks, are the same at every
+placement for a list of `OrdList`'s shape whose argument slot meets
+`SlotOK` (`vaArgBad_harmless`, C/VaArgBadHarmless.lean; then `vaArgBad`
+holds only where the redex has no `Red` step). `OrdList` asks for
+integer bytes in `gp_offset` and `fp_offset`, a whole pointer into a
+block in `overflow_arg_area` and a whole pointer in `reg_save_area`.
+`SlotOK` asks that a slot whose record has an integer type hold no piece
+of a pointer to an object without an address. A list a compiled unit's
+`va_start` wrote, read by its `va_arg` while the overflow cursor stays
+within its block or one past its end (`VaOvfNext.inBlock`), copied by
+`va_copy`, or copied as bytes, reading an area a call laid out, is of
+that shape. A cursor moved beyond the block holds an address only
+(`VaOvfNext.past`), and no later `va_arg` or access steps through it.
+The reads can differ otherwise only where the program wrote pieces of a
+pointer to an object that has no address yet into the list's offsets,
+into its pointer members other than as a whole pointer, or into an
+argument's slot in the register save or overflow area: `memcpy((char *)ap[0].reg_save_area + 8, &px, 4)` then
+`va_arg(ap, unsigned)` reads the low bytes of `px`'s address, which the
+placement chooses, and is undefined if one placement makes the value
+unrepresentable as an `int`. C17 gives that storage no meaning (7.16p3:
+the list is an object of an unspecified type that only the macros
+manage; 7.16.1.1p2 reads "the actual next argument"), so for these lists
+this is no departure from C17. *Less defined than C17 (7.16.1.1p2) for a
+list the environment wrote whose overflow or register-save address
+decodes ambiguously (`Mem.IntToPtr`'s `.two`, e.g. next to a zero-size
+block): `vaArgBad` may judge a reading C steps by; kept out by*
+`slice.va-arg-list` (see [Known imprecisions](#ki-va-env-list); `Slice.vaArgListMsg`: `va_arg` reads only an
+automatic `va_list` object of its function, named directly, used
+nowhere but as the operand of `va_start`, `va_end` and `va_arg`, so
+neither its address nor its decay reaches another function;
+tests/intake/reject/va-arg-list-*.c), `slice.abi` (`va_list` parameters
+refused, tests/intake/reject/valist-param.c) and `CallInTarget` (no call
+in to a variadic definition,
+`SemTestsCallSpec.callInTarget_not_variadic`). Another function's
+`va_start` or `va_copy` is matched by a `va_end` in that function
+(7.16.1.2p2, 7.16.1.3p2), so the initialisation it gave a list ends in
+that call (the object's storage may outlive it, 6.2.4). The compiled
+function's own list is written only by that function: its declaration's
+initialiser, if any, its `va_start` and its `va_arg`. No admitted use
+lets the list's storage reach another function, so no compiled unit's
+`va_arg` reads an environment list. Without the first, a foreign `forward(va_list)` could
+`va_copy` its argument into a shared `va_list` and call a compiled
+function that reads that with `va_arg` before its `va_end`, or a
+function given `&ap` could `va_arg` through it (7.16p3 and its footnote
+let the caller go on using `ap`). For example, integer bytes `0x1010`
+as `overflow_arg_area`, with a 16-byte block at `0x1000`, a 16-byte one
+at `0x1010` and a zero-size one at `0x1010`, decode for `Red` as the
+first two (the cursor at the end of the first, as the slot record
+expects), and for `VaArgRead` also as the last two, a cursor no record
+matches. Admitting `va_list` parameters (or calls in to variadic
+definitions) must close this first.
 
 The macros' accesses to the structure are not in the footprints (C does
 not say how they are sequenced; leaving them out makes no unsequenced use
@@ -7920,8 +8010,34 @@ initialiser, GNU `return va_end(ap);` in a `void` function and a
 `_Generic` selection's chosen association, C17 6.5.1.1p3, are
 admitted); the object is otherwise used as any
 object is, so a definition can start its list, pass it on to a function
-such as `vsprintf`, end it, and read its bytes (c17-1378-1). `va_arg` and `va_copy` stay
-refused (`Slice.checkExpr`, `slice.expr`). A call in by the environment
+such as `vsprintf`, end it, and read its bytes (c17-1378-1). Since PR 2 it admits `va_arg`
+anywhere in an otherwise admitted expression (the enclosing expression's
+own checks still apply: a value-giving GNU statement expression around
+it, say, is refused), when its operand is a pointer to the `va_list`
+structure (`C.isVaListParam`) neither `const` nor `volatile`
+(`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
+object of the function, named directly, used only as the operand of
+`va_start`, `va_end` and `va_arg` (`slice.va-arg-list`, a keep-out of
+[Known imprecisions](#ki-va-env-list)), and its type is `int`, `unsigned int`, `long`,
+`unsigned long`, `long long`, `unsigned long long`, a pointer type of the
+slice or `double` (`Slice.vaArgTyMsg?`, `Typed`'s `vaArg` arms), naming
+no structure or union through pointers, arrays or function types
+(`CType.namesComp`, `slice.va-arg-comp`: the type check `VaArgOK`
+compares such a type with the argument's across units by `CompMatch`'s
+layout, the flexible-member compatibility entry of *Known
+imprecisions*); every other operand and type is refused, a completeness
+limit, with a message of its own (`float`, which arrives as `double`;
+`_Bool`, the character types and `short`, which arrive as `int`;
+`__int128`, `long double` and the complex types; structures and unions;
+any other type; the operand; and the list; tests/intake/reject/va-arg-*.c). The compiled `va_arg`
+is the psABI's algorithm (§3.5.7), as a branch-free sequence that
+stores both cursor fields (the unchanged one rewritten with its own
+bytes) and compares a `double`'s `fp_offset` with 160, where GCC
+compares it with 175. The two agree on every offset a list's layout
+produces (160 and 176 among them). The compiled code does not make the
+semantics' order and type checks, which are undefined where they
+fail. `va_copy` stays refused
+(`Slice.checkExpr`, `slice.expr`). A call in by the environment
 to a variadic definition stays its violation (`CallInTarget`). A direct call of a variadic function (`printf`,
 or a variadic function of a separately compiled foreign unit) is typed and lowered at its own
 signature, `Slice.callType` (the fixed parameters, then the promoted
@@ -8177,14 +8293,17 @@ member is no volatile candidate, `agg_vol_flex_not_ub`), and for an assignment o
 type with a known layout (`LaidOut`, as `AggNodeIn`; another stays a
 refusal, `agg_vol_unlaid_not_ub`), `RedUB.volAgg`, `agg_vol_ub`; the `va_list` structure that
 `va_start`, `va_end`, `va_copy` and `va_arg` read and write as a
-non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`),
+non-volatile `va_list` object, `RedUB.volVa`, `vaAccessed`, `va_vol_ub`,
+and the argument `va_arg` reads as a non-volatile object of its type,
+`RedUB.volVaArg`, `VaArgLoad`),
 and it is undefined, whether or not it is otherwise defined, when it
 touches an object defined `volatile` (`VolTouch`). For an `asm`
 statement's register output, see `AsmArgs`, `Step.asmVolUB` and
 `Step.asmRetVolUB` (a memory operand is accessed by the block itself). Only an access the semantics covers is so judged, each
 rule by its own check: an ordinary access (`RedUB.volObj`) when its node
 is of `RedInSlice` or it is a `nullptr_t` access; a `va_list` access
-(`volVa`) when its node is of `RedInSlice`; a bit-field access
+(`volVa`) and a `va_arg`'s argument read (`volVaArg`) when the node
+is of `RedInSlice`; a bit-field access
 (`volBitField`) when it is a `BFRedex`; a whole structure or union copy
 (`volAgg`), which no scalar chunk makes a `RedInSlice` node, when its
 type has no volatile part and, for an assignment, a known layout
@@ -18518,12 +18637,13 @@ refusal.
   pointer touches no pointee. No compiled program reaches it: the
   intake refuses a member access through a structure with a flexible
   array member (`tests/intake/reject/flexarray-compat.c`, the unit with
-  `char data[]` of such a pair, `slice.member`) and has no `va_arg`;
+  `char data[]` of such a pair, `slice.member`) and admits no `va_arg`
+  at a type naming a structure or union (`slice.va-arg-comp`);
   a unit that only passes or compares pointers to it is accepted, and
   the pair is then refused by the link check, as `C.Linked.WF` does not
   hold (DriverTests `link_compat_c17`). The layout requirement is to be
   revisited with the typed blocks and subobject provenance of the
-  redesign (decisions 51 and 52). *Less defined than C17 (6.2.7p1, 6.7.6.2p6): kept out by* `slice.member` for a member selection (tests/intake/reject/flexarray-compat.c) and by the varargs refusals for `va_arg` (7.16.1.1; `va_arg` itself by `slice.expr`, `ExprNode.forbidden?`, tests/intake/reject/va-arg.c, so the compiled units execute no `va_arg`); a unit that only passes pointers is accepted and the pair is unlinkable, which is no undefined behaviour (the link check, DriverTests `link_compat_c17`).
+  redesign (decisions 51 and 52). *Less defined than C17 (6.2.7p1, 6.7.6.2p6): kept out by* `slice.member` for a member selection (tests/intake/reject/flexarray-compat.c) and by the varargs refusal for `va_arg` at a type naming a structure or union (7.16.1.1; `slice.va-arg-comp`, `Slice.vaArgAt`, `CType.namesComp`, tests/intake/reject/va-arg-comp.c, so no `va_arg` the compiled units execute compares a structure or union with `VaArgOK`); a unit that only passes pointers is accepted and the pair is unlinkable, which is no undefined behaviour (the link check, DriverTests `link_compat_c17`).
 * More defined than C17 for members that differ only in an alignment
   specifier: `memberMatch` does not compare a member's recorded
   alignment, so `struct S { _Alignas(8) int x; long y; }` in an
@@ -19142,6 +19262,45 @@ refusal.
   interpreter soundness and adequacy results of PLAN.md, relating the
   frontend's reference interpreter to this semantics, are not proved
   yet.
+
+* <a id="ki-va-env-list"></a>**`va_arg` on a list the environment wrote can be undefined where C17
+  defines it** (ledger 214 C, Kim's choice (a): the rule stays).
+  `RedUB.vaArgBad` makes `va_arg(ap, T)` undefined when, at some
+  placement of the addresses its reads reveal (`Mem.RevealMore`), *some*
+  reading of the list fails its rule's checks (`VaArgRead`, `¬ Ck`). A
+  list written as integer bytes by the environment holds
+  `overflow_arg_area` and `reg_save_area` as integers, which
+  `Mem.IntToPtr` decodes. Where one exposed object ends at the address
+  another starts, `.two` gives one ambiguous pointer with both
+  candidates, which the register rule's check already considers. The
+  readings diverge only when a further viable pair is there, such as a
+  zero-size block at the address: `Red` then steps through one decoding
+  while `vaArgBad` fires through the other, even with no new placement.
+  That is less defined than C17 (7.16.1.1p2). `vaArgBad_harmless`
+  (C/VaArgBadHarmless.lean) proves that case (i) is never affected: a
+  list of `OrdList`'s shape (integer offsets, a whole pointer into a
+  block as `overflow_arg_area`, a whole pointer as `reg_save_area`) whose
+  slot meets `SlotOK` (no piece of a pointer to an object without an
+  address in a slot recorded at an integer type). A list a compiled
+  unit's `va_start` wrote, and a copy of one by `va_copy` or as bytes,
+  reading an area a call laid out, is such a list. Case (ii) is this one,
+  a list the environment wrote as integer bytes (a copy of such a list
+  keeps them). No compiled `va_arg` reads such a list. It is *kept out by*:
+  - `slice.abi`, which refuses `va_list` parameters
+    (tests/intake/reject/valist-param.c);
+  - `CallInTarget`, which allows no call in to a variadic definition
+    (`SemTestsCallSpec.callInTarget_not_variadic`);
+  - `slice.va-arg-list`, under which `va_arg` reads only an automatic
+    `va_list` of its own function, named directly and used only as the
+    operand of `va_start`, `va_end` and `va_arg`
+    (tests/intake/reject/va-arg-list-{shared,addr,decay}.c).
+
+  See *Variadic functions*. **Admitting `va_list` parameters requires
+  fixing this first.** So does admitting `va_arg` through `va_list *`, or
+  a shared or static list. The fix is the any-reading rule: `vaArgBad`
+  fires only when *every* reading that `Red`'s rules accept at that
+  placement fails the check. It also needs `vaArgBad_harmless` case (ii)
+  to be proved.
 
 ## Validation
 

@@ -63,7 +63,7 @@ DEMOS = {
     "isqrt-fp": ("isqrt.c", "codegen-settings"),
     "crc32-g3": ("crc32.c", "hardening-debug"),
     **{n_: (n_ + ".c", w_) for n_, w_ in (
-        ("memflip", "provenance"), ("vsum", "varargs-defs"), ("tagsort", "aggregates"),
+        ("memflip", "provenance"), ("vcopy", "varargs-defs"), ("tagsort", "aggregates"),
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("lights", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordptr", "d72-unions"),
@@ -96,11 +96,12 @@ DEMOS = {
 # and crc32-g3, which took those roles over; bytetype: a byte member read
 # through a cast, #599 C2; trace-va: a variadic definition called with
 # trailing arguments, varargs-defs PR 1a, which took trace.c's construct
-# over from the library-unit demo, vsum.c the demo now; tentative: a
+# over from the library-unit demo; tentative: a
 # single-unit tally built under -fcommon, Q7 PR 5, which accepts the
 # option; constcommon took the common demo's role over; ticks: static
 # volatile objects read and stored, c-2c's first flip, vcount.c, a
-# volatile read-modify-write, the demo now; membyte: a byte view of a
+# volatile read-modify-write, the demo now; vsum: va_arg, varargs-defs
+# PR 2, vcopy.c, a va_copy, the demo now; membyte: a byte view of a
 # member read inline, the slice.pun read lift, memflip.c, a store through
 # one, the demo now; wordbytes: a union member's address taken from the
 # declared union, d72-unions UA2', wordptr.c, the address through a
@@ -110,7 +111,7 @@ DEMOS = {
 # variadic definition.
 LEAN_LIB_OK = ["trace"]
 LEAN_OK = ["times", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "mandel", "gcdkr", "powkr", "dsum", "dnorm", "heapsort", "inssort", "revcast", "digits", "endian", "dprint", "bytes",
-           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "membyte", "wordbytes"]
+           "isqrt", "crc32", "bytetype", "trace-va", "tentative", "ticks", "vsum", "membyte", "wordbytes"]
 # The extension demos the strict-C17 check (-std=c17 -pedantic-errors)
 # skips, their construct being GNU C's (some, such as hooks and barrier,
 # happen to pass it too).
@@ -973,7 +974,9 @@ check("classify: va_arg, va_copy and the va_start/va_end placement and operand l
       gen.classify("slice.expr", "va_arg is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "va_copy is outside the slice", rules) == "varargs-defs"
       and gen.classify("slice.expr", "a va_start or va_end other than as an expression statement of its own is outside the slice", rules) == "varargs-defs"
-      and gen.classify("slice.expr", "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice", rules) == "varargs-defs")
+      and gen.classify("slice.expr", "a va_start or va_end whose operand is not an automatic va_list object of the function, neither const nor volatile, named directly, is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.va-arg-comp", "a va_arg of a type that names a structure or union (a pointer to one, say) is outside the slice", rules) == "varargs-defs"
+      and gen.classify("slice.va-arg-list", "a va_arg whose operand is not an automatic va_list object of the function, named directly and used only as the operand of va_start, va_end and va_arg, is outside the slice", rules) == "varargs-defs")
 # A definition outside the ABI relation's domain (slice.abi,
 # Slice.checkCovered) is abi-domain. varargs-defs PR 1a admits variadic
 # definitions and drops the "is variadic" rule: a slice.abi refusal whose
@@ -1308,7 +1311,7 @@ try:
     check("demos: every row with a witness is one of the demos",
           sorted(n_ for n_, p_ in rows_by_name_.items() if "witness" in p_) == sorted(DEMOS))
     # trace, the former varargs-defs demo, stays a library row: compiled
-    # alone, neither linked nor run, with no witness (vsum.c is the demo).
+    # alone, neither linked nor run, with no witness (vcopy.c is the demo).
     check("demos: trace is a library row of trace.c alone, not linked or run, with no witness",
           {k_: v_ for k_, v_ in rows_by_name_.get("trace", {}).items() if k_ != "title"}
           == dict(name="trace", kind="classic", record="repo", root="scripts/tracker/classics", srcs=["trace.c"],
@@ -1942,7 +1945,7 @@ try:
             with open(path_, "rb") as f:
                 return f.read()
         for name_ in list(DEMOS) + ["roman", "listsort", "cells", "arena", "collatz", "times", "lcg", "fizzbuzz", "ptrdiff", "rgb", "words", "records", "rpn", "qsort", "visit", "gcdkr", "powkr", "dsum", "dnorm", "mandel", "revcast", "digits", "endian", "dprint", "bytes", "isqrt", "crc32", "bytetype", "tentative",
-                                      "trace-va", "trace", "ticks", "membyte", "wordbytes"]:
+                                      "trace-va", "trace", "ticks", "vsum", "membyte", "wordbytes"]:
             row_ = rows_by_name_.get(name_, {})
             src_ = (row_.get("srcs") or [name_ + ".c"])[0]
             # (A row with bench is always linked.)
@@ -8189,6 +8192,31 @@ else:
                        if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) is not None}
             check("demos through lean-cc: the former library-unit demos (trace.c) compile at -O1 with their "
                   "compile-only settings, not run" + ("" if not libbad_ else f": {libbad_}"), not libbad_)
+            # vsum (va_arg, varargs-defs PR 2) at every level the tracker
+            # runs, not only -O1: each compiles and runs as gcc's.
+            vout_ = os.path.join(ldir_, "vsum.json")
+            try:
+                vr_ = procgroup.run_group([sys.executable, "-I", os.path.join(ROOT, "scripts", "tracker", "collect.py"),
+                                           "--lean-cc", lean_cc_, "--gcc", "gcc", "--clang", "none",
+                                           "--levels=-O0,-O1,-O2,-O3,-Os", "--run-reps", "1", "--only", "vsum",
+                                           "--out", vout_],
+                                          3600, input=None, text=True, tmpdir=ltmp_,
+                                          taken={signal.SIGTERM, signal.SIGHUP, signal.SIGINT},
+                                          env=dict(os.environ, TMPDIR=ltmp_))
+                vres_ = None
+                if vr_.returncode == 0:
+                    with open(vout_, encoding="utf-8") as f:
+                        vres_ = json.load(f)
+            except subprocess.TimeoutExpired:
+                vres_ = None
+            vlv_ = {}
+            for p_ in (vres_ or {}).get("programs", []):
+                if p_["name"] == "vsum":
+                    vlv_ = {lv_: (r_.get("status"), r_.get("run"))
+                            for lv_, r_ in p_.get("results", {}).get("lean-cc", {}).items()}
+            check("demos through lean-cc: vsum compiles and runs as gcc's at -O0, -O1, -O2, -O3 and -Os"
+                  + ("" if vlv_ == {lv_: ("ok", "same") for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")} else f": {vlv_}"),
+                  vlv_ == {lv_: ("ok", "same") for lv_ in ("-O0", "-O1", "-O2", "-O3", "-Os")})
             badw_ = {p_["name"]: p_.get("witness") for p_ in lres_["programs"]
                      if p_.get("witness") != DEMOS.get(p_["name"], (None, None))[1]}
             check("demos through lean-cc: each collected row carries its declared witness"

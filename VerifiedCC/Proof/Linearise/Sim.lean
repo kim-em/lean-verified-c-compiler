@@ -1356,6 +1356,9 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
         refine Goal.bad (.instrUB hc hv (fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩) fun h => hnf ?_)
         · show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
         · change Cfg.ExposeFails (instrSem.eval _ _) _ _; rw [ctx_cact]; exact h
+      | vaArgPlacedUB hva hrm hno =>
+        refine Goal.bad (.vaArgPlacedUB hva hrm fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩)
+        show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
       | exposeRefused hf =>
         change Cfg.ExposeFails (instrSem.eval _ _) _ _ at hf; rw [ctx_cact] at hf
         exact Goal.step .refused (.exposeRefused hf)

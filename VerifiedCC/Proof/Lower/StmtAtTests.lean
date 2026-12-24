@@ -594,6 +594,7 @@ theorem halted_inv {ps : List Program} [Profiles ps] {vo : Bool} (hwf : (srcL ps
   desig := by simp [StateDesig]
   paths := by simp [StatePT]
   wf := hwf
+  expAddr := by simp [memOf]
   resDests := by simp [memOf]
   intRes := trivial
 
