@@ -2811,8 +2811,8 @@ printf 'int f(int a) {\n  switch (a) { default: return a + 3; }\n}\nint main(voi
 fn_f() {  # FILE.s OUT: f's lines (from its label to main's) into OUT, which must not be empty
   awk '/^f:/{p=1;next} /^main:/{p=0} p' "$1" > "$2" && [ -s "$2" ]
 }
-#     cmp_then FILE CMOV: some cmpl is followed, as the next instruction, by
-#     CMOV (an extended regular expression for the whole mnemonic)
+#     cmp_then FILE CMOV: some cmpl is followed, on the next assembly line,
+#     by CMOV (an extended regular expression for the whole mnemonic)
 cmp_then() {
   awk -v c="^($2)\$" '$1 == "cmpl" {k=1; next} k && $1 ~ c {f=1} {k=0} END {exit !f}' "$1"
 }
@@ -2827,8 +2827,12 @@ else fail "level: compare-and-branch at -O1 (or the -O0 baseline) of a branch on
 #     The pass (PR 2b-ii): `if (a < b)` is lowered as `x := a < b` and a
 #     branch on x; at -O1 the comparison is substituted into the branch, so
 #     f has no setcc and its cmpl is followed by the cmov on the
-#     comparison's condition. At -O0 the setl is there. Both run.
-printf 'int f(int a, int b) {\n  if (a < b) return 1;\n  return 2;\n}\nint main(void) { return f(1, 2) == 1 && f(3, 2) == 2 ? 0 : 1; }\n' > "$lv/cbp.c"
+#     comparison's condition (on the next assembly line). At -O0 the setl
+#     is there. Both run.
+#     main also runs signed operands across the sign bit, an equality (e)
+#     and unsigned operands with the high bit set (u); the emitter places u
+#     and e before main, so fn_f's no-setcc check covers them too.
+printf 'int f(int a, int b) {\n  if (a < b) return 1;\n  return 2;\n}\nint u(unsigned a, unsigned b);\nint e(int a, int b);\nint main(void) {\n  return f(1, 2) == 1 && f(3, 2) == 2 && f(-5, 2) == 1 && f(2, -5) == 2 && f(-2147483647 - 1, 0) == 1\n    && u(2147483648u, 1u) == 1 && u(1u, 2147483648u) == 2 && u(4294967295u, 4294967295u) == 1\n    && e(-1, -1) == 1 && e(-1, 1) == 2 ? 0 : 1;\n}\nint u(unsigned a, unsigned b) {\n  if (a >= b) return 1;\n  return 2;\n}\nint e(int a, int b) {\n  if (a == b) return 1;\n  return 2;\n}\n' > "$lv/cbp.c"
 if "$cc" -O0 -S "$lv/cbp.c" -o "$lv/cbp0.s" && "$cc" -O1 -S "$lv/cbp.c" -o "$lv/cbp1.s" \
    && fn_f "$lv/cbp0.s" "$lv/cbp0.f" && fn_f "$lv/cbp1.s" "$lv/cbp1.f" \
    && grep -qE '^[[:space:]]+setl ' "$lv/cbp0.f" \
@@ -4895,8 +4899,8 @@ timed_pair "time report covers delegated stages" "$delegated" "the linked image 
 
 # --- The middle end's outcome counts (docs/design/OPT.md, section 2.3,
 # *Reporting*): one entry per pass per compiled unit, at the level the
-# unit ran. The schedule is constant folding (M1), at every level but
-# -O0. Each pass's PR adds its counts here.
+# unit ran. The schedule is constant folding (M1), then compare-and-branch
+# (B3), at every level but -O0. Each pass's PR adds its counts here.
 #   outcome_rows REPORT...: the outcome rows of each report, by unit, the
 #   compilation ordinal dropped (so that a unit's rows in a two-unit
 #   invocation compare with its own compilation's).
@@ -4913,9 +4917,10 @@ rm -f "$out/time.jsonl"
 "$cc" -O0 "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
 python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r["outcomes"]; assert isinstance(o, list) and o == [] and r["compilations"] == 2, r' \
   "$out/time.jsonl" && pass "time report: outcome counts at -O0 (two units recorded, no pass run)" || fail "time report: outcome counts at -O0"
-#   At every other level, one fold row per unit, each the unit's own
-#   compilation's (a.c's folds -7 / 2's negation, so its counts differ
-#   from b.c's, which has nothing to fold).
+#   At every other level, a fold row then a cmpbr row per unit, each the
+#   unit's own compilation's (a.c's folds -7 / 2's negation, and both its
+#   functions branch on comparisons, so its counts differ from b.c's,
+#   which has nothing to fold or substitute).
 for lvl in -O1 -O2 -O3 -Os -Og; do
   rm -f "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl"
   "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
@@ -4923,12 +4928,12 @@ for lvl in -O1 -O2 -O3 -Os -Og; do
   python3 -I -c "$outcome_rows"'
 r, d = rows(sys.argv[1]); _, a = rows(sys.argv[2]); _, b = rows(sys.argv[3])
 ua, ub = sys.argv[4], sys.argv[5]
-assert r["compilations"] == 2 and [(o["unit"], o["compilation"]) for o in r["outcomes"]] == [(ua, 0), (ub, 1)], r
+assert r["compilations"] == 2 and [(o["unit"], o["compilation"]) for o in r["outcomes"]] == [(ua, 0), (ua, 0), (ub, 1), (ub, 1)], r
 assert d == {ua: a[ua], ub: b[ub]}, (d, a, b)
 c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
-assert c(a[ua]) == [("fold", 1, 1, 0)] and c(b[ub]) == [("fold", 0, 1, 0)], (a, b)' \
+assert c(a[ua]) == [("fold", 1, 1, 0), ("cmpbr", 2, 0, 0)] and c(b[ub]) == [("fold", 0, 1, 0), ("cmpbr", 0, 1, 0)], (a, b)' \
     "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl" "$fx/a.c" "$fx/b.c" \
-    && pass "time report: outcome counts at $lvl (a fold row per unit, each its own compilation's, a.c's and b.c's differing)" || fail "time report: outcome counts at $lvl"
+    && pass "time report: outcome counts at $lvl (a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)" || fail "time report: outcome counts at $lvl"
 done
 #   The fold in the emitted code: 6 * 7 is an imul at -O0, the constant
 #   42 at every other level.
@@ -5011,11 +5016,11 @@ ua, ub = sys.argv[4], sys.argv[5]
 n = [p["pass"] for p in r["passes"]]
 assert r["compilations"] == 2 and sum(x.startswith("replay:") for x in n) == 2 and "check-image" in n, n
 assert all(o["replay"] for o in r["outcomes"]) and not any(o["replay"] for o in a[ua] + b[ub]), r
-assert sorted(o["compilation"] for o in r["outcomes"]) == [0, 1] and sorted(o["unit"] for o in r["outcomes"]) == sorted([ua, ub]), r
+assert sorted(o["compilation"] for o in r["outcomes"]) == [0, 0, 1, 1] and sorted(o["unit"] for o in r["outcomes"]) == sorted([ua, ua, ub, ub]), r
 strip = lambda rs: [{k: v for k, v in o.items() if k != "replay"} for o in rs]
 assert {u: strip(rs) for u, rs in d.items()} == {ua: strip(a[ua]), ub: strip(b[ub])}, (d, a, b)
 c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]
-assert c(a[ua]) == [("fold", 1, 0, 0)] and c(b[ub]) == [("fold", 1, 1, 0)], (a, b)' \
+assert c(a[ua]) == [("fold", 1, 0, 0), ("cmpbr", 0, 1, 0)] and c(b[ub]) == [("fold", 1, 1, 0), ("cmpbr", 0, 2, 0)], (a, b)' \
     "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl" "$out/ra.c" "$out/rb.c" \
     && pass "time report: a checked separate link of two -O1 units with level-dependent code, the image checked, each replay recorded with its unit's own counts" \
     || fail "time report: replayed units recorded"
@@ -5031,8 +5036,8 @@ rm -f "$out/time.jsonl"
 # The stage-by-stage timer runs the compiler's stages, the two prunes
 # at their places included: its assembly is
 # `compileUnit`'s, at each level, with the schedule's counts (at -O1,
-# constant folding's, timed as its own stage, with a.c's counts in its
-# own lean-cc report; none at -O0).
+# constant folding's and compare-and-branch's, each timed as its own
+# stage, with a.c's counts in its own lean-cc report; none at -O0).
 opt_timer="$root/.lake/build/bin/opt-timer"
 if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -x "$opt_timer" ]; then
   for lvl in -O0 -O1; do
@@ -5042,9 +5047,9 @@ if (cd "$root" && lake build opt-timer > "$out/opt-timer-build.log" 2>&1) && [ -
     python3 -I -c 'import json,sys
 rs = [json.loads(l) for l in open(sys.argv[1])]
 own = [{k: o[k] for k in ("pass", "changed", "noChange", "fallback")} for o in json.loads(open(sys.argv[3]).readline())["outcomes"]]
-mid = ["pass:fold"] if sys.argv[2] != "O0" else []
+mid = ["pass:fold", "pass:cmpbr"] if sys.argv[2] != "O0" else []
 want = ["lower","checkLowered","linearise","prune:linearised","ssa"] + mid + ["prune:middle","checkLinearised","select","prepare","place","emit"]
-assert own == ([{"pass": "fold", "changed": 1, "noChange": 1, "fallback": 0}] if mid else []), own
+assert own == ([{"pass": "fold", "changed": 1, "noChange": 1, "fallback": 0}, {"pass": "cmpbr", "changed": 2, "noChange": 0, "fallback": 0}] if mid else []), own
 assert len(rs)==2 and all(r["agrees"] is True and r["outcomes"]==own and r["level"]==sys.argv[2] and [s["stage"] for s in r["stages"]]==want and all(type(t["ns"]) is int and t["ns"] >= 0 for t in r["stages"]) for r in rs), rs' \
       "$out/opt-timer.jsonl" "${lvl#-}" "$out/ta.jsonl" && pass "opt-timer $lvl: the compiler's stages, timed, with lean-cc's counts" || fail "opt-timer $lvl: $(head -c 300 "$out/opt-timer.err")"
   done

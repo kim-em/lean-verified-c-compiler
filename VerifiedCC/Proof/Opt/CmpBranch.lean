@@ -32,8 +32,13 @@ other step reads only temporaries the output's code reads, and writes
 the same values to the same temporaries in both (`Proof.Ssa.step_ren`,
 with the identity renaming).
 
-The output steps wherever the input does (`step_fwd`), so it gets stuck
-only where the input does.
+Progress (`CbOk.sim`'s progress field): away from a rewritten block's
+end the output steps wherever the input does (`term_fwd`, `inst_fwd`,
+`wait_fwd`). At one (`stutter_fwd`) the output's branch steps when the
+comparison does not evaluate (`branchUB`), and when the input's branch
+on the assigned temporary steps; otherwise the input takes its
+assignment, one silent step, and is then stuck on its branch (a missing
+or ill-shaped target), as the output already is.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -813,7 +818,9 @@ theorem CbOk.wait_back {E : C.EnvSpec} {log : List C.Event} {stk' stk : List Fra
     exact ⟨_, .envBad ((hK.envViolation hS _ _).mp hv), .envWrong⟩
 
 /-- **Every step of the output is one or two of the input**, between
-related states: two at a rewritten block's end, both silent. -/
+related states: two at a rewritten block's end, both silent (the
+assignment, then the branch). Where the comparison does not evaluate,
+the output's `branchUB` is the input's one `opUB`, to `.wrong`. -/
 theorem CbOk.step_back {E : C.EnvSpec} {log : List C.Event} {t s : State} {l : Option C.Event} {t' : State}
     (hr : SR En t s) (h : Step instrSem gs' E log t l t') :
     ∃ s', SR En t' s' ∧ (Step instrSem gs E log s l s' ∨
@@ -855,7 +862,7 @@ theorem CbOk.step_back {E : C.EnvSpec} {log : List C.Event} {t s : State} {l : O
 
 end
 
-/-! ## The output steps wherever the input does -/
+/-! ## The output steps wherever the input does, away from a rewritten block's end -/
 
 section
 variable {En : Nat → Func → Bool} {gs gs' : List Cfg.Unit} (hK : CbOk En gs gs')

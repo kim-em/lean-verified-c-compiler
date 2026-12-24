@@ -11,7 +11,9 @@ sections 2.1 and 2.5; `Opt.TEq`, section 2.3; the witness plan, section
 section 5), PR 1b-ii-c (totality over any schedule, section 2.4) and
 PR 1c (#863: constant folding, M1, the first pass of the schedule; section
 3.3, *M1*) and M2 (#1024: SSA of the non-floating temporaries and the
-SSA value lemma, no code change; section 2.3); the rest has not (section 8). It fixes
+SSA value lemma, no code change; section 2.3), and B3, compare-and-branch
+(PR 2b-i, #1546, the selection case, and PR 2b-ii, the pass after constant
+folding; section 3.3, *B3*); the rest has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -1515,8 +1517,9 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   `run_pre`, `run_refs`, `run_refines`) moved to `Proof/Opt/Schedule.lean`,
   which imports each pass's proof. **Its place in the global order:**
   first, at `O1`, `O2`, `O3`, `Os` and `Og` (`Pass.levels`), so that
-  later passes see folded operands; it is the only pass, and its
-  estimate assumes the `-O1` pipeline of the day (`Rules.opt`, no other
+  later passes see folded operands; it was the only pass when it
+  landed (compare-and-branch follows it since PR 2b-ii), and its
+  estimate assumes the `-O1` pipeline of that day (`Rules.opt`, no other
   pass). It folds within one expression only: the lowering puts the
   result of each arithmetic operator in its own temporary, so
   `2 * 3 + 4` folds its product and keeps the addition, which waits for
@@ -1635,40 +1638,53 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   whose last instruction is `x := cmp op a b` (`x` of type `int`) and
   whose terminator is a branch on the temporary `x` becomes the block
   without the assignment and a `branch (cmp op a b)`, when `x` is read
-  exactly once in the function (`useCount`), by that branch; edge
+  exactly once in the function (`useCount`; the pass counts every
+  temporary's reads in one walk, `useCounts`, proved equal), by that branch; edge
   arguments are never substituted into, and every other block,
   instruction, edge and header is kept. A function counts as changed
   when it is smaller (`funcSize`): each rewritten block loses one node.
   The position table follows the code (`cbPos`, `IR/Pos.lean`'s rule):
-  the dropped assignment's position goes with it and the branch keeps
-  its own. The proof (`Proof/Opt/CmpBranch.lean`, `cmpbr_correct`) is
-  an `Opt.MxBSim` with no escape: the relation keeps the frames' code
+  the entry of a rewritten block (the first with its label) loses the
+  position at the assignment's index, if it has one, and the branch
+  keeps its own; other positions and entries are kept, so an aligned
+  table stays aligned. The proof (`Proof/Opt/CmpBranch.lean`) is
+  `cmpbr_correct : cmpbr.Correct`, whose refinement is `CbOk.sim`, an
+  `Opt.MxBSim` with no escape: the relation keeps the frames' code
   rewritten by the same per-function choice the pass makes, and the
   temporaries agreeing on every temporary the output function reads;
-  `x` is read nowhere in the output (a count argument,
-  `CmpBranchCode.not_read`), so the assignment the input runs and the
+  `x` is read nowhere in the output (a count argument, `not_read` in
+  `Proof/Opt/CmpBranchCode.lean`), so the assignment the input runs and the
   output does not changes nothing the output reads. The input's two
   steps (the assignment, then the branch) match the output's one, a
-  stutter. *An undefined comparison* (point checked against the
+  stutter; for progress, where the output's branch is stuck (a missing
+  or ill-shaped target) the input may take its assignment, one silent
+  step, and is then stuck too (`stutter_fwd`). *An undefined comparison* (point checked against the
   semantics, not assumed): a comparison of indeterminate operands does
   not evaluate (`Expr.eval` is `none`; it is undefined, never an
   indeterminate value), so the input's assignment has no instruction
   step and goes to `.wrong` (`Cfg.Step.opUB`, its only step), and the
   output's branch on the same comparison has only `Cfg.Step.branchUB`,
   also to `.wrong`; the assignment never stores an indeterminate value
-  for the branch to read (`CmpBranchTests.src_undef`, `tgt_undef`).
+  for the branch to read (`CmpBranchTests.src_undef`, `tgt_undef`): one
+  output step against one input step there.
   *At `-Og`:* `x` is a lowering temporary, never a source variable, and
-  `-g` emits line rows only (no `.debug_info` entry for any variable),
-  so the pass hides nothing a debugger could show; it runs at `-Og` with
+  the back end supplies no C variable information (`-g` gives line rows
+  only, docs/DRIVER.md), so the pass removes no variable a debugger
+  could show; dropping the assignment can change the line rows, as any
+  pass's removal of an instruction does. It runs at `-Og` with
   the other nonzero levels (section 2.1's rule, one pass list for them
   all). Tests: `Proof/Opt/CmpBranchTests.lean` (rewritten and kept
-  fixtures by hand, positions, the undefined comparison, lowered `if`,
+  fixtures by hand, positions in aligned, short, long, repeated and
+  missing entries and repeated block labels, the undefined comparison,
+  lowered `if`,
   `while`, `&&`, unsigned `>=`, a comparison stored in a variable and a
   branch on a variable, and the levels), `Proof/Opt/PassTests.lean`
-  (fold then cmpbr reach a fixpoint: a second run of the schedule
-  changes nothing), and tests/run.sh's level block (`if (a < b)`: a
-  `setl` at `-O0`; at `-O1` a `cmpl` and a `cmov` on its condition, with
-  no `setcc`; both run).
+  (fold then cmpbr reach a fixpoint: the first run's counts, and a
+  second run changes nothing), and tests/run.sh's level block
+  (`if (a < b)`: a `setl` at `-O0`; at `-O1` a `cmpl` and a `cmov` on
+  its condition, with no `setcc`; both run, over signed operands across
+  the sign bit, an equality and unsigned operands with the high bit
+  set).
 * **M2** (done, #1024; section 2.3, *As implemented*): the SSA value
   lemma's exact hypotheses (`Cfg.SsaInt` of every linked unit; a
   non-floating destination, every temporary read non-floating, no

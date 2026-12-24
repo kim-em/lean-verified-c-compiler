@@ -114,6 +114,44 @@ def setI (x : Nat) (c : Expr .cint) : Cfg.Inst := .op (.set (⟨x⟩ : Temp .cin
       [(0, { body := [p 1], term := p 3 }), (1, { term := p 4 })]) &&
     (cmpbr.unit g).funcs.all (·.posAligned)
 
+/-- A position on line `n`. -/
+def pl (n : Nat) : Option LinePos := some { file := "a.c", line := n }
+
+/-- The pass's output positions on unit `g`'s one function, and its
+first misaligned label. -/
+def posOut (g : Cfg.Unit) : List (PosTable × Option IR.Label) :=
+  (cmpbr.unit g).funcs.map fun f => (f.pos, f.posMisaligned)
+
+/-- `[keep, x := t2 < t3]` and a branch on `x`, as block 0. -/
+def keepCand : IR.Label × Cfg.Block := (0, blk [setI 5 (ci 3), setI 1 cmp23] (.branch (tmp 1) eT eF))
+
+-- A table too short for the rewritten block: the kept instruction keeps
+-- its position (the assignment's index has none), and the entry is then
+-- aligned.
+#guard reprStr (posOut (withBlocks (keepCand :: rets) [(0, { body := [pl 7], term := pl 9 })])) ==
+  reprStr [([(0, ({ body := [pl 7], term := pl 9 } : BlockPos))], (none : Option IR.Label))]
+-- Too long: the position at the assignment's index goes, the others stay.
+#guard reprStr (posOut (withBlocks (keepCand :: rets) [(0, { body := [pl 7, pl 8, pl 99], term := pl 9 })])) ==
+  reprStr [([(0, ({ body := [pl 7, pl 99], term := pl 9 } : BlockPos))], some (0 : IR.Label))]
+-- An entry for a label with no block, and no entry for the rewritten
+-- block: both kept as they are.
+#guard reprStr (posOut (withBlocks (keepCand :: rets) [(7, { body := [pl 1, pl 2] })])) ==
+  reprStr [([(7, ({ body := [pl 1, pl 2] } : BlockPos))], some (7 : IR.Label))]
+-- A repeated entry: each entry with the label describes the first block,
+-- so each loses the assignment's index; the repeat is still misaligned.
+#guard reprStr (posOut (withBlocks (keepCand :: rets)
+    [(0, { body := [pl 1, pl 2] }), (0, { body := [pl 5, pl 6] })])) ==
+  reprStr [([(0, ({ body := [pl 1] } : BlockPos)), (0, ({ body := [pl 5] } : BlockPos))], some (0 : IR.Label))]
+-- Two blocks with one label: the entry follows the first. The first
+-- rewritten (the later one not a candidate): the entry loses its
+-- position; only the later one rewritten: the entry is kept.
+#guard reprStr (posOut (withBlocks ([keepCand, (0, blk [setI 6 (ci 0)] (.jump eT))] ++ rets)
+    [(0, { body := [pl 1, pl 2] })])) ==
+  reprStr [([(0, ({ body := [pl 1] } : BlockPos))], (none : Option IR.Label))]
+#guard reprStr (posOut (withBlocks ([(0, blk [setI 6 (ci 0), setI 7 (ci 1)] (.jump eT)), keepCand] ++ rets)
+    [(0, { body := [pl 1, pl 2] })])) ==
+  reprStr [([(0, ({ body := [pl 1, pl 2] } : BlockPos))], (none : Option IR.Label))]
+
 -- `x` read again, by another block: left.
 #guard keeps (withBlocks ((0, blk [setI 1 cmp23] (.branch (tmp 1) eT eF)) :: rets (tmp 1)))
 
@@ -121,6 +159,21 @@ def setI (x : Nat) (c : Expr .cint) : Cfg.Inst := .op (.set (⟨x⟩ : Temp .cin
 #guard keeps
   (withBlocks ([(0, blk [setI 1 cmp23] (.branch (tmp 1) { target := 3, args := [⟨.cint, tmp 1⟩] } eF)),
     (3, { params := [⟨.cint, ⟨6⟩⟩], body := [], term := .ret (some ⟨.cint, tmp 6⟩) })] ++ rets))
+
+-- `x` read again, by an edge argument of the false edge: left.
+#guard keeps
+  (withBlocks ([(0, blk [setI 1 cmp23] (.branch (tmp 1) eT { target := 3, args := [⟨.cint, tmp 1⟩] })),
+    (3, { params := [⟨.cint, ⟨6⟩⟩], body := [], term := .ret (some ⟨.cint, tmp 6⟩) })] ++ rets))
+
+-- A temporary of the same index and another type read elsewhere: not
+-- `x`, so the block is rewritten.
+#guard
+  let y : Expr (.int .b64 true) := .temp ⟨1⟩
+  let r : List (IR.Label × Cfg.Block) :=
+    [(1, { params := [], body := [], term := .ret (some ⟨.cint, (.conv y : Expr .cint)⟩) }),
+     (2, { params := [], body := [], term := .ret (some ⟨.cint, ci 2⟩) })]
+  rewrites (withBlocks ((0, blk [setI 1 cmp23] (.branch (tmp 1) eT eF)) :: r))
+    (withBlocks ((0, blk [] (.branch cmp23 eT eF)) :: r))
 
 -- The assignment not last: left.
 #guard keeps (withBlocks ((0, blk [setI 1 cmp23, setI 5 (ci 0)] (.branch (tmp 1) eT eF)) :: rets))
@@ -168,7 +221,8 @@ theorem src_undef (gs : List Cfg.Unit) (E : C.EnvSpec) (log : List C.Event) (a :
     exact .opUB rfl rfl (CmpBr.set_step_none he) (by simp [ExposeFails])
 
 /-- **The output's branch on an undefined comparison is undefined**: its
-only step goes to `.wrong`, silently. -/
+only step goes to `.wrong`, silently. The code is the pass's own output
+for the input of `src_undef` (the first fixture above, `rewrites`). -/
 theorem tgt_undef (gs : List Cfg.Unit) (E : C.EnvSpec) (log : List C.Event) (a : Act) (stk : List Frame) (m : C.Mem)
     (h : a.temps = Temps.init) (l : Option C.Event) (s' : State) :
     Step instrSem gs E log (.run [] (.branch cmp23 eT eF) a stk m) l s' ↔ l = none ∧ s' = .wrong := by
@@ -203,10 +257,12 @@ def onC (src : String) : (String × Nat × Nat × Nat) × Nat × Nat :=
   ((cmpbr.apply g).2, cmpBranches g, cmpBranches (cmpbr.unit g))
 
 /-- The pass's output on a lowered source keeps every position table
-aligned, and the input has positions to keep. -/
+aligned; the source lowers to some function, the input has positions to
+keep, and the pass changes something. -/
 def alignedC (src : String) : Bool :=
   let g := mid src
-  g.funcs.all (!·.pos.isEmpty) && (cmpbr.unit g).funcs.all (·.posAligned)
+  !g.funcs.isEmpty && g.funcs.all (!·.pos.isEmpty) && (cmpbr.apply g).2.2.1 > 0 &&
+    (cmpbr.unit g).funcs.all (·.posAligned)
 
 #guard ["int f(int a, int b) { if (a < b) return 1; return 2; }",
   "int f(int a, int b) { while (a < b) a++; return a; }",

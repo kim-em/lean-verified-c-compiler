@@ -139,15 +139,17 @@ def fold : Pass where
 function's blocks that end `x := cmp op a b; branch x`, with `x` read
 only there, rewritten to `branch (cmp op a b)`; counted as changed when
 the function got smaller (`funcSize`), which it does exactly when a
-block was rewritten. It needs no unit-wide input and no SSA, and runs at
-every level but `-O0` (F3), where selection's compare-and-branch mode
-(`X64.cmpBrFor`) is on. -/
+block was rewritten. It needs no unit-wide input and no SSA. It runs at
+`-O1`, `-O2`, `-O3`, `-Os` and `-Og` (not at `-O0`, F3), the same five
+levels at which selection's compare-and-branch mode (`X64.cmpBrFor`) is
+on. -/
 def cmpbr : Pass where
   name := "cmpbr"
   prep g := { unit := g }
   run _ f :=
-    if h : funcSize (cbFunc f) < funcSize f then
-      .changed (cbFunc f) fun e => by rw [e] at h; exact Nat.lt_irrefl _ h
+    let g := cbFunc f
+    if h : funcSize g < funcSize f then
+      .changed g fun e => by rw [e] at h; exact Nat.lt_irrefl _ h
     else .noChange
   needsSsa := false
   levels := [.O1, .O2, .O3, .Os, .Og]

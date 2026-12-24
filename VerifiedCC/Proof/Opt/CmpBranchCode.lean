@@ -46,7 +46,26 @@ def cbB (en : Bool) (f : Func) (b : Block) : Block :=
 def cbF (en : Bool) (f : Func) : Func :=
   { f with blocks := f.blocks.map fun lb => (lb.1, cbB en f lb.2), pos := if en then cbPos f else f.pos }
 
-theorem cbF_true (f : Func) : cbF true f = cbFunc f := rfl
+/-- Counting into a map, one read at a time, adds each temporary's count. -/
+theorem foldl_counts (l : List ATemp) (m : Std.HashMap ATemp Nat) (y : ATemp) :
+    (l.foldl (fun m x => m.insert x (m.getD x 0 + 1)) m).getD y 0 = m.getD y 0 + l.count y := by
+  induction l generalizing m with
+  | nil => simp
+  | cons x l ih =>
+    rw [List.foldl_cons, ih, Std.HashMap.getD_insert, List.count_cons]
+    by_cases h : x = y
+    · subst h; simp; omega
+    · have : (x == y) = false := by simpa using h
+      simp [this]
+
+/-- **The one walk's counts are `useCount`'s.** -/
+theorem useCounts_getD (f : Func) (y : ATemp) : (useCounts f).getD y 0 = useCount f y := by
+  rw [useCounts, foldl_counts, Std.HashMap.getD_empty, Nat.zero_add, useCount]
+
+theorem cbF_true (f : Func) : cbF true f = cbFunc f := by
+  have : (fun x => (useCounts f).getD x 0) = useCount f := funext (useCounts_getD f)
+  simp only [cbFunc, this]
+  rfl
 
 theorem cbF_false (f : Func) : cbF false f = f := by
   have : (fun lb : Label × Block => (lb.1, cbB false f lb.2)) = id := by
@@ -101,7 +120,7 @@ theorem cbCode_cases (f : Func) (body : List Inst) (term : Term) :
       ∃ (y : Temp .cint) (w : Bits) (s : Bool) (op : Cmp) (a b : Expr (.int w s)) (tE fE : Edge) (body' : List Inst),
         body = body' ++ [.op (.set y (.cmp op a b))] ∧ term = .branch (.temp y) tE fE ∧
           useCount f ⟨.cint, y⟩ = 1 ∧ cbCode f body term = (body', .branch (.cmp op a b) tE fE) := by
-  unfold cbCode
+  unfold cbCode cbCodeWith
   split
   · next x body' term' hs =>
     split
@@ -127,7 +146,7 @@ theorem cbSplit_nil (term : Term) : cbSplit [] term = none := by
   unfold cbSplit; rfl
 
 theorem cbC_nil (en : Bool) (f : Func) (term : Term) : cbC en f [] term = ([], term) := by
-  unfold cbC cbCode; cases en <;> simp [cbSplit_nil]
+  unfold cbC cbCode cbCodeWith; cases en <;> simp [cbSplit_nil]
 
 theorem cbSplit_cons {i : Inst} {rest : List Inst} (h : rest ≠ []) (term : Term) :
     cbSplit (i :: rest) term = (cbSplit rest term).map fun p => (p.1, i :: p.2.1, p.2.2) := by
@@ -162,7 +181,7 @@ theorem cbC_cons (en : Bool) (f : Func) (i : Inst) (rest : List Inst) (term : Te
       obtain ⟨rfl, rfl⟩ := this
       exact ⟨y, w, s, op, a, b, tE, fE, h1, rfl, rfl, h3, h4, h5⟩
   · left
-    unfold cbC cbCode
+    unfold cbC cbCode cbCodeWith
     cases en
     · rfl
     · simp only [ite_true, cbSplit_cons hr]
@@ -365,7 +384,7 @@ theorem count_blockUses_cbB_lt {f : Func} {b : Block} {w : Bits} {s : Bool} {bod
     (h2 : b.term = .branch (.temp y) tE fE) (h3 : useCount f ⟨.cint, y⟩ = 1) :
     (blockUses (cbB true f b)).count ⟨.cint, y⟩ < (blockUses b).count ⟨.cint, y⟩ := by
   have he : cbC true f b.body b.term = (body', .branch (.cmp op a c) tE fE) := by
-    simp only [cbC, ite_true, cbCode, h1, h2, cbSplit_eq, h3]
+    simp only [cbC, ite_true, cbCode, cbCodeWith, h1, h2, cbSplit_eq, h3]
   simp only [blockUses, cbB]
   rw [he, h1, h2]
   simp only [List.flatMap_append, List.flatMap_cons, List.flatMap_nil,

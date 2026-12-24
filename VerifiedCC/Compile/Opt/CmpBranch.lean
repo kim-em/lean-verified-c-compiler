@@ -27,12 +27,14 @@ A block is rewritten when
 Edge arguments are never substituted into. Nothing else changes: every
 block, label, edge, parameter, slot and header is kept, and a block's
 other instructions are kept in order. The position table follows the
-code (`cbPos`): a rewritten block's entry loses the assignment's
-position, and its branch keeps its own. The comparison moves from the
-assignment to the branch unevaluated in between, so it reads the same
-temporaries there: in the rewritten code `x` is read nowhere
-(`Proof/Opt/CmpBranch.lean`), so the input's and the output's
-temporaries agree on every temporary the output reads.
+code (`cbPos`): a rewritten block's entry loses the position at the
+assignment's index, if it has one, and its branch keeps its own.
+
+The comparison moves from the assignment to the branch unevaluated in
+between, so it reads the same temporaries there: in the rewritten code
+`x` is read nowhere (`Proof/Opt/CmpBranchCode.lean`, `not_read`), so the
+input's and the output's temporaries agree on every temporary the
+output reads.
 
 A function counts as changed when the rewritten function is smaller
 (`funcSize`, the number of expression nodes): each rewritten block loses
@@ -63,37 +65,65 @@ def cbSplit (body : List Inst) (term : Term) : Option (ATemp × List Inst × Ter
     else none
   | _, _ => none
 
-/-- **The rest of a block, rewritten** for function `f`: the candidate's
-code if its temporary is read once in `f`, else the code itself. On a
-whole block it is the block's rewriting; on the rest of a block after
-some of its instructions ran it is the rest of the rewritten block. -/
-def cbCode (f : Func) (body : List Inst) (term : Term) : List Inst × Term :=
+/-- **How many times each temporary is read** in function `f`, counted
+in one walk over its blocks (`useCount` is the same count, one
+temporary at a time: `Proof/Opt/CmpBranchCode.lean`, `useCounts_getD`). -/
+def useCounts (f : Func) : Std.HashMap ATemp Nat :=
+  (f.blocks.flatMap fun lb => blockUses lb.2).foldl (fun m x => m.insert x (m.getD x 0 + 1)) {}
+
+/-- **The rest of a block, rewritten**, given the function's read counts
+`cnt`: the candidate's code if its temporary is read once, else the code
+itself. On a whole block it is the block's rewriting; on the rest of a
+block after some of its instructions ran it is the rest of the rewritten
+block. -/
+def cbCodeWith (cnt : ATemp → Nat) (body : List Inst) (term : Term) : List Inst × Term :=
   match cbSplit body term with
-  | some (x, body', term') => if useCount f x = 1 then (body', term') else (body, term)
+  | some (x, body', term') => if cnt x = 1 then (body', term') else (body, term)
   | none => (body, term)
 
-/-- A block of `f`, rewritten. -/
-def cbBlock (f : Func) (b : Block) : Block :=
-  { b with body := (cbCode f b.body b.term).1, term := (cbCode f b.body b.term).2 }
+/-- `cbCodeWith` for function `f`'s own counts (`useCount`). -/
+def cbCode (f : Func) : List Inst → Term → List Inst × Term := cbCodeWith (useCount f)
 
-/-- Whether `cbBlock f b` drops `b`'s last instruction. -/
-def cbDrops (f : Func) (b : Block) : Bool :=
+/-- A block, rewritten, given the read counts `cnt`. -/
+def cbBlockWith (cnt : ATemp → Nat) (b : Block) : Block :=
+  let c := cbCodeWith cnt b.body b.term
+  { b with body := c.1, term := c.2 }
+
+/-- Whether `cbBlockWith cnt b` drops `b`'s last instruction. -/
+def cbDropsWith (cnt : ATemp → Nat) (b : Block) : Bool :=
   match cbSplit b.body b.term with
-  | some (x, _, _) => useCount f x == 1
+  | some (x, _, _) => cnt x == 1
   | none => false
 
 /-- **The positions of the rewritten function** (`IR/Pos.lean`'s rule for
-passes): the dropped assignment takes its position with it, and the
-branch keeps its own. An entry describes the first block with its label
-(`PosTable.misaligned`), so the entry of a label whose first block is
-rewritten loses its last body position; every other entry is kept. -/
-def cbPos (f : Func) : PosTable :=
-  let drops : Std.HashMap Label Bool :=
-    f.blocks.foldl (fun m lb => if m.contains lb.1 then m else m.insert lb.1 (cbDrops f lb.2)) {}
-  f.pos.map fun lp => if drops.get? lp.1 == some true then (lp.1, { lp.2 with body := lp.2.body.dropLast }) else lp
+passes), given the read counts `cnt`: the dropped assignment takes its
+position with it, and the branch keeps its own. An entry describes the
+first block with its label (`PosTable.misaligned`), so the entry of a
+label whose first block is rewritten loses the body position at the
+assignment's index (the block's last, `body.length - 1`), if it has one;
+every other position, every other entry and the table's order are kept.
+An aligned table stays aligned; in a table too short or too long for its
+block, the positions of the kept instructions stay where they were. -/
+def cbPosWith (cnt : ATemp → Nat) (f : Func) : PosTable :=
+  let drops : Std.HashMap Label (Option Nat) :=
+    f.blocks.foldl (fun m lb => if m.contains lb.1 then m else
+      m.insert lb.1 (if cbDropsWith cnt lb.2 then some (lb.2.body.length - 1) else none)) {}
+  f.pos.map fun lp => match drops.get? lp.1 with
+    | some (some i) => (lp.1, { lp.2 with body := lp.2.body.eraseIdx i })
+    | _ => lp
 
-/-- **A function rewritten**: each of its blocks, and its positions. -/
+/-- `cbPosWith` for function `f`'s own counts. -/
+def cbPos (f : Func) : PosTable := cbPosWith (useCount f) f
+
+/-- A function's blocks and positions rewritten, given its read counts. -/
+def cbFuncWith (cnt : ATemp → Nat) (f : Func) : Func :=
+  { f with blocks := f.blocks.map fun lb => (lb.1, cbBlockWith cnt lb.2), pos := cbPosWith cnt f }
+
+/-- **A function rewritten**: each of its blocks, and its positions, with
+its read counts computed once (`useCounts`), so that the pass is linear
+in the function's size but for the hash maps. -/
 def cbFunc (f : Func) : Func :=
-  { f with blocks := f.blocks.map fun lb => (lb.1, cbBlock f lb.2), pos := cbPos f }
+  let m := useCounts f
+  cbFuncWith (fun x => m.getD x 0) f
 
 end VerifiedCC.Compile.Opt

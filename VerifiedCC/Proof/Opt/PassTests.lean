@@ -129,19 +129,37 @@ def stable (l : OptLevel) (g : Cfg.Unit) : Bool :=
   let r₂ := runPasses ps r₁.1
   r₂.2.all (·.2.1 == 0) && reprStr r₂.1.funcs == reprStr r₁.1.funcs
 
-def fixpoint (l : OptLevel) (g : Cfg.Unit) : Bool :=
-  (runPasses (passesAt schedule l) g).2.any (·.2.1 != 0) && stable l g
+/-- The blocks of a unit that branch on a comparison. -/
+def cmpBrs (g : Cfg.Unit) : Nat :=
+  (g.funcs.flatMap (·.blocks)).countP fun lb => match lb.2.term with
+    | .branch (.cmp ..) .. => true
+    | _ => false
+
+/-- The first run's rows are `want` and leave `k` branches on a
+comparison, and a second run changes nothing. -/
+def fixpoint (l : OptLevel) (g : Cfg.Unit) (want : List (String × Nat × Nat × Nat)) (k : Nat) : Bool :=
+  let r₁ := runPasses (passesAt schedule l) g
+  r₁.2 == want && cmpBrs r₁.1 == k && stable l g
 
 -- Constant folding then compare-and-branch reach a fixpoint in one run:
 -- comparisons branched on, of folded operands too, in conditions and
--- loops, and a comparison that folds to a constant; and a unit with
--- nothing to do stays as it is.
+-- loops, and a comparison that folds to a constant (which folding turns
+-- into an assignment of 1, so it is no candidate: one branch on a
+-- comparison, the `a < b`); and a unit with nothing to do stays as it is,
+-- both passes reporting each of its functions unchanged.
 #guard [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
-  fixpoint l (midOf "int f(int a, int b) { if (a < b) return 1; return 2; }") &&
-  fixpoint l (midOf "int f(int a, int b) { if (a + 2 * 3 < b) return 1; return 2; }") &&
-  fixpoint l (midOf "int f(int a) { int s = 0; while (s < a) s = s + 1 * 2; return s; }") &&
-  fixpoint l (midOf "int f(int a, int b) { if (a < b && b < 3) return 1; if (2 < 3) return a; return 2; }") &&
-  stable l unit3
+  fixpoint l (midOf "int f(int a, int b) { if (a < b) return 1; return 2; }")
+    [("fold", 0, 1, 0), ("cmpbr", 1, 0, 0)] 1 &&
+  fixpoint l (midOf "int f(int a, int b) { if (a + 2 * 3 < b) return 1; return 2; }")
+    [("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
+  fixpoint l (midOf "int f(int a) { int s = 0; while (s < a) s = s + 1 * 2; return s; }")
+    [("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
+  fixpoint l (midOf "int f(int a, int b) { if (a < b && b < 3) return 1; if (2 < 3) return a; return 2; }")
+    [("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
+  stable l unit3 &&
+  (let r₁ := runPasses (passesAt schedule l) unit3
+   r₁.2 == [("fold", 0, unit3.funcs.length, 0), ("cmpbr", 0, unit3.funcs.length, 0)] &&
+     reprStr r₁.1.funcs == reprStr unit3.funcs)
 
 /-- Moves every function's entry label to 1: a change wherever it is
 not 1 already. -/
