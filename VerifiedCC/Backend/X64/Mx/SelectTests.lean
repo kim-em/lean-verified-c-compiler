@@ -1084,6 +1084,91 @@ terminator. -/
 #guard ((selFunc [] false twoF).blocks.filter fun lb => lb.2.body.any fun i => i.defs.any (·.id % 3 == 1)).length = 2
 #guard (scratchDefs (selFunc [] false twoF)).Nodup
 
+/-- Scratch through an indirect call (its callee's address and its
+argument) and a jump (its edge argument), each followed by another tile
+that writes scratch. -/
+def callJumpF : Cfg.Func :=
+  { name := { name := "cj" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
+    blocks := [
+      (0, { params := [],
+            body := [.op (.load (ti 0) (.slot 0) 4 .plain),
+              .op (.call none (.indirect (.sym { name := "g" })) { params := [.cint], ret := none } [⟨.cint, .const 1⟩]),
+              .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+            term := .jump ⟨1, [⟨.cint, .const 2⟩]⟩ }),
+      (1, { params := [⟨.cint, ti 2⟩], body := [.op (.set (ti 3) (.bin .add (.temp (ti 2)) (.const 1)))],
+            term := .ret (some ⟨.cint, .temp (ti 3)⟩) })] }
+
+/- Each of the call's callee and argument, the addition after it, the
+jump's argument and block 1's addition writes a scratch register, and
+none twice. -/
+#guard (scratchDefs (selFunc [] false callJumpF)).length = 5
+#guard (scratchDefs (selFunc [] false callJumpF)).Nodup
+
+/-- Scratch past a value return: block 1 returns a constant (moved into a
+scratch register), and block 2, after it in block order, writes scratch
+too. -/
+def retF : Cfg.Func :=
+  { name := { name := "r" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain)],
+            term := .branch (.temp (ti 0)) ⟨1, []⟩ ⟨2, []⟩ }),
+      (1, { params := [], body := [], term := .ret (some ⟨.cint, .const 5⟩) }),
+      (2, { params := [], body := [.op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+            term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
+
+#guard (scratchDefs (selFunc [] false retF)).length = 2
+#guard (scratchDefs (selFunc [] false retF)).Nodup
+
+/-- Scratch through both edges of a branch: each edge's constant
+argument is moved into a scratch register, and block 2, the false
+edge's target, writes scratch too. -/
+def branchF : Cfg.Func :=
+  { name := { name := "b" }, sig := { params := [.cint], ret := some .cint },
+    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
+    blocks := [
+      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain)],
+            term := .branch (.temp (ti 0)) ⟨1, [⟨.cint, .const 1⟩]⟩ ⟨2, [⟨.cint, .const 2⟩]⟩ }),
+      (1, { params := [⟨.cint, ti 2⟩], body := [], term := .ret (some ⟨.cint, .temp (ti 2)⟩) }),
+      (2, { params := [⟨.cint, ti 3⟩], body := [.op (.set (ti 4) (.bin .add (.temp (ti 3)) (.const 1)))],
+            term := .ret (some ⟨.cint, .temp (ti 4)⟩) })] }
+
+#guard (scratchDefs (selFunc [] false branchF)).length = 3
+#guard (scratchDefs (selFunc [] false branchF)).Nodup
+
+/-- Scratch into and past a copy: an addition, a 13-byte copy (an 8-byte
+chunk, then five 1-byte chunks, each through its own scratch register),
+then another addition. -/
+def copyF : Cfg.Func :=
+  { name := { name := "c" }, sig := { params := [.ptr, .ptr], ret := some .cint },
+    slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 }, { id := 1, size := 8, align := 8, type := slotTy 8 }],
+    params := [(0, .ptr), (1, .ptr)], entry := 0,
+    blocks := [
+      (0, { params := [],
+            body := [.op (.load pt (.slot 0) 8 .plain), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8 .plain),
+              .op (.set (ti 2) (.bin .add (.temp (ti 0)) (.const 2))),
+              .op (.copy (.temp pt) (.temp ⟨8⟩) 13 []), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
+            term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
+
+#guard (scratchDefs (selFunc [] false copyF)).length = 8
+#guard (scratchDefs (selFunc [] false copyF)).Nodup
+
+/- The compiled code runs the tail-recursive `selBody` and `selBlocks`
+(their `@[csimp]` lemmas), so long bodies and many blocks do not grow the
+native stack: the compiled `selBlock` calls `selBodyImpl` and not
+`selBody`, and the compiled `selFunc` calls `selBlocksImpl` and not
+`selBlocks`. -/
+open Lean in
+#eval show CoreM _root_.Unit from do
+  let has (s p : String) : Bool := (s.splitOn p).length > 1
+  for (caller, impl, spec) in [(``selBlock, "Select.selBodyImpl ", "Select.selBody "),
+      (``selFunc, "Select.selBlocksImpl ", "Select.selBlocks ")] do
+    let some d := IR.findEnvDecl (← getEnv) caller | throwError "no compiled code for {caller}"
+    let code := toString (format d)
+    unless has code impl && !has code spec do
+      throwError "the compiled {caller} does not call {impl}only:\n{code}"
+
 /-- Block 0 of `f`: its body and terminator. -/
 def block0 (f : Mx.Func) : Option Mx.Block := (f.blocks.lookup 0)
 
@@ -1182,91 +1267,6 @@ against 0) at `-O0` only, compare-and-branch at every other level. -/
   (match t .O0 with | some (.br .b32 .ne _ (.imm 0) _ _) => true | _ => false) &&
   [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
     match t l with | some (.br .b32 .l _ (.imm 3) _ _) => true | _ => false
-
-/-- Scratch through an indirect call (its callee's address and its
-argument) and a jump (its edge argument), each followed by another tile
-that writes scratch. -/
-def callJumpF : Cfg.Func :=
-  { name := { name := "cj" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
-    blocks := [
-      (0, { params := [],
-            body := [.op (.load (ti 0) (.slot 0) 4 .plain),
-              .op (.call none (.indirect (.sym { name := "g" })) { params := [.cint], ret := none } [⟨.cint, .const 1⟩]),
-              .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
-            term := .jump ⟨1, [⟨.cint, .const 2⟩]⟩ }),
-      (1, { params := [⟨.cint, ti 2⟩], body := [.op (.set (ti 3) (.bin .add (.temp (ti 2)) (.const 1)))],
-            term := .ret (some ⟨.cint, .temp (ti 3)⟩) })] }
-
-/- Each of the call's callee and argument, the addition after it, the
-jump's argument and block 1's addition writes a scratch register, and
-none twice. -/
-#guard (scratchDefs (selFunc [] false callJumpF)).length = 5
-#guard (scratchDefs (selFunc [] false callJumpF)).Nodup
-
-/-- Scratch past a value return: block 1 returns a constant (moved into a
-scratch register), and block 2, after it in block order, writes scratch
-too. -/
-def retF : Cfg.Func :=
-  { name := { name := "r" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
-    blocks := [
-      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain)],
-            term := .branch (.temp (ti 0)) ⟨1, []⟩ ⟨2, []⟩ }),
-      (1, { params := [], body := [], term := .ret (some ⟨.cint, .const 5⟩) }),
-      (2, { params := [], body := [.op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
-            term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
-
-#guard (scratchDefs (selFunc [] false retF)).length = 2
-#guard (scratchDefs (selFunc [] false retF)).Nodup
-
-/-- Scratch through both edges of a branch: each edge's constant
-argument is moved into a scratch register, and block 2, the false
-edge's target, writes scratch too. -/
-def branchF : Cfg.Func :=
-  { name := { name := "b" }, sig := { params := [.cint], ret := some .cint },
-    slots := [{ id := 0, size := 4, align := 4, type := slotTy 4 }], params := [(0, .cint)], entry := 0,
-    blocks := [
-      (0, { params := [], body := [.op (.load (ti 0) (.slot 0) 4 .plain)],
-            term := .branch (.temp (ti 0)) ⟨1, [⟨.cint, .const 1⟩]⟩ ⟨2, [⟨.cint, .const 2⟩]⟩ }),
-      (1, { params := [⟨.cint, ti 2⟩], body := [], term := .ret (some ⟨.cint, .temp (ti 2)⟩) }),
-      (2, { params := [⟨.cint, ti 3⟩], body := [.op (.set (ti 4) (.bin .add (.temp (ti 3)) (.const 1)))],
-            term := .ret (some ⟨.cint, .temp (ti 4)⟩) })] }
-
-#guard (scratchDefs (selFunc [] false branchF)).length = 3
-#guard (scratchDefs (selFunc [] false branchF)).Nodup
-
-/-- Scratch into and past a copy: an addition, a 13-byte copy (an 8-byte
-chunk, then five 1-byte chunks, each through its own scratch register),
-then another addition. -/
-def copyF : Cfg.Func :=
-  { name := { name := "c" }, sig := { params := [.ptr, .ptr], ret := some .cint },
-    slots := [{ id := 0, size := 8, align := 8, type := slotTy 8 }, { id := 1, size := 8, align := 8, type := slotTy 8 }],
-    params := [(0, .ptr), (1, .ptr)], entry := 0,
-    blocks := [
-      (0, { params := [],
-            body := [.op (.load pt (.slot 0) 8 .plain), .op (.load (⟨8⟩ : Temp .ptr) (.slot 1) 8 .plain),
-              .op (.set (ti 2) (.bin .add (.temp (ti 0)) (.const 2))),
-              .op (.copy (.temp pt) (.temp ⟨8⟩) 13 []), .op (.set (ti 1) (.bin .add (.temp (ti 0)) (.const 1)))],
-            term := .ret (some ⟨.cint, .temp (ti 1)⟩) })] }
-
-#guard (scratchDefs (selFunc [] false copyF)).length = 8
-#guard (scratchDefs (selFunc [] false copyF)).Nodup
-
-/- The compiled code runs the tail-recursive `selBody` and `selBlocks`
-(their `@[csimp]` lemmas), so long bodies and many blocks do not grow the
-native stack: the compiled `selBlock` calls `selBodyImpl` and not
-`selBody`, and the compiled `selFunc` calls `selBlocksImpl` and not
-`selBlocks`. -/
-open Lean in
-#eval show CoreM _root_.Unit from do
-  let has (s p : String) : Bool := (s.splitOn p).length > 1
-  for (caller, impl, spec) in [(``selBlock, "Select.selBodyImpl ", "Select.selBody "),
-      (``selFunc, "Select.selBlocksImpl ", "Select.selBlocks ")] do
-    let some d := IR.findEnvDecl (← getEnv) caller | throwError "no compiled code for {caller}"
-    let code := toString (format d)
-    unless has code impl && !has code spec do
-      throwError "the compiled {caller} does not call {impl}only:\n{code}"
 
 /-- A structure assignment's copy with padding offsets 1 and 12: after
 the pieces, byte stores of 0 at those offsets from the register that
