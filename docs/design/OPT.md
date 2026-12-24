@@ -1709,16 +1709,22 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   follows a full-width write into the live instance since that
   instance's `alloc`, and each store, initialisation and `free` is of a
   live instance. `Mem.alloc` gives each new instance indeterminate bytes
-  (C17 6.2.4p6, 6.7.9p10), which a `char` or wide load may pick, fixing
-  the bytes, and a `plain` load may read as an indeterminate value
-  (`Mem.LoadV`; pointer bytes are interpreted against the memory at each
-  load), so no promoted load reads them. Left to M3-c, in its plan:
-  every removed store's or initialisation's value is encodable
-  (`Mem.encode`: a `.void` from a `ret none` is not) and determinate, or
-  the pass keeps the write's check (a stored indeterminate value is
-  picked once by a load where a temporary holding it may be observed as
-  two values; the choice is the coordinator's); write-back only into a
-  live instance; the operational lemma relating the analysis's
+  (C17 6.2.4p6, 6.7.9p10). A `char` IR load reads through `Mem.LoadV`,
+  which may pick them, fixing the bytes (a character read by
+  `LoadChar.pick`, a wide one by `LoadV.wide`, each only in a block that
+  is not `register`-like), while a `plain` load reads through `Mem.Load`
+  and may give an indeterminate value (`.undef` or `mixed`); pointer
+  bytes are interpreted against the memory at each load. So no promoted
+  load reads the `alloc`'s bytes. Left to M3-c, in its plan: the
+  writes' failures (every removed store's or initialisation's value is
+  encodable, `Mem.encode`: a `.void` from a `ret none` is not, or the
+  pass keeps the write's check); the loads' results and memory effects
+  (the stored value is determinate, or the pass keeps the affected
+  accesses: `Mem.encode` accepts `.undef`, and a later `char` load may
+  pick a determinate value where returning the temporary's `.undef`
+  goes `wrong`, or two loads observe one pick where a temporary may be
+  observed as two values; the choice is the coordinator's); write-back
+  only into a live instance; the operational lemma relating the analysis's
   invariant to `Cfg.Step` and the activation's instances; the premises
   that no startup memory holds a pointer to a block not yet allocated
   (`Opt.Start`, from `C.InitMem`) and that one `free` names a slot once

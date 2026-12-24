@@ -29,7 +29,10 @@ pointer type (`promotableType`), and
   successor's start state says.
 
 `access_spec` spells an access out. This is the form slot promotion's
-proof (M3-c) consumes.
+proof (M3-c) consumes. The invariant is of the blocks' syntax: that its
+`live` and `set` bits describe an execution's instances and bytes (from
+the function's entry, under M3-c's premises, #1578) is the operational
+lemma M3-c proves over `Cfg.Step`.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -175,17 +178,25 @@ an access of it at one type `t` of the slot's size (`accessTy`), at a
 positive alignment dividing the slot's; its loads are of one kind; and
 the lifetime analysis's invariant holds of some start states.
 
-So every load of `s` follows, on every path, a successful full-width
-write into the current instance since its `alloc` (C17 6.2.4p2, p6;
-6.7.9p10; `Mem.alloc`'s indeterminate bytes are never what it reads
-first), and every write and `free` of `s` is of a live instance. Not
-said here, and slot promotion's (M3-c): that every removed store's or
-initialisation's value is encodable (`Mem.encode`; a `.void` from a
-`ret none` is not) and determinate, or the pass keeps the write's check.
-A store of an indeterminate value writes indeterminate bytes, which a
-later load may pick, fixing the bytes (`Mem.LoadV`, at that load's kind
-and memory state; a later load reads the bytes the pick installed); and
-M3-c writes the temporary back only into a live instance. -/
+So, by the operational lemma M3-c proves (on an execution from the
+function's entry, under its premises), every load of `s` follows a
+successful full-width write into the current instance since its `alloc`
+(C17 6.2.4p2, p6; 6.7.9p10; `Mem.alloc`'s indeterminate bytes are never
+what it reads first), and every write and `free` of `s` is of a live
+instance. Not said here, and slot promotion's (M3-c), two obligations:
+
+* the writes' failures: every removed store's or initialisation's value
+  is encodable (`Mem.encode`; a `.void` from a `ret none` is not), or
+  the pass keeps the write's check;
+* the loads' results and memory effects: the stored value is
+  determinate, or the pass keeps the affected accesses. `Mem.encode`
+  accepts `.undef`, so a stored indeterminate value writes
+  indeterminate bytes, which a later `char` load may pick, fixing the
+  bytes and giving a determinate value where the temporary's `.undef`
+  could go `wrong` (`Mem.LoadV`, at that load's kind and memory state;
+  a later load reads the bytes the pick installed).
+
+M3-c also writes the temporary back only into a live instance. -/
 theorem promotable_spec {f : Func} {s : SlotId} (h : promotable f s = true) :
     ∃ d t, f.slotDecl s = some d ∧ s ∉ f.dynIds ∧ s ∉ f.params.map (·.1) ∧ promotableType d.type = true ∧
       (∀ lb ∈ f.blocks, termCount s lb.2.term = 0 ∧ ∀ i ∈ lb.2.body,

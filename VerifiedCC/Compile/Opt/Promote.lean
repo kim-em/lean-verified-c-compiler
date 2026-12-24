@@ -31,8 +31,9 @@ A slot is promotable when
   all its accesses are at one scalar type of the slot's full size, not
   floating, at a positive alignment dividing the slot's;
 * its loads are all of one kind (`oneKind`);
-* on every path, each load of it follows a store into a live instance
-  since that instance's `alloc`, and each `free` of it frees a live
+* on every path, each load of it follows a full-width write (a store or
+  an initialisation) into a live instance since that instance's
+  `alloc`, and each store, initialisation and `free` of it is of a live
   instance (`flowOk`, a forward must-analysis).
 
 So the checker refuses every other use of the slot's address: pointer
@@ -172,11 +173,15 @@ def oneKind (f : Func) (s : SlotId) : Bool :=
 
 /-! ### Lifetime and initialisation
 
-A forward must-analysis of the slot `s` over `f`'s blocks. In C, an
-automatic object's lifetime is its block's execution and its initial
-value is indeterminate (C17 6.2.4p2, p6; 6.7.9p10); in the model,
-`Mem.alloc` gives each new instance indeterminate bytes, and an access
-with no live instance goes `wrong`. A load of `s` is replaced by a read
+A forward must-analysis of the slot `s` over `f`'s blocks. In C, the
+lifetime of an automatic object that is not a variable length array is
+the execution of its block, its initial value indeterminate, and made
+indeterminate again each time its declaration is reached (C17 6.2.4p2,
+p6; 6.7.9p10; a variable length array's starts at its declaration,
+6.2.4p7, and is a dynamic slot here, not promoted). In `Cfg` the
+lowering allocates a scope's slots together (`alloc`), and
+`Mem.alloc` gives each new instance indeterminate bytes; an access with
+no live instance goes `wrong`. A load of `s` is replaced by a read
 of the temporary, so on every path to it the slot has a live instance
 into which a full-width write (a store or initialisation) was made
 since that instance's `alloc`: the load then never reads the bytes the
@@ -184,8 +189,11 @@ since that instance's `alloc`: the load then never reads the bytes the
 load installed after an indeterminate store, `Mem.LoadV`: the stored
 value's determinacy is slot promotion's, M3-c.) Every store or
 initialisation of `s` writes a live instance, and every `free` of `s`
-frees one, on every path, so that removing the write keeps the source's
-failures and the pass may write the temporary back before the `free`.
+frees one, on every path: the analysis discharges the writes' liveness
+requirement, and the pass may write the temporary back before the
+`free`. A write into a live instance can still fail otherwise (its
+operand's evaluation, or a value `Mem.encode` refuses); preserving those
+failures is slot promotion's (M3-c).
 `alloc` starts a new instance and `free` ends one: both reset the
 state. -/
 
@@ -292,7 +300,8 @@ non-dynamic, non-parameter slot of `f` of a writable, non-volatile,
 non-atomic integer or pointer type, every `Expr.slot s` occurrence of
 which is an access at one scalar type of its full size and a positive
 alignment dividing its own, whose loads are of one kind, each after a
-store into its live instance on every path. -/
+full-width write (a store or an initialisation) into its live instance
+on every path, and whose writes and `free`s are of a live instance. -/
 def promotable (f : Func) (s : SlotId) : Bool :=
   match f.slotDecl s with
   | none => false

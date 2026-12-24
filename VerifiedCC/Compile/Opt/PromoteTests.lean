@@ -93,6 +93,15 @@ def promo (src fname : String) : Option (List SlotId) :=
   | .ok g => (g.funcs.find? (·.name.name == fname)).map promotableSlots
   | .error _ => none
 
+/-- Of slot `s` of the named function: its declared size, whether its
+accesses are all of one size equal to it, and its loads' kinds. -/
+def facts (src fname : String) (s : SlotId) : Option (Nat × Bool × List LoadKind) :=
+  match middleOf src with
+  | .ok g => (g.funcs.find? (·.name.name == fname)).bind fun f =>
+      (f.slotDecl s).map fun d =>
+        (d.size, ((accesses f s).map fun as => as.all fun a => a.1.bytes == d.size).getD false, kinds f s)
+  | .error _ => none
+
 /-- The program parses and the lowering rejects it, with a rejection of
 identifier `id` whose message contains `what`. -/
 def rejectedWith (src id what : String) : Bool :=
@@ -123,6 +132,20 @@ def keepCall := "void g(void); int keepCall(void) { int x = 1; g(); return x; }"
 #guard promo bothArms "bothArms" == some [1]
 #guard promo inner "inner" == some [1, 2, 3]
 #guard promo enumLocal "enumLocal" == some [1]
+/- The widths: `_Bool`'s slot is of one byte, accessed at one byte, its
+load a `plain` one;
+`char`'s at one byte, its loads `char` loads; the enumeration's at four. -/
+#guard facts boolLocal "boolLocal" 1 == some (1, true, [.plain])
+#guard match middleOf boolLocal with
+  | .ok g => g.funcs.any fun f => f.name.name == "boolLocal" &&
+      (accesses f 1).any fun as => !as.isEmpty && as.all fun a => a.1 == .int .b8 false
+  | .error _ => false
+#guard facts charLocal "charLocal" 0 == some (1, true, [.char, .char])
+#guard match middleOf charLocal with
+  | .ok g => g.funcs.any fun f => f.name.name == "charLocal" &&
+      (accesses f 0).any fun as => !as.isEmpty && as.all fun a => a.1 == .int .b8 true
+  | .error _ => false
+#guard (facts enumLocal "enumLocal" 1).map (·.1) == some 4
 #guard promo enumQ "enumQ" == some [0]
 #guard promo keepCall "keepCall" == some [0]
 /- `enumQ`'s slot is of two bytes. -/
@@ -169,17 +192,26 @@ argument. -/
 /- The IR's copy, with `&x` and `&y` its operands. -/
 #guard match middleOf builtinCopy with
   | .ok g => g.funcs.any fun f => f.blocks.any fun lb => lb.2.body.any fun
-    | .op (.copy ..) => true
+    | .op (.copy (.slot _) (.slot _) _ _) => true
     | _ => false
   | .error _ => false
 #guard promo builtinCopy "builtinCopy" == some []
 #guard promo readFirst "readFirst" == some []
+/- With `_Alignas(4)` (not `register`-like in C17, 6.7.5p2), the read
+before any store on the `c == 0` path is defined in C; it lowers, and
+the slot is still refused. -/
+def readFirstAl := "int readFirstAl(int c) { _Alignas(4) int x; if (c) x = 1; return x; }"
+#guard match middleOf readFirstAl with
+  | .ok _ => true
+  | .error _ => false
+#guard promo readFirstAl "readFirstAl" == some []
 /- `s` and `i` are promotable; `t` is not. -/
 #guard promo innerU "innerU" == some [1, 2]
 
 /-! ### Refused before the middle end -/
 
 #guard rejectedWith "int volL(void) { volatile int x = 1; return x; }" "slice.volatile" "'x' in 'volL' has type 'volatile int'"
+#guard rejectedWith "int volP(volatile int p) { return p; }" "slice.volatile" "'p'"
 #guard rejectedWith "int atomL(void) { _Atomic int x; x = 2; return x; }" "slice.type" "'x' in 'atomL' has type '_Atomic int'"
 #guard rejectedWith "int vlaL(int n) { int a[n]; a[0] = 1; return a[0]; }" "slice.vla" "'a' in 'vlaL' has the variably modified type"
 #guard rejectedWith "enum __attribute__((packed)) P { PA, PB }; int enumP(int c) { enum P v = c ? PA : PB; return v; }"
@@ -260,7 +292,9 @@ def armwF : Func := oneSlot (decl (qt intTy)) (more := [.armw .add yi (.slot 0) 
 def atomStoreIntF : Func := oneSlot (decl (qt intTy)) (more := [.astore (.slot 0) one 4 .seqCst])
 #guard !promotable armwF 0
 #guard !promotable atomStoreIntF 0
-/- A dynamic slot. -/
+/- A dynamic slot. The same identifier is declared static and dynamic
+(which `FuncOk.disjoint` forbids) on purpose, so that `slotDecl`
+succeeds and the explicit `dynIds` check is what refuses it. -/
 def dynF : Func := oneSlot (decl (qt intTy)) (dyns := [{ id := 0 }])
 #guard !promotable dynF 0
 /- Accesses of one type, not the slot's size: a one-byte store and load
@@ -283,11 +317,22 @@ def fltF : Func :=
 divisor of the slot's `4`) is accepted. -/
 def alF (al : Nat) : Func := oneSlot (decl (qt intTy)) (.store (.slot 0) one al) (.load xi (.slot 0) al .char)
 #guard !promotable (alF 0) 0
+/- Positivity alone: a synthetic slot of declared alignment `0` (so that
+`0 % 0 = 0` divides), accessed at alignment `0`. -/
+#guard !promotable (oneSlot { decl (qt intTy) with align := 0 } (.store (.slot 0) one 0) (.load xi (.slot 0) 0 .char)) 0
 #guard !promotable (alF 3) 0
 #guard promotable (alF 2) 0
 /- Accesses of one width and two signednesses. -/
 def xu : Temp (.int .b32 false) := ⟨7⟩
 def signF : Func := oneSlot (decl (qt intTy)) (ld := .load xu (.slot 0) 4 .char)
+/- The same, the store and the load in two blocks: only agreement across
+blocks refuses it; with the same load in both, accepted. -/
+def acrossF (ld : IR.Instr) : Func :=
+  fn [decl (qt intTy)]
+    [(0, { params := [], body := [.alloc [0], .op plainStore], term := .jump { target := 1, args := [] } }),
+     (1, { params := [], body := [.op ld], term := ret1 })]
+#guard !promotable (acrossF (.load xu (.slot 0) 4 .char)) 0
+#guard promotable (acrossF plainLoad) 0
 #guard !promotable signF 0
 /- `fnPtr` and `entry` loads of a pointer slot, and the accepted `plain`
 and `char` ones. -/
@@ -298,9 +343,20 @@ def entryF := ptrSlot .entry
 #guard !promotable fnPtrF 0
 #guard !promotable entryF 0
 #guard promotable (ptrSlot .plain) 0
+/- Pointer accesses of a four-byte slot (aligned to 8, so only the size
+refuses them). -/
+#guard !promotable (oneSlot { decl (qt (.pointer (qt intTy))) 4 with align := 8 } (.store (.slot 0) (.temp pp) 8)
+  (.load xp (.slot 0) 8 .char)) 0
 #guard promotable (ptrSlot .char) 0
 /- Loads of two kinds, `plain` and `char`. -/
 def kindF : Func := oneSlot (decl (qt intTy)) (more := [.load yi (.slot 0) 4 .plain])
+/- Two loads of different kinds in two blocks, and of the same kind. -/
+def kindAcrossF (k : LoadKind) : Func :=
+  fn [decl (qt intTy)]
+    [(0, { params := [], body := [.alloc [0], .op plainStore, .op plainLoad], term := .jump { target := 1, args := [] } }),
+     (1, { params := [], body := [.op (.load yi (.slot 0) 4 k)], term := ret1 })]
+#guard !promotable (kindAcrossF .plain) 0
+#guard promotable (kindAcrossF .char) 0
 #guard !promotable kindF 0
 #guard promotable (oneSlot (decl (qt intTy)) (more := [.load yi (.slot 0) 4 .char])) 0
 /- `x := &s`, and a stored value that is `&s` itself. -/
@@ -388,7 +444,9 @@ def writeDeadF (w : IR.Instr) (afterFree : Bool) : Func :=
 #guard !promotable (writeDeadF plainStore true) 0
 #guard !promotable (writeDeadF plainInit false) 0
 #guard !promotable (writeDeadF plainInit true) 0
-#guard promotable (oneBlock (decl (qt intTy)) [.alloc [0], .op plainStore, .free [0], .alloc [0], .op plainStore, .op plainLoad]) 0
+/- A `free` of a live instance never written: accepted (liveness alone,
+and no accesses). -/
+#guard promotable (oneBlock (decl (qt intTy)) [.alloc [0], .free [0]]) 0
 /- A second `alloc` stored into again is accepted. -/
 #guard promotable (oneBlock (decl (qt intTy))
   [.alloc [0], .op plainStore, .free [0], .alloc [0], .op plainStore, .op plainLoad]) 0
@@ -402,8 +460,9 @@ def arms (both : Bool) : Func :=
      (3, { params := [], body := [.op plainLoad], term := ret1 })]
 #guard !promotable (arms false) 0
 #guard promotable (arms true) 0
-/- A `free` at a join only one of whose arms allocated (refused: on the
-other path it frees no live instance), and both (accepted). -/
+/- A `free` at a join only one of whose syntactic predecessors allocated
+(refused: the analysis takes every edge, whatever the branch condition,
+here a constant), and both (accepted). -/
 def joinFreeF (both : Bool) : Func :=
   fn [decl (qt intTy)]
     [(0, { params := [], body := [], term := .branch one { target := 1, args := [] } { target := 2, args := [] } }),
@@ -436,13 +495,14 @@ def loopFreeF : Func :=
 
 /-! #### Enumeration slots -/
 
-/- An enumeration slot of a declared size `n`, stored and loaded at one
-byte or at four: promotable only where the accesses are of its size.
+/- An enumeration slot of a declared size `n` (aligned to `n`), stored
+and loaded at one byte or at four, at alignment 1 (so only the size
+refuses): promotable only where the accesses are of its size.
 No enumeration table is populated: the fixture supplies the size alone
 (the C packed enumeration `enumP` is refused by the slice). -/
 def enumF (n : Nat) (byte : Bool) : Func :=
   if byte then oneSlot (decl (qt (.enum 0)) n) (.store (.slot 0) (b8 1) 1) (.load xb (.slot 0) 1 .char)
-  else oneSlot (decl (qt (.enum 0)) n)
+  else oneSlot (decl (qt (.enum 0)) n) (.store (.slot 0) one 1) (.load xi (.slot 0) 1 .char)
 #guard promotable (enumF 1 true) 0
 #guard !promotable (enumF 1 false) 0
 #guard promotable (enumF 4 false) 0
