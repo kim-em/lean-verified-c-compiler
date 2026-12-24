@@ -7,15 +7,17 @@ import VerifiedCC.Frontend.IntKindFacts
 import VerifiedCC.Proof.CStep.Sub
 
 /-!
-# The volatile blocks are the symbols' (`VolSyms`)
+# The volatile blocks have covering declared types (`VolSyms`)
 
 `VolAccAt`'s fallback for an aggregate access whose designation is lost
 (`Block.VolAggAt`) reads the subobjects of the block's declared type at
 the block's size, so it needs the declared type to cover the block: a
-block with a volatile bit is a symbol's, of a declared type whose size
+block with a volatile bit is a symbol's or has the shape of an
+automatic volatile object (`AutoVolBlk`), of a declared type whose size
 (`ObjType.size`) is at least the block's (c-2a-ii settled item 30,
-option (B)). It is memory-level: kept backward along each step that
-adds only blocks with no volatile bit (`NVBack`, `VolSyms.back`), and
+option (B); the `AutoVolBlk` case, c-2a-iii-2d-2b). It is memory-level:
+kept backward along each step that adds only blocks with no volatile
+bit or new `AutoVolBlk`s (`NVBack`, `VolSyms.back`), and
 set up by the startup memory (`volSyms_init`, for a link whose retained
 declarations, `Linked.retained`, have `RetainedOK`'s facts).
 
@@ -33,21 +35,31 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.C.Mem
 
-/-- **Every block with a volatile bit is a symbol's, of a declared type
-whose size covers the block** (c-2a-ii settled item 30). -/
+/-- **Every block with a volatile bit is a symbol's or has the shape of an
+automatic volatile object, of a declared type whose size covers the
+block** (c-2a-ii settled item 30; `AutoVolBlk`, c-2a-iii-2d-2b). The
+`AutoVolBlk` disjunct is a shape condition on the block's declared type
+and extent, not on its owner: it holds of any block of that shape. That
+such blocks are the activations' automatic objects in an execution is
+what the allocation proofs show (`nvBack_alloc_auto`). -/
 def VolSyms (L : C.Linked) (m : C.Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → (∃ j k, blk.VolatileAt j k) →
-    (∃ s, L.syms[b]? = some s) ∧ ∃ O, blk.ty = .declared O ∧ ∃ n, O.size O.type.ty = some n ∧ blk.size ≤ n
+    ((∃ s, L.syms[b]? = some s) ∨ AutoVolBlk blk) ∧
+      ∃ O, blk.ty = .declared O ∧ ∃ n, O.size O.type.ty = some n ∧ blk.size ≤ n
 
 /-- `VolSyms` carries back along a memory that adds blocks with no
-volatile bit and keeps the others' types and sizes. -/
+volatile bit or of automatic volatile objects and keeps the others'
+types and sizes. -/
 theorem VolSyms.back {L : C.Linked} {m m' : C.Mem} (h : VolSyms L m) (hk : NVBack m m') : VolSyms L m' := by
   intro b blk' hb ⟨j, k, hv⟩
-  rcases hk b blk' hb with h₁ | ⟨blk, hb₀, he⟩
+  rcases hk b blk' hb with h₁ | ⟨blk, hb₀, he⟩ | ⟨-, hA⟩
   · exact absurd hv (h₁ j k)
   · obtain ⟨hs, O, hO, n, hn, hle⟩ := h b blk hb₀ ⟨j, k, (volatileAt_congr he j k).1 hv⟩
+    have hs' := hs.imp id (fun hA => hA.congr he)
     simp only [tySize, Prod.mk.injEq] at he
-    exact ⟨hs, O, he.1.trans hO, n, hn, he.2 ▸ hle⟩
+    exact ⟨hs', O, he.1.trans hO, n, hn, he.2.1 ▸ hle⟩
+  · obtain ⟨O, hO, hA', n, hn, hle⟩ := hA
+    exact ⟨.inr ⟨O, hO, hA', n, hn, hle⟩, O, hO, n, hn, hle⟩
 
 /-- **Compatible types sized both ways have one size**: `t`, of unit `u`,
 sized by `typedSize`, and `t'`, of unit `u'`, by `objSize`
@@ -172,7 +184,7 @@ theorem volSyms_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hk : RetainedOK
   have hD := volDeclOK_init hwf hk hA hm
   have hnv : ∀ {blk : C.Block}, IR.NoVolTy blk.ty → ¬ blk.VolatileAt j k := fun h => IR.NoVolTy.block h j k
   by_cases hs : b < L.syms.length
-  · refine ⟨⟨_, List.getElem?_eq_getElem hs⟩, ?_⟩
+  · refine ⟨.inl ⟨_, List.getElem?_eq_getElem hs⟩, ?_⟩
     obtain ⟨blk', hb', hib, -⟩ := hm.blocks b _ (List.getElem?_eq_getElem hs)
     rw [hb] at hb'; cases hb'
     have hsym : L.syms[b] ∈ L.syms := List.getElem_mem hs

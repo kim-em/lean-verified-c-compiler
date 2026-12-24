@@ -657,7 +657,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a h m :=
     ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
-      by rw [CStep.enums_of_unit hx.act.prog, hx.ctx]; rfl, (hinv.volAcc.star hrs).ctx hK, hinv.expAddr m rfl⟩
+      by rw [CStep.enums_of_unit hx.act.prog, hx.ctx]; rfl, ((hinv.volAcc hS.noVolObjs).star hrs).ctx hK, hinv.expAddr m rfl⟩
   have hok := own_headOK hP henv hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst

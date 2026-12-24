@@ -567,7 +567,7 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
   obtain ⟨i₀, rest, rfl, hic, hiv, hiva, hstep, hstuck⟩ := own_enter hAt hS.units.target hgh hth ho hcomb hx.mem hinv.sinv.1.1
-    ((hinv.volAcc.star hrs).ctx hK)
+    (((hinv.volAcc hS.noVolObjs).star hrs).ctx hK)
   rw [hc] at hcode
   obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode) hns
   have hlt : meas .skip K < i := by have := hx.meas; simp only [meas, stSize] at *; omega

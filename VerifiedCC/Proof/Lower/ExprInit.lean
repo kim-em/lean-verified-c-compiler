@@ -235,21 +235,6 @@ end
 
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {fl : Bool}
 
-/-- DEVELOPMENT SCAFFOLD (iii-2d-2c, deleted before review): the
-writability of the volatile subobject an initialiser stores into. Its
-signature is iii-2d-2b's `InvAt.initWritable` but for `hV`'s type
-(`ObjsVolOK` there); after the merge its two calls are renamed to that
-lemma and this is deleted. -/
-theorem initWritable_scaffold {vo fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsNoVol ps)
-    {e : C.RExpr} {b : C.BlockId} {off : Nat} {ty : QualType} {k : C.Cont} {a : C.Act} {stk : List C.Frame} {m : C.Mem}
-    (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m)) (hvol : ty.quals.volatile = true) :
-    ∀ blk, m.blocks b = some blk → ∀ n, blk.WritableBytes off n := by
-  -- 2c: from 2b's LocalVolOK writability
-  exfalso
-  obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := h.sinv
-  have := (hc.resolve_right (fun h => nomatch h.1)).init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP
-  rw [hvol] at this; cases this
-
 /-- **The volatile initialisation of a subobject** (S1, iii-2d-2c), once
 C has caught up on its value `x` (`hss`) and the lowered code is at its
 `vstore` of `v` to the subobject's address: the target's step
@@ -325,7 +310,7 @@ theorem initVolM_step {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m'
   rw [← hA.enums] at hal
   obtain ⟨ch, hacc, hcr⟩ := accessOf_initTy hsl (hA.T ▸ hst') (hA.T ▸ hal)
   exact initVol_step hx hnc hns (.refl _) hvol hb hacc hcr (hA.T ▸ hst') hsl hp hv his hk hT rfl
-    (fun blk hblk => initWritable_scaffold hS.novol hinv hvol blk hblk ch.size) hst
+    (fun blk hblk => InvAt.initWritable hS.novol hinv hvol blk hblk ch.size) hst
 
 /-- **An initialiser whose value's code has run**: C initialises the
 subobject, and the target's store and any address calculation, still
@@ -364,14 +349,14 @@ theorem done_init {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e k
     by_cases hI : ∃ m'', m.Initialise (Cfg.chunkOf t) al (.blk b off .whole) x b off m''
     · obtain ⟨m'', hI⟩ := hI
       refine .inr ⟨_, hs.trans (cstep_plusD (.initV hacc hvol (hcr.init_iff.2 hI))).star,
-        .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI hinv.initNoVol)) hx.meas
+        .stmt hx.act hx.ctx hx.vars (.zero hb his hk ?_ (zeroRun_offInit hw ho hb hx.mem hrv hv.1 hI (hinv.initNoVol hS.novol hvol))) hx.meas
           hx.stk hx.dst, ⟨_, _, _, _, _, rfl⟩, ?_⟩
       · exact Prod.ext (by rw [hT]; simp) hB
       · simp [CMeas, cMeas]
     · exact .inl (.inl ⟨(.wrong, log), hs.trans (cstep_plusD (.initUB hacc fun ⟨m'', h⟩ => hI ⟨m'', hcr.init_iff.1 h⟩)).star, .inl trivial⟩)
   · simp only [hvol, initInstr, ↓reduceIte] at hT
     have hwr : ∀ blk, m.blocks b = some blk → blk.WritableBytes off c.size :=
-      fun blk hblk => initWritable_scaffold hS.novol hinv hvol blk hblk c.size
+      fun blk hblk => InvAt.initWritable hS.novol hinv hvol blk hblk c.size
     have hst₀ : styOf? Target.x86_64_linux ty.ty fl = some t := hA.T ▸ hst
     by_cases hI : ∃ m'', m.Initialise c al (.blk b off .whole) x b off m''
     rotate_left
