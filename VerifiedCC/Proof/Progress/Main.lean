@@ -11,8 +11,7 @@ import VerifiedCC.Proof.Progress.Step
 target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
 parameters' received types (`incoming`, and up to typedef names and
 qualifiers `incomingTy`), the result facts of definitions returning in
-memory (`memRes`) and no volatile parameter or automatic object
-(`noVolObj`))
+memory (`memRes`))
 never get stuck in the open semantics from
 a startup memory. Every reachable state satisfies
 the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying

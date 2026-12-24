@@ -12,7 +12,7 @@ Since c-2a-iii-2d-2a, source progress (`C.progress_units`, and the
 composition's `Main.ProgressUnits`, proved by `Main.progressUnits`) has
 no `AutoNoVol` premise. This file instantiates both on
 `void f(volatile int p) { }` (`vu`), a unit with `Typed`, `Scoped`,
-`IncomingOK` and `C.NoSret`, which is not `AutoNoVol`: its parameter is
+`IncomingOK` and `MemResOK`, which is not `AutoNoVol`: its parameter is
 itself a volatile subobject, at the empty path (`vu_not_autoNoVol`). So
 the interfaces really are independent of the old premise, before the
 third flip's intake admits such a unit.
@@ -54,10 +54,10 @@ theorem vu_incomingOK : Proof.Progress.IncomingOK vu := by
   subst hp'
   exact ⟨rfl, rfl, rfl⟩
 
-theorem vu_noSret : C.NoSret vu := fun d hd b hb => by
+theorem vu_memResOK : Proof.Progress.MemResOK Target.x86_64_linux vu := fun d hd b hb hr => by
   have hd' : d = vf := by simpa [vu] using hd
   subst hd'
-  decide +kernel
+  exact absurd hr (by decide +kernel)
 
 /-- **`vu` is not `AutoNoVol`**: the parameter, at the empty path, is a
 volatile subobject of itself. -/
@@ -76,13 +76,13 @@ example (E : C.EnvSpec) (profile : Nat → C.Profile) (m₀ : C.Mem)
     (h₀ : Proof.Progress.InitMemUpTo { target := Target.x86_64_linux, profile, units := [vu] } m₀) (tr : List C.Event) :
     ¬ Sem.Behaves (C.openLTS { target := Target.x86_64_linux, profile, units := [vu] } E) (.wait [] m₀, []) (.stuck tr) :=
   C.progress_units E [((), vu)] profile m₀ (by simpa using vu_typed) (by simpa using vu_scoped)
-    (by simpa using vu_incomingOK) (by simpa using vu_noSret) h₀ tr
+    (by simpa using vu_incomingOK) (by simpa using vu_memResOK) h₀ tr
 
 /-- **`Main.progressUnits` for `vu`**, at the source the link resolves. -/
 example (E : C.EnvSpec) (o : Compile.Opts) (foreign : List Target.Link.Component) (m₀ : C.Mem)
     (h₀ : Proof.Progress.InitMemUpTo (Main.srcAt .x86_64_linux [(o, vu)] foreign) m₀) (tr : List C.Event) :
     ¬ Sem.Behaves (C.openLTS (Main.srcAt .x86_64_linux [(o, vu)] foreign) E) (.wait [] m₀, []) (.stuck tr) :=
   Main.progressUnits E [(o, vu)] foreign m₀ (by simpa using vu_typed) (by simpa using vu_scoped)
-    (by simpa using vu_incomingOK) (by simpa using vu_noSret) h₀ tr
+    (by simpa using vu_incomingOK) (by simpa using vu_memResOK) h₀ tr
 
 end VerifiedCC.ProgressVolTests
