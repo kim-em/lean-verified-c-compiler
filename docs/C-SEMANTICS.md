@@ -1299,7 +1299,9 @@ still loses them until its placements are pinned). Since #870 the destinations i
 `Slice.checkBackCast` no longer refuses the direct spelling (`unsigned
 char buf[8]; (int *)buf`), the conversions its scalar size check refused,
 the other intake checks still applying (`(int *)g.bytes` of a `union U {
-int i; unsigned char bytes[4]; } g` stays `slice.union-addr`):
+int i; unsigned char bytes[4]; } g`, refused by `slice.union-addr` until
+UA2′, is admitted since, as the same case of this row; through a pointer
+to the union, `(int *)gp->bytes`, it stays `slice.union-addr`):
 between two pointer types of the slice (both `QualType.slice?`), the
 source's pointee not `void`, the destination's an integer or pointer
 type of a larger `Ty.size` (a structure or union source counting as 1,
@@ -5385,7 +5387,7 @@ undefined only two unsequenced accesses to the same scalar object, one
 a side effect. `((g.i = 2) != 0) + *((unsigned char *)&g.i + 1)`,
 `g.i = (*q = 1)` and `*q = (g.i = 2)` with `q = (unsigned char *)&g.i`
 (a pointer into `g.i`'s representation; with `q = &g.b[0]` they are
-undefined too, spuriously, *Known imprecisions*; *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455), and
+undefined too, spuriously, *Known imprecisions*; *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take through an lvalue whose syntax does not name a declared object, which may be into storage with no declared layout (the addresses of declared unions' members are admitted since UA2′, and accesses through them are opaque, [c17-1519-1](#c17-1519-1); *Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455), and
 `(g.c = 1) + g.c`, the same byte through the same member, stay undefined
 (`repr_byte_read_ub`, `repr_byte_clash`, `assign_repr_over_wide_ub`,
 `same_member_byte_ub`); since UA1′ the ones through a pointer do so only
@@ -5420,7 +5422,7 @@ may be made before that to `g.i`, so the byte they share ends up 0,
 (*Deferred stores and early reads*). A flagged lvalue that in fact
 designates a declared byte member (`char *q = &g.c;`, then
 `((g.i = 2) != 0) + *q`) is still checked as a representation access:
-see *Known imprecisions*. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455.
+see *Known imprecisions*. *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take through an lvalue whose syntax does not name a declared object, which may be into storage with no declared layout (the addresses of declared unions' members are admitted since UA2′, and accesses through them are opaque, [c17-1519-1](#c17-1519-1); *Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455.
 
 
 **Accesses whose union member the semantics cannot determine**
@@ -5441,9 +5443,13 @@ and a pointer value does not record which one it was taken from, so
 `Touch.Same` matches no `opaque` access: it conflicts with nothing
 (6.5p2). An aggregate read or assignment (`Red.loadAgg`,
 `Red.assignAgg`) is `opaque` byte by byte, and so are its bits
-(`aggBitsAt`, `aggTouchesAt`). Inline-asm operands and direct bit-field
-accesses (`bfTouch`) are not yet: they keep their kind, so they still
-conflict through a pointer as before. Rooted accesses (`u.a.x`, `s.u.b[1]`,
+(`aggBitsAt`, `aggTouchesAt`). Since UA2′ so are the touches an `asm`
+block's entry makes for a register output that is not rooted
+(`AsmItem.rooted`, `asmKindAt`: the write of `"=r"(*p)` and the read
+and write of `"+r"(*p)`; a memory operand makes no touch, and its
+evaluation's touches are those above). Direct bit-field accesses
+(`bfTouch`) are not yet: they keep their kind, so they still conflict
+through a pointer as before. Rooted accesses (`u.a.x`, `s.u.b[1]`,
 `*&u.a`, `__real__ u.z`) are matched exactly as before. Where the
 layout is not known for certain on the path the walk visits (a composite missing from the table, a
 member of unknown extent, a union with a bit-field member, an array
@@ -15453,16 +15459,50 @@ constants of the static initialisers). Each is a coarse syntactic
 over-approximation, and refuses more than the programs it is for:
 
 * `[slice.union-addr]`: the address of a member of a union, or of a
-  subobject of one, taken by `&` or by an array's decay (`&g.b[0]`,
-  `g.b` as a value, `&g.s.a`, `&p->i`), unless it is dereferenced
-  directly there (`g.b[k]`, `*(&g.b[0] + 1)`, `(&g)->b[2]`, `*&g.c`, which
+  subobject of one, taken by `&` or by an array's decay, through an
+  lvalue whose syntax does not name it from a declared object
+  (`C.rootedLv`: `&p->i`, `&a[i].u.b` for a pointer `a`, `&f()->u.c`, a
+  member of a converted pointer's target), unless it is dereferenced
+  directly there. Since UA2′ the address of a member of a *declared*
+  union named by its syntax is admitted (`&g.b[0]`, `g.b` as a value,
+  `&g.s.a`, `&s.u.b[1]`, a static initialiser's `&g.b[1]`;
+  tests/intake/accept/union-addr-rooted.c): the root is a variable (or,
+  in the semantics, a compound literal, which the intake refuses on its
+  own, `slice.expr`), whose block has the declared layout of its type, and
+  every access through a pointer made from the address is either rooted
+  again (`*&g.c`, `(&g.s)->a`, designating exactly as the member does)
+  or not rooted, and then `TouchKind.opaque` on bytes two members of the
+  union share (`touchKindAt`, `aggKindAt`, and for `asm` register
+  outputs `asmKindAt`), which conflicts with nothing
+  ([c17-1519-1](#c17-1519-1)); bit-fields, whose direct accesses keep
+  their kind (`bfTouch`), are refused (`slice.expr`). With the address
+  admitted, a comparison or difference (`==`, `!=`, `<`, `-`) of which
+  an operand's value comes from a union member's address, moved or not,
+  through conversions, pointer arithmetic, `&*`, an element or member of
+  what it points to, an assignment's value, a comma's right operand or a
+  conditional's arm (`&u.a.x == &u.b.y`, `u.a.x + 2 == u.b.y + 1`,
+  `&u.a.x[2] == &u.b.y[1]`, `(q = u.a.x + 2) == r`;
+  `Slice.Expr.unionPtrVia`), is refused under the same identifier
+  (`Slice.unionCmp`, tests/intake/reject/union-addr-ptrcmp.c; pointer
+  comparisons only, `CmpKind.pointer`): the semantics compares addresses
+  within a block, so pointers to two members' subobjects at one offset
+  (`&u.a.x` and `&u.b.y` above), or one past one member's array where
+  another's ends, compare equal, where C17 has them unequal (6.5.9p6;
+  *Known imprecisions*, *Pointer equality across union members*). The
+  refusal is conservative: it also takes in comparisons C17 defines as
+  the semantics does, such as two pointers to the beginning of one
+  member. The rest of this entry is
+  about the addresses still refused, written through a pointer `gp` to
+  a union `g`, which are exempt when dereferenced directly there
+  (`gp->b[k]`, `*(&gp->b[0] + 1)`, `(&*gp)->b[2]`, `*&gp->c`, which
   designate the member: *Byte accesses through a member*; not through a
-  conditional's arms, so `*(flag ? &g.c : &g.c)` is refused). Under
-  pointer arithmetic only an array's elements are exempt
-  (`Slice.d72PtrArith`, also through `&*`, which cancels, 6.5.3.2p3):
-  `*(&g.c + (1 - 1))` and `*(&*(&g.c) + (1 - 1))` with a scalar byte
-  member `c` are representation accesses in the semantics (`C.elemRepr`), and
-  are refused. A character access through
+  conditional's arms, so `*(flag ? &gp->c : &gp->c)` is refused) or
+  passed directly to a confined parameter (below). Under pointer
+  arithmetic only an array's elements are exempt (`Slice.d72PtrArith`,
+  also through `&*`, which cancels, 6.5.3.2p3): `*(&gp->c + (1 - 1))`
+  and `*(&*(&gp->c) + (1 - 1))` with a scalar byte member `c` are
+  refused; from the declared `g` they are admitted, the access through
+  the moved pointer opaque on the shared bytes. A character access through
   a pointer whose syntax no longer identifies the member (`*p` for `p =
   &g.c`; `*&g.c` is recognised as the member, `lvRepr`) is a
   representation access in the semantics, so
@@ -15507,7 +15547,9 @@ over-approximation, and refuses more than the programs it is for:
   (`c17-149`). (An indeterminate byte under a wider read was one, `c17-147`;
   since #574 the read picks, and since #839 a pointer's read does too,
   `c17-155`.) Tests: tests/intake/reject/union-addr.c,
-  tests/intake/accept/union-addr-confined.c, tests/lean/StructsTests.lean
+  tests/intake/reject/union-addr-ptrcmp.c,
+  tests/intake/accept/union-addr-confined.c,
+  tests/intake/accept/union-addr-rooted.c, tests/lean/StructsTests.lean
   `d72_union_addr_confined`.
 * `[slice.union-unseq]`: a full expression with two or more member
   accesses to unions and a write, other than at its root, to an lvalue
@@ -17519,7 +17561,7 @@ refusal.
   `opaque` on a byte two members of a union share in the block's declared
   layout, so `((g.i = 2) != 0) + *q` is defined ([c17-1519-1](#c17-1519-1)); the entry
   remains for storage with no declared layout (`unknown`, `untyped`;
-  [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry).
+  [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take through an lvalue whose syntax does not name a declared object, which may be into storage with no declared layout (the addresses of declared unions' members are admitted since UA2′, and accesses through them are opaque, [c17-1519-1](#c17-1519-1); *Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry).
 * **A member array indexed out of its bounds.** `lvRepr` does not flag
   an element of a member array, whatever the index, and the semantics
   checks pointer arithmetic against the whole object, not the member
@@ -17592,7 +17634,7 @@ refusal.
   members of a union share in the block's declared layout they are
   `opaque` and conflict with nothing ([c17-1519-1](#c17-1519-1)); the entry remains for
   bytes no two members of a union share and for storage with no
-  declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take (*Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry).
+  declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-addr` (tests/intake/reject/union-addr.c), for the pointers the units take through an lvalue whose syntax does not name a declared object, which may be into storage with no declared layout (the addresses of declared unions' members are admitted since UA2′, and accesses through them are opaque, [c17-1519-1](#c17-1519-1); *Restrictions*, *The decision-72 refusals*), except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry).
 * **Overlapping members of a union.** Distinct declared members are
   distinct objects (6.5p2), so unsequenced accesses to two overlapping
   scalar members of a union do not conflict (except members of the same
@@ -17627,15 +17669,40 @@ refusal.
   direction). Telling the members apart would need the touch to record
   which member it went through. Model choice, kept for now. Since UA1′
   an access that is not rooted (`rootedLv`, through a pointer) and made by
-  a producer using `touchKindAt` or `aggKindAt` is `opaque`
+  a producer using `touchKindAt`, `aggKindAt` or (since UA2′) `asmKindAt` is `opaque`
   on such bytes in a block with a declared layout, and conflicts with
   nothing ([c17-1519-1](#c17-1519-1)); the entry remains for rooted accesses (`u.a`,
-  `u.b`), for inline-asm operands and direct bit-field accesses even
-  through a pointer, and for storage with no declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  `u.b`), for direct bit-field accesses even through a pointer, and for storage with no declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take through an lvalue whose syntax does not name a declared object, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields
   of different layouts do not conflict (*Bit-fields*).
+* **Pointer equality across union members** (6.5.9p6;
+  [#1506](https://github.com/kim-em/lean-verified-c-compiler/issues/1506)).
+  Two pointers into one block compare by their offsets
+  (`Mem.PtrEq.sameBlock`). Two pointers into distinct members'
+  subobjects at the same offset (`&u.a.x` and `&u.b.y` for `union {
+  struct { int pad; int x; } a; struct { unsigned pad; int y; } b; } u`),
+  or one past the end of one member's array where another's ends
+  (`u.a.x + 2` and `u.b.y + 1` with `int x[2]` and `int pad; int y[1]`),
+  are not among the cases 6.5.9p6 makes equal (the same object, a
+  subobject at the beginning of another, or an array immediately
+  following another), so in that reading C17 has them unequal, and the
+  semantics has them equal: a comparison of them can steer the program
+  to an outcome C17 excludes. Telling them apart needs the pointer to
+  record the object it designates (docs/design/SUBOBJECT-PTR.md). *Less
+  defined than C17 (6.5.9p6): kept out by* `slice.union-addr` where an
+  operand of the comparison is a union member's address within the
+  expression, moved or not, through conversions, arithmetic, `&*`, an
+  assignment's value, a comma or a conditional's arms (`Slice.unionCmp`,
+  `Slice.Expr.unionPtrVia`, tests/intake/reject/union-addr-ptrcmp.c);
+  *not yet kept out* for such pointers stored in an object first and
+  compared later (`q = u.a.x + 2; ... q == r`), passed through a call,
+  or converted to an integer that is stored or computed on before it is
+  converted back (a direct round trip, `(int *)(long)(u.a.x + 2)`, is
+  followed), nor for the route without a
+  member address, a converted pointer to the whole union
+  (`((struct A *)&u)->x + 2`, 6.7.2.1p16).
 * **The frontend interpreter's unsequenced-access check is stricter.**
   lean-c-frontend's interpreter (`checkUnseq`, pinned in
   `lake-manifest.json`) reports any two unsequenced accesses with

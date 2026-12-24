@@ -5594,6 +5594,8 @@ a member*).
 | `cm-asm-repr` | C/Asm | asmItems: every output operand is recorded as a possible representation access | C/SemTestsAsm `asm_rw_read_conflict_ub` | not measured |
 | `cm-elemrepr-comma` | C/Expr | elemRepr: a byte member reached through a comma expression may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
 | `cm-arrrepr-comma` | C/Expr | arrRepr: an index added to a comma expression yielding a member array may be a representation access | C/SemTestsCharMember `frontend_member_lvalues` | not measured |
+| `op-asm-rooted` | C/Asm | asmItems: every output operand is recorded as rooted, so its touches are never opaque | C/SemTestsOpaque `asm_items_rooted` | not measured |
+| `op-asm-kind` | C/Asm | asmKindAt: an operand that is not rooted is touched plainly on shared bytes | C/SemTestsOpaque `asm_deref_opaque` | not measured |
 | `cm-asm-repr-false` | C/Asm | asmItems: no output operand is recorded as a possible representation access | C/SemTestsCharMember `asm_rw_byte_repr_conflict_ub` | not measured |
 | `cm-compound-read-flagged` | C/Expr | Red.compound: the implicit read is checked as a possible representation access whatever the lvalue | C/SemTestsCharMember `compound_member_over_wide_step` | not measured |
 | `cm-load-repr` | C/Expr | Red.load: the read is recorded as a member access whatever its lvalue | C/SemTestsCharMember `load_deref_touch` | not measured |
@@ -6402,6 +6404,14 @@ went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `m72-union-addr` | Frontend/Slice | Slice.unionAddr: the address of a union's member is not refused (slice.union-addr) | tests/lean/StructsTests `d72_union_addr` | tests/run.sh (not measured) |
+| `m72-union-addr-rooted` | Frontend/Slice | Slice.unionAddr: the address of a member of a declared union (C.rootedLv) is refused too | tests/lean/StructsTests `d72_union_addr` | not measured |
+| `m72-union-cmp` | Frontend/Slice | Slice.unionCmp: a comparison of a pointer from a union member's address is not refused | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-right` | Frontend/Slice | Slice.unionCmp: only the left operand is checked | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-elem` | Frontend/Slice | Expr.unionPtrVia: a pointer below &* (an element, a converted pointer) is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-moved` | Frontend/Slice | Expr.unionPtrVia: a member address under pointer arithmetic is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-comma` | Frontend/Slice | Expr.unionPtrVia: a comma's right operand is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-cond` | Frontend/Slice | Expr.unionPtrVia: a conditional's third operand is not followed | tests/lean/StructsTests `d72_union_cmp` | not measured |
+| `m72-union-cmp-assign` | Frontend/Slice | Expr.unionPtrVia: an assignment's value is not followed to its right operand | tests/lean/StructsTests `d72_union_cmp` | not measured |
 | `m72-union-addr-arith` | Frontend/Slice | Slice.d72Ptr: pointer arithmetic on any address under * is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-addr-derefaddr` | Frontend/Slice | Slice.d72PtrArith: an address under &* in pointer arithmetic is exempt from slice.union-addr | tests/lean/StructsTests `d72_union_addr` | not measured |
 | `m72-union-path-member` | Frontend/Slice | Slice.Expr.unionPath: a member of a union is not seen | tests/lean/StructsTests `d72_union_addr` | not measured |
