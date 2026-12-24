@@ -890,11 +890,12 @@ theorem Setting.ps_get (hS : Setting units lcs objs bases) {i : Nat} {o : Opts} 
   simp [List.getElem?_map, h]
 
 /-- Unit `i` of the allocated selected units of the link is `mOf o U`:
-the link's selection uses unit `i`'s options' rules (`rulesOf`). -/
+the link's selection uses unit `i`'s options' rules and
+compare-and-branch mode (`rulesOf`). -/
 theorem At.ms_get {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
     ((Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map prepare)[i]? =
       some (mOf o U) := by
-  have h : rulesOf (units.map (·.1)) i = rulesFor o := by simp [rulesOf, optsOf, List.getElem?_map, hA.unit]
+  have h : rulesOf (units.map (·.1)) i = (rulesFor o, cmpBrFor o) := by simp [rulesOf, optsOf, List.getElem?_map, hA.unit]
   have ho : optsAt (units.map (·.1)) i = o := by simp [optsAt, optsOf, List.getElem?_map, hA.unit]
   rw [ms_get_of hA.lc, h, ho]; rfl
 
@@ -973,7 +974,7 @@ theorem At.lowU {i o P U obj b} (hA : At units lcs objs bases i o P U obj b) :
     Lower.unit Target.x86_64_linux P true = .ok U := (lower_ok hA.low).2.2
 
 theorem mOf_funcs (o : Opts) (U : Lc.Unit) :
-    (mOf o U).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc (rulesFor o) (postFunc o U f)) :=
+    (mOf o U).funcs = U.funcs.map fun f => prepareFunc (Select.selFunc (rulesFor o) (cmpBrFor o) (postFunc o U f)) :=
   (unit_select_middleAt o U).2.2
 
 theorem mOf_globals (o : Opts) (U : Lc.Unit) : (mOf o U).globals = U.globals := (unit_select_middleAt o U).1
@@ -1009,10 +1010,10 @@ theorem Setting.ext_src_fun (hS : Setting units lcs objs bases) {i o P U obj b} 
   obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hA.lowU) fn hfn
   have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
   have hi' : (Lower.refOf fd.symbol fd.linkage).internal = false := by
-    rw [← hname, ← (funcA_post (opt := rulesFor o) o U fn).1]; exact hi
+    rw [← hname, ← (funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1]; exact hi
   have hext := refOf_internal.mp hi'
-  have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.name⟩ := by
-    rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
+  have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc (rulesFor o) (cmpBrFor o) (postFunc o U fn))).name.name⟩ := by
+    rw [(funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
   rw [← hsym]
   exact List.ne_nil_of_mem (a := (i, fd, bd)) (List.mem_filterMap.mpr ⟨(i, fd), mem_funDecls hP hfd, by simp [hb]⟩)
 
@@ -1027,10 +1028,10 @@ theorem Setting.ext_src (hS : Setting units lcs objs bases) {i o P U obj b} (hA 
     obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hA.lowU) fn hfn
     have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
     have hi' : (Lower.refOf fd.symbol fd.linkage).internal = false := by
-      rw [← hname, ← (funcA_post (opt := rulesFor o) o U fn).1]; exact hi
+      rw [← hname, ← (funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1]; exact hi
     have hext := refOf_internal.mp hi'
-    have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.name⟩ := by
-      rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
+    have hsym : C.symOf i fd.symbol fd.linkage = ⟨none, (prepareFunc (Select.selFunc (rulesFor o) (cmpBrFor o) (postFunc o U fn))).name.name⟩ := by
+      rw [(funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1, hname]; simp [C.symOf, hext, Lower.refOf]
     refine ⟨hsym ▸ mem_syms hP (func_unitSyms hfd (by simp [hb])), .inl ⟨(i, fd, bd), ?_, rfl⟩⟩
     rw [← hsym]
     exact List.mem_filterMap.mpr ⟨(i, fd), mem_funDecls hP hfd, by simp [hb]⟩
@@ -1089,10 +1090,10 @@ theorem Setting.ext_of_defined (hS : Setting units lcs objs bases) {n : String} 
     obtain ⟨o, U, obj, b, hA⟩ := hS.at_of_ps hP
     obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hA.lowU) f hf bd hb
     have hname : fn.name = Lower.refOf f.symbol f.linkage := Proof.Lower.func_name hffn
-    refine ⟨i, o, P, U, obj, b, hA, .inl (.inl ⟨prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn)), ?_, ?_, ?_⟩)⟩
+    refine ⟨i, o, P, U, obj, b, hA, .inl (.inl ⟨prepareFunc (Select.selFunc (rulesFor o) (cmpBrFor o) (postFunc o U fn)), ?_, ?_, ?_⟩)⟩
     · rw [mOf_funcs]; exact List.mem_map_of_mem hfn
-    · rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact refOf_internal.mpr hext
-    · rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact hsn.symm
+    · rw [(funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1, hname]; exact refOf_internal.mpr hext
+    · rw [(funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1, hname]; exact hsn.symm
 
 theorem mem_definedFuns {n : String} :
     n ∈ definedFuns units ↔ ∃ s ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms, s.unit = none ∧ s.name = n ∧
@@ -1184,7 +1185,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     refLabel o (mOf o U) s ∈ uLabels o (mOf o U) place ∨ (⟨none, refLabel o (mOf o U) s⟩ : C.Sym) ∈ (srcOf LeanCFrontend.Target.x86_64_linux units).syms := by
   have hP := hS.ps_get hA.unit
   obtain ⟨hy1, hyi, -, -⟩ := uDefined_mem hy
-  rcases mglobal_src (opt := rulesFor o) (oa := o) hA.lowU hy1 hyi with ⟨g0, hg0, hk, hgy, hst, hit⟩ | ⟨d, -, -, hit⟩
+  rcases mglobal_src (opt := rulesFor o) (cb := cmpBrFor o) (oa := o) hA.lowU hy1 hyi with ⟨g0, hg0, hk, hgy, hst, hit⟩ | ⟨d, -, -, hit⟩
   rotate_left
   · rw [hit, Array.toList_map] at hs
     obtain ⟨v, -, hv⟩ := List.mem_map.1 hs
@@ -1230,7 +1231,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     rw [hjx.1, hPu] at hP'
     cases hP'
     refine .inl ?_
-    have hri := DataImageProof.refInternal_lit (opt := rulesFor o) (o := o) hA.low hd
+    have hri := DataImageProof.refInternal_lit (opt := rulesFor o) (cb := cmpBrFor o) (o := o) hA.low hd
     rw [hjx.2] at hri
     have hlab : refLabel o (mOf o U) s =
         symLabel o (Lower.strGlobal LeanCFrontend.Target.x86_64_linux ((srcL (units.map (·.2))).strs[j]).2).name := by
@@ -1250,7 +1251,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
     · exact ⟨hdl, by assumption⟩
     · cases hblk
   have hri : refInternal (mOf o U) s = (l != .external) := by
-    have h := DataImageProof.refInternal_eq (opt := rulesFor o) (o := o) (SrcJ.linkRw_S units) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
+    have h := DataImageProof.refInternal_eq (opt := rulesFor o) (cb := cmpBrFor o) (o := o) (SrcJ.linkRw_S units) hP hA.low (lower_ok hA.low).2.1 hwf hused hl hsl
     exact h
   have hlab : refLabel o (mOf o U) s = symLabel o (Lower.refOf s l) := by simp only [refLabel, hri]; rfl
   by_cases hext : l = .external
@@ -1263,7 +1264,7 @@ theorem Setting.data_ref (hS : Setting units lcs objs bases) {i o P U obj b}
   · refine .inl ?_
     rw [hlab]
     have hsl' : (⟨some i, s⟩ : C.Sym) ∈ (srcL (units.map (·.2))).syms := by simpa [C.symOf, hext] using hsl
-    have h := DataImageProof.defIn_of (opt := rulesFor o) (o := o) (SrcJ.linkRw_S units) hP hA.low hwf hext hsl'
+    have h := DataImageProof.defIn_of (opt := rulesFor o) (cb := cmpBrFor o) (o := o) (SrcJ.linkRw_S units) hP hA.low hwf hext hsl'
     exact defIn_uLabels h
 
 theorem quals_const {a b : LeanCFrontend.Ast.Quals} (h : (a.cvr == b.cvr) = true) : a.const = b.const := by
@@ -1796,13 +1797,13 @@ theorem Setting.funcs_iff (hS : Setting units lcs objs bases) (n : String) :
     obtain ⟨o, U, obj, b, hA⟩ := hS.at_of_ps hP
     obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hA.lowU) f hf bd hb
     have hname : fn.name = Lower.refOf f.symbol f.linkage := Proof.Lower.func_name hffn
-    have hm : prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn)) ∈ (mOf o U).funcs := by
+    have hm : prepareFunc (Select.selFunc (rulesFor o) (cmpBrFor o) (postFunc o U fn)) ∈ (mOf o U).funcs := by
       rw [mOf_funcs]; exact List.mem_map_of_mem hfn
-    have hi : (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.internal = false := by
-      rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact refOf_internal.mpr hext
+    have hi : (prepareFunc (Select.selFunc (rulesFor o) (cmpBrFor o) (postFunc o U fn))).name.internal = false := by
+      rw [(funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1, hname]; exact refOf_internal.mpr hext
     obtain ⟨d, hd, hdf, hdn, -⟩ := comp_def_func' (b := b) hA.emit hm hi
     refine ⟨_, mem_placedComps hA.hobj hA.base, d, hd, hdf, ?_⟩
-    rw [hdn, (funcA_post (opt := rulesFor o) o U fn).1, hname]; simp only [Lower.refOf]; exact hsn
+    rw [hdn, (funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1, hname]; simp only [Lower.refOf]; exact hsn
 
 /-! ### Contributions -/
 
@@ -2022,7 +2023,7 @@ theorem comp_src_of {i : Nat} {o : Opts} {P : Ast.Program} {U : Lc.Unit} {obj : 
     obtain ⟨fd, hfd, bd, hb, hfb⟩ := funcsOf_mem_right (Proof.Lower.unit_funcs hlowU) fn hfn
     have hname : fn.name = Lower.refOf fd.symbol fd.linkage := Proof.Lower.func_name hfb
     have hqn : q.1.name = Lower.refOf fd.symbol fd.linkage := by
-      rw [← hfe, (funcA_post (opt := rulesFor o) o U fn).1, hname]
+      rw [← hfe, (funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1, hname]
     have hext := refOf_internal.mp (hqn ▸ hi)
     refine .inr ⟨fd, hfd, hext, by simp [hb], ?_⟩
     simp only [hqn, Lower.refOf]
@@ -2087,14 +2088,14 @@ theorem src_comp_of {i : Nat} {o : Opts} {P : Ast.Program} {U : Lc.Unit} {obj : 
   · obtain ⟨bd, hbd⟩ := Option.isSome_iff_exists.mp hb
     obtain ⟨fn, hfn, hffn⟩ := funcsOf_mem_left (Proof.Lower.unit_funcs hlowU) f hf bd hbd
     have hname : fn.name = Lower.refOf f.symbol f.linkage := Proof.Lower.func_name hffn
-    have hm : prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn)) ∈ (mOf o U).funcs := by
+    have hm : prepareFunc (Select.selFunc (rulesFor o) (cmpBrFor o) (postFunc o U fn)) ∈ (mOf o U).funcs := by
       rw [mOf_funcs]; exact List.mem_map_of_mem hfn
-    have hi : (prepareFunc (Select.selFunc (rulesFor o) (postFunc o U fn))).name.internal = false := by
-      rw [(funcA_post (opt := rulesFor o) o U fn).1, hname]; exact refOf_internal.mpr hl
+    have hi : (prepareFunc (Select.selFunc (rulesFor o) (cmpBrFor o) (postFunc o U fn))).name.internal = false := by
+      rw [(funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1, hname]; exact refOf_internal.mpr hl
     obtain ⟨d, hd, hdf, hdn, hdr⟩ := comp_def_func' (b := b) hem hm hi
     refine ⟨d, hd, ?_⟩
     rw [comp_contribution hem hd, hdr, hdn, hdf,
-      (funcA_post (opt := rulesFor o) o U fn).1, hname]
+      (funcA_post (opt := rulesFor o) (cb := cmpBrFor o) o U fn).1, hname]
     simp only [Lower.refOf]
 
 theorem src_comp (_hS : Setting units lcs objs bases) {i o P U obj b} (hA : At units lcs objs bases i o P U obj b)

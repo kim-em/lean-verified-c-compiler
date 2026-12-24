@@ -15,7 +15,7 @@ import VerifiedCC.Proof.Opt.X64
 # Emission's premises, of the selected unit
 
 The parts of `NamesOk'` and of `unitChecks` that do not depend on the
-functions' bodies, for the selected unit `m = selectWith opt (middleAt oa q)`
+functions' bodies, for the selected unit `m = selectWith opt cb (middleAt oa q)`
 of a lowered unit `q = lower p` (which carries `Slice`, `Bounds`, `Names` and `Typed`
 of the source, `lower_ok`), after the passes of any level `oa`: the
 passes keep the headers (`postFunc`, `select_middleAt`), so these read
@@ -494,19 +494,19 @@ section unit
 open Proof.Lower (SymGood FuncsOf FuncsOfAt Pw unit_funcs func_name)
 open Proof.Iface (kept global_of_mem mem_of_global global_ok decl_of_mem funcsOf_mem_left funcsOf_mem_right
   unit_globals select_middleAt selFunc_post)
-variable {p : Ast.Program} {q : Lc.Unit} {o oa : Opts} {opt : List Rules.Rule}
+variable {p : Ast.Program} {q : Lc.Unit} {o oa : Opts} {opt : List Rules.Rule} {cb : Bool}
 
-theorem mfunc_of {f : Mx.Func} (hf : f ∈ (selectWith opt (middleAt oa q)).funcs) :
-    ∃ fn ∈ q.funcs, f = Select.selFunc opt (postFunc oa q fn) := by
+theorem mfunc_of {f : Mx.Func} (hf : f ∈ (selectWith opt cb (middleAt oa q)).funcs) :
+    ∃ fn ∈ q.funcs, f = Select.selFunc opt cb (postFunc oa q fn) := by
   rw [(select_middleAt oa q).2.2] at hf
   obtain ⟨fn, hfn, rfl⟩ := List.mem_map.1 hf
   exact ⟨fn, hfn, rfl⟩
 
 /-- The functions of the selected unit are the lowered definitions. -/
 theorem mfunc_src (hu : Lower.unit Target.x86_64_linux p true = .ok q) {f : Mx.Func}
-    (hf : f ∈ (selectWith opt (middleAt oa q)).funcs) :
+    (hf : f ∈ (selectWith opt cb (middleAt oa q)).funcs) :
     ∃ fd ∈ p.functions.toList, ∃ b, fd.body = some b ∧ ∃ fn ∈ q.funcs,
-      Lower.func Target.x86_64_linux p.view fd b true = .ok fn ∧ f = Select.selFunc opt (postFunc oa q fn) ∧
+      Lower.func Target.x86_64_linux p.view fd b true = .ok fn ∧ f = Select.selFunc opt cb (postFunc oa q fn) ∧
       f.name = Lower.refOf fd.symbol fd.linkage := by
   obtain ⟨fn, hfn, rfl⟩ := mfunc_of hf
   obtain ⟨fd, hfd, b, hb, hfb⟩ := funcsOf_mem_right (unit_funcs hu) fn hfn
@@ -546,7 +546,7 @@ theorem litName_spec {s : String} (h : Slice.litName s = true) : LitName s := by
 
 /-- **`NamesOk.plain`.** -/
 theorem plain_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p true = .ok q) :
-    ∀ g ∈ unitRefs o (selectWith opt (middleAt oa q)), RefOk g := by
+    ∀ g ∈ unitRefs o (selectWith opt cb (middleAt oa q)), RefOk g := by
   intro g hg
   have hy : ∀ y ∈ q.globals, (∃ g0 ∈ p.globals.toList, kept p g0 = true ∧
       Lower.global Target.x86_64_linux p.composites p.enums g0 = .ok y) → RefOk y.name := by
@@ -609,20 +609,20 @@ theorem symLabel_inj {a b : SymRef} (ha : RefOk a) (hb : RefOk b)
 
 /-- **`NamesOk.distinct`.** -/
 theorem distinct_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p true = .ok q) :
-    (((selectWith opt (middleAt oa q)).funcs.map (·.name) ++ (selectWith opt (middleAt oa q)).globals.map (·.name)).map
+    (((selectWith opt cb (middleAt oa q)).funcs.map (·.name) ++ (selectWith opt cb (middleAt oa q)).globals.map (·.name)).map
       (symLabel o)).Nodup := by
-  have hfn : ((selectWith opt (middleAt oa q)).funcs.map (·.name)).map (·.name) =
+  have hfn : ((selectWith opt cb (middleAt oa q)).funcs.map (·.name)).map (·.name) =
       (p.functions.toList.filter (·.body.isSome)).map (·.symbol) := by
     rw [(select_middleAt oa q).2.2, List.map_map, List.map_map, ← funcs_names (unit_funcs hu)]
     exact List.map_congr_left fun fn _ => by simp only [Function.comp_apply, (selFunc_post oa q fn).1]
   obtain ⟨gs, hpw, hgs⟩ := unit_globals hu
-  have hgn : ((selectWith opt (middleAt oa q)).globals.map (·.name)).map (·.name) =
+  have hgn : ((selectWith opt cb (middleAt oa q)).globals.map (·.name)).map (·.name) =
       (p.globals.toList.filter (kept p)).map (·.symbol) ++ p.strings.toList.map (·.symbol) := by
     rw [(select_middleAt oa q).1, hgs]
     simp only [List.map_append, List.map_map, Function.comp_def]
     rw [show gs.map (fun x => x.name.name) = _ from globals_names hpw]
     rfl
-  have hA : (((selectWith opt (middleAt oa q)).funcs.map (·.name) ++ (selectWith opt (middleAt oa q)).globals.map (·.name)).map
+  have hA : (((selectWith opt cb (middleAt oa q)).funcs.map (·.name) ++ (selectWith opt cb (middleAt oa q)).globals.map (·.name)).map
       (·.name)).Nodup := by
     rw [List.map_append, hfn, hgn]
     have hs : ((p.globals.toList.filter (kept p)).map (·.symbol) ++
@@ -641,10 +641,10 @@ theorem distinct_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.u
         exact Proof.Lower.str_ne_global hS hd (List.mem_filter.1 hg).1 he
     rw [← List.append_assoc]
     exact List.nodup_append.2 ⟨h0, hl, fun x hx y hy e => hdis x hx (e ▸ hy)⟩
-  have hok : ∀ g ∈ (selectWith opt (middleAt oa q)).funcs.map (·.name) ++ (selectWith opt (middleAt oa q)).globals.map (·.name),
+  have hok : ∀ g ∈ (selectWith opt cb (middleAt oa q)).funcs.map (·.name) ++ (selectWith opt cb (middleAt oa q)).globals.map (·.name),
       RefOk g := by
     intro g hg
-    have : g ∈ unitRefs o (selectWith opt (middleAt oa q)) := by
+    have : g ∈ unitRefs o (selectWith opt cb (middleAt oa q)) := by
       unfold unitRefs; exact List.mem_append_left _ hg
     exact plain_of hn hS hu g this
   rw [List.Nodup, List.pairwise_map] at hA ⊢
@@ -747,7 +747,7 @@ theorem itemLen_size : ∀ d : DataItem, DataItem.size d = Bounds.itemLen d
 definitions of the source, with their initialisers, or a string literal's
 (`Lower.strGlobal`), with its code units. -/
 theorem mglobal_src (hu : Lower.unit Target.x86_64_linux p true = .ok q) {y : Lc.Global}
-    (hy : y ∈ (selectWith opt (middleAt oa q)).globals) {items : Array DataItem} (hi : y.init = some items) :
+    (hy : y ∈ (selectWith opt cb (middleAt oa q)).globals) {items : Array DataItem} (hi : y.init = some items) :
     (∃ g ∈ p.globals.toList, kept p g = true ∧ Lower.global Target.x86_64_linux p.composites p.enums g = .ok y ∧
       g.status ≠ .declaration ∧ items = (g.init.map (·.flat)).getD #[.zeros y.size]) ∨
     ∃ d ∈ p.strings.toList, y = Lower.strGlobal Target.x86_64_linux d ∧
@@ -809,7 +809,7 @@ theorem lit_align (hS : Slice.stringsOk p = true) {d : StringData} (hd : d ∈ p
 /-- **`NamesOk.align`.** -/
 theorem align_of (hs : Slice.InSlice p) (hb : Bounds p) (ht : Typed p)
     (hu : Lower.unit Target.x86_64_linux p true = .ok q) :
-    ∀ g ∈ (selectWith opt (middleAt oa q)).globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧
+    ∀ g ∈ (selectWith opt cb (middleAt oa q)).globals, ∀ items, g.init = some items → (∃ k, g.align = 2 ^ k ∧ k ≤ 16) ∧
       g.size < 2 ^ 63 ∧ (items.toList.map DataItem.size).sum < 2 ^ 63 := by
   intro y hy items hi
   rcases mglobal_src hu hy hi with ⟨g, hg, hk, hgy, hd, hit⟩ | ⟨d, hd, rfl, rfl⟩
@@ -862,7 +862,7 @@ an initialiser's name, to the unit's internal object of the literal
 (`refInternal`). -/
 theorem refInternal_lit (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p true = .ok q)
     {d : StringData} (hd : d ∈ p.strings.toList) :
-    refInternal (selectWith opt (middleAt oa q)) d.symbol = true := by
+    refInternal (selectWith opt cb (middleAt oa q)) d.symbol = true := by
   obtain ⟨y, hf, hi⟩ := lit_find hS hu hd
   unfold refInternal
   rw [(select_middleAt oa q).1, hf]
@@ -873,7 +873,7 @@ theorem refInternal_lit (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.
 of no linkage, since no other object and no literal has its symbol. -/
 theorem refInternal_static (hn : Names p) (hS : Slice.stringsOk p = true)
     (hu : Lower.unit Target.x86_64_linux p true = .ok q) {g1 : GlobalVar} (hg1 : g1 ∈ p.globals.toList)
-    (hb : Names.blockStatic g1 = true) : refInternal (selectWith opt (middleAt oa q)) g1.symbol = true := by
+    (hb : Names.blockStatic g1 = true) : refInternal (selectWith opt cb (middleAt oa q)) g1.symbol = true := by
   obtain ⟨hl, hst, -⟩ := blockStatic_spec hb
   have hk : kept p g1 = true := by unfold kept; rw [hst]; rfl
   obtain ⟨y1, hy1, hgy1⟩ := mem_of_global hu hg1 hk
@@ -900,8 +900,8 @@ theorem refInternal_static (hn : Names p) (hS : Slice.stringsOk p = true)
 
 /-- **`NamesOk'.dataNames`.** -/
 theorem dataNames_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p true = .ok q) :
-    ∀ g ∈ (selectWith opt (middleAt oa q)).globals, ∀ items, g.init = some items → ∀ s off,
-      DataItem.addr s off ∈ items.toList → RefOk ⟨s, refInternal (selectWith opt (middleAt oa q)) s⟩ := by
+    ∀ g ∈ (selectWith opt cb (middleAt oa q)).globals, ∀ items, g.init = some items → ∀ s off,
+      DataItem.addr s off ∈ items.toList → RefOk ⟨s, refInternal (selectWith opt cb (middleAt oa q)) s⟩ := by
   intro y hy items hi s off hs
   rcases mglobal_src hu hy hi with ⟨g, hg, hk, -, hd, hit⟩ | ⟨d, -, -, rfl⟩
   rotate_left
@@ -951,7 +951,7 @@ theorem staticName_not_reserved {s : String} (h : StaticName s) : s ∉ Verified
 
 /-- **`NamesOk.dataRefs`.** -/
 theorem dataRefs_of (hn : Names p) (hS : Slice.stringsOk p = true) (hu : Lower.unit Target.x86_64_linux p true = .ok q) :
-    ∀ g ∈ (selectWith opt (middleAt oa q)).globals, ∀ items, g.init = some items → ∀ s off,
+    ∀ g ∈ (selectWith opt cb (middleAt oa q)).globals, ∀ items, g.init = some items → ∀ s off,
       DataItem.addr s off ∈ items.toList → s ∉ VerifiedAsm.Check.reservedNames :=
   fun g hg items hi s off hs => by
     rcases dataNames_of hn hS hu g hg items hi s off hs with h | ⟨-, h⟩ | ⟨-, h⟩
@@ -978,7 +978,7 @@ else its function, defined or a used declaration (of a signature, by
 `Typed.usedDeclsOk`); and the internal object of each of the unit's
 string literals (`P.strings`) is one of its globals. -/
 theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p true = .ok q) :
-    ∀ g, SymGood p (C.usedSyms p) g → g ∈ unitRefs o (selectWith opt (middleAt oa q)) := by
+    ∀ g, SymGood p (C.usedSyms p) g → g ∈ unitRefs o (selectWith opt cb (middleAt oa q)) := by
   rintro _ (⟨s, ln, rfl, hl, hs⟩ | ⟨d, hd, rfl⟩)
   rotate_left
   · obtain ⟨gs, -, hgs⟩ := unit_globals hu
@@ -1008,7 +1008,7 @@ theorem refs_of (ht : Typed p) (hu : Lower.unit Target.x86_64_linux p true = .ok
     cases hb : fd.body with
     | some b =>
       obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) fd hfd b hb
-      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc opt (postFunc oa q fn), ?_, ?_⟩))
+      refine List.mem_append_left _ (List.mem_append_left _ (List.mem_map.2 ⟨Select.selFunc opt cb (postFunc oa q fn), ?_, ?_⟩))
       · rw [(select_middleAt oa q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
       · exact (selFunc_post oa q fn).1.trans (func_name hfb)
     | none =>
@@ -1111,7 +1111,7 @@ theorem sigComplete_of (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions
 (`regsFit`): at most 22 of class INTEGER and eight of class SSE, counted
 apart, as `Bounds` bounds them. -/
 theorem funcsFit_of (hq : lower p = .ok q) :
-    ∀ f ∈ (selectWith opt (middleAt oa q)).funcs, regsFit f.pflt = true := by
+    ∀ f ∈ (selectWith opt cb (middleAt oa q)).funcs, regsFit f.pflt = true := by
   obtain ⟨-, hb, -, ht, hu⟩ := src_of_lower hq
   intro f hf
   obtain ⟨fd, hfd, b, hbd, fn, hfn, hfb, rfl, -⟩ := mfunc_src hu hf
@@ -1152,7 +1152,7 @@ theorem funcsFit_of (hq : lower p = .ok q) :
 
 /-- **`unitChecks`: every declaration's parameters fit the banks.** -/
 theorem declsFit_of (hq : lower p = .ok q) :
-    ∀ d ∈ (selectWith opt (middleAt oa q)).decls, regsFit (d.sig.params.map Sty.isFlt) = true := by
+    ∀ d ∈ (selectWith opt cb (middleAt oa q)).decls, regsFit (d.sig.params.map Sty.isFlt) = true := by
   obtain ⟨-, hb, -, ht, hu⟩ := src_of_lower hq
   intro d hd
   rw [(select_middleAt oa q).2.1] at hd
@@ -1162,7 +1162,7 @@ theorem declsFit_of (hq : lower p = .ok q) :
   exact bounds_fun hb hf hk (params_ok ht hf hk) hsig
 
 /-- **`unitChecks`: every object's alignment is a power of two.** -/
-theorem globalAlignOk_of (hq : lower p = .ok q) : ∀ g ∈ (selectWith opt (middleAt oa q)).globals, globalAlignOk g = true := by
+theorem globalAlignOk_of (hq : lower p = .ok q) : ∀ g ∈ (selectWith opt cb (middleAt oa q)).globals, globalAlignOk g = true := by
   obtain ⟨-, hb, -, -, hu⟩ := src_of_lower hq
   intro y hy
   rw [(select_middleAt oa q).1] at hy
@@ -1276,16 +1276,16 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
 
 theorem mfunc_named (hu : Lower.unit Target.x86_64_linux p true = .ok q) {d : FunctionDecl} (hd : d ∈ p.functions.toList)
     {b : FunctionBody} (hb : d.body = some b) :
-    ((selectWith opt (middleAt oa q)).funcs.any (·.name == Lower.refOf d.symbol d.linkage)) = true := by
+    ((selectWith opt cb (middleAt oa q)).funcs.any (·.name == Lower.refOf d.symbol d.linkage)) = true := by
   obtain ⟨fn, hfn, hfb⟩ := funcsOf_mem_left (unit_funcs hu) d hd b hb
-  refine List.any_eq_true.2 ⟨Select.selFunc opt (postFunc oa q fn), ?_, ?_⟩
+  refine List.any_eq_true.2 ⟨Select.selFunc opt cb (postFunc oa q fn), ?_, ?_⟩
   · rw [(select_middleAt oa q).2.2]; exact List.mem_map.2 ⟨fn, hfn, rfl⟩
   · rw [(selFunc_post oa q fn).1, func_name hfb]; exact beq_self_eq_true _
 
 /-- **`unitChecks`: a selected call of a function without external
 linkage calls one the unit defines** (`Slice.checkStaticDecl`). -/
 theorem callResolved_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
-    callResolved (selectWith opt (middleAt oa q)) i = true := by
+    callResolved (selectWith opt cb (middleAt oa q)) i = true := by
   obtain ⟨hs, -, -, -, hu⟩ := src_of_lower hq
   cases i with
   | call f rs ret =>
@@ -1376,7 +1376,7 @@ define calls a declaration of the unit with its widths and classes**
 (for a variadic declaration, the call's start with its parameters' and
 its result's are the declaration's). -/
 theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.usedSyms p) i) :
-    callDeclared (selectWith opt (middleAt oa q)) i = true := by
+    callDeclared (selectWith opt cb (middleAt oa q)) i = true := by
   obtain ⟨-, -, -, -, hu⟩ := src_of_lower hq
   cases i with
   | call f rs ret =>
@@ -1386,12 +1386,12 @@ theorem callDeclared_of (hq : lower p = .ok q) {i : Mx.Instr} (h : MCall p (C.us
     | some b => rw [mfunc_named hu hd hb]; simp
     | none =>
       have hm : ({ name := Lower.refOf d.symbol d.linkage, sig := dsig, variadic := Lower.declVariadic d.type } : Lc.FuncDecl) ∈
-          (selectWith opt (middleAt oa q)).decls := by
+          (selectWith opt cb (middleAt oa q)).decls := by
         rw [(select_middleAt oa q).2.1, Proof.Lower.unit_decls hu]
         refine List.mem_filterMap.2 ⟨d, hd, ?_⟩
         rw [funTy_none hb] at hsig
         simp [hb, hus, hsig]
-      have hany : (selectWith opt (middleAt oa q)).decls.any (fun d' => d'.name == Lower.refOf d.symbol d.linkage &&
+      have hany : (selectWith opt cb (middleAt oa q)).decls.any (fun d' => d'.name == Lower.refOf d.symbol d.linkage &&
           (if d'.variadic then (d'.sig.params.map Mx.styKey).isPrefixOf (rs.map Mx.argKey)
            else d'.sig.params.map Mx.styKey == rs.map Mx.argKey) &&
           d'.sig.ret.map Mx.styKey == ret.map Mx.retKey) = true := by
@@ -1418,7 +1418,7 @@ end unit
 /-! ### Emission's premises -/
 
 section assemble
-variable {p : Ast.Program} {q : Lc.Unit} {o oa : Opts} {opt : List Rules.Rule}
+variable {p : Ast.Program} {q : Lc.Unit} {o oa : Opts} {opt : List Rules.Rule} {cb : Bool}
 
 /-- **`Pre` of the middle end's output of a lowered unit**
 (`Opt.pre_middle`, with positive slot sizes from the lowering's
@@ -1443,7 +1443,7 @@ theorem post_good (hq : lower p = .ok q) :
 
 /-- **`NamesOk'` of the selected unit of a lowered unit**, after the
 passes of any level, under a unit tag `TagOk` takes. -/
-theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (selectWith opt (middleAt oa q)) := by
+theorem namesOk'_of (hq : lower p = .ok q) (ht : TagOk o.unitTag) : NamesOk' o (selectWith opt cb (middleAt oa q)) := by
   obtain ⟨hs, hb, hn, hty, hu⟩ := src_of_lower hq
   exact {
     tag := ht
@@ -1462,15 +1462,15 @@ named parameters'** (`vaFixedOk`), from the lowered functions' (`hvf`,
 the parameters (`postFunc_va`, `postFunc_params`, `Select.selFunc_va`),
 whose types are the signature's (`Cfg.FuncOk.sig`). -/
 theorem vaFixed_of (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, ∀ v, fn.va = some v → v = fvaFixed fn.params) :
-    ∀ f ∈ (selectWith opt (middleAt oa q)).funcs, vaFixedOk f = true := by
+    ∀ f ∈ (selectWith opt cb (middleAt oa q)).funcs, vaFixedOk f = true := by
   intro f hf
   obtain ⟨fn, hfn, rfl⟩ := mfunc_of hf
   have hok := (Proof.Opt.pre_middleAt oa (pre_of_lower hq)).ok _ (mem_middleAt_of hfn)
   unfold vaFixedOk
-  cases hv : (Select.selFunc opt (postFunc oa q fn)).va with
+  cases hv : (Select.selFunc opt cb (postFunc oa q fn)).va with
   | none => rfl
   | some v =>
-    rw [show (Select.selFunc opt (postFunc oa q fn)).va = (postFunc oa q fn).va from rfl, postFunc_va] at hv
+    rw [show (Select.selFunc opt cb (postFunc oa q fn)).va = (postFunc oa q fn).va from rfl, postFunc_va] at hv
     simp only [Option.all_some, beq_iff_eq]
     have hrn : (postFunc oa q fn).resParam = none :=
       hok.resVa.resolve_right (by rw [postFunc_va, hv]; exact Option.some_ne_none v)
@@ -1482,7 +1482,7 @@ theorem vaFixed_of (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, ∀ v, fn.v
 /-- **The selected unit of a lowered unit has no dynamic-stack
 instruction** (`Emit.NoDynForms`, the interim condition of `emit`):
 selection makes none (`MCall.not_dyn`). -/
-theorem noDynForms_of_lower (hq : lower p = .ok q) : Emit.NoDynForms (selectWith opt (middleAt oa q)) :=
+theorem noDynForms_of_lower (hq : lower p = .ok q) : Emit.NoDynForms (selectWith opt cb (middleAt oa q)) :=
   fun _ hf lb hlb i hi => MCall.not_dyn ((select_good (post_good hq) hf lb hlb).1 i hi).2
 
 /-- A function with no dynamic-stack instruction passes `releaseOk`. -/
@@ -1502,7 +1502,7 @@ passes of any level, given that every directive of its model is
 placeable (`Placeable.emitUnit_placeable'`). -/
 theorem unitChecks_of_lower (hq : lower p = .ok q) (hvf : ∀ fn ∈ q.funcs, ∀ v, fn.va = some v → v = fvaFixed fn.params)
     {secs : List ObjSection}
-    (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true) : unitChecks (selectWith opt (middleAt oa q)) secs = true :=
+    (hd : secs.all (fun s => s.dirs.all dirPlaceable) = true) : unitChecks (selectWith opt cb (middleAt oa q)) secs = true :=
   unitChecks_intro
     (funcsFit_of hq) (vaFixed_of hq hvf)
     (fun f hf lb hlb => ⟨fun i hi => callResolved_of hq ((select_good (post_good hq) hf lb hlb).1 i hi).2,

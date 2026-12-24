@@ -7546,8 +7546,10 @@ reads and that is used other than as an operand of `va_start`,
 function can write a list that escapes (through its address, or after
 `va_copy` into a shared object, C17 7.16p3 and its footnote), and a copy
 of such a list holds what that function wrote; a list another function
-wrote can hold its addresses as integer bytes, which the semantics may
-read ambiguously (`RedUB.vaArgBad`; decision 72). `Stmt.vaEsc`
+wrote can hold its addresses as integer bytes, of whose
+`overflow_arg_area` the register checks accept any decoding, with the
+reading's `reg_save_area` fixed (`VaArgRead`); admitting such lists is a
+completeness limit not yet lifted. `Stmt.vaEsc`
 restricts the references to the named object, not its writes: a list of
 the function's own that never escapes, and into which `va_copy` copies
 only such lists, is written only by that function (its declaration's
@@ -7557,7 +7559,7 @@ and no other function reaches its storage. A `va_start` or `va_copy`
 elsewhere is matched by a `va_end` in its own function (C17 7.16.1.2p2,
 7.16.1.3p2). A completeness limit. -/
 def vaArgListMsg : String :=
-  "a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list, and the semantics may read a list another function wrote ambiguously, decision 72)"
+  "a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)"
 
 mutual
 /-- The local `x` is used in the expression other than as an operand,
