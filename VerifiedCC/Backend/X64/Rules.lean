@@ -60,17 +60,18 @@ open VerifiedCC.IR VerifiedCC.Bridge
 
 namespace Mx
 
-/-- Neither a call nor a volatile access: the instructions a rule's
-code may contain. -/
+/-- Neither a call, a volatile access nor a dynamic-stack instruction:
+the instructions a rule's code may contain. -/
 def Instr.straight : Instr → Bool
-  | .call .. | .callInd .. | .vload .. | .vstore .. => false
+  | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => false
   | _ => true
 
 /-- Straight-line `Mx` instructions: no `call` or `callInd` (a call
 suspends the frame; it is a fixed rule's, not a rule's, code), and no
 volatile access (`vload`, `vstore`: its step, when it succeeds, has an
 event, and `exec`, the rules' semantics, does not run it; volatile part
-(c)). -/
+(c)), and no dynamic-stack instruction (`dynAlloc`, `alloca`, `release`:
+their own step rules, docs/design/VLA.md section 4.5). -/
 abbrev Straight := { i : Instr // i.straight = true }
 
 /-- The symbols an address names. -/

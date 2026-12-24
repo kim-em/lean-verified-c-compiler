@@ -228,6 +228,9 @@ theorem exec_frame {a : Act} {m : FMem} {i : Mx.Instr} {ρ : Regs} {m' : FMem}
   | callInd => simp [exec] at h
   | vload => simp [exec] at h
   | vstore => simp [exec] at h
+  | dynAlloc => simp [exec] at h
+  | alloca => simp [exec] at h
+  | release => simp [exec] at h
 
 /-- A run writes only its instructions' definitions. -/
 theorem execs_frame : ∀ {a : Act} {m : FMem} {is : List Mx.Instr} {ρ : Regs} {m' : FMem},

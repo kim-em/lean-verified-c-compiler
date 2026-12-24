@@ -127,6 +127,17 @@ theorem retWidthOk_rename (f : Func) (σ : VReg → VReg) (t : Mx.Term) :
   | ret v => cases v <;> simp [Term.rename, retWidthOk]
   | _ => simp [Term.rename, retWidthOk]
 
+theorem isRelease_rename (σ : VReg → VReg) (i : Mx.Instr) : (i.rename σ).isRelease = i.isRelease := by
+  cases i <;> rfl
+
+theorem isDynAlloc_rename (σ : VReg → VReg) (i : Mx.Instr) : (i.rename σ).isDynAlloc = i.isDynAlloc := by
+  cases i <;> rfl
+
+theorem releaseOk_func (f : Func) : releaseOk (Regalloc.func f) = releaseOk f := by
+  have hf : (Regalloc.func f).blocks = f.blocks.map fun lb => (lb.1, lb.2.rename (Regalloc.colour f)) := rfl
+  simp only [releaseOk, Func.releases, Func.dynamic, hf, List.any_map, Function.comp_def, Block.rename,
+    isRelease_rename, isDynAlloc_rename]
+
 /-- **Emission's checks see no register**: against the same sections
 `secs`, the allocated unit passes them exactly when the original does.
 This does not carry the sections' own check (`dirPlaceable`) from the
@@ -140,6 +151,6 @@ theorem unitChecks_unit (m : Mx.Unit) (secs : List ObjSection) :
     fun _ => rfl
   simp only [unit_funcs, unit_decls, unit_globals, List.all_map, Function.comp_def, hf, func_params_length,
     Block.rename, callResolved_rename, callDeclared_rename, callArgsOk_rename, retWidthOk_rename, func_sig,
-    Func.pflt, vaFixedOk, func_va]
+    Func.pflt, vaFixedOk, func_va, releaseOk_func]
 
 end VerifiedCC.Proof.Alloc
