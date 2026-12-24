@@ -1,0 +1,274 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Backend.X64.Mx.SemTests
+import VerifiedCC.Backend.X64.Emit
+import VerifiedCC.Backend.X64.Rules
+import VerifiedCC.Backend.X64.Mx.Rename
+
+/-!
+# Tests: `Mx`'s atomic operations (docs/design/ATOMICS.md, PRs A3-i and A3-ii)
+
+Under the sequential semantics an atomic operation is an ordinary
+access run by `exec`, silent:
+
+* `aload` reads as `mov` from memory, zero-extended at its width;
+* `astore` writes as `store`, at every order (the order chooses only the
+  code);
+* `axchg`, `axadd` and `alock` read the object's `w.bytes` bytes and write the
+  new ones in one step, wrapping at the width; `axchg` and `axadd` give
+  the old value, read before the destination is written (so a
+  destination that is also the source is sound);
+* a read-modify-write on a read-only object is undefined, though a load
+  of it is defined; any access of a reserved byte is undefined;
+* `afence` changes nothing.
+
+`uses` and `defs` give each form's registers, and the renaming keeps the
+shape. The code (A3-ii): `aload` is `mov`'s from memory; the others are
+`X86Asm.Atomic`'s directives on `[rcx]`: a store's order chooses `mov`
+or `xchg`, the read-modify-writes are locked (`xchg` implicitly, a
+subtraction `neg` first), and `afence` is `mfence`; every form is
+`straight`.
+-/
+
+namespace VerifiedCC.Backend.X64.Mx.SemTestsAtomics
+
+open VerifiedCC.IR VerifiedCC.Bridge VerifiedCC.Backend.X64.Mx VerifiedCC.Backend.X64.Mx.SemTests
+
+/-- Run `i` in `inc`'s activation over `memV` (slot 0's first bytes `0x12, 0x93`). -/
+def runV (ρ : Regs) (i : Instr) : Res (Regs × FMem) :=
+  exec [U] FL (act0 ρ).reserved (act0 ρ) memV i
+
+def regV (ρ : Regs) (i : Instr) (x : VReg) : Option (BitVec 64) :=
+  match runV ρ i with
+  | .ok (ρ', _) => some (ρ' x)
+  | _ => none
+
+def memV' (ρ : Regs) (i : Instr) (x : Nat) : Option (Option (BitVec 8)) :=
+  match runV ρ i with
+  | .ok (_, m) => some (m x)
+  | _ => none
+
+def slot0 : Addr := { base := .slot 0 }
+
+/-! ### Loads and stores -/
+
+theorem aload16 : regV (regs2 0 0) (.aload .b16 (r 1) slot0) (r 1) = some 0x9312 := by decide
+/-- The 8-bit load zero-extends. -/
+theorem aload8_zext : regV (regs2 0 0xFFFF) (.aload .b8 (r 1) { slot0 with disp := 1 }) (r 1) = some 0x93 := by
+  decide
+/-- An atomic load of a read-only object is defined. -/
+theorem aload_readonly_ok :
+    regV (regs2 0 0) (.aload .b8 (r 1) { base := .sym { name := "k" }, disp := 7 }) (r 1) = some 0x17 := by
+  decide
+
+theorem astore_relaxed : memV' (regs2 0xAB01 0) (.astore .b16 .relaxed slot0 (r 0)) 0x3F1 = some (some 0xAB) := by
+  decide
+/-- The order chooses only the code: a `seq_cst` store means the same. -/
+theorem astore_seqCst_same (o : LeanCFrontend.Ast.MemOrder) :
+    runV (regs2 0xAB01 0) (.astore .b16 o slot0 (r 0)) = runV (regs2 0xAB01 0) (.astore .b16 .relaxed slot0 (r 0)) :=
+  rfl
+theorem astore_readonly_wrong :
+    isWrong (runV (regs2 1 0) (.astore .b8 .seqCst { base := .sym { name := "k" } } (r 0))) = true := by decide
+
+/-! ### Read-modify-writes -/
+
+/-- Exchange: the old value to the destination, the source to memory. -/
+theorem axchg_old : regV (regs2 0x0102 0) (.axchg .b16 (r 1) slot0 (r 0)) (r 1) = some 0x9312 := by decide
+theorem axchg_new : memV' (regs2 0x0102 0) (.axchg .b16 (r 1) slot0 (r 0)) 0x3F0 = some (some 0x02) := by decide
+/-- The source is read before the destination, the same register, is written. -/
+theorem axchg_alias_reg : regV (regs2 0x0102 0) (.axchg .b16 (r 0) slot0 (r 0)) (r 0) = some 0x9312 := by decide
+theorem axchg_alias_mem : memV' (regs2 0x0102 0) (.axchg .b16 (r 0) slot0 (r 0)) 0x3F1 = some (some 0x01) := by
+  decide
+/-- The address register too is read before the destination is written. -/
+theorem axchg_alias_addr :
+    memV' (regs2 0x3F0 0x77) (.axchg .b8 (r 0) { base := .reg (r 0) } (r 1)) 0x3F0 = some (some 0x77) := by decide
+
+/-- Fetch-and-add wraps at its width and gives the old value. -/
+theorem axadd_wraps : memV' (regs2 0xFF 0) (.axadd false .b8 (r 1) slot0 (r 0)) 0x3F0 = some (some 0x11) := by
+  decide
+theorem axadd_old : regV (regs2 0xFF 0) (.axadd false .b8 (r 1) slot0 (r 0)) (r 1) = some 0x12 := by decide
+/-- Only the object's bytes change: the next byte keeps its value. -/
+theorem axadd_no_carry_out :
+    memV' (regs2 0xFF 0) (.axadd false .b8 (r 1) slot0 (r 0)) 0x3F1 = some (some 0x93) := by decide
+theorem axsub_wraps : memV' (regs2 0x13 0) (.axadd true .b8 (r 1) slot0 (r 0)) 0x3F0 = some (some 0xFF) := by
+  decide
+theorem axsub_old16 : regV (regs2 1 0) (.axadd true .b16 (r 1) slot0 (r 0)) (r 1) = some 0x9312 := by decide
+theorem axsub16 : memV' (regs2 0x13 0) (.axadd true .b16 (r 1) slot0 (r 0)) 0x3F1 = some (some 0x92) := by decide
+
+theorem alock_add : memV' (regs2 0xF0 0) (.alock .add .b8 slot0 (r 0)) 0x3F0 = some (some 0x02) := by decide
+theorem alock_sub : memV' (regs2 0x13 0) (.alock .sub .b8 slot0 (r 0)) 0x3F0 = some (some 0xFF) := by decide
+theorem alock_and : memV' (regs2 0x0F 0) (.alock .and .b8 slot0 (r 0)) 0x3F0 = some (some 0x02) := by decide
+theorem alock_or : memV' (regs2 0x0F 0) (.alock .or .b8 slot0 (r 0)) 0x3F0 = some (some 0x1F) := by decide
+theorem alock_xor : memV' (regs2 0x0F 0) (.alock .xor .b8 slot0 (r 0)) 0x3F0 = some (some 0x1D) := by decide
+/-- A locked operation writes no register. -/
+theorem alock_regs : regV (regs2 0x0F 5) (.alock .or .b8 slot0 (r 0)) (r 1) = some 5 := by decide
+
+/-- A read-modify-write on a read-only object is undefined (its write),
+though its read alone is defined (`aload_readonly_ok`). -/
+theorem axchg_readonly_wrong :
+    isWrong (runV (regs2 1 0) (.axchg .b8 (r 1) { base := .sym { name := "k" } } (r 0))) = true := by decide
+theorem axadd_readonly_wrong :
+    isWrong (runV (regs2 1 0) (.axadd false .b8 (r 1) { base := .sym { name := "k" } } (r 0))) = true := by decide
+theorem alock_readonly_wrong :
+    isWrong (runV (regs2 1 0) (.alock .and .b8 { base := .sym { name := "k" } } (r 0))) = true := by decide
+/-- On the return address (a reserved byte) it is undefined. -/
+theorem axchg_retaddr_wrong :
+    isWrong (runV (regs2 1 0) (.axchg .b8 (r 1) { slot0 with disp := 8 } (r 0))) = true := by decide
+/-- On an unmapped byte it is undefined. -/
+theorem alock_unmapped_wrong :
+    isWrong (runV (regs2 0x400 0) (.alock .add .b8 { base := .reg (r 0) } (r 1))) = true := by decide
+
+/-- A fence changes nothing. -/
+theorem afence_nothing : runV (regs2 1 2) .afence = .ok ((act0 (regs2 1 2)).regs, memV) := rfl
+
+/-! ### Wide accesses -/
+
+/-- Slot 0's eight bytes `0x10, ..., 0x17`. -/
+def memW : FMem := fun x => if 0x3F0 ≤ x ∧ x < 0x3F8 then some (BitVec.ofNat 8 (x - 0x3E0)) else mem0 x
+
+def runW (ρ : Regs) (i : Instr) : Res (Regs × FMem) :=
+  exec [U] FL (act0 ρ).reserved (act0 ρ) memW i
+
+def regW (ρ : Regs) (i : Instr) (x : VReg) : Option (BitVec 64) :=
+  match runW ρ i with
+  | .ok (ρ', _) => some (ρ' x)
+  | _ => none
+
+def memW' (ρ : Regs) (i : Instr) (x : Nat) : Option (Option (BitVec 8)) :=
+  match runW ρ i with
+  | .ok (_, m) => some (m x)
+  | _ => none
+
+theorem aload64 : regW (regs2 0 0) (.aload .b64 (r 1) slot0) (r 1) = some 0x1716151413121110 := by decide
+/-- A 32-bit load into a dirty register: the upper half is cleared. -/
+theorem aload32_dirty : regW (regs2 0 0xFFFFFFFFFFFFFFFF) (.aload .b32 (r 1) slot0) (r 1) = some 0x13121110 := by
+  decide
+/-- A load leaves memory alone. -/
+theorem aload_keeps_mem : memW' (regs2 0 0) (.aload .b64 (r 1) slot0) 0x3F7 = some (some 0x17) := by decide
+/-- A 16-bit store writes both its bytes and no more. -/
+theorem astore16_lo : memV' (regs2 0xAB01 0) (.astore .b16 .relaxed slot0 (r 0)) 0x3F0 = some (some 0x01) := by
+  decide
+theorem astore16_sentinel :
+    memW' (regs2 0xAB01 0) (.astore .b16 .seqCst slot0 (r 0)) 0x3F2 = some (some 0x12) := by decide
+theorem astore64_hi :
+    memW' (regs2 0xC1C2C3C4C5C6C7C8 0) (.astore .b64 .seqCst slot0 (r 0)) 0x3F7 = some (some 0xC1) := by decide
+theorem axchg64_old :
+    regW (regs2 0xC1C2C3C4C5C6C7C8 0) (.axchg .b64 (r 1) slot0 (r 0)) (r 1) = some 0x1716151413121110 := by decide
+theorem axchg64_new :
+    memW' (regs2 0xC1C2C3C4C5C6C7C8 0) (.axchg .b64 (r 1) slot0 (r 0)) 0x3F7 = some (some 0xC1) := by decide
+/-- A 32-bit fetch-and-add carries across bytes and wraps at 32 bits. -/
+theorem axadd32 :
+    memW' (regs2 0xFFFFFFFFECEDEEF0 0) (.axadd false .b32 (r 1) slot0 (r 0)) 0x3F3 = some (some 0x00) := by decide
+theorem axadd32_keeps_next :
+    memW' (regs2 0xFFFFFFFFECEDEEF0 0) (.axadd false .b32 (r 1) slot0 (r 0)) 0x3F4 = some (some 0x14) := by decide
+/-- Subtracting the most negative 64-bit value wraps. -/
+theorem axsub64_min :
+    memW' (regs2 0x8000000000000000 0) (.axadd true .b64 (r 1) slot0 (r 0)) 0x3F7 = some (some 0x97) := by decide
+/-- The destination is the source: the old value, and the sum written. -/
+theorem axadd_alias_reg : regV (regs2 0xFF 0) (.axadd false .b8 (r 0) slot0 (r 0)) (r 0) = some 0x12 := by decide
+theorem axadd_alias_mem :
+    memV' (regs2 0xFF 0) (.axadd false .b8 (r 0) slot0 (r 0)) 0x3F0 = some (some 0x11) := by decide
+/-- The destination is the address's base: the write is at the original address. -/
+theorem axadd_alias_addr :
+    memV' (regs2 0x3F0 1) (.axadd false .b8 (r 0) { base := .reg (r 0) } (r 1)) 0x3F0 = some (some 0x13) := by decide
+theorem alock32_xor :
+    memW' (regs2 0xFF000000 0) (.alock .xor .b32 slot0 (r 0)) 0x3F3 = some (some 0xEC) := by decide
+/-- A locked operation keeps its source. -/
+theorem alock_keeps_src : regV (regs2 0x0F 5) (.alock .or .b8 slot0 (r 0)) (r 0) = some 0x0F := by decide
+
+/-! ### Registers -/
+
+def ad : Addr := { base := .reg (r 5), index := some (r 6, .s4) }
+
+theorem uses_axchg : (Instr.axchg .b32 (r 1) ad (r 2)).uses = [r 5, r 6, r 2] := rfl
+theorem defs_axchg : (Instr.axchg .b32 (r 1) ad (r 2)).defs = [r 1] := rfl
+theorem uses_axadd : (Instr.axadd true .b32 (r 1) ad (r 2)).uses = [r 5, r 6, r 2] := rfl
+theorem defs_axadd : (Instr.axadd true .b32 (r 1) ad (r 2)).defs = [r 1] := rfl
+theorem uses_aload : (Instr.aload .b32 (r 1) ad).uses = [r 5, r 6] := rfl
+theorem defs_aload : (Instr.aload .b32 (r 1) ad).defs = [r 1] := rfl
+theorem uses_astore : (Instr.astore .b32 .seqCst ad (r 2)).uses = [r 5, r 6, r 2] := rfl
+theorem defs_astore : (Instr.astore .b32 .seqCst ad (r 2)).defs = [] := rfl
+theorem uses_alock : (Instr.alock .xor .b32 ad (r 2)).uses = [r 5, r 6, r 2] := rfl
+theorem defs_alock : (Instr.alock .xor .b32 ad (r 2)).defs = [] := rfl
+theorem uses_afence : Instr.afence.uses = [] ∧ Instr.afence.defs = [] := ⟨rfl, rfl⟩
+
+theorem rename_axadd :
+    (Instr.axadd true .b16 (r 1) ad (r 2)).rename (fun v => ⟨v.id + 10⟩) =
+      .axadd true .b16 (r 11) { base := .reg (r 15), index := some (r 16, .s4) } (r 12) := rfl
+theorem rename_astore_keeps_order :
+    (Instr.astore .b8 .release ad (r 2)).rename (fun v => ⟨v.id + 10⟩) =
+      .astore .b8 .release { base := .reg (r 15), index := some (r 16, .s4) } (r 12) := rfl
+
+theorem slots_alock : (Instr.alock .add .b8 slot0 (r 0)).slots = [0] := rfl
+theorem refSyms_axchg :
+    (Instr.axchg .b8 (r 1) { base := .sym { name := "k" } } (r 0)).refSyms = [{ name := "k" }] := rfl
+
+/-! ### The code (`SCtx.instr`, `X86Asm.Atomic`'s directives) -/
+
+section Code
+
+open X86Asm.Atomic (storeIns xchgIns)
+
+/-- `rax` at width `w`. -/
+abbrev rax' (w : Width) : Reg w := .low .rax w
+
+/-- The object's operand, `[rcx]`. -/
+abbrev obj : AddrExpr := X86Asm.Block.Addr.op atomAt
+
+/-- A store's order chooses its code: a plain `mov` for relaxed and
+release, an `xchg` (locked without the prefix) for every other order. -/
+theorem astore_code_orders (c : SCtx) (a : Addr) (s : VReg) :
+    [LeanCFrontend.Ast.MemOrder.relaxed, .consume, .acquire, .release, .acqRel, .seqCst].map
+      (fun o => c.instr (.astore .b16 o a s)) =
+    [c.ldV .rax s ++ c.addr a ++ [storeIns .W16 atomAt .rax], c.ldV .rax s ++ c.addr a ++ [xchgIns .W16 atomAt .rax],
+      c.ldV .rax s ++ c.addr a ++ [xchgIns .W16 atomAt .rax], c.ldV .rax s ++ c.addr a ++ [storeIns .W16 atomAt .rax],
+      c.ldV .rax s ++ c.addr a ++ [xchgIns .W16 atomAt .rax], c.ldV .rax s ++ c.addr a ++ [xchgIns .W16 atomAt .rax]] :=
+  rfl
+
+/-- `axchg`: `xchg` with `[rcx]`, then the old value zero-extended to
+the destination. -/
+theorem axchg_code (c : SCtx) (d s : VReg) (a : Addr) :
+    c.instr (.axchg .b8 d a s) =
+      c.ldV .rax s ++ c.addr a ++ [X86Asm.Atomic.ins .W8 (.xchg (.mem obj) (rax' .W8))] ++ zext .b8 .rax ++ c.stV d .rax :=
+  rfl
+
+/-- `axadd`: `lock xadd`, after an unlocked `neg` of the source at the
+object's width for a subtraction. -/
+theorem axadd_code (c : SCtx) (d s : VReg) (a : Addr) :
+    c.instr (.axadd false .b32 d a s) =
+        c.ldV .rax s ++ c.addr a ++ [X86Asm.Atomic.ins .W32 (.xadd (.mem obj) (rax' .W32)) true] ++ zext .b32 .rax ++
+          c.stV d .rax ∧
+      c.instr (.axadd true .b16 d a s) =
+        c.ldV .rax s ++ c.addr a ++
+          [X86Asm.Atomic.ins .W16 (.neg (.reg (rax' .W16))), X86Asm.Atomic.ins .W16 (.xadd (.mem obj) (rax' .W16)) true] ++ zext .b16 .rax ++
+          c.stV d .rax :=
+  ⟨rfl, rfl⟩
+
+/-- `alock`: the operation's own locked instruction. -/
+theorem alock_code (c : SCtx) (s : VReg) (a : Addr) :
+    [LockOp.add, .sub, .and, .or, .xor].map (fun op => c.instr (.alock op .b64 a s)) =
+      [.add (.mem obj) (.regOrMem (.reg (rax' .W64))), .sub (.mem obj) (.regOrMem (.reg (rax' .W64))),
+        .and (.mem obj) (.regOrMem (.reg (rax' .W64))), .or (.mem obj) (.regOrMem (.reg (rax' .W64))),
+        .xor (.mem obj) (.regOrMem (.reg (rax' .W64)))].map
+        (fun (o : Operation .W64) => c.ldV .rax s ++ c.addr a ++ [X86Asm.Atomic.ins .W64 o true]) :=
+  rfl
+
+/-- `afence` is one `mfence`. -/
+theorem afence_code (c : SCtx) : c.instr .afence = [X86Asm.Atomic.ins .W64 .mfence] := rfl
+
+/-- `aload` is `mov`'s code from memory: `movzx` at 8 and 16 bits, `mov`
+at 32 and 64, then the destination. -/
+theorem aload_code (c : SCtx) (d : VReg) (a : Addr) :
+    [Bits.b8, .b16, .b32, .b64].map (fun w => c.instr (.aload w d a)) =
+      [Bits.b8, .b16, .b32, .b64].map (fun w => c.instr (.mov w d (.mem a))) :=
+  rfl
+
+end Code
+
+/-- Every atomic form is `straight`: a rule's code may contain it. -/
+theorem atomics_straight (i : Instr) (h : i.isAtomic = true) : i.straight = true := by
+  cases i <;> simp_all [Instr.isAtomic, Instr.straight]
+
+end VerifiedCC.Backend.X64.Mx.SemTestsAtomics
