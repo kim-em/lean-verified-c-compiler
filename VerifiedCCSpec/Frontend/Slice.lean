@@ -638,11 +638,11 @@ unit's table `es` is (docs/design/ENUMS.md, E3-i): its compatible type
 one (a GCC `packed` enum compatible with a character type, or a C23
 `enum E : bool`) and one with a bit-precise or 128-bit compatible type
 have none. Since E3b a GNU enumeration with a constant outside `int`
-(against the constraint of C17 6.7.2.2p2) is of the slice like any
-other: its compatible type is GCC 14's, and so are the types of its
-constants, the enumerated type after the closing brace
-(`EnumInfo.constantsHaveEnumType`; docs/C-SEMANTICS.md, *Enumerated
-types*). -/
+(against the constraint of C17 6.7.2.2p2) is of the slice when its
+compatible type meets the same conditions (not one needing a 128-bit
+type): that type is GCC 14's, and so are the types of its constants,
+the enumerated type after the closing brace
+(`EnumInfo.constantsHaveEnumType`; docs/C-SEMANTICS.md, `c17-845-1`). -/
 def enumSliceKind? (es : Array EnumInfo) (e : Nat) : Option IntKind :=
   match VerifiedCC.C.enumKind es e with
   | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none
@@ -4688,8 +4688,8 @@ end
 /-- The enumerated types a member's type `t` names are of the slice
 (docs/design/ENUMS.md E3-i): through pointers and arrays, each a complete
 one wider than a byte with a compatible kind of the slice
-(`enumSliceKind?`; not a one-byte, `bool`-backed, bit-precise, 128-bit,
-or incomplete one, which stay refused until E5); inside
+(`enumSliceKind?`; not a one-byte or `bool`-backed one, refused until
+E5, nor a bit-precise, 128-bit or incomplete one); inside
 a function type none at all (`FunType.hasEnum`: E3-ii admits
 enumerated parameters and results of functions and of pointers to them,
 but not yet as members' types). -/
@@ -4862,9 +4862,9 @@ well-formed table (acyclic in by-value containment, the only edges
 cannot hold itself, though it may hold a pointer to itself, C17
 6.7.2.1p3) nests structures at most `cs.size` deep,
 so no such table exhausts it. `long double`, complex and atomic
-members, enumerated ones with no kind of the slice (one byte wide,
-bit-precise, 128-bit, incomplete, or a GNU enumeration with a constant
-outside `int`), and nested unions, are refused. -/
+members, enumerated ones with no kind of the slice (`enumSliceKind?`:
+one byte wide, bit-precise, 128-bit or incomplete), and nested unions,
+are refused. -/
 def copyTyOk (cs : Array Composite) (es : Array EnumInfo) : Nat → CType → Bool
   | _, .int _ | _, .pointer _ | _, .float .float | _, .float .double => true
   | _, .enum e => (enumSliceKind? es e).isSome
@@ -4925,7 +4925,7 @@ def checkAggAssign (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (
   | .composite c =>
     if copyOk cs es c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, enumerated (with a supported compatible integer kind: not one byte wide, bit-precise, 128-bit, incomplete, or a GNU enumeration with a constant outside int), fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, enumerated (with a supported compatible integer kind: not one byte wide, bit-precise, 128-bit or incomplete), fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as
@@ -5564,7 +5564,7 @@ def checkLinkReach (p : Program) (used : String → Bool) : Result :=
   let roots := gs.flatMap globalRoots ++ fs.flatMap funRoots
   if reachAll p.composites (linkFree p.enums) roots then ok else
     let msg (what : String) :=
-      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a GNU one with a constant outside int and no fixed underlying type, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
+      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
     match gs.find? (fun g => !reachAll p.composites (linkFree p.enums) (globalRoots g)) with
     | some g => reject "slice.type" g.loc (msg s!"the type of '{g.name}'")
     | none => match fs.find? (fun f => !reachAll p.composites (linkFree p.enums) (funRoots f)) with

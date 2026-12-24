@@ -484,7 +484,7 @@ structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 (`maxCopySize`), padding bytes allowed (since the nauty padding lift), and whose members at any depth
 are only of integer, pointer, `float` and `double` (since #949), enumerated with a kind of the
 slice (since docs/design/ENUMS.md E4: `enumSliceKind?`, so not one byte wide, bit-precise,
-128-bit or incomplete; a GNU enumeration with a constant outside `int` is one since E3b), array (of a nonzero
+128-bit or incomplete; a GNU enumeration with a constant outside `int` whose compatible kind is of the slice is one since E3b), array (of a nonzero
 length) or such structure types, none a bit-field or `volatile` (so no union, `long double`,
 atomic or complex member, no other enumerated one, and no flexible array member;
 `copyTyOk`, whose recursion through the composite table is bounded by
@@ -771,8 +771,9 @@ Its semantics is `Red.memcpy` and, for 0 bytes,
   not constant folding, so the limit is syntactic: an operand the frontend
   gives as an `intConst` is accepted (a C17 enumeration constant `N` is
   one, of type `int`), if the constant under the conversion has an
-  integer type of the slice, `const` or not but not `volatile` (issue #28; so not a C23
-  enumeration constant of the enumerated type, docs/C-SEMANTICS.md,
+  integer type of the slice, `const` or not but not `volatile` (issue #28; an
+  enumeration constant of the enumerated type, C23 or GNU, is in when
+  that type has a slice kind, since docs/design/ENUMS.md E3-i and E3b, docs/C-SEMANTICS.md,
   *Restrictions of the supported domain*), but other integer constant expressions, even of a value from 0
   to 4096 (`1 + 1`, `_Alignof(int)`, `(unsigned)4`, a cast under the
   argument's conversion), and a `const` variable are refused

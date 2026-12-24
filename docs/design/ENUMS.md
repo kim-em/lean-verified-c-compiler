@@ -396,8 +396,8 @@ These pin both checks after the lowering has erased the distinction.
 
 - `CType.slice? es` (and `QualType.slice?`, `elem?`, `sliceParams?`)
   maps a complete `.enum e` to `Ty.int k` when `enumSliceKind?` gives a
-  kind (a multi-byte, not bit-precise, not 128-bit, not GNU-wide
-  enumeration). So, since E3-i, such an enum is in the slice where its
+  kind (a multi-byte, not bit-precise, not 128-bit enumeration; until
+  E3b also not GNU-wide). So, since E3-i, such an enum is in the slice where its
   compatible type is as an object: scalars, arrays of fixed length,
   pointees and members (`memberEnumOk`). Since E3-ii also parameters,
   results and calls holding one, at any depth of a signature (`sigPart?`,
@@ -644,7 +644,7 @@ session through the coordinator.
 | **E3-i** | partly (Slice, Typed, Driver) | `CType.slice? es`; `styOf? es T`; the lowering; the transport lemmas and proof; intake admits multi-byte scalar enums, arrays of them and enumerated members of structures and unions (the former E4): `Slice.memberOk` (through `memberEnumOk`), and `checkLinkReach`'s `linkFree` and `CLinkCheck.enumOK` (both through `linkFree`) narrowed from every enumerated member to the ones outside the slice (`memberEnumOk`: one-byte, `bool`-backed, bit-precise, 128-bit, incomplete and GNU-wide enums, enum bit-fields, and enumerated types in a member's function type stay refused there, with complex and atomic members, `CType.unmodelled`); Quake's member sites; frontend-boundary tests; tracker rules. Parameters, results and calls of enumerated type stay refused, at any depth of the signature (`CType.enumHeld` through pointers, arrays and atomic types: `sigPart?`, `enumSigReject`, `Typed.sigTyOk`) | E2a; E2b for the conversions it admits |
 | **E3-ii** | partly (Slice, Typed) | intake admits enumerated parameters, results and calls; their argument and return lowering and its proof; `lights` in if its blocker is one of these; carry /var/tmp/q5-pr4-e2c-fixtures.patch (retmem-enum-param accept/reject), header changed to E3-ii (the patch is in E3-ii's follow-up issue) | E2c, E3-i |
 | **E4** | yes (Slice) | aggregate copies with enum members: `copyTyOk`'s `.enum` arm (an enumerated member in when `enumSliceKind?` gives a kind), so structures holding one are assigned (C17 6.5.16.1p2), and, with Quake PR 4a (`Slice.retMemDefOk`, which asks `copyOk`), those its definition gate and the ABI return in memory (`retInMem`: more than 16 bytes) are returned (6.8.6.4p3; Quake's `trace_t` with `qboolean`; structure parameters stay outside the slice); the copy and result proofs over such members (`CopyFacts`' enumerated cases; `RetMemTests.unitQ_memRes`, a predicate fixture) | E3-i |
-| **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E3-ii |
+| **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E3-ii, E4 |
 | **E5** | yes, each | one-byte enums' loads, stores and admission (3.4, with its predicate audit and pins); `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3-ii; the owning milestone |
 
 Test depth deferred from E1b's review (round 1), each to the stage that

@@ -337,10 +337,12 @@ and against GCC 11 and 14 at the current pin.
 The other differences these issues record are not miscompiles: #829's
 override of a non-volatile literal's member keeps a value C17 allows
 (DR 413), and #844's item 5 (a GNU enumerator wider than `int`) follows
-GCC 14: such an enumeration's constants all have the enumerated type, so
-`sizeof LOW` is 8 for `enum W { LOW = 0, HIGH = 1ULL << 40 }` where
-GCC 11 gives 4. The slice admits these enumerations since
-docs/design/ENUMS.md E3b, so compiled programs meet that choice
+GCC 14: after the closing brace such an enumeration's constants all
+have the enumerated type (inside the list each keeps its provisional
+type), so `sizeof LOW` is 8 for `enum W { LOW = 0, HIGH = 1ULL << 40 }`
+where GCC 11 gives 4. The slice admits these enumerations, those whose
+compatible type is a kind of the slice, since docs/design/ENUMS.md E3b,
+so compiled programs meet that choice
 (docs/C-SEMANTICS.md, *Enumerated types*; tests/gcc14/enum-wide-typing.c,
 checked against GCC 14.2).
 

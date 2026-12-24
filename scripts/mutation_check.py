@@ -5647,7 +5647,7 @@ MUTATIONS += [
 # Milestone 4, structures and unions: Codex round 2 on PR #51.
 MUTATIONS += [
     dict(id="m4s-r2-member-enum",
-         what="Slice.memberOk: a member of an enumerated type outside the slice (memberEnumOk: a missing or incomplete entry, one-byte, 'bool'-backed, bit-precise, 128-bit or GNU-wide, an enumerated bit-field, or an enumerated type in a member's function type) is of the slice",
+         what="Slice.memberOk: a member of an enumerated type outside the slice (memberEnumOk: a missing or incomplete entry, one-byte, 'bool'-backed, bit-precise or 128-bit, an enumerated bit-field, or an enumerated type in a member's function type) is of the slice",
          file=SLICE,
          hunks=[('!QualType.volatileHeld m.type && memberEnumOk es m &&', "!QualType.volatileHeld m.type &&")],
          test=(STRUCTS_TESTS, "comp_member_align_enum")),
@@ -25978,16 +25978,15 @@ MUTATIONS += [
                  "&& !(es[e]?.any fun i => i.constantsHaveEnumType && !i.fixedUnderlying) then some k else none")],
          test=(EI_T, "e3b_gnuwide_admitted")),
     dict(id="e3b-kind-compat",
-         what="enumSliceKind?: a GNU enumeration with a constant outside int has the kind unsigned int, "
-              "not its compatible type",
+         what="enumSliceKind?: an enumeration whose constants have its type (constantsHaveEnumType, so "
+              "a C23 fixed-underlying one too) has the kind unsigned int, not its compatible type",
          file=SLICE,
          hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none",
                  "  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) "
                  "then some (if es[e]?.any (·.constantsHaveEnumType) then .uint else k) else none")],
          test=(EI_T, "e3b_gnuwide_kind")),
     dict(id="e3b-const-range",
-         what="Typed.constOk: a constant is checked against int's range, not its type's (a wide "
-              "enumeration's constants as if int, GCC 11's typing of those that fit)",
+         what="Typed.constOk: a constant is checked against int's range, not its type's range",
          file=TYPED,
          hunks=[("  | some (.int k) => decide (VerifiedCC.C.InRange Target.x86_64_linux k v)\n  | _ => false\n\n/-- The integer conversion kinds. -/",
                  "  | some (.int _) => decide (VerifiedCC.C.InRange Target.x86_64_linux .int v)\n  | _ => false\n\n/-- The integer conversion kinds. -/")],
