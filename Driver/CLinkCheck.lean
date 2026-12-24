@@ -1213,7 +1213,7 @@ def fnNamed (P : Program) : List Nat :=
   let rec go : Nat → List Nat → List Nat
     | 0, _ => List.range n
     | k + 1, seen =>
-      match (VerifiedCC.Frontend.Slice.twinHits (fun c => !seen.contains c) P (fun _ => true))[0]? with
+      match (VerifiedCC.Frontend.Slice.twinHits (fun c => !seen.contains c) (fun _ => false) P (fun _ => true))[0]? with
       | none => seen
       | some h => if h.comp < n then go k (h.comp :: seen) else List.range n
   go (n + 1) []
@@ -1262,7 +1262,7 @@ def crossTwinHit (L : Linked) : Option (Nat × Option (Nat × Nat) × VerifiedCC
     -- one: the unit defined it, so its type is a site as it was before
     -- the rewrite.
     let ret := L.retained u
-    (VerifiedCC.Frontend.Slice.twinHits bad P (fun n => defs.refs.contains n || ret.contains n))[0]?.map fun h =>
+    (VerifiedCC.Frontend.Slice.twinHits bad (fun _ => false) P (fun n => defs.refs.contains n || ret.contains n))[0]?.map fun h =>
       (u, (xs.find? (·.1 == h.comp)).map (·.2), h)
 
 /-- No unit of the link has a site whose type holds a function type
@@ -1309,12 +1309,53 @@ def enumTwinProblem (L : Linked) : String :=
     s!"C units {u + 1} and {v + 1} of the link have complete enumerated types{(e.tag.map (s!" 'enum " ++ · ++ "'")).getD " without a tag"} with the same constants and different compatible integer types (GCC's packed attribute or -fshort-enums): they are compatible in C17 (6.2.7p1), but the semantics compares enumerated types of two units by their compatible integer types too (C.enumMatch), so a call or va_arg through one of a function or argument of the other would be undefined there where C defines it; refused as a conservative test (decision 72, docs/design/ENUMS.md E3-ii) [slice.type]"
   | none => "the link check fails"
 
+/-- **Calls out with an enumerated type in the signature** (decision 72,
+docs/design/ENUMS.md E3-ii): the first unit and declaration among its
+used declarations of a function it does not define whose type holds an
+enumerated type (`Slice.enumOutDecls`, with the unit's `used` as
+`crossTwinHit` recomputes it), when no unit of the link defines the
+function, so that the environment does (`C.Linked.funDefs` empty;
+`C.ExtDefOK`). The environment's definition is read in one home unit's
+tables, which another translation unit's enumerated type may not be in:
+with `int f(enum E *);` declared, for `enum E { V = 256 }`, and the
+environment's `f` taking a pointer to GCC's `packed` `enum E { V = 256
+}`, of compatible type `unsigned short`, a direct call and a call
+through a pointer of type `int (*)(unsigned short *)` the environment
+gives are both defined in C (C17 6.2.7p1, 6.7.2.2p4, 6.5.2.2p9), and no
+type of a home is compatible with both. A function one of the link's
+units defines is called by `C.CallStep.internal`, at its definition's
+type, and is not refused. A declaration the unit does not use is not
+refused (as before E3-ii, when the intake refused the used ones by
+type): `C.ExtDefOK` still compares it, a known imprecision
+(docs/C-SEMANTICS.md, the home of an external definition). -/
+def enumOutHit (L : Linked) : Option (Nat × FunctionDecl) :=
+  (List.range L.units.length).findSome? fun u =>
+    let P := L.prog u
+    let cands := VerifiedCC.Frontend.Slice.enumOutDecls P (fun _ => true)
+    if cands.isEmpty then none else
+    let defs := VerifiedCC.Frontend.Slice.defsCheck true P
+    let ret := L.retained u
+    (VerifiedCC.Frontend.Slice.enumOutDecls P (fun n => defs.refs.contains n || ret.contains n)).findSome? fun f =>
+      if (L.funDefs (symOf u f.symbol f.linkage)).isEmpty then some (u, f) else none
+
+/-- No unit calls out to the environment through a declaration whose
+type holds an enumerated type (`enumOutHit`). -/
+def enumOutOK (L : Linked) : Bool := (enumOutHit L).isNone
+
+/-- Why `enumOutOK` fails. -/
+def enumOutProblem (L : Linked) : String :=
+  match enumOutHit L with
+  | some (u, f) =>
+    s!"{f.loc}: the function '{f.name}', of type '{VerifiedCC.Frontend.Slice.QualType.show (L.enums u) (.mk (.function f.type) {} none)}', which holds an enumerated type, is declared and used but defined by no C unit of the link: the environment's definition is read in one unit's tables, and another translation unit's enumerated type (GCC's packed attribute, -fshort-enums, a forward declaration) may be compatible with types the semantics does not relate (C17 6.2.7p1, 6.7.2.2p4), so its calls may be defined in C17 where the semantics leaves them undefined; refused as a conservative test until the environment's definition has tables of its own (decision 72; docs/design/ENUMS.md E3-ii; docs/C-SEMANTICS.md, the home of an external definition) [slice.type]"
+  | none => "the link check fails"
+
 /-- `wfCheck` given `wfCore`'s result: the one place that combines it
 with the member-type guard (`enumUnitsOK`), the twin guard
-(`twinUnitsOK`) and the enumerated twin guard (`enumTwinUnitsOK`), so that `problem`, which has computed
+(`twinUnitsOK`), the enumerated twin guard (`enumTwinUnitsOK`) and the
+enumerated call-out guard (`enumOutOK`), so that `problem`, which has computed
 `wfCore` already, runs neither test twice (issue #111). -/
 def wfCheckWith (core : Bool) (L : Linked) : Bool :=
-  core && enumUnitsOK L && twinUnitsOK L && enumTwinUnitsOK L
+  core && enumUnitsOK L && twinUnitsOK L && enumTwinUnitsOK L && enumOutOK L
 
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`
@@ -1526,7 +1567,8 @@ def problem (units : List (Profile × Program)) (names : List (String × String)
   let core := wfCoreWith U L
   if wfCheckWith core L then none
   else if core then some (if !enumUnitsOK L then enumProblem L
-    else if !twinUnitsOK L then twinProblem L else enumTwinProblem L)
+    else if !twinUnitsOK L then twinProblem L
+    else if !enumTwinUnitsOK L then enumTwinProblem L else enumOutProblem L)
   else coreProblemWith U L fun u => match names[u]? with
     | some (n, t) => if (names.filter (·.1 == n)).length > 1 then s!"{n} (tag {t})" else n
     | none => s!"unit {u + 1}"

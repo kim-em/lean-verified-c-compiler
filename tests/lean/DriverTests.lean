@@ -4005,19 +4005,51 @@ theorem eii_enum_twin_units : True := by
   run_tac expectEq (links? ["enum E { V = 256 }; int a;", "enum __attribute__((packed)) E { V = 256 }; int b;"]) (some false)
   run_tac expectEq (wfLinks? ["enum E { V = 256 }; int a;", "enum E { V = 256 }; int b;"]) (some (true, true))
   run_tac expectEq (wfLinks? ["enum E { V = 256 }; int a;", "enum __attribute__((packed)) E { V = 255, W }; int b;"]) (some (true, true))
+  -- Round 3 P3: three units, the twins at nonzero indices of the second
+  -- and third, their constants in another order; same-count controls
+  -- with one value or one name changed link.
+  run_tac expectEq (wfLinks? ["int a;", "enum Y { P }; enum E { V = 256, U = 1 }; int b;",
+    "enum Z { Q }; enum X { R }; enum __attribute__((packed)) E { U = 1, V = 256 }; int c;"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["int a;", "enum Y { P }; enum E { V = 256, U = 1 }; int b;",
+    "enum Z { Q }; enum X { R }; enum __attribute__((packed)) E { V = 256, U = 2 }; int c;"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["int a;", "enum Y { P }; enum E { V = 256, U = 1 }; int b;",
+    "enum Z { Q }; enum X { R }; enum __attribute__((packed)) E { V = 256, T = 1 }; int c;"]) (some (true, true))
+  trivial
+
+/-- Calls out with an enumerated type in the signature (E3-ii r3;
+`CLinkCheck.enumOutOK`): a used declaration of a function no unit of the
+link defines, whose type holds an enumerated type, as a result or
+through a pointer parameter, is refused by the link check (the
+environment's definition may take another unit's `packed` enum); the
+same with a unit of the link defining it, unused, or with an integer
+signature links. -/
+theorem eii_enum_out : True := by
+  run_tac expectEq (wfLinks? ["enum E { A, B }; enum E get(void); int f(void) { return get() == B; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; int g(enum E *); int f(void) { return g(0); }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A, B }; enum E get(void); int f(void) { return get() == B; }",
+    "enum E { A, B }; enum E get(void) { return B; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum E { A, B }; int k; enum E get(void); int f(void) { return get() == B; }",
+    "int k2; enum E { A, B }; enum E get(void) { return B; }", "int k3;"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum E { A }; enum E get(void); int f(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["unsigned get(void); int f(void) { return get() == 0; }"]) (some (true, true))
+  run_tac expectEq ((["enum E { A, B }; enum E get(void); int f(void) { return get() == B; }"].mapM elabUnit?).bind fun ps =>
+    (linkProblem ps).map fun e => (e.endsWith "[slice.type]", decide ((e.splitOn "the function 'get'").length > 1))) (some (true, true))
   trivial
 
 /-- Issue #111: when the units pass `wfCore`, `problem` runs only the
-enumerated-type guard, the twin check (`twinUnitsOK`) and the enumerated
-twin check (`enumTwinUnitsOK`) and their diagnoses (`enumProblem`,
-`twinProblem`, `enumTwinProblem`), not `symOK` over every symbol
+enumerated-type guard, the twin check (`twinUnitsOK`), the enumerated
+twin check (`enumTwinUnitsOK`) and the enumerated call-out check
+(`enumOutOK`) and their diagnoses (`enumProblem`, `twinProblem`,
+`enumTwinProblem`, `enumOutProblem`), not `symOK` over every symbol
 again. -/
 theorem problem_core_once (us : List (VerifiedCC.C.Profile × LeanCFrontend.Ast.Program))
     (h : CLinkCheck.wfCore (CLinkCheck.linkedOf us) = true) :
     CLinkCheck.problem us =
       if CLinkCheck.enumUnitsOK (CLinkCheck.linkedOf us) then
         (if CLinkCheck.twinUnitsOK (CLinkCheck.linkedOf us) then
-          (if CLinkCheck.enumTwinUnitsOK (CLinkCheck.linkedOf us) then none
+          (if CLinkCheck.enumTwinUnitsOK (CLinkCheck.linkedOf us) then
+            (if CLinkCheck.enumOutOK (CLinkCheck.linkedOf us) then none
+             else some (CLinkCheck.enumOutProblem (CLinkCheck.linkedOf us)))
            else some (CLinkCheck.enumTwinProblem (CLinkCheck.linkedOf us)))
          else some (CLinkCheck.twinProblem (CLinkCheck.linkedOf us)))
       else some (CLinkCheck.enumProblem (CLinkCheck.linkedOf us)) := by
@@ -4025,7 +4057,8 @@ theorem problem_core_once (us : List (VerifiedCC.C.Profile × LeanCFrontend.Ast.
   simp only [CLinkCheck.problem, CLinkCheck.wfCheckWith, h, Bool.true_and]
   cases he : CLinkCheck.enumUnitsOK (CLinkCheck.linkedOf us) <;>
     cases ht : CLinkCheck.twinUnitsOK (CLinkCheck.linkedOf us) <;>
-    cases hx : CLinkCheck.enumTwinUnitsOK (CLinkCheck.linkedOf us) <;> simp
+    cases hx : CLinkCheck.enumTwinUnitsOK (CLinkCheck.linkedOf us) <;>
+    cases ho : CLinkCheck.enumOutOK (CLinkCheck.linkedOf us) <;> simp
 
 /-- The intake's side of it (`Slice.checkLinkReach`): a function the unit
 only declares, never calls, is left to the link check; called, or

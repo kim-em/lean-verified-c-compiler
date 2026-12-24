@@ -688,24 +688,24 @@ theorem foldlA_mem {α β : Type} {S : Array β → α → Array β} {H : α →
 rewritten entry has the location, name, type and (absent) initialiser of
 the definition it was. -/
 theorem twinHits_rewriteProg {N : List String} {P : Program} {U U' : String → Bool}
-    (hU : ∀ s, U' s = true → U s = true) (bad : Nat → Bool) {x : TwinHit}
-    (hx : x ∈ twinHits bad (rewriteProg N P) U') : x ∈ twinHits bad P U := by
+    (hU : ∀ s, U' s = true → U s = true) (bad ebad : Nat → Bool) {x : TwinHit}
+    (hx : x ∈ twinHits bad ebad (rewriteProg N P) U') : x ∈ twinHits bad ebad P U := by
   let Hg (U : String → Bool) (g : GlobalVar) : Array TwinHit :=
     if g.status != .declaration || U g.symbol then
-      siteHit bad g.loc s!"the global '{g.name}'" g.type ++
+      siteHit bad ebad g.loc s!"the global '{g.name}'" g.type ++
       match g.init with
-      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ twinFull bad e) #[]
+      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ twinFull bad ebad e) #[]
       | none => #[]
     else #[]
   let Hf (U : String → Bool) (f : FunctionDecl) : Array TwinHit :=
     if f.body.isSome || f.definition != .none || U f.symbol then
-      siteHit bad f.loc s!"the result of '{f.name}'" f.type.ret ++
-      f.type.params.foldl (fun acc q => acc ++ siteHit bad f.loc s!"a parameter of '{f.name}'" q) #[] ++
+      siteHit bad ebad f.loc s!"the result of '{f.name}'" f.type.ret ++
+      f.type.params.foldl (fun acc q => acc ++ siteHit bad ebad f.loc s!"a parameter of '{f.name}'" q) #[] ++
       match f.body with
       | some b =>
         (b.params.toList.map (·.var) ++ b.locals.toList).foldl
-          (fun acc v => acc ++ siteHit bad v.loc s!"'{v.name}' in '{f.name}'" v.type) #[] ++
-        twinStmt bad b.body
+          (fun acc v => acc ++ siteHit bad ebad v.loc s!"'{v.name}' in '{f.name}'" v.type) #[] ++
+        twinStmt bad ebad b.body
       | none => #[]
     else #[]
   unfold twinHits at hx ⊢
@@ -750,13 +750,35 @@ theorem checkTwins_rewriteProg {N : List String} {P : Program} {U U' : String �
   · simp only [ht, Bool.false_eq_true, ↓reduceIte] at h ⊢
     rw [← Array.foldl_toList] at h ⊢
     have hstep := appStep_app (twinReject P.composites P.enums)
-    have hnone : ∀ x, x ∉ twinHits ((twinned P.composites).getD · false) P U := by
+    have hnone : ∀ x, x ∉ twinHits ((twinned P.composites).getD · false) (fun _ => false) P U := by
       intro x hx
       exact twinReject_ne _ _ x (((foldl_rej hstep _ ok).1 h).2 x (Array.mem_toList_iff.2 hx))
-    have he : (twinHits ((twinned P.composites).getD · false) (rewriteProg N P) U').toList = [] := by
+    have he : (twinHits ((twinned P.composites).getD · false) (fun _ => false) (rewriteProg N P) U').toList = [] := by
       apply List.eq_nil_iff_forall_not_mem.2
       intro x hx
-      exact hnone x (twinHits_rewriteProg hU _ (Array.mem_toList_iff.1 hx))
+      exact hnone x (twinHits_rewriteProg hU _ _ (Array.mem_toList_iff.1 hx))
+    rw [he]; rfl
+
+theorem enumFnReject_ne (es : Array EnumInfo) (h : TwinHit) : (enumFnReject es h).rejections ≠ #[] := by
+  unfold enumFnReject; exact reject_ne _ _ _
+
+theorem checkEnumFnSites_rewriteProg {N : List String} {P : Program} {U U' : String → Bool}
+    (hU : ∀ s, U' s = true → U s = true) (h : (checkEnumFnSites P U).rejections = #[]) :
+    checkEnumFnSites (rewriteProg N P) U' = ok := by
+  unfold checkEnumFnSites at h ⊢
+  simp only [rewriteProg_enums] at h ⊢
+  by_cases he : P.enums.isEmpty = true
+  · simp only [he, ↓reduceIte]
+  · simp only [he, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    rw [← Array.foldl_toList] at h ⊢
+    have hstep := appStep_app (enumFnReject P.enums)
+    have hnone : ∀ x, x ∉ twinHits (fun _ => false) (fun _ => true) P U := by
+      intro x hx
+      exact enumFnReject_ne _ x (((foldl_rej hstep _ ok).1 h).2 x (Array.mem_toList_iff.2 hx))
+    have he : (twinHits (fun _ => false) (fun _ => true) (rewriteProg N P) U').toList = [] := by
+      apply List.eq_nil_iff_forall_not_mem.2
+      intro x hx
+      exact hnone x (twinHits_rewriteProg hU _ _ (Array.mem_toList_iff.1 hx))
     rw [he]; rfl
 
 @[simp] theorem rewriteCommon_init (N : List String) (g : GlobalVar) : (C.rewriteCommon N g).init = g.init := by
@@ -804,9 +826,10 @@ theorem checkD72_rewriteProg {N : List String} {P : Program} {U U' : String → 
     · simp only [rej_ok, refs_ok, Array.append_empty, and_self]
   unfold checkD72 at h ⊢
   simp only [rej_app, Array.append_eq_empty_iff] at h ⊢
-  refine ⟨⟨⟨⟨?_, h.1.1.1.2⟩, h.1.1.2⟩, by rw [checkTwins_rewriteProg hU h.1.2]; rfl⟩,
-    by simpa only [checkEnumTwins, rewriteProg_enums] using h.2⟩
-  have h1 := h.1.1.1.1
+  refine ⟨⟨⟨⟨⟨?_, h.1.1.1.1.2⟩, h.1.1.1.2⟩, by rw [checkTwins_rewriteProg hU h.1.1.2]; rfl⟩,
+    by simpa only [checkEnumTwins, rewriteProg_enums] using h.1.2⟩,
+    by rw [checkEnumFnSites_rewriteProg hU h.2]; rfl⟩
+  have h1 := h.1.1.1.1.1
   simp only [rewriteProg_composites, rewriteProg_enums, confinedParam_rewriteProg]
   simp only [rewriteProg, Array.toList_map, List.foldl_map]
   have hstep' : AppStep (fun acc g =>

@@ -1,4 +1,4 @@
-/* Foreign component of accept/enum-return.c (original work, Apache-2.0):
+/* Foreign component of tests/link-units/enum-return.c (original work, Apache-2.0):
    defines the external function, returning A and then B, and calls the
    unit's f. */
 int putchar(int c);

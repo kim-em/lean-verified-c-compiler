@@ -409,7 +409,16 @@ These pin both checks after the lowering has erased the distinction.
   type of a variadic definition (`checkFunction`, `Typed.func`), the
   implicit conversion between pointers compatible only through an
   enumerated type (`enumPtrCompat`) and enumerated types in members'
-  function types (`memberEnumOk`).
+  function types (`memberEnumOk`). Since E3-ii's third review round, until the
+  environment's definition has type tables of its own (C-SEMANTICS,
+  the home of an external definition), there are two more refusals:
+  every site whose type holds a function type naming an enumerated type,
+  except a direct call's callee (`checkEnumFnSites`), and, at the link,
+  a used declaration holding an enumerated type of a function no unit
+  of the link defines (`CLinkCheck.enumOutOK`;
+  tests/link-units/enum-return.c). Another translation unit's `packed`
+  or forward-declared enumerated type may be compatible with types no
+  unit's tables relate. Calls between the link's own units stay in.
   Not yet, in E3:
   - arrays of enums initialised by a wide string (`enum E a[] = U"ab";`
     for an `E` compatible with `char32_t`, allowed by 6.7.9p15):

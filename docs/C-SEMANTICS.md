@@ -10592,8 +10592,13 @@ An `_Atomic` enumerated result is read as its non-atomic type
 (`SemTestsAtomics.atomic_enum_ret_read`). The intake admits the
 multi-byte enumerated types of the slice (`Slice.enumSliceKind?`) as
 objects since docs/design/ENUMS.md E3-i, and as parameters, results and
-calls since E3-ii (`tests/intake/accept/enum-return.c`, `enum-param.c`),
-so compiled programs meet these rules at those types; the frontend's
+direct calls of the units' own definitions since E3-ii
+(`tests/intake/accept/enum-param.c`, a definition the environment calls),
+so compiled programs meet these rules at those types; a call out to the
+environment's function whose type holds an enumerated type is refused by
+the link check since E3-ii round 3 (`Driver.CLinkCheck.enumOutOK`,
+tests/link-units/enum-return.c), so compiled programs do not yet meet
+the result's rule above; the frontend's
 profile refuses `_Atomic`, so none meets the atomic case yet.
 It keeps what involves no such value: the enumeration constants of an
 enumeration without a fixed underlying type whose constants all fit in
@@ -12479,7 +12484,17 @@ enumerated types reach indirect calls and `va_arg`, such twins are
 refused wherever they are, used or not: within one unit by the intake
 (`Slice.checkEnumTwins`, `slice.type`) and across units by the link check
 (`Driver.CLinkCheck.enumTwinUnitsOK`), as a conservative test (decision
-72; IntakeTests `eii_enum_twins_unit`, DriverTests `eii_enum_twin_units`). A multi-byte enumerated object has its compatible
+72; IntakeTests `eii_enum_twins_unit`, DriverTests `eii_enum_twin_units`).
+A twin in a translation unit outside the link (the environment's) is
+not seen, nor is an enumerated type such a unit only declares (a GNU
+extension, compatible with every same-tag enumerated type of the
+units). These are kept out where they would meet the units' signatures
+(*Known imprecisions*, the home of an external definition): the intake
+refuses every site whose type holds a function type naming an
+enumerated type but a direct call's callee (`Slice.checkEnumFnSites`,
+`slice.type`), and the link check a used declaration, holding an
+enumerated type, of a function no unit of the link defines
+(`Driver.CLinkCheck.enumOutOK`). A multi-byte enumerated object has its compatible
 integer type's access (`C.chunkOf`); a one-byte, bit-precise or
 incomplete one has none, nor has an enumerated bit-field (a character
 lvalue reads a member's representation, 6.5p7; *Restrictions*). A
@@ -14995,6 +15010,7 @@ that direction are under *Restrictions of the supported domain* and
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [The decision-72 refusals](#the-decision-72-refusals) (a call through a pointer converted between function types naming twin structures or unions; *Known imprecisions*, the home of an external definition) | 6.2.7p1, 6.3.2.3p8, 6.5.2.2p9 | `slice.fnptr-twin`, in a unit (`Slice.checkTwins`) and across the units of a link (`CLinkCheck.twinUnitsOK`) (tests/intake/reject/fncast-blockstruct.c, fnptr-twin-tag.c, fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c, fnptr-twin-flex.c; tests/link-units/twin-get.c, twin-flex-get.c; tests/lean/IntakeTests.lean, twins; DriverTests `link_twins`) |
+| [The decision-72 refusals](#the-decision-72-refusals) (a call of the environment's function through a type naming an enumerated type, or through a declaration whose type holds one: another translation unit's `packed` or forward-declared enumerated type may be compatible with types no unit's tables relate; *Known imprecisions*, the home of an external definition) | 6.2.7p1, 6.7.2.2p4, 6.3.2.3p8, 6.5.2.2p9 | `slice.type`, every site whose type holds a function type naming an enumerated type but a direct call's callee (`Slice.checkEnumFnSites`; IntakeTests `eii_enum_fn_sites`), and the link check's refusal of a used declaration holding an enumerated type of a function no unit of the link defines (`CLinkCheck.enumOutOK`; DriverTests `eii_enum_out`, tests/link-units/enum-return.c); not an unused such declaration |
 | [The decision-72 refusals](#c17-162) (`&*E` for a call `E` of a function that reaches its closing brace without a value, the result discarded: the model evaluates the `*`, and the call's value is `.void`, so `Red.deref` has no step and the evaluation goes `wrong`, where C17 cancels `&*`, so `(void)&*make();` is `(void)make();`, defined since the value is unused) | 6.5.3.2p3, 6.9.1p12 | `slice.expr` (`Slice.derefCallCheck`; tests/intake/reject/addr-deref-call-obj.c and addr-deref-call-arm.c; *The decision-72 refusals*, *`&*` of a call reaching its closing brace*); lifted by cancelling `&*` before the dereference, [#908](https://github.com/kim-em/lean-verified-c-compiler/issues/908) |
 | [Environment objects of enumerated type](#c17-168) | 6.2.7p2, 6.7.2.2p4 | (withdrawn: `objSize` sizes a complete enumerated type as its compatible integer type, so `InitBlock.objEnv` fixes the block, [#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987)) |
 | [Not yet kept out](#the-decision-72-refusals) | the entries' own | none yet: each waits for a ruling or its agreed fix (*The decision-72 refusals*, *Not yet kept out*; issue #358) |
@@ -18788,7 +18804,34 @@ refusal.
   both (6.2.7p1). The same holds for two untagged structures with the
   same member names and bit-field widths (their offsets may differ under
   GNU layout attributes), and for a union or a byte copy that carries the pointer from
-  one function type to the other without a cast. *Less defined than C17 (6.2.7p1, 6.3.2.3p8, 6.5.2.2p9): kept out*, for the `int f();` case, *by* `slice.call` for a call with arguments through a declaration without a prototype (tests/intake/reject/unproto.c) and `slice.function` for a used such declaration whose result is a pointer, a structure or a union (unproto-ptr-result.c; `Slice.unprotoDeclOk`), a result the signature checks refuse anyway, as `long double`, getting `slice.type`: its calls pass no argument (6.5.2.2p6), so neither they nor their result carry a structure or a pointer, and for the calls through a pointer by `slice.fnptr-twin` (since fn-ptr F3b-ii; *The decision-72 refusals*): no expression of an admitted unit but a direct call's callee, and no object, parameter or signature it defines or uses, has a type holding a function type that names a structure or union with a twin in the unit, or with a twin in another unit of the link that the link check does not find compatible with it (tests/intake/reject/fncast-blockstruct.c, passing a block-scope `struct S` object's address through the cast; fnptr-twin-tag.c, whose foreign unit tests/intake/reject-env/fnptr-twin-tag.c defines `f` with a pointer to an incomplete `struct S`, so that GCC's program runs the call C17 defines; fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c, fnptr-twin-flex.c and fnptr-twin-packed.c; across units, tests/link-units/twin-get.c with twin-call.c, twin-flex-get.c with twin-flex-call.c and twin-packed-get.c with twin-packed-call.c). Twins are untagged structures with the same member names and bit-field widths, sizes and (since #1404, as GNU layout attributes can change them) offsets aside, or tagged ones of one tag (*The decision-72 refusals*). The same holds for two untagged structures of the same member data but different sizes, one ending in a flexible array member (`C.CompMatch` asks for one size where 6.2.7p1 and 6.7.6.2p6 do not), in one unit or in two.
+  one function type to the other without a cast. Enumerated types meet
+  the same limit, more widely, since an enumerated type is compatible
+  with an integer type too (6.7.2.2p4): another translation unit's
+  `enum __attribute__((packed)) E { V = 256 }`, of compatible type
+  `unsigned short`, is compatible with a unit's ordinary `enum E { V =
+  256 }` (compatible type `unsigned int`; the project's reading of GNU's
+  packed enumerations under 6.2.7p1) and with `unsigned short`, which no
+  table relates, and a GNU forward-declared `enum E` there with two
+  same-tag enumerated types of one unit. So with `int f(enum E *);`
+  declared and the environment's `f` taking a pointer to the packed `E`,
+  a call through `(int (*)(unsigned short *))f`, or a direct call and a
+  later one through an `int (*)(unsigned short *)` the environment gives,
+  is undefined in the semantics (`ExtDefOK` compares each declaration,
+  `ExtDefAgrees` each earlier call) where C defines it. *Less defined
+  than C17 (6.2.7p1, 6.7.2.2p4, 6.3.2.3p8, 6.5.2.2p9): kept out, since
+  docs/design/ENUMS.md E3-ii round 3, by* `slice.type` for every site
+  whose type holds a function type naming an enumerated type but a
+  direct call's callee (`Slice.checkEnumFnSites`; IntakeTests
+  `eii_enum_fn_sites`), and by the link check for a used declaration,
+  holding an enumerated type, of a function no unit of the link defines
+  (`Driver.CLinkCheck.enumOutOK`, `[slice.type]`; DriverTests
+  `eii_enum_out`, tests/link-units/enum-return.c), *except* for a
+  declaration the unit does not use: `int f(enum E *);` left unused, with
+  calls of the environment's `f` only through an `int (*)(unsigned short
+  *)` it gives, is undefined in the semantics, and admitted (as before
+  E3-ii, whose intake refused only used and defined signatures holding an
+  enumerated type). The fix is the struct case's, tables of the
+  environment's own. *Less defined than C17 (6.2.7p1, 6.3.2.3p8, 6.5.2.2p9): kept out*, for the `int f();` case, *by* `slice.call` for a call with arguments through a declaration without a prototype (tests/intake/reject/unproto.c) and `slice.function` for a used such declaration whose result is a pointer, a structure or a union (unproto-ptr-result.c; `Slice.unprotoDeclOk`), a result the signature checks refuse anyway, as `long double`, getting `slice.type`: its calls pass no argument (6.5.2.2p6), so neither they nor their result carry a structure or a pointer, and for the calls through a pointer by `slice.fnptr-twin` (since fn-ptr F3b-ii; *The decision-72 refusals*): no expression of an admitted unit but a direct call's callee, and no object, parameter or signature it defines or uses, has a type holding a function type that names a structure or union with a twin in the unit, or with a twin in another unit of the link that the link check does not find compatible with it (tests/intake/reject/fncast-blockstruct.c, passing a block-scope `struct S` object's address through the cast; fnptr-twin-tag.c, whose foreign unit tests/intake/reject-env/fnptr-twin-tag.c defines `f` with a pointer to an incomplete `struct S`, so that GCC's program runs the call C17 defines; fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c, fnptr-twin-flex.c and fnptr-twin-packed.c; across units, tests/link-units/twin-get.c with twin-call.c, twin-flex-get.c with twin-flex-call.c and twin-packed-get.c with twin-packed-call.c). Twins are untagged structures with the same member names and bit-field widths, sizes and (since #1404, as GNU layout attributes can change them) offsets aside, or tagged ones of one tag (*The decision-72 refusals*). The same holds for two untagged structures of the same member data but different sizes, one ending in a flexible array member (`C.CompMatch` asks for one size where 6.2.7p1 and 6.7.6.2p6 do not), in one unit or in two.
 * Initialisation does not give a subobject its object's qualifiers: in
   `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
   the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`

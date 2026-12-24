@@ -4256,8 +4256,8 @@ private def twinCall : Expr :=
 `twinStmt`): an indirect call's callee is walked (its type names entry
 0); with entry 0 not twinned, nothing is found. -/
 theorem fnptr_twin_expr :
-    ((Expr.twin? (fun c => c == 0) twinCall).isSome, (twinStmt (fun c => c == 0) (.expr twinCall)).size,
-      (Expr.twin? (fun c => c == 1) twinCall).isSome) = (true, 1, false) := by
+    ((Expr.twin? (fun c => c == 0) (fun _ => false) twinCall).isSome, (twinStmt (fun c => c == 0) (fun _ => false) (.expr twinCall)).size,
+      (Expr.twin? (fun c => c == 1) (fun _ => false) twinCall).isSome) = (true, 1, false) := by
   decide +kernel
 
 /-- The twin walk of the VLA statements, as `d72Stmt`'s (#1383): a
@@ -4265,9 +4265,9 @@ bound's and an allocation's size, and the jump a `vlaExit` wraps (a
 returned value). The intake refuses these statements (`slice.vla`), so
 only the walk itself can show them. -/
 theorem fnptr_twin_vla :
-    ((twinStmt (fun c => c == 0) (.vlaBound "n" twinCall)).size,
-      (twinStmt (fun c => c == 0) (.vlaAlloc "a" twinCall 8)).size,
-      (twinStmt (fun c => c == 0) (.vlaExit #["a"] (.ret (some twinCall)))).size) = (1, 1, 1) := by
+    ((twinStmt (fun c => c == 0) (fun _ => false) (.vlaBound "n" twinCall)).size,
+      (twinStmt (fun c => c == 0) (fun _ => false) (.vlaAlloc "a" twinCall 8)).size,
+      (twinStmt (fun c => c == 0) (fun _ => false) (.vlaExit #["a"] (.ret (some twinCall)))).size) = (1, 1, 1) := by
   decide +kernel
 
 -- One tag and kind: twins whatever the members (a third unit's
@@ -4652,8 +4652,8 @@ with a `struct S *` argument (entry 0), the call's type at its
 arguments (`callType`) names entry 0, which the callee's type does not;
 with entry 0 not twinned, nothing is found. -/
 theorem fnptr_twin_unproto_call :
-    ((Expr.twin? (fun c => c == 0) (.mk (.call pE #[argOf sPtrQ] unprotoTy false) intQ .rvalue (at_ "t.c"))).isSome,
-      (Expr.twin? (fun c => c == 1) (.mk (.call pE #[argOf sPtrQ] unprotoTy false) intQ .rvalue (at_ "t.c"))).isSome) =
+    ((Expr.twin? (fun c => c == 0) (fun _ => false) (.mk (.call pE #[argOf sPtrQ] unprotoTy false) intQ .rvalue (at_ "t.c"))).isSome,
+      (Expr.twin? (fun c => c == 1) (fun _ => false) (.mk (.call pE #[argOf sPtrQ] unprotoTy false) intQ .rvalue (at_ "t.c"))).isSome) =
     (true, false) := by
   decide +kernel
 
@@ -6168,10 +6168,11 @@ theorem ei_enum_va_named_refused : True := by
   run_tac expectEqI (ids? "int f(unsigned x, ...) { return 0; }") (some [])
   trivial
 
-/-- A pointer to a function taking an enumerated parameter is a slice
-type since E3-ii (`sigPart?`). -/
-theorem ei_fnptr_enum_admitted : True := by
-  run_tac expectEqI (ids? "enum e { A }; int (*fp)(enum e); int f(void) { return fp != 0; }") (some [])
+/-- A pointer to a function taking an enumerated parameter has a slice
+type since E3-ii (`sigPart?`), but since E3-ii round 3 a site of that
+type is refused (`checkEnumFnSites`): the global and its use. -/
+theorem ei_fnptr_enum_site_refused : True := by
+  run_tac expectEqI (ids? "enum e { A }; int (*fp)(enum e); int f(void) { return fp != 0; }") (some ["slice.type", "slice.type"])
   trivial
 
 /-- The default argument promotion of an enumerated argument, to a
@@ -6300,9 +6301,11 @@ theorem ei_ptr_diff_enum_refused :
 
 /-- A call without a prototype through a pointer to a function passes
 pointers only (`unprotoPtrArg`), since E3-ii a pointer to an enumerated
-type too, as a pointer to `int`. -/
-theorem ei_unproto_enum_ptr_arg_admitted : True := by
-  run_tac expectEqI (ids? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }") (some [])
+type too, as a pointer to `int`; since E3-ii round 3 the function type
+the call is checked at, from its arguments' types, names `enum e` and
+is refused (`checkEnumFnSites`, `callTwin?`). -/
+theorem ei_unproto_enum_ptr_arg_refused : True := by
+  run_tac expectEqI (ids? "enum e { A }; int f(int (*g)()) { enum e x = A; return g(&x); }") (some ["slice.type"])
   run_tac expectEqI (ids? "int f(int (*g)()) { int x = 0; return g(&x); }") (some [])
   trivial
 
@@ -6736,6 +6739,10 @@ arguments. Each verdict is the intake's ids with `Typed.check`. -/
 private def slTy? (src : String) : Option (List String × Bool) :=
   (elab? src).map fun p => ((check p).toList.map (·.id), VerifiedCC.Frontend.Typed.check p)
 
+/-- `slTy?` with each refusal identifier once. -/
+private def slTyD? (src : String) : Option (List String × Bool) :=
+  (slTy? src).map fun (ids, t) => (ids.eraseDups, t)
+
 /-- `Slice.enumPtrCompat` below the first pointer (P3.1): `enum E **`
 against `unsigned **`, `enum E (*)[3]` against `unsigned (*)[3]`, and
 `unsigned *` initialising a `const enum E *` are refused implicitly
@@ -6758,17 +6765,18 @@ theorem ei_enum_ptr_compat_deep : True := by
 /-- Function pointers (P3.2): a cast of a function taking an `enum E` to
 `void (*)(unsigned)`, then a call through it; one returning `enum E` to
 `unsigned (*)(void)`; and an enumerated signature inside an outer
-function signature, on either side of the cast. Each is in the slice
-since E3-ii (`sigPart?`), as the `unsigned` controls are: `enum E`, here
-compatible with `unsigned int`, has its slice type (C17 6.7.2.2p4). -/
-theorem ei_fnptr_enum_conv_admitted : True := by
-  run_tac expectEqI (slTy? "enum E { A }; void h(enum E e); int f(void) { void (*fp)(unsigned) = (void (*)(unsigned))h; fp(1); return 0; }") (some ([], true))
+function signature, on either side of the cast. In the slice since
+E3-ii (`sigPart?`), refused since E3-ii round 3 (`checkEnumFnSites`,
+`slice.type`: a foreign `packed` `enum E` may be compatible with both
+sides), the `unsigned` controls staying in; `Typed` takes each. -/
+theorem ei_fnptr_enum_conv_refused : True := by
+  run_tac expectEqI (slTyD? "enum E { A }; void h(enum E e); int f(void) { void (*fp)(unsigned) = (void (*)(unsigned))h; fp(1); return 0; }") (some (["slice.type"], true))
   run_tac expectEqI (slTy? "void h(unsigned e); int f(void) { void (*fp)(unsigned) = h; fp(1); return 0; }") (some ([], true))
-  run_tac expectEqI (slTy? "enum E { A }; enum E h(void); int f(void) { unsigned (*fp)(void) = (unsigned (*)(void))h; return fp(); }") (some ([], true))
+  run_tac expectEqI (slTyD? "enum E { A }; enum E h(void); int f(void) { unsigned (*fp)(void) = (unsigned (*)(void))h; return fp(); }") (some (["slice.type"], true))
   run_tac expectEqI (slTy? "unsigned h(void); int f(void) { unsigned (*fp)(void) = h; return fp(); }") (some ([], true))
-  run_tac expectEqI (slTy? "enum E { A }; void h(void (*cb)(enum E)); int f(void) { void (*fp)(void (*)(unsigned)) = (void (*)(void (*)(unsigned)))h; fp(0); return 0; }") (some ([], true))
+  run_tac expectEqI (slTyD? "enum E { A }; void h(void (*cb)(enum E)); int f(void) { void (*fp)(void (*)(unsigned)) = (void (*)(void (*)(unsigned)))h; fp(0); return 0; }") (some (["slice.type"], true))
   run_tac expectEqI (slTy? "void h(void (*cb)(unsigned)); int f(void) { void (*fp)(void (*)(unsigned)) = h; fp(0); return 0; }") (some ([], true))
-  run_tac expectEqI (slTy? "enum E { A }; void h(void (*cb)(unsigned)); int f(void) { void (*fp)(void (*)(enum E)) = (void (*)(void (*)(enum E)))h; fp(0); return 0; }") (some ([], true))
+  run_tac expectEqI (slTyD? "enum E { A }; void h(void (*cb)(unsigned)); int f(void) { void (*fp)(void (*)(enum E)) = (void (*)(void (*)(enum E)))h; fp(0); return 0; }") (some (["slice.type"], true))
   trivial
 
 /-- A variadic argument holding an enumerated type without a promotion
@@ -6792,14 +6800,36 @@ signatures differ through an enumerated type (P1.1): `FE *` to `FU *`,
 with `FE` `void (*)(enum E)` and `FU` `void (*)(unsigned)`, is refused
 (`slice.conv`; `CType.enumHeld` looks into function types since E3-ii),
 by the intake and by `Typed`, as is one through a pointer to an array of
-them; with a cast it is in, and so is the same conversion between equal
-types. -/
+them; with a cast, or between equal types, `Typed` takes it. Since round
+3 every case is refused by the intake also as a site whose function type
+names an enumerated type (`checkEnumFnSites`, `slice.type`). -/
 theorem eii_enum_ptr_compat_fnptr : True := by
-  run_tac expectEqI (slTy? "enum E { A }; typedef void (*FE)(enum E); typedef void (*FU)(unsigned); int f(void) { FE *p = 0; FU *q = p; return q != 0; }") (some (["slice.conv"], false))
-  run_tac expectEqI (slTy? "enum E { A }; typedef void (*FE)(enum E); typedef void (*FU)(unsigned); int f(void) { FE *p = 0; FU *q = (FU *)p; return q != 0; }") (some ([], true))
-  run_tac expectEqI (slTy? "enum E { A }; typedef void (*FE)(enum E); typedef void (*FU)(unsigned); int f(void) { FE a[2]; FE (*p)[2] = &a; FU (*q)[2] = p; return q != 0; }") (some (["slice.conv"], false))
-  run_tac expectEqI (slTy? "enum E { A }; typedef enum E (*RE)(void); typedef unsigned (*RU)(void); int f(void) { RE *p = 0; RU *q = p; return q != 0; }") (some (["slice.conv"], false))
-  run_tac expectEqI (slTy? "enum E { A }; typedef void (*FE)(enum E); int f(void) { FE *p = 0; FE *q = p; return q != 0; }") (some ([], true))
+  run_tac expectEqI (slTyD? "enum E { A }; typedef void (*FE)(enum E); typedef void (*FU)(unsigned); int f(void) { FE *p = 0; FU *q = p; return q != 0; }") (some (["slice.conv", "slice.type"], false))
+  run_tac expectEqI (slTyD? "enum E { A }; typedef void (*FE)(enum E); typedef void (*FU)(unsigned); int f(void) { FE *p = 0; FU *q = (FU *)p; return q != 0; }") (some (["slice.type"], true))
+  run_tac expectEqI (slTyD? "enum E { A }; typedef void (*FE)(enum E); typedef void (*FU)(unsigned); int f(void) { FE a[2]; FE (*p)[2] = &a; FU (*q)[2] = p; return q != 0; }") (some (["slice.conv", "slice.type"], false))
+  run_tac expectEqI (slTyD? "enum E { A }; typedef enum E (*RE)(void); typedef unsigned (*RU)(void); int f(void) { RE *p = 0; RU *q = p; return q != 0; }") (some (["slice.conv", "slice.type"], false))
+  run_tac expectEqI (slTyD? "enum E { A }; typedef void (*FE)(enum E); int f(void) { FE *p = 0; FE *q = p; return q != 0; }") (some (["slice.type"], true))
+  trivial
+
+/-- Function types naming an enumerated type (E3-ii r3; `checkEnumFnSites`,
+`slice.type`): Codex round 3's calls through a pointer converted between
+a function type naming `enum E` and one naming its compatible type or
+another `enum E` (a foreign `packed` or forward-declared `enum E` may be
+compatible with both), a local pointer to a function taking an
+enumerated parameter, and a declared function's callback parameter, are
+refused; a direct call of a function with an enumerated parameter is in. -/
+private def onlyEnumFn? (src : String) : Option Bool :=
+  (slTy? src).map fun (ids, _) => !ids.isEmpty && ids.all (· == "slice.type")
+
+theorem eii_enum_fn_sites : True := by
+  run_tac expectEqI (onlyEnumFn? "enum E { V = 256 }; int f(enum E *); int run(void) { return ((int (*)(unsigned short *))f)(0); }") (some true)
+  run_tac expectEqI (onlyEnumFn? "enum E { V = 256 }; int f(); int (*get_f(void))(); int run(int skip) { if (skip) return f(); int (*p)() = get_f(); int a = ((int (*)(enum E *))p)(0); return a + ((int (*)(unsigned short *))p)(0); }") (some true)
+  run_tac expectEqI (onlyEnumFn? "enum E { A = 0 }; int f(enum E *); int run(void) { enum E { B = -1 }; return ((int (*)(enum E *))f)(0); }") (some true)
+  run_tac expectEqI (onlyEnumFn? "enum E { A }; int g(enum E x) { return x; } int run(void) { int (*p)(enum E) = g; return p(A); }") (some true)
+  run_tac expectEqI (onlyEnumFn? "enum E { A }; void reg(void (*cb)(enum E)); void h(enum E e) { (void)e; } int run(void) { reg(h); return 0; }") (some true)
+  run_tac expectEqI (onlyEnumFn? "enum E { A }; typedef enum E (*R)(void); R pick(void); int run(void) { return pick() != 0; }") (some true)
+  run_tac expectEqI (slTy? "enum E { A }; int g(enum E x) { return x; } int run(void) { return g(A); }") (some ([], true))
+  run_tac expectEqI (slTy? "enum E { A }; int g(unsigned x) { return x != 0; } int run(void) { int (*p)(unsigned) = g; return p(A); }") (some ([], true))
   trivial
 
 /-- A definition whose parameter's declared type differs from its merged
@@ -6810,7 +6840,7 @@ as is the same through a pointer parameter and in a variadic
 definition's named parameter; the same type declared twice, or a
 file-scope `int g(unsigned);` before the definition, is in. -/
 theorem eii_redecl_enum_param : True := by
-  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 1 }; void declare_g(void) { extern int g(enum E); } int g(unsigned x) { return x != 0; } int run(void) { return ((int (*)(enum F))g)(B); }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 1 }; void declare_g(void) { extern int g(enum E); } int g(unsigned x) { return x != 0; } int run(void) { return ((int (*)(enum F))g)(B); }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
   run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(enum E *); } int g(unsigned *x) { return x != 0; }").map (·.1)) (some ["slice.function"])
   run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(enum E, ...); } int g(unsigned x, ...) { return x != 0; }").map (·.1)) (some ["slice.function"])
   run_tac expectEqI (slTy? "enum E { A }; int g(enum E); int g(enum E x) { return x != 0; } int run(void) { return g(A); }") (some ([], true))
@@ -6823,7 +6853,7 @@ before `unsigned h(void)` leaves the merged result `enum E`, refused
 (`slice.function`); a file-scope declaration of the same type before the
 definition, visible there, is in. -/
 theorem eii_redecl_enum_ret : True := by
-  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 1 }; void declare_h(void) { extern enum E h(void); } unsigned h(void) { return 1u; } int run(void) { return ((enum F (*)(void))h)() != 0; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 1 }; void declare_h(void) { extern enum E h(void); } unsigned h(void) { return 1u; } int run(void) { return ((enum F (*)(void))h)() != 0; }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
   run_tac expectEqI ((slTy? "enum E { A }; void declare_h(void) { extern enum E *h(void); } unsigned *h(void) { return 0; }").map (·.1)) (some ["slice.function"])
   run_tac expectEqI (slTy? "enum E { A }; enum E h(void); enum E h(void) { return A; } int run(void) { return h(); }") (some ([], true))
   run_tac expectEqI (slTy? "void declare_h(void) { extern unsigned h(void); } unsigned h(void) { return 1u; } int run(void) { return h() != 0; }") (some ([], true))
@@ -6839,7 +6869,7 @@ h(void)` is defined at `unsigned (void)`), not the merged type's, so
 (`slice.function`); with the same type twice it is not refused for that,
 nor is a `static` definition declared once. -/
 theorem eii_redecl_enum_ret_static : True := by
-  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 7 }; static enum E h(void); static unsigned h(void) { return 7u; } int run(void) { return ((enum F (*)(void))h)() == B; }").map (·.1)) (some ["slice.function"])
+  run_tac expectEqI ((slTy? "enum E { A }; enum F { B = 7 }; static enum E h(void); static unsigned h(void) { return 7u; } int run(void) { return ((enum F (*)(void))h)() == B; }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
   run_tac expectEqI ((slTy? "enum E { A }; static enum E *h(void); static unsigned *h(void) { return 0; } int run(void) { return h() != 0; }").map (·.1)) (some ["slice.function"])
   run_tac expectEqI (slTy? "enum E { A }; static enum E h(void) { return A; } int run(void) { return h(); }") (some ([], true))
   run_tac expectEqI (slTy? "static unsigned h(void); static unsigned h(void) { return 7u; } int run(void) { return h() != 0; }") (some ([], true))
@@ -6849,9 +6879,9 @@ theorem eii_redecl_enum_ret_static : True := by
 parameter or result of a callback parameter), and `enumHeld` past a
 callback's first parameter. -/
 theorem eii_redecl_enum_nested : True := by
-  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(void (*)(enum E)); } int g(void (*cb)(unsigned)) { return cb == 0; }").map (·.1)) (some ["slice.function"])
-  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(enum E (*)(void)); } int g(unsigned (*cb)(void)) { return cb == 0; }").map (·.1)) (some ["slice.function"])
-  run_tac expectEqI (slTy? "enum E { A }; typedef void (*FE)(int, enum E); typedef void (*FU)(int, unsigned); int f(void) { FE *p = 0; FU *q = p; return q != 0; }") (some (["slice.conv"], false))
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(void (*)(enum E)); } int g(void (*cb)(unsigned)) { return cb == 0; }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
+  run_tac expectEqI ((slTy? "enum E { A }; void declare_g(void) { extern int g(enum E (*)(void)); } int g(unsigned (*cb)(void)) { return cb == 0; }").map (·.1.eraseDups)) (some ["slice.function", "slice.type"])
+  run_tac expectEqI (slTyD? "enum E { A }; typedef void (*FE)(int, enum E); typedef void (*FU)(int, unsigned); int f(void) { FE *p = 0; FU *q = p; return q != 0; }") (some (["slice.conv", "slice.type"], false))
   trivial
 
 /-- P1.3: two complete enumerated types of one unit with the same tag and
@@ -6863,4 +6893,10 @@ theorem eii_enum_twins_unit : True := by
   run_tac expectEqI ((slTy? "enum E { V = 256 }; int f(void) { enum __attribute__((packed)) E { V = 256 }; return 0; }").map (·.1)) (some ["slice.type"])
   run_tac expectEqI (slTy? "enum E { V = 256 }; int f(void) { enum E { V = 256 }; return 0; }") (some ([], true))
   run_tac expectEqI (slTy? "enum E { V = 256 }; int f(void) { enum __attribute__((packed)) E { V = 255, W }; return 0; }") (some ([], true))
+  -- Round 3 P3: past an unrelated leading entry, with the twin's
+  -- constants in another order; a same-count control with one value
+  -- changed, and one with one name changed, are not twins.
+  run_tac expectEqI ((slTy? "enum Z { Q }; enum E { V = 256, U = 1 }; int f(void) { enum __attribute__((packed)) E { U = 1, V = 256 }; return 0; }").map (·.1)) (some ["slice.type"])
+  run_tac expectEqI (slTy? "enum Z { Q }; enum E { V = 256, U = 1 }; int f(void) { enum __attribute__((packed)) E { V = 256, U = 2 }; return 0; }") (some ([], true))
+  run_tac expectEqI (slTy? "enum Z { Q }; enum E { V = 256, U = 1 }; int f(void) { enum __attribute__((packed)) E { V = 256, T = 1 }; return 0; }") (some ([], true))
   trivial

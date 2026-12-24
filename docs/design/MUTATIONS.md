@@ -6197,6 +6197,21 @@ mutants.
 | `eii-enum-twins-unit` | Frontend/Slice | checkEnumTwins: enumerated twins of one unit are in | IntakeTests `eii_enum_twins_unit` | not measured |
 | `eii-enum-twin-kind` | Frontend/Slice | enumTwin: the compatible integer types are not compared | IntakeTests `eii_enum_twins_unit` | not measured |
 | `eii-enum-twin-units` | Driver/CLinkCheck | wfCheckWith: enumerated twins across units link | DriverTests `eii_enum_twin_units` | not measured |
+| `eii-enumfn-arm` | Frontend/Slice | fnTwin?: no enumerated type a function type names is picked (checkEnumFnSites refuses nothing) | IntakeTests `eii_enum_fn_sites` | not measured |
+| `eii-enumfn-infn` | Frontend/Slice | fnTwin?: an enumerated type is picked outside function types too | IntakeTests `eii_enum_fn_sites` | not measured |
+| `eii-enumout-link` | Driver/CLinkCheck | wfCheckWith: a call out through a declaration holding an enumerated type links | DriverTests `eii_enum_out` | not measured |
+| `eii-enumout-defs` | Driver/CLinkCheck | enumOutHit: a function another unit defines counts as a call out | DriverTests `eii_enum_out` | not measured |
+| `eii-enumout-used` | Frontend/Slice | enumOutDecls: unused declarations count | DriverTests `eii_enum_out` | not measured |
+| `eii-enumout-held` | Frontend/Slice | enumOutDecls: every used declaration of a function the environment defines counts | DriverTests `eii_enum_out` | not measured |
+
+Re-anchor note (E3-ii, Codex round 3): the twin walk (`Slice.fnTwin?`
+and the walks over it) takes a second predicate, `ebad`, for enumerated
+entries, so `fnptr-twin-callee`, `fnptr-twin-stmt`, `fnptr-twin-stmt-expr`,
+`fnptr-twin-vla-size` and `fnptr-twin-vla-exit` read `bad ebad` where they
+read `bad`, their conditions and sites unchanged; `eii-enum-twin-kind` now
+mutates `enumTwin`'s compatible-type test, which replaces its
+`C.enumMatch` conjunct (equivalent for complete entries of one tag and
+the same constants), placed before the constants' comparison.
 
 Re-anchor note (E3-ii, Codex round 1): `redecl-shape-params`'s hunk now
 spans its condition's two lines, since the enumerated-type guard after it

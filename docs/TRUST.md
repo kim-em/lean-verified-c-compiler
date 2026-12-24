@@ -5274,7 +5274,16 @@ refuses a link in which a unit has a site of the intake's twin refusal
 or union with a twin in another unit (`Slice.compTwin`) that the gate
 does not find compatible with it (`Driver.CLinkCheck.twinUnitsOK`, the
 units' used declarations recomputed by `Slice.defsCheck`; docs/C-SEMANTICS.md,
-*The decision-72 refusals*). Of an object's alignment, `C.Linked.WF`
+*The decision-72 refusals*). Likewise for enumerated types
+(docs/design/ENUMS.md E3-ii), it refuses two units whose tables, used
+or not, have enumerated twins: complete, of one tag and the same
+constants, of different compatible integer types
+(`Driver.CLinkCheck.enumTwinUnitsOK`, `Slice.enumTwin`); and a used
+declaration, whose type holds an enumerated type, of a function no unit
+of the link defines (`Driver.CLinkCheck.enumOutOK`,
+`Slice.enumOutDecls`), whose definition the environment's tables may
+give a type no unit's relate (docs/C-SEMANTICS.md, the home of an
+external definition). Of an object's alignment, `C.Linked.WF`
 and the gate ask only that each declaration's divide the definition's,
 which is what the program needs. They do not check C17 6.7.5p8, that
 the `_Alignas` specifiers of an object's declarations are equivalent

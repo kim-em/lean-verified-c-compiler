@@ -6902,32 +6902,34 @@ def twinned (cs : Array Composite) : Array Bool :=
   cs.mapIdx fun i a => cs.toList.zipIdx.any fun (b, j) => j != i && compTwin a b
 
 mutual
-/-- An entry satisfying `bad` (a twinned one, `twinned`) that a function
-type inside the type names, at any depth: through pointers, arrays,
+/-- An entry satisfying `bad` (a twinned one, `twinned`), or an
+enumerated type's entry satisfying `ebad` (`checkEnumFnSites`), that a
+function type inside the type names, at any depth: through pointers, arrays,
 atomic types and nested signatures, not through structure or union
 members (entries are compared by identity within a unit, so only the
 entries a signature names matter; a call through a member is an
 expression of the member's type, checked there). `inFn`: inside a
 function type. -/
-def CType.fnTwin? (bad : Nat → Bool) (inFn : Bool) : CType → Option Nat
+def CType.fnTwin? (bad ebad : Nat → Bool) (inFn : Bool) : CType → Option Nat
   | .composite c => if inFn && bad c then some c else none
-  | .pointer q | .array q _ => QualType.fnTwin? bad inFn q
-  | .atomic b _ _ => CType.fnTwin? bad inFn b
-  | .function f => FunType.fnTwin? bad f
+  | .enum e => if inFn && ebad e then some e else none
+  | .pointer q | .array q _ => QualType.fnTwin? bad ebad inFn q
+  | .atomic b _ _ => CType.fnTwin? bad ebad inFn b
+  | .function f => FunType.fnTwin? bad ebad f
   | _ => none
   termination_by structural t => t
 
-def QualType.fnTwin? (bad : Nat → Bool) (inFn : Bool) : QualType → Option Nat
-  | .mk t _ _ => CType.fnTwin? bad inFn t
+def QualType.fnTwin? (bad ebad : Nat → Bool) (inFn : Bool) : QualType → Option Nat
+  | .mk t _ _ => CType.fnTwin? bad ebad inFn t
   termination_by structural q => q
 
-def FunType.fnTwin? (bad : Nat → Bool) : FunType → Option Nat
-  | .mk r ps _ _ => QualType.fnTwin? bad true r <|> paramsFnTwin? bad ps
+def FunType.fnTwin? (bad ebad : Nat → Bool) : FunType → Option Nat
+  | .mk r ps _ _ => QualType.fnTwin? bad ebad true r <|> paramsFnTwin? bad ebad ps
   termination_by structural f => f
 
-def paramsFnTwin? (bad : Nat → Bool) : List QualType → Option Nat
+def paramsFnTwin? (bad ebad : Nat → Bool) : List QualType → Option Nat
   | [] => none
-  | q :: qs => QualType.fnTwin? bad true q <|> paramsFnTwin? bad qs
+  | q :: qs => QualType.fnTwin? bad ebad true q <|> paramsFnTwin? bad ebad qs
   termination_by structural qs => qs
 end
 
@@ -6954,11 +6956,11 @@ its own parameter types (`defType`), with which C's check makes the
 arguments agree (`C.ArgsOK`), could be one naming an entry's twin, as
 for a call through a converted pointer. A direct call is
 checked at the callee's declaration (`twinHits`, `calleeDirect`). -/
-def callTwin? (bad : Nat → Bool) (loc : SrcPos) : ExprNode → Option (SrcPos × String × QualType)
+def callTwin? (bad ebad : Nat → Bool) (loc : SrcPos) : ExprNode → Option (SrcPos × String × QualType)
   | .call f args fty _ =>
     if fty.prototyped || calleeDirect f then none else
     let q : QualType := .mk (.pointer (.mk (.function (callType fty args)) {} none)) {} none
-    (QualType.fnTwin? bad false q).map fun _ =>
+    (QualType.fnTwin? bad ebad false q).map fun _ =>
       (loc, "the function type that a call through a pointer to a function type without a prototype is checked at, from its arguments' types, taken as a pointer,", q)
   | _ => none
 
@@ -6972,33 +6974,33 @@ Compound literals, and statement expressions in expression position, are
 refused by `checkExpr`; a statement expression in statement position
 (`Stmt.voidStmtExpr?`), which `checkStmt` admits, is not walked by
 `twinStmt` (issue #1383). -/
-def Expr.twin? (bad : Nat → Bool) : Expr → Option (SrcPos × String × QualType)
+def Expr.twin? (bad ebad : Nat → Bool) : Expr → Option (SrcPos × String × QualType)
   | .mk n ty _ loc =>
-    ((QualType.fnTwin? bad false ty).map fun _ => (loc, "an expression", ty)) <|> callTwin? bad loc n <|> ExprNode.twin? bad n
+    ((QualType.fnTwin? bad ebad false ty).map fun _ => (loc, "an expression", ty)) <|> callTwin? bad ebad loc n <|> ExprNode.twin? bad ebad n
   termination_by structural x => x
 
-def ExprNode.twin? (bad : Nat → Bool) : ExprNode → Option (SrcPos × String × QualType)
-  | .call f args _ _ => (if calleeDirect f then none else Expr.twin? bad f) <|> Expr.listTwin? bad args.toList
-  | .builtin _ args _ _ => Expr.listTwin? bad args.toList
+def ExprNode.twin? (bad ebad : Nat → Bool) : ExprNode → Option (SrcPos × String × QualType)
+  | .call f args _ _ => (if calleeDirect f then none else Expr.twin? bad ebad f) <|> Expr.listTwin? bad ebad args.toList
+  | .builtin _ args _ _ => Expr.listTwin? bad ebad args.toList
   | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ _ => Expr.twin? bad e
+  | .atomicLoad e _ _ => Expr.twin? bad ebad e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
   | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
-    Expr.twin? bad a <|> Expr.twin? bad b
+    Expr.twin? bad ebad a <|> Expr.twin? bad ebad b
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
-    Expr.twin? bad c <|> Expr.twin? bad t <|> Expr.twin? bad e
+    Expr.twin? bad ebad c <|> Expr.twin? bad ebad t <|> Expr.twin? bad ebad e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _
   | .labelAddr .. => none
   termination_by structural x => x
 
-def Expr.listTwin? (bad : Nat → Bool) : List Expr → Option (SrcPos × String × QualType)
+def Expr.listTwin? (bad ebad : Nat → Bool) : List Expr → Option (SrcPos × String × QualType)
   | [] => none
-  | e :: es => Expr.twin? bad e <|> Expr.listTwin? bad es
+  | e :: es => Expr.twin? bad ebad e <|> Expr.listTwin? bad ebad es
   termination_by structural x => x
 end
 
@@ -7012,16 +7014,16 @@ structure TwinHit where
   comp : Nat
 
 /-- The hit of a site of type `q`, if its type names such an entry. -/
-def siteHit (bad : Nat → Bool) (loc : SrcPos) (what : String) (q : QualType) : Array TwinHit :=
-  match QualType.fnTwin? bad false q with
+def siteHit (bad ebad : Nat → Bool) (loc : SrcPos) (what : String) (q : QualType) : Array TwinHit :=
+  match QualType.fnTwin? bad ebad false q with
   | some c => #[{ loc, what, type := q, comp := c }]
   | none => #[]
 
 /-- The hit of a full expression (`Expr.twin?`): its first such
 subexpression. -/
-def twinFull (bad : Nat → Bool) (e : Expr) : Array TwinHit :=
-  match Expr.twin? bad e with
-  | some (loc, what, q) => siteHit bad loc what q
+def twinFull (bad ebad : Nat → Bool) (e : Expr) : Array TwinHit :=
+  match Expr.twin? bad ebad e with
+  | some (loc, what, q) => siteHit bad ebad loc what q
   | none => #[]
 
 mutual
@@ -7031,40 +7033,40 @@ visits them: a GNU statement expression at statement position that
 result expression; `checkStmt` checks its body apart, `seStmtsOk`),
 through its body's statements (#1383); a VLA declarator's bound and
 allocation size, and the jump a `vlaExit` wraps. -/
-def twinStmt (bad : Nat → Bool) : Stmt → Array TwinHit
+def twinStmt (bad ebad : Nat → Bool) : Stmt → Array TwinHit
   | .expr e =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
-    | some body => twinStmts bad body
-    | none => twinFull bad e
+    | some body => twinStmts bad ebad body
+    | none => twinFull bad ebad e
   | .init _ steps => steps.foldl (fun acc st => match st with
-      | .store _ v => acc ++ twinFull bad v
+      | .store _ v => acc ++ twinFull bad ebad v
       | _ => acc) #[]
-  | .block _ body => twinStmts bad body
-  | .ite c t e => twinFull bad c ++ twinStmt bad t ++ twinStmt bad e
-  | .while c b | .switch c b => twinFull bad c ++ twinStmt bad b
-  | .doWhile b c => twinStmt bad b ++ twinFull bad c
+  | .block _ body => twinStmts bad ebad body
+  | .ite c t e => twinFull bad ebad c ++ twinStmt bad ebad t ++ twinStmt bad ebad e
+  | .while c b | .switch c b => twinFull bad ebad c ++ twinStmt bad ebad b
+  | .doWhile b c => twinStmt bad ebad b ++ twinFull bad ebad c
   | .for c st b _ =>
     (match c with
-      | some c => twinFull bad c
+      | some c => twinFull bad ebad c
       | none => #[]) ++
     (match st with
-      | some e => twinFull bad e
-      | none => #[]) ++ twinStmt bad b
-  | .case _ _ b | .default b | .label _ b => twinStmt bad b
-  | .ret (some e) => twinFull bad e
-  | .vlaBound _ e | .vlaAlloc _ e _ => twinFull bad e
-  | .vlaExit _ j => twinStmt bad j
+      | some e => twinFull bad ebad e
+      | none => #[]) ++ twinStmt bad ebad b
+  | .case _ _ b | .default b | .label _ b => twinStmt bad ebad b
+  | .ret (some e) => twinFull bad ebad e
+  | .vlaBound _ e | .vlaAlloc _ e _ => twinFull bad ebad e
+  | .vlaExit _ j => twinStmt bad ebad j
   | _ => #[]
   termination_by x => sizeOf x
   decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
-def twinStmts (bad : Nat → Bool) : Array Stmt → Array TwinHit
-  | ⟨ss⟩ => twinStmtList bad ss
+def twinStmts (bad ebad : Nat → Bool) : Array Stmt → Array TwinHit
+  | ⟨ss⟩ => twinStmtList bad ebad ss
   termination_by x => sizeOf x
 
-def twinStmtList (bad : Nat → Bool) : List Stmt → Array TwinHit
+def twinStmtList (bad ebad : Nat → Bool) : List Stmt → Array TwinHit
   | [] => #[]
-  | st :: ss => twinStmt bad st ++ twinStmtList bad ss
+  | st :: ss => twinStmt bad ebad st ++ twinStmtList bad ebad ss
   termination_by x => sizeOf x
 end
 
@@ -7078,25 +7080,25 @@ each hit with the unit's own twins (`checkTwins`); the link check, with
 the entries that have an incompatible twin in another unit
 (`Driver.CLinkCheck.twinUnitsOK`), so that the two refuse at the same
 sites. -/
-def twinHits (bad : Nat → Bool) (p : Program) (used : String → Bool) : Array TwinHit :=
+def twinHits (bad ebad : Nat → Bool) (p : Program) (used : String → Bool) : Array TwinHit :=
   -- Over the lists, as `checkAt`'s loops (issue #933: the kernel reads
   -- an array's element `i` by walking `i` cells).
   p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
-      acc ++ siteHit bad g.loc s!"the global '{g.name}'" g.type ++
+      acc ++ siteHit bad ebad g.loc s!"the global '{g.name}'" g.type ++
       match g.init with
-      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ twinFull bad e) #[]
+      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ twinFull bad ebad e) #[]
       | none => #[]
     else acc) #[] ++
   p.functions.toList.foldl (fun acc f =>
     if f.body.isSome || f.definition != .none || used f.symbol then
-      acc ++ siteHit bad f.loc s!"the result of '{f.name}'" f.type.ret ++
-      f.type.params.foldl (fun acc q => acc ++ siteHit bad f.loc s!"a parameter of '{f.name}'" q) #[] ++
+      acc ++ siteHit bad ebad f.loc s!"the result of '{f.name}'" f.type.ret ++
+      f.type.params.foldl (fun acc q => acc ++ siteHit bad ebad f.loc s!"a parameter of '{f.name}'" q) #[] ++
       match f.body with
       | some b =>
         (b.params.toList.map (·.var) ++ b.locals.toList).foldl
-          (fun acc v => acc ++ siteHit bad v.loc s!"'{v.name}' in '{f.name}'" v.type) #[] ++
-        twinStmt bad b.body
+          (fun acc v => acc ++ siteHit bad ebad v.loc s!"'{v.name}' in '{f.name}'" v.type) #[] ++
+        twinStmt bad ebad b.body
       | none => #[]
     else acc) #[]
 
@@ -7116,7 +7118,7 @@ def checkTwins (p : Program) (used : String → Bool) : Result :=
   let cs := p.composites
   let tw := twinned cs
   if !tw.any id then ok else
-  (twinHits (tw.getD · false) p used).foldl (fun acc h => acc ++ twinReject cs p.enums h) ok
+  (twinHits (tw.getD · false) (fun _ => false) p used).foldl (fun acc h => acc ++ twinReject cs p.enums h) ok
 
 mutual
 /-- Whether each function type a type holds has a prototype, in order,
@@ -7243,9 +7245,12 @@ integer types or uses of a fixed underlying type (GCC's `packed`
 attribute or `-fshort-enums`; 6.7.2.2p4 leaves the choice to the
 implementation), which `C.enumMatch` asks to agree. -/
 def enumTwin (e e' : EnumInfo) : Bool :=
+  -- The compatible types first, so that the constants are compared only
+  -- for a candidate (`C.enumMatch` of two complete entries of one tag and
+  -- the same constants fails exactly here).
   e.complete && e'.complete && e.tag == e'.tag &&
-    e.enumerators.size == e'.enumerators.size && e.enumerators.all (e'.enumerators.contains ·) &&
-    !VerifiedCC.C.enumMatch e e'
+    (e.compatible != e'.compatible || e.fixedUnderlying != e'.fixedUnderlying) &&
+    e.enumerators.size == e'.enumerators.size && e.enumerators.all (e'.enumerators.contains ·)
 
 /-- **No enumerated twins in one unit** (`enumTwin`): a block-scope
 `enum __attribute__((packed)) E { V = 256 };` beside a file-scope
@@ -7264,13 +7269,59 @@ def checkEnumTwins (p : Program) : Result :=
       s!"the unit has two complete enumerated types{(e.tag.map (s!" 'enum " ++ · ++ "'")).getD " without a tag"} of the same tag and constants with different compatible integer types (GCC's packed attribute or -fshort-enums): they are compatible in C17 across units (6.2.7p1), but the semantics compares enumerated types by their compatible integer types too, so a call or va_arg through one of a function or argument of the other would be undefined there where C defines it; refused as a conservative test (decision 72, docs/design/ENUMS.md E3-ii)" }] }
   | none => ok
 
+/-- The refusal of a site of `checkEnumFnSites`. -/
+def enumFnReject (es : Array EnumInfo) (h : TwinHit) : Result :=
+  reject "slice.type" h.loc
+      s!"{h.what} has type '{QualType.show es h.type}', whose function type names an enumerated type: the environment's definition of a function is read in one unit's tables, and another translation unit's enumerated type (GCC's packed attribute, -fshort-enums, a forward declaration) may be compatible with types the semantics does not relate (C17 6.2.7p1, 6.7.2.2p4), so a call through a pointer of this type may be defined in C17 where the semantics leaves it undefined; refused as a conservative test until the environment's definition has tables of its own (decision 72; docs/design/ENUMS.md E3-ii; docs/C-SEMANTICS.md, the home of an external definition)"
+
+/-- **No function type naming an enumerated type at a site of the twin
+refusal** (decision 72, docs/design/ENUMS.md E3-ii; `twinHits` with
+every enumerated entry picked): `int (*)(enum E *)`, `void (*)(enum E)`,
+as an expression's, object's, parameter's or result's type, but not a
+direct call's callee (`calleeDirect`), whose type is its declaration's.
+The environment's definition of a function is read in one home unit's
+tables (`C.ExtDefOK`), but another translation unit's enumerated type
+can be compatible with types no table relates: GCC's `packed` `enum E {
+V = 256 }`, of compatible type `unsigned short`, with this unit's
+ordinary `enum E` and with `unsigned short` (C17 6.2.7p1, 6.7.2.2p4),
+or a GNU forward-declared `enum E` with two of this unit's of that tag.
+A call through a pointer converted between such function types, of a
+function the environment defines, is defined in C (6.3.2.3p8, 6.5.2.2p9)
+and undefined in the semantics when no type of the home is compatible
+with every call (`C.ExtDefAgrees`). A pointer may hold the environment's
+function whatever this unit declares, so each such site is refused, a
+call of one of the units' definitions through it too (an over-refusal,
+until the environment's definition has tables of its own). The calls of
+a declared function the environment defines with an enumerated type in
+its signature are `Driver.CLinkCheck.enumOutOK`'s (`enumOutDecls`). -/
+def checkEnumFnSites (p : Program) (used : String → Bool) : Result :=
+  if p.enums.isEmpty then ok else
+  (twinHits (fun _ => false) (fun _ => true) p used).foldl (fun acc h => acc ++ enumFnReject p.enums h) ok
+
+/-- The declarations of a unit that `Driver.CLinkCheck.enumOutOK`
+refuses when no unit of the link defines them (decision 72,
+docs/design/ENUMS.md E3-ii): each function the unit declares without
+defining it (no body, no definition), and uses (`used`), whose type
+holds an enumerated type (`CType.enumHeld`): `enum E get(void);`,
+`int f(enum E *);`. If the environment defines it, a call through
+another type, `(int (*)(unsigned short *))f`, or through a pointer
+the environment gives, `int (*gp)(unsigned short *)`, may be defined
+in C (another translation unit's `packed` `enum E` is compatible with
+both, C17 6.2.7p1) where no type of the home of its definition is
+(`C.ExtDefOK` compares each declaration). Per unit; the link decides
+which are the environment's. -/
+def enumOutDecls (p : Program) (used : String → Bool) : List FunctionDecl :=
+  p.functions.toList.filter fun f =>
+    f.body.isNone && f.definition == .none && used f.symbol && CType.enumHeld (.function f.type)
+
 /-- **The decision-72 refusals** of a unit (`checkD72` in `check`): those
 of the function definitions' bodies (`d72Stmt`), and of the address
 constants of the static initialisers of the objects the unit defines, or
 declares and uses (`d72Expr`: `unsigned char *q = &g.b[0];` at file
 scope), the refusal of a definition whose type may differ from its
 composite type (`checkRedeclShape`), the twin refusal (`checkTwins`,
-`slice.fnptr-twin`) and the enumerated twins' (`checkEnumTwins`). -/
+`slice.fnptr-twin`), the enumerated twins' (`checkEnumTwins`) and the
+refusal of function types naming enumerated types (`checkEnumFnSites`). -/
 def checkD72 (p : Program) (used : String → Bool) : Result :=
   p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
@@ -7283,7 +7334,7 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     | some b => acc ++ d72Stmt p.composites p.enums (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok ++
   p.functions.toList.foldl (fun acc f => acc ++ checkRedeclShape f) ok ++
-  checkTwins p used ++ checkEnumTwins p
+  checkTwins p used ++ checkEnumTwins p ++ checkEnumFnSites p used
 
 /-- **No incomplete entry with members**: in the table the frontend saves
 after elaboration, an entry left incomplete (a structure or union
