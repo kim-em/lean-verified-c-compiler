@@ -120,14 +120,14 @@ def accepted (src : String) : Bool :=
 -- Codex round 4: a misaligned array of arrays.
 #guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice.type"]
 #guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type", "slice.abi"]
-/-- **The intake guard of a structure result returned in memory** (Quake Q5
-PR C1a-i; docs/C-SEMANTICS.md, row `c17-143`): a definition returning a
+/-- **The intake of a structure result returned in memory** (Quake Q5
+PR 4; docs/C-SEMANTICS.md, row `c17-PR4-1`): a definition returning a
 structure of more than 16 bytes, which the semantics returns to the
 environment through the caller's object (`C.retInMem`, `Step.retOutMem`),
-is refused, its result type being outside the slice, until the
-compiler returns structures (PR C1b). -/
+is admitted (`Slice.retMemDefOk`), but only its `return x;` of a local:
+the return of a global stays refused. -/
 def sretIntake : Bool :=
-  ids? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == some ["slice.type", "slice.type"] &&
+  ids? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == some ["slice.type"] &&
     !accepted "struct s { long a, b, c; } g; struct s f(void) { return g; }"
 #guard sretIntake
 
@@ -165,13 +165,12 @@ def typedRetBoth? (src : String) : Option Bool × Option Bool := (typedRet? src 
 /-- **`return x;` of a structure returned in memory** (Quake Q5 PR
 C1b-ii-b, `Typed.retMem`): the typing admits it for `x` the name of a
 local of the function, not volatile, of the result's structure type. The
-slice still refuses the definition (its result type), so no compiled
-program changes. -/
+slice admits it too (Quake Q5 PR 4, `Slice.retMemOperand`). -/
 def sretLocal : String :=
   "struct s { long a, b, c; };\nstruct s f(void) { struct s v; v.a = 1; v.b = 2; v.c = 3;\nreturn v; }"
 #guard typedBoth? sretLocal == (some true, some true)
 #guard typedRetBoth? sretLocal == (some true, some true)
-#guard !accepted sretLocal
+#guard accepted sretLocal
 
 /-- Whether `Slice.checkAt fl` refuses the result type of `f` (`slice.type`,
 at the declaration of `f` on line `line`): the signature's own refusal,
@@ -186,8 +185,8 @@ def refusesOperandAt (src : String) (line : Nat) (fl : Bool) : Option Bool :=
   (elab? src).map fun p => (Slice.checkAt fl p).toList.any fun r =>
     r.id == "slice.type" && (r.message.splitOn "the result of 'f'").length == 1 && r.loc.map (·.line) == some line
 
-#guard [false, true].all fun fl => refusesResultAt sretLocal 2 fl == some true
-#guard [false, true].all fun fl => refusesOperandAt sretLocal 3 fl == some true
+#guard [false, true].all fun fl => refusesResultAt sretLocal 2 fl == some false
+#guard [false, true].all fun fl => refusesOperandAt sretLocal 3 fl == some false
 #guard [false, true].all fun fl => refusesResultAt sretLocal 3 fl == some false
 
 /-- The typing facts of definition `f` (`Typed.func`, at the flag `fl`). -/

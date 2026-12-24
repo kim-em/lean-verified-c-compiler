@@ -406,6 +406,34 @@ as two common `volatile int c;`, may satisfy it. Tests:
 `tests/lean/StructsTests.lean`. #979 records the exact comparison that
 would lift the limit.
 
+**Refused: results returned in memory** (Quake Q5 PR 4;
+docs/C-SEMANTICS.md, `c17-PR4-1`). The intake (`Slice.check`, row 1)
+admits a definition whose structure result is returned in memory
+(`C.retInMem`) only when `Slice.retMemDefOk` holds, and refuses, with
+`slice.type` at the result (or `bounds.params`):
+* a result structure with a volatile member, at any depth: C17 defines
+  returning it, but `C.Red.loadAgg` has no rule for a volatile part, so C
+  would be stuck where C17 defines the behaviour (decision 72);
+* one with an enumerated, complex, atomic, `long double`, bit-field or
+  flexible array member, or a nested union (`Slice.copyTyOk`; Enums E4
+  will lift the enumerated members), a union result, and one of more
+  than `maxCopySize` bytes;
+* a result with a qualifier the frontend records (it records the
+  unqualified type, C17 6.7.6.3p5, so this is defensive), and a definition
+  without a prototype or with an ellipsis;
+* a definition with 22 INTEGER parameters besides the result's address
+  (`Bounds.tooMany` counts the address);
+* a return with a value other than `return x;` of a non-volatile local
+  of the result type (#1359; `Slice.retMemOperand`);
+* every call in the units of a function with a structure or union
+  result, and every used declaration of one without a body, until PR C2.
+  A member of such a call's value, `f().arr[i]`, has no C rule (no member
+  rule for an array member of a value that is not an lvalue) and stays
+  refused with the call.
+
+Tests: `tests/intake/reject/retmem-*.c`, `tests/intake/accept/retmem.c`
+(with its foreign caller, `tests/intake/accept-env/retmem.c`).
+
 **Refused: the completeness limits of pointers to volatile** (#1190
 (a); docs/C-SEMANTICS.md, *What the intake admits*, `volatile-pointers`).
 Pointers to volatile objects are admitted, but these forms around them

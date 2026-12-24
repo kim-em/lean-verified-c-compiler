@@ -1276,9 +1276,12 @@ called (the varargs calls slice, docs/design/SLICES.md) and defined
 (varargs-defs PR 1a; the varargs builtins stay refused, `checkExpr`). It need not be prototyped: a function without a
 prototype is kept to a definition of the unit (`checkFunction`),
 and a call through such a type to the definition's parameters
-(`checkUnprotoCall`). -/
-def checkFunType (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) : Result :=
-  (if isVoidTy f.ret then ok else checkTy loc s!"the result of '{name}'" f.ret floats) ++
+(`checkUnprotoCall`). With `memRes`, the result is not checked: the
+definition's structure result is returned in memory and admitted by
+`retMemDefOk` (`defsCheck`; Quake Q5 PR 4). Every other use of the
+function type, a declaration or a call, checks it. -/
+def checkFunType (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) (memRes : Bool := false) : Result :=
+  (if isVoidTy f.ret || memRes then ok else checkTy loc s!"the result of '{name}'" f.ret floats) ++
   f.params.foldl (fun acc q => acc ++ checkTy loc s!"a parameter of '{name}'" q floats) ok
 
 /-- **The type a call passes its arguments as** (the varargs calls
@@ -2534,6 +2537,22 @@ def aggAssignShape (ty : QualType) (l e : Expr) (rty : QualType) : Bool :=
     c == c₁ && c == c₂ && c == c₃ && !l.ty.quals.volatile && !e.ty.quals.volatile
   | _, _, _, _ => false
 
+/-- **The operand of `return x;` of a structure result returned in
+memory** (Quake Q5 PR 4; `Typed.retMem`, #1359): the lvalue conversion
+(C17 6.3.2.1p2) of the name of a local `x`, declared not volatile, of a
+structure type. `checkStmt` admits it only in the body of a definition
+`retMemDefOk` admits (`memRes`), whose result `Typed.retMem` asks to be
+of the same structure type, so this admits no other return of a
+structure. A source
+operand the frontend elaborates to this node (a `_Generic` selecting
+`x`, 6.5.1.1p3) is admitted with it. -/
+def retMemOperand : Expr → Bool
+  | .mk (.conv .lvalue (.mk (.var (.local _)) xt _ _) _ _ _) t _ _ =>
+    match t.ty, xt.ty with
+    | .composite c, .composite c' => c == c' && !xt.quals.volatile
+    | _, _ => false
+  | _ => false
+
 /-- A structure or union assignment: an `.assign` node of a structure or
 union type (`checkExpr` admits it where its value is discarded). -/
 def isAggAssign (ty : QualType) : ExprNode → Bool
@@ -3723,22 +3742,26 @@ mutual
 before it that has one. An expression statement that is a statement
 expression at statement position (`Stmt.voidStmtExpr?`) is its
 statements, which are checked as statements (`seStmtsOk` and
-`checkStmts`), with the expression around it (`checkSEShell`). -/
-def checkStmt (es : Array EnumInfo) (loc : SrcPos) : Stmt → (floats : Bool := false) → Result
-  | .expr e, fl =>
+`checkStmts`), with the expression around it (`checkSEShell`). With
+`memRes`, the body is a definition's that `retMemDefOk` admits
+(`checkFunction`), and `return x;` of its structure result is admitted
+(`retMemOperand`); elsewhere (the default) such a return is refused as
+any expression of a structure type is (`checkExpr`). -/
+def checkStmt (es : Array EnumInfo) (loc : SrcPos) : Stmt → (floats : Bool := false) → (memRes : Bool := false) → Result
+  | .expr e, fl, mr =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body =>
       (if seStmtsOk body then ok else
         reject "slice.stmt-expr" e.loc
           "a statement expression at statement position is in the slice only if its statements are expression statements, null statements, blocks without objects, if statements and loops: not a label, a jump (goto, break, continue, return), a declaration of an object with automatic storage, a switch, an asm statement or a pragma") ++
-      checkSEShell es fl e ++ checkStmts es e.loc body fl
+      checkSEShell es fl e ++ checkStmts es e.loc body fl mr
     | none => checkDiscarded e ++ checkExpr es e (discarded := true) (floats := fl)
-  | .init x steps, fl =>
+  | .init x steps, fl, _ =>
     steps.foldl (fun acc st => acc ++ checkInitStep es loc st fl) ok ++ checkReplicated steps ++ checkInitOrder x steps
-  | .block _ body, fl => checkStmts es loc body fl
-  | .ite c t e, fl => checkExpr es c (floats := fl) ++ checkStmt es c.loc t fl ++ checkStmt es c.loc e fl
-  | .while c b, fl => checkExpr es c (floats := fl) ++ checkStmt es c.loc b fl
-  | .ret (some e), fl =>
+  | .block _ body, fl, mr => checkStmts es loc body fl mr
+  | .ite c t e, fl, mr => checkExpr es c (floats := fl) ++ checkStmt es c.loc t fl mr ++ checkStmt es c.loc e fl mr
+  | .while c b, fl, mr => checkExpr es c (floats := fl) ++ checkStmt es c.loc b fl mr
+  | .ret (some e), fl, mr =>
     -- `return e` with a `void` `e` as a node (in a `void` function, C17
     -- 6.8.6.4p1 makes it a constraint violation; in a non-`void` one the
     -- frontend refuses the conversion, 6.3.2.2p1 and 6.8.6.4p3,
@@ -3750,36 +3773,39 @@ def checkStmt (es : Array EnumInfo) (loc : SrcPos) : Stmt → (floats : Bool := 
     -- and elsewhere, in a `void` function, it refuses it
     -- (`stmt.return-value`). Its checker refuses
     -- the raw node too (`StmtWT.retSome`). The refusal here is defensive.
+    -- `return x;` of a structure returned in memory (`retMemOperand`), in
+    -- a definition `retMemDefOk` admits only (`memRes`).
+    if mr && retMemOperand e then ok else
     (match e.ty.ty with
       | .void => reject "slice.return-void" e.loc "a return statement with a void expression is outside the slice"
       | _ => ok) ++
     checkExpr es e (floats := fl)
-  | .ret none, _ | .null, _ => ok
-  | .doWhile b c, fl => checkStmt es loc b fl ++ checkExpr es c (floats := fl)
+  | .ret none, _, _ | .null, _, _ => ok
+  | .doWhile b c, fl, mr => checkStmt es loc b fl mr ++ checkExpr es c (floats := fl)
   -- The record of the first clause (`ForInit`) does not change what the
   -- loop does: the clause is the statements before it in its block.
-  | .for c st b _, fl =>
+  | .for c st b _, fl, mr =>
     (match c with
       | some c => checkExpr es c (floats := fl)
       | none => ok) ++
     (match st with
       | some e => checkDiscarded e ++ checkExpr es e (discarded := true) (floats := fl)
-      | none => ok) ++ checkStmt es loc b fl
-  | .switch e b, fl =>
-    checkExpr es e (floats := fl) ++ checkStmt es e.loc b fl ++
+      | none => ok) ++ checkStmt es loc b fl mr
+  | .switch e b, fl, mr =>
+    checkExpr es e (floats := fl) ++ checkStmt es e.loc b fl mr ++
       (if casePastInit false b then
         reject "slice.jump-init" e.loc
           "a case or default label of this switch is past the initialisation of an object in whose scope it is (the jump would bypass the initialiser), outside the slice"
       else ok)
-  | .case _ _ s, fl | .default s, fl => checkStmt es loc s fl
-  | .label _ s, fl => checkStmt es loc s fl
-  | .goto _, _ => ok
+  | .case _ _ s, fl, mr | .default s, fl, mr => checkStmt es loc s fl mr
+  | .label _ s, fl, mr => checkStmt es loc s fl mr
+  | .goto _, _, _ => ok
   -- GNU `goto *e` (lean-c-frontend#283, docs/AST.md, *Labels as values*):
   -- the semantics has no rule for it. Its operand is not checked: the
   -- statement is refused whatever it is.
-  | .computedGoto e, _ =>
+  | .computedGoto e, _, _ =>
     reject "slice.computed-goto" e.loc "a computed goto ('goto *', a GNU extension) is outside the slice"
-  | .break, _ | .continue, _ => ok
+  | .break, _, _ | .continue, _, _ => ok
   -- Lifting this refusal: keep the dedicated refusals of the VLA cases
   -- the semantics makes more undefined than C17 (docs/C-SEMANTICS.md,
   -- *Intake refusals for VLAs*: `vlaExitRetStmtExpr`, `vmPtrDiffFixed`,
@@ -3790,31 +3816,31 @@ def checkStmt (es : Array EnumInfo) (loc : SrcPos) : Stmt → (floats : Bool := 
   -- VLA statements reach (a bound, a canonical size, the jump a
   -- `vlaExit` wraps) are checked beside the refusal, as ordinary ones
   -- (docs/design/VLA.md, section 3.1, *The ordinary traversal*).
-  | st@(.vlaExit _ j), fl =>
+  | st@(.vlaExit _ j), fl, mr =>
     (if vlaExitRetStmtExpr st then
       reject "slice.vla" loc "a return whose value has a statement expression, in the scope of a variable length array, is outside the slice: a jump out of the statement expression would free the arrays though it stays in their scope"
      else ok) ++
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice" ++
-    checkStmt es loc j fl
-  | .vlaBound _ e, fl | .vlaAlloc _ e _, fl =>
+    checkStmt es loc j fl mr
+  | .vlaBound _ e, fl, _ | .vlaAlloc _ e _, fl, _ =>
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice" ++
     checkExpr es e (floats := fl)
-  | .vlaFree _, _ | .vmDecl _, _ | .vmStatic .., _ =>
+  | .vlaFree _, _, _ | .vmDecl _, _, _ | .vmStatic .., _, _ =>
     reject "slice.vla" loc "variable length arrays and variably modified types are outside the slice"
-  | .asm .., _ => reject "slice.asm" loc "asm statements are outside the slice"
-  | .pragma d, _ => reject "slice.pragma" d.loc s!"a #pragma in a function body ('{d.text}') is outside the slice"
+  | .asm .., _, _ => reject "slice.asm" loc "asm statements are outside the slice"
+  | .pragma d, _, _ => reject "slice.pragma" d.loc s!"a #pragma in a function body ('{d.text}') is outside the slice"
   termination_by s => sizeOf s
   decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
-def checkStmts (es : Array EnumInfo) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → Result
-  | ⟨ss⟩, fl => checkStmtList es loc ss fl
+def checkStmts (es : Array EnumInfo) (loc : SrcPos) : Array Stmt → (floats : Bool := false) → (memRes : Bool := false) → Result
+  | ⟨ss⟩, fl, mr => checkStmtList es loc ss fl mr
   termination_by ss => sizeOf ss
 
-def checkStmtList (es : Array EnumInfo) (loc : SrcPos) : List Stmt → (floats : Bool := false) → Result
-  | [], _ => ok
-  | st :: ss, fl =>
+def checkStmtList (es : Array EnumInfo) (loc : SrcPos) : List Stmt → (floats : Bool := false) → (memRes : Bool := false) → Result
+  | [], _, _ => ok
+  | st :: ss, fl, mr =>
     let loc' := (Stmt.loc? st).getD loc
-    checkStmt es loc' st fl ++ checkStmtList es loc' ss fl
+    checkStmt es loc' st fl mr ++ checkStmtList es loc' ss fl mr
   termination_by ss => sizeOf ss
 end
 
@@ -4152,9 +4178,13 @@ def unprotoDeclOk (t : FunType) : Bool :=
     | .void | .int _ | .float _ => true
     | _ => false
 
-def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := false) : Result :=
+/-- Check a function declaration or definition. With `memRes`, its
+result is not checked (`checkFunType`) and its body's `return x;` of
+that result is admitted (`checkStmt`): `defsCheck` passes it for a
+definition `retMemDefOk` admits. -/
+def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := false) (memRes : Bool := false) : Result :=
   let what := s!"the function '{f.name}'"
-  checkFunType f.loc f.name f.type floats ++ checkAttrs f.loc what f.attrs ++
+  checkFunType f.loc f.name f.type floats memRes ++ checkAttrs f.loc what f.attrs ++
   -- A function without a prototype (C17 6.7.6.3p14, 6.9.1p7): one the
   -- unit defines, of any linkage, or one it only declares
   -- (`unprotoDeclOk`). The unit's own calls without a prototype are
@@ -4243,7 +4273,7 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
         reject "slice.fenv" p.var.loc s!"a parameter of {what} is converted at entry in the scope of #pragma STDC FENV_ACCESS ON, outside the slice"
        else ok)) ok ++
     b.locals.foldl (fun acc v => acc ++ checkLocal f.name v floats) ok ++
-    checkStmt es f.loc b.body floats ++
+    checkStmt es f.loc b.body floats memRes ++
     checkGotos f.loc (b.locals.toList.filterMap fun v => match v.type.ty with
       | .array .. | .composite .. => some v.name
       | _ => none) b.body
@@ -4558,6 +4588,28 @@ def copyOk (cs : Array Composite) (es : Array EnumInfo) (c : Nat) : Bool :=
     | some n => decide (0 < n) && decide (n ≤ maxCopySize)
     | none => false) &&
     copyTyOk cs es (cs.size + 1) (.composite c)
+
+/-- **A definition whose structure result is returned in memory**
+(`C.retInMem`, psABI §3.2.3, class MEMORY; Quake Q5 PR 4): it has a body
+(a declaration without one, and so every call of such a function in the
+units, stays refused: `checkFunType`, `checkCallee`), a prototype and no
+ellipsis (`Typed.defRetMemOk` asks the same), and an unqualified result
+(no `_Atomic`, `const` or `volatile` recorded on it: C17 6.7.6.3p5 makes
+the function return the unqualified type, which the frontend records, so
+this is defensive; #1396) of
+a structure the slice assigns (`copyOk`: of
+the slice, of 17 to `maxCopySize` bytes here, with no union, bit-field,
+flexible array member, `long double`, enumerated, complex or atomic
+member, and no volatile part, at any depth). A call in from the
+environment enters it as `C.Step.callIn` does any definition, with the
+result's address first (`C.InArgs.mem`); its `return x;` stores the
+value there (`C.Step.retOutMem`). -/
+def retMemDefOk (p : Program) (f : FunctionDecl) : Bool :=
+  f.body.isSome && f.type.prototyped && !f.type.variadic && f.type.ret.quals == {} &&
+    match f.type.ret.ty with
+    | .composite c => VerifiedCC.C.retInMem Target.x86_64_linux p.composites p.enums (.composite c) &&
+        copyOk p.composites p.enums c
+    | _ => false
 
 /-- The left operand `l` of an assignment: if it is a structure or union,
 the structure is one the slice assigns (`copyOk`; the operands' shape is
@@ -7146,7 +7198,7 @@ def defsCheck (floats : Bool) (p : Program) : Result :=
   let defs₀ : Result :=
     p.globals.toList.foldl (fun acc g => if g.status == .declaration then acc else acc ++ checkGlobal es g floats) ok ++
     p.functions.toList.foldl (fun acc f =>
-      if f.body.isSome || f.definition != .none then acc ++ checkFunction es f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok
+      if f.body.isSome || f.definition != .none then acc ++ checkFunction es f floats (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f else acc) ok
   -- A function with internal linkage is used by the definitions' code
   -- and flattened initialisers (`C.usedSyms`), and by what the slice
   -- refers to besides: a function designator a retained typed

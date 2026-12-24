@@ -3105,15 +3105,39 @@ destination's padding through a character type is defined. Indeterminate member 
   violation (`Step.retOutMemGone`; docs/TRUST.md, *A result returned in
   memory*).
 
-  PR C1b-ii-b will admit the supported memory-result structure
-  definitions (`retInMem` excludes unions, `not_retInMem_union`) only for
-  calls in from the environment. Until PR C2, the slice refuses the calls
-  with structure or union results in the units. The trusted rules for
-  internal calls and returns handle aggregate values without this
-  binding. PR C1b-ii-b will admit only `return x;` there, with `x` an
-  automatic, non-volatile object of the function of exactly the result
-  type, a parameter included. It will refuse a return of any other
-  expression, a completeness limit (issue #1359).
+  Which such definitions the intake admits, and which of their returns,
+  is [c17-PR4-1](#c17-PR4-1). The trusted rules for internal calls and
+  returns handle aggregate values without this binding.
+* <a id="c17-PR4-1"></a>**The definitions returning a structure in
+  memory that the intake admits (Quake Q5 PR 4).** The slice admits a
+  definition whose result `retInMem` puts in memory (`Slice.retMemDefOk`)
+  when it has a prototype and no ellipsis, its result type as recorded
+  has no qualifier (the frontend records the unqualified type C17
+  6.7.6.3p5 gives a function's result; a qualified one is refused
+  defensively), and the result is a structure the slice assigns
+  (`Slice.copyOk`): of the slice, at most `maxCopySize` bytes, with no
+  union, bit-field, flexible array member, `long double`, enumerated,
+  complex or atomic member, and no volatile part, at any depth.
+  `retInMem` itself excludes unions (`not_retInMem_union`) and structures
+  of 16 bytes or less (register classes). `Bounds` counts the result's
+  address as the first INTEGER parameter, so such a definition has at
+  most 21 others. Such a definition is entered only by a call in from
+  the environment: until PR C2, the slice refuses every call in the
+  units of a function with a structure or union result, direct or
+  through a pointer, and every declaration of one without a body that
+  the unit uses (`checkFunType`, `checkCallee`). The only return with a
+  value admitted there is `return x;`, with `x` the lvalue conversion
+  of the name of an automatic, non-volatile object of the function of
+  exactly the result type (`Slice.retMemOperand`, `Typed.retMem`); the
+  slice refuses structure parameters, so `x` is a local. A source
+  operand the frontend elaborates to that node (a `_Generic` selecting
+  `x`, 6.5.1.1p3) is admitted with it. A return of any other expression
+  is refused, a completeness limit (issue #1359); reaching the closing
+  brace is `Step.retOutMemMissing`. A result type with a volatile member
+  is refused: C17 defines returning it, but `Red.loadAgg` has no rule
+  for a volatile part (docs/COMPLETENESS.md, *Refused: results returned
+  in memory*). No rule of C changes: the admission only lets the
+  compiler accept these units.
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).
@@ -18760,8 +18784,8 @@ refusal.
   `C.openLTS`, from the waiting state `(.wait [] m₀, [])` is stuck). `InSlice` alone
   is not enough (`ScopeTests.checkGap` passes it with a local whose
   binding is never allocated). `Main.progressUnits` takes the units'
-  `Typed` and `Scoped`, and `Main.compile_no_stuck` discharges them from
-  `Intake`. The
+  `Typed`, `Scoped`, `Proof.Progress.IncomingOK`, `Proof.Progress.MemResOK` and `Proof.Progress.AutoNoVol`, and
+  `Main.compile_no_stuck` discharges them from `Intake`. The
   interpreter soundness and adequacy results of PLAN.md, relating the
   frontend's reference interpreter to this semantics, are not proved
   yet.

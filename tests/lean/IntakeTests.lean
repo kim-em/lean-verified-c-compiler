@@ -6120,3 +6120,77 @@ by the call's own check as by `Bounds`. -/
 #guard ids? "typedef double (*F8)(double, double, double, double, double, double, double, double); double h(F8 f) { return f(1, 2, 3, 4, 5, 6, 7, 8); }" == some []
 #guard anyMsg? "typedef double (*F9)(double, double, double, double, double, double, double, double, double); double h(F9 f) { return f(1, 2, 3, 4, 5, 6, 7, 8, 9); }"
   "with 9 parameters of class SSE; the slice passes at most 8" == some true
+
+/-! ### Results returned in memory (Quake Q5 PR 4)
+
+`Slice.retMemDefOk` admits a definition whose structure result is
+returned in memory (`C.retInMem`: over 16 bytes, not a union) when the
+result is a structure the slice assigns (`copyOk`), with a prototype and
+no ellipsis; `checkStmt` admits its `return x;` of a non-volatile local
+(`retMemOperand`), only in such a definition (`memRes`). Every call in
+the units, and every used declaration without a body, stays refused
+until PR C2. docs/C-SEMANTICS.md, `c17-PR4-1`; docs/COMPLETENESS.md,
+*Refused: results returned in memory*. -/
+
+/-- The struct of three `long`s, 24 bytes. -/
+private def s24 : String := "struct S { long a, b, c; }; "
+
+-- Admitted: the definition and its `return x;`, also through `_Generic`;
+-- a `const` written on the result (the frontend records the unqualified
+-- type, C17 6.7.6.3p5); the trace_t shape with `unsigned` flags.
+#guard ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some []
+#guard ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return _Generic(x, long: s); }") == some []
+#guard ids? (s24 ++ "const struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }") == some []
+#guard ids? "typedef float vec3_t[3]; typedef struct { vec3_t normal; float dist; unsigned char type, signbits, pad[2]; } mplane_t; typedef struct { unsigned allsolid, startsolid, inopen, inwater; float fraction; vec3_t endpos; mplane_t plane; void *ent; } trace_t; trace_t g(int k) { trace_t t; t.allsolid = k; t.fraction = 1.0f; t.ent = 0; return t; }" == some []
+-- Falling off the end (`C.Step.retOutMemMissing`) is admitted.
+#guard ids? (s24 ++ "struct S f(long x) { if (x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } }") == some []
+
+-- **The guard of `return x;`** (`memRes`): in a definition `retMemDefOk`
+-- refuses (a 16-byte structure, returned in registers), the return is
+-- refused too, as any expression of a structure type is (`checkExpr`), not
+-- only the result; with the guard dropped it would be admitted. The
+-- statement check itself admits the return only with `memRes`.
+#guard ids? "struct T { long a, b; }; struct T f(long x) { struct T s; s.a = x; s.b = x; return s; }" ==
+  some ["slice.type", "slice.type", "slice.abi"]
+#guard (elab? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map (fun p =>
+    p.functions.toList.map fun f => match f.body with
+      | some b => (idsOf (checkStmt p.enums f.loc b.body).rejections,
+          idsOf (checkStmt p.enums f.loc b.body false true).rejections)
+      | none => ([], [])) == some [(["slice.type"], [])]
+
+-- Refused (docs/COMPLETENESS.md, *Refused: results returned in memory*),
+-- the result with `slice.type`:
+-- a union result (`retInMem` is false; it is also outside the ABI domain);
+#guard (ids? "union U { long a[3]; double d; }; union U f(long x) { union U u; u.a[0] = x; return u; }").map (·.contains "slice.type") == some true
+-- an enumerated member (Enums E4 will lift it: `copyTyOk`);
+#guard (ids? "typedef enum { qfalse, qtrue } qboolean; struct S { qboolean b; long a, c; }; struct S f(long x) { struct S s; s.b = qtrue; s.a = x; s.c = x; return s; }").map (·.contains "slice.type") == some true
+-- a volatile member: C17 defines the return, `C.Red.loadAgg` has no rule;
+#guard (ids? "struct S { volatile long a; long b, c; }; struct S f(long x) { struct S s; s.b = x; s.c = x; return s; }").map (·.contains "slice.type") == some true
+-- a flexible array member, a complex member, a `long double` member;
+#guard (ids? "struct S { long a, b, c; long d[]; }; struct S f(long x) { struct S s; s.a = x; return s; }").map (·.contains "slice.type") == some true
+#guard (ids? "struct S { long a, b; _Complex double z; }; struct S f(long x) { struct S s; s.a = x; return s; }").map (·.contains "slice.type") == some true
+#guard (ids? "struct S { long a, b; long double z; }; struct S f(long x) { struct S s; s.a = x; return s; }").map (·.contains "slice.type") == some true
+-- a structure of more than `maxCopySize` bytes;
+#guard (ids? "struct S { long a[513]; }; struct S f(long x) { struct S s; s.a[0] = x; return s; }").map (·.contains "slice.type") == some true
+-- a K&R definition (no prototype) and a variadic one;
+#guard (ids? (s24 ++ "struct S f(x) short x; { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map (·.contains "slice.type") == some true
+#guard (ids? (s24 ++ "struct S f(long x, ...) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map (·.contains "slice.type") == some true
+-- a volatile parameter (`slice.volatile`, the parameter's own refusal);
+#guard (ids? (s24 ++ "struct S f(volatile long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }")).map (·.contains "slice.volatile") == some true
+-- a return of another expression (#1359): a global, a volatile local, a call;
+#guard ids? (s24 ++ "struct S g; struct S f(long x) { return g; }") == some ["slice.type"]
+#guard (ids? (s24 ++ "struct S f(long x) { volatile struct S s; return s; }")).map (·.contains "slice.type") == some true
+#guard (ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } struct S g(long x) { return f(x); }")).map (·.contains "slice.type") == some true
+-- every call in the units, and a used declaration without a body.
+#guard (ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } long use(long x) { struct S t; t = f(x); return t.a; }")).map (·.contains "slice.type") == some true
+#guard (ids? (s24 ++ "struct S f(long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; } long use(long x) { f(x); return x; }")).map (·.contains "slice.type") == some true
+#guard (ids? (s24 ++ "struct S h(long x); void *p = (void *)h;")).map (·.contains "slice.type") == some true
+
+/-- `Bounds` counts the result's address as an INTEGER parameter: 21
+others are admitted, 22 refused (`bounds.params`). A scalar result with
+22 is admitted. -/
+private def params (n : Nat) : String :=
+  ", ".intercalate ((List.range n).map fun i => s!"long a{i}")
+#guard (elab? (s24 ++ s!"struct S f({params 21}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some []
+#guard (elab? (s24 ++ s!"struct S f({params 22}) \{ struct S s; s.a = a0; s.b = a0; s.c = a0; return s; }")).map boundsOf == some ["bounds.params"]
+#guard (elab? s!"long f({params 22}) \{ return a0; }").map boundsOf == some []

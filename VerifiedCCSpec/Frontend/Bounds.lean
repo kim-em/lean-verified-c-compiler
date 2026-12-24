@@ -70,11 +70,13 @@ def maxParams : Nat := Slice.maxCallArgs
 register class (`Slice.intCount`, `Slice.sseCount`): more than
 `maxParams` INTEGER or `Slice.maxSseArgs` SSE ones (the INTEGER count
 includes the types outside the slice, which have their own refusals:
-`Slice.intCount`). -/
-def tooMany (loc : SrcPos) (what : String) (f : FunType) : Array Rejection :=
-  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else
+`Slice.intCount`). `hidden` INTEGER arguments are counted with them: the
+address of the result object of a definition whose result is returned in
+memory (`C.retInMem`, psABI §3.2.3: the first INTEGER argument). -/
+def tooMany (loc : SrcPos) (what : String) (f : FunType) (hidden : Nat := 0) : Array Rejection :=
+  if Slice.intCount f.params + hidden ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else
     #[{ id := "bounds.params", loc := some loc,
-        message := s!"{what} has {Slice.intCount f.params} parameters of class INTEGER and {Slice.sseCount f.params} of class SSE; the slice passes at most {maxParams} (six in registers and the rest on the stack) and {Slice.maxSseArgs} (all in registers)" }]
+        message := s!"{what} has {Slice.intCount f.params + hidden} parameters of class INTEGER (a result's address returned in memory included) and {Slice.sseCount f.params} of class SSE; the slice passes at most {maxParams} (six in registers and the rest on the stack) and {Slice.maxSseArgs} (all in registers)" }]
 
 mutual
 /-- The calls of an expression whose function type has too many
@@ -223,13 +225,16 @@ def checkAlign (g : GlobalVar) : Array Rejection :=
         message := s!"the global '{g.name}' has alignment {g.align}, not a positive power of two (C17 6.2.8p4)" }]
 
 /-- Every function type the unit defines (with its body's calls), or
-declares and uses, that has more than `maxParams` INTEGER or eight SSE parameters, every object it defines, or declares and
+declares and uses, that has more than `maxParams` INTEGER (a definition's
+result address returned in memory counted, `tooMany`) or eight SSE parameters, every object it defines, or declares and
 uses, that is too large, and every global whose alignment is not a
 positive power of two. -/
 def check (p : Program) : Array Rejection :=
   p.functions.foldl (fun acc f =>
     match f.body with
-    | some b => acc ++ tooMany f.loc s!"the function '{f.name}'" (Slice.defType f b) ++ checkStmt b.body
+    | some b => acc ++ tooMany f.loc s!"the function '{f.name}'" (Slice.defType f b)
+        (if VerifiedCC.C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty then 1 else 0) ++
+        checkStmt b.body
     | none =>
       -- A declaration the unit uses (as `Lower.unit` keeps it), whether
       -- called or not: an initialiser may take its address.
