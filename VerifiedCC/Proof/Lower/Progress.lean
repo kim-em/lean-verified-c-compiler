@@ -202,7 +202,7 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
         obtain ⟨hs', -⟩ := hst
         dsimp only at hs'
         cases hs' with
-        | retInternal | retInternalMem | retInternalMemMissing | retInternalMemRefused | retInternalMemShareUB =>
+        | retInternal | retInternalMem | retInternalMemMissing =>
           exact hsk.notInternal hn _ _ _ _ _ rfl
         | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retOut _ _ h₁ h₂ h₃ h₄ =>

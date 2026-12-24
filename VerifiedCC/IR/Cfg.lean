@@ -126,6 +126,10 @@ structure Func where
   the first argument, before the slot parameters', in the temporary `x`,
   with no slot or block for it. -/
   resParam : Option ATemp := none
+  /-- The size of a result returned in memory, as `Lc.Func.resBytes`: a
+  return to the environment exposes the pointer fragments among the
+  result object's `n` bytes (`RetExpose`). -/
+  resBytes : Option Nat := none
   /-- For a variadic definition, its named parameters' initial offsets,
   as `Lc.Func.va`. -/
   va : Option (Nat × Nat × Nat) := none

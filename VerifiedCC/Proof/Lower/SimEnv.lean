@@ -739,8 +739,8 @@ theorem expAddr_step
       | (simp [Progress.SInvAt, Progress.GoodCAt, Progress.RetMemAt] at hs; done)
       | (simp [Progress.SInvAt, Progress.MemOKAt, Progress.FrameOKAt] at hs; done)
   | tmpsEnd | retInternalMemMissing => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
-  | retInternalMem _ _ _ _ _ _ hst hx _ =>
-    cases hm'; exact expAddr_freeAll _ (expAddr_exposeFrags hx (expAddr_storeAgg hst (hp _ rfl)))
+  | retInternalMem _ _ _ _ _ _ hst _ =>
+    cases hm'; exact expAddr_freeAll _ (expAddr_storeAgg hst (hp _ rfl))
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 theorem envMeets_withExt (m : C.Mem) (d) (lo hi : Nat) : (m.withExt d).EnvMeets lo hi ↔ m.EnvMeets lo hi := Iff.rfl

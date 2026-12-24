@@ -2538,9 +2538,9 @@ inductive Step : State → Option Event → State → Prop
   `CallStep.internalMem` decides; psABI §3.2.3): the value is stored
   into the result object the caller allocated (`Act.resDest`), its
   padding first taking unspecified values as a store gives them
-  (`PadStore`, C17 6.2.6.1p6), and the stored bytes' pointer fragments
-  are exposed (`Mem.ExposeFrags`, as `Step.retOutMem`: the target's
-  return exposes them; docs/C-SEMANTICS.md, c17-1544-3). Then the
+  (`PadStore`, C17 6.2.6.1p6). Nothing is exposed: unlike a return to
+  the environment (`Step.retOutMem`), the stored bytes' pointer
+  fragments stay as they are (C17 6.3.2.3p5, p6). Then the
   activation's objects die and the caller receives the stored bytes as
   the call's value (`.agg bs'`: the value of a structure does not depend
   on its padding, 6.2.6.1p6), settled as for `retInternal`. The object
@@ -2548,13 +2548,13 @@ inductive Step : State → Option Event → State → Prop
   size and alignment, with no declared type, alive until its full
   expression ends (the value must still be of the result's size, and
   `PadStore` must know the type's layout). -/
-  | retInternalMem {v k a e c k' a' stk m fp e' p bs bs' n al b off m₁ m₂} :
+  | retInternalMem {v k a e c k' a' stk m fp e' p bs bs' n al b off m₁} :
       retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true → a.resDest = some p → v = .agg bs →
       objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n →
       objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al →
       PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
-      m₁.ExposeFrags bs' m₂ → PlugRet e (.hole fp) (.val (.agg bs') fp.settleCall) e' →
-      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m₂.freeAll k.scopes))
+      PlugRet e (.hole fp) (.val (.agg bs') fp.settleCall) e' →
+      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m₁.freeAll k.scopes))
   /-- As `retInternalMem`, for a definition that reached its closing `}`
   without returning a value (`.void`, `Step.nullStop`): nothing is
   stored, and the caller receives the missing value, as `retInternal`
@@ -2563,30 +2563,6 @@ inductive Step : State → Option Event → State → Prop
       retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true → a.resDest = some p →
       PlugRet e (.hole fp) (.val .void fp.settleCall) e' →
       Step (.ret .void k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m.freeAll k.scopes))
-  /-- The placement refusal of `Step.retInternalMem` (issue #309;
-  docs/C-SEMANTICS.md, *Restrictions*, 1): after the store, the exposure
-  of the stored bytes' pointer fragments holds with some addresses
-  chosen (`Mem.withAddrs`; #1132) but not at the memory itself. A
-  resource limit, not undefined behaviour of C17: a silent step to
-  `State.refused`, a fault, as `Step.retOutMemRefused`. -/
-  | retInternalMemRefused {v k a e c k' a' stk m p bs bs' n al b off m₁ f m₂} :
-      retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true → a.resDest = some p → v = .agg bs →
-      objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n →
-      objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al →
-      PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
-      (m₁.withAddrs f).ExposeFrags bs' m₂ → (¬ ∃ m₂, m₁.ExposeFrags bs' m₂) →
-      Step (.ret v k a (.internal e c k' a' :: stk) m) none .refused
-  /-- `retInternalMem`'s exposure of the stored pointer fragments fails at
-  every choice of addresses (`Mem.withAddrs`; #1132): a fault of the
-  value, not of the placement (a fragment of a live pointer past its
-  block's end, `PtrInBlock`), so undefined, as `Step.retOutMemShareUB`. -/
-  | retInternalMemShareUB {v k a e c k' a' stk m p bs bs' n al b off m₁} :
-      retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true → a.resDest = some p → v = .agg bs →
-      objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n →
-      objAlign L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some al →
-      PadStore L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty bs bs' → m.StoreAgg n al p bs' b off m₁ →
-      (¬ ∃ f m₂, (m₁.withAddrs f).ExposeFrags bs' m₂) →
-      Step (.ret v k a (.internal e c k' a' :: stk) m) none .wrong
   /-- Returning an indeterminate value, or a pointer to an object whose
   lifetime had already ended, into the units is undefined (explicit
   restriction, as for arguments). -/

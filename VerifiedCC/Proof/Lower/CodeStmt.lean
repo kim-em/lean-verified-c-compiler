@@ -198,15 +198,16 @@ inductive LowSAt (fl : Bool) : SCtx → Ast.Stmt → Nat → St → Nat → Prop
       LowSAt fl X (.ret (some e)) n (.seq (seqList code) (.ret r)) n₁
   /-- `return x;`, `x` an automatic object's name, of a structure
   (`Lower.retMem`; the enclosing lowering, `Lower.funcMem`, gives the
-  memory-result context and sets `resTemp`): the address of `x`, then the copy into the result object, the
-  exposure of the stored fragments and the return of the object's
-  address (`Lower.resTemp`). -/
+  memory-result context and sets `resTemp`): the address of `x`, then the copy into the result object and
+  the return of the object's address (`Lower.resTemp`), which exposes the
+  stored fragments only at a return to the environment
+  (`Cfg.RetExpose`). -/
   | retMem {X v xt xc xl fc fe rp ty c l k n code a n₁ m} : ty.ty = .composite k →
       xt.quals.volatile = false → C.objSize X.E.T X.E.P.composites X.E.P.enums ty.ty = some m →
       LowLAt X.E fl (.mk (.var (.local v)) xt xc xl) n code a n₁ →
       LowSAt fl X (.ret (some (.mk (.conv .lvalue (.mk (.var (.local v)) xt xc xl) fc fe rp) ty c l))) n
         (.seq (seqList code) (.seq (.instr (.copy (.temp resTemp) a m (aggPad X.E.T X.E.P.composites X.E.P.enums k m)))
-          (.seq (.instr (.exposeFrags (.temp resTemp) m)) (.ret (some ⟨.ptr, .temp resTemp⟩))))) n₁
+          (.ret (some ⟨.ptr, .temp resTemp⟩)))) n₁
   | retNone {X n} : LowSAt fl X (.ret none) n (.ret none) n
   | null {X n} : LowSAt fl X .null n .skip n
   | switch {X e body n sc v n₁ b n₂} : SwVAt fl X e n sc v n₁ → LowSAt fl X.switchBody body n₁ b n₂ →

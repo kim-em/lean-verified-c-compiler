@@ -817,9 +817,9 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | retInternal =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact hs.leave _
-  | retInternalMem _ _ _ _ _ _ hst hf _ =>
+  | retInternalMem _ _ _ _ _ _ hst _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
-    exact (hs.back ((funBack_storeAgg hst).trans (funBack_exposeFrags hf))).leave _
+    exact (hs.back (funBack_storeAgg hst)).leave _
   | retInternalMemMissing =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact hs.leave _

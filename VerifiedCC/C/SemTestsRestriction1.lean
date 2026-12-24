@@ -86,7 +86,6 @@ def table : List (Name × Class) := [
   (``Step.retOutShareUB, neither),  -- judged at every choice of addresses (#1132)
   (``Step.retOutMemShareUB, neither),  -- judged at every choice of addresses (#1132)
   (``Step.retOutMemMissingShareUB, neither),  -- judged at every choice of addresses (#1132)
-  (``Step.retInternalMemShareUB, neither),  -- judged at every choice of addresses (#1132)
   (``Step.callInUB, alloc),
   (``Step.envPlaceUB, reveal),
   (``Step.stmtExprUB, alloc),
@@ -218,7 +217,7 @@ def excluded : List Name := [
   ``Step.asmIdle, ``Step.asmTrap, ``Step.asmBad, ``Step.volRMW, ``Step.initIndet, ``Step.initNullptr,
   ``Step.pragmaS, ``Step.call, ``CStep.boot, ``CStep.mainRet,
   -- The placement refusal at a return (C2b), with or without a result object: a fault, `State.refused`, not UB.
-  ``Step.retOutRefused, ``Step.retOutMemRefused, ``Step.retOutMemMissingRefused, ``Step.retInternalMemRefused]
+  ``Step.retOutRefused, ``Step.retOutMemRefused, ``Step.retOutMemMissingRefused]
 
 /-- Whether a constructor's target, reduced, names `State.wrong`; the
 binders in it whose type mentions `State` or `CState` (states it passes

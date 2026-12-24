@@ -72,9 +72,9 @@ open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile VerifiedCC.Compile.Opt
 slots' declared types' tables), dynamic slots, parameters, temp entry
 parameter (`Func.resParam`) and variadic record (`Func.va`). -/
 def Header (f : Func) :
-    SymRef × Sig × List SlotDecl × ObjTables × List DynDecl × List (SlotId × Sty) × Option ATemp ×
+    SymRef × Sig × List SlotDecl × ObjTables × List DynDecl × List (SlotId × Sty) × Option ATemp × Option Nat ×
       Option (Nat × Nat × Nat) :=
-  (f.name, f.sig, f.slots, f.tables, f.dyns, f.params, f.resParam, f.va)
+  (f.name, f.sig, f.slots, f.tables, f.dyns, f.params, f.resParam, f.resBytes, f.va)
 
 /-! ## What every pass may assume and must keep -/
 
@@ -168,7 +168,7 @@ theorem syms_heads (gs : List Cfg.Unit) : Cfg.syms (gs.map unitHead) = Cfg.syms 
 theorem funcHead_eq {f f' : Func} (h : Header f = Header f') : funcHead f = funcHead f' := by
   cases f; cases f'
   simp only [Header, Prod.mk.injEq] at h
-  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := h
   rfl
 
 /-- **The startup facts** a pass may use, which `Main/Compose.lean`

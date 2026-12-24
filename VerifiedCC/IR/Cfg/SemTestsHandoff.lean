@@ -30,7 +30,7 @@ namespace VerifiedCC.IR.Cfg.SemTestsHandoff
 open VerifiedCC.IR VerifiedCC.IR.Cfg
 open VerifiedCC.C (Event Mem AbiVal EnvOp)
 open VerifiedCC.C.SemTestsEnvMem VerifiedCC.C.SemTestsHandoff
-open VerifiedCC.Proof.CStep (hv_ptrToInt hv_exposeClosure hv_envOps hv_revealShared)
+open VerifiedCC.Proof.CStep (hv_ptrToInt hv_exposeClosure hv_envOps hv_revealShared hv_exposeFrags)
 
 variable (R : InstrSem) (log : List Event)
 
@@ -49,6 +49,13 @@ theorem hv_toAbiList {m m' : Mem} {vs as} (h : ToAbiList m vs m' as) : m'.handof
 theorem hv_toAbiRet {m m' : Mem} {t v r} (h : ToAbiRet m t v m' r) : m'.handoffViews = m.handoffViews := by
   cases h with
   | val h => exact hv_toAbi h
+  | _ => rfl
+
+theorem hv_retPrep {rb m m' t v r} (h : RetPrep rb t m v m' r) : m'.handoffViews = m.handoffViews := by
+  obtain ⟨m₀, he, ht⟩ := h
+  rw [hv_toAbiRet ht]
+  cases he with
+  | expose _ _ _ _ _ hf => exact hv_exposeFrags hf
   | _ => rfl
 
 theorem hv_ofAbiRet {m m' : Mem} {t r v} (h : OfAbiRet m t r m' v) : m'.handoffViews = m.handoffViews := by
@@ -84,7 +91,7 @@ theorem cfg_retOut_records {gs : List Unit} {E : C.EnvSpec} {r} {a : Act} {stk s
     (h : Step R gs E log (.run [] (.ret r) a stk m) (some (.retOut x s)) (.wait stk' m')) :
     m'.handoffViews = m'.sharedView :: m.handoffViews.tail := by
   cases h with
-  | retOut _ _ hta hcl hrs _ => (simp [Mem.recordRet, hv_revealShared hrs, hv_exposeClosure hcl, hv_toAbiRet hta]) <;> rfl
+  | retOut _ _ hta hcl hrs _ => (simp [Mem.recordRet, hv_revealShared hrs, hv_exposeClosure hcl, hv_retPrep hta]) <;> rfl
 
 /-! ### The top-level contract sees the units' last return -/
 

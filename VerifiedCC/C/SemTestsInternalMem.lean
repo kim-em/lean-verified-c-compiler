@@ -36,21 +36,21 @@ in the caller's base (`Cont.addBase`); docs/C-SEMANTICS.md, c17-1544-1.
   it among the scopes a normal return frees (`Cont.scopes`), which is
   what leaves it to the caller's return when a jump abandons the full
   expression. (No jump is taken here.)
-* **A return whose pointer fragment cannot be exposed is undefined**
-  (`retPast_internal_wrong`, `Step.retInternalMemShareUB`), as the
-  return to the environment (`SemTestsRetMemRefused.retPast_wrong`).
+* **The internal return exposes nothing** (`ret_mem_no_expose`): the
+  returned bytes hold a pointer to an object with no address that is
+  not exposed, and after the return it still has none and is still not
+  exposed (a return to the environment would expose it).
 * **The dispatch is by the result type** (`ret_mem_only`): every step of
   that return that resumes the caller resumes it with the bytes, from a
-  memory whose result object holds them; every other is undefined or
-  refused; never `Step.retInternal`.
+  memory whose result object holds them; every other is undefined;
+  never `Step.retInternal`.
 -/
 
 namespace VerifiedCC.C.SemTestsInternalMem
 
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTestsRetMem
-open VerifiedCC.C.SemTestsRetMemRefused (bs24 padStore_bs24 objSize_t objAlign_t exposeFrags_bs24 bsPast
-  padStore_bsPast store_bsPast bsPast_no_expose mB memD resDest_aS)
+open VerifiedCC.C.SemTestsRetMemRefused (bs24 padStore_bs24 objSize_t objAlign_t)
 
 variable (E : EnvSpec) (log : List Event)
 
@@ -127,7 +127,7 @@ theorem ret_mem_stores (c : ExprCont) (k : Cont) (stk : List Frame) :
     (.mk (.blk m₀_blocks2 rfl rfl (by decide)
       (SemTestsVarargs.aligned_of m₀_blocks2 (by decide) (by decide))) m₀_blocks2
       (Block.writableBytes_of_constFree rfl rfl 0 24) rfl)
-    (exposeFrags_bs24 _) .here, ?_⟩
+    .here, ?_⟩
   decide
 
 /-- **The return with no value stores nothing**
@@ -158,23 +158,21 @@ theorem padStore_eq {bs bs' : List AByte}
 of the 24 bytes into a caller of the units that resumes the caller
 resumes it with those bytes, from a memory whose block 2, the result
 object, holds them (`Step.retInternalMem`: the store); every other step
-is undefined or refused. Never `Step.retInternal`, which would hand the
+is undefined (the return exposes nothing, so nothing refuses it). Never `Step.retInternal`, which would hand the
 value over without storing it. -/
 theorem ret_mem_only {c : ExprCont} {k : Cont} {stk : List Frame} {l : Option Event} {s : State}
     (hs : Step LS E log (.ret (.agg bs24) (.endBlock [] .stop) aT (.internal (.hole []) (.tmps [2] c) k aC :: stk) m₀) l s) :
-    l = none ∧ (s = .wrong ∨ s = .refused ∨ ∃ m₂, s = .expr (.val (.agg bs24) []) (.tmps [2] c) k aC stk m₂ ∧
+    l = none ∧ (s = .wrong ∨ ∃ m₂, s = .expr (.val (.agg bs24) []) (.tmps [2] c) k aC stk m₂ ∧
       (m₂.blocks 2).map (fun blk => Mem.getBytes blk 0 24) = some bs24) := by
   cases hs with
   | retInternal h => exact absurd h (by decide)
-  | retIndetUB | retNoreturnUB | retInternalMemShareUB => exact ⟨rfl, .inl rfl⟩
-  | retInternalMemRefused => exact ⟨rfl, .inr (.inl rfl)⟩
-  | retInternalMem _ hd hv hn _ hpad hst hx hp =>
+  | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
+  | retInternalMem _ hd hv hn _ hpad hst hp =>
     cases hv
     obtain rfl := padStore_eq hpad
     cases hp
     cases hd
     cases hn
-    obtain rfl := SemTestsRetMemRefused.exposeFrags_bs24_eq hx
     cases hst with
     | mk hr hb _ _ =>
       change Mem.Resolve m₀ (.blk 2 0 .whole) _ _ _ _ at hr
@@ -182,7 +180,7 @@ theorem ret_mem_only {c : ExprCont} {k : Cont} {stk : List Frame} {l : Option Ev
       | blk hb' =>
         rw [m₀_blocks2] at hb'; cases hb'
         rw [m₀_blocks2] at hb; cases hb
-        exact ⟨rfl, .inr (.inr ⟨_, rfl, by decide⟩)⟩
+        exact ⟨rfl, .inr ⟨_, rfl, by decide⟩⟩
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemShareUB hne
     | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne => exact absurd rfl (hne _ _ _ _ _)
 
@@ -230,15 +228,57 @@ theorem addBase_scopes (rest : List Stmt) (c : Ast.Expr) (body : Stmt) :
     2 ∈ ((Cont.loopWhile c body (.endBlock [5] (.seq rest (.endBlock [] .stop)))).addBase 2).scopes := by
   simp [Cont.addBase, Cont.scopes]
 
-/-! ### An exposure that cannot succeed -/
+/-! ### No exposure at the internal return -/
 
-/-- **A return whose bytes hold a fragment of a pointer past the end of
-a live block is undefined** (`Step.retInternalMemShareUB`), as
-`SemTestsRetMemRefused.retPast_wrong` at the return to the environment:
-`aS`'s result object is block 1 of `mB`. -/
-theorem retPast_internal_wrong (k : Cont) (e : RExpr) (c : ExprCont) (k' : Cont) (stk : List Frame) :
-    Step LS E log (.ret (.agg bsPast) k aS (.internal e c k' aC :: stk) mB) none .wrong :=
-  .retInternalMemShareUB retInMem_t resDest_aS rfl objSize_t objAlign_t padStore_bsPast (store_bsPast rfl)
-    fun ⟨f, m₁', hx⟩ => bsPast_no_expose (by simp [Mem.update, mB, memD]) f m₁' hx
+/-- 24 bytes holding a whole pointer to block 2, the result object
+itself, which has no address and is not exposed (`tmpBlk`), then 16
+zero bytes. -/
+def bsSelf : List AByte := (List.range 8).map (fun i => .frag (.blk 2 0 .whole) i) ++ List.replicate 16 (.int 0)
+
+theorem padStore_bsSelf :
+    PadStore LS.target (LS.comps aT.unit) (LS.enums aT.unit) aT.fn.type.ret.ty bsSelf bsSelf :=
+  ⟨SemTestsStructAbi.laidOut_flat rfl rfl, rfl, fun i _ _ h1 h2 =>
+    .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm, fun hp => absurd hp (SemTestsRetMemRefused.t_nopad i)⟩⟩
+
+/-- **The internal return exposes nothing** (`Step.retInternalMem`, C17
+6.3.2.3p5, p6; docs/C-SEMANTICS.md, c17-1544-3): returning bytes that
+hold a pointer to an object that has no address and is not exposed, the
+caller resumes with the bytes, and the object still has no address and
+is not exposed; every step of that return either does so or is
+undefined. A return of those bytes to the environment would expose the
+object (`Step.retOutMem`'s `Mem.ExposeFrags`, through `Mem.PtrToInt`,
+which gives it an address); `IR/Lc/SemTestsRetExpose.lean` checks the
+compiled return's side, where only the return to the environment
+exposes (`Cfg.RetExpose`). -/
+theorem ret_mem_no_expose {c : ExprCont} {k : Cont} {stk : List Frame} :
+    (∃ m₂, Step LS E log (.ret (.agg bsSelf) (.endBlock [] .stop) aT (.internal (.hole []) (.tmps [2] c) k aC :: stk) m₀) none
+        (.expr (.val (.agg bsSelf) []) (.tmps [2] c) k aC stk m₂)) ∧
+    ∀ {l : Option Event} {s : State},
+      Step LS E log (.ret (.agg bsSelf) (.endBlock [] .stop) aT (.internal (.hole []) (.tmps [2] c) k aC :: stk) m₀) l s →
+      l = none ∧ (s = .wrong ∨ ∃ m₂, s = .expr (.val (.agg bsSelf) []) (.tmps [2] c) k aC stk m₂ ∧
+        (m₂.blocks 2).map (fun blk => (blk.exposed, blk.addr)) = some (false, none)) := by
+  refine ⟨⟨_, .retInternalMem (p := .blk 2 0 .whole) (b := 2) (off := 0) retInMem_t rfl rfl rfl rfl padStore_bsSelf
+    (.mk (.blk m₀_blocks2 rfl rfl (by decide)
+      (SemTestsVarargs.aligned_of m₀_blocks2 (by decide) (by decide))) m₀_blocks2
+      (Block.writableBytes_of_constFree rfl rfl 0 24) rfl) .here⟩, fun hs => ?_⟩
+  cases hs with
+  | retInternal h => exact absurd h (by decide)
+  | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
+  | retInternalMem _ hd hv hn _ hpad hst hp =>
+    cases hv
+    obtain rfl := SemTestsStructAbi.padStore_noPad_eq SemTestsRetMemRefused.t_nopad hpad
+    cases hp
+    cases hd
+    cases hn
+    cases hst with
+    | mk hr hb _ _ =>
+      change Mem.Resolve m₀ (.blk 2 0 .whole) _ _ _ _ at hr
+      cases hr with
+      | blk hb' =>
+        rw [m₀_blocks2] at hb'; cases hb'
+        rw [m₀_blocks2] at hb; cases hb
+        exact ⟨rfl, .inr ⟨_, rfl, by decide⟩⟩
+  | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemShareUB hne
+    | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne => exact absurd rfl (hne _ _ _ _ _)
 
 end VerifiedCC.C.SemTestsInternalMem

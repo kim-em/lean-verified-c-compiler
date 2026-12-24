@@ -244,7 +244,7 @@ theorem ret_notMem_steps {E : EnvSpec} {log : List Event} {v : Val} {k : Cont} {
   cases hs with
   | retInternal _ _ hp => exact ⟨rfl, .inr ⟨_, _, hp, rfl⟩⟩
   | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
-  | retInternalMem h | retInternalMemMissing h | retInternalMemRefused h | retInternalMemShareUB h =>
+  | retInternalMem h | retInternalMemMissing h =>
     rw [hrm] at h; cases h
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
     | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne
@@ -266,8 +266,6 @@ theorem ret_mem_steps {E : EnvSpec} {log : List Event} {v : Val} {k : Cont} {a :
   | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
   | retInternalMem _ hp hv => exact ⟨rfl, .inr ⟨_, hp, .inr ⟨_, _, .inr ⟨_, hv⟩, rfl⟩⟩⟩
   | retInternalMemMissing _ hp => exact ⟨rfl, .inr ⟨_, hp, .inr ⟨_, _, .inl rfl, rfl⟩⟩⟩
-  | retInternalMemRefused _ hp => exact ⟨rfl, .inr ⟨_, hp, .inl rfl⟩⟩
-  | retInternalMemShareUB => exact ⟨rfl, .inl rfl⟩
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
     | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne
     | retOutMemMissingRefused hne => exact absurd rfl (hne _ _ _ _ _)

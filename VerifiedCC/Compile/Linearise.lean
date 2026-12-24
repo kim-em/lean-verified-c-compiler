@@ -530,11 +530,14 @@ open Linearise in
 def lineariseFunc (f : Lc.Func) : Cfg.Func :=
   let r := body f.body
   { name := f.name, sig := f.sig, slots := f.slots, tables := f.tables, dyns := f.dyns, params := f.params,
-    resParam := f.resParam, va := f.va, entry := r.1, blocks := r.2.blocks,
+    resParam := f.resParam, resBytes := f.resBytes, va := f.va, entry := r.1, blocks := r.2.blocks,
     pos := bodyPos f.body f.pos, declPos := f.declPos }
 
 /-- Linearising keeps the temp entry parameter (`Cfg.Func.resParam`). -/
 @[simp] theorem lineariseFunc_resParam (f : Lc.Func) : (lineariseFunc f).resParam = f.resParam := rfl
+
+/-- Linearising keeps the size of a result returned in memory (`Cfg.Func.resBytes`). -/
+@[simp] theorem lineariseFunc_resBytes (f : Lc.Func) : (lineariseFunc f).resBytes = f.resBytes := rfl
 
 /-- Linearise one unit. -/
 def linearise (u : Lc.Unit) : Cfg.Unit :=
