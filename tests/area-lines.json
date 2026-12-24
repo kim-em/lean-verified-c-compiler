@@ -2198,7 +2198,7 @@
   ]
  },
  "tests/regalloc-corpus.sh": {
-  "digest": "17e432a7337a4b0049bb98ee32450afe0e85b310378ca731e3729f9ca52542fd",
+  "digest": "4cd124e9c2b6423f51090dcb32e8422ff5d9de820662d5e16de66bd67cd51b98",
   "module:Driver.Frontend": [
    "import Driver.Frontend"
   ],
@@ -2214,7 +2214,7 @@
   "none": [
    "# Released under the Apache License 2.0; see LICENSE and NOTICE.",
    "# compiler's builds: tests/regalloc/call.c through Compile.compileUnit",
-   "# tri2.c, cond-div.c, zero-agg.c, cond-ptr.c and cond-conv.c through the lean-cc executable. It prints the",
+   "# tri2.c, cond-div.c, zero-agg.c (at -O0 and -O1), cond-ptr.c and cond-conv.c through the lean-cc executable. It prints the",
    "# restores the artifacts from Lake's cache into .lake/build, where",
    "# `lake env lean` reads them (LAKE_RESTORE_ARTIFACTS; the cache stays",
    "cat > \"$work/Main.lean\" <<'EOF'",
@@ -2246,6 +2246,8 @@
    "# construction makes a block parameter of the loop's head (zero-agg.c;",
    "# SSA.md section 3.2), through the lean-cc executable.",
    "gcc -no-pie -o \"$work/zero-agg\" tests/regalloc/host/agg-main.c \"$work/zero-agg.o\"",
+   "# compare-and-branch (OPT.md section 3.3, B3), both outcomes taken.",
+   "gcc -no-pie -o \"$work/zero-agg1\" tests/regalloc/host/agg-main.c \"$work/zero-agg1.o\"",
    "# pointer constant arm, both outcomes (cond-ptr.c; C17 6.5.15p3 and p6),",
    "gcc -std=c17 -pedantic-errors -fsyntax-only tests/regalloc/cond-ptr.c || { echo \"regalloc corpus: cond-ptr.c is not strict C17\" >&2; exit 1; }",
    "gcc -no-pie -o \"$work/cond-ptr\" tests/regalloc/host/condptr-main.c \"$work/cond-ptr.o\"",
@@ -2254,12 +2256,13 @@
    "gcc -no-pie -o \"$work/cond-conv\" tests/regalloc/host/condconv-main.c \"$work/cond-conv.o\"",
    "# notes, which tests/run.sh replays (#773).",
    "# One result line, then the completion trailer tests/run.sh checks (#773).",
-   "echo \"PASS regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (0 10 11 6 6), cond-ptr.c (42 41 7 -1) and cond-conv.c (1 4294967299), both -std=c17, through lean-cc\""
+   "echo \"PASS regalloc corpus: tests/regalloc/call.c, the seven preprocessing cases, RegallocTests.mxUnit and DestructTests.dxUnit, allocated and destructed, run as the host builds do; tri2.c through lean-cc in both modes; cond-div.c (42 20), zero-agg.c (0 10 11 6 6, at -O0 and -O1), cond-ptr.c (42 41 7 -1) and cond-conv.c (1 4294967299), both -std=c17, through lean-cc\""
   ],
   "target:lean-cc": [
    ".lake/build/bin/lean-cc $opts -c tests/regalloc/tri2.c -o \"$work/$name.o\"",
    ".lake/build/bin/lean-cc -c tests/regalloc/cond-div.c -o \"$work/cond-div.o\"",
    ".lake/build/bin/lean-cc -c tests/regalloc/zero-agg.c -o \"$work/zero-agg.o\"",
+   ".lake/build/bin/lean-cc -O1 -c tests/regalloc/zero-agg.c -o \"$work/zero-agg1.o\"",
    ".lake/build/bin/lean-cc -std=c17 -c tests/regalloc/cond-ptr.c -o \"$work/cond-ptr.o\"",
    ".lake/build/bin/lean-cc -std=c17 -c tests/regalloc/cond-conv.c -o \"$work/cond-conv.o\""
   ],
@@ -2268,8 +2271,9 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "8ac73f5aadfbc377971dbb14258d5a5fc20054132c137fd0d4032521257f23ff",
+  "digest": "55a6a6aac3caeff41c6011d2afbde40ab0c86059e35aefe4237f95668c6eddf5",
   "none": [
+   "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
    "python3 -I -c 'import sys",
    "# Run the test suite. Assumes `lake build` has been run.",

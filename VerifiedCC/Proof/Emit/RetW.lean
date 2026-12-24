@@ -22,8 +22,8 @@ namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.IR VerifiedCC.Backend.X64 VerifiedCC.Bridge
 
-theorem block_selFunc {opt : List Rules.Rule} {f : Cfg.Func} {l : IR.Label} {b : Mx.Block} (h : (Select.selFunc opt f).block l = some b) :
-    b = Select.entryBlock f ∨ ∃ cb k, (l, cb) ∈ f.blocks ∧ b = (Select.selBlock opt f.va cb k).1 := by
+theorem block_selFunc {opt : List Rules.Rule} {cb : Bool} {f : Cfg.Func} {l : IR.Label} {b : Mx.Block} (h : (Select.selFunc opt cb f).block l = some b) :
+    b = Select.entryBlock f ∨ ∃ bc k, (l, bc) ∈ f.blocks ∧ b = (Select.selBlock opt cb f.va bc k).1 := by
   unfold Mx.Func.block at h
   obtain ⟨⟨l', b'⟩, hf, rfl⟩ := Option.map_eq_some_iff.mp h
   have hm := List.mem_of_find?_eq_some hf
@@ -32,19 +32,19 @@ theorem block_selFunc {opt : List Rules.Rule} {f : Cfg.Func} {l : IR.Label} {b :
   simp only [Select.selFunc, List.mem_cons, Prod.mk.injEq] at hm
   rcases hm with ⟨-, rfl⟩ | hm
   · exact .inl rfl
-  · exact .inr (Select.mem_selBlocks opt f.va hm)
+  · exact .inr (Select.mem_selBlocks opt cb f.va hm)
 
 /-- **A selected function's returns have its result's width**, when the
 `Cfg` function's returns are of its result type. -/
-theorem retW_selFunc {opt : List Rules.Rule} {f : Cfg.Func} (hr : ∀ l blk, (l, blk) ∈ f.blocks → Bridge.RetTyped f blk.term)
-    {l : IR.Label} {b : Mx.Block} {w' : Bits} {r : Mx.VReg} (hb : (Select.selFunc opt f).block l = some b)
+theorem retW_selFunc {opt : List Rules.Rule} {cb : Bool} {f : Cfg.Func} (hr : ∀ l blk, (l, blk) ∈ f.blocks → Bridge.RetTyped f blk.term)
+    {l : IR.Label} {b : Mx.Block} {w' : Bits} {r : Mx.VReg} (hb : (Select.selFunc opt cb f).block l = some b)
     (ht : b.term = .ret (some (w', r))) :
-    (Select.selFunc opt f).sig.ret.map (fun t => (Mx.width t).n) = some w'.n := by
-  rcases block_selFunc hb with rfl | ⟨cb, k, hcb, rfl⟩
+    (Select.selFunc opt cb f).sig.ret.map (fun t => (Mx.width t).n) = some w'.n := by
+  rcases block_selFunc hb with rfl | ⟨bc, k, hcb, rfl⟩
   · simp [Select.entryBlock] at ht
-  · have hty := hr l cb hcb
+  · have hty := hr l bc hcb
     rw [Select.selBlock_term] at ht
-    cases hterm : cb.term with
+    cases hterm : bc.term with
     | ret v =>
       cases v with
       | none => simp [hterm, Select.selTerm_retNone] at ht
@@ -57,12 +57,15 @@ theorem retW_selFunc {opt : List Rules.Rule} {f : Cfg.Func} (hr : ∀ l blk, (l,
         show f.sig.ret.map _ = _
         rw [← hty, ← ht.1]; rfl
     | jump e => simp [hterm, Select.selTerm_jump] at ht
-    | branch c t e => simp [hterm, Select.selTerm_branch] at ht
+    | branch c t e =>
+      rcases Select.selTerm_branch_cases opt cb c t e (Select.selBody opt f.va bc.body k).2 with h | ⟨_, _, _, _, _, -, -, h⟩
+      · simp [hterm, Select.selTerm_branch _ _ _ _ _ _ h] at ht
+      · simp [hterm, h, Select.cmpBranchK] at ht
     | trap => simp [hterm, Select.selTerm_trap] at ht
 
 /-- **`EmitGaps.retW`** of a context whose units are the selections of
 `Bridge.ProgOk` units. -/
-theorem retW_of_progOk {E : ECtx} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule} (hP : E.P = Select.selUnits O gs) (hok : Bridge.ProgOk gs) :
+theorem retW_of_progOk {E : ECtx} {gs : List Cfg.Unit} {O : Nat → List Rules.Rule × Bool} (hP : E.P = Select.selUnits O gs) (hok : Bridge.ProgOk gs) :
     ∀ (u : Nat) (un : Mx.Unit) (fn : Mx.Func), E.P[u]? = some un → fn ∈ un.funcs →
       ∀ (l : IR.Label) (b : Mx.Block) (w' : Bits) (r : Mx.VReg), fn.block l = some b →
         b.term = .ret (some (w', r)) → fn.sig.ret.map (fun t => (Mx.width t).n) = some w'.n := by

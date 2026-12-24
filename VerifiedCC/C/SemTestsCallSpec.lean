@@ -401,7 +401,7 @@ theorem funDefIn_LH {u f d b} (h : LH.funDefIn u f = some (d, b)) : u = 0 ∧ d 
 /-- **The environment cannot call a variadic definition** (`CallInTarget`
 asks `d.type.variadic = false`): no compiled unit's `va_arg` reads a list
 the environment wrote by a call in (docs/C-SEMANTICS.md, *Variadic
-functions*, the keep-out of `RedUB.vaArgBad`'s ambiguous decodings). -/
+functions*, `slice.va-arg-list` and its companions). -/
 theorem callInTarget_not_variadic {L : Linked} {m fa u d body} (h : CallInTarget L m fa u d body) :
     d.type.variadic = false :=
   let ⟨_, _, _, _, _, _, _, _, _, hv⟩ := h

@@ -3899,7 +3899,10 @@ the flexible-array flag (*The last gaps of type compatibility*):
 `va_end_step` and `va_end_live` (`scripts/mutation_check.py
 va-end-poison va-end-unlive`: 2/2 killed by their named test; the
 *Also rejected by* column, not measured, is whether other tests also
-reject them).
+reject them). #1491 added `va-arg-read-one-decoding` and
+`va-arg-sse-read-one-decoding` (`scripts/mutation_check.py
+va-arg-read-one-decoding va-arg-sse-read-one-decoding`: 2/2 killed by
+their named test).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -3979,6 +3982,8 @@ reject them).
 | `va-target-arg-ovf` | C/Expr | Red.vaArgOvf: the System V overflow area on any target | C/SemTestsVarargs `va_arg_sysv` | not measured |
 | `va-target-slice` | C/Expr | NodeInSlice: the va builtins of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
 | `va-target-slice-arg` | C/Expr | NodeInSlice: va_arg of the slice on any target | C/SemTestsVarargs `va_out_of_slice_aapcs64` | not measured |
+| `va-arg-read-one-decoding` | C/Expr | VaArgRead.reg: the slot's record is matched only through the reading's own decoding of overflow_arg_area | C/SemTestsVarargs `vaArg_amb_any_decoding` | not measured |
+| `va-arg-sse-read-one-decoding` | C/Expr | VaArgRead.sse: the slot's record is matched only through the reading's own decoding of overflow_arg_area | C/SemTestsVarargs `vaArg_sse_amb_any_decoding` | not measured |
 
 ## GNU extended inline assembly (the C semantics)
 
@@ -4757,6 +4762,8 @@ VerifiedCC/Proof/Progress/Pres.lean passes to `plugRet_GR`).
 | `vla-compound-drop-keeps` | C/Expr | Red.vmCompoundDrop: the held read is kept when the element size has a call ready | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop` | not measured |
 | `vla-compound-drop-native` | C/Expr | Red.vmCompoundDrop: only an ordinary call ready in the element size gives the held read up, not a ready alloca | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_drop_alloca` | not measured |
 | `vla-heldread-stride` | C/Expr | heldRead: a held read with the element size started is not a read-modify-write in progress | VerifiedCC/C/SemTestsVolRMW `vm_rmw_held_open` | not measured |
+| `vla-typed-bound-obj-align` | Frontend/Typed | boundObjOk: the alignment conjunct dropped, so a `size_t` bound object at a noncanonical alignment is typed | tests/lean/IntakeTests `vla_bound_obj_misaligned_refused` | KILLED (2026-12-24) |
+| `vla-typed-bound-expr-obj` | Frontend/Typed | Typed: `vlaBoundExpr` checks its object's type only (`varTy`), not `boundObjOk` | tests/lean/IntakeTests `vla_bound_expr_obj_misaligned_refused` | KILLED (2026-12-24) |
 | `atom-volstep-exchange-event` | C/Step | AtomicVolStep.exchange: the event's read and written values swapped | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
 | `atom-volredex-exchange` | C/Atomic | AtomicVolRedex: a volatile exchange is not a volatile atomic redex (a silent step) | VerifiedCC/C/SemTestsAtomics `tas_vol_redex` | not measured |
 | `atom-exchange-nv` | C/Atomic | AtomicStep.exchange: a volatile object has no exchange | VerifiedCC/C/SemTestsAtomics `tas_void_steps` | not measured |
@@ -9057,9 +9064,10 @@ first; these mutate the record routes. Registered and run once on the PR.
 
 The checks `Slice.checkVaUses` runs on each `va_arg` (`Slice.vaArgAt`:
 the operand, `vaArgOperandOk`; the type, `vaArgTyMsg?`; and the
-decision-72 refusals of a type naming a structure or union,
-`CType.namesComp`, `slice.va-arg-comp`, and of a list another function
-could write, `Expr.vaObj?` and `Stmt.vaEsc`, `slice.va-arg-list`) and
+decision-72 refusal of a type naming a structure or union,
+`CType.namesComp`, `slice.va-arg-comp`, and the completeness limit on a
+list another function could write, `Expr.vaObj?`, `Stmt.vaEsc` and
+`vaTainted`, `slice.va-arg-list`) and
 `Typed`'s `vaArg` arms.
 Registered and run once on the PR.
 
