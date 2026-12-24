@@ -18,6 +18,10 @@ facts, which use no typing:
 * `volAbi_of_volVal`, `volVal_of_volAbi`: the event value of `VolVal`
   (Lc) is `C.VolAbi`'s, at the types the lowering admits (`volOk`), and a
   value with no event value in C has `VolVal`'s `indet` case only;
+* `vstore_half`, `vstore_of_volAbi`: the memory and event half of a
+  lowered volatile store, shared by the assignment (`vstore_sim`) and
+  the initialisation of a volatile subobject (`initVol_step`), and its
+  converse;
 * `vload_sim`, `vstore_sim`, `vload_bool_sim`: the lowered access is C's
   with the same event, or C's is undefined (`VolUBAt`, the premises of
   `C.Step.volUB`): its value has no event value, or C's side conditions

@@ -210,11 +210,12 @@ example {n code n₁} {x : Expr (.flt .f64)} (hl : LowRAt dblX.E true oneD n cod
 
 /-! ### The expression match at the flag -/
 
-/-- `exprMatchAt true` is the match of `FullMAt true` and `MidMAt true`,
+/-- `exprMatchAt true` is the match of `FullMAt true`, `MidMAt true` and `InitVolMAt true`,
 before and after a call, and resumes after a call. -/
 example {us : List Lc.Unit} {X : SCtx} {e c k a m mL code B a'} :
     (exprMatchAt true us).cur X e c k a m mL code B a' ↔
-      (FullMAt true us X e c k m code B a' ∧ C.Mem.MemEq m mL) ∨ MidMAt true us X e c k m mL code B a' :=
+      (FullMAt true us X e c k m code B a' ∧ C.Mem.MemEq m mL) ∨ MidMAt true us X e c k m mL code B a' ∨
+        InitVolMAt true us X e c k m mL code B a' :=
   Iff.rfl
 
 example {us : List Lc.Unit} {X : SCtx} {e c k a dst code B a'} :

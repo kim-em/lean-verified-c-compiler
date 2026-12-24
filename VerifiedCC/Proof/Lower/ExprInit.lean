@@ -26,6 +26,16 @@ alignment; a `volatile double` member is not one, `accessOf_initTy`): the same c
 `.bool` initialises as the lowered unsigned byte does
 (`ChunkR.init_iff`); a floating type's is its format's chunk.
 
+A volatile subobject's store is a `vstore` (`initInstr`), matched by C's
+`C.Step.initVol` with the same event (`initVol_step`, iii-2d-2c), through
+the store half the assignment shares (`vstore_half`), at
+`ty.ty.nonAtomic`, which for the types `initTy` admits is `ty.ty`
+(`initTy_vol`). Its value without an event value is undefined in C
+(`initVolUB`); a lowered store with no step has none in C either, its
+bytes being writable. At a nonzero offset the target first computes the
+address, a silent step, and C waits for the `vstore`
+(`InitVolMAt`, `initVolM_step`).
+
 Owner: lane A (`Lower.correct`).
 -/
 
