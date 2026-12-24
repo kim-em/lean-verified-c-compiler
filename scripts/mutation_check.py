@@ -5616,8 +5616,8 @@ MUTATIONS += [
     dict(id="m4-slice1-dowhile-cond",
          what="Slice.checkStmt: the condition of a do statement is not checked",
          file=SLICE,
-         hunks=[('  | .doWhile b c, fl => checkStmt es loc b fl ++ checkExpr es c (floats := fl)',
-                 '  | .doWhile b c, fl => checkStmt es loc b fl')],
+         hunks=[('  | .doWhile b c, fl, mr => checkStmt es loc b fl mr ++ checkExpr es c (floats := fl)',
+                 '  | .doWhile b c, fl, mr => checkStmt es loc b fl mr')],
          test=(INTAKE_TESTS, "doWhile_parts_checked")),
     dict(id="m4-slice1-for-step",
          what="Slice.checkStmt: the step of a for statement is not checked",
@@ -6138,7 +6138,7 @@ MUTATIONS += [
     dict(id="m4-slice1-switch-body",
          what="Slice.checkStmt: the body of a switch is not checked",
          file=SLICE,
-         hunks=[('    checkExpr es e (floats := fl) ++ checkStmt es e.loc b fl ++\n',
+         hunks=[('    checkExpr es e (floats := fl) ++ checkStmt es e.loc b fl mr ++\n',
                  '    checkExpr es e (floats := fl) ++\n')],
          test=(INTAKE_TESTS, "switch_parts_checked")),
     dict(id="m4-typed1-switch-int",
@@ -20564,7 +20564,8 @@ MUTATIONS += [
     dict(id="c1-slice-abi-unchecked",
          what="Slice.checkAt: definitions are not checked against DefCovered",
          file=SLICE,
-         hunks=[("acc ++ checkFunction es f floats ++ checkCovered p f ++ checkVaUses p f else acc) ok\n", "acc ++ checkFunction es f floats ++ checkVaUses p f else acc) ok\n")],
+         hunks=[("acc ++ checkFunction es f floats (retMemDefOk p f) ++ checkCovered p f ++ checkVaUses p f else acc) ok\n",
+                 "acc ++ checkFunction es f floats (retMemDefOk p f) ++ checkVaUses p f else acc) ok\n")],
          test=(INTAKE_TESTS, "valist_param_check")),
     # Codex's first review of PR #284: only a call in's arguments may be
     # unread; the uncovered call in's and the return's other arms.
@@ -24502,20 +24503,20 @@ MUTATIONS += [
     dict(id="f16-bounds-total",
          what="Bounds.tooMany: all parameters count against the 22 INTEGER ones",
          file=BOUNDS,
-         hunks=[("  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else",
-                 "  if f.params.length ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else")],
+         hunks=[("  if Slice.intCount f.params + hidden ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else",
+                 "  if f.params.length + hidden ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else")],
          test=(INTAKE_TESTS, "bounds_params_per_class")),
     dict(id="f16-bounds-int",
          what="Bounds.tooMany: a 23rd INTEGER parameter passes",
          file=BOUNDS,
-         hunks=[("  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else",
-                 "  if Slice.intCount f.params ≤ maxParams + 1 ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else")],
+         hunks=[("  if Slice.intCount f.params + hidden ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else",
+                 "  if Slice.intCount f.params + hidden ≤ maxParams + 1 ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else")],
          test=(INTAKE_TESTS, "bounds_params_per_class")),
     dict(id="f16-bounds-sse",
          what="Bounds.tooMany: a ninth SSE parameter passes",
          file=BOUNDS,
-         hunks=[("  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else",
-                 "  if Slice.intCount f.params ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs + 1 then #[] else")],
+         hunks=[("  if Slice.intCount f.params + hidden ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs then #[] else",
+                 "  if Slice.intCount f.params + hidden ≤ maxParams ∧ Slice.sseCount f.params ≤ Slice.maxSseArgs + 1 then #[] else")],
          test=(INTAKE_TESTS, "bounds_params_per_class")),
     dict(id="f16-va-total",
          what="Slice.checkVaArgs: a variadic call's SSE arguments count against the 22 INTEGER ones",
@@ -25217,6 +25218,42 @@ MUTATIONS += [
          test=(C_TESTS_LOADER, "listed_private_at_startup")),
 ]
 
+
+# --- Quake Q5 PR 4a: the intake admits memory-result definitions
+#     (Frontend/Slice.lean `retMemDefOk`, `checkStmt`'s `memRes`;
+#     Frontend/Bounds.lean, the result's address counted) ---
+MUTATIONS += [
+    dict(id="q5-retmem-guard",
+         what="Slice.checkStmt: return x; of a structure is admitted outside a definition retMemDefOk admits",
+         file=SLICE,
+         hunks=[("if mr && retMemOperand e then ok else", "if retMemOperand e then ok else")],
+         test=(INTAKE_TESTS, "retmem_return_guard")),
+    dict(id="q5-retmem-copyok",
+         what="Slice.retMemDefOk: the result returned in memory need not be one copyOk admits",
+         file=SLICE,
+         hunks=[("    | .composite c => VerifiedCC.C.retInMem Target.x86_64_linux p.composites p.enums (.composite c) &&\n"
+                 "        copyOk p.composites p.enums c",
+                 "    | .composite c => VerifiedCC.C.retInMem Target.x86_64_linux p.composites p.enums (.composite c)")],
+         test=(INTAKE_TESTS, "retmem_admission")),
+    dict(id="q5-retmem-retinmem",
+         what="Slice.retMemDefOk: a structure result returned in registers (16 bytes) is admitted unchecked",
+         file=SLICE,
+         hunks=[("    | .composite c => VerifiedCC.C.retInMem Target.x86_64_linux p.composites p.enums (.composite c) &&\n"
+                 "        copyOk p.composites p.enums c",
+                 "    | .composite c => copyOk p.composites p.enums c")],
+         test=(INTAKE_TESTS, "retmem_return_guard")),
+    dict(id="q5-bounds-hidden",
+         what="Bounds.tooMany: the address of a result returned in memory is not counted",
+         file=BOUNDS,
+         hunks=[("  if Slice.intCount f.params + hidden ≤ maxParams ∧", "  if Slice.intCount f.params ≤ maxParams ∧")],
+         test=(INTAKE_TESTS, "retmem_bounds_hidden")),
+    dict(id="q5-bounds-hidden-def",
+         what="Bounds.check: a definition returning its result in memory passes no hidden parameter",
+         file=BOUNDS,
+         hunks=[("        (if VerifiedCC.C.retInMem Target.x86_64_linux p.composites p.enums f.type.ret.ty then 1 else 0) ++",
+                 "        0 ++")],
+         test=(INTAKE_TESTS, "retmem_bounds_hidden")),
+]
 
 if __name__ == "__main__":
     install_stop_handlers()
