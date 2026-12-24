@@ -47,7 +47,7 @@ three, 4 for `i` and `n`) and the last ones. -/
 structure Base (m₀ : Mem) (b : BlockId) (M : Mem) : Prop where
   low : ∀ c, c < b → M.blocks c = m₀.blocks c
   ok : MemOK M
-  ext : M.extDefs = m₀.extDefs
+  ext : M.extCalls = m₀.extCalls
   next : M.next = b + 5
   priv : ∀ c, b ≤ c → c < b + 5 → ∀ blk, M.blocks c = some blk → blk.shared = false
   c0 : CellAt M b 8 8
@@ -63,7 +63,7 @@ theorem Base.store (h : Base m₀ b M) {c : BlockId} (h1 : b ≤ c) (h2 : c < b 
     Base m₀ b (storeMem M c nb v) where
   low c' hc' := by rw [storeMem_blocks_ne (by bomega)]; exact h.low c' hc'
   ok := h.ok.storeMem (h.priv c h1 h2) _ _
-  ext := by rw [storeMem_extDefs']; exact h.ext
+  ext := by rw [storeMem_extCalls']; exact h.ext
   next := by rw [storeMem_next]; exact h.next
   priv := priv_storeMem h.priv c nb v
   c0 := by rw [storeMem_eq_setMem]; exact cellAt_setMem h.c0
@@ -76,7 +76,7 @@ theorem Base.reset (h : Base m₀ b M) {c : BlockId} (h1 : b ≤ c) (h2 : c < b 
     (hr : ResetOf M c nb M') : Base m₀ b M' where
   low c' hc' := by rw [resetOf_blocks_ne hr (by bomega)]; exact h.low c' hc'
   ok := h.ok.resetOf (h.priv c h1 h2) hr
-  ext := by rw [resetOf_extDefs hr]; exact h.ext
+  ext := by rw [resetOf_extCalls hr]; exact h.ext
   next := by rw [resetOf_next hr]; exact h.next
   priv c' h1' h2' blk hb' := by
     by_cases e : c' = c

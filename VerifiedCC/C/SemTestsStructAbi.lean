@@ -1854,7 +1854,7 @@ theorem extCall_agg_step (E : EnvSpec) (log : List Event) {e e' : RExpr} {c : Ex
     (hcl : m.ExposeClosure [.agg zeros4] m₂) (hrs : m₂.RevealShared m₃)
     (hrm : retInMem L2u.target (L2u.comps a.unit) (L2u.enums a.unit) fty.ret.ty = false) :
     CallStep L2u E log e c k a stk m (some (.extCall sym [.agg (List.replicate 4 0)] 0))
-      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₃.bindExt sym h t knr).pushView) :=
+      (.wait (.pending sym [.agg (List.replicate 4 0)] [] fty.ret e' c k a :: stk) (m₃.recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), [.agg zeros4]⟩).pushView) :=
   .external hp hv hnc hn hb hal hk hx hr (by rw [hargs, hpar]; rintro ⟨_, h, _⟩; simp at h) (by rw [ha, hargs]; exact hpre)
     (by rw [ha, hargs]; exact (toAbi_agg_unit1 m).1) rfl hcl hrs hrm
 

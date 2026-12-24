@@ -3,7 +3,9 @@
 """scripts/tracker/theorem-ast.py: the programs of the tracker's sample
 theorems, as Lean (docs/TRACKER.md, Theorems; issue #698).
 
-For each row of scripts/tracker/theorems.toml, the program is the unit
+For each row of scripts/tracker/theorems.toml, a general row
+(`kind = "general"`) as a sample row, in the case of a row of one unit
+(rows of several units below), the program is the unit
 lean-cc compiles for the tracker program's source with its build's
 defines (its bench/run.py workload, as collect.py builds it; or, for a
 classic of one source of this repository that is no workload, that
@@ -312,7 +314,7 @@ def record_of(lean_cc, args, src, cwd, d, xdg=None):
         transcript(p.stdout)
         raise RuntimeError("lean-cc exited 0 but wrote no object, or an empty one (its output is on stderr)")
     with open(rec, encoding="utf-8") as f:
-        r = json.load(f)
+        r = load_record(f)
     doc = r["unit"]["document"]
     if hashlib.sha256(doc.encode("utf-8")).hexdigest() != r["unit"]["sha256"]:
         raise RuntimeError("the record's unit document does not have the record's digest")
@@ -380,6 +382,15 @@ def elaborate(row, lean_cc):
     if from_cache:
         raise RuntimeError(f"{row['src']}: a source of this repository that includes a fetched record's file"
                            f" ({', '.join(from_cache)}) is not supported for a theorem's program yet")
+    # A file a __has_include, __has_include_next or __has_embed lookup
+    # found is held to the rule a read is: its existence alone can select
+    # the unit's declarations (#1482). An absent lookup is accepted
+    # (fetched_lookups).
+    probed_cache = fetched_lookups(r)
+    if probed_cache:
+        raise RuntimeError(f"{row['src']}: a source of this repository whose preprocessing's lookup finds a fetched"
+                           f" record's file ({', '.join(f'{f} by {op}' for op, f in probed_cache)}) is not supported"
+                           " for a theorem's program yet")
     headers = [(sha256_file(h), h) for h in sorted(system_files(r))]
     if sha256_file(os.path.join(REPO, row["src"])) != src_sha:
         raise RuntimeError(f"{row['src']} changed while lean-cc compiled it; run again")
@@ -408,6 +419,142 @@ def fetched_reads(r):
     if not (isinstance(reads, list) and all(isinstance(x, str) for x in reads)):
         raise RuntimeError("the record has no list of the files its preprocessing read (source.reads)")
     return sorted({x for x in reads if fetched(x)})
+
+
+def record_object(pairs):
+    """The JSON object of the member `pairs`, as json.load's
+    object_pairs_hook: RuntimeError if two members share a name, which
+    lean-cc's `--check-ast-record` refuses (`AstRecord.producerOf`) and
+    json.load alone resolves silently to the last."""
+    d = dict(pairs)
+    if len(d) != len(pairs):
+        raise RuntimeError("the record repeats a member name (an object with two members of one name)")
+    return d
+
+
+# The longest number, in digits, the frontend's JSON reader accepts
+# (LeanCFrontend.Json.Limits.maxNumberDigits; its exponent's too).
+JSON_NUMBER_DIGITS = 1000
+JSON_NUMBER = re.compile(r"(-?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?\Z")
+
+
+def record_number(t):
+    """The number JSON text `t` is, as lean-cc's reader takes it: the
+    frontend's `.num m e` (m the digits, e the exponent less the
+    fraction's length), so an integer when e is 0 (`1e0` and `1.0e1` as
+    `1` and `10`), which lean-cc's form checks compare equal to the
+    integer (`AstRecord.lookupsCanonical`), and otherwise a float, which
+    no member read as a natural number is. RuntimeError for a number
+    longer than the reader's limit, which lean-cc refuses."""
+    m = JSON_NUMBER.match(t)
+    if not m:
+        raise RuntimeError(f"the record has a number lean-cc does not read: {t[:40]}")
+    sign, whole, frac, exp = m.group(1), m.group(2), m.group(3) or "", m.group(4)
+    if len(whole) + len(frac) > JSON_NUMBER_DIGITS or (exp is not None and len(exp.lstrip("+-")) > JSON_NUMBER_DIGITS):
+        raise RuntimeError(f"the record has a number longer than lean-cc reads ({JSON_NUMBER_DIGITS} digits)")
+    e = (int(exp) if exp is not None else 0) - len(frac)
+    if e == 0:
+        v = int(whole + frac)
+        return -v if sign else v
+    return float(t)
+
+
+def record_constant(t):
+    """json.load's parse_constant: lean-cc's reader has no NaN or Infinity."""
+    raise RuntimeError(f"the record has a JSON value lean-cc does not read: {t}")
+
+
+def record_scalar_text(v):
+    """RuntimeError if a string of the JSON value `v` (a member name
+    included) is not Unicode scalar text: json.load accepts an escaped
+    lone surrogate (`\\udc80`), which lean-cc's reader refuses."""
+    stack = [v]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, dict):
+            stack.extend(x)
+            stack.extend(x.values())
+        elif isinstance(x, list):
+            stack.extend(x)
+        elif isinstance(x, str) and any(0xD800 <= ord(c) <= 0xDFFF for c in x):
+            raise RuntimeError("the record has a string with a lone surrogate, which lean-cc does not read")
+
+
+def load_record(f):
+    """The AST record JSON in the open file `f`, read as lean-cc's
+    `--check-ast-record` reads it where json.load would differ: a repeated
+    member name, a lone surrogate, NaN or Infinity, and a number past the
+    reader's digit limit refused; a number read as the frontend's
+    `.num` (record_number)."""
+    r = json.load(f, object_pairs_hook=record_object, parse_int=record_number, parse_float=record_number,
+                  parse_constant=record_constant)
+    record_scalar_text(r)
+    return r
+
+
+LOOKUP_KEYS = ["op", "name", "quoted", "dir", "start", "found"]
+LOOKUP_OPS = ("__has_include", "__has_include_next", "__has_embed")
+
+
+def lookup_text(x):
+    """The compact JSON text of the lookup `x`, as lean-cc writes an entry
+    of `source.lookups` (`AstRecord.lookupJson`, rendered by the frontend's
+    `Json.render`): no white space, non-ASCII characters unescaped, the
+    other escapes those json.dumps writes."""
+    return json.dumps(x, separators=(",", ":"), ensure_ascii=False)
+
+
+def lookups(r):
+    """The lookups of __has_include, __has_include_next and __has_embed the
+    record's preprocessing made (`source.lookups`, #1482), in the
+    canonical form `--check-ast-record` requires (docs/LVCC-COMPILE.md,
+    *The record*, `source`): each a dict of exactly LOOKUP_KEYS, in that
+    order, of their types (`dir` and `found` a string or None, `start` a
+    natural number), with one of LOOKUP_OPS; and each entry's compact JSON
+    text (lookup_text) above the one before, so the list is sorted and
+    names each lookup once. A found lookup's `found` is the path it found,
+    as lean-cc names a read: a relative one is from the recording
+    compile's working directory (the repository's root for a row of one
+    unit; the scratch directory with `repo` and `cache` in it for a row of
+    several); an absent one's is None, its `name` still recorded.
+    RuntimeError if the record has no such list, an entry is not one, or
+    the list is not in that order or repeats an entry."""
+    ls = (r.get("source") or {}).get("lookups")
+    if not isinstance(ls, list):
+        raise RuntimeError("the record has no list of its preprocessing's file lookups (__has_include,"
+                           " __has_include_next, __has_embed: source.lookups)")
+    prev = None
+    for x in ls:
+        if not (isinstance(x, dict) and list(x) == LOOKUP_KEYS and x["op"] in LOOKUP_OPS
+                and isinstance(x["name"], str) and isinstance(x["quoted"], bool)
+                and (x["dir"] is None or isinstance(x["dir"], str))
+                and isinstance(x["start"], int) and not isinstance(x["start"], bool) and x["start"] >= 0
+                and (x["found"] is None or isinstance(x["found"], str))):
+            raise RuntimeError(f"the record has a file lookup that is not one (source.lookups): {x!r}")
+        t = lookup_text(x)
+        if prev is not None and not t > prev:
+            raise RuntimeError(f"the record's file lookups (source.lookups) are not sorted by their JSON text, each"
+                               f" once: {t} after {prev}")
+        prev = t
+    return ls
+
+
+def fetched_lookups(r):
+    """The (operator, file) pairs of the record's __has_include,
+    __has_include_next and __has_embed lookups (`lookups`) that found a
+    fetched record's file, by the rule of a read (fetched_reads:
+    `fetched`). A unit whose declarations can depend on whether such a
+    file exists depends on third-party files, as one that reads it does,
+    so it is no committed module's either. The rule is conservative: a
+    __has_embed with a parameter it does not support answers 0 whether its
+    resource is found or not, and its hit is refused all the same (and an
+    operand of such a probe, a nested `limit(...)`, may itself read). An
+    absent lookup (found None) is accepted: the record keeps it, its name
+    included; on a host where the name is found instead, the module check
+    compiles that host's unit and fails if its post-intake document or
+    header list is not the module's. RuntimeError if the record has no
+    well-formed lookup list (lookups)."""
+    return sorted({(x["op"], x["found"]) for x in lookups(r) if x["found"] is not None and fetched(x["found"])})
 
 
 def cache_roots():
@@ -736,9 +883,19 @@ def spelled_under(x, root):
 
 def units_reads_ok(rec, r, d, system_dirs, frontend_root):
     """None if every file the record `r` says its preprocessing read
-    (source.reads, a name from the compile's directory `d`) is one a unit
-    of the row may depend on, by a spelling that is the same on every
-    host or the host's own system headers'; else why not.
+    (source.reads, a name from the compile's directory `d`), and every
+    file one of its __has_include, __has_include_next or __has_embed
+    lookups found (source.lookups, #1482: `lookups`), is one a unit of the
+    row may depend on, by a spelling that is the same on every host or the
+    host's own system headers'; else why not. A found file is held to a
+    read's rule, conservatively: its existence can select the unit's
+    declarations, though a __has_embed with a parameter it does not
+    support answers 0 whether or not its resource is found (and an operand
+    of it, a nested `limit(...)`, may itself read). An absent lookup is
+    accepted: the record keeps it, its name included, so this check sees
+    it; on a host where the name is found instead, the module check
+    compiles that host's units and fails if a post-intake document or the
+    header list is not the module's. The rule for a file:
     - A relative name must be `repo/...`, resolving (realpath) into this
       repository and to no fetched record's file, or, for a fetched
       record's row, `cache/...`, a file of the row's record (in_record).
@@ -752,46 +909,55 @@ def units_reads_ok(rec, r, d, system_dirs, frontend_root):
       its header directory, a child `include-...` of `frontend_root` (the
       replay's private cache of the frontend, `cfrontend` under the
       XDG_CACHE_HOME the compiles are given), spelled and resolving there.
-    So a unit reads no other record's file, no host file outside the
-    system directories (an absolute include of a local SDK's header, a
-    link pointing outside), and no file of its own by a host-specific
-    spelling. A record with no read list is refused (RuntimeError)."""
+    So a unit reads, or finds by a lookup, no other record's file, no host
+    file outside the system directories (an absolute include of a local
+    SDK's header, a link pointing outside), and no file of its own by a
+    host-specific spelling. A record with no read list, or no well-formed
+    lookup list (`lookups`: each entry canonical, the list sorted by the
+    entries' compact JSON text, each once), is refused (RuntimeError)."""
     reads = (r.get("source") or {}).get("reads")
     if not (isinstance(reads, list) and all(isinstance(x, str) for x in reads)):
         raise RuntimeError("the record has no list of the files its preprocessing read (source.reads)")
+    found = {(x["op"], x["found"]) for x in lookups(r) if x["found"] is not None}
     repo_real = os.path.realpath(REPO)
     caches = cache_roots()
     fe_real = os.path.realpath(frontend_root)
     repo_tops = {os.path.abspath(REPO), repo_real}
-    bad = set()
-    for x in reads:
+
+    def ok_file(x):
+        # Before any filesystem call, which raises on an embedded NUL.
+        if "\0" in x:
+            return False
         a = os.path.join(d, x)
         real = os.path.realpath(a)
         first = x.split("/", 1)[0]
-        if "\0" in x:
-            ok = False
-        elif os.path.isabs(x):
+        if os.path.isabs(x):
             fe = spelled_under(x, frontend_root)
             if fe is not None:
                 parts = fe.split("/")
-                ok = (len(parts) == 2 and parts[0].startswith("include-") and parts[1] in FRONTEND_HEADERS
-                      and real == os.path.join(fe_real, fe))
-            else:
-                ok = (any(spelled_under(x, s) is not None and under(real, os.path.realpath(s)) for s in system_dirs)
-                      and not under(real, repo_real) and not any(under(real, c) for c in caches) and not fetched(a)
-                      and not any(os.path.islink(n) and any(under(os.path.normpath(n), t) for t in repo_tops)
-                                  for n in bench_run().kernel_names(x)[0]))
-        elif first == "repo":
-            ok = under(real, repo_real) and not fetched(a)
-        elif first == "cache":
-            ok = rec["record"] != "repo" and in_record(rec["record"], a)
-        else:
-            ok = False
-        if not ok:
-            bad.add(x)
+                return (len(parts) == 2 and parts[0].startswith("include-") and parts[1] in FRONTEND_HEADERS
+                        and real == os.path.join(fe_real, fe))
+            return (any(spelled_under(x, s) is not None and under(real, os.path.realpath(s)) for s in system_dirs)
+                    and not under(real, repo_real) and not any(under(real, c) for c in caches) and not fetched(a)
+                    and not any(os.path.islink(n) and any(under(os.path.normpath(n), t) for t in repo_tops)
+                                for n in bench_run().kernel_names(x)[0]))
+        if first == "repo":
+            return under(real, repo_real) and not fetched(a)
+        if first == "cache":
+            return rec["record"] != "repo" and in_record(rec["record"], a)
+        return False
+    # The allowed inputs as the row has them: a row of this repository's
+    # files has no record, so no cache/... file is allowed.
+    allowed = ("files of this repository (repo/...) and the host's system headers" if rec["record"] == "repo" else
+               f"files of this repository (repo/...), of its row's record ({rec['record']}; cache/...) and the"
+               " host's system headers")
+    bad = {x for x in reads if not ok_file(x)}
     if bad:
-        return (f"a unit may read only files of this repository (repo/...), of its row's record"
-                f" ({rec['record']}; cache/...) and the host's system headers, not {', '.join(sorted(bad))}")
+        return f"a unit may read only {allowed}, not {', '.join(sorted(bad))}"
+    bad = {(op, x) for op, x in found if not ok_file(x)}
+    if bad:
+        return (f"a unit's __has_include, __has_include_next or __has_embed may find only {allowed}, not"
+                f" {', '.join(f'{x} (by {op})' for op, x in sorted(bad, key=lambda p: (p[1], p[0])))}")
     return None
 
 

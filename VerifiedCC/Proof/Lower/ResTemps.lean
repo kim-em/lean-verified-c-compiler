@@ -91,7 +91,7 @@ theorem lowI_writes {fl : Bool} {X : SCtx} {s : SlotId} {ty : QualType} {i n st 
     obtain ⟨h₁, w₁, -⟩ := lowR_temps hl
     obtain ⟨h₂, w₂⟩ := offR_writes ho
     refine ⟨by omega, sWrites_seqList (((w₁.mono (Nat.le_refl _) h₂).append (w₂.mono h₁ (Nat.le_refl _))).append
-      (WritesIn.instr fun x hx => by simp [Instr.dst] at hx))⟩
+      (WritesIn.instr fun x hx => by unfold initInstr at hx; split at hx <;> simp [Instr.dst] at hx))⟩
   | zero _ _ ho hz =>
     obtain ⟨h₁, w₁⟩ := offR_writes ho
     obtain ⟨h₂, w₂⟩ := zeroL_writes hz

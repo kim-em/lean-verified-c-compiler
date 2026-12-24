@@ -5683,6 +5683,33 @@ example values and test vectors, and the AST record's refusals (`Driver.AstRecor
 #guard Driver.AstRecord.readsJson (some ["z.h", "a.h", "z.h"]) ==
   LeanCFrontend.Json.arr #[.str "a.h", .str "z.h"]
 #guard Driver.AstRecord.readsCanonical ["a.h", "z.h"] && !Driver.AstRecord.readsCanonical ["a.h", "a.h"]
+-- `source.lookups` likewise (#1482): each lookup once, sorted by its
+-- JSON text, which the reader accepts (a `__has_embed` one too); it
+-- refuses a repeat, the reverse order and an entry of another operator.
+#guard
+  let a : Driver.FileLookup := { op := "__has_include", name := "a.h", quoted := true, dir := some "",
+                                       start := 0, found := some "a.h" }
+  let b : Driver.FileLookup := { op := "__has_include_next", name := "b.h", quoted := false, dir := none,
+                                       start := 2, found := none }
+  let w := Driver.AstRecord.lookupsJson (some [b, a, b])
+  let ja := Driver.AstRecord.lookupJson a
+  let jb := Driver.AstRecord.lookupJson b
+  w == .arr #[ja, jb] && Driver.AstRecord.lookupsCanonical [ja, jb] &&
+    !Driver.AstRecord.lookupsCanonical [jb, ja] && !Driver.AstRecord.lookupsCanonical [ja, ja] &&
+    Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "__has_embed" }] &&
+    !Driver.AstRecord.lookupsCanonical [Driver.AstRecord.lookupJson { a with op := "#embed" }] &&
+    Driver.AstRecord.lookupOf? jb == some b && Driver.AstRecord.lookupsJson none == .null
+-- The order is the entries' JSON text, not their fields': two lookups
+-- equal through `dir` with `start` 2 and 10 are written 10 first
+-- (`"start":10` sorts before `"start":2`), and the reader takes only that
+-- order.
+#guard
+  let c : Driver.FileLookup := { op := "__has_include_next", name := "c.h", quoted := false, dir := none,
+                                 start := 2, found := none }
+  let j2 := Driver.AstRecord.lookupJson c
+  let j10 := Driver.AstRecord.lookupJson { c with start := 10 }
+  Driver.AstRecord.lookupsJson (some [c, { c with start := 10 }]) == .arr #[j10, j2] &&
+    Driver.AstRecord.lookupsCanonical [j10, j2] && !Driver.AstRecord.lookupsCanonical [j2, j10]
 -- A repeated member, nested, is refused by `checkWith` before the format
 -- and producer are checked (the CLI reads the files first).
 #guard (match Driver.AstRecord.checkWith "{\"format\":\"vcc-ast-record\",\"version\":7,\"x\":{\"a\":1,\"a\":2}}" ByteArray.empty "" "" none with
@@ -5892,7 +5919,7 @@ def bitsEnumProg : Option LeanCFrontend.Ast.Program :=
 def recSource (cm : VerifiedAsm.CodeModel) (pie : Nat) (pic : Nat := 0) (lvl : VerifiedCC.Compile.OptLevel := .O0) :
     Option Driver.AstRecord.Source := do
   let p ← (VerifiedCC.IR.Lc.LowerTests.parse "int f(void) { return 0; }").toOption
-  let ik : Driver.Intake := ⟨p, ∅, p, none, none⟩
+  let ik : Driver.Intake := { elaborated := p, systemFiles := ∅, unit := p }
   let o : VerifiedCC.Compile.Opts := ⟨"t", VerifiedCC.C.Profile.base, cm, false, lvl, false, []⟩
   let cg : Driver.Codegen := { optLevel := lvl }
   -- The unit document is the unit's canonical encoding (`AstRecord.toJson` checks it).

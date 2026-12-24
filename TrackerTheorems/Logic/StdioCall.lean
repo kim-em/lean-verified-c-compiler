@@ -19,7 +19,7 @@ as one output call of its text (`Libc.OutResp`), which
 `printf_ok` reads `printf`'s count as non-negative, given the bound the
 caller takes from `PrintfOK`. While it waits the memory `M` is
 the one the call handed over, its definition bound and its view pushed
-(`Mem.bindExt`, `Mem.pushView`: neither changes what the environment
+(`Mem.recordExt`, `Mem.pushView`: neither changes what the environment
 reaches); the call resumes in `M.popView`.
 -/
 
@@ -27,14 +27,14 @@ namespace VerifiedCC.Logic
 
 open VerifiedCC.C VerifiedCC.Sem TrackerTheorems.Run LeanCFrontend LeanCFrontend.Ast
 
-theorem envClosed_handoff {m : Mem} {sym : String} {h : Nat} {t : FunType} {knr : Bool} (hcl : m.EnvClosed) :
-    ((m.bindExt sym h t knr).pushView).EnvClosed := hcl
+theorem envClosed_handoff {m : Mem} {sym : String} {h : Nat} {c : ExtCall} (hcl : m.EnvClosed) :
+    ((m.recordExt sym h c).pushView).EnvClosed := hcl
 
-theorem readsSettled_handoff {m : Mem} {sym : String} {h : Nat} {t : FunType} {knr : Bool} {R : Nat → Prop}
-    (hnf : ReadsSettled m R) : ReadsSettled ((m.bindExt sym h t knr).pushView) R := hnf
+theorem readsSettled_handoff {m : Mem} {sym : String} {h : Nat} {c : ExtCall} {R : Nat → Prop}
+    (hnf : ReadsSettled m R) : ReadsSettled ((m.recordExt sym h c).pushView) R := hnf
 
-@[simp] theorem lastView_handoff (m : Mem) (sym : String) (h : Nat) (t : FunType) (knr : Bool) :
-    ((m.bindExt sym h t knr).pushView).lastView = m.sharedView := rfl
+@[simp] theorem lastView_handoff (m : Mem) (sym : String) (h : Nat) (c : ExtCall) :
+    ((m.recordExt sym h c).pushView).lastView = m.sharedView := rfl
 
 /-- A return an output call's contract allows is of a 32-bit value. -/
 theorem OutResp.ret {R : Nat → Prop} {ok bad : BitVec 32 → Prop} {text : List (BitVec 8)} {hist : List Event}

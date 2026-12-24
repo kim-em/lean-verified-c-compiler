@@ -4795,16 +4795,14 @@ definition of a unit, an old-style body (the intake refuses a K&R
 definition whose merged type has a prototype, so the two agree on what
 it admits); for the environment's, `C.ExtCallOK` applies it when the
 contract gives the type and says the definition is old-style, and
-whenever the contract gives no type, whatever `knr` the first call
-recorded (docs/C-SEMANTICS.md c17-46). Each such parameter
+whenever the contract gives no type, whatever `knr` is
+(docs/C-SEMANTICS.md c17-46). Each such parameter
 is a pointer to an object type or to `void`, so the call's signature
 (`callType`, the arguments' types) is the definition's. An integer
 argument is refused (a completeness limit): for an old-style
 definition 6.5.2.2p6 also defines an `int` argument for an `unsigned
 int` parameter, and the reverse, at a value both represent, which the
-lowered signatures, which record signedness, would tell apart. Since
-#1404 a call with arguments that this admits is refused by
-`checkIndirectRigid` until the binding fix lifts that refusal. -/
+lowered signatures, which record signedness, would tell apart. -/
 def unprotoIndirectOk (fty : FunType) (args : Array Expr) : Bool :=
   !fty.variadic && fty.params.isEmpty && decide (args.size ≤ maxCallArgs) && args.all (fun a => unprotoPtrArg a.ty)
 
@@ -4877,7 +4875,7 @@ whose callee is not a named function (through a pointer to a function
 type without one, fn-ptr F3e) that `unprotoIndirectOk` does not take:
 the tracker credits it to function pointers. -/
 def unprotoIndirectMsg : String :=
-  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void: an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e); since #1404 a call with any argument through such a pointer is outside the slice too (docs/C-SEMANTICS.md c17-1356-1)"
+  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void: an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
 
 /-- The refusal of a call without a prototype through a pointer that
 `unprotoIndirectOk` takes but for its number of arguments: the bound on
@@ -4958,8 +4956,7 @@ the callee of a direct call (`compNode`): refused. Its type gives no
 parameter information (C17 6.7.6.3p14), and a call through the address
 may pass arguments (fn-ptr F3e admits `T (*)()`), which the image
 check's contract for the declaration (`ImageCheck.protosOf`, arity 0)
-and the binding of the environment's definition at a first call
-(`C.ExtDefAgrees`) do not follow: with only `void ping();` declared,
+does not follow: with only `void ping();` declared,
 `void (*gp)() = ping; gp(&x)` is defined for a foreign `void ping(int *)`.
 A completeness limit; declare a prototype to take the address. -/
 def unprotoDeclAddr (fs : Array FunctionDecl) (loc : SrcPos) (f : String) : Result :=
@@ -4975,80 +4972,6 @@ def unprotoDeclAddr (fs : Array FunctionDecl) (loc : SrcPos) (f : String) : Resu
 def fnAddrName? : Expr → Option String
   | .mk (.var (.global f none)) _ _ _ => some f
   | _ => none
-
-/-- **A rigid type** of a call through a pointer (#1404): no function
-type and no array type at any depth below it, through pointers and
-atomics, and no enumerated type (an enumerated type is compatible with
-its compatible integer type, C17 6.7.2.2p4, and two enumerated types of
-two units are compatible by 6.2.7p1 only when their members agree, so
-two calls naming different ones could both be compatible with a
-definition through its integer type; enumerated types are no type of
-the slice, `slice.type`, and are refused here too). A structure or union
-counts as rigid: its entries are compared across units, and twins are
-refused (`slice.fnptr-twin`, see `checkIndirectRigid`). A parameter of
-array or function type is adjusted to a pointer (C17 6.7.6.3p7-p8), and
-a result cannot have either type (6.7.6.3p1), so an array or function
-type there is below a pointer. -/
-def rigidTy : CType → Bool
-  | .void | .int _ | .float _ | .complex _ | .nullptr | .composite _ => true
-  | .enum _ => false
-  | .pointer (.mk t _ _) => rigidTy t
-  | .array .. | .function _ => false
-  | .atomic b _ _ => rigidTy b
-
-/-- The refusal of `checkIndirectRigid` for a call with arguments through
-a pointer to a function type without a prototype. -/
-def indirectArgsMsg : String :=
-  "a call with arguments through a pointer to a function type without a prototype is outside the slice: the call may reach a function the environment defines, and without a contract type the semantics fixes that function's type at its first call, which C17 6.5.2.2p6's exceptions let disagree with the definition, so a later call that C17 defines could be undefined (docs/C-SEMANTICS.md c17-1356-1, #1404); call the function directly by name, or convert the pointer before the call to a prototyped function type compatible with the function's definition (C17 6.3.2.3p8, 6.5.2.2p9) whose parameter and result types hold no function, array or enumerated type"
-
-/-- The refusal of `checkIndirectRigid` for a call through a pointer to a
-function type with a function, array or enumerated type inside its
-parameter or result types. -/
-def indirectTypeMsg : String :=
-  "a call through a pointer to a function type with a function type, an array type or an enumerated type inside its parameter or result types is outside the slice: the call may reach a function the environment defines, and without a contract type the semantics fixes that function's type at its first call, which may fix more than the definition has, so a later call that C17 defines could be undefined (docs/C-SEMANTICS.md c17-1356-1, #1404)"
-
-/-- **A call through a pointer to a function, its type rigid**
-(issue #1404; interim refusal, decision 72). Without a contract type,
-the first call of the environment's function `sym` fixes its definition
-`t` for the execution (`C.ExtDefOK`, `C.ExtDefAgrees`), checked against
-that call's type and the units' declarations only. Compatibility is not
-transitive across what C leaves open (6.7.6.3p15, 6.7.6.2p6), so `t` may
-fix more than the actual definition has, and a later call C17 defines
-then goes wrong (docs/C-SEMANTICS.md c17-1356-1). A direct call is
-through a declaration of `sym`, which `C.ExtDefOK` makes compatible
-with `t`, and its arguments are checked against `t` (`C.ExtTypeOK`), so
-the refusal is of the other calls, unless:
-
-* the call's type has a prototype, or it passes no argument (a call
-  without a prototype that passes arguments meets 6.5.2.2p6 by its
-  exceptions too, so `t` may take `void *` where the definition has
-  `char *`; with none, `C.ExtTypeOK`'s argument check leaves `t` no
-  parameter, as the definition must have none; `indirectArgsMsg`);
-* its result and parameter types are rigid (`rigidTy`): no function
-  type, array type or enumerated type at any depth, so the call's type
-  leaves no position open where a definition compatible with it could
-  differ from another such definition, but at a structure or union
-  (below). Take an earlier call and this one, both defined in C17 for
-  the same actual definition, so each call's type is compatible with it
-  (6.5.2.2p9). The binding `t` is compatible with the declarations of
-  `sym` and with the earlier call. With this call's type rigid, `t` and
-  the actual definition then agree with this call's type at every
-  position it fixes, so `t` is compatible with it (`indirectTypeMsg`).
-
-A structure or union is rigid by the refusal of twins
-(`slice.fnptr-twin`: `checkTwins` in a unit, the link check's
-`twinUnitsOK` across units): no admitted function type names an entry
-with an incompatible twin, so `t`'s entry, in its home's table, is
-compatible with the call's (docs/C-SEMANTICS.md, the home of an
-external definition). The calls with arguments without a prototype
-that `unprotoIndirectOk` refuses are left to it, so that the argument
-reason is not given twice; their result and parameter types are still
-checked here. -/
-def checkIndirectRigid (loc : SrcPos) (fty : FunType) (args : Array Expr) : Result :=
-  (if fty.prototyped || args.isEmpty || !unprotoIndirectOk fty args then ok
-   else reject "slice.call" loc indirectArgsMsg) ++
-  (if rigidTy fty.ret.ty && fty.params.all (fun q => rigidTy q.ty) then ok
-   else reject "slice.call" loc indirectTypeMsg)
 
 mutual
 /-- The composite-layout checks of an expression: its member accesses
@@ -5078,10 +5001,9 @@ def compNode (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDe
   | .assign a b => checkAggAssign cs es loc a ++ compExpr cs es fs a ++ compExpr cs es fs b
   | .cond c a b => compExpr cs es fs c ++ compExpr cs es fs a ++ compExpr cs es fs b
   -- A direct call's callee is a decay of the named function, not its
-  -- address taken (`unprotoDeclAddr`); any other call's type must be
-  -- rigid (`checkIndirectRigid`, #1404).
+  -- address taken (`unprotoDeclAddr`).
   | .call fn args fty _ => checkUnprotoCall fs loc fn fty args ++
-      (if calleeDirect fn then ok else checkIndirectRigid loc fty args ++ compExpr cs es fs fn) ++ compArgs cs es fs args
+      (if calleeDirect fn then ok else compExpr cs es fs fn) ++ compArgs cs es fs args
   | .builtin _ args _ _ => compArgs cs es fs args
   -- The VLA nodes (refused by `checkExpr`, `slice.vla`): their operands,
   -- a bound, a canonical size, a stride, which only they may reach.
@@ -6572,7 +6494,8 @@ left out too. GNU layout
 attributes (`packed`, `aligned`) can change the offsets, and a bit-field's
 storage unit, between two entries a single type of a third unit is
 compatible with (an environment's definition, which has no table, may be
-such a unit: #1404, docs/C-SEMANTICS.md c17-1356-1). An incomplete entry
+such a unit: #1404, docs/C-SEMANTICS.md, the home of an external
+definition). An incomplete entry
 matches without sharing them. -/
 def compKeys (d : Composite) : List (Option String × Option Nat) :=
   d.members.toList.map fun m => (m.name, m.bitField.map (·.width))

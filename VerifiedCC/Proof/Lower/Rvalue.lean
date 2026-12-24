@@ -74,6 +74,14 @@ theorem succ_storeIAt {t : Sty} (T : Target) (es : Array LeanCFrontend.Ast.EnumI
   · simp only [hv hq, Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
     exact succ_emitI _
 
+theorem succ_initI {t : Sty} (T : Target) (es : Array LeanCFrontend.Ast.EnumInfo) (a : Expr .ptr) (v : Expr t) (al : Nat) {q : QualType}
+    (hv : q.quals.volatile = true → volOk t (readKind T es q) = true) : Succ (initI T es a v al q) (fun _ => True) := by
+  unfold initI initInstr
+  cases hq : q.quals.volatile
+  · simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte]; exact succ_emitI _
+  · simp only [hv hq, Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    exact succ_emitI _
+
 theorem volOk_of {t : Sty} {k : LoadKind} (ht : ∀ f, t ≠ .flt f) (hk : k ≠ .fnPtr) : volOk t k = true := by
   unfold volOk; split
   · exact absurd rfl (ht _)

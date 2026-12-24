@@ -571,8 +571,8 @@ theorem vaInstall_ext {d} (R O : Nat) (lay : List C.VaSlot) :
 
 /-- **The memory of a variadic entry, up to the environment's
 definitions**: C's areas and layout after its binding (on `Lc`'s memory
-with C's `extDefs`) are `Lc`'s (`IR.vaAlloc`). -/
-theorem memEq_vaEntry (m : C.Mem) (e : String → Option (Nat × Ast.FunType × Bool)) (osz : Nat) (lay : List C.VaSlot) :
+with C's `extCalls`) are `Lc`'s (`IR.vaAlloc`). -/
+theorem memEq_vaEntry (m : C.Mem) (e : String → Option (Nat × List C.ExtCall)) (osz : Nat) (lay : List C.VaSlot) :
     C.Mem.MemEq ((((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped
         (.object true) .unit false).1.vaInstall ((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).2
         (((m.withExt e).alloc C.vaRegSaveSize 16 .untyped (.object true) .unit false).1.alloc (max osz 1) 16 .untyped

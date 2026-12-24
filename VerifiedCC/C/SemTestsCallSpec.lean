@@ -2034,12 +2034,12 @@ at 68 or at 324, whose low byte is 68 too. -/
 def oBlk : Block := blk0 fxChar 1 1 (.object true) .unit none false
 def oBuf : Block :=
   { SemTestsCallInVis.bufBlk with contents := fun j => if j % 2 = 0 ∧ j < 16 then .frag (.blk 2 0 .whole) (j / 2) else .int 0 }
-def oMemOf (o : Block) (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) : Mem :=
+def oMemOf (o : Block) (cs : List PlaceCon) (e : String → Option (Nat × List ExtCall)) : Mem :=
   { blocks := fun b => if b = 0 then some (blk0 .untyped 1 1 (.function (some 0) "p") .unit (some 64) true)
       else if b = 1 then some oBuf else if b = 2 then some o else none,
-    next := 3, clock := 1, retMasks := [], handoffViews := [], constraints := cs, extDefs := e, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
+    next := 3, clock := 1, retMasks := [], handoffViews := [], constraints := cs, extCalls := e, ambRep := id, vaSlots := fun _ _ => none, vaLive := fun _ _ => false }
 /-- After the read revealed `o` at `a`, exposed and shared it. -/
-def oAt (cs : List PlaceCon) (e : String → Option (Nat × LeanCFrontend.Ast.FunType × Bool)) (a : Nat) : Mem :=
+def oAt (cs : List PlaceCon) (e : String → Option (Nat × List ExtCall)) (a : Nat) : Mem :=
   oMemOf { oBlk with addr := some a, exposed := true, shared := true } cs e
 /-- A placement of `oMemOf` with `o` at `a` and block 3 at 68. -/
 def oPl (a : Nat) : BlockId → Nat := fun b => if b = 0 then 64 else if b = 1 then 128 else if b = 2 then a else 68

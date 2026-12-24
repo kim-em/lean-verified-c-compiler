@@ -130,7 +130,7 @@ theorem pu_entry_blocks_ne (v : Int) {b : BlockId} (hb : b ≠ m.next) : (puEntr
 theorem pu_entry_next (v : Int) : (puEntry L u m v).next = m.next + 1 := by
   simp [puEntry, storeMem_next]
 
-theorem pu_entry_extDefs (v : Int) : (puEntry L u m v).extDefs = m.extDefs := by
+theorem pu_entry_extCalls (v : Int) : (puEntry L u m v).extCalls = m.extCalls := by
   simp only [puEntry, storeMem]; split <;> rfl
 
 theorem pu_entry_block (v : Int) : ∃ blk, (puEntry L u m v).blocks m.next = some blk ∧ blk.alive = true := by
