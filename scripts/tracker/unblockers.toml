@@ -1083,6 +1083,14 @@ code = "slice.init"
 type = "\\benumerated type\\b|\\benum (?:[^\\W\\d]|\\$)[\\w$]*"
 unblocker = "enums-abi"
 
+# A string initialiser of an object holding an array of an enumerated
+# type (Slice.checkGlobalEnumStr): its first quoted type is the
+# object's, a structure or union one, so the type rule above misses it.
+[[rule]]
+code = "slice.init"
+match = "\\bwhich holds an array of an enumerated type\\b"
+unblocker = "enums-abi"
+
 # A volatile or atomic subobject before the floating rule ('pointer to
 # const volatile double' is volatile's alone, #1034).
 [[rule]]
