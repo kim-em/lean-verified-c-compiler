@@ -17,8 +17,9 @@ leaving the others as they are. Units so related (`SelRel`) are a `Mix`
 marking of model-only failures (`correct_sel`, from `Ssa.correct_mixOpt`),
 the form a pass's contract asks (`Opt.Pass.Correct.correct`). The output
 keeps `Pre` (`pre_ssaSel`) and every function's header (`header_swF`),
-and is in SSA form of its non-floating temporaries where the functions
-left as they are already were (`ssaInt_ssaSel`).
+and, for a well-formed unit with distinct block parameters, is in SSA
+form of its non-floating temporaries where the functions left as they
+are already were (`ssaInt_ssaSel`).
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -176,7 +177,8 @@ theorem pre_ssaSel {g : Cfg.Unit} (q : Func → Bool) (h : Pre g) : Pre (ssaSel 
   · exact funcDisc_func (h.ok f hf') (h.slots f hf')
 
 /-- **Selected construction's output is in SSA form of its non-floating
-temporaries** where the functions it leaves as they are already are. -/
+temporaries**, for a well-formed unit with distinct block parameters,
+where the functions it leaves as they are already are. -/
 theorem ssaInt_ssaSel {g : Cfg.Unit} {q : Func → Bool} (hok : Cfg.Ok g)
     (hnd : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup)
     (hkeep : ∀ f ∈ g.funcs, q f = false → Cfg.SsaIntF f) : Cfg.SsaInt (ssaSel q g) := by

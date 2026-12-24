@@ -83,25 +83,6 @@ theorem sr_start (hG : Good) {fn : Func} (hok : ok fn = true) {eb eb' : Block} (
   · exact ⟨0, .run h hs⟩
   · exact ⟨1, .start h hs⟩
 
-/-- A fresh activation of a function of the output units and one of
-the input's, as related states: constructed (`sr_start`) or left as it
-is (`SR.runId`). -/
-theorem sr_callee (hG : Good) (hall : AllOk En gs) {u : Nat} {sym : String} {fn : Func}
-    (hfn : funcIn gs u sym = some fn) {eb' : Block}
-    (heb' : (swF (En u fn) fn).block (swF (En u fn) fn).entry = some eb') (σ : SlotId → Option C.BlockId)
-    (bs : List C.BlockId) (vs : List C.Val) {va : Option C.VaFrame} {stk' stk : List Frame} (hs : StkRel stk' stk)
-    (m : C.Mem) :
-    ∃ eb, fn.block fn.entry = some eb ∧ ∃ j,
-      SR j (.run eb'.body eb'.term { Act.start u (swF (En u fn) fn) σ bs vs with va } stk' m)
-        (.run eb.body eb.term { Act.start u fn σ bs vs with va } stk m) := by
-  cases hE : En u fn with
-  | false => simp only [hE, swF_false] at heb' ⊢; exact ⟨eb', heb', 0, .runId hs⟩
-  | true =>
-    simp only [hE, swF_true] at heb' ⊢
-    have hok := hall _ _ _ hfn hE
-    obtain ⟨eb, heb⟩ := entry_of_ok hok
-    exact ⟨eb, heb, sr_start hG hok heb heb' u σ bs vs hs m⟩
-
 /-- The entry block of a function of the output units, given the input's. -/
 theorem entry_swF (hall : AllOk En gs) {u : Nat} {sym : String} {fn : Func} (hfn : funcIn gs u sym = some fn)
     {eb : Block} (heb : fn.block fn.entry = some eb) :
@@ -109,8 +90,6 @@ theorem entry_swF (hall : AllOk En gs) {u : Nat} {sym : String} {fn : Func} (hfn
   cases hE : En u fn with
   | false => exact ⟨eb, heb⟩
   | true => exact entry'_of_ok (hall _ _ _ hfn hE)
-
-theorem swF_sig (p : Bool) (f : Func) : (swF p f).sig = f.sig := by cases p <;> rfl
 
 /-- **A call of the output units is one of the inputs'**, for callers
 that evaluate the callee and the arguments alike and are suspended as

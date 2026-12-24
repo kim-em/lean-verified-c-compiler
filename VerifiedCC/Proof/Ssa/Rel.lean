@@ -20,9 +20,10 @@ with the same temporaries (`Cfg.Temps.start`: every temporary
 indeterminate but a temp entry parameter, which is its own version 0,
 `Consistent.eenv`).
 
-The construction may be applied to some functions only (`Mix`: the
-output units' functions are `Ssa.func f` where `En u f`, and `f` itself
-elsewhere, as a pass applies it to the functions it changes). An
+The construction may be applied to some functions only (`Mix`: every
+function the output units' lookup finds, `funcIn`, is `Ssa.func f` where
+`En u f` for the input's `f`, and `f` itself elsewhere, as a pass applies
+it to the functions it changes). An
 activation of a function left as it is runs the same code with the same
 temporaries on both sides (`SR.runId`, `FrRel.internalId`,
 `FrRel.pendingId`).

@@ -479,7 +479,7 @@ What is proved (PR 5, `Proof/Ssa/Correct.lean`; section 3.4) is its
 instance for the construction's own output: `Ssa.correct` gives this
 refinement with `gs' = gs.map ssa`, for `gs` with `Cfg.Ok` and distinct
 block parameters, from `correct_gen` and the consistency of every
-certificate the construction uses (`good`). It is proved from a `BSim` (`Proof.Ssa.bsim`) with the relation: equal memories, equal environment state
+certificate the construction uses (`good`). It is proved from a backward simulation (`Proof.Ssa.bsim`, an `Opt.MxBSim` since section 3.6) with the relation: equal memories, equal environment state
 and logs; activations equal except for temporaries and code; at a point
 of block `l` with current environment `σ`, **`σ` is the certified
 renaming replayed to that point**: `envIn l` updated, as C2 rewrites,
@@ -800,12 +800,14 @@ pass that sets `needsSsa` may assume it of each unit it transforms
 A pass whose rewriting breaks SSA form, slot promotion's (docs/design/OPT.md,
 section 8), rebuilds it for the functions it rewrote and leaves the
 others as they are: `Compile.ssaSel q g` constructs the functions of
-`g` that `q` selects. Nothing calls it yet; slot promotion (M3-c) will.
+`g` that `q` selects. No pass calls it yet; slot promotion (M3-c) will.
 
 * **The relation, generalised** (`Proof/Ssa/Rel.lean`). The output units
   are a `Mix En gs gs'`: the same symbols and declarations, and every
-  function the lookup `funcIn gs' u sym` finds is `Ssa.func fn` where
-  `En u fn` holds and `fn` itself elsewhere (`swF`). An activation of a
+  function the lookup `funcIn gs' u sym` finds is `Ssa.func fn`, for the
+  function `fn` the input's lookup finds, where `En u fn` holds, and `fn`
+  itself elsewhere (`swF`). `Mix` constrains lookups only; `SelRel`
+  below maps every function. An activation of a
   function left as it is runs the same code with the same temporaries
   on both sides (`SR.runId`), and its suspended frames are equal
   (`FrRel.internalId`, `FrRel.pendingId`); the mode is the constructor
@@ -814,10 +816,12 @@ others as they are: `Compile.ssaSel q g` constructs the functions of
 * **The steps** (`Proof/Ssa/Ident.lean`). The output resolves every
   symbol as the input does (`Mix.resolve`), so an activation left as it
   is steps as the input's (`step_backId`, `step_fwdId`, through
-  `ctx_mix`, `retVal_mix` and `take_mix`). Every call, from either kind
-  of activation and from the environment, starts the callee in the mode
-  `En` gives it (`callStep_gen`, `callStep_genFwd`, `sr_callee`), and a
-  return resumes a suspended frame of either kind (`resume_internal`).
+  `ctx_mix`, `retVal_mix` and `take_mix`). An internal call, from either
+  kind of activation, starts the callee in the mode `En` gives it
+  (`callStep_gen`, `callStep_genFwd`), and so does a callback from the
+  environment (the `callIn` cases of `step_back` and `step_fwd`); an
+  external call suspends the caller in its own mode. A return resumes a
+  suspended frame of either kind.
   The constructed activations' steps are 3.3's, with `gs'` for
   `gs.map ssa` (`step_back`, `step_fwd`).
 * **The theorems.** `Ssa.bsim` is now an `Opt.MxBSim`: the output
@@ -826,19 +830,21 @@ others as they are: `Compile.ssaSel q g` constructs the functions of
   form a pass's contract asks (`Opt.Pass.Correct.correct`), and
   `correct_mix` gives `Sem.Refines`; `correct_gen` and `correct` are
   the case `mix_ssa` (every function constructed), with their
-  statements unchanged. `freshAllocs_mix` carries the bridge's fresh
+  statements and binders unchanged. `freshAllocs_mix` carries the bridge's fresh
   allocations.
 * **For passes** (`Proof/Opt/SsaSel.lean`). Units each of which is its
   counterpart through `ssaSel` (`SelRel`) are a `Mix` (`mix_sel`), so
   they refine with no escape for well-formed units with distinct block
   parameters (`correct_sel`). The output keeps `Pre` (`pre_ssaSel`) and
-  every header (`header_swF`), and is in SSA form of its non-floating
-  temporaries where the functions left as they are already were
-  (`ssaInt_ssaSel`).
+  every header (`header_swF`), and, for a well-formed unit with distinct
+  block parameters, is in SSA form of its non-floating temporaries where
+  the functions left as they are already were (`ssaInt_ssaSel`).
 * **Tests** (`SsaTests`, *Construction of selected functions*):
   `twoLoops`, two copies of `loop`, which is not in SSA form: selecting
-  one constructs it and leaves the other exactly as it was; selecting
-  none or every function gives the unit or `ssa`.
+  one constructs it and leaves the other as it was; selecting none or
+  every function gives the unit's functions or `ssa`'s, and every
+  selection keeps the unit's other fields (compared by their printed
+  forms, with the lengths, and by `Ssa.check`).
 
 ## 4. Destruction
 

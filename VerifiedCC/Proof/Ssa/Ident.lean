@@ -14,7 +14,7 @@ runs the same code with the same temporaries on both sides
 (`Mix.resolve`), so its instructions, edges and returns step alike
 (`step_backId`, `step_fwdId`); calls start related activations
 (`callStep_backId`), and a return resumes a suspended activation of
-either kind (`resume_internal`).
+either kind (`SuspAt.resume` or `SR.runId`).
 -/
 
 namespace VerifiedCC.Proof.Ssa
@@ -31,17 +31,6 @@ theorem retVal_mix (hK : Mix En gs gs') : retVal instrSem gs' = retVal instrSem 
 
 theorem take_mix (hK : Mix En gs gs') : Take instrSem gs' = Take instrSem gs := by
   funext a e blk a₁; simp [Take, ctx_mix hK]
-
-/-- **A return resumes a suspended activation of either kind.** -/
-theorem resume_internal (hG : Good) {dst' dst : Option ATemp} {body' body : List Inst} {term' term : Term}
-    {a' a : Act} (hf : FrRel (.internal dst' body' term' a') (.internal dst body term a)) (v : C.Val)
-    {s' s : List Frame} (hs : StkRel s' s) (m : C.Mem) :
-    SR 0 (.run body' term' (a'.setDst dst' v) s' m) (.run body term (a.setDst dst v) s m) := by
-  cases hf with
-  | internal hsu =>
-    obtain ⟨_, _, _, hsu⟩ := hsu
-    exact .run ⟨_, _, _, hsu.resume hG v⟩ hs
-  | internalId => exact .runId hs
 
 /-- **Every step of an activation left as it is is matched** by the
 same step of the input. -/
@@ -81,7 +70,9 @@ theorem step_backId (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {body 
     cases hs with
     | cons hf hs' =>
       cases hf with
-      | internal hsu => exact ⟨_, 0, .retInternal hv hind, resume_internal hG (.internal hsu) _ hs' _⟩
+      | internal hsu =>
+        obtain ⟨_, _, _, hsu⟩ := hsu
+        exact ⟨_, 0, .retInternal hv hind, .run ⟨_, _, _, hsu.resume hG _⟩ hs'⟩
       | internalId => exact ⟨_, 0, .retInternal hv hind, .runId hs'⟩
   | retIndetUB hv hind =>
     rw [retVal_mix hK] at hv

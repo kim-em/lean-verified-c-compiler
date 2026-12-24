@@ -16,8 +16,8 @@ the constructed units refine the originals, by a backward simulation
 with the same label (`step_back`), except an added entry's jump, which
 decreases the index; and the constructed units step wherever the
 originals do (`step_fwd`), or are at an added entry's jump, which always
-steps. `Ssa.correct` (`Proof/Ssa/Construct.lean`) discharges both
-premises.
+steps. `Ssa.correct`, below, discharges both (consistency from
+`Proof/Ssa/Construct.lean`).
 -/
 
 namespace VerifiedCC.Proof.Ssa
@@ -116,13 +116,14 @@ theorem correct_mix (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) (m₀ 
     Refines (Cfg.lts gs' E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, []) :=
   (bsim E hK hG hall).refines (i := 0) ⟨.wait .nil, rfl⟩
 
+end
+
 /-- **Construction refines**, given constructible functions with
 consistent certificates. -/
-theorem correct_gen (hG : Good) (hall : AllOk (fun _ _ => true) gs) (m₀ : C.Mem) :
+theorem correct_gen (gs : List Cfg.Unit) (E : C.EnvSpec) (hG : Good)
+    (hall : ∀ u sym fn, funcIn gs u sym = some fn → ok fn = true) (m₀ : C.Mem) :
     Refines (Cfg.lts (gs.map ssa) E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, []) :=
-  correct_mix E (mix_ssa gs) hG hall m₀
-
-end
+  correct_mix E (mix_ssa gs) hG (fun u sym fn h _ => hall u sym fn h) m₀
 
 /-- **Every certificate the construction uses is consistent.** -/
 theorem good : Good := by
@@ -156,6 +157,6 @@ refine the originals from every startup memory. -/
 theorem correct (gs : List Cfg.Unit) (E : C.EnvSpec) (hok : ∀ g ∈ gs, Cfg.Ok g)
     (hnd : ∀ g ∈ gs, ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup) (m₀ : C.Mem) :
     Refines (Cfg.lts (gs.map ssa) E) (.wait [] m₀, []) (Cfg.lts gs E) (.wait [] m₀, []) :=
-  correct_gen E good (allOk hok hnd) m₀
+  correct_gen gs E good (fun u sym fn h => allOk (En := fun _ _ => true) hok hnd u sym fn h rfl) m₀
 
 end VerifiedCC.Proof.Ssa
