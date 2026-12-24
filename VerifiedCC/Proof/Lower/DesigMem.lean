@@ -18,11 +18,13 @@ operation by operation, to the redex steps (`TyKeep.red`, `TyKeep.rstar`).
 An allocation adds a block. For it, `TyGrow` (every block of `m` is one
 of `m'`, of its declared type and size; the allocated identifier is
 fresh by `MInv`) and `NVBack` (every block of `m'` with a volatile bit is
-one of `m`, of its declared type and size) carry D1 (`VolDeclOK.back`)
-and a block's lack of volatile bits (`LocalNoVol.back`): the
+one of `m`, of its declared type and size, or a new block of an
+automatic volatile object, `AutoVolBlk`) carry D1 (`VolDeclOK.back`)
+and the volatile blocks' types (`VolSyms.back`): the
 environment's operations allocate blocks of no declared type
-(`envOps_grow`), and the objects of a definition have none
-(`allocLocals_grow`, `bindParams_grow`, `enter_grow`, given `TyNoVol`).
+(`envOps_grow`), and the objects of a definition have none or are
+automatic volatile objects (`allocLocals_grow`, `bindParams_grow`,
+`enter_grow`, given `TyNoVol` or `AutoVolTy`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -462,11 +464,23 @@ theorem volatileAt_congr {blk blk' : C.Block} (h : tySize blk' = tySize blk) (j 
 def TyGrow (m m' : C.Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ tySize blk' = tySize blk
 
-/-- Every block of `m'` has no volatile bit or is one of `m`, of its
-declared type and size. -/
+/-- **A block of an automatic volatile object** (c-2a-iii-2d-2b): of a
+declared type that is an automatic volatile object (`AutoVolTy`), whose
+size (`ObjType.size`) covers the block. -/
+def AutoVolBlk (blk : C.Block) : Prop :=
+  ∃ O, blk.ty = .declared O ∧ AutoVolTy O.type ∧ ∃ n, O.size O.type.ty = some n ∧ blk.size ≤ n
+
+theorem AutoVolBlk.congr {blk blk' : C.Block} (h : AutoVolBlk blk) (he : tySize blk' = tySize blk) : AutoVolBlk blk' := by
+  obtain ⟨O, hO, hA, n, hn, hle⟩ := h
+  simp only [tySize, Prod.mk.injEq] at he
+  exact ⟨O, he.1.trans hO, hA, n, hn, he.2.1 ▸ hle⟩
+
+/-- Every block of `m'` has no volatile bit, is one of `m`, of its
+declared type and size, or is a new block of an automatic volatile
+object (`AutoVolBlk`, c-2a-iii-2d-2b). -/
 def NVBack (m m' : C.Mem) : Prop :=
   ∀ b blk', m'.blocks b = some blk' → (∀ j k, ¬ blk'.VolatileAt j k) ∨
-    ∃ blk, m.blocks b = some blk ∧ tySize blk' = tySize blk
+    (∃ blk, m.blocks b = some blk ∧ tySize blk' = tySize blk) ∨ (m.blocks b = none ∧ AutoVolBlk blk')
 
 theorem TyGrow.refl (m : C.Mem) : TyGrow m m := fun _ blk h => ⟨blk, h, rfl⟩
 
@@ -475,14 +489,29 @@ theorem TyGrow.trans {m₁ m₂ m₃ : C.Mem} (h₁ : TyGrow m₁ m₂) (h₂ : 
   obtain ⟨blk₃, hb₃, he₃⟩ := h₂ b blk₂ hb₂
   exact ⟨blk₃, hb₃, he₃.trans he₂⟩
 
-theorem NVBack.refl (m : C.Mem) : NVBack m m := fun _ blk h => .inr ⟨blk, h, rfl⟩
+theorem NVBack.refl (m : C.Mem) : NVBack m m := fun _ blk h => .inr (.inl ⟨blk, h, rfl⟩)
 
-theorem NVBack.trans {m₁ m₂ m₃ : C.Mem} (h₁ : NVBack m₁ m₂) (h₂ : NVBack m₂ m₃) : NVBack m₁ m₃ := fun b blk h => by
-  rcases h₂ b blk h with h | ⟨blk₂, hb₂, he₂⟩
+/-- `NVBack` composes along a memory that keeps its blocks (`TyGrow`):
+a block new in the middle memory is new in the first. -/
+theorem NVBack.trans {m₁ m₂ m₃ : C.Mem} (h₁ : NVBack m₁ m₂) (g₁ : TyGrow m₁ m₂) (h₂ : NVBack m₂ m₃) :
+    NVBack m₁ m₃ := fun b blk h => by
+  rcases h₂ b blk h with h | ⟨blk₂, hb₂, he₂⟩ | ⟨hn₂, hA⟩
   · exact .inl h
-  · rcases h₁ b blk₂ hb₂ with h' | ⟨blk₁, hb₁, he₁⟩
+  · rcases h₁ b blk₂ hb₂ with h' | ⟨blk₁, hb₁, he₁⟩ | ⟨hn₁, hA⟩
     · exact .inl fun j k hv => h' j k ((volatileAt_congr he₂ j k).1 hv)
-    · exact .inr ⟨blk₁, hb₁, he₂.trans he₁⟩
+    · exact .inr (.inl ⟨blk₁, hb₁, he₂.trans he₁⟩)
+    · exact .inr (.inr ⟨hn₁, hA.congr he₂⟩)
+  · refine .inr (.inr ⟨?_, hA⟩)
+    cases hb₁ : m₁.blocks b with
+    | none => rfl
+    | some blk₁ =>
+      obtain ⟨blk₂, hb₂, -⟩ := g₁ b blk₁ hb₁
+      rw [hn₂] at hb₂; cases hb₂
+
+/-- `TyGrow` and `NVBack` together compose. -/
+theorem TyGrow.trans_nv {m₁ m₂ m₃ : C.Mem} (h : TyGrow m₁ m₂ ∧ NVBack m₁ m₂) (h' : TyGrow m₂ m₃ ∧ NVBack m₂ m₃) :
+    TyGrow m₁ m₃ ∧ NVBack m₁ m₃ :=
+  ⟨h.1.trans h'.1, h.2.trans h.1 h'.2⟩
 
 theorem TyKeep.grow {m m' : C.Mem} (h : TyKeep m m') : TyGrow m m' := fun _ _ hb => by
   obtain ⟨blk', hb', hk⟩ := h.fwd_tySize hb
@@ -490,27 +519,26 @@ theorem TyKeep.grow {m m' : C.Mem} (h : TyKeep m m') : TyGrow m m' := fun _ _ hb
 
 theorem TyKeep.nvBack {m m' : C.Mem} (h : TyKeep m m') : NVBack m m' := fun _ _ hb => by
   obtain ⟨blk, hb₀, hk⟩ := h.blk_tySize hb
-  exact .inr ⟨blk, hb₀, hk⟩
+  exact .inr (.inl ⟨blk, hb₀, hk⟩)
 
-/-- D1 carries back. -/
+/-- D1 carries back: a new block of an automatic volatile object has a
+declared type with a volatile part. -/
 theorem VolDeclOK.back {m m' : C.Mem} (h : VolDeclOK m) (hk : NVBack m m') : VolDeclOK m' := by
   intro b blk' O hb ht
-  rcases hk b blk' hb with h₁ | ⟨blk, hb₀, he⟩
+  rcases hk b blk' hb with h₁ | ⟨blk, hb₀, he⟩ | ⟨-, O', hO', hA, -⟩
   · exact .inl h₁
   · have hty : blk.ty = .declared O := by simp only [tySize, Prod.mk.injEq] at he; rw [← he.1, ht]
     rcases h b blk O hb₀ hty with h₁ | h₁
     · exact .inl fun j k hv => h₁ j k ((volatileAt_congr he j k).1 hv)
     · exact .inr h₁
+  · rw [ht] at hO'; cases hO'; exact .inr hA.hasVolatile
 
-/-- A block with no volatile bit keeps none. -/
-theorem LocalNoVol.back {m m' : C.Mem} {b : C.BlockId} (h : LocalNoVol m b) (hk : NVBack m m') : LocalNoVol m' b := by
-  intro blk' hb j k hv
-  rcases hk b blk' hb with h₁ | ⟨blk, hb₀, he⟩
-  · exact h₁ j k hv
-  · exact h blk hb₀ j k ((volatileAt_congr he j k).1 hv)
-
-theorem LocalNoVolAt.back {m m' : C.Mem} {bs : List C.BlockId} (h : LocalNoVolAt m bs) (hk : NVBack m m') :
-    LocalNoVolAt m' bs := fun b hb => (h b hb).back hk
+/-- A block with no volatile bit keeps none along a memory that keeps
+its blocks' types and sizes. -/
+theorem LocalNoVol.keep {m m' : C.Mem} {b : C.BlockId} (h : LocalNoVol m b) (hk : TyKeep m m') : LocalNoVol m' b := by
+  intro blk' hb' j k hv
+  obtain ⟨blk, hb, he⟩ := hk.blk_tySize hb'
+  exact h blk hb j k ((volatileAt_congr he j k).1 hv)
 
 theorem tyGrow_alloc {m : C.Mem} (hw : MInv m) (n al : Nat) (t : C.DeclTy) (k : C.BlockKind) (o : C.Owner) (rl : Bool) :
     TyGrow m (m.alloc n al t k o rl).1 := fun b blk hb =>
@@ -522,14 +550,20 @@ theorem nvBack_alloc (m : C.Mem) {n al : Nat} {t : C.DeclTy} (k : C.BlockKind) (
   rw [alloc_blocks] at hb
   split at hb
   · cases hb; exact .inl (IR.NoVolTy.block (by simpa [newBlock] using hv))
-  · exact .inr ⟨blk, hb, rfl⟩
+  · exact .inr (.inl ⟨blk, hb, rfl⟩)
 
-/-- The allocated block has no volatile bit. -/
-theorem localNoVol_alloc (m : C.Mem) {n al : Nat} {t : C.DeclTy} (k : C.BlockKind) (o : C.Owner) (rl : Bool)
-    (hv : IR.NoVolTy t) : LocalNoVol (m.alloc n al t k o rl).1 (m.alloc n al t k o rl).2 := by
-  intro blk hb
-  rw [alloc_snd, alloc_new] at hb; cases hb
-  exact IR.NoVolTy.block (by simpa [newBlock] using hv)
+/-- **Allocating an automatic volatile object** adds a new block of one
+(`AutoVolBlk`). -/
+theorem nvBack_alloc_auto {m : C.Mem} (hw : MInv m) {n al : Nat} {O : C.ObjType} (k : C.BlockKind) (o : C.Owner)
+    (rl : Bool) (hA : AutoVolTy O.type) (hn : objSize O.target O.comps O.enums O.type.ty = some n) :
+    NVBack m (m.alloc n al (.declared O) k o rl).1 := by
+  intro b blk hb
+  rw [alloc_blocks] at hb
+  split at hb
+  · rename_i he; subst he; cases hb
+    refine .inr (.inr ⟨hw.bounded _ (Nat.le_refl _), O, rfl, hA, n, ?_, Nat.le_refl _⟩)
+    rw [C.ObjType.size, hA.typedSize_eq]; exact hn
+  · exact .inr (.inl ⟨blk, hb, rfl⟩)
 
 /-- **The environment's operations** grow the memory by blocks with no
 declared type. -/
@@ -539,11 +573,11 @@ theorem envOps_grow {A} {m m' : C.Mem} {ops} (h : EnvOps A m ops m') (hw : MInv 
   | read h _ ih =>
     have := (TyKeep.readOK h)
     obtain ⟨h₁, h₂⟩ := ih (readOK_pres h hw).1
-    exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+    exact ⟨this.grow.trans h₁, this.nvBack.trans this.grow h₂⟩
   | @write m _ a v _ b blk base h1 h2 hops ih =>
     have := TyKeep.setBytes h1.1 (a - base) [.int v]
     obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.write h1 h2 .nil) hw).1
-    exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+    exact ⟨this.grow.trans h₁, this.nvBack.trans this.grow h₂⟩
   | @alloc m _ a n _ blk h0 h1 hb hv hkb hops ih =>
     obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.alloc h0 h1 hb hv hkb .nil) hw).1
     have hb' := hb
@@ -551,63 +585,82 @@ theorem envOps_grow {A} {m m' : C.Mem} {ops} (h : EnvOps A m ops m') (hw : MInv 
     have hu : TyKeep (m.alloc n 1 .unknown (.object true) .envHeap false).1
         ((m.alloc n 1 .unknown (.object true) .envHeap false).1.update m.next
           { blk with addr := some a, exposed := true, shared := true }) := TyKeep.update hb rfl rfl
-    exact ⟨((tyGrow_alloc hw _ _ _ _ _ _).trans hu.grow).trans h₁,
-      ((nvBack_alloc m (t := .unknown) _ _ _ trivial).trans hu.nvBack).trans h₂⟩
+    have g := tyGrow_alloc hw n 1 .unknown (.object true) .envHeap false
+    exact ⟨(g.trans hu.grow).trans h₁,
+      ((nvBack_alloc m (t := .unknown) _ _ _ trivial).trans g hu.nvBack).trans (g.trans hu.grow) h₂⟩
   | @free m _ _ _ b blk hb h1 h2 h3 hops ih =>
     have := TyKeep.free hb
     obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.free hb h1 h2 h3 .nil) hw).1
-    exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+    exact ⟨this.grow.trans h₁, this.nvBack.trans this.grow h₂⟩
   | @loaderWrite m _ _ off v _ b blk h0 hb hd ha ho hwb hops ih =>
     have := TyKeep.setBytes hb off [.int v]
     obtain ⟨h₁, h₂⟩ := ih (envOps_pres (A := A) (.loaderWrite h0 hb hd ha ho hwb .nil) hw).1
-    exact ⟨this.grow.trans h₁, this.nvBack.trans h₂⟩
+    exact ⟨this.grow.trans h₁, this.nvBack.trans this.grow h₂⟩
   | handoff _ _ _ ih => exact ih ⟨hw.bounded, hw.died, hw.consistent⟩
   | output _ ih => exact ih hw
   | input _ ih => exact ih hw
 
-/-- **Allocating objects with no volatile part**: their blocks have no
-volatile bit. -/
-theorem allocLocals_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs)
-    (hv : ∀ x lv, a.localVar x = some lv → TyNoVol (L.comps a.unit) lv.type) (hw : MInv m) :
-    TyGrow m m' ∧ NVBack m m' ∧ LocalNoVolAt m' bs ∧ MInv m' := by
-  induction h with
-  | nil => exact ⟨.refl _, .refl _, (fun _ h => by cases h), hw⟩
-  | @cons a m x xs lv n a' m' bs hlv _ hc _ ih =>
-    obtain ⟨h₁, h₂, h₃, h₄⟩ := ih hv (alloc_pres hc hw).1
-    have hn : IR.NoVolTy (L.declTy a.unit lv.type) := hv _ _ hlv _ _ _
-    exact ⟨(tyGrow_alloc hw _ _ _ _ _ _).trans h₁, (nvBack_alloc _ _ _ _ hn).trans h₂, fun b hb => by
-      rcases List.mem_cons.1 hb with rfl | hb
-      · exact (localNoVol_alloc _ _ _ _ hn).back h₂
-      · exact h₃ b hb, h₄⟩
+/-- Allocating an object of no volatile part or an automatic volatile
+object, of its size, grows the memory by blocks with no volatile bit or
+of automatic volatile objects. -/
+theorem nvBack_alloc_obj {L : C.Linked} {u : Nat} {t : QualType} {m : C.Mem} (hw : MInv m) {n al : Nat}
+    (k : C.BlockKind) (o : C.Owner) (rl : Bool)
+    (hv : TyNoVol (L.comps u) t ∨ AutoVolTy t) (hn : objSize L.target (L.comps u) (L.enums u) t.ty = some n) :
+    NVBack m (m.alloc n al (L.declTy u t) k o rl).1 := by
+  rcases hv with hv | hA
+  · exact nvBack_alloc _ _ _ _ (hv _ _ _)
+  · exact nvBack_alloc_auto hw k o rl hA hn
 
-/-- **Binding parameters with no volatile part**: their blocks have no
-volatile bit. -/
-theorem bindParams_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {ps : List Param} {vs bs}
-    (h : BindParams L a m ps vs a' m' bs) (hv : ∀ p ∈ ps, TyNoVol (L.comps a.unit) p.var.type) (hw : MInv m) :
-    TyGrow m m' ∧ NVBack m m' ∧ LocalNoVolAt m' bs ∧ MInv m' := by
+/-- **Allocating objects with no volatile part or automatic volatile
+objects** (c-2a-iii-2d-2b): their blocks have no volatile bit or are of
+automatic volatile objects (`NVBack`). -/
+theorem allocLocals_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs)
+    (hv : ∀ x lv, a.localVar x = some lv → TyNoVol (L.comps a.unit) lv.type ∨ AutoVolTy lv.type) (hw : MInv m) :
+    TyGrow m m' ∧ NVBack m m' ∧ MInv m' := by
   induction h with
-  | nil => exact ⟨.refl _, .refl _, (fun _ h => by cases h), hw⟩
-  | @cons a m p ps v vs n c al m₂ a' m' bs _ _ hc hin _ ih
-  | @consFlt a m p ps v vs n c al m₂ a' m' bs _ _ _ _ _ _ _ hc _ _ _ _ _ _ hin _ ih =>
+  | nil => exact ⟨.refl _, .refl _, hw⟩
+  | @cons a m x xs lv n a' m' bs hlv hsz hc _ ih =>
+    obtain ⟨h₁, h₂, h₃⟩ := ih hv (alloc_pres hc hw).1
+    have g := tyGrow_alloc hw n (localAlign L.target (L.comps a.unit) (L.enums a.unit) lv) (L.declTy a.unit lv.type)
+      (.object true) .unit (regLikeIn a.body lv)
+    exact ⟨g.trans h₁, (nvBack_alloc_obj hw _ _ _ (hv _ _ hlv) hsz).trans g h₂, h₃⟩
+
+/-- A parameter's size by `sizeOf`, for an automatic volatile object with
+an access (a scalar), is its `objSize`. -/
+theorem AutoVolTy.sizeOf_eq {T : Target} {cs : Array LeanCFrontend.Ast.Composite} {es : Array LeanCFrontend.Ast.EnumInfo}
+    {t : QualType} {c} (h : AutoVolTy t) (hc : C.accessOf T es t = some c) :
+    sizeOf T es t.ty = objSize T cs es t.ty := by
+  rcases t with ⟨ty, q, w⟩
+  cases ty with
+  | int k => rfl
+  | array e len => simp [C.accessOf, C.chunkOf, QualType.ty] at hc
+  | _ => exact h.elim
+
+/-- **Binding parameters with no volatile part or automatic volatile
+objects** (c-2a-iii-2d-2b). -/
+theorem bindParams_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {ps : List Param} {vs bs}
+    (h : BindParams L a m ps vs a' m' bs) (hv : ∀ p ∈ ps, TyNoVol (L.comps a.unit) p.var.type ∨ AutoVolTy p.var.type)
+    (hw : MInv m) : TyGrow m m' ∧ NVBack m m' ∧ MInv m' := by
+  induction h with
+  | nil => exact ⟨.refl _, .refl _, hw⟩
+  | @cons a m p ps v vs n c al m₂ a' m' bs hsz hac hc hin _ ih
+  | @consFlt a m p ps v vs n c al m₂ a' m' bs _ _ _ _ _ hsz hac hc _ _ _ _ _ _ hin _ ih =>
     have hw₁ := (alloc_pres hc hw).1
     have hk := TyKeep.initialise hin
-    obtain ⟨h₁, h₂, h₃, h₄⟩ := ih (fun p hp' => hv p (by simp [hp'])) (initialise_pres hin hw₁).1
-    have hn : IR.NoVolTy (L.declTy a.unit p.var.type) := hv p (by simp) _ _ _
-    exact ⟨((tyGrow_alloc hw _ _ _ _ _ _).trans hk.grow).trans h₁,
-      ((nvBack_alloc _ _ _ _ hn).trans hk.nvBack).trans h₂, fun b hb => by
-      rcases List.mem_cons.1 hb with rfl | hb
-      · exact ((localNoVol_alloc _ _ _ _ hn).back hk.nvBack).back h₂
-      · exact h₃ b hb, h₄⟩
-  | @consAgg a m p ps c bs ws vs n m₂ a' m' bs' _ _ _ _ hc _ hin _ ih =>
+    obtain ⟨h₁, h₂, h₃⟩ := ih (fun p hp' => hv p (by simp [hp'])) (initialise_pres hin hw₁).1
+    have g := tyGrow_alloc hw n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false
+    have hn : NVBack m (m.alloc n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false).1 := by
+      rcases hv p (by simp) with hv' | hA
+      · exact nvBack_alloc _ _ _ _ (hv' _ _ _)
+      · exact nvBack_alloc_obj hw _ _ _ (.inr hA) (by rw [← hA.sizeOf_eq hac]; exact hsz)
+    exact ⟨(g.trans hk.grow).trans h₁, (hn.trans g hk.nvBack).trans (g.trans hk.grow) h₂, h₃⟩
+  | @consAgg a m p ps c bs ws vs n m₂ a' m' bs' _ _ hsz _ hc _ hin _ ih =>
     have hw₁ := (alloc_pres hc hw).1
     have hk := TyKeep.initAgg hin
-    obtain ⟨h₁, h₂, h₃, h₄⟩ := ih (fun p hp' => hv p (by simp [hp'])) (initAgg_pres hin hw₁).1
-    have hn : IR.NoVolTy (L.declTy a.unit p.var.type) := hv p (by simp) _ _ _
-    exact ⟨((tyGrow_alloc hw _ _ _ _ _ _).trans hk.grow).trans h₁,
-      ((nvBack_alloc _ _ _ _ hn).trans hk.nvBack).trans h₂, fun b hb => by
-      rcases List.mem_cons.1 hb with rfl | hb
-      · exact ((localNoVol_alloc _ _ _ _ hn).back hk.nvBack).back h₂
-      · exact h₃ b hb, h₄⟩
+    obtain ⟨h₁, h₂, h₃⟩ := ih (fun p hp' => hv p (by simp [hp'])) (initAgg_pres hin hw₁).1
+    have g := tyGrow_alloc hw n p.var.align (L.declTy a.unit p.var.type) (.object true) .unit false
+    exact ⟨(g.trans hk.grow).trans h₁,
+      ((nvBack_alloc_obj hw _ _ _ (hv p (by simp)) hsz).trans g hk.nvBack).trans (g.trans hk.grow) h₂, h₃⟩
 
 theorem allocLocals_act {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : AllocLocals L a m xs a' m' bs) :
     a'.body = a.body ∧ a'.unit = a.unit := by
@@ -615,25 +668,22 @@ theorem allocLocals_act {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h 
   | nil => exact ⟨rfl, rfl⟩
   | cons _ _ _ _ ih => exact ih
 
-/-- **Entering blocks by a jump**: their blocks have no volatile bit, on
-top of the scopes the jump starts from. -/
+/-- **Entering blocks by a jump** (c-2a-iii-2d-2b): their blocks have no
+volatile bit or are of automatic volatile objects. -/
 theorem enter_grow {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List PathFrame} {k k' : C.Cont}
-    (h : Enter L a m fs k a' m' k') (hv : ∀ x lv, a.localVar x = some lv → TyNoVol (L.comps a.unit) lv.type)
-    (hw : MInv m) : TyGrow m m' ∧ NVBack m m' ∧ ∃ new, k'.scopes = new ++ k.scopes ∧ LocalNoVolAt m' new := by
+    (h : Enter L a m fs k a' m' k')
+    (hv : ∀ x lv, a.localVar x = some lv → TyNoVol (L.comps a.unit) lv.type ∨ AutoVolTy lv.type)
+    (hw : MInv m) : TyGrow m m' ∧ NVBack m m' := by
   induction h with
-  | nil => exact ⟨.refl _, .refl _, [], rfl, fun _ h => by cases h⟩
-  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih =>
-    obtain ⟨h₁, h₂, new, h, hn⟩ := ih hv hw; exact ⟨h₁, h₂, new, by simpa [C.Cont.scopes] using h, hn⟩
+  | nil => exact ⟨.refl _, .refl _⟩
+  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih => exact ih hv hw
   | @block a m xs _ _ a₁ m₁ bs _ _ _ hal _ ih =>
-    obtain ⟨g₁, n₁, ho, hw₁⟩ := allocLocals_grow hal hv hw
+    obtain ⟨g₁, n₁, hw₁⟩ := allocLocals_grow hal hv hw
     have ha := allocLocals_act hal
-    obtain ⟨h₁, h₂, new, h, hn⟩ := ih (fun x lv h => by
+    obtain ⟨h₁, h₂⟩ := ih (fun x lv h => by
       have : a₁.localVar x = a.localVar x := by simp [C.Act.localVar, ha.1]
       rw [this] at h; rw [ha.2]; exact hv x lv h) hw₁
-    exact ⟨g₁.trans h₁, n₁.trans h₂, new ++ bs, by simp [h, C.Cont.scopes], fun b hb => by
-      rcases List.mem_append.1 hb with hb | hb
-      · exact hn b hb
-      · exact (ho b hb).back h₂⟩
+    exact ⟨g₁.trans h₁, n₁.trans g₁ h₂⟩
 
 /-- The symbols' blocks keep their types as the memory grows. -/
 theorem GlobalTys.grow {L : C.Linked} {m m' : C.Mem} (h : GlobalTys L m) (hk : TyGrow m m') : GlobalTys L m' := by
@@ -723,61 +773,14 @@ theorem volDeclOK_init {L : C.Linked} {m₀ : C.Mem} (hwf : L.WF) (hk : Retained
       rw [hst.2.2.2.2.2.2] at hO; cases hO
     · rw [hm.noOther b (Nat.le_of_not_lt hn)] at hb; cases hb
 
-/-! ### The scopes and activations of a state (`locals`, c-2a-ii settled item 14)
-
-`StateLocals s`, shaped like `ScopeObjs.StateObjs`: the blocks of the
-scopes of `s` (the current continuation's and the suspended frames'),
-and the automatic objects being initialised (`ecInits`, `contInits`),
-have no volatile bit (`LocalNoVolAt`); and so has every block an
-activation of `s` names (`ActNoVol`: the current one's and the frames'). -/
+/-! ### The activations of a state -/
 
 /-- Every block the activation `a` names has no volatile bit. -/
 def ActNoVol (m : C.Mem) (a : C.Act) : Prop := ∀ x b, a.locals x = some b → LocalNoVol m b
 
-/-- The automatic object an expression continuation initialises. -/
-def ecInits : C.ExprCont → List C.BlockId
-  | .init b _ _ | .initBF b _ _ _ | .initHold b _ _ _ _ _ => [b]
-  | _ => []
-
-/-- The automatic objects a statement continuation is initialising. -/
-def contInits : C.Cont → List C.BlockId
-  | .stop => []
-  | .initRest b _ _ k | .initSlots b _ _ k => b :: contInits k
-  | .stmtExpr _ _ _ _ c k => ecInits c ++ contInits k
-  | .seq _ k | .endBlock _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .endSwitch k => contInits k
-
-/-- The blocks of a suspended frame: its scopes and the objects it is
-initialising. -/
-def frameLocals : C.Frame → List C.BlockId
-  | .internal _ c k _ | .pending _ _ _ _ _ c k _ => k.scopes ++ ecInits c ++ contInits k
-  | .asm _ _ _ _ _ k _ => k.scopes ++ contInits k
-
 /-- A suspended frame's activation. -/
 def frameAct : C.Frame → C.Act
   | .internal _ _ _ a | .pending _ _ _ _ _ _ _ a | .asm _ _ _ _ _ _ a => a
-
-/-- The blocks of the suspended frames. -/
-def stkLocals (stk : List C.Frame) : List C.BlockId := stk.flatMap frameLocals
-
-/-- **The scopes, the objects being initialised and the activations'
-blocks of a state have no volatile bit** (settled item 14). -/
-def StateLocals : C.State → Prop
-  | .stmt _ k a stk m | .ret _ k a stk m =>
-    LocalNoVolAt m (k.scopes ++ contInits k ++ stkLocals stk) ∧ ActNoVol m a ∧ ∀ f ∈ stk, ActNoVol m (frameAct f)
-  | .expr _ c k a stk m =>
-    LocalNoVolAt m (ecInits c ++ k.scopes ++ contInits k ++ stkLocals stk) ∧ ActNoVol m a ∧
-      ∀ f ∈ stk, ActNoVol m (frameAct f)
-  | .wait stk m => LocalNoVolAt m (stkLocals stk) ∧ ∀ f ∈ stk, ActNoVol m (frameAct f)
-  | .emit _ s => StateLocals s
-  | _ => True
-
-theorem recordEv_stkLocals : ∀ (stk : List C.Frame) (ev : C.Event), stkLocals (C.recordEv stk ev) = stkLocals stk
-  | [], _ => rfl
-  | .internal .. :: stk, ev => by
-    simp only [C.recordEv, stkLocals, List.flatMap_cons] at *
-    rw [show (C.recordEv stk ev).flatMap frameLocals = stk.flatMap frameLocals from recordEv_stkLocals stk ev]
-  | .pending .. :: _, _ => rfl
-  | .asm .. :: _, _ => rfl
 
 theorem recordEv_acts : ∀ (stk : List C.Frame) (ev : C.Event), (C.recordEv stk ev).map frameAct = stk.map frameAct
   | [], _ => rfl
@@ -785,131 +788,10 @@ theorem recordEv_acts : ∀ (stk : List C.Frame) (ev : C.Event), (C.recordEv stk
   | .pending .. :: _, _ => rfl
   | .asm .. :: _, _ => rfl
 
-theorem recordEvs_stkLocals : ∀ (evs : List C.Event) (stk : List C.Frame),
-    stkLocals (evs.foldl C.recordEv stk) = stkLocals stk
-  | [], _ => rfl
-  | ev :: evs, stk => by simp only [List.foldl_cons]; rw [recordEvs_stkLocals evs, recordEv_stkLocals]
-
 theorem recordEvs_acts : ∀ (evs : List C.Event) (stk : List C.Frame),
     (evs.foldl C.recordEv stk).map frameAct = stk.map frameAct
   | [], _ => rfl
   | ev :: evs, stk => by simp only [List.foldl_cons]; rw [recordEvs_acts evs, recordEv_acts]
-
-/-- **The scopes after a return out**: the suspended frames' blocks and
-activations, kept back (`NVBack`). -/
-theorem stateLocals_wait {stk : List C.Frame} {m m' : C.Mem} (ev : C.Event)
-    (h : LocalNoVolAt m (stkLocals stk)) (ha : ∀ f ∈ stk, ActNoVol m (frameAct f)) (hk : NVBack m m') :
-    StateLocals (.wait (C.recordEv stk ev) m') := by
-  refine ⟨by rw [recordEv_stkLocals]; exact h.back hk, fun f hf x b hx => ?_⟩
-  have : frameAct f ∈ stk.map frameAct := by rw [← recordEv_acts stk ev]; exact List.mem_map_of_mem hf
-  obtain ⟨f', hf', he⟩ := List.mem_map.1 this
-  exact (ha f' hf' x b (he ▸ hx)).back hk
-
-theorem breakOut_inits : ∀ {k : C.Cont} {bs k'}, k.breakOut = some (bs, k') → ∀ b ∈ contInits k', b ∈ contInits k
-  | .stop, _, _, h => by cases h
-  | .seq _ k, _, _, h => fun b hb => by simpa [contInits] using breakOut_inits (k := k) h b hb
-  | .initRest _ _ _ k, _, _, h | .initSlots _ _ _ k, _, _, h => fun b hb => by
-    simp [contInits, breakOut_inits (k := k) h b hb]
-  | .endBlock bs₀ k, bs, k', h | .stmtExpr bs₀ _ _ _ _ k, bs, k', h => by
-    simp only [C.Cont.breakOut, Option.map_eq_some_iff] at h
-    obtain ⟨⟨bs', k''⟩, h, he⟩ := h
-    cases he
-    intro b hb; simp [contInits, breakOut_inits h b hb]
-  | .loopWhile .., _, _, h | .loopDo .., _, _, h | .loopFor .., _, _, h | .endSwitch _, _, _, h => by
-    cases h; intro b hb; simpa [contInits] using hb
-
-theorem continueAt_inits : ∀ {k : C.Cont} {bs k'}, k.continueAt = some (bs, k') → ∀ b ∈ contInits k', b ∈ contInits k
-  | .stop, _, _, h => by cases h
-  | .seq _ k, _, _, h | .endSwitch k, _, _, h => fun b hb => by simpa [contInits] using continueAt_inits (k := k) h b hb
-  | .initRest _ _ _ k, _, _, h | .initSlots _ _ _ k, _, _, h => fun b hb => by
-    simp [contInits, continueAt_inits (k := k) h b hb]
-  | .endBlock bs₀ k, bs, k', h | .stmtExpr bs₀ _ _ _ _ k, bs, k', h => by
-    simp only [C.Cont.continueAt, Option.map_eq_some_iff] at h
-    obtain ⟨⟨bs', k''⟩, h, he⟩ := h
-    cases he
-    intro b hb; simp [contInits, continueAt_inits h b hb]
-  | .loopWhile .., _, _, h | .loopDo .., _, _, h | .loopFor .., _, _, h => by cases h; exact fun _ => id
-
-theorem base_inits : ∀ k : C.Cont, contInits k.base = []
-  | .stop => rfl
-  | .endBlock _ .stop => rfl
-  | .seq _ k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k
-  | .endSwitch k | .initSlots _ _ _ k | .stmtExpr _ _ _ _ _ k => by simp only [C.Cont.base]; exact base_inits k
-  | .endBlock _ (.seq _ k) | .endBlock _ (.endBlock _ k) | .endBlock _ (.loopWhile _ _ k)
-  | .endBlock _ (.loopDo _ _ k) | .endBlock _ (.loopFor _ _ _ _ k) | .endBlock _ (.initRest _ _ _ k)
-  | .endBlock _ (.endSwitch k) | .endBlock _ (.initSlots _ _ _ k) | .endBlock _ (.stmtExpr _ _ _ _ _ k) => by
-    simp only [C.Cont.base]; exact base_inits _
-
-theorem keptPart_inits (a : C.Act) (keep : List C.BlockId) :
-    ∀ (fs : List C.PathFrame) (k : C.Cont), contInits (C.keptPart a keep fs k).1 = contInits k
-  | [], _ => rfl
-  | .seq _ :: fs, k | .loopWhile _ _ :: fs, k | .loopDo _ _ :: fs, k | .loopFor _ _ _ _ :: fs, k
-  | .endSwitch :: fs, k => by simp only [C.keptPart]; rw [keptPart_inits a keep fs]; rfl
-  | .block xs :: fs, k => by
-    simp only [C.keptPart]
-    cases C.keptOf a keep xs with
-    | none => rfl
-    | some bs => simp only; rw [keptPart_inits a keep fs]; rfl
-
-theorem seekIn_inits {l : String} : ∀ {k : C.Cont} {fs t f}, k.seekIn l = some (fs, t, f) →
-    ∀ b ∈ contInits f, b ∈ contInits k
-  | .stop, _, _, _, h => by cases h
-  | .seq _ k, _, _, _, h | .endBlock _ k, _, _, _, h | .loopWhile _ _ k, _, _, _, h | .loopDo _ _ k, _, _, _, h
-  | .loopFor _ _ _ _ k, _, _, _, h | .endSwitch k, _, _, _, h => fun b hb => by
-    simpa [contInits] using seekIn_inits (k := k) h b hb
-  | .initRest _ _ _ k, _, _, _, h | .initSlots _ _ _ k, _, _, _, h => fun b hb => by
-    simp [contInits, seekIn_inits (k := k) h b hb]
-  | .stmtExpr _ _ body _ _ k, _, _, _, h => by
-    simp only [C.Cont.seekIn] at h
-    split at h
-    · cases h; exact fun _ => id
-    · intro b hb; simp [contInits, seekIn_inits h b hb]
-
-/-- The blocks an allocation binds are those it allocates. -/
-theorem allocLocals_locals {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {xs bs} (h : C.AllocLocals L a m xs a' m' bs) :
-    ∀ x b, a'.locals x = some b → a.locals x = some b ∨ b ∈ bs := by
-  induction h with
-  | nil => exact fun _ _ h => .inl h
-  | cons _ _ _ _ ih =>
-    intro x b hb
-    rcases ih x b hb with h | h
-    · simp only [C.Act.bind] at h
-      split at h
-      · cases h; exact .inr (List.mem_cons_self ..)
-      · exact .inl h
-    · exact .inr (List.mem_cons_of_mem _ h)
-
-theorem bindParams_locals {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {ps : List Param} {vs bs}
-    (h : C.BindParams L a m ps vs a' m' bs) : ∀ x b, a'.locals x = some b → a.locals x = some b ∨ b ∈ bs := by
-  induction h with
-  | nil => exact fun _ _ h => .inl h
-  | cons _ _ _ _ _ ih | consFlt _ _ _ _ _ _ _ _ _ _ _ ih | consAgg _ _ _ _ _ _ _ _ ih =>
-    intro x b hb
-    rcases ih x b hb with h | h
-    · simp only [C.Act.bind] at h
-      split at h
-      · cases h; exact .inr (List.mem_cons_self ..)
-      · exact .inl h
-    · exact .inr (List.mem_cons_of_mem _ h)
-
-/-- **Entering blocks by a jump** binds the blocks it enters, and keeps the
-continuation's objects being initialised. -/
-theorem enter_locals {L : C.Linked} {a a' : C.Act} {m m' : C.Mem} {fs : List PathFrame} {k k' : C.Cont}
-    (h : C.Enter L a m fs k a' m' k') : contInits k' = contInits k ∧ (∀ b ∈ k.scopes, b ∈ k'.scopes) ∧
-      ∀ x b, a'.locals x = some b → a.locals x = some b ∨ b ∈ k'.scopes := by
-  induction h with
-  | nil => exact ⟨rfl, fun _ h => h, fun _ _ h => .inl h⟩
-  | seq _ ih | loopWhile _ ih | loopDo _ ih | loopFor _ ih | endSwitch _ ih =>
-    obtain ⟨h₁, h₂, h₃⟩ := ih
-    exact ⟨by simpa [contInits] using h₁, fun b hb => h₂ b (by simpa [C.Cont.scopes] using hb), h₃⟩
-  | block hal _ ih =>
-    obtain ⟨h₁, h₂, h₃⟩ := ih
-    refine ⟨by simpa [contInits] using h₁, fun b hb => h₂ b (by simp [C.Cont.scopes, hb]), fun x b hb => ?_⟩
-    rcases h₃ x b hb with h | h
-    · rcases allocLocals_locals hal x b h with h | h
-      · exact .inl h
-      · exact .inr (h₂ b (by simp [C.Cont.scopes, h]))
-    · exact .inr h
 
 /-! ### The activations' blocks' declared types (`LocalTys`, c-2a-iii-2d-2b)
 

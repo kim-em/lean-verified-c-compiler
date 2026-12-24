@@ -73,6 +73,25 @@ theorem AutoVolTy.hasVolatile : ∀ {t : QualType}, AutoVolTy t → hasVolatile 
 
 theorem AutoVolTy.not_composite {c : CompositeId} {q : Quals} {w} : ¬ AutoVolTy (.mk (.composite c) q w) := id
 
+/-- An automatic volatile object holds no structure or union. -/
+theorem AutoVolTy.holdsComp : ∀ {t : QualType}, AutoVolTy t → C.holdsComp t.ty = false
+  | ⟨ty, q, w⟩, h => by
+    cases ty with
+    | int k => rfl
+    | array e len =>
+      cases len with
+      | fixed n =>
+        rcases e with ⟨te, qe, we⟩
+        have := AutoVolTy.holdsComp h.2.2.2
+        simpa [QualType.ty, C.holdsComp] using this
+      | _ => exact h.elim
+    | _ => exact h.elim
+
+/-- No object of a structure or union type is an automatic volatile object. -/
+theorem AutoVolTy.not_of_composite {t : QualType} {c : CompositeId} (h : t.ty = .composite c) : ¬ AutoVolTy t := by
+  rcases t with ⟨ty, q, w⟩
+  simp only [QualType.ty] at h; subst h; exact id
+
 /-- **Every subobject of an automatic volatile object** is one, with no
 inherited `const`. -/
 theorem AutoVolTy.sub {fx : FlexPolicy} {O : ObjType} {n : Nat} {p : List SubobjectStep} {o : Nat} {t : QualType}
@@ -118,6 +137,88 @@ theorem Block.writableBytes_of_autoVol {blk : Block} {O : ObjType} (hw : blk.isW
   unfold Block.ConstAt at hc
   rw [hty] at hc
   exact h.not_constAt hc.2
+
+/-- **Every subobject `subobject` finds in an automatic volatile object
+is one.** -/
+theorem AutoVolTy.subobject {T : Target} {cs : Array Composite} {es : Array EnumInfo} :
+    ∀ (path : List SubobjectStep) {t sty : QualType} {off : Nat}, AutoVolTy t →
+      C.subobject T cs es t path = some (off, sty) → AutoVolTy sty
+  | [], t, sty, off, h, hs => by
+    simp only [C.subobject, Option.some.injEq, Prod.mk.injEq] at hs; exact hs.2 ▸ h
+  | st :: rest, ⟨ty, q, w⟩, sty, off, h, hs => by
+    cases ty with
+    | array e len =>
+      cases len with
+      | fixed n =>
+        cases st with
+        | element i =>
+          simp only [C.subobject] at hs
+          split at hs
+          · cases hr : C.subobject T cs es e rest with
+            | none => rw [hr] at hs; split at hs <;> simp_all
+            | some r =>
+              obtain ⟨o', t'⟩ := r
+              rw [hr] at hs
+              cases hz : objSize T cs es e.ty with
+              | none => simp [hz] at hs
+              | some z =>
+                simp only [hz, Option.some.injEq, Prod.mk.injEq] at hs
+                obtain ⟨-, rfl⟩ := hs; exact AutoVolTy.subobject rest h.2.2.2 hr
+          · cases hs
+        | member c i => simp [C.subobject] at hs
+      | _ => exact h.elim
+    | int k => cases st <;> simp [C.subobject] at hs
+    | _ => exact h.elim
+
+/-- **Every scalar subobject of an automatic volatile object is
+volatile** (c-2a-iii-2d-2b): a subobject that is not an array is a
+volatile integer. The volatility facts of the plain stores of an
+automatic object (`LocalTys.noVol`'s callers: a zeroing, a string
+initialiser and an initialisation of a non-volatile scalar) rest on it,
+so a widening of `AutoVolTy` to an object with a non-volatile scalar
+part breaks this lemma, and its tests (`AutoVolTests`). -/
+theorem AutoVolTy.subobject_volatile {T : Target} {cs : Array Composite} {es : Array EnumInfo}
+    {t sty : QualType} {path : List SubobjectStep} {off : Nat} (h : AutoVolTy t)
+    (hs : C.subobject T cs es t path = some (off, sty)) (hn : ∀ e len, sty.ty ≠ .array e len) :
+    sty.quals.volatile = true := by
+  have hA := AutoVolTy.subobject path h hs
+  rcases sty with ⟨ty, q, w⟩
+  cases ty with
+  | int k => exact hA.1
+  | array e len => exact absurd rfl (hn e len)
+  | _ => exact hA.elim
+
+/-- Every subobject of an automatic volatile object has a volatile part. -/
+theorem AutoVolTy.subobject_hasVolatile {T : Target} {cs : Array Composite} {es : Array EnumInfo}
+    {t sty : QualType} {path : List SubobjectStep} {off : Nat} (h : AutoVolTy t)
+    (hs : C.subobject T cs es t path = some (off, sty)) : C.hasVolatile sty = true :=
+  (AutoVolTy.subobject path h hs).hasVolatile
+
+/-- An accessed subobject of an automatic volatile object (a scalar,
+`accessOf`, in any enum table) is volatile. -/
+theorem AutoVolTy.subobject_access {T : Target} {cs : Array Composite} {es es' : Array EnumInfo}
+    {t sty : QualType} {path : List SubobjectStep} {off : Nat} (h : AutoVolTy t)
+    (hs : C.subobject T cs es t path = some (off, sty)) (hc : (accessOf T es' sty).isSome = true) :
+    sty.quals.volatile = true :=
+  h.subobject_volatile hs fun e len he => by
+    simp only [accessOf, he, chunkOf] at hc; cases hc
+
+/-- An automatic volatile object's size is the same by `typedSize`
+(`ObjType.size`) and by `objSize` (the allocation's). -/
+theorem AutoVolTy.typedSize_eq {T : Target} {cs : Array Composite} {es : Array EnumInfo} :
+    ∀ {t : QualType}, AutoVolTy t → typedSize T cs es t.ty = objSize T cs es t.ty
+  | ⟨ty, q, w⟩, h => by
+    cases ty with
+    | int k => rfl
+    | array e len =>
+      cases len with
+      | fixed n =>
+        rcases e with ⟨te, qe, we⟩
+        have := AutoVolTy.typedSize_eq (T := T) (cs := cs) (es := es) h.2.2.2
+        simp only [QualType.ty] at this
+        simp only [QualType.ty, typedSize, objSize, this]
+      | _ => exact h.elim
+    | _ => exact h.elim
 
 /-- **The parameters and automatic objects of a unit's definitions with
 a volatile part have the admitted shape** (c-2a-iii-2d-2b; the narrower

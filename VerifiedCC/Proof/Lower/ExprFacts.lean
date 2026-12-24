@@ -81,9 +81,11 @@ structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List 
   automatic volatile objects (`ObjsVolOK`; `objsVolOK_objs_of_lower`,
   `autoVolOK_of_lower`). -/
   novol : ObjsVolOK ps
-  /-- Transitional (c-2a-iii-2d-2b): the objects of the definitions have
-  no volatile part (`objsNoVol_of_lower`), for the lemmas `ObjsVolOK`
-  does not yet replace in this PR. -/
+  /-- Transitional (c-2a-iii-2d-2b-1): the objects of the definitions
+  have no volatile part (`objsNoVol_of_lower`). Read only by the
+  designation invariant's local case (`InvAt.volAcc`, through
+  `LocalTys.actNoVol`), which c-2a-iii-2d-2b-2 generalises and which then
+  deletes it. -/
   noVolObjs : ObjsNoVol ps
   /-- Transitional (c-2a-iii-2d-2b): no subobject of a parameter or an
   automatic object is volatile (`Progress.AutoNoVol`,

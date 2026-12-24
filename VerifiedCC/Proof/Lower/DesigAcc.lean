@@ -23,7 +23,7 @@ its lvalue names (`namedObj`), so the bits fallbacks need nothing
 (`volTouch_of_hit`, `volTouchAgg_of_hit`); the named in-range branch
 needs the root's volatility (D2, `GlobalTys`, `VolDeclOK`, the root
 lemma `namedObj_ninv`), and a local root has no volatile bit
-(`StateLocals`, `ActNoVol`: `hit_local`).
+(`ActNoVol`, from `InvAt.localTys`: `hit_local`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -765,7 +765,7 @@ theorem volAccAt_of {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a
   have hk := TyKeep.rstar hs
   rcases ht with ⟨P, hP, ht⟩ | hse
   · exact volAcc_redex hwf (hD.keep hk) (hG.grow hk.grow) (hS.back hk.nvBack)
-      (fun x b' hx => (hA x b' hx).back hk.nvBack) (desig_redex hK hs hd) ((pt_rstar hs hpt).of_plug (hK r r)) hP
+      (fun x b' hx => (hA x b' hx).keep hk) (desig_redex hK hs hd) ((pt_rstar hs hpt).of_plug (hK r r)) hP
       ((RStar.tr hs ht).of_plug (hK r r)) ho hu
   · have hok := (hse.rstar hs).ok.plug (hK r r)
     exfalso

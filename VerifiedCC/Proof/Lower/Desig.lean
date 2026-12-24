@@ -24,8 +24,10 @@ It has two parts, with a third fact for the scopes:
   itself; an operand not yet evaluated, by its own source's root. It is
   stated over the source's root variable only, not over pointer values'
   provenance, so #1037's pointers do not enter it.
-* **The scopes** (`LocalNoVolAt`): the blocks of a state's scopes and
-  the object being initialised have no volatile bit.
+* **The activations' blocks** (`InvAt.localTys`, `LocalTys.noVol`): a
+  block an activation names is of the declared type of its object, so an
+  object with no volatile part has no volatile bit (c-2a-iii-2d-2b, in
+  place of the scopes' invariant).
 
 Together, at a redex C reaches, they give `VolAccAt`: an ordinary access
 that hits a volatile byte is in a block that is volatile throughout
@@ -227,12 +229,5 @@ its symbol's declarations (c-2a-ii settled item 13). Memory-level, and
 orthogonal to D1. -/
 def GlobalTys (L : C.Linked) (m : C.Mem) : Prop :=
   ∀ b s, L.syms[b]? = some s → ∃ blk, m.blocks b = some blk ∧ ∃ blk₀, C.InitBlock L s blk₀ ∧ blk.ty = blk₀.ty
-
-/-! ### The scopes -/
-
-/-- **The scopes' blocks have no volatile bit**: of the blocks `bs`
-(a state's scopes and the object being initialised). Approved in
-principle (c-2a-ii settled item 1). -/
-def LocalNoVolAt (m : C.Mem) (bs : List C.BlockId) : Prop := ∀ b ∈ bs, LocalNoVol m b
 
 end VerifiedCC.Proof.Lower

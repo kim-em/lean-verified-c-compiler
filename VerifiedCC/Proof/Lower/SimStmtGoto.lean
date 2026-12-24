@@ -174,7 +174,7 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
   -- C's target, and the lowered one.
   obtain ⟨⟨fs, t⟩, hseek⟩ := Option.isSome_iff_exists.1 (Progress.seek_label _ hg.goto_label)
   -- The intake's definitions have no volatile parameter (`Progress.def_noVolParam`, of
-  -- `ObjsNoVol.auto`), so the
+  -- `SettingAt.autoNoVol`), so the
   -- body is entered by itself, not by `C.volEntry` (`LowEntryAt.noVol`).
   -- vol := false: generalised by c-2a-iii-2d
   obtain ⟨_, hdef⟩ := hact.defn

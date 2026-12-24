@@ -565,7 +565,7 @@ theorem objsNoVol_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us 
 
 open VolFree in
 /-- **No subobject of a parameter or an automatic object of a unit that
-lowers is volatile** (`Progress.AutoNoVol`, `ObjsNoVol.auto`):
+lowers is volatile** (`Progress.AutoNoVol`, `SettingAt.autoNoVol`):
 their types are `Good` (`def_vars_good`, from `Slice.checkLocal` and
 `Slice.compFunction`, at either flag of the floats slice and whatever
 the flag `vol` of the typing), and so is each

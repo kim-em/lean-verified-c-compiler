@@ -28,10 +28,10 @@ a change of either.
 
 The first comes from the designation invariant (`InvAt.volAcc`, by
 `volAccAt_of`, DesigAcc.lean; volatile part (c), c-2a-ii, which replaced
-`InvAt.novol`, see `OrdAccess`), the second from the activations' and
-scopes' blocks having no volatile bit (`InvAt.locals`: the `LocalNoVol`
-lemmas `InvAt.scopeNoVol`, `InvAt.initRestNoVol`, `InvAt.initNoVol`,
-Rel.lean). Besides, the
+`InvAt.novol`, see `OrdAccess`), the second from the activations' blocks'
+declared types (`InvAt.localTys`: the `LocalNoVol` lemmas
+`LocalTys.noVol`, `InvAt.stmtNoVol`, `InvAt.initNoVol`, Rel.lean,
+`InvAt.zeroNoVol`, InitZero.lean, `InvAt.stringNoVol`, InitString.lean). Besides, the
 steps of an access between its read and its write keep each block's
 volatile bytes (`VolKeep`).
 -/
@@ -124,9 +124,10 @@ theorem ctx {K : C.RExpr → C.RExpr} (hK : IsCtx K) {x : C.RExpr} {m : C.Mem} (
 
 end VolAccAt
 
-/-- **A block with no volatile byte**: of the blocks of the scopes of a
-state (`InvAt.scopeNoVol`) and of the object an initialisation
-initialises (`InvAt.initRestNoVol`, `InvAt.initNoVol`), for the
+/-- **A block with no volatile byte**: of a block an activation names
+for an object that is not an automatic volatile object
+(`LocalTys.noVol`), such as the object a plain initialisation
+initialises (`InvAt.zeroNoVol`, `InvAt.stringNoVol`, `InvAt.initNoVol`), for the
 initialisations of an automatic object, which are steps of C's
 statements rather than redexes. The one definition here that reads
 which bits of a block are volatile (`Block.VolatileAt`, of its declared
