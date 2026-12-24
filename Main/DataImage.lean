@@ -560,7 +560,7 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
       rw [List.getElem?_append_right (by omega), Nat.add_sub_cancel_left, List.getElem?_map,
         List.getElem?_eq_getElem hilt]
       simp [hxu, hxs]
-    · have hri := refInternal_lit (opt := O u) (o := optsAt os u) hPU hd
+    · have hri := refInternal_lit (opt := (O u).1) (cb := (O u).2) (o := optsAt os u) hPU hd
       rw [hxs] at hri
       obtain ⟨gs, -, hgs⟩ := unit_globals (lower_ok hPU).2.2
       have hy : Lower.strGlobal Target.x86_64_linux (S.strs[i]).2 ∈ U.globals := by
@@ -579,7 +579,7 @@ theorem refLabel_addr {os : List Opts} {objs : List Obj} {L : Target.Link.Linked
     cases hb
     refine ⟨C.symOf u sym l, Proof.Lower.statics_getElem?_syms (by
       rw [List.getElem?_eq_getElem (List.idxOf_lt_length_of_mem hs), List.getElem_idxOf]), ?_⟩
-    have hri := refInternal_eq (opt := O u) (o := optsAt os u) hS hP hPU ht hwf.localDef hused hl hs
+    have hri := refInternal_eq (opt := (O u).1) (cb := (O u).2) (o := optsAt os u) hS hP hPU ht hwf.localDef hused hl hs
     have hlab : refLabel (Proof.Emit.optsOf os u) (prepare (selectWith (O u).1 (O u).2 (middleAt (optsAt os u) U))) sym =
         symLabel (Proof.Emit.optsOf os u) (Lower.refOf sym l) := by
       simp only [refLabel, hri]; rfl
@@ -699,17 +699,17 @@ theorem dataImage_lit {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} 
         (srcAt .x86_64_linux units foreign).resolve x.1 sy = some b' → 0 ≤ off ∧
         ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceAt .x86_64_linux units foreign)) b' = some a ∧
           off.toNat ≤ blk.size ∧
-          Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) x.1) (prepare (selectWith (rulesOf (units.map (·.1)) x.1) (middleAt (optsAt (units.map (·.1)) x.1) U))) sy) = some a := by
+          Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) x.1) (prepare (selectWith (rulesOf (units.map (·.1)) x.1).1 (rulesOf (units.map (·.1)) x.1).2 (middleAt (optsAt (units.map (·.1)) x.1) U))) sy) = some a := by
       intro sy off b' hm
       rw [Array.toList_map] at hm
       obtain ⟨v, -, hv⟩ := List.mem_map.1 hm
       cases hv
     have key := items_rel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceAt .x86_64_linux units foreign))) m₀
       (sym' := Proof.Emit.symNat L) (o := Proof.Emit.optsOf (units.map (·.1)) x.1)
-      (un := prepare (selectWith (rulesOf (units.map (·.1)) x.1) (middleAt (optsAt (units.map (·.1)) x.1) U))) _ hcl
+      (un := prepare (selectWith (rulesOf (units.map (·.1)) x.1).1 (rulesOf (units.map (·.1)) x.1).2 (middleAt (optsAt (units.map (·.1)) x.1) U))) _ hcl
     obtain ⟨tl, htl, hrel⟩ := key haddr
     have hgb : Proof.Emit.globalBytes (Proof.Emit.symNat L) (Proof.Emit.optsOf (units.map (·.1)) x.1)
-        (prepare (selectWith (rulesOf (units.map (·.1)) x.1) (middleAt (optsAt (units.map (·.1)) x.1) U))) (Lower.strGlobal Target.x86_64_linux x.2) (x.2.units.map (DataItem.int w ·)) =
+        (prepare (selectWith (rulesOf (units.map (·.1)) x.1).1 (rulesOf (units.map (·.1)) x.1).2 (middleAt (optsAt (units.map (·.1)) x.1) U))) (Lower.strGlobal Target.x86_64_linux x.2) (x.2.units.map (DataItem.int w ·)) =
         some (tl.flatten ++ List.replicate ((Lower.strGlobal Target.x86_64_linux x.2).size -
           Proof.Emit.initLen (x.2.units.map (DataItem.int w ·))) 0) := by
       simp only [Proof.Emit.globalBytes, htl, Option.map_some]
@@ -883,7 +883,7 @@ theorem dataImagePiece : DataImagePiece := by
           (srcAt .x86_64_linux units foreign).resolve u sy = some b' → 0 ≤ off ∧
           ∃ blk a, m₀.blocks b' = some blk ∧ Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceAt .x86_64_linux units foreign)) b' = some a ∧
             off.toNat ≤ blk.size ∧
-            Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) u) (prepare (selectWith (rulesOf (units.map (·.1)) u) (middleAt (optsAt (units.map (·.1)) u) U))) sy) = some a := by
+            Proof.Emit.symNat L (refLabel (Proof.Emit.optsOf (units.map (·.1)) u) (prepare (selectWith (rulesOf (units.map (·.1)) u).1 (rulesOf (units.map (·.1)) u).2 (middleAt (optsAt (units.map (·.1)) u) U))) sy) = some a := by
         intro sy off b' hm hres
         cases hgi : g.init with
         | none => rw [hgi] at hm; simp at hm
@@ -900,10 +900,10 @@ theorem dataImagePiece : DataImagePiece := by
             hfl, hS']
       have key := items_rel (Bridge.startTa (middles (units.map (·.1)) lcs) (Emit.layout L objs st (ifaceAt .x86_64_linux units foreign))) m₀
         (sym' := Proof.Emit.symNat L) (o := Proof.Emit.optsOf (units.map (·.1)) u)
-        (un := prepare (selectWith (rulesOf (units.map (·.1)) u) (middleAt (optsAt (units.map (·.1)) u) U))) _ hcl
+        (un := prepare (selectWith (rulesOf (units.map (·.1)) u).1 (rulesOf (units.map (·.1)) u).2 (middleAt (optsAt (units.map (·.1)) u) U))) _ hcl
       obtain ⟨tl, htl, hrel⟩ := key haddr
       have hgb : Proof.Emit.globalBytes (Proof.Emit.symNat L) (Proof.Emit.optsOf (units.map (·.1)) u)
-          (prepare (selectWith (rulesOf (units.map (·.1)) u) (middleAt (optsAt (units.map (·.1)) u) U))) y ((g.init.map (·.flat)).getD #[.zeros y.size]) =
+          (prepare (selectWith (rulesOf (units.map (·.1)) u).1 (rulesOf (units.map (·.1)) u).2 (middleAt (optsAt (units.map (·.1)) u) U))) y ((g.init.map (·.flat)).getD #[.zeros y.size]) =
           some (tl.flatten ++ List.replicate (y.size - Proof.Emit.initLen ((g.init.map (·.flat)).getD #[.zeros y.size])) 0) := by
         simp only [Proof.Emit.globalBytes, htl, Option.map_some]
       have hfl := bytesRel_flatten _ _ hrel

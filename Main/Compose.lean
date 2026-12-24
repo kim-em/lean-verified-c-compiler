@@ -176,9 +176,11 @@ def Pipeline (units : List (Opts × Ast.Program)) (lcs : List Lc.Unit) (objs : L
     (∀ U ∈ lcs, Lc.Ok U ∧ U.DynScoped) ∧
     ∀ g ∈ middles (units.map (·.1)) lcs, X64.Select.ShapeExtra g ∧ progExtra g = true
 
-/-- The optional rules unit `u` of a link with options `os` is selected
-with: `X64.rulesFor` of its options (`X64.selectFor`). -/
-def rulesOf (os : List Opts) (u : Nat) : List X64.Rules.Rule := X64.rulesFor (Proof.Emit.optsOf os u)
+/-- The optional rules and the compare-and-branch mode unit `u` of a link
+with options `os` is selected with: `X64.rulesFor` and `X64.cmpBrFor` of
+its options (`X64.selectFor`). -/
+def rulesOf (os : List Opts) (u : Nat) : List X64.Rules.Rule × Bool :=
+  (X64.rulesFor (Proof.Emit.optsOf os u), X64.cmpBrFor (Proof.Emit.optsOf os u))
 
 /-- The selected units of a link, unit `u` selected with `rulesOf os u`:
 what `X64.selectFor` of each unit's options gives. -/

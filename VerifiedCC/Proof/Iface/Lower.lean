@@ -265,8 +265,8 @@ theorem funcA_post {opt : List Rules.Rule} {cb : Bool} (o : Opts) (U : Lc.Unit) 
     (prepareFunc (Select.selFunc opt cb (postFunc o U f))).name = f.name ∧
       (prepareFunc (Select.selFunc opt cb (postFunc o U f))).sig = f.sig ∧
       (prepareFunc (Select.selFunc opt cb (postFunc o U f))).params.map (·.1) = f.paramTys.map Mx.width := by
-  refine ⟨(selFunc_post (opt := opt) o U f).1, (selFunc_post (opt := opt) o U f).2.1, ?_⟩
-  rw [Destruct.prepareFunc_params_fst, (selFunc_post (opt := opt) o U f).2.2, Select.pparams_fst]
+  refine ⟨(selFunc_post (opt := opt) (cb := cb) o U f).1, (selFunc_post (opt := opt) (cb := cb) o U f).2.1, ?_⟩
+  rw [Destruct.prepareFunc_params_fst, (selFunc_post (opt := opt) (cb := cb) o U f).2.2, Select.pparams_fst]
 
 theorem mem_decls_ms {opt : List Rules.Rule} {cb : Bool} {o : Opts} {U : Lc.Unit} {d : Lc.FuncDecl}
     (h : d ∈ (prepare (selectWith opt cb (middleAt o U))).decls) : d ∈ U.decls := by

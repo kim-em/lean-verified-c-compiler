@@ -307,7 +307,7 @@ theorem layout_wf_of_gaps {os : List Opts} {gs : List Cfg.Unit} {O : Nat → Lis
     (prepare (selectWith (O u).1 (O u).2 g)) fi (prepareFunc (Select.selFunc (O u).1 (O u).2 f))
     (by show ((Select.selUnits O gs).map prepare)[u]? = _; simp [Select.selUnits, hg])
     (by show ((g.funcs.map (Select.selFunc (O u).1 (O u).2)).map prepareFunc)[fi]? = _; rw [List.getElem?_map, List.getElem?_map, hfi]; rfl)
-  refine ⟨_, hpl, frameOf_wf f _ rfl (prepareFunc_va _).1 _ ?_ (hh u f hf) ?_ (callsOut_selFunc (O u) f)⟩
+  refine ⟨_, hpl, frameOf_wf f _ rfl (prepareFunc_va _).1 _ ?_ (hh u f hf) ?_ (callsOut_selFunc (O u).1 (O u).2 f)⟩
   · have := hok g hgm f (List.mem_of_getElem? hfi)
     exact this.slotIds
   · intro d hd
