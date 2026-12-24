@@ -16,6 +16,9 @@ returns the address of its result object, block 0 of `memP`
 `tgt` (block 1), live, with no address and not exposed (Quake Q5 PR C2,
 #1544's F1; the C side is `C.SemTestsInternalMem.ret_mem_no_expose`).
 
+* `memF_no_expose`: `Mem.ExposeFrags` has no witness over a fragment of
+  a dead block no address can be revealed for (block 1 of `memF`, as
+  large as the address space): the exposure does not skip it.
 * `ext_exposes`: returned to the environment, the exposure phase of the
   preparation (`Cfg.RetExpose`, as `C.Step.retOutMem`'s
   `Mem.ExposeFrags`) has a witness that exposes `tgt`.
@@ -81,6 +84,37 @@ theorem expose_tgt : Mem.ExposeFrags memP (Mem.getBytes arrP 0 1) memP' := by
   refine ⟨by decide, by decide, by simp [tgt, arr, Mem.addrBound], ?_, _, memP_placement, rfl⟩
   intro b' blk' a' hne h ha
   rcases b' with _ | _ | b' <;> simp [memP] at h hne <;> subst h <;> simp [arrP, arr] at ha
+
+/-- `gone`: block 1, dead, with no address, and as large as the address
+space, so that no address can be revealed for it (`Mem.DeadAddr` asks
+`0 < a` and `a + size ≤ Mem.addrBound`). -/
+def gone : Block := { arr with size := Mem.addrBound, alive := false, died := some 1 }
+
+/-- `arr` with its first byte fragment 0 of a pointer to `gone`. -/
+def arrF : Block := { arr with contents := fun j => if j = 0 then .frag (.blk 1 0 .whole) 0 else .undef }
+
+/-- `arrF` at block 0 and `gone` at block 1. -/
+def memF : Mem := { memArr with blocks := fun b => if b = 0 then some arrF else if b = 1 then some gone else none, next := 2 }
+
+/-- `Mem.ExposeFrags` does not skip a fragment of a dead block it cannot
+reveal: the fragment in `arrF`'s first byte points to `gone`, and no
+address can be revealed for it, so the exposure has no witness. -/
+theorem memF_no_expose : ¬ ∃ m', Mem.ExposeFrags memF (Mem.getBytes arrF 0 1) m' := by
+  rintro ⟨m', h⟩
+  change Mem.ExposeFrags memF [.frag (.blk 1 0 .whole) 0] m' at h
+  cases h with
+  | fragLive hl _ _ => simp [Mem.LivePtr, Mem.norm, Mem.isAlive, memF, gone, arr] at hl
+  | fragDead _ hd _ =>
+    change Mem.RevealDead memF (.blk 1 0 .whole) _ at hd
+    cases hd with
+    | known hb _ ha => simp only [memF, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at hb; subst hb; simp [gone, arr] at ha
+    | fresh hb _ _ hv =>
+      simp only [memF, Nat.one_ne_zero, ↓reduceIte, Option.some.injEq] at hb; subst hb
+      obtain ⟨-, hpos, hle, -⟩ := hv
+      simp only [gone] at hle; omega
+    | none hb => simp [memF] at hb
+    | other hne => exact absurd rfl (hne _ _ _)
+  | other hne _ => exact absurd rfl (hne _ _)
 
 /-- A function returning a 1-byte result in memory: its result is the
 result object's address. -/

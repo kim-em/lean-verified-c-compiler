@@ -232,9 +232,12 @@ inductive State where
   /-- The program has trapped (`Stmt.trap`, `C.State.trapped`). -/
   | trapped
   /-- The units refused (`C.State.refused`): a fault. At a handover, where
-  a placement-dependent preparation (for example a return's ABI value,
-  `ToAbiRet`) has no witness at the memory but has one at some choice of
-  addresses, or where the shared dead fragments cannot all be resolved. -/
+  the preparation and the closure of what is handed over have a witness
+  at some choice of addresses (`Mem.withAddrs`; for a call, one that
+  could be a placement, `Mem.ShapeAddrs`), but the preparation (for
+  example a return's `Cfg.RetPrep`), the closure and the resolution of
+  the shared fragments (`RevealShared`, of live and dead pointees alike)
+  do not all have one at the memory (`placeRefused`, `retOutRefused`). -/
   | refused
 
 /-- Record an event in the history of the innermost pending external

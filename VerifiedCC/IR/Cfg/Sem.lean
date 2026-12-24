@@ -57,9 +57,14 @@ They are shared with `Lc` and are lane A's (`IR/Expr/Sem.lean`,
 `IR/Instr/Sem.lean`); `Cfg.ltsWith R gs E` is this semantics for rules
 `R`, and `Cfg.lts gs E` (`IR/Cfg/Lts.lean`) is `Cfg.ltsWith` at lane A's
 rules, `IR.instrSem`, the rules `Lc` uses too, at which linearisation
-is proved (`Linearise.correct`). A non-call instruction with
-no step under `R` is undefined (as the C semantics' `exprUB`), as is an
-expression that does not evaluate.
+is proved (`Linearise.correct`). An instruction other than a call or a
+volatile access with no step under `R` is undefined (`Step.opUB`, as the
+C semantics' `exprUB`); a volatile access with no step that makes an
+event its instruction admits (`VolEv`) is too (`Step.volUB`). Whether an
+expression that does not evaluate leaves its instruction with no step is
+the rules' to say (`IR.instrSem` gives it none); a return value or a
+branch condition that does not evaluate is undefined here (`retUB`,
+`branchUB`).
 
 Symbols resolve as in the C semantics (`C.Linked.resolve`): one with
 external linkage is one block across the units, one with internal
@@ -301,8 +306,9 @@ def isVol : Instr → Bool
 /-- The instruction rules shared with `Lc` (lane A): the value of a pure
 expression (`none`: undefined, for example signed overflow), and the
 steps of an instruction other than a call or a volatile access (none:
-undefined), and the steps of a volatile access (`isVol`), each with its
-event (none: undefined). -/
+undefined, `Step.opUB`), and the steps of a volatile access (`isVol`),
+each with its event (none with an event the instruction admits,
+`VolEv`: undefined, `Step.volUB`). -/
 structure InstrSem where
   eval : Ctx → Temps → {t : Sty} → Expr t → Option Val
   exec : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
@@ -433,9 +439,12 @@ inductive State where
   /-- The program has trapped (`Term.trap`). -/
   | trapped
   /-- The units refused (`C.State.refused`): a fault. At a handover, where
-  a placement-dependent preparation (for example a return's ABI value,
-  `ToAbiRet`) has no witness at the memory but has one at some choice of
-  addresses, or where the shared dead fragments cannot all be resolved. -/
+  the preparation and the closure of what is handed over have a witness
+  at some choice of addresses (`Mem.withAddrs`; for a call, one that
+  could be a placement, `Mem.ShapeAddrs`), but the preparation (for
+  example a return's `RetPrep`), the closure and the resolution of the
+  shared fragments (`RevealShared`, of live and dead pointees alike) do
+  not all have one at the memory (`placeRefused`, `retOutRefused`). -/
   | refused
 
 /-- Record an event in the history of the innermost pending external

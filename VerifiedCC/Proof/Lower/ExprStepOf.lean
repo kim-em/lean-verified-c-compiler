@@ -165,9 +165,11 @@ end
 
 /-- **The target's step at a statement of an operand's code**, for a
 head that is a non-volatile instruction or an `ite` (`CodeHead`) and no
-call (`NotCall`): a step of the statement (`CodeStep`), or no
-`CodeStep` (`CodeStuck`), and the target goes wrong (`Lc.Step.instrUB`,
-`Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`). -/
+call (`NotCall`): a step of the statement (`CodeStep`), or the
+statement is stuck (`CodeStuck`: no step at the memory, or, for a
+`va_arg`, none once some addresses not yet revealed are fixed, so a
+`CodeStep` may still exist at the memory) and the target goes wrong
+(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`). -/
 theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s K a' stk' mL l t'}
     (hs : CodeHead s) (hnc : NotCall s) (hst : Lc.Step us E log (.stmt s K a' stk' mL) l t') :
     l = none ∧ ((∃ ρ' mL' s', CodeStep (a'.ctx us) a'.temps mL s ρ' mL' s' ∧
