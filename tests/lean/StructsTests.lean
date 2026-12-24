@@ -1164,7 +1164,10 @@ theorem d72_union_cmp : True := by
   run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { return u.a.x + 2 == u.b.y + 1; }") (some ["slice.union-addr"])
   run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; long f(void) { return (u.a.x + 2) - u.b.y; }") (some ["slice.union-addr"])
   run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { return (char *)(u.a.x + 2) < (char *)u.b.y; }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "struct A { int x[2]; }; union U { struct A a; long n; } u; int f(void) { return u.a.x == &u.a.x[0]; }") (some [])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { return &u.a.x[2] == &u.b.y[1]; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { return &*(u.a.x + 2) == u.b.y; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct E { int f; }; struct A { struct E s[2]; }; union U { struct A a; long n[2]; } u; int f(void) { return &u.a.s[1].f == (int *)&u.n[1]; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; union U { struct A a; long n; } u; int f(void) { return u.a.x == (int *)&u.n; }") (some [])
   trivial
 -- c17-143 (#514): one byte of a pointer copied into an `unsigned char`
 -- is admitted since #440 PR 3 lifted `slice.ptr-bytes`, whether the copy

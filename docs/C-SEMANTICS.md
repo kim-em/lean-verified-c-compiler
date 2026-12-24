@@ -15312,7 +15312,8 @@ over-approximation, and refuses more than the programs it is for:
   their kind (`bfTouch`), are refused (`slice.expr`). With the address
   admitted, a comparison or difference (`==`, `!=`, `<`, `-`) of which
   an operand is such an address moved by pointer arithmetic, under
-  pointer conversions (`u.a.x + 2 == u.b.y + 1`,
+  pointer conversions, also inside the address of an element
+  (`u.a.x + 2 == u.b.y + 1`, `&u.a.x[2] == &u.b.y[1]`,
   `Slice.unionPtrMoved`), is refused under the same identifier
   (`Slice.unionCmp`, tests/intake/reject/union-addr-ptrcmp.c): two
   pointers one past the ends of distinct members' arrays have one

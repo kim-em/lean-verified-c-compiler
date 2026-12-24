@@ -5363,17 +5363,30 @@ def Expr.unionPtrVia (cs : Array Composite) : Expr → Bool
   | e => Expr.unionPtr cs e
   termination_by structural x => x
 
-/-- `Expr.unionPtrVia` with pointer arithmetic applied on the way. -/
+/-- `Expr.unionPtrVia` with pointer arithmetic applied on the way, also
+inside the address of an element (`&u.a.x[2]`, `&*(u.a.x + 2)`, C17
+6.5.2.1p2, 6.5.3.2p3) or of a member of one (`&u.a.s[1].f`):
+`Expr.unionLvMoved`. -/
 def Expr.unionPtrMoved (cs : Array Composite) : Expr → Bool
   | .mk (.conv .pointerToPointer e _ _ _) _ _ _ | .mk (.conv .cast e _ _ _) _ _ _ => Expr.unionPtrMoved cs e
   | .mk (.ptrAdd q _ _ _) _ _ _ | .mk (.vmPtrAdd q _ _ _) _ _ _ => Expr.unionPtrVia cs q
+  | .mk (.addrOf e) _ _ _ | .mk (.conv .arrayDecay e _ _ _) _ _ _ => Expr.unionLvMoved cs e
+  | _ => false
+  termination_by structural x => x
+
+/-- The lvalue is reached, through members and `__real__`/`__imag__`,
+from the dereference of a pointer that `Expr.unionPtrMoved` holds of. -/
+def Expr.unionLvMoved (cs : Array Composite) : Expr → Bool
+  | .mk (.member e _ _) _ _ _ | .mk (.complexPart _ e) _ _ _ => Expr.unionLvMoved cs e
+  | .mk (.deref p _) _ _ _ => Expr.unionPtrMoved cs p
   | _ => false
   termination_by structural x => x
 end
 
 /-- `[slice.union-addr]` at a pointer comparison or difference (`==`,
 `!=`, `<`, `-`) of which an operand is a union member's address moved by
-pointer arithmetic (`Expr.unionPtrMoved`: `u.a.x + 2 == u.b.y + 1`).
+pointer arithmetic (`Expr.unionPtrMoved`: `u.a.x + 2 == u.b.y + 1`,
+`&u.a.x[2] == &u.b.y[1]`).
 Two such pointers one past the ends of distinct members' arrays have the
 same address, and the semantics compares addresses within a block
 (`Mem.PtrEq`), where C17 may have them unequal (6.5.9p6), so the
