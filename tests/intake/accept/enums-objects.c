@@ -13,8 +13,8 @@
    A K&R definition takes a
    pointer to a structure with an enumerated member (formerly
    tests/intake/reject/knr-enum-member.c). Parameters, results and calls
-   of enumerated type stay refused until E3-ii, so every function here
-   takes and returns int or pointers. Prints with putchar only. */
+   of enumerated type stay refused until E3-ii, so no signature here
+   holds an enumerated type. Prints with putchar only. */
 int putchar(int c);
 
 enum colour { RED, GREEN, BLUE, WHITE = 7 };

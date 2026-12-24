@@ -774,7 +774,8 @@ def enumP (c : Nat) : Program := { P with composites := enumCs, globals := #[enu
 
 /-- The unit-level check (`Slice.checkLinkReach`) refuses a global the
 unit uses whose type reaches an enumerated member (2 through a pointer
-member), accepts one that reaches none (3), and leaves an unused one to
+member; its enumerated index has no entry in the unit's empty enum
+table, so it is outside the slice, `Slice.memberEnumOk`), accepts one that reaches none (3), and leaves an unused one to
 the link check (`CLinkCheck.enumOK`). -/
 theorem enum_reach_unit :
     (Slice.checkLinkReach (enumP 2) (· == "g")).rejections.isEmpty = false ∧

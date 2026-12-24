@@ -149,7 +149,9 @@ theorem sigOf?_compatAt {es : Array EnumInfo} (T : Target) (fl : Bool) {f g : Fu
 
 Across units an enumerated type is compatible with its compatible integer
 type (C17 6.7.2.2p4). A signature of the slice holds no enumerated type
-(`sigStyOf?` has none for one, until docs/design/ENUMS.md E3-ii), so a
+(`Slice.sigPart?` and `Typed.sigTyOk` refuse one at any depth, until
+docs/design/ENUMS.md E3-ii; `sigStyOf?` itself refuses only a bare
+`.enum`, giving `.ptr` for `enum E *`), so a
 type of a signature (`sigStyOf?` some) is compared with one read in its
 unit's table (`styOfK?`, an enumerated type lowered as its compatible
 integer type). -/

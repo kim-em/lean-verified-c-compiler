@@ -2814,7 +2814,7 @@ objects first requires tying that block's size to the image's symbol
 size in `ImageMem`, a change to VerifiedCCSpec/Correctness.lean, with the
 loader assumption's matching fit (`Open.LinkLoaded`). Arrays of variable
 length are the VLA slice's.
-<a id="c17-168"></a>*No longer less defined than C17 (6.2.7p2, 6.7.2.2p4):* `objSize` sizes a complete enumerated type as its compatible integer type (`scalarSize`, `enumKind`), so `InitBlock.objEnv` fixes the block of an object no unit defines, declared only as `extern enum E a[4];` with `E` compatible with `unsigned int`, at 16 bytes, so the bytes 12 to 15 of `a[3]` are in the block and offset 16 is its end ([#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987); `enum_env_block_size`); the item is withdrawn. An enumerated type is still no type of the slice (`slice.type`, `CType.slice?`).
+<a id="c17-168"></a>*No longer less defined than C17 (6.2.7p2, 6.7.2.2p4):* `objSize` sizes a complete enumerated type as its compatible integer type (`scalarSize`, `enumKind`), so `InitBlock.objEnv` fixes the block of an object no unit defines, declared only as `extern enum E a[4];` with `E` compatible with `unsigned int`, at 16 bytes, so the bytes 12 to 15 of `a[3]` are in the block and offset 16 is its end ([#987](https://github.com/kim-em/lean-verified-c-compiler/issues/987); `enum_env_block_size`); the item is withdrawn. A complete multi-byte enumerated type is a type of the slice since docs/design/ENUMS.md E3-i (`enumSliceKind?`); the others stay out (`slice.type`, `CType.slice?`).
 
 Semantics tests: `VerifiedCC/C/SemTestsMultidim.lean`; the link check of
 such globals: `link_check_multidim` (tests/lean/DriverTests); the
@@ -3042,7 +3042,9 @@ destination's padding through a character type is defined. Indeterminate member 
   one without (one-byte or of a bit-precise kind) has no step, as above. A
   `.member` selection from the missing value of a call is undefined
   whatever the member (`AggNodeIn`); a `.bitField` one is outside the
-  domain too. The intake refuses bit-field members, and enumerated
+  domain too. The intake refuses the selection of a bit-field from an
+  aggregate value (an ordinary bit-field member is laid out and in, C17
+  6.7.2.1p5), enumerated bit-fields (their layout), and enumerated
   members outside the slice (one-byte, bit-precise, 128-bit, incomplete
   or GNU-wide ones, `Slice.memberEnumOk`); a multi-byte enumerated member
   is in since docs/design/ENUMS.md E3-i.
@@ -12211,19 +12213,27 @@ and the intake refuses it, or a type holding one through pointers and
 arrays (`enum e *`, `Slice.CType.enumHeld`), as a parameter or result in
 a declaration the unit uses or defines and in any function type of the
 slice (`Slice.enumSigReject`, `Slice.sigPart?`, until docs/design/ENUMS.md
-E3-ii): within one unit the semantics compares a call's function types
-with `C.funCompat`, which has no enum table, so `enum e *` and its
+E3-ii): the intake's and the typing's call checks compare function
+types with `C.funCompat`, which has no enum table (`Typed.calleeCompat`,
+`Slice.unprotoCallOk`; the semantics' own call rules compare at the
+units' tables, `L.CompatTy` with `L.enumRel`), so `enum e *` and its
 compatible `unsigned int *` would differ there although C17 6.7.2.2p4
 makes them compatible. For the same reason the intake refuses an
 implicit conversion between pointers to types compatible only through an
 enumerated type (`Slice.enumPtrCompat`: `p == q`, `q = p`, a
 conditional's arms, an argument or a return, for `enum e *p` and
-`unsigned int *q`), until E3-ii: C17 converts no value there, but the
-frontend marks one (`pointerToPointer`), which `C.Red.convQualImplicit`
-keeps only between pointers to the same type, so the semantics would
-take it as `C.Conv.ptrToPtr`, whose alignment premises make a misaligned
-pointer's comparison undefined. A cast between them is C17 6.3.2.3p7's
-conversion and is in. The member-type guard is a
+`unsigned int *q`), until E3-ii. `enumPtrCompat` is a structural test;
+compatibility is the frontend's, on the paths it guards. A comparison of
+compatible pointers needs no conversion (C17 6.5.9p2, p5), and an
+assignment, an initialisation, an argument or a return converts to the
+destination type (6.5.16.1p2, 6.7.9p11, 6.5.2.2p7, 6.8.6.4p3), keeping
+the value and representation between compatible types (6.3p2). But the
+frontend marks a conversion (`pointerToPointer`), which
+`C.Red.convQualImplicit` keeps only between pointers to the same type, so
+the semantics would take it as `C.Conv.ptrToPtr`, whose alignment
+premises make a misaligned pointer's use undefined. A cast between them
+is in, but it is C17 6.3.2.3p7's conversion, with that alignment
+requirement, so it is no drop-in replacement for a misaligned pointer. The member-type guard is a
 restriction, not a guard against a gap in `Linked.WF`, which
 `wfCore` checks soundly but not completely. An unused declaration is
 not refused. That leaves a gap: two units whose unused declarations of
@@ -17099,10 +17109,13 @@ enumeration with a fixed underlying type has the enumerated type (C23,
 *Enumeration specifiers*), and so have all the constants of one without
 a fixed type once one of them is outside the range of `int` (C23; the
 frontend does this in GNU17 too, with a warning), so
-`enum count : unsigned int { N = 1 };` or
 `enum count { N = 1, WIDE = 4294967296UL };` and
-`__builtin_memcpy(d, s, N)` is refused from source too, and the
-restriction stays until the slice has enumerated types), and a
+`__builtin_memcpy(d, s, N)` is refused from source, a GNU-wide
+enumeration being outside the slice (E3b); since docs/design/ENUMS.md
+E3-i an enumerated type of the slice is a length, through the
+conversion arm, as for `enum count : unsigned int { N = 1 };`, whose C23
+syntax the frontend's tests reach although the driver accepts no C23
+input), and a
 `__builtin_memcpy` whose own type is not `void *` (`slice.expr`; the
 judgement asks only that it be `d`'s type up to typedef names, so
 `void * const`, an aligned `void *` and `const void *` are admitted,
@@ -17902,7 +17915,10 @@ refusal.
   (`ptrAlign`, the structure's alignment at the innermost depth; `c17-129`'s
   case, as for a structure pointer), a pointer to a `va_list` object
   excepted (`slice.va-list-ptr` where `Slice.typeReject` refuses it); the
-  enumerated, atomic, complex and x87 pointees stay outside the slice. The other exemption stays a model choice: a
+  enumerated pointees outside the slice (one-byte, bit-precise, 128-bit,
+  incomplete or GNU-wide, `enumSliceKind?`; the others are in since
+  docs/design/ENUMS.md E3-i and judged at the value as an integer
+  pointee is), atomic, complex and x87 pointees stay outside the slice. The other exemption stays a model choice: a
   conversion **from** `void *` (`struct S *s = v`, `int *p = v`) checks
   no alignment for any destination type (`fromVoidPtr`, *Alignment*, and
   the entry on `void *` round trips below).
@@ -18495,9 +18511,11 @@ refusal.
   `callInUncovered`. A parameter whose enumerated type has a chunk
   (complete, wider than a byte, not bit-precise) is bound (ENUMS.md E2c, *Enumerated types at the
   boundary*). The intake refuses enumerated parameters and results
-  (`Slice.enumSigReject`, until E3-ii; their objects are in since
-  docs/design/ENUMS.md E3-i), so no compiled program meets it; stage E5 of docs/design/ENUMS.md, which gives the
-  remaining enumerated objects their rules, lifts it.
+  (`Slice.enumSigReject`; their objects are in since
+  docs/design/ENUMS.md E3-i), so no compiled program meets it. Stage
+  E3-ii lifts that refusal for the parameters with a chunk, which
+  E2c's binding already covers; stage E5, which gives the remaining
+  enumerated types (no chunk, atomic) their rules, lifts this entry.
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,
   rounding to nearest with no flags, as outside it (`Red.farith` and the

@@ -6334,8 +6334,9 @@ theorem ei_typed_vla_enum_refused : True := by
 an enumerated one compatible with them, for a hidden bound or stride
 (`qIsSizeT`: here a `vmPtrAdd`'s stride of an enumerated type compatible
 with `unsigned long`) and for a `vmPtrDiff`'s result (one compatible
-with `long`), as `C.Red.vlaBoundL` and `C.Red.vmPtrDiff` match `.int`;
-the integer controls are typed. -/
+with `long`). `C.Red.vlaBoundL` matches a hidden bound object's raw type
+and `C.Red.vmPtrDiff` its result's; a stride or canonical size of raw
+`size_t` is a typing invariant. The integer controls are typed. -/
 private def withPK (k : IntKind) (ss : Array Stmt) : Program := { withP ss with enums := esK k }
 theorem ei_typed_vla_raw_int :
     (VerifiedCC.Frontend.Typed.checkAt true (withPK .ulong #[.expr (ex (.vmPtrAdd pV i0 (ex (.intConst 4) ulQ) false) ipQ)]) true true,

@@ -8820,8 +8820,8 @@ check("classify_all: a float or double pointee conversion is floats only; a type
 # universal character name too, C17 6.4.2.1, 6.4.3) and `$` (GNU).
 UNPROTO_ENUM_ = ("a call without a prototype through a pointer to a function, with an argument of type '{}', which "
                  "holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed "
-                 "at its arguments' types, and a function type of the slice holds no enumerated type (the semantics "
-                 "compares function types without the enum table)")
+                 "at its arguments' types, and a function type of the slice holds no enumerated type (the intake's call "
+                 "checks compare function types without the enum table)")
 VARARG_ENUM_ = ("a default argument promotion from '{}' to 'unsigned int' is outside the slice (an argument of "
                 "enumerated type to a variadic function or a function without a prototype)")
 check("classify_all: E3-i's enum-specific refusals are enums-abi's, for any tag the frontend accepts",

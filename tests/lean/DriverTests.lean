@@ -3430,9 +3430,11 @@ theorem core_problem_target : True := by
   trivial
 
 /-- An unused declaration that reaches an enumerated member, which the
-intake leaves to the link check (`Slice.checkLinkReach`), is refused
-when another unit contributes its symbol (`CLinkCheck.enumOK`), and
-accepted when none does. -/
+intake leaves to the link check (`Slice.checkLinkReach`). The member is
+a multi-byte enumerated one of the slice (since docs/design/ENUMS.md
+E3-i), so the link check (`CLinkCheck.enumOK`, `Slice.memberEnumOk`)
+accepts it whether or not another unit contributes the symbol; its
+bit-field variant `enumDeclBf` is refused. -/
 def enumDecl : String :=
   "enum e { A }; struct in { enum e k; }; struct out { struct in *p; }; void f(struct out *q); int main(void) { return 0; }"
 

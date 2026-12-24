@@ -361,7 +361,8 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   the byte of its pointer's address, `c17-143`); one without an initialiser,
   meeting the conditions above and the slice's other type and layout
   checks (`memberOk`: no const, volatile, `_Bool`, atomic or complex member, and no enumerated one outside the slice, `memberEnumOk`, since docs/design/ENUMS.md E3-i), is admitted unless it holds a union by
-  value at any depth whose members do not each cover all of it (`Slice.unionFull`: of a
+  value at any depth whose members do not each cover all of it (`Slice.unionFull`: a
+  complete, nonempty union whose members are each named, not volatile, not a bit-field, of a
   standard integer type other than `_Bool`, a pointer, `float` or `double`, or, since
   docs/design/ENUMS.md E3-i, an enumerated type of the slice, each of the union's size
   at offset 0), or is `register`-like
@@ -439,7 +440,8 @@ structures (`packed.c`), alignments above 16 (`struct-align.c`),
 member alignment specifiers (`struct-member-alignas.c`, refused by the
 driver on the syntax tree, `Driver.alignedMemberAt`, since the frontend
 keeps only the effective alignment), uninitialised automatic unions, structures holding one (unless
-every member of the union covers all of it, `Slice.unionFull`, an enumerated member
+the union is complete and nonempty and every member is named, not volatile, not a
+bit-field, and covers all of it, `Slice.unionFull`, an enumerated member
 of the slice among them since docs/design/ENUMS.md E3-i), and
 `register`-like structures (`struct-union-uninit.c`,
 `struct-holds-union-uninit.c`, `struct-uninit-reglike.c`), `volatile` members (`struct-volatile-member.c`),

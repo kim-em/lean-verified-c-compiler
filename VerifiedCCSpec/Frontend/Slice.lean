@@ -532,10 +532,12 @@ which a call through it checks at the floats slice's flag
 slice type (`enumSliceKind?`): parameters and results of enumerated type,
 and the calls that pass and return them, stay outside the slice until
 docs/design/ENUMS.md E3-ii (`enumSigReject`). Nor a type that holds one
-through pointers and arrays (`CType.enumHeld`: `enum E *`): the
-semantics compares the function types of a call within one unit without
-the enum table (`C.funCompat`, where an enumerated type is compatible
-only with itself), while C17 6.7.2.2p4 makes `enum E *` and `unsigned
+through pointers and arrays (`CType.enumHeld`: `enum E *`): the intake's
+and the typing's call checks compare function types without the enum
+table (`Typed.calleeCompat`, `Slice.unprotoCallOk`, through
+`C.funCompat`, where an enumerated type is compatible only with itself;
+the semantics' own call rules compare at the units' tables,
+`L.CompatTy`), while C17 6.7.2.2p4 makes `enum E *` and `unsigned
 int *` compatible for an `E` whose compatible type is `unsigned int`;
 until E3-ii, no signature of the slice holds an enumerated type. -/
 def sigPart? (q : QualType) (t? : Option Ty) : Option Ty :=
@@ -1319,9 +1321,10 @@ def checkObjTyV (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualTy
 holds an enumerated type through pointers, arrays and atomics
 (`CType.enumHeld`: `enum E`, `enum E *`, `enum E (*)[2]`;
 docs/design/ENUMS.md: E3-i admits enumerated objects, E3-ii their
-passing and returning, after E2c's entry values). The semantics compares
-function types without the enum table (`C.funCompat`), so a signature
-holding one is refused at any depth; a pointer to an enumerated type is
+passing and returning, after E2c's entry values). The intake's and the
+typing's call checks compare function types without the enum table
+(`Typed.calleeCompat`, `Slice.unprotoCallOk`, through `C.funCompat`), so
+a signature holding one is refused at any depth; a pointer to an enumerated type is
 still an object of the slice. -/
 def enumSigReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) : Result :=
   if CType.enumHeld q.ty then
@@ -1463,20 +1466,25 @@ def ptrToPtrConv (es : Array EnumInfo) (src dst : QualType) : Bool :=
   | some (.ptr _), some (.ptr _) => true
   | _, _ => false
 
-/-- An implicit pointer conversion (`cst = false`) between pointers to
-object types that are compatible only through an enumerated type: the
-pointees differ (not `C.qualsOnly`), neither is `void`, and one holds an
-enumerated type (`CType.enumHeld`): `unsigned *q = p` for `enum E *p`,
-`p == q`, a conditional's arms, an argument or a returned value, with
-`enum E` compatible with `unsigned int` (C17 6.7.2.2p4). C17 converts no
-value there (6.5.9p2, 6.5.15p6, 6.5.16.1p1), but the semantics takes the
-frontend's `pointerToPointer` as a conversion between different pointer
-types (`C.Conv.ptrToPtr`, whose alignment premises make a misaligned
-pointer's comparison undefined): `C.Red.convQualImplicit` asks for the
-same pointee type (`CType.same`), with no enum table. So the slice
-refuses it until docs/design/ENUMS.md E3-ii; a cast (`cst = true`) is
-C17 6.3.2.3p7's conversion, whose alignment requirement the semantics
-has. -/
+/-- An implicit pointer conversion (`cst = false`) between pointers
+whose pointees differ (not `C.qualsOnly`), neither `void`, one holding
+an enumerated type (`CType.enumHeld`). A structural test: it does not
+itself ask for compatibility, which the frontend has checked on the
+implicit paths it guards: `unsigned *q = p` for `enum E *p`, `p == q`, a
+conditional's arms, an argument or a returned value, with `enum E`
+compatible with `unsigned int` (C17 6.7.2.2p4). A comparison of
+compatible pointers needs no conversion (6.5.9p2, p5); an assignment, an
+initialisation, an argument and a return convert to the destination
+type (6.5.16.1p2, 6.7.9p11, 6.5.2.2p7, 6.8.6.4p3), which between
+compatible types keeps the value and representation (6.3p2). The
+semantics takes the frontend's `pointerToPointer` as a conversion
+between different pointer types (`C.Conv.ptrToPtr`, whose alignment
+premises make a misaligned pointer's use undefined):
+`C.Red.convQualImplicit` asks for the same pointee type (`CType.same`),
+with no enum table. So the slice refuses it until docs/design/ENUMS.md
+E3-ii. A cast (`cst = true`) is in the slice, but it is C17 6.3.2.3p7's
+conversion, with that alignment requirement, so it is not a drop-in
+replacement for a misaligned pointer. -/
 def enumPtrCompat (src dst : QualType) : Bool :=
   match src.ty, dst.ty with
   | .pointer a, .pointer b =>
@@ -2784,7 +2792,7 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) (rd : Bool) :
   -- by the read.
   | .conv k e cst _ _, fl =>
     (if k == .pointerToPointer && !cst && enumPtrCompat e.ty ty then
-      reject "slice.conv" loc s!"an implicit conversion from '{QualType.show es e.ty}' to '{QualType.show es ty}', pointers to compatible types that differ through an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: C17 converts no value there (6.7.2.2p4, 6.5.9p2, 6.5.16.1p1), and the semantics takes it as a conversion between different pointer types, with its alignment requirement; convert with a cast, or use one pointer type"
+      reject "slice.conv" loc s!"an implicit conversion from '{QualType.show es e.ty}' to '{QualType.show es ty}', pointers to compatible types that differ through an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: C17 keeps the pointer's value there (6.7.2.2p4, 6.3p2, 6.5.9p2, 6.5.16.1p2), and the semantics takes it as a conversion between different pointer types, with its alignment requirement; use one pointer type (a cast is in the slice, but is C17 6.3.2.3p7's conversion, with that alignment requirement)"
     else ok) ++
     checkConv es loc k e.ty ty fl (nullVoidConst e) ++
       checkExpr es e (floats := fl) (rd := (k matches .lvalue) || rd && (k matches .arrayDecay))
@@ -4560,14 +4568,19 @@ def enumArrHeld (cs : Array Composite) (q : QualType) : Bool :=
 
 /-- The first array of an enumerated type that `q` is or holds by value
 (`enumArrHeld`), for a refusal's message only; `fuel` bounds the depth
-(`cs.size + 1` reaches every entry of an acyclic table). -/
+(`cs.size + 1` reaches every entry of an acyclic table). It descends
+only into the first member that holds one (`enumArrHeld`, a walk that
+visits each entry once), so a composite reached along many member paths
+is not walked once per path. -/
 def enumArrIn? (cs : Array Composite) : Nat → QualType → Option QualType
   | 0, _ => none
   | fuel + 1, q =>
     if CType.enumArr q.ty then some q else
     match QualType.heldComp? q with
     | some c => match cs[c]? with
-      | some d => d.members.toList.findSome? (fun m => enumArrIn? cs fuel m.type)
+      | some d => match d.members.toList.find? (fun m => enumArrHeld cs m.type) with
+        | some m => enumArrIn? cs fuel m.type
+        | none => none
       | none => none
     | none => none
 
@@ -5014,7 +5027,7 @@ def checkUnprotoCall (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcP
         else match args.toList.find? (fun a => CType.enumHeld a.ty.ty) with
           -- An argument whose type holds an enumerated type: the call is
           -- typed at its arguments' types (`unprotoPtrArg`).
-          | some a => s!"a call without a prototype through a pointer to a function, with an argument of type '{QualType.show es a.ty}', which holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed at its arguments' types, and a function type of the slice holds no enumerated type (the semantics compares function types without the enum table)"
+          | some a => s!"a call without a prototype through a pointer to a function, with an argument of type '{QualType.show es a.ty}', which holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed at its arguments' types, and a function type of the slice holds no enumerated type (the intake's call checks compare function types without the enum table)"
           | none => unprotoIndirectMsg)
 
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,

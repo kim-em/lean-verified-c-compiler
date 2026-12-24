@@ -32,8 +32,8 @@ kim-em/lean-c-frontend#68, below).
 Until the frontend keeps every such operand, the driver checks the initialiser
 of every object with static or thread storage duration holding integers
 (an integer type, `_Bool` included, or an array of one: the frontend's
-`.int`; an object of an enumerated type is left to the slice, which
-refuses its type) against an allowlist of its tokens (`intInitBad`), from
+`.int`; and, since docs/design/ENUMS.md E3-i admits the multi-byte
+ones, an object of an enumerated type or an array of one, `cHasInt`) against an allowlist of its tokens (`intInitBad`), from
 the `=` after the object's declarator to the end of its initialiser (a
 `;`, or a `,` at nesting depth 0 outside the middle operand of a `?:`),
 in a few passes over the unit's tokens (PR #53, review 3: an index by

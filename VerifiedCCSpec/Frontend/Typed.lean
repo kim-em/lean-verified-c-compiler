@@ -442,8 +442,11 @@ def qIsVPtr (es : Array EnumInfo) (q : QualType) : Bool :=
 /-- `q` is `size_t` on the target `T` (the type of a hidden bound object,
 of a canonical size and of a stride). -/
 def qIsSizeT (es : Array EnumInfo) (T : Target) (q : QualType) : Bool :=
-  -- An integer type itself, not an enumerated one compatible with it:
-  -- `C.Red.vlaBoundL` and `C.Red.vlaSizeof` match `.int` (docs/design/ENUMS.md E3-i).
+  -- An integer type itself, not an enumerated one compatible with it
+  -- (docs/design/ENUMS.md E3-i): `C.Red.vlaBoundL` matches the hidden
+  -- bound object's raw type; a canonical size or stride of raw `size_t`
+  -- (C17 6.5.3.4p5) is a typing invariant (`C.Red.vlaSizeof` returns its
+  -- operand's value whatever its type).
   (q.ty matches .int _) && QualType.slice? es q == some (.int T.sizeT)
 
 /-- `q` is a promoted integer type (C17 6.3.1.1p2): `int`, `long`, `long
