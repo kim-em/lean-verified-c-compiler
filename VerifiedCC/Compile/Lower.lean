@@ -299,7 +299,7 @@ def readKind (T : Target) (es : Array EnumInfo) (q : QualType) : LoadKind :=
   | none => .plain
 
 /-- `readKind` never gives `entry`, which the lowering gives only to the
-entry reads of volatile parameters (`markEntry`). -/
+entry reads of volatile parameters (`convKind`). -/
 theorem readKind_ne_entry (T : Target) (es : Array EnumInfo) (q : QualType) : readKind T es q ≠ .entry := by
   unfold readKind; split
   · nofun
@@ -617,6 +617,32 @@ structure ECtx where
   /-- The number of each label of the function (`labs`, in source order
   among the labels, `case` and `default` labels of the function body). -/
   lab : String → Option Nat := fun _ => none
+  /-- The entry-read shape (`C.EntryRead`): `entryAt x t` when `x` is a
+  volatile parameter of the function and `t` its type with `volatile`
+  removed (`entryAtOf`). -/
+  entryAt : String → QualType → Bool := fun _ _ => false
+
+/-- **The entry-read test of a function's parameters** (`ECtx.entryAt`):
+`x` names a volatile parameter of `body` and `t` is its type with
+`volatile` removed, the type `C.paramRead` reads it through (the shape
+`C.EntryRead` recognises). -/
+def entryAtOf (body : FunctionBody) (x : String) (t : QualType) : Bool :=
+  body.params.toList.any fun p => p.var.name == x && p.var.type.quals.volatile &&
+    t == .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
+
+/-- **How an lvalue conversion of `e` reads** (`Instr.load`): an `entry`
+read (`LoadKind.entry`) when `e` has `C.EntryRead`'s shape, the read
+`C.volEntry` makes of a volatile parameter's bound value (`C.paramRead`:
+the parameter by name, through its type with `volatile` removed;
+`ECtx.entryAt`), else `readKind` of its type. Valid only while Admit
+excludes EntryRead-shaped body reads (`LocalNoEntryRead`,
+`convKind_body_ne_entry`). At the third flip, when volatile parameters
+are admitted, replace the shape test by ruling (iii)'s entry-only
+marker; `convKind_body_ne_entry`'s proof then needs the marker. -/
+def convKind (X : ECtx) (e : Ast.Expr) : LoadKind :=
+  match e with
+  | .mk (.var (.local x)) t _ _ => if X.entryAt x t then .entry else readKind X.T X.P.enums e.ty
+  | _ => readKind X.T X.P.enums e.ty
 
 /-- The reference to global `s` of the unit, with its linkage. -/
 def symRef (X : ECtx) (s : String) : LM SymRef :=
@@ -660,7 +686,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     let t ← styOf X.P.enums X.T ty fl
     let al ← alignOfQ X.T X.P.enums e.ty
     let x ← fresh t
-    loadI x a al (readKind X.T X.P.enums e.ty) e.ty
+    loadI x a al (convKind X e) e.ty
     pure (some ⟨t, .temp x⟩)
   | .conv .arrayDecay e _ _ _, fl | .conv .functionDecay e _ _ _, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
@@ -1651,51 +1677,12 @@ for a function with a volatile parameter, else its body. -/
 def entrySrc (body : FunctionBody) : Ast.Stmt :=
   if C.hasVolParam body then C.volEntry body else body.body
 
-/-- A lowered statement's reads made `entry` reads (`LoadKind.entry`):
-the lowering of a volatile parameter's initialisation (`initStep`'s
-`.store` of `C.paramRead`) is the read of the parameter's slot, through
-the parameter's type with `volatile` removed (a `load`), then its
-`vstore`. That read is `C.EntryRead`, which C exempts from the volatile
-rule; `IR.LoadOk` asks of an `entry` read that it is of a slot, instead
-of `NoVolHit`. Only instructions and sequences are visited: such a
-lowered initialisation has no other statement. -/
-def markEntry : Lc.Stmt → Lc.Stmt
-  | .instr (.load x a al _) => .instr (.load x a al .entry)
-  | .seq a b => .seq (markEntry a) (markEntry b)
-  | s => s
-
-/-- The first `k` left children along the right spine of `.seq`s
-marked (`markEntry`), the rest kept. If the spine ends before `k`
-children are visited, `markEntry` is applied to the terminal node it
-reaches, whole: so on `seqList`'s right-nested `.seq`s of `n`
-statements, `markSeq k` marks the first `k` of them when `n > k`, and
-all `n` when `n ≤ k` (with `n = k`, the last statement is that terminal
-node). The entry caller (`entryStmt`) leaves the body untouched for a
-separate reason: its lowered block is the `k` initialisations followed
-by the body statement, `k + 1` statements, so the body is the
-remainder after `k` spine steps, never marked. -/
-def markSeq : Nat → Lc.Stmt → Lc.Stmt
-  | 0, s => s
-  | k + 1, .seq a b => .seq (markEntry a) (markSeq k b)
-  | _ + 1, s => markEntry s
-
-/-- `markSeq k` applied to the body of a lowered block (`.scope`); any
-other statement is kept. Its intended use is the entry block's shape
-(`entryStmt`): `C.volEntry`'s block, whose lowered body is the `k`
-initialisations followed by the body statement. -/
-def markInits (k : Nat) : Lc.Stmt → Lc.Stmt
-  | .scope ss s => .scope ss (markSeq k s)
-  | s => s
-
-/-- **The statement a definition runs on entry, lowered** (`entrySrc`).
-For a function with a volatile parameter, `C.volEntry`'s block lowered
-by `stmt`, its first statements, the volatile parameters'
-initialisations (`entryInits`), with their reads marked `entry` reads
-(`markInits`). Otherwise the body. -/
+/-- **The statement a definition runs on entry, lowered** (`entrySrc`):
+`C.volEntry`'s block for a function with a volatile parameter, else its
+body. The volatile parameters' initialisations' reads (`C.paramRead`)
+are `entry` reads by their shape (`convKind`). -/
 def entryStmt (X : SCtx) (body : FunctionBody) (floats : Bool := false) : LM Lc.Stmt :=
-  if C.hasVolParam body then do
-    pure (markInits (entryInits body).length (← stmt X (C.volEntry body) floats))
-  else stmt X body.body floats
+  stmt X (entrySrc body) floats
 
 /-! ### Functions and units -/
 
@@ -1750,7 +1737,7 @@ def funcScalar (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBo
   let va ← vaOf f body
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
-                           lab := fun x => L.idxOf? (some x) }, vars }
+                           lab := fun x => L.idxOf? (some x), entryAt := entryAtOf body }, vars }
   let b ← run (entryStmt X body floats)
   -- The `goto`s' paths, from the lowered body (`Lc.Func.check`'s `gotosOk`).
   let b := setPaths b b
@@ -1811,7 +1798,7 @@ def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody)
   if f.type.variadic then .error (.internal "lower" s!"the variadic function '{f.name}' returns its result in memory") else
   let L := labs body.body
   let X : SCtx := { E := { T, P, slotOf := fun x => vars.findIdx? (·.name == x),
-                           lab := fun x => L.idxOf? (some x) }, vars }
+                           lab := fun x => L.idxOf? (some x), entryAt := entryAtOf body }, vars }
   let b ← runFrom 1 (entryStmt X body floats)
   let b := setPaths b b
   let d := LowerPos.defPos f
