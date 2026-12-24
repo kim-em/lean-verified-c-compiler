@@ -301,8 +301,9 @@ structure Func where
   deriving DecidableEq, Repr
 
 /-- **`f` makes a dynamic allocation** (`dynAlloc` or `alloca`;
-docs/design/VLA.md section 4.5): the predicate that selects the frame
-pointer (V4). -/
+docs/design/VLA.md section 4.5): the classifier the dynamic frame's
+emission will use to select the frame pointer (V4); `releaseOk` uses it
+now. -/
 def Func.dynamic (f : Func) : Bool := f.blocks.any fun lb => lb.2.body.any Instr.isDynAlloc
 
 /-- Is the instruction a `release`? -/

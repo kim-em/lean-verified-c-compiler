@@ -23,7 +23,9 @@ semantics) and the source of emission's (against the X64 lifting).
 Kraken's data memory, shared with the flat `Cfg` semantics). An activation of a function
 has its frame base `B` (the spike's `frameBase` of the caller's stack
 pointer, or the environment's stack pointer at a call in), its frame
-(`FL.frame`, the slot offsets), its stack pointer `B - size`, and a file
+(`FL.frame`, the slot offsets), its stack pointer `sp` (`B - size` at
+entry, and while no dynamic allocation is live), its live dynamic
+entries (`dyn`, docs/design/VLA.md section 4.5), and a file
 of virtual registers holding 64-bit values. Flags are not state (D4).
 
 **Widths.** An instruction at width `w` reads the low `w` bits of its
@@ -54,8 +56,13 @@ to an integer type other than `_Bool` whose truncated value is out of
 the type's range, or
 of a NaN or an infinity (`ftoi`: undefined in C, C17 6.3.1.4p1,
 so the flat source has no value there and reaches undefined behaviour,
-keeping the trace up to it), and a call
-whose argument widths are not the callee's. Every other instruction is
+keeping the trace up to it), a call
+whose argument widths are not the callee's, a dynamic allocation
+(`dynAlloc`, `alloca`) outside the size domain `16 + vlaBytes n ≤
+addrBound`, and a `release` whose value is no live VLA mark with only VLA
+entries above it (`relSplit`). A dynamic allocation in the size domain
+that the stack cannot hold is the resource fault (`Step.dynFault`), not
+`wrong`. Every other instruction is
 defined, so `Mx` is
 more defined than the flat `Cfg` semantics wherever selection's tiles
 compute a defined result from a defined source.
@@ -211,8 +218,9 @@ def relSplit (v : Nat) : List Dyn → Option (List Dyn)
     | none => none
     | some k => if k = v then some rest else relSplit v rest
 
-/-- A dynamic allocation's stack reservation for `n` bytes: rounded up to
-16 (as the flat `Cfg.dynRound`). -/
+/-- A dynamic allocation's rounded object reservation `N` for `n` bytes:
+`n` rounded up to 16 (as the flat `Cfg.dynRound`). The stack pointer
+decreases by `N + O`, `O` the frame's outgoing area (`Act.push`). -/
 abbrev dynRound (n : Nat) : Nat := Cfg.dynRound n
 
 /-- The bytes of the block a dynamic allocation with size register `n`
@@ -593,8 +601,10 @@ def fget (f : C.FFmt) (v : BitVec 64) : BitVec f.bits := v.setWidth f.bits
 binary32 value's upper half is zero, docs/design/FLOATS.md, section 9). -/
 def fput {f : C.FFmt} (x : BitVec f.bits) : BitVec 64 := x.setWidth 64
 
-/-- One instruction other than a call or a volatile access (`vexec`), in activation `a` with the
-reserved bytes `R`: the new registers and memory. -/
+/-- One instruction other than a call, a volatile access (`vexec`) or a
+dynamic-stack instruction (`Step.dynAlloc` and the rules after it), in
+activation `a` with the reserved bytes `R`: the new registers and
+memory. -/
 def exec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (Regs × FMem)
   | .mov w dst src => do
       let v ← readOp FL R a m w src
@@ -786,7 +796,8 @@ def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → P
 
 /-- The step relation. -/
 inductive Step : State → Option C.Event → State → Prop
-  /-- An instruction other than a call. -/
+  /-- An instruction other than a call, a volatile access or a
+  dynamic-stack instruction (each has its own rules below). -/
   | exec {a i is t stk m ρ m'} : exec P FL (ordReserved FL a stk) a m i = .ok (ρ, m') →
       Step (.run a (i :: is) t stk m) none (.run { a with regs := ρ } is t stk m')
   | execWrong {a i is t stk m} : exec P FL (ordReserved FL a stk) a m i = .wrong →
@@ -895,8 +906,10 @@ inductive Step : State → Option C.Event → State → Prop
         (.run { a.push (dynBytes a n) none with regs := a.regs.set dst (BitVec.ofNat 64 (a.sp - dynRound (dynBytes a n))) }
           is t stk m)
   /-- A dynamic allocation in the size domain that the stack cannot hold:
-  the stack fault (the probes reach the guard, docs/design/RESOURCE-FAULT.md),
-  as for a call's frame. -/
+  the resource fault (docs/design/RESOURCE-FAULT.md), decided here by the
+  arithmetic bound, as for a call's frame; its machine witness (the
+  probes reaching the guard, docs/design/VLA.md section 5.3) belongs to
+  the dynamic frame's emission. -/
   | dynFault {a i is t stk m n} : i.dynSizeReg = some n →
       16 + dynBytes a n ≤ C.Mem.addrBound → a.sp < FL.stackLo + dynRound (dynBytes a n) + a.frame.outArea →
       Step (.run a (i :: is) t stk m) none .fault

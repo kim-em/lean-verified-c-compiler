@@ -51,7 +51,8 @@ def NotCall : Mx.Instr → Prop
   | .dynAlloc .. | .alloca .. | .release .. => False
   | _ => True
 
-/-- The instructions of `is` are no calls, and their symbols satisfy `G`. -/
+/-- The instructions of `is` are no calls and no dynamic-stack
+instructions (`NotCall`), and their symbols satisfy `G`. -/
 def MxSyms (G : SymRef → Prop) (is : List Mx.Instr) : Prop :=
   ∀ i ∈ is, (∀ g ∈ instrSyms i, G g) ∧ NotCall i
 
@@ -246,7 +247,8 @@ them for a type without a prototype), with at most `Slice.maxCallArgs`
 arguments of class INTEGER and `Slice.maxSseArgs` of class SSE if
 variadic (`Typed.callArity`). A selected indirect call (fn-ptr F3a,
 F3c) has the widths and classes of a signature `IndKey` takes. No other
-instruction is a call. -/
+instruction is a call, and no selected instruction is a dynamic-stack
+instruction (`dynAlloc`, `alloca`, `release`: selection makes none yet). -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
       P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
@@ -265,7 +267,8 @@ def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
 open Proof.Lower (SymGood) in
 /-- A selected instruction: each of its symbols is the unit's, by its
 linkage, used by its definitions, or the internal object of one of the
-unit's string literals (`SymGood`), and a call is an `MCall`. -/
+unit's string literals (`SymGood`), and it is an `MCall` (a call as
+`MCall` says; no dynamic-stack instruction). -/
 def MGood (P : LeanCFrontend.Ast.Program) (S : List String) (i : Mx.Instr) : Prop :=
   (∀ g ∈ instrSyms i, SymGood P S g) ∧ MCall P S i
 

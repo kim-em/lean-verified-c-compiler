@@ -120,8 +120,13 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
 * the dynamic stack (docs/design/VLA.md section 4.5): a write and a read
   through a `dynAlloc`'s and an `alloca`'s result (`dynAlloc_write_read`,
   `alloca_write_read`), the rounding padding reserved
-  (`dynAlloc_padding_wrong`), a second instance of one VLA site after a
-  release at the same address (`dynAlloc_second_instance`); a release of
+  (`dynAlloc_padding_wrong`), a second allocation after a release at the
+  same address (`dynAlloc_second_instance`), and a second instance of one
+  VLA site, re-entered by a loop's back edge (`dynAlloc_loop_site`); a
+  release of a mark below the newest VLA ends it and the ones above, and
+  keeps the older entries, an `alloca` among them (`release_middle_mark`);
+  a release may change the reclaimed bytes (`release_reclaimed_any`); a
+  release of
   a value that is no live mark (`release_nonmark_only_wrong`) and a
   hand-built release across an `alloca` (`release_across_alloca_only_wrong`)
   are undefined, while a stale register equal to a newer live mark
@@ -130,10 +135,15 @@ mutation checks' trusted scope (docs/design/MUTATIONS.md, *Scope*):
   `addrBound - 15` (`dyn_bound15_only_wrong`) are undefined, `addrBound -
   16` faults on the small stack (`dyn_bound16_only_fault`, the resource
   fault, not `.wrong`); the stack's own boundary, with the rounding and
-  the outgoing area (`dyn_fits_exactly`, `dyn_one_more_fault`,
-  `dyn_out_fits_exactly`, `dyn_out_one_more_fault`); a zero size is one
-  byte (`dyn_zero_one_byte`); a size register shared with the destination
-  or the mark is read first (`dynAlloc_size_shared`).
+  the outgoing area (`dyn_round_fits`, `dyn_one_more_fault`,
+  `dyn_fits_exactly`, `dyn_out_round_fits`, `dyn_out_one_more_fault`,
+  `dyn_out_fits_exactly`, with the outgoing area reserved and the block
+  accessible, `dyn_out_access`); a zero size is one byte, for both
+  allocations (`dyn_zero_one_byte`, `alloca_zero_write_read`), and two
+  live blocks have distinct addresses (`alloca_two_distinct`); a size
+  register shared with the destination or the mark is read first, and a
+  destination shared with the mark ends with the address
+  (`dynAlloc_size_shared`, `dynAlloc_dst_mark_shared`).
 -/
 
 namespace VerifiedCC.Backend.X64.Mx.SemTests
@@ -1651,9 +1661,10 @@ theorem dynAlloc_padding_wrong :
       none s1 ∧ L.step s1 none .wrong :=
   ⟨_, Step.dynAlloc (by decide) (by decide), Step.execWrong rfl⟩
 
-/-- **A second instance of one VLA site after its release** (a loop's
-body): the release restores the stack pointer to the mark, and the next
-instance is at the same address, written and read again. -/
+/-- **A second allocation after a release**: the release restores the
+stack pointer to the mark, and a second `dynAlloc` (another instruction,
+with other registers) gets the same address, which is then written and
+read. -/
 theorem dynAlloc_second_instance :
     ∃ s1 s2 s3 s4 s5, L.step (dynSt 5 ([.dynAlloc (r 2) (r 3) (r 0), .release (r 3), .dynAlloc (r 5) (r 6) (r 0)] ++
         wr (r 5))) none s1 ∧ L.step s1 none s2 ∧ L.step s2 none s3 ∧ L.step s3 none s4 ∧ L.step s4 none s5 ∧
@@ -1662,9 +1673,10 @@ theorem dynAlloc_second_instance :
   ⟨_, _, _, _, _, Step.dynAlloc (by decide) (by decide), Step.release rfl (frameMem_same _ _ _),
     Step.dynAlloc (by decide) (by decide), Step.exec rfl, Step.exec rfl, by decide, by decide, by decide, by decide, by decide, by decide⟩
 
-/-- The steps of a state about to run a `release`, `dynAlloc` or
-`alloca`, by the rules: `exec` and `vexec` have none, nor any other rule
-but the dynamic stack's. -/
+/-- A `release` whose value fails `relSplit` steps only to `.wrong`
+(`OnlyWrong`): `exec` and `vexec` have no step for it, and no other rule
+runs it (for the allocations, see `dyn_only_wrong` and
+`dyn_only_fault`). -/
 theorem release_only_wrong {a : Act} {mk : VReg} {is : List Instr} {t : Term} {stk : List Frame} {m : FMem}
     (h : relSplit (a.regs mk).toNat a.dyn = none) : OnlyWrong L (.run a (.release mk :: is) t stk m) :=
   ⟨Step.releaseWrong h, fun l s' hs => by
@@ -1720,7 +1732,8 @@ theorem dyn_only_wrong {a : Act} {i : Instr} {n : VReg} {is : List Instr} {t : T
     | _ => simp [Instr.isDynAlloc] at hi⟩
 
 /-- **`UINT64_MAX` bytes** are outside the size domain: undefined (the
-source's `vlaAllocUB`), not a fault, for both allocations. -/
+source's `vlaAllocUB` for a VLA, `allocaUB` for `alloca`), not a fault,
+for both allocations. -/
 theorem dyn_max_only_wrong :
     OnlyWrong L (dynSt 0xFFFFFFFFFFFFFFFF [.dynAlloc (r 2) (r 3) (r 0)]) ∧
       OnlyWrong L (dynSt 0xFFFFFFFFFFFFFFFF [.alloca (r 2) (r 0)]) :=
@@ -1767,7 +1780,7 @@ theorem dyn_bound16_only_fault :
 `[0x100, 0x3E8)` holds `0x2E8` bytes; `0x2E0`, a multiple of 16, fit,
 leaving the stack pointer at `0x108`, while `0x2E1` round up to `0x2F0`
 and fault, though `0x2E1 ≤ 0x2E8`. -/
-theorem dyn_fits_exactly :
+theorem dyn_round_fits :
     ∃ s1, L.step (dynSt 0x2E0 [.dynAlloc (r 2) (r 3) (r 0)]) none s1 ∧ spOf s1 = some 0x108 ∧
       regOf s1 (r 2) = some 0x108 :=
   ⟨_, Step.dynAlloc (by decide) (by decide), by decide, by decide⟩
@@ -1783,7 +1796,7 @@ def dynStP (n : BitVec 64) (is : List Instr) : State := .run (actP (regs2 n 0)) 
 stack pointer `sp - N - O`, so from `sp = 0x368` the room for `N` is
 `0x1E8` bytes: `0x1E0` fit, with the block at `0x188` and the stack
 pointer at `0x108`, and `0x1E1` (`N = 0x1F0`) fault. -/
-theorem dyn_out_fits_exactly :
+theorem dyn_out_round_fits :
     ∃ s1, L.step (dynStP 0x1E0 [.alloca (r 2) (r 0)]) none s1 ∧ spOf s1 = some 0x108 ∧
       regOf s1 (r 2) = some 0x188 ∧ dynOf s1 = some [⟨0x188, 0x1E0, none⟩] :=
   ⟨_, Step.alloca (by decide) (by decide), by decide, by decide, by decide⟩
@@ -1809,5 +1822,117 @@ theorem dynAlloc_size_shared :
       dynOf s1 = some [⟨0x3D8, 5, none⟩]) :=
   ⟨⟨_, Step.dynAlloc (by decide) (by decide), by decide, by decide, by decide⟩, ⟨_, Step.dynAlloc (by decide) (by decide), by decide, by decide, by decide⟩,
     ⟨_, Step.alloca (by decide) (by decide), by decide, by decide⟩⟩
+
+/-- **A second instance of one VLA site**: a loop whose body allocates,
+writes and reads the block, and releases it, then jumps back; the
+second visit of the same `dynAlloc` gets the same address and a fresh
+live entry, and the write and read are defined again. -/
+def loopB : Block :=
+  { params := [], body := [.dynAlloc (r 2) (r 3) (r 0)] ++ wr (r 2) ++ [.release (r 3)], term := .jmp ⟨0, []⟩ }
+
+def loopF : Func := { incF with name := { name := "loop" }, blocks := [(0, loopB)] }
+
+def loopSt : State := .run { act0 (regs2 5 0) with fn := loopF } loopB.body loopB.term [] mem0
+
+theorem dynAlloc_loop_site :
+    ∃ s1 s2 s3 s4 s5 s6 s7 s8, L.step loopSt none s1 ∧ L.step s1 none s2 ∧ L.step s2 none s3 ∧
+      L.step s3 none s4 ∧ L.step s4 none s5 ∧ L.step s5 none s6 ∧ L.step s6 none s7 ∧ L.step s7 none s8 ∧
+      regOf s1 (r 2) = some 0x3D8 ∧ regOf s3 (r 4) = some 7 ∧ spOf s4 = some 0x3E8 ∧ dynOf s4 = some [] ∧
+      termOf s5 = some loopB.term ∧ regOf s6 (r 2) = some 0x3D8 ∧ dynOf s6 = some [⟨0x3D8, 5, some 0x3E8⟩] ∧
+      regOf s8 (r 4) = some 7 :=
+  ⟨_, _, _, _, _, _, _, _, Step.dynAlloc (by decide) (by decide), Step.exec rfl, Step.exec rfl,
+    Step.release rfl (frameMem_same _ _ _), Step.jmp rfl, Step.dynAlloc (by decide) (by decide), Step.exec rfl,
+    Step.exec rfl, by decide, by decide, by decide, by decide, by decide, by decide, by decide, by decide⟩
+
+/-- **A release of a mark below the newest VLA**: an older VLA (mark in
+`r 8`), an `alloca`, then two VLAs (marks in `r 3`, `r 6`); releasing
+`r 3` ends the two newest and keeps the `alloca` and the older VLA, with
+the stack pointer at `r 3`'s mark. -/
+theorem release_middle_mark :
+    ∃ s1 s2 s3 s4 s5, L.step (dynSt 5 [.dynAlloc (r 7) (r 8) (r 0), .alloca (r 9) (r 0),
+        .dynAlloc (r 2) (r 3) (r 0), .dynAlloc (r 5) (r 6) (r 0), .release (r 3)]) none s1 ∧ L.step s1 none s2 ∧
+      L.step s2 none s3 ∧ L.step s3 none s4 ∧ L.step s4 none s5 ∧
+      spOf s5 = some 0x3C8 ∧ dynOf s5 = some [⟨0x3C8, 5, none⟩, ⟨0x3D8, 5, some 0x3E8⟩] :=
+  ⟨_, _, _, _, _, Step.dynAlloc (by decide) (by decide), Step.alloca (by decide) (by decide),
+    Step.dynAlloc (by decide) (by decide), Step.dynAlloc (by decide) (by decide),
+    Step.release rfl (frameMem_same _ _ _), by decide, by decide⟩
+
+/-- `mem0` with the byte `0x3DC`, inside the reclaimed `[0x3D8, 0x3E8)`,
+changed. -/
+def memPoke : FMem := fun x => if x = 0x3DC then some 0x55 else mem0 x
+
+theorem frameMem_poke : Bridge.Flat.FrameMem 0x3D8 0x3E8 mem0 memPoke := fun x => by
+  unfold memPoke
+  by_cases h : x = 0x3DC
+  · subst h; exact ⟨fun _ => by decide, fun h' => absurd ⟨by decide, by decide⟩ h'⟩
+  · simp [h]
+
+/-- **A release may change the reclaimed bytes** (`FrameMem`, their
+mapping kept): the step to a memory differing at `0x3DC`, the byte at
+the restored mark unchanged. -/
+theorem release_reclaimed_any :
+    ∃ s1 s2, L.step (dynSt 5 [.dynAlloc (r 2) (r 3) (r 0), .release (r 3)]) none s1 ∧ L.step s1 none s2 ∧
+      memOf s2 0x3DC = some 0x55 ∧ memOf s2 0x3E8 = some 0 ∧ spOf s2 = some 0x3E8 :=
+  ⟨_, _, Step.dynAlloc (by decide) (by decide), Step.release rfl frameMem_poke, by decide, by decide, by decide⟩
+
+/-- `inc`'s frame grown to 32 bytes, so that `sp = 0x3E0` is 16-aligned,
+and `actP`'s to `0xA0` (`sp = 0x360`, outgoing area 128). -/
+def dynSt32 (n : BitVec 64) (is : List Instr) : State :=
+  .run { act0 (regs2 n 0) with frame := { fr with size := 32 }, sp := 0x3E0 } is (.ret none) [] mem0
+def dynStO (n : BitVec 64) (is : List Instr) : State :=
+  .run { actP (regs2 n 0) with frame := { frP with size := 0xA0 }, sp := 0x360 } is (.ret none) [] mem0
+
+/-- **An exact fit**: from `sp = 0x3E0`, `0x2E0` bytes leave the stack
+pointer at `stackLo` itself, `0x100`, and one byte more faults. -/
+theorem dyn_fits_exactly :
+    (∃ s1, L.step (dynSt32 0x2E0 [.dynAlloc (r 2) (r 3) (r 0)]) none s1 ∧ spOf s1 = some 0x100 ∧
+      regOf s1 (r 2) = some 0x100) ∧
+    OnlyFault L (dynSt32 0x2E1 [.dynAlloc (r 2) (r 3) (r 0)]) :=
+  ⟨⟨_, Step.dynAlloc (by decide) (by decide), by decide, by decide⟩, by apply dyn_only_fault (n := r 0) <;> decide⟩
+
+/-- **An exact fit with the outgoing area**: from `sp = 0x360`, `0x1E0`
+bytes put the block at `0x180` and the stack pointer at `0x100`, and one
+byte more faults. -/
+theorem dyn_out_fits_exactly :
+    (∃ s1, L.step (dynStO 0x1E0 [.alloca (r 2) (r 0)]) none s1 ∧ spOf s1 = some 0x100 ∧
+      regOf s1 (r 2) = some 0x180) ∧
+    OnlyFault L (dynStO 0x1E1 [.alloca (r 2) (r 0)]) :=
+  ⟨⟨_, Step.alloca (by decide) (by decide), by decide, by decide⟩, by apply dyn_only_fault (n := r 0) <;> decide⟩
+
+/-- **The outgoing area below a block is reserved**: after the exact fit
+with `O = 128`, a write to `0x17F` (the area's last byte) is undefined,
+and one to the block's first byte `0x180` is defined. -/
+theorem dyn_out_access :
+    (∃ s1, L.step (dynStO 0x1E0 [.alloca (r 2) (r 0), .store .b8 { base := .reg (r 2), disp := -1 } (.imm 7)])
+      none s1 ∧ L.step s1 none .wrong) ∧
+    (∃ s1 s2, L.step (dynStO 0x1E0 [.alloca (r 2) (r 0), .store .b8 { base := .reg (r 2) } (.imm 7)]) none s1 ∧
+      L.step s1 none s2 ∧ memOf s2 0x180 = some 7) :=
+  ⟨⟨_, Step.alloca (by decide) (by decide), Step.execWrong rfl⟩,
+    ⟨_, _, Step.alloca (by decide) (by decide), Step.exec rfl, by decide⟩⟩
+
+/-- **`alloca(0)`** is one byte too: written and read at its address. -/
+theorem alloca_zero_write_read :
+    ∃ s1 s2 s3, L.step (dynSt 0 [.alloca (r 2) (r 0), .store .b8 { base := .reg (r 2) } (.imm 7),
+        .mov .b8 (r 4) (.mem { base := .reg (r 2) })]) none s1 ∧ L.step s1 none s2 ∧ L.step s2 none s3 ∧
+      dynOf s1 = some [⟨0x3D8, 1, none⟩] ∧ regOf s3 (r 4) = some 7 :=
+  ⟨_, _, _, Step.alloca (by decide) (by decide), Step.exec rfl, Step.exec rfl, by decide, by decide⟩
+
+/-- Two live zero-size blocks have distinct addresses. -/
+theorem alloca_two_distinct :
+    ∃ s1 s2, L.step (dynSt 0 [.alloca (r 2) (r 0), .alloca (r 5) (r 0)]) none s1 ∧ L.step s1 none s2 ∧
+      regOf s2 (r 2) = some 0x3D8 ∧ regOf s2 (r 5) = some 0x3C8 :=
+  ⟨_, _, Step.alloca (by decide) (by decide), Step.alloca (by decide) (by decide), by decide, by decide⟩
+
+/-- **A destination shared with the mark**: the mark is written first,
+then the destination, so the register ends with the block's address,
+while the entry records the old stack pointer as its mark; also with the
+size in the same register. -/
+theorem dynAlloc_dst_mark_shared :
+    (∃ s1, L.step (dynSt 5 [.dynAlloc (r 2) (r 2) (r 0)]) none s1 ∧ regOf s1 (r 2) = some 0x3D8 ∧
+      dynOf s1 = some [⟨0x3D8, 5, some 0x3E8⟩]) ∧
+    (∃ s1, L.step (dynSt 5 [.dynAlloc (r 0) (r 0) (r 0)]) none s1 ∧ regOf s1 (r 0) = some 0x3D8 ∧
+      dynOf s1 = some [⟨0x3D8, 5, some 0x3E8⟩]) :=
+  ⟨⟨_, Step.dynAlloc (by decide) (by decide), by decide, by decide⟩,
+    ⟨_, Step.dynAlloc (by decide) (by decide), by decide, by decide⟩⟩
 
 end VerifiedCC.Backend.X64.Mx.SemTests

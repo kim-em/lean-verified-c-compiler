@@ -43,8 +43,9 @@ line rows (`.loc` items, `funcLines`, with the program's file table,
 are that list's items (`eraseLocs_textItems`, `eraseCfi_text`), which
 the model passes over (`itemsModel`). The asm library's checker (`Program.check`) is then run, then
 emission's checks (`unitChecks`), the absence of a section label of a
-common symbol (`commLabelFree`) and the distinctness of the symbol
-definitions, in that order; each failure is an internal error (see `emit`). None
+common symbol (`commLabelFree`), the distinctness of the symbol
+definitions and the absence of dynamic-stack instructions (the interim
+`Emit.NoDynForms`), in that order; each failure is an internal error (see `emit`). None
 happens under the premises of `Proof.Emit.Emit.total'` (see it),
 among them the checker's specification `CheckSpec` (proved by
 `Proof.Emit.checkSpec`).
@@ -728,9 +729,10 @@ def vaFixedOk (f : Mx.Func) : Bool :=
 
 /-- **The release-only condition** (docs/design/VLA.md section 4.5): a
 function with a `release` has a `dynAlloc` or an `alloca`
-(`Mx.Func.dynamic`). The dynamic frame (a frame pointer) is chosen by
-`Mx.Func.dynamic`; a `release` in a static frame would restore `%rsp`
-to a value the fixed frame's addressing does not survive. -/
+(`Mx.Func.dynamic`). The dynamic frame's emission will choose a frame
+pointer by `Mx.Func.dynamic`; a `release` in a static frame would
+restore `%rsp` to a value the fixed frame's addressing does not
+survive. -/
 def releaseOk (f : Mx.Func) : Bool := !f.releases || f.dynamic
 
 /-- **The checks emission's correctness relies on** beyond `Mx.Ok`

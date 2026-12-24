@@ -70,7 +70,8 @@ def Instr.straight : Instr → Bool
 suspends the frame; it is a fixed rule's, not a rule's, code), and no
 volatile access (`vload`, `vstore`: its step, when it succeeds, has an
 event, and `exec`, the rules' semantics, does not run it; volatile part
-(c)). -/
+(c)), and no dynamic-stack instruction (`dynAlloc`, `alloca`, `release`:
+their own step rules, docs/design/VLA.md section 4.5). -/
 abbrev Straight := { i : Instr // i.straight = true }
 
 /-- The symbols an address names. -/

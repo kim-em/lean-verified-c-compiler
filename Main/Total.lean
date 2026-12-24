@@ -27,7 +27,10 @@ the supporting lemmas over `selectWith opt` hold for any rule list), `namesOk'_o
 both kept by register allocation and SSA destruction:
 `Destruct.namesOk'_prepare`, `Destruct.unitChecks_prepare` (for a fixed
 list of sections: here the prepared unit's emitted sections, whose
-placeability `Placeable.emitUnit_placeable'` gives), `Destruct.prepare_ok`). The statement's
+placeability `Placeable.emitUnit_placeable'` gives), `Destruct.prepare_ok`,
+and the interim absence of dynamic-stack instructions, `Emit.NoDynForms`:
+selection makes none, `noDynForms_of_lower`, and preparation adds none,
+`Destruct.noDynForms_prepare`). The statement's
 link conjunct follows from the first (`Links.total_of_compiles`: the
 compiled objects of linked units link, `Main/Links.lean`).
 

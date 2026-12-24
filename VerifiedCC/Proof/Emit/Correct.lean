@@ -417,8 +417,8 @@ exclude); an indirect call (`.callInd`) gives the caller an outgoing
 area whatever its mark (`Frame.callsOut`). The activation has no live
 dynamic entry and its stack pointer is its static frame's floor
 (`Mx.Act.SpStatic`): `emit` refuses every dynamic-stack instruction
-(`Mx.Unit.NoDynForms`; docs/design/VLA.md section 10, rows 4a and 5), so
-none runs in the emitted units. -/
+(`Emit.NoDynForms`, through `Placed.noDyn`; docs/design/VLA.md section 10,
+rows 4a and 5), so none runs in the emitted units. -/
 def FrameOK (E : ECtx) (a : Mx.Act) : Prop :=
   (∃ un, E.P[a.unit]? = some un ∧ a.fn ∈ un.funcs) ∧
     a.frame = frameOf a.fn (E.al a.fn) ∧ (a.base % 16 = 0 ∧ a.vaOut ≤ outAreaOf a.fn ∧ a.SpStatic) ∧ FrameIn E a

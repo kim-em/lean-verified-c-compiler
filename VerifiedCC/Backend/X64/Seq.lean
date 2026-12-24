@@ -485,8 +485,9 @@ def SCtx.instr (c : SCtx) : Mx.Instr → Code
   | .vload w d a => c.ldOp w .rax (.mem a) ++ zext w .rax ++ c.stV d .rax
   | .vstore w a s => c.ldOp w .rax s ++ c.addr a ++ storeAt w
   -- The dynamic stack (docs/design/VLA.md section 5.3) has no sequence
-  -- yet: `emit` refuses a unit containing one (`Mx.Unit.NoDynForms`)
-  -- until 6a's dynamic frame.
+  -- yet: the public `emit` refuses a unit containing one
+  -- (`Emit.NoDynForms`) until 7b composes it with the dynamic frame's
+  -- emission.
   | .dynAlloc .. | .alloca .. | .release .. => []
 
 /-- The code of instruction `j` of block `l`: `SCtx.instr`'s, with, for

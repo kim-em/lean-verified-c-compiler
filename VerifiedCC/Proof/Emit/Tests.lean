@@ -422,8 +422,9 @@ def commonHasLabelOf (u : Mx.Unit) : Bool :=
 (`unitChecks`) refuse only a `release` in a function with no allocation
 (`releaseOk`). -/
 
-/-- `long *aleaf(long n) { return alloca(n); }`: a well-formed, named,
-one-block `alloca` leaf. -/
+/-- A well-formed, named, one-block `alloca` leaf, as hand-built `Mx`:
+its parameter `v 0` the size, its 64-bit result the block's address
+(`alloca`'s pointer, at the machine-width class). -/
 def allocaLeaf : Mx.Func where
   name := { name := "aleaf" }
   sig := { params := [.int .b64 true], ret := some (.int .b64 true) }
@@ -444,6 +445,22 @@ def allocaU : Mx.Unit := { target := "x86_64-linux", globals := [], decls := [],
   | .error (.internal "emit" m) => m.startsWith "a function has a dynAlloc, an alloca or a release"
   | _ => false
 
+/-- The same leaf with a `dynAlloc` (its mark in `v 2`). -/
+def dynLeaf : Mx.Func :=
+  { allocaLeaf with
+    name := { name := "dleaf" }
+    blocks := [(0, { params := [], body := [.dynAlloc (v 1) (v 2) (v 0)], term := .ret (some (.b64, v 1)) })] }
+
+def dynU : Mx.Unit := { allocaU with funcs := [dynLeaf] }
+
+#guard dynU.check
+#guard (emitUnit opts1 dynU spillAll).asm.check.isEmpty
+#guard unitChecks dynU (emitUnit opts1 dynU spillAll).sections
+#guard !decide (Emit.NoDynForms dynU)
+#guard match emit opts1 dynU spillAll with
+  | .error (.internal "emit" m) => m.startsWith "a function has a dynAlloc, an alloca or a release"
+  | _ => false
+
 /-- A release-only function: zero in a register, a `release` of it, a
 return. -/
 def relOnly (pre : List Mx.Instr) : Mx.Func where
@@ -459,12 +476,20 @@ def relU (pre : List Mx.Instr) : Mx.Unit :=
 
 -- `unitChecks` refuses the release-only function (`releaseOk`), with
 -- its checked assembly; with a `dynAlloc` or an `alloca` before the
--- release it passes.
+-- release it passes, against its own checked assembly.
 #guard (relU []).check
 #guard (emitUnit opts1 (relU []) spillAll).asm.check.isEmpty
 #guard !unitChecks (relU []) (emitUnit opts1 (relU []) spillAll).sections
-#guard unitChecks (relU [.dynAlloc (v 1) (v 2) (v 3)]) []
-#guard unitChecks (relU [.alloca (v 1) (v 3)]) []
+#guard (emitUnit opts1 (relU [.dynAlloc (v 1) (v 2) (v 3)]) spillAll).asm.check.isEmpty
+#guard unitChecks (relU [.dynAlloc (v 1) (v 2) (v 3)])
+  (emitUnit opts1 (relU [.dynAlloc (v 1) (v 2) (v 3)]) spillAll).sections
+#guard (emitUnit opts1 (relU [.alloca (v 1) (v 3)]) spillAll).asm.check.isEmpty
+#guard unitChecks (relU [.alloca (v 1) (v 3)]) (emitUnit opts1 (relU [.alloca (v 1) (v 3)]) spillAll).sections
+-- The condition is per function: another function's allocation does not
+-- admit the release-only one.
+#guard !unitChecks { relU [] with funcs := [relOnly [], allocaLeaf] } []
+-- `release` alone fails the interim condition.
+#guard !decide (Emit.NoDynForms (relU []))
 -- Without the release the same function passes.
 #guard unitChecks { relU [] with funcs := [{ relOnly [] with
   blocks := [(0, { params := [], body := [.mov .b64 (v 0) (.imm 0)], term := .ret none })] }] } []
