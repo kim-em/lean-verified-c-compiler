@@ -218,13 +218,18 @@ external linkage, and its first declaration a complete type
 (`typedSize`) whose size is positive and the size of every declaration
 that has one, with an alignment every declaration's divides (the
 environment's block takes that size and alignment, and holds zero
-bytes); every pointer an initialiser of an object with external linkage
-holds is a function designator (C17 6.6p9): the address, at offset 0, of
-a symbol with external linkage that no unit declares as an object (so a
-function, the units' or the environment's), a block the environment
-reaches at startup anyway (no address of an object or a string literal,
-and none of a function with internal linkage, so the environment reaches
-no other block through one at startup); every static object, string
+bytes); every pointer fragment in the initial bytes (`initBytes`) of an
+object with external linkage is of a pointer with no subobject
+(`PtrSub.whole`), at offset 0, to the block of a symbol with external
+linkage that no unit declares as an object: a function, the units' or the
+environment's, as the address constant a function designator converts to
+gives (C17 6.3.2.1p4, 6.6p9). With no loader data object listed
+(`Linked.loaderObjs = []`, as the startup witness asks), the environment
+reaches that block at startup anyway (`ExportReach.sym`), so it reaches
+no other block through one; a fragment of the address of an object, a
+string literal or a function with internal linkage, or at another offset,
+is refused (a null pointer or an integer converted to a pointer is integer
+bytes, C17 6.3.2.3p3, p5, and is not constrained); every static object, string
 literals included, is at most `startStride` bytes with an alignment dividing it; and there are fewer
 than `2 ^ 26` of them (so the layout is below `Mem.addrBound`). A row
 outside it is refused by `WorldFits`, not left to fail its proof. -/

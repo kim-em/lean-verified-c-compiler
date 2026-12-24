@@ -8,18 +8,22 @@ import VerifiedCC.C.SemTestsLinkAttrs
 /-!
 # The startup class: the addresses an exported initialiser may hold
 
-`Common.StartupClass` admits, in the initialiser of an object with
-external linkage, only the addresses, at offset 0, of symbols with
-external linkage that no unit declares as an object: functions, the
-units' or the environment's (the admitted cases, and the decision
-procedure's refusals of these, are `StartupClassTest`'s). Each other
-address is refused here, from the class's definition alone (this module
-imports no proof about the startup memory): an object's with internal
-linkage (`exported_pointer_refused`) or external
-(`exported_ext_pointer_refused`), a string literal's
-(`exported_string_refused`), a function's with internal linkage
-(`exported_static_fn_refused`), and a function's plus one
-(`exported_fn_offset_refused`).
+`Common.StartupClass` admits a pointer fragment in the initial bytes of
+an object with external linkage only when its pointer is to the block of
+a symbol with external linkage that no unit declares as an object (a
+function, the units' or the environment's), at offset 0 and with no
+subobject (the admitted cases, and the decision procedure's refusals of
+these, are `StartupClassTest`'s). Six relocations are refused here, from
+the class's definition alone (this module imports no proof about the
+startup memory): to an object with internal linkage
+(`exported_pointer_refused`), with external linkage defined by the unit
+(`exported_ext_pointer_refused`) or only declared, the environment's
+(`exported_env_pointer_refused`), to a string literal
+(`exported_string_refused`), to a function with internal linkage
+(`exported_static_fn_refused`), and to a function at offset 1
+(`exported_fn_offset_refused`). The fixtures are flattened data only:
+their typed initialisers (`.zero`) do not match the relocations, which is
+all the class reads (`initBytes`).
 -/
 
 namespace TrackerTheorems.Top.StartupInitTest
@@ -31,7 +35,7 @@ open VerifiedCC VerifiedCC.C LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.SemTes
 def frags (b o : Nat) : List AByte := (List.range 8).map fun i => .frag (.blk b o .whole) i
 
 /-- `static int w; int *p = &w;` -/
-def wDef : GlobalVar := gv "w" .internal .definition
+def wDef : GlobalVar := gv "w" .internal .tentative
 def pTy : QualType := .mk (.pointer intTy) default none
 def pInit : GlobalInit := { typed := .zero, flat := #[.addr "w" 0] }
 def pDef : GlobalVar := { gv "p" .external .definition with type := pTy, align := 8, init := some pInit }
@@ -46,7 +50,7 @@ theorem exported_pointer_refused : ¬ StartupClass LPtr := by
 
 /-- `int w; int *p = &w;`: the address of an object with external linkage, a block the
 environment reaches anyway, is refused too (only functions' addresses are admitted). -/
-def wExt : GlobalVar := gv "w" .external .definition
+def wExt : GlobalVar := gv "w" .external .tentative
 def LPtrExt : Linked := LOf [unitOf #[wExt, pDef] #[]]
 
 theorem exported_ext_pointer_refused : ¬ StartupClass LPtrExt := by
@@ -54,6 +58,17 @@ theorem exported_ext_pointer_refused : ¬ StartupClass LPtrExt := by
   have H := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, pDef) (List.mem_singleton_self _) 8 _
     (by decide) (by decide : initBytes LPtrExt 0 pDef 8 = some (frags 0 0)) _ (by decide) (.blk 0 0 .whole) 0 rfl
   simp [show LPtrExt.syms[0]? = some ⟨none, "w"⟩ by decide] at H
+  all_goals (revert H; decide)
+
+/-- `extern int w; int *p = &w;`: the address of an object no unit defines, the environment's. -/
+def wDecl : GlobalVar := gv "w" .external .declaration
+def LPtrEnv : Linked := LOf [unitOf #[wDecl, pDef] #[]]
+
+theorem exported_env_pointer_refused : ¬ StartupClass LPtrEnv := by
+  intro h
+  have H := h.2.1 ⟨none, "p"⟩ (by decide) rfl (0, pDef) (List.mem_singleton_self _) 8 _
+    (by decide) (by decide : initBytes LPtrEnv 0 pDef 8 = some (frags 0 0)) _ (by decide) (.blk 0 0 .whole) 0 rfl
+  simp [show LPtrEnv.syms[0]? = some ⟨none, "w"⟩ by decide] at H
   all_goals (revert H; decide)
 
 /-- `char *p = "";`: the address of the unit's string literal `s`, whose block follows the
@@ -72,7 +87,8 @@ theorem exported_string_refused : ¬ StartupClass LStrPtr := by
   all_goals (revert H; decide)
 
 /-- `int f(void) { return 0; }`, with the linkage `l`, of symbol `n`. -/
-def fnDef (n : String) (l : Linkage) : FunctionDecl := { fd n l .external (some mainRet0) with type := mainTy }
+def fnDef (n : String) (l : Linkage) : FunctionDecl :=
+  { fd n l (if l = .internal then .internal else .external) (some mainRet0) with type := mainTy }
 
 /-- `int (*)(void)`. -/
 def fpTy : QualType := .mk (.pointer (.mk (.function mainTy) {} none)) default none
@@ -96,7 +112,7 @@ theorem exported_static_fn_refused : ¬ StartupClass LStaticFn := by
   simp [show LStaticFn.syms[1]? = some ⟨some 0, "h"⟩ by decide] at H
   all_goals (revert H; decide)
 
-/-- A function with external linkage, at offset 1 (`(char *) f + 1`, as a flattened item). -/
+/-- The synthetic flattened item `.addr "f" 1`: a function with external linkage, at offset 1. -/
 def LFnOff : Linked := LOf [unitOf #[tabDef 1 #[.addr "f" 1]] #[fnDef "f" .external]]
 
 theorem exported_fn_offset_refused : ¬ StartupClass LFnOff := by

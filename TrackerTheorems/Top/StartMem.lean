@@ -16,10 +16,11 @@ string literal, block `b` placed at `startStride * (b + 1)`
 (`gridAddr`); a symbol with external linkage has its block shared,
 exposed and revealed there (`startMem_ext`), every other block is
 private and unrevealed. An object no unit defines (glibc's `stdout`) is
-the environment's block, zero-filled (`envBlock`). In the class an
-exported initialiser holds only pointers to functions with external
-linkage (`fnFrag_ext`) and the environment's objects hold none, so the
-blocks the environment reaches at startup
+the environment's block, zero-filled (`envBlock`). In the class every
+pointer fragment in an exported object's initial bytes is of a pointer, at
+offset 0 and with no subobject, to the block of a function with external
+linkage (`fnFrag_ext`), and `startMem`'s environment blocks hold no
+fragment, so the blocks the environment reaches in `startMem`
 (`C.ExportReach`) are exactly those of the symbols with external
 linkage (`exportReach_iff`, given separately that the link lists no
 loader data object, `C.Linked.loaderObjs = []`).
@@ -340,9 +341,10 @@ section
 variable {L : Linked} (hwf : L.WF) (hc : StartupClass L)
 include hwf hc
 
-/-- Every pointer fragment in a block of `startMem` that the environment
-can reach is of a pointer, at offset 0, to the block of a symbol with
-external linkage that no unit declares as an object (a function). -/
+/-- Every pointer fragment in the startup block of a symbol with external
+linkage is of a pointer, at offset 0 and with no subobject
+(`PtrSub.whole`), to the block of a symbol with external linkage that no
+unit declares as an object (a function). -/
 theorem fnFrag_ext {b : Nat} {s : Sym} (hs : L.syms[b]? = some s) (hsu : s.unit = none) {i : Nat} {p : Ptr} {k : Nat}
     (he : (symBlock L b s).contents i = .frag p k) : ∃ b' s', p = .blk b' 0 .whole ∧ L.syms[b']? = some s' ∧
       s'.unit = none ∧ L.objDecls s' = [] := by
@@ -518,8 +520,9 @@ theorem startMem_constraints (L : Linked) : (startMem L).constraints = [] := rfl
 /-! ### A decision procedure for the class -/
 
 /-- A byte that is no pointer fragment, or a fragment of a pointer, at
-offset 0, to the block of a symbol with external linkage that no unit
-declares as an object (`StartupClass`'s second clause, `fnFrag_sound`). -/
+offset 0 and with no subobject (`PtrSub.whole`), to the block of a symbol
+with external linkage that no unit declares as an object (`StartupClass`'s
+second clause, `fnFrag_sound`). -/
 def fnFrag (S : Linked) : AByte → Bool
   | .frag (.blk b off sub) _ => decide (off = 0) && decide (sub = .whole) && match S.syms[b]? with
     | some s => s.unit.isNone && (S.objDecls s).isEmpty
