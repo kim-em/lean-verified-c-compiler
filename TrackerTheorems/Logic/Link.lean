@@ -479,18 +479,20 @@ theorem atomicUBSome_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L 
     refine ⟨⟨c, al, m₀, b, off, xs, ?_, hpc, hsz, hmore, hres, hpk⟩, NB.of_eq _hN ?_⟩
     · dsimp only at hac ⊢; rw [hT, hE]; exact hac
     · rw [hpk.va, hmore.va]
+  have hIn : ∀ {n}, AtomicNodeIn L.target (L.enums a.unit) n → AtomicNodeIn L'.target (L'.enums a.unit) n := by
+    intro n hn; rw [hT, hE]; exact hn
   have hNo : ∀ {r m₁}, NB B m₁ → (¬ ∃ acc r' m', AtomicStep ⟨L, a⟩ r m₁ acc r' m') →
       ¬ ∃ acc r' m', AtomicStep ⟨L', a⟩ r m₁ acc r' m' :=
     fun hn hno ⟨acc, r', m', h⟩ => hno ⟨acc, r', m', atomicStep_agree hA.symm hn h⟩
   cases h
   case pickedRMW =>
-    have hp := (hPick ‹AtomicPick _ _ _ _ _ _›); exact .pickedRMW hp.1 (hNo hp.2 ‹¬ ∃ _ _ _, _›)
+    have hp := (hPick ‹AtomicPick _ _ _ _ _ _›); exact .pickedRMW hp.1 (hIn ‹AtomicNodeIn _ _ _›) (hNo hp.2 ‹¬ ∃ _ _ _, _›)
   case pickedLoad =>
-    have hp := (hPick ‹AtomicPick _ _ _ _ _ _›); exact .pickedLoad hp.1 (hNo hp.2 ‹¬ ∃ _ _ _, _›)
+    have hp := (hPick ‹AtomicPick _ _ _ _ _ _›); exact .pickedLoad hp.1 (hIn ‹AtomicNodeIn _ _ _›) (hNo hp.2 ‹¬ ∃ _ _ _, _›)
   case pickedExchange =>
-    have hp := (hPick ‹AtomicPick _ _ _ _ _ _›); exact .pickedExchange hp.1 (hNo hp.2 ‹¬ ∃ _ _ _, _›)
+    have hp := (hPick ‹AtomicPick _ _ _ _ _ _›); exact .pickedExchange hp.1 (hIn ‹AtomicNodeIn _ _ _›) (hNo hp.2 ‹¬ ∃ _ _ _, _›)
   case pickedCas =>
-    have hp := (hPick ‹AtomicPick _ _ _ _ _ _›); exact .pickedCas hp.1 (hNo hp.2 ‹¬ ∃ _ _ _, _›)
+    have hp := (hPick ‹AtomicPick _ _ _ _ _ _›); exact .pickedCas hp.1 (hIn ‹AtomicNodeIn _ _ _›) (hNo hp.2 ‹¬ ∃ _ _ _, _›)
   all_goals agree_cases
 
 theorem redStar_agree {L L' : Linked} {a : Act} {B : Nat} (hA : CtxAgree L L' a.unit B) {r : RExpr} {m : Mem}

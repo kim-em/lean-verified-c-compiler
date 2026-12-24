@@ -470,26 +470,32 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
       accessOf X.L.target (X.L.enums X.act.unit) ex.ty = some (c, al') → m.Resolve (m.norm pe) c.size al' be oe → m.blocks be = some blk →
       VolTouch X (some ex) blk oe c.size (fun _ => 255) →
       AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
-  /-- An atomic operation on a non-volatile object that has no step once
+  /-- An atomic operation that has no step once
   the bytes its read reads are picked (`AtomicPick`: the indeterminate
   bytes of an object that is not `register`-like, as `Mem.LoadV` picks
   them), in some placement, is undefined, as `RedUB.picked` has it for
   the ordinary operations: the bytes are the implementation's choice, so
   an operation that reads them and computes with them must be defined for
-  every pick (C17 3.19.3). `x += 1` on an uninitialised `_Atomic int`
+  every pick (C17 3.19.3). Only an operation of the slice
+  (`AtomicNodeIn`, as `RedInSlice` for `RedUB.picked`): one outside it has
+  no step for any bytes and is stuck, not undefined. `x += 1` on an uninitialised `_Atomic int`
   overflows for the pick `INT_MAX` (6.5p5, 6.5.16.2p3); the fetch
   builtins compute in the unsigned type and wrap (7.17.7.5p3), so no
   pick makes their arithmetic undefined. -/
   | pickedRMW {op obj val old o ty p y f₁ f₂ m m₁} : AtomicPick X obj.ty false p m m₁ →
+      AtomicNodeIn X.L.target (X.L.enums X.act.unit) (.atomicRMW op obj val old o) →
       (¬ ∃ acc r' m', AtomicStep X (.op (.atomicRMW op obj val old o) ty [.loc p f₁, .val y f₂]) m₁ acc r' m') →
       AtomicUBSome X (.op (.atomicRMW op obj val old o) ty [.loc p f₁, .val y f₂]) m
   | pickedLoad {obj o ty p fp m m₁} : AtomicPick X obj.ty false p m m₁ →
+      AtomicNodeIn X.L.target (X.L.enums X.act.unit) (.atomicLoad obj o false) →
       (¬ ∃ acc r' m', AtomicStep X (.op (.atomicLoad obj o false) ty [.loc p fp]) m₁ acc r' m') →
       AtomicUBSome X (.op (.atomicLoad obj o false) ty [.loc p fp]) m
   | pickedExchange {obj val o ty p v f₁ f₂ m m₁} : AtomicPick X obj.ty false p m m₁ →
+      AtomicNodeIn X.L.target (X.L.enums X.act.unit) (.atomicExchange obj val o false) →
       (¬ ∃ acc r' m', AtomicStep X (.op (.atomicExchange obj val o false) ty [.loc p f₁, .val v f₂]) m₁ acc r' m') →
       AtomicUBSome X (.op (.atomicExchange obj val o false) ty [.loc p f₁, .val v f₂]) m
   | pickedCas {obj ex des weak so fo wb ty p pe d f₁ f₂ f₃ m m₁} : AtomicPick X obj.ty true p m m₁ →
+      AtomicNodeIn X.L.target (X.L.enums X.act.unit) (.atomicCompareExchange obj ex des weak so fo false wb) →
       (¬ ∃ acc r' m', AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty
         [.loc p f₁, .loc pe f₂, .val d f₃]) m₁ acc r' m') →
       AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m

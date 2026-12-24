@@ -452,7 +452,8 @@ theorem armw_rmw_sim {op : ArithOp} {k : ArithKind} {ct : QualType} {tc fc : Con
           | farith hf => cases hk <;> simp [C.arithFltOf] at hf
       rcases hfix with hmore | ⟨m₀, xs, hmore, hpc, hsz, hres, hpk⟩
       · exact .inl ⟨_, hmore, hno⟩
-      · exact .inr (.pickedRMW ⟨_, _, m₀, _, _, xs, hNV, by simpa using hpc, hsz, hmore, hres, hpk⟩ hno)
+      · exact .inr (.pickedRMW ⟨_, _, m₀, _, _, xs, hNV, by simpa using hpc, hsz, hmore, hres, hpk⟩
+          ⟨by simp [hNV], .inl (by simp [kindR_arith hk])⟩ hno)
 
 /-- **A fence** (`Instr.afence`) is C's `AtomicStep.fence`. -/
 theorem afence_sim (h : InstrStep G ρ (.afence o) m ρ' m') :

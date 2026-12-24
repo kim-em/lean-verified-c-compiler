@@ -94,7 +94,8 @@ theorem add_picked_no_step : ¬ ∃ acc r' m', AtomicStep ctxA addR (pick4Mem ma
 overflows (C17 6.5p5, 6.5.16.2p3). -/
 theorem add_picked_ub : AtomicUBSome ctxA addR uMem :=
   .pickedRMW ⟨.int 4 true, 4, uMem, 0, 0, maxBytes, accNV_aInt, rfl, rfl, .refl,
-    .blk rfl rfl rfl (by decide) aligned_u, .mk rfl rfl rfl ⟨0, by decide, rfl⟩⟩ add_picked_no_step
+    .blk rfl rfl rfl (by decide) aligned_u, .mk rfl rfl rfl ⟨0, by decide, rfl⟩⟩
+    ⟨rfl, .inl rfl⟩ add_picked_no_step
 
 /-! ### `atomic_fetch_add`: a step for every pick -/
 
@@ -147,7 +148,7 @@ theorem fetch_add_not_ub : ¬ AtomicUBSome ctxA fetchR uMem := by
   intro h
   cases h with
   | farithBack _ _ _ _ _ hf => simp [arithFltOf] at hf
-  | pickedRMW hp hn =>
+  | pickedRMW hp _ hn =>
     obtain ⟨_, _, _, _, _, xs, hacc, -, hsz, hm, hres, hpk⟩ := hp
     rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl]
       at hacc
@@ -159,5 +160,16 @@ theorem fetch_add_not_ub : ¬ AtomicUBSome ctxA fetchR uMem := by
       | mk hb _ _ _ =>
         simp only [mem1, ↓reduceIte, Option.some.injEq] at hb; subst hb
         exact hn (fetch_add_picked_steps o a b c d)
+
+/-! ### Only an operation of the slice
+
+GCC's `x += p` on an `_Atomic int` (`intPtrAdd`) is outside the slice
+(`AtomicNodeIn`): it has no step for any bytes and is stuck, so the pick
+does not make it undefined (`AtomicUBSome.pickedRMW` needs
+`AtomicNodeIn`, as `RedUB.picked` needs `RedInSlice`). -/
+theorem intPtrAdd_not_picked : ¬ AtomicUBSome ctxA (rmwR (.intPtrAdd 4 .pointerToInt) false 1) uMem := by
+  intro h
+  cases h with
+  | pickedRMW _ hin _ => exact hin.2
 
 end VerifiedCC.C.SemTestsAtomicPick

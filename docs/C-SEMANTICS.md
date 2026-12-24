@@ -9221,8 +9221,8 @@ the wrappers into the memory model's operations, from this label.
 ordinary read does, an operation that computes with the value read is
 judged over every pick, as `RedUB.picked` judges the ordinary operators
 (C17 3.19.3: the value is unspecified, the implementation's choice, not
-the program's): an atomic operation on a non-volatile object with no step
-once the bytes its read reads are picked, after any reveal
+the program's): an atomic operation of the slice (`AtomicNodeIn`) with no
+step once the bytes its read reads are picked, after any reveal
 (`AtomicPick`: at the object's chunk, a compare-exchange's `casChunk`,
 when that chunk picks), is undefined (`AtomicUBSome.pickedRMW`,
 `pickedLoad`, `pickedExchange`, `pickedCas`, through `Step.atomicUBSome`).
