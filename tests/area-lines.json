@@ -2705,7 +2705,8 @@
    "#   functions branch on comparisons, so its counts differ from b.c's,",
    "#   unit's own compilation's (a.c's folds -7 / 2's negation, and both its",
    "# stage, with a.c's counts in its own lean-cc report; none at -O0).",
-   "assert c(a[ua]) == [(\"fold\", 1, 1, 0), (\"cmpbr\", 2, 0, 0)] and c(b[ub]) == [(\"fold\", 0, 1, 0), (\"cmpbr\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\""
+   "assert c(a[ua]) == [(\"fold\", 1, 1, 0), (\"cmpbr\", 2, 0, 0)] and c(b[ub]) == [(\"fold\", 0, 1, 0), (\"cmpbr\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\"",
+   "# not the first store (docs/C-SEMANTICS.md, Variadic functions, *The"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -3228,7 +3229,21 @@
    "say(\"FAIL\", r[\"program\"], f\"{r['ast']} is not the unit lean-cc compiles now\"\nf\" (regenerate it with scripts/tracker/theorem-ast.py, then fix the proofs; a host\"\nf\" header outside the list, one of macros only, or another selection of headers, as\"\nf\" of another GCC's, can also cause this)\")",
    "say(\"FAIL\", r[\"program\"], f\"{r['ast']} is not the units lean-cc compiles now (regenerate it with\"\n\" scripts/tracker/theorem-ast.py, then fix the proofs; a host header outside the list, one of macros\"\n\" only, or another selection of headers, as of another GCC's, can also cause this)\")",
    "say(\"FAIL\", r[\"program\"], f\"{r['ast']} {why} (regenerate it with scripts/tracker/theorem-ast.py)\")",
-   "with open(MANIFEST, encoding=\"utf-8\") as f:"
+   "with open(MANIFEST, encoding=\"utf-8\") as f:",
+   "\"\"\"The module of the row of several units `row`: one constant per unit,\nnamed after it, in link order, each the document `docs[k]` of the\nsource whose SHA-256 is `shas[k]`; and an `Input: SHA  repo/PATH` line\nfor each of its inputs, in order, `ins[k]` the k-th's SHA-256; for a\nfetched record's row, a `Record: PIN  NAME` line, PIN its pin\n(theoremrows.record_pin of tests/MANIFEST), which the record's files\nare verified against.\"\"\"",
+   "\"\"\"The pin of the recipe `rec`'s fetched record in tests/MANIFEST\n(theoremrows.record_pin), or None for a row of this repository's\nfiles; RuntimeError if the manifest cannot be read or names no such\nrecord.\"\"\"",
+   "\"\"\"Why the record's pin is no longer `pin` (tests/MANIFEST changed\nduring the run), or None.\"\"\"",
+   "# (Read as its bytes are, line ends untranslated, as generate.py",
+   "# Input lines, whose digests generate.py compares with the result's),",
+   "# digest of that file, so generate.py could attach the theorem to a",
+   "inl += f\"\"\"\n\nThe fetched record's pin (theoremrows.record_pin: a conservative set of\nits tests/MANIFEST lines, those that fix its files), against whose\nmanifest its units and headers are verified:\n\nRecord: {pin}  {rec[\"record\"]}\"\"\"",
+   "inl = (\"\" if not inputs else f\"\"\"\n\nThe files of this repository, other than its units, that its units\ninclude or find by a lookup, or its run reads (the row's inputs;\ngenerate.py attaches the theorem only to a result whose inputs have\nthese digests):\n{il}\"\"\")",
+   "raise RuntimeError(f\"tests/MANIFEST cannot be read: {e}\") from e",
+   "raise RuntimeError(f\"the record {rec['record']} is not one tests/MANIFEST names\")",
+   "return (f\"a unit may read, of this repository's files, only the row's units and inputs (programs.toml's\"\nf\" inputs), not {', '.join(sorted(bad))}\")",
+   "return (f\"a unit's __has_include, __has_include_next or __has_embed may find, of this repository's files,\"\nf\" only the row's units and inputs (programs.toml's inputs), not\"\nf\" {', '.join(f'{x} (by {op})' for op, x in sorted(bad, key=lambda p: (p[1], p[0])))}\")",
+   "return None if now == pin else \"tests/MANIFEST's pin of the record changed during the run; run again\"",
+   "say(\"FAIL\", r[\"program\"], f\"{r['ast']} records \"\n+ (f\"the record pin {', '.join(recorded_pins)}\" if recorded_pins else \"no record pin\")\n+ (f\", not tests/MANIFEST's pin of the record {rec['record']} ({pin})\" if pin else\n\", though the row has no fetched record\")\n+ \" (move the stale module aside, then regenerate it with scripts/tracker/theorem-ast.py)\")"
   ],
   "script:bench/run.py": [
    "_BENCH_RUN.append(load_module(\"bench_run\", os.path.join(REPO, \"bench\", \"run.py\")))",
@@ -3252,6 +3267,9 @@
   ],
   "script:scripts/tracker/theoremrows.py": [
    "import theoremrows  # noqa: E402"
+  ],
+  "script:bench/fetch.sh": [
+   "with open(MANIFEST, encoding=\"utf-8\", newline=\"\") as f:"
   ]
  },
  "scripts/tracker/childenv.py": {
@@ -3298,10 +3316,19 @@
    "raise ValueError(f\"{name}: a row run through a driver (repo_srcs) needs driver_calls, a nonblank string\"\n\" (collect.py)\")",
    "raise ValueError(f\"{name}: not a program of programs.toml built from one bench workload\"\n\" or from one source of this repository\")",
    "raise ValueError(f\"{path}: {prog!r}: not a program of programs.toml\")",
-   "raise ValueError(f\"{path}: {prog}: a general row has no {', '.join(extra)} (none of\"\nf\" {', '.join(SAMPLE_ONLY)}: its world may depend on the input, and its proof is\"\n\" checked through scripts/main-statements.txt)\")"
+   "raise ValueError(f\"{path}: {prog}: a general row has no {', '.join(extra)} (none of\"\nf\" {', '.join(SAMPLE_ONLY)}: its world may depend on the input, and its proof is\"\n\" checked through scripts/main-statements.txt)\")",
+   "# The keys of a tests/MANIFEST record that can fix its files, a",
+   "# normalizing it away could name a file collect.py cannot open.)",
+   "# units (`inputs`): collect.py records their digests beside the",
+   "# units', and the program module lists them (theorem-ast.py's Input",
+   "import hashlib"
   ],
   "script:scripts/tracker/tomlsubset.py": [
    "import tomlsubset  # noqa: E402"
+  ],
+  "script:bench/fetch.sh": [
+   "\"\"\"The SHA-256 of the record `record`'s pin in the tests/MANIFEST text\n`manifest_text`: its lines of PIN_KEYS, in order, each `key: value`\nas written, joined by newlines (parsed as bench/fetch.sh parses it: a\ncomment or blank line skipped, `[name]` a heading); None if the\nmanifest names no such record. A module of several units of a fetched\nrecord records it (theorem-ast.py's Record line), so a module of\nanother pin of the record (another header at the same path) is\nstale.\"\"\"",
+   "# conservative set (bench/fetch.sh's verification of a fetched record"
   ]
  },
  "scripts/tracker/tomlsubset.py": {
