@@ -950,6 +950,43 @@ def vlaAllocs : Stmt → List String
   | .case _ _ s | .default s | .label _ s => vlaAllocs s
   | _ => []
 
+/-- An expression with no store, call, builtin or read of a volatile
+object at any node (`Slice.ExprNode.noEffect`). -/
+def noEffect (e : Expr) : Bool := !Slice.Expr.anyNode (fun n => !Slice.ExprNode.noEffect n) e
+
+/-- A call `fn(args)` of type `ty` whose result is returned in memory
+(`C.retInMem`, psABI §3.2.3; Quake Q5 PR C2-low-1b): the callee and the
+call's type as the `.call` arm of `node'` has them, at a type
+`callType fty args` that is prototyped and not variadic, through a
+type that is not variadic, with parameters `funTypeOk` admits at the
+flag and a result returned in memory, of the call's type; the callee
+and the arguments have no effect (`noEffect`). -/
+def memCallOk (X : Ctx) (fn : Expr) (args : Array Expr) (fty : FunType) (ty : QualType) (fl vo : Bool) : Bool :=
+  (callee X fn || (expr X fn fl false vo && isFnPtrE X.P.enums fn vo)) && noEffect fn &&
+    args.toList.all noEffect && !fty.variadic && !(callType fty args).variadic && (callType fty args).prototyped &&
+    (match fl with
+      | false => (callType fty args).params.all (sigTyOk X.P.enums · vo)
+      | true => (callType fty args).params.all (fun q => sigTyOk X.P.enums q vo || (QualType.flt? q).isSome)) &&
+    C.retInMem X.T X.P.composites X.P.enums fty.ret.ty && ty.ty == fty.ret.ty &&
+    callArity fty args && argList X args.toList (callType fty args).params fl false vo &&
+    (calleeCompat X fty fn && Slice.unprotoCallOk X.P.functions fn fty args)
+
+/-- The two expression statements with a call whose result is returned
+in memory that the typing admits (Quake Q5 PR C2-low-1b): the call, its
+value discarded, and a structure or union assignment from it to a
+designator `l` of no effect, not volatile, of the call's type, which the
+slice copies (`Slice.copyOk`). Nowhere else is such a call typed
+(`funTypeOk`). -/
+def memStmt (X : Ctx) (e : Expr) (fl vo : Bool) : Bool :=
+  match e with
+  | .mk (.call fn args fty _) ty _ _ => memCallOk X fn args fty ty fl vo
+  | .mk (.assign l (.mk (.call fn args fty _) rty _ _)) ty _ _ =>
+    match l.ty.ty with
+    | .composite c => lvalue X l fl false vo && noEffect l && !l.ty.quals.volatile && memCallOk X fn args fty rty fl vo &&
+        rty.ty == l.ty.ty && ty.ty == l.ty.ty && Slice.copyOk X.P.composites X.P.enums c
+    | _ => false
+  | _ => false
+
 /-- `return x;` of a structure result returned in memory (`C.retInMem`,
 psABI §3.2.3; Quake Q5 PR C1b-ii-b), on the elaborated operand: the
 lvalue conversion (C17 6.3.2.1p2) of the name of a local `x` of the
@@ -978,7 +1015,8 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla
   | .expr e, fl, vl, vo =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
     | some body => seStmtsOk body && stmts X ret body fl vl vo
-    | none => expr X e fl vl vo
+    -- Or a call returned in memory at statement position (`memStmt`).
+    | none => expr X e fl vl vo || !vl && memStmt X e fl vo
   | .init x steps, fl, vl, vo => match X.varTy x with
     | some ty => (C.initPre ty steps).all (initStep X ty · fl vl vo)
     | none => false
