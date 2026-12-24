@@ -363,6 +363,9 @@ theorem exec_wrongOr {R R' : Nat → Bool} (hR : ∀ x, R x = true → R' x = tr
     | exact WrongOr.bind (readOp_wrongOr hR ..) fun _ => .inr rfl
     | exact WrongOr.bind (readOp_wrongOr hR ..) fun _ => WrongOr.bind (.inr rfl) fun _ =>
         WrongOr.bind (storeBytes_wrongOr hR ..) fun _ => .inr rfl
+    | exact WrongOr.bind (.inr rfl) fun _ => WrongOr.bind (storeBytes_wrongOr hR ..) fun _ => .inr rfl
+    | exact WrongOr.bind (.inr rfl) fun p => WrongOr.bind (loadBytes_wrongOr hR m p _) fun _ =>
+        WrongOr.bind (storeBytes_wrongOr hR ..) fun _ => .inr rfl
 
 theorem accReserved_ord {FL : Bridge.FlatLayout} {a : Mx.Act} {stk : List Mx.Frame} (x : Nat)
     (h : Mx.accReserved FL a stk x = true) : Mx.ordReserved FL a stk x = true := by

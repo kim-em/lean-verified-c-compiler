@@ -506,7 +506,7 @@ theorem funBlocks_vaInstall {L : C.Linked} {m : C.Mem} (hp : FunBlocks L m) (R O
 
 /-- **Every step of the C semantics keeps the function blocks**
 (`FunBlocks`), from a state satisfying the slice's invariant. -/
-theorem funBlocks_step (hV : ObjsNoVol ps)
+theorem funBlocks_step
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
     ∀ m, memOf s' = some m → FunBlocks (srcL ps) m := by
   have hp : ∀ m, memOf s = some m → FunBlocks (srcL ps) m := hinv.funs
@@ -562,11 +562,7 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
   | initNullptr _ _ _ hi => cases hm'; exact funBlocks_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
   | initAggV _ _ _ _ _ hi => cases hm'; exact funBlocks_initAgg hi (hp _ rfl)
-  -- vol := false: generalised by c-2a-iii-2d
-  | initVol _ hv =>
-    -- No volatile automatic object (the intake, `ObjsNoVol.auto`).
-    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    rw [(hc.resolve_right (fun h => nomatch h.1)).init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
+  | initVol _ _ hi hr ha => cases hm'; exact funBlocks_volAbi ha (funBlocks_reveal hr (funBlocks_initialise hi (hp _ rfl)))
   | retInternal => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
   | retOutMem _ _ _ _ _ _ hst hef hto hx hrs =>
     cases hm'
@@ -632,7 +628,7 @@ theorem funBlocks_step (hV : ObjsNoVol ps)
 
 /-- **Every step of the C semantics keeps `ExpAddr`**, from a state
 satisfying the slice's invariant. -/
-theorem expAddr_step (hV : ObjsNoVol ps)
+theorem expAddr_step
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
     ∀ m, memOf s' = some m → ExpAddr m := by
   have hp : ∀ m, memOf s = some m → ExpAddr m := hinv.expAddr
@@ -688,11 +684,7 @@ theorem expAddr_step (hV : ObjsNoVol ps)
   | initNullptr _ _ _ hi => cases hm'; exact expAddr_initialise hi (hp _ rfl)
   | initIndet _ _ _ hb => cases hm'; exact expAddr_setBytes (hp _ rfl) hb _ _
   | initAggV _ _ _ _ _ hi => cases hm'; exact expAddr_initAgg hi (hp _ rfl)
-  -- vol := false: generalised by c-2a-iii-2d
-  | initVol _ hv =>
-    -- No volatile automatic object (the intake, `ObjsNoVol.auto`).
-    obtain ⟨_, hact, P, _, hP, _, _, _, hc, _⟩ := hinv.sinv
-    rw [(hc.resolve_right (fun h => nomatch h.1)).init_notVol (hV.auto P (List.mem_of_getElem? hP)) hact hP] at hv; cases hv
+  | initVol _ _ hi hr ha => cases hm'; exact expAddr_volAbi ha (expAddr_reveal hr (expAddr_initialise hi (hp _ rfl)))
   | retInternal => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
   | retOutMem _ _ _ _ _ _ hst hef hto hx hrs =>
     cases hm'
@@ -764,17 +756,16 @@ theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log
 
 /-- The invariants after a C step, given the positive sizes of its
 memory's live objects. -/
-theorem InvAt.step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) {s s' : C.State} {l}
+theorem InvAt.step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) {s s' : C.State} {l}
     (hst : C.Step (srcL ps) E log s l s')
     (hinv : InvAt fl vo ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) :
     InvAt fl vo ps s' :=
   ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
-    stateObjs_step hst hinv.objs, funBlocks_step hV hst hinv,
+    stateObjs_step hst hinv.objs, funBlocks_step hst hinv,
     volDeclOK_step hV hst hinv hinv.vdecl,
     globalTys_step hV hst hinv hinv.globalTys, volSyms_step hV hst hinv hinv.volSyms,
-    stateLocals_step hV hst hinv hinv.locals,
     stateDesig_step hst hinv.desig hinv.sinv, statePT_step hst hV.paths hinv.sinv hinv.paths, hinv.wf,
-    expAddr_step hV hst hinv, resDests_step hV hst hinv, Progress.RInv.step hU hst hinv.1 hinv.intRes⟩
+    expAddr_step hst hinv, resDests_step hV hst hinv, Progress.RInv.step hU hst hinv.1 hinv.intRes, localTys_step hV hst hinv⟩
 
 theorem wait_memOK {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl vo ps (.wait stk m)) :
     Progress.MemOKAt ⟨fl, vo, false⟩ (srcL ps) m [] stk := hinv.1
@@ -977,7 +968,7 @@ theorem envIdle_step {i stk m stk' m' f args hist rt dst K a'}
 
 /-- The environment makes operations during a call: as its contract
 allows, at the calling unit's edition, or C's environment breaks it. -/
-theorem envStep_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) {i stk m stk' m' f args hist rt dst K a' ops m₁}
+theorem envStep_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) {i stk m stk' m' f args hist rt dst K a' ops m₁}
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m))
     (hinv : InvAt fl vo ps (.wait stk m)) (hops : m'.EnvOps (E.area log) ops m₁) :
     MatchedAt EM ps us fl vo E log (.wait stk m) (some (.envStep ops))
@@ -998,7 +989,7 @@ theorem envStep_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV :
 /-- The environment terminates the process, or, where its contract at
 the pending call's edition forbids that (`C.ContractOK`, which `Lc` does
 not check), C's environment breaks its contract (`C.Step.envBad`). -/
-theorem exit_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) {i stk m stk' m' st ops m₁}
+theorem exit_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) {i stk m stk' m' st ops m₁}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
     (hops : m'.EnvOps (E.area log) ops m₁) :
     MatchedAt EM ps us fl vo E log (.wait stk m) (some (.exit st ops)) .halted := by
@@ -1012,7 +1003,7 @@ theorem exit_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : Ob
 
 /-- The environment aborts the process, or breaks its contract in C, as
 `exit_step`. -/
-theorem abort_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) {i stk m stk' m' ops m₁}
+theorem abort_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) {i stk m stk' m' ops m₁}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
     (hops : m'.EnvOps (E.area log) ops m₁) :
     MatchedAt EM ps us fl vo E log (.wait stk m) (some (.abort ops)) .halted := by
@@ -1045,7 +1036,7 @@ suspended expression's hole; the expression match resumes
 (`ResumesExt`). Where the call's contract, at the calling unit's edition,
 does not allow the response (`C.ContractOK`, which `Lc` does not check),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
-theorem extRet_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hres : ResumesExt EM)
+theorem extRet_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) (hres : ResumesExt EM)
     {i stk m stk' m' f args hist rt' dst K a' r ops m₁ m₂ v}
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
     (hinv : InvAt fl vo ps (.wait stk m)) (hlr : LcRes (.wait (.pending f args hist rt' dst K a' :: stk') m'))
@@ -1102,7 +1093,8 @@ rejects an argument `Lc` accepts (an invalid `_Bool` value) or, for a
 result returned in memory, the destination (`InArgs.mem`: unresolved,
 too few writable bytes, misaligned or volatile), it does so too
 (`.envWrong`). -/
-theorem callIn_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
+theorem callIn_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
+    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P) (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops lo top u fn m₁ m₂ vs σ' m₃ bs}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
@@ -1120,7 +1112,7 @@ theorem callIn_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : 
     · -- A callback the pending call's contract, at the calling unit's edition, does not allow.
       exact ⟨_, .envBad (.inr ⟨_, hops', callInShape_c hl hD hm₁ (.inr ⟨u, fn, ht, fits_params hv⟩), .inl hc⟩), .inr (.inl rfl)⟩
     have hnv : C.hasVolParam body = false := by
-      obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht'; exact Progress.def_noVolParam hV.auto hdef
+      obtain ⟨_, _, _, -, -, -, -, -, hdef, -⟩ := ht'; exact Progress.def_noVolParam hAN hdef
     have hcs : (srcL ps).comps u = P.composites := CStep.comps_of_unit (L := srcL ps) hP
     cases hrm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty
     · have hok := hok.1 hrm
@@ -1290,14 +1282,15 @@ theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
 
 /-- **The environment's steps.** Every step of a matching `Lc` state in
 which the environment has control is matched. -/
-theorem wait_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
+theorem wait_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
+    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P) (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
     (hres : ResumesExt EM) {i stk m stk' m' l t'}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
     (hlr : LcRes (.wait stk' m'))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt EM ps us fl vo E log (.wait stk m) l t' := by
   cases h with
   | extRet hops hv hbr => exact extRet_step hU hV hres hms hinv hlr hops hv hbr
-  | callIn _ ht hops hv hb hbr => exact callIn_step hU hV hl hD hms hinv ht hops hv hb hbr
+  | callIn _ ht hops hv hb hbr => exact callIn_step hU hV hAN hl hD hms hinv ht hops hv hb hbr
   | callInUB _ ht hops hv hno hbr => exact callInUB_step hl hD hms hinv ht hops hv hno hbr
   | exit_ _ hops => exact exit_step hU hV hms hinv hops
   | abort _ hops => exact abort_step hU hV hms hinv hops

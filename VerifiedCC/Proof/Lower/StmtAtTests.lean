@@ -170,7 +170,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
 /-- A return's step at `vol := true`: `ret_step` from unit typing,
 invariant and result at the volatile flag, none of them from the
 setting's flags-off typing. -/
-example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false⟩ (srcL ps)) (hV : ObjsNoVol ps) (hR : RetsOKAt true ps)
+example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false⟩ (srcL ps)) (hV : ObjsVolOK ps) (hR : RetsOKAt true ps)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true true ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
@@ -197,7 +197,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     (hms : MSAt (exprMatchAt true us) ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true vo ps (.wait stk m))
     (hlr : LcRes (.wait stk' m'))
     (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true vo E log (.wait stk m) l t' :=
-  wait_step hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv hlr h
+  wait_step hS.units hS.novol hS.autoNoVol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv hlr h
 
 /-- The zero initialisations at `true`, from the setting alone. -/
 example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E : C.EnvSpec} : ZeroHAt true vo ps us E :=
@@ -590,13 +590,13 @@ theorem halted_inv {ps : List Program} [Profiles ps] {vo : Bool} (hwf : (srcL ps
   vdecl := by simp [memOf]
   globalTys := by simp [memOf]
   volSyms := by simp [memOf]
-  locals := by simp [StateLocals]
   desig := by simp [StateDesig]
   paths := by simp [StatePT]
   wf := hwf
   expAddr := by simp [memOf]
   resDests := by simp [memOf]
   intRes := trivial
+  localTys := by simp [StateLocalTys]
 
 /-- C's `.halted` takes no step: every run from it stays there. -/
 theorem halted_star {ps : List Program} [Profiles ps] {E : C.EnvSpec} {log : List C.Event} {tr : List C.Event}

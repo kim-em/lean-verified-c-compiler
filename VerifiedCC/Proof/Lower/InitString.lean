@@ -210,6 +210,32 @@ end
 
 variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {fl : Bool}
 
+/-- **The array a string initialiser initialises has no volatile bit**:
+the typing refuses a string initialiser of an array with a volatile
+part (`Slice.strArrOk`), and every subobject of an automatic volatile
+object has one (`AutoVolTy.subobject_hasVolatile`), so the object is not
+one. -/
+theorem InvAt.stringNoVol {vo : Bool} (hV : ObjsVolOK ps) {b ty path units count rest k a stk m}
+    (hinv : InvAt fl vo ps (.stmt .null (.initRest b ty (.string path units count :: rest) k) a stk m)) :
+    LocalNoVol m b := by
+  obtain ⟨-, -, P₀, B₀, -, -, hk⟩ := hinv.sinv
+  replace hk := hk.resolve_right (by rintro ⟨h, -⟩; cases h)
+  obtain ⟨hsteps, ⟨x, lv, -, hbx, hlv, hty⟩, -⟩ := hk
+  obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
+  refine hinv.stmtNoVol hV hbx hlv fun hA => ?_
+  rw [hty] at hA
+  simp only [Frontend.Typed.initStep] at h₁
+  split at h₁
+  · rename_i hsub
+    have hv := hA.subobject_hasVolatile hsub
+    simp only [Bool.and_eq_true, Frontend.Slice.strArrOk] at h₁
+    obtain ⟨-, h₂⟩ := h₁
+    split at h₂
+    · simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₂
+      rw [hv] at h₂; simp at h₂
+    · cases h₂
+  · cases h₁
+
 /-- **`StrH`**: C's step of the string step (`C.Step.initString`, from the
 facts of `Typed.initStep`), and the lowered stores and zero fill (see
 `StrH`). -/
@@ -284,13 +310,13 @@ theorem strH {vo : Bool} (hS : SettingAt fl vo ps us) : StrHAt fl vo ps us E := 
     | some hlt ho hz =>
       obtain ⟨F, hF⟩ := zgood_zero_u (G := a'.ctx us) (L := code) (B := B) ho hz hb hb₁ (by simpa using hal)
         (by simpa using hob) (by simpa using hbs) (by simp; rw [Nat.sub_mul]; have := Nat.mul_le_mul_right w hcN; omega)
-        (have h := hinv.scopeNoVol hb'm _ hblk; h)
+        (have h := hinv.stringNoVol hS.novol _ hblk; h)
       refine ⟨F, fun ρ mL hm₁ => ?_⟩
       have := hF ρ mL hm₁
       rw [hfin] at this
       simpa [List.append_assoc] using this
   have hrun := zgood_strSt (tgt := (code, B)) (F := F) hb hst (L := cf ++ code) (B := B) hblk hal hob hbs
-    (by rw [hdl]; have := Nat.mul_le_mul_right w hcN; omega) (hinv.scopeNoVol hb'm _ hblk) hfill a'.temps m' hm
+    (by rw [hdl]; have := Nat.mul_le_mul_right w hcN; omega) (hinv.stringNoVol hS.novol _ hblk) hfill a'.temps m' hm
   rw [← List.append_assoc] at hrun
   exact ⟨_, hrun S K hcf⟩
 
