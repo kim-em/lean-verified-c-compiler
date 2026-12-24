@@ -1,7 +1,7 @@
 # Status of lean-verified-c-compiler
 
-As of 25 Dec about 03:00 AEDT, main at `fd7b4a515` (#1556, merged 01:32
-on 25 Dec), after merge train 15. All times are AEDT.
+As of 25 Dec about 04:30 AEDT, main at `eddd0f8cf` (#1566, merged 03:38
+on 25 Dec), after merge train 16. All times are AEDT.
 
 Toolchain `leanprover/lean4:v4.38.0-rc2`. Pins (`lake-manifest.json`):
 lean-c-frontend `3e8cb26e` (Lake package `LeanCFrontend`, #1521),
@@ -10,7 +10,7 @@ lean-c-frontend's main is at `355f1c2f`; no re-pin PR is open.
 
 ## Where the project stands
 
-Three trains have landed since the last snapshot (#1533), 16 PRs in
+Four trains have landed since the last snapshot (#1533), 24 PRs in
 all:
 
 - **Train 13**, 22:24 to 22:27 on 24 Dec: nauty N1, the graph vocabulary
@@ -28,31 +28,40 @@ all:
   any-reading rule for `va_arg` (#1550); optimisation B3 2b-i, the
   selection case of compare-and-branch (#1546); and the C2 anchor rename
   (#1556).
+- **Train 16**, 03:24 to 03:38 on 25 Dec: VLA 2b-p-0, the progress
+  invariants indexed by a flags record (#1564), and VLA 2b-i (#1557);
+  `EVAL_EXEMPT` keyed by exact line text (#1561); E4's SLICES.md copy
+  list (#1563); atomics A3-i and A3-ii, the `Mx` atomic forms through
+  emission (#1548, #1549); optimisation B3 2b-ii, the compare-and-branch
+  pass (#1560); and volatile iii-2d-2b-1, automatic volatile objects in
+  the lowering invariant (#1566).
 
 nauty's canonical-labelling theorem is now stated on main
 (`TrackerTheorems/NautyCanonIO/Canon.lean`). It is not yet proved, and
-the tracker page has no theorem cell for it until #1534 lands. Milestone
-4's language work left is enums E3-ii, volatile iii-2d-2b to 2d and
-Quake's remaining structure-return steps (C2-ext, C2-low, C2-slice).
-Milestone 9 has atomics A3 and A5 and VLA 2b in train 16, and milestone
-8's second optimisation pass (B3 2b-ii) is ready. Milestones 6 (its exit
-record), 11 and 13 have no one on them.
+the tracker page has no theorem cell for it until #1575 (for #1534)
+lands. B3, the second optimisation, is complete: at `-O1` it cuts
+micro-suite instructions by 8.6 % and corpus `.text` by 2.1 % (tests)
+and 2.3 % (generated programs). Milestone 4's language work left is
+enums E3-ii, volatile iii-2d-2b-2 to 2d and Quake's remaining
+structure-return steps (C2-ext, C2-low, C2-slice). Milestone 9 has
+atomics A5 and VLA 2b-p-1 in progress. Milestones 6 (its exit record),
+11 and 13 have no one on them.
 
 ## Milestones and targets
 
 Milestone numbers are PLAN.md's (*Milestones*). Every date is an
-estimate. It assumes the pace of the last three trains, one merge train
+estimate. It assumes the pace of the last four trains, one merge train
 every one to three hours, and rests on the work in flight below.
 
 | Item | State | Estimated completion (AEDT) |
 |---|---|---|
-| M4 language slices, and the `quake` row compiling | C2-int on main (#1544); C2-ext in review, then C2-low and C2-slice | about 3 Jan, low confidence |
-| nauty tracker theorem cell (statements on main, #1555) | #1534, the multi-unit `theorem_of`, past its last review round | about 26 Dec |
-| M9 atomics | A2 on main (#1537); A3-i and A3-ii, A5-1 and A5-2 open; A5-1b gating | about 8 Jan |
-| M9 VLA | 2a and 4a-iii on main (#1535, #1538); 2b-p-0 and 2b-i in train 16 | about 5 Jan |
-| M8 optimisation | B3 2b-i on main (#1546); 2b-ii open (#1560); slot promotion (M3) next | about 10 Jan |
-| M4 volatile iii-2d | 2a on main (#1539); 2b-1 in train 16; 2b-2 and 2c in progress | about 28 Dec |
-| M4 enums E3-ii | E3-i and E4 on main (#1540, #1542); E3-ii (#1541) in review | about 26 Dec |
+| M4 language slices, and the `quake` row compiling | C2-int on main (#1544); C2-ext open (#1568); C2-low-1a and 1b in progress, then C2-slice | about 3 Jan, low confidence |
+| nauty tracker theorem cell (statements on main, #1555) | #1575, the multi-unit `theorem_of`, open for train 17 | about 26 Dec |
+| M9 atomics | A2, A3-i and A3-ii on main (#1537, #1548, #1549); A5-1 and A5-2 open; A5-1b gating | about 8 Jan |
+| M9 VLA | 2a, 4a-iii, 2b-p-0 and 2b-i on main (#1535, #1538, #1564, #1557); `boundObjOk` and 2b-p-1 in progress | about 5 Jan |
+| M8 optimisation | B3 on main (#1546, #1560); M3-a open (#1574); M3-b in review | about 10 Jan |
+| M4 volatile iii-2d | 2a and 2b-1 on main (#1539, #1566); 2b-2 and 2c in progress | about 28 Dec |
+| M4 enums E3-ii | E3-i and E4 on main (#1540, #1542); E3-ii (#1541) in its fifth review round | about 27 Dec |
 | M6 PIC, the exit record | #645, its last listed item, closed by #1334; exit not recorded | not staffed |
 | M11 hardening and debug information | `-g` series on main; no PR | not staffed |
 | M13 AArch64 | no PR | not staffed |
@@ -60,13 +69,15 @@ every one to three hours, and rests on the work in flight below.
 Changes since the last snapshot:
 
 - **nauty.** The statements landed on 25 Dec, two days early, so the
-  row now tracks the theorem cell, which needs only #1534.
-- **Enums.** E3-i and E4 landed on 24 Dec as estimated, so the row now
-  tracks E3-ii, whose trusted change is approved for review.
-- **Volatile iii-2d.** 29 Dec becomes 28 Dec, because 2a landed and
-  2b-1 passed its gate within two trains of each other.
-- **Quake, atomics, VLA and optimisation.** Unchanged: each landed what
-  it was expected to, and the remaining PRs per row did not shrink.
+  row now tracks the theorem cell, which needs only #1575.
+- **Enums.** E3-i and E4 landed on 24 Dec as estimated. The row now
+  tracks E3-ii, at about 27 Dec, because its first three review rounds
+  each found new P1 defects.
+- **Volatile iii-2d.** 29 Dec becomes 28 Dec, because 2a and 2b-1
+  landed two trains apart.
+- **Quake, atomics, VLA and optimisation.** Unchanged. Train 16 landed
+  what each row expected (A3, VLA 2b-p-0 and 2b-i, B3 2b-ii), and the
+  PRs left in each row did not shrink.
 
 Notes on the estimates:
 
@@ -88,56 +99,61 @@ Notes on the estimates:
 The live page (https://kim-em.github.io/lean-verified-c-compiler/) is
 stamped "Generated from results of 2026-12-24T11:49:38Z · revision
 d64574359", that is 22:49 on 24 Dec, on main as of #1481, the first PR
-of train 13. It shows none of the rest of train 13 or of trains 14 and
-15. The tracker run on `05b7c65f3` (train 14) failed; a run on
-`fd7b4a515` (train 15) started at 02:23 on 25 Dec.
+of train 13. It shows none of the rest of train 13 or of trains 14 to
+16. The tracker run on `05b7c65f3` (train 14) failed. A run on
+`fd7b4a515` (train 15) has been running since 02:23 on 25 Dec, and the
+runs for train 16 were skipped.
 
 On that page, 73 of 131 programs compile, 57 are refused and one is
 counted as other.
 
 ## Work in flight
 
-Open PRs and local work, with heads at about 03:00:
+Open PRs and local work, with heads at about 04:30:
 
-- **Train 16 candidates:**
-  - VLA 2b-p-0 (#1564, `ef3e57f9c`), the mechanical re-index of the
-    progress invariants to a flags record, heads the train, with VLA
-    2b-i (#1557, `169b49c6f`);
-  - #1561 (`9baee4432`), `EVAL_EXEMPT` keyed by exact line text, and
-    #1563 (`c7211e024`), E4's SLICES.md copy-list docs;
-  - atomics A3-i (#1548, `e81e859ce`) and A3-ii (#1549, `130211c5f`,
-    stacked on A3-i), A5-1 (#1545, `69cbc9985`), A5-2 (#1553,
-    `3da82e5cc`, TRUSTED `Typed.lean`) and A5-1b (local, gating), which
-    makes atomic reads pick their object's representation;
-  - optimisation B3 2b-ii (#1560, `6d6f03243`), the compare-and-branch
-    pass. At `-O1`, micro-suite instructions fall 8.6 %, and the corpus
-    `.text` falls 2.1 % (tests) and 2.3 % (generated programs). Its base
-    is still `m8-b3`, the branch of #1546, and is retargeted to main
-    before it lands;
-  - volatile 2b-1 (#1566, `6b7ecd5f4`), automatic volatile objects in
-    the lowering invariant.
+- **Train 17 candidates (open):**
+  - Quake C2-ext (#1568, `6a5d7eb69`, TRUSTED): the result buffer of a
+    call to an external function lives to the end of the full
+    expression;
+  - the `va_list` initialiser fix (#1569, `7233bd6a6`, TRUSTED), which
+    refuses initialisers of automatic `va_list` objects. Such an
+    initialiser could make `va_arg` defined, a gap that predates #1490;
+  - optimisation M3-a (#1574, `5007f25fa`), SSA construction of selected
+    functions, proved, not yet enabled;
+  - the nauty theorem cell (#1575, `ce96d56a2`, TRUSTED), for #1534;
+  - the test-infrastructure stack: #1570 (`87e2943c7`, for #1562), #1571
+    (`4fc2575c8`, for #1565) and #1572 (`046a3754e`, twin-site refusals
+    exit 1), each stacked on the one before. A fourth PR on top
+    (refusal exit status) has passed its gate and is not yet open.
+- **Atomics A5:** A5-1 (#1545, `69cbc9985`), A5-2 (#1553, `3da82e5cc`,
+  TRUSTED `Typed.lean`, stacked on A5-1) and A5-1b (local, gating), which
+  makes atomic reads pick their object's representation. They merge
+  train 16 before they join a train.
 - **Other work, local:**
-  - nauty #1534, the multi-unit `theorem_of` that gives the tracker its
-    nauty theorem cell;
-  - Quake C2-ext, calls to external functions whose structure result is
-    returned in memory, then C2-low and C2-slice;
-  - enums E3-ii (#1541), enumerated parameters, results and calls;
-  - volatile 2b-2 and 2c;
-  - optimisation M3 slot promotion, starting with M3-a;
-  - the `va_list` initialiser fix: a fabricated `va_list` initialiser
-    made `va_arg` defined, a gap that predates #1490;
-  - test infrastructure #1562 (area-lines entries and the
-    memcpy-volatile check), stacked on #1561.
+  - enums E3-ii (#1541), enumerated parameters, results and calls; in
+    its fifth review round;
+  - Quake C2-low-1a (`Lc` semantics of calls returning in memory) and
+    C2-low-1b (their simulation, stacked), then C2-slice;
+  - VLA `boundObjOk` (TRUSTED), which refuses array-bound objects not of
+    `size_t`'s size and alignment (the frontend never makes them), past
+    its last review round; and VLA 2b-p-1, progress at the flag `va`;
+  - volatile iii-2d-2b-2 (past its last review round, gates next) and
+    iii-2d-2c;
+  - optimisation M3-b, the checker of which slots can be promoted, in
+    review.
 - **Also open:** #1238 (`b84931bd4`) and #1315 (`2460ae84c`), #1207's
   `extern T a[]` across units; #1142 (`4e5d7f71d`, DOC); drafts #1196
   (`6be74db26`), #1316 (`e061e2459`), #1325 (`76bdc18e3`) and #1055
   (`92f89194a`); plan drafts #709 (`592a36476`) and #712 (`ac5b62d62`).
 
-**Hosted CI.** Main runs only the essentials (#1265); CI on `fd7b4a515`
-passed. The full suite runs in the local gate before each merge.
+**Hosted CI.** Main runs only the essentials (#1265); CI on `eddd0f8cf`
+is running. The full suite runs in the local gate before each merge.
 
 ## Issues of interest
 
+- **#290** (from verified_extern): closed on 23 Dec (15:09).
+  `CImplements.toImage` (#240) is proved on main
+  (`Main/ToImage.lean`, `compile_toImage`).
 - **The frontend pin** (for lean-c-ffi-proofs and verified-extern-29):
   main pins lean-c-frontend `3e8cb26e` (#1521); its main is at
   `355f1c2f`, and no re-pin PR is open.
@@ -158,13 +174,15 @@ passed. The full suite runs in the local gate before each merge.
   be fixed before atomics are admitted (A5-4).
 - **#999** (DOC findings): open.
 - **Filed since the last snapshot,** all open unless stated: #1534
-  (nauty theorem cell, above), #1541 (E3-ii), #1543 (E4 deferred test
+  (nauty theorem cell, #1575), #1541 (E3-ii), #1543 (E4 deferred test
   depth), #1547 (`codegen-baseline.sh` misses include paths for 21 corpus
   files), #1551 (any-reading rule test gaps), #1552 (tie `VaEnvArea` to a
   list the environment passed in), #1554 (above), #1558 (`theorem_of`'s
-  one-unit path does not compare the recorded run), #1562 (area-lines,
-  above), #1565 (refusal-count checks miss an extra unlocated
-  rejection); #1559 closed as a duplicate of #1488.
+  one-unit path does not compare the recorded run), #1562 and #1565
+  (intake test checks, #1570 and #1571), #1567 (pre-existing enum
+  completeness gates and a lost 6.2.7p2 check), #1573 (type tables for
+  the environment's function definitions); #1559 closed as a duplicate
+  of #1488.
 
 ## Open decisions for Kim
 
