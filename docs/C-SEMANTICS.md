@@ -14821,7 +14821,7 @@ that direction are under *Restrictions of the supported domain* and
 | [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.volatile`, the automatic object with a volatile part and its initialiser (`Slice.checkLocal`, `Slice.compInitStep`, since c-2c; `Slice.strArrOk`'s `slice.init` behind them; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean), for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); since c-2c it is in the slice (*Volatile accesses*, *What the intake admits*) |
 | [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: static, a standalone array (see `C.Linked.WF.defTypes`): `slice.type`; automatic (see `C.Step.initString`): `slice.type` and `slice.init` (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
-| [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c; `d72_union_unseq`) |
+| [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-unseq` (tests/intake/reject/union-unseq.c, tests/intake/accept/union-unseq-one.c; `d72_union_unseq`, `d72_union_unseq_members`; 6.5p7 for the character access) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 (GCC's builtins as callees) | `slice.builtin-rmw` (tests/intake/reject/builtin-rmw.c; `d72_builtin_rmw`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5.2.2p10, 6.5p2 | `slice.call-order` (tests/intake/reject/call-order.c; `d72_call_order`) |
 | [The decision-72 refusals](#the-decision-72-refusals) (a call through a pointer converted between function types naming twin structures or unions; *Known imprecisions*, the home of an external definition) | 6.2.7p1, 6.3.2.3p8, 6.5.2.2p9 | `slice.fnptr-twin`, in a unit (`Slice.checkTwins`) and across the units of a link (`CLinkCheck.twinUnitsOK`) (tests/intake/reject/fncast-blockstruct.c, fnptr-twin-tag.c, fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c, fnptr-twin-flex.c; tests/link-units/twin-get.c, twin-flex-get.c; tests/lean/IntakeTests.lean, twins; DriverTests `link_twins`) |
@@ -15715,17 +15715,63 @@ over-approximation, and refuses more than the programs it is for:
   tests/intake/accept/union-addr-confined.c,
   tests/intake/accept/union-addr-rooted.c, tests/lean/StructsTests.lean
   `d72_union_addr_confined`.
-* `[slice.union-unseq]`: a full expression with two or more member
-  accesses to unions and a write, other than at its root, to an lvalue
-  through a member of a union (`(g.i = 1) + g.u`, `g.i = (g.u++ != 0)`,
-  `h(g.i = 1, g.u)`). A write at the root (`g.i = (g.u != 0)`, `g.i += (g.u != 0)`,
-  `g.u++`) is sequenced after its operands' value computations, and is
-  admitted (*Union members of the same size at the same offset*). Also a
-  full expression with a member access to a union, a dereference, and a
-  write, other than at its root, through a union member or a dereference
-  (`((g.i = 2) != 0) + *q`, `g.i = (*q = 1)`): `q` may be the address of
-  `g`'s byte member that the environment computed from `&g`, which the
-  units' code cannot see. Test: tests/intake/reject/union-unseq.c.
+* `[slice.union-unseq]`: a full expression whose member accesses to
+  unions select at least two distinct `(composite, member index)` pairs
+  across the expression (counted across all unions, so `a[0].i` and
+  `a[1].i` count once, and so `(b.a.i = 1) + b.u` with a union
+  nested in another counts both) and a write, other than at its root, to
+  an lvalue through a member of a union (`(g.i = 1) + g.u`, `g.i =
+  (g.u++ != 0)`, `h(g.i = 1, g.u)`). A write at the root (`g.i = (g.u !=
+  0)`, `g.i += (g.u != 0)`, `g.u++`) is sequenced after its operands'
+  value computations, and is admitted (*Union members of the same size
+  at the same offset*). Since d72-unions U1, an expression whose member
+  accesses all select one member is exempt from this clause (zlib's
+  `tree[n].Dad = tree[m].Dad = (ush)node`, a nested write): two scalar
+  accesses through them to the same bytes are to one object, and an
+  unsequenced pair is undefined in C17 too (a whole structure access
+  beside its member's, `(g.s = src, g.s.x)`, is kept placed by
+  `Slice.checkAggPlaced` and sequenced), except where pointers to two
+  distinct instances of one union type that overlap inside another
+  object reach the expression, `(p->x = 1u) + (q->x = 2u)` with `union I
+  { unsigned x; int y; }`. Such accesses are not rooted (`C.rootedLv`),
+  so since UA1′, in a block with a declared layout, they are `opaque` on
+  the bytes two members share and conflict with nothing
+  ([c17-1519-1](#c17-1519-1)); the pair stays undefined only in storage
+  with no declared layout (allocated storage or a foreign component's
+  private union; [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)),
+  reached through a pointer the environment hands over (*Not yet kept
+  out*, *Pointers the environment hands over*, #1097) or that the program
+  converts (#455); it may still meet the next clause (`(p->c = 1) +
+  p->c` with a character member). Also a full expression with a member
+  access to a union whose lvalue is not rooted (`p->i`, `a[k].u.i` for a
+  pointer `a`), a dereference, a write, other than at its root, through
+  a union member or a dereference, and an access of character type or of
+  `_Bool` through a union member or a dereference (`((p->i = 2) != 0) +
+  *q`, `p->i = (*q = 1)`, `*q = (p->i = 2)` with an `unsigned char *q`):
+  `p` may point into storage with no declared layout, where `q` may be
+  the address of a byte member of the union that the environment
+  computed or the program converted, which the units' code cannot see,
+  and a character access through it is a representation access (a
+  `_Bool` access counts as one, `Touch.Same` taking it as a byte
+  access). Since UA4′ (folded into d72-unions U1) a full expression
+  whose union member accesses are all rooted (`g.i`, `s.u.b[1]`, `*&g.i`)
+  is exempt from this clause (`((g.i = 2) != 0) + *q`, `*q = (g.i = 2)`):
+  a rooted lvalue names part of a variable, whose block has a declared
+  layout (`Linked.declTy`; a compound-literal lvalue is outside the slice), so
+  an access through a pointer that meets it is `opaque` on the bytes two
+  members share and conflicts with nothing (c17-1519-1), and a rooted
+  dereference (`*&g.c`, `g.b[0]`) names its member as a member access
+  does, which the first clause sees. Without a character or `_Bool`
+  access (`((p->l = 2) != 0) + (long)*q` with a `long long *q`, `p`
+  pointing into allocated storage holding a `union { long l; long long
+  ll; }`), the expression conflates two members only through a pointer
+  the environment hands over, or one the program converts, or obtains by
+  reinterpreting or copying the representation of a pointer to the
+  union, into storage with no declared layout, and is admitted since U1
+  (*Not yet kept out*, *Pointers the environment hands over*; #455,
+  #1507). Tests:
+  tests/intake/reject/union-unseq.c, tests/intake/accept/union-unseq-one.c,
+  tests/lean/StructsTests `d72_union_unseq_members`.
 * `[slice.builtin-rmw]`: `__builtin_memcpy` or an overflow builtin in a
   full expression with a `++`, `--` or compound assignment, other than
   at its root, of an lvalue the builtin may reach: any but an automatic
@@ -16722,8 +16768,9 @@ profile refusal):
   `opaque` and conflicts with nothing: that covers a union of the units
   whose address crosses the boundary and an `extern` union of another
   component that the units name. What remains is storage with no declared
-  layout in the semantics (a foreign component's private union, whose
-  block is `unknown`, and allocated storage, `untyped`;
+  layout in the semantics (the model's `unknown` and `untyped` blocks: a
+  foreign component's private union, the environment's allocations,
+  `EnvOps.alloc`, and the units' allocated storage;
   [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)), of which the examples below are the first:
   `void f(unsigned *pi, unsigned char *pc) { *pi = (*pc = 1); }` is
   spuriously undefined when the environment passes `&u.i` and `&u.b[0]`
@@ -16764,6 +16811,71 @@ profile refusal):
   `int f(const float *p, unsigned *q) { return ((*q = 0x3f800000U) != 0)
   + (*p >= 0.0f); }` with `&g.f` and `&g.u` of a union `{ float f;
   unsigned u; }` (coordinator ruling on #1016, round 3: the entry widened, no refusal added, its issue kept).
+  Since d72-unions U1, also beside an access to a member of a union the
+  units name through an lvalue that is not rooted, where
+  `slice.union-unseq` no longer refuses a dereference without an access
+  of character or `_Bool` type (coordinator ruling on U1, option (a);
+  the entry widened, no refusal added), in storage with no declared
+  layout: with `union U { long l; long long ll; } *p` pointing into
+  allocated storage, `((p->l = 2) != 0) + (long)*q` for a `long long *q`
+  holding `&p->ll`. Beside a rooted access (`g.l` for a variable `g`)
+  the access through `q` is `opaque` on the shared bytes since UA1′, and
+  the expression is defined ([c17-1519-1](#c17-1519-1)); since UA4′ such
+  an expression is admitted with a character access too (`((g.i = 2) !=
+  0) + *q` for an `unsigned char *q`), for the same reason. The corpus
+  shapes U1 admits (WjCryptLib's SHA-1 `z += v + (block->l[i & 15] =
+  rol(block->l[(i + 13) & 15] ^ ..., 1))`, zlib's `tree[n].Dad =
+  tree[m].Dad = (ush)node` in trees.c, SQLite's `pLoop->u.btree.nEq =
+  pLoop->nLTerm = nKeyCol` and `pOut->u.i =
+  p->apCsr[pOp->p1]->seqCount++`) are admitted by the rule
+  (`slice.union-unseq`) and defined in their programs; they would reach
+  this gap only if a pointer they dereference designated another member
+  of the union they name in storage with no declared layout. The
+  direction is the entry's: the semantics takes two members with the
+  same bytes for one object (`Touch.Same`) and the expression for
+  undefined, where C17 has two objects. It applies only when such a
+  pointer designates a member other than the one the expression names or
+  writes, in storage with no declared layout (in a block with one, the
+  access through the pointer is `opaque` on the shared bytes, c17-1519-1;
+  [#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)):
+  a pointer the environment hands over (ruling 7 of #1042), or a pointer
+  the program converts, or obtains by reinterpreting or copying the
+  representation of a pointer to the union (6.7.2.1p16 and, for an
+  enclosing structure, p15; 6.3.2.3p1 from `void *`; 6.3.2.3p5 and p6
+  through an integer, implementation-defined and kept by GCC; 6.5.2.3p3
+  through another union's member; `__builtin_memcpy` or a byte copy;
+  each on the supported x86-64 GCC profile, where the result is a valid
+  pointer to the member, 6.2.5p28 not guaranteeing it in general), the
+  gap of a member reached through a converted pointer (#455, ruling on
+  #1086 round 1: `*(long *)(unsigned long)&p->u + (p->u.ll = 1)`, `long
+  *q = (long *)&p->u; ... *q + (p->u.ll = 1)`, and `x.pu = &p->u; long
+  *q = x.pl; ... *q + (p->u.ll = 1)` for `union P { union U *pu; long
+  *pl; } x`, with `p` pointing into allocated storage; with a variable
+  `g` for `p->u` they are defined since UA1′, `SemTestsOpaque`; the
+  IntakeTests pins check their admission only).
+  In such an expression, one with a member access to a union whose
+  lvalue is not rooted, a dereference and a write not at its root
+  through a union member or a dereference, a
+  character or `_Bool` access through a union member or a dereference (a
+  representation access, *A byte member reached through a pointer*)
+  stays refused, as do two distinct members named by the expression
+  beside a write not at its root through a union member;
+  with no member access, character writes through converted pointers
+  were already admitted (the #455 entries of tests/lean/IntakeTests).
+  The same holds for two instances of one union type the units name,
+  handed over from inside a union the environment defines in storage
+  with no declared layout (a foreign component's private `union { union
+  I a; union I b; } u` passing `&u.a` and `&u.b` to a function with
+  `(p->x = 1u) + (q->x = 2u)`, `x` an `unsigned`): every member access
+  selects `(I, x)`, which `slice.union-unseq` admits, yet the two stores
+  are to distinct overlapping objects (digest-185 second opinion, finding
+  3; a type-classed `Touch.Same` does not separate them, the types being
+  equal; for a union with a symbol the units name the stores are
+  `opaque` since UA1′). A `_Bool` access counts as a character one there
+  (finding 2: `(p->x = 1u) + (*q = 0)` with a `_Bool *q` holding `&u.b`
+  of `union { union I i; _Bool b; } u` stays refused).
+  Fix issue: #1097 (a type-classed `Touch.Same`, and object identity for
+  the same-type spelling).
 * *Passing or returning an indeterminate value or a dangling pointer*
   (restriction 2): C17 copies it as if by assignment (6.5.2.2p4,
   6.8.6.4p3), where evaluating it is itself defined: not for an
@@ -17836,7 +17948,7 @@ refusal.
   a producer using `touchKindAt`, `aggKindAt` or (since UA2′) `asmKindAt` is `opaque`
   on such bytes in a block with a declared layout, and conflicts with
   nothing ([c17-1519-1](#c17-1519-1)); the entry remains for rooted accesses (`u.a`,
-  `u.b`), for direct bit-field accesses even through a pointer, and for storage with no declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses, and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take through an lvalue whose syntax does not name a declared object, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
+  `u.b`), for direct bit-field accesses even through a pointer, and for storage with no declared layout ([#1507](https://github.com/kim-em/lean-verified-c-compiler/issues/1507)). *Less defined than C17 (6.5p2, 6.2.5p20): kept out by* `slice.union-unseq` (tests/intake/reject/union-unseq.c) through the units' member accesses (where, with a write not at the root through a union member, they select two distinct members, or, with a dereference, such a write through either and a member access to a union whose lvalue is not rooted (since UA4′), one is beside a character or `_Bool` access through a pointer or a union member; the full predicates are in *The decision-72 refusals*), and `slice.union-addr` (tests/intake/reject/union-addr.c) through the pointers they take through an lvalue whose syntax does not name a declared object, except a member reached through a converted pointer or (since #440 PR 3b) through an integer converted back to a pointer, whose member-aware accesses are #455; not yet kept out for the pointers the environment hands over into storage with no declared layout (*The decision-72 refusals*, *Not yet kept out*, the first entry). Bit-fields are refused (`slice.expr`, tests/intake/reject/bitfield.c). The same
   holds for two bit-fields of a union with the same first bit and width
   (`union { unsigned a:3, b:3; } u;`, `(u.a = 1) + u.b`: one bit range,
   `bf_union_same_layout_conflict`), as on main; overlapping bit-fields
