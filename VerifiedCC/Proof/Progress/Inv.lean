@@ -122,9 +122,9 @@ complex type, or a floating one of no ABI format; whose rules are
 `CallStep` and `Step.callUB`, `FltCallOut` being out of the domain),
 whose result is no structure or union (no definition entered by an
 internal call returns its result in memory, Quake Q5 C1b-ii-b; the
-typing refuses such calls), and with a `va_list` class and chunk for each argument (`vaClass`,
-`chunkOf`: so a call to a variadic definition is not `VaCallOut` for its
-trailing arguments' types), `__builtin_trap()` (`Step.trap`), a structure or union node of the
+typing refuses such calls), and with a `va_list` class and chunk for each argument past the
+call type's parameters (`vaClass`, `chunkOf`: so a call to a variadic definition is not
+`VaCallOut` for its trailing arguments' types), `__builtin_trap()` (`Step.trap`), a structure or union node of the
 unit's table `cs` (`AggOK`, `Step.exprAggUB`), or a volatile scalar load
 or assignment (`VolOK`, `Step.vol` and `Step.volUB`, once its operands
 have the shape `VolKids` keeps). -/
@@ -133,7 +133,7 @@ def NodeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (n : ExprNo
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
       (∀ c, fty.ret.ty ≠ .composite c) ∧
-      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T #[] x.ty.ty).isSome) ∨
+      ∀ x ∈ args.toList.drop fty.params.length, (vaClass T x.ty.ty).isSome ∧ (chunkOf T #[] x.ty.ty).isSome) ∨
     (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs es n ty ∨ VolOK T es n ty
 
 /-- The operands a sequenced operator may evaluate after its first: for

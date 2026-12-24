@@ -1063,6 +1063,50 @@ theorem params_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toLi
     simp only [Typed.sliceSig, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hsl
     exact fun q hq => (hsl.1 q hq).imp_left Proof.Lower.sigTyOk_sliceAt
 
+/-- The result of a function the unit defines or uses is of the slice
+(`Typed.funTypeOk`, `Typed.defRetMemOk`: returned in memory, so of
+structure type; `Typed.sliceSig`), so it holds an enumerated type only of
+the slice. -/
+theorem ret_ok (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+    (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) :
+    Proof.Common.TopComplete (Frontend.Slice.enumSliceKind? p.enums) (funTy f).ret.ty := by
+  cases hb : f.body with
+  | some b =>
+    rw [funTy_some hb, Frontend.Slice.defType_ret]
+    have htf := Proof.Lower.typed_func' ht hf hb
+    simp only [Typed.func, Bool.and_eq_true] at htf
+    rcases Bool.or_eq_true_iff.1 htf.1.1.1.1.1.2.1 with hfo | hfo
+    · simp only [Typed.funTypeOk, Bool.and_eq_true] at hfo
+      simpa only [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] using
+        Proof.Common.topSlice_of_sig hfo.2
+    · simp only [Typed.defRetMemOk, Bool.and_eq_true] at hfo
+      have hm := hfo.1.1.1
+      intro e he
+      rw [he] at hm
+      simp [C.retInMem] at hm
+  | none =>
+    rw [funTy_none hb]
+    have hu : f.symbol ∈ C.usedSyms p := by
+      rcases hk with hk | hk
+      · rw [hb] at hk; cases hk
+      · exact hk
+    have hud := ht.usedDecls
+    simp only [Typed.usedDeclsOk, List.all_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at hud
+    have hsl : Typed.sliceSig p.enums f.type true true = true := by
+      rcases hud f hf with (h | h) | h
+      · rw [hb] at h; cases h
+      · rw [List.contains_iff_mem.2 hu] at h; cases h
+      · exact h
+    simp only [Typed.sliceSig, Bool.and_eq_true] at hsl
+    exact Proof.Common.topSlice_of_sig hsl.2
+
+/-- A function the unit defines or uses has a signature whose enumerated
+parameters and result are of the slice (`params_ok`, `ret_ok`). -/
+theorem sigComplete_of (ht : Typed p) {f : FunctionDecl} (hf : f ∈ p.functions.toList)
+    (hk : f.body.isSome = true ∨ f.symbol ∈ C.usedSyms p) :
+    Proof.Common.SigComplete (Frontend.Slice.enumSliceKind? p.enums) (funTy f) :=
+  ⟨ret_ok ht hf hk, fun q hq => Proof.Common.topSlice_of_sliceAt (params_ok ht hf hk q hq)⟩
+
 /-- **`unitChecks`: every function's parameters fit the banks**
 (`regsFit`): at most 22 of class INTEGER and eight of class SSE, counted
 apart, as `Bounds` bounds them. -/
@@ -1191,9 +1235,11 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
     have hft' : funTy d = d.type := funTy_none hbn
     rw [Frontend.Slice.callType_noArg hfp hfn hca] at hsig
     have hd₀ : Lower.sigOf? p.enums Target.x86_64_linux (funTy d) true = some sig := by
-      rw [hft', Proof.Common.sigOf?_retOnly_of_nil _ hdn,
-        Proof.Common.sigOf?_compat _ (Proof.Common.funCompat_retOnly hc) rfl rfl]
-      exact hsig
+      have hsc := sigComplete_of ht hdm hk
+      rw [hft'] at hsc ⊢
+      rw [Proof.Common.sigOf?_retOnly_of_nil _ hdn]
+      exact Proof.Common.sigOf?_compatWithin_left _ (Proof.Common.funCompatIn_retOnly hc) rfl rfl
+        (Proof.Common.sigComplete_retOnly hsc) hsig
     refine ⟨d, hdm, sig, sig, rfl, hu, hd₀, List.prefix_refl _, rfl, fun _ => rfl, ?_, hw, hr, hfl, hrfl⟩
     exact bounds_fun hb hdm hk (params_ok ht hdm hk) hd₀
   · have hft' : funTy d = d.type := by
@@ -1201,9 +1247,11 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
       | none => exact funTy_none hbd
       | some b => rw [funTy_some hbd, Frontend.Slice.defType_of_prototyped hdp]
     obtain ⟨s₀, hs₀, hpre, hret, -⟩ := Proof.Common.sigOf?_callType hsig
-    have hvar : d.type.variadic = fty.variadic := Proof.Common.funCompat_variadic hc hdp hpr
+    have hvar : d.type.variadic = fty.variadic := Proof.Common.funCompatIn_variadic hc hdp hpr
     have hd₀ : Lower.sigOf? p.enums Target.x86_64_linux (funTy d) true = some s₀ := by
-      rw [hft', Proof.Common.sigOf?_compat _ hc hdp hpr]; exact hs₀
+      have hsc := sigComplete_of ht hdm hk
+      rw [hft'] at hsc ⊢
+      exact Proof.Common.sigOf?_compatWithin_left _ hc hpr hdp hsc hs₀
     have hnv : d.type.variadic = false → s₀ = sig := fun hv => by
       rw [Frontend.Slice.callType_of_not_variadic (hvar ▸ hv) hpr, hs₀] at hsig
       exact Option.some.inj hsig
@@ -1215,7 +1263,7 @@ theorem call_facts (hq : lower p = .ok q) {f : SymRef} {rs : List Mx.Arg} {ret :
     | true =>
       simp only [Frontend.Typed.callArity, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
         decide_eq_true_eq] at har
-      have hca := har.2.resolve_left (by rw [← hvar, hv]; decide)
+      have hca := har.1.2.resolve_left (by rw [← hvar, hv]; decide)
       simp only [Frontend.Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at hft
       rw [sigOf?_classes (fun q hq => (hft.1.2 q hq).imp_left Proof.Lower.sigTyOk_sliceAt) hsig]
       have hcc := count_classes (Frontend.Slice.callType fty args).params

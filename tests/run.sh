@@ -6050,6 +6050,7 @@ for t in "retmem-complex:5:10:slice.type:$rr" \
          "retmem-long-double:5:10:slice.type:$rr" "retmem-union:4:9:slice.type:$rr" \
          "retmem-variadic:5:10:slice.type:$rr" "retmem-volatile-member:6:10:slice.type:$rr" \
          "retmem-params:6:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
+         "retmem-enum-param-params:8:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
          "retmem-return-global:6:27:slice.type:the lvalue conversion has type" \
          "retmem-call:6:21:slice.type:a call has type" \
          "retmem-volatile-param:5:26:slice.volatile:'x' in 'f' has type 'volatile long'"; do

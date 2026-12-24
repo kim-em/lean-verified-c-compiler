@@ -183,8 +183,7 @@ theorem sigPart_selG {es : Array EnumInfo} {q : QualType} {t : Ty} (h : Slice.si
   · simpa using h
   · obtain ⟨p, qs, w, rfl⟩ := volPtrG_ptr hv
     rw [slice_none_of_volPtrG hv] at h
-    simp [Slice.sigPart?, Slice.QualType.flt?, QualType.ty] at h
-    cases hc : Slice.CType.enumHeld (CType.pointer p) <;> simp [hc] at h
+    simp [Slice.sigPart?, Slice.QualType.flt?] at h
 
 theorem fnRet_selG {es : Array EnumInfo} {r : QualType} {t : Ty} (h : Slice.fnRet? r (Slice.sigPart? r (Slice.QualType.slice? es r)) = some t) :
     Slice.fnRet? r (Slice.sigPart? r (sigSelG es r)) = some t := by
@@ -853,8 +852,8 @@ theorem isFnPtr_sliceAt {es : Array EnumInfo} {vo : Bool} {q : QualType} {τ : S
 is a slice type at it. -/
 theorem sigTyOk_sliceAt {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : Typed.sigTyOk es q vo = true) :
     (Slice.QualType.sliceAt? es vo q).isSome = true := by
-  simp only [Typed.sigTyOk, Bool.and_eq_true] at h
-  cases vo <;> exact h.2
+  simp only [Typed.sigTyOk] at h
+  cases vo <;> exact h
 
 
 end VerifiedCC.Proof.Lower

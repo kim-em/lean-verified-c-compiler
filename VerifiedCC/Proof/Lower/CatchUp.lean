@@ -68,7 +68,7 @@ theorem argList_kids {fl vo : Bool} {Y : Typed.Ctx} :
   | e :: es, q :: qs, h => by
     cases fl <;> cases vo <;> simp only [Typed.argList, Bool.and_eq_true] at h <;> intro x hx <;>
       rcases List.mem_cons.1 hx with rfl | hx
-    all_goals first | exact .inl h.1.1.1.2 | exact argList_kids h.2 x hx
+    all_goals first | exact .inl h.1.1.1 | exact argList_kids h.2 x hx
   | _ :: _, [], h => by cases fl <;> cases vo <;> simp [Typed.argList] at h
 
 theorem callee_kid {cf fe fl vo : Bool} {rp} {Y : Typed.Ctx} {k e ty c l}

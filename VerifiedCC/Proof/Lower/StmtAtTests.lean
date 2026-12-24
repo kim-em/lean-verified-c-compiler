@@ -288,13 +288,13 @@ example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.tyCompatIn R E fltQ.ty db
   simp [C.tyCompatIn, fltQ, dblQ, QualType.ty]; decide
 
 /-- **Compatible prototyped function types have one signature at
-`true`** (`Common.sigOf?_compatIn`): here `double (double)` with
-itself, across units. -/
-example {es : Array EnumInfo} {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.funCompatIn R E dblFn dblFn = true ∧
+`true`** (`Common.sigOf?_compatWithin`): here `double (double)` with
+itself, within a unit. -/
+example {es : Array EnumInfo} {R : Nat → Nat → Bool} : C.funCompatIn R (C.EnumCmp.within es) dblFn dblFn = true ∧
     ∀ {s : Sig}, sigOf? es Target.x86_64_linux dblFn true = some s → s = { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } := by
-  have hc : C.funCompatIn R E dblFn dblFn = true := by
+  have hc : C.funCompatIn R (C.EnumCmp.within es) dblFn dblFn = true := by
     simp [C.funCompatIn, dblFn, dblQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
-  exact ⟨hc, fun hs => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs ((sigOf?_tbl (es' := #[])).trans (by decide))⟩
+  exact ⟨hc, fun hs => Proof.Common.sigOf?_compatWithin Target.x86_64_linux hc rfl rfl hs rfl⟩
 
 /-- Prototypes that differ in a parameter's or in the result's floating
 kind are not compatible (C17 6.7.6.3p15). -/
@@ -537,7 +537,9 @@ example {R : Nat → Nat → Bool} {E : C.EnumCmp} :
       C.funCompatIn R E mixFn (.mk dblQ [dblQ, .mk (.int .int) {} none, dblQ] false true) = false := by
   have hc : C.funCompatIn R E mixFn mixFnC = true := by
     simp [C.funCompatIn, mixFn, mixFnC, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
-  refine ⟨hc, by decide, by decide, fun hs hs' => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs hs', ?_⟩
+  have hcw : C.funCompatIn R (C.EnumCmp.within #[]) mixFn mixFnC = true := by
+    simp [C.funCompatIn, mixFn, mixFnC, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
+  refine ⟨hc, by decide, by decide, fun hs hs' => Proof.Common.sigOf?_compatWithin Target.x86_64_linux hcw rfl rfl hs hs', ?_⟩
   simp [C.funCompatIn, mixFn, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]; decide
 
 /-- **The external declaration check** (`Common.extSigOK_of_extCallOK`)
@@ -551,10 +553,11 @@ example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CTyp
     (decls : List (List Lc.FuncDecl))
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := "h", internal := false } →
       ∃ x ∈ L.funDecls ⟨none, "h"⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
-        sigOf? #[] Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = declVariadic x.2.type) :
+        sigOf? (L.enums x.1) Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = declVariadic x.2.type)
+    (hes : L.enums u = #[]) :
     Lc.ExtSigOK decls "h" { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } :=
   Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h (args := #[]) (.inl rfl) (by decide)
-    (fun _ => rfl) (fun _ => rfl) decls hd
+    (fun _ => rfl) (fun _ => rfl) decls hd hes
 
 /-! ### A refusal of the target -/
 

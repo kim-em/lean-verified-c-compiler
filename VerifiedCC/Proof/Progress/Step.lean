@@ -129,7 +129,8 @@ theorem SInvAt.progress (hU : UnitsAt fl vo L) {log : List Event} {s : State} (h
     rotate_left
     · exact sePre_progress hpre hv
     cases hd : e.done with
-    | none => exact expr_step E (fun h hv => def_retNotCompNA hU h (.inr hv)) (fun h => def_vaFixed hU h)
+    | none => exact expr_step E (fun h hv => def_retNotCompNA hU h (.inr hv)) (fun h hv => def_vaFixed hU h hv)
+                (fun h hv => def_vaShape hU h hv)
                 (by rw [hU.target]; rfl) (units_paramsNotComp hU) (units_paramsNotEnum hU)
                 (units_paramsNotAtomicCplx hU) he hh hd
     | some fp₀ =>

@@ -526,11 +526,11 @@ theorem sigOf?_okAt {es : Array EnumInfo} {f : FunType} {fl vo : Bool} (h : Type
   have hs : ∀ q : QualType, Typed.sigTyOk es q vo = true → ∃ t, sigStyOf? es Target.x86_64_linux q.ty fl = some t :=
     fun q hq => by
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (sigTyOk_sliceAt hq)
-      exact ⟨_, sigStyOf?_of_styOf? (styOf?_sliceAtFl hτ) (Typed.sigTyOk_not_enum hq)⟩
+      exact ⟨_, sigStyOf?_of_styOf? (styOf?_sliceAtFl hτ)⟩
   have hf : ∀ q : QualType, (Slice.QualType.flt? q).isSome = true →
       ∃ t, sigStyOf? es Target.x86_64_linux q.ty true = some t := fun q hq => by
     obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hq
-    exact ⟨_, sigStyOf?_of_styOf? (flt_sty (es := es) hk).1 (by rw [flt?_ty hk]; nofun)⟩
+    exact ⟨_, sigStyOf?_of_styOf? (flt_sty (es := es) hk).1⟩
   cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
   · obtain ⟨⟨-, hps⟩, hret⟩ := h
     exact sigOf?_of (fun q hq => hs q (hps q hq)) (hret.imp_left (hs _))
@@ -601,7 +601,7 @@ theorem list_cons (hc : Compat X Y) {e es q qs}
     (h : Typed.argList Y (e :: es) (q :: qs) fl false vo = true) : Succ (rvalueList X (e :: es) fl) (ArgsOk Y.P.enums fl (q :: qs)) := by
   cases fl
   · simp only [Typed.argList, Bool.and_eq_true, and_assoc, beq_iff_eq] at h
-    obtain ⟨-, he, hq, hs, hl⟩ := h
+    obtain ⟨he, hq, hs, hl⟩ := h
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
     rw [rvalueList]
     exact Succ.bindValAt (ih_of hc ih he) (by rw [← tyOf_eq]; exact hq.trans hτ) fun v hv =>
@@ -609,7 +609,7 @@ theorem list_cons (hc : Compat X Y) {e es q qs}
         unfold ArgsOk at hvs ⊢
         simp [List.mapM_cons, styOf?_sliceAtFl hτ, hvs, hv])
   · simp only [Typed.argList, Typed.sameVal, Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h
-    obtain ⟨-, he, hqs, hqf, hq, hl⟩ := h
+    obtain ⟨he, hqs, hqf, hq, hl⟩ := h
     rw [rvalueList]
     rcases hq with hs | hf
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs

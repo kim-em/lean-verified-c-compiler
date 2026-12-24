@@ -10564,13 +10564,12 @@ get();`, `double d = get();`); its store is stuck, as before.
 
 An `_Atomic` enumerated result is read as its non-atomic type
 (`CType.nonAtomic`), which this case then covers
-(`SemTestsAtomics.atomic_enum_ret_read`). The intake refuses every
-enumerated value and signature a program uses (`Slice.CType.slice?` has
-no case for enumerated types: a call of enumerated type is refused at
-`Slice.checkExpr`, and an enumerated parameter or result of a function
-the program defines or calls at `Slice.checkFunType`;
-`tests/intake/reject/enum-return.c`, `enum-param.c`), and the frontend's
-profile refuses `_Atomic`, so no compiled program meets these rules yet.
+(`SemTestsAtomics.atomic_enum_ret_read`). The intake admits the
+multi-byte enumerated types of the slice (`Slice.enumSliceKind?`) as
+objects since docs/design/ENUMS.md E3-i, and as parameters, results and
+calls since E3-ii (`tests/intake/accept/enum-return.c`, `enum-param.c`),
+so compiled programs meet these rules at those types; the frontend's
+profile refuses `_Atomic`, so none meets the atomic case yet.
 It keeps what involves no such value: the enumeration constants of an
 enumeration without a fixed underlying type whose constants all fit in
 `int`, which have type `int` (C17 6.7.2.2p2–p3; `enum E { A }; int
@@ -12471,21 +12470,22 @@ which the driver's post-link gate runs, and `--check-image` over its
 `--c-unit` sources, with registry `--unit`s or without:
 `Driver/CheckImage.lean`; issues #91, #1177). An enumerated type elsewhere in a
 declaration's type is compared by its constants (a prototype returning
-`enum e { A }` fails against a definition returning `enum d { B, C }`),
-and the intake refuses it, or a type holding one through pointers and
-arrays (`enum e *`, `Slice.CType.enumHeld`), as a parameter or result in
-a declaration the unit uses or defines and in any function type of the
-slice (`Slice.enumSigReject`, `Slice.sigPart?`, until docs/design/ENUMS.md
-E3-ii): the intake's and the typing's call checks compare function
-types with `C.funCompat`, which has no enum table (`Typed.calleeCompat`,
-`Slice.unprotoCallOk`; the semantics' own call rules compare at the
-units' tables, `L.CompatTy` with `L.enumRel`), so `enum e *` and its
-compatible `unsigned int *` would differ there although C17 6.7.2.2p4
-makes them compatible. For the same reason the intake refuses an
+`enum e { A }` fails against a definition returning `enum d { B, C }`).
+Since docs/design/ENUMS.md E3-ii the intake admits it, and a type holding
+one through pointers and arrays (`enum e *`), as a parameter or result:
+the typing compares a direct call's type with the callee's declared type
+at the unit's own enumerated types (`Typed.calleeCompat`: `C.funCompatIn`
+with `C.EnumCmp.within`, which relates an enumerated type to its
+compatible integer type, C17 6.7.2.2p4, as the semantics' call rules do
+at the units' tables, `L.CompatTy` with `L.enumRel`). It still refuses an
+enumerated value as a trailing argument of a variadic call or an argument
+of a call without a prototype, and a named parameter of enumerated type
+of a variadic definition (`Slice.CType.enumVal`, `Slice.enumVaReject`,
+`Typed.callArity`, `Typed.func`; ENUMS.md E5). The intake also refuses an
 implicit conversion between pointers to types compatible only through an
 enumerated type (`Slice.enumPtrCompat`: `p == q`, `q = p`, a
 conditional's arms, an argument or a return, for `enum e *p` and
-`unsigned int *q`), until E3-ii. `enumPtrCompat` is a structural test;
+`unsigned int *q`; `Slice.CType.enumHeld`). `enumPtrCompat` is a structural test;
 compatibility is the frontend's, on the paths it guards. A comparison of
 compatible pointers needs no conversion (C17 6.5.9p2, p5), and an
 assignment, an initialisation, an argument or a return converts to the
@@ -18947,11 +18947,12 @@ refusal.
   environment is not covered (`DefCovered`) and is its violation,
   `callInUncovered`. A parameter whose enumerated type has a chunk
   (complete, wider than a byte, not bit-precise) is bound (ENUMS.md E2c, *Enumerated types at the
-  boundary*). The intake refuses enumerated parameters and results
-  (`Slice.enumSigReject`; their objects are in since
-  docs/design/ENUMS.md E3-i), so no compiled program meets it. Stage
-  E3-ii lifts that refusal for the parameters with a chunk, which
-  E2c's binding already covers; stage E5, which gives the remaining
+  boundary*). The intake admits enumerated parameters only of the
+  slice's enumerated types, which have a chunk (`Slice.enumSliceKind?`,
+  since docs/design/ENUMS.md E3-ii, which E2c's binding covers), and
+  refuses the rest (one-byte, bit-precise, incomplete and atomic ones,
+  and named enumerated parameters of variadic definitions), so no
+  compiled program meets it. Stage E5, which gives the remaining
   enumerated types (no chunk, atomic) their rules, lifts this entry.
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,

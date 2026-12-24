@@ -907,6 +907,16 @@ root = "scripts/tracker/classics"
 srcs = ["lights.c"]
 link = true
 run = true
+
+[[program]]
+name = "levels"
+title = "A tally at a severity level (a variadic function with an enumerated parameter)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["levels.c"]
+link = true
+run = true
 witness = "enums-abi"
 
 [[program]]

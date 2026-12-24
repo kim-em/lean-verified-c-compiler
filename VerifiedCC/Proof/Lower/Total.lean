@@ -73,15 +73,6 @@ theorem sigOf?_void {es : Array EnumInfo} {T : Target} {f : FunType} {sig : Sig}
   | none => rw [hm] at h; cases h
   | some ps => rw [hm] at h; cases h; rfl
 
-/-- A parameter type `Typed` accepts, of the slice or floating, is not
-enumerated (`Typed.sigTyOk`). -/
-theorem sigOrFlt_notEnum {es : Array EnumInfo} {q : QualType} {vo : Bool}
-    (h : Typed.sigTyOk es q vo = true ∨ (Slice.QualType.flt? q).isSome = true) : ∀ e, q.ty ≠ .enum e := by
-  rcases h with h | h
-  · exact Typed.sigTyOk_not_enum h
-  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
-    intro e he; rw [flt?_ty hk] at he; cases he
-
 /-- The lowered result type of a function type passes the slice's
 guarded return checks (`RetOk`). -/
 theorem retOk_sig {es : Array EnumInfo} {f : FunType} {sig : Sig} {fl vo : Bool} (h : sigOf? es Target.x86_64_linux f fl = some sig) :
@@ -209,24 +200,27 @@ theorem va_of_erase {es : Array EnumInfo} {fl vo : Bool} {q v : QualType} (he : 
 the flag, floating types, all of a psABI class. -/
 theorem vaFixed_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : Bool}
     (h : Typed.func T P f b fl false vo = true)
-    (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) :
+    (herase : ∀ p ∈ b.params.toList, p.incoming.ty.erase = p.var.type.ty.erase) (hv : f.type.variadic = true) :
     (C.vaFixed Target.x86_64_linux 0 C.vaGpEnd 0 (b.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true := by
   have hp : ∀ p ∈ b.params.toList, (C.vaClass Target.x86_64_linux p.incoming.ty.nonAtomic).isSome = true := by
     intro p hp
-    have hq : Typed.sigTyOk P.enums p.var.type vo = true ∨ (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome = true) := by
+    have hq : (Typed.sigTyOk P.enums p.var.type vo = true ∨ (fl = true ∧ (Slice.QualType.flt? p.var.type).isSome = true)) ∧
+        Slice.CType.enumVal p.var.type.ty = false := by
       cases fl with
       | false =>
-        simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
-        exact .inl (h.1.1.1.1.1.1.1.2 p hp)
+        simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, hv, Bool.not_true, Bool.false_or,
+          Bool.not_eq_true'] at h
+        exact ⟨.inl (h.1.1.1.1.1.1.1.2 p hp).1, (h.1.1.1.1.1.1.1.2 p hp).2⟩
       | true =>
-        simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
-        rcases h.1.1.1.1.1.1.1.1.2 p hp with h | h
-        · exact .inl h
-        · exact .inr ⟨rfl, h⟩
-    refine va_of_erase (es := P.enums) (fl := fl) (vo := vo) (herase p hp) (hq.imp_left sigTyOk_sliceAt) ?_
-    rcases hq with hq | ⟨-, hq⟩
-    · exact Typed.sigTyOk_not_enum hq
-    · exact sigOrFlt_notEnum (es := P.enums) (vo := vo) (.inr hq)
+        simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true, hv, Bool.not_true,
+          Bool.false_or, Bool.not_eq_true'] at h
+        obtain ⟨h1, h2⟩ := h.1.1.1.1.1.1.1.1.2 p hp
+        exact ⟨h1.imp_right fun h => ⟨rfl, h⟩, h2⟩
+    refine va_of_erase (es := P.enums) (fl := fl) (vo := vo) (herase p hp) (hq.1.imp_left sigTyOk_sliceAt) ?_
+    intro e he
+    have := hq.2
+    rw [he] at this
+    simp [Slice.CType.enumVal] at this
   have gen : ∀ (ts : List CType), (∀ t ∈ ts, (C.vaClass Target.x86_64_linux t).isSome = true) →
       ∀ gp fp o, (C.vaFixed Target.x86_64_linux gp fp o ts).isSome = true := by
     intro ts
@@ -295,7 +289,7 @@ theorem vaOf_typed {T : Target} {P : Program} {f : FunctionDecl} {b : FunctionBo
     ∃ va, Lower.vaOf f b = .ok va := by
   unfold Lower.vaOf
   split
-  · obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1 (vaFixed_typed h herase)
+  · obtain ⟨x, hx⟩ := Option.isSome_iff_exists.1 (vaFixed_typed h herase (by assumption))
     exact ⟨some x, by rw [hx]; rfl⟩
   · exact ⟨none, rfl⟩
 
@@ -327,11 +321,11 @@ theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo
     cases fl <;> simp only [Typed.func, Typed.defRetMemOk, hns, Bool.false_and, Bool.or_false, Bool.and_eq_true,
       decide_eq_true_eq] at h
     · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
-      exact ⟨hsz, fun p hp => .inl (List.all_eq_true.mp hps p hp), beq_iff_eq.mp hpty, nofun, hft, hbnd, hst, hj,
+      exact ⟨hsz, fun p hp => .inl (Bool.and_eq_true _ _ ▸ List.all_eq_true.mp hps p hp).1, beq_iff_eq.mp hpty, nofun, hft, hbnd, hst, hj,
         hlabs⟩
     · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
       refine ⟨hsz, fun p hp => ?_, beq_iff_eq.mp hpty, fun _ => fltList_beq hpflt, hft, hbnd, hst, hj, hlabs⟩
-      rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp hps p hp) with h | h
+      rcases Bool.or_eq_true_iff.mp (Bool.and_eq_true _ _ ▸ List.all_eq_true.mp hps p hp).1 with h | h
       · exact .inl h
       · exact .inr ⟨rfl, h⟩
   simp only [List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hsz
@@ -524,11 +518,11 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
         exact absurd (by show f.type.ret.ty.nonAtomic = _; rw [hc]; rfl) this
     cases fl <;> simp only [Typed.func, hnf, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at h
     · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hdm, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
-      exact ⟨hsz, fun p hp => .inl (List.all_eq_true.mp hps p hp), beq_iff_eq.mp hpty, nofun, hdm, hbnd, hst, hj,
+      exact ⟨hsz, fun p hp => .inl (Bool.and_eq_true _ _ ▸ List.all_eq_true.mp hps p hp).1, beq_iff_eq.mp hpty, nofun, hdm, hbnd, hst, hj,
         hlabs⟩
     · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, ⟨hdm, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
       refine ⟨hsz, fun p hp => ?_, beq_iff_eq.mp hpty, fun _ => fltList_beq hpflt, hdm, hbnd, hst, hj, hlabs⟩
-      rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp hps p hp) with h | h
+      rcases Bool.or_eq_true_iff.mp (Bool.and_eq_true _ _ ▸ List.all_eq_true.mp hps p hp).1 with h | h
       · exact .inl h
       · exact .inr ⟨rfl, h⟩
   simp only [List.all_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hsz
@@ -540,13 +534,12 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
     have hs : ∀ q : QualType, Typed.sigTyOk P.enums q vo = true → ∃ t, sigStyOf? P.enums Target.x86_64_linux q.ty fl = some t :=
       fun q hq => by
         obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (sigTyOk_sliceAt hq)
-        exact ⟨_, sigStyOf?_of_styOf? (styOf?_sliceAtFl hτ) (Typed.sigTyOk_not_enum hq)⟩
+        exact ⟨_, sigStyOf?_of_styOf? (styOf?_sliceAtFl hτ)⟩
     cases fl <;> simp only [Typed.defRetMemOk, Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true,
       Bool.or_eq_true] at hdm
     · exact ⟨hdm.1.2, fun q hq => hs q (hdm.2 q hq)⟩
     · refine ⟨hdm.1.2, fun q hq => (hdm.2 q hq).elim (hs q) fun hk => ?_⟩
-      have hne := sigOrFlt_notEnum (es := P.enums) (vo := vo) (.inr hk)
-      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hk; exact ⟨_, sigStyOf?_of_styOf? (flt_sty hk).1 hne⟩
+      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hk; exact ⟨_, sigStyOf?_of_styOf? (flt_sty hk).1⟩
   unfold Lower.funcMem
   dsimp only
   simp only [Program.view_composites, Program.view_enums]
@@ -582,7 +575,7 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
     rcases hd : Slice.defType f b with ⟨r, ps, v, pr⟩
     rw [hd] at hp
     have hptr : styOf? P.enums Target.x86_64_linux (CType.pointer f.type.ret) fl = some .ptr := by cases fl <;> rfl
-    have hptr' := sigStyOf?_of_styOf? hptr (by nofun)
+    have hptr' := sigStyOf?_of_styOf? hptr
     refine sigOf?_of (fun q hq => ?_) (.inl ⟨_, hptr'⟩)
     rcases List.mem_cons.1 hq with rfl | hq
     · exact ⟨_, hptr'⟩

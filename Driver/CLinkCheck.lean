@@ -1302,9 +1302,9 @@ Enumerated types elsewhere in a declaration's type are compared by
 their definitions (C17 6.2.7p1), and this does not refuse them (issue
 #111): a prototype returning `enum e { A }` does not link with a
 definition returning `enum d { B, C }`, whatever their indices, and
-does with one returning `enum e { A }`. The intake refuses enumerated
-parameters and results (`Slice.enumSigReject`, until
-docs/design/ENUMS.md E3-ii).
+does with one returning `enum e { A }`. Since docs/design/ENUMS.md
+E3-ii the intake admits enumerated parameters and results; the
+semantics' calls compare them at the units' tables (`C.Linked.CompatTy`).
 A caller with elaborated units that have not passed the intake
 (`Slice.check`) gets `C.Linked.WF` from this check, not the slice.
 

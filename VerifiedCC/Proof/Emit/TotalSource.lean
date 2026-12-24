@@ -262,7 +262,7 @@ open Proof.Lower (SymGood) in
 /-- A selected call: a direct call of a function `d` the unit declares
 (the first of that symbol), used by the unit's definitions (`S`),
 through a type `fty` compatible with `d`'s declared type
-(`C.funCompat d.type fty`) and with `Slice.CallDefOK` (both prototyped,
+(`C.funCompatIn` within the unit, `C.EnumCmp.within`: an enumerated type compatible with its integer type, C17 6.7.2.2p4) and with `Slice.CallDefOK` (both prototyped,
 `d` a definition whose entry type, `Slice.defType`, is compatible
 with the call's, `Slice.callType`, or `d` a declaration without a
 prototype called with no argument through an `fty` without one and with
@@ -277,7 +277,8 @@ instruction is a call, and no selected instruction is a dynamic-stack
 instruction (`dynAlloc`, `alloca`, `release`: selection makes none yet). -/
 def MCall (P : LeanCFrontend.Ast.Program) (S : List String) : Mx.Instr → Prop
   | .call f rs ret => ∃ s ln d fty args sig, f = Lower.refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
-      P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
+      P.functions.toList.find? (·.symbol == s) = some d ∧
+        C.funCompatIn (· == ·) (C.EnumCmp.within P.enums) d.type fty = true ∧
       Frontend.Slice.CallDefOK d fty args ∧
       Lower.sigOf? P.enums LeanCFrontend.Target.x86_64_linux (Frontend.Slice.callType fty args) true = some sig ∧
       Frontend.Typed.callArity fty args = true ∧
@@ -322,7 +323,7 @@ in a lowered unit: as `CallGood`, without the destination, which is no
 reference (selection takes the result's width from the signature,
 `selDst`, so a pass may drop a dead result's destination): a direct call
 of a function `d` the unit declares, through a function type `fty`
-compatible with `d`'s declared type (`C.funCompat d.type fty`) and with
+compatible with `d`'s declared type (`C.funCompatIn` within the unit, `C.EnumCmp.within`: an enumerated type compatible with its integer type, C17 6.7.2.2p4) and with
 `Slice.CallDefOK` (both prototyped, `d` a definition whose entry type
 is compatible with the call's, or `d` a declaration without a prototype
 called with no argument through an `fty` without one and with no
@@ -333,7 +334,8 @@ its trailing arguments' C types aside (`Sig.vaTys`), with
 `Typed.callArity`. -/
 def CallKey (P : Ast.Program) (S : List String) (f : SymRef) (sig : Sig) : Prop :=
   ∃ s ln d fty args, f = refOf s ln ∧ C.declLinkage P s = some ln ∧ s ∈ S ∧
-    P.functions.toList.find? (·.symbol == s) = some d ∧ C.funCompat d.type fty = true ∧
+    P.functions.toList.find? (·.symbol == s) = some d ∧
+      C.funCompatIn (· == ·) (C.EnumCmp.within P.enums) d.type fty = true ∧
     Frontend.Slice.CallDefOK d fty args ∧
       sigOf? P.enums Target.x86_64_linux (Frontend.Slice.callType fty args) true = some { sig with vaTys := [], va := false } ∧
     Frontend.Typed.callArity fty args = true ∧ Frontend.Typed.funTypeOk P.enums (Frontend.Slice.callType fty args) true true = true
@@ -350,9 +352,9 @@ def CallK (P : Ast.Program) (S : List String) : IR.Instr → Prop
 theorem sigTyOk_volTrue {es : Array EnumInfo} {q : QualType} {vol : Bool} (h : Frontend.Typed.sigTyOk es q vol = true) :
     Frontend.Typed.sigTyOk es q true = true := by
   cases vol
-  · simp only [Frontend.Typed.sigTyOk, Bool.and_eq_true] at h ⊢
-    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h.2
-    exact ⟨h.1, Option.isSome_iff_exists.mpr ⟨τ, Proof.Lower.sliceAt_of_slice (vo := true) hτ⟩⟩
+  · simp only [Frontend.Typed.sigTyOk] at h ⊢
+    obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
+    exact Option.isSome_iff_exists.mpr ⟨τ, Proof.Lower.sliceAt_of_slice (vo := true) hτ⟩
   · exact h
 
 theorem funTypeOk_volTrue {es : Array EnumInfo} {f : FunType} {vol : Bool} (h : Frontend.Typed.funTypeOk es f true vol = true) :
