@@ -224,7 +224,7 @@ theorem InvAt.stringNoVol {vo : Bool} (hV : ObjsVolOK ps) {b ty path units count
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
   refine hinv.stmtNoVol hV hbx hlv fun hA => ?_
   rw [hty] at hA
-  simp only [Frontend.Typed.initStep] at h₁
+  simp only [Frontend.Typed.initStep, Bool.not_false, Bool.true_or, Bool.true_and] at h₁
   split at h₁
   · rename_i hsub
     have hv := hA.subobject_hasVolatile hsub
