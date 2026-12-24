@@ -123,6 +123,7 @@ summarised here, not re-argued.
 | `SemTestsMultidim.lean` | arrays of arrays: definitions-only tests, and tests at the frontend boundary |
 | `SemTestsEnumConv.lean` | the conversions of the enumerated types (`intKindIn`): definitions-only tests, and tests at the frontend boundary |
 | `SemTestsEnumAccess.lean`, `SemTestsEnumAlloc.lean`, `SemTestsEnumInit.lean`, `SemTestsEnumAgg.lean`, `SemTestsEnumAsm.lean` | the accesses of the enumerated types (`chunkOf`, `VolAbi.enum`): loads, stores, `++`/`--`, volatile events, allocation, initialisation, startup blocks, layouts and argument views of a structure with an enumerated member, and `asm` operands |
+| `SemTestsEnumParams.lean` | parameters of enumerated type (ENUMS.md E2c): binding at the compatible type's chunk (`BindParams`), the conversion at entry (`entryVal`), the parameters no rule binds (`EnumParams`, `IntEnumCall`), call-in coverage (`DefCovered`, `Step.callIn`), and the callee's unit's enum table |
 | `SemTestsBitfields.lean` | bit-fields, at the frontend boundary (layouts and startup bytes against GCC's) and on the rules |
 | `SemTestsTls.lean` | thread-local storage, from the definitions and at the frontend boundary |
 | `SemTestsCallSpec.lean` | function specifications: a proof of `CImplements` for a small function, and rejections of wrong ones |
@@ -10185,7 +10186,9 @@ match no event (a call out with `%al` above 8 matches no `extCall`,
 * **The domain of a call in** (`DefCovered`). A call in to a definition
   the relation does not cover (an aggregate or `long double` parameter
   or result (except a structure result returned in memory: see
-  `DefCovered`), a parameter of enumerated type, a `va_list` parameter, a
+  `DefCovered`), a parameter of enumerated type that no rule binds
+  (`EnumParams`: an atomic one, or one with no chunk, one byte wide,
+  bit-precise or incomplete), a `va_list` parameter, a
   K&R parameter recorded with an atomic type the promotions change) has
   its own event (see `Event.callInUncovered`, `EnvViolation` and
   `envRespOps`). A definition `CallInTarget`
@@ -10274,10 +10277,14 @@ or `u` for a callback):
   (`ofAbi_enum_width`, `callIn_enum_readable`). Another width does not
   have the type's shape, so such a return is impossible, not even a
   violation (`RetShape`, `ext_enum_ret_bad_width`). The call returns the
-  value (`ext_enum_ret_step`). A callback into a definition with a
-  parameter of enumerated type is outside the domain, as no rule binds
-  one (`EnumParams`): the definition is not `DefCovered`
-  (`callIn_enum_param_uncovered`);
+  value (`ext_enum_ret_step`). A parameter of a complete enumerated
+  type wider than a byte, not bit-precise, clears `DefCovered`'s
+  enumerated-parameter condition (its other conditions, and
+  `CallInTarget`'s, still apply): the argument is read so and bound,
+  below (`SemTestsEnumParams.defCovered_enum`,
+  `callIn_binds_enum`). One into a definition with a parameter no rule
+  binds (`EnumParams`) is outside the domain: the definition is not
+  `DefCovered` (`callIn_enum_param_uncovered`, a packed `enum c`);
 * `ToAbi.enum`: an enumerated argument to the environment, or a result
   returned to it, is passed as the compatible type's bits; an
   indeterminate one has none, as for an integer (undefined to pass,
@@ -10286,20 +10293,49 @@ or `u` for a callback):
   type that reached its `}` is any bits of the compatible type's width
   (6.9.1p12, as `ToAbiRet.missing`; `toAbiRet_missing_enum`).
 
-Enumerated *objects* still have no rules (*Small constructs*): no
-access, so no parameter of enumerated type is bound (`BindParams`). A
-call into a definition with one, by the units or by the environment, is
-therefore outside the domain, not undefined (*(choice)*: the
+**Parameters** (docs/design/ENUMS.md, E2c). A parameter of a complete
+enumerated type wider than a byte, not bit-precise, is an object with
+its compatible integer type's chunk (`chunkOf`, *Enumerated types*,
+*Accesses*), so `BindParams.cons` allocates and initialises it on entry
+(6.9.1p10) with the argument converted as if by assignment to the
+enumerated type, that is to its compatible type (6.5.16.1p2, 6.7.2.2p4;
+`entryVal`), from the promoted type a K&R definition receives or from
+the enumerated type itself (`SemTestsEnumParams.bind_enum_u`,
+`bind_enum_w` for a 128-bit `enum W`, `bind_knr_s`, `bind_knr_h`,
+`entry_vals`: an `int` -1 into an `unsigned int` enumeration is
+4294967295, 65537 into an `unsigned short` one is 1; `entry_vals_signed`:
+32768 into a `short` one is -32768, 6.3.1.3p3 as GCC defines it). The enum table is
+the callee's unit's (`L.enums a.unit` of the callee's activation), not
+the caller's: enum indices are per unit, so a call from a unit whose
+index 0 is a packed enumeration into another unit's `void g(enum U e)`
+binds `e` as `enum U`'s four bytes (`collide_call_binds`,
+`collide_not_enumCall`), and a call in to unit 1's `void cb(enum U e)`
+is covered and binds `e` in unit 1's table though unit 0's enum 0 is
+packed (`callIn_collide_binds`). A parameter with no chunk, an atomic one or
+one whose compatible type is one byte wide (a GCC `packed` enumeration
+compatible with a character type, a C23 `enum E : bool`), bit-precise
+or unknown (an incomplete enumeration), is bound by no rule
+(`unbound_packed`, `unbound_incomplete`; stage E5). A call into a
+definition with one, by the units when it could be valid or by the
+environment, is therefore outside the domain, not undefined (*(choice)*: the
 restriction of *Small constructs*, made explicit now that an enumerated
 value can reach such a call): `EnumParams`, `IntEnumCall` in
-`CallUBGuard` for `Step.callUB` (`int_enum_param_not_ub`); a call in to
+`CallUBGuard` for `Step.callUB` (`int_enum_param_not_ub`,
+`intEnumCall_atomic`, `intEnumCall_packed`); a call in to
 such a definition is not covered (`DefCovered`) and is the environment's
 violation `callInUncovered` (`callIn_enum_param_uncovered`,
-`callIn_enum_param_no_ub`). The units' case
+`callIn_enum_param_no_ub`). A call into a definition whose enumerated
+parameters all have a chunk is no longer in this case
+(`enumParams_narrowed`, `intEnumCall_u_none`, `cb_cbk_not_enumCall`): it
+is judged as any call is, so it steps, is undefined, or is outside the
+domain for another reason (a named enumerated parameter of a variadic
+definition has no class in `vaFixed`, so `CallStep.internalVa` does not
+step; ENUMS.md 3.7, stage E5). The units' case
 covers every such call that could be valid, not only one otherwise
 ready (`CallReady`): a call through a function type whose parameter is
-the compatible integer type, `((void (*)(unsigned))cb)(1u)` for `void
-cb(enum u)`, is compatible (6.7.2.2p4, 6.7.6.3p15), so it too is
+the compatible integer type, `((void (*)(unsigned char))cbc)(1)` for
+`void cbc(enum c)` (`enum c` packed, compatible with `unsigned char`), is
+compatible (6.7.2.2p4, 6.7.6.3p15), so it too is
 outside the domain rather than undefined. `IntEnumCall` asks what
 `CallReady` asks of a call into the units (a live callee, operands
 that do not conflict, every argument passable and not the missing value
@@ -10310,15 +10346,16 @@ position (*Type compatibility*, `Linked.enumRel`; an incomplete one, a
 GNU forward declaration `enum P;` whose recorded compatible type is the
 frontend's placeholder, is not, so `enum P *` and `unsigned *` stay
 incompatible; `enum_compat_ty`, `enum_fun_compat`,
-`enum_compat_array_atomic`). So `((void (*)(unsigned, unsigned
-*))cb2)(1u, 0)` for `void cb2(enum u, enum u *)` is outside the domain
-too (6.7.6.1p2), a call through `void (*)()` into `void cb(enum u)` is
-when `unsigned int`, the compatible type, is unchanged by the default
-argument promotions (6.7.6.3p15), and an old-style definition with an
-`enum u` parameter (whose incoming type is its promoted type) is compared
-as `CallReady` compares it, and is exempt too, since its parameter is
-declared `enum u` (`EnumParams` asks the declared type; `cbk_knr_not_ub`:
-`((void (*)(unsigned))cbk)(1u)` for `void cbk(x) enum u x; {}`). An
+`enum_compat_array_atomic`; `cb_cross_unit_not_ub`, from another unit,
+whose table has no entry for `enum c`: `cbc`'s parameter is read in its
+own unit's table). So a call through a function type with the
+compatible types at any depth (6.7.6.1p2) is outside the domain too,
+one through `void (*)()` into a prototyped definition is compatible only
+when the compatible type is unchanged by the default argument promotions (6.7.6.3p15, which a
+one-byte compatible type is not), and an old-style definition with such
+a parameter (whose incoming type is its promoted type) is compared as
+`CallReady` compares it, and is exempt too, since its parameter is
+declared `enum c` (`EnumParams` asks the declared type). An
 `_Atomic enum u` parameter is one no rule binds as well (`EnumParams`
 asks the declared type's non-atomic type), and the arguments are
 compared with the parameters' non-atomic types, as `CallReady` compares
@@ -10334,8 +10371,9 @@ those for the other parameters, are still checked
 (`cbka_knr_atomic_arity_ub`: `((void (*)())cbka)()` is undefined;
 `cbkm_knr_mixed_ub`: `((void (*)())cbkm)(1, 1.0)` for `void cbkm(x, y)
 _Atomic enum c x; int y; {}` is too). The exceptions of 6.5.2.2p6 apply
-as `CallReady` applies them: `((void (*)())cbk)(1)` is outside the
-domain, `((void (*)())cbk)(-1)` undefined (`cbk_noproto_signed`). The alignment reaches array
+as `CallReady` applies them: `((void (*)())cbkx)(1, 1)` for `void
+cbkx(x, y) enum c x; unsigned y; {}` is outside the domain,
+`((void (*)())cbkx)(1, -1)` undefined (`cbk_noproto_signed`). The alignment reaches array
 elements and atomic bases (`enum u (*)[2]` and `unsigned (*)[2]`,
 `_Atomic enum u` and `_Atomic unsigned`: `enum_compat_array_atomic`). Two distinct enumerated types with one
 compatible integer type are not compatible (`enum u *` and `enum x *`,
@@ -10363,9 +10401,9 @@ are read as their value and passed on as the same 32 bits
 `enum u` reads `x` as its compatible type (*Enumerated types*,
 *Accesses*); for an object of an enumerated type with no access (one
 byte, of a bit-precise kind or incomplete) it is stuck at `x`'s
-`lvalue` conversion. Calls valid by
-6.7.2.2p4 through an unprototyped type are exempt too, from their
-operands (`cb_noproto_not_ub`: `((void (*)())cb)(1u)`). An enumerated result can be
+`lvalue` conversion. A call of `void cb(enum u)` through `void (*)()`
+with `1u`, valid by 6.7.2.2p4 and 6.7.6.3p15, is not outside the
+domain: `cb`'s parameter is bound (`cb_cbk_not_enumCall`). An enumerated result can be
 discarded (`get();`, `(void)get()`), converted to `_Bool`
 (`Conv.toBool` compares the value with 0 whatever its type, 6.3.1.2:
 `_Bool f(void) { return get(); }`), and cast to a pointer type (the
@@ -10400,8 +10438,10 @@ declaration of a function with an enumerated signature that the program
 never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The boundary
 relation takes an enumerated value as its compatible integer type's ABI
 value (`tyShape`, `abiScalar`, `C/AbiDomain.lean`); a definition with a
-parameter of enumerated type is not covered for a call in (`DefCovered`:
-no rule binds one).
+parameter of enumerated type that no rule binds (atomic, one byte wide,
+bit-precise or incomplete) is not covered for a call in (`DefCovered`,
+`EnumParams`), and one whose enumerated parameters all have a chunk
+clears that condition (`DefCovered`'s others still apply).
 
 ## External contracts (`Env.lean`, `Contract`)
 
@@ -14151,11 +14191,18 @@ marked *(choice)*.
   boundary with the environment as their compatible integer type
   (*Enumerated types at the boundary*). Enumerated *values* convert as
   their compatible integer type (*Conversions*, *Enumerated types
-  (`intKindIn`)*). Enumerated *objects* have no rules yet: an `lvalue`
-  conversion or a store of an enumerated type is outside the slice of
-  the semantics (stuck; *Restrictions*). A call into a definition with an
-  enumerated parameter, which no rule binds, is outside the domain too
-  (`EnumParams`; *Known imprecisions*). A follow-up gives them the rules of their
+  (`intKindIn`)*). An enumerated *object* whose type has a chunk
+  (complete, wider than a byte, not bit-precise) is loaded and stored
+  as its compatible type (*Enumerated types*, *Accesses*); one with no
+  chunk (one byte wide, bit-precise, atomic or incomplete) has no
+  access, so its `lvalue` conversion or store is outside the slice of
+  the semantics (stuck; *Restrictions*). A parameter of a complete
+  enumerated type wider than a byte, not bit-precise, is bound as its
+  compatible type (`BindParams`, *Enumerated types at the boundary*); a
+  call into a definition with an enumerated parameter that no rule binds
+  (atomic, one byte wide, bit-precise or incomplete) is outside the
+  domain (`EnumParams`; *Known imprecisions*). Stage E5 of
+  docs/design/ENUMS.md gives those with no chunk the rules of their
   compatible integer type (6.7.2.2p4).
 * **Identity casts** (6.5.4): a cast of a pointer to a compatible pointer
   type (`(int *)p` with `p` an `int *`, which the frontend gives as a
@@ -18532,17 +18579,19 @@ refusal.
   the units returning one to the environment is undefined
   (`Step.retOutUB`: no `ToAbiRet`). The intake refuses the type, so no
   compiled program meets it. *Less defined than C23 (7.21.2; `nullptr_t` is C23's): kept out by* `slice.type` (tests/lean/IntakeTests.lean, the `nullptr_t` guards; the parameter and result guards check the signature check's own message, by role).
-* Calls with enum parameters are outside the domain until enum objects
-  get an `accessOf`: a call into a definition with a parameter of
-  enumerated type, by the units (`IntEnumCall` in `CallUBGuard`: one
-  that could be valid, each enumerated type counted as its compatible
-  integer type), has no step, where C defines it (6.9.1p10), as
-  `BindParams` cannot store the argument; one by the environment is not
-  covered (`DefCovered`) and is its violation, `callInUncovered`.
-  Enumerated values themselves cross the boundary (*Enumerated types at
-  the boundary*). The intake refuses enumerated types, so no compiled
-  program meets it; the follow-up that gives enumerated objects their
-  rules lifts it (*Small constructs*).
+* Calls with enum parameters that have no access are outside the
+  domain: a call into a definition with a parameter of an atomic
+  enumerated type, or of one with no chunk (one byte wide, bit-precise
+  or incomplete; `EnumParams`), by the units (`IntEnumCall` in
+  `CallUBGuard`: one that could be valid, each enumerated type counted
+  as its compatible integer type), has no step, where C defines it
+  (6.9.1p10), as `BindParams` cannot store the argument; one by the
+  environment is not covered (`DefCovered`) and is its violation,
+  `callInUncovered`. A parameter whose enumerated type has a chunk
+  (complete, wider than a byte, not bit-precise) is bound (ENUMS.md E2c, *Enumerated types at the
+  boundary*). The intake refuses enumerated types, so no compiled
+  program meets it; stage E5 of docs/design/ENUMS.md, which gives the
+  remaining enumerated objects their rules, lifts it.
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,
   rounding to nearest with no flags, as outside it (`Red.farith` and the

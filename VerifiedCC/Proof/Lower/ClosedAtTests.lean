@@ -197,13 +197,13 @@ example {fn : Lc.Func} (hf : Lower.func Target.x86_64_linux cUnit.view cF cBody 
     (h : BindParams fn.slots (fn.tables.declTy 0) (fun _ => none) m fn.params [.f64 negZero64, .int 3] σ' m' bs) :
     (∃ a', C.BindParams (srcL [cUnit]) (C.Act.start 0 cF cBody) m cBody.params.toList [.f64 negZero64, .int 3] a' m' bs ∧
       ActRAt true [cUnit] cLcs cUnit a' { Lc.Act.start 0 fn [.f64 negZero64, .int 3] with slots := σ' } ∧ a'.body = cBody) ∧
-    C.entryVal Target.x86_64_linux dblTy.ty dblTy.ty (.f64 negZero64) = .f64 negZero64 ∧
+    C.entryVal Target.x86_64_linux #[] dblTy.ty dblTy.ty (.f64 negZero64) = .f64 negZero64 ∧
     C.accessOf Target.x86_64_linux #[] dblTy = some (.flt .f64, 8) ∧
     C.Mem.encode (.flt .f64) (.f64 negZero64) = some ([0, 0, 0, 0, 0, 0, 0, 0x80].map .int) ∧
     fn.params[0]? = some (0, .flt .f64) := by
   have hd : (srcL [cUnit]).funDefIn 0 "f" = some (cF, cBody) := rfl
   have hD := (cUnit_setting.defs 0 "f" cUnit cF cBody fn rfl hd hf).1 (by decide)
-  have hv : Pw (EntryId Target.x86_64_linux) cBody.params.toList [.f64 negZero64, .int 3] :=
+  have hv : Pw (EntryId Target.x86_64_linux ((srcL [cUnit]).enums 0)) cBody.params.toList [.f64 negZero64, .int 3] :=
     .cons rfl (.cons (by unfold EntryId; decide) .nil)
   exact ⟨actR_entry rfl hf hD.entry (C.retInMem_of_notComp hD.retNotComp) hv h, rfl, rfl, by decide, by rw [cF_params hf]; rfl⟩
 
