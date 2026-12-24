@@ -280,7 +280,7 @@ theorem wait_step (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
         obtain ⟨res, hres⟩ := ofAbiRet_of_fits hfits
         rcases resp_widen (.cons (.pending hA hbody hdst) hrest hout) hresp with hr | hr
         · obtain ⟨temps, hset, hreg⟩ := ext_set (env := fa.temps) (ρ0 := a.regs) (S := funcTemps fa.fn) hdst hres
-          refine ⟨_, _, R.rs <| R.bnd (opt := optp) (k := kk) (a := { a with regs := ρ, heap := Flat.heapDrop FL.stackLo (Mx.chainBase a stk') (heapAfter h ops) }) ?_,
+          refine ⟨_, _, R.rs <| R.bnd (opt := optp) (cb := cbp) (k := kk) (a := { a with regs := ρ, heap := Flat.heapDrop FL.stackLo (Mx.chainBase a stk') (heapAfter h ops) }) ?_,
             Plus.single' (l := some _) (Cfg.FStep.extRet hr hres hset)⟩
           exact { code := rfl, term := rfl, act := hA.updateH (hreg ρ hρ hA.on.regs)
                     (congrArg (fun T => Flat.heapDrop FL.stackLo T _) (hrest.chainBase (by first | exact hA.on.base | exact hA.on.base.symm))), body := hbody,
@@ -531,8 +531,8 @@ theorem correct_units (O : Nat → List Rules.Rule × Bool) {gs : List Cfg.Unit}
 
 /-- Selecting each unit of `ps` with its own optional rules is `selUnits`
 with the rules looked up by unit index. -/
-theorem map_pairs_eq_selUnits (ps : List (List Rules.Rule × Cfg.Unit)) :
-    ps.map (fun p => selectWith p.1 p.2) = selUnits (fun u => (ps[u]?.map (·.1)).getD []) (ps.map (·.2)) := by
+theorem map_pairs_eq_selUnits (ps : List ((List Rules.Rule × Bool) × Cfg.Unit)) :
+    ps.map (fun p => selectWith p.1.1 p.1.2 p.2) = selUnits (fun u => (ps[u]?.map (·.1)).getD ([], false)) (ps.map (·.2)) := by
   apply List.ext_getElem
   · simp [selUnits]
   · intro n h₁ h₂
@@ -541,12 +541,13 @@ theorem map_pairs_eq_selUnits (ps : List (List Rules.Rule × Cfg.Unit)) :
 /-- **Instruction selection is correct, each unit with its own optional
 rules** (milestone 8: units of one link compiled at different
 optimisation levels): each unit of `ps` is selected with the rules it is
-paired with. Each rule carries its own proofs (`Rules.Rule`), so there is
-no hypothesis on the rules. -/
-theorem correct_pairs (ps : List (List Rules.Rule × Cfg.Unit)) {FL : FlatLayout} {f₀ : FMem}
+paired with, in the compare-and-branch mode it is paired with. Each rule
+carries its own proofs (`Rules.Rule`), so there is no hypothesis on the
+rules. -/
+theorem correct_pairs (ps : List ((List Rules.Rule × Bool) × Cfg.Unit)) {FL : FlatLayout} {f₀ : FMem}
     (hgs : ∀ p ∈ ps, Cfg.Ok p.2 ∧ ShapeExtra p.2)
     (hwf : FL.WF (ps.map (·.2))) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
-    Refines (Mx.lts (ps.map fun p => selectWith p.1 p.2) FL (.windows FL)) (Mx.init FL f₀)
+    Refines (Mx.lts (ps.map fun p => selectWith p.1.1 p.1.2 p.2) FL (.windows FL)) (Mx.init FL f₀)
       (Cfg.flatLTS (ps.map (·.2)) FL) (Cfg.flatInit FL f₀) := by
   rw [map_pairs_eq_selUnits]
   refine correct_units _ ?_ hwf hmap
@@ -556,18 +557,19 @@ theorem correct_pairs (ps : List (List Rules.Rule × Cfg.Unit)) {FL : FlatLayout
 
 /-- **Instruction selection is correct as the pipeline runs it**: each
 unit of `ps` selected by `selectFor` of the options it is paired with
-(`rulesFor`: no optional rules at `-O0`, `Rules.opt` otherwise). -/
+(`rulesFor`: no optional rules at `-O0`, `Rules.opt` otherwise; and
+`cmpBrFor`: compare-and-branch off at `-O0`, on otherwise). -/
 theorem correct_per (ps : List (Compile.Opts × Cfg.Unit)) {FL : FlatLayout} {f₀ : FMem}
     (hgs : ∀ p ∈ ps, Cfg.Ok p.2 ∧ ShapeExtra p.2)
     (hwf : FL.WF (ps.map (·.2))) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     Refines (Mx.lts (ps.map fun p => selectFor p.1 p.2) FL (.windows FL)) (Mx.init FL f₀)
       (Cfg.flatLTS (ps.map (·.2)) FL) (Cfg.flatInit FL f₀) := by
-  have e₁ : (ps.map fun p => (rulesFor p.1, p.2)).map (·.2) = ps.map (·.2) := by
+  have e₁ : (ps.map fun p => ((rulesFor p.1, cmpBrFor p.1), p.2)).map (·.2) = ps.map (·.2) := by
     simp [List.map_map, Function.comp_def]
-  have e₂ : (ps.map fun p => (rulesFor p.1, p.2)).map (fun p => selectWith p.1 p.2) =
+  have e₂ : (ps.map fun p => ((rulesFor p.1, cmpBrFor p.1), p.2)).map (fun p => selectWith p.1.1 p.1.2 p.2) =
       ps.map fun p => selectFor p.1 p.2 := by
     simp [List.map_map, Function.comp_def, selectFor]
-  have h := correct_pairs (ps.map fun p => (rulesFor p.1, p.2)) (FL := FL) (f₀ := f₀)
+  have h := correct_pairs (ps.map fun p => ((rulesFor p.1, cmpBrFor p.1), p.2)) (FL := FL) (f₀ := f₀)
     (fun q hq => by obtain ⟨p, hp, rfl⟩ := List.mem_map.1 hq; exact hgs p hp) (e₁ ▸ hwf) hmap
   rw [e₁, e₂] at h
   exact h
@@ -594,16 +596,17 @@ theorem correct_with (opt : List Rules.Rule) (cb : Bool) {gs : List Cfg.Unit} {F
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     Refines (Mx.lts (gs.map (selectWith opt cb)) FL (.windows FL)) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) := by
   rw [← selUnits_const]
-  exact correct_units (fun _ => opt) hgs hwf hmap
+  exact correct_units (fun _ => (opt, cb)) hgs hwf hmap
 
 /-- **Instruction selection is correct**: `correct_with` for the
-selector with the optional rules `Rules.opt` (`select`), which the
+selector with the optional rules `Rules.opt` and compare-and-branch
+mode on (`select`), which the
 compiler runs on a unit at every level but `-O0` (`selectFor`); the
 compiler's own chain uses `correct_units`, each unit with its own
 level's rules. -/
 theorem correct {gs : List Cfg.Unit} {FL : FlatLayout} {f₀ : FMem} (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g)
     (hwf : FL.WF gs) (hmap : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     Refines (Mx.lts (gs.map select) FL (.windows FL)) (Mx.init FL f₀) (Cfg.flatLTS gs FL) (Cfg.flatInit FL f₀) :=
-  correct_with Rules.opt hgs hwf hmap
+  correct_with Rules.opt true hgs hwf hmap
 
 end VerifiedCC.Backend.X64.Select
