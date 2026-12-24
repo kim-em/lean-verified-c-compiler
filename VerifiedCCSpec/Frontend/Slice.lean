@@ -630,16 +630,6 @@ def QualType.show (es : Array EnumInfo) : QualType → String
   | .mk t q _ => Quals.show q ++ CType.show es t
 end
 
-/-- Entry `e` of the table is an enumeration whose constants have the
-enumerated type without a C23 fixed underlying type: the frontend's
-typing of a GNU enumerator outside the range of `int`
-(`EnumInfo.constantsHaveEnumType`), which GCC 14 types otherwise
-(docs/design/ENUMS.md, E3b). -/
-def gnuWideEnum (es : Array EnumInfo) (e : Nat) : Bool :=
-  match es[e]? with
-  | some i => i.constantsHaveEnumType && !i.fixedUnderlying
-  | none => false
-
 /-- The integer kind of the slice that a complete enumerated type of the
 unit's table `es` is (docs/design/ENUMS.md, E3-i): its compatible type
 (`C.enumKind`, C17 6.7.2.2p4) when that is a kind of the slice
@@ -647,12 +637,15 @@ unit's table `es` is (docs/design/ENUMS.md, E3-i): its compatible type
 (`C.chunkOf`'s enumerated arm). An incomplete enumerated type, a one-byte
 one (a GCC `packed` enum compatible with a character type, or a C23
 `enum E : bool`) and one with a bit-precise or 128-bit compatible type
-have none. Nor, until E3b, has an enumeration whose constants have the
-enumerated type without a fixed underlying type (a GNU enumerator
-outside `int`, against the constraint of 6.7.2.2p2, `gnuWideEnum`). -/
+have none. Since E3b a GNU enumeration with a constant outside `int`
+(against the constraint of C17 6.7.2.2p2) is of the slice like any
+other: its compatible type is GCC 14's, and so are the types of its
+constants, the enumerated type after the closing brace
+(`EnumInfo.constantsHaveEnumType`; docs/C-SEMANTICS.md, *Enumerated
+types*). -/
 def enumSliceKind? (es : Array EnumInfo) (e : Nat) : Option IntKind :=
   match VerifiedCC.C.enumKind es e with
-  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) && !gnuWideEnum es e then some k else none
+  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none
   | none => none
 
 mutual
@@ -4696,7 +4689,7 @@ end
 (docs/design/ENUMS.md E3-i): through pointers and arrays, each a complete
 one wider than a byte with a compatible kind of the slice
 (`enumSliceKind?`; not a one-byte, `bool`-backed, bit-precise, 128-bit,
-incomplete or GNU-wide one, which stay refused until E5 or E3b); inside
+or incomplete one, which stay refused until E5); inside
 a function type none at all (`FunType.hasEnum`: E3-ii admits
 enumerated parameters and results of functions and of pointers to them,
 but not yet as members' types). -/

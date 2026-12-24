@@ -2569,9 +2569,8 @@ docs/design/ENUMS.md E4: its bytes are its compatible type's, none of
 them padding, `C.PadAt`, so the copy keeps them), array (of a nonzero
 length) or such structure types, none a bit-field or `volatile` (so no
 union, `long double`, atomic or complex member, no enumerated one of no
-kind of the slice, one byte wide, bit-precise, 128-bit, incomplete or a
-GNU enumeration with a constant outside `int`, and no flexible array
-member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
+kind of the slice, one byte wide, bit-precise, 128-bit or incomplete,
+and no flexible array member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
 the overlap rule's exact overlap, `x = x`, also runs, 6.5.16.1p3).
 These rules are gates in addition to the slice's other refusals, which
 still apply: with `union U { struct S s; int a; } g;`, `(g.s = src, g.a
@@ -2603,9 +2602,7 @@ outside the slice whatever its objects' initialisers store), members of
 a type naming an enumerated type outside the slice (`Slice.memberEnumOk`:
 since docs/design/ENUMS.md E3-i a member may be of a multi-byte
 enumerated type of the slice, an array of one or a pointer to one; a
-one-byte, bit-precise, 128-bit or incomplete enumerated type, a GNU one
-with a constant outside `int` and no fixed underlying type
-(`Slice.gnuWideEnum`, which has an access but no slice kind until E3b),
+one-byte, bit-precise, 128-bit or incomplete enumerated type,
 an enumerated bit-field, and one inside a function type stay out), `_Bool` members (and arrays of `_Bool`
 as members: `CType.boolHeld`; for now, as a restriction: a `_Bool`
 member's byte can be written through a union's other members or left by
@@ -3814,6 +3811,27 @@ initialiser and `cast` for a cast (`frontend_enum_float_conv`,
 `frontend_enum_cast_flag`); a cast of a pointer to an enumerated type is
 `pointerToInt`, and an implicit one (a return of a pointer from an
 `enum` function) is refused (`conv.pointer-to-int`).
+
+A GNU enumeration with a constant outside the range of `int` (`enum W
+{ LOW = 0, HIGH = 1ULL << 40 };`) violates the constraint of C17
+6.7.2.2p2, which the frontend diagnoses with a warning. It is admitted
+*(extension, as GCC 14)*, with GCC 14's types, as ledger 191 has the GNU
+extensions' values follow GCC 14 (docs/design/ENUMS.md, ruling 2,
+since E3b). Its compatible type is GCC's choice (above): `unsigned
+long` for `W`, `long` for `enum M { MA = -1, MB = 0x80000000u }`, and
+`unsigned int` for `enum Q { QA = 0xFFFFFFFFu }`, whose type is four
+bytes although its constant is outside `int`. After the closing brace
+every constant has the enumerated type (`EnumInfo.constantsHaveEnumType`), the ones that fit
+in `int` too. So `sizeof LOW` is 8, `_Generic(LOW, enum W: 1, default:
+0)` is 1, and `LOW - 1` is `ULONG_MAX`. GCC 11 gives `LOW` type `int`
+(4, 0 and -1). Inside the enumerator list a constant keeps its
+provisional type, so in `enum P { PA = 1, PB = sizeof(PA) + 0x100000000
+};` `PB` is 4294967300 for GCC 11 and 14 alike. An enumeration whose
+constants all fit in `int` keeps them `int` (6.7.2.2p3), in the same
+unit too. The tests check these values against GCC 14.2
+(tests/gcc14/enum-wide-typing.c, with its expected output pinned,
+since the host's GCC may be 11; `VerifiedCC/C/SemTestsEnumAbiFrontend.lean`
+`frontend_enum_wide`).
 
 <a id="c17-1351-1"></a>*More defined than C17 (6.7.2.2p1, p4, 6.3.1.4p1, 6.3.1.7p2,
 6.3.2.3p6; a C23 fixed underlying type, an extension): forbids* treating as undefined or
@@ -10612,13 +10630,16 @@ It keeps what involves no such value: the enumeration constants of an
 enumeration without a fixed underlying type whose constants all fit in
 `int`, which have type `int` (C17 6.7.2.2p2–p3; `enum E { A }; int
 f(void) { return A; }`). The pinned frontend gives the constants of
-other enumerations the enumerated type, so a use of one as a value that
-reaches the slice is refused (one the frontend folds into a constant
-first, as in the static initializer of `enum E : int { A = 7 }; struct
-S { int x; }; struct S s = {A};`, is kept, as the integer it folds to): those of a C23 enumeration with a fixed underlying type (`enum
-E : int { A }; int f(void) { return A; }`) and, in GNU mode, those of an
-enumeration with a constant outside `int` (even `A` of `enum E { A = 1,
-WIDE = 4294967296UL };`). It also keeps a
+other enumerations the enumerated type: those of a C23 enumeration with
+a fixed underlying type (`enum E : int { A }; int f(void) { return A;
+}`) and, in GNU mode, those of an enumeration with a constant outside
+`int` (even `A` of `enum E { A = 1, WIDE = 4294967296UL };`, as GCC 14
+gives, *Enumerated types (`intKindIn`)*). Such a constant is a value of
+its enumerated type, kept where that type is of the slice
+(`Slice.enumSliceKind?`; the GNU ones since docs/design/ENUMS.md E3b)
+and refused otherwise (one the frontend folds into a constant first, as
+in the static initializer of `enum E : int { A = 7 }; struct S { int x;
+}; struct S s = {A};`, is kept, as the integer it folds to). It also keeps a
 declaration of a function with an enumerated signature that the program
 never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The boundary
 relation takes an enumerated value as its compatible integer type's ABI
@@ -12508,9 +12529,8 @@ of a function no unit of the link defines
 integer type's access (`C.chunkOf`); a one-byte, bit-precise or
 incomplete one has none, nor has an enumerated bit-field (a character
 lvalue reads a member's representation, 6.5p7; *Restrictions*). A
-multi-byte GNU enumeration with a constant outside `int` and no fixed
-underlying type has an access but stays outside the intake until
-docs/design/ENUMS.md E3b (`Slice.gnuWideEnum`). A complex member has
+GNU enumeration with a constant outside `int` is a multi-byte one like
+the others since docs/design/ENUMS.md E3b. A complex member has
 its rules (its loads, stores and parts, and `Red.memberVal`'s decoding
 of it; *Complex types*), and an atomic one its atomic operations
 (*Atomics*), but complex and atomic types stay outside the intake,
@@ -17578,14 +17598,12 @@ enumeration constant type `int`, 6.7.2.2p3; but a constant of a C23
 enumeration with a fixed underlying type has the enumerated type (C23,
 *Enumeration specifiers*), and so have all the constants of one without
 a fixed type once one of them is outside the range of `int` (C23; the
-frontend does this in GNU17 too, with a warning), so
-`enum count { N = 1, WIDE = 4294967296UL };` and
-`__builtin_memcpy(d, s, N)` is refused from source, a GNU-wide
-enumeration being outside the slice (E3b); since docs/design/ENUMS.md
-E3-i an enumerated type of the slice is a length, through the
-conversion arm, as for `enum count : unsigned int { N = 1 };`, whose C23
-syntax the frontend's tests reach although the driver accepts no C23
-input), and a
+frontend does this in GNU17 too, with a warning, as GCC 14 does). Since
+docs/design/ENUMS.md E3-i an enumerated type of the slice is a length
+through the conversion arm, as for `enum count : unsigned int { N = 1
+};`, whose C23 syntax the frontend's tests reach although the driver
+accepts no C23 input, and since E3b so is a GNU one, as for `enum count
+{ N = 1, WIDE = 4294967296UL };` and `__builtin_memcpy(d, s, N)`), and a
 `__builtin_memcpy` whose own type is not `void *` (`slice.expr`; the
 judgement asks only that it be `d`'s type up to typedef names, so
 `void * const`, an aligned `void *` and `const void *` are admitted,

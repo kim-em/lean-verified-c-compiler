@@ -6130,7 +6130,6 @@ killed by the named test. The compiler's proofs were not run against the mutants
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ei-kind-size` | Frontend/Slice | enumSliceKind?: a one-byte (packed) enumerated type has a slice kind | IntakeTests `ei_onebyte_refused` | not measured |
-| `ei-kind-gnuwide` | Frontend/Slice | enumSliceKind?: a GNU enumeration outside `int` has a slice kind before E3b | IntakeTests `ei_gnuwide_refused` | not measured |
 | `ei-slice-arm` | Frontend/Slice | CType.slice?: an enumerated type has no slice type | IntakeTests `ei_enum_object_admitted` | not measured |
 | `ei-sliceV-arm` | Frontend/Slice | CType.sliceV?: an enumerated type has no slice type at the volatile views | IntakeTests `ei_typed_enum_object_admitted` | not measured |
 | `ei-held-ptr` | Frontend/Slice | CType.enumHeld: a pointer to an enumerated type holds none (`enumPtrCompat` admits `enum E **` for `unsigned **`) | IntakeTests `ei_enum_ptr_compat_deep` | not measured |
@@ -6226,6 +6225,21 @@ in `checkUnprotoCall`'s indirect arm directly, the enum-specific arm gone)
 and `typed1-callee-compat` (`calleeCompat` now `C.funCompatIn` within the
 unit) were re-anchored to the current text, with the same change at the
 same site, and rerun.
+
+## Enums E3b: GNU enumerators outside `int`
+
+E3b (docs/design/ENUMS.md, ruling 2) admits a GNU enumeration with a
+constant outside `int`, with GCC 14's types, so `ei-kind-gnuwide`, which
+undid its refusal in `enumSliceKind?`, is retired with the refusal
+(`Slice.gnuWideEnum`), and `ei-kind-size` is re-anchored to the
+shorter condition, its change the same. These mutants undo the admission,
+or give it GCC 11's types or a kind other than the compatible type.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `e3b-kind-gnuwide` | Frontend/Slice | enumSliceKind?: a GNU enumeration with a constant outside `int` has no slice kind | IntakeTests `e3b_gnuwide_admitted` | not measured |
+| `e3b-kind-compat` | Frontend/Slice | enumSliceKind?: such an enumeration has the kind `unsigned int`, not its compatible type | IntakeTests `e3b_gnuwide_kind` | not measured |
+| `e3b-const-range` | Frontend/Typed | constOk: a constant is checked against `int`'s range, not its type's | IntakeTests `e3b_gnuwide_admitted` | not measured |
 
 ## Enumerated types: parameters (ENUMS.md E2c)
 

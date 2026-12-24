@@ -337,7 +337,12 @@ and against GCC 11 and 14 at the current pin.
 The other differences these issues record are not miscompiles: #829's
 override of a non-volatile literal's member keeps a value C17 allows
 (DR 413), and #844's item 5 (a GNU enumerator wider than `int`) follows
-GCC 14.
+GCC 14: such an enumeration's constants all have the enumerated type, so
+`sizeof LOW` is 8 for `enum W { LOW = 0, HIGH = 1ULL << 40 }` where
+GCC 11 gives 4. The slice admits these enumerations since
+docs/design/ENUMS.md E3b, so compiled programs meet that choice
+(docs/C-SEMANTICS.md, *Enumerated types*; tests/gcc14/enum-wide-typing.c,
+checked against GCC 14.2).
 
 **Future work, not trusted yet because not done yet.** Inline assembly
 (`asm` statements, `slice.asm`) and the C the cumulative intake does not
@@ -5260,10 +5265,8 @@ of complete enumerated types (`C.ToAbi.enum`), so neither the comparison
 nor those values is what this keeps out: as a restriction of the slice,
 which admits no complex or atomic members, and of enumerated members
 only those of its multi-byte enumerated types (`Slice.memberEnumOk`:
-not one-byte, bit-precise, 128-bit or incomplete ones, GNU ones with a
-constant outside `int` and no fixed underlying type (`Slice.gnuWideEnum`,
-which have an access), enumerated bit-fields, or enumerated types inside
-function types), the gate
+not one-byte, bit-precise, 128-bit or incomplete ones, enumerated
+bit-fields, or enumerated types inside function types), the gate
 refuses any declaration of a linked symbol, used or not, whose type
 reaches a structure or union with a member it does not admit (`Driver.CLinkCheck.enumUnitsOK`,
 one walk of each unit's table; `enumOK` names the symbol at fault; the

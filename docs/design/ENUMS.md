@@ -387,7 +387,10 @@ These pin both checks after the lowering has erased the distinction.
   definition.
 - Deferred to E3b, not E5: GNU enumerators outside `int` (`constantsHaveEnumType`
   without a fixed underlying type, #844 item 5) are admitted in E3b, after E3-ii (rulings 6, 7), with
-  GCC 14's typing (section 11, ruling 2).
+  GCC 14's typing (section 11, ruling 2). Done: E3b drops `Slice.gnuWideEnum`
+  from `enumSliceKind?`, after a probe found the pinned frontend's types
+  equal to GCC 14.2's (`SemTestsEnumAbiFrontend.frontend_enum_wide`,
+  tests/gcc14/enum-wide-typing.c).
 
 ## 4. `Typed` and `Slice`
 

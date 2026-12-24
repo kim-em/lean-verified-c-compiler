@@ -2271,7 +2271,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "d76b94e42530181d048a5bd69dfa074e5a388e9ea290e2fe65a08c5094caa1c9",
+  "digest": "305db3d437eaddeac97448179fedb919f7aaa745fcc2447f1f231c829c546df8",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2703,7 +2703,15 @@
    "gcc -fPIE -c \"$lu/enum-return-env.c\" -o \"$tx/enum-return-env.o\"",
    "if gcc -std=c17 -w \"$lu/enum-return.c\" \"$lu/enum-return-env.c\" -o \"$tx/enum-return-gcc\" && got=$(\"$tx/enum-return-gcc\") && [ \"$got\" = 42 ]; then",
    "pass \"link check: GCC's build of enum-return.c with enum-return-env.c prints 42\"",
-   "pass \"link check: enum-return.c's call out with an enumerated result is refused at line 12 (slice.type)\""
+   "pass \"link check: enum-return.c's call out with an enumerated result is refused at line 12 (slice.type)\"",
+   "#     differently (docs/design/ENUMS.md E3b: GCC 14's typing of a GNU",
+   "# (docs/design/ENUMS.md E3b): a call between them passes and returns one,",
+   "else fail \"link check: GCC's build of enum-wide-a.c with enum-wide-b.c\"; fi",
+   "else fail \"link check: enum-wide-a.c with enum-wide-b.c: $(head -3 \"$tx/enum-wide.err\")\"; fi",
+   "if gcc -w \"$lu/enum-wide-a.c\" \"$lu/enum-wide-b.c\" -o \"$tx/enum-wide-gcc\" && got=$(\"$tx/enum-wide-gcc\") && [ \"$got\" = \"1099511627777 2199023255552\" ]; then",
+   "pass \"link check: GCC's build of enum-wide-a.c with enum-wide-b.c prints 1099511627777 2199023255552\"",
+   "pass \"link check: enum-wide-a.c with enum-wide-b.c links and prints 1099511627777 2199023255552\"",
+   "# 6.7.2.2p2; docs/design/ENUMS.md E3b) is the one diagnostic allowed."
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -2834,7 +2842,8 @@
    "lake_bg env -C \"$lk/pkg\" -u LEAN_CC -u LEAN_AR -u LAKE_OVERRIDE_LEAN -u LEAN_SYSROOT -u LEAN -u LEAN_PATH \\\n-u LEAN_SRC_PATH -u LEAN_GITHASH LAKE_ARTIFACT_CACHE=false elan run \"$lake_tc\" \"$@\"; }",
    "if fp -pie scc $c1 $c2 -fvcc-require-image-check \"$shd/fa-init.c\" -o \"$shd/fa-pie\" --time-report=\"$shd/time.jsonl\" 2>\"$shd/err\" \\\n&& LC_ALL=C readelf -h \"$shd/fa-pie\" 2>&1 | has \"Type: *DYN\" \\\n&& python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p[\"pass\"] == \"check-image\" for p in r[\"passes\"])' \"$shd/time.jsonl\" 2>/dev/null \\\n&& \"$shd/fa-pie\"; then",
    "if gcc -Wl,-z,now \"$o/lean.o\" \"${env[@]}\" -o \"$o/now\" 2>\"$o/now.err\" \\\n&& \"$cc\" --check-image=\"$o/now\" --c-unit=\"$f\" --foreign=ext_klen:1 2>>\"$o/now.err\"; then",
-   "if \"$cc\" -fPIE -pie \"$lu/enum-return.c\" \"$tx/enum-return-env.o\" -o \"$tx/enum-return\" 2>\"$tx/enum-return.err\"; then"
+   "if \"$cc\" -fPIE -pie \"$lu/enum-return.c\" \"$tx/enum-return-env.o\" -o \"$tx/enum-return\" 2>\"$tx/enum-return.err\"; then",
+   "if \"$cc\" -fPIE -pie \"$lu/enum-wide-a.c\" \"$lu/enum-wide-b.c\" -o \"$tx/enum-wide\" 2>\"$tx/enum-wide.err\" \\\n&& got=$(\"$tx/enum-wide\") && [ \"$got\" = \"1099511627777 2199023255552\" ]; then"
   ],
   "target:opt-timer": [
    "timer_refuses \"not an option opt-timer takes\" -fno-plt \"$fx/b.c\"",
