@@ -334,11 +334,17 @@ theorem ret_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : Obj
     (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
     (hlr : LcRes (.ret v K a' stk' m'))
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') : MatchedAt EM ps us fl vo E log (.ret v k a stk m) l t' := by
+  have htm : a'.tmps = [] := by
+    cases hms with
+    | ret hA => exact hA.tmps
+    | retMem _ hA _ _ _ _ _ _ hw => cases hw
   cases h with
-  | retInternal _ => exact retInternal_step hU hV hAN hres hms hinv hlr
+  | retInternal _ => rw [htm, List.append_nil]; exact retInternal_step hU hV hAN hres hms hinv hlr
   | retIndetUB hv => exact retIndetUB_step hms hv
-  | retOut hn hr hx hrs hsn => exact retOut_step hU hV hAN hR hms hinv hn hr hx hrs hsn
-  | retOutRefused hn hr hx hno => exact retOutRefused_step hU hV hAN hR hms hinv hn hr hx hno
+  | retOut hn hr hx hrs hsn =>
+    rw [htm, List.append_nil] at hx; exact retOut_step hU hV hAN hR hms hinv hn hr hx hrs hsn
+  | retOutRefused hn hr hx hno =>
+    rw [htm, List.append_nil] at hx hno; exact retOutRefused_step hU hV hAN hR hms hinv hn hr hx hno
   | retOutUB hn hno => exact retOutUB_step hR hms hinv hn hno
 
 end VerifiedCC.Proof.Lower

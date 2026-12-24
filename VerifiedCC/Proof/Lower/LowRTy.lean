@@ -90,6 +90,14 @@ theorem flt?_sliceAt {es : Array EnumInfo} {vo : Bool} {q : QualType} {k : Float
     have hk := flt?_ty h
     obtain ⟨t, qs, w, rfl, ⟨_, -, (rfl | ⟨_, rfl, -⟩), -⟩ | ⟨_, _, rfl, -⟩⟩ := sliceAt_shape hs <;> cases hk
 
+/-- A type returned in memory is a structure or union. -/
+theorem retInMem_comp' {T : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType}
+    (h : C.retInMem T cs es t = true) : ∃ k, t = .composite k := by
+  cases t <;> simp [C.retInMem] at h ⊢
+
+theorem flt?_comp {q : QualType} {k : Nat} (h : q.ty = .composite k) : Slice.QualType.flt? q = none := by
+  obtain ⟨t, qs, w⟩ := q; simp only [QualType.ty] at h; subst h; rfl
+
 /-- **The result type of a lowered expression** of `Typed` at the flag
 `vol` is the lowered type of its slice type at the flag (`ValOkAt`); a
 volatile access's (`vload`, `vassign`, ...) as its ordinary twin's. -/
