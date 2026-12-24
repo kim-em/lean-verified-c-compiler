@@ -2391,8 +2391,9 @@ assumes of the other code in the process:
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
   The slice admits volatile objects and accesses within the profile
   (docs/PROFILE.md, *Volatile*; `tests/intake/accept/volatile-objects.c`)
-  and refuses volatile members (`Slice.memberOk`) and atomic types and
-  operations (`slice.atomic`), so a compiled unit's modelled storage has
+  and refuses volatile members (`Slice.memberOk`), atomic types
+  (`slice.type`, and `profile.atomics` before them) and atomic operations
+  (`slice.atomic`), so a compiled unit's modelled storage has
   volatile bytes only in its admitted volatile objects, and no compiled
   atomic access hits one (`C.AtomicAcc.VolHit`).
 - **Memory.** Unlisted, the environment changes only the free stack and a

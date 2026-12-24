@@ -52,9 +52,10 @@ namespace VerifiedCC.C
 open LeanCFrontend LeanCFrontend.Ast
 
 /-- What an atomic operation did, for the concurrency milestone. The
-sequential semantics observes only the span it accessed: an access
-whose span hits a volatile bit (`AtomicAcc.VolHit`) is a volatile one,
-with its event (`Step.atomicVol`, `HitEv`). -/
+sequential semantics observes the span it accessed and, for a hit, the
+values: an access whose span hits a volatile bit (`AtomicAcc.VolHit`)
+is a volatile one, and the label's values read and written are its
+event's operands (`Step.atomicVol`, `HitEv`). -/
 inductive AtomicAcc where
   /-- An atomic access with `order` to the `size` bytes at `off` of the
   object `blk`: the value it read (none for a store) and the value it

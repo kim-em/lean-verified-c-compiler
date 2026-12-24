@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsAtomics
+import VerifiedCC.C.SemTestsVolBits
 
 /-!
 # Tests of the C semantics: atomic accesses that hit volatile bits (docs/design/ATOMICS.md, A5-1c)
@@ -19,6 +20,10 @@ plain `_Atomic int` lvalue, as through a cast pointer:
 * `hit_load`, `hit_load_not_silent`: a load is one volatile read event
   and has no silent step (`Step.atomic` excludes the hit);
 * `hit_store`: a store is one volatile write event;
+* `hit_exchange`: an exchange is one `volRMW` event;
+* `raw_bit_hit`, `raw_bit_load`: in `struct { unsigned f : 3; volatile
+  unsigned g : 3; }` only bits 3 to 5 are volatile, and a 4-byte access
+  hits, as no check of bit 0 alone would find;
 * `hit_fetch_add_max_steps`: `atomic_fetch_add` on `INT_MAX` wraps, one
   `volRMW` event with the old and the new value;
 * `hit_compound_max_no_step`, `hit_compound_max_ub`: `x += 1` on
@@ -124,6 +129,50 @@ theorem hit_store :
       (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl))
     hit4 (.store (base := 16) rfl (.known rfl rfl rfl) (.int rfl))⟩
 
+def xchH : RExpr :=
+  .op (.atomicExchange (lv aIntTy) vE .seqCst false) intTy [.loc (.blk 0 4 .whole) [], .val (.int 9) []]
+
+/-- **An atomic exchange of it is one read-modify-write event**
+(`HitEv.exchange`): 7 read, 9 written, at 20. -/
+theorem hit_exchange :
+    ∃ m', AtomicVolStep LV actA xchH (VM SemTestsVolatile.seven vaI2) (.volRMW 20 (.mk 32 7) (.mk 32 9))
+      (.val (.int 7) []) m' :=
+  ⟨_, .hitExchange (.exchange (c := .int 4 true) (al := 4) (f₁ := []) (f₂ := []) rfl (noConflict_nil_right _)
+    ⟨.ofLoad (.mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl SemTestsVolatile.decode7) (by simp),
+      .mk (SemTestsVolatile.resolve4 (Nat.le_refl _)) rfl (by writable_bytes) rfl⟩)
+    hit4 (.exchange rfl (.known rfl rfl rfl) (.int rfl) (.int rfl))⟩
+
+/-! ### A volatile bit above bit 0 -/
+
+/-- `struct B { unsigned f : 3; volatile unsigned g : 3; }`
+(`SemTestsVolBits.comps`, 1): of its bytes only bits 3 to 5 of byte 0,
+`g`'s, are volatile. -/
+def bTy : DeclTy :=
+  .declared { target := T, unit := 0, comps := SemTestsVolBits.comps, enums := #[], type := SemTestsVolBits.compT 1 }
+
+abbrev BM : Mem := SemTestsVolatile.mem 4 SemTestsVolatile.zeros bTy
+
+/-- **A 4-byte access of it hits** (`Mem.VolHitAt` asks any bit of the
+bytes, mask 255), though no byte's bit 0 is volatile: a check of bit 0
+alone (mask 1) finds nothing. -/
+theorem raw_bit_hit :
+    BM.VolHitAt 0 0 4 ∧ ¬ ∃ blk, BM.blocks 0 = some blk ∧ blk.VolBits 0 4 (fun _ => 1) := by
+  refine ⟨⟨_, rfl, Block.volBits_of_volAtB 0 3 (by decide) (by decide) (by decide) (by decide +kernel)⟩, ?_⟩
+  rintro ⟨_, hb, hv⟩
+  simp only [SemTestsVolatile.mem, ↓reduceIte, Option.some.injEq] at hb; subst hb
+  exact Block.not_volBits_of_noVolBitsB (by decide +kernel) hv
+
+theorem resolveB : BM.Resolve (.blk 0 0 .whole) 4 4 0 0 :=
+  .blk rfl rfl rfl (by simp [SemTestsVolatile.blk]) (SemTestsVolatile.aligned0 rfl rfl (by decide))
+
+/-- **So an atomic load of it through `_Atomic int` is one volatile read**
+of its 4 bytes, at 16. -/
+theorem raw_bit_load :
+    AtomicVolStep LV actA (.op (.atomicLoad (lv aIntTy) .seqCst false) intTy [.loc (.blk 0 0 .whole) []]) BM
+      (.vol false 16 (.mk 32 0)) (.val (.int 0) []) BM :=
+  .hitLoad (.load rfl rfl (.ofLoad (.mk resolveB rfl (.int (SemTestsVolatile.exposeInts _ [0, 0, 0, 0]) rfl)) (by simp)))
+    raw_bit_hit.1 (.load rfl (.known rfl rfl rfl) (.int rfl))
+
 /-! ### Read-modify-writes on `INT_MAX` -/
 
 /-- `INT_MAX` at bytes 4 to 8. -/
@@ -143,7 +192,8 @@ def rmwH (op : AtomicRMWOp) (old : Bool) (y : Int) : RExpr :=
   .op (.atomicRMW op (lv aIntTy) vE old .seqCst) intTy [.loc (.blk 0 4 .whole) [], .val (.int y) []]
 
 /-- **`atomic_fetch_add` on a volatile `INT_MAX` steps and wraps**
-(7.17.7.5p3: computed in `unsigned int`): one read-modify-write event,
+(7.17.7.5p3 gives signed types two's complement wrapping; the frontend
+lowers it to `unsigned int` arithmetic): one read-modify-write event,
 `INT_MAX` read and `INT_MIN` written (`HitEv.rmw`). -/
 theorem hit_fetch_add_max_steps :
     ∃ m', AtomicVolStep LV actA (rmwH fetchAddOp true 1) (VM maxC vaI2)

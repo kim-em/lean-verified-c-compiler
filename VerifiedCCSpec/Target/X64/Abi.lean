@@ -349,7 +349,9 @@ order (`xchg`: the instruction is an `xchg` with a memory operand):
   (`xchg`, `lock xadd`, a `lock`ed arithmetic or bitwise instruction,
   `lock cmpxchg`, which writes back the bytes read when the comparison
   fails, so a failed compare-exchange's event has the value read as both;
-  one lowered to a `cmpxchg` loop matches no one `volRMW`).
+  in one lowered to a `cmpxchg` loop, only the successful `lock cmpxchg`
+  can match the `volRMW`, the loop's other accesses being events of
+  their own; matching the whole loop is A7's, docs/design/ATOMICS.md).
   A separate load and store are two instructions, each with one access,
   and match no such event;
 * an access that performs no event and touches a volatile range ends

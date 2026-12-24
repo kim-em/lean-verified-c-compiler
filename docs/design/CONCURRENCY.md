@@ -2181,7 +2181,7 @@ and it is the same permitted fault (`Beh.fault`) for the whole process.
 
 The concurrent semantics' events are `TEvent := TId × Event`. The `Event` constructors keep their shape, with one addition, `Event.threadEnd ops`; the call events also gain the fields 6.2 uses to select a contract, the recorded site and the direct-call bit, kept in the pending-call state too, which C2e adds with the shared interface (section 9). A return's memory snapshot (main's `retOut`, #493) stays in the event, but the concurrency statements do not compare it until C6's concurrent snapshot relation (6.2). `EnvOp` gains `spawn`, `syncRel`, `syncAcq` and the atomic
 operations of 2.6. Calls between our units remain internal and have no
-event. Atomic accesses are not events (a unit's `volatile` atomic is refused, N1, and an access to a foreign `volatile` atomic object, whose bytes the source does not mark, makes no `Event.vol`; a helper call is a call event, distinct from the object access it makes; the sequential semantics' hit events, A5-1c, are on marked storage, which N1 keeps out of the concurrent fragment): they are internal steps, just as
+event. Atomic accesses are not events (a unit's `volatile` atomic is refused, N1, and an access to a foreign `volatile` atomic object, whose bytes the source does not mark, makes no `Event.vol`; a helper call is a call event, distinct from the object access it makes; the sequential semantics' hit events, A5-1c, are on marked storage, which N1 and 3.1's premises, which leave out an atomic action whose span is not exactly one C17 atomic object or whose access type the object's effective type does not permit (6.5p6–7), keep out of the concurrent fragment): they are internal steps, just as
 ordinary memory accesses are (5.1.2.3p6 lists `volatile` accesses, file
 output and interactive devices as the observable behaviour; atomic
 accesses are not on that list).
@@ -3239,9 +3239,11 @@ made: which bytes, read or written, atomic or not, and with which order.
 **Atomic accesses** come with their label. The sequential atomics PR
 (slug `atomics`, `VerifiedCCSpec/C/Atomic.lean`) gives every atomic
 operation and fence one step of a labelled relation,
-`AtomicStep X r m acc r' m'`, which `Step.atomic` (a silent step) and
-`Step.atomicUB` consume (`Step.atomicUB` without a label today; R12
-below). The label `acc : AtomicAcc` is one of:
+`AtomicStep X r m acc r' m'`, which `Step.atomic` (a silent step),
+`Step.atomicVol` (a hit, `AtomicVolStep.hitLoad` and the other `hit`
+rules, with `HitEv`'s event), `Step.atomicUB` and `Step.atomicHitUB` (a
+hit outcome with no event) consume (`Step.atomicUB` without a label
+today; R12 below). The label `acc : AtomicAcc` is one of:
 - `access o blk off size read written`: one indivisible access to the
   location `(blk, off, size)` with order `o`, with the value read
   (`some v` for a load, an RMW, an exchange and either outcome of a
@@ -3635,8 +3637,11 @@ choices:
   through a volatile lvalue (since A5-1c one through a non-volatile
   lvalue that hits a volatile bit makes one `Event.volRMW`,
   docs/design/ATOMICS.md). The concurrent fragment refuses every
-  `volatile` atomic (1.4, N1), so the concurrent machine has no rule
-  for `Step.atomicVol`.
+  `volatile` atomic (1.4, N1), and 3.1's premises leave out a hit's
+  access through another type (its span not exactly one C17 atomic
+  object, or its type one the object's effective type does not permit,
+  6.5p6–7), so the concurrent machine has no rule for
+  `Step.atomicVol`.
 
 One requirement is new:
 - **R12. Undefined behaviour of an atomic operation is checked against
@@ -5518,7 +5523,7 @@ base. Arrows show what each depends on.
 | **C0** | this note | review | — |
 | **C1** | `docs/PROFILE.md`: the x86 atomics mapping with the store-side barrier; cross-thread TLS and automatic access; `consume` as `acquire`; 2.2's allocator choices (`realloc(p, 0)`, `realloc(NULL, n)`, zero-size requests and the failure paths' `errno`) | docs | C0 |
 | (merged) | sequential atomics (#165, `e53fc60b7`: `AtomicStep` and its labels, 4.1–4.2); TLS (#156, `0f69aad87`: `TlsMap`, `resolveIn`, `mainTls`, 4.3); "atomics" and "tls" below name these merged slices | yes | — |
-| **C2** | removed by the 2026-12-17 narrowing ruling (before A5-1c gave the sequential semantics' hits on marked storage their events, 2026-12-24; the concurrent fragment still refuses them, N1): N1 refuses a unit's `volatile` atomics, and an inline atomic on a foreign `volatile` object has no source volatile event (6.2), so no volatile `xchg` write needs matching | | |
+| **C2** | removed by the 2026-12-17 narrowing ruling (before A5-1c gave the sequential semantics' hits on marked storage their events, 2026-12-24; the concurrent fragment still keeps them out, by N1 and 3.1's exact-atomic-object and effective-type premises): N1 refuses a unit's `volatile` atomics, and an inline atomic on a foreign `volatile` object has no source volatile event (6.2), so no volatile `xchg` write needs matching | | |
 | **C2e** | the shared concurrent event interface: `TId`, `TEvent`, `Event.threadEnd`, and the `EnvOp` additions (`spawn`, `syncRel`, `syncAcq`, `Key`, `drain`, `threadResult`, `aload`, `tlsPriv`, `threadReserve` and `threadCancel` (with `spawn` naming the reservation it consumes), `exitEnter`, `mallocBlock`, `astore` (with a `locked` flag for a store the target performs as a locked instruction), `armw`, the copy-register forms `aloadR`, `astoreR` and `armwR` and the return `retReg`, `objAcc`, `acas` (with its outcome, and its desired input either an address or by-value bytes), `acasFail`, `afence`, `readRep`, `writeRep` with addresses and lengths only and the copy registers, `tlsShare`, origins), and the call events' recorded site and direct-call bit, kept in the pending-call state too (2.5), with no semantics, so that C4 and C5 use one definition (6.2) | yes | C1 |
 | **C3** | the access journal in `Mem` for ordinary accesses (4.1), including the direct byte accesses of `Red.memcpy`, with the check that no use of block contents escapes it | yes | atomics, coordinator's approval |
 | **C4a** | first, the TLS map in `Act` and `Red.globalVar` through `resolveIn` (4.3); then `C/Conc/`: threads, `spawn`, `threadEnd`, per-thread TLS, clocks, race detection with origins and the acquire-joined checking clock, histories, all load/store/RMW rules (3.2–3.5), the journal subtraction for atomic steps (4.1); `docs/C-SEMANTICS.md` section | yes | C2e, C3, tls |

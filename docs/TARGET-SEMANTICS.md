@@ -1617,10 +1617,11 @@ accs` event is matched to a block of the source's events, in order:
   written `new`'s, all determined (`rmw`): the one event of a volatile
   atomic exchange, read-modify-write or compare-exchange where x86-64
   makes it in one locked instruction (`xchg`, `lock xadd`, a `lock`ed
-  arithmetic or bitwise instruction, `lock cmpxchg`); one lowered to a
+  arithmetic or bitwise instruction, `lock cmpxchg`); in one lowered to a
   `cmpxchg` loop (an atomic `x *= 3`, a bitwise fetch whose old value is
-  used) matches no one `volRMW`, and its simulation is A7's
-  (docs/design/ATOMICS.md). A failed
+  used), only the successful `lock cmpxchg` can match the `volRMW`, the
+  loop's load and failed attempts being accesses of their own, and
+  matching the whole loop is A7's (docs/design/ATOMICS.md). A failed
   compare-exchange's event has the value read as both, as `lock
   cmpxchg` writes the bytes it read back into its destination when the
   comparison fails (Intel SDM, `CMPXCHG`: "the destination operand is

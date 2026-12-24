@@ -2048,6 +2048,31 @@ theorem not_accsMatch_rmw_none :
   | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
   | rmw _ _ _ _ _ h₁ _ => cases h₁
 
+/-- The read and the write must be of one address: a read at 0x3000 and
+a write at 0x3004 are no `volRMW` ... -/
+theorem not_accsMatch_rmw_addr :
+    ¬ AccsMatch X false [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3004 4 (some [8, 0, 0, 0])]
+      [.volRMW 0x3000 (.mk 32 7) (.mk 32 8)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... of one width: a 4-byte read and a 2-byte write are none ... -/
+theorem not_accsMatch_rmw_width :
+    ¬ AccsMatch X false [.read 0x3000 4 (some [7, 0, 0, 0]), .write 0x3000 2 (some [8, 0])]
+      [.volRMW 0x3000 (.mk 32 7) (.mk 32 8)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
+/-- ... and the read first: a write then a read is none. -/
+theorem not_accsMatch_rmw_order :
+    ¬ AccsMatch X false [.write 0x3000 4 (some [8, 0, 0, 0]), .read 0x3000 4 (some [7, 0, 0, 0])]
+      [.volRMW 0x3000 (.mk 32 7) (.mk 32 8)] := by
+  intro h
+  cases h with
+  | skip ht _ => exact ht ⟨_, List.mem_singleton_self _, by decide, by decide, by decide, by decide⟩
+
 /-- The same tagless pair also matches two plain events (`v += 1` of a
 non-atomic volatile object), by the existing `vol` rule: which one the
 pair matches is the source trace's (`accsMatch_rmw` for one `volRMW`). -/

@@ -1770,7 +1770,10 @@ compare-exchange's `*expected` read (and write) is ordinary. A load,
 store or exchange is through a non-volatile lvalue (one through a
 volatile lvalue is `AtomicVolStep.load`, `store` or `exchange`). An
 outcome whose values have no ABI value (an indeterminate value, a
-pointer to a dead object) has no event: `Step.atomicHitUB`. -/
+pointer to a dead object) has no event: `Step.atomicHitUB`. Nor has one
+whose object cannot be given an address (`Mem.Reveal` finds none): that
+is restriction 1 (b), as for `Step.volUB` (docs/C-SEMANTICS.md,
+*Restrictions of the supported domain*, 1). -/
 inductive HitEv (a : Act) : RExpr → AtomicAcc → Mem → Event → Mem → Prop
   | load {obj o ty kids o' b off sz v m₁ base m₂ m₃ av} : obj.ty.quals.volatile = false →
       m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic v m₃ av →
@@ -2408,13 +2411,16 @@ inductive Step : State → Option Event → State → Prop
   /-- An atomic operation through a non-volatile lvalue with an outcome
   (`AtomicStep`, also once more addresses are revealed, as for
   `atomicUB`) whose access hits a volatile bit (`AtomicAcc.VolHit`) and
-  that has no event (`HitEv`: a value read or written has no ABI value),
+  that has no event (`HitEv`: a value read or written has no ABI value,
+  or the object no address, restriction 1 (b) as for `Step.volUB`),
   whether or not another outcome has one (a compare-exchange's success
   and its failure, or two picks of the bytes it reads), as
   `AtomicUBSome.casFailBack` judges each branch: undefined, as C17 has
-  the access (6.7.3p7 (N1570's p6)), the hit's event being more defined
-  than C17 (`AtomicVolStep.hitLoad` and the others). Not while a read-modify-write is in
-  progress. -/
+  an access to an object defined `volatile` through a non-volatile
+  lvalue (one whose qualifier a pointer cast removed; 6.7.3p7 (N1570's
+  p6)), the hit's event being more defined than C17
+  (`AtomicVolStep.hitLoad` and the others). Not while a
+  read-modify-write is in progress. -/
   | atomicHitUB {e r r' e' c k a stk m m₁ acc r'' m'} : Plug e r r' e' → AtomicRedex L.target (L.enums a.unit) r →
       ¬ AtomicVolRedex r → Mem.RevealMore m m₁ → AtomicStep ⟨L, a⟩ r m₁ acc r'' m' → acc.VolHit m₁ →
       (¬ ∃ ev m'', HitEv L a r acc m' ev m'') → e.rmwOpen = false →

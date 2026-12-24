@@ -94,7 +94,7 @@ instruction only for a dead result and refuses the rest.
 | A5-1c-ii | `Lc` and `Cfg`: `aload`, `astore` and `armw` on a volatile bit (`¬ NoVolHit`) make the event (a separate `AtomVolInstrStep`, `Reveal` and `VolVal` as `vload`/`vstore`), no longer undefined | no | the existing atomic lemmas' cases |
 | A5-1c-iii | `Flat` and `Mx`: each frame records its slots' volatile ranges, and an atomic `Mx` form touching `FlatLayout.volB` or them makes the event (as `vexec`); emission matches `mov`, `xchg`, `lock xadd`, `lock op` through `AccsMatch.vol`, `xchg` and `rmw` | no | the bridge's atomic cases, both directions (a hit is the `Mx` check, `NoVolHit` its negation); the emission simulation |
 | A5-2 | `Typed`'s `atom` flag: the typing of A5-1's nodes, `Typed.check` kept at `atom := false` | `Typed.lean` | the `atom := false` instances unchanged |
-| A5-3 | `NodeOK` and `GR` admit A5-1's nodes (an lvalue object, a value operand); progress through `Step.atomic` and `Step.atomicUB` (`PlugRet`, sequenced like a call), and preservation | no | progress and preservation at `atom := true` |
+| A5-3 | `NodeOK` and `GR` admit A5-1's nodes (an lvalue object, a value operand); progress through `Step.atomic`, `Step.atomicVol` (a hit) and `Step.atomicUB`, and `Step.atomicHitUB` for a hit outcome with no event (`PlugRet`, sequenced like a call), and preservation | no | progress and preservation at `atom := true` |
 | A5-4 | the runtime match, heads, decomposition and catch-up of the atomic nodes, from `AtomSim`; totality at `atom := true`; section 5's pins made real; the lowered-code checks (`IOkAt`) once A4 lands; possibly two PRs | no | `Lower.correct` at `atom := true`, with section 5's obligations |
 | A6 | the intake's admission of A5's subset, with 1.4's refusals (conversions between `T *` and `_Atomic T *` stay refused: 6.2.5p27 lets the representations differ); the driver profile (`frontendProfile` without `.atomics`); the exit tests, as subsets of the frontend's `atomic_ops.c` within A5's forms (its compare-exchange, buffer-form, aggregate and `atomic_flag` cases wait for A7, A8 and C17-PROFILE.md's PRs; `threads_tls.c` for milestone 10); the tracker's `refcount` demo rewritten to A5's value forms (GCC's `atomic_load` and `atomic_init` macros expand to buffer forms, A8) | `Slice.lean`, `Typed.check` at `atom := true` (`Typed.lean`), the driver | the intake tests |
 | A7 | compare-exchange, and the `cmpxchg`-loop read-modify-writes | `Slice.lean` | the loop's simulation (one source step, at the successful `cmpxchg`) |
@@ -229,7 +229,11 @@ The obligations beyond them:
   (`AtomicAcc.VolHit`, A5-1c-i), and the lowered `aload`, `astore` and
   `armw` make the same event there (A5-1c-ii), so A5-4's simulation
   splits on the hit, the raw `Block.VolBits` of the accessed bytes on
-  both sides, and needs no designation invariant. Order: A5-1c-i and
+  both sides, and needs no designation invariant. The event's operands
+  must agree too: the address, the revealed base plus the offset on both
+  sides, and the values read and written, as ABI values (`VolAbi` in C,
+  `VolVal` in `Lc`), from the same bytes; an outcome with no event is
+  `Step.atomicHitUB` in C and undefined in `Lc` alike. Order: A5-1c-i and
   A5-1c-ii before A5-4, A5-1c-iii (`Flat` and `Mx`, with each frame's
   volatile slot ranges) before A6.
 - **Enumerated atomic objects** (A5-4's prerequisite): `Typed.atomTyOf`

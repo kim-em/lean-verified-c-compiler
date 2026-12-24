@@ -4898,8 +4898,8 @@ step they reorder. The tests are in `C/SemTestsEvalOrder.lean` and
   read-modify-write is in progress (`RExpr.rmwOpen`, a premise of
   `Step.atomic` and `Step.atomicVol`; `atomic_rmw_blocked`,
   `atomic_vol_rmw_blocked`; and of their undefined cases,
-  `Step.atomicUB`, `Step.atomicVolUB`, `Step.atomicUBSome`;
-  `atomic_ub_rmw_blocked`, `atomic_vol_ub_rmw_blocked`,
+  `Step.atomicUB`, `Step.atomicVolUB`, `Step.atomicHitUB`,
+  `Step.atomicUBSome`; `atomic_ub_rmw_blocked`, `atomic_vol_ub_rmw_blocked`,
   `atomic_ub_some_rmw_blocked`), while an assignment's pending store may
   straddle it, `(x = 1) + atomic_load(&a)` making the store after the
   load (`atomic_straddle`). Builtins that act as callees
@@ -9614,7 +9614,8 @@ revealed, and the value as an ABI value), recorded as `Step.vol` records
 its events (`atomic_vol_load`, `step_atomicVol`), and `Step.atomic`
 excludes it, so it has no step without the event
 (`atomic_vol_not_silent`, `atomic_vol_store_not_silent`); with no step it is
-undefined (`Step.atomicVolUB`, `step_atomicVolUB`). A volatile atomic
+undefined (`Step.atomicVolUB`, `step_atomicVolUB`; a hit's outcome with
+no event is `Step.atomicHitUB`, *Hits*). A volatile atomic
 exchange is one step too, with one event that carries the value read and
 the value written (`Event.volRMW`, `AtomicVolStep.exchange`): the
 operation is one indivisible access (7.17.7.3), so no other event can
@@ -9656,7 +9657,8 @@ and `Step.atomic` excludes it, so it has no silent step. The trigger is the
 bytes of the access, as the block's marks record them: some bit of a
 byte the access reads or writes is a bit of an object defined
 `volatile` (`Block.VolBits`, at every bit of each byte; `VolatileAt`: a
-bit is volatile when every leaf covering it is), whatever the lvalue
+bit is volatile when at least one leaf covers it and every leaf covering
+it is volatile), whatever the lvalue
 designates. So a byte of `union { volatile int v; _Atomic int a; }` is no
 volatile bit (`a` covers it too) and `u.a = 1` is a plain atomic store,
 and an access that reaches one volatile byte among others, through a
@@ -9681,11 +9683,15 @@ undefined (`Step.atomicUB`: `x += 1` on an `_Atomic int` holding
 (`AtomicUBSome.pickedRMW` and its siblings quantify over `AtomicStep`).
 A hit whose outcome has no event (a value read or written with no ABI
 value: an indeterminate one, a dangling pointer) is undefined, as C17
-has the access (6.7.3p7, N1570's p6), whether or not another outcome has
+has the operators' access (6.7.3p7, N1570's p6; the generic functions'
+is a volatile access in C17, below), whether or not another outcome has
 one (`Step.atomicHitUB`, judged per outcome as `AtomicUBSome.casFailBack`
 judges a branch: a weak compare-exchange storing an indeterminate
 `desired` is undefined though its spurious failure has its event,
-`weak_cas_undef_ub`; `hit_store_undef_ub`). The generic functions take
+`weak_cas_undef_ub`; `hit_store_undef_ub`). So is one whose object
+cannot be given an address for its event (`Mem.Reveal` finds none):
+restriction 1 (b), as for `Step.volUB` (*Restrictions of the supported
+domain*, 1). The generic functions take
 the object as a `volatile A *` (7.17.7), so C17 makes
 `atomic_load((_Atomic int *)(void *)&v)` for `volatile _Atomic int v` a
 volatile access; the operators on an `_Atomic` lvalue, `*(_Atomic int
@@ -9702,7 +9708,8 @@ id="c17-8"></a>*More defined than C17 (6.7.3p7, N1570's p6): forbids*
 treating an atomic access through a non-volatile `_Atomic` lvalue of
 bytes of an object defined `volatile` (as the block marks record them)
 as unreachable (the semantics gives it one volatile atomic access with
-its event).
+its event, where the outcome is defined and its values have ABI values;
+otherwise it is undefined, `Step.atomicHitUB`).
 
 **Outside, and why.** Atomic structures, unions, enumerations and
 complex types, and `long double` on the baseline target (no chunk); objects that are not lock-free and
@@ -14862,7 +14869,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Integers](#c17-137) | 6.5.7p4 | taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer) |
 | [Builtins](#c17-6) | 6.7.3p6 | discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`) |
 | [Builtins](#c17-7) | 7.1.4p1, 7.24.1p2 | using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4) |
-| [Atomics](#c17-8) | 6.7.3p7 (N1570's p6) | treating an atomic access through a non-volatile `_Atomic` lvalue of bytes of an object defined `volatile`, as the block marks record them (`*(_Atomic int *)(void *)&v`), as unreachable; the semantics gives it one volatile atomic access with its event (`AtomicAcc.VolHit`) |
+| [Atomics](#c17-8) | 6.7.3p7 (N1570's p6) | treating an atomic access through a non-volatile `_Atomic` lvalue of bytes of an object defined `volatile`, as the block marks record them (`*(_Atomic int *)(void *)&v`), as unreachable; the semantics gives it one volatile atomic access with its event (`AtomicAcc.VolHit`) where the outcome is defined and its values have ABI values, and is otherwise undefined (`Step.atomicHitUB`) |
 | [Structures and unions](#c17-9) | 6.2.6.1p6, p7 | a store wider than the member that changes the padding next to it, or the bytes of a union beyond the stored member, when a character read can observe them |
 | [Structures and unions](#c17-10) | 6.7.9p9, 6.7.9p10, 6.2.6.1p6 | emitting other values for those bytes, or folding a character read of one (byte 1 of a static `struct { char tag; int value; } s = { 1, 2 };`, explicitly initialised, say; an implicitly initialised one already has zero padding under 6.7.9p10) to a value other than zero |
 | [Structures and unions](#c17-11) | 6.7.9p10, p23, 6.2.4p6 | leaving out the zero write to an explicitly initialised member when an initialiser can observe it, and, after PR 3, assuming on a re-entry a value other than zero for a byte C17 still leaves indeterminate that the prefill zeroes |
@@ -19598,8 +19605,8 @@ refusal.
   `VolAggParams` for these parameters (out of the domain, not undefined),
   or a size and binding for atomic aggregates. *Less defined than C17 (7.17, 6.2.5p27): kept out by* `slice.type` for atomic aggregate parameters and results (the signature guards of `tests/lean/IntakeTests.lean`, `_Atomic(struct S)` as a parameter of a definition and of a called declaration, and as a result; the called declaration's and the result's are checked by the signature check's own message, by role), and by `profile.atomics` before any of them reaches the slice (the same `_Atomic` refusal; tests/intake/reject/atomic-struct.c, an object).
 * **Unlabelled atomic undefined behaviour (owed to milestone 10).**
-  `Step.atomicUB`, `Step.atomicVolUB` and `Step.atomicUBSome` step to
-  `.wrong` with no label: they do not record which access of the
+  `Step.atomicUB`, `Step.atomicVolUB`, `Step.atomicHitUB` and
+  `Step.atomicUBSome` step to `.wrong` with no label: they do not record which access of the
   operation is undefined, nor whether it is undefined from the access
   itself (dead, out of bounds, misaligned, read-only, a forbidden order)
   or from the value read (an indeterminate value, an arithmetic result,

@@ -913,7 +913,9 @@ The trusted guarantee is in `AccsMatch`:
 - **Missing or reordered accesses:** every source `vol` event (static,
   automatic, or `*(volatile T*)&x` on a plain `x`, which the C semantics keeps
   volatile as GCC does, decision 50) must be matched in order by a target
-  access with the same kind, address and bytes.
+  access with the same kind, address and bytes, and every source `volRMW`
+  event by one instruction's read and then write of one span, at its
+  address, with its old and new bytes (`AccsMatch.rmw`).
 - **Extra accesses:** a target access that matches no source event must not
   touch a static volatile range (`volRanges`, from the source and the
   link); one that does ends its block with `C.Event.forbidden`
