@@ -701,13 +701,13 @@ rule*), apart from the character read below:
   * an `asm` read-write register operand (`AsmArgs.outRW`, `Mem.Load`):
     `asm` is GNU's, with no C17 rule for the operand's read, and its
     indeterminate value has no ABI value (restriction 2);
-  * the atomic accesses of an `_Atomic` character object and a
-    compare-exchange's read of `*expected` (`Mem.ALoad`, `Mem.ARmw`,
-    `Mem.ACasFail`: the layer the concurrency milestone replaces; an
+  * a compare-exchange's read of `*expected` (`Mem.Load`: an
     indeterminate byte read so stays indeterminate, less defined than
     C17 where the type has no non-value representation, and kept out by
-    the driver's `profile.atomics` and by `slice.atomic`, the
-    `*expected` case being #504's, *Atomics*);
+    the driver's `profile.atomics` and by `slice.atomic`, #504's,
+    *Atomics*). The atomic accesses of the object itself (`Mem.ALoad`,
+    `Mem.ARmw`, `Mem.ACasFail`) are `Mem.LoadV` reads and pick as the
+    ordinary ones do;
   * `va_arg`'s reads (`Red.vaArgReg`, `Red.vaArgOvf`, `Red.vaArgSse`,
     `Red.vaArgSseOvf`, `Mem.Load`): of the
     `va_list` structure, whose fields are wider than a byte, and of an
@@ -9203,10 +9203,11 @@ compare-exchange is a read and a write in one step with nothing between
 them, so it is indivisible (7.17.7.5p2, 7.17.7.3p2, 7.17.7.4p3,
 6.5.16.2p3). Each rule reaches the bytes through `Mem.ALoad`,
 `Mem.AStore`, `Mem.ARmw` and `Mem.ACasFail`, which carry the order and
-are the ordinary `Mem.Load` and `Mem.Store` here (so the value read is
-decoded from the memory the step is given, with the same rules for
-dead, out-of-bounds, misaligned, read-only and indeterminate cases as
-any access: `load_dead_ub`, `store_readonly_ub`). Each `AtomicStep` is
+are the ordinary read and store, `Mem.LoadV` and `Mem.Store`, here (so the
+value read is decoded from the memory the step is given, with the same
+rules for dead, out-of-bounds, misaligned, read-only and indeterminate
+cases as any access, an indeterminate byte picked as an ordinary read
+picks it: `load_dead_ub`, `store_readonly_ub`). Each `AtomicStep` is
 labelled (`AtomicAcc`) with the order (`consume` labelled `acquire`, as
 GCC implements it, for the fences too, which 7.17.4.1p2 makes the same;
 `labelOrder`), the object's bytes and the values read and written, and
@@ -9215,6 +9216,24 @@ writes (`casFail`), the ordinary accesses that are part of the
 operation; `Step.atomic` drops the label. The concurrency milestone is
 to refine `Step.atomic` into an interaction with the memory model, and
 the wrappers into the memory model's operations, from this label.
+
+**Picked reads.** Since an atomic read picks an indeterminate byte as an
+ordinary read does, an operation that computes with the value read is
+judged over every pick, as `RedUB.picked` judges the ordinary operators
+(C17 3.19.3: the value is unspecified, the implementation's choice, not
+the program's): an atomic operation on a non-volatile object with no step
+once the bytes its read reads are picked, after any reveal
+(`AtomicPick`: at the object's chunk, a compare-exchange's `casChunk`,
+when that chunk picks), is undefined (`AtomicUBSome.pickedRMW`,
+`pickedLoad`, `pickedExchange`, `pickedCas`, through `Step.atomicUBSome`).
+This adds undefined behaviour only where C17 already has it for the value
+picked: a signed overflow of an atomic compound assignment, `x += 1` on
+an uninitialised `_Atomic int` for the pick `INT_MAX` (6.5p5,
+6.5.16.2p3), or pointer arithmetic out of the object (6.5.6p8). The
+fetch functions and the GNU fetch builtins compute in the unsigned type
+and wrap (7.17.7.5p3), so `atomic_fetch_add` and `atomic_fetch_sub` on
+such an object have a step for every pick and are not undefined by it; a
+load and an exchange have a step for every pick too.
 
 **Memory orders.** An order has no effect with one thread: it only
 constrains what other threads may observe (5.1.2.4, 7.17.3). An order

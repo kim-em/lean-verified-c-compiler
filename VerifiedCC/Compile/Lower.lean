@@ -373,18 +373,19 @@ def initI {t : Sty} (T : Target) (es : Array EnumInfo) (a : Expr .ptr) (v : Expr
 
 /-- The access of an atomic operation on an object designated through an
 lvalue of type `q` that the lowering makes: its IR type `t`, its
-alignment `al` and whether it is of a pointer to a function (`fn`,
-`Instr.aload`'s flag), for an object that is not volatile (a volatile
+alignment `al` and how it is read (`readKind`, `Instr.aload`'s kind: an
+object whose chunk picks is read as `char`, one of a pointer to a
+function as `fnPtr`, a `_Bool` as `plain`), for an object that is not volatile (a volatile
 atomic access is outside the lowering, docs/design/ATOMICS.md, 1.4's
 N1), lock-free on the target (`C.atomicAccessOf`: C has no atomic
 operation on another, the frontend calls `libatomic`), of an integer or
 pointer type (`styOf?` of its non-atomic type; a floating atomic access
 is outside the lowering). -/
-def atomAcc (T : Target) (es : Array EnumInfo) (q : QualType) (floats : Bool := false) : Option (Sty × Nat × Bool) :=
+def atomAcc (T : Target) (es : Array EnumInfo) (q : QualType) (floats : Bool := false) : Option (Sty × Nat × LoadKind) :=
   if q.quals.volatile then none else
   match C.atomicAccessOf T es q, styOf? T q.ty.nonAtomic floats with
-  | some (_, al), some (.int w s) => some (.int w s, al, false)
-  | some (_, al), some .ptr => some (.ptr, al, readKind T es q == .fnPtr)
+  | some (_, al), some (.int w s) => some (.int w s, al, readKind T es q)
+  | some (_, al), some .ptr => some (.ptr, al, readKind T es q)
   | _, _ => none
 
 /-- The locked read-modify-write of a compound assignment's or fetch's
@@ -1070,11 +1071,11 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .atomicLoad obj o false, fl => do
     -- `C.AtomicStep.load`: `aload` at the object's alignment.
     match atomAcc X.T X.P.enums obj.ty fl with
-    | some (t, al, fn) =>
+    | some (t, al, k) =>
       if o.isLoadOrder then do
         let a ← lvalue X obj fl
         let x ← fresh t
-        emitI (.aload x a al o fn)
+        emitI (.aload x a al o k)
         pure (some ⟨t, .temp x⟩)
       else fail s!"an atomic load with memory_order_{o.name}, which a load does not allow"
     | none => fail "an atomic access outside the lowering's scalar types"
@@ -1093,11 +1094,11 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
   | .atomicExchange obj val o false, fl => do
     -- `C.AtomicStep.exchange`: `armw xchg`, whose result is the old value.
     match atomAcc X.T X.P.enums obj.ty fl with
-    | some (t, al, fn) => do
+    | some (t, al, k) => do
       let a ← lvalue X obj fl
       let v ← asTy t (← needVal (← rvalue X val fl))
       let x ← fresh t
-      emitI (.armw .xchg x a v al o fn)
+      emitI (.armw .xchg x a v al o k)
       pure (some ⟨t, .temp x⟩)
     | none => fail "an atomic access outside the lowering's scalar types"
   | .atomicRMW (.arith op k ct _ _ false) obj val old o, fl => do
@@ -1113,7 +1114,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- `__atomic_add_fetch`), is computed again from the old one as C
     -- computes it, as for `compoundAssign`.
     match atomAcc X.T X.P.enums obj.ty fl, armwOf op, styOf? X.T ct.ty fl with
-    | some (.int w s, al, _), some rop, some (.int wc sc) =>
+    | some (.int w s, al, ka), some rop, some (.int wc sc) =>
       if isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) then fail "an atomic read-modify-write of a _Bool" else
       -- The computation type is at least as wide as the object's (the
       -- integer promotions, or the fetch builtins' unsigned type), which
@@ -1127,7 +1128,7 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
         let y ← fresh (.int w s)
         emitI (.set y (.conv ev))
         let x ← fresh (.int w s)
-        emitI (.armw rop x a (.temp y) al o false)
+        emitI (.armw rop x a (.temp y) al o ka)
         if old then pure (some ⟨.int w s, .temp x⟩) else do
           let u ← convFresh tc ⟨.int w s, .temp x⟩
           let z ← setFresh (← arithExpr op u vr)

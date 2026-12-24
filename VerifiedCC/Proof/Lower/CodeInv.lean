@@ -1334,7 +1334,7 @@ theorem inv_astore {obj val o ty c l} (ihl : LInvAt X fl obj) (ihr : RInvAt X fl
       obtain ⟨rfl, rfl⟩ := run_pure k₄
       refine ⟨_, (heml.trans hemr).trans (Em.push ho₄), ?_⟩
       rw [hn₄]
-      exact .astore (fn := fn) hll hacc ho hlr
+      exact .astore (lk := fn) hll hacc ho hlr
     · exact (run_fail h).elim
   · exact (run_fail h).elim
 

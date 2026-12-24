@@ -219,9 +219,9 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | ptrDiff _ _ hO => exact sameObj hO
   | ptrAddDyn => exact commitAdd _ _ _
   | ptrDiffDyn _ _ _ hO => exact sameObj hO
-  | aload _ hL => exact load hL
+  | aload _ hL => exact loadAt hL
   | astore _ _ hS => exact store hS
-  | armw _ _ hL _ hS => exact (load hL).trans (store hS)
+  | armw _ _ hL _ hS => exact (loadAt hL).trans (store hS)
   | afence => exact refl _
   | vaStart => exact (commit _ _ _).trans ((setAt _ _ _ _).trans (ofEq rfl rfl))
   | vaEnd => exact (commit _ _ _).trans (ofEq rfl rfl)

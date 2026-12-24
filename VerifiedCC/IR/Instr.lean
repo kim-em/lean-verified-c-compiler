@@ -21,7 +21,7 @@ access at its alignment), `ptrAdd` to `Mem.PtrAdd`, `ptrCmp` to
 `intToPtr` to `Mem.IntToPtr` (TS 6010), `ptrAddDyn` and `ptrDiffDyn`
 to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `vaStart` and `vaEnd` to
 `Red.vaStart` and `Red.vaEnd`, `vaArg` to `Red.vaArgReg`, `vaArgOvf`, `vaArgSse` and
-`vaArgSseOvf`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read at `aChunk`, C's chunk of the object), `ptrTruth` to `truth`, `copy` to
+`vaArgSseOvf`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read as `LoadAt` reads, at C's chunk of the object), `ptrTruth` to `truth`, `copy` to
 `Red.memcpy`, `call` to
 `CallStep` (internal or external, decided by the callee's block, as in
 the C semantics, so that linking makes calls internal without changing
@@ -149,20 +149,23 @@ inductive Instr where
   -- object access is indivisible, and the memory order chooses the
   -- instructions (docs/design/CONCURRENCY.md 7.1); with one thread the
   -- order changes nothing (`C.Mem.ALoad`, `C.Mem.AStore`, `C.Mem.ARmw`).
-  /-- `x := *p`, an atomic load at alignment `align` (`C.AtomicStep.load`);
-  `fn` for an object of a pointer-to-function type, whose bytes are read
-  at C's chunk of one (`C.Chunk.fnPtr`, as `LoadKind.fnPtr` reads them),
+  /-- `x := *p`, an atomic load at alignment `align` (`C.AtomicStep.load`),
+  read as `kind` says, as for `load` (`LoadKind`, `IR.LoadAt`): `char`
+  for an object whose chunk picks (`C.Mem.LoadV`, as `C.Mem.ALoad`
+  reads), `fnPtr` for one of a pointer-to-function type (`C.Chunk.fnPtr`,
   which the IR type `ptr` alone does not tell apart from a pointer to an
-  object. -/
-  | aload {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (order : LeanCFrontend.Ast.MemOrder) (fn : Bool)
+  object), `plain` for a `_Bool` (`C.Mem.Load`; its chunk does not pick,
+  and the IR type, `.int .b8 false`, alone does not tell it apart from an
+  `unsigned char`'s, which does). -/
+  | aload {t : Sty} (x : Temp t) (p : Expr .ptr) (align : Nat) (order : LeanCFrontend.Ast.MemOrder) (kind : LoadKind)
   /-- `*p := v`, an atomic store (`C.AtomicStep.store`). -/
   | astore {t : Sty} (p : Expr .ptr) (v : Expr t) (align : Nat) (order : LeanCFrontend.Ast.MemOrder)
   /-- `x := *p; *p := op(x, v)` in one indivisible access, yielding the
   old value (`C.AtomicStep.exchange`, and `C.AtomicStep.rmw` for the
-  operations whose new value the lowering reconstructs from it); `fn`
+  operations whose new value the lowering reconstructs from it); `kind`
   as for `aload`, for the read of the old value. -/
   | armw {t : Sty} (op : ARmwOp) (x : Temp t) (p : Expr .ptr) (v : Expr t) (align : Nat)
-      (order : LeanCFrontend.Ast.MemOrder) (fn : Bool)
+      (order : LeanCFrontend.Ast.MemOrder) (kind : LoadKind)
   /-- `atomic_thread_fence(order)` (C17 7.17.4.1; `C.AtomicStep.fence`). -/
   | afence (order : LeanCFrontend.Ast.MemOrder)
   -- Varargs-defs PR 1b: the `va_list` operations `va_start` and `va_end`.
@@ -181,7 +184,7 @@ inductive Instr where
   structure that `ap` elaborates to and `T` of one eightbyte: of the SSE
   class when `t` is floating, else of the INTEGER class (`C.vaClass`).
   The value is read at C's chunk of `T` (`Cfg.aChunk fn t`: `fn` for a
-  pointer to a function type, as for `aload`), from the register save
+  pointer to a function type, as `LoadKind.fnPtr` reads one), from the register save
   area or the overflow area, and the structure's cursor moves past it. -/
   | vaArg {t : Sty} (x : Temp t) (p : Expr .ptr) (fn : Bool)
   deriving Repr

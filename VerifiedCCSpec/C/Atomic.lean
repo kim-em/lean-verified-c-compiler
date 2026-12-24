@@ -116,15 +116,18 @@ def labelOrder : MemOrder → MemOrder
 /-! ### The atomic memory operations
 
 Every atomic rule reaches the object's bytes through these, which carry
-the order. With one thread they are the ordinary load and store
-(`Mem.Load`, `Mem.Store`): the value read is decoded from the bytes of the
-memory the step is given. The concurrency milestone gives them their
-meaning in the memory model. -/
+the order. With one thread they are the ordinary read and store
+(`Mem.LoadV`, `Mem.Store`): the value read is decoded from the bytes of
+the memory the step is given, and an indeterminate byte of an object that
+is not `register`-like is picked as an ordinary read picks it
+(`Mem.LoadChar.pick`, `Mem.LoadV.wide`: C17 3.19.3, 6.2.6.1p3–5, and
+7.17.2.1p2, an atomic object read as its non-atomic type's value). The
+concurrency milestone gives them their meaning in the memory model. -/
 
 /-- An atomic load with order `o`. -/
 def Mem.ALoad (_o : MemOrder) (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (b : BlockId) (off : Nat) (m' : Mem)
     (v : Val) : Prop :=
-  m.Load c al p b off m' v
+  m.LoadV c al p b off m' v
 
 /-- An atomic store with order `o`. -/
 def Mem.AStore (_o : MemOrder) (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : Val) (b : BlockId) (off : Nat)
@@ -136,12 +139,12 @@ def Mem.AStore (_o : MemOrder) (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (v : V
 value was computed, writes `z`. -/
 def Mem.ARmw (_o : MemOrder) (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (b : BlockId) (off : Nat) (m₁ : Mem)
     (x : Val) (m₂ : Mem) (z : Val) (m₃ : Mem) : Prop :=
-  m.Load c al p b off m₁ x ∧ m₂.Store c al p z b off m₃
+  m.LoadV c al p b off m₁ x ∧ m₂.Store c al p z b off m₃
 
 /-- The atomic read of a failed compare-exchange, with its failure order. -/
 def Mem.ACasFail (_o : MemOrder) (m : Mem) (c : Chunk) (al : Nat) (p : Ptr) (b : BlockId) (off : Nat) (m' : Mem)
     (v : Val) : Prop :=
-  m.Load c al p b off m' v
+  m.LoadV c al p b off m' v
 
 /-- The `n` bytes at `off` of the object `b` may be modified (C11
 6.7.3p6: no bit of them `const`, `Block.WritableBytes`). -/
@@ -269,9 +272,12 @@ makes the volatile event); a redex of `AtomicRedex` with no step is
 undefined (`Step.atomicUB`, `Step.atomicVolUB`). -/
 inductive AtomicStep (X : Ctx) : RExpr → Mem → AtomicAcc → RExpr → Mem → Prop
   /-- An atomic load (7.17.7.2, 6.3.2.1p2): the object's value, as an
-  ordinary load reads it (`Mem.Load`: undefined for a dead, out-of-bounds
-  or misaligned object or empty provenance); an indeterminate value is
-  copied. Undefined with order `release` or `acq_rel` (7.17.7.2p2). -/
+  ordinary read reads it (`Mem.LoadV`: undefined for a dead, out-of-bounds
+  or misaligned object or empty provenance); an indeterminate byte of an
+  object that is not `register`-like is picked as an ordinary read picks
+  it, at a chunk that picks (`Chunk.picks`: an integer's other than
+  `_Bool`'s, a pointer's, a floating one's), and otherwise read as
+  indeterminate. Undefined with order `release` or `acq_rel` (7.17.7.2p2). -/
   | load {obj o ty p fp m c al b off m' v} : o.isLoadOrder = true →
       atomicAccessOf X.L.target (X.L.enums X.act.unit) obj.ty = some (c, al) → Mem.ALoad o m c al p b off m' v →
       AtomicStep X (.op (.atomicLoad obj o false) ty [.loc p fp]) m (.access (labelOrder o) b off c.size (some v) none)
@@ -387,13 +393,26 @@ def AtomicVolRedex : RExpr → Prop
 
 /-- An atomic operation of the semantics with its operands evaluated. If
 it has no `AtomicStep` (in the memory, or once more addresses are
-revealed), it is undefined (`Step.atomicUB`). -/
+revealed), it is undefined (`Step.atomicUB`); so is one with no step
+once the bytes it reads are picked (`AtomicPick`, `AtomicUBSome.pickedRMW`). -/
 def AtomicRedex (T : Target) (es : Array EnumInfo) : RExpr → Prop
   | .op n _ kids => (∀ k ∈ kids, k.done.isSome) ∧ AtomicNodeIn T es n
   | _ => False
 
+/-- The bytes an atomic operation on the object of type `t` designated by
+`p` reads, picked: more addresses of `m` revealed (`Mem.RevealMore`, into
+`m₀`), and the bytes of the object where the operation's read would take
+place there, at its chunk (the object's, `atomicAccessNV`; for a
+compare-exchange, `cas`, its `casChunk`), picked (`Mem.PickAt`, into `m₁`)
+if that chunk picks (`Chunk.picks`), as `RevealPick` and `RedReadsPick`
+have it for an ordinary read (`AtomicUBSome.pickedRMW`). -/
+def AtomicPick (X : Ctx) (t : QualType) (cas : Bool) (p : Ptr) (m m₁ : Mem) : Prop :=
+  ∃ c al m₀ b off xs, atomicAccessNV X.L.target (X.L.enums X.act.unit) t = some (c, al) ∧
+    (if cas then casChunk c else c).picks = true ∧ c.size = xs.length ∧ Mem.RevealMore m m₀ ∧
+    m₀.Resolve (m₀.norm p) c.size al b off ∧ Mem.PickAt m₀ b off xs m₁
+
 /-- An atomic operation that may be undefined
-(`Step.atomicUBSome`, as `RedUB` for `Step.exprUBSome`). There are three
+(`Step.atomicUBSome`, as `RedUB` for `Step.exprUBSome`). There are four
 cases. The first is a floating read-modify-write, not under `FENV_ACCESS ON`, where, after a successful nonvolatile load and
 forward conversion of the old value, with conflict-free operands, a result
 `FltArith` permits does not convert back to the object's type (a truncated value out of range, or a NaN or
@@ -404,7 +423,9 @@ the operation is stuck, not undefined. The second is a compare-exchange
 with a failure branch whose write-back is undefined, or with write-back
 and a success branch whose copy is. The third is a compare-exchange whose
 `*expected` is an object defined `volatile`, accessed through a
-non-volatile lvalue. -/
+non-volatile lvalue. The fourth is an operation with no step once the
+bytes it reads are picked (`AtomicPick`), one rule for each operation
+that reads its object. -/
 inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
   | farithBack {o k ct tc fc obj val old ord ty p y f₁ f₂ m c al b off m₁ x m₂ a f z} :
       FltCompoundInSlice X.L.target (X.L.enums X.act.unit) o k obj.ty.ty.nonAtomic ct.ty tc fc →
@@ -448,6 +469,29 @@ inductive AtomicUBSome (X : Ctx) : RExpr → Mem → Prop
       atomicAccessNV X.L.target (X.L.enums X.act.unit) obj.ty = some (c, al) → ex.ty.quals.volatile = false →
       accessOf X.L.target (X.L.enums X.act.unit) ex.ty = some (c, al') → m.Resolve (m.norm pe) c.size al' be oe → m.blocks be = some blk →
       VolTouch X (some ex) blk oe c.size (fun _ => 255) →
+      AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
+  /-- An atomic operation on a non-volatile object that has no step once
+  the bytes its read reads are picked (`AtomicPick`: the indeterminate
+  bytes of an object that is not `register`-like, as `Mem.LoadV` picks
+  them), in some placement, is undefined, as `RedUB.picked` has it for
+  the ordinary operations: the bytes are the implementation's choice, so
+  an operation that reads them and computes with them must be defined for
+  every pick (C17 3.19.3). `x += 1` on an uninitialised `_Atomic int`
+  overflows for the pick `INT_MAX` (6.5p5, 6.5.16.2p3); the fetch
+  builtins compute in the unsigned type and wrap (7.17.7.5p3), so no
+  pick makes their arithmetic undefined. -/
+  | pickedRMW {op obj val old o ty p y f₁ f₂ m m₁} : AtomicPick X obj.ty false p m m₁ →
+      (¬ ∃ acc r' m', AtomicStep X (.op (.atomicRMW op obj val old o) ty [.loc p f₁, .val y f₂]) m₁ acc r' m') →
+      AtomicUBSome X (.op (.atomicRMW op obj val old o) ty [.loc p f₁, .val y f₂]) m
+  | pickedLoad {obj o ty p fp m m₁} : AtomicPick X obj.ty false p m m₁ →
+      (¬ ∃ acc r' m', AtomicStep X (.op (.atomicLoad obj o false) ty [.loc p fp]) m₁ acc r' m') →
+      AtomicUBSome X (.op (.atomicLoad obj o false) ty [.loc p fp]) m
+  | pickedExchange {obj val o ty p v f₁ f₂ m m₁} : AtomicPick X obj.ty false p m m₁ →
+      (¬ ∃ acc r' m', AtomicStep X (.op (.atomicExchange obj val o false) ty [.loc p f₁, .val v f₂]) m₁ acc r' m') →
+      AtomicUBSome X (.op (.atomicExchange obj val o false) ty [.loc p f₁, .val v f₂]) m
+  | pickedCas {obj ex des weak so fo wb ty p pe d f₁ f₂ f₃ m m₁} : AtomicPick X obj.ty true p m m₁ →
+      (¬ ∃ acc r' m', AtomicStep X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty
+        [.loc p f₁, .loc pe f₂, .val d f₃]) m₁ acc r' m') →
       AtomicUBSome X (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty [.loc p f₁, .loc pe f₂, .val d f₃]) m
 
 end VerifiedCC.C

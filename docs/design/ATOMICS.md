@@ -15,8 +15,11 @@ of C7b). This note does not restate them.
 
 - **Sequential first.** Every theorem of this slice is the sequential
   one: an atomic operation is one silent step (`Step.atomic`), its order
-  changes nothing (`Mem.ALoad`, `Mem.AStore`, `Mem.ARmw` are `Mem.Load`
-  and `Mem.Store`).
+  changes nothing (`Mem.ALoad`, `Mem.AStore`, `Mem.ARmw` are the
+  ordinary read and store, `Mem.LoadV` and `Mem.Store`: an indeterminate
+  byte is picked as an ordinary read picks it, and an operation with no
+  step for some pick is undefined, `AtomicUBSome.pickedRMW` and the
+  others, PR A5-1b).
 - **The concurrent mapping anyway.** The lowering emits CONCURRENCY.md
   7.1's instructions (the asm library's `X86Asm.Atomic` building blocks:
   `xchg` for a `seq_cst` store and for an exchange, `lock xadd` for a
@@ -36,9 +39,9 @@ of C7b). This note does not restate them.
 
 | instruction | C rule | x86-64 (7.1) |
 |---|---|---|
-| `aload x p al o fn` | `AtomicStep.load`, read at C's chunk: `Chunk.fnPtr` for a pointer to a function (`fn`, `aChunk`), else the IR type's | `mov` |
+| `aload x p al o k` | `AtomicStep.load`, read as an ordinary `load` of kind `k` reads (`LoadAt`; the lowering's `readKind`): `char` (`Mem.LoadV`, picking) for an object whose chunk picks, `fnPtr` (`Chunk.fnPtr`) for a pointer to a function, `plain` (`Mem.Load`) for a `_Bool`, whose chunk does not pick | `mov` |
 | `astore p v al o` | `AtomicStep.store` | `mov`, or `xchg` for `seq_cst` |
-| `armw op x p v al o fn` | `AtomicStep.exchange` (`op = xchg`; the old value read as `aload` reads it), `AtomicStep.rmw` (`add`, `sub`, `and`, `or`, `xor`) | `xchg`; `lock xadd` (negated operand for `sub`); `lock and`/`or`/`xor` with the result unused, else the `cmpxchg` loop |
+| `armw op x p v al o k` | `AtomicStep.exchange` (`op = xchg`; the old value read as `aload` reads it), `AtomicStep.rmw` (`add`, `sub`, `and`, `or`, `xor`) | `xchg`; `lock xadd` (negated operand for `sub`); `lock and`/`or`/`xor` with the result unused, else the `cmpxchg` loop |
 | `afence o` | `AtomicStep.fence` (`atomic_thread_fence`) | nothing, or `mfence` for `seq_cst` |
 
 `AtomicStep.signalFence` (`atomic_signal_fence`) has no form: A5 lowers
