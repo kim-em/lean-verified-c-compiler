@@ -421,6 +421,15 @@ inductive Step : State → Option Event → State → Prop
   (`exposeRefused`). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
       ¬ Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m i → Step (.stmt (.instr i) k a stk m) none .wrong
+  /-- A `va_arg` with no step once some addresses not yet revealed are
+  fixed (`Mem.RevealMore`) is undefined, as the C semantics' `RedUB.placed`
+  makes it: reading `gp_offset` (or `fp_offset`, or a pointer member that is
+  not one pointer's fragments) from a pointer's bytes reveals its block, and
+  the placement is the implementation's choice, so the read must be defined
+  for every placement, not for some. -/
+  | vaArgPlacedUB {i k a stk m m₁} : i.isVaArg = true → Mem.RevealMore m m₁ →
+      (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m₁ ρ' m') →
+      Step (.stmt (.instr i) k a stk m) none .wrong
   /-- A failed exposure (`Cfg.ExposeFails`) refuses: a fault, never
   undefined behaviour. The operand is a valid range of a live object
   (any one, not only a returned object), but `Mem.ExposeFrags` has no

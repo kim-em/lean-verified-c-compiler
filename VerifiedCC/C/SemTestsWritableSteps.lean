@@ -242,7 +242,7 @@ theorem va_arg_ovf_const_gp :
     (.inl ⟨rfl, (ok_compatible _)⟩) (apW_blk0 _ _ _)
     ⟨rfl, fun j k h1 hj _ hc => not_constAt_v (i := 2) (s := 8) (mb := vaOvf) rfl rfl rfl rfl rfl rfl
       (by intro c h; cases h) (by intro e l h; cases h) (by decide +kernel) (by simpa [vaOvf] using h1)
-      (by simpa [vaOvf] using hj) (BitVec.lt_of_getLsbD ‹_›) rfl hc.2⟩ rfl (by va_shape)
+      (by simpa [vaOvf] using hj) (BitVec.lt_of_getLsbD ‹_›) rfl hc.2⟩ rfl (by va_shape) (.inBlock rfl (by decide))
 
 /-- The subobjects of `struct WB`: itself, its members, and `v`'s. -/
 theorem sub_wb {n p o t q} (h : Sub .empty OWB n p o t q) :

@@ -114,6 +114,12 @@ theorem Reveal.ext {m m' : Mem} {b a} (h : Reveal m b m' a) : Reveal (m.withExt 
   | known h1 h2 h3 => exact .known h1 h2 h3
   | fresh h1 h2 h3 h4 => exact .fresh h1 h2 h3 h4
 
+theorem _root_.VerifiedCC.C.VaOvfNext.ext {m m' : Mem} {b o np} (h : VaOvfNext m b o m' np) :
+    VaOvfNext (m.withExt d) b o (m'.withExt d) np := by
+  cases h with
+  | inBlock h1 h2 => exact .inBlock h1 h2
+  | past h1 h2 h3 => exact .past h1 h2 (h3.ext d)
+
 theorem Expose.ext {m m' : Mem} {b a} (h : Expose m b m' a) : Expose (m.withExt d) b (m'.withExt d) a := by
   cases h with
   | mk h1 h2 => exact .mk (h1.ext d) h2
@@ -134,6 +140,12 @@ theorem RevealDead.ext {m m' : Mem} {p} (h : RevealDead m p m') : RevealDead (m.
   | fresh h1 h2 h3 h4 => exact .fresh h1 h2 h3 h4
   | none h1 => exact .none h1
   | other h1 => exact .other h1
+
+theorem RevealMore.ext {m m' : Mem} (h : RevealMore m m') : RevealMore (m.withExt d) (m'.withExt d) := by
+  induction h with
+  | refl => exact .refl
+  | step h1 _ ih => exact .step (h1.ext d) ih
+  | dead h1 _ ih => exact .dead (h1.ext d) ih
 
 theorem ExposeFrags.ext {m m' : Mem} {bs} (h : ExposeFrags m bs m') : ExposeFrags (m.withExt d) bs (m'.withExt d) := by
   induction h with

@@ -215,6 +215,8 @@ import VerifiedCC.IR.Instr.Sem
 import VerifiedCC.IR.VaEntry
 import VerifiedCC.IR.Lc.Sem
 import VerifiedCC.IR.Lc.SemTests
+import VerifiedCC.IR.Lc.SemTestsVa
+import VerifiedCC.IR.Lc.SemTestsVaPlaced
 import VerifiedCC.IR.Lc.SemTestsEnvMem
 import VerifiedCC.IR.Lc.SemTestsHandoff
 import VerifiedCC.IR.Lc.SemTestsExpose
@@ -372,6 +374,9 @@ import VerifiedCC.Proof.Select.Terms
 import VerifiedCC.Proof.Select.Vol
 import VerifiedCC.Proof.Select.Correct
 import VerifiedCC.Bridge.Instr
+import VerifiedCC.Bridge.VaArg
+import VerifiedCC.Bridge.VaArgBack
+import VerifiedCC.Bridge.VaArgSim
 import VerifiedCC.Bridge.State
 import VerifiedCC.IR.Cfg.Lts
 import VerifiedCC.Proof.Linearise.Static
@@ -413,6 +418,7 @@ import VerifiedCC.Proof.Lower.CodeRun
 import VerifiedCC.Proof.Lower.CodeInv
 import VerifiedCC.Proof.Lower.CodeStmt
 import VerifiedCC.Proof.Lower.CodeFunc
+import VerifiedCC.Proof.Lower.EntryMark
 import VerifiedCC.Proof.Lower.IntFits
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.MatchSeqEq
@@ -577,6 +583,7 @@ import VerifiedCC.C.SemTestsCompLitBF
 import VerifiedCC.C.SemTestsCompLitFrontend
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.SemTestsVarargsFrontend
+import VerifiedCC.C.VaArgBadHarmless
 import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsVolCopyFrontend

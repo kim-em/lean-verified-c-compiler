@@ -103,6 +103,7 @@ theorem callStep_refine {gs log a dst f sig args body term stk m l s}
 theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠ .wrong) : Step R' gs E log s l s' := by
   cases hs with
   | op h1 h2 h3 => exact .op h1 h2 (h.exec _ _ _ _ _ _ h3)
+  | vaArgPlacedUB => exact absurd rfl hw
   | exposeRefused hf =>
     obtain ⟨pp, b, off, sub, blk, hp, hr⟩ := hf
     exact .exposeRefused ⟨pp, b, off, sub, blk, h.eval _ _ _ _ hp, hr⟩
