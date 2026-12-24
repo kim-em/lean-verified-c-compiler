@@ -11,8 +11,9 @@ import VerifiedCC.Proof.Lower.DesigMem
 A call to the environment whose result is a structure of more than 16
 bytes, on x86-64 (`retInMem`), passes the address of a temporary of the
 caller's as the first argument (`CallStep.externalMem`); the pending
-frame's activation keeps it (`Act.outDest`); the response gives the
-address back in INTEGER bits (`RetShape`), and `Step.extRet` reads the
+frame's activation keeps it (`Act.outDest`); the response is INTEGER
+bits (`RetShape`; that they are the address is the environment's
+premise, psABI §3.2.3, which the semantics does not check), and `Step.extRet` reads the
 result from the temporary (`ExtRetVal`) and resumes with `Act.outDest`
 cleared; the temporary, still among the full expression's temporaries
 and in the caller's base, lives until the end of the full expression
@@ -70,9 +71,10 @@ unit 0's table; its temporary is shared and not exposed.
   block frees it, once (`break_keeps`).
 * **The temporary is shared, not exposed** (PR C2-ext;
   `call_out_mem_unexposed`): an integer equal to its address converts
-  to a pointer with no provenance (`no_cand`, `cast_addr_only`), so in
-  `p = (g(), (unsigned char *)a)` the test `!p` is 0, also after the
-  temporary is freed (`not_p_zero`); a pointer a callback receives with
+  to a pointer with no provenance (`no_cand`, `cast_addr_only`), and
+  such a pointer is true, also in the memory after the temporary is
+  freed (`not_p_zero`, which evaluates `truth` of `.addr 4096` there:
+  the step that makes `!p` 0 in `p = (g(), (unsigned char *)a)`); a pointer a callback receives with
   that address has none either (`callback_ptr_addr_only`). The
   environment reads and writes it after the return
   (`env_rw_after_return`), and not after the end of the full expression
@@ -575,9 +577,11 @@ theorem cast_addr_only (p : Ptr) (h : Mem.IntToPtr mT 4096 p) : p = .addr 4096 :
   | one hc _ => exact absurd hc (no_cand _ _ _ _)
   | two _ hc _ _ _ => exact absurd hc (no_cand _ _ _ _)
 
-/-- **So `!p` is 0, also after the full expression has ended**: such a
-pointer is true whatever the temporary's state (`Mem.ptrTruth`), here in
-the memory after `Step.tmpsEnd` freed it (`ret_then_end`). -/
+/-- **Such a pointer is true, also after the full expression has
+ended**: the truth value of `.addr 4096` in the memory after
+`Step.tmpsEnd` freed the temporary (`ret_then_end`) is `true`, the
+value `!p` negates to 0. The test evaluates `truth` on the pointer
+directly, not the `!` redex. -/
 theorem not_p_zero : truth (mT.popView.freeAll [1]) (.ptr (.addr 4096)) = some true := rfl
 
 /-- **A pointer the environment passes with that address has no

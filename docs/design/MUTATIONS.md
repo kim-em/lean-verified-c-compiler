@@ -6715,8 +6715,9 @@ with their tests kept (adapted to the new premises).
 The rules mutated here are `C.CallStep.external`,
 `C.CallStep.externalMem` and `C.CallStep.placeMemRefused`, `C.RetShape`, `C.ExtRetVal`, `C.Step.extRet`,
 `C.Step.extRetNoreturnUB`, `C.EnvViolation`, `C.EnvRespOK` and
-`C.SigCovered`; see their definitions. The fourteen mutations below (a fifteenth, `q5-extretval-nofree`, was removed by PR C2-ext, below) are
-not yet run (the weekly hosted run takes them); each changes a rule one
+`C.SigCovered`; see their definitions. The fourteen mutations below (a fifteenth, `q5-extretval-nofree`, was removed by PR C2-ext, below) have
+not yet had a hosted run (the weekly hosted run takes them; local runs
+are recorded under PR C2-ext, below); each changes a rule one
 assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` or
 `VerifiedCC/C/SemTestsHandoff.lean` is meant to reject. The trackers'
 `ExtCallAt.mem` has none: `TrackerTheorems/` is outside the mutations'
@@ -6792,7 +6793,7 @@ predates PR C2-ext and is passed to the test infrastructure.
 | `q5-c2e-extretval-free` | C/Step | ExtRetVal: the return frees the temporary before the end of the full expression | C/SemTestsCallOutMem `extRetVal_keeps` | not measured |
 | `q5-c2e-extmem-tmp` | C/Step | CallStep.externalMem: the temporary not among the full expression's temporaries | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
 | `q5-c2e-extmem-base` | C/Step | CallStep.externalMem: the temporary not in the caller's base | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
-| `q5-c2e-extmem-exposed` | C/Step | CallStep.externalMem: the buffer is exposed, so an integer equal to its address gets its provenance | C/SemTestsCallOutMem `call_out_mem_unexposed` | not measured |
+| `q5-c2e-extmem-exposed` | C/Step | CallStep.externalMem: the buffer is exposed, so it becomes a candidate for an integer-to-pointer conversion | C/SemTestsCallOutMem `call_out_mem_unexposed` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 

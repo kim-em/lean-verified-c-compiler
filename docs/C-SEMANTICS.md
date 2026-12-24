@@ -3291,9 +3291,12 @@ destination's padding through a character type is defined. Indeterminate member 
   environment whose result `retInMem` puts in memory passes the address
   of a buffer for the result, storage of the caller's
   (`CallStep.externalMem`). This buffer is the ABI's, not a C object:
-  C17 6.2.4p8 gives a call's structure or union value an object, with
-  temporary lifetime, only when the type has an array member, and then
-  it need not be at a unique address and modifying it is undefined. The
+  C17 6.2.4p8 gives a non-lvalue expression of structure or union type
+  an object, with temporary lifetime, only when the type has an array
+  member, at any depth of nesting (`struct S { struct T { long a[3]; }
+  t; }` qualifies through `t.a`), and that object need not be at a
+  unique address and modifying it is undefined. That object is the
+  value's, not the ABI storage the caller provides before the call. The
   model gives every such buffer the lifetime 6.2.4p8 gives that object.
   The call records it among the full expression's temporaries
   (`ExprCont.addTmp`) and in the caller's activation (`Cont.addBase`);
@@ -3316,18 +3319,31 @@ destination's padding through a character type is defined. Indeterminate member 
   conversion of an integer to a pointer (`Mem.IntToPtr`, `Mem.Cand`),
   no pointer decoded from bytes and no pointer from the environment
   (`OfAbi`) gets its provenance, before the return or after it. So no
-  C rule reaches it: the caller gets the result as a value (`.agg`), and
-  an integer equal to its address converts to a pointer with no
-  provenance, as it would once the buffer is freed. A pointer the
-  environment passes with that address (a callback's argument or
-  result destination) has none either. The longer lifetime changes no C
-  outcome, except that the buffer's addresses stay in use: placing a
-  later object of the same full expression can fail where it could
-  reuse them before, a refusal (`CallStep.placeMemRefused`, *Restrictions*,
-  restriction 1) or the bounded-placement imprecision of
+  C access reaches it: the caller gets the result as a value (`.agg`).
+  An integer equal to its address converts to a pointer without the
+  buffer's provenance: with no other candidate, to one with no
+  provenance (`.addr`), as it would once the buffer is freed; at the
+  buffer's base an adjacent exposed object can supply its one-past
+  pointer, which designates no byte (C17 6.5.6p8) and so cannot be a
+  callback's result destination. A pointer the environment passes with
+  that address (a callback's argument or result destination) is
+  decoded the same way.
+
+  The longer lifetime changes no outcome of a direct C access, but it
+  has other effects. The buffer's addresses stay in use until it is
+  freed, so an address observation of the same full expression cannot
+  see them reused: where the environment stores the hidden address in
+  `saved`, `(g(&saved), (uintptr_t)__builtin_alloca(1) == saved)` could
+  be true before and is false now. Placing a later object of the same
+  full expression can fail where it could reuse them before: a refusal
+  (`CallStep.placeMemRefused`, *Restrictions*, restriction 1), the
+  undefined behaviour restriction 1(b) gives an access that needs an
+  address none fits (`Step.volUB`, `Step.initVolUB` for a fresh
+  `volatile` object), or the bounded-placement imprecision of
   [c17-129](#c17-129). The environment can read and write the buffer
   through its shared storage (`Mem.SharedAt`, `Mem.EnvOps`) until it is
-  freed (docs/TRUST.md).
+  freed, and a later call's contract sees it in its views, so its
+  precondition's verdict can depend on it (docs/TRUST.md).
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).

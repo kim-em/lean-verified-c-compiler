@@ -2071,18 +2071,40 @@ assumes of the other code in the process:
     a GNU statement expression abandons the full expression, the buffer
     stays allocated and shared until the calling function returns.
   - **What the premise lets the environment do with it.** Until then,
-    the environment may read and write the buffer with its operations
-    (`Mem.EnvOps`), as any shared storage of the units: in a later call
-    out, in a callback, or in an `asm` block run before the buffer is
-    freed. A later call out's contract judges its precondition on the
-    shared view prepared for that call, which includes the buffer, and
-    its responses on the current view; a callback is judged by the
-    pending call's contract; an `asm` block by its own contract, on
-    `Mem.envView`. After the buffer is freed, an access to it is a
-    violation of the premise, as for any dead block. Before PR C2-ext
-    the buffer was freed at the return, and any later access was a
-    violation. A view recorded while the buffer was live (a handoff
-    snapshot) keeps showing it.
+    the environment may read and write the buffer's bytes with its
+    operations (`Mem.EnvOps`), as any live shared storage of the units,
+    in a later call out or in a callback. Raw byte access does not make
+    the buffer an object: a callback given its address as the
+    callback's own result destination finds no object there, so that
+    call in fails `C.InArgs.mem` and is the environment's violation
+    (`C.EnvViolation`). An `asm` block may access the buffer only with a
+    `"memory"` clobber, as shared storage (`Mem.AsmAccess`); no memory
+    operand designates it, since no lvalue does.
+  - **What the contracts see.** A later call out's precondition is
+    judged on the shared view prepared for that call, after its
+    arguments are shared, which includes the buffer. Its responses are
+    judged on the current shared view: for an ordinary return or an
+    `envStep`, the memory before the response's operations; for a
+    callback, the memory after them. Beside it they see `Mem.lastView`,
+    the view when control last passed to the environment during the
+    call. A callback is judged by the pending call's contract in the same
+    way. An `asm` block's precondition sees `Mem.envView`, which keeps
+    dead blocks' records; its responses are judged on no memory, only on
+    the projected history, what the block received, what has happened
+    during it and the response. A call's handoff view is popped at its
+    return, and a callback's return can replace the enclosing call's;
+    the projected history (`Mem.histView`) keeps each past return's
+    snapshot restricted to the addresses that return shared. So a view
+    recorded while the buffer was live can show it after it is freed,
+    for as long as that view is kept.
+  - **After it is freed.** An environment access is judged by the blocks
+    live at the time of the operation: at the buffer's former addresses
+    it is a violation of the premise, unless another live shared block
+    has since been placed there, which it then reaches. While the buffer
+    is live, an environment allocation (`Mem.EnvOps.alloc`) that would
+    overlap it is not admissible, even where others still fit. Before PR
+    C2-ext the buffer was freed at the return, and every later access at
+    its addresses was judged in the same way.
   - The relation is unchanged (`Abi.AbiMatch`). The environment cannot
     free the buffer (`Mem.EnvOps.free` frees only its own blocks). The
     premise also has what the semantics does not check: the callee

@@ -24967,7 +24967,7 @@ MUTATIONS += [
                  "(∃ m' blk, Mem.LoadAgg m n al p b off m' bs ∧ m'.blocks b = some blk ∧ m₂ = m'.free b blk) ∧\n      v = .agg bs\n")],
          test=(C_TESTS_CALLOUT, "extRetVal_keeps")),
     dict(id="q5-c2e-extmem-exposed",
-         what="CallStep.externalMem: the temporary is exposed, so an integer equal to its address converts to a pointer into it, a pointer that dies with it",
+         what="CallStep.externalMem: the temporary is exposed, so it becomes a candidate for an integer-to-pointer conversion",
          file=C_STEP,
          hunks=[("((m₄.update bt { blkT with shared := true }).recordExt", "((m₄.update bt { blkT with exposed := true, shared := true }).recordExt")],
          test=(C_TESTS_CALLOUT, "call_out_mem_unexposed")),

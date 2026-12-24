@@ -1489,8 +1489,11 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   that the callee may write every byte of the result, a `const` or
   `volatile` member's too (psABI §3.2.3: the caller provides the
   storage; this rule and `Step.extRet` make no typed access to the
-  temporary, whose result `ExtRetVal` reads as bytes, and a callback's
-  access to it is C17 6.5p6's for storage with no declared type); it
+  temporary, whose result `ExtRetVal` reads as bytes; the environment's
+  access to it is raw access to shared storage, `Mem.EnvOps`, and a
+  callback given its address as the callback's own result destination
+  finds no object there, so that call in fails `InArgs.mem` and is the
+  environment's violation, `EnvViolation`); it
   is placed (`Mem.Reveal`) and its address passed first, as INTEGER
   bits, and its block shared, but not exposed: the buffer is no object
   of the program's (C17 gives a structure result no object unless it
@@ -1522,8 +1525,10 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
             { a with outDest := some (.blk bt 0 .whole) } :: stk)
           ((m₄.update bt { blkT with shared := true }).recordExt sym h ⟨a.unit, fty, args.toList.map (·.ty.ty), vs⟩).pushView)
   /-- The placement refusal of `CallStep.externalMem` (issue #309): the
-  temporary for the result has no address (`Mem.Reveal`: no consistent
-  placement gives the fresh block one). A resource limit, not undefined behaviour of C17: a silent step
+  temporary for the result has no address (`Mem.Reveal`: no address
+  satisfies `Mem.ValidAddr` for the fresh block: aligned, nonzero, with
+  the whole block below the address bound, clear of every placed block
+  whose lifetime overlaps it, and part of some placement). A resource limit, not undefined behaviour of C17: a silent step
   to `State.refused`, a fault, as `CallStep.placeRefused`. Otherwise as
   `CallStep.externalMem`, with its precondition (where that fails, the
   call is undefined, `Step.callPreUB`). A call step, so that
