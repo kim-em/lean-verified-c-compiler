@@ -239,7 +239,8 @@ int main(void) {
   dc(gsr.s, 6); dc(rb + 4, 6); dc(om.s, 12); ds(gwf.u, 2); dw(gwf.w, 1); di(gL, 1); di(lw, 2); dw(lU, 3);
   ds(cs, 4);
   /* The union members element by element, as dc prints them (taking a
-     union member's address is refused, slice.union-addr). */
+     union member's address through a pointer is refused,
+     slice.union-addr). */
   for (int i = 0; i < 6; i++) hex((unsigned char)gus.s[i]);
   putchar('\n');
   for (int i = 0; i < 6; i++) hex((unsigned char)lus.s[i]);

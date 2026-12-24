@@ -1010,7 +1010,8 @@ theorem asm_rw_byte_repr_conflict_ub (log : List Event) (k : Cont) (a : Act) (st
           refine hnc 0 1 _ _ (by decide) rfl rfl
             ⟨⟨false, 0, 0, 1, false, false, true, .plain⟩, ?_, ⟨true, 0, 0, 4, false, false, false, .plain⟩, ?_,
               ⟨rfl, rfl, rfl, .inr (.inl ⟨rfl, rfl, by decide, by decide⟩)⟩, .inr rfl⟩ <;>
-            simp [asmFootprints, asmItems, RExpr.touched, Chunk.size, qLv, lvRepr, elemRepr]
+            simp [asmFootprints, asmItems, RExpr.touched, Chunk.size, qLv, lvRepr, elemRepr, asmKindAt, rootedLv, rootedPtr,
+              (by decide : SharedBytes SemTestsAsm.mem 0 0 1 = false)]
         | outW h => exact absurd h (by vdecide)
         | outRW h => exact absurd h (by vdecide)
         | outMem h => exact absurd h (by decide)
@@ -1042,7 +1043,7 @@ theorem asm_rw_byte_member_enter (log : List Event) (k : Cont) (a : Act) (stk : 
         (.int (ints := [7]) (SemTestsAsm.exposeInts _ [7]) rfl))
       (.int rfl) (.inVal rfl rfl (.int rfl) .nil))
     (by simpa [asmFootprints, asmItems, SemTestsAsm.addInfo, SemTestsAsm.mkInfo, RExpr.touched, Chunk.size,
-      gMemberC, ex, lvRepr, memberBaseCast] using nc)
+      gMemberC, ex, lvRepr, memberBaseCast, asmKindAt, rootedLv] using nc)
     (SemTestsAsm.disj_single _) (SemTestsAsm.share_none (by simp [asmMemory, SemTestsAsm.addInfo, SemTestsAsm.mkInfo]))
     trivial, by simp⟩
 

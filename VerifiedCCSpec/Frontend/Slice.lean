@@ -5329,11 +5329,62 @@ end
 
 /-- `[slice.union-addr]`: the address of `e`, taken by `&` or by an
 array's decay, when `e` is a member of a union or a subobject of one
-(`Expr.unionPath`). -/
+(`Expr.unionPath`) and its syntax does not name it from a declared object
+(`C.rootedLv`: `&p->u.a`, `&a[i].u.b`, `&f().u.c` are refused; `&u.a`,
+`&s.u.b[1]`, `u.c` decayed are not). A rooted lvalue's root is a
+variable or a compound literal, whose block has the declared layout of
+its type (`Linked.declTy`, `Step.allocLocals`, `InitBlock`). An access
+through a pointer made from the address is either rooted again
+(`*&u.a`, `(&u.a)->x`, which designate exactly as `u.a` does) or not
+rooted (below a load of the pointer, a conversion or pointer arithmetic
+other than an index into a designated array), and then, on bytes two
+members of the union share, `TouchKind.opaque`
+(`C.touchKindAt`, `C.aggKindAt`, `C.asmKindAt`), which conflicts with
+nothing (docs/C-SEMANTICS.md, `c17-1519-1`): the access is not taken for
+another member's, where C17 has distinct objects (6.2.5p20). Direct
+bit-field accesses (`bfTouch`) keep their kind, and bit-fields are
+refused (`slice.expr`). `Expr.unionPath` itself is unchanged: its other
+uses (`unionWrite`, `Expr.mayOverlap`) concern member accesses, not
+addresses. -/
 def unionAddr (cs : Array Composite) (loc : SrcPos) (e : Expr) : Result :=
-  if Expr.unionPath cs e then
+  if Expr.unionPath cs e && !VerifiedCC.C.rootedLv e then
     reject "slice.union-addr" loc
-      "the address of a member of a union, or of a subobject of one: the semantics cannot tell an access through it from one to the representation of the union's other members, where C17 has distinct objects (docs/C-SEMANTICS.md, decision 72)"
+      "the address of a member of a union, or of a subobject of one, reached through a pointer, a call or another lvalue whose syntax does not name a declared object: the semantics cannot tell an access through it from one to the representation of the union's other members, where C17 has distinct objects (docs/C-SEMANTICS.md, decision 72)"
+  else ok
+
+mutual
+/-- The pointer is made from the address of a union member, or of a
+subobject of one (`Expr.unionPtr`), by pointer conversions and pointer
+arithmetic (`u.a.x + 2`, `(char *)&u.a + 4`, `&u.a.x[1] + 1`), or is
+that address itself. -/
+def Expr.unionPtrVia (cs : Array Composite) : Expr → Bool
+  | .mk (.conv .pointerToPointer e _ _ _) _ _ _ | .mk (.conv .cast e _ _ _) _ _ _ => Expr.unionPtrVia cs e
+  | .mk (.ptrAdd q _ _ _) _ _ _ | .mk (.vmPtrAdd q _ _ _) _ _ _ => Expr.unionPtrVia cs q
+  | e => Expr.unionPtr cs e
+  termination_by structural x => x
+
+/-- `Expr.unionPtrVia` with pointer arithmetic applied on the way. -/
+def Expr.unionPtrMoved (cs : Array Composite) : Expr → Bool
+  | .mk (.conv .pointerToPointer e _ _ _) _ _ _ | .mk (.conv .cast e _ _ _) _ _ _ => Expr.unionPtrMoved cs e
+  | .mk (.ptrAdd q _ _ _) _ _ _ | .mk (.vmPtrAdd q _ _ _) _ _ _ => Expr.unionPtrVia cs q
+  | _ => false
+  termination_by structural x => x
+end
+
+/-- `[slice.union-addr]` at a pointer comparison or difference (`==`,
+`!=`, `<`, `-`) of which an operand is a union member's address moved by
+pointer arithmetic (`Expr.unionPtrMoved`: `u.a.x + 2 == u.b.y + 1`).
+Two such pointers one past the ends of distinct members' arrays have the
+same address, and the semantics compares addresses within a block
+(`Mem.PtrEq`), where C17 may have them unequal (6.5.9p6), so the
+comparison could steer the program where C17 does not
+(docs/C-SEMANTICS.md, *Pointer equality across union members*,
+issue #1506); the spelling through a stored pointer is that recorded
+imprecision. -/
+def unionCmp (cs : Array Composite) (loc : SrcPos) (a b : Expr) : Result :=
+  if Expr.unionPtrMoved cs a || Expr.unionPtrMoved cs b then
+    reject "slice.union-addr" loc
+      "a comparison or difference of a pointer made from the address of a union member by pointer arithmetic: one past the end of one member's array may compare equal to a pointer into another member, where C17 may have them unequal (docs/C-SEMANTICS.md, decision 72, #1506)"
   else ok
 
 /-- The lvalue is reached through a dereference (`*q`, `p->x`, `a[i]`),
@@ -6176,12 +6227,14 @@ def d72Node (cs : Array Composite) (conf : String → Nat → Bool) (loc : SrcPo
   | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
   | .atomicLoad e _ _ => d72Expr cs conf e
-  | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
+  | .cmp _ _ a b _ | .ptrDiff a b _ => unionCmp cs loc a b ++ d72Expr cs conf a ++ d72Expr cs conf b
+  | .vmPtrDiff a b e => unionCmp cs loc a b ++ d72Expr cs conf a ++ d72Expr cs conf b ++ d72Expr cs conf e
+  | .arith _ _ a b _ | .ptrAdd a b _ _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
   | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
     d72Expr cs conf a ++ d72Expr cs conf b
-  | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
+  | .cond c t e | .vmPtrAdd c t e _ | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
     d72Expr cs conf c ++ d72Expr cs conf t ++ d72Expr cs conf e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..

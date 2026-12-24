@@ -401,8 +401,9 @@ inductive TouchKind where
   declared layout, or where that layout is not known for certain
   (`SharedBytes`, `unionShared`, which then answer `true` even in a
   block with no union). Recorded so by the scalar and aggregate
-  producers (`touchKindAt`, `aggKindAt`); inline-asm operands and direct
-  bit-field accesses keep their kind. Such an access may be to any of the
+  producers (`touchKindAt`, `aggKindAt`) and for an inline-asm operand
+  through such an lvalue (`asmKindAt`); direct bit-field accesses keep
+  their kind. Such an access may be to any of the
   union's members there, distinct objects (C17 6.2.5p20), so it is not
   taken for the same scalar object as any other access (`Touch.Same`):
   more defined than C17 where it is in fact to the same member

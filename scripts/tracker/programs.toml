@@ -965,6 +965,16 @@ root = "scripts/tracker/classics"
 srcs = ["wordbytes.c"]
 link = true
 run = true
+
+[[program]]
+name = "wordptr"
+title = "Bytes of integers through a pointer into a union a structure points to"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["wordptr.c"]
+link = true
+run = true
 witness = "d72-unions"
 
 [[program]]

@@ -384,11 +384,16 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   scalar type, and decayed when it is an array; except, by the
   decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
   decision-72 refusals*), the
-  address of a union's member or a subobject of one other than where it
-  is dereferenced directly (`*&g.c`, `(&g)->c`, `*(&*g.b + 1)`; not through a
-  conditional's arms, `*(flag ? &g.c : &g.c)`) (`slice.union-addr`; under pointer arithmetic,
+  address of a union's member or a subobject of one reached through an
+  lvalue that does not name a declared object (`&p->c`, `&f()->c`; not
+  `&g.c` or `g.b`, `C.rootedLv`, since UA2′), other than where it
+  is dereferenced directly (`*&p->c`, `(&*p)->c`, `*(&*p->b + 1)`; not through a
+  conditional's arms, `*(flag ? &p->c : &p->c)`) (`slice.union-addr`; under pointer arithmetic,
   only an array's elements are exempt, also through `&*`, so
-  `*(&g.c + (1 - 1))` is refused), and, in a full expression with a
+  `*(&p->c + (1 - 1))` is refused), a comparison or difference of a
+  union member's address moved by pointer arithmetic, even from a
+  declared object (`g.a.x + 2 == g.b.y + 1`, `slice.union-addr`, #1506),
+  and, in a full expression with a
   write not at its root, two union member accesses with the write
   through a union member, or a union member access and a dereference
   with the write through either (`slice.union-unseq`);

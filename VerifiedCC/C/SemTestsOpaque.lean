@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.OpaqueFacts
+import VerifiedCC.C.SemTestsAsm
 
 /-!
 # Accesses whose union member the semantics cannot determine (`C.TouchKind.opaque`)
@@ -33,7 +34,12 @@ two members of a union share in the block's declared layout
   (`untyped_not_shared`);
 * aggregate accesses are opaque byte by byte through a pointer, on the
   shared bytes only (`agg_deref_opaque`), and plain through the union's
-  name (`agg_rooted_plain`).
+  name (`agg_rooted_plain`);
+* an inline-asm operand records whether it is rooted (`asm_items_rooted`:
+  `*p` is not, `u.i` is), and the block's entry touches a register
+  output that is not rooted opaquely on the shared bytes
+  (`asm_deref_opaque`, `asm_rooted_plain`), so `"+r"(*p)` beside an
+  unsequenced write of `u.i` does not conflict (`asm_opaque_no_conflict`).
 -/
 
 namespace VerifiedCC.C.SemTestsOpaque
@@ -123,5 +129,20 @@ theorem agg_deref_opaque :
     (aggTouchesAt uMem derefPU false 0 0 4).map (·.kind) = [.opaque .plain, .plain, .plain, .plain] := by decide
 theorem agg_rooted_plain :
     aggTouchesAt uMem (ex (.var (.local "u")) uTy) false 0 0 4 = aggTouches false 0 0 4 := by decide
+
+/-- `asm ("" : "+r"(*p) : "r"(u.i))`: `*p` is not rooted, `u.i` is. -/
+theorem asm_items_rooted :
+    (asmItems SemTestsAsm.addInfo #[derefP] #[uI] [.loc (.blk 0 0 .whole) [], .val (.int 1) []]).map (·.rooted) =
+      [false, true] := by decide
+
+theorem asm_deref_opaque : asmKindAt uMem 0 0 4 false = .opaque .plain := by decide
+theorem asm_rooted_plain : asmKindAt uMem 0 0 4 true = .plain := by decide
+
+/-- The write of `"+r"(*p)` on `u`'s bytes and an unsequenced `u.i = 2`:
+no conflict, the operand's touch being opaque. -/
+theorem asm_opaque_no_conflict :
+    ¬ Conflict [⟨true, 0, 0, 4, false, false, false, asmKindAt uMem 0 0 4 false⟩]
+      [⟨true, 0, 0, 4, false, false, false, touchKindAt uMem 0 0 intC uI⟩] := by
+  rw [asm_deref_opaque, rooted_member_plain]; unfold Conflict Touch.Same; decide
 
 end VerifiedCC.C.SemTestsOpaque

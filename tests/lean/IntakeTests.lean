@@ -5158,16 +5158,17 @@ private def pn : String := packedS ++ "int f(struct S *p) { return p->n; }"
   fun e => #[.vlaAlloc "a" e 16]).any fun p => idsOf (check p) == ["slice.vla"]
 
 -- The confinement the passes forward (`conf`): the address of a union's
--- member passed to an external `peek` only in a declarator's bound, a
--- `vlaExit` return or an allocation's size is `slice.union-addr`; to a
--- static `peek` that only reads through it, it is not.
-private def uS : String := "union U { int i; short s; } u; "
+-- member reached through a pointer (`up->i`, not `C.rootedLv`), passed to
+-- an external `peek` only in a declarator's bound, a `vlaExit` return or
+-- an allocation's size, is `slice.union-addr`; to a static `peek` that
+-- only reads through it, it is not.
+private def uS : String := "union U { int i; short s; } u, *up = &u; "
 private def extPeek : String := uS ++ "int peek(int *p); "
 private def stPeek : String := uS ++ "static int peek(int *p) { return *p; } "
-private def boundPeek : String := "int f(void) { int a[peek(&u.i) + 1]; a[0] = 0; return a[0]; }"
-private def exitPeek : String := "int f(int n) { int a[n]; a[0] = 1; return peek(&u.i); }"
+private def boundPeek : String := "int f(void) { int a[peek(&up->i) + 1]; a[0] = 0; return a[0]; }"
+private def exitPeek : String := "int f(int n) { int a[n]; a[0] = 1; return peek(&up->i); }"
 private def allocPeek (pre : String) : Option Program :=
-  graft (pre ++ "int f(void) { return peek(&u.i) + 1; }") fun e => #[.vlaAlloc "a" e 16]
+  graft (pre ++ "int f(void) { return peek(&up->i) + 1; }") fun e => #[.vlaAlloc "a" e 16]
 #guard (ids? (extPeek ++ boundPeek)).any (·.contains "slice.union-addr")
 #guard (ids? (stPeek ++ boundPeek)).any fun r => r.contains "slice.vla" && !r.contains "slice.union-addr"
 #guard (ids? (extPeek ++ exitPeek)).any (·.contains "slice.union-addr")
