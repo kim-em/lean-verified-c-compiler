@@ -323,8 +323,8 @@ theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us)
       | zero hb his hk hc hz =>
         cases hz with
         | done hm => exact init_case F hS hcall hZ ih hA hX hV hb his hk (by simpa using hc) hm hi hstk hd hle hinv hlr h
-        | step hnc hex hall =>
-          exact zero_instr hA hX hV hb his hk hc (.step hnc hex hall) hi hstk hd hst hlr.1 h
+        | step hnc hva hex hall =>
+          exact zero_instr hA hX hV hb his hk hc (.step hnc hva hex hall) hi hstk hd hst hlr.1 h
       | zeroS hb his hk hz hN =>
         cases hz with
         | done hc hm hmN => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm (by omega) hstk hd hle hinv hlr h

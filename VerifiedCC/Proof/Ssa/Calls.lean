@@ -39,6 +39,9 @@ theorem isCall_renI (u d : ATemp → Nat) (i : Instr) : isCall (renI u d i) = is
 theorem isVol_renI (u d : ATemp → Nat) (i : Instr) : isVol (renI u d i) = isVol i := by
   cases i <;> rfl
 
+theorem isVaArg_renI (u d : ATemp → Nat) (i : Instr) : (renI u d i).isVaArg = i.isVaArg := by
+  cases i <;> rfl
+
 theorem renA_fst (u : ATemp → Nat) (args : List AExpr) : (args.map (renA u)).map (·.1) = args.map (·.1) := by
   simp [renA, Function.comp_def]
 

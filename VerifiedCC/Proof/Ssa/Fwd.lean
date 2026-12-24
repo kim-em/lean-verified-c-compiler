@@ -49,6 +49,14 @@ theorem step_fwd (hG : Good) (hall : AllOk gs) {t s : State} {lb : Option C.Even
         change ExposeFails (instrSem.eval _ _) _ _ at ht
         rw [h.same.ctx] at ht
         exact hnf ((exposeFails_ren h.uses).1 ht)
+    | vaArgPlacedUB hva hrm hno =>
+      rw [h.cbody]
+      refine ⟨_, .vaArgPlacedUB (by rwa [isVaArg_renI]) hrm ?_⟩
+      rintro ⟨ρ', m', hx⟩
+      change InstrStep _ _ _ _ _ _ at hx
+      rw [h.same.ctx] at hx
+      obtain ⟨ρs', hx', _⟩ := step_ren h.uses hx
+      exact hno ⟨ρs', m', hx'⟩
     | @exposeRefused p n _ _ _ _ _ hf =>
       rw [h.cbody]
       refine ⟨_, .exposeRefused ?_⟩

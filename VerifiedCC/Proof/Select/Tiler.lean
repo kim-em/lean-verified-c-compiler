@@ -450,6 +450,11 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
   case exposeFrags =>
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨rfl, -⟩ := hi; rfl
+  case vaArg =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
+    obtain ⟨_, -, -, _, -, _, -, _, -, _, -, rfl, -⟩ := hi
+    simp only [instrDst, FTemps.get_set_same]
   all_goals
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
@@ -698,6 +703,337 @@ theorem vaStart_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h :
   rw [e1]; dsimp only; rw [e2]; dsimp only; rw [e3]; dsimp only; rw [e4]; dsimp only; rw [e5]; dsimp only
   rw [e6]
 
+/-! ### `va_arg` -/
+
+/-- A load contains the loads of its parts. -/
+theorem loadBytes_part {R : Nat → Bool} {m : FMem} {x n : Nat} {bs : List (BitVec 8)}
+    (h : Cfg.loadBytes R m x n = some bs) {i j : Nat} (hij : i + j ≤ n) :
+    Cfg.loadBytes R m (x + i) j = some ((bs.drop i).take j) := by
+  unfold Cfg.loadBytes at h ⊢
+  by_cases ht : Flat.touches R x n = true
+  · rw [ite_eq_left ht] at h; cases h
+  rw [ite_eq_right ht] at h
+  rw [ite_eq_right]
+  · unfold Flat.readBytes at h ⊢
+    obtain ⟨hl, hall⟩ := (mapM_eq_some_iff _ _ _).1 h
+    simp only [List.length_range] at hl
+    refine (mapM_eq_some_iff _ _ _).2 ⟨by simp only [List.length_take, List.length_drop, List.length_range]; omega,
+      fun l hl' => ?_⟩
+    simp only [List.length_range] at hl'
+    have := hall (i + l) (by simp only [List.length_range]; omega)
+    simp only [List.getElem_range, List.getElem_take, List.getElem_drop] at this ⊢
+    rw [Nat.add_assoc]; exact this
+  · simp only [Flat.touches, List.any_eq_true, List.mem_range, not_exists, not_and, Bool.not_eq_true] at ht ⊢
+    intro l hl
+    rw [Nat.add_assoc]; exact ht (i + l) (by omega)
+
+theorem execs_cons_ok {a : Act} {m m₁ : FMem} {i : Mx.Instr} {is : List Mx.Instr} {ρ : Regs}
+    (h : exec P FL R a m i = .ok (ρ, m₁)) :
+    execs P FL R a m (i :: is) = execs P FL R { a with regs := ρ } m₁ is := by
+  simp only [execs, h]
+
+theorem Frame.set_in {k K j : Nat} {ρ ρ' : Regs} (h : Frame k K ρ ρ') (hk : k ≤ j) (hj : j < K) (v : BitVec 64) :
+    Frame k K ρ (ρ'.set (tmpReg j) v) := by
+  intro r hr
+  rw [Regs.set_other _ _ (hr j hk hj)]
+  exact h r hr
+
+theorem set_tmp_same (ρ : Regs) (i : Nat) (v : BitVec 64) : ρ.set (tmpReg i) v (tmpReg i) = v := by
+  simp [Regs.set]
+
+theorem set_tmp_other (ρ : Regs) {i j : Nat} (v : BitVec 64) (h : i ≠ j) :
+    ρ.set (tmpReg i) v (tmpReg j) = ρ (tmpReg j) :=
+  Regs.set_other _ _ fun e => h (tmpReg_inj e).symm
+
+/-- **`va_arg`'s code**, where the flat `va_arg` runs: the address's
+code, then `vaArgCode`. Its three loads are parts of the flat 24-byte
+read (the object does not wrap, so each field's address modulo `2 ^ 64`
+is its address); the mask arithmetic gives the flat source address and
+the two fields' new values, whichever way the offset compares with its
+limit; the two stores are the flat step's, in order; and the destination
+is written last, after the stores' addresses are read. -/
+theorem vaArg_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) {t : Sty}
+    (x : Temp t) (p : Expr .ptr) (fn : Bool) {temps : FTemps} {m' : FMem}
+    (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m (.vaArg x p fn) = some (temps, m')) (k : Nat) :
+    ∃ ρ', execs P FL R a m (selInstr opt fa.fn.va (.vaArg x p fn) k).1 = .ok (ρ', m') ∧
+      RegsHold (ofFTemps temps) ρ' := by
+  simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+    Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at hi
+  obtain ⟨v, hv, hwrap, hd, hhd, bs, hbs, m₁, hs₁, m₂, hs₂, rfl, rfl⟩ := hi
+  rw [selInstr_vaArg]
+  obtain ⟨ρ₁, he₁, hf₁, hk₁, hh₁⟩ := tileHole_ok (P := P) (R := R) (ET opt) (.addr p) (tilerOK opt _)
+    (m := m) h ⟨v, hv⟩ k
+  rw [tileHole_addr] at he₁ hf₁ hk₁ hh₁
+  dsimp only at he₁ hf₁ hk₁ hh₁
+  generalize hsa : selAddr (ET opt) p k = sa at he₁ hf₁ hk₁ hh₁ ⊢
+  obtain ⟨ia, ad, k₁⟩ := sa
+  dsimp only at he₁ hf₁ hk₁ hh₁ ⊢
+  have hA : ∀ ρ'', Frame k₁ (k₁ + 15) ρ₁ ρ'' → addrOf FL { a with regs := ρ'' } ad = some v.toNat :=
+    fun ρ'' hf => hh₁ (k₁ + 15) ρ'' (by omega) hf v hv
+  -- The class: the offset member, its limit and step, and the shift.
+  unfold vaArgCode
+  dsimp only
+  simp only [Cfg.fvaArgStep] at hbs hs₁ hs₂
+  generalize t.isFlt = sse at hbs hs₁ hs₂ ⊢
+  have hoffI : (if sse = true then (4 : Int) else 0) = ((if sse = true then 4 else 0 : Nat) : Int) := by
+    cases sse <;> rfl
+  have hlim : (if sse = true then (160 : BitVec 64) else 40) = BitVec.ofNat 64 (if sse = true then 160 else 40) := by
+    cases sse <;> rfl
+  have hsh : (1 : BitVec 64) <<< shiftMask .b64 (if sse = true then 4 else 3) =
+      BitVec.ofNat 64 (if sse = true then 16 else 8) := by
+    cases sse <;> decide
+  have hsh0 : (0 : BitVec 64) <<< shiftMask .b64 (if sse = true then 4 else 3) = 0 := by cases sse <;> decide
+  have hoffN : (if sse = true then 4 else 0 : Nat) ≤ 4 := by cases sse <;> decide
+  have hlimN : (if sse = true then 160 else 40 : Nat) ≤ 160 := by cases sse <;> decide
+  have hstepN : (if sse = true then 16 else 8 : Nat) ≤ 16 := by cases sse <;> decide
+  rw [hoffI, hlim]
+  generalize (if sse = true then 4 else 0 : Nat) = offN at hoffN hbs hs₁ hs₂ ⊢
+  generalize (if sse = true then 160 else 40 : Nat) = limN at hlimN hbs hs₁ hs₂ ⊢
+  generalize (if sse = true then 16 else 8 : Nat) = stepN at hstepN hsh hbs hs₁ hs₂ ⊢
+  -- The fields' bytes, parts of the 24 bytes read.
+  have hGb := loadBytes_part hhd (i := offN) (j := 4) (by omega)
+  have hOb := loadBytes_part hhd (i := 8) (j := 8) (by omega)
+  have hRb := loadBytes_part hhd (i := 16) (j := 8) (by omega)
+  generalize List.take 4 (List.drop offN hd) = Gb at hGb hbs hs₁ hs₂
+  generalize List.take 8 (List.drop 8 hd) = Ob at hOb hbs hs₁ hs₂
+  generalize List.take 8 (List.drop 16 hd) = Rb at hRb hbs hs₁ hs₂
+  generalize (if sse = true then (4 : BitVec 64) else 3) = shv at hsh hsh0 ⊢
+  -- The fields' values.
+  have hGv : low .b32 (Mx.ofBytes Gb) = Flat.ofBytes 32 Gb := low_ofBytes (.int .b32 false) Gb
+  have hOv : Mx.ofBytes Ob = Flat.ofBytes 64 Ob := rfl
+  have hRv : Mx.ofBytes Rb = Flat.ofBytes 64 Rb := rfl
+  generalize Flat.ofBytes 32 Gb = G at hbs hs₁ hs₂ hGv
+  generalize Flat.ofBytes 64 Ob = O at hbs hs₁ hs₂ hOv
+  generalize Flat.ofBytes 64 Rb = Rr at hbs hs₁ hs₂ hRv
+  have hG32 : G.toNat < 2 ^ 32 := G.isLt
+  -- The registers after each instruction (scratch `k₁ + j` written by the `j`th).
+  let C : BitVec 64 := if decide (G.toNat ≤ limN) then 1 else 0
+  let S : BitVec 64 := ((Rr + G.setWidth 64 - O) &&& -C) + O
+  let C8 : BitVec 64 := C <<< shiftMask .b64 shv
+  let N8 : BitVec 64 := (C ^^^ 1) <<< 3
+  let ρ₂ := ρ₁.set (tmpReg k₁) (G.setWidth 64)
+  let ρ₃ := ρ₂.set (tmpReg (k₁ + 1)) O
+  let ρ₄ := ρ₃.set (tmpReg (k₁ + 2)) Rr
+  let ρ₅ := ρ₄.set (tmpReg (k₁ + 3)) C
+  let ρ₆ := ρ₅.set (tmpReg (k₁ + 4)) (-C)
+  let ρ₇ := ρ₆.set (tmpReg (k₁ + 5)) (Rr + G.setWidth 64)
+  let ρ₈ := ρ₇.set (tmpReg (k₁ + 6)) (Rr + G.setWidth 64 - O)
+  let ρ₉ := ρ₈.set (tmpReg (k₁ + 7)) ((Rr + G.setWidth 64 - O) &&& -C)
+  let ρ₁₀ := ρ₉.set (tmpReg (k₁ + 8)) S
+  let ρ₁₁ := ρ₁₀.set (tmpReg (k₁ + 9)) ((low (width t) (Mx.ofBytes bs)).setWidth 64)
+  let ρ₁₂ := ρ₁₁.set (tmpReg (k₁ + 10)) C8
+  let G' : BitVec 64 := (low .b32 (G.setWidth 64) + low .b32 C8).setWidth 64
+  let ρ₁₃ := ρ₁₂.set (tmpReg (k₁ + 11)) G'
+  let ρ₁₄ := ρ₁₃.set (tmpReg (k₁ + 12)) (C ^^^ 1)
+  let ρ₁₅ := ρ₁₄.set (tmpReg (k₁ + 13)) N8
+  let ρ₁₆ := ρ₁₅.set (tmpReg (k₁ + 14)) (O + N8)
+  have F₁ : Frame k₁ (k₁ + 15) ρ₁ ρ₁ := .refl _ _ _
+  have F₂ : Frame k₁ (k₁ + 15) ρ₁ ρ₂ := F₁.set_in (by omega) (by omega) _
+  have F₃ : Frame k₁ (k₁ + 15) ρ₁ ρ₃ := F₂.set_in (by omega) (by omega) _
+  have F₄ : Frame k₁ (k₁ + 15) ρ₁ ρ₄ := F₃.set_in (by omega) (by omega) _
+  have F₅ : Frame k₁ (k₁ + 15) ρ₁ ρ₅ := F₄.set_in (by omega) (by omega) _
+  have F₆ : Frame k₁ (k₁ + 15) ρ₁ ρ₆ := F₅.set_in (by omega) (by omega) _
+  have F₇ : Frame k₁ (k₁ + 15) ρ₁ ρ₇ := F₆.set_in (by omega) (by omega) _
+  have F₈ : Frame k₁ (k₁ + 15) ρ₁ ρ₈ := F₇.set_in (by omega) (by omega) _
+  have F₉ : Frame k₁ (k₁ + 15) ρ₁ ρ₉ := F₈.set_in (by omega) (by omega) _
+  have F₁₀ : Frame k₁ (k₁ + 15) ρ₁ ρ₁₀ := F₉.set_in (by omega) (by omega) _
+  have F₁₁ : Frame k₁ (k₁ + 15) ρ₁ ρ₁₁ := F₁₀.set_in (by omega) (by omega) _
+  have F₁₂ : Frame k₁ (k₁ + 15) ρ₁ ρ₁₂ := F₁₁.set_in (by omega) (by omega) _
+  have F₁₃ : Frame k₁ (k₁ + 15) ρ₁ ρ₁₃ := F₁₂.set_in (by omega) (by omega) _
+  have F₁₄ : Frame k₁ (k₁ + 15) ρ₁ ρ₁₄ := F₁₃.set_in (by omega) (by omega) _
+  have F₁₅ : Frame k₁ (k₁ + 15) ρ₁ ρ₁₅ := F₁₄.set_in (by omega) (by omega) _
+  have F₁₆ : Frame k₁ (k₁ + 15) ρ₁ ρ₁₆ := F₁₅.set_in (by omega) (by omega) _
+  -- The fields' addresses.
+  have hAo : ∀ ρ'', Frame k₁ (k₁ + 15) ρ₁ ρ'' →
+      addrOf FL { a with regs := ρ'' } { base := ad.base, index := ad.index, disp := ad.disp + (offN : Int) } =
+        some (v.toNat + offN) := fun ρ'' hf => by
+    have := addrOf_disp_add FL _ ad offN (by omega) (hA ρ'' hf) (by simp only [Int.toNat_natCast]; omega)
+    simpa only [Int.toNat_natCast] using this
+  have hA8 : ∀ ρ'', Frame k₁ (k₁ + 15) ρ₁ ρ'' →
+      addrOf FL { a with regs := ρ'' } { base := ad.base, index := ad.index, disp := ad.disp + 8 } =
+        some (v.toNat + 8) := fun ρ'' hf =>
+    addrOf_disp_add FL _ ad 8 (by decide) (hA ρ'' hf) (by simp only [Int.reduceToNat]; omega)
+  have hA16 : ∀ ρ'', Frame k₁ (k₁ + 15) ρ₁ ρ'' →
+      addrOf FL { a with regs := ρ'' } { base := ad.base, index := ad.index, disp := ad.disp + 16 } =
+        some (v.toNat + 16) := fun ρ'' hf =>
+    addrOf_disp_add FL _ ad 16 (by decide) (hA ρ'' hf) (by simp only [Int.reduceToNat]; omega)
+  have b32 : Bits.b32.bytes = 4 := rfl
+  have b64 : Bits.b64.bytes = 8 := rfl
+  -- Each instruction's step.
+  have e1 : exec P FL R { a with regs := ρ₁ } m
+      (.mov .b32 (tmpReg k₁) (.mem { base := ad.base, index := ad.index, disp := ad.disp + (offN : Int) })) =
+      .ok (ρ₂, m) := by
+    simp only [exec, readOp, Res.ok_bind, hAo ρ₁ F₁, Res.ofOption_some, b32, loadBytes_ok hGb, Res.pure_eq, hGv]
+    rfl
+  have e2 : exec P FL R { a with regs := ρ₂ } m
+      (.mov .b64 (tmpReg (k₁ + 1)) (.mem { base := ad.base, index := ad.index, disp := ad.disp + 8 })) =
+      .ok (ρ₃, m) := by
+    simp only [exec, readOp, Res.ok_bind, hA8 ρ₂ F₂, Res.ofOption_some, b64, loadBytes_ok hOb, Res.pure_eq, hOv,
+      low_b64, setW_b64]
+    rfl
+  have e3 : exec P FL R { a with regs := ρ₃ } m
+      (.mov .b64 (tmpReg (k₁ + 2)) (.mem { base := ad.base, index := ad.index, disp := ad.disp + 16 })) =
+      .ok (ρ₄, m) := by
+    simp only [exec, readOp, Res.ok_bind, hA16 ρ₃ F₃, Res.ofOption_some, b64, loadBytes_ok hRb, Res.pure_eq, hRv,
+      low_b64, setW_b64]
+    rfl
+  have e4 : exec P FL R { a with regs := ρ₄ } m
+      (.setcc .b64 .be (tmpReg (k₁ + 3)) (tmpReg k₁) (.imm (BitVec.ofNat 64 limN))) = .ok (ρ₅, m) := by
+    have l : ρ₄ (tmpReg k₁) = G.setWidth 64 := by
+      simp (disch := omega) only [ρ₄, ρ₃, ρ₂, set_tmp_same, set_tmp_other]
+    have hcb : Cond.eval (w := .b64) .be (low .b64 (G.setWidth 64)) (low .b64 (BitVec.ofNat 64 limN)) =
+        decide (G.toNat ≤ limN) := by
+      show decide ((G.setWidth 64).toNat ≤ (BitVec.ofNat 64 limN).toNat) = _
+      rw [BitVec.toNat_setWidth, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+    have hc : (if decide (G.toNat ≤ limN) = true then (1 : BitVec Bits.b32.n) else 0).setWidth 64 = C := by
+      simp only [C]; split <;> rfl
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l, Regs.setW, hcb, hc]
+    rfl
+  have e5 : exec P FL R { a with regs := ρ₅ } m (.neg .b64 (tmpReg (k₁ + 4)) (tmpReg (k₁ + 3))) = .ok (ρ₆, m) := by
+    have l : ρ₅ (tmpReg (k₁ + 3)) = C := by
+      simp (disch := omega) only [ρ₅, set_tmp_same]
+    simp only [exec, Res.pure_eq, l, low_b64]
+    rfl
+  have e6 : exec P FL R { a with regs := ρ₆ } m (.alu .add .b64 (tmpReg (k₁ + 5)) (tmpReg (k₁ + 2)) (.reg (tmpReg k₁))) =
+      .ok (ρ₇, m) := by
+    have l1 : ρ₆ (tmpReg (k₁ + 2)) = Rr := by
+      simp (disch := omega) only [ρ₆, ρ₅, ρ₄, set_tmp_same, set_tmp_other]
+    have l2 : ρ₆ (tmpReg k₁) = G.setWidth 64 := by
+      simp (disch := omega) only [ρ₆, ρ₅, ρ₄, ρ₃, ρ₂, set_tmp_same, set_tmp_other]
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l1, l2, low_b64, Alu.eval]
+    rfl
+  have e7 : exec P FL R { a with regs := ρ₇ } m
+      (.alu .sub .b64 (tmpReg (k₁ + 6)) (tmpReg (k₁ + 5)) (.reg (tmpReg (k₁ + 1)))) = .ok (ρ₈, m) := by
+    have l1 : ρ₇ (tmpReg (k₁ + 5)) = Rr + G.setWidth 64 := by
+      simp (disch := omega) only [ρ₇, set_tmp_same]
+    have l2 : ρ₇ (tmpReg (k₁ + 1)) = O := by
+      simp (disch := omega) only [ρ₇, ρ₆, ρ₅, ρ₄, ρ₃, set_tmp_same, set_tmp_other]
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l1, l2, low_b64, Alu.eval]
+    rfl
+  have e8 : exec P FL R { a with regs := ρ₈ } m
+      (.alu .and .b64 (tmpReg (k₁ + 7)) (tmpReg (k₁ + 6)) (.reg (tmpReg (k₁ + 4)))) = .ok (ρ₉, m) := by
+    have l1 : ρ₈ (tmpReg (k₁ + 6)) = Rr + G.setWidth 64 - O := by
+      simp (disch := omega) only [ρ₈, set_tmp_same]
+    have l2 : ρ₈ (tmpReg (k₁ + 4)) = -C := by
+      simp (disch := omega) only [ρ₈, ρ₇, ρ₆, set_tmp_same, set_tmp_other]
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l1, l2, low_b64, Alu.eval]
+    rfl
+  have e9 : exec P FL R { a with regs := ρ₉ } m
+      (.alu .add .b64 (tmpReg (k₁ + 8)) (tmpReg (k₁ + 7)) (.reg (tmpReg (k₁ + 1)))) = .ok (ρ₁₀, m) := by
+    have l1 : ρ₉ (tmpReg (k₁ + 7)) = (Rr + G.setWidth 64 - O) &&& -C := by
+      simp (disch := omega) only [ρ₉, set_tmp_same]
+    have l2 : ρ₉ (tmpReg (k₁ + 1)) = O := by
+      simp (disch := omega) only [ρ₉, ρ₈, ρ₇, ρ₆, ρ₅, ρ₄, ρ₃, set_tmp_same, set_tmp_other]
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l1, l2, low_b64, Alu.eval]
+    rfl
+  -- The source address: `reg_save_area + gp_offset` (or `fp_offset`) in range, else `overflow_arg_area`.
+  have hsrc : (if decide (G.toNat ≤ limN) = true then (Rr + BitVec.ofNat 64 G.toNat).toNat else O.toNat) =
+      S.toNat := by
+    simp only [S, C]
+    by_cases hin : G.toNat ≤ limN
+    · have h1 : (-1 : BitVec 64) = BitVec.allOnes 64 := by decide
+      simp only [hin, decide_true, ↓reduceIte, h1, BitVec.and_allOnes, BitVec.sub_add_cancel, BitVec.ofNat_toNat]
+    · simp [hin]
+  rw [hsrc, ← width_bytes] at hbs
+  have e10 : exec P FL R { a with regs := ρ₁₀ } m
+      (.mov (width t) (tmpReg (k₁ + 9)) (.mem { base := .reg (tmpReg (k₁ + 8)) })) = .ok (ρ₁₁, m) := by
+    have l : ρ₁₀ (tmpReg (k₁ + 8)) = S := by
+      simp (disch := omega) only [ρ₁₀, set_tmp_same]
+    have hAs : addrOf FL { a with regs := ρ₁₀ } { base := .reg (tmpReg (k₁ + 8)) } = some S.toNat :=
+      addrOf_plain FL _ _ (by simp only [baseVal, l])
+    simp only [exec, readOp, Res.ok_bind, hAs, Res.ofOption_some, loadBytes_ok hbs, Res.pure_eq]
+    rfl
+  have e11 : exec P FL R { a with regs := ρ₁₁ } m (.shift .shl .b64 (tmpReg (k₁ + 10)) (tmpReg (k₁ + 3)) (.imm shv)) =
+      .ok (ρ₁₂, m) := by
+    have l : ρ₁₁ (tmpReg (k₁ + 3)) = C := by
+      simp (disch := omega) only [ρ₁₁, ρ₁₀, ρ₉, ρ₈, ρ₇, ρ₆, ρ₅, set_tmp_same, set_tmp_other]
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l, low_b64, ShiftOp.eval]
+    rfl
+  have e12 : exec P FL R { a with regs := ρ₁₂ } m
+      (.alu .add .b32 (tmpReg (k₁ + 11)) (tmpReg k₁) (.reg (tmpReg (k₁ + 10)))) = .ok (ρ₁₃, m) := by
+    have l1 : ρ₁₂ (tmpReg k₁) = G.setWidth 64 := by
+      simp (disch := omega) only [ρ₁₂, ρ₁₁, ρ₁₀, ρ₉, ρ₈, ρ₇, ρ₆, ρ₅, ρ₄, ρ₃, ρ₂, set_tmp_same, set_tmp_other]
+    have l2 : ρ₁₂ (tmpReg (k₁ + 10)) = C8 := by
+      simp (disch := omega) only [ρ₁₂, set_tmp_same]
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l1, l2, Alu.eval]
+    rfl
+  -- The offset's new value: moved past the argument in range, else its own.
+  have hb1 : Mx.bytesOf .b32 G' =
+      Flat.bytesOf (BitVec.ofNat 32 (if decide (G.toNat ≤ limN) = true then G.toNat + stepN else G.toNat)) 4 := by
+    refine bytesOf_low (.int .b32 false) G' _ ?_
+    simp only [G', C8, C]
+    by_cases hin : G.toNat ≤ limN
+    · simp only [hin, decide_true, ↓reduceIte, hsh]
+      show ((((G.setWidth 64).setWidth 32 + (BitVec.ofNat 64 stepN).setWidth 32 : BitVec 32)).setWidth 64).setWidth 32 =
+        BitVec.ofNat 32 (G.toNat + stepN)
+      apply BitVec.eq_of_toNat_eq
+      simp
+    · simp only [hin, decide_false, Bool.false_eq_true, ↓reduceIte, hsh0]
+      show ((((G.setWidth 64).setWidth 32 + (0 : BitVec 64).setWidth 32 : BitVec 32)).setWidth 64).setWidth 32 =
+        BitVec.ofNat 32 G.toNat
+      simp
+  have e13 : exec P FL R { a with regs := ρ₁₃ } m
+      (.store .b32 { base := ad.base, index := ad.index, disp := ad.disp + (offN : Int) } (.reg (tmpReg (k₁ + 11)))) =
+      .ok (ρ₁₃, m₁) := by
+    have l : ρ₁₃ (tmpReg (k₁ + 11)) = G' := by
+      simp (disch := omega) only [ρ₁₃, set_tmp_same]
+    rw [← hb1] at hs₁
+    simp only [exec, readOp, Res.ok_bind, l, hAo ρ₁₃ F₁₃, Res.ofOption_some, storeBytes_ok hs₁, Res.pure_eq]
+  have e14 : exec P FL R { a with regs := ρ₁₃ } m₁ (.alu .xor .b64 (tmpReg (k₁ + 12)) (tmpReg (k₁ + 3)) (.imm 1)) =
+      .ok (ρ₁₄, m₁) := by
+    have l : ρ₁₃ (tmpReg (k₁ + 3)) = C := by
+      simp (disch := omega) only [ρ₁₃, ρ₁₂, ρ₁₁, ρ₁₀, ρ₉, ρ₈, ρ₇, ρ₆, ρ₅, set_tmp_same, set_tmp_other]
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l, low_b64, Alu.eval]
+    rfl
+  have e15 : exec P FL R { a with regs := ρ₁₄ } m₁ (.shift .shl .b64 (tmpReg (k₁ + 13)) (tmpReg (k₁ + 12)) (.imm 3)) =
+      .ok (ρ₁₅, m₁) := by
+    have l : ρ₁₄ (tmpReg (k₁ + 12)) = C ^^^ 1 := by
+      simp (disch := omega) only [ρ₁₄, set_tmp_same]
+    have h3 : shiftMask .b64 3 = 3 := by decide
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l, low_b64, ShiftOp.eval, h3]
+    rfl
+  have e16 : exec P FL R { a with regs := ρ₁₅ } m₁
+      (.alu .add .b64 (tmpReg (k₁ + 14)) (tmpReg (k₁ + 1)) (.reg (tmpReg (k₁ + 13)))) = .ok (ρ₁₆, m₁) := by
+    have l1 : ρ₁₅ (tmpReg (k₁ + 1)) = O := by
+      simp (disch := omega) only [ρ₁₅, ρ₁₄, ρ₁₃, ρ₁₂, ρ₁₁, ρ₁₀, ρ₉, ρ₈, ρ₇, ρ₆, ρ₅, ρ₄, ρ₃, set_tmp_same,
+        set_tmp_other]
+    have l2 : ρ₁₅ (tmpReg (k₁ + 13)) = N8 := by
+      simp (disch := omega) only [ρ₁₅, set_tmp_same]
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l1, l2, low_b64, Alu.eval]
+    rfl
+  -- `overflow_arg_area`'s new value: its own in range, else moved past the argument.
+  have hb2 : Mx.bytesOf .b64 (O + N8) =
+      Flat.bytesOf (if decide (G.toNat ≤ limN) = true then O else O + 8) 8 := by
+    rw [bytesOf_b64]
+    congr 1
+    simp only [N8, C]
+    by_cases hin : G.toNat ≤ limN
+    · simp [hin]
+    · have : (((0 : BitVec 64) ^^^ 1) <<< 3) = 8 := by decide
+      simp only [hin, decide_false, Bool.false_eq_true, ↓reduceIte, this]
+  have e17 : exec P FL R { a with regs := ρ₁₆ } m₁
+      (.store .b64 { base := ad.base, index := ad.index, disp := ad.disp + 8 } (.reg (tmpReg (k₁ + 14)))) =
+      .ok (ρ₁₆, m₂) := by
+    have l : ρ₁₆ (tmpReg (k₁ + 14)) = O + N8 := by
+      simp (disch := omega) only [ρ₁₆, set_tmp_same]
+    rw [← hb2] at hs₂
+    simp only [exec, readOp, Res.ok_bind, l, hA8 ρ₁₆ F₁₆, Res.ofOption_some, storeBytes_ok hs₂, Res.pure_eq]
+  have l9 : ρ₁₆ (tmpReg (k₁ + 9)) = (low (width t) (Mx.ofBytes bs)).setWidth 64 := by
+    simp (disch := omega) only [ρ₁₆, ρ₁₅, ρ₁₄, ρ₁₃, ρ₁₂, ρ₁₁, set_tmp_same, set_tmp_other]
+  have e18 : exec P FL R { a with regs := ρ₁₆ } m₂ (.mov (width t) (tempReg x) (.reg (tmpReg (k₁ + 9)))) =
+      .ok (ρ₁₆.setW (width t) (tempReg x) (toW (Flat.ofBytes t.width bs)), m₂) := by
+    simp only [exec, readOp, Res.ok_bind, Res.pure_eq, l9]
+    rw [show low (width t) ((low (width t) (Mx.ofBytes bs)).setWidth 64) = low (width t) (Mx.ofBytes bs) from
+      setWidth_setWidth_64 (Bits.n_le _) _, low_ofBytes]
+  refine ⟨ρ₁₆.setW (width t) (tempReg x) (toW (Flat.ofBytes t.width bs)), ?_,
+    RegsHold.setFlat ((hf₁.trans F₁₆ hk₁ (by omega)).regsHold h.regs) x _⟩
+  rw [execs_append he₁]
+  rw [execs_cons_ok e1, execs_cons_ok e2, execs_cons_ok e3, execs_cons_ok e4, execs_cons_ok e5, execs_cons_ok e6,
+    execs_cons_ok e7, execs_cons_ok e8, execs_cons_ok e9, execs_cons_ok e10, execs_cons_ok e11, execs_cons_ok e12,
+    execs_cons_ok e13, execs_cons_ok e14, execs_cons_ok e15, execs_cons_ok e16, execs_cons_ok e17,
+    execs_cons_ok e18]
+  rfl
+
 /-- Every instruction that `FAct.instr` runs (not a call, not a volatile
 access): the flat result is the tile's, in the activation's function
 (`va_start`'s code is given the function's variadic offsets). -/
@@ -708,6 +1044,7 @@ theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h 
   cases i with
   | call | vload | vstore => simp [Cfg.FAct.instr] at hi
   | vaStart p => exact vaStart_flat opt h p hi k
+  | vaArg x p fn => exact vaArg_flat opt h x p fn hi k
   | vaEnd p =>
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨rfl, rfl⟩ := hi
@@ -758,6 +1095,7 @@ theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.i
   | vstore => rw [selInstr_vstore]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | ptrAddDyn | ptrDiffDyn => simp [IR.Instr.isDyn] at hd
   | aload | astore | armw | afence => simp [IR.Instr.isAtomic] at ha
+  | vaArg => rw [selInstr_vaArg]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vaStart p =>
     obtain ⟨⟨gp, fp, o⟩, hv⟩ := Option.isSome_iff_exists.mp (hvs p rfl)
     rw [selInstr_vaStart, hv]

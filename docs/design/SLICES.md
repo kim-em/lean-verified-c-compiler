@@ -384,11 +384,18 @@ composite table, read through `Linked.comps` (docs/C-SEMANTICS.md,
   scalar type, and decayed when it is an array; except, by the
   decision-72 refusals (`Slice.checkD72`; docs/C-SEMANTICS.md, *The
   decision-72 refusals*), the
-  address of a union's member or a subobject of one other than where it
-  is dereferenced directly (`*&g.c`, `(&g)->c`, `*(&*g.b + 1)`; not through a
-  conditional's arms, `*(flag ? &g.c : &g.c)`) (`slice.union-addr`; under pointer arithmetic,
+  address of a union's member or a subobject of one reached through an
+  lvalue that does not name a declared object (`&p->c`, `&f()->c`; not
+  `&g.c` or `g.b`, `C.rootedLv`, since UA2′), other than where it is
+  passed directly to a confined parameter (`Slice.confinedParam`) or
+  dereferenced directly (`*&p->c`, `(&*p)->c`, `*(&*p->b + 1)`; not through a
+  conditional's arms, `*(flag ? &p->c : &p->c)`) (`slice.union-addr`; under pointer arithmetic,
   only an array's elements are exempt, also through `&*`, so
-  `*(&g.c + (1 - 1))` is refused), and, in a full expression with a
+  `*(&p->c + (1 - 1))` is refused), a comparison or difference of a
+  pointer whose value comes from a union member's address within the
+  expression, even from a declared object (`&g.a.x == &g.b.y`,
+  `g.a.x + 2 == g.b.y + 1`, `slice.union-addr`, #1506),
+  and, in a full expression with a
   write not at its root, two union member accesses with the write
   through a union member, or a union member access and a dereference
   with the write through either (`slice.union-unseq`);
@@ -1360,7 +1367,8 @@ The intake accepts direct calls of variadic functions (`printf`, `fprintf`,
 `snprintf`, and variadic functions of separately compiled foreign
 units) and, since varargs-defs PR 1a, variadic definitions (*Variadic
 definitions*, below), not definitions with a `va_list` parameter or
-the varargs builtins (`va_start`, `va_arg`, `va_end`, `va_copy`); a
+`va_copy` (`va_start` and `va_end` are in since PR 1b, and `va_arg`
+since PR 2, at the operands and types *`va_arg`*, below, lists); a
 `va_list` object itself is accepted, and so are ordinary accesses to
 its members and bytes (reading or assigning `ap[0].gp_offset`, copying
 its bytes through the decayed pointer, tests/intake/accept/va-list-bytes.c),
@@ -1511,9 +1519,55 @@ Tests: `variadic_definition_accepted` (IntakeTests), the flat layout's
 (Backend/X64/EmitTests.lean), `tests/intake/accept/va-overflow.c`
 (named `int`, `double`, `int` parameters and calls passing twelve more
 INTEGER arguments, eight in O, and seven more `double`s, compared with
-gcc), and `tests/intake/reject/variadic.c` and `va-end-bytes.c`,
-variadic definitions the intake admits, refused by `slice.expr` for
-their builtins.
+gcc), `tests/intake/accept/va-end-bytes.c`, and
+`tests/intake/accept/va-arg-sum.c`, a variadic definition reading its
+arguments with `va_arg` (*`va_arg`*, below).
+
+### `va_arg` (varargs-defs PR 2)
+
+`Slice.checkVaUses` admits `va_arg(ap, T)` anywhere in an otherwise
+admitted expression (the enclosing expression's checks still apply)
+when its operand is a pointer to the `va_list` structure
+(`C.isVaListParam`) neither `const` nor `volatile`
+(`Slice.vaArgOperandOk`) that is the decay of an automatic `va_list`
+object of the function, named directly, which is used nowhere but as the
+operand of `va_start`, `va_end` and `va_arg` (`Expr.vaObj?`,
+`Stmt.vaEsc`; `slice.va-arg-list`, at the `va_arg` or at the object's
+declaration), and `T` is `int`, `unsigned int`, `long`,
+`unsigned long`, `long long`, `unsigned long long`, a pointer type of the
+slice or `double` (`Slice.vaArgTyMsg?`), naming no structure or union
+(`CType.namesComp`, `slice.va-arg-comp`, decision 72:
+docs/C-SEMANTICS.md, the flexible-member compatibility entry).
+`Typed`'s `vaArg` arms type it (`node'` for the integer and pointer
+types, `nodeF` for `double`). Every other operand and type is a
+completeness limit with its own message (tests/intake/reject/va-arg-*.c).
+The list restriction keeps out every list another function could have
+written: `C.RedUB.vaArgBad` may judge an ambiguous decoding of such a
+list's integer-byte addresses that `C.Red` steps by (decision 72;
+docs/C-SEMANTICS.md, *Variadic functions*). A file-scope or static list,
+or one reached through a pointer or a member, could have been written
+by a foreign function that `va_copy`s into it and calls back before its
+`va_end` (C17 7.16.1.2p2, 7.16.1.3p2 only ask the `va_end` in that
+function); a list whose address or decay is passed on could have been
+read by `va_arg` through it (7.16p3 and its footnote). A `va_list`
+parameter is refused by `slice.abi`. Admitting `va_list` parameters (the
+deferred design) or lifting the list restriction must first close that
+departure (the any-reading rule).
+
+The lowering emits one IR instruction, `Instr.vaArg x p fn`, whose rules
+(`InstrStep.vaArgReg` ... `vaArgSseOvf`) are the memory operations of
+the C rules without the slot record or the type and shape checks, which
+need the linked program and the activation: where those fail, C is
+undefined. The branch depends on `gp_offset` (`fp_offset` for `double`)
+as decoded, and a decode can place a block, so the IR has an undefined
+rule of its own for the case where the reads at some placement have no
+step (`vaArgPlacedUB`, as `C.RedUB.placed`). The flat step
+(`Cfg.fvaArgStep`) and the selected code follow the psABI's algorithm
+(3.5.7): read the offset, read at `reg_save_area + offset` and add
+8 (16) while it is at most 40 (160), else read at `overflow_arg_area` and
+add 8 to it. GCC compares a `double`'s `fp_offset` with 175 instead of
+160; the two agree on every offset a list's layout produces. The
+selected code is branch-free and stores both cursor fields.
 
 ## Function pointers (fn-ptr F3a, F3b-i, F3b-ii, F3c, F3d)
 

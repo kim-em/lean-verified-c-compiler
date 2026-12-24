@@ -120,14 +120,16 @@ def accepted (src : String) : Bool :=
 -- Codex round 4: a misaligned array of arrays.
 #guard ids? "struct S { char c; int a[1][1] __attribute__((packed)); } g;" == some ["slice.type"]
 #guard ids? "struct s { int a; }; int f(struct s v) { return v.a; }" == some ["slice.type", "slice.abi"]
-/-- **The intake guard of a structure result returned in memory** (Quake Q5
-PR C1a-i; docs/C-SEMANTICS.md, row `c17-143`): a definition returning a
+/-- **The intake of a structure result returned in memory** (Quake Q5
+PR 4; docs/C-SEMANTICS.md, row `c17-PR4-1`): a definition returning a
 structure of more than 16 bytes, which the semantics returns to the
 environment through the caller's object (`C.retInMem`, `Step.retOutMem`),
-is refused, its result type being outside the slice, until the
-compiler returns structures (PR C1b). -/
+is admitted when it also passes the rest of `Slice.retMemDefOk` (among
+them `copyOk`: a 24-byte structure with a volatile member stays
+refused), but only its `return x;` of a local: the return of a global
+stays refused. -/
 def sretIntake : Bool :=
-  ids? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == some ["slice.type", "slice.type"] &&
+  ids? "struct s { long a, b, c; } g; struct s f(void) { return g; }" == some ["slice.type"] &&
     !accepted "struct s { long a, b, c; } g; struct s f(void) { return g; }"
 #guard sretIntake
 
@@ -165,13 +167,12 @@ def typedRetBoth? (src : String) : Option Bool × Option Bool := (typedRet? src 
 /-- **`return x;` of a structure returned in memory** (Quake Q5 PR
 C1b-ii-b, `Typed.retMem`): the typing admits it for `x` the name of a
 local of the function, not volatile, of the result's structure type. The
-slice still refuses the definition (its result type), so no compiled
-program changes. -/
+slice admits it too (Quake Q5 PR 4, `Slice.retMemOperand`). -/
 def sretLocal : String :=
   "struct s { long a, b, c; };\nstruct s f(void) { struct s v; v.a = 1; v.b = 2; v.c = 3;\nreturn v; }"
 #guard typedBoth? sretLocal == (some true, some true)
 #guard typedRetBoth? sretLocal == (some true, some true)
-#guard !accepted sretLocal
+#guard accepted sretLocal
 
 /-- Whether `Slice.checkAt fl` refuses the result type of `f` (`slice.type`,
 at the declaration of `f` on line `line`): the signature's own refusal,
@@ -186,9 +187,8 @@ def refusesOperandAt (src : String) (line : Nat) (fl : Bool) : Option Bool :=
   (elab? src).map fun p => (Slice.checkAt fl p).toList.any fun r =>
     r.id == "slice.type" && (r.message.splitOn "the result of 'f'").length == 1 && r.loc.map (·.line) == some line
 
-#guard [false, true].all fun fl => refusesResultAt sretLocal 2 fl == some true
-#guard [false, true].all fun fl => refusesOperandAt sretLocal 3 fl == some true
-#guard [false, true].all fun fl => refusesResultAt sretLocal 3 fl == some false
+#guard [false, true].all fun fl => refusesResultAt sretLocal 2 fl == some false
+#guard [false, true].all fun fl => refusesOperandAt sretLocal 3 fl == some false
 
 /-- The typing facts of definition `f` (`Typed.func`, at the flag `fl`). -/
 def typedFunc? (src : String) (fl : Bool) : Option Bool :=
@@ -1016,14 +1016,23 @@ hand-made expressions over the table `cs` (entry 11 the union
 `{ int m; char c; }`). -/
 
 -- The address of a union's byte member, kept in a pointer, then an
--- unsequenced store to the overlapping wider member.
+-- unsequenced store to the overlapping wider member: through a pointer
+-- (`gp->b`) the address is `slice.union-addr`; from the declared object
+-- (`g.b`, `C.rootedLv`) it is admitted, and only the unsequenced
+-- accesses are refused.
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g, *gp = &g;
+  int f(void) { unsigned char *q = &gp->b[0]; g.i = (*q = 1); return 0; }" == some ["slice.union-addr", "slice.union-unseq"]
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g, *gp = &g;
+  int f(void) { unsigned char *q = gp->b; return ((g.i = 2) != 0) + *q; }" == some ["slice.union-addr", "slice.union-unseq"]
 #guard ids? "union u { unsigned i; unsigned char b[4]; } g;
-  int f(void) { unsigned char *q = &g.b[0]; g.i = (*q = 1); return 0; }" == some ["slice.union-addr", "slice.union-unseq"]
+  int f(void) { unsigned char *q = &g.b[0]; g.i = (*q = 1); return 0; }" == some ["slice.union-unseq"]
 #guard ids? "union u { unsigned i; unsigned char b[4]; } g;
-  int f(void) { unsigned char *q = g.b; return ((g.i = 2) != 0) + *q; }" == some ["slice.union-addr", "slice.union-unseq"]
-#guard ids? "union u { unsigned i; unsigned char b[4]; } g; unsigned char *q = &g.b[1];" == some ["slice.union-addr"]
+  int f(void) { unsigned char *q = g.b; return ((g.i = 2) != 0) + *q; }" == some ["slice.union-unseq"]
+#guard ids? "union u { unsigned i; unsigned char b[4]; } g; unsigned char *q = &g.b[1];" == some []
 #guard ids? "struct s { char a; char b; }; union u { int i; struct s s; } g;
-  char *h(void) { return &g.s.b; }" == some ["slice.union-addr"]
+  char *h(void) { return &g.s.b; }" == some []
+#guard ids? "struct s { char a; char b; }; union u { int i; struct s s; } g, *gp = &g;
+  char *h(void) { return &gp->s.b; }" == some ["slice.union-addr"]
 #guard ids? "union u { int i; char c; };
   int *h(union u *p) { return &p->i; }" == some ["slice.union-addr"]
 -- An element or member reached through an address only dereferenced is
@@ -1031,12 +1040,16 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "union u { unsigned i; unsigned char b[4]; } g;
   int f(int k) { return g.b[k] + *(&g.b[0] + 1) + (&g)->b[2]; }" == some []
 -- Pointer arithmetic on the address of a scalar member is not an array's
--- element (Codex round 11 of PR #279).
-#guard ids? "union u { unsigned i; unsigned char c; } g; int f(void) { return *(&g.c + (1 - 1)); }" ==
+-- element (Codex round 11 of PR #279): refused through a pointer, admitted
+-- from the declared object, where the access through the moved pointer is
+-- opaque on the shared bytes (`C.touchKindAt`).
+#guard ids? "union u { unsigned i; unsigned char c; } g, *gp = &g; int f(void) { return *(&gp->c + (1 - 1)); }" ==
   some ["slice.union-addr"]
+#guard ids? "union u { unsigned i; unsigned char c; } g; int f(void) { return *(&g.c + (1 - 1)); }" == some []
 -- Nor is it through `&*`, which cancels (C17 6.5.3.2p3; Codex round 12).
-#guard ids? "union u { unsigned i; unsigned char c; } g; int f(void) { return *(&*(&g.c) + (1 - 1)); }" ==
+#guard ids? "union u { unsigned i; unsigned char c; } g, *gp = &g; int f(void) { return *(&*(&gp->c) + (1 - 1)); }" ==
   some ["slice.union-addr"]
+#guard ids? "union u { unsigned i; unsigned char c; } g; int f(void) { return *(&*(&g.c) + (1 - 1)); }" == some []
 -- Two members with the same bytes, one written, unsequenced.
 #guard ids? "union U { int i; unsigned u; } g; int f(void) { return (g.i = 1) + g.u; }" ==
   some ["slice.union-unseq"]
@@ -1128,16 +1141,51 @@ hand-made expressions over the table `cs` (entry 11 the union
 #guard ids? "int f(void) { int x = 1; unsigned char b[4]; __builtin_memcpy(b, (char *)&x, 4); return b[0]; }" == some []
 -- The lift keeps checking the parts: a `__builtin_memcpy` operand and a
 -- member access's base are still walked for `slice.union-addr`.
+#guard ids? "union U { int *p; long n; } g, *gp = &g; long n;
+  int f(void) { __builtin_memcpy(&gp->p, &n, sizeof n); return 0; }" == some ["slice.union-addr"]
+#guard ids? "union U { int *p; long n; } g, *gp = &g; long n;
+  int f(void) { __builtin_memcpy(&n, &gp->p, sizeof n); return 0; }" == some ["slice.union-addr"]
 #guard ids? "union U { int *p; long n; } g; long n;
-  int f(void) { __builtin_memcpy(&g.p, &n, sizeof n); return 0; }" == some ["slice.union-addr"]
-#guard ids? "union U { int *p; long n; } g; long n;
-  int f(void) { __builtin_memcpy(&n, &g.p, sizeof n); return 0; }" == some ["slice.union-addr"]
+  int f(void) { __builtin_memcpy(&g.p, &n, sizeof n); return 0; }" == some []
 -- The former ptr-bytes-union.c witness: a relational comparison of two
 -- pointers reloaded through union members from an integer's bytes.
 #guard accepted "int a[1], b[1]; union P { int *p; unsigned long n; };
   int main(void) { union P x = {0}, y = {0}, z = {0}; x.p = a + 1; y.n = x.n; z.n = x.n; return y.p < z.p; }"
+#guard ids? "struct S { int x; }; union U { struct S s; long n; } g, *gp = &g;
+  int f(int k) { return (k ? &gp->s : &gp->s)->x; }" == some ["slice.union-addr", "slice.union-addr"]
 #guard ids? "struct S { int x; }; union U { struct S s; long n; } g;
-  int f(int k) { return (k ? &g.s : &g.s)->x; }" == some ["slice.union-addr", "slice.union-addr"]
+  int f(int k) { return (k ? &g.s : &g.s)->x; }" == some []
+/-- A comparison or difference of which an operand's value comes from a
+union member's address (`Slice.unionCmp`, `Expr.unionPtrVia`, #1506):
+refused even from the declared object, since the semantics compares
+equal the addresses of two members' subobjects at one offset, where C17
+has distinct objects compare unequal (6.5.9p6) — moved by arithmetic or
+not, inside `&*` and through a conversion there, through an element's
+member, as an assignment's value, a comma's right operand, either arm of
+a conditional, through a cast to an integer and back, on either side; a
+pointer or integer loaded from an object, a pointer to the whole union,
+and an integer comparison of a converted address compare. -/
+theorem d72_union_cmp : True := by
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { return u.a.x + 2 == u.b.y + 1; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; long f(void) { return (u.a.x + 2) - u.b.y; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { return (char *)(u.a.x + 2) < (char *)u.b.y; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { return &u.a.x[2] == &u.b.y[1]; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { return &*(u.a.x + 2) == u.b.y; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { return (&*(const int *)(u.a.x + 1) + 1) == (&*(const int *)u.b.y + 1); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { int *q, *r; return (q = u.a.x + 2) == (r = u.b.y + 1); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int *p) { return p == u.b.y + 1; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct E { int f; }; struct A { struct E s[2]; }; union U { struct A a; long n[2]; } u; int f(long *p) { return p == (long *)&u.a.s[1].f; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int pad; int x; }; struct B { unsigned pad; int y; }; union U { struct A a; struct B b; } u; int f(void) { return &u.a.x == &u.b.y; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int *p) { return (0, u.a.x + 2) == p; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int k, int *p, int *q) { return (k ? u.a.x + 2 : p) == q; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int k, int *p, int *q) { return (k ? p : u.a.x + 2) == q; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int *p) { return (int *)(unsigned long)(u.a.x + 2) == p; }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; unsigned long n; int f(int *p) { n = (unsigned long)(u.a.x + 2); return (int *)n == p; }") (some [])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(unsigned long n) { return (unsigned long)&u.a.x[1] == n; }") (some [])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(int *p, int *q) { return p == q; }") (some [])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(void) { int *p = u.a.x, *q = u.b.y; return *p + *q; }") (some [])
+  run_tac expectEq (ids? "struct A { int x[2]; }; struct B { int pad; int y[1]; }; union U { struct A a; struct B b; } u; int f(union U *p) { return p == &u; }") (some [])
+  trivial
 -- c17-143 (#514): one byte of a pointer copied into an `unsigned char`
 -- is admitted since #440 PR 3 lifted `slice.ptr-bytes`, whether the copy
 -- names the pointer object (also through an inline cast), reads a
@@ -1337,31 +1385,45 @@ def gC : Expr := .mk (.member gU 11 1) charTy .lvalue pos0
 def rv (e : Expr) : Expr := .mk (.conv .lvalue e false false []) e.ty .rvalue pos0
 def cpTy : QualType := .mk (.pointer charTy) {} none
 def addrGC : Expr := .mk (.addrOf gC) cpTy .rvalue pos0
+/-- `p->c` for `p` a global pointer to the union: an lvalue that does not
+name its object from a declared one (`C.rootedLv`). -/
+def pU : Expr :=
+  .mk (.deref (rv (.mk (.var (.global "p")) (.mk (.pointer (compTy 11)) {} none) .lvalue pos0)) false)
+    (compTy 11) .lvalue pos0
+def pC : Expr := .mk (.member pU 11 1) charTy .lvalue pos0
+def addrPC : Expr := .mk (.addrOf pC) cpTy .rvalue pos0
 def one : Expr := .mk (.intConst 1) intTy .rvalue pos0
 def zero : Expr := .mk (.intConst 0) intTy .rvalue pos0
 def addI (a b : Expr) : Expr := .mk (.arith .add (.signed 32) a b false) intTy .rvalue pos0
 def asg (a b : Expr) : Expr := .mk (.assign a b) a.ty .rvalue pos0
 def rejIds (r : Slice.Result) : List String := r.rejections.toList.map (·.id)
 
-/-- `g.c` decayed, as if `c` were a `char[1]` member (a synthetic node:
-the array decay's hook of `Slice.unionAddr`). -/
-def decayGC : Expr :=
-  .mk (.conv .arrayDecay (.mk (.member gU 11 1) (.mk (.array charTy (.fixed 1)) {} none) .lvalue pos0) false false [])
+/-- `u.c` decayed, as if `c` were a `char[1]` member (a synthetic node:
+the array decay's hook of `Slice.unionAddr`), for the union `u` (`gU` or
+`pU`). -/
+def decayC (u : Expr) : Expr :=
+  .mk (.conv .arrayDecay (.mk (.member u 11 1) (.mk (.array charTy (.fixed 1)) {} none) .lvalue pos0) false false [])
     cpTy .rvalue pos0
 
-/-- `&g.c` is refused (`Slice.unionAddr`), as is `g.c` decayed, `*&g.c` and `&g` are not, and
-`*(&g.c + 0)` and `*(&*(&g.c) + 0)` are (`Slice.d72PtrArith`; with the
-literal `0` conservatively: the source guards use the computed `1 - 1`). -/
+/-- `&p->c` is refused (`Slice.unionAddr`), as is `p->c` decayed, `*&p->c` and `&*p` are not, and
+`*(&p->c + 0)` and `*(&*(&p->c) + 0)` are (`Slice.d72PtrArith`; with the
+literal `0` conservatively: the source guards use the computed `1 - 1`).
+From the declared `g` (`C.rootedLv`), `&g.c`, `g.c` decayed and
+`*(&g.c + 0)` are admitted. -/
 theorem d72_union_addr :
-    rejIds (Slice.d72Expr cs (fun _ _ => false) addrGC) = ["slice.union-addr"] ∧
-      rejIds (Slice.d72Expr cs (fun _ _ => false) (.mk (.deref addrGC false) charTy .lvalue pos0)) = [] ∧
-      rejIds (Slice.d72Expr cs (fun _ _ => false) (.mk (.addrOf gU) (.mk (.pointer (compTy 11)) {} none) .rvalue pos0)) = [] ∧
-      rejIds (Slice.d72Expr cs (fun _ _ => false) (.mk (.deref (.mk (.ptrAdd addrGC zero 1 false) cpTy .rvalue pos0) false) charTy .lvalue pos0)) =
+    rejIds (Slice.d72Expr cs (fun _ _ => false) addrPC) = ["slice.union-addr"] ∧
+      rejIds (Slice.d72Expr cs (fun _ _ => false) (.mk (.deref addrPC false) charTy .lvalue pos0)) = [] ∧
+      rejIds (Slice.d72Expr cs (fun _ _ => false) (.mk (.addrOf pU) (.mk (.pointer (compTy 11)) {} none) .rvalue pos0)) = [] ∧
+      rejIds (Slice.d72Expr cs (fun _ _ => false) (.mk (.deref (.mk (.ptrAdd addrPC zero 1 false) cpTy .rvalue pos0) false) charTy .lvalue pos0)) =
         ["slice.union-addr"] ∧
       rejIds (Slice.d72Expr cs (fun _ _ => false) (.mk (.deref (.mk (.ptrAdd
-        (.mk (.addrOf (.mk (.deref addrGC false) charTy .lvalue pos0)) cpTy .rvalue pos0) zero 1 false)
+        (.mk (.addrOf (.mk (.deref addrPC false) charTy .lvalue pos0)) cpTy .rvalue pos0) zero 1 false)
         cpTy .rvalue pos0) false) charTy .lvalue pos0)) = ["slice.union-addr"] ∧
-      rejIds (Slice.d72Expr cs (fun _ _ => false) decayGC) = ["slice.union-addr"] := by
+      rejIds (Slice.d72Expr cs (fun _ _ => false) (decayC pU)) = ["slice.union-addr"] ∧
+      rejIds (Slice.d72Expr cs (fun _ _ => false) addrGC) = [] ∧
+      rejIds (Slice.d72Expr cs (fun _ _ => false) (decayC gU)) = [] ∧
+      rejIds (Slice.d72Expr cs (fun _ _ => false) (.mk (.deref (.mk (.ptrAdd addrGC zero 1 false) cpTy .rvalue pos0) false) charTy .lvalue pos0)) =
+        [] := by
   decide +kernel
 
 /-- A union member's address passed to a confined parameter
@@ -1377,48 +1439,52 @@ increments it, writes through it, writes a global or an automatic object
 whose address is taken beside a dereference of it; an argument with
 pointer arithmetic (`g.b + 1`) is not exempt. -/
 theorem d72_union_addr_confined : True := by
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, int k) { unsigned s = 0; while (k-- > 0) s = s * 31u + p[k]; return s; } unsigned m(void) { return f(g.b, 8); }") (some [])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { unsigned s = p[0] + (unsigned)h(); return s + *(p + 1); } unsigned m(void) { return f(&g.b[2]); }") (some [])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); unsigned f(const unsigned char *p) { return p[0]; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static const unsigned char *q; static unsigned f(const unsigned char *p) { q = p; return 0; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static const unsigned char *f(const unsigned char *p) { return p; } unsigned m(void) { return *f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { const unsigned char *q = p; return *q; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); unsigned e(const unsigned char *); static unsigned f(const unsigned char *p) { return e(p + 1); } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static const unsigned char *q; static unsigned f(const unsigned char *p) { q = &p[1]; return 0; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "struct s { unsigned char a[4]; unsigned char b[4]; }; union w { unsigned long n; struct s s; }; union w g; static unsigned f(const struct s *p) { return p->a[0]; } unsigned m(void) { return f(&g.s); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "struct t { unsigned char a; unsigned char b; }; union w { unsigned long n; struct t s; }; union w g; static unsigned f(const struct t *p) { return p->a + p->b; } unsigned m(void) { return f(&g.s); }") (some [])
-  run_tac expectEq (ids? "struct t { unsigned char a; unsigned char b; }; union w { unsigned long n; struct t s; }; union w g; static const unsigned char *q; static unsigned f(const struct t *p) { q = &p->b; return 0; } unsigned m(void) { return f(&g.s); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "struct s { unsigned char a[4]; unsigned char b[4]; }; union w { unsigned long n; struct s s; }; union w g; static const unsigned char *q; static unsigned f(const struct s *p) { q = p->b; return 0; } unsigned m(void) { return f(&g.s); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "struct s { unsigned char a[4]; unsigned char b[4]; }; union w { unsigned long n; struct s s; }; union w g; static const unsigned char *q; static unsigned f(const struct s *p) { q = &p->a[1]; return 0; } unsigned m(void) { return f(&g.s); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { return p != 0 ? p[0] : 0u; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { unsigned s = *p; p++; return s + *p; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(unsigned char *p) { p[0] = 1; return 0; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { unsigned s; s = p[0] + (gl = 1); return s; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { unsigned s, *ps = &s; s = p[0]; return *ps; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, int k) { return p[k]; } unsigned m(void) { return f(g.b, 1) + f(g.b + 1, 0); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w ga[2]; int e(const unsigned char *); static unsigned f(const unsigned char *p) { return *p; } unsigned m(void) { return f(&ga[e(ga[0].b + 1)].b[0]); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); unsigned (*fp)(const unsigned char *); unsigned m(void) { return fp(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(int n, ...) { return 0u; } unsigned m(void) { return f(1, g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *); static unsigned f(const unsigned char *p) { return *p; } unsigned m(void) { return f(g.b); }") (some [])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static const unsigned char *q; static unsigned f(int k, const unsigned char *p, const unsigned char *r) { q = r; return p[k]; } unsigned m(void) { return f(0, g.b, &g.b[1]); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, const unsigned char *r) { return *p + *r; } unsigned m(void) { return f(g.b, &g.b[1]); }") (some [])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, unsigned char *r) { return *p + (*r = 2); } unsigned m(void) { return f(g.b, &g.b[0]); }") (some ["slice.union-addr", "slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { static unsigned saved; return *p + (saved = 2); } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { return *(unsigned char *)p; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static const unsigned char *q; static unsigned f(const unsigned char *p) { int k; for (k = 0; k < 1; q = p, k++) ; return 0; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { while (*p && (gl = 1)) return 1; return 0; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { switch (*p + (gl = 1)) { default: return 1; } } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(int k, const unsigned char *p) { return *p; } unsigned m(void) { return f(0, g.b); }") (some [])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { const unsigned char *q = &p[1]; return *q; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "struct t { unsigned char a; unsigned char b; }; union w { unsigned long n; struct t s; }; union w g; static unsigned f(const struct t *p) { const unsigned char *q = &p->b; return 0u; } unsigned m(void) { return f(&g.s); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(p) const unsigned char *p; { return *p; } unsigned m(void) { return f(g.b); }") (some ["slice.call", "slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, unsigned long *q) { return *p + (unsigned)(*q = 2); } unsigned m(void) { return f(g.b, &g.n); }") (some ["slice.union-addr", "slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static const unsigned char *q; static unsigned f(const unsigned char *p) { for (; (q = p) != 0; ) break; return 0u; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); int h2(unsigned long); static unsigned f(const unsigned char *p) { return *p + (unsigned)h2(g.n = 2); } unsigned m(void) { return f(g.b); }") (some ["slice.union-unseq", "slice.call-order", "slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, int n) { return n ? f(p, n - 1) : *p; } unsigned m(void) { return f(g.b, 1); }") (some ["slice.union-addr"])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); static unsigned f(unsigned char *p) { return *p; } unsigned m(void) { return f((unsigned char *)(void *)g.b); }") (some [])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); struct t2 { unsigned a; unsigned b; }; static unsigned f(const unsigned char *p) { struct t2 s = { 0, 0 }; s.a = *p; return s.a; } unsigned m(void) { return f(g.b); }") (some [])
-  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned gl; int h(void); struct t2 { unsigned a; unsigned b; }; static unsigned f(const unsigned char *p) { struct t2 s = { 0, 0 }; unsigned *q = &s.b; s.a = *p; return s.a + *q; } unsigned m(void) { return f(g.b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, int k) { unsigned s = 0; while (k-- > 0) s = s * 31u + p[k]; return s; } unsigned m(void) { return f(gp->b, 8); }") (some [])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { unsigned s = p[0] + (unsigned)h(); return s + *(p + 1); } unsigned m(void) { return f(&gp->b[2]); }") (some [])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); unsigned f(const unsigned char *p) { return p[0]; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static const unsigned char *q; static unsigned f(const unsigned char *p) { q = p; return 0; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static const unsigned char *f(const unsigned char *p) { return p; } unsigned m(void) { return *f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { const unsigned char *q = p; return *q; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); unsigned e(const unsigned char *); static unsigned f(const unsigned char *p) { return e(p + 1); } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static const unsigned char *q; static unsigned f(const unsigned char *p) { q = &p[1]; return 0; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct s { unsigned char a[4]; unsigned char b[4]; }; union w { unsigned long n; struct s s; }; union w g, *gp = &g; static unsigned f(const struct s *p) { return p->a[0]; } unsigned m(void) { return f(&gp->s); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct t { unsigned char a; unsigned char b; }; union w { unsigned long n; struct t s; }; union w g, *gp = &g; static unsigned f(const struct t *p) { return p->a + p->b; } unsigned m(void) { return f(&gp->s); }") (some [])
+  run_tac expectEq (ids? "struct t { unsigned char a; unsigned char b; }; union w { unsigned long n; struct t s; }; union w g, *gp = &g; static const unsigned char *q; static unsigned f(const struct t *p) { q = &p->b; return 0; } unsigned m(void) { return f(&gp->s); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct s { unsigned char a[4]; unsigned char b[4]; }; union w { unsigned long n; struct s s; }; union w g, *gp = &g; static const unsigned char *q; static unsigned f(const struct s *p) { q = p->b; return 0; } unsigned m(void) { return f(&gp->s); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct s { unsigned char a[4]; unsigned char b[4]; }; union w { unsigned long n; struct s s; }; union w g, *gp = &g; static const unsigned char *q; static unsigned f(const struct s *p) { q = &p->a[1]; return 0; } unsigned m(void) { return f(&gp->s); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { return p != 0 ? p[0] : 0u; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { unsigned s = *p; p++; return s + *p; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(unsigned char *p) { p[0] = 1; return 0; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { unsigned s; s = p[0] + (gl = 1); return s; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { unsigned s, *ps = &s; s = p[0]; return *ps; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, int k) { return p[k]; } unsigned m(void) { return f(gp->b, 1) + f(gp->b + 1, 0); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w ga[2], *gp = ga; int e(const unsigned char *); static unsigned f(const unsigned char *p) { return *p; } unsigned m(void) { return f(&gp[e(gp[0].b + 1)].b[0]); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); unsigned (*fp)(const unsigned char *); unsigned m(void) { return fp(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(int n, ...) { return 0u; } unsigned m(void) { return f(1, gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *); static unsigned f(const unsigned char *p) { return *p; } unsigned m(void) { return f(gp->b); }") (some [])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static const unsigned char *q; static unsigned f(int k, const unsigned char *p, const unsigned char *r) { q = r; return p[k]; } unsigned m(void) { return f(0, gp->b, &gp->b[1]); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, const unsigned char *r) { return *p + *r; } unsigned m(void) { return f(gp->b, &gp->b[1]); }") (some [])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, unsigned char *r) { return *p + (*r = 2); } unsigned m(void) { return f(gp->b, &gp->b[0]); }") (some ["slice.union-addr", "slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { static unsigned saved; return *p + (saved = 2); } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { return *(unsigned char *)p; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static const unsigned char *q; static unsigned f(const unsigned char *p) { int k; for (k = 0; k < 1; q = p, k++) ; return 0; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { while (*p && (gl = 1)) return 1; return 0; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { switch (*p + (gl = 1)) { default: return 1; } } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(int k, const unsigned char *p) { return *p; } unsigned m(void) { return f(0, gp->b); }") (some [])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p) { const unsigned char *q = &p[1]; return *q; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "struct t { unsigned char a; unsigned char b; }; union w { unsigned long n; struct t s; }; union w g, *gp = &g; static unsigned f(const struct t *p) { const unsigned char *q = &p->b; return 0u; } unsigned m(void) { return f(&gp->s); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(p) const unsigned char *p; { return *p; } unsigned m(void) { return f(gp->b); }") (some ["slice.call", "slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, unsigned long *q) { return *p + (unsigned)(*q = 2); } unsigned m(void) { return f(gp->b, &gp->n); }") (some ["slice.union-addr", "slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static const unsigned char *q; static unsigned f(const unsigned char *p) { for (; (q = p) != 0; ) break; return 0u; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); int h2(unsigned long); static unsigned f(const unsigned char *p) { return *p + (unsigned)h2(g.n = 2); } unsigned m(void) { return f(gp->b); }") (some ["slice.union-unseq", "slice.call-order", "slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(const unsigned char *p, int n) { return n ? f(p, n - 1) : *p; } unsigned m(void) { return f(gp->b, 1); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); static unsigned f(unsigned char *p) { return *p; } unsigned m(void) { return f((unsigned char *)(void *)gp->b); }") (some [])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); unsigned f(unsigned char *p) { return *p; } unsigned m(void) { return f((unsigned char *)(void *)gp->b); }") (some ["slice.union-addr"])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); struct t2 { unsigned a; unsigned b; }; static unsigned f(const unsigned char *p) { struct t2 s = { 0, 0 }; s.a = *p; return s.a; } unsigned m(void) { return f(gp->b); }") (some [])
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g, *gp = &g; unsigned gl; int h(void); struct t2 { unsigned a; unsigned b; }; static unsigned f(const unsigned char *p) { struct t2 s = { 0, 0 }; unsigned *q = &s.b; s.a = *p; return s.a + *q; } unsigned m(void) { return f(gp->b); }") (some ["slice.union-addr"])
+  -- From the declared object (`C.rootedLv`), an argument is admitted
+  -- whether or not the parameter is confined.
+  run_tac expectEq (ids? "union w { unsigned long n; unsigned char b[8]; }; union w g; unsigned f(const unsigned char *p) { return p[0]; } unsigned m(void) { return f(g.b); }") (some [])
   trivial
 
 def qL : Expr := .mk (.var (.local "q")) cpTy .lvalue pos0
@@ -1530,19 +1596,24 @@ theorem d72_ptr_bytes_lifted :
 
 def uL : Expr := .mk (.var (.local "u")) (compTy 11) .lvalue pos0
 def uLvD : LocalVar := { name := "u", type := compTy 11, align := 4, loc := pos0 }
+def upTy : QualType := .mk (.pointer (compTy 11)) {} none
+def qUL : Expr := .mk (.var (.local "q")) upTy .lvalue pos0
+def qLvD : LocalVar := { name := "q", type := upTy, align := 8, loc := pos0 }
 /-- The body of `d72Prog`. -/
 def d72Body : Stmt :=
-  .block #["u"] #[.init "u" #[.zero #[]],
-    .expr (.mk (.addrOf (.mk (.member uL 11 1) charTy .lvalue pos0)) cpTy .rvalue pos0),
+  .block #["u", "q"] #[.init "u" #[.zero #[]],
+    .expr (.mk (.assign qUL (.mk (.addrOf uL) upTy .rvalue pos0)) upTy .rvalue pos0),
+    .expr (.mk (.addrOf (.mk (.member (.mk (.deref (rv qUL) false) (compTy 11) .lvalue pos0) 11 1) charTy .lvalue pos0))
+      cpTy .rvalue pos0),
     .ret (some (.mk (.intConst 0) intTy .rvalue pos0))]
 
 /-- `int f(void)`, with the body `d72Body`. -/
 def d72Fn : FunctionDecl :=
   { name := "f", symbol := "f", type := .mk intTy [] false true, linkage := .external,
     definition := .external, isInline := false, noreturn := false, loc := pos0,
-    body := some { params := #[], locals := #[uLvD], body := d72Body } }
+    body := some { params := #[], locals := #[uLvD, qLvD], body := d72Body } }
 
-/-- `int f(void) { union { int m; char c; } u = {0}; &u.c; return 0; }` -/
+/-- `int f(void) { union { int m; char c; } u = {0}, *q; q = &u; &q->c; return 0; }` -/
 def d72Prog : Program :=
   { target := "x86_64-linux", composites := cs, enums := #[], globals := #[], strings := #[],
     functions := #[d72Fn] }
