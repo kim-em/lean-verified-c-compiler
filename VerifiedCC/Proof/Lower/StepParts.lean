@@ -121,10 +121,13 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (k : C.REx
   volAcc : VolAccAt L a k m
   /-- Every exposed block has an address (`InvAt.expAddr`). -/
   expAddr : ExpAddr m
-  /-- The node's source expressions are path-typed (`InvAt.paths`): in
-  particular a load's operand is no volatile parameter's entry read
-  (`LocalNoEntryRead`, for `OrdAccess.scalar`). -/
+  /-- The node's source expressions are path-typed (`InvAt.paths`). -/
   paths : RPT L a.unit a.body k
+  /-- A volatile parameter of the activation is an integer other than
+  `_Bool` (`ObjsVolOK.volParam`): an `entry` load reads at `Cfg`'s chunk
+  of its type, C's (`head_load`). -/
+  volParam : ∀ p ∈ a.body.params.toList, p.var.type.quals.volatile = true →
+    ∃ k q w, p.var.type = .mk (.int k) q w ∧ k ≠ .bool
 
 /-- The setting at the expression C's steps from the node reach. -/
 theorem NodeEnv.star {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {k k' : C.RExpr} {m : C.Mem}
@@ -472,7 +475,15 @@ structure StepPartsAt (fl : Bool) : Prop where
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool} {rp : List LeanCFrontend.Ast.ConvKind}, e.ty.quals.volatile = false →
     C.accessOf L.target (L.enums a.unit) e.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target (L.enums a.unit) e.ty)) m ρ' m') →
-    LocalNoEntryRead a.body e → VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m → Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m
+    (∀ q fp, ¬ C.EntryRead ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp])) →
+    VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m → Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m
+  /-- An `entry` load of a slot with no lowered step (`IR.LoadOk`'s slot
+  condition holds of a slot's block). -/
+  entryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
+    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {s : SlotId} {cf fe : Bool} {rp : List LeanCFrontend.Ast.ConvKind},
+    e.ty.quals.volatile = false → C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al) →
+    CUL L a G ρ k m (.slot s) → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) (.slot s) al .entry) m ρ' m') →
+    Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
   unaryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : UnaryArith}
     {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},

@@ -77,7 +77,7 @@ theorem Wrongs.op2Ls {n ty ka kb pa rb} (ha : CUL L a G ρ ka m pa) (hb : CU L a
 theorem step_load_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
     {c : C.Chunk} (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (c, al)) (hcr : ChunkR c t)
     (hk : CUL L a G ρ k m pa) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target (L.enums a.unit) e.ty)) m ρ' m')
-    (hne : LocalNoEntryRead a.body e)
+    (hne : ∀ q fp, ¬ C.EntryRead ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]))
     (hva : VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m) : Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m := by
   refine Wrongs.op1Ls hk fun q fp hq hs => ?_
   have hin := inSlice1 (L := L) (n := .conv .lvalue e cf fe rp) (ty := ty) (k := .loc q fp) rfl ⟨hv, by rw [hacc]; rfl⟩
@@ -90,7 +90,39 @@ theorem step_load_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : 
   | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
   | load _ hacc' hl =>
     rw [hacc] at hacc'; cases hacc'
-    exact h ⟨_, _, .load hq (hcr.loadAt hacc hl) (.of_noVolHit (readKind_ne_entry _ _ _) (hcr.size ▸ (hva.star hs).here (.scalar rfl hv (hne.not_entryRead (X := ⟨L, a⟩)) hacc (resolve_of_loadV hl) hin) hu))⟩
+    exact h ⟨_, _, .load hq (hcr.loadAt hacc hl) (.of_noVolHit (readKind_ne_entry _ _ _) (hcr.size ▸ (hva.star hs).here (.scalar rfl hv (hne q fp) hacc (resolve_of_loadV hl) hin) hu))⟩
+  | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
+  | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
+
+/-- **An `entry` load of a slot with no lowered step**: C's `Red.load`
+would give it one. An `entry` load reads as C's lvalue conversion does
+(`Mem.LoadV` at the chunk, `IR.LoadAt`), and `IR.LoadOk` asks of it only
+that its block be a slot's, which the slot's address gives. -/
+theorem step_loadEntry_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat}
+    {s : SlotId} (hv : e.ty.quals.volatile = false)
+    (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al))
+    (hk : CUL L a G ρ k m (.slot s)) (h : ¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) (.slot s) al .entry) m ρ' m') :
+    Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m := by
+  refine Wrongs.op1Ls hk fun q fp hq _ => ?_
+  have hin := inSlice1 (L := L) (n := .conv .lvalue e cf fe rp) (ty := ty) (k := .loc q fp) rfl ⟨hv, by rw [hacc]; rfl⟩
+  by_cases hu : C.RedUB ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) m
+  · exact Wrongs.of_ub hu
+  refine Wrongs.of_nored hin ?_
+  refine Red.noStep_of_imm (by simp [C.RExpr.done]) (by simp) (fun r' m'' hr hnp => ?_)
+  cases hr with
+  | defer => exact hnp _ _ rfl
+  | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+  | load _ hacc' hl =>
+    rw [hacc] at hacc'; cases hacc'
+    cases hs : G.slot s with
+    | none => simp [Expr.eval, hs] at hq
+    | some b =>
+      have hq' : q = .blk b 0 .whole := by simp [Expr.eval, hs] at hq; exact hq.symm
+      subst hq'
+      have hr := resolve_of_loadV hl
+      simp only [C.Mem.norm] at hr
+      cases hr
+      exact h ⟨_, _, .load hq hl ⟨s, hs⟩⟩
   | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
   | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 

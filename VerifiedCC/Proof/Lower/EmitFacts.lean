@@ -445,7 +445,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     exact CodeGood.cons ⟨h1.2, trivial⟩ (CodeGood.cons ⟨⟨trivial, by simp⟩, trivial⟩
       (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩ CodeGood.nil))
   case load =>
-    intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ ih ht hr
+    intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ _ ih ht hr
     have := ih (by typed_op ht) hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2, trivial⟩), RGood.temp⟩
   case arrayDecay =>

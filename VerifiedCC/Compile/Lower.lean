@@ -634,15 +634,39 @@ def entryAtOf (body : FunctionBody) (x : String) (t : QualType) : Bool :=
 read (`LoadKind.entry`) when `e` has `C.EntryRead`'s shape, the read
 `C.volEntry` makes of a volatile parameter's bound value (`C.paramRead`:
 the parameter by name, through its type with `volatile` removed;
-`ECtx.entryAt`), else `readKind` of its type. Valid only while Admit
-excludes EntryRead-shaped body reads (`LocalNoEntryRead`,
-`convKind_body_ne_entry`). At the third flip, when volatile parameters
-are admitted, replace the shape test by ruling (iii)'s entry-only
-marker; `convKind_body_ne_entry`'s proof then needs the marker. -/
+`ECtx.entryAt`), else `readKind` of its type. The C model reads any
+EntryRead-shaped conversion the same way (`convKind_entry_iff`), so no
+intake exclusion is needed here. At the third flip, when volatile
+parameters are admitted, the shape test becomes ruling (iii)'s
+entry-only marker test, a one-line change in this function. -/
 def convKind (X : ECtx) (e : Ast.Expr) : LoadKind :=
   match e with
-  | .mk (.var (.local x)) t _ _ => if X.entryAt x t then .entry else readKind X.T X.P.enums e.ty
+  | .mk (.var (.local x)) t _ _ => if !t.quals.volatile && X.entryAt x t then .entry else readKind X.T X.P.enums t
   | _ => readKind X.T X.P.enums e.ty
+
+/-- A volatile lvalue's conversion reads by `readKind` (`convKind`'s
+`entry` reads are through non-volatile lvalues). -/
+theorem convKind_of_vol (X : ECtx) {e : Ast.Expr} (h : e.ty.quals.volatile = true) :
+    convKind X e = readKind X.T X.P.enums e.ty := by
+  unfold convKind; split
+  · simp_all [Ast.Expr.ty]
+  · rfl
+
+/-- An `entry` read is of a variable (`convKind`'s shape). -/
+theorem convKind_entry_local {X : ECtx} {e : Ast.Expr} (h : convKind X e = .entry) :
+    ∃ x t c l, e = .mk (.var (.local x)) t c l := by
+  unfold convKind at h; split at h
+  · exact ⟨_, _, _, _, rfl⟩
+  · exact absurd h (readKind_ne_entry _ _ _)
+
+/-- `convKind` is `entry` or `readKind`. -/
+theorem convKind_cases (X : ECtx) (e : Ast.Expr) :
+    convKind X e = .entry ∨ convKind X e = readKind X.T X.P.enums e.ty := by
+  unfold convKind; split
+  · split
+    · exact .inl rfl
+    · exact .inr rfl
+  · exact .inr rfl
 
 /-- The reference to global `s` of the unit, with its linkage. -/
 def symRef (X : ECtx) (s : String) : LM SymRef :=

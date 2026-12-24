@@ -663,7 +663,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
   have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a h m :=
     ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
       by rw [CStep.enums_of_unit hx.act.prog, hx.ctx]; rfl, ((hinv.volAcc hS.novol).star hrs).ctx hK, hinv.expAddr m rfl,
-      RPT.of_plug (hK h h) (pt_rstar hrs hinv.paths.1)⟩
+      RPT.of_plug (hK h h) (pt_rstar hrs hinv.paths.1), hS.novol.volParam hinv.acts.1⟩
   have hok := own_headOK hP henv hE hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst

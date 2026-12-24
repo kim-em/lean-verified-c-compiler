@@ -331,7 +331,7 @@ theorem ovfCode_atoms (n : Nat) (es : List AExpr) (wk sk rk ep al) : Atoms (Over
 mutual
 theorem lowR_atoms {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r n' → Atoms code
   | .intConst _ | .sizeofType _ | .alignofType _ => .nil
-  | .load h _ _ _ => (lowL_atoms h).append (.instr _)
+  | .load h _ _ _ _ => (lowL_atoms h).append (.instr _)
   | .arrayDecay h | .funDecay h => lowL_atoms h
   | .toVoid h | .nullPtr h _ | .nullKeep h | .ptrPtr h => lowR_atoms h
   | .ptrToInt h _ => (lowR_atoms h).append (.instr _)

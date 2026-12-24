@@ -241,35 +241,10 @@ theorem vaFixed_typed {T : Target} {P : Program} {f : FunctionDecl} {b : Functio
 
 /-! ### The entry statement -/
 
-/-- `SOk` looks at no load's kind, so the entry marking keeps it
-(`markInits_congr`). -/
-theorem SOk.markInits {sret : Option Sty} {X : SCtx} {s : Ast.Stmt} {st : Lc.Stmt} (h : SOk sret X s st) (k : Nat) :
-    SOk sret X s (Lower.markInits k st) := by
-  obtain ⟨h1, h2, h3, h4, h5, h6⟩ := h
-  have e1 := markInits_congr (fun s => fun d => s.check sret d) (fun _ _ _ _ => rfl)
-    (fun a b a' b' ha hb => funext fun d => by simp only [Lc.Stmt.check, congrFun ha d, congrFun hb d])
-    (fun ss t t' ht => funext fun d => by simp only [Lc.Stmt.check, congrFun ht d]) k st
-  refine ⟨fun d hd => by rw [congrFun e1 d]; exact h1 d hd, ?_, ?_, ?_, ?_, ?_⟩
-  · rw [markInits_congr Lc.Stmt.binders (fun _ _ _ _ => rfl)
-      (fun a b a' b' ha hb => by simp only [Lc.Stmt.binders, ha, hb]) (fun ss t t' ht => by simp only [Lc.Stmt.binders, ht])]
-    exact h2
-  · rw [markInits_congr Lc.Stmt.labels (fun _ _ _ _ => rfl)
-      (fun a b a' b' ha hb => by simp only [Lc.Stmt.labels, ha, hb]) (fun ss t t' ht => by simp only [Lc.Stmt.labels, ht])]
-    exact h3
-  · rw [markInits_congr gotoTargets (fun _ _ _ _ => rfl)
-      (fun a b a' b' ha hb => by simp only [gotoTargets, ha, hb]) (fun ss t t' ht => by simp only [gotoTargets, ht])]
-    exact h4
-  · rw [markInits_congr caseRangesLc (fun _ _ _ _ => rfl)
-      (fun a b a' b' ha hb => by simp only [caseRangesLc, ha, hb]) (fun ss t t' ht => by simp only [caseRangesLc, ht])]
-    exact h5
-  · rw [markInits_congr Lc.Stmt.isStatic (fun _ _ _ _ => rfl)
-      (fun a b a' b' ha hb => by simp only [Lc.Stmt.isStatic, ha, hb]) (fun ss t t' ht => by simp only [Lc.Stmt.isStatic, ht])]
-    exact h6
-
 /-- **The entry statement lowers** (`Lower.entryStmt`): the body's
 lowering (`stmt_succ`), or, for a definition with a volatile parameter,
-`C.volEntry`'s, marked (`SOk.markInits`), whose source facts are the
-body's (`labs_volEntry` and the rest). -/
+`C.volEntry`'s, whose source facts are the body's (`labs_volEntry` and
+the rest). -/
 theorem entryStmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl vo : Bool} (hr : RetKind Y vo fl ret sret)
     (X : SCtx) (b : FunctionBody) (hc : SCompat X Y) (hjo : JumpOk X false false)
     (h : Typed.stmt Y ret b.body fl false vo = true)
@@ -277,13 +252,13 @@ theorem entryStmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl 
     (hj : Typed.jumps false false b.body = true) (hla : LabAt X (labs b.body))
     (hgo : ∀ x ∈ Typed.gotoNames b.body, (X.lab x).isSome) :
     Succ (entryStmt X b fl) (SOk sret X b.body) := by
-  unfold entryStmt
+  unfold entryStmt entrySrc
   split
   · rename_i hvp
     have := stmt_succ hr X (C.volEntry b) false false hc hjo (hv hvp) (by rw [Progress.jumps_volEntry]; exact hj)
       (by rw [labs_volEntry]; exact hla) (by rw [Progress.gotoNames_volEntry]; exact hgo)
-    refine Succ.bind this fun S hS => Succ.pure ?_
-    have hS' := hS.markInits (entryInits b).length
+    refine Succ.mono this fun S hS => ?_
+    have hS' := hS
     unfold SOk at hS' ⊢
     rwa [Progress.blockVars_volEntry, nlabels_volEntry, Progress.gotoNames_volEntry, Progress.caseRanges_volEntry] at hS'
   · exact stmt_succ hr X b.body false false hc hjo h hj hla hgo
@@ -377,7 +352,7 @@ theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo
     · rw [Typed.func_noVolParamAt h] at hv; cases hv
     · exact Progress.volEntry_typed h
   have hc : SCompat
-      { E := { T := Target.x86_64_linux, P := P.view, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
+      { E := { T := Target.x86_64_linux, P := P.view, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x), entryAt := entryAtOf b }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
       { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by
     refine ⟨⟨rfl, rfl, fun x hx => ?_⟩, rfl, rfl⟩
     simp only [Typed.Ctx.varTy, Option.isSome_map] at hx
@@ -600,7 +575,7 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
     · rw [Typed.func_noVolParamAt h] at hv; cases hv
     · exact Progress.volEntry_typed h
   have hc : SCompat
-      { E := { T := Target.x86_64_linux, P := P.view, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x) }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
+      { E := { T := Target.x86_64_linux, P := P.view, slotOf := fun x => List.findIdx? (fun y => y.name == x) (List.map (fun x => x.var) b.params.toList ++ b.locals.toList), lab := fun x => (labs b.body).idxOf? (some x), entryAt := entryAtOf b }, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList }
       { T := Target.x86_64_linux, P := P, vars := List.map (fun x => x.var) b.params.toList ++ b.locals.toList } := by
     refine ⟨⟨rfl, rfl, fun x hx => ?_⟩, rfl, rfl⟩
     simp only [Typed.Ctx.varTy, Option.isSome_map] at hx
