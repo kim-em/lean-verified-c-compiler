@@ -6397,10 +6397,9 @@ decision-72 refusals*): `slice.union-addr`, `slice.union-unseq`,
 `slice.builtin-rmw` and `slice.call-order`, and the pass's place in
 `Slice.check` (`slice.ptr-bytes`, and its `m72-ptr-bytes-*` mutants,
 went with #440 PR 3). Each mutant was run once (`scripts/mutation_check.py -j
-4`, without the artifact cache) and killed by the named test, except
-the rows added by d72-unions U1 (#1086: `m72-union-unseq-members`,
-`-one` and the `-char*` rows), whose named tests are the expected
-witnesses, by inspection, until the weekly hosted run.
+4`, without the artifact cache) and killed by the named test; the
+`m72-union-unseq*` rows were run again, all fourteen killed, for
+d72-unions U1 with UA4′ (#1086).
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

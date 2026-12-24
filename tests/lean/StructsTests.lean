@@ -1488,6 +1488,7 @@ theorem d72_union_unseq_members : True := by
   run_tac expectEq (ids? "union U { long l; long long ll; } g; long f(long long *q) { return ((g.l = 2) != 0) + (long)*q; }") (some [])
   -- admitted: a character access to a named object cannot share the union's bytes
   run_tac expectEq (ids? "union U { int i; unsigned u; } g; int f(unsigned *q) { unsigned char c; return ((g.i = (c = 2)) != 0) + (int)*q; }") (some [])
+  run_tac expectEq (ids? "union U { int i; unsigned u; }; int f(union U *g, unsigned *q) { unsigned char c; return ((g->i = (c = 2)) != 0) + (int)*q; }") (some [])
   -- admitted: a byte copy by a callee-like builtin through a pointer that may be into `g`, beside a member's
   -- write: the copy is a callee's accesses, indeterminately sequenced with the write and not in the value's
   -- footprint (`C.Red.memcpy`, `C.Red.overflow`, 6.5.2.2p10), so no conflict arises in the semantics either
