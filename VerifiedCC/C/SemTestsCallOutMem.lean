@@ -6,16 +6,20 @@ import VerifiedCC.C.SemTestsRetMem
 import VerifiedCC.Proof.Lower.DesigMem
 
 /-!
-# Tests: a call out whose result is returned in memory (Quake Q5 PR C1a-ii)
+# Tests: a call out whose result is returned in memory (Quake Q5 PRs C1a-ii and C2-ext)
 
 A call to the environment whose result is a structure of more than 16
 bytes, on x86-64 (`retInMem`), passes the address of a temporary of the
 caller's as the first argument (`CallStep.externalMem`); the pending
-frame's activation keeps it (`Act.outDest`); the response gives the
-address back in INTEGER bits (`RetShape`), and `Step.extRet` reads the
-result from the temporary, frees it, and resumes with no temporary
-(`ExtRetVal`). The fixture is `SemTestsRetMem`'s: `struct t { long a,
-b, c; }`, 24 bytes, entry 0 of unit 0's table.
+frame's activation keeps it (`Act.outDest`); the response is INTEGER
+bits (`RetShape`; that they are the address is the environment's
+premise, psABI §3.2.3, which the semantics does not check), and `Step.extRet` reads the
+result from the temporary (`ExtRetVal`) and resumes with `Act.outDest`
+cleared; the temporary, still among the full expression's temporaries
+and in the caller's base, lives until the end of the full expression
+(`ExprCont.tmps`, `Step.tmpsEnd`, PR C2-ext). The fixture is
+`SemTestsRetMem`'s: `struct t { long a, b, c; }`, 24 bytes, entry 0 of
+unit 0's table; its temporary is shared and not exposed.
 
 * **Such a call is covered** (`sig_outbound_mem`), and only out, on
   x86-64, for a result over 16 bytes (`not_sig_inbound_mem`,
@@ -25,11 +29,11 @@ b, c; }`, 24 bytes, entry 0 of unit 0's table.
 * **Such a call is always the memory path** (`call_out_mem`): never
   `CallStep.external`.
 * **The response is INTEGER bits** (`retShape_mem`, `not_retShape_agg`).
-* **The result is read from the temporary, which is freed**
-  (`extRetVal_reads`, `extRetVal_frees`).
+* **The result is read from the temporary, which the return does not
+  free** (`extRetVal_reads`, `extRetVal_keeps`).
 * **A well-formed memory return is no environment violation, and
   `EnvRespOK` admits it** (`mem_ret_no_violation`, `mem_ret_respOK`).
-* **The resumed activation has no temporary** (`extRet_outDest`), so a
+* **The resumed activation's `Act.outDest` is cleared** (`extRet_outDest`), so a
   second call out from it with a result in registers starts from none
   and reads its result as before (`second_call_out_none`,
   `second_extRetVal_reg`).
@@ -58,6 +62,23 @@ b, c; }`, 24 bytes, entry 0 of unit 0's table.
   undefined behaviour. The precondition is judged first: where the
   contract's precondition fails, no call is refused (`refused_needs_pre`),
   and a call whose arguments are prepared is undefined (`mem_call_preUB`).
+* **The temporary lives until the end of the full expression** (PR
+  C2-ext, C17 6.2.4p8): the call records it among the full expression's
+  temporaries and in the caller's base (`call_out_mem_tmps`); the return
+  leaves it alive and `Step.tmpsEnd` frees it (`ret_then_end`); a
+  `break` out of a statement expression that abandons the full
+  expression leaves it alive, and the end of the activation's outermost
+  block frees it, once (`break_keeps`).
+* **The temporary is shared, not exposed** (PR C2-ext;
+  `call_out_mem_unexposed`): an integer equal to its address converts
+  to a pointer with no provenance (`no_cand`, `cast_addr_only`), and
+  such a pointer is true, also in the memory after the temporary is
+  freed (`not_p_zero`, which evaluates `truth` of `.addr 4096` there:
+  the step that makes `!p` 0 in `p = (g(), (unsigned char *)a)`); a pointer a callback receives with
+  that address has none either (`callback_ptr_addr_only`). The
+  environment reads and writes it after the return
+  (`env_rw_after_return`), and not after the end of the full expression
+  (`env_read_after_end_bad`).
 -/
 
 namespace VerifiedCC.C.SemTestsCallOutMem
@@ -67,9 +88,10 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C.SemTestsRetMem
 variable (log : List Event)
 
 /-- The temporary, at 4096: 24 bytes, aligned to 8, the unit's, with no
-declared type (as `CallStep.externalMem` allocates it). -/
+declared type, placed and shared but not exposed (as
+`CallStep.externalMem` allocates and shares it). -/
 def tmpBlk : Block :=
-  { size := 24, align := 8, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := true, born := 0,
+  { size := 24, align := 8, contents := fun _ => .undef, alive := true, addr := some 4096, exposed := false, born := 0,
     died := none, shared := true, kind := .object true, owner := .unit, ty := .untyped }
 
 /-- `s` and the temporary. -/
@@ -99,8 +121,9 @@ theorem not_sig_outbound_mem_aggParam :
 /-! ### The call -/
 
 /-- **A call out from unit 0 whose result is `struct t` is the memory
-path**: the pending frame's activation has a temporary, and the first
-argument is its address. -/
+path**: the pending frame's activation has a temporary, and the
+argument list has a first element (the temporary's address, as
+`CallStep.externalMem` gives it; not checked here). -/
 theorem call_out_mem {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
     {l : Option Event} {sym : String} {abis : List AbiVal} {hist : List Event} {rt : QualType} {e' : RExpr}
     {c' : ExprCont} {k' : Cont} {a' : Act} {stk' : List Frame} {m' : Mem} (ha : a.unit = 0) (hrt : rt.ty = .composite 0)
@@ -114,7 +137,9 @@ theorem call_out_mem {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Ac
 /-! ### The response -/
 
 /-- **The response for a pending `struct t` result is INTEGER 64 bits**,
-the temporary's address. -/
+whatever bits (the psABI has the callee return the temporary's address,
+a premise of the environment's, docs/TRUST.md, that the semantics does
+not check). -/
 theorem retShape_mem (f : String) (args : List AbiVal) (e : RExpr) (c : ExprCont) (k : Cont) (stk : List Frame)
     (w : BitVec 64) : RetShape LS (.pending f args [] tTy e c k aT :: stk) (some (.mk 64 w)) := by
   simp only [RetShape]
@@ -137,25 +162,27 @@ theorem tmp_resolve : Mem.Resolve mT (mT.norm (.blk 1 0 .whole)) 24 8 1 0 :=
 
 /-- **The result is read from the temporary.** -/
 theorem extRetVal_reads :
-    ExtRetVal LS mT aT tTy (some (.mk 64 4096)) (mT.free 1 tmpBlk) (.agg (Mem.getBytes tmpBlk 0 24)) := by
+    ExtRetVal LS mT aT tTy (some (.mk 64 4096)) mT (.agg (Mem.getBytes tmpBlk 0 24)) := by
   unfold ExtRetVal
   split
   case isFalse hc => exact absurd rfl hc
-  exact ⟨⟨_, rfl⟩, _, 24, 8, 1, 0, mT, _, tmpBlk, rfl, rfl, rfl, .mk tmp_resolve rfl, rfl, rfl, rfl⟩
+  exact ⟨⟨_, rfl⟩, _, 24, 8, 1, 0, _, rfl, rfl, rfl, .mk tmp_resolve rfl, rfl⟩
 
-/-- **And the temporary is freed**: whatever the result read, the block
-the temporary resolves to is dead after. -/
-theorem extRetVal_frees {r : Option AbiVal} {m₂ : Mem} {v : Val} (h : ExtRetVal LS mT aT tTy r m₂ v) :
-    ∃ blk, m₂.blocks 1 = some blk ∧ blk.alive = false := by
+/-- **And the temporary is not freed** by the return (C17 6.2.4p8: it
+lives until the end of the full expression, `Step.tmpsEnd`): whatever
+the result read, the block the temporary resolves to is still alive
+after. -/
+theorem extRetVal_keeps {r : Option AbiVal} {m₂ : Mem} {v : Val} (h : ExtRetVal LS mT aT tTy r m₂ v) :
+    ∃ blk, m₂.blocks 1 = some blk ∧ blk.alive = true := by
   unfold ExtRetVal at h
   split at h
   case isFalse hc => exact absurd rfl hc
-  obtain ⟨-, p, n, al, b, off, m', bs, blk, hp, hn, -, hl, hb, rfl, -⟩ := h
+  obtain ⟨-, p, n, al, b, off, bs, hp, hn, -, hl, -⟩ := h
   cases hp; cases hn
   cases hl with
   | mk hr _ =>
     cases hr
-    exact ⟨_, by simp [Mem.free, Mem.update]; rfl, rfl⟩
+    exact ⟨_, rfl, rfl⟩
 
 /-- With no temporary, no result is read for `struct t`. -/
 theorem extRetVal_needs_temp {m : Mem} {r : Option AbiVal} {m₂ : Mem} {v : Val} :
@@ -163,7 +190,7 @@ theorem extRetVal_needs_temp {m : Mem} {r : Option AbiVal} {m₂ : Mem} {v : Val
   unfold ExtRetVal
   split
   case isFalse hc => exact absurd rfl hc
-  rintro ⟨-, _, _, _, _, _, _, _, _, hp, -⟩
+  rintro ⟨-, _, _, _, _, _, _, hp, -⟩
   cases hp
 
 /-- **A well-formed memory return is no violation of the environment's**:
@@ -185,8 +212,9 @@ theorem mem_ret_respOK (e : RExpr) (c : ExprCont) (k : Cont) :
 
 /-! ### The resumed activation -/
 
-/-- **A return from the environment into an expression resumes with no
-temporary** (`Step.extRet` resets `Act.outDest`). -/
+/-- **A return from the environment into an expression resumes with
+`Act.outDest` cleared** (`Step.extRet`); the temporary itself is still
+among the full expression's temporaries (`ret_then_end`). -/
 theorem extRet_outDest {E : EnvSpec} {f : String} {args : List AbiVal} {hist : List Event} {rt : QualType} {e : RExpr}
     {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {l : Option Event} {e' : RExpr} {c' : ExprCont}
     {k' : Cont} {a' : Act} {stk' : List Frame} {m' : Mem}
@@ -237,11 +265,11 @@ temporary, as `ExtRetVal` reads it. -/
 theorem noreturn_mem_ret_ub (hbr : ¬ RetBreach log mT) :
     Step LN EnvSpec.any log (.wait [.pending "g" [] [] tTy (.hole []) .discard .stop aT] mT)
       (some (.extRet (some (.mk 64 4096)) [])) .wrong := by
-  refine .extRetNoreturnUB (m₂ := mT.free 1 tmpBlk) (v := .agg (Mem.getBytes tmpBlk 0 24)) trivial .nil ?_ g_noreturn hbr
+  refine .extRetNoreturnUB (m₂ := mT) (v := .agg (Mem.getBytes tmpBlk 0 24)) trivial .nil ?_ g_noreturn hbr
   unfold ExtRetVal
   split
   case isFalse hc => exact absurd rfl hc
-  exact ⟨⟨_, rfl⟩, _, 24, 8, 1, 0, mT, _, tmpBlk, rfl, rfl, rfl, .mk tmp_resolve rfl, rfl, rfl, rfl⟩
+  exact ⟨⟨_, rfl⟩, _, 24, 8, 1, 0, _, rfl, rfl, rfl, .mk tmp_resolve rfl, rfl⟩
 
 /-- **A return of the structure's bytes is no return `extRet` would
 take, so not undefined either**: `RetShape` rejects it. -/
@@ -263,7 +291,7 @@ theorem noreturn_mem_agg_not_ub (bs : List (BitVec 8)) :
 /-- The block a fresh `.untyped` allocation gives has no declared type. -/
 theorem alloc_untyped {M M' : Mem} {n al : Nat} {bt : BlockId}
     (h : M.alloc n al .untyped (.object true) .unit false = (M', bt)) :
-    ∃ blk, M'.blocks bt = some blk ∧ blk.ty = .untyped := by
+    ∃ blk, M'.blocks bt = some blk ∧ blk.ty = .untyped ∧ blk.exposed = false := by
   have h1 := congrArg Prod.fst h
   have h2 := congrArg Prod.snd h
   simp only at h1 h2
@@ -282,11 +310,34 @@ theorem call_out_mem_untyped {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCon
     ∃ bt blk, a'.outDest = some (.blk bt 0 .whole) ∧ m'.blocks bt = some blk ∧ blk.ty = .untyped := by
   cases hs with
   | external _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr => rw [hrm] at hr; cases hr
-  | externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal hto hcl =>
-    obtain ⟨blk, hb, hty⟩ := alloc_untyped hal
-    obtain ⟨blk', hb', hty', -⟩ :=
-      ((Proof.Lower.TyKeep.toAbi hto).trans (Proof.Lower.TyKeep.exposeClosure hcl)).fwd hb
-    exact ⟨_, blk', rfl, hb', hty'.trans hty⟩
+  | @externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ blkT _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal hr hbt =>
+    obtain ⟨blk, hb, hty, -⟩ := alloc_untyped hal
+    have hT : blkT.ty = .untyped := by
+      cases hr with
+      | known => rw [hb] at hbt; cases hbt; exact hty
+      | fresh hb' => rw [hb] at hb'; cases hb'; simp [Mem.update] at hbt; rw [← hbt]; exact hty
+    exact ⟨_, { blkT with shared := true }, rfl, by simp [Mem.update, Mem.recordExt, Mem.pushView], hT⟩
+
+/-- **The temporary is shared but not exposed** (PR C2-ext): in the
+memory the call waits in, the block the pending frame's activation keeps
+is shared with the environment and not exposed, so no conversion of an
+integer to a pointer gets its provenance (`cast_addr_only`). -/
+theorem call_out_mem_unexposed {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act}
+    {stk : List Frame} {m : Mem} {l : Option Event} {sym : String} {abis : List AbiVal} {hist : List Event}
+    {rt : QualType} {e' : RExpr} {c' : ExprCont} {k' : Cont} {a' : Act} {stk' : List Frame} {m' : Mem}
+    (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = true)
+    (hs : CallStep L E log e c k a stk m l (.wait (.pending sym abis hist rt e' c' k' a' :: stk') m')) :
+    ∃ bt blk, a'.outDest = some (.blk bt 0 .whole) ∧ m'.blocks bt = some blk ∧ blk.exposed = false ∧
+      blk.shared = true := by
+  cases hs with
+  | external _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr => rw [hrm] at hr; cases hr
+  | @externalMem _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ blkT _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hal hr hbt =>
+    obtain ⟨blk, hb, -, hex⟩ := alloc_untyped hal
+    have hE : blkT.exposed = false := by
+      cases hr with
+      | known => rw [hb] at hbt; cases hbt; exact hex
+      | fresh hb' => rw [hb] at hb'; cases hb'; simp [Mem.update] at hbt; rw [← hbt]; exact hex
+    exact ⟨_, { blkT with shared := true }, rfl, by simp [Mem.update, Mem.recordExt, Mem.pushView], hE, rfl⟩
 
 /-- **Every byte of a fresh untyped temporary may be written, and none is
 volatile**, whatever its size. -/
@@ -361,30 +412,21 @@ def wallBlk : Block :=
 /-- **No address fits a temporary beside `wall`**: a fresh block of at
 least 16 bytes at any positive address whose end is at or below
 `Mem.addrBound` overlaps it, and `Mem.ValidAddr` allows no other, so its
-address cannot be converted (`ToAbi.ptr`, `Mem.PtrToInt`). -/
+block cannot be placed (`Mem.Reveal`). -/
 theorem temp_unplaceable {m : Mem} {w : BlockId} (hw : m.blocks w = some wallBlk) (hne : w ≠ m.next)
-    {n : Nat} (hn : 16 ≤ n) (al : Nat) (t : DeclTy) (T : Target) (cs : Array Composite) (es : Array EnumInfo)
-    (q : QualType) :
-    ¬ ∃ m₄ r₀ m₅, ToAbi T cs es (m.alloc n al t (.object true) .unit false).1 (.pointer q)
-        (.ptr (.blk (m.alloc n al t (.object true) .unit false).2 0 .whole)) m₄ r₀ ∧
-      m₄.ExposeClosure [.ptr (.blk (m.alloc n al t (.object true) .unit false).2 0 .whole)] m₅ := by
-  rintro ⟨m₄, r₀, m₅, hta, -⟩
-  cases hta with
-  | ptr _ hpi =>
-    cases hpi with
-    | blk hb _ hex =>
-      cases hex with
-      | mk hr _ =>
-        cases hr with
-        | known hb' _ ha => simp [Mem.alloc, Mem.update] at hb'; subst hb'; simp at ha
-        | fresh hb' _ _ hv =>
-          simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb'
-          subst hb'
-          obtain ⟨-, hpos, hle, hdis, -⟩ := hv
-          have hw' : (m.alloc n al t (.object true) .unit false).1.blocks w = some wallBlk := by
-            simp [Mem.alloc, Mem.update, hne, hw]
-          have hab : Mem.addrBound = 140737488355328 := rfl
-          rcases hdis w wallBlk 16 hne hw' rfl trivial with h | h <;> simp [wallBlk, hab] at h hle <;> omega
+    {n : Nat} (hn : 16 ≤ n) (al : Nat) (t : DeclTy) :
+    ¬ ∃ m₄ a₀, (m.alloc n al t (.object true) .unit false).1.Reveal (m.alloc n al t (.object true) .unit false).2 m₄ a₀ := by
+  rintro ⟨m₄, a₀, hr⟩
+  cases hr with
+  | known hb' _ ha => simp [Mem.alloc, Mem.update] at hb'; subst hb'; simp at ha
+  | fresh hb' _ _ hv =>
+    simp only [Mem.alloc, Mem.update, ↓reduceIte, Option.some.injEq] at hb'
+    subst hb'
+    obtain ⟨-, hpos, hle, hdis, -⟩ := hv
+    have hw' : (m.alloc n al t (.object true) .unit false).1.blocks w = some wallBlk := by
+      simp [Mem.alloc, Mem.update, hne, hw]
+    have hab : Mem.addrBound = 140737488355328 := rfl
+    rcases hdis w wallBlk 16 hne hw' rfl trivial with h | h <;> simp [wallBlk, hab] at h hle <;> omega
 
 /-- **A call out whose temporary cannot be placed is refused**
 (`CallStep.placeMemRefused`): a call from unit 0 with a `struct t`
@@ -405,7 +447,7 @@ theorem call_mem_refused {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a 
     CallStep LS E log e c k a stk m none .refused :=
   .placeMemRefused (n := 24) (al := 8) hp hv hnc hn hb hal hk hx (by rw [hrt]; rfl) hva hpre hta hl hcl hrs
     (by rw [ha, hrt]; rfl) (by rw [ha, hrt]; rfl) (by rw [ha, hrt]; rfl) rfl
-    (temp_unplaceable hw hne (by decide) _ _ _ _ _ _)
+    (temp_unplaceable hw hne (by decide) _ _)
 
 /-- **The refusal is a fault, not undefined behaviour**, in the open
 semantics. -/
@@ -446,5 +488,147 @@ theorem mem_call_preUB {L : Linked} {E : EnvSpec} {e : RExpr} {c : ExprCont} {k 
     (hrmw : e.rmwOpen = false) :
     Step L E log (.expr e c k a stk m) none .wrong :=
   .callPreUB hp hv hnc hn hb hal hk hx hna hnaa hva (hE _ _ _ _ _) hta hl hcl hrs hrmw
+
+/-! ### The temporary's lifetime (PR C2-ext, C17 6.2.4p8) -/
+
+/-- **The call records the temporary in the full expression and in the
+caller's base**: the pending frame resumes the full expression with the
+temporary among its temporaries (`ExprCont.addTmp`), and the caller's
+continuation with it in its base (`Cont.addBase`). -/
+theorem call_out_mem_tmps {E : EnvSpec} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
+    {l : Option Event} {sym : String} {abis : List AbiVal} {hist : List Event} {rt : QualType} {e' : RExpr}
+    {c' : ExprCont} {k' : Cont} {a' : Act} {stk' : List Frame} {m' : Mem} (ha : a.unit = 0) (hrt : rt.ty = .composite 0)
+    (hs : CallStep LS E log e c k a stk m l (.wait (.pending sym abis hist rt e' c' k' a' :: stk') m')) :
+    ∃ bt, a'.outDest = some (.blk bt 0 .whole) ∧ c' = c.addTmp bt ∧ k' = k.addBase bt := by
+  cases hs with
+  | external _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+    rw [ha, hrt] at hr; exact absurd hr (by decide)
+  | externalMem => exact ⟨_, rfl, rfl, rfl⟩
+
+/-- The caller's continuation in the fixture: a block whose base holds
+the temporary, block 1 (`Cont.addBase 1 (.endBlock [] .stop)`). -/
+def kT : Cont := (Cont.endBlock [] .stop).addBase 1
+
+theorem kT_eq : kT = .endBlock [1] .stop := rfl
+
+/-- The result `extRet` gives the full expression. -/
+def resT : RExpr := .val (.agg (Mem.getBytes tmpBlk 0 24)) (Footprint.settleCall [])
+
+/-- **The return leaves the temporary alive, and the end of the full
+expression frees it**: from the pending call `g()` as a discarded full
+expression with block 1 its temporary, `Step.extRet` resumes it with
+block 1 still alive (C17 6.2.4p8: its lifetime has not ended), and
+`Step.tmpsEnd` then frees block 1 and drops it from the caller's
+base. -/
+theorem ret_then_end (hbr : ¬ RetBreach log mT) :
+    Step LS EnvSpec.any log (.wait [.pending "g" [] [] tTy (.hole []) (.tmps [1] .discard) kT aT] mT)
+        (some (.extRet (some (.mk 64 4096)) []))
+        (.expr resT (.tmps [1] .discard) kT { aT with outDest := none } [] mT.popView) ∧
+    (mT.popView.blocks 1).map (·.alive) = some true ∧
+    Step LS EnvSpec.any log (.expr resT (.tmps [1] .discard) kT { aT with outDest := none } [] mT.popView) none
+        (.expr resT .discard (.endBlock [] .stop) { aT with outDest := none } [] (mT.popView.freeAll [1])) ∧
+    ((mT.popView.freeAll [1]).blocks 1).map (·.alive) = some false :=
+  ⟨.extRet trivial .nil extRetVal_reads .here hbr, rfl, .tmpsEnd rfl, rfl⟩
+
+/-- **A jump that abandons the full expression keeps the temporary until
+the activation returns, which frees it once**: a `break` out of a
+statement expression (`({ … break; … })` inside a loop) whose enclosing
+full expression holds block 1 as a temporary leaves that full expression
+without `Step.tmpsEnd` and frees none of the statement expression's or
+loop's blocks; block 1 stays alive, in the activation's outermost block
+(`Cont.addBase`). The end of that block (`Step.nullEnd`) frees it, and
+the activation returns (`Step.nullStop`). Block 1 died at the clock of
+that one free, and the clock advanced by one, so it was freed exactly
+once (a second free would restamp it and advance the clock again). -/
+theorem break_keeps (cnd : Ast.Expr) (body : Stmt) (v : Option Ast.Expr) (sbody : List Stmt) (e : RExpr) :
+    let a' := { aT with outDest := none }
+    let m₁ := mT.freeAll []
+    Step LS EnvSpec.any log
+        (.stmt .break (.stmtExpr [] v sbody e (.tmps [1] .discard) ((Cont.loopWhile cnd body (.endBlock [] .stop)).addBase 1))
+          a' [] mT)
+        none (.stmt .null kT a' [] m₁) ∧
+    (m₁.blocks 1).map (·.alive) = some true ∧
+    Step LS EnvSpec.any log (.stmt .null kT a' [] m₁) none (.stmt .null .stop a' [] (m₁.freeAll [1])) ∧
+    Step LS EnvSpec.any log (.stmt .null .stop a' [] (m₁.freeAll [1])) none (.ret .void .stop a' [] (m₁.freeAll [1])) ∧
+    ((m₁.freeAll [1]).blocks 1).map (·.died) = some (some mT.clock) ∧
+    (m₁.freeAll [1]).clock = mT.clock + 1 :=
+  ⟨.breakS rfl, rfl, .nullEnd, .nullStop, rfl, rfl⟩
+
+/-! ### The temporary is shared, not exposed (PR C2-ext) -/
+
+/-- **No block is a candidate at the temporary's addresses**: the
+temporary is not exposed, and `s` is a function. -/
+theorem no_cand (v : Nat) (b : BlockId) (blk : Block) (a : Nat) : ¬ Mem.Cand mT v b blk a := by
+  rintro ⟨hb, -, hobj, hex, -⟩
+  simp only [mT, mem] at hb
+  split at hb
+  · cases hb; simp [sBlk, Block.isObject] at hobj
+  · split at hb
+    · cases hb; simp [tmpBlk] at hex
+    · cases hb
+
+/-- **An integer equal to the temporary's address converts to a pointer
+with no provenance** (`Mem.IntToPtr.none`), and to no other: in
+`p = (g(), (unsigned char *)a)`, with `a` the address, `p` designates
+no object. -/
+theorem cast_addr_only (p : Ptr) (h : Mem.IntToPtr mT 4096 p) : p = .addr 4096 := by
+  cases h with
+  | none => rfl
+  | one hc _ => exact absurd hc (no_cand _ _ _ _)
+  | two _ hc _ _ _ => exact absurd hc (no_cand _ _ _ _)
+
+/-- **Such a pointer is true, also after the full expression has
+ended**: the truth value of `.addr 4096` in the memory after
+`Step.tmpsEnd` freed the temporary (`ret_then_end`) is `true`, the
+value `!p` negates to 0. The test evaluates `truth` on the pointer
+directly, not the `!` redex. -/
+theorem not_p_zero : truth (mT.popView.freeAll [1]) (.ptr (.addr 4096)) = some true := rfl
+
+/-- **A pointer the environment passes with that address has no
+provenance either**: a callback's pointer argument, or its result
+destination, decoded from the INTEGER bits 4096 (`OfAbi.ptr`). -/
+theorem callback_ptr_addr_only {T : Target} {cs : Array Composite} {es : Array EnumInfo} {q : QualType} {m' : Mem}
+    {p : Ptr} (hq : ∀ f, q.ty ≠ .function f) (h : OfAbi T cs es mT (.pointer q) (.mk 64 4096) m' (.ptr p)) :
+    p = .addr 4096 := by
+  cases h with
+  | ptr _ hi => exact cast_addr_only _ hi
+  | funPtr hf _ => exact absurd hf (hq _)
+
+/-- **The environment reads and writes the temporary after the return**,
+as during a later call out or callback in the same full expression: in
+the memory `Step.extRet` resumes with (`ret_then_end`), byte 0 is shared
+storage (`Mem.SharedAt`), so a read and then a write of it are
+operations of the environment (`Mem.EnvOps`). -/
+theorem env_rw_after_return (A : Nat → Prop) :
+    ∃ m', mT.popView.EnvOps A [.read 4096 0, .write 4096 1] m' :=
+  ⟨_, .read ⟨1, tmpBlk, 4096, mT.popView, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩,
+      .other (fun _ _ h => by cases h) .nil, .inr rfl,
+      .done fun b blk _ hb => by
+        simp only [Mem.popView, mT, mem] at hb
+        split at hb
+        · cases hb; rfl
+        · split at hb
+          · cases hb; rfl
+          · cases hb⟩
+    (.write (b := 1) (blk := tmpBlk) (base := 4096) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
+      ⟨rfl, fun _ _ _ _ _ h => h⟩ .nil)⟩
+
+/-- **And after the end of the full expression it is inaccessible**: in
+the memory after `Step.tmpsEnd` (`ret_then_end`), no shared live block
+holds address 4096, so a read of it is the environment's violation
+(`Mem.EnvBadOps.readBad`). -/
+theorem env_read_after_end_bad (A : Nat → Prop) :
+    Mem.EnvBadOps A (mT.popView.freeAll [1]) [.read 4096 0] := by
+  refine .readBad ?_
+  rintro b blk base ⟨hb, hal, -, -, hadd, hle, hlt⟩
+  by_cases h1 : b = 1
+  · subst h1
+    simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mT, mem] at hb
+    subst hb; simp at hal
+  · by_cases h0 : b = 0
+    · subst h0
+      simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mT, mem] at hb
+      subst hb; simp [sBlk] at hadd; subst hadd; simp [sBlk] at hlt
+    · simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mT, mem, h1, h0] at hb
 
 end VerifiedCC.C.SemTestsCallOutMem

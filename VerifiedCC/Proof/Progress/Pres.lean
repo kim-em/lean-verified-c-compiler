@@ -181,7 +181,7 @@ theorem param_notEnum {es : Array EnumInfo} {q : QualType}
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h; rw [(flt?_inv hk).1]; intro e hc; cases hc
 
 /-- A function of units with no volatile part in a parameter or an
-automatic object (`AutoNoVol`, which the Lower proof's `ObjsNoVol.auto`
+automatic object (`AutoNoVol`, which the Lower proof's `SettingAt.autoNoVol`
 carries from the intake's `Slice.checkLocal`) has no volatile parameter.
 Progress does not read it: the C entry of a function with volatile
 parameters (`entryS`) is handled as any other. -/
@@ -619,7 +619,7 @@ theorem GoodStepAt.initCtx (hU : UnitsAt ⟨fl, vo, false⟩ L) {P : Program} {a
 
 /-- **The object an `.init` context initialises is not volatile**, at
 every flag `vo`, in units with no volatile part in an automatic object
-(`AutoNoVol`, the Lower proof's `ObjsNoVol.auto`): it is a subobject of
+(`AutoNoVol`, the Lower proof's `SettingAt.autoNoVol`): it is a subobject of
 an automatic object of the activation (`GoodCAt`'s `.init` link), not by
 the typing at `vol := false`. Progress does not read it (`Step.initVol`
 keeps `SInvAt` as any volatile store does). -/

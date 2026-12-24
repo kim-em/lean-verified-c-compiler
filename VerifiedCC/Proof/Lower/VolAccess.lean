@@ -28,10 +28,10 @@ a change of either.
 
 The first comes from the designation invariant (`InvAt.volAcc`, by
 `volAccAt_of`, DesigAcc.lean; volatile part (c), c-2a-ii, which replaced
-`InvAt.novol`, see `OrdAccess`), the second from the activations' and
-scopes' blocks having no volatile bit (`InvAt.locals`: the `LocalNoVol`
-lemmas `InvAt.scopeNoVol`, `InvAt.initRestNoVol`, `InvAt.initNoVol`,
-Rel.lean). Besides, the
+`InvAt.novol`, see `OrdAccess`), the second from the activations' blocks'
+declared types (`InvAt.localTys`: the `LocalNoVol` lemmas
+`LocalTys.noVol`, `InvAt.stmtNoVol`, `InvAt.initNoVol`, Rel.lean,
+`InvAt.zeroNoVol`, InitZero.lean, `InvAt.stringNoVol`, InitString.lean). Besides, the
 steps of an access between its read and its write keep each block's
 volatile bytes (`VolKeep`).
 -/
@@ -51,7 +51,9 @@ non-volatile lvalue (`Red.loadAgg`, `Red.assignAgg`), either operand
 of `__builtin_memcpy`, and the structure `va_start` stores. Each
 constructor restates the premises of the `RedUB` rule for that access
 (`RedUB.volObj`, `RedUB.volAgg`, `RedUB.volCopy`, `RedUB.volVa`) other
-than the touch itself.
+than the touch itself; like `RedUB.volObj`, a scalar access excludes the
+entry read of a volatile parameter (`C.EntryRead`, the C model's silent
+load of parameter binding, which is defined).
 
 The obligation this states, for volatile part (c), c-2a-ii (once the
 units may define volatile objects of static storage duration): in a
@@ -64,7 +66,7 @@ pointer converted from a volatile object's address, or out of a named
 object's bytes into a volatile one's, hits a volatile byte, and C's rule
 makes it undefined, so `VolAccAt` holds of each state C reaches. -/
 inductive OrdAccess (X : C.Ctx) (r : C.RExpr) (m : C.Mem) : C.BlockId → Nat → Nat → Prop
-  | scalar {p t e c al b off} : C.accessed r = some (p, t, e) → t.quals.volatile = false →
+  | scalar {p t e c al b off} : C.accessed r = some (p, t, e) → t.quals.volatile = false → ¬ C.EntryRead X r →
       C.accessOf X.L.target (X.L.enums X.act.unit) t = some (c, al) → m.Resolve (m.norm p) c.size al b off →
       C.RedInSlice X.L.target (X.L.enums X.act.unit) r → OrdAccess X r m b off c.size
   | agg {p t e k n al b off} : C.accessed r = some (p, t, e) → t.quals.volatile = false →
@@ -129,13 +131,15 @@ theorem ctx {K : C.RExpr → C.RExpr} (hK : IsCtx K) {x : C.RExpr} {m : C.Mem} (
 
 end VolAccAt
 
-/-- **A block with no volatile byte**: of the blocks of the scopes of a
-state (`InvAt.scopeNoVol`) and of the object an initialisation
-initialises (`InvAt.initRestNoVol`, `InvAt.initNoVol`), for the
-initialisations of an automatic object, which are steps of C's
-statements rather than redexes. The one definition here that reads
-which bits of a block are volatile (`Block.VolatileAt`, of its declared
-type). -/
+/-- **A block with no volatile byte**: a property of the block alone
+(no bit of it is volatile, `Block.VolatileAt`, of its declared type; the
+one definition here that reads which bits of a block are volatile). The
+plain initialisations of an automatic object, which are steps of C's
+statements rather than redexes, need it of the object they initialise
+(`InvAt.zeroNoVol`, `InvAt.stringNoVol`, `InvAt.initNoVol`). They obtain
+it by `LocalTys.noVol` from the admitted-object premise `ObjsVolOK` (the
+object has `TyNoVol` or is `AutoVolTy`) and the typing's exclusion of
+`AutoVolTy` for that initialisation. -/
 def LocalNoVol (m : C.Mem) (b : C.BlockId) : Prop := ∀ blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
 theorem LocalNoVol.of_blocks {m m' : C.Mem} {b : C.BlockId} (h : LocalNoVol m b) (hb : m'.blocks = m.blocks) :

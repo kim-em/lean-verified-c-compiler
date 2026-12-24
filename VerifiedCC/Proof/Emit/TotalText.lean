@@ -249,6 +249,34 @@ theorem ldOp_ok {c : SCtx} (w : Bits) (A : Reg64) {o : Mx.Opnd}
 theorem zextSmall_ok (w : Bits) : ICode R (aluCore.zextSmall w) := by
   cases w <;> simp only [aluCore.zextSmall] <;> first | exact zext_ok _ _ | exact ICode_nil
 
+/-- The atomic operations' directives (`X86Asm.Atomic`, on `[rcx]`). -/
+theorem storeProg_ok (w : Bits) (o : LeanCFrontend.Ast.MemOrder) :
+    ICode R (X86Asm.Atomic.storeProg (kw w) (atomOrder o) atomAt .rax) := by
+  cases w <;> cases o <;>
+    simp only [X86Asm.Atomic.storeProg, atomOrder, X86Asm.Atomic.Order.plainStore, kw, ICode_cons, ICode_nil,
+      and_true, if_true, if_false, Bool.false_eq_true] <;>
+    simp [DOk, X86Asm.Atomic.storeIns, X86Asm.Atomic.xchgIns, X86Asm.Atomic.ins, X86Asm.Block.Addr.op,
+      X86Asm.Block.Addr.at, atomAt] <;> dir_ok
+
+theorem exchangeProg_ok (w : Bits) : ICode R (X86Asm.Atomic.exchangeProg (kw w) atomAt .rax) := by
+  cases w <;>
+    simp [X86Asm.Atomic.exchangeProg, kw, ICode_cons, ICode_nil, DOk, X86Asm.Atomic.xchgIns, X86Asm.Atomic.ins,
+      X86Asm.Block.Addr.op, X86Asm.Block.Addr.at, atomAt] <;> dir_ok
+
+theorem xaddCore_ok (sub : Bool) (w : Bits) : ICode R (xaddCore sub w) := by
+  cases sub <;> cases w <;>
+    simp [xaddCore, X86Asm.Atomic.fetchAddProg, X86Asm.Atomic.fetchSubProg, kw, ICode_cons, ICode_nil, DOk,
+      X86Asm.Atomic.ins, X86Asm.Atomic.reg, X86Asm.Block.Addr.op, X86Asm.Block.Addr.at, atomAt] <;> dir_ok
+
+theorem rmwProg_ok (op : Mx.LockOp) (w : Bits) :
+    ICode R (X86Asm.Atomic.rmwProg (kw w) (atomOp op) atomAt .rax) := by
+  cases op <;> cases w <;>
+    simp [X86Asm.Atomic.rmwProg, X86Asm.Atomic.aluOp, atomOp, kw, ICode_cons, ICode_nil, DOk,
+      X86Asm.Atomic.ins, X86Asm.Atomic.reg, X86Asm.Block.Addr.op, X86Asm.Block.Addr.at, atomAt] <;> dir_ok
+
+theorem fenceProg_ok : ICode R (X86Asm.Atomic.fenceProg .seqCst) := by
+  simp [X86Asm.Atomic.fenceProg, ICode_cons, ICode_nil, DOk, X86Asm.Atomic.ins]; dir_ok
+
 theorem aluCore_ok' (op : Mx.Alu) (w : Bits) : ICode R (aluCore op w) := by
   cases op <;> cases w <;>
     simp only [aluCore, aluCore.zextSmall, zext, kw, ICode_append, ICode_cons, ICode_nil, and_true] <;>
@@ -470,6 +498,16 @@ theorem instr_ok {c : SCtx} {i : Mx.Instr}
   | dynAlloc _ _ _ => exact ICode_nil
   | alloca _ _ => exact ICode_nil
   | release _ => exact ICode_nil
+  | aload w d a => exact ICode_append.mpr ⟨ICode_append.mpr ⟨ldOp_ok (o := .mem a) _ _ hs, zext_ok _ _⟩, st _ _⟩
+  | astore w o a s => exact ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, addr_ok hs⟩, storeProg_ok _ _⟩
+  | axchg w d a s =>
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, addr_ok hs⟩,
+      exchangeProg_ok _⟩, zext_ok _ _⟩, st _ _⟩
+  | axadd sub w d a s =>
+    exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, addr_ok hs⟩,
+      xaddCore_ok _ _⟩, zext_ok _ _⟩, st _ _⟩
+  | alock op w a s => exact ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, addr_ok hs⟩, rmwProg_ok _ _⟩
+  | afence => exact fenceProg_ok
   | fbin f op d a b =>
     exact ICode_append.mpr ⟨ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, ld _ _⟩, fbinCore_text _ _⟩, st _ _⟩
   | fneg f d a => exact ICode_append.mpr ⟨ICode_append.mpr ⟨ld _ _, fnegCore_text _⟩, st _ _⟩
@@ -2430,8 +2468,9 @@ theorem emitResidual {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} (hok
 /-- **`Emit.total`**: from the checker's specification on emission's
 fragment (`CheckSpec`, requested from the asm library), emission succeeds
 on every `Mx.Ok` unit satisfying `NamesOk'` and emission's checks
-(`unitChecks`, owed) with no dynamic-stack instruction (`Emit.NoDynForms`,
-the interim condition: `emit` refuses every other unit). -/
+(`unitChecks`, a premise here, which `Main.total_intake` discharges) with
+no dynamic-stack instruction (`Emit.NoDynForms`, the interim condition:
+`emit` refuses every other unit). -/
 theorem Emit.total' (hspec : CheckSpec) {o : Opts} {m : Mx.Unit} {al : Mx.Func → Assignment} :
     Mx.Unit.Ok m → NamesOk' o m → unitChecks m (emitUnit o m al).sections = true → Emit.NoDynForms m →
       ∃ obj, emit o m al = .ok obj :=
