@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "82378cdda71e1568959386daebcd0c38355355d1a0ab0369dc0824a86b4a25d2",
+  "digest": "da1085a2169234e0bac368f5fdcd85f5b22dfe8bc3c2b465b47627743a747ef0",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -491,7 +491,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "ece5cc4f75d2c3c141d223b2af9d88c122a3870c9855db7788910ad2fecc26be",
+  "digest": "1f7e34332fcc744e2bdddbefac0deda786f4e799335279c9dee4f792ab52fbdf",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -637,8 +637,10 @@
    "return {\"repo\": {\"bench/run.sh\": \"f\"}}",
    "# Every other listing fetch.sh reads through a process substitution is",
    "python3 -I -c 'import sys, zipfile",
-   "# The scan's find is the one PATH names where fetch.sh starts, not one a",
-   "# unexpected file (fetch.sh starts in the repository, which has none)."
+   "# The scan's programs are the ones PATH names where fetch.sh starts, not",
+   "# fetch.sh starts, and is run (its log). And a record directory that",
+   "# leave empty; the diagnostic is matched as fetch.sh's whole last line.",
+   "# unexpected file (fetch.sh starts in the repository, which has neither)."
   ],
   "script:bench/fetch.sh": [
    "printf 'x\\n' >> \"$u/a.c\";                 expect_refused \"edited extracted source (archive unchanged)\"",
@@ -762,22 +764,29 @@
    "pass \"fetch.sh --verify-only with '*' in the cache path refuses a stray file in a nested directory named like unpacked\"",
    "pass \"fetch.sh unpacks and verifies a zip record offline\"",
    "else fail \"fetch.sh --verify-only, a record directory it cannot enter: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
-   "else fail \"fetch.sh, planted find in the record: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
-   "expect_listing_refused \"fetch.sh (fetch) refuses a tar archive whose member-type listing fails\" \\\ntar \"-tvzf\" 2 \"demo.tar.gz: tar -tvzf exited with status 1\" \"$t/cache\" bench/fetch.sh demo",
-   "expect_listing_refused \"fetch.sh --verify-only refuses a tar archive whose member-path listing fails\" \\\ntar \"-tzf\" 1 \"demo.tar.gz: tar -tzf exited with status 1\" \"$t/cache\" bench/fetch.sh --verify-only demo",
-   "expect_listing_refused \"fetch.sh --verify-only refuses a tar archive whose member-type listing fails\" \\\ntar \"-tvzf\" 2 \"demo.tar.gz: tar -tvzf exited with status 1\" \"$t/cache\" bench/fetch.sh --verify-only demo",
-   "expect_listing_refused \"fetch.sh refuses a manifest whose bench-record list's producer fails (no record named)\" \\\nawk '-F\\t $2 == \"kind\" && $3 == \"bench\" { print $1 }' 1 \"$t/MANIFEST: cannot list its bench records\" \"$t/cache\" bench/fetch.sh --verify-only",
-   "expect_listing_refused \"fetch.sh refuses a manifest whose record list's producer fails\" \\\ncut \"-f1\" 1 \"$t/MANIFEST: cannot list its records\" \"$t/cache\" bench/fetch.sh --verify-only demo",
-   "expect_listing_refused \"fetch.sh refuses a zip archive whose member-path listing fails\" \\\nunzip \"-Z1\" 1 \"z.zip: unzip -Z1 exited with status 1\" \"$zc\" env BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo",
-   "expect_listing_refused \"fetch.sh refuses a zip archive whose member-type listing fails\" \\\nunzip \"-Z -l\" 1 \"z.zip: the mode listing (unzip -Z -l | sed) exited with status 1\" \"$zc\" env BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo",
-   "fail \"fetch.sh --verify-only must refuse a planted find in a record, PATH starting with '.'\"",
    "fail \"fetch.sh --verify-only must refuse a record directory it cannot enter\"",
    "if BENCH_CACHE=\"$gsr\" BENCH_MANIFEST=\"$t/NMANIFEST\" bench/fetch.sh --verify-only nest > \"$t/v.log\" 2>&1; then",
    "if BENCH_CACHE=\"$pc\" BENCH_MANIFEST=\"$t/LMANIFEST\" bench/fetch.sh --verify-only locked > \"$t/v.log\" 2>&1; then",
    "if BENCH_CACHE=\"$rel/gl[x]\" bench/fetch.sh --verify-only demo > \"$t/v.log\" 2>&1; then pass \"fetch.sh --verify-only with '[x]' in the cache path\"",
-   "if PATH=\".:$PATH\" BENCH_CACHE=\"$pc\" BENCH_MANIFEST=\"$t/PMANIFEST\" bench/fetch.sh --verify-only pdemo > \"$t/v.log\" 2>&1; then",
    "pass \"fetch.sh --verify-only refuses a record directory it cannot enter\"",
-   "pass \"fetch.sh scans with the find PATH names where it starts, not a planted one in the record\""
+   "elif PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/nonet.log\" BENCH_CACHE=\"$rc_\" BENCH_MANIFEST=\"$t/RMANIFEST\" bench/fetch.sh rodemo > \"$t/v.log\" 2>&1 \\\n&& [ ! -w \"$rc_/rodemo/unpacked/ro\" ]; then",
+   "elif PATH=\".:$rel/launch:$PATH\" BENCH_CACHE=\"$pc\" BENCH_MANIFEST=\"$t/PMANIFEST\" bench/fetch.sh --verify-only pdemo > \"$t/v.log\" 2>&1; then",
+   "elif [ \"$(tail -1 \"$t/v.log\")\" != \"fetch.sh: error: $diag\" ] || grep -q \"all checksums verified\" \"$t/v.log\" || grep -q \"^  ok: \" \"$t/v.log\"; then",
+   "else fail \"fetch.sh, a planted $planted in the record: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, a record with a read-only directory: $(tail -1 \"$t/v.log\")\"; fi",
+   "expect_listing_refused \"fetch.sh ${vo:-(fetch)} removes scratch holding a read-only directory when a later listing fails\" \\\ntar \"-tvzf\" 4 \"cannot list $rc_/rodemo/b.tar.gz: tar -tvzf exited with status 1\" \"$rc_\" env BENCH_CACHE=\"$rc_\" BENCH_MANIFEST=\"$t/RMANIFEST\" bench/fetch.sh $vo rodemo",
+   "expect_listing_refused \"fetch.sh (fetch) refuses a tar archive whose member-type listing fails\" \\\ntar \"-tvzf\" 2 \"cannot list $rel/cache/demo/demo.tar.gz: tar -tvzf exited with status 1\" \"$t/cache\" bench/fetch.sh demo",
+   "expect_listing_refused \"fetch.sh --verify-only refuses a tar archive whose member-path listing fails\" \\\ntar \"-tzf\" 1 \"cannot list $rel/cache/demo/demo.tar.gz: tar -tzf exited with status 1\" \"$t/cache\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh --verify-only refuses a tar archive whose member-type listing fails\" \\\ntar \"-tvzf\" 2 \"cannot list $rel/cache/demo/demo.tar.gz: tar -tvzf exited with status 1\" \"$t/cache\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh refuses a manifest whose bench-record list's producer fails (no record named)\" \\\nawk '-F\\t $2 == \"kind\" && $3 == \"bench\" { print $1 }' 1 \"$t/MANIFEST: cannot list its bench records (the listing exited with status 1)\" \"$t/cache\" bench/fetch.sh --verify-only",
+   "expect_listing_refused \"fetch.sh refuses a manifest whose record list's deduplication fails\" \\\nawk '!seen[$0]++' 1 \"$t/MANIFEST: cannot list its records (the listing exited with status 1)\" \"$t/cache\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh refuses a manifest whose record list's producer fails\" \\\ncut \"-f1\" 1 \"$t/MANIFEST: cannot list its records (the listing exited with status 1)\" \"$t/cache\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh refuses a zip archive whose member-path listing fails\" \\\nunzip \"-Z1\" 1 \"cannot list $zc/zdemo/z.zip: unzip -Z1 exited with status 1\" \"$zc\" env BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo",
+   "expect_listing_refused \"fetch.sh refuses a zip archive whose member-type listing fails\" \\\nunzip \"-Z -l\" 1 \"cannot list $zc/zdemo/z.zip: the mode listing (unzip -Z -l | sed) exited with status 1\" \"$zc\" env BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo",
+   "expect_listing_refused \"fetch.sh refuses a zip archive whose member-type listing's filter fails\" \\\nsed \"-n /^[-dl?]/p\" 1 \"cannot list $zc/zdemo/z.zip: the mode listing (unzip -Z -l | sed) exited with status 1\" \"$zc\" env BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo",
+   "fail \"fetch.sh --verify-only must refuse a planted $planted in a record, PATH starting with '.'\"",
+   "fail \"fetch.sh, a planted $planted in the record: the fixture could not be made\"",
+   "pass \"fetch.sh scans with the programs PATH names where it starts, not a planted $planted in the record\""
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",

@@ -105,11 +105,32 @@ fi
 
 die() { echo "fetch.sh: error: $*" >&2; exit 1; }
 
-# The scan for unlisted files runs find in a record's directory, so find
-# is resolved here, before any cd, and made absolute (#1577): there, a
-# relative PATH entry (".", say) would name a program in the record.
-findp=$(type -P find) || die "no find on PATH"
-[[ "$findp" == /* ]] || findp=$PWD/$findp
+# The scan for unlisted files runs find in a record's directory (#1577).
+# There a relative PATH entry (".", say, or an empty one) would name a
+# program in the record, for find or for any program find's own launcher
+# looks up. So the scan's PATH is this one with each relative or empty
+# entry anchored to the caller's directory ($here, resolved physically,
+# in the caller's directory: no record is entered before the scan), the
+# lookups in their order, and find is resolved through it, absolute.
+here=$(pwd -P && echo .) || die "cannot resolve the current directory"
+here=${here%.}; here=${here%$'\n'}
+scanpath=
+prest=$PATH:
+while [[ -n "$prest" ]]; do
+  pe=${prest%%:*}; prest=${prest#*:}
+  [[ "$pe" == /* ]] || pe=$here${pe:+/$pe}
+  scanpath+=${scanpath:+:}$pe
+done
+findp=$(PATH=$scanpath; type -P find) || die "no find on PATH"
+
+# scrub DIR: remove the scratch directory DIR, its directories first made
+# writable (an archive may hold read-only ones, which rm -rf could not
+# empty); find does not follow a symlink in it.
+scrub() {
+  [[ -e "$1" || -L "$1" ]] || return 0
+  "$findp" "$1" -type d ! -perm -u+w -exec chmod u+w -- {} + 2> /dev/null || true
+  rm -rf -- "$1"
+}
 
 safe_rel() { # a relative path with no empty, "." or ".." components
   local p=$1
@@ -327,13 +348,14 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     fi
     if ((verify_only)); then verify_scratch_ok; tmp=$(mktemp -d -- "$vscratch/vcc-fetch.XXXXXX")
     else tmp=$(mktemp -d "$cache/.tmp.XXXXXX"); fi
-    # The scratch is removed on any exit until it is gone (a refusal, or a
-    # failed listing or extraction, exits): process_record runs in a
-    # pipeline's subshell (below), so the trap is the record's alone.
-    trap 'rm -rf -- "$tmp"' EXIT
+    # Until the scratch is removed, an exit (a refusal, or a failed listing
+    # or extraction) attempts its removal: process_record runs in a
+    # subshell of its own (the two call sites, below), so the trap is the
+    # record's alone, and it is cleared once the scratch is gone.
+    trap 'scrub "$tmp"' EXIT
     mkdir "$tmp/unpacked"
     for f in "${unpacks[@]}"; do
-      safe_rel "$f" || { rm -rf -- "$tmp"; die "$name: unsafe unpack '$f'"; }
+      safe_rel "$f" || { scrub "$tmp"; die "$name: unsafe unpack '$f'"; }
       case "$f" in
         *.tar.gz|*.tgz)
           list_safe_tar "$dir/$f"
@@ -341,7 +363,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
         *.zip)
           list_safe_zip "$dir/$f"
           unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
-        *) rm -rf -- "$tmp"; die "$name: don't know how to unpack $f" ;;
+        *) scrub "$tmp"; die "$name: don't know how to unpack $f" ;;
       esac
     done
     # (unpacked's type as seen once, before the comparison: an unlocked
@@ -349,14 +371,14 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     local ut=missing
     if [[ -d "$dir/unpacked" ]]; then ut=dir; elif [[ -e "$dir/unpacked" || -L "$dir/unpacked" ]]; then ut=other; fi
     if [[ "$ut" == dir ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1; then
-      rm -rf -- "$tmp"
+      scrub "$tmp"
     elif ((verify_only)); then
       if [[ "$ut" == dir ]]; then
         head -n 5 "$tmp/diff" >&2
-        rm -rf -- "$tmp"
+        scrub "$tmp"
         die "$name: unpacked tree differs from its verified archives (run without --verify-only to re-extract)"
       fi
-      rm -rf -- "$tmp"
+      scrub "$tmp"
       [[ "$ut" == other ]] && die "$name: $dir/unpacked is not a directory (run without --verify-only to extract the tree)"
       die "$name: unpacked tree missing (run without --verify-only to extract it)"
     else
@@ -366,7 +388,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
       echo "  unpack ${unpacks[*]}"
       rm -rf -- "$dir/unpacked"
       mv -T -- "$tmp/unpacked" "$dir/unpacked"
-      rm -rf -- "$tmp"
+      scrub "$tmp"
     fi
     trap - EXIT
   fi
@@ -394,19 +416,23 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
       d) [[ -d "$dir/$e" && ! -L "$dir/$e" ]] || die "$name: $e is not a directory" ;;
       *) die "$name: unexpected file in the cache: $dir/$e (not in tests/MANIFEST; remove it)" ;;
     esac
-  done < <(CDPATH='' cd -P -- "$dir" || exit 125; "$findp" . -mindepth 1 -path ./unpacked -prune -print0 -o -print0)
+  done < <(PATH=$scanpath; CDPATH='' cd -P -- "$dir" || exit 1; "$findp" . -mindepth 1 -path ./unpacked -prune -print0 -o -print0)
   # A find that fails (a directory it cannot read, the record's own
   # included, or a read error) may have listed only part of the directory,
   # and a cd that fails (a directory that cannot be searched) lists none of
   # it; the loop above sees no error: the status of a process substitution
   # is not the loop's. So its status is taken here (wait on $!, the
   # substitution; bash 4.4 or later, and an earlier bash's error is a
-  # refusal too), and a failure refuses the record (#1488). A failed cd is
-  # status 125, which GNU find never exits with.
+  # refusal too), and a failure refuses the record (#1488). (Which of the
+  # two failed is told afterwards, for the diagnostic only: whether the
+  # directory can be entered now.)
   local st=0
   wait "$!" || st=$?
-  ((st != 125)) || die "$name: cannot enter the record directory $dir, so it was not scanned for files not in $manifest"
-  ((st == 0)) || die "$name: find could not list the record directory $dir (status $st), so a file not in $manifest may be hidden in it"
+  if ((st != 0)); then
+    (CDPATH='' cd -P -- "$dir") 2> /dev/null \
+      || die "$name: cannot enter the record directory $dir, so it was not scanned for files not in $manifest"
+    die "$name: find could not list the record directory $dir (status $st), so a file not in $manifest may be hidden in it"
+  fi
   for f in "${selects[@]}"; do
     read -r sha dest < <(printf '%s\n' "$f")
     safe_rel "$dest" || die "$name: unsafe select '$dest'"
@@ -494,7 +520,7 @@ fi
 # it), so its cache may be read-only.
 for r in "${records[@]}"; do
   if ((verify_only)); then
-    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | process_record "$r"
+    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | (process_record "$r")
   else
     # (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file
     # system's flock takes an exclusive lock through any descriptor, but
@@ -505,7 +531,7 @@ for r in "${records[@]}"; do
     mkdir -p -- "$cache" || die "cannot make the cache $cache"
     make_lock "$cache/.lock.$r"
     parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' \
-      | { flock 3 && process_record "$r"; } 3< "$cache/.lock.$r"
+      | (flock 3 && process_record "$r") 3< "$cache/.lock.$r"
   fi
 done
 echo "fetch.sh: all checksums verified"
