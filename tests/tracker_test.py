@@ -2916,30 +2916,38 @@ try:
     # module's metadata), not only the representative rows below.
     att_thms_ = gen.load_theorems()
     att_progs_ = theoremrows.programs(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
+    # A fetched record's units are not in this test's bench cache (/c/bench),
+    # so their digests are the committed module's (theorem-ast.py's checks
+    # compare those with the record's files); a repository file's digest is
+    # its own. The results file is a collection that verified its records
+    # against this checkout's tests/MANIFEST.
+    att_res_ = dict(inputs_checked=True, inputs=dict(manifest_sha256=br.sha256_file(br.manifest_path())))
     att_miss_ = []
+    att_multi_ = []
     for n_ in att_thms_:
         ap_ = collect.Program(att_progs_[n_], br, "/c/bench")
         ae_defs_, ae_red_ = collect.published_defs(ap_)
+        ae_b_ = ap_.describe()
+        ae_mod_ = (att_thms_[n_].get("units") or {}).get("shas")
+        if ae_mod_ is not None:
+            att_multi_.append(n_)
+        ae_shas_ = [ae_mod_[i_] if ae_mod_ is not None and "record" in s_ else collect.file_sha256(x_)
+                    for i_, (x_, s_) in enumerate(zip(ap_.srcs, ae_b_["sources"]))]
         ae_ = dict(name=n_, kind=ap_.spec["kind"], record=ap_.record, bench=list(ap_.spec.get("bench", [])),
                    units=[collect.display_path(x_, ap_.roots) for x_ in ap_.srcs],
-                   defs=ae_defs_, defs_redacted=ae_red_,
-                   unit_sha256=[collect.file_sha256(x_) for x_ in ap_.srcs],
+                   defs=ae_defs_, defs_redacted=ae_red_, unit_sha256=ae_shas_,
                    input_sha256=[collect.file_sha256(os.path.join(ROOT, x_)) for x_ in ap_.inputs],
-                   build=ap_.describe())
-        if gen.theorem_of(att_thms_, ae_) is None:
+                   build=ae_b_)
+        if gen.theorem_of(att_thms_, ae_, att_res_) is None:
             att_miss_.append(n_)
-    # nauty-canon16, the first row of several units, cannot attach until
-    # theorem_of matches a multi-unit build (#1534; ledger 220): exactly that
-    # row is exempt, and it must not attach, so this fails once #1534 works.
-    att_exempt_ = ["nauty-canon16"]
-    check(f"theorem_of: each of the {len(att_thms_)} registered rows attaches to its program's result as collected,"
-          f" but {', '.join(att_exempt_)} (#1534), which does not",
+    check(f"theorem_of: each of the {len(att_thms_)} registered rows (among them {len(att_multi_)} of several units)"
+          " attaches to its program's result as collected",
           len(att_thms_) == len([r_ for r_ in theoremrows.load(os.path.join(ROOT, "scripts", "tracker", "theorems.toml"),
                                                                os.path.join(ROOT, "scripts", "tracker", "programs.toml"))
                                  if r_["kind"] != theoremrows.GENERAL])
-          and len(att_thms_) > 0 and all(n_ in att_thms_ for n_ in att_exempt_) and att_miss_ == att_exempt_)
-    if att_miss_ != att_exempt_:
-        print(f"  not attached: {att_miss_} (exempt, and expected not to attach: {att_exempt_})")
+          and len(att_thms_) > 0 and "nauty-canon16" in att_multi_ and att_miss_ == [])
+    if att_miss_:
+        print(f"  not attached: {att_miss_}")
     thr_ = {"rgb": dict(bench=None, src="c/rgb.c", src_sha="a" * 64, defs=[])}
     # As collect.py records a build of this repository's c/rgb.c (source()).
     bld_ = dict(sources=[dict(repo="c/rgb.c", unit="c/rgb.c")], incs=[], defs=[], flags_str=False, libs=[], gen=[],
