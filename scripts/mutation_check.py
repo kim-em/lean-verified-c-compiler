@@ -25348,7 +25348,7 @@ MUTATIONS += [
     dict(id="va-arg-typed-float",
          what="Typed nodeF: a va_arg of float is typed",
          file=TYPED,
-         hunks=[("isPtr e vo && QualType.flt? ty == some .double\n", "isPtr e vo && (QualType.flt? ty).isSome\n")],
+         hunks=[("isPtr X.P.enums e vo && QualType.flt? ty == some .double\n", "isPtr X.P.enums e vo && (QualType.flt? ty).isSome\n")],
          test=(LOWER_TESTS, "va_arg_typed")),
     dict(id="va-arg-operand-unchecked",
          what="Slice.checkNode: va_arg's operand is not checked as an expression",
@@ -25358,7 +25358,7 @@ MUTATIONS += [
     dict(id="va-arg-scoped",
          what="Scoped scN: the operand of a va_arg is not scoped",
          file=SCOPE,
-         hunks=[("  | .ptrIncDec _ _ e _ | .vaArg e => scE B e\n", "  | .ptrIncDec _ _ e _ => scE B e\n")],
+         hunks=[("  | .ptrIncDec _ _ e _ | .vaArg e => scE es B e\n", "  | .ptrIncDec _ _ e _ => scE es B e\n")],
          test=(SCOPE_TESTS, "scN_vaArg")),
 ]
 
