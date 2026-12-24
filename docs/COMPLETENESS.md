@@ -407,7 +407,7 @@ as two common `volatile int c;`, may satisfy it. Tests:
 would lift the limit.
 
 **Refused: results returned in memory** (Quake Q5 PR 4;
-docs/C-SEMANTICS.md, `c17-PR4-1`). The intake (`Slice.check`, row 1)
+docs/C-SEMANTICS.md, `c17-1526-1`). The intake (`Slice.check`, row 1)
 admits a definition whose structure result is returned in memory
 (`C.retInMem`) only when `Slice.retMemDefOk` holds, and `Bounds.check`
 (row 2) bounds its parameters. Each case, with its gate and where it is
