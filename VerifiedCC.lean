@@ -537,6 +537,7 @@ import VerifiedCC.Proof.CallSpec.TopLevel
 import VerifiedCC.Proof.CallSpec.Nest
 import VerifiedCC.Proof.CallSpec.TopSafe
 import VerifiedCC.Proof.CallSpec.InvReach
+import VerifiedCC.Proof.Progress.Flags
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.MemRes
