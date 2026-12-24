@@ -988,6 +988,8 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
       have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP (callInTarget_variadic ht')) hops'
         (.of_notComp hok.retNotComp (by rw [hok.incoming_nonAtomic]; exact hv')) hnv hb' (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
       obtain ⟨-, -, -, -, n, hS⟩ := func_inv hf (C.retInMem_of_notComp hok.retNotComp)
+      -- vol := false: generalised by c-2a-iii-2d
+      replace hS := hS.noVol hnv
       refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
         (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
         (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩
@@ -1039,6 +1041,8 @@ theorem callIn_step (hU : Progress.UnitsAt fl vo (srcL ps)) (hV : ObjsNoVol ps) 
         have hst := C.Step.callIn (L := srcL ps) (E := E) (log := log) hc ht' (hok.covered_src hP) hops' hin hnv hb'
           (fun h => hbr ((envMeets_withExt _ _ _ _).1 h))
         obtain ⟨-, n, hS⟩ := hok.entry.res
+        -- vol := false: generalised by c-2a-iii-2d
+        replace hS := hS.noVol hnv
         refine ⟨_, hst, .inr (.inr ⟨meas fn.body (.scope bs .stop), .stmt (X := funcCtx Target.x86_64_linux P body) hA
           (by rw [hbody]) (by rw [hbody]; rfl) (.run hS (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _)) (Nat.le_refl _)
           (hs.recordEv _) ((hdc _).recordEv _), ?_⟩)⟩

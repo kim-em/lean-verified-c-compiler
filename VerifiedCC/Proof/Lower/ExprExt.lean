@@ -109,6 +109,11 @@ theorem _root_.VerifiedCC.IR.LoadAt.ext {ch : LoadKind} {m m' : Mem} {c al p b o
   · exact LoadV.ext d h
   · revert h
     cases c <;> intro h <;> first | exact LoadV.ext d h | exact Load.ext d h
+  · exact LoadV.ext d h
+
+theorem _root_.VerifiedCC.IR.LoadOk.ext {sl : SlotId → Option BlockId} {ch : LoadKind} {m : Mem} {b off n}
+    (h : IR.LoadOk sl ch m b off n) : IR.LoadOk sl ch (m.withExt d) b off n := by
+  cases ch <;> exact h
 
 theorem PtrAdd.ext {m : Mem} {p k q} (h : PtrAdd m p k q) : PtrAdd (m.withExt d) p k q := by
   cases h with
@@ -159,7 +164,7 @@ theorem _root_.VerifiedCC.IR.InstrStep.ext {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i
     (h : InstrStep G ρ i m ρ' m') : InstrStep G ρ i (m.withExt d) ρ' (m'.withExt d) := by
   cases h with
   | set h1 => exact .set h1
-  | load h1 h2 h3 => exact .load h1 (h2.ext d) h3
+  | load h1 h2 h3 => exact .load h1 (h2.ext d) (h3.ext d)
   | store h1 h2 h3 h4 => exact .store h1 h2 (h3.ext d) h4
   | init h1 h2 h3 h4 h5 => exact .init h1 h2 (h3.ext d) h4 h5
   | ptrAdd h1 h2 hw h3 =>
