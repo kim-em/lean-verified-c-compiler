@@ -775,8 +775,8 @@ theorem toAbiRet_void {m m' : Mem} {rt m₁ x} (h : Cfg.ToAbiRet m rt .void m₁
   | missingFlt => exact ⟨rfl, .missingFlt⟩
 
 /-- Returning no value prepares the return from any memory, and leaves
-the memory alone: there is no result object to expose
-(`Cfg.RetExpose.missing`). -/
+the memory alone: the preparation skips the result object, if any, and
+exposes nothing (`Cfg.RetExpose.missing`). -/
 theorem retPrep_void {m m' : Mem} {rb rt m₁ x} (h : Cfg.RetPrep rb rt m .void m₁ x) :
     m₁ = m ∧ Cfg.RetPrep rb rt m' .void m' x := by
   obtain ⟨m₀, he, ht⟩ := h

@@ -23,15 +23,19 @@ of `InvAt` (whole-invariant tests of an admitted unit: Quake Q5 PR 4b).
   (`retMem_expose`): `Lc`'s exposure of the stored bytes at its return
   (`Cfg.RetExpose`) is C's (`ExposeFrags`);
 * `lc_retOut`: `Lc` has a return to the environment there, exposing the
-  stored bytes, converting the address, completing the closure and
+  stored bytes (`mS_expose.2 (exposeFrags_bs24 _)`, the identity on
+  these fragment-free bytes), converting the address, completing the closure and
   resolving the shared byte.
 * `retMem_lastWindow`: every step of `Lc` there is classified by
   `retMemRet_step`: either a silent refusal of the target, with no C
   step (the simulation matches it by `reach_refused`, leaving C where it
-  is; on `mB` it does not occur, since `lc_toAbiRet`, `lc_closure` and
-  `lc_reveal` give the resolution that `Lc.Step.retOutRefused` denies),
-  or an undefined step matched by C's (`retOutMemShareUB`; nor does it
-  occur, for the same reason), or a return to the environment matched by C's `retOutMem` with the
+  is; on `mB` it does not occur, since the exposure witness
+  `mS_expose.2 (exposeFrags_bs24 _)`, `lc_toAbiRet`, `lc_closure` and
+  `lc_reveal` give the full success at the memory itself that
+  `Lc.Step.retOutRefused` denies), or an undefined step matched by C's
+  (`retOutMemShareUB`; nor does it occur, since the exposure witness and
+  `lc_toAbiRet` alone give the preparation `Lc.Step.retOutUB` denies),
+  or a return to the environment matched by C's `retOutMem` with the
   same event and memories equal up to the external definitions.
 * `retMem_lastWindow_retOut`: so `Lc`'s return to the environment and
   C's `retOutMem`, with the same event.

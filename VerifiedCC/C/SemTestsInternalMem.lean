@@ -40,6 +40,11 @@ in the caller's base (`Cont.addBase`); docs/C-SEMANTICS.md, c17-1544-1.
   returned bytes hold a pointer to an object with no address that is
   not exposed, and after the return it still has none and is still not
   exposed (a return to the environment would expose it).
+* **A fragment that cannot be exposed does not stop the internal
+  return** (`retPast_internal`): bytes holding a fragment of a pointer
+  past its live block's end, which make the return to the environment
+  undefined (`SemTestsRetMemRefused.retPast_wrong`), are stored and
+  returned to the caller, and that return never refuses.
 * **The dispatch is by the result type** (`ret_mem_only`): every step of
   that return that resumes the caller resumes it with the bytes, from a
   memory whose result object holds them; every other is undefined;
@@ -50,7 +55,8 @@ namespace VerifiedCC.C.SemTestsInternalMem
 
 open LeanCFrontend LeanCFrontend.Ast
 open VerifiedCC.C.SemTestsRetMem
-open VerifiedCC.C.SemTestsRetMemRefused (bs24 padStore_bs24 objSize_t objAlign_t)
+open VerifiedCC.C.SemTestsRetMemRefused (bs24 padStore_bs24 objSize_t objAlign_t bsPast padStore_bsPast
+  store_bsPast resDest_aS mB)
 
 variable (E : EnvSpec) (log : List Event)
 
@@ -240,8 +246,9 @@ theorem padStore_bsSelf :
   ⟨SemTestsStructAbi.laidOut_flat rfl rfl, rfl, fun i _ _ h1 h2 =>
     .inl ⟨by rw [h1] at h2; exact (Option.some.inj h2).symm, fun hp => absurd hp (SemTestsRetMemRefused.t_nopad i)⟩⟩
 
-/-- **The internal return exposes nothing** (`Step.retInternalMem`, C17
-6.3.2.3p5, p6; docs/C-SEMANTICS.md, c17-1544-3): returning bytes that
+/-- **The internal return exposes nothing** (the model's
+`Step.retInternalMem`, for the return of the value, C17 6.8.6.4p3;
+docs/C-SEMANTICS.md, c17-1544-3): returning bytes that
 hold a pointer to an object that has no address and is not exposed, the
 caller resumes with the bytes, and the object still has no address and
 is not exposed; every step of that return either does so or is
@@ -280,5 +287,23 @@ theorem ret_mem_no_expose {c : ExprCont} {k : Cont} {stk : List Frame} :
         exact ⟨rfl, .inr ⟨_, rfl, by decide⟩⟩
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemShareUB hne
     | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne => exact absurd rfl (hne _ _ _ _ _)
+
+/-! ### A fragment that cannot be exposed -/
+
+/-- **A return whose bytes hold a fragment of a pointer past the end of
+a live block resumes the caller** (`Step.retInternalMem`), where the
+return to the environment of the same bytes is undefined
+(`SemTestsRetMemRefused.retPast_wrong`, `Step.retOutMemShareUB`): the
+internal return does not try to expose the fragment. It never refuses
+(no rule of a return into a caller of the units does). `aS`'s result
+object is block 1 of `mB`. -/
+theorem retPast_internal (k : Cont) (c : ExprCont) (k' : Cont) (stk : List Frame) :
+    (∃ e' m', Step LS E log (.ret (.agg bsPast) k aS (.internal (.hole []) c k' aC :: stk) mB) none
+      (.expr e' c k' aC stk m')) ∧
+    ∀ {l : Option Event}, ¬ Step LS E log (.ret (.agg bsPast) k aS (.internal (.hole []) c k' aC :: stk) mB) l .refused := by
+  refine ⟨⟨_, _, .retInternalMem retInMem_t resDest_aS rfl objSize_t objAlign_t padStore_bsPast (store_bsPast rfl)
+    .here⟩, fun h => ?_⟩
+  cases h with
+  | retOutRefused hne | retOutMemRefused hne => exact absurd rfl (hne _ _ _ _ _)
 
 end VerifiedCC.C.SemTestsInternalMem

@@ -13,8 +13,10 @@ machine's jumps, branches and returns (`termSim`). A jump or branch is
 matched by the source taking the same edge (or silently going wrong when
 an argument or the condition does not evaluate); a return by the
 source's return, its frees leaving the flat frame bytes free to change
-(`ret_free`), and, to the environment, the source choosing the flat ABI
-value (`toAbiRet_match`). A `ret none` of a function with a result type
+(`ret_free`), and, to the environment, the source preparing the return
+as the flat machine's ABI value asks (`retPrep_match`: the exposure of a
+result returned in memory, `Cfg.RetExpose`, which always has a witness
+at the target's addresses, then the conversion, `toAbiRet_match_of`). A `ret none` of a function with a result type
 returns `.void` in the source and any bits of the type in the flat
 machine (`retInternalMissing`, `retOutMissing`), which the temporaries'
 relation allows (`tRel_void`). The flat machine goes wrong at a return

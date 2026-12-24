@@ -61,7 +61,7 @@ target's stuttering steps decrease), but for a refusal of the target:
   makes the caller's use of the missing result undefined;
 * the return of a result in memory (`MSAt.retMem`): C at
   `.ret (.agg bs)`, with its store into the result object still to make
-  (`StoreAgg`, of the padded bytes `bs'`), and `Lc` in one of three
+  (`StoreAgg`, of the padded bytes `bs'`), and `Lc` in one of two
   windows (`RetWin`): after its `copy`, with its memory that of C's
   store (`copied`), and at its return of the object's address (`ret`),
   which exposes the stored pointer fragments as C's does;

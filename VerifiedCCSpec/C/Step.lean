@@ -2556,9 +2556,11 @@ inductive Step : State → Option Event → State → Prop
   into the result object the caller allocated (`Act.resDest`), its
   padding first taking unspecified values as a store gives them
   (`PadStore`, C17 6.2.6.1p6). Nothing is exposed: unlike a return to
-  the environment (`Step.retOutMem`), the stored bytes' pointer
-  fragments stay as they are (C17 6.3.2.3p5, p6). Then the
-  activation's objects die and the caller receives the stored bytes as
+  the environment (`Step.retOutMem`), the rule runs no `Mem.ExposeFrags`
+  on the stored bytes, so the objects their pointer fragments point to
+  keep their exposure and addresses as they were (the return of the
+  value, C17 6.8.6.4p3). Then the activation's objects die (6.2.4p2)
+  and the caller receives the stored bytes as
   the call's value (`.agg bs'`: the value of a structure does not depend
   on its padding, 6.2.6.1p6), settled as for `retInternal`. The object
   cannot fail the store: it is the caller's fresh block of the result's

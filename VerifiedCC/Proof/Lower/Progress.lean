@@ -24,8 +24,8 @@ and, each at the flag `fl` of the lowering (`MSAt`, `RetsOKAt fl`,
   `.void` (`MSAt.ret`'s condition; in supported typed source, a fall
   through the closing `}`; `retMissing_progress`), and at the last window
   of the return of a result in memory (`RetWin.ret`,
-  `retMemRet_progress`); at the two earlier windows `Lc`'s statement
-  steps (`lc_stmt_step`);
+  `retMemRet_progress`); at the earlier window (`RetWin.copied`) `Lc`'s
+  statement steps (`lc_stmt_step`);
 * the environment, with a call pending, computes silently (or breaks
   the call's contract); with an internal caller on top it may always
   terminate the process (`exit`, no operations).
@@ -283,8 +283,10 @@ return (the exposure of the stored bytes, `Cfg.RetExpose`, then the
 conversion of the address), closure and resolution of the shared bytes
 hold, C's exposure (`retMem_expose`), conversion (`retAbi_c_of_lc`) and
 closure do, after which C has a snapshot (`MInv`), so `Lc` has one
-(`Lc.Step.retOut`); otherwise, where they hold at some choice of
-addresses, `Lc` refuses (`Lc.Step.retOutRefused`); where they hold at
+(`Lc.Step.retOut`); otherwise, where the preparation and the closure
+hold at some choice of addresses (the resolution of the shared bytes
+belongs to the success at the memory itself, which the refusal
+denies), `Lc` refuses (`Lc.Step.retOutRefused`); where they hold at
 none, C's do not either (`retMem_expose_at`, `retAbi_lc_of_c`), and C is
 undefined (`retOutMemShareUB`). -/
 theorem retMemRet_progress {vo : Bool} {bs k a stk m K a' stk' mL p n al bs' b off mS P}

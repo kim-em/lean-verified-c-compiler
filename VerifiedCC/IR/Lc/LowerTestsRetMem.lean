@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Cfg.Live
+import VerifiedCC.Compile.Ssa
 
 /-!
 # Tests of the lowering of a structure result returned in memory
@@ -16,14 +17,14 @@ unaligned members, which the model does not cover) is lowered with
 receives the result object's address before the slot parameters, with no
 slot for it, and a pointer result. No code of the body writes
 `Lower.resTemp`, which the returns read: `return x;` copies `x`
-into the result object, exposes the stored pointer fragments and returns
-the object's address.
+into the result object and returns the object's address; the return to
+the environment exposes the stored pointer fragments
+(`Lc.Func.resBytes`, `Cfg.RetExpose`), the code does not.
 
-The intake still refuses these definitions (until PR C1b-ii-b's fourth
-PR), so most tests lower one definition, without the source predicates
+Most tests lower one definition, without the source predicates
 (`Lower.func`, which takes `funcMem` for them); others lower the whole
 unit without them (`Lower.unit`) and with them (`Compile.lower`, which
-refuses it).
+admits it since Quake Q5 PR 4).
 
 Owner: lane A.
 -/
@@ -129,6 +130,17 @@ def src₁ : String :=
   ["copy 24", "ret value", "end"]
 #guard (funcOf src₁ "f").map (fun fn => (tags fn.body).contains "exposeFrags 24") = some false
 #guard (funcOf src₁ "f").map (·.resBytes) = some (some 24)
+-- The recorded size is the result's own: 40 bytes for a structure of
+-- five `long`s; none for a scalar pointer result, returned in a
+-- register. The middle end keeps it (`middleFunc_resBytes`).
+def srcB : String := "struct B { long a, b, c, d, e; }; struct B f(void) { struct B s; s.a = 1; return s; }"
+#guard (funcOf srcB "f").map (·.resBytes) = some (some 40)
+#guard (funcOf srcB "f").map (fun fn => (middleFunc fn).resBytes) = some (some 40)
+#guard (funcOf src₁ "f").map (fun fn => (middleFunc fn).resBytes) = some (some 24)
+def srcPtr : String := "long *g(long *p) { return p; }"
+#guard (funcOf srcPtr "g").map (·.sig.ret) = some (some .ptr)
+#guard (funcOf srcPtr "g").map (·.resBytes) = some none
+#guard (funcOf srcPtr "g").map (fun fn => (middleFunc fn).resBytes) = some none
 
 -- The lowered definition is well formed (`Lc.Func.check`: the temp
 -- entry parameter's type is the signature's first, the returns are of

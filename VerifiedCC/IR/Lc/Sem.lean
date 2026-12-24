@@ -435,9 +435,9 @@ inductive Step : State → Option Event → State → Prop
   (any one, not only a returned object), but `Mem.ExposeFrags` has no
   witness for its bytes. A dead fragment may have no address to reveal,
   and a live fragment with an offset past its block's end cannot be
-  converted (`PtrToInt`), whatever the placement. The lowering emits the
-  instruction for a memory return, whose placement refusal in C is
-  `C.Step.retOutMemRefused`. -/
+  converted (`PtrToInt`), whatever the placement. The lowering no longer
+  emits the instruction: a memory return's exposure is its return's
+  (`Cfg.RetExpose`). -/
   | exposeRefused {p n k a stk m} : Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m (.exposeFrags p n) →
       Step (.stmt (.instr (.exposeFrags p n)) k a stk m) none .refused
   /-- A volatile access (`IR.VolInstrStep`), with its event, appended to

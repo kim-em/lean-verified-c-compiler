@@ -127,8 +127,9 @@ structure Func where
   with no slot or block for it. -/
   resParam : Option ATemp := none
   /-- The size of a result returned in memory, as `Lc.Func.resBytes`: a
-  return to the environment exposes the pointer fragments among the
-  result object's `n` bytes (`RetExpose`). -/
+  return of the result object's address to the environment exposes the
+  pointer fragments among the object's `n` bytes (`RetExpose`); a
+  return with no value (`.void`) exposes nothing. -/
   resBytes : Option Nat := none
   /-- For a variadic definition, its named parameters' initial offsets,
   as `Lc.Func.va`. -/

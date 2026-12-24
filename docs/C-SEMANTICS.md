@@ -3268,11 +3268,14 @@ destination's padding through a character type is defined. Indeterminate member 
   still be of the result's size, with a layout `PadStore` knows).
 * <a id="c17-1544-3"></a>**No exposure at an internal return in memory
   (Quake Q5 PR C2).** When a function of the units returns a structure
-  in memory to a caller of the units, the return exposes nothing
-  (`Step.retInternalMem`): a pointer stored in the returned bytes keeps
-  its object as it was, exposed or not (C17 6.3.2.3p5, p6). Only a
-  return to the environment exposes the objects such pointers point to
-  (`Step.retOutMem`, `Mem.ExposeFrags`).
+  in memory to a caller of the units, the return of the value (C17
+  6.8.6.4p3) runs no exposure of the stored bytes' pointer fragments
+  (`Step.retInternalMem`): an object such a pointer points to keeps its
+  exposure and its address as they were, while the callee's own objects
+  still end their lifetime at the return (6.2.4p2). Only a return to the
+  environment runs the stored bytes through `Mem.ExposeFrags`
+  (`Step.retOutMem`), which exposes the block of each live fragment and
+  reveals the address of each dead one.
 * <a id="c17-1568-1"></a>**The lifetime of a call out's result buffer
   (psABI §3.2.3, C17 6.2.4p8; Quake Q5 PR C2-ext).** A call to the
   environment whose result `retInMem` puts in memory passes the address

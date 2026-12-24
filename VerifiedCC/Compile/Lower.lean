@@ -1515,8 +1515,8 @@ exposes nothing: a return to the environment exposes the stored bytes'
 pointer fragments (`Lc.Step.retOut`'s `Cfg.RetExpose`, as `retOutMem`'s
 `ExposeFrags`, by `Lc.Func.resBytes`), and a return into a caller of the
 units does not (`C.Step.retInternalMem`). The operand is the lvalue conversion of an
-automatic object's name (`return x;`, the only form the intake of
-C1b-ii-b's last PR will admit, #1359), whose lvalue `x` is not of a
+automatic object's name (`return x;`, the only form the intake admits,
+#1359), whose lvalue `x` is not of a
 volatile-qualified type (its annotation, as `Typed.retMem` checks it;
 `C.Red.loadAgg` reads through such an lvalue only, and separately needs
 no volatile member, `¬ VolIn`, C17 6.7.3p7). The conversion's own
@@ -1824,8 +1824,7 @@ def funcMem (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody)
          pos := LowerPos.sitePos d { body with body := entrySrc body } b, declPos := some d }
 
 /-- Lower a function definition: `funcMem` for a result returned in
-memory (`C.retInMem`), `funcScalar` otherwise. The intake refuses such
-definitions until Quake Q5 PR C1b-ii-b's fourth PR. -/
+memory (`C.retInMem`), `funcScalar` otherwise. -/
 def func (T : Target) (P : UnitView) (f : FunctionDecl) (body : FunctionBody) (floats : Bool := false) :
     Except CompileError Lc.Func :=
   if C.retInMem T P.composites P.enums f.type.ret.ty then funcMem T P f body floats else funcScalar T P f body floats

@@ -8,18 +8,24 @@ import VerifiedCC.Proof.Lower.RetMemFacts
 /-!
 # Tests: only the return to the environment exposes a result in memory
 
-One compiled function, `fnR`, whose result is returned in memory
-(`Func.resBytes = some 1`, its address returned as a pointer), returns
-the address of its result object, block 0 of `memP`
+A synthetic return-state fixture: one function, `fnR`, marked as
+returning its result in memory (`Func.resBytes = some 1`, the address
+returned as a pointer; its body and the size are not a lowering's),
+returns the address of its result object, block 0 of `memP`
 (`SemTestsExpose`), whose first byte is a fragment of a pointer to
 `tgt` (block 1), live, with no address and not exposed (Quake Q5 PR C2,
 #1544's F1; the C side is `C.SemTestsInternalMem.ret_mem_no_expose`).
 
-* `ext_exposes`, `ext_prep_exposes`: returned to the environment, the
-  preparation of the return (`Cfg.RetPrep`, the premise of
-  `Lc.Step.retOut` and `Lc.Step.retOutRefused`) exposes the stored
-  fragments (`Cfg.RetExpose`, as `C.Step.retOutMem`): some preparation
-  exposes `tgt`, and every one leaves `tgt` exposed.
+* `ext_exposes`: returned to the environment, the exposure phase of the
+  preparation (`Cfg.RetExpose`, as `C.Step.retOutMem`'s
+  `Mem.ExposeFrags`) has a witness that exposes `tgt`.
+* `ext_prep_exposes`: every preparation of that return (`Cfg.RetPrep`,
+  the premise of `Lc.Step.retOut` and `Lc.Step.retOutRefused`) leaves
+  `tgt` exposed.
+* `void_prep`: a return of the same function with no value (`.void`,
+  falling through the closing `}`) prepares with the memory unchanged,
+  `tgt` unexposed (`Cfg.RetExpose.missing`, as
+  `C.Step.retOutMemMissing`), and the missing INTEGER bits.
 * `int_no_expose`: returned into a caller of the units, the same
   function's return (`Lc.Step.retInternal`, as `C.Step.retInternalMem`)
   resumes the caller with the memory as it was, `tgt` still with no
@@ -91,5 +97,18 @@ theorem int_no_expose {E : EnvSpec} {log : List Event} {dst : Option ATemp} {k' 
   | retInternal => exact ⟨rfl, rfl⟩
   | retIndetUB hv => simp [Val.Indet] at hv
   | retOut hne | retOutRefused hne | retOutUB hne => exact absurd rfl (hne _ _ _ _)
+
+/-- **A return with no value exposes nothing**: the same function's
+return of `.void` prepares with any INTEGER bits (`ToAbiRet.missing`)
+and the memory as it is, and every preparation of it leaves the memory
+as it is, so `tgt` stays with no address and not exposed. -/
+theorem void_prep (w : BitVec 64) :
+    Cfg.RetPrep aR.fn.resBytes aR.fn.sig.ret memP .void memP (some (.mk 64 w)) ∧
+      ∀ {m₁ : Mem} {r : Option AbiVal}, Cfg.RetPrep aR.fn.resBytes aR.fn.sig.ret memP .void m₁ r → m₁ = memP := by
+  refine ⟨Cfg.retPrep_void.2 (.missing (t := .ptr) rfl), fun h => ?_⟩
+  rw [Cfg.retPrep_void] at h
+  cases h with
+  | val h => cases h
+  | missing _ => rfl
 
 end VerifiedCC.IR.Lc.SemTestsRetExpose
