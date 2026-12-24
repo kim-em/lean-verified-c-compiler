@@ -510,6 +510,7 @@ import VerifiedCC.Proof.CStep.RetAligned
 import VerifiedCC.C.RevealSharedFacts
 import VerifiedCC.C.SemTestsRevealShared
 import VerifiedCC.C.SemTestsRetMemRefused
+import VerifiedCC.C.SemTestsInternalMem
 import VerifiedCC.Proof.CStep.HandoffFrame
 import VerifiedCC.Proof.CStep.HandoffAligned
 import VerifiedCC.Proof.CStep.RetMem
