@@ -146,6 +146,16 @@ The obligations beyond them:
   1.4's refusals (no volatile atomic, no conversion between `T *` and
   `_Atomic T *`) and the designation invariant. If it needs a trusted
   refusal or premise, that is a coordinator decision before A5-4.
+- **Enumerated atomic objects** (A5-4's prerequisite): `Typed.atomTyOf`
+  refuses an `_Atomic` enumerated object, and the read-modify-write arm
+  an enumerated computation type, at `atom := true` (A5-2,
+  `atom_enum_refused`). `C.chunkOf` has no chunk for an `_Atomic`
+  enumerated type either, so C has no atomic access of one. Admitting
+  them, with tests, comes before A5-4 lifts the intake refusal.
+- **Register-like atomic locals** (#1554): `Expr.addrTaken` does not
+  mark the destination of a direct atomic assignment, so an `_Atomic`
+  local can stay register-like and its reads not pick; fixed before
+  A5-4 lifts the intake refusal.
 - **`atomic_signal_fence`** emits no code (`LowRAt.asfence`), so C's
   `Step.atomic` of it is a step with no lowered counterpart: A5-4's
   catch-up takes it, as a silent C-only step.
