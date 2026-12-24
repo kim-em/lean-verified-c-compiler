@@ -2096,7 +2096,9 @@
    "fail \"commons.sh exited $crc with no FAIL line\"",
    "# (a completeness restriction, docs/COMPLETENESS.md).",
    "# MUSL-SH-3 (docs/TRUST.md, *musl's dynamic loader*): the loader is the",
-   "pass \"a musl-interpreter PIE needing libc.so, an import from it: passes under --loader=musl\""
+   "pass \"a musl-interpreter PIE needing libc.so, an import from it: passes under --loader=musl\"",
+   "# - clink-e1.c declares f (unused) with struct in holding a one-byte",
+   "#   (packed) enumerated member and clink-e2.c defines it with struct in incomplete: the units"
   ],
   "target:lean-cc": [
    "acceptso \"an import through the PLT (labs)\" imp imp",
