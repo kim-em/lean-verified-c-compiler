@@ -115,11 +115,12 @@ inductive Start where
 `main` may do to the program's memory first (section 3.1). Any world
 selects one (`World.startup`). -/
 inductive Startup where
-  /-- **The general hosted start-up** (the default): the call in of `main`
-  may store to any byte the environment may write (`Libc.hostedTop`'s
-  `Mem.EnvOps.write`, such as a byte of an object with external linkage),
-  so such an object holds, when `main` starts, whatever the start-up
-  stored. -/
+  /-- **The general hosted start-up** (the default): it adds no restriction
+  on stores to the world's caller, so the call in of `main` may store to
+  any byte that caller admits (`Libc.hostedTop`'s `Mem.EnvOps.write`, such
+  as a byte of an object with external linkage; `Libc.hostedTopS`, in a
+  world with `stdout` modelled, still writes none of `stdout`'s), and such
+  an object holds, when `main` starts, whatever the start-up stored. -/
   | general
   /-- **The plain hosted start-up** (`Libc.noEntryWrite`): the start-up
   code that calls `main` stores nothing to memory first. Its call in has

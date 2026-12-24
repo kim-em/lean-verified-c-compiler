@@ -9611,11 +9611,12 @@ shutil.rmtree(c16_dir_)
 # The theorem rows' random numbers: nauty-canon16 and nauty-canonio link our
 # rngstub.c in place of nauty's naurng.c (its licence is unverified,
 # tests/MANIFEST, so the repository does not commit it; the release's copy,
-# in the verified record, is compiled here only). rngstub.c's ran_nextran
+# in the verified record, is compiled for these comparison builds as for the
+# rows that link it, never committed). rngstub.c's ran_nextran
 # aborts, so no run of the rows may reach it: both drivers,
 # built with gcc as the rows build them (-std=gnu17 -O1, the rows' defs)
 # from the nauty record (verified: bench/fetch.sh --verify-only) with
-# naurng.c and with rngstub.c, each run once per input, succeed and give
+# naurng.c and with rngstub.c, both run on each comparison input, succeed and give
 # byte for byte the same output: canon16 "different\n", and canonio on
 # its run's input (canonio-rook.in, checked to be canon16.h's rook's
 # graph) and on 14 graphs of 1 to 320 vertices (one to five setwords a
@@ -9833,9 +9834,13 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                     if r_ != want_ or len(full_) != 4 * 16 + 8 * 16:
                         rng_bad_.append(f"{d_}: {r_[0]}, {len(r_[1])} bytes written")
             # rngstub.c's ran_nextran aborts (SIGABRT, before it returns),
-            # called from a program of its own.
+            # called from a program of its own, which writes nothing and
+            # turns off its core dump first (RLIMIT_CORE 0), so the abort
+            # leaves no core file.
             with open(os.path.join(rng_dir_, "callrng.c"), "w") as f:
-                f.write("unsigned long long ran_nextran(void);\nint main(void) { return (int)ran_nextran(); }\n")
+                f.write("#include <sys/resource.h>\nunsigned long long ran_nextran(void);\n"
+                        "int main(void) {\n  struct rlimit r = {0, 0};\n  setrlimit(RLIMIT_CORE, &r);\n"
+                        "  return (int)ran_nextran();\n}\n")
             try:
                 # (naurng.h, which rngstub.c includes, needs nauty.h's
                 # configuration: the rows' defines and the release's headers.)
@@ -9846,7 +9851,8 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                 if r_.returncode != 0:
                     rng_bad_.append(f"gcc of rngstub.c's caller (status {r_.returncode})")
                 elif (a_ := rng_out_("callrng", b"")) != (-signal.SIGABRT, b""):
-                    rng_bad_.append(f"rngstub.c's ran_nextran, called: {a_[0]}, not SIGABRT")
+                    rng_bad_.append(f"rngstub.c's ran_nextran, called: status {a_[0]} and {len(a_[1])} bytes written,"
+                                    f" not status {-signal.SIGABRT} (SIGABRT) and none")
             except subprocess.TimeoutExpired:
                 rng_bad_.append("gcc of rngstub.c's caller timed out")
     check(f"packages: nauty's theorem drivers, built with naurng.c and with rngstub.c, give the same verified output"
