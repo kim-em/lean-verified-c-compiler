@@ -383,13 +383,13 @@ def opnds : List IR.Instr :=
    .ptrAdd xp s zOff 1 none, .ptrCmp yi .eq s .null, .ptrCmp yi .eq .null s,
    .ptrDiff xo s .null 1, .ptrDiff xo .null s 1, .ptrToInt xs s, .ptrTruth yi s,
    .copy s (.temp pp) 4 [], .copy (.temp pp) s 4 [], .vaCopy s (.temp pp), .vaCopy (.temp pp) s,
-   .exposeFrags s 4, .call none (.direct ⟨"g", false⟩) gSig [⟨.ptr, .temp pp⟩, ⟨.ptr, s⟩],
+   .call none (.direct ⟨"g", false⟩) gSig [⟨.ptr, .temp pp⟩, ⟨.ptr, s⟩],
    .vload yi s 4 .plain, .vstore s one 4, .vstore (.temp pp) s 8,
    .ptrAddDyn xp s zOff false zSize, .ptrDiffDyn xo s .null zSize, .ptrDiffDyn xo .null s zSize,
    .aload yi s 4 .seqCst .plain, .astore (.temp pp) s 8 .seqCst, .armw .xchg xp (.temp pp) s 8 .seqCst .plain,
    .vaStart s, .vaEnd s, .vaArg yi s false]
 def opndF (i : IR.Instr) : Func := oneSlot (decl (qt intTy)) (more := [i])
-#guard opnds.length == 27
+#guard opnds.length == 26
 #guard opnds.all fun i => !promotable (opndF i) 0
 
 /- `&s` as an indirect callee. -/

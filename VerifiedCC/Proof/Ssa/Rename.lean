@@ -188,9 +188,6 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | copyZero hd hs h1 h2 =>
       exact ⟨_, .copyZero (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hd)
         (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2, rfl, rfl⟩
-  | exposeFrags p n =>
-    cases h with
-    | exposeFrags hp h1 h2 h3 h4 h5 h6 => exact ⟨_, .exposeFrags (by rw [← eval_ren hu]; exact hp) h1 h2 h3 h4 h5 h6, rfl, rfl⟩
   | call => cases h
   | farith x op a b =>
     simp only [instrUses, List.mem_append] at hu
@@ -291,7 +288,6 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .copyZero (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hd)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2, rfl, rfl⟩
-  | exposeFrags hp h1 h2 h3 h4 h5 h6 => exact ⟨_, .exposeFrags (by rw [eval_ren hu]; exact hp) h1 h2 h3 h4 h5 h6, rfl, rfl⟩
   | farith ha hb hr =>
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .farith (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact ha)
@@ -346,19 +342,6 @@ theorem vstep_ren' {i : Instr} {m ev ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (r
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .store (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hr hvv, rfl, rfl⟩
-
-/-- **A failed exposure of the renamed instruction is one of the
-original**, and back (`Cfg.ExposeFails`), from temporaries that agree on
-its operands. -/
-theorem exposeFails_ren {i : Instr} {m} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x) :
-    ExposeFails (instrSem.eval X ρ) m (renI u d i) ↔ ExposeFails (instrSem.eval X ρs) m i := by
-  cases i with
-  | exposeFrags p n =>
-    have he : (renE u p).eval X ρ = p.eval X ρs := eval_ren hu
-    show (∃ pp b off sub blk, (renE u p).eval X ρ = some (.ptr pp) ∧ _) ↔
-      (∃ pp b off sub blk, p.eval X ρs = some (.ptr pp) ∧ _)
-    rw [he]
-  | _ => simp [renI, ExposeFails]
 
 end
 

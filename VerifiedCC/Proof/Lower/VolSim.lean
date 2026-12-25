@@ -501,7 +501,6 @@ theorem lcStep_vol {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {i K
   cases hst with
   | instr h => have := h.isVol; rw [hv] at this; cases this
   | instrUB _ h => rw [hv] at h; cases h
-  | exposeRefused => simp [Cfg.isVol] at hv
   | call h => cases h <;> simp [Cfg.isCall] at hnc
   | callUB h => rw [hnc] at h; cases h
   | vol h => exact .inl ⟨_, _, _, h, rfl, rfl⟩

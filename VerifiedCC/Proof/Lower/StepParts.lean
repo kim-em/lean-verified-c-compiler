@@ -79,13 +79,14 @@ theorem InstrStuck.of_not_va {G : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : C.M
   · exact h
   · rw [hv] at h; cases h
 
-/-- A statement of an operand's lowered code with no `CodeStep`: an
-instruction that is no call and has no `InstrStep` (a volatile access,
-which has a `VolInstrStep` instead, included), or an `ite` whose
-condition has no truth value. For a non-volatile head (`CodeHead`),
+/-- A stuck statement of an operand's lowered code: an instruction that
+is no call and is stuck (`InstrStuck`: it has no `InstrStep` at the
+memory, a volatile access, which has a `VolInstrStep` instead, included;
+or it is a `va_arg` with no `InstrStep` once some addresses not yet
+revealed are fixed, though it may have one at the memory), or an `ite`
+whose condition has no truth value. For a non-volatile head (`CodeHead`),
 `lcStep_code` gives the target's outcome: it goes wrong
-(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`) or, at a failed exposure, refuses
-(`Lc.Step.exposeRefused`). -/
+(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`). -/
 def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
   | .instr i => Cfg.isCall i = false ∧ InstrStuck G ρ i m
   | .ite c _ _ => ∀ v, c.eval G ρ = some v → C.truth m v = none

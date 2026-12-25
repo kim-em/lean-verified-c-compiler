@@ -71,8 +71,7 @@ the floats slice (`fl = true`):
   from it at the index `1` through a refusal (`RelAt.refused_step`) keeps
   the log, the invariants and C's state, at the index `0`; at the index
   `0` a refusal is matched by a silent C step (`reach_refused_plus`).
-  `RelAt.refused_stmt` applies at a matched statement, whose index is
-  positive (`MSAt.stmt_pos`), and at the index `0` the route through
+  At the index `0` the route through
   `MatchedAt.refused` and `RelAt.step` gives a C `Plus`.
 -/
 
@@ -661,19 +660,6 @@ example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E :
     (a : C.Act) (m : C.Mem) :
     ReachAt true EM ps us E 0 (.stmt .null (.seq [] .stop) a [] m, log) none .refused :=
   reach_refused_plus (Plus.step (l := none) (s' := (.stmt .null .stop a [] m, log ++ [])) ⟨.nullSeqEnd, rfl⟩ (.refl _))
-
-/-- **The statement helper** (`RelAt.refused_stmt`) at a matched target
-statement with its invariants: the index is positive (`MSAt.stmt_pos`),
-and the refusal is related with the same log, C taking no step, at a
-smaller index. The relation is in the invariant-bearing arm, so
-`SilentBad` is not what the helper needs here. -/
-example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {vo : Bool}
-    {log : List C.Event} {i : Nat} {S K a' stk' m'} {s₁ : C.State}
-    (hms : MSAt EM ps us true i (.stmt S K a' stk' m') s₁) (hinv : InvAt true vo ps s₁)
-    (hres : LcRes (.stmt S K a' stk' m')) :
-    0 < i ∧ (SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ ∃ i' s', RelAt EM ps us true vo E i' (.refused, log) s' ∧
-      (Plus (C.openLTS (srcL ps) E) (s₁, log) [] s' ∨ (Star (C.openLTS (srcL ps) E) (s₁, log) [] s' ∧ i' < i))) :=
-  ⟨hms.stmt_pos, RelAt.refused_stmt ⟨rfl, .inr ⟨s₁, .refl _, hms, hinv, hres⟩⟩⟩
 
 /-- **The `MatchedAt` route at the index `0`** (`MatchedAt.refused`
 through `RelAt.step`): where every matching C state takes a silent step
