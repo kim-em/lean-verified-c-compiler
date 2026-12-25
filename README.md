@@ -59,7 +59,7 @@ host preprocessor.
 tests/run.sh               # end-to-end fixtures and slice-1 programs (all lean-cc/gcc combinations,
                            # freestanding links with the linked-image check), driver tests,
                            # and the quick modes of the differential and ABI harnesses
-tests/run.sh --list        # its areas (fixtures, separate-link, intake, driver, build-systems, ...)
+tests/run.sh --list        # its areas (fixtures, driver, separate-link, intake, build-systems, ...)
 tests/run.sh --only intake,driver  # just those areas: a PR's gate runs the areas it touches
                            # (each run clears tests/out first: name all the areas in one list)
 python3 -I tests/difftest/difftest.py run --seeds 0:1000   # differential testing (docs/TESTING.md)

@@ -9634,9 +9634,14 @@ shutil.rmtree(c16_dir_)
 # i is lab[i]'s, column j lab[j]'s), the same canonical graph for a graph
 # and its relabelling. canonio refuses, status 1 and nothing written, an
 # order of 0 or 2^23 + 1, a header of 3 bytes and an input one byte short.
-# Only where the bench cache has the nauty record (bench/fetch.sh nauty;
-# the same rule as theorem-ast.py's: $BENCH_CACHE, or .cache/bench).
-rng_cache_ = os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(ROOT, ".cache", "bench"))
+# The cache is VCC_TRACKER_RECORD_CACHE if set and not empty (tests/run.sh
+# sets it to the cache its theorems area provisioned the record into,
+# where that fetch passed, #1599), else $BENCH_CACHE if not empty, else
+# .cache/bench (theorem-ast.py's rule). The check is made only where that
+# cache has a nauty directory and gcc is on PATH, and then builds only
+# from a record bench/fetch.sh --verify-only accepts (a FAIL otherwise).
+rng_cache_ = os.path.realpath(os.environ.get("VCC_TRACKER_RECORD_CACHE") or os.environ.get("BENCH_CACHE")
+                              or os.path.join(ROOT, ".cache", "bench"))
 rng_pkg_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty")
 # The run's input is canon16.h's rook's graph (no gcc or record needed).
 rng_rook_in_ = open(os.path.join(rng_pkg_, "canonio-rook.in"), "rb").read()
@@ -9645,7 +9650,14 @@ check("packages: canonio-rook.in is canon16.h's rook's graph (n = 16, then its r
       rng_rook_h_ is not None and rng_rook_in_ == (16).to_bytes(4, "little") + b"".join(
           int(w_, 16).to_bytes(8, "little") for w_ in re.findall(r"0x([0-9a-f]+)ul", rng_rook_h_.group(1))))
 rng_root_ = os.path.join(rng_cache_, "nauty", "unpacked", "nauty2_9_3")
-if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
+# A cache handed over by tests/run.sh's theorems area has the record's
+# directory; without it there, the drivers' check below is not made. Only
+# that check's bench/fetch.sh --verify-only establishes the record itself.
+rng_has_dir_ = os.path.isdir(os.path.join(rng_cache_, "nauty"))
+if os.environ.get("VCC_TRACKER_RECORD_CACHE"):
+    check("packages: VCC_TRACKER_RECORD_CACHE, the theorems area's cache, has a nauty directory",
+          rng_has_dir_)
+if rng_has_dir_ and shutil.which("gcc"):
     rng_bad_ = []
     with tempfile.TemporaryDirectory(prefix="vcc-tracker-nautyrng-", dir=os.environ.get("TMPDIR") or "/var/tmp") as rng_dir_:
         rng_ver_ok_, rng_ver_out_ = childenv.verify_records(["nauty"], cache=rng_cache_, tmpdir=rng_dir_)
