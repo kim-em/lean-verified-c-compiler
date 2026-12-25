@@ -1043,12 +1043,17 @@ theorem _root_.VerifiedCC.C.Plug.plug2 {e r a ea : RExpr} (h : Plug e r a ea) (b
   | pend _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .pend h⟩
 
 /-- **A volatile read-modify-write with its operands evaluated**
-(`VolRMWRedex`) steps (`Step.volRMW`); or its read conflicts, within the
-expression (`Step.volRMWReadConflictUB`) or with an `asm` operand
-evaluated before (`Step.asmVolRMWConflictUB`,
-`Step.asmVolRMWConflictTmpsUB`); or it has no step and is undefined
-(`Step.volRMWUB`, with no further address revealed, after the read's
-event if the read can be made). -/
+(`VolRMWRedex`), at an evaluable position (`Plug`) of an expression with
+no conflict, has a step. If it has a `VolRMW` step, the expression after
+the read alone (`rmwAfterRead`, at the same position, `Plug2`) is
+checked: a conflict there gives `Step.volRMWReadConflictUB`; else, if
+its accesses (`eR.touched`) conflict with an `asm` operand evaluated
+before (`ExprCont.asmConflict`), `Step.asmVolRMWConflictUB` or
+`Step.asmVolRMWConflictTmpsUB`; else `Step.volRMW`. If it has none, it is
+undefined (`Step.volRMWUB`), judged at the original memory
+(`RevealPick.reveal .refl`), with the read's event if the read can be
+made (`VolRMWReadEvs`, whose `VolRMWRead` may itself reveal the
+object's address). -/
 theorem volRMW_step {E : EnvSpec} {log : List Event} {e r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
     {m : Mem} (hx : ¬ ExprConflict e) (hr : ∀ r', ∃ e', Plug e r r' e') (hv : VolRMWRedex L.target (L.enums a.unit) r) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by

@@ -9293,7 +9293,9 @@ never silent (`vol_add_not_silent`).
   lowering's simulation of a volatile one is not done (iii-3), and the
   proofs rely on the refusal: the progress invariant asks these nodes
   for a non-volatile lvalue (`NodeInSlice`), so the lowering's
-  decomposition meets no volatile one (`ge_not_volRMWNode`).
+  decomposition meets no volatile compound assignment, `++` or `--` of
+  an integer or pointer object (`ge_not_volRMWNode`); a pointer to a
+  variable length array's has no volatile lowering case.
 
 ## Atomics (`Atomic.lean`, `AtomicStep`, milestone 9)
 
