@@ -875,6 +875,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- it ends, from the moment it is made, whether or not another's removal
   -- fails, and the first failure is reported (#385, a3).
   let scratchDirs ← IO.mkRef (#[] : Array String)
+  -- The replays' scripts (`CUnit.ReplayScripts`): one per name and text
+  -- for the link's replays, each directory in the registry above.
+  let replayScripts ← CUnit.ReplayScripts.new do
+    let d ← mkTempDir
+    scratchDirs.modify (·.push d)
+    pure d
   try
     -- ld (2.40 and later) reads a `%` in a map's name as the output's
     -- name, so the private map's directory has none: in `/tmp` if
@@ -1038,10 +1044,12 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             | .error e => return .failed (UnitRecord.recordName r) e
             | .ok d =>
               -- A replay that throws (its scratch directory or script
-              -- cannot be made, or removed) is a failed one too, decided
-              -- after its cleanup (`withReplayCpp`'s `finally`; #1115's
-              -- sixth review).
-              let res ← try CUnit.compileRecorded mkTempDir d
+              -- cannot be made, or, for a script of its own, removed) is
+              -- a failed one too, decided after its cleanup
+              -- (`withReplayCpp`'s `finally`; #1115's sixth review; a
+              -- shared script's directory is the registry's,
+              -- `replayScripts`).
+              let res ← try CUnit.compileRecorded mkTempDir d (scripts := some replayScripts)
                 catch ex => pure (.error s!"its replay failed: {ex}")
               match res with
                 | .error e => return .failed d.path e
@@ -1238,7 +1246,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
             | .error e => die s!"lean-cc: {out}: {e}"
           -- Its counts, whether or not the image's object is its (a pass
           -- ran), recorded as soon as it compiled (`onCompiled`).
-          match ← timed ref s!"replay:{d.path}" (CUnit.compileRecorded mkTempDir d (recordOutcomes ref d.path true)) with
+          match ← timed ref s!"replay:{d.path}" (CUnit.compileRecorded mkTempDir d (recordOutcomes ref d.path true) (scripts := some replayScripts)) with
           | .error e => die s!"lean-cc: {out}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled for the linked-image check: {e}"
           | .ok (p, obj, same) =>
             -- A unit that recompiles to other assembly than its object's

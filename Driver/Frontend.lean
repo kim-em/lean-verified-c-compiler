@@ -1155,6 +1155,77 @@ the disk. -/
 def intakeCppHost (env : Env) : InternalCpp.Host IO.RealWorld :=
   InternalCpp.ioHost env.lookup none (onDisk := env.onDiskIO)
 
+/-- The environment variables whose values key the in-process memo of the
+frontend's probe (`probeCheckedMemo`): those the probe reads from the
+driver's environment (`CPATH`, `C_INCLUDE_PATH`; `XDG_CACHE_HOME` and
+`HOME`, which select its header cache, `Headers.directory`), those the
+driver itself changes within a run (`CUnit.withRecordedSearchPaths`'s
+`includePathVars` and `CUnit.withRecordedCwd`'s `callerDirVars`, which
+adds `TZDIR`), and those through which the host compiler's answers can
+change (`PATH`, which finds it; GCC's own variables). The driver changes
+no other variable, so every other one has the same value at every probe of
+a run. -/
+def probeMemoEnvVars : List String :=
+  ["PATH", "CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "OBJC_INCLUDE_PATH",
+   "XDG_CACHE_HOME", "HOME", "TZDIR", "GCC_EXEC_PREFIX", "COMPILER_PATH", "LIBRARY_PATH",
+   "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES", "SOURCE_DATE_EPOCH", "TMPDIR",
+   "LANG", "LANGUAGE", "LC_ALL"]
+
+/-- What the frontend's probe (`ExternalCpp.probe`, `validateTarget`)
+depends on in a run: of the options, the host compiler, the target (its
+facts, `Target.sameFacts`: its `ccFlags` start every host-compiler run,
+and `validateTarget` compares its macros) and the dialect (the `-std=`
+flag and the macro names of the `-undef` probe); the working directory,
+where the host compiler runs and a relative `PATH` entry is read; and the
+values of `probeMemoEnvVars`. -/
+structure ProbeMemoKey where
+  hostCC : String
+  target : LeanCFrontend.Target
+  dialect : LeanCFrontend.Dialect
+  cwd : String
+  env : List (Option String)
+
+/-- Whether two probes have the same inputs (`ProbeMemoKey`). -/
+def ProbeMemoKey.same (a b : ProbeMemoKey) : Bool :=
+  a.hostCC == b.hostCC && a.target.sameFacts b.target && a.dialect == b.dialect &&
+    a.cwd == b.cwd && a.env == b.env
+
+/-- The probe's key for the options `fo`, now. -/
+def probeMemoKey (fo : LeanCFrontend.Options) : IO ProbeMemoKey := do
+  return { hostCC := fo.hostCC, target := fo.target, dialect := fo.dialect,
+           cwd := (← IO.currentDir).toString,
+           env := ← probeMemoEnvVars.mapM fun v => IO.getEnv v }
+
+/-- The environments this process has probed and checked
+(`probeCheckedMemo`), each with its key. -/
+initialize probeMemo : IO.Ref (Array (ProbeMemoKey × ExternalCpp.CheckedEnv)) ← IO.mkRef #[]
+
+/-- `ExternalCpp.probeChecked fo`, run once per set of inputs in a process
+(`ProbeMemoKey`): a later call with the same inputs (the units of one
+`--check-image --c-unit=`, or one compile's sources) is given the checked
+environment of the first, without running the host compiler again (its
+nine runs, five of them with `cc1`, are most of the processes a small
+unit's compile starts). Only a successful probe is kept: a failed one is
+run again, and fails with its own diagnostic. The frontend's header cache
+is written again on each call, as the probe does (`Headers.materialise`,
+which refuses an entry not its own): a hit needs it to give the
+directory the kept environment names, and its failure is the probe's
+(`cpp.probe`). What a hit trusts is that the host compiler, the files it
+reads and the variables outside `probeMemoEnvVars` do not change within
+the run. -/
+def probeCheckedMemo (fo : LeanCFrontend.Options) :
+    IO (Except LeanCFrontend.Diagnostic ExternalCpp.CheckedEnv) := do
+  let key ← probeMemoKey fo
+  if let some (_, c) := (← probeMemo.get).find? (·.1.same key) then
+    match ← LeanCFrontend.Headers.materialise with
+    | .error e => return .error (LeanCFrontend.Diagnostic.error "cpp.probe" e)
+    | .ok own => if own == c.env.frontendIncludeDir then return .ok c
+  match ← ExternalCpp.probeChecked fo with
+  | .error d => return .error d
+  | .ok c =>
+    probeMemo.modify fun m => (m.filter fun e => !e.1.same key).push (key, c)
+    return .ok c
+
 /-- Elaborate the C file `path` and check it against the first slice.
 Diagnostics go to standard error. The result is the intake (`Intake`:
 the elaborated program, the system files, the pruned unit and the files
@@ -1180,7 +1251,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     return .error s!"lean-cc: {path}: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
   if let some v ← depEnvSet getEnv then
     return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
-  let checked ← match ← ExternalCpp.probeChecked fo with
+  let checked ← match ← probeCheckedMemo fo with
     | .error d => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
     | .ok c => pure c
   -- The frontend always reports its warnings to us (it drops them under

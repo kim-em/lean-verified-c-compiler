@@ -274,6 +274,14 @@ C source, one trusts:
   a compile and at the linked-image check's replay
   (`CUnit.replayOptions`) alike, so for `lean-cc` the probe and the
   built-in guard apply;
+- that the host compiler, the files it reads and the files on `PATH` do
+  not change within one `lean-cc` run: the frontend's probe of the host
+  compiler runs once per set of inputs in a run (`Driver.probeCheckedMemo`,
+  keyed on the compiler's name, the target, the dialect, the working
+  directory and the variables of `probeMemoEnvVars`; the header cache is
+  written again on each call), and a loop of replays (a checked link's,
+  `--check-image`'s) resolves the host compiler once and shares one replay
+  script (`CUnit.ReplayScripts`), so that its units name one compiler;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text

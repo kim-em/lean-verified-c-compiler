@@ -3387,6 +3387,31 @@ if (cd "$cp" && PATH="tools:$PATH" "$cc" -fvcc-require-image-check "$sl/a.o" "$s
 else fail "separate link: a caller's directory with ':': $(head -3 "$out/stage.err"); decoy: $(cat "$cp/decoy" 2>/dev/null)"; fi
 ;; esac
 rm -rf "$cp" "$sl/src/x"
+#     One probe for a loop of replays: the frontend's probe of the host
+#     compiler (nine runs, one of them `--version`) runs once for the three
+#     replayed units of a checked link and once for those of --check-image,
+#     each through one replay script shared by its units, whose directory
+#     is removed afterwards (`CUnit.ReplayScripts`, `probeCheckedMemo`). A
+#     gcc first on PATH counts the probes. And from a caller's directory
+#     with a ':' and no relative PATH entry, which shares the script too.
+printf 'int third(void) { return 3; }\n' > "$sl/src/third.c"
+(cd "$sl/src" && "$cc" -c third.c -o ../third.o) 2>"$out/stage.err" || fail "separate link: the third unit's compile: $(head -3 "$out/stage.err")"
+#     PATH's absolute entries only, so that the shared script is used.
+abs_path=$(printf '%s' "$PATH" | tr ':' '\n' | grep '^/' | paste -sd: -)
+for pc in "$sl/pc" "$sl/pc:z"; do
+  # The logging gcc and the scratch outside it (a ':' would split PATH).
+  pt="$sl/pctmp"; pb="$sl/pcbin"; rm -rf "$pc" "$pt" "$pb"; mkdir -p "$pc" "$pt" "$pb"; links=; checks=
+  printf '#!/bin/sh\nfor a do [ "$a" = --version ] && echo probe >> %s; done\nexec %s "$@"\n' "$(sq "$pb/n")" "$(sq "$(abs_cmd gcc)")" > "$pb/gcc"; chmod +x "$pb/gcc"
+  case $pc in *:*) what="from a caller's directory with ':'" ;; *) what="" ;; esac
+  : > "$pb/n"
+  if (cd "$pc" && TMPDIR="$pt" PATH="$pb:$abs_path" "$cc" -fvcc-require-image-check "$sl/a.o" "$sl/b.o" "$sl/third.o" -o app 2>"$out/stage.err") \
+     && links=$(wc -l < "$pb/n") && : > "$pb/n" \
+     && (cd "$pc" && TMPDIR="$pt" PATH="$pb:$abs_path" "$cc" --check-image=app 2>>"$out/stage.err") \
+     && checks=$(wc -l < "$pb/n") && [ "$links" = 1 ] && [ "$checks" = 1 ] && [ -z "$(ls -A "$pt")" ]; then
+    check_run "separate link: one probe for the three replayed units of a checked link and of --check-image${what:+, $what}, no replay directory left" "$pc/app"
+  else fail "separate link: one probe for a loop of replays${what:+ $what}: link ${links:-?}, --check-image ${checks:-?} probes; $(head -3 "$out/stage.err"); left: $(ls -A "$pt")"; fi
+  rm -rf "$pc" "$pt" "$pb"
+done
 #     A PATH entry beginning with '~' is kept as it is: a bash wrapper
 #     reads '~/bin' as the home directory's from any directory (#442's
 #     eighth review). HOME is a fixture; a decoy helper under the caller's

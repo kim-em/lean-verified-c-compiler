@@ -1091,9 +1091,12 @@ status. `scratch` makes the replay's private directory
 host gcc's compile default (`Driver.pieLevelOf`: of the bare baseline,
 as the driver reads it for a compile; #324), which a C unit
 given none of the code-model flags is compiled with, as the driver
-compiles it (#187's first review); a unit record carries its levels. -/
-def runWith (registry : List (String × CompiledUnit)) (injected : List (CompiledUnit × String))
-    (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : String) (args : List String) : IO UInt32 := do
+compiles it (#187's first review); a unit record carries its levels.
+The image's replays share their scripts (`scripts`, `CUnit.ReplayScripts`;
+`runWith` makes them, and removes them after the run, however it ends). -/
+def runWithScripts (registry : List (String × CompiledUnit)) (injected : List (CompiledUnit × String))
+    (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : String) (args : List String)
+    (scripts : CUnit.ReplayScripts) : IO UInt32 := do
   let fail (m : String) : IO UInt32 := do IO.eprintln m; return 1
   if let a :: rest := args then
     if let some v := valueOf "--emit-c-unit=" a then return ← emitC hostPieLevel v rest
@@ -1299,7 +1302,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
         let d ← match UnitRecord.decode r with
           | .ok d => pure d
           | .error e => return ← fail s!"lean-cc: {path}: {e}"
-        match ← CUnit.compileRecorded scratch d with
+        match ← CUnit.compileRecorded scratch d (scripts := some scripts) with
         | .ok (p, ob, same) =>
           -- As after a link (PR 61's third review): a stale unit is refused.
           unless same do return ← fail (CUnit.staleMessage path d)
@@ -1460,6 +1463,14 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
     | .ok s => (match out with | some f => CUnit.writeFileChecked f s.toUTF8 | none => CUnit.writeStdoutChecked s.toUTF8); return 0
     | .error e => fail e
   | _, _ => fail "lean-cc: give exactly one of --check-image=FILE and --emit-unit=NAME"
+
+/-- `runWithScripts`, its replays' scripts (`CUnit.ReplayScripts`) made in
+directories from `scratch` and removed after the run, however it ends. -/
+def runWith (registry : List (String × CompiledUnit)) (injected : List (CompiledUnit × String))
+    (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : String) (args : List String) : IO UInt32 := do
+  let scripts ← CUnit.ReplayScripts.new scratch
+  try runWithScripts registry injected scratch hostPieLevel version args scripts
+  finally scripts.cleanup
 
 /-- `runWith` the public registry (`ImageUnits.registry`) and no injected
 units: `lean-cc --check-image`, `--emit-unit` and `--emit-c-unit`. -/
