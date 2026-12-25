@@ -9635,8 +9635,11 @@ shutil.rmtree(c16_dir_)
 # and its relabelling. canonio refuses, status 1 and nothing written, an
 # order of 0 or 2^23 + 1, a header of 3 bytes and an input one byte short.
 # Only where the bench cache has the nauty record (bench/fetch.sh nauty;
-# the same rule as theorem-ast.py's: $BENCH_CACHE, or .cache/bench).
-rng_cache_ = os.path.realpath(os.environ.get("BENCH_CACHE") or os.path.join(ROOT, ".cache", "bench"))
+# the same rule as theorem-ast.py's: $BENCH_CACHE, or .cache/bench), or
+# VCC_TRACKER_RECORD_CACHE, the cache tests/run.sh's theorems area
+# provisioned it into earlier in the run (#1599).
+rng_cache_ = os.path.realpath(os.environ.get("VCC_TRACKER_RECORD_CACHE") or os.environ.get("BENCH_CACHE")
+                              or os.path.join(ROOT, ".cache", "bench"))
 rng_pkg_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty")
 # The run's input is canon16.h's rook's graph (no gcc or record needed).
 rng_rook_in_ = open(os.path.join(rng_pkg_, "canonio-rook.in"), "rb").read()

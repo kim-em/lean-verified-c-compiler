@@ -8903,17 +8903,6 @@ python3 -I -B "$root/tests/musl_run_guard_test.py" > "$out/musl-run-guard-test.l
 sub_harness "musl-run-guard unit tests" musl-run-guard-test "$out/musl-run-guard-test.log" "$mrgrc"
 fi # scripts
 
-if area tracker; then
-# --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
-VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
-sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
-# The external proofs (docs/design/EXTERNAL-PROOFS.md): the table, the
-# records, the page's status and the checker, on local fixture
-# repositories built with the pinned toolchain (no network).
-python3 -I "$root/tests/externals_test.py" > "$out/externals-test.log" 2>&1; xrc=$?
-sub_harness "external proofs unit tests" externals "$out/externals-test.log" "$xrc"
-fi # tracker
-
 if area theorems; then
 # --- The tracker's sample theorems (docs/TRACKER.md, Theorems), in order:
 # 1. theorem-ast.py --check: each program module is the unit lean-cc
@@ -9744,6 +9733,25 @@ PY
   rm -rf -- "$deep"
 else fail "theorems: no scratch directory for the deep unit's module"; fi
 fi # theorems
+
+if area tracker; then
+# --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
+# This area runs after the theorems area (#1599): the fetched record that
+# area provisions, verified against tests/MANIFEST, into its cache
+# ($BENCH_CACHE, or tests/out/theorem-bench) is then there for
+# tracker_test.py's build of the theorem rows' drivers, which it reads as
+# VCC_TRACKER_RECORD_CACHE (those checks only; unset, they read
+# $BENCH_CACHE or .cache/bench, and are a SKIP without the record).
+trk_rec=${BENCH_CACHE:-}
+if [ -z "$trk_rec" ] && area theorems; then trk_rec="$out/theorem-bench"; fi
+VCC_TRACKER_RECORD_CACHE="$trk_rec" VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
+sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
+# The external proofs (docs/design/EXTERNAL-PROOFS.md): the table, the
+# records, the page's status and the checker, on local fixture
+# repositories built with the pinned toolchain (no network).
+python3 -I "$root/tests/externals_test.py" > "$out/externals-test.log" 2>&1; xrc=$?
+sub_harness "external proofs unit tests" externals "$out/externals-test.log" "$xrc"
+fi # tracker
 
 if area libc; then
 # --- The contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean,
