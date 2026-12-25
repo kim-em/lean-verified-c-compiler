@@ -17,15 +17,15 @@ state, and continuations given `I` at theirs.
 * `reach_ptrPE`, `reach_ptr`: a pure pointer expression runs to its
   pointer (`PtrOut`), in the same memory.
 * `reach_retPtr`: `return e;` of a pure pointer expression.
-* Declarations `T x = e;` of a scalar object, in three stages:
+* Declarations `T x = e;` of a scalar object, in execution order:
   `reach_initEnterI` enters any initialiser `e` (no purity or protection
   premise; `CallStmt.lean`'s `reach_initEnter` is the same step with a
-  plain `Reach` continuation); `reach_initValPtr` and `reach_initValIntI`
-  store an already evaluated value into a nonvolatile slot whose access is
-  `.ptr` or `.int` (the integer store alternative), the block not
-  protected; `reach_initPtr` enters the declaration, evaluates its pure
-  pointer initialiser and stores it by `reach_initValPtr` (not a function
-  pointer, `.fnPtr`, nor a volatile slot).
+  plain `Reach` continuation); then `e` is evaluated, by a proof of the
+  caller's (`int *p = make_pointer();`) or by `reach_ptr`; then its value
+  is stored into a nonvolatile slot, a block not protected:
+  `reach_initValPtr` for a pointer, data (`.ptr`) or function (`.fnPtr`),
+  `reach_initValIntI` for an integer (`.int`). `reach_initPtr` packages
+  the three for a pure pointer initialiser (not a volatile slot).
 * `reach_ptrIncDec`, `reach_ptrIncDecStmt`: `p++`, `p--`, `++p`, `--p` on
   a nonvolatile pointer variable (`PInc`; not a member such as `s.p`)
   whose cell is not protected.
@@ -79,7 +79,7 @@ theorem reach_retPtr (hIK : IKeep I K) {e : Ast.Expr} {k a stk m} {q : Ptr} (hv 
   rw [hv] at hq'; cases hq'
   exact Only.reachSame hIK only_retPtr rfl rfl hI₁ h
 
-/-! ### Declarations of pointer objects -/
+/-! ### Scalar declarations: entry and stores -/
 
 /-- **A declaration with one initialiser, entered** (`exec_initEnter`):
 `T x = e;` for a scalar object `x`, any `e`, starts evaluating `e` for the
@@ -111,17 +111,18 @@ theorem reach_initEnterI (hIK : IKeep I K) {x : String} {e : Ast.Expr} {k a stk 
   exact h hI₂
 
 /-- **A pointer initialiser's value stored** (`exec_initValPtr`) into a
-nonvolatile slot whose access is `.ptr` (not a function pointer's
-`.fnPtr`), a block not protected: the object's cell then holds it, and
+nonvolatile slot whose access is `.ptr` or, for a function pointer,
+`.fnPtr` (`hch`), a block not protected: the object's cell then holds it, and
 the declaration is done. -/
-theorem reach_initValPtr (hIK : IKeep I K) {k a stk m} {b : BlockId} {ty : QualType} {al : Nat} {q : Ptr}
-    {fp : Footprint} (hcomp : holdsComp ty.ty = false) (hacc : accessOf L.target (L.enums a.unit) ty = some (.ptr, al))
+theorem reach_initValPtr (hIK : IKeep I K) {k a stk m} {b : BlockId} {ty : QualType} {c : Chunk} {al : Nat} {q : Ptr}
+    {fp : Footprint} (hch : c = .ptr ∨ c = .fnPtr) (hcomp : holdsComp ty.ty = false)
+    (hacc : accessOf L.target (L.enums a.unit) ty = some (c, al))
     (hvol : ty.quals.volatile = false) (hc : ReadAt m b 0 8 al) (hK : ¬ K b)
     (hI : I (.expr (.val (.ptr q) fp) (.init b 0 ty) (.initRest b ty [] k) a stk m, log))
     (h : I (.stmt .null k a stk (storePtrMem m b 0 q), log) →
       Reach (openLTS L E) I W Q (.stmt .null k a stk (storePtrMem m b 0 q), log)) :
     Reach (openLTS L E) I W Q (.expr (.val (.ptr q) fp) (.init b 0 ty) (.initRest b ty [] k) a stk m, log) := by
-  have hinit := initialise_ptrCell hc q
+  have hinit := initialise_ptrCell hch hc q
   refine Only.reachI hIK ⟨.initV hacc hvol hinit, ?_⟩ rfl rfl (Kept.storePtrMem hK _ _) hI fun hI₁ => ?_
   · intro l st hs
     cases hs
@@ -129,7 +130,7 @@ theorem reach_initValPtr (hIK : IKeep I K) {k a stk m} {b : BlockId} {ty : QualT
     case initV =>
       rename_i c' al' m'' _ hacc' hin
       rw [hacc] at hacc'; cases hacc'
-      exact ⟨rfl, by rw [initialise_ptrCell_inv hc hin]⟩
+      exact ⟨rfl, by rw [initialise_ptrCell_inv hch hc hin]⟩
     all_goals exfalso
     case initAggUB => simp_all [holdsComp]
     all_goals (have hnp : ty.ty = .nullptr := ‹_›; simp [accessOf, chunkOf, hnp] at hacc)
@@ -164,12 +165,13 @@ theorem reach_initValIntI (hIK : IKeep I K) {k a stk m} {b : BlockId} {ty : Qual
 
 /-- **A declaration of a pointer object with a pure initialiser**,
 `int *end = table + 12;` (`exec_initPtr`), the object nonvolatile with
-access `.ptr` (not `int *volatile p`, nor a function pointer), its block
-not protected: its cell holds the pointer. -/
+access `.ptr` or `.fnPtr` (`hch`; not `int *volatile p`), its block not
+protected: its cell holds the pointer. -/
 theorem reach_initPtr (hIK : IKeep I K) {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv : LocalVar}
-    {al : Nat} {q : Ptr} (hb : a.locals x = some b) (hlv : a.localVar x = some lv)
+    {c : Chunk} {al : Nat} {q : Ptr} (hch : c = .ptr ∨ c = .fnPtr) (hb : a.locals x = some b)
+    (hlv : a.localVar x = some lv)
     (hcomp : holdsComp lv.type.ty = false) (hbf : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type [] = none)
-    (hacc : accessOf L.target (L.enums a.unit) lv.type = some (.ptr, al)) (hvol : lv.type.quals.volatile = false)
+    (hacc : accessOf L.target (L.enums a.unit) lv.type = some (c, al)) (hvol : lv.type.quals.volatile = false)
     (hc : ReadAt m b 0 8 al) (hv : ptrVal ⟨L, a⟩ m e = some q) (hK : ¬ K b)
     (hI : I (.stmt (.init x #[.store #[] e]) k a stk m, log))
     (h : I (.stmt .null k a stk (storePtrMem m b 0 q), log) →
@@ -178,7 +180,7 @@ theorem reach_initPtr (hIK : IKeep I K) {x : String} {e : Ast.Expr} {k a stk m} 
   refine reach_initEnterI hIK hb hlv hcomp hbf hI fun hI₁ => reach_ptr hIK notAsm_init (by simp [hv]) hI₁ ?_
   rintro _ ⟨q', fp, hq', -, rfl⟩ hI₂
   rw [hv] at hq'; cases hq'
-  exact reach_initValPtr hIK hcomp hacc hvol hc hK hI₂ h
+  exact reach_initValPtr hIK hch hcomp hacc hvol hc hK hI₂ h
 
 /-! ### `++` and `--` on a pointer variable -/
 

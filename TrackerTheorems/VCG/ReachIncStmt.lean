@@ -28,7 +28,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-- **`x++;`, `--x;`** for an integer slot `x`: the conversions of the
 operand (`hzc`) and of the result (`hrc`) are premises of their own, so
-`c_val` computes them before `intArith` and `wrapInt`. -/
+`c_val` processes them in order, before `intArith` and `wrapInt`; its
+fallback may leave a conversion symbolic (`convInt L.target .uchar
+(255 + 1)`, which denotes `0`). -/
 theorem reach_vcg_incStmt (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
