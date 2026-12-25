@@ -7,8 +7,8 @@ import TrackerTheorems.VCG.ReachStmt
 /-!
 # Reach statement rules: conditions (`VerifiedCCLogic/Cond.lean`)
 
-A condition `condVal` recognizes (the comparisons it computes, with its
-same-live-block restriction on pointer equality, `&&`, `||`, `!`, and its
+A condition `condVal` recognizes (the comparisons it computes, pointer
+equality where `Mem.PtrEq` determines it, `ptrEqVal`, `&&`, `||`, `!`, and its
 `pureVal` fallback; not every comparison C17 defines) is evaluated in
 memories that only add placement constraints (`Observed`), which keep
 every block, so `I` holds along it (`Kept.of_blocks`).
@@ -52,7 +52,7 @@ theorem reach_CE (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Cont} {a :
     exact ⟨hl, r', m'', rfl, ⟨Observed.trans ho ho', h'⟩, hw⟩
   · rintro r m' ⟨ho, h⟩ hd hI'
     obtain ⟨v, fp', hv', hf, rfl⟩ := h.done_val hd (by rw [Observed.condVal_eq ho]; exact hv)
-    exact hk _ ⟨m', v, fp', ho, by rw [← condVal_cellsEq (Observed.cellsEq ho)]; exact hv', hf, rfl⟩ hI'
+    exact hk _ ⟨m', v, fp', ho, by rw [← Observed.condVal_eq ho]; exact hv', hf, rfl⟩ hI'
 
 /-- **A condition** from the source (`exec_cond`). -/
 theorem reach_cond (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
