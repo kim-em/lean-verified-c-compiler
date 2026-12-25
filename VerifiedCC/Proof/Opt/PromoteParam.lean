@@ -89,14 +89,15 @@ theorem param_loadV {m m' : Mem} {w : Bits} {s : Bool} {v v' : Val} {bs : List A
 /-- **A parameter candidate's binding is of an integer type**
 (`parOk`): the first entry of the parameters' list naming its slot binds
 it at the candidate's access type, an integer type, no `alloc` or
-`free` names it, and no edge targets the entry block. -/
+`free` names it, no edge targets the entry block, and the function
+references its slot. -/
 theorem parOk_int {f : Func} {c : Cand} (h : parOk f (allocFreeSet f) (entryFree f) c = true) :
     f.params.lookup c.slot = some c.ty ∧ (∃ w s, c.ty = Sty.int w s) ∧ c.slot ∉ allocFreeSlots f ∧
-      entryFree f = true := by
+      entryFree f = true ∧ Proof.Opt.RefKey.slot f.name c.slot ∈ Proof.Opt.funcRefs f := by
   simp only [parOk, allocFreeSet, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
-    Std.HashSet.contains_ofList] at h
-  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
-  refine ⟨h1, ?_, by simpa using h3, h4⟩
+    Std.HashSet.contains_ofList, List.contains_iff_mem] at h
+  obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
+  refine ⟨h1, ?_, by simpa using h3, h4, h5⟩
   revert h2
   cases c.ty <;> simp
 

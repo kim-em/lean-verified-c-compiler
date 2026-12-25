@@ -195,6 +195,18 @@ theorem mem_prologueAt {f : Func} {cs : List Cand} {l : IR.Label} {j : Inst} (h 
     · cases hc
   · simp at h
 
+/-- An instruction of the prologue loads a parameter candidate's slot. -/
+theorem mem_prologueAt_load {f : Func} {cs : List Cand} {l : IR.Label} {j : Inst} (h : j ∈ prologueAt f cs l) :
+    ∃ c ∈ cs, c.par = true ∧ ∃ (x : Temp c.ty) (a : Nat), j = .op (.load x (.slot c.slot) a .plain) := by
+  unfold prologueAt at h
+  split at h
+  · simp only [prologue, List.mem_filterMap] at h
+    obtain ⟨c, hc, hj⟩ := h
+    split at hj
+    · next hp => cases hj; exact ⟨c, hc, hp, _, _, rfl⟩
+    · cases hj
+  · simp at h
+
 /-- An instruction of a rewritten block is an input instruction or an `op`. -/
 theorem mem_rwBlk {f : Func} {σ : Sel} {l : IR.Label} {b : Block} {j : Inst} (h : j ∈ (rwBlk f σ l b).body) :
     j ∈ b.body ∨ ∃ o, j = .op o := by

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Compile.Opt.Promote
 import VerifiedCC.IR.Cfg.Live
+import VerifiedCC.Compile.Opt.Refs
 
 /-!
 # Slot promotion's selection: which loads read a temporary (M3-c-1)
@@ -210,7 +211,10 @@ floating type), so that the binding's chunk (`chunkOf`) is every access's
 `free` of `f` names it (`af`, `allocFreeSet`), and no edge of `f`
 targets its entry block (`ef`, `entryFree`), so that the prologue the
 rewrite puts first in the entry block runs once, at the activation's
-start, and the entry's state is the selection's seed. The first entry is the
+start, and the entry's state is the selection's seed; and the slot is
+referenced (`funcRefs`: an access of it), so that the prologue's load adds
+no reference (the pass's contract: the output's references are among the
+input's). The first entry is the
 binding only with no slot bound twice (`Cfg.FuncOk`'s `paramsNodup`,
 which the pass's premises give). A C `_Bool` lowers to the IR type
 `.int .b8 false`, decoded as any integer; the C intake refuses
@@ -223,7 +227,7 @@ binding left also uses M3-c's startup, ownership and privacy
 invariant. -/
 def parOk (f : Func) (af : Std.HashSet SlotId) (ef : Bool) (c : Cand) : Bool :=
   (f.params.lookup c.slot == some c.ty) && (match c.ty with | .int _ _ => true | _ => false) &&
-    !af.contains c.slot && ef
+    !af.contains c.slot && ef && (Proof.Opt.funcRefs f).contains (.slot f.name c.slot)
 
 /-- A candidate's own facts: its declaration is `f`'s, and its slot and
 type are of the kinds promotion keeps; a parameter's slot only with

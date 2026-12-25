@@ -70,7 +70,7 @@ theorem rawFn_block (rw : Bool) (f : Func) (l : IR.Label) :
     simp only [rawFn_true, rwFunc, Proof.Opt.block_rwFuncWith]
     cases h : f.block l with
     | none => rfl
-    | some blk => simp [Proof.Opt.rwBlk, rawBody, h, stAt]
+    | some blk => simp [Proof.Opt.rwBlk, rawBody, h, stAt, prologueAt_nil]
 
 theorem allocSlots_rawFn {rw : Bool} {f : Func} {u σ m ss σ' m' bs} :
     AllocSlots (rawFn rw f) u σ m ss σ' m' bs ↔ AllocSlots f u σ m ss σ' m' bs := by
