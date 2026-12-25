@@ -224,7 +224,7 @@ theorem init_zero (hO : Objs X ret mr) {v : LocalVar} (hv : v ∈ X.vars) :
   obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 (hO.size v hv)
   have hsub : C.subobject X.T X.P.composites X.P.enums v.type (#[] : Array SubobjectStep).toList = some (0, v.type) := rfl
   vo_simp [Typed.initStep, hsub, Typed.fits, hn, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
-  exact ⟨by omega, (hO.good v hv).1⟩
+  exact ⟨⟨by omega, (hO.good v hv).1⟩, volAbove_good (hO.good v hv) _⟩
 
 /-- A value type of the invariant at `true` is no structure or union. -/
 theorem valTyV_notComp {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} (h : ValTyV es true q) : ∀ c, q.ty ≠ .composite c := by

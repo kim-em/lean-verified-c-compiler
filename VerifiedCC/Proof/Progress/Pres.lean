@@ -8,6 +8,7 @@ import VerifiedCC.Proof.CStep.RetMem
 import VerifiedCC.Proof.CStep.VaEntry
 import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.Progress.VolEntry
+import VerifiedCC.C.InheritVol
 
 /-!
 # Every step keeps the progress invariant
@@ -680,16 +681,38 @@ theorem hasVolatile_of_volatile {t : QualType} (h : t.quals.volatile = true) : h
   simp only [QualType.quals] at h
   cases t <;> simp [hasVolatile, h]
 
-theorem GoodStepAt.zero {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
+/-- The volatile facts of a good zero step: its subobject has no
+volatile part of its own, and no enclosing object is volatile. -/
+theorem GoodStepAt.zeroFacts {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
     {off : Nat} (h : GoodStepAt ⟨fl, vo, false⟩ P a B ty (.zero path))
     (hs : subobject Target.x86_64_linux P.composites P.enums ty path.toList = some (off, sty)) :
-    hasVolatile sty = false := by
+    hasVolatile sty = false ∧ volAbove P.composites ty path.toList = false := by
   obtain ⟨h₁, -, -⟩ := h
   replace h₁ := vlaFree_typed h₁
   simp only [Typed.initStep] at h₁
   have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
   rw [hT, show (ctxOf P a).P.composites = P.composites from rfl, show (ctxOf P a).P.enums = P.enums from rfl, hs] at h₁
-  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁; exact h₁.2
+  simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁; exact ⟨h₁.1.2, h₁.2⟩
+
+theorem GoodStepAt.zero {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
+    {off : Nat} (h : GoodStepAt ⟨fl, vo, false⟩ P a B ty (.zero path))
+    (hs : subobject Target.x86_64_linux P.composites P.enums ty path.toList = some (off, sty)) :
+    hasVolatile sty = false :=
+  (h.zeroFacts hs).1
+
+/-- A good store is at its subobject's declared type (`Typed.initStep`'s
+`!inheritsVol`), so `Step.initStore`'s inherited type is that type. -/
+theorem GoodStepAt.inheritVol {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
+    {e : Ast.Expr} {off : Nat} (h : GoodStepAt ⟨fl, vo, false⟩ P a B ty (.store path e))
+    (hs : subobject Target.x86_64_linux P.composites P.enums ty path.toList = some (off, sty)) :
+    inheritVol P.composites ty path.toList sty = sty := by
+  obtain ⟨h₁, -, -⟩ := h
+  replace h₁ := vlaFree_typed h₁
+  have hT : (ctxOf P a).T = Target.x86_64_linux := rfl
+  have hP : (ctxOf P a).P = P := rfl
+  refine inheritVol_of ?_
+  cases fl <;> simp only [Typed.initStep] at h₁ <;> rw [hT, hP, hs] at h₁ <;>
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁ <;> exact h₁.2
 
 theorem GoodStepAt.store {P : Program} {a : Act} {B : List String} {ty sty : QualType} {path : Array SubobjectStep}
     {e : Ast.Expr} {off : Nat} (h : GoodStepAt ⟨fl, vo, false⟩ P a B ty (.store path e))
@@ -706,11 +729,11 @@ theorem GoodStepAt.store {P : Program} {a : Act} {B : List String} {ty sty : Qua
   · simp only [Typed.initStep] at h₁
     rw [hT, hP, hs] at h₁
     simp only [Bool.and_eq_true] at h₁
-    exact ⟨.inl h₁.1.1.1, h₁.1.1.2, h₂', h₃'⟩
+    exact ⟨.inl h₁.1.1.1.1, h₁.1.1.1.2, h₂', h₃'⟩
   · simp only [Typed.initStep] at h₁
     rw [hT, hP, hs] at h₁
     simp only [Bool.and_eq_true, Bool.or_eq_true] at h₁
-    exact ⟨h₁.1.1.1, h₁.1.1.2, h₂', h₃'⟩
+    exact ⟨h₁.1.1.1.1, h₁.1.1.1.2, h₂', h₃'⟩
 
 /-- A path ending in a bit-field (`bfSubobject`) names no subobject. -/
 theorem bfSubobject_subobject {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Composite} :
@@ -895,11 +918,12 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
     have hst := hsteps _ (List.mem_cons_self ..)
     rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hsub
+    rw [comps_of_unit hP, hst.inheritVol hsub]
     have hc := hst.initCtx hU hP (by rw [hU.target, comps_of_unit hP, enums_of_unit hP]; exact hsub) hb
     obtain ⟨-, he⟩ := hst.store hsub
     obtain ⟨h₁, h₂, h₃⟩ := src_ok hU hP hk he
     exact ⟨hm, hact, P, B, hP, .inl h₁, h₂, .inr h₃, .inl hc, fun st h => hsteps st (List.mem_cons_of_mem _ h), hb, hk⟩
-  | @initZero b ty path rest k a stk m off sty n blk hsub _ hn hblk hal hoff =>
+  | @initZero b ty path rest k a stk m off sty n blk hsub _ _ hn hblk hal hoff =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
     obtain ⟨hm', hkp⟩ := hm.pres (pres_update (blk' := Mem.setBytes blk off (List.replicate n (.int 0))) hblk
@@ -910,14 +934,20 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
     rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hsub
-    have := (hsteps _ (List.mem_cons_self ..)).zero hsub
-    rw [hasVolatile_of_volatile hv] at this; cases this
+    obtain ⟨h1, h2⟩ := (hsteps _ (List.mem_cons_self ..)).zeroFacts hsub
+    rw [comps_of_unit hP] at hv
+    rcases hv with hv | hv
+    · rw [hasVolatile_of_volatile hv] at h1; cases h1
+    · rw [hv] at h2; cases h2
   | initZeroSplit hsub _ hv =>
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsteps, _, _⟩ := goodK_of hk (by nostop)
     rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hsub
-    have := (hsteps _ (List.mem_cons_self ..)).zero hsub
-    rw [hv] at this; cases this
+    obtain ⟨h1, h2⟩ := (hsteps _ (List.mem_cons_self ..)).zeroFacts hsub
+    rw [comps_of_unit hP] at hv
+    rcases hv with hv | hv
+    · rw [hv] at h1; cases h1
+    · rw [hv] at h2; cases h2
   | @initString b ty path units count rest k a stk m off sty q n ek blk _ _ _ _ _ _ _ hblk =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsteps, hb, hk⟩ := goodK_of hk (by nostop)
@@ -984,10 +1014,11 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
     rw [List.mem_singleton] at h
     subst h
     exact hsl _ (List.mem_cons_self ..)
-  | @initSlotsHeld b ty path e v fp rest k a stk m off sty hsub _ =>
+  | @initSlotsHeld b ty path e v fp rest k a stk m off sty hsub =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     obtain ⟨hsl, hb, hk⟩ := goodK_of hk (by nostop)
     have hst : GoodStepAt ⟨fl, vo, false⟩ P a B ty (.store path e) := hsl _ (List.mem_cons_self ..)
+    rw [comps_of_unit hP, hst.inheritVol (by rw [← hU.target, ← comps_of_unit hP, ← enums_of_unit hP]; exact hsub)]
     exact ⟨hm, hact, P, B, hP, .inl .val, rfl, .inr trivial, .inl (hst.initCtx hU hP hsub hb),
       fun sl h => hsl sl (List.mem_cons_of_mem _ h), hb, hk⟩
   | @initSlotsHeldBF b ty path e v fp rest k a stk m off bf hbf =>
@@ -1002,8 +1033,11 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s
     obtain ⟨_, _, P, B, hP, _, hk⟩ := hs
     obtain ⟨hsl, _, _⟩ := goodK_of hk (by nostop)
     rw [hU.target, comps_of_unit hP, enums_of_unit hP] at hsub
-    have := (show GoodStepAt ⟨fl, vo, false⟩ P a B ty (.zero path) from hsl _ (List.mem_cons_self ..)).zero hsub
-    rw [hv] at this; cases this
+    obtain ⟨h1, h2⟩ := (show GoodStepAt ⟨fl, vo, false⟩ P a B ty (.zero path) from hsl _ (List.mem_cons_self ..)).zeroFacts hsub
+    rw [comps_of_unit hP] at hv
+    rcases hv with hv | hv
+    · rw [hv] at h1; cases h1
+    · rw [hv] at h2; cases h2
   | initSlotsNil =>
     obtain ⟨hm, hact, P, B, hP, -, hk⟩ := hs
     replace hk := goodK_of hk (by nostop)

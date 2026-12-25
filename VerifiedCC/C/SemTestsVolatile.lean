@@ -943,7 +943,7 @@ theorem vol_zero_all_split (E : EnvSpec) (log : List Event) (a : Act) (k : Cont)
       (.stmt .null (.initRest 0 arrTy [z0, z1] k) a [] m) := by
   have h := Step.initZeroSplit (L := L) (E := E) (log := log) (b := 0) (ty := arrTy) (rest := [])
     (path := #[]) (k := k) (a := a) (stk := []) (m := m) (off := 0) (sty := arrTy) (q := vintTy) (n := 2)
-    rfl rfl rfl
+    rfl rfl (.inl rfl)
   exact h
 
 /-- **Then `a[0]` is written, then `a[1]`**, each a volatile write of zero
@@ -1136,7 +1136,7 @@ theorem vol_param_entry_trace (d : FunctionDecl) (E : EnvSpec) (log : List Event
   refine ⟨_, _, _, .cons rfl rfl ⟨pl2, ?c1⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al1) rfl rfl)
       (.cons rfl rfl ⟨pl2, ?c2⟩ (.mk (.blk rfl rfl rfl (by vdecide) ?al2) rfl rfl) .nil),
     fun bk h => by injection h with h; subst h; rfl, .block .nil, .nullSeq, .initS (b := 1) (lv := pVol.var) rfl rfl (.inl rfl),
-    .initStore rfl (fun _ h => nomatch h),
+    .initStore rfl,
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.unfold (n := .conv .lvalue readB false false []) (ty := intTy) (cat := .rvalue) (loc := default) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),

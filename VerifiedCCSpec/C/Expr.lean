@@ -2115,11 +2115,15 @@ format has no rule). -/
   read-only, 6.7.3p6 forbidding only its modification), with the write in
   the footprint (of a whole complex object for a complex subobject,
   `TouchKind.whole`). A value that cannot be stored is undefined
-  (`RedUB.litStoreUB`), as `Step.initUB`. -/
+  (`RedUB.litStoreUB`), as `Step.initUB`. The subobject is not volatile,
+  nor inside a volatile object (`volAbove`, as `Step.initZero` asks;
+  `Red.litStart` already refuses a literal with a volatile part,
+  `VolPart`, so a store inside a volatile literal has no rule twice). -/
   | litStore {x steps rest ty fp v hfp hs m b lv path e off sty c al m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) →
       accessOf X.L.target (X.L.enums X.act.unit) sty = some (c, al) → sty.quals.volatile = false →
+      volAbove (X.L.comps X.act.unit) lv.type path.toList = false →
       m.Initialise c al (.blk b off .whole) v b off m' →
       LitSlots x ty hs →
       Red X (.op (.compoundLit x steps) ty (.val .void fp :: .val v hfp :: hs)) m
@@ -2133,10 +2137,12 @@ format has no rule). -/
   packed structure placed off its alignment, which `Red.litPick` refuses
   for a store: so a zero step, as for `y` in `(struct P){.x = 1}` with
   `P` packed, is refused too, and leaving the member out of the list
-  cannot turn the refusal into undefined behaviour at a later load). -/
+  cannot turn the refusal into undefined behaviour at a later load). Not
+  inside a volatile object (`volAbove`, as `Red.litStore`). -/
   | litZero {x steps rest ty fp h hs m b lv path off sty n blk} : X.act.locals x = some b → X.act.localVar x = some lv →
       steps.toList = .zero path :: rest →
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
+      volAbove (X.L.comps X.act.unit) lv.type path.toList = false →
       objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size → holdsComp sty.ty = false →
       (∃ al, objAlign X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some al ∧ m.Aligned (.blk b off .whole) al) →
@@ -2154,10 +2160,12 @@ format has no rule). -/
   part zeroed and then zeroed again after it writes it, nor a union's
   member zeroed in part, and the padding is zeroed too. The literal's
   start refuses a misaligned part (`MisalignedPart`), so no member
-  zeroed here is one. -/
+  zeroed here is one. Not inside a volatile object (`volAbove`, as
+  `Red.litStore`). -/
   | litZeroAgg {x steps rest ty fp h hs m b lv path off sty n blk} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .zero path :: rest →
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) → hasVolatile sty = false →
+      volAbove (X.L.comps X.act.unit) lv.type path.toList = false →
       objSize X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) sty.ty = some n → m.blocks b = some blk → blk.alive →
       off + n ≤ blk.size → holdsComp sty.ty = true →
       LitSlots x ty hs →

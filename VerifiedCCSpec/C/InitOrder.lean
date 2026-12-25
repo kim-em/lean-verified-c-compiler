@@ -41,8 +41,8 @@ def InitSlot.pendingSteps : List InitSlot → List InitStep
 /-- The store at `path` of an object of type `ty` has a destination: a
 subobject (`subobject`) or a bit-field (`bfSubobject`). Only such a
 store's value is evaluated early (`Step.initEarly`); the restrictions of
-its write (a structure or union inside a volatile object, `volAbove`;
-`initUB`, `initAggV`'s `VolIn`, `initBFUB`) apply when its turn comes
+its write (`initUB`, `initAggV`'s `VolIn`, which a structure or union
+inside a volatile object meets, `inheritVol`; `initBFUB`) apply when its turn comes
 (`Step.initSlotsHeld`, `Step.initSlotsHeldBF`), so an execution that
 ends before then is not lost to them. A bit-field that `bfSubobject`
 does not resolve (a volatile one, or one under a volatile aggregate) has

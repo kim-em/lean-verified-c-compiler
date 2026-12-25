@@ -5563,7 +5563,6 @@ still refuses them. The named tests are in
 | `m4sv-volin-unnamed` | C/Value | VolIn: an unnamed volatile bit-field counts | C/SemTestsStructAbi `unnamed_vol_novol` | not measured |
 | `m4sv-covers-unnamed` | C/Layout | memberCovers: an unnamed bit-field covers the bytes of its bits | C/SemTestsStructAbi `pad_at_unnamed_bitfield` | not measured |
 | `m4sv-initaggub-void` | C/Step | Step.initAggUB: the missing value into an unlaid-out structure is stuck | C/SemTestsStructAbi `init_enum_missing_wrong` | not measured |
-| `m4sv-initstore-volabove` | C/Step | Step.initStore: a structure store under a volatile object has a rule | C/SemTestsStructAbi `init_vol_outer_member_stuck` | not measured |
 | `m4sv-extret-step-unit` | C/Step | Step.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_step` | not measured |
 | `m4sv-missingagg-size` | C/Step | ToAbiRet.missingAgg: any number of bytes | C/SemTestsStructAbi `toAbiRet_missing_agg` | not measured |
 | `m4sv-initagg-store` | C/Mem | InitAgg: stores nothing | C/SemTestsStructAbi `bind_agg_param` | not measured |
@@ -8951,6 +8950,27 @@ retargeted mutants, `c-r4-extern-const` names
 | `wr-objenv-all` | C/Program | InitBlock.objEnv: writable only if no declaration is const | C/SemTestsWritable `objEnv_one_writable` | not measured |
 | `wr-bindparams-store` | C/Step | BindParams.cons: a parameter bound by a store | C/SemTestsWritable `const_param_binds` | not measured |
 | `wr-litstore-store` | C/Expr | Red.litStore: a compound literal's member stored, not initialised | C/SemTestsWritable `const_lit_inits` | not measured |
+
+## Inherited volatility in initialisation (the third volatile flip, F1)
+
+A member of a volatile object is volatile (C11 6.5.2.3p3): its
+initialisation, explicit (`Step.initStore`, `Step.initSlotsHeld`,
+`inheritVol`) or the implicit zero of a member left out
+(`Step.initZeroVol`, `Step.initZeroSplit`, `volAbove`), is a volatile
+write, and a compound literal's store there has no rule
+(`Red.litStore`). The mutations drop the inherited qualifier, the
+`volAbove` case of the volatile zero, `Step.initZero`'s refusal of an
+inherited qualifier, its exemption of a structure or union (zeroed by one
+plain write, as on main) and `Red.litStore`'s refusal under a volatile
+object.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vi-initstore-inherit` | C/Step | Step.initStore: a member's store in a volatile structure a plain write | C/SemTestsVolInherit `vol_member_store_event` | not measured |
+| `vi-zerovol-above` | C/Step | Step.initZeroVol: no event for a member left out of a volatile structure | C/SemTestsVolInherit `vol_member_zero_event` | not measured |
+| `vi-zero-inherits` | C/Step | Step.initZero: that zero may be silent | C/SemTestsVolInherit `vol_member_zero_not_silent` | not measured |
+| `vi-zero-comp` | C/Step | Step.initZero: a structure inside a volatile object stuck | C/SemTestsVolInherit `vol_struct_zero_plain` | not measured |
+| `vi-litstore-above` | C/Expr | Red.litStore: a literal's member store inside a volatile object a plain write | C/SemTestsVolInherit `lit_vol_member_store_stuck` | not measured |
 
 ## Arrays of floating types and pointers to them (#869)
 

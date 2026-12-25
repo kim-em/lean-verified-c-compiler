@@ -566,7 +566,8 @@ theorem zeroH_of_obj {vo : Bool} (hS : SettingAt fl vo ps us)
   simp only [Frontend.Typed.initStep, Bool.not_false, Bool.true_or, Bool.true_and] at h₁
   rw [hT₀, hC₀, hE₀, hsub'] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
-  obtain ⟨h₁, hnv⟩ := h₁
+  obtain ⟨⟨h₁, hnv⟩, hva⟩ := h₁
+  have hinh : C.inheritsVol ((srcL ps).comps a.unit) ty path.toList sty = false := C.inheritsVol_of_volAbove hva
   obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hbx
   rw [hlv] at hlv'; cases hlv'
   rw [hty] at hsz
@@ -579,7 +580,7 @@ theorem zeroH_of_obj {vo : Bool} (hS : SettingAt fl vo ps us)
   have hob := hobj hinv b hb'm blk hblk
   have hnn : nn = kk * wd := zeroSize_size hz (by rw [hTX, hCX, hEX]; exact hn)
   subst hnn
-  refine ⟨_, .initZero hsub' hnv hn hblk hal hle, fun code B S K hc => ?_⟩
+  refine ⟨_, .initZero hsub' hnv (.inl hinh) hn hblk hal hle, fun code B S K hc => ?_⟩
   obtain ⟨F, hF⟩ := zgood_zero (ρ := a'.temps) (L := code) (B := B) ho hzr hb hm hblk hal hob
     (block_size_le hmo.1 hblk) hle (hinv.zeroNoVol hS.novol _ hblk)
   exact ⟨_, hF S K hc⟩
@@ -612,7 +613,8 @@ theorem zero_cstep {vo : Bool} (hS : SettingAt fl vo ps us) {log : List C.Event}
   simp only [Frontend.Typed.initStep, Bool.not_false, Bool.true_or, Bool.true_and] at h₁
   rw [hT₀, hC₀, hE₀, hsub'] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
-  obtain ⟨h₁, hnv⟩ := h₁
+  obtain ⟨⟨h₁, hnv⟩, hva⟩ := h₁
+  have hinh : C.inheritsVol ((srcL ps).comps a.unit) ty path.toList sty = false := C.inheritsVol_of_volAbove hva
   obtain ⟨lv', blk, hlv', hblk, hsz⟩ := hact.bound x b hbx
   rw [hlv] at hlv'; cases hlv'
   rw [hty] at hsz
@@ -625,7 +627,7 @@ theorem zero_cstep {vo : Bool} (hS : SettingAt fl vo ps us) {log : List C.Event}
   have hob := hinv.objs b (List.mem_append_left _ hb'm) blk hblk
   have hnn : nn = kk * wd := zeroSize_size hz (by rw [hTX, hCX, hEX]; exact hn)
   subst hnn
-  exact ⟨blk, hblk, hal, hob, hle, .initZero hsub' hnv hn hblk hal hle⟩
+  exact ⟨blk, hblk, hal, hob, hle, .initZero hsub' hnv (.inl hinh) hn hblk hal hle⟩
 
 /-- **C's steps of a run of zero initialisations** (`ZRun`) of adjacent
 subobjects: one each, which together zero the bytes of the run. -/

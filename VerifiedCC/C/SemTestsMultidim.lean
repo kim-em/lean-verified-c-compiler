@@ -539,7 +539,7 @@ into the `int` 20 bytes in (`Step.initStore`, `subobject`). -/
 theorem init_store_path (E : EnvSpec) (e : Ast.Expr) (k : Cont) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest 0 mat [.store #[.element 1, .element 2] e] k) actA0 [] m) none
       (.expr (.src e) (.init 0 20 intTy) (.initRest 0 mat [] k) actA0 [] m) :=
-  .initStore rfl (fun _ h => nomatch h)
+  .initStore rfl
 
 /-- **A zero step of the row `[1]`** zeroes its 12 bytes, 12 to 23
 (`Step.initZero`, C11 6.7.9p10, p21). -/
@@ -547,7 +547,7 @@ theorem init_zero_row (E : EnvSpec) (k : Cont) :
     Step L2 E log (.stmt .null (.initRest 0 mat [.zero #[.element 1]] k) actA0 [] matObj) none
       (.stmt .null (.initRest 0 mat [] k) actA0 []
         (matObj.update 0 (Mem.setBytes (blk0 (fixTy mat) 24 16 (.object true) .unit none false) 12 (List.replicate 12 (.int 0))))) :=
-  .initZero rfl rfl rfl rfl rfl (by decide)
+  .initZero rfl rfl (.inl rfl) rfl rfl rfl (by decide)
 
 
 def parse (src : String) : Except (List String) Ast.Program :=
@@ -626,9 +626,9 @@ theorem init_zero_split (E : EnvSpec) (k : Cont) (m : Mem) :
         actA0 [] m) none
       (.stmt .null (.initRest 0 vcube [.zero #[.element 1, .element 0, .element 0],
         .zero #[.element 1, .element 0, .element 1], .zero #[.element 1, .element 1]] k) actA0 [] m) :=
-  ⟨.initZeroSplit (rest := []) (path := #[.element 1]) (n := 2) rfl rfl rfl,
+  ⟨.initZeroSplit (rest := []) (path := #[.element 1]) (n := 2) rfl rfl (.inl rfl),
     .initZeroSplit (rest := [.zero #[.element 1, .element 1]])
-      (path := #[.element 1, .element 0]) (n := 2) rfl rfl rfl⟩
+      (path := #[.element 1, .element 0]) (n := 2) rfl rfl (.inl rfl)⟩
 
 /-- **Among the slots of held values too** (`Step.initSlotsSplit`): the
 elements' zero steps take the zero step's place, the held value of
@@ -639,7 +639,7 @@ theorem init_slots_split (E : EnvSpec) (k : Cont) (m : Mem) (e : Ast.Expr) (v : 
         .held #[.element 0, .element 0, .element 0] e v fp] k) actA0 [] m) none
       (.stmt .null (.initSlots 0 vcube [.step (.zero #[.element 1, .element 0]),
         .step (.zero #[.element 1, .element 1]), .held #[.element 0, .element 0, .element 0] e v fp] k) actA0 [] m) :=
-  .initSlotsSplit (n := 2) rfl rfl rfl
+  .initSlotsSplit (n := 2) rfl rfl (.inl rfl)
 
 /-- The elements the split reaches are the volatile `int`s at 16 and 20. -/
 theorem split_elements :
@@ -662,7 +662,7 @@ theorem split_vol_write (E : EnvSpec) (k : Cont) :
     Step L2 E log (.stmt .null (.initRest 0 vcube splitSteps k) actA0 [] vObj) (some (.vol true 80 (.mk 32 0)))
       (.stmt .null (.initRest 0 vcube (splitSteps.eraseIdx 0) k) actA0 [] vObj1) :=
   .initZeroVol (path := #[.element 1, .element 0, .element 0]) (off := 16) (n := 4)
-    (blk := blk0 (fixTy vcube) 32 16 (.object true) .unit (some 64) true) rfl rfl id rfl rfl rfl
+    (blk := blk0 (fixTy vcube) 32 16 (.object true) .unit (some 64) true) rfl (.inl rfl) id rfl rfl rfl
     (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)
 
 /-- **And the second only after it** (the order `Step.initZeroSplit`
@@ -681,7 +681,7 @@ theorem split_vol_order (E : EnvSpec) (k : Cont) (ev : Event) (s' : State)
             (List.replicate 4 (.int 0))) 20 (List.replicate 4 (.int 0))))) := by
   refine ⟨?_, .initZeroVol (path := #[.element 1, .element 0, .element 1]) (off := 20) (n := 4)
     (blk := Mem.setBytes (blk0 (fixTy vcube) 32 16 (.object true) .unit (some 64) true) 16 (List.replicate 4 (.int 0)))
-    rfl rfl id rfl rfl rfl (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)⟩
+    rfl (.inl rfl) id rfl rfl rfl (by decide) rfl (.known rfl rfl rfl) (fun h => by cases h)⟩
   unfold splitSteps at h
   cases h with
   | initZeroVol hsub _ _ _ hb _ _ hw hrev _ =>

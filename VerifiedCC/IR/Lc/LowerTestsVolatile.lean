@@ -1480,7 +1480,7 @@ theorem c_vol_param_prologue {E : C.EnvSpec} {log : List Event} (k : C.Cont) :
       C.Step L E log s₁₅ (some evC) s₁₆ ∧ C.Step L E log s₁₆ none s₁₇ ∧
       C.Step L E log s₁₇ none (.stmt bodyXC.body (.seq [] (.endBlock [] k)) actXC [] m') := by
   refine ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, .block .nil, .nullSeq,
-    .initS (b := 0) (lv := pX.var) rfl rfl (.inl rfl), .initStore rfl (fun _ h => nomatch h),
+    .initS (b := 0) (lv := pX.var) rfl rfl (.inl rfl), .initStore rfl,
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.unfold (n := .conv .lvalue _ false false []) (cat := .rvalue) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
@@ -1491,7 +1491,7 @@ theorem c_vol_param_prologue {E : C.EnvSpec} {log : List Event} (k : C.Cont) :
     .initVol (c := .int 4 true) (al := 4) (base := 16) rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl) (.known rfl rfl rfl) (.int rfl),
     .initNil, .nullSeq,
-    .initS (b := 1) (lv := pC.var) rfl rfl (.inl rfl), .initStore rfl (fun _ h => nomatch h),
+    .initS (b := 1) (lv := pC.var) rfl rfl (.inl rfl), .initStore rfl,
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.unfold (n := .conv .lvalue _ false false []) (cat := .rvalue) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),

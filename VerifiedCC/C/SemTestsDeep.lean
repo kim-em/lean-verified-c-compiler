@@ -208,7 +208,7 @@ theorem init_zero_vol_full_ub (E : EnvSpec) (log : List Event) (rest : List Lean
     (stk : List Frame) :
     Step (SemTestsMainArgv.LAV) E log (.stmt .null (.initRest 1 SemTestsMainArgv.volIntTy (.zero #[] :: rest) k) a stk mFullV)
       none .wrong := by
-  refine .initZeroVolUB rfl rfl (fun h => (h : False)) rfl rfl rfl (by decide) rfl
+  refine .initZeroVolUB rfl (.inl rfl) (fun h => (h : False)) rfl rfl rfl (by decide) rfl
     (fun h => by cases h) (mFullV_no_reveal _)
 
 /-! ### The other fallbacks of a failed placement (issue #309) -/

@@ -1026,7 +1026,7 @@ theorem rVar_temp : isRangeTempVar rVar = true := by
 theorem range_temp_first (E : EnvSpec) (k : Cont) (stk : List Frame) (m : Mem) :
     Step L2 E log (.stmt .null (.initRest 0 tableTy rSteps k) actR stk m) none
       (.expr (.src rSet) (.init 0 0 intTy) (.initRest 0 tableTy [.store #[.element 1] rGet] k) actR stk m) :=
-  .initStore rfl (fun _ h => nomatch h)
+  .initStore rfl
 
 /-- A step that reads the temporary may not run before the one that sets
 it: GCC evaluates the value once, before its stores, and the writes are

@@ -3009,18 +3009,24 @@ destination's padding through a character type is defined. Indeterminate member 
   volatile members, whose accesses are events (*Volatile accesses*),
   and C does not say how many. Such an operation has no step: outside
   the domain, not undefined. A member inherits its object's
-  qualifiers (6.5.2.3p3), so a structure member of a volatile object
-  initialised by a value has no step either, even if its declared type
-  is unqualified (`volAbove` in `Step.initStore`,
-  `init_vol_outer_member_stuck`). The steps are taken in list order
-  (*Volatile accesses*), so a later step whose subobject's type has a
-  volatile part comes after such a store, which has no rule itself: the
-  initialisation is stuck there (`init_vol_inner_waits`). The implicit
-  zeroing of an omitted structure or union member with a volatile part
-  is one plain store of zeros (`Step.initZero`, with no event), as in
-  *Arrays of arrays* above, taken in its place among the steps. A
-  scalar member of a volatile object does not yet inherit the qualifier
-  (*Known imprecisions*). A parameter is assigned its argument
+  qualifiers (6.5.2.3p3), and its initialisation writes it with them
+  (`inheritVol` in `Step.initStore` and `Step.initSlotsHeld`), so a
+  structure member of a volatile object initialised by a value is a
+  volatile structure's initialisation, which has no step either, even
+  if its declared type is unqualified (`Step.initAggV` asks no volatile
+  part; `init_vol_outer_member_inherits`). The steps are taken in list
+  order (*Volatile accesses*), so a later step whose subobject's type
+  has a volatile part comes after such a store, which has no rule
+  itself: the initialisation is stuck there (`init_vol_inner_waits`).
+  The implicit zeroing of an omitted structure or union member with a
+  volatile part, or inside a volatile object, is one plain store of
+  zeros (`Step.initZero`, with no event), as in *Arrays of arrays*
+  above, taken in its place among the steps: there is no split of a
+  structure or union into its members' zero steps yet (issue #1498;
+  *Known imprecisions*). A scalar member of a
+  volatile object inherits the qualifier: its store and its zero are
+  volatile writes (`Step.initVol`, `Step.initZeroVol`;
+  `SemTestsVolInherit`). A parameter is assigned its argument
   (6.5.2.2p4), a whole store, so a structure or union parameter with a
   volatile part is not bound (`BindParams.consAgg`,
   `bind_vol_member_param`), and a call into such a function, from the
@@ -3651,9 +3657,9 @@ is unchanged). A zero step for a whole subobject that contains a
 volatile bit-field (`struct O { int x; struct S s; } o = { 1 };`, with a
 volatile bit-field in `S`: the frontend zeroes `o.s` in one step) is the
 ordinary `Step.initZero`, silent, as for a structure with a volatile
-ordinary member (`hasVolatile` does not look inside structures;
-structures with volatile members are outside the intake, *Structures
-and unions*). A compound literal's bit-fields are initialised by the
+ordinary member (`Step.initZero` zeroes a structure or union by one
+write; structures with volatile members are outside the intake,
+*Structures and unions*). A compound literal's bit-fields are initialised by the
 same steps, as `Red` rules (`Red.litPickBF` to `Red.litZeroBF`;
 *Compound literals*).
 
@@ -4527,10 +4533,14 @@ defined:
   type is volatile). A zero step of an enclosing structure is not: for
   `struct I { volatile double _Complex z; }; struct S { int n; struct I
   i; };`, `struct S s = {1};` zeroes `s.i` by one step of `struct I`,
-  which `Step.initZero` takes without an event, since `hasVolatile` does
-  not look into members. That is the existing treatment of every
-  volatile member under an omitted aggregate, shared with the volatile
-  scalars, not a rule of the complex types. A volatile complex
+  which `Step.initZero` takes without an event, as it takes every
+  structure or union. That is the existing treatment of every volatile
+  member under an omitted aggregate, shared with the volatile scalars,
+  not a rule of the complex types. A complex member volatile only by inheritance (`volatile
+  struct { double _Complex z; } s = {};`'s `z`) keeps the plain write
+  (`inheritsVol` leaves complex and `nullptr_t` members out, as
+  `VolAbi` has no complex case): an imprecision, named in *Known
+  imprecisions*. A volatile complex
   object with static storage duration is initialised before program
   startup with its initialiser's bytes, as every static object is
   (`InitBlock.objUnit`, 5.1.2p1, 6.7.9p10), with no event:
@@ -8428,7 +8438,12 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   (`vol_init_event`, `vol_ptr_init_event`; it is not silent,
   `vol_init_not_silent`). For zero initialisation of an element of
   a volatile array, see `Step.initZeroVol` and `initZeroVolUB`
-  (`vol_zero_event`, `vol_zero_not_silent`). A zero step over an array with volatile parts
+  (`vol_zero_event`, `vol_zero_not_silent`). A scalar member of a
+  volatile structure or union is volatile (6.5.2.3p3), and so is its
+  initialisation: its store takes the inherited qualifier
+  (`inheritVol`) and its zero is a volatile write (`volAbove`), each
+  with its event (`SemTestsVolInherit`: `vol_member_store_event`,
+  `vol_member_zero_event`, `vol_member_zero_not_silent`). A zero step over an array with volatile parts
   (`hasVolatile`; `volatile int a[2] = {};`, an empty list, a GNU
   extension in C17 (C23's, 6.7.10) that strict C17 rejects
   (`frontend_strict_partial`), is one zero step over the whole array,
@@ -14719,12 +14734,12 @@ marked *(choice)*.
   for zero initialisation (`Step.initZeroVol`). A `nullptr_t` member of a
   volatile structure or union (`volatile struct { nullptr_t n; } s = {
   nullptr };`) is different: it is initialised through its declared,
-  unqualified type, without an event, as an integer member is. 6.5.2.3p3
-  makes such a member volatile, but the events of a volatile structure
-  or union object are not modelled yet (*Volatile accesses*, *String
-  literals*: `Step.initStore` sees the member's declared type
-  everywhere). This is the existing limitation, not a new rule, and the
-  intake refuses `nullptr_t`. A `nullptr_t` member of a packed
+  unqualified type, without an event. 6.5.2.3p3 makes such a member
+  volatile, and an integer member's initialisation takes the inherited
+  qualifier (`inheritVol`), but a `nullptr_t` one does not
+  (`inheritsVol` leaves it out, since a volatile `nullptr_t` object has
+  no rule): an imprecision, not a new rule, and the intake refuses
+  `nullptr_t`. A `nullptr_t` member of a packed
   structure, misaligned for its type, is accessed with a pointer's
   alignment, so its reads and stores are undefined or stuck, as for a
   packed member of any scalar type: packed members are outside the
@@ -18462,12 +18477,12 @@ refusal.
   and `init_held_waits` show the source side. A value is evaluated early
   when its store has a destination (`InitStoreOK`, a subobject or a
   bit-field); the restrictions of the write itself, such as the missing
-  rule for a structure or union inside a volatile object (`volAbove`),
-  apply at its turn (`Step.initSlotsHeld`), so `volatile struct O o =
+  rule for a structure or union inside a volatile object (a volatile
+  structure's write, `inheritVol`), apply at its turn (`Step.initSlotsHeld`), so `volatile struct O o =
   {1 / z, (exit(0), s)};` has the execution that exits first
   (`SemTestsStructAbi.init_vol_outer_member_early`). (A single remaining
-  such store has no rule even for its value's evaluation, `initStore`:
-  outside the domain, and refused by the intake. A volatile bit-field,
+  such store evaluates its value (`initStore`) and then has no rule for
+  its write: outside the domain, and refused by the intake. A volatile bit-field,
   or one under a volatile aggregate, has no destination for
   `bfSubobject`, so its value is not evaluated early either; the intake
   refuses both.) A value is held whatever it
@@ -18688,20 +18703,23 @@ refusal.
   (an lvalue conversion as the right operand, not a computed value such
   as `u.a + 0.0`) and where, and to have no step on a partial overlap
   (issue #190).
-* The initialisation of a member of a volatile structure object is not
-  treated as a volatile store. Given `volatile struct { int n; int m; }
-  s = {1};`, the implicit zero of `s.m` (and the store of `1` to `s.n`)
-  is an ordinary initialisation, with no event (C17 6.7.9p10, p19 zero
-  the member; 6.7.3p7 makes every access to an object of volatile type
-  an event): the initialiser's subobjects carry the member's own type,
-  which drops the enclosing object's qualifiers, so `Step.initVolUB` and
-  `Step.initZeroVol` do not see the volatile. The same holds for a
-  complex member (`volatile struct { int n; double _Complex z; } s =
-  {1};` zeroes `z` with no event), although a volatile complex object's
-  own initialisation is outside the domain. This predates the complex
-  types and belongs to the volatile semantics: the fix is for the
-  initialisation to carry the qualifiers of the object being
-  initialised down to its subobjects.
+* The initialisation of a complex or `nullptr_t` member of a volatile
+  structure object is not treated as a volatile store. A scalar member
+  takes the inherited qualifier (`inheritVol`, `volAbove`: given
+  `volatile struct { int n; int m; } s = {1};`, the store of `1` to
+  `s.n` and the implicit zero of `s.m` are volatile writes, with their
+  events, C17 6.7.9p10, p19, 6.7.3p7; `SemTestsVolInherit`), but a
+  complex one keeps its declared type's plain write (`volatile struct {
+  int n; double _Complex z; } s = {1};` zeroes `z` with no event,
+  `inheritsVol`), since `VolAbi` has no complex case, although a
+  volatile complex object's own initialisation is outside the domain;
+  so does a `nullptr_t` one. The fix is a volatile event for a complex
+  object. Likewise a structure or union member left out of a volatile
+  object's initialiser, or one with a volatile member at some depth
+  (`struct T { volatile int x; }; struct S { int y; struct T t; } s =
+  {1};`, issue #1498), is zeroed by one plain write with no event
+  (`Step.initZero`): the fix is to split its zero step into its
+  members', as `Step.initZeroSplit` splits an array's.
 * A part of a complex object accessed through a pointer to it read from
   an object (`p = &__real__ z; *p`) or converted to another pointed-to
   type (`((double *)&z)[0]`), rather than through `__real__`, `__imag__`
@@ -19074,32 +19092,31 @@ refusal.
   E3-ii, whose intake refused only used and defined signatures holding an
   enumerated type). The fix is the struct case's, tables of the
   environment's own. *Less defined than C17 (6.2.7p1, 6.3.2.3p8, 6.5.2.2p9): kept out*, for the `int f();` case, *by* `slice.call` for a call with arguments through a declaration without a prototype (tests/intake/reject/unproto.c) and `slice.function` for a used such declaration whose result is a pointer, a structure or a union (unproto-ptr-result.c; `Slice.unprotoDeclOk`), a result the signature checks refuse anyway, as `long double`, getting `slice.type`: its calls pass no argument (6.5.2.2p6), so neither they nor their result carry a structure or a pointer, and for the calls through a pointer by `slice.fnptr-twin` (since fn-ptr F3b-ii; *The decision-72 refusals*): no expression of an admitted unit but a direct call's callee, and no object, parameter or signature it defines or uses, has a type holding a function type that names a structure or union with a twin in the unit, or with a twin in another unit of the link that the link check does not find compatible with it (tests/intake/reject/fncast-blockstruct.c, passing a block-scope `struct S` object's address through the cast; fnptr-twin-tag.c, whose foreign unit tests/intake/reject-env/fnptr-twin-tag.c defines `f` with a pointer to an incomplete `struct S`, so that GCC's program runs the call C17 defines; fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c, fnptr-twin-flex.c and fnptr-twin-packed.c; across units, tests/link-units/twin-get.c with twin-call.c, twin-flex-get.c with twin-flex-call.c and twin-packed-get.c with twin-packed-call.c). Twins are untagged structures with the same member names and bit-field widths, sizes and (since #1404, as GNU layout attributes can change them) offsets aside, or tagged ones of one tag (*The decision-72 refusals*). The same holds for two untagged structures of the same member data but different sizes, one ending in a flexible array member (`C.CompMatch` asks for one size where 6.2.7p1 and 6.7.6.2p6 do not), in one unit or in two.
-* Initialisation does not give a subobject its object's qualifiers: in
-  `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
-  the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`
-  and `Step.initZero` take the type `subobject` gives, its declared
-  `int`. Its store or zeroing is then an ordinary write with no event
-  (in its place among the steps), where the planned inherited-qualifier
-  rule (docs/design/C17-PROFILE.md) makes it a volatile write in list
-  order (6.7.9p19), as for a volatile scalar's initialisation: the model
-  admits a trace without that event (docs/PROFILE.md records none yet
-  for a volatile structure, so C17 alone, 6.7.3p7, does not require it). Against that rule it is not a refinement: the
-  trace misses an event the rule requires, so it is an imprecision, which the
-  intake keeps out of reach by refusing volatile structures (the typed
-  blocks of docs/design/C17-PROFILE.md fix it for scalar members with a
-  volatile store rule: PR 3 makes their stores and zeroing take the
-  inherited qualifier, as volatile writes in list order; an
-  inherited-volatile complex member keeps this plain write, enumerated
-  and x87 `long double` members keep having no leaf rule, and volatile string and bit-field steps stay
-  without a rule; an implicit zero step over a subtree containing such a
-  leaf is zeroed by one plain write over it, without its volatile
-  events (main's silent `Step.initZero` transitions are kept, and the
-  fallback can supply one where main has none), its section 4.4). Only a string step (`Step.initString`) and a structure
-  or union store (`Step.initStore`) inside a volatile object check
-  `volAbove`, and they have no rule. The intake refuses volatile
-  structures and unions, so no compiled program has such an
-  initialiser. The fix for scalar members, in PR 3, is for `initStore`
-  and `initZero` to take the inherited qualifier. *Less defined than the profile's planned inherited-qualifier rule (docs/design/C17-PROFILE.md, init-inherited-vol; C17 6.7.3p8, N1570's p7, leaves what constitutes a volatile access implementation-defined, and docs/PROFILE.md records no event yet for a volatile structure's initialisation): kept out by* `slice.type` and `slice.volatile` (tests/intake/reject/struct-volatile-member.c, volatile-struct-init.c; issue #289).
+* Initialisation gives a subobject its object's volatile qualifier
+  (6.5.2.3p3) only where a volatile write rule exists: in `volatile
+  struct o { struct a s; int n; } x = { .s = v, .n = 1 };`, the member
+  `n` has volatile type, and its store (`Step.initStore`,
+  `Step.initSlotsHeld`, `inheritVol`) or its implicit zero
+  (`Step.initZeroVol`, `volAbove`) is a volatile write in list order
+  (6.7.9p19), with its event, as a volatile scalar's initialisation is
+  (`SemTestsVolInherit`). A complex or `nullptr_t` member volatile only
+  by inheritance keeps the plain write of its declared type
+  (`inheritsVol` leaves them out: `VolAbi` has no complex case, and a
+  volatile `nullptr_t` object has no rule), an imprecision against the
+  profile's inherited-qualifier rule (docs/design/C17-PROFILE.md,
+  init-inherited-vol), as are the enumerated and x87 `long double`
+  members, which have no leaf rule, and the volatile string and
+  bit-field steps, which stay without a rule. The store of a structure
+  or union inside a volatile object writes a volatile structure, which
+  has no rule (`Step.initAggV` asks no volatile part). A zero step over
+  a structure or union with a volatile part or inside a volatile object
+  is one plain write, without its volatile members' events
+  (`Step.initZero`, as before; `vol_struct_zero_plain`): an imprecision
+  against the profile's rule, which splits it into its members' zero
+  steps (PR 3e; issue #1498), as `Step.initZeroSplit` splits an array. A compound literal's store or
+  zero step inside a volatile object has no rule (`Red.litStore`,
+  `Red.litZero`, `Red.litZeroAgg` ask `volAbove` false), behind
+  `Red.litStart`'s refusal of a literal with a volatile part. *Less defined than the profile's planned inherited-qualifier rule (docs/design/C17-PROFILE.md, init-inherited-vol, PR 3e; C17 6.7.3p8, N1570's p7, leaves what constitutes a volatile access implementation-defined, and docs/PROFILE.md records no event yet for a volatile structure's initialisation), for the structure and union stores and the string steps above: kept out by* `slice.type` and `slice.volatile` (tests/intake/reject/struct-volatile-member.c, volatile-struct-init.c; issue #289).
 * A conversion from `void *` is not checked for alignment (`c17-4`).
   A pointer to `T` not aligned for `T` (an implementation-defined
   integer conversion, bytes, the environment or an unchecked conversion

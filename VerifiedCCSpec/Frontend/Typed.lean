@@ -959,8 +959,12 @@ def atomVolInit (X : Ctx) (ty : QualType) (path : Array SubobjectStep) (sty : Qu
 
 /-- An initialisation step of the object of type `ty`: the subobject
 exists (`C.subobject`) within the object (`fits`), and a store stores a
-value of its type; a zero initialisation's subobject satisfies
-`!C.hasVolatile` (see there; for the rule see `C.Step.initZero`; for the
+value of its type, at the subobject's own type (`!C.inheritsVol`: not
+volatile only through an enclosing object, which `C.Step.initStore`
+stores at the inherited type); a zero initialisation's subobject satisfies
+`!C.hasVolatile` and is not inside a volatile object (`!C.volAbove`,
+which `C.Step.initZero` asks of a scalar or an array, `C.inheritsVol`;
+see there; for the
 intake's refusals see `Slice.checkObjTy`
 for a volatile-qualified object and `Slice.checkCompObj` for an
 aggregate with a volatile member); a string step's array is
@@ -971,21 +975,24 @@ atomic type, which has no slice type. -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → Bool
   | .store path e, false, false, vo, atom => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => ((match vo with | false => QualType.slice? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty) | true => Slice.QualType.sliceV? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty))).isSome && expr X e false false vo atom && tyOf X.P.enums e vo == (match vo with | false => QualType.slice? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty) | true => Slice.QualType.sliceV? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty)) &&
-        fits X ty off sty
+        fits X ty off sty && !C.inheritsVol X.P.composites ty path.toList sty
     | none => false
   -- With `floats`, also a store of a floating value into a floating subobject.
   | .store path e, true, false, vo, atom => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => (((match vo with | false => QualType.slice? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty) | true => Slice.QualType.sliceV? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty))).isSome || (QualType.flt? (atomView (atom && !atomVolInit X ty path sty) sty)).isSome) && expr X e true false vo atom &&
-        sameVal X.P.enums e.ty (atomView (atom && !atomVolInit X ty path sty) sty) vo && fits X ty off sty
+        sameVal X.P.enums e.ty (atomView (atom && !atomVolInit X ty path sty) sty) vo && fits X ty off sty &&
+        !C.inheritsVol X.P.composites ty path.toList sty
     | none => false
   -- With `vla`, also a store of a pointer to a variable length array
   -- (`int (*p)[n] = a;`), at the variably modified views.
   | .store path e, fl, true, vo, atom => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => ((Slice.QualType.vmSlice? X.P.enums sty).isSome || fl && (QualType.flt? sty).isSome) &&
-        expr X e fl true vo atom && sameValV X.P.enums e.ty sty && fits X ty off sty
+        expr X e fl true vo atom && sameValV X.P.enums e.ty sty && fits X ty off sty &&
+        !C.inheritsVol X.P.composites ty path.toList sty
     | none => false
   | .zero path, _, _, _, _ => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
-    | some (off, sty) => fits X ty off sty && !C.hasVolatile sty
+    | some (off, sty) => fits X ty off sty && !C.hasVolatile sty &&
+        !C.volAbove X.P.composites ty path.toList
     | none => false
   -- An array initialised from a string literal (`C.Step.initString`).
   | .string path units count, _, _, _, _ => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
