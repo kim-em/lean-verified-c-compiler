@@ -8,30 +8,51 @@ import Driver
 import TrackerTheorems
 
 /-! Slot promotion's parameter switch is unfolded only by the transitional
-lemma (M3-d-2, docs/design/OPT.md).
+lemma (M3-d-2, docs/design/OPT.md). Temporary: M3-d-3, which sets the
+switch, deletes this module.
 
 `Compile.Opt.parPm` (`false` until M3-d-3) is irreducible, and the
-proofs about slot promotion are to hold whatever its value: until the
-chain simulation lands (M3-d-2b), only `Proof.Opt.Promote.parPm_eq` may
-unfold it. `generic` checks that by the kernel, not by source text: every
-constant of the imported environment that depends on `parPm` is renamed
-and sent to the kernel again (`Kernel.Environment.replay`), with
-`parPm` an axiom of type `Bool` (no value to unfold) and `parPm_eq` an
-axiom of its statement. A proof that reduces `parPm` by any means
-(`unfold`, `rfl`, `decide`, `delta`, `with_unfolding_all`, a `simp` or
-`rw` with its equation) no longer checks. The check is not vacuous: the
-pass's facts (`promote_refs`, `promote_x64Keeps`) are among the
-constants it checks, and a theorem proved by unfolding `parPm`, added
-after the first check, makes the second fail. -/
+proofs about slot promotion other than the simulation's are to hold
+whatever its value; until the chain simulation lands (M3-d-2b), only
+`Proof.Opt.Promote.parPm_eq` may unfold it. `generic` checks that by the
+kernel, not by source text. The constants of the imported environment
+whose type, value or inductive data name `parPm`, transitively (a
+dependency closure by `getUsedConstantsAsSet`, extended to whole
+inductive groups with their constructors and recursors), are renamed and
+replayed into the kernel (`Kernel.Environment.replay`). In the replay,
+`parPm` is an axiom of type `Bool` (no value to unfold) and `parPm_eq`
+an axiom of its statement. A replayed proof that reduces `parPm` by any
+means (`unfold`, `rfl`, `decide`, `delta`, `with_unfolding_all`, a
+`simp` or `rw` with its equation) no longer checks. The replay skips
+unsafe and partial constants (no kernel check of them is possible);
+`generic` returns the number of constants replayed.
+
+Through `parPm_eq` every constant may still use the value, so the
+generic facts are also checked not to depend on `parPm_eq` at all: the
+pass's contract (`promote_refs`), x86-64's checks (`promote_x64Keeps`),
+and the invariant's steps and tracking (`inv_step`, `slot_inst_step`,
+`slot_owned_step`, `callee_flow`, `trk_total`). The check is not
+vacuous: `promote_refs` and `promote_x64Keeps` are among the replayed
+constants, and a theorem proved by unfolding `parPm`, added after the
+first check, makes the second fail, at that theorem. -/
 
 open Lean
 
 namespace ParPmTests
 
 
-/-- The constants of `env` that depend on `root`, transitively. -/
+/-- The constants of `env` that depend on `root`, transitively, closed
+under inductive groups: with an inductive type, every type of its group
+and their constructors and recursors. -/
 def dependents (env : Environment) (root : Name) : NameSet := Id.run do
   let used : Array (Name × NameSet) := env.constants.fold (init := #[]) fun a n ci => a.push (n, ci.getUsedConstantsAsSet)
+  let group (n : Name) : List Name := match env.find? n with
+    | some (.inductInfo v) => v.all.flatMap fun t => match env.find? t with
+      | some (.inductInfo w) => t :: (t ++ `rec) :: w.ctors
+      | _ => [t]
+    | some (.ctorInfo v) => [v.induct]
+    | some (.recInfo v) => v.all
+    | _ => []
   let mut deps : NameSet := NameSet.empty.insert root
   let mut changed := true
   while changed do
@@ -39,6 +60,10 @@ def dependents (env : Environment) (root : Name) : NameSet := Id.run do
     for (n, us) in used do
       if !deps.contains n && us.any (deps.contains ·) then
         deps := deps.insert n; changed := true
+    for n in deps do
+      for m in group n do
+        if !deps.contains m && (env.find? m).isSome then
+          deps := deps.insert m; changed := true
   return deps.erase root
 
 def pre : Name := `_parPmGeneric
@@ -63,13 +88,14 @@ def renC (S : NameSet) : ConstantInfo → ConstantInfo
     let rules := v.rules.map fun r => { r with ctor := renN S r.ctor, rhs := renE S r.rhs }
     .recInfo { v with name := renN S v.name, type := renE S v.type, all := v.all.map (renN S), rules }
 
-/-- **Every proof that depends on `root` holds for any value of `root`,
-except through the theorems `allowed`.** Each dependent of `root` is
-renamed and sent to the kernel again, with `root` replaced by an axiom
-of its type (no value to unfold) and each of `allowed` by an axiom of
-its statement; a proof that unfolds `root` itself (by `unfold`, `rfl`,
-`decide`, `delta`, `with_unfolding_all`, ...) fails to check. Returns
-the number of constants checked. -/
+/-- **Every replayable proof that depends on `root` holds for any value
+of `root`, except through the theorems `allowed`.** Each dependent of
+`root` (`dependents`) is renamed and replayed into the kernel, with
+`root` replaced by an axiom of its type (no value to unfold) and each of
+`allowed` by an axiom of its statement; a proof that unfolds `root`
+itself (by `unfold`, `rfl`, `decide`, `delta`, `with_unfolding_all`,
+...) fails to check. Unsafe and partial constants are not replayed.
+Returns the number of constants replayed. -/
 def generic (root : Name) (allowed : List Name) : CoreM Nat := do
   let env ← getEnv
   let D := dependents env root
@@ -84,25 +110,39 @@ def generic (root : Name) (allowed : List Name) : CoreM Nat := do
       else renC S ci
     m := m.insert c.name c
   match ← (Kernel.Environment.replay m env.toKernelEnv).toBaseIO with
-  | .ok _ => return D.size
+  | .ok _ => return (m.filter fun _ ci => !ci.isUnsafe && !ci.isPartial).size
   | .error e => throwError "not generic in {root}: {e}"
 
 end ParPmTests
 
 open ParPmTests in
 run_cmd Elab.Command.liftCoreM do
-  let D := dependents (← getEnv) ``VerifiedCC.Compile.Opt.parPm
+  let env ← getEnv
+  let D := dependents env ``VerifiedCC.Compile.Opt.parPm
   for n in [``VerifiedCC.Proof.Opt.promote_refs, ``VerifiedCC.Proof.Opt.promote_x64Keeps] do
     unless D.contains n do throwError "{n} does not depend on parPm: the check would be vacuous for it"
-  let _ ← generic ``VerifiedCC.Compile.Opt.parPm [``VerifiedCC.Proof.Opt.Promote.parPm_eq]
+  let E := dependents env ``VerifiedCC.Proof.Opt.Promote.parPm_eq
+  for n in [``VerifiedCC.Proof.Opt.promote_refs, ``VerifiedCC.Proof.Opt.promote_x64Keeps,
+      ``VerifiedCC.Proof.Opt.Promote.inv_step, ``VerifiedCC.Proof.Opt.Priv.inv_step,
+      ``VerifiedCC.Proof.Opt.Promote.slot_inst_step, ``VerifiedCC.Proof.Opt.Promote.slot_owned_step,
+      ``VerifiedCC.Proof.Opt.Promote.callee_flow, ``VerifiedCC.Proof.Opt.Promote.trk_total] do
+    unless (env.find? n).isSome do throwError "no {n}"
+    if E.contains n then throwError "{n} depends on the transitional parPm_eq"
+  let k ← generic ``VerifiedCC.Compile.Opt.parPm [``VerifiedCC.Proof.Opt.Promote.parPm_eq]
+  logInfo m!"replayed {k} of the {D.size} dependents of parPm (the rest unsafe or partial)"
 
 /-- A proof by unfolding `parPm`, the control. -/
 theorem unfoldsParPm : VerifiedCC.Compile.Opt.parPm = false := by unfold VerifiedCC.Compile.Opt.parPm; rfl
 
 open ParPmTests in
 run_cmd Elab.Command.liftCoreM do
-  let refused ← try
+  unless (dependents (← getEnv) ``VerifiedCC.Compile.Opt.parPm).contains ``unfoldsParPm do
+    throwError "the control does not depend on parPm"
+  let msg ← try
       let _ ← generic ``VerifiedCC.Compile.Opt.parPm [``VerifiedCC.Proof.Opt.Promote.parPm_eq]
-      pure false
-    catch _ => pure true
-  unless refused do throwError "a proof unfolding parPm was not refused"
+      pure none
+    catch e => pure (some (← e.toMessageData.toString))
+  match msg with
+  | none => throwError "a proof unfolding parPm was not refused"
+  | some m => unless (m.splitOn "replaying declaration '_parPmGeneric.unfoldsParPm'").length > 1 do
+      throwError "the replay failed, but not at the control: {m}"

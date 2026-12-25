@@ -28,7 +28,9 @@ middle end, `X64Keeps`), and M3-c-3b (`promote` the schedule's first
 pass, at every level but `-O0`, with its searches by well-founded
 recursion; its measurement goes in docs/OPTIMISATIONS.md's M3 row), and
 M3-d-1 (the selection of parameter slots, which the pass does not use
-yet); the rest
+yet), and M3-d-2a (the prologue's rewrite and the selection's refusals,
+with the invariant and the pass's facts over them; the pass does not
+admit parameters yet); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -1870,7 +1872,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   The only premise on the pass's choice is `hEn`: every selected input
   function found by `Cfg.funcIn` is in SSA form of its non-floating
   temporaries (`SsaIntF`), which `Pass.Some`'s `needsSsa` premise gives.
-  Every step has a tracking given only the records' number
+  Every step has a tracking given the records' number and `hEn`
   (`trk_total`), and every execution from a state with `Promote.Inv`,
   `Prune.Inv` and `LO`, under `SymBelow` (`hS`) and `hEn`, has a
   `TrkStar` (`trkStar_of_star`), so the invariant is not vacuous; but
@@ -2097,18 +2099,20 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   the prologue's rewrite, the selection's refusal of parameter
   candidates when the entry block has a predecessor, and the proof of
   points 1 to 4 with the simulation. The pass's selection takes `pm`
-  from a constant, `parPm`, false until M3-d-3, and the simulation, the
-  invariant and the pass's contract are proved without unfolding it,
-  so they hold for both values (x86-64's checks,
-  `Proof/Opt/PromoteX64.lean`, among them). M3-d-2 is in two parts:
+  from a constant, `parPm`, false until M3-d-3. The invariant, the
+  pass's contract and x86-64's checks (`Proof/Opt/PromoteX64.lean`)
+  are proved without unfolding it, so they hold for both values, and
+  after M3-d-2b the simulation too. M3-d-2 is in two parts:
   M3-d-2a is the rewrite, the selection's refusals, the invariant and
   the pass's contract, with the simulation still taking `parPm`'s value
   from one transitional lemma (`Proof/Opt/PromoteMatch.lean`'s
   `parPm_eq`), so no prologue is emitted; M3-d-2b is the chain
   simulation below, which removes that lemma. A kernel check
-  (`tests/lean/ParPmTests.lean`) sends every constant depending on
-  `parPm` to the kernel again with `parPm` an axiom and `parPm_eq` the
-  only fact about it. In
+  (`tests/lean/ParPmTests.lean`) replays the constants depending on
+  `parPm` (a syntactic dependency closure; unsafe and partial ones are
+  not replayed) with `parPm` an axiom and `parPm_eq` the only fact about
+  it, and checks that the invariant's, the contract's and x86-64's
+  facts do not depend on `parPm_eq`. In
   the simulation, the raw steps of an internal call or a callback into
   a function running the rewrite are the call's step and then the
   callee's prologue, silent steps each with one outcome (the one-step

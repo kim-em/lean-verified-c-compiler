@@ -34,7 +34,7 @@ state has none.
   shared with the environment.
 
 The tracking constrains nothing the execution chooses: every step has
-one, given only that the records number the source's activations
+one, given that the records number the source's activations and `hEn`
 (`trk_total`), so every execution from a state with the invariant,
 `Prune.Inv` and `Bridge.LiveOwner.LO`, under `SymBelow` of the symbols'
 blocks and `hEn`, is tracked (`trkStar_of_star`), and all three hold
@@ -1098,8 +1098,9 @@ theorem trk_callIn {stk stk' : List Cfg.Frame} {m m' : Mem} {body' : List Inst} 
   · simp only [TrkTemps, hlen, ite_true]
     exact ⟨_, rfl, rfl, hρ'⟩
 
-/-- **Every step has a tracking** (`TrkStep`), given only that the
-records are as many as the activations: the tracking constrains nothing
+/-- **Every step has a tracking** (`TrkStep`), given that the records
+are as many as the activations and `hEn` (a callee's SSA form, for a
+parameter candidate's entry facts, `entry_par`): the tracking constrains nothing
 the execution chooses (`trkStar_of_star` for a whole execution). -/
 theorem trk_total (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) {E : EnvSpec}
     {log : List Event} {s s' : Cfg.State} {l : Option Event}

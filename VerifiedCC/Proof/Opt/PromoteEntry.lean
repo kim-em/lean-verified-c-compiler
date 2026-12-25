@@ -13,13 +13,14 @@ entering a function (an internal call, `Cfg.CallStep.internal`, or a
 callback, `Cfg.Step.callIn`) binds its parameters (`Cfg.BindParams`):
 each parameter's slot gets a fresh block, initialised with its argument
 at the parameter's chunk. With the parameters' slots distinct
-(`Cfg.FuncOk`'s `paramsNodup`) and the arguments determinate (the
-internal call refuses an indeterminate one; a callback's come from
-`OfAbi`, `Proof.Opt.ofAbiList_not_indet`), an integer parameter's slot
-holds its argument's encoding after the binding (`bindParams_par`):
-its instance is a live object whose bytes at offset 0 are the encoding of
-an integer (`SlotHolds`), so the prologue's load of it reads that
-integer (`Proof.Opt.param_load`).
+(`Cfg.FuncOk`'s `paramsNodup`) and no argument indeterminate (`¬
+Val.Indet`, weaker than promotion's `Determ`: the internal call refuses
+an indeterminate one; a callback's come from `OfAbi`,
+`Proof.Opt.ofAbiList_not_indet`), an integer parameter's slot holds an
+integer's encoding after the binding (`bindParams_par`): its instance is
+a live object whose bytes at offset 0 are the encoding of some integer
+value `v` at the parameter's type (`SlotHolds`), so the prologue's load
+of it reads that integer (`Proof.Opt.param_load`).
 -/
 
 namespace VerifiedCC.Proof.Opt.Promote
@@ -39,11 +40,12 @@ theorem bindParams_other {f : Cfg.Func} {u : Nat} {σ : SlotId → Option BlockI
     rw [ih hs.2]
     simp [setSlot, hs.1]
 
-/-- **An integer parameter's slot holds its argument after the
-binding**: with the parameters' slots distinct and every argument
-determinate, a slot the parameters' list binds at an integer type `t`
-has a live object as instance, holding the encoding of a determinate
-value at `t`. -/
+/-- **An integer parameter's slot holds an integer after the binding**:
+with the parameters' slots distinct and no argument indeterminate, a
+slot the parameters' list binds at an integer type `t` has a live object
+as instance, holding the encoding at `t` of some value `v` (the
+argument converted; the statement exposes `v`, not its equation to the
+argument). -/
 theorem bindParams_par {f : Cfg.Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)}
     {vs : List Val} {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
     (h : Cfg.BindParams f u σ m ps vs σ' m' bs) (hnd : (ps.map (·.1)).Nodup) (hv : ∀ v ∈ vs, ¬ v.Indet)
@@ -85,8 +87,9 @@ theorem bindParams_par {f : Cfg.Func} {u : Nat} {σ : SlotId → Option BlockId}
         simpa only [List.lookup, hne] using hl
       exact ih hnd.2 (fun v' hv' => hv v' (List.mem_cons_of_mem _ hv')) hl'
 
-/-- **A parameter candidate's slot holds its argument after the
-binding** of its function's parameters (`bindParams_par`): the candidate
+/-- **A parameter candidate's slot holds an integer after the binding**
+of its function's parameters (`bindParams_par`, an existential value):
+the candidate
 binds it at its type, an integer type (`parOk`, `Proof.Opt.parOk_int`),
 and the function's parameters' slots are distinct (`Cfg.FuncOk`). -/
 theorem entry_par {fn : Func} (hok : FuncOk fn) {u : Nat} {m : Mem} {vs : List Val}

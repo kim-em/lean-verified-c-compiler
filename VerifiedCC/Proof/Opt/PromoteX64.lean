@@ -14,7 +14,9 @@ schedule meets besides `Pass.Correct` (`Opt.schedule_x64Keeps`).
 
 * The raw rewrite keeps the block parameters, the terminators, the
   header and each instruction it keeps, and adds only `set`s
-  (`mem_rwBodyP_set`), which `instExtra` and `callTypedB` accept; the
+  (`mem_rwBodyP_set`) and the prologue's plain loads of candidates'
+  declared slots (`mem_prologueAt_load`, `sel_slot_mem`; M3-d-2, none
+  while `parPm` is false), which `instExtra` and `callTypedB` accept; the
   slots its blocks name are among the input's (`bodySlots_rwBodyP`: a
   replaced load's `set` names none, a write's added `set` its value's
   slots, which the write names).

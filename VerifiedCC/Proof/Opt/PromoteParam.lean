@@ -31,8 +31,9 @@ M3-c's startup, ownership and privacy invariant.
 
 That the binding's bytes are the slot's at the activation's start (with
 the parameters' slots distinct, `Cfg.FuncOk`'s `paramsNodup`, and
-`VaEntry` leaving them as they are), and that the prologue's load has a
-step (point 3), are M3-d-2's, with the simulation.
+`VaEntry` leaving them as they are) is M3-d-2a's
+(`Proof/Opt/PromoteEntry.lean`, `entry_par`); that the prologue's load
+has a step (point 3), with the simulation, is M3-d-2b's.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -91,15 +92,23 @@ theorem param_loadV {m m' : Mem} {w : Bits} {s : Bool} {v v' : Val} {bs : List A
 it at the candidate's access type, an integer type, no `alloc` or
 `free` names it, no edge targets the entry block, and the function
 references its slot. -/
-theorem parOk_int {f : Func} {c : Cand} (h : parOk f (allocFreeSet f) (entryFree f) c = true) :
+theorem parOk_int {f : Func} {c : Cand} (h : parOk f (allocFreeSet f) (entryFree f) (refSlotSet f) c = true) :
     f.params.lookup c.slot = some c.ty ∧ (∃ w s, c.ty = Sty.int w s) ∧ c.slot ∉ allocFreeSlots f ∧
       entryFree f = true ∧ Proof.Opt.RefKey.slot f.name c.slot ∈ Proof.Opt.funcRefs f := by
-  simp only [parOk, allocFreeSet, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
+  simp only [parOk, allocFreeSet, refSlotSet, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
     Std.HashSet.contains_ofList, List.contains_iff_mem] at h
   obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := h
-  refine ⟨h1, ?_, by simpa using h3, h4, h5⟩
-  revert h2
-  cases c.ty <;> simp
+  refine ⟨h1, ?_, by simpa using h3, h4, ?_⟩
+  · revert h2
+    cases c.ty <;> simp
+  · obtain ⟨k, hk, he⟩ := List.mem_filterMap.mp h5
+    cases k with
+    | slot fn s =>
+      simp only at he
+      split at he
+      · next hfn => cases he; exact hfn ▸ hk
+      · cases he
+    | _ => cases he
 
 /-- **No edge targets an entry block that `entryFree` accepts.** -/
 theorem entryFree_spec {f : Func} (h : entryFree f = true) :

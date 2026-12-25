@@ -20,8 +20,11 @@ docs/design/OPT.md, section 3.3 (M3). `promote_correct : promote.Correct`.
   program's chosen functions (`Ssa.Mix`), refines the raw program for
   every marking (`Ssa.correct_mixOpt`); `Opt.Refines.trans_mo` composes
   them.
-* **What the output keeps**: the raw rewrite only replaces loads by
-  `set`s and adds `set`s after writes (`rwInstP_refs`), so it keeps the
+* **What the output keeps**: the raw rewrite replaces loads by `set`s,
+  adds `set`s after writes (`rwInstP_refs`) and, with parameter
+  candidates (M3-d-2, none while `parPm` is false), puts the prologue's
+  loads of their slots first in the entry block (`refs_prologueAt`:
+  slots the input references, `sel_par_ref`), so it keeps the
   slot discipline (`funcDisc_rwFuncWith`), call and return typing, and
   every reference but a replaced load's slot reference
   (`funcRefs_rwFuncWith_sub`, `_sup`); SSA construction keeps every
@@ -236,8 +239,9 @@ theorem refs_prologueAt {l : IR.Label} {k : RefKey} (h : k ∈ (prologueAt f σ.
   obtain ⟨c, hc, hp, x, a, rfl⟩ := mem_prologueAt_load hj
   exact ⟨c, hc, hp, by simpa [instRefs, instrRefs, exprRefs] using hk⟩
 
-/-- The rewrite's references are the input's, given that each parameter
-candidate's slot is referenced (`parOk`'s check). -/
+/-- Each of the rewrite's references is one of the input's, given that
+each parameter candidate's slot is referenced (`parOk`'s check); the
+rewrite may drop some (a replaced load's). -/
 theorem funcRefs_rwFuncWith_sub {k : RefKey}
     (hσ : ∀ c ∈ σ.cands, c.par = true → RefKey.slot f.name c.slot ∈ funcRefs f)
     (h : k ∈ funcRefs (rwFuncWith f σ)) : k ∈ funcRefs f := by
