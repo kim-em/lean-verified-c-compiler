@@ -331,16 +331,18 @@ theorem vinstr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S 
   | _ => simp [FAct.vinstr] at h
 
 /-- Whether an atomic access hits a volatile byte depends only on the
-temporaries it uses. -/
+temporaries it uses, given the same volatile bytes (`hV`). -/
 theorem atomHit_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S fa.temps e₂) {i : IR.Instr}
-    (hS : ∀ v ∈ instrUses i, v ∈ S) : ({ fa with temps := e₂ } : FAct).atomHit FL i = fa.atomHit FL i := by
+    (hS : ∀ v ∈ instrUses i, v ∈ S) {stk stk' : List Cfg.FFrame}
+    (hV : Cfg.volAllB FL { fa with temps := e₂ } stk' = Cfg.volAllB FL fa stk) :
+    ({ fa with temps := e₂ } : FAct).atomHit FL stk' i = fa.atomHit FL stk i := by
   cases i with
   | aload x p al =>
-    simp only [FAct.atomHit, eval_live hA fun v hv => hS v (by simpa [instrUses] using hv)]
+    simp only [FAct.atomHit, eval_live hA fun v hv => hS v (by simpa [instrUses] using hv), hV]
   | astore p e al =>
-    simp only [FAct.atomHit, eval_live hA (e := p) fun v hv => hS v (by simp [instrUses, hv])]
+    simp only [FAct.atomHit, eval_live hA (e := p) fun v hv => hS v (by simp [instrUses, hv]), hV]
   | armw op x p e al =>
-    simp only [FAct.atomHit, eval_live hA (e := p) fun v hv => hS v (by simp [instrUses, hv])]
+    simp only [FAct.atomHit, eval_live hA (e := p) fun v hv => hS v (by simp [instrUses, hv]), hV]
   | _ => rfl
 
 /-- An atomic access that hits a volatile byte sees only the
@@ -559,6 +561,28 @@ theorem StkEq.reserved {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') :
       show (_ || _ || Cfg.stackReserved _ x) = (_ || _ || Cfg.stackReserved _ x)
       rw [ih]; rfl
 
+/-- The live frames' volatile bytes do not depend on the temporaries. -/
+theorem StkEq.volB {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') :
+    Cfg.stackVolB stk' = Cfg.stackVolB stk := by
+  induction h with
+  | nil => rfl
+  | cons hf _ ih =>
+    cases hf with
+    | internal h =>
+      obtain ⟨t, rfl, -⟩ := h
+      funext x
+      show (_ || Cfg.stackVolB _ x) = (_ || Cfg.stackVolB _ x)
+      rw [ih]; rfl
+    | pending h =>
+      obtain ⟨t, rfl, -⟩ := h
+      funext x
+      show (_ || Cfg.stackVolB _ x) = (_ || Cfg.stackVolB _ x)
+      rw [ih]; rfl
+
+theorem volAllB_eq {FL : FlatLayout} {a : FAct} {t : FTemps} {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') :
+    Cfg.volAllB FL { a with temps := t } stk' = Cfg.volAllB FL a stk := by
+  funext x; simp only [Cfg.volAllB, Cfg.frameVolB, hS.volB]; rfl
+
 theorem StkEq.pendSps {stk stk' : List Cfg.FFrame} (h : StkEq stk stk') :
     Cfg.pendSps stk' = Cfg.pendSps stk := by
   induction h with
@@ -739,7 +763,12 @@ theorem accReserved_eq {FL : FlatLayout} {a : FAct} {t : FTemps} {stk stk' : Lis
 
 theorem ordReserved_eq {FL : FlatLayout} {a : FAct} {t : FTemps} {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk') :
     Cfg.ordReserved FL { a with temps := t } stk' = Cfg.ordReserved FL a stk := by
-  funext x; simp only [Cfg.ordReserved, accReserved_eq hS]
+  funext x; simp only [Cfg.ordReserved, accReserved_eq hS, volAllB_eq hS]
+
+theorem instrReserved_eq {FL : FlatLayout} {a : FAct} {t : FTemps} {stk stk' : List Cfg.FFrame} (hS : StkEq stk stk')
+    (i : IR.Instr) : Cfg.instrReserved FL { a with temps := t } stk' i = Cfg.instrReserved FL a stk i := by
+  unfold Cfg.instrReserved Cfg.entryReserved
+  rw [ordReserved_eq hS, accReserved_eq hS]
 
 /-- The value a return delivers. -/
 theorem ret_live {a : FAct} {t : FTemps} {S : List ATemp} (hA : LAgree S a.temps t) {v : Option AExpr}
@@ -813,14 +842,14 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       obtain ⟨temps', hi', hA'⟩ := instr_live hAg (fun v hv => uses_liveAt (i := .op _) hv) hi
-      refine ⟨_, .instr ((ordReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
+      refine ⟨_, .instr ((instrReserved_eq hk i) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
   | @instrWrong a i body term stk m hc hv hh hn =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
-      refine ⟨_, .instrWrong hc hv ((atomHit_live hAg fun v hv => uses_liveAt (i := .op _) hv).trans hh) ?_, .wrong⟩
-      rw [ordReserved_eq hk]
-      cases h' : ({ a with temps := t } : FAct).instr FL (Cfg.ordReserved FL a stk)
+      refine ⟨_, .instrWrong hc hv ((atomHit_live hAg (fun v hv => uses_liveAt (i := .op _) hv) (volAllB_eq hk)).trans hh) ?_, .wrong⟩
+      rw [instrReserved_eq hk]
+      cases h' : ({ a with temps := t } : FAct).instr FL (Cfg.instrReserved FL a stk i)
           (fun x => !Cfg.writableB gs FL a.heap x) m i with
       | none => rfl
       | some p =>
@@ -832,13 +861,13 @@ theorem step_sim {s₁ s₂ s₁' : Cfg.FState} {l : Option C.Event} (hS : SEq s
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
       obtain ⟨temps', hi', hA'⟩ := avinstr_live hAg (fun v hv => uses_liveAt (i := .op _) hv) hi
-      refine ⟨_, .atomVol ((atomHit_live hAg fun v hv => uses_liveAt (i := .op _) hv).trans hh)
+      refine ⟨_, .atomVol ((atomHit_live hAg (fun v hv => uses_liveAt (i := .op _) hv) (volAllB_eq hk)).trans hh)
         ((accReserved_eq hk) ▸ hi'), .run ⟨temps', rfl, hA'.mono fun _ => liveAt_tail (i := .op i)⟩ hk⟩
   | @atomVolWrong a i body term stk m hh hn =>
     cases hS with
     | run hA hk =>
       obtain ⟨t, rfl, hAg⟩ := hA
-      refine ⟨_, .atomVolWrong ((atomHit_live hAg fun v hv => uses_liveAt (i := .op _) hv).trans hh) ?_, .wrong⟩
+      refine ⟨_, .atomVolWrong ((atomHit_live hAg (fun v hv => uses_liveAt (i := .op _) hv) (volAllB_eq hk)).trans hh) ?_, .wrong⟩
       rw [accReserved_eq hk]
       cases h' : ({ a with temps := t } : FAct).avinstr FL (Cfg.accReserved FL a stk)
           (fun x => !Cfg.writableB gs FL a.heap x) m i with

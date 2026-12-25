@@ -308,6 +308,7 @@ import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
 import VerifiedCC.Bridge.FlatTests
+import VerifiedCC.Bridge.FrameVolTests
 import VerifiedCC.Bridge.InitTests
 import VerifiedCC.Bridge.Basic
 import VerifiedCC.Bridge.Rel
@@ -613,6 +614,8 @@ import VerifiedCC.Bridge.StepCases
 import VerifiedCC.Bridge.Start
 import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Bridge.StepTerm
+import VerifiedCC.Bridge.SlotVol
+import VerifiedCC.Bridge.FrameVol
 import VerifiedCC.Bridge.StepSlot
 import VerifiedCC.Bridge.CallLemmas
 import VerifiedCC.Bridge.StepCall
