@@ -359,7 +359,9 @@ theorem cands_si {F : Cfg.Func} {σ : Slots} (hl : Labels F) {sw : Bool} : ∀ (
   | .dynAlloc .., _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
   | .dynFree _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
   | .dynExit .., _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
-  | .alloca .., _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _ => by simp [Lc.Stmt.cands] at hm
+  | .alloca .., _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
+  | .callMem .., _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _
+  | .endFull, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hm, _ => by simp [Lc.Stmt.cands] at hm
 
 /-- The code of a labelled statement is a jump to its label, whose block
 runs the code of its statement. -/

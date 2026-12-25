@@ -8,6 +8,7 @@ import VerifiedCC.Proof.Lower.BitOps
 import VerifiedCC.Proof.Lower.VolTyped
 import VerifiedCC.Proof.Lower.VlaTyped
 import VerifiedCC.Proof.Lower.SliceV
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.VlaViews
 
 /-!
@@ -89,6 +90,14 @@ theorem flt?_sliceAt {es : Array EnumInfo} {vo : Bool} {q : QualType} {k : Float
     have hk := flt?_ty h
     obtain ⟨t, qs, w, rfl, ⟨_, -, (rfl | ⟨_, rfl, -⟩), -⟩ | ⟨_, _, rfl, -⟩⟩ := sliceAt_shape hs <;> cases hk
 
+/-- A type returned in memory is a structure or union. -/
+theorem retInMem_comp' {T : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType}
+    (h : C.retInMem T cs es t = true) : ∃ k, t = .composite k := by
+  cases t <;> simp [C.retInMem] at h ⊢
+
+theorem flt?_comp {q : QualType} {k : Nat} (h : q.ty = .composite k) : Slice.QualType.flt? q = none := by
+  obtain ⟨t, qs, w⟩ := q; simp only [QualType.ty] at h; subst h; rfl
+
 /-- **The result type of a lowered expression** of `Typed` at the flag
 `vol` is the lowered type of its slice type at the flag (`ValOkAt`); a
 volatile access's (`vload`, `vassign`, ...) as its ordinary twin's. -/
@@ -99,6 +108,14 @@ theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx}
     simp only [Typed.expr] at ht
     change ValOkAt Y.P.enums vo ty r
     cases h with
+    -- atom: generalised by A5-4
+    | aload => atom_untyped ht
+    | astore => atom_untyped ht
+    | axchg => atom_untyped ht
+    | armwOld => atom_untyped ht
+    | armwNew => atom_untyped ht
+    | afence => atom_untyped ht
+    | asfence => atom_untyped ht
     | @vlaSizeof _ _ sz _ _ _ _ _ _ _ hs =>
       cases va
       · exact (typed_not_vlaNode ht0 trivial).elim
@@ -440,7 +457,7 @@ theorem sigOfT_ret {es : Array EnumInfo} {f : FunType} {sig : Sig} (h : sigOf? e
       | none => rw [hs] at h; cases h
       | some t' =>
         rw [hs] at h; cases h
-        exact ⟨fun _ h => (by cases h; exact (sigStyOf?_some hs).1), fun h => (by cases h)⟩
+        exact ⟨fun _ h => (by cases h; exact (sigStyOf?_some hs)), fun h => (by cases h)⟩
 
 /-- `==` of floating types is their equality (`FloatKind`'s `BEq` is
 derived beside its `DecidableEq`). -/
@@ -582,6 +599,14 @@ theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx
     simp only [Typed.expr] at ht
     change ValOkAt Y.P.enums vo ty r ∧ FltOk Y.P.enums ty r
     cases h with
+    -- atom: generalised by A5-4
+    | aload => atom_untyped ht
+    | astore => atom_untyped ht
+    | axchg => atom_untyped ht
+    | armwOld => atom_untyped ht
+    | armwNew => atom_untyped ht
+    | afence => atom_untyped ht
+    | asfence => atom_untyped ht
     | @vlaSizeof _ _ sz _ _ _ _ _ _ _ hs =>
       cases va
       · exact (typed_not_vlaNode ht0 trivial).elim

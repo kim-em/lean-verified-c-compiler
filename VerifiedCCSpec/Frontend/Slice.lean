@@ -517,16 +517,29 @@ def QualType.flt? : QualType → Option FloatKind
   | .mk (.float .double) q _ => if sliceQuals q then some .double else none
   | _ => none
 
-/-- The type is or holds, through pointers, arrays and atomics, an
-enumerated type: `enum E`, `enum E *`, `enum E [2]` (`sigPart?`,
-`enumSigReject`). A function type it points to is checked on its own
-(`sigPart?` on that type's parameters and result). -/
+mutual
+/-- The type is or holds, through pointers, arrays, atomics and the
+parameters and results of function types (not through structure or
+union members), an enumerated type: `enum E`, `enum E *`, `enum E [2]`,
+`void (**)(enum E)` (`enumPtrCompat`, `checkRedeclShape`). -/
 def CType.enumHeld : CType → Bool
   | .enum _ => true
   | .pointer (.mk t _ _) => CType.enumHeld t
   | .array (.mk t _ _) _ => CType.enumHeld t
   | .atomic t _ _ => CType.enumHeld t
+  | .function f => FunType.enumHeld f
   | _ => false
+  termination_by structural t => t
+
+def FunType.enumHeld : FunType → Bool
+  | .mk (.mk r _ _) ps _ _ => CType.enumHeld r || paramsEnumHeld ps
+  termination_by structural f => f
+
+def paramsEnumHeld : List QualType → Bool
+  | [] => false
+  | .mk t _ _ :: qs => CType.enumHeld t || paramsEnumHeld qs
+  termination_by structural qs => qs
+end
 
 /-- A parameter or result type of a function type of the slice
 (`Ty.fn`), as the slice type `t?` of `q` (`QualType.slice? q`) gives
@@ -535,21 +548,15 @@ slice's qualifiers (`QualType.flt?`), as `Ty.flt`: `float (*)(float)`.
 A floating value is never a `Ty` (`QualType.slice?` has none); the
 function type records the class of what its calls pass and return,
 which a call through it checks at the floats slice's flag
-(`checkCallee`, `checkFunType`). Not an enumerated type, though it has a
-slice type (`enumSliceKind?`): parameters and results of enumerated type,
-and the calls that pass and return them, stay outside the slice until
-docs/design/ENUMS.md E3-ii (`enumSigReject`). Nor a type that holds one
-through pointers and arrays (`CType.enumHeld`: `enum E *`): the intake's
-and the typing's call checks compare function types without the enum
-table (`Typed.calleeCompat`, `Slice.unprotoCallOk`, through
-`C.funCompat`, where an enumerated type is compatible only with itself;
-the semantics' own call rules compare at the units' tables,
-`L.CompatTy`), while C17 6.7.2.2p4 makes `enum E *` and `unsigned
-int *` compatible for an `E` whose compatible type is `unsigned int`;
-until E3-ii, no signature of the slice holds an enumerated type. -/
+(`checkCallee`, `checkFunType`). Since docs/design/ENUMS.md E3-ii an
+enumerated type of the slice (`enumSliceKind?`) is one, and so is a type
+holding one through pointers and arrays (`enum E *`): the typing's
+callee check compares function types at the unit's enum table
+(`Typed.calleeCompat`, `C.funCompatIn` at `C.EnumCmp.within`), where
+`enum E` and its compatible integer type are compatible (C17
+6.7.2.2p4). -/
 def sigPart? (q : QualType) (t? : Option Ty) : Option Ty :=
-  if CType.enumHeld q.ty then none
-  else match t? with
+  match t? with
   | some t => some t
   | none => (QualType.flt? q).map .flt
 
@@ -1324,20 +1331,24 @@ def checkObjTyV (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualTy
       ++ volRestTy es loc what q floats
   else checkObjTy es loc what q floats
 
-/-- The refusal of a parameter, result or argument whose type is or
-holds an enumerated type through pointers, arrays and atomics
-(`CType.enumHeld`: `enum E`, `enum E *`, `enum E (*)[2]`;
-docs/design/ENUMS.md: E3-i admits enumerated objects, E3-ii their
-passing and returning, after E2c's entry values). The intake's and the
-typing's call checks compare function types without the enum table
-(`Typed.calleeCompat`, `Slice.unprotoCallOk`, through `C.funCompat`), so
-a signature holding one is refused at any depth; a pointer to an enumerated type is
-still an object of the slice. -/
-def enumSigReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) : Result :=
-  if CType.enumHeld q.ty then
-    reject "slice.type" loc
-      s!"{what} has type '{QualType.show es q}', outside the slice: parameters, results and arguments of an enumerated type, or of a type holding one through pointers, arrays and atomics, are a later item (docs/design/ENUMS.md, E3-ii)"
-  else ok
+/-- An enumerated type, or an atomic one (`_Atomic enum E`): the type of
+a value with no variadic class (`C.vaClass`), which a trailing argument
+of a variadic call may not have until docs/design/ENUMS.md E5
+(`enumVaReject`). A pointer to one is passed as any pointer. -/
+def CType.enumVal : CType → Bool
+  | .enum _ => true
+  | .atomic t _ _ => CType.enumVal t
+  | _ => false
+
+/-- The refusal of a value of enumerated type (`CType.enumVal`) where no
+prototype's parameter type receives it, or where a variadic definition
+binds it: a trailing argument of a variadic call, an argument of a call
+without a prototype (whose default argument promotion `checkConv`
+refuses too), or a named parameter of a variadic definition. Such a value
+has no variadic class (`C.vaClass`) until docs/design/ENUMS.md E5. -/
+def enumVaReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) : Result :=
+  reject "slice.type" loc
+    s!"{what} has type '{QualType.show es q}', outside the slice: an enumerated type has no variadic class and no default argument promotion until a later item (docs/design/ENUMS.md, E5), so no trailing argument of a variadic call, argument of a call without a prototype, or named parameter of a variadic definition may have one"
 
 /-- A parameter or argument type of a function without a prototype (a
 K&R definition's parameters, an unprototyped call's arguments): a slice
@@ -1345,8 +1356,7 @@ type holding no pointer to a function. Since fn-ptr F3b-i a prototyped
 function's parameters and results may hold one (`checkFunType`), but
 without a prototype they stay refused. -/
 def checkSigTy (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) (floats : Bool := false) : Result :=
-  if CType.enumHeld q.ty then enumSigReject es loc what q
-  else if CType.fnPtrHeld q.ty then
+  if CType.fnPtrHeld q.ty then
     reject "slice.type" loc
       s!"{what} has type '{QualType.show es q}', which holds a pointer to a function: function-pointer parameters and arguments of a function without a prototype are outside the slice (fn-ptr F3b-i admits them with a prototype)"
   else checkTy es loc what q floats
@@ -1368,10 +1378,10 @@ which refuses the structure-typed node without reaching `checkCallee`. -/
 def checkFunType (es : Array EnumInfo) (loc : SrcPos) (name : String) (f : FunType) (floats : Bool := false) (memRes : Bool := false) : Result :=
   (if isVoidTy f.ret || memRes then ok else
     let what := s!"the result of '{name}'"
-    if CType.enumHeld f.ret.ty then enumSigReject es loc what f.ret else checkTy es loc what f.ret floats) ++
+    checkTy es loc what f.ret floats) ++
   f.params.foldl (fun acc q => acc ++
     let what := s!"a parameter of '{name}'"
-    if CType.enumHeld q.ty then enumSigReject es loc what q else checkTy es loc what q floats) ok
+    checkTy es loc what q floats) ok
 
 /-- **The type a call passes its arguments as** (the varargs calls
 slice): for a variadic function type `fty`, the prototype extended by the
@@ -1495,8 +1505,10 @@ semantics takes the frontend's `pointerToPointer` as a conversion
 between different pointer types (`C.Conv.ptrToPtr`, whose alignment
 premises make a misaligned pointer's use undefined):
 `C.Red.convQualImplicit` asks for the same pointee type (`CType.same`),
-with no enum table. So the slice refuses it until docs/design/ENUMS.md
-E3-ii. A cast (`cst = true`) is in the slice, but it is C17 6.3.2.3p7's
+with no enum table. So the slice refuses it, also since
+docs/design/ENUMS.md E3-ii, which admits signatures holding enumerated
+types: an argument `enum E *` for a parameter `unsigned *` stays
+outside. A cast (`cst = true`) is in the slice, but it is C17 6.3.2.3p7's
 conversion, with that alignment requirement, so it is not a drop-in
 replacement for a misaligned pointer. -/
 def enumPtrCompat (src dst : QualType) : Bool :=
@@ -1759,8 +1771,8 @@ def checkConv (es : Array EnumInfo) (loc : SrcPos) (k : ConvKind) (src dst : Qua
     -- The default argument promotion of an enumerated value (C17 6.5.2.2p6,
     -- p7): an argument of a call without a prototype or a trailing one of a
     -- variadic call, which stays refused (docs/design/ENUMS.md: an
-    -- enumerated type has no variadic class until E5, `C.vaClass`; calls
-    -- passing enumerated values are E3-ii's).
+    -- enumerated type has no variadic class until E5, `C.vaClass`; such
+    -- arguments are `checkVaArgs`' and `checkUnprotoArgs`' `enumVaReject`).
     -- An identity cast of a pointer (`identityPtrCast`, #808) is a no-op.
     if k == .defaultArgPromotion && src.ty matches .enum _ then
       reject "slice.conv" loc
@@ -2820,7 +2832,7 @@ def checkNode (es : Array EnumInfo) (loc : SrcPos) (ty : QualType) (rd : Bool) :
   -- by the read.
   | .conv k e cst _ _, fl =>
     (if k == .pointerToPointer && !cst && enumPtrCompat e.ty ty then
-      reject "slice.conv" loc s!"an implicit conversion from '{QualType.show es e.ty}' to '{QualType.show es ty}', pointers to compatible types that differ through an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: C17 keeps the pointer's value there (6.7.2.2p4, 6.3p2, 6.5.9p2, 6.5.16.1p2), and the semantics takes it as a conversion between different pointer types, with its alignment requirement; use one pointer type (a cast is in the slice, but is C17 6.3.2.3p7's conversion, with that alignment requirement)"
+      reject "slice.conv" loc s!"an implicit conversion from '{QualType.show es e.ty}' to '{QualType.show es ty}', pointers to compatible types that differ through an enumerated type, is outside the slice: C17 keeps the pointer's value there (6.7.2.2p4, 6.3p2, 6.5.9p2, 6.5.16.1p2), and the semantics takes it as a conversion between different pointer types, with its alignment requirement; use one pointer type (a cast is in the slice, but is C17 6.3.2.3p7's conversion, with that alignment requirement)"
     else ok) ++
     checkConv es loc k e.ty ty fl (nullVoidConst e) ++
       checkExpr es e (floats := fl) (rd := (k matches .lvalue) || rd && (k matches .arrayDecay))
@@ -3077,7 +3089,7 @@ after the default argument promotions (C17 6.5.2.2p7), a scalar type of
 the slice or, with `floats`, `double` (`checkVaArgTy`), a pointer to a
 function among them (passed as any pointer, fn-ptr F3b-i), and not a
 structure or union (`C.VarAggs`) or an enumerated type (no variadic
-class, `C.vaClass`, until docs/design/ENUMS.md E5; `enumSigReject`); and the call passes, at the types of
+class, `C.vaClass`, until docs/design/ENUMS.md E5; `enumVaReject`); and the call passes, at the types of
 `callType`, at most `maxCallArgs` arguments of class INTEGER and
 `maxSseArgs` of class SSE (its floating ones, named and trailing, with
 the floats flag). The count diagnostics name the call's `callee`: a
@@ -3097,7 +3109,7 @@ def checkVaArgs (es : Array EnumInfo) (loc : SrcPos) (name : String) (fty : FunT
       reject "slice.call" loc
         s!"a call of {callee} passes {sseCount (callType fty args).params} arguments counted as of class SSE (its float and double ones); the slice passes at most {maxSseArgs}, all in registers") ++
     (args.toList.drop fty.params.length).foldl
-      (fun acc a => acc ++ if CType.enumHeld a.ty.ty then enumSigReject es loc s!"a variadic argument of '{name}'" a.ty
+      (fun acc a => acc ++ if CType.enumVal a.ty.ty then enumVaReject es loc s!"a variadic argument of '{name}'" a.ty
         else if CType.fnPtrHeld a.ty.ty then checkTy es loc s!"a variadic argument of '{name}'" a.ty
         else checkVaArgTy es loc name a.ty floats) ok
   else ok
@@ -3106,10 +3118,12 @@ def checkVaArgs (es : Array EnumInfo) (loc : SrcPos) (name : String) (fty : FunT
 their own types (`callType`), hold no pointer to a function: those would
 be parameters of the call's type, which F3b-i admits only with a
 prototype (`checkSigTy`); nor are they of an enumerated type
-(`enumSigReject`, until docs/design/ENUMS.md E3-ii). -/
+(`enumVaReject`, until docs/design/ENUMS.md E5). -/
 def checkUnprotoArgs (es : Array EnumInfo) (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
   if fty.prototyped then ok else
-    args.toList.foldl (fun acc a => acc ++ if CType.fnPtrHeld a.ty.ty || CType.enumHeld a.ty.ty then
+    args.toList.foldl (fun acc a => acc ++ if CType.enumVal a.ty.ty then
+      enumVaReject es loc s!"an argument of '{name}', called without a prototype," a.ty
+      else if CType.fnPtrHeld a.ty.ty then
       checkSigTy es loc s!"an argument of '{name}', called without a prototype," a.ty else ok) ok
 
 /-- The callee of a call: the decayed designator of a named function,
@@ -4453,10 +4467,13 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
     (if f.type.prototyped then ok else
       b.params.foldl (fun acc p => acc ++ checkSigTy es p.var.loc s!"a parameter of '{f.name}'" p.var.type floats) ok) ++
     b.params.foldl (fun acc p => acc ++ checkLocal es f.name p.var floats ++
-      -- A parameter object of enumerated type of a prototyped definition
-      -- (docs/design/ENUMS.md E3-ii; `Typed.func`): its declared type, which
-      -- a composite prototype need not show (a K&R one's is `checkSigTy`'s).
-      (if f.type.prototyped then enumSigReject es p.var.loc s!"the parameter '{p.var.name}' of '{f.name}'" p.var.type else ok) ++
+      -- A named parameter of enumerated type of a variadic definition: the
+      -- definition's `va_list` layout (`C.vaFixed`) needs its variadic
+      -- class (`C.vaClass`), which an enumerated type has not until
+      -- docs/design/ENUMS.md E5 (`Typed.func`).
+      (if f.type.variadic && CType.enumVal p.var.type.ty then
+        enumVaReject es p.var.loc s!"the named parameter '{p.var.name}' of the variadic definition '{f.name}'" p.var.type
+       else ok) ++
       -- C converts an argument to a `_Bool` parameter at entry (`C.entryVal`),
       -- which the proof does not yet follow (`Typed.func`).
       (if notBoolTy es p.var.type then ok else
@@ -4680,8 +4697,9 @@ end
 one wider than a byte with a compatible kind of the slice
 (`enumSliceKind?`; not a one-byte, `bool`-backed, bit-precise, 128-bit,
 incomplete or GNU-wide one, which stay refused until E5 or E3b); inside
-a function type none at all (`FunType.hasEnum`: parameters and results
-of enumerated type are E3-ii's). -/
+a function type none at all (`FunType.hasEnum`: E3-ii admits
+enumerated parameters and results of functions and of pointers to them,
+but not yet as members' types). -/
 def CType.memberEnumOk (es : Array EnumInfo) : CType → Bool
   | .enum e => (enumSliceKind? es e).isSome
   | .pointer (.mk t _ _) => CType.memberEnumOk es t
@@ -4959,12 +4977,8 @@ def checkCompObj (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (wh
 
 /-- An argument type a call without a prototype through a pointer to a
 function passes (fn-ptr F3e, `unprotoIndirectOk`): a pointer to an
-object type or to `void`, not to a function, nor to a type holding an
-enumerated one (`CType.enumHeld`: the call is typed at its arguments'
-types, which a signature of the slice may not hold until
-docs/design/ENUMS.md E3-ii, `sigPart?`). -/
+object type or to `void`, not to a function. -/
 def unprotoPtrArg (q : QualType) : Bool :=
-  !CType.enumHeld q.ty &&
   match q.ty with
   | .pointer (.mk (.function _) _ _) => false
   | .pointer _ => true
@@ -5066,7 +5080,7 @@ whose callee is not a named function (through a pointer to a function
 type without one, fn-ptr F3e) that `unprotoIndirectOk` does not take:
 the tracker credits it to function pointers. -/
 def unprotoIndirectMsg : String :=
-  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void (not to one holding an enumerated type, until docs/design/ENUMS.md E3-ii): an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
+  s!"a call without a prototype through a pointer to a function type is in the slice only with at most {maxCallArgs} arguments, each a pointer to an object type or to void: an integer or floating argument is outside the slice (C17 6.5.2.2p6 defines an 'int' argument for an 'unsigned int' parameter of an old-style definition, and the reverse, when the value is representable in both types, which the lowering does not yet follow), and so is a pointer to a function (fn-ptr F3e)"
 
 /-- The refusal of a call without a prototype through a pointer that
 `unprotoIndirectOk` takes but for its number of arguments: the bound on
@@ -5103,11 +5117,7 @@ def checkUnprotoCall (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcP
       | _ =>
         if !fty.variadic && fty.params.isEmpty && args.all (fun a => unprotoPtrArg a.ty) then
           unprotoIndirectCountMsg args.size
-        else match args.toList.find? (fun a => CType.enumHeld a.ty.ty) with
-          -- An argument whose type holds an enumerated type: the call is
-          -- typed at its arguments' types (`unprotoPtrArg`).
-          | some a => s!"a call without a prototype through a pointer to a function, with an argument of type '{QualType.show es a.ty}', which holds an enumerated type, is outside the slice until docs/design/ENUMS.md E3-ii: the call is typed at its arguments' types, and a function type of the slice holds no enumerated type (the intake's call checks compare function types without the enum table)"
-          | none => unprotoIndirectMsg)
+        else unprotoIndirectMsg)
 
 /-- A pointer operand of pointer arithmetic (`p + i`, `p - q`, `++p`,
 `p += i`): if it points to a structure or union, or to an array (of
@@ -6892,32 +6902,34 @@ def twinned (cs : Array Composite) : Array Bool :=
   cs.mapIdx fun i a => cs.toList.zipIdx.any fun (b, j) => j != i && compTwin a b
 
 mutual
-/-- An entry satisfying `bad` (a twinned one, `twinned`) that a function
-type inside the type names, at any depth: through pointers, arrays,
+/-- An entry satisfying `bad` (a twinned one, `twinned`), or an
+enumerated type's entry satisfying `ebad` (`checkEnumFnSites`), that a
+function type inside the type names, at any depth: through pointers, arrays,
 atomic types and nested signatures, not through structure or union
 members (entries are compared by identity within a unit, so only the
 entries a signature names matter; a call through a member is an
 expression of the member's type, checked there). `inFn`: inside a
 function type. -/
-def CType.fnTwin? (bad : Nat → Bool) (inFn : Bool) : CType → Option Nat
+def CType.fnTwin? (bad ebad : Nat → Bool) (inFn : Bool) : CType → Option Nat
   | .composite c => if inFn && bad c then some c else none
-  | .pointer q | .array q _ => QualType.fnTwin? bad inFn q
-  | .atomic b _ _ => CType.fnTwin? bad inFn b
-  | .function f => FunType.fnTwin? bad f
+  | .enum e => if inFn && ebad e then some e else none
+  | .pointer q | .array q _ => QualType.fnTwin? bad ebad inFn q
+  | .atomic b _ _ => CType.fnTwin? bad ebad inFn b
+  | .function f => FunType.fnTwin? bad ebad f
   | _ => none
   termination_by structural t => t
 
-def QualType.fnTwin? (bad : Nat → Bool) (inFn : Bool) : QualType → Option Nat
-  | .mk t _ _ => CType.fnTwin? bad inFn t
+def QualType.fnTwin? (bad ebad : Nat → Bool) (inFn : Bool) : QualType → Option Nat
+  | .mk t _ _ => CType.fnTwin? bad ebad inFn t
   termination_by structural q => q
 
-def FunType.fnTwin? (bad : Nat → Bool) : FunType → Option Nat
-  | .mk r ps _ _ => QualType.fnTwin? bad true r <|> paramsFnTwin? bad ps
+def FunType.fnTwin? (bad ebad : Nat → Bool) : FunType → Option Nat
+  | .mk r ps _ _ => QualType.fnTwin? bad ebad true r <|> paramsFnTwin? bad ebad ps
   termination_by structural f => f
 
-def paramsFnTwin? (bad : Nat → Bool) : List QualType → Option Nat
+def paramsFnTwin? (bad ebad : Nat → Bool) : List QualType → Option Nat
   | [] => none
-  | q :: qs => QualType.fnTwin? bad true q <|> paramsFnTwin? bad qs
+  | q :: qs => QualType.fnTwin? bad ebad true q <|> paramsFnTwin? bad ebad qs
   termination_by structural qs => qs
 end
 
@@ -6944,11 +6956,11 @@ its own parameter types (`defType`), with which C's check makes the
 arguments agree (`C.ArgsOK`), could be one naming an entry's twin, as
 for a call through a converted pointer. A direct call is
 checked at the callee's declaration (`twinHits`, `calleeDirect`). -/
-def callTwin? (bad : Nat → Bool) (loc : SrcPos) : ExprNode → Option (SrcPos × String × QualType)
+def callTwin? (bad ebad : Nat → Bool) (loc : SrcPos) : ExprNode → Option (SrcPos × String × QualType)
   | .call f args fty _ =>
     if fty.prototyped || calleeDirect f then none else
     let q : QualType := .mk (.pointer (.mk (.function (callType fty args)) {} none)) {} none
-    (QualType.fnTwin? bad false q).map fun _ =>
+    (QualType.fnTwin? bad ebad false q).map fun _ =>
       (loc, "the function type that a call through a pointer to a function type without a prototype is checked at, from its arguments' types, taken as a pointer,", q)
   | _ => none
 
@@ -6962,33 +6974,33 @@ Compound literals, and statement expressions in expression position, are
 refused by `checkExpr`; a statement expression in statement position
 (`Stmt.voidStmtExpr?`), which `checkStmt` admits, is not walked by
 `twinStmt` (issue #1383). -/
-def Expr.twin? (bad : Nat → Bool) : Expr → Option (SrcPos × String × QualType)
+def Expr.twin? (bad ebad : Nat → Bool) : Expr → Option (SrcPos × String × QualType)
   | .mk n ty _ loc =>
-    ((QualType.fnTwin? bad false ty).map fun _ => (loc, "an expression", ty)) <|> callTwin? bad loc n <|> ExprNode.twin? bad n
+    ((QualType.fnTwin? bad ebad false ty).map fun _ => (loc, "an expression", ty)) <|> callTwin? bad ebad loc n <|> ExprNode.twin? bad ebad n
   termination_by structural x => x
 
-def ExprNode.twin? (bad : Nat → Bool) : ExprNode → Option (SrcPos × String × QualType)
-  | .call f args _ _ => (if calleeDirect f then none else Expr.twin? bad f) <|> Expr.listTwin? bad args.toList
-  | .builtin _ args _ _ => Expr.listTwin? bad args.toList
+def ExprNode.twin? (bad ebad : Nat → Bool) : ExprNode → Option (SrcPos × String × QualType)
+  | .call f args _ _ => (if calleeDirect f then none else Expr.twin? bad ebad f) <|> Expr.listTwin? bad ebad args.toList
+  | .builtin _ args _ _ => Expr.listTwin? bad ebad args.toList
   | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ _ => Expr.twin? bad e
+  | .atomicLoad e _ _ => Expr.twin? bad ebad e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
   | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b =>
-    Expr.twin? bad a <|> Expr.twin? bad b
+    Expr.twin? bad ebad a <|> Expr.twin? bad ebad b
   | .cond c t e | .vmPtrAdd c t e _ | .vmPtrDiff c t e | .atomicCompareExchange c t e _ _ _ _ _
   | .vmPtrCompoundAssign c t e _ =>
-    Expr.twin? bad c <|> Expr.twin? bad t <|> Expr.twin? bad e
+    Expr.twin? bad ebad c <|> Expr.twin? bad ebad t <|> Expr.twin? bad ebad e
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .compoundLit _ _ | .stmtExpr _ _ _
   | .labelAddr .. => none
   termination_by structural x => x
 
-def Expr.listTwin? (bad : Nat → Bool) : List Expr → Option (SrcPos × String × QualType)
+def Expr.listTwin? (bad ebad : Nat → Bool) : List Expr → Option (SrcPos × String × QualType)
   | [] => none
-  | e :: es => Expr.twin? bad e <|> Expr.listTwin? bad es
+  | e :: es => Expr.twin? bad ebad e <|> Expr.listTwin? bad ebad es
   termination_by structural x => x
 end
 
@@ -7002,16 +7014,16 @@ structure TwinHit where
   comp : Nat
 
 /-- The hit of a site of type `q`, if its type names such an entry. -/
-def siteHit (bad : Nat → Bool) (loc : SrcPos) (what : String) (q : QualType) : Array TwinHit :=
-  match QualType.fnTwin? bad false q with
+def siteHit (bad ebad : Nat → Bool) (loc : SrcPos) (what : String) (q : QualType) : Array TwinHit :=
+  match QualType.fnTwin? bad ebad false q with
   | some c => #[{ loc, what, type := q, comp := c }]
   | none => #[]
 
 /-- The hit of a full expression (`Expr.twin?`): its first such
 subexpression. -/
-def twinFull (bad : Nat → Bool) (e : Expr) : Array TwinHit :=
-  match Expr.twin? bad e with
-  | some (loc, what, q) => siteHit bad loc what q
+def twinFull (bad ebad : Nat → Bool) (e : Expr) : Array TwinHit :=
+  match Expr.twin? bad ebad e with
+  | some (loc, what, q) => siteHit bad ebad loc what q
   | none => #[]
 
 mutual
@@ -7021,40 +7033,40 @@ visits them: a GNU statement expression at statement position that
 result expression; `checkStmt` checks its body apart, `seStmtsOk`),
 through its body's statements (#1383); a VLA declarator's bound and
 allocation size, and the jump a `vlaExit` wraps. -/
-def twinStmt (bad : Nat → Bool) : Stmt → Array TwinHit
+def twinStmt (bad ebad : Nat → Bool) : Stmt → Array TwinHit
   | .expr e =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
-    | some body => twinStmts bad body
-    | none => twinFull bad e
+    | some body => twinStmts bad ebad body
+    | none => twinFull bad ebad e
   | .init _ steps => steps.foldl (fun acc st => match st with
-      | .store _ v => acc ++ twinFull bad v
+      | .store _ v => acc ++ twinFull bad ebad v
       | _ => acc) #[]
-  | .block _ body => twinStmts bad body
-  | .ite c t e => twinFull bad c ++ twinStmt bad t ++ twinStmt bad e
-  | .while c b | .switch c b => twinFull bad c ++ twinStmt bad b
-  | .doWhile b c => twinStmt bad b ++ twinFull bad c
+  | .block _ body => twinStmts bad ebad body
+  | .ite c t e => twinFull bad ebad c ++ twinStmt bad ebad t ++ twinStmt bad ebad e
+  | .while c b | .switch c b => twinFull bad ebad c ++ twinStmt bad ebad b
+  | .doWhile b c => twinStmt bad ebad b ++ twinFull bad ebad c
   | .for c st b _ =>
     (match c with
-      | some c => twinFull bad c
+      | some c => twinFull bad ebad c
       | none => #[]) ++
     (match st with
-      | some e => twinFull bad e
-      | none => #[]) ++ twinStmt bad b
-  | .case _ _ b | .default b | .label _ b => twinStmt bad b
-  | .ret (some e) => twinFull bad e
-  | .vlaBound _ e | .vlaAlloc _ e _ => twinFull bad e
-  | .vlaExit _ j => twinStmt bad j
+      | some e => twinFull bad ebad e
+      | none => #[]) ++ twinStmt bad ebad b
+  | .case _ _ b | .default b | .label _ b => twinStmt bad ebad b
+  | .ret (some e) => twinFull bad ebad e
+  | .vlaBound _ e | .vlaAlloc _ e _ => twinFull bad ebad e
+  | .vlaExit _ j => twinStmt bad ebad j
   | _ => #[]
   termination_by x => sizeOf x
   decreasing_by all_goals first | exact Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
-def twinStmts (bad : Nat → Bool) : Array Stmt → Array TwinHit
-  | ⟨ss⟩ => twinStmtList bad ss
+def twinStmts (bad ebad : Nat → Bool) : Array Stmt → Array TwinHit
+  | ⟨ss⟩ => twinStmtList bad ebad ss
   termination_by x => sizeOf x
 
-def twinStmtList (bad : Nat → Bool) : List Stmt → Array TwinHit
+def twinStmtList (bad ebad : Nat → Bool) : List Stmt → Array TwinHit
   | [] => #[]
-  | st :: ss => twinStmt bad st ++ twinStmtList bad ss
+  | st :: ss => twinStmt bad ebad st ++ twinStmtList bad ebad ss
   termination_by x => sizeOf x
 end
 
@@ -7068,25 +7080,25 @@ each hit with the unit's own twins (`checkTwins`); the link check, with
 the entries that have an incompatible twin in another unit
 (`Driver.CLinkCheck.twinUnitsOK`), so that the two refuse at the same
 sites. -/
-def twinHits (bad : Nat → Bool) (p : Program) (used : String → Bool) : Array TwinHit :=
+def twinHits (bad ebad : Nat → Bool) (p : Program) (used : String → Bool) : Array TwinHit :=
   -- Over the lists, as `checkAt`'s loops (issue #933: the kernel reads
   -- an array's element `i` by walking `i` cells).
   p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
-      acc ++ siteHit bad g.loc s!"the global '{g.name}'" g.type ++
+      acc ++ siteHit bad ebad g.loc s!"the global '{g.name}'" g.type ++
       match g.init with
-      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ twinFull bad e) #[]
+      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ twinFull bad ebad e) #[]
       | none => #[]
     else acc) #[] ++
   p.functions.toList.foldl (fun acc f =>
     if f.body.isSome || f.definition != .none || used f.symbol then
-      acc ++ siteHit bad f.loc s!"the result of '{f.name}'" f.type.ret ++
-      f.type.params.foldl (fun acc q => acc ++ siteHit bad f.loc s!"a parameter of '{f.name}'" q) #[] ++
+      acc ++ siteHit bad ebad f.loc s!"the result of '{f.name}'" f.type.ret ++
+      f.type.params.foldl (fun acc q => acc ++ siteHit bad ebad f.loc s!"a parameter of '{f.name}'" q) #[] ++
       match f.body with
       | some b =>
         (b.params.toList.map (·.var) ++ b.locals.toList).foldl
-          (fun acc v => acc ++ siteHit bad v.loc s!"'{v.name}' in '{f.name}'" v.type) #[] ++
-        twinStmt bad b.body
+          (fun acc v => acc ++ siteHit bad ebad v.loc s!"'{v.name}' in '{f.name}'" v.type) #[] ++
+        twinStmt bad ebad b.body
       | none => #[]
     else acc) #[]
 
@@ -7106,7 +7118,7 @@ def checkTwins (p : Program) (used : String → Bool) : Result :=
   let cs := p.composites
   let tw := twinned cs
   if !tw.any id then ok else
-  (twinHits (tw.getD · false) p used).foldl (fun acc h => acc ++ twinReject cs p.enums h) ok
+  (twinHits (tw.getD · false) (fun _ => false) p used).foldl (fun acc h => acc ++ twinReject cs p.enums h) ok
 
 mutual
 /-- Whether each function type a type holds has a prototype, in order,
@@ -7135,6 +7147,36 @@ def paramsProtoShape : List QualType → List Bool
   termination_by structural qs => qs
 end
 
+mutual
+/-- The enumerated types a type holds, in order, through pointers,
+arrays, atomic types and signatures (not through structure or union
+members), with `none` at every other leaf: two compatible types (C17
+6.2.7p1, 6.7.2.2p4) with the same `protoShape` have the same list exactly
+when they agree, at every leaf, in being the same enumerated type or
+neither an enumerated type (an enumerated type is compatible with its
+compatible integer type, so `enum E *` and `unsigned *` may differ here). -/
+def CType.enumShape : CType → List (Option Nat)
+  | .enum e => [some e]
+  | .pointer q | .array q _ => QualType.enumShape q
+  | .atomic b _ _ => CType.enumShape b
+  | .function f => FunType.enumShape f
+  | _ => [none]
+  termination_by structural t => t
+
+def QualType.enumShape : QualType → List (Option Nat)
+  | .mk t _ _ => CType.enumShape t
+  termination_by structural q => q
+
+def FunType.enumShape : FunType → List (Option Nat)
+  | .mk r ps _ _ => QualType.enumShape r ++ paramsEnumShape ps
+  termination_by structural f => f
+
+def paramsEnumShape : List QualType → List (Option Nat)
+  | [] => []
+  | q :: qs => QualType.enumShape q ++ paramsEnumShape qs
+  termination_by structural qs => qs
+end
+
 /-- **A definition whose type may differ from its composite type**
 (decision 72, fn-ptr F3e): the semantics checks a call (C17 6.5.2.2p9)
 against the function's type as the frontend merges it over all its
@@ -7149,7 +7191,26 @@ goes wrong in the semantics. Refused as a conservative test: a
 prototyped definition whose parameter's declared type differs from the
 merged type's parameter in having a prototype at a nested function type
 (`protoShape`), and a definition with another declaration whose result
-holds a pointer to a function (the result as defined is not recorded). -/
+holds a pointer to a function (the result as defined is not recorded).
+Likewise for enumerated types (docs/design/ENUMS.md E3-ii): an enumerated
+type is compatible with its compatible integer type (C17 6.7.2.2p4), but
+two different enumerated types compatible with the same integer type are
+not compatible with each other, so `int g(enum E);` in a block
+that the definition `int g(unsigned x) { ... }` does not see (6.2.7p4:
+no composite) leaves the merged parameter `enum E` (the frontend's
+composite keeps the first declaration's leaf), and a call through
+`int (*)(enum F)` is defined in C and goes wrong in the semantics.
+Refused: a prototyped definition whose parameter's declared type differs
+from the merged type's in its enumerated types (`enumShape`), and a
+definition whose result holds an enumerated type (`CType.enumHeld`)
+with a block-scope declaration, or with internal linkage and another
+declaration: for external linkage a file-scope declaration before the
+definition is visible there and the frontend's merged result keeps its
+leaf, a composite type of the definition (6.2.7p3-p4), but for internal
+linkage the frontend composes the definition's visible type preferring
+the definition's own leaf (`static enum E h(void); static unsigned
+h(void)` is defined at `unsigned (void)`), which the merged type does not
+keep. -/
 def checkRedeclShape (f : FunctionDecl) : Result :=
   match f.body with
   | none => ok
@@ -7159,18 +7220,121 @@ def checkRedeclShape (f : FunctionDecl) : Result :=
       reject "slice.function" f.loc
         s!"a parameter of the function '{f.name}' is declared with a type whose nested function types differ in having a prototype from those of the function's composite type (C17 6.2.7p3): a call compatible with the type the function is defined with (6.5.2.2p9) may be incompatible with the composite of its other declarations, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, fn-ptr F3e)"
      else ok) ++
+    -- Where the prototypes differ (above) the lists do not align.
+    (if f.type.prototyped && !(b.params.toList.zip f.type.params).all (fun (pa, q) =>
+        QualType.protoShape pa.var.type != QualType.protoShape q ||
+        QualType.enumShape pa.var.type == QualType.enumShape q) then
+      reject "slice.function" f.loc
+        s!"a parameter of the function '{f.name}' is declared with a type whose enumerated types differ from those of the function's composite type (an enumerated type where the other has its compatible integer type, C17 6.7.2.2p4, or another enumerated type): a call compatible with the type the function is defined with (6.5.2.2p9) may be incompatible with the composite of its other declarations, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, docs/design/ENUMS.md E3-ii)"
+     else ok) ++
+    (if CType.enumHeld f.type.ret.ty &&
+        (f.declLocs.any (·.scope == .block) || f.linkage == .internal && f.declLocs.size > 1) then
+      reject "slice.function" f.loc
+        s!"the function '{f.name}' returns a type holding an enumerated type and has a declaration at block scope, or has internal linkage and a declaration besides its definition: the type it is defined with may differ from its composite type in an enumerated type (C17 6.2.7p4, 6.7.2.2p4), and a call compatible with the former (6.5.2.2p9) may be incompatible with the latter, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, docs/design/ENUMS.md E3-ii)"
+     else ok) ++
     (if CType.fnPtrHeld f.type.ret.ty && f.declLocs.size > 1 then
       reject "slice.function" f.loc
         s!"the function '{f.name}' returns a type holding a pointer to a function and has a declaration besides its definition: the type it is defined with may differ from its composite type in having a prototype at a nested function type (C17 6.2.7p3-p4), and a call compatible with the former (6.5.2.2p9) may be incompatible with the latter, which the semantics checks it against; refused as a conservative test for that possible mismatch (decision 72, fn-ptr F3e)"
      else ok)
+
+/-- **Two enumerated types compatible in C that the semantics does not
+relate** (decision 72, docs/design/ENUMS.md E3-ii): complete, of the same
+tag (or both without one) and the same constants with the same values,
+so compatible across units (C17 6.2.7p1), but of different compatible
+integer types or uses of a fixed underlying type (GCC's `packed`
+attribute or `-fshort-enums`; 6.7.2.2p4 leaves the choice to the
+implementation), which `C.enumMatch` asks to agree. -/
+def enumTwin (e e' : EnumInfo) : Bool :=
+  -- The compatible types first, so that the constants are compared only
+  -- for a candidate (`C.enumMatch` of two complete entries of one tag and
+  -- the same constants fails exactly here).
+  e.complete && e'.complete && e.tag == e'.tag &&
+    (e.compatible != e'.compatible || e.fixedUnderlying != e'.fixedUnderlying) &&
+    e.enumerators.size == e'.enumerators.size && e.enumerators.all (e'.enumerators.contains ·)
+
+/-- The first entry of a list with a twin (`enumTwin`) after it, each
+tail walked once. -/
+def firstEnumTwin? : List EnumInfo → Option EnumInfo
+  | [] => none
+  | e :: es => if es.any (enumTwin e) then some e else firstEnumTwin? es
+
+/-- **No enumerated twins in one unit** (`enumTwin`): a block-scope
+`enum __attribute__((packed)) E { V = 256 };` beside a file-scope
+`enum E { V = 256 };`. A call through a pointer type naming one, to a
+function another unit defines with the other's tag and constants, is
+defined in C (6.2.7p1, 6.5.2.2p9), but no type the semantics' call rules
+compare is compatible with both (`C.ExtDefOK`, `C.Linked.CompatTy`); the
+semantics' `va_arg` likewise (`C.VaArgOK`). Refused, every pair of the
+table whether or not the unit uses them; `Driver.CLinkCheck` refuses
+twins across units. -/
+def checkEnumTwins (p : Program) : Result :=
+  match firstEnumTwin? p.enums.toList with
+  | some e =>
+    { rejections := #[{ id := "slice.type", message :=
+      s!"the unit has two complete enumerated types{(e.tag.map (s!" 'enum " ++ · ++ "'")).getD " without a tag"} of the same tag and constants with different compatible integer types (GCC's packed attribute or -fshort-enums): they are compatible in C17 across units (6.2.7p1), but the semantics compares enumerated types by their compatible integer types too, so a call or va_arg through one of a function or argument of the other would be undefined there where C defines it; refused as a conservative test (decision 72, docs/design/ENUMS.md E3-ii)" }] }
+  | none => ok
+
+/-- The refusal of a site of `checkEnumFnSites`. -/
+def enumFnReject (es : Array EnumInfo) (h : TwinHit) : Result :=
+  reject "slice.type" h.loc
+      s!"{h.what} has type '{QualType.show es h.type}', whose function type names an enumerated type: the environment's definition of a function is read in one unit's tables, and another translation unit's enumerated type (GCC's packed attribute, -fshort-enums, a forward declaration) may be compatible with types the semantics does not relate (C17 6.2.7p1, 6.7.2.2p4), so a call through a pointer of this type may be defined in C17 where the semantics leaves it undefined; refused as a conservative test until the environment's definition has tables of its own (decision 72; docs/design/ENUMS.md E3-ii; docs/C-SEMANTICS.md, the home of an external definition)"
+
+/-- **No function type naming an enumerated type at a site of the twin
+refusal** (decision 72, docs/design/ENUMS.md E3-ii; `twinHits` with
+every enumerated entry picked): `int (*)(enum E *)`, `void (*)(enum E)`,
+as an expression's, object's, parameter's or result's type, but not a
+direct call's callee (`calleeDirect`), whose type is its declaration's.
+The environment's definition of a function is read in one home unit's
+tables (`C.ExtDefOK`), but another translation unit's enumerated type
+can be compatible with types no table relates: GCC's `packed` `enum E {
+V = 256 }`, of compatible type `unsigned short`, with this unit's
+ordinary `enum E` and with `unsigned short` (C17 6.2.7p1, 6.7.2.2p4),
+or a GNU forward-declared `enum E` with two of this unit's of that tag.
+A call through a pointer converted between such function types, of a
+function the environment defines, is defined in C (6.3.2.3p8, 6.5.2.2p9)
+and undefined in the semantics when no type of the home is compatible
+with every call (`C.ExtDefAgrees`). A pointer may hold the environment's
+function whatever this unit declares, so each such site is refused, a
+call of one of the units' definitions through it too (an over-refusal,
+until the environment's definition has tables of its own). The calls of
+a declared function the environment defines with an enumerated type in
+its signature are `Driver.CLinkCheck.enumOutOK`'s (`enumOutDecls`). -/
+def checkEnumFnSites (p : Program) (used : String → Bool) : Result :=
+  if p.enums.isEmpty then ok else
+  (twinHits (fun _ => false) (fun _ => true) p used).foldl (fun acc h => acc ++ enumFnReject p.enums h) ok
+
+/-- The declarations of a unit that `Driver.CLinkCheck.enumOutOK`
+refuses when no unit of the link defines them (decision 72,
+docs/design/ENUMS.md E3-ii): each function the unit declares without
+defining it (no body, no definition), and uses (`used`), whose type
+holds an enumerated type (`CType.enumHeld`): `enum E get(void);`,
+`int f(enum E *);`. If the environment defines it, a call through
+another type, `(int (*)(unsigned short *))f`, or through a pointer
+the environment gives, `int (*gp)(unsigned short *)`, may be defined
+in C (another translation unit's `packed` `enum E` is compatible with
+both, C17 6.2.7p1) where no type of the home of its definition is
+(`C.ExtDefOK` compares each declaration). Also, in a unit with an
+enumerated type, each such function with a declaration at block scope,
+whatever its merged type: a block-scope `enum E get(void);` that
+does not see a hidden file-scope `unsigned get(void);` gives its calls
+its own type, holding `enum E`, while the merged type the frontend keeps
+is `unsigned get(void)` (C17 6.2.2p4, 6.2.7p4; a direct call's callee is
+not a site of `checkEnumFnSites`), as `checkRedeclShape`'s result rule
+refuses for a definition. Per unit; the link decides which are the
+environment's. -/
+def enumOutDecls (p : Program) (used : String → Bool) : List FunctionDecl :=
+  p.functions.toList.filter fun f =>
+    f.body.isNone && f.definition == .none && used f.symbol &&
+      (CType.enumHeld (.function f.type) || (!p.enums.isEmpty && f.declLocs.any (·.scope == .block)))
 
 /-- **The decision-72 refusals** of a unit (`checkD72` in `check`): those
 of the function definitions' bodies (`d72Stmt`), and of the address
 constants of the static initialisers of the objects the unit defines, or
 declares and uses (`d72Expr`: `unsigned char *q = &g.b[0];` at file
 scope), the refusal of a definition whose type may differ from its
-composite type (`checkRedeclShape`), and the twin refusal (`checkTwins`,
-`slice.fnptr-twin`). -/
+composite type (`checkRedeclShape`), the twin refusal (`checkTwins`,
+`slice.fnptr-twin`), the enumerated twins' (`checkEnumTwins`) and the
+refusal of function types naming enumerated types (`checkEnumFnSites`). -/
 def checkD72 (p : Program) (used : String → Bool) : Result :=
   p.globals.toList.foldl (fun acc g =>
     if g.status != .declaration || used g.symbol then
@@ -7183,7 +7347,7 @@ def checkD72 (p : Program) (used : String → Bool) : Result :=
     | some b => acc ++ d72Stmt p.composites p.enums (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok ++
   p.functions.toList.foldl (fun acc f => acc ++ checkRedeclShape f) ok ++
-  checkTwins p used
+  checkTwins p used ++ checkEnumTwins p ++ checkEnumFnSites p used
 
 /-- **No incomplete entry with members**: in the table the frontend saves
 after elaboration, an entry left incomplete (a structure or union
@@ -7487,12 +7651,13 @@ reading's `reg_save_area` fixed (`VaArgRead`); admitting such lists is a
 completeness limit not yet lifted. `Stmt.vaEsc`
 restricts the references to the named object, not its writes: a list of
 the function's own that never escapes, and into which `va_copy` copies
-only such lists, is written only by that function (its declaration's
-initialiser, if any, which needs no escaping reference, its `va_start`,
-its `va_copy` and its `va_arg`), with bytes only that function wrote,
-and no other function reaches its storage. A `va_start` or `va_copy`
-elsewhere is matched by a `va_end` in its own function (C17 7.16.1.2p2,
-7.16.1.3p2). A completeness limit. -/
+only such lists, is written only by that function, and its usable
+cursor only by its `va_start`, its `va_copy` and its `va_arg` (its
+declaration otherwise zeroes it or leaves it indeterminate; an
+initialiser is refused, `vaListInitMsg`), with bytes only that function
+wrote, and no other function reaches its storage. A `va_start` or
+`va_copy` elsewhere is matched by a `va_end` in its own function (C17
+7.16.1.2p2, 7.16.1.3p2). A completeness limit. -/
 def vaArgListMsg : String :=
   "a va_arg whose operand is not an automatic va_list object of the function, named directly, used only as an operand of va_start, va_end, va_copy and va_arg, and copied by va_copy only from such objects, is outside the slice (another function could write the list; a completeness limit)"
 
@@ -7790,15 +7955,41 @@ def vaTainted (cs : Array Composite) (xs : List String) (s : Stmt) : List String
     xs.filter (fun x => t.contains x || t.any (fun y => Stmt.vaCopyInto cs x y s)))
     (xs.filter (fun x => Stmt.vaEsc cs x s))
 
+/-- The type is a `va_list` (`__builtin_va_list`): an array of one
+built-in `va_list` structure (`C.isVaListParam`, psABI §3.5.7), with any
+qualifiers on the array or its element; an array of another length is
+not one (`Expr.vaObj?` never names it). -/
+def vaListTy (cs : Array Composite) : QualType → Bool
+  | .mk (.array el (.fixed 1)) _ _ => C.isVaListParam cs (.pointer el)
+  | _ => false
+
+/-- `Slice.checkVaUses`'s message for an automatic `va_list` object
+declared with an initialiser (code `slice.va-list-init`). C17 allows an
+ordinary initialiser of a `va_list` object (6.7.9), but a list is fit
+for `va_arg` only once `va_start` or `va_copy` initialised it
+(7.16.1.1p2: `va_arg` on any other is undefined). The semantics reads a
+list by its bytes (`VaListGet`) and reads a slot in an area the units do
+not own without a record (`VaEnvArea`), so an initialiser can write a
+list whose `reg_save_area` or `overflow_arg_area` names storage the
+environment owns (`va_list ap = {{0, 48, 0, argv[0]}};`), on which a
+`va_arg` whose selected load succeeds is defined where C17 makes it
+undefined (decision 72). The slice refuses every such initialiser, of a
+list `va_arg` reads or not: a blanket policy, simpler than tracking
+where the list goes. -/
+def vaListInitMsg : String :=
+  "an automatic va_list object with an initialiser is outside the slice (an initialiser can write a list the semantics' va_arg accepts, though only va_start and va_copy make a list fit for va_arg, C17 7.16.1.1p2; decision 72)"
+
 /-- The restriction on `va_start`, `va_end` and `va_copy`, and the checks
-of `va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); and,
-at its declaration, each automatic `va_list` object that `va_arg` reads
+of `va_arg` (`vaArgAt`), over a definition's body (`checkVaFull`); at
+its declaration, each automatic `va_list` object that `va_arg` reads
 and that another function may have written: one that escapes
 (`Stmt.vaEsc`) or that a `va_copy` copies such a one into
-(`vaTainted`, `vaArgListMsg`). -/
+(`vaTainted`, `vaArgListMsg`); and each automatic `va_list` object
+declared with an initialiser (`stmtInits`, `vaListInitMsg`). -/
 def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
   match f.body with
   | some b =>
+      let inits := stmtInits b.body
       let tainted := vaTainted p.composites
         ((b.locals.toList.filter (fun v => vaListObjTy p.composites v.type)).map (·.name)) b.body
       Stmt.foldFull (checkVaFull p.composites) b.body ++
@@ -7806,6 +7997,10 @@ def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
         if vaListObjTy p.composites v.type && Stmt.vaArgReads p.composites v.name b.body &&
             tainted.contains v.name then
           acc ++ reject "slice.va-arg-list" v.loc vaArgListMsg
+        else acc) ok ++
+      b.locals.toList.foldl (fun acc v =>
+        if vaListTy p.composites v.type && inits.contains v.name then
+          acc ++ reject "slice.va-list-init" v.loc vaListInitMsg
         else acc) ok
   | none => ok
 

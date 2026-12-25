@@ -847,7 +847,11 @@ hook with trailing arguments, is among the programs the test runs. `vsum.c`, whi
 demo until varargs-defs PR 2 admitted `va_arg`, and is among them too,
 as is `vcopy.c`, which copies its list by `va_copy`, the demo until
 varargs-defs PR 3 admitted `va_copy`; `vpoints.c`, which reads pointers
-to a structure by `va_arg`, is the demo now. The test's strict syntax check
+to a structure by `va_arg`, is the demo now. `lights.c`, a parameter of
+an enumerated type, was the `enums-abi` demo until docs/design/ENUMS.md
+E3-ii admitted enumerated parameters, and is among them too; `levels.c`,
+a named enumerated parameter of a variadic definition, is the demo now.
+The test's strict syntax check
 (`-std=c17 -pedantic-errors`) leaves out the demos whose construct is a
 GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
 `fact128.c`, `defaults.c`, `wrap.c`, `packet.c`); `bufsize.c` and
@@ -967,6 +971,38 @@ and so does one whose defines were redacted for publication, a host path
 in one, or that does not record that they were not: only a result with
 `defs_redacted` false shows one, so an older results file, without the
 field, shows none).
+A row of several units shows its theorem only for a result of no
+workload, of the row's record and kind, whose recorded build is exactly
+the one its program module records: its sources the module's units in
+link order (`repo/P` the build's `{"repo": P}`, `cache/R/P` its
+`{"record": R, "path": P}`) with the module's source digests
+(`unit_sha256`), its include directories and defines (the build's and
+the result's, not redacted) those of the units' commands, its `inputs`
+the module's `Input` lines with their digests (`input_sha256`, which
+`collect.py` records for each of a row's `inputs`, sampled as the unit
+digests are, `null` for one missing or changed), its unit list its sources', its driver the row's
+`repo_srcs` (and its `driver_calls`, recorded), no `FLAGS_STR`,
+libraries, generation step, standard input or redacted argument, and its
+run the row's (link, run, arguments and unset variables). The module
+itself must be the row's as programs.toml gives it now
+(`theoremrows.units_recipe`: its units, include directories, defines
+and inputs), or no result attaches to it. A row of a fetched record's
+files also needs a results file whose `bench/fetch.sh` check passed
+before and after the builds (`inputs_checked`) against the
+`tests/MANIFEST` of the checkout generating the page
+(`inputs.manifest_sha256`): the verifier's success and the same
+manifest, which pins the record's files, headers as well as units, as
+far as `bench/fetch.sh --verify-only` checks them; the module records the pin it was written against (its
+`Record: PIN  NAME` line, `theoremrows.record_pin`: the record's
+manifest lines that fix its files), and must have that checkout's pin
+of the record, or no result attaches to it. A row with a standard input attaches to no result (its bytes
+are not compared). A result that differs in any of these, or does not
+record one (an older results file, without `input_sha256`), shows none;
+the one-unit rule above never matches such a row. The digests are those
+collect.py samples (each input's also after the runs), so this is not a
+proof that the runner compiled the module's units: as for a row of one
+unit, a header reached by another route on the runner (another file
+first on the search path, a link retargeted) is not seen.
 The digest is the source's before the program's first build, and is
 recorded only if the source has it again immediately before and after
 every compiler invocation (each compile, each repetition of one, and
@@ -1226,7 +1262,10 @@ source spelled with a `..` component is refused, since the kernel applies
 it after the links before it; each verdict is one line, a line break in
 a path written `\uXXXX`, and lean-cc's output goes to stderr).
 Each row's program is one unit of
-this repository, its module committed, or several units (below); a program built from a bench
+this repository, its module committed, or several units (below); a row
+of one unit whose programs.toml row declares one or more `inputs` is
+that row's FAIL
+(its module would record no digest of them); a program built from a bench
 workload has defines only (`-DNAME`, `-DNAME=VALUE`, `-UNAME`, joined
 to the operand: no level, no dialect) and no include directories,
 `FLAGS_STR` or libraries, the one rule the replay and the
@@ -1278,7 +1317,13 @@ a symbolic link inside this repository. A file a unit's
 (`source.lookups`, #1482) is held to the same rule; an absent lookup is
 accepted, the record keeping it, and a record without a well-formed
 lookup list (each entry canonical, sorted by its JSON text, each once:
-docs/LVCC-COMPILE.md, *The record*, `source`) is refused. When the bench cache contains
+docs/LVCC-COMPILE.md, *The record*, `source`) is refused. A file of this
+repository that a unit reads, or a lookup finds, must also be one of
+the row's units or of its `inputs` (the same file, after links): an
+undeclared header fails the row, since no digest would show it changed
+in a build the page compares. Each input must itself be a regular file
+resolving into this repository and to no fetched record's file, checked
+before it is hashed. When the bench cache contains
 the checkout, the innermost of the two decides whether a file is the
 repository's, as in `collect.py`. The compiles, the search-list probe
 and `bench/fetch.sh` each get an environment built from nothing
@@ -1295,17 +1340,21 @@ listed. A row of several units the rule refuses is that row's FAIL, the
 other rows still checked; a record `tests/MANIFEST` does not name, or a
 cache entry for it that is not a real directory, is a FAIL, not a
 missing record's SKIP. The module records each unit's
-command, source digest and document digest, and lists the system headers
-of every unit's record once; its check fails, before any SKIP, if it is
-not the row's module (its units in order, their commands and sources,
-its namespace) or a unit of this repository is not the source it
-records; a record not in the bench cache is a SKIP (under `--gate`, a
+command, source digest and document digest, lists the system headers
+of every unit's record once, and has an `Input: SHA  repo/PATH` line for
+each of the row's `inputs`, in order, and, for a fetched record's row, a
+`Record: PIN  NAME` line, the record's pin in `tests/MANIFEST`; every
+unit's source and every input are hashed before and after each unit's
+compile, a change refused; its check fails, before any SKIP, if it is
+not the row's module (its units in order, their commands, sources and
+inputs, its namespace) or a unit or input of this repository is not the
+file it records; a record not in the bench cache is a SKIP (under `--gate`, a
 FAIL as a missing prerequisite), and a record that does not verify, or
 whose sources are not the ones the module records, a FAIL. Whether such
-a module, which reproduces a fetched record's text, is committed, and the
-page's attachment of its theorem to a result (`generate.py`'s
-`theorem_of` shows none for a result of several units), are for later
-PRs (section 3.6's replay). The area
+a module, which reproduces a fetched record's text, is committed is for
+later PRs (section 3.6's replay; #1555 commits nauty's); the page
+attaches its theorem to a result by the rule above (`theorem_of_units`,
+#1534). The area
 also checks that each statement is a definition of a proposition in the
 row's `file` whose value is, as written, the generic statement of its
 place applied to the row's unit (or its units, above), its world and a fact, the same for both

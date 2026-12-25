@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.SimStmtExpr
 
 /-!
@@ -115,6 +116,18 @@ theorem initTy_notComp {es : Array EnumInfo} {fl : Bool} {q : QualType} (h : ini
       change t = _ at hc; subst hc
       simp [VerifiedCC.Frontend.Slice.QualType.flt?] at h
 
+/-- A subobject type the typing initialises (`initTy`) is not atomic. -/
+theorem notAtomic_of_initTy {es : Array EnumInfo} {fl : Bool} {q : QualType} (h : initTy es fl q = true) : q.ty.isAtomic = false := by
+  cases fl
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
+    exact notAtomic_of_sliceAt (vo := true) hτ
+  · simp only [initTy, Bool.or_eq_true] at h
+    rcases h with h | h
+    · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp h
+      exact notAtomic_of_sliceAt (vo := true) hτ
+    · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp h
+      exact notAtomic_of_flt hk
+
 /-- **An initialiser**: C starts its full expression, of the first
 remaining step. -/
 theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) {n : Nat}
@@ -122,7 +135,7 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off sty t al code v n₁ co addr n₂ sts n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty))
-    (ht : styOf? X.E.P.enums X.E.T sty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums sty.ty = some al)
+    (ht : styOf? X.E.P.enums X.E.T sty.ty.nonAtomic fl = some t) (hal : C.alignOf X.E.T X.E.P.enums sty.ty = some al)
     (hl : LowRAt X.E fl ex n₀ code (some ⟨t, v⟩) n₁) (ho : OffR (.slot s) off n₁ co addr n₂)
     (his : LowIsAt fl X s ty rest n₂ sts n₃) (hk : LowKAt fl X k L B)
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :: sts).flatMap flatS ++ L, B))
@@ -154,6 +167,9 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
       first
         | exact sliceV_isSome_of_sliceAt (vo := vo) h₂
         | (simp only [initTy, Bool.or_eq_true] at h₂ ⊢; exact h₂.imp_left (sliceV_isSome_of_sliceAt (vo := vo)))
+  -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation,
+  -- which the typing refuses: `initTy`)
+  rw [nonAtomic_eq (notAtomic_of_initTy hsl)] at ht
   refine start_stay F hS hcall IH (.initStore hsub'
     (fun c hc => absurd hc (initTy_notComp hsl c))) hA hX hV
     (by rw [h1, h2]; simpa using StartAt.init hb hsub ht hal hl ho his hk hsl) hm hi hstk hd ?_ hinv hlr h

@@ -602,15 +602,6 @@ code = "slice.call"
 match = "\\ba call without a prototype through a pointer to a function type that passes \\d+ arguments, more than\\b"
 unblocker = "unclassified"
 
-# A call without a prototype through a pointer to a function with an
-# argument whose type holds an enumerated type (Slice.checkUnprotoCall's
-# enum message, Slice.unprotoPtrArg): enums-abi's until
-# docs/design/ENUMS.md E3-ii, ahead of fn-ptr's rule below.
-[[rule]]
-code = "slice.call"
-match = "\\bwhich holds an enumerated type, is outside the slice until docs/design/ENUMS\\.md E3-ii\\b"
-unblocker = "enums-abi"
-
 # A call without a prototype through a pointer to a function type
 # (Slice.unprotoIndirectMsg): since fn-ptr F3e in the slice with pointers
 # to object types or to void as arguments (Quake's net_main.c,
@@ -943,6 +934,16 @@ unblocker = "varargs-defs"
 # (Slice.checkVaTag's slice.va-list-entry), the same varargs item's.
 [[rule]]
 code = "slice.va-list-entry"
+unblocker = "varargs-defs"
+
+# An automatic va_list object declared with an initialiser
+# (Slice.vaListInitMsg's slice.va-list-init): an ordinary initialiser can
+# write a list the semantics' va_arg accepts though no va_start or
+# va_copy made it fit for va_arg (C17 7.16.1.1p2; decision 72); the same
+# varargs item's, liftable once the environment's areas are tied to lists
+# the environment passed in.
+[[rule]]
+code = "slice.va-list-init"
 unblocker = "varargs-defs"
 
 # A definition outside the ABI relation's domain (Slice.checkCovered,

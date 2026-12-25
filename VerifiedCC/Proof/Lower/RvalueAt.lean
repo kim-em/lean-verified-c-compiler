@@ -526,17 +526,89 @@ theorem sigOf?_okAt {es : Array EnumInfo} {f : FunType} {fl vo : Bool} (h : Type
   have hs : ∀ q : QualType, Typed.sigTyOk es q vo = true → ∃ t, sigStyOf? es Target.x86_64_linux q.ty fl = some t :=
     fun q hq => by
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (sigTyOk_sliceAt hq)
-      exact ⟨_, sigStyOf?_of_styOf? (styOf?_sliceAtFl hτ) (Typed.sigTyOk_not_enum hq)⟩
+      exact ⟨_, sigStyOf?_of_styOf? (styOf?_sliceAtFl hτ)⟩
   have hf : ∀ q : QualType, (Slice.QualType.flt? q).isSome = true →
       ∃ t, sigStyOf? es Target.x86_64_linux q.ty true = some t := fun q hq => by
     obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hq
-    exact ⟨_, sigStyOf?_of_styOf? (flt_sty (es := es) hk).1 (by rw [flt?_ty hk]; nofun)⟩
+    exact ⟨_, sigStyOf?_of_styOf? (flt_sty (es := es) hk).1⟩
   cases fl <;> simp only [Typed.funTypeOk, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
   · obtain ⟨⟨-, hps⟩, hret⟩ := h
     exact sigOf?_of (fun q hq => hs q (hps q hq)) (hret.imp_left (hs _))
   · obtain ⟨⟨-, hps⟩, hret⟩ := h
     -- `||` nests to the left.
     exact sigOf?_of (fun q hq => (hps q hq).elim (hs q) (hf q)) (hret.imp_left (Or.elim · (hs _) (hf _)))
+
+/-- A function type of the typing has no result returned in memory: its
+result is a slice type, floating or `void`, not a structure or union. -/
+theorem funTypeOk_notMem {es : Array EnumInfo} {f : FunType} {fl vo : Bool} {T : Target}
+    {cs : Array Composite} {es' : Array EnumInfo} (h : Typed.funTypeOk es f fl vo = true) :
+    C.retInMem T cs es' f.ret.ty = false := by
+  cases hm : C.retInMem T cs es' f.ret.ty
+  · rfl
+  exfalso
+  obtain ⟨k, hk⟩ := retInMem_comp' hm
+  have hs : Typed.sigTyOk es f.ret vo = false := by
+    cases hq : Typed.sigTyOk es f.ret vo
+    · rfl
+    · have := sigTyOk_sliceAt hq; rw [sliceAt_comp hk] at this; cases this
+  have hf := flt?_comp hk
+  have hv : Slice.isVoidTy f.ret = false := by
+    revert hk; generalize f.ret = q; obtain ⟨t, qs, w⟩ := q
+    intro hk; simp only [QualType.ty] at hk; subst hk; rfl
+  cases fl <;> simp [Typed.funTypeOk, hs, hf, hv] at h
+
+/-- A typed call's result is not returned in memory. -/
+theorem typed_call_notMem {Y : Typed.Ctx} {fn args fty gen ty c l} {fl vo : Bool} {T : Target}
+    {cs : Array Composite} {es' : Array EnumInfo}
+    (h : Typed.expr Y (.mk (.call fn args fty gen) ty c l) fl false vo = true) :
+    C.retInMem T cs es' fty.ret.ty = false := by
+  have hft : Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty args) fl vo = true := by
+    cases fl <;> simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node',
+      Bool.and_eq_true, and_assoc] at h <;> exact h.2.1
+  simpa using funTypeOk_notMem (T := T) (cs := cs) (es' := es') hft
+
+/-- Nor is that of a call a typed structure assignment's right operand. -/
+theorem typed_assignCall_notMem {Y : Typed.Ctx} {lv fn args fty gen rty c' l' ty c l} {fl vo : Bool} {T : Target}
+    {cs : Array Composite} {es' : Array EnumInfo}
+    (h : Typed.expr Y (.mk (.assign lv (.mk (.call fn args fty gen) rty c' l')) ty c l) fl false vo = true) :
+    C.retInMem T cs es' fty.ret.ty = false := by
+  cases fl
+  · simp only [Typed.expr, Typed.node', Typed.aggAssignOk, Bool.and_eq_true, Bool.or_false, and_assoc] at h
+    simpa using funTypeOk_notMem (T := T) (cs := cs) (es' := es') h.2.2.2.1
+  · simp only [Typed.expr] at h
+    split at h
+    · simp only [Typed.nodeF, Bool.and_eq_true, and_assoc] at h
+      exact typed_call_notMem h.2.2.1
+    · simp only [Typed.node', Typed.aggAssignOk, Bool.and_eq_true, Bool.or_false, and_assoc] at h
+      exact typed_call_notMem h.2.2.1
+
+/-- A typed expression is no `MemStmt`. -/
+theorem typed_memStmt? {X : ECtx} {Y : Typed.Ctx} {e : Ast.Expr} {fl vo : Bool}
+    (h : Typed.expr Y e fl false vo = true) : memStmt? X e = none := by
+  unfold memStmt?
+  split
+  · rw [typed_call_notMem h]; rfl
+  · split
+    · rw [typed_assignCall_notMem h]; rfl
+    · rfl
+  · rfl
+
+/-- A `MemStmt` is no statement expression. -/
+theorem memStmt?_view {X : ECtx} {e : Ast.Expr} {ms} (h : memStmt? X e = some ms) :
+    Frontend.Stmt.voidStmtExpr? (.expr e) = none := by
+  unfold memStmt? at h
+  split at h <;> first | rfl | cases h
+
+/-- A typed expression statement is no `MemStmt`. -/
+theorem typed_stmt_memStmt? {X : ECtx} {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
+    (h : Typed.stmt Y ret (.expr e) fl false vo = true) : memStmt? X e = none := by
+  cases hm : memStmt? X e with
+  | none => rfl
+  | some ms =>
+    rw [Typed.stmt] at h
+    split at h
+    · next hv => rw [memStmt?_view hm] at hv; cases hv
+    · rw [typed_memStmt? h] at hm; cases hm
 
 theorem succ_sigOf {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {f : FunType} (h : Typed.funTypeOk es f fl vo = true) :
     Succ (sigOf es T f fl) (fun sig => f.params.mapM (fun q => styOf? es Target.x86_64_linux q.ty fl) = some sig.params) := by
@@ -601,7 +673,7 @@ theorem list_cons (hc : Compat X Y) {e es q qs}
     (h : Typed.argList Y (e :: es) (q :: qs) fl false vo = true) : Succ (rvalueList X (e :: es) fl) (ArgsOk Y.P.enums fl (q :: qs)) := by
   cases fl
   · simp only [Typed.argList, Bool.and_eq_true, and_assoc, beq_iff_eq] at h
-    obtain ⟨-, he, hq, hs, hl⟩ := h
+    obtain ⟨he, hq, hs, hl⟩ := h
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
     rw [rvalueList]
     exact Succ.bindValAt (ih_of hc ih he) (by rw [← tyOf_eq]; exact hq.trans hτ) fun v hv =>
@@ -609,7 +681,7 @@ theorem list_cons (hc : Compat X Y) {e es q qs}
         unfold ArgsOk at hvs ⊢
         simp [List.mapM_cons, styOf?_sliceAtFl hτ, hvs, hv])
   · simp only [Typed.argList, Typed.sameVal, Bool.and_eq_true, Bool.or_eq_true, and_assoc, beq_iff_eq] at h
-    obtain ⟨-, he, hqs, hqf, hq, hl⟩ := h
+    obtain ⟨he, hqs, hqf, hq, hl⟩ := h
     rw [rvalueList]
     rcases hq with hs | hf
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
@@ -827,6 +899,7 @@ theorem node_ok (hc : Compat X Y) : ∀ (ty : QualType) (n : ExprNode) (fl : Boo
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.intPtrAddAssign ..), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
+  -- atom: generalised by A5-4 (the atomic value nodes' lowering succeeds)
   | _, (.atomicLoad ..), fl, h => by
       rcases h with h | ⟨-, h⟩ <;> simp +decide [Typed.node', Typed.nodeF] at h
   | _, (.atomicStore ..), fl, h => by

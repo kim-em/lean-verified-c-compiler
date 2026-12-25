@@ -221,6 +221,19 @@ theorem shk_update_after {S Y : Mem} {b : BlockId} {blk' : Block} (h : ShapeKeep
   · obtain ⟨y, hy, ha, hk⟩ := h.2 b₀ x hlt hx
     exact ⟨y, by rw [update_ne _ _ e]; exact hy, ha, hk⟩
 
+/-- An update of a block at or above `S.next` (one allocated since `S`):
+`S`'s blocks keep their shape. -/
+theorem shk_update_fresh {S Y : Mem} {b : BlockId} {blk' : Block} (h : ShapeKeep S Y) (hb : S.next ≤ b) :
+    ShapeKeep S (Y.update b blk') :=
+  shk_update_after h fun _ hlt _ => absurd hb (Nat.not_le.2 hlt)
+
+theorem ShapeKeep.next_le {m m' : Mem} (h : ShapeKeep m m') : m.next ≤ m'.next := h.1
+
+theorem shk_alloc_snd {m m' : Mem} {n al ty kind owner rl b} (h : m.alloc n al ty kind owner rl = (m', b)) :
+    b = m.next := by
+  have : (m.alloc n al ty kind owner rl).2 = m.next := rfl
+  rw [h] at this; exact this
+
 theorem shk_free_after {S Y : Mem} {b : BlockId} {blk : Block} (h : ShapeKeep S Y)
     (hs : ∀ x, b < S.next → S.blocks b = some x → blk.align = x.align ∧ blk.kind = x.kind) :
     ShapeKeep S (Y.free b blk) :=
@@ -373,15 +386,15 @@ theorem shk_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : ShapeKeep m 
   induction h <;> shk_sat <;> shk_close
 
 theorem shk_aLoad {o} {m m' : Mem} {c al p b off v} (h : Mem.ALoad o m c al p b off m' v) : ShapeKeep m m' :=
-  shk_load h
+  shk_loadV h
 theorem shk_aStore {o} {m m' : Mem} {c al p v b off} (h : Mem.AStore o m c al p v b off m') : ShapeKeep m m' :=
   shk_store h
 theorem shk_aRmw₁ {o} {m m₁ m₂ m₃ : Mem} {c al p b off x z} (h : Mem.ARmw o m c al p b off m₁ x m₂ z m₃) :
-    ShapeKeep m m₁ := shk_load h.1
+    ShapeKeep m m₁ := shk_loadV h.1
 theorem shk_aRmw₂ {o} {m m₁ m₂ m₃ : Mem} {c al p b off x z} (h : Mem.ARmw o m c al p b off m₁ x m₂ z m₃) :
     ShapeKeep m₂ m₃ := shk_store h.2
 theorem shk_aCasFail {o} {m m' : Mem} {c al p b off v} (h : Mem.ACasFail o m c al p b off m' v) : ShapeKeep m m' :=
-  shk_load h
+  shk_loadV h
 theorem shk_casWriteBack {m m' : Mem} {b off size eb eoff} (h : Mem.CasWriteBack m b off size eb eoff m') :
     ShapeKeep m m' := by
   obtain ⟨_, _, _, _, _, rfl⟩ := h; shk_close

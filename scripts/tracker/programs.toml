@@ -54,7 +54,12 @@
 #   unset_env  environment variables removed for that run
 #   inputs   files in this repository that run reads or its driver
 #            includes as data (other than stdin), linked on the program
-#            page (docs/TRACKER.md, What the runtimes measure)
+#            page (docs/TRACKER.md, What the runtimes measure), and, for
+#            a theorem's row of several units, every other file of this
+#            repository a unit includes or finds by a lookup; their
+#            digests are recorded in order (input_sha256, null for one
+#            missing or changed while sampled), and a theorem's row of
+#            several units lists them (theorem-ast.py's Input lines)
 #   gen_inputs  the record's files the generation step reads (relative to
 #            root), linked on the program page
 #   gen_repo_inputs  this repository's files the generation step reads,
@@ -282,11 +287,12 @@ record = "nauty"
 root = "nauty/unpacked/nauty2_9_3"
 # nauty's units of nauty-dreadnaut-dense-w64's build that densenauty
 # reaches or links (WORDSIZE 64, no MAXN), but naurng.c (its licence is
-# unverified: tests/MANIFEST), whose functions our lvccrng.c provides, then
-# our driver canon16.c, which compares the two graphs' canonical forms: the
+# unverified: tests/MANIFEST), for which our rngstub.c stands in (its one
+# function these units refer to, ran_nextran, aborts: no run reaches it),
+# then our driver canon16.c, which compares the two graphs' canonical forms: the
 # subject of nauty's sample theorems (TrackerTheorems/NautyCanon/Spec.lean).
 srcs = ["nauty.c", "nautil.c", "naugraph.c", "schreier.c"]
-repo_srcs = ["scripts/tracker/packages/nauty/lvccrng.c", "scripts/tracker/packages/nauty/canon16.c"]
+repo_srcs = ["scripts/tracker/packages/nauty/rngstub.c", "scripts/tracker/packages/nauty/canon16.c"]
 repo_incs = ["scripts/tracker/packages/nauty"]
 inputs = ["scripts/tracker/packages/nauty/canon16.h"]
 incs = ["."]
@@ -301,12 +307,12 @@ title = "nauty 2.9.3 dense canonical labelling of a graph read from stdin"
 kind = "software"
 record = "nauty"
 root = "nauty/unpacked/nauty2_9_3"
-# nauty-canon16's nauty units and lvccrng.c, then our driver canonio.c, which reads one
+# nauty-canon16's nauty units and rngstub.c, then our driver canonio.c, which reads one
 # graph from stdin and writes its canonical labelling and canonical graph:
 # the subject of nauty's general theorem
 # (TrackerTheorems/NautyCanonIO/Canon.lean). The run reads the rook's graph.
 srcs = ["nauty.c", "nautil.c", "naugraph.c", "schreier.c"]
-repo_srcs = ["scripts/tracker/packages/nauty/lvccrng.c", "scripts/tracker/packages/nauty/canonio.c"]
+repo_srcs = ["scripts/tracker/packages/nauty/rngstub.c", "scripts/tracker/packages/nauty/canonio.c"]
 incs = ["."]
 defs = ["-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
 link = true
@@ -945,6 +951,16 @@ kind = "classic"
 record = "repo"
 root = "scripts/tracker/classics"
 srcs = ["lights.c"]
+link = true
+run = true
+
+[[program]]
+name = "levels"
+title = "A tally at a severity level (a variadic function with an enumerated parameter)"
+kind = "classic"
+record = "repo"
+root = "scripts/tracker/classics"
+srcs = ["levels.c"]
 link = true
 run = true
 witness = "enums-abi"

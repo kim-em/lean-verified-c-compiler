@@ -13,8 +13,10 @@ The tracker's `nauty-canon16` (docs/TRACKER.md, *Packages*) runs on its units'
 target, x86-64 Linux. Its units, in link order (`theoremrows.units_recipe`):
 - nauty 2.9.3's `nauty.c`, `nautil.c`, `naugraph.c` and `schreier.c`
   (`nauty`, `nautil`, `naugraph`, `schreier`);
-- our `scripts/tracker/packages/nauty/lvccrng.c` (`lvccrng`), the random numbers
-  `schreier.c` draws, in place of nauty's `naurng.c`;
+- our `scripts/tracker/packages/nauty/rngstub.c` (`rngstub`), in place of nauty's
+  `naurng.c`: its one function these units refer to, `ran_nextran` (the random
+  numbers `schreier.c` draws), aborts, so the theorem covers nauty with the
+  random-number generator unreachable;
 - our driver `scripts/tracker/packages/nauty/canon16.c` (`canon16`).
 
 All are built with `-DWORDSIZE=64 -DHAVE_HWLZCNT=0 -DHAVE_HWPOPCNT=0` and no
@@ -39,8 +41,8 @@ canonical graph nauty returns is its input relabelled by the labelling it return
 so non-isomorphic graphs get different canonical graphs.
 
 The world is `world` (`TrackerTheorems/NautyCanon/World.lean`): `putchar` and
-`malloc`, no `stdin`, `stdout` modelled, started at `main` with no store to the
-program's objects before it.
+`malloc`, no `stdin`, `stdout` modelled, started at `main` under the plain hosted
+start-up (`Common.Startup.plain`: no store to the program's objects before it).
 
 * **The C theorem** (`CSpec`): for every option record of the units under the C17
   profile (`Common.UnitOpts`), the link is well formed, the world fits it, and the
@@ -65,7 +67,7 @@ From every initial state the program has no undefined behaviour, calls only the
 world's functions, and line 0 of the bytes it writes is `different`, as far as the
 program gets (`Common.Says`). -/
 def CSpec : Prop :=
-  Common.CSpecOf [nauty, nautil, naugraph, schreier, lvccrng, canon16] world
+  Common.CSpecOf [nauty, nautil, naugraph, schreier, rngstub, canon16] world
     (Common.Says world (Common.Piece '\n' 0 "different"))
 
 /-- **The machine-code corollary's statement**: for every link of the units compiled
@@ -76,7 +78,7 @@ world's functions, and each behaviour of the machine is a source behaviour that
 environment broke its contract, or a stack-exhaustion fault after a prefix of one
 (`Common.MachineSpecOf`). -/
 def MachineSpec : Prop :=
-  Common.MachineSpecOf [nauty, nautil, naugraph, schreier, lvccrng, canon16] world
+  Common.MachineSpecOf [nauty, nautil, naugraph, schreier, rngstub, canon16] world
     (Common.Says world (Common.Piece '\n' 0 "different"))
 
 end TrackerTheorems.NautyCanon

@@ -150,15 +150,15 @@ theorem Mem.BFWrite.va {m m' : Mem} {bf b o x} (h : BFWrite m bf b o x m') : m'.
 
 
 theorem Mem.ALoad.va {o m c al p b off m' v} (h : Mem.ALoad o m c al p b off m' v) : m'.vaSlots = m.vaSlots :=
-  Mem.Load.va h
+  Mem.LoadV.va h
 theorem Mem.AStore.va {o m c al p v b off m'} (h : Mem.AStore o m c al p v b off m') : m'.vaSlots = m.vaSlots :=
   Mem.Store.va h
 theorem Mem.ARmw.va₁ {o m c al p b off m₁ x m₂ z m₃} (h : Mem.ARmw o m c al p b off m₁ x m₂ z m₃) :
-    m₁.vaSlots = m.vaSlots := Mem.Load.va h.1
+    m₁.vaSlots = m.vaSlots := Mem.LoadV.va h.1
 theorem Mem.ARmw.va₂ {o m c al p b off m₁ x m₂ z m₃} (h : Mem.ARmw o m c al p b off m₁ x m₂ z m₃) :
     m₃.vaSlots = m₂.vaSlots := Mem.Store.va h.2
 theorem Mem.ACasFail.va {o m c al p b off m' v} (h : Mem.ACasFail o m c al p b off m' v) :
-    m'.vaSlots = m.vaSlots := Mem.Load.va h
+    m'.vaSlots = m.vaSlots := Mem.LoadV.va h
 theorem VaOvfNext.va {m b o m' np} (h : VaOvfNext m b o m' np) : m'.vaSlots = m.vaSlots := by
   cases h with
   | inBlock => rfl

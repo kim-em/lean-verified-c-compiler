@@ -165,18 +165,23 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
     (hinv : InvAt true vo ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
     MatchedAt (exprMatchAt true us) ps us true vo E log (.ret v k a stk m) l t' :=
-  ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv hlr h
+  ret_step hS.units hS.novol hS.autoNoVol hS.rets (exprMatch_resumesInt us) hms hinv hlr h
 
 /-- A return's step at `vol := true`: `ret_step` from unit typing,
 invariant and result at the volatile flag, none of them from the
-setting's flags-off typing. -/
-example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false⟩ (srcL ps)) (hV : ObjsVolOK ps) (hR : RetsOKAt true ps)
+setting's flags-off typing. `hAN` (`AutoNoVol`: no parameter and no
+automatic object has a volatile subobject, so the example does not apply
+to a unit with volatile locals) is read only at the volatile entry steps
+of `statePT_step` (labels 17–19), for its parameter consequence
+(`def_noVolParam`), until c-2a-iii-2d. -/
+example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
+    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P) (hR : RetsOKAt true ps)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true true ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
     MatchedAt (exprMatchAt true us) ps us true true E log (.ret v k a stk m) l t' :=
-  ret_step hU hV hR (exprMatch_resumesInt us) hms hinv hlr h
+  ret_step hU hV hAN hR (exprMatch_resumesInt us) hms hinv hlr h
 
 /-- The target's progress at `vol := true`: `rel_progress` from the
 return facts and code legality, with no setting (so no flags-off typing
@@ -288,13 +293,13 @@ example {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.tyCompatIn R E fltQ.ty db
   simp [C.tyCompatIn, fltQ, dblQ, QualType.ty]; decide
 
 /-- **Compatible prototyped function types have one signature at
-`true`** (`Common.sigOf?_compatIn`): here `double (double)` with
-itself, across units. -/
-example {es : Array EnumInfo} {R : Nat → Nat → Bool} {E : C.EnumCmp} : C.funCompatIn R E dblFn dblFn = true ∧
+`true`** (`Common.sigOf?_compatWithin`): here `double (double)` with
+itself, within a unit. -/
+example {es : Array EnumInfo} {R : Nat → Nat → Bool} : C.funCompatIn R (C.EnumCmp.within es) dblFn dblFn = true ∧
     ∀ {s : Sig}, sigOf? es Target.x86_64_linux dblFn true = some s → s = { params := [.flt .f64], ret := some (.flt .f64), fnParams := [false] } := by
-  have hc : C.funCompatIn R E dblFn dblFn = true := by
+  have hc : C.funCompatIn R (C.EnumCmp.within es) dblFn dblFn = true := by
     simp [C.funCompatIn, dblFn, dblQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
-  exact ⟨hc, fun hs => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs ((sigOf?_tbl (es' := #[])).trans (by decide))⟩
+  exact ⟨hc, fun hs => Proof.Common.sigOf?_compatWithin Target.x86_64_linux hc rfl rfl hs rfl⟩
 
 /-- Prototypes that differ in a parameter's or in the result's floating
 kind are not compatible (C17 6.7.6.3p15). -/
@@ -537,7 +542,9 @@ example {R : Nat → Nat → Bool} {E : C.EnumCmp} :
       C.funCompatIn R E mixFn (.mk dblQ [dblQ, .mk (.int .int) {} none, dblQ] false true) = false := by
   have hc : C.funCompatIn R E mixFn mixFnC = true := by
     simp [C.funCompatIn, mixFn, mixFnC, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
-  refine ⟨hc, by decide, by decide, fun hs hs' => Proof.Common.sigOf?_compatIn Target.x86_64_linux hc rfl rfl hs hs', ?_⟩
+  have hcw : C.funCompatIn R (C.EnumCmp.within #[]) mixFn mixFnC = true := by
+    simp [C.funCompatIn, mixFn, mixFnC, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]
+  refine ⟨hc, by decide, by decide, fun hs hs' => Proof.Common.sigOf?_compatWithin Target.x86_64_linux hcw rfl rfl hs hs', ?_⟩
   simp [C.funCompatIn, mixFn, dblQ, fltQ, C.qtCompatIn, C.tyCompatIn, C.paramsCompatIn]; decide
 
 /-- **The external declaration check** (`Common.extSigOK_of_extCallOK`)
@@ -551,10 +558,11 @@ example {L : C.Linked} {E : C.EnvSpec} {m : C.Mem} {u : Nat} {argTys : List CTyp
     (decls : List (List Lc.FuncDecl))
     (hd : ∀ ds ∈ decls, ∀ d ∈ ds, d.name = { name := "h", internal := false } →
       ∃ x ∈ L.funDecls ⟨none, "h"⟩, (x.2.type.prototyped = true ∨ x.2.type.params = []) ∧
-        sigOf? #[] Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = declVariadic x.2.type) :
+        sigOf? (L.enums x.1) Target.x86_64_linux x.2.type true = some d.sig ∧ d.variadic = declVariadic x.2.type)
+    (hes : L.enums u = #[]) :
     Lc.ExtSigOK decls "h" { params := [.flt .f32, .int .b32 true, .flt .f64], ret := some (.flt .f64), fnParams := [false, false, false] } :=
   Proof.Common.extSigOK_of_extCallOK (fl := true) Target.x86_64_linux h (args := #[]) (.inl rfl) (by decide)
-    (fun _ => rfl) (fun _ => rfl) decls hd
+    (fun _ => rfl) (fun _ => rfl) decls hd hes
 
 /-! ### A refusal of the target -/
 

@@ -2048,28 +2048,73 @@ assumes of the other code in the process:
   passes the address of an indirect result in `x8`, no argument
   register: a later branch (docs/design/AARCH64.md).
 - **A call out whose result is returned in memory (psABI §3.2.3; Quake
-  Q5 PR C1a-ii).** Sketch; the definitions are normative:
-  `C.CallStep.externalMem`, `C.ExtRetVal`, `C.RetShape` and
-  `C.Step.extRet` in `VerifiedCCSpec/C/Step.lean`; `C.SigCovered` in
-  `VerifiedCCSpec/C/AbiDomain.lean`. A call to the environment whose
-  result `C.retInMem` puts in memory allocates a temporary of the
-  caller's after the arguments are shared, storage with no declared type
-  that the callee may write in full, a `const` or `volatile` member's
-  bytes too, shares it, and passes its
-  address as the first, INTEGER, argument; the pending activation keeps
-  it (`Act.outDest`). The return is INTEGER 64 bits, and `C.Step.extRet`
-  reads the result from the temporary, frees it, and resumes with none.
-  The relation is unchanged (`Abi.AbiMatch`). The environment cannot free
-  the temporary (`Mem.EnvOps.free` frees only its own blocks). The premise
-  also has what the semantics does not check: the callee returns the
-  temporary's address (psABI §3.2.3), and the semantics reads the
-  temporary whatever bits it returns, so a caller may use either.
-  Where the temporary cannot be placed, the call is refused
-  (`C.CallStep.placeMemRefused`, to `State.refused`, a fault, as PR C2b's
-  `C.CallStep.placeRefused`), after its precondition is judged. The
-  slice admits no call
-  with such a result yet, so the premise constrains no execution of the
-  current units.
+  Q5 PRs C1a-ii and C2-ext).** Sketch; the definitions are normative:
+  `C.CallStep.externalMem`, `C.ExtRetVal`, `C.RetShape`,
+  `C.Step.extRet` and `C.Step.tmpsEnd` in `VerifiedCCSpec/C/Step.lean`;
+  `C.SigCovered` in `VerifiedCCSpec/C/AbiDomain.lean`. A call to the
+  environment whose result `C.retInMem` puts in memory allocates a
+  buffer of the caller's after the arguments are shared, storage with no
+  declared type that the callee may write in full, a `const` or
+  `volatile` member's bytes too. It places the buffer, shares it, and
+  passes its address as the first, INTEGER, argument; the pending
+  activation keeps it (`Act.outDest`). The buffer is shared but not
+  exposed, so no integer the program or the environment converts to a
+  pointer gets its provenance (docs/C-SEMANTICS.md, c17-C2E-1). The
+  return is INTEGER 64 bits, and `C.Step.extRet` reads the result from
+  the buffer, as bytes, and clears `Act.outDest`; it does not free the
+  buffer.
+  - **The buffer outlives the return.** It stays allocated and shared
+    until the end of the full expression that made the call
+    (`C.ExprCont.tmps`, `C.Step.tmpsEnd`; C17 6.2.4p8). Each bound of a
+    variable length array declarator ends one such full expression; a
+    bound in a type name belongs to the enclosing one. If a jump out of
+    a GNU statement expression abandons the full expression, the buffer
+    stays allocated and shared until the calling function returns.
+  - **What the premise lets the environment do with it.** Until then,
+    the environment may read and write the buffer's bytes with its
+    operations (`Mem.EnvOps`), as any live shared storage of the units,
+    in a later call out or in a callback. Raw byte access does not make
+    the buffer an object: a callback given its address as the
+    callback's own result destination finds no object there, so that
+    call in fails `C.InArgs.mem` and is the environment's violation
+    (`C.EnvViolation`). An `asm` block may access the buffer only with a
+    `"memory"` clobber, as shared storage (`Mem.AsmAccess`); no memory
+    operand designates it, since no lvalue does.
+  - **What the contracts see.** A later call out's precondition is
+    judged on the shared view prepared for that call, after its
+    arguments are shared, which includes the buffer. Its responses are
+    judged on the current shared view: for an ordinary return or an
+    `envStep`, the memory before the response's operations; for a
+    callback, the memory after them. Beside it they see `Mem.lastView`,
+    the view when control last passed to the environment during the
+    call. A callback is judged by the pending call's contract in the same
+    way. An `asm` block's precondition sees `Mem.envView`, which keeps
+    dead blocks' records; its responses are judged on no memory, only on
+    the projected history, what the block received, what has happened
+    during it and the response. A call's handoff view is popped at its
+    return, and a callback's return can replace the enclosing call's;
+    the projected history (`Mem.histView`) keeps each past return's
+    snapshot restricted to the addresses that return shared. So a view
+    recorded while the buffer was live can show it after it is freed,
+    for as long as that view is kept.
+  - **After it is freed.** An environment access is judged by the blocks
+    live at the time of the operation: at the buffer's former addresses
+    it is a violation of the premise, unless another live shared block
+    has since been placed there, which it then reaches. While the buffer
+    is live, an environment allocation (`Mem.EnvOps.alloc`) that would
+    overlap it is not admissible, even where others still fit. Before PR
+    C2-ext the buffer was freed at the return, and every later access at
+    its addresses was judged in the same way.
+  - The relation is unchanged (`Abi.AbiMatch`). The environment cannot
+    free the buffer (`Mem.EnvOps.free` frees only its own blocks). The
+    premise also has what the semantics does not check: the callee
+    returns the buffer's address (psABI §3.2.3), and the semantics reads
+    the buffer whatever bits it returns, so a caller may use either.
+    Where the buffer cannot be placed, the call is refused
+    (`C.CallStep.placeMemRefused`, to `State.refused`, a fault, as PR
+    C2b's `C.CallStep.placeRefused`), after its precondition is judged.
+    The slice admits no call with such a result yet, so the premise
+    constrains no execution of the current units.
 - **The shape of a call in or a return (decision 50).** A call in whose
   argument count or shapes (`AbiShape`: an integer width, an SSE width,
   an aggregate size) differ from the definition's incoming list (its
@@ -5274,7 +5319,16 @@ refuses a link in which a unit has a site of the intake's twin refusal
 or union with a twin in another unit (`Slice.compTwin`) that the gate
 does not find compatible with it (`Driver.CLinkCheck.twinUnitsOK`, the
 units' used declarations recomputed by `Slice.defsCheck`; docs/C-SEMANTICS.md,
-*The decision-72 refusals*). Of an object's alignment, `C.Linked.WF`
+*The decision-72 refusals*). Likewise for enumerated types
+(docs/design/ENUMS.md E3-ii), it refuses two units whose tables, used
+or not, have enumerated twins: complete, of one tag and the same
+constants, of different compatible integer types
+(`Driver.CLinkCheck.enumTwinUnitsOK`, `Slice.enumTwin`); and a used
+declaration, whose type holds an enumerated type (or, in a unit with
+one, declared at block scope), of a function no unit of the link defines (`Driver.CLinkCheck.enumOutOK`,
+`Slice.enumOutDecls`), whose definition the environment's tables may
+give a type no unit's relate (docs/C-SEMANTICS.md, the home of an
+external definition). Of an object's alignment, `C.Linked.WF`
 and the gate ask only that each declaration's divide the definition's,
 which is what the program needs. They do not check C17 6.7.5p8, that
 the `_Alignas` specifiers of an object's declarations are equivalent

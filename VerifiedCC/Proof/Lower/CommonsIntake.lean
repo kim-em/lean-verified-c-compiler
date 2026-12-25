@@ -77,25 +77,25 @@ theorem retMem_ctxRw (N : List String) (X : Ctx) (ret : QualType) (e : Expr) :
 
 /-- The typing facts of an expression read the unit's globals only
 through `C.declLinkage`, which the rewrite keeps. -/
-theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
-    expr (ctxRw N X) e fl vl vo = expr X e fl vl vo := by
+theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo ao : Bool) :
+    expr (ctxRw N X) e fl vl vo ao = expr X e fl vl vo ao := by
   have hd := declLinkage_rewriteProg N X.P
-  induction e, fl, vl, vo using expr.induct
-    (motive_2 := fun ty n vl vo => nodeF (ctxRw N X) ty n vl vo = nodeF X ty n vl vo)
-    (motive_3 := fun e fl vl vo => lvalue (ctxRw N X) e fl vl vo = lvalue X e fl vl vo)
-    (motive_4 := fun ty n fl vl vo => node' (ctxRw N X) ty n fl vl vo = node' X ty n fl vl vo)
-    (motive_5 := fun es qs fl vl vo => argList (ctxRw N X) es qs fl vl vo = argList X es qs fl vl vo)
-    (motive_6 := fun l r ty fl vl vo => aggAssignOk (ctxRw N X) l r ty fl vl vo = aggAssignOk X l r ty fl vl vo)
+  induction e, fl, vl, vo, ao using expr.induct
+    (motive_2 := fun ty n vl vo ao => nodeF (ctxRw N X) ty n vl vo ao = nodeF X ty n vl vo ao)
+    (motive_3 := fun e fl vl vo ao => lvalue (ctxRw N X) e fl vl vo ao = lvalue X e fl vl vo ao)
+    (motive_4 := fun ty n fl vl vo ao => node' (ctxRw N X) ty n fl vl vo ao = node' X ty n fl vl vo ao)
+    (motive_5 := fun es qs fl vl vo ao => argList (ctxRw N X) es qs fl vl vo ao = argList X es qs fl vl vo ao)
+    (motive_6 := fun l r ty fl vl vo ao => aggAssignOk (ctxRw N X) l r ty fl vl vo ao = aggAssignOk X l r ty fl vl vo ao)
   all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
-    calleeCompat_ctxRw, enums_ctxRw, boundObjOk_ctxRw, boundObjOk_rewriteProg, Bool.false_eq_true, ↓reduceIte, ctxRw,
-    rewriteProg_composites, rewriteProg_enums, rewriteProg_strings, rewriteProg_functions, *])
+    calleeCompat_ctxRw, enums_ctxRw, boundObjOk_ctxRw, boundObjOk_rewriteProg, atomTyOf, Bool.false_eq_true, ↓reduceIte, ctxRw,
+    rewriteProg_composites, rewriteProg_enums, rewriteProg_strings, rewriteProg_functions, *]; try rfl)
   next =>
-    rename_i _ b _ _ _ _ _ _ h1 h2 ih
+    rename_i _ b _ _ _ _ _ _ _ h1 h2 ih
     cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
 
-theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo : Bool) :
-    initStep (ctxRw N X) ty st fl vl vo = initStep X ty st fl vl vo := by
-  cases st <;> cases fl <;> cases vl <;> simp only [initStep, expr_ctxRw, fits_ctxRw, ctxRw, rewriteProg_composites, rewriteProg_enums]
+theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo ao : Bool) :
+    initStep (ctxRw N X) ty st fl vl vo ao = initStep X ty st fl vl vo ao := by
+  cases st <;> cases fl <;> cases vl <;> simp only [initStep, atomVolInit, expr_ctxRw, fits_ctxRw, ctxRw, rewriteProg_composites, rewriteProg_enums]
 
 /-- A lifted block-scope static's entry (`.vmStatic`) is of no linkage,
 which no rewritten entry is. -/
@@ -114,11 +114,11 @@ theorem vmStatic_rewriteCommon (N : List String) (ty : QualType) (v : GlobalVar)
   · rw [rewriteCommon_of_not hr]
   · rw [rewriteCommon_of hr, isCommonDef_linkage (Bool.and_eq_true_iff.mp hr).1]; rfl
 
-theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl vl vo : Bool) :
-    stmt (ctxRw N X) ret s fl vl vo = stmt X ret s fl vl vo := by
-  induction s, fl, vl, vo using stmt.induct (X := X)
-    (motive2 := fun ss fl vl vo => stmts (ctxRw N X) ret ss fl vl vo = stmts X ret ss fl vl vo)
-    (motive3 := fun ss fl vl vo => stmtList (ctxRw N X) ret ss fl vl vo = stmtList X ret ss fl vl vo)
+theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl vl vo ao : Bool) :
+    stmt (ctxRw N X) ret s fl vl vo ao = stmt X ret s fl vl vo ao := by
+  induction s, fl, vl, vo, ao using stmt.induct (X := X)
+    (motive2 := fun ss fl vl vo ao => stmts (ctxRw N X) ret ss fl vl vo ao = stmts X ret ss fl vl vo ao)
+    (motive3 := fun ss fl vl vo ao => stmtList (ctxRw N X) ret ss fl vl vo ao = stmtList X ret ss fl vl vo ao)
   case case1 _ _ _ _ _ h ih =>
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all
   case case2 _ _ _ _ h =>
@@ -693,24 +693,24 @@ theorem foldlA_mem {α β : Type} {S : Array β → α → Array β} {H : α →
 rewritten entry has the location, name, type and (absent) initialiser of
 the definition it was. -/
 theorem twinHits_rewriteProg {N : List String} {P : Program} {U U' : String → Bool}
-    (hU : ∀ s, U' s = true → U s = true) (bad : Nat → Bool) {x : TwinHit}
-    (hx : x ∈ twinHits bad (rewriteProg N P) U') : x ∈ twinHits bad P U := by
+    (hU : ∀ s, U' s = true → U s = true) (bad ebad : Nat → Bool) {x : TwinHit}
+    (hx : x ∈ twinHits bad ebad (rewriteProg N P) U') : x ∈ twinHits bad ebad P U := by
   let Hg (U : String → Bool) (g : GlobalVar) : Array TwinHit :=
     if g.status != .declaration || U g.symbol then
-      siteHit bad g.loc s!"the global '{g.name}'" g.type ++
+      siteHit bad ebad g.loc s!"the global '{g.name}'" g.type ++
       match g.init with
-      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ twinFull bad e) #[]
+      | some i => (VerifiedCC.C.staticScalars i.typed).foldl (fun acc e => acc ++ twinFull bad ebad e) #[]
       | none => #[]
     else #[]
   let Hf (U : String → Bool) (f : FunctionDecl) : Array TwinHit :=
     if f.body.isSome || f.definition != .none || U f.symbol then
-      siteHit bad f.loc s!"the result of '{f.name}'" f.type.ret ++
-      f.type.params.foldl (fun acc q => acc ++ siteHit bad f.loc s!"a parameter of '{f.name}'" q) #[] ++
+      siteHit bad ebad f.loc s!"the result of '{f.name}'" f.type.ret ++
+      f.type.params.foldl (fun acc q => acc ++ siteHit bad ebad f.loc s!"a parameter of '{f.name}'" q) #[] ++
       match f.body with
       | some b =>
         (b.params.toList.map (·.var) ++ b.locals.toList).foldl
-          (fun acc v => acc ++ siteHit bad v.loc s!"'{v.name}' in '{f.name}'" v.type) #[] ++
-        twinStmt bad b.body
+          (fun acc v => acc ++ siteHit bad ebad v.loc s!"'{v.name}' in '{f.name}'" v.type) #[] ++
+        twinStmt bad ebad b.body
       | none => #[]
     else #[]
   unfold twinHits at hx ⊢
@@ -755,13 +755,35 @@ theorem checkTwins_rewriteProg {N : List String} {P : Program} {U U' : String �
   · simp only [ht, Bool.false_eq_true, ↓reduceIte] at h ⊢
     rw [← Array.foldl_toList] at h ⊢
     have hstep := appStep_app (twinReject P.composites P.enums)
-    have hnone : ∀ x, x ∉ twinHits ((twinned P.composites).getD · false) P U := by
+    have hnone : ∀ x, x ∉ twinHits ((twinned P.composites).getD · false) (fun _ => false) P U := by
       intro x hx
       exact twinReject_ne _ _ x (((foldl_rej hstep _ ok).1 h).2 x (Array.mem_toList_iff.2 hx))
-    have he : (twinHits ((twinned P.composites).getD · false) (rewriteProg N P) U').toList = [] := by
+    have he : (twinHits ((twinned P.composites).getD · false) (fun _ => false) (rewriteProg N P) U').toList = [] := by
       apply List.eq_nil_iff_forall_not_mem.2
       intro x hx
-      exact hnone x (twinHits_rewriteProg hU _ (Array.mem_toList_iff.1 hx))
+      exact hnone x (twinHits_rewriteProg hU _ _ (Array.mem_toList_iff.1 hx))
+    rw [he]; rfl
+
+theorem enumFnReject_ne (es : Array EnumInfo) (h : TwinHit) : (enumFnReject es h).rejections ≠ #[] := by
+  unfold enumFnReject; exact reject_ne _ _ _
+
+theorem checkEnumFnSites_rewriteProg {N : List String} {P : Program} {U U' : String → Bool}
+    (hU : ∀ s, U' s = true → U s = true) (h : (checkEnumFnSites P U).rejections = #[]) :
+    checkEnumFnSites (rewriteProg N P) U' = ok := by
+  unfold checkEnumFnSites at h ⊢
+  simp only [rewriteProg_enums] at h ⊢
+  by_cases he : P.enums.isEmpty = true
+  · simp only [he, ↓reduceIte]
+  · simp only [he, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    rw [← Array.foldl_toList] at h ⊢
+    have hstep := appStep_app (enumFnReject P.enums)
+    have hnone : ∀ x, x ∉ twinHits (fun _ => false) (fun _ => true) P U := by
+      intro x hx
+      exact enumFnReject_ne _ x (((foldl_rej hstep _ ok).1 h).2 x (Array.mem_toList_iff.2 hx))
+    have he : (twinHits (fun _ => false) (fun _ => true) (rewriteProg N P) U').toList = [] := by
+      apply List.eq_nil_iff_forall_not_mem.2
+      intro x hx
+      exact hnone x (twinHits_rewriteProg hU _ _ (Array.mem_toList_iff.1 hx))
     rw [he]; rfl
 
 @[simp] theorem rewriteCommon_init (N : List String) (g : GlobalVar) : (C.rewriteCommon N g).init = g.init := by
@@ -809,8 +831,10 @@ theorem checkD72_rewriteProg {N : List String} {P : Program} {U U' : String → 
     · simp only [rej_ok, refs_ok, Array.append_empty, and_self]
   unfold checkD72 at h ⊢
   simp only [rej_app, Array.append_eq_empty_iff] at h ⊢
-  refine ⟨⟨⟨?_, h.1.1.2⟩, h.1.2⟩, by rw [checkTwins_rewriteProg hU h.2]; rfl⟩
-  have h1 := h.1.1.1
+  refine ⟨⟨⟨⟨⟨?_, h.1.1.1.1.2⟩, h.1.1.1.2⟩, by rw [checkTwins_rewriteProg hU h.1.1.2]; rfl⟩,
+    by simpa only [checkEnumTwins, rewriteProg_enums] using h.1.2⟩,
+    by rw [checkEnumFnSites_rewriteProg hU h.2]; rfl⟩
+  have h1 := h.1.1.1.1.1
   simp only [rewriteProg_composites, rewriteProg_enums, confinedParam_rewriteProg]
   simp only [rewriteProg, Array.toList_map, List.foldl_map]
   have hstep' : AppStep (fun acc g =>
@@ -1074,10 +1098,10 @@ theorem names_check_rewriteProg (N : List String) (P : Program) (h : Frontend.Na
   exact fun x hx => h1 x (names_rewriteProg N P hx)
 
 theorem func_rewriteProg (N : List String) (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody)
-    (fl vla vol : Bool) :
-    Frontend.Typed.func T (rewriteProg N P) f b fl vla vol = Frontend.Typed.func T P f b fl vla vol := by
-  have hs : ∀ (vars : List LocalVar) ret s fl vl vo,
-      Frontend.Typed.stmt { T, P := rewriteProg N P, vars } ret s fl vl vo = Frontend.Typed.stmt { T, P, vars } ret s fl vl vo :=
+    (fl vla vol ao : Bool) :
+    Frontend.Typed.func T (rewriteProg N P) f b fl vla vol ao = Frontend.Typed.func T P f b fl vla vol ao := by
+  have hs : ∀ (vars : List LocalVar) ret s fl vl vo ao,
+      Frontend.Typed.stmt { T, P := rewriteProg N P, vars } ret s fl vl vo ao = Frontend.Typed.stmt { T, P, vars } ret s fl vl vo ao :=
     fun vars => stmt_ctxRw N { T, P, vars }
   have hm : ∀ fl vo, Frontend.Typed.defRetMemOk T (rewriteProg N P) f b fl vo = Frontend.Typed.defRetMemOk T P f b fl vo :=
     fun _ _ => rfl

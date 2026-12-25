@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.Expr
 import VerifiedCC.Proof.Lower.IntKinds
@@ -68,7 +69,7 @@ theorem argList_kids {fl vo : Bool} {Y : Typed.Ctx} :
   | e :: es, q :: qs, h => by
     cases fl <;> cases vo <;> simp only [Typed.argList, Bool.and_eq_true] at h <;> intro x hx <;>
       rcases List.mem_cons.1 hx with rfl | hx
-    all_goals first | exact .inl h.1.1.1.2 | exact argList_kids h.2 x hx
+    all_goals first | exact .inl h.1.1.1 | exact argList_kids h.2 x hx
   | _ :: _, [], h => by cases fl <;> cases vo <;> simp [Typed.argList] at h
 
 theorem callee_kid {cf fe fl vo : Bool} {rp} {Y : Typed.Ctx} {k e ty c l}
@@ -766,6 +767,18 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
   | _, _, _, _, _, _, .vincDec .., hc, _, _ | _, _, _, _, _, _, .vptrIncDec .., hc, _, _
   | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .trap, hc, _, _
   | _, _, _, _, _, _, .assignAgg .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .aload .., hc, _, _ | _, _, _, _, _, _, .astore .., hc, _, _
+  | _, _, _, _, _, _, .axchg .., hc, _, _ | _, _, _, _, _, _, .armwOld .., hc, _, _
+  | _, _, _, _, _, _, .armwNew .., hc, _, _ | _, _, _, _, _, _, .afence, hc, _, _ => by simp at hc
+  -- atom: generalised by A5-4 (`atomic_signal_fence` emits no code: C's
+  -- `Step.atomic` is not a catch-up `Red` step)
+  | _, _, _, _, _, _, .asfence, _, _, ht => by
+    exfalso
+    rcases ht with h | h | h | h
+    · exact typed_atomic (n := .atomicSignalFence _) trivial h
+    · simp [Typed.lvalue] at h
+    · simp [Typed.callee] at h
+    · simp [AggSrcT] at h
   | _, _, _, _, _, _, .ptrAdd _ _ hx, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, _, .vlaSizeof .., _, _, ht | _, _, _, _, _, _, .vmPtrAdd .., _, _, ht
   | _, _, _, _, _, _, .vmPtrDiff .., _, _, ht | _, _, _, _, _, _, .vmPtrCompound .., _, _, ht

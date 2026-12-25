@@ -32,7 +32,14 @@ theorem shk_callStep {L : Linked} {E : EnvSpec} {log e c k a stk m l s}
   all_goals simp only [memOf, Option.some.injEq, reduceCtorEq] at hm'
   all_goals (try subst hm')
   all_goals shk_sat
-  all_goals shk_close
+  all_goals first
+    | shk_close
+    -- `externalMem`: the result object, allocated since `m`, updated.
+    | ((repeat shk_one)
+       refine shk_update_fresh ?_ ?_
+       · shk_close
+       · have hb := shk_alloc_snd (by assumption)
+         rw [hb]; apply ShapeKeep.next_le; shk_close)
 
 /-- **Every step keeps the alignment and kind of the blocks below the
 source's `next`**, when both states have a memory. -/

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.ExprExt
 
 /-!
@@ -1103,13 +1104,13 @@ theorem argList_typed {Y : Typed.Ctx} :
     simp only [Typed.argList, Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
-    · exact h.1.1.1.2
+    · exact h.1.1.1
     · exact argList_typed h.2 x hx
   | true, e :: es, q :: qs, h => by
     simp only [Typed.argList, Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
-    · exact h.1.1.1.2
+    · exact h.1.1.1
     · exact argList_typed h.2 x hx
   | false, _ :: _, [], h | true, _ :: _, [], h => by simp [Typed.argList] at h
 
@@ -1324,6 +1325,17 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
       (fun h1 h2 h3 => LowRAt.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .fincDec hl h₁ h₂ hal hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_fincDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
+  | _, _, _, _, _, _, .asfence, hc, _, _ => absurd rfl hc
+  -- atom: generalised by A5-4
+  | _, _, _, _, _, _, .aload .., _, _, ht | _, _, _, _, _, _, .astore .., _, _, ht
+  | _, _, _, _, _, _, .axchg .., _, _, ht | _, _, _, _, _, _, .armwOld .., _, _, ht
+  | _, _, _, _, _, _, .armwNew .., _, _, ht | _, _, _, _, _, _, .afence, _, _, ht => by
+    exfalso
+    rcases ht with h | h | h | h
+    · exact typed_atomic (by trivial) h
+    · simp [Typed.lvalue] at h
+    · simp [Typed.callee] at h
+    · simp [AggSrcT] at h
   | _, _, _, _, _, _, .callVoid (fn := fn) hcal hargs hsig hret, _, hg, ht =>
     have hco := calleeOf_of hcal
     have hvo := lowArgs_argsTy hA.T hE hargs (call_args_typed ht)

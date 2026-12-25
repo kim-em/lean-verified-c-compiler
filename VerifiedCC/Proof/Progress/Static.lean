@@ -399,12 +399,12 @@ theorem funType_ret {es : Array EnumInfo} {f : FunType} {fl vo : Bool} (hf : Typ
   | false =>
     simp only [Typed.funTypeOk, Typed.sigTyOk, Bool.and_eq_true, Bool.or_eq_true] at hf
     rcases hf.2 with h | h
-    · exact .inl h.2
+    · exact .inl h
     · exact .inr (.inr h)
   | true =>
     simp only [Typed.funTypeOk, Typed.sigTyOk, Bool.and_eq_true, Bool.or_eq_true] at hf
     rcases hf.2 with (h | h) | h
-    · exact .inl h.2
+    · exact .inl h
     · exact .inr (.inl h)
     · exact .inr (.inr h)
 
@@ -439,34 +439,52 @@ theorem notEnum_of_match {t : CType} (h : (!(match t with | .enum _ => true | _ 
     ∀ e, t ≠ .enum e := by
   rintro e rfl; simp at h
 
-/-- The arguments of a typed call, at either flag, have a `va_list`
-class and a chunk: their types are of the slice, or floating at `true`. -/
+/-- The arguments of a typed call, at either flag, that are not of an
+enumerated type have a `va_list` class and a chunk: their types are of
+the slice, or floating at `true`. -/
 theorem argList_vaAt {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
-    Typed.argList X es qs fl false vo = true → ∀ x ∈ es,
+    Typed.argList X es qs fl false vo = true → ∀ x ∈ es, (∀ e, x.ty.ty ≠ .enum e) →
       (vaClass Target.x86_64_linux x.ty.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] x.ty.ty).isSome = true
-  | _, [], [], _, x, hx => by cases hx
-  | false, e :: es, q :: qs, h, x, hx => by
+  | _, [], [], _, x, hx, _ => by cases hx
+  | false, e :: es, q :: qs, h, x, hx, hne => by
     simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
     rcases List.mem_cons.1 hx with rfl | hx
     · have hs : (Slice.QualType.sliceAt? X.P.enums vo x.ty).isSome = true := by
         show (Typed.tyOf X.P.enums x vo).isSome = true; rw [h.1.1.2]; exact h.1.2
-      exact sliceAt_va hs (notEnum_of_match h.1.1.1.1)
-    · exact argList_vaAt h.2 x hx
-  | true, e :: es, q :: qs, h, x, hx => by
+      exact sliceAt_va hs hne
+    · exact argList_vaAt h.2 x hx hne
+  | true, e :: es, q :: qs, h, x, hx, hne => by
     simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
     rcases List.mem_cons.1 hx with rfl | hx
-    · obtain ⟨⟨⟨⟨hne, -⟩, hsv⟩, hq⟩, -⟩ := h
+    · obtain ⟨⟨⟨-, hsv⟩, hq⟩, -⟩ := h
       simp only [Typed.sameVal, Bool.and_eq_true, beq_iff_eq, optFk_beq] at hsv
       rcases hq with hq | hq
       · have hs : (Slice.QualType.sliceAt? X.P.enums vo x.ty).isSome = true := by
           have h₁ := hsv.1; cases vo <;> simp only [Slice.QualType.sliceAt?] at h₁ hq ⊢ <;> rw [h₁] <;> exact hq
-        exact sliceAt_va hs (notEnum_of_match hne)
+        exact sliceAt_va hs hne
       · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq
         have hk' : Slice.QualType.flt? x.ty = some k := by rw [hsv.2]; exact hk
         exact fltQ_va hk'
-    · exact argList_vaAt h.2 x hx
-  | fl, [], _ :: _, h, _, _ => by cases fl <;> simp [Typed.argList] at h
-  | fl, _ :: _, [], h, _, _ => by cases fl <;> simp [Typed.argList] at h
+    · exact argList_vaAt h.2 x hx hne
+  | fl, [], _ :: _, h, _, _, _ => by cases fl <;> simp [Typed.argList] at h
+  | fl, _ :: _, [], h, _, _, _ => by cases fl <;> simp [Typed.argList] at h
+
+/-- No argument of a typed call past its type's parameters is of an
+enumerated type (`Typed.callArity`). -/
+theorem callArity_notEnum {fty : FunType} {args : Array Ast.Expr} (h : Typed.callArity fty args = true) :
+    ∀ x ∈ args.toList.drop fty.params.length, ∀ e, x.ty.ty ≠ .enum e := by
+  intro x hx e he
+  simp only [Typed.callArity, Bool.and_eq_true, List.all_eq_true] at h
+  have := h.2 x hx
+  simp [he, Slice.CType.enumVal] at this
+
+/-- The arguments of a typed call past its type's parameters (a variadic
+call's trailing ones) have a `va_list` class and a chunk. -/
+theorem argList_vaTrail {X : Typed.Ctx} {vo fl : Bool} {fty : FunType} {args : Array Ast.Expr} {qs : List QualType}
+    (h : Typed.argList X args.toList qs fl false vo = true) (ha : Typed.callArity fty args = true) :
+    ∀ x ∈ args.toList.drop fty.params.length,
+      (vaClass Target.x86_64_linux x.ty.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] x.ty.ty).isSome = true :=
+  fun x hx => argList_vaAt h x (List.mem_of_mem_drop hx) (callArity_notEnum ha x hx)
 
 /-- The arguments of a typed call, at either flag, have types `noAbiTy`
 does not exclude, and none is a structure or union. -/
@@ -739,32 +757,33 @@ theorem isVPtr_ty {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isVPtr es e = 
   vptr_ty (q := e.ty) h
 
 /-- The arguments of a call typed at `vla := true` have types `noAbiTy`
-does not exclude, none a structure or union, each with a `va_list` class
-and a chunk: their variably modified views are integer types of the
-slice or pointers (enumerated types aside), or at `floats`, floating. -/
+does not exclude, none a structure or union, and those not of an
+enumerated type a `va_list` class and a chunk: their variably modified
+views are integer or enumerated types of the slice or pointers, or at
+`floats`, floating. -/
 theorem argList_factsV {X : Typed.Ctx} {fl vo : Bool} : ∀ {es : List Ast.Expr} {qs : List QualType},
     Typed.argList X es qs fl true vo = true → ∀ x ∈ es,
       noAbiTy Target.x86_64_linux x.ty.ty = false ∧ (∀ c, x.ty.ty ≠ .composite c) ∧
-        (vaClass Target.x86_64_linux x.ty.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] x.ty.ty).isSome = true
+        ((∀ e, x.ty.ty ≠ .enum e) →
+          (vaClass Target.x86_64_linux x.ty.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] x.ty.ty).isSome = true)
   | [], [], _, x, hx => by cases hx
   | e :: es, q :: qs, h, x, hx => by
     have h' := h
     simp only [Typed.argList, Bool.and_eq_true] at h'
     rcases List.mem_cons.1 hx with rfl | hx
-    · obtain ⟨⟨⟨hne, -⟩, hsv⟩, hq⟩ := h'.1
+    · obtain ⟨⟨-, hsv⟩, hq⟩ := h'.1
       simp only [Typed.sameValV, Bool.and_eq_true, beq_iff_eq, optFk_beq] at hsv
-      have hne := notEnum_of_match hne
       rcases Bool.or_eq_true_iff.1 hq with hq | hq
       · rcases (vm_tyCases (q := x.ty) (by rw [hsv.1]; exact hq)).2 with ⟨k, hk, ht | ⟨e', ht, -⟩⟩ | ⟨q', ht⟩
-        · rw [ht]; cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨rfl, by simp, rfl, rfl⟩
-        · exact absurd ht (hne e')
+        · rw [ht]; cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨rfl, by simp, fun _ => ⟨rfl, rfl⟩⟩
+        · rw [ht]; exact ⟨rfl, by simp, fun hne => absurd rfl (hne e')⟩
         · rw [ht]
           obtain ⟨t', qs', w'⟩ := q'
-          cases t' <;> exact ⟨rfl, by simp, rfl, rfl⟩
+          cases t' <;> exact ⟨rfl, by simp, fun _ => ⟨rfl, rfl⟩⟩
       · simp only [Bool.and_eq_true] at hq
         obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq.2
         have hk' : Slice.QualType.flt? x.ty = some k := by rw [hsv.2]; exact hk
-        exact ⟨fltQ_noAbi hk', fltQ_notComp hk', fltQ_va hk'⟩
+        exact ⟨fltQ_noAbi hk', fltQ_notComp hk', fun _ => fltQ_va hk'⟩
     · exact argList_factsV h'.2 x hx
   | [], _ :: _, h, _, _ => by cases fl <;> simp [Typed.argList] at h
   | _ :: _, [], h, _, _ => by cases fl <;> simp [Typed.argList] at h
@@ -1404,12 +1423,13 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨⟨hf, hft⟩, -⟩, -⟩, hargs⟩, -⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨hf, hft⟩, -⟩, hca⟩, hargs⟩, -⟩ := h₁
     refine GE.node' rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_factsV hargs x hx).1,
       fun x hx => (argList_factsV hargs x hx).2.1,
       hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funTypeV_noAbi hft).1),
       Frontend.Slice.callType_ret fty args ▸ (funTypeV_noAbi hft).2,
-      fun x hx => hc.target ▸ (argList_factsV hargs x hx).2.2⟩)) (fun e he => ?_)
+      fun x hx => hc.target ▸ (argList_factsV hargs x (List.mem_of_mem_drop hx)).2.2
+        (callArity_notEnum hca x hx)⟩)) (fun e he => ?_)
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact ge_callee hc hf (refs_sub h₃).1
@@ -1418,7 +1438,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    obtain ⟨⟨⟨⟨⟨hf, hft⟩, hrm⟩, -⟩, hargs⟩, -⟩ := h₁
+    obtain ⟨⟨⟨⟨⟨hf, hft⟩, hrm⟩, hca⟩, hargs⟩, -⟩ := h₁
     have hgf : GE L a fn := by
       simp only [Bool.or_eq_true, Bool.and_eq_true] at hf
       rcases hf with hf | ⟨hf, -⟩
@@ -1428,7 +1448,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c
       fun x hx => (argList_noAbiAt hargs x hx).2,
       hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).1),
       Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).2,
-      fun x hx => hc.target ▸ argList_vaAt hargs x hx⟩)) (fun e he => ?_)
+      fun x hx => hc.target ▸ argList_vaTrail hargs hca x hx⟩)) (fun e he => ?_)
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact hgf
@@ -1629,7 +1649,7 @@ theorem ge_listAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (es : List Ast.Exp
   | _, _, _, [], _, _, _, _, _ => fun _ he => by cases he
   | fl, vl, vo, e :: es, q :: qs, h₁, hg, h₂, h₃ => by
     have hh : Typed.expr (ctxOf P a) e fl vl vo = true ∧ Typed.argList (ctxOf P a) es qs fl vl vo = true := by
-      cases fl <;> cases vl <;> simp only [Typed.argList, Bool.and_eq_true] at h₁ <;> exact ⟨h₁.1.1.1.2, h₁.2⟩
+      cases fl <;> cases vl <;> simp only [Typed.argList, Bool.and_eq_true] at h₁ <;> exact ⟨h₁.1.1.1, h₁.2⟩
     simp only [scList, Bool.and_eq_true] at h₂
     simp only [exprListRefs] at h₃
     have ih := ge_listAt hc fl vl vo es qs hh.2 (by vla_guard) h₂.2 (refs_sub h₃).2
