@@ -18,10 +18,10 @@ each pass's proof: slot promotion's, `promote_correct`,
 `Proof/Opt/Fold.lean`; compare-and-branch's, `cmpbr_correct`,
 `Proof/Opt/CmpBranch.lean`), so the schedule keeps `Pre` (`run_pre`), adds
 no reference (`run_refs`), and refines its input, each unit at its own
-level (`run_refines`), by `runOn_refines` (`Proof/Opt/Pass.lean`); so
-does the middle end with the prune after the passes (`pre_middleAt`,
-`refs_middleAt`). Slot promotion's proof uses the chain after the middle
-end (`Proof/Opt/Post.lean`, which reads only the schedule's headers,
+level (`run_refines`), by `runOn_refines` (`Proof/Opt/Pass.lean`). With
+the prune after the passes, the middle end keeps `Pre` and adds no
+reference (`pre_middleAt`, `refs_middleAt`). Slot promotion's proof uses the chain after the middle
+end (`Proof/Opt/Post.lean`, whose header facts come from
 `schedule_header`), so this module, not that chain, imports it.
 -/
 

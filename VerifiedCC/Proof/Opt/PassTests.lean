@@ -10,8 +10,9 @@ import VerifiedCC.IR.Lc.LowerTests
 # Tests of the pass framework
 
 docs/design/OPT.md, section 2.3, *Reporting*, and F6. Test passes, none
-of them in the schedule (`Opt.schedule`: constant folding, then
-compare-and-branch; their own tests are `Proof/Opt/FoldTests.lean` and
+of them in the schedule (`Opt.schedule`: slot promotion, constant
+folding, then compare-and-branch; their own tests are
+`Compile/Opt/PromoteRwTests.lean`, `Proof/Opt/FoldTests.lean` and
 `Proof/Opt/CmpBranchTests.lean`).
 
 * `refusing` refuses its candidate on every function (a fallback) and
@@ -29,12 +30,16 @@ compare-and-branch; their own tests are `Proof/Opt/FoldTests.lean` and
   without it; `Some.apply` takes the premise of its input unit, which
   `seesSsa` (an identity pass) is given.
 * At `O0` the middle end is `middle`, and a unit carries no counts; at
-  every other level it carries two rows, constant folding's then
-  compare-and-branch's, each counting each function once.
+  every other level it carries three rows, slot promotion's, constant
+  folding's and compare-and-branch's, each counting each function once.
 * The schedule reaches a fixpoint in one run: on its own output, at
-  every level, no pass changes anything (folding creates no
-  compare-and-branch candidate, and compare-and-branch leaves nothing to
-  fold), on lowered C with comparisons, branches and foldable operators.
+  every level, no pass changes anything (promotion leaves no replaceable
+  load, folding creates no promotion or compare-and-branch candidate, and
+  compare-and-branch leaves nothing to promote or fold), on lowered C
+  with locals, comparisons, branches and foldable operators. Folding
+  after promotion folds the conversion promotion adds to a write of a
+  constant (`int x = 7; return x;`: promotion's change is the only
+  thing folding changes).
 -/
 
 namespace VerifiedCC.Proof.Opt.PassTests
@@ -162,6 +167,10 @@ def fixpoint (l : OptLevel) (g : Cfg.Unit) (want : List (String × Nat × Nat ×
     [("promote", 1, 0, 0), ("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
   fixpoint l (midOf "int f(int a, int b) { if (a < b && b < 3) return 1; if (2 < 3) return a; return 2; }")
     [("promote", 0, 1, 0), ("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
+  fixpoint l (midOf "int f(void) { int x = 7; return x; }")
+    [("promote", 1, 0, 0), ("fold", 1, 0, 0), ("cmpbr", 0, 1, 0)] 0 &&
+  fixpoint l (midOf "int f(void) { return 7; }")
+    [("promote", 0, 1, 0), ("fold", 0, 1, 0), ("cmpbr", 0, 1, 0)] 0 &&
   stable l unit3 &&
   (let r₁ := runPasses (passesAt schedule l) unit3
    r₁.2 == [("promote", 0, unit3.funcs.length, 0), ("fold", 0, unit3.funcs.length, 0),

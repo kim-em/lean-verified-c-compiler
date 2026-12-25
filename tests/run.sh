@@ -4978,27 +4978,33 @@ done
 [ $fok = 1 ] && pass "constant folding: 6 * 7 is an imul at -O0 and the constant 42 at -O1, -O2, -O3, -Os and -Og" \
   || fail "constant folding: 6 * 7 not folded as expected"
 #   Slot promotion in the emitted code (OPT.md M3, `Opt.promote`): f's
-#   locals s and i are loaded from the frame at -O0 and kept in
-#   temporaries at every other level, where f's only loads are of its
-#   parameter n's slot (a parameter's slot is no candidate), the one f
-#   stores first. A load is `lea K(%rsp), %rcx` then a move from
-#   `(%rcx)`; a store, the same with `(%rcx)` the destination. The
-#   program's result is the same at every level.
-printf 'int f(int n) { int s = 0; for (int i = 0; i < n; i++) s += i; return s; }\nint main(void) { return f(10) == 45 ? 0 : 1; }\n' > "$out/prom.c"
-#   prom_loads FILE.s MODE: with MODE O0, some load of f is not of the
-#   slot f stores first; with MODE opt, f has a load and every one is of
-#   that slot.
+#   locals s and i are read from the frame at -O0 and kept in
+#   temporaries at every other level, where the only C slot f reads is
+#   its parameter n's (a parameter's slot is no candidate). The test's
+#   recognition rule, for the current emitter: a C slot access is
+#   `lea K(%rsp), %rcx` then a move from `(%rcx)` (a read of slot K);
+#   f has three C slots, n's, s's and i's, so at -O0 it reads three
+#   distinct slots and at every other level exactly one (n's, which can
+#   only stay in memory); any other read of `K(%rsp)` must be a
+#   callee-saved register's restore, of an offset the entry saved a
+#   register to. The
+#   program checks the loop's zero-, one- and many-trip results, the same
+#   at every level.
+printf 'int f(int n) { int s = 0; for (int i = 0; i < n; i++) s += i; return s; }\nint main(void) { return f(0) == 0 && f(1) == 0 && f(10) == 45 ? 0 : 1; }\n' > "$out/prom.c"
+#   prom_loads FILE.s MODE: with MODE O0, f reads three distinct slots;
+#   with MODE opt, exactly one.
 prom_loads='import re, sys
 L = [l.strip() for l in open(sys.argv[1])]
 i = L.index("f:")
 L = L[i:L.index(".cfi_endproc", i)]
-st, ld = [], []
+j = next(k for k, l in enumerate(L) if l.startswith("jmp"))
+ld = []
 for a, b in zip(L, L[1:]):
     m = re.fullmatch(r"lea (\d+)\(%rsp\), %rcx", a)
     if m and re.fullmatch(r"mov\w* \(%rcx\), %\w+", b): ld.append(m.group(1))
-    if m and re.fullmatch(r"mov\w* %\w+, \(%rcx\)", b): st.append(m.group(1))
-other = [k for k in ld if k != st[0]] if st else ld
-ok = bool(other) if sys.argv[2] == "O0" else bool(st and ld and not other)
+saved = {m.group(1) for l in L[:j] for m in [re.fullmatch(r"movq %\w+, (\d+)\(%rsp\)", l)] if m}
+direct = {m.group(1) for l in L for m in [re.fullmatch(r"mov\w* (\d+)\(%rsp\), %\w+", l)] if m}
+ok = direct <= saved and len(set(ld)) == (3 if sys.argv[2] == "O0" else 1)
 sys.exit(0 if ok else 1)'
 pok=1
 "$cc" -O0 -S "$out/prom.c" -o "$out/prom-O0.s" && python3 -I -c "$prom_loads" "$out/prom-O0.s" O0 || pok=0
@@ -5007,8 +5013,8 @@ for lvl in -O1 -O2 -O3 -Os -Og; do
   "$cc" $lvl -S "$out/prom.c" -o "$out/prom$lvl.s" && python3 -I -c "$prom_loads" "$out/prom$lvl.s" opt || pok=0
   "$cc" $lvl "$out/prom.c" -o "$out/prom$lvl" && timeout --kill-after=10 60 "$out/prom$lvl" || pok=0
 done
-[ $pok = 1 ] && pass "slot promotion: f's locals are loaded from the frame at -O0, and at -O1, -O2, -O3, -Os and -Og only its parameter's slot is, with the same results" \
-  || fail "slot promotion: f's loads at -O0 or at another level, or a result, differ from what promotion gives"
+[ $pok = 1 ] && pass "slot promotion: f's locals are read from the frame at -O0, and at -O1, -O2, -O3, -Os and -Og only its parameter's slot is, with the same zero-, one- and many-trip results" \
+  || fail "slot promotion: f's slot reads at -O0 or at another level, or a result, differ from what promotion gives"
 #   A 32-bit value set by a 64-bit copy (OPT.md B1, `Rules.set64Rule`):
 #   at -O0 a 32-bit copy whose source and destination share a register
 #   is emitted as `movq %rX, %rax; movl %eax, %eax; movq %rax, %rX`; at
@@ -5080,7 +5086,7 @@ ua, ub = sys.argv[4], sys.argv[5]
 n = [p["pass"] for p in r["passes"]]
 assert r["compilations"] == 2 and sum(x.startswith("replay:") for x in n) == 2 and "check-image" in n, n
 assert all(o["replay"] for o in r["outcomes"]) and not any(o["replay"] for o in a[ua] + b[ub]), r
-assert sorted(o["compilation"] for o in r["outcomes"]) == [0, 0, 0, 1, 1, 1] and sorted(o["unit"] for o in r["outcomes"]) == sorted([ua] * 3 + [ub] * 3), r
+assert sorted((o["unit"], o["compilation"]) for o in r["outcomes"]) == sorted([(ua, 0)] * 3 + [(ub, 1)] * 3), r
 strip = lambda rs: [{k: v for k, v in o.items() if k != "replay"} for o in rs]
 assert {u: strip(rs) for u, rs in d.items()} == {ua: strip(a[ua]), ub: strip(b[ub])}, (d, a, b)
 c = lambda rs: [(o["pass"], o["changed"], o["noChange"], o["fallback"]) for o in rs]

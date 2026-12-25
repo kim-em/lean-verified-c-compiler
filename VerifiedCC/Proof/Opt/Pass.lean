@@ -271,11 +271,12 @@ theorem run_eq_runOn (o : Opts) (g : Cfg.Unit) : (Opt.run o g).1 = runOn schedul
 
 /-- **Every pass of the schedule keeps every function's header**, from
 the passes' definitions alone (`Pass.Correct.header` of each pass gives
-it too): what the chain after the middle end reads of the passes
-(`Proof/Opt/Post.lean`, `header_runFunc_middle`), apart from each
-pass's proof, so that a pass's proof may use that chain and the
+it too). It supplies `header_runFunc_middle` (`Proof/Opt/Post.lean`) and
+the header facts of the passes' output that depend on it, apart from
+each pass's proof, so that a pass's proof may use those facts and the
 schedule's guarantee (`Proof/Opt/Schedule.lean`) may import every
-pass's proof. -/
+pass's proof. A pass whose header preservation is not by unfolding
+its `run` needs its own case here. -/
 theorem schedule_header : ∀ P ∈ schedule, ∀ g f, Header (P.func g f) = Header f := by
   intro P h g f
   simp only [schedule, List.mem_cons, List.not_mem_nil, or_false] at h

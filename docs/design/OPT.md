@@ -1658,10 +1658,11 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   zero-fill and loops take both outcomes, run at `-O1` too).
   *As implemented, the pass (PR 2b-ii, 2026-12-24):* `Opt.cmpbr`
   (`Compile/Opt/CmpBranch.lean`), scheduled after constant folding
-  (`schedule = [fold, cmpbr]`: folding rewrites expressions in place and
-  never makes an assignment and a branch on it, so no later pass of the
-  schedule makes a new candidate; since M3-c-3b slot promotion runs
-  before both), at every level but `-O0`. A block
+  (then `schedule = [fold, cmpbr]`: folding rewrites expressions in place
+  and never makes an assignment and a branch on it, so no earlier pass of
+  the schedule makes a new candidate; since M3-c-3b
+  `schedule = [promote, fold, cmpbr]`, promotion's assignments being
+  copies and conversions), at every level but `-O0`. A block
   whose last instruction is `x := cmp op a b` (`x` of type `int`) and
   whose terminator is a branch on the temporary `x` becomes the block
   without the assignment and a `branch (cmp op a b)`, when `x` is read
@@ -1706,8 +1707,9 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   lowered `if`,
   `while`, `&&`, unsigned `>=`, a comparison stored in a variable and a
   branch on a variable, and the levels), `Proof/Opt/PassTests.lean`
-  (fold then cmpbr reach a fixpoint: the first run's counts, and a
-  second run changes nothing), and tests/run.sh's level block
+  (at PR 2b-ii, fold then cmpbr reach a fixpoint: the first run's
+  counts, and a second run changes nothing; since M3-c-3b the same of
+  the three passes), and tests/run.sh's level block
   (`if (a < b)`: a `setl` at `-O0`; at `-O1` a `cmpl` and a `cmov` on
   its condition, with no `setcc`; both run, over signed operands across
   the sign bit, an equality and unsigned operands with the high bit
@@ -1959,22 +1961,29 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   `Proof/Opt/X64Schedule.lean`), which import promotion's, which in
   turn use the chain after the middle end; so the executable schedule
   is its own module apart from the framework (`Compile/Opt/Pass.lean`),
-  the chain reads only the schedule's headers (`schedule_header`,
-  proved from the passes' definitions, `Proof/Opt/Pass.lean`), and the
-  schedule's instances of `Pre`, references and x86-64's checks
-  (`pre_middleAt`, `refs_middleAt`, `middleAt_x64`) live with the
-  schedule's proofs. The selection's two searches (the flow states and
+  the header facts of the passes' output that chain uses
+  (`Proof/Opt/Post.lean`: `header_runFunc_middle` and the `postFunc`
+  lemmas from it) come from `schedule_header`, proved from the passes'
+  definitions (`Proof/Opt/Pass.lean`), and the schedule's instances of
+  `Pre`, references and x86-64's checks (`pre_middleAt`,
+  `refs_middleAt`, `middleAt_x64`), which emission's totality and the
+  composition use, live with the schedule's proofs. The selection's two searches (the flow states and
   the claims) terminate by well-founded recursion with no fuel (PLAN.md,
   *No fuel and no iteration caps*): each flow round is met with the
-  states before it, so the states only fall and the sum of their bits
-  is the measure, and the claims only shrink, their number the
-  measure; `selOk` checks the result whatever it is (the checker's own
-  flow analysis, `Opt.flowSolve`, likewise). Tests: the pass tests'
+  states before it, so the states only fall and the sum of their
+  masks' values is the measure, and the claims only shrink, their
+  number the measure; `selOk` checks the result whatever it is, in one
+  walk. M3-b's standalone checker (`promotable`, which the pass does
+  not run) solves its own flow analysis, `Opt.flowSolve`, the same way,
+  its measure the number of set facts, and `flowOk` checks that. Tests: the pass tests'
   rosters (`Proof/Opt/PassTests.lean`, a loop whose locals promote and
   reach a fixpoint in one run), the driver's outcome rows and
-  `opt-timer`'s stages (tests/run.sh), and tests/run.sh's level block (a
-  loop's locals loaded from the frame at `-O0` and at every other level
-  only its parameter's slot, with the same results). The rewrite keeps the position
+  `opt-timer`'s stages (tests/run.sh), a write of a constant whose
+  added conversion folding folds (`Proof/Opt/PassTests.lean`), and
+  tests/run.sh's level block (by the current emitter's slot-access
+  sequence, a loop function reads its three C slots from the frame at
+  `-O0` and exactly one, its parameter's, at every other level, with
+  the same zero-, one- and many-trip results). The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or

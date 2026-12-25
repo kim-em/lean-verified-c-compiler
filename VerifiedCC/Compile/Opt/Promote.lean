@@ -257,8 +257,11 @@ def flowRound (f : Func) (s : SlotId) (ins : Std.HashMap Label PState) : Std.Has
     (succLabels lb.2.term).foldl (fun acc l' => acc.insert l' ((acc.getD l' .top).meet o)) acc)
     (({} : Std.HashMap Label PState).insert f.entry .entry)
 
-/-- The labels the analysis solves for: the entry and every block's. -/
-def flowLabelsP (f : Func) : List Label := f.entry :: f.blocks.map (·.1)
+/-- The labels the analysis solves for: the entry, every block's, and
+every successor's (a successor no block has keeps the state its edges
+give it, as a round records it). -/
+def flowLabelsP (f : Func) : List Label :=
+  f.entry :: f.blocks.map (·.1) ++ f.blocks.flatMap fun lb => succLabels lb.2.term
 
 /-- The measure the analysis descends: its labels' states' set bits. -/
 def flowMeasureP (f : Func) (ins : Std.HashMap Label PState) : Nat :=

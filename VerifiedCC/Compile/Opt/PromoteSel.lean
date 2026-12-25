@@ -413,9 +413,11 @@ def flowRoundC (f : Func) (C : Std.HashMap SlotId Cand) (D : Claims) (top : St) 
     (lb.2.term.edges.map (·.target)).foldl (fun acc l' => acc.insert l' ((acc.getD l' top).meet o)) acc)
     (({} : Std.HashMap Label St).insert f.entry .zero)
 
-/-- The labels the flow analysis solves for: the entry and every
-block's. -/
-def flowLabels (f : Func) : List Label := f.entry :: f.blocks.map (·.1)
+/-- The labels the flow analysis solves for: the entry, every block's,
+and every successor's (a successor no block has keeps the state its
+edges give it, as a round records it). -/
+def flowLabels (f : Func) : List Label :=
+  f.entry :: f.blocks.map (·.1) ++ f.blocks.flatMap fun lb => lb.2.term.edges.map (·.target)
 
 /-- The bits of a state, as numbers: a meet is at most each side
 (`Nat.and_le_left`), so this falls with the states. -/
@@ -470,7 +472,9 @@ def allTemps (f : Func) : Claims :=
 /-- **The search**: candidates from one walk, then claims from all
 temporaries down, each round's flow states solved for the round's
 claims, until a round drops no claim (well-founded recursion on the
-number of claims; a round only drops claims). -/
+number of claims; a round only drops claims). Every block's state is
+in the result (`flowStepC` records each of `flowLabels`), as `Sel.st`
+reads it. -/
 def select (f : Func) : Sel :=
   let cs := findCands f
   let C := candTab cs
@@ -482,10 +486,7 @@ def select (f : Func) : Sel :=
     let D' := claimRound f ix C D (fun l => ins.getD l top)
     if D'.size < D.size then go D' else { cands := cs, claims := D, ins }
   termination_by D.size
-  let σ := go (allTemps f)
-  -- The states are read as `Sel.st`, absent labels as `zero`: give every
-  -- block its state explicitly.
-  { σ with ins := f.blocks.foldl (fun m lb => m.insert lb.1 (σ.ins.getD lb.1 top)) σ.ins }
+  go (allTemps f)
 
 /-- The selection if it passes its check, else no candidate. -/
 def selection (f : Func) : Sel :=
