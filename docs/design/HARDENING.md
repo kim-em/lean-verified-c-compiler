@@ -15,7 +15,7 @@ landed.
 - the stack protector: P2a (#866);
 - line information: D1a (#886), D1b1 (#902), D1b2 (#921), D1b3a (#939, `-g`), D1b3b-i (#983, the prefix maps) and D1b3b-ii (#995, the read-back).
 
-Nothing of C, F, D2 or R has landed. PLAN.md still states decision 62:b's dated exception, which S1b2 ended in docs/TRUST.md and docs/DRIVER.md. Removing it is a PLAN.md change, Kim's. None of section 8's cross-repository requests is filed yet.
+Nothing of C, F, D2 or R has landed. PLAN.md still states decision 62:b's dated exception, which S1b2 ended in docs/TRUST.md and docs/DRIVER.md. Removing it is a PLAN.md change, Kim's. Section 8's requests not marked filed or landed (all but the frontend's #365 and #386) are drafted, not filed.
 
 **Rulings so far** (section 9):
 - Q3 (a), Q5 (a) and Q10 (b), by the coordinator, 25 Dec;
@@ -24,9 +24,10 @@ Nothing of C, F, D2 or R has landed. PLAN.md still states decision 62:b's dated 
 
 Q1, Q2, Q4, Q6, Q8, Q9, Q12 and Q13 wait for Kim. The C1a, C1b and C1c text follows the Q10 ruling.
 
-**Pending rulings.** Section 9 lists open questions (Q1 to Q13). The
-plan is written on the recommended option of each, and every place
-that depends on one says so ("pending Qn"). A PR that does not depend
+**Pending rulings.** Section 9 lists open questions (Q1 to Q13). Where
+a question is ruled, the plan follows the ruling. Where it is still
+pending, the plan follows the recommended option, and every place that
+depends on it says so ("pending Qn"). A PR that does not depend
 on a pending question can proceed. A PR whose guarantee depends on one is not merged, and its
 exit criterion in section 7 is not met, until the question is ruled; if
 the ruling differs from the recommendation, this document is amended
@@ -384,7 +385,7 @@ linked-image check separately checks the bytes of the links it covers.
 A read-back of the assembled object, where one is listed, checks the
 metadata that assumption does not cover.
 
-- **Stack clash** (pending Q7). Two layers:
+- **Stack clash** (Q7 settled (a) by S1b2). Two layers:
   - *A sufficient syntactic criterion, untrusted:* `StackProbed`, over a
     code section's model directives (which have no CFI or other
     zero-size items between instructions other than labels): every
@@ -463,7 +464,7 @@ metadata that assumption does not cover.
     about accesses below the guard that do not move `%rsp`: the source
     simulation establishes that covered accesses are valid (an access
     through an invalid pointer is undefined, C17 6.5.3.2p4).
-- **Stack protector** (pending Q1, Q2, Q5). Trusted:
+- **Stack protector** (pending Q1, Q2; Q5 ruled (a)). Trusted:
   - the protection mode in `Compile.Opts` and its projection to the
     loaded image (which units of a link are protected);
   - a mode-conditioned premise of the loaded image and the environment:
@@ -582,13 +583,19 @@ metadata that assumption does not cover.
   - `IbtOk`, over an object's model: every *defined code target*, namely
     the entry of every function the unit defines (an alias label of an
     entry, `aliasCode`, is at the same address and shares its
-    `endbr64`), and every code label of ours that a tracked transfer can
-    reach, starts with `endbr64`. Under Q10's ruling the jumps between
-    blocks (block labels, trampolines, the protector's failure blocks)
-    are `notrack jmp r11`, untracked, so `IbtOk` requires that every
-    such jump carry `notrack` and asks no `endbr64` of their targets.
-    `call r10` stays tracked. The predicate quantifies over the emitted
-    transfers, not over a list of label kinds. Data labels are
+    `endbr64`), and every other destination in our code that a tracked
+    transfer of ours can reach, starts with `endbr64`. Under Q10's
+    ruling every register-indirect jump emission makes within a
+    function is `notrack jmp r11`, untracked. That covers the
+    prologue's jump to the entry block, the unconditional and
+    conditional block jumps, a trampoline's exit and the protector's
+    failure branch. `IbtOk` requires each of them to carry `notrack`
+    and asks no `endbr64` of their targets. Indirect calls (`call r10`)
+    stay tracked. Their destinations are function entries, ours (padded
+    here) or foreign ones (the linked and environment obligations
+    below). Direct calls and jumps are not tracked and carry no prefix.
+    The predicate quantifies over the emitted transfers, not over a
+    list of label kinds. Data labels are
     not code targets and need none (`int x; int *p = &x;` is an address
     constant, C17 6.6p9, of a data object). `IbtOk` is object-local.
     The linked obligation is over the resolved destination of each
@@ -817,7 +824,7 @@ metadata that assumption does not cover.
 | lean-c-frontend: `-fmacro-prefix-map=` applied to `__FILE__` (with `#line` names), `__FILE_NAME__` and `__BASE_FILE__`, each from R3's input spelling | R3 | not requested |
 | lean-c-frontend: statement positions for statements without an expression | D1b4 | not requested |
 | lean-c-frontend: each declaration's physical origin path (section 8) | R2b | not requested |
-| function-pointer F3a/F3b (#752 and its successor: calls through function pointers) | C2b's indirect-call fixtures (the `call r10` path) and the end-to-end foreign tracked-destination fixtures (C1c tests those on hand-built objects) | landed: calls through function pointers are admitted (#782, #1232, #1326, #1379, #1356) |
+| function-pointer F3a/F3b (#752 and its successor: calls through function pointers) | C2b's indirect-call fixtures (the `call r10` path) and the end-to-end foreign tracked-destination fixtures (C1c tests those on hand-built objects) | landed: F3a (#752) through Batch 8 (#1209), then F3b-i (#782), F3b-ii (#1232), F3c (#1326), F3d (#1379) and F3e (#1356) |
 | milestone 12's SQLite build through `lean-cc` | R4; the debug compile-time criterion of section 7 | not started |
 
 C1a to C1c have no function-pointer dependency: C1a pads every function
@@ -1112,7 +1119,7 @@ companion's `Target.stackProtector` check, which refuses its epilogues
 and mixed units (section 2).
 
 - **P1. TRUSTED: the mode, the canary premise and the failure call.** No
-  dependency (pending Q1, Q5). The protection mode in `Compile.Opts` (no
+  dependency (pending Q1; Q5 ruled (a)). The protection mode in `Compile.Opts` (no
   default value) and its projection to the loaded image; the
   mode-conditioned premise of section 3 in `Open.LinkLoaded`'s family,
   the reserved span in the common memory-operation and allocation
@@ -1257,7 +1264,7 @@ and mixed units (section 2).
   with that slice, and until then the case is tested on the selection
   function alone;
   `-fstack-protector-all` protects every function; `-fstack-protector`
-  protects the `-strong` set (pending Q3); `-fstack-protector-explicit`
+  protects the `-strong` set (Q3 ruled (a)); `-fstack-protector-explicit`
   stays refused; `-fno-stack-protector` turns protection off, the last of
   these options winning, which today's driver does not do. The
   predefined macros follow GCC 11.5: `__SSP__=1` under
@@ -1307,38 +1314,55 @@ and mixed units (section 2).
 
 - **C1a. TRUSTED: `IbtOk` and the landing pads.** No dependency (pending
   Q4; Q10 ruled (b)). `IbtOk` (section 3) and `emit_ibtOk` over the model.
-  Under IBT, every jump between blocks, a trampoline's included, becomes
-  `notrack jmp r11`. This also covers the conditional form, whose
-  `cmov` selects the target. The protector's failure branch uses the
-  same form once P2b2 has added it. So no block label, trampoline or
+  Under IBT, every register-indirect jump emission makes within a
+  function becomes `notrack jmp r11`:
+  - the prologue's jump to the entry block (`jumpTo`);
+  - the unconditional block jump;
+  - the conditional one, whose `cmov` selects the target;
+  - a trampoline's exit;
+  - the protector's failure branch, once P2b2 has added it. So no block label, trampoline or
   failure block is a tracked destination, and none gets an `endbr64`.
   Emission puts `endbr64` at every function entry, alias labels
   sharing it, and at every other label of ours that a tracked transfer
   (`call r10`, or an environment's call through an address we hand
   out) can reach. In today's emission those are function entries only.
-  `IbtOk` quantifies over the emitted transfers: every tracked transfer
-  of ours reaches an `endbr64`, and every untracked one is `notrack`.
+  `IbtOk` quantifies over the emitted transfers. Every register-indirect
+  jump of ours is `notrack`. Every destination in our object that an
+  indirect call can reach (a function entry) starts with `endbr64`. A
+  foreign destination of `call r10` is covered by C1c's linked evidence,
+  or by the stated premise on environment-supplied pointers (section 3),
+  not by this object-local result. Direct calls and jumps are untracked
+  and carry no prefix.
   `Emit.correct` covers the `notrack` prefix, which changes no
   execution in Kraken's model, and the entry `endbr64`s, which are
   no-operations there. The longer code needs the code-size bound of
   P2b2; whichever of C1a and P2b2 lands first adds it.
-  
-  The run-time meaning is GCC's for its switch tables (GCC 11.5 and
-  14.2.1 on the build hosts emit `notrack jmp *.L4(,%rdi,8)` under
-  `-fcf-protection=full`, with no `endbr64` at the case labels): a
-  `notrack` branch is exempt from tracking only when the process
-  enables `notrack`. A process that enforces IBT without it faults at
-  our block branches, as at GCC's switch tables. This is not modelled
-  (Q4). Tests:
-  - a mutant that drops `notrack` from a block branch whose target has no `endbr64`, refused by `IbtOk`'s named test;
+
+  The policy is GCC's default one for its switch jump tables. On the
+  build hosts, GCC 11.5 and 14.2.1 at `-O1` and `-O2 -fno-pic
+  -fcf-protection=full` emit `notrack jmp *.L4(,%rdi,8)`, with no
+  `endbr64` at the case labels, and under `-fPIE` a register-indirect
+  `notrack jmp`. Under `-mcet-switch` GCC tracks the dispatch and pads
+  the cases instead; lean-cc has no such mode. A `notrack` branch is
+  exempt from tracking only when the process enables no-track. With
+  IBT enforced and no-track disabled, the branch leaves the tracker
+  expecting `endbr64`, and the control-protection fault is raised at
+  the unpadded destination, as at GCC's switch cases. This is not
+  modelled (Q4). Tests:
+  - named mutants that drop `notrack` from each dispatch path in turn
+    (the prologue's jump, the unconditional jump, each destination of
+    the conditional one, a trampoline's exit), each refused by
+    `IbtOk`'s named test;
   - a mutant without a function entry's `endbr64`, refused likewise;
+  - a test that a register call (`call r10`) stays without `notrack`;
   - data labels and foreign references outside the predicate.
-  
+
   The combined fixture, a unit with both the protector and IBT whose
   failure branches are `notrack`, lands with whichever of C1a and P2b2
   lands second. Direct block branches (Q10 (c)) remain the long-term
   improvement. They need the object model to accept layout-dependent
-  branch sizes, and would leave no indirect branch inside a function.
+  branch sizes, and would remove the indirect block jumps (indirect
+  calls through function pointers stay).
 - **C1b. The companion's CET check, proved to pass.** Needs C1a. Emission
   runs the companion's CET-specific checks (`Target.cet`'s two checks,
   `checkLandingPads` and `unnamedCodeAddresses`, the latter refusing a
@@ -2031,10 +2055,18 @@ scheduled; the repin is that PR's predecessor (section 5,
   for units with and without code. Needed by C1c.
 - **lean-verified-asm, `notrack` targets** (Q10 ruled (b)): an
   exemption, from `Target.cetLandingPads`' address-taken rule, for code
-  labels reached only through `notrack` indirect branches. This could
-  be a caller-supplied list, stated as an assumption of the check, which
-  `IbtOk` discharges on our side. Alternatively, recognise our
-  `lea`/`cmov`/`notrack jmp` dispatch as the check does `Jump.table`'s.
+  labels reached only through `notrack` indirect branches. The
+  exemption must cover every address use of the label: a label also
+  referenced in another way keeps its obligation. Explicit
+  (`Target.landingPads`) and exported pads stay required. The request's
+  tests are an accepted dispatch-only label and a rejected mixed-use
+  one. The exemption could be a caller-supplied list, stated as an
+  assumption of the check, which `IbtOk` discharges on our side.
+  Alternatively, a dispatch proof for our `lea`/`cmov`/`notrack jmp`
+  shape, as `Jump.table_jumps` proves the library builder's dispatch.
+  That is a different thing from the generic checker's recognition: the
+  checker only recognises a table word's anchor form, and still counts
+  the cases as address-taken.
   The checker already parses and encodes `notrack` (pin `4bd7a3c3`). Its
   module documentation notes that a `notrack` table's cases count as
   address-taken. The SHSTK shapes below are then needed with `notrack
@@ -2228,9 +2260,12 @@ scheduled; the repin is that PR's predecessor (section 5,
   attribute, which the frontend does not have. With GCC's `__SSP__=1`;
   (b) implement GCC's selection; (c) refuse. Recommendation: (a).
   *Ruled (a)* (coordinator, 25 Dec). P3's docs/DRIVER.md entry states
-  that plain `-fstack-protector` protects the `-strong` selection, a
-  superset of GCC's plain selection on the frontend's source domain
-  with inlining off.
+  the rule directly: plain `-fstack-protector` protects the `-strong`
+  selection. It is a superset of GCC's plain selection for ordinary
+  sources compared with inlining off. That comparison excludes
+  attributes that change protection (`stack_protect`, which the
+  frontend accepts and ignores with a warning) or force inlining
+  (`always_inline`, which GCC honours under `-fno-inline` and `-O0`).
 - **Q4 (Kim): the level of the CET guarantee.** (a) The structural
   predicates (`IbtOk`, `ShstkOk`, the latter over covered entries and
   activations) proved of every emitted object's model (`ShstkOk` under
@@ -2306,12 +2341,13 @@ scheduled; the repin is that PR's predecessor (section 5,
   tracking only when the process enables `notrack`; (c) direct branches,
   which needs the object model to accept layout-dependent branch sizes.
   Recommendation: (a). *Ruled (b)* (coordinator, 25 Dec). Under (a),
-  every block label would be a valid indirect-branch target, which
-  defeats IBT within a function. GCC itself emits `notrack jmp` for its
-  switch tables under `-fcf-protection` (checked with GCC 11.5 and
-  14.2.1 on the build hosts), so (b) gives GCC's protection level, with
-  `endbr64` only at function entries and at the targets of tracked
-  transfers (C1a). The companion's landing-pad check needs a change for
+  every block entry would be a valid landing address for a tracked
+  indirect branch, which weakens IBT within a function. Under (b) there
+  is no `endbr64` inside a function body. This is GCC's default policy
+  for its switch jump tables under `-fcf-protection` (checked with GCC
+  11.5 and 14.2.1 on the build hosts; GCC's `-mcet-switch` instead
+  tracks them). `endbr64` goes only at function entries and at the
+  targets of tracked transfers (C1a). The companion's landing-pad check needs a change for
   it (section 8, *lean-verified-asm, `notrack` targets*). (c) stays the
   long-term improvement.
 - **Q11 (Kim): the claimed DWARF subset and the availability target.**
