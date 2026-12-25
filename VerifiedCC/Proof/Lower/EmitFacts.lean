@@ -962,9 +962,6 @@ theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = 
   case callMem =>
     intro X e fn args fty n code p n₁ hms _ _ _ ht _
     rw [typed_stmt_memStmt? ht] at hms; cases hms
-  case assignMem =>
-    intro X e lv k fn args fty n cl a n₁ code p n₂ sz hms _ _ _ _ _ _ _ ht _
-    rw [typed_stmt_memStmt? ht] at hms; cases hms
   case expr =>
     intro X e n code r n₁ _ hR hE _ ht hr
     subst hE

@@ -44,6 +44,8 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
+variable {mem : Bool}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
@@ -413,7 +415,7 @@ theorem ActRAt.resBytes_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : 
 /-- The result object of a returning activation is more than 16 bytes
 (`C.objSize_gt16_of_retInMem`, from `SInvAt`'s `RetMemOK`). -/
 theorem InvM.resSize {fl vo : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
-    (hinv : InvAt fl vo ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p) {n : Nat}
+    (hinv : InvM fl vo mem ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p) {n : Nat}
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n) : 16 < n := by
   rcases hinv.sinv.2 with ⟨-, -, hd⟩ | ⟨-, hrm, -⟩
   · rw [hp] at hd; cases hd

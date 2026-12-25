@@ -24,6 +24,8 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
+variable {mem : Bool}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
@@ -39,8 +41,8 @@ theorem retVal_of {G : Cfg.Ctx} {ρ : Cfg.Temps} {v : C.Val} {r : AExpr} {rt : O
 returns, with `RetVal` (of the function's lowered result type; possibly
 an indeterminate representation, which the later return transition
 checks); or C goes wrong. -/
-theorem fullRet_step {vo : Bool} {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : SettingAt fl vo false ps us)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X .ret) (hinv : InvAt fl vo ps (.expr e .ret k a stk m))
+theorem fullRet_step {vo : Bool} {i S K a' stk' m' e k a stk m l t' P X n r n'} (hS : SettingAt fl vo mem ps us)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X .ret) (hinv : InvM fl vo mem ps (.expr e .ret k a stk m))
     (hns : NoStutter S K) (hm : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X .ret k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

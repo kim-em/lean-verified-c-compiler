@@ -145,13 +145,13 @@ theorem MemMRAt.seqEq {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl 
   cases h with
   | src h₁ h₂ h₃ => cases hs; exact .src h₁ h₂ h₃
   | done h₁ => cases hs; exact .done h₁
-  | op hcal hargs hq h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ hcf hne =>
+  | op hcal hargs hq h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ hcf hne hdir =>
     cases hs with
     | op hs =>
       cases hs with
       | cons hf hks =>
         exact .op (hcal.seqEq hf) (hargs.seqEq hks) (orSrc_seqEqL hq hks) h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ hcf
-          (NoEffR.seqEqL (.cons hf hks) hne)
+          (NoEffR.seqEqL (.cons hf hks) hne) hdir
 
 /-- **A typed head of a decomposition under a call returned in memory** is
 of no effect: the call node itself is refused by `TRAt`
@@ -279,7 +279,7 @@ theorem memExpr_kidStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
   have hE : X.E.P.enums = (actY P a).P.enums := by rw [hX]; rfl
   have hcf := hm.callFree
   cases hm with
-  | @op _ _ _ _ _ kf ks _ cc callee n₁ ca vs n₂ sig sz al hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf₀ hkne =>
+  | @op _ _ _ _ _ kf ks _ cc callee n₁ ca vs n₂ sig sz al hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf₀ hkne hdir =>
   have hne₀ : cc ++ ca ≠ [] := by
     intro h; rw [h] at hcm; exact hcm _ _ _ _ _ _ rfl
   obtain ⟨P', hP', hty, hgr, -⟩ := hinv.memOp hrm
@@ -288,7 +288,7 @@ theorem memExpr_kidStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     (Q := fun ρ' m' e c => CallFree c → (∀ kids, e = .op (.call fn args fty gen) ty kids → ∀ x ∈ kids, NoEffR x) →
       MemMRAt X.E (a'.ctx us) ρ' m' fl e n c (n₂ + 1))
     (fun ρ' m' kf' ks' cc' ca' hcal' hargs' hq' hcf' hne' =>
-      .op hcal' hargs' hq' hrm hna hnf hva hsig hsz hal hat hco (by simpa using hcf'.left) (hne' _ rfl)) hgr hty
+      .op hcal' hargs' hq' hrm hna hnf hva hsig hsz hal hat hco (by simpa using hcf'.left) (hne' _ rfl) hdir) hgr hty
   have hcode₁ : (cfg S K).1 = (cc ++ ca ++ [.callMem ⟨n₂⟩ callee sig sz al vs]) ++ .endFull :: L := by rw [hcode]
   have hcf₁ : CallFree (cc ++ ca ++ [.callMem ⟨n₂⟩ callee sig sz al vs]) := hcf
   -- The new state, from the match of the call after the step.
@@ -430,13 +430,13 @@ theorem MemMRAt.unfold {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl
   cases hm with
   | src hmc hcf hrm =>
     cases hmc with
-    | mk hna hnf hcal hargs hva hsig hsz hal =>
+    | mk hna hnf hcal hargs hva hsig hsz hal hdir =>
       exact .op (.src hcal) (LowArgs.toM hargs) (.inr (all_src _)) hrm hna hnf hva hsig hsz hal
         (lowArgs_argsTy hT hE hargs (memCallOk_argsT hty)) (calleeOf_of hcal) hcf.left
         (NoEffR.srcMap (es := fn :: args.toList) fun e he => by
           rcases List.mem_cons.mp he with rfl | he
           · exact hnf
-          · exact hna e he)
+          · exact hna e he) hdir
 
 /-- C before the match: a silent execution of C prefixed to a `ReachAt`. -/
 theorem ReachAt.pre {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool} {E : C.EnvSpec}

@@ -45,6 +45,17 @@ theorem compat_ret_notComp_l {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
   simp only [tyCompatIn, funCompatIn, qtCompatIn, Bool.and_eq_true] at hR
   cases t <;> first | exact absurd rfl (hf _) | simp_all [tyCompatIn]
 
+/-- A function type compatible with one of a structure or union result
+(`C.funCompatIn`) is of one too. -/
+theorem funCompatIn_ret_comp {R : Nat → Nat → Bool} {E : C.EnumCmp} {f g : FunType} (h : C.funCompatIn R E f g = true)
+    {c : Nat} (hg : g.ret.ty = .composite c) : ∃ c', f.ret.ty = .composite c' := by
+  obtain ⟨⟨t, q, w⟩, ps, v, p⟩ := f
+  obtain ⟨⟨t', q', w'⟩, ps', v', p'⟩ := g
+  simp only [QualType.ty] at hg ⊢
+  subst hg
+  simp only [C.funCompatIn, C.qtCompatIn, Bool.and_eq_true] at h
+  cases t <;> first | exact ⟨_, rfl⟩ | simp_all [C.tyCompatIn]
+
 /-- A result returned in memory is of a structure or union type. -/
 theorem retInMem_comp {T : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType}
     (h : C.retInMem T cs es t = true) : ∃ c, t = .composite c := by
@@ -246,9 +257,10 @@ function block of no definition). Its three `CallMemStep`s
 (`external`, `placeRefused`, `placeMemRefused`) and C's
 (`externalMem`, `placeRefused`, `placeMemRefused`: `CExtB`) are
 1b-iii-B's, and the typing admits such a callee (`Typed.callee` asks only
-a declaration), so they cannot be refuted here: `callMem_reach` takes
-`¬ LcEnvCallee` as a premise, which 1b-iii-B replaces by the simulation
-of those steps. -/
+a declaration), so they cannot be refuted from the typing alone:
+`callMem_reach` refutes `LcEnvCallee` by the transitional `MemDefsIn`
+(`SettingAt.memDefs`, `not_lcEnvCallee`), which 1b-iii-B replaces by the
+simulation of those steps. -/
 def LcEnvCallee (us : List Lc.Unit) (a' : Lc.Act) (m' : C.Mem) (callee : Callee) : Prop :=
   ∃ v b sym, Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some v ∧ CalleeBlock m' v b (.function none sym)
 
@@ -496,12 +508,57 @@ theorem callUB_mem {vo mem : Bool} (hS : SettingAt fl vo mem ps us) {E : C.EnvSp
       Progress.intEnumCall_none (Progress.units_paramsNotEnum hS.units)⟩
     (valsOf_done_kids hvals) hno (rmwOpen_callVals hvals)
 
+/-- The declaration a direct callee names, through `Typed.calleeCompat`:
+its type is compatible with the call's. -/
+theorem calleeCompat_decl {Y : Typed.Ctx} {fty : FunType} {fn : Ast.Expr} {g : String} {d₀ : FunctionDecl}
+    (h : Typed.calleeCompat Y fty fn = true) (hd : directOf fn = some g)
+    (hf : Y.P.functions.toList.find? (·.symbol == g) = some d₀) :
+    C.funCompatIn (· == ·) (C.EnumCmp.within Y.P.enums) d₀.type fty = true := by
+  obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := directOf_some hd
+  simp only [Typed.calleeCompat, hf] at h
+  exact h
+
+/-- **No environment callee at a direct call returned in memory**, under
+the transitional `MemDefsIn`: the callee's declaration has a structure
+or union result (`funCompatIn_ret_comp`), so a definition
+(`MemDefsIn`), so its symbol's block is no environment function's
+(`callTarget_env`). -/
+theorem not_lcEnvCallee {fl vo : Bool} (hD : MemDefsIn ps) (hl : LowersAt fl vo (Profiles.retained ps) ps us)
+    {a : C.Act} {P : Program} (hP : ps[a.unit]? = some P) {X : ECtx} {a' : Lc.Act} (hAt : AtomR X (a'.ctx us) (srcL ps) a)
+    {fn : Ast.Expr} {g : String} (hg : directOf fn = some g) {fty : FunType}
+    (hcc : Typed.calleeCompat (actY P a) fty fn = true) {callee : Callee} (hco : CalleeOf X fn callee) {vp : C.Val}
+    (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some vp) {m m' : C.Mem} (hme : MemEq m m')
+    (hfb : FunBlocks (srcL ps) m) {c : Nat} (hc : fty.ret.ty = .composite c) :
+    ¬ LcEnvCallee us a' m' callee := by
+  rintro ⟨v, b', sym, hcv', p, blk, rfl, ⟨s, hn⟩, hb, -, hk⟩
+  rw [hcv] at hcv'; cases hcv'
+  obtain ⟨d₀, hfd, -⟩ : ∃ d₀, P.functions.toList.find? (·.symbol == g) = some d₀ ∧ True := by
+    cases hf : P.functions.toList.find? (·.symbol == g) with
+    | some d₀ => exact ⟨d₀, rfl, trivial⟩
+    | none =>
+      obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := directOf_some hg
+      simp [Typed.calleeCompat, actY, hf] at hcc
+  obtain ⟨ln, hln, rfl⟩ := hco g hg
+  have hsym := hAt.sym g ln hln
+  obtain ⟨bg, hres, hvpe⟩ : ∃ bg, (srcL ps).resolve a.unit g = some bg ∧ C.Val.ptr (.blk bg 0 .whole) = .ptr p := by
+    simp only [Cfg.calleeVal, hsym, Option.map_eq_some_iff] at hcv
+    exact hcv
+  cases hvpe
+  have hnn : m'.norm (.blk bg 0 .whole) = .blk bg 0 .whole := rfl
+  rw [hnn] at hn; cases hn
+  rw [← hme.blocks] at hb
+  have hnd := callTarget_env hl hP hfd hres hfb hb hk
+  obtain ⟨c', hc'⟩ := funCompatIn_ret_comp (calleeCompat_decl hcc hg hfd) hc
+  have hds : d₀.symbol = g := by have := _root_.List.find?_some hfd; simpa using this
+  exact hD a.unit P d₀ hP (List.mem_of_find?_eq_some hfd) ⟨c', hc'⟩ (hds ▸ hnd)
+
 /-- **The call of a call returned in memory** (`MSAt.memExpr` with only
 the `callMem` left, against `Lc` at it): C catches up on the operands
 (`memCallReady_of`) and makes the call `Lc` makes (`callMem_enter`), or
 goes wrong (`callUB_mem`); `Lc` making no call while C does is refuted
-(`lcMem_of_c`), and an environment callee is excluded by the
-transitional `hNoEnv` (`LcEnvCallee`, 1b-iii-B's). -/
+(`lcMem_of_c`), and an environment callee (`LcEnvCallee`, 1b-iii-B's) by
+the direct callee (`MemMRAt.op`) and the setting's transitional
+`MemDefsIn` (`not_lcEnvCallee`). -/
 theorem callMem_reach {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     {E : C.EnvSpec} {log : List C.Event} {i : Nat} {K : Lc.Cont} {a' : Lc.Act} {stk' m' fn cargs fty gen ty kids c k bs}
     {a : C.Act} {stk m P} {X : SCtx} {L B n code n' n₂ callee sig sz al vs l t'}
@@ -514,11 +571,11 @@ theorem callMem_reach {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hinv : InvM fl vo mem ps (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m))
     (hn₂ : ∀ q, a.resDest = some q → n₂ ≠ resTemp.idx)
-    (hNoEnv : ¬ LcEnvCallee us a' m' callee)
     (h : Lc.Step us E log (.stmt (.callMem ⟨n₂⟩ callee sig sz al vs) K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m, log) l t' := by
+  have hm₀ := hm
   cases hm with
-  | @op _ _ _ _ _ kf ks _ cc _ n₁ ca _ _ _ _ _ hcal hargs _ hrm _ _ _ hsig hsz hal hat hco _ _ =>
+  | @op _ _ _ _ _ kf ks _ cc _ n₁ ca _ _ _ _ _ hcal hargs _ hrm _ _ _ hsig hsz hal hat hco _ _ hdir =>
   obtain ⟨rfl, rfl⟩ : cc = [] ∧ ca = [] := by
     have := congrArg List.length hcode
     simp only [List.length_append, List.length_cons, List.length_nil] at this
@@ -550,6 +607,14 @@ theorem callMem_reach {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
   have habi : Pw (AbiTyRAt ((srcL ps).enums a.unit) fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (vs.map (·.1)) := by
     rw [hes]; exact argList_abi halT hat
   obtain ⟨hcd, -⟩ := callee_cases hS.lower hA.prog hAt hcc hup hco hcv (hinv.funs m rfl)
+  have hNoEnv : ¬ LcEnvCallee us a' m' callee := by
+    cases mem with
+    | false =>
+      exact (hinv.not_memMR hm₀ (hc.elim (fun h => .inl ⟨h.1, h.2, fun _ _ h => nomatch h⟩) .inr)).elim
+    | true =>
+      obtain ⟨g, hg⟩ := hdir
+      obtain ⟨_, hcp⟩ := retInMem_comp hrm
+      exact not_lcEnvCallee (hS.memDefs rfl) hS.lower hA.prog hAt hg hcc hco hcv hme (hinv.funs m rfl) hcp
   by_cases hC : ∃ l s, C.CallStep (srcL ps) E log (.op (.call fn cargs fty gen) ty kids') c (k.addBases bs) a stk m l s
   case neg =>
     exact .inl ⟨(.wrong, log), hstar.trans (Star.single (l := none) ⟨callUB_mem hS hok hvals hC, by simp⟩), .inl trivial⟩
@@ -589,7 +654,6 @@ theorem memExpr_opStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hinv : InvM fl vo mem ps (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m))
     (hns : NoStutter S K) (hres : ActRes a'.fn S K)
-    (hNoEnv : ∀ d callee sig sz al vs, S = .callMem d callee sig sz al vs → ¬ LcEnvCallee us a' m' callee)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m, log) l t' := by
   by_cases hlone : ∃ d f sg sz al vs, code = [.callMem d f sg sz al vs]
@@ -600,7 +664,7 @@ theorem memExpr_opStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
       exact Prod.ext hK₁ h₂
     have hn₂ : ∀ q, a.resDest = some q → n₂ ≠ resTemp.idx := fun q hq he =>
       (hres (hA.memBody hq)).2 (by simp [stWrites, he])
-    exact callMem_reach hS hA htm hX hV hm rfl hc hk hK hme hstk hdc hinv hn₂ (hNoEnv _ _ _ _ _ _ rfl) h
+    exact callMem_reach hS hA htm hX hV hm rfl hc hk hK hme hstk hdc hinv hn₂ h
   · have hcm : ∀ d f sg sz al vs, code ≠ [.callMem d f sg sz al vs] := fun d f sg sz al vs he =>
       hlone ⟨d, f, sg, sz, al, vs, he⟩
     have hnc : NotCall S := by
@@ -629,7 +693,6 @@ theorem memExpr_step {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hinv : InvM fl vo mem ps (.expr e c (k.addBases bs) a stk m))
     (hns : NoStutter S K) (hres : ActRes a'.fn S K)
-    (hNoEnv : ∀ d callee sig sz al vs, S = .callMem d callee sig sz al vs → ¬ LcEnvCallee us a' m' callee)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.expr e c (k.addBases bs) a stk m, log) l t' := by
   have hc' : (c = .discard ∧ bs = []) ∨ (bs ≠ [] ∧ c = .tmps bs .discard) := by
@@ -649,11 +712,11 @@ theorem memExpr_step {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     rcases (RStep.red (L := srcL ps) (a := a) (m := m) (C.Red.unfold (n := .call fn args fty gen) (ty := ty)
         (cat := c₀) (loc := l₀) rfl)).plus (E := E) (c := c) (k := k.addBases bs) (stk := stk) (log := log) with hp | hb
     · exact ReachAt.pre hp.star (memExpr_opStep hS hA htm hX hV hm' hc' hk hcode hme hi hstk hdc
-        (InvM.star hS.units hS.objs (SettingAt.novol hS) hp.star hinv) hns hres hNoEnv h)
+        (InvM.star hS.units hS.objs (SettingAt.novol hS) hp.star hinv) hns hres h)
     · exact .inl hb
-  | op hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf hkne =>
-    exact memExpr_opStep hS hA htm hX hV (.op hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf hkne) hc' hk hcode hme hi
-      hstk hdc hinv hns hres hNoEnv h
+  | op hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf hkne hdir =>
+    exact memExpr_opStep hS hA htm hX hV (.op hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf hkne hdir) hc' hk hcode hme hi
+      hstk hdc hinv hns hres h
   | done hle =>
     exact memExpr_end hA htm hX hV hc hk hcode hme hstk hdc hinv hns h
 

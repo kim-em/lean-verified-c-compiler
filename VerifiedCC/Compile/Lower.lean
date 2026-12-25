@@ -1507,13 +1507,14 @@ def memStmt? (X : ECtx) : Ast.Expr → Option MemStmt
 (`Slice.ExprNode.noEffect`, at every node). -/
 def noEffect (e : Ast.Expr) : Bool := !Frontend.Slice.Expr.anyNode (fun n => !Frontend.Slice.ExprNode.noEffect n) e
 
-/-- The callee of a call, as `rvalueNode`'s: a function designator's
-symbol, or the pointer to the function. -/
-def calleeOf (X : ECtx) (fn : Ast.Expr) (fl : Bool) : LM Callee :=
+/-- The callee of a call returned in memory: a function designator's
+symbol. A call through a pointer to a function is refused for now (Quake
+Q5 PR C2-low-1b-iii; the widenings PR admits it). -/
+def calleeOf (X : ECtx) (fn : Ast.Expr) : LM Callee :=
   match fn with
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ => do
     pure (Callee.direct (← symRef X f))
-  | _ => do pure (Callee.indirect (← asTy .ptr (← needVal (← rvalue X fn fl))))
+  | _ => fail "a call through a pointer to a function whose structure or union result is returned in memory"
 
 /-- A call whose result is returned in memory: the callee, evaluated
 first, then the arguments; neither may have an effect (`noEffect`), so
@@ -1524,7 +1525,7 @@ variadic prototype. -/
 def memCall (X : ECtx) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType) (fl : Bool) : LM (Temp .ptr) := do
   need (args.toList.all noEffect) "a call returned in memory with an argument that has an effect"
   need (noEffect fn) "a call returned in memory through a callee that has an effect"
-  let callee ← calleeOf X fn fl
+  let callee ← calleeOf X fn
   let vs ← rvalueArgs X args fl
   need (!vaCallOf fty) "a call through a variadic prototype whose result is returned in memory"
   let sig ← sigOf X.P.enums X.T (memCallType (Frontend.Slice.callType fty args)) fl
@@ -1534,26 +1535,17 @@ def memCall (X : ECtx) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType) (
   emit (.callMem p callee sig n al vs)
   pure p
 
-/-- A `MemStmt`: `f(args);` is the call; `x = f(args);` is the
-destination's address, the call, then a `copy` of the result object's
-bytes, zero at the structure's padding bytes (`aggPad`), as from an
-lvalue (`rvalueNode`'s structure assignment), the destination of no
-effect and not volatile. Each ends with `Lc.Stmt.endFull`, which frees
-the result object at the end of the full expression (C's
-`Step.tmpsEnd`). -/
+/-- A `MemStmt`: `f(args);` is the call, then `Lc.Stmt.endFull`, which
+frees the result object at the end of the full expression (C's
+`Step.tmpsEnd`). `x = f(args);` is refused for now (Quake Q5 PR
+C2-low-1b-iii; 1b-iii-B lowers it: the destination's address, the call,
+then a `copy` of the result object's bytes, zero at the structure's
+padding bytes, then `endFull`). -/
 def memStmt (X : ECtx) (fl : Bool) : MemStmt → LM Unit
   | .call fn args fty => do
     let _ ← memCall X fn args fty fl
     emit .endFull
-  | .assign lv k fn args fty => do
-    need (!lv.ty.quals.volatile) "a volatile structure or union assignment"
-    need (noEffect lv) "a structure or union assignment to a destination that has an effect"
-    need (Frontend.Slice.copyOk X.P.composites X.P.enums k) "a structure or union assignment of a type the slice does not copy"
-    let some n := C.objSize X.T X.P.composites X.P.enums lv.ty.ty | fail "a structure or union assignment of unknown size"
-    let a ← lvalue X lv fl
-    let p ← memCall X fn args fty fl
-    emitI (.copy a (.temp p) n (aggPad X.T X.P.composites X.P.enums k n))
-    emit .endFull
+  | .assign .. => fail "a structure or union assignment from a call returned in memory"
 
 /-- The step of a `for` (its value discarded). A call returned in memory
 is refused there (`rvalue` finds no signature for its result), unlike in

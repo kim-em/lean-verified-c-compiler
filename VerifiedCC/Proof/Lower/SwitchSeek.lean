@@ -184,13 +184,9 @@ theorem memCall_jf {fl : Bool} {X : ECtx} {fn args fty n code p n'} (h : MemCall
   cases h with
   | mk _ _ hc ha _ _ _ _ => exact ((calleeR_jf hc).append (lowArgs_jf ha)).append rfl
 
-/-- The code of a `MemStmt` (`LowSAt.callMem`, `LowSAt.assignMem`). -/
+/-- The code of a `MemStmt` (`LowSAt.callMem`). -/
 theorem callMemS_jf {fl : Bool} {X : ECtx} {fn args fty n code p n'} (h : MemCallAt X fl fn args fty n code p n') :
     JFree (code ++ [.endFull]) := (memCall_jf h).append .endFull
-
-theorem assignMemS_jf {fl : Bool} {X : ECtx} {lv n cl a n₁ fn args fty code p n' i} (hl : LowLAt X fl lv n cl a n₁)
-    (h : MemCallAt X fl fn args fty n₁ code p n') : JFree (cl ++ code ++ [.instr i, .endFull]) :=
-  ((lowL_jf hl).append (memCall_jf h)).append rfl
 
 theorem lowIs_jf {fl : Bool} {X : SCtx} {s ty steps n sts n'} (h : LowIsAt fl X s ty steps n sts n') : JFree sts := by
   induction h with
@@ -264,9 +260,6 @@ theorem lowS_setPaths (B : St) {fl : Bool} {X : SCtx} {s : Stmt} {n : Nat} {S : 
   case expr => intro X e n code r n₁ hm hl; rw [setPaths_seqList_jf B (lowR_jf hl)]; exact .expr hm hl
   case callMem =>
     intro X e fn args fty n code p n₁ hm hl; rw [setPaths_seqList_jf B (callMemS_jf hl)]; exact .callMem hm hl
-  case assignMem =>
-    intro X e lv k fn args fty n cl a n₁ code p n₂ sz hm hv hne hc hll hl
-    rw [setPaths_seqList_jf B (assignMemS_jf hll hl)]; exact .assignMem hm hv hne hc hll hl
   case init =>
     intro X x steps n s lv sts n₁ h1 h2 hi; rw [setPaths_seqList_jf B (lowIs_jf hi)]; exact .init h1 h2 hi
   case block =>
@@ -501,9 +494,6 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
   case callMem =>
     intro X e fn args fty n code p n₁ _ hl _
     rw [seek_jf J' (callMemS_jf hl).seqJF]; cases hJ <;> simp [C.seek, SeekRAt]
-  case assignMem =>
-    intro X e lv k fn args fty n cl a n₁ code p n₂ sz _ _ _ _ hll hl _
-    rw [seek_jf J' (assignMemS_jf hll hl).seqJF]; cases hJ <;> simp [C.seek, SeekRAt]
   case init =>
     intro X x steps n s lv sts n₁ _ _ hi _
     rw [seek_jf J' (lowIs_jf hi).seqJF]; cases hJ <;> simp [C.seek, SeekRAt]

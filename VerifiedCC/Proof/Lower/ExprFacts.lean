@@ -50,6 +50,8 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
+variable {mem : Bool}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
@@ -61,12 +63,24 @@ def ObjsPos (ps : List Program) [Profiles ps] : Prop :=
     ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList, ∀ n,
       C.objSize Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) v.type.ty = some n → 0 < n
 
+/-- **Transitional (Quake Q5 PR C2-low-1b-iii-A; 1b-iii-B discharges
+it):** every function a unit declares with a structure or union result
+has a definition in the linked program. It excludes a call returned in
+memory to a function of the environment (`LcEnvCallee`; such as a C
+library function with a structure result), whose steps
+(`CallMemStep.external`, `placeRefused`, `placeMemRefused`) are
+1b-iii-B's. `SettingAt.memDefs` asks it at `mem := true` only; with
+`callTarget_env` it refutes `LcEnvCallee` at a direct call (`callMem_reach`). -/
+def MemDefsIn (ps : List Program) [Profiles ps] : Prop :=
+  ∀ u P d, ps[u]? = some P → d ∈ P.functions.toList → (∃ k, d.type.ret.ty = .composite k) →
+    (srcL ps).funDefs (C.symOf u d.symbol d.linkage) ≠ []
+
 /-- The setting of `Lower.correct`, at the flag `fl` of the lowering
 and the flag `vo` of volatile lvalues: the units `ps` lower to `us`, each
 retaining its retained list (`LowersAt fl vo (Profiles.retained ps)`),
 are of the first slice with its facts at the flags, and link: the
 progress invariant's facts of the units
-(`Progress.UnitsAt ⟨fl, vo, false, false⟩`, of `Typed.checkAt fl · false vo`), the definitions'
+(`Progress.UnitsAt ⟨fl, vo, false, mem⟩`, of `Typed.checkAt fl · false vo` at `mem`), the definitions'
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
@@ -81,6 +95,9 @@ structure SettingAt (fl vo mem : Bool) (ps : List Program) [Profiles ps] (us : L
   automatic volatile objects (`ObjsVolOK`; `objsVolOK_objs_of_lower`,
   `autoVolOK_of_lower`). -/
   novol : ObjsVolOK ps
+  /-- At `mem := true`, the transitional `MemDefsIn` (1b-iii-B discharges
+  it); `settingAt`, at `mem := false`, has it trivially. -/
+  memDefs : mem = true → MemDefsIn ps
 
 /-- `SettingAt` without the floats slice. -/
 abbrev Setting (ps : List Program) [Profiles ps] (us : List Lc.Unit) := SettingAt false false false ps us
@@ -266,12 +283,12 @@ structure ExprFactsAt (fl : Bool) where
   resumesExt : ∀ ps us, ResumesExt (EM ps us)
   resumesInt : ∀ ps us, ResumesInt (EM ps us)
   /-- A full expression C starts matches its lowered code. -/
-  start : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo false ps us → ∀ {P X e c k code B a a' stk m mL}, ActRAt fl ps us P a a' →
-    X.E = (funcCtx Target.x86_64_linux P a.body).E → InvAt fl vo ps (.expr (.src e) c k a stk m) →
+  start : ∀ {vo mem : Bool} {ps us} [Profiles ps], SettingAt fl vo mem ps us → ∀ {P X e c k code B a a' stk m mL}, ActRAt fl ps us P a a' →
+    X.E = (funcCtx Target.x86_64_linux P a.body).E → InvM fl vo mem ps (.expr (.src e) c k a stk m) →
     StartAt fl (a'.ctx us) X e c k code B → MemEq m mL → (EM ps us).cur X (.src e) c k a m mL code B a'
   /-- **The expression-step theorem.** -/
-  step : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo false ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
-    MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvAt fl vo ps (.expr e c k a stk m) →
+  step : ∀ {vo mem : Bool} {ps us} [Profiles ps], SettingAt fl vo mem ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t'},
+    MSAt (EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m) → InvM fl vo mem ps (.expr e c k a stk m) →
     NotCall S → LcRes (.stmt S K a' stk' m') → Lc.Step us E log (.stmt S K a' stk' m') l t' →
     ReachAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m')
@@ -279,13 +296,13 @@ structure ExprFactsAt (fl : Bool) where
   any, is `StOK` (`CodeOK`: an `exit` leaves an enclosing construct, a
   `scope`'s slots are declared), for the target's progress
   (`rel_progress`). -/
-  codeOK : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo false ps us → ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
+  codeOK : ∀ {vo mem : Bool} {ps us} [Profiles ps], SettingAt fl vo mem ps us → ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
     X.E = (funcCtx Target.x86_64_linux P a.body).E → (EM ps us).cur X e c k a m mL code B a' → CodeOK a'.fn code B
   /-- A call instruction's operands are ready in C, or the call is the
   continuation's and C hands off to the statements. -/
-  call : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo false ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
+  call : ∀ {vo mem : Bool} {ps us} [Profiles ps], SettingAt fl vo mem ps us → ∀ {E log i dst f sig args K a' stk' m' e c k a stk m},
     MSAt (EM ps us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
-    InvAt fl vo ps (.expr e c k a stk m) → CallReadyAt ((srcL ps).enums a.unit) fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
+    InvM fl vo mem ps (.expr e c k a stk m) → CallReadyAt ((srcL ps).enums a.unit) fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')
 
 /-- `ExprFactsAt` without the floats slice. -/

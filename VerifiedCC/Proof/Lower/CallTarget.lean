@@ -39,6 +39,8 @@ args = #[])`.
 
 namespace VerifiedCC.Proof.Lower
 
+variable {mem : Bool}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Frontend
 open SF SliceCheck
@@ -147,6 +149,27 @@ theorem of_mem_funDefs {L : C.Linked} {s : C.Sym} {u : Nat} {f : FunctionDecl} {
 section
 variable {fl vo : Bool} {ps : List Ast.Program} [Profiles ps] {us : List Lc.Unit}
 
+/-- The block a direct call of `g` resolves to, declared first as `d₀` in
+the caller's unit, is the one of `g`'s symbol. -/
+theorem resolve_sym (hl : LowersAt fl vo (Profiles.retained ps) ps us) {a : C.Act} {P : Ast.Program} (hP : ps[a.unit]? = some P)
+    {g : String} {d₀ : FunctionDecl} (hd₀ : P.functions.toList.find? (·.symbol == g) = some d₀)
+    {b : Nat} (hr : (srcL ps).resolve a.unit g = some b) :
+    (srcL ps).syms[b]? = some (C.symOf a.unit g d₀.linkage) := by
+  have hnd := units_nodup hl hP
+  have hlk := declLinkage_of_find hnd hd₀
+  have hres : (srcL ps).blockOf (C.symOf a.unit g d₀.linkage) = some b := by
+    unfold C.Linked.resolve at hr
+    have hP' : (srcL ps).units[a.unit]? = some P := hP
+    simp only [hP', hlk] at hr
+    exact hr
+  unfold C.Linked.blockOf at hres
+  split at hres
+  · rename_i hs
+    cases hres
+    have hl := List.idxOf_lt_length_of_mem hs
+    rw [List.getElem?_eq_getElem hl, List.getElem_idxOf hl]
+  · cases hres
+
 /-- **What C enters at a direct call of `g`, declared first as `d₀` in
 the caller's unit `P`, through the block of `g`'s symbol** (`FunBlocks`):
 a definition `(d, body)` of unit `u` is `d₀` itself if `d₀` is a
@@ -162,21 +185,7 @@ theorem callTarget (hl : LowersAt fl vo (Profiles.retained ps) ps us) {a : C.Act
   have hnd := units_nodup hl hP
   have hdm := List.mem_of_find?_eq_some hd₀
   have hds : d₀.symbol = g := by have := _root_.List.find?_some hd₀; simpa using this
-  -- The block is the one of `g`'s symbol in the caller's unit.
-  have hlk := declLinkage_of_find hnd hd₀
-  have hres : (srcL ps).blockOf (C.symOf a.unit g d₀.linkage) = some b := by
-    unfold C.Linked.resolve at hr
-    have hP' : (srcL ps).units[a.unit]? = some P := hP
-    simp only [hP', hlk] at hr
-    exact hr
-  have hsyms : (srcL ps).syms[b]? = some (C.symOf a.unit g d₀.linkage) := by
-    unfold C.Linked.blockOf at hres
-    split at hres
-    · rename_i hs
-      cases hres
-      have hl := List.idxOf_lt_length_of_mem hs
-      rw [List.getElem?_eq_getElem hl, List.getElem_idxOf hl]
-    · cases hres
+  have hsyms := resolve_sym hl hP hd₀ hr
   have hmem : ∀ b₀, d₀.body = some b₀ → (a.unit, d₀, b₀) ∈ (srcL ps).funDefs (C.symOf a.unit g d₀.linkage) :=
     fun b₀ hb₀ => hds ▸ mem_funDefs hP hdm hb₀
   refine ⟨fun u sym d body hk hdef => ?_, fun sym hk => ?_⟩
@@ -227,20 +236,50 @@ theorem callTarget (hl : LowersAt fl vo (Profiles.retained ps) ps us) {a : C.Act
       have hm := hmem b₀ hb₀
       rw [hfd] at hm; cases hm
 
+/-- **A direct call of `g` reaching the environment's block**: `g`'s
+symbol, declared first as `d₀` in the caller's unit, has no definition
+in the linked program (`FunBlocks`, `FunOK`). -/
+theorem callTarget_env (hl : LowersAt fl vo (Profiles.retained ps) ps us) {a : C.Act} {P : Ast.Program}
+    (hP : ps[a.unit]? = some P) {g : String} {d₀ : FunctionDecl} (hd₀ : P.functions.toList.find? (·.symbol == g) = some d₀)
+    {b : Nat} (hr : (srcL ps).resolve a.unit g = some b) {m : C.Mem} (hfb : FunBlocks (srcL ps) m) {blk : C.Block}
+    (hb : m.blocks b = some blk) {sym : String} (hk : blk.kind = .function none sym) :
+    (srcL ps).funDefs (C.symOf a.unit g d₀.linkage) = [] := by
+  obtain ⟨s, hs, -, hfo⟩ := hfb b blk hb _ _ hk
+  rw [resolve_sym hl hP hd₀ hr] at hs; cases hs
+  rcases hfo with ⟨_, _, _, _, hu⟩ | ⟨hfd, -⟩
+  · cases hu
+  · exact hfd
+
 end
 
 /-- A call C makes is checked against its callee's declaration in the
-unit (`Typed.calleeCompat`, `Slice.unprotoCallOk`). -/
+unit (`Typed.calleeCompat`, `Slice.unprotoCallOk`), at any `mem`: a call
+of a scalar result (`hnc`) is of no memory statement's call
+(`memCallOk_comp`), as in `call_typed`. -/
 theorem call_callee {vo : Bool} {fl : Bool} {ps : List Ast.Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt fl vo ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+    (hinv : InvM fl vo mem ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e')
+    (hnc : ∀ k, fty.ret.ty ≠ .composite k) :
     ∃ P, ps[a.unit]? = some P ∧ Typed.calleeCompat (actY P a) fty fn = true ∧
       Slice.unprotoCallOk P.functions fn fty cargs = true := by
-  obtain ⟨hx, -⟩ := hinv.typed
-  obtain ⟨P, hP, htr, -⟩ := hx.resolve_right fun hse => by
-    obtain ⟨-, _, -, -, ⟨_, _, hpre, -⟩ | hpost⟩ := hse
-    · cases sePre_pos hpre hp
-    · cases sePost_pos hpost hp
-  obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op (plug_TR hp htr).1
+  have htr : ∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl false vo (.op (.call fn cargs fty gen) ty kids) := by
+    cases mem with
+    | false =>
+      rcases hinv.typed.1 with ⟨P, hP, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
+      · exact ⟨P, hP, (plug_TR hp htr).1⟩
+      · exact absurd rfl (sePre_pos hse hp).not_call
+      · exact absurd rfl (sePost_pos hse hp).not_call
+    | true =>
+      rcases hinv.typed.1 with ⟨P, hP, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩ | ⟨_, P, hP, _, hmr⟩
+      · exact ⟨P, hP, (plug_TR hp htr).1⟩
+      · exact absurd rfl (sePre_pos hse hp).not_call
+      · exact absurd rfl (sePost_pos hse hp).not_call
+      · rcases memR_plug hp hmr with ⟨h, -⟩ | ⟨h, -⟩
+        · exact ⟨P, hP, h⟩
+        · cases h with
+          | tr h _ => exact ⟨P, hP, h⟩
+          | callOp hok => obtain ⟨k, hk⟩ := memCallOk_comp hok; exact (hnc k hk).elim
+  obtain ⟨P, hP, htr⟩ := htr
+  obtain ⟨⟨c', l', hs⟩, -⟩ := tr_op htr
   refine ⟨P, hP, ?_⟩
   cases fl with
   | false =>

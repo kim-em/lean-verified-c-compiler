@@ -54,15 +54,22 @@ result's slice and floating types (`sameVal`), so the lowered result is
 the scalar or floating type of the function's result (`lowR_valOkTAt`). -/
 theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.Act} {a' : Lc.Act} {X : SCtx}
     {fl : Bool} {e : Ast.Expr} {k : C.Cont} {stk : List C.Frame} {m : C.Mem} {n : Nat} {code : List St}
-    {r : Option AExpr} {n₁ : Nat} (hA : ActRAt fl ps us P a a')
+    {r : Option AExpr} {n₁ : Nat} {mem : Bool} (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : TInvAt ps fl false vo (.expr (.src e) .ret k a stk m)) (hnc : ∀ k, e.ty.ty ≠ .composite k)
+    (hinv : TInvM ps fl false vo mem (.expr (.src e) .ret k a stk m)) (hnc : ∀ k, e.ty.ty ≠ .composite k)
     (hl : LowRAt X.E fl e n code r n₁) :
     RetR r a'.fn.sig.ret ∧ r.isSome := by
-  have hinv' : ExprTAt ps fl false vo false (.src e) .ret k a := by
-    rcases hinv.1 with h | ⟨h, -⟩
-    · exact h
-    · cases h
+  have hinv' : ExprTAt ps fl false vo mem (.src e) .ret k a := by
+    cases mem with
+    | false =>
+      rcases hinv.1 with h | ⟨h, -⟩
+      · exact h
+      · cases h
+    | true =>
+      rcases hinv.1 with h | ⟨h, -⟩ | ⟨h, -⟩
+      · exact h
+      · cases h
+      · rcases h with h | ⟨_, h⟩ <;> cases h
   obtain ⟨P₀, hP₀, _, hc, -⟩ := hinv'
   have hPP : P = P₀ := Option.some.inj (hA.prog.symm.trans hP₀)
   subst hPP
@@ -77,7 +84,7 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
     have h' : Typed.expr (actY P a) e false false vo = true ∧
         (Slice.QualType.sliceAt? P.enums vo a.fn.type.ret).isSome = true ∧
         Typed.tyOf P.enums e vo = Slice.QualType.sliceAt? P.enums vo a.fn.type.ret := by
-      cases vo <;> (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, beq_iff_eq] at h; exact ⟨h.1.1, h.1.2, h.2⟩)
+      cases vo <;> cases mem <;> (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, beq_iff_eq] at h; exact ⟨h.1.1, h.1.2, h.2⟩)
     obtain ⟨he, hs, hty⟩ := h'
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
     have hsig := sigOf?_retAt (vo := vo) (func_inv hA.fn hrm).2.1 (by rw [Frontend.Slice.defType_ret]; exact hτ)
@@ -89,9 +96,9 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
         ((Slice.QualType.sliceAt? P.enums vo a.fn.type.ret).isSome = true ∨ (Slice.QualType.flt? a.fn.type.ret).isSome = true) ∧
         Slice.QualType.sliceAt? P.enums vo e.ty = Slice.QualType.sliceAt? P.enums vo a.fn.type.ret ∧
         Slice.QualType.flt? e.ty = Slice.QualType.flt? a.fn.type.ret := by
-      cases vo <;> (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, Bool.or_eq_true,
-        Typed.sameVal, beq_iff_eq,
-        fltKind_beq] at h; exact ⟨h.1.1, h.1.2, h.2.1, h.2.2⟩)
+      cases vo <;> cases mem <;>
+        (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, Bool.or_eq_true,
+          Typed.sameVal, beq_iff_eq, fltKind_beq] at h; exact ⟨h.1.1, h.1.2, h.2.1, h.2.2⟩)
     obtain ⟨he, hs, hsl, hfl⟩ := h'
     have hsl' : Slice.QualType.sliceAt? P.enums vo a.fn.type.ret = Slice.QualType.sliceAt? P.enums vo e.ty := hsl.symm
     have hok := valOkTAt_congr hsl' hfl.symm (lowR_valOkTAt hT hE e hl he)

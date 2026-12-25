@@ -60,6 +60,7 @@ inductive MemMRAt (fl : Bool) : C.RExpr → Nat → List St → Nat → Prop
       C.objSize X.T X.P.composites X.P.enums fty.ret.ty = some sz →
       C.objAlign X.T X.P.composites X.P.enums fty.ret.ty = some al →
       ArgsTy X.P.enums fl args.toList vs → CalleeOf X fn callee → CallFree (cc ++ ca) → (∀ k ∈ kf :: ks, NoEffR k) →
+      (∃ f, directOf fn = some f) →
       MemMRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.callMem ⟨n₂⟩ callee sig sz al vs]) (n₂ + 1)
   /-- Returned (`C.Step.retInternalMem`, `retInternalMemMissing`, or the
   external return): its value, with no code left. -/

@@ -42,6 +42,8 @@ Owner: lane A (`Lower.correct`).
 
 namespace VerifiedCC.Proof.Lower
 
+variable {mem : Bool}
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 
@@ -530,7 +532,7 @@ automatic volatile object has `C.hasVolatile`
 (`AutoVolTy.subobject_hasVolatile`), so the object is not one, and
 `ObjsVolOK` then gives it `TyNoVol`. -/
 theorem InvM.zeroNoVol {vo : Bool} (hV : ObjsVolOK ps) {b ty path rest k a stk m}
-    (hinv : InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m)) : LocalNoVol m b := by
+    (hinv : InvM fl vo mem ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m)) : LocalNoVol m b := by
   obtain ⟨-, -, P₀, B₀, -, -, hk⟩ := hinv.sinv
   replace hk := hk.resolve_right (by rintro ⟨h, -⟩; cases h)
   obtain ⟨hsteps, ⟨x, lv, -, hbx, hlv, hty⟩, -⟩ := hk
@@ -547,10 +549,10 @@ theorem InvM.zeroNoVol {vo : Bool} (hV : ObjsVolOK ps) {b ty path rest k a stk m
 
 /-- **`ZeroSubH`**, given that the blocks of a state's scopes are objects
 (`ScopeObjs`). -/
-theorem zeroH_of_obj {vo : Bool} (hS : SettingAt fl vo false ps us)
-    (hobj : ∀ {b ty path rest k a stk m}, InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
+theorem zeroH_of_obj {vo : Bool} (hS : SettingAt fl vo mem ps us)
+    (hobj : ∀ {b ty path rest k a stk m}, InvM fl vo mem ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m) →
       ∀ b' ∈ k.scopes, ∀ blk, m.blocks b' = some blk → blk.isObject = true) :
-    ZeroSubHAt fl vo false ps us E := by
+    ZeroSubHAt fl vo mem ps us E := by
   intro log a' X P s b ty path rest k a stk m m' off sty kk wd co base n n₁ cs n₂ hA hX hb hinv hm hsub hz ho hzr
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm
@@ -591,9 +593,9 @@ theorem zeroH_of_obj {vo : Bool} (hS : SettingAt fl vo false ps us)
 /-- **C's step of a zero initialisation** (`C.Step.initZero`): the
 object's block, alive and an object, holds the subobject, which the step
 zeroes. -/
-theorem zero_cstep {vo : Bool} (hS : SettingAt fl vo false ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty path rest k a stk m off sty kk wd}
+theorem zero_cstep {vo : Bool} (hS : SettingAt fl vo mem ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty path rest k a stk m off sty kk wd}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : InvAt fl vo ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m))
+    (hinv : InvM fl vo mem ps (.stmt .null (.initRest b ty (.zero path :: rest) k) a stk m))
     (hsub : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty))
     (hz : ZeroSize X.E.T X.E.P.composites X.E.P.enums sty kk wd) :
     ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + kk * wd ≤ blk.size ∧
@@ -634,9 +636,9 @@ theorem zero_cstep {vo : Bool} (hS : SettingAt fl vo false ps us) {log : List C.
 
 /-- **C's steps of a run of zero initialisations** (`ZRun`) of adjacent
 subobjects: one each, which together zero the bytes of the run. -/
-theorem zrun_cstar {vo : Bool} (hS : SettingAt fl vo false ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty rest k a stk}
+theorem zrun_cstar {vo : Bool} (hS : SettingAt fl vo mem ps us) {log : List C.Event} {a' : Lc.Act} {X : SCtx} {P b ty rest k a stk}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) :
-    ∀ {off wd zs K m blk}, ZRun X ty off wd zs K → InvAt fl vo ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →
+    ∀ {off wd zs K m blk}, ZRun X ty off wd zs K → InvM fl vo mem ps (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m) →
       m.blocks b = some blk → off ≤ blk.size →
       off + K * wd ≤ blk.size ∧
       Star (C.openLTS (srcL ps) E) (.stmt .null (.initRest b ty (zs ++ rest) k) a stk m, log) []
@@ -669,7 +671,7 @@ theorem zrun_cstar {vo : Bool} (hS : SettingAt fl vo false ps us) {log : List C.
 /-- **The start of a run of zero initialisations** (`ZeroRunH`): C's
 steps of the run (`zrun_cstar`), and the lowered loop of all its
 elements to the same memory (`zgood_zero`). -/
-theorem zeroRunH {vo : Bool} (hS : SettingAt fl vo false ps us) : ZeroRunHAt fl vo false ps us E := by
+theorem zeroRunH {vo : Bool} (hS : SettingAt fl vo mem ps us) : ZeroRunHAt fl vo mem ps us E := by
   intro log a' X P s b ty path zs rest k a stk m m' off sty kk wd K co base n n₁ cs n₂ hA hX hb hinv hm hsub hz hzr ho hzl
   obtain ⟨blk, hblk, hal, hob, hle₀, hst⟩ := zero_cstep (log := log) hS hA hX hinv hsub hz
   have hinv₁ := InvM.cstep hS.units hS.objs (SettingAt.novol hS) hst hinv
@@ -699,7 +701,7 @@ theorem zeroRunH {vo : Bool} (hS : SettingAt fl vo false ps us) : ZeroRunHAt fl 
 /-- **The start of the initialisation of a structure or union**
 (`ZeroAggH`): C zeroes its block, of the object's size, and the lowered
 zeroing of the whole object runs to the same memory. -/
-theorem zeroAggH {vo : Bool} (hS : SettingAt fl vo false ps us) : ZeroAggHAt fl vo false ps us E := by
+theorem zeroAggH {vo : Bool} (hS : SettingAt fl vo mem ps us) : ZeroAggHAt fl vo mem ps us E := by
   intro log a' X P s b x lv steps k a stk m m' kk wd co base n n₁ cs n₂ hA hX hV hslot hb hlv hinv hco hm hz ho hzr
   have hTX : X.E.T = (srcL ps).target := (target_eq hS hX).symm
   have hCX : X.E.P.composites = (srcL ps).comps a.unit := (comps_eq hA hX).symm

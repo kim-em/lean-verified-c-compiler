@@ -266,8 +266,8 @@ abbrev TInvAt (ps : List Program) (fl : Bool) (vl : Bool) (vo : Bool) := TInvM p
 structure or union is of a slice or floating type, so no structure or
 union either (`Typed.retMem` is of a structure result): `Lower.retMem`'s
 lowering (`LowSAt.retMem`) is of no such statement. -/
-theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl vo : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo = true) (hr : ∀ k, ret.ty ≠ .composite k) :
+theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl vo mem : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo false false mem = true) (hr : ∀ k, ret.ty ≠ .composite k) :
     ∀ k, e.ty.ty ≠ .composite k := by
   intro k hk
   have h1 : Slice.QualType.sliceAt? Y.P.enums vo e.ty = none := sliceAt_comp hk
@@ -276,7 +276,7 @@ theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {
     intro hk; simp only [QualType.ty] at hk; subst hk; rfl
   have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? Y.P.enums e.ty | true => Slice.QualType.sliceV? Y.P.enums e.ty) =
       Slice.QualType.sliceAt? Y.P.enums v e.ty := by intro v; cases v <;> rfl
-  cases fl <;> cases vl <;> cases vo <;>
+  cases fl <;> cases vl <;> cases vo <;> cases mem <;>
     simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Typed.tyOf, Typed.sameVal, hs, h1, h2,
       Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h <;>
     (obtain ⟨⟨-, hx⟩, hy⟩ := h) <;>
