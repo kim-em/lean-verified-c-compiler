@@ -672,8 +672,11 @@ the parameter by name, through its type with `volatile` removed;
 `ECtx.entryAt`), else `readKind` of its type. The C model reads any
 EntryRead-shaped conversion the same way (`convKind_entry_iff`), so no
 intake exclusion is needed here. At the third flip, when volatile
-parameters are admitted, the shape test becomes ruling (iii)'s
-entry-only marker test, a one-line change in this function. -/
+parameters are admitted, the shape test is to become ruling (iii)'s
+entry-only marker test: the marker on `C.paramRead`'s conversion has to
+reach this test (which sees the operand only), and the shape-dependent
+lemmas follow; `convKind_entry_iff` is the proof obligation the new test
+has to meet. -/
 def convKind (X : ECtx) (e : Ast.Expr) : LoadKind :=
   match e with
   | .mk (.var (.local x)) t _ _ => if !t.quals.volatile && X.entryAt x t then .entry else readKind X.T X.P.enums t
@@ -1925,7 +1928,10 @@ def entrySrc (body : FunctionBody) : Ast.Stmt :=
 /-- **The statement a definition runs on entry, lowered** (`entrySrc`):
 `C.volEntry`'s block for a function with a volatile parameter, else its
 body. The volatile parameters' initialisations' reads (`C.paramRead`)
-are `entry` reads by their shape (`convKind`). -/
+are `entry` reads by their shape (`convKind`) when `X`'s entry-read test
+is the body's (`X.E.entryAt = entryAtOf body`, as `func` and `funcMem`
+set it); with another test (the default, say) they are ordinary
+loads. -/
 def entryStmt (X : SCtx) (body : FunctionBody) (floats : Bool := false) : LM Lc.Stmt :=
   stmt X (entrySrc body) floats
 

@@ -42,7 +42,8 @@ def funcCtx (T : Target) (P : Program) (body : FunctionBody) : SCtx :=
 parameter, the lowering of its body (`LowSAt`); for one with a volatile
 parameter, the lowering of `C.volEntry`'s block, its first statements
 the volatile parameters' initialisations, whose reads are `entry` reads
-by their shape (`convKind`). -/
+by their shape (`convKind`) in a context whose entry-read test is the
+body's (`entryAtOf body`, as `funcCtx` sets it). -/
 def LowEntryAt (fl : Bool) (X : SCtx) (body : FunctionBody) (n : Nat) (S : Lc.Stmt) (n' : Nat) : Prop :=
   (C.hasVolParam body = false ∧ LowSAt fl X body.body n S n') ∨
   (C.hasVolParam body = true ∧ LowSAt fl X (C.volEntry body) n S n')

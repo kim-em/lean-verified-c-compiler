@@ -379,7 +379,7 @@ theorem dblUnit_defsOKAt : DefsOKAt true [dblUnit] := by
     exact ⟨by rw [hp]; exact .nil, ⟨by rw [hp]; exact .nil, fun a ha => slotsOK_of_func hf ha⟩,
       fun p hp => by simp [jumpBody] at hp, by decide,
       by rw [Lc.Func.abiParams, Lc.Func.paramTys, func_resParam hf (by decide), hp]; rfl, (fun _ h => nomatch h),
-      fun p hp => by simp [jumpBody] at hp, func_resParam hf (by decide)⟩
+      func_resParam hf (by decide)⟩
 
 /-- So `f` and its lowering at the flag are `DefOKAt true`. -/
 example : ∃ fn, Compile.Lower.func Target.x86_64_linux dblUnit.view dblFn (jumpBody (.block #[] #[.ret (some oneD)])) true =
@@ -435,7 +435,7 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     obtain ⟨fn', hf', hp, hsl⟩ := gFn_lowers
     rw [hf] at hf'; cases hf'
     refine ⟨fun _ => ?_, fun h => absurd h (by decide)⟩
-    refine ⟨?_, ⟨?_, fun a ha => slotsOK_of_func hf ha⟩, ?_, ?_, ?_, ?_, ?_, func_resParam hf (by decide)⟩
+    refine ⟨?_, ⟨?_, fun a ha => slotsOK_of_func hf ha⟩, ?_, ?_, ?_, ?_, func_resParam hf (by decide)⟩
     · rw [hp]; exact .cons ⟨rfl, rfl⟩ .nil
     · rw [hp]
       refine .cons ⟨rfl, fun _ => rfl, ⟨_, by rw [hsl]; rfl, rfl, rfl, ⟨_, rfl, .inl rfl⟩, rfl⟩, ?_⟩ .nil
@@ -452,12 +452,6 @@ theorem gUnit_defsOKAt : DefsOKAt true [gUnit] := by
     · -- Its `double` parameter is read from the ABI unmarked.
       rw [Lc.Func.abiParams, Lc.Func.paramTys, func_resParam hf (by decide), hp, sigOf?_fnParams (func_inv hf (by decide)).2.1]; rfl
     · exact fun _ h => nomatch h
-    · -- Its `double` parameter has no volatile bit.
-      intro p hp
-      simp only [gBody, List.mem_singleton] at hp
-      subst hp
-      exact C.VolFree.noVolTy_nil (fun _ => False) (fun _ _ h => h.elim) rfl
-        (by simp [xParam, param, dblTy, C.topComps])
 
 /-! ### A call with a floating argument and result -/
 

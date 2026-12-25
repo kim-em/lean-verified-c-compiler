@@ -235,13 +235,13 @@ theorem AutoVolTy.typedSize_eq {T : Target} {cs : Array Composite} {es : Array E
     | _ => exact h.elim
 
 /-- **The parameters and automatic objects of a unit's definitions with
-a volatile part have the admitted shape** (c-2a-iii-2d-2b; the narrower
-fact the third flip gives, in place of no volatile part at all): for every
+a volatile part have the admitted shape** (c-2a-iii-2d-2b): case (a)
+is the objects with no volatile subobject that the intake admits today,
+case (b) the automatic volatile objects the third flip admits. For every
 parameter and local `v` of every definition,
 * (a) every subobject `C.subobject` finds in `v.type`, along any path
-  (the empty one, `v.type` itself, included), is not volatile-qualified
-  `C.subobject` takes no path into a
-  bit-field member, so a structure whose only volatile member is a
+  (the empty one, `v.type` itself, included), is not volatile-qualified.
+  `C.subobject` takes no path into a bit-field member, so a structure whose only volatile member is a
   bit-field passes this check; or (b) `v.type` is an automatic volatile
   object (`AutoVolTy`);
 * a parameter of case (b) is a scalar;

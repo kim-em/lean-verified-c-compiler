@@ -221,8 +221,6 @@ structure DefOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionB
   /-- Its result is no structure or union, so not returned in memory
   (`C.retInMem`): the call in has no result object. -/
   retNotComp : ∀ c, d.type.ret.ty ≠ .composite c
-  /-- Its parameters have no volatile part (`objsNoVol_of_lower`). -/
-  novol : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type
   /-- It has no temporary entry parameter (`func_resParam`). -/
   resNone : fn.resParam = none
 
@@ -412,7 +410,7 @@ and receives the address in `resTemp` (`EntryMemOK`), the parameters
 have positive sizes, it is not variadic (`Lower.funcMem`
 refuses a variadic one) and is in the ABI relation's domain, `Lc` reads
 the result object's address as an unmarked pointer and the parameters
-as C reads them, and its parameters have no volatile part. -/
+as C reads them. -/
 structure DefMemOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (fn : Lc.Func) : Prop where
   abi : Pw (AbiTyRAt P.enums fl Target.x86_64_linux) (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
   entry : EntryMemOK fl P body fn
@@ -420,7 +418,6 @@ structure DefMemOKAt (fl : Bool) (P : Program) (d : FunctionDecl) (body : Functi
   covered : C.DefCovered Target.x86_64_linux P.composites P.enums d.type body = true
   variadic : d.type.variadic = false
   marks : fn.abiParams = ⟨.ptr, false⟩ :: abiOfs (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2))
-  novol : ∀ p ∈ body.params.toList, C.TyNoVol P.composites p.var.type
 
 /-- Every definition of the units is, with its lowering at `fl`,
 `DefOKAt fl` if its result is not returned in memory, and `DefMemOKAt

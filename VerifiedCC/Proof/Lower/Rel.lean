@@ -224,9 +224,10 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   /-- `PathTyped`: every source expression of the state has its member
   operands typed where the root is volatile, names only globals its
   unit uses, has no member operand rooted at a local whose declared type
-  has `C.hasVolatile` (`LocalMembersOK`); the two
-  body clauses are indexed by the active activation's body, and by each
-  suspended activation's for its frame (`StatePT`, `PathTypedState.lean`;
+  has `C.hasVolatile` (`LocalMembersOK`); the one
+  body-indexed clause (`LocalMembersOK`) is indexed by the active
+  activation's body, and by each suspended activation's for its frame,
+  the others by the linked unit (`StatePT`, `PathTypedState.lean`;
   kept by `statePT_step`; c-2a-ii settled item 26). -/
   paths : StatePT (srcL ps) s
   /-- The linked source is well formed (`Linked.WF`), a constant of the
