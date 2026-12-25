@@ -4,6 +4,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Main.StartSize
 import VerifiedCC.Proof.Lower.VolWhole
+import VerifiedCC.Proof.Lower.DesigMem
+import VerifiedCC.Proof.Lower.Admit
+import VerifiedCC.Proof.Lower.CommonsAt
 
 /-!
 # A volatile byte of the layout inside a startup block is the block's (`vols_correspond`)
@@ -229,5 +232,107 @@ theorem vols_correspond {prof : Link.Profile} {units : List (Opts × Ast.Program
     obtain ⟨Px, hPx, hd⟩ := strs_mem_at (List.mem_of_getElem? hx')
     obtain ⟨Ux, -, hlowx⟩ := Proof.Iface.lower_get_left hl hPx
     exact absurd he' (Proof.Iface.lit_ne_symOf hPx hP hlowx hd (.inl ⟨g, hg, rfl⟩))
+
+
+/-- **Every volatile bit of a startup block is in the layout's volatile
+bytes** (`Bridge.StartBlock`'s `cover`, so `Bridge.VolCover` at startup;
+docs/design/ATOMICS.md, A5-1c-iii), the converse of `vols_correspond`:
+for the pipeline's emitted units, linked and loaded with the units'
+interface, a volatile bit (`Block.VolatileAt`) at byte `j` of the block
+of a static object at the address the layout gives its symbol has
+`a + j` in a volatile range. A block with a volatile bit has a declared
+type with a volatile part itself (`Proof.Lower.volDeclOK_init`, with
+`Admit` of every unit of `srcAt`, `admit_of_intake`): a structure or
+union with a volatile member, or an array of them, and no volatile
+qualifier of its own (`C.hasVolatile` does not look into members) is
+one the slice refuses (`Slice.checkComps`' `compOk` and `memberOk`
+refuse a volatile member of a structure or union an object of the
+unit has, so a kept global's type is `Good`, `VolFree.noVolTy_good`),
+and an object no unit defines has a block of one of its declarations'
+types, compatible with a kept one (`VolFree.kept_decl`,
+`C.Linked.WF.sameObjType`), which has a volatile part too
+(`VolFree.compat_transfer`). That kept declaration is in the interface's
+volatile objects (`Open.volsOf`), at its symbol's address, for its
+lowered size (`volEntry_at`), which is the block's (`startSize_at`,
+`Proof.Emit.oneSize_of`). A string literal's block has no volatile part. -/
+theorem vols_cover {units : List (Opts × Ast.Program)} {lcs objs}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack}
+    (hp : Pipeline units lcs objs) (hwf : (srcAt .x86_64_linux units foreign).WF)
+    {m₀ : C.Mem} (hm : C.InitMem (srcAt .x86_64_linux units foreign) m₀) :
+    ∀ (b : C.BlockId) (s : C.Sym) (blk : C.Block) (a j k : Nat), (srcAt .x86_64_linux units foreign).statics[b]? = some s →
+      m₀.blocks b = some blk → (X64.Emit.layout L objs st (ifaceAt .x86_64_linux units foreign)).symAddr s = some a →
+      blk.VolatileAt j k → (X64.Emit.layout L objs st (ifaceAt .x86_64_linux units foreign)).volB (a + j) = true := by
+  intro bk s blk a j k hsb hbk ha hv
+  have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+  have hI := iface_lower units foreign lcs objs hp hwf
+  have hD := Proof.Lower.volDeclOK_init hwf (Proof.Lower.retainedOK_srcAt hp.1)
+    (fun _ _ hP => Proof.Lower.admit_of_intake (Proof.Lower.VolFree.inSlice_of_lowers (Proof.Lower.lowersAt_srcAt hp.1) hP)) hm
+  have hv' := hv
+  unfold C.Block.VolatileAt at hv'
+  cases hty : blk.ty with
+  | untyped => rw [hty] at hv'; exact hv'.elim
+  | unknown => rw [hty] at hv'; exact hv'.elim
+  | declared O =>
+  rw [hty] at hv'
+  obtain ⟨hj, -⟩ := hv'
+  have hvO : C.hasVolatile O.type = true := by
+    rcases hD bk blk O hbk hty with h | h
+    · exact absurd hv (h j k)
+    · exact h
+  cases hsy : (srcAt .x86_64_linux units foreign).syms[bk]? with
+  | none =>
+    exfalso
+    rw [Proof.Lower.statics_lit hsy] at hsb
+    obtain ⟨x, hx', rfl⟩ := Option.map_eq_some_iff.1 hsb
+    obtain ⟨blk', hb', -, -, -, -, hty'⟩ := hm.strs _ x hx'
+    have hlen' : (srcAt .x86_64_linux units foreign).syms.length ≤ bk := List.getElem?_eq_none_iff.1 hsy
+    rw [Nat.add_sub_cancel' hlen', hbk] at hb'; cases hb'
+    rw [hty'] at hty; cases hty
+    simp [C.strTy, C.hasVolatile] at hvO
+  | some s' =>
+  rw [Proof.Lower.statics_getElem?_syms hsy] at hsb
+  cases hsb
+  have hs : s ∈ (srcAt .x86_64_linux units foreign).syms := List.mem_of_getElem? hsy
+  obtain ⟨blk', hb', hib, -⟩ := hm.blocks bk s hsy
+  rw [hbk] at hb'; cases hb'
+  have hsize := startSize_at (os := units.map (·.1)) hl hwf s hs blk hib
+  -- A kept declaration of the symbol with a volatile part.
+  obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hc₀, hv₀⟩ : ∃ d₀ ∈ (srcAt .x86_64_linux units foreign).objDecls s, ∃ P,
+      (srcAt .x86_64_linux units foreign).units[d₀.1]? = some P ∧ d₀.2 ∈ P.globals.toList ∧
+      (d₀.2.status != .declaration || (C.usedSyms P).contains d₀.2.symbol ||
+        ((srcAt .x86_64_linux units foreign).retained d₀.1).contains d₀.2.symbol) = true ∧
+      C.hasVolatile d₀.2.type = true := by
+    cases hib with
+    | fnUnit _ _ _ _ _ hty' => rw [hty'] at hty; cases hty
+    | fnEnv _ _ _ _ _ _ hty' => rw [hty'] at hty; cases hty
+    | @objUnit u g n bs _ hd _ _ _ _ _ _ _ hty' =>
+      obtain ⟨hdecl, hst⟩ := C.Linked.mem_objDefs (hd ▸ List.mem_singleton_self _)
+      obtain ⟨P, hP, hg⟩ := Proof.Lower.VolFree.objDecls_mem hdecl
+      rw [hty'] at hty; cases hty
+      refine ⟨(u, g), hdecl, P, hP, hg, ?_, hvO⟩
+      simp only [Bool.or_eq_true]
+      exact .inl (.inl (by revert hst; cases g.status <;> decide))
+    | @objEnv u g _ hd0 _ _ _ _ _ _ _ hdt =>
+      obtain ⟨d, hd, hdty, -⟩ := hdt
+      rw [hdty] at hty; cases hty
+      obtain ⟨d₀, hd₀, P₀, hP₀, hg₀, hk₀⟩ := Proof.Lower.VolFree.kept_decl hwf hs (List.ne_nil_of_mem hd0)
+      have hv₀ : C.hasVolatile d₀.2.type = true := by
+        obtain ⟨hcvr, -, -, -, -⟩ := hwf.sameObjType _ hs d₀ hd₀ d hd
+        cases h₀ : C.hasVolatile d₀.2.type
+        · have := (Proof.Lower.VolFree.compat_transfer (congrArg Quals.volatile hcvr).symm
+            ((hwf.sameObjType _ hs d hd d₀ hd₀).2.choose_spec.2.2) h₀).1
+          rw [hvO] at this; cases this
+        · rfl
+      exact ⟨d₀, hd₀, P₀, hP₀, hg₀, Bool.or_eq_true_iff.2 hk₀, hv₀⟩
+  have hsd : C.symOf d₀.1 d₀.2.symbol d₀.2.linkage = s := by
+    unfold C.Linked.objDecls at hd₀
+    obtain ⟨⟨u', P⟩, -, hg⟩ := List.mem_flatMap.1 hd₀
+    obtain ⟨g', hg', rfl⟩ := List.mem_map.1 hg
+    exact of_decide_eq_true (List.mem_filter.1 hg').2
+  rw [← hsd] at ha
+  obtain ⟨n, hmem, hvol⟩ := volEntry_at hp hP₀ hg₀ hv₀ hc₀ ha
+  rw [hsd] at hmem
+  have := Proof.Emit.oneSize_of hI s _ _ hsize hmem
+  exact hvol _ (Nat.le_add_right _ _) (by omega)
 
 end VerifiedCC.Main

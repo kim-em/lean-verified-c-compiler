@@ -132,6 +132,36 @@ theorem VolAt.keeps {ta' : TA} {m' : Mem} {V : Nat → Bool} (h : VolAt ta m V) 
     rw [volBits_congr (hk.ty b blk blk' hb hb') e1]
     exact h b blk a i hb (e3 ▸ hal) ho' hta' (e1 ▸ hi) hv
 
+theorem VolCover.keeps {ta' : TA} {m' : Mem} {V : Nat → Bool} (h : VolCover ta m V) (hk : Keeps m m')
+    (hta : ∀ b, (m.blocks b).isSome → ta' b = ta b) : VolCover ta' m' V := by
+  intro b blk' a j k hb' hal ho hta' hv
+  cases hb : m.blocks b with
+  | none => rw [hk.gone b hb] at hb'; cases hb'
+  | some blk =>
+    obtain ⟨blk₁, h₁, e1, -, e3, e4, -, -⟩ := hk.kept b blk hb
+    rw [hb'] at h₁; cases h₁
+    have ho' : blk.isObject = true := by unfold Block.isObject at ho ⊢; rw [← e4]; exact ho
+    rw [hta b (by simp [hb])] at hta'
+    rw [volatileAt_congr (hk.ty b blk blk' hb hb') e1] at hv
+    exact h b blk a j k hb (e3 ▸ hal) ho' hta' hv
+
+/-- **An access that hits a volatile bit of its object touches `V`**
+(`VolCover`): the converse of `VolAt.touches`, for the atomic accesses'
+hit (`FAct.atomHit`, `IR.AtomVolInstrStep`). -/
+theorem VolCover.touches {V : Nat → Bool} (h : VolCover ta m V) {b : BlockId} {blk : Block} {a off n : Nat}
+    (hb : m.blocks b = some blk) (hal : blk.alive = true) (ho : blk.isObject = true) (hta : ta b = some a)
+    (hnv : ¬ NoVolHit m b off n) : Flat.touches V (a + off) n = true := by
+  have : ∃ j k, off ≤ j ∧ j < off + n ∧ blk.VolatileAt j k := by
+    refine Classical.byContradiction fun hno => hnv fun blk' hb' ⟨j, k, h1, h2, _, hv⟩ => hno ?_
+    rw [hb] at hb'; cases hb'
+    exact ⟨j, k, h1, h2, hv⟩
+  obtain ⟨j, k, h1, h2, hv⟩ := this
+  simp only [Flat.touches, List.any_eq_true, List.mem_range]
+  refine ⟨j - off, by omega, ?_⟩
+  have := h b blk a j k hb hal ho hta hv
+  rw [show a + off + (j - off) = a + j by omega]
+  exact this
+
 theorem touches_or (R V : Nat → Bool) (a n : Nat) :
     Flat.touches (fun x => R x || V x) a n = (Flat.touches R a n || Flat.touches V a n) := by
   simp only [Flat.touches]
@@ -1653,36 +1683,41 @@ those of an integer, of a floating value, or of a live pointer's address
 (for `&a[1]` with `a` at `0x1000`, `0x1004`), the source revealing the
 pointer's block (at `0x1000`, its base); any bits for a value `C.VolAbi`
 gives none. -/
-theorem MemInv.volVal_exists (hI : MemInv ta m f) {t : Sty} {v : Val} {x : BitVec t.width}
-    (hv : TRel ta m t v x) : ∃ m', VolVal m t v m' x ∧ MemInv ta m' f ∧ Grow m m' := by
+theorem MemInv.volVal_exists' (hI : MemInv ta m f) {t : Sty} {v : Val} {x : BitVec t.width}
+    (hv : ValRel ta m t.width v x) : ∃ m', VolVal m t v m' x ∧ MemInv ta m' f ∧ Grow m m' := by
   by_cases hd : VolDef m t v
   · cases t with
     | int w s =>
       cases v <;> simp only [VolDef] at hd
       rename_i n
-      have e : x = BitVec.ofInt w.n n := hv.1
+      have e : x = BitVec.ofInt w.n n := hv
       subst e
       exact ⟨m, .int, hI, Grow.refl m⟩
     | ptr =>
       cases v <;> simp only [VolDef] at hd
       rename_i p
-      obtain ⟨t₀, ht, e⟩ := hv.1
+      obtain ⟨t₀, ht, e⟩ := hv
       subst e
       obtain ⟨m', hR, hI', hg, ha⟩ := hI.revealPtr_exists ht.norm hd
       exact ⟨m', .ptr hd hR ha, hI', hg⟩
     | flt fm =>
       cases fm <;> cases v <;> simp only [VolDef] at hd
       · rename_i b
-        have e : x = BitVec.ofNat 32 b.toNat := hv.1
+        have e : x = BitVec.ofNat 32 b.toNat := hv
         rw [BitVec.ofNat_toNat, BitVec.setWidth_eq] at e
         subst e
         exact ⟨m, .f32, hI, Grow.refl m⟩
       · rename_i b
-        have e : x = BitVec.ofNat 64 b.toNat := hv.1
+        have e : x = BitVec.ofNat 64 b.toNat := hv
         rw [BitVec.ofNat_toNat, BitVec.setWidth_eq] at e
         subst e
         exact ⟨m, .f64, hI, Grow.refl m⟩
   · exact ⟨m, .indet hd, hI, Grow.refl m⟩
+
+/-- `volVal_exists'`, of a typed relation. -/
+theorem MemInv.volVal_exists (hI : MemInv ta m f) {t : Sty} {v : Val} {x : BitVec t.width}
+    (hv : TRel ta m t v x) : ∃ m', VolVal m t v m' x ∧ MemInv ta m' f ∧ Grow m m' :=
+  hI.volVal_exists' hv.1
 
 /-- **Volatile accesses.** Whenever the source can make a volatile access,
 the flat machine makes it (`Cfg.FAct.vinstr`), and the source can make it
@@ -1746,6 +1781,253 @@ theorem vol_instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.
     simp only [Cfg.FAct.vinstr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some,
       ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, hR', hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hw]
+    rfl
+
+/-! ### Atomic accesses that hit a volatile bit (docs/design/ATOMICS.md, A5-1c-iii)
+
+The block rule judges an atomic access by the raw volatile bits of its
+object (`IR.NoVolHit`), the flat machine by the layout's volatile bytes
+(`FAct.atomHit`); `VolAt` and `VolCover` make the two agree for every
+live object the access reaches (`instr_atomHit`, `atomVol_atomHit`), and
+a hit makes the same event on both sides (`avol_instr_sim`). -/
+
+/-- Where a load's bytes are: a live object at its target address. -/
+theorem MemInv.loadAt_loc (hI : MemInv ta m f) {t : Sty} {ch : LoadKind} {al : Nat} {q : Ptr} {tt : Nat}
+    {b : BlockId} {off : Nat} {m₁ : Mem} {v : Val} (htt : PtrTgt ta m q tt)
+    (hL : LoadAt ch m (Cfg.chunkOf t) al q b off m₁ v) :
+    ∃ blk a, m.blocks b = some blk ∧ blk.alive = true ∧
+      blk.isObject = true ∧ ta b = some a ∧ off + (Cfg.chunkOf t).size ≤ blk.size ∧ tt = a + off := by
+  cases ch
+  · exact hI.load_loc htt hL
+  · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+    exact hI.load_loc htt hL₁
+  · cases t with
+    | ptr =>
+      obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad (show Mem.LoadV m .fnPtr _ _ _ _ _ _ from hL)
+      exact hI.load_loc (c := .fnPtr) htt hL₁
+    | int w s => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.int w s)) _ _ _ _ _ _ from hL)
+    | flt fm => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.flt fm)) _ _ _ _ _ _ from hL)
+  · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+    exact hI.load_loc htt hL₁
+
+/-- **An ordinary step of an atomic access is no flat hit**: an
+instruction the block rule runs as `InstrStep` (an atomic one asks
+`NoVolHit`) touches no byte of the layout's volatile bytes (`VolAt`),
+so `FAct.atomHit` is `false`; every other instruction has none. -/
+theorem instr_atomHit {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct}
+    (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
+    (hρ : TempsRel ta m ρ a.temps) (hV : VolAt ta m FL.volB)
+    {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ i m ρ₁ m₁) : a.atomHit FL i = false := by
+  have ev := fun {t : Sty} (e : Expr t) {v : Val} (h : e.eval X ρ = some v) => eval_rel hsym hslot hρ e h
+  cases hs with
+  | @aload t x p al o ch _ q b off m' v hp hL hnv =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.loadAt_loc htt hL
+    have hvt := hV.touches hb hal ho hta hoff hnv
+    simp only [Cfg.FAct.atomHit, Cfg.FAct.eval, hxa, ofNat_toNat hlt, ← chunk_size, hvt]
+  | @astore t p e al o _ q v b off m' hp he hS hnv =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨blk, a₀, hb, hal, ho, -, hta, hoff, rfl, -⟩ := hI.store_loc htt hS
+    have hvt := hV.touches hb hal ho hta hoff hnv
+    simp only [Cfg.FAct.atomHit, Cfg.FAct.eval, hxa, ofNat_toNat hlt, ← chunk_size, hvt]
+  | @armw t op x p e al o ch _ q y b off m₁ v z m₂ hp he hL hA hS hnv =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.loadAt_loc htt hL
+    have hvt := hV.touches hb hal ho hta hoff hnv
+    simp only [Cfg.FAct.atomHit, Cfg.FAct.eval, hxa, ofNat_toNat hlt, ← chunk_size, hvt]
+  | _ => rfl
+
+/-- **A hit is a flat hit**: an atomic access the block rule runs as a
+hit (`IR.AtomVolInstrStep`, `¬ NoVolHit` of its object) touches a byte
+of the layout's volatile bytes (`VolCover`), so `FAct.atomHit` is `true`. -/
+theorem atomVol_atomHit {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct}
+    (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
+    (hρ : TempsRel ta m ρ a.temps) (hC : VolCover ta m FL.volB)
+    {i : Instr} {ev₁ : Event} {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : AtomVolInstrStep X ρ i m ev₁ ρ₁ m₁) :
+    a.atomHit FL i = true := by
+  have ev := fun {t : Sty} (e : Expr t) {v : Val} (h : e.eval X ρ = some v) => eval_rel hsym hslot hρ e h
+  cases hs with
+  | @load t x p al o ch _ q b off m₁ v base m₂ m₃ bits hp hL hnv _ _ =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.loadAt_loc htt hL
+    have hvt := hC.touches hb hal ho hta hnv
+    simp only [Cfg.FAct.atomHit, Cfg.FAct.eval, hxa, ofNat_toNat hlt, ← chunk_size, hvt]
+  | @store t p e al o _ q v b off m₁ base m₂ m₃ bits hp he hS hnv _ _ =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨blk, a₀, hb, hal, ho, -, hta, hoff, rfl, -⟩ := hI.store_loc htt hS
+    have hvt := hC.touches hb hal ho hta hnv
+    simp only [Cfg.FAct.atomHit, Cfg.FAct.eval, hxa, ofNat_toNat hlt, ← chunk_size, hvt]
+  | @rmw t op x p e al o ch _ q y b off m₁ v z m₂ _ _ _ _ _ _ hp he hL hA hS hnv _ _ _ =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.loadAt_loc htt hL
+    have hvt := hC.touches hb hal ho hta hnv
+    simp only [Cfg.FAct.atomHit, Cfg.FAct.eval, hxa, ofNat_toNat hlt, ← chunk_size, hvt]
+
+/-- **Atomic accesses that hit a volatile bit.** Whenever the source can
+make one (`IR.AtomVolInstrStep`), the flat machine makes it
+(`Cfg.FAct.avinstr`), and the source can make it with the flat machine's
+event and a related result: the access as `instr_sim`'s, the block
+revealed at its target address and the event's bits the flat values'
+(`MemInv.volVal_exists`), as `vol_instr_sim`; for a read-modify-write,
+the old word's and the new word's (`armw_value`), revealed after the
+store. -/
+theorem avol_instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {R W : Nat → Bool}
+    (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
+    (hρ : TempsRel ta m ρ a.temps) (hR : Avoids ta m R fun _ => true) (hW : Avoids ta m W wSel)
+    {i : Instr} {ev₁ : Event} {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : AtomVolInstrStep X ρ i m ev₁ ρ₁ m₁) :
+    ∃ ev ρ' m' temps f', a.avinstr FL R W f i = some (ev, temps, f') ∧
+      AtomVolInstrStep X ρ i m ev ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧
+        TempsRel ta m' ρ' temps := by
+  have ev := fun {t : Sty} (e : Expr t) {v : Val} (h : e.eval X ρ = some v) => eval_rel hsym hslot hρ e h
+  cases hs with
+  | @load t x p al o ch _ q b off m₁ v base m₂ m₃ bits hp hL hnv _ _ =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.loadAt_loc htt hL
+    obtain ⟨ws, hread, m'', v', hL', hI', hext, hk, hv⟩ := hI.loadAt htt hL
+    have htouch := hR.touches hb hal ho rfl hta hoff
+    obtain ⟨blk', hb', -, -, hal', -⟩ := hk.kept b blk hb
+    obtain ⟨a₁, m₂', hta₁, hRv, hI₂, hg₂, -⟩ := hI'.reveal_exists hb' (by rw [hal']; exact hal)
+    rw [hta] at hta₁; cases hta₁
+    obtain ⟨m₃', hVV, hI₃, hg₃⟩ := hI₂.volVal_exists (hv.ext (hg₂.memExt ta))
+    have hg := (hg₂.trans hg₃).memExt ta
+    refine ⟨_, _, m₃', a.temps.set x (ofBytes t.width ws), f, ?_, .load hp hL' hnv hRv hVV, hI₃, hext.trans hg,
+      hk.trans (Keeps.ofGrow (hg₂.trans hg₃)), (hρ.ext (hext.trans hg)).set x (hv.ext hg)⟩
+    simp only [Cfg.FAct.avinstr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt,
+      Cfg.loadBytes, ← chunk_size, htouch, Bool.false_eq_true, ↓reduceIte, hread]
+    rfl
+  | @store t p e al o _ q v b off m₁ base m₂ m₃ bits hp he hS hnv _ _ =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨xv, hxv, hrv⟩ := ev e he
+    obtain ⟨blk, a₀, hb, hal, ho, hwr, hta, hoff, rfl, hk⟩ := hI.store_loc htt hS
+    obtain ⟨f', hw, hI', hext⟩ := hI.store_n (chunk_ne_bool t) (width_eq t) htt hrv.1 hS
+    have hR' := hR.touches hb hal ho rfl hta hoff
+    have hW' := hW.touchesW hb hal ho hwr hta hoff
+    obtain ⟨blk', hb', -, -, hal', -⟩ := hk.kept b blk hb
+    obtain ⟨a₁, m₂', hta₁, hRv, hI₂, hg₂, -⟩ := hI'.reveal_exists hb' (by rw [hal']; exact hal)
+    rw [hta] at hta₁; cases hta₁
+    obtain ⟨m₃', hVV, hI₃, hg₃⟩ := hI₂.volVal_exists (hrv.ext (hext.trans (hg₂.memExt ta)))
+    have hg := (hg₂.trans hg₃).memExt ta
+    refine ⟨_, ρ, m₃', a.temps, f', ?_, .store hp he hS hnv hRv hVV, hI₃, hext.trans hg,
+      hk.trans (Keeps.ofGrow (hg₂.trans hg₃)), hρ.ext (hext.trans hg)⟩
+    simp only [Cfg.FAct.avinstr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some,
+      ofNat_toNat hlt, Cfg.storeBytes, length_bytesOf, ← chunk_size, hR', hW', Bool.or_false,
+      Bool.false_eq_true, ↓reduceIte, hw]
+    rfl
+  | @rmw t op x p e al o ch _ q y b off m₁ v z m₂ _ _ _ _ _ _ hp he hL hA hS hnv _ _ _ =>
+    obtain ⟨xa, hxa, hra⟩ := ev p hp
+    obtain ⟨tt, htt, rfl⟩ := ptr_of_trel hra
+    have hlt := hI.lt_of_ptrTgt htt
+    obtain ⟨xv, hxv, hrv⟩ := ev e he
+    obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ : ∃ blk a, m.blocks b = some blk ∧ blk.alive = true ∧
+        blk.isObject = true ∧ ta b = some a ∧ off + (Cfg.chunkOf t).size ≤ blk.size ∧ tt = a + off := by
+      cases ch
+      · exact hI.load_loc htt hL
+      · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+        exact hI.load_loc htt hL₁
+      · cases t with
+        | ptr =>
+          obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad (show Mem.LoadV m .fnPtr _ _ _ _ _ _ from hL)
+          exact hI.load_loc (c := .fnPtr) htt hL₁
+        | int w s => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.int w s)) _ _ _ _ _ _ from hL)
+        | flt fm => exact hI.load_loc htt (show Mem.Load m (Cfg.chunkOf (.flt fm)) _ _ _ _ _ _ from hL)
+      · obtain ⟨m₁, v₁, hL₁⟩ := Mem.LoadV.toLoad hL
+        exact hI.load_loc htt hL₁
+    obtain ⟨ws, hread, m₁', v', hL', hI₁, hext₁, hk₁, hv'⟩ := hI.loadAt htt hL
+    -- The old value is an integer again where the source's is
+    -- (`loadAt_int_again`, picks included).
+    have hint : ∀ a, v = .int a → ∃ a', v' = .int a' := by
+      intro a hva
+      subst hva
+      cases t with
+      | int w s =>
+        have hLi : LoadAt ch m (.int w.bytes s) al q b off m₁ (.int a) := hL
+        have hLi' : LoadAt ch m (.int w.bytes s) al q b off m₁' v' := hL'
+        refine loadAt_int_again (ta := ta) hLi hLi' fun blk' hb' p' j hp' => ?_
+        rw [hb] at hb'; cases hb'
+        have hIc : MemInv ta (m.commit q true) f := hI.commit q true
+        have hoff' : off + (Chunk.int w.bytes s).size ≤ blk.size := hoff
+        have hread' : readBytes f (a₀ + off) (Chunk.int w.bytes s).size = some ws := hread
+        obtain ⟨hl, hrel⟩ := hIc.read_rel (by simpa using hb) hal ho hta hoff' hread'
+        obtain ⟨i, hi, hgi⟩ := List.getElem_of_mem hp'
+        have hlen : (Mem.getBytes blk off (Chunk.int w.bytes s).size).length = (Chunk.int w.bytes s).size := by
+          simp [Mem.getBytes]
+        have := hrel i (by omega)
+        have hgi' : blk.contents (off + i) = .frag p' j := by
+          rw [← hgi]; simp [Mem.getBytes]
+        rw [hgi'] at this
+        obtain ⟨-, t', ht', -⟩ := this
+        exact ⟨t', ht'⟩
+      | ptr =>
+        cases ch
+        · exact (load_ptr_not_int hL).elim
+        · exact (loadV_val_of_load (P := fun v => v ≠ .int a) (by intro s h; cases h)
+            (fun h => fun e => load_ptr_not_int (e ▸ h)) (show Mem.LoadV m (Cfg.chunkOf .ptr) _ _ _ _ _ _ from hL) rfl).elim
+        · exact (loadV_val_of_load (P := fun v => v ≠ .int a) (by intro s h; cases h)
+            (fun h => fun e => by rcases load_fn_val h with ⟨_, h'⟩ | ⟨_, h'⟩ <;> rw [e] at h' <;> cases h')
+            (show Mem.LoadV m .fnPtr _ _ _ _ _ _ from hL) rfl).elim
+        · exact (loadV_val_of_load (P := fun v => v ≠ .int a) (by intro s h; cases h)
+            (fun h => fun e => load_ptr_not_int (e ▸ h)) (show Mem.LoadV m (Cfg.chunkOf .ptr) _ _ _ _ _ _ from hL) rfl).elim
+      | flt fm =>
+        have hP : ∀ {m₀ m₀' : Mem} {v₀ : Val}, m₀.Load (Cfg.chunkOf (.flt fm)) al q b off m₀' v₀ → v₀ ≠ .int a :=
+          fun h => (load_flt_val h).1 a
+        cases ch
+        · exact (load_flt_val hL).1 a rfl |>.elim
+        · exact (loadV_val_of_load (P := fun v => v ≠ .int a) (by intro s h; cases fm <;> cases h) hP hL rfl).elim
+        · exact (load_flt_val (show Mem.Load m (Cfg.chunkOf (.flt fm)) _ _ _ _ _ _ from hL)).1 a rfl |>.elim
+        · exact (loadV_val_of_load (P := fun v => v ≠ .int a) (by intro s h; cases fm <;> cases h) hP hL rfl).elim
+    obtain ⟨z', hA', hz'⟩ := armw_value hA hint hv' (hrv.ext hext₁)
+    have htt₁ : PtrTgt ta m₁' q (a₀ + off) := hext₁.ptrTgt htt
+    -- The store, in the memory the flat-matching load leaves.
+    have henc : ∃ bs, Mem.encode (Cfg.chunkOf t) z' = some bs := by
+      cases op
+      case xchg =>
+        cases hA; cases hA'
+        cases hS with | mk _ _ _ he => exact ⟨_, he⟩
+      all_goals
+        cases t with
+        | int w s =>
+          cases v' <;> simp [ARmwOp.apply] at hA'
+          cases y <;> simp at hA'
+          subst hA'; exact ⟨_, rfl⟩
+        | _ => cases v' <;> cases y <;> simp [ARmwOp.apply] at hA'
+    obtain ⟨bs, henc⟩ := henc
+    obtain ⟨m₂', hS'⟩ := store_after_loadAt (chunk_size_pos t) rfl hL hS hL' hI₁.bounded henc
+    obtain ⟨blk', a₀', hb', hal', ho', hwr', hta', hoff', hat', hk₂⟩ := hI₁.store_loc htt₁ hS'
+    obtain ⟨f', hw, hI₂, hext₂⟩ := hI₁.store_n (chunk_ne_bool t) (width_eq t) htt₁ hz' hS'
+    have htouch := hR.touches hb hal ho rfl hta hoff
+    have hW' := (hW.keeps hk₁ (fun _ _ => rfl)).touchesW hb' hal' ho' hwr' hta' hoff'
+    rw [← hat'] at hW'
+    -- The block revealed after the store, then the two words' bits.
+    obtain ⟨blk'', hb'', -, -, hal'', -⟩ := hk₂.kept b blk' hb'
+    obtain ⟨a₁, m₃', hta₁, hRv, hI₃, hg₃, -⟩ := hI₂.reveal_exists hb'' (by rw [hal'']; exact hal')
+    rw [hta] at hta₁; cases hta₁
+    have he₃ := hext₂.trans (hg₃.memExt ta)
+    obtain ⟨m₄', hV₁, hI₄, hg₄⟩ := hI₃.volVal_exists (hv'.ext he₃)
+    have he₄ := he₃.trans (hg₄.memExt ta)
+    obtain ⟨m₅', hV₂, hI₅, hg₅⟩ := hI₄.volVal_exists' (he₄.valRel hz')
+    have he₅ := he₄.trans (hg₅.memExt ta)
+    refine ⟨_, _, m₅', a.temps.set x (ofBytes t.width ws), f', ?_, .rmw hp he hL' hA' hS' hnv hRv hV₁ hV₂, hI₅,
+      hext₁.trans he₅, hk₁.trans (hk₂.trans (Keeps.ofGrow ((hg₃.trans hg₄).trans hg₅))),
+      (hρ.ext (hext₁.trans he₅)).set x (hv'.ext he₅)⟩
+    simp only [Cfg.FAct.avinstr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt,
+      Cfg.loadBytes, Cfg.storeBytes, length_bytesOf, ← chunk_size, htouch, hW', Bool.or_false,
+      Bool.false_eq_true, ↓reduceIte, hread, hw]
     rfl
 
 end VerifiedCC.Bridge

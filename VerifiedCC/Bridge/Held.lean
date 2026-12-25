@@ -260,6 +260,12 @@ theorem _root_.VerifiedCC.IR.VolInstrStep.next_eq {X : Cfg.Ctx} {ρ : Cfg.Temps}
     ActiveCall.next cs ev = cs := by
   cases h <;> rfl
 
+/-- Nor does an atomic access's event when it hits a volatile bit. -/
+theorem _root_.VerifiedCC.IR.AtomVolInstrStep.next_eq {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : IR.Instr} {m : Mem}
+    {ev : Event} {ρ' : Cfg.Temps} {m' : Mem} (h : AtomVolInstrStep X ρ i m ev ρ' m') (cs : List ActiveCall) :
+    ActiveCall.next cs ev = cs := by
+  cases h <;> rfl
+
 /-- Between calls of the units (`Flat.NotInternal`), a call in's chain
 adds one call to the wait state's. -/
 theorem callsOf_none_of_notInternal {b : Nat} {stk : List FFrame} (hni : NotInternal stk) :
