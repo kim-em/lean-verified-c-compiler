@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.SimStmtCtl
 import VerifiedCC.Proof.Lower.RetMemFacts
+import VerifiedCC.Proof.Lower.MemRet
 
 /-!
 # The return of a result in memory
@@ -151,7 +152,7 @@ theorem retMemRet_step {L : C.Linked} {us : List Lc.Unit} {E : C.EnvSpec} {log l
 /-- **The steps of `Lc` in the windows of the return of a result in
 memory** (`MSAt.retMem`, `RetWin`). -/
 theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
-    {log i t l t' bs k a stk m a' stk' P p n al bs' b off mS}
+    (hN : NoTmpsSusp EM) {log i t l t' bs k a stk m a' stk' P p n al bs' b off mS}
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al)
@@ -159,8 +160,6 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, fal
     (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
     (hw : RetWin p n k.scopes bs' mS a' stk' i t) (h : Lc.Step us E log t l t') :
     ReachAt fl EM ps us E i (.ret (.agg bs) k a stk m, log) l t' := by
-  have hne := cNotInternal_of_res hinv hp
-  have hn' := notInternal_of_res (EM := EM) hinv hp hs
   have hsig := hA.sigRet_mem hp
   have hn0 : 0 < n := by have := hinv.resSize hp hn; omega
   cases hw with
@@ -179,6 +178,22 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, fal
       · simp only [meas, stSize] at hi; omega
     | retSomeUB hv => simp [hev] at hv
   | @ret K mL hsc hm hi0 =>
+    -- An internal caller: one suspended in a call returned in memory
+    -- (an ordinary one is refuted by `susp_not_res`).
+    by_cases hti : ∃ dst K₀ a'' stk₀, stk' = .internal dst K₀ a'' :: stk₀
+    · obtain ⟨dst, K₀, a'', stk₀, rfl⟩ := hti
+      obtain ⟨e, c, k₀, a₀, stk₁, rfl, hf, hs₁⟩ := hs.internal
+      rcases hf with ⟨P₀, X, -, -, -, hsu⟩ | ⟨rfl, k₁, bs₀, P₀, X, L, B, rfl, hA₀, htm₀, hbs, hX, hV', he, hc, hk, hK₀⟩
+      · obtain ⟨-, _, _, -, -, hh, -⟩ := hinv.sinv.1.2.2 _ List.mem_cons_self
+        exact (susp_not_res hN hinv.intRes hp hsu (by omega)).elim
+      · have hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit)
+            a.fn.type.ret.ty = true := by
+          rcases hinv.sinv.2 with ⟨-, -, hd⟩ | ⟨-, hrm, -⟩
+          · rw [hp] at hd; cases hd
+          · exact hrm
+        exact retMemRet_internalMem hrm hp hn hal hps hst hA.tmps hsc hm hA₀ htm₀ hbs hX hV' he hc hk hK₀ hs₁ hdc.2 h
+    have hn' : ∀ dst K₀ a'' stk₀, stk' ≠ .internal dst K₀ a'' :: stk₀ := fun _ _ _ _ h => hti ⟨_, _, _, _, h⟩
+    have hne := hs.notInternal hn'
     rcases retMemRet_step (E := E) (log := log) hne hn' hp hn hn0 hal hps hst hsig
         hA.tmps (hA.resBytes_mem rfl hp hn) hsc (retMem_expose hst hn0 hm).1
         (fun f => (retMem_expose_at f hst hn0 hm).2) h with
