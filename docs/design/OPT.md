@@ -1916,20 +1916,26 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   for every marking from every start, under `SymBelow` of the start
   memory's next block and `hEn`. M3-c-2b-ii-3 (`Proof/Opt/PromotePass.lean`)
   proves `promote_correct : promote.Correct`. A function the pass
-  changes (`promEn`: both load counts drop) is SSA construction of its
+  changes (`promEn`: the raw rewrite's and its SSA construction's load
+  counts each strictly below the input's) is SSA construction of its
   raw rewrite (`promote_func`), so a link of the pass is two links: the
   raw program, which differs from the input only in the chosen
   functions (`RawRel`, from `Pass.Some`'s selected units, which are in
   SSA form of their non-floating temporaries, giving `hEn`), refines the
-  input for its marking (`Promote.refines`; `SymBelow` from `Start`);
-  the output, SSA construction of the raw program's chosen functions
-  (`Ssa.Mix`, choosing by the source function of the same name),
-  refines the raw program for every marking (`Ssa.correct_mixOpt`);
-  `Opt.Refines.trans_mo` composes them, since the second link takes no
-  escape. The raw rewrite keeps `Cfg.FuncOk`, the block parameters, the
+  input for the input's marking (`Promote.refines`, which consumes
+  `Start` itself and `SymBelow`, derived from `Start.sym`); the output,
+  SSA construction of the raw program's chosen functions (`Ssa.Mix`,
+  each raw function constructed when the first function of its name
+  that `funcIn` finds in the same unit of the input was chosen), refines
+  the raw program for every marking (`Ssa.correct_mixOpt`, at
+  `fun _ => True`); `Opt.Refines.trans_mo` composes this output-to-raw
+  link, which takes no escape through undefined behaviour, with the
+  raw-to-input one. The raw rewrite keeps `Cfg.FuncOk`, the block parameters, the
   slot discipline (it adds only `set`s), call and return typing, and the
   references but a replaced load's slot reference (SSA construction
-  keeps all of them, `funcRefs_func`), so `Pre`, `Refs` and the foreign
+  keeps all of them, `funcRefs_func`), so `Pre` is kept, the output's
+  references are among the input's (the pass adds none; a slot whose
+  only reference was a replaced load may lose it), and the foreign
   references are kept; SSA construction gives `SsaInt` of a changed
   function. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's

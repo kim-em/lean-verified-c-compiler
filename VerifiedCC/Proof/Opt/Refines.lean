@@ -38,9 +38,11 @@ stays permitted after a trace the source can produce, as in
   source is the schedule's input, so the schedule's guarantee needs the
   premise only there. Without it, the passes still give `Sem.Refines`
   (`Sem.Refines.trans` of `Opt.Refines.refines`).
-* `Opt.Refines.trans_mo`: with no premise, when the first link holds for
-  the marking of every state, so that it takes no escape through its
-  source's undefined behaviour (a link with no escape, `Opt.MxBSim`).
+* `Opt.Refines.trans_mo`: with no `NoModelOnly` premise, when the first
+  link holds for the marking of every state (`fun _ => True`), so that
+  it takes no escape through its source's undefined behaviour (an
+  escape through an environment violation stays possible). An
+  `Opt.MxBSim` is one way to give such a link.
 
 The premise is no hypothesis of the main theorems: they consume
 `Sem.Refines`.

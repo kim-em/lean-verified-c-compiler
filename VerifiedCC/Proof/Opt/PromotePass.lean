@@ -20,25 +20,30 @@ docs/design/OPT.md, section 3.3 (M3). `promote_correct : promote.Correct`.
   every marking (`Ssa.correct_mixOpt`); `Opt.Refines.trans_mo` composes
   them.
 * **What the output keeps**: the raw rewrite only replaces loads by
-  `set`s and adds `set`s after writes (`rwInstP_cases`), so it keeps the
+  `set`s and adds `set`s after writes (`rwInstP_refs`), so it keeps the
   slot discipline (`funcDisc_rwFuncWith`), call and return typing, and
   every reference but a replaced load's slot reference
   (`funcRefs_rwFuncWith_sub`, `_sup`); SSA construction keeps every
   reference (`funcRefs_func`). Hence `Pre` (`promote_pre`), the
-  references (`promote_refs`), the foreign references
-  (`promote_imports`), the headers (`promote_header`) and `SsaInt`
-  (`promote_keepsSsa`).
-* **Regressions of the simulation**: a call through one unit to another
-  unit's same-name function enters the callee unit's raw function
-  (`Promote.call_two_units`); a return with no destination, internal
-  or external, advances the caller's record to `k + 1`
-  (`Promote.ret_none_internal`, `ret_none_external`; the premises, taken
-  as hypotheses, are met with records running the rewrite,
-  `ret_none_internal_witness`); a certified write
-  whose operand has no value (`1 / 0`, `divZero`) ends both executions
-  at `.wrong` after one raw step (`Promote.write_undef`), and one that
-  succeeds is followed by exactly one silent raw step, the added `set`
-  (`Promote.write_ok`).
+  output's references among the input's (`promote_refs`: the pass adds
+  none, and a slot whose only reference was a replaced load may lose
+  it), the foreign references (`promote_imports`), the headers
+  (`promote_header`) and `SsaInt` (`promote_keepsSsa`).
+* **Regressions of the simulation**, their matching premises taken as
+  hypotheses: a raw call to a function block tagged for unit 1, from
+  any caller, enters the raw rewrite of unit 1's `f`
+  (`Promote.call_two_units`, by inversion of the raw `CallStep`); a
+  return with no destination, internal or external, advances the
+  caller's record to `k + 1` on its successful branch
+  (`Promote.ret_none_internal`, `ret_none_external`), and the internal
+  return's premises are met, with records running the rewrite
+  (`ret_none_internal_witness`); a store followed by the supplied
+  `set`, its operand having no value in the raw activation, has one raw
+  step, to `.wrong`, and the source's store goes to `.wrong` too
+  (`Promote.write_undef`), and one whose raw step reaches a running
+  state is followed by exactly one silent raw step, the `set`
+  (`Promote.write_ok`). `divZero` (`1 / 0`) checks separately that
+  `detE` certifies an operand with no value.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -95,10 +100,13 @@ theorem exprRefs_roundExpr (fn : SymRef) : ∀ (t : Sty) (e : Expr t), exprRefs 
   | .ptr, _ => rfl
   | .flt _, _ => rfl
 
-/-- **What the raw rewrite makes of one instruction**: the instruction
-itself; a slot load, become a `set` from a temporary; or a write
-followed by a `set` of an expression the write already reads. -/
-theorem rwInstP_cases (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) (st : St) (i : Inst) :
+/-- **The references of what the raw rewrite makes of one
+instruction**: the instruction itself; a `set` from a temporary, of an
+instruction (a replaced load) whose references are all slot references;
+or the instruction followed by a `set` of an expression whose references
+the instruction has (a certified write). `Promote.rwInstP_cases` gives
+the load and write constructors, but not the load's slot pointer. -/
+theorem rwInstP_refs (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) (st : St) (i : Inst) :
     rwInstP C D N st i = [i] ∨
     (∃ (o : IR.Instr) (t : Sty) (x y : Temp t), i = .op o ∧ rwInstP C D N st i = [.op (.set x (.temp y))] ∧
       ∀ fn k, k ∈ instRefs fn i → ∃ s, k = .slot fn s) ∨
@@ -125,7 +133,7 @@ theorem rwInstP_cases (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) (st :
 
 theorem refs_rwInstP_sub {fn : SymRef} {i : Inst} {k : RefKey}
     (h : k ∈ (rwInstP C D N st i).flatMap (instRefs fn)) : k ∈ instRefs fn i := by
-  rcases rwInstP_cases C D N st i with e | ⟨o, t, x, y, rfl, e, -⟩ | ⟨o, t, y, ex, rfl, e, he⟩
+  rcases rwInstP_refs C D N st i with e | ⟨o, t, x, y, rfl, e, -⟩ | ⟨o, t, y, ex, rfl, e, he⟩
   · rw [e] at h; simpa using h
   · rw [e] at h; simp [instRefs, instrRefs, exprRefs] at h
   · rw [e] at h
@@ -136,7 +144,7 @@ theorem refs_rwInstP_sub {fn : SymRef} {i : Inst} {k : RefKey}
 
 theorem refs_rwInstP_sup {fn : SymRef} {i : Inst} {k : RefKey} (h : k ∈ instRefs fn i)
     (hk : ∀ s, k ≠ .slot fn s) : k ∈ (rwInstP C D N st i).flatMap (instRefs fn) := by
-  rcases rwInstP_cases C D N st i with e | ⟨o, t, x, y, rfl, e, hs⟩ | ⟨o, t, y, ex, rfl, e, -⟩
+  rcases rwInstP_refs C D N st i with e | ⟨o, t, x, y, rfl, e, hs⟩ | ⟨o, t, y, ex, rfl, e, -⟩
   · rw [e]; simpa using h
   · obtain ⟨s, rfl⟩ := hs fn k h; exact (hk s rfl).elim
   · rw [e]; simp [h]
@@ -167,7 +175,7 @@ theorem mem_rwBodyP_set {j : Inst} :
   | st, i :: is, h => by
     simp only [rwBodyP, List.mem_append] at h
     rcases h with h | h
-    · rcases rwInstP_cases C D N st i with e | ⟨o, t, x, y, rfl, e, -⟩ | ⟨o, t, y, ex, rfl, e, -⟩ <;> rw [e] at h
+    · rcases rwInstP_refs C D N st i with e | ⟨o, t, x, y, rfl, e, -⟩ | ⟨o, t, y, ex, rfl, e, -⟩ <;> rw [e] at h
       · exact .inl (by simp at h; simp [h])
       · simp at h; exact .inr ⟨_, _, _, h⟩
       · simp at h
@@ -183,20 +191,12 @@ theorem tailOk_cons (A : IR.Label → List SlotId) (Dl : List SlotId) (i : Inst)
       ((match i with | .alloc ss => decide ss.Nodup && ss.all (· ∉ Dl) | _ => true) && tailOk A (slotsAfter Dl i) is t) := by
   cases i <;> simp [tailOk, slotsAfter]
 
-theorem tailOk_ops (A : IR.Label → List SlotId) (Dl : List SlotId) (t : Term) :
-    ∀ (os : List Inst) (is : List Inst), (∀ j ∈ os, ∃ o, j = .op o) → tailOk A Dl (os ++ is) t = tailOk A Dl is t
-  | [], _, _ => rfl
-  | j :: os, is, h => by
-    obtain ⟨o, rfl⟩ := h j (List.mem_cons_self ..)
-    simp only [List.cons_append, tailOk]
-    exact tailOk_ops A Dl t os is fun j hj => h j (List.mem_cons_of_mem _ hj)
-
 theorem tailOk_rwBodyP (A : IR.Label → List SlotId) (t : Term) :
     ∀ (Dl : List SlotId) (st : St) (is : List Inst), tailOk A Dl (rwBodyP C D N st is) t = tailOk A Dl is t
   | _, _, [] => rfl
   | Dl, st, i :: is => by
     simp only [rwBodyP]
-    rcases rwInstP_cases C D N st i with e | ⟨o, t', x, y, rfl, e, -⟩ | ⟨o, t', y, ex, rfl, e, -⟩ <;> rw [e]
+    rcases rwInstP_refs C D N st i with e | ⟨o, t', x, y, rfl, e, -⟩ | ⟨o, t', y, ex, rfl, e, -⟩ <;> rw [e]
     · rw [List.singleton_append, tailOk_cons, tailOk_cons, tailOk_rwBodyP A t]
     · rw [List.singleton_append]; simp only [tailOk]; exact tailOk_rwBodyP A t Dl _ is
     · simp only [List.cons_append, List.nil_append, tailOk]; exact tailOk_rwBodyP A t Dl _ is
@@ -363,8 +363,9 @@ theorem promote_imports (g : Cfg.Unit) (k : SymRef × ForeignKind) (h : Foreign 
 
 /-! ### The link: SSA construction after the raw rewrite -/
 
-/-- `Pass.Some` with the units the pass transformed, each of which is in
-SSA form of its non-floating temporaries when the pass needs it. -/
+/-- `Pass.Some` with the units selected for application (`ap`; their
+functions may all be unchanged), each of which is in SSA form of its
+non-floating temporaries when the pass needs it. -/
 theorem some_spec_ssa {P : Pass} {gs gs' : List Cfg.Unit} (h : P.Some gs gs') :
     ∃ ap : Nat → Bool, (∀ u, gs'[u]? = gs[u]?.map fun g => if ap u then P.unit g else g) ∧
       ∀ u g, gs[u]? = some g → ap u = true → P.needsSsa = true → Cfg.SsaInt g := by
@@ -495,10 +496,11 @@ open VerifiedCC.Compile.Opt (selection Cand promT detE Claims rwFunc roundExpr)
 open VerifiedCC.Proof.Opt (Determ)
 
 /-- Regression: a call's callee is looked up in the unit its function
-block names, not the caller's. Two units each with a function `f`, only
-unit 1's chosen; a call to unit 1's `f`, whatever the caller's unit, enters
-the raw rewrite of unit 1's `f` at its entry block, in an activation of
-unit 1. -/
+block names, not the caller's. Two units, the second's function `f₁`
+named `f` and chosen, the first's `f₀` (of any name) not; a raw call to
+a function block tagged `(some 1, "f")`, whatever the caller's unit,
+enters the raw rewrite of `f₁` at its entry block, in an activation of
+unit 1 (inversion of the raw `CallStep`). -/
 theorem call_two_units {g₀ g₁ : Cfg.Unit} {f₀ f₁ : Func} (h₁ : f₁.name.name = "f") {gsR : List Cfg.Unit}
     (hG : RawRel (fun u _ => u == 1) [{ g₀ with funcs := [f₀] }, { g₁ with funcs := [f₁] }] gsR)
     {log : List Event} {aR : Cfg.Act} {dst : Option ATemp} {f : Callee} {sig : Sig} {args : List AExpr}
@@ -592,10 +594,13 @@ theorem ret_none_external {E : EnvSpec} {log : List Event} {a₀ aR₀ : Cfg.Act
   | extRet => exact .inr ⟨⟨_, _, rfl⟩, ts', by rw [hp]; simp [Ssa.adv], hC⟩
   | envBad => exact .inl rfl
 
-/-- Regression: a certified write whose operand does not evaluate (such
-as `1 / 0`, which `detE` certifies, being no temporary: `divZero_detE`)
-has exactly one raw step, silent, to `.wrong`, and the source's write
-goes to `.wrong` too: the raw program takes no added `set`. -/
+/-- Regression: a store of a candidate's type followed by the supplied
+`set` (the shape of a certified write's rewrite; the premises do not
+tie the slot to the candidate's or the sequence to the rewrite), its
+operand having no value in the raw activation, has exactly one raw step,
+silent, to `.wrong`, and the source's store goes to `.wrong` too
+(`write_back`'s terminal arm): the raw program takes no added `set`.
+`divZero` is such an operand, which `detE` certifies. -/
 theorem write_undef {E : EnvSpec} {log : List Event} {a aR : Cfg.Act} (hA : ActM true a aR) {c : Cand}
     (hc : c ∈ (selection a.fn).cands) {s : SlotId} {e : Expr c.ty} {al : Nat} (hnf : c.ty.isFlt = false)
     (hdet : ∀ v, e.eval (a.ctx gs) a.temps = some v → Determ v)
@@ -621,10 +626,11 @@ theorem write_undef {E : EnvSpec} {log : List Event} {a aR : Cfg.Act} (hA : ActM
   · exact ⟨rfl, rfl, hs⟩
   · exact hR.elim
 
-/-- Regression: a certified write whose raw step reaches a running state
-(it succeeded) is followed by exactly one raw step, the added `set`,
-silent, to a state matching the source's after the write: the lookahead
-of `R1`, between two matched states. -/
+/-- Regression: a store followed by the supplied `set` (as in
+`write_undef`) whose raw step reaches a running state (it succeeded) is
+followed by exactly one raw step, the `set`, silent, to a state matching
+the source's after the store (`write_back`'s lookahead arm, which
+`Promote.sim` takes as `R1`). -/
 theorem write_ok {E : EnvSpec} {log : List Event} {a aR : Cfg.Act} (hA : ActM true a aR) {c : Cand}
     (hc : c ∈ (selection a.fn).cands) {s : SlotId} {e : Expr c.ty} {al : Nat} (hnf : c.ty.isFlt = false)
     (hdet : ∀ v, e.eval (a.ctx gs) a.temps = some v → Determ v)
