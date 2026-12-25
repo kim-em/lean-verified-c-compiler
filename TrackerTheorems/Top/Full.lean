@@ -13,9 +13,10 @@ caller at `main`'s address): their facts (`Facts`), whose derivations
 are in `Common.env A` and wait only in calls of `putchar` (`PutW`), are
 the world `{}`'s facts with the plan `Plan.writes output` (`Facts.gen`:
 the derivations' environment is `env A`, whose contracts are the
-world's, `envOf_eq`; a call of `putchar` is answered with its successful
-response along the path of `realizable`, `putW_good`; and `stdout` is
-not modelled, so every state keeps its bytes, `skOf_of_not`). So
+world's, `envOf_eq`; `stdout` is not modelled, so the obligation to keep
+its bytes is void, `skOf_of_not`; and the execution of `realizable`
+answers every call of `putchar` with its successful response,
+`putW_good`, through `GBase.exec_of_respond` with no path property). So
 `c_run : CSpecOf units {} (Outcome {} output)` and `machine_run :
 MachineSpecOf units {} (Outcome {} output)` are the general ones
 (`TrackerTheorems/Top/World.lean`) of `Facts.gen`.
@@ -87,9 +88,9 @@ structure Facts (units : List Ast.Program) (output : String) where
 
 variable {units : List Ast.Program} {output : String}
 
-/-- **A `putchar` row's facts are the world `{}`'s, with the plan
-`Plan.writes output`** (module documentation). -/
-def Facts.gen (F : Facts units output) : GFacts units {} (Plan.writes F.bytes) where
+/-- **The facts of a `putchar` row's derivations are the world `{}`'s,
+with the plan `Plan.writes output`** (module documentation). -/
+def Facts.base (F : Facts units output) : GBase units {} (Plan.writes F.bytes) where
   mainUnit := F.mainUnit
   mainDecl := F.mainDecl
   mainBody := F.mainBody
@@ -110,15 +111,25 @@ def Facts.gen (F : Facts units output) : GFacts units {} (Plan.writes F.bytes) w
   Pre os _ A _ m := F.Pre os A m
   start os ho _ A _ _ _ _ hm _ hhr _ _ hok hops hr := F.start os ho A hm hhr hok hops hr
   Wt _ _ _ := PutW
-  wt_callW _ _ _ _ _ h := putW_callW h
-  respond _ _ _ hw hg :=
-    putW_good (.inl (by rw [envOf_contract]; rfl)) (fun _ => rfl) hw hg
+  wt_callW _ _ _ _ _ h := putW_callW (by simp) h
   main os ho syms A ms _ f ops lo top P Wd Q hpre hok hW hP hk := by
     have hsk : ∀ s, SkOf {} syms ms s := skOf_of_not (W := {}) (by simp) syms ms
     exact (F.main os ho A [.callIn f [] ops lo top] (P := P) (W := Wd) (Q := Q) hpre hok hW hP
       fun evs m k a hw ha hd hok' =>
         (hk evs 0 m k a ⟨hw, rfl⟩ ha hd hok' (hsk _)).weaken (fun _ h => h.1) fun _ h => h).weaken
         (fun c h => ⟨h, hsk _⟩) fun _ h => h
+
+/-- **A `putchar` row's facts are the world `{}`'s, with the plan
+`Plan.writes output`** (module documentation): its derivations' facts,
+and the execution along which each call of `putchar` takes its
+successful response (`putW_good`, at every waiting state). -/
+def Facts.gen (F : Facts units output) : GFacts units {} (Plan.writes F.bytes) where
+  toGBase := F.base
+  exec os ho := F.base.exec_of_respond os ho (fun _ => True) trivial
+    (fun _ hw hg _ =>
+      let ⟨l, c', hs, hn, he, hg'⟩ := putW_good (.inl (by rw [envOf_contract]; rfl)) (fun _ => rfl) hw hg
+      ⟨l, c', hs, hn, he, hg', trivial⟩)
+    fun _ _ _ _ _ _ => trivial
 
 variable (F : Facts units output)
 include F

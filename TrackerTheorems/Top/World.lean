@@ -38,7 +38,7 @@ theorem GFacts.c_run : CSpecOf units W R.Tgt := by
   rcases hst with ⟨-, hs⟩ | ⟨hno, -⟩
   · rcases c₀ with ⟨s, lg⟩
     simp only at hs hlog; subst hs; subst hlog
-    have hR := reach_init F ho (A := A) (syms := syms) hm (cs := m.constraints)
+    have hR := reach_init F.toGBase ho (A := A) (syms := syms) hm (cs := m.constraints)
       (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed hsy (fun h => hhd h m rfl)
     have ⟨hsafe, hb'⟩ := R.beh rfl hR
     exact ⟨hsafe, callsOK_of_reach (F.clauses os ho syms) hR, hb'⟩
@@ -128,7 +128,7 @@ theorem image_outcome {os : List Compile.Opts} (ho : UnitOpts os units) {bases :
       rw [hm.constraints, List.append_nil] at hc
       rw [← F.blocks_eq os ho]
       exact pins_below L c hc
-    have hR := reach_init F ho (A := A) (syms := fun s => (Open.addrNat L s).getD 0) hm hcs
+    have hR := reach_init F.toGBase ho (A := A) (syms := fun s => (Open.addrNat L s).getD 0) hm hcs
       (by have := Main.pin_consistent hL (h ▸ hwf) hld' (h ▸ hm) (h ▸ hi); rwa [h] at this) hsy (fun _ => hH _ rfl)
     have ⟨hsafe, hb'⟩ := R.beh rfl hR
     exact ⟨hsafe, callsOK_of_reach (F.clauses os ho _) hR, hb'⟩

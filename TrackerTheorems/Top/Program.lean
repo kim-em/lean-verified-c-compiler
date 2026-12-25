@@ -28,13 +28,13 @@ facts (`GFacts`), for every choice of options (`UnitOpts`):
   functions, as for `putchar`, `getchar`, `malloc` and `free`);
 * its startup memory: a startup memory with recorded comparisons that
   name only those blocks is one the proofs start from
-  (`GFacts.memOK_start`), and the environment's operations before the
+  (`GBase.memOK_start`), and the environment's operations before the
   call in, which read nothing, store nothing to `stdout`'s bytes in a
   world that has them (`NoStdoutWrite`, as `Libc.hostedTopS` asks) and,
   under the plain hosted start-up, `Startup.plain`, store nothing, leave a memory with `main`'s
-  precondition (`GFacts.start`), given the world's symbols at their
+  precondition (`GBase.start`), given the world's symbols at their
   addresses (`SymsAt`); for a program that may expose a block
-  (`Common.Exposes`), `GFacts.start` also has the startup's `Headroom`
+  (`Common.Exposes`), `GBase.start` also has the startup's `Headroom`
   and an entry that allocates nothing (`Libc.NoAllocs`), and the machine
   proof gets the headroom by counting (`imageStart_headroom`);
 * `main`'s proof, in the derivations' environment `E` (the world's
@@ -45,10 +45,14 @@ facts (`GFacts`), for every choice of options (`UnitOpts`):
   memories keep `stdout`'s bytes (`SkOf`), or waits as
   the program allows (`Wt`, pending in a call of a function of
   `W.libc`, `CallW`);
-* from each such waiting state of `realizable`'s execution (the symbols
-  at their grid addresses, `gridSyms`, and the empty image area) that
-  has made no failed output call, with every call's witness `0`, some
-  response the world allows goes on (`respond`; `TrackerTheorems/Top/Realize.lean`).
+* one execution, with the symbols at their grid addresses (`gridSyms`)
+  and an image area that excludes no address, from `main`'s entry on
+  `startMem` to a return of `main`, with no failed output call
+  (`GFacts.exec`, `ExecOK`). These are the facts `GBase` and `exec`;
+  `GBase.exec_of_respond` (`TrackerTheorems/Top/Realize.lean`) builds
+  `exec` from `main`'s derivation and a response at each of its waiting
+  states along a path the row chooses (a path property `Z` kept by
+  every program step).
 
 With the environment in control and nothing pending, its only steps
 (`step_top`) break its contract, call in at `main`'s address (`syms
@@ -226,9 +230,27 @@ call in). -/
 def NoStdoutWrite (W : World) (so : Nat) (ops : List EnvOp) : Prop :=
   (LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true) → ∀ a v, EnvOp.write a v ∈ ops → ¬ Libc.StdoutRange so a
 
-/-- **The facts of a whole program in the world `W`, with the plan `R`**
-from which its full descriptions follow (module documentation). -/
-structure GFacts (units : List Ast.Program) (W : World) (R : Plan W) where
+/-- **The execution of `realizable`**, in the link `L` of the world `W`
+with `main`'s definition `mainDecl`, `mainBody` in unit `mainUnit`: the
+symbols at their grid addresses (`gridSyms`), the image area empty;
+from `main`'s entry on `startMem` after the call in at `main`'s address
+with no operations and the stack bounds `0`, an execution reaches a
+return of `main` (an activation of `main`, no result object, a memory
+sound once its scopes end) with no failed output call and every call
+out's witness `0` (`TrOK`). -/
+def ExecOK (L : Linked) (W : World) (mainUnit : Nat) (mainDecl : FunctionDecl) (mainBody : FunctionBody) : Prop :=
+  ∃ (evs : List Event) (v : Int) (m : Mem) (k : Cont) (a : Act),
+    Star (openLTS L (envOf W L (gridSyms L) fun _ => False))
+      (.stmt mainBody.body (.endBlock [] .stop) (Act.start mainUnit mainDecl mainBody) [] (startMem L),
+        [.callIn (gridSyms L "main") [] [] 0 0]) evs
+      (.ret (.int v) k a [] m, [.callIn (gridSyms L "main") [] [] 0 0] ++ evs) ∧
+    a.fn = mainDecl ∧ a.resDest = none ∧ MemOK (m.freeAll k.scopes) ∧
+      TrOK ([.callIn (gridSyms L "main") [] [] 0 0] ++ evs)
+
+/-- **The facts of a whole program in the world `W`, with the plan `R`,
+but the execution of `realizable`** (module documentation): those the
+derivations of every execution read. -/
+structure GBase (units : List Ast.Program) (W : World) (R : Plan W) where
   /-- The unit that defines `main`. -/
   mainUnit : Nat
   /-- `main`'s declaration. -/
@@ -284,16 +306,6 @@ structure GFacts (units : List Ast.Program) (W : World) (R : Plan W) where
   Wt : List Compile.Opts → (String → Nat) → (Nat → Prop) → State × List Event → Prop
   /-- They are pending in a call of a function of `W.libc`. -/
   wt_callW : ∀ os, UnitOpts os units → ∀ syms A c, Wt os syms A c → CallW W c
-  /-- **From each, along the path of `realizable`, a response goes on**
-  (`Good`): one the world allows, not the environment's breach. The path
-  is `realizable`'s: the symbols at their grid addresses (`gridSyms`) and
-  the empty image area, so that the environment may place an allocation
-  anywhere. -/
-  respond : ∀ os, UnitOpts os units → ∀ c, Wt os (gridSyms (linkOf units os)) (fun _ => False) c → Good c →
-    ∃ l c', (openLTS (linkOf units os) (envOf W (linkOf units os) (gridSyms (linkOf units os)) fun _ => False)).step
-        c l c' ∧ ¬ (c' = c ∧ l = none) ∧
-      ¬ (openLTS (linkOf units os) (envOf W (linkOf units os) (gridSyms (linkOf units os)) fun _ => False)).envBad c' ∧
-        Good c'
   /-- **`main`'s proof**, in the derivations' environment: from its
   entry after the call in (the trace so far), with its precondition,
   every execution reaches its return of some `v` with the plan's `Body`
@@ -314,7 +326,16 @@ structure GFacts (units : List Ast.Program) (W : World) (R : Plan W) where
       (.stmt mainBody.body (.endBlock [] .stop) (Act.start mainUnit mainDecl mainBody) [] m₀,
         [.callIn f [] ops lo top])
 
-variable {units : List Ast.Program} {W : World} {R : Plan W} (F : GFacts units W R)
+/-- **The facts of a whole program in the world `W`, with the plan `R`**
+from which its full descriptions follow (module documentation): the
+facts of its derivations (`GBase`) and one execution that returns
+(`exec`, `ExecOK`; `GBase.exec_of_respond` builds it from responses
+along a path, `TrackerTheorems/Top/Realize.lean`). -/
+structure GFacts (units : List Ast.Program) (W : World) (R : Plan W) extends GBase units W R where
+  /-- The execution of `realizable`. -/
+  exec : ∀ os, UnitOpts os units → ExecOK (linkOf units os) W mainUnit mainDecl mainBody
+
+variable {units : List Ast.Program} {W : World} {R : Plan W} (F : GBase units W R)
 include F
 
 section
@@ -731,7 +752,7 @@ theorem callW_not_top {c : State × List Event} (h : CallW W c) : ∀ m, c.1 ≠
   rw [h] at hm; cases hm
 
 /-- **`main`'s run, in the world's environment**, from its entry after
-the call in, to its return: `GFacts.main`'s derivation, which does not
+the call in, to its return: `GBase.main`'s derivation, which does not
 wait at the top level (`Reach.tl`). -/
 theorem reach_main {ms m₁ : Mem} {f : Nat} {ops : List EnvOp} {lo top : Nat} (hpre : F.Pre os syms A ms m₁)
     (hok₁ : MemOK m₁) :

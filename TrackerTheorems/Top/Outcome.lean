@@ -208,9 +208,9 @@ theorem beh_of_reach {W : World} {I Wt Q : State × List Event → Prop} {T : Be
 end
 
 /-- A state waiting in a call of `putchar` waits in a pending call of
-the default world's library. -/
-theorem putW_callW {c : State × List Event} (h : PutW c) : CallW {} c := by
+the library of a world that has `putchar`. -/
+theorem putW_callW {W : World} (hW : LibFn.putchar ∈ W.libc) {c : State × List Event} (h : PutW c) : CallW W c := by
   obtain ⟨⟨_, _, _, _, _, _, _, _, _, hs, -⟩, p, cv, sp, hp⟩ := h
-  exact ⟨⟨_, _, _, _, _, _, _, _, _, _, hs⟩, p, "putchar", _, _, [], by simpa using hp, ⟨.putchar, by simp, rfl⟩, by simp⟩
+  exact ⟨⟨_, _, _, _, _, _, _, _, _, _, hs⟩, p, "putchar", _, _, [], by simpa using hp, ⟨.putchar, hW, rfl⟩, by simp⟩
 
 end TrackerTheorems.Top
