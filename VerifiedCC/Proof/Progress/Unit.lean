@@ -174,7 +174,7 @@ theorem checkAt_func {fl vo va am : Bool} {P : Program} (h : Typed.checkAt fl P 
   have := h.1.2 d hd; rw [hb] at this; exact this
 
 /-- `Typed.func` at `vla := true` (where the body is checked at
-`vol := false`, whatever `vol`), decomposed: the names of the parameters
+`vol := false` and `atom := false`, whatever `vol` and `atom`), decomposed: the names of the parameters
 and locals, and of the parameters and the blocks' objects, are distinct,
 and the body is typed. -/
 theorem func_factsV {fl vo am : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
