@@ -107,7 +107,7 @@ theorem noConflict_nil3 : NoConflict [([] : Footprint), [], []] := by
 /-! ### A volatile byte in an unrelated block -/
 
 /-- `mem2` has a volatile byte, in block 0: the former invariant that no
-block has one (`InvM.novol`, replaced by c-2a-ii) fails of it. -/
+block has one (`InvAt.novol`, replaced by c-2a-ii) fails of it. -/
 theorem mem2_volatile : ¬ ∀ b blk, mem2.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k :=
   fun h => h 0 _ rfl 4 0 (Block.volatileAt_of_volAtB (by decide +kernel))
 

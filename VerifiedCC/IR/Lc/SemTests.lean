@@ -3102,6 +3102,30 @@ theorem lc_ret_frees_tmps (E : EnvSpec) :
     (memGML.freeAll ([] ++ [2])).aliveB 2 = false :=
   ⟨.retInternal (by simp [Val.Indet]), rfl⟩
 
+/-- **`callMem; endFull; nxt` in sequence**: the call enters `g`, `g`'s
+missing return resumes the caller after the call with the result object
+still live (C17 6.9.1p12: the discarded result is not used), `endFull`
+frees it, and `nxt` runs in the caller with no result object pending. -/
+theorem lc_callMem_endFull_seq (E : EnvSpec) (nxt : Stmt) :
+    ∃ m' : Mem, Sem.Star (lts [unitGML] E)
+      (.stmt (.seq (.callMem ⟨7⟩ (.direct ⟨"g", false⟩) gML.sig 24 8 []) (.seq .endFull nxt)) .stop callerGML []
+        Cfg.SemTests.memGH, [])
+      [] (.stmt nxt .stop { callerGML.withRes ⟨7⟩ 2 with tmps := [] } [] m', []) ∧ m'.aliveB 2 = false := by
+  apply Exists.intro
+  constructor
+  · refine .step (l := none) (s' := (_, [])) ⟨.seq, rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.callMem (.internal (v := .ptr (.blk 1 0 .whole)) (b := 1)
+      (vs := []) (u := 0) (sym := "g") (fn := gML) rfl rfl ⟨_, _, rfl, ⟨_, rfl⟩, rfl, rfl, rfl⟩ rfl rfl rfl
+      (by simp) rfl memGML_consistent .nil), rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.retNone, rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.retInternal (v := .void) (by simp [Val.Indet]), rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.skipSeq, rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.seq, rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.endFull, rfl⟩ ?_
+    refine .step (l := none) (s' := (_, [])) ⟨.skipSeq, rfl⟩ ?_
+    exact .refl _
+  · rfl
+
 /-- A `callMem` with no callee (an undeclared symbol) is undefined
 (`Step.callMemUB`, as `callUB`). -/
 theorem lc_callMem_undeclared_ub (E : EnvSpec) :

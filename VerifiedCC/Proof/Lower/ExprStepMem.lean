@@ -9,9 +9,10 @@ import VerifiedCC.Proof.Lower.MemCall
 # The expression-step theorem
 
 `exprMatch_step_of` assembles the expression-step theorem for
-`exprMatchAt fl` from its parts (`StepPartsAt`, `ExprStepOf.lean`) and the
+`exprMatchAt fl` from its parts (`StepPartsAt`, `StepParts.lean`) and the
 seams of the combined redexes (`MidStepAt`, `MidEnterAt`); the match of a
-call returned in memory (`MSAt.memExpr`) steps by `memExpr_step`
+call returned in memory (`MSAt.memExpr`) stutters on a structural target
+step (`exprStep_stutter`) and otherwise steps by `memExpr_step`
 (`MemCall.lean`), which is why the theorem sits after `MemCall`.
 `exprMatch_step` supplies the parts (`stepPartsAt`), and
 `exprMatch_step_all` (`ExprMidEnter.lean`) the seams too.

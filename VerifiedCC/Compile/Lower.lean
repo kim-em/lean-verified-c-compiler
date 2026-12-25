@@ -1483,8 +1483,10 @@ def memCallType (fty : FunType) : FunType :=
 def need (b : Bool) (msg : String) : LM Unit := if b then pure () else fail msg
 
 /-- The two expression statements with a call whose result is returned in
-memory (`C.retInMem`; Quake Q5 PR C2-low) that the lowering takes: the
-call, its result discarded, and a structure assignment from it. -/
+memory (`C.retInMem`; Quake Q5 PR C2-low): the call, its result
+discarded, and a structure assignment from it. The lowering takes the
+first, with a direct callee (`memCall`), and refuses the second for now
+(`memStmt`; Quake Q5 PR C2-low-1b-iii). -/
 inductive MemStmt where
   | call (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType)
   | assign (lv : Ast.Expr) (k : CompositeId) (fn : Ast.Expr) (args : Array Ast.Expr) (fty : FunType)

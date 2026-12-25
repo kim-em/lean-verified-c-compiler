@@ -16,7 +16,7 @@ import VerifiedCC.Proof.Lower.MemExt
 volatile part (c), c-1c-ii), except an `entry` load (`IR.LoadOk`), which
 must read one of the activation's slots instead. The lowering's
 invariant no longer carries `NoVolMem` of C's memories (the former
-`InvM.novol`): since c-2c a program's memory may have volatile bits,
+`InvAt.novol`): since c-2c a program's memory may have volatile bits,
 and the simulation discharges `NoVolHit` as an obligation of each
 access it builds. The lemmas here remain for the memories that do have
 no volatile bit (`NoVolMem.hit` gives `NoVolHit` there): each operation

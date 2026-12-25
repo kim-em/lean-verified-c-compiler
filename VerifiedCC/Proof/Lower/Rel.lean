@@ -84,8 +84,10 @@ their code (`TInv`, `TInv.lean`), the blocks of the scopes being
 objects (`StateObjs`, `ScopeObjs.lean`), the slot
 declarations describing the functions' objects (`SlotsOK`, part of
 `ActR`), the result objects having no volatile bit where they resolve
-(`InvM.resDests`, `ResDest.lean`), and the activations above internal
-frames having no result object (`InvM.intRes`, `Progress/ResInv.lean`).
+(`InvM.resDests`, `ResDest.lean`), and the result objects of the activations
+above internal frames (`InvM.intRes`, `Progress.RInv`, `Progress/ResInv.lean`):
+none at `mem = false` (`intRes_none`), and at `mem = true` possibly one, among
+the temporaries of a caller suspended in a call returned in memory.
 
 `RelAt.step` turns a step lemma's result (`MatchedAt fl`: C takes a step with
 the target's label, to undefined behaviour, a contract violation, or a
@@ -199,7 +201,7 @@ def memOf : C.State → Option C.Mem
 (`Progress.SInvAt`) and the typing invariant (`TInvM`) at the flag `fl`,
 `vo` and `mem` (calls returned in memory at statement position, Quake Q5
 PR C2-low-1b), kept by every step (`InvM.step`). The relation `RelAt`
-uses its specialisation at `mem := false` (`InvAt`). -/
+uses it at its `mem`; `InvAt` is its specialisation at `mem := false`. -/
 structure InvM (fl : Bool) (vo : Bool) (mem : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
   sinv : Progress.SInvAt ⟨fl, vo, false, mem⟩ (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m

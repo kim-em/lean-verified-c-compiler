@@ -16,7 +16,7 @@ The parts of the expression-step theorem. `exprMatch_step_of (h : StepPartsAt fl
 returned in memory) proves the expression-step theorem for
 `exprMatchAt fl`, at either flag, from the parts `h` and the two seams
 `hMid` and `hEnter`: the heads' typing at the flag is the invariant's
-(`InvM.typed`, `TInvAt ps fl`). `exprMatch_step` supplies the parts
+(`InvM.typed`, `TInvM ps fl false vo mem`). `exprMatch_step` supplies the parts
 (`stepPartsAt`), leaving the seams, and `exprMatch_step_all`
 (`ExprMidEnter.lean`) the seams too (`midStep_holds`, `midEnter_holds`).
 Its `false` instance gives `ExprFacts.step`, which takes the `false`

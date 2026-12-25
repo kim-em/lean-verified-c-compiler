@@ -80,7 +80,7 @@ and the flag `vo` of volatile lvalues: the units `ps` lower to `us`, each
 retaining its retained list (`LowersAt fl vo (Profiles.retained ps)`),
 are of the first slice with its facts at the flags, and link: the
 progress invariant's facts of the units
-(`Progress.UnitsAt ⟨fl, vo, false, mem⟩`, of `Typed.checkAt fl · false vo` at `mem`), the definitions'
+(`Progress.UnitsAt ⟨fl, vo, false, mem⟩`, of `Typed.checkAt fl · false vo false false mem`), the definitions'
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/

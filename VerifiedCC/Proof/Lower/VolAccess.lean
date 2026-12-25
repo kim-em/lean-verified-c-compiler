@@ -28,7 +28,7 @@ a change of either.
 
 The first comes from the designation invariant (`InvM.volAcc`, by
 `volAccAt_of`, DesigAcc.lean; volatile part (c), c-2a-ii, which replaced
-`InvM.novol`, see `OrdAccess`), the second from the activations' blocks'
+`InvAt.novol`, see `OrdAccess`), the second from the activations' blocks'
 declared types (`InvM.localTys`: the `LocalNoVol` lemmas
 `LocalTys.noVol`, `InvM.stmtNoVol`, `InvM.initNoVol`, Rel.lean,
 `InvM.zeroNoVol`, InitZero.lean, `InvM.stringNoVol`, InitString.lean). Besides, the

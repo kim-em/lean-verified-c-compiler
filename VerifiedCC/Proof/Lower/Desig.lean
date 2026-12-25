@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.VolAccess
 /-!
 # The designation invariant (statement)
 
-The invariant that replaces `InvM.novol` (volatile part (c), c-2a-ii).
+The invariant that replaces `InvAt.novol` (volatile part (c), c-2a-ii).
 It has two parts, with a third fact for the activations' bindings:
 
 * **D1, the blocks** (`VolDeclOK`): every block with a declared type

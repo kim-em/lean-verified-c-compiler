@@ -18,8 +18,8 @@ volatile `_Bool` or a volatile structure), so D1
 blocks' types (`VolSyms`), the result objects (`ResDests`) and the
 activations' blocks' declared types (`StateLocalTys`) hold along it
 (`volDeclOK_step`, `globalTys_step`, `volSyms_step`, `resDests_step`,
-`localTys_step`). `InvM.step` (`SimEnv.lean`) builds `InvAt`'s fields
-from them.
+`localTys_step`). `InvM.step` (`SimEnv.lean`) builds `InvM`'s fields
+from them, at the step's `mem`.
 
 Owner: lane A (`Lower.correct`).
 -/

@@ -52,7 +52,7 @@ The steps of `Lc` at a call instruction, once C has its operands ready
   `Lc` is C's (`lc_of_c`).
 
 Each holds at the flag `fl` of the lowering (`SettingAt fl`, `MSAt`,
-`InvAt fl`, `CallReadyAt fl`, `ReachAt fl`): at `true` a call passes and
+`InvM fl`, `CallReadyAt fl`, `ReachAt fl`): at `true` a call passes and
 returns floating values (`AbiTyRAt`, `RetTyRAt` at `true`), the
 received types of the callee's parameters are the declared ones up to
 typedef names (`SF.defIncomingTyAt`, from `Slice.checkFunction` at the

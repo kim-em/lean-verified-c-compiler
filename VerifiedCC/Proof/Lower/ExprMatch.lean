@@ -39,7 +39,7 @@ import VerifiedCC.Proof.Lower.MidStage
 
 Each is indexed by the flag `fl` of the lowering (`DecRAt`, `FullMAt`,
 `MidMAt`, `InitVolMAt`, `exprMatchAt`); `exprMatch_start` holds at either flag, from
-`TInvAt ps fl` and an activation of the function lowered at `fl`
+`TInvM ps fl false vo mem` and an activation of the function lowered at `fl`
 (`ActRAt`). The names without `At` are the `false` instances.
 
 Owner: lane A (`Lower.correct`).

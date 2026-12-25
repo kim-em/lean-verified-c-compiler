@@ -3174,10 +3174,11 @@ theorem va_arg_volptr :
 
 /-! ### Calls whose result is returned in memory (Quake Q5 PR C2-low)
 
-`f(args);` and `x = f(args);`, with a 24-byte structure result
-(`C.retInMem`) and arguments of no effect, lower to `callMem` and
-`endFull` (`Lower.memStmt`), without the source predicates: the intake
-refuses these calls (`slice.type`), and so does `Lc.Ok`. -/
+`f(args);`, with a 24-byte structure result (`C.retInMem`), a direct
+callee and arguments of no effect, lowers to `callMem` and `endFull`
+(`Lower.memStmt`), without the source predicates: the intake refuses
+these calls (`slice.type`), and so does `Lc.Ok`. `x = f(args);` and a
+call through a pointer are refused for now (Quake Q5 PR C2-low-1b-iii). -/
 
 /-- A pointer temporary's number. -/
 def tempIdx? : Expr .ptr → Option Nat
@@ -3222,6 +3223,12 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
 #guard bodyTagsAny (bigSrc ++ "void f(int x) { g(x); }") "f" =
   ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "callMem", "endFull", "end"]
 
+-- `g(x + 1); x = 2;`: the operand's code before the call, the next
+-- statement after `endFull`.
+#guard bodyTagsAny (bigSrc ++ "void f(int x) { g(x + 1); x = 2; }") "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "set VerifiedCC.IR.IntBin.add",
+    "callMem", "endFull", "store VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true", "end"]
+
 -- The call passes the result object's address first (`memCallType`): a
 -- pointer result and first parameter, then `int`; 24 bytes at 8.
 #guard (match bodyMem (bigSrc ++ "void f(int x) { g(x); }") "f" with
@@ -3242,6 +3249,12 @@ def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
 #guard (bodyTagsAny (bigSrc ++ "struct big (*gp)(int); void f(int x) { gp(x); }") "f") =
   [reprStr (VerifiedCC.Compile.CompileError.internal "lower"
     "a call through a pointer to a function whose structure or union result is returned in memory")]
+-- The diagnostics' order: an argument's effect before the pointer callee,
+-- and the assignment before either.
+#guard (bodyTagsAny (bigSrc ++ "struct big (*gp)(int); void f(int x) { gp(x++); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory with an argument that has an effect\""]
+#guard (bodyTagsAny (bigSrc ++ "struct big (*gp)(int); void f(int x) { struct big y; y = gp(x++); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a structure or union assignment from a call returned in memory\""]
 
 -- Refused: an argument with an effect, a cast to `void`, a `for` step, a
 -- variadic prototype, and a call inside a larger expression.
