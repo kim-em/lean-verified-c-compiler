@@ -10074,25 +10074,31 @@ shutil.rmtree(lfake_, ignore_errors=True)
 # (4) the five new tool records are fetched only by the tracker workflow:
 # not by the gate, CI, the nightly job or tests/run.sh, with one exception.
 # tests/run.sh's theorems area fetches nauty (bench/fetch.sh --kind=tool --
-# nauty, verified against tests/MANIFEST), because nauty-canon16 and
-# nauty-canonio are the first theorem rows on a fetched record, and their
-# parse trees' replay (theorem-ast.py --check) must stay byte for byte
-# under the gate (ledger 217 c). The exception is that one command, of that
-# one record, inside that area, once; nothing else mentions a record.
+# nauty, given the checkout's tests/MANIFEST as BENCH_MANIFEST, so verified
+# against it whatever the caller's environment, #1610), because
+# nauty-canon16 and nauty-canonio are the first theorem rows on a fetched
+# record, and their parse trees' replay (theorem-ast.py --check) must stay
+# byte for byte under the gate (ledger 217 c). The exception is that one
+# command, of that one record, inside that area, once, and that area's
+# result lines naming the record; nothing else mentions a record.
 others_ = {}
 for rel_ in ["tests/run.sh"] + [os.path.relpath(x, ROOT) for x in glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml"))]:
     if rel_.endswith("tracker.yml"):
         continue
     with open(os.path.join(ROOT, rel_), encoding="utf-8") as f:
         others_[rel_] = f.read()
-THEOREM_FETCH = 'bash "$root/bench/fetch.sh" --kind=tool -- nauty'
+THEOREM_FETCH = 'BENCH_MANIFEST="$root/tests/MANIFEST" bash "$root/bench/fetch.sh" --kind=tool -- nauty'
 run_thm_ = re.search(r"(?ms)^if area theorems; then\n(.*?)^fi # theorems$", others_["tests/run.sh"])
 fetch_once_ = others_["tests/run.sh"].count(THEOREM_FETCH) == 1 and run_thm_ is not None \
     and THEOREM_FETCH in run_thm_.group(1)
-others_["tests/run.sh"] = others_["tests/run.sh"].replace(THEOREM_FETCH, "")
-others_["tests/run.sh"] = re.sub(r"theorem rows' record nauty|the record nauty", "", others_["tests/run.sh"])
+# The fetch and the result phrases are allowed inside the theorems area only.
+if run_thm_ is not None:
+    rs_, (ra_, rb_) = others_["tests/run.sh"], run_thm_.span(1)
+    others_["tests/run.sh"] = rs_[:ra_] + re.sub(r"theorem rows' record nauty|the record nauty", "",
+                                                 rs_[ra_:rb_].replace(THEOREM_FETCH, "")) + rs_[rb_:]
 check("packages: the five new tool records are fetched by the tracker workflow only, never by the gate, CI, the nightly job"
-      " or tests/run.sh, but nauty, once, in tests/run.sh's theorems area (the theorem rows' record)",
+      " or tests/run.sh, but nauty, once, in tests/run.sh's theorems area (the theorem rows' record, against the"
+      " checkout's tests/MANIFEST)",
       all(r_ in fetch_ for r_ in PACKAGE_RECORDS) and fetch_once_
       and not [(rel_, r_) for rel_, t_ in others_.items() for r_ in PACKAGE_RECORDS
                if re.search(rf"(?<![\w-]){re.escape(r_)}(?![\w-])", t_)])

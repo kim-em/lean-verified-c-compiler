@@ -8930,14 +8930,16 @@ if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate
 # environment has none), and otherwise tests/out/theorem-bench, never the
 # checkout's .cache/bench, which is one of the run's local inputs (the
 # --check-env state, sampled before and after the run) and so must not
-# change during it. bench/fetch.sh keeps a copy whose every sha matches tests/MANIFEST
-# and fetches the rest; one it cannot provision verified (a mismatch it
+# change during it. The fetch is given this checkout's tests/MANIFEST as
+# BENCH_MANIFEST, so an inherited one never replaces it (#1610).
+# bench/fetch.sh keeps a copy whose every sha matches tests/MANIFEST and
+# fetches the rest; one it cannot provision verified (a mismatch it
 # cannot repair, no network) is a FAIL under the gate, and elsewhere a note,
 # theorem-ast.py then judging the rows (a SKIP with no record, a FAIL for
 # one that does not verify). tests/tracker_test.py's check (4) allows this
 # one fetch, of this one record, in this area only.
 thm_cache=${BENCH_CACHE:-"$out/theorem-bench"}
-if BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
+if BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} BENCH_MANIFEST="$root/tests/MANIFEST" bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
   pass "theorems: bench/fetch.sh provides the theorem rows' record nauty, verified against tests/MANIFEST"
   thm_rec_ok=1  # the tracker block below reads this cache where selected (#1599)
 elif [ "${#gate[@]}" -gt 0 ]; then
