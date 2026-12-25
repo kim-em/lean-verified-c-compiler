@@ -738,7 +738,7 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · rfl
     have := lowL_ok hl (by typed_op ht)
     simp_all [constOf]
-  | _, _, _, _, _, _, .load hl _ _ _, ht => by
+  | _, _, _, _, _, _, .load hl _ _ _ _, ht => by
     have := lowL_ok hl (by typed_op ht)
     simp_all
   | _, _, _, _, _, _, .arrayDecay hl, ht => by
@@ -1255,19 +1255,15 @@ theorem lowSL_ok {vo : Bool} {fl : Bool} {ret : QualType} :
 end
 
 /-- `lowS_ok` for the entry statement's lowering (`LowEntryAt`): the
-body's, or `C.volEntry`'s, marked. The predicates checked here (`IOkAt`,
-`COk`, `ROk`) do not look at a load's kind, so the marking preserves
-them (`markInits_congr`). -/
+body's, or `C.volEntry`'s. -/
 theorem lowEntry_ok {ret : QualType} {fl : Bool} {X : SCtx} {b : FunctionBody} {n S n'}
     (h : LowEntryAt fl X b n S n') (hN : ∀ x s, X.E.slotOf x = some s → s < N) (hV : LocNV true X)
     (ht : Typed.stmt Y ret b.body fl false true = true)
     (hvt : C.hasVolParam b = true → Typed.stmt Y ret (C.volEntry b) fl false true = true) :
     S.Every (IOkAt true N) (COk N) (ROk N) := by
-  rcases h with ⟨-, h⟩ | ⟨hv, S₀, h, rfl⟩
+  rcases h with ⟨-, h⟩ | ⟨hv, h⟩
   · exact lowS_ok h hN hV ht
-  · rw [markInits_congr (fun s => s.Every (IOkAt true N) (COk N) (ROk N)) (fun _ _ _ _ => rfl)
-      (fun a b a' b' ha hb => by simp only [Lc.Stmt.Every, ha, hb]) (fun ss t t' ht => by simp only [Lc.Stmt.Every, ht])]
-    exact lowS_ok h hN hV (hvt hv)
+  · exact lowS_ok h hN hV (hvt hv)
 
 end stmts
 

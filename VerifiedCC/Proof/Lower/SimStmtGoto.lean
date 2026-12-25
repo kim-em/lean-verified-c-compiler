@@ -172,17 +172,13 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
     · exact hkg
     · cases hs
   -- C's target, and the lowered one.
-  obtain ⟨⟨fs, t⟩, hseek⟩ := Option.isSome_iff_exists.1 (Progress.seek_label _ hg.goto_label)
-  -- The intake's definitions have no volatile parameter (`Progress.def_noVolParam`, of
-  -- `SettingAt.autoNoVol`), so the
-  -- body is entered by itself, not by `C.volEntry` (`LowEntryAt.noVol`).
-  -- vol := false: generalised by c-2a-iii-2d
-  obtain ⟨_, hdef⟩ := hact.defn
-  have hnv := Progress.def_noVolParam hS.autoNoVol hdef
-  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn hnv
-  -- C's `goto` rules seek in the statement the function runs (`Progress.entryS`), its body here.
-  have hseekE : C.seek (.label lb) (Progress.entryS a.body) = some (fs, t) := by
-    rw [Progress.entryS_of_noVol hnv]; exact hseek
+  -- C's `goto` rules seek in the statement the function runs (`Progress.entryS`: its body,
+  -- or `C.volEntry`'s block), whose labels are the body's (`Progress.labelNames_entryS`);
+  -- the lowered body is that statement's lowering (`func_body_seek`, `entrySrc`).
+  obtain ⟨⟨fs, t⟩, hseekE⟩ := Option.isSome_iff_exists.1
+    (Progress.seek_label (Progress.entryS a.body) (by rw [Progress.labelNames_entryS]; exact hg.goto_label))
+  have hseek : C.seek (.label lb) (entrySrc a.body) = some (fs, t) := hseekE
+  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn
   have hxl : (funcCtx Target.x86_64_linux P a.body).lab lb = some lN := by
     show (funcCtx Target.x86_64_linux P a.body).E.lab lb = some lN
     rw [← hX]; exact hl

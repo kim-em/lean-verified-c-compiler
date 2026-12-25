@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Bridge.Inv
+import VerifiedCC.C.VolChecks
 
 /-!
 # Regression tests of selection's checks on floating code and volatile accesses
@@ -47,6 +48,9 @@ integer one only in its floating part:
   return with a nonempty `first`), is refused by selection's premise
   (milestone 9, until PR 5), and all but the pointer operations are not
   `Bridge.ProgOk` (until PR 4b);
+* `volSlot_not_progOk`: a function with a `volatile int` slot is not
+  `Bridge.ProgOk` (`ProgOk.slotNoVol`, docs/design/ATOMICS.md, A5-1c-iii:
+  the flat machine's volatile bytes are the static objects' only);
 * `ptrDiff_select_floor`: the inexact negative distance, the selected
   static `ptrDiff` code run on `Mx` and the flat `ptrDiffDyn` both
   rounding down (`-1`), against x86's truncating signed division (`0`);
@@ -246,6 +250,25 @@ theorem dyn_forms_not_progOk :
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.isVaArg, IR.Instr.isVa, dynAllocOnly, allocaOnly,
       ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1, ret7]
 
+/-- `volatile int`. -/
+def volIntQT : LeanCFrontend.Ast.QualType := .mk (.int .int) { volatile := true } none
+
+/-- `int f(void) { volatile int s; return 7; }`, with `s` in slot 0. -/
+def volSlotFn : Cfg.Func := fn1 [] ret7 volIntQT
+
+/-- A unit whose function has a slot with a volatile bit is not
+`Bridge.ProgOk` (`ProgOk.slotNoVol`): a block of the slot's declared
+type has one (`C.Block.volatileAt_of_volAtB`). The lowering admits no
+such slot (`Main.slotNoVol_of_pipeline`). -/
+theorem volSlot_not_progOk : ¬ Bridge.ProgOk [unitOf volSlotFn] := by
+  intro hok
+  have h := hok.slotNoVol 0 volSlotFn (by simp [Bridge.funcsOf, unitOf]) _ (List.mem_singleton_self _)
+  let blk : C.Block :=
+    { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none,
+      exposed := false, born := 0, died := none, kind := .object true, owner := .unit,
+      ty := volSlotFn.tables.declTy 0 volIntQT }
+  exact IR.NoVolTy.block (blk := blk) h 0 0 (C.Block.volatileAt_of_volAtB (by decide +kernel))
+
 /-! ### The selection boundary's inexact negative distance
 
 docs/design/VLA.md section 10, PR 4a: `p = 0x1000`, `q = 0x1001`, stride
@@ -295,9 +318,11 @@ theorem ptrDiff_select_floor :
 
 /-! ### Atomic operations (interim, docs/design/ATOMICS.md)
 
-Until PR A4 selection refuses each atomic operation (`scaleOkB`); since
-PR A2 the bridge's premise accepts it (`StaticInst`), as it accepts a
-plain load of the same object, which both accept. -/
+Until PR A4 selection refuses each atomic operation (`scaleOkB`); the
+bridge's premise accepts it (`StaticInst`), as it accepts a plain load of
+the same object, which both accept: since PR A2, but for the atomic
+accesses from A5-1c-ii, whose hit of a volatile bit the flat machine
+matches since A5-1c-iii (`Cfg.FStep.atomVol`). -/
 
 def aloadOnly : Cfg.Func := fn1 [.op (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .char)] ret7
 def astoreOnly : Cfg.Func := fn1 [.op (.astore (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst)] ret7

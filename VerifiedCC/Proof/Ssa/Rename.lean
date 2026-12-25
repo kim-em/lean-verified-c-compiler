@@ -188,9 +188,6 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | copyZero hd hs h1 h2 =>
       exact ⟨_, .copyZero (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hd)
         (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2, rfl, rfl⟩
-  | exposeFrags p n =>
-    cases h with
-    | exposeFrags hp h1 h2 h3 h4 h5 h6 => exact ⟨_, .exposeFrags (by rw [← eval_ren hu]; exact hp) h1 h2 h3 h4 h5 h6, rfl, rfl⟩
   | call => cases h
   | farith x op a b =>
     simp only [instrUses, List.mem_append] at hu
@@ -291,7 +288,6 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .copyZero (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hd)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hs) h1 h2, rfl, rfl⟩
-  | exposeFrags hp h1 h2 h3 h4 h5 h6 => exact ⟨_, .exposeFrags (by rw [eval_ren hu]; exact hp) h1 h2 h3 h4 h5 h6, rfl, rfl⟩
   | farith ha hb hr =>
     simp only [instrUses, List.mem_append] at hu
     exact ⟨_, .farith (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact ha)
@@ -347,18 +343,44 @@ theorem vstep_ren' {i : Instr} {m ev ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (r
     exact ⟨_, .store (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
       (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hr hvv, rfl, rfl⟩
 
-/-- **A failed exposure of the renamed instruction is one of the
-original**, and back (`Cfg.ExposeFails`), from temporaries that agree on
-its operands. -/
-theorem exposeFails_ren {i : Instr} {m} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x) :
-    ExposeFails (instrSem.eval X ρ) m (renI u d i) ↔ ExposeFails (instrSem.eval X ρs) m i := by
-  cases i with
-  | exposeFrags p n =>
-    have he : (renE u p).eval X ρ = p.eval X ρs := eval_ren hu
-    show (∃ pp b off sub blk, (renE u p).eval X ρ = some (.ptr pp) ∧ _) ↔
-      (∃ pp b off sub blk, p.eval X ρs = some (.ptr pp) ∧ _)
-    rw [he]
-  | _ => simp [renI, ExposeFails]
+/-- **A hit of the renamed atomic instruction is one of the original**
+(`AtomVolInstrStep`), with the same event. -/
+theorem avstep_ren {i : Instr} {m ev ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
+    (h : AtomVolInstrStep X ρ (renI u d i) m ev ρ' m') :
+    ∃ ρs', AtomVolInstrStep X ρs i m ev ρs' m' ∧ WRel d i ρ ρ' ρs ρs' := by
+  cases i
+  all_goals first | (cases h; done) | skip
+  case aload x p al o k =>
+    cases h with
+    | load hp hl hn hr hv => exact ⟨_, .load (by rw [← eval_ren hu]; exact hp) hl hn hr hv, _, rfl, rfl⟩
+  case astore p v al o =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | store hp hv hs hn hr hvv =>
+      exact ⟨_, .store (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hn hr hvv, rfl, rfl⟩
+  case armw op x p v al o k =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | rmw hp hv hl ha hs hn hr hv₁ hv₂ =>
+      exact ⟨_, .rmw (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) hl ha hs hn hr hv₁ hv₂, _, rfl, rfl⟩
+
+/-- **A hit of the original atomic instruction is one of the renamed
+one**, with the same event. -/
+theorem avstep_ren' {i : Instr} {m ev ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
+    (h : AtomVolInstrStep X ρs i m ev ρs' m') :
+    ∃ ρ', AtomVolInstrStep X ρ (renI u d i) m ev ρ' m' ∧ WRel d i ρ ρ' ρs ρs' := by
+  cases h with
+  | load hp hl hn hr hv => exact ⟨_, .load (by rw [eval_ren hu]; exact hp) hl hn hr hv, _, rfl, rfl⟩
+  | store hp hv hs hn hr hvv =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .store (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hs hn hr hvv, rfl, rfl⟩
+  | rmw hp hv hl ha hs hn hr hv₁ hv₂ =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .rmw (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) hl ha hs hn hr hv₁ hv₂, _, rfl, rfl⟩
 
 end
 

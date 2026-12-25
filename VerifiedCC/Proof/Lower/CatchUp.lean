@@ -251,6 +251,60 @@ structure AtomR (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) : Prop where
   (`C.Linked.strBlock`). -/
   str : ∀ s, (X.P.linkage s).isNone = true → X.P.strings.any (·.symbol == s) = true →
     G.sym ⟨s, true⟩ = L.strBlock a.unit s
+  /-- The lowered context's entry-read test is the activation's body's
+  (`Lower.entryAtOf`): a load's kind is `entry` exactly at C's entry
+  reads (`convKind_entry_iff`). -/
+  entry : ∀ x t, X.entryAt x t = entryAtOf a.body x t
+
+/-- **An `entry` load reads a volatile parameter** of the activation, by
+name, through its type with `volatile` removed (`convKind`'s shape, with
+`AtomR.entry`). -/
+theorem convKind_entry_param {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} (hA : AtomR X G L a) {e : Ast.Expr}
+    (h : convKind X e = .entry) :
+    ∃ x t c l, e = .mk (.var (.local x)) t c l ∧ ∃ p ∈ a.body.params.toList, p.var.name = x ∧
+      p.var.type.quals.volatile = true ∧ t = .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written := by
+  unfold convKind at h
+  split at h
+  · split at h
+    · rename_i hc
+      simp only [Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at hc
+      rw [hA.entry] at hc
+      simp only [entryAtOf, List.any_eq_true, Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨-, p, hp, ⟨hn, hv⟩, rfl⟩ := hc
+      exact ⟨_, _, _, _, rfl, p, hp, hn, hv, rfl⟩
+    · exact absurd h (readKind_ne_entry _ _ _)
+  · exact absurd h (readKind_ne_entry _ _ _)
+
+/-- **A load's kind is `entry` exactly at C's entry reads**
+(`Lower.convKind`, `C.EntryRead`): with the lowered context's entry-read
+test the activation's (`AtomR.entry`), an lvalue conversion of `e` is
+lowered to an `entry` load iff C's read of it is `C.EntryRead`, the read
+`C.volEntry` makes of a volatile parameter's bound value. The proof
+unfolds `C.EntryRead`'s shape (a volatile parameter by name, through its
+type with `volatile` removed), which `convKind` tests. Valid only while
+`C.EntryRead` is that shape: at the third flip, when ruling (iii) makes
+`C.EntryRead` test an entry-only marker, this lemma (and with it the
+load head's split, `head_load`) breaks until `convKind` tests the
+marker. -/
+theorem convKind_entry_iff {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} (hA : AtomR X G L a) {e : Ast.Expr}
+    {cf fe : Bool} {rp : List ConvKind} {ty : QualType} {q : C.Ptr} {fp : C.Footprint} :
+    convKind X e = .entry ↔ C.EntryRead ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) := by
+  constructor
+  · intro h
+    obtain ⟨x, _, _, _, rfl, p, hp, hn, hv, rfl⟩ := convKind_entry_param hA h
+    exact ⟨p, hp, hn, hv, rfl⟩
+  · intro hE
+    unfold C.EntryRead at hE
+    split at hE
+    · rename_i x t _ _ _ _ _ _ _ _ he
+      simp only [C.RExpr.op.injEq, ExprNode.conv.injEq] at he
+      obtain ⟨⟨-, rfl, -⟩, -⟩ := he
+      obtain ⟨p, hp, hn, hv, rfl⟩ := hE
+      have hc : entryAtOf a.body x (.mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written) = true := by
+        simp only [entryAtOf, List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
+        exact ⟨p, hp, ⟨hn, hv⟩, rfl⟩
+      simp only [convKind, hA.entry, hc, Bool.and_true]; rfl
+    · exact hE.elim
 
 section
 variable {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {vo : Bool}

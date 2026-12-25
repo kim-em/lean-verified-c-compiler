@@ -148,6 +148,26 @@ theorem step_load {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExp
       exact CUm.loadClash hv hacc hl' hc
     · exact CUm.red (.load hv hacc hl hc) (valR_set (loadV_tyOK hl))
 
+/-- **An `entry` load** (`C.EntryRead`, the read `C.volEntry` makes of a
+volatile parameter's bound value): the lowered `load` of kind `entry`
+reads as C's lvalue conversion does, `Mem.LoadV` at the access's chunk
+(`IR.LoadAt`), with no event. -/
+theorem step_loadEntry {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr}
+    (hv : e.ty.quals.volatile = false) (hacc : C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al))
+    (hk : CUL L a G ρ k m pa) (hr : ReadsBelow n₁ pa)
+    (h : InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al .entry) m ρ' m') :
+    CUm L a G ρ' (.op (.conv .lvalue e cf fe rp) ty [k]) m m' (some ⟨t, .temp ⟨n₁⟩⟩) := by
+  cases h with
+  | @load _ _ _ _ _ _ q b off _ v hp hl =>
+    have hl : m.LoadV (Cfg.chunkOf t) al q b off m' v := hl
+    have hag : AgreeBelow n₁ ρ (ρ.set ⟨t, ⟨n₁⟩⟩ v) := agree_set (Nat.le_refl _) _
+    refine CUm.op1L (CUL.agree hk hr hag) fun q' fp hq => ?_
+    rw [← eval_agree hag _ hr, hp] at hq; cases hq
+    by_cases hc : C.WriteClash fp ⟨false, b, off, (Cfg.chunkOf t).size, false, false, C.MemberRepr m b off e, C.touchKindAt m b off (Cfg.chunkOf t) e⟩
+    · obtain ⟨_, _, hl'⟩ := hl.toLoad
+      exact CUm.loadClash hv hacc hl' hc
+    · exact CUm.red (.load hv hacc hl hc) (valR_set (loadV_tyOK hl))
+
 /-- A value read at the `fnPtr` chunk is a pointer or not an integer
 (`Decode.fnWhole`, `fnInts`, `fnIndet`). -/
 theorem load_fn_tyOK {m m' : C.Mem} {al : Nat} {q : C.Ptr} {b off : Nat} {v : C.Val}

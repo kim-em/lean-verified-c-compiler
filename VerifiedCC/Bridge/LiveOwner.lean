@@ -20,7 +20,8 @@ block identifier, and is a block owned by the units. Being below `next`
 matters: the environment's allocations take `next` (`Mem.alloc`), so
 they never replace a live instance. The memory relation `OwnK` (more
 block identifiers in use, and every block below the old `next` still
-there with its owner) holds across every step.
+there with its owner and its other allocation attributes, `Block.attrs`)
+holds across every step to a running or waiting state.
 -/
 
 namespace VerifiedCC.Bridge.LiveOwner
@@ -30,11 +31,21 @@ open VerifiedCC.Bridge
 
 variable {gs : List Cfg.Unit} {E : EnvSpec} {m₀ : Mem}
 
-/-- `m'` keeps the blocks of `m` below its `next`, with their owners,
-and uses at least as many block identifiers. -/
+/-- The attributes of a block fixed at its allocation that `SlotInst` and
+the ownership argument use: its size, alignment, declared type, kind,
+owner and loader mark. -/
+def _root_.VerifiedCC.C.Block.attrs (blk : C.Block) : Nat × Nat × DeclTy × BlockKind × Owner × Option String :=
+  (blk.size, blk.align, blk.ty, blk.kind, blk.owner, blk.loaderData)
+
+theorem attrs_owner {blk blk' : C.Block} (h : blk'.attrs = blk.attrs) : blk'.owner = blk.owner := by
+  simp only [C.Block.attrs, Prod.mk.injEq] at h; exact h.2.2.2.2.1
+
+/-- `m'` keeps the blocks of `m` below its `next`, with their owners and
+other allocation attributes (`Block.attrs`), and uses at least as many
+block identifiers. -/
 structure OwnK (m m' : Mem) : Prop where
   next : m.next ≤ m'.next
-  kept : ∀ b blk, b < m.next → m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.owner = blk.owner
+  kept : ∀ b blk, b < m.next → m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.attrs = blk.attrs
 
 namespace OwnK
 
@@ -55,7 +66,7 @@ theorem ofEq {m m' : Mem} (hb : m'.blocks = m.blocks) (hn : m'.next = m.next) : 
   ⟨by rw [hn]; exact Nat.le_refl _, fun _ blk _ h => ⟨blk, by rw [hb]; exact h, rfl⟩⟩
 
 theorem update {m : Mem} {b : BlockId} {blk blk' : C.Block} (hb : m.blocks b = some blk)
-    (ho : blk'.owner = blk.owner) : OwnK m (m.update b blk') :=
+    (ho : blk'.attrs = blk.attrs) : OwnK m (m.update b blk') :=
   ⟨Nat.le_refl _, fun b' blk'' _ h => by
     by_cases e : b' = b
     · subst e; rw [hb] at h; cases h; exact ⟨blk', by simp [Mem.update], ho⟩
@@ -239,7 +250,6 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [commit_blocks, commit_blocks]; exact hbd) (by rfl)
   | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
-  | exposeFrags _ _ _ _ _ _ hE => exact ofGrow (exposeFrags_grow hE)
   | farith => exact refl _
   | fconv => exact refl _
 
@@ -248,6 +258,15 @@ theorem vinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event}
   cases h with
   | load _ _ hL hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
   | store _ _ hS hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+
+theorem avinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : AtomVolInstrStep X ρ i m ev ρ' m') : OwnK m m' := by
+  cases h with
+  | load _ hL _ hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | store _ _ hS _ hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | rmw _ _ hL _ hS _ hR hV₁ hV₂ =>
+    exact ((loadAt hL).trans (store hS)).trans
+      (ofGrow ((reveal_grow hR).trans ((volVal_grow hV₁).trans (volVal_grow hV₂))))
 
 theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a v m') : OwnK m m' := by
   obtain ⟨_, _, _, _, _, he, _, hc⟩ := h
@@ -323,7 +342,7 @@ theorem Good.mono {m m' : Mem} {L : List BlockId} (hk : OwnK m m') (h : Good m L
   intro b hb
   obtain ⟨hlt, blk, h1, h2⟩ := h b hb
   obtain ⟨blk', h1', h2'⟩ := hk.kept b blk hlt h1
-  exact ⟨Nat.lt_of_lt_of_le hlt hk.next, blk', h1', h2'.trans h2⟩
+  exact ⟨Nat.lt_of_lt_of_le hlt hk.next, blk', h1', (attrs_owner h2').trans h2⟩
 
 theorem Good.append {m : Mem} {L₁ L₂ : List BlockId} (h₁ : Good m L₁) (h₂ : Good m L₂) : Good m (L₁ ++ L₂) := by
   intro b hb
@@ -407,9 +426,13 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
   | op _ _ hx => exact Good.mono (OwnK.instr hx) h
   | opUB => exact good_nil _
   | vaArgPlacedUB => exact good_nil _
-  | exposeRefused => exact good_nil _
   | vol _ _ hx =>
     have h' := Good.mono (OwnK.vinstr hx) h
+    show Good _ (_ ++ stkLive (Cfg.recordEv _ _))
+    rw [stkLive_recordEv]
+    exact h'
+  | atomVol _ _ hx =>
+    have h' := Good.mono (OwnK.avinstr hx) h
     show Good _ (_ ++ stkLive (Cfg.recordEv _ _))
     rw [stkLive_recordEv]
     exact h'

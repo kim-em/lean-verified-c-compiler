@@ -59,12 +59,43 @@ def VolAt (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
   ∀ b blk a i, m.blocks b = some blk → blk.alive = true → blk.isObject = true → ta b = some a →
     i < blk.size → V (a + i) = true → blk.VolBits i 1 (fun _ => 255)
 
+/-- **The other direction of `VolAt`**: every volatile bit of a live
+object (`Block.VolatileAt`) lies at a byte of `V`, the layout's volatile
+bytes (`FlatLayout.volB`). With `VolAt`, an atomic access whose span is
+in bounds of a live object, at the address `ta` gives it, hits a
+volatile bit of the object (`¬ IR.NoVolHit`) exactly when its flat bytes
+touch `V` (`FAct.atomHit`, the address its pointer expression evaluates
+to; docs/design/ATOMICS.md, A5-1c-iii): an ordinary block step of it has
+no flat hit (`instr_atomHit`), and a hit step has one
+(`atomVol_atomHit`). This holds for every kind of block: a static
+object's volatile bits, an object the environment supplies included
+(`C.InitBlock.objEnv`), are in its symbol's volatile range
+(`StartBlock.cover`, `Main.vols_cover`); a slot has none
+(`ProgOk.slotNoVol`); a variadic area, a function block, the
+environment's private static storage and its new allocations have no
+declared type, so none. -/
+def VolCover (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
+  ∀ b blk a j k, m.blocks b = some blk → blk.alive = true → blk.isObject = true → ta b = some a →
+    blk.VolatileAt j k → V (a + j) = true
+
 /-- A block's volatile bits are its declared type's, over its size: two
 blocks of the same declared type and size have the same. -/
 theorem volBits_congr {blk blk' : C.Block} (ht : blk'.ty = blk.ty) (hs : blk'.size = blk.size)
     {off n : Nat} {mask : Nat → BitVec 8} : blk'.VolBits off n mask ↔ blk.VolBits off n mask := by
   unfold C.Block.VolBits C.Block.VolatileAt
   rw [ht, hs]
+
+/-- So are its volatile bits, one by one. -/
+theorem volatileAt_congr {blk blk' : C.Block} (ht : blk'.ty = blk.ty) (hs : blk'.size = blk.size)
+    {j k : Nat} : blk'.VolatileAt j k ↔ blk.VolatileAt j k := by
+  unfold C.Block.VolatileAt
+  rw [ht, hs]
+
+/-- A block of no known type, or none, has no volatile bit. -/
+theorem not_volatileAt_of_ty {blk : C.Block} (h : blk.ty = .unknown ∨ blk.ty = .untyped) {j k : Nat} :
+    ¬ blk.VolatileAt j k := by
+  unfold C.Block.VolatileAt
+  rcases h with h | h <;> rw [h] <;> exact id
 
 /-- The relation between startup memories, for a given target placement. -/
 structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (ta : TA)
@@ -100,6 +131,8 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
     wSel blk = true → ta b = some a → ∀ i, i < blk.size → IR.Cfg.writableB gs FL [] (a + i) = true
   /-- The layout's volatile bytes inside an object are its volatile bytes. -/
   vol : VolAt ta m₀ FL.volB
+  /-- An object's volatile bits are in the layout's volatile bytes. -/
+  cover : VolCover ta m₀ FL.volB
 
 /-- The relation between startup memories. -/
 def InitRel (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL : FlatLayout) (m₀ : Mem)
