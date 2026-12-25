@@ -8,8 +8,9 @@ import VerifiedCC.IR.Lc.LowerTests
 /-!
 # Tests of the pipeline (`Compile/Pipeline.lean`, and its x86-64 instance `Compile/X64.lean`)
 
-Every accepted first-slice program (`tests/intake/accept`) without a
-preprocessing directive (`hasDirective`) passes the
+Every accepted first-slice program (`tests/intake/accept`) that
+`hasDirective` does not flag (a lexical test for a directive line)
+passes the
 checks after the middle end (`ShapeExtra`, `progExtra`) and compiles
 through `compileUnit`, with the lanes' passes; a unit with a
 slot of size 0, or with a slot aligned to more than 16, fails
@@ -344,6 +345,13 @@ def inspectOut (T : LeanCFrontend.Target) (p : LeanCFrontend.Ast.Program) : Exce
     match inspectOut LeanCFrontend.Target.x86_64_linux p, inspectOut flippedChar p with
     | .ok a, .ok b => reprStr a != reprStr b
     | _, _ => false
+
+-- The lowering compares the unit's name with `cTarget.name`, not with the
+-- back end's own name (`Backend.target`): a back end named otherwise at
+-- x86-64's C-level target compiles the unit.
+#guard match Lc.LowerTests.parse "int f(void) { return 0; }\n" with
+  | .error _ => false
+  | .ok p => (compileWith { inspectAt Backend.x64.cTarget with target := "renamed" } hideOpts p).isOk
 
 /-- x86-64 Linux's C-level target with a three-byte `int`, which the
 lowering cannot lower (`bitsOf`), under another name. -/

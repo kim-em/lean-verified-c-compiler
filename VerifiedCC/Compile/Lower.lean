@@ -2268,7 +2268,8 @@ end (`Backend.x64.cTarget`): `lowerFor Target.x86_64_linux`
 unit the intake accepts, and the specialisation the lowering's proofs
 and the composition are stated about. It is defined without the check so
 that those proofs see the intake's decision and `Lower.unit` directly.
-It goes when they are stated over every target (milestone 13, R4a;
+It goes when they are stated over the supported targets (milestone 13,
+R4a, `Target.Supported`;
 docs/design/AARCH64.md). -/
 def lower (p : Program) : Except CompileError Lc.Unit :=
   match sourceCheck p with
