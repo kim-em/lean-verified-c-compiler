@@ -910,7 +910,7 @@ until_file() { local _; for _ in $(seq 1200); do [ -e "$1" ] && return 0; sleep 
 # release file appears), the check waits for it, having printed nothing,
 # and then passes.
 if BENCH_CACHE="$lk" bench/fetch.sh demo > "$t/v.log" 2>&1 && [ -e "$lk/.lock.demo" ]; then
-  ( flock -x -w 60 9 && : > "$t/lk.held" && for _ in $(seq 6000); do [ -e "$t/lk.go" ] && break; sleep 0.05; done ) 9< "$lk/.lock.demo" &
+  ( flock -x -w 60 3 && : > "$t/lk.held" && for _ in $(seq 6000); do [ -e "$t/lk.go" ] && break; sleep 0.05; done ) 3< "$lk/.lock.demo" &
   lk_h=$!
   lk_w=no
   if until_file "$t/lk.held"; then

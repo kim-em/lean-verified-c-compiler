@@ -492,7 +492,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "049809fabd05e5eb1c95da9961a6b3ee946d2baf3b324468d0a818ede2a9d5ec",
+  "digest": "d74de8ba60ea2a5e329b8aa3cdffb76c2df77e66f3c498279e49b905238eb1af",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
