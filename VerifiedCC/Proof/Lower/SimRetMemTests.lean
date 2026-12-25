@@ -440,7 +440,53 @@ theorem lost_lc_not_wrong {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Even
     exact hno ⟨fL, _, _, ⟨_, by rw [hrb]; exact hex, by
       rw [hsig]; exact .val (.ptr ⟨_, hb1, rfl⟩ (.blk hb1 (by decide) (.mk (.known hb1 rfl rfl) hb1)))⟩⟩
 
+/-! ### The undefined branch at the last window (#1607, item 5)
+
+`Lc` after the store of `SemTestsRetMemRefused.bsPast` (whose first
+byte is fragment 0 of a pointer 5 bytes into the live 1-byte `saved`,
+past its end) into the result object of `mB`. No choice of addresses
+gives the preparation of the return (`Cfg.RetPrep`): its exposure
+would be C's (`retMem_expose_at`), which has none (`bsPast_no_expose`).
+So `Lc` goes wrong (`Lc.Step.retOutUB`), and the simulation matches
+that step with C's `retOutMemShareUB` from the aggregate
+(`retMemRet_step`). -/
+
+/-- `Lc`'s memory at the last window: `mB` after the store of `bsPast`. -/
+abbrev mSP : C.Mem := mB.update 1 (C.Mem.setBytes bufBlk 0 bsPast)
+
+/-- **No choice of addresses gives the preparation of `Lc`'s return.** -/
+theorem past_no_prep {a' : Lc.Act} (hrb : a'.fn.resBytes = some 24) (f : C.BlockId → Option Nat) :
+    ¬ ∃ m₁ r, Cfg.RetPrep a'.fn.resBytes a'.fn.sig.ret (mSP.withAddrs f) (.ptr pRes) m₁ r := by
+  rintro ⟨_, _, M, he, -⟩
+  rw [hrb] at he
+  exact bsPast_no_expose (by simp [C.Mem.update, mB, memD]) f _
+    ((retMem_expose_at f (store_bsPast (m := mB) rfl) (by decide) (MemEq.refl _)).1 he)
+
+/-- **`Lc` goes wrong at the last window** (`Lc.Step.retOutUB`). -/
+theorem past_lc_wrong {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {a' : Lc.Act}
+    (hrb : a'.fn.resBytes = some 24) :
+    Lc.Step us E log (.ret (.ptr pRes) .stop a' [] mSP) none .wrong :=
+  .retOutUB (fun _ _ _ _ h => nomatch h) fun ⟨f, h⟩ => past_no_prep hrb f h
+
+/-- **And the simulation matches that step with C's**: `retMemRet_step`
+classifies it as undefined, with the C step from the aggregate going
+wrong too (`C.Step.retOutMemShareUB`). -/
+theorem past_lastWindow {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {a' : Lc.Act}
+    (hsig : a'.fn.sig.ret = some .ptr) (htm : a'.tmps = []) (hrb : a'.fn.resBytes = some 24) :
+    C.Step LS E log (.ret (.agg bsPast) .stop aS [] mB) none .wrong := by
+  rcases retMemRet_step (L := LS) (k := .stop) (stk := []) (stk' := [])
+    (fun _ _ _ _ _ h => nomatch h) (fun _ _ _ _ h => nomatch h) rfl objSize_t (by decide) objAlign_t padStore_bsPast
+    (store_bsPast (m := mB) rfl) hsig htm hrb rfl
+    (retMem_expose (store_bsPast (m := mB) rfl) (by decide) (MemEq.refl _)).1
+    (fun f _ h => (retMem_expose_at f (store_bsPast (m := mB) rfl) (by decide) (MemEq.refl _)).2 h)
+    (past_lc_wrong (us := us) (E := E) (log := log) hrb) with
+    ⟨-, h⟩ | ⟨-, -, hc⟩ | ⟨_, _, _, _, _, _, _, h, -⟩
+  · cases h
+  · exact hc
+  · cases h
+
 end VerifiedCC.Proof.Lower.SimRetMemTests
+
 
 
 
