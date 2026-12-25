@@ -151,10 +151,12 @@ records in docs/SOURCES.md the further editions and sections it uses
   - `Compile/Pipeline.lean` holds the x86-64 instance (`compileUnit`,
     `compileObj`) beside the shared pipeline, so every proof that
     imports the pipeline imports the x86-64 back end (R0).
-  - The trusted C semantics and the memory bridge have x86-64 facts
-    built in (section 2.1, section 2.2): the `2 ^ 47` address bound,
-    the 8-byte return slot below the frame base, `C.localAlign`, and
-    System V `va_list` steps.
+  - The trusted C semantics has x86-64 facts built in (section 2.1):
+    the `2 ^ 47` placement bound `C.Mem.addrBound`, `C.localAlign`, and
+    System V `va_list` steps. The memory bridge's (section 2.2) are
+    the x86-64 defaults of its flat-layout profile since R6-i: the
+    `2 ^ 47` layout bound and the 8-byte return slot below the frame
+    base.
 - **Below `Cfg` everything is x86-64's**:
   - the machine language `Mx`, selection, the allocator, destruction,
     placement, emission and their proofs;
@@ -321,8 +323,10 @@ construct must be refused on AArch64:
   models (five-level paging admits user addresses above it). With a 48-bit user address space, AArch64 Linux places
   the initial stack just below `2 ^ 48`. Two obligations follow, and
   they are separate. First, the bridge's `FlatLayout.WF.top` bounds the
-  stack top by `C.Mem.addrBound`, so the loader assumption and the
-  layout must admit a top above `2 ^ 47` (S3 and R6); a small image's
+  stack top by the layout profile's `FL.prof.addrBound` (R6-i; before
+  it, `C.Mem.addrBound`), and `Bridge.Correct` separately requires that
+  bound to be at most `C.Mem.addrBound`, so the loader assumption and
+  the layout must admit a top above `2 ^ 47` (S3 and R6); a small image's
   static blocks still fit below `2 ^ 47`. Second, once a stack address
   above `2 ^ 47` has to represent a source block, the C placement bound
   must admit it (S1). S1 settles how the bound
@@ -2029,10 +2033,18 @@ goldens stay unchanged, apart from moved modules.
   header.
 
   *R6-ii (landed in the PR that adds `Bridge/ProfileTests.lean`).* The
-  tests listed above, flat-only, in `Bridge/ProfileTests.lean`, under a
-  48-bit profile with no return slot and an `envSlot` of 0, and a profile
-  with x86-64's values and a 64-byte exclusion, each against
-  `FlatProfile.x86_64` as the negative control.
+  tests listed above, flat-only, in `Bridge/ProfileTests.lean`. They use
+  two fixture profiles: a 48-bit one with no return slot and an
+  `envSlot` of 0, and one with x86-64's values and a 64-byte exclusion.
+  Each test has `FlatProfile.x86_64` as its negative control. The cases:
+  - a parameter bound and loaded back from a slot at `[2 ^ 48 - 4,
+    2 ^ 48)`, directly against the frame base, in a layout whose
+    `FlatLayout.WF` is asserted;
+  - `FlatLayout.Private` asserted at an address above `2 ^ 47`;
+  - a referenced symbol above `2 ^ 47`, checked through `WF.sym`;
+  - the verdicts of `Owned`, `Private`, `OutStack`, `WF.stackLo` and
+    `WF.sym`, on each side of each profile's exclusion boundary;
+  - the call in at `stackLo` and its neighbour.
 - **R7. The IR's `va_list` layout and floating results as parameters**
   (added in the refresh of 2026-12-25). Two parts.
   - **Variadic.** One layout profile, from the unit's target, covers
