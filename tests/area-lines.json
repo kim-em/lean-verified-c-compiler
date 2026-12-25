@@ -2324,7 +2324,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "0b0897de27c46bb987818bf12cdbb2c179563694555c8633f2158b8ee192f217",
+  "digest": "b32730b11be34a9ab2d1c517272e47c93b0886954265c8b9b9ce5e2781411473",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
