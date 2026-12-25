@@ -7,7 +7,7 @@ import Driver.Flags
 import Driver.Build
 import Driver.CUnit
 import Driver.DebugRead
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 
 /-!
 # `vcc-line-rows`: one C unit's assembly with its line rows

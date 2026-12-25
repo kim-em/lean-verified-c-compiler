@@ -11,7 +11,7 @@ The raw DWARF row lookup in a unit's line table, which the assembler
 writes into `.debug_line` from the program's `.loc` items and file
 table (`Program.files`): for an offset of the unit's code, the row
 whose range holds it (milestone 11's D2 design note, section 8, D2e0:
-docs/design/DEBUG-LOCATIONS.md, added by PR #1638; docs/TRUST.md, *The
+docs/design/DEBUG-LOCATIONS.md; docs/TRUST.md, *The
 line rows read back*, is this checkout's account). This file is the
 meaning of those rows, on the compiled unit's own program. The driver
 checks that a line table holds exactly these rows at two points

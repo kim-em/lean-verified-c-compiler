@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Mx.SelectTests
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Cfg.Ssa
 

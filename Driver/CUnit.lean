@@ -7,7 +7,7 @@ import Driver.Frontend
 import Driver.FnAddr
 import Driver.UnitRecord
 import Std.Async.System
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 import VerifiedCC.Target.ImageCheck
 import VerifiedCCSpec.Target.X64.Open
 -- Proved `@[csimp]` lemmas: the compiled `Open.ifaceOf` below runs `OpenFast.ifaceOfFast`.
