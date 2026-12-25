@@ -79,14 +79,22 @@ set -euo pipefail
 
 # The archivers read options from the environment: GNU tar TAR_OPTIONS,
 # gzip (which tar -z runs) GZIP, unzip UNZIP and UNZIPOPT, and its
-# zipinfo mode (unzip -Z) ZIPINFO and ZIPINFOOPT. An inherited one could
-# change what is listed or extracted (TAR_OPTIONS=--exclude=FILE leaves
-# a member out of the tree, with every checksum still matching), so none
-# is honoured here (#1610). Only .tar.gz, .tgz and .zip are unpacked
-# (process_record refuses any other), so xz's, bzip2's and zstd's
-# variables (XZ_DEFAULTS, XZ_OPT, BZIP, BZIP2, ZSTD_CLEVEL) reach no
-# decompressor; a new format must add its own here.
-unset TAR_OPTIONS GZIP UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT
+# zipinfo mode (unzip -Z) ZIPINFO and ZIPINFOOPT; patched unzips also
+# read UNZIP_DISABLE_ZIPBOMB_DETECTION, which turns their check for
+# overlapping members off. An inherited one could change what is listed
+# or extracted (TAR_OPTIONS=--exclude=FILE leaves a member that no select
+# line names out of the tree, with every checksum still matching), so
+# none is honoured here (#1610). Only .tar.gz, .tgz and .zip are unpacked
+# (process_record refuses any other), so the variables of xz, bzip2 and
+# zstd (XZ_DEFAULTS, XZ_OPT, BZIP, BZIP2, ZSTD_CLEVEL) reach no
+# decompressor; a new format must unset those of the tool it runs. PIGZ
+# is pigz's, where pigz stands in for gzip. POSIXLY_CORRECT turns GNU
+# tools' options off: getfacl's -s, for one, which make_lock reads
+# (#1610). unzip runs under LC_ALL=C and TZ=UTC0 (below): the caller's
+# locale chooses how it decodes a name not marked UTF-8 (CP437 bytes are
+# kept as they are under C, converted under a UTF-8 locale), and the time
+# zone how it reads a member's DOS (local) time.
+unset TAR_OPTIONS GZIP PIGZ UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT UNZIP_DISABLE_ZIPBOMB_DETECTION POSIXLY_CORRECT
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 manifest=${BENCH_MANIFEST:-"$repo/tests/MANIFEST"}
@@ -138,6 +146,21 @@ safe_rel() { # a relative path with no empty, "." or ".." components
 }
 
 sha_of() { sha256sum -- "$1" | cut -c1-64; }
+
+# same_exec_bits FRESH CACHED SCRATCH: whether the same regular files of
+# the two trees (whose names and contents diff -rq has found equal) are
+# executable by their owner. diff compares no mode; an executable that
+# lost its execute bit would otherwise pass, and stay (#1610). A listing
+# that fails is a difference. The difference is written to SCRATCH/diff.
+same_exec_bits() {
+  find "$1" -type f -perm -u+x -printf '%P\0' | LC_ALL=C sort -z > "$3/x.fresh" \
+    || { echo "cannot list the executable files of $1" >> "$3/diff"; return 1; }
+  find "$2" -type f -perm -u+x -printf '%P\0' | LC_ALL=C sort -z > "$3/x.cached" \
+    || { echo "cannot list the executable files of $2" >> "$3/diff"; return 1; }
+  cmp -s -- "$3/x.fresh" "$3/x.cached" && return 0
+  echo "the files executable by their owner differ between $1 and $2" >> "$3/diff"
+  return 1
+}
 
 check_sha() { # file expected
   local got; got=$(sha_of "$1")
@@ -255,12 +278,12 @@ list_safe_zip() {
   local line
   while IFS= read -r line; do
     safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
-  done < <(unzip -Z1 "$1")
+  done < <(LC_ALL=C unzip -Z1 "$1")
   wait "$!" || die "cannot list $1: unzip -Z1 exited with status $?"
   # Symlinks in zip files show as 'l' in the mode column of zipinfo.
   while IFS= read -r line; do
     case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
-  done < <(unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
+  done < <(LC_ALL=C unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
   wait "$!" || die "cannot list $1: the mode listing (unzip -Z -l | sed) exited with status $?"
 }
 
@@ -360,7 +383,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
           tar -xzf "$dir/$f" -C "$tmp/unpacked" --no-same-owner --no-same-permissions ;;
         *.zip)
           list_safe_zip "$dir/$f"
-          unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
+          LC_ALL=C TZ=UTC0 unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
         *) die "$name: don't know how to unpack $f" ;;
       esac
     done
@@ -368,7 +391,8 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     # --verify-only may see a writer replace the tree meanwhile.)
     local ut=missing
     if [[ -d "$dir/unpacked" ]]; then ut=dir; elif [[ -e "$dir/unpacked" || -L "$dir/unpacked" ]]; then ut=other; fi
-    if [[ "$ut" == dir ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1; then
+    if [[ "$ut" == dir ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1 \
+       && same_exec_bits "$tmp/unpacked" "$dir/unpacked" "$tmp"; then
       scrub "$tmp"
     elif ((verify_only)); then
       if [[ "$ut" == dir ]]; then
@@ -450,6 +474,12 @@ fi
 # where getfacl shows an entry left, the lock is not published) and its
 # mode set, and then it is linked to LOCK. ln, unlike a rename, never replaces
 # a lock another fetch made meanwhile, which stays the lock.
+acl_none() { # file: getfacl (where installed) shows no extended entry on it
+  command -v getfacl > /dev/null || return 0
+  local a
+  a=$(getfacl -s -- "$1" 2> /dev/null) || return 1
+  [[ -z "$a" ]]
+}
 make_lock() {
   local t ok=0
   [[ -e "$1" ]] && return 0
@@ -457,7 +487,7 @@ make_lock() {
   # (Where the file system has no ACLs, setfacl fails, and there is none
   # to remove.)
   if command -v setfacl > /dev/null; then setfacl -b -- "$t" 2> /dev/null || true; fi
-  if chmod 644 -- "$t" && ! { command -v getfacl > /dev/null && [[ -n "$(getfacl -s -- "$t" 2> /dev/null)" ]]; } \
+  if chmod 644 -- "$t" && acl_none "$t" \
      && { ln -T -- "$t" "$1" 2> /dev/null || [[ -e "$1" ]]; }; then ok=1; fi
   rm -f -- "$t"
   ((ok)) || die "cannot make the lock file $1"

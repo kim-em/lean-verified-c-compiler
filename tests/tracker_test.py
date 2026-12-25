@@ -9223,20 +9223,29 @@ progs_ = tomlsubset.load(os.path.join(ROOT, "scripts", "tracker", "programs.toml
 manifest_ = collect.parse_manifest(os.path.join(ROOT, "tests", "MANIFEST"))
 def workflow_fetch_records_(text):
     """The record operands of TEXT's first `run: bench/fetch.sh` step line
-    (eight spaces in), read as YAML reads that plain scalar: a `#` after a
-    space or tab starts a comment, which is not part of the command (#1610).
-    None if there is no such line."""
-    m_ = re.search(r"(?m)^        run: (bench/fetch\.sh(?:[ \t].*)?)$", text)
-    return None if m_ is None else re.split(r"[ \t]#", m_.group(1), maxsplit=1)[0].split()[1:]
+    (eight spaces in, then `run:` and spaces or tabs), read as YAML reads
+    that plain scalar and as bash splits it: a `#` after a space or tab
+    starts a comment, which is not part of the command (#1610), and only
+    spaces and tabs separate words (a no-break space does not). None if
+    there is no such line."""
+    m_ = re.search(r"(?m)^        run:[ \t]+(bench/fetch\.sh(?:[ \t].*)?)$", text)
+    if m_ is None:
+        return None
+    return [w_ for w_ in re.split(r"[ \t]+", re.split(r"[ \t]#", m_.group(1), maxsplit=1)[0]) if w_][1:]
 fetch_ = workflow_fetch_records_(wf) or []
-wfr_cases_ = [("nauty quake", ["nauty", "quake"]), ("nauty # quake", ["nauty"]), ("# nauty", []),
-              ("nauty\t# quake", ["nauty"]), ("nauty#x quake", ["nauty#x", "quake"]), ("", [])]
-check("tracker.yml: the fetch step's records are its command's operands, not a trailing YAML comment's ("
-      + "; ".join(repr(c_) for c_, _ in wfr_cases_) + ")",
-      all(workflow_fetch_records_("jobs:\n        run: bench/fetch.sh" + (" " + c_ if c_ else "") + "\n") == w_
-          for c_, w_ in wfr_cases_)
+wfr_cases_ = [("run: bench/fetch.sh nauty quake", ["nauty", "quake"]),
+              ("run: bench/fetch.sh nauty # quake", ["nauty"]), ("run: bench/fetch.sh # nauty", []),
+              ("run: bench/fetch.sh nauty\t# quake", ["nauty"]), ("run: bench/fetch.sh nauty#x quake", ["nauty#x", "quake"]),
+              ("run: bench/fetch.sh", []), ("run:  bench/fetch.sh nauty", ["nauty"]), ("run:\tbench/fetch.sh nauty", ["nauty"]),
+              ("run: bench/fetch.sh nauty\u00a0quake", ["nauty\u00a0quake"]), ("run: bench/fetch.sh  nauty\t\tquake ", ["nauty", "quake"])]
+wfr_live_ = re.search(r"(?m)^        run:[ \t]+bench/fetch\.sh.*$", wf)
+check("tracker.yml: the fetch step's records are its command's words after bench/fetch.sh, as bash splits them,"
+      " not a trailing YAML comment's (" + "; ".join(repr(c_) for c_, _ in wfr_cases_) + "), and the live step's"
+      " are unchanged by a trailing comment",
+      all(workflow_fetch_records_("jobs:\n        " + c_ + "\n") == w_ for c_, w_ in wfr_cases_)
       and workflow_fetch_records_("        run: bench/fetch.shx nauty\n") is None
-      and workflow_fetch_records_(wf) == re.search(r"(?m)^        run: bench/fetch\.sh (.*)$", wf).group(1).split())
+      and wfr_live_ is not None and bool(fetch_)
+      and workflow_fetch_records_(wf.replace(wfr_live_.group(0), wfr_live_.group(0) + " # pinned inputs, nauty")) == fetch_)
 check("programs.toml: every record a program uses is a tests/MANIFEST record that the tracker workflow fetches",
       all(p_.get("record") in ("repo", None) or (p_["record"] in manifest_ and p_["record"] in fetch_)
           for p_ in progs_))

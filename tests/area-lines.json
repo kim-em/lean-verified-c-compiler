@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "7d541c88948d5fa884222e810c2d834462c3108301701070a0e8a7747a8e347c",
+  "digest": "68c5ac7682fdc183daa0a2b4a315e7b9145a0f778fb6b09b66864137e26d441a",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -491,7 +491,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "f3877d8891ce6ff2bb0f6d123186dc7000fe8c4598c2753c13245a0c9d512742",
+  "digest": "45917dad800f4db4289a4de1b3e9801289755567e481b75b0ac7491baa2daaad",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -638,7 +638,10 @@
    "# leave empty; the diagnostic is matched as fetch.sh's whole last line.",
    "# The other listings fetch.sh reads through a process substitution and",
    "# The scan runs from where fetch.sh starts, so a relative PATH entry",
-   "# refused as an unexpected file (fetch.sh starts in the repository, which"
+   "# refused as an unexpected file (fetch.sh starts in the repository, which",
+   "# ... and under an inherited POSIXLY_CORRECT (#1610), which fetch.sh",
+   "# DESC SRC MANIFEST RECORD CHECK ASSIGNMENT: in a cache of its own, holding",
+   "# an ok line and fetch.sh's last success line, and CHECK holds of the tree"
   ],
   "script:bench/fetch.sh": [
    "printf 'x\\n' >> \"$u/a.c\";                 expect_refused \"edited extracted source (archive unchanged)\"",
@@ -792,15 +795,29 @@
    "elif (umask 022 && PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/nonet.log\" BENCH_CACHE=\"$rc_\" BENCH_MANIFEST=\"$t/RMANIFEST\" bench/fetch.sh rodemo) > \"$t/v.log\" 2>&1 \\\n&& [ \"$(cat \"$rc_/rodemo/unpacked/ro/r.txt\")\" = r ] && [ \"$(stat -c %a \"$rc_/rodemo/unpacked/ro\" \"$rc_/rodemo/unpacked/ro/hid\" \"$rc_/rodemo/unpacked/ro/wx\" | tr '\\n' ' ')\" = \"555 0 300 \" ]; then",
    "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: demo: unexpected file in the cache: $rel/gl[x]/demo/stdio.h (not in tests/MANIFEST; remove it)\" ] \\\n&& ! grep -q \"^  ok: \" \"$t/v.log\" && ! grep -q \"all checksums verified\" \"$t/v.log\"; then",
    "if PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh zdemo > \"$t/v.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v.log\" \\\n&& PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo > \"$t/v2.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v2.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v2.log\" \\\n&& printf 'int z;\\n' | cmp -s - \"$zc/zdemo/unpacked/pkg/z.c\" && [ ! -e \"$t/znonet.log\" ]; then",
-   "else fail \"fetch.sh --verify-only, TAR_OPTIONS=--exclude=pkg/b.h: $(tail -1 \"$t/v.log\")\"; fi",
-   "else fail \"fetch.sh, TAR_OPTIONS=--exclude=pkg/b.h: the tree lost a member: $(tail -1 \"$t/v.log\")\"; bench/fetch.sh demo > /dev/null 2>&1; fi",
-   "else fail \"fetch.sh, UNZIP=-j: $(tail -1 \"$t/v.log\") / $(tail -1 \"$t/v2.log\")\"; fi",
-   "if TAR_OPTIONS=--exclude=pkg/b.h bench/fetch.sh --verify-only demo > \"$t/v.log\" 2>&1; then",
-   "if TAR_OPTIONS=--exclude=pkg/b.h bench/fetch.sh demo > \"$t/v.log\" 2>&1 && grep -q \"DEMO 1\" \"$u/b.h\"; then",
-   "if UNZIP=-j BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo > \"$t/v.log\" 2>&1 \\\n&& UNZIP=-j BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh zdemo > \"$t/v2.log\" 2>&1 \\\n&& printf 'int z;\\n' | cmp -s - \"$zc/zdemo/unpacked/pkg/z.c\" && [ ! -e \"$zc/zdemo/unpacked/z.c\" ]; then",
-   "pass \"fetch.sh --verify-only ignores an inherited TAR_OPTIONS (--exclude=pkg/b.h)\"",
-   "pass \"fetch.sh extracts the whole tree whatever TAR_OPTIONS is inherited (--exclude=pkg/b.h)\"",
-   "pass \"fetch.sh ignores an inherited UNZIP (-j), with --verify-only and for a fetch\""
+   "( POSIXLY_CORRECT=1 bench/fetch.sh demo > \"$t/v.log\" 2>&1 ) && [ \"$(stat -c %a \"$t/cache/.lock.demo\")\" = 644 ] \\\n&& pass \"fetch.sh makes a record's lock file, readable to all, under an inherited POSIXLY_CORRECT\" \\\n|| fail \"fetch.sh's lock file under POSIXLY_CORRECT: $(tail -1 \"$t/v.log\"), mode $(stat -c %a \"$t/cache/.lock.demo\" 2>&1)\"",
+   "POSIXLY_CORRECT=1 PATH=\"$t/badacl:$PATH\" bench/fetch.sh demo > \"$t/v.log\" 2>&1; acl_rc=$?; setfacl -k \"$t/cache\"",
+   "[ \"$acl_rc\" != 0 ] && grep -q \"cannot make the lock file\" \"$t/v.log\" && [ ! -e \"$t/cache/.lock.demo\" ] \\\n&& ! compgen -G \"$t/cache/.tmp.*\" > /dev/null \\\n&& pass \"fetch.sh does not publish a lock file whose named ACL entries it could not remove, under POSIXLY_CORRECT\" \\\n|| fail \"fetch.sh with a failing setfacl, under POSIXLY_CORRECT: exit $acl_rc, $(tail -1 \"$t/v.log\")\"",
+   "demo_whole() { cmp -s \"$t/src/pkg/a.c\" \"$1/pkg/a.c\" && cmp -s \"$t/src/pkg/b.h\" \"$1/pkg/b.h\"; }",
+   "else fail \"fetch.sh --verify-only, chmod $xcase: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh --verify-only, inherited $as: $(tail -1 \"$t/e2.log\")\"; fi",
+   "else fail \"fetch.sh after chmod $xcase: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, inherited $as: $(tail -1 \"$t/e1.log\")\"; fi",
+   "else fail \"fetch.sh, xdemo: $(tail -1 \"$t/v.log\")\"; fi",
+   "env_ignored \"gzip, run by tar, would refuse the option\" \"$t/cache\" \"$t/MANIFEST\" demo demo_whole GZIP=--bogus",
+   "env_ignored \"tar would leave pkg/b.h out\" \"$t/cache\" \"$t/MANIFEST\" demo demo_whole TAR_OPTIONS=--exclude=pkg/b.h",
+   "fail \"fetch.sh --verify-only accepts an extracted file whose execute bit changed (chmod $xcase)\"",
+   "for xcase in \"u-x run.sh\" \"u+x data.txt\"; do",
+   "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh --verify-only xdemo > \"$t/v.log\" 2>&1; then",
+   "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh xdemo > \"$t/v.log\" 2>&1 && [ -x \"$xu/run.sh\" ]; then",
+   "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh xdemo > \"$t/v.log\" 2>&1 \\\n&& [ -x \"$xu/run.sh\" ] && [ ! -x \"$xu/data.txt\" ] \\\n&& BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh --verify-only xdemo > /dev/null 2>&1; then",
+   "if [ -z \"$lc_\" ]; then pass \"fetch.sh decodes a zip name under C (skipped: no UTF-8 locale here)\"",
+   "if env \"$as\" BENCH_CACHE=\"$oc\" BENCH_MANIFEST=\"$man\" bench/fetch.sh --verify-only \"$rec\" > \"$t/e2.log\" 2>&1 \\\n&& grep -q \"^  ok: \" \"$t/e2.log\" && [ \"$(tail -1 \"$t/e2.log\")\" = \"fetch.sh: all checksums verified\" ] \\\n&& \"$chk\" \"$oc/$rec/unpacked\"; then",
+   "if env \"$as\" PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/envnonet.log\" BENCH_CACHE=\"$oc\" BENCH_MANIFEST=\"$man\" \\\nbench/fetch.sh \"$rec\" > \"$t/e1.log\" 2>&1 \\\n&& grep -q \"^  ok: \" \"$t/e1.log\" && [ \"$(tail -1 \"$t/e1.log\")\" = \"fetch.sh: all checksums verified\" ] \\\n&& \"$chk\" \"$oc/$rec/unpacked\" && [ ! -e \"$t/envnonet.log\" ]; then",
+   "pass \"fetch.sh --verify-only refuses an extracted file whose execute bit changed (chmod $xcase)\"",
+   "pass \"fetch.sh ignores an inherited $as ($d), for a fetch and with --verify-only\"",
+   "pass \"fetch.sh re-extracts a tree whose execute bit changed (chmod $xcase)\"",
+   "printf '#!/bin/sh\\necho x\\n' > \"$t/src/x/xpkg/run.sh\"; chmod 755 \"$t/src/x/xpkg/run.sh\""
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
