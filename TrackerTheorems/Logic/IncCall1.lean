@@ -85,7 +85,7 @@ theorem wat_touch {M : Mem} {fp : Footprint} (hf : WAt S.bx fp) : WAt S.bx (fp +
 
 /-- **The read is inert** when its operand, once evaluated, is `q`, the
 object holding `c` in every memory revealing more of `M`'s. -/
-theorem inert_loadQ (hS : S.OK L a m) (hD : D.OK L a m S n sg al c kC kA) {M : Mem}
+theorem inert_loadQ (hS : S.PtrOK L a m) (hD : D.OK L a m S n sg al c kC kA) {M : Mem}
     (hc : cellValAt M S.bo S.off n sg al = some c) {k : RExpr}
     (hk : k.done.isSome → ∃ fp, k = .loc S.q fp ∧ WAt S.bx fp)
     (hkb : ∀ x c i t ks, k ≠ .op (.bitField x c i) t ks) :
@@ -330,7 +330,7 @@ theorem XF.nc {k : RExpr} {M : Mem} (h : XF L a m S D c kA k M) : ¬ ExprConflic
   | vd => exact not_exprConflict_val
   | vp hk => exact not_exprConflict_pend' hk.nc
 
-variable (hS : S.OK L a m) (hD : D.OK L a m S n sg al c kC kA)
+variable (hS : S.PtrOK L a m) (hD : D.OK L a m S n sg al c kC kA)
 include hS hD
 
 theorem LF0.inert {M : Mem} (hM : S.InM L.target m M) {k r₀ x k' : RExpr} (h : LF0 L a m S D c k)
