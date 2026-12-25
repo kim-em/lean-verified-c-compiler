@@ -45,7 +45,7 @@ theorem cmeas_initS (x : String) (steps : Array InitStep) b ty k a stk m :
 theorem offR_atoms {base : Expr .ptr} {off n co a n'} (h : OffR base off n co a n') : Atoms co := by
   cases h <;> rfl
 
-theorem target_eq {vo : Bool} (hS : SettingAt ⟨fl, vo, false, false⟩ ps us) {P : Program} {X : SCtx} {body : FunctionBody}
+theorem target_eq {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {P : Program} {X : SCtx} {body : FunctionBody}
     (hX : X.E = (funcCtx Target.x86_64_linux P body).E) : (srcL ps).target = X.E.T := by
   rw [hS.units.target, hX]; rfl
 
@@ -59,14 +59,14 @@ theorem enums_eq {P : Program} {X : SCtx} {a : C.Act} {a' : Lc.Act} (hA : ActRAt
 
 /-- **The declaration of an initialised object**: C finds its block, the
 target runs the steps lowered for its slot. -/
-theorem init_run {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false, false⟩ ps us) {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, false⟩ EM ps us E n)
+theorem init_run {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am⟩ EM ps us E n)
     {log i S K a' stk' m' x steps k a stk m l t' P X n₀ s lv sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hsl : X.E.slotOf x = some s) (hlv : X.vars.find? (·.name == x) = some lv) (hco : C.holdsComp lv.type.ty = false)
     (his : LowIsAt fl X s lv.type steps.toList n₀ sts n₁) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (flatS (seqList sts) ++ L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt (.init x steps) k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.stmt (.init x steps) k a stk m))
+    (hlt : CMeas (.stmt (.init x steps) k a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt (.init x steps) k a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.init x steps) k a stk m, log) l t' := by
   obtain ⟨-, -, P₀, B₀, -, hg, hgk⟩ := hinv.sinv
@@ -84,12 +84,12 @@ theorem init_run {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false, fal
     (.stmt hA hX hV (.init hslot his hk hc hm) hi hstk hd) hinv hlr h
 
 /-- **The end of the initialisation steps.** -/
-theorem initNil_init {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false, false⟩ ps us) {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, false⟩ EM ps us E n)
+theorem initNil_init {am : Bool} {vo : Bool} {EM : EMatch} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am⟩ EM ps us E n)
     {log i S K a' stk' m' b ty k a stk m l t' P X L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hk : LowKAt fl X k L B) (hc : cfg S K = (L, B)) (hm : MemEq m m') (hi : meas S K ≤ i)
     (hstk : StkRAt EM ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
-    (hlt : CMeas (.stmt .null (.initRest b ty [] k) a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.stmt .null (.initRest b ty [] k) a stk m))
+    (hlt : CMeas (.stmt .null (.initRest b ty [] k) a stk m) ≤ n) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt .null (.initRest b ty [] k) a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt .null (.initRest b ty [] k) a stk m, log) l t' :=
   IH.via hS .initNil (by simp only [CMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega)
@@ -130,8 +130,8 @@ theorem notAtomic_of_initTy {es : Array EnumInfo} {fl : Bool} {q : QualType} (h 
 
 /-- **An initialiser**: C starts its full expression, of the first
 remaining step. -/
-theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, false⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, false⟩ (F.EM ps us) ps us E) {n : Nat}
-    (IH : StmtIHAt ⟨fl, vo, false, false⟩ (F.EM ps us) ps us E n)
+theorem initStore_init {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off sty t al code v n₁ co addr n₂ sts n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hb : (a'.ctx us).slot s = some b) (hsub : C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty))
@@ -141,7 +141,7 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, v
     (hc : cfg S K = ((seqList (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :: sts).flatMap flatS ++ L, B))
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m) ≤ n)
-    (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' := by
   have hat : Atoms (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :=

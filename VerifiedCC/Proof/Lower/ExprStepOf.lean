@@ -243,8 +243,8 @@ a base whose object's lifetime has ended (6.2.4p2), a member outside
 the block, or a block too small for the aggregate (a 4-byte block as
 the base of an 8-byte structure); or C's catch-up on the operand goes
 wrong first. -/
-theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
-    {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y ⟨fl, vo, false, false⟩ h) :
+theorem ownL_step {am : Bool} {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
+    {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
       (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
         Wrongs L a h m ∨ ∃ h', RStar L a h m h' m' ∧ MLAt X G ρ' m' fl h' n (flatS s') p n') ∧
@@ -485,15 +485,15 @@ expression). It takes the evaluation
 context's atoms `hAt` rather than the whole setting, so it does not need
 the units to lower at `vol := false`; `exprCode_step` supplies `hAt` from
 `SettingAt`. -/
-theorem exprCode_volStep {vo : Bool}
+theorem exprCode_volStep {am : Bool} {vo : Bool}
     {i S K a' stk' m' e c k a stk m l t' P X n r n' tail Kx h n₀ iv r₀ n₀' tail₀}
     (hAt : AtomR X.E (a'.ctx us) (srcL ps) a)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K) (hcode : (cfg S K).1 = [.instr iv] ++ tail₀ ++ tail)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hK : IsCtx Kx) (hrs : RStar (srcL ps) a e m (Kx h) m)
     (ho : OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ [.instr iv] r₀ n₀') (hiv : Cfg.isVol iv = true)
-    (hgh : GR (srcL ps) a h) (hth : TRAt (actY P a) ⟨fl, vo, false, false⟩ h)
+    (hgh : GR (srcL ps) a h) (hth : TRAt (actY P a) ⟨fl, vo, false, am⟩ h)
     (hmc : MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀'
       (fun ρ' m' e c => MRPAt X.E (a'.ctx us) fl n r n' ρ' m' e (c ++ tail₀)))
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -612,9 +612,9 @@ step (`exprCode_volStep`: C's `Step.vol` with the same event, or C is
 undefined, `Step.volUB`, after the target's success or its failure, or C
 goes wrong silently in the catch-up or the surrounding expression); at every other head, its `HeadOKAt` (`own_headOK`),
 lifted through the decomposition. -/
-theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
+theorem exprCode_step {am : Bool} {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m)) (hnc : NotCall S)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) (hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
     (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -697,9 +697,9 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
 /-- **The expression-step theorem** for the expression match, from its
 parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
 `MidEnterAt`, lane A21), at the flag `fl`. -/
-theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
+theorem exprMatch_step_of {am : Bool} {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
@@ -734,9 +734,9 @@ redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 besides the theorem's own premises (the setting, the matched state, the
 source invariant, the target invariant `LcRes`, and a target step from a
 statement `S` with `NotCall S`). -/
-theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
+theorem exprMatch_step {am : Bool} {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=

@@ -166,9 +166,9 @@ theorem argList_abi {fl vo : Bool} {Y : Typed.Ctx} {es : List Ast.Expr} {qs : Li
   | false => exact argList_abi_false h hv
   | true => exact argList_abi_true h hv
 
-theorem call_argList {fl vo : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
-    (h : SrcTAt Y ⟨fl, vo, false, false⟩ (.mk (.call fn args fty gen) ty c l)) :
-    Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo = true := by
+theorem call_argList {am : Bool} {fl vo : Bool} {Y : Typed.Ctx} {fn args fty gen ty c l}
+    (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.call fn args fty gen) ty c l)) :
+    Typed.argList Y args.toList (Frontend.Slice.callType fty args).params fl false vo am = true := by
   cases fl with
   | false =>
     rcases h with h | h | h | h
@@ -203,7 +203,7 @@ theorem Wrongs.bad {e : C.RExpr} {m : C.Mem} (h : Wrongs L a e m) :
 end
 
 /-- **The call-node search.** -/
-theorem callSearch {fl : Bool} : CallSearchAt fl := by
+theorem callSearch {am : Bool} {fl : Bool} : CallSearchAt fl := by
   intro vo ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
   rw [← hX] at hAt
@@ -252,7 +252,7 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
   · exact .inl hbad
   by_cases hcf : C.ExprConflict (K₁ h')
   · exact .inl (silentBad_of_star hstar (silentBad_of_conflict hcf))
-  have hsrc : ∃ c l, SrcTAt _ ⟨fl, vo, false, false⟩ (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
+  have hsrc : ∃ c l, SrcTAt _ ⟨fl, vo, false, am⟩ (.mk (.call fn cargs fty gen) ty c l) := (tr_op hth).1
   obtain ⟨cc, ll, hsrc⟩ := hsrc
   refine .inr ⟨K₁ h', m, fn, cargs, fty, gen, ty, .val vp fpf :: ks', vp, ws, fpf :: fps, X, hstar, hmem, hcf, hgood.1.2,
     fun x => ⟨_, hK₁ h' x⟩, by simp [C.valsOf, hvals], ?_, hvp, evalList_of hpw,
@@ -286,10 +286,10 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
       simpa [MRP, Lc.Act.setDst] using this
 
 /-- **`ExprFactsAt.call` for the expression match at the flag.** -/
-theorem exprMatch_call {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
+theorem exprMatch_call {am : Bool} {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m)) :
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) :
     CallReadyAt ((srcL ps).enums a.unit) fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call_of callSearch hS hms hinv

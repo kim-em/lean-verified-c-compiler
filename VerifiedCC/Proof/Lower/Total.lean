@@ -790,7 +790,7 @@ theorem unit_ok {p : Program} {fl vo : Bool} (h : Typed.checkAt fl p false vo = 
 on every unit in the first slice (with the flag, the floats slice),
 within `Bounds` and `Names`, with the typing facts of `Typed` at the flag
 and `Scoped`, the lowering succeeds with a well-formed `Lc` unit. -/
-theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
+theorem total {am : Bool} {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Frontend.Bounds p)
     (hn : Frontend.Names p) (h3 : Typed.checkAt fl p false vo = true) (h4 : Proof.Progress.Scoped p) :
     ∃ q, lowerAt fl p vo = .ok q ∧ Lc.Ok q := by
   have hc : (Slice.checkAt fl p).isEmpty = true := by
@@ -803,7 +803,7 @@ theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fro
     simp only [Slice.InSliceAt, Frontend.Bounds, Frontend.Names, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
   unfold lowerAt lowerKAt
-  rw [sourceCheckAt_of (F := ⟨fl, vo, false, false⟩) he h3 h4]
+  rw [sourceCheckAt_of (F := ⟨fl, vo, false, am⟩) he h3 h4]
   refine unit_ok h3 (fun g hg hk => bounds_volScope h2 hg hk) herase fun g hg _ => ?_
   -- The slice refuses a `const` common definition (`slice_noConstCommon`),
   -- so `constCommonCheck` passes.
