@@ -16,7 +16,7 @@ import VerifiedCCSpec.Frontend.Scoped
 Milestone-3 skeleton (`docs/design/COMPILER-ARCH.md`, *The pipeline*).
 
 ```
-LeanCFrontend.Ast.Program ──lower──▶ Lc.Unit ──linearise──▶ Cfg.Unit ──prune──▶ Cfg.Unit ──ssa──▶ Cfg.Unit
+LeanCFrontend.Ast.Program ──lowerFor B.cTarget──▶ Lc.Unit ──linearise──▶ Cfg.Unit ──prune──▶ Cfg.Unit ──ssa──▶ Cfg.Unit
   ──Opt.run o──▶ Cfg.Unit ──prune──▶ Cfg.Unit ──B.select──▶ B.Mach ──B.emit──▶ B.Obj ──B.report──▶ B.Obj   (B : Backend)
 ```
 
@@ -47,8 +47,8 @@ module it imports, directly or not, is a back end's or a target
 instance's (milestone 13, R0; docs/design/AARCH64.md;
 `Compile/NeutralTests.lean` checks it). It lowers at the back end's
 C-level target (`lowerFor B.cTarget`, R3), but is not yet
-target-neutral: the intake accepts only units elaborated for x86-64
-Linux, and `checkLowered`'s typing facts are x86-64's (S2). The x86-64
+target-neutral: the intake requires x86-64 Linux's recorded target
+name, and `checkLowered`'s typing facts are x86-64's (S2). The x86-64
 instance (`compileUnit`, `compileBare` and `compileObj`, the function
 both main theorems are about, with their lemmas) is in
 `Compile/X64.lean`, where `lowerFor x64.cTarget` is `lower`
@@ -63,9 +63,9 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
 * after the lowering (`lowerFor`), the unit's facts the proofs rely on beyond the slice:
   `Frontend.Typed` (the lowering's correctness and progress) and
   `Proof.Progress.Scoped` (progress, `C.progress`). Lane A's lowering
-  (m3-laneA-correct) checks `Typed` itself; checking it here too is
-  redundant once that lowering is merged, but keeps the premise of the
-  composition independent of which `lower` is in place;
+  (`sourceCheck`, before it lowers) checks both already; checking them
+  here too is redundant, but keeps the premise of the composition
+  independent of the lowering's own checks;
 * after the lowering, the lowered unit is well formed (`Lc.Ok`, the premise of
   `Linearise.correct`; `Lower.total` proves it);
 * after the middle end (`linearise`, then `ssa`, then the passes of the
@@ -104,7 +104,7 @@ passes between `linearise` and `B.select` (SSA construction, here, and
 optimisations, each returning its input unchanged on "no change"), and
 replace the allocator inside `B.emit`.
 
-The passes are the lanes' own: lane A's `lower`, lane B's `linearise`,
+The passes are the lanes' own: lane A's `lowerFor` (for x86-64, `lower`, the specialisation its proofs are about), lane B's `linearise`,
 lane D's `X64.selectFor` (with the optional rules of the unit's options,
 `X64.rulesFor`) and lane E's `X64.emit` after `X64.prepare`
 (the allocator `X64.Regalloc.unit`, then SSA destruction

@@ -148,13 +148,17 @@ Obj.toObject` (`Compile/X64.lean`, and `scripts/main-compiler.txt`).
   its selection takes of the middle end's output (`ready`, decided;
   x86-64's is `ShapeExtra.check`, and the pipeline's
   `Compile.checkLinearised B` checks it), a total selection, an
-  emission, an artifact. Above `Cfg` the passes are not
-  parameterised by the target, but they are not target-independent
+  emission, an artifact, and since milestone 13's R3 the C-level target
+  the lowering is at (`cTarget`). Above `Cfg` only the lowering is
+  parameterised by the target, and the passes are not target-independent
   either: the intake checks the unit's target name (`Slice.targetName`,
   `x86_64-linux`), the slice hard-codes x86-64 Linux for its
   target-dependent calculations and takes the layouts recorded in the
-  AST as they are (docs/TRUST.md: a unit's recorded `sizeof` and layouts are not checked against the profile), `lower`
-  lowers at `Target.x86_64_linux` (`Lower.unit Target.x86_64_linux`), and
+  AST as they are (docs/TRUST.md: a unit's recorded `sizeof` and layouts are not checked against the profile), the
+  lowering takes the back end's C-level target (`Backend.cTarget`,
+  `lowerFor B.cTarget`, milestone 13's R3; x86-64's is
+  `Target.x86_64_linux`), while `checkLowered`'s typing facts are
+  x86-64's, and
   the target enters through the frontend's data layout
   (`LeanCFrontend.Target`) and the flat layout's stack convention. The
   checks between the passes are fixed too: `progExtra`'s slot alignment

@@ -2136,7 +2136,7 @@ definition.
 ```lean
 def compileWithPasses (ps : List Opt.Pass) (B : Backend) (o : Opts) (p : Ast.Program) :
     Except CompileError B.Obj := do
-  let lc ← lower p
+  let lc ← lowerFor B.cTarget p   -- the back end's C-level target (milestone 13's R3)
   checkLowered p lc
   let r := Opt.runPasses (Opt.passesAt ps o.optLevel) (ssa (IR.Cfg.prune (linearise lc)))  -- the level's passes
   let g := IR.Cfg.prune r.1      -- milestone 9's prunes (VLA.md 4.3): identity on static units

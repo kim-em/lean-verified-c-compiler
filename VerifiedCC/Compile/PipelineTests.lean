@@ -8,7 +8,8 @@ import VerifiedCC.IR.Lc.LowerTests
 /-!
 # Tests of the pipeline (`Compile/Pipeline.lean`, and its x86-64 instance `Compile/X64.lean`)
 
-Every accepted first-slice program (`tests/intake/accept`) passes the
+Every accepted first-slice program (`tests/intake/accept`) without a
+preprocessing directive (`hasDirective`) passes the
 checks after the middle end (`ShapeExtra`, `progExtra`) and compiles
 through `compileUnit`, with the lanes' passes; a unit with a
 slot of size 0, or with a slot aligned to more than 16, fails
@@ -23,11 +24,13 @@ accepts only units printed as that program's middle-end output is
 target name. The pipeline lowers at the back end's C-level target
 (`Backend.cTarget`, `lowerFor`): for every such program, a back end like
 x86-64's but for AArch64 Linux (`otherTarget`) fails `compileWith` with
-the lowering's target error (`targetError`), since the program was
-elaborated for x86-64 Linux; and a copy recorded as elaborated for
-AArch64 Linux is rejected by the intake (which still accepts only x86-64
-Linux), at either back end, before the target check. An exception fails
-the build.
+the lowering's target error (`targetError`), since the program's
+recorded target name is x86-64 Linux's; a copy with AArch64 Linux's
+name recorded is rejected by the intake (which still requires x86-64
+Linux's name), at either back end, before the target check; and a unit
+the intake rejects for another reason (`many-params.c`) is rejected at
+`otherTarget` with the intake's reasons. `lowerFor` lowers at the target
+it is given (`flippedChar`). An exception fails the build.
 -/
 
 namespace VerifiedCC.Compile.PipelineTests
@@ -58,10 +61,24 @@ def otherTarget : Backend.Backend :=
   { Backend.x64 with cTarget := LeanCFrontend.Target.aarch64_linux, ready := fun _ => true }
 
 /-- Whether a compilation failed with the lowering's error for a unit
-elaborated for another target than the back end's (`lowerFor`). -/
-def targetError {α : Type} : Except CompileError α → Bool
-  | .error (.internal "lower" m) => (m.splitOn "the back end's target").length > 1
+whose recorded target name is `rec` at a back end whose C-level target's
+name is `req` (`lowerFor`), with the two names in their places. -/
+def targetError {α : Type} (rec req : String) : Except CompileError α → Bool
+  | .error (.internal "lower" m) => m == s!"the unit was elaborated for '{rec}', not the back end's target '{req}'"
   | _ => false
+
+/-- x86-64 Linux's C-level target with plain `char`'s signedness flipped
+(C17 6.2.5p15 allows either), under the same name: `lowerFor` lowers at
+the target it is given, not at `Target.x86_64_linux`. -/
+def flippedChar : LeanCFrontend.Target :=
+  { LeanCFrontend.Target.x86_64_linux with charSigned := !LeanCFrontend.Target.x86_64_linux.charSigned }
+
+#guard match Lc.LowerTests.parse "int f(void) { return 0; }\n" with
+  | .error _ => false
+  | .ok p =>
+    match lowerFor flippedChar p with
+    | .ok u => !u.funcs.isEmpty && u.funcs.all (·.tables.target.charSigned == flippedChar.charSigned)
+    | .error _ => false
 
 /-- Whether a compilation failed with the intake's rejection of the
 unit's target (`Slice.checkAt`'s `slice.target`). -/
@@ -103,11 +120,14 @@ def checkPipeline : IO PUnit := do
         unless progExtra g do throw (IO.userError s!"{f}: fails progExtra")
         let o : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
         unless (compileUnit o p).isOk do throw (IO.userError s!"{f}: compileUnit fails")
-        unless targetError (compileWith otherTarget o p) do
-          throw (IO.userError s!"{f}: compileWith does not refuse with the target error for a back end of another target")
+        unless targetError p.target LeanCFrontend.Target.aarch64_linux.name (compileWith otherTarget o p) do
+          throw (IO.userError s!"{f}: compileWith at otherTarget (C-level target aarch64-linux) does not fail with the target error for the unit recorded as '{p.target}'")
+        -- The same AST with its recorded target name changed to AArch64's.
         let pa := { p with target := LeanCFrontend.Target.aarch64_linux.name }
-        unless targetRejected (compileWith otherTarget o pa) && targetRejected (compileUnit o pa) do
-          throw (IO.userError s!"{f}: a unit elaborated for AArch64 Linux is not rejected by the intake")
+        unless targetRejected (compileWith otherTarget o pa) do
+          throw (IO.userError s!"{f}: compileWith at otherTarget does not reject with slice.target a unit recorded as '{pa.target}'")
+        unless targetRejected (compileUnit o pa) do
+          throw (IO.userError s!"{f}: compileUnit (x86-64) does not reject with slice.target a unit recorded as '{pa.target}'")
         unless readyError (checkLinearised refuseAll g) do
           throw (IO.userError s!"{f}: checkLinearised does not refuse with the premise's error for a back end whose premise refuses the unit")
         unless readyError (compileWith refuseAll o p) do
@@ -127,6 +147,19 @@ def checkPipeline : IO PUnit := do
           unless readyError (checkLinearised refuseAll (overAligned g)) do
             throw (IO.userError s!"{f}: checkLinearised does not check the back end's premise before progExtra")
   if negatives == 0 then throw (IO.userError "no accepted program has a slot (the negative test did not run)")
+  -- The intake's other rejections also precede the target check: a unit
+  -- with too many parameters (`bounds.params`) is rejected at
+  -- `otherTarget` exactly as the intake rejects it.
+  let mp : System.FilePath := "tests/intake/reject/many-params.c"
+  match Lc.LowerTests.parse (← IO.FS.readFile mp) with
+  | .error e => throw (IO.userError s!"{mp}: {e}")
+  | .ok p =>
+    let o : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+    match compileWith otherTarget o p, sourceCheck p with
+    | .error (.rejected a), .error (.rejected b) =>
+      unless a == b && a.any (·.id == "bounds.params") do
+        throw (IO.userError s!"{mp}: compileWith at otherTarget does not reject with the intake's reasons")
+    | _, _ => throw (IO.userError s!"{mp}: not rejected by the intake at otherTarget")
 
 #eval checkPipeline
 

@@ -238,8 +238,9 @@ theorem sourceCheckAt_ok {fl vo : Bool} {p : Program} (h : sourceCheckAt fl p vo
     · cases h
   · cases h
 
-/-- The intake accepts only units elaborated for x86-64 Linux
-(`Slice.checkAt`'s `slice.target`, at either flag). -/
+/-- The intake, at either flag, accepts only units whose recorded target
+name is x86-64 Linux's, `Target.x86_64_linux.name` (`Slice.checkAt`'s
+`slice.target`). -/
 theorem sourceCheckAt_target {fl vo : Bool} {p : Program} (h : sourceCheckAt fl p vo = .ok ()) :
     p.target = Target.x86_64_linux.name := by
   have hs := congrArg Array.size (Array.isEmpty_iff.1 (sourceCheckAt_ok h).1)
@@ -252,9 +253,9 @@ theorem sourceCheckAt_target {fl vo : Bool} {p : Program} (h : sourceCheckAt fl 
     simp only [hb, Bool.false_eq_true, ite_false, Array.size_append] at hs
     simp at hs
 
-/-- The intake accepts only units elaborated for x86-64 Linux
-(`sourceCheckAt_target`), so `lowerFor`'s target check never fails at
-`Target.x86_64_linux` (`lowerFor_x86_64`). -/
+/-- The compiler's intake accepts only units whose recorded target name
+is `Target.x86_64_linux.name` (`sourceCheckAt_target`), so `lowerFor`'s
+name check never fails at `Target.x86_64_linux` (`lowerFor_x86_64`). -/
 theorem sourceCheck_target {p : Program} (h : sourceCheck p = .ok ()) :
     p.target = Target.x86_64_linux.name :=
   sourceCheckAt_target (fl := true) (vo := true) h
