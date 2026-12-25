@@ -14,15 +14,17 @@ the top level, with no failed output call. It is built from the same
 derivation the theorems read (`reach_main`): a derivation has a path to
 its end (`Reach.run`) that chooses, at each waiting state, a step that
 goes on, and at each other state, a step that keeps a property `G` of
-the trace. Here `G` (`Good`) says every response so far reported no
-error and every call out's witness is `0`: at a wait in `putchar` the
-path takes `putchar`'s successful response (`putW_good`), which, with
-the witness `0`, leaves no announcement in the empty range below it; at
-a program state it takes the derivation's own step, with the witness of
-a call out replaced by `0` (`step_extCall_zero`); and no state of the
-derivation that is not a wait of `W` waits (`wait_envBad`: from every
-waiting state the environment can break its contract). The startup is
-`startMem`'s (`TrackerTheorems/Top/StartMem.lean`), with `main`'s block
+the state. Here `G` (`Good`) says no output call of the trace failed and
+every call out's witness is `0`: at a waiting state of `main`'s
+derivation the path takes the response the program's facts give
+(`GFacts.respond`; for a call of `putchar`, its successful response,
+`putW_good`, which, with the witness `0`, leaves no announcement in the
+empty range below it); at a program state it takes the derivation's own
+step, with the witness of a call out replaced by `0`
+(`step_extCall_zero`); and no state of the derivation that is not a
+wait of `W` waits (`wait_envBad`: from every waiting state the
+environment can break its contract). The startup is `startMem`'s
+(`TrackerTheorems/Top/StartMem.lean`), with each symbol the world names
 at its grid address, and the call in is constructed (`callIn_step`).
 -/
 
@@ -61,15 +63,6 @@ theorem Reach.run (G : σ → Prop)
 end
 
 /-! ### Steps of the open semantics -/
-
-/-- An event that is neither a response nor a call out. -/
-def Plain (ev : Event) : Prop := (∀ r ops, ev ≠ .extRet r ops) ∧ ∀ f args sp, ev ≠ .extCall f args sp
-
-/-- The pending events of a state (`State.emit`), at every depth, are
-plain. -/
-def EmitOK : State → Prop
-  | .emit evs t => (∀ ev ∈ evs, Plain ev) ∧ EmitOK t
-  | _ => True
 
 section
 variable {L : Linked} {E : EnvSpec} {log : List Event}
@@ -162,55 +155,41 @@ end
 
 /-! ### The property kept along the path -/
 
-/-- Every response of the trace reported no error, and every call out's
-witness is `0`. -/
-def TrGood (tr : List Event) : Prop :=
-  (∀ r ops, Event.extRet r ops ∈ tr → reportsError r = false) ∧ ∀ f args sp, Event.extCall f args sp ∈ tr → sp = 0
+/-- An event that is not a response fails no output call. -/
+theorem scan_single_notRet {e : Event} (he : ∀ r ops, e ≠ .extRet r ops) (pend : List String) :
+    (scan pend [e]).2 = false := by
+  cases e <;> cases pend <;> simp_all [scan]
 
-/-- `TrGood`, and the pending events are plain. -/
-def Good (c : State × List Event) : Prop := TrGood c.2 ∧ EmitOK c.1
+/-- A response that reports no error fails no output call. -/
+theorem scan_single_ok {v : Option AbiVal} {ops : List EnvOp} (hv : reportsError v = false) (pend : List String) :
+    (scan pend [.extRet v ops]).2 = false := by
+  cases pend <;> simp [scan, hv] <;> split <;> rfl
 
-/-- A failed output call is a response that reports an error. -/
-theorem scan_snd_true : ∀ {pend : List String} {tr : List Event}, (scan pend tr).2 = true →
-    ∃ r ops, Event.extRet r ops ∈ tr ∧ reportsError r = true
-  | _, [], h => by simp [scan] at h
-  | pend, e :: tr, h => by
-    have ih : ∀ p : List String, (scan p tr).2 = true → ∃ r ops, Event.extRet r ops ∈ e :: tr ∧ reportsError r = true :=
-      fun p hp => (scan_snd_true hp).imp fun r ⟨ops, hm, hr⟩ => ⟨ops, List.mem_cons_of_mem _ hm, hr⟩
-    cases e <;> cases pend <;> simp only [scan] at h <;> try exact ih _ h
-    case extRet.cons r ops f pend =>
-      split at h
-      · split at h
-        · exact ⟨r, ops, List.mem_cons_self, ‹_›⟩
-        · exact ih _ h
-      · exact ih _ h
+theorem not_outFailed_snoc {tr : List Event} (h : ¬ OutFailed tr) {e : Event} (he : (scan (stk [] tr) [e]).2 = false) :
+    ¬ OutFailed (tr ++ [e]) := by
+  unfold OutFailed at *
+  rw [scan_append]
+  simp only [Bool.not_eq_true] at h
+  simp [h, he]
 
-theorem not_outFailed {tr : List Event} (h : ∀ r ops, Event.extRet r ops ∈ tr → reportsError r = false) :
-    ¬ OutFailed tr := fun hf => by
-  obtain ⟨r, ops, hm, hr⟩ := scan_snd_true hf
-  rw [h r ops hm] at hr; cases hr
+theorem trOK_snoc {tr : List Event} (hg : TrOK tr) {ev : Event} (h₁ : (scan (stk [] tr) [ev]).2 = false)
+    (h₂ : ∀ f args sp, ev = .extCall f args sp → sp = 0) : TrOK (tr ++ [ev]) := by
+  refine ⟨not_outFailed_snoc hg.1 h₁, fun f args sp hm => ?_⟩
+  rcases List.mem_append.1 hm with hm | hm
+  · exact hg.2 f args sp hm
+  · exact h₂ f args sp (List.mem_singleton.1 hm).symm
 
-theorem trGood_snoc {tr : List Event} (hg : TrGood tr) {ev : Event}
-    (h₁ : ∀ r ops, ev = .extRet r ops → reportsError r = false) (h₂ : ∀ f args sp, ev = .extCall f args sp → sp = 0) :
-    TrGood (tr ++ [ev]) := by
-  refine ⟨fun r ops hm => ?_, fun f args sp hm => ?_⟩
-  · rcases List.mem_append.1 hm with hm | hm
-    · exact hg.1 r ops hm
-    · exact h₁ r ops (List.mem_singleton.1 hm).symm
-  · rcases List.mem_append.1 hm with hm | hm
-    · exact hg.2 f args sp hm
-    · exact h₂ f args sp (List.mem_singleton.1 hm).symm
-
-theorem trGood_plain {tr : List Event} (hg : TrGood tr) {ev : Event} (hp : Plain ev) : TrGood (tr ++ [ev]) :=
-  trGood_snoc hg (fun r ops he => absurd he (hp.1 r ops)) (fun f args sp he => absurd he (hp.2 f args sp))
+theorem trOK_plain {tr : List Event} (hg : TrOK tr) {ev : Event} (hp : Plain ev) : TrOK (tr ++ [ev]) :=
+  trOK_snoc hg (scan_single_notRet hp.1 _) (fun f args sp he => absurd he (hp.2 f args sp))
 
 /-- **At a wait in `putchar`, its successful response goes on**, and
-keeps `Good`: with the witness `0` the return leaves no announcement in
-the range below it (`Mem.not_envMeets_zero`). -/
-theorem putW_good {L : Linked} {syms : String → Nat} {A : Nat → Prop} {c : State × List Event}
+keeps `Good`, for `putchar`'s contract, or the one that admits reads of
+`stdout` (`Libc.putcharS`): with the witness `0` the return leaves no
+announcement in the range below it (`Mem.not_envMeets_zero`). -/
+theorem putW_good {L : Linked} {E : EnvSpec} {c : State × List Event}
+    (hE : E.contract "putchar" = Libc.putchar ∨ ∃ so, E.contract "putchar" = Libc.putcharS so)
     (hsz : ∀ es, scalarSize L.target es (.int .int) = some 4) (hw : PutW c) (hg : Good c) :
-    ∃ l c', (openLTS L (envOf {} L syms A)).step c l c' ∧ ¬ (c' = c ∧ l = none) ∧
-      ¬ (openLTS L (envOf {} L syms A)).envBad c' ∧ Good c' := by
+    ∃ l c', (openLTS L E).step c l c' ∧ ¬ (c' = c ∧ l = none) ∧ ¬ (openLTS L E).envBad c' ∧ Good c' := by
   obtain ⟨⟨cv, hist, rt, fp, c', k, a, stk, m, hs, hrt⟩, p, cv', sp, hp⟩ := hw
   rcases c with ⟨s, lg⟩
   simp only at hs hp; subst hs; subst hp
@@ -231,13 +210,84 @@ theorem putW_good {L : Linked} {syms : String → Nat} {A : Nat → Prop} {c : S
     · exact id
   refine ⟨some (.extRet _ _), (_, _), ⟨.extRet (r := some (.mk 32 ((cv.truncate 8).zeroExtend 32))) (ops := [.output 1 (cv.truncate 8)])
     ?_ (.output .nil) hof .here hbr, rfl⟩, by simp, by simp [openLTS], ?_⟩
-  · rw [envOf_contract]
-    show Libc.putchar.allowed _ _ _ _ _ _ _
-    exact ⟨cv, rfl, _, _, rfl, .inl ⟨rfl, rfl⟩⟩
-  · refine ⟨trGood_snoc hg.1 (fun r ops he => ?_) (fun _ _ _ he => by cases he), trivial⟩
-    simp only [Event.extRet.injEq] at he
-    obtain ⟨rfl, rfl⟩ := he
-    simp [reportsError, BitVec.msb_setWidth]
+  · rcases hE with h | ⟨so, h⟩ <;> rw [h]
+    · exact ⟨cv, rfl, _, _, rfl, .inl ⟨rfl, rfl⟩⟩
+    · exact ⟨cv, rfl, _, _, rfl, fun op hop => .inl ⟨_, List.mem_singleton.1 hop⟩, .inl ⟨rfl, rfl⟩⟩
+  · exact ⟨trOK_snoc hg.1 (scan_single_ok (by simp [reportsError, BitVec.msb_setWidth]) _)
+      (fun _ _ _ he => by cases he), trivial⟩
+
+/-- **A state waiting in a call of `getchar`**, the call the last event
+of the trace, its result an `int` and the call the whole of its operand
+(the hole). -/
+def GetW (c : State × List Event) : Prop :=
+  (∃ hist rt fp c' k a stk m, c.1 = .wait (.pending "getchar" [] hist rt (.hole fp) c' k a :: stk) m ∧
+    rt.ty.nonAtomic = .int .int) ∧ ∃ p sp, c.2 = p ++ [.extCall "getchar" [] sp]
+
+/-- The pending calls after a trace's extension. -/
+theorem stk_append (pend : List String) (p t : List Event) : stk pend (p ++ t) = stk (stk pend p) t := by
+  induction p generalizing pend with
+  | nil => rfl
+  | cons e p ih => cases e <;> cases pend <;> simp [stk, ih]
+
+/-- **At a wait in `getchar`, the response its contract fixes goes on**
+(the next byte of the input, or `EOF` at its end), and keeps `Good`:
+`getchar` is no output function, so its response fails no output call,
+and with the witness `0` the return leaves no announcement in the range
+below it (`Mem.not_envMeets_zero`). -/
+theorem getW_good {L : Linked} {E : EnvSpec} {c : State × List Event} {inp : List (BitVec 8)}
+    (hE : E.contract "getchar" = Libc.getcharFrom inp)
+    (hsz : ∀ es, scalarSize L.target es (.int .int) = some 4) (hw : GetW c) (hg : Good c) :
+    ∃ l c', (openLTS L E).step c l c' ∧ ¬ (c' = c ∧ l = none) ∧ ¬ (openLTS L E).envBad c' ∧ Good c' := by
+  obtain ⟨⟨hist, rt, fp, c', k, a, fs, m, hs, hrt⟩, p, sp, hp⟩ := hw
+  rcases c with ⟨s, lg⟩
+  simp only at hs hp; subst hs; subst hp
+  have hsp : sp = 0 := hg.1.2 _ _ _ (List.mem_append_right _ (List.mem_singleton_self _))
+  subst hsp
+  have hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = false := by
+    revert hrt; cases rt.ty <;> simp [retInMem, CType.nonAtomic]
+  have hof : ∀ v : BitVec 32, ∃ v', ExtRetVal L m a rt (some (.mk 32 v)) m v' := fun v =>
+    ⟨_, by unfold ExtRetVal; rw [if_neg (by rw [hrm]; decide), hrt]; exact .val (OfAbi.int (n := 4) (by decide) rfl (hsz _))⟩
+  have hbr : ¬ RetBreach (p ++ [.extCall "getchar" [] 0]) m := by
+    unfold RetBreach activeCalls
+    rw [List.foldl_append]
+    simp only [List.foldl_cons, List.foldl_nil, ActiveCall.next]
+    split
+    · rename_i h; split at h
+      · cases h; exact Mem.not_envMeets_zero _ _
+      · cases h
+    · exact id
+  have hscan : ∀ v ops, (scan (stk [] (p ++ [.extCall "getchar" [] 0])) [.extRet v ops]).2 = false := by
+    intro v ops; rw [stk_append]; rfl
+  generalize hx : inp[Libc.doneCalls "getchar" (Event.eraseLog (m.histView (p ++ [.extCall "getchar" [] 0])))]? = x
+  rcases x with _ | ch
+  · obtain ⟨v, hv⟩ := hof Libc.eof
+    refine ⟨some (.extRet _ _), (_, _), ⟨.extRet (r := some (.mk 32 Libc.eof)) (ops := []) ?_ .nil hv .here hbr, rfl⟩,
+      by simp, by simp [openLTS], trOK_snoc hg.1 (hscan _ _) (fun _ _ _ he => by cases he), trivial⟩
+    rw [hE]; exact ⟨rfl, by rw [hx]⟩
+  · obtain ⟨v, hv⟩ := hof (ch.zeroExtend 32)
+    refine ⟨some (.extRet _ _), (_, _),
+      ⟨.extRet (r := some (.mk 32 (ch.zeroExtend 32))) (ops := [.input 0 ch]) ?_ (.input .nil) hv .here hbr, rfl⟩,
+      by simp, by simp [openLTS], trOK_snoc hg.1 (hscan _ _) (fun _ _ _ he => by cases he), trivial⟩
+    rw [hE]; exact ⟨rfl, by rw [hx]⟩
+
+/-- In a world that lists `putchar`, its contract is `putchar`'s, or the
+one that admits reads of `stdout` (`putW_good`'s premise). -/
+theorem envOf_putchar {W : World} {S : Linked} {syms : String → Nat} {A : Nat → Prop} (h : LibFn.putchar ∈ W.libc) :
+    (envOf W S syms A).contract "putchar" = Libc.putchar ∨ ∃ so, (envOf W S syms A).contract "putchar" = Libc.putcharS so := by
+  show ((LibFn.ofName? LibFn.putchar.name).bind _).getD _ = _ ∨ ∃ so, ((LibFn.ofName? LibFn.putchar.name).bind _).getD _ = _
+  rw [LibFn.ofName?_name]
+  simp only [Option.bind_some, LibFn.contract?, h, ↓reduceIte, Option.getD_some]
+  split
+  · exact .inr ⟨_, rfl⟩
+  · exact .inl rfl
+
+/-- In a world that lists `getchar`, its contract reads the world's
+`stdin` (`getW_good`'s premise). -/
+theorem envOf_getchar {W : World} {S : Linked} {syms : String → Nat} {A : Nat → Prop} (h : LibFn.getchar ∈ W.libc) :
+    (envOf W S syms A).contract "getchar" = Libc.getcharFrom (W.stdin.getD []) := by
+  show ((LibFn.ofName? LibFn.getchar.name).bind _).getD _ = _
+  rw [LibFn.ofName?_name]
+  simp only [Option.bind_some, LibFn.contract?, h, ↓reduceIte, Option.getD_some]
 
 /-- **A program step keeps `Good`**, from a state that does not wait:
 the step itself, or, for a call out, the same step with the witness
@@ -251,7 +301,7 @@ theorem good_step {L : Linked} {E : EnvSpec} {c : State × List Event} (hg : Goo
   by_cases hem : ∃ evs t, s = .emit evs t
   · obtain ⟨evs, t, rfl⟩ := hem
     rcases step_from_emit hs with ⟨ev, evs', rfl, rfl, rfl⟩ | ⟨rfl, rfl, rfl⟩
-    · exact ⟨_, (_, _), ⟨hs, rfl⟩, trGood_plain hg.1 (hg.2.1 ev List.mem_cons_self),
+    · exact ⟨_, (_, _), ⟨hs, rfl⟩, trOK_plain hg.1 (hg.2.1 ev List.mem_cons_self),
         fun x hx => hg.2.1 x (List.mem_cons_of_mem _ hx), hg.2.2⟩
     · exact ⟨_, (_, _), ⟨hs, rfl⟩, by simpa using hg.1, hg.2.2⟩
   · have hne : ∀ evs t, s ≠ .emit evs t := fun evs t h => hem ⟨evs, t, h⟩
@@ -261,13 +311,14 @@ theorem good_step {L : Linked} {E : EnvSpec} {c : State × List Event} (hg : Goo
       · obtain ⟨f, abis, sp, rfl⟩ := hc
         have hs0 := step_extCall_zero hnw hne hs
         exact ⟨_, (_, _), ⟨hs0, rfl⟩,
-          trGood_snoc hg.1 (fun _ _ h => by cases h) (fun _ _ _ h => by cases h; rfl), emitOK_step hs0 hg.2⟩
+          trOK_snoc hg.1 (scan_single_notRet (fun _ _ h => by cases h) _) (fun _ _ _ h => by cases h; rfl),
+          emitOK_step hs0 hg.2⟩
       · have hr : ∀ r ops, ev ≠ .extRet r ops := by
           rintro r ops rfl
           rcases step_extRet hs with ⟨stk, m, h⟩ | ⟨evs, t, h⟩
           · exact hnw _ _ h
           · exact hne _ _ h
-        exact ⟨_, (_, _), ⟨hs, rfl⟩, trGood_plain hg.1 ⟨hr, fun f a sp h => hc ⟨f, a, sp, h⟩⟩, emitOK_step hs hg.2⟩
+        exact ⟨_, (_, _), ⟨hs, rfl⟩, trOK_plain hg.1 ⟨hr, fun f a sp h => hc ⟨f, a, sp, h⟩⟩, emitOK_step hs hg.2⟩
 
 /-- **The program states of a derivation keep `Good`**: a waiting state
 is none of them, since from it the environment can break its contract
@@ -291,21 +342,68 @@ theorem good_node {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Pr
 
 /-! ### The execution -/
 
-variable {units : List Ast.Program} {output : String} (F : Facts units output)
+variable {units : List Ast.Program} {W : World} {R : Plan W} (F : GFacts units W R)
 include F
 
-/-- **The fact is not vacuous**: from `startMem`, with every name at
-`main`'s grid address, the environment calls `main` in with no
-operations, the path of `reach_main`'s derivation that takes
-`putchar`'s successful responses reaches `main`'s `return 0`
+/-- The startup grid address of the symbol `⟨none, s⟩`, if the link has
+it (`0` otherwise). -/
+noncomputable def gridSyms (S : Linked) (s : String) : Nat :=
+  open Classical in if h : ∃ b : Nat, S.syms[b]? = some ⟨none, s⟩ then gridAddr (Classical.choose h) else 0
+
+omit F in
+/-- **Each name the world needs is a symbol of the link with external
+linkage**: `main`, by `MainFits`; `stdout`, by `LibFits`. -/
+theorem names_mem {S : Linked} (hwf : WorldFits S W) : ∀ s ∈ W.names, (⟨none, s⟩ : Sym) ∈ S.syms := by
+  intro s hs
+  simp only [World.names, List.mem_append] at hs
+  rcases hs with hs | hs
+  · revert hs; revert hwf
+    cases W.start
+    intro hwf hs
+    obtain ⟨-, -, -, -, -, -, hmain, -⟩ := hwf.2.2.2
+    simp only [List.mem_singleton] at hs; subst hs; exact hmain
+  · split at hs
+    · rename_i hc
+      simp only [List.mem_singleton] at hs; subst hs
+      exact (hwf.1.2.2 hc).2.2.1
+    · cases hs
+
+omit F in
+/-- **The world's names are at their grid addresses in `startMem`**
+(`names_mem`, `startMem_ext`). -/
+theorem symsAt_startMem {S : Linked} (hwf : WorldFits S W) :
+    SymsAt S W (.wait [] (startMem S), []) (gridSyms S) := by
+  intro m hm s hs
+  simp only [State.wait.injEq] at hm
+  obtain ⟨-, rfl⟩ := hm
+  have he : ∃ b : Nat, S.syms[b]? = some ⟨none, s⟩ := List.getElem?_of_mem (names_mem hwf s hs)
+  obtain ⟨blk, hblk, hadr, -⟩ := startMem_ext (Classical.choose_spec he) rfl
+  exact ⟨_, blk, Classical.choose_spec he, hblk, by rw [hadr]; simp only [gridSyms, he, ↓reduceDIte]⟩
+
+omit F in
+theorem main_mem_names : "main" ∈ W.names := by
+  unfold World.names; split; simp
+
+omit F in
+theorem returns_of {tr : List Event} (h : ∃ pre v sn, tr = pre ++ [.retOut v sn]) : Returns W tr := by
+  unfold Returns; split; exact h
+
+/-- **The fact is not vacuous**: from `startMem`, with every name the
+world needs at its grid address, the environment calls `main` in with no
+operations, the path of `reach_main`'s derivation that takes the
+responses `GFacts.respond` gives reaches `main`'s `return 0`
 (`Reach.run`), and `main` returns to the top level. -/
-theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizable (linkOf units os) {} := by
+theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizable (linkOf units os) W := by
   have hwf := F.wf os ho
   have hcl : StartupClass (linkOf units os) := (F.worldFits os ho).2.2.1
   have hm := startMem_init hwf hcl
-  obtain ⟨-, -, -, -, -, -, hmain, -⟩ := mainFits F ho
-  obtain ⟨b, hb⟩ := List.getElem?_of_mem hmain
-  obtain ⟨blk, hblk, hadr, hsh, -, hal⟩ := startMem_ext hb rfl
+  let syms := gridSyms (linkOf units os)
+  have hsy : SymsAt (linkOf units os) W (.wait [] (startMem (linkOf units os)), []) syms :=
+    symsAt_startMem (F.worldFits os ho)
+  obtain ⟨b, blk, hb, hblk, hadr⟩ := hsy _ rfl "main" main_mem_names
+  obtain ⟨blk', hblk', hga, hsh, -, hal⟩ := startMem_ext hb rfl
+  rw [hblk] at hblk'; cases hblk'
+  have hmain : (⟨none, "main"⟩ : Sym) ∈ (linkOf units os).syms := List.mem_of_getElem? hb
   have hmo : (linkOf units os).objDecls ⟨none, "main"⟩ = [] := by
     rcases hwf.oneKind _ hmain with h | h
     · exact h
@@ -321,28 +419,31 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
     revert hret; cases F.mainDecl.type.ret.ty <;> simp [CType.nonAtomic, retInMem]
   have hok := F.memOK_start os ho hm (cs := (startMem (linkOf units os)).constraints)
     (fun c hc => by rw [hm.constraints] at hc; cases hc) hm.placed
-  let syms : String → Nat := fun _ => gridAddr b
   let A : Nat → Prop := fun _ => False
+  have hfa : syms "main" = gridAddr b := Option.some.inj (hadr.symm.trans hga)
   -- The call in.
-  have hs₁ : Step (linkOf units os) (envW units os syms A) [] (.wait [] (startMem (linkOf units os)))
-      (some (.callIn (gridAddr b) [] [] 0 0))
+  have hs₁ : Step (linkOf units os) (envOf W (linkOf units os) syms A) [] (.wait [] (startMem (linkOf units os)))
+      (some (.callIn (syms "main") [] [] 0 0))
       (.stmt F.mainBody.body (.endBlock [] .stop) (Act.start F.mainUnit F.mainDecl F.mainBody) []
         (startMem (linkOf units os))) := by
-    refine .callIn ?_ ⟨b, blk, "main", hblk, hal, hsh, hadr, hku, F.mainDef os ho, hvar⟩ hcov .nil
+    refine .callIn ?_ ⟨b, blk, "main", hblk, hal, hsh, hfa ▸ hadr, hku, F.mainDef os ho, hvar⟩ hcov .nil
       (.scalar hrim (by rw [hpar]; exact .nil)) F.vol (by rw [hpar]; exact .nil) (Mem.not_envMeets_zero _ _)
-    simp [ContractOK, envW_topLevel, hostedW_callIn, Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog,
-      Libc.NoReads, Libc.NoAllocs, syms]
-    exact VerifiedCC.Proof.CStep.histViewOf_eq_nil.2 rfl
+    simp only [ContractOK, Event.erase]
+    rw [show Event.eraseLog ((startMem (linkOf units os)).histView []) = [] by
+      simp only [Event.eraseLog, List.map_eq_nil_iff]; exact VerifiedCC.Proof.CStep.histViewOf_eq_nil.2 rfl]
+    exact envOf_topLevel_callIn
   have hnr : Libc.NoReads ([] : List EnvOp) := by simp [Libc.NoReads]
-  have hR := reach_main F ho (A := A) (syms := syms) (f := gridAddr b) (ops := []) (lo := 0) (top := 0)
-      (F.start os ho A hm (fun _ => ⟨startMem_headroom hwf hcl, fun _ h => by cases h⟩) hok (.nil (A := A)) hnr) (hok.envOps (.nil (A := A)) hnr)
+  have hpre := F.start os ho syms A hm hsy (fun _ => ⟨startMem_headroom hwf hcl, fun _ h => by cases h⟩)
+    (fun _ _ h => by cases h) hok (.nil (A := A)) hnr
+  have hR := reach_main F ho (A := A) (syms := syms) (f := syms "main") (ops := []) (lo := 0) (top := 0)
+    hpre (hok.envOps (.nil (A := A)) hnr)
   have hg₀ : Good (.stmt F.mainBody.body (.endBlock [] .stop) (Act.start F.mainUnit F.mainDecl F.mainBody) []
       (startMem (linkOf units os)),
-      [.callIn (gridAddr b) [] [] 0 0]) := ⟨⟨by simp, by simp⟩, trivial⟩
-  obtain ⟨tr, q, hst, ⟨evs, m₂, k, a, rfl, hw, ha, hd, hok₂⟩, hgq⟩ :=
-    Reach.run Good (fun c hw _ hg => putW_good (fun _ => rfl) hw hg)
+      [.callIn (syms "main") [] [] 0 0]) := ⟨⟨by simp [OutFailed, scan], by simp⟩, trivial⟩
+  obtain ⟨tr, q, hst, ⟨evs, m₂, k, a, rfl, hw, ha, hd, hok₂, -⟩, hgq⟩ :=
+    Reach.run Good (fun c hw _ hg => F.respond os ho syms A c hw hg)
       (good_node (fun lg ⟨_, _, _, _, h, _⟩ => by cases h)
-        (fun lg ⟨⟨_, _, _, _, _, _, _, _, _, h, _⟩, _⟩ => by cases h)) hR hg₀
+        (fun lg h => by obtain ⟨⟨_, _, _, _, _, _, _, _, _, _, h⟩, -⟩ := F.wt_callW os ho syms A _ h; cases h)) hR hg₀
   have htr : evs = tr := by
     have := star_log hst
     simpa using this
@@ -354,26 +455,19 @@ theorem realizable (os : List Compile.Opts) (ho : UnitOpts os units) : Realizabl
   have hxc : (m₂.freeAll k.scopes).ExposeClosure [.int 0] (m₂.freeAll k.scopes) :=
     .done fun b blk' hr hb' => hok₂.envClosed b blk' (reachable_ints hr) hb'
   obtain ⟨sn, hsn⟩ := VerifiedCC.Proof.CStep.snapOK_exists hok₂.minv
-  have hrs : (openLTS (linkOf units os) (envW units os syms A)).step (.ret (.int 0) k a [] m₂, [.callIn (gridAddr b) [] [] 0 0] ++ evs)
+  have hrs : (openLTS (linkOf units os) (envOf W (linkOf units os) syms A)).step
+      (.ret (.int 0) k a [] m₂, [.callIn (syms "main") [] [] 0 0] ++ evs)
       (some (.retOut (some (.mk 32 0)) sn)) (.wait [] (m₂.freeAll k.scopes).recordRet,
-        [.callIn (gridAddr b) [] [] 0 0] ++ evs ++ [.retOut (some (.mk 32 0)) sn]) :=
+        [.callIn (syms "main") [] [] 0 0] ++ evs ++ [.retOut (some (.mk 32 0)) sn]) :=
     ⟨.retOut (fun _ _ _ _ _ h => nomatch h) hd hta hxc (.done hok₂.sharedResolved) hsn, rfl⟩
   refine ⟨A, (.wait [] (startMem (linkOf units os)), []), syms, _, _,
-    ⟨hwf, rfl, _, hm, .inl ⟨F.startupOK os ho _, rfl⟩⟩, ?_, ?_,
-    Star.step ⟨hs₁, rfl⟩ (hst.trans (Star.single hrs)), ⟨_, rfl⟩, ?_, ?_⟩
-  · intro m hm' s hs
-    simp only [State.wait.injEq] at hm'
-    obtain ⟨-, rfl⟩ := hm'
-    have hs' : s = "main" := by simpa [World.names] using hs
-    subst hs'
-    exact ⟨b, blk, hb, hblk, hadr⟩
+    ⟨hwf, rfl, _, hm, .inl ⟨F.startupOK os ho _, rfl⟩⟩, hsy, ?_,
+    Star.step ⟨hs₁, rfl⟩ (hst.trans (Star.single hrs)), ⟨_, rfl⟩, returns_of ⟨[.callIn (syms "main") [] [] 0 0] ++ evs, some (.mk 32 0), sn, by simp⟩, ?_⟩
   · intro _ m hm'
     simp only [State.wait.injEq] at hm'
     obtain ⟨-, rfl⟩ := hm'
     exact startMem_headroom hwf hcl
-  · exact ⟨[.callIn (gridAddr b) [] [] 0 0] ++ evs, some (.mk 32 0), sn, by simp⟩
   · have hp : Plain (.retOut (some (.mk 32 0)) sn) := ⟨fun _ _ h => (nomatch h), fun _ _ _ h => (nomatch h)⟩
-    have := trGood_plain hgq.1 hp
-    exact not_outFailed (by simpa using this.1)
+    exact (trOK_plain hgq.1 hp).1
 
 end TrackerTheorems.Top
