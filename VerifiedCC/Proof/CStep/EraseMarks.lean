@@ -10,9 +10,10 @@ import VerifiedCCSpec.C.Step
 `C.Mem.eraseEnvMarks` (Quake Q5 PR C2, F2) clears every block's
 `Block.envNoWrite`, the mark `Step.extRet` sets on a returned call out's
 result buffer; `Step.envPlaceUB` judges that no execution of a response's
-operations completes in that memory. No relation of the memory but the
-environment's write rules (`Block.EnvWritable`) reads the mark, so the
-operations that complete in a memory complete with its marks erased
+operations completes in that memory. Of the premises of `Mem.EnvOps`,
+only its write rule's `Block.EnvWritable` reads the mark (`InitMem`
+reads it too, but is no premise here), so the operations that complete
+in a memory complete with its marks erased
 (`envOps_eraseEnvMarks`), and in a memory with no marked block the erasure
 is the identity (`eraseEnvMarks_eq`).
 -/

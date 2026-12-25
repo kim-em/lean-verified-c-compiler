@@ -1664,8 +1664,8 @@ operations the environment may do (`Mem.EnvOps`), where the rest are not
 permitted (`Mem.EnvBadOps`), or after all of them: a read in the response
 may share the callee before a later operation breaks the contract. A
 prefix with no operations judges it in the memory before them. The
-split matters: only a prefix that includes the read that shares the
-callee has the target. Under `MInv`, and with no block at the address
+split matters: when the callee first becomes callable through a read in
+the response, only a prefix that includes that read has the target. Under `MInv`, and with no block at the address
 owned by `.envHeap`, a target after one prefix is one after every longer
 permitted prefix of the same execution (`Proof.CStep.callInTarget_envOps`),
 so a witness at one split carries forward to the split at the first

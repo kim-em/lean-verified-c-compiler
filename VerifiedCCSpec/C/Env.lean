@@ -459,8 +459,10 @@ a contract reading them could tell equal executions apart. Whether
 the declared type is `const` stays visible in the kind
 (`Block.viewKind`); compatible declarations agree on it (6.7.3p10).
 The mark that the environment may no longer write a returned call
-out's result buffer (`Block.envNoWrite`) is erased too: it is a premise
-of the environment's own write rules only (`Block.EnvWritable`), so two
+out's result buffer (`Block.envNoWrite`) is erased too: during an
+execution it is a premise of the environment's own write rules only
+(`Block.EnvWritable`; a startup memory has it clear everywhere,
+`InitMem.noEnvMark`), so two
 memories that differ only in the mark give the same view (Quake Q5 PR
 C2, F2): the view does not tell a returned call's buffer from the same
 buffer, with the same contents, still being filled. Its contents, which
@@ -563,9 +565,12 @@ inductive ArgView where
 declared type carried it; an object with some `const` part only is
 writable. The kind classifies the storage; whether the environment may
 write a byte is the separate premise `Block.EnvWritable` of its write
-rules (`EnvOps.write`): its `WritableBytes` conjunct refuses a `const`
-byte (C17 6.7.3p6), and its `envNoWrite` conjunct a byte of a returned
-call out's result buffer, which still has a writable kind. -/
+rules (`EnvOps.write`): its `WritableBytes` conjunct refuses a byte with
+a bit the model classifies as `const` (`Block.ConstAt`, of the declared
+type; C17 6.7.3p6, under the model's approximation for unions,
+docs/C-SEMANTICS.md, *Writability*), and its `envNoWrite` conjunct a
+byte of a returned call out's result buffer, which still has a writable
+kind. -/
 def Block.shKind (blk : Block) : ShKind :=
   match blk.viewKind with
   | .object w => .object w blk.owner

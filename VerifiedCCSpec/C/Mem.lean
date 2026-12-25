@@ -144,18 +144,22 @@ structure Block where
   is left (the buffer is among its scopes' blocks, which `Mem.freeAll`
   frees, `Cont.addBase`). That the environment's write access to it
   ends at the return is the premise of Quake Q5 PR C2, F2 (docs/TRUST.md).
-  Set only by `Step.extRet`, on the block `Act.outDest` keeps; read only
-  by the environment's write rules (`Block.EnvWritable`: the `write`
-  rules of `Mem.EnvOps`, `Mem.EnvBadOps` and `Mem.EnvPlaceFail`, and
-  `Mem.EnvBadOps.writeBad`), erased from the views contracts get
+  Set only by `Step.extRet`, on the block `Act.outDest` keeps. During
+  an execution, of the step rules only the environment's write rules read
+  it (`Block.EnvWritable`: the `write` rules of `Mem.EnvOps`,
+  `Mem.EnvBadOps` and `Mem.EnvPlaceFail`, and `Mem.EnvBadOps.writeBad`);
+  a startup memory must have it clear on every block, read-only ones and
+  functions' included (`InitMem.noEnvMark`). It is erased from the views
+  contracts get
   (`Mem.envView`; `Mem.sharedView` has no such field), and erased where
   the placement fallback asks whether the operations could complete
   (`Mem.eraseEnvMarks`, `Step.envPlaceUB`). The block stays
   shared: the environment still reads it and contracts still see it
   (`Mem.SharedAt`, `Mem.sharedView`), and neither a store of the units'
   nor an `asm` block's own access (`AsmAccess`) reads the mark. `false`
-  for every other block: every allocation's, and every startup block's
-  (`InitMem.noEnvMark`). -/
+  for every other block: every startup block's (`InitMem.noEnvMark`),
+  and every allocation's when it is made (`Mem.alloc`), the call out's
+  result buffer's included, until that call's return marks it. -/
   envNoWrite : Bool := false
 
 /-- The block is an object (not a function designator). -/
