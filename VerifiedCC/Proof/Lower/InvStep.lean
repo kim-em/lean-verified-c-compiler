@@ -312,7 +312,7 @@ theorem objPos_step (hO : ObjsPos ps)
       simp only at e
       subst e
       exact objPos_bindParams hb (hO.params hdef)
-        (objPos_alloc (hp _ rfl) (Nat.lt_of_le_of_lt (Nat.zero_le _) (C.retInMem_size hr hsz)))
+        (objPos_alloc (hp _ rfl) (Nat.lt_of_le_of_lt (Nat.zero_le _) (C.objSize_gt16_of_retInMem hr hsz)))
     | internalVa _ _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       cases hm'
       exact objPos_vaInstall (objPos_alloc (objPos_alloc (objPos_bindParams hb (hO.params hdef) (hp _ rfl))
@@ -326,7 +326,7 @@ theorem objPos_step (hO : ObjsPos ps)
       have e := congrArg Prod.fst hal
       simp only at e
       subst e
-      have h₄ := objPos_reveal hrv (objPos_alloc h₃ (Nat.lt_of_le_of_lt (Nat.zero_le _) (C.retInMem_size hr hsz)))
+      have h₄ := objPos_reveal hrv (objPos_alloc h₃ (Nat.lt_of_le_of_lt (Nat.zero_le _) (C.objSize_gt16_of_retInMem hr hsz)))
       refine objPos_pushView (objPos_recordExt (objPos_update h₄ ?_) _ _ _)
       exact (h₄ _ _ hbt : _ → _ → _)
   | initV _ _ hi => cases hm'; exact objPos_initialise hi (hp _ rfl)

@@ -16,13 +16,15 @@ position (`Typed.memStmt`, Quake Q5 PR C2-low-1b), on `unitM`
 
 - `g`'s statement `f();` has `TInvM` at `mem := true` and not at
   `mem := false` (`TInvAt`);
-- its full expression is of `MemETAt`, and not typed as an expression
-  (`ExprTAt`): `Typed.expr` refuses the call (`funTypeOk`);
-- a trace from the statement: every C step keeps `TInvM` at
-  `mem := true` (`TInvM.cstep`), the first (`Step.exprS`) to the full
-  expression of `MemETAt`, and the next ones from it (`MemETAt.cstep`);
-  the unfolding of the call (`Red.unfold`) is the call's stage with its
-  operands typed (`MemRAt.callOp`, `memR_red`).
+- its full expression is of `MemETAt` (`fCall_memET`), and not typed as
+  an expression (`ExprTAt`, `fCall_not_exprT`): `Typed.expr` refuses the
+  call (`funTypeOk`);
+- the unfolding of the call (`Red.unfold`) is of `MemRAt`
+  (`fCall_unfold`), and not of `TRAt`, so of the call's stage
+  (`MemRAt.callOp`), with its callee typed (`fCall_unfold_callOp`);
+- a trace from the statement: the first step (`Step.exprS`) is to the
+  full expression, and it and the next step keep `TInvM` at
+  `mem := true` (`TInvM.cstep`, with `Progress.SInvAt.step`).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -84,10 +86,27 @@ theorem fCall_unfold {X : C.Ctx} {m : C.Mem} :
       (.op (.call fCallee #[] fTy false) tTy ([fCallee].map .src)) m from .unfold rfl
   exact ⟨hr, memR_red hr (memR_of_memStmt (by decide +kernel))⟩
 
+/-- The unfolded call is not of `TRAt` (no source typing fact holds of
+the call, at any category and location), so its `MemRAt` is the call's
+stage (`MemRAt.callOp`), not `MemRAt.tr`; its callee is typed. -/
+theorem fCall_unfold_callOp :
+    ¬ TRAt (actY unitM aG) true true (.op (.call fCallee #[] fTy false) tTy [.src fCallee]) ∧
+      TRAt (actY unitM aG) true true (.src fCallee) := by
+  have hm : Typed.memCallOk (actY unitM aG) fCallee #[] fTy tTy true true false = true := by decide +kernel
+  refine ⟨?_, ?_⟩
+  · rintro (_ | _ | _ | _ | ⟨⟨c, l, h⟩, -⟩)
+    rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩
+    · revert h; simp only [Typed.expr]; decide +kernel
+    · simp [Typed.lvalue] at h
+    · simp [Typed.callee] at h
+    · cases he
+  · exact .src (memCallOk_fn hm)
+
 /-- **A trace of `f();` at `mem := true`**: from `g`'s statement, with
 the progress invariant at `mem := true` (`hU`, `hsi`), the first step
-is to the full expression (`Step.exprS`), of `MemETAt`, and every step
-after it keeps `TInvM` (`TInvM.cstep`, with `Progress.SInvAt.step`). -/
+is to the full expression (`Step.exprS`; it is of `MemETAt` by
+`fCall_memET`), and both it and the next state have `TInvM`
+(`TInvM.cstep`, with `Progress.SInvAt.step`). -/
 example {E : C.EnvSpec} {log : List C.Event} {bs : List C.BlockId} {m : C.Mem} {l₁ l₂ : Option C.Event}
     {s₁ s₂ : C.State} (hU : Progress.UnitsAt ⟨true, true, false, true⟩ (srcL [unitM]))
     (hsi : Progress.SInvAt ⟨true, true, false, true⟩ (srcL [unitM]) (.stmt (.expr fCall) (.endBlock bs .stop) aG [] m))

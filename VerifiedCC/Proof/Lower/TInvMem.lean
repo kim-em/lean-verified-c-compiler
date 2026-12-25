@@ -11,7 +11,7 @@ import VerifiedCC.Proof.Lower.TInv
 returned in memory at statement position (`Typed.memStmt`, Quake Q5 PR
 C2-low-1b). A redex of it is in one of its typed parts (`TRAt`) or is
 one of its stages (`memR_plug`, `memR_plugRet`), and C's redex steps
-keep it (`memR_red`, `memR_rstep`).
+keep it (`memR_red`, `memR_plugRed`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -146,7 +146,9 @@ theorem memR_plugRet {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : MemRA
       obtain ⟨h₁, h₂⟩ := plugRet_TR (.pend hp) ht
       exact .inl ⟨h₁, fun ht' hn' => .tr (h₂ ht' hn') (plugRet_notSrc (.pend hp) hn')⟩
 
-/-- A value or location fills a position of a `MemRAt` expression. -/
+/-- A typed replacement that is no source expression (a value, a
+location, or the hole `.hole` a suspended call leaves) fills a position
+of a `MemRAt` expression. -/
 theorem memR_plug_done {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : MemRAt Y fl vo e)
     (hr : TRAt Y fl vo r') (hn : NotSrc r') : MemRAt Y fl vo e' := by
   rcases memR_plug h he with ⟨-, h₂⟩ | ⟨-, h₂⟩

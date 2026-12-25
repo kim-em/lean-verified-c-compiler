@@ -19,8 +19,8 @@ steps keep the source parts typed (`TInv.rstep`), calls suspend the
 caller with a hole (`plug_TR`) and enter a typed definition
 (`tinv_entry`), and returns fill the hole. At `mem := true` (`TInvM.cstep`)
 a call returned in memory at statement position starts a full
-expression of `MemETAt`, which its steps keep (`MemETAt.cstep`,
-`TInvMem.lean`), and returns into a caller of `MemETAt` fill its hole
+expression of `MemETAt`, which its steps keep (`MemETAt.cstep`, here,
+with the redex lemmas of `TInvMem.lean`), and returns into a caller of `MemETAt` fill its hole
 (`memF_cstep_ret`, `memF_cstep_wait`).
 
 Owner: lane A (`Lower.correct`).
@@ -381,9 +381,10 @@ theorem typedF_pending {f args hist rt e c k a} (h : ExprTAt ps fl vo mem e c k 
   · exact h
   · exact .inl h
 
-/-- The states `TInvAt.cstep₀` steps from: an expression statement of a
-value (`Typed.expr`, not `Typed.memStmt`), and a return to a caller of
-`ExprTAt`. -/
+/-- The states `TInvAt.cstep₀` steps from: an expression statement whose
+expression `Typed.expr` accepts (not only `Typed.memStmt`), and a return
+or wait to a caller of `ExprTAt`. It is trivial on every other state
+shape. -/
 def RegularAt (ps : List Program) (fl vo mem : Bool) : C.State → Prop
   | .stmt (.expr E) _ a _ _ => ActT ps a fun Y _ => Typed.expr Y E fl false vo = true
   | .ret _ _ _ (.internal e c k a :: _) _ | .wait (.pending _ _ _ _ e c k a :: _) _ => ExprTAt ps fl vo mem e c k a
@@ -863,8 +864,9 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false me
     · exact hs g (List.mem_cons_of_mem _ hg)
 
 omit [Profiles ps] in
-/-- At `mem := false`, the expression statements of the typing invariant are of values
-(`typed_stmt_expr_noMem`), and its callers of `ExprTAt`. -/
+/-- At `mem := false`, the expressions of the typing invariant's
+expression statements are accepted by `Typed.expr`
+(`typed_stmt_expr_noMem`), and its callers are of `ExprTAt`. -/
 theorem regular_false {s : C.State} (hs : TInvAt₀ ps fl vo false s) (hn : ¬ SESpecial s) : RegularAt ps fl vo false s := by
   cases s with
   | stmt st k a stk m =>
@@ -948,8 +950,8 @@ theorem gr_of_memR {L : C.Linked} {F : Progress.Flags} {P : Program} {a : C.Act}
   · exact (memR_not_sePre hp hv ht).elim
 
 /-- **The steps of a full expression of `MemETAt`**: its redex steps keep
-it (`memR_plugRed`), a call suspends it with a hole (`memR_plug_done`)
-under the temporary of a result returned in memory (`memC_addTmp`,
+it (`memR_plugRed`), a call suspends it with a hole (`memR_plug_done`),
+a call returned in memory under its result's temporary (`memC_addTmp`,
 `typedK_addBase`), the end of the temporaries keeps it
 (`typedK_dropBase`), and its discarded value goes on to the typed
 continuation. -/
@@ -1065,7 +1067,8 @@ end MemSteps
 /-- **Every C step keeps the typing invariant at `mem`**, for units with
 `Typed.checkAt` at `mem`, from a state with `Progress.SInvAt` at `mem`.
 At `mem := false` it is `TInvAt.cstep`. At `mem := true` an expression
-statement of `Typed.memStmt` (not of a value, `RegularAt`) starts a full
+statement of `Typed.memStmt` (whose expression `Typed.expr` does not
+accept, so not `RegularAt`) starts a full
 expression of `MemETAt` (`memR_of_memStmt`), whose steps keep it
 (`MemETAt.cstep`), and a return to a caller of `MemETAt` fills its hole
 (`memF_cstep_ret`, `memF_cstep_wait`); every other step is

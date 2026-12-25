@@ -188,21 +188,4 @@ theorem ExtRetVal.elim {L : Linked} {m : Mem} {a : Act} {rt r m₂ v} {P : Mem �
     exact h₂ hl
   · exact h₁ h
 
-/-- A result returned in memory is of more than 16 bytes (`retInMem`). -/
-theorem retInMem_size {T : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType} {n : Nat}
-    (h : retInMem T cs es t = true) (hn : objSize T cs es t = some n) : 16 < n := by
-  cases t with
-  | composite c =>
-    simp only [retInMem, Bool.and_eq_true] at h
-    simp only [objSize, compSize] at hn
-    revert h hn
-    cases cs[c]? with
-    | none => simp
-    | some d =>
-      simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, and_imp]
-      intro hn _ _ hc h₂
-      rw [hc] at hn
-      cases hn; exact h₂
-  | _ => simp [retInMem] at h
-
 end VerifiedCC.C

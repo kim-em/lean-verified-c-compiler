@@ -165,15 +165,22 @@ theorem not_TR_sePre {fl vo : Bool} {Y : Typed.Ctx} {E : Ast.Expr} {body : Array
 
 /-- The stages of a full expression that calls a function whose result
 is returned in memory at statement position (`Typed.memStmt`, Quake Q5
-PR C2-low-1b): `f(args)` or `l = f(args)`. The call is `Typed.memCallOk`'s
-before it starts (`callSrc`) and while its callee and arguments, typed
-(`TRAt`), evaluate (`callOp`); the assignment is `Typed.memStmt`'s before
-it starts (`assignSrc`), and its designator is typed (`TRAt`), not
-volatile and of structure type while the call evaluates in its second
-operand (`assignOp`); a store left pending by an operand stays
-around it (`pend`). Every other stage, from the call's hole (`.hole`)
-on to the returned value (`.val`) and the assignment's, is typed as an
-expression (`tr`). -/
+PR C2-low-1b): `f(args)` or `l = f(args)`. What each constructor keeps:
+- `callSrc`: a call of `Typed.memCallOk`, not yet started;
+- `callOp`: a call of `Typed.memCallOk` whose callee and arguments are
+  typed (`TRAt`);
+- `assignSrc`: an assignment of `Typed.memStmt`, not yet started;
+- `assignOp`: an assignment whose designator is typed (`TRAt`), its
+  left operand not volatile at top level and of structure or union type
+  (no `Slice.copyOk` witness is kept), and whose second operand is of
+  `MemRAt`, the call evaluating or already returned;
+- `pend`: a store left pending by an operand, around a `MemRAt`;
+- `tr`: any expression of `TRAt` whose root is no longer `.src`, not
+  only a stage of these statements.
+The intended sequence: `callSrc`, its unfolding to `callOp`, the call's
+hole (`.hole`, through `tr`) and its value (`.val`); for the assignment,
+`assignSrc`, `assignOp` around the call's stages, then the copy into `l`
+(`Red.assignAgg`) and its value (`tr`). -/
 inductive MemRAt (Y : Typed.Ctx) (fl : Bool) (vo : Bool) : C.RExpr → Prop
   | callSrc {fn args fty gen ty c l} : Typed.memCallOk Y fn args fty ty fl vo false = true →
       MemRAt Y fl vo (.src (.mk (.call fn args fty gen) ty c l))
@@ -187,15 +194,19 @@ inductive MemRAt (Y : Typed.Ctx) (fl : Bool) (vo : Bool) : C.RExpr → Prop
   | tr {e} : TRAt Y fl vo e → (∀ e₀, e ≠ .src e₀) → MemRAt Y fl vo e
 
 /-- A full expression of `MemRAt` at statement position, at `mem`: its
-value is discarded, under the temporaries of its call (`ExprCont.tmps`)
-once the call has started (`CallStep.internalMem`, `CallStep.externalMem`)
-and until they end (`Step.tmpsEnd`). -/
+value is discarded (`.discard`), or discarded under temporaries
+(`.tmps bs .discard`, any `bs`), at any stage. The temporaries' life is
+fixed by the steps, not by this predicate: the call adds its result
+object (`CallStep.internalMem`, `CallStep.externalMem`) and `Step.tmpsEnd`
+frees them once the expression is done. -/
 def MemETAt (ps : List Program) (fl : Bool) (vo : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) : Prop :=
   (c = .discard ∨ ∃ bs, c = .tmps bs .discard) ∧ ActT ps a fun Y ret => TypedKAt Y ret fl vo true k ∧ MemRAt Y fl vo e
 
-/-- A suspended caller, typed (at the flag `fl`); at `mem`, also one
-suspended in a call returned in memory at statement position
-(`MemETAt`). -/
+/-- A suspended caller, typed (at the flag `fl`); at `mem`, also one of
+`MemETAt`, such as a caller suspended in a call returned in memory at
+statement position. `MemETAt` says nothing of the callee's result class:
+a scalar call suspended at a root `.hole` under `.discard` is of it too
+(`MemRAt.tr`). -/
 def TypedFAt (ps : List Program) (fl : Bool) (vo : Bool) (mem : Bool) : C.Frame → Prop
   | .internal e c k a | .pending _ _ _ _ e c k a =>
     match mem with
@@ -209,8 +220,10 @@ abbrev TypedF (ps : List Program) := TypedFAt ps false false false
 /-- **The typing invariant** of a C state, at the flag `fl` (`Typed`'s
 facts at the flag, `TRAt`) and `mem` (calls returned in memory at
 statement position, `MemETAt`): of the units with `Typed.checkAt` at
-the flags (`TInvAt.cstep`). At `mem := false` it has no state of
-`MemETAt` (the `match`). -/
+the flags, kept by every step (`TInvM.cstep`). At `mem := false` the
+expression arm omits the `MemETAt` disjunct (the `match`); a state may
+still satisfy both, such as a discarded `.val` with a typed
+continuation. -/
 def TInvM (ps : List Program) (fl : Bool) (vo : Bool) (mem : Bool) : C.State → Prop
   | .stmt s k a stk _ => ActT ps a (fun Y ret => Typed.stmt Y ret s fl false vo false mem = true ∧ TypedKAt Y ret fl vo mem k) ∧
       ∀ f ∈ stk, TypedFAt ps fl vo mem f
@@ -223,8 +236,9 @@ def TInvM (ps : List Program) (fl : Bool) (vo : Bool) (mem : Bool) : C.State →
   | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => TInvM ps fl vo mem s
 
-/-- `TInvM` at `mem := false`: the typing invariant of the units with
-`TypedAt fl`. -/
+/-- `TInvM` at `mem := false`: the typing invariant of the units checked
+by `Typed.checkAt fl P false vo false false` (at `vo := true`,
+`TypedAt fl`). -/
 abbrev TInvAt (ps : List Program) (fl : Bool) (vo : Bool) := TInvM ps fl vo false
 
 /-- The operand of a typed `return e;` of a function whose result is no
