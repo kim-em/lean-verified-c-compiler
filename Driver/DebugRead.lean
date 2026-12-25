@@ -748,7 +748,7 @@ opcodes read are those `as` writes: the special opcodes,
 `const_add_pc` and `fixed_advance_pc` (not `set_column`: lean-cc writes
 column 0, the initial one, so `as` writes none), and `DW_LNE_end_sequence` and
 `set_address`. Every other opcode is refused. Each sequence begins with
-its one `DW_LNE_set_address` (after a `DW_LNS_set_file`, which `as`
+its one `DW_LNE_set_address` (after one `DW_LNS_set_file`, which `as`
 writes first when the first row's file is not 1) and ends with
 `DW_LNE_end_sequence`, and the last one ends the unit. In a relocatable object, every
 `DW_LNE_set_address` must be relocated (`R_X86_64_64`) against the
@@ -860,6 +860,8 @@ def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
   let mut seqs : Array LineSeq := #[]
   let mut rows : Array LineRow := #[]
   let mut inSeq := false
+  -- Whether the sequence to come has had its one `DW_LNS_set_file`.
+  let mut preFile := false
   let mut start := 0
   let mut addr := 0
   let mut file := 1
@@ -876,7 +878,8 @@ def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
     let setAddr := op == 0 && readLE d (q + 1) 1 == some 9 && readLE d (q + 2) 1 == some 2
     -- GNU as writes a `DW_LNS_set_file` before the `DW_LNE_set_address`
     -- when the first row's file is not 1; nothing else comes before it.
-    if !inSeq && !setAddr && op != 4 then throw "a line program sequence that does not begin with DW_LNE_set_address (after at most DW_LNS_set_file)"
+    if !inSeq && !setAddr && (op != 4 || preFile) then throw "a line program sequence that does not begin with DW_LNE_set_address (after at most one DW_LNS_set_file)"
+    if !inSeq && op == 4 then preFile := true
     q := q + 1
     if op ≥ h.opBase then
       let adj := op - h.opBase
@@ -900,7 +903,7 @@ def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
           throw "an unrelocated DW_LNE_set_address in a relocatable object"
         if s.rel then used := used.push (q1 + 1)
         addr ← fieldAt d s.r (q1 + 1) 8 ".text"
-        start := addr; inSeq := true
+        start := addr; inSeq := true; preFile := false
       | _ => throw s!"the extended line opcode {sub}, which this reader does not read"
       q := q1 + elen
     else

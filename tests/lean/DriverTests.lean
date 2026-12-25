@@ -7172,13 +7172,14 @@ theorem as_file_ent : True := by
 private def pathOk (v : Nat) (cd : String) (files : List String) (line : ByteArray) : Except String (Option String) :=
   verdict "o" (dbgOf [{ cuA v (some v) with compDir := some cd }] line) [{ eA with dir := cd, version := v, lines := some { linesA with files } }] true true
 -- GNU as writes `DW_LNS_set_file` before `DW_LNE_set_address` when the
--- first row's file is not 1: read, its file kept; any other opcode there
--- is refused.
+-- first row's file is not 1: one is read, its file kept; a second, or
+-- any other opcode there, is refused.
 private def eFile2 : Expect := { eA with lines := some { linesA with rows := [⟨0, 2, 1, 0⟩, ⟨4, 2, 2, 0⟩], files := ["a.c", "b.c"] } }
 private def progFile2 (pre : List UInt8) : ByteArray := progV5 ["/w"] [("a.c", 0), ("a.c", 0), ("b.c", 0)] (body := pre ++ bodyAt 0)
 theorem linerows_first_file : True := by
   run_tac expectEq (okV (verdict "o" (dbgOf [cuA 5 (some 5)] (progFile2 [4, 2])) [eFile2] true true) &&
-    errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (progFile2 [4, 2, 3, 1])) [eFile2] true true) "does not begin with DW_LNE_set_address") true
+    errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (progFile2 [4, 2, 3, 1])) [eFile2] true true) "does not begin with DW_LNE_set_address" &&
+    errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (progFile2 [4, 3, 4, 2])) [eFile2] true true) "after at most one DW_LNS_set_file") true
   trivial
 
 theorem linerows_paths : True := by

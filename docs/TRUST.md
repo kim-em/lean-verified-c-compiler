@@ -533,8 +533,8 @@ unit records:
   `string`, `strp` or `line_strp` and an index as `udata`, `data1` or
   `data2`; under DWARF 2 to 4 each file's time and size 0); and its rows,
   by the DWARF state machine, each sequence beginning with its one
-  `DW_LNE_set_address` (after a `DW_LNS_set_file`, which `as` writes
-  first when the first row's file is not 1, and nothing else) and ending
+  `DW_LNE_set_address` (after at most one `DW_LNS_set_file`, which `as`
+  writes first when the first row's file is not 1, and nothing else) and ending
   with `DW_LNE_end_sequence`, the last one ending the unit. Only the opcodes `as` writes for lean-cc's
   `.loc` lines are read; the others (`set_column`, since every row is at
   column 0, `negate_stmt`, `set_basic_block`, `set_prologue_end`,
