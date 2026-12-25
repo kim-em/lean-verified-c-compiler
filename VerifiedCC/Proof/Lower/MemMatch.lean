@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.CodeStmt
 import VerifiedCC.Proof.Lower.CallFree
+import VerifiedCC.Proof.Lower.MemNoEff
 
 /-!
 # The match of a call returned in memory at statement position
@@ -20,6 +21,10 @@ code left (`done`). The full expression's use, `endFull` and the
 statement continuation, is the match's (`MSAt.memExpr`). The code has
 no `Instr.call` (`CallFree`, from `memCall_cf` at the start): a state
 of the match is at no ordinary call of the target (`MemMRAt.not_call`).
+Once unfolded, the callee and the arguments are of no effect
+(`NoEffR`, kept by C's reductions, `NoEffR.rstar`): the heads of their
+decomposition are no combined redex, no `__builtin_trap()` and no
+volatile access.
 
 The expression match of the other full expressions (`MRAt`) has no node
 for this call: the facts its step machinery uses of every node it
@@ -54,7 +59,7 @@ inductive MemMRAt (fl : Bool) : C.RExpr → Nat → List St → Nat → Prop
       sigOf? X.P.enums X.T (memCallType (Frontend.Slice.callType fty args)) fl = some sig →
       C.objSize X.T X.P.composites X.P.enums fty.ret.ty = some sz →
       C.objAlign X.T X.P.composites X.P.enums fty.ret.ty = some al →
-      ArgsTy X.P.enums fl args.toList vs → CalleeOf X fn callee → CallFree (cc ++ ca) →
+      ArgsTy X.P.enums fl args.toList vs → CalleeOf X fn callee → CallFree (cc ++ ca) → (∀ k ∈ kf :: ks, NoEffR k) →
       MemMRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.callMem ⟨n₂⟩ callee sig sz al vs]) (n₂ + 1)
   /-- Returned (`C.Step.retInternalMem`, `retInternalMemMissing`, or the
   external return): its value, with no code left. -/
