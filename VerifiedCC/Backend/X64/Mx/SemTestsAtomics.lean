@@ -340,6 +340,73 @@ theorem aload_ro_hit_only_step :
       (fun s => regOf s (r 1) = some 0x66666666) :=
   ⟨_, Step.atomVol (by decide) rfl, nofun, rfl, by only_step⟩
 
+/-! #### The reserved bytes, an unmapped byte, and a destination that is the base -/
+
+/-- `aexec` under `FLV` with reserved bytes `R`, from `act0` with `r 0`
+holding `0x0102`. -/
+def aexecR (R : Nat → Bool) (i : Instr) : Res (C.Event × Regs × FMem) :=
+  aexec [UV] FLV R (act0 (regs2 0x0102 0)) memVol i
+
+/-- `R` reserving only `0x2005`, the second byte of a 2-byte access at
+`0x2004` to writable, mapped volatile storage. -/
+def rsv2005 (x : Nat) : Bool := x == 0x2005
+
+/-- **`aexec` checks its reserved bytes** on every byte of the span, not
+only the first: the load, the store and each read-modify-write go wrong
+under `rsv2005`, and succeed with nothing reserved. -/
+theorem aexec_reserved_second_byte :
+    isWrong (aexecR rsv2005 (.aload .b16 (r 1) (vAt 4))) = true ∧
+      isWrong (aexecR rsv2005 (.astore .b16 .relaxed (vAt 4) (r 0))) = true ∧
+      isWrong (aexecR rsv2005 (.axchg .b16 (r 1) (vAt 4) (r 0))) = true ∧
+      isWrong (aexecR rsv2005 (.axadd false .b16 (r 1) (vAt 4) (r 0))) = true ∧
+      isWrong (aexecR rsv2005 (.alock .or .b16 (vAt 4) (r 0))) = true ∧
+      isOk (aexecR (fun _ => false) (.aload .b16 (r 1) (vAt 4))) = true ∧
+      isOk (aexecR (fun _ => false) (.astore .b16 .relaxed (vAt 4) (r 0))) = true ∧
+      isOk (aexecR (fun _ => false) (.axchg .b16 (r 1) (vAt 4) (r 0))) = true ∧
+      isOk (aexecR (fun _ => false) (.axadd false .b16 (r 1) (vAt 4) (r 0))) = true ∧
+      isOk (aexecR (fun _ => false) (.alock .or .b16 (vAt 4) (r 0))) = true := by
+  decide
+
+/-- `memVol` with the volatile byte `0x2005` unmapped. -/
+def memHole : FMem := fun x => if x = 0x2005 then none else memVol x
+
+/-- `stA` over `memHole`. -/
+def stH (ρ : Regs) (i : Instr) : State := .run (act0 ρ) [i] (.ret none) [] memHole
+
+/-- **A hit whose span also touches an unmapped byte** (`[0x2004,
+0x2006)` with `0x2005` unmapped) is a hit (`atomHit`), and it goes wrong
+silently, with no other step, whether it reads, writes, or both. -/
+theorem hit_unmapped_only_wrong :
+    atomHit FLV (act0 (regs2 0x0102 0)) [] (.aload .b16 (r 1) (vAt 4)) = true ∧
+      OnlyWrong LV (stH (regs2 0x0102 0) (.aload .b16 (r 1) (vAt 4))) ∧
+      OnlyWrong LV (stH (regs2 0x0102 0) (.astore .b16 .seqCst (vAt 4) (r 0))) ∧
+      OnlyWrong LV (stH (regs2 0x0102 0) (.axchg .b16 (r 1) (vAt 4) (r 0))) ∧
+      OnlyWrong LV (stH (regs2 0x0102 0) (.axadd true .b16 (r 1) (vAt 4) (r 0))) ∧
+      OnlyWrong LV (stH (regs2 0x0102 0) (.alock .xor .b16 (vAt 4) (r 0))) :=
+  ⟨by decide,
+    ⟨Step.atomVolWrong (by decide) (eq_wrong_of_isWrong (by decide)), by only_step⟩,
+    ⟨Step.atomVolWrong (by decide) (eq_wrong_of_isWrong (by decide)), by only_step⟩,
+    ⟨Step.atomVolWrong (by decide) (eq_wrong_of_isWrong (by decide)), by only_step⟩,
+    ⟨Step.atomVolWrong (by decide) (eq_wrong_of_isWrong (by decide)), by only_step⟩,
+    ⟨Step.atomVolWrong (by decide) (eq_wrong_of_isWrong (by decide)), by only_step⟩⟩
+
+/-- The address `[r 1]`. -/
+def atR1 : Addr := { base := .reg (r 1) }
+
+/-- **The destination is the address's base register**: the access is
+at the address the register held before the step (`0x2004`), and the
+register then holds the old word. -/
+theorem axchg_hit_dst_base_only_step :
+    OnlyStep LV (stA (regs2 0x0102 0x2004) (.axchg .b16 (r 1) atR1 (r 0)))
+      (some (.volRMW 0x2004 (.mk 16 0x1514) (.mk 16 0x0102)))
+      (fun s => regOf s (r 1) = some 0x1514 ∧ memOf s 0x2004 = some 0x02 ∧ memOf s 0x2005 = some 0x01) :=
+  ⟨_, Step.atomVol (by decide) rfl, nofun, ⟨rfl, rfl, rfl⟩, by only_step⟩
+theorem axadd_hit_dst_base_only_step :
+    OnlyStep LV (stA (regs2 0x0102 0x2004) (.axadd false .b16 (r 1) atR1 (r 0)))
+      (some (.volRMW 0x2004 (.mk 16 0x1514) (.mk 16 0x1616)))
+      (fun s => regOf s (r 1) = some 0x1514 ∧ memOf s 0x2004 = some 0x16 ∧ memOf s 0x2005 = some 0x16) :=
+  ⟨_, Step.atomVol (by decide) rfl, nofun, ⟨rfl, rfl, rfl⟩, by only_step⟩
+
 /-! ### The code (`SCtx.instr`, `X86Asm.Atomic`'s directives) -/
 
 section Code
