@@ -534,6 +534,12 @@ theorem isBfDesig_of_lvalue {Y : Typed.Ctx} {l : Ast.Expr} {fl vl vo atom bf : B
   obtain ⟨n, ty, c, lc⟩ := l
   cases n <;> first | rfl | simp [Typed.lvalue] at h
 
+/-- The side condition of `rvalueNode`'s equations for an ordinary
+designator: it is no bit-field designator. -/
+theorem not_bfDesig {l : Ast.Expr} (h : isBfDesig l = false) :
+    ∀ x c i ty cat loc, l = .mk (.bitField x c i) ty cat loc → False := by
+  rintro _ _ _ _ _ _ rfl; simp [isBfDesig] at h
+
 /-- The lowering of a scalar assignment: the address, the value, the
 store. -/
 theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool} (h : ∀ c, l.ty.ty ≠ .composite c)

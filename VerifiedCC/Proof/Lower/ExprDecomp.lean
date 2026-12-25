@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.AtomPins
+import VerifiedCC.Proof.Lower.BfPins
 import VerifiedCC.Proof.Lower.ExprExt
 
 /-!
@@ -1328,6 +1329,15 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
   | _, _, _, _, _, _, .fincDec hl h₁ h₂ hal hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_fincDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .asfence, hc, _, _ => absurd rfl hc
+  -- bf: generalised by BF-4b
+  | _, _, _, _, _, _, .bfload .., _, _, ht | _, _, _, _, _, _, .bfassign .., _, _, ht
+  | _, _, _, _, _, _, .bfcompound .., _, _, ht | _, _, _, _, _, _, .bfincDec .., _, _, ht => by
+    exfalso
+    rcases ht with h | h | h | h
+    · exact typed_bf (by simp [BfNode, isBfDesig]) h
+    · simp [Typed.lvalue] at h
+    · simp [Typed.callee] at h
+    · obtain ⟨_, _, _, _, _, _, _, _, he, -, hl⟩ := h; cases he <;> simp [Typed.lvalue] at hl
   -- atom: generalised by A5-4
   | _, _, _, _, _, _, .aload .., _, _, ht | _, _, _, _, _, _, .astore .., _, _, ht
   | _, _, _, _, _, _, .axchg .., _, _, ht | _, _, _, _, _, _, .armwOld .., _, _, ht
