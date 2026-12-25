@@ -789,15 +789,19 @@ metadata that assumption does not cover.
   half-open PC ranges), for the *active* frame only (a suspended
   caller's frame is reached through the unverified CFI rows), and what
   a variable holds at a related source state. The specification states
-  what licenses an available value: a location is claimed only for an
-  object in its lifetime whose source value at that state is
-  determinate (under docs/C-SEMANTICS.md's indeterminate-value rules,
-  C17 6.2.4p6 and 6.7.9p10, so an uninitialised automatic object's slot
-  claims nothing while its source value stays indeterminate, whatever
-  bytes it holds; a character read, `LoadChar.pick`, or a `memcpy` into
-  it can make it determinate without an assignment);
-  outside the lifetime, or without a determinate value, the entry says
-  the variable is unavailable and gives no location. Proved, in the PRs
+  what licenses an available value. A location is claimed only for an
+  object in its lifetime. It claims each of the object's bytes that is
+  determinate at the related source state, under docs/C-SEMANTICS.md's
+  indeterminate-value rules (C17 6.2.4p6 and 6.7.9p10). So an
+  uninitialised automatic object's slot claims nothing about its bytes
+  while they stay indeterminate, whatever they hold. A character read
+  (`LoadChar.pick`), or a `memcpy` into the object, can make bytes
+  determinate without an assignment. The related source state is one
+  execution that the composed simulation pairs with the run, the same
+  one for every variable at a stop. These two readings were confirmed
+  by the coordinator, O4 in docs/design/DEBUG-LOCATIONS.md. Outside the
+  lifetime, the entry says the variable is unavailable and gives no
+  location. Proved, in the PRs
   sketched in section 5 (D2b1 onwards): a validator's soundness at every
   instruction boundary of every accepted range, for every reachable
   machine state there; the emitted bytes bound to the validated entries
@@ -1803,8 +1807,11 @@ sketched:
   what a variable holds at a reachable state, with section 3's
   availability rule (lifetime and a determinate source value). Exact text to the
   coordinator.
-- **D2b1 onwards: variable locations.** *Design pending: fixed in its
-  own design note before its first PR.* Goal: PLAN.md's verified
+- **D2b1 onwards: variable locations.** *Designed in
+  docs/design/DEBUG-LOCATIONS.md*, whose section 8 is the detailed
+  series. It keeps D2d at `-O0`, and adds D2b3 (the parameter windows),
+  D2s (static storage, after D2e1) and D2p (the compile-time
+  measurement). Goal: PLAN.md's verified
   variable locations, in the subset D2a fixes (Q11), emitted in DWARF 5
   (and DWARF 4 under `-gdwarf-4`) and read back. The PRs, as currently
   sketched:
