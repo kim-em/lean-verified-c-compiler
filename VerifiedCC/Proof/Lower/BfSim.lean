@@ -8,29 +8,33 @@ import VerifiedCC.IR.Instr.Sem
 /-!
 # The bit-field accesses of the lowered code, against C's
 
-docs/design/BITFIELDS.md, PR BF-4a: each bit-field instruction the
-lowering emits (`LowRAt.bfload`, `bfassign`, `bfcompound`, `bfincDec`)
-is matched by C's read or write of the field with the same value and
-memory. The IR rules are C's (`InstrStep.bfload` and `bfstore` are
-`Mem.Resolve`, `Mem.commit`, `Mem.BFRead` and `Mem.BFWrite`, as
-`C.BFAt` resolves the object), so these are the instruction-level
-facts, which use no typing:
+docs/design/BITFIELDS.md, PR BF-4a: the instruction-level facts of
+the bit-field instructions the lowering emits (`LowRAt.bfload`,
+`bfassign`, `bfcompound`, `bfincDec`), in one direction: given C's
+memory operation on the field (`C.BFAt`'s resolution, `Mem.commit`,
+then `Mem.BFRead` or `Mem.BFWrite`), the lowered instruction takes a
+step (`InstrStep.bfload`, `bfstore`, whose rules are those operations)
+to the same value and memory. They use no typing:
 
-* `bfAcc_spec`: the access `Lower.bfAcc` admits is of a non-volatile
-  bit-field member of the structure or union, of its size, whose values
-  fit the lowered type;
+* `bfAcc_spec`: what `Lower.bfAcc` checks of an access: a non-volatile
+  designator of a non-volatile object, member `i` a bit-field whose
+  bytes lie within the structure's, and a lowered type that holds the
+  field's values;
 * `bfValue_fits`: every value of such a field fits that type
-  (`Instr.bfload`'s `Sty.IntFits` premise);
-* `bfload_sim`, `bfstore_sim`: where C reads (`Red.bfLoad`, and the
-  read of `bfCompound` and `bfIncDec`) or writes (`Red.bfAssign`,
-  `bfAssignIndet`, and the write of `bfCompound` and `bfIncDec`) the
-  field, the lowered instruction does the same.
+  (`InstrStep.bfload`'s `Sty.IntFits` premise);
+* `bfload_sim`, `bfstore_sim`: given C's read (as `Red.bfLoad`, and the
+  read of `bfCompound` and `bfIncDec`) or write (as `Red.bfAssign`,
+  `bfAssignIndet`, and the write of `bfCompound` and `bfIncDec`) of the
+  field, and the instruction's operands evaluated to C's pointer and
+  value, the lowered `bfload` or `bfstore` steps to the same result.
 
-The premise the lowered instructions add, that no byte that holds the
-field has a volatile bit (`NoVolHit`, BF-1's ruling: byte granularity),
-is a premise here, which BF-5's admission supplies (the intake keeps a
-volatile neighbour out, docs/design/BITFIELDS.md, section 4). BF-4b
-matches the runs, the read-back after a store included.
+The instructions' premise that no byte that holds the field has a
+volatile bit (`NoVolHit`, BF-1's ruling: byte granularity) is a premise
+here, which BF-5's admission supplies (the intake keeps a volatile
+neighbour out, docs/design/BITFIELDS.md, section 4). These facts do
+not match a run: which C step each instruction answers, the read-back
+after a store (whose value C does not read) and the sequencing are
+BF-4b's.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -39,10 +43,11 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 
-/-- **The access the lowering admits** (`Lower.bfAcc`): a non-volatile
-bit-field member `bf` of the structure or union `c` of `sz` bytes,
+/-- **The access the lowering admits** (`Lower.bfAcc`): through a
+non-volatile designator of type `bty` of a non-volatile object, member
+`i` of the structure or union `c` of `sz` bytes is the bit-field `bf`,
 whose bytes lie within them, of positive width at most that of the
-lowered type `.int w s` of its declared type, and signed as it is. -/
+lowered type `.int w s` of `bty`, and signed as it is. -/
 theorem bfAcc_spec {T : Target} {es : Array EnumInfo} {cs : Array Composite} {c i : Nat} {bty : QualType}
     {xv fl : Bool} {bf sz w s} (h : bfAcc T es cs c i bty xv fl = some (bf, sz, w, s)) :
     bty.quals.volatile = false ∧ xv = false ∧ (∃ mb, C.memberOf cs c i = some mb ∧ mb.bitField = some bf) ∧

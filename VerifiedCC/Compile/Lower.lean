@@ -743,13 +743,16 @@ def isBfDesig : Ast.Expr → Bool
 /-- The access to the bit-field member `i` of the structure or union
 `c` that the lowering makes, through a designator of type `bty` of a
 structure or union lvalue whose type is volatile or not (`xvol`): the
-field's layout, the structure's size (`C.BFAt`'s `memberOf` and
-`compSize`) and the IR integer type of `bty`, which holds every value
-of the field (a positive width at most the type's, signed as the type
-is: `Sty.IntFits`, `Instr.bfload`'s premise), its bytes within the
-structure's (`IR.BFOk`, as `Typed.bfMemberOk` asks). Not of a volatile field
-or object: the C rules (`Red.bfLoad`, `bfAssign`, `bfCompound`,
-`bfIncDec`) ask a non-volatile field, and a volatile one has none. -/
+layout of member `i` and the structure's size (`C.BFAt`'s `memberOf`
+and `compSize`), and the IR integer type of `bty`, which then holds
+every value of the field (a positive width at most the type's, signed
+as the type is: `Sty.IntFits`, `InstrStep.bfload`'s premise), and the
+field's bytes within the structure's (`IR.BFOk`). That `bty` is the
+member's declared type is not checked here: the frontend gives the
+designator that type, and `Typed.bfMemberOk` asks it. Not through a
+volatile designator or of a volatile object (`bty`'s and `xvol`'s
+qualifiers): the C rules (`Red.bfLoad`, `bfAssign`, `bfCompound`,
+`bfIncDec`) ask a non-volatile field. -/
 def bfAcc (T : Target) (es : Array EnumInfo) (cs : Array Ast.Composite) (c i : Nat) (bty : QualType)
     (xvol : Bool) (floats : Bool := false) : Option (Ast.BitFieldLayout × Nat × Bits × Bool) :=
   if bty.quals.volatile || xvol then none else
@@ -772,20 +775,22 @@ def bfLoadI (a : Expr .ptr) (bf : Ast.BitFieldLayout) (sz : Nat) (w : Bits) (s :
 
 /-- `p->f := v` (`Red.bfAssign`, `bfAssignIndet`), its value read back
 from the field after the store. C's value of a store to a bit-field is
-the field's value after it: `bfWrap` of the stored value, or
-indeterminate where the stored value is (`Red.bfAssignIndet`). The
-read-back gives both (`Mem.BFRead` of what `Mem.BFWrite` wrote), where
-computing the wrap from `v` would be an operator on an indeterminate
-operand, which `Lc` leaves undefined. -/
+the field's value after it: `bfWrap` of the stored value, or `.undef`
+where the stored value is indeterminate (`Red.bfAssignIndet`). The
+read-back (`Mem.BFRead` of what `Mem.BFWrite` wrote) gives `bfWrap` of
+a defined value, and for an indeterminate one the defined value of the
+bits the store chose, which refines C's `.undef`; computing the wrap
+from `v` instead would be an operator on an indeterminate operand,
+which `Lc` leaves undefined. -/
 def bfStoreI {w : Bits} {s : Bool} (a : Expr .ptr) (v : Expr (.int w s)) (bf : Ast.BitFieldLayout) (sz : Nat) :
     LM AExpr := do
   emitI (.bfstore a v bf sz false)
   bfLoadI a bf sz w s
 
 /-- A compound assignment to a bit-field (`Red.bfCompound`), after its
-operands: the field read once, converted to the computation type `tc`,
-the operation, converted back and stored, as `compoundAssign`; its value
-read back (`bfStoreI`). An integer computation type only: a floating one
+operands: the field read (the one read the operation uses), converted
+to the computation type `tc`, the operation, converted back and stored,
+as `compoundAssign`; its value read back after the store (`bfStoreI`). An integer computation type only: a floating one
 (`Red.bfFCompound`) is outside the lowering (BF-7). -/
 def bfCompoundI (T : Target) (a : Expr .ptr) (bf : Ast.BitFieldLayout) (sz : Nat) (w : Bits) (s : Bool)
     (op : ArithOp) (k : ArithKind) (tc : Sty) (vr : AExpr) : LM AExpr := do
@@ -799,10 +804,11 @@ def bfCompoundI (T : Target) (a : Expr .ptr) (bf : Ast.BitFieldLayout) (sz : Nat
     bfStoreI a (← asTy (.int w s) z') bf sz
   | _ => fail "a compound assignment to a bit-field in a floating type"
 
-/-- `++`/`--` of a bit-field (`Red.bfIncDec`): the field read once,
-converted to the computation type `tc`, `± 1`, converted back and
-stored, as `incDec`; a prefix operator's value is read back
-(`bfStoreI`), a postfix one's is the value read. -/
+/-- `++`/`--` of a bit-field (`Red.bfIncDec`): the field read (the
+read the operation uses), converted to the computation type `tc`,
+`± 1`, converted back and stored, as `incDec`, then read back after the
+store (`bfStoreI`); a prefix operator's value is the read-back, a
+postfix one's the value read first. -/
 def bfIncDecI (T : Target) (a : Expr .ptr) (bf : Ast.BitFieldLayout) (sz : Nat) (w : Bits) (s : Bool)
     (pre inc : Bool) (k : ArithKind) (tc : Sty) : LM AExpr := do
   match tc with

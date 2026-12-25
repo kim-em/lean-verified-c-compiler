@@ -13,9 +13,11 @@ accesses (`LowRAt.bfload`, `bfassign`, `bfcompound`, `bfincDec`).
 `Typed.bfLvalue`), which no proof takes yet: at `bf := false` the load,
 assignment, compound assignment and `++`/`--` ask `Typed.lvalue` of
 their designator, which a bit-field designator never is (it has no
-address). So every proof that takes the typing of the lowered
-expression, at `bf := false`, dismisses them here (`typed_bf`). Each
-such site is a pin, labelled `-- bf: generalised by BF-4b`.
+address). So the proofs that need the typing of the lowered expression
+to cover these cases, at `bf := false`, dismiss them here (`typed_bf`,
+`bf_untyped`); each such site is a pin, labelled `-- bf: generalised by
+BF-4b`. The other consumers of `LowRAt` prove their facts of these
+cases outright (the code's shape, its temporaries, its non-empty code).
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -64,12 +66,14 @@ theorem typed_bf {Y : Typed.Ctx} {n : ExprNode} {ty c l} {fl vl vo atom : Bool} 
     · simp [typed_node'_bf hn] at h
 
 /-- Dismiss the case of a bit-field access by its typing hypothesis `h`
-(a `Typed.expr`, `Typed.node'` or `Typed.nodeF` fact at `bf := false`,
-unfolded or not): a pin until BF-4b. -/
+at `bf := false`: a `Typed.expr`, `Typed.node'` or `Typed.nodeF` fact,
+or the branches of an unfolded `Typed.expr` (its `split` on the floats
+flag): a pin until BF-4b. -/
 macro "bf_untyped " h:ident : tactic =>
   `(tactic| (exfalso; first
     | exact typed_bf (by simp [BfNode, isBfDesig]) $h:ident
     | (rw [typed_node'_bf (by simp [BfNode, isBfDesig])] at $h:ident; cases $h:ident)
+    | (rw [typed_nodeF_bf (by simp [BfNode, isBfDesig])] at $h:ident; cases $h:ident)
     | (split at $h:ident <;> first
         | (rw [typed_nodeF_bf (by simp [BfNode, isBfDesig])] at $h:ident; cases $h:ident)
         | (rw [typed_node'_bf (by simp [BfNode, isBfDesig])] at $h:ident; cases $h:ident))))

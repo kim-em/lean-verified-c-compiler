@@ -329,7 +329,8 @@ def volAgg : List String := ["internal: a volatile structure or union assignment
 #guard accBoth "union U { int a; unsigned b; }; void f(int c, volatile union U *p, union U *q, union U *r) { *p = c ? *q : *r; }" =
   ["internal: a structure or union assignment from a value that is not an lvalue"]
 -- A volatile bit-field is outside the lowering (`Lower.bfAcc`: the C
--- rules ask a non-volatile field; BF-4a lowers the others).
+-- rules ask a non-volatile field; BF-4a lowers the supported accesses
+-- through non-volatile designators of non-volatile objects).
 #guard accBoth "struct b { volatile unsigned x : 3; }; int f(struct b *p) { return p->x; }" =
   ["internal: a bit-field access outside the lowering's scope"]
 
