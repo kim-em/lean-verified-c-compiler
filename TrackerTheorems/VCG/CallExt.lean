@@ -83,7 +83,7 @@ def RetOnly (C : Contract) : Prop :=
 
 /-- An allowed return's operations exclude the `Mem.EnvPlaceFail`
 fallback (it never holds of them): the operations of `malloc`, `free`,
-`putchar` and `getchar` have no read. They may still fail `EnvOps`
+`Libc.putchar` and `getchar` have no read. They may still fail `EnvOps`
 (an allocation over a live block, say), which is the environment's
 violation step. -/
 def RetPlaces (C : Contract) : Prop :=
@@ -93,7 +93,8 @@ def RetPlaces (C : Contract) : Prop :=
 /-- `RetPlaces` at one memory `m`: an allowed return's operations
 exclude the `Mem.EnvPlaceFail` fallback from `m`. A contract whose
 returns read memory (`Libc.putcharS`'s reads of `stdout`) has it only
-of memories whose bytes it may read are settled. -/
+of memories whose bytes it may read are settled (`putcharS_retPlacesAt`:
+settled reads of `stdout` in a closed environment suffice). -/
 def RetPlacesAt (C : Contract) (m : Mem) : Prop :=
   ∀ std log args hist V₀ V r ops, C.allowed std log args hist V₀ V (.extRet r ops) →
     ∀ (A : Nat → Prop), ¬ m.EnvPlaceFail A ops
@@ -123,7 +124,7 @@ variable {L : Linked} {E : EnvSpec} {log : List Event}
 
 /-- **The steps of a state waiting in a call whose contract allows
 nothing but a return** (`RetOnly`) whose operations exclude the
-`EnvPlaceFail` fallback (`RetPlaces`): it idles, the environment breaks
+`EnvPlaceFail` fallback from the waiting memory (`RetPlacesAt C m`): it idles, the environment breaks
 the contract, or it returns as the contract allows, the call's value in
 its hole. -/
 theorem step_extWait {C : Contract} {sym : String} {args : List AbiVal} {hist : List Event}
@@ -371,7 +372,9 @@ abbrev callMem (_L : Linked) (a : Act) (m : Mem) (sym : String) (h : Nat) (fty :
   (m.recordExt sym h ⟨a.unit, fty, argTys es, vs⟩).pushView
 
 /-- **A call of the environment's function `sym`** whose contract `C`
-allows nothing but a return (`RetOnly`, `RetPlaces`): from the memory
+allows nothing but a return (`RetOnly`) whose operations exclude the
+`EnvPlaceFail` fallback from each memory waiting in the call
+(`RetPlacesAt`, at every home `h` the call may record): from the memory
 `m₀`, every execution makes the call (its event `extCall … abis sp`,
 `abis` the arguments' ABI values) and waits in it (`W`, which `LibWait`
 states must meet). There it may idle or meet an environment's violation

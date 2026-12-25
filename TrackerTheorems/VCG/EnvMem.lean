@@ -40,12 +40,12 @@ theorem alloc_blocks_next (m : Mem) (n : Nat) :
 theorem envOps_alloc {A : Nat → Prop} {m m₁ : Mem} {a n : Nat} (h : m.EnvOps A [.alloc a n] m₁) :
     0 < n ∧ (∀ i, i < n → ¬ A (a + i)) ∧
     ValidAddr (m.alloc n 1 .unknown (.object true) .envHeap false).1 m.next (envBlk m n) a ∧
-    m₁ = envAlloc m n a := by
+    KeepsBound m (envAlloc m n a) ∧ m₁ = envAlloc m n a := by
   cases h with
-  | alloc hn hA hb hv _ hr =>
+  | alloc hn hA hb hv hkb hr =>
     cases hr
     rw [alloc_blocks_next] at hb; cases hb
-    exact ⟨hn, hA, hv, rfl⟩
+    exact ⟨hn, hA, hv, hkb, rfl⟩
 
 section
 variable {m : Mem} {n a : Nat}

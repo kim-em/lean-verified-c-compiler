@@ -191,9 +191,12 @@ def MallocAddr (n p : BitVec 64) : Prop :=
 memory `M` of the waiting call (`Mem.EnvOps.alloc`): no byte in the
 environment's reserved area `A`, and a valid address for the new block
 (`ValidAddr`: in range, aligned, apart from every block whose lifetime
-overlaps). -/
+overlaps), and the memory after the allocation still has a bounded
+placement if `M` had one (`KeepsBound`). These are all of
+`Mem.EnvOps.alloc`'s conditions on the response (`envOps_alloc`). -/
 def MallocPlaced (A : Nat → Prop) (M : Mem) (n p : Nat) : Prop :=
-  (∀ i, i < n → ¬ A (p + i)) ∧ ValidAddr (M.alloc n 1 .unknown (.object true) .envHeap false).1 M.next (envBlk M n) p
+  (∀ i, i < n → ¬ A (p + i)) ∧ ValidAddr (M.alloc n 1 .unknown (.object true) .envHeap false).1 M.next (envBlk M n) p ∧
+    KeepsBound M (envAlloc M n p)
 
 /-- The events of a call of `malloc(n)` returning `p`. -/
 def mallocEvs (n p : BitVec 64) (sp : Nat) : List Event :=
@@ -291,7 +294,7 @@ theorem reach_mallocG {m₀ : Mem} {n : BitVec 64} {t : QualType} (hc : NotAsm c
         (memOK_popView (memOK_bumpAmb hok₁)) hKt
         (hIr _ sp hh 0 (.inl ⟨rfl, rfl⟩) (fun h0 => (h0 rfl).elim) (hIK _ _ log m₀ _ rfl rfl hKt hI))
     · have hops' := hops
-      obtain ⟨hpos, harea, hva, rfl⟩ := envOps_alloc hops
+      obtain ⟨hpos, harea, hva, hkb, rfl⟩ := envOps_alloc hops
       have hq' := intToPtr_envAlloc hok₁.minv hz hpos hva rfl hq
       have hbl : ∀ b, ((envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView).blocks b =
           if b = m₀.next then some { envBlk (callMem L a m₀ "malloc" hh fty es vs) n.toNat with
@@ -330,8 +333,8 @@ theorem reach_mallocG {m₀ : Mem} {n : BitVec 64} {t : QualType} (hc : NotAsm c
         refine ⟨⟨_, by rw [hbl, ite_eq_left rfl], rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, fun blk hb => ?_⟩
         rw [hbl, ite_eq_left rfl] at hb; cases hb; exact fun _ => rfl
       exact h sp hh p _ _ _ (reads_settleCall hfp) hx (.inr ⟨hn0, hp0, hp16, ⟨q, rfl, hH, hq, hq'⟩, hHB, hold, rfl⟩)
-        (fun _ => ⟨harea, hva⟩) hok₂ hKt
-        (hIr _ sp hh p (.inr ⟨hn0, hp0, hp16⟩) (fun _ => ⟨harea, hva⟩) (hIK _ _ log m₀ _ rfl rfl hKt hI))
+        (fun _ => ⟨harea, hva, hkb⟩) hok₂ hKt
+        (hIr _ sp hh p (.inr ⟨hn0, hp0, hp16⟩) (fun _ => ⟨harea, hva, hkb⟩) (hIK _ _ log m₀ _ rfl rfl hKt hI))
 end
 
 end VerifiedCC.Logic.VCG
@@ -469,9 +472,10 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- **`putchar(cv)`, the call** (C17 7.21.7.8; `Libc.putchar`), in the
 open semantics: every execution makes the call; after a successful
 return it goes on with the value returned (`PutcharRes`, as a signed
-`int`), the
-memory changed only by the record of the call (`extMem`), the trace
-extended by the two events. -/
+`int`) and the response's operations meeting `Mem.EnvOps` from the
+memory waiting in the call (as `hIr` and `h` get them), the memory
+changed only by the record of the call (`extMem`), the trace extended
+by the two events. -/
 theorem reach_putcharG {m₀ : Mem} {cv : BitVec 32} (hc : NotAsm c)
     (hE : E.contract "putchar" = Libc.putchar) (hk : ExtOK L E a "putchar" fty bg es vs m₀)
     (hrt : fty.ret.ty.nonAtomic = .int .int) (hsg : L.target.isSigned .int = true)
@@ -479,11 +483,15 @@ theorem reach_putcharG {m₀ : Mem} {cv : BitVec 32} (hc : NotAsm c)
       abis = [.mk 32 cv])
     (hok : MemOK m₀) (hIK : IKeep I K) (hI : I (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log))
     (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "putchar" [.mk 32 cv] sp]))
-    (hIr : ∀ s sp r ops, PutcharRes cv r ops →
+    (hIr : ∀ s sp hh r ops, (callMem L a m₀ "putchar" hh fty es vs).EnvOps (E.area (log ++ [.extCall "putchar" [.mk 32 cv] sp])) ops
+        (callMem L a m₀ "putchar" hh fty es vs) →
+      PutcharRes cv r ops →
       I (s, log) → I (s, log ++ [.extCall "putchar" [.mk 32 cv] sp, .extRet (some (.mk 32 r)) ops]))
     (hW : ∀ c', PutWx c' → W c')
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (h : ∀ sp hh r ops M fp, Reads fp → (∃ t knr, ExtCallOK L E m₀ a.unit "putchar" fty (argTys es) vs hh t knr) →
+      (callMem L a m₀ "putchar" hh fty es vs).EnvOps (E.area (log ++ [.extCall "putchar" [.mk 32 cv] sp])) ops
+        (callMem L a m₀ "putchar" hh fty es vs) →
       PutcharRes cv r ops → M = extMem m₀ "putchar" hh ⟨a.unit, fty, argTys es, vs⟩ →
       M.blocks = m₀.blocks → MemOK M → Kept K m₀ M →
       I (.expr (.val (.int r.toInt) fp) c kk a stk M, log ++ [.extCall "putchar" [.mk 32 cv] sp, .extRet (some (.mk 32 r)) ops]) →
@@ -510,14 +518,16 @@ theorem reach_putcharG {m₀ : Mem} {cv : BitVec 32} (hc : NotAsm c)
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl
-    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hres rfl rfl (memOK_popView (memOK_callMem hok)) hKt
-      (hIr _ sp r' ops hres (hIK _ _ log m₀ _ rfl rfl hKt hI))
+    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops hres rfl rfl (memOK_popView (memOK_callMem hok)) hKt
+      (hIr _ sp hh r' ops hops hres (hIK _ _ log m₀ _ rfl rfl hKt hI))
 
 /-- **`putchar(cv)`, the call, where the units read `stdout`** (C17
 7.21.7.8; `Libc.putcharS so`, the contract of a world that models
 `stdout`, `stdoutModelled`), in the open semantics: every execution
 makes the call; after a successful return it goes on with the value
-returned (`PutcharSRes`), the memory changed only by the record of the
+returned (`PutcharSRes`) and the response's operations meeting
+`Mem.EnvOps` from the memory waiting in the call (as `hIr` and `h` get
+them), the memory changed only by the record of the
 call (`extMem`: the reads of `stdout` change nothing, as its bytes are
 settled, `ReadsSettled`), the trace extended by the two events. -/
 theorem reach_putcharSG {m₀ : Mem} {so : Nat} {cv : BitVec 32} (hc : NotAsm c)
@@ -528,11 +538,15 @@ theorem reach_putcharSG {m₀ : Mem} {so : Nat} {cv : BitVec 32} (hc : NotAsm c)
     (hok : MemOK m₀) (hset : ReadsSettled m₀ (Libc.StdoutRange so))
     (hIK : IKeep I K) (hI : I (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log))
     (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "putchar" [.mk 32 cv] sp]))
-    (hIr : ∀ s sp r ops, PutcharSRes so cv r ops →
+    (hIr : ∀ s sp hh r ops, (callMem L a m₀ "putchar" hh fty es vs).EnvOps (E.area (log ++ [.extCall "putchar" [.mk 32 cv] sp])) ops
+        (callMem L a m₀ "putchar" hh fty es vs) →
+      PutcharSRes so cv r ops →
       I (s, log) → I (s, log ++ [.extCall "putchar" [.mk 32 cv] sp, .extRet (some (.mk 32 r)) ops]))
     (hW : ∀ c', PutWx c' → W c')
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (h : ∀ sp hh r ops M fp, Reads fp → (∃ t knr, ExtCallOK L E m₀ a.unit "putchar" fty (argTys es) vs hh t knr) →
+      (callMem L a m₀ "putchar" hh fty es vs).EnvOps (E.area (log ++ [.extCall "putchar" [.mk 32 cv] sp])) ops
+        (callMem L a m₀ "putchar" hh fty es vs) →
       PutcharSRes so cv r ops → M = extMem m₀ "putchar" hh ⟨a.unit, fty, argTys es, vs⟩ →
       M.blocks = m₀.blocks → MemOK M → Kept K m₀ M →
       I (.expr (.val (.int r.toInt) fp) c kk a stk M, log ++ [.extCall "putchar" [.mk 32 cv] sp, .extRet (some (.mk 32 r)) ops]) →
@@ -559,26 +573,32 @@ theorem reach_putcharSG {m₀ : Mem} {so : Nat} {cv : BitVec 32} (hc : NotAsm c)
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl
-    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx ⟨hoo, hres⟩ rfl rfl (memOK_popView (memOK_callMem hok)) hKt
-      (hIr _ sp r' ops ⟨hoo, hres⟩ (hIK _ _ log m₀ _ rfl rfl hKt hI))
+    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops ⟨hoo, hres⟩ rfl rfl (memOK_popView (memOK_callMem hok)) hKt
+      (hIr _ sp hh r' ops hops ⟨hoo, hres⟩ (hIK _ _ log m₀ _ rfl rfl hKt hI))
 
 /-- **`getchar()`, the call** (C17 7.21.7.6; `Libc.getcharFrom inp`),
 in the open semantics: every execution makes the call; after a
 successful return it goes on with the next byte of the input after the
 `getchar` calls
-of the trace that returned, or `EOF` at its end (`GetcharRes`), the
-memory changed only by the record of the call (`extMem`). -/
+of the trace that returned, or `EOF` at its end (`GetcharRes`), and the
+response's operations meeting `Mem.EnvOps` from the memory waiting in
+the call (as `hIr` and `h` get them), the memory changed only by the
+record of the call (`extMem`). -/
 theorem reach_getcharG {m₀ : Mem} {inp : List (BitVec 8)} (hc : NotAsm c)
     (hE : E.contract "getchar" = Libc.getcharFrom inp) (hk : ExtOK L E a "getchar" fty bg es vs m₀)
     (hrt : fty.ret.ty.nonAtomic = .int .int) (hsg : L.target.isSigned .int = true)
     (hab : ∀ abis, ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m₀ ((argTys es).zip vs) m₀ abis → abis = [])
     (hok : MemOK m₀) (hIK : IKeep I K) (hI : I (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log))
     (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "getchar" [] sp]))
-    (hIr : ∀ s sp r ops, GetcharRes inp (Libc.doneCalls "getchar" log) r ops →
+    (hIr : ∀ s sp hh r ops, (callMem L a m₀ "getchar" hh fty es vs).EnvOps (E.area (log ++ [.extCall "getchar" [] sp])) ops
+        (callMem L a m₀ "getchar" hh fty es vs) →
+      GetcharRes inp (Libc.doneCalls "getchar" log) r ops →
       I (s, log) → I (s, log ++ [.extCall "getchar" [] sp, .extRet (some (.mk 32 r)) ops]))
     (hW : ∀ c', GetWx c' → W c')
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (h : ∀ sp hh r ops M fp, Reads fp → (∃ t knr, ExtCallOK L E m₀ a.unit "getchar" fty (argTys es) vs hh t knr) →
+      (callMem L a m₀ "getchar" hh fty es vs).EnvOps (E.area (log ++ [.extCall "getchar" [] sp])) ops
+        (callMem L a m₀ "getchar" hh fty es vs) →
       GetcharRes inp (Libc.doneCalls "getchar" log) r ops →
       M = extMem m₀ "getchar" hh ⟨a.unit, fty, argTys es, vs⟩ → M.blocks = m₀.blocks → MemOK M → Kept K m₀ M →
       I (.expr (.val (.int r.toInt) fp) c kk a stk M, log ++ [.extCall "getchar" [] sp, .extRet (some (.mk 32 r)) ops]) →
@@ -608,8 +628,8 @@ theorem reach_getcharG {m₀ : Mem} {inp : List (BitVec 8)} (hc : NotAsm c)
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     have hKt : Kept K m₀ (callMem L a m₀ "getchar" hh fty es vs).popView := Kept.of_blocks rfl
-    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hres rfl rfl (memOK_popView (memOK_callMem hok)) hKt
-      (hIr _ sp r' ops hres (hIK _ _ log m₀ _ rfl rfl hKt hI))
+    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hops hres rfl rfl (memOK_popView (memOK_callMem hok)) hKt
+      (hIr _ sp hh r' ops hops hres (hIK _ _ log m₀ _ rfl rfl hKt hI))
 end
 
 end VerifiedCC.Logic.VCG
@@ -790,8 +810,9 @@ def freeMem0 (M : Mem) (h : Nat) (c : ExtCall) : Mem :=
 
 /-- **What `free(p)` leaves**, from the memory `m₀` of the call, for the
 argument's address `x`: for `x = 0`, every block as it was; otherwise the
-block `b` dead (its other fields, address and contents among them, as
-they were), every other block as it was. `M` is the memory after the
+block `b` dead (`alive` false and `died` the clock of the call; every
+other field, address and contents among them, as it was), every other
+block as it was. `M` is the memory after the
 call, of home `h` and record `c` (`freeMem`, `freeMem0`). -/
 def FreeRet (m₀ : Mem) (h : Nat) (c : ExtCall) (x : BitVec 64) (b : BlockId) (M : Mem) : Prop :=
   (x = 0 ∧ M.blocks = m₀.blocks ∧ M = freeMem0 m₀ h c) ∨
