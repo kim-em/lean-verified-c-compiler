@@ -626,10 +626,14 @@ theorem DstOK.none {v : C.Val} (h : DstOK none v) : v = .void := h
 
 /-- The destinations of the `Lc` call stack fit the results they wait
 for: an internal caller's that of the activation above it (whose
-result type is `rt`), a pending external call's that of the call's
+result type is `rt`), or, for a caller of a call returned in memory
+(`Lc.CallMemStep.internal`'s `.internal none K (a.withRes dst bt)`, which
+keeps the result object among its temporaries), no destination for the
+callee's pointer result; a pending external call's that of the call's
 result type. -/
 def DstChain : Option Sty → List Lc.Frame → Prop
-  | rt, .internal dst _ a :: stk => DstTy dst rt ∧ DstChain a.fn.sig.ret stk
+  | rt, .internal dst _ a :: stk =>
+    (DstTy dst rt ∨ (dst = none ∧ rt = some .ptr ∧ a.tmps ≠ [])) ∧ DstChain a.fn.sig.ret stk
   | _, .pending _ _ _ rt' dst _ a :: stk => DstTy dst (rt'.map (·.ty)) ∧ DstChain a.fn.sig.ret stk
   | _, [] => True
 

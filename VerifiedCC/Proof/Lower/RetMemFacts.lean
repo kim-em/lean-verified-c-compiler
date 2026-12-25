@@ -32,8 +32,6 @@ definition whose result is returned in memory (`LowSAt.retMem`,
 * the lowered result type of such a definition is a pointer
   (`ActRAt.sigRet_mem`), whose conversion is C's of the address
   (`toAbiRet_ptr`);
-* a returning activation with a result object has no internal caller
-  (`InvM.intRes`, `notInternal_of_res`).
 * **the moved exposure** (`retExpose_core`, `retMem_expose`,
   `retMem_expose_at`): `Lc`'s exposure at its return of the result
   object's address (`Cfg.RetExpose`, by `Lc.Func.resBytes`, which
@@ -411,25 +409,6 @@ theorem ActRAt.resBytes_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : 
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n) :
     a'.fn.resBytes = some n := by
   rw [funcMem_resBytes hA.fn (by rw [hA.res, hp]; rfl), ← hn, hT, CStep.comps_of_unit hA.prog, CStep.enums_of_unit hA.prog]
-
-/-- **A returning activation with a result object has no internal
-caller** (`InvM.intRes`): neither stack has an internal frame on top. -/
-theorem notInternal_of_res {EM : EMatch} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    {v k a stk m stk'} (hinv : InvAt fl vo ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p)
-    (hs : StkRAt EM ps us fl stk stk') : ∀ dst K a'' stk₀, stk' ≠ .internal dst K a'' :: stk₀ := by
-  rintro dst K a'' stk₀ rfl
-  obtain ⟨e, c, k', a₀, stk₁, rfl, -, -⟩ := hs.internal
-  have h : a.resDest = none := intRes_none hinv.intRes hinv.typed
-  rw [hp] at h; cases h
-
-/-- C's stack of a returning activation with a result object has no
-internal frame on top (`InvM.intRes`). -/
-theorem cNotInternal_of_res {fl vo : Bool} {ps : List Program} [Profiles ps] {v k a stk m}
-    (hinv : InvAt fl vo ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p) :
-    ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := by
-  rintro e c k' a' stk' rfl
-  have h : a.resDest = none := intRes_none hinv.intRes hinv.typed
-  rw [hp] at h; cases h
 
 /-- The result object of a returning activation is more than 16 bytes
 (`C.objSize_gt16_of_retInMem`, from `SInvAt`'s `RetMemOK`). -/

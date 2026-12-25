@@ -171,7 +171,7 @@ example {us : List Lc.Unit} {fn : Lc.Func}
       (.stmt dblAct.body.body .stop dblAct [.internal e c k dblAct] m) := by
   obtain ⟨n, hb⟩ := (func_inv h (by decide)).2.2.2.2
   exact .stmt (dbl_actR h us ρ σ) rfl rfl (.run (hb.noVol (by decide)) (.stop rfl rfl) rfl (C.Mem.MemEq.refl m)) (Nat.le_refl _)
-    (.cons (.internal ⟨dblUnit, X, dbl_actR h us ρ' σ', hX, hv, trivial⟩) .nil) ⟨hd, trivial⟩
+    (.cons (.internal ⟨dblUnit, X, dbl_actR h us ρ' σ', hX, hv, trivial⟩) .nil) ⟨.inl hd, trivial⟩
 
 /-- **The results' fact holds at the flag** (`retsOKAt`), so it does not
 restrict `SettingAt true`. -/
