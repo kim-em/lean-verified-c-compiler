@@ -248,7 +248,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     least two distinct `(composite, member index)` pairs; or with a
     union member access whose union is not rooted (`C.rootedLv`), a
     dereference, a write not at its root through a union member or a
-    dereference, and a character or `_Bool` access through either;
+    dereference, and a character, `_Bool` or one-byte enumerated access
+    through either;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
   - `slice.call-order`: a write not at the root with another access
@@ -4687,9 +4688,9 @@ end
 
 /-- The enumerated types a member's type `t` names are of the slice
 (docs/design/ENUMS.md E3-i): through pointers and arrays, each a complete
-one with a compatible kind of the slice (`enumSliceKind?`; one byte
-wide since E5a, but not a `bool`-backed, bit-precise, 128-bit or
-incomplete one); inside
+one with a compatible kind of the slice (`enumSliceKind?`, which
+includes one-byte kinds since E5a, but not a `bool`-backed, bit-precise,
+128-bit or incomplete one); inside
 a function type none at all (`FunType.hasEnum`: E3-ii admits
 enumerated parameters and results of functions and of pointers to them,
 but not yet as members' types). -/
@@ -4702,7 +4703,8 @@ def CType.memberEnumOk (es : Array EnumInfo) : CType → Bool
 
 /-- A member's enumerated types are of the slice (`CType.memberEnumOk`),
 and a bit-field names none (enumerated bit-fields wait for the
-bit-field intake, which `ExprNode.forbidden?` refuses for every type). -/
+bit-field intake; `ExprNode.forbidden?` refuses every bit-field access
+node today). -/
 def memberEnumOk (es : Array EnumInfo) (m : Member) : Bool :=
   if m.bitField.isSome then !QualType.hasEnum m.type else CType.memberEnumOk es m.type.ty
 
@@ -4926,7 +4928,7 @@ def checkAggAssign (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (
   | .composite c =>
     if copyOk cs es c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, enumerated (with a supported compatible integer kind: not one byte wide, bit-precise, 128-bit or incomplete), fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, enumerated (with a supported compatible integer kind: not `_Bool`, bit-precise, 128-bit or incomplete), fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as
@@ -4966,7 +4968,7 @@ def checkCompObj (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (wh
           reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
       | _, _ => reject "slice.type" loc s!"{what} has an incomplete structure or union type"
     else reject "slice.type" loc
-      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (`bool`-backed, bit-precise, 128-bit, incomplete, GNU with a constant outside int and no fixed underlying type, in a function type, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
+      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (`bool`-backed, bit-precise, 128-bit, incomplete, in a function type, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
 /-- An argument type a call without a prototype through a pointer to a
@@ -5936,8 +5938,8 @@ passes through a union (`unionWrite`), whether it has a dereference
 union member or a dereference (`riskyWrite`: one that may share bytes
 with a distinct object, `Expr.mayOverlap`; a premise of the `slice.pun`
 read lift, docs/C-SEMANTICS.md, *Accesses read in place*), whether it
-has an access of character or `_Bool` type through a union member or a
-dereference, at its root or not (`reprAcc`, `Expr.reprAccess`), whether
+has an access of character, `_Bool` or one-byte enumerated type through
+a union member or a dereference, at its root or not (`reprAcc`, `Expr.reprAccess`), whether
 it has a builtin that acts
 as a callee (`__builtin_memcpy` and the overflow builtins: `builtin`),
 and whether it has a read-modify-write (`++`, `--`, a compound
@@ -6217,8 +6219,8 @@ initialiser's value).
   Also refused: a member access to a union whose lvalue is not rooted
   (`p->c`, `a[i].u.c` for a pointer `a`), a dereference, a write, other
   than at the root, through a union member or a dereference, and an
-  access of character or `_Bool` type through a union member or a
-  dereference (`((p->i = 2) != 0) + *q` with `q` an `unsigned char *`):
+  access of character, `_Bool` or one-byte enumerated type through a
+  union member or a dereference (`((p->i = 2) != 0) + *q` with `q` an `unsigned char *`):
   `p` may point into storage with no declared layout, where the
   semantics keeps the syntactic classification (#1507) and takes a
   character access through `q` to the byte of a distinct member, the
@@ -6236,7 +6238,8 @@ initialiser's value).
   member only as an aggregate containing it, as without the
   dereference; two accesses neither rooted nor through a union member
   are as in an expression with no union member access, which this rule
-  never refused. Without a character or `_Bool` access, such an
+  never refused. Without a character, `_Bool` or one-byte enumerated
+  access, such an
   expression conflates two members only where a pointer the
   environment hands over, or one the program converts, or obtains by
   reinterpreting or copying the representation of a pointer to the union
@@ -6319,7 +6322,7 @@ def fullChecks (cs : Array Composite) (es : Array EnumInfo) (addr : List String)
       "an expression with a write, not at its root, through a union member, and member accesses selecting two distinct members of unions: the semantics takes two members with the same bytes for one object, where C17 has two, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else if f.unionUnrooted && f.deref && f.riskyWrite && f.reprAcc then
     reject "slice.union-unseq" e.loc
-      "an expression with a member access to a union reached through a pointer, a call or a conversion rather than named from a variable (`p->i`, not `g.i` or `s.u.i`), a dereference, a write, not at its root, through a union member or a pointer, and a character or `_Bool` access through a union member or a pointer: the semantics may take such a byte access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a member access to a union reached through a pointer, a call or a conversion rather than named from a variable (`p->i`, not `g.i` or `s.u.i`), a dereference, a write, not at its root, through a union member or a pointer, and a character, `_Bool` or one-byte enumerated access through a union member or a pointer: the semantics may take such a byte access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.pun2 && f.riskyWrite then
     reject "slice.pun-unseq" e.loc

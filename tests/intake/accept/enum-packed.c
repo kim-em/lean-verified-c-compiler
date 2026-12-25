@@ -8,14 +8,18 @@
    compound assignment, parameters, results and calls, a switch, and
    accesses through converted pointers: an `unsigned char` array
    written and read through `enum p *` (its compatible type, C17 6.5p7),
-   and an `enum q` object's byte read through `unsigned char *`. Prints
-   with putchar only. */
+   and an `enum q` object's byte read through `unsigned char *`; the
+   narrowing boundaries (255 + 1 is 0 in `enum p`, 127 + 1 is -128 in
+   `enum q`, GCC's conversion), a store through `enum p *` with checked
+   bytes on both sides, and a structure copy with a one-byte enumerated
+   member between sentinels. Prints with putchar only. */
 int putchar(int c);
 
 enum __attribute__((packed)) p { PA = 1, PB = 200 };
 enum __attribute__((packed)) q { QM = -1, QB = 100 };
 
 struct rec { char tag; enum p a; enum q b[2]; };
+struct sen { unsigned char lo; enum p mid; unsigned char hi; int w; };
 
 enum p gp = PB;
 static enum q gq[2] = { QM, QB };
@@ -47,7 +51,8 @@ int main(void) {
   union { unsigned char c; enum p a; enum q b; } u;
   enum p lp;
   enum q lq;
-  unsigned char buf[2];
+  unsigned char buf[4];
+  struct sen s1, s2;
   enum p *pp;
   unsigned char *cp;
   int r1, r2;
@@ -64,10 +69,16 @@ int main(void) {
   put_l(take(QM, PB)); sp();
   put_l(backq(gq[0])); sp();
   put_l(which(gr.b[1]) * 10 + which(QB)); sp();
-  buf[0] = 3; buf[1] = 4;
+  buf[0] = 3; buf[1] = 4; buf[2] = 5; buf[3] = 6;
   pp = (enum p *)buf;
   pp[1] = PB;
   put_l(pp[0] + buf[1]); sp();
+  put_l(buf[0] * 1000 + buf[2] * 10 + buf[3]); sp();
+  lp = (enum p)255; lp++; put_l(lp); sp();
+  lq = (enum q)127; lq += 1; put_l(lq); sp();
+  s1.lo = 11; s1.mid = PB; s1.hi = 13; s1.w = -7;
+  s2 = s1;
+  put_l(s2.lo + s2.hi); sp(); put_l(s2.mid); sp(); put_l(s2.w); sp();
   lq = QM;
   cp = (unsigned char *)&lq;
   put_l(*cp); sp();

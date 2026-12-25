@@ -232,8 +232,10 @@ theorem cenum_load_ff : ∃ fp, Red ctx (bload 6) (mem 8 ffAt4 eArr) (.val (.int
 
 def pload0 (e : Nat) : RExpr := .op (.conv .lvalue (lv (qe e)) false false []) (qe e) [.loc (.blk 0 0 .whole) []]
 
-/-- **A never-written one-byte enumerated object reads as a picked
-value** (`LoadChar.pick`, as `unsigned char` and `signed char` do,
+/-- **A never-written byte read through a one-byte enumerated lvalue is a
+picked value** (block 0 of `SemTestsIndet.uMem`, declared `int`: the
+model checks no effective type, C17 6.5p6, p7; `LoadChar.pick`, as
+`unsigned char` and `signed char` do,
 `c17-145`): an unspecified value, not undefined (6.2.6.1p5: no trap
 representation), the byte written back, so `0xff` picked is 255 through
 `enum P` and -1 through `enum C`. -/
@@ -247,13 +249,23 @@ theorem cenum_read_picks (x : BitVec 8) :
     (by simp [WriteClash])⟩
 theorem pick_ff_both : intOfBytes false [0xff] = 255 ∧ intOfBytes true [0xff] = -1 := by decide
 
-/-- **A repeated read agrees** (`c17-145`): after the first read of the
-never-written byte through `enum P` picked `x`, every later read of it
-at `enum P`'s chunk reads `x` again and changes nothing. -/
-theorem penum_reread {x : BitVec 8} {b off : Nat} {m'' : Mem} {v : Val}
-    (h : (SemTestsIndet.pickMem x).LoadV (.int 1 false) 1 (.blk 0 0 .whole) b off m'' v) :
-    v = .int (intOfBytes false [x]) ∧ m'' = SemTestsIndet.pickMem x :=
-  SemTestsIndet.pick_stable h
+/-- **A repeated read agrees** (`c17-145`): after the first read through
+`enum P` of the never-written byte picked `x` (`penum_read_picks`, into
+`pickMem x`), a second `enum P` read steps from that memory and reads `x`
+again, changing nothing; and any read at `enum P`'s access there does
+(`SemTestsIndet.pick_stable`). -/
+theorem penum_reread (x : BitVec 8) :
+    (∃ fp, Red ctx (pload0 2) (SemTestsIndet.pickMem x) (.val (.int (intOfBytes false [x])) fp)
+      (SemTestsIndet.pickMem x)) ∧
+    accessOf T unitE.enums (qe 2) = some (.int 1 false, 1) ∧
+    ∀ {b off m'' v}, (SemTestsIndet.pickMem x).LoadV (.int 1 false) 1 (.blk 0 0 .whole) b off m'' v →
+      v = .int (intOfBytes false [x]) ∧ m'' = SemTestsIndet.pickMem x := by
+  refine ⟨?_, rfl, fun h => SemTestsIndet.pick_stable h⟩
+  obtain ⟨m'', v, hl⟩ : ∃ m'' v, (SemTestsIndet.pickMem x).LoadV (.int 1 false) 1 (.blk 0 0 .whole) 0 0 m'' v :=
+    ⟨_, _, .char (.load (.mk (.blk rfl rfl rfl (by simp [Mem.setBytes, SemTestsIndet.uBlk, SemTests.blk0, Chunk.size]) (fun _ _ => Nat.mod_one _)) rfl
+      (.int (.other (fun _ _ h => by cases h) .nil) rfl)) (by simp))⟩
+  obtain ⟨rfl, rfl⟩ := SemTestsIndet.pick_stable hl
+  exact ⟨_, .load (c := .int 1 false) (al := 1) (b := 0) (off := 0) rfl rfl hl (by simp [WriteClash])⟩
 
 /-! ### A member of a structure value
 

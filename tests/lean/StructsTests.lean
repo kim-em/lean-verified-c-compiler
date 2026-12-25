@@ -2312,9 +2312,10 @@ Quake-shaped `trace_t` (four `qboolean` members, with a 20-byte plane
 that leaves a gap before `ent`) is assigned, 64 bytes aligned to 8, its
 padding only the four bytes before `ent` (`Compile.aggPad`, none in a
 `qboolean`), and since E5a a structure with a one-byte packed enumerated
-member too, but not one with a `bool`-backed one. The kinds admitted are two, four and eight bytes wide (`enum H`,
+member too, but not one with a `bool`-backed one. The kinds admitted are one, two, four and eight bytes wide (`enum H`,
 `enum U`, `enum L`), and since E3b a GNU enumeration with a constant
-outside `int` (`enum G`) too; a bit-precise one is refused at the leaf. -/
+outside `int` (`enum G`) too, and since E5a one-byte ones (`enum P`); a
+bit-precise one is refused at the leaf. -/
 theorem agg_copy_enum : True := by
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 0)) true
   run_tac expectEq (Slice.copyTyOk #[] enumsE4 1 (.enum 1)) true

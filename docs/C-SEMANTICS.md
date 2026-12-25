@@ -3052,7 +3052,7 @@ destination's padding through a character type is defined. Indeterminate member 
   `f().inner` when `inner` has a volatile member (`member_val_agg_vol`),
   and then `.x` of it. Nor does any rule select a bit-field member (`f().bits`,
   elaborated as a `.bitField` node, which has no evaluation rule) or a
-  `bool`-backed or incomplete enumerated one (no `accessOf`): such a
+  `bool`-backed, bit-precise or incomplete enumerated one (no `accessOf`): such a
   selection has no step, outside the domain, where C17 6.5.2.3p3 defines
   it for a complete member type (an incomplete one is a model control:
   C17 6.7.2.1p3 allows no such member). An enumerated member with an
@@ -3971,11 +3971,16 @@ enumerated register output is refused (`asmOutType`). Since
 docs/design/ENUMS.md E5a a GCC `packed` enumeration of one byte,
 compatible with `unsigned char` (or `signed char`, with a negative
 constant), has that type's chunk too (`access_penum`, `access_cenum`):
-its read of an indeterminate byte picks as that character type's does
-(`LoadChar`, `c17-145`), and a byte it reads decodes as that type's
-(`0xff` is 255 or -1), but it is not a character type where a rule names
-those (7.16.1.1p2's `isCharPtr`, `PtrSub.charTy`; an access of another
-object through it is `c17-3`'s, as for any non-character lvalue). A volatile access gives
+an lvalue read of an indeterminate byte of a block that is not
+`register`-like picks as that character type's does (`LoadChar`,
+`c17-145`), while a member selected from an aggregate value decodes such
+a byte as `.undef`, as a character member does (`Mem.Decode`); a byte it
+reads decodes as that type's (`0xff` is 255 or -1). It is not a
+character type where a rule names those (7.16.1.1p2's `isCharPtr`,
+`PtrSub.charTy`). An access through it of an object of its compatible
+type is one 6.5p7 permits (6.7.2.2p4); one of another object that
+6.5p7 does not permit, such as a pointer object's byte, is `c17-3`'s,
+as for any non-character lvalue. A volatile access gives
 its compatible type's events, at that type's width (5.1.2.3p6, 6.7.3p8;
 `VolAbi.enum`, `vol_enum_abi`, `vol_wenum_abi`, `vol_shenum_abi`,
 `vol_enum_read_event`, `vol_enum_store_event`, `vol_enum_rmw_redex`).
@@ -10674,9 +10679,9 @@ or `u` for a callback):
   (6.9.1p12, as `ToAbiRet.missing`; `toAbiRet_missing_enum`).
 
 **Parameters** (docs/design/ENUMS.md, E2c). A parameter of a complete
-enumerated type not backed by `_Bool` and not bit-precise (one byte wide
-too since E5a: `bind_enum_p`, a packed `enum P` bound to 200 holds `c8`)
-is an object with
+enumerated type whose compatible kind is neither `_Bool` nor bit-precise
+(one byte wide too since E5a: `bind_enum_p`, a packed `enum P` bound to
+200 holds `c8`) is an object with
 its compatible integer type's chunk (`chunkOf`, *Enumerated types*,
 *Accesses*), so `BindParams.cons` allocates and initialises it on entry
 (6.9.1p10) with the argument converted as if by assignment to the
@@ -10836,7 +10841,7 @@ declaration of a function with an enumerated signature that the program
 never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The boundary
 relation takes an enumerated value as its compatible integer type's ABI
 value (`tyShape`, `abiScalar`, `C/AbiDomain.lean`); a definition with a
-parameter of enumerated type that no rule binds (atomic, one byte wide,
+parameter of enumerated type that no rule binds (atomic, `bool`-backed,
 bit-precise or incomplete) is not covered for a call in (`DefCovered`,
 `EnumParams`), and one whose enumerated parameters all have a chunk
 clears that condition (`DefCovered`'s others still apply).
@@ -16164,8 +16169,9 @@ over-approximation, and refuses more than the programs it is for:
   p->c` with a character member). Also a full expression with a member
   access to a union whose lvalue is not rooted (`p->i`, `a[k].u.i` for a
   pointer `a`), a dereference, a write, other than at its root, through
-  a union member or a dereference, and an access of character type or of
-  `_Bool` through a union member or a dereference (`((p->i = 2) != 0) +
+  a union member or a dereference, and an access of character type, of
+  `_Bool` or (since docs/design/ENUMS.md E5a) of a one-byte enumerated
+  type through a union member or a dereference (`((p->i = 2) != 0) +
   *q`, `p->i = (*q = 1)`, `*q = (p->i = 2)` with an `unsigned char *q`):
   `p` may point into storage with no declared layout, where `q` may be
   the address of a byte member of the union that the environment
@@ -19271,7 +19277,7 @@ refusal.
   compiled program meets it. *Less defined than C23 (7.21.2; `nullptr_t` is C23's): kept out by* `slice.type` (tests/lean/IntakeTests.lean, the `nullptr_t` guards; the parameter and result guards check the signature check's own message, by role).
 * Calls with enum parameters that have no access are outside the
   domain: a call into a definition with a parameter of an atomic
-  enumerated type, or of one with no chunk (one byte wide, bit-precise
+  enumerated type, or of one with no chunk (`bool`-backed, bit-precise
   or incomplete; `EnumParams`), by the units (`IntEnumCall` in
   `CallUBGuard`: one that could be valid, each enumerated type counted
   as its compatible integer type), has no step, where C defines it
@@ -19284,8 +19290,9 @@ refusal.
   since docs/design/ENUMS.md E3-ii, which E2c's binding covers), and
   refuses the rest (`bool`-backed, bit-precise, incomplete and atomic ones,
   and named enumerated parameters of variadic definitions), so no
-  compiled program meets it. Stage E5, which gives the remaining
-  enumerated types (no chunk, atomic) their rules, lifts this entry.
+  compiled program meets it. E5a gave one-byte enumerated types a
+  chunk; E5d (atomic ones, after atomics admission) narrows the entry
+  further; the `bool`-backed, bit-precise and incomplete ones stay in it.
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,
   rounding to nearest with no flags, as outside it (`Red.farith` and the

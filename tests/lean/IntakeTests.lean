@@ -6183,6 +6183,9 @@ chunk is one byte, and `Touch.Same` asks the size, not the type. A wider
 enumerated access does not. -/
 theorem e5a_onebyte_repr_unseq : True := by
   run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; union u { unsigned i; enum P c; }; void f(union u *g, enum P *q) { g->i = (*q = A); }") (some ["slice.union-unseq"])
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; union u { unsigned i; enum P c; }; void f(union u *g, enum P *q) { g->i = (*q += 1); }") (some ["slice.union-unseq"])
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; union u { unsigned i; enum P c; }; void f(union u *g, enum P *q) { g->i = ++*q; }") (some ["slice.union-unseq"])
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; union u { unsigned i; enum P c; }; int f(union u *g, enum P *q) { return ((g->i = 2) != 0) + *q; }") (some ["slice.union-unseq"])
   run_tac expectEqI (ids? "union u { unsigned i; unsigned char c; }; void f(union u *g, unsigned char *q) { g->i = (*q = 1); }") (some ["slice.union-unseq"])
   run_tac expectEqI (ids? "enum E { A }; union u { unsigned i; enum E c; }; void f(union u *g, enum E *q) { g->i = (*q = A); }") (some [])
   trivial

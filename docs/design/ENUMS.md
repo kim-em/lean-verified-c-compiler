@@ -265,10 +265,18 @@ type, in the semantics and the intake, is one of these:
 | Site | Checks | Packed enum |
 |---|---|---|
 | `Mem.LoadV.char`, `LoadChar` (pick, `regLike`) | chunk `.int 1 s` | counts, as the semantics does (`penum_read_picks`, `penum_reread`) |
-| `Mem.Decode` (`Chunk.isByte`: `.undef`, not `mixed`) | chunk size | counts |
-| `Touch.Same`'s byte clauses (`size = 1 ∧ repr`) | access size, `lvRepr` (syntax) | counts |
+| `Mem.Decode` (`Chunk.isByte`: `.undef`, not `mixed`) | chunk size | counts (a member of an aggregate value decodes an indeterminate byte as `.undef`) |
+| `Touch.Same`'s equal-size and byte clauses (`size = 1 ∧ repr`) | access size, `lvRepr` (syntax) | counts |
 | `UnionAdmit.divergeOk` | access size, `repr` | counts |
-| `Slice.wideChunk`, `varView`, `pun2` (`slice.pun-unseq`) | `chunkOf` | counts |
+| `Slice.wideChunk` | `chunkOf` size | false for a packed enum, as for a character type |
+| `Slice.varView` | `chunkOf` is an integer chunk | recognises the address of a packed enum variable |
+| `Slice.pun2` (`slice.pun-unseq`) | `!wideChunk` | can hold of a packed enum access, as of a character one |
+| `Chunk.wide`, `LoadV.other`, `LoadV.ofLoad` | chunk `.int 1 s` | not wide, takes the byte case |
+| `RedReadsPick`, `RevealPick`, `RedUB.picked` | the read's chunk | consume the byte chunk as a character read's |
+| `Slice.accessSize`, `sizeMayAlias`, `UnionAdmit.desig?` | access size | one, as a character access's |
+| `SharedBytes`, `touchKindAt` | access size (one byte) | as a character access's |
+| `promoChangesIn` | compatible kind | the integer promotion applies (`unsigned char` to `int`) |
+| `ArgvParams` | `char **` | does not count (5.1.2.2.1p1) |
 | `Slice.Expr.reprAccess` (`slice.union-unseq`) | was character types and `_Bool` | counts since E5a (`e5a_onebyte_repr_unseq`): it stands for `Touch.Same`'s byte clauses |
 | `Varargs.isCharPtr` (`VaArgOK`, 7.16.1.1p2) | character type | does not count (`penum_not_char`) |
 | `Value.charOrVoidPtr` (6.5.2.2p6's exception) | character type | does not count |
@@ -394,7 +402,10 @@ These pin both checks after the lowering has erased the distinction.
   `int` but whose type is not compatible with it (6.5.2.2p7). A
   `va_list` from foreign code is read through `VaEnvArea`, with no typed
   slot record, so `VaArgOK` is not consulted there: E5 documents that
-  inherited approximation or keeps that path refused.
+  inherited approximation or keeps that path refused. E5b admits these
+  for enumerated types other than one-byte ones: `va_arg(ap, P)` for a
+  packed `P` stays refused, as the argument arrives promoted to `int`
+  and neither exception of 7.16.1.1p2 applies.
 - `_Atomic enum E`: `atomicScalarOk` (layout), `chunkOf`'s atomic arm,
   the atomic operations' value rules, and the atomic parameter
   compatibility and entry guards, keeping the recorded atomic size and

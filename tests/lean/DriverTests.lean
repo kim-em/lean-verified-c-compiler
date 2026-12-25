@@ -3831,14 +3831,14 @@ def wfLinks? (srcs : List String) : Option (Bool × Bool) :=
 /-- **The member gate reads each unit's own enum table** (Codex round 2
 on docs/design/ENUMS.md E3-i, P3.4; C17 6.2.7p1): two units complete
 `struct S { enum E e; }` and declare or define `void f(struct S *)`. In
-`enumIdx0` `enum E` is index 0; in `enumIdx1` an unrelated packed
-(one-byte) enumeration is index 0 and `enum E` index 1. A lookup of the
-member's index in a shared or the other unit's table would find no
-entry, or the one-byte enumeration, and refuse; `CLinkCheck.enumUnitsOK`
+`enumIdx0` `enum E` is index 0; in `enumIdx1` an unrelated incomplete
+GNU forward declaration `enum P;` is index 0 and `enum E` index 1. A
+lookup of the member's index in a shared or the other unit's table would
+find no entry, or the incomplete enumeration, and refuse; `CLinkCheck.enumUnitsOK`
 walks each unit with its own table, so the link is made in both orders. -/
 def enumIdx0 : String := "enum E { A }; struct S { enum E e; }; void f(struct S *p) { p->e = A; }"
 def enumIdx1 : String :=
-  "enum __attribute__((packed)) P { Q }; enum E { A }; struct S { enum E e; }; void f(struct S *p); " ++
+  "enum P; enum E { A }; struct S { enum E e; }; void f(struct S *p); " ++
     "int main(void) { struct S s; f(&s); return s.e; }"
 theorem link_enum_member_own_table : True := by
   run_tac expectEq (wfLinks? [enumIdx0, enumIdx1]) (some (true, true))

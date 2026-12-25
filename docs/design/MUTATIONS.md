@@ -6140,7 +6140,7 @@ killed by the named test. The compiler's proofs were not run against the mutants
 | `ei-typed-compound` | Frontend/Typed | node': a compound assignment computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
 | `ei-typed-incdec` | Frontend/Typed | node': `++`/`--` computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
 | `ei-conv-vararg` | Frontend/Slice | checkConv: the default argument promotion of an enumerated value is in | IntakeTests `ei_enum_vararg_refused` | not measured |
-| `ei-member` | Frontend/Slice | memberEnumOk: every enumerated member is of the slice | IntakeTests `ei_member_onebyte_refused` | not measured |
+| `ei-member` | Frontend/Slice | memberEnumOk: every enumerated member is of the slice | IntakeTests `ei_member_boolenum_refused` | not measured |
 | `ei-global-wstr` | Frontend/Slice | checkGlobalEnumStr: a static enumerated array initialised from a wide string is in (c17-139) | IntakeTests `ei_static_enum_wstr_refused` | not measured |
 | `ei-ptrdiff-slice` | Frontend/Slice | checkExpr: a pointer subtraction of an enumerated type is in | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
 | `ei-ptrdiff-typed` | Frontend/Typed | node': a pointer subtraction of an enumerated type is typed | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
@@ -6254,7 +6254,9 @@ and `ei-kind-size`, which gave a one-byte type the chunk and the kind
 before E5, are retired with the size tests; `ea-chunk-enum`,
 `ea-chunk-bits`, `ea-chunk-sign`, `e3b-kind-gnuwide` and
 `e3b-kind-compat` are re-anchored to the new conditions, their changes
-the same. These mutants undo the admission at either site, or let the
+the same, and so are the four `m72-union-unseq-*` mutants whose hunks
+name `Expr.reprAccess` (it now takes the enum table); `ei-member`'s test
+is now `ei_member_boolenum_refused`. These mutants undo the admission at either site, or let the
 `bool`-backed type in.
 
 | Mutation | File | Change | Killed by | Also rejected by |
@@ -6263,6 +6265,7 @@ the same. These mutants undo the admission at either site, or let the
 | `e5a-chunk-bool` | C/Value | chunkOf: a `bool`-backed enumerated type has its compatible type's integer chunk | C/SemTestsEnumAccess `access_benum_none` | not measured |
 | `e5a-kind-onebyte` | Frontend/Slice | enumSliceKind?: a one-byte enumerated type has no slice kind | IntakeTests `e5a_onebyte_admitted` | not measured |
 | `e5a-kind-bool` | Frontend/Slice | enumSliceKind?: a `bool`-backed enumerated type has a slice kind | IntakeTests `e5a_boolenum_refused` | not measured |
+| `e5a-repr-enum` | Frontend/Slice | Expr.reprAccess: a one-byte enumerated access through a union member or a dereference is not a byte access (`slice.union-unseq`) | IntakeTests `e5a_onebyte_repr_unseq` | not measured |
 
 ## Enumerated types: parameters (ENUMS.md E2c)
 
