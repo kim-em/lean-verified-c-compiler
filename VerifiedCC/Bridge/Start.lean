@@ -161,7 +161,8 @@ theorem global_mem_symsOf {u : Nat} {g : IR.Cfg.Unit} {y : IR.Lc.Global} (hg : g
   simp only [unitSymSizes, List.mem_append, List.mem_map]
   exact .inl (.inl ⟨y, hy, rfl⟩)
 
-theorem startMem_inv (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m₀ f₀) :
+theorem startMem_inv (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound) (hm : StartMem gs FL m₀)
+    (hd : DataImage gs FL m₀ f₀) :
     MemInv (startTa gs FL) m₀ f₀ where
   alloc b := by
     rw [hm.next]
@@ -177,7 +178,7 @@ theorem startMem_inv (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage
     obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (hwf.symAddr s blk.size hS.size
       (by obtain ⟨hb', e⟩ := List.getElem?_eq_some_iff.1 hs; exact e ▸ List.getElem_mem hb'))
     obtain ⟨hpos, hlt, -⟩ := hwf.sym s blk.size a hS.size ha
-    exact ⟨a, by rw [startTa_eq hs, ha], hS.align a ha, hpos, hlt⟩
+    exact ⟨a, by rw [startTa_eq hs, ha], hS.align a ha, hpos, Nat.le_trans hlt hab⟩
   pos b blk hb := by
     obtain ⟨s, -, hS⟩ := symAt_of_block hm hb
     exact hS.pos
@@ -217,10 +218,10 @@ theorem startMem_inv (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage
     exact ⟨a, a, ⟨blk, a, hb, hta, Nat.zero_le _, rfl⟩, by simp [PtrTgt, Loc.toPtr, Nat.mod_eq_of_lt hlt], by simp⟩
 
 /-- **`Bridge.init`**: the startup memories are related. -/
-theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m₀ f₀)
+theorem init (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ Mem.addrBound) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m₀ f₀)
     (hstack : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     InitRel (genvOf gs) gs FL m₀ f₀ := by
-  have hI := startMem_inv hwf hm hd
+  have hI := startMem_inv hwf hab hm hd
   refine ⟨startTa gs FL, ⟨hI, ?_, ?_, ?_, hstack, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · -- sym
     intro s b hb

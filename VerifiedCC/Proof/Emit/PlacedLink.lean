@@ -1152,12 +1152,13 @@ theorem envAgree_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {ba
     refine ⟨h1, ?_, ?_, h5⟩
     · rintro ⟨hx1, hx2⟩
       have := hguard
-      exact h3 ⟨by show st.guardLo ≤ x; simp [ctxOf, Emit.layout] at hx1; omega, hx2⟩
+      exact h3 ⟨by show st.guardLo ≤ x; simp [ctxOf, Emit.layout, Bridge.FlatProfile.x86_64] at hx1; omega, hx2⟩
     · rintro ⟨sym, n, b, hm, hb, hx1, hx2⟩
       rcases hg.symsCovered sym n b hm hb x hx1 hx2 with h' | h' | h'
       · exact h2 h'
       · exact h4 h'
       · exact h3 h'
+  envSlot := rfl
   noLoader := rfl
 
 /-! ## Trampolines -/

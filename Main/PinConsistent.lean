@@ -45,7 +45,7 @@ well-formed layout is placed consistently: each block at its symbol's
 address in the layout. This is `Bridge.startMem_inv`'s placement part,
 and needs no data image. -/
 theorem _root_.VerifiedCC.Bridge.StartMem.consistent {gs : List IR.Cfg.Unit} {FL : Bridge.FlatLayout}
-    {m : C.Mem} (hwf : FL.WF gs) (hm : Bridge.StartMem gs FL m) :
+    {m : C.Mem} (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ C.Mem.addrBound) (hm : Bridge.StartMem gs FL m) :
     C.Mem.Consistent m (fun b => (Bridge.startTa gs FL b).getD 0) := by
   have addr : ∀ b blk, m.blocks b = some blk → ∃ s a, Bridge.symAt gs b = some s ∧
       Bridge.StartBlock gs FL s blk ∧ FL.symAddr s = some a ∧ Bridge.startTa gs FL b = some a := by
@@ -59,7 +59,7 @@ theorem _root_.VerifiedCC.Bridge.StartMem.consistent {gs : List IR.Cfg.Unit} {FL
   · obtain ⟨s, a, -, hS, ha, hta⟩ := addr b blk hb
     obtain ⟨hpos, hlt, -⟩ := hwf.sym s blk.size a hS.size ha
     simp only [hta, Option.getD_some]
-    refine C.Block.placed_of_le (hS.align a ha) hpos hlt fun a' h' => ?_
+    refine C.Block.placed_of_le (hS.align a ha) hpos (Nat.le_trans hlt hab) fun a' h' => ?_
     have := hS.revealed a' h'; rw [ha] at this; cases this; rfl
   · obtain ⟨s, a, hs, hS, ha, hta⟩ := addr b blk hb
     obtain ⟨s', a', hs', hS', ha', hta'⟩ := addr b' blk' hb'
@@ -73,7 +73,7 @@ theorem _root_.VerifiedCC.Bridge.StartMem.consistent {gs : List IR.Cfg.Unit} {FL
 /-- The same placement is below the address-space bound
 (`C.Mem.Bounded`): each block ends at or below `2 ^ 47`. -/
 theorem _root_.VerifiedCC.Bridge.StartMem.bounded {gs : List IR.Cfg.Unit} {FL : Bridge.FlatLayout}
-    {m : C.Mem} (hwf : FL.WF gs) (hm : Bridge.StartMem gs FL m) :
+    {m : C.Mem} (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ C.Mem.addrBound) (hm : Bridge.StartMem gs FL m) :
     C.Mem.Bounded m (fun b => (Bridge.startTa gs FL b).getD 0) := by
   intro b blk hb
   obtain ⟨s, hs, hS⟩ := Bridge.symAt_of_block hm hb
@@ -82,7 +82,7 @@ theorem _root_.VerifiedCC.Bridge.StartMem.bounded {gs : List IR.Cfg.Unit} {FL : 
   obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp (hwf.symAddr s blk.size hS.size hmem)
   obtain ⟨-, hlt, -⟩ := hwf.sym s blk.size a hS.size ha
   simp only [Bridge.startTa_eq hs, ha, Option.getD_some]
-  exact hlt
+  exact Nat.le_trans hlt hab
 
 /-- **The pinned startup memory has a consistent placement below the
 address-space bound** (`C.Mem.Bounded`), under `pin_consistent`'s
@@ -135,7 +135,8 @@ theorem pin_placed {units : List (Opts × Ast.Program)} {bases : List (List Nat)
   have hnext : m.next = (srcAt .x86_64_linux units foreign).statics.length := hi.1
   have hsm := startMem_of hlw hwf (funcSymsUnique_at hp hwf) hga hm hnext hrev
     (vols_correspond hp hb hbs hf hl hwf hld hos hm (volsCovered hwf)) (vols_cover hp hwf hm)
-  exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm), Bridge.StartMem.bounded hWF (startMem_pin hp hWF hsm)⟩
+  exact ⟨_, Bridge.StartMem.consistent hWF (Nat.le_refl _) (startMem_pin hp hWF hsm),
+    Bridge.StartMem.bounded hWF (Nat.le_refl _) (startMem_pin hp hWF hsm)⟩
 
 /-- **The pinned startup memory has a consistent placement** (issue
 #733). Under the premises of the main theorems for the compiler

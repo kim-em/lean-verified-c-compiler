@@ -266,23 +266,29 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
   va := trivial
 
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
-semantics refines the block semantics from related startup states, in
-an environment whose image area covers the layout's memory of the units
+semantics refines the block semantics from related startup states, for
+a layout whose profile's address bound is within the C memory's
+placement bound (`FlatProfile.addrBound ≤ C.Mem.addrBound`: the layout's
+addresses can be source blocks' addresses, `MemInv.placed`; x86-64's
+profile has the C bound itself, and S1 makes the C bound per target,
+docs/design/AARCH64.md, R6), in an environment whose image area covers the layout's memory of the units
 and symbols (`ImageAreaOK`: the environment allocates outside the loaded
 program), for units the bridge applies to (`ProgOk`), whose function
 symbols are distinct (`FuncSymsUnique`) and whose allocations are fresh
 (`FreshAllocs'`). -/
 def Correct (gs : List Cfg.Unit) (E : EnvSpec) : Prop :=
-  ∀ (FL : FlatLayout) (m₀ : Mem) (f₀ : FMem), FL.WF gs → InitRel (genvOf gs) gs FL m₀ f₀ →
+  ∀ (FL : FlatLayout) (m₀ : Mem) (f₀ : FMem), FL.WF gs → FL.prof.addrBound ≤ Mem.addrBound →
+    InitRel (genvOf gs) gs FL m₀ f₀ →
     ImageAreaOK gs E FL → ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
     Refines (flatLTS gs FL) (flatInit FL f₀) (Cfg.lts gs E) (.wait [] m₀, [])
 
 /-- `Bridge.correct` from the step obligation. -/
 theorem correct_of_stepSim
-    (hstep : ∀ FL m₀, FL.WF gs → ImageAreaOK gs E FL → ProgOk gs → FuncSymsUnique gs → FreshAllocs' gs E m₀ →
+    (hstep : ∀ FL m₀, FL.WF gs → FL.prof.addrBound ≤ Mem.addrBound → ImageAreaOK gs E FL → ProgOk gs →
+      FuncSymsUnique gs → FreshAllocs' gs E m₀ →
       StepSim gs E FL m₀) :
     Correct gs E := by
-  intro FL m₀ f₀ hwf ⟨ta, hinit⟩ hA hok hnames hfresh
-  exact refines_of_inv hok.static.noStuck (hstep FL m₀ hwf hA hok hnames hfresh) (init_inv hwf hinit)
+  intro FL m₀ f₀ hwf hab ⟨ta, hinit⟩ hA hok hnames hfresh
+  exact refines_of_inv hok.static.noStuck (hstep FL m₀ hwf hab hA hok hnames hfresh) (init_inv hwf hinit)
 
 end VerifiedCC.Bridge

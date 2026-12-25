@@ -132,9 +132,10 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   sym : ∀ s b, genv s = some b → (m₀.blocks b).isSome ∧ ta b = FL.symAddr s
   /-- Every block is a symbol's. -/
   onlySyms : ∀ b, (m₀.blocks b).isSome → ∃ s, genv s = some b
-  /-- The stack, and the 16 bytes below it, are free of blocks; the stack
-  is mapped (the 16 bytes below it are the loader's unmapped guard). -/
-  stack : Clear ta m₀ (FL.stackLo - 16) FL.top
+  /-- The stack, and the profile's exclusion below it, are free of
+  blocks; the stack is mapped (the exclusion lies in the loader's
+  unmapped guard). -/
+  stack : Clear ta m₀ (FL.stackLo - FL.prof.excl) FL.top
   stackMapped : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome
   /-- The units' blocks are in the memory the units own. -/
   unitOwned : ∀ b blk a, m₀.blocks b = some blk → blk.owner = .unit → ta b = some a →

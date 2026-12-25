@@ -938,7 +938,7 @@ theorem symsOf_func {gs : List Cfg.Unit} {u : Nat} {g : Cfg.Unit} (hg : gs[u]? =
 
 /-- A byte the units own outside the stack is in a symbol's extent. -/
 theorem inSym_of_owned {gs : List Cfg.Unit} {FL : Bridge.FlatLayout} {x : Nat} (h : Cfg.Owned gs FL x)
-    (hs : ¬ (FL.stackLo - 16 ≤ x ∧ x < FL.stackLo)) : Bridge.InSym gs FL x := by
+    (hs : ¬ (FL.stackLo - FL.prof.excl ≤ x ∧ x < FL.stackLo)) : Bridge.InSym gs FL x := by
   rcases h with h | ⟨u, g, y, a, hg, hy, -, ha, h1, h2⟩ | ⟨u, f, hf, ha⟩
   · exact absurd h hs
   · exact ⟨_, _, a, symsOf_global hg hy, ha, h1, h2⟩
