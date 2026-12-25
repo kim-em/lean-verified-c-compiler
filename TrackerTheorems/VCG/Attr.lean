@@ -27,7 +27,12 @@ import Lean
   the target's widths.
 -/
 
-/-- Value lemmas of `c_val`, tried first. -/
+/-- Expression rules of `c_val`: the value of a whole expression shape
+(a macro's expansion, say) in one step, tried before every `@[c_val]`
+lemma (which would take the expression apart). -/
+register_label_attr c_expr
+
+/-- Value lemmas of `c_val`, tried after the `@[c_expr]` rules. -/
 register_label_attr c_val
 
 /-- Value lemmas of `c_val`, tried after every `@[c_val]` one. -/

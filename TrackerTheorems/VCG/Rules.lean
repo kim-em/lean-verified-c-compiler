@@ -220,6 +220,25 @@ theorem vcg_loop {α : Type} (I : α → Act → Mem → Prop) (μ : α → Nat)
     intro A M hI
     exact h a A M hI fun a' A' M' hI' hlt => ih (μ a') (hn ▸ hlt) a' rfl A' M' hI'
 
+/-- **A `return` to the specification's continuation**: the frame
+freed, the continuation `hk` of a function `fn₀` returning `R`, the value
+`v` returned `R`. -/
+theorem vcg_retSpec {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {fn₀ : FunctionDecl} {v R : Int}
+    (hF : Fr L m₀ A S M) (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), a'.fn = fn₀ → Keeps m₀ (m₂.freeAll k.scopes) →
+      MemOK (m₂.freeAll k.scopes) → Exec L E log Q (.ret (.int R) k a' stk m₂))
+    (hfn : A.fn = fn₀) (hv : v = R) : Exec L E log Q (.ret (.int v) k A stk M) :=
+  hv ▸ hk k M A hfn (hF.ret hsc).1 (hF.ret hsc).2
+
 end
+
+/-- `c_ret hk`: a `return` goal by `vcg_retSpec` with the specification's
+continuation `hk`; the goal left is the value's equation. -/
+macro "c_ret " hk:term : tactic => `(tactic| (
+  refine vcg_retSpec ‹Fr _ _ _ _ _› (by simp [Cont.scopes, scopes]) $hk ?_ ?_
+  · first
+    | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
+    | (simp only [bindFrom_fn, ‹SameFn _ _›.fn]; done)
+    | (rw [‹SameFn _ _›.fn]; simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)))
 
 end VerifiedCC.Logic.VCG
