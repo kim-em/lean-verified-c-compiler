@@ -23,7 +23,8 @@ assumption, as it does `hIK` and the continuation's `hI`): `Fr.notK`.
   exits); `reach_vcg_loop` and, for passes with events,
   `reach_vcg_loopT`.
 * The tags: `Reach` is a continuation (`@[c_cont]`), the rules are
-  `@[c_stmt]`, the loop heads `@[c_enter_rule]`, the cut `@[c_loop_rule]`.
+  `@[c_stmt]`, the loop heads `@[c_enter_rule]`, the cut `@[c_loop_rule]`;
+  `c_reach_inv`, a `c_side_ext` rule, closes the rules' `hI` premises.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -172,6 +173,31 @@ theorem reach_vcg_endNil (hIK : IKeep I K) (hI : I (.stmt .null (.endBlock [] k)
     Reach (openLTS L E) I W Q (.stmt .null (.endBlock [] k) A stk M, log) :=
   reach_nullEnd hIK hI (by simpa [Mem.freeAll] using h)
 end
+
+open Lean Meta Elab Tactic in
+/-- `c_reach_inv`: close a goal `I c`, `I` a local (the invariant premise
+`hI` of a Reach rule), by a hypothesis `I c'` with `c'` defeq to `c` at
+default transparency: `c_side`'s reducible `assumption` does not unfold a
+statement's name (`gcdB.L25 p`) to its body. Only hypotheses headed by the
+same local are tried, so the check stays small. -/
+elab "c_reach_inv" : tactic => withMainContext do
+  let g ← getMainGoal
+  let t ← instantiateMVars (← g.getType)
+  let f := t.getAppFn
+  unless f.isFVar do throwError "c_reach_inv: not an invariant goal"
+  for d in ← getLCtx do
+    if d.isImplementationDetail then continue
+    let ty ← instantiateMVars d.type
+    if ty.getAppFn == f && ty.getAppNumArgs == t.getAppNumArgs then
+      let st ← saveState
+      if ← isDefEq ty t then
+        g.assign d.toExpr
+        replaceMainGoal []
+        return
+      st.restore
+  throwError "c_reach_inv: no hypothesis"
+
+macro_rules | `(tactic| c_side_ext) => `(tactic| c_reach_inv)
 
 attribute [c_cont] TrackerTheorems.Run.Reach
 

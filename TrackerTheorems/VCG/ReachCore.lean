@@ -10,15 +10,17 @@ import TrackerTheorems.VCG.Reach
 The rules of `VerifiedCCLogic` prove `Exec`: every step on the way
 exists, is silent, and each of its successors is covered, but `Exec`
 carries no supplied invariant of those intermediate states; a derivation
-of `Reach` under a state invariant `I` must show `I` at each of them. The rules' own proofs follow one pattern:
-a predicate of the states on the way (`AS`, `IS`, `CS`, ..., with the
-memory each has), and every step from one of them that is not an end
-silent and to another state of the predicate with a smaller measure
-(the step that enters an end included: ends are states of the
-predicate too). `reach_cutK` is that pattern for
-`Reach`: when every state of the predicate and every end has a memory
-that keeps the protected blocks `K` of the first state's (`Kept`), `I`
-holds at each of them (`IKeep`), and the continuation gets `I` at the end.
+of `Reach` under a state invariant `I` must show `I` at each of them.
+The expression engines' proofs follow one pattern (one-step rules such as
+`reach_nullSeq` use `Only.reachSame` instead): a predicate `P` of the
+states on the way (`AS`, `IS`, `CS`, ..., with the memory each has); each
+state of `P` not an end has a silent step, and every step from it is
+silent and goes to another state of `P` with a smaller measure (the step
+that enters an end included: the ends are the states of `P ∧ R`).
+`reach_cutK` is that pattern for `Reach`: when every state of `P` has a
+memory that keeps the protected blocks `K` of the memory of a reference
+state `s₀` where `I` holds (`Kept`), `I` holds at each of them (`IKeep`),
+and the continuation gets `I` at the end.
 
 * `reach_cutK`, from the states of a predicate; `reach_stepsK`, from one
   state.
@@ -66,8 +68,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 def KeptAt (K : BlockId → Prop) (m₀ : Mem) (s : State) : Prop := ∃ m, memOf s = some m ∧ Kept K m₀ m
 
 /-- **A silent segment under `I`**: each state of `P` is at its end
-(`R`), or every step from it is silent and goes to a state of `P` with a
-smaller measure `μ`; the states of `P` have memories that keep `K` of
+(`R`), or has a silent step (`hex`) and every step from it is silent and
+goes to a state of `P` with a smaller measure `μ` (`hstep`); the states of `P` have memories that keep `K` of
 `m₀`, the memory of a state `s₀` where `I` holds. Then from each state of
 `P` every execution reaches an end, through states meeting `I`, and the
 continuation `hk` gets `I` there. -/
