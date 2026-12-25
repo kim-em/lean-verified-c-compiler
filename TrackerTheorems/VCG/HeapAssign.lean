@@ -8,7 +8,8 @@ import TrackerTheorems.VCG.ReachPtrCompound
 /-!
 # Assignments whose right operand reads through heap pointers
 
-`x = e;` for a local `x` whose slot holds an integer or a pointer, and
+`x = e;` for a local `x` whose slot is laid out for an integer or a
+pointer (its old contents may be uninitialized), and
 `e` an expression of the fragment (`HFrag`) reading through the pointer
 cells `E` (`tcnode_this = tcnode_parent->next;`,
 `save = stats->numorbits;`). The right operand runs in the real memory,
@@ -16,19 +17,22 @@ its tree related (`RRel`) to a partly evaluated tree of the view
 (`hview`), as `reach_heap_pure` runs a whole expression; here it runs as
 an operand of the assignment's node.
 
-* `RRel.inert`: every redex of a related tree is `Inert` in a real
-  memory of the run (`HInv`): the facts `hstep` proves of a step, one
-  position at a time.
+* `RRel.inert`: the redex at the root of a related tree is `Inert` in a
+  real memory of the run (`HInv`), the facts `hstep` proves of a step;
+  `RRel.inert_at` and `RRel.inert_ret` give the same at every position.
 * `RRel.step`, `RRel.exists_red`: a step of a position of a related tree,
   and that one exists.
 * `AsgH`, `ASH`: the assignment's premises, and the forms of its
   evaluation. The value stored is the real one, related to the view's
-  (`VRel`): the same integer, or a pointer the view has as its cell's
-  literal.
-* `exec_assignH`, `reach_assignH`: the evaluation; `reach_vcg_assignHInt`,
-  `reach_vcg_assignHPtr`: the statement for a local's slot, the frame
-  carried. After a pointer assignment the slot holds the real pointer,
-  which the next rules read through as a new cell (`HCell.ofSlot`).
+  (`VRel`): the same integer, the same pointer, or a cell's pointer
+  where the view has that cell's literal.
+* `step_ASH`, `step_ASH_exists`: a step of the evaluation, and that one
+  exists; `reach_assignH`, `reach_assignHStmt`: the evaluation.
+  `reach_vcg_assignHInt`, `reach_vcg_assignHPtr`: the statement for a
+  local's slot, the frame carried. After a pointer assignment the slot
+  holds the real pointer `q`, related to the view's (`LeafRel E q pv`),
+  and the frame has the updated slot.
+* `reach_vcg_retTo`: `return e;` for an integer `e` (only).
 -/
 
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
@@ -143,7 +147,8 @@ theorem RRel.inert_ret (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} 
   exact hrel.inert_at hE hI hpe hp'
 
 /-- **A step of a position of a related tree**: the view's twin steps
-to a lighter tree, still related; the real memory steps by `MStep`. -/
+to a lighter tree, still related; the real memory after the step is
+again one of the run (`HInv`). -/
 theorem RRel.step (hE : HCells m₀ E) (hI : HInv m₀ E m) {e : Ast.Expr} {r rv : RExpr}
     (hrel : RRel E r rv) (hpe : PE ⟨L, a⟩ (hview m₀ E) e rv) {r₀ x r' : RExpr} (hp : Plug r r₀ x r')
     {m' : Mem} (hr : Red ⟨L, a⟩ r₀ m x m') :
@@ -737,8 +742,9 @@ theorem reach_vcg_assignHPtr (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : Strin
   exact h m₀' M₁ q hF' hm hn hI₁ hq (hF'.storePtr hl hlay q) hI'
 
 /-- **`return e;`** with `e` of the fragment reading through the heap
-pointer cells `E` (bestcell's `return (int)workperm[v1];`): the function
-returns the view's value of `e`, from a real memory of the run. -/
+pointer cells `E` (bestcell's `return (int)workperm[v1];`), for an
+integer `e` only (a pointer-valued `e` has no rule here): the function
+returns the view's integer value of `e`, from a real memory of the run. -/
 theorem reach_vcg_retTo (hIK : IKeep I K) (hF : Fr L m₀ A S M) {e : Ast.Expr} {E : List HCell}
     (hE : HCells M E) (hf : HFrag e) {x : Int} (hv : pureVal ⟨L, A⟩ (hview M E) e = some x)
     (hI : I (.stmt (.ret (some e)) k A stk M, log))
