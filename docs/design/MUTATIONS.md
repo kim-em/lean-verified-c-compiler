@@ -9342,7 +9342,8 @@ bit-field designator) and their helpers (`bfLvalue`, `bfMemberOk`).
 Each mutation is killed by its named test in
 tests/lean/BfTypedTests.lean, which imports no proof. Registered and
 run on the PR. The `bf3-flag-*` mutations admit a bit-field at
-`bf := false`; the `-lt` ones move a bound by one. The threading of the
+`bf := false`; `bf3-pin` unpins `check`; the `-lt` ones move a bound
+by one. The threading of the
 flag changed the text of 37 earlier Typed mutations (`typed1-*`,
 `typed-vol-*`, `vla-typed-bound-expr-obj`, `m4*`, `agg-b-typed-*`,
 `ei-*`, `a52-*`); their hunks carry the new argument, with the same
@@ -9379,3 +9380,7 @@ change, and a hunk that now occurs in both the `bf := false` and the
 | `bf3-m-end-lt` | Frontend/Typed | bfMemberOk: a bit-field ending at its structure's last byte is refused | BfTypedTests `bf_member_layout` | not measured |
 | `bf3-m-offset` | Frontend/Typed | bfMemberOk: a bit-field at an offset of 2 ^ 62 or more is typed | BfTypedTests `bf_member_layout` | not measured |
 | `bf3-m-layout` | Frontend/Typed | bfMemberOk: a member with no bit-field layout passes | BfTypedTests `bf_member_types` | not measured |
+| `bf3-flag-load-vla` | Frontend/Typed | the lvalue conversion of a bit-field is typed at bf := false, vla := true | BfTypedTests `bf_load_typed` | not measured |
+| `bf3-flag-store-vla` | Frontend/Typed | the assignment of a bit-field is typed at bf := false, vla := true | BfTypedTests `bf_store_typed` | not measured |
+| `bf3-flag-incdec` | Frontend/Typed | the increment or decrement of a bit-field is typed at bf := false | BfTypedTests `bf_rmw_typed` | not measured |
+| `bf3-pin` | Frontend/Typed | check: bf := true | BfTypedTests `bf_check_pinned` | not measured |

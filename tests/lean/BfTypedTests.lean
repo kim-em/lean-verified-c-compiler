@@ -17,7 +17,9 @@ to a bit-field it types at `bf := true`, and the ones it refuses there.
 * **Refused there**: a volatile bit-field or a bit-field of a volatile
   object, a bit-field of an enumerated, `_Bool` or 128-bit type, a
   member of a structure value (a call's, an assignment's, a
-  conditional's), a compound assignment computed in a floating type.
+  conditional's), the address of a bit-field, a compound assignment
+  computed in a floating type, and a compound assignment or `++`/`--`
+  of a field whose value has GCC's type of its width (`long c:40`).
 * **At `bf := false`** every one of these is refused, as before BF-3.
 
 The source-level tests check the whole unit (`Typed.checkAt true p vla
@@ -44,9 +46,12 @@ def parse (src : String) : Except String Ast.Program :=
   let (p, ds) := Elab.elaborate opts sys tu
   if ds.any (·.severity == .error) then .error s!"elaborate: {(ds.map (·.render)).toList}" else .ok p
 
-/-- Whether the unit is typed (floats, volatile lvalues and atomics
-admitted) at `bf := true` and at `bf := false`, at `vla := false` and
-`vla := true`; the frontend's error otherwise. -/
+/-- Whether the unit is typed by `Typed.checkAt true p vla true true bf`
+(floats admitted; `vol` and `atom` passed as `true`, which `Typed.func`
+replaces by `false` at `vla := true`) at `bf := true` and at
+`bf := false`, at `vla := false` and `vla := true`, in the order
+`(false, true) (true, true) (false, false) (true, false)` of
+`(vla, bf)`; the frontend's error otherwise. -/
 def onlyBf (src : String) : String :=
   match parse src with
   | .ok p =>
@@ -59,8 +64,9 @@ def S : String :=
 
 /-! ### Source-level -/
 
-/-- The loads, of every width and signedness, of a named object, through
-a pointer, of a member, of an array element, of a union. -/
+/-- The loads, of selected widths of both signednesses (up to the 64-bit
+boundary), of a named object, through a pointer, of a member, of an
+array element (also indexed by a bit-field), of a union. -/
 theorem bf_load_typed : True := by
   run_tac do
     for b in ["int f(void) { return s.a; }", "unsigned f(void) { return s.b; }",
@@ -68,6 +74,7 @@ theorem bf_load_typed : True := by
         "unsigned long long f(void) { return s.w; }", "int f(struct S *p) { return p->a; }",
         "struct T { struct S s; } t; int f(void) { return t.s.a; }",
         "struct S arr[3]; int f(void) { return arr[1].a; }",
+        "struct S arr[2]; int f(void) { return arr[s.a].b; }",
         "union U { int a:3; unsigned b:7; } u; int f(void) { return u.a; }",
         "int f(void) { return s.a / 2; }", "double f(void) { return s.a; }"] do
       expectEq (b, onlyBf (S ++ b)) (b, "true true false false")
@@ -91,7 +98,13 @@ theorem bf_rmw_typed : True := by
       expectEq (b, onlyBf (S ++ b)) (b, "true true false false")
   trivial
 
-/-- The refusals at `bf := true`. -/
+/-- End-to-end refusals at `bf := true`. Several of these verdicts are
+also forced by checks other than the bit-field ones (`usedDeclsOk` for
+the external `g` with a structure result, the structure assignment and
+conditional of a structure holding a bit-field, the slice view of the
+128-bit load), so the named tests of the bit-field checks' mutations
+are the raw-node ones below (`bf_lvalue_shape`, `bf_member_layout`,
+`bf_member_types`). -/
 theorem bf_refused : True := by
   run_tac do
     for s in ["struct S { int a:3; }; volatile struct S s; int f(void) { return s.a; }",
@@ -106,6 +119,37 @@ theorem bf_refused : True := by
         "struct S { int a:3; } s; int f(void) { return (0 ? s : s).a; }",
         "struct S { int a:3; } s; int f(void) { return s.a += 1.5; }"] do
       expectEq (s, onlyBf s) (s, "false false false false")
+  trivial
+
+/-- A compound assignment or `++`/`--` of a bit-field whose value has
+GCC's type of its width (`IntKind.bits`: a field wider than `int` and
+narrower than its declared type, the frontend's `bitFieldKind`) is
+refused at `bf := true`: its computation type has no slice view, as
+every arithmetic on such a value has none. Its load and its assignment
+are typed; a field as wide as `int` or as its declared type is
+read-modify-written in that type. -/
+theorem bf_bits_rmw_refused : True := by
+  run_tac do
+    for (d, t, rmw) in [("long c:40", "long", false), ("unsigned long c:33", "unsigned long", false),
+        ("long c:63", "long", false), ("long c:64", "long", true), ("unsigned c:32", "unsigned", true),
+        ("int c:32", "int", true), ("unsigned long c:32", "unsigned long", true)] do
+      let u := s!"struct S \{ {d}; } s; "
+      let r := if rmw then "true true false false" else "false false false false"
+      expectEq (d, onlyBf (u ++ s!"{t} f(void) \{ return s.c; }"), onlyBf (u ++ s!"void f(void) \{ s.c = 1; }"))
+        (d, "true true false false", "true true false false")
+      expectEq (d, onlyBf (u ++ s!"{t} f(void) \{ return s.c += 1; }"), onlyBf (u ++ s!"{t} f(void) \{ return ++s.c; }"),
+          onlyBf (u ++ s!"{t} f(void) \{ return s.c--; }"))
+        (d, r, r, r)
+  trivial
+
+/-- `Typed.check` pins `bf := false`: a unit typed at `bf := true` is
+not typed by it. -/
+theorem bf_check_pinned : True := by
+  run_tac do
+    let b := "int f(void) { return s.a; }"
+    match parse (S ++ b) with
+    | .ok p => expectEq (Typed.checkAt true p false true false true, Typed.check p) (true, false)
+    | .error e => throwError e
   trivial
 
 /-! ### Raw nodes of the unit `ctxSrc` -/
@@ -171,6 +215,17 @@ theorem bf_lvalue_shape : True := by
       [false, false, false, false, false, false, false]
   trivial
 
+/-- A bit-field has no address (C17 6.5.3.2p1): `lvalue` refuses a
+bit-field designator, and so `&` of one, at `bf := true`, at both `vla`. -/
+theorem bf_no_address : True := by
+  run_tac do
+    let e := bfE sE cS 0 iInt
+    let pTy : QualType := .mk (.pointer iInt) {} none
+    expectEq [Typed.lvalue X e true false true true true, Typed.lvalue X e true true false false true,
+      Typed.node' X pTy (.addrOf e) true false true true true, Typed.node' X pTy (.addrOf e) true true false false true]
+      [false, false, false, false]
+  trivial
+
 /-- The layouts: a bit-field of the node's type, of positive width at
 most its type's, of its type's signedness, covering at most 8 bytes,
 within the structure, at an offset below `2 ^ 62`. -/
@@ -200,7 +255,8 @@ theorem bf_member_layout : True := by
   trivial
 
 /-- The types: an integer type, not `_Bool` nor a 128-bit type; a
-member with no bit-field layout; an incomplete structure. -/
+member with no bit-field layout; an enumerated member; an incomplete
+structure. -/
 theorem bf_member_types : True := by
   run_tac do
     let bTy : QualType := .mk (.int .bool) {} none
@@ -208,8 +264,9 @@ theorem bf_member_types : True := by
     expectEq [Typed.bfMemberOk (withM 1 fun m => { m with type := bTy, bitField := m.bitField.map fun b => { b with width := 1 } }) cS 1 bTy,
       Typed.bfMemberOk (withM 1 fun m => { m with type := wTy }) cS 1 wTy,
       Typed.bfMemberOk (withM 0 fun m => { m with bitField := none }) cS 0 iInt,
+      Typed.bfMemberOk (withM 0 fun m => { m with type := .mk (.enum 0) {} none }) cS 0 (.mk (.enum 0) {} none),
       Typed.bfMemberOk { X with P := { P0 with composites := P0.composites.modify cS fun d => { d with complete := false } } } cS 0 iInt]
-      [false, false, false, false]
+      [false, false, false, false, false]
   trivial
 
 end VerifiedCC.BfTypedTests

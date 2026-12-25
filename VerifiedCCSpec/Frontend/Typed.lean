@@ -58,8 +58,11 @@ refuses until that PR's fourth part:
   another pointer type has the node but not the type;
 * an lvalue conversion, `&`, an assignment or an increment is applied to
   a designator (see `lvalue`), and at `bf := true` an lvalue conversion,
-  an assignment, a compound assignment or an increment also to a
-  bit-field designator (`bfLvalue`; `check` pins `bf := false`); a call
+  an assignment, a compound assignment, a `++` or a `--` also to a
+  bit-field designator (`bfLvalue`; `check` pins `bf := false`), subject
+  to the node's other checks (a compound assignment or `++`/`--` computes
+  in a type of the slice, so not in GCC's type of a field's width,
+  `IntKind.bits`, nor in a floating type); a call
   is to a named function or through a pointer to a function (fn-ptr F3a);
 * an expression used for its value has a value (a slice type, with the
   floats slice a floating type, or the structure value of `retMem`; not
@@ -381,8 +384,9 @@ def memberOk (X : Ctx) (c i : Nat) : Bool :=
 designated at type `ty` (bit-fields PR BF-3, `bf := true`; the C rules
 `C.Red.bfLoad`, `bfAssign`, `bfCompound`, `bfIncDec`): a member with a
 `BitFieldLayout` whose declared type is an integer type of the slice
-(`Slice.intKindOk`; not `_Bool`, not enumerated, not 128-bit) and is
-the designator's (`ty`), of positive width at most the type's, signed
+(`Slice.intKindOk`; not `_Bool`, not enumerated, not 128-bit) whose
+integer kind is the designator's (`ty.ty`; qualifiers are not
+compared), of positive width at most the type's, signed
 as the type is (the frontend's layout for an integer type: a plain
 `int` bit-field is signed, docs/C-SEMANTICS.md, *Bit-fields*), whose
 bytes (`C.bfCoverOff`, `C.bfCoverLen`) are at most eight and lie within
@@ -801,13 +805,15 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- (`C.VolRMW`) is a completeness limit of the first flip of `vol`.
   | .compoundAssign op k l r ct c₁ c₂ _, fl, vl, vo, atom, false => arithOk k ((match vo with | false => QualType.slice? X.P.enums ct | true => Slice.QualType.sliceV? X.P.enums ct)) && lvalue X l fl vl vo atom false && isIntTy X.P.enums l vo &&
       -- The computation type is an integer type, not an enumerated one
-      -- (it is a promoted type, C17 6.3.1.8; `C.NodeInSlice`, `Red.incDec`).
+      -- (a requirement of the slice and of the C rules, `C.NodeInSlice`,
+      -- `Red.incDec`; C17 6.3.1.8 gives the computation type).
       !(ct.ty matches .enum _) &&
       expr X r fl vl vo atom false && rightOkC X.P.enums op r ct vo && qIsIntTy X.P.enums ct vo && (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == tyOf X.P.enums l vo &&
       (compoundConv c₁ c₂ && !qIsBool X.P.enums l.ty vo) && !l.ty.quals.volatile
   | .compoundAssign op k l r ct c₁ c₂ _, fl, vl, vo, atom, true => arithOk k ((match vo with | false => QualType.slice? X.P.enums ct | true => Slice.QualType.sliceV? X.P.enums ct)) && (lvalue X l fl vl vo atom true || bfLvalue X l fl vl vo atom) && isIntTy X.P.enums l vo &&
       -- The computation type is an integer type, not an enumerated one
-      -- (it is a promoted type, C17 6.3.1.8; `C.NodeInSlice`, `Red.incDec`).
+      -- (a requirement of the slice and of the C rules, `C.NodeInSlice`,
+      -- `Red.incDec`; C17 6.3.1.8 gives the computation type).
       !(ct.ty matches .enum _) &&
       expr X r fl vl vo atom true && rightOkC X.P.enums op r ct vo && qIsIntTy X.P.enums ct vo && (match vo with | false => QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty) == tyOf X.P.enums l vo &&
       (compoundConv c₁ c₂ && !qIsBool X.P.enums l.ty vo) && !l.ty.quals.volatile
@@ -1542,8 +1548,9 @@ and an `_Atomic` subobject is initialised at its non-atomic type
 (`atomView`); `check` pins `atom := false` until A6. With `bf`
 (bit-fields PR BF-3), a non-volatile bit-field of an integer type of
 the slice (`bfMemberOk`) of a designated structure or union
-(`bfLvalue`) is loaded, assigned, compound-assigned, incremented and
-decremented (`node'`); `check` pins `bf := false` until BF-5. -/
+(`bfLvalue`) may be the designator of a load, an assignment, a compound
+assignment, a `++` or a `--`, subject to that node's other checks in
+`node'`; `check` pins `bf := false` until BF-5. -/
 def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := false) (atom : Bool := false) (bf : Bool := false) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
