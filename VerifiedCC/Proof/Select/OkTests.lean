@@ -297,10 +297,11 @@ theorem ptrDiff_select_floor :
 
 Until PR A4 selection refuses each atomic operation (`scaleOkB`). Since
 PR A5-1c-ii the bridge's premise (`StaticInst`) refuses the atomic
-accesses too, until A5-1c-iii: an atomic access of a volatile byte is
-the event of `AtomVolInstrStep`, which the flat semantics does not yet
-make. It accepts the fence, and a plain load of the same object, which
-both accept. A5-1c-iii flips `atomic_static_refused` back to accepted. -/
+accesses too, until A5-1c-iii: a successful atomic access that hits a
+volatile bit makes an event (`AtomVolInstrStep`) that the flat semantics
+cannot yet match. The bridge accepts the fence; both checks accept a
+plain load of the same object. A5-1c-iii flips `atomic_static_refused`
+back to accepted. -/
 
 def aloadOnly : Cfg.Func := fn1 [.op (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .char)] ret7
 def astoreOnly : Cfg.Func := fn1 [.op (.astore (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst)] ret7

@@ -340,7 +340,7 @@ theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {o
   exact Proof.Opt.pre_middleAt _ (pre_middle_of hp hU)
 
 /-- A function of a unit with `ShapeExtra` has no dynamic allocation
-form of milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and
+form of milestone 9 and no atomic access (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and
 `instExtra` and `termExtra` refuse the allocations and a nonempty
 `first`, and `instExtra` the atomic accesses (`scaleOkB`, until
 docs/design/ATOMICS.md's A4), which `StaticInst` refuses until A5-1c-iii. -/
@@ -355,8 +355,8 @@ theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Brid
   · have hx := h.terms (l, blk) hb
     cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]
 
-/-- Units with `ShapeExtra` have no dynamic allocation form
-(`static_of_funcExtra`). -/
+/-- Units with `ShapeExtra` have no dynamic allocation form and no
+atomic access (`static_of_funcExtra`). -/
 theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Select.ShapeExtra g) :
     Bridge.StaticProg gs := by
   intro u fn hf
@@ -439,7 +439,8 @@ theorem vaFix_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Un
   exact vaFix_of_lower hlow fn₀ hfn₀
 
 /-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, no
-dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim),
+dynamic allocation form and no atomic access (`Bridge.StaticProg`,
+milestone 9's and docs/design/ATOMICS.md's interim),
 and the variadic functions' offsets their parameters'
 (`Bridge.ProgOk.vaFix`). -/
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
@@ -462,7 +463,7 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
 
 /-- **`prog_ok`**: the units of a pipeline after the passes are
 `Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`; call and return typing and slot
-sizes the pipeline's `progExtra`; no dynamic allocation form, `ProgOk.static`, its
+sizes the pipeline's `progExtra`; no dynamic allocation form and no atomic access, `ProgOk.static`, its
 `ShapeExtra`, `staticProg_of_shapeExtra`; the variadic functions'
 offsets their parameters', `ProgOk.vaFix`, `vaFix_of_pipeline`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}

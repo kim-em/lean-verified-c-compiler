@@ -581,13 +581,15 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
     exact ⟨fun hm => ⟨by simp [contWrites], hm⟩, framesRes_recordEv _ h⟩
   case envIdle | envStep => exact h
 
-/-- A volatile access sets at most its destination. -/
+/-- An atomic access that hits a volatile bit (`AtomVolInstrStep`) sets
+at most its destination. -/
 theorem atomVolInstrStep_temps {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : C.Mem} {ev : C.Event}
     (h : AtomVolInstrStep X ρ i m ev ρ' m') {hi : Nat} (hd : ∀ x, Instr.dst i = some x → hi ≤ x) : AgreeBelow hi ρ ρ' := by
   cases h <;> first
     | exact AgreeBelow.refl _
     | exact AgreeBelow.set _ (hd _ (by simp [Instr.dst])) _
 
+/-- A volatile access sets at most its destination. -/
 theorem volInstrStep_temps {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : C.Mem} {ev : C.Event}
     (h : VolInstrStep X ρ i m ev ρ' m') {hi : Nat} (hd : ∀ x, Instr.dst i = some x → hi ≤ x) : AgreeBelow hi ρ ρ' := by
   cases h <;> first

@@ -5,28 +5,34 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.IR.Lc.SemTests
 
 /-!
-# An atomic access of a volatile byte makes its event (A5-1c-ii)
+# An atomic access to a volatile `int` makes its event (A5-1c-ii)
 
 docs/design/ATOMICS.md, A5-1c-ii: an `aload`, `astore` or `armw` whose
-access hits a volatile bit (`¬ NoVolHit`) makes the event of its access
-(`AtomVolInstrStep`, `Lc.Step.atomVol`, `Cfg.Step.atomVol`), and is not
-undefined (`instrUB`, `opUB` ask that it has none). On the
-`volatile int[4]` of `SemTests` (`memVD`, `memVDs`):
+access hits a volatile bit (`¬ NoVolHit`) is judged by
+`AtomVolInstrStep` (`Lc.Step.atomVol`, `Cfg.Step.atomVol`), not by
+`InstrStep`; when its access, reveal and values succeed it makes the
+event of its access, and such a state is not undefined (`instrUB` and
+`opUB` ask that neither rule steps). On the `volatile int[4]` of
+`SemTests` (`memVD`, `memVDs`), four-byte accesses of `a[1]`:
 
-* `lc_aload_vol`: an atomic load of `a[1]` reads 7, its event a
-  volatile read of 7's bits at `0x1004`;
+* `lc_aload_vol`: an atomic load reads 7, its event a volatile read of
+  7's bits at `0x1004`;
 * `lc_astore_vol`: an atomic store of 7 writes it and places the array,
   its event a volatile write of 7's bits;
-* `lc_armw_vol`: an atomic add of 1 reads 7 and writes 8, its one event
-  a `volRMW` of 7's bits and 8's;
-* `lc_aload_vol_step`, `cfg_aload_vol_step`: the load steps with its event
-  at `Lc` and at `Cfg`;
+* `lc_armw_vol`: an atomic add of 1 reads 7 and writes 8 (`memR`), its
+  one event a `volRMW` of 7's bits and 8's;
+* `lc_aload_vol_step`, `lc_astore_vol_step`, `lc_armw_vol_step`,
+  `cfg_aload_vol_step`: each steps with its event;
 * `lc_aload_vol_not_wrong`, `cfg_aload_vol_not_wrong`: the load has no
   silent step to `.wrong`, though it has no ordinary step
   (`lc_aload_vol_no_instrStep`): without `instrUB`'s and `opUB`'s premise
-  that it has no `AtomVolInstrStep`, each would go wrong;
-* `lc_aload_plain_no_atomVol`: on the ordinary `int[4]` (`memArr`) the
-  atomic load hits no volatile bit and has no `AtomVolInstrStep`.
+  that it has no `AtomVolInstrStep`, each would go wrong; likewise the
+  store and the read-modify-write (`lc_astore_vol_not_wrong`,
+  `lc_armw_vol_not_wrong`, `cfg_astore_vol_not_wrong`,
+  `cfg_armw_vol_not_wrong`);
+* `lc_aload_plain_no_atomVol`, `lc_astore_plain_no_atomVol`: on the
+  ordinary `int[4]` (`memArr`) the atomic load and store hit no volatile
+  bit and have no `AtomVolInstrStep`.
 -/
 
 namespace VerifiedCC.IR.Lc.SemTestsAtomVol
@@ -64,7 +70,7 @@ theorem memVDs_load :
     (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h)
       (.other (fun _ _ h => by cases h) (.other (fun _ _ h => by cases h) .nil)))) rfl)
 
-/-- **An atomic load of a volatile byte** reads 7, its event a volatile
+/-- **An atomic load of a volatile `int`** reads 7, its event a volatile
 read of 7's bits at `0x1004`. -/
 theorem lc_aload_vol :
     AtomVolInstrStep ctxArr ρ₁ alI memVDs (.vol false (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7)))
@@ -72,7 +78,7 @@ theorem lc_aload_vol :
   .load (q := .blk 0 4 .whole) (b := 0) (off := 4) (by decide) memVDs_load memVDs_hit
     (Mem.Reveal.known memVDs_block rfl rfl) .int
 
-/-- **An atomic store to a volatile byte** writes 7 and places the
+/-- **An atomic store to a volatile `int`** writes 7 and places the
 array, its event a volatile write of 7's bits at `0x1004`. -/
 theorem lc_astore_vol :
     AtomVolInstrStep ctxArr ρ₁ asI memVD (.vol true (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7))) ρ₁ memVDs := by
@@ -87,20 +93,24 @@ theorem lc_astore_vol :
           (by simp [varr7, Mem.setBytes, varr, arr]) : Mem.Placement memVD' _), rfl⟩)
     .int
 
-/-- **An atomic read-modify-write of a volatile byte** is one event, a
-`volRMW` of the old value's bits (7) and the new's (8). -/
-theorem lc_armw_vol : ∃ m',
+/-- After the read-modify-write: `a[1]` holds 8. -/
+def memR : Mem := memVDs.update 0 (Mem.setBytes { varr7 with addr := some 0x1000 } 4 ((bytesOfInt 4 8).map .int))
+
+/-- **An atomic read-modify-write of a volatile `int`** is one event, a
+`volRMW` of the old value's bits (7) and the new's (8), and writes 8
+(`memR`). -/
+theorem lc_armw_vol :
     AtomVolInstrStep ctxArr ρ₁ armI memVDs
       (.volRMW (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7)) (.mk 32 (BitVec.ofInt 32 8)))
-      (ρ₁.set ⟨.cint, ⟨2⟩⟩ (.int 7)) m' := by
-  have hb : (memVDs.update 0 (Mem.setBytes { varr7 with addr := some 0x1000 } 4 ((bytesOfInt 4 8).map .int))).blocks 0
+      (ρ₁.set ⟨.cint, ⟨2⟩⟩ (.int 7)) memR := by
+  have hb : memR.blocks 0
       = some (Mem.setBytes { varr7 with addr := some 0x1000 } 4 ((bytesOfInt 4 8).map .int)) := by
-    simp [Mem.update]
-  exact ⟨_, .rmw (q := .blk 0 4 .whole) (b := 0) (off := 4) (y := .int 1) (z := .int 8) (by decide) (by decide)
+    simp [memR, Mem.update]
+  exact .rmw (q := .blk 0 4 .whole) (b := 0) (off := 4) (y := .int 1) (z := .int 8) (by decide) (by decide)
     memVDs_load rfl
     (.mk (blk := { varr7 with addr := some 0x1000 }) (.blk memVDs_block rfl rfl (by decide) memVDs_aligned)
       memVDs_block (by writable_bytes) rfl)
-    memVDs_hit (Mem.Reveal.known hb rfl rfl) .int .int⟩
+    memVDs_hit (Mem.Reveal.known hb rfl rfl) .int .int
 
 /-- The atomic load has no ordinary step: its access hits a volatile
 bit (`NoVolHit`). -/
@@ -141,6 +151,40 @@ theorem lc_aload_vol_not_wrong (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
   | call hcs => cases hcs
   | callUB hcl _ => cases hcl
 
+/-- The store and the read-modify-write step with their events too ... -/
+theorem lc_astore_vol_step (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
+    Lc.Step [] E log (.stmt (.instr asI) k a stk memVD) (some (.vol true (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7))))
+      (.stmt .skip k { a with temps := ρ₁ } (recordEv stk (.vol true (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7)))) memVDs) :=
+  .atomVol (by rw [hc, ht]; exact lc_astore_vol)
+
+theorem lc_armw_vol_step (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
+    Lc.Step [] E log (.stmt (.instr armI) k a stk memVDs)
+      (some (.volRMW (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7)) (.mk 32 (BitVec.ofInt 32 8))))
+      (.stmt .skip k { a with temps := ρ₁.set ⟨.cint, ⟨2⟩⟩ (.int 7) }
+        (recordEv stk (.volRMW (0x1000 + 4) (.mk 32 (BitVec.ofInt 32 7)) (.mk 32 (BitVec.ofInt 32 8)))) memR) :=
+  .atomVol (by rw [hc, ht]; exact lc_armw_vol)
+
+/-- ... and neither goes wrong silently. -/
+theorem lc_astore_vol_not_wrong (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
+    ¬ Lc.Step [] E log (.stmt (.instr asI) k a stk memVD) none .wrong := by
+  intro h
+  cases h with
+  | instrUB _ _ _ hna _ => rw [hc, ht] at hna; exact hna ⟨_, _, _, lc_astore_vol⟩
+  | vaArgPlacedUB hva => cases hva
+  | volUB hv => cases hv
+  | call hcs => cases hcs
+  | callUB hcl _ => cases hcl
+
+theorem lc_armw_vol_not_wrong (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
+    ¬ Lc.Step [] E log (.stmt (.instr armI) k a stk memVDs) none .wrong := by
+  intro h
+  cases h with
+  | instrUB _ _ _ hna _ => rw [hc, ht] at hna; exact hna ⟨_, _, _, lc_armw_vol⟩
+  | vaArgPlacedUB hva => cases hva
+  | volUB hv => cases hv
+  | call hcs => cases hcs
+  | callUB hcl _ => cases hcl
+
 /-- The Cfg state of the atomic load, in an activation of `ctxArr`'s
 slots holding `ρ₁`. -/
 def actA : Cfg.Act := Cfg.SemTests.act Cfg.SemTests.twoWay ρ₁ ctxArr.slot
@@ -167,12 +211,40 @@ theorem cfg_aload_vol_not_wrong :
   | vaArgPlacedUB hva => cases hva
   | volUB hv => cases hv
 
+/-- Nor do the store and the read-modify-write at `Cfg`. -/
+theorem cfg_astore_vol_not_wrong :
+    ¬ Cfg.Step instrSem [] E log (.run [.op asI] (.ret none) actA stkC memVD) none .wrong := by
+  intro h
+  cases h with
+  | opUB _ _ _ hna _ => exact hna ⟨_, _, _, lc_astore_vol.atomVolEv, lc_astore_vol⟩
+  | vaArgPlacedUB hva => cases hva
+  | volUB hv => cases hv
+
+theorem cfg_armw_vol_not_wrong :
+    ¬ Cfg.Step instrSem [] E log (.run [.op armI] (.ret none) actA stkC memVDs) none .wrong := by
+  intro h
+  cases h with
+  | opUB _ _ _ hna _ => exact hna ⟨_, _, _, lc_armw_vol.atomVolEv, lc_armw_vol⟩
+  | vaArgPlacedUB hva => cases hva
+  | volUB hv => cases hv
+
 /-- **A non-hit control**: on the ordinary `int[4]` (`memArr`) the
 atomic load hits no volatile bit, and has no `AtomVolInstrStep`. -/
 theorem lc_aload_plain_no_atomVol : ¬ ∃ ev ρ' m', AtomVolInstrStep ctxArr ρ₁ alI memArr ev ρ' m' := by
   rintro ⟨_, _, _, h⟩
   cases h with
   | load _ _ hv =>
+    exact hv (NoVolHit.of_none fun blk hb j k => by
+      simp only [memArr] at hb
+      split at hb
+      · cases hb; exact declTy_noVol rfl j k
+      · cases hb)
+
+/-- ... and the atomic store to it has none either. -/
+theorem lc_astore_plain_no_atomVol : ¬ ∃ ev ρ' m', AtomVolInstrStep ctxArr ρ₁ asI memArr ev ρ' m' := by
+  rintro ⟨_, _, _, h⟩
+  cases h with
+  | store _ _ _ hv =>
     exact hv (NoVolHit.of_none fun blk hb j k => by
       simp only [memArr] at hb
       split at hb

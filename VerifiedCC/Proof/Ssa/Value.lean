@@ -299,7 +299,8 @@ theorem volInstrStep_frame {X : Ctx} {ρ ρ' : Temps} {i : IR.Instr} {m m' : C.M
   intro y hy
   cases h <;> simp_all [Inst.defs, instrDef, Temps.set]
 
-/-- An atomic access of a volatile byte changes only its destination. -/
+/-- An atomic access that hits a volatile bit keeps every temporary
+outside the instruction's definitions. -/
 theorem atomVolInstrStep_frame {X : Ctx} {ρ ρ' : Temps} {i : IR.Instr} {m m' : C.Mem} {ev : C.Event}
     (h : AtomVolInstrStep X ρ i m ev ρ' m') : ∀ y, y ∉ (Inst.op i).defs → ρ' y = ρ y := by
   intro y hy

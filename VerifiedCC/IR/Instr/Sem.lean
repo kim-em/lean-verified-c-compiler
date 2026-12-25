@@ -36,9 +36,9 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
 | `ptrAddDyn` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.vmPtrAdd`) |
 | `ptrDiffDyn` | `Mem.SameObj` (`Red.vmPtrDiff`) |
-| `aload` | `load`'s read (`LoadAt` of its kind) (`AtomicStep.load`, `Mem.ALoad`) |
-| `astore` | `Mem.Store` (`AtomicStep.store`, `Mem.AStore`) |
-| `armw` | `load`'s read (`LoadAt` of its kind), then `Mem.Store` (`AtomicStep.exchange`, `AtomicStep.rmw`, `Mem.ARmw`) |
+| `aload` | `load`'s read (`LoadAt` of its kind) (`AtomicStep.load`, `Mem.ALoad`); on a volatile bit (not `NoVolHit`), then `Mem.Reveal` and `VolVal`, with an event (`AtomVolInstrStep`, `AtomicVolStep.hitLoad`) |
+| `astore` | `Mem.Store` (`AtomicStep.store`, `Mem.AStore`); on a volatile bit, then `Mem.Reveal` and `VolVal`, with an event (`AtomVolInstrStep`, `hitStore`) |
+| `armw` | `load`'s read (`LoadAt` of its kind), then `Mem.Store` (`AtomicStep.exchange`, `AtomicStep.rmw`, `Mem.ARmw`); on a volatile bit, then `Mem.Reveal` and `VolVal` of both values, with one `volRMW` event (`AtomVolInstrStep`, `hitExchange`, `hitRMW`) |
 | `afence` | nothing (`AtomicStep.fence`) |
 | `vaStart` | `Mem.Resolve`, `NoVolHit`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
 | `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
@@ -47,7 +47,8 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `exposeFrags` | `Mem.ExposeFrags` of a live object's bytes (`Step.retOutMem`, `Step.retOutMemRefused`, `Step.retOutMemShareUB`); no byte changes |
 
 An instruction other than a call or a volatile access with no step is
-undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of
+undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`; for an atomic
+access, no step by `InstrStep` nor by `AtomVolInstrStep`), as a redex of
 the C semantics in its coverage (`RedInSlice`) with no `Red` step is
 (`Step.exprUB`, besides the other undefined cases, `Step.exprUBSome`;
 a volatile bit-field read is a redex the semantics does not cover); a
@@ -614,9 +615,12 @@ inductive VolInstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Event 
 /-- One step of an atomic access that hits a volatile bit
 (docs/design/ATOMICS.md, A5-1c-ii; `C.AtomicVolStep.hitLoad` and the
 other `hit` rules, with `C.HitEv`'s event): an `aload`, `astore` or
-`armw` whose access is not `NoVolHit` makes the event of its access, as
-`VolInstrStep` does (the block revealed, `Mem.Reveal`, and the values as
-the event's, `VolVal`), where `InstrStep`'s rules ask `NoVolHit`. Each
+`armw` whose access is not `NoVolHit` is judged by this rule, not
+`InstrStep`'s (which ask `NoVolHit`): it makes the event of its access,
+as `VolInstrStep` does, when the access, the reveal of its block
+(`Mem.Reveal`) and the values as the event's (`VolVal`) all succeed; if
+none of that does, it has no step here either, and goes wrong by
+`instrUB`/`opUB` (which ask that neither rule steps). Each
 outcome is judged by its own access, as C judges each `AtomicStep`
 outcome (an ambiguous pointer's resolutions may differ). A load is a volatile read and a store a volatile write; a
 read-modify-write is one `Event.volRMW` with the old value and the new,
@@ -684,7 +688,8 @@ theorem InstrStep.not_exposeFails {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m 
 
 /-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
 `Expr.eval`, every instruction other than a call or a volatile access by
-`InstrStep`, and volatile accesses by `VolInstrStep`. `Cfg.lts` is
+`InstrStep`, volatile accesses by `VolInstrStep`, and an atomic access
+that hits a volatile bit by `AtomVolInstrStep` (`avexec`). `Cfg.lts` is
 `Cfg.ltsWith instrSem`; `Lc`'s semantics uses the same evaluation and
 steps. -/
 def instrSem : Cfg.InstrSem where

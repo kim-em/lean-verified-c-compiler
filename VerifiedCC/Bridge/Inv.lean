@@ -283,9 +283,9 @@ def RetTyped (fn : Func) : Term → Prop
 /-- An instruction is no dynamic allocation of milestone 9 (`dynAlloc`,
 `alloca`), interim: the bridge does not cover them until milestone 9's
 PR 4b. Nor is it an atomic access (`aload`, `astore`, `armw`), interim
-too: since docs/design/ATOMICS.md's A5-1c-ii, one that hits a volatile
-bit makes its event in `Cfg` (`Cfg.Step.atomVol`), which the flat
-machine does not make until A5-1c-iii, whose exit criterion is lifting
+too: since docs/design/ATOMICS.md's A5-1c-ii, a successful one that hits
+a volatile bit has a labelled step in `Cfg` (`Cfg.Step.atomVol`), which
+the flat machine cannot match until A5-1c-iii, whose exit criterion is lifting
 this refusal; selection refuses every atomic operation until A4 anyway
 (`scaleOkB`). (The dynamic pointer operations, `ptrAddDyn` and
 `ptrDiffDyn`, are covered, and so are fences since PR A2 and the
@@ -307,8 +307,9 @@ def StaticTerm : Term → Prop
   | .ret _ first => first = []
   | _ => True
 
-/-- A function has no dynamic allocation form of milestone 9
-(`StaticInst`, `StaticTerm`, no declared dynamic slot). -/
+/-- A function has no dynamic allocation form of milestone 9 and no
+atomic access (`StaticInst`, interim until docs/design/ATOMICS.md's
+A5-1c-iii; `StaticTerm`; no declared dynamic slot). -/
 def StaticFn (fn : Func) : Prop :=
   fn.dyns = [] ∧ ∀ l blk, (l, blk) ∈ fn.blocks → (∀ i ∈ blk.body, StaticInst i) ∧ StaticTerm blk.term
 
@@ -322,8 +323,8 @@ theorem StaticFn.headerSize {fn : Func} (h : StaticFn fn) : fn.headerSize = 8 :=
   have := (h.2 lb.1 lb.2 hlb).1 i hi
   cases i <;> first | rfl | exact this.elim
 
-/-- No function of the units has a dynamic allocation form
-(`ProgOk.static`). -/
+/-- No function of the units has a dynamic allocation form or an
+atomic access (`StaticFn`, `ProgOk.static`). -/
 def StaticProg (gs : List Cfg.Unit) : Prop := ∀ u fn, (u, fn) ∈ funcsOf gs → StaticFn fn
 
 /-- What the bridge needs of the units beyond `Cfg.Ok`: the flat machine
@@ -332,7 +333,9 @@ not, and it places every slot instance, which `MemInv` asks to be of
 positive size. (The lowering produces such units; COMPILER-ARCH.md 3.3.)
 Until milestone 9's PR 4b, also no dynamic allocation form (`static`:
 no declared dynamic slot, no `dynAlloc` or `alloca`, no return with a
-nonempty `first`). PR 4b discharges it. And a variadic function's
+nonempty `first`); PR 4b discharges that part. Until
+docs/design/ATOMICS.md's A5-1c-iii, `static` also refuses the atomic
+accesses (`aload`, `astore`, `armw`; `StaticInst`). And a variadic function's
 initial offsets are those of its parameters' types (`vaFix`, as the
 lowering computes them: `Main.vaFix_of_pipeline`). -/
 structure ProgOk (gs : List Cfg.Unit) : Prop where
@@ -348,7 +351,7 @@ structure ProgOk (gs : List Cfg.Unit) : Prop where
   vaFix : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ v, fn.va = some v → v = fvaFixed fn.params
 
 /-- The code of a running activation has no dynamic allocation form
-(`ProgOk.static`). -/
+and no atomic access (`ProgOk.static`, `StaticInst`). -/
 theorem static_of_code {gs : List Cfg.Unit} (hs : StaticProg gs) {u : Nat} {fn : Func} {body : List Inst} {term : Term}
     (hc : CodeAt gs u fn body term) : (∀ i ∈ body, StaticInst i) ∧ StaticTerm term ∧ fn.dyns = [] := by
   obtain ⟨hmem, l, blk, hlb, hsuf, rfl⟩ := hc

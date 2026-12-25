@@ -211,8 +211,9 @@ theorem instr_inv {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {ins 
   | volUB hv => obtain ⟨_, _, hs⟩ := hex; rw [hs.isVol] at hv; cases hv
   | atomVol hv => rw [hv.isAtomic] at hat; cases hat
 
-/-- **An instruction** other than a call, which has a step by
-`InstrStep` (so not a volatile access). -/
+/-- **An instruction** other than a call, a `va_arg` and an atomic
+operation (so no `AtomVolInstrStep`), which has a step by `InstrStep`
+(so not a volatile access). -/
 theorem zgood_instr {F ins L B ρ mL} (hnc : Cfg.isCall ins = false) (hex : ∃ ρ' mL', InstrStep G ρ ins mL ρ' mL')
     (hall : ∀ ρ' mL', InstrStep G ρ ins mL ρ' mL' → ZGood G tgt mC F (L, B) ρ' mL') (hva : ins.isVaArg = false := by rfl)
     (hat : ins.isAtomic = false := by rfl) :

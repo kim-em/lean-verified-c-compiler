@@ -20,9 +20,11 @@ frontend's, so that the lowering's simulation relates equal memories:
 * statements run with an explicit continuation (`Cont`): the rest of a
   sequence, the `block`s and `loop`s an `exit` can leave, and the
   `scope`s whose slot instances are freed on every way out;
-* instructions are the shared rules (`IR.InstrStep`, and
-  `IR.VolInstrStep` for a volatile access, with its event) over the
-  activation's slots and temporaries; one with no step is undefined
+* instructions are the shared rules (`IR.InstrStep`,
+  `IR.VolInstrStep` for a volatile access, with its event, and
+  `IR.AtomVolInstrStep` for an atomic access that hits a volatile bit,
+  with its event, `atomVol`) over the activation's slots and
+  temporaries; one with no step is undefined
   (`instrUB`, `volUB`), as a redex of the C semantics in its coverage
   with no rule is (`RedInSlice`, `Step.exprUB`; for a volatile access,
   `VolRedex` and `RevealPick`, `Step.volUB`: a volatile `_Complex` read

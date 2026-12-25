@@ -51,14 +51,15 @@ parameters, which is the C semantics' order (`Cont.scopes`).
 
 **The instruction rules are a parameter** (`InstrSem`): the evaluation
 of pure expressions, the step of every instruction other than a call or
-a volatile access, and the step of a volatile access with its event
-(`VolEv`; with none, `volUB`).
+a volatile access, the step of a volatile access with its event
+(`VolEv`; with none, `volUB`), and the step of an atomic access that hits
+a volatile bit, with its event (`avexec`, `AtomVolEv`, `Step.atomVol`).
 They are shared with `Lc` and are lane A's (`IR/Expr/Sem.lean`,
 `IR/Instr/Sem.lean`); `Cfg.ltsWith R gs E` is this semantics for rules
 `R`, and `Cfg.lts gs E` (`IR/Cfg/Lts.lean`) is `Cfg.ltsWith` at lane A's
 rules, `IR.instrSem`, the rules `Lc` uses too, at which linearisation
 is proved (`Linearise.correct`). A non-call instruction with
-no step under `R` is undefined (as the C semantics' `exprUB`), as is an
+no step under `R` (for an atomic access, neither `exec` nor `avexec`) is undefined (as the C semantics' `exprUB`), as is an
 expression that does not evaluate, but for a failed exposure of a valid
 operand (`ExposeFails`), which refuses (`Step.exposeRefused`). The
 rules' successful exposures have the premises of success

@@ -64,7 +64,10 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Pro
 /-! ### A statement of an operand's code -/
 
 /-- The first statements of a head's own code: an instruction other than
-a volatile access, or an `ite`. -/
+a volatile access and other than an atomic operation (`Instr.isAtomic`:
+an atomic access that hits a volatile bit has an `AtomVolInstrStep`
+instead, docs/design/ATOMICS.md's A5-1c-ii; lowering's atomic heads are
+`LowRAt`'s own constructors), or an `ite`. -/
 def CodeHead : St → Prop
   | .instr i => Cfg.isVol i = false ∧ i.isAtomic = false
   | .ite .. => True
@@ -73,7 +76,8 @@ def CodeHead : St → Prop
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-/-- A list of statements starting with a non-volatile instruction or an `ite`. -/
+/-- A list of statements starting with a non-volatile, non-atomic
+instruction or an `ite` (`CodeHead`). -/
 def HeadOf : List St → Prop
   | s :: _ => CodeHead s
   | [] => False
@@ -99,8 +103,8 @@ def VolHead (k : C.RExpr) (c : List St) : Prop :=
       ∃ lv rv ty kl kr, k = .op (.assign lv rv) ty [kl, kr] ∧ lv.ty.quals.volatile = true ∧
         ∃ t p, ∃ v : Expr t, ∃ al, i = .vstore p v al)
 
-/-- **A head's own code starts with a non-volatile instruction or an
-`ite`** (`HeadOf`), or is
+/-- **A head's own code starts with a non-volatile, non-atomic
+instruction or an `ite`** (`HeadOf`), or is
 the `trap` of `__builtin_trap()`, or is a volatile access's
 (`VolHead`); at either flag. -/
 theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n') :
@@ -167,7 +171,8 @@ theorem codeStep_meas {s s' : St} {ρ' : Cfg.Temps} {m' : C.Mem} (h : CodeStep G
 end
 
 /-- **The target's step at a statement of an operand's code**, for a
-head that is a non-volatile instruction or an `ite` (`CodeHead`) and no
+head that is a non-volatile, non-atomic instruction or an `ite`
+(`CodeHead`) and no
 call (`NotCall`): a step of the statement (`CodeStep`), or no
 `CodeStep` (`CodeStuck`), and the target goes wrong (`Lc.Step.instrUB`,
 `Lc.Step.iteUB`) or, at a failed exposure, refuses
