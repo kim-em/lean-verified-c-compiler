@@ -5481,6 +5481,19 @@ MUTATIONS += [
          test=(JUMPTESTS, "switch_enters_scope")),
 ]
 
+# goto's seek target: a function with a volatile parameter runs volEntry,
+# and its gotos to labels of its statements (not of a statement
+# expression's) seek their label there, keeping volEntry's block frame.
+VOLGOTO_TESTS = "VerifiedCC/C/SemTestsVolGoto.lean"
+MUTATIONS += [
+    dict(id="vol-goto-seek-body",
+         what="Step.gotoS: a goto in a function with a volatile parameter seeks in the body, dropping volEntry's block frame",
+         file=C_STEP,
+         hunks=[("  | gotoS {l k a stk m fs t k₁ rest a' m' k'} : seek (.label l) (if hasVolParam a.body then volEntry a.body else a.body.body) = some (fs, t) →",
+                 "  | gotoS {l k a stk m fs t k₁ rest a' m' k'} : seek (.label l) a.body.body = some (fs, t) →")],
+         test=(VOLGOTO_TESTS, "vol_goto_back")),
+]
+
 # PR 49, Codex round 1: the frontend's case conversion and duplicate
 # check (mutated in the scratch copy's LeanCFrontend package; the package
 # itself is not changed), and the jump kinds and exit depth of Lc.

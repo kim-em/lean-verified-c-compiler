@@ -5786,20 +5786,26 @@ every `case` value to be representable in it (`WellTyped`'s `switch` and
 `case` values are integers in the same range and are compared as
 integers.
 
-* **Jump targets** (`JumpTo`, `seek`). A jump goes to a statement of the
-  function body (`goto l`: the statement labelled `l`; labels have
-  function scope, 6.2.1p3, so `seek` looks inside nested blocks, loops,
-  `if` arms and nested `switch`es) or of the `switch` body (the `case`
-  label whose range holds the value, 6.8.4.2p4, else the `default` label,
-  6.8.4.2p5; the labels of a nested `switch` are its own, 6.8.4.2p3, so
-  `seek` does not look inside one). `seek` returns the target and the
-  frames of its continuation (`PathFrame`, outermost first): the rest of
-  each compound statement after it, each block on the way (by its
-  objects' names), the end of each loop body (so that the loop runs on
-  after the jump, as if the body had been entered in order), the end of
-  a nested `switch`. Labels do not alter the flow of control (6.8.1p4):
-  a labelled statement, and a `case` or `default` label reached in order
-  (fall-through), runs its statement (`labelS`, `caseS`, `defaultS`).
+* **Jump targets** (`JumpTo`, `seek`). A jump goes to a statement inside
+  the statement the function runs (`goto l`: the statement labelled `l`
+  there; the function runs its body, or, for a function with volatile
+  parameters, `volEntry`'s block around it, whose labels are the body's,
+  so a jump keeps that block's frame, `vol_goto_back`; without one the
+  jump seeks in the body, `novol_goto_back`; a label in a statement
+  expression is found by `Cont.seekIn` instead, *Jumps inside*; labels
+  have function scope, 6.2.1p3, so `seek` looks inside nested blocks,
+  loops, `if` arms and nested `switch`es) or of the `switch` body
+  (the `case` label whose range holds the value, 6.8.4.2p4, else the
+  `default` label, 6.8.4.2p5; the labels of a nested `switch` are its
+  own, 6.8.4.2p3, so `seek` does not look inside one). `seek` returns the
+  target and the frames of its continuation (`PathFrame`, outermost
+  first): the rest of each compound statement after it, each block on the
+  way (by its objects' names), the end of each loop body (so that the
+  loop runs on after the jump, as if the body had been entered in order),
+  the end of a nested `switch`. Labels do not alter the flow of control
+  (6.8.1p4): a labelled statement, and a `case` or `default` label reached
+  in order (fall-through), runs its statement (`labelS`, `caseS`,
+  `defaultS`).
 * **`switch`** (6.8.4.2). The controlling expression is a full
   expression (`switchS`, `ExprCont.switchCond`). Its value `n`, an
   integer, selects the target (`selectCase`: a `case` whose range holds

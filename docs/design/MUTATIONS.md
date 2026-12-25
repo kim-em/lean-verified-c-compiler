@@ -2338,6 +2338,7 @@ The C semantics' jumps (`VerifiedCCSpec/C/Step.lean`; docs/C-SEMANTICS.md,
 | `m4-switch-indet` | C/Step | Step.switchUB: a switch on an indeterminate value is not undefined | C/SemTestsJump `switch_indet_ub` | not measured |
 | `m4-goto-nofree` | C/Step | Step.gotoLeave: leaving a block by goto keeps its objects | C/SemTestsJump `goto_out_frees` | not measured |
 | `m4-goto-keep-all` | C/Step | Step.gotoS: every block of the path is entered anew | C/SemTestsJump `goto_back_keeps` | not measured |
+| `vol-goto-seek-body` | C/Step | Step.gotoS: a goto in a function with a volatile parameter seeks in the body, dropping volEntry's block frame | C/SemTestsVolGoto `vol_goto_back` | not measured |
 
 The linearisation of the jumps (`VerifiedCC/Compile/Linearise.lean`: the
 compare chain of a `switch`, the frees and allocations of a `goto`) and
