@@ -481,6 +481,11 @@ def loopU : Mx.Unit := { allocaU with funcs := [loopLeaf] }
 #guard match emit opts1 loopU spillAll with
   | .error (.internal "emit" m) => m.startsWith "a function has a cmpxchg-loop read-modify-write"
   | _ => false
+-- A unit with both forms gets the dynamic-stack message, though its loop
+-- comes first.
+#guard match emit opts1 { loopU with funcs := [loopLeaf, dynLeaf] } spillAll with
+  | .error (.internal "emit" m) => m.startsWith "a function has a dynAlloc, an alloca or a release"
+  | _ => false
 
 /-- A release-only function: zero in a register, a `release` of it, a
 return. -/

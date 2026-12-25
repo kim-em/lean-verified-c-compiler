@@ -505,7 +505,9 @@ docs/design/HARDENING.md C1a) the `jmp *rdx` is one of the
 register-indirect jumps within a function that become `notrack`, like
 the branches', so neither label is a tracked destination or needs an
 `endbr64`. That holds when the run time enables `notrack`
-(Q10 (b)); with it disabled the jump is tracked and faults (C1a). -/
+(Q10 (b)); with it disabled the jump is tracked, and the fault is
+raised at whichever label it lands on, neither starting with an
+`endbr64` (C1a). -/
 def loopCore (op : Mx.LockOp) (w : Bits) (lr le : String) : Code :=
   movReg .r10 .rax :: loadAt w .rax ++
   [.label lr, movReg .r11 .rax, loopAlu op, X86Asm.Atomic.cmpxchgIns (kw w) atomAt .r11, leaLabel .r11 lr,

@@ -1330,7 +1330,8 @@ and mixed units (section 2).
   - the `cmpxchg` loop of an `aloop` (`loopCore`, ATOMICS.md A7), whose
     `cmov` selects its retry or exit label (`notrack jmp rdx`; under
     Q10 (b), with `notrack` enabled, neither label needs an `endbr64`);
-  - the protector's failure branch, once P2b2 has added it. So no block label, trampoline,
+  - the protector's failure branch, once P2b2 has added it. So, with
+  `notrack` enabled at run time (Q10 (b)), no block label, trampoline,
   loop label or failure block is a tracked destination, and none gets an `endbr64`.
   Emission puts `endbr64` at every function entry, alias labels
   sharing it, and at every other label of ours that a tracked transfer

@@ -11,8 +11,10 @@ import VerifiedCC.Proof.Emit.SeqTerm
 The code of an `Mx.Instr.aloop` (`loopCore`, Backend/X64/Seq.lean, PR A7
 of docs/design/ATOMICS.md) under the sequential semantics: the object's
 old value is loaded, the new one computed, and the `lock cmpxchg`, which
-compares the accumulator with the object, finds them equal (nothing ran
-in between), so it stores the new value and sets `ZF`; the `cmovne`
+compares the accumulator with the object, finds them equal (the
+register code between the load and it leaves the object's bytes
+unchanged, and the sequential semantics has no other action in
+between), so it stores the new value and sets `ZF`; the `cmovne`
 then keeps the exit label, and the indirect jump goes to the exit, the
 next address. So the loop runs once, as straight-line code.
 
