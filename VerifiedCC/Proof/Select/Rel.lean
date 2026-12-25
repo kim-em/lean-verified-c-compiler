@@ -394,8 +394,9 @@ theorem wonlyB_inst {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk
   simp only [hn, Bool.or_false, Bool.not_eq_true'] at hc
   simp [hp] at hc
 
-/-- The temporaries of a block's parameters, of its terminator, and of an
-instruction that is no write-only destination's (`wonlyAt`), are kept. -/
+/-- The temporaries of a block's parameters and of its terminator are
+kept, and so is each temporary `p` an instruction mentions for which
+`wonlyAt p i = false` (for `t1 := atomic_fetch_or(p, t2)`, `t2`). -/
 theorem mem_selTemps_param {f : Cfg.Func} {l : IR.Label} {blk : Cfg.Block} (h : (l, blk) ∈ f.blocks)
     {p : Nat × Sty} (hp : p ∈ blk.params.map fun q => (q.2.idx, q.1)) : p ∈ selTemps f :=
   mem_selTemps h (by simp only [blockTemps, List.mem_append]; exact .inl (.inl hp)) (wonlyB_param h hp)

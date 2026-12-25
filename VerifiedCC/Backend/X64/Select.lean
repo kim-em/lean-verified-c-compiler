@@ -620,18 +620,21 @@ def wonlyAt (p : Nat × Sty) : Cfg.Inst → Bool
   | .op (.armw (t := t) op x a v ..) => !armwSel op && (x.idx, t) == p && !(a.temps ++ v.temps).contains p
   | _ => false
 
-/-- `p` is write-only in `f`: no block parameter, terminator or
-instruction reads it, and every instruction that mentions it is a bitwise
-read-modify-write whose destination it is (`wonlyAt`). Such a
-destination's register need not hold its value (`selTemps`). -/
+/-- `p` is write-only in `f`: no block lists it as a parameter, no
+terminator mentions it, and every instruction that mentions it is a
+bitwise read-modify-write whose destination it is and that does not read
+it (`wonlyAt`). It holds vacuously of a pair no block mentions;
+`selTemps` filters only the pairs in `funcTemps`, so it drops exactly
+the mentioned pairs whose every mention is such a write. Their registers
+need not hold their values. -/
 def wonlyB (f : Cfg.Func) (p : Nat × Sty) : Bool :=
   f.blocks.all fun lb =>
     !(lb.2.params.map fun q => (q.2.idx, q.1)).contains p && !(termTemps lb.2.term).contains p &&
     lb.2.body.all fun i => !(instTemps i).contains p || wonlyAt p i
 
-/-- The temporaries whose registers selection keeps holding their flat
-values: those the function mentions (`funcTemps`) but the write-only ones
-(`wonlyB`). -/
+/-- The typed temporaries whose registers selection keeps holding their
+flat values: those the function's blocks mention (`funcTemps`) but the
+write-only ones (`wonlyB`). -/
 def selTemps (f : Cfg.Func) : List (Nat × Sty) := (funcTemps f).filter fun p => !wonlyB f p
 
 /-- The temporaries live at the start of the function's entry block, each

@@ -1249,9 +1249,9 @@ Selection keeps the `Cfg` program's SSA form only if two things change.
   environment) picks a different flat state: its temporaries are zero
   where live at the entry and what the registers hold elsewhere
   (`mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ`, `entry_seq`), so the
-  register relation on the function's temporaries (`selTemps`: all of
-  them, `funcTemps`, but the write-only destinations of bitwise
-  read-modify-writes, `wonlyB`) holds at the entry as before.
+  register relation on the typed temporaries the function's blocks
+  mention (`funcTemps`) but the write-only ones (`wonlyB`), `selTemps`,
+  holds at the entry as before.
 * The proof uses only that `Cfg.liveIn` is a post-fixpoint; leastness
   (`solve_least`) is the SSA property of the output, not a premise of
   `Select.correct`.

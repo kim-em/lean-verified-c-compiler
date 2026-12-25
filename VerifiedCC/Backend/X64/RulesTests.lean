@@ -659,8 +659,8 @@ def orF (op : ARmwOp) (ret : Option AExpr) (v : Expr .cint := .const 1) : Cfg.Fu
 theorem wonly_discarded : wonlyB (orF .or none) (1, .cint) = true ∧ (1, .cint) ∉ selTemps (orF .or none) ∧
     (0, .ptr) ∈ selTemps (orF .or none) := by decide +kernel
 
-/-- A read destination, or one of an operation with a fetch form
-(`armwSel`), is kept. -/
+/-- A read destination, or one of an operation for which the selector
+has an instruction producing the old value (`armwSel`), is kept. -/
 theorem wonly_read : wonlyB (orF .or (some ⟨.cint, .temp (ti 1)⟩)) (1, .cint) = false ∧
     wonlyB (orF .add none) (1, .cint) = false := by decide +kernel
 
