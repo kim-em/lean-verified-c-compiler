@@ -23,7 +23,7 @@ program `S`: each function of `W.libc` gets its contract
 (`Contract.any`), the top-level caller is the world's (for `.main`,
 `Libc.hostedTopAt` with `main`'s address, `syms "main"`, under
 `Libc.noEntryAlloc` when `Exposes S`, and under `Libc.noEntryWrite`
-when the world has `entryWrites = false`), and the image
+when the world selects the plain hosted start-up, `Startup.plain`), and the image
 area is `A`. `syms` gives the addresses of the symbols the world's
 contracts recognise (`World.names`), and the statements tie it to the
 program (`SymsAt`). `WorldFits` says the world fits the program.
@@ -111,6 +111,40 @@ inductive Start where
   | main
   deriving DecidableEq, Repr
 
+/-- **The hosted start-up a world assumes**: what the code that calls
+`main` may do to the program's memory first (section 3.1). Any world
+selects one (`World.startup`). -/
+inductive Startup where
+  /-- **The general hosted start-up** (the default): it adds no restriction
+  on stores to the world's caller, so the call in of `main` may store to
+  any byte that caller admits (`Libc.hostedTop`'s `Mem.EnvOps.write`, such
+  as a byte of an object with external linkage; `Libc.hostedTopS`, in a
+  world with `stdout` modelled, still writes none of `stdout`'s), and such
+  an object holds, when `main` starts, whatever the start-up stored. -/
+  | general
+  /-- **The plain hosted start-up** (`Libc.noEntryWrite`): the start-up
+  code that calls `main` stores nothing to memory first. Its call in has
+  no `EnvOp.write` and no `EnvOp.loaderWrite`, by the environment's code or
+  by the dynamic loader. So every object of the program holds, when `main`
+  starts, the initial value its initialiser gives it. The loader's
+  relocations are not such stores: they make the start-up bytes
+  (`C.InitBlock`), and are not operations of the call in.
+
+  *Premise on the environment, not a fact of C17.* C17 has every object of
+  static storage duration initialised before program startup (5.1.2p1). It
+  says nothing of code that the implementation or the user's environment
+  runs between that initialisation and the call of `main`: a foreign
+  constructor, an `.init_array` entry, a preloaded library. This profile
+  assumes that the supported start-up runs no such code that writes the
+  program's memory. Not even a store of the value a byte already holds is
+  allowed. A start-up that does write is outside the world's contract, and
+  the guarantee ends there: the contract rejects the call in
+  (`EnvViolation`, as for any caller). It is an assumption about the
+  hosted start-up, not a fact proved of glibc or of the toolchain's
+  start-up code. -/
+  | plain
+  deriving DecidableEq, Repr
+
 /-- **What the environment of a sample theorem is fixed to.** -/
 structure World where
   /-- The library functions given contracts; every other external
@@ -134,12 +168,11 @@ structure World where
   (`StdinFits`): `getchar`'s contract has `stdin` fully buffered, whose
   refill reads neither `stdout` nor its stream (`Libc.getcharFrom`). -/
   stdoutModelled : Bool := false
-  /-- **The startup may store to the program's objects** (`true`, the
-  default: `Libc.hostedTop`'s call in may write any byte the environment
-  may write). `false` selects `Libc.noEntryWrite`: the call in of `main`
-  performs no store at all (no `EnvOp.write` or `EnvOp.loaderWrite`), a
-  premise on the environment that its docstring states. -/
-  entryWrites : Bool := true
+  /-- **The hosted start-up the world assumes** (`Startup`): the general
+  one (the default), whose call in of `main` may store to the program's
+  objects, or the plain one (`Startup.plain`), whose call in stores
+  nothing, a premise on the environment that its docstring states. -/
+  startup : Startup := .general
 
 /-- The symbol names the world's contracts need addresses of: `"main"`
 for the hosted start, and `"stdout"` in a world with `fputs` or with
@@ -199,8 +232,8 @@ function of `W.libc` has its contract, every other external function
 `fputs` or with `stdout` modelled `Libc.hostedTopS`, which also writes no
 byte of `stdout`; for a program that may expose a block (`Exposes`), that
 caller with no allocation in its call in (`Libc.noEntryAlloc`; section
-3.5); and in a world with `entryWrites = false`, that caller with no
-store in its call in (`Libc.noEntryWrite`). -/
+3.5); and in a world of the plain hosted start-up (`Startup.plain`),
+that caller with no store in its call in (`Libc.noEntryWrite`). -/
 def envOf (W : World) (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) : EnvSpec where
   contract f := ((LibFn.ofName? f).bind (·.contract? W S syms)).getD Contract.any
   topLevel :=
@@ -209,7 +242,9 @@ def envOf (W : World) (S : C.Linked) (syms : String → Nat) (A : Nat → Prop) 
       let T := if LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true then Libc.hostedTopS (syms "main") (syms "stdout")
         else Libc.hostedTopAt (syms "main")
       let T := if Exposes S then Libc.noEntryAlloc T else T
-      if W.entryWrites then T else Libc.noEntryWrite T
+      match W.startup with
+      | .general => T
+      | .plain => Libc.noEntryWrite T
   imageArea := A
 
 /-- **`main` is defined as the hosted start `.main` calls it**: exactly

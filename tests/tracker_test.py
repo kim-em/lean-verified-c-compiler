@@ -9617,11 +9617,14 @@ for d_, dre_, why_ in ((c16_cases_[3][0], c16_cases_[3][1], "rook: 0 4-cliques, 
     check(f"packages: canon16.py: {d_}, with its diagnostic", r_.returncode == 1 and r_.stdout == "" and why_ in r_.stderr)
 shutil.rmtree(c16_dir_)
 # The theorem rows' random numbers: nauty-canon16 and nauty-canonio link our
-# lvccrng.c in place of nauty's naurng.c (its licence is unverified,
-# tests/MANIFEST). Their outputs must not depend on which: both drivers,
+# rngstub.c in place of nauty's naurng.c (its licence is unverified,
+# tests/MANIFEST, so the repository does not commit it; the release's copy,
+# in the verified record, is compiled for these comparison builds as for the
+# rows that link it, never committed). rngstub.c's ran_nextran
+# aborts, so no run of the rows may reach it: both drivers,
 # built with gcc as the rows build them (-std=gnu17 -O1, the rows' defs)
 # from the nauty record (verified: bench/fetch.sh --verify-only) with
-# naurng.c and with lvccrng.c, each run once per input, succeed and give
+# naurng.c and with rngstub.c, both run on each comparison input, succeed and give
 # byte for byte the same output: canon16 "different\n", and canonio on
 # its run's input (canonio-rook.in, checked to be canon16.h's rook's
 # graph) and on 14 graphs of 1 to 320 vertices (one to five setwords a
@@ -9652,7 +9655,7 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
         # (programs.toml: repo_incs, then incs).
         rng_incs_ = {"canon16": ["-I", rng_pkg_, "-I", rng_root_], "canonio": ["-I", rng_root_]}
         for drv_ in ("canon16", "canonio") if rng_ver_ok_ else ():
-            for rng_ in ("naurng", "lvccrng"):
+            for rng_ in ("naurng", "rngstub"):
                 cmd_ = (["gcc", "-std=gnu17", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0", "-DHAVE_HWPOPCNT=0"]
                         + rng_incs_[drv_] + ["-o", os.path.join(rng_dir_, f"{drv_}-{rng_}")]
                         + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c", "schreier.c")]
@@ -9728,16 +9731,16 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
             except subprocess.TimeoutExpired:
                 return "timeout", b""
         if not rng_bad_:
-            a_, b_ = rng_out_("canon16-naurng", b""), rng_out_("canon16-lvccrng", b"")
+            a_, b_ = rng_out_("canon16-naurng", b""), rng_out_("canon16-rngstub", b"")
             if not (a_ == b_ == (0, b"different\n")):
-                rng_bad_.append(f"canon16: naurng {a_!r}, lvccrng {b_!r}")
+                rng_bad_.append(f"canon16: naurng {a_!r}, rngstub {b_!r}")
             for d_, i1_, i2_ in rng_pairs_:
                 canons_ = []
                 for i_ in (i1_, i2_):
-                    a_, b_ = rng_out_("canonio-naurng", i_), rng_out_("canonio-lvccrng", i_)
+                    a_, b_ = rng_out_("canonio-naurng", i_), rng_out_("canonio-rngstub", i_)
                     dec_ = rng_decode_(i_, b_[1]) if a_ == b_ and a_[0] == 0 else None
                     if dec_ is None:
-                        rng_bad_.append(f"canonio on {d_}: naurng status {a_[0]}, lvccrng status {b_[0]}"
+                        rng_bad_.append(f"canonio on {d_}: naurng status {a_[0]}, rngstub status {b_[0]}"
                                         + (", outputs differ" if a_[1] != b_[1] else ", not the input relabelled"))
                         break
                     canons_.append(dec_[1])
@@ -9748,7 +9751,7 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                            ("n = 2^23 + 1", (2 ** 23 + 1).to_bytes(4, "little") + bytes(64)),
                            ("a 3-byte header", (16).to_bytes(4, "little")[:3]),
                            ("an input one byte short", rng_rook_in_[:-1])):
-                for exe_ in ("canonio-naurng", "canonio-lvccrng"):
+                for exe_ in ("canonio-naurng", "canonio-rngstub"):
                     r_ = rng_out_(exe_, i_)
                     if r_ != (1, b""):
                         rng_bad_.append(f"{exe_} on {d_}: {r_[0]}, {len(r_[1])} bytes written, not 1 and none")
@@ -9791,7 +9794,7 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                                     ("link", gcc_ + ["-o", os.path.join(rng_dir_, f"{drv_}-stub")]
                                      + [os.path.join(rng_root_, u_) for u_ in ("nauty.c", "nautil.c", "naugraph.c",
                                                                              "schreier.c")]
-                                     + [os.path.join(rng_pkg_, "lvccrng.c"), os.path.join(rng_dir_, "stub.c"),
+                                     + [os.path.join(rng_pkg_, "rngstub.c"), os.path.join(rng_dir_, "stub.c"),
                                         os.path.join(rng_dir_, f"{drv_}-stub.o")])):
                     try:
                         r_ = procgroup.run_group(cmd_, 600, tmpdir=rng_dir_)
@@ -9811,7 +9814,7 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                     return r_.returncode, r_.stdout
                 except subprocess.TimeoutExpired:
                     return "timeout", b""
-            full_ = rng_out_("canonio-lvccrng", rng_rook_in_)[1]
+            full_ = rng_out_("canonio-rngstub", rng_rook_in_)[1]
             for d_, exe_, i_, env_, want_ in (
                     ("canon16, nauty's error at its first call", "canon16-stub", b"", {"LVCC_T_ERR_AT": "1"}, (1, b"")),
                     ("canon16, nauty's error at its second call", "canon16-stub", b"", {"LVCC_T_ERR_AT": "2"}, (1, b"")),
@@ -9838,10 +9841,32 @@ if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
                     r_ = rng_stub_(exe_, i_, **env_)
                     if r_ != want_ or len(full_) != 4 * 16 + 8 * 16:
                         rng_bad_.append(f"{d_}: {r_[0]}, {len(r_[1])} bytes written")
-    check(f"packages: nauty's theorem drivers, built with naurng.c and with lvccrng.c, give the same verified output"
+            # rngstub.c's ran_nextran aborts (SIGABRT, before it returns),
+            # called from a program of its own, which writes nothing and
+            # turns off its core dump first (RLIMIT_CORE 0), so the abort
+            # leaves no core file.
+            with open(os.path.join(rng_dir_, "callrng.c"), "w") as f:
+                f.write("#include <sys/resource.h>\nunsigned long long ran_nextran(void);\n"
+                        "int main(void) {\n  struct rlimit r = {0, 0};\n  setrlimit(RLIMIT_CORE, &r);\n"
+                        "  return (int)ran_nextran();\n}\n")
+            try:
+                # (naurng.h, which rngstub.c includes, needs nauty.h's
+                # configuration: the rows' defines and the release's headers.)
+                r_ = procgroup.run_group(["gcc", "-std=gnu17", "-O1", "-DWORDSIZE=64", "-DHAVE_HWLZCNT=0",
+                                          "-DHAVE_HWPOPCNT=0", "-I", rng_root_, "-o", os.path.join(rng_dir_, "callrng"),
+                                          os.path.join(rng_dir_, "callrng.c"), os.path.join(rng_pkg_, "rngstub.c")],
+                                         600, tmpdir=rng_dir_)
+                if r_.returncode != 0:
+                    rng_bad_.append(f"gcc of rngstub.c's caller (status {r_.returncode})")
+                elif (a_ := rng_out_("callrng", b"")) != (-signal.SIGABRT, b""):
+                    rng_bad_.append(f"rngstub.c's ran_nextran, called: status {a_[0]} and {len(a_[1])} bytes written,"
+                                    f" not status {-signal.SIGABRT} (SIGABRT) and none")
+            except subprocess.TimeoutExpired:
+                rng_bad_.append("gcc of rngstub.c's caller timed out")
+    check(f"packages: nauty's theorem drivers, built with naurng.c and with rngstub.c, give the same verified output"
           f" (canon16 different; canonio on {len(rng_pairs_)} graphs, the rook's fixture among them, each also"
           f" relabelled, with the same canonical graph) and refuse 4 bad inputs; through stubs, their error,"
-          f" EOF and order-bound branches"
+          f" EOF and order-bound branches; rngstub.c's ran_nextran aborts when called"
           + (f": {'; '.join(rng_bad_[:3])}" if rng_bad_ else ""), not rng_bad_)
 QUAKE_SRCS = ["cd_null.c", "cl_demo.c", "cl_input.c", "cl_main.c", "cl_parse.c", "cl_tent.c", "cmd.c", "common.c",
               "console.c", "crc.c", "cvar.c", "d_edge.c", "d_fill.c", "d_init.c", "d_modech.c", "d_part.c",
