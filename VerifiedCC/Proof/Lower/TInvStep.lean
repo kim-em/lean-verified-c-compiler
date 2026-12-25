@@ -18,8 +18,8 @@ statement form), continuations hand on theirs (`TypedK`), the value of a
 full expression is used as its typed context (`TypedC`) says, redex
 steps keep the source parts typed (`TInv.rstep`), calls suspend the
 caller with a hole (`plug_TR`) and enter a typed definition
-(`tinv_entry`), and returns fill the hole. At `mem := true` (`TInvM.cstep`)
-a call returned in memory at statement position starts a full
+(`tinv_entry`), and returns fill the hole. At `mem := true` (`TInvM.cstep`,
+at `vla := false`) a call returned in memory at statement position starts a full
 expression of `MemETAt`, which its steps keep (`MemETAt.cstep`, here,
 with the redex lemmas of `TInvMem.lean`), and returns into a caller of `MemETAt` fill its hole
 (`memF_cstep_ret`, `memF_cstep_wait`).
@@ -1110,7 +1110,10 @@ accept, so not `RegularAt`) starts a full
 expression of `MemETAt` (`memR_of_memStmt`), whose steps keep it
 (`MemETAt.cstep`), and a return to a caller of `MemETAt` fills its hole
 (`memF_cstep_ret`, `memF_cstep_wait`); every other step is
-`TInvAt.cstep₀`'s, or a statement expression's, as at `false`. -/
+`TInvAt.cstep₀`'s, or a statement expression's, as at `false`. At
+`vla := true` the units are checked at `vol := false` and the bodies at
+`mem := false`: `hvv : vl = true → vo = false` and `hvm : vl = true →
+mem = false`, so the `mem := true` branch is the `vla := false` case. -/
 theorem TInvM.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo false false mem = true) {E : C.EnvSpec} {log : List C.Event}
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl, mem⟩ (srcL ps) s)
     (hs : TInvM ps fl vl vo mem s) (hvv : vl = true → vo = false := by simp) (hvm : vl = true → mem = false := by simp) :
