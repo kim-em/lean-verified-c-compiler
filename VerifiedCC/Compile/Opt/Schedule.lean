@@ -34,8 +34,9 @@ puts in place of loads, and the conversions of written values it adds
 constant. Constant folding next: compare-and-branch needs nothing of
 it, and sees its constants. Compare-and-branch last: no pass creates an
 assignment of a comparison and a branch on it (folding rewrites
-expressions in place, and promotion's assignments are copies and
-conversions), so it sees every candidate the others leave. -/
+expressions in place, and promotion's added assignments are temporary
+reads, integer conversions and pointer expressions, none a comparison),
+so it sees every candidate the others leave. -/
 def schedule : List Pass := [promote, fold, cmpbr]
 
 /-- **`-O0` runs no pass** (docs/design/OPT.md, F3): an invariant of the

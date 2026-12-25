@@ -31,7 +31,7 @@ docs/design/OPT.md, section 3.3, *B3*.
   comparison of an `&&` (the second's value is passed to a join block)
   become branches on comparisons; a comparison stored in a variable (a
   slot) is not a candidate. The pass runs at every level but
-  `O0`, after constant folding.
+  `O0`, after slot promotion and constant folding.
 -/
 
 namespace VerifiedCC.Proof.Opt.CmpBranchTests

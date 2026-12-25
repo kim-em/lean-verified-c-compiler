@@ -464,29 +464,40 @@ def claimRound (f : Func) (ix : Std.HashMap Label Block) (C : Std.HashMap SlotId
           (b.params.zip e.args).foldl (fun D' pa => if !claimed D pa.1 || detE D pa.2.2 then D' else D'.erase (tkey pa.1)) D'
         else b.params.foldl (fun D' p => D'.erase (tkey p)) D') r.2) D
 
+/-- Claims rounds in fixed states `atL`, until a round drops no claim
+(well-founded recursion on the number of claims; a round only drops
+claims). -/
+def claimFix (f : Func) (ix : Std.HashMap Label Block) (C : Std.HashMap SlotId Cand) (atL : Label → St)
+    (D : Claims) : Claims :=
+  let D' := claimRound f ix C D atL
+  if D'.size < D.size then claimFix f ix C atL D' else D
+termination_by D.size
+
 /-- The claims to start from: every temporary `claimsOk` allows. -/
 def allTemps (f : Func) : Claims :=
   (defKeys f).fold (fun D k =>
     if !k.1.isFlt && f.resParam.all (fun r => tkey r != k) then D.insert k else D) {}
 
-/-- **The search**: candidates from one walk, then claims from all
-temporaries down, each round's flow states solved for the round's
-claims, until a round drops no claim (well-founded recursion on the
-number of claims; a round only drops claims). Every block's state is
-in the result (`flowStepC` records each of `flowLabels`), as `Sel.st`
-reads it. -/
+/-- **The search**: candidates from one walk (none: no search), then
+claims from all temporaries down: the flow states solved for the
+claims, from the states of the claims before (fewer claims give lower
+states, so the iteration starts above them), then claims rounds in
+those states until one drops no claim (`claimFix`), until the claims
+are stable (well-founded recursion on the number of claims; a round
+only drops claims). Every block's state is in the result (`flowStepC`
+records each of `flowLabels`), as `Sel.st` reads it. -/
 def select (f : Func) : Sel :=
   let cs := findCands f
   let C := candTab cs
   let k := cs.length
   let top : St := ⟨allBits k, allBits k, allBits k⟩
   let ix := f.index
-  let rec go (D : Claims) : Sel :=
-    let ins := flowSolveC f C D top {}
-    let D' := claimRound f ix C D (fun l => ins.getD l top)
-    if D'.size < D.size then go D' else { cands := cs, claims := D, ins }
+  let rec go (D : Claims) (ins₀ : Std.HashMap Label St) : Sel :=
+    let ins := flowSolveC f C D top ins₀
+    let D' := claimFix f ix C (fun l => ins.getD l top) D
+    if D'.size < D.size then go D' ins else { cands := cs, claims := D, ins }
   termination_by D.size
-  go (allTemps f)
+  if cs.isEmpty then { cands := [], claims := {}, ins := {} } else go (allTemps f) {}
 
 /-- The selection if it passes its check, else no candidate. -/
 def selection (f : Func) : Sel :=

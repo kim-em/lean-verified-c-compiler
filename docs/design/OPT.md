@@ -26,7 +26,7 @@ with no escape), and M3-c-2b-ii-3 (`promote` meets the pass contract,
 `Pass.Correct`), and M3-c-3a (`promote` keeps x86-64's checks after the
 middle end, `X64Keeps`), and M3-c-3b (`promote` the schedule's first
 pass, at every level but `-O0`, with its searches by well-founded
-recursion and its measurement); the rest
+recursion; its measurement is recorded in docs/OPTIMISATIONS.md); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -652,7 +652,7 @@ emitted unit; a later PR that adds an emitted form re-proves it for
 that form.
 *As implemented (PR 1b-ii-c, 2026-12-20):* `Opt.run_refs`
 (`Proof/Opt/Schedule.lean`, from each pass's `refs` through
-`foldl_refs` and `runOn_refs`, `Proof/Opt/Pass.lean`) and `Opt.refs_middleAt` (`Proof/Opt/Post.lean`) carry the
+`foldl_refs` and `runOn_refs`, `Proof/Opt/Pass.lean`) and `Opt.refs_middleAt` (`Proof/Opt/Post.lean` then; since M3-c-3b `Proof/Opt/Schedule.lean`) carry the
 references through the passes of a level: every reference of the output
 is one of the input's (a pass may drop references, not add them). Emission's facts on the bodies
 are `Proof.Emit.BlockGood` (`Proof/Emit/TotalSource.lean`), and
@@ -1235,7 +1235,9 @@ facts (`namesOk'_of`, `unitChecks_of_lower`, over `middleAt`, from
 re-proved for the objects emitted with each unit's actual options
 (`Links.mOf o U`, over `middleAt o U`). The bridging lemma
 `Main.middleAt_totality` and `Compile.middleAt_eq` are removed: no proof
-reads the schedule beyond `schedule_correct` and `schedule_x64Keeps`.
+reads the schedule beyond `schedule_correct` and `schedule_x64Keeps`
+(and, since M3-c-3b, `schedule_header`, whose header facts the chain
+after the middle end reads apart from the passes' proofs).
 
 ### 2.5 An `Mx` pass
 
@@ -1542,9 +1544,11 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   defined or not. The schedule's instances (`schedule_correct`,
   `run_pre`, `run_refs`, `run_refines`) moved to `Proof/Opt/Schedule.lean`,
   which imports each pass's proof. **Its place in the global order:**
-  first, at `O1`, `O2`, `O3`, `Os` and `Og` (`Pass.levels`), so that
-  later passes see folded operands; it was the only pass when it
-  landed (compare-and-branch follows it since PR 2b-ii), and its
+  first when it landed, at `O1`, `O2`, `O3`, `Os` and `Og`
+  (`Pass.levels`), so that later passes see folded operands; it was the
+  only pass then (compare-and-branch follows it since PR 2b-ii, and
+  slot promotion precedes it since M3-c-3b, so that it folds the
+  conversions promotion adds), and its
   estimate assumes the `-O1` pipeline of that day (`Rules.opt`, no other
   pass). It folds within one expression only: the lowering puts the
   result of each arithmetic operator in its own temporary, so
@@ -1661,8 +1665,9 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   (then `schedule = [fold, cmpbr]`: folding rewrites expressions in place
   and never makes an assignment and a branch on it, so no earlier pass of
   the schedule makes a new candidate; since M3-c-3b
-  `schedule = [promote, fold, cmpbr]`, promotion's assignments being
-  copies and conversions), at every level but `-O0`. A block
+  `schedule = [promote, fold, cmpbr]`, promotion's added assignments
+  being temporary reads, integer conversions and pointer expressions,
+  none a comparison), at every level but `-O0`. A block
   whose last instruction is `x := cmp op a b` (`x` of type `int`) and
   whose terminator is a branch on the temporary `x` becomes the block
   without the assignment and a `branch (cmp op a b)`, when `x` is read
@@ -1955,7 +1960,8 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   (`Compile/Opt/Schedule.lean`: `schedule = [promote, fold, cmpbr]`, so
   that constant folding folds the conversion of a constant a write adds,
   `roundExpr`, and compare-and-branch, whose candidates promotion's
-  copies and conversions never are, still runs last), at every level
+  added assignments, temporary reads, integer conversions and pointer
+  expressions, never are, still runs last), at every level
   but `-O0`. Its proofs are the schedule's (`schedule_correct`,
   `Proof/Opt/Schedule.lean`; `schedule_x64Keeps`,
   `Proof/Opt/X64Schedule.lean`), which import promotion's, which in
@@ -1972,8 +1978,12 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   *No fuel and no iteration caps*): each flow round is met with the
   states before it, so the states only fall and the sum of their
   masks' values is the measure, and the claims only shrink, their
-  number the measure; `selOk` checks the result whatever it is, in one
-  walk. M3-b's standalone checker (`promotable`, which the pass does
+  number the measure. Each claims iteration starts the flow from the
+  states before it (fewer claims give lower states) and runs claims
+  rounds in those states to stability (`claimFix`) before solving
+  again, and a function with no candidate skips the search (for the
+  compile-time cap, section 5); `selOk` checks the result whatever it
+  is, in one walk. M3-b's standalone checker (`promotable`, which the pass does
   not run) solves its own flow analysis, `Opt.flowSolve`, the same way,
   its measure the number of set facts, and `flowOk` checks that. Tests: the pass tests'
   rosters (`Proof/Opt/PassTests.lean`, a loop whose locals promote and
@@ -1981,9 +1991,11 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   `opt-timer`'s stages (tests/run.sh), a write of a constant whose
   added conversion folding folds (`Proof/Opt/PassTests.lean`), and
   tests/run.sh's level block (by the current emitter's slot-access
-  sequence, a loop function reads its three C slots from the frame at
-  `-O0` and exactly one, its parameter's, at every other level, with
-  the same zero-, one- and many-trip results). The rewrite keeps the position
+  sequence, with every other memory operand of the function accounted
+  for, a loop function reads three distinct C slots at `-O0` and at
+  every other level one, the first it writes, which the emitter's
+  parameter stores make its parameter's, and writes two others at
+  every level, with the same zero-, one- and many-trip results). The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or

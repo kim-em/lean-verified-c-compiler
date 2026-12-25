@@ -4950,9 +4950,10 @@ python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); o=r[
   "$out/time.jsonl" && pass "time report: outcome counts at -O0 (two units recorded, no pass run)" || fail "time report: outcome counts at -O0"
 #   At every other level, a promote row, a fold row and a cmpbr row per
 #   unit, each the unit's own compilation's (a.c's main promotes its
-#   local i, its fold is -7 / 2's negation, and both its functions branch
-#   on comparisons, so its counts differ from b.c's, which has nothing to
-#   promote, fold or substitute).
+#   local i, folding changes main, folding -7 / 2's negation and the
+#   conversion promotion adds to i's initial 0, and both its functions
+#   branch on comparisons, so its counts differ from b.c's, which has
+#   nothing to promote, fold or substitute).
 for lvl in -O1 -O2 -O3 -Os -Og; do
   rm -f "$out/time.jsonl" "$out/ta.jsonl" "$out/tb.jsonl"
   "$cc" $lvl "$fx/a.c" "$fx/b.c" -o "$out/tlv" --time-report="$out/time.jsonl" 2>/dev/null && \
@@ -4980,31 +4981,47 @@ done
 #   Slot promotion in the emitted code (OPT.md M3, `Opt.promote`): f's
 #   locals s and i are read from the frame at -O0 and kept in
 #   temporaries at every other level, where the only C slot f reads is
-#   its parameter n's (a parameter's slot is no candidate). The test's
-#   recognition rule, for the current emitter: a C slot access is
-#   `lea K(%rsp), %rcx` then a move from `(%rcx)` (a read of slot K);
-#   f has three C slots, n's, s's and i's, so at -O0 it reads three
-#   distinct slots and at every other level exactly one (n's, which can
-#   only stay in memory); any other read of `K(%rsp)` must be a
-#   callee-saved register's restore, of an offset the entry saved a
-#   register to. The
-#   program checks the loop's zero-, one- and many-trip results, the same
-#   at every level.
-printf 'int f(int n) { int s = 0; for (int i = 0; i < n; i++) s += i; return s; }\nint main(void) { return f(0) == 0 && f(1) == 0 && f(10) == 45 ? 0 : 1; }\n' > "$out/prom.c"
-#   prom_loads FILE.s MODE: with MODE O0, f reads three distinct slots;
-#   with MODE opt, exactly one.
+#   its parameter n's (a parameter's slot is no candidate), and the
+#   writes of s and i are kept (M3-c keeps every write). The test's
+#   recognition rule, for the current emitter: within f's own body (from
+#   `f:` to its `.cfi_endproc`, with no other global label between), a
+#   C slot access is `lea K(%rsp), %rcx` then a move from `(%rcx)` (a
+#   read of slot K) or to it (a write); n's slot is the first one
+#   written (the emitter stores the parameters first); and every other
+#   line with a memory operand is the stack probe `cmpb $0, (%rsp)`, a
+#   `(%rip)` address, the entry's save of a callee-saved register
+#   (`movq %R, K(%rsp)`, before f's first jump) or that register's
+#   restore from the same offset, so no slot read escapes the rule. The
+#   program checks the loop's zero-, one- and many-trip results (each
+#   iteration adds i + 1), the same at every level.
+printf 'int f(int n) { int s = 0; for (int i = 0; i < n; i++) s += i + 1; return s; }\nint main(void) { return f(0) == 0 && f(1) == 1 && f(10) == 55 ? 0 : 1; }\n' > "$out/prom.c"
+#   prom_loads FILE.s MODE: with MODE O0, f reads n's slot and two others;
+#   with MODE opt, only n's; with either, f writes two slots besides n's.
 prom_loads='import re, sys
 L = [l.strip() for l in open(sys.argv[1])]
 i = L.index("f:")
-L = L[i:L.index(".cfi_endproc", i)]
+L = L[i + 1:L.index(".cfi_endproc", i)]
+if any(re.fullmatch(r"[A-Za-z_][\w.$]*:", l) for l in L): sys.exit(1)
 j = next(k for k, l in enumerate(L) if l.startswith("jmp"))
-ld = []
-for a, b in zip(L, L[1:]):
-    m = re.fullmatch(r"lea (\d+)\(%rsp\), %rcx", a)
-    if m and re.fullmatch(r"mov\w* \(%rcx\), %\w+", b): ld.append(m.group(1))
-saved = {m.group(1) for l in L[:j] for m in [re.fullmatch(r"movq %\w+, (\d+)\(%rsp\)", l)] if m}
-direct = {m.group(1) for l in L for m in [re.fullmatch(r"mov\w* (\d+)\(%rsp\), %\w+", l)] if m}
-ok = direct <= saved and len(set(ld)) == (3 if sys.argv[2] == "O0" else 1)
+cs = {"rbx", "rbp", "r12", "r13", "r14", "r15"}
+saved, rd, wr, used = set(), [], [], set()
+for k, l in enumerate(L):
+    m = re.fullmatch(r"movq %(\w+), (\d*)\(%rsp\)", l)
+    if k < j and m and m.group(1) in cs: saved.add((m.group(1), m.group(2))); used.add(k)
+for k, l in enumerate(L):
+    if k in used or "(" not in l or l.startswith("."): continue
+    m = re.fullmatch(r"leaq? (\d*)\(%rsp\), %rcx", l)
+    n = L[k + 1] if k + 1 < len(L) else ""
+    if m and re.fullmatch(r"mov\w* \(%rcx\), %\w+", n): rd.append(m.group(1)); used.add(k + 1); continue
+    if m and re.fullmatch(r"mov\w* %\w+, \(%rcx\)", n): wr.append(m.group(1)); used.add(k + 1); continue
+    m = re.fullmatch(r"movq (\d*)\(%rsp\), %(\w+)", l)
+    if m and (m.group(2), m.group(1)) in saved: continue
+    if l == "cmpb $0, (%rsp)" or re.fullmatch(r"leaq? [\w.$]+\(%rip\), %\w+", l): continue
+    sys.exit(1)
+if not wr: sys.exit(1)
+p = wr[0]
+want = 3 if sys.argv[2] == "O0" else 1
+ok = p in rd and len(set(rd)) == want and len(set(wr) - {p}) == 2
 sys.exit(0 if ok else 1)'
 pok=1
 "$cc" -O0 -S "$out/prom.c" -o "$out/prom-O0.s" && python3 -I -c "$prom_loads" "$out/prom-O0.s" O0 || pok=0
@@ -5013,7 +5030,7 @@ for lvl in -O1 -O2 -O3 -Os -Og; do
   "$cc" $lvl -S "$out/prom.c" -o "$out/prom$lvl.s" && python3 -I -c "$prom_loads" "$out/prom$lvl.s" opt || pok=0
   "$cc" $lvl "$out/prom.c" -o "$out/prom$lvl" && timeout --kill-after=10 60 "$out/prom$lvl" || pok=0
 done
-[ $pok = 1 ] && pass "slot promotion: f's locals are read from the frame at -O0, and at -O1, -O2, -O3, -Os and -Og only its parameter's slot is, with the same zero-, one- and many-trip results" \
+[ $pok = 1 ] && pass "slot promotion: f's locals are read from the frame at -O0, and at -O1, -O2, -O3, -Os and -Og only its parameter's slot is, their writes kept, with the same zero-, one- and many-trip results" \
   || fail "slot promotion: f's slot reads at -O0 or at another level, or a result, differ from what promotion gives"
 #   A 32-bit value set by a 64-bit copy (OPT.md B1, `Rules.set64Rule`):
 #   at -O0 a 32-bit copy whose source and destination share a register

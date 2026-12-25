@@ -38,8 +38,8 @@ folding, then compare-and-branch; their own tests are
   compare-and-branch leaves nothing to promote or fold), on lowered C
   with locals, comparisons, branches and foldable operators. Folding
   after promotion folds the conversion promotion adds to a write of a
-  constant (`int x = 7; return x;`: promotion's change is the only
-  thing folding changes).
+  constant (`int x = 7; return x;`: folding alone changes nothing in
+  it, and after promotion it changes the conversion).
 -/
 
 namespace VerifiedCC.Proof.Opt.PassTests
@@ -169,6 +169,7 @@ def fixpoint (l : OptLevel) (g : Cfg.Unit) (want : List (String × Nat × Nat ×
     [("promote", 0, 1, 0), ("fold", 1, 0, 0), ("cmpbr", 1, 0, 0)] 1 &&
   fixpoint l (midOf "int f(void) { int x = 7; return x; }")
     [("promote", 1, 0, 0), ("fold", 1, 0, 0), ("cmpbr", 0, 1, 0)] 0 &&
+  (fold.apply (midOf "int f(void) { int x = 7; return x; }")).2 == ("fold", 0, 1, 0) &&
   fixpoint l (midOf "int f(void) { return 7; }")
     [("promote", 0, 1, 0), ("fold", 0, 1, 0), ("cmpbr", 0, 1, 0)] 0 &&
   stable l unit3 &&
