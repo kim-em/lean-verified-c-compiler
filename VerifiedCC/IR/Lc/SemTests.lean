@@ -8,6 +8,8 @@ import VerifiedCC.IR.Cfg.SemTests
 import VerifiedCC.C.WritableTactics
 import VerifiedCC.C.VolFacts
 import VerifiedCC.C.VolChecks
+import VerifiedCC.C.SemTestsWritable
+import VerifiedCC.C.SemTestsBitfields
 
 /-!
 # Regression tests of the `Lc` semantics, independent of any proof
@@ -80,10 +82,14 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `C.bfMerge`: the field's bits, signed or not, the others kept),
   `lc_bf_storeVal` (`BFStoreVal`: an integer as it is, an indeterminate
   value as any value of the field's width), `lc_bfstore_bfload`
-  (`InstrStep.bfstore` merges the field into its byte, `InstrStep.bfload`
-  reads it back), `lc_bfinit_const` (`InstrStep.bfinit` writes a `const`
-  object's field, `InstrStep.bfstore` has no step), `lc_bf_isBf`
-  (`Instr.isBf`);
+  (`InstrStep.bfstore` merges the field into its byte, the next byte
+  kept, `InstrStep.bfload` reads it back), `lc_bf_resolve` (the whole
+  structure resolved, at alignment 1; `BFOk`), `lc_bf_indet` (an
+  indeterminate field read, an indeterminate value stored),
+  `lc_bfinit_const` (`InstrStep.bfinit` writes a `const` object's field,
+  only in a slot; `InstrStep.bfstore` has no step),
+  `lc_bfstore_mask_writable` (writability of the field's bits only),
+  `lc_bf_isBf` (`Instr.isBf`);
 * the varargs builtins (varargs-defs PR 1b-i): `lc_vaStart_vaEnd`
   (`InstrStep.vaStart` sets the structure from the frame, `InstrStep.vaEnd`
   steps by the mark), `lc_vaStart_needs_frame`, `lc_vaEnd_unstarted` (no
@@ -3126,18 +3132,21 @@ theorem bfU_fits (ints : List (BitVec 8)) : Sty.IntFits .b32 true (bfValue bfU i
   show FitsSigned 32 ((natOfBytes ints / 2 ^ 4 % 2 ^ 3 : Nat) : Int)
   unfold FitsSigned; omega
 
-/-- `p->f := 5`, then `x := p->f`, with `p = &a[1]`, whose first byte
-is 7 (`memArr'`): the store merges 5 into bits 4 to 6 of the byte
-(`InstrStep.bfstore`, `Mem.BFWrite`), which becomes `0x57`, the bits
-outside the field kept and the next byte untouched; the load reads 5
-back (`InstrStep.bfload`, `Mem.BFRead`). -/
+/-- `memArr` with `a[1] = 0x0907`: byte 4 is 7, byte 5 is 9. -/
+def memArr9 : Mem := memArr.update 0 (Mem.setBytes arr 4 ((bytesOfInt 4 0x0907).map .int))
+
+/-- `p->f := 5`, then `x := p->f`, with `p = &a[1]`, whose first byte is
+7 and second 9 (`memArr9`): the store merges 5 into bits 4 to 6 of the
+first byte (`InstrStep.bfstore`, `Mem.BFWrite`), which becomes `0x57`,
+the bits outside the field kept and the next byte untouched; the load
+reads 5 back (`InstrStep.bfload`, `Mem.BFRead`). -/
 theorem lc_bfstore_bfload :
-    ∃ m', InstrStep ctxArr ρ₁ (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false) memArr' ρ₁ m' ∧
-      (∃ blk, m'.blocks 0 = some blk ∧ blk.contents 4 = .int 0x57 ∧ blk.contents 5 = .int 0) ∧
+    ∃ m', InstrStep ctxArr ρ₁ (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false) memArr9 ρ₁ m' ∧
+      (∃ blk, m'.blocks 0 = some blk ∧ blk.contents 4 = .int 0x57 ∧ blk.contents 5 = .int 9) ∧
       ∃ v m'', InstrStep ctxArr ρ₁ (.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4) m'
         (ρ₁.set ⟨.cint, ⟨2⟩⟩ v) m'' ∧ v = .int 5 := by
-  have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
-    simp [memArr', Mem.update]
+  have hb : memArr9.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 0x0907).map .int)) := by
+    simp [memArr9, Mem.update]
   have hal : ∀ (m : Mem) p, Mem.Aligned m p 1 := fun _ _ _ _ => Nat.mod_one _
   refine ⟨_, .bfstore (q := .blk 0 4 .whole) (v := .int 5) (x := 5) ⟨by decide, by decide⟩ (by decide) (by decide) (.inl rfl)
     (.blk hb rfl rfl (by decide) (hal _ _)) hb (by bf_writable)
@@ -3151,38 +3160,237 @@ theorem lc_bfstore_bfload :
       (.mk rfl (.other (fun _ _ h => by cases h) .nil)), ?_⟩
     decide
 
+/-- Temporary 1 holds `&a[0] + o` (`ρAt`), or the address 0 (`ρNull`);
+`memDead`: `a` dead. -/
+abbrev ρAt (o : Nat) : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 o .whole))
+abbrev ρNull : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.addr 0))
+def memDead : Mem := memArr.update 0 { arr with alive := false }
+
+/-- **The access resolves the whole structure or union, at alignment 1**
+(`Mem.Resolve`, as `C.BFAt`): a 4-byte structure at the unaligned offset
+5 is read; one at offset 14, whose field's byte is within the block but
+whose last two bytes are not, has no load, store or initialisation; nor
+has a field whose bytes are not within the structure (`BFOk`), nor one
+through a pointer that is no block's (an address, as a null pointer) or
+into a dead object. -/
+theorem lc_bf_resolve :
+    (∃ v m', InstrStep ctxArr (ρAt 5) (.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4) memArr'
+      ((ρAt 5).set ⟨.cint, ⟨2⟩⟩ v) m') ∧
+    (¬ ∃ ρ' m', InstrStep ctxArr (ρAt 14) (.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4) memArr' ρ' m') ∧
+    (¬ ∃ ρ' m', InstrStep ctxArr (ρAt 14) (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false) memArr' ρ' m') ∧
+    (¬ ∃ ρ' m', InstrStep ctxArr (ρAt 14) (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 true) memArr' ρ' m') ∧
+    (¬ ∃ ρ' m', InstrStep ctxArr (ρAt 4) (.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 0) memArr' ρ' m') ∧
+    (¬ ∃ ρ' m', InstrStep ctxArr ρNull (.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4) memArr' ρ' m') ∧
+    (¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4) memDead ρ' m') := by
+  have hb : memArr'.blocks 0 = some (Mem.setBytes arr 4 ((bytesOfInt 4 7).map .int)) := by
+    simp [memArr', Mem.update]
+  have hn : ∀ o, memArr'.norm (.blk 0 o .whole) = .blk 0 o .whole := fun _ => rfl
+  have short : ∀ {sz b o}, memArr'.Resolve (.blk 0 14 .whole) sz 1 b o → sz = 4 → False := by
+    intro sz b o hr hs
+    cases hr with
+    | blk hb' _ _ hle =>
+      rw [hb] at hb'; cases hb'
+      simp [Mem.setBytes, arr] at hle; omega
+  refine ⟨⟨_, _, .bfload (q := .blk 0 5 .whole) (b := 0) (o := 5) ⟨by decide, by decide⟩ bfU_fits (by decide)
+      (.blk hb rfl rfl (by decide) fun _ _ => Nat.mod_one _)
+      (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k)
+      (.mk hb (.other (fun _ _ h => by cases h) .nil))⟩, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | bfload _ _ hp hr =>
+      simp only [Expr.eval, ρAt, Cfg.Temps.set] at hp; cases hp
+      rw [hn] at hr; exact short hr rfl
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | bfstore _ hp _ _ hr =>
+      simp only [Expr.eval, ρAt, Cfg.Temps.set] at hp; cases hp
+      rw [hn] at hr; exact short hr rfl
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | bfinit _ hp _ _ hr =>
+      simp only [Expr.eval, ρAt, Cfg.Temps.set] at hp; cases hp
+      rw [hn] at hr; exact short hr rfl
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | bfload hok => exact absurd hok.2 (by decide)
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | bfload _ _ hp hr =>
+      simp only [Expr.eval, ρNull, Cfg.Temps.set] at hp; cases hp
+      have : memArr'.norm (.addr 0) = .addr 0 := rfl
+      rw [this] at hr; cases hr
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | bfload _ _ hp hr =>
+      simp only [Expr.eval, ρ₁, Cfg.Temps.set] at hp; cases hp
+      have : memDead.norm (.blk 0 4 .whole) = .blk 0 4 .whole := rfl
+      rw [this] at hr
+      cases hr with
+      | blk hb' hal =>
+        simp only [memDead, Mem.update, ↓reduceIte, Option.some.injEq] at hb'
+        subst hb'; exact absurd hal (by decide)
+
+/-- Temporary 3 holds an indeterminate `int`. -/
+abbrev ρU : Cfg.Temps := ρ₁.set ⟨.cint, ⟨3⟩⟩ .undef
+
+/-- **Indeterminate fields** (`Mem.BFRead`, `Mem.BFWrite`): the field of
+the uninitialised `a[1]` (`memArr`) reads as indeterminate, and the
+store of an indeterminate value (`BFStoreVal`) may write any value of the
+field's width, here 3 (the field's byte becomes `0x30`, its other bits,
+indeterminate before, taking the chosen `fill`). -/
+theorem lc_bf_indet :
+    (∃ v m', InstrStep ctxArr ρ₁ (.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4) memArr
+      (ρ₁.set ⟨.cint, ⟨2⟩⟩ v) m' ∧ v = .undef) ∧
+    ∃ m', InstrStep ctxArr ρU (.bfstore (.temp (t := .ptr) ⟨1⟩) (.temp (t := .cint) ⟨3⟩) bfU 4 false) memArr ρU m' ∧
+      ∃ blk, m'.blocks 0 = some blk ∧ blk.contents 4 = .int 0x30 := by
+  have hb : memArr.blocks 0 = some arr := by simp [memArr]
+  have hal : ∀ (m : Mem) p, Mem.Aligned m p 1 := fun _ _ _ _ => Nat.mod_one _
+  refine ⟨⟨_, _, .bfload (q := .blk 0 4 .whole) (b := 0) (o := 4) ⟨by decide, by decide⟩ bfU_fits (by decide)
+      (.blk hb rfl rfl (by decide) (hal _ _))
+      (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k)
+      (.mk hb (.other (fun _ _ h => by cases h) .nil)), ?_⟩,
+    _, .bfstore (q := .blk 0 4 .whole) (v := .undef) (x := 3) ⟨by decide, by decide⟩ (by decide) (by decide)
+      (.inr ⟨rfl, by decide⟩) (.blk hb rfl rfl (by decide) (hal _ _)) hb (by bf_writable)
+      (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k)
+      (.mk (fill := [0]) hb (.other (fun _ _ h => by cases h) .nil) hb rfl), _, rfl, ?_⟩
+  · decide
+  · decide
+
 /-- **The initialisation of a `const` object's bit-field writes it**
-(`InstrStep.bfinit`, as `Step.initBFV`), **but a store to it has no
-step** (`InstrStep.bfstore`: `Block.BFWritable`, C17 6.7.3p6): the
-storage is writable (`object true`), so the store is refused for the
-`const` bits of the field alone. -/
+(`InstrStep.bfinit`, as `Step.initBFV`): 5 at bits 4 to 6 of the
+uninitialised byte, its other bits taking the chosen `fill`, 0; **but a
+store to it has no step** (`InstrStep.bfstore`: `Block.BFWritable`, C17
+6.7.3p6): the storage is writable (`object true`), so the store is
+refused for the `const` bits of the field alone. Nor is there an
+initialisation of an object that is no slot of the activation
+(`bfinit`, as `init`). -/
 theorem lc_bfinit_const :
-    (∃ m', InstrStep ctxArr ρ₁ (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 true) memC ρ₁ m') ∧
-    ¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false) memC ρ' m' := by
+    (∃ m', InstrStep ctxArr ρ₁ (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 true) memC ρ₁ m' ∧
+      ∃ blk, m'.blocks 0 = some blk ∧ blk.contents 4 = .int 0x50) ∧
+    (¬ ∃ ρ' m', InstrStep ctxArr ρ₁ (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false) memC ρ' m') ∧
+    ¬ ∃ ρ' m', InstrStep ctx ρ₁ (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 true) memC ρ' m' := by
   have hb : memC.blocks 0 = some arrC := by simp [memC]
   refine ⟨⟨_, .bfinit (q := .blk 0 4 .whole) (v := .int 5) (x := 5) (sl := 0) ⟨by decide, by decide⟩ (by decide) (by decide)
     (.inl rfl) (.blk hb rfl rfl (by decide) fun _ _ => Nat.mod_one _) rfl
     (.of_none fun blk h => by rw [hb] at h; cases h; exact fun j k => declTy_noVol rfl j k)
+    (.mk (fill := [0]) hb (.other (fun _ _ h => by cases h) .nil) hb rfl), _, rfl, by decide⟩, ?_, ?_⟩
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | bfstore _ hp _ _ hr hb' hw =>
+      simp only [Expr.eval, ρ₁, Cfg.Temps.set] at hp
+      cases hp
+      have : memC.norm (.blk 0 4 .whole) = .blk 0 4 .whole := rfl
+      rw [this] at hr
+      cases hr with
+      | blk hb'' =>
+        rw [hb] at hb'; cases hb'
+        exact hw.2 4 4 (Nat.le_refl _) (by decide) (by decide)
+          ⟨by decide, C.constAt_array1 (m := 4) (e := cintQ) (qa := {}) (w := none) rfl
+            (by intro c h; cases h) (by intro e l h; cases h) (sz := 4) (by decide +kernel) rfl (by decide) (by decide)⟩
+  · rintro ⟨ρ', m', h⟩
+    cases h with
+    | bfinit _ _ _ _ _ hs => simp [ctx] at hs
+
+/-- `struct B { const unsigned a : 3; unsigned b : 4; }`
+(`C.SemTestsWritable.bBlk`) at block 0, and temporary 1 holding its
+address. -/
+abbrev memB : Mem := C.SemTests.mem1 C.SemTestsWritable.bBlk
+abbrev ρB : Cfg.Temps := ρ₀.set ⟨.ptr, ⟨1⟩⟩ (.ptr (.blk 0 0 .whole))
+
+theorem memB_noVol : ∀ blk, memB.blocks 0 = some blk → ∀ j k, ¬ blk.VolatileAt j k := by
+  intro blk h j k
+  simp only [memB, C.SemTests.mem1, ↓reduceIte, Option.some.injEq] at h
+  subst h
+  refine Block.not_volatileAt_byte (fun k hk => ?_) k
+  by_cases hj : j < 4
+  · have : ∀ j < 4, ∀ k < 8, C.SemTestsWritable.bBlk.noVolAtB j k = true := by decide +kernel
+    exact this j hj k hk
+  · simp [Block.noVolAtB, C.SemTestsWritable.bBlk, C.SemTestsWritable.wblk, hj]
+
+/-- **A bit-field store asks writability of the field's bits only**
+(`Block.BFWritable`, C17 6.7.3p6): `b`, sharing its byte with the
+`const` bit-field `a`, is stored, while a byte store at the same byte has
+no step. -/
+theorem lc_bfstore_mask_writable :
+    (∃ m', InstrStep ctxArr ρB (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) (C.SemTestsTyped.bfL 0 3 4) 4 false)
+      memB ρB m') ∧
+    ¬ ∃ ρ' m', InstrStep ctxArr ρB (.store (.temp (t := .ptr) ⟨1⟩) (.const (w := .b8) (s := false) 5) 1) memB ρ' m' := by
+  have hb : memB.blocks 0 = some C.SemTestsWritable.bBlk := by simp [memB, C.SemTests.mem1]
+  refine ⟨⟨_, .bfstore (q := .blk 0 0 .whole) (v := .int 5) (x := 5) ⟨by decide, by decide⟩ (by decide) (by decide)
+    (.inl rfl) (.blk hb rfl rfl (by decide) fun _ _ => Nat.mod_one _) hb C.SemTestsWritable.bf_writable_b
+    (.of_none fun blk h => memB_noVol blk h)
     (.mk (fill := [0]) hb (.other (fun _ _ h => by cases h) .nil) hb rfl)⟩, ?_⟩
   rintro ⟨ρ', m', h⟩
   cases h with
-  | bfstore _ hp _ _ hr hb' hw =>
-    simp only [Expr.eval, ρ₁, Cfg.Temps.set] at hp
+  | store hp _ hs =>
+    simp only [Expr.eval, ρB, Cfg.Temps.set] at hp
     cases hp
-    have : memC.norm (.blk 0 4 .whole) = .blk 0 4 .whole := rfl
-    rw [this] at hr
-    cases hr with
-    | blk hb'' =>
-      rw [hb] at hb'; cases hb'
-      exact hw.2 4 4 (Nat.le_refl _) (by decide) (by decide)
-        ⟨by decide, C.constAt_array1 (m := 4) (e := cintQ) (qa := {}) (w := none) rfl
-          (by intro c h; cases h) (by intro e l h; cases h) (sz := 4) (by decide +kernel) rfl (by decide) (by decide)⟩
+    cases hs with
+    | mk hr hb' hw _ =>
+      have : memB.norm (.blk 0 0 .whole) = .blk 0 0 .whole := rfl
+      rw [this] at hr
+      cases hr with
+      | blk hb'' =>
+        rw [hb] at hb'; cases hb'
+        have hcs : (Cfg.chunkOf (Sty.int Bits.b8 false)).size = 1 := rfl
+        have h255 : ∀ k < 8, (255 : BitVec 8).getLsbD k = true := by decide
+        refine C.SemTestsWritable.not_bf_writable_a ⟨hw.1, fun j k h1 h2 hm hc => ?_⟩
+        have hj : j = 0 := by simp [bfCoverOff, bfCoverLen, C.SemTestsTyped.bfL] at h1 h2; omega
+        subst hj
+        exact hw.2 0 k (Nat.le_refl _) (by rw [hcs]; omega) (h255 k (C.SemTestsWritable.bf_mask_bit hm)) hc
+
+/-- **A bit-field access exposes the pointer fragments it reads**, as
+`Mem.BFRead` and `Mem.BFWrite` do (`C.SemTestsBitfields.bf_read_frag`,
+`bf_write_frag`, `bf_write_full_no_expose`), through the instructions:
+in `C.SemTestsR3.fragMem₁`, whose block 0 starts with a fragment of a
+pointer to block 1, the signed 3-bit field over that byte reads its low
+bits, `-4`, the field's least value, and exposes block 1; a store to a
+field keeping some of the byte's bits exposes it too, and one to a field
+filling the byte does not. -/
+theorem lc_bf_frag_expose :
+    (∀ ρ' m', InstrStep ctxArr ρB (.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) C.SemTestsBitfields.bfA 1)
+      C.SemTestsR3.fragMem₁ ρ' m' → ρ' = ρB.set ⟨.cint, ⟨2⟩⟩ (.int (-4)) ∧ m' = C.SemTestsR3.fragMem₂) ∧
+    (∀ m', InstrStep ctxArr ρB (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 0) C.SemTestsBitfields.bfB 1 false)
+      C.SemTestsR3.fragMem₁ ρB m' → m'.blocks 1 = C.SemTestsR3.fragMem₂.blocks 1) ∧
+    (∀ m', InstrStep ctxArr ρB (.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 0) C.SemTestsBitfields.bf8 1 false)
+      C.SemTestsR3.fragMem₁ ρB m' → m'.blocks 1 = C.SemTestsR3.fragMem₁.blocks 1) := by
+  have hn : C.SemTestsR3.fragMem₁.norm (.blk 0 0 .whole) = .blk 0 0 .whole := rfl
+  have hx : ∀ {x : Int}, BFStoreVal C.SemTestsBitfields.bfB (.int 0) x → x = 0 := by
+    intro x h; rcases h with h | ⟨h, -⟩ <;> cases h; rfl
+  have hx8 : ∀ {x : Int}, BFStoreVal C.SemTestsBitfields.bf8 (.int 0) x → x = 0 := by
+    intro x h; rcases h with h | ⟨h, -⟩ <;> cases h; rfl
+  refine ⟨fun ρ' m' h => ?_, fun m' h => ?_, fun m' h => ?_⟩
+  · cases h with
+    | bfload _ _ hp hr _ hB =>
+      simp only [Expr.eval, ρB, Cfg.Temps.set] at hp; cases hp
+      rw [hn] at hr
+      cases hr with
+      | blk =>
+        obtain ⟨h1, h2⟩ := (C.SemTestsBitfields.bf_read_frag _ _).1 hB
+        exact ⟨by rw [h2], h1⟩
+  · cases h with
+    | bfstore _ hp he hsv hr _ _ _ hB =>
+      simp only [Expr.eval, ρB, Cfg.Temps.set] at hp; cases hp
+      simp only [Expr.eval, ci] at he; cases he
+      obtain rfl := hx hsv
+      rw [hn] at hr
+      cases hr with
+      | blk => exact (C.SemTestsBitfields.bf_write_frag _ hB).2.2
+  · cases h with
+    | bfstore _ hp he hsv hr _ _ _ hB =>
+      simp only [Expr.eval, ρB, Cfg.Temps.set] at hp; cases hp
+      simp only [Expr.eval, ci] at he; cases he
+      obtain rfl := hx8 hsv
+      rw [hn] at hr
+      cases hr with
+      | blk => exact (C.SemTestsBitfields.bf_write_full_no_expose _ hB).2.1
 
 /-- `Instr.isBf`: the bit-field accesses, which selection refuses until
 BF-2 (docs/design/BITFIELDS.md, section 3). -/
 theorem lc_bf_isBf :
     (Instr.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4).isBf = true ∧
       (Instr.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false).isBf = true ∧
-      (Instr.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4).isBf = false := ⟨rfl, rfl, rfl⟩
+      (Instr.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 true).isBf = true ∧
+      (Instr.store (.temp (t := .ptr) ⟨1⟩) (ci 7) 4).isBf = false := ⟨rfl, rfl, rfl, rfl⟩
 
 end VerifiedCC.IR.Lc.SemTests

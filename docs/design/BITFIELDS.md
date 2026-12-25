@@ -55,7 +55,9 @@ The rules' further premises:
   difference out (section 4, BF-5).
 
 The flat machine (`FAct.instr`) reads the field's bytes, and a store
-writes back their merge with the new value (`C.bfMerge`). The bridge
+writes back their merge with the new value (`C.bfMerge`); an access
+whose bytes run past `2 ^ 64` is undefined, as `va_start`'s is (no
+object of the source does, `C.Mem.addrBound`). The bridge
 relates the two (`Bridge/BitField.lean`: `MemInv.bfRead_sim`,
 `MemInv.bfWrite_sim`; `instr_sim`'s cases). A byte the source holds as
 an integer is the flat byte, so the source's value is the flat one or

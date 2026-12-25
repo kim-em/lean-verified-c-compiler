@@ -24,8 +24,12 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`),
   which resumes the caller with its own frame (`flt_ext_call_resume`);
 * a bit-field store writes the stored value modulo the field's width at
-  the field's bits, a load reads them back as the field's type, signed
-  or not (`bf_flat_store_load`, docs/design/BITFIELDS.md, BF-1);
+  the field's bits, keeping the other bits and the temporaries, and a
+  load decodes them as the field is signed or not (`bf_flat_store_load`,
+  `bf_flat_wide`: a field across two bytes, at an offset, and a stored
+  value read at its own signedness); a reserved, unwritable or unmapped
+  byte of the field's, or bytes past `2 ^ 64`, refuse the accesses
+  (`bf_flat_checks`, docs/design/BITFIELDS.md, BF-1);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -674,26 +678,111 @@ theorem farith_nan_first :
 
 /-- `unsigned f : 3` (`bfU3`) and `signed f : 3` (`bfS3`) at bits 4 to 6
 of the first byte of `g`'s slot; `bfAfterStore i`: `i` after the store
-of 13 to `bfU3`. -/
+of 13 to `bfU3`, with the temporaries the store returns, from temporary
+7 holding 42. -/
 def bfU3 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, false⟩
 def bfS3 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, true⟩
 
-/-- The flat bit-field accesses (docs/design/BITFIELDS.md, BF-1, `FAct.instr`): storing
-13 into `bfU3` writes 13 modulo 8 at bits 4 to 6 of the zero byte, which
-becomes `0x50` (a byte load reads it); `bfU3` reads 5 back, and `bfS3`,
-the same bits as a signed field, `-3`. -/
-def bfAfterStore (i : Instr) : Option (FTemps × FMem) :=
-  (gAct.instr FL1 (fun _ => false) (fun _ => false) m1
-    (.bfstore (.slot 0) (.const (s := true) (w := .b32) 13) bfU3 4 false)).bind fun p =>
-      gAct.instr FL1 (fun _ => false) (fun _ => false) p.2 i
+def gAct7 : FAct := { gAct with temps := FTemps.zero.set (⟨7⟩ : Temp .cint) 42 }
 
+def bfAfterStore (i : Instr) : Option (FTemps × FMem) :=
+  (gAct7.instr FL1 (fun _ => false) (fun _ => false) m1
+    (.bfstore (.slot 0) (.const (s := true) (w := .b32) 13) bfU3 4 false)).bind fun p =>
+      { gAct7 with temps := p.1 }.instr FL1 (fun _ => false) (fun _ => false) p.2 i
+
+/-- The flat bit-field accesses (docs/design/BITFIELDS.md, BF-1,
+`FAct.instr`): storing 13 into `bfU3` writes 13 modulo 8 at bits 4 to 6
+of the zero byte, which becomes `0x50` (a byte load reads it), and keeps
+the temporaries; `bfU3` reads 5 back, and `bfS3`, the same bits as a
+signed field, `-3`. -/
 theorem bf_flat_store_load :
     (bfAfterStore (.load (t := .int .b8 false) ⟨1⟩ (.slot 0) 1 .plain)).map
         (fun p => (p.1.get (⟨1⟩ : Temp (.int .b8 false)) : BitVec 8)) = some 0x50 ∧
+      (bfAfterStore (.load (t := .int .b8 false) ⟨1⟩ (.slot 0) 1 .plain)).map
+        (fun p => (p.1.get (⟨7⟩ : Temp .cint) : BitVec 32)) = some 42 ∧
       (bfAfterStore (.bfload (w := .b32) (s := true) ⟨0⟩ (.slot 0) bfU3 4)).map
         (fun p => (p.1.get (⟨0⟩ : Temp .cint) : BitVec 32)) = some 5 ∧
       (bfAfterStore (.bfload (w := .b32) (s := true) ⟨0⟩ (.slot 0) bfS3 4)).map
         (fun p => (p.1.get (⟨0⟩ : Temp .cint) : BitVec 32)) = some (BitVec.ofInt 32 (-3)) := by
+  decide +kernel
+
+/-- A field of 5 bits from bit 14 (`bfW5`, signed `bfW5s`): its bytes are
+bytes 1 and 2 of the structure (`C.bfCoverOff`, `C.bfCoverLen`); a
+12-bit field from bit 0 (`bf12`). -/
+def bfW5 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 14, 5, false⟩
+def bfW5s : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 14, 5, true⟩
+def bf12 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 0, 12, false⟩
+
+/-- `i` after the bit-field store `st` to `g`'s slot, which holds zero
+(`bfAfter0`), or after an ordinary store of `0xFFFFFFFF` to it, then
+`st` (`bfAfter1`); `ld32 r`: the slot's word, as `r` gives it. -/
+def bfAfter0 (st i : Instr) : Option (FTemps × FMem) :=
+  (gAct.instr FL1 (fun _ => false) (fun _ => false) m1 st).bind fun p =>
+    gAct.instr FL1 (fun _ => false) (fun _ => false) p.2 i
+
+def bfAfter1 (st i : Instr) : Option (FTemps × FMem) :=
+  (gAct.instr FL1 (fun _ => false) (fun _ => false) m1
+    (.store (.slot 0) (.const (s := false) (w := .b32) 0xFFFFFFFF) 4)).bind fun p =>
+  (gAct.instr FL1 (fun _ => false) (fun _ => false) p.2 st).bind fun p =>
+    gAct.instr FL1 (fun _ => false) (fun _ => false) p.2 i
+
+def w32 : Instr := .load (t := .int .b32 false) ⟨1⟩ (.slot 0) 4 .plain
+
+def ld32 (r : Option (FTemps × FMem)) : Option (BitVec 32) :=
+  r.map fun p => (p.1.get (⟨1⟩ : Temp (.int .b32 false)) : BitVec 32)
+
+def ldI (r : Option (FTemps × FMem)) : Option (BitVec 32) :=
+  r.map fun p => (p.1.get (⟨0⟩ : Temp .cint) : BitVec 32)
+
+def stW5 : Instr := .bfstore (.slot 0) (.const (s := true) (w := .b32) 0x15) bfW5 4 false
+
+/-- **A field across two bytes, at an offset, between set bits**: storing
+`0x15` into `bfW5` of the all-ones word replaces bits 14 to 18 only
+(the word becomes `0xFFFD7FFF`); `bfW5` reads `0x15` back and `bfW5s`
+`-11`. **The stored value is read at its own signedness** (`ival`):
+the `signed char` `-1` stored into the 12-bit field of a zero word writes
+`0xFFF`, the `unsigned char` 255 writes `0x0FF`. -/
+theorem bf_flat_wide :
+    ld32 (bfAfter1 stW5 w32) = some 0xFFFD7FFF ∧
+      ldI (bfAfter1 stW5 (.bfload (w := .b32) (s := true) ⟨0⟩ (.slot 0) bfW5 4)) = some 0x15 ∧
+      ldI (bfAfter1 stW5 (.bfload (w := .b32) (s := true) ⟨0⟩ (.slot 0) bfW5s 4)) = some (BitVec.ofInt 32 (-11)) ∧
+      ld32 (bfAfter0 (.bfstore (.slot 0) (.const (s := true) (w := .b8) 0xFF) bf12 4 false) w32) = some 0x00000FFF ∧
+      ld32 (bfAfter0 (.bfstore (.slot 0) (.const (s := false) (w := .b8) 0xFF) bf12 4 false) w32) = some 0x000000FF := by
+  decide +kernel
+
+/-- An activation whose temporary 5 holds the address `x`; every byte
+mapped (`fullMem`), or only `0x100` (`oneMem`). -/
+def gAt (x : BitVec 64) : FAct := { gAct with temps := FTemps.zero.set (⟨5⟩ : Temp .ptr) x }
+def fullMem : FMem := fun _ => some 0
+def oneMem : FMem := fun a => if a = 0x100 then some 0 else none
+
+/-- `bfW8`: 8 bits from bit 4, in bytes 0 and 1. -/
+def bfW8 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 8, false⟩
+
+def bfL8 : Instr := .bfload (w := .b32) (s := true) ⟨0⟩ (.temp ⟨5⟩) bfW8 4
+def bfS8 (init : Bool) : Instr := .bfstore (.temp ⟨5⟩) (.const (s := true) (w := .b32) 0xAB) bfW8 4 init
+
+/-- **The flat checks of a bit-field access**, at the last of its two
+bytes: a reserved byte (`R`) refuses the load, the store and the
+initialisation; a byte a store may not write (`W`) refuses the store and
+the initialisation but not the load; an unmapped one refuses all three;
+and bytes running past `2 ^ 64` refuse all three. An initialisation
+writes as a store does. -/
+theorem bf_flat_checks :
+    (gAt 0x100).instr FL1 (fun a => a = 0x101) (fun _ => false) fullMem bfL8 = none ∧
+      (gAt 0x100).instr FL1 (fun a => a = 0x101) (fun _ => false) fullMem (bfS8 false) = none ∧
+      (gAt 0x100).instr FL1 (fun a => a = 0x101) (fun _ => false) fullMem (bfS8 true) = none ∧
+      ((gAt 0x100).instr FL1 (fun _ => false) (fun a => a = 0x101) fullMem bfL8).isSome ∧
+      (gAt 0x100).instr FL1 (fun _ => false) (fun a => a = 0x101) fullMem (bfS8 false) = none ∧
+      (gAt 0x100).instr FL1 (fun _ => false) (fun a => a = 0x101) fullMem (bfS8 true) = none ∧
+      (gAt 0x100).instr FL1 (fun _ => false) (fun _ => false) oneMem bfL8 = none ∧
+      (gAt 0x100).instr FL1 (fun _ => false) (fun _ => false) oneMem (bfS8 false) = none ∧
+      (gAt 0x100).instr FL1 (fun _ => false) (fun _ => false) oneMem (bfS8 true) = none ∧
+      (gAt 0xFFFFFFFFFFFFFFFF).instr FL1 (fun _ => false) (fun _ => false) fullMem bfL8 = none ∧
+      (gAt 0xFFFFFFFFFFFFFFFF).instr FL1 (fun _ => false) (fun _ => false) fullMem (bfS8 false) = none ∧
+      (gAt 0xFFFFFFFFFFFFFFFF).instr FL1 (fun _ => false) (fun _ => false) fullMem (bfS8 true) = none ∧
+      ((gAt 0x100).instr FL1 (fun _ => false) (fun _ => false) fullMem (bfS8 true)).map
+        (fun p => (p.2 0x100, p.2 0x101, p.2 0x102)) = some (some 0xB0, some 0x0A, some 0) := by
   decide +kernel
 
 /-- The byte after `g`'s slot is its return address: storing to it is

@@ -1440,6 +1440,10 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     have hlt := hI.lt_of_ptrTgt htt
     obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.resolve htt.norm hRs
     have hoff' : o + bfCoverOff bf + bfCoverLen bf ≤ blk.size := by have := hok.2; omega
+    have h64 : a₀ + o + bfCoverOff bf + bfCoverLen bf ≤ 2 ^ 64 := by
+      obtain ⟨a', hta', -, -, hbnd⟩ := hI.placed b blk hb
+      rw [hta] at hta'; cases hta'
+      unfold Mem.addrBound at hbnd; omega
     have hbc : (m.commit q true).blocks b = some blk := by simpa using hb
     obtain ⟨ws, hread⟩ := hI.read_some (off := o + bfCoverOff bf) (n := bfCoverLen bf) hb hal ho hta (by omega)
     obtain ⟨m'', hBR, hI', hg, hints⟩ := (hI.commit q true).bfRead_sim hbc hal ho hta hoff' hread
@@ -1455,7 +1459,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     refine ⟨_, m'', a.temps.set x (BitVec.ofInt w.n (bfValue bf ws)), f, ?_, .bfload hok hfit hp hRs hnv hBR,
       hI', hext, hk, (hρ.ext hext).set x hv⟩
     rw [← Nat.add_assoc] at htouch hvt hread
-    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt,
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt, h64,
       Cfg.loadBytes, touches_or, htouch, hvt, Bool.or_false, Bool.false_eq_true, ↓reduceIte, hread]
     rfl
   | @bfstore w s p e bf sz _ q b o blk v x m' hok hp he hsv hRs hb hwr hnv _ =>
@@ -1466,6 +1470,10 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨blk', a₀, hb', hal, ho, hta, hoff, rfl⟩ := hI.resolve htt.norm hRs
     rw [hb] at hb'; cases hb'
     have hoff' : o + bfCoverOff bf + bfCoverLen bf ≤ blk.size := by have := hok.2; omega
+    have h64 : a₀ + o + bfCoverOff bf + bfCoverLen bf ≤ 2 ^ 64 := by
+      obtain ⟨a', hta', -, -, hbnd⟩ := hI.placed b blk hb
+      rw [hta] at hta'; cases hta'
+      unfold Mem.addrBound at hbnd; omega
     have hbc : (m.commit q true).blocks b = some blk := by simpa using hb
     obtain ⟨ws, hread⟩ := hI.read_some (off := o + bfCoverOff bf) (n := bfCoverLen bf) hb hal ho hta (by omega)
     obtain ⟨hl, hall⟩ := readBytes_spec hread
@@ -1484,7 +1492,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       (off := o + bfCoverOff bf) (n := bfCoverLen bf) (by omega)
     refine ⟨ρ, m'', a.temps, f', ?_, .bfstore hok hp he hsv' hRs hb hwr hnv hBW, hI', hext', hk', hρ.ext hext'⟩
     rw [← Nat.add_assoc] at htouch hvt hread hW' hw
-    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt,
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt, h64,
       Cfg.loadBytes, Cfg.storeBytes, length_bfMerge, hl, touches_or, htouch, hvt, hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hread, hw]
     rfl
@@ -1495,6 +1503,10 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     obtain ⟨xv, hxv, hrv⟩ := ev e he
     obtain ⟨blk, a₀, hb, hal, ho, hta, hoff, rfl⟩ := hI.resolve htt.norm hRs
     have hoff' : o + bfCoverOff bf + bfCoverLen bf ≤ blk.size := by have := hok.2; omega
+    have h64 : a₀ + o + bfCoverOff bf + bfCoverLen bf ≤ 2 ^ 64 := by
+      obtain ⟨a', hta', -, -, hbnd⟩ := hI.placed b blk hb
+      rw [hta] at hta'; cases hta'
+      unfold Mem.addrBound at hbnd; omega
     have hbc : (m.commit q true).blocks b = some blk := by simpa using hb
     obtain ⟨ws, hread⟩ := hI.read_some (off := o + bfCoverOff bf) (n := bfCoverLen bf) hb hal ho hta (by omega)
     obtain ⟨hl, hall⟩ := readBytes_spec hread
@@ -1516,7 +1528,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
       simp
     refine ⟨ρ, m'', a.temps, f', ?_, .bfinit hok hp he hsv' hRs hsl hnv hBW, hI', hext', hk', hρ.ext hext'⟩
     rw [← Nat.add_assoc] at htouch hvt hread hw
-    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt,
+    simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxv, Option.bind_eq_bind, Option.bind_some, ofNat_toNat hlt, h64,
       Cfg.loadBytes, Cfg.storeBytes, length_bfMerge, hl, touches_or, htouch, hvt, hW', Bool.or_false,
       Bool.false_eq_true, ↓reduceIte, hread, hw]
     rfl

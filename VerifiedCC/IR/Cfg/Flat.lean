@@ -713,17 +713,22 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   its temporary's width, and a store writes them back with the field's
   bits replaced (`C.bfMerge`, of the value at the temporary's
   signedness), the other bits as they were. An initialisation behaves as
-  a store, as `init` does. -/
+  a store, as `init` does. Undefined where those bytes run past `2 ^ 64`,
+  as for `va_start` (no object of the source does, `C.Mem.addrBound`). -/
   | @Instr.bfload w _ x p bf _ => do
       let addr ← a.eval FL p
-      let bs ← loadBytes R m (addr.toNat + C.bfCoverOff bf) (C.bfCoverLen bf)
-      pure (a.temps.set x (show BitVec w.n from BitVec.ofInt w.n (C.bfValue bf bs)), m)
+      if addr.toNat + C.bfCoverOff bf + C.bfCoverLen bf ≤ 2 ^ 64 then
+        let bs ← loadBytes R m (addr.toNat + C.bfCoverOff bf) (C.bfCoverLen bf)
+        pure (a.temps.set x (show BitVec w.n from BitVec.ofInt w.n (C.bfValue bf bs)), m)
+      else none
   | @Instr.bfstore _ s p v bf _ _ => do
       let addr ← a.eval FL p
       let y ← a.eval FL v
-      let bs ← loadBytes R m (addr.toNat + C.bfCoverOff bf) (C.bfCoverLen bf)
-      let m' ← storeBytes R W m (addr.toNat + C.bfCoverOff bf) (C.bfMerge bf bs (ival s y))
-      pure (a.temps, m')
+      if addr.toNat + C.bfCoverOff bf + C.bfCoverLen bf ≤ 2 ^ 64 then
+        let bs ← loadBytes R m (addr.toNat + C.bfCoverOff bf) (C.bfCoverLen bf)
+        let m' ← storeBytes R W m (addr.toNat + C.bfCoverOff bf) (C.bfMerge bf bs (ival s y))
+        pure (a.temps, m')
+      else none
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or

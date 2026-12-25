@@ -186,8 +186,19 @@ theorem instr_dom {FL : FlatLayout} {fa : Cfg.FAct} {R W : Nat → Bool} {m m' :
   case afence =>
     obtain ⟨-, rfl⟩ := h; exact .refl _
   case bfstore =>
-    obtain ⟨_, _, _, _, _, _, m₁, hm, -, rfl⟩ := h
-    exact storeBytes_dom hm
+    obtain ⟨_, _, _, _, h⟩ := h
+    split at h
+    · simp only [Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨_, _, m₁, hm, -, rfl⟩ := h
+      exact storeBytes_dom hm
+    · cases h
+  case bfload =>
+    obtain ⟨_, _, h⟩ := h
+    split at h
+    · simp only [Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨_, _, -, rfl⟩ := h
+      exact .refl _
+    · cases h
   case vaCopy =>
     obtain ⟨_, _, _, _, h⟩ := h
     split at h
