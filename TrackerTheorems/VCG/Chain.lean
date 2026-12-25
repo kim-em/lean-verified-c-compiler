@@ -144,6 +144,21 @@ theorem keepsEnd (h : Chain m sc M) {M' : Mem} (hk : Keeps M M') : Chain m sc M'
   | top hk' => exact .top (hk'.trans hk)
   | push hk' hp ha _ ih => exact .push hk' hp ha (ih hk)
 
+/-- **Scopes in order**: every scope ends at or before the next one
+starts. -/
+theorem ordered {c k : Nat} : ∀ {m M : Mem} {sc : List (BlockId × Nat)}, Chain m (sc ++ [(c, k)]) M →
+    ∀ c' k', (c', k') ∈ sc → c' + k' ≤ c
+  | _, _, [], _ => fun _ _ h => by cases h
+  | _, _, _ :: sc, h => by
+    cases h with
+    | push hk hp ha hc =>
+      intro c' k' hm
+      rcases List.mem_cons.mp hm with he | hm
+      · cases he
+        have := (hc.bounds c k (by simp)).1
+        rw [hp.next] at this; exact this
+      · exact ordered hc c' k' hm
+
 end Chain
 
 end VerifiedCC.Logic.VCG
