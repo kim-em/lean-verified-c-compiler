@@ -594,6 +594,34 @@ object's rows against its `.loc` lines at `-O0` and `-O2`, DWARF 5 to
 `--check-image` passing with no missing-debug note), and compare the
 file entries with `as`'s.
 
+**The interpreter of variable locations (milestone 11, D2a1).** What a
+DWARF variable location denotes is trusted
+(`VerifiedCCSpec/Target/X64/VarLoc.lean`), in the subset
+docs/design/DEBUG-LOCATIONS.md section 1 claims (HARDENING.md Q11, ruled
+(a)). None of the correctness or guarantee statements uses it yet
+(only its tests do): the claim that will (D2a2) waits for ledger 230,
+and until then this is a definition only.
+- **The subset.** `Dwarf.VarLoc` has three forms:
+  - `DW_OP_reg0`…`15` and `DW_OP_regx 17`…`32`, under the System V
+    AMD64 psABI's DWARF register numbers (`gprOfDwarf`: 0 to 15 are
+    `rax`, `rdx`, `rcx`, `rbx`, `rsi`, `rdi`, `rbp`, `rsp`, `r8` to
+    `r15`; `xmmOfDwarf`: 17 to 32 are `xmm0` to `xmm15`). 16, the
+    return-address column, and every other number denote nothing.
+  - `DW_OP_breg7 k`, the memory at `%rsp + k`.
+  - `DW_OP_piece` composites, from the object's lowest byte.
+- **The interpreter.** `VarLoc.read d n` gives the `n` bytes a debugger
+  reads for an object of `n` bytes at the machine data `d`, or none.
+  - A general-purpose register gives its low `n` bytes when `n ≤ 8`.
+    An `xmm` register gives the low `n` bytes of its 128 bits when
+    `n ≤ 16`.
+  - A slot's base is `%rsp + k` modulo `2 ^ 64`. Its `n` bytes must each
+    be mapped, at addresses below `2 ^ 64`: a span past the end of the
+    address space does not wrap, and is undefined.
+  - A composite is defined only when its pieces' sizes add up to
+    exactly `n` and every piece reads.
+- **Tests.** `VerifiedCC/Target/VarLocTests.lean` kills the registered
+  mutants (`scripts/mutation_check.py`, D2a1).
+
 **The middle end's outcome counts.** `X64.Obj.passes` holds, for each
 middle-end pass a unit's level ran, how many of its functions the pass
 changed, left unchanged and refused (docs/design/OPT.md, section 2.3,

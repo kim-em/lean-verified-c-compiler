@@ -140,6 +140,8 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .vaStart p => .vaStart (renE u p)
   | .vaEnd p => .vaEnd (renE u p)
   | .vaArg x p fn => .vaArg (renT d x) (renE u p) fn
+  | .bfload x p bf sz => .bfload (renT d x) (renE u p) bf sz
+  | .bfstore p v bf sz ini => .bfstore (renE u p) (renE u v) bf sz ini
 
 /-! ### Versions and environments -/
 

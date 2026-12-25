@@ -621,8 +621,9 @@ The setting that no backend has to act on is `tuning`. The verified
 backend receives `optLevel` in each unit's `Compile.Opts`
 (`Opts.optLevel`): at `-O0` it runs no optional pass (no middle-end
 pass, `Opt.run`, and no optional selection rule, `X64.rulesFor`); at
-every other level it runs the middle end's schedule (`Opt.run`: constant
-folding, docs/design/OPT.md section 3.3, *M1*) and applies the optional
+every other level it runs the middle end's schedule (`Opt.run`: slot
+promotion, constant folding and compare-and-branch, docs/design/OPT.md
+section 3.3, *M3*, *M1* and *B3*) and applies the optional
 selection rules (`Rules.opt`). The correctness
 theorems hold at every level, and for links of units compiled at
 different levels.

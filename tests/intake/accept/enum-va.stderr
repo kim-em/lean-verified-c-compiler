@@ -1,0 +1,2 @@
+tests/intake/accept/enum-va.c:21:26: warning: enumerator value for 'UBIG' is outside the range of int [enum.value-out-of-range]
+tests/intake/accept/enum-va.c:23:18: warning: enumerator value for 'WHUGE' is outside the range of int [enum.value-out-of-range]

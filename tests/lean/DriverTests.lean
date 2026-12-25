@@ -3264,7 +3264,7 @@ theorem compileProgram_sourceCheck {path tag : String} {prof : VerifiedCC.C.Prof
   | ok u => rfl
   | error e =>
     simp [VerifiedCC.Compile.compileUnit, VerifiedCC.Compile.compileWith, VerifiedCC.Compile.compileWithPasses,
-      VerifiedCC.Compile.lower, hs, bind, Except.bind, Except.mapError] at h
+      VerifiedCC.Compile.lowerFor, hs, bind, Except.bind, Except.mapError] at h
 
 /-- The tags of the entries `CLinkCheck.fnNamed` finds in a unit, sorted. -/
 def fnNamedTags? (src : String) : Option (List String) :=
@@ -3876,14 +3876,14 @@ def wfLinks? (srcs : List String) : Option (Bool × Bool) :=
 /-- **The member gate reads each unit's own enum table** (Codex round 2
 on docs/design/ENUMS.md E3-i, P3.4; C17 6.2.7p1): two units complete
 `struct S { enum E e; }` and declare or define `void f(struct S *)`. In
-`enumIdx0` `enum E` is index 0; in `enumIdx1` an unrelated packed
-(one-byte) enumeration is index 0 and `enum E` index 1. A lookup of the
-member's index in a shared or the other unit's table would find no
-entry, or the one-byte enumeration, and refuse; `CLinkCheck.enumUnitsOK`
+`enumIdx0` `enum E` is index 0; in `enumIdx1` an unrelated incomplete
+GNU forward declaration `enum P;` is index 0 and `enum E` index 1. A
+lookup of the member's index in a shared or the other unit's table would
+find no entry, or the incomplete enumeration, and refuse; `CLinkCheck.enumUnitsOK`
 walks each unit with its own table, so the link is made in both orders. -/
 def enumIdx0 : String := "enum E { A }; struct S { enum E e; }; void f(struct S *p) { p->e = A; }"
 def enumIdx1 : String :=
-  "enum __attribute__((packed)) P { Q }; enum E { A }; struct S { enum E e; }; void f(struct S *p); " ++
+  "enum P; enum E { A }; struct S { enum E e; }; void f(struct S *p); " ++
     "int main(void) { struct S s; f(&s); return s.e; }"
 theorem link_enum_member_own_table : True := by
   run_tac expectEq (wfLinks? [enumIdx0, enumIdx1]) (some (true, true))
@@ -5704,7 +5704,8 @@ rows have ordinal 3); with different nonempty counts and a fallback
 among them. The first's counts are attached by hand (`Backend.report`,
 `X64.Obj.withPasses`); the second's come from a test-only pass list run
 through the pipeline's own attachment (`compileWithPasses`; the
-shipped schedule, constant folding then compare-and-branch, reports
+shipped schedule, slot promotion, constant folding then
+compare-and-branch, reports
 nothing at the default `-O0` and its passes' counts at `-O1`). Both are recorded as the driver records
 them (`recordOutcomes`) and written by `writeTiming`. Each record
 carries its unit's source, tag, origin and compilation, in order. -/
@@ -5717,12 +5718,13 @@ def timingOutcomes : IO Bool := do
   let viaPasses (lvl : VerifiedCC.Compile.OptLevel) :=
     VerifiedCC.Compile.compileWithPasses [refusing] VerifiedCC.Backend.x64 { o with optLevel := lvl, unitTag := "r" } p
   let (.ok a, .ok b, .ok b0) := (VerifiedCC.Compile.compileUnit o p, viaPasses .O1, viaPasses .O0) | return false
-  -- The shipped schedule reports nothing at `-O0`, and at `-O1` constant
-  -- folding's and compare-and-branch's one function, with nothing to fold
-  -- or substitute; the test list reports
+  -- The shipped schedule reports nothing at `-O0`, and at `-O1` slot
+  -- promotion's, constant folding's and compare-and-branch's one function,
+  -- with nothing to promote, fold or substitute; the test list reports
   -- its one function's fallback at `-O1` and is not run at `-O0`.
   let .ok a1 := VerifiedCC.Compile.compileUnit { o with optLevel := .O1 } p | return false
-  unless a.passes.isEmpty && a1.passes == [{ name := "fold", noChange := 1 }, { name := "cmpbr", noChange := 1 }] && b0.passes.isEmpty &&
+  unless a.passes.isEmpty && a1.passes == [{ name := "promote", noChange := 1 }, { name := "fold", noChange := 1 },
+      { name := "cmpbr", noChange := 1 }] && b0.passes.isEmpty &&
     b.passes == [{ name := "refusing", fallback := 1 }] do return false
   -- The passes' output is what is checked and selected: a pass adding an
   -- unreachable block that returns 7 changes the emitted assembly, and

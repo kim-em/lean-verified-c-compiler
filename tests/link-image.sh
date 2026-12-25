@@ -296,8 +296,8 @@ else pass "no staged image is left behind (in the output's directory or the stag
 # - clink-k2.c declares k as unsigned k(unsigned), which does not link as C
 #   with clink-k1.c's int k(int): refused, though the image is as compiled;
 #   so too clink-k2d.c, the same declaration alone (no code or data);
-# - clink-e1.c declares f (unused) with struct in holding a one-byte
-#   (packed) enumerated member and clink-e2.c defines it with struct in incomplete: the units
+# - clink-e1.c declares f (unused) with struct in holding a 128-bit
+#   (GNU) enumerated member and clink-e2.c defines it with struct in incomplete: the units
 #   link as C, but the slice's member-type guard (enumUnitsOK) refuses them;
 # - clink-k2ok.c declares k as clink-k1.c defines it and calls aux, which
 #   only the registry unit defines: passes; with a byte of kk flipped, the
@@ -313,7 +313,7 @@ checkc() { check "$out/clink-$1" --c-unit="$src/$2.c" --c-unit="$src/$3.c"; }
 kdis="the C units do not link: the declarations of 'k' do not agree"
 reject "a mixed check of C units that do not link as C (k(int) against k(unsigned))" "$kdis" checkc bad clink-k1 clink-k2
 reject "a mixed check of C units that do not link as C, one of them declarations alone" "$kdis" checkc decl clink-k1 clink-k2d
-reject "a mixed check of C units that link as C but reach a one-byte enumerated member (enumUnitsOK)" \
+reject "a mixed check of C units that link as C but reach a 128-bit enumerated member (enumUnitsOK)" \
   "the C units do not link: a declaration of 'f' names a structure or union that has, or reaches through its members, a member whose type mentions an enumerated type outside the slice" \
   checkc enum clink-e1 clink-e2
 if checkc ok clink-k1 clink-k2ok 2>"$out/err" >/dev/null; then
