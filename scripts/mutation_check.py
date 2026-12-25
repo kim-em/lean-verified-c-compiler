@@ -16645,7 +16645,7 @@ MUTATIONS += [
                  "      volAccessOf X.L.target (X.L.enums X.act.unit) t = some (c, al) → m.Resolve (m.norm p) c.size al b off →")],
          test=(VOL_TESTS, "entry_read_not_volObj")),
     dict(id="vflip3-entry-read-marker",
-         what="EntryRead: the entry read needs no entry-only marker (a source read of its shape is exempt too)",
+         what="EntryRead: the entry read needs no entry-only marker (an unmarked redex of the same shape is exempt too)",
          file=C_EXPR,
          hunks=[("  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) true _ _) _ [.loc _ _] =>\n",
                  "  | .op (.conv .lvalue (.mk (.var (.local x)) t _ _) _ _ _) _ [.loc _ _] =>\n")],

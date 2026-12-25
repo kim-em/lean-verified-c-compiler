@@ -8850,10 +8850,12 @@ reads and writes are not affected: the read of a volatile parameter's
 bound value at entry (`paramRead`; `EntryRead`: that parameter by name
 through its type without `volatile`, its lvalue conversion carrying the
 entry-only marker, `fromCast`, which source never carries: the frontend
-marks only the conversion of a cast expression, of a kind a cast
-performs, never an lvalue conversion (`CastFlagOK`), and `Typed.func`
-refuses a body with the marker, `Typed.entryMark`; nothing else is
-exempt, `entry_read_narrow`), its binding (`Mem.Initialise`), the
+may set `fromCast` only on a conversion of a kind a cast performs, and
+an lvalue conversion is not one (`CastFlagOK`, `ConvKind.castable`), and
+`Typed.func` refuses a body with the marker, `Typed.entryMark`; nothing
+else is exempt: neither a marked read of another parameter or type,
+`entry_read_narrow`, nor an unmarked read of that shape,
+`entry_read_unmarked`), its binding (`Mem.Initialise`), the
 initialisation steps, and the environment's operations
 (`entry_read_not_volObj`; `vol_param_entry_trace` still holds).
 A compound assignment's early read (`Red.compoundRead`, *Evaluation
