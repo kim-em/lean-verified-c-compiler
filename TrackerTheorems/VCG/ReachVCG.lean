@@ -23,7 +23,8 @@ assumption, as it does `hIK` and the continuation's `hI`): `Fr.notK`.
   exits); `reach_vcg_loop` and, for passes with events,
   `reach_vcg_loopT`.
 * The tags: `Reach` is a continuation (`@[c_cont]`), the rules are
-  `@[c_stmt]`, the loop heads `@[c_enter_rule]`, the cut `@[c_loop_rule]`;
+  `@[c_stmt]`, the loop heads `@[c_enter_rule]` (`while`, `for` and `do`,
+  whose end of body, `reach_nullDo`, is the test), the cut `@[c_loop_rule]`;
   `c_reach_inv`, a `c_side_ext` rule, closes the rules' `hI` premises.
 -/
 
@@ -201,11 +202,12 @@ macro_rules | `(tactic| c_side_ext) => `(tactic| c_reach_inv)
 
 attribute [c_cont] TrackerTheorems.Run.Reach
 
-attribute [c_enter_rule] reach_while reach_for reach_forNone
+attribute [c_enter_rule] reach_while reach_for reach_forNone reach_doWhile
 
 attribute [c_loop_rule] reach_vcg_loop reach_vcg_loopT
 
 attribute [c_stmt] reach_vcg_entry reach_nullSeq reach_nullSeqEnd reach_vcg_endNil reach_vcg_end reach_nullWhile reach_nullFor
   reach_block_nil reach_vcg_block reach_vcg_initNone reach_vcg_init reach_vcg_assign reach_ite reach_ret reach_label
+  reach_nullDo
 
 end VerifiedCC.Logic.VCG
