@@ -55,7 +55,7 @@ structure Callee (L : Linked) (cu u : Nat) (sym : String) (d : FunctionDecl) (b 
   variadic : d.type.variadic = false
   compat : L.CompatTy u cu (.function d.type) (.function fty)
   vol : hasVolParam b = false
-  retMem : ∀ u', retInMem L.target (L.comps u') (L.enums u') d.type.ret.ty = false
+  retMem : retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false
   noreturn : ¬ L.NoreturnFn d
 
 /-- **A value the caller may receive whatever has died**: neither
@@ -125,7 +125,7 @@ theorem Callee.callStep (hC : Callee L a.unit u sym d b fty) (hfit : ArgsFit L.t
     · exact hfps f hf
   obtain ⟨e'', hp'⟩ := VerifiedCC.Logic.Plug.any hp (.hole (fpf :: fps).flatten)
   exact ⟨_, .internal (p := .blk bg 0 .whole) (s := .whole) (vs := vs) hp' (by simp [valsOf, hv]) (noConflict_reads hr) (by simp [Mem.norm]) hb hal hkd hC.defn hC.variadic hC.compat
-    hag hpass hC.vol (hC.retMem u) (bindParams_entry_exists hfit hok)⟩
+    hag hpass hC.vol (hC.retMem) (bindParams_entry_exists hfit hok)⟩
 
 /-- **A callee with a silent specification meets `CalleeSpecH`**
 (module documentation): the call's invariant is the callee's block
@@ -139,7 +139,7 @@ theorem SilentSpec.calleeH {Pre : List Val → Mem → Prop} {Post : List Val �
   internal hok hI hb := by
     obtain ⟨⟨blk', hb', -, hkd⟩, -⟩ := hI
     rw [hb] at hb'; cases hb'
-    exact ⟨u, sym, d, b, hkd, hC.defn, hC.variadic, hC.vol, hC.retMem u⟩
+    exact ⟨u, sym, d, b, hkd, hC.defn, hC.variadic, hC.vol, hC.retMem⟩
   step hok hI hp hargs := hC.callStep hfit hag hok hI.1 hI.2.2 reads_nil hp hargs
   ret hok hI hb hkd hdef hbind hex hk := by
     obtain ⟨⟨blk', hb', -, hkd'⟩, hpre, -⟩ := hI
@@ -147,9 +147,9 @@ theorem SilentSpec.calleeH {Pre : List Val → Mem → Prop} {Post : List Val �
     rw [hkd'] at hkd; cases hkd
     rw [hC.defn] at hdef; cases hdef
     obtain ⟨rfl, rfl, rfl⟩ := bindParams_entry hfit hbind
-    refine hS log _ _ _ vs hok hpre fun k m₂ a' r hfn hok₂ hpo => ?_
+    refine hS log _ _ _ vs hok hpre fun k m₂ a' r hfn hu hok₂ hpo => ?_
     have hnr : ¬ L.NoreturnFn a'.fn := by rw [hfn]; exact hC.noreturn
-    exact exec_retInternal (by rw [hfn]; exact hC.retMem _) ((hsc _ _ _ hpo).passable _) hnr (hex r)
+    exact exec_retInternal (by rw [hfn, hu]; exact hC.retMem) ((hsc _ _ _ hpo).passable _) hnr (hex r)
       fun fp e' hpr => hk r _ fp e' hpo hok₂ hpr
 
 
@@ -177,7 +177,7 @@ theorem Callee.enter (hC : Callee L a.unit u sym d b fty) (hfit : ArgsFit L.targ
     obtain ⟨⟨rfl, -⟩, -⟩ := hv
     simp [Mem.norm] at hn; subst hn
     rw [hb₀] at hb; cases hb
-    exact ⟨u, sym, d, b, hkd₀, hC.defn, hC.variadic, hC.vol, hC.retMem u⟩
+    exact ⟨u, sym, d, b, hkd₀, hC.defn, hC.variadic, hC.vol, hC.retMem⟩
   obtain ⟨rfl, fn, args, fty', gen, ty, kids, e', p, vs', fps, b', blk, u', sym', d', body, a', m', bs, hplug, hv, hn, hb,
     hkd, hdef, hbind, rfl⟩ := callStep_internal hint hcs
   refine ⟨rfl, ?_⟩
@@ -194,16 +194,52 @@ theorem Callee.enter (hC : Callee L a.unit u sym d b fty) (hfit : ArgsFit L.targ
   have hr : Reads (fpf :: fps₀).flatten := by simpa using reads_append hrf (reads_flatten hfr)
   exact ⟨_, _, _, fpf, kas, _, e', hrf, hav, hplug, hr, rfl⟩
 
+/-- **The ready calls' preconditions hold** (`PreOK`) when every ready
+call of `r` is of `bg` (`hpos`, as `Callee.enter`), a function block of
+the units (`FnBlock`): no ready call is of the environment, whatever its
+contract. -/
+theorem preOK_of_pos {m : Mem} (hfb : FnBlock m bg u sym) {r : RExpr}
+    (hpos : ∀ fn args fty' gen ty kids x e', Plug r (.op (.call fn args fty' gen) ty kids) x e' →
+      (∀ kd ∈ kids, kd.done.isSome) → ∃ fn' gen' ty' fpf kas, Reads fpf ∧ ArgVals kas vs ∧
+        RExpr.op (.call fn args fty' gen) ty kids = .op (.call fn' es fty gen') ty' (.val (.ptr (.blk bg 0 .whole)) fpf :: kas)) :
+    PreOK L E log r a m := by
+  obtain ⟨blk₀, hb₀, -, hkd₀⟩ := hfb
+  have key : ∀ fn args fty' gen ty kids x e' p vs' fps b blk sym', Plug r (.op (.call fn args fty' gen) ty kids) x e' →
+      valsOf kids = some (.ptr p :: vs', fps) → (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk →
+      blk.kind = .function none sym' → False := by
+    intro fn args fty' gen ty kids x e' p vs' fps b blk sym' hp hv hn hb hkd
+    obtain ⟨fn', gen', ty', fpf, kas, -, hav, he⟩ := hpos _ _ _ _ _ _ _ _ hp (valsOf_done hv)
+    cases he
+    obtain ⟨fps₀, hv₀, -⟩ := hav.valsOf
+    simp [C.valsOf, hv₀] at hv
+    obtain ⟨⟨rfl, -⟩, -⟩ := hv
+    obtain ⟨s, hn⟩ := hn
+    simp [Mem.norm] at hn; obtain ⟨rfl, -⟩ := hn
+    rw [hb₀] at hb; cases hb
+    rw [hkd₀] at hkd; cases hkd
+  exact ⟨fun fn args fty' gen ty kids e' p vs' fps b blk sym' _ _ _ _ hp hv hn hb hkd _ _ _ =>
+      (key _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv hn hb hkd).elim,
+    fun fn args fty' gen ty kids e' p vs' fps b s blk sym' hp hv hn hb hkd _ =>
+      (key _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp hv ⟨s, hn⟩ hb hkd).elim⟩
+
+/-- **No ready call, no precondition** (`PreOK`): an expression with no
+call node. -/
+theorem preOK_none {m : Mem} {r : RExpr}
+    (h : ∀ fn args fty' gen ty kids x e', Plug r (.op (.call fn args fty' gen) ty kids) x e' → False) :
+    PreOK L E log r a m :=
+  ⟨fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ _ _ _ _ _ => (h _ _ _ _ _ _ _ _ hp).elim,
+    fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ hp _ _ _ _ _ => (h _ _ _ _ _ _ _ _ hp).elim⟩
+
 /-- **The callee's return into the caller**: from a return of a scalar
 value (`ScalarVal`) by the callee `d`, into the caller's expression `e`
 with a hole, every execution goes on in the caller with the value in the
 hole, in the frame-freed memory. -/
 theorem Callee.ret {Q : State → Prop} (hC : Callee L a.unit u sym d b fty) {w : Val} (hw : ScalarVal w)
-    {k' : Cont} {a' : Act} (hfn : a'.fn = d) {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m₂ : Mem}
+    {k' : Cont} {a' : Act} (hfn : a'.fn = d) (hu : a'.unit = u) {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame} {m₂ : Mem}
     (hex : ∃ fp e', PlugRet e (.hole fp) (.val w fp.settleCall) e')
     (h : ∀ fp e', PlugRet e (.hole fp) (.val w fp.settleCall) e' → Exec L E log Q (.expr e' c k a stk (m₂.freeAll k'.scopes))) :
     Exec L E log Q (.ret w k' a' (.internal e c k a :: stk) m₂) :=
-  exec_retInternal (by rw [hfn]; exact hC.retMem _) (hw.passable _) (by rw [hfn]; exact hC.noreturn) hex h
+  exec_retInternal (by rw [hfn, hu]; exact hC.retMem) (hw.passable _) (by rw [hfn]; exact hC.noreturn) hex h
 
 /-- What a call needs of the callee and its arguments, from the caller's
 memory `m`: the block (`FnBlock`), the arguments passable. -/
@@ -216,7 +252,20 @@ structure CallOK (L : Linked) (a : Act) (u : Nat) (sym : String) (d : FunctionDe
   fn : FnBlock m bg u sym
   pass : ∀ v ∈ vs, Passable m v
 
-variable [E.PreTrue] {f : Ast.Expr} {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+variable {f : Ast.Expr} {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos}
+
+/-- The ready calls of the call `f(e₁, …, eₙ)` as it is evaluated are
+the call itself, of `bg` (`Callee.enter`'s `hpos`). -/
+theorem CallG.pos {m : Mem} {k : RExpr} (h : CallG ⟨L, a⟩ m f es fty gen ty cat l bg k)
+    (hv : argVals ⟨L, a⟩ m es.toList = some vs) :
+    ∀ fn args fty' gen' ty' kids x e', Plug k (.op (.call fn args fty' gen') ty' kids) x e' →
+      (∀ kd ∈ kids, kd.done.isSome) → ∃ fn'' gen'' ty'' fpf kas, Reads fpf ∧ ArgVals kas vs ∧
+        RExpr.op (.call fn args fty' gen') ty' kids = .op (.call fn'' es fty gen'') ty'' (.val (.ptr (.blk bg 0 .whole)) fpf :: kas) := by
+  intro fn args fty' gen' ty' kids y e' hp hkd'
+  obtain ⟨-, fpf, kas, hrf, hav, rfl⟩ := h.call_pos hv hp hkd'
+  rcases readyG_plug hav hp with ⟨he, -⟩ | ⟨_, _, he⟩
+  · exact ⟨_, _, _, fpf, kas, hrf, hav, he⟩
+  · cases he
 
 /-- **The call `f(e₁, …, eₙ)` enters the callee**: from the memory `m₀`,
 the designator `f` evaluating to `bg` (`hfs`) and the arguments to `vs`,
@@ -227,13 +276,13 @@ theorem exec_enterG {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem} (
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs) :
     Exec L E log (fun s => ∃ fp, Reads fp ∧ s = entryState L u d b m₀ vs (.internal (.hole fp) c kk a :: stk))
       (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀) := by
-  refine exec_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
+  refine exec_callsP (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M k => M = m₀ ∧ CallG ⟨L, a⟩ M f es fty gen ty cat l bg k) μ hc ?_ ?_ ?_ ?_ ?_ m₀ _ ⟨rfl, .src⟩
   · rintro M k ⟨rfl, h⟩ hd
     simp [h.done] at hd
   · rintro M k ⟨rfl, h⟩ hd
     have hrd := h.redexes
-    refine ⟨hrd.plug, hrd.plugRet, not_exprConflict_of_reads h.reads, ?_⟩
+    refine ⟨preOK_of_pos hk.fn (h.pos hv), hrd.plug, hrd.plugRet, not_exprConflict_of_reads h.reads, ?_⟩
     intro fn args fty' gen' ty' kids y e' hp hkd' _
     obtain ⟨-, fpf, kas, hrf, hav, rfl⟩ := h.call_pos hv hp hkd'
     obtain ⟨s, hs'⟩ := hk.callee.callStep hk.fit hk.agree hk.ok hk.fn hk.pass hrf (Plug.here (r' := .hole [])) hav
@@ -248,11 +297,7 @@ theorem exec_enterG {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem} (
     exact ⟨⟨rfl, h'⟩, hlt⟩
   · rintro M k ⟨rfl, h⟩ hd l' s hcs'
     obtain ⟨rfl, fn, gen', ty', fpf, kas, f', e', hrf, hav, hp, hfr, rfl⟩ :=
-      hk.callee.enter hk.fit hk.fn (fun fn args fty' gen' ty' kids y e' hp hkd' => by
-        obtain ⟨-, fpf, kas, hrf, hav, rfl⟩ := h.call_pos hv hp hkd'
-        rcases readyG_plug hav hp with ⟨he, -⟩ | ⟨_, _, he⟩
-        · exact ⟨_, _, _, fpf, kas, hrf, hav, he⟩
-        · cases he) hcs'
+      hk.callee.enter hk.fit hk.fn (h.pos hv) hcs'
     refine ⟨rfl, .done (.inl ⟨f', hfr, ?_⟩)⟩
     obtain ⟨-, fpf', kas', -, hav', rfl⟩ := h.call_pos hv hp (fun kd hkd => by
       simp at hkd; rcases hkd with rfl | hkd
@@ -274,8 +319,8 @@ theorem exec_callG {Q : State → Prop} {Pre : List Val → Mem → Prop} {Post 
     Exec L E log Q (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀) := by
   refine (exec_enterG (gen := gen) (ty := ty) (cat := cat) (l := l) hc hk hfs hv).bind ?_
   rintro _ ⟨fp, hfp, rfl⟩
-  refine hS log Q m₀ _ vs hk.ok hpre fun k' m₂ a' w hfn hok₂ hpo => ?_
-  refine hk.callee.ret (hsc _ _ hpo) hfn ⟨fp, _, .here⟩ fun fp' e' hpr => ?_
+  refine hS log Q m₀ _ vs hk.ok hpre fun k' m₂ a' w hfn hu hok₂ hpo => ?_
+  refine hk.callee.ret (hsc _ _ hpo) hfn hu ⟨fp, _, .here⟩ fun fp' e' hpr => ?_
   obtain ⟨he, rfl⟩ := plugRet_hole hpr
   cases he
   exact h w _ _ hpo hok₂ (reads_settleCall hfp)
@@ -298,7 +343,7 @@ theorem reach_enterG {I W : State × List Event → Prop} {K : BlockId → Prop}
     simp [h.done] at hd
   · rintro M k ⟨rfl, h⟩ hd
     have hrd := h.redexes
-    refine ⟨hrd.plug, hrd.plugRet, not_exprConflict_of_reads h.reads, ?_⟩
+    refine ⟨preOK_of_pos hk.fn (h.pos hv), hrd.plug, hrd.plugRet, not_exprConflict_of_reads h.reads, ?_⟩
     intro fn args fty' gen' ty' kids y e' hp hkd' _
     obtain ⟨-, fpf, kas, hrf, hav, rfl⟩ := h.call_pos hv hp hkd'
     obtain ⟨s, hs'⟩ := hk.callee.callStep hk.fit hk.agree hk.ok hk.fn hk.pass hrf (Plug.here (r' := .hole [])) hav
@@ -313,11 +358,7 @@ theorem reach_enterG {I W : State × List Event → Prop} {K : BlockId → Prop}
     exact ⟨⟨rfl, h'⟩, hlt⟩
   · rintro M k ⟨rfl, h⟩ hd l' s hcs'
     obtain ⟨rfl, fn, gen', ty', fpf, kas, f', e', hrf, hav, hp, hfr, rfl⟩ :=
-      hk.callee.enter hk.fit hk.fn (fun fn args fty' gen' ty' kids y e' hp hkd' => by
-        obtain ⟨-, fpf, kas, hrf, hav, rfl⟩ := h.call_pos hv hp hkd'
-        rcases readyG_plug hav hp with ⟨he, -⟩ | ⟨_, _, he⟩
-        · exact ⟨_, _, _, fpf, kas, hrf, hav, he⟩
-        · cases he) hcs'
+      hk.callee.enter hk.fit hk.fn (h.pos hv) hcs'
     refine ⟨rfl, .done (.inl ⟨f', hfr, ?_⟩)⟩
     obtain ⟨-, fpf', kas', -, hav', rfl⟩ := h.call_pos hv hp (fun kd hkd => by
       simp at hkd; rcases hkd with rfl | hkd
@@ -335,7 +376,7 @@ callee's frame); the trace extended as the callee's postcondition says,
 and `I` given at the caller's state the call returns to. -/
 theorem reach_callG {I W Q : State × List Event → Prop} {K : BlockId → Prop}
     {Pre : List Event → List Val → Mem → Prop} {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
-    {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem} (hc : NotAsm c)
+    {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem} (hc : NotAsm c) (hstk : Internal stk)
     (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u sym d b fty bg es vs m₀)
     (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log))
@@ -349,8 +390,8 @@ theorem reach_callG {I W Q : State × List Event → Prop} {K : BlockId → Prop
   rintro _ ⟨fp, hfp, rfl⟩
   have hIe : I (entryState L u d b m₀ vs (.internal (.hole fp) c kk a :: stk), log) :=
     hIK _ _ log m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok hK) hI
-  refine hS log Q m₀ _ vs hIe hk.ok hpre fun k' m₂ a' w log' hI' hfn hok₂ hpo => ?_
-  refine reach_retInternal (by rw [hfn]; exact hk.callee.retMem _) ((hsc _ _ _ hpo).passable _)
+  refine hS log Q m₀ _ vs hstk hIe hk.ok hpre fun k' m₂ a' w log' hI' hfn hu hok₂ hpo => ?_
+  refine reach_retInternal (by rw [hfn, hu]; exact hk.callee.retMem) ((hsc _ _ _ hpo).passable _)
     (by rw [hfn]; exact hk.callee.noreturn) ⟨fp, _, .here⟩ hI' fun fp' e' hpr => ?_
   obtain ⟨he, rfl⟩ := plugRet_hole hpr
   cases he

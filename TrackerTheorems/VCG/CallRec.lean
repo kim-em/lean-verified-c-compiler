@@ -58,14 +58,14 @@ theorem OpenSpec.rec {I W : State × List Event → Prop}
       (Post i) := by
     intro n
     induction n with
-    | zero => intro i log Q m stk args _ _ hp; exact absurd hp.2 (Nat.not_lt_zero _)
+    | zero => intro i log Q m stk args _ _ _ hp; exact absurd hp.2 (Nat.not_lt_zero _)
     | succ n ih =>
-      intro i log Q m stk args hI hm hp hk
+      intro i log Q m stk args hs hI hm hp hk
       rcases Nat.lt_succ_iff_lt_or_eq.mp hp.2 with hlt | heq
-      · exact ih i log Q m stk args hI hm ⟨hp.1, hlt⟩ hk
-      · exact h i n ih log Q m stk args hI hm ⟨hp.1, heq⟩ hk
-  intro i log Q m stk args hI hm hp hk
-  exact key (μ i log args m + 1) i log Q m stk args hI hm ⟨hp, Nat.lt_succ_self _⟩ hk
+      · exact ih i log Q m stk args hs hI hm ⟨hp.1, hlt⟩ hk
+      · exact h i n ih log Q m stk args hs hI hm ⟨hp.1, heq⟩ hk
+  intro i log Q m stk args hs hI hm hp hk
+  exact key (μ i log args m + 1) i log Q m stk args hs hI hm ⟨hp, Nat.lt_succ_self _⟩ hk
 end
 
 end VerifiedCC.Logic.VCG

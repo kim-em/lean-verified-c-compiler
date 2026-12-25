@@ -122,7 +122,7 @@ theorem rmLV_int {x : String} (hx : x = "n" ∨ x = "len" ∨ x = "place" ∨ x 
   rw [hT]; rcases hx with rfl | rfl | rfl | rfl | rfl <;> exact IntVar.x86 rfl rfl (by simp [x86Ints])
 
 theorem rmLV_out : PtrVar L.target (rmLV "out") := by
-  rw [hT]; exact PtrVar.x86 rfl (by intro _ _ _ h; cases h) rfl
+  rw [hT]; exact PtrVar.x86 rfl rfl
 
 theorem access_char {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tChar = some (.int 1 true, 1) := by rw [hT]; rfl
 theorem access_cchar {es : Array LeanCFrontend.Ast.EnumInfo} : accessOf L.target es tCC = some (.int 1 true, 1) := by rw [hT]; rfl

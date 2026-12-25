@@ -231,15 +231,54 @@ theorem Only.reachK {s s' : State} (h : Only L E log s s') (hI : I (s, log))
     (hk : Reach (openLTS L E) I W Q (s', log)) : Reach (openLTS L E) I W Q (s, log) :=
   reach_det hI h.1 h.2 hk
 
+/-- **An expression with calls runs to its value**: `exec_calls` with the
+preconditions of the ready calls proved (`PreOK`, `step_callsP`) in place
+of `EnvSpec.PreTrue`, so that it holds in every environment. -/
+theorem exec_callsP {Q : State → Prop} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
+    (P : Mem → RExpr → Prop) (μ : RExpr → Nat) (hc : NotAsm c)
+    (hdone : ∀ m r, P m r → r.done.isSome → Exec L E log Q (.expr r c k a stk m))
+    (hshape : ∀ m r, P m r → r.done = none → PreOK L E log r a m ∧
+      (∀ r₀ x r', Plug r r₀ x r' → InertOrCall L a m r₀) ∧ (∀ r₀ x r', PlugRet r r₀ x r' → InertOrCall L a m r₀) ∧
+      ¬ ExprConflict r ∧
+      (∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
+        (∀ k ∈ kids, k.done.isSome) → r.rmwOpen = false → ∃ l s, CallStep L E log r c k a stk m l s))
+    (hprog : ∀ m r, P m r → r.done = none → ∃ s, Step L E log (.expr r c k a stk m) none s)
+    (hred : ∀ m r, P m r → r.done = none → ∀ r₀ x r' m', Plug r r₀ x r' → Inert L a m r₀ → Red ⟨L, a⟩ r₀ m x m' →
+      P m' r' ∧ μ r' < μ r)
+    (hcall : ∀ m r, P m r → r.done = none → ∀ l s, CallStep L E log r c k a stk m l s →
+      l = none ∧ Exec L E log (fun s' => Q s' ∨ ∃ m' r', s' = .expr r' c k a stk m' ∧ P m' r' ∧ μ r' < μ r) s) :
+    ∀ m r, P m r → Exec L E log Q (.expr r c k a stk m) := by
+  intro m r
+  induction hμ : μ r using Nat.strongRecOn generalizing m r with
+  | _ n ih =>
+    intro hP
+    cases hd : r.done with
+    | some fp => exact hdone m r hP (by simp [hd])
+    | none =>
+      obtain ⟨hpre, hp, hpr, hnc, hcs⟩ := hshape m r hP hd
+      have hcls := fun {l s} (hs : Step L E log (.expr r c k a stk m) l s) =>
+        step_callsP hpre hp hpr hnc hd hc hcs hs
+      refine .step (hprog m r hP hd) (fun l s hs => ?_) fun s hs => ?_
+      · rcases hcls hs with ⟨hl, -⟩ | hcs'
+        · exact hl
+        · exact (hcall m r hP hd l s hcs').1
+      · rcases hcls hs with ⟨-, r₀, x, r', m', hpl, hi, hr, rfl⟩ | hcs'
+        · obtain ⟨hP', hlt⟩ := hred m r hP hd r₀ x r' m' hpl hi hr
+          exact ih _ (hμ ▸ hlt) m' r' rfl hP'
+        · refine (hcall m r hP hd none s hcs').2.bind fun s' hs' => ?_
+          rcases hs' with hq | ⟨m', r', rfl, hP', hlt⟩
+          · exact .done hq
+          · exact ih _ (hμ ▸ hlt) m' r' rfl hP'
+
 /-- **An expression with calls runs to its value** (`exec_calls`), under
 the invariant `I`, which holds at every expression state meeting `P`
 (`hI`): every call returns into an expression state meeting `P` with a
 smaller `μ`, or reaches `Q`. -/
-theorem reach_calls [E.PreTrue] {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
+theorem reach_calls {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
     (P : Mem → RExpr → Prop) (μ : RExpr → Nat) (hc : NotAsm c)
     (hI : ∀ m r, P m r → I (.expr r c k a stk m, log))
     (hdone : ∀ m r, P m r → r.done.isSome → Reach (openLTS L E) I W Q (.expr r c k a stk m, log))
-    (hshape : ∀ m r, P m r → r.done = none →
+    (hshape : ∀ m r, P m r → r.done = none → PreOK L E log r a m ∧
       (∀ r₀ x r', Plug r r₀ x r' → InertOrCall L a m r₀) ∧ (∀ r₀ x r', PlugRet r r₀ x r' → InertOrCall L a m r₀) ∧
       ¬ ExprConflict r ∧
       (∀ fn args fty gen ty kids x e', Plug r (.op (.call fn args fty gen) ty kids) x e' →
@@ -258,8 +297,9 @@ theorem reach_calls [E.PreTrue] {c : ExprCont} {k : Cont} {a : Act} {stk : List 
     cases hd : r.done with
     | some fp => exact hdone m r hP (by simp [hd])
     | none =>
-      obtain ⟨hp, hpr, hnc, hcs⟩ := hshape m r hP hd
-      have hcls := fun {l s} (hs : Step L E log (.expr r c k a stk m) l s) => step_calls hp hpr hnc hd hc hcs hs
+      obtain ⟨hpre, hp, hpr, hnc, hcs⟩ := hshape m r hP hd
+      have hcls := fun {l s} (hs : Step L E log (.expr r c k a stk m) l s) =>
+        step_callsP hpre hp hpr hnc hd hc hcs hs
       refine reach_silent (hI m r hP) (hprog m r hP hd) (fun l s hs => ?_) fun s hs => ?_
       · rcases hcls hs with ⟨hl, -⟩ | hcs'
         · exact hl
