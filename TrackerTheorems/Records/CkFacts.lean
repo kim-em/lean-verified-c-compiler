@@ -384,7 +384,7 @@ theorem ptrVal_castB (hP : L.prog u = program) {bd : BlockId} {i : Nat}
   exact ptrVal_castLocal rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, ckIAct_b]) (access_tPcUC hT) hb rfl
     rfl hbk hok.2.1
     (by rw [(hA.inner c).unit, ptrAlign_tcR hT hP]; exact Nat.dvd_trans (by decide) (Nat.dvd_mul_right 8 i))
-    (by rw [(hA.inner c).unit, ptrAlign_tcR hT hP]; exact Nat.dvd_trans (by decide) hok.2.2.2.2.1)
+    (by rw [(hA.inner c).unit, ptrAlign_tcR hT hP]; exact hok.2.2.2.2.1.mono (by decide))
 end
 
 end TrackerTheorems.Records

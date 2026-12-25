@@ -319,7 +319,7 @@ theorem ptrVal_castB {bd : BlockId} {i : Nat} (hb : ptrCellAt M c 0 8 = some (.b
   have ha : ptrAlign L.target (L.prog u) tcU = 4 := by rw [hT]; rfl
   exact ptrVal_castLocal rfl ((hA.inner c).declVol (by simp)) (by simp [refBlock, ckIAct_b]) (access_tPcUC hT) hb rfl rfl hbk hok.2.1
     (by rw [(hA.inner c).unit, ha]; exact Nat.dvd_mul_right 4 i)
-    (by rw [(hA.inner c).unit, ha]; exact Nat.dvd_trans (by decide) hok.2.2.2.2.1)
+    (by rw [(hA.inner c).unit, ha]; exact hok.2.2.2.2.1.mono (by decide))
 end
 
 end TrackerTheorems.Words

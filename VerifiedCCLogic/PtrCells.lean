@@ -127,7 +127,7 @@ theorem cellAt_setMem {b' : BlockId} {n al : Nat} (h : CellAt m b' n al) : CellA
   obtain ⟨blk, hb, hok⟩ := h
   by_cases e : b' = b
   · subst e
-    exact ⟨_, setMem_blocks_self hb, by simpa [CellOK, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
+    exact ⟨_, setMem_blocks_self hb, by simpa [CellOK, BlkAligned, Mem.setBytes, blockConstFree, blockVolFree] using hok⟩
   · exact ⟨blk, by rw [setMem_blocks_ne e, hb], hok⟩
 
 /-- The block, its bytes `bs` written back over what a write left
@@ -171,7 +171,7 @@ def SlotAt (m : Mem) (b : BlockId) (off n al : Nat) : Prop :=
   ∃ blk, m.blocks b = some blk ∧ ReadOK blk off n al ∧ blk.WritableBytes off n
 
 theorem readOK_of_cellOK {blk : Block} {n al : Nat} (h : CellOK blk n al) : ReadOK blk 0 n al :=
-  ⟨h.1, h.2.1, by simp [Block.isObject, h.2.2.1], by simpa using h.2.2.2.1, .inl h.2.2.2.2.1, Nat.dvd_zero _,
+  ⟨h.1, h.2.1, by simp [Block.isObject, h.2.2.1], by simpa using h.2.2.2.1, h.2.2.2.2.1, Nat.dvd_zero _,
     h.2.2.2.2.2.1, h.2.2.2.2.2.2.1⟩
 
 /-- **A readable slot**: as `SlotAt`, but the block may be read-only (a
