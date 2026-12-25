@@ -13,8 +13,9 @@ The rules of `VerifiedCCLogic/Rules.lean` restated over `Fr`: each one
 that changes the memory hands its continuation the frame in an arbitrary
 memory (`∀ M', Fr .. M' → ..`), so no memory term grows in the goal.
 
-* `vcg_assign`, `vcg_init`, `vcg_initNone`: an assignment to, and a
-  declaration of, an integer local.
+* `vcg_assign`, `vcg_init`: an assignment to, and an initialised
+  declaration of, an integer local; `vcg_initNone`: a declaration with no
+  initialiser, of an integer or pointer local, resets its slot.
 * `vcg_block`, `vcg_end`: a block with objects opens a scope; its end
   closes it. `vcg_endNil` is the end of a block with none.
 * `vcg_iteInc`: `if (++x op R)` (`exec_iteIncV`).
@@ -252,8 +253,9 @@ theorem vcg_loop {α : Type} (I : α → Act → Mem → Prop) (μ : α → Nat)
     intro A M hI
     exact h a A M hI fun a' A' M' hI' hlt => ih (μ a') (hn ▸ hlt) a' rfl A' M' hI'
 
-/-- **A `return` to the specification's continuation**: the frame
-freed, the continuation `hk` of a function `fn₀` returning `R`, the value
+/-- **A `return` to the specification's continuation**: the `.ret` state
+over `M`, given to the continuation `hk` of a function `fn₀` returning
+`R` with the facts of `M.freeAll k.scopes` (`Keeps`, `MemOK`), the value
 `v` returned `R`. -/
 theorem vcg_retSpec {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {fn₀ : FunctionDecl} {v R : Int}
     (hF : Fr L m₀ A S M) (hsc : k.scopes = scopes S)

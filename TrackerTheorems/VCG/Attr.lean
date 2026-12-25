@@ -7,13 +7,19 @@ import Lean
 /-!
 # The attributes of the verification-condition generator
 
+* `@[c_expr]`: an expression rule, the value of a whole expression shape
+  in one step, tried before every other lemma of the same pass; the first that matches is
+  taken, its side conditions left as goals.
 * `@[c_val]`: a lemma `c_val` tries on a goal `f .. = v` whose `v` it
-  computes (`pureVal`, `ptrVal`, `intArith`, `convInt`, `wrapInt`, `CS`).
+  computes (`f` one of `pureVal`, `ptrVal`, `locVal` (no rule built in),
+  `intArith`, `intUnary`, `convInt`, `wrapInt`), or on a predicate
+  `CS X m z r`. Before any lemma, `c_val` tries a hypothesis.
   `c_val` prefers a lemma whose side conditions it discharges; failing
   that, the first that applies, its side conditions left as goals.
-* `@[c_val_low]`: such a lemma tried after every `@[c_val]` one: a
-  general form (`(x + y) % 2 ^ w` for an unsigned sum) that holds with
-  no side condition.
+* `@[c_val_low]`: such a lemma tried after the `@[c_val]` ones in each
+  pass (matching at instance transparency, then, for arithmetic, at
+  default): a general form (`(x + y) % 2 ^ w` for an unsigned sum) with
+  few or no side conditions.
 * `@[c_stmt]`: a statement rule `c_vcg` tries.
 * `@[c_cont]`: on a predicate constant (`Exec` is built in): a goal with
   this head, under hypotheses, is a continuation `c_vcg` steps into.

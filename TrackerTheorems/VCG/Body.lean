@@ -15,16 +15,20 @@ and defines
 * `N.body (p : Nat → SrcPos) : Stmt`, the body with its `i`-th source
   position (in a depth-first walk) replaced by `p i`;
 * `N.L<line> (p : Nat → SrcPos) : Stmt`, one definition per statement
-  of the body other than `;` and an `init` (each statement of a block, the
-  branches of an `if` and the bodies of loops), named by the first line
-  among its positions (`_2`, `_3`, … on a repeat); `N.body` and each of
+  of the body other than `;`, an `init` and a statement with no position
+  in it (each statement of a block, the branches of an `if` and the
+  bodies of loops), named by the least positive line among the positions
+  in it, nested statements and expressions included (`_2`, `_3`, … on a
+  repeat, or on a name the environment has); `N.body` and each of
   these refer to the definitions of the statements in them, so a goal
   that runs through the body shows the statement it is at by its name;
 * `N.ty<k>`, an abbreviation of each type (`QualType`) in the body;
 * `N.eq : ∃ p, t = N.body p`, checked by the kernel (`rfl`).
 
-The positions are data the C semantics never inspects, but they are in
-the program's terms; with `obtain ⟨p, hp⟩ := N.eq; rw [hp]` a proof sees
+The positions are in the program's terms (and a few facts of the
+semantics compare whole expressions, positions included); `N.eq` gives
+the original term back as `N.body p` for one `p`, so a proof over
+`N.body p` is one over the program; with `obtain ⟨p, hp⟩ := N.eq; rw [hp]` a proof sees
 them as `p i`, never as literals, so no lemma has to match them. The
 definitions are ordinary (not reducible): the statement rules see one
 only once it is unfolded (`unfold N.L138`, or `c_vcg`, which unfolds the
@@ -46,8 +50,6 @@ structure BodyState where
   pos : Array Expr := #[]
   /-- The types met so far, with their abbreviations' names. -/
   tys : Array (Expr × Name) := #[]
-  /-- The statement definitions made, by name: their values (over `p`). -/
-  defs : Array (Name × Expr) := #[]
   /-- The names used. -/
   used : NameSet := {}
 
@@ -106,12 +108,13 @@ where
   mkIntLit (k : Int) : Expr := toExpr k
 
 
-/-- A fresh name under `N`: `base`, else `base_2`, `base_3`, …. -/
+/-- A fresh name under `N`: `base`, else `base_2`, `base_3`, …, one
+neither this extraction nor the environment has. -/
 def freshName (N : Name) (base : String) : BodyM Name := do
   let mut k := 1
   repeat
     let n := if k == 1 then N.str base else N.str s!"{base}_{k}"
-    unless (← get).used.contains n do
+    unless (← get).used.contains n || (← getEnv).contains n do
       modify fun st => { st with used := st.used.insert n }
       return n
     k := k + 1
@@ -173,7 +176,7 @@ elab "c_body " id:ident " := " t:term : command => liftTermElabM do
   let cf ← ctorForm te
   let posTy ← mkArrow (mkConst ``Nat) (mkConst ``LeanCFrontend.SrcPos)
   withLocalDeclD `p posTy fun p => do
-    let (b, st) ← (abstr N p cf).run (BodyState.mk #[] #[] #[] {})
+    let (b, st) ← (abstr N p cf).run {}
     let bodyN := N.str "body"
     let b' := if b.isApp && b.appArg! == p && b.appFn!.isConst then b.appFn!.constName! else Name.anonymous
     let bv := if b'.isAnonymous then b else mkApp (mkConst b') p
