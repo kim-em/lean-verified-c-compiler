@@ -24,6 +24,12 @@ otherwise (`PromAgree`).
   step (`Keep`): none is the running activation's (`slot_owned`), none is
   reachable from its temporaries or context (`slot_private`), and none is
   shared with the environment.
+
+The tracking constrains nothing the execution chooses: every step from
+a state with the invariant has one (`trk_total`), so every execution
+from such a state is tracked (`trkStar_of_star`), and the invariant holds
+along it (`inv_star`). The pass's choice `En` need only rewrite functions
+of the units in SSA form (`hEn`, for the functions `Cfg.funcIn` finds).
 -/
 
 namespace VerifiedCC.Proof.Opt.Promote
@@ -560,14 +566,14 @@ theorem flow_branch {w : Bits} {sg : Bool} {c : Expr (.int w sg)} {et ef : Edge}
 
 /-- **A started activation's tracking**: at its entry, where no
 candidate's bit is set and no claimed temporary is in scope. -/
-theorem callee_flow (hEn : ∀ u f, En u f = true → SsaIntF f) {a : Cfg.Act} {eb : Cfg.Block}
+theorem callee_flow {a : Cfg.Act} (hEn : En a.unit a.fn = true → SsaIntF a.fn) {eb : Cfg.Block}
     (heb : a.fn.block a.fn.entry = some eb) {t : Trk} (hpt : t.pt = (a.fn.entry, 0))
     (hrw : t.rw = En a.unit a.fn) (m : Mem) : ActFlow En m ⟨a, eb.body, eb.term, none⟩ t := by
   obtain ⟨pt, rw, ρt⟩ := t
   simp only at hpt hrw
   subst hpt hrw
   refine ⟨⟨⟨_, .refl⟩, eb, heb, rfl, Nat.zero_le _, rfl⟩, rfl, fun hr => ?_⟩
-  have hss := hEn _ _ hr
+  have hss := hEn hr
   rw [flowPos_none _ rfl]
   refine ⟨hss, ⟨eb, heb, fun c hc => ?_⟩, claimsAt_entry hss.ok⟩
   have hsel := selection_cands hc
@@ -656,7 +662,7 @@ theorem flowSound_nil {S : Cfg.State} (h : codesOf S = []) : FlowSound En S [] :
 /-- **A call keeps the tracking**: the callee's record is pushed (an
 internal call), or the caller's becomes the pending call's (an external
 one). -/
-theorem flow_call (hS : SymBelow gs n₀) (hEn : ∀ u f, En u f = true → SsaIntF f) {log : List Event}
+theorem flow_call (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) {log : List Event}
     {dst : Option ATemp} {f : Callee} {sig : Sig} {args : List AExpr} {body : List Inst} {term : Term} {a : Cfg.Act}
     {stk : List Cfg.Frame} {m : Mem} {ts : List Trk} {l : Option Event} {s' : Cfg.State}
     (hI : Inv En n₀ (.run (.op (.call dst f sig args) :: body) term a stk m) ts)
@@ -668,7 +674,7 @@ theorem flow_call (hS : SymBelow gs n₀) (hEn : ∀ u f, En u f = true → SsaI
   | cons t tr =>
     obtain ⟨hpts, htemps⟩ := hT
     cases hc with
-    | internal _ _ _ _ _ _ _ _ _ hB hV heb =>
+    | internal _ _ _ _ _ _ hf _ _ hB hV heb =>
       obtain ⟨⟨l, i⟩, rw, ρt⟩ := t
       simp only [Ssa.adv, List.map_cons, List.length_cons, Nat.succ_ne_self, ite_false] at hpts
       cases ts' with
@@ -684,7 +690,7 @@ theorem flow_call (hS : SymBelow gs n₀) (hEn : ∀ u f, En u f = true → SsaI
         apply flowSound_iff.mpr
         simp only [codesOf, List.map_cons]
         refine .cons ?_ (.cons hC hR)
-        exact callee_flow hEn (by exact heb) (by exact hpts.1) (by exact hrw) _
+        exact callee_flow (hEn _ _ _ hf) (by exact heb) (by exact hpts.1) (by exact hrw) _
     | external _ _ _ _ _ _ _ h1 _ h2 h3 =>
       simp only [TrkTemps] at htemps
       subst htemps
@@ -793,10 +799,10 @@ theorem flow_extRet {f : String} {args : List AbiVal} {hist : List Event} {rt : 
     exact hR.mono_mem fun x hx t hA => hA.keep (hk x (List.mem_cons_of_mem _ hx))
 
 /-- **A call in keeps the tracking**: the callee's record is pushed. -/
-theorem flow_callIn (hEn : ∀ u f, En u f = true → SsaIntF f) {stk : List Cfg.Frame} {m : Mem} {A : Nat → Prop}
+theorem flow_callIn {stk : List Cfg.Frame} {m : Mem} {A : Nat → Prop}
     {ops : List EnvOp} {m₁ m₂ m₃ : Mem} {tys : List AbiTy} {args : List AbiVal} {vs : List Val} {fn : Func} {u : Nat}
     {σ : SlotId → Option BlockId} {bs : List BlockId} {eb : Cfg.Block} {ev : Event} {ts ts' : List Trk}
-    (hI : Inv En n₀ (.wait stk m) ts) (hE : m.EnvOps A ops m₁) (hO : OfAbiList m₁ tys args m₂ vs)
+    (hEn : En u fn = true → SsaIntF fn) (hI : Inv En n₀ (.wait stk m) ts) (hE : m.EnvOps A ops m₁) (hO : OfAbiList m₁ tys args m₂ vs)
     (hB : Cfg.BindParams fn u (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ m₃ bs)
     (heb : fn.block fn.entry = some eb)
     (hT : TrkStep En gs (.wait stk m) ts (.run eb.body eb.term (Act.start u fn σ bs vs) (recordEv stk ev) m₃) ts') :
@@ -838,7 +844,7 @@ theorem flow_envStep {f : String} {args : List AbiVal} {hist : List Event} {rt :
 /-- **The tracking is kept by every step** of the input, when it moves
 as `TrkStep` says, in units whose rewritten functions are in SSA form of
 their non-floating temporaries. -/
-theorem flow_step (hS : SymBelow gs n₀) (hEn : ∀ u f, En u f = true → SsaIntF f) {E : EnvSpec} {log : List Event}
+theorem flow_step (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) {E : EnvSpec} {log : List Event}
     {s s' : Cfg.State} {l : Option Event} (hs : Cfg.Step instrSem gs E log s l s') {ts ts' : List Trk}
     (hI : Inv En n₀ s ts) (hT : TrkStep En gs s ts s' ts') : FlowSound En s' ts' := by
   cases hs with
@@ -854,7 +860,9 @@ theorem flow_step (hS : SymBelow gs n₀) (hEn : ∀ u f, En u f = true → SsaI
   | retInternal => exact flow_retInternal hS hI hT
   | retOut _ _ hP hX hR _ => exact flow_retOut hS hI hP hX hR hT
   | extRet hE hO _ => exact flow_extRet hI hE hO hT
-  | callIn _ _ hE hO hB heb _ => exact flow_callIn hEn hI hE hO hB heb hT
+  | callIn _ ht hE hO hB heb _ =>
+    obtain ⟨_, _, _, _, _, _, _, _, hf, _⟩ := ht
+    exact flow_callIn (hEn _ _ _ hf) hI hE hO hB heb hT
   | envIdle =>
     obtain ⟨-, htemps⟩ := hT
     simp only [TrkTemps] at htemps
@@ -873,7 +881,7 @@ theorem flow_step (hS : SymBelow gs n₀) (hEn : ∀ u f, En u f = true → SsaI
 tracking moving as `TrkStep` says; with the code invariant
 (`Prune.Inv`) the privacy step uses, and the live lists' bound
 (`Bridge.LiveOwner.LO`) in the state after. -/
-theorem inv_step (hS : SymBelow gs n₀) (hEn : ∀ u f, En u f = true → SsaIntF f) {E : EnvSpec} {log : List Event}
+theorem inv_step (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) {E : EnvSpec} {log : List Event}
     {s s' : Cfg.State} {l : Option Event} (hs : Cfg.Step instrSem gs E log s l s') (hc : Prune.Inv s)
     (hL : Bridge.LiveOwner.LO s') {ts ts' : List Trk} (hI : Inv En n₀ s ts) (hT : TrkStep En gs s ts s' ts') :
     Inv En n₀ s' ts' :=
@@ -890,7 +898,7 @@ inductive TrkStar (En : Nat → Func → Bool) (gs : List Cfg.Unit) (E : EnvSpec
       TrkStar En gs E c ts c' ts'
 
 /-- **The invariant along a tracked execution.** -/
-theorem inv_star (hS : SymBelow gs n₀) (hEn : ∀ u f, En u f = true → SsaIntF f) {E : EnvSpec}
+theorem inv_star (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) {E : EnvSpec}
     {c c' : Cfg.State × List Event} {ts ts' : List Trk} (h : TrkStar En gs E c ts c' ts') (hc : Prune.Inv c.1)
     (hL : Bridge.LiveOwner.LO c.1) (hI : Inv En n₀ c.1 ts) :
     Prune.Inv c'.1 ∧ Bridge.LiveOwner.LO c'.1 ∧ Inv En n₀ c'.1 ts' := by
@@ -899,6 +907,147 @@ theorem inv_star (hS : SymBelow gs n₀) (hEn : ∀ u f, En u f = true → SsaIn
   | step h₁ hT _ ih =>
     have hL' := Bridge.LiveOwner.lo_step h₁.1 hL
     exact ih (Prune.step_inv hc h₁.1) hL' (inv_step hS hEn h₁.1 hc hL' hI hT)
+
+/-! ### Every execution is tracked -/
+
+/-- Distinct candidates have distinct temporaries. -/
+theorem pT_inj {f : Func} {c c' : Cand} (hc : c ∈ (selection f).cands) (hc' : c' ∈ (selection f).cands)
+    (h : pT f c = pT f c') : c = c' := by
+  have hsel := selection_cands hc
+  have hi : c.idx = c'.idx := by
+    have := congrArg (fun x : ATemp => x.2.idx) h
+    simp only [pT, promT] at this
+    omega
+  have hm := Proof.Opt.cand_mem hsel hc
+  have hm' := Proof.Opt.cand_mem hsel hc'
+  have hs := Proof.Opt.cand_idx_inj hsel hm hm' hi
+  rw [hs, hm'] at hm
+  cases hm; rfl
+
+/-- The temporaries `ρ` with each candidate's temporary set to `val`. -/
+noncomputable def setP (f : Func) (val : Cand → Val) (ρ : Cfg.Temps) : Cfg.Temps := fun y =>
+  if h : ∃ c ∈ (selection f).cands, pT f c = y then val (Classical.choose h) else ρ y
+
+theorem setP_pT {f : Func} {val : Cand → Val} {ρ : Cfg.Temps} {c : Cand} (hc : c ∈ (selection f).cands) :
+    setP f val ρ (pT f c) = val c := by
+  have h : ∃ c' ∈ (selection f).cands, pT f c' = pT f c := ⟨c, hc, rfl⟩
+  simp only [setP, dite_eq_left_iff.mpr (fun h2 => absurd h h2), h, ↓reduceDIte]
+  obtain ⟨hm, he⟩ := Classical.choose_spec h
+  rw [pT_inj hm hc he]
+
+theorem trk_same {ins : Inst} {body body' : List Inst} {term term' : Term} {a a' : Cfg.Act}
+    {stk stk' : List Cfg.Frame} {m m' : Mem} {ts : List Trk} (hlen : stk'.length = stk.length)
+    (hl : (codesOf (.run (ins :: body) term a stk m)).length = ts.length) :
+    ∃ ts', TrkStep En gs (.run (ins :: body) term a stk m) ts (.run body' term' a' stk' m') ts' := by
+  cases ts with
+  | nil => simp [codesOf] at hl
+  | cons t tr =>
+    obtain ⟨⟨l, i⟩, rw, ρ⟩ := t
+    refine ⟨⟨(l, i + 1), rw, setP a.fn (fun c => certT a.fn (selection a.fn).claims c (a.ctx gs) a.temps ρ ins) ρ⟩ :: tr,
+      ?_, ?_⟩
+    · simp [Ssa.adv, hlen]
+    · simp only [TrkTemps, hlen, ite_true]
+      exact ⟨by trivial, by trivial, fun c hc => setP_pT hc⟩
+
+theorem trk_push {ins : Inst} {body body' : List Inst} {term term' : Term} {a a' : Cfg.Act}
+    {stk stk' : List Cfg.Frame} {m m' : Mem} {t : Trk} {tr : List Trk} (hlen : stk'.length ≠ stk.length) :
+    ∃ ts', TrkStep En gs (.run (ins :: body) term a stk m) (t :: tr) (.run body' term' a' stk' m') ts' := by
+  obtain ⟨⟨l, i⟩, rw, ρ⟩ := t
+  refine ⟨⟨(a'.fn.entry, 0), En a'.unit a'.fn, ρ⟩ :: ⟨(l, i), rw, ρ⟩ :: tr, ?_, ?_⟩
+  · simp [Ssa.adv, hlen]
+  · simp only [TrkTemps, hlen, ite_false]
+    exact ⟨by trivial, by trivial⟩
+
+theorem trk_jump {e : Edge} {body' : List Inst} {term' : Term} {a a' : Cfg.Act} {stk stk' : List Cfg.Frame}
+    {m m' : Mem} {t : Trk} {tr : List Trk} :
+    ∃ ts', TrkStep En gs (.run [] (.jump e) a stk m) (t :: tr) (.run body' term' a' stk' m') ts' :=
+  ⟨⟨(e.target, 0), t.rw, t.temps⟩ :: tr, by simp [Ssa.adv], by simp [TrkTemps, PromAgree]⟩
+
+theorem trk_branch {w : Bits} {sg : Bool} {c : Expr (.int w sg)} {et ef : Edge} {body' : List Inst} {term' : Term}
+    {a a' : Cfg.Act} {stk stk' : List Cfg.Frame} {m m' : Mem} {t : Trk} {tr : List Trk} {v : Val} {b : Bool}
+    (hv : instrSem.eval (a.ctx gs) a.temps c = some v) (htr : C.truth m v = some b) :
+    ∃ ts', TrkStep En gs (.run [] (.branch c et ef) a stk m) (t :: tr) (.run body' term' a' stk' m') ts' :=
+  ⟨⟨((if b then et else ef).target, 0), t.rw, t.temps⟩ :: tr, by simp [Ssa.adv, hv, htr],
+    by simp [TrkTemps, PromAgree]⟩
+
+theorem trk_callIn {stk stk' : List Cfg.Frame} {m m' : Mem} {body' : List Inst} {term' : Term} {a' : Cfg.Act}
+    {ts : List Trk} (hlen : stk'.length = stk.length) :
+    ∃ ts', TrkStep En gs (.wait stk m) ts (.run body' term' a' stk' m') ts' := by
+  refine ⟨⟨(a'.fn.entry, 0), En a'.unit a'.fn, fun _ => .undef⟩ :: ts, ?_, ?_⟩
+  · simp [Ssa.adv, hlen]
+  · simp only [TrkTemps, hlen, ite_true]
+    exact ⟨_, rfl, rfl⟩
+
+/-- **Every step from a tracked state has a tracking** (`TrkStep`), so
+the invariant is not confined to some executions: every execution from
+a state with the invariant is tracked (`trkStar_of_star`). -/
+theorem trk_total {E : EnvSpec} {log : List Event} {s s' : Cfg.State} {l : Option Event}
+    (hs : Cfg.Step instrSem gs E log s l s') {ts : List Trk} (hl : (codesOf s).length = ts.length) :
+    ∃ ts', TrkStep En gs s ts s' ts' := by
+  cases hs with
+  | op => exact trk_same rfl hl
+  | vol => exact trk_same (Proof.Ssa.length_recordEv _ _) hl
+  | alloc => exact trk_same rfl hl
+  | free => exact trk_same rfl hl
+  | dynAlloc => exact trk_same rfl hl
+  | alloca => exact trk_same rfl hl
+  | call hc =>
+    cases ts with
+    | nil => simp [codesOf] at hl
+    | cons t tr =>
+      obtain ⟨⟨l, i⟩, rw, ρ⟩ := t
+      cases hc with
+      | internal => exact trk_push (by simp)
+      | external => exact ⟨⟨(l, i), rw, ρ⟩ :: tr, by simp [Ssa.adv], by simp [TrkTemps]⟩
+      | placeRefused => exact ⟨[], by simp [Ssa.adv], by simp [TrkTemps]⟩
+  | jump =>
+    cases ts with
+    | nil => simp [codesOf] at hl
+    | cons t tr => exact trk_jump
+  | branch hv htr =>
+    cases ts with
+    | nil => simp [codesOf] at hl
+    | cons t tr => exact trk_branch hv htr
+  | retInternal =>
+    cases ts with
+    | nil => simp [codesOf] at hl
+    | cons t₀ ts =>
+      cases ts with
+      | nil => simp [codesOf] at hl
+      | cons t tr =>
+        obtain ⟨⟨l, i⟩, rw, ρ⟩ := t
+        exact ⟨⟨(l, i + 1), rw, ρ⟩ :: tr, by simp [Ssa.adv], by simp [TrkTemps, PromAgree]⟩
+  | retOut =>
+    cases ts with
+    | nil => simp [codesOf] at hl
+    | cons t tr => exact ⟨tr, by simp [Ssa.adv], by simp [TrkTemps]⟩
+  | extRet =>
+    cases ts with
+    | nil => simp [codesOf] at hl
+    | cons t tr =>
+      obtain ⟨⟨l, i⟩, rw, ρ⟩ := t
+      refine ⟨⟨(l, i + 1), rw, ρ⟩ :: tr, ?_, ?_⟩
+      · simp [Ssa.adv]
+      · simp only [TrkTemps, List.length_cons, Nat.ne_of_lt (Nat.lt_succ_self _), ite_false]
+        exact ⟨_, _, _, rfl, rfl, rfl, fun _ _ => rfl⟩
+  | callIn => exact trk_callIn (Proof.Ssa.length_recordEv _ _)
+  | envIdle => exact ⟨ts, by simp [Ssa.adv], by simp [TrkTemps]⟩
+  | envStep => exact ⟨ts, by simp [Ssa.adv], by simp [TrkTemps]⟩
+  | _ => exact ⟨[], by simp [Ssa.adv], by simp [TrkTemps]⟩
+
+/-- **Every execution from a state with the invariant is tracked**
+(`trk_total` at each step, the invariant giving the records' number). -/
+theorem trkStar_of_star (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) {E : EnvSpec}
+    {c c' : Cfg.State × List Event} {tr : List Event} (h : Sem.Star (Cfg.lts gs E) c tr c')
+    (hc : Prune.Inv c.1) (hL : Bridge.LiveOwner.LO c.1) {ts : List Trk} (hI : Inv En n₀ c.1 ts) :
+    ∃ ts', TrkStar En gs E c ts c' ts' := by
+  induction h generalizing ts with
+  | refl => exact ⟨ts, .refl⟩
+  | step h₁ _ ih =>
+    obtain ⟨ts₁, hT⟩ := trk_total (En := En) h₁.1 hI.flow_sound.1
+    have hL' := Bridge.LiveOwner.lo_step h₁.1 hL
+    obtain ⟨ts', h'⟩ := ih (Prune.step_inv hc h₁.1) hL' (inv_step hS hEn h₁.1 hc hL' hI hT)
+    exact ⟨ts', .step h₁ hT h'⟩
 
 end
 
