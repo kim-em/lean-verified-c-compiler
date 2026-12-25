@@ -36,6 +36,8 @@ theorem JFree.append {a b : List St} (ha : JFree a) (hb : JFree b) : JFree (a ++
 
 theorem JFree.instr (i : Instr) : JFree [.instr i] := rfl
 
+theorem JFree.endFull : JFree [.endFull] := rfl
+
 theorem JFree.ite {w s} (c : Expr (.int w s)) {a b : St} (ha : a.jumpFree = true) (hb : b.jumpFree = true) :
     JFree [.ite c a b] := by
   simp [JFree, Lc.Stmt.jumpFree, ha, hb]
@@ -124,6 +126,11 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
     ((((lowL_jf hl).append (lowR_jf hr)).append (.instr _)).append (ptrAddR_jf hx)).append (.instr _)
   | .vincDec hl _ _ _ _ _ => (lowL_jf hl).append rfl
   | .vptrIncDec hl _ _ _ => (lowL_jf hl).append rfl
+  | .aload h _ _ => (lowL_jf h).append (.instr _)
+  | .astore hl _ _ hr | .axchg hl _ hr => ((lowL_jf hl).append (lowR_jf hr)).append (.instr _)
+  | .armwOld _ _ _ _ _ _ hl hr | .armwNew _ _ _ _ _ _ hl hr _ => ((lowL_jf hl).append (lowR_jf hr)).append rfl
+  | .afence => rfl
+  | .asfence => .nil
   | .vlaSizeof h => lowR_jf h
   | .vlaBoundExpr hs _ _ hr => ((lowR_jf hs).append (.instr _)).append (lowR_jf hr)
   | .vmPtrAdd hp hi hs => (((lowR_jf hp).append (lowR_jf hi)).append (lowR_jf hs)).append (.instr _)
@@ -172,6 +179,19 @@ theorem lowI_jf {fl : Bool} {X : SCtx} {s ty i n st n'} (h : LowIAt fl X s ty i 
   | zero _ _ ho hz => exact ((offR_jf ho).append (zeroL_jf hz)).seqJF
   | string _ _ hs hf => exact ((strSt_jf hs).append (strFill_jf hf)).seqJF
 
+theorem memCall_jf {fl : Bool} {X : ECtx} {fn args fty n code p n'} (h : MemCallAt X fl fn args fty n code p n') :
+    JFree code := by
+  cases h with
+  | mk _ hc ha _ _ _ _ => exact ((calleeR_jf hc).append (lowArgs_jf ha)).append rfl
+
+/-- The code of a `MemStmt` (`LowSAt.callMem`, `LowSAt.assignMem`). -/
+theorem callMemS_jf {fl : Bool} {X : ECtx} {fn args fty n code p n'} (h : MemCallAt X fl fn args fty n code p n') :
+    JFree (code ++ [.endFull]) := (memCall_jf h).append .endFull
+
+theorem assignMemS_jf {fl : Bool} {X : ECtx} {lv n cl a n₁ fn args fty code p n' i} (hl : LowLAt X fl lv n cl a n₁)
+    (h : MemCallAt X fl fn args fty n₁ code p n') : JFree (cl ++ code ++ [.instr i, .endFull]) :=
+  ((lowL_jf hl).append (memCall_jf h)).append rfl
+
 theorem lowIs_jf {fl : Bool} {X : SCtx} {s ty steps n sts n'} (h : LowIsAt fl X s ty steps n sts n') : JFree sts := by
   induction h with
   | nil => exact .nil
@@ -200,7 +220,7 @@ theorem swV_jf {fl : Bool} {X : SCtx} {e n sc v n'} (h : SwVAt fl X e n sc v n')
 /-- A jump finds no target in a statement with no label. -/
 theorem seek_jf (J : Lc.JumpTo) : ∀ {st : St}, st.jumpFree = true → Lc.seek J st = none
   | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .dynAlloc .., _ | .dynFree _, _ | .dynExit .., _
-  | .alloca .., _ => rfl
+  | .alloca .., _  | .callMem .., _  | .endFull, _ => rfl
   | .seq a b, h => by
     simp only [Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [Lc.seek, seek_jf J h.1, seek_jf J h.2]
@@ -215,7 +235,7 @@ theorem seek_jf (J : Lc.JumpTo) : ∀ {st : St}, st.jumpFree = true → Lc.seek 
 
 /-- `setPaths` leaves a statement with no jump unchanged. -/
 theorem setPaths_id_of_jf (B : St) : ∀ {st : St}, st.jumpFree = true → setPaths B st = st
-  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .dynAlloc .., _ | .dynFree _, _ | .alloca .., _ => rfl
+  | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .dynAlloc .., _ | .dynFree _, _ | .alloca .., _  | .callMem .., _  | .endFull, _ => rfl
   | .seq a b, h | .ite _ a b, h => by
     simp only [Lc.Stmt.jumpFree, Bool.and_eq_true] at h
     simp [setPaths, setPaths_id_of_jf B h.1, setPaths_id_of_jf B h.2]
@@ -241,7 +261,12 @@ theorem lowS_setPaths (B : St) {fl : Bool} {X : SCtx} {s : Stmt} {n : Nat} {S : 
     (motive_1 := fun X s n S n' _ => LowSAt fl X s n (setPaths B S) n')
     (motive_2 := fun _ _ _ _ _ _ => True)
     (motive_3 := fun X ss n sts n' _ => LowSLAt fl X ss n (sts.map (setPaths B)) n') (t := h)
-  case expr => intro X e n code r n₁ hl; rw [setPaths_seqList_jf B (lowR_jf hl)]; exact .expr hl
+  case expr => intro X e n code r n₁ hm hl; rw [setPaths_seqList_jf B (lowR_jf hl)]; exact .expr hm hl
+  case callMem =>
+    intro X e fn args fty n code p n₁ hm hl; rw [setPaths_seqList_jf B (callMemS_jf hl)]; exact .callMem hm hl
+  case assignMem =>
+    intro X e lv k fn args fty n cl a n₁ code p n₂ sz hm hv hne hc hll hl
+    rw [setPaths_seqList_jf B (assignMemS_jf hll hl)]; exact .assignMem hm hv hne hc hll hl
   case init =>
     intro X x steps n s lv sts n₁ h1 h2 hi; rw [setPaths_seqList_jf B (lowIs_jf hi)]; exact .init h1 h2 hi
   case block =>
@@ -471,8 +496,14 @@ theorem lowS_seek {J : C.JumpTo} {J' : Lc.JumpTo} {X₀ : SCtx} (hJ : SwJ X₀.l
     (motive_2 := fun _ _ _ _ _ _ => True)
     (motive_3 := fun X ss _ sts _ _ => X.lab = X₀.lab → SeekRAt fl X (C.seekList J ss) (Lc.seek J' (seqList sts))) (t := h)
   case expr =>
-    intro X e n code r n₁ hl _
+    intro X e n code r n₁ _ hl _
     rw [seek_jf J' (lowR_jf hl).seqJF]; cases hJ <;> simp [C.seek, SeekRAt]
+  case callMem =>
+    intro X e fn args fty n code p n₁ _ hl _
+    rw [seek_jf J' (callMemS_jf hl).seqJF]; cases hJ <;> simp [C.seek, SeekRAt]
+  case assignMem =>
+    intro X e lv k fn args fty n cl a n₁ code p n₂ sz _ _ _ _ hll hl _
+    rw [seek_jf J' (assignMemS_jf hll hl).seqJF]; cases hJ <;> simp [C.seek, SeekRAt]
   case init =>
     intro X x steps n s lv sts n₁ _ _ hi _
     rw [seek_jf J' (lowIs_jf hi).seqJF]; cases hJ <;> simp [C.seek, SeekRAt]

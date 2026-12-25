@@ -169,7 +169,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
 
 /-- A return's step at `vol := true`: `ret_step` from unit typing,
 invariant and result at the volatile flag, none of them from the
-setting's flags-off typing, and with no `AutoNoVol` intake: a unit with
+setting's flags-off typing, and with no intake excluding volatile objects: a unit with
 volatile parameters or automatic objects is covered. -/
 example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
     (hR : RetsOKAt true ps)

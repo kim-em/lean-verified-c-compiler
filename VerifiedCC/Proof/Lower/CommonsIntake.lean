@@ -65,6 +65,9 @@ theorem memberOk_ctxRw (N : List String) (X : Ctx) : memberOk (ctxRw N X) = memb
 theorem fits_ctxRw (N : List String) (X : Ctx) : fits (ctxRw N X) = fits X := rfl
 theorem isVlaObj_ctxRw (N : List String) (X : Ctx) : isVlaObj (ctxRw N X) = isVlaObj X := rfl
 theorem varTy_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).varTy = X.varTy := rfl
+theorem boundObjOk_ctxRw (N : List String) (X : Ctx) : boundObjOk (ctxRw N X) = boundObjOk X := rfl
+theorem boundObjOk_rewriteProg (N : List String) (X : Ctx) :
+    boundObjOk { X with P := rewriteProg N X.P } = boundObjOk X := rfl
 theorem vars_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).vars = X.vars := rfl
 theorem T_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).T = X.T := rfl
 theorem enums_ctxRw (N : List String) (X : Ctx) : (ctxRw N X).P.enums = X.P.enums := rfl
@@ -74,25 +77,25 @@ theorem retMem_ctxRw (N : List String) (X : Ctx) (ret : QualType) (e : Expr) :
 
 /-- The typing facts of an expression read the unit's globals only
 through `C.declLinkage`, which the rewrite keeps. -/
-theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo : Bool) :
-    expr (ctxRw N X) e fl vl vo = expr X e fl vl vo := by
+theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo ao : Bool) :
+    expr (ctxRw N X) e fl vl vo ao = expr X e fl vl vo ao := by
   have hd := declLinkage_rewriteProg N X.P
-  induction e, fl, vl, vo using expr.induct
-    (motive_2 := fun ty n vl vo => nodeF (ctxRw N X) ty n vl vo = nodeF X ty n vl vo)
-    (motive_3 := fun e fl vl vo => lvalue (ctxRw N X) e fl vl vo = lvalue X e fl vl vo)
-    (motive_4 := fun ty n fl vl vo => node' (ctxRw N X) ty n fl vl vo = node' X ty n fl vl vo)
-    (motive_5 := fun es qs fl vl vo => argList (ctxRw N X) es qs fl vl vo = argList X es qs fl vl vo)
-    (motive_6 := fun l r ty fl vl vo => aggAssignOk (ctxRw N X) l r ty fl vl vo = aggAssignOk X l r ty fl vl vo)
+  induction e, fl, vl, vo, ao using expr.induct
+    (motive_2 := fun ty n vl vo ao => nodeF (ctxRw N X) ty n vl vo ao = nodeF X ty n vl vo ao)
+    (motive_3 := fun e fl vl vo ao => lvalue (ctxRw N X) e fl vl vo ao = lvalue X e fl vl vo ao)
+    (motive_4 := fun ty n fl vl vo ao => node' (ctxRw N X) ty n fl vl vo ao = node' X ty n fl vl vo ao)
+    (motive_5 := fun es qs fl vl vo ao => argList (ctxRw N X) es qs fl vl vo ao = argList X es qs fl vl vo ao)
+    (motive_6 := fun l r ty fl vl vo ao => aggAssignOk (ctxRw N X) l r ty fl vl vo ao = aggAssignOk X l r ty fl vl vo ao)
   all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
-    calleeCompat_ctxRw, enums_ctxRw, Bool.false_eq_true, ↓reduceIte, ctxRw, rewriteProg_composites, rewriteProg_enums, rewriteProg_strings,
-    rewriteProg_functions, *])
+    calleeCompat_ctxRw, enums_ctxRw, boundObjOk_ctxRw, boundObjOk_rewriteProg, atomTyOf, Bool.false_eq_true, ↓reduceIte, ctxRw,
+    rewriteProg_composites, rewriteProg_enums, rewriteProg_strings, rewriteProg_functions, *]; try rfl)
   next =>
-    rename_i _ b _ _ _ _ _ _ h1 h2 ih
+    rename_i _ b _ _ _ _ _ _ _ h1 h2 ih
     cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
 
-theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo : Bool) :
-    initStep (ctxRw N X) ty st fl vl vo = initStep X ty st fl vl vo := by
-  cases st <;> cases fl <;> cases vl <;> simp only [initStep, expr_ctxRw, fits_ctxRw, ctxRw, rewriteProg_composites, rewriteProg_enums]
+theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo ao : Bool) :
+    initStep (ctxRw N X) ty st fl vl vo ao = initStep X ty st fl vl vo ao := by
+  cases st <;> cases fl <;> cases vl <;> simp only [initStep, atomVolInit, expr_ctxRw, fits_ctxRw, ctxRw, rewriteProg_composites, rewriteProg_enums]
 
 /-- A lifted block-scope static's entry (`.vmStatic`) is of no linkage,
 which no rewritten entry is. -/
@@ -111,19 +114,21 @@ theorem vmStatic_rewriteCommon (N : List String) (ty : QualType) (v : GlobalVar)
   · rw [rewriteCommon_of_not hr]
   · rw [rewriteCommon_of hr, isCommonDef_linkage (Bool.and_eq_true_iff.mp hr).1]; rfl
 
-theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl vl vo : Bool) :
-    stmt (ctxRw N X) ret s fl vl vo = stmt X ret s fl vl vo := by
-  induction s, fl, vl, vo using stmt.induct (X := X)
-    (motive2 := fun ss fl vl vo => stmts (ctxRw N X) ret ss fl vl vo = stmts X ret ss fl vl vo)
-    (motive3 := fun ss fl vl vo => stmtList (ctxRw N X) ret ss fl vl vo = stmtList X ret ss fl vl vo)
+theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl vl vo ao : Bool) :
+    stmt (ctxRw N X) ret s fl vl vo ao = stmt X ret s fl vl vo ao := by
+  induction s, fl, vl, vo, ao using stmt.induct (X := X)
+    (motive2 := fun ss fl vl vo ao => stmts (ctxRw N X) ret ss fl vl vo ao = stmts X ret ss fl vl vo ao)
+    (motive3 := fun ss fl vl vo ao => stmtList (ctxRw N X) ret ss fl vl vo ao = stmtList X ret ss fl vl vo ao)
   case case1 _ _ _ _ _ h ih =>
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all
   case case2 _ _ _ _ h =>
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all [expr_ctxRw]
   all_goals (intros; first
     | (simp only [stmt, stmts, stmtList, expr_ctxRw, initStep_ctxRw, enums_ctxRw, isVlaObj_ctxRw, varTy_ctxRw, retMem_ctxRw,
+        boundObjOk_ctxRw, vars_ctxRw,
         find_rewriteProg, Option.any_map, vmStatic_rewriteCommon, *]; done)
     | (rw [stmt.eq_def, stmt.eq_def]; simp only [expr_ctxRw, retMem_ctxRw, enums_ctxRw, rewriteProg_enums, varTy_ctxRw, find_rewriteProg,
+        boundObjOk_ctxRw, vars_ctxRw,
         Option.any_map, vmStatic_rewriteCommon, *]))
 
 end Typed
@@ -1069,10 +1074,10 @@ theorem names_check_rewriteProg (N : List String) (P : Program) (h : Frontend.Na
   exact fun x hx => h1 x (names_rewriteProg N P hx)
 
 theorem func_rewriteProg (N : List String) (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody)
-    (fl vla vol : Bool) :
-    Frontend.Typed.func T (rewriteProg N P) f b fl vla vol = Frontend.Typed.func T P f b fl vla vol := by
-  have hs : ∀ (vars : List LocalVar) ret s fl vl vo,
-      Frontend.Typed.stmt { T, P := rewriteProg N P, vars } ret s fl vl vo = Frontend.Typed.stmt { T, P, vars } ret s fl vl vo :=
+    (fl vla vol ao : Bool) :
+    Frontend.Typed.func T (rewriteProg N P) f b fl vla vol ao = Frontend.Typed.func T P f b fl vla vol ao := by
+  have hs : ∀ (vars : List LocalVar) ret s fl vl vo ao,
+      Frontend.Typed.stmt { T, P := rewriteProg N P, vars } ret s fl vl vo ao = Frontend.Typed.stmt { T, P, vars } ret s fl vl vo ao :=
     fun vars => stmt_ctxRw N { T, P, vars }
   have hm : ∀ fl vo, Frontend.Typed.defRetMemOk T (rewriteProg N P) f b fl vo = Frontend.Typed.defRetMemOk T P f b fl vo :=
     fun _ _ => rfl

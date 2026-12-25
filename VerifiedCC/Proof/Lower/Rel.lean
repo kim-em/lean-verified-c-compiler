@@ -425,9 +425,10 @@ theorem ActRAt.step_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : 
     {a' : Lc.Act} {S : St} {K : Lc.Cont} (hA : ActRAt fl ps us P a a') (hr : ActRes a'.fn S K)
     {us' : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {stk m l S' K' a'' stk' m'}
     (hst : Lc.Step us' E log (.stmt S K a' stk m) l (.stmt S' K' a'' stk' m'))
-    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false) :
+    (hnc : ∀ i, S = .instr i → Cfg.isCall i = false)
+    (hcm : ∀ d f sg n al args, S ≠ .callMem d f sg n al args := by intro _ _ _ _ _ _; nofun) :
     ∀ p, a.resDest = some p → a''.temps ⟨.ptr, resTemp⟩ = a'.temps ⟨.ptr, resTemp⟩ :=
-  fun _ hp => lcStep_resTemp hst hnc (hA.resW hr hp).1
+  fun _ hp => lcStep_resTemp hst hnc (hA.resW hr hp).1 hcm
 
 /-- So does a step that keeps the stack (`lcStep_resTemp_stk`). -/
 theorem ActRAt.stepStk_resTemp {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {P : Program} {a : C.Act}

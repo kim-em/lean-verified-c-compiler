@@ -2127,11 +2127,13 @@ inductive Step : State → Option Event → State → Prop
   | defaultS {s k a stk m} : Step (.stmt (.default s) k a stk m) none (.stmt s k a stk m)
   /-- The end of a `switch` body. -/
   | nullSwitch {k a stk m} : Step (.stmt .null (.endSwitch k) a stk m) none (.stmt .null k a stk m)
-  /-- `goto l` (6.8.6.1) to the statement labelled `l` in the function
-  body (`seek`), first leaving the blocks that do not enclose it: their
-  objects' lifetimes end (6.2.4p6), the innermost first, and the `goto`
-  continues from the part of the path it keeps (`keptPart`). -/
-  | gotoLeave {l k a stk m fs t k₁ rest} : seek (.label l) a.body.body = some (fs, t) →
+  /-- `goto l` (6.8.6.1) to the statement labelled `l` in the statement
+  the function runs (`seek`): its body, or `volEntry`'s block around it
+  for a function with volatile parameters. It first leaves the blocks
+  that do not enclose that statement: their objects' lifetimes end
+  (6.2.4p6), the innermost first, and the `goto` continues from the part
+  of the path it keeps (`keptPart`). -/
+  | gotoLeave {l k a stk m fs t k₁ rest} : seek (.label l) (if hasVolParam a.body then volEntry a.body else a.body.body) = some (fs, t) →
       keptPart a k.scopes fs k.base = (k₁, rest) → (∃ b ∈ k.scopes, b ∉ k₁.scopes) →
       Step (.stmt (.goto l) k a stk m) none
         (.stmt (.goto l) k₁ a stk (m.freeAll (k.scopes.filter (· ∉ k₁.scopes))))
@@ -2145,12 +2147,12 @@ inductive Step : State → Option Event → State → Prop
   jump except over a typedef that sets no bound (docs/C-SEMANTICS.md,
   *Variable length arrays and `alloca`*; lean-c-frontend#150), and it
   follows any path the tree gives. -/
-  | gotoS {l k a stk m fs t k₁ rest a' m' k'} : seek (.label l) a.body.body = some (fs, t) →
+  | gotoS {l k a stk m fs t k₁ rest a' m' k'} : seek (.label l) (if hasVolParam a.body then volEntry a.body else a.body.body) = some (fs, t) →
       keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) →
       Enter L a m rest k₁ a' m' k' → Step (.stmt (.goto l) k a stk m) none (.stmt t k' a' stk m')
   /-- A `goto` into blocks whose objects cannot be placed (explicit
   restriction, as `blockUB`). -/
-  | gotoUB {l k a stk m fs t k₁ rest} : seek (.label l) a.body.body = some (fs, t) →
+  | gotoUB {l k a stk m fs t k₁ rest} : seek (.label l) (if hasVolParam a.body then volEntry a.body else a.body.body) = some (fs, t) →
       keptPart a k.scopes fs k.base = (k₁, rest) → (∀ b ∈ k.scopes, b ∈ k₁.scopes) → PathSized L a rest →
       (¬ ∃ a' m' k', Enter L a m rest k₁ a' m' k') → Step (.stmt (.goto l) k a stk m) none .wrong
   -- Variable length arrays and `alloca` (docs/C-SEMANTICS.md, *Variable

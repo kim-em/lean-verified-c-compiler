@@ -185,16 +185,17 @@ theorem funcMem_body {T : Target} {P : Program} {f : FunctionDecl} {body : Funct
     exact ⟨_, (entryStmt_inv hr').setPaths _⟩
 
 /-- **The lowered body's jump targets**, of either lowering: those of
-the source body's lowering (from temporary 0 by `funcScalar`, from 1 by
-`funcMem`), for a definition with no volatile parameter. -/
+the lowering of the statement the definition runs on entry (`entrySrc`:
+its body, or `C.volEntry`'s block; from temporary 0 by `funcScalar`,
+from 1 by `funcMem`). -/
 theorem func_body_seek {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P.view f body fl = .ok fn) (hv : C.hasVolParam body = false) :
-    ∃ n₀ S n, LowSAt fl (funcCtx T P body) body.body n₀ S n ∧ ∀ J, Lc.seek J fn.body = Lc.seek J S := by
+    (h : func T P.view f body fl = .ok fn) :
+    ∃ n₀ S n, LowSAt fl (funcCtx T P body) (entrySrc body) n₀ S n ∧ ∀ J, Lc.seek J fn.body = Lc.seek J S := by
   cases hm : C.retInMem T P.composites P.enums f.type.ret.ty
   · obtain ⟨-, -, -, -, n, hS⟩ := func_inv h hm
-    exact ⟨0, fn.body, n, hS.noVol hv, fun _ => rfl⟩
+    exact ⟨0, fn.body, n, hS.src, fun _ => rfl⟩
   · obtain ⟨n, hS⟩ := funcMem_body h hm
-    exact ⟨1, fn.body, n, hS.noVol hv, fun _ => rfl⟩
+    exact ⟨1, fn.body, n, hS.src, fun _ => rfl⟩
 
 /-- **The lowered body's jump paths' scopes**, of either lowering, with
 or without volatile parameters (`func_body_seek`, `LowEntryAt.seekS`). -/

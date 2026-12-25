@@ -1455,6 +1455,138 @@ theorem inv_many {nm : String} {fe : Bool} {b x y tail ty c l} (ihx : RInvAt X f
     | _ :: _ :: _ => exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
   all_goals exact inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
 
+/-! ### The atomic operations (docs/design/ATOMICS.md, PR A5-1) -/
+
+theorem inv_aload {obj o ty c l} (ih : LInvAt X fl obj) : RInvAt X fl (.mk (.atomicLoad obj o false) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  split at h
+  · rename_i t al fn hacc
+    split at h
+    · rename_i ho
+      obtain ⟨code, a, s₁, hem, hl, k₁⟩ := bindL ih h
+      obtain ⟨x, s₂, h₂, k₂⟩ := run_bind k₁
+      obtain ⟨rfl, hn₂, ho₂⟩ := run_fresh h₂
+      obtain ⟨u, s₃, h₃, k₃⟩ := run_bind k₂
+      obtain ⟨hn₃, ho₃⟩ := run_emitI h₃
+      obtain ⟨rfl, rfl⟩ := run_pure k₃
+      refine ⟨_, hem.trans (Em.push (by rw [ho₃, ho₂])), ?_⟩
+      rw [hn₃, hn₂]
+      exact .aload hl hacc ho
+    · exact (run_fail h).elim
+  · exact (run_fail h).elim
+
+theorem inv_astore {obj val o ty c l} (ihl : LInvAt X fl obj) (ihr : RInvAt X fl val) :
+    RInvAt X fl (.mk (.atomicStore obj val o false) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  split at h
+  · rename_i t al fn hacc
+    split at h
+    · rename_i ho
+      obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+      obtain ⟨cr, vr, s₂, hemr, hlr, k₂⟩ := bindRV ihr k₁
+      obtain ⟨v, s₃, h₃, k₃⟩ := run_bind k₂
+      obtain ⟨hv, rfl⟩ := run_asTy h₃
+      subst hv
+      obtain ⟨u, s₄, h₄, k₄⟩ := run_bind k₃
+      obtain ⟨hn₄, ho₄⟩ := run_emitI h₄
+      obtain ⟨rfl, rfl⟩ := run_pure k₄
+      refine ⟨_, (heml.trans hemr).trans (Em.push ho₄), ?_⟩
+      rw [hn₄]
+      exact .astore (lk := fn) hll hacc ho hlr
+    · exact (run_fail h).elim
+  · exact (run_fail h).elim
+
+theorem inv_axchg {obj val o ty c l} (ihl : LInvAt X fl obj) (ihr : RInvAt X fl val) :
+    RInvAt X fl (.mk (.atomicExchange obj val o false) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  split at h
+  · rename_i t al fn hacc
+    obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl h
+    obtain ⟨cr, vr, s₂, hemr, hlr, k₂⟩ := bindRV ihr k₁
+    obtain ⟨v, s₃, h₃, k₃⟩ := run_bind k₂
+    obtain ⟨hv, rfl⟩ := run_asTy h₃
+    subst hv
+    obtain ⟨x, s₄, h₄, k₄⟩ := run_bind k₃
+    obtain ⟨rfl, hn₄, ho₄⟩ := run_fresh h₄
+    obtain ⟨u, s₅, h₅, k₅⟩ := run_bind k₄
+    obtain ⟨hn₅, ho₅⟩ := run_emitI h₅
+    obtain ⟨rfl, rfl⟩ := run_pure k₅
+    refine ⟨_, (heml.trans hemr).trans (Em.push (by rw [ho₅, ho₄])), ?_⟩
+    rw [hn₅, hn₄]
+    exact .axchg hll hacc hlr
+  · exact (run_fail h).elim
+
+theorem inv_armw {op k ct tc fc obj val old o ty c l} (ihl : LInvAt X fl obj) (ihr : RInvAt X fl val) :
+    RInvAt X fl (.mk (.atomicRMW (.arith op k ct tc fc false) obj val old o) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  split at h
+  · rename_i w sg al fn rop wc sc hacc hop hct
+    split at h
+    · exact (run_fail h).elim
+    rename_i hb
+    split at h
+    · exact (run_fail h).elim
+    rename_i hw
+    obtain ⟨u₀, s₀, h₀, k₀⟩ := run_bind h
+    obtain ⟨hk, rfl⟩ := run_checkKind h₀
+    obtain ⟨cl, a, s₁, heml, hll, k₁⟩ := bindL ihl k₀
+    obtain ⟨cr, vr, s₂, hemr, hlr, k₂⟩ := bindRV ihr k₁
+    obtain ⟨⟨wv, sv, ev⟩, s₃, h₃, k₃⟩ := run_bind k₂
+    obtain ⟨rfl, rfl⟩ := run_asInt h₃
+    obtain ⟨y, s₄, h₄, k₄⟩ := run_bind k₃
+    obtain ⟨rfl, hn₄, ho₄⟩ := run_fresh h₄
+    obtain ⟨u₁, s₅, h₅, k₅⟩ := run_bind k₄
+    obtain ⟨hn₅, ho₅⟩ := run_emitI h₅
+    obtain ⟨x, s₆, h₆, k₆⟩ := run_bind k₅
+    obtain ⟨rfl, hn₆, ho₆⟩ := run_fresh h₆
+    obtain ⟨u₂, s₇, h₇, k₇⟩ := run_bind k₆
+    obtain ⟨hn₇, ho₇⟩ := run_emitI h₇
+    have hb' : isBoolQ (QualType.mk obj.ty.ty.nonAtomic {} none) = false := by simpa using hb
+    cases old
+    · simp only [Bool.false_eq_true, ↓reduceIte] at k₇
+      obtain ⟨u, s₈, h₈, k₈⟩ := run_bind k₇
+      obtain ⟨w', sg', e', wc', sc', hu, hct', rfl, hn₈, hem₈⟩ := run_convFresh h₈
+      cases hu; cases hct'
+      obtain ⟨ar, s₉, h₉, k₉⟩ := run_bind k₈
+      obtain ⟨har, rfl⟩ := run_arithExpr h₉
+      obtain ⟨er, rfl⟩ := har.int_res
+      obtain ⟨z, s₁₀, h₁₀, k₁₀⟩ := run_bind k₉
+      obtain ⟨rfl, hn₁₀, hem₁₀⟩ := run_setFresh h₁₀
+      obtain ⟨z', h₁₁, rfl⟩ := run_map k₁₀
+      obtain ⟨w₂, sg₂, e₂, w₃, sg₃, hz, ht₃, rfl, hn₁₁, hem₁₁⟩ := run_convFresh h₁₁
+      cases hz; cases ht₃
+      refine ⟨_, ((((heml.trans hemr).trans (Em.push (by rw [ho₅, ho₄]))).trans (Em.push (by rw [ho₇, ho₆]))).trans
+        hem₈ |>.trans hem₁₀).trans hem₁₁, ?_⟩
+      rw [hn₇, hn₆, hn₅, hn₄] at har
+      have := LowRAt.armwNew (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) (o := o) hacc hop hct hb' (by omega) hk hll hlr har
+      simpa only [hn₁₁, hn₁₀, hn₈, hn₇, hn₆, hn₅, hn₄, List.append_assoc, List.cons_append, List.nil_append,
+        Nat.add_assoc, Nat.reduceAdd] using this
+    · simp only [↓reduceIte] at k₇
+      obtain ⟨rfl, rfl⟩ := run_pure k₇
+      refine ⟨_, ((heml.trans hemr).trans (Em.push (by rw [ho₅, ho₄]))).trans (Em.push (by rw [ho₇, ho₆])), ?_⟩
+      have := LowRAt.armwOld (tc := tc) (fc := fc) (ty := ty) (c := c) (l := l) (o := o) hacc hop hct hb' (by omega) hk hll hlr
+      simpa only [hn₇, hn₆, hn₅, hn₄, List.append_assoc, List.cons_append, List.nil_append, Nat.add_assoc,
+        Nat.reduceAdd] using this
+  · exact (run_fail h).elim
+
+theorem inv_afence {o ty c l} : RInvAt X fl (.mk (.atomicFence o) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨u, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨hn₁, ho₁⟩ := run_emitI h₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₁
+  exact ⟨_, Em.push ho₁, hn₁ ▸ .afence⟩
+
+theorem inv_asfence {o ty c l} : RInvAt X fl (.mk (.atomicSignalFence o) ty c l) := by
+  intro s r s' h
+  rw [rvalue, rvalueNode] at h
+  obtain ⟨rfl, rfl⟩ := run_pure h
+  exact ⟨[], Em.refl rfl, .asfence⟩
+
 /-! ### The induction over expressions -/
 
 mutual
@@ -1535,13 +1667,20 @@ theorem node_inv : ∀ (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode
   | _, _, _, .vmPtrIncDec _ _ lv sz => inv_vmPtrIncDec (lvalue_inv lv) (rvalue_inv sz)
   | _, _, _, .complexPart .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
   | _, _, _, .intPtrAddAssign .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .atomicLoad .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .atomicStore .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .atomicExchange .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .atomicRMW .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .atomicCompareExchange .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .atomicFence .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
-  | _, _, _, .atomicSignalFence .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
+  | _, _, _, .atomicLoad obj _ false => inv_aload (lvalue_inv obj)
+  | _, _, _, .atomicLoad _ _ true => inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+  | _, _, _, .atomicStore obj val _ false => inv_astore (lvalue_inv obj) (rvalue_inv val)
+  | _, _, _, .atomicStore _ _ _ true => inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+  | _, _, _, .atomicExchange obj val _ false => inv_axchg (lvalue_inv obj) (rvalue_inv val)
+  | _, _, _, .atomicExchange _ _ _ true => inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+  | _, _, _, .atomicRMW (.arith _ _ _ _ _ false) obj val _ _ => inv_armw (lvalue_inv obj) (rvalue_inv val)
+  | _, _, _, .atomicRMW (.arith _ _ _ _ _ true) .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+  | _, _, _, .atomicRMW (.nand ..) .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+  | _, _, _, .atomicRMW (.ptrAdd ..) .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+  | _, _, _, .atomicRMW (.intPtrAdd ..) .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+  | _, _, _, .atomicCompareExchange .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h <;> first | exact run_fail h | simp)
+  | _, _, _, .atomicFence .. => inv_afence
+  | _, _, _, .atomicSignalFence .. => inv_asfence
   | _, _, _, .labelAddr .. => inv_fail (fun _ _ h => by rw [rvalueNode] at h; exact run_fail h)
 
 /-- **Designators**: every successful lowering of a designator is

@@ -559,16 +559,6 @@ def IncomingOK (P : Program) : Prop :=
       Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type ∧
       p.incoming.ty.erase = p.var.type.ty.erase
 
-/-- No subobject of a parameter or an automatic object of a unit's
-definitions is `volatile`, with the unit's table (`Slice.checkLocal`
-refuses a volatile part of their types: `checkObjTy`, of `sliceQuals`,
-and the members' `memberOk`). Block-scope statics are not here: the
-frontend lifts them to globals (`FunctionBody.locals` lists the
-automatic objects only). -/
-def AutoNoVol (T : Target) (P : Program) : Prop :=
-  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList,
-    ∀ path off sty, subobject T P.composites P.enums v.type path = some (off, sty) → sty.quals.volatile = false
-
 /-- The result facts of a unit's definitions that return their result in
 memory (`C.retInMem`) at the target `t`: a result type laid out
 (`LaidOut`), of a size and an alignment, with no volatile part in any

@@ -236,11 +236,11 @@ theorem AutoVolTy.typedSize_eq {T : Target} {cs : Array Composite} {es : Array E
 
 /-- **The parameters and automatic objects of a unit's definitions with
 a volatile part have the admitted shape** (c-2a-iii-2d-2b; the narrower
-fact the third flip gives, in place of `Progress.AutoNoVol`): for every
+fact the third flip gives, in place of no volatile part at all): for every
 parameter and local `v` of every definition,
 * (a) every subobject `C.subobject` finds in `v.type`, along any path
   (the empty one, `v.type` itself, included), is not volatile-qualified
-  (`Progress.AutoNoVol` at `v`); `C.subobject` takes no path into a
+  `C.subobject` takes no path into a
   bit-field member, so a structure whose only volatile member is a
   bit-field passes this check; or (b) `v.type` is an automatic volatile
   object (`AutoVolTy`);

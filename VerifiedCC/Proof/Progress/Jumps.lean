@@ -251,14 +251,19 @@ theorem keptPart_jk {a : Act} {keep : List BlockId} : ∀ {fs : List PathFrame} 
     | some bs => exact keptPart_jk (fs := fs) (k := .endBlock bs k) hp hk
 
 /-- **A `goto`'s kept part** keeps the jump invariant, the rest of its
-path too. -/
+path too: the path is the label's in the statement the function runs
+(`entryS`), whose jumps are the body's (`jumps_volEntry`). -/
 theorem goto_jk (hU : UnitsAt ⟨fl, vo, false⟩ L) {l : String} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
-    (hs : SInvAt ⟨fl, vo, false⟩ L (.stmt (.goto l) k a stk m)) (hseek : seek (.label l) a.body.body = some (fs, t))
+    (hs : SInvAt ⟨fl, vo, false⟩ L (.stmt (.goto l) k a stk m)) (hseek : seek (.label l) (entryS a.body) = some (fs, t))
     (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) : JK k₁ ∧ JPath k₁.inBrk k₁.inLoop rest t := by
   obtain ⟨-, hact, P, B, hP, -, hk⟩ := hs
   replace hk := goodK_of hk (by nostop)
-  obtain ⟨-, hj, -⟩ := body_good hU hact hP
+  obtain ⟨-, hjb, -⟩ := body_good hU hact hP
+  have hj : Typed.jumps false false (entryS a.body) = true := by
+    unfold entryS; split
+    · rw [jumps_volEntry]; exact hjb
+    · exact hjb
   have hp := seek_jpath _ hj hseek
   obtain ⟨bs, hbase, -, -⟩ := GoodKAt.base hk
   have := keptPart_jk (a := a) (keep := k.scopes) (fs := fs) (k := k.base) (t := t)

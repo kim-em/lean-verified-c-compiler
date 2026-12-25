@@ -172,13 +172,13 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
     · exact hkg
     · cases hs
   -- C's target, and the lowered one.
-  obtain ⟨⟨fs, t⟩, hseek⟩ := Option.isSome_iff_exists.1 (Progress.seek_label _ hg.goto_label)
-  -- The intake's definitions have no volatile parameter (`Progress.def_noVolParam`, of
-  -- `SettingAt.autoNoVol`), so the
-  -- body is entered by itself, not by `C.volEntry` (`LowEntryAt.noVol`).
-  -- vol := false: generalised by c-2a-iii-2d
-  obtain ⟨_, hdef⟩ := hact.defn
-  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn (Progress.def_noVolParam hS.autoNoVol hdef)
+  -- C's `goto` rules seek in the statement the function runs (`Progress.entryS`: its body,
+  -- or `C.volEntry`'s block), whose labels are the body's (`Progress.labelNames_entryS`);
+  -- the lowered body is that statement's lowering (`func_body_seek`, `entrySrc`).
+  obtain ⟨⟨fs, t⟩, hseekE⟩ := Option.isSome_iff_exists.1
+    (Progress.seek_label (Progress.entryS a.body) (by rw [Progress.labelNames_entryS]; exact hg.goto_label))
+  have hseek : C.seek (.label lb) (entrySrc a.body) = some (fs, t) := hseekE
+  obtain ⟨_, Sb, nn, hlow, hsk⟩ := func_body_seek hA.fn
   have hxl : (funcCtx Target.x86_64_linux P a.body).lab lb = some lN := by
     show (funcCtx Target.x86_64_linux P a.body).E.lab lb = some lN
     rw [← hX]; exact hl
@@ -209,13 +209,13 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
   have hok : SlotsOK (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) X₁.E.slotOf a'.fn.slots a := by
     rw [hS.units.target, hE₁, CStep.comps_of_unit hA.prog, CStep.enums_of_unit hA.prog]; exact hA.ok
   have hr : SlotR X₁.E.slotOf a'.slots a.locals := by rw [hE₁]; exact hA.slots
-  have hsz := Progress.goto_sized hS.units hmo hact hP hkG hseek hkp
+  have hsz := Progress.goto_sized hS.units hmo hact hP hkG hseekE hkp
   cases h with
   | gotoLeave hs' hkp'' hleave =>
     rw [hls] at hs'; cases hs'
     rw [hkp'] at hkp''; cases hkp''
     rw [← hsc, ← hsc₁] at hleave ⊢
-    exact reach_step (.gotoLeave hseek hkp hleave)
+    exact reach_step (.gotoLeave hseekE hkp hleave)
       (.stmt (X := X₁) (i := meas (.goto lN path) K₁) hA (hX₁.trans hX) (by rw [hV₁]; try rfl)
         (.run (LowSAt.goto (path := path) (n := 0) (by show X₁.E.lab lb = _; rw [hX₁]; exact hl)) hk₁ (by simp [cfg, flatS])
           (hm.freeAll _).2) (Nat.le_refl _) hstk hd)
@@ -230,7 +230,7 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
       rw [ha₂]
       exact hA.alloc (by rw [← hE₁]; exact hr₂) hfn hbd hu (enter_va heC) (C.enter_resDest heC)
     have hd₂ : DstChain a₂'.fn.sig.ret stk' := by rw [ha₂]; exact hd
-    exact reach_step (.gotoS hseek hkp hall heC)
+    exact reach_step (.gotoS hseekE hkp hall heC)
       (.stmt hA₂ (by rw [(PathRAt.ctx hp₁).1, hE₁, hbd]) (by rw [(PathRAt.ctx hp₁).2.1, hV₁, hbd]; try rfl)
         (.run ht hk₂ rfl hm₂) (Nat.le_refl _) hstk hd₂)
   | gotoUB hs' hkp'' hall _ hno =>
@@ -240,6 +240,6 @@ theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S
     have hnoC : ¬ ∃ a₂ m₂ k₂, C.Enter (srcL ps) a m rest k₁ a₂ m₂ k₂ := by
       rintro ⟨a₂, m₂, k₂, heC⟩
       exact hno (enterR_c (K := K₁) hp₁ ⟨hA.declTy, hok⟩ hm heC)
-    exact reach_wrong (.gotoUB hseek hkp hall hsz hnoC)
+    exact reach_wrong (.gotoUB hseekE hkp hall hsz hnoC)
 
 end VerifiedCC.Proof.Lower

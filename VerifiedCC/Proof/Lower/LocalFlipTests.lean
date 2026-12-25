@@ -27,8 +27,8 @@ written as the frontend elaborates them (`parse`; positions aside):
   (`Typed.checkAt true _ false true`);
 * today's slice refuses their objects (`Slice.checkLocal`) and
   `checkLocalFlip` admits them, and refuses the R2 and R4 controls;
-* both have the facts the Lower proof assumes of them in place of
-  `Progress.AutoNoVol`: `AutoVolOK` and `ObjsVolOK`.
+* both have the facts the Lower proof assumes of their
+  objects: `AutoVolOK` and `ObjsVolOK`.
 -/
 
 namespace VerifiedCC.Proof.Lower.LocalFlipTests

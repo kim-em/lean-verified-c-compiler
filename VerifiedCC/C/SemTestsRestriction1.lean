@@ -68,7 +68,7 @@ def table : List (Name × Class) := [
   (``Step.volUB, reveal),
   (``Step.atomicUB, reveal),
   (``Step.atomicVolUB, reveal),
-  (``Step.atomicUBSome, neither),  -- lifts `AtomicUBSome`, all `neither`
+  (``Step.atomicUBSome, reveal),  -- lifts `AtomicUBSome`: the picked rules `reveal`, the others `neither`
   (``Step.callUB, alloc),  -- a call out short of a placement is refused (`CallStep.placeRefused`, #1132), in a memory with a consistent placement
   (``Step.callPreUB, neither),  -- a failed precondition of the contract, at a placement sharing chose
   (``Step.callPreCompUB, neither),  -- a precondition failing at every completion of the view (#1132)
@@ -144,7 +144,11 @@ def table : List (Name × Class) := [
   (``AtomicUBSome.farithBack, neither),  -- a result that does not convert back
   (``AtomicUBSome.casFailBack, neither),  -- an undefined failure store
   (``AtomicUBSome.casOkWBBack, neither),  -- an undefined write-back copy
-  (``AtomicUBSome.volExpected, neither)]  -- a volatile object touched
+  (``AtomicUBSome.volExpected, neither),  -- a volatile object touched
+  (``AtomicUBSome.pickedRMW, reveal),  -- `Step.atomicUB`'s premises, with the pick of the bytes the operation reads
+  (``AtomicUBSome.pickedLoad, reveal),
+  (``AtomicUBSome.pickedExchange, reveal),
+  (``AtomicUBSome.pickedCas, reveal)]
 
 /-- `CStep.step`'s alloc witness: `alloca_huge_ub`, lifted. -/
 theorem cstep_alloc_witness (E : EnvSpec) (log : List Event) (fp : Footprint) (c : ExprCont) (k : Cont)
@@ -190,7 +194,9 @@ def pending : List (Name × Class × Nat) :=
     (``Step.volUB, .reveal, 444), (``Step.atomicUB, .reveal, 444), (``Step.atomicVolUB, .reveal, 444),
     (``Step.initVolUB, .reveal, 444), (``Step.initBFUB, .reveal, 444), (``Step.exprAggUB, .reveal, 444),
     (``Step.volRMWUB, .reveal, 444), (``CStep.bootUB, .reveal, 444),
-    (``RedUB.placed, .reveal, 444), (``RedUB.picked, .reveal, 444), (``RedUB.volCplxLoad, .reveal, 444), (``RedUB.nullptrAccess, .reveal, 444),
+    (``RedUB.placed, .reveal, 444), (``RedUB.picked, .reveal, 444),
+    (``Step.atomicUBSome, .reveal, 444), (``AtomicUBSome.pickedRMW, .reveal, 444), (``AtomicUBSome.pickedLoad, .reveal, 444),
+    (``AtomicUBSome.pickedExchange, .reveal, 444), (``AtomicUBSome.pickedCas, .reveal, 444), (``RedUB.volCplxLoad, .reveal, 444), (``RedUB.nullptrAccess, .reveal, 444),
     (``RedUB.bitField, .reveal, 444), (``RedUB.held, .reveal, 444), (``RedUB.earlyRead, .reveal, 444),
     (``RedUB.litStoreBFUB, .reveal, 444), (``CStep.bootParamsUB, .alloc, 444)]
 

@@ -281,6 +281,13 @@ theorem not_typed_of {vo : Bool} {s k a stk m} (hinv : InvAt fl vo ps (.stmt s k
   obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
   have h1 := hg.1; rw [hs] at h1; cases h1
 
+/-- The lowering's `MemStmt`s are of no typed statement (`Typed`
+refuses a call whose result is returned in memory). -/
+theorem memStmt_none_of {vo : Bool} {e k a stk m} {X : ECtx} {ms} (hinv : InvAt fl vo ps (.stmt (.expr e) k a stk m))
+    (hms : memStmt? X e = some ms) : False := by
+  obtain ⟨-, -, P₀, B₀, -, hg, -⟩ := hinv.sinv
+  rw [typed_stmt_memStmt? hg.1] at hms; cases hms
+
 /-- **The statement step lemmas**, for the C states of every measure. -/
 theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us) (hcall : CallHAt fl vo (F.EM ps us) ps us E) (hZ : ZeroHAt fl vo ps us E) :
     ∀ n, StmtIHAt fl vo (F.EM ps us) ps us E n := by
@@ -297,7 +304,9 @@ theorem stmt_reach {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps us)
       cases hs with
       | run hl hk hc hm =>
         cases hl with
-        | expr hl => exact expr_run F hS hcall ih hA hX hV hl hk hc hm hi hstk hd hle hinv hlr h
+        | expr _ hl => exact expr_run F hS hcall ih hA hX hV hl hk hc hm hi hstk hd hle hinv hlr h
+        | callMem hms _ => exact (memStmt_none_of hinv hms).elim
+        | assignMem hms _ _ _ _ _ => exact (memStmt_none_of hinv hms).elim
         | stmtExpr hv _ hl => exact stmtExpr_run hS ih hA hX hV hv hl hk hc hm hi hstk hd hle hinv hlr h
         | init hsl hlv his => exact init_any_run hS hZ ih hA hX hV hsl hlv his hk hc hm hi hstk hd hle hinv hlr h
         | block hxs hb => exact block_run hS hA hX hV hxs hb hk (by simpa [flatS] using hc) hm hstk hd hst hinv h

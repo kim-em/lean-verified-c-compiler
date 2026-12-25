@@ -3,20 +3,24 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Seek
+import VerifiedCC.Proof.Progress.VolEntry
 
 /-!
 # `goto` keeps the invariant
 
 A `goto l` jumps along the path to its label from the top of the
-function body (`seek`), keeping the part of the path whose blocks it is
-in (`keptPart`) on top of the outermost frame of its continuation
-(`Cont.base`), the end of the body with the parameters' blocks.
+statement the function runs (`entryS`: its body, or `C.volEntry`'s block
+around it for a function with volatile parameters; `seek`), keeping the
+part of the path whose blocks it is in (`keptPart`) on top of the
+outermost frame of its continuation (`Cont.base`), the end of the body
+with the parameters' blocks.
 
-* The function body is `GoodS` with the parameters in scope
-  (`body_good`, from `ActOK.defn` and the units' `Typed` and
-  `Scoped`), so the path is `PathGood` (`seek_good`); its label is one
-  of the body's (`GoodS`'s last conjunct), so `seek` finds it
-  (`seek_label`).
+* The function body is `GoodSAt` at the units' flags with the
+  parameters in scope (`body_good`, from `ActOK.defn` and the units'
+  `Typed` and `Scoped`), and so is the statement it runs (`entry_good`,
+  from `entryS_facts`), so the path is `PathGood` (`seek_good`); its
+  label is one of the body's (`GoodSAt`'s last conjunct), so `seek` finds
+  it (`seek_label`, `labelNames_entryS`).
 * The outermost frame of a `GoodK` continuation is the end of the body,
   with the parameters' names in scope and blocks (`GoodKAt.base`).
 * The kept part is a `GoodK` continuation, and the rest of the path is
@@ -93,8 +97,9 @@ end
 
 /-! ### The function body -/
 
-/-- **The function body** of an activation of the units is `GoodS` with
-the parameters in scope, its jumps inside loops, its labels distinct
+/-- **The function body** of an activation of the units is `GoodSAt` at
+the units' flags with the parameters in scope, its `break`s inside a
+loop or `switch` and its `continue`s inside a loop, its labels distinct
 and its names distinct. -/
 theorem body_good (hU : UnitsAt ⟨fl, vo, false⟩ L) {m : Mem} (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
     GoodSAt ⟨fl, vo, false⟩ P a (pnames a.body) a.body.body ∧ Typed.jumps false false a.body.body = true ∧
@@ -106,6 +111,31 @@ theorem body_good (hU : UnitsAt ⟨fl, vo, false⟩ L) {m : Mem} (hact : ActOK L
   obtain ⟨-, -, hnd, hst⟩ := func_facts facts.func
   refine ⟨⟨hst, facts.scope, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
     (List.nodup_append.1 hnd).2.1, facts.refs, func_gotos facts.func⟩, func_jumps facts.func, hnd⟩
+
+/-- **The statement the function runs** (`entryS`) of an activation of
+the units is `GoodSAt` at the units' flags with the parameters in
+scope, as its body is
+(`body_good`): `C.volEntry`'s block declares nothing, and its block
+variables, references and `goto` targets are the body's
+(`entryS_facts`). -/
+theorem entry_good (hU : UnitsAt ⟨fl, vo, false⟩ L) {m : Mem} (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) :
+    GoodSAt ⟨fl, vo, false⟩ P a (pnames a.body) (entryS a.body) := by
+  obtain ⟨sym, hdef⟩ := hact.defn
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  have facts := defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd
+  obtain ⟨-, -, hnd, -⟩ := func_facts facts.func
+  obtain ⟨hst, hsc, hbv, hrf, hgo, -, -⟩ := entryS_facts facts
+  refine ⟨by unfold ctxOf; exact hst, hsc, fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x (by rwa [hbv] at hx) rfl,
+    by rw [hbv]; exact (List.nodup_append.1 hnd).2.1, hrf, ?_⟩
+  rw [hgo]; exact func_gotos facts.func
+
+/-- The labels of the statement the function runs are its body's
+(`labelNames_volEntry`). -/
+theorem labelNames_entryS (body : FunctionBody) : Typed.labelNames (entryS body) = Typed.labelNames body.body := by
+  unfold entryS; split
+  · exact labelNames_volEntry body
+  · rfl
 
 /-! ### The outermost frame -/
 
@@ -288,17 +318,16 @@ theorem GoodSAt.goto_label {B : List String} {l : String} (h : GoodSAt ⟨fl, vo
     l ∈ Typed.labelNames a.body.body :=
   h.2.2.2.2.2 l (by simp [Typed.gotoNames])
 
-/-- **The kept part of a `goto`'s path** from the top of the function
-body is a good continuation, with distinct blocks among those the jump
+/-- **The kept part of a `goto`'s path** from the top of the statement
+the function runs (`entryS`) is a good continuation, with distinct blocks among those the jump
 is in, and the rest of the path is good for its names. -/
 theorem goto_kept (hU : UnitsAt ⟨fl, vo, false⟩ L) {m : Mem} {k : Cont} {stk : List Frame} {B : List String} {l : String}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
     (hm : MemOKAt ⟨fl, vo, false⟩ L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
-    (hk : GoodKAt ⟨fl, vo, false⟩ P a B k) (hs : seek (.label l) a.body.body = some (fs, t))
+    (hk : GoodKAt ⟨fl, vo, false⟩ P a B k) (hs : seek (.label l) (entryS a.body) = some (fs, t))
     (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) :
     ∃ B₁, GoodKAt ⟨fl, vo, false⟩ P a B₁ k₁ ∧ PathGoodAt fl vo P a B₁ rest t ∧ k₁.scopes.Nodup ∧ ∀ b ∈ k₁.scopes, b ∈ k.scopes := by
-  obtain ⟨hbody, -, -⟩ := body_good hU hact hP
-  have hpg := seek_good _ hbody hs
+  have hpg := seek_good _ (entry_good hU hact hP) hs
   obtain ⟨bs, hbase, hgb, hon⟩ := GoodKAt.base hk
   obtain ⟨pre, hpre⟩ := Cont.base_scopes k
   have hnd : k.scopes.Nodup := (List.nodup_append.1 hm.2.1.1).1
@@ -324,15 +353,14 @@ theorem GoodKAt.endStop_vo {vo vo' : Bool} {B : List String} {bs : List BlockId}
   · exact h3.elim
 
 /-- **The rest of a `goto`'s path is sized**, at either flag `vo` of the
-state and `vo'` of the units: the path is the label's in the function
-body, typed at `vo'` (a size fact, whatever the flag). -/
+state and `vo'` of the units: the path is the label's in the statement
+the function runs (`entryS`), typed at `vo'` (a size fact, whatever the flag). -/
 theorem goto_sized {vo' : Bool} (hU : UnitsAt ⟨fl, vo', false⟩ L) {m : Mem} {k : Cont} {stk : List Frame} {B : List String} {l : String}
     {fs : List PathFrame} {t : Stmt} {k₁ : Cont} {rest : List PathFrame}
     (hm : MemOKAt ⟨fl, vo, false⟩ L m k.scopes stk) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
-    (hk : GoodKAt ⟨fl, vo, false⟩ P a B k) (hs : seek (.label l) a.body.body = some (fs, t))
+    (hk : GoodKAt ⟨fl, vo, false⟩ P a B k) (hs : seek (.label l) (entryS a.body) = some (fs, t))
     (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) : PathSized L a rest := by
-  obtain ⟨hbody, -, -⟩ := body_good hU hact hP
-  have hpg := seek_good _ hbody hs
+  have hpg := seek_good _ (entry_good hU hact hP) hs
   obtain ⟨bs, hbase, hgb, hon⟩ := GoodKAt.base hk
   obtain ⟨pre, hpre⟩ := Cont.base_scopes k
   have hnd : k.scopes.Nodup := (List.nodup_append.1 hm.2.1.1).1

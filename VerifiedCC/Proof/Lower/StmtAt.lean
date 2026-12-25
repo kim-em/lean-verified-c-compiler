@@ -173,8 +173,7 @@ theorem settingAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc
     fun P hP _ hd _ hb => SF.defIncomingTyAt hl hP hd hb⟩
   have hpt : BodiesPT (srcL ps) := bodiesPT_of_admit fun _ _ hP => admit_of_intake (VolFree.inSlice_of_lowers hl hP)
   exact ⟨hl, hU, hD, hR, hO, hwf,
-    ⟨objsVolOK_objs_of_lower hl, hpt, autoVolOK_of_lower hl, fun _ _ _ _ hd => bodyVars_nodup hU hd⟩,
-    autoNoVol_of_lower hl⟩
+    ⟨objsVolOK_objs_of_lower hl, hpt, autoVolOK_of_lower hl, fun _ _ _ _ hd => bodyVars_nodup hU hd⟩⟩
 
 /-- **The lowering at the flag `fl` refines its C sources**: units that
 lower at `fl` (`LowersAt`), whose retained declarations

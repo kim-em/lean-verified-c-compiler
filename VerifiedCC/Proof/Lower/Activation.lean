@@ -64,6 +64,10 @@ structure ActRAt (fl : Bool) (ps : List Program) (us : List Lc.Unit) (P : Progra
   /-- `resTemp`, the temp entry parameter of `Lower.funcMem`, holds the
   address of the result object, for the whole body. -/
   resVal : ∀ p, a.resDest = some p → a'.temps ⟨.ptr, Lower.resTemp⟩ = .ptr p
+  /-- No result object of a `callMem` is pending (`Lc.Act.tmps`): the
+match covers no such call yet (Quake Q5 PR C2-low-1b links them to C's
+`ExprCont.tmps` and activation base). -/
+  tmps : a'.tmps = []
 
 /-- An activation without a result object runs a function whose result
 is not returned in memory. -/
@@ -118,7 +122,7 @@ result object, it keeps `resTemp`. -/
 theorem ActRAt.temps {fl ps us P a a'} (hr : ActRAt fl ps us P a a') (ρ : Cfg.Temps)
     (hρ : ∀ p, a.resDest = some p → ρ ⟨.ptr, Lower.resTemp⟩ = a'.temps ⟨.ptr, Lower.resTemp⟩) :
     ActRAt fl ps us P a { a' with temps := ρ } :=
-  ⟨hr.prog, hr.unit, hr.fn, hr.slots, hr.ok, hr.va, hr.res, fun p h => (hρ p h).trans (hr.resVal p h)⟩
+  ⟨hr.prog, hr.unit, hr.fn, hr.slots, hr.ok, hr.va, hr.res, fun p h => (hρ p h).trans (hr.resVal p h), hr.tmps⟩
 
 /-- So does storing a call's result, in an activation with a result
 object in a destination whose index is not `resTemp`'s. -/
@@ -167,6 +171,7 @@ theorem ActRAt.alloc {fl ps us P a a'} (hr : ActRAt fl ps us P a a') {a₁ : C.A
   va := hva ▸ hr.va
   res := hfn ▸ hrd ▸ hr.res
   resVal := fun p h => hr.resVal p (hrd ▸ h)
+  tmps := hr.tmps
 
 /-! ### Entering a function -/
 
@@ -318,7 +323,7 @@ theorem actR_entry {fl : Bool} {ps : List Program} [Profiles ps] {us : List Lc.U
     bindParams_lc (L := srcL ps) (a := C.Act.start u d body) (declTy_of_func hP hf) (by rw [hcs, hes]; exact he.params) hv hinj slotR_start h
   refine ⟨a', hb, ⟨by rw [hu]; exact hP, by rw [hu]; rfl, by rw [hfn, hbd]; exact hf, by rw [hbd]; exact hr,
     by rw [hbd]; exact he.slots a' hbd, by rw [hva]; rfl, by rw [hfn, hrd]; exact hm,
-    fun p h => by rw [hrd] at h; cases h⟩, hbd⟩
+    fun p h => (by rw [hrd] at h; cases h), rfl⟩, hbd⟩
 
 /-! ### Entering a definition whose result is returned in memory
 
@@ -368,7 +373,7 @@ theorem actR_entry_mem {fl : Bool} {ps : List Program} [Profiles ps] {us : List 
     by rw [hbd]; exact he.slots a' hbd, by rw [hva]; rfl, by rw [hfn, hrd]; exact hm,
     fun q h => by
       rw [hrd] at h; cases h
-      simp [Lc.Act.start, Cfg.Temps.start, he.res.1, Cfg.Temps.setAll, Cfg.Temps.set]⟩, hbd, hrd⟩
+      simp [Lc.Act.start, Cfg.Temps.start, he.res.1, Cfg.Temps.setAll, Cfg.Temps.set], rfl⟩, hbd, hrd⟩
 
 /-- **The C binding of a call in with a result object, from `Lc`'s**
 direction reversed: for a `BindParams` the C semantics has from the

@@ -36,9 +36,9 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `vstore` | `store`'s write, then `Mem.Reveal` and `VolVal` (`VolStep.store`, `VolAbi`), with an event |
 | `ptrAddDyn` | `Mem.PtrAdd` and `Mem.commitAdd` (`Red.vmPtrAdd`) |
 | `ptrDiffDyn` | `Mem.SameObj` (`Red.vmPtrDiff`) |
-| `aload` | `Mem.Load` at `aChunk` (`AtomicStep.load`, `Mem.ALoad`) |
+| `aload` | `load`'s read (`LoadAt` of its kind) (`AtomicStep.load`, `Mem.ALoad`) |
 | `astore` | `Mem.Store` (`AtomicStep.store`, `Mem.AStore`) |
-| `armw` | `Mem.Load` at `aChunk`, then `Mem.Store` (`AtomicStep.exchange`, `AtomicStep.rmw`, `Mem.ARmw`) |
+| `armw` | `load`'s read (`LoadAt` of its kind), then `Mem.Store` (`AtomicStep.exchange`, `AtomicStep.rmw`, `Mem.ARmw`) |
 | `afence` | nothing (`AtomicStep.fence`) |
 | `vaStart` | `Mem.Resolve`, `NoVolHit`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
 | `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
@@ -210,9 +210,9 @@ theorem NoVolMem.hit {m : Mem} (h : NoVolMem m) (b : BlockId) (off n : Nat) : No
 theorem NoVolMem.of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) (hv : NoVolMem m) : NoVolMem m' :=
   fun b blk hb => hv b blk (h ▸ hb)
 
-/-- The chunk at which an atomic operation reads its object
-(`Instr.aload`, `Instr.armw`): C's chunk of a pointer to a function
-(`fnChunk`, `Chunk.fnPtr`) when `fn`, else the IR type's. -/
+/-- The chunk at which `va_arg` reads its argument (`Instr.vaArg`): C's
+chunk of a pointer to a function (`fnChunk`, `Chunk.fnPtr`) when `fn`,
+else the IR type's. -/
 def aChunk (fn : Bool) (t : Sty) : Chunk := if fn then fnChunk (Cfg.chunkOf t) else Cfg.chunkOf t
 
 /-- The new value an atomic read-modify-write installs (`Instr.armw`),
@@ -433,14 +433,15 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
   -- thread. Their orders change nothing (`C.Mem.ALoad`, `C.Mem.AStore`,
   -- `C.Mem.ARmw`); an order the operation does not allow is the source's
   -- undefined behaviour, which the lowering never emits.
-  /-- An atomic load (`C.AtomicStep.load`, `Mem.ALoad`): `Mem.Load` at
-  the object's chunk (`aChunk`: C's chunk of a pointer to a function for
-  `fn`, `Chunk.fnPtr`, else the IR type's) and alignment; a character
-  object is read as its chunk, with no pick (`Mem.ALoad` is `Mem.Load`,
-  not `Mem.LoadV`). -/
-  | aload {t : Sty} {x : Temp t} {p : Expr .ptr} {al o fn m q b off m' v} : p.eval X ρ = some (.ptr q) →
-      m.Load (aChunk fn t) al q b off m' v → NoVolHit m b off (Cfg.chunkOf t).size →
-      InstrStep X ρ (.aload x p al o fn) m (ρ.set ⟨_, x⟩ v) m'
+  /-- An atomic load (`C.AtomicStep.load`, `Mem.ALoad`): the read of a
+  `load` of its kind (`LoadAt`) at the IR type's chunk and the object's
+  alignment: an indeterminate byte picked for `char` (`Mem.ALoad` is
+  `Mem.LoadV`), C's chunk of a pointer to a function for `fnPtr`
+  (`Chunk.fnPtr`), `Mem.Load` for `plain` (a `_Bool`, whose chunk does
+  not pick). -/
+  | aload {t : Sty} {x : Temp t} {p : Expr .ptr} {al o k m q b off m' v} : p.eval X ρ = some (.ptr q) →
+      LoadAt k m (Cfg.chunkOf t) al q b off m' v → NoVolHit m b off (Cfg.chunkOf t).size →
+      InstrStep X ρ (.aload x p al o k) m (ρ.set ⟨_, x⟩ v) m'
   /-- An atomic store (`C.AtomicStep.store`, `Mem.AStore`): `Mem.Store`,
   undefined for a read-only object (6.7.3p6). A pointer is stored at
   `Chunk.ptr` whatever its pointee (`Mem.Store` encodes `.ptr` and
@@ -449,14 +450,14 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m' → NoVolHit m b off (Cfg.chunkOf t).size →
       InstrStep X ρ (.astore p e al o) m ρ m'
   /-- An atomic read-modify-write (`C.AtomicStep.exchange`,
-  `C.AtomicStep.rmw`, `Mem.ARmw`): the read of the old value `v` (at
-  `aChunk fn t`, as `aload`) and the write of `op.apply t v y` in one
+  `C.AtomicStep.rmw`, `Mem.ARmw`): the read of the old value `v` (as
+  `aload` reads, `LoadAt k`) and the write of `op.apply t v y` in one
   step, nothing between them; `x` gets the old value. -/
-  | armw {t : Sty} {op : ARmwOp} {x : Temp t} {p : Expr .ptr} {e : Expr t} {al o fn m q y b off m₁ v z m₂} :
-      p.eval X ρ = some (.ptr q) → e.eval X ρ = some y → m.Load (aChunk fn t) al q b off m₁ v →
+  | armw {t : Sty} {op : ARmwOp} {x : Temp t} {p : Expr .ptr} {e : Expr t} {al o k m q y b off m₁ v z m₂} :
+      p.eval X ρ = some (.ptr q) → e.eval X ρ = some y → LoadAt k m (Cfg.chunkOf t) al q b off m₁ v →
       op.apply t v y = some z → m₁.Store (Cfg.chunkOf t) al q z b off m₂ →
       NoVolHit m b off (Cfg.chunkOf t).size →
-      InstrStep X ρ (.armw op x p e al o fn) m (ρ.set ⟨_, x⟩ v) m₂
+      InstrStep X ρ (.armw op x p e al o k) m (ρ.set ⟨_, x⟩ v) m₂
   /-- A fence (`C.AtomicStep.fence`): nothing, with one thread. -/
   | afence {o m} : InstrStep X ρ (.afence o) m ρ m
   /-- `va_start` (`C.Red.vaStart`): in a variadic activation (`X.va`),
