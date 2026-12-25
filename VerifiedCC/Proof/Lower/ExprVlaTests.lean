@@ -89,15 +89,17 @@ private theorem vbx_srcT : SrcTAt (actY Progress.VlaProgressTests.vbUnit Progres
 
 /-- **The catch-up on a stored bound's `rest` applies at `vla := true`**
 (`MRAt.vlaBoundRight`, `CU.vlaBoundR`): once the bound is stored and
-`rest` is a value whose code has run, C catches up to it or goes wrong. -/
+`rest` is a value whose code has run, C catches up to it or goes wrong.
+`rest`'s match may start at a later temporary than the node's (`n ≤ n₁`:
+the bound's code ran in between). -/
 theorem vbx_cu {X : Lower.ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m m₀ : C.Mem} {L : C.Linked} {a : C.Act}
-    {v : C.Val} {fp fp' : C.Footprint} {r : Option AExpr} {n : Nat} (hA : AtomR X G L a)
+    {v : C.Val} {fp fp' : C.Footprint} {r : Option AExpr} {n n₁ : Nat} (hA : AtomR X G L a)
     (hE : X.P.enums = (actY Progress.VlaProgressTests.vbUnit Progress.VlaProgressTests.vbAct).P.enums)
-    (hv : ValR G ρ v r) (hr : RB n r) :
+    (hv : ValR G ρ v r) (hr : RB n₁ r) (hn : n ≤ n₁) :
     CU L a G ρ (.seqd (.vlaBoundExpr "b" (.mk (.intConst 3) ulQ .rvalue posB) (.mk (.intConst 0) intB .rvalue posB))
       intB fp (.val v fp')) m r :=
   MRAt.catchUp (m₀ := m₀) (F := ⟨false, false, true, false⟩) hA hE
-    (MRAt.vlaBoundRight (Nat.le_refl n) (MRAt.val hv hr (Nat.le_refl n))) rfl
+    (MRAt.vlaBoundRight (n := n) hn (MRAt.val hv hr (Nat.le_refl n₁))) rfl
     (.seqd (fun _ _ h => by cases h) .val) (.seqd ⟨_, _, vbx_srcT⟩ .val)
 
 /-- Not at `vla := false`: the bound expression is not typed there. -/
@@ -106,11 +108,15 @@ example : ¬ SrcTAt (actY Progress.VlaProgressTests.vbUnit Progress.VlaProgressT
   not_srcT_vlaBound
 
 /-- The premise of `MRAt.vmPtrCompoundSz` that no read is held excludes
-exactly the held stage: with the size started it holds, and with the
-held bytes as the third operand (`Red.compoundRead`) it fails. -/
-example {lv i sz : Ast.Expr} {sub : Bool} {p : C.Ptr} {f₁ f₂ : C.Footprint} {y : C.Val} {bs : List C.AByte} :
+exactly the held stages: with the size started or computed it holds,
+and with the held bytes as the third operand (`Red.compoundRead`) or
+before the size (`Red.vmCompoundStrideHeld`'s four operands) it fails. -/
+example {lv i sz : Ast.Expr} {sub : Bool} {p : C.Ptr} {f₁ f₂ f₃ : C.Footprint} {y : C.Val} {bs : List C.AByte}
+    {z : Int} {k : C.RExpr} :
     C.heldRead (.vmPtrCompoundAssign lv i sz sub) [.loc p f₁, .val y f₂, .src sz] = false ∧
-      C.heldRead (.vmPtrCompoundAssign lv i sz sub) [.loc p f₁, .val y f₂, .val (.agg bs) []] = true := by
+      C.heldRead (.vmPtrCompoundAssign lv i sz sub) [.loc p f₁, .val y f₂, .val (.int z) f₃] = false ∧
+      C.heldRead (.vmPtrCompoundAssign lv i sz sub) [.loc p f₁, .val y f₂, .val (.agg bs) []] = true ∧
+      C.heldRead (.vmPtrCompoundAssign lv i sz sub) [.loc p f₁, .val y f₂, .val (.agg bs) [], k] = true := by
   simp [C.heldRead, C.compoundLhs]
 
 /-- C starts the element size of `p += 1` (`Red.vmCompoundStride`) and of

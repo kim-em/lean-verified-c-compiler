@@ -30,8 +30,10 @@ each form at `vla := true`, and totality (2c-i: the expression match of
 at any flags with `F.am = false`, so at either flag `va`,
 `CatchUp.lean`; and the stride and the steps of `ptrAddDyn` and
 `ptrDiffDyn`, `ExprVla.lean`; 2c-ii-a: the match of
-`vmPtrCompoundAssign`, `vmPtrIncDec` and `vlaBoundExpr`, their
-catch-up, and their strides, `ExprVlaMod.lean`).
+`vmPtrCompoundAssign`, `vmPtrIncDec` and `vlaBoundExpr`,
+`MatchExpr.lean`; the catch-up of a stored bound's `rest`,
+`CatchUp.lean` (the pointer updates always have code); and the two
+pointer updates' strides, `ExprVlaMod.lean`).
 -/
 
 namespace VerifiedCC.Proof.Lower
