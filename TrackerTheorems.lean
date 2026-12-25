@@ -94,6 +94,8 @@ import TrackerTheorems.GraphsTests
 import TrackerTheorems.Top.Realize
 import TrackerTheorems.Top.World
 import TrackerTheorems.Top.Full
+import TrackerTheorems.Top.Heap
+import TrackerTheorems.Top.CanonIO
 import TrackerTheorems.Fib.Program
 import TrackerTheorems.Fib.Model
 import TrackerTheorems.Fib.Math
