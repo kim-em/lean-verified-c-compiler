@@ -155,7 +155,7 @@ end
 /-- **The own code of `__builtin_memcpy` and of a structure assignment**,
 at either flag. -/
 theorem copy_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => CopyHeadAt X G ρ m fl) := by
-  intro vo L a X G Y ρ m k n s rest r n' henv hE hg ht hh
+  intro vo am L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start hv hargs =>

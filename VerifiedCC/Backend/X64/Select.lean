@@ -261,6 +261,7 @@ def selInstr (opt : List Rule) (va : VaOffs) : IR.Instr → Nat → List Mx.Inst
   | .vaEnd _, k => (fixedFor .vaEnd).lower (ET opt) () k
   | .vaCopy d s, k => (fixedFor .vaCopy).lower (ET opt) (d, s) k
   | .vaArg (t := t) x p _, k => (fixedFor (.vaArg t)).lower (ET opt) (x, p) k
+  | .asfence _, k => ([], k)
   | .ptrAddDyn .., k | .ptrDiffDyn .., k | .aload .., k | .astore .., k | .armw .., k | .afence _, k => (fixedFor .dyn).lower (ET opt) () k
   | i, k => tileInstr opt i k
 

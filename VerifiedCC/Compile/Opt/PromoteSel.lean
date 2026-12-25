@@ -137,7 +137,7 @@ def instrSlots : Instr → List SlotId
   | .aload _ p _ _ _ => slotsOf p
   | .astore p v _ _ => slotsOf p ++ slotsOf v
   | .armw _ _ p v _ _ _ => slotsOf p ++ slotsOf v
-  | .afence _ => []
+  | .afence _ | .asfence _ => []
   | .vaStart p => slotsOf p
   | .vaEnd p => slotsOf p
   | .vaArg _ p _ => slotsOf p

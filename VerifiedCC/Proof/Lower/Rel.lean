@@ -353,7 +353,7 @@ theorem LocalTys.noVol {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {m 
 /-- **The access-level fact at a state's expression.** -/
 theorem InvAt.volAcc {am : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
     (h : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
-  refine volAccAt_of (fl := fl) (vo := vo) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
+  refine volAccAt_of (fl := fl) (vo := vo) (am := am) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
     (fun _ _ hb => h.localTys.1.localVar hV h.acts.1 hb) h.desig.1 h.paths.1 ?_
   rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
   · exact .inl ⟨P, hP, ht⟩

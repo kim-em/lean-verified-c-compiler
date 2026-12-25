@@ -617,13 +617,16 @@ theorem exprCode_step {am : Bool} {vo : Bool} (hP : StepPartsAt fl) (hEnter : Mi
     (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) (hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
     (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
-    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t')
+    -- atom: generalised by A5-4b (`ham`, as `MRAt.decomp`)
+    (ham : am = false) :
     StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t' := by
+  subst ham
   have hAt := hx.act.atomR hS.lower
   rw [← hx.ctx] at hAt
   have hmi : C.MInv m := hinv.sinv.1.1
   have hE : X.E.P.enums = (actY P a).P.enums := by rw [hx.ctx]; rfl
-  rcases hinv.decomp hAt hx.act.prog hmr hne with hw | ⟨Kx, h, n₀, c₀, r₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩ |
+  rcases hinv.decomp hAt hx.act.prog hmr hne rfl with hw | ⟨Kx, h, n₀, c₀, r₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩ |
     ⟨Kx, h, n₀, c₀, p₀, n₀', tail₀, hK, hrs, hc, hlo, ho, hgh, hth, hmc⟩
   · exact .inl (.inl hw.bad)
   rotate_left
@@ -697,9 +700,10 @@ theorem exprCode_step {am : Bool} {vo : Bool} (hP : StepPartsAt fl) (hEnter : Mi
 /-- **The expression-step theorem** for the expression match, from its
 parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
 `MidEnterAt`, lane A21), at the flag `fl`. -/
-theorem exprMatch_step_of {am : Bool} {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
+-- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
+theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
@@ -716,7 +720,7 @@ theorem exprMatch_step_of {am : Bool} {vo : Bool} (hP : StepPartsAt fl) (hMid : 
         · subst hne
           simp only [List.nil_append] at hcode
           exact hP.done hS hx hinv hnc hns hmr (hcode ▸ hf) hst
-        · exact exprCode_step hP hEnter hS hx hinv hnc hns hmr hne hcode hf hst
+        · exact exprCode_step hP hEnter hS hx hinv hnc hns hmr hne hcode hf hst rfl
       · exact hP.dec hS hx hinv hnc hns he ht hd hst
       · exact hP.ready hS hx hinv hnc hns he hr hc hcond hf hst
     · exact hMid hS hA hX hV hi hstk hdc hrn hinv hnc hns hlr.1 hmid hst
@@ -734,9 +738,10 @@ redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 besides the theorem's own premises (the setting, the matched state, the
 source invariant, the target invariant `LcRes`, and a target step from a
 statement `S` with `NotCall S`). -/
-theorem exprMatch_step {am : Bool} {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
+-- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
+theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=

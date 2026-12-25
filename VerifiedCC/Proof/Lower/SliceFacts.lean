@@ -350,8 +350,8 @@ theorem sliceAt_isSome_of_sigTyOk {es : Array EnumInfo} {q : QualType} {vo : Boo
   cases vo <;> simpa only [Typed.sigTyOk] using h
 
 /-- `Typed.func` at the flag, the facts `DefSliceAt` takes. -/
-theorem typedFunc_facts {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl false vo = true) :
+theorem typedFunc_facts {am : Bool} {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func Target.x86_64_linux P d body fl false vo am = true) :
     (∀ p ∈ body.params.toList, Typed.qIsBool P.enums p.var.type vo = false) ∧ ((funcVars body).map (·.name)).Nodup ∧
       (∀ v ∈ funcVars body, ((C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).all (0 < ·)) = true) ∧
       (∀ p ∈ body.params.toList, (Slice.QualType.sliceAt? P.enums vo p.var.type).isSome ∨
@@ -375,7 +375,7 @@ theorem lowerAt_unit {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat →
 
 /-- The units that lower at the flag are `TypedAt` it and `Scoped`. -/
 theorem lowerAt_units {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) :
-    ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo = true ∧ Proof.Progress.Scoped p := by
+    ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo am = true ∧ Proof.Progress.Scoped p := by
   intro p hp
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hp
   obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)
@@ -395,8 +395,8 @@ theorem isFnPtr_sliceFlt {es : Array EnumInfo} {vo : Bool} {q : QualType} (h : T
 
 /-- The parameters' slice types of a definition `Typed.func` accepts are
 its function type's. -/
-theorem typedFunc_pmap {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {b : FunctionBody}
-    (h : Typed.func T P d b fl false vo = true) :
+theorem typedFunc_pmap {am : Bool} {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {b : FunctionBody}
+    (h : Typed.func T P d b fl false vo am = true) :
     b.params.toList.map (fun p => Slice.QualType.sliceAt? P.enums vo p.var.type) =
       (Slice.defType d b).params.map (Slice.QualType.sliceAt? P.enums vo) := by
   cases fl <;> cases vo <;> simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at h <;>
@@ -410,7 +410,7 @@ theorem defParams {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → Li
   have hc : (Slice.checkAt fl P).isEmpty = true := (isEmpty_append.1 (isEmpty_append.1 hsrc).1).1
   have hcf := check_functionAt hc hd (by simp [hb])
   have hps := checkFunction_paramsAt hb hcf
-  have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
+  have htf : Typed.func Target.x86_64_linux P d body fl false vo am = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   obtain ⟨hnb, hnames, hsz, hpsl⟩ := typedFunc_facts htf
   refine ⟨fun p hp => ?_, fun v hv' n hn => ?_, hnames, hnb, typedFunc_pmap htf⟩
@@ -439,7 +439,7 @@ theorem defFunType {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → L
     Typed.funTypeOk P.enums (Slice.namedType (Slice.defType d body)) fl vo = true := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨-, ht, -⟩ := lowerAt_ok hU
-  have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
+  have htf : Typed.func Target.x86_64_linux P d body fl false vo am = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   exact Progress.func_funType htf (.inl hm)
 
@@ -452,7 +452,7 @@ theorem defRetMem {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → Li
     Typed.defRetMemOk Target.x86_64_linux P d body fl vo = true := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨-, ht, -⟩ := lowerAt_ok hU
-  have h : Typed.func Target.x86_64_linux P d body fl false vo = true := by
+  have h : Typed.func Target.x86_64_linux P d body fl false vo am = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   have hnf : ∀ fl', Typed.funTypeOk P.enums (Slice.namedType (Slice.defType d body)) fl' vo = false := fun fl' => by
     cases hf : Typed.funTypeOk P.enums (Slice.namedType (Slice.defType d body)) fl' vo
@@ -527,7 +527,7 @@ theorem defObjsPos {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → L
       C.objSize Target.x86_64_linux P.composites P.enums v.type.ty = some n → 0 < n := by
   obtain ⟨U, hU⟩ := lowerAt_unit hl hP
   obtain ⟨-, ht, -⟩ := lowerAt_ok hU
-  have htf : Typed.func Target.x86_64_linux P d body fl false vo = true := by
+  have htf : Typed.func Target.x86_64_linux P d body fl false vo am = true := by
     have := Frontend.Typed.checkAt_funcs ht d hd; rw [hb] at this; exact this
   obtain ⟨-, -, hsz, -⟩ := typedFunc_facts htf
   intro v hv n hn
@@ -837,8 +837,8 @@ theorem unitsOf_get {L : C.Linked} {s : C.Sym} {u : Nat} {P : Program} (h : (u, 
     cases he
     exact List.mem_zipIdx_iff_getElem?.1 hm
 
-theorem objDef_pos {fl vo : Bool} {ps : List Program} [Profiles ps]
-    (ht : ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo = true ∧ Proof.Progress.Scoped p) {s : C.Sym}
+theorem objDef_pos {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps]
+    (ht : ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo am = true ∧ Proof.Progress.Scoped p) {s : C.Sym}
     {u : Nat} {g : GlobalVar} (hd : (u, g) ∈ (srcL ps).objDefs s) {n : Nat}
     (hn : C.objSize Target.x86_64_linux ((srcL ps).comps u) ((srcL ps).enums u) g.type.ty = some n) : 0 < n := by
   unfold C.Linked.objDefs at hd
@@ -858,7 +858,7 @@ theorem objDef_pos {fl vo : Bool} {ps : List Program} [Profiles ps]
 that lower at either flag: the units' (`TypedAt fl`), the environment's external objects and its own static
 storage (`InitMem`, C17 6.2.6.1p2). -/
 theorem objPos_init {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {m₀ : C.Mem}
-    (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (ht : ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo = true ∧ Proof.Progress.Scoped p)
+    (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (ht : ∀ p ∈ ps, Frontend.Typed.checkAt fl p false vo am = true ∧ Proof.Progress.Scoped p)
     (hm : C.InitMem (srcL ps) m₀) : CStep.ObjPos m₀ := by
   intro b blk hb _ hob
   by_cases hs : b < (srcL ps).syms.length

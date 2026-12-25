@@ -101,10 +101,8 @@ theorem memGrow_step {am : Bool} (hV : ObjsVolOK ps)
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
-  | atomic _ hpl _ ha =>
-    -- No atomic operation at `atom := false` (`TInvAt.not_atomicStep`).
-    exact (hinv.typed.not_atomicStep hpl ha).elim
-  | atomicVol _ hpl hv => exact (hinv.typed.not_atomicVolStep hpl hv).elim
+  | atomic _ _ _ ha => cases hm'; exact kp rfl (TyKeep.atomicStep ha)
+  | atomicVol _ _ hv => cases hm'; exact kp rfl (TyKeep.atomicVolStep hv)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>

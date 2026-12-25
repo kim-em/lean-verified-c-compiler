@@ -161,7 +161,7 @@ theorem def_facts {am : Bool} {fl vo : Bool} (hS : SettingAt ⟨fl, vo, false, a
     (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
     ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body fl = .ok fn ∧
       (C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false → DefOKAt fl P d body fn) ∧
-      Typed.func Target.x86_64_linux P d body fl false vo = true := by
+      Typed.func Target.x86_64_linux P d body fl false vo am = true := by
   obtain ⟨P, fn, hP, hfi, hf⟩ := funcIn_of_funDefInAt hS.lower hdef
   obtain ⟨P', hP', ht⟩ := typed_funDefIn hS.units.typed hdef
   rw [hP] at hP'; cases hP'

@@ -104,7 +104,7 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .ptrDiffDyn _ p q st => ESyms G p ∧ ESyms G q ∧ ESyms G st
   | .aload _ p _ _ _ => ESyms G p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => ESyms G p ∧ ESyms G v
-  | .afence _ => True
+  | .afence _ | .asfence _ => True
   | .vaStart p | .vaEnd p => ESyms G p
   | .vaArg _ p _ => ESyms G p
   | .ptrToInt _ p => ESyms G p
@@ -494,7 +494,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl am 
     exact ⟨(h1.1.append h2.1).append (CodeGood.cons ⟨h2.2.get, trivial⟩ (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩
       (CodeGood.cons ⟨trivial, trivial⟩ (CodeGood.cons ⟨he, trivial⟩ (CodeGood.one ⟨trivial, trivial⟩))))), RGood.temp⟩
   case afence => intros; exact ⟨CodeGood.one ⟨trivial, trivial⟩, RGood.none⟩
-  case asfence => intros; exact ⟨CodeGood.nil, RGood.none⟩
+  case asfence => intros; exact ⟨CodeGood.one ⟨trivial, trivial⟩, RGood.none⟩
   case load =>
     intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ _ ih ht hr
     have := ih (by typed_op ht) hr

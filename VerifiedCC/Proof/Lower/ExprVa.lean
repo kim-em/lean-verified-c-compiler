@@ -418,7 +418,7 @@ end
 
 /-- **The own code of `va_start`, `va_end`, `va_copy` and `va_arg`**, at either flag. -/
 theorem va_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => VaHeadAt X G ρ m fl) := by
-  intro vo L a X G Y ρ m k n s rest r n' henv hE hg ht hh
+  intro vo am L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | start h =>

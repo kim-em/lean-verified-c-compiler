@@ -41,6 +41,7 @@ def acc : Lc.Stmt → List String
   | .instr (.armw (t := t) op x p v al o k) =>
     [s!"t{x.idx} := armw {opS op} {styS t} @{eF p} {eF v} al{al} {ordS o}{akS k}"]
   | .instr (.afence o) => [s!"afence {ordS o}"]
+  | .instr (.asfence o) => [s!"asfence {ordS o}"]
   | .seq a b => acc a ++ acc b
   | .ite c a b => [s!"if {eF c}"] ++ acc a ++ ["else"] ++ acc b ++ ["end"]
   | .block b => ["block"] ++ acc b ++ ["end"]
@@ -153,9 +154,10 @@ def accOf (src : String) (fl : Bool := false) (f : String := "f") : List String 
 /-! ### Fences -/
 
 -- `atomic_thread_fence` is `afence` at its order; `atomic_signal_fence`
--- emits nothing, at every order (docs/design/CONCURRENCY.md 7.1).
+-- is `asfence` at its order, which selection drops (docs/design/ATOMICS.md
+-- section 2, docs/design/CONCURRENCY.md 7.1).
 #guard accOf "void f(void) { __atomic_thread_fence(5); __atomic_thread_fence(0); __atomic_signal_fence(5); __atomic_signal_fence(0); }" =
-  ["scope []", "afence seq_cst", "afence relaxed", "end"]
+  ["scope []", "afence seq_cst", "afence relaxed", "asfence seq_cst", "asfence relaxed", "end"]
 
 /-! ### Automatic `_Atomic` objects: initialised at the non-atomic type (`init`) -/
 

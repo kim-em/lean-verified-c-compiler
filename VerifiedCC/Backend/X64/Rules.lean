@@ -581,7 +581,7 @@ def instrDst : IR.Instr → Option ATemp
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
   | .bfload (w := w) (s := s) x .. => some ⟨.int w s, x⟩
   | .aload (t := t) x .. | .armw (t := t) _ x .. | .vaArg (t := t) x .. => some ⟨t, x⟩
-  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _
+  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ | .asfence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _
   | .bfstore .. => none
 
 /-- The destination the tiler gives an instruction's rule. -/
@@ -736,7 +736,7 @@ dynamic pointer operation, no atomic operation and no bit-field access
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
-  | .aload .. | .astore .. | .armw .. | .afence _ => False
+  | .aload .. | .astore .. | .armw .. | .afence _ | .asfence _ => False
   | .bfload .. | .bfstore .. => False
   | _ => True
 
@@ -1008,7 +1008,7 @@ instance : HasSig IR.Instr where
     | .vaEnd _ => .fixed .vaEnd
     | .vaCopy .. => .fixed .vaCopy
     | .vaArg (t := t) .. => .fixed (.vaArg t)
-    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .bfload .. | .bfstore .. =>
+    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .asfence _ | .bfload .. | .bfstore .. =>
       .fixed .dyn
 
 instance : HasSig Cfg.Inst where

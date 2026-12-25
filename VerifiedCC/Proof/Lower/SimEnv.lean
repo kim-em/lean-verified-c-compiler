@@ -527,10 +527,8 @@ theorem funBlocks_step {am : Bool}
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
-  | atomic _ hpl _ ha =>
-    -- No atomic operation at `atom := false` (`TInvAt.not_atomicStep`).
-    exact (hinv.typed.not_atomicStep hpl ha).elim
-  | atomicVol _ hpl hv => exact (hinv.typed.not_atomicVolStep hpl hv).elim
+  | atomic _ _ _ ha => cases hm'; exact funBlocks_atomicStep ha (hp _ rfl)
+  | atomicVol _ _ hv => cases hm'; exact funBlocks_atomicVolStep hv (hp _ rfl)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
@@ -644,10 +642,8 @@ theorem expAddr_step {am : Bool}
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
-  | atomic _ hpl _ ha =>
-    -- No atomic operation at `atom := false` (`TInvAt.not_atomicStep`).
-    exact (hinv.typed.not_atomicStep hpl ha).elim
-  | atomicVol _ hpl hv => exact (hinv.typed.not_atomicVolStep hpl hv).elim
+  | atomic _ _ _ ha => cases hm'; exact expAddr_atomicStep ha (hp _ rfl)
+  | atomicVol _ _ hv => cases hm'; exact expAddr_atomicVolStep hv (hp _ rfl)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>

@@ -437,7 +437,7 @@ until docs/design/ATOMICS.md's PR A4 selects them (interim), and the
 bit-field accesses, until BF-2 (docs/design/BITFIELDS.md, section 3) selects them (interim). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
-  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => false
+  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .asfence _ => false
   | .bfload .. | .bfstore .. => false
   | _ => true
 

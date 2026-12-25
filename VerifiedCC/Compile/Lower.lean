@@ -1260,9 +1260,10 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     -- `C.AtomicStep.fence`: `afence`, no value.
     emitI (.afence o)
     pure none
-  | .atomicSignalFence _, _ =>
-    -- `C.AtomicStep.signalFence`: no code, at every order
-    -- (docs/design/CONCURRENCY.md 7.1: a compiler barrier only).
+  | .atomicSignalFence o, _ => do
+    -- `C.AtomicStep.signalFence`: `asfence`, which selection drops (a
+    -- compiler barrier only; docs/design/ATOMICS.md 7.1), no value.
+    emitI (.asfence o)
     pure none
   -- Milestone 9 (docs/design/VLA.md section 4.1): pointer arithmetic on a
   -- pointer to a variable length array (`Red.vmPtrAdd`, `Red.vmPtrDiff`):

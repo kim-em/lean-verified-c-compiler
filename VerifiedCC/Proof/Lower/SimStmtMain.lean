@@ -165,7 +165,7 @@ theorem StmtIH.via_any {EM : EMatch} {n : Nat} (IH : StmtIH EM ps us E n) (hS : 
 
 /-- The remaining initialisation steps, in the slot whose instance is the
 object's block. -/
-theorem init_case {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) (hZ : ZeroHAt ⟨fl, vo, false, am⟩ ps us E)
+theorem init_case {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) (hZ : ZeroHAt ⟨fl, vo, false, am⟩ ps us E)
     {n : Nat} (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty steps k a stk m l t' P X s n₀ sts n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
@@ -289,7 +289,7 @@ theorem memStmt_none_of {am : Bool} {vo : Bool} {e k a stk m} {X : ECtx} {ms} (h
   rw [typed_stmt_memStmt? hg.1] at hms; cases hms
 
 /-- **The statement step lemmas**, for the C states of every measure. -/
-theorem stmt_reach {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) (hZ : ZeroHAt ⟨fl, vo, false, am⟩ ps us E) :
+theorem stmt_reach {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) (hZ : ZeroHAt ⟨fl, vo, false, am⟩ ps us E) :
     ∀ n, StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n := by
   intro n
   induction n with
@@ -347,7 +347,7 @@ theorem stmt_reach {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt 
 and of the start of a zero initialisation (`ZeroHAt`):
 `stmtFacts_stmt_of_call` (InitString.lean) supplies the second, and
 `stmtAt_reach` (StmtAt.lean) the first, by `call_reach`. -/
-theorem stmtFacts_stmt {am : Bool} (F : ExprFactsAt fl) (hcall : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E}, CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E)
+theorem stmtFacts_stmt {am : Bool} (F : ExprFactsAt fl am) (hcall : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E}, CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E)
     (hZ : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E}, ZeroHAt ⟨fl, vo, false, am⟩ ps us E) :
     ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us →
       ∀ {E log i S K a' stk' m' s k a stk m l t'},

@@ -157,6 +157,63 @@ theorem objPos_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : 
   | load _ _ hl _ hr ha => exact hab ha (objPos_reveal hr (objPos_loadV hl hp))
   | store _ _ _ hs _ hr ha => exact hab ha (objPos_reveal hr (objPos_store hs hp))
 
+/-- The comparison of a compare-exchange (`AtomicSame`) keeps `ObjPos`. -/
+theorem objPos_atomicSame {m m' : Mem} {v e r} (h : AtomicSame m v e m' r) (hp : ObjPos m) : ObjPos m' := by
+  cases h <;> exact hp
+
+theorem objPos_casWriteBack {m m' : Mem} {b off size eb eoff} (h : m.CasWriteBack b off size eb eoff m') (hp : ObjPos m) :
+    ObjPos m' := by
+  obtain ⟨_, _, -, he, -, rfl⟩ := h
+  exact objPos_setBytes hp he _ _
+
+theorem objPos_atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A op} {m m' : Mem} {x y z}
+    (h : AtomicRMWNew T P A op m x y m' z) (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | arith h₁ _ _ h₂ => exact objPos_conv h₂ (objPos_conv h₁ hp)
+  | nand h₁ _ _ _ h₂ => exact objPos_conv h₂ (objPos_conv h₁ hp)
+  | farith _ h₁ _ h₂ => exact objPos_conv h₂ (objPos_conv h₁ hp)
+  | ptrAdd => exact objPos_commitAdd hp _ _
+  | ptrAddr h₁ h₂ => exact objPos_conv h₂ (objPos_conv h₁ hp)
+
+/-- An atomic operation (`AtomicStep`) keeps `ObjPos` (docs/design/ATOMICS.md, A5-4):
+its accesses are ordinary loads and stores. -/
+theorem objPos_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') (hp : ObjPos m) :
+    ObjPos m' := by
+  cases h with
+  | load _ _ hl => exact objPos_loadV hl hp
+  | store _ _ _ hs => exact objPos_store hs hp
+  | exchange _ _ hr => exact objPos_store hr.2 (objPos_loadV hr.1 hp)
+  | rmw _ _ hn hr => exact objPos_store hr.2 (objPos_atomicRMWNew hn (objPos_loadV hr.1 hp))
+  | casOk _ _ _ _ _ hl hs hr => exact objPos_store hr.2 (objPos_atomicSame hs (objPos_load hl (objPos_loadV hr.1 hp)))
+  | casOkWB _ _ _ _ _ hl hs hw hr =>
+    exact objPos_store hr.2 (objPos_casWriteBack hw (objPos_atomicSame hs (objPos_load hl (objPos_loadV hr.1 hp))))
+  | casFail _ _ _ _ _ hf _ hl hs _ _ hw =>
+    exact objPos_casWriteBack hw (objPos_atomicSame hs (objPos_load hl (objPos_loadV hf hp)))
+  | fence => exact hp
+  | signalFence => exact hp
+
+theorem objPos_hitEv {L : Linked} {a : Act} {r acc ev} {m m' : Mem} (h : HitEv L a r acc m ev m') (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | load _ hr ha => exact objPos_volAbi ha (objPos_reveal hr hp)
+  | store _ hr ha => exact objPos_volAbi ha (objPos_reveal hr hp)
+  | exchange _ hr h₁ h₂ => exact objPos_volAbi h₂ (objPos_volAbi h₁ (objPos_reveal hr hp))
+  | rmw hr h₁ h₂ => exact objPos_volAbi h₂ (objPos_volAbi h₁ (objPos_reveal hr hp))
+  | casOk hr h₁ h₂ => exact objPos_volAbi h₂ (objPos_volAbi h₁ (objPos_reveal hr hp))
+  | casFail hr ha => exact objPos_volAbi ha (objPos_reveal hr hp)
+
+/-- So does a volatile atomic access (`AtomicVolStep`). -/
+theorem objPos_atomicVolStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev} (h : AtomicVolStep L a r m ev r' m')
+    (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | load _ ha hr hv => exact objPos_volAbi hv (objPos_reveal hr (objPos_atomicStep ha hp))
+  | store _ ha hr hv => exact objPos_volAbi hv (objPos_reveal hr (objPos_atomicStep ha hp))
+  | exchange _ ha hr h₁ h₂ => exact objPos_volAbi h₂ (objPos_volAbi h₁ (objPos_reveal hr (objPos_atomicStep ha hp)))
+  | hitLoad ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
+  | hitStore ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
+  | hitExchange ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
+  | hitRMW ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
+  | hitCas ha _ he => exact objPos_hitEv he (objPos_atomicStep ha hp)
+
 /-- **The redex steps** keep live objects of positive size. -/
 theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : ObjPos m) : ObjPos m' := by
   induction h with
@@ -292,10 +349,8 @@ theorem objPos_step {am : Bool} (hO : ObjsPos ps)
     obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
-  | atomic _ hpl _ ha =>
-    -- No atomic operation at `atom := false` (`TInvAt.not_atomicStep`).
-    exact (hinv.typed.not_atomicStep hpl ha).elim
-  | atomicVol _ hpl hv => exact (hinv.typed.not_atomicVolStep hpl hv).elim
+  | atomic _ _ _ ha => cases hm'; exact objPos_atomicStep ha (hp _ rfl)
+  | atomicVol _ _ hv => cases hm'; exact objPos_atomicVolStep hv (hp _ rfl)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>

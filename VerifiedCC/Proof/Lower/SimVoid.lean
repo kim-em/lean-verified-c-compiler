@@ -360,7 +360,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo am : Bool} :
 theorem condVoid_kids {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.cond c a b) ty cc l))
     (hv : ty.ty = .void) :
     Typed.expr Y a fl false vo am = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl false vo am = true ∧ b.ty.ty = .void := by
-  have hn : ∀ (h : Typed.node' Y ty (.cond c a b) fl false vo = true),
+  have hn : ∀ (h : Typed.node' Y ty (.cond c a b) fl false vo am = true),
       Typed.expr Y a fl false vo am = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl false vo am = true ∧ b.ty.ty = .void := by
     intro h
     simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h

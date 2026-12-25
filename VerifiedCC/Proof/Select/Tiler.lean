@@ -460,7 +460,7 @@ theorem instr_temps {fa : Cfg.FAct} {W : Nat → Bool} {mem : FMem} {i : IR.Inst
       | some ⟨_, x⟩ => fa.temps.set x (temps.get x)
       | none => fa.temps := by
   cases i
-  case afence =>
+  case afence | asfence =>
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨rfl, -⟩ := hi; rfl
   case armw =>
@@ -1244,7 +1244,7 @@ theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.i
   | vload => rw [selInstr_vload]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vstore => rw [selInstr_vstore]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | ptrAddDyn | ptrDiffDyn => simp [IR.Instr.isDyn] at hd
-  | aload | astore | armw | afence => simp [IR.Instr.isAtomic] at ha
+  | aload | astore | armw | afence | asfence => simp [IR.Instr.isAtomic] at ha
   | bfload | bfstore => simp [IR.Instr.isBf] at hbf
   | vaArg => rw [selInstr_vaArg]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vaStart p =>

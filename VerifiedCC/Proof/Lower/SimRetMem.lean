@@ -185,7 +185,7 @@ theorem retMemWin_reach {am : Bool} {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo
       ⟨rfl, rfl⟩ | ⟨rfl, rfl, hstep⟩ | ⟨r, sn, m₁, m₃, m₄, w, mX, rfl, -, rfl, hef, hto', hcl', hrs', hstep⟩
     · exact reach_refused hi0
     · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨hstep, by simp⟩, .inl trivial⟩
-    · refine Matched.reach (vo := vo) ⟨_, hstep, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn' r).recordEv _)
+    · refine Matched.reach (vo := vo) (am := am) ⟨_, hstep, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn' r).recordEv _)
         (memEq_withExt m₄.recordRet mX.extCalls), ?_⟩)⟩
       exact InvAt.step hU hV hstep hinv (fun m₅ h₅ => by
         cases h₅

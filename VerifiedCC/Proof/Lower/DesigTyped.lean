@@ -221,7 +221,7 @@ theorem tyOf_composite {es : Array EnumInfo} {vo : Bool} {e : Ast.Expr} {k : Nat
 theorem srcT_assign_laidOut {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {l q : Ast.Expr} {ty c lc} {k : Nat}
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.assign l q) ty c lc)) (hk : l.ty.ty = .composite k) :
     LaidOut Target.x86_64_linux Y.P.composites Y.P.enums l.ty.ty := by
-  have hagg : Typed.aggAssignOk Y l q ty fl false vo = true := by
+  have hagg : Typed.aggAssignOk Y l q ty fl false vo am = true := by
     rcases h with h | h | h | h
     · have hs := tyOf_composite (es := Y.P.enums) (vo := vo) hk
       have hf := fltOf_composite hk

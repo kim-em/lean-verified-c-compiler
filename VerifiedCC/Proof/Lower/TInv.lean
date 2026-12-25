@@ -142,22 +142,22 @@ def SETAt (ps : List Program) (F : Progress.Flags) (e : C.RExpr) (c : C.ExprCont
     ((∃ E body, Progress.SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ Typed.stmt Y ret (.expr E) F.fl F.va F.vo F.am = true) ∨
       SEPost e)
 
-theorem not_srcT_stmtExpr {fl vl vo : Bool} {Y : Typed.Ctx} {xs b v ty c l} :
-    ¬ SrcTAt Y ⟨fl, vo, vl, false⟩ (.mk (.stmtExpr xs b v) ty c l) := by
+theorem not_srcT_stmtExpr {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {xs b v ty c l} :
+    ¬ SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk (.stmtExpr xs b v) ty c l) := by
   cases fl <;> simp [SrcTAt, AggSrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node', Typed.fltNode, Typed.nodeF]
 
-theorem not_srcT_convSE {fl vl vo : Bool} {Y : Typed.Ctx} {xs b v ty c l sty sc sl cst fe rp} :
-    ¬ SrcTAt Y ⟨fl, vo, vl, false⟩ (.mk (.conv .toVoid (.mk (.stmtExpr xs b v) sty sc sl) cst fe rp) ty c l) := by
+theorem not_srcT_convSE {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {xs b v ty c l sty sc sl cst fe rp} :
+    ¬ SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk (.conv .toVoid (.mk (.stmtExpr xs b v) sty sc sl) cst fe rp) ty c l) := by
   cases fl <;> simp [SrcTAt, AggSrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node', Typed.fltNode, Typed.nodeF]
 
-theorem not_srcT_commaSE {fl vl vo : Bool} {Y : Typed.Ctx} {xs b v ty c l sty sc sl a} :
-    ¬ SrcTAt Y ⟨fl, vo, vl, false⟩ (.mk (.comma a (.mk (.stmtExpr xs b v) sty sc sl)) ty c l) := by
+theorem not_srcT_commaSE {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {xs b v ty c l sty sc sl a} :
+    ¬ SrcTAt Y ⟨fl, vo, vl, am⟩ (.mk (.comma a (.mk (.stmtExpr xs b v) sty sc sl)) ty c l) := by
   cases fl <;> simp [SrcTAt, AggSrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node', Typed.fltNode, Typed.nodeF]
 
 /-- The full expression of a statement expression at statement position
 before its statements is not typed as an expression. -/
-theorem not_TR_sePre {fl vl vo : Bool} {Y : Typed.Ctx} {E : Ast.Expr} {body : Array Stmt} {e : C.RExpr}
-    (hp : Progress.SEPre E e) (hv : Stmt.voidStmtExpr? (.expr E) = some body) (ht : TRAt Y ⟨fl, vo, vl, false⟩ e) : False := by
+theorem not_TR_sePre {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {E : Ast.Expr} {body : Array Stmt} {e : C.RExpr}
+    (hp : Progress.SEPre E e) (hv : Stmt.voidStmtExpr? (.expr E) = some body) (ht : TRAt Y ⟨fl, vo, vl, am⟩ e) : False := by
   rcases view_shape hv with ⟨ty, cat, loc, rfl⟩ | ⟨sty, scat, sloc, cst, fe, rp, ty, cat, loc, rfl⟩ |
     ⟨t, v, zty, zc, zl, cst, fe, rp, lty, lc, ll, sty, scat, sloc, ty, cat, loc, rfl⟩
   all_goals cases hp
@@ -191,8 +191,8 @@ def TInvAt (ps : List Program) (F : Progress.Flags) : C.State → Prop
 structure or union is of a slice or floating type, so no structure or
 union either (`Typed.retMem` is of a structure result): `Lower.retMem`'s
 lowering (`LowSAt.retMem`) is of no such statement. -/
-theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl vo : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo = true) (hr : ∀ k, ret.ty ≠ .composite k) :
+theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl vo am : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl vl vo am = true) (hr : ∀ k, ret.ty ≠ .composite k) :
     ∀ k, e.ty.ty ≠ .composite k := by
   intro k hk
   have h1 : Slice.QualType.sliceAt? Y.P.enums vo e.ty = none := sliceAt_comp hk
@@ -201,7 +201,7 @@ theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {
     intro hk; simp only [QualType.ty] at hk; subst hk; rfl
   have hs : ∀ v : Bool, (match v with | false => Slice.QualType.slice? Y.P.enums e.ty | true => Slice.QualType.sliceV? Y.P.enums e.ty) =
       Slice.QualType.sliceAt? Y.P.enums v e.ty := by intro v; cases v <;> rfl
-  cases fl <;> cases vl <;> cases vo <;>
+  cases fl <;> cases vl <;> cases vo <;> cases am <;>
     simp only [Typed.stmt, C.typed_retMem_of_notComp hr, Bool.or_false, Typed.tyOf, Typed.sameVal, hs, h1, h2,
       Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h <;>
     (obtain ⟨⟨-, hx⟩, hy⟩ := h) <;>
@@ -216,9 +216,9 @@ theorem ret_notComp_of_typedAt {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {
 abbrev TInv (ps : List Program) := TInvAt ps ⟨false, false, false, false⟩
 
 /-- The source part of a full expression C starts is typed. -/
-theorem TInvAt.srcT {ps : List Program} {fl vl vo : Bool} {e : Ast.Expr} {c k a stk m}
-    (h : TInvAt ps ⟨fl, vo, vl, false⟩ (.expr (.src e) c k a stk m)) (hv : Stmt.voidStmtExpr? (.expr e) = none) :
-    ∃ P, ps[a.unit]? = some P ∧ SrcTAt (actY P a) ⟨fl, vo, vl, false⟩ e := by
+theorem TInvAt.srcT {am : Bool} {ps : List Program} {fl vl vo : Bool} {e : Ast.Expr} {c k a stk m}
+    (h : TInvAt ps ⟨fl, vo, vl, am⟩ (.expr (.src e) c k a stk m)) (hv : Stmt.voidStmtExpr? (.expr e) = none) :
+    ∃ P, ps[a.unit]? = some P ∧ SrcTAt (actY P a) ⟨fl, vo, vl, am⟩ e := by
   rcases h.1 with ⟨P, hP, hr, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv', -⟩ | hp⟩
   · cases hr with
     | src h => exact ⟨P, hP, h⟩
@@ -346,8 +346,8 @@ theorem tinv_entryIf {ps : List Program} [Profiles ps] {F : Progress.Flags} (hT 
 def NotSrc (e : C.RExpr) : Prop := ∀ e₀, e ≠ .src e₀
 
 /-- A redex step never leaves an unevaluated expression. -/
-theorem red_notSrc {fl vl vo : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
-    (hr : TRAt Y ⟨fl, vo, vl, false⟩ r) : NotSrc r' :=
+theorem red_notSrc {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r' m')
+    (hr : TRAt Y ⟨fl, vo, vl, am⟩ r) : NotSrc r' :=
   red_ne_src h hr
 
 theorem plug_notSrc {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (hr : NotSrc r') : NotSrc e' := by
@@ -364,8 +364,8 @@ theorem plugRet_notSrc {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (hr : Not
   | seqd => intro _ h; cases h
   | pend => intro _ h; cases h
 
-theorem RStepA.notSrc {fl vl vo : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {e e' : C.RExpr} {m m' : C.Mem}
-    (h : RStepA L a e m e' m') (ht : TRAt Y ⟨fl, vo, vl, false⟩ e) : NotSrc e' := by
+theorem RStepA.notSrc {am : Bool} {fl vl vo : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} {e e' : C.RExpr} {m m' : C.Mem}
+    (h : RStepA L a e m e' m') (ht : TRAt Y ⟨fl, vo, vl, am⟩ e) : NotSrc e' := by
   obtain ⟨_, _, hp, hr⟩ := h
   unfold C.PlugRed at hp
   split at hp
@@ -374,12 +374,12 @@ theorem RStepA.notSrc {fl vl vo : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Ac
 
 /-- What is done with an expression's value stays typed once the
 expression is no longer unevaluated. -/
-theorem TypedCAt.notSrc {Y : Typed.Ctx} {ret : QualType} {fl vl vo : Bool} {e e' : C.RExpr} {c : C.ExprCont}
-    (h : TypedCAt Y ret ⟨fl, vo, vl, false⟩ e c) (he : NotSrc e') : TypedCAt Y ret ⟨fl, vo, vl, false⟩ e' c := by
+theorem TypedCAt.notSrc {am : Bool} {Y : Typed.Ctx} {ret : QualType} {fl vl vo : Bool} {e e' : C.RExpr} {c : C.ExprCont}
+    (h : TypedCAt Y ret ⟨fl, vo, vl, am⟩ e c) (he : NotSrc e') : TypedCAt Y ret ⟨fl, vo, vl, am⟩ e' c := by
   cases c <;> first | exact h | exact fun e₀ h₀ => absurd h₀ (he e₀) | exact h.elim
 
-theorem TInvAt.rstep {ps : List Program} {fl vl vo : Bool} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
-    (h : TInvAt ps ⟨fl, vo, vl, false⟩ (.expr e c k a stk m)) (hs : RStepA L a e m e' m') : TInvAt ps ⟨fl, vo, vl, false⟩ (.expr e' c k a stk m') := by
+theorem TInvAt.rstep {am : Bool} {ps : List Program} {fl vl vo : Bool} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
+    (h : TInvAt ps ⟨fl, vo, vl, am⟩ (.expr e c k a stk m)) (hs : RStepA L a e m e' m') : TInvAt ps ⟨fl, vo, vl, am⟩ (.expr e' c k a stk m') := by
   obtain ⟨h, hf⟩ := h
   rcases h with ⟨P, hP, hr, hc, hk⟩ | ⟨rfl, P, hP, hk, ⟨E, body, hp, hv, ht⟩ | hp⟩
   · exact ⟨.inl ⟨P, hP, RStepA.tr hs hr, hc.notSrc (RStepA.notSrc hs hr), hk⟩, hf⟩
@@ -390,8 +390,8 @@ theorem TInvAt.rstep {ps : List Program} {fl vl vo : Bool} {L : C.Linked} {e e' 
     obtain ⟨rfl, fp, rfl⟩ := sePost_red hp (plugRed_plug (fun h => sePost_pos hp h) hpl) hr
     exact ⟨.inl ⟨P, hP, .val, trivial, hk⟩, hf⟩
 
-theorem TInvAt.rstar {ps : List Program} {fl vl vo : Bool} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
-    (h : TInvAt ps ⟨fl, vo, vl, false⟩ (.expr e c k a stk m)) (hs : RStar L a e m e' m') : TInvAt ps ⟨fl, vo, vl, false⟩ (.expr e' c k a stk m') := by
+theorem TInvAt.rstar {am : Bool} {ps : List Program} {fl vl vo : Bool} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
+    (h : TInvAt ps ⟨fl, vo, vl, am⟩ (.expr e c k a stk m)) (hs : RStar L a e m e' m') : TInvAt ps ⟨fl, vo, vl, am⟩ (.expr e' c k a stk m') := by
   induction hs with
   | refl => exact h
   | step h₁ _ ih => exact ih (h.rstep (RStep.toA h₁))

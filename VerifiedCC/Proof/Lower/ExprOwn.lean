@@ -85,7 +85,7 @@ its nodes (`fltNode`), the other typing (`node'`) otherwise. -/
 theorem tr_nodeFl {am : Bool} {fl : Bool} {Y : Typed.Ctx} {nd ty ks} (h : TRAt Y ⟨fl, vo, false, am⟩ (.op nd ty ks))
     (hl : ∀ c l, Typed.lvalue Y (.mk nd ty c l) fl false vo am = false) (hc : ∀ c l, Typed.callee Y (.mk nd ty c l) = false)
     (ha : ∀ c l, ¬ AggSrcT Y ⟨fl, vo, false, am⟩ (.mk nd ty c l) := by intro _ _; simp [AggSrcT]) :
-    (fl = true ∧ Typed.fltNode ty nd = true ∧ Typed.nodeF Y ty nd false vo = true) ∨ Typed.node' Y ty nd fl false vo = true := by
+    (fl = true ∧ Typed.fltNode ty nd = true ∧ Typed.nodeF Y ty nd false vo am = true) ∨ Typed.node' Y ty nd fl false vo am = true := by
   obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op h
   rcases hst with h | h | h | h
   · cases fl

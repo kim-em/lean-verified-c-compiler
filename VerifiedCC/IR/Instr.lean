@@ -164,6 +164,12 @@ inductive Instr where
       (order : LeanCFrontend.Ast.MemOrder) (kind : LoadKind)
   /-- `atomic_thread_fence(order)` (C17 7.17.4.1; `C.AtomicStep.fence`). -/
   | afence (order : LeanCFrontend.Ast.MemOrder)
+  /-- `atomic_signal_fence(order)` (C17 7.17.4.2; `C.AtomicStep.signalFence`):
+  a fence against a signal handler in the same thread only, which with no
+  signal handlers is nothing. Selection drops it: no machine instruction
+  (docs/design/ATOMICS.md section 2). Refused by selection's premise
+  with the other atomic operations until A4 (`Instr.isAtomic`, `scaleOkB`). -/
+  | asfence (order : LeanCFrontend.Ast.MemOrder)
   -- Varargs-defs PR 1b: the `va_list` operations `va_start` and `va_end`.
   /-- `va_start(ap, parmN)` (C17 7.16.1.4; `C.Red.vaStart`), with `p` the
   pointer to the `va_list` structure that the operand `ap` elaborates to:
@@ -218,7 +224,7 @@ def Instr.isBf : Instr → Bool
 /-- The instruction is an atomic operation, which selection refuses
 until docs/design/ATOMICS.md's PR A4. -/
 def Instr.isAtomic : Instr → Bool
-  | .aload .. | .astore .. | .armw .. | .afence _ => true
+  | .aload .. | .astore .. | .armw .. | .afence _ | .asfence _ => true
   | _ => false
 
 /-- The instruction is a varargs builtin (`vaStart`, `vaEnd`, `vaArg`,

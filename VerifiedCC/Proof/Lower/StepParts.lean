@@ -147,9 +147,9 @@ are in the modelled domain (`GR`; a rule may still have no result, as
 typed and matched at the flag `fl` (`TRAt`, `AdvAt`). -/
 def HeadStepsAt (fl : Bool)
     (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) : Prop :=
-  ∀ {vo : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
+  ∀ {vo am : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     {k : C.RExpr} {n : Nat} {s : St} {rest : List St} {r : Option AExpr} {n' : Nat},
-    NodeEnv X G L a k m → X.P.enums = Y.P.enums → GR L a k → TRAt Y ⟨fl, vo, false, false⟩ k → H X G ρ m k n (s :: rest) r n' →
+    NodeEnv X G L a k m → X.P.enums = Y.P.enums → GR L a k → TRAt Y ⟨fl, vo, false, am⟩ k → H X G ρ m k n (s :: rest) r n' →
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → AdvAt X L a G fl ρ' k m m' n (flatS s' ++ rest) r n') ∧
       (CodeStuck G ρ m s → Wrongs L a k m)
 
@@ -250,9 +250,9 @@ theorem conv_kid {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {ck e cf fe
 
 /-- The operand of a typed conversion, with the floats flag, has a slice
 type at the flag `vol` or a floating type. -/
-theorem conv_src_tyAt {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
+theorem conv_src_tyAt {am : Bool} {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y ⟨true, vo, false, false⟩ (.mk (.conv ck e cf fe rp) ty c l)) :
+    (h : SrcTAt Y ⟨true, vo, false, am⟩ (.mk (.conv ck e cf fe rp) ty c l)) :
     (∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, Slice.QualType.flt? e.ty = some k := by
   cases hfl : Slice.QualType.flt? e.ty with
   | some fk => exact .inr ⟨fk, rfl⟩
@@ -286,10 +286,10 @@ theorem conv_src_tyAt {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
 /-- The lowered value of a floating conversion's operand has its type's
 scalar type, or its floating type's format (`lowR_valOkTAt`); `ValOkAt
 true`, its type being of `sliceAt? vol` or floating (`conv_src_tyAt`). -/
-theorem fltConv_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums)
+theorem fltConv_valOk {am : Bool} {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums)
     {ck e cf fe rp ty c l n code v n'}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y ⟨true, vo, false, false⟩ (.mk (.conv ck e cf fe rp) ty c l)) :
+    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y ⟨true, vo, false, am⟩ (.mk (.conv ck e cf fe rp) ty c l)) :
     ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v) :=
   let hv := lowR_valOkTAt hT hE e hb (conv_kid hck h)
   ⟨hv.1.toTrue' ((conv_src_tyAt hck h).imp_right fun ⟨k, hk⟩ => ⟨k, flt?_ty hk⟩), hE ▸ hv.2⟩

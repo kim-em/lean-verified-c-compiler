@@ -329,7 +329,7 @@ theorem zeroH {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps
 
 /-- **The statements' steps**, from `ExprFactsAt fl`, `SettingAt fl` and the step lemmas
 of calls; the initialisation premises come from `zeroH`. -/
-theorem stmtFacts_stmt_of_call {am : Bool} (F : ExprFactsAt fl)
+theorem stmtFacts_stmt_of_call {am : Bool} (F : ExprFactsAt fl am)
     (hcall : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E}, CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) :
     ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us →
       ∀ {E log i S K a' stk' m' s k a stk m l t'},

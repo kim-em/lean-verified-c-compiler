@@ -728,9 +728,9 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
     cases pre <;> simp_all [constOf]
   -- atom: generalised by A5-4 (and A4's `scaleOkB`)
   | _, _, _, _, _, _, .aload .., ht | _, _, _, _, _, _, .astore .., ht | _, _, _, _, _, _, .axchg .., ht
-  | _, _, _, _, _, _, .armwOld .., ht | _, _, _, _, _, _, .armwNew .., ht | _, _, _, _, _, _, .afence, ht => by
+  | _, _, _, _, _, _, .armwOld .., ht | _, _, _, _, _, _, .armwNew .., ht | _, _, _, _, _, _, .afence, ht
+  | _, _, _, _, _, _, .asfence, ht => by
     atom_untyped ht
-  | _, _, _, _, _, _, .asfence, _ => by simp [CodeOkAt, ROk]
   | _, _, _, _, _, _, .vptrIncDec hl _ _ _, ht => by
     have hvo : vo = true := by
       cases h : vo

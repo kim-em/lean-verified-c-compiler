@@ -37,6 +37,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **The call-node search**: an operand match whose remaining code
 starts with a call instruction has the call's operands ready in C. -/
 def CallSearchAt (fl : Bool) : Prop :=
+  -- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
   ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, false⟩ ps us → ∀ {E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m) → MemEq m m' →
@@ -108,10 +109,11 @@ theorem discard_handoff {am : Bool} {vo : Bool} {i dst f sig args K a' stk' m' e
 
 /-- **`ExprFacts.call` for the expression match**, from the call-node
 search. -/
-theorem exprMatch_call_of {am : Bool} {vo : Bool} (hC : CallSearchAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
+-- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
+theorem exprMatch_call_of {vo : Bool} (hC : CallSearchAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) :
+    (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m)) :
     CallReadyAt ((srcL ps).enums a.unit) fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') := by
   have hcall : Cfg.isCall (.call dst f sig args) = true := rfl

@@ -533,7 +533,7 @@ open VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
 theorem node'_builtin {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {o args nm fe ty c l}
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin (.overflow o) args nm fe) ty c l)) :
-    Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo = true := by
+    Typed.node' Y ty (.builtin (.overflow o) args nm fe) fl false vo am = true := by
   rcases h with h | h | h | h
   · cases fl
     · simpa [Typed.expr] using h
@@ -566,7 +566,7 @@ theorem memcpyPtrOk_ptr {es : Array EnumInfo} {d : Ast.Expr} (h : Typed.memcpyPt
 
 theorem node'_memcpy {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l}
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin .memcpy args nm fe) ty c l)) :
-    Typed.node' Y ty (.builtin .memcpy args nm fe) fl false vo = true := by
+    Typed.node' Y ty (.builtin .memcpy args nm fe) fl false vo am = true := by
   rcases h with h | h | h | h
   · cases fl
     · simpa [Typed.expr] using h
@@ -598,7 +598,7 @@ theorem srcT_memcpy_ptr {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {arg
 
 theorem node'_vaCopy {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {args nm fe ty c l}
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin .vaCopy args nm fe) ty c l)) :
-    Typed.node' Y ty (.builtin .vaCopy args nm fe) fl false vo = true := by
+    Typed.node' Y ty (.builtin .vaCopy args nm fe) fl false vo am = true := by
   rcases h with h | h | h | h
   · cases fl
     · simpa [Typed.expr] using h
@@ -632,7 +632,7 @@ theorem srcT_vaCopy_ptr {am : Bool} {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {arg
 -- vol := false: generalised by c-2a-iii-2 M3
 theorem srcT_va_ptr {am : Bool} {vo fl : Bool} {Y : Typed.Ctx} {b nm fe ty c l} {e : Ast.Expr} (hb : b = .vaStart ∨ b = .vaEnd)
     (h : SrcTAt Y ⟨fl, vo, false, am⟩ (.mk (.builtin b ⟨[e]⟩ nm fe) ty c l)) : isPtrTy e.ty = true := by
-  have h' : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo = true := by
+  have h' : Typed.node' Y ty (.builtin b ⟨[e]⟩ nm fe) fl false vo am = true := by
     rcases h with h | h | h | h
     · cases fl
       · simpa [Typed.expr] using h

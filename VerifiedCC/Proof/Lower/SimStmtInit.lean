@@ -130,7 +130,7 @@ theorem notAtomic_of_initTy {es : Array EnumInfo} {fl : Bool} {q : QualType} (h 
 
 /-- **An initialiser**: C starts its full expression, of the first
 remaining step. -/
-theorem initStore_init {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
+theorem initStore_init {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off sty t al code v n₁ co addr n₂ sts n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
@@ -150,6 +150,9 @@ theorem initStore_init {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : Settin
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path.toList = some (off, sty) := by
     rw [target_eq hS hX, comps_eq hA hX, enums_eq hA hX]; exact hsub
+  -- atom: generalised by A5-4b (an `_Atomic` subobject, initialised at its
+  -- non-atomic type: `Typed.atomView`)
+  obtain rfl := F.pin
   have hsl : initTy X.E.P.enums fl sty = true ∧ C.inheritsVol X.E.P.composites ty path.toList sty = false := by
     obtain ⟨-, -, P₀, B₀, hP₀, -, hgk⟩ := hinv.sinv
     replace hgk := hgk.resolve_right (by rintro ⟨h, -⟩; cases h)

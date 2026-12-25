@@ -196,7 +196,7 @@ end
 /-- **The offset conversion and negation of pointer arithmetic**, at
 either flag. -/
 theorem ptrConv_headsAt (fl : Bool) : HeadStepsAt fl (fun X G ρ m => PtrConvHeadAt X G ρ m fl) := by
-  intro vo L a X G Y ρ m k n s rest r n' henv hE hg ht hh
+  intro vo am L a X G Y ρ m k n s rest r n' henv hE hg ht hh
   generalize hc : s :: rest = code at hh
   cases hh with
   | conv hmp hmi hx hvi => exact ptrConv_conv henv hE hg ht hmp hmi hx hvi hc

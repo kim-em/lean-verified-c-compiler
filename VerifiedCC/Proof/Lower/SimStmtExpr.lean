@@ -44,7 +44,7 @@ abbrev CallH := CallHAt ⟨false, false, false, false⟩
 
 /-- **The target's step from a state matched to a C expression**: the
 expression match's, then the statements' after a hand-off. -/
-theorem expr_dispatch {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
+theorem expr_dispatch {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n) {log i S K a' stk' m' e c k a stk m l t'}
     (hms : MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
     (hlt : CMeas (.expr e c k a stk m) < n) (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -68,7 +68,7 @@ theorem expr_dispatch {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : Setting
 /-- **C starts a full expression, the target stays**: C's silent step to
 the expression state, which matches the target's code; then the target's
 step from there. -/
-theorem start_stay {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
+theorem start_stay {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n) {log i S K a' stk' m' s₀ e c k a stk m l t' P X}
     (hst : C.Step (srcL ps) E log s₀ none (.expr (.src e) c k a stk m)) (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
@@ -86,7 +86,7 @@ theorem cfg_eq_parts {S K} {L : List St} {B : Lc.Cont} (h : cfg S K = (L, B)) : 
   rw [h]; exact ⟨rfl, rfl⟩
 
 /-- **An expression statement.** -/
-theorem expr_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
+theorem expr_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n) {log i S K a' stk' m' ex k a stk m l t' P X n₀ code r n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
@@ -102,7 +102,7 @@ theorem expr_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt �
   simp only [CMeas, cMeas] at hlt ⊢; simp at hlt; omega
 
 /-- **The condition of `if`.** -/
-theorem ite_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
+theorem ite_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n) {log i S K a' stk' m' cnd t e k a stk m l t' P X n₀ sc cv n₁ st n₂ se n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
@@ -133,7 +133,7 @@ theorem InvAt.retNone_of_val {am : Bool} {vo : Bool} {ex k a stk m} (hinv : InvA
   | some p => rw [hd] at h; cases h
 
 /-- **The value of `return`.** -/
-theorem retSome_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
+theorem retSome_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n) {log i S K a' stk' m' ex k a stk m l t' P X n₀ code r n₁ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
@@ -151,7 +151,7 @@ theorem retSome_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt
 
 /-- **`switch`**: C starts the controlling expression, whose lowered
 code is followed by the lowered `switch`. -/
-theorem switch_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
+theorem switch_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n) {log i S K a' stk' m' ex body k a stk m l t' P X n₀ sc v n₁ b n₂ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
@@ -203,7 +203,7 @@ theorem retNone_run {EM : EMatch} {log i S K a' stk' m' k a stk m l t' P X L B}
   exact reach_step .retNone (.ret (i := 0) hA hsc (retVal_void _) hstk hd hm (.inr rfl))
 
 /-- **`while`**: the target enters its `loop`, C starts the condition. -/
-theorem while_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {log i S K a' stk' m' cnd body k a stk m l t' P X n₀ test n₁ b n₂ L B}
+theorem while_run {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {log i S K a' stk' m' cnd body k a stk m l t' P X n₀ test n₁ b n₂ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
     (ht : TestSAt fl X cnd n₀ test n₁) (hb : LowSAt fl X.loopBody body n₁ b n₂) (hk : LowKAt fl X k L B)
@@ -243,7 +243,7 @@ theorem doWhile_run {EM : EMatch} {log i S K a' stk' m' body cnd k a stk m l t' 
 
 /-- **`for` with a condition**: the target enters its `loop`, C starts
 the condition. -/
-theorem forTest_run {am : Bool} {vo : Bool} {fi : ForInit} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
+theorem forTest_run {am : Bool} {vo : Bool} {fi : ForInit} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
     {log i S K a' stk' m' cnd step body k a stk m l t' P X n₀ test n₁ b n₂ st n₃ L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)
@@ -338,7 +338,7 @@ around it** (`StRAt.ahead`): the next iteration of a `while` (the target's
 `skipLoop`, C's `nullWhile`) or of a `for` without a step (`nullFor`),
 or the condition of a `do` (`nullDo`) or the step of a `for`
 (`nullForStep`), which C starts while the target stays. -/
-theorem null_ahead {am : Bool} {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
+theorem null_ahead {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n) {log i S K a' stk' m' k a stk m l t' P X K₀}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body)

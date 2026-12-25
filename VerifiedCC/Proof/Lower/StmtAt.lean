@@ -34,7 +34,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem
 
 /-- **The facts of the expression match at the flag `fl`.** -/
-@[reducible] def exprFactsAt (fl : Bool) : ExprFactsAt fl where
+@[reducible] def exprFactsAt (fl : Bool) : ExprFactsAt fl false where
   EM _ us := exprMatchAt fl us
   resumesExt _ us := exprMatch_resumesExt us
   resumesInt _ us := exprMatch_resumesInt us
@@ -50,14 +50,16 @@ open VerifiedCC.Sem
   call := by
     intro vo ps us _ hS E log i dst f sig args K a' stk' m' e c k a stk m hms hinv
     exact exprMatch_call hS hms hinv
+  pin := rfl
 
 /-- **The statement simulation at the flag `fl`**: every step of the
 target from a state matched to a C statement is matched (`ReachAt fl`).
 A call instruction ready in C steps by `call_reach`. -/
-theorem stmtAt_reach {am : Bool} {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
+-- atom: at `am := false` until A5-4b (`exprFactsAt`, `ExprFactsAt.pin`)
+theorem stmtAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
-    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
+    (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.stmt s k a stk m, log) l t' :=
   stmtFacts_stmt_of_call (exprFactsAt fl)
@@ -72,9 +74,10 @@ are `exprMatch_step_all` and, at a call instruction, `exprMatch_call`
 then `call_reach`; the returns' and the environment's are `ret_step` and
 `wait_step`; the windows of the return of a result in memory
 (`MSAt.retMem`) are `retMemWin_reach`. -/
-theorem msAt_reach {am : Bool} {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us)
+-- atom: at `am := false` until A5-4b (`exprFactsAt`, `ExprFactsAt.pin`)
+theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E : C.EnvSpec} {log i t s₁ l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt ⟨fl, vo, false, am⟩ ps s₁) (hlr : LcRes t)
+    (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt ⟨fl, vo, false, false⟩ ps s₁) (hlr : LcRes t)
     (h : Lc.Step us E log t l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (s₁, log) l t' := by
   cases hms with
@@ -143,7 +146,8 @@ object sizes from the lowering and the startup memory's `InitMem`
 (`objPos_init`). The memory is a startup memory up to
 recorded placement facts (`Progress.InitMemUpTo`), as in
 `CorrectStatement`. -/
-theorem refinesAt {am : Bool} {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {E : C.EnvSpec} {m₀ : C.Mem}
+-- atom: at `am := false` until A5-4b (`bsimAt`)
+theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us) {E : C.EnvSpec} {m₀ : C.Mem}
     (hk : RetainedOK (srcL ps)) (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀)
     (hA : ∀ (u : Nat) P, (srcL ps).units[u]? = some P → Admit P) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) := by
@@ -188,8 +192,9 @@ covering the floats slice; at `false` it is the integer slice's. Both
 come with `TypedAt fl` and `Scoped` from the
 lowering itself (`SF.lowerAt_units`: `lowerKAt fl` runs
 `sourceCheckAt fl`). -/
-theorem correctAt {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
-    (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (hk : RetainedOK (srcL ps))
+-- atom: at `am := false` until A5-4b (`bsimAt`)
+theorem correctAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
+    (hl : LowersAt ⟨fl, vo, false, false⟩ (Profiles.retained ps) ps us) (hk : RetainedOK (srcL ps))
     (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀) :
     Refines (Lc.lts us E) (.wait [] m₀, []) (C.openLTS (srcL ps) E) (.wait [] m₀, []) :=
   refinesAt (settingAt hl hwf) hk hm
