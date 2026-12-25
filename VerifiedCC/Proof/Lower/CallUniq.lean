@@ -256,6 +256,9 @@ theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r
       cases hx <;> cases h⟩
   | _, _, _, _, _, .ptrAddTail _ _ _ ht _ _ _ =>
     ⟨good_two quiet_val.good quiet_val.good (.inl quiet_val), fun hc => by subst hc; cases ht⟩
+  | _, _, _, _, _, .armwOldArm .. | _, _, _, _, _, .armwNewArm .. =>
+    ⟨good_two quiet_loc.good quiet_val.good (.inl quiet_loc), fun hc => by simp at hc⟩
+  | _, _, _, _, _, .valSets .. => ⟨quiet_val.good, fun _ => quiet_val⟩
   | _, _, _, _, _, .vlaSizeof h => ⟨good_one (MRAt.good h).1, fun hc => quiet_one (fun _ _ _ _ h => by cases h) ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .vmPtrAdd ha hb hs _ | _, _, _, _, _, .vmPtrDiff ha hb hs _ _ =>
     ⟨good_two (MRAt.good ha).1 (MRAt.good hb).1 (seq2_quiet hs (MRAt.good ha).2), fun hc => by simp at hc⟩
@@ -277,6 +280,12 @@ theorem MRAt.good {fl : Bool} : ∀ {k n code r n'}, MRAt X G ρ m fl k n code r
   | _, _, _, _, _, .commaRight _ h => ⟨good_seqd (MRAt.good h).1, fun hc => quiet_seqd ((MRAt.good h).2 hc)⟩
   | _, _, _, _, _, .assign hl _ hr hs _ _ | _, _, _, _, _, .vassign hl _ hr hs _ _ _ =>
     ⟨good_two (MLAt.good hl).1 (MRAt.good hr).1 (seq2_quiet hs (MLAt.good hl).2), fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .astore hl _ _ hr hs | _, _, _, _, _, .axchg hl _ hr hs =>
+    ⟨good_two (MLAt.good hl).1 (MRAt.good hr).1 (seq2_quiet hs (MLAt.good hl).2), fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .armwOld _ _ _ _ _ _ hl hr hs | _, _, _, _, _, .armwNew _ _ _ _ _ _ hl hr hs _ =>
+    ⟨good_two (MLAt.good hl).1 (MRAt.good hr).1 (seq2_quiet hs (MLAt.good hl).2), fun hc => by simp at hc⟩
+  | _, _, _, _, _, .aload h _ _ => ⟨good_one (MLAt.good h).1, fun hc => (nil_ne hc).elim⟩
+  | _, _, _, _, _, .afence | _, _, _, _, _, .asfence => ⟨⟨hf_op rfl (by simp), uc_op ucl_nil⟩, fun hc => by cases hc⟩
   | _, _, _, _, _, .compound hl hr hs .. | _, _, _, _, _, .fcompound hl hr hs .. =>
     ⟨good_two (MLAt.good hl).1 (MRAt.good hr).1 (seq2_quiet hs (MLAt.good hl).2), fun hc => by simp at hc⟩
   | _, _, _, _, _, .ptrCompound hl hr hs .. =>

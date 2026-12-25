@@ -254,26 +254,42 @@ A5-4 is two PRs. A5-4a threads the flags `F` (with `am`) through the
 decomposition (`DecompAt`, `DRAt`, `DLAt`, `DCAt`), the catch-up and the
 source invariants (`TInvAt`, `ObjPos`, `FunBlocks`, `ExpAddr`, the
 designations), and lowers `atomic_signal_fence` to `asfence` (below).
-Until A5-4b, `am = false` is a premise where A5-4b's cases are still
-missing, each labelled `-- atom: generalised by A5-4b` (or `-- atom: at
-am := false until A5-4b`): the decomposition (`ExprDecomp`'s `ham`, and
-`InvAt.decomp`, `exprCode_step` above it), the concrete expression facts
-built on it (`exprMatch_step_of`, `exprMatch_step`,
+A5-4b is two PRs too. A5-4b-i takes the atomic decomposition heads
+(`LowRAt.decomp`'s atomic cases; `OwnAt.aload` .. `OwnAt.asfence`, and
+a read-modify-write's mid-states `armwOldArm`, `armwNewArm` and
+`MRAt.valSets`) and their steps (`AtomStep.exprCode_atomStep`, from
+`AtomSim` and `AtomHitSim`). That drops `am = false` from the
+decomposition (`ExprDecomp`, `InvAt.decomp`, `exprCode_step`) and from
+the expression facts built on it (`exprMatch_step_of`, `exprMatch_step`,
 `exprMatch_step_all`, `callSearch`, `exprMatch_call`, the record
-`exprFactsAt`), `initStore_init` and the statement assembly above it
-(`init_case`, `stmt_reach`, `stmtFacts_stmt`, `stmtFacts_stmt_of_call`),
-and `stmtAt_reach`, `msAt_reach`, `refinesAt`, `correctAt` over
-`bsimAt`. The abstract interfaces (`ExprFactsAt fl am`,
-`CallSearchAt fl am`, `exprMatch_call_of`) and the postlude's
-decomposition (`sePost_decomp`) hold at any `am`. The intake still
-refuses atomics, so the top-level `am` stays `false` and the tracked
-top-level statements are unchanged. A5-4b takes:
+`exprFactsAt`, and the parts `StepPartsAt`, `MidStepAt`, `MidEnterAt`).
+Until A5-4b-ii, `am = false` remains a premise, labelled `-- atom: at
+am := false until A5-4b` (or `-- atom: generalised by A5-4b`), at
+`initStore_init` and the statement assembly above it (`init_case`,
+`stmt_reach`, `stmtFacts_stmt`, `stmtFacts_stmt_of_call`), and at
+`stmtAt_reach`, `msAt_reach`, `refinesAt`, `correctAt` over `bsimAt`.
+The abstract interfaces (`ExprFactsAt fl am`, `CallSearchAt fl am`,
+`exprMatch_call_of`) and the postlude's decomposition (`sePost_decomp`)
+hold at any `am`. The intake still refuses atomics, so the top-level
+`am` stays `false` and the tracked top-level statements are unchanged.
+A5-4b-ii takes:
 
-1. the atomic decomposition heads (`LowRAt.decomp`'s atomic cases,
-   from `AtomSim`);
-2. `initStore_init` at `am`: an `_Atomic` subobject initialised at
+1. `initStore_init` at `am`: an `_Atomic` subobject initialised at
    `atomBase`/`atomView`;
-3. totality at `am`, and `bsimAt`/`correctAt` over `am`.
+2. totality at `am`, and `bsimAt`/`correctAt` over `am`.
+
+At an atomic head the target's step is matched by C's atomic
+transition, not a redex step (`C.Step.atomic` fills its result in by
+`PlugRet`): silently where the access hits no volatile bit, with the
+event where it hits one (`Step.atomicVol`), or C's operation is
+undefined (`Step.atomicUB`, `atomicHitUB`, `atomicUBSome`) when the
+target's has no outcome. A read-modify-write converts its operand to
+the object's type (a `set`) before its `armw`: that step is a stutter
+of C, whose operands are caught up (`armwOldArm`, `armwNewArm`), or,
+where the conversion has no step (an operand that is no integer), C's
+operation has no step either (`Step.atomicUB`). An operate-then-fetch
+read-modify-write computes its new value after the `armw`, by `set`s
+(`MRAt.valSets`, `SetsTo`), which C has already made.
 
 The obligations beyond them:
 

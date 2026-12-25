@@ -359,7 +359,7 @@ theorem bload_ub : AtomNoStep L a cbload (memAt byte2) := by
   obtain ⟨m', h⟩ := bload_steps
   obtain ⟨v, hv, hc | hub⟩ := aload_sim (L := L) (a := a) (fl := false) (obj := bA) (fp := []) (ty := bTy) accB rfl (minv _) (objPos _) rfl h
   · exfalso
-    obtain ⟨_, hs⟩ := hc
+    obtain ⟨_, hs, -⟩ := hc
     have hv' : v = .int 2 := by
       have := congrFun hv ⟨.int .b8 false, ⟨1⟩⟩
       simpa [Cfg.Temps.set] using this.symm
@@ -459,7 +459,8 @@ theorem fadd_run {c : Nat → C.AByte} {x zc : Int} {m₁ m₂ : Mem}
     have := congrFun hxi ⟨.int .b32 true, ⟨4⟩⟩
     simpa [Cfg.Temps.set] using this.symm
   subst this
-  exact hc zc hzc
+  obtain ⟨acc, hs, -⟩ := hc zc hzc
+  exact ⟨acc, hs⟩
 
 /-- The object at `.blk 0 4`, holding the four little-endian bytes `bs`. -/
 def holding (bs : List (BitVec 8)) : Nat → C.AByte := fun i => if 4 ≤ i ∧ i < 8 then .int (bs.getD (i - 4) 0) else .int 0
