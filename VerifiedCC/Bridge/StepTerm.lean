@@ -370,8 +370,7 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
 (`Cfg.RetPrep`, Quake Q5 PR C2, #1544's F1): where the source can
 prepare the return at some choice of addresses, it can at its own memory,
 exposing the result object's fragments at their target addresses
-(`MemInv.exposeFrags_exists`, as an `exposeFrags` instruction does,
-`instr_sim`) and then making the ABI value the flat one; the flat
+(`MemInv.exposeFrags_exists`) and then making the ABI value the flat one; the flat
 machine changes nothing for the exposure. -/
 theorem retPrep_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {rb : Option Nat} {ret : Option Sty} {val : Val}
     {res : Option FVal} {g : BlockId → Option Nat} {m₁' : Mem} {x' : Option AbiVal}
@@ -483,7 +482,7 @@ theorem retInternal_goal (hlo : FL.stackLo % 16 = 0) {ta : TA} {fa : FAct} {r : 
             reach := reach_step hI.reach hs
             rel := ⟨rfl, rfl, hM', hsr', ha', hsk'',
               ⟨reserved_run hlo hf' hgn' hownR ha' hsk'' hvaR (accReserved_heap (a := { c with temps, heap := fa.heap, vaOut := 0 }) hH' hf' hgn' hI.room),
-                hfi'.readOnly, hfi'.covered, hfi'.vol⟩⟩
+                hfi'.readOnly, hfi'.covered, hfi'.vol, hfi'.cover⟩⟩
             geo := ⟨hf', hgn'⟩
             own := by show StackOwn _ _ _ ((a'.setDst dst val).live ++ _) _; rw [hl]; exact hown'
             fn := hfn'

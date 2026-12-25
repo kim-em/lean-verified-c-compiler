@@ -443,10 +443,12 @@ theorem head_load (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : B
     (hnv : VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m) (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k]))
     (ht : TRAt Y fl false vo (.op (.conv .lvalue e cf fe rp) ty [k]))
     (hl : MLAt X G ρ m fl k n [] p n₁) (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al)
-    (hnv' : e.ty.quals.volatile = false) (hner : LocalNoEntryRead a.body e) :
-    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T X.P.enums e.ty))) []
+    (hnv' : e.ty.quals.volatile = false) (hen : convKind X e cf = .entry → ∃ s, p = .slot s)
+    (hvp : ∀ p ∈ a.body.params.toList, p.var.type.quals.volatile = true →
+      ∃ k q w, p.var.type = .mk (.int k) q w ∧ k ≠ .bool) :
+    HeadOKAt L a X G ρ m fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (.instr (.load (⟨n₁⟩ : Temp t) p al (convKind X e cf))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
-  rw [← hA.enums] at hal ⊢
+  rw [← hA.enums] at hal
   have hcu := MLAt.catchUp (m := m) hA hE hl rfl (gr_kid hg (by simp)) (tr_kid ht (by simp))
   have hb := MLAt.bounds hl
   have hna : ∀ c l, ¬ AggSrcT Y fl false vo (.mk (.conv .lvalue e cf fe rp) ty c l) := by
@@ -486,7 +488,31 @@ theorem head_load (hE : X.P.enums = Y.P.enums) {fl cf fe : Bool} {rp} {fl₀ : B
         rw [styOf?_sliceAt (vo := vo) (q := ty) (heq.trans hτ)] at hs; exact hs
       exact access_chunkR hT' hs' hal hacc
   obtain ⟨c, hacc', hcr⟩ := hfin
-  rw [hT]
+  -- The load's kind decides C's read (`convKind_entry_iff`): an `entry`
+  -- load is C's entry read of a volatile parameter, proved by its own step
+  -- (`step_loadEntry`, `StepParts.entryStuck`); every other load is no
+  -- entry read, and `OrdAccess.scalar` applies to it (`StepParts.loadStuck`).
+  rcases convKind_cases X e cf with hk | hk
+  · obtain ⟨s, rfl⟩ := hen hk
+    -- The parameter is an integer other than `_Bool` (`NodeEnv.volParam`):
+    -- its chunk is `Cfg`'s of the lowered type.
+    obtain ⟨x, t', c', l', rfl, q, hq, -, hqv, rfl⟩ := convKind_entry_param hA hk
+    obtain ⟨ki, qi, wi, hqt, hkb⟩ := hvp q hq hqv
+    have hty : (Ast.Expr.mk (.var (.local x)) (.mk q.var.type.ty { q.var.type.quals with volatile := false }
+        q.var.type.written) c' l').ty.ty = .int ki := by rw [hqt]; rfl
+    have hc : c = Cfg.chunkOf t := by
+      simp only [C.accessOf, hty] at hacc'
+      rcases hcr with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+      · rfl
+      · cases ki <;> simp_all [C.chunkOf]
+      · cases ki <;> simp_all [C.chunkOf]
+    subst hc
+    rw [hk]
+    exact HeadOKAt.instr rfl (fun ρ' m' hi => step_loadEntry hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
+      (fun h => hP.entryStuck hv hacc' hcu h)
+  have hner : ∀ q fp, ¬ C.EntryRead ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp]) := fun q fp hE =>
+    readKind_ne_entry X.T X.P.enums e.ty (hk.symm.trans ((convKind_entry_iff hA).2 hE))
+  rw [hk, ← hA.enums, hT]
   rcases hcr with rfl | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
   · exact HeadOKAt.instr rfl (fun ρ' m' hi => step_load hv hacc' hcu hb.2.2 hi) (rb_temp (by omega)) (by omega)
       (fun h => hP.loadStuck hv hacc' (.refl _) hcu h hner hnv)

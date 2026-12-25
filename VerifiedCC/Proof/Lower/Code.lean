@@ -125,7 +125,8 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       LowRAt X fl (.mk (.alignofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
   | load {fl e ty c l n code a n₁ t al cf fe rp} : LowLAt X fl e n code a n₁ → styOf? X.P.enums X.T ty.ty fl = some t →
       C.alignOf X.T X.P.enums e.ty.ty = some al → e.ty.quals.volatile = false →
-      LowRAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty))])
+      (convKind X e cf = .entry → ∃ s, a = .slot s) →
+      LowRAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (convKind X e cf))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | arrayDecay {fl e ty c l n code a n₁ cf fe rp} : LowLAt X fl e n code a n₁ →
       LowRAt X fl (.mk (.conv .arrayDecay e cf fe rp) ty c l) n code (some ⟨.ptr, a⟩) n₁

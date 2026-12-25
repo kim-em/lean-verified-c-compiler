@@ -299,6 +299,13 @@ theorem volInstrStep_frame {X : Ctx} {ρ ρ' : Temps} {i : IR.Instr} {m m' : C.M
   intro y hy
   cases h <;> simp_all [Inst.defs, instrDef, Temps.set]
 
+/-- An atomic access that hits a volatile bit keeps every temporary
+outside the instruction's definitions. -/
+theorem atomVolInstrStep_frame {X : Ctx} {ρ ρ' : Temps} {i : IR.Instr} {m m' : C.Mem} {ev : C.Event}
+    (h : AtomVolInstrStep X ρ i m ev ρ' m') : ∀ y, y ∉ (Inst.op i).defs → ρ' y = ρ y := by
+  intro y hy
+  cases h <;> simp_all [Inst.defs, instrDef, Temps.set]
+
 /-- A `set` gives its destination its expression's value. -/
 theorem instrStep_set {X : Ctx} {ρ ρ' : Temps} {i : IR.Instr} {m m' : C.Mem} (h : InstrStep X ρ i m ρ' m') :
     ∀ (t : Sty) (z : Temp t) (e₀ : Expr t), Inst.op i = .op (.set z e₀) → e₀.eval X ρ = some (ρ' ⟨t, z⟩) := by
@@ -512,6 +519,12 @@ theorem at_step {gs : List Cfg.Unit} (hgs : ∀ g ∈ gs, SsaInt g) {E : C.EnvSp
     obtain ⟨ha, hstk⟩ := hi
     simp only [adv, length_recordEv, ite_true]
     exact ⟨actAt_next ha rfl rfl (volInstrStep_frame hx) (fun t z e₀ he => absurd he (vol_not_set hv t z e₀)),
+      framesAt_recordEv _ hstk⟩
+  | atomVol hat _ hx =>
+    obtain ⟨l, i, ps, rfl⟩ := run_pts hi
+    obtain ⟨ha, hstk⟩ := hi
+    simp only [adv, length_recordEv, ite_true]
+    exact ⟨actAt_next ha rfl rfl (atomVolInstrStep_frame hx) (fun t z e₀ he => by cases he; cases hat),
       framesAt_recordEv _ hstk⟩
   | call hc =>
     obtain ⟨l, i, ps, rfl⟩ := run_pts hi

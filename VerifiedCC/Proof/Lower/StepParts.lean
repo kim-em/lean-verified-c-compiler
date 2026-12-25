@@ -65,9 +65,13 @@ inductive CodeStep (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Cfg.Temps
   | ite {w s} {c : Expr (.int w s)} {s₁ s₂ : St} {v : C.Val} {b : Bool} : c.eval G ρ = some v →
       C.truth m v = some b → CodeStep G ρ m (.ite c s₁ s₂) ρ m (if b then s₁ else s₂)
 
-/-- An instruction the target takes to `.wrong`: it has no step
-(`Lc.Step.instrUB`), or it is a `va_arg` with no step once some
-addresses not yet revealed are fixed (`Lc.Step.vaArgPlacedUB`). -/
+/-- An instruction with no ordinary step: it has no `InstrStep`, or it
+is a `va_arg` with no step once some addresses not yet revealed are
+fixed (`Lc.Step.vaArgPlacedUB`). The target takes it to `.wrong` when it
+is also no volatile access and has no `AtomVolInstrStep`
+(`Lc.Step.instrUB`), as for a `CodeHead`, which is neither volatile nor
+atomic (`lcStep_code`); an atomic access that hits a volatile bit can
+have this and still make its event (`Lc.Step.atomVol`). -/
 def InstrStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (i : Instr) (m : C.Mem) : Prop :=
   (¬ ∃ ρ' m', InstrStep G ρ i m ρ' m') ∨
     (i.isVaArg = true ∧ ∃ m₁, C.Mem.RevealMore m m₁ ∧ ¬ ∃ ρ' m', InstrStep G ρ i m₁ ρ' m')
@@ -79,13 +83,16 @@ theorem InstrStuck.of_not_va {G : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : C.M
   · exact h
   · rw [hv] at h; cases h
 
-/-- A statement of an operand's lowered code with no `CodeStep`: an
-instruction that is no call and has no `InstrStep` (a volatile access,
-which has a `VolInstrStep` instead, included), or an `ite` whose
-condition has no truth value. For a non-volatile head (`CodeHead`),
+/-- A stuck statement of an operand's lowered code: an instruction that
+is no call and is stuck (`InstrStuck`: it has no `InstrStep` at the
+memory, a volatile access, which has a `VolInstrStep` instead, and an
+atomic access that hits a volatile bit, which may have an
+`AtomVolInstrStep`, included; or it is a `va_arg` with no `InstrStep`
+once some addresses not yet revealed are fixed, though it may have one
+at the memory), or an `ite` whose condition has no truth value. For a
+non-volatile, non-atomic head (`CodeHead`),
 `lcStep_code` gives the target's outcome: it goes wrong
-(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`) or, at a failed exposure, refuses
-(`Lc.Step.exposeRefused`). -/
+(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`). -/
 def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
   | .instr i => Cfg.isCall i = false ∧ InstrStuck G ρ i m
   | .ite c _ _ => ∀ v, c.eval G ρ = some v → C.truth m v = none
@@ -121,15 +128,16 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (k : C.REx
   volAcc : VolAccAt L a k m
   /-- Every exposed block has an address (`InvAt.expAddr`). -/
   expAddr : ExpAddr m
-  /-- The node's source expressions are path-typed (`InvAt.paths`): in
-  particular a load's operand is no volatile parameter's entry read
-  (`LocalNoEntryRead`, for `OrdAccess.scalar`). -/
-  paths : RPT L a.unit a.body k
+  /-- A volatile parameter of the activation is an integer other than
+  `_Bool` (`ObjsVolOK.volParam`): an `entry` load reads at `Cfg`'s chunk
+  of its type, C's (`head_load`). -/
+  volParam : ∀ p ∈ a.body.params.toList, p.var.type.quals.volatile = true →
+    ∃ k q w, p.var.type = .mk (.int k) q w ∧ k ≠ .bool
 
 /-- The setting at the expression C's steps from the node reach. -/
 theorem NodeEnv.star {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {k k' : C.RExpr} {m : C.Mem}
     (h : NodeEnv X G L a k m) (hs : RStar L a k m k' m) : NodeEnv X G L a k' m :=
-  { h with volAcc := h.volAcc.star hs, paths := pt_rstar hs h.paths }
+  { h with volAcc := h.volAcc.star hs }
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `AdvAt`, and a first statement
@@ -473,7 +481,15 @@ structure StepPartsAt (fl : Bool) : Prop where
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool} {rp : List LeanCFrontend.Ast.ConvKind}, e.ty.quals.volatile = false →
     C.accessOf L.target (L.enums a.unit) e.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target (L.enums a.unit) e.ty)) m ρ' m') →
-    LocalNoEntryRead a.body e → VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m → Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m
+    (∀ q fp, ¬ C.EntryRead ⟨L, a⟩ (.op (.conv .lvalue e cf fe rp) ty [.loc q fp])) →
+    VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m → Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m
+  /-- An `entry` load of a slot with no lowered step (`IR.LoadOk`'s slot
+  condition holds of a slot's block). -/
+  entryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {e : Ast.Expr} {ty : QualType}
+    {k : C.RExpr} {t : Sty} {n₁ al : Nat} {s : SlotId} {cf fe : Bool} {rp : List LeanCFrontend.Ast.ConvKind},
+    e.ty.quals.volatile = false → C.accessOf L.target (L.enums a.unit) e.ty = some (Cfg.chunkOf t, al) →
+    CUL L a G ρ k m (.slot s) → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) (.slot s) al .entry) m ρ' m') →
+    Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
   unaryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : UnaryArith}
     {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},

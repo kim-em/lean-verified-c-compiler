@@ -57,7 +57,7 @@ theorem ActRel.slot_notVol {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : N
   exact hwf.volB_stack (by omega) (by omega)
 
 /-- **Instructions other than calls.** -/
-theorem opSim (hwf : FL.WF gs) : OpSim gs E FL m₀ := by
+theorem opSim (hwf : FL.WF gs) (hok : ProgOk gs) : OpSim gs E FL m₀ := by
   intro ta fa i body term fstk f s log l t' hi hI hst
   obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom, hva⟩ := hI
   match s, hrel, hown, hfn, hcode, hreach, hheap with
@@ -66,9 +66,15 @@ theorem opSim (hwf : FL.WF gs) : OpSim gs E FL m₀ := by
     have hsym := ha.addrSym hsr
     have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
     have hρ : TempsRel ta m a.temps fa.temps := ha.temps
+    -- An atomic access is judged by its hit (docs/design/ATOMICS.md,
+    -- A5-1c-iii): the source's (`AtomVolInstrStep`) and the flat machine's
+    -- (`FAct.atomHit`) agree (`instr_atomHit`, `atomVol_atomHit`).
     have bad : isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
+        (¬ ∃ ev ρ' m', AtomVolEv i ev ∧ instrSem.avexec (a.ctx gs) a.temps m i ev ρ' m') →
         SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
-      fun hv hex => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex (hMI.not_exposeFails _ _))), Or.inl trivial⟩
+      fun hv hex hna => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex hna)), Or.inl trivial⟩
+    have hit : ∀ {ev ρ' m'}, instrSem.avexec (a.ctx gs) a.temps m i ev ρ' m' → fa.atomHit FL i = true :=
+      fun h => atomVol_atomHit hMI hsym hslot hρ hfi.cover h
     -- A `va_arg` with no step at some placement (`vaArg_sim`).
     have placed : ∀ {M}, i.isVaArg = true → C.Mem.RevealMore m M →
         (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i M ρ' m') →
@@ -101,8 +107,12 @@ theorem opSim (hwf : FL.WF gs) : OpSim gs E FL m₀ := by
         · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
           exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, hstk⟩
         · exact hmap.instr hf
-      · exact .inl (bad hv hex)
-    | instrWrong _ hv hf =>
+      · by_cases hav : ∃ ev ρ' m', AtomVolEv i ev ∧ instrSem.avexec (a.ctx gs) a.temps m i ev ρ' m'
+        · obtain ⟨_, _, _, -, h⟩ := hav
+          have := FAct.instr_none_of_atomHit (stk := fstk) (W := fun x => !writableB gs FL fa.heap x) (m := f) (hit h)
+          rw [ordReserved_eq, hf] at this; cases this
+        · exact .inl (bad hv hex hav)
+    | instrWrong _ hv hh hf =>
       rw [ordReserved_eq] at hf
       by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
       · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
@@ -112,7 +122,48 @@ theorem opSim (hwf : FL.WF gs) : OpSim gs E FL m₀ := by
           ⟨_, _, _, _, heq, _⟩ | ⟨hva, M, hrm, hno⟩
         · rw [hf] at heq; cases heq
         · exact .inl (placed hva hrm hno)
-      · exact .inl (bad hv hex)
+      · by_cases hav : ∃ ev ρ' m', AtomVolEv i ev ∧ instrSem.avexec (a.ctx gs) a.temps m i ev ρ' m'
+        · obtain ⟨_, _, _, -, h⟩ := hav
+          rw [hit h] at hh; cases hh
+        · exact .inl (bad hv hex hav)
+    | atomVol hh hf =>
+      rename_i ev temps f'
+      have hv : isVol i = false := by
+        cases i <;> simp [FAct.atomHit] at hh <;> rfl
+      by_cases hav : ∃ ev ρ' m', AtomVolEv i ev ∧ instrSem.avexec (a.ctx gs) a.temps m i ev ρ' m'
+      · obtain ⟨ev₁, ρ₁, m₁, -, hs₁⟩ := hav
+        obtain ⟨ev', ρ', m', temps₂, f₂, heq, hs', hI', hext, hk, hρ'⟩ :=
+          avol_instr_sim hMI hsym hslot hρ hfi.reserved (show HeapInv gs FL ta m fa.heap from hheap).writable hs₁
+        rw [hf] at heq; cases heq
+        have h0 := ha.keeps hext hk
+        have hstep : Step instrSem gs E log (.run (.op i :: body) term a stk m) (some ev)
+            (.run body term { a with temps := ρ' } (recordEv stk ev) m') :=
+          Step.atomVol (R := instrSem) hs'.isAtomic hs'.atomVolEv hs'
+        refine .inr ⟨_, .inr (.inr ⟨ta, ?_⟩), plus1 hstep⟩
+        refine ⟨reach_step hreach hstep,
+          ⟨rfl, rfl, hI', hsr.ext hext, ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va⟩,
+            TermStep.StackRel.recordEv (hs.keeps hext hk) _, hfi.keeps hk⟩, ⟨⟨hgeo.1.1, hgeo.1.2, hgeo.1.3, hgeo.1.4, hgeo.1.5⟩, hgeo.2⟩, (by have h := hown.keeps hk; simp only [liveOf, memOf, TermStep.stkLive_recordEv]; exact h), hfn.keeps hk, ?_, ?_,
+          hheap.keeps hk, by show activeCalls _ = _; simp only [Option.toList]; rw [activeCalls_snoc, hs'.next_eq]; exact hcalls,
+          hroom, ⟨VaOutAt.ext hext hva.1, VaOutStk.recordEv _ (VaOutStk.ext hext hva.2)⟩⟩
+        · obtain ⟨⟨hu, l', blk, hl, hsuf, hterm⟩, hstk⟩ := hcode
+          exact ⟨⟨hu, l', blk, hl, (List.suffix_cons _ _).trans hsuf, hterm⟩, TermStep.StkCode.recordEv hstk _⟩
+        · exact hmap.avinstr hf
+      · by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
+        · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
+          rw [instr_atomHit hMI hsym hslot hρ hfi.vol hs₁] at hh; cases hh
+        · exact .inl (bad hv hex hav)
+    | atomVolWrong hh hf =>
+      have hv : isVol i = false := by
+        cases i <;> simp [FAct.atomHit] at hh <;> rfl
+      by_cases hav : ∃ ev ρ' m', AtomVolEv i ev ∧ instrSem.avexec (a.ctx gs) a.temps m i ev ρ' m'
+      · obtain ⟨ev₁, ρ₁, m₁, -, hs₁⟩ := hav
+        obtain ⟨_, _, _, _, _, heq, _⟩ :=
+          avol_instr_sim hMI hsym hslot hρ hfi.reserved (show HeapInv gs FL ta m fa.heap from hheap).writable hs₁
+        rw [hf] at heq; cases heq
+      · by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
+        · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
+          rw [instr_atomHit hMI hsym hslot hρ hfi.vol hs₁] at hh; cases hh
+        · exact .inl (bad hv hex hav)
     | call => simp [isCall] at hi
     | callWrong => simp [isCall] at hi
     | dynFault h => simp [FAct.dynSize] at h
@@ -226,7 +277,7 @@ theorem SlotStep.freeSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List I
             rw [hsame b (h6 hal).2] at hb
             exact hC b blk' y hb hal how hy),
           hfi.readOnly.alive halive, hfi.covered.alive halive,
-          VolAt.alive hfi.vol halive⟩⟩,
+          VolAt.alive hfi.vol halive, VolCover.alive hfi.cover halive⟩⟩,
       ⟨hf, hn⟩, hown', ?_, ?_, hmap,
       hheap.step fun b blk' hb hal => .inl ⟨blk', halive b blk' hb hal, hal, rfl, rfl, rfl, rfl, rfl, id⟩,
       by show activeCalls _ = _; simp only [Option.toList, List.append_nil]; exact hcalls, hroom,
@@ -354,7 +405,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
       · rw [hold b h] at hb; exact .inl hb
       · exact .inr (hnew b h (by rw [hb]; rfl))
     have hbsi : ∀ b ∈ bs, ∃ sl d o blk, sl ∈ ss ∧ σ' sl = some b ∧ a.fn.slotDecl sl = some d ∧
-        fa.fl.slotOff sl = some o ∧ ta' b = some (fa.base - o) ∧ m'.blocks b = some blk ∧ SlotBlock d blk ∧
+        fa.fl.slotOff sl = some o ∧ ta' b = some (fa.base - o) ∧ m'.blocks b = some blk ∧ SlotBlock a.fn a.unit d blk ∧
         d.size + 8 ≤ o ∧ o ≤ fa.fl.size := by
       intro b hb
       obtain ⟨sl, hsl, hσb⟩ := hbs b hb
@@ -448,7 +499,7 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
     refine .inr ⟨_, .inr (.inr ⟨ta', ?_⟩), plus1 hstep⟩
     refine ⟨reach_step hreach hstep,
       ⟨rfl, rfl, hMI', hsr.ext hext, ha', hs', ⟨reserved_run hlo.2 hf hn hown' ha' hs'
-        ⟨VaOutAt.ext hext hva.1, VaOutStk.ext hext hva.2⟩ hC', ?_, ?_, ?_⟩⟩,
+        ⟨VaOutAt.ext hext hva.1, VaOutStk.ext hext hva.2⟩ hC', ?_, ?_, ?_, ?_⟩⟩,
       ⟨hf, hn⟩, hown', ?_, ⟨hcd.tail, hstk⟩, hmap, ?_, by show activeCalls _ = _; simp only [Option.toList, List.append_nil]; exact hcalls, hroom,
       ⟨VaOutAt.ext hext hva.1, VaOutStk.ext hext hva.2⟩⟩
     · intro b blk' y i hb hal ho hw hy hi
@@ -478,6 +529,14 @@ theorem SlotStep.allocSim {ta : TA} {fa : FAct} {ss : List SlotId} {body : List 
         rw [hb] at hblk; cases hblk
         rw [hsz] at hi
         rw [hwf.volB_stack (by omega) (by omega)] at hv; cases hv
+    · -- A new slot instance has no volatile bit (`ProgOk.slotNoVol`).
+      intro b blk' y j k hb hal ho hy hv
+      rcases hcases b blk' hb with hb0 | hb0
+      · rw [hta b blk' hb0] at hy
+        exact hfi.cover b blk' y j k hb0 hal ho hy hv
+      · obtain ⟨sl, d, o, blk, -, -, hd, -, -, hblk, ⟨-, -, -, -, -, hty⟩, -, -⟩ := hbsi b hb0
+        rw [hb] at hblk; cases hblk
+        exact absurd hv (NoVolTy.block (hty ▸ slotNoVol_of_code hok hcd hd) j k)
     · intro b blk' uo x hb hkd
       change m'.blocks b = some blk' at hb
       rcases hcases b blk' hb with hb0 | hb0

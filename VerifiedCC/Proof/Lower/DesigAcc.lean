@@ -38,8 +38,8 @@ this kind, undefined at a hit. A member operand rooted at a local with a
 volatile part is refused (`LocalMembersOK`), so the member typing is
 vacuous there. The entry read of a volatile parameter (`C.EntryRead`),
 the C model's silent load for parameter binding, is not an ordinary
-access (`OrdAccess.scalar` excludes it), and the state's sources never
-hold one (`LocalNoEntryRead`).
+access (`OrdAccess.scalar` excludes it); the lowering reads an
+`C.EntryRead` conversion (marked, of its shape) by `LoadKind.entry` (`convKind_entry_iff`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -303,9 +303,9 @@ member operand rooted there would need `C.hasVolatile lv.type = false`
 (`LocalMembersOK`), against the volatile automatic type of this branch,
 so the root lemma's member typing (`MemsC`) holds vacuously. -/
 theorem local_root_vol {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {x : String} {b : C.BlockId}
-    {blk : C.Block} {j k : Nat} {cs : List Ast.Expr} (hA : LocalBinds L m a) (hS : VolSyms L m)
+    {blk : C.Block} {j k : Nat} (hA : LocalBinds L m a) (hS : VolSyms L m)
     (hb : a.locals x = some b) (hblk : m.blocks b = some blk) (hv : blk.VolatileAt j k)
-    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e) cs) (hro : rootL e = some (.local x))
+    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e)) (hro : rootL e = some (.local x))
     {o} (hn : namedObj ⟨L, a⟩ e = some o) :
     ∃ T, NInv ⟨L, a⟩ T o ∧ hasVolatile T = true ∧ (typeSize L.target (L.comps a.unit) (L.enums a.unit) T).isSome = true := by
   obtain ⟨blk', lv, hblk', hlv, hty, hnv⟩ := hA x b hb
@@ -343,7 +343,7 @@ typing). -/
 theorem namedVol {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.BlockId} {blk : C.Block}
     {off n : Nat} (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m) (hS : VolSyms L m) (hA : LocalBinds L m a)
     (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255))
-    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e) [])
+    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e))
     (hR : ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r, rootL e = some r ∧ varBlock L a r = some b)
     {o} (hn : namedObj ⟨L, a⟩ e = some o) :
     ∃ T, NInv ⟨L, a⟩ T o ∧ hasVolatile T = true ∧ (typeSize L.target (L.comps a.unit) (L.enums a.unit) T).isSome = true := by
@@ -355,7 +355,7 @@ theorem namedVol {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.Bl
     cases so with
     | some _ => cases hb
     | none =>
-      obtain ⟨P, hP, hu⟩ := hpt.2.1 s (refs_of_rootL e hro)
+      obtain ⟨P, hP, hu⟩ := hpt.2 s (refs_of_rootL e hro)
       obtain ⟨T, hT, hi⟩ := namedObj_ninv e (memsC_of_pt (fun e' he' => (hpt.1 e' he').1) hP hu) hro hn
       obtain ⟨hvT, hsz⟩ := global_root_vol hwf hG hD hb hblk hvj hT hP hu
       exact ⟨T, hi, hvT, hsz⟩
@@ -369,7 +369,7 @@ bits are the hit. -/
 theorem hN_scalar {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.BlockId} {blk : C.Block}
     {off n : Nat} (hn0 : 0 < n) (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m) (hS : VolSyms L m) (hA : LocalBinds L m a)
     (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255))
-    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e) [])
+    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e))
     (hR : ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r, rootL e = some r ∧ varBlock L a r = some b) :
     ∀ t v p loc lo hi, (some e).bind (namedObj ⟨L, a⟩) = some (t, v, p, loc) → loc off = some (lo, hi) → lo ≤ off →
       off + n ≤ hi.getD blk.size → hasLayout ⟨L, a⟩ t = true →
@@ -398,7 +398,7 @@ theorem hN_scalar {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.B
 theorem hN_agg {L : C.Linked} {a : C.Act} {m : C.Mem} {e : Ast.Expr} {b : C.BlockId} {blk : C.Block}
     {off n : Nat} (hwf : L.WF) (hG : GlobalTys L m) (hD : VolDeclOK m) (hS : VolSyms L m) (hA : LocalBinds L m a)
     (hblk : m.blocks b = some blk) (hv : blk.VolBits off n (fun _ => 255))
-    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e) [])
+    (hpt : SrcPT L a.unit a.body (exprMems e) (exprRefs e))
     (hR : ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r, rootL e = some r ∧ varBlock L a r = some b) :
     ∀ t v p loc lo hi, (some e).bind (namedObj ⟨L, a⟩) = some (t, v, p, loc) → loc off = some (lo, hi) → lo ≤ off →
       off + n ≤ hi.getD blk.size → hasLayout ⟨L, a⟩ t = true → v = true ∨ (arrayQuals t).volatile = true := by
@@ -672,11 +672,11 @@ theorem ptr_facts {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.
     {p : C.Ptr} {fp n al b off} (hK : KidOK L a q (.val (.ptr p) fp)) (hsq : SrcTAt Y fl false vo q)
     (hpq : isPtrTy q.ty = true) (hptq : ExprPT L a.unit a.body q) (hq' : addrObj q = some e)
     (hres : m.Resolve (m.norm p) n al b off) :
-    SrcPT L a.unit a.body (exprMems e) (exprRefs e) [] ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
+    SrcPT L a.unit a.body (exprMems e) (exprRefs e) ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
   have hcq := chainP_of_srcT q hsq
   have hroot := addrObj_root hcq (ptrAt_of_srcT q hsq) hpq hq'
   obtain ⟨hce, hm, hrf⟩ := addrObjP_sub q hcq hq'
-  refine ⟨⟨fun x hx => hptq.1 x (hm hx), fun x hx => hptq.2.1 x (hrf hx), by simp⟩, fun o hn => ?_⟩
+  refine ⟨⟨fun x hx => hptq.1 x (hm hx), fun x hx => hptq.2 x (hrf hx)⟩, fun o hn => ?_⟩
   obtain ⟨r₀, hr₀⟩ := Option.isSome_iff_exists.1 (namedObj_root e hce hn)
   obtain ⟨b₀, o₀, _, rfl, hb₀⟩ := named_root_block_ptr hK (hroot ▸ hr₀)
   exact ⟨r₀, hr₀, by rw [resolve_norm_blk hres]; exact hb₀⟩
@@ -688,7 +688,7 @@ theorem accessed_facts {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a
     {p : C.Ptr} {t : QualType} {e : Ast.Expr} {n al b off}
     (hd : DesigOK L a r) (hpt : RPT L a.unit a.body r) (ht : TRAt Y fl false vo r) (hacc : C.accessed r = some (p, t, some e))
     (hres : m.Resolve (m.norm p) n al b off) :
-    SrcPT L a.unit a.body (exprMems e) (exprRefs e) [] ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
+    SrcPT L a.unit a.body (exprMems e) (exprRefs e) ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
   rcases accessed_loc hacc with ⟨n', ty, fp, ks, es, rfl, hk⟩ | ⟨o, args, nm, fe, ty, k₁, k₂, fp, q, rfl, hq, hq'⟩
   · cases ht with
     | op hn _ =>
@@ -696,8 +696,8 @@ theorem accessed_facts {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {L : C.Linked} {a
     replace hk := hk.resolve_right fun h => (srcT_vmKids hs h).elim
     have hK : KidOK L a e (.loc p fp) := hd.1 (e :: es) (.inl hk) 0 e _ rfl rfl
     have hc : ChainL e := chainL_of_srcT e (srcT_kids hs hk e (List.mem_cons_self ..))
-    refine ⟨((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_cons_self ..))).mono (fun _ h => h) (fun _ h => h)
-      (List.nil_subset _), fun o hn => ?_⟩
+    refine ⟨((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_cons_self ..))).mono (fun _ h => h) (fun _ h => h),
+      fun o hn => ?_⟩
     obtain ⟨r₀, b₀, o₀, _, hr₀, rfl, hb₀⟩ := named_root_block hK hc hn
     exact ⟨r₀, hr₀, by rw [resolve_norm_blk hres]; exact hb₀⟩
   · cases ht with

@@ -38,6 +38,11 @@ stays permitted after a trace the source can produce, as in
   source is the schedule's input, so the schedule's guarantee needs the
   premise only there. Without it, the passes still give `Sem.Refines`
   (`Sem.Refines.trans` of `Opt.Refines.refines`).
+* `Opt.Refines.trans_mo`: with no `NoModelOnly` premise, when the first
+  link holds for the marking of every state (`fun _ => True`), so that
+  it takes no escape through its source's undefined behaviour (an
+  escape through an environment violation stays possible). An
+  `Opt.MxBSim` is one way to give such a link.
 
 The premise is no hypothesis of the main theorems: they consume
 `Sem.Refines`.
@@ -138,6 +143,35 @@ theorem Refines.trans {MOm : σ → Prop} {MO : υ → Prop} {A : LTS τ ε} {B 
     · rcases hbm with ⟨rfl, -⟩ | rfl <;> cases h
   · -- `bt` is a fault after `tr₁`, a prefix of `bm`'s trace.
     rcases i₂ with rfl | ⟨tr₂, hbs, hp₂⟩ | ⟨tr₂, h, hp₂⟩
+    · exact .inr (.inr ⟨tr₁, rfl, hp₁⟩)
+    · rcases hp₁.comparable hp₂ with h | h
+      · refine .inr (.inr ⟨tr₁, rfl, ?_⟩)
+        rcases hbs with ⟨rfl, -⟩ | rfl <;> exact h
+      · exact .inr (.inl ⟨tr₂, hbs, h⟩)
+    · cases h
+      exact .inr (.inr ⟨tr₁, rfl, hp₂.of_prefix hp₁⟩)
+
+
+/-- **Composition after a link with no escape through undefined
+behaviour**: a first link for the marking of every state
+(`fun _ => True`, so its source's undefined behaviour is never an
+escape) composes with any second, with no premise. -/
+theorem Refines.trans_mo {MO : υ → Prop} {A : LTS τ ε} {B : LTS σ ε} {C : LTS υ ε}
+    {a : τ} {b : σ} {c : υ} (h₁ : Refines (fun _ => True) A a B b) (h₂ : Refines MO B b C c) :
+    Refines MO A a C c := by
+  intro bt ht
+  obtain ⟨bm, hm, i₁⟩ := h₁ bt ht
+  obtain ⟨bs, hs, i₂⟩ := h₂ bm hm
+  refine ⟨bs, hs, ?_⟩
+  rcases i₁ with rfl | ⟨tr₁, hbm, hp₁⟩ | ⟨tr₁, rfl, hp₁⟩
+  · exact i₂
+  · rcases hbm with ⟨-, ⟨_, _, _, _, _, _, _, _, hn⟩⟩ | rfl
+    · exact (hn trivial).elim
+    rcases i₂ with rfl | ⟨tr₂, hbs, hp₂⟩ | ⟨tr₂, h, -⟩
+    · exact .inr (.inl ⟨tr₁, .inr rfl, hp₁⟩)
+    · exact .inr (.inl ⟨tr₂, hbs, hp₁.of_prefix hp₂⟩)
+    · cases h
+  · rcases i₂ with rfl | ⟨tr₂, hbs, hp₂⟩ | ⟨tr₂, h, hp₂⟩
     · exact .inr (.inr ⟨tr₁, rfl, hp₁⟩)
     · rcases hp₁.comparable hp₂ with h | h
       · refine .inr (.inr ⟨tr₁, rfl, ?_⟩)
