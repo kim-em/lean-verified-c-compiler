@@ -120,6 +120,11 @@ theorem inv_floatConst {v ty c l} : RInvAt X fl (.mk (.floatConst v) ty c l) := 
     · obtain ⟨rfl, rfl⟩ := run_pure k₁; exact ⟨[], Em.refl rfl, .fconst64 ht⟩
     · exact (run_fail k₁).elim
 
+/-- A variable's address is its slot (`LowLAt.local`). -/
+theorem LowLAt.local_addr {X : ECtx} {fl : Bool} {x : String} {t : QualType} {c l n code a n'}
+    (h : LowLAt X fl (.mk (.var (.local x)) t c l) n code a n') : ∃ s, a = .slot s := by
+  cases h; exact ⟨_, rfl⟩
+
 theorem inv_load {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) := by
   intro s r s' h
   rw [rvalue, rvalueNode] at h
@@ -135,10 +140,17 @@ theorem inv_load {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X 
   obtain ⟨rfl, rfl⟩ := run_pure k₅
   refine ⟨_, hem.trans (Em.push (by rw [ho₅, ho₄])), ?_⟩
   rw [hn₅, hn₄]
+  -- An `entry` read is of a variable, whose address is its slot (`LowLAt.local`).
+  have hen : convKind X e = .entry → ∃ s, a = .slot s := fun hk => by
+    obtain ⟨x, t, c, l, rfl⟩ := convKind_entry_local hk
+    exact hl.local_addr
   cases hv : e.ty.quals.volatile
   · -- The non-volatile premise of `LowRAt.load`: the `false` branch of `ldInstr`'s volatility (`loadI`'s `q.quals.volatile`).
-    simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .load hl ht hal hv
-  · simp only [ldInstr, stInstr, hv, ↓reduceIte]; exact .vload hl ht hal hv (hok hv)
+    simp only [ldInstr, stInstr, hv, Bool.false_eq_true, ↓reduceIte]; exact .load hl ht hal hv hen
+  · simp only [ldInstr, stInstr, hv, ↓reduceIte]
+    have hk := hok hv
+    rw [convKind_of_vol X hv] at hk ⊢
+    exact .vload hl ht hal hv hk
 
 theorem inv_arrayDecay {cf fe : Bool} {rp} {e ty c l} (ih : LInvAt X fl e) : RInvAt X fl (.mk (.conv .arrayDecay e cf fe rp) ty c l) := by
   intro s r s' h

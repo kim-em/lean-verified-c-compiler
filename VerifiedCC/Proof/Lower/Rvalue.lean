@@ -229,7 +229,8 @@ theorem node_convLvalue {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {e
   refine Succ.bind (succ_alignOfQAt hc.T hc.enums hτ) fun _ _ => ?_
   -- At `vol := true` a volatile lvalue is read by `vload` (`ldInstr`),
   -- which the lowering makes for its type (`volOk_sliceAt`).
-  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadIAt _ _ _ _ (volOk_sliceAt hc.T (hc.enums ▸ hτ))) fun _ _ => ?_
+  refine Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_loadIAt _ _ _ _ (q := e.ty) (fun hv => by
+    rw [convKind_of_vol X hv]; exact volOk_sliceAt hc.T (hc.enums ▸ hτ) hv)) fun _ _ => ?_
   exact Succ.pure (valOkAt_sty hτ' _)
 
 theorem valOk_congr {es : Array EnumInfo} {ty ty' : QualType} {r : Option AExpr}

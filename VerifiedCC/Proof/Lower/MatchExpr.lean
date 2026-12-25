@@ -264,7 +264,8 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
   -- Nodes with one operand.
   | load {fl e ty k n code a n₁ t al cf fe rp} : MLAt fl k n code a n₁ → styOf? X.P.enums X.T ty.ty fl = some t →
       C.alignOf X.T X.P.enums e.ty.ty = some al → e.ty.quals.volatile = false →
-      MRAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (readKind X.T X.P.enums e.ty))])
+      (convKind X e = .entry → ∃ s, a = .slot s) →
+      MRAt fl (.op (.conv .lvalue e cf fe rp) ty [k]) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (convKind X e))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | arrayDecay {fl e ty k n code a n₁ cf fe rp} : MLAt fl k n code a n₁ →
       MRAt fl (.op (.conv .arrayDecay e cf fe rp) ty [k]) n code (some ⟨.ptr, a⟩) n₁
@@ -685,7 +686,7 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
   | _, _, _, _, _, .val _ hr hn => ⟨hn, .nil, hr⟩
   | _, _, _, _, _, .trap => ⟨Nat.le_refl _, fun c hc i hi => by simp_all [stWrites], .none⟩
   | _, _, _, _, _, .valSet _ _ h₁ h₂ => ⟨by omega, .set h₁ h₂, .some (.temp h₂)⟩
-  | _, _, _, _, _, .load h _ _ _ | _, _, _, _, _, .vload h _ _ _ _ => by
+  | _, _, _, _, _, .load h _ _ _ _ | _, _, _, _, _, .vload h _ _ _ _ => by
     obtain ⟨h₁, h₂, h₃⟩ := MLAt.bounds h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
   | _, _, _, _, _, .arrayDecay h | _, _, _, _, _, .funDecay h | _, _, _, _, _, .addrOf h => by
