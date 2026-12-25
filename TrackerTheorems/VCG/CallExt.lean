@@ -10,8 +10,12 @@ import TrackerTheorems.Logic.Putchar
 
 A call `f(e₁, …, eₙ)` whose designator is a function block of the
 environment (`.function none sym`): every execution makes the call (its
-event `extCall`), waits in it, and goes on with whatever return the
-function's contract allows (its event `extRet`).
+event `extCall`) and waits in it. From the wait it may idle there for
+ever (`Step.envIdle`) or stop at an environment's violation of the
+contract (`Step.envBad`), both of which `Reach.wait` admits; the rules
+say what follows a successful return the function's contract allows
+(its event `extRet`, with admissible operations, a decodable result and
+the return's boundary check).
 
 * `reach_callsE` drives an expression whose ready calls make events, as
   `reach_calls` does one whose calls are silent.
@@ -77,14 +81,16 @@ step, no callback, no termination. -/
 def RetOnly (C : Contract) : Prop :=
   ∀ std log args hist V₀ V ev, C.allowed std log args hist V₀ V ev → ∃ r ops, ev = .extRet r ops
 
-/-- An allowed return's operations always take place
-(`Mem.EnvPlaceFail` never holds of them): the operations of `malloc`,
-`free`, `putchar` and `getchar` have no read. -/
+/-- An allowed return's operations exclude the `Mem.EnvPlaceFail`
+fallback (it never holds of them): the operations of `malloc`, `free`,
+`putchar` and `getchar` have no read. They may still fail `EnvOps`
+(an allocation over a live block, say), which is the environment's
+violation step. -/
 def RetPlaces (C : Contract) : Prop :=
   ∀ std log args hist V₀ V r ops, C.allowed std log args hist V₀ V (.extRet r ops) →
     ∀ (A : Nat → Prop) (m : Mem), ¬ m.EnvPlaceFail A ops
 
-/-- Operations with no read never fail to take place. -/
+/-- Operations with no read exclude the `Mem.EnvPlaceFail` fallback. -/
 theorem not_placeFail_of_noRead {A : Nat → Prop} {m : Mem} {ops : List EnvOp}
     (h : ∀ a v, EnvOp.read a v ∉ ops) : ¬ m.EnvPlaceFail A ops := by
   intro hf
@@ -105,9 +111,10 @@ section
 variable {L : Linked} {E : EnvSpec} {log : List Event}
 
 /-- **The steps of a state waiting in a call whose contract allows
-nothing but a return** (`RetOnly`) whose operations take place
-(`RetPlaces`): it idles, the environment breaks the contract, or it
-returns as the contract allows, the call's value in its hole. -/
+nothing but a return** (`RetOnly`) whose operations exclude the
+`EnvPlaceFail` fallback (`RetPlaces`): it idles, the environment breaks
+the contract, or it returns as the contract allows, the call's value in
+its hole. -/
 theorem step_extWait {C : Contract} {sym : String} {args : List AbiVal} {hist : List Event}
     {rt : QualType} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem}
     (hE : E.contract sym = C) (hro : RetOnly C) (hpl : RetPlaces C) (hod : a.outDest = none)
@@ -311,16 +318,19 @@ end
 /-- **A state waiting in a call of the environment's function `sym`**,
 whose arguments, result type and memory have `P`, the call's hole at a
 position its return fills (`PlugRet`, for every value, as `Step.extRet`
-fills it), and the call the last event of the trace. The same as the
-top level's `TrackerTheorems.Top.LibWait`, so a world's waiting states
-discharge it. -/
+fills it), and the call the last event of the trace. It is the shape of
+the top level's waiting states for a library call (the top-level
+`LibWait` of the heap world, not yet on this branch; `CallW` and
+`WaitAt` in `TrackerTheorems/Top/Outcome.lean` are the waits of a world
+whose symbols are installed), so a world's waiting states discharge
+it. -/
 def LibWait (sym : String) (P : List AbiVal → QualType → Mem → Prop) (c : State × List Event) : Prop :=
   (∃ args hist rt e fp c' k a stk m, c.1 = .wait (.pending sym args hist rt e c' k a :: stk) m ∧
     (∀ v, ∃ e', PlugRet e (.hole fp) (.val v fp.settleCall) e') ∧ P args rt m) ∧
   ∃ p args sp, c.2 = p ++ [.extCall sym args sp]
 
 /-- A call of `malloc`: one `size_t` argument, the result a pointer to
-an object type. -/
+an object type or to `void` (C17 7.22.3.4p1). -/
 abbrev MallocW := LibWait "malloc" fun args rt _ =>
   (∃ n, args = [.mk 64 n]) ∧ ∃ q, rt.ty.nonAtomic = .pointer q ∧ ∀ f, q.ty ≠ .function f
 
@@ -330,7 +340,8 @@ in the waiting memory. -/
 abbrev FreeW := LibWait "free" fun args rt m => ∃ x : BitVec 64, args = [.mk 64 x] ∧ rt.ty.nonAtomic = .void ∧
   (x = 0 ∨ ∃ b blk, m.blocks b = some blk ∧ blk.alive ∧ blk.owner = .envHeap ∧ blk.addr = some x.toNat)
 
-/-- Only the record of the calls and the views change: `m'` keeps every block of `m`. -/
+/-- `m'` has the same blocks as `m` (`m'.blocks = m.blocks`), whatever
+its other fields. -/
 theorem Kept.of_blocks {K : BlockId → Prop} {m m' : Mem} (h : m'.blocks = m.blocks) : Kept K m m' :=
   ⟨fun b blk' hb => .inr ⟨blk', by rw [← h]; exact hb, rfl, fun _ => rfl⟩, fun b blk hb => ⟨blk, by rw [h]; exact hb⟩⟩
 
@@ -347,9 +358,12 @@ abbrev callMem (_L : Linked) (a : Act) (m : Mem) (sym : String) (h : Nat) (fty :
 /-- **A call of the environment's function `sym`** whose contract `C`
 allows nothing but a return (`RetOnly`, `RetPlaces`): from the memory
 `m₀`, every execution makes the call (its event `extCall … abis sp`,
-`abis` the arguments' ABI values), waits in it (`W`, which `LibWait`
-states must meet), and goes on, in each return the contract allows,
-with the call's value in its hole. `I` holds at the waiting state as
+`abis` the arguments' ABI values) and waits in it (`W`, which `LibWait`
+states must meet). There it may idle or meet an environment's violation
+(`Reach.wait`); after each successful return the contract allows, it
+goes on with the call's value in its hole, as `h` says. `h` also gets
+the call's agreement with the definition (`ExtCallOK`) at the home `h`
+recorded. `I` holds at the waiting state as
 `hIw` gives it. -/
 theorem reach_extG {C : Contract} {m₀ : Mem} (hc : NotAsm c) (hE : E.contract sym = C) (hro : RetOnly C)
     (hpl : RetPlaces C) (hk : ExtOK L E a sym fty bg es vs m₀)
@@ -368,6 +382,7 @@ theorem reach_extG {C : Contract} {m₀ : Mem} (hc : NotAsm c) (hE : E.contract 
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
     (h : ∀ h abis sp r ops m₁ m₂ v fp, Reads fp →
       ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m₀ ((argTys es).zip vs) m₀ abis →
+      (∃ t knr, ExtCallOK L E m₀ a.unit sym fty (argTys es) vs h t knr) →
       C.allowed (L.profile a.unit).std (Event.eraseLog ((callMem L a m₀ sym h fty es vs).histView
           (log ++ [.extCall sym abis sp]))) abis [] (callMem L a m₀ sym h fty es vs).lastView
         (callMem L a m₀ sym h fty es vs).sharedView (.extRet r ops) →
@@ -427,7 +442,7 @@ theorem reach_extG {C : Contract} {m₀ : Mem} (hc : NotAsm c) (hE : E.contract 
     · exact absurd (by simp [openLTS]) hbad
     · obtain ⟨he, rfl⟩ := plugRet_hole hpr
       cases he
-      simpa using h hh abis sp r ops m₁ m₂ v _ hrd hta hal' hops hof hIw'
+      simpa using h hh abis sp r ops m₁ m₂ v _ hrd hta ⟨t, knr, hx⟩ hal' hops hof hIw'
 end
 
 end VerifiedCC.Logic.VCG

@@ -18,8 +18,10 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem LeanCFrontend LeanCFrontend.Ast
 
 namespace VerifiedCC.Logic.VCG
 
-/-- The block `Mem.EnvOps.alloc` creates in `m`: `n` bytes, alignment 1,
-undefined contents. -/
+/-- The intermediate block of `Mem.EnvOps.alloc` in `m`: `n` bytes,
+alignment 1, no address yet and unexposed, its bytes indeterminate
+(C17 7.22.3.4p2). `envAlloc` installs it with its address, exposed and
+shared. -/
 def envBlk (m : Mem) (n : Nat) : Block :=
   { size := n, align := 1, contents := fun _ => .undef, alive := true, addr := none,
     exposed := false, born := m.clock, died := none, kind := .object true, owner := .envHeap,

@@ -16,7 +16,9 @@ contracts (`VerifiedCCSpec/C/Libc.lean`, `VerifiedCCSpec/C/Libc/Alloc.lean`).
 
 * `reach_mallocG`: `malloc(n)`, `0 < n`, returns a fresh block of the
   environment's heap (`HeapBlk`): live, `n` bytes, at a nonzero address
-  that is a multiple of 16, apart from every live block's, and live in
+  that is a multiple of 16, its range of `n` bytes disjoint from the
+  range of every block whose lifetime overlaps (`ValidAddr`; so its
+  base differs from every other live block's of positive size), live in
   the trace (`Libc.mallocLive`, which `free` asks). Its value is a
   pointer to the block (`HeapPtr`): `.blk b 0 .whole`, or, when an
   exposed object ends exactly at the address, the ambiguous pointer
@@ -24,15 +26,19 @@ contracts (`VerifiedCCSpec/C/Libc.lean`, `VerifiedCCSpec/C/Libc/Alloc.lean`).
   the first access through it resolves to the block. `malloc(0)`
   returns the null pointer and changes no block (`MallocRet`).
 * `reach_freeG`: `free(p)`, for `p` null or a `HeapPtr` to the start of
-  a live `malloc` block (`HeapBlk`, live in the trace), returns, the
+  a live `malloc` block (`HeapLive`, live in the trace), returns, the
   block dead and every other block unchanged (`FreeRet`).
 * `reach_putcharG`, `reach_getcharG`: `putchar(c)` and `getchar()`
   return an `int` (`PutcharRes`, `GetcharRes`: the byte written or
   read, or `EOF`) and change no block (`extMem`).
 
-Each rule's continuation gets the memory after the call as an explicit
-function of the memory of the call (`mallocMem`, `mallocMem0`,
-`freeMem`, `freeMem0`, `extMem`), `MemOK` of it, and `Kept`.
+Each rule says what follows a successful return: a call may also
+wait for ever or meet an environment's violation of the contract
+(`Reach.wait`). Its continuation gets the memory after the call as an
+explicit function of the memory of the call (`mallocMem`, `mallocMem0`,
+`freeMem`, `freeMem0`, `extMem`), at the call's actual record and home
+(with its `ExtCallOK`, so that a later call of the same function agrees
+with it), `MemOK` of it, and `Kept`.
 
 Three premises on the memory of the call are explicit, not yet proved
 of every reachable state: `malloc`'s `FreshAmb` (the next ambiguity id
@@ -116,14 +122,27 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 open TrackerTheorems.Run
 
-/-- **The block `malloc` returned** (`EnvOps.alloc`): live, of `n` bytes,
-an object of the environment's heap at address `p`, exposed and shared
-with the environment, of no declared type (so that a contract sees it
-writable, `Block.viewKind`), its contents indeterminate. -/
-def HeapBlk (M : Mem) (b : BlockId) (n p : Nat) : Prop :=
+/-- **A live block of the environment's heap** (as `EnvOps.alloc` makes
+it): live, of `n` bytes, an object of the environment's heap at address
+`p`, exposed and shared with the environment, of no declared type (so
+that a contract sees it writable, `Block.viewKind`). Stores keep it
+(`HeapLive.update`); `free` asks it. -/
+def HeapLive (M : Mem) (b : BlockId) (n p : Nat) : Prop :=
   ∃ blk, M.blocks b = some blk ∧ blk.alive = true ∧ blk.size = n ∧ blk.kind = .object true ∧
     blk.owner = .envHeap ∧ blk.addr = some p ∧ blk.exposed = true ∧ blk.shared = true ∧
-    blk.ty = .unknown ∧ ∀ i, blk.contents i = .undef
+    blk.ty = .unknown
+
+/-- A store of new contents into a block keeps `HeapLive`. -/
+theorem HeapLive.update {M : Mem} {b : BlockId} {n p : Nat} (h : HeapLive M b n p) {blk : Block}
+    (hb : M.blocks b = some blk) (cs : Nat → AByte) : HeapLive (M.update b { blk with contents := cs }) b n p := by
+  obtain ⟨blk', hb', hal, hsz, hk, ho, ha, he, hsh, hty⟩ := h
+  rw [hb] at hb'; cases hb'
+  exact ⟨{ blk with contents := cs }, by simp [Mem.update], hal, hsz, hk, ho, ha, he, hsh, hty⟩
+
+/-- **The block `malloc` returned** (`EnvOps.alloc`): a live block of the
+environment's heap (`HeapLive`), its contents indeterminate. -/
+def HeapBlk (M : Mem) (b : BlockId) (n p : Nat) : Prop :=
+  HeapLive M b n p ∧ ∀ blk, M.blocks b = some blk → ∀ i, blk.contents i = .undef
 
 /-- **The memory after a call of `malloc` that allocates `n` bytes at
 `p`**, from the memory `M` of the call: the call recorded
@@ -140,12 +159,18 @@ def mallocMem0 (M : Mem) (h : Nat) (c : ExtCall) : Mem :=
 /-- **What `malloc(n)` returns**, from the memory `m₀` of the call: for
 `n = 0`, the null pointer and no block; otherwise a pointer `v` to
 (`HeapPtr`) the new block `m₀.next` (`HeapBlk`) at `p`, nonzero and a
-multiple of 16. The other blocks are `m₀`'s. -/
-def MallocRet (m₀ : Mem) (n p : BitVec 64) (v : Val) (M : Mem) : Prop :=
-  (n = 0 ∧ p = 0 ∧ v = .ptr (.addr 0) ∧ M.blocks = m₀.blocks ∧ ∃ h c, M = mallocMem0 m₀ h c) ∨
+multiple of 16. The other blocks are `m₀`'s. `M` is the memory after
+the call, of home `h` and record `c` (`mallocMem`, `mallocMem0`). -/
+def MallocRet (m₀ : Mem) (h : Nat) (c : ExtCall) (n p : BitVec 64) (v : Val) (M : Mem) : Prop :=
+  (n = 0 ∧ p = 0 ∧ v = .ptr (.addr 0) ∧ M.blocks = m₀.blocks ∧ M = mallocMem0 m₀ h c) ∨
   (n ≠ 0 ∧ p ≠ 0 ∧ p.toNat % 16 = 0 ∧ (∃ q, v = .ptr q ∧ HeapPtr M q m₀.next) ∧
     HeapBlk M m₀.next n.toNat p.toNat ∧ (∀ b, b ≠ m₀.next → M.blocks b = m₀.blocks b) ∧
-    ∃ h c, M = mallocMem m₀ h c n.toNat p.toNat)
+    M = mallocMem m₀ h c n.toNat p.toNat)
+
+/-- **The address `malloc(n)` may return** (`Libc.malloc`): 0 for
+`n = 0`, otherwise nonzero and a multiple of 16. -/
+def MallocAddr (n p : BitVec 64) : Prop :=
+  (n = 0 ∧ p = 0) ∨ (n ≠ 0 ∧ p ≠ 0 ∧ p.toNat % 16 = 0)
 
 /-- The events of a call of `malloc(n)` returning `p`. -/
 def mallocEvs (n p : BitVec 64) (sp : Nat) : List Event :=
@@ -174,10 +199,12 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {a : Act} {f : Ast.Expr} {es : Array Ast.Expr} {fty : FunType} {gen : Bool} {ty : QualType} {cat : ValueCat}
   {l : SrcPos} {bg : BlockId} {vs : List Val} {c : ExprCont} {kk : Cont} {stk : List Frame}
 
-/-- **`p = malloc(n)`, the call** (C17 7.22.3.4; `Libc.malloc`), in the
-open semantics: every execution makes the call and its return, and
-goes on with what it returns (`MallocRet`), the trace extended by
-the two events (`mallocEvs`). The invariant `I` is kept by the call's
+/-- **`malloc(n)`, the call** (C17 7.22.3.4; `Libc.malloc`), in the
+open semantics: every execution makes the call; after a successful
+return it goes on with what it returns (`MallocRet`), the trace
+extended by the two events (`mallocEvs`), the new block's bytes outside
+the environment's reserved area. `hIr` is asked only of addresses the
+contract may return (`MallocAddr`). The invariant `I` is kept by the call's
 change of memory (`Kept`, as the new block has an address apart from
 the protected blocks'), and by the two events (`hIc`, `hIr`).
 
@@ -196,10 +223,13 @@ theorem reach_mallocG {m₀ : Mem} {n : BitVec 64} {t : QualType} (hc : NotAsm c
     (hK : ∀ b, K b → b < m₀.next) (hKb : ∀ b blk, K b → m₀.blocks b = some blk → blk.alive = true ∧ 0 < blk.size)
     (hIK : IKeep I K) (hI : I (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log))
     (hIc : ∀ s sp, I (s, log) → I (s, log ++ [.extCall "malloc" [.mk 64 n] sp]))
-    (hIr : ∀ s sp p, I (s, log) → I (s, log ++ mallocEvs n p sp))
+    (hIr : ∀ s sp p, MallocAddr n p → I (s, log) → I (s, log ++ mallocEvs n p sp))
     (hW : ∀ c', MallocW c' → W c')
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
-    (h : ∀ sp p v M fp, Reads fp → MallocRet m₀ n p v M → MemOK M → Kept K m₀ M →
+    (h : ∀ sp hh p v M fp, Reads fp → (∃ t knr, ExtCallOK L E m₀ a.unit "malloc" fty (argTys es) vs hh t knr) →
+      MallocRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ n p v M →
+      (n ≠ 0 → ∀ i, i < n.toNat → ¬ E.area (log ++ [.extCall "malloc" [.mk 64 n] sp]) (p.toNat + i)) →
+      MemOK M → Kept K m₀ M →
       I (.expr (.val v fp) c kk a stk M, log ++ mallocEvs n p sp) →
       Reach (openLTS L E) I W Q (.expr (.val v fp) c kk a stk M, log ++ mallocEvs n p sp)) :
     Reach (openLTS L E) I W Q (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log) := by
@@ -211,7 +241,7 @@ theorem reach_mallocG {m₀ : Mem} {n : BitVec 64} {t : QualType} (hc : NotAsm c
   · intro hh abis sp fp hI' hta
     obtain rfl := hab abis hta
     exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
-  · intro hh abis sp r ops m₁ m₂ v fp hfp hta hal hops hof hIw
+  · intro hh abis sp r ops m₁ m₂ v fp hfp hta hx hal hops hof hIw
     obtain rfl := hab abis hta
     obtain ⟨n', hn', p, ops', he, hcase⟩ := hal
     simp only [List.cons.injEq, AbiVal.mk.injEq, and_true, true_and] at hn'
@@ -230,10 +260,10 @@ theorem reach_mallocG {m₀ : Mem} {n : BitVec 64} {t : QualType} (hc : NotAsm c
       obtain rfl := intToPtr_zero hok₁.minv hq
       have hbl : ((callMem L a m₀ "malloc" hh fty es vs).bumpAmb.popView).blocks = m₀.blocks := rfl
       have hKt : Kept K m₀ (callMem L a m₀ "malloc" hh fty es vs).bumpAmb.popView := Kept.of_blocks hbl
-      refine h sp 0 _ _ _ (reads_settleCall hfp) (.inl ⟨rfl, rfl, rfl, hbl, _, _, rfl⟩) (memOK_popView (memOK_bumpAmb hok₁)) hKt
-        (hIr _ sp 0 (hIK _ _ log m₀ _ rfl rfl hKt hI))
+      refine h sp hh 0 _ _ _ (reads_settleCall hfp) hx (.inl ⟨rfl, rfl, rfl, hbl, rfl⟩) (fun h0 => (h0 rfl).elim)
+        (memOK_popView (memOK_bumpAmb hok₁)) hKt (hIr _ sp 0 (.inl ⟨rfl, rfl⟩) (hIK _ _ log m₀ _ rfl rfl hKt hI))
     · have hops' := hops
-      obtain ⟨hpos, -, hva, rfl⟩ := envOps_alloc hops
+      obtain ⟨hpos, harea, hva, rfl⟩ := envOps_alloc hops
       have hq' := intToPtr_envAlloc hok₁.minv hz hpos hva rfl hq
       have hbl : ∀ b, ((envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView).blocks b =
           if b = m₀.next then some { envBlk (callMem L a m₀ "malloc" hh fty es vs) n.toNat with
@@ -269,9 +299,10 @@ theorem reach_mallocG {m₀ : Mem} {n : BitVec 64} {t : QualType} (hc : NotAsm c
         · exact .inr ⟨rfl, b₁, _, hne, rfl, hfa⟩
       have hHB : HeapBlk (envAlloc (callMem L a m₀ "malloc" hh fty es vs) n.toNat p.toNat).bumpAmb.popView m₀.next
           n.toNat p.toNat := by
-        refine ⟨_, by rw [hbl, ite_eq_left rfl], rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, fun _ => rfl⟩
-      exact h sp p _ _ _ (reads_settleCall hfp) (.inr ⟨hn0, hp0, hp16, ⟨q, rfl, hH⟩, hHB, hold, _, _, rfl⟩) hok₂ hKt
-        (hIr _ sp p (hIK _ _ log m₀ _ rfl rfl hKt hI))
+        refine ⟨⟨_, by rw [hbl, ite_eq_left rfl], rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, fun blk hb => ?_⟩
+        rw [hbl, ite_eq_left rfl] at hb; cases hb; exact fun _ => rfl
+      exact h sp hh p _ _ _ (reads_settleCall hfp) hx (.inr ⟨hn0, hp0, hp16, ⟨q, rfl, hH⟩, hHB, hold, rfl⟩)
+        (fun _ => harea) hok₂ hKt (hIr _ sp p (.inr ⟨hn0, hp0, hp16⟩) (hIK _ _ log m₀ _ rfl rfl hKt hI))
 end
 
 end VerifiedCC.Logic.VCG
@@ -287,12 +318,12 @@ and its view pushed, then popped at the return. -/
 def extMem (M : Mem) (sym : String) (h : Nat) (c : ExtCall) : Mem :=
   ((M.recordExt sym h c).pushView).popView
 
-/-- A call of `putchar`: one `int` argument, an `int` result (as the top
-level's `TrackerTheorems.Top.PutWx`). -/
+/-- A call of `putchar`: one `int` argument, an `int` result (the top
+level's waits for `putchar`, as for `LibWait`). -/
 abbrev PutWx := LibWait "putchar" fun args rt _ => (∃ cv, args = [.mk 32 cv]) ∧ rt.ty.nonAtomic = .int .int
 
-/-- A call of `getchar`: no argument, an `int` result (as the top
-level's `TrackerTheorems.Top.GetWx`). -/
+/-- A call of `getchar`: no argument, an `int` result (the top level's
+waits for `getchar`, as for `LibWait`). -/
 abbrev GetWx := LibWait "getchar" fun args rt _ => args = [] ∧ rt.ty.nonAtomic = .int .int
 
 /-- **What `putchar(c)` may return** (`Libc.putchar`): the byte written,
@@ -384,8 +415,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {l : SrcPos} {bg : BlockId} {vs : List Val} {c : ExprCont} {kk : Cont} {stk : List Frame}
 
 /-- **`putchar(cv)`, the call** (C17 7.21.7.8; `Libc.putchar`), in the
-open semantics: every execution makes the call and its return and goes
-on with the value returned (`PutcharRes`, as a signed `int`), the
+open semantics: every execution makes the call; after a successful
+return it goes on with the value returned (`PutcharRes`, as a signed
+`int`), the
 memory changed only by the record of the call (`extMem`), the trace
 extended by the two events. -/
 theorem reach_putcharG {m₀ : Mem} {cv : BitVec 32} (hc : NotAsm c)
@@ -399,7 +431,8 @@ theorem reach_putcharG {m₀ : Mem} {cv : BitVec 32} (hc : NotAsm c)
       I (s, log) → I (s, log ++ [.extCall "putchar" [.mk 32 cv] sp, .extRet (some (.mk 32 r)) ops]))
     (hW : ∀ c', PutWx c' → W c')
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
-    (h : ∀ sp r ops M fp, Reads fp → PutcharRes cv r ops → (∃ h c, M = extMem m₀ "putchar" h c) →
+    (h : ∀ sp hh r ops M fp, Reads fp → (∃ t knr, ExtCallOK L E m₀ a.unit "putchar" fty (argTys es) vs hh t knr) →
+      PutcharRes cv r ops → M = extMem m₀ "putchar" hh ⟨a.unit, fty, argTys es, vs⟩ →
       M.blocks = m₀.blocks → MemOK M → Kept K m₀ M →
       I (.expr (.val (.int r.toInt) fp) c kk a stk M, log ++ [.extCall "putchar" [.mk 32 cv] sp, .extRet (some (.mk 32 r)) ops]) →
       Reach (openLTS L E) I W Q (.expr (.val (.int r.toInt) fp) c kk a stk M,
@@ -413,7 +446,7 @@ theorem reach_putcharG {m₀ : Mem} {cv : BitVec 32} (hc : NotAsm c)
   · intro hh abis sp fp hI' hta
     obtain rfl := hab abis hta
     exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
-  · intro hh abis sp r ops m₁ m₂ v fp hfp hta hal hops hof hIw
+  · intro hh abis sp r ops m₁ m₂ v fp hfp hta hx hal hops hof hIw
     obtain rfl := hab abis hta
     obtain ⟨cv', hcv, r', ops', he, hres⟩ := hal
     simp only [List.cons.injEq, AbiVal.mk.injEq, and_true, true_and] at hcv
@@ -425,12 +458,13 @@ theorem reach_putcharG {m₀ : Mem} {cv : BitVec 32} (hc : NotAsm c)
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     have hKt : Kept K m₀ (callMem L a m₀ "putchar" hh fty es vs).popView := Kept.of_blocks rfl
-    exact h sp r' ops _ _ (reads_settleCall hfp) hres ⟨_, _, rfl⟩ rfl (memOK_popView (memOK_callMem hok)) hKt
+    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hres rfl rfl (memOK_popView (memOK_callMem hok)) hKt
       (hIr _ sp r' ops hres (hIK _ _ log m₀ _ rfl rfl hKt hI))
 
 /-- **`getchar()`, the call** (C17 7.21.7.6; `Libc.getcharFrom inp`),
-in the open semantics: every execution makes the call and its return
-and goes on with the next byte of the input after the `getchar` calls
+in the open semantics: every execution makes the call; after a
+successful return it goes on with the next byte of the input after the
+`getchar` calls
 of the trace that returned, or `EOF` at its end (`GetcharRes`), the
 memory changed only by the record of the call (`extMem`). -/
 theorem reach_getcharG {m₀ : Mem} {inp : List (BitVec 8)} (hc : NotAsm c)
@@ -443,8 +477,9 @@ theorem reach_getcharG {m₀ : Mem} {inp : List (BitVec 8)} (hc : NotAsm c)
       I (s, log) → I (s, log ++ [.extCall "getchar" [] sp, .extRet (some (.mk 32 r)) ops]))
     (hW : ∀ c', GetWx c' → W c')
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
-    (h : ∀ sp r ops M fp, Reads fp → GetcharRes inp (Libc.doneCalls "getchar" log) r ops →
-      (∃ h c, M = extMem m₀ "getchar" h c) → M.blocks = m₀.blocks → MemOK M → Kept K m₀ M →
+    (h : ∀ sp hh r ops M fp, Reads fp → (∃ t knr, ExtCallOK L E m₀ a.unit "getchar" fty (argTys es) vs hh t knr) →
+      GetcharRes inp (Libc.doneCalls "getchar" log) r ops →
+      M = extMem m₀ "getchar" hh ⟨a.unit, fty, argTys es, vs⟩ → M.blocks = m₀.blocks → MemOK M → Kept K m₀ M →
       I (.expr (.val (.int r.toInt) fp) c kk a stk M, log ++ [.extCall "getchar" [] sp, .extRet (some (.mk 32 r)) ops]) →
       Reach (openLTS L E) I W Q (.expr (.val (.int r.toInt) fp) c kk a stk M,
         log ++ [.extCall "getchar" [] sp, .extRet (some (.mk 32 r)) ops])) :
@@ -457,7 +492,7 @@ theorem reach_getcharG {m₀ : Mem} {inp : List (BitVec 8)} (hc : NotAsm c)
   · intro hh abis sp fp hI' hta
     obtain rfl := hab abis hta
     exact hIc _ sp (hIK _ _ log m₀ _ rfl rfl (Kept.of_blocks rfl) hI')
-  · intro hh abis sp r ops m₁ m₂ v fp hfp hta hal hops hof hIw
+  · intro hh abis sp r ops m₁ m₂ v fp hfp hta hx hal hops hof hIw
     obtain rfl := hab abis hta
     obtain ⟨-, he⟩ := hal
     rw [doneCalls_view, doneCalls_call] at he
@@ -472,7 +507,7 @@ theorem reach_getcharG {m₀ : Mem} {inp : List (BitVec 8)} (hc : NotAsm c)
     rw [hrt] at hof
     obtain ⟨rfl, rfl⟩ := ofAbiRet_int hsg hof
     have hKt : Kept K m₀ (callMem L a m₀ "getchar" hh fty es vs).popView := Kept.of_blocks rfl
-    exact h sp r' ops _ _ (reads_settleCall hfp) hres ⟨_, _, rfl⟩ rfl (memOK_popView (memOK_callMem hok)) hKt
+    exact h sp hh r' ops _ _ (reads_settleCall hfp) hx hres rfl rfl (memOK_popView (memOK_callMem hok)) hKt
       (hIr _ sp r' ops hres (hIK _ _ log m₀ _ rfl rfl hKt hI))
 end
 
@@ -567,7 +602,9 @@ theorem withAddrs_none (m : Mem) : m.withAddrs (fun _ => none) = m := by
   cases (‹BlockId → Option Block› b) <;> simp
 
 /-- **No live block of the environment's heap is empty** (as
-`EnvOps.alloc` asks `0 < n`): so two of them are never at one address. -/
+`EnvOps.alloc` asks `0 < n`): with the consistent placement of a
+`MemOK` memory (`MInv.consistent`), two of them are then never at one
+address. -/
 def HeapNonEmpty (M : Mem) : Prop :=
   ∀ b blk, M.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → 0 < blk.size
 
@@ -575,11 +612,11 @@ def HeapNonEmpty (M : Mem) : Prop :=
 of a live `malloc` block. -/
 theorem free_pre {std : Std} {m : Mem} {log : List Event} {q : Ptr} {x : BitVec 64} {b : BlockId}
     {V : SharedView}
-    (hq : (q = .addr 0 ∧ x = 0) ∨ ∃ n, HeapPtr m q b ∧ HeapBlk m b n x.toNat ∧
+    (hq : (q = .addr 0 ∧ x = 0) ∨ ∃ n, HeapPtr m q b ∧ HeapLive m b n x.toNat ∧
       Libc.mallocLive log x.toNat = true) :
     Libc.free.pre std (Event.eraseLog (m.histView log)) [.ptr (m.ptrView q)] V := by
   refine ⟨_, rfl, ?_⟩
-  rcases hq with ⟨rfl, -⟩ | ⟨n, hH, ⟨blk, hb, hal, -, hk, ho, ha, -, hsh, hty', -⟩, hml⟩
+  rcases hq with ⟨rfl, -⟩ | ⟨n, hH, ⟨blk, hb, hal, -, hk, ho, ha, -, hsh, hty'⟩, hml⟩
   · left; rfl
   · right
     have hsb : m.shBlock? b = some ⟨x.toNat, blk.size, .object true .envHeap⟩ := by
@@ -653,11 +690,12 @@ def freeMem0 (M : Mem) (h : Nat) (c : ExtCall) : Mem :=
 /-- **What `free(p)` leaves**, from the memory `m₀` of the call, for the
 argument's address `x`: for `x = 0`, every block as it was; otherwise the
 block `b` dead (its other fields, address and contents among them, as
-they were), every other block as it was. -/
-def FreeRet (m₀ : Mem) (x : BitVec 64) (b : BlockId) (M : Mem) : Prop :=
-  (x = 0 ∧ M.blocks = m₀.blocks ∧ ∃ h c, M = freeMem0 m₀ h c) ∨
+they were), every other block as it was. `M` is the memory after the
+call, of home `h` and record `c` (`freeMem`, `freeMem0`). -/
+def FreeRet (m₀ : Mem) (h : Nat) (c : ExtCall) (x : BitVec 64) (b : BlockId) (M : Mem) : Prop :=
+  (x = 0 ∧ M.blocks = m₀.blocks ∧ M = freeMem0 m₀ h c) ∨
   (x ≠ 0 ∧ ∃ blk, m₀.blocks b = some blk ∧ M.blocks b = some { blk with alive := false, died := some m₀.clock } ∧
-    (∀ b', b' ≠ b → M.blocks b' = m₀.blocks b') ∧ ∃ h c, M = freeMem m₀ h c b blk)
+    (∀ b', b' ≠ b → M.blocks b' = m₀.blocks b') ∧ M = freeMem m₀ h c b blk)
 
 /-- The events of a call of `free(p)`, `p` at address `x`. -/
 def freeEvs (x : BitVec 64) (sp : Nat) : List Event :=
@@ -681,8 +719,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-- **`free(p)`, the call** (C17 7.22.3.3; `Libc.free`), in the open
 semantics, for `p` null or to the start of a live `malloc` block `b`
-(`HeapPtr`, `HeapBlk`, live in the trace): every execution makes the
-call and its return, and goes on with `void`, the block dead
+(`HeapPtr`, `HeapLive`, live in the trace): every execution makes the
+call; after a successful return it goes on with `void`, the block dead
 (`FreeRet`), the trace extended by the two events (`freeEvs`). `I` is
 kept by the call's change of memory (`Kept`: no block's address or
 contents change) and by the two events (`hIc`, `hIr`).
@@ -696,7 +734,7 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
     (hrt : fty.ret.ty.nonAtomic = .void) (hvs : vs = [.ptr q])
     (hab : ∀ abis, ToAbiList L.target (L.comps a.unit) (L.enums a.unit) m₀ ((argTys es).zip vs) m₀ abis →
       abis = [.mk 64 x])
-    (hq : (q = .addr 0 ∧ x = 0) ∨ ∃ n, HeapPtr m₀ q b ∧ HeapBlk m₀ b n x.toNat ∧
+    (hq : (q = .addr 0 ∧ x = 0) ∨ ∃ n, HeapPtr m₀ q b ∧ HeapLive m₀ b n x.toNat ∧
       Libc.mallocLive log x.toNat = true)
     (hok : MemOK m₀) (hne : HeapNonEmpty m₀)
     (hIK : IKeep I K) (hI : I (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log))
@@ -704,7 +742,8 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
     (hIr : ∀ s sp, I (s, log) → I (s, log ++ freeEvs x sp))
     (hW : ∀ c', FreeW c' → W c')
     (hfs : FnG ⟨L, a⟩ m₀ bg f (.src f)) (hv : argVals ⟨L, a⟩ m₀ es.toList = some vs)
-    (h : ∀ sp M fp, Reads fp → FreeRet m₀ x b M → MemOK M → Kept K m₀ M →
+    (h : ∀ sp hh M fp, Reads fp → (∃ t knr, ExtCallOK L E m₀ a.unit "free" fty (argTys es) vs hh t knr) →
+      FreeRet m₀ hh ⟨a.unit, fty, argTys es, vs⟩ x b M → MemOK M → Kept K m₀ M →
       I (.expr (.val .void fp) c kk a stk M, log ++ freeEvs x sp) →
       Reach (openLTS L E) I W Q (.expr (.val .void fp) c kk a stk M, log ++ freeEvs x sp)) :
     Reach (openLTS L E) I W Q (.expr (.src (callGE f es fty gen ty cat l)) c kk a stk m₀, log) := by
@@ -737,7 +776,7 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
     rcases hq with ⟨-, rfl⟩ | ⟨n, -, ⟨blk, hb, hal, -, -, ho, ha, -⟩, -⟩
     · exact .inl rfl
     · exact .inr ⟨b, blk, hb, hal, ho, ha⟩
-  · intro hh abis sp r ops m₁ m₂ v fp hfp hta hal hops hof hIw
+  · intro hh abis sp r ops m₁ m₂ v fp hfp hta hx hal hops hof hIw
     obtain rfl := hab abis hta
     obtain ⟨x', hx', ops', he, hcase⟩ := hal
     simp only [List.cons.injEq, AbiVal.mk.injEq, and_true, true_and] at hx'
@@ -753,7 +792,7 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
       have hevs : log ++ [.extCall "free" [.mk 64 0] sp, .extRet none []] = log ++ freeEvs 0 sp := by
         simp [freeEvs]
       rw [hevs]
-      exact h sp _ _ (reads_settleCall hfp) (.inl ⟨rfl, hbl, _, _, rfl⟩) (memOK_popView hok₁) hKt
+      exact h sp hh _ _ (reads_settleCall hfp) hx (.inl ⟨rfl, hbl, rfl⟩) (memOK_popView hok₁) hKt
         (hIr _ sp (hIK _ _ log m₀ _ rfl rfl hKt hI))
     · rcases hq with ⟨-, rfl⟩ | ⟨n, -, ⟨blk, hb, hal, -, -, ho, ha, -⟩, -⟩
       · exact absurd rfl hx0
@@ -788,7 +827,7 @@ theorem reach_freeG {m₀ : Mem} {x : BitVec 64} {q : Ptr} {b : BlockId} (hc : N
         · by_cases e : b'' = b
           · subst e; exact ⟨_, hfb⟩
           · exact ⟨blk'', by rw [hold _ e]; exact hb''⟩
-      exact h sp _ _ (reads_settleCall hfp) (.inr ⟨hx0, blk, hb, hfb, hold, _, _, rfl⟩)
+      exact h sp hh _ _ (reads_settleCall hfp) hx (.inr ⟨hx0, blk, hb, hfb, hold, rfl⟩)
         (memOK_popView (hok₁.free hb hal)) hKt (hIr _ sp (hIK _ _ log m₀ _ rfl rfl hKt hI))
 end
 
