@@ -26,7 +26,9 @@ with no escape), and M3-c-2b-ii-3 (`promote` meets the pass contract,
 `Pass.Correct`), and M3-c-3a (`promote` keeps x86-64's checks after the
 middle end, `X64Keeps`), and M3-c-3b (`promote` the schedule's first
 pass, at every level but `-O0`, with its searches by well-founded
-recursion; its measurement goes in docs/OPTIMISATIONS.md's M3 row); the rest
+recursion; its measurement goes in docs/OPTIMISATIONS.md's M3 row), and
+M3-d-1 (the selection of parameter slots, which the pass does not use
+yet); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -2051,6 +2053,15 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   an indeterminate integer argument, the parameter falls back to option
   (b), a flow fact derived from `BindParams` and the value classes;
   option (c), an escape in the raw program's link, is not taken.
+  The parts: M3-d-1 (`Compile/Opt/PromoteSel.lean`'s `parOk`, `entrySt`
+  and the flag `pm` of `selOk`, `select` and `selection`, off in the
+  pass; `Proof/Opt/PromoteSel.lean`'s `cand_specP`, `proj_entrySt` and
+  `flow_specP`, with `cand_spec` and `flow_spec` their forms without
+  parameters, `cand_par_false`) is the selection: a parameter candidate
+  (`Cand.par`) starts live, set and determinate at the entry, so its loads
+  before any write are replaceable; M3-d-2 is the prologue's rewrite and
+  the proof of point 1 to 4 with the simulation; M3-d-3 keeps x86-64's
+  checks, turns `pm` on in the pass, and is measured.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses

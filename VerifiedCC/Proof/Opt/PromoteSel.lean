@@ -14,14 +14,20 @@ docs/design/OPT.md, section 3.3 (M3). A choice that passes `selOk`
 `c.slot`, bit `c.idx`) found in the candidates' table, which holds
 every listed candidate (`cand_mem`):
 
-* its declaration facts (`cand_spec`): `f.slotDecl c.slot = some c.decl`,
-  not dynamic, not a parameter's, `promotableType`, `accessTy`;
+* its declaration facts (`cand_specP`): `f.slotDecl c.slot = some c.decl`,
+  not dynamic, `promotableType`, `accessTy`, and not a parameter's
+  unless it is a parameter candidate (`c.par`, M3-d), which needs
+  parameters admitted and `parOk`; with parameters not admitted (the
+  pass until M3-d-3) no candidate is a parameter's (`cand_spec`,
+  `cand_par_false`);
 * the candidates' bits are distinct (`cand_idx_inj`);
 * every instruction either has no `Expr.slot c.slot` occurrence or is an
   access of it at `c.ty`, at a positive alignment dividing the
   declaration's, and no terminator has one (`occ_spec`);
-* the analysis's invariant, per candidate (`flow_spec`): the projection
-  of the start states on `c.idx` (`proj`) is `SState.zero` at the entry,
+* the analysis's invariant, per candidate (`flow_specP`): the projection
+  of the start states on `c.idx` (`proj`) at the entry is `entrySt`'s
+  (`proj_entrySt`: live, set and determinate for a parameter candidate,
+  `SState.zero` for any other; `flow_spec` without parameters),
   and each body's per-slot transfer (`step1`) from it ends in a state that
   gives each successor's;
 * the claims' justification (`claims_spec`, from `selOk_blocks` and
@@ -194,32 +200,60 @@ theorem idxOk_get : ∀ {n : Nat} {cs : List Cand}, idxOk n cs = true → ∀ (j
       simp only [List.getElem_cons_succ, this]; omega
 
 /-- The facts `selOk` checks of a choice's candidates' table. -/
-theorem selOk_cands {f : Func} {σ : Sel} (h : selOk f σ = true) :
-    idxOk 0 σ.cands = true ∧ ∀ c ∈ σ.cands, candOk (declTab f) (Std.HashSet.ofList f.dynIds) (Std.HashSet.ofList (f.params.map (·.1))) c = true := by
+theorem selOk_cands {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) :
+    idxOk 0 σ.cands = true ∧
+      ∀ c ∈ σ.cands, candOk pm f (declTab f) (Std.HashSet.ofList f.dynIds) (Std.HashSet.ofList (f.params.map (·.1))) c = true := by
   unfold selOk at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
   exact ⟨h.1.1.1.1.1, h.1.1.1.1.2⟩
 
-theorem selOk_tab {f : Func} {σ : Sel} (h : selOk f σ = true) : candsTabOk σ.cands = true ∧ claimsOk f σ.claims = true := by
+theorem selOk_tab {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) :
+    candsTabOk σ.cands = true ∧ claimsOk f σ.claims = true := by
   unfold selOk at h
   simp only [Bool.and_eq_true] at h
   exact ⟨h.1.1.1.2, h.1.1.2⟩
 
-/-- **A candidate's declaration facts.** -/
-theorem cand_spec {f : Func} {σ : Sel} (h : selOk f σ = true) {s : SlotId} {c : Cand}
+/-- **A candidate's declaration facts**, parameters admitted or not: a
+parameter's slot only as a parameter candidate (`c.par`), with parameters
+admitted and `parOk`. -/
+theorem cand_specP {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) {s : SlotId} {c : Cand}
     (hc : (candTab σ.cands)[s]? = some c) :
-    c.slot = s ∧ f.slotDecl s = some c.decl ∧ s ∉ f.dynIds ∧ s ∉ f.params.map (·.1) ∧
+    c.slot = s ∧ f.slotDecl s = some c.decl ∧ s ∉ f.dynIds ∧
+      (c.par = false → s ∉ f.params.map (·.1)) ∧ (c.par = true → pm = true ∧ parOk f c = true) ∧
       promotableType c.decl.type = true ∧ accessTy c.decl c.ty = true := by
   obtain ⟨hm, rfl⟩ := candTab_get hc
   have := (selOk_cands h).2 c hm
   simp only [candOk, Bool.and_eq_true, Bool.not_eq_true', Std.HashSet.contains_ofList, declTab_get] at this
   obtain ⟨⟨⟨⟨h1, h2⟩, h3⟩, h4⟩, h5⟩ := this
-  refine ⟨rfl, ?_, by simpa using h2, by simpa using h3, h4, h5⟩
-  revert h1
-  cases f.slotDecl c.slot <;> simp [Option.isEqSome]
+  refine ⟨rfl, ?_, by simpa using h2, fun hp => ?_, fun hp => ?_, h4, h5⟩
+  · revert h1
+    cases f.slotDecl c.slot <;> simp [Option.isEqSome]
+  · simp only [hp] at h3; simpa using h3
+  · simp only [hp, if_true, Bool.and_eq_true] at h3; exact h3
+
+/-- **A candidate's declaration facts**, parameters not admitted (the
+pass until M3-d-3): no candidate is a parameter's. -/
+theorem cand_spec {f : Func} {σ : Sel} (h : selOk f σ = true) {s : SlotId} {c : Cand}
+    (hc : (candTab σ.cands)[s]? = some c) :
+    c.slot = s ∧ f.slotDecl s = some c.decl ∧ s ∉ f.dynIds ∧ s ∉ f.params.map (·.1) ∧
+      promotableType c.decl.type = true ∧ accessTy c.decl c.ty = true := by
+  obtain ⟨h1, h2, h3, h4, h5, h6, h7⟩ := cand_specP h hc
+  refine ⟨h1, h2, h3, h4 ?_, h6, h7⟩
+  cases hp : c.par
+  · rfl
+  · exact absurd (h5 hp).1 (by simp)
+
+/-- **No candidate is a parameter's** with parameters not admitted. -/
+theorem cand_par_false {f : Func} {σ : Sel} (h : selOk f σ = true) {c : Cand} (hc : c ∈ σ.cands) :
+    c.par = false := by
+  have := (selOk_cands h).2 c hc
+  simp only [candOk, Bool.and_eq_true] at this
+  cases hp : c.par
+  · rfl
+  · simp [hp] at this
 
 /-- **The candidates' bits are distinct.** -/
-theorem cand_idx_inj {f : Func} {σ : Sel} (h : selOk f σ = true) {s s' : SlotId} {c c' : Cand}
+theorem cand_idx_inj {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) {s s' : SlotId} {c c' : Cand}
     (hc : (candTab σ.cands)[s]? = some c) (hc' : (candTab σ.cands)[s']? = some c') (he : c.idx = c'.idx) : s = s' := by
   obtain ⟨hm, rfl⟩ := candTab_get hc
   obtain ⟨hm', rfl⟩ := candTab_get hc'
@@ -231,7 +265,7 @@ theorem cand_idx_inj {f : Func} {σ : Sel} (h : selOk f σ = true) {s s' : SlotI
 
 /-- **Every listed candidate is its slot's table entry** (no slot is
 listed twice). -/
-theorem cand_mem {f : Func} {σ : Sel} (h : selOk f σ = true) {c : Cand} (hc : c ∈ σ.cands) :
+theorem cand_mem {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) {c : Cand} (hc : c ∈ σ.cands) :
     (candTab σ.cands)[c.slot]? = some c := by
   have ht := (selOk_tab h).1
   simp only [candsTabOk, List.all_eq_true, beq_iff_eq] at ht
@@ -246,7 +280,7 @@ theorem cand_mem {f : Func} {σ : Sel} (h : selOk f σ = true) {c : Cand} (hc : 
 
 /-- **The occurrences of every candidate** (`instOkC_spec`, `termOkC_spec`
 over every block). -/
-theorem occ_spec {f : Func} {σ : Sel} (h : selOk f σ = true) {s : SlotId} {c : Cand}
+theorem occ_spec {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) {s : SlotId} {c : Cand}
     (hc : (candTab σ.cands)[s]? = some c) :
     ∀ lb ∈ f.blocks, termCount s lb.2.term = 0 ∧ ∀ i ∈ lb.2.body,
       instCount s i = 0 ∨ ∃ ins al, i = .op ins ∧ access s ins = some (c.ty, al) ∧ al ≠ 0 ∧ c.decl.align % al = 0 := by
@@ -426,8 +460,8 @@ theorem imp_proj {a b : St} (h : a.imp b = true) (k : Nat) : (proj k a).imp (pro
       cases b.set.testBit k <;> cases a.det.testBit k <;> cases b.det.testBit k <;> simp)
 
 /-- The check's facts of the blocks. -/
-theorem selOk_blocks {f : Func} {σ : Sel} (h : selOk f σ = true) :
-    σ.st f.entry = .zero ∧ ∀ lb ∈ f.blocks, (∀ e ∈ lb.2.term.edges, edgeDetOk f.index σ.claims e = true) ∧
+theorem selOk_blocks {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) :
+    σ.st f.entry = entrySt σ.cands ∧ ∀ lb ∈ f.blocks, (∀ e ∈ lb.2.term.edges, edgeDetOk f.index σ.claims e = true) ∧
       ∃ o, bodyC (candTab σ.cands) σ.claims (σ.st lb.1) lb.2.body = some o ∧
         ∀ l' ∈ lb.2.term.edges.map (·.target), o.imp (σ.st l') = true := by
   unfold selOk at h
@@ -440,20 +474,85 @@ theorem selOk_blocks {f : Func} {σ : Sel} (h : selOk f σ = true) :
   · cases hm
   · next o ho => exact ⟨o, ho, fun l' hl => List.all_eq_true.mp hm l' hl⟩
 
-/-- **The analysis's invariant, of one candidate.** The start states'
-bits of `c` are zero at the entry, and each body's transfer of them
-gives each successor's. -/
+/-- The entry state's bits: candidate `k`'s are set exactly when a
+parameter candidate has bit `k`. -/
+theorem entrySt_testBit (cs : List Cand) (k : Nat) :
+    (entrySt cs).live.testBit k = cs.any (fun c => c.par && c.idx == k) ∧
+      (entrySt cs).set.testBit k = cs.any (fun c => c.par && c.idx == k) ∧
+      (entrySt cs).det.testBit k = cs.any (fun c => c.par && c.idx == k) := by
+  suffices ∀ (cs : List Cand) (st : St),
+      (cs.foldl (fun st c => if c.par then ⟨bitOn st.live c.idx, bitOn st.set c.idx, bitOn st.det c.idx⟩ else st)
+          st).live.testBit k = (st.live.testBit k || cs.any (fun c => c.par && c.idx == k)) ∧
+        (cs.foldl (fun st c => if c.par then ⟨bitOn st.live c.idx, bitOn st.set c.idx, bitOn st.det c.idx⟩ else st)
+          st).set.testBit k = (st.set.testBit k || cs.any (fun c => c.par && c.idx == k)) ∧
+        (cs.foldl (fun st c => if c.par then ⟨bitOn st.live c.idx, bitOn st.set c.idx, bitOn st.det c.idx⟩ else st)
+          st).det.testBit k = (st.det.testBit k || cs.any (fun c => c.par && c.idx == k)) by
+    have := this cs St.zero
+    simpa [entrySt, St.zero] using this
+  intro cs
+  induction cs with
+  | nil => intro st; simp
+  | cons c cs ih =>
+    intro st
+    rw [List.foldl_cons]
+    obtain ⟨h1, h2, h3⟩ := ih (if c.par then ⟨bitOn st.live c.idx, bitOn st.set c.idx, bitOn st.det c.idx⟩ else st)
+    refine ⟨?_, ?_, ?_⟩
+    · rw [h1]; cases hp : c.par <;> simp [hp, testBit_bitOn, Bool.or_assoc, Bool.or_left_comm, Nat.beq_eq_true_eq, beq_iff_eq, decide_eq_true_eq] <;> rfl
+    · rw [h2]; cases hp : c.par <;> simp [hp, testBit_bitOn, Bool.or_assoc, Bool.or_left_comm, Nat.beq_eq_true_eq, beq_iff_eq, decide_eq_true_eq] <;> rfl
+    · rw [h3]; cases hp : c.par <;> simp [hp, testBit_bitOn, Bool.or_assoc, Bool.or_left_comm, Nat.beq_eq_true_eq, beq_iff_eq, decide_eq_true_eq] <;> rfl
+
+/-- **The entry state of one candidate**: a parameter candidate's slot
+is live, set and determinate (the binding's value), any other
+candidate's has no instance. -/
+theorem proj_entrySt {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) {s : SlotId} {c : Cand}
+    (hc : (candTab σ.cands)[s]? = some c) :
+    proj c.idx (entrySt σ.cands) = if c.par then ⟨true, true, true⟩ else .zero := by
+  have hany : σ.cands.any (fun c' => c'.par && c'.idx == c.idx) = c.par := by
+    cases hp : c.par
+    · simp only [List.any_eq_false, Bool.and_eq_true, beq_iff_eq, not_and]
+      intro c' hc' hp' he
+      have := cand_idx_inj h (cand_mem h hc') hc he
+      obtain ⟨-, rfl⟩ := candTab_get hc
+      have hc'' := cand_mem h hc'
+      rw [this] at hc''
+      rw [hc] at hc''
+      cases hc''
+      simp [hp] at hp'
+    · obtain ⟨hm, -⟩ := candTab_get hc
+      simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
+      exact ⟨c, hm, hp, rfl⟩
+  obtain ⟨h1, h2, h3⟩ := entrySt_testBit σ.cands c.idx
+  simp only [proj, h1, h2, h3, hany]
+  cases c.par <;> rfl
+
+/-- **The analysis's invariant, of one candidate**, parameters admitted
+or not. The start states' bits of `c` at the entry are those of
+`entrySt`: all three for a parameter candidate, none for any other; and
+each body's transfer of them gives each successor's. -/
+theorem flow_specP {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) {s : SlotId} {c : Cand}
+    (hc : (candTab σ.cands)[s]? = some c) :
+    proj c.idx (σ.st f.entry) = (if c.par then ⟨true, true, true⟩ else .zero) ∧
+      ∀ lb ∈ f.blocks, ∀ l' ∈ lb.2.term.edges.map (·.target),
+        (lb.2.body.foldl (step1 s (detE σ.claims)) (proj c.idx (σ.st lb.1))).imp (proj c.idx (σ.st l')) = true := by
+  have hI : Inj (candTab σ.cands) s c := ⟨hc, fun s' c' h' e => cand_idx_inj h h' hc e⟩
+  obtain ⟨he, hb⟩ := selOk_blocks h
+  refine ⟨by rw [he]; exact proj_entrySt h hc, fun lb hlb l' hl => ?_⟩
+  obtain ⟨-, o, ho, hs⟩ := hb lb hlb
+  rw [← proj_foldl hI, ← bodyC_eq ho]
+  exact imp_proj (hs l' hl) _
+
+/-- **The analysis's invariant, of one candidate**, parameters not
+admitted (the pass until M3-d-3). The start states' bits of `c` are zero
+at the entry, and each body's transfer of them gives each successor's. -/
 theorem flow_spec {f : Func} {σ : Sel} (h : selOk f σ = true) {s : SlotId} {c : Cand}
     (hc : (candTab σ.cands)[s]? = some c) :
     proj c.idx (σ.st f.entry) = .zero ∧
       ∀ lb ∈ f.blocks, ∀ l' ∈ lb.2.term.edges.map (·.target),
         (lb.2.body.foldl (step1 s (detE σ.claims)) (proj c.idx (σ.st lb.1))).imp (proj c.idx (σ.st l')) = true := by
-  have hI : Inj (candTab σ.cands) s c := ⟨hc, fun s' c' h' e => cand_idx_inj h h' hc e⟩
-  obtain ⟨he, hb⟩ := selOk_blocks h
-  refine ⟨by rw [he]; simp [proj, St.zero, SState.zero], fun lb hlb l' hl => ?_⟩
-  obtain ⟨-, o, ho, hs⟩ := hb lb hlb
-  rw [← proj_foldl hI, ← bodyC_eq ho]
-  exact imp_proj (hs l' hl) _
+  obtain ⟨h1, h2⟩ := flow_specP h hc
+  refine ⟨?_, h2⟩
+  rw [h1, cand_par_false h (candTab_get hc).1]
+  rfl
 
 /-- **The claims' justification**, in each block: each instruction's in
 the state the check reaches before it, each edge's of its target's
@@ -468,7 +567,7 @@ dominate the read, the temporary being non-floating; the entry
 parameter is never claimed), and the values of the source's other
 definitions are its own. So a cycle of claims (a loop header's parameter
 `x`, fed by `y := x` on the back edge, as in `copyLoop`) only carries values an earlier step established. -/
-theorem claims_spec {f : Func} {σ : Sel} (h : selOk f σ = true) :
+theorem claims_spec {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) :
     ∀ lb ∈ f.blocks, (∀ e ∈ lb.2.term.edges, edgeDetOk f.index σ.claims e = true) ∧
       ∀ pre i post, lb.2.body = pre ++ i :: post →
         defOk (candTab σ.cands) σ.claims (pre.foldl (stepC (candTab σ.cands) σ.claims) (σ.st lb.1)) i = true := by
@@ -530,7 +629,7 @@ has a definition site in a block (a block parameter or an instruction's
 destination), and is not the temp entry parameter. With `Cfg.SsaIntF`,
 that site is its only one and dominates every reachable use, so a
 claimed temporary read at a reachable point has been assigned there. -/
-theorem claims_temps {f : Func} {σ : Sel} (h : selOk f σ = true) {x : ATemp} (hx : claimed σ.claims x = true) :
+theorem claims_temps {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) {x : ATemp} (hx : claimed σ.claims x = true) :
     x.1.isFlt = false ∧ (∃ lb ∈ f.blocks, x ∈ lb.2.params ∨ ∃ i ∈ lb.2.body, x ∈ i.defs) ∧ f.resParam ≠ some x := by
   have hc := (selOk_tab h).2
   simp only [claimsOk, List.all_eq_true] at hc
