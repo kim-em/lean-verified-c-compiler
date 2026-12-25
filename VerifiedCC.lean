@@ -144,6 +144,10 @@ import VerifiedCC.Compile.Opt.Slots
 import VerifiedCC.Compile.Opt.SlotsTests
 import VerifiedCC.Compile.Opt.Promote
 import VerifiedCC.Compile.Opt.PromoteTests
+import VerifiedCC.Compile.Opt.PromoteSel
+import VerifiedCC.Compile.Opt.PromoteSelTests
+import VerifiedCC.Compile.Opt.Promote
+import VerifiedCC.Compile.Opt.PromoteTests
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.Proof.Opt.ModelOnly
 import VerifiedCC.Proof.Opt.BSim
@@ -160,6 +164,8 @@ import VerifiedCC.Proof.Opt.Slots
 import VerifiedCC.Proof.Opt.SlotsDyn
 import VerifiedCC.Proof.Opt.DynOkKeep
 import VerifiedCC.Proof.Opt.SlotsSsa
+import VerifiedCC.Proof.Opt.PromoteCheck
+import VerifiedCC.Proof.Opt.PromoteSel
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.SlotsLinearise

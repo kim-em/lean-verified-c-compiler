@@ -13,7 +13,9 @@ PR 1c (#863: constant folding, M1, the first pass of the schedule; section
 3.3, *M1*) and M2 (#1024: SSA of the non-floating temporaries and the
 SSA value lemma, no code change; section 2.3), and B3, compare-and-branch
 (PR 2b-i, #1546, the selection case, and PR 2b-ii, the pass after constant
-folding; section 3.3, *B3*); the rest has not (section 8). It fixes
+folding; section 3.3, *B3*), and M3-b and M3-c-1 (slot promotion's
+checker and its selection, analyses that no pass runs yet; section 3.3,
+*M3*); the rest has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -1361,7 +1363,7 @@ pass owes (section 6).
 | 2b | B3 | Branch on a comparison's flags instead of a materialised truth value | proved, with a selection case | 9 % less time, after B2 | medium | none |
 | 3 | M2 | SSA of the non-floating temporaries, and the facts SSA gives (no code change) | proof prerequisite | none by itself; enables M3 and M5–M7 | medium | none |
 | 4 | B2 | Direct branches (`jmp`/`jcc` with 32-bit displacements) | emission, with a `TRUSTED` object-model change | 28 % less time | medium | none |
-| 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (proxy: volatile locals cost `gcc -O1` 1.59×) | high | open: enabled with threads only once write-backs are shown to cover every observation by another thread or its contracts |
+| 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (proxy: volatile locals cost `gcc -O1` 1.59×) | high | open: M3-c keeps every write, so memory is the source's; M3-e, which drops writes, is enabled with threads only once the remaining writes are shown to cover every observation by another thread or its contracts |
 | 6 | M4b, M4a | Remove dead pure instructions; substitute single-use pure temporaries | proved | small to medium after M3 | low, medium | none |
 | 7 | M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | validated | small before M3, medium after it | medium | none |
 | 8 | B4a–c | Strength reduction: multiplication by powers of two, division and remainder by constants | rule (B4c also an `Mx` operation whose emission is proved in `Emit.correct`) | B4a small; B4b, B4c large on division-heavy code, none elsewhere | low to medium | none |
@@ -1695,10 +1697,12 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   execution), and `SsaInt` preserved by every pass on inputs with `Pre`
   (`keepsSsa`), including passes that never consume it.
 * **M3**: writable slots only; parameter slots loaded once in a
-  predecessor-free prologue; effect-free promoted loads; write-backs at
-  calls and frees reproducing the source's bytes; the temporary related
-  to the stored value's round trip; any further startup fact, added to
-  `Opt.Start` and derived from `C.InitMem`; milestone 9's `asm` statements as write-back points.
+  predecessor-free prologue; effect-free promoted loads; every write kept
+  (M3-c), and the source's bytes at every observation (calls, frees,
+  milestone 9's `asm` statements) once writes are dropped (M3-e); the
+  temporary related to the stored value's round trip; the slot's
+  privacy; any further startup fact, added to `Opt.Start` and derived
+  from `C.InitMem`.
   SSA of the non-floating temporaries (`Cfg.SsaInt`) is rebuilt for the
   functions promotion rewrites only, by the helper M3-a supplies
   (`Compile.ssaSel`, `Opt.correct_sel`, `Opt.ssaInt_ssaSel`;
@@ -1722,22 +1726,53 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   is not `register`-like), while a `plain` load reads through `Mem.Load`
   and may give an indeterminate value (`.undef` or `mixed`); pointer
   bytes are interpreted against the memory at each load. So no promoted
-  load reads the `alloc`'s bytes. Left to M3-c, in its plan: the
-  writes' failures (every removed store's or initialisation's value is
-  encodable, `Mem.encode`: a `.void` from a `ret none` is not, or the
-  pass keeps the write's check); the loads' results and memory effects
-  (the stored value is determinate, or the pass keeps the affected
-  accesses: `Mem.encode` accepts `.undef`, and a later `char` load may
-  pick a determinate value where returning the temporary's `.undef`
-  goes `wrong`, or two loads observe one pick where a temporary may be
-  observed as two values; the choice is the coordinator's); write-back
-  only into a live instance; the operational lemma relating the analysis's
-  invariant to `Cfg.Step` and the activation's instances; the premises
-  that no startup memory holds a pointer to a block not yet allocated
-  (`Opt.Start`, from `C.InitMem`) and that one `free` names a slot once
-  (both filed as an issue); and one walk of the function collecting
-  every slot's facts, for the linear budget of section 5 (the access
-  scan, kind scan, solver and check are separate traversals per slot).
+  load reads the `alloc`'s bytes. Left to M3-c, as ruled: the writes'
+  failures are the source's, every write being kept; the loads' results
+  and memory effects are the source's where the selection replaces a
+  load (the stored value is determinate: `Mem.encode` accepts `.undef`,
+  and a later `char` load may pick a determinate value where the
+  temporary's `.undef` goes `wrong`), and every other load stays in
+  memory; the slot's privacy (no write to it but its own accesses); the
+  round trip of a determinate value through the slot's bytes; the
+  operational lemma relating the analysis's invariant to `Cfg.Step` and
+  the activation's instances; the premises that no startup memory holds
+  a pointer to a block not yet allocated (`Opt.Start`, from
+  `C.InitMem`; #1578(i)), a `free [s, s]` being kept as the source's
+  step; and one
+  walk of the function collecting every slot's facts, for the linear
+  budget of section 5 (M3-c-1's, below).
+  The order (the coordinator's ruling): M3-c keeps every store,
+  initialisation, `alloc` and `free` and promotes loads only (a write
+  to a promoted slot also sets its temporary; a replaced load becomes a
+  read of it; no write-backs), so memory stays the source's and the
+  writes' failures are the source's; M3-e drops the stores, reusing
+  M3-c's privacy and round-trip lemmas; dead private stores (M8) are
+  another route to the same gain. M3-c-1 (`Compile/Opt/PromoteSel.lean`,
+  with `Proof/Opt/PromoteSel.lean`'s `flow_spec` and `claims_spec`) is
+  the analysis, not yet run: each traversal handles every candidate at
+  once (a bit per slot in `live`, `set` and `det` masks, the candidates
+  from one walk of the occurrences; the flow transfer is one visit per
+  block per round for all candidates, the search iterating rounds and
+  the check walking each block once), and a load is replaced
+  only where its slot's last write on every path stored a value the
+  checker certifies determinate (`Determ`: an integer, pointer or
+  floating value). The certificate is a set of temporaries checked per
+  definition (an operator's result, a pointer instruction's, a load
+  that is replaced, a copy of a certified temporary) and per edge for
+  block parameters, of non-floating temporaries with a definition site
+  in a block, not the temp entry parameter, and is re-checked rather
+  than trusted. A circular claim is sound because M3-c-2 uses
+  `claims_spec` as a step-indexed invariant, every claimed temporary
+  assigned so far holding a determinate value; a certified read at a
+  reachable point is of an assigned temporary (its one definition site
+  dominates it, `Cfg.SsaIntF`), so a cycle only carries values an
+  earlier step established. A load
+  whose reaching value is not certified (a parameter's copy, a call's
+  result) stays a memory load, which is sound because memory is
+  exact. An `intToPtr` of an address no live, exposed object covers
+  (`Mem.Cand`) gives a pointer of no provenance, a determinate value
+  (`intToPtr_unexposed`; the model's mapping, C17 6.3.2.3p5).
+  Certifying more values (loads of other memory, calls) is #1591.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
