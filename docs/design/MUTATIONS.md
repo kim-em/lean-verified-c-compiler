@@ -9476,7 +9476,7 @@ The line rows of a compiled unit (`VerifiedCCSpec/Target/X64/LineRows.lean`)
 and the driver's check that the debug sections carry them
 (`Driver/DebugRead.lean`, docs/TRUST.md, *The line rows read back*).
 Six mutations change the model rows, their section or the lookup.
-Thirty-seven change the
+Thirty-eight change the
 decoder or the verdict: an opcode's arithmetic, the file entries and
 directory 0 GNU `as` writes, a refusal of what the producer never
 writes, a relocation check, or one of the comparisons and ownership
@@ -9529,3 +9529,4 @@ or tests/lean/DriverTests.lean. Registered and run on the PR.
 | `dr-scan-start` | Driver/DebugRead | lineRanges: the address register's initial 0 unknown in a linked file | DriverTests `linerows_copies` | not measured |
 | `dr-placements-distinct` | Driver/DebugRead | verdict: two placements of lean-cc code at one address accepted | DriverTests `linerows_copies` | not measured |
 | `dr-touch` | Driver/DebugRead | verdict: only a table starting at a placement touches the code | DriverTests `linerows_copies` | not measured |
+| `dr-root-reloc` | Driver/DebugRead | fieldAt: a relocatable object's root entry read with an unrelocated offset into another debug section (issue #1662) | DriverTests `root_relocs` | not measured |

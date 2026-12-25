@@ -448,7 +448,12 @@ the replay regenerates. Two things are read back from the debug
 sections and compared with the record (`Driver.DebugRead`, D1b3b-ii):
 the DWARF version, and whether the sections are present, which follows
 from the recorded level and whether the unit has code. The checked link
-reads them in its C inputs that carry source records. `--check-image`
+reads them in its C inputs that carry source records, not in its
+output, so in a relocatable input every offset a root entry gives into
+another debug section (the abbreviation offset, `DW_AT_stmt_list`, a
+`strp` or `line_strp` string) must be relocated, as GNU `as` writes it:
+the link would leave an unrelocated one as it is while moving its target
+section (issue #1662). `--check-image`
 reads them in the image, in its record-based mode, for the source units
 the link kept. Each compilation unit is matched to a C unit by its name
 and directory, which are read from its root entry. The two versions are

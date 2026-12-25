@@ -7285,6 +7285,43 @@ private def relR (rs : List (Nat × Rel)) : Relocs :=
   { symtab := ⟨(symEnt 0 0 0 ++ symEnt 3 1 0 ++ symEnt 0x12 1 100 ++ symEnt 3 2 0).toArray⟩,
     secs := #[secR "", secR ".text", secR ".debug_str"], rel := Std.HashMap.ofList rs }
 private def r64 (sym addend : Nat) : Rel := { type := 1, sym, addend }
+-- The root entries' offsets into other sections in a relocatable object
+-- (`rootEntry`, `fieldAt` with `obj`; issue #1662): a DWARF 5 unit
+-- (`unit_type`, then the abbreviation offset at 8) naming `a.c` (`strp`
+-- at 13), its line program (`sec_offset` at 17) and `/w` (`line_strp` at
+-- 21), and a DWARF 4 one (the abbreviation offset at 6, then `strp`,
+-- `sec_offset` and `strp` at 12, 16 and 20), each relocated against its
+-- section's symbol (1 to 4). Relocated, they read; in an image (no `obj`)
+-- the fields' bytes are read; in a relocatable object each one left
+-- unrelocated is refused, as a link would not adjust it.
+private def rootRels : Relocs :=
+  { symtab := ⟨(symEnt 0 0 0 ++ symEnt 3 1 0 ++ symEnt 3 2 0 ++ symEnt 3 3 0 ++ symEnt 3 4 0).toArray⟩,
+    secs := #[secR "", secR ".debug_abbrev", secR ".debug_str", secR ".debug_line", secR ".debug_line_str"] }
+private def rel32 (sym : Nat) : Rel := { type := 10, sym, addend := 0 }
+private def cu5 : ByteArray := ⟨(le 21 4 ++ le 5 2 ++ [1, 8] ++ le 0 4 ++ [1] ++ le 0 4 ++ le 0 4 ++ le 0 4).toArray⟩
+private def cu4 : ByteArray := ⟨(le 20 4 ++ le 4 2 ++ le 0 4 ++ [8] ++ [1] ++ le 0 4 ++ le 0 4 ++ le 4 4).toArray⟩
+private def abv5 : ByteArray := ⟨#[1, 0x11, 0, 0x03, 0x0e, 0x10, 0x17, 0x1b, 0x1f, 0, 0, 0]⟩
+private def abv4 : ByteArray := ⟨#[1, 0x11, 0, 0x03, 0x0e, 0x10, 0x17, 0x1b, 0x0e, 0, 0, 0]⟩
+private def rels5 : List (Nat × Rel) := [(8, rel32 1), (13, rel32 2), (17, rel32 3), (21, rel32 4)]
+private def rels4 : List (Nat × Rel) := [(6, rel32 1), (12, rel32 2), (16, rel32 3), (20, { type := 10, sym := 2, addend := 4 })]
+private def root5 (rs : List (Nat × Rel)) (obj : Bool) :=
+  rootEntry cu5 abv5 ⟨(cstr "a.c").toArray⟩ ⟨(cstr "/w").toArray⟩ { rootRels with rel := Std.HashMap.ofList rs, obj } 0
+private def root4 (rs : List (Nat × Rel)) (obj : Bool) :=
+  rootEntry cu4 abv4 ⟨(cstr "a.c" ++ cstr "/w").toArray⟩ .empty { rootRels with rel := Std.HashMap.ofList rs, obj } 0
+private def rootOk (r : Except String (CU × Option Nat × Nat)) : Bool :=
+  match r with | .ok (c, st, _) => c.name == some "a.c" && c.compDir == some "/w" && st == some 0 | _ => false
+private def errRoot (r : Except String (CU × Option Nat × Nat)) (t : String) : Bool :=
+  match r with | .error e => (e.splitOn t).length > 1 | _ => false
+theorem root_relocs : True := by
+  run_tac expectEq (rootOk (root5 rels5 true) && rootOk (root5 [] false) && rootOk (root4 rels4 true) && rootOk (root4 [] false)) true
+  run_tac expectEq (errRoot (root5 (rels5.eraseIdx 0) true) "unrelocated offset into .debug_abbrev" &&
+    errRoot (root4 (rels4.eraseIdx 0) true) "unrelocated offset into .debug_abbrev") true
+  run_tac expectEq (errRoot (root5 (rels5.eraseIdx 1) true) "unrelocated offset into .debug_str" &&
+    errRoot (root4 (rels4.eraseIdx 3) true) "unrelocated offset into .debug_str") true
+  run_tac expectEq (errRoot (root5 (rels5.eraseIdx 2) true) "unrelocated offset into .debug_line in" &&
+    errRoot (root4 (rels4.eraseIdx 2) true) "unrelocated offset into .debug_line in") true
+  run_tac expectEq (errRoot (root5 (rels5.eraseIdx 3) true) "unrelocated offset into .debug_line_str") true
+  trivial
 -- A write that starts before the unit (at 4, the unit at 8) and reaches
 -- into it is refused; one that ends where the unit starts is not. The
 -- 64-bit program's `strp` paths (at 46, 60 and 70) relocated against
