@@ -19,14 +19,14 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # blocks run in file order.
 area_list=(
   "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image, common definitions (tests/commons)"
+  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
-  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py, tests/musl_run_guard_test.py"
-  "tracker: tests/tracker_test.py, tests/externals_test.py (external proofs: externals.toml, their records, the page's status, scripts/tracker/external-check.py on local fixture repositories)"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
+  "tracker: tests/tracker_test.py, tests/externals_test.py (external proofs: externals.toml, their records, the page's status, scripts/tracker/external-check.py on local fixture repositories)"
   "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
@@ -7956,7 +7956,7 @@ touch "$out/selector-canary"
 # Each case is its arguments separated by '|', then '=>' and the areas
 # selected, comma-separated.
 for good in "=>$(paste -sd, <<< "$all_areas")" "--only|driver=>driver" "--only=workflows=>workflows" \
-            "--only|driver,intake=>intake,driver" "--only|abi,difftest,abi=>difftest,abi"; do
+            "--only|intake,driver=>driver,intake" "--only|abi,difftest,abi=>difftest,abi"; do
   IFS='|' read -r -d '' -a good_args < <(printf '%s' "${good%%=>*}")
   [ -n "${good%%=>*}" ] || good_args=()
   got=$(VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --selftest-areas "${good_args[@]}" 2>&1 | paste -sd, -); r=$?
@@ -8263,23 +8263,25 @@ fi
 # stops a run that reaches one naming an unlisted area.
 IFS= read -r -d '' blocks_py <<'PY' || true
 import re, sys
-open_, bad, seen = None, [], set()
+open_, bad, seen, order = None, [], set(), []
 for n, l in enumerate(open(sys.argv[1]), 1):
     m = re.match(r"if area ([a-z-]+); then$", l)
     if m:
         if open_: bad.append(f"{n}: {m[1]} opens inside {open_}")
-        open_ = m[1]; seen.add(m[1])
+        open_ = m[1]
+        if m[1] not in seen: order.append(m[1])
+        seen.add(m[1])
     m = re.match(r"fi # ([a-z-]+)$", l)
     if m:
         if m[1] != open_: bad.append(f"{n}: fi # {m[1]} closes {open_}")
         open_ = None
 if open_: bad.append(f"{open_} is not closed")
-print(" ".join(sorted(seen)), "|", "; ".join(bad))
+print(" ".join(order), "|", "; ".join(bad))
 PY
 blocks=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
-want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
+want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | paste -sd' ' -) | "
 if [ "$blocks" = "$want_blocks" ]; then
-  pass "run.sh: every line that is exactly \`if area NAME; then\` (from column 0; a textual convention, not shell parsing) names a listed area and is closed by its own \`fi # NAME\` line, and every listed area has one"
+  pass "run.sh: every line that is exactly \`if area NAME; then\` (from column 0; a textual convention, not shell parsing) names a listed area and is closed by its own \`fi # NAME\` line, and every listed area has one, first appearing in area_list's order"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 
 # --- The completeness census (docs/COMPLETENESS.md) of emission's error
@@ -8903,17 +8905,9 @@ python3 -I -B "$root/tests/musl_run_guard_test.py" > "$out/musl-run-guard-test.l
 sub_harness "musl-run-guard unit tests" musl-run-guard-test "$out/musl-run-guard-test.log" "$mrgrc"
 fi # scripts
 
-if area tracker; then
-# --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
-VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
-sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
-# The external proofs (docs/design/EXTERNAL-PROOFS.md): the table, the
-# records, the page's status and the checker, on local fixture
-# repositories built with the pinned toolchain (no network).
-python3 -I "$root/tests/externals_test.py" > "$out/externals-test.log" 2>&1; xrc=$?
-sub_harness "external proofs unit tests" externals "$out/externals-test.log" "$xrc"
-fi # tracker
-
+# The theorems area's fetch sets this to 1 where it passes; the tracker area
+# reads it (#1599). Set here so an inherited value is never read.
+thm_rec_ok=0
 if area theorems; then
 # --- The tracker's sample theorems (docs/TRACKER.md, Theorems), in order:
 # 1. theorem-ast.py --check: each program module is the unit lean-cc
@@ -8945,6 +8939,7 @@ if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate
 thm_cache=${BENCH_CACHE:-"$out/theorem-bench"}
 if BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
   pass "theorems: bench/fetch.sh provides the theorem rows' record nauty, verified against tests/MANIFEST"
+  thm_rec_ok=1  # the tracker block below reads this cache where selected (#1599)
 elif [ "${#gate[@]}" -gt 0 ]; then
   fail "theorems: bench/fetch.sh could not provide the theorem rows' record nauty verified (a missing prerequisite under the gate): $(tail -n 1 "$out/theorem-fetch.log")"
 else
@@ -9744,6 +9739,30 @@ PY
   rm -rf -- "$deep"
 else fail "theorems: no scratch directory for the deep unit's module"; fi
 fi # theorems
+
+if area tracker; then
+# --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
+# This block follows the theorems block (#1599). Where both areas are
+# selected and that area's bench/fetch.sh provided its fetched record
+# verified (thm_rec_ok), into
+# $thm_cache ($BENCH_CACHE, or tests/out/theorem-bench), tracker_test.py's
+# build of the theorem rows' drivers reads that cache, as
+# VCC_TRACKER_RECORD_CACHE; otherwise it reads $BENCH_CACHE or
+# .cache/bench, as before. Either way the check is made only where gcc is
+# on PATH and the cache has the record's directory, and it then verifies the
+# record again (bench/fetch.sh --verify-only) before building from it: a
+# record directory that does not verify is its FAIL. A handed-over cache
+# without the record's directory is tracker_test.py's FAIL.
+trk_rec=
+if [ "${thm_rec_ok:-0}" = 1 ]; then trk_rec=$thm_cache; fi
+VCC_TRACKER_RECORD_CACHE="$trk_rec" VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
+sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
+# The external proofs (docs/design/EXTERNAL-PROOFS.md): the table, the
+# records, the page's status and the checker, on local fixture
+# repositories built with the pinned toolchain (no network).
+python3 -I "$root/tests/externals_test.py" > "$out/externals-test.log" 2>&1; xrc=$?
+sub_harness "external proofs unit tests" externals "$out/externals-test.log" "$xrc"
+fi # tracker
 
 if area libc; then
 # --- The contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean,

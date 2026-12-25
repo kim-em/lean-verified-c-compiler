@@ -41,10 +41,10 @@ theorem step_backId (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {body 
   have hc := ctx_mix hK
   cases ht with
   | op h1 h2 hx => rw [hc] at hx; exact ⟨_, 0, .op h1 h2 hx, .runId hs⟩
-  | opUB h1 h2 hno hnf => rw [hc] at hno hnf; exact ⟨_, 0, .opUB h1 h2 hno hnf, .wrong⟩
+  | opUB h1 h2 hno hna => rw [hc] at hno hna; exact ⟨_, 0, .opUB h1 h2 hno hna, .wrong⟩
   | vaArgPlacedUB h1 h2 hno => rw [hc] at hno; exact ⟨_, 0, .vaArgPlacedUB h1 h2 hno, .wrong⟩
-  | exposeRefused hf => rw [hc] at hf; exact ⟨_, 0, .exposeRefused hf, .refused⟩
   | vol h1 h2 hx => rw [hc] at hx; exact ⟨_, 0, .vol h1 h2 hx, .runId (recordEv_rel hs _)⟩
+  | atomVol h1 h2 hx => rw [hc] at hx; exact ⟨_, 0, .atomVol h1 h2 hx, .runId (recordEv_rel hs _)⟩
   | volUB h1 hno => rw [hc] at hno; exact ⟨_, 0, .volUB h1 hno, .wrong⟩
   | call hcs =>
     obtain ⟨s', hcs', j, hj⟩ := callStep_backId hK hG hall hs hcs
@@ -100,10 +100,10 @@ theorem step_fwdId (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {body :
   have hc := (ctx_mix hK).symm
   cases h with
   | op h1 h2 hx => rw [hc] at hx; exact ⟨_, .op h1 h2 hx⟩
-  | opUB h1 h2 hno hnf => rw [hc] at hno hnf; exact ⟨_, .opUB h1 h2 hno hnf⟩
+  | opUB h1 h2 hno hna => rw [hc] at hno hna; exact ⟨_, .opUB h1 h2 hno hna⟩
   | vaArgPlacedUB h1 h2 hno => rw [hc] at hno; exact ⟨_, .vaArgPlacedUB h1 h2 hno⟩
-  | exposeRefused hf => rw [hc] at hf; exact ⟨_, .exposeRefused hf⟩
   | vol h1 h2 hx => rw [hc] at hx; exact ⟨_, .vol h1 h2 hx⟩
+  | atomVol h1 h2 hx => rw [hc] at hx; exact ⟨_, .atomVol h1 h2 hx⟩
   | volUB h1 hno => rw [hc] at hno; exact ⟨_, .volUB h1 hno⟩
   | call hcs => exact ⟨_, .call (callStep_fwdId hK hall hcs).choose_spec⟩
   | callUB hno =>

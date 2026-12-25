@@ -1153,7 +1153,7 @@ def entryReadsOf (fl : Bool) (src : String) : Option (Bool × Nat) :=
 addresses (`?` for an address that is not a literal slot): `load.k@s`
 and `vload.k@s` with their load kind `k`, `store@s`, `vstore@s`,
 `init@s`, the other memory instructions by name (`copy`, the atomic
-ones, `va_*`, `exposeFrags`, `call`), and the statements that call or
+ones, `va_*`, `call`), and the statements that call or
 allocate (`callMem`, `endFull`, `dynAlloc`, `dynFree`, `alloca`). -/
 def slotAccs : Lc.Stmt → List String
   | .instr (.load _ p _ k) => [s!"load.{kindName k}@{slotName p}"]
@@ -1169,7 +1169,6 @@ def slotAccs : Lc.Stmt → List String
   | .instr (.vaEnd ..) => ["va_end"]
   | .instr (.vaArg ..) => ["va_arg"]
   | .instr (.vaCopy ..) => ["va_copy"]
-  | .instr (.exposeFrags ..) => ["exposeFrags"]
   | .instr (.call ..) => ["call"]
   | .callMem .. => ["callMem"]
   | .endFull => ["endFull"]
@@ -1430,6 +1429,7 @@ theorem ldX_silent {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k : Lc.Cont)
   rintro ⟨ev, s', h⟩
   cases h with
   | vol hv => cases hv
+  | atomVol hv => cases hv
   | call hc => cases hc
 
 /-- **The second entry read is silent**, as `ldX_silent`. -/
@@ -1438,6 +1438,7 @@ theorem ldC_silent {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k : Lc.Cont)
   rintro ⟨ev, s', h⟩
   cases h with
   | vol hv => cases hv
+  | atomVol hv => cases hv
   | call hc => cases hc
 
 /-! #### C's entry of the same function, against the prologue (iii-2d-2d)
