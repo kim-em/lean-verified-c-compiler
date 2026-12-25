@@ -81,7 +81,11 @@ def xmmOfDwarf (n : Nat) : Option RegMm :=
       .mm14, .mm15][n - 17]?
   else none
 
-/-- The low `n` little-endian bytes of the bit vector `v`. -/
+/-- The low `n` little-endian bytes of the bit vector `v`. For `n`
+beyond `v`'s width in bytes, `extractLsb'` fills the missing high bytes
+with zeros; `SimpleLoc.read` never asks for those, since it refuses a
+register read wider than the register (8 bytes for a general-purpose
+one, 16 for an `xmm` one) before calling this. -/
 def lowBytes {w : Nat} (v : BitVec w) (n : Nat) : List (BitVec 8) :=
   (List.range n).map fun i => v.extractLsb' (8 * i) 8
 

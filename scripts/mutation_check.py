@@ -24488,7 +24488,7 @@ MUTATIONS += [
 ]
 
 # --- Milestone 11, D2a1: the DWARF location interpreter (docs/TRUST.md,
-# *Variable locations*) ---
+# *The interpreter of variable locations (milestone 11, D2a1)*) ---
 VARLOC = "VerifiedCCSpec/Target/X64/VarLoc.lean"
 VARLOC_TESTS = "VerifiedCC/Target/VarLocTests.lean"
 MUTATIONS += [

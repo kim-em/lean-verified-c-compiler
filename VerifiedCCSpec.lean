@@ -83,6 +83,7 @@ nothing from the compiler (`VerifiedCC`, `Main`, `Driver`), which
 stabilises (PLAN.md, *Components*).
 
 `Target/X64/VarLoc.lean`, the interpreter of DWARF variable locations,
-is a trusted definition that no statement uses yet: the claim that will
-use it is milestone 11's D2a2.
+is a trusted definition that none of the correctness or guarantee
+statements uses yet (only its tests do): the claim that will use it is
+milestone 11's D2a2.
 -/

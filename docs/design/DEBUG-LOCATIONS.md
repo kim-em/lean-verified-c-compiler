@@ -106,20 +106,48 @@ confirmed (O4).
   before an assignment, where the variable is still indeterminate. So
   D2a2's claim also asks the witness to be at the source position the
   debugger displays for the stop, read back from the line rows (D2e0).
-  The form of that position is Kim's ruling, ledger 230: (b3) the
-  statement, from the continuation alone, or (b2) the full expression,
+  The form of that position is Kim's ruling, ledger 230, still
+  pending: (b3) the statement's position, or (b2) the full expression's,
   which needs its position carried in the C semantics' expression
-  states. Either way, a lag remains among source states with the same
+  states. Under (b3) the position is not the continuation's alone: the
+  state carries the current statement (`State.stmt`), and a sequence
+  continuation the remaining ones, so it can name a next statement
+  while the current one still runs. Which state or origin information
+  gives the position in each covered case is part of that design, and
+  bare statements' positions also depend on D1b4 (HARDENING.md).
+  Either way, a lag remains among source states with the same
   displayed position, such as the iterations of an event-free loop at
   one point. D2a2 states that residual. A step counter in the position,
   which would remove it, was rejected: the machine carries no such
   count.
-- **Pointer bytes.** Byte `i` of a pointer's representation is claimed
-  as byte `i` of the address one placement of the stop's memory gives
-  the pointer, also when the pointee is dead (coordinator, P1.2 (a)): a
-  dangling pointer object's stored bytes are claimed, since C17 makes
-  the pointer's value indeterminate (6.2.4p2), not the bytes, and a
-  byte copied from it keeps its value (6.2.6.1p4). D2d needs the
+- **What "the same displayed position" means.** The debugger displays
+  a line row: a file, a line and a column. The emitter writes column 0
+  and one row per source line (`Backend/X64/Lines.lean`), so distinct
+  source points share a row: in `int x; x = 7; return x;` on one line
+  the assignment and the `return` have one row, though the variable's
+  value differs between them (C17 6.5.16.1p2, 6.8p4); a prefix map or
+  the placeholder row can merge positions of different files or lines
+  too. D2a2 will require only that the witness's position has the
+  stop's displayed row, so the residual lag covers every source state
+  whose position has that row, distinct statements on one line among
+  them; D2d must establish that the row at each covered stop's address
+  is the row of the position of the source state the bridge relates
+  the stop to. A claim that told such statements apart would need the
+  producer to write rows that differ for them (columns, say), a further
+  producer dependency that is not planned.
+- **Pointer bytes.** Every stored pointer fragment, `.frag p j` at any
+  offset of any object (byte 7 of `p` copied to byte 0 of an `unsigned
+  char`, say), is claimed as byte `j` of the address that one placement
+  of the stop's memory, the same for every byte of the stop, gives `p`,
+  also when `p`'s pointee is dead; a stored integer byte (`.int`) is
+  compared as it is, also in a pointer object. That dead pointees'
+  fragments are compared unconditionally is the coordinator's ruling
+  (P1.2 (a)) over the repository's model of representations, which keeps
+  a stored byte stable (docs/C-SEMANTICS.md), not a requirement of C17:
+  6.2.4p2 makes the pointer's value indeterminate when its pointee's
+  lifetime ends, and 6.2.6.1p4 and 7.24.2.1p2 let a byte be copied while
+  the pointee lives, but neither asks that a later character read of
+  the dangling pointer object recover its old bits. D2d needs the
   bridge's flat addresses to be such a placement. A stronger form,
   where the placement also puts each variable with a slot location at
   that slot's machine address, is a possible strengthening at D2d
@@ -621,7 +649,7 @@ that document's section 3 rule.
 | PR | Goal | Trust | Needs |
 |---|---|---|---|
 | D2a1 | the interpreter of the subset for the active frame (`Dwarf.VarLoc.read`) | TRUSTED (a new VerifiedCCSpec definition, docs/TRUST.md) | nothing |
-| D2e0 | the line rows read back: `.debug_line` decoded to a map from code addresses to file, line and column | TRUSTED (Driver, docs/TRUST.md) | D1b3b (landed) |
+| D2e0 | the line rows read back: `.debug_line` decoded to its sequences, and a lookup from a code address to the file, line and column of the row whose interval holds it (from its row's address to the next row's, the last one to the sequence's `end_sequence`), with object addresses relocated and linked ones as placed | TRUSTED (Driver, docs/TRUST.md) | D1b3b (landed) |
 | D2a2 | section 1's claim, with the witness tied to the stop's displayed source position (ledger 230) | TRUSTED (new VerifiedCCSpec definitions, docs/TRUST.md) | D2a1, D2e0, ledger 230 |
 | D2b1 | the variable table, the scope tree, visibility, the lifetime analysis, with their lowering and linearisation invariants | not trusted | nothing |
 | D2b2 | the tables through selection, allocation and destruction; the origin table; `DbgAt` | not trusted | D2b1 |

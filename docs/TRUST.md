@@ -470,8 +470,9 @@ model: the rows are unverified metadata.
 DWARF variable location denotes is trusted
 (`VerifiedCCSpec/Target/X64/VarLoc.lean`), in the subset
 docs/design/DEBUG-LOCATIONS.md section 1 claims (HARDENING.md Q11, ruled
-(a)). No statement uses it yet: the claim that does (D2a2) waits for
-ledger 230, and until then this is a definition only.
+(a)). None of the correctness or guarantee statements uses it yet
+(only its tests do): the claim that will (D2a2) waits for ledger 230,
+and until then this is a definition only.
 - **The subset.** `Dwarf.VarLoc` has three forms:
   - `DW_OP_reg0`…`15` and `DW_OP_regx 17`…`32`, under the System V
     AMD64 psABI's DWARF register numbers (`gprOfDwarf`: 0 to 15 are
