@@ -1770,6 +1770,32 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   (`Mem.Cand`) gives a pointer of no provenance, a determinate value
   (`intToPtr_unexposed`; the model's mapping, C17 6.3.2.3p5).
   Certifying more values (loads of other memory, calls) is #1591.
+  M3-c-2's first part (not yet in a schedule): the rewrite
+  (`Compile/Opt/PromoteRw.lean`: a write of a candidate whose value
+  `detE` certifies also sets its temporary, to the value converted to
+  the candidate's type, `roundExpr`, so an integer outside its type's
+  range is rounded as a load of the stored bytes reads it; a replaced
+  load reads the temporary; the output put back in SSA form by
+  `Ssa.func`, the selection helper's construction, whose premises the
+  rewrite keeps, `funcOk_rwFuncWith`, `params_rwFuncWith`; the extra
+  conversion's cost is measured in M3-c-3), the round trip
+  (`Proof/Opt/PromoteRound.lean`), and the privacy of every promoted
+  slot's instance in every reachable state
+  (`Proof/Opt/PromotePriv.lean`, `PromotePrivState.lean`'s
+  `owned_priv_start`), from two startup facts in `Opt.Start`, both
+  derived from `C.InitMem` (`Proof/Opt/StartMem.lean`): no startup
+  object's byte points to a block not yet allocated (`NoFuture`,
+  #1578(i)) and every function block has size 1 (`funSmall`). The
+  argument rests on the environment's rules reading only bytes of
+  objects below their size (`Mem.SharedAt`, the sharing closure's
+  words); the bytes past an object's end and a function block's are
+  read only by a contract's view (`Mem.envView`), a precondition. A
+  future `EnvSpec` rule that read past-end or function-block bytes and
+  acted on a pointer found there would break it. The invariant the
+  simulation keeps (`Proof/Opt/PromoteInv.lean`'s `Promote.Inv`: its
+  projections `slot_private`, `flow_sound`, `claims_hold`) is defined;
+  `flow_sound`'s and `claims_hold`'s preservation and the simulation
+  are the second part.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses

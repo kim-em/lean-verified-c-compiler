@@ -134,4 +134,28 @@ theorem noFuture_of_initMem {S : Linked} {m : Mem} (hm : InitMem S m) : NoFuture
           exact absurd he.2.1 hown
         · rw [hm.noOther b (Nat.le_of_not_lt hs3)] at hb; cases hb
 
+/-- **A startup memory's function blocks have size 1** (`C.InitBlock.fnUnit`,
+`fnEnv`); every other block is an object. -/
+theorem funSmall_of_initMem {S : Linked} {m : Mem} (hm : InitMem S m) :
+    ∀ b blk, m.blocks b = some blk → blk.isObject = false → blk.size ≤ 1 := by
+  intro b blk hb hobj
+  by_cases hs : b < S.syms.length
+  · obtain ⟨blk', hb', hib, -⟩ := hm.blocks b S.syms[b] (List.getElem?_eq_getElem hs)
+    rw [hb] at hb'; cases hb'
+    cases hib with
+    | fnUnit _ _ _ hsz => exact Nat.le_of_eq hsz
+    | fnEnv _ _ _ _ hsz => exact Nat.le_of_eq hsz
+    | objUnit _ _ _ _ _ hk => simp [Block.isObject, hk] at hobj
+    | objEnv _ _ _ _ _ hk => simp [Block.isObject, hk] at hobj
+  · by_cases hs2 : b < S.syms.length + S.strs.length
+    · have hj : b - S.syms.length < S.strs.length := Nat.sub_lt_left_of_lt_add (Nat.le_of_not_lt hs) hs2
+      obtain ⟨blk', hb', hsb, -⟩ := hm.strs _ _ (List.getElem?_eq_getElem hj)
+      rw [Nat.add_sub_cancel' (Nat.le_of_not_lt hs), hb] at hb'; cases hb'
+      simp [Block.isObject, hsb.kind] at hobj
+    · by_cases hs3 : b < m.next
+      · obtain ⟨blk', hb', he⟩ := hm.envStatic b (Nat.le_of_not_lt hs2) hs3
+        rw [hb] at hb'; cases hb'
+        rw [he.1] at hobj; cases hobj
+      · rw [hm.noOther b (Nat.le_of_not_lt hs3)] at hb; cases hb
+
 end VerifiedCC.Proof.Opt

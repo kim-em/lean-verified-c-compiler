@@ -631,15 +631,16 @@ def InitRel (gs : List Cfg.Unit) (FL : Bridge.FlatLayout) (m₀ : C.Mem) (f₀ :
 /-- **The passes' startup facts** (`Opt.Start`, docs/design/OPT.md,
 section 2.1) of the middle end's units, from the bridge's initial
 relation on the units after the passes (each symbol's block, and each
-function block's kind) and `C.InitMem`'s `noOther` and `NoFuture`
-(`Proof.Opt.noFuture_of_initMem`). `Opt.Start` reads only
+function block's kind) and `C.InitMem`'s `noOther`, `NoFuture`
+(`Proof.Opt.noFuture_of_initMem`) and function blocks' size
+(`Proof.Opt.funSmall_of_initMem`). `Opt.Start` reads only
 the headers, which the passes keep (`heads_middles`). -/
 theorem start_of_initRel {os : List Opts} {lcs : List Lc.Unit} {FL : Bridge.FlatLayout} {m : C.Mem}
     {f₀ : X64.Mx.FMem} (hrel : InitRel (middles os lcs) FL m f₀) (hno : ∀ b, m.next ≤ b → m.blocks b = none)
-    (hfut : Proof.Opt.NoFuture m) :
+    (hfut : Proof.Opt.NoFuture m) (hsm : ∀ b blk, m.blocks b = some blk → blk.isObject = false → blk.size ≤ 1) :
     Proof.Opt.Start (lcs.map middle) m := by
   obtain ⟨ta, hta⟩ := hrel
-  refine ⟨fun s b hs => ?_, hno, fun b blk uo x hb hk => ?_, hfut⟩
+  refine ⟨fun s b hs => ?_, hno, fun b blk uo x hb hk => ?_, hfut, hsm⟩
   · rw [← heads_middles os lcs, Proof.Opt.genvOf_heads] at hs
     have h1 := (hta.sym s b hs).1
     refine ⟨h1, Nat.lt_of_not_le fun hle => ?_⟩
@@ -1028,6 +1029,7 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     -- each unit at its own level.
     have hst : Proof.Opt.Start ((passInputs (units.map (·.1)) lcs).map (·.2)) (pin units (srcAt .x86_64_linux units foreign) L m₀) := by
       rw [passInputs_snd]; exact start_of_initRel hrel (fun b hb => hm₀.noOther b hb) (fun b blk i p k b' => Proof.Opt.noFuture_of_initMem hm₀ b blk i p k b')
+        (fun b blk hb ho => Proof.Opt.funSmall_of_initMem hm₀ b blk hb ho)
     have hrun := (Proof.Opt.run_refines (passInputs (units.map (·.1)) lcs) E (pin units (srcAt .x86_64_linux units foreign) L m₀)
       (pre_passInputs hp) (ssaInt_passInputs hp) hst).2.1
     rw [passInputs_snd] at hrun

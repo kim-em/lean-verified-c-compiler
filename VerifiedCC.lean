@@ -147,6 +147,7 @@ import VerifiedCC.Compile.Opt.PromoteTests
 import VerifiedCC.Compile.Opt.PromoteSel
 import VerifiedCC.Compile.Opt.PromoteRw
 import VerifiedCC.Compile.Opt.PromoteSelTests
+import VerifiedCC.Compile.Opt.PromoteRwTests
 import VerifiedCC.Compile.Opt.Promote
 import VerifiedCC.Compile.Opt.PromoteTests
 import VerifiedCC.Proof.Opt.Refines
@@ -171,6 +172,8 @@ import VerifiedCC.Proof.Opt.PromoteSel
 import VerifiedCC.Proof.Opt.PromoteRound
 import VerifiedCC.Proof.Opt.PromoteRw
 import VerifiedCC.Proof.Opt.PromotePriv
+import VerifiedCC.Proof.Opt.PromotePrivState
+import VerifiedCC.Proof.Opt.PromoteInv
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.SlotsLinearise

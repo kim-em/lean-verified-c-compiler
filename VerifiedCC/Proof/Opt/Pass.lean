@@ -190,7 +190,10 @@ table, below `m₀.next` (an entry, not a live block: `Mem.free` keeps it), no b
 symbol's block), and a function block's kind names its unit and
 function, or no unit for a foreign function (`Bridge.FunKindOK`), and
 no startup object's byte points to a block not yet allocated
-(`NoFuture`, from `C.InitMem`: `noFuture_of_initMem`). They
+(`NoFuture`, from `C.InitMem`: `noFuture_of_initMem`), and a function
+block has size at most 1 (`funSmall`, from `C.InitBlock`:
+`funSmall_of_initMem`; no word of 8 bytes in range is in one, so the
+sharing closure reads none of its bytes). They
 are stated of the units' headers (`unitHead`), which every pass
 keeps, so they hold of every pass's input (`Start.of_some`). -/
 structure Start (gs : List Cfg.Unit) (m₀ : C.Mem) : Prop where
@@ -199,6 +202,7 @@ structure Start (gs : List Cfg.Unit) (m₀ : C.Mem) : Prop where
   funs : ∀ b blk uo x, m₀.blocks b = some blk → blk.kind = .function uo x →
     ∃ s, Bridge.genvOf (gs.map unitHead) s = some b ∧ Bridge.FunKindOK (gs.map unitHead) s uo x
   noFuture : NoFuture m₀
+  funSmall : ∀ b blk, m₀.blocks b = some blk → blk.isObject = false → blk.size ≤ 1
 
 /-! ## The contract -/
 
@@ -249,7 +253,7 @@ theorem _root_.VerifiedCC.Compile.Opt.Pass.headers_some {P : Pass} (hP : P.Corre
 theorem Start.of_some {P : Pass} (hP : P.Correct) {gs gs' : List Cfg.Unit} {m₀ : C.Mem}
     (h : P.Some gs gs') (hs : Start gs m₀) : Start gs' m₀ := by
   have := Pass.headers_some hP h
-  exact ⟨by rw [this]; exact hs.sym, hs.noOther, by rw [this]; exact hs.funs, hs.noFuture⟩
+  exact ⟨by rw [this]; exact hs.sym, hs.noOther, by rw [this]; exact hs.funs, hs.noFuture, hs.funSmall⟩
 
 /-- The units the passes `ps` give for a unit at options `o`: those of
 `o`'s level, in order. -/
@@ -342,7 +346,7 @@ theorem runOn_refines (ps : List Pass) (hps : ∀ P ∈ ps, P.Correct) (us : Lis
           exact Pass.headers_some (hrs Q (by simp)) (some_runOn rs Q us fun p hp =>
             runOn_ssaInt rs (fun R hR => hrs R (by simp [hR])) p.1 (hpre p hp) (hssa p hp))
       have := hh qs fun Q hQ => hps Q (by simp [hQ])
-      exact ⟨by rw [this]; exact hst.sym, hst.noOther, by rw [this]; exact hst.funs, hst.noFuture⟩
+      exact ⟨by rw [this]; exact hst.sym, hst.noOther, by rw [this]; exact hst.funs, hst.noFuture, hst.funSmall⟩
     have hc := hP.correct _ _ E m₀ hpreIn hstIn hsome
     refine ⟨?_, hc.refines.trans hr, fun hn => hc.trans (ho hn) hn⟩
     intro p hp
