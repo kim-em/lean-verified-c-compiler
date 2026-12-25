@@ -172,6 +172,8 @@ import VerifiedCC.Proof.Opt.PromoteRw
 import VerifiedCC.Proof.Opt.PromotePriv
 import VerifiedCC.Proof.Opt.PromotePrivState
 import VerifiedCC.Proof.Opt.PromoteInv
+import VerifiedCC.Proof.Opt.PromoteInvStep
+import VerifiedCC.Proof.Opt.PromoteOwned
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle

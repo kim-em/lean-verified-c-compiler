@@ -605,22 +605,23 @@ theorem step_next {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs :
   | _ => exact .inl id
 
 /-- Every activation after a step is one before it, its function and
-slots unchanged. -/
+unit and slots unchanged. -/
 def SameActs (s s' : Cfg.State) : Prop :=
-  ∀ a' ∈ actsOf s', ∃ a ∈ actsOf s, a.fn = a'.fn ∧ a.slots = a'.slots
+  ∀ a' ∈ actsOf s', ∃ a ∈ actsOf s, a.fn = a'.fn ∧ a.slots = a'.slots ∧ a.unit = a'.unit
 
 theorem sameActs_run {a a₁ : Cfg.Act} {L L' : List Cfg.Act} {s s' : Cfg.State} (hs : actsOf s = a :: L)
-    (hs' : actsOf s' = a₁ :: L') (hfn : a.fn = a₁.fn) (hsl : a.slots = a₁.slots) (hL : ∀ x ∈ L', x ∈ L) :
+    (hs' : actsOf s' = a₁ :: L') (hfn : a.fn = a₁.fn) (hsl : a.slots = a₁.slots) (hu : a.unit = a₁.unit)
+    (hL : ∀ x ∈ L', x ∈ L) :
     SameActs s s' := by
   intro a' ha'
   rw [hs'] at ha'
   rw [hs]
   rcases List.mem_cons.mp ha' with rfl | h
-  · exact ⟨a, List.mem_cons_self, hfn, hsl⟩
-  · exact ⟨a', List.mem_cons_of_mem _ (hL _ h), rfl, rfl⟩
+  · exact ⟨a, List.mem_cons_self, hfn, hsl, hu⟩
+  · exact ⟨a', List.mem_cons_of_mem _ (hL _ h), rfl, rfl, rfl⟩
 
 theorem sameActs_sub {s s' : Cfg.State} (h : ∀ x ∈ actsOf s', x ∈ actsOf s) : SameActs s s' :=
-  fun a' ha' => ⟨a', h _ ha', rfl, rfl⟩
+  fun a' ha' => ⟨a', h _ ha', rfl, rfl, rfl⟩
 
 theorem acts_recordEv (stk : List Cfg.Frame) (ev : Event) : ∀ x ∈ (recordEv stk ev).map frameAct, x ∈ stk.map frameAct := by
   rw [frameAct_recordEv]; exact fun _ h => h
@@ -628,22 +629,24 @@ theorem acts_recordEv (stk : List Cfg.Frame) (ev : Event) : ∀ x ∈ (recordEv 
 theorem setDst_fn' (a : Cfg.Act) (dst : Option ATemp) (v : Val) : (a.setDst dst v).fn = a.fn := by cases dst <;> rfl
 theorem setDst_slots (a : Cfg.Act) (dst : Option ATemp) (v : Val) : (a.setDst dst v).slots = a.slots := by
   cases dst <;> rfl
+theorem setDst_unit (a : Cfg.Act) (dst : Option ATemp) (v : Val) : (a.setDst dst v).unit = a.unit := by
+  cases dst <;> rfl
 
 /-- Each slot instance after a step is one before it, of an activation
 of the same function, or fresh; a fresh candidate's instance is one an
 `alloc` makes. -/
 theorem slots_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : Cfg.Step instrSem gs E log s l s')
     {a' : Cfg.Act} (ha' : a' ∈ actsOf s') {sl : SlotId} {bb : BlockId} (hsl : a'.slots sl = some bb) :
-    (∃ a ∈ actsOf s, a.fn = a'.fn ∧ a.slots sl = some bb) ∨
+    (∃ a ∈ actsOf s, a.fn = a'.fn ∧ a.slots sl = some bb ∧ a.unit = a'.unit) ∨
       ((memOf s).next ≤ bb ∧ (sl ∈ candSlots a'.fn → ∃ ss body term a stk m, s = .run (.alloc ss :: body) term a stk m)) := by
-  have same : SameActs s s' → (∃ a ∈ actsOf s, a.fn = a'.fn ∧ a.slots sl = some bb) ∨
+  have same : SameActs s s' → (∃ a ∈ actsOf s, a.fn = a'.fn ∧ a.slots sl = some bb ∧ a.unit = a'.unit) ∨
       ((memOf s).next ≤ bb ∧ (sl ∈ candSlots a'.fn → ∃ ss body term a stk m, s = .run (.alloc ss :: body) term a stk m)) :=
     fun h => by
-      obtain ⟨a, ha, h1, h2⟩ := h a' ha'
-      exact Or.inl ⟨a, ha, h1, h2 ▸ hsl⟩
+      obtain ⟨a, ha, h1, h2, h3⟩ := h a' ha'
+      exact Or.inl ⟨a, ha, h1, h2 ▸ hsl, h3⟩
   cases hs with
-  | op => exact same (sameActs_run rfl rfl rfl rfl fun _ h => h)
-  | vol => exact same (sameActs_run rfl rfl rfl rfl (acts_recordEv _ _))
+  | op => exact same (sameActs_run rfl rfl rfl rfl rfl fun _ h => h)
+  | vol => exact same (sameActs_run rfl rfl rfl rfl rfl (acts_recordEv _ _))
   | call hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ hbp _ _ =>
@@ -652,36 +655,37 @@ theorem slots_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs 
       · rcases (bindParams_slots hbp).2 sl bb hsl with h | ⟨h0, h1, -⟩
         · cases h
         · exact .inr ⟨h1, fun hc' => absurd h0 (candSlots_notParam hc')⟩
-      · exact .inl ⟨a', by simpa [actsOf, frameAct] using ha', rfl, hsl⟩
+      · exact .inl ⟨a', by simpa [actsOf, frameAct] using ha', rfl, hsl, rfl⟩
     | external => exact same (sameActs_sub fun _ h => h)
     | placeRefused => cases ha'
   | alloc hal =>
     simp only [actsOf, List.mem_cons] at ha'
     rcases ha' with rfl | ha'
     · rcases (allocSlots_slots hal).2.1 sl bb hsl with h | ⟨h1, -⟩
-      · exact .inl ⟨_, List.mem_cons_self, rfl, h⟩
+      · exact .inl ⟨_, List.mem_cons_self, rfl, h, rfl⟩
       · exact .inr ⟨h1, fun _ => ⟨_, _, _, _, _, _, rfl⟩⟩
-    · exact .inl ⟨a', List.mem_cons_of_mem _ ha', rfl, hsl⟩
-  | free => exact same (sameActs_run rfl rfl rfl rfl fun _ h => h)
+    · exact .inl ⟨a', List.mem_cons_of_mem _ ha', rfl, hsl, rfl⟩
+  | free => exact same (sameActs_run rfl rfl rfl rfl rfl fun _ h => h)
   | @dynAlloc s₀ n dims body term a stk m sz d ds t _ hd _ _ _ =>
     simp only [actsOf, List.mem_cons] at ha'
     rcases ha' with rfl | ha'
     · rcases setSlot_some hsl with ⟨rfl, rfl⟩ | ⟨-, h⟩
       · exact .inr ⟨Nat.le_refl _, fun hc' => absurd (dynDecl_dynIds hd) (candSlots_notDyn hc')⟩
-      · exact .inl ⟨_, List.mem_cons_self, rfl, h⟩
-    · exact .inl ⟨a', List.mem_cons_of_mem _ ha', rfl, hsl⟩
-  | alloca => exact same (sameActs_run rfl rfl rfl rfl fun _ h => h)
+      · exact .inl ⟨_, List.mem_cons_self, rfl, h, rfl⟩
+    · exact .inl ⟨a', List.mem_cons_of_mem _ ha', rfl, hsl, rfl⟩
+  | alloca => exact same (sameActs_run rfl rfl rfl rfl rfl fun _ h => h)
   | jump ht =>
-    exact same (by obtain ⟨-, -, -, -, rfl⟩ := ht; exact sameActs_run rfl rfl rfl rfl fun _ h => h)
+    exact same (by obtain ⟨-, -, -, -, rfl⟩ := ht; exact sameActs_run rfl rfl rfl rfl rfl fun _ h => h)
   | branch _ _ ht =>
-    exact same (by obtain ⟨-, -, -, -, rfl⟩ := ht; exact sameActs_run rfl rfl rfl rfl fun _ h => h)
+    exact same (by obtain ⟨-, -, -, -, rfl⟩ := ht; exact sameActs_run rfl rfl rfl rfl rfl fun _ h => h)
   | @retInternal r first a dst body term a₁ stk m v _ _ =>
     simp only [actsOf, List.mem_cons] at ha'
     rcases ha' with rfl | ha'
-    · exact .inl ⟨a₁, by simp [actsOf, frameAct], (setDst_fn' _ _ _).symm, (setDst_slots a₁ dst v) ▸ hsl⟩
-    · exact .inl ⟨a', by simp [actsOf, ha'], rfl, hsl⟩
+    · exact .inl ⟨a₁, by simp [actsOf, frameAct], (setDst_fn' _ _ _).symm, (setDst_slots a₁ dst v) ▸ hsl,
+        (setDst_unit _ _ _).symm⟩
+    · exact .inl ⟨a', by simp [actsOf, ha'], rfl, hsl, rfl⟩
   | retOut => exact same (sameActs_sub fun x hx => List.mem_cons_of_mem _ (acts_recordEv _ _ x hx))
-  | extRet => exact same (sameActs_run rfl rfl (setDst_fn' _ _ _).symm (setDst_slots _ _ _).symm fun _ h => h)
+  | extRet => exact same (sameActs_run rfl rfl (setDst_fn' _ _ _).symm (setDst_slots _ _ _).symm (setDst_unit _ _ _).symm fun _ h => h)
   | callIn _ _ hops hoa hbp _ _ =>
     simp only [actsOf, List.mem_cons] at ha'
     rcases ha' with rfl | ha'
@@ -689,7 +693,7 @@ theorem slots_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs 
       · cases h
       · refine .inr ⟨Nat.le_trans ((Bridge.LiveOwner.OwnK.envOps hops).trans
           (Bridge.LiveOwner.OwnK.ofAbiList hoa)).next h1, fun hc' => absurd h0 (candSlots_notParam hc')⟩
-    · exact .inl ⟨a', acts_recordEv _ _ _ ha', rfl, hsl⟩
+    · exact .inl ⟨a', acts_recordEv _ _ _ ha', rfl, hsl, rfl⟩
   | envIdle => exact same (sameActs_sub fun _ h => h)
   | envStep => exact same (sameActs_sub fun _ h => by simpa [actsOf, frameAct] using h)
   | _ => cases ha'
@@ -738,14 +742,14 @@ theorem inv_step (hS : SymBelow gs n₀) {log : List Event} {s s' : Cfg.State} {
     · exact priv_term (term_of_not_running hr).1 (term_of_not_running hr).2
     · exact priv_step noSlot_cand hS hb hs hc (.inr hn') (h.fresh b hb (Nat.le_trans hle hn'))
   · obtain ⟨a', ha', sl, hsl, hcand⟩ := hO
-    rcases slots_step hs ha' hsl with ⟨a, ha, hfn, hsl'⟩ | ⟨hle, hal⟩
+    rcases slots_step hs ha' hsl with ⟨a, ha, hfn, hsl', -⟩ | ⟨hle, hal⟩
     · have hO' : Owned b s := ⟨a, ha, sl, hsl', hfn ▸ hcand⟩
       by_cases hlt : b < (memOf s).next
       · exact priv_step candSlot_cand hS hb hs hc (.inl hlt) (h.owned b hb hO')
       · exact (owned_noSlot hO' (h.fresh b hb (Nat.le_of_not_lt hlt))).elim
     · obtain ⟨ss, body, term, a, stk, m, rfl⟩ := hal hcand
       exact priv_alloc hs hle (h.fresh b hb hle) ⟨a', ha', sl, hsl, hcand⟩
-  · rcases slots_step hs ha' hsl with ⟨a, ha, -, hsl'⟩ | ⟨hle, -⟩
+  · rcases slots_step hs ha' hsl with ⟨a, ha, -, hsl', -⟩ | ⟨hle, -⟩
     · exact h.slots a ha sl bb hsl'
     · exact Nat.le_trans hn₀ hle
   · rcases hnx with hr' | hle
