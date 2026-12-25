@@ -137,7 +137,7 @@ def many22Src : String :=
 
 /-- **The setting at the flags lowers at the flags** (`SettingAt.lower`,
 `LowersAt true vo`, retaining the instance's lists). -/
-example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true vo ps us) :
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} (h : SettingAt true vo false ps us) :
     LowersAt true vo (Profiles.retained ps) ps us :=
   h.lower
 

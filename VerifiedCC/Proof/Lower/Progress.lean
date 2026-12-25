@@ -399,7 +399,7 @@ theorem rel_progress (hR : RetsOKAt fl ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
     {vo : Bool} {i t s}
-    (h : RelAt EM ps us fl vo E i t s) (hf : ¬ (Lc.lts us E).final t) :
+    (h : RelAt EM ps us fl vo false E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).fault t ∨ (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t

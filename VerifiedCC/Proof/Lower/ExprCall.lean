@@ -37,7 +37,7 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **The call-node search**: an operand match whose remaining code
 starts with a call instruction has the call's operands ready in C. -/
 def CallSearchAt (fl : Bool) : Prop :=
-  ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail},
+  ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo false ps us → ∀ {E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     InvAt fl vo ps (.expr e c k a stk m) → MemEq m m' →
     MRAt X.E (a'.ctx us) a'.temps m fl e n (.instr (.call dst f sig args) :: rest) r n' →
@@ -86,7 +86,7 @@ theorem fullR_head {G rt X c k r n tail B} (h : FullRAt fl G rt X c k r n tail B
 /-- **An expression statement's code has run, its continuation calls**:
 C catches up and discards the value, and the `null` statement it reaches
 matches the same target state; or C goes wrong. -/
-theorem discard_handoff {vo : Bool} {i dst f sig args K a' stk' m' e k a stk m P X n r n'} (hS : SettingAt fl vo ps us)
+theorem discard_handoff {vo : Bool} {i dst f sig args K a' stk' m' e k a stk m P X n r n'} (hS : SettingAt fl vo false ps us)
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
     (hi : meas (.instr (.call dst f sig args)) K ≤ i) (hstk : StkRAt (exprMatchAt fl us) ps us fl stk stk')
     (hd : DstChain a'.fn.sig.ret stk') (hmem : MemEq m m') (hinv : InvAt fl vo ps (.expr e .discard k a stk m))
@@ -108,7 +108,7 @@ theorem discard_handoff {vo : Bool} {i dst f sig args K a' stk' m' e k a stk m P
 
 /-- **`ExprFacts.call` for the expression match**, from the call-node
 search. -/
-theorem exprMatch_call_of {vo : Bool} (hC : CallSearchAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
+theorem exprMatch_call_of {vo : Bool} (hC : CallSearchAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo false ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
     (hinv : InvAt fl vo ps (.expr e c k a stk m)) :

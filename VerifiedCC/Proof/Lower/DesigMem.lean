@@ -802,7 +802,7 @@ Every block an activation names is writable storage of the declared type
 of one of its definition's objects by that name (`C.AllocLocals`,
 `C.BindParams` allocate it so), kept along every step (`TyGrow`, which
 keeps each block's kind too). The volatile initialisation of an
-automatic object reads it (`InvAt.initWritable`). -/
+automatic object reads it (`InvM.initWritable`). -/
 
 /-- The objects of a definition: its parameters, then its locals. -/
 def bodyVars (body : FunctionBody) : List LocalVar := body.params.toList.map (·.var) ++ body.locals.toList

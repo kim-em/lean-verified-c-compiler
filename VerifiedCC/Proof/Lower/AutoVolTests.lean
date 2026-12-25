@@ -14,7 +14,7 @@ The shapes `AutoVolTy` admits and refuses, and the memory facts of
 allocating one.
 
 The deletion of the activations' volatility invariant (the former
-`InvAt.locals`, c-2a-iii-2d-2b) rests on two shape facts. For the
+`InvM.locals`, c-2a-iii-2d-2b) rests on two shape facts. For the
 initialisation of a non-volatile scalar, every scalar subobject of an
 `AutoVolTy` object is volatile (`AutoVolTy.subobject_volatile`, through
 `subobject_access`), so the scalar is in no such object. For a zeroing

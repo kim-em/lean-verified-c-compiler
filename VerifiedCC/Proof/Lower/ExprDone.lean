@@ -41,7 +41,7 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep
 lowered code has run: by `MRAt.catchUp`, or, for the postlude of a
 statement expression at statement position, by `sePost_cu` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
-theorem InvAt.cu {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+theorem InvM.cu {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n r n'}
     (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a)
     (hm : MRAt X G ρ m fl e n [] r n') : CU (srcL ps) a G ρ e m r := by
@@ -60,7 +60,7 @@ with a call is neither in the prelude (`not_MR_sePre`) nor in the
 postlude (whose code is at most the setting of its value) of a
 statement expression at statement position: it has the invariants of
 an ordinary full expression. -/
-theorem InvAt.gr_exprT {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+theorem InvM.gr_exprT {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ n r n' dst f sig args rest}
     (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hm : MRAt X G ρ m₀ fl e n (.instr (.call dst f sig args) :: rest) r n') :
@@ -84,7 +84,7 @@ theorem InvAt.gr_exprT {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps]
 mid-evaluation: by `MRAt.decomp`, or, for the postlude of a statement
 expression at statement position, by `sePost_decomp` (its prelude
 matches no lowered code, `not_MR_sePre`). -/
-theorem InvAt.decomp {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
+theorem InvM.decomp {fl : Bool} {vo : Bool} {ps : List Program} [Profiles ps] {e c k a stk m P}
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {n code r n'}
     (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hA : AtomR X G (srcL ps) a) (hP : ps[a.unit]? = some P)
     (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :

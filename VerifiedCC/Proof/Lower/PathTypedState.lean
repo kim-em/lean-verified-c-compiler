@@ -111,7 +111,7 @@ def FramePT (L : C.Linked) : Frame → Prop
   | .internal e c k a | .pending _ _ _ _ e c k a => RPT L a.unit a.body e ∧ CPT L a.unit a.body c ∧ KPT L a.unit a.body k
   | .asm .. => True
 
-/-- **`PathTyped` of a state** (`InvAt.paths`): every source expression
+/-- **`PathTyped` of a state** (`InvM.paths`): every source expression
 it holds, in its activation's unit. -/
 def StatePT (L : C.Linked) : State → Prop
   | .stmt s k a stk _ => StmtPT L a.unit a.body s ∧ KPT L a.unit a.body k ∧ ∀ f ∈ stk, FramePT L f

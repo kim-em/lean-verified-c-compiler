@@ -20,7 +20,7 @@ types are scalars and arrays of a positive number of elements).
   `objPos_load`, `objPos_store`, `objPos_conv`, `objPos_sameObj`,
   `objPos_toAbiList`), and the redex steps (`objPos_red`);
 * allocation of a block's objects (`objPos_allocLocals`);
-* `objPos_step`: every step; `InvAt.cstep`, `InvAt.star`: the invariants
+* `objPos_step`: every step; `InvM.cstep`, `InvM.star`: the invariants
   along C steps and executions.
 
 Owner: lane A (`Lower.correct`).
@@ -403,11 +403,6 @@ theorem InvM.cstep {fl mem : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, mem�
     InvM fl vo mem ps s' :=
   InvM.step hU hV h hinv (objPos_step hO h hinv)
 
-/-- `InvM.cstep` at `mem := false`. -/
-theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl vo ps s) : InvAt fl vo ps s' :=
-  InvM.cstep hU hO hV h hinv
-
 /-- The invariants along executions of `C.openLTS`. -/
 theorem InvM.star {fl mem : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, mem⟩ (srcL ps)) (hO : ObjsPos ps)
     (hV : ObjsVolOK ps) {s s' : C.State × List C.Event} {tr}
@@ -415,10 +410,5 @@ theorem InvM.star {fl mem : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, mem�
   induction h with
   | refl => exact hinv
   | step hs _ ih => exact ih (InvM.cstep hU hO hV hs.1 hinv)
-
-theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
-    {s s' : C.State × List C.Event} {tr}
-    (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl vo ps s.1) : InvAt fl vo ps s'.1 :=
-  InvM.star hU hO hV h hinv
 
 end VerifiedCC.Proof.Lower

@@ -83,7 +83,7 @@ open VerifiedCC VerifiedCC.Sem VerifiedCC.Frontend
 
 /-! ### The statement simulation at `true` -/
 
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo false ps us)
     {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt true vo ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
@@ -107,7 +107,7 @@ example :
 /-- **The steps of every matched state at `true`**: from the setting,
 the match, the source invariant, the target's `LcRes` and the target's
 step, with no separate `CodeOK` premise. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo false ps us)
     {E log i t s₁ l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i t s₁) (hinv : InvAt true vo ps s₁) (hlr : LcRes t)
     (h : Lc.Step us E log t l t') :
@@ -127,7 +127,7 @@ and the dispatcher's shapes only, and exercises no transition. The
 transition itself, with satisfiable premises, is `SimRetMemTests`; under
 `UnitsAt` and `InvAt`, with an admitted unit, Quake Q5 PR 4b's
 whole-invariant tests. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo false ps us)
     {E log i l t' bs k a stk m a' stk' P p n al bs' b off mS K mL}
     (hinv : InvAt true vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p)
     (hA : ActRAt true ps us P a a')
@@ -144,12 +144,12 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
 /-! ### Calls, returns and the environment at `true` -/
 
 /-- The step of a ready call at `true`, from the setting alone. -/
-example {vo : Bool} {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E : C.EnvSpec} : CallHAt true vo EM ps us E := by
+example {vo : Bool} {EM : EMatch} {ps us} [Profiles ps] (hS : SettingAt true vo false ps us) {E : C.EnvSpec} : CallHAt true vo false EM ps us E := by
   intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h
   exact call_reach hS hms hinv hR h
 
 /-- The calls' readiness at `true`, from the setting alone. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E log i dst f sig args K a' stk' m' e c k a stk m}
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo false ps us) {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt true us) ps us true i (.stmt (.instr (.call dst f sig args)) K a' stk' m')
       (.expr e c k a stk m))
     (hinv : InvAt true vo ps (.expr e c k a stk m)) :
@@ -159,12 +159,12 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E log 
   exprMatch_call hS hms hinv
 
 /-- A return's step at `true`, from the setting. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo false ps us)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true vo ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
-    MatchedAt (exprMatchAt true us) ps us true vo E log (.ret v k a stk m) l t' :=
+    MatchedAt (exprMatchAt true us) ps us true vo false E log (.ret v k a stk m) l t' :=
   ret_step hS.units hS.novol hS.rets (exprMatch_resumesInt us) hms hinv hlr h
 
 /-- A return's step at `vol := true`: `ret_step` from unit typing,
@@ -177,7 +177,7 @@ example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false, false
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
     (hinv : InvAt true true ps (.ret v k a stk m)) (hlr : LcRes (.ret v K a' stk' m'))
     (h : Lc.Step us E log (.ret v K a' stk' m') l t') :
-    MatchedAt (exprMatchAt true us) ps us true true E log (.ret v k a stk m) l t' :=
+    MatchedAt (exprMatchAt true us) ps us true true false E log (.ret v k a stk m) l t' :=
   ret_step hU hV hR (exprMatch_resumesInt us) hms hinv hlr h
 
 /-- The target's progress at `vol := true`: `rel_progress` from the
@@ -188,21 +188,21 @@ example {ps us} [Profiles ps] (hR : RetsOKAt true ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt true ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → (exprMatchAt true us).cur X e c k a m mL code B a' →
       CodeOK a'.fn code B)
-    {E i t s} (h : RelAt (exprMatchAt true us) ps us true true E i t s) (hf : ¬ (Lc.lts us E).final t) :
+    {E i t s} (h : RelAt (exprMatchAt true us) ps us true true false E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).fault t ∨ (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' :=
   rel_progress hR hcode h hf
 
 /-- The environment's step at `true`, from the setting. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo false ps us)
     {E log i stk m stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.wait stk' m') (.wait stk m)) (hinv : InvAt true vo ps (.wait stk m))
     (hlr : LcRes (.wait stk' m'))
-    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true vo E log (.wait stk m) l t' :=
+    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt (exprMatchAt true us) ps us true vo false E log (.wait stk m) l t' :=
   wait_step hS.units hS.novol hS.lower hS.defs (exprMatch_resumesExt us) hms hinv hlr h
 
 /-- The zero initialisations at `true`, from the setting alone. -/
-example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us) {E : C.EnvSpec} : ZeroHAt true vo ps us E :=
+example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo false ps us) {E : C.EnvSpec} : ZeroHAt true vo false ps us E :=
   zeroH hS
 
 /-! ### A floating initialiser -/
@@ -223,8 +223,8 @@ example {es : Array EnumInfo} : initTy es true dblQ = true ∧ ∀ c, dblQ.ty �
 /-- An initialiser's step at `true` takes the `styOf?` at `true` of the
 subobject: a `double` subobject's lowered store is one it covers. -/
 example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} (F : ExprFactsAt true)
-    (hS : SettingAt true vo ps us) (hcall : CallHAt true vo (F.EM ps us) ps us E) {n : Nat}
-    (IH : StmtIHAt true vo (F.EM ps us) ps us E n)
+    (hS : SettingAt true vo false ps us) (hcall : CallHAt true vo false (F.EM ps us) ps us E) {n : Nat}
+    (IH : StmtIHAt true vo false (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off al code v n₁ co addr n₂ sts n₃ L B}
     (hA : ActRAt true ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (hT : X.E.T = Target.x86_64_linux)
@@ -630,9 +630,9 @@ C stays at `.halted`, the index drops to `0`, and the match is the
 invariant-bearing one, not `SilentBad`. -/
 example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {vo : Bool}
     {log : List C.Event} (hwf : (srcL ps).WF) :
-    ∃ i' s', RelAt EM ps us true vo E i' (.refused, log) s' ∧ s' = (.halted, log) ∧ i' = 0 ∧
+    ∃ i' s', RelAt EM ps us true vo false E i' (.refused, log) s' ∧ s' = (.halted, log) ∧ i' = 0 ∧
       ∃ s₁, Star (C.openLTS (srcL ps) E) s' [] (s₁, s'.2) ∧ MSAt EM ps us true 0 .refused s₁ ∧ InvAt true vo ps s₁ := by
-  have hrel : RelAt EM ps us true vo E 1 (.halted, log) (.halted, log) :=
+  have hrel : RelAt EM ps us true vo false E 1 (.halted, log) (.halted, log) :=
     ⟨rfl, .inr ⟨.halted, .refl _, .halted, halted_inv hwf, trivial⟩⟩
   obtain ⟨i', s', hr, hrun⟩ := RelAt.refused_step hrel Nat.one_pos
   have hs' : s' = (.halted, log) := by
@@ -665,11 +665,11 @@ to a state with the invariants, a refusal of the target from a relation
 at the index `0` is matched by a C `Plus`, since no index is below `0`. -/
 example {ps : List Program} [Profiles ps] {us : List Lc.Unit} {EM : EMatch} {E : C.EnvSpec} {vo : Bool}
     {log : List C.Event} {t : Lc.State} {s : C.State × List C.Event}
-    (h : RelAt EM ps us true vo E 0 (t, log) s)
+    (h : RelAt EM ps us true vo false E 0 (t, log) s)
     (hm : ∀ s₁, MSAt EM ps us true 0 t s₁ → InvAt true vo ps s₁ →
       ∃ s', C.Step (srcL ps) E log s₁ none s' ∧ InvAt true vo ps s') :
     SilentBad (C.openLTS (srcL ps) E) s ∨
-      ∃ i' s', RelAt EM ps us true vo E i' (.refused, log) s' ∧ Plus (C.openLTS (srcL ps) E) s [] s' := by
+      ∃ i' s', RelAt EM ps us true vo false E i' (.refused, log) s' ∧ Plus (C.openLTS (srcL ps) E) s [] s' := by
   rcases RelAt.step (l := none) (t' := .refused) h (fun _ => trivial) (fun s₁ hms hinv _ => by
       obtain ⟨s', hst, hinv'⟩ := hm s₁ hms hinv
       exact MatchedAt.refused hst hinv') with hb | ⟨i', s', hr, hp | ⟨-, hi⟩⟩

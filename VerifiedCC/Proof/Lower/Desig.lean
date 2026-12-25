@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.VolAccess
 /-!
 # The designation invariant (statement)
 
-The invariant that replaces `InvAt.novol` (volatile part (c), c-2a-ii).
+The invariant that replaces `InvM.novol` (volatile part (c), c-2a-ii).
 It has two parts, with a third fact for the activations' bindings:
 
 * **D1, the blocks** (`VolDeclOK`): every block with a declared type
@@ -24,7 +24,7 @@ It has two parts, with a third fact for the activations' bindings:
   itself; an operand not yet evaluated, by its own source's root. It is
   stated over the source's root variable only, not over pointer values'
   provenance, so #1037's pointers do not enter it.
-* **The activations' blocks** (`InvAt.localTys`, `LocalTys.noVol`): a
+* **The activations' blocks** (`InvM.localTys`, `LocalTys.noVol`): a
   block an activation names is of the declared type of its object. That
   alone does not rule out a volatile bit (a raw unqualified structure
   with a volatile member has one, though shallow `C.hasVolatile` is false
@@ -80,7 +80,7 @@ recorded so that they need not be derived again:
   part needs a size in every unit that uses it. No `Admit` conjunct
   says so: `Linked.WF.objTypes` (`DeclTypeOK`, checked by the driver's
   link check, `CLinkCheck.problem`) already refuses a used
-  declaration `volatile T a[];` of unknown size (`DriverTests`), and `InvAt.wf` carries `WF`
+  declaration `volatile T a[];` of unknown size (`DriverTests`), and `InvM.wf` carries `WF`
   to `VolAccAt`. So there is no completeness limit to record here.
 * **26** The root-volatility lemma needs, at every `.member e c i` of a
   root path, `namedObj X e` of a structure or union type (`NInv.member`):
@@ -104,7 +104,7 @@ recorded so that they need not be derived again:
   (`v = true ∨ (arrayQuals t).volatile = true`, as `Block.VolAggAt`
   does, C17 6.7.3p7), so an aggregate access through a named lvalue
   whose object is such an array is `RedUB.volAgg`; `PathTyped` is not
-  extended to aggregate-access lvalues. Gap 2: `InvAt.wf`, the linked
+  extended to aggregate-access lvalues. Gap 2: `InvM.wf`, the linked
   source's `WF`, constant along the run, gives `VolAccAt`'s global case
   the agreement of the block's type with each using unit's declaration
   and its size (`objTypes`); it makes item 24 redundant. `StatePT`
@@ -215,7 +215,7 @@ def FrameDesig (L : C.Linked) : C.Frame → Prop
   | .asm .. => True
 
 /-- **D2 of a state**: its full expression being evaluated, and the
-suspended ones of its call stack (`InvAt.desig`). The enclosing
+suspended ones of its call stack (`InvM.desig`). The enclosing
 expression a statement expression's continuation holds is not tracked:
 it is filled only with `void` (`Step.stmtExprVoid`, the slice's
 `SEHole`), which is at every root. -/

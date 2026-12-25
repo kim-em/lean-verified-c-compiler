@@ -52,7 +52,7 @@ theorem cUnit_lowersV : [cUnit].mapM (lowerAt true · true) = .ok cLcs := by
 
 /-- **The setting at `true` and `vol := true`, closed** (`settingAt` at
 `vo := true`). -/
-theorem cUnit_settingV : SettingAt true true [cUnit] cLcs := settingAt (lowersAt_iff_mapM.2 cUnit_lowersV) cUnit_wf
+theorem cUnit_settingV : SettingAt true true false [cUnit] cLcs := settingAt (lowersAt_iff_mapM.2 cUnit_lowersV) cUnit_wf
 
 /-- **The closed refinement at `vol := true`** (`correctAt` at `vo := true`). -/
 theorem cUnit_refinesV (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [cUnit]) m₀) :
@@ -151,7 +151,7 @@ theorem rUnit_wf : (srcL [rUnit]).WF := by
     (intro i hi; cases hi)
 
 /-- **The setting at `vol := true`, closed**, for the unit. -/
-theorem rUnit_setting : SettingAt true true [rUnit] rLcs := settingAt (lowersAt_iff_mapM.2 rUnit_lowers) rUnit_wf
+theorem rUnit_setting : SettingAt true true false [rUnit] rLcs := settingAt (lowersAt_iff_mapM.2 rUnit_lowers) rUnit_wf
 
 /-- **The whole simulation at `vol := true`** (`correctAt`): from any
 startup memory of the C unit, in any environment, the lowered unit, with
@@ -164,9 +164,9 @@ theorem rUnit_refines (E : C.EnvSpec) (m₀ : C.Mem) (hm : C.InitMem (srcL [rUni
 invariant: at any state of the simulation (`InvAt` at `vol := true`)
 whose redex is the read of `v` in `f`, its operand evaluated to a
 location, the location is in block 0, the linked symbol `v`
-(`InvAt.desig`, D2: the operand is at its root variable's block,
+(`InvM.desig`, D2: the operand is at its root variable's block,
 `L.resolve`), and that block has the declared type the startup memory
-gives `v` (`InvAt.globalTys`). -/
+gives `v` (`InvM.globalTys`). -/
 theorem rRead_block {e c k a stk m b off w fp}
     (h : InvAt true true [rUnit] (.expr e c k a stk m)) (ha : a.unit = 0)
     (he : e = .op (.conv .lvalue gv false false []) TotalVolTests.intTy [.loc (.blk b off w) fp]) :

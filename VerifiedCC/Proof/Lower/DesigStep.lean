@@ -18,7 +18,7 @@ volatile `_Bool` or a volatile structure), so D1
 blocks' types (`VolSyms`), the result objects (`ResDests`) and the
 activations' blocks' declared types (`StateLocalTys`) hold along it
 (`volDeclOK_step`, `globalTys_step`, `volSyms_step`, `resDests_step`,
-`localTys_step`). `InvAt.step` (`SimEnv.lean`) builds `InvAt`'s fields
+`localTys_step`). `InvM.step` (`SimEnv.lean`) builds `InvAt`'s fields
 from them.
 
 Owner: lane A (`Lower.correct`).
@@ -531,8 +531,8 @@ emits there (`Mem.Store`'s premise; C's `Step.initVol` initialises by
 automatic object of the activation (`GoodCAt`'s `.init` link) with a
 volatile part, so of case (b) of `AutoVolOK` (`AutoVolTy`, never
 `const`), and its block is writable storage of its declared type
-(`InvAt.localTys`), none of whose bits is `const`. -/
-theorem InvAt.initWritable {vo fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
+(`InvM.localTys`), none of whose bits is `const`. -/
+theorem InvM.initWritable {vo fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
     {e : C.RExpr} {b : C.BlockId} {off : Nat} {ty : QualType} {k : C.Cont} {a : C.Act} {stk : List C.Frame} {m : C.Mem}
     (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m)) (hvol : ty.quals.volatile = true) :
     ∀ blk, m.blocks b = some blk → ∀ n, blk.WritableBytes off n := by

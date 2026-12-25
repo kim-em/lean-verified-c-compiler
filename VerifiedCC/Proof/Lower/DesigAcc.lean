@@ -25,7 +25,7 @@ needs the root's volatility (D2, `GlobalTys`, `VolDeclOK`, the root
 lemma `namedObj_ninv`), and so does a local root's
 (`local_root_vol`). A block an activation names is storage of its
 object's declared type, which has `TyNoVol` or is `AutoVolTy`
-(`LocalBinds`, from `InvAt.localTys` and `ObjsVolOK`, `LocalTys.localVar`).
+(`LocalBinds`, from `InvM.localTys` and `ObjsVolOK`, `LocalTys.localVar`).
 So a named in-range access with a hit is rooted at a variable with a
 volatile part (`namedVol`), and its redex is undefined by the rule its
 shape selects. A scalar access (`hN_scalar`, for `RedUB.volObj`) has a
@@ -110,7 +110,7 @@ theorem resolve_norm_blk {m : C.Mem} {b o n al b' off : Nat} {s : PtrSub} (h : m
 /-- **The blocks an activation names** (c-2a-iii-2d-2b-2): the block of
 each name is of the declared type of the activation's object by that
 name (`localVar`), which has no volatile part or is an automatic
-volatile object. `InvAt.volAcc` gives it from `InvAt.localTys`, the
+volatile object. `InvM.volAcc` gives it from `InvM.localTys`, the
 activation's definition (`ActIn`) and `ObjsVolOK` (`LocalTys.localVar`). -/
 def LocalBinds (L : C.Linked) (m : C.Mem) (a : C.Act) : Prop :=
   ∀ x b, a.locals x = some b → ∃ blk lv, m.blocks b = some blk ∧ a.localVar x = some lv ∧

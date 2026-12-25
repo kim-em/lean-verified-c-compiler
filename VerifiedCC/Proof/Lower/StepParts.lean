@@ -123,10 +123,10 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (k : C.REx
   /-- And its enum table. -/
   enums : L.enums a.unit = X.P.enums
   /-- The ordinary accesses of the redexes C reaches from the node hit
-  no volatile byte where the redex is not undefined (`InvAt.volAcc`),
+  no volatile byte where the redex is not undefined (`InvM.volAcc`),
   for `Lc`'s accesses (`NoVolHit`). -/
   volAcc : VolAccAt L a k m
-  /-- Every exposed block has an address (`InvAt.expAddr`). -/
+  /-- Every exposed block has an address (`InvM.expAddr`). -/
   expAddr : ExpAddr m
   /-- A volatile parameter of the activation is an integer other than
   `_Bool` (`ObjsVolOK.volParam`): an `entry` load reads at `Cfg`'s chunk
@@ -451,17 +451,17 @@ with the expression's own parts (`done`, `dec`, `ready`) at the flag
 structure StepPartsAt (fl : Bool) : Prop where
   /-- The expression's lowered code has run: C catches up, then uses the
   value (`FullRAt`). -/
-  done : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
+  done : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo false ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n r n'},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n' → FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A decided loop condition (`DecRAt`). -/
-  dec : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
+  dec : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo false ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp t},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → C.truth m v = some t → DecRAt fl X c k t (cfg S K).1 (cfg S K).2 →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
   /-- A condition whose truth value is ready (`FullMAt`'s third case). -/
-  ready : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
+  ready : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo false ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X v fp r n cc cv n₁},
     ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     e = .val v fp → Ready (a'.ctx us) a'.temps m v cv → CondRAt fl r n cc cv n₁ → IsCond c →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k (some r) n (cc ++ (cfg S K).1) (cfg S K).2 →
@@ -536,7 +536,7 @@ abbrev StepParts := StepPartsAt false
 (`MSAt.expr`) but for `MemEq`, the expression match being `MidMAt`, at
 the flag `fl`. It holds at either flag (`midStep_holds`). -/
 def MidStepAt (fl : Bool) : Prop :=
-  ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
+  ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo false ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X},
     ActRAt fl ps us P a a' → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
     meas S K ≤ i → StkRAt (exprMatchAt fl us) ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
     (c = .ret → a.resDest = none) →

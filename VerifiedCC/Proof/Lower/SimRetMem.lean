@@ -187,7 +187,7 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, fal
     · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨hstep, by simp⟩, .inl trivial⟩
     · refine Matched.reach (vo := vo) ⟨_, hstep, .inr (.inr ⟨0, .wait (hs.recordEv _) (fun r => (hdc.any hn' r).recordEv _)
         (memEq_withExt m₄.recordRet mX.extCalls), ?_⟩)⟩
-      exact InvAt.step hU hV hstep hinv (fun m₅ h₅ => by
+      exact InvM.step hU hV hstep hinv (fun m₅ h₅ => by
         cases h₅
         exact (objPos_revealShared hrs' (objPos_exposeClosure hcl' (objPos_freeAll _ (objPos_toAbi hto'
           (objPos_exposeFrags hef (objPos_storeAgg hst (ret_objPos hinv)))))) : ObjPos (m₄.withExt mX.extCalls)))
@@ -222,8 +222,8 @@ resolution of the result object's address gives one at alignment 1
 (`resolve_det`), `x`'s object is the
 source, of the result's size, at offset 0, so it overlaps the result
 object only exactly, and neither touches a volatile byte (`LocalNoVol`,
-`InvAt.resNoVolHit`). -/
-theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps))
+`InvM.resNoVolHit`). -/
+theorem retMem_run {vo : Bool} (hS : SettingAt fl vo false ps us) (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps))
     {log i S K a' stk' m' v xt xc xl fc fe rp ty c l k a stk m l' t' P X n₀ code ad n₁ L B kk sz}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hty : ty.ty = .composite kk) (hsz : C.objSize X.E.T X.E.P.composites X.E.P.enums ty.ty = some sz)
@@ -332,7 +332,7 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
   rcases hrun with hrun | hb
   rotate_left
   · exact .inl hb
-  have hinv₄ := InvAt.star hU hS.objs hS.novol hrun.star hinv
+  have hinv₄ := InvM.star hU hS.objs hS.novol hrun.star hinv
   have hne := cNotInternal_of_res hinv₄ hp
   -- The destination check.
   by_cases hw : ¬ ∃ b off blk, C.Mem.Resolve m (m.norm p) blkx.size al b off ∧ m.blocks b = some blk ∧

@@ -187,7 +187,7 @@ theorem one_objPos {m₀ : C.Mem} (hm : C.InitMem (srcL [U0, U1]) m₀) : CStep.
   objPos_init one_lowers (SF.lowerAt_units one_lowers) hm
 
 /-- **The setting at `true`, retaining** (`settingAt`). -/
-theorem one_setting : SettingAt true false [U0, U1] (lows R1) := settingAt one_lowers one_wf
+theorem one_setting : SettingAt true false false [U0, U1] (lows R1) := settingAt one_lowers one_wf
 
 /-- **The refinement, retaining** (`correctAt`, with `RetainedOK` for the
 retained `x`). -/

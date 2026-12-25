@@ -107,7 +107,7 @@ theorem noConflict_nil3 : NoConflict [([] : Footprint), [], []] := by
 /-! ### A volatile byte in an unrelated block -/
 
 /-- `mem2` has a volatile byte, in block 0: the former invariant that no
-block has one (`InvAt.novol`, replaced by c-2a-ii) fails of it. -/
+block has one (`InvM.novol`, replaced by c-2a-ii) fails of it. -/
 theorem mem2_volatile : ¬ ∀ b blk, mem2.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k :=
   fun h => h 0 _ rfl 4 0 (Block.volatileAt_of_volAtB (by decide +kernel))
 
@@ -143,7 +143,7 @@ example : IR.NoVolHit mem2 1 4 4 :=
 
 Slot 0 is block 1 of `mem2`, a plain local; block 0 is the volatile
 global. The initialisation sites take `LocalNoVol` of the local's block
-(`InvAt.zeroNoVol`, `InvAt.stringNoVol`, `InvAt.initNoVol`), which
+(`InvM.zeroNoVol`, `InvM.stringNoVol`, `InvM.initNoVol`), which
 holds though the memory has a volatile byte. -/
 
 /-- Slot 0 is block 1. -/
