@@ -41,7 +41,7 @@ theorem vlaSz_low {X : Lower.ECtx} (hs : styOf? X.P.enums X.T ulQ.ty false = som
 theorem vlaSz_cu {X : Lower.ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} (hA : AtomR X G LW aW)
     (hE : X.P.enums = Yw.P.enums) (hs : styOf? X.P.enums X.T ulQ.ty false = some (.int .b64 false)) :
     CU LW aW G ρ (.src vlaSz) m (some ⟨.int .b64 false, constOf .b64 false 4⟩) :=
-  LowRAt.catchUp (vo := false) (va := true) hA hE (vlaSz_low hs) rfl ge_vlaSz
+  LowRAt.catchUp (F := ⟨false, false, true, false⟩) hA hE (vlaSz_low hs) rfl ge_vlaSz
     (TInvVlaTests.vlaSz_srcT.1 : SrcTAt Yw ⟨false, false, true, false⟩ vlaSz)
 
 /-- Not at `vla := false`: `sizeof(int[b])` is not typed there. -/
