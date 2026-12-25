@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.Top.Plan
+import TrackerTheorems.Top.StartMem
 import TrackerTheorems.Top.Startup
 import TrackerTheorems.Top.Transfer
 import Main.PinConsistent
@@ -28,8 +29,9 @@ facts (`GFacts`), for every choice of options (`UnitOpts`):
 * its startup memory: a startup memory with recorded comparisons that
   name only those blocks is one the proofs start from
   (`GFacts.memOK_start`), and the environment's operations before the
-  call in, which read nothing (and, under the plain hosted start-up,
-  `Startup.plain`, write nothing), leave a memory with `main`'s
+  call in, which read nothing, store nothing to `stdout`'s bytes in a
+  world that has them (`NoStdoutWrite`, as `Libc.hostedTopS` asks) and,
+  under the plain hosted start-up, `Startup.plain`, store nothing, leave a memory with `main`'s
   precondition (`GFacts.start`), given the world's symbols at their
   addresses (`SymsAt`); for a program that may expose a block
   (`Common.Exposes`), `GFacts.start` also has the startup's `Headroom`
@@ -37,14 +39,16 @@ facts (`GFacts`), for every choice of options (`UnitOpts`):
   proof gets the headroom by counting (`imageStart_headroom`);
 * `main`'s proof, in the derivations' environment `E` (the world's
   contracts, with the top-level caller `Libc.hostedTop`, `E_eq`): from its
-  entry, with that precondition, every execution reaches its `return 0`
-  with the plan's `Body`, through states whose traces have the plan's
-  `Mid` and whose memories keep `stdout`'s bytes (`SkOf`), or waits as
+  entry after the call in, with that precondition, every execution
+  reaches its return of a value with the plan's `Body` at the value's
+  status, through states whose traces have the plan's `Mid` and whose
+  memories keep `stdout`'s bytes (`SkOf`), or waits as
   the program allows (`Wt`, pending in a call of a function of
   `W.libc`, `CallW`);
-* from each such waiting state of an execution that has made no failed
-  output call, with every call's witness `0`, some response the world
-  allows goes on (`respond`; `TrackerTheorems/Top/Realize.lean`).
+* from each such waiting state of `realizable`'s execution (the symbols
+  at their grid addresses, `gridSyms`, and the empty image area) that
+  has made no failed output call, with every call's witness `0`, some
+  response the world allows goes on (`respond`; `TrackerTheorems/Top/Realize.lean`).
 
 With the environment in control and nothing pending, its only steps
 (`step_top`) break its contract, call in at `main`'s address (`syms
@@ -54,8 +58,8 @@ in a consistent placement), or, once `main` has returned, respond with
 `.exit` carrying `main`'s value. `main`'s derivation does not wait at the
 top level, so it is one in the world's environment too (`Reach.tl`). So
 every execution from a startup memory calls `main`, which runs as the
-plan says, returns 0 to the environment (`reach_ret`), and ends with the
-`.exit 0` response (`reach_returned`), unless the environment breaks its
+plan says, returns a status to the environment (`reach_ret`), and ends
+with the `.exit` response of that status (`reach_returned`), unless the environment breaks its
 contract, stops at the top level, or idles in a pending call
 (`reach_init`); the behaviours are classified by `Plan.beh`. The plan's
 invariant names only calls of the world's functions, and the states keep
@@ -210,6 +214,18 @@ def Good (c : State × List Event) : Prop := TrOK c.2 ∧ EmitOK c.1
 
 /-! ### The facts -/
 
+/-- The startup grid address of the symbol `⟨none, s⟩`, if the link has
+it (`0` otherwise): the symbol addresses of the execution of
+`realizable` (`TrackerTheorems/Top/Realize.lean`). -/
+noncomputable def gridSyms (S : Linked) (s : String) : Nat :=
+  open Classical in if h : ∃ b : Nat, S.syms[b]? = some ⟨none, s⟩ then gridAddr (Classical.choose h) else 0
+
+/-- The stores of the operations `ops` miss `stdout`'s bytes, in a world
+with `fputs` or with `stdout` modelled (as `Libc.hostedTopS` asks of a
+call in). -/
+def NoStdoutWrite (W : World) (so : Nat) (ops : List EnvOp) : Prop :=
+  (LibFn.fputs ∈ W.libc ∨ W.stdoutModelled = true) → ∀ a v, EnvOp.write a v ∈ ops → ¬ Libc.StdoutRange so a
+
 /-- **The facts of a whole program in the world `W`, with the plan `R`**
 from which its full descriptions follow (module documentation). -/
 structure GFacts (units : List Ast.Program) (W : World) (R : Plan W) where
@@ -253,40 +269,50 @@ structure GFacts (units : List Ast.Program) (W : World) (R : Plan W) where
   Pre : List Compile.Opts → (String → Nat) → (Nat → Prop) → Mem → Mem → Prop
   /-- **The memory at `main`'s entry**: the environment's operations on
   a startup memory, with the world's symbols at `syms`, which read
-  nothing (and write nothing under the plain hosted start-up), leave one
-  with `main`'s precondition. For a program that may expose a block
+  nothing, store nothing to `stdout`'s bytes in a world that has them
+  (`NoStdoutWrite`), and store nothing at all under the plain hosted
+  start-up, leave one with `main`'s precondition. For a program that may expose a block
   (`Exposes`), the startup leaves room for its exposures (`Headroom`) and
   the operations allocate nothing (`Libc.NoAllocs`; section 3.5). -/
   start : ∀ os, UnitOpts os units → ∀ syms A {m : Mem} {cs : List PlaceCon} {ops : List EnvOp} {m₁ : Mem},
     InitMem (linkOf units os) m → SymsAt (linkOf units os) W (.wait [] { m with constraints := cs }, []) syms →
       (Exposes (linkOf units os) = true → Headroom { m with constraints := cs } ∧ Libc.NoAllocs ops) →
-      (W.startup = .plain → Libc.NoWrites ops) → MemOK { m with constraints := cs } →
+      (W.startup = .plain → Libc.NoWrites ops) → NoStdoutWrite W (syms "stdout") ops →
+      MemOK { m with constraints := cs } →
       Mem.EnvOps A { m with constraints := cs } ops m₁ → Libc.NoReads ops → Pre os syms A { m with constraints := cs } m₁
   /-- The waiting states of `main`'s derivation. -/
   Wt : List Compile.Opts → (String → Nat) → (Nat → Prop) → State × List Event → Prop
   /-- They are pending in a call of a function of `W.libc`. -/
   wt_callW : ∀ os, UnitOpts os units → ∀ syms A c, Wt os syms A c → CallW W c
   /-- **From each, along the path of `realizable`, a response goes on**
-  (`Good`): one the world allows, not the environment's breach. -/
-  respond : ∀ os, UnitOpts os units → ∀ syms A c, Wt os syms A c → Good c →
-    ∃ l c', (openLTS (linkOf units os) (envOf W (linkOf units os) syms A)).step c l c' ∧ ¬ (c' = c ∧ l = none) ∧
-      ¬ (openLTS (linkOf units os) (envOf W (linkOf units os) syms A)).envBad c' ∧ Good c'
+  (`Good`): one the world allows, not the environment's breach. The path
+  is `realizable`'s: the symbols at their grid addresses (`gridSyms`) and
+  the empty image area, so that the environment may place an allocation
+  anywhere. -/
+  respond : ∀ os, UnitOpts os units → ∀ c, Wt os (gridSyms (linkOf units os)) (fun _ => False) c → Good c →
+    ∃ l c', (openLTS (linkOf units os) (envOf W (linkOf units os) (gridSyms (linkOf units os)) fun _ => False)).step
+        c l c' ∧ ¬ (c' = c ∧ l = none) ∧
+      ¬ (openLTS (linkOf units os) (envOf W (linkOf units os) (gridSyms (linkOf units os)) fun _ => False)).envBad c' ∧
+        Good c'
   /-- **`main`'s proof**, in the derivations' environment: from its
-  entry, with its precondition, every execution reaches its `return 0`
-  with the plan's `Body` (the continuation, with any activation of `main`,
-  a memory sound once its scopes end, and `stdout`'s bytes kept), through
-  states whose traces have the plan's `Mid` (`hP`) and that keep
-  `stdout`'s bytes (`SkOf`, for the startup memory `ms`), or waits as
-  allowed (`Wt`). -/
-  main : ∀ os, UnitOpts os units → ∀ syms A {ms m₀ : Mem} (log₀ : List Event) {P : List Event → Prop}
-    {Wd Q : State × List Event → Prop},
-    Pre os syms A ms m₀ → MemOK m₀ → (∀ c, Wt os syms A c → Wd c) → (∀ p, R.Mid p → P (log₀ ++ p)) →
-    (∀ evs m k (a : Act), R.Body evs → a.fn = mainDecl → a.resDest = none → MemOK (m.freeAll k.scopes) →
-      SkOf W syms ms (.ret (.int 0) k a [] m) →
+  entry after the call in (the trace so far), with its precondition,
+  every execution reaches its return of some `v` with the plan's `Body`
+  at the status `v` has as an `int` (the continuation, with any
+  activation of `main`, a memory sound once its scopes end, and
+  `stdout`'s bytes kept), through states whose traces have the plan's
+  `Mid` (the fourth premise) and that keep `stdout`'s bytes (`SkOf`, for
+  the startup memory `ms`), or waits as allowed (`Wt`). -/
+  main : ∀ os, UnitOpts os units → ∀ syms A {ms m₀ : Mem} {f : Nat} {ops : List EnvOp} {lo top : Nat}
+    {P : List Event → Prop} {Wd Q : State × List Event → Prop},
+    Pre os syms A ms m₀ → MemOK m₀ → (∀ c, Wt os syms A c → Wd c) →
+    (∀ p, R.Mid p → P (.callIn f [] ops lo top :: p)) →
+    (∀ evs (v : Int) m k (a : Act), R.Body evs (BitVec.ofInt 32 v) → a.fn = mainDecl → a.resDest = none →
+      MemOK (m.freeAll k.scopes) → SkOf W syms ms (.ret (.int v) k a [] m) →
       Reach (openLTS (linkOf units os) (E os syms A)) (fun c => P c.2 ∧ SkOf W syms ms c.1) Wd Q
-        (.ret (.int 0) k a [] m, log₀ ++ evs)) →
+        (.ret (.int v) k a [] m, .callIn f [] ops lo top :: evs)) →
     Reach (openLTS (linkOf units os) (E os syms A)) (fun c => P c.2 ∧ SkOf W syms ms c.1) Wd Q
-      (.stmt mainBody.body (.endBlock [] .stop) (Act.start mainUnit mainDecl mainBody) [] m₀, log₀)
+      (.stmt mainBody.body (.endBlock [] .stop) (Act.start mainUnit mainDecl mainBody) [] m₀,
+        [.callIn f [] ops lo top])
 
 variable {units : List Ast.Program} {W : World} {R : Plan W} (F : GFacts units W R)
 include F
@@ -468,16 +494,36 @@ theorem callIn_target {m : Mem} {cs : List PlaceCon} {ops : List EnvOp} {m₁ : 
   exact ⟨rfl, rfl, rfl⟩
 
 
+omit F ho in
+/-- **At most one live block of positive size is at an address** in a
+sound memory: two such blocks at the same address overlap, which a
+consistent placement forbids. (With every startup block of positive
+size, `stdout`'s block is the only block of a startup memory at its
+address.) -/
+theorem addr_unique {m : Mem} (hok : MemOK m) {b b' : BlockId} {blk blk' : Block} {a : Nat}
+    (hb : m.blocks b = some blk) (hb' : m.blocks b' = some blk') (ha : blk.addr = some a) (ha' : blk'.addr = some a)
+    (hal : blk.alive = true) (hal' : blk'.alive = true) (hs : 0 < blk.size) (hs' : 0 < blk'.size) : b = b' := by
+  refine Classical.byContradiction fun hne => ?_
+  obtain ⟨pl, hpl⟩ := hok.minv.consistent
+  have h₁ := (hpl.1 b blk hb).2.2.2 a ha
+  have h₂ := (hpl.1 b' blk' hb').2.2.2 a ha'
+  have hd : blk.died = none := hok.minv.died b blk hb hal
+  have hd' : blk'.died = none := hok.minv.died b' blk' hb' hal'
+  have := hpl.2.1 b b' blk blk' hne hb hb' (by simp [lifetimesOverlap, hd']) (by simp [lifetimesOverlap, hd])
+  rw [h₁, h₂] at this; omega
+
 /-! ### The top level -/
 
 omit F ho in
 /-- **The world's top-level caller** admits only what `hostedTopAt` at
 `main`'s address admits; of a call in, for a program that may expose a
-block, no allocation, and under the plain hosted start-up no store. -/
+block, no allocation, no store to `stdout`'s bytes in a world that has
+them, and under the plain hosted start-up no store. -/
 theorem envOf_topLevel {S : Linked} {log : List Event} {V₀ V : SharedView} {ev : Event}
     (h : (envOf W S syms A).topLevel log V₀ V ev) :
     Libc.hostedTopAt (syms "main") log V₀ V ev ∧ ∀ fa args ops lo top, ev = .callIn fa args ops lo top →
-      (Exposes S = true → Libc.NoAllocs ops) ∧ (W.startup = .plain → Libc.NoWrites ops) := by
+      (Exposes S = true → Libc.NoAllocs ops) ∧ (W.startup = .plain → Libc.NoWrites ops) ∧
+        NoStdoutWrite W (syms "stdout") ops := by
   rcases W with ⟨libc, stdin, start, sm, startup⟩
   cases start
   refine ⟨?_, fun fa args ops lo top he => ?_⟩
@@ -487,7 +533,9 @@ theorem envOf_topLevel {S : Linked} {log : List Event} {V₀ V : SharedView} {ev
   · subst he
     by_cases h₁ : LibFn.fputs ∈ libc ∨ sm = true <;> by_cases h₂ : Exposes S = true <;>
       cases startup <;> simp only [envOf, h₁, h₂, ite_true, ite_false] at h <;>
-      simp_all [Libc.noEntryWrite, Libc.noEntryAlloc, Libc.hostedTopS]
+      exact ⟨by simp_all [Libc.noEntryWrite, Libc.noEntryAlloc, Libc.hostedTopS],
+        by simp_all [Libc.noEntryWrite, Libc.noEntryAlloc, Libc.hostedTopS],
+        fun hc => by first | exact absurd hc h₁ | exact h.1.1.2 | exact h.1.2 | exact h.2⟩
 
 omit F ho in
 /-- **The world's top-level caller admits a call in at `main`'s address
@@ -526,7 +574,7 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
     (∃ ev, l = some ev ∧ s = .envWrong) ∨
       (log = [] ∧ ∃ f ops lo top m₁, l = some (.callIn f [] ops lo top) ∧ Libc.NoReads ops ∧
         (Exposes (linkOf units os) = true → Libc.NoAllocs ops) ∧ (W.startup = .plain → Libc.NoWrites ops) ∧
-        m₀.EnvOps A ops m₁ ∧
+        NoStdoutWrite W (syms "stdout") ops ∧ m₀.EnvOps A ops m₁ ∧
         s = .stmt F.mainBody.body (.endBlock [] .stop) (Act.start F.mainUnit F.mainDecl F.mainBody) [] m₁) ∨
       ∃ st ops, l = some (.exit st ops) ∧ (∃ pre sn, log = pre ++ [.retOut (some (.mk 32 st)) sn]) ∧ s = .halted := by
   have harea : (envOf W (linkOf units os) syms A).area [] = A :=
@@ -535,7 +583,7 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
   | callIn hok ht _ hops hof _ hbind =>
     simp only [ContractOK] at hok
     obtain ⟨h₁, h₂⟩ := envOf_topLevel hok
-    obtain ⟨hna, hnw⟩ := h₂ _ _ _ _ _ rfl
+    obtain ⟨hna, hnw, hns⟩ := h₂ _ _ _ _ _ rfl
     simp only [Libc.hostedTopAt, Libc.hostedTop, Event.erase, Event.eraseLog, List.map_eq_nil_iff] at h₁
     obtain ⟨rfl, hl, rfl, hnr⟩ := h₁
     obtain rfl := VerifiedCC.Proof.CStep.histViewOf_eq_nil.1 hl
@@ -545,7 +593,7 @@ theorem step_top {log : List Event} {m₀ : Mem} {l : Option Event} {s : State}
     obtain ⟨-, rfl, rfl⟩ := ofAbiList_nil hof'
     rw [params F ho] at hbind
     obtain ⟨-, rfl, rfl, rfl⟩ := bindParams_nil hbind
-    exact .inr (.inl ⟨rfl, _, _, _, _, _, rfl, hnr, hna, hnw, hops, rfl⟩)
+    exact .inr (.inl ⟨rfl, _, _, _, _, _, rfl, hnr, hna, hnw, hns, hops, rfl⟩)
   | callInVol hok ht _ hops hof hvol =>
     simp only [ContractOK] at hok
     obtain ⟨h₁, -⟩ := envOf_topLevel hok
@@ -602,44 +650,45 @@ theorem skOf_retOut {ms m : Mem} {k : Cont} {a : Act} {v : Val} {stk : List Fram
   subst hm'
   exact stdoutSame_freeAll (h hw m rfl) _
 
-/-- **After the top-level call returned 0**: the waiting state is final
-(the trace may end there, at the return, with no `exit`: the environment
-stopped), and its only other successors record the `.exit 0` response
-(then `.halted`) or a breach of the environment's contract. -/
-theorem reach_returned {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event} {sn : Snapshot}
-    {ms m : Mem} (hw : R.Body evs) (hsk : SkOf W syms ms (.wait [] m)) :
+/-- **After the top-level call returned the status `st`**: the waiting
+state is final (the trace may end there, at the return, with no `exit`:
+the environment stopped), and its only other successors record the
+`.exit st` response (then `.halted`) or a breach of the environment's
+contract. -/
+theorem reach_returned {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event} {st : BitVec 32}
+    {sn : Snapshot} {ms m : Mem} (hw : R.Body evs st) (hsk : SkOf W syms ms (.wait [] m)) :
     Reach (openLTS (linkOf units os) (envOf W (linkOf units os) syms A)) (TopI (R := R) syms ms) (WaitG R) (DoneG R)
-      (.wait [] m, .callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 0)) sn]) := by
-  refine .wait (.inr ⟨⟨m, rfl⟩, .inr ⟨fa, ops, lo, top, evs, sn, hw, rfl⟩⟩) ⟨R.inv_ret hw, hsk⟩
+      (.wait [] m, .callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 st)) sn]) := by
+  refine .wait (.inr ⟨⟨m, rfl⟩, .inr ⟨fa, ops, lo, top, evs, st, sn, hw, rfl⟩⟩) ⟨R.inv_ret hw, hsk⟩
     (by simp [openLTS]) fun l c' hs _ he => ?_
   obtain ⟨hs, hlog⟩ := hs
   rcases c' with ⟨s', lg⟩
   simp only at hs hlog
   rcases step_top F ho (fun _ _ _ _ _ h => by simp at h) hs with ⟨ev, rfl, rfl⟩ | ⟨hnil, -⟩ |
-    ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
+    ⟨st', ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
   · exact absurd (by simp [openLTS]) he
   · simp at hnil
-  · rw [show Event.callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 0)) sn] =
-      (.callIn fa [] ops lo top :: evs) ++ [.retOut (some (.mk 32 0)) sn] by simp] at hlast
+  · rw [show Event.callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 st)) sn] =
+      (.callIn fa [] ops lo top :: evs) ++ [.retOut (some (.mk 32 st)) sn] by simp] at hlast
     obtain ⟨-, h₂⟩ := List.append_inj' hlast rfl
     simp only [List.cons.injEq, Event.retOut.injEq, Option.some.injEq, AbiVal.mk.injEq, true_and, and_true] at h₂
     obtain ⟨rfl, -⟩ := h₂
-    refine .done ⟨rfl, fa, ops, lo, top, evs, sn, ops', hw, ?_⟩
+    refine .done ⟨rfl, fa, ops, lo, top, evs, st, sn, ops', hw, ?_⟩
     rw [hlog]; simp
 
-/-- **`main` returns 0 to the environment**, from any activation of
-`main` with no result object (`hd`) whose memory is sound once its
-scopes end. -/
-theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event} {ms m : Mem} {k : Cont} {a : Act}
-    (hw : R.Body evs) (ha : a.fn = F.mainDecl) (hd : a.resDest = none)
-    (hok' : MemOK (m.freeAll k.scopes)) (hsk : SkOf W syms ms (.ret (.int 0) k a [] m)) :
+/-- **`main` returns its value's status to the environment**, from any
+activation of `main` with no result object (`hd`) whose memory is sound
+once its scopes end. -/
+theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event} {v : Int} {ms m : Mem} {k : Cont}
+    {a : Act} (hw : R.Body evs (BitVec.ofInt 32 v)) (ha : a.fn = F.mainDecl) (hd : a.resDest = none)
+    (hok' : MemOK (m.freeAll k.scopes)) (hsk : SkOf W syms ms (.ret (.int v) k a [] m)) :
     Reach (openLTS (linkOf units os) (envOf W (linkOf units os) syms A)) (TopI (R := R) syms ms) (WaitG R) (DoneG R)
-      (.ret (.int 0) k a [] m, .callIn fa [] ops lo top :: evs) := by
+      (.ret (.int v) k a [] m, .callIn fa [] ops lo top :: evs) := by
   have hty : a.fn.type.ret.ty.nonAtomic = .int .int := by rw [ha]; exact ret_int F ho
   have hta : ToAbiRet (linkOf units os) ((linkOf units os).comps a.unit) ((linkOf units os).enums a.unit) m
-      a.fn.type.ret.ty.nonAtomic (.int 0) m (some (.mk 32 0)) := by
+      a.fn.type.ret.ty.nonAtomic (.int v) m (some (.mk 32 (BitVec.ofInt 32 v))) := by
     rw [hty]; exact .val (.int (n := 4) rfl)
-  have hxc : (m.freeAll k.scopes).ExposeClosure [.int 0] (m.freeAll k.scopes) :=
+  have hxc : (m.freeAll k.scopes).ExposeClosure [.int v] (m.freeAll k.scopes) :=
     .done fun b blk' hr hb' => hok'.envClosed b blk' (reachable_ints hr) hb'
   obtain ⟨sn, hsn⟩ := VerifiedCC.Proof.CStep.snapOK_exists hok'.minv
   refine .step ⟨R.inv_mid (R.mid_body hw), hsk⟩ (by simp [openLTS]) (by simp [openLTS]) (by simp [openLTS])
@@ -668,11 +717,12 @@ theorem reach_ret {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Event
   | retOutMem _ h | retOutMemShareUB _ h | retOutMemGone _ h | retOutMemRefused _ h => exact nomatch hd.symm.trans h
   | retNoreturnUB h => exact absurd (ha ▸ h) (F.noreturn os ho)
 
-/-- The states at `main`'s return, after the trace `log₀ ++ evs` of the
-plan's `Body`. -/
+/-- The states at `main`'s return of `v`, after the trace `log₀ ++ evs`
+of the plan's `Body` at `v`'s status. -/
 def RetQ (syms : String → Nat) (ms : Mem) (log₀ : List Event) (c : State × List Event) : Prop :=
-  ∃ (evs : List Event) (m : Mem) (k : Cont) (a : Act), c = (.ret (.int 0) k a [] m, log₀ ++ evs) ∧ R.Body evs ∧
-    a.fn = F.mainDecl ∧ a.resDest = none ∧ MemOK (m.freeAll k.scopes) ∧ SkOf W syms ms (.ret (.int 0) k a [] m)
+  ∃ (evs : List Event) (v : Int) (m : Mem) (k : Cont) (a : Act), c = (.ret (.int v) k a [] m, log₀ ++ evs) ∧
+    R.Body evs (BitVec.ofInt 32 v) ∧ a.fn = F.mainDecl ∧ a.resDest = none ∧ MemOK (m.freeAll k.scopes) ∧
+      SkOf W syms ms (.ret (.int v) k a [] m)
 
 omit F ho in
 theorem callW_not_top {c : State × List Event} (h : CallW W c) : ∀ m, c.1 ≠ .wait [] m := by
@@ -689,16 +739,16 @@ theorem reach_main {ms m₁ : Mem} {f : Nat} {ops : List EnvOp} {lo top : Nat} (
       (RetQ F syms ms [.callIn f [] ops lo top])
       (.stmt F.mainBody.body (.endBlock [] .stop) (Act.start F.mainUnit F.mainDecl F.mainBody) [] m₁,
         [.callIn f [] ops lo top]) := by
-  have h := F.main os ho syms A [.callIn f [] ops lo top] (P := R.Inv) (Wd := F.Wt os syms A)
+  have h := F.main os ho syms A (f := f) (ops := ops) (lo := lo) (top := top) (P := R.Inv) (Wd := F.Wt os syms A)
     (Q := RetQ F syms ms [.callIn f [] ops lo top]) hpre hok₁ (fun _ h => h)
-    (fun p hp => by simpa using R.inv_mid (fa := f) (ops := ops) (lo := lo) (top := top) hp)
-    fun evs m k a hw ha hd hok₂ hsk => .done ⟨evs, m, k, a, rfl, hw, ha, hd, hok₂, hsk⟩
+    (fun p hp => R.inv_mid (fa := f) (ops := ops) (lo := lo) (top := top) hp)
+    fun evs v m k a hw ha hd hok₂ hsk => .done ⟨evs, v, m, k, a, rfl, hw, ha, hd, hok₂, hsk⟩
   rw [F.E_eq os ho] at h
   exact Reach.tl (fun _ h => callW_not_top (F.wt_callW os ho syms A _ h)) h
 
 /-- **From a startup memory**, every execution calls `main` in, which
-runs as the plan says and returns 0, and the trace ends with the
-`.exit 0` response (module documentation), unless the environment stops
+runs as the plan says and returns a status, and the trace ends with the
+`.exit` response of that status (module documentation), unless the environment stops
 it first. The startup memory's recorded comparisons are `cs`, which name
 only the startup blocks of the symbols and string literals (`hcs`) and
 leave a placement (`hpl`); the world's symbols are at `syms` (`hsy`); for
@@ -725,12 +775,12 @@ theorem reach_init {m : Mem} (hm : InitMem (linkOf units os) m) {cs : List Place
   rcases c' with ⟨s', lg⟩
   simp only at hs hlog
   rcases step_top F ho (fun ops m₁ u d body _ hops hr ht => callIn_target F ho hm hok hops hr hb hblk hadr ht) hs with
-    ⟨ev, rfl, rfl⟩ | ⟨-, f, ops, lo, top, m₁, rfl, hr, hna, hnw, hops, rfl⟩ | ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
+    ⟨ev, rfl, rfl⟩ | ⟨-, f, ops, lo, top, m₁, rfl, hr, hna, hnw, hns, hops, rfl⟩ | ⟨st, ops', rfl, ⟨pre, sn', hlast⟩, rfl⟩
   · exact absurd (by simp [openLTS]) he
   · subst hlog
-    refine ((reach_main F ho (F.start os ho syms A hm hsy (fun h => ⟨hhr h, hna h⟩) hnw hok hops hr)
+    refine ((reach_main F ho (F.start os ho syms A hm hsy (fun h => ⟨hhr h, hna h⟩) hnw hns hok hops hr)
       (hok.envOps hops hr)).weaken (fun _ h => h) (fun c h => .inl (F.wt_callW os ho syms A c h))).bind ?_
-    rintro q ⟨evs, m₂, k, a, rfl, hw, ha, hd, hok₂, hsk⟩
+    rintro q ⟨evs, v, m₂, k, a, rfl, hw, ha, hd, hok₂, hsk⟩
     exact reach_ret F ho hw ha hd hok₂ hsk
   · simp at hlast
 

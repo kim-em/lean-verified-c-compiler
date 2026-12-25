@@ -88,7 +88,7 @@ theorem callW_step {W : World} {c : State × List Event} (h : CallW W c) : (open
 /-- **The behaviours of a derivation of the run** (module
 documentation): from the start, with the empty trace, a derivation whose
 waiting states are pending (`CallW W`) or at the top level (`hW`) and
-whose ends are `.halted` (`hQ`) gives no undefined behaviour, and every
+whose ends are `.halted` (`hQ'`) gives no undefined behaviour, and every
 behaviour has the property `T`: a behaviour that ends at an end or at a
 waiting state at the top level has it (`hend`, `htop`), a breach of the
 environment's contract after the trace of a waiting state of the

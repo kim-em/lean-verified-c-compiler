@@ -108,15 +108,16 @@ def Facts.gen (F : Facts units output) : GFacts units {} (Plan.writes F.bytes) w
   E _ _ A := env A
   E_eq os _ syms A := by rw [envOf_eq]; rfl
   Pre os _ A _ m := F.Pre os A m
-  start os ho _ A _ _ _ _ hm _ hhr _ hok hops hr := F.start os ho A hm hhr hok hops hr
+  start os ho _ A _ _ _ _ hm _ hhr _ _ hok hops hr := F.start os ho A hm hhr hok hops hr
   Wt _ _ _ := PutW
   wt_callW _ _ _ _ _ h := putW_callW h
-  respond _ _ syms A _ hw hg :=
+  respond _ _ _ hw hg :=
     putW_good (.inl (by rw [envOf_contract]; rfl)) (fun _ => rfl) hw hg
-  main os ho syms A ms _ log₀ P Wd Q hpre hok hW hP hk := by
+  main os ho syms A ms _ f ops lo top P Wd Q hpre hok hW hP hk := by
     have hsk : ∀ s, SkOf {} syms ms s := skOf_of_not (W := {}) (by simp) syms ms
-    exact (F.main os ho A log₀ (P := P) (W := Wd) (Q := Q) hpre hok hW hP fun evs m k a hw ha hd hok' =>
-      (hk evs m k a hw ha hd hok' (hsk _)).weaken (fun _ h => h.1) fun _ h => h).weaken
+    exact (F.main os ho A [.callIn f [] ops lo top] (P := P) (W := Wd) (Q := Q) hpre hok hW hP
+      fun evs m k a hw ha hd hok' =>
+        (hk evs 0 m k a ⟨hw, rfl⟩ ha hd hok' (hsk _)).weaken (fun _ h => h.1) fun _ h => h).weaken
         (fun c h => ⟨h, hsk _⟩) fun _ h => h
 
 variable (F : Facts units output)

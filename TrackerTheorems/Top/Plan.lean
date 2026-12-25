@@ -9,12 +9,12 @@ import TrackerTheorems.Says
 # The plans of the run
 
 A whole program's top-level derivation (`TrackerTheorems/Top/Program.lean`)
-calls `main` in, runs `main`'s derivation, returns 0 to the environment
-and takes its `.exit 0` response. A **plan** (`Plan W`) fixes what that
+calls `main` in, runs `main`'s derivation, returns a status to the
+environment and takes its `.exit` response with that status. A **plan** (`Plan W`) fixes what that
 derivation keeps and what every behaviour then has:
 * `Mid`, the events of `main`'s run so far after the call in, and `Body`,
-  those at its `return 0` (`main`'s proof is given the first and must
-  reach its return with the second);
+  those at its return with the returned status (`main`'s proof is given
+  the first and must reach its return with the second);
 * `Inv`, the invariant of the whole trace, which the empty trace, a
   trace of `main`'s run and a returned trace have, and which names only
   calls of functions of `W.libc` (`Plan.calls`, for `CallsOK`);
@@ -23,12 +23,13 @@ derivation keeps and what every behaviour then has:
 
 Two plans:
 * `Plan.writes out`, in the world `{}`: `main` makes the calls of
-  `putchar` for `out` (`Writes`), and every behaviour has the outcome
+  `putchar` for `out` (`Writes`) and returns 0, and every behaviour has the outcome
   `Outcome {} out`, the full description of the `putchar` rows;
 * `Plan.says W Pt`, in any world: the text written so far is a prefix
   of a text of bytes with the property `Pt` and every call is to a
   function of `W.libc` (`SaysInv`); at `main`'s return, unless an output
-  call failed, the written text has `Pt`; and every behaviour `Says W Pt`.
+  call failed, the written text has `Pt`, whatever status `main` returns;
+  and every behaviour `Says W Pt`.
   Calls of functions that write nothing (`getchar`, `malloc`, `free`)
   leave the written text as it is (`Common.scan`), so a program that
   makes them is covered; `Outcome W out` is not, since its run (`Seg`)
@@ -43,46 +44,48 @@ open VerifiedCC VerifiedCC.C VerifiedCC.Sem VerifiedCC.Logic TrackerTheorems.Run
 structure Plan (W : World) where
   /-- The events of `main`'s run so far, after the call in. -/
   Mid : List Event → Prop
-  /-- The events of `main`'s run at its `return 0`, after the call in. -/
-  Body : List Event → Prop
+  /-- The events of `main`'s run at its return, after the call in, with
+  the returned status. -/
+  Body : List Event → BitVec 32 → Prop
   /-- The invariant of the whole trace. -/
   Inv : List Event → Prop
   /-- The property of every behaviour. -/
   Tgt : Beh Event → Prop
   /-- A returned run is a run so far. -/
-  mid_body : ∀ {evs}, Body evs → Mid evs
+  mid_body : ∀ {evs st}, Body evs st → Mid evs
   inv_nil : Inv []
   inv_mid : ∀ {fa ops lo top p}, Mid p → Inv (.callIn fa [] ops lo top :: p)
-  inv_ret : ∀ {fa ops lo top evs sn}, Body evs →
-    Inv (.callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 0)) sn])
+  inv_ret : ∀ {fa ops lo top evs st sn}, Body evs st →
+    Inv (.callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 st)) sn])
   /-- The invariant names only calls of functions of `W.libc`. -/
   calls : ∀ {tr f args sp}, Inv tr → Event.extCall f args sp ∈ tr → ∃ fn ∈ W.libc, fn.name = f
   tgt_nil : Tgt (.term [])
-  tgt_ret : ∀ {fa ops lo top evs sn}, Body evs →
-    Tgt (.term (.callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 0)) sn]))
-  tgt_exit : ∀ {fa ops lo top evs sn ops'}, Body evs →
-    Tgt (.term (.callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 0)) sn, .exit 0 ops']))
+  tgt_ret : ∀ {fa ops lo top evs st sn}, Body evs st →
+    Tgt (.term (.callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 st)) sn]))
+  tgt_exit : ∀ {fa ops lo top evs st sn ops'}, Body evs st →
+    Tgt (.term (.callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 st)) sn, .exit st ops']))
   tgt_envBad : ∀ {tr e}, Inv tr → Tgt (.envBad (tr ++ [e]))
   tgt_diverge : ∀ {tr}, Pending W tr → Inv tr → Tgt (.diverge tr)
 
 variable {W : World} (R : Plan W)
 
 /-- **A state waiting at the top level**, the environment in control and
-nothing pending: before `main` is called in, or after it returned 0
-having run as `R.Body` says. -/
+nothing pending: before `main` is called in, or after it returned a
+status having run as `R.Body` says. -/
 def TopG (c : State × List Event) : Prop :=
   (∃ m, c.1 = .wait [] m) ∧
-    (c.2 = [] ∨ ∃ fa ops lo top evs sn, R.Body evs ∧ c.2 = .callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 0)) sn])
+    (c.2 = [] ∨ ∃ fa ops lo top evs st sn, R.Body evs st ∧
+      c.2 = .callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 st)) sn])
 
 /-- The waiting states of the top-level derivation: pending in a call of
 a function of `W.libc` (`CallW`), or at the top level. -/
 def WaitG (c : State × List Event) : Prop := CallW W c ∨ TopG R c
 
 /-- The end of the run: the modeled final state `.halted`, after `main`
-returned 0 and the environment responded with `.exit 0`. -/
+returned a status and the environment responded with `.exit` of it. -/
 def DoneG (c : State × List Event) : Prop :=
-  c.1 = .halted ∧ ∃ fa ops lo top evs sn ops', R.Body evs ∧
-    c.2 = .callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 0)) sn, .exit 0 ops']
+  c.1 = .halted ∧ ∃ fa ops lo top evs st sn ops', R.Body evs st ∧
+    c.2 = .callIn fa [] ops lo top :: evs ++ [.retOut (some (.mk 32 st)) sn, .exit st ops']
 
 /-- **The behaviours of a top-level derivation of a plan**: from the
 start, with the empty trace, no undefined behaviour, and every behaviour
@@ -93,9 +96,9 @@ theorem Plan.beh {L : Linked} {E : EnvSpec} {X : State × List Event → Prop} {
     Safe (openLTS L E) c₀ ∧ ∀ b, Behaves (openLTS L E) c₀ b → R.Tgt b := by
   refine beh_of_reach (W := W) (fun c hw => hw.imp id fun h => h.1) (fun c hq => hq.1) ?_ ?_
     (fun c e _ hi => R.tgt_envBad hi.1) (fun c _ hc hi => R.tgt_diverge hc.2 hi.1) hc₀ h
-  · rintro c ⟨-, fa, ops, lo, top, evs, sn, ops', hb, hc⟩
+  · rintro c ⟨-, fa, ops, lo, top, evs, st, sn, ops', hb, hc⟩
     rw [hc]; exact R.tgt_exit hb
-  · rintro c m (⟨⟨_, _, _, _, _, _, _, _, _, _, h⟩, -⟩ | ⟨-, h₀ | ⟨fa, ops, lo, top, evs, sn, hb, hc⟩⟩) hm
+  · rintro c m (⟨⟨_, _, _, _, _, _, _, _, _, _, h⟩, -⟩ | ⟨-, h₀ | ⟨fa, ops, lo, top, evs, st, sn, hb, hc⟩⟩) hm
     · rw [hm] at h; cases h
     · rw [h₀]; exact R.tgt_nil
     · rw [hc]; exact R.tgt_ret hb
@@ -143,28 +146,30 @@ theorem returned_of {fa : Nat} {ops : List EnvOp} {lo top : Nat} {evs : List Eve
   ⟨fa, ops, lo, top, _, evs, sn, hw.seg (by simp) hb _, flatten_map_singleton _, rfl⟩
 
 /-- **The plan of a program meant to write `out` with `putchar`** in the
-world `{}`: `main` makes the calls of `putchar` for `out` (`Writes`), the
-trace is a prefix of the run (`RunPrefix`), and every behaviour has the
-outcome `Outcome {} out`. -/
+world `{}`: `main` makes the calls of `putchar` for `out` (`Writes`) and
+returns 0, the trace is a prefix of the run (`RunPrefix`), and every
+behaviour has the outcome `Outcome {} out`. -/
 def Plan.writes : Plan {} where
   Mid := WritesPre out.toList
-  Body := Writes out.toList
+  Body evs st := Writes out.toList evs ∧ st = 0
   Inv := RunPrefix {} out
   Tgt := Outcome {} out
-  mid_body hw := .done hw
+  mid_body hw := .done hw.1
   inv_nil := by
     obtain ⟨evs₀, hw₀⟩ := Writes.exists_ out.toList
     exact ⟨_, ⟨0, [], 0, 0, _, evs₀, fun _ => none, [], hw₀.seg (by simp) hb _, flatten_map_singleton _, rfl⟩,
       List.nil_prefix⟩
   inv_mid h := runPrefix_of hb h
-  inv_ret {fa ops lo top evs sn} hw :=
-    ⟨_, ⟨fa, ops, lo, top, _, evs, sn, [], hw.seg (by simp) hb _, flatten_map_singleton _, rfl⟩,
+  inv_ret {fa ops lo top evs st sn} := fun ⟨hw, hst⟩ => by
+    subst hst
+    exact ⟨_, ⟨fa, ops, lo, top, _, evs, sn, [], hw.seg (by simp) hb _, flatten_map_singleton _, rfl⟩,
       ⟨[.exit 0 []], by simp⟩⟩
   calls h he := ⟨.putchar, List.mem_singleton_self _, (RunPrefix.extCall_putchar h he).symm⟩
   tgt_nil := .inr (.inl rfl)
-  tgt_ret hw := .inr (.inr (returned_of hb hw))
-  tgt_exit {fa ops lo top evs sn ops'} hw :=
-    .inl ⟨fa, ops, lo, top, _, evs, sn, ops', hw.seg (by simp) hb _, flatten_map_singleton _, by simp⟩
+  tgt_ret := fun ⟨hw, hst⟩ => by subst hst; exact .inr (.inr (returned_of hb hw))
+  tgt_exit {fa ops lo top evs st sn ops'} := fun ⟨hw, hst⟩ => by
+    subst hst
+    exact .inl ⟨fa, ops, lo, top, _, evs, sn, ops', hw.seg (by simp) hb _, flatten_map_singleton _, by simp⟩
   tgt_envBad h := ⟨_, _, rfl, h⟩
   tgt_diverge hp h := ⟨hp, h⟩
 
@@ -185,8 +190,8 @@ def TextPre (Pt : List Char → Prop) (tr : List Event) : Prop :=
 def SaysInv (W : World) (Pt : List Char → Prop) (tr : List Event) : Prop := TextPre Pt tr ∧ LibCalls W tr
 
 /-- **The events of `main`'s run at its return** for the plan
-`Plan.says W Pt`: the invariant, and, unless an output call failed, the
-written text has the property `Pt`. -/
+`Plan.says W Pt`, whatever the returned status: the invariant, and,
+unless an output call failed, the written text has the property `Pt`. -/
 def SaysBody (W : World) (Pt : List Char → Prop) (evs : List Event) : Prop :=
   SaysInv W Pt evs ∧ (¬ OutFailed evs → Pt (written evs))
 
@@ -237,7 +242,7 @@ theorem says_term {W : World} {Pt : List Char → Prop} {evs tr : List Event} (h
 property `Pt` that some text of bytes has. -/
 def Plan.says (W : World) (Pt : List Char → Prop) (hPt : ∃ T, Pt T ∧ Bytes T) : Plan W where
   Mid := SaysInv W Pt
-  Body := SaysBody W Pt
+  Body evs _ := SaysBody W Pt evs
   Inv := SaysInv W Pt
   Tgt := Says W Pt
   mid_body hb := hb.1
