@@ -110,7 +110,7 @@ is one C step and an address and a store of the lowered code
 up (`StR.zero`). -/
 inductive ZeroRun (G : Cfg.Ctx) : Cfg.Temps → C.Mem → List St → C.Mem → Prop
   | done {ρ mL mC} : MemEq mC mL → ZeroRun G ρ mL [] mC
-  | step {ρ mL i rest mC} : Cfg.isCall i = false → i.isVaArg = false → (∃ ρ' mL', InstrStep G ρ i mL ρ' mL') →
+  | step {ρ mL i rest mC} : Cfg.isCall i = false → i.isVaArg = false → i.isAtomic = false → (∃ ρ' mL', InstrStep G ρ i mL ρ' mL') →
       (∀ ρ' mL', InstrStep G ρ i mL ρ' mL' → ZeroRun G ρ' mL' rest mC) → ZeroRun G ρ mL (.instr i :: rest) mC
 
 /-- **A run of lowered code that reaches C's memory**, without C: the
@@ -223,10 +223,10 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   /-- `PathTyped`: every source expression of the state has its member
   operands typed where the root is volatile, names only globals its
   unit uses, has no member operand rooted at a local whose declared type
-  has `C.hasVolatile` (`LocalMembersOK`), and no lvalue conversion that
-  is a volatile parameter's entry read (`LocalNoEntryRead`); the two
-  body clauses are indexed by the active activation's body, and by each
-  suspended activation's for its frame (`StatePT`, `PathTypedState.lean`;
+  has `C.hasVolatile` (`LocalMembersOK`); the one
+  body-indexed clause (`LocalMembersOK`) is indexed by the active
+  activation's body, and by each suspended activation's for its frame,
+  the others by the linked unit (`StatePT`, `PathTypedState.lean`;
   kept by `statePT_step`; c-2a-ii settled item 26). -/
   paths : StatePT (srcL ps) s
   /-- The linked source is well formed (`Linked.WF`), a constant of the
@@ -286,6 +286,26 @@ theorem ObjsVolOK.params {ps : List Program} [Profiles ps] (h : ObjsVolOK ps) {u
     (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∀ p ∈ body.params.toList, C.TyNoVol ((srcL ps).comps u) p.var.type ∨ AutoVolTy p.var.type :=
   fun p hp => h.objs _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
+
+/-- **A volatile parameter of an activation is an integer other than
+`_Bool`** (`AutoVolOK`: its type is `AutoVolTy`, a scalar one): the
+type a volatile parameter's entry read (`C.paramRead`) reads through,
+with `volatile` removed, has an integer chunk, `Cfg`'s of the lowered
+type (`head_load`'s `entry` case). -/
+theorem ObjsVolOK.volParam {ps : List Program} [Profiles ps] (h : ObjsVolOK ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
+    ∀ p ∈ a.body.params.toList, p.var.type.quals.volatile = true →
+      ∃ k q w, p.var.type = .mk (.int k) q w ∧ k ≠ .bool := by
+  intro p hp hv
+  obtain ⟨sym, hd⟩ := ha
+  obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
+  obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem hP hd
+  have hA := h.auto P (List.mem_of_getElem? hP) _ hmem _ hb
+  rcases hA.1 p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) with h0 | h0
+  · have := h0 [] 0 p.var.type (by simp [C.subobject])
+    rw [hv] at this; cases this
+  · obtain ⟨k, q, w, he⟩ := hA.2.1 p hp h0
+    refine ⟨k, q, w, he, ?_⟩
+    rw [he] at h0; exact h0.2.2.2.2
 
 /-- The objects of a typed unit's definitions have distinct names. -/
 theorem bodyVars_nodup {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ L) {u sym d body}
@@ -380,31 +400,10 @@ theorem InvAt.resNoVolHit {vo : Bool} {fl : Bool} {ps : List Program} [Profiles 
 
 /-! ### `resTemp` in an activation with a result object -/
 
-theorem stWrites_markEntry : ∀ s, stWrites (markEntry s) = stWrites s
-  | .seq a b => by simp only [markEntry, stWrites, stWrites_markEntry a, stWrites_markEntry b]
-  | .instr i => by cases i <;> rfl
-  | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .scope _ _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
-
-theorem stWrites_markSeq : ∀ k s, stWrites (markSeq k s) = stWrites s
-  | 0, _ => rfl
-  | k + 1, .seq a b => by simp only [markSeq, stWrites, stWrites_markEntry, stWrites_markSeq k b]
-  | _ + 1, .instr i | _ + 1, .goto _ _ | _ + 1, .label _ _ | _ + 1, .case _ _ _ _ | _ + 1, .dflt _ _
-  | _ + 1, .block _ | _ + 1, .loop _ | _ + 1, .scope _ _ | _ + 1, .switch _ _ | _ + 1, .ite _ _ _ | _ + 1, .skip
-  | _ + 1, .exit _ | _ + 1, .ret _ | _ + 1, .trap | _ + 1, .dynExit _ _ | _ + 1, .dynAlloc _ _ _
-  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ | _ + 1, .callMem .. | _ + 1, .endFull => stWrites_markEntry _
-
-theorem stWrites_markInits (k : Nat) : ∀ s, stWrites (markInits k s) = stWrites s
-  | .scope ss t => by simp only [markInits, stWrites, stWrites_markSeq]
-  | .seq _ _ | .instr _ | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
-
 /-- `lowS_noSetRes`, for the entry statement's lowering. -/
 theorem LowEntryAt.noSetRes {fl : Bool} {X : SCtx} {body S n'} (h : LowEntryAt fl X body 1 S n') :
     resTemp.idx ∉ stWrites S := by
-  rcases h with ⟨-, h⟩ | ⟨-, S₀, h, rfl⟩
-  · exact lowS_noSetRes h
-  · rw [stWrites_markInits]; exact lowS_noSetRes h
+  rcases h with ⟨-, h⟩ | ⟨-, h⟩ <;> exact lowS_noSetRes h
 
 /-- A related activation with a result object runs a body lowered by
 `funcMem` (`ActRAt.res`), which sets no `resTemp`. -/
@@ -568,7 +567,7 @@ theorem RelAt.step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s 
     · exact .inr ⟨i', _, ⟨rfl, .inr ⟨s₂, .refl _, hms', hinv', hres' hres⟩⟩, .inl hp⟩
 
 /-- **A refusal of the target** (a silent step to `.refused`, such as a
-failed exposure, `Lc.Step.exposeRefused`) is matched by no C step: the
+placement refusal at a return, `Lc.Step.retOutRefused`) is matched by no C step: the
 refused state matches every C state (`MSAt.refused`), at the index `0`,
 below every positive index. -/
 theorem RelAt.refused_step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Event} {s : C.State × List C.Event}
@@ -578,34 +577,6 @@ theorem RelAt.refused_step {fl : Bool} {i : Nat} {t : Lc.State} {log : List C.Ev
   obtain ⟨hlog, hb | ⟨s₁, hs, -, hinv⟩⟩ := h
   · exact ⟨0, s, RelAt.bad hlog hb, .inr ⟨.refl _, hi⟩⟩
   · exact ⟨0, s, ⟨hlog, .inr ⟨s₁, hs, .refused, hinv.1, trivial⟩⟩, .inr ⟨.refl _, hi⟩⟩
-
-/-- The index of a matched statement state is positive: it bounds the
-statement's measure (`meas`), which is. -/
-theorem MSAt.stmt_pos {fl : Bool} {i : Nat} {S K a' stk' m'} {s : C.State}
-    (h : MSAt EM ps us fl i (.stmt S K a' stk' m') s) : 0 < i := by
-  have hS : ∀ S : St, 0 < stSize S := fun S => by cases S <;> simp only [stSize] <;> omega
-  cases h with
-  | stmt _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
-  | expr _ _ _ _ hle => have := hS S; simp only [meas] at hle; omega
-  | retMem _ _ _ _ _ _ _ _ hw =>
-    cases hw with
-    | copied _ _ _ hle => have := hS S; simp only [meas] at hle; omega
-
-/-- **A refusal of a statement state of the target** (`Lc.Step.exposeRefused`)
-is matched as `Sem.BSim.step` asks, in one of two ways. Either C has
-already gone wrong (`SilentBad`: a silent run of C reaches undefined
-behaviour or a contract violation of the environment; no index is
-given), or C takes no step (`Star.refl`) to a state that the refused
-target matches (`MSAt.refused`) at the index `0`, below the current
-index, which bounds the statement's measure and so is positive
-(`MSAt.stmt_pos`). -/
-theorem RelAt.refused_stmt {fl : Bool} {i : Nat} {S K a' stk' m'} {log : List C.Event} {s : C.State × List C.Event}
-    (h : RelAt EM ps us fl vo E i (.stmt S K a' stk' m', log) s) :
-    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl vo E i' (.refused, log) s' ∧
-      (Plus (C.openLTS (srcL ps) E) s [] s' ∨ (Star (C.openLTS (srcL ps) E) s [] s' ∧ i' < i)) := by
-  obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv⟩⟩ := h
-  · exact .inl hb
-  · exact .inr (RelAt.refused_step ⟨hlog, .inr ⟨s₁, hs, hms, hinv⟩⟩ hms.stmt_pos)
 
 /-- A silent C step, to a state with the invariants, matches a refusal
 of the target (for `RelAt.step`, at the index `0`, whatever the target's). -/

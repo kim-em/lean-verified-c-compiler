@@ -636,10 +636,6 @@ def vaArgRule (t : Sty) : FixedRule (.vaArg t) where
 checked unit reaches it. -/
 def dynRule : FixedRule .dyn := { name := "dyn (refused)", lower := fun _ _ k => ([], k) }
 
-/-- The exposure of a stored structure result's pointer fragments
-(`FSig.expose`): no code. -/
-def exposeRule : FixedRule .expose := { name := "expose", lower := fun _ _ k => ([], k) }
-
 /-- The fixed rule of a signature. -/
 def fixedFor : (s : FSig) → FixedRule s
   | .callDirect r => callDirectRule r
@@ -658,7 +654,6 @@ def fixedFor : (s : FSig) → FixedRule s
   | .vaCopy => vaCopyRule
   | .vaArg t => vaArgRule t
   | .dyn => dynRule
-  | .expose => exposeRule
 
 /-- The fixed rules, in the order of `Sigs.fixed`. -/
 def fixed : List AFixed := Sigs.fixed.map fun s => ⟨s, fixedFor s⟩

@@ -81,14 +81,6 @@ structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List 
   automatic volatile objects (`ObjsVolOK`; `objsVolOK_objs_of_lower`,
   `autoVolOK_of_lower`). -/
   novol : ObjsVolOK ps
-  /-- Transitional (c-2a-iii-2d-2b): no subobject of a parameter or an
-  automatic object is volatile (`Progress.AutoNoVol`,
-  `autoNoVol_of_lower`). Read only at the `generalised by c-2a-iii-2d`
-  labels 12–16 (`call_reach`, `callIn_step`, `goto_run`; label 11,
-  `done_init`, is a real case since c-2a-iii-2d-2c) and 17–19
-  (`statePT_step`'s volatile entries, through `InvAt.step`);
-  c-2a-iii-2d-2d deletes it. -/
-  autoNoVol : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P
 
 /-- `SettingAt` without the floats slice. -/
 abbrev Setting := SettingAt false false

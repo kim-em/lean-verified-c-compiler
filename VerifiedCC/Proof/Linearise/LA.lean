@@ -214,7 +214,6 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [OwnK.commit_blocks, OwnK.commit_blocks]; exact hbd) (by rfl) (by rfl) (by rfl)
   | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
-  | exposeFrags _ _ _ _ _ _ hE => exact ofGrow (exposeFrags_grow hE)
   | farith => exact refl _
   | fconv => exact refl _
 
@@ -223,6 +222,15 @@ theorem vinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event}
   cases h with
   | load _ _ hL hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
   | store _ _ hS hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+
+theorem avinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : AtomVolInstrStep X ρ i m ev ρ' m') : KeepA m m' := by
+  cases h with
+  | load _ hL _ hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | store _ _ hS _ hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | rmw _ _ hL _ hS _ hR hV₁ hV₂ =>
+    exact ((loadAt hL).trans (store hS)).trans
+      (ofGrow ((reveal_grow hR).trans ((volVal_grow hV₁).trans (volVal_grow hV₂))))
 
 theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a v m') : KeepA m m' := by
   obtain ⟨_, _, _, _, _, he, _, hc⟩ := h
@@ -450,9 +458,10 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
     simp only [LA, liveOf, memOf] at h ⊢; exact LA.mono h (KeepA.instr hx)
   | opUB => exact hnil
   | vaArgPlacedUB => exact hnil
-  | exposeRefused => exact ⟨List.nodup_nil, fun _ h => by cases h⟩
   | vol _ _ hx =>
     simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢; exact LA.mono h (KeepA.vinstr hx)
+  | atomVol _ _ hx =>
+    simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢; exact LA.mono h (KeepA.avinstr hx)
   | volUB => exact hnil
   | call hc =>
     cases hc with

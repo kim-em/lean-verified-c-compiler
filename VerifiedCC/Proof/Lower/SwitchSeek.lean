@@ -77,7 +77,7 @@ theorem ovfCode_jf (n : Nat) (es : List AExpr) (wk sk rk ep al) : JFree (Overflo
 mutual
 theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r n' → JFree code
   | .intConst _ | .sizeofType _ | .alignofType _ => .nil
-  | .load h _ _ _ => (lowL_jf h).append (.instr _)
+  | .load h _ _ _ _ => (lowL_jf h).append (.instr _)
   | .arrayDecay h | .funDecay h => lowL_jf h
   | .toVoid h | .nullPtr h _ | .nullKeep h | .ptrPtr h => lowR_jf h
   | .ptrToInt h _ => (lowR_jf h).append (.instr _)
