@@ -261,22 +261,25 @@ structure Component where
   foreign objects name the loader's data objects, or a section's
   `__start_`/`__stop_` bounds). -/
   extSyms : List Label := []
-  /-- For the linker's `.got` (a foreign component), the GOT slots
-  (docs/design/CODE-MODELS.md, section 11): each name a slot is for, with
-  the slot's load address. The slot is the 8 bytes from it, which the
-  loader fills, before any of our code runs, with the address its lookup
-  resolves the name to. `linkWith` and `link` keep in `Linked.got` the
-  slots that pass the slot rules (`gotKept`, `Component.gotSlotBad`) and
-  drop the rest, both slots of a clash: a dropped slot's bytes are
-  ordinary data of the image, of which the model assumes nothing.
-  Default `[]`. -/
+  /-- For the linker's `.got` (a foreign component), the candidate GOT
+  slots (docs/design/CODE-MODELS.md, section 11): metadata giving each
+  name a slot is for, with the slot's load address; the slot is the 8
+  bytes from it. That the loader fills a slot with the address of its
+  name is no fact of this field: a later load premise states it, for the
+  kept slots. `linkWith` and `link` keep in `Linked.got` the slots that
+  pass the slot rules (`gotKept`, `Component.gotSlotBad`) and drop the
+  rest, both slots of a clash. A dropped slot adds no link error and no
+  premise about any byte: whatever it names stays under the ordinary
+  rules of pieces and the loader. Default `[]`. -/
   gotSlots : List (Label × Nat) := []
-  /-- For the linker's component: the output is an executable loaded at
-  its link-time address (`ET_EXEC`), where `ld` relaxes a GOT load of a
-  name the image defines to a `mov` of the address as an immediate,
-  rather than the PC-relative `lea` of a PIE or a shared object
-  (section 11). Default `false`. The link takes it from any component
-  (`Linked.fixedLoad`). -/
+  /-- Metadata for the linker's component: the output is an executable
+  loaded at its link-time address (`ET_EXEC`). There `ld` may relax an
+  eligible GOT load of a name the image defines, whose address fits a
+  sign-extended 32-bit immediate, to a `mov` of the address as an
+  immediate rather than the PC-relative `lea` of a PIE or a shared
+  object (section 11); nothing reads the flag yet. Default `false`. The
+  link sets `Linked.fixedLoad` when any component has it
+  (`cs.any (·.fixedLoad)`). -/
   fixedLoad : Bool := false
 
 namespace Component
@@ -607,8 +610,10 @@ structure Linked where
   foreign allocation is not one). -/
   commonTails : List (Nat × Nat) := []
   /-- The GOT slots of the link that pass the slot rules (`gotKept`, in
-  link order): each name with its slot's address, the names distinct and
-  the slots apart. -/
+  link order): each name with its slot's address. In the result of a
+  successful `link` or `linkWith` the names are distinct and the slots
+  apart (`LinkWithFacts.gotKept_pairwise`); a `Linked` built directly
+  need not be. -/
   got : List (Label × Nat) := []
   /-- Whether the output is loaded at its link-time address
   (`Component.fixedLoad` of any component). -/
@@ -1198,17 +1203,19 @@ theorem labelFrom_freshLabel (ds : List SDir) (a : Int64) : Linked.labelFrom (fr
       | _ => rfl
     rw [hd]; exact ih _ (by omega)
 
-/-- The GOT slots of the components (`Component.gotSlots`), in link
-order, before the slot rules (`gotKept`) drop any. -/
+/-- The candidate GOT slots of the components (`Component.gotSlots`), in
+link order, before the slot rules (`gotKept`) drop any. -/
 def gotOf (cs : List Component) : List (Label × Nat) := cs.flatMap (·.gotSlots)
 
 /-- Whether the GOT slot `(n, a)` of component `c` breaks a slot rule
-(`gotKept`), `all` the link's slots (`gotOf`) and `ours` the names our
-units define: `c` is one of our units, `[a, a + 8)` is not inside one of
-`c`'s `.data` pieces, another slot of the link is for `n` too or meets
-`[a, a + 8)` (the slot itself is one of `all`, so more than one means
-another; a slot listed twice counts twice), or one of our units defines
-`n`. A rule of two slots breaks for both. -/
+(`gotKept`), `all` the link's candidate slots (`gotOf`, before any is
+dropped) and `ours` the names of our units (their definition rows and
+their labels): `c` is one of our units, `[a, a + 8)` is not inside one
+of `c`'s own `.data` pieces (a single piece, as given, before erasure),
+another candidate slot of the link is for `n` too or meets `[a, a + 8)`
+(the slot itself is one of `all`, so more than one means another; a
+slot listed twice counts twice), or `n` is one of `ours`. A rule of two
+slots breaks for both. -/
 def Component.gotSlotBad (c : Component) (all : List (Label × Nat)) (ours : List Label) (n : Label) (a : Nat) : Bool :=
   !c.foreign ||
     !(c.pieces.any fun p => p.kind == .data && decide (p.base ≤ a) && decide (a + 8 ≤ p.hi)) ||
@@ -1216,18 +1223,17 @@ def Component.gotSlotBad (c : Component) (all : List (Label × Nat)) (ours : Lis
     ours.contains n
 
 /-- **The kept GOT slots** (`Linked.got`; docs/design/CODE-MODELS.md,
-section 11): the slots of the components (`gotOf`) that break no slot
-rule (`Component.gotSlotBad`), in link order. A slot that breaks one is
-dropped, not refused: the link does not fail, and the model knows
-nothing of the dropped slot, whose bytes stay ordinary data of the
-image. A slot of a clash of two (two slots that meet, or two for one
+section 11): the candidate slots of the components (`gotOf`) that break
+no slot rule (`Component.gotSlotBad`), in link order. A slot that breaks
+one is dropped, not refused: it adds no link error (the link may still
+fail for another reason) and no premise about any byte, whatever it
+names. A slot of a clash of two (two slots that meet, or two for one
 name) is dropped with the other, so the kept slots are for distinct
-names and pairwise apart (`LinkWithFacts.gotKept_pairwise`). A name one
-of our units defines keeps no slot: the image reaches it by the relaxed
-instruction, not through the GOT. -/
+names and pairwise apart (`LinkWithFacts.gotKept_pairwise`). A name of
+our units keeps no slot. -/
 def gotKept (cs : List Component) : List (Label × Nat) :=
   let all := gotOf cs
-  let ours := (cs.filter (!·.foreign)).flatMap fun c => c.defs.map (·.name)
+  let ours := (cs.filter (!·.foreign)).flatMap fun c => c.defs.map (·.name) ++ c.labels
   cs.flatMap fun c => c.gotSlots.filter fun s => !c.gotSlotBad all ours s.1 s.2
 
 /-- **Static linking, as the model sees it.** Resolve the components'

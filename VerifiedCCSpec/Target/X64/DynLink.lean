@@ -134,14 +134,21 @@ def renameDir (f : Label → Label) (d : SDir) : SDir :=
 
 /-- **A component with its names renamed by `f`**: its pieces' labels
 and mentions (`renameDir`), its definitions, the labels of its
-writable objects and of its volatile-access table, and its external
-names (`extSyms`). -/
+writable objects and of its volatile-access table, its external names
+(`extSyms`), and the names of its GOT slots (`Component.gotSlots`), at
+their addresses. A slot whose name as written holds a `$` is dropped
+first: that is a spelling a qualified name could have (`qualName`), and
+`Main.DynNamesFresh` does not see slot names, so such a slot could
+otherwise stand for another image's private name. Dropping it removes
+metadata only (`Link.gotKept`): the link neither fails nor learns
+anything of the slot's bytes. -/
 def renameComp (f : Label → Label) (c : Component) : Component :=
   { c with pieces := c.pieces.map fun p => { p with dirs := p.dirs.map (renameDir f) },
            defs := c.defs.map fun d => { d with name := f d.name },
            writable := c.writable.map fun e => (f e.1, e.2),
            vols := c.vols.map fun e => (f e.1, e.2),
-           extSyms := c.extSyms.map f }
+           extSyms := c.extSyms.map f,
+           gotSlots := (c.gotSlots.filter fun s => !s.1.toList.contains '$').map fun s => (f s.1, s.2) }
 
 /-- The listed objects that musl 1.2.5's loader reads or writes through a
 slot before it hands control to the program. -/

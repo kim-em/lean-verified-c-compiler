@@ -766,38 +766,50 @@ it links against foreign `.rodata`. Tests: `Target/LinkTests.lean`
 `writable_foreign_rodata_rejected`, `writable_foreign_unchecked`,
 `two_object_writable_links`, `two_object_own_rodata_rejected`);
 mutations `link-e6-readonly-object` and `link-roobj-one-hull`.
-A foreign component may carry GOT slots (`Component.gotSlots`, #859,
-docs/design/CODE-MODELS.md section 11). Each slot names an import and
-gives the address of the 8-byte word the linker allocated for that
-import's address. The link keeps a slot in its GOT (`Linked.got`,
-`gotKept`) only when the slot passes four rules
+A component may carry candidate GOT slots (`Component.gotSlots`, #859,
+docs/design/CODE-MODELS.md section 11). These are metadata: each names
+an import and gives the address of the 8-byte word the linker allocated
+for that import's address. The link keeps a candidate in its GOT
+(`Linked.got`, `gotKept`, in link order) only when all of these hold
 (`Component.gotSlotBad`):
-- it lies inside one of its component's `.data` pieces;
-- it meets no other slot of the link;
-- it is the only slot for its name;
-- it names nothing one of our units defines.
+- its component is foreign;
+- it lies inside one of that component's own `.data` pieces, a single
+  piece as given;
+- it meets no other candidate slot of the link, kept or not;
+- it is the only candidate for its name;
+- its name is neither a definition row (`Component.defs`) nor a label
+  of our units.
 
-A slot that breaks any rule is dropped, not refused, so the link still
-succeeds. A rule involving two slots (two that meet, or two for one
-name) drops both, never only the later one. As a result, the kept slots
-are for distinct names and pairwise apart: `LinkWithFacts.gotKept_pairwise`
-proves this from the rule and does not assume it. A dropped slot's bytes
-are ordinary data of the image's `.data` piece, and the model knows
-nothing of them. This is sound because the model claims something about
-a slot's memory (the loaded address in it) only for a kept slot, and a
-reference through the GOT needs a kept slot for its name. A dropped
-slot is therefore only as good as no slot. A reference to a name with no
-kept slot is still refused (`modifier`, test `got_ref_dropped_slot_rejected`).
-So is every `.got` reference for now, since nothing reads the GOT yet.
-Dropping rather than refusing keeps Theorem 1's totality, whose foreign
-components (`ForeignFor`) say nothing of slots. The link also records
-whether the output is loaded at its link-time address
-(`Component.fixedLoad`, `Linked.fixedLoad`). A link of components with
-no slots is the link it was before the GOT fields
+A candidate that breaks any rule is dropped, not refused: it adds no
+link error, so a link that is otherwise valid succeeds without it. A
+rule involving two candidates (two that meet, or two for one name) drops
+both, never only the later one. As a result, the kept slots of a
+successful link are for distinct names and pairwise apart:
+`LinkWithFacts.gotKept_pairwise` proves this from the rules and does not
+assume it. G2a attaches no memory claim to any slot, kept or dropped.
+Whatever a dropped candidate names (its piece's data, our data, code, or
+no piece) stays under the ordinary rules of pieces and the loader, and
+the slot metadata adds no premise about those bytes. This stays sound
+when the GOT is read (later G2 PRs) because only kept slots will carry
+the loaded-address premise, and a `.got` operand will need a kept slot
+for its name. For now `Linked.wfErrors` refuses every `.got` operand
+(`modifier`, when the link reaches that check), whether or not its name
+has a kept slot. A `.got` operand of a name nothing defines also gets
+`undefinedRef`. In the joint link (`Main.dynComps`) slot names are
+renamed with the image's other names (`renameComp`). A candidate whose
+name as written holds a `$` is dropped first, because such a spelling
+could be another image's qualified private name. Dropping rather than
+refusing keeps Theorem 1's totality, whose foreign components
+(`ForeignFor`) say nothing of slots. The link also sets
+`Linked.fixedLoad` when any component has `Component.fixedLoad`
+(`cs.any`). Nothing reads that flag yet. With no candidate slots the
+GOT is empty (`LinkWithFacts.gotKept_eq_nil`). With, in addition, no
+component's `fixedLoad` set, the flag is `false`
 (`LinkWithFacts.linkWith_got_free`). Tests: `Target/LinkTests.lean`
-(`got_slots_kept`, `got_slot_outside_data_dropped`,
+(`got_slots_kept`, `got_fixedLoad_any`, `got_slot_outside_data_dropped`,
 `got_slot_overlap_dropped`, `got_slot_twice_dropped`,
-`got_slot_ours_dropped`, `got_ref_dropped_slot_rejected`). The result is a `Linked` program: the
+`got_slot_ours_dropped`, `got_slot_renamed`,
+`got_ref_dropped_slot_rejected`, `Commons.got_slot_common`). The result is a `Linked` program: the
 pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).

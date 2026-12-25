@@ -356,7 +356,7 @@ theorem gotSlotBad_rebase (c : Component) (all : List (Label × Nat)) (ours : Li
 they must lie in all move by `β`, so the same slots are kept, moved. -/
 theorem gotKept_rebase (cs : List Component) :
     gotKept (cs.map (·.rebase β)) = (gotKept cs).map (rebaseSlot β) := by
-  simp only [gotKept, gotOf_rebase, List.flatMap_map, List.filter_map, comp_foreign, comp_defs,
+  simp only [gotKept, gotOf_rebase, List.flatMap_map, List.filter_map, comp_foreign, comp_defs, comp_labels,
     comp_gotSlots, Function.comp_def, rebaseSlot_fst, rebaseSlot_snd, gotSlotBad_rebase, List.map_flatMap]
 
 theorem linkL0_rebase (cs : List Component) (envRet : Label) :

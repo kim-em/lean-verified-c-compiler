@@ -375,10 +375,11 @@ theorem gotKept_eq_nil {cs : List Component} (h : ∀ c ∈ cs, c.gotSlots = [])
   rw [h c hc]
   rfl
 
-/-- **A GOT-free `linkWith` is the link without the GOT** (the identity
-for links with no GOT slots and no fixed-address load): the linked
-program has an empty GOT and relaxes no load to a fixed address, so
-its model is the one every link had before the GOT fields existed. -/
+/-- **A GOT-free `linkWith` has no GOT** (for links with no candidate
+GOT slots and no `fixedLoad` component): its `got` is empty and its
+`fixedLoad` false. That this leaves the link's behaviour as before the
+fields existed is because no check and no model reads them (TRUST.md,
+*A foreign component's GOT slots*), not a conclusion of this lemma. -/
 theorem linkWith_got_free {commons : List (Label × Nat)} {cs : List Component} {envRet : Label} {prof : Profile}
     {L : Linked} (h : linkWith commons cs envRet prof = .ok L) (hg : ∀ c ∈ cs, c.gotSlots = [])
     (hf : ∀ c ∈ cs, c.fixedLoad = false) : L.got = [] ∧ L.fixedLoad = false := by
