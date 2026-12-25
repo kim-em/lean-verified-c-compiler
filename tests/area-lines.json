@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "987a08c870c19e78bded70d54f6fa39cbb84071540e9cb928805eac04cedaf01",
+  "digest": "cdb447305b4193171adcd192664940341a5ff0cb74bd5920690d1f5dfb770662",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -47,7 +47,8 @@
    "[[ \"$k\" == bench || \"$k\" == tool ]] || die \"tests/MANIFEST: record [$r] needs exactly one 'kind: bench' or 'kind: tool'\"",
    "[[ -n \"${kind_of[$w]:-}\" ]] || die \"no record [$w] in tests/MANIFEST\"",
    "# (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file",
-   "echo \"fetch.sh: all checksums verified\""
+   "echo \"fetch.sh: all checksums verified\"",
+   "# (tests/bench-smoke.sh's pax and CP437 fixtures). (What a listing shows"
   ]
  },
  "bench/micro/measure.py": {
@@ -491,7 +492,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "b78288ba3920975a8794d6b2a1344547dd712199ab527ff725399b9b97b71e50",
+  "digest": "d74de8ba60ea2a5e329b8aa3cdffb76c2df77e66f3c498279e49b905238eb1af",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -638,7 +639,11 @@
    "# leave empty; the diagnostic is matched as fetch.sh's whole last line.",
    "# The other listings fetch.sh reads through a process substitution and",
    "# The scan runs from where fetch.sh starts, so a relative PATH entry",
-   "# refused as an unexpected file (fetch.sh starts in the repository, which"
+   "# refused as an unexpected file (fetch.sh starts in the repository, which",
+   "# ... and under an inherited POSIXLY_CORRECT (#1610), which fetch.sh",
+   "# DESC SRC MANIFEST RECORD CHECK ASSIGNMENT: in a cache of its own, holding",
+   "# an ok line and fetch.sh's last success line, and CHECK holds of the tree",
+   "# is w[1].zip's (pkg/a.c), never w1.zip's (pkg/b.c). A fetch and then"
   ],
   "script:bench/fetch.sh": [
    "printf 'x\\n' >> \"$u/a.c\";                 expect_refused \"edited extracted source (archive unchanged)\"",
@@ -697,11 +702,6 @@
    "elif bench/fetch.sh demo > \"$t/v.log\" 2>&1; then pass \"fetch.sh takes a record's lock through a lock file it cannot write\"",
    "else fail \"fetch.sh with a read-only lock file: $(tail -1 \"$t/v.log\")\"; fi",
    "( umask 077 && bench/fetch.sh demo > \"$t/v.log\" 2>&1 ) && [ \"$(stat -c %a \"$t/cache/.lock.demo\")\" = 644 ] \\\n&& pass \"fetch.sh makes a record's lock file readable to all, under umask 077\" \\\n|| fail \"fetch.sh's lock file under umask 077: mode $(stat -c %a \"$t/cache/.lock.demo\" 2>&1)\"",
-   "pass \"fetch.sh's lock file under a default ACL (skipped: cannot set one)\"",
-   "bench/fetch.sh demo > \"$t/v.log\" 2>&1; acl_rc=$?; setfacl -k \"$t/cache\"",
-   "[ \"$acl_rc\" = 0 ] && [ \"$(stat -c %a \"$t/cache/.lock.demo\")\" = 644 ] && ! compgen -G \"$t/cache/.tmp.*\" > /dev/null \\\n&& [ \"$acl\" = \"$(printf 'user::rw-\\ngroup::r--\\nother::r--')\" ] \\\n&& pass \"fetch.sh makes a record's lock file readable to all, under a default ACL naming a user\" \\\n|| fail \"fetch.sh's lock file under a default ACL: exit $acl_rc, mode $(stat -c %a \"$t/cache/.lock.demo\" 2>&1), ACL ${acl//$'\\n'/ }\"",
-   "PATH=\"$t/badacl:$PATH\" bench/fetch.sh demo > \"$t/v.log\" 2>&1; acl_rc=$?; setfacl -k \"$t/cache\"",
-   "[ \"$acl_rc\" != 0 ] && grep -q \"cannot make the lock file\" \"$t/v.log\" && [ ! -e \"$t/cache/.lock.demo\" ] \\\n&& ! compgen -G \"$t/cache/.tmp.*\" > /dev/null \\\n&& pass \"fetch.sh does not publish a lock file whose named ACL entries it could not remove\" \\\n|| fail \"fetch.sh with a failing setfacl: exit $acl_rc, $(tail -1 \"$t/v.log\")\"",
    "PATH=\"$t/racechmod:$PATH\" RACE_LOCK=\"$t/cache/.lock.demo\" RACE_INO=\"$t/race.ino\" bench/fetch.sh demo > \"$t/v.log\" 2>&1 \\\n&& [ -s \"$t/race.ino\" ] && [ \"$(stat -c %i \"$t/cache/.lock.demo\")\" = \"$(cat \"$t/race.ino\")\" ] \\\n&& ! compgen -G \"$t/cache/.tmp.*\" > /dev/null \\\n&& pass \"fetch.sh keeps a lock another fetch made first, and takes it\" \\\n|| fail \"fetch.sh and a lock another fetch made first: $(tail -1 \"$t/v.log\"); inode $(stat -c %i \"$t/cache/.lock.demo\" 2>&1) vs $(cat \"$t/race.ino\" 2>&1)\"",
    "if BENCH_CACHE=\"$t/nocache\" bench/fetch.sh --verify-only demo > \"$t/v.log\" 2>&1 || [ -e \"$t/nocache\" ]; then",
    "fail \"fetch.sh --verify-only must refuse a missing cache without making it\"",
@@ -711,11 +711,9 @@
    "fail \"fetch.sh --verify-only must refuse a missing record without making its directory\"",
    "elif grep -q \"demo: not in the cache\" \"$t/v.log\"; then pass \"fetch.sh --verify-only refuses a missing record, and does not make its directory\"",
    "else fail \"fetch.sh --verify-only, missing record: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
-   "v = start([\"bench/fetch.sh\", \"--verify-only\", \"demo\"], stdout=subprocess.DEVNULL, stderr=open(verr, \"w\"))",
    "p = start([\"bench/fetch.sh\", \"demo\"], stdout=open(log, \"w\"), stderr=subprocess.STDOUT)",
    "blocked behind it, and fetch.sh takes its lock through a flock run",
    "p2 = start([\"bench/fetch.sh\", \"demo\"], stdout=open(log + \".2\", \"w\"), stderr=subprocess.STDOUT)",
-   "' \"$t/cache/.lock.demo\" \"$u/a.c\" \"$t/v.log\" \"$t/nonet.log\" \"$t/cache/demo/demo.tar.gz\" \"$t/good.tar.gz\" \"$t/curl-go\" \\\n\"$t/flock.pids\" \"$t/mv-at\" \"$t/mv-go\" \"$t/find-at\" \"$t/find-go\" 2> \"$t/lock.err\" \\\n&& pass \"fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record, holding the lock throughout; --verify-only takes no lock\" \\\n|| fail \"fetch.sh and the record's lock: $(tail -1 \"$t/lock.err\")\"",
    "cp \"$t/good.tar.gz\" \"$t/cache/demo/demo.tar.gz\"; bench/fetch.sh demo > /dev/null 2>&1",
    "# A used record whose kind is not bench: fetch.sh would skip it in a",
    "BENCH_MANIFEST=\"$t/MANIFEST-kind\" bench/fetch.sh --verify-only --kind=bench coremark > \"$t/kind.log\" 2>&1 \\\n&& fail \"fetch.sh --kind=bench must refuse a tool record\" \\\n|| { grep -q \"kind mismatch\" \"$t/kind.log\" && pass \"fetch.sh --kind=bench refuses a tool record\" \\\n|| fail \"fetch.sh --kind=bench: wrong diagnostic\"; }",
@@ -791,7 +789,89 @@
    "python3 -I -c 'import io, sys, tarfile",
    "elif (umask 022 && PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/nonet.log\" BENCH_CACHE=\"$rc_\" BENCH_MANIFEST=\"$t/RMANIFEST\" bench/fetch.sh rodemo) > \"$t/v.log\" 2>&1 \\\n&& [ \"$(cat \"$rc_/rodemo/unpacked/ro/r.txt\")\" = r ] && [ \"$(stat -c %a \"$rc_/rodemo/unpacked/ro\" \"$rc_/rodemo/unpacked/ro/hid\" \"$rc_/rodemo/unpacked/ro/wx\" | tr '\\n' ' ')\" = \"555 0 300 \" ]; then",
    "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: demo: unexpected file in the cache: $rel/gl[x]/demo/stdio.h (not in tests/MANIFEST; remove it)\" ] \\\n&& ! grep -q \"^  ok: \" \"$t/v.log\" && ! grep -q \"all checksums verified\" \"$t/v.log\"; then",
-   "if PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh zdemo > \"$t/v.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v.log\" \\\n&& PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo > \"$t/v2.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v2.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v2.log\" \\\n&& printf 'int z;\\n' | cmp -s - \"$zc/zdemo/unpacked/pkg/z.c\" && [ ! -e \"$t/znonet.log\" ]; then"
+   "if PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh zdemo > \"$t/v.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v.log\" \\\n&& PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo > \"$t/v2.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v2.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v2.log\" \\\n&& printf 'int z;\\n' | cmp -s - \"$zc/zdemo/unpacked/pkg/z.c\" && [ ! -e \"$t/znonet.log\" ]; then",
+   "demo_whole() { cmp -s \"$t/src/pkg/a.c\" \"$1/pkg/a.c\" && cmp -s \"$t/src/pkg/b.h\" \"$1/pkg/b.h\"; }",
+   "else fail \"fetch.sh --verify-only, chmod $xcase: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh --verify-only, inherited $as: $(tail -1 \"$t/e2.log\")\"; fi",
+   "else fail \"fetch.sh after chmod $xcase: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, inherited $as: $(tail -1 \"$t/e1.log\")\"; fi",
+   "else fail \"fetch.sh, xdemo: $(tail -1 \"$t/v.log\")\"; fi",
+   "env_ignored \"gzip, run by tar, would refuse the option\" \"$t/cache\" \"$t/MANIFEST\" demo demo_whole GZIP=--bogus",
+   "env_ignored \"tar would leave pkg/b.h out\" \"$t/cache\" \"$t/MANIFEST\" demo demo_whole TAR_OPTIONS=--exclude=pkg/b.h",
+   "fail \"fetch.sh --verify-only accepts an extracted file whose execute bit changed (chmod $xcase)\"",
+   "for xcase in \"u-x run.sh\" \"u+x data.txt\"; do",
+   "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh --verify-only xdemo > \"$t/v.log\" 2>&1; then",
+   "if env \"$as\" PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/envnonet.log\" BENCH_CACHE=\"$oc\" BENCH_MANIFEST=\"$man\" \\\nbench/fetch.sh \"$rec\" > \"$t/e1.log\" 2>&1 \\\n&& grep -q \"^  ok: \" \"$t/e1.log\" && [ \"$(tail -1 \"$t/e1.log\")\" = \"fetch.sh: all checksums verified\" ] \\\n&& \"$chk\" \"$oc/$rec/unpacked\" && [ ! -e \"$t/envnonet.log\" ]; then",
+   "pass \"fetch.sh --verify-only refuses an extracted file whose execute bit changed (chmod $xcase)\"",
+   "pass \"fetch.sh ignores an inherited $as ($d), for a fetch and with --verify-only\"",
+   "pass \"fetch.sh re-extracts a tree whose execute bit changed (chmod $xcase)\"",
+   "printf '#!/bin/sh\\necho x\\n' > \"$t/src/x/xpkg/run.sh\"; chmod 755 \"$t/src/x/xpkg/run.sh\"",
+   "PATH=\"$ac/bin:$PATH\" BENCH_CACHE=\"$ac/cache\" bench/fetch.sh demo > \"$t/v.log\" 2>&1; acl_rc=$?",
+   "chmod 755 \"$xu/run.sh\"; chmod 644 \"$xu/data.txt\"   # one change at a time",
+   "else fail \"fetch.sh --verify-only, cache -dcache: $(tail -1 \"$t/v.log\")\"; fi",
+   "if (cd \"$t\" && BENCH_CACHE=-dcache BENCH_MANIFEST=\"$t/XMANIFEST\" \"$root/bench/fetch.sh\" --verify-only xdemo) > \"$t/v.log\" 2>&1 \\\n&& [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: all checksums verified\" ]; then",
+   "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh xdemo > \"$t/v.log\" 2>&1 && [ \"$(obit \"$xu/run.sh\")\" = x ]; then",
+   "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh xdemo > \"$t/v.log\" 2>&1 \\\n&& [ \"$(obit \"$xu/run.sh\")\" = x ] && [ \"$(obit \"$xu/data.txt\")\" = - ] \\\n&& BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh --verify-only xdemo > /dev/null 2>&1; then",
+   "pass \"fetch.sh --verify-only on a relative cache path beginning with -\"",
+   "( POSIXLY_CORRECT=1 BENCH_CACHE=\"$pc\" bench/fetch.sh demo > \"$t/v.log\" 2>&1 ) && [ \"$(stat -c %a \"$pc/.lock.demo\")\" = 644 ] \\\n&& pass \"fetch.sh makes a record's lock file, readable to all, under an inherited POSIXLY_CORRECT\" \\\n|| fail \"fetch.sh's lock file under POSIXLY_CORRECT: $(tail -1 \"$t/v.log\"), mode $(stat -c %a \"$pc/.lock.demo\" 2>&1)\"",
+   "BENCH_CACHE=\"$dc\" bench/fetch.sh demo > \"$t/v.log\" 2>&1; acl_rc=$?; setfacl -k \"$dc\"",
+   "[ \"$acl_rc\" != 0 ] && grep -q \"cannot make the lock file\" \"$t/v.log\" && [ ! -e \"$ac/cache/.lock.demo\" ] \\\n&& [ -e \"$ac/getfacl.ran\" ] && ! compgen -G \"$ac/cache/.tmp.*\" > /dev/null \\\n&& pass \"fetch.sh does not publish a lock file when getfacl fails\" \\\n|| fail \"fetch.sh with a failing getfacl: exit $acl_rc, $(tail -1 \"$t/v.log\")\"",
+   "[ \"$acl_rc\" != 0 ] && grep -q \"cannot make the lock file\" \"$t/v.log\" && [ ! -e \"$dc/.lock.demo\" ] \\\n&& [ -e \"$t/badacl/setfacl.ran\" ] && grep -q \"^user:nobody:---\" \"$t/badacl/getfacl.out\" \\\n&& ! compgen -G \"$dc/.tmp.*\" > /dev/null \\\n&& pass \"fetch.sh does not publish a lock file whose named ACL entries it could not remove${px:+, under $px}\" \\\n|| fail \"fetch.sh with a failing setfacl${px:+, under $px}: exit $acl_rc, $(tail -1 \"$t/v.log\")\"",
+   "[ \"$acl_rc\" = 0 ] && [ \"$(stat -c %a \"$dc/.lock.demo\")\" = 644 ] && ! compgen -G \"$dc/.tmp.*\" > /dev/null \\\n&& [ \"$acl\" = \"$(printf 'user::rw-\\ngroup::r--\\nother::r--')\" ] \\\n&& pass \"fetch.sh makes a record's lock file readable to all, under a default ACL naming a user\" \\\n|| fail \"fetch.sh's lock file under a default ACL: exit $acl_rc, mode $(stat -c %a \"$dc/.lock.demo\" 2>&1), ACL ${acl//$'\\n'/ }\"",
+   "elif [ -z \"$lc_\" ]; then skip \"fetch.sh decodes a zip name under C (no UTF-8 locale here)\"",
+   "elif [ -z \"$lc_\" ]; then skip \"fetch.sh extracts a pax name under C (no ISO-8859-1 locale here)\"",
+   "elif [[ \"$(tail -1 \"$t/v.log\")\" == \"fetch.sh: error: $xd\"* ]] && [ \"$(cat \"$t/xfail/n\")\" = \"$xn\" ] \\\n&& [ \"$(stat -c %i -- \"$xc/xdemo/unpacked\")\" = \"$xi\" ] && ! compgen -G \"$xc/.tmp.*\" > /dev/null; then",
+   "else fail \"fetch.sh ${vo:-(fetch)}, failing $xt (call $xn): wrong outcome: $(tail -1 \"$t/v.log\"), calls $(cat \"$t/xfail/n\" 2>&1)\"; fi",
+   "else fail \"fetch.sh --verify-only, no lock file: $(tail -1 \"$t/v.log\"), lock $(ls -A \"$lk\" | tr '\\n' ' ')\"; fi",
+   "else fail \"fetch.sh --verify-only, zip record, cache -zcache: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh's $tool calls under an inherited LC_ALL: $got\"; fi",
+   "else fail \"fetch.sh, $tool calls recorded: $(tail -1 \"$t/v.log\") / $(tail -1 \"$t/v2.log\" 2>&1)\"; fi",
+   "else fail \"fetch.sh, the lock fixture's cache: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, w[1].zip beside w1.zip: $(tail -1 \"$t/v.log\") / $(tail -1 \"$t/v2.log\" 2>&1); tree: $(ls \"$wc_/wzdemo/unpacked/pkg\" 2>&1)\"; fi",
+   "env $px PATH=\"$t/badacl:$PATH\" BENCH_CACHE=\"$dc\" bench/fetch.sh demo > \"$t/v.log\" 2>&1; acl_rc=$?; setfacl -k \"$dc\"",
+   "fail \"fetch.sh ${vo:-(fetch)} accepts a tree whose listing of executable files failed ($xt $xa, call $xn)\"",
+   "fail \"fetch.sh --verify-only accepts a record whose lock file appeared while it was checked\"",
+   "for path, member in ((sys.argv[1], \"pkg/a.c\"), (sys.argv[2], \"pkg/b.c\")):",
+   "if (cd \"$t\" && BENCH_CACHE=-zcache BENCH_MANIFEST=\"$t/ZMANIFEST\" \"$root/bench/fetch.sh\" --verify-only zdemo) > \"$t/v.log\" 2>&1 \\\n&& [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: all checksums verified\" ]; then",
+   "if BENCH_CACHE=\"$lk\" bench/fetch.sh --verify-only demo > \"$t/v.log\" 2>&1 && [ ! -e \"$lk/.lock.demo\" ]; then",
+   "if BENCH_CACHE=\"$lk\" bench/fetch.sh demo > \"$t/v.log\" 2>&1 && [ -e \"$lk/.lock.demo\" ]; then",
+   "if PATH=\"$t/lkdiff:$PATH\" BENCH_CACHE=\"$lk\" bench/fetch.sh --verify-only demo > \"$t/v.log\" 2>&1; then",
+   "if PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/wznonet.log\" BENCH_CACHE=\"$wc_\" BENCH_MANIFEST=\"$t/WZMANIFEST\" bench/fetch.sh wzdemo > \"$t/v.log\" 2>&1 \\\n&& PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/wznonet.log\" BENCH_CACHE=\"$wc_\" BENCH_MANIFEST=\"$t/WZMANIFEST\" bench/fetch.sh --verify-only wzdemo > \"$t/v2.log\" 2>&1 \\\n&& [ \"$(tail -1 \"$t/v2.log\")\" = \"fetch.sh: all checksums verified\" ] && [ ! -e \"$t/wznonet.log\" ] \\\n&& [ \"$(cd -- \"$wc_/wzdemo/unpacked/pkg\" && printf '%s\\n' *)\" = a.c ]; then",
+   "if PATH=\"$t/xfail:$PATH\" BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh $vo xdemo > \"$t/v.log\" 2>&1; then",
+   "if [ \"$got\" = \"$want\" ]; then pass \"fetch.sh runs every $tool call under LC_ALL=C, whatever LC_ALL it inherits\"",
+   "if [ \"$lc_rc\" != 0 ]; then fail \"fetch.sh decodes a zip name under C: the locale probe failed\"",
+   "if [ \"$lc_rc\" != 0 ]; then fail \"fetch.sh extracts a pax name under C: the locale probe failed\"",
+   "if [ \"$lk_w\" = yes ] && [ \"$lk_rc\" = 0 ] && [ \"$(tail -1 \"$t/lk.log\")\" = \"fetch.sh: all checksums verified\" ]; then",
+   "if env \"$as\" PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/envnonet.log\" BENCH_CACHE=\"$oc\" BENCH_MANIFEST=\"$man\" \\\nbench/fetch.sh --verify-only \"$rec\" > \"$t/e2.log\" 2>&1 \\\n&& grep -q \"^  ok: \" \"$t/e2.log\" && [ \"$(tail -1 \"$t/e2.log\")\" = \"fetch.sh: all checksums verified\" ] \\\n&& \"$chk\" \"$oc/$rec/unpacked\" && [ ! -e \"$t/envnonet.log\" ]; then",
+   "lc_calls() { # TOOL SRC MANIFEST RECORD EXPECTED: the calls recorded, as \"LC_ALL first-argument\"",
+   "pass \"fetch.sh ${vo:-(fetch)} refuses a tree whose listing of executable files failed ($xt $xa, call $xn, status $xs)\"",
+   "pass \"fetch.sh --verify-only checks a record with no lock file, making none\"",
+   "pass \"fetch.sh --verify-only of a zip record on a relative cache path beginning with -\"",
+   "pass \"fetch.sh --verify-only waits for a fetch holding the record's lock, then checks it\"",
+   "pass \"fetch.sh unpacks the zip archive named, not one its name matches as a wildcard\"",
+   "skip \"fetch.sh's lock file under a default ACL (cannot set one)\"",
+   "' \"$t/cache/.lock.demo\" \"$u/a.c\" \"$t/v.log\" \"$t/nonet.log\" \"$t/cache/demo/demo.tar.gz\" \"$t/good.tar.gz\" \"$t/curl-go\" \\\n\"$t/flock.pids\" \"$t/mv-at\" \"$t/mv-go\" \"$t/find-at\" \"$t/find-go\" 2> \"$t/lock.err\" \\\n&& pass \"fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record, holding the lock throughout; --verify-only waits for it\" \\\n|| fail \"fetch.sh and the record's lock: $(tail -1 \"$t/lock.err\")\"",
+   "v = start([\"bench/fetch.sh\", \"--verify-only\", \"demo\"], stdout=open(verr + \".out\", \"w\"), stderr=open(verr, \"w\"))",
+   "PATH=\"$t/lkpause:$PATH\" BENCH_CACHE=\"$lk\" timeout 300 bench/fetch.sh --verify-only demo > \"$t/lk.log\" 2>&1 &",
+   "PATH=\"$t/lkwrap:$PATH\" LK_PIDS=\"$t/lk.vpids\" BENCH_CACHE=\"$lk\" timeout 300 bench/fetch.sh --verify-only demo > \"$t/lk.log\" 2>&1 &",
+   "PATH=\"$t/lkwrap:$PATH\" LK_PIDS=\"$t/lk.wpids\" BENCH_CACHE=\"$lk\" timeout 300 bench/fetch.sh demo > \"$t/lk.wlog\" 2>&1 &",
+   "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: demo: a fetch that may write it started while it was checked (run again)\" ] \\\n&& ! grep -q \"^  ok: \" \"$t/v.log\"; then",
+   "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: demo: the lock file $lk/.lock.demo is not a regular file\" ]; then",
+   "else fail \"fetch.sh ${vo:-(fetch)}, a $lkk lock path: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh --verify-only beside a held lock: waited $lk_w, exit $lk_rc, $(tail -1 \"$t/lk.log\" 2>&1)\"; fi",
+   "else fail \"fetch.sh --verify-only, a fetch during its check: the fetch waited $lk_w, exits $lk_rc and $lk_wrc, $(tail -1 \"$t/lk.log\" 2>&1)\"; fi",
+   "else fail \"fetch.sh --verify-only, a lock file appearing: wrong output: $(tr '\\n' '|' < \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, two zip archives unpacked: $(tail -1 \"$t/v.log\") / $(tail -1 \"$t/v2.log\" 2>&1); tree: $(ls \"$wc_/wzdemo/unpacked/pkg\" 2>&1)\"; fi",
+   "fail \"fetch.sh ${vo:-(fetch)} accepts a lock path that is a $lkk\"",
+   "if BENCH_CACHE=\"$lk\" timeout 60 bench/fetch.sh $vo demo > \"$t/v.log\" 2>&1; then",
+   "if LC_ALL=xx_XX.UTF-8 PATH=\"$t/lcrec:$t/nonet:$PATH\" NONET_LOG=\"$t/lcnonet.log\" BENCH_CACHE=\"$oc\" BENCH_MANIFEST=\"$man\" \\\nbench/fetch.sh \"$rec\" > \"$t/v.log\" 2>&1 \\\n&& LC_ALL=xx_XX.UTF-8 PATH=\"$t/lcrec:$t/nonet:$PATH\" NONET_LOG=\"$t/lcnonet.log\" BENCH_CACHE=\"$oc\" BENCH_MANIFEST=\"$man\" \\\nbench/fetch.sh \"$rec\" > \"$t/v.log\" 2>&1 \\\n&& [ ! -e \"$t/lcnonet.log\" ] && LC_ALL=xx_XX.UTF-8 PATH=\"$t/lcrec:$t/nonet:$PATH\" NONET_LOG=\"$t/lcnonet.log\" BENCH_CACHE=\"$oc\" BENCH_MANIFEST=\"$man\" \\\nbench/fetch.sh --verify-only \"$rec\" > \"$t/v2.log\" 2>&1 && [ ! -e \"$t/lcnonet.log\" ]; then",
+   "if PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/wznonet.log\" BENCH_CACHE=\"$wc_\" BENCH_MANIFEST=\"$t/WZMANIFEST\" bench/fetch.sh wzdemo > \"$t/v.log\" 2>&1 \\\n&& PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/wznonet.log\" BENCH_CACHE=\"$wc_\" BENCH_MANIFEST=\"$t/WZMANIFEST\" bench/fetch.sh --verify-only wzdemo > \"$t/v2.log\" 2>&1 \\\n&& grep -qx \"  ok: 2 fetched, 2 unpacked trees and 0 selected files verified\" \"$t/v2.log\" && [ ! -e \"$t/wznonet.log\" ] \\\n&& [ \"$(cd -- \"$wc_/wzdemo/unpacked/pkg\" && printf '%s\\n' *)\" = \"$(printf 'a.c\\nb.c')\" ]; then",
+   "if [ \"$lk_w\" = yes ] && [ \"$lk_rc\" = 0 ] && [ \"$lk_wrc\" = 0 ] && [ \"$(tail -1 \"$t/lk.log\")\" = \"fetch.sh: all checksums verified\" ]; then",
+   "lc_calls tar \"$t/cache\" \"$t/MANIFEST\" demo \"$(printf 'C -tvzf;%.0s' 1 2 3 4 5 6)$(printf 'C -tzf;%.0s' 1 2 3)$(printf 'C -xzf;%.0s' 1 2 3)\"",
+   "pass \"fetch.sh ${vo:-(fetch)} refuses a lock path that is a $lkk\"",
+   "pass \"fetch.sh --verify-only holds the record's lock through its check: a fetch waits for it\"",
+   "pass \"fetch.sh --verify-only refuses a record whose lock file appeared while it was checked, printing no ok line\"",
+   "pass \"fetch.sh unpacks two zip archives of one record, each through the scratch's link\""
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
@@ -1175,7 +1255,7 @@
   ]
  },
  "tests/debug/run.sh": {
-  "digest": "a82831058cc8922a7b07442d387c28513bafa3964aae25838c5e1afbf4a2dc32",
+  "digest": "96bb7decf27ea6e1012f2eec1fee152ce8ac4e8be4b374f4bddd8f80b8680906",
   "none": [
    "# Debug information in the driver (M11 D1b3a; docs/design/HARDENING.md,",
    "# *D: debug information*; docs/DRIVER.md, *Line tables*): lean-cc -g.",
@@ -1234,7 +1314,9 @@
    "# tests/lean/DriverTests.lean, linerows_verdict).",
    "feshapes=(\"\" a.c  \"\" sub/a.c  \"\" /a.c  \".\" a.c  \".\" ./a.c  \".\" sub/../x.h  \"/w//\" a.c",
    "file \"does not hold its line rows: its file 1 is directory 0, name some \\\"Calls.c\\\", not directory 0, name some \\\"calls.c\\\"\"",
-   "k = b.index(b'calls.c\\0', d, start); b[k] = ord('C')"
+   "k = b.index(b'calls.c\\0', d, start); b[k] = ord('C')",
+   "# (calls.c's unit would then name main.c's line program): each is refused",
+   "# link would leave it as it is while moving those sections behind main.c's"
   ],
   "target:lean-cc": [
    "ctl \"a map to a directory ending in '/'\" -g \"-fdebug-prefix-map=$(pwd -P)=/rbmap/\" calls.c main.c",
@@ -1280,7 +1362,8 @@
    "\"$cc\" -g -gdwarf-4 -S calls.c -o c4.s 2> rb.err && \"$cc\" -g -gdwarf-4 -c calls.c -o c4.o 2>> rb.err \\\n&& \"$cc\" -g -gdwarf-4 -c main.c -o m4.o 2>> rb.err && \"$cc\" -g0 -S calls.c -o c0.s 2>> rb.err \\\n&& \"$cc\" -g0 -c calls.c -o c0.o 2>> rb.err \\\n&& as --gdwarf-4 c4.s -o c4as.o 2>> rb.err && as --gdwarf-3 c4.s -o c4v3.o 2>> rb.err && as c4.s -o c4n.o 2>> rb.err \\\n&& as --gdwarf-5 c0.s -o c0v5.o 2>> rb.err && strip --strip-debug c4.o -o c4s.o 2>> rb.err \\\n&& objcopy --compress-debug-sections=zlib c4.o c4z.o 2>> rb.err \\\n&& objcopy --add-section .debug_line=/dev/null c0.o c0l.o 2>> rb.err \\\n&& ld -r c4.o m4.o -o r4.o 2>> rb.err && ld -r c4v3.o m4.o -o r3.o 2>> rb.err \\\n&& ld -r -S c4.o m4.o -o rS.o 2>> rb.err && ld -r --unique=.debug_info c4.o m4.o -o rU.o 2>> rb.err \\\n&& ld -r --unique=.text c4.o m4.o -o rUt.o 2>> rb.err \\\n&& rm -f lg.a l3.a && ar rcs lg.a c4.o 2>> rb.err && ar rcs l3.a c4v3.o 2>> rb.err \\\n|| { echo \"SETUP $(head -2 rb.err)\"; exit 1; }",
    "ctl \"an absolute source path, DWARF 4\" -g -gdwarf-4 \"$(pwd -P)/calls.c\" main.c",
    "ctl \"an absolute source path, DWARF 5\" -g \"$(pwd -P)/calls.c\" main.c",
-   "if \"$cc\" -g -gdwarf-$v -O$o -S calls.c -o lo-c.s 2> rb.err && \"$cc\" -g -gdwarf-$v -O$o -S main.c -o lo-m.s 2>> rb.err \\\n&& \"$cc\" -g -gdwarf-$v -O$o -c calls.c -o lo-c.o 2>> rb.err && \"$cc\" -g -gdwarf-$v -O$o -c main.c -o lo-m.o 2>> rb.err \\\n&& \"$cc\" -fvcc-require-image-check lo-c.o lo-m.o -o rb-lo 2>> rb.err && ./rb-lo \\\n&& \"$cc\" --check-image=rb-lo 2>> rb.err \\\n&& ! grep -q \"no .debug_info or .debug_line section\" rb.err \\\n&& nc=$(rowcount lo-c.o) && nm=$(rowcount lo-m.o); then"
+   "if \"$cc\" -g -gdwarf-$v -O$o -S calls.c -o lo-c.s 2> rb.err && \"$cc\" -g -gdwarf-$v -O$o -S main.c -o lo-m.s 2>> rb.err \\\n&& \"$cc\" -g -gdwarf-$v -O$o -c calls.c -o lo-c.o 2>> rb.err && \"$cc\" -g -gdwarf-$v -O$o -c main.c -o lo-m.o 2>> rb.err \\\n&& \"$cc\" -fvcc-require-image-check lo-c.o lo-m.o -o rb-lo 2>> rb.err && ./rb-lo \\\n&& \"$cc\" --check-image=rb-lo 2>> rb.err \\\n&& ! grep -q \"no .debug_info or .debug_line section\" rb.err \\\n&& nc=$(rowcount lo-c.o) && nm=$(rowcount lo-m.o); then",
+   "rbref \"an unrelocated offset into $t in an object's root entry, linked after main.c's\" rb.err \\\n\"an unrelocated offset into $t in a relocatable object's .debug_info\" \"$cc\" -fvcc-require-image-check m4.o \"c4nr$t.o\" -o rb-app"
   ],
   "target:vcc-line-rows": [
    "if [ -s rootA/S5.s ] && [ -s rootA/S4.s ] && [ \"$f0\" = $'\\t.file 0 \"/vcc-mapped\" \"sub/calls.c\"' ] \\\n&& [ \"$(grep -c $'^\\t\\.file 0 ' rootA/S5.s)\" = 1 ] && [ \"$(grep -c $'^\\t\\.file 0 ' rootA/S4.s)\" = 0 ] \\\n&& (cd rootA && \"$rows\" --replay-file0 S5.s > r5.out 2> \"$out/mp.err\") && [ \"$(cat rootA/r5.out; echo x)\" = \"$f0\"$'\\n'x ] \\\n&& (cd rootA && \"$rows\" --replay-file0 S4.s > r4.out 2>> \"$out/mp.err\") && [ -e rootA/r4.out ] && [ ! -s rootA/r4.out ]; then",
@@ -2337,7 +2420,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "7fdcc06884c14fa78e846b02e5c1edec3521c094ba871b11729839a08f3eb958",
+  "digest": "a35b52f31117be6d163314dbca7558538852bbffa45f82522ba611c88d9953b7",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",

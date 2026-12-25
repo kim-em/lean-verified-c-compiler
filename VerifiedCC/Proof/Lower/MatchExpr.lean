@@ -351,6 +351,43 @@ inductive MRAt : Bool → C.RExpr → Nat → List St → Option AExpr → Nat �
       MRAt fl kb n₁ cb (some ⟨.ptr, pb⟩) n₂ → Seq2 ca kb → styOf? X.P.enums X.T ty.ty fl = some .offset →
       MRAt fl (.op (.ptrDiff a b sz) ty [ka, kb]) n (ca ++ cb ++ [.instr (.ptrDiff ⟨n₂⟩ pa pb sz)])
         (some ⟨.offset, .temp ⟨n₂⟩⟩) (n₂ + 1)
+  -- Milestone 9 (docs/design/VLA.md section 10, PR 2c-i): the variably
+  -- modified nodes, unfolded (`Red.vmUnfold`) and, for pointer arithmetic,
+  -- with the element size appended once both operands are values
+  -- (`Red.vmStride`).
+  /-- `sizeof` of a variable length array type: the size operand's
+  match; the node has no code of its own (`Red.vlaSizeof`). -/
+  | vlaSizeof {fl t sz ty k n code r n'} : MRAt fl k n code r n' →
+      MRAt fl (.op (.vlaSizeof t sz) ty [k]) n code r n'
+  /-- Pointer plus or minus an integer on a pointer to a variable length
+  array, before its element size is started: the operands, the size's
+  lowering, then `ptrAddDyn`. -/
+  | vmPtrAdd {fl p i sz sub ty kp ki n cp vp n₁ ci w s ei n₂ cs es n₃} : MRAt fl kp n cp (some ⟨.ptr, vp⟩) n₁ →
+      MRAt fl ki n₁ ci (some ⟨.int w s, ei⟩) n₂ → Seq2 cp ki → LowRAt X fl sz n₂ cs (some ⟨.size, es⟩) n₃ →
+      MRAt fl (.op (.vmPtrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cs ++ [.instr (.ptrAddDyn ⟨n₃⟩ vp ei sub es)])
+        (some ⟨.ptr, .temp ⟨n₃⟩⟩) (n₃ + 1)
+  /-- The same once both operands are values and the element size is
+  started (`Red.vmStride`): the size's match, then `ptrAddDyn`. -/
+  | vmPtrAddSz {fl p i sz sub ty v₁ f₁ v₂ f₂ ks n vp n₁ w s ei n₂ cs es n₃} :
+      MRAt fl (.val v₁ f₁) n [] (some ⟨.ptr, vp⟩) n₁ → MRAt fl (.val v₂ f₂) n₁ [] (some ⟨.int w s, ei⟩) n₂ →
+      MRAt fl ks n₂ cs (some ⟨.size, es⟩) n₃ →
+      MRAt fl (.op (.vmPtrAdd p i sz sub) ty [.val v₁ f₁, .val v₂ f₂, ks]) n
+        (cs ++ [.instr (.ptrAddDyn ⟨n₃⟩ vp ei sub es)]) (some ⟨.ptr, .temp ⟨n₃⟩⟩) (n₃ + 1)
+  /-- A difference of pointers to a variable length array, before its
+  element size is started: the operands, the size's lowering, then
+  `ptrDiffDyn`. -/
+  | vmPtrDiff {fl a b sz ty ka kb n ca pa n₁ cb pb n₂ cs es n₃} : MRAt fl ka n ca (some ⟨.ptr, pa⟩) n₁ →
+      MRAt fl kb n₁ cb (some ⟨.ptr, pb⟩) n₂ → Seq2 ca kb → LowRAt X fl sz n₂ cs (some ⟨.size, es⟩) n₃ →
+      styOf? X.P.enums X.T ty.ty fl = some .offset →
+      MRAt fl (.op (.vmPtrDiff a b sz) ty [ka, kb]) n (ca ++ cb ++ cs ++ [.instr (.ptrDiffDyn ⟨n₃⟩ pa pb es)])
+        (some ⟨.offset, .temp ⟨n₃⟩⟩) (n₃ + 1)
+  /-- The same once both operands are values and the element size is
+  started (`Red.vmStride`). -/
+  | vmPtrDiffSz {fl a b sz ty v₁ f₁ v₂ f₂ ks n pa n₁ pb n₂ cs es n₃} :
+      MRAt fl (.val v₁ f₁) n [] (some ⟨.ptr, pa⟩) n₁ → MRAt fl (.val v₂ f₂) n₁ [] (some ⟨.ptr, pb⟩) n₂ →
+      MRAt fl ks n₂ cs (some ⟨.size, es⟩) n₃ → styOf? X.P.enums X.T ty.ty fl = some .offset →
+      MRAt fl (.op (.vmPtrDiff a b sz) ty [.val v₁ f₁, .val v₂ f₂, ks]) n
+        (cs ++ [.instr (.ptrDiffDyn ⟨n₃⟩ pa pb es)]) (some ⟨.offset, .temp ⟨n₃⟩⟩) (n₃ + 1)
   -- Sequenced operators.
   | logAnd {fl a b ty ka n ca va n₁ cc cv n₂ cb vb n₃ sb} : MRAt fl ka n ca (some va) n₁ → CondRAt fl va n₁ cc cv n₂ →
       LowRAt X fl b (n₂ + 1) cb (some vb) n₃ → TruthRAt ⟨n₂⟩ fl vb sb →
@@ -637,6 +674,9 @@ theorem MRAt.done {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m
     have := lowR_temps hb
     exact .comma (MRAt.done ha' rfl (ha.mono this.1)) hb
   | _, _, _, _, _, .commaRight hn h, hc, ha => .commaRight hn (MRAt.done h hc ha)
+  | _, _, _, _, _, .vlaSizeof h, hc, ha => .vlaSizeof (MRAt.done h hc ha)
+  | _, _, _, _, _, .vmPtrAdd .., hc, _ | _, _, _, _, _, .vmPtrAddSz .., hc, _
+  | _, _, _, _, _, .vmPtrDiff .., hc, _ | _, _, _, _, _, .vmPtrDiffSz .., hc, _ => by simp at hc
   | _, _, _, _, _, .condVoidRight hv h₁ h₂ h, hc, ha => .condVoidRight hv h₁ h₂ (MRAt.done h hc (ha.mono h₂))
   | _, _, _, _, _, .valSet .., hc, _ => by cases hc
   | _, _, _, _, _, .load .., hc, _ | _, _, _, _, _, .ptrToInt .., hc, _ | _, _, _, _, _, .intToPtr .., hc, _
@@ -724,6 +764,19 @@ theorem MRAt.bounds {fl : Bool} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C
     exact ⟨by omega, ((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
       (h₇.mono (by omega) (by omega)), .some h₈⟩
   | _, _, _, _, _, .ptrAddTail _ h₀ _ _ hn hw hx => ⟨by omega, hw.mono h₀ (Nat.le_refl _), .some hx⟩
+  | _, _, _, _, _, .vlaSizeof h => MRAt.bounds h
+  | _, _, _, _, _, .vmPtrAdd ha hb _ hs | _, _, _, _, _, .vmPtrDiff ha hb _ hs _ => by
+    obtain ⟨h₁, h₂, -⟩ := MRAt.bounds ha
+    obtain ⟨h₄, h₅, -⟩ := MRAt.bounds hb
+    obtain ⟨h₆, h₇, -⟩ := lowR_temps hs
+    exact ⟨by omega, (((h₂.mono (by omega) (by omega)).append (h₅.mono (by omega) (by omega))).append
+      (h₇.mono (by omega) (by omega))).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
+  | _, _, _, _, _, .vmPtrAddSz ha hb hs | _, _, _, _, _, .vmPtrDiffSz ha hb hs _ => by
+    obtain ⟨h₁, -, -⟩ := MRAt.bounds ha
+    obtain ⟨h₄, -, -⟩ := MRAt.bounds hb
+    obtain ⟨h₆, h₇, -⟩ := MRAt.bounds hs
+    exact ⟨by omega, (h₇.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)),
+      .some (.temp (by omega))⟩
   | _, _, _, _, _, .logAnd ha hc hb ht | _, _, _, _, _, .logOr ha hc hb ht => by
     obtain ⟨h₁, h₂, h₃⟩ := MRAt.bounds ha
     obtain ⟨h₄, h₅, -⟩ := condR_temps hc (h₃ _ rfl)

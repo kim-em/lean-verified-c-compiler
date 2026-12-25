@@ -844,7 +844,7 @@ theorem volsOf_mem_at {units : List (Opts × Ast.Program)} {foreign : List Link.
   obtain ⟨g, hg, rfl⟩ := hg'
   obtain ⟨U, hU, hlow⟩ := Proof.Iface.lower_get_left hl hP
   have hn : (P.globals.toList.map (·.symbol)).Nodup := by
-    have h' : Proof.Lower.lowerKAt true [] P true = .ok U := hlow
+    have h' : Proof.Lower.lowerKAt ⟨true, true, false, false⟩ [] P = .ok U := hlow
     exact Proof.Lower.globals_nodup_of_lowerKAt h'
   split at he
   · next hc =>
@@ -964,7 +964,7 @@ theorem volEntry_at {units : List (Opts × Ast.Program)} {lcs objs}
   obtain ⟨g, hg, rfl⟩ := hg'₀
   obtain ⟨U, hU, hlow⟩ := Proof.Iface.lower_get_left hl hP
   have hn : (P.globals.toList.map (·.symbol)).Nodup := by
-    have h' : Proof.Lower.lowerKAt true [] P true = .ok U := hlow
+    have h' : Proof.Lower.lowerKAt ⟨true, true, false, false⟩ [] P = .ok U := hlow
     exact Proof.Lower.globals_nodup_of_lowerKAt h'
   have hk : Proof.Iface.kept P g = true := kept_at hP hn hg hc
   obtain ⟨y, hy, hgy⟩ := Proof.Iface.mem_of_global (Proof.Lower.lower_ok hlow).2.2 hg hk
