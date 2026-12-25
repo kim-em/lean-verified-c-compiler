@@ -41,23 +41,23 @@ scoped instance (ps : List Program) : Profiles ps := { profile := fun _ => C.Pro
 def aG : C.Act := C.Act.start 0 gF gBody
 
 /-- `unitM`'s typing at `fl := true`, `vol := true`, `mem := true`. -/
-theorem unitM_typed : ∀ P ∈ [unitM], Typed.checkAt true P false true false true = true := fun P hP => by
+theorem unitM_typed : ∀ P ∈ [unitM], Typed.checkAt true P false true false false true = true := fun P hP => by
   simp only [List.mem_singleton] at hP; subst hP; exact unitM_mem.2
 
 /-- `g`'s statement `f();` and its continuation are typed at `mem := true`. -/
 theorem gStmt_tinv {bs : List C.BlockId} {m : C.Mem} :
-    TInvM [unitM] true true true (.stmt (.expr fCall) (.endBlock bs .stop) aG [] m) :=
+    TInvM [unitM] true false true true (.stmt (.expr fCall) (.endBlock bs .stop) aG [] m) :=
   ⟨⟨unitM, rfl, by decide +kernel, trivial⟩, fun _ h => nomatch h⟩
 
 /-- And not at `mem := false`: `Typed.stmt` refuses it. -/
 theorem gStmt_not_tinvAt {bs : List C.BlockId} {m : C.Mem} :
-    ¬ TInvAt [unitM] true true (.stmt (.expr fCall) (.endBlock bs .stop) aG [] m) := by
+    ¬ TInvAt [unitM] true false true (.stmt (.expr fCall) (.endBlock bs .stop) aG [] m) := by
   rintro ⟨⟨P, hP, h, -⟩, -⟩
   cases hP
   revert h; decide +kernel
 
 /-- The full expression of `f();` is of `MemETAt` (`memR_of_memStmt`). -/
-theorem fCall_memET {k : C.Cont} (hk : ActT [unitM] aG fun Y ret => TypedKAt Y ret true true true k) :
+theorem fCall_memET {k : C.Cont} (hk : ActT [unitM] aG fun Y ret => TypedKAt Y ret true false true true k) :
     MemETAt [unitM] true true (.src fCall) .discard k aG := by
   obtain ⟨P, hP, hk⟩ := hk
   cases hP
@@ -65,7 +65,7 @@ theorem fCall_memET {k : C.Cont} (hk : ActT [unitM] aG fun Y ret => TypedKAt Y r
 
 /-- And not typed as an expression (`ExprTAt`): no typing fact of
 `SrcTAt` holds of the call. -/
-theorem fCall_not_exprT {c : C.ExprCont} {k : C.Cont} : ¬ ExprTAt [unitM] true true true (.src fCall) c k aG := by
+theorem fCall_not_exprT {c : C.ExprCont} {k : C.Cont} : ¬ ExprTAt [unitM] true false true true (.src fCall) c k aG := by
   rintro ⟨P, hP, ht, -⟩
   cases hP
   cases ht with
@@ -90,9 +90,9 @@ theorem fCall_unfold {X : C.Ctx} {m : C.Mem} :
 the call, at any category and location), so its `MemRAt` is the call's
 stage (`MemRAt.callOp`), not `MemRAt.tr`; its callee is typed. -/
 theorem fCall_unfold_callOp :
-    ¬ TRAt (actY unitM aG) true true (.op (.call fCallee #[] fTy false) tTy [.src fCallee]) ∧
-      TRAt (actY unitM aG) true true (.src fCallee) := by
-  have hm : Typed.memCallOk (actY unitM aG) fCallee #[] fTy tTy true true false = true := by decide +kernel
+    ¬ TRAt (actY unitM aG) true false true (.op (.call fCallee #[] fTy false) tTy [.src fCallee]) ∧
+      TRAt (actY unitM aG) true false true (.src fCallee) := by
+  have hm : Typed.memCallOk (actY unitM aG) fCallee #[] fTy tTy true true false false = true := by decide +kernel
   refine ⟨?_, ?_⟩
   · rintro (_ | _ | _ | _ | ⟨⟨c, l, h⟩, -⟩)
     rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, he, -⟩
@@ -113,7 +113,7 @@ example {E : C.EnvSpec} {log : List C.Event} {bs : List C.BlockId} {m : C.Mem} {
     (h₁ : C.Step (srcL [unitM]) E log (.stmt (.expr fCall) (.endBlock bs .stop) aG [] m) l₁ s₁)
     (h₂ : C.Step (srcL [unitM]) E log s₁ l₂ s₂) :
     s₁ = .expr (.src fCall) .discard (.endBlock bs .stop) aG [] m ∧
-      TInvM [unitM] true true true s₁ ∧ TInvM [unitM] true true true s₂ := by
+      TInvM [unitM] true false true true s₁ ∧ TInvM [unitM] true false true true s₂ := by
   obtain ⟨-, rfl⟩ := exprStmt_step h₁
   have ht₁ := TInvM.cstep unitM_typed h₁ hsi gStmt_tinv
   exact ⟨rfl, ht₁, TInvM.cstep unitM_typed h₂ (Progress.SInvAt.step hU h₁ hsi) ht₁⟩

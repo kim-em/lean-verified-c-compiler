@@ -244,7 +244,7 @@ the block, or a block too small for the aggregate (a 4-byte block as
 the base of an 8-byte structure); or C's catch-up on the operand goes
 wrong first. -/
 theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) (hw : C.MInv m) (hcs : L.comps a.unit = X.P.composites)
-    {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl vo h) :
+    {h n c p n'} (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl false vo h) :
     ∃ s, c = [s] ∧ WritesIn n n' [s] ∧ CodeHead s ∧ NotCall s ∧
       (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
         Wrongs L a h m ∨ ∃ h', RStar L a h m h' m' ∧ MLAt X G ρ' m' fl h' n (flatS s') p n') ∧
@@ -329,7 +329,7 @@ def MidEnterAt (fl : Bool) : Prop :=
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2 →
     IsCtx Kx → RStar (srcL ps) a e m (Kx h) m → code₀ = c₀ ++ tail₀ → n ≤ n₀ →
     OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ c₀ r₀ n₀' → CombinedHead h →
-    GR (srcL ps) a h → TRAt (actY P a) fl vo h →
+    GR (srcL ps) a h → TRAt (actY P a) fl false vo h →
     MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀' (fun ρ' m' e c => MRAt X.E (a'.ctx us) ρ' m' fl e n (c ++ tail₀) r n') →
     Lc.Step us E log (.stmt S K a' stk' m') l t' → StepOutAt fl ps us E i e c k a stk m log S K a' stk' m' l t'
 
@@ -491,7 +491,7 @@ theorem exprCode_volStep {vo : Bool}
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hK : IsCtx Kx) (hrs : RStar (srcL ps) a e m (Kx h) m)
     (ho : OwnAt X.E (a'.ctx us) a'.temps m fl h n₀ [.instr iv] r₀ n₀') (hiv : Cfg.isVol iv = true)
-    (hgh : GR (srcL ps) a h) (hth : TRAt (actY P a) fl vo h)
+    (hgh : GR (srcL ps) a h) (hth : TRAt (actY P a) fl false vo h)
     (hmc : MCtxAt X.E (a'.ctx us) a'.temps fl Kx n₀ r₀ n₀'
       (fun ρ' m' e c => MRPAt X.E (a'.ctx us) fl n r n' ρ' m' e (c ++ tail₀)))
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

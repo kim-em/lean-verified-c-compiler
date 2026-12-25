@@ -289,6 +289,21 @@ theorem instr_congr {fa : Cfg.FAct} {e₂ : FTemps} (hA : Agree S fa.temps e₂)
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨e₂, rfl, hA⟩
+  | bfload x p bf sz =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, hc, bs, hb, rfl, rfl⟩ := h
+    refine ⟨_, ?_, hA.set x _⟩
+    simp only [Cfg.FAct.instr, eval_congr hA (e := p) (fun q hq => hS q (by simp [Instr.temps, hq])), hv,
+      Option.bind_eq_bind, Option.bind_some, hc, ↓reduceIte, hb]; rfl
+  | bfstore p e bf sz ini =>
+    simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, xv, hx, hc, bs, hb, m₁, hm, rfl, rfl⟩ := h
+    refine ⟨e₂, ?_, hA⟩
+    simp only [Cfg.FAct.instr, eval_congr hA (e := p) (fun q hq => hS q (by simp [Instr.temps, hq])),
+      eval_congr hA (e := e) (fun q hq => hS q (by simp [Instr.temps, hq])), hv, hx,
+      Option.bind_eq_bind, Option.bind_some, hc, ↓reduceIte, hb, hm]; rfl
   | vaArg x p fn =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h

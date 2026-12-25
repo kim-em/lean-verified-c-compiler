@@ -616,20 +616,20 @@ theorem noEffect_eq (e : Ast.Expr) : Lower.noEffect e = Typed.noEffect e := rfl
 
 /-- A call `memCallOk` admits has its result returned in memory. -/
 theorem memCallOk_retInMem {Y : Typed.Ctx} {fn args fty ty} {fl vo : Bool}
-    (h : Typed.memCallOk Y fn args fty ty fl vo false = true) : C.retInMem Y.T Y.P.composites Y.P.enums fty.ret.ty = true := by
+    (h : Typed.memCallOk Y fn args fty ty fl vo false false = true) : C.retInMem Y.T Y.P.composites Y.P.enums fty.ret.ty = true := by
   simp only [Typed.memCallOk, Bool.and_eq_true] at h; exact h.1.1.1.1.2
 
 /-- **A memory statement of the typing is a `MemStmt` of the lowering**,
 in a lowering context of the typing's target and tables. -/
 theorem memStmt?_of_typed {X : ECtx} {Y : Typed.Ctx} {e : Ast.Expr} {fl vo : Bool} (hT : X.T = Y.T)
-    (hc : X.P.composites = Y.P.composites) (he : X.P.enums = Y.P.enums) (h : Typed.memStmt Y e fl vo false = true) :
+    (hc : X.P.composites = Y.P.composites) (he : X.P.enums = Y.P.enums) (h : Typed.memStmt Y e fl vo false false = true) :
     ∃ ms, memStmt? X e = some ms := by
   unfold Typed.memStmt at h
   split at h
   · exact ⟨_, by simp only [memStmt?, hT, hc, he, memCallOk_retInMem h, ↓reduceIte]; rfl⟩
   · split at h
     · rename_i l fn args fty _ rty _ _ _ _ _ _ c hl
-      have hr : Typed.memCallOk Y fn args fty rty fl vo false = true := by
+      have hr : Typed.memCallOk Y fn args fty rty fl vo false false = true := by
         revert h; simp only [Bool.and_eq_true]; intro h; exact h.1.1.1.2
       exact ⟨.assign l c fn args fty, by simp only [memStmt?, hl, hT, hc, he, memCallOk_retInMem hr, ↓reduceIte]⟩
     · cases h
@@ -640,7 +640,7 @@ expression. -/
 theorem typed_stmt_expr {X : ECtx} {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo mem : Bool}
     (hT : X.T = Y.T) (hc : X.P.composites = Y.P.composites) (he : X.P.enums = Y.P.enums)
     (hv : Frontend.Stmt.voidStmtExpr? (.expr e) = none) (hm : memStmt? X e = none)
-    (h : Typed.stmt Y ret (.expr e) fl false vo false mem = true) : Typed.expr Y e fl false vo = true := by
+    (h : Typed.stmt Y ret (.expr e) fl false vo false false mem = true) : Typed.expr Y e fl false vo = true := by
   rw [Typed.stmt] at h
   split at h
   · next hv' => rw [hv] at hv'; cases hv'

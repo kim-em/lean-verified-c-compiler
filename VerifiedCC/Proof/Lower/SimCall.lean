@@ -95,7 +95,7 @@ def CIntVa (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty 
       (body.params.toList.map (·.incoming.ty.nonAtomic)) vs ∧
     (∀ v ∈ vs, C.Passable m v) ∧
     C.BindParams L (C.Act.start u d body) m body.params.toList (vs.take body.params.size) a'' m'' bs ∧
-    C.vaFixed L.target 0 C.vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, fo, o) ∧
+    C.vaFixed L.target 0 C.vaGpEnd 0 (body.params.toList.map (C.vaTy (L.enums u) ·.incoming.ty.nonAtomic)) = some (gp, fo, o) ∧
     C.vaLayout L.target gp fo o
       (C.vaArgsOf a.unit ((cargs.toList.map (C.snapLens a m ·.ty.ty)).drop body.params.size)
         (vs.drop body.params.size)) = some (lay, osz) ∧
@@ -254,6 +254,7 @@ theorem lc_of_c {fl vo : Bool} (hS : SettingAt fl vo ps us) {a : C.Act} {a' : Lc
     have hdp := callTarget_va htf hvar
     have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
     rw [hT] at hfix hlay
+    rw [CStep.enums_of_unit (L := srcL ps) hP] at hfix
     have hva := func_va_some hf hvar hfix
     have hpl : fn.params.length = body.params.size := by rw [SF.params_length hf, Array.length_toList]
     rw [hvar] at hargs
@@ -566,6 +567,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
       have hdp := callTarget_va htf hvar
       have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
       rw [hT] at hfix
+      rw [CStep.enums_of_unit (L := srcL ps) hP] at hfix
       have hpl := func_va_some hf hvar hfix
       have hpn := SF.params_length hf
       rw [Array.length_toList] at hpn
@@ -588,7 +590,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
       rw [hty, hA.unit] at hlayL
       have hstC := C.Step.call hnc (C.CallStep.internalVa (L := srcL ps) (E := E) (log := log) (c := c) (k := k)
         (stk := stk) hpe' hvals hncf hn hbk hal' hk hdef hvar (Progress.def_retNotCompNA hS.units hdef (.inr hvar)) hcomp hargs₀
-        hpass hbC (by rw [hT]; exact hfix) (by rw [hT]; exact hlayL) hconsL (by rw [hT]; rfl)) hrmw
+        hpass hbC (by rw [hT, CStep.enums_of_unit (L := srcL ps) hP]; exact hfix) (by rw [hT]; exact hlayL) hconsL (by rw [hT]; rfl)) hrmw
       obtain ⟨-, -, -, -, n, hS'⟩ := func_inv hf hrm
       replace hS' := hS'.src
       have hsg' := hsg.ret

@@ -6167,17 +6167,40 @@ theorem ei_enum_beside_volatile_admitted : True := by
   run_tac expectEqI (ids? "enum e { A }; volatile int v; int f(void) { enum e x = A; v = 1; return x; }") (some [])
   trivial
 
-/-- A one-byte (`packed`) enumerated object stays out (no access until
-E5; `enumSliceKind?`'s size test). -/
-theorem ei_onebyte_refused : True := by
-  run_tac expectEqI ((ids? "enum __attribute__((packed)) P { A }; enum P g; int f(void) { return 0; }").map (·.contains "slice.type")) (some true)
+/-- A one-byte (`packed`) enumerated object is in since E5a, compatible
+with `unsigned char` or (with a negative constant) `signed char`: objects,
+members, arrays, pointers, parameters and results. -/
+theorem e5a_onebyte_admitted : True := by
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; enum P g; int f(void) { return 0; }") (some [])
+  run_tac expectEqI (ids? ("enum __attribute__((packed)) P { A, B = 200 }; enum __attribute__((packed)) Q { QM = -1, QB = 100 }; " ++
+    "struct s { char c; enum P p; enum Q q[2]; } g = { 1, B, { QM, QB } }; " ++
+    "static enum Q id(enum Q a) { return a; } int f(enum P *x) { enum Q v = id(g.q[0]); v++; return *x + v + g.p; }")) (some [])
+  trivial
+
+/-- A one-byte enumerated access counts as a byte access for
+`slice.union-unseq` (`Expr.reprAccess`), as a character one does: its
+chunk is one byte, and `Touch.Same` asks the size, not the type. A wider
+enumerated access does not. -/
+theorem e5a_onebyte_repr_unseq : True := by
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; union u { unsigned i; enum P c; }; void f(union u *g, enum P *q) { g->i = (*q = A); }") (some ["slice.union-unseq"])
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; union u { unsigned i; enum P c; }; void f(union u *g, enum P *q) { g->i = (*q += 1); }") (some ["slice.union-unseq"])
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; union u { unsigned i; enum P c; }; void f(union u *g, enum P *q) { g->i = ++*q; }") (some ["slice.union-unseq"])
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; union u { unsigned i; enum P c; }; int f(union u *g, enum P *q) { return ((g->i = 2) != 0) + *q; }") (some ["slice.union-unseq"])
+  run_tac expectEqI (ids? "union u { unsigned i; unsigned char c; }; void f(union u *g, unsigned char *q) { g->i = (*q = 1); }") (some ["slice.union-unseq"])
+  run_tac expectEqI (ids? "enum E { A }; union u { unsigned i; enum E c; }; void f(union u *g, enum E *q) { g->i = (*q = A); }") (some [])
+  trivial
+
+/-- C23 `enum B : bool`, a one-byte enumerated type with `_Bool`'s
+representation, stays out (`enumSliceKind?`). -/
+theorem e5a_boolenum_refused : True := by
+  run_tac expectEqI ((ids23? "enum B : bool { F, T }; enum B g; int f(void) { return 0; }").map (·.contains "slice.type")) (some true)
   trivial
 
 /-- A GNU enumeration with a constant outside `int` (its constants of
 the enumerated type, no fixed underlying type) is in the slice since
 docs/design/ENUMS.md E3b, with GCC 14's types: objects, members, arrays,
 parameters, results, calls and its constants as values, those that fit
-`int` (`N`) too; a one-byte one stays out (`ei_onebyte_refused`). -/
+`int` (`N`) too. -/
 theorem e3b_gnuwide_admitted : True := by
   run_tac expectEqI (ids? "enum w { N = 1, WIDE = 4294967296UL }; enum w g; int f(void) { return 0; }") (some [])
   run_tac expectEqI (ids? ("enum w { N = 1, WIDE = 4294967296UL }; struct s { int x; enum w k[2]; }; struct s g = { 1, { N, WIDE } }; " ++
@@ -6209,14 +6232,14 @@ theorem ei_enum_ptr_param_admitted : True := by
 
 /-- An enumerated parameter and result are in the slice since E3-ii, at
 the function type and at the parameter object; a named enumerated
-parameter of a variadic definition stays out until E5
-(`enumVaReject`), a named `unsigned` one is in. -/
+parameter of a variadic definition since E5, as a named `unsigned` one
+(`C.vaTy` places it as its compatible integer type). -/
 theorem ei_enum_param_admitted : True := by
   run_tac expectEqI (ids? "enum e { A }; enum e f(enum e x) { return x; }") (some [])
   trivial
-theorem ei_enum_va_named_refused : True := by
-  run_tac expectEqI (anyMsg? "enum e { A }; int f(enum e x, ...) { return 0; }"
-    "the named parameter 'x' of the variadic definition 'f' has type 'enum e', outside the slice: an enumerated type has no variadic class") (some true)
+theorem ei_enum_va_named_admitted : True := by
+  run_tac expectEqI (ids? "enum e { A }; int f(enum e x, ...) { return 0; }") (some [])
+  run_tac expectEqI (ids? "enum s { SA = -1 }; int f(int n, enum s x, ...) { return 0; }") (some [])
   run_tac expectEqI (ids? "int f(unsigned x, ...) { return 0; }") (some [])
   trivial
 
@@ -6228,15 +6251,40 @@ theorem ei_fnptr_enum_site_refused : True := by
   trivial
 
 /-- The default argument promotion of an enumerated argument, to a
-variadic function, is refused (`checkConv`). -/
-theorem ei_enum_vararg_refused : True := by
-  run_tac expectEqI ((ids? "enum e { A, B }; int g(int n, ...); int f(void) { enum e x = B; return g(1, x); }").map (·.contains "slice.conv")) (some true)
+variadic function or one called without a prototype, is in since E5
+(`checkConv`: a conversion between integer types). -/
+theorem ei_enum_vararg_admitted : True := by
+  run_tac expectEqI (ids? "enum e { A, B }; int g(int n, ...); int f(void) { enum e x = B; return g(1, x); }") (some [])
+  run_tac expectEqI (ids? "enum e { A, B }; int g(); int f(void) { enum e x = B; return g(x); } int g(x) unsigned x; { return (int)x; }") (some [])
+  run_tac expectEqI (ids? "enum w { W = 0x100000000 }; int g(int n, ...); int f(void) { enum w x = W; return g(1, x); }") (some [])
   trivial
 
-/-- An enumerated member outside the slice (a one-byte one) is refused
-(`memberEnumOk`); one of the slice is in. -/
-theorem ei_member_onebyte_refused : True := by
-  run_tac expectEqI ((ids? "enum __attribute__((packed)) P { A }; struct s { enum P k; int x; }; struct s g; int f(void) { return g.x; }").map (·.contains "slice.type")) (some true)
+/-- `va_arg` of an enumerated type of the slice whose compatible type
+the default argument promotions leave unchanged is in since E5
+(`Slice.vaArgTyMsgIn?`), read at that type (`C.vaTy`): `unsigned int`,
+`int`, and `unsigned long` for a GNU-wide one. -/
+theorem ei_enum_va_arg_admitted : True := by
+  run_tac expectEqI (ids? "enum e { A }; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); enum e x = __builtin_va_arg(ap, enum e); __builtin_va_end(ap); return (int)x; }") (some [])
+  run_tac expectEqI (ids? "enum s { SA = -1 }; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); enum s x = __builtin_va_arg(ap, enum s); __builtin_va_end(ap); return (int)x; }") (some [])
+  run_tac expectEqI (ids? "enum w { WA = 0x100000000 }; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); enum w x = __builtin_va_arg(ap, enum w); __builtin_va_end(ap); return (int)x; }") (some [])
+  trivial
+
+/-- `va_arg` of an enumerated type whose compatible type the default
+argument promotions change (a GCC `packed` one compatible with
+`unsigned short`, whose argument arrives as `int`, C17 6.5.2.2p7) stays
+out (`Slice.vaArgTyMsgIn?`: `vaArgEnumPromotedMsg`, `slice.expr`). -/
+theorem ei_enum_va_arg_promoted_refused : True := by
+  run_tac expectEqI (anyMsg? "enum __attribute__((packed)) P { PA = 300 }; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); enum P x = __builtin_va_arg(ap, enum P); __builtin_va_end(ap); return (int)x; }"
+    "a va_arg of an enumerated type whose compatible type is _Bool, a character type or short is outside the slice") (some true)
+  run_tac expectEqI ((ids? "enum __attribute__((packed)) P { PA = 300 }; int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); enum P x = __builtin_va_arg(ap, enum P); __builtin_va_end(ap); return (int)x; }").map (·.contains "slice.expr")) (some true)
+  trivial
+
+/-- An enumerated member outside the slice (C23's `enum B : bool`) is
+refused (`memberEnumOk`); one of the slice is in, a one-byte (`packed`)
+one too since E5a. -/
+theorem ei_member_boolenum_refused : True := by
+  run_tac expectEqI ((ids23? "enum B : bool { A }; struct s { enum B k; int x; }; struct s g; int f(void) { return g.x; }").map (·.contains "slice.type")) (some true)
+  run_tac expectEqI (ids? "enum __attribute__((packed)) P { A }; struct s { enum P k; int x; }; struct s g; int f(void) { g.k = A; return g.k + g.x; }") (some [])
   run_tac expectEqI (ids? "enum e { A }; struct s { enum e k; int x; }; struct s g; int f(void) { g.k = A; return g.k; }") (some [])
   trivial
 
@@ -6248,15 +6296,15 @@ theorem ei_static_enum_wstr_refused : True := by
   trivial
 
 /-- `Typed` takes an enumerated parameter type since E3-ii (`sigTyOk`),
-but not a named enumerated parameter of a variadic definition
-(`Typed.func`, until E5). -/
+and a named enumerated parameter of a variadic definition since E5
+(`Typed.func`). -/
 theorem ei_typed_enum_param_admitted : True := by
   run_tac expectEqI ((elab? "enum e { A }; int f(enum e x) { return 0; }").map (VerifiedCC.Frontend.Typed.checkAt false)) (some true)
   trivial
-theorem ei_typed_enum_va_named_refused : True := by
+theorem ei_typed_enum_va_named_admitted : True := by
   run_tac expectEqI ((elab? "enum e { A }; int f(enum e x, ...) { return 0; }").map fun p =>
     (VerifiedCC.Frontend.Typed.checkAt false p, VerifiedCC.Frontend.Typed.checkAt true p,
-      VerifiedCC.Frontend.Typed.checkAt true p true false)) (some (false, false, false))
+      VerifiedCC.Frontend.Typed.checkAt true p true false)) (some (true, true, true))
   run_tac expectEqI ((elab? "int f(unsigned x, ...) { return 0; }").map fun p =>
     (VerifiedCC.Frontend.Typed.checkAt false p, VerifiedCC.Frontend.Typed.checkAt true p,
       VerifiedCC.Frontend.Typed.checkAt true p true false)) (some (true, true, true))
@@ -6279,10 +6327,11 @@ theorem ei_typed_enum_arg_admitted :
 
 /-- A trailing argument of a variadic call, and an argument of a call
 without a prototype, of enumerated type (built here without the default
-argument promotion the frontend gives it, which `checkConv` refuses) stay
-out until E5: refused by the intake (`checkVaArgs`, `checkUnprotoArgs`:
+argument promotion the frontend gives every such argument) stay out:
+refused by the intake (`checkVaArgs`, `checkUnprotoArgs`:
 `enumVaReject`, `slice.type`) and, for the variadic call, by `Typed`
-(`callArity`); an `int` argument is in. -/
+(`callArity`), as such a value has no variadic class; an `int` argument
+is in. -/
 private def callWith (gty : FunType) (args : Array Expr) : Program :=
   { unit #[{ fnSym "g" with name := "g", type := gty, body := none, definition := .none },
       mkFn "f" "t.c" .external [] #[] (.block #[] #[.ret (some (.mk (.call (.mk (.conv .functionDecay
@@ -6297,10 +6346,10 @@ theorem ei_enum_va_trailing_refused : True := by
   run_tac expectEqI (idsOf (check (callWith vaTyI #[ex (.intConst 0) intQ, ex (.intConst 0) eQ])),
     idsOf (check (callWith vaTyI #[ex (.intConst 0) intQ, ex (.intConst 0) intQ]))) (["slice.type"], [])
   run_tac expectEqI (msgIn (callWith vaTyI #[ex (.intConst 0) intQ, ex (.intConst 0) eQ])
-    "a variadic argument of 'g' has type 'enum E', outside the slice: an enumerated type has no variadic class") true
+    "a variadic argument of 'g' has type 'enum E', outside the slice: a trailing argument of a variadic call or an argument of a call without a prototype is passed after the default argument promotions") true
   -- An atomic one too (`CType.enumVal`'s atomic arm).
   run_tac expectEqI (msgIn (callWith vaTyI #[ex (.intConst 0) intQ, ex (.intConst 0) (.mk (.atomic (.enum 0) 4 4) {} none)])
-    "outside the slice: an enumerated type has no variadic class") true
+    "and an enumerated type has no variadic class") true
   trivial
 theorem ei_typed_enum_va_trailing_refused : True := by
   run_tac expectEqI (VerifiedCC.Frontend.Typed.checkAt false (callWith vaTyI #[ex (.intConst 0) intQ, ex (.intConst 0) eQ]),
@@ -6308,8 +6357,8 @@ theorem ei_typed_enum_va_trailing_refused : True := by
   trivial
 theorem ei_enum_unproto_arg_refused : True := by
   run_tac expectEqI (msgIn (callWith upTyI #[ex (.intConst 0) eQ])
-    "an argument of 'g', called without a prototype, has type 'enum E', outside the slice: an enumerated type has no variadic class",
-    msgIn (callWith upTyI #[ex (.intConst 0) intQ]) "outside the slice: an enumerated type has no variadic class") (true, false)
+    "an argument of 'g', called without a prototype, has type 'enum E', outside the slice: a trailing argument of a variadic call",
+    msgIn (callWith upTyI #[ex (.intConst 0) intQ]) "and an enumerated type has no variadic class") (true, false)
   trivial
 
 /-- `Typed` compares a call's type with the callee's within the unit
@@ -6836,8 +6885,8 @@ theorem ei_fnptr_enum_conv_refused : True := by
 directly and through a pointer to `int (int, ...)`, is in the slice
 since E3-ii, as `&x` of an `unsigned` is: a pointer is not promoted
 (C17 6.5.2.2p7), and has the variadic class of a pointer (`C.vaClass`),
-whatever it points to; only a value of enumerated type has none until
-E5 (`checkVaArgs`, `enumVaReject`). -/
+whatever it points to; a value of enumerated type has none, and is
+passed at its promoted type (`checkVaArgs`, `enumVaReject`). -/
 theorem ei_enum_vararg_ptr_admitted : True := by
   run_tac expectEqI (slTy? "enum E { A }; int g(int n, ...); int f(void) { enum E x = A; return g(1, &x); }") (some ([], true))
   run_tac expectEqI (slTy? "int g(int n, ...); int f(void) { unsigned x = 0; return g(1, &x); }") (some ([], true))

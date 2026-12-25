@@ -202,7 +202,7 @@ structure InvM (fl : Bool) (vo : Bool) (mem : Bool) (ps : List Program) [Profile
   sinv : Progress.SInvAt ⟨fl, vo, false, mem⟩ (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
-  typed : TInvM ps fl vo mem s
+  typed : TInvM ps fl false vo mem s
   /-- The blocks of the scopes are objects (`ScopeObjs.lean`). -/
   objs : StateObjs s
   /-- Every function block is its symbol's (`FunBlocks.lean`). -/
@@ -669,10 +669,10 @@ theorem RelAt.final {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.
 result object: the result-object invariant (`Progress.RInv`) allows only
 a temporary of the caller's full expression, and the typing has no
 temporaries (`TypedCAt`). -/
-theorem intRes_none {ps : List Program} {fl vo : Bool} {L : C.Linked} {v : C.Val} {k k' : C.Cont} {a a' : C.Act}
+theorem intRes_none {ps : List Program} {fl vl vo : Bool} {L : C.Linked} {v : C.Val} {k k' : C.Cont} {a a' : C.Act}
     {e : C.RExpr} {c : C.ExprCont} {stk : List C.Frame} {m : C.Mem}
     (hr : Progress.RInv L (.ret v k a (.internal e c k' a' :: stk) m))
-    (ht : TInvAt ps fl vo (.ret v k a (.internal e c k' a' :: stk) m)) : a.resDest = none := by
+    (ht : TInvAt ps fl vl vo (.ret v k a (.internal e c k' a' :: stk) m)) : a.resDest = none := by
   rcases hr.1 with h | ⟨b, -, hb, -⟩
   · exact h
   · obtain ⟨P, -, -, hc, -⟩ := ht _ (List.mem_cons_self ..)
@@ -681,10 +681,10 @@ theorem intRes_none {ps : List Program} {fl vo : Bool} {L : C.Linked} {v : C.Val
 /-- In the slice, a pending call out has no result temporary
 (`Act.outDest`): the frame's `PendOutAt` allows only a temporary of its
 full expression, and the typing has no temporaries (`TypedCAt`). -/
-theorem pend_outDest_none {ps : List Program} {fl vo : Bool} {F : Progress.Flags} {L : C.Linked} {m : C.Mem}
+theorem pend_outDest_none {ps : List Program} {fl vl vo : Bool} {F : Progress.Flags} {L : C.Linked} {m : C.Mem}
     {f : String} {args : List C.AbiVal} {hist : List C.Event} {rt : QualType} {e : C.RExpr} {c : C.ExprCont} {k : C.Cont}
     {a : C.Act} (hf : Progress.FrameOKAt F L m (.pending f args hist rt e c k a))
-    (ht : TypedFAt ps fl vo false (.pending f args hist rt e c k a)) : a.outDest = none := by
+    (ht : TypedFAt ps fl vl vo false (.pending f args hist rt e c k a)) : a.outDest = none := by
   rcases hf.2 with ⟨h, -⟩ | ⟨b, -, -, hb, -⟩
   · exact h
   · obtain ⟨_, -, -, hc, -⟩ := ht
@@ -705,7 +705,7 @@ open VerifiedCC.Frontend
 /-- A call typed as a source expression returns no structure or union
 (`Typed.expr` asks `funTypeOk` of its type). -/
 theorem srcT_call_notComp {Y : Typed.Ctx} {fl vo : Bool} {fn args fty gen ty c l}
-    (h : SrcTAt Y fl vo (.mk (.call fn args fty gen) ty c l)) : ∀ c, fty.ret.ty ≠ .composite c := by
+    (h : SrcTAt Y fl false vo (.mk (.call fn args fty gen) ty c l)) : ∀ c, fty.ret.ty ≠ .composite c := by
   rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, heq, -⟩
   · have hft : Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty args) fl vo = true := by
       cases fl <;> simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node',
@@ -720,7 +720,7 @@ theorem srcT_call_notComp {Y : Typed.Ctx} {fl vo : Bool} {fn args fty gen ty c l
 theorem memMR_not_tinvAt {ps : List Program} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ : C.Mem} {fl fl' vo : Bool}
     {e n code n' c k a stk m} {bs : List C.BlockId} (hm : MemMRAt X G ρ m₀ fl e n code n')
     (hc : (c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
-    (ht : TInvAt ps fl' vo (.expr e c k a stk m)) : False := by
+    (ht : TInvAt ps fl' false vo (.expr e c k a stk m)) : False := by
   rcases hc with ⟨rfl, -, hv⟩ | ⟨-, rfl⟩
   · cases hm with
     | src _ hr =>
@@ -750,7 +750,7 @@ theorem InvAt.not_memMR {ps : List Program} [Profiles ps] {X : ECtx} {G : Cfg.Ct
 returned in memory (`MemSuspRAt`: its full expression has temporaries,
 which `TypedCAt` refuses). -/
 theorem typedF_not_memSusp {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl fl' vo : Bool}
-    {e c k a dst K a'} (h : TypedFAt ps fl' vo false (.internal e c k a)) (hm : MemSuspRAt ps us fl e c k a dst K a') :
+    {e c k a dst K a'} (h : TypedFAt ps fl' false vo false (.internal e c k a)) (hm : MemSuspRAt ps us fl e c k a dst K a') :
     False := by
   obtain ⟨-, _, _, _, _, _, _, -, -, -, -, -, -, -, rfl, -⟩ := hm
   obtain ⟨_, -, -, hc, -⟩ := h

@@ -166,12 +166,13 @@ theorem step_vol_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Inst
   | volWrong h =>
       have : vexec P FL (vrsv FL a stk) (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
-  | exec h | execWrong h =>
+  | exec h | execWrong _ h =>
       rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) (rsv FL a stk) a m i with h' | h'
       · have : exec P FL (rsv FL a stk) a m i = _ := h
         rw [h'] at this; cases this
       · rw [he] at h'; cases h'
   | dynFault h0 _ _ | dynWrong h0 _ => cases i <;> simp [Instr.dynSizeReg] at h0 <;> simp [vexec] at he
+  | atomVol hh _ | atomVolWrong hh _ => cases i <;> simp [atomHit] at hh <;> simp [vexec] at he
   | _ => simp [vexec] at he
 
 section Item
@@ -197,7 +198,8 @@ theorem item_vol {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     rw [vrsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
   obtain ⟨pre, vi, ρs, ρ', hc, he, hvx, hρ⟩ := selVol_on (R' := rsv FL a stk) (Ro := rsv FL a stk) (opt := opt) hB.act.on i hS hfi' k
   have hstut : stut opt cb fa.fn.va k (.op i :: b) fterm = pre := by
-    rw [stut_op _ _ _ _ _ _ (fun p h => by subst h; simp [Cfg.isVol] at hv), hc,
+    rw [stut_op _ _ _ _ _ _ (fun p h => by subst h; simp [Cfg.isVol] at hv)
+      (fun o h => by subst h; simp [Cfg.isVol] at hv), hc,
       List.dropLast_concat]
   refine .inr ⟨ρs, m, vi :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
   · rw [hB.code, hstut]

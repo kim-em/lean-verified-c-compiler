@@ -680,12 +680,12 @@ theorem vaArgOK_of {L : Linked} {u u' : Nat} {t T : CType} {v v' : Val} (h : VaA
 
 /-! ### The theorem -/
 
-theorem words_not_sse {T : Target} {t : CType} {w : Nat} (h : vaWords T t = some w) (h' : vaClass T t = some .sse) :
-    False := by
+theorem words_not_sse {T : Target} {es : Array EnumInfo} {t : CType} {w : Nat} (h : vaWords T (vaTy es t) = some w)
+    (h' : vaClass T t = some .sse) : False := by
   unfold vaClass at h'
   split at h'
-  · simp [vaWords] at h
-  · rw [h] at h'; simp at h'
+  · simp [vaTy, vaWords] at h
+  · cases hw : vaWords T t <;> simp [hw] at h'
 
 /-- The slot check's value: the reads at `m` and at a placement read the
 slot to the same value where the record's type and `T` are integer

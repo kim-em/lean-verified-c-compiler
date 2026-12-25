@@ -133,7 +133,7 @@ theorem sctx (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hP : L.units[a.unit]? = som
 /-! ### Lists of statements -/
 
 theorem stmtList_mem {X : Typed.Ctx} {ret : QualType} :
-    ∀ {ss : List Stmt}, Typed.stmtList X ret ss fl va vo false mem = true → ∀ s ∈ ss, Typed.stmt X ret s fl va vo false mem = true
+    ∀ {ss : List Stmt}, Typed.stmtList X ret ss fl va vo false false mem = true → ∀ s ∈ ss, Typed.stmt X ret s fl va vo false false mem = true
   | [], _, _, hs => by cases hs
   | s :: ss, h, x, hx => by
     simp only [Typed.stmtList, Bool.and_eq_true] at h
@@ -146,7 +146,7 @@ theorem stmtList_mem {X : Typed.Ctx} {ret : QualType} :
 guard excludes it, `Stmt.hasVlaStore`), so `scSL` adds no name after
 it. -/
 theorem vlaAllocs_of_stmt {X : Typed.Ctx} {ret : QualType} :
-    ∀ {s : Stmt}, Typed.stmt X ret s fl va vo false mem = true → (va = true → Stmt.hasVlaStore s = false) → Typed.vlaAllocs s = []
+    ∀ {s : Stmt}, Typed.stmt X ret s fl va vo false false mem = true → (va = true → Stmt.hasVlaStore s = false) → Typed.vlaAllocs s = []
   | .vlaAlloc .., h, hv => by cases va <;> cases fl <;> simp [Typed.stmt, Stmt.hasVlaStore] at h hv
   | .case _ _ s, h, hv | .default s, h, hv | .label _ s, h, hv => by
     simp only [Typed.vlaAllocs]; exact vlaAllocs_of_stmt (by simpa [Typed.stmt] using h) (by simpa [Stmt.hasVlaStore] using hv)
@@ -156,7 +156,7 @@ theorem vlaAllocs_of_stmt {X : Typed.Ctx} {ret : QualType} :
   | .pragma _, _, _ => rfl
 
 theorem scSL_mem {X : Typed.Ctx} {ret : QualType} :
-    ∀ {ss : List Stmt}, Typed.stmtList X ret ss fl va vo false mem = true → (va = true → Stmt.listVlaStore ss = false) →
+    ∀ {ss : List Stmt}, Typed.stmtList X ret ss fl va vo false false mem = true → (va = true → Stmt.listVlaStore ss = false) →
       scSL X.P.enums B ss = true → ∀ s ∈ ss, scS X.P.enums B s = true
   | [], _, _, _, _, hs => by cases hs
   | s :: ss, ht, hv, h, x, hx => by
@@ -227,8 +227,8 @@ Stated as an implication that does not restate `Typed.stmt`'s clause, so
 that it holds whatever `mem` (the `mem`-specific fact of `Lower`, at
 `mem := false`, is `Lower.typed_stmt_expr_noMem`). -/
 theorem typed_stmt_expr_none {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {vo : Bool}
-    (hn : Stmt.voidStmtExpr? (.expr e) = none) (h : Typed.stmt X ret (.expr e) fl va vo false mem = true) :
-    Typed.expr X e fl va vo = true ∨ (va = false ∧ Typed.memStmt X e fl vo false = true) := by
+    (hn : Stmt.voidStmtExpr? (.expr e) = none) (h : Typed.stmt X ret (.expr e) fl va vo false false mem = true) :
+    Typed.expr X e fl va vo = true ∨ (va = false ∧ Typed.memStmt X e fl vo false false = true) := by
   rw [Typed.stmt] at h
   split at h
   · next hv => rw [hn] at hv; cases hv
@@ -240,15 +240,15 @@ theorem typed_stmt_expr_none {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {vo
 /-- A typed expression statement that is not a memory statement
 (`Typed.memStmt`) is a typed expression. -/
 theorem typed_stmt_expr_of {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {vo : Bool}
-    (hn : Stmt.voidStmtExpr? (.expr e) = none) (hm : Typed.memStmt X e fl vo false = false)
-    (h : Typed.stmt X ret (.expr e) fl va vo false mem = true) : Typed.expr X e fl va vo = true := by
+    (hn : Stmt.voidStmtExpr? (.expr e) = none) (hm : Typed.memStmt X e fl vo false false = false)
+    (h : Typed.stmt X ret (.expr e) fl va vo false false mem = true) : Typed.expr X e fl va vo = true := by
   rcases typed_stmt_expr_none hn h with h | ⟨-, h⟩
   · exact h
   · rw [hm] at h; cases h
 
 theorem typed_stmt_expr_some {X : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {body : Array Stmt} {vo : Bool}
     (hn : Stmt.voidStmtExpr? (.expr e) = some body) :
-    Typed.stmt X ret (.expr e) fl va vo false mem = (seStmtsOk body && Typed.stmts X ret body fl va vo false mem) := by
+    Typed.stmt X ret (.expr e) fl va vo false false mem = (seStmtsOk body && Typed.stmts X ret body fl va vo false false mem) := by
   rw [Typed.stmt]; split <;> simp_all
 
 theorem scS_expr_none {es : Array EnumInfo} {B : List String} {e : Ast.Expr} (hn : Stmt.voidStmtExpr? (.expr e) = none) :
@@ -260,7 +260,7 @@ theorem scS_expr_some {es : Array EnumInfo} {B : List String} {e : Ast.Expr} {bo
   rw [scS]; split <;> simp_all
 
 theorem GoodSAt.expr {e : Ast.Expr} (h : GoodSAt ⟨fl, vo, va, mem⟩ P a B (.expr e)) (hn : Stmt.voidStmtExpr? (.expr e) = none)
-    (hm : Typed.memStmt (ctxOf P a) e fl vo false = false) :
+    (hm : Typed.memStmt (ctxOf P a) e fl vo false false = false) :
     Typed.expr (ctxOf P a) e fl va vo = true ∧ scE P.enums B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
   replace h₁ := vlaFree_typed h₁
@@ -276,7 +276,7 @@ theorem GoodSAt.exprMem' {e : Ast.Expr} (h : GoodSAt ⟨fl, vo, va, mem⟩ P a B
 expression is a memory statement (`Typed.memStmt`), at `va := false`. -/
 theorem GoodSAt.exprMem {e : Ast.Expr} (h : GoodSAt ⟨fl, vo, va, mem⟩ P a B (.expr e)) (hn : Stmt.voidStmtExpr? (.expr e) = none)
     (hx : Typed.expr (ctxOf P a) e fl va vo = false) :
-    va = false ∧ Typed.memStmt (ctxOf P a) e fl vo false = true ∧ scE P.enums B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
+    va = false ∧ Typed.memStmt (ctxOf P a) e fl vo false false = true ∧ scE P.enums B e = true ∧ ∀ s ∈ exprRefs e, s ∈ usedSyms P := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := h
   replace h₁ := vlaFree_typed h₁
   rcases typed_stmt_expr_none hn h₁ with h | ⟨hv, h⟩
@@ -368,24 +368,24 @@ theorem GoodSAt.doWhile {c : Ast.Expr} {b : Stmt} (h : GoodSAt ⟨fl, vo, va, me
 
 theorem typed_stmt_for_false {X : Typed.Ctx} {ret : QualType} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit}
     {vo : Bool} :
-    Typed.stmt X ret (.for c st b i) false va vo false mem =
+    Typed.stmt X ret (.for c st b i) false va vo false false mem =
       ((match c with
         | some c => Typed.expr X c false va vo && Typed.isScalar X.P.enums c vo
         | none => true) &&
       (match st with
         | some e => Typed.expr X e false va vo
-        | none => true) && Typed.stmt X ret b false va vo false mem) := by
+        | none => true) && Typed.stmt X ret b false va vo false false mem) := by
   cases c <;> cases st <;> simp [Typed.stmt]
 
 theorem typed_stmt_for_true {X : Typed.Ctx} {ret : QualType} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit}
     {vo : Bool} :
-    Typed.stmt X ret (.for c st b i) true va vo false mem =
+    Typed.stmt X ret (.for c st b i) true va vo false false mem =
       ((match c with
         | some c => Typed.expr X c true va vo && (Typed.isScalar X.P.enums c vo || Typed.isFlt c)
         | none => true) &&
       (match st with
         | some e => Typed.expr X e true va vo
-        | none => true) && Typed.stmt X ret b true va vo false mem) := by
+        | none => true) && Typed.stmt X ret b true va vo false false mem) := by
   cases c <;> cases st <;> simp [Typed.stmt]
 
 theorem scS_for {es : Array EnumInfo} {B : List String} {c st : Option Ast.Expr} {b : Stmt} {i : ForInit} :
