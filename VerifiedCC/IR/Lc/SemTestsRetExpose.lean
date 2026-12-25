@@ -190,4 +190,144 @@ theorem void_prep (w : BitVec 64) :
   | val h => cases h
   | missing _ => rfl
 
+/-! ### A return to the environment, as a step (#1607, item 1) -/
+
+/-- Every step from `fnR`'s return of its result object's address to the
+environment that waits leaves `tgt` exposed: its preparation exposes
+`tgt` (`ext_prep_exposes`), and the cleanup, the sharing closure and the
+resolution of the shared bytes keep it exposed (`pk_freeAll`,
+`pk_exposeClosure`, `pk_revealShared`); the other steps there refuse or
+go wrong, and no step returns into a caller of the units. -/
+theorem ext_step_exposes {E : EnvSpec} {log : List Event} {l : Option Event} {s : State}
+    (h : Step [] E log (.ret (.ptr p0) .stop aR [] memP) l s) : ∀ stk m, s = .wait stk m → Exp m 1 := by
+  cases h with
+  | retOut _ hp hcl hrs _ =>
+    rintro _ _ ⟨⟩
+    exact (((ext_prep_exposes hp).keep (pk_freeAll _ _)).keep (pk_exposeClosure hcl)).keep
+      ((pk_revealShared hrs).trans ⟨rfl, rfl, fun _ blk h => ⟨blk, h, id⟩⟩)
+  | _ => rintro _ _ ⟨⟩
+
+/-- `memP'` with `arrP` given 4096 and exposed, by the conversion of its address. -/
+def memQ : Mem :=
+  (memP'.update 0 { arrP with addr := some 4096 }).update 0 { arrP with addr := some 4096, exposed := true }
+
+theorem memP'_placement : Mem.Placement memP' (fun b => if b = 0 then 4096 else 8192) := by
+  refine Mem.placement_of_bounded ⟨?_, ?_, by simp [memP', memP, memArr, Mem.update]⟩ ?_
+  · intro b blk h
+    rcases b with _ | _ | b <;> simp [memP', memP, Mem.update] at h <;> subst h <;>
+      simp [arrP, tgt, arr, Block.Fits, Mem.addrBound]
+  · intro b b' blk blk' hne h h' _ _
+    rcases b with _ | _ | b <;> rcases b' with _ | _ | b' <;> simp [memP', memP, Mem.update] at h h' hne <;> subst h <;> subst h' <;>
+      simp [arrP, tgt, arr]
+  · intro b blk h
+    rcases b with _ | _ | b <;> simp [memP', memP, Mem.update] at h <;> subst h <;> simp [arrP, tgt, arr, Mem.addrBound]
+
+/-- The conversion of the returned address reveals `arrP` at 4096 and exposes it. -/
+theorem toAbi_p0 : Cfg.ToAbiRet memP' (some .ptr) (.ptr p0) memQ (some (.mk 64 4096)) := by
+  have hb : memP'.blocks 0 = some arrP := rfl
+  refine .val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.fresh hb rfl rfl ?_) rfl)))
+  refine ⟨by decide, by decide, by simp [arrP, arr, Mem.addrBound], ?_, _, memP'_placement, rfl⟩
+  intro b' blk' a' hne h ha
+  rcases b' with _ | _ | b' <;> simp [memP', memP, Mem.update] at h hne <;> subst h <;> simp [tgt, arr, arrP] at ha ⊢
+  omega
+
+/-- `arrP` and `tgt` with their addresses, exposed and shared. -/
+def blk0 : Block := { arrP with addr := some 4096, exposed := true, shared := true }
+def blk1 : Block := { tgt with addr := some 8192, exposed := true, shared := true }
+
+/-- `memQ` after the sharing closure of the returned address: both blocks shared. -/
+def memS : Mem := (memQ.update 0 blk0).update 1 blk1
+
+theorem memS_blocks (b : BlockId) (blk : Block) (h : memS.blocks b = some blk) : (b = 0 ∧ blk = blk0) ∨ (b = 1 ∧ blk = blk1) := by
+  rcases b with _ | _ | b <;> simp [memS, memQ, memP', memP, Mem.update] at h
+  · exact .inl ⟨rfl, h.symm⟩
+  · exact .inr ⟨rfl, h.symm⟩
+
+/-- The sharing closure of the returned address shares `arrP` (the
+root) and `tgt` (exposed). -/
+theorem memQ_close : Mem.ExposeClosure [.ptr p0] memQ memS := by
+  refine .step (.mk (b := 0) (blk := { arrP with addr := some 4096, exposed := true })
+    ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
+  refine .step (.mk (b := 1) (blk := { tgt with addr := some 8192, exposed := true })
+    ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
+  refine .done fun b blk _ hb => ?_
+  rcases memS_blocks b blk hb with ⟨-, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+
+/-- The one shared fragment, `arrP`'s first byte, points to `tgt`,
+which has an address. -/
+theorem memS_resolved : memS.SharedResolved := by
+  rintro p ⟨a, b, blk, base, i, ⟨hb, -, -, -, -, -, -⟩, hc⟩ b' off sb blk' hn hb'
+  rcases memS_blocks b blk hb with ⟨-, rfl⟩ | ⟨-, rfl⟩
+  · simp only [blk0, arrP] at hc
+    split at hc
+    · cases hc; cases hn; rcases memS_blocks _ _ hb' with ⟨h, -⟩ | ⟨-, rfl⟩
+      · cases h
+      · rfl
+    · cases hc
+  · simp [blk1, tgt, arr] at hc
+
+/-- Every shared byte's integer value, where it has one, is 0: `arrP`'s
+first byte is the low byte of `tgt`'s address 8192. -/
+theorem memS_snap : memS.SnapOK fun _ => some 0 := by
+  intro a b blk base hs
+  refine ⟨0, rfl, fun w hw => ?_⟩
+  obtain ⟨hb, -⟩ := hs
+  rcases memS_blocks b blk hb with ⟨-, rfl⟩ | ⟨-, rfl⟩
+  · simp only [blk0, arrP] at hw
+    split at hw
+    · simp [Mem.intByte, Mem.fragAddr, Mem.norm, memS, Mem.update, blk1] at hw
+      rw [← hw]; decide
+    · simp [Mem.intByte] at hw
+  · simp [blk1, tgt, arr, Mem.intByte] at hw
+
+/-- **A return to the environment from `fnR`, as a step**: it prepares
+the return (`ext_exposes`, `toAbi_p0`), shares `arrP` and `tgt`
+(`memQ_close`), and waits, with `tgt` exposed, as every such step leaves
+it (`ext_step_exposes`). -/
+theorem ext_step {E : EnvSpec} {log : List Event} :
+    ∃ s, Step [] E log (.ret (.ptr p0) .stop aR [] memP) (some (.retOut (some (.mk 64 4096)) fun _ => some 0)) s ∧
+      ∃ stk m, s = .wait stk m ∧ Exp m 1 := by
+  have hs := Step.retOut (us := []) (E := E) (log := log) (k := .stop) (a := aR) (stk := [])
+    (fun _ _ _ _ h => by cases h) ⟨memP', ext_exposes.1, toAbi_p0⟩ memQ_close (.done memS_resolved) memS_snap
+  exact ⟨_, hs, _, _, rfl, ext_step_exposes hs _ _ rfl⟩
+
+/-! ### The same return in Cfg (#1607, item 2)
+
+`Cfg.Step.retOut` for a function whose result is returned in memory
+(`Cfg.Func.resBytes = some 1`), returning the same result object of the
+same memory: the preparation exposes `tgt`, and every step that waits
+leaves it exposed. -/
+
+/-- `Cfg.SemTests.ptrFn` returning a 1-byte result in memory. -/
+def cfgR : Cfg.Func := { Cfg.SemTests.ptrFn with resBytes := some 1 }
+
+/-- An activation of `cfgR` with the result object's address in `xp`. -/
+def aC : Cfg.Act := Cfg.SemTests.act cfgR (Cfg.Temps.init.set ⟨_, Cfg.SemTests.xp⟩ (.ptr p0))
+
+/-- **Every step of `cfgR`'s return to the environment that waits leaves
+`tgt` exposed**, as in Lc (`ext_step_exposes`). -/
+theorem cfg_ext_step_exposes {E : EnvSpec} {log : List Event} {l : Option Event} {s : Cfg.State}
+    (h : Cfg.Step Cfg.SemTests.R [] E log (.run [] (.ret (some ⟨_, .temp Cfg.SemTests.xp⟩) []) aC [] memP) l s) :
+    ∀ stk m, s = .wait stk m → Exp m 1 := by
+  cases h with
+  | retOut _ hv hp hcl hrs _ =>
+    rintro _ _ ⟨⟩
+    cases hv
+    exact (((ext_prep_exposes hp).keep (pk_freeAll _ _)).keep (pk_exposeClosure hcl)).keep
+      ((pk_revealShared hrs).trans ⟨rfl, rfl, fun _ blk h => ⟨blk, h, id⟩⟩)
+  | _ => rintro _ _ ⟨⟩
+
+/-- **`cfgR`'s return to the environment, as a step**, waits with `tgt`
+exposed. -/
+theorem cfg_ext_step {E : EnvSpec} {log : List Event} :
+    ∃ s, Cfg.Step Cfg.SemTests.R [] E log (.run [] (.ret (some ⟨_, .temp Cfg.SemTests.xp⟩) []) aC [] memP)
+        (some (.retOut (some (.mk 64 4096)) fun _ => some 0)) s ∧
+      ∃ stk m, s = .wait stk m ∧ Exp m 1 := by
+  have hs := Cfg.Step.retOut (R := Cfg.SemTests.R) (gs := []) (E := E) (log := log) (r := some ⟨_, .temp Cfg.SemTests.xp⟩) (first := []) (a := aC) (stk := [])
+    (fun _ _ _ _ _ h => by cases h) rfl ⟨memP', ext_exposes.1, toAbi_p0⟩ memQ_close (.done memS_resolved) memS_snap
+  exact ⟨_, hs, _, _, rfl, cfg_ext_step_exposes hs _ _ rfl⟩
+
 end VerifiedCC.IR.Lc.SemTestsRetExpose
+
+
+
