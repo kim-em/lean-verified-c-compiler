@@ -88,9 +88,9 @@ theorem callMemStep_rwc : CallMemStep (us.map (Unit.rewriteCommons N)) = CallMem
   · intro h
     have e1 := congrFun (ctx_rwc N us) a
     cases h with
-    | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+    | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
       rw [e1] at h1 h2; rw [funcIn_rwc] at h4
-      exact .internal h1 h2 h3 h4 h5 h6 h7 h8 h9
+      exact .internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
     | external h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
       rw [e1] at h1 h2; rw [decls_rwc] at h4
       exact .external h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11
@@ -103,9 +103,9 @@ theorem callMemStep_rwc : CallMemStep (us.map (Unit.rewriteCommons N)) = CallMem
   · intro h
     have e1 := congrFun (ctx_rwc N us) a
     cases h with
-    | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 =>
+    | internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 =>
       rw [← e1] at h1 h2; rw [← funcIn_rwc N us] at h4
-      exact .internal h1 h2 h3 h4 h5 h6 h7 h8 h9
+      exact .internal h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
     | external h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 =>
       rw [← e1] at h1 h2; rw [← decls_rwc N us] at h4
       exact .external h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11

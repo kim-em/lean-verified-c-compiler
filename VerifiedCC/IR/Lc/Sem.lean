@@ -371,15 +371,18 @@ inductive CallMemStep (log : List Event) (a : Act) (k : Cont) (stk : List Frame)
     (f : Callee) (sig : Sig) (n al : Nat) (args : List AExpr) : Option Event → State → Prop
   /-- A call of a function defined by one of the units (C's
   `CallStep.internalMem`): after the arguments, the result object is
-  allocated, then the callee is entered with its address as the value of
-  its temp entry parameter (`Func.resParam`) and the arguments bound to
-  its parameters. The callee is not variadic. -/
+  allocated, in a memory that has a placement (`Mem.Consistent`, as C
+  asks of it: otherwise no call step applies and the call is
+  `Step.callMemUB`, C's `callUB`), then the callee is entered with its
+  address as the value of its temp entry parameter (`Func.resParam`)
+  and the arguments bound to its parameters. The callee is not
+  variadic. -/
   | internal {v vs b u sym fn m₀ bt σ' m' bs} :
       Cfg.calleeVal instrSem (a.ctx us) a.temps f = some v →
       Cfg.evalList instrSem (a.ctx us) a.temps args = some vs →
       CalleeBlock m v b (.function (some u) sym) → funcIn us u sym = some fn → fn.va = none → fn.sig = sig →
       (∀ x ∈ vs, ¬ x.Indet) →
-      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) →
+      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) → (∃ pl, Mem.Consistent m₀ pl) →
       BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₀ fn.params
         (fn.slotArgs (.ptr (.blk bt 0 .whole) :: vs)) σ' m' bs →
       CallMemStep log a k stk m dst f sig n al args none
