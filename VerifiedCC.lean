@@ -178,6 +178,7 @@ import VerifiedCC.Proof.Opt.PromoteKeep
 import VerifiedCC.Proof.Opt.PromoteFlow
 import VerifiedCC.Proof.Opt.PromoteClaims
 import VerifiedCC.Proof.Opt.PromoteFlowStep
+import VerifiedCC.Proof.Opt.PromoteMatch
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle

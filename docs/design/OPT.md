@@ -1868,8 +1868,22 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   `TrkStar` trace and `inv_star` applies to them. The final program's
   maps are not those: SSA construction renames `pT` and may add an
   entry jump; it is related to the raw execution by the `ssaSel`
-  composition. The simulation, its composition with `ssaSel`'s, and
-  `Pass.Correct` for `promote` follow. The rewrite keeps the position
+  composition. M3-c-2b-ii-1 (`Proof/Opt/PromoteMatch.lean`) proves it.
+  The raw program (`RawRel`) is the input with each chosen function's
+  raw rewrite (`rawFn`). A source state with its records matches a raw
+  state (`Match`) when they have the same shape and memory (`ShapeM`),
+  and each raw activation is the source's with its temporaries equal
+  off the candidates' and its code the rewrite of the source code from
+  the point's analysis state (`ActM`, `CodeM`, `rawBody`). The records
+  are the source's points and flags with the raw activations' actual
+  temporaries (`recsOf`). `trk_target` then shows that a source step
+  and its raw steps (`RawSteps`: two for a certified write and its added
+  `set`, `rawN`) to a state of the same shape move those records as
+  `TrkStep` says, so `Promote.Inv` holds of them (`inv_target`). The
+  simulation (M3-c-2b-ii-2: matched raw steps exist, a raw step
+  determines the source's, the state between a write and its added
+  `set` related by one step of lookahead), its composition with
+  `ssaSel`'s and `Pass.Correct` for `promote` (M3-c-2b-ii-3) follow. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or
