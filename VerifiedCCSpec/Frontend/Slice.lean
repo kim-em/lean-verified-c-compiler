@@ -1297,6 +1297,20 @@ def QualType.unVol : QualType → QualType
   | .mk (.array e n) q w => .mk (.array (QualType.unVol e) n) { q with volatile := false } w
   | .mk t q w => .mk t { q with volatile := false } w
 
+/-- The qualifiers of an array's innermost element type (to any depth),
+or of any other type its own. -/
+def leafQuals : QualType → Quals
+  | .mk (.array e _) _ _ => leafQuals e
+  | .mk _ q _ => q
+
+/-- **An automatic volatile object of the slice** (the third volatile
+flip): a volatile object of the slice (`volObjTy`), `const` at no array
+level (`C.arrayQuals`) and with volatile innermost elements
+(`leafQuals`), the parameters and automatic objects with a volatile part
+`checkLocal` admits. -/
+def autoVolTy (q : QualType) : Bool :=
+  volObjTy q && !(VerifiedCC.C.arrayQuals q).const && (leafQuals q).volatile
+
 /-- `q` is a pointer to a type with a volatile part (`C.hasVolatile`: a
 volatile object, structure or union, or an array of them). -/
 def volPointee : QualType → Bool
@@ -4325,13 +4339,18 @@ def checkLocal (es : Array EnumInfo) (fn : String) (v : LocalVar) (floats : Bool
   (match v.asmRegister with
     | some r => reject "slice.asm" v.loc s!"{what} is an explicit register variable (register {r}), outside the slice"
     | none => ok) ++
-  -- An automatic object or parameter with a volatile part: a completeness
-  -- limit of c-2c's first flip (volatile part (c); a static local is a
-  -- global, `checkGlobal`).
-  (if VerifiedCC.C.hasVolatile v.type then
-    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show es v.type}', with a volatile part: automatic volatile objects and volatile parameters are outside the slice (only an object of static storage duration with a volatile part can be in it, subject to the checks of its type, alignment and declaration)"
-    ++ volRestTy es v.loc what v.type floats
-   else checkObjTy es v.loc what v.type floats) ++ checkAlign es v.loc what v.type v.align floats
+  -- An automatic object or parameter with a volatile part (the third
+  -- volatile flip): a volatile object of the slice, as a global's
+  -- (`checkObjTyV`), but not `const` at any array level and with volatile
+  -- innermost elements (`autoVolTy`), completeness limits (a static local
+  -- is a global, `checkGlobal`).
+  checkObjTyV es v.loc what v.type floats ++
+  (if VerifiedCC.C.hasVolatile v.type && (VerifiedCC.C.arrayQuals v.type).const then
+    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show es v.type}', const and volatile: a const volatile automatic object or parameter is outside the slice"
+   else ok) ++
+  (if VerifiedCC.C.hasVolatile v.type && !(leafQuals v.type).volatile then
+    reject "slice.volatile" v.loc s!"{what} has type '{QualType.show es v.type}', a volatile array whose elements are not volatile, outside the slice"
+   else ok) ++ checkAlign es v.loc what v.type v.align floats
 
 /-- **`_Noreturn` functions** (C17 6.7.4p8; GNU's `noreturn` attribute,
 which the frontend merges into `FunctionDecl.noreturn` over a unit's
@@ -4467,9 +4486,12 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
       -- argument promotions change (`char`, `short`, `float`): its types
       -- differ up to typedef names (`CType.erase`, qualifiers apart), at
       -- either flag. When they agree there and only their slice types
-      -- differ (a `volatile int` parameter, passed as an `int`), the
-      -- declared type is outside the slice, which `checkLocal` reports,
-      -- so the refusal names the type, not the passing.
+      -- differ (a K&R definition's `volatile int` parameter, passed as an
+      -- `int`), the refusal names the type, not the passing: a K&R
+      -- definition's volatile parameter is outside the slice (a
+      -- completeness limit), though `checkLocal` admits its declared type.
+      -- A prototyped definition's parameter is received at its declared
+      -- type, a volatile one included (neither has a `slice?` type).
       (let sameTy := decide (p.incoming.ty.erase = p.var.type.ty.erase)
        let why : String × String := if sameTy then
            ("slice.type", s!"a parameter of {what} has type '{QualType.show es p.var.type}', outside the slice")
@@ -5311,30 +5333,47 @@ def compInitStepNV (cs : Array Composite) (es : Array EnumInfo) (fs : Array Func
     | none => reject "slice.init" loc "an initialiser of this subobject is outside the slice"
 
 
-/-- An initialisation step of a local of type `ty`: `compInitStepNV`, or
-the refusal of an initialiser of an object with a volatile part. -/
+/-- An initialisation step of a local of type `ty`: `compInitStepNV`; for
+an automatic volatile object of the slice (`autoVolTy`), its `.store`
+steps' `compInitStepNV` at its type without its volatile qualifiers
+(`QualType.unVol`), and the refusal of its `.zero` and `.string` steps;
+or the refusal of an initialiser of any other object with a volatile
+part. -/
 def compInitStep (cs : Array Composite) (es : Array EnumInfo) (fs : Array FunctionDecl) (loc : SrcPos) (ty : QualType) : InitStep → (floats : Bool := false) → Result
-  -- The initialisation of an automatic object with a volatile part, any
-  -- step, is refused here as well as by `checkLocal` (a completeness limit
-  -- of c-2c's first flip). For a volatile scalar or array of scalars, the
-  -- profile makes its initialisation's stores volatile accesses (what an
-  -- access is is implementation-defined, C17 6.7.3p8, N1570's p7); a
-  -- structure or union's scalar members inherit the qualifier in the
-  -- model (`C.inheritVol`), but its structure and union stores and its
-  -- string steps have no rule there, and a structure or union is zeroed
-  -- by one plain write (C-SEMANTICS, the inherited-qualifier entry), so
-  -- such an object is refused here all the same. So `compInitStepNV`'s `.store` exemption is only for a type
-  -- with no volatile part that `checkObjTy` refuses: the one caller,
-  -- `compStmt`'s `.init`, initialises a local, whose type `checkLocal`
-  -- checks.
+  -- An automatic object with a volatile part (the third volatile flip).
+  -- `checkLocal` admits only an `autoVolTy` one: a volatile integer, or an
+  -- array of them. This is a check, and rewrites nothing: the program
+  -- keeps the declared type, at which the semantics makes each store of
+  -- the initialiser a volatile access with its event (`C.Step.initVol`;
+  -- what an access is is implementation-defined, C17 6.7.3p8, N1570's
+  -- p7). `unVol` only lets `compInitStepNV`'s type checks see its
+  -- elements as the integer types they are. A zero or string step of an
+  -- object with a volatile part is refused on its own type, a
+  -- completeness limit (`volatile int a[3] = {1};`, `volatile char s[3] =
+  -- "ab";`): the semantics makes the zero writes volatile ones
+  -- (`Step.initZeroVol`) but the lowering's zero path is ordinary `init`
+  -- instructions, and a volatile string step has no rule. Any other type
+  -- with a volatile part is refused: a whole declared-volatile structure
+  -- or union has no whole-zero rule nor rule for its structure and union
+  -- stores (while a plain composite subobject's zeroing may be silent,
+  -- C-SEMANTICS, the inherited-qualifier entry), and `checkLocal` refuses
+  -- it as well.
   | st, fl =>
     if VerifiedCC.C.hasVolatile ty then
-      reject "slice.volatile" (match st with | .store _ v => v.loc | _ => loc)
-        s!"an initialiser of an automatic object of type '{QualType.show es ty}' (with a volatile part) is outside the slice"
       -- The step's diagnostics for the type without its volatile
-      -- qualifiers, as `volRestTy`'s: only added to the refusal.
-      ++ (let r := QualType.unVol ty
-          if VerifiedCC.C.hasVolatile r then ok else compInitStepNV cs es fs loc r st fl)
+      -- qualifiers, as `volRestTy`'s: only added to a refusal.
+      let rest : Result := let r := QualType.unVol ty
+        if VerifiedCC.C.hasVolatile r then ok else compInitStepNV cs es fs loc r st fl
+      match st with
+      | .store _ v =>
+        if autoVolTy ty then compInitStepNV cs es fs loc (QualType.unVol ty) st fl else
+        reject "slice.volatile" v.loc
+          s!"an initialiser of an automatic object of type '{QualType.show es ty}' (with a volatile part) is outside the slice"
+        ++ rest
+      | .zero _ | .string .. =>
+        reject "slice.volatile" loc
+          s!"a zero or string initialisation of a subobject of an automatic object of type '{QualType.show es ty}' (with a volatile part) is outside the slice"
+        ++ rest
     else compInitStepNV cs es fs loc ty st fl
 
 mutual
@@ -5522,6 +5561,17 @@ def compFunction (cs : Array Composite) (es : Array EnumInfo) (fs : Array Functi
     let inits := stmtInits b.body
     vars.foldl (fun acc v => acc ++ checkCompObj cs es v.loc s!"'{v.name}' in '{f.name}'" v.type v.align) ok ++
     b.locals.foldl (fun acc v => acc ++ checkCompInit cs es b inits f.name v) ok ++
+    -- An automatic object with a volatile part has an initialiser (the
+    -- third volatile flip, a completeness limit: the flip admits
+    -- initialised ones only; an addressed uninitialised one is read by a
+    -- picked value, `Mem.LoadV.wide`, and an indeterminate result has no
+    -- volatile read, restriction 2). No jump passes its initialiser
+    -- (`slice.jump-init`).
+    b.locals.foldl (fun acc v =>
+      if VerifiedCC.C.hasVolatile v.type && !inits.contains v.name then
+        acc ++ reject "slice.volatile" v.loc
+          s!"'{if v.source.isEmpty then v.name else v.source}' in '{f.name}' is an automatic object with a volatile part and no initialiser, outside the slice"
+      else acc) ok ++
     compStmt cs es fs vars f.loc b.body floats
 
 /-- The structures and unions the type of a global or function names
@@ -8049,14 +8099,17 @@ def defsCheck (floats : Bool) (p : Program) : Result :=
   let usedAll := C.usedSyms p ++ defs₀.refs.toList
   defs₀ ++ p.functions.toList.foldl (fun acc f => acc ++ checkStaticDecl usedAll f) ok
 
-/-- A member access of a definition's body whose operand is rooted
-(`rootL`) at a global whose declaration in the unit has a volatile part
-(c-2c, a completeness limit). A volatile object of the slice has no
-member (`volObjTy`), and the conversions that would reach one through
-another type are refused (`ExprNode.volForbidden?`), so no well-typed
-admitted program has one; the refusal states it for the proofs'
-`MemberTyped`. -/
-def volMemberRoot (p : Program) (e : Expr) : Result :=
+/-- A member access of a definition's body `b` whose operand is rooted
+(`rootL`) at a global whose declaration in the unit has a volatile part,
+or at a parameter or automatic object of `b` with a volatile part (c-2c
+and the third volatile flip, a completeness limit). A volatile object
+of the slice has no member (`volObjTy`), but a member operand can reach
+one through an otherwise admitted cast (`((struct S *)&x)->a`, the
+cast removing `volatile` admitted as for any pointer, C17 6.3.2.3p7,
+6.5.2.3p3): this root guard refuses it, for the proofs' `MemberTyped`
+and `LocalMembersOK`. The diagnostic names a local by its source
+spelling. -/
+def volMemberRoot (p : Program) (b : FunctionBody) (e : Expr) : Result :=
   match rootL e with
   | some (.global s _) =>
     match p.globals.toList.find? (·.symbol == s) with
@@ -8065,13 +8118,18 @@ def volMemberRoot (p : Program) (e : Expr) : Result :=
         reject "slice.volatile" e.loc s!"a member access of an object rooted at the global '{g.name}', which has a volatile part, is outside the slice"
       else ok
     | none => ok
+  | some (.local x) =>
+    match (b.params.toList.map (·.var) ++ b.locals.toList).find? (fun v => v.name == x && VerifiedCC.C.hasVolatile v.type) with
+    | some v =>
+      reject "slice.volatile" e.loc s!"a member access of an object rooted at the parameter or automatic object '{if v.source.isEmpty then v.name else v.source}', which has a volatile part, is outside the slice"
+    | none => ok
   | _ => ok
 
 /-- `volMemberRoot` at every member access of every definition's body
 (`stmtMems`). -/
 def checkVolMembers (p : Program) : Result :=
   p.functions.toList.foldl (fun acc f => match f.body with
-    | some b => (stmtMems b.body).foldl (fun acc e => acc ++ volMemberRoot p e) acc
+    | some b => (stmtMems b.body).foldl (fun acc e => acc ++ volMemberRoot p b e) acc
     | none => acc) ok
 
 /-- The structure is the frontend's built-in `va_list` structure by its

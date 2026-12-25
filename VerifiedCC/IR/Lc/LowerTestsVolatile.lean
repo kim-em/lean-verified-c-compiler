@@ -876,9 +876,11 @@ as the fixtures below show. A non-volatile scalar subobject's
 initialiser is `init` as before. The
 object's slot keeps its declared type, `volatile` included
 (`SlotDecl.type`), which is what makes a plain access to it undefined in
-Lc (`NoVolHit`). The intake still refuses these objects
-(`Slice.checkLocal`, until the third flip of `vol`), so they are lowered
-here without the source predicates (`Lower.unit`). -/
+Lc (`NoVolHit`). They are lowered here without the source predicates
+(`Lower.unit`): the intake admits some of them since the third volatile
+flip (`Slice.checkLocal`, `Slice.compInitStep`: integer scalars other
+than `_Bool` and fixed arrays of them, initialised by stores), not the
+others. -/
 
 /-- Of a type: `volatile` on no array type at any depth (`noArrVol`), and
 the innermost element's own qualifier (`leafVol`). -/
