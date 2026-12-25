@@ -309,6 +309,19 @@ macro differently (the coordinator, on #187's twenty-fourth review). -/
 def lineBreakOperand? (args : List String) : Option (String × String) :=
   (macroOperandsOf ["-D", "-U"] args).find? fun (_, v) => v.contains '\n' || v.contains '\r'
 
+/-- The first `-D` or `-U` operand, in command-line order, with a
+delimited (`\u{...}`) or named (`\N{...}`) universal character name
+anywhere, in its name or its value, with its option, which lean-cc
+refuses with C input. In a GNU dialect lean-c-frontend reads a delimited
+one in a macro's name (`-DM\u{e9}=9` defines `Mé`), while lean-cc's own
+reading of the operand's name (`macroOperandName`, `undefName`, and the
+checks that use them) knows only `\uXXXX` and `\UXXXXXXXX`, so the two
+could take different names (a `-U` that leaves the `-D`'s macro
+defined); lean-c-frontend refuses a named one in an identifier. -/
+def delimitedUcnOperand? (args : List String) : Option (String × String) :=
+  (macroOperandsOf ["-D", "-U"] args).find? fun (_, v) =>
+    (v.splitOn "\\u{").length > 1 || (v.splitOn "\\N{").length > 1
+
 /-- The name a `-U` operand undefines, as gcc reads it (`macroOperandName`:
 `-U ' __PIE__'` and `-U '/**/__PIE__'` undefine `__PIE__`); the operand
 itself when it names none, which the frontend then refuses as gcc does
@@ -385,6 +398,8 @@ def frontendOptions (o : Options) : Except String LeanCFrontend.Options := do
   -- for another translation unit than the one asked for.
   if o.codegen.freestanding then
     throw (rejectMsg "-ffreestanding" "lean-c-frontend predefines __STDC_HOSTED__ as 1 (a hosted implementation), so C input would be checked as another translation unit than -ffreestanding selects")
+  if let some (f, v) := delimitedUcnOperand? o.cppArgs.toList then
+    throw s!"lean-cc: {f} '{v.replace "\n" "\\n" |>.replace "\r" "\\r"}': a delimited or named universal character name (\\u\{...} or \\N\{...}) in a macro operand is not supported with C input (lean-c-frontend reads a delimited one in a macro's name, and lean-cc's checks of the operand's name do not, so lean-cc refuses either spelling anywhere in the operand)"
   if let some (a, n) := macroArgIn? profileMacroNames o.cppArgs.toList then
     throw s!"lean-cc: '{a}' is not supported with C input: '{n}' says what the verified subset leaves out (Annex F, C17 6.10.8.3), which lean-cc sets itself for both preprocessing passes"
   if let some (f, v) := lineBreakOperand? o.cppArgs.toList then

@@ -2502,6 +2502,7 @@ already compiles.
 | `m4s-compok-packed` | Frontend/Slice | compOk: packed structures | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-incomplete-members` | Frontend/Slice | checkIncomplete: an incomplete table entry that lists members is admitted | tests/lean/StructsTests `incomplete_with_members` | not measured |
 | `m4s-linked-forward` | Frontend/Slice | checkIncomplete: an entry that lists completions of other units (linkedForward) is admitted | tests/lean/StructsTests `linked_forward_refused` | not measured |
+| `m4s-linked-compatible` | Frontend/Slice | checkIncomplete: an entry that lists compatible definitions of other units (linkedCompatible) is admitted | tests/lean/StructsTests `linked_compatible_refused` | not measured |
 | `m4s-may-alias-composite` | Frontend/Slice | checkMayAlias: a structure or union defined with may_alias is admitted | tests/lean/IntakeTests `may_alias_composite_rejected` | not measured |
 | `m4s-may-alias-member` | Frontend/Slice | checkMayAlias: a member of the table with a may_alias type is admitted | tests/lean/IntakeTests `may_alias_member_fn_rejected` | not measured |
 | `m4s-may-alias-global` | Frontend/Slice | checkMayAlias: an object with a may_alias type gets no slice.may-alias | tests/lean/IntakeTests `may_alias_rejected` | not measured |
@@ -9173,12 +9174,14 @@ but no Lean declaration tested them directly, so `fn_addr_scans` was
 added for their mutations. The table's mutations were registered
 and run once on the PR that added this section, except
 `drv-fnaddr-inline-only` and `drv-fnaddr-unbound`, added with PR #1336
-and run there. The scans of `Driver/GnuFold.lean`
+and run there, and `drv-delimited-ucn-operand`, added with the
+lean-c-frontend bump to `ec2bbf49` and run there. The scans of `Driver/GnuFold.lean`
 (`driver.alignof-function`, `driver.alignof-assign`, kept by #1135's
 PR 2) have no registered mutation yet.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
+| `drv-delimited-ucn-operand` | Driver/Frontend | delimitedUcnOperand?: a -D or -U operand with a delimited or named universal character name is not refused (a -U can leave the -D's macro defined) | tests/lean/DriverTests `delimited_ucn_operands` | not measured |
 | `drv-case-range-ellipsis` | Driver/CaseRange | CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range | tests/lean/DriverTests `case_ranges` | not measured |
 | `drv-bool-init-ident` | Driver/BoolInit | BoolInit.boolOk: an identifier is on the `_Bool` initialiser allowlist | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `drv-folded-rem-compound` | Driver/FoldedRem | FoldedRem.exprRems: a kept `%=` node is not recorded, so its token is refused as folded | tests/lean/DriverTests `folded_rems` | not measured |

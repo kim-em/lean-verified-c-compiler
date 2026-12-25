@@ -5050,6 +5050,12 @@ MUTATIONS += [
          hunks=[("  (match p.composites.toList.find? fun d => !d.linkedForward.isEmpty with\n",
                  "  (match p.composites.toList.find? fun d => false && !d.linkedForward.isEmpty with\n")],
          test=(STRUCTS_TESTS, "linked_forward_refused")),
+    dict(id="m4s-linked-compatible",
+         what="checkIncomplete: an entry that lists compatible definitions of other units (linkedCompatible) is admitted",
+         file=SLICE,
+         hunks=[("  (match p.composites.toList.find? fun d => !d.linkedCompatible.isEmpty with\n",
+                 "  (match p.composites.toList.find? fun d => false && !d.linkedCompatible.isEmpty with\n")],
+         test=(STRUCTS_TESTS, "linked_compatible_refused")),
     dict(id="m4s-may-alias-composite",
          what="checkMayAlias: a structure or union defined with may_alias is admitted",
          file=SLICE,
@@ -25329,6 +25335,12 @@ DRV_NORETURN = "Driver/NoreturnAttr.lean"
 DRV_VISATTR = "Driver/VisAttr.lean"
 DRV_FNADDR = "Driver/FnAddr.lean"
 MUTATIONS += [
+    dict(id="drv-delimited-ucn-operand",
+         what="delimitedUcnOperand?: a -D or -U operand with a delimited or named universal character name is not refused (a -U can leave the -D's macro defined)",
+         file="Driver/Frontend.lean",
+         hunks=[("    (v.splitOn \"\\\\u{\").length > 1 || (v.splitOn \"\\\\N{\").length > 1\n",
+                 "    false\n")],
+         test=(DRV_TESTS, "delimited_ucn_operands")),
     dict(id="drv-case-range-ellipsis",
          what="CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range",
          file=DRV_CASERANGE,

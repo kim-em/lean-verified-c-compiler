@@ -144,7 +144,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `3e8cb26e` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `ec2bbf49` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -12622,8 +12622,12 @@ sound, not complete. The frontend's own linking marks an incomplete
 entry that units complete differently elsewhere as compatible with each
 of those completions (`Composite.linkedForward`,
 `Compatible.linkedTag`, lean-c-frontend#495, as 6.2.7p1 allows:
-compatibility across units is not transitive); the intake takes single
-units, whose tables list none, and refuses an entry that lists any
+compatibility across units is not transitive), and may mark a complete
+entry as compatible with other entries, of the same kind and tag (or both
+untagged), that other units define compatibly though not as the same
+type (`Composite.linkedCompatible`, lean-c-frontend#619); the intake takes
+single units, whose tables list neither, and refuses an entry that lists
+any
 (`Slice.checkIncomplete`), so the slice's typing compares composite
 types by entry alone. Enumerated types are
 compared through their entries too (`Linked.enumRel`, `enumMatch`;

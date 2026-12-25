@@ -2317,6 +2317,16 @@ if "$cc" -std=c17 -DLOCAL=3 -U 'LOCALé' -fsyntax-only "$out/fakepie/pt/ucn.c" 2
    && has "U 'A.rB': a newline or carriage return" < "$out/fakepie/err2" \
    && ! "$cc" -c -Xpreprocessor -I -Xpreprocessor "$(printf -- '-DX\nY')" "$out/fakepie/pt/up.c" -o "$out/fakepie/xp.o" 2>"$out/fakepie/err2" \
    && ! has 'a newline or carriage return in a macro operand' < "$out/fakepie/err2" \
+   && printf '#ifdef M\\u00e9\n#error M\\u00e9 defined\n#endif\nint main(void) { return 0; }\n' > "$out/fakepie/pt/dl.c" \
+   && ! "$cc" -std=gnu17 -fPIE '-DM\u{e9}=9' '-UM\u{e9}' -fsyntax-only "$out/fakepie/pt/dl.c" 2>"$out/fakepie/err2" \
+   && has -F "lean-cc: -D 'M\u{e9}=9': a delimited or named universal character name" < "$out/fakepie/err2" \
+   && ! "$cc" -std=gnu17 -fPIE -U 'M\N{LATIN SMALL LETTER E WITH ACUTE}' -fsyntax-only "$out/fakepie/pt/dl.c" 2>"$out/fakepie/err2" \
+   && has -F "lean-cc: -U 'M\N{LATIN SMALL LETTER E WITH ACUTE}': a delimited or named universal character name" < "$out/fakepie/err2" \
+   && "$cc" -std=gnu17 -fPIE '-DM\u00e9=9' '-UM\u00e9' -fsyntax-only "$out/fakepie/pt/dl.c" 2>>"$out/fakepie/err" \
+   && ! "$cc" -std=gnu17 -fPIE '-DM\u00e9=9' -fsyntax-only "$out/fakepie/pt/dl.c" 2>"$out/fakepie/err2" \
+   && has -F 'M\u00e9 defined' < "$out/fakepie/err2" \
+   && ! "$cc" -std=gnu17 -fPIE -D 'S="\u{e9}"' -fsyntax-only "$out/fakepie/pt/dl.c" 2>"$out/fakepie/err2" \
+   && has -F "lean-cc: -D 'S=\"\u{e9}\"': a delimited or named universal character name" < "$out/fakepie/err2" \
    && ! "$cc" -std=c17 -fPIE -DLOCAL -U 'LOCAL \u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>"$out/fakepie/err2" \
    && has 'C17 6.4.3p2 forbids' < "$out/fakepie/err2" \
    && ! gcc -std=c17 -fPIE -DLOCAL -U 'LOCAL \u0041' -fsyntax-only "$out/fakepie/pt/nl.c" 2>/dev/null \
