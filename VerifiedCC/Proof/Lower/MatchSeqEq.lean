@@ -80,6 +80,12 @@ theorem seqEq_opCons {n ty k ks e'} (h : SeqEq (.op n ty (k :: ks)) e') :
   cases hs with
   | cons h₁ hs => exact ⟨_, _, rfl, h₁, hs⟩
 
+/-- `SeqEq` keeps a node's held read (`C.heldRead`) absent: only an
+evaluated operand can be the held bytes, and `SeqEq` keeps it. -/
+theorem heldRead_seqEq {n p f y g k k'} (hh : C.heldRead n [.loc p f, .val y g, k] = false) (h : SeqEq k k') :
+    C.heldRead n [.loc p f, .val y g, k'] = false := by
+  cases h <;> simp_all [C.heldRead]
+
 theorem seqEq_seqd {n ty fp k e'} (h : SeqEq (.seqd n ty fp k) e') :
     ∃ fp' k', e' = .seqd n ty fp' k' ∧ SeqEq k k' := by
   cases h with
@@ -188,6 +194,23 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
     obtain ⟨_, _, _, rfl, h₁, h₂, h₃⟩ := seqEq_op3 hs
     cases h₁; cases h₂
     exact .vmPtrDiffSz ha hb (MRAt.seqEq hk h₃) ht
+  | _, _, _, _, _, _, .vmPtrCompound hv hl hr h2 hs ha, hs' => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs'
+    exact .vmPtrCompound hv (MLAt.seqEq hl h₁) (MRAt.seqEq hr h₂) (h2.seqEq h₂) hs ha
+  | _, _, _, _, _, _, .vmPtrCompoundSz hv hl hr hk ha hh, hs' => by
+    obtain ⟨_, _, _, rfl, h₁, h₂, h₃⟩ := seqEq_op3 hs'
+    cases h₁; cases h₂
+    exact .vmPtrCompoundSz hv hl hr (MRAt.seqEq hk h₃) ha (heldRead_seqEq hh h₃)
+  | _, _, _, _, _, _, .vmPtrIncDec hv hl hs ha, hs' => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs'; exact .vmPtrIncDec hv (MLAt.seqEq hl h₁) hs ha
+  | _, _, _, _, _, _, .vmPtrIncDecSz hv hl hk ha, hs' => by
+    obtain ⟨_, _, rfl, h₁, h₂⟩ := seqEq_op2 hs'
+    cases h₁
+    exact .vmPtrIncDecSz hv hl (MRAt.seqEq hk h₂) ha
+  | _, _, _, _, _, _, .vlaBound h hx ha hl, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .vlaBound (MRAt.seqEq h h₁) hx ha hl
+  | _, _, _, _, _, _, .vlaBoundRight hn h, hs => by
+    obtain ⟨_, _, rfl, h₁⟩ := seqEq_seqd hs; exact .vlaBoundRight hn (MRAt.seqEq h h₁)
   | _, _, _, _, _, _, .logAnd h hc hl ht, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .logAnd (MRAt.seqEq h h₁) hc hl ht
   | _, _, _, _, _, _, .logOr h hc hl ht, hs => by

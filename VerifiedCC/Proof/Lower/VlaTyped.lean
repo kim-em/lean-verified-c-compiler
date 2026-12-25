@@ -29,7 +29,9 @@ each form at `vla := true`, and totality (2c-i: the expression match of
 `vlaSizeof`, `vmPtrAdd` and `vmPtrDiff`, `MatchExpr.lean`; the catch-up
 at any flags with `F.am = false`, so at either flag `va`,
 `CatchUp.lean`; and the stride and the steps of `ptrAddDyn` and
-`ptrDiffDyn`, `ExprVla.lean`).
+`ptrDiffDyn`, `ExprVla.lean`; 2c-ii-a: the match of
+`vmPtrCompoundAssign`, `vmPtrIncDec` and `vlaBoundExpr`, their
+catch-up, and their strides, `ExprVlaMod.lean`).
 -/
 
 namespace VerifiedCC.Proof.Lower
