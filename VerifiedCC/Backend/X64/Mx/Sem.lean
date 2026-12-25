@@ -315,11 +315,15 @@ def ordReserved (FL : FlatLayout) (a : Act) (stk : List Frame) (x : Nat) : Bool 
   accReserved FL a stk x || FL.volB x
 
 /-- The volatile bytes an access may hit while activation `a` runs on
-call stack `stk`: today the units' static objects' (`FlatLayout.volB`)
-only, since no slot has a volatile bit until volatile locals are
-admitted (docs/design/VOLATILE.md, the third flip, which adds the frames'
-volatile slot bytes here and to `ordReserved`). Each is ordinary-reserved
-(`volByte_ord`). -/
+call stack `stk`: the units' static objects' (`FlatLayout.volB`) only,
+as `ordReserved`'s. On the live frames' volatile slot bytes
+(`Bridge.slotVolB`, which `Cfg.volAllB` adds), `Mx` is more defined than
+the flat machine (`Proof/Select/Rel.lean`, `rsv_eq`): `Mx` erases the
+`.entry` kind of a volatile parameter's entry read, which those bytes in
+`ordReserved` would make go wrong, and `Mx.Func` has no tables to type
+the slots. Giving the atomic hit those bytes is the entry condition of
+selecting atomics (docs/design/ATOMICS.md, A4); the third volatile flip
+leaves it so. Each is ordinary-reserved (`volByte_ord`). -/
 def volByte (FL : FlatLayout) (_a : Act) (_stk : List Frame) (x : Nat) : Bool := FL.volB x
 
 theorem volByte_ord {FL : FlatLayout} {a : Act} {stk : List Frame} {x : Nat} (h : volByte FL a stk x = true) :
