@@ -461,32 +461,45 @@ theorem ptrCellAt_some {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptr
     · cases h
   · cases h
 
-/-- **A whole pointer read at an offset reads it**, leaving the memory as
-it is (`Decode.ptrWhole`). -/
-theorem load_ptrCellAt {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
-    m.Load .ptr al (.blk b off ps) b off m (.ptr p) := by
+/-- **A whole pointer read at an offset reads it**, with an object
+pointer's chunk `.ptr` or a function pointer's `.fnPtr`, leaving the
+memory as it is (`Decode.ptrWhole`, `Decode.fnWhole`). -/
+theorem load_ptrCellAt {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} {c : Chunk}
+    (hc : c = .ptr ∨ c = .fnPtr) (h : ptrCellAt m b off al = some p) :
+    m.Load c al (.blk b off ps) b off m (.ptr p) := by
   obtain ⟨blk, hb, hok, hw⟩ := ptrCellAt_some h
-  exact .mk (resolve_at hb hok) hb (.ptrWhole hw)
+  rcases hc with rfl | rfl
+  · exact .mk (resolve_at hb hok) hb (.ptrWhole hw)
+  · exact .mk (resolve_at hb hok) hb (.fnWhole hw)
 
-/-- **A whole pointer read has one outcome.** -/
-theorem load_ptrCellAt_inv {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
-    {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.Load .ptr al (.blk b off ps) b' off' m' v') :
+/-- **A whole pointer read has one outcome**, with either chunk. -/
+theorem load_ptrCellAt_inv {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} {c : Chunk}
+    (hc : c = .ptr ∨ c = .fnPtr) (h : ptrCellAt m b off al = some p)
+    {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.Load c al (.blk b off ps) b' off' m' v') :
     b' = b ∧ off' = off ∧ m' = m ∧ v' = .ptr p := by
   obtain ⟨blk, hb, hok, hw⟩ := ptrCellAt_some h
   cases hl with
   | mk hr hb' hd =>
     obtain ⟨rfl, rfl⟩ := resolve_at_inv hr
     rw [hb] at hb'; cases hb'
-    simp only [Mem.commit, Chunk.size] at hd
-    cases hd with
-    | ptrWhole hw' => rw [hw] at hw'; cases hw'; exact ⟨rfl, rfl, rfl, rfl⟩
-    | ptrInts hn => rw [hw] at hn; cases hn
-    | ptrIndet hn => rw [hw] at hn; cases hn
-    | indet hc => exact absurd rfl hc
+    rcases hc with rfl | rfl
+    · simp only [Mem.commit, Chunk.size] at hd
+      cases hd with
+      | ptrWhole hw' => rw [hw] at hw'; cases hw'; exact ⟨rfl, rfl, rfl, rfl⟩
+      | ptrInts hn => rw [hw] at hn; cases hn
+      | ptrIndet hn => rw [hw] at hn; cases hn
+      | indet hc => exact absurd rfl hc
+    · simp only [Mem.commit, Chunk.size] at hd
+      cases hd with
+      | fnWhole hw' => rw [hw] at hw'; cases hw'; exact ⟨rfl, rfl, rfl, rfl⟩
+      | fnInts hn => rw [hw] at hn; cases hn
+      | fnIndet hn => rw [hw] at hn; cases hn
+      | indet _ hc => exact absurd rfl hc
 
-theorem loadV_ptrCellAt {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p) :
-    m.LoadV .ptr al (.blk b off ps) b off m (.ptr p) :=
-  Mem.LoadV.ofLoad (load_ptrCellAt h) (by simp)
+theorem loadV_ptrCellAt {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} {c : Chunk}
+    (hc : c = .ptr ∨ c = .fnPtr) (h : ptrCellAt m b off al = some p) :
+    m.LoadV c al (.blk b off ps) b off m (.ptr p) :=
+  Mem.LoadV.ofLoad (load_ptrCellAt hc h) (by simp)
 
 /-- A whole pointer's bytes hold no `.undef`. -/
 theorem wholePtr_getBytes_ne_undef {blk : Block} {off : Nat} {p : Ptr}
@@ -503,20 +516,22 @@ theorem wholePtr_getBytes_ne_undef {blk : Block} {off : Nat} {p : Ptr}
   simp only [Mem.getBytes, List.getElem?_map, List.getElem?_range hi, Option.map_some] at e
   intro hu; rw [hu] at e; cases e
 
-theorem loadV_ptrCellAt_inv {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} (h : ptrCellAt m b off al = some p)
-    {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.LoadV .ptr al (.blk b off ps) b' off' m' v') :
+theorem loadV_ptrCellAt_inv {m : Mem} {ps : PtrSub} {b : BlockId} {off al : Nat} {p : Ptr} {c : Chunk}
+    (hc : c = .ptr ∨ c = .fnPtr) (h : ptrCellAt m b off al = some p)
+    {b' off' : Nat} {m' : Mem} {v' : Val} (hl : m.LoadV c al (.blk b off ps) b' off' m' v') :
     b' = b ∧ off' = off ∧ m' = m ∧ v' = .ptr p := by
   cases hl with
+  | char => rcases hc with hc | hc <;> cases hc
   | wide _ hl₁ hx hp =>
-    obtain ⟨rfl, rfl, -⟩ := load_ptrCellAt_inv h hl₁
+    obtain ⟨rfl, rfl, -⟩ := load_ptrCellAt_inv hc h hl₁
     obtain ⟨blk, hb, -, hw⟩ := ptrCellAt_some h
     cases hp with
     | mk hb' _ _ hex =>
       rw [hb] at hb'; cases hb'
       obtain ⟨i, hi, hu⟩ := hex
       rw [hx] at hi
-      exact absurd hu (wholePtr_getBytes_ne_undef hw hi)
-  | other _ hl => exact load_ptrCellAt_inv h hl
+      exact absurd hu (wholePtr_getBytes_ne_undef hw (by rcases hc with rfl | rfl <;> simpa [Chunk.size] using hi))
+  | other _ hl => exact load_ptrCellAt_inv hc h hl
 
 theorem ptrCellAt_nonvol {m : Mem} {b : BlockId} {off al : Nat} {p : Ptr} {blk : Block}
     (h : ptrCellAt m b off al = some p) (hb : m.blocks b = some blk) : blockVolFree blk = true := by
