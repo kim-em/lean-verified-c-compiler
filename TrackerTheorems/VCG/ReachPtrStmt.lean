@@ -21,6 +21,9 @@ state, and continuations given `I` at theirs.
   a pointer object with a pure initialiser, its block not protected.
 * `reach_ptrIncDec`, `reach_ptrIncDecStmt`: `p++`, `p--`, `++p`, `--p` on
   a pointer variable whose cell is not protected.
+No rule here gives a block an address (no memory but `m` and `storePtrMem`);
+any future rule that reveals an address must handle zero-size and
+dead-block reveals.
 -/
 
 namespace VerifiedCC.Logic.VCG
