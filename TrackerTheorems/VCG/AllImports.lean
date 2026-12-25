@@ -23,6 +23,7 @@ import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.NautyBody
 import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.PtrCompound
+import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachMember
 import TrackerTheorems.VCG.Examples.ReachTypedef
