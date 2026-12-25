@@ -1,0 +1,399 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.VCG.Eval
+import TrackerTheorems.VCG.Body
+
+/-!
+# `c_val` and `c_vcg`
+
+* `c_side` discharges a side condition: by `rfl`, `decide`, an
+  assumption, the target's facts (a hypothesis `L.target = T` and the
+  simp set `c_norm`), `omega` or `bomega`. It is extended by adding
+  rules for `c_side_ext`.
+* `c_val` proves a goal `f .. = v` or `CS X m v r` whose `v` it computes,
+  `f` one of `pureVal`, `ptrVal`, `intArith`, `intUnary`, `convInt`,
+  `wrapInt`, by the lemmas tagged `@[c_val]` and then `@[c_val_low]`. It
+  prefers a lemma whose side conditions `c_side` discharges; failing that,
+  the first that applies, the side conditions left as goals. A goal under
+  hypotheses (`x ≠ 0 → CS ..`) is introduced first.
+* `c_vcg` runs a statement goal `Exec L E log Q (.stmt s k A stk M)` over
+  the frame: it applies the rules tagged `@[c_stmt]`, their value premises
+  by `c_val` and other premises by `c_side`, and goes on into each rule's
+  continuations, introducing the new memory and frame and normalising the
+  frame (`c_norm` and the slot updates). It stops at a statement no rule
+  covers (a loop's head, `return`'s value given to the caller), and leaves
+  the side conditions it could not discharge.
+* `c_loop I μ` cuts the loop at the current statement (`vcg_loop`).
+-/
+
+namespace VerifiedCC.Logic.VCG
+
+open Lean Meta Elab Tactic
+open VerifiedCC.C VerifiedCC.Logic LeanCFrontend
+
+initialize registerTraceClass `c_vcg
+
+/-- Extension point of `c_side`: add `macro_rules | `(tactic| c_side_ext) => ..`. -/
+syntax "c_side_ext" : tactic
+macro_rules | `(tactic| c_side_ext) => `(tactic| fail "c_side_ext: no rule")
+
+/-- Add `a % b ≤ a` and `a / b ≤ a` for each natural `a % b`, `a / b` of
+the goal (for `omega`, which takes them as atoms). -/
+elab "c_mod_facts" : tactic => withMainContext do
+  let t ← instantiateMVars (← getMainTarget)
+  let r ← IO.mkRef (#[] : Array Expr)
+  forEachExpr t fun e => do
+    if (e.isAppOfArity ``HMod.hMod 6 || e.isAppOfArity ``HDiv.hDiv 6) && e.getAppArgs[0]!.isConstOf ``Nat then
+      r.modify (·.push e)
+  for e in ← r.get do
+    let a := e.getAppArgs[4]!
+    let b := e.getAppArgs[5]!
+    let pf ← if e.isAppOfArity ``HMod.hMod 6 then mkAppM ``Nat.mod_le #[a, b] else mkAppM ``Nat.div_le_self #[a, b]
+    let g ← getMainGoal
+    let g ← g.assert `hmod (← inferType pf) pf
+    let (_, g) ← g.intro1P
+    replaceMainGoal [g]
+
+/-- The arithmetic of a side condition, the target's widths evaluated. -/
+syntax "c_arith" : tactic
+macro_rules
+  | `(tactic| c_arith) => `(tactic| (
+      (try simp only [‹Linked.target _ = _›] at *)
+      (try simp only [c_norm, FitsSigned, Nat.reduceSub, Nat.reducePow, Nat.reduceMul, Nat.reduceAdd,
+        Int.reducePow, Int.reduceNeg, Int.reduceToNat, ne_eq, ← Int.natCast_emod, ← Int.natCast_ediv] at *)
+      (try c_mod_facts)
+      first | omega | bomega))
+
+/-- `constructor` on a goal of a structure of propositions (not `∃`, no
+data fields). -/
+elab "c_prop_ctor" : tactic => do
+  let g ← getMainGoal
+  let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
+  let .const n _ := ty.getAppFn | throwError "c_prop_ctor: not a structure"
+  unless isStructure (← getEnv) n || n == ``And do throwError "c_prop_ctor: not a structure"
+  unless ← isProp ty do throwError "c_prop_ctor: not a proposition"
+  let gs ← g.constructor
+  for g' in gs do
+    unless ← isProp (← g'.getType) do throwError "c_prop_ctor: a data field"
+  replaceMainGoal gs
+
+/-- Fails unless the goal is an `∃`. -/
+elab "c_is_exists" : tactic => do
+  let ty := (← instantiateMVars (← getMainTarget)).cleanupAnnotations
+  unless ty.isAppOf ``Exists do throwError "c_is_exists: not an ∃"
+
+/-- A side condition (module documentation). -/
+syntax "c_side" : tactic
+macro_rules
+  | `(tactic| c_side) => `(tactic| (try simp only [List.toList_toArray] at ⊢) <;> first
+      | rfl
+      | assumption
+      | decide
+      | (apply IntsAt.ofFr <;> assumption)
+      | (c_is_exists; exact ⟨_, rfl⟩)
+      | (simp only [‹Linked.target _ = _›]; first | rfl | decide)
+      | (refine ⟨?_, ?_⟩ <;> first | rfl | (simp only [‹Linked.target _ = _›]; rfl))
+      | (simp only [‹Linked.target _ = _›, c_norm]; done)
+      | (simp only [volFree, namedObj, ptrObj, pendAcc, subscriptObj]; done)
+      | ((try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
+      | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
+      | (simp only [bindFrom_unit, ‹SameFn _ _›.unit, ‹Linked.target _ = _›]; first | rfl | decide)
+      | exact DeclsOK.nil'
+      | (apply DeclsOK.cons' <;> c_side)
+      | (apply IntDecl.mk' <;> c_side)
+      | (c_prop_ctor <;> c_side)
+      | (intros; simp only [‹Linked.target _ = _›]; rfl)
+      | (intro _ _ h; cases h)
+      | (simp [flat]; done)
+      | c_arith
+      | c_side_ext)
+
+/-- The size and signedness of an integer kind on x86-64. -/
+def kindLay : Name → Option (Nat × Bool)
+  | ``LeanCFrontend.IntKind.int => some (4, true) | ``LeanCFrontend.IntKind.uint => some (4, false)
+  | ``LeanCFrontend.IntKind.long => some (8, true) | ``LeanCFrontend.IntKind.ulong => some (8, false)
+  | ``LeanCFrontend.IntKind.llong => some (8, true) | ``LeanCFrontend.IntKind.ullong => some (8, false)
+  | ``LeanCFrontend.IntKind.short => some (2, true) | ``LeanCFrontend.IntKind.ushort => some (2, false)
+  | ``LeanCFrontend.IntKind.char => some (1, true) | ``LeanCFrontend.IntKind.schar => some (1, true)
+  | ``LeanCFrontend.IntKind.uchar => some (1, false)
+  | _ => none
+
+/-- The elements of a list literal, up to `whnf`. -/
+partial def listElems (e : Expr) : MetaM (List Expr) := do
+  let e ← whnf e
+  if e.isAppOfArity ``List.cons 3 then return e.appFn!.appArg! :: (← listElems e.appArg!)
+  if e.isAppOfArity ``List.nil 1 then return []
+  throwError "c_vcg: not a list{indentExpr e}"
+
+/-- The layout of the local `x` of the activation `A`, from its declared
+type (an x86-64 integer kind or a pointer). -/
+partial def layOf (A x : Expr) : MetaM Expr := do
+  let o ← whnf (mkApp2 (mkConst ``Act.localVar) A x)
+  unless o.isAppOfArity ``Option.some 2 do
+    -- `A` a loop's activation: its locals are those of `A₀`, `SameFn A₀ A`.
+    for d in ← getLCtx do
+      let t ← instantiateMVars d.type
+      if t.isAppOfArity ``SameFn 2 then
+        let A₀ := t.appFn!.appArg!
+        if (← isDefEq t.appArg! A) then
+          unless ← isDefEq A₀ A do return ← layOf A₀ x
+    throwError "c_vcg: no local{indentExpr x}"
+  let qt ← whnf (mkApp (mkConst ``LeanCFrontend.Ast.LocalVar.type) o.appArg!)
+  let ct ← whnf qt.getAppArgs[0]!
+  if ct.isAppOf ``LeanCFrontend.Ast.CType.pointer then return mkConst ``Lay.ptr
+  if ct.isAppOf ``LeanCFrontend.Ast.CType.int then
+    let k ← whnf ct.appArg!
+    if let some (n, sg) := kindLay k.constName then
+      return mkApp3 (mkConst ``Lay.int) (mkNatLit n) (toExpr sg) (mkNatLit n)
+  throwError "c_vcg: no scalar layout for the local{indentExpr x}"
+
+/-- Give a goal `DeclsOK L A xs ?ds` its layouts. -/
+def assignDecls (ty : Expr) : MetaM Unit := do
+  let ty ← instantiateMVars ty
+  unless ty.isAppOfArity ``DeclsOK 4 do return
+  let args := ty.getAppArgs
+  let ds := args[3]!
+  unless ds.isMVar do return
+  let xs ← listElems args[2]!
+  let ls ← xs.mapM (layOf args[1]!)
+  let _ ← isDefEq ds (← mkListLit (mkConst ``Lay) ls)
+
+/-- The heads of the goals `c_val` computes. -/
+def valHeads : List Name :=
+  [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.C.intArith, ``VerifiedCC.C.intUnary,
+    ``VerifiedCC.C.convInt, ``VerifiedCC.Logic.wrapInt, ``VerifiedCC.Logic.VCG.CS]
+
+/-- Whether `ty` (under its hypotheses) is a goal `c_val` computes. -/
+def isValGoal (ty : Expr) : MetaM Bool := do
+  forallTelescope ty.cleanupAnnotations fun _ b => do
+    let b := (← instantiateMVars b).cleanupAnnotations
+    let h := if b.isAppOfArity ``Eq 3 then b.appFn!.appArg!.getAppFn else b.getAppFn
+    match h with
+    | .const n _ => return valHeads.contains n
+    | _ => return false
+
+/-- Whether `ty` (under its hypotheses) is an execution goal. -/
+def isExecGoal (ty : Expr) : MetaM Bool := do
+  forallTelescope ty.cleanupAnnotations fun _ b => do
+    let b := (← instantiateMVars b).cleanupAnnotations
+    let h := b.getAppFn
+    if h.isConstOf ``VerifiedCC.Logic.Exec then return true
+    match h with
+    | .const n _ => return (← labelled `c_cont).contains n
+    | _ => return false
+
+/-- Discharge `g` by `c_side`: the goals left. -/
+def side (g : MVarId) : TacticM (List MVarId) := do
+  let s ← saveState
+  tryCatchRuntimeEx (do
+    let gs ← Tactic.run g (withoutRecover (evalTactic (← `(tactic| c_side))))
+    if gs.isEmpty then return [] else s.restore; return [g])
+    fun ex => do
+      s.restore
+      g.withContext do trace[c_vcg] "c_side failed on {← g.getType}: {ex.toMessageData}"
+      return [g]
+
+/-- The lemma names, in order. -/
+def valLemmas : CoreM (Array Name) := return (← labelled `c_val) ++ (← labelled `c_val_low)
+
+mutual
+/-- `c_val` on `g`: the side conditions left. -/
+partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
+  let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
+  if ty.isForall then
+    let (_, g') ← g.intro1
+    return ← cval g'
+  let mut fallback : Option (Tactic.SavedState × List MVarId) := none
+  -- Each lemma's conclusion matched first with reducible unfolding only
+  -- (a lemma for another operator fails at once), then with default.
+  for (red, nm) in (← valLemmas).toList.map (true, ·) ++ (← valLemmas).toList.map (false, ·) do
+    if fallback.isSome && !red then break
+    let s ← saveState
+    let r ← tryCatchRuntimeEx (do
+        let gs ← if red then withReducible (g.apply (← mkConstWithFreshMVarLevels nm))
+          else g.apply (← mkConstWithFreshMVarLevels nm)
+        let (left, conts) ← premises gs
+        unless conts.isEmpty do throwError "c_val: a continuation"
+        pure (some left))
+      fun ex => do
+        s.restore
+        if ex.isRuntime then g.withContext do trace[c_vcg] "c_val {nm}: {ex.toMessageData}"
+        pure none
+    match r with
+    | some [] => return []
+    | some left =>
+      if fallback.isNone then fallback := some (← saveState, left)
+      s.restore
+    | none => pure ()
+  match fallback with
+  | some (st, left) => st.restore; return left
+  | none => throwError "c_val: no lemma gives the value in{indentExpr ty}"
+
+/-- The premises `gs` of a rule or lemma: value goals by `c_val`, others
+by `c_side`; execution goals are the continuations. Returns the goals
+left and the continuations. -/
+partial def premises (gs : List MVarId) : TacticM (List MVarId × List MVarId) := do
+  let mut left := []
+  let mut conts := []
+  let mut data := []
+  for g in gs do
+    if ← g.isAssigned then continue
+    let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
+    if !(← isProp ty) then data := data ++ [g]; continue
+    g.withContext (assignDecls ty)
+    if ← isExecGoal ty then conts := conts ++ [g]
+    else if ← isValGoal ty then left := left ++ (← cval g)
+    else left := left ++ (← side g)
+  for g in data do
+    unless ← g.isAssigned do throwError "c_val: an argument not determined"
+  return (left, conts)
+end
+
+/-- `c_val`: compute the value of the main goal (module documentation). -/
+elab "c_val" : tactic => do
+  let g ← getMainGoal
+  let left ← cval g
+  replaceMainGoal left
+
+/-- The normalisation of a new frame or branch hypothesis. -/
+def normHyp (g : MVarId) (h : FVarId) : TacticM (Option MVarId) := do
+  let s ← saveState
+  try
+    let (n, isFr) ← g.withContext do
+      return (mkIdent (← h.getUserName), (← instantiateMVars (← h.getType)).getAppFn.isConstOf ``Fr)
+    let tac ← if isFr then `(tactic|
+      simp only [upd, updL, List.toList_toArray, List.length_cons, List.length_nil, List.map_cons, List.map_nil, newSlots, entrySlots, svOf, flat_cons, flat_nil,
+        List.cons_append, List.nil_append, List.append_nil, c_norm, Nat.add_assoc, Nat.reduceAdd, ↓reduceIte,
+        Int.reduceNeg, String.reduceEq, String.reduceNe, ite_true, ite_false] at $n:ident) else
+      `(tactic| simp [cmpNum, cmpRes, incVal] at $n:ident)
+    let gs ← Tactic.run g (evalTactic tac)
+    match gs with
+    | [] => return none
+    | [g'] => return some g'
+    | _ => s.restore; return some g
+  catch _ => s.restore; return some g
+
+/-- Introduce a continuation's binders and normalise its frame and branch
+hypotheses. `none` when a hypothesis is contradictory. -/
+def enter (g : MVarId) : TacticM (Option MVarId) := do
+  let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
+  if !ty.isForall then return some g
+  let names ← g.withContext do
+    let bases ← forallTelescope ty fun xs _ => xs.toList.mapM fun x => do
+      let t ← instantiateMVars (← inferType x)
+      if t.isConstOf ``VerifiedCC.C.Mem then return `M
+      if t.getAppFn.isConstOf ``Fr then return `hF
+      if t.getAppFn.isFVar then return `hI
+      return `h
+    let mut lctx ← getLCtx
+    let mut out := []
+    for b in bases do
+      let n := lctx.getUnusedName b
+      out := out ++ [n]
+      lctx := lctx.mkLocalDecl ⟨n⟩ n (mkConst ``Unit)
+    return out
+  let (fvs, g) ← g.introN names.length names
+  let mut g := g
+  for fv in fvs do
+    let ok ← g.withContext do
+      let t ← instantiateMVars (← fv.getType)
+      -- An invariant `I c` (`hI`) is kept as it is.
+      return (← isProp t) && !t.getAppFn.isFVar
+    if ok then
+      match ← normHyp g fv with
+      | none => return none
+      | some g' => g := g'
+  -- The goal's array literals as lists (a block's names).
+  let s ← saveState
+  try
+    match ← Tactic.run g (evalTactic (← `(tactic|
+        simp only [List.toList_toArray, List.length_cons, List.length_nil, Nat.reduceAdd] at ⊢))) with
+    | [g'] => g := g'
+    | _ => s.restore
+  catch _ => s.restore
+  return some g
+
+/-- The rules, in order. -/
+def stmtRules : CoreM (Array Name) := labelled `c_stmt
+
+/-- One step of `c_vcg` on `g`: the continuations and the goals left, or
+`none` when no rule applies. -/
+def step (g : MVarId) : TacticM (Option (List MVarId × List MVarId)) := g.withContext do
+  let mut fallback : Option (Tactic.SavedState × List MVarId × List MVarId) := none
+  for nm in ← stmtRules do
+    let s ← saveState
+    let r ← tryCatchRuntimeEx (do
+        let gs ← g.apply (← mkConstWithFreshMVarLevels nm)
+        pure (some (← premises gs)))
+      fun ex => do s.restore; trace[c_vcg] "{nm}: {ex.toMessageData}"; pure none
+    match r with
+    | some (left, conts) =>
+      if left.isEmpty then return some (conts, [])
+      if fallback.isNone then fallback := some (← saveState, conts, left)
+      s.restore
+    | none => pure ()
+  match fallback with
+  | some (st, conts, left) => st.restore; return some (conts, left)
+  | none => return none
+
+/-- `c_vcg` from `g`: the goals left. -/
+partial def vcg (g : MVarId) : TacticM (List MVarId) := do
+  let some g ← enter g | return []
+  let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
+  unless ← isExecGoal ty do return [g]
+  match ← step g with
+  | none => return [g]
+  | some (conts, left) =>
+    let mut out := []
+    for c in conts do out := out ++ (← vcg c)
+    return out ++ left
+
+/-- `c_vcg`: run the statements of the main goal over the frame (module
+documentation). -/
+elab "c_vcg" : tactic => do
+  let g ← getMainGoal
+  replaceMainGoal (← vcg g)
+
+/-- `c_enter`: one pass into the loop at the current statement (`while`,
+`for`), then `c_vcg`. -/
+elab "c_enter" : tactic => do
+  let g ← getMainGoal
+  let some g ← enter g | replaceMainGoal []; return
+  let mut res : Option (List MVarId × List MVarId) := none
+  for nm in ← labelled `c_enter_rule do
+    let s ← saveState
+    try
+      let gs ← g.apply (← mkConstWithFreshMVarLevels nm)
+      res := some (← premises gs)
+      break
+    catch _ => s.restore
+  let some (left, conts) := res | throwError "c_enter: not a loop"
+  let mut out := []
+  for c in conts do out := out ++ (← vcg c)
+  replaceMainGoal (out ++ left)
+
+/-- `c_loop I μ a₀`: cut the loop at the current statement (`vcg_loop`),
+the invariant `I` of ghost values, activation and memory and the measure
+`μ` of the ghost values, from the ghost value `a₀`. The goals: `start`,
+the invariant now; `pass`, a pass from the invariant (`ih` for the way
+back to the statement). -/
+syntax "c_loop" term:max term:max term:max : tactic
+elab_rules : tactic
+  | `(tactic| c_loop $I $μ $a) => do
+    let s ← saveState
+    for nm in ← labelled `c_loop_rule do
+      try
+        let r := mkIdent nm
+        evalTactic (← `(tactic| refine $r $I $μ ?pass $a _ _ ?start))
+        return
+      catch _ => s.restore
+    throwError "c_loop: no rule applies"
+
+attribute [c_enter_rule] exec_while exec_for exec_forNone
+attribute [c_loop_rule] vcg_loop
+attribute [c_stmt] exec_nullSeq exec_nullSeqEnd vcg_endNil vcg_end exec_nullWhile exec_nullFor exec_block_nil
+  vcg_block vcg_initNone vcg_init vcg_assign vcg_iteInc exec_ite exec_ret exec_retCS exec_label
+
+end VerifiedCC.Logic.VCG
