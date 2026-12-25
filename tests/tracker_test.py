@@ -7829,9 +7829,12 @@ try:
     check("collect: a failure line keeps its place ahead of the cap when the unit's name holds ': '",
           c24["programs"][0]["results"]["lean-cc"]["-O1"]["status"] == "error"
           and any(x.endswith(": uncaught exception: boom") for x in oe24) and len(oe24) == collect.MAX_OTHER)
+    # The crashing programs set a 1-byte core limit first, so that no
+    # core-dump helper runs (docs/TESTING.md, *Deliberate crashes and the
+    # core-dump helper*); here and below.
     crash = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
              'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
-             'printf \'#!/bin/sh\\nkill -SEGV $$\\n\' > "$out"; chmod +x "$out"\n')
+             'printf \'#!/bin/sh\\nprlimit --pid $$ --core=1:1\\nkill -SEGV $$\\n\' > "$out"; chmod +x "$out"\n')
     _, c17 = run_collect(f'exec {host_gcc} "$@"\n', "c17.json", gcc_body=crash)
     r17 = c17["programs"][0]["results"]
     check("collect: a run killed by a signal is no reference and is not timed",
@@ -7840,7 +7843,7 @@ try:
     # The checked run passes; a timed run is killed by a signal.
     late = ('case " $* " in *" -c "*|*" --version "*) exec ' + host_gcc + ' "$@";; esac\n'
             'for a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
-            'printf \'#!/bin/sh\\nif [ -e ran ]; then kill -SEGV $$; fi; : > ran; echo a\\n\' > "$out"; '
+            'printf \'#!/bin/sh\\nif [ -e ran ]; then prlimit --pid $$ --core=1:1; kill -SEGV $$; fi; : > ran; echo a\\n\' > "$out"; '
             'chmod +x "$out"\n')
     _, c19 = run_collect(f'exec {host_gcc} "$@"\n', "c19.json", gcc_body=late)
     r19 = c19["programs"][0]["results"]["gcc"]["-O1"]
@@ -9900,11 +9903,15 @@ if rng_has_dir_ and shutil.which("gcc"):
                         rng_bad_.append(f"{d_}: {r_[0]}, {len(r_[1])} bytes written")
             # rngstub.c's ran_nextran aborts (SIGABRT, before it returns),
             # called from a program of its own, which writes nothing and
-            # turns off its core dump first (RLIMIT_CORE 0), so the abort
-            # leaves no core file.
+            # first turns off its core dump (RLIMIT_CORE 0) and makes itself
+            # not dumpable (PR_SET_DUMPABLE 0), so the abort leaves no core
+            # file and starts no core-dump helper, which took seconds a call
+            # and passed the 120 s limit under load (docs/TESTING.md,
+            # *Deliberate crashes and the core-dump helper*).
             with open(os.path.join(rng_dir_, "callrng.c"), "w") as f:
-                f.write("#include <sys/resource.h>\nunsigned long long ran_nextran(void);\n"
+                f.write("#include <sys/prctl.h>\n#include <sys/resource.h>\nunsigned long long ran_nextran(void);\n"
                         "int main(void) {\n  struct rlimit r = {0, 0};\n  setrlimit(RLIMIT_CORE, &r);\n"
+                        "  prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);\n"
                         "  return (int)ran_nextran();\n}\n")
             try:
                 # (naurng.h, which rngstub.c includes, needs nauty.h's

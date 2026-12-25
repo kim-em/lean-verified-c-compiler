@@ -1231,6 +1231,37 @@ by `tests/run.sh`) check:
 ranges. `DIFFTEST_SANITIZERS` (names, comma-separated) restricts the
 sanitizer builds.
 
+### Deliberate crashes and the core-dump helper
+
+Several checks run a program that is meant to die by a signal that dumps
+core (SIGSEGV, SIGABRT, SIGILL). Where `kernel.core_pattern` is a pipe
+(`|/usr/lib/systemd/systemd-coredump ...`, the default with systemd), the
+kernel starts the helper for every such death, and the dying process is
+not reaped until the helper exits. That cost about 1 to 3 s per death
+on the development host, and has passed a check's 120 s limit under load.
+`RLIMIT_CORE` 0 (`ulimit -c 0`) does not prevent it: the kernel ignores
+the limit for a pipe and starts the helper anyway, which then writes no
+core. So each deliberate crash is set up in one of two ways that skip
+the helper while the process still dies by its signal, with the same
+wait status:
+
+- a C program the suite writes and builds calls
+  `prctl(PR_SET_DUMPABLE, 0)` before it crashes (or makes the same
+  system call, 157, directly, where it has no C library). The kernel
+  dumps no core of a process that is not dumpable, and starts no helper.
+  The attribute is reset by `execve`, so the program has to set it
+  itself.
+- a shell script, which cannot make that call, first sets its own core
+  limit to exactly 1 byte: `prlimit --pid $$ --core=1:1` (util-linux;
+  bash's `ulimit -c 1` means 512 bytes). For a pipe pattern, the kernel's
+  `do_coredump` treats a limit of 1 as its guard against a recursive
+  dump (the helper itself runs with that limit) and gives up before
+  starting the helper; for a file pattern, 1 byte is less than any core,
+  so none is written. The limit is inherited, so it also covers what the
+  script runs.
+
+The sites refer to this section.
+
 ## CI
 
 Hosted CI (`.github/workflows/ci.yml`) is started by pushes to `main` (a

@@ -60,6 +60,10 @@ def write(p, text):
     return p
 
 
+# The stand-ins that crash set a 1-byte core limit first, and the
+# crashing C program makes itself not dumpable, so that no core-dump
+# helper runs (docs/TESTING.md, *Deliberate crashes and the core-dump
+# helper*).
 def script(d, name, body):
     p = os.path.join(d, name)
     with open(p, "w") as f:
@@ -389,7 +393,7 @@ def run(d):
             ("exit 0\n", "in", "exit 0 is in the slice"),
             ('echo "$2:1:1: error: outside the slice [slice.type]" >&2\nexit 1\n', "out",
              "exit 1 with a diagnostic is a rejection"),
-            ("kill -SEGV $$\n", "error", "a death by signal is a checker error"),
+            ("prlimit --pid $$ --core=1:1\nkill -SEGV $$\n", "error", "a death by signal is a checker error"),
             ("exit 1\n", "error", "exit 1 without a diagnostic is a checker error"),
             *driver_cases(),
             ('echo "$2:1:1: error: x" >&2\nexit 2\n', "error", "another exit status is a checker error"),
@@ -1184,7 +1188,8 @@ def run(d):
     # a program that crashes (it compiles other sources than it is given).
     two = wfile("two.c", "int main(void) { return 0; }\n")
     wfile("v-obj.c", "int main(void) { return 7; }\n")
-    wfile("v-del.c", "int main(void) { *(volatile int *)0 = 1; return 0; }\n")
+    wfile("v-del.c", "#include <sys/prctl.h>\n"
+          "int main(void) { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0); *(volatile int *)0 = 1; return 0; }\n")
     pick_o = 'o=; p=; for a in "$@"; do [ "$p" = -o ] && o=$a; p=$a; done\n'
     twocc = script(d, "twocc", pick_o + f'case " $* " in *" -c "*) exec gcc -O0 -c {d}/v-obj.c -o "$o";; '
                    f'*) exec gcc -O0 {d}/v-del.c -o "$o";; esac\n')
@@ -1196,7 +1201,7 @@ def run(d):
     # --- The reference compiler: a rejection is reference-rejects, a crash is a failure.
     saved = harness.REFERENCE
     try:
-        harness.REFERENCE = [script(d, "refcrash", "kill -SEGV $$\n")]
+        harness.REFERENCE = [script(d, "refcrash", "prlimit --pid $$ --core=1:1\nkill -SEGV $$\n")]
         r1 = difftest.classify(wfile("rr.c", "int main(void) { return 0; }\n"), cfgc, os.path.join(d, "w-rc"))
     finally:
         harness.REFERENCE = saved
@@ -1283,7 +1288,7 @@ def run(d):
     # --- The compiler-under-test probe: a refusal is exit 1 with the message.
     for body, want, what in (
             (f'echo "lean-cc: p.c: {harness.NOT_YET_C}" >&2\nexit 1\n', "not-yet", "the milestone-1 refusal is not-yet"),
-            (f'echo "lean-cc: p.c: {harness.NOT_YET_C}" >&2\nkill -SEGV $$\n', "broken",
+            (f'echo "lean-cc: p.c: {harness.NOT_YET_C}" >&2\nprlimit --pid $$ --core=1:1\nkill -SEGV $$\n', "broken",
              "a crash after the milestone-1 message is broken"),
             (f'echo "lean-cc: p.c: {harness.INTAKE_ONLY}" >&2\nexit 1\n', "intake-only", "the milestone-3 refusal is intake-only"),
             (f'echo "lean-cc: p.c: {harness.INTAKE_ONLY}" >&2\nsleep 200\n', "broken",
@@ -1300,7 +1305,7 @@ def run(d):
         t(f"compiler probe: {what}", got == want)
 
     # --- A compiler-under-test crash is kept when gcc rejects the file.
-    crashcc = script(d, "crashcc", "kill -SEGV $$\n")
+    crashcc = script(d, "crashcc", "prlimit --pid $$ --core=1:1\nkill -SEGV $$\n")
     cfgk = difftest.Config([crashcc], frozenset(), "small", 10, [], None, d, runtime="none", deliver=False)
     t("corpus: a crash of the compiler under test on a file gcc rejects is a failure, not reference-rejects",
       difftest.classify(os.path.join(d, "rej.c"), cfgk, os.path.join(d, "w-rejk"))["class"] == "cut-compile-fail")
@@ -1380,7 +1385,7 @@ def run(d):
       harness.is_driver_refusal(1, "Target: x86_64-pc-linux-gnu\n lean-cc -cc1 x\nlean-cc: " + good + ":1:9: "
                                 + pic_msg + "\nlean-cc: 1 of 1 C inputs rejected\n", good) is False)
     chk = script(d, "chk-crash-after-diag", 'case "$2" in */slice-good.c) exit 0;; esac\n'
-                 'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nkill -SEGV $$\n')
+                 'echo "$2:1:1: error: outside the slice [slice.type]" >&2\nprlimit --pid $$ --core=1:1\nkill -SEGV $$\n')
     t("slice probe: a checker that crashes after a slice diagnostic is broken",
       harness.probe_slice([chk], d)[0] == "broken")
     cfgf = difftest.Config(["gcc"], gen_slice.parse_features("+fnptr"), "small", 10, [], None, d)
