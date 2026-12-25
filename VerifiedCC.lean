@@ -446,6 +446,7 @@ import VerifiedCC.Proof.Lower.MatchSeqEq
 import VerifiedCC.Proof.Lower.MatchTests
 import VerifiedCC.Proof.Lower.VolAccessTests
 import VerifiedCC.Proof.Lower.TInvTests
+import VerifiedCC.Proof.Lower.TInvVlaTests
 import VerifiedCC.Proof.Lower.SInvAtTests
 import VerifiedCC.Proof.Progress.RetMemTests
 import VerifiedCC.Proof.Lower.MatchAtTests

@@ -248,9 +248,9 @@ the code `c₀` it owns followed by `tail`, and the rest a context; the
 head is an operand (`Own`) or a designator (`OwnL`). -/
 def DecompAt (fl vo : Bool) (k : C.RExpr) (lo : Nat) (code : List St) (P : Cfg.Temps → C.Mem → C.RExpr → List St → Prop) : Prop :=
   Wrongs L a k m ∨ (∃ K h n₀ c₀ r₀ n₀' tail, IsCtx K ∧ RStar L a k m (K h) m ∧ code = c₀ ++ tail ∧ lo ≤ n₀ ∧
-    OwnAt X G ρ m fl h n₀ c₀ r₀ n₀' ∧ GR L a h ∧ TRAt Y fl vo h ∧ MCtxAt X G ρ fl K n₀ r₀ n₀' (fun ρ' m' e c => P ρ' m' e (c ++ tail))) ∨
+    OwnAt X G ρ m fl h n₀ c₀ r₀ n₀' ∧ GR L a h ∧ TRAt Y fl false vo h ∧ MCtxAt X G ρ fl K n₀ r₀ n₀' (fun ρ' m' e c => P ρ' m' e (c ++ tail))) ∨
     ∃ K h n₀ c₀ p₀ n₀' tail, IsCtx K ∧ RStar L a k m (K h) m ∧ code = c₀ ++ tail ∧ lo ≤ n₀ ∧
-    OwnLAt X G ρ m fl h n₀ c₀ p₀ n₀' ∧ GR L a h ∧ TRAt Y fl vo h ∧ MCtxLAt X G ρ fl K n₀ p₀ n₀' (fun ρ' m' e c => P ρ' m' e (c ++ tail))
+    OwnLAt X G ρ m fl h n₀ c₀ p₀ n₀' ∧ GR L a h ∧ TRAt Y fl false vo h ∧ MCtxLAt X G ρ fl K n₀ p₀ n₀' (fun ρ' m' e c => P ρ' m' e (c ++ tail))
 
 variable (X G) in
 /-- The match of an operand. -/
@@ -304,13 +304,13 @@ theorem DecompAt.pre {k k₁ : C.RExpr} {lo : Nat} {code : List St} {P : Cfg.Tem
 
 /-- A head is its own decomposition. -/
 theorem DecompAt.own {h : C.RExpr} {n : Nat} {c : List St} {r : Option AExpr} {n' : Nat}
-    (ho : OwnAt X G ρ m fl h n c r n') (hg : GR L a h) (ht : TRAt Y fl vo h) : DecompAt L a X G Y ρ m fl vo h n c (MRPAt X G fl n r n') :=
+    (ho : OwnAt X G ρ m fl h n c r n') (hg : GR L a h) (ht : TRAt Y fl false vo h) : DecompAt L a X G Y ρ m fl vo h n c (MRPAt X G fl n r n') :=
   .inr (.inl ⟨fun x => x, h, n, c, r, n', [], IsCtx.id, .refl, by simp, Nat.le_refl _, ho, hg, ht,
     fun _ _ _ _ hk _ => by simpa using hk⟩)
 
 /-- A head designator is its own decomposition. -/
 theorem DecompAt.ownL {h : C.RExpr} {n : Nat} {c : List St} {p : Expr .ptr} {n' : Nat}
-    (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl vo h) : DecompAt L a X G Y ρ m fl vo h n c (MLPAt X G fl n p n') :=
+    (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y fl false vo h) : DecompAt L a X G Y ρ m fl vo h n c (MLPAt X G fl n p n') :=
   .inr (.inr ⟨fun x => x, h, n, c, p, n', [], IsCtx.id, .refl, by simp, Nat.le_refl _, ho, hg, ht,
     fun _ _ _ _ hk _ => by simpa using hk⟩)
 
@@ -394,7 +394,7 @@ theorem MCalleeAt.done {fl : Bool} {ρ' : Cfg.Temps} {m' : C.Mem} {k : C.RExpr} 
   | indirect h => exact .indirect (MRAt.done h rfl ha)
 
 theorem gr_kid {n ty kids k} (hg : GR L a (.op n ty kids)) (hk : k ∈ kids) : GR L a k := (gr_op hg).2.2 k hk
-theorem tr_kid {vo : Bool} {n ty kids k} (ht : TRAt Y fl vo (.op n ty kids)) (hk : k ∈ kids) : TRAt Y fl vo k := (tr_op ht).2 k hk
+theorem tr_kid {vo : Bool} {n ty kids k} (ht : TRAt Y fl false vo (.op n ty kids)) (hk : k ∈ kids) : TRAt Y fl false vo k := (tr_op ht).2 k hk
 
 variable (X G) in
 /-- The match of a callee. -/
@@ -423,8 +423,8 @@ variable {lo : Nat}
 
 theorem dec_load {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ m fl k n cl p n₁) (hs : styOf? X.P.enums X.T ty.ty fl = some t)
     (hal : C.alignOf X.T X.P.enums e.ty.ty = some al) (hv : e.ty.quals.volatile = false)
-    (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n cl (MLPAt X G fl n p n₁))
-    (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .lvalue e cf fe rp) ty [k])) :
+    (d : cl ≠ [] → GR L a k → TRAt Y fl false vo k → DecompAt L a X G Y ρ m fl vo k n cl (MLPAt X G fl n p n₁))
+    (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k])) (ht : TRAt Y fl false vo (.op (.conv .lvalue e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.conv .lvalue e cf fe rp) ty [k]) n (cl ++ [.instr (.load (⟨n₁⟩ : Temp t) p al (readKind X.T X.P.enums e.ty))])
       (MRPAt X G fl n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
@@ -434,8 +434,8 @@ theorem dec_load {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ
 theorem dec_vload {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G ρ m fl k n cl p n₁)
     (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al) (hv : e.ty.quals.volatile = true)
     (hk : volOk t (readKind X.T X.P.enums e.ty) = true)
-    (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n cl (MLPAt X G fl n p n₁))
-    (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .lvalue e cf fe rp) ty [k])) :
+    (d : cl ≠ [] → GR L a k → TRAt Y fl false vo k → DecompAt L a X G Y ρ m fl vo k n cl (MLPAt X G fl n p n₁))
+    (hg : GR L a (.op (.conv .lvalue e cf fe rp) ty [k])) (ht : TRAt Y fl false vo (.op (.conv .lvalue e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.conv .lvalue e cf fe rp) ty [k]) n (cl ++ [.instr (.vload (⟨n₁⟩ : Temp t) p al (readKind X.T X.P.enums e.ty))])
       (MRPAt X G fl n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
@@ -443,36 +443,36 @@ theorem dec_vload {cf fe : Bool} {rp} {e ty k n cl p n₁ t al} (hl : MLAt X G �
     (fun h0 => by subst h0; exact DecompAt.own (.vload hl hs hal hv hk) hg ht)
 
 theorem dec_passL {vo : Bool} {nd ty k n cl p n₁ r} (hc : cl ≠ [])
-    (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n cl (MLPAt X G fl n p n₁))
+    (d : cl ≠ [] → GR L a k → TRAt Y fl false vo k → DecompAt L a X G Y ρ m fl vo k n cl (MLPAt X G fl n p n₁))
     (hf : ∀ ρ' m' e c, MLAt X G ρ' m' fl e n c p n₁ → MRAt X G ρ' m' fl (.op nd ty [e]) n c r n₁)
-    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl vo (.op nd ty [k])) :
+    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl false vo (.op nd ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op nd ty [k]) n cl (MRPAt X G fl n r n₁) :=
   dec_pass (isCtx_one _ _) (Nat.le_refl _) hc (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     fun ρ' m' e c h _ => hf ρ' m' e c h
 
 theorem dec_passR {vo : Bool} {nd ty k n cl r₁ n₁ r} (hc : cl ≠ [])
-    (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n cl (MRPAt X G fl n r₁ n₁))
+    (d : cl ≠ [] → GR L a k → TRAt Y fl false vo k → DecompAt L a X G Y ρ m fl vo k n cl (MRPAt X G fl n r₁ n₁))
     (hf : ∀ ρ' m' e c, MRAt X G ρ' m' fl e n c r₁ n₁ → MRAt X G ρ' m' fl (.op nd ty [e]) n c r n₁)
-    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl vo (.op nd ty [k])) :
+    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl false vo (.op nd ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op nd ty [k]) n cl (MRPAt X G fl n r n₁) :=
   dec_pass (isCtx_one _ _) (Nat.le_refl _) hc (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     fun ρ' m' e c h _ => hf ρ' m' e c h
 
 /-- One operand, then the node's own code. -/
 theorem dec_oneR {nd ty k n cl r₁ n₁ own r n'}
-    (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n cl (MRPAt X G fl n r₁ n₁))
+    (d : cl ≠ [] → GR L a k → TRAt Y fl false vo k → DecompAt L a X G Y ρ m fl vo k n cl (MRPAt X G fl n r₁ n₁))
     (hf : ∀ ρ' m' e c, MRAt X G ρ' m' fl e n c r₁ n₁ → MRAt X G ρ' m' fl (.op nd ty [e]) n (c ++ own) r n')
     (hb : cl = [] → OwnAt X G ρ m fl (.op nd ty [k]) n own r n')
-    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl vo (.op nd ty [k])) :
+    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl false vo (.op nd ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op nd ty [k]) n (cl ++ own) (MRPAt X G fl n r n') :=
   dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     (fun ρ' m' e c h _ => hf ρ' m' e c h) (fun h0 => DecompAt.own (hb h0) hg ht)
 
 theorem dec_oneL {nd ty k n cl p n₁ own r n'}
-    (d : cl ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n cl (MLPAt X G fl n p n₁))
+    (d : cl ≠ [] → GR L a k → TRAt Y fl false vo k → DecompAt L a X G Y ρ m fl vo k n cl (MLPAt X G fl n p n₁))
     (hf : ∀ ρ' m' e c, MLAt X G ρ' m' fl e n c p n₁ → MRAt X G ρ' m' fl (.op nd ty [e]) n (c ++ own) r n')
     (hb : cl = [] → OwnAt X G ρ m fl (.op nd ty [k]) n own r n')
-    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl vo (.op nd ty [k])) :
+    (hg : GR L a (.op nd ty [k])) (ht : TRAt Y fl false vo (.op nd ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op nd ty [k]) n (cl ++ own) (MRPAt X G fl n r n') :=
   dec_one (isCtx_one _ _) (Nat.le_refl _) (fun h => d h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     (fun ρ' m' e c h _ => hf ρ' m' e c h) (fun h0 => DecompAt.own (hb h0) hg ht)
@@ -481,14 +481,14 @@ theorem dec_oneL {nd ty k n cl p n₁ own r n'}
 code. -/
 theorem dec_twoG {nd ty ka kb n ca cb n₁ own r n'} {Pa Pb : Cfg.Temps → C.Mem → C.RExpr → List St → Prop}
     (hs : Seq2 ca kb) (hb₁ : n ≤ n₁)
-    (da : ca ≠ [] → GR L a ka → TRAt Y fl vo ka → DecompAt L a X G Y ρ m fl vo ka n ca Pa)
-    (db : cb ≠ [] → GR L a kb → TRAt Y fl vo kb → DecompAt L a X G Y ρ m fl vo kb n₁ cb Pb)
+    (da : ca ≠ [] → GR L a ka → TRAt Y fl false vo ka → DecompAt L a X G Y ρ m fl vo ka n ca Pa)
+    (db : cb ≠ [] → GR L a kb → TRAt Y fl false vo kb → DecompAt L a X G Y ρ m fl vo kb n₁ cb Pb)
     (hfa : ∀ ρ' m' e c, IsSrc kb → Pa ρ' m' e c → AgreeBelow n ρ ρ' →
       MRAt X G ρ' m' fl (.op nd ty [e, kb]) n (c ++ cb ++ own) r n')
     (hfb : ∀ ρ' m' e c, ca = [] → Pb ρ' m' e c → AgreeBelow n₁ ρ ρ' →
       MRAt X G ρ' m' fl (.op nd ty [ka, e]) n (c ++ own) r n')
     (hb : ca = [] → cb = [] → OwnAt X G ρ m fl (.op nd ty [ka, kb]) n own r n')
-    (hg : GR L a (.op nd ty [ka, kb])) (ht : TRAt Y fl vo (.op nd ty [ka, kb])) :
+    (hg : GR L a (.op nd ty [ka, kb])) (ht : TRAt Y fl false vo (.op nd ty [ka, kb])) :
     DecompAt L a X G Y ρ m fl vo (.op nd ty [ka, kb]) n (ca ++ cb ++ own) (MRPAt X G fl n r n') :=
   dec_two (Nat.le_refl _) hb₁ hs (fun h => da h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
     (fun h => db h (gr_kid hg (by simp)) (tr_kid ht (by simp)))
@@ -500,39 +500,39 @@ end Nodes
 variable (L a X G Y ρ m) in
 /-- A decomposition of an operand with code, at the flags `fl` and `vo`. -/
 abbrev DRAt (fl vo : Bool) (k : C.RExpr) (n : Nat) (c : List St) (r : Option AExpr) (n' : Nat) : Prop :=
-  c ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n c (MRPAt X G fl n r n')
+  c ≠ [] → GR L a k → TRAt Y fl false vo k → DecompAt L a X G Y ρ m fl vo k n c (MRPAt X G fl n r n')
 
 variable (L a X G Y ρ m) in
 abbrev DLAt (fl vo : Bool) (k : C.RExpr) (n : Nat) (c : List St) (p : Expr .ptr) (n' : Nat) : Prop :=
-  c ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n c (MLPAt X G fl n p n')
+  c ≠ [] → GR L a k → TRAt Y fl false vo k → DecompAt L a X G Y ρ m fl vo k n c (MLPAt X G fl n p n')
 
 variable (L a X G Y ρ m) in
 abbrev DCAt (fl vo : Bool) (k : C.RExpr) (n : Nat) (c : List St) (f : Callee) (n' : Nat) : Prop :=
-  c ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k n c (MCPAt X G fl n f n')
+  c ≠ [] → GR L a k → TRAt Y fl false vo k → DecompAt L a X G Y ρ m fl vo k n c (MCPAt X G fl n f n')
 
 section Nodes2
 
 theorem dec_toVoid {cf fe : Bool} {rp} {e ty k n c r₁ n₁} (h : MRAt X G ρ m fl k n c r₁ n₁) (d : DRAt L a X G Y ρ m fl vo k n c r₁ n₁) (hc : c ≠ [])
-    (hg : GR L a (.op (.conv .toVoid e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .toVoid e cf fe rp) ty [k])) :
+    (hg : GR L a (.op (.conv .toVoid e cf fe rp) ty [k])) (ht : TRAt Y fl false vo (.op (.conv .toVoid e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.conv .toVoid e cf fe rp) ty [k]) n c (MRPAt X G fl n none n₁) :=
   dec_passR hc d (fun _ _ _ _ h => .toVoid h) hg ht
 
 theorem dec_nullPtr {cf fe : Bool} {rp} {e ty k n c r₁ n₁} (h : MRAt X G ρ m fl k n c r₁ n₁) (hp : ∀ p, r₁ ≠ some ⟨.ptr, p⟩)
     (d : DRAt L a X G Y ρ m fl vo k n c r₁ n₁) (hc : c ≠ [])
-    (hg : GR L a (.op (.conv .nullToPointer e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .nullToPointer e cf fe rp) ty [k])) :
+    (hg : GR L a (.op (.conv .nullToPointer e cf fe rp) ty [k])) (ht : TRAt Y fl false vo (.op (.conv .nullToPointer e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.conv .nullToPointer e cf fe rp) ty [k]) n c (MRPAt X G fl n (some ⟨.ptr, .null⟩) n₁) :=
   dec_passR hc d (fun _ _ _ _ h => .nullPtr h hp) hg ht
 
 theorem dec_ptrToInt {cf fe : Bool} {rp} {e ty k n c p n₁ w s} (h : MRAt X G ρ m fl k n c (some ⟨.ptr, p⟩) n₁)
     (hs : styOf? X.P.enums X.T ty.ty fl = some (.int w s)) (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.ptr, p⟩) n₁)
-    (hg : GR L a (.op (.conv .pointerToInt e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .pointerToInt e cf fe rp) ty [k])) :
+    (hg : GR L a (.op (.conv .pointerToInt e cf fe rp) ty [k])) (ht : TRAt Y fl false vo (.op (.conv .pointerToInt e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.conv .pointerToInt e cf fe rp) ty [k]) n (c ++ [.instr (.ptrToInt (⟨n₁⟩ : Temp (.int w s)) p)])
       (MRPAt X G fl n (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_oneR d (fun _ _ _ _ h => .ptrToInt h hs) (fun h0 => by subst h0; exact .ptrToInt h hs) hg ht
 
 theorem dec_intToPtr {cf fe : Bool} {rp} {e ty k n c w s v n₁} (h : MRAt X G ρ m fl k n c (some ⟨.int w s, v⟩) n₁)
     (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.int w s, v⟩) n₁)
-    (hg : GR L a (.op (.conv .intToPointer e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .intToPointer e cf fe rp) ty [k])) :
+    (hg : GR L a (.op (.conv .intToPointer e cf fe rp) ty [k])) (ht : TRAt Y fl false vo (.op (.conv .intToPointer e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.conv .intToPointer e cf fe rp) ty [k]) n (c ++ [.instr (.intToPtr ⟨n₁⟩ v)])
       (MRPAt X G fl n (some ⟨.ptr, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_oneR d (fun _ _ _ _ h => .intToPtr h) (fun h0 => by subst h0; exact .intToPtr h) hg ht
@@ -541,14 +541,14 @@ theorem dec_convInt {cf fe : Bool} {rp} {ck e ty k n c w s v n₁ w' s'}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : MRAt X G ρ m fl k n c (some ⟨.int w s, v⟩) n₁) (hs : styOf? X.P.enums X.T ty.ty fl = some (.int w' s'))
     (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.int w s, v⟩) n₁)
-    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv ck e cf fe rp) ty [k])) :
+    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y fl false vo (.op (.conv ck e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.conv ck e cf fe rp) ty [k]) n (c ++ [.instr (.set (⟨n₁⟩ : Temp (.int w' s')) (.conv v))])
       (MRPAt X G fl n (some ⟨.int w' s', .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_oneR d (fun _ _ _ _ h => .convInt hck h hs) (fun h0 => by subst h0; exact .convInt hck h hs) hg ht
 
 theorem dec_unary {op ak e ty k n c w s v n₁} (h : MRAt X G ρ m fl k n c (some ⟨.int w s, v⟩) n₁)
     (hk : KindR ak (.int w s)) (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.int w s, v⟩) n₁)
-    (hg : GR L a (.op (.unary op ak e) ty [k])) (ht : TRAt Y fl vo (.op (.unary op ak e) ty [k])) :
+    (hg : GR L a (.op (.unary op ak e) ty [k])) (ht : TRAt Y fl false vo (.op (.unary op ak e) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.unary op ak e) ty [k]) n
       (c ++ [.instr (.set (⟨n₁⟩ : Temp (.int w s)) (.un (match (generalizing := false) op with | .neg => .neg | .bitNot => .not) v))])
       (MRPAt X G fl n (some ⟨.int w s, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
@@ -556,14 +556,14 @@ theorem dec_unary {op ak e ty k n c w s v n₁} (h : MRAt X G ρ m fl k n c (som
 
 theorem dec_builtin {nm : String} {fe : Bool} {b e ty k n c w s v n₁ r} (h : MRAt X G ρ m fl k n c (some ⟨.int w s, v⟩) n₁)
     (hb : BitOps.bitExpr? b v = some r) (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.int w s, v⟩) n₁)
-    (hg : GR L a (.op (.builtin b ⟨[e]⟩ nm fe) ty [k])) (ht : TRAt Y fl vo (.op (.builtin b ⟨[e]⟩ nm fe) ty [k])) :
+    (hg : GR L a (.op (.builtin b ⟨[e]⟩ nm fe) ty [k])) (ht : TRAt Y fl false vo (.op (.builtin b ⟨[e]⟩ nm fe) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.builtin b ⟨[e]⟩ nm fe) ty [k]) n (c ++ [.instr (.set (⟨n₁⟩ : Temp r.1) r.2)])
       (MRPAt X G fl n (some ⟨r.1, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_oneR d (fun _ _ _ _ h => .builtin h hb) (fun h0 => by subst h0; exact .builtin h hb) hg ht
 
 theorem dec_vaStart {nm : String} {fe : Bool} {e ty k n c p n₁} (h : MRAt X G ρ m fl k n c (some ⟨.ptr, p⟩) n₁)
     (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.ptr, p⟩) n₁)
-    (hg : GR L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k])) (ht : TRAt Y fl vo (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k])) :
+    (hg : GR L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k])) (ht : TRAt Y fl false vo (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (c ++ [.instr (.vaStart p)])
       (MRPAt X G fl n none n₁) :=
   dec_oneR d (fun _ _ _ _ h => .vaStart h) (fun h0 => by subst h0; exact .va (.start h)) hg ht
@@ -571,21 +571,21 @@ theorem dec_vaStart {nm : String} {fe : Bool} {e ty k n c p n₁} (h : MRAt X G 
 theorem dec_vaArg {e ty k n c p n₁ t} (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hok : vaArgTyOk ty.ty = true)
     (h : MRAt X G ρ m fl k n c (some ⟨.ptr, p⟩) n₁)
     (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.ptr, p⟩) n₁)
-    (hg : GR L a (.op (.vaArg e) ty [k])) (ht : TRAt Y fl vo (.op (.vaArg e) ty [k])) :
+    (hg : GR L a (.op (.vaArg e) ty [k])) (ht : TRAt Y fl false vo (.op (.vaArg e) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.vaArg e) ty [k]) n (c ++ [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))])
       (MRPAt X G fl n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_oneR d (fun _ _ _ _ h => .vaArg hs hok h) (fun h0 => by subst h0; exact .va (.arg hs hok h)) hg ht
 
 theorem dec_vaEnd {nm : String} {fe : Bool} {e ty k n c p n₁} (h : MRAt X G ρ m fl k n c (some ⟨.ptr, p⟩) n₁)
     (d : DRAt L a X G Y ρ m fl vo k n c (some ⟨.ptr, p⟩) n₁)
-    (hg : GR L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k])) (ht : TRAt Y fl vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k])) :
+    (hg : GR L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k])) (ht : TRAt Y fl false vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (c ++ [.instr (.vaEnd p)])
       (MRPAt X G fl n none n₁) :=
   dec_oneR d (fun _ _ _ _ h => .vaEnd h) (fun h0 => by subst h0; exact .va (.end_ h)) hg ht
 
 theorem dec_logNot {e ty k n c v n₁ cc cv n₂} (h : MRAt X G ρ m fl k n c (some v) n₁) (hc : CondRAt fl v n₁ cc cv n₂)
     (d : DRAt L a X G Y ρ m fl vo k n c (some v) n₁)
-    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl vo (.op (.logNot e) ty [k])) :
+    (hg : GR L a (.op (.logNot e) ty [k])) (ht : TRAt Y fl false vo (.op (.logNot e) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.logNot e) ty [k]) n (c ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))])
       (MRPAt X G fl n (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
   (dec_oneR (own := cc ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.lnot cv.2.2))]) d
@@ -593,7 +593,7 @@ theorem dec_logNot {e ty k n c v n₁ cc cv n₂} (h : MRAt X G ρ m fl k n c (s
 
 theorem dec_toBool {cf fe : Bool} {rp} {e ty k n c v n₁ cc cv n₂} (h : MRAt X G ρ m fl k n c (some v) n₁) (hc : CondRAt fl v n₁ cc cv n₂)
     (d : DRAt L a X G Y ρ m fl vo k n c (some v) n₁)
-    (hg : GR L a (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y fl vo (.op (.conv .toBool e cf fe rp) ty [k])) :
+    (hg : GR L a (.op (.conv .toBool e cf fe rp) ty [k])) (ht : TRAt Y fl false vo (.op (.conv .toBool e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m fl vo (.op (.conv .toBool e cf fe rp) ty [k]) n (c ++ cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))])
       (MRPAt X G fl n (some ⟨.int .b8 false, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
   (dec_oneR (own := cc ++ [.instr (.set (⟨n₂⟩ : Temp (.int .b8 false)) (.conv (.cmp .ne cv.2.2 (constOf _ _ 0))))]) d
@@ -602,7 +602,7 @@ theorem dec_toBool {cf fe : Bool} {rp} {e ty k n c v n₁ cc cv n₂} (h : MRAt 
 theorem dec_arith {fe : Bool} {op ak x y ty ka kb n ca va n₁ cb vb n₂ r} (ha : MRAt X G ρ m fl ka n ca (some va) n₁)
     (hb : MRAt X G ρ m fl kb n₁ cb (some vb) n₂) (hs : Seq2 ca kb) (hk : KindR ak va.1) (har : ArithR op va vb r)
     (da : DRAt L a X G Y ρ m fl vo ka n ca (some va) n₁) (db : DRAt L a X G Y ρ m fl vo kb n₁ cb (some vb) n₂)
-    (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb])) (ht : TRAt Y fl vo (.op (.arith op ak x y fe) ty [ka, kb])) :
+    (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb])) (ht : TRAt Y fl false vo (.op (.arith op ak x y fe) ty [ka, kb])) :
     DecompAt L a X G Y ρ m fl vo (.op (.arith op ak x y fe) ty [ka, kb]) n (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp r.1) r.2)])
       (MRPAt X G fl n (some ⟨r.1, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
   dec_twoG hs (MRAt.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .arith h (hb.src_any hsrc) (.inr hsrc) hk har)
@@ -612,7 +612,7 @@ theorem dec_arith {fe : Bool} {op ak x y ty ka kb n ca va n₁ cb vb n₂ r} (ha
 theorem dec_cmpPtr {fe : Bool} {op x y ty ka kb n ca pa n₁ cb pb n₂} (ha : MRAt X G ρ m fl ka n ca (some ⟨.ptr, pa⟩) n₁)
     (hb : MRAt X G ρ m fl kb n₁ cb (some ⟨.ptr, pb⟩) n₂) (hs : Seq2 ca kb)
     (da : DRAt L a X G Y ρ m fl vo ka n ca (some ⟨.ptr, pa⟩) n₁) (db : DRAt L a X G Y ρ m fl vo kb n₁ cb (some ⟨.ptr, pb⟩) n₂)
-    (hg : GR L a (.op (.cmp op .pointer x y fe) ty [ka, kb])) (ht : TRAt Y fl vo (.op (.cmp op .pointer x y fe) ty [ka, kb])) :
+    (hg : GR L a (.op (.cmp op .pointer x y fe) ty [ka, kb])) (ht : TRAt Y fl false vo (.op (.cmp op .pointer x y fe) ty [ka, kb])) :
     DecompAt L a X G Y ρ m fl vo (.op (.cmp op .pointer x y fe) ty [ka, kb]) n
       (ca ++ cb ++ [.instr (.ptrCmp ⟨n₂⟩ (cmpOf op) pa pb)]) (MRPAt X G fl n (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
   dec_twoG hs (MRAt.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .cmpPtr h (hb.src_any hsrc) (.inr hsrc))
@@ -623,7 +623,7 @@ theorem dec_cmpInt {fe : Bool} {op ck x y ty ka kb n ca w s ea n₁ cb eb n₂} 
     (ha : MRAt X G ρ m fl ka n ca (some ⟨.int w s, ea⟩) n₁)
     (hb : MRAt X G ρ m fl kb n₁ cb (some ⟨.int w s, eb⟩) n₂) (hs : Seq2 ca kb)
     (da : DRAt L a X G Y ρ m fl vo ka n ca (some ⟨.int w s, ea⟩) n₁) (db : DRAt L a X G Y ρ m fl vo kb n₁ cb (some ⟨.int w s, eb⟩) n₂)
-    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y fl vo (.op (.cmp op ck x y fe) ty [ka, kb])) :
+    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y fl false vo (.op (.cmp op ck x y fe) ty [ka, kb])) :
     DecompAt L a X G Y ρ m fl vo (.op (.cmp op ck x y fe) ty [ka, kb]) n
       (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.cmp (cmpOf op) ea eb))])
       (MRPAt X G fl n (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
@@ -634,7 +634,7 @@ theorem dec_cmpInt {fe : Bool} {op ck x y ty ka kb n ca w s ea n₁ cb eb n₂} 
 theorem dec_ptrAdd {p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} (ha : MRAt X G ρ m fl kp n cp (some ⟨.ptr, vp⟩) n₁)
     (hb : MRAt X G ρ m fl ki n₁ ci (some vi) n₂) (hs : Seq2 cp ki) (hx : PtrAddR vp sz vi sub n₂ cx x n₃)
     (hvi : ValOkAt X.P.enums true i.ty (some vi)) (da : DRAt L a X G Y ρ m fl vo kp n cp (some ⟨.ptr, vp⟩) n₁) (db : DRAt L a X G Y ρ m fl vo ki n₁ ci (some vi) n₂)
-    (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki])) (ht : TRAt Y fl vo (.op (.ptrAdd p i sz sub) ty [kp, ki])) :
+    (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki])) (ht : TRAt Y fl false vo (.op (.ptrAdd p i sz sub) ty [kp, ki])) :
     DecompAt L a X G Y ρ m fl vo (.op (.ptrAdd p i sz sub) ty [kp, ki]) n (cp ++ ci ++ cx) (MRPAt X G fl n (some ⟨.ptr, x⟩) n₃) :=
   dec_twoG hs (MRAt.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .ptrAdd h (hb.src_any hsrc) (.inr hsrc) hx hvi)
     (fun _ _ _ _ h0 h hag => by subst h0; simpa using MRAt.ptrAdd (MRAt.done ha rfl hag) h (.inl rfl) hx hvi)
@@ -643,7 +643,7 @@ theorem dec_ptrAdd {p i sz sub ty kp ki n cp vp n₁ ci vi n₂ cx x n₃} (ha :
 theorem dec_ptrDiff {x y sz ty ka kb n ca pa n₁ cb pb n₂} (ha : MRAt X G ρ m fl ka n ca (some ⟨.ptr, pa⟩) n₁)
     (hb : MRAt X G ρ m fl kb n₁ cb (some ⟨.ptr, pb⟩) n₂) (hs : Seq2 ca kb) (hty : styOf? X.P.enums X.T ty.ty fl = some .offset)
     (da : DRAt L a X G Y ρ m fl vo ka n ca (some ⟨.ptr, pa⟩) n₁) (db : DRAt L a X G Y ρ m fl vo kb n₁ cb (some ⟨.ptr, pb⟩) n₂)
-    (hg : GR L a (.op (.ptrDiff x y sz) ty [ka, kb])) (ht : TRAt Y fl vo (.op (.ptrDiff x y sz) ty [ka, kb])) :
+    (hg : GR L a (.op (.ptrDiff x y sz) ty [ka, kb])) (ht : TRAt Y fl false vo (.op (.ptrDiff x y sz) ty [ka, kb])) :
     DecompAt L a X G Y ρ m fl vo (.op (.ptrDiff x y sz) ty [ka, kb]) n (ca ++ cb ++ [.instr (.ptrDiff ⟨n₂⟩ pa pb sz)])
       (MRPAt X G fl n (some ⟨.offset, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
   dec_twoG hs (MRAt.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .ptrDiff h (hb.src_any hsrc) (.inr hsrc) hty)
@@ -654,7 +654,7 @@ theorem dec_assign {lv rv ty kl kr n cl p n₁ t cr v n₂ al} (hl : MLAt X G ρ
     (hs : styOf? X.P.enums X.T lv.ty.ty fl = some t) (hr : MRAt X G ρ m fl kr n₁ cr (some ⟨t, v⟩) n₂) (hq : Seq2 cl kr)
     (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hv : lv.ty.quals.volatile = false)
     (da : DLAt L a X G Y ρ m fl vo kl n cl p n₁) (db : DRAt L a X G Y ρ m fl vo kr n₁ cr (some ⟨t, v⟩) n₂)
-    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl vo (.op (.assign lv rv) ty [kl, kr])) :
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl false vo (.op (.assign lv rv) ty [kl, kr])) :
     DecompAt L a X G Y ρ m fl vo (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.store p v al)])
       (MRPAt X G fl n (some ⟨t, v⟩) n₂) :=
   dec_twoG hq (MLAt.bounds hl).1 da db (fun _ _ _ _ hsrc h _ => .assign h hs (hr.src_any hsrc) (.inr hsrc) hal hv)
@@ -667,7 +667,7 @@ theorem dec_vassign {lv rv ty kl kr n cl p n₁ t cr v n₂ al} (hl : MLAt X G �
     (hs : styOf? X.P.enums X.T lv.ty.ty fl = some t) (hr : MRAt X G ρ m fl kr n₁ cr (some ⟨t, v⟩) n₂) (hq : Seq2 cl kr)
     (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hv : lv.ty.quals.volatile = true) (hk : volOk t (readKind X.T X.P.enums lv.ty) = true)
     (da : DLAt L a X G Y ρ m fl vo kl n cl p n₁) (db : DRAt L a X G Y ρ m fl vo kr n₁ cr (some ⟨t, v⟩) n₂)
-    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl vo (.op (.assign lv rv) ty [kl, kr])) :
+    (hg : GR L a (.op (.assign lv rv) ty [kl, kr])) (ht : TRAt Y fl false vo (.op (.assign lv rv) ty [kl, kr])) :
     DecompAt L a X G Y ρ m fl vo (.op (.assign lv rv) ty [kl, kr]) n (cl ++ cr ++ [.instr (.vstore p v al)])
       (MRPAt X G fl n (some ⟨t, v⟩) n₂) :=
   dec_twoG hq (MLAt.bounds hl).1 da db (fun _ _ _ _ hsrc h _ => .vassign h hs (hr.src_any hsrc) (.inr hsrc) hal hv hk)
@@ -681,7 +681,7 @@ theorem dec_compound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr v
     (har : ArithR op ⟨.int wc sc, .temp ⟨n₂ + 1⟩⟩ vr ⟨.int wc sc, er⟩)
     (da : DLAt L a X G Y ρ m fl vo kl n cl p n₁) (db : DRAt L a X G Y ρ m fl vo kr n₁ cr (some vr) n₂)
     (hg : GR L a (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]))
-    (ht : TRAt Y fl vo (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr])) :
+    (ht : TRAt Y fl false vo (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr])) :
     DecompAt L a X G Y ρ m fl vo (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
       (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp (.int wl sl)) p al (readKind X.T X.P.enums lv.ty)),
           .instr (.set (⟨n₂ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₂⟩ : Temp (.int wl sl))))),
@@ -696,7 +696,7 @@ theorem dec_compound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr v
 
 /-- The index of a typed `p += i` is an `int` operand of `Typed`. -/
 theorem ptrCompound_idx {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y fl vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : Typed.expr Y i fl false vo = true ∧ Typed.isIntTy Y.P.enums i vo = true := by
+    (h : SrcTAt Y fl false vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : Typed.expr Y i fl false vo = true ∧ Typed.isIntTy Y.P.enums i vo = true := by
   rcases h with h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
@@ -707,7 +707,7 @@ theorem ptrCompound_idx {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
 
 /-- The element size of a typed `p += i` is positive. -/
 theorem ptrCompound_sz {vo : Bool} {Y : Typed.Ctx} {lv i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y fl vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : 0 < sz := by
+    (h : SrcTAt Y fl false vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l)) : 0 < sz := by
   rcases h with h | h | h | h
   · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, decide_eq_true_eq,
       Bool.false_eq_true, ite_false] at h <;> exact h.1.2
@@ -720,7 +720,7 @@ slice type (`lowR_valOkAt`; `lowR_valOkTAt` with the flag), for
 `MRAt.ptrCompound`. -/
 theorem ptrCompound_idx_valOk {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {lv i : Ast.Expr}
     {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
-      SrcTAt Y fl vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l) → ValOkAt Y.P.enums true i.ty (some vi)
+      SrcTAt Y fl false vo (.mk (.ptrCompoundAssign lv i sz sub) ty c l) → ValOkAt Y.P.enums true i.ty (some vi)
   | false, hb, h => (lowR_valOkAt hT hE i hb (ptrCompound_idx h).1).toTrue (intTyAt_of (ptrCompound_idx h).2).choose_spec
   | true, hb, h => (lowR_valOkTAt hT hE i hb (ptrCompound_idx h).1).1.toTrue (intTyAt_of (ptrCompound_idx h).2).choose_spec
 
@@ -729,7 +729,7 @@ theorem dec_ptrCompound {lv i sz sub ty kl ki n cl p n₁ ci vi n₂ al cx x n�
     (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hx : PtrAddR (.temp ⟨n₂⟩) sz vi sub (n₂ + 1) cx x n₃)
     (hvi : ValOkAt X.P.enums true i.ty (some vi)) (da : DLAt L a X G Y ρ m fl vo kl n cl p n₁) (db : DRAt L a X G Y ρ m fl vo ki n₁ ci (some vi) n₂)
     (hg : GR L a (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]))
-    (ht : TRAt Y fl vo (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki])) :
+    (ht : TRAt Y fl false vo (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki])) :
     DecompAt L a X G Y ρ m fl vo (.op (.ptrCompoundAssign lv i sz sub) ty [kl, ki]) n
       (cl ++ ci ++ [.instr (.load (⟨n₂⟩ : Temp .ptr) p al .char)] ++ cx ++ [.instr (.store p x al)])
       (MRPAt X G fl n (some ⟨.ptr, x⟩) n₃) :=
@@ -741,7 +741,7 @@ theorem dec_ptrCompound {lv i sz sub ty kl ki n cl p n₁ ci vi n₂ al cx x n�
 theorem dec_incDec {fe : Bool} {pre inc lv ak ct ty kl n cl p n₁ wl sl wc sc al} (hl : MLAt X G ρ m fl kl n cl p n₁)
     (h₁ : styOf? X.P.enums X.T lv.ty.ty fl = some (.int wl sl)) (h₂ : styOf? X.P.enums X.T ct.ty fl = some (.int wc sc))
     (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hk : KindR ak (.int wc sc)) (d : DLAt L a X G Y ρ m fl vo kl n cl p n₁)
-    (hg : GR L a (.op (.incDec pre inc lv ak ct fe) ty [kl])) (ht : TRAt Y fl vo (.op (.incDec pre inc lv ak ct fe) ty [kl])) :
+    (hg : GR L a (.op (.incDec pre inc lv ak ct fe) ty [kl])) (ht : TRAt Y fl false vo (.op (.incDec pre inc lv ak ct fe) ty [kl])) :
     DecompAt L a X G Y ρ m fl vo (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
       (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.int wl sl)) p al (readKind X.T X.P.enums lv.ty)),
           .instr (.set (⟨n₁ + 1⟩ : Temp (.int wc sc)) (.conv (.temp (⟨n₁⟩ : Temp (.int wl sl))))),
@@ -754,7 +754,7 @@ theorem dec_incDec {fe : Bool} {pre inc lv ak ct ty kl n cl p n₁ wl sl wc sc a
 
 theorem dec_ptrIncDec {pre inc lv sz ty kl n cl p n₁ al} (hl : MLAt X G ρ m fl kl n cl p n₁)
     (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (d : DLAt L a X G Y ρ m fl vo kl n cl p n₁)
-    (hg : GR L a (.op (.ptrIncDec pre inc lv sz) ty [kl])) (ht : TRAt Y fl vo (.op (.ptrIncDec pre inc lv sz) ty [kl])) :
+    (hg : GR L a (.op (.ptrIncDec pre inc lv sz) ty [kl])) (ht : TRAt Y fl false vo (.op (.ptrIncDec pre inc lv sz) ty [kl])) :
     DecompAt L a X G Y ρ m fl vo (.op (.ptrIncDec pre inc lv sz) ty [kl]) n
       (cl ++ [.instr (.load (⟨n₁⟩ : Temp .ptr) p al .char),
           .instr (.ptrAdd ⟨n₁ + 1⟩ (.temp ⟨n₁⟩) (constOf .b64 true (if inc then 1 else -1)) sz none),
@@ -765,7 +765,7 @@ theorem dec_ptrIncDec {pre inc lv sz ty kl n cl p n₁ al} (hl : MLAt X G ρ m f
 theorem dec_logAnd {x y ty ka n ca va n₁ cc cv n₂ cb vb n₃ sb} (ha : MRAt X G ρ m fl ka n ca (some va) n₁)
     (hc : CondRAt fl va n₁ cc cv n₂) (hy : LowRAt X fl y (n₂ + 1) cb (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ fl vb sb)
     (d : DRAt L a X G Y ρ m fl vo ka n ca (some va) n₁)
-    (hg : GR L a (.op (.logAnd x y) ty [ka])) (ht : TRAt Y fl vo (.op (.logAnd x y) ty [ka])) :
+    (hg : GR L a (.op (.logAnd x y) ty [ka])) (ht : TRAt Y fl false vo (.op (.logAnd x y) ty [ka])) :
     DecompAt L a X G Y ρ m fl vo (.op (.logAnd x y) ty [ka]) n
       (ca ++ cc ++ [.ite cv.2.2 (seqList (cb ++ [sb])) (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 0)))])
       (MRPAt X G fl n (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃) :=
@@ -776,7 +776,7 @@ theorem dec_logAnd {x y ty ka n ca va n₁ cc cv n₂ cb vb n₃ sb} (ha : MRAt 
 theorem dec_logOr {x y ty ka n ca va n₁ cc cv n₂ cb vb n₃ sb} (ha : MRAt X G ρ m fl ka n ca (some va) n₁)
     (hc : CondRAt fl va n₁ cc cv n₂) (hy : LowRAt X fl y (n₂ + 1) cb (some vb) n₃) (hsb : TruthRAt ⟨n₂⟩ fl vb sb)
     (d : DRAt L a X G Y ρ m fl vo ka n ca (some va) n₁)
-    (hg : GR L a (.op (.logOr x y) ty [ka])) (ht : TRAt Y fl vo (.op (.logOr x y) ty [ka])) :
+    (hg : GR L a (.op (.logOr x y) ty [ka])) (ht : TRAt Y fl false vo (.op (.logOr x y) ty [ka])) :
     DecompAt L a X G Y ρ m fl vo (.op (.logOr x y) ty [ka]) n
       (ca ++ cc ++ [.ite cv.2.2 (.instr (.set (⟨n₂⟩ : Temp .cint) (constOf .b32 true 1))) (seqList (cb ++ [sb]))])
       (MRPAt X G fl n (some ⟨.cint, .temp ⟨n₂⟩⟩) n₃) :=
@@ -787,7 +787,7 @@ theorem dec_logOr {x y ty ka n ca va n₁ cc cv n₂ cb vb n₃ sb} (ha : MRAt X
 theorem dec_condVoid {cnd x y ty kc n cc vc n₁ ct cv n₂ ca ra n₃ cb rb n₄} (hv : ty.ty = .void)
     (hk : MRAt X G ρ m fl kc n cc (some vc) n₁) (hc : CondRAt fl vc n₁ ct cv n₂) (hx : LowRAt X fl x n₂ ca ra n₃)
     (hy : LowRAt X fl y n₃ cb rb n₄) (d : DRAt L a X G Y ρ m fl vo kc n cc (some vc) n₁)
-    (hg : GR L a (.op (.cond cnd x y) ty [kc])) (ht : TRAt Y fl vo (.op (.cond cnd x y) ty [kc])) :
+    (hg : GR L a (.op (.cond cnd x y) ty [kc])) (ht : TRAt Y fl false vo (.op (.cond cnd x y) ty [kc])) :
     DecompAt L a X G Y ρ m fl vo (.op (.cond cnd x y) ty [kc]) n (cc ++ ct ++ [.ite cv.2.2 (seqList ca) (seqList cb)])
       (MRPAt X G fl n none n₄) :=
   (dec_oneR (own := ct ++ [.ite cv.2.2 (seqList ca) (seqList cb)])
@@ -798,7 +798,7 @@ theorem dec_condVal {cnd x y ty kc n cc vc n₁ ct cv n₂ t ca ea n₃ cb eb n�
     (hk : MRAt X G ρ m fl kc n cc (some vc) n₁) (hc : CondRAt fl vc n₁ ct cv n₂) (hs : styOf? X.P.enums X.T ty.ty fl = some t)
     (hx : LowRAt X fl x (n₂ + 1) ca (some ⟨t, ea⟩) n₃) (hy : LowRAt X fl y n₃ cb (some ⟨t, eb⟩) n₄)
     (d : DRAt L a X G Y ρ m fl vo kc n cc (some vc) n₁)
-    (hg : GR L a (.op (.cond cnd x y) ty [kc])) (ht : TRAt Y fl vo (.op (.cond cnd x y) ty [kc])) :
+    (hg : GR L a (.op (.cond cnd x y) ty [kc])) (ht : TRAt Y fl false vo (.op (.cond cnd x y) ty [kc])) :
     DecompAt L a X G Y ρ m fl vo (.op (.cond cnd x y) ty [kc]) n
       (cc ++ ct ++ [.ite cv.2.2 (seqList (ca ++ [.instr (.set (⟨n₂⟩ : Temp t) ea)]))
           (seqList (cb ++ [.instr (.set (⟨n₂⟩ : Temp t) eb)]))])
@@ -814,14 +814,14 @@ theorem dec_fltConv {cf fe : Bool} {rp} {ck e ty k n c v n₁ t st}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
     (h : MRAt X G ρ m true k n c (some v) n₁) (hs : styOf? X.P.enums X.T ty.ty true = some t) (hb : ty.ty ≠ .int .bool)
     (hst : FltConvR v t n₁ st) (hv : ValOkAt X.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) (d : DRAt L a X G Y ρ m true vo k n c (some v) n₁)
-    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true vo (.op (.conv ck e cf fe rp) ty [k])) :
+    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true false vo (.op (.conv ck e cf fe rp) ty [k])) :
     DecompAt L a X G Y ρ m true vo (.op (.conv ck e cf fe rp) ty [k]) n (c ++ [st])
       (MRPAt X G true n (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_oneR d (fun _ _ _ _ h => .fltConv hck h hs hb hst hv) (fun h0 => by subst h0; exact .fltConv hck h hs hb hst hv) hg ht
 
 theorem dec_fneg {ak e ty k n c f x n₁} (h : MRAt X G ρ m true k n c (some ⟨.flt f, x⟩) n₁)
     (hk : C.arithFltOf X.T ak = some f) (d : DRAt L a X G Y ρ m true vo k n c (some ⟨.flt f, x⟩) n₁)
-    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y true vo (.op (.unary .neg ak e) ty [k])) :
+    (hg : GR L a (.op (.unary .neg ak e) ty [k])) (ht : TRAt Y true false vo (.op (.unary .neg ak e) ty [k])) :
     DecompAt L a X G Y ρ m true vo (.op (.unary .neg ak e) ty [k]) n
       (c ++ [.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))]) (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1)) :=
   dec_oneR d (fun _ _ _ _ h => .fneg h hk) (fun h0 => by subst h0; exact .fneg h hk) hg ht
@@ -831,7 +831,7 @@ theorem dec_farith {fe : Bool} {op ak x y ty ka kb n ca f ea n₁ cb eb n₂ o}
     (hs : Seq2 ca kb) (hk : C.arithFltOf X.T ak = some f) (ho : fbinOf op = some o)
     (da : DRAt L a X G Y ρ m true vo ka n ca (some ⟨.flt f, ea⟩) n₁)
     (db : DRAt L a X G Y ρ m true vo kb n₁ cb (some ⟨.flt f, eb⟩) n₂)
-    (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb])) (ht : TRAt Y true vo (.op (.arith op ak x y fe) ty [ka, kb])) :
+    (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb])) (ht : TRAt Y true false vo (.op (.arith op ak x y fe) ty [ka, kb])) :
     DecompAt L a X G Y ρ m true vo (.op (.arith op ak x y fe) ty [ka, kb]) n (ca ++ cb ++ [.instr (.farith ⟨n₂⟩ o ea eb)])
       (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
   dec_twoG hs (MRAt.bounds ha).1 da db (fun _ _ _ _ hsrc h _ => .farith h (hb.src_any hsrc) (.inr hsrc) hk ho)
@@ -843,7 +843,7 @@ theorem dec_fcmp {fe : Bool} {op ck x y ty ka kb n ca f ea n₁ cb eb n₂} (hck
     (hs : Seq2 ca kb) (hk : C.cmpFltOf X.T ck = some f)
     (da : DRAt L a X G Y ρ m true vo ka n ca (some ⟨.flt f, ea⟩) n₁)
     (db : DRAt L a X G Y ρ m true vo kb n₁ cb (some ⟨.flt f, eb⟩) n₂)
-    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y true vo (.op (.cmp op ck x y fe) ty [ka, kb])) :
+    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y true false vo (.op (.cmp op ck x y fe) ty [ka, kb])) :
     DecompAt L a X G Y ρ m true vo (.op (.cmp op ck x y fe) ty [ka, kb]) n
       (ca ++ cb ++ [.instr (.set (⟨n₂⟩ : Temp .cint) (.fcmp (cmpOf op) ea eb))])
       (MRPAt X G true n (some ⟨.cint, .temp ⟨n₂⟩⟩) (n₂ + 1)) :=
@@ -859,7 +859,7 @@ theorem dec_fcompound {fe : Bool} {op ak lv rv ct tc fc ty kl kr n cl p n₁ cr 
     (hz : FltConvR ⟨.flt f, .temp ⟨n₂ + 2⟩⟩ tl (n₂ + 3) z)
     (da : DLAt L a X G Y ρ m true vo kl n cl p n₁) (db : DRAt L a X G Y ρ m true vo kr n₁ cr (some ⟨.flt f, er⟩) n₂)
     (hg : GR L a (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]))
-    (ht : TRAt Y true vo (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr])) :
+    (ht : TRAt Y true false vo (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr])) :
     DecompAt L a X G Y ρ m true vo (.op (.compoundAssign op ak lv rv ct tc fc fe) ty [kl, kr]) n
       (cl ++ cr ++ [.instr (.load (⟨n₂⟩ : Temp tl) p al (readKind X.T X.P.enums lv.ty)), y,
           .instr (.farith ⟨n₂ + 2⟩ o (.temp (⟨n₂ + 1⟩ : Temp (.flt f))) er), z,
@@ -875,7 +875,7 @@ theorem dec_fincDec {fe : Bool} {pre inc lv ak ct ty kl n cl p n₁ f al} (hl : 
     (h₁ : styOf? X.P.enums X.T lv.ty.ty true = some (.flt f)) (h₂ : styOf? X.P.enums X.T ct.ty true = some (.flt f))
     (hal : C.alignOf X.T X.P.enums lv.ty.ty = some al) (hk : C.arithFltOf X.T ak = some f)
     (d : DLAt L a X G Y ρ m true vo kl n cl p n₁)
-    (hg : GR L a (.op (.incDec pre inc lv ak ct fe) ty [kl])) (ht : TRAt Y true vo (.op (.incDec pre inc lv ak ct fe) ty [kl])) :
+    (hg : GR L a (.op (.incDec pre inc lv ak ct fe) ty [kl])) (ht : TRAt Y true false vo (.op (.incDec pre inc lv ak ct fe) ty [kl])) :
     DecompAt L a X G Y ρ m true vo (.op (.incDec pre inc lv ak ct fe) ty [kl]) n
       (cl ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (readKind X.T X.P.enums lv.ty)),
           .instr (.farith ⟨n₁ + 1⟩ (if inc then .add else .sub) (.temp ⟨n₁⟩) (fltOneE f)),
@@ -887,8 +887,8 @@ theorem dec_fincDec {fe : Bool} {pre inc lv ak ct ty kl n cl p n₁ f al} (hl : 
 takes `commaL`, and the second operand runs. -/
 theorem dec_comma (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {x y ty ka n ca ra n₁ cb rb n₂} (ha : MRAt X G ρ m fl ka n ca ra n₁)
     (hy : LowRAt X fl y n₁ cb rb n₂) (hc : ca ++ cb ≠ []) (d : DRAt L a X G Y ρ m fl vo ka n ca ra n₁)
-    (dy : cb ≠ [] → GR L a (.src y) → TRAt Y fl vo (.src y) → DecompAt L a X G Y ρ m fl vo (.src y) n₁ cb (MRPAt X G fl n₁ rb n₂))
-    (hg : GR L a (.op (.comma x y) ty [ka])) (ht : TRAt Y fl vo (.op (.comma x y) ty [ka])) :
+    (dy : cb ≠ [] → GR L a (.src y) → TRAt Y fl false vo (.src y) → DecompAt L a X G Y ρ m fl vo (.src y) n₁ cb (MRPAt X G fl n₁ rb n₂))
+    (hg : GR L a (.op (.comma x y) ty [ka])) (ht : TRAt Y fl false vo (.op (.comma x y) ty [ka])) :
     DecompAt L a X G Y ρ m fl vo (.op (.comma x y) ty [ka]) n (ca ++ cb) (MRPAt X G fl n rb n₂) := by
   by_cases h0 : ca = []
   · subst h0
@@ -897,7 +897,7 @@ theorem dec_comma (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {x y ty ka n
     rcases MRAt.catchUp (m := m) hA hE ha rfl (gr_kid hg (by simp)) (tr_kid ht (by simp)) with ⟨v, fp, hs, -⟩ | hw
     · obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op ht
       have hgy : GR L a (.src y) := .src ((gr_op hg).2.1 y (by simp [seqRest]))
-      have hty : TRAt Y fl vo (.src y) := .src (srcT_seqRest hst y (by simp [seqRest]))
+      have hty : TRAt Y fl false vo (.src y) := .src (srcT_seqRest hst y (by simp [seqRest]))
       refine DecompAt.pre ((hs.ctx (isCtx_one _ _)).trans (.single (RStep.red (C.Red.commaL (k := .val v fp) rfl)))) ?_
       have := DecompAt.lift (IsCtx.seqd (.comma x y) ty fp.settle) hn (dy h1 hgy hty) (rest := [])
         (Q := MRPAt X G fl n rb n₂) fun _ _ _ _ h _ => by simpa using MRAt.commaRight hn h
@@ -921,7 +921,7 @@ theorem dec_call {nd ty kf ks n cc callee n₁ ca vs n₂ s r n'} (hcal : MCalle
       (∀ ρ' m' ks' c, MArgsAt X G ρ' m' fl ks' n₁ c vs n₂ → AgreeBelow n₁ ρ ρ' →
         MRAt X G ρ' m' fl (.op nd ty ([kf] ++ ks')) n (c ++ [s]) r n') →
       DecompAt L a X G Y ρ m fl vo (.op nd ty ([kf] ++ ks)) n₁ ca (fun ρ' m' e c => MRAt X G ρ' m' fl e n (c ++ [s]) r n'))
-    (hg : GR L a (.op nd ty (kf :: ks))) (ht : TRAt Y fl vo (.op nd ty (kf :: ks))) :
+    (hg : GR L a (.op nd ty (kf :: ks))) (ht : TRAt Y fl false vo (.op nd ty (kf :: ks))) :
     DecompAt L a X G Y ρ m fl vo (.op nd ty (kf :: ks)) n (cc ++ ca ++ [s]) (MRPAt X G fl n r n') := by
   by_cases h0 : cc = []
   · subst h0
@@ -955,7 +955,7 @@ theorem dec_ovf {nm : String} {fe : Bool} {o x₁ x₂ x₃ ty ks n ca wa sa ea 
         (fun ρ' m' e c => MRAt X G ρ' m' fl e n (c ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
           (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)))
     (hg : GR L a (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl vo (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩ nm fe) ty ks)) :
+    (ht : TRAt Y fl false vo (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩ nm fe) ty ks)) :
     DecompAt L a X G Y ρ m fl vo (.op (.builtin (.overflow o) ⟨[x₁, x₂, x₃]⟩ nm fe) ty ks) n
       (ca ++ Overflow.code n₁ es wk sk (Overflow.rkOff o) ep al)
       (MRPAt X G fl n (some ⟨.int .b8 false, .temp ⟨n₁ + es.length - 1⟩⟩) (n₁ + es.length)) := by
@@ -979,7 +979,7 @@ theorem dec_copy {d s k ty ks n ca pd ps v n₁ nm fe} (hv : Frontend.Slice.memc
         (fun ρ' m' e c => MRAt X G ρ' m' fl e n (c ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])])
           (some ⟨.ptr, pd⟩) n₁))
     (hg : GR L a (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl vo (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) :
+    (ht : TRAt Y fl false vo (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks)) :
     DecompAt L a X G Y ρ m fl vo (.op (.builtin .memcpy ⟨[d, s, k]⟩ nm fe) ty ks) n
       (ca ++ [.instr (.copy pd ps (BitVec.ofInt 64 v).toNat [])]) (MRPAt X G fl n (some ⟨.ptr, pd⟩) n₁) := by
   by_cases h0 : ca = []
@@ -1000,7 +1000,7 @@ theorem dec_vaCopy {d s ty ks n ca pd ps n₁ nm fe}
       DecompAt L a X G Y ρ m fl vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ([] ++ ks)) n ca
         (fun ρ' m' e c => MRAt X G ρ' m' fl e n (c ++ [.instr (.vaCopy pd ps)]) none n₁))
     (hg : GR L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks)) :
+    (ht : TRAt Y fl false vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks)) :
     DecompAt L a X G Y ρ m fl vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) n
       (ca ++ [.instr (.vaCopy pd ps)]) (MRPAt X G fl n none n₁) := by
   by_cases h0 : ca = []
@@ -1016,7 +1016,7 @@ theorem dec_assignAggOp {lv e cf fe rp rty c' l' ty kl ke n p n₁ ce q n₂ k s
     (hl : MLAt X G ρ m fl kl n [] p n₁) (he : MLAt X G ρ m fl ke n₁ ce q n₂)
     (hz : AggCopy X k sz) (db : DLAt L a X G Y ρ m fl vo ke n₁ ce q n₂)
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
-    (ht : TRAt Y fl vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])) :
+    (ht : TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])) :
     DecompAt L a X G Y ρ m fl vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]])
       n (ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites X.P.enums k sz))]) (MRPAt X G fl n none n₂) := by
   by_cases h0 : ce = []
@@ -1024,7 +1024,7 @@ theorem dec_assignAggOp {lv e cf fe rp rty c' l' ty kl ke n p n₁ ce q n₂ k s
   · have hK : IsCtx (fun x => C.RExpr.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
         [kl, .op (.conv .lvalue e cf fe rp) rty [x]]) := (isCtx_two_right _ _ kl).comp (isCtx_one _ _)
     have hgk : GR L a ke := gr_kid (gr_kid (k := .op (.conv .lvalue e cf fe rp) rty [ke]) hg (by simp)) (by simp)
-    have htk : TRAt Y fl vo ke := tr_kid (tr_kid (k := .op (.conv .lvalue e cf fe rp) rty [ke]) ht (by simp)) (by simp)
+    have htk : TRAt Y fl false vo ke := tr_kid (tr_kid (k := .op (.conv .lvalue e cf fe rp) rty [ke]) ht (by simp)) (by simp)
     exact DecompAt.lift hK (MLAt.bounds hl).1 (db h0 hgk htk) fun ρ' m' e' c h hag =>
       .assignAggOp hk (MLAt.done hl rfl hag) h hz
 
@@ -1032,12 +1032,12 @@ theorem dec_assignAggOp {lv e cf fe rp rty c' l' ty kl ke n p n₁ ce q n₂ k s
 (`Red.unfold` of the lvalue conversion) is in the domain and typed. -/
 theorem assignAgg_unfold {lv e cf fe rp rty c' l' ty kl}
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
-    (ht : TRAt Y fl vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])) :
+    (ht : TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])) :
     GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [.src e]]) ∧
-      TRAt Y fl vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [.src e]]) := by
+      TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [.src e]]) := by
   have hkid : C.kidsOf (.conv .lvalue e cf fe rp) = some [e] := rfl
   have hgr : GE L a (.mk (.conv .lvalue e cf fe rp) rty c' l') := gr_src (gr_kid hg (by simp))
-  have htr : SrcTAt Y fl vo (.mk (.conv .lvalue e cf fe rp) rty c' l') := tr_src (tr_kid ht (by simp))
+  have htr : SrcTAt Y fl false vo (.mk (.conv .lvalue e cf fe rp) rty c' l') := tr_src (tr_kid ht (by simp))
   have hg' : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
       [kl, .op (.conv .lvalue e cf fe rp) rty [.src e]]) := by
     cases hg with
@@ -1050,7 +1050,7 @@ theorem assignAgg_unfold {lv e cf fe rp rty c' l' ty kl}
       rcases hx with rfl | rfl
       · exact h3 _ (by simp)
       · exact red_GR hu (.src hgr)
-  have ht' : TRAt Y fl vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
+  have ht' : TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
       [kl, .op (.conv .lvalue e cf fe rp) rty [.src e]]) := by
     refine .op (tr_op ht).1 fun x hx => ?_
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
@@ -1065,9 +1065,9 @@ code; then C unfolds the right operand's lvalue conversion
 theorem dec_assignAgg {lv e cf fe rp rty c' l' ty kl n cl p n₁ ce q n₂ k sz} (hk : lv.ty.ty = .composite k)
     (hl : MLAt X G ρ m fl kl n cl p n₁) (he : LowLAt X fl e n₁ ce q n₂)
     (hz : AggCopy X k sz) (da : DLAt L a X G Y ρ m fl vo kl n cl p n₁)
-    (de : ce ≠ [] → GE L a e → SrcTAt Y fl vo e → DecompAt L a X G Y ρ m fl vo (.src e) n₁ ce (MLPAt X G fl n₁ q n₂))
+    (de : ce ≠ [] → GE L a e → SrcTAt Y fl false vo e → DecompAt L a X G Y ρ m fl vo (.src e) n₁ ce (MLPAt X G fl n₁ q n₂))
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
-    (ht : TRAt Y fl vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])) :
+    (ht : TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])) :
     DecompAt L a X G Y ρ m fl vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')])
       n (cl ++ ce ++ [.instr (.copy p q sz (Compile.aggPad X.T X.P.composites X.P.enums k sz))]) (MRPAt X G fl n none n₂) := by
   by_cases h0 : cl = []
@@ -1089,8 +1089,8 @@ theorem kidsOf_bitExpr {nm : String} {fe : Bool} {b : Builtin} {e : Ast.Expr} {w
   cases b <;> simp [BitOps.widthOf] at hw <;> simp [C.kidsOf, C.builtinKids, C.bitWidthOk] <;> omega
 
 theorem dec_unfold {vo : Bool} {nd ty c l es lo code P} (hk : C.kidsOf nd = some es) (hg : GE L a (.mk nd ty c l))
-    (ht : SrcTAt Y fl vo (.mk nd ty c l))
-    (d : GR L a (.op nd ty (es.map .src)) → TRAt Y fl vo (.op nd ty (es.map .src)) →
+    (ht : SrcTAt Y fl false vo (.mk nd ty c l))
+    (d : GR L a (.op nd ty (es.map .src)) → TRAt Y fl false vo (.op nd ty (es.map .src)) →
       DecompAt L a X G Y ρ m fl vo (.op nd ty (es.map .src)) lo code P) :
     DecompAt L a X G Y ρ m fl vo (.src (.mk nd ty c l)) lo code P := by
   refine DecompAt.pre (.single (RStep.red (C.Red.unfold hk))) (d (red_GR (m := m) (m' := m) (C.Red.unfold hk) (.src hg))
@@ -1140,7 +1140,7 @@ theorem argList_valTy {Y : Typed.Ctx} :
   | false, _ :: _, [], h | true, _ :: _, [], h => by simp [Typed.argList] at h
 
 /-- The arguments of a typed call are typed. -/
-theorem call_args_typed {Y : Typed.Ctx} {fn args fty gen ty c l} (h : SrcTAt Y fl vo (.mk (.call fn args fty gen) ty c l)) :
+theorem call_args_typed {Y : Typed.Ctx} {fn args fty gen ty c l} (h : SrcTAt Y fl false vo (.mk (.call fn args fty gen) ty c l)) :
     ∀ e ∈ args.toList, Typed.expr Y e fl false vo = true ∧ ((∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, e.ty.ty = .float k) := by
   rcases h with h | h | h | h
   · cases fl <;>
@@ -1194,7 +1194,7 @@ include hA hE
 -- takes several times the default heartbeats.
 set_option maxHeartbeats 1600000 in
 mutual
-theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code ≠ [] → GE L a e → SrcTAt Y fl vo e →
+theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code ≠ [] → GE L a e → SrcTAt Y fl false vo e →
     DecompAt L a X G Y ρ m fl vo (.src e) n code (MRPAt X G fl n r n')
   | _, _, _, _, _, _, .intConst _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .sizeofType _, hc, _, _ | _, _, _, _, _, _, .alignofType _, hc, _, _ => absurd rfl hc
@@ -1357,7 +1357,7 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
       (fun _ h1 hf => LowArgsAt.decomp hargs (pre := [.src fn]) h1
         (fun e he => gr_src (gr_kid gg (by simp_all))) (fun e he => tr_src (tr_kid tt (by simp_all))) hf) gg tt
 
-theorem LowLAt.decomp : ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code ≠ [] → GE L a e → SrcTAt Y fl vo e →
+theorem LowLAt.decomp : ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code ≠ [] → GE L a e → SrcTAt Y fl false vo e →
     DecompAt L a X G Y ρ m fl vo (.src e) n code (MLPAt X G fl n p n')
   | _, _, _, _, _, _, .local _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .global _, hc, _, _ => absurd rfl hc
@@ -1372,13 +1372,13 @@ theorem LowLAt.decomp : ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → co
       (fun _ _ _ _ h' _ => MLAt.member h' hmb)
       (fun h0 => by subst h0; exact DecompAt.ownL (.member (.src h) hmb) gg tt)
 
-theorem CalleeRAt.decomp : ∀ {fl e n code f n'}, CalleeRAt X fl e n code f n' → code ≠ [] → GE L a e → SrcTAt Y fl vo e →
+theorem CalleeRAt.decomp : ∀ {fl e n code f n'}, CalleeRAt X fl e n code f n' → code ≠ [] → GE L a e → SrcTAt Y fl false vo e →
     DecompAt L a X G Y ρ m fl vo (.src e) n code (MCPAt X G fl n f n')
   | _, _, _, _, _, _, .direct _ _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .indirect _ h, hc, hg, ht => (LowRAt.decomp h hc hg ht).map fun _ _ _ _ h _ => .indirect h
 
 theorem LowArgsAt.decomp : ∀ {fl es n code vs n'}, LowArgsAt X fl es n code vs n' → ∀ {nd ty pre}
-    {Q : Cfg.Temps → C.Mem → C.RExpr → List St → Prop}, code ≠ [] → (∀ e ∈ es, GE L a e) → (∀ e ∈ es, SrcTAt Y fl vo e) →
+    {Q : Cfg.Temps → C.Mem → C.RExpr → List St → Prop}, code ≠ [] → (∀ e ∈ es, GE L a e) → (∀ e ∈ es, SrcTAt Y fl false vo e) →
     (∀ ρ' m' ks' c, MArgsAt X G ρ' m' fl ks' n c vs n' → AgreeBelow n ρ ρ' → Q ρ' m' (.op nd ty (pre ++ ks')) c) →
     DecompAt L a X G Y ρ m fl vo (.op nd ty (pre ++ es.map .src)) n code Q
   | _, _, _, _, _, _, .nil, _, _, _, _, hc, _, _, _ => absurd rfl hc
@@ -1402,10 +1402,10 @@ end
 /-- A sequenced node (`.seqd`): the running operand's code, then the
 node's own. -/
 theorem dec_seqd {nd ty fp k lo n c own r n'} {P : Cfg.Temps → C.Mem → C.RExpr → List St → Prop} (hn : n ≤ lo)
-    (d : c ≠ [] → GR L a k → TRAt Y fl vo k → DecompAt L a X G Y ρ m fl vo k lo c P)
+    (d : c ≠ [] → GR L a k → TRAt Y fl false vo k → DecompAt L a X G Y ρ m fl vo k lo c P)
     (hf : ∀ ρ' m' e c', P ρ' m' e c' → MRAt X G ρ' m' fl (.seqd nd ty fp e) n (c' ++ own) r n')
     (hb : c = [] → OwnAt X G ρ m fl (.seqd nd ty fp k) n own r n') (hc : c ++ own ≠ [])
-    (hg : GR L a (.seqd nd ty fp k)) (ht : TRAt Y fl vo (.seqd nd ty fp k)) :
+    (hg : GR L a (.seqd nd ty fp k)) (ht : TRAt Y fl false vo (.seqd nd ty fp k)) :
     DecompAt L a X G Y ρ m fl vo (.seqd nd ty fp k) n (c ++ own) (MRPAt X G fl n r n') := by
   by_cases h0 : c = []
   · subst h0; simpa using DecompAt.own (hb rfl) hg ht
@@ -1415,7 +1415,7 @@ theorem dec_ptrAddTail {p i sz sub ty q f₁ j f₂ n n₀ vp code x n₃} (hv :
     (h₀ : n ≤ n₀) (hr : ReadsBelow n₀ vp) (hpt : PtrTail G ρ vp sz j sub code x) (hn : n₀ ≤ n₃)
     (hw : WritesIn n₀ n₃ code)
     (hrb : ReadsBelow n₃ x) (hg : GR L a (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]))
-    (ht : TRAt Y fl vo (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂])) :
+    (ht : TRAt Y fl false vo (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂])) :
     DecompAt L a X G Y ρ m fl vo (.op (.ptrAdd p i sz sub) ty [.val (.ptr q) f₁, .val (.int j) f₂]) n code
       (MRPAt X G fl n (some ⟨.ptr, x⟩) n₃) := by
   cases hpt with
@@ -1427,7 +1427,7 @@ variable (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums)
 include hA hE
 
 mutual
-theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' → code ≠ [] → GR L a k → TRAt Y fl vo k →
+theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' → code ≠ [] → GR L a k → TRAt Y fl false vo k →
     DecompAt L a X G Y ρ m fl vo k n code (MRPAt X G fl n r n')
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.decomp hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .val _ _ _, hc, _, _ => absurd rfl hc
@@ -1561,7 +1561,7 @@ theorem MRAt.decomp : ∀ {fl k n code r n'}, MRAt X G ρ m fl k n code r n' →
       (fun _ h1 hf => MArgsAt.decomp hargs (pre := [kf]) h1
         (fun k hk => gr_kid hg (by simp [hk])) (fun k hk => tr_kid ht (by simp [hk])) hf) hg ht
 
-theorem MLAt.decomp : ∀ {fl k n code p n'}, MLAt X G ρ m fl k n code p n' → code ≠ [] → GR L a k → TRAt Y fl vo k →
+theorem MLAt.decomp : ∀ {fl k n code p n'}, MLAt X G ρ m fl k n code p n' → code ≠ [] → GR L a k → TRAt Y fl false vo k →
     DecompAt L a X G Y ρ m fl vo k n code (MLPAt X G fl n p n')
   | _, _, _, _, _, _, .src h, hc, hg, ht => LowLAt.decomp hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .loc _ _ _, hc, _, _ => absurd rfl hc
@@ -1574,14 +1574,14 @@ theorem MLAt.decomp : ∀ {fl k n code p n'}, MLAt X G ρ m fl k n code p n' →
       (fun _ _ _ _ h' _ => MLAt.member h' hmb)
       (fun h0 => by subst h0; exact DecompAt.ownL (.member h hmb) hg ht)
 
-theorem MCalleeAt.decomp : ∀ {fl k n code f n'}, MCalleeAt X G ρ m fl k n code f n' → code ≠ [] → GR L a k → TRAt Y fl vo k →
+theorem MCalleeAt.decomp : ∀ {fl k n code f n'}, MCalleeAt X G ρ m fl k n code f n' → code ≠ [] → GR L a k → TRAt Y fl false vo k →
     DecompAt L a X G Y ρ m fl vo k n code (MCPAt X G fl n f n')
   | _, _, _, _, _, _, .src h, hc, hg, ht => CalleeRAt.decomp hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .val _ _ _, hc, _, _ => absurd rfl hc
   | _, _, _, _, _, _, .indirect h, hc, hg, ht => (MRAt.decomp h hc hg ht).map fun _ _ _ _ h _ => .indirect h
 
 theorem MArgsAt.decomp : ∀ {fl ks n code vs n'}, MArgsAt X G ρ m fl ks n code vs n' → ∀ {nd ty pre}
-    {Q : Cfg.Temps → C.Mem → C.RExpr → List St → Prop}, code ≠ [] → (∀ k ∈ ks, GR L a k) → (∀ k ∈ ks, TRAt Y fl vo k) →
+    {Q : Cfg.Temps → C.Mem → C.RExpr → List St → Prop}, code ≠ [] → (∀ k ∈ ks, GR L a k) → (∀ k ∈ ks, TRAt Y fl false vo k) →
     (∀ ρ' m' ks' c, MArgsAt X G ρ' m' fl ks' n c vs n' → AgreeBelow n ρ ρ' → Q ρ' m' (.op nd ty (pre ++ ks')) c) →
     DecompAt L a X G Y ρ m fl vo (.op nd ty (pre ++ ks)) n code Q
   | _, _, _, _, _, _, .nil, _, _, _, _, hc, _, _, _ => absurd rfl hc
