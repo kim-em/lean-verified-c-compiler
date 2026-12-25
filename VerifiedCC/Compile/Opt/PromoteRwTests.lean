@@ -27,6 +27,11 @@ when it reports a change, is the rewrite in SSA form, `promoteBody`):
   (`Ssa.check`);
 * positions (`posOk`): the rewrite's table in step with its code, and
   the reported body's aligned.
+* slots: a write's added `set` names its value's slots (a pointer
+  candidate written the address of slot 1), a replaced load's none; and
+  on a unit of a changed and an unchanged function, the x86-64 checks
+  (`ShapeExtra.check`, `progExtra`) before and after the pass
+  (`Proof/Opt/PromoteX64.lean` proves them kept).
 
 By hand: a write sets the candidate's temporary to its value converted
 to the candidate's type (`roundExpr`), so an integer temporary holding a
@@ -190,5 +195,36 @@ def cS : Cand := { slot := 0, idx := 0, ty := i8, decl := ucD }
 def DS : Claims := cl [⟨i8, x8s⟩]
 #guard rwIs (rwInstP (candTab [cS]) DS 9 stU (.op (.store (.slot 0) (.temp x8s) 1))) false i8 .b8 true ρS
   (some (.int (-128))) true
+
+/-! ### Slots, and the x86-64 checks on a unit -/
+
+/-- A pointer candidate: a write of `.slot 1`'s address to it keeps the
+write (slots 0 and 1) and adds a `set` naming slot 1 alone; a replaced
+pointer load's `set` names no slot. -/
+def cP : Cand := { slot := 0, idx := 0, ty := .ptr, decl := ucD }
+def xP : Temp .ptr := ⟨5⟩
+def slotsOf (is : List Inst) : List (List SlotId) := is.map Backend.X64.Select.instSlots
+#guard slotsOf (rwInstP (candTab [cP]) {} 9 stU (.op (.store (.slot 0) (.slot 1) 8))) == [[0, 1], [1]]
+#guard slotsOf (rwInstP (candTab [cP]) {} 9 stU (.op (.init (.slot 0) (.slot 1) 8))) == [[0, 1], [1]]
+#guard slotsOf (rwInstP (candTab [cP]) {} 9 ⟨1, 1, 1⟩ (.op (.load xP (.slot 0) 8 .plain))) == [[]]
+
+/-- A unit of a function the pass changes (`inc`) and one it leaves
+(`fromCall`, whose call stays): for each function, whether the pass
+reports a change, and whether the output differs from the input
+exactly then (compared by `reprStr`; `Func` has no `BEq`), and the x86-64 checks
+(`ShapeExtra.check`, `progExtra`) on the input and on the output. -/
+def incCall := "int g(void); int inc(void) { int x = 1; x += 2; return x; } " ++
+  "int fromCall(void) { int x = g(); return x + x; }"
+def unitSumm (src : String) : Option (List (String × Bool × Bool) × Bool) :=
+  match middleOf src with
+  | .ok g =>
+    let g' := promote.unit g
+    let same (f f' : Func) : Bool := reprStr f == reprStr f'
+    let ch (f : Func) : Bool := match promote.run (promote.prep g) f with | .changed .. => true | _ => false
+    some ((g.funcs.zip g'.funcs).map (fun (f, f') => (f.name.name, ch f, ch f != same f f')),
+      Backend.X64.Select.ShapeExtra.check g && progExtra g &&
+        Backend.X64.Select.ShapeExtra.check g' && progExtra g')
+  | .error _ => none
+#guard unitSumm incCall == some ([("inc", true, true), ("fromCall", false, true)], true)
 
 end VerifiedCC.Compile.Opt.PromoteRwTests

@@ -236,4 +236,18 @@ def twoLife : Func :=
 (`_Alignas`): the load stays. -/
 #guard summ readFirstAl "readFirstAl" == some ([1], 0, true)
 
+/- A successor no block has (label 99, past `Cfg.Ok`'s premise): both
+solvers keep the state its edge gives it, the slot's instance live and
+not yet set after `alloc` (the checker's `flowIns`; the selection's
+`flowSolveC`, read through `Sel.st`), rather than their defaults (`top`;
+`zero`). -/
+def danglingF : Func :=
+  fn [decl (qt intTy)] [(0, ({ params := [], body := [.alloc [0]], term := .jump ⟨99, []⟩ } : Block))]
+#guard flowIns danglingF 0 99 == ⟨true, false⟩
+def danglingC : Cand := { slot := 0, idx := 0, ty := .cint, decl := decl (qt intTy) }
+#guard
+  let ins := flowSolveC danglingF (candTab [danglingC]) (∅ : Claims) ⟨1, 1, 1⟩ ∅
+  let σ : Sel := { cands := [danglingC], claims := ∅, ins := ins }
+  σ.st 99 == ⟨1, 0, 0⟩ && σ.st 0 == .zero
+
 end VerifiedCC.Compile.Opt.PromoteSelTests

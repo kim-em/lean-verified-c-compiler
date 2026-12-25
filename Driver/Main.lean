@@ -1276,7 +1276,7 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
         for u in us do
           if frozenNote u.record then continue
           match UnitRecord.decode u.record with
-          | .ok d => expects := expects.insert u.record (DebugRead.expectOf d u.obj.asm.files)
+          | .ok d => expects := expects.insert u.record (DebugRead.expectOf d u.obj.toObject)
           | .error e => die s!"lean-cc: {out}: the unit {u.path}'s record cannot be read for the debug-section check: {e}"
         for (n, rs) in ownerRecs do
           let es := rs.filterMap (expects.get? ·)

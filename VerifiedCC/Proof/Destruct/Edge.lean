@@ -71,10 +71,11 @@ theorem aexec_agree {R : Nat → Bool} {a' a : Act} (hs : Same a' a) (m : FMem)
   have := aexec_rename (σ := id) P FL R hs m i (fun v hv => hu v hv)
   rwa [rename_id_instr] at this
 
-theorem atomHit_agree {a' a : Act} (hs : Same a' a) (stk' stk : List Frame)
+theorem atomHit_agree {a' a : Act} (hs : Same a' a) {stk' stk : List Frame}
+    (hv : volByte FL a' stk' = volByte FL a stk)
     {i : Mx.Instr} (hu : ∀ v ∈ i.uses, a'.regs v = a.regs v) :
     atomHit FL a' stk' i = atomHit FL a stk i := by
-  have := atomHit_rename (σ := id) FL hs stk' stk i (fun v hv => hu v hv)
+  have := atomHit_rename (σ := id) FL hs hv i (fun v hv => hu v hv)
   rwa [rename_id_instr] at this
 
 /-! ### Edges -/

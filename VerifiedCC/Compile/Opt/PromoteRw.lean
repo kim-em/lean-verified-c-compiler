@@ -62,7 +62,7 @@ SSA form, has fewer ordinary loads (`Instr.load`; `loadCount`) than the
 input, which it has
 exactly when a load was replaced (construction keeps the instructions'
 kinds); SSA construction runs only when the rewrite itself has fewer.
-No schedule runs it yet (M3-c-3 enables it).
+The schedule runs it first, at every level but `-O0` (`Compile/Opt/Schedule.lean`, M3-c-3b).
 -/
 
 namespace VerifiedCC.Compile.Opt
@@ -175,7 +175,7 @@ selection and put back in SSA form of its non-floating temporaries
 (`Cfg.SsaIntF`), counted as changed when that removed an ordinary load
 (`loadCount`; SSA construction runs only when the rewrite removed one).
 It needs that SSA form of its input (the claims'
-definitions dominate their reads). No schedule runs it yet. -/
+definitions dominate their reads). The schedule runs it first. -/
 def promote : Pass where
   name := "promote"
   prep g := { unit := g }

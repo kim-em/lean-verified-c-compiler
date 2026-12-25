@@ -1311,7 +1311,7 @@ def runWithScripts (registry : List (String × CompiledUnit)) (injected : List (
           units := units.push (CUnit.unitOfObj d.path ob); replays := replays.push (.record r ob)
           srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push ((CUnit.replayDriverOptions d).cProfile, d.path)
           recs := recs.push (discardedLine path d, n)
-          dbg := dbg.push (some (DebugRead.expectOf d ob.asm.files, n))
+          dbg := dbg.push (some (DebugRead.expectOf d ob.toObject, n))
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
       -- The replays' scripts removed after the loop (its stale-unit
       -- refusals aside), before the checks that follow it; a failure is

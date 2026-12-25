@@ -259,22 +259,36 @@ def flowRound (f : Func) (s : SlotId) (ins : Std.HashMap Label PState) : Std.Has
     (succLabels lb.2.term).foldl (fun acc l' => acc.insert l' ((acc.getD l' .top).meet o)) acc)
     (({} : Std.HashMap Label PState).insert f.entry .entry)
 
-/-- The analysis, iterated from `top` until the blocks' states are
-stable or the fuel runs out. The transfer is monotone (a lower start
-state gives a lower final one, a failure `bot`), so from `top` the
-states only fall, each at most twice, and `2 * |blocks| + 2` rounds
-suffice; `flowOk` checks the result whatever it is, so none of this
-needs a proof. -/
-def flowSolve (f : Func) (s : SlotId) : Nat → Std.HashMap Label PState → Std.HashMap Label PState
-  | 0, ins => ins
-  | n + 1, ins =>
-    let ins' := flowRound f s ins
-    if f.blocks.all (fun lb => ins'.getD lb.1 .top == ins.getD lb.1 .top) && ins'.getD f.entry .top == ins.getD f.entry .top
-    then ins' else flowSolve f s n ins'
+/-- The labels the analysis solves for: the entry, every block's, and
+every successor's (a successor no block has keeps the state its edges
+give it, as a round records it). -/
+def flowLabelsP (f : Func) : List Label :=
+  f.entry :: f.blocks.map (·.1) ++ f.blocks.flatMap fun lb => succLabels lb.2.term
+
+/-- The measure the analysis descends: its labels' states' set bits. -/
+def flowMeasureP (f : Func) (ins : Std.HashMap Label PState) : Nat :=
+  ((flowLabelsP f).map fun l => let st := ins.getD l .top; st.live.toNat + st.set.toNat).sum
+
+/-- One round, met with the states before it, at the analysis's labels:
+the states only fall. -/
+def flowStep (f : Func) (s : SlotId) (ins : Std.HashMap Label PState) : Std.HashMap Label PState :=
+  let r := flowRound f s ins
+  (flowLabelsP f).foldl (fun m l => m.insert l ((ins.getD l .top).meet (r.getD l .top))) {}
+
+/-- The analysis, iterated from `top` until the measure stops falling
+(well-founded recursion on `flowMeasureP`, PLAN.md, *No fuel and no
+iteration caps*). Each state is at most the one before it, so when the
+measure does not fall every state is unchanged, and says at most what
+one more round gives it; `flowOk` checks the result whatever it is, so
+none of this needs a proof. -/
+def flowSolve (f : Func) (s : SlotId) (ins : Std.HashMap Label PState) : Std.HashMap Label PState :=
+  let ins' := flowStep f s ins
+  if flowMeasureP f ins' < flowMeasureP f ins then flowSolve f s ins' else ins'
+termination_by flowMeasureP f ins
 
 /-- The analysis's start states, solved once. -/
 def flowIns (f : Func) (s : SlotId) : Label → PState :=
-  let m := flowSolve f s (2 * f.blocks.length + 2) {}
+  let m := flowSolve f s {}
   fun l => m.getD l .top
 
 /-! ### The declared type -/
