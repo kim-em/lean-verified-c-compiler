@@ -23,6 +23,8 @@ import TrackerTheorems.VCG.Examples.CallProgram
 import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.NautyBody
+import TrackerTheorems.VCG.Examples.Permset
+import TrackerTheorems.VCG.Examples.PermsetModel
 import TrackerTheorems.VCG.Examples.PtrEq
 import TrackerTheorems.VCG.Examples.PtrCompound
 import TrackerTheorems.VCG.Examples.ReachGcd
@@ -30,8 +32,11 @@ import TrackerTheorems.VCG.Examples.ReachMember
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Examples.Wrap
 import TrackerTheorems.VCG.FirstBit
+import TrackerTheorems.VCG.FirstBitFacts
 import TrackerTheorems.VCG.Frame
 import TrackerTheorems.VCG.FrameObs
+import TrackerTheorems.VCG.PermsetFacts
+import TrackerTheorems.VCG.PermsetRules
 import TrackerTheorems.VCG.PtrEq
 import TrackerTheorems.VCG.IncCmpV
 import TrackerTheorems.VCG.IncIdx
