@@ -463,6 +463,7 @@ import VerifiedCC.Proof.Lower.ResDest
 import VerifiedCC.Proof.Lower.Statement
 import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.AtomPins
+import VerifiedCC.Proof.Lower.BfNbAttr
 import VerifiedCC.Proof.Lower.BfPins
 import VerifiedCC.Proof.Lower.BfReadBack
 import VerifiedCC.Proof.Lower.BfSim

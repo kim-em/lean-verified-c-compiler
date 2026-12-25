@@ -41,8 +41,8 @@ def VlaNode : ExprNode → Prop
 
 /-- **At `vla := false`, a typed expression is no variably modified
 node.** -/
-theorem typed_not_vlaNode {Y : Typed.Ctx} {fl vo am : Bool} {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos}
-    (h : Typed.expr Y (.mk n ty c l) fl false vo am = true) (hv : VlaNode n) : False := by
+theorem typed_not_vlaNode {Y : Typed.Ctx} {fl vo am bf : Bool} {n : ExprNode} {ty : QualType} {c : ValueCat} {l : SrcPos}
+    (h : Typed.expr Y (.mk n ty c l) fl false vo am bf = true) (hv : VlaNode n) : False := by
   cases n <;> simp only [VlaNode] at hv <;> cases fl <;>
     simp [Typed.expr, Typed.fltNode, Typed.node'] at h
 

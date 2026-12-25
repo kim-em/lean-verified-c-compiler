@@ -1340,7 +1340,7 @@ theorem LowRAt.decomp : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → co
       (fun h1 h2 h3 => LowRAt.decomp hr h1 (gr_src h2) (tr_src h3)) gg tt
   | _, _, _, _, _, _, .fincDec hl h₁ h₂ hal hk, _, hg, ht => dec_unfold rfl hg ht fun gg tt =>
     dec_fincDec (.src hl) h₁ h₂ hal hk (fun h1 h2 h3 => LowLAt.decomp hl h1 (gr_src h2) (tr_src h3)) gg tt
-  -- bf: generalised by BF-4b
+  -- bf: generalised by BF-4b-ii
   | _, _, _, _, _, _, .bfload .., _, _, ht | _, _, _, _, _, _, .bfassign .., _, _, ht
   | _, _, _, _, _, _, .bfcompound .., _, _, ht | _, _, _, _, _, _, .bfincDec .., _, _, ht => by
     exfalso

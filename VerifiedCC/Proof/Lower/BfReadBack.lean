@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.BfSim
 /-!
 # A bit-field read back after a store
 
-docs/design/BITFIELDS.md, PR BF-4b: the lowering follows each store to
+docs/design/BITFIELDS.md, PR BF-4b-i: the lowering follows each store to
 a bit-field with a `bfload` of the field (`Lower.bfStoreI`), whose value
 is the expression's. That value is C's: the field's bits, read from the
 bytes a store of `x` merged (`C.bfMerge`), are `bfWrap bf x`, whatever
