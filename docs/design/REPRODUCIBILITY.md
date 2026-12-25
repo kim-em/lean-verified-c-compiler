@@ -5,6 +5,7 @@ that docs/design/HARDENING.md asks for before R1's first PR ("R1.
 Reproducibility tests"). It was written against main `6708021bd`
 (25 Dec 2026). It fixes the three points HARDENING.md left open: the
 exact fixtures, the time-input controls and the stale-record controls.
+The coordinator ruled its open points RO1 to RO4 on 25 Dec (section 8).
 The mapped-path PRs (R2a onwards) get their own design note, after
 Kim's ruling on Q6.
 
@@ -44,8 +45,13 @@ section 3, in section 5's fixed environment, it shows four things.
   with the same relative commands, gives output whose comparison with
   the first root's matches a checked-in list of expectations, output by
   output.
-  - Each output is listed as `same` or `differs`. Every difference
-    listed today is expected to remain until R2b.
+  - Each output is listed as `same` or `differs`. Whether the listed
+    differences are to go is Kim's open question on reproducibility
+    across build directories (ledger 226, block 4; HARDENING.md Q6).
+    If the ruling asks for identity across roots, R2a to R3 remove
+    them, and each such PR updates the list. If it does not, they stay,
+    and the list records them as the documented behaviour. R1 is the
+    same under both outcomes.
   - The check fails in both directions. An output listed `same` must
     be identical, and one listed `differs` must differ.
   - For assembly, the stated cause is also checked: replacing the
@@ -112,6 +118,15 @@ names. That is why section 4's concurrent run reuses the serial run's
 names, in the same directory, after the serial run's outputs have been
 moved aside.
 
+Whether the input names belong in the output is not settled here. Like
+the recorded absolute paths below, it is part of Kim's open question
+on reproducibility across build directories (ledger 226, block 4). If
+the ruling asks for identity across roots, a later PR maps or drops
+these names. If it does not, they are part of the paths that PLAN.md
+counts among the identical inputs. Either way, R1 keeps them fixed
+within a root and lists their difference across roots in
+`roots.expect`.
+
 **Working directory.**
 - With an absolute source and no relative operand, `-c` gave identical
   objects from two directories. The unit record keeps the sentinel `/`
@@ -119,6 +134,10 @@ moved aside.
 - The same compile with `-I.` gave different objects, because the
   record then keeps the actual directory.
 - With `-g`, the objects differed in the compilation directory.
+
+Whether these recorded directories should differ is ledger 226,
+block 4, as above. R1 describes today's behaviour, and does not assume
+either outcome.
 
 **Roots.** Copies of one source in two directories gave different
 assembly. The unit tag is the stem plus a hash of the canonical path
@@ -261,12 +280,14 @@ Every run uses section 5's environment and order.
 - **U: outside the domain.** After S1, link `app.uuid1` and `app.uuid2`
   with `-Wl,--build-id=uuid`. Each link must succeed. The report says
   "outside the deterministic link domain (--build-id=uuid), not
-  compared", whatever the bytes are.
+  compared", whatever the bytes are. In the same way, `ar rc` (no `D`)
+  writes `libb.rc1.a` and `libb.rc2.a`, and the report says "outside:
+  ar without D writes the time and owner into member headers, not
+  compared" (RO1).
 
 **The report.** Each comparison gives one line. In run R these are:
 - `PASS … identical, as listed` for an output listed `same`;
-- `PASS … differs as listed until R2b (CAUSE)` for one listed
-  `differs`;
+- `PASS … differs as listed (CAUSE)` for one listed `differs`;
 - `FAIL … now identical: roots.expect lists a difference` for an
   unexpected equality;
 - `FAIL … differs: roots.expect lists it as the same` for an
@@ -275,7 +296,8 @@ Every run uses section 5's environment and order.
 **Changing `roots.expect`.** A PR that removes a listed difference
 fails R until it edits the file. Such an edit is allowed only when the
 PR says which of its changes removed the difference and why that is
-intended, as R2b will. A regression that removes a difference, for
+intended, as the mapped-path PRs would if ledger 226 asks for
+identity across roots. A regression that removes a difference, for
 example by dropping a recorded field, is fixed instead, and the file
 stays as it is.
 
@@ -405,7 +427,7 @@ and refuses the link if the assembly differs. `times`' link replays
   wrapper, as the `debug` area calls `tests/debug/run.sh`.
 - **The area list.** `area_list` gains "repro: identical inputs give
   identical bytes (tests/repro): repetition, concurrency, working
-  directories, roots against the expectations until R2b, and the
+  directories, roots against the expectations, and the
   controls of the time inputs".
 - **`tests/area-lines.json`** is regenerated for the new block and
   the moved lines.
@@ -437,25 +459,23 @@ changes. If the fixtures expose a reproducibility bug, the fix is a
 separate PR. R1 lists the bug as an expected failure only with the
 coordinator's ruling.
 
-## 8. Open points (for the coordinator)
+## 8. Rulings (the coordinator, 25 Dec 2026)
 
-- **RO1: archives.** (a) Use `ar rcD`, and record in docs/DRIVER.md
-  that deterministic archives need the `D` modifier unless the host's
-  ar uses it by default; (b) also build with plain `ar rc`, and report
-  it as outside, like `uuid`. Recommendation: (a), plus (b)'s report
-  line. The host's default differs from the default of many
-  distributions, and a user would hit it.
+- **RO1: archives.** (a) The fixtures use `ar rcD`. The R1 PR records
+  in docs/DRIVER.md that deterministic archives need the `D` modifier
+  unless the host's ar uses it by default. Plain `ar rc` also gets
+  (b)'s report line, as outside, and is not compared (run U).
 - **RO2: how exact the roots check is.** (a) Exact in both
-  directions, as in section 4; (b) unlisted differences only.
-  Recommendation: (a), so that R2b's progress is recorded as it lands.
+  directions (section 4).
 - **RO3: the environment.** (a) Section 5's explicit list, with every
-  other variable that lean-cc reads unset; (b) `env -i` with a minimal
-  `PATH`. Recommendation: (a). (b) would also drop the variables that
-  the gate's fixed environment sets for the toolchain's location.
-- **RO4: the shared library.** (a) Limit `lib.c` to what works without
-  the GOT and without hidden definitions (section 2), and add exported
-  data when #859 lands and a hidden definition when #245 does; (b)
-  leave shared libraries out until then. Recommendation: (a).
+  other variable that lean-cc reads unset.
+- **RO4: the shared library.** (a) `lib.c` is limited to what works
+  without the GOT and without hidden definitions (section 2).
+  *Note, 25 Dec 2026:* when #859 lands, `lib.c` gains an exported
+  object that it refers to, and when #245 lands, a hidden definition.
+  The PR that lands each one extends the fixture.
+- **Paths and file names across roots.** Not ruled here: ledger 226,
+  block 4, is Kim's. Sections 1, 2 and 4 state both outcomes.
 
 ## 9. Found while writing this note
 
