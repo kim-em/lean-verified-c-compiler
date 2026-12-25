@@ -37,8 +37,8 @@ theorem exprStep_stutter {i S K a' stk' m' e c k a stk m l t'}
   | expr hA hX hV hcur hi hstk hdc hrn =>
     refine .inr ⟨meas S' K', _, .inr ⟨.refl _, by omega⟩, .inl ?_⟩
     exact .expr hA hX hV (by rw [hcfg]; exact hcur) (Nat.le_refl _) hstk hdc hrn
-  | memExpr hA hX hV hm hc hk hcode hme _ hstk hdc =>
+  | memExpr hA htm hX hV hm hc hk hcode hme _ hstk hdc =>
     refine .inr ⟨meas S' K', _, .inr ⟨.refl _, by omega⟩, .inl ?_⟩
-    exact .memExpr hA hX hV hm hc hk (by rw [hcfg]; exact hcode) hme (Nat.le_refl _) hstk hdc
+    exact .memExpr hA htm hX hV hm hc hk (by rw [hcfg]; exact hcode) hme (Nat.le_refl _) hstk hdc
 
 end VerifiedCC.Proof.Lower

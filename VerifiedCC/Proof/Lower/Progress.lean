@@ -381,7 +381,7 @@ theorem ms_progress {vo : Bool} (hR : RetsOKAt fl ps)
     · exact .inr (.inr (.inr (lc_stmt_step h.codeOK)))
     · exact .inr (.inr (.inr (h _ _ _ _ _ rfl rfl)))
   | expr hA hX _ hc => exact .inr (.inr (.inr (lc_stmt_step (hcode hA hX hc))))
-  | memExpr _ _ _ hm hc => exact (hinv.not_memMR hm hc).elim
+  | memExpr _ _ _ _ hm hc => exact (hinv.not_memMR hm hc).elim
   | ret hA hk hrv hs hdc hm hrn =>
     exact (retAny_progress (i := i) hR (.ret hA hk hrv hs hdc hm hrn) hinv).imp_right (Or.imp_right .inr)
   | retMem hp hA hn hal hps hst hs _ hw =>

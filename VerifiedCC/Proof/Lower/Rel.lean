@@ -507,15 +507,18 @@ object at `p` gives `mS`; `Lc` is past its `copy` into the object
   /-- **A call returned in memory at statement position** (`MemMRAt`;
 Quake Q5 PR C2-low-1b-iii): C evaluates the full expression of
 `f(args);` (`LowSAt.callMem`), its value discarded, under the call's
-temporaries once it has started (`.tmps`); `Lc` runs the rest of the
-call's code (`code`), then `endFull` and the lowered continuation. -/
-  | memExpr {i e c k a stk m S K a' stk' m' P X n code n' L B} : ActRAt fl ps us P a a' →
-      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
+temporaries `bs` once it has started (`.tmps`, also in the activation's
+base, `Cont.addBases`), which `Lc` lists in its activation
+(`Lc.Act.tmps`); `Lc` runs the rest of the call's code (`code`), then
+`endFull` and the lowered continuation. The activations are related
+without those (`ActRAt` asks none). -/
+  | memExpr {i e c k bs a stk m S K a' stk' m' P X n code n' L B} : ActRAt fl ps us P a { a' with tmps := [] } →
+      a'.tmps = bs → X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
       MemMRAt X.E (a'.ctx us) a'.temps m fl e n code n' →
-      ((c = .discard ∧ ∀ v fp, e ≠ .val v fp) ∨ ∃ bs, c = .tmps bs .discard) →
+      ((c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard)) →
       LowKAt fl X k L B → cfg S K = (code ++ .endFull :: L, B) → MemEq m m' → meas S K ≤ i →
       StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
-      MSAt fl i (.stmt S K a' stk' m') (.expr e c k a stk m)
+      MSAt fl i (.stmt S K a' stk' m') (.expr e c (k.addBases bs) a stk m)
   | halted {i} : MSAt fl i .halted .halted
   | trapped {i} : MSAt fl i .trapped .trapped
   /-- A refusal of the target matches every C state: the target has
@@ -715,10 +718,10 @@ theorem srcT_call_notComp {Y : Typed.Ctx} {fl vo : Bool} {fn args fty gen ty c l
 /-- **No state of the typing invariant at `mem := false` is of
 `MemMRAt`** under the continuation `MSAt.memExpr` asks. -/
 theorem memMR_not_tinvAt {ps : List Program} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ : C.Mem} {fl fl' vo : Bool}
-    {e n code n' c k a stk m} (hm : MemMRAt X G ρ m₀ fl e n code n')
-    (hc : (c = .discard ∧ ∀ v fp, e ≠ .val v fp) ∨ ∃ bs, c = .tmps bs .discard)
+    {e n code n' c k a stk m} {bs : List C.BlockId} (hm : MemMRAt X G ρ m₀ fl e n code n')
+    (hc : (c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
     (ht : TInvAt ps fl' vo (.expr e c k a stk m)) : False := by
-  rcases hc with ⟨rfl, hv⟩ | ⟨bs, rfl⟩
+  rcases hc with ⟨rfl, -, hv⟩ | ⟨-, rfl⟩
   · cases hm with
     | src _ hr =>
       obtain ⟨c₀, hc₀⟩ := C.comp_of_retInMem hr
@@ -737,9 +740,9 @@ theorem memMR_not_tinvAt {ps : List Program} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.
 
 /-- `MSAt.memExpr`'s states are of no `InvAt`. -/
 theorem InvAt.not_memMR {ps : List Program} [Profiles ps] {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ : C.Mem}
-    {fl fl' vo : Bool} {e n code n' c k a stk m} (hinv : InvAt fl' vo ps (.expr e c k a stk m))
+    {fl fl' vo : Bool} {e n code n' c k a stk m} {bs : List C.BlockId} (hinv : InvAt fl' vo ps (.expr e c k a stk m))
     (hm : MemMRAt X G ρ m₀ fl e n code n')
-    (hc : (c = .discard ∧ ∀ v fp, e ≠ .val v fp) ∨ ∃ bs, c = .tmps bs .discard) : False :=
+    (hc : (c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard)) : False :=
   memMR_not_tinvAt hm hc hinv.typed
 
 end

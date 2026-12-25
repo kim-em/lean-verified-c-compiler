@@ -79,7 +79,7 @@ theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt
     ReachAt fl (exprMatchAt fl us) ps us E i (s₁, log) l t' := by
   cases hms with
   | stmt hA hX hV hs hi hstk hd => exact stmtAt_reach hS (.stmt hA hX hV hs hi hstk hd) hinv hlr h
-  | memExpr _ _ _ hm hc => exact (hinv.not_memMR hm hc).elim
+  | memExpr _ _ _ _ hm hc => exact (hinv.not_memMR hm hc).elim
   | @expr e c k a stk m S K a' stk' m' P X hA hX hV hc hi hstk hd hrn =>
     have hms := MSAt.expr (EM := exprMatchAt fl us) (ps := ps) (us := us) hA hX hV hc hi hstk hd hrn
     rcases notCall_or (S := S) with hn | ⟨dst, f, sig, args, rfl⟩
