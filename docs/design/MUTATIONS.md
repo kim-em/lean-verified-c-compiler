@@ -9339,10 +9339,11 @@ tests/lean/IntakeTests.lean. Registered and run on the PR.
 The line rows of a compiled unit (`VerifiedCCSpec/Target/X64/LineRows.lean`)
 and the driver's check that the debug sections carry them
 (`Driver/DebugRead.lean`, docs/TRUST.md, *The line rows read back*).
-Five mutations change the model rows or the lookup. Nineteen change
-the decoder or the verdict: an opcode's arithmetic, the file path join,
-a refusal of what the producer never writes, a relocation check, or one
-of the comparisons and ownership rules.
+Five mutations change the model rows or the lookup. Thirty change the
+decoder or the verdict: an opcode's arithmetic, the file entries and
+directory 0 GNU `as` writes, a refusal of what the producer never
+writes, a relocation check, or one of the comparisons and ownership
+rules.
 Each is killed by its named test in VerifiedCC/Target/LineRowsTests.lean
 or tests/lean/DriverTests.lean. Registered and run on the PR.
 
@@ -9355,7 +9356,10 @@ or tests/lean/DriverTests.lean. Registered and run on the PR.
 | `lr-pos-index` | Target/X64/LineRows | Row.pos: file numbers from 0, not 1 | LineRowsTests `pos_named` | not measured |
 | `dr-special-base` | Driver/DebugRead | lineProg: a special opcode's line step without the line base | DriverTests `lineprog_versions` | not measured |
 | `dr-const-add-pc` | Driver/DebugRead | lineProg: DW_LNS_const_add_pc advances by the adjusted opcode 255, not its address step | DriverTests `lineprog_versions` | not measured |
-| `dr-join` | Driver/DebugRead | underDir: a relative name's directory dropped | DriverTests `lineprog_versions` | not measured |
+| `dr-split-dirbase` | Driver/DebugRead | asFileEnt: a directory part matched against the compilation directory as recorded, its trailing / kept | DriverTests `as_file_ent` | not measured |
+| `dr-split-empty` | Driver/DebugRead | asFileEnt: a name whose directory part is empty (/a.c) split all the same | DriverTests `as_file_ent` | not measured |
+| `dr-split-v4` | Driver/DebugRead | asFileEnt: the compilation directory's names in directory 0 under DWARF 4 too | DriverTests `as_file_ent` | not measured |
+| `dr-dir0-raw` | Driver/DebugRead | asDir0: the compilation directory as recorded, its trailing / kept | DriverTests `linerows_paths` | not measured |
 | `dr-negate-stmt` | Driver/DebugRead | lineProg: DW_LNS_negate_stmt read (ignored) instead of refused | DriverTests `lineprog_refusals` | not measured |
 | `dr-stdlens` | Driver/DebugRead | lineProg: nonstandard standard_opcode_lengths accepted | DriverTests `lineprog_refusals` | not measured |
 | `dr-unrelocated` | Driver/DebugRead | lineProg: an unrelocated DW_LNE_set_address accepted in a relocatable object | DriverTests `lineprog_relocs` | not measured |
@@ -9368,6 +9372,12 @@ or tests/lean/DriverTests.lean. Registered and run on the PR.
 | `dr-pin-base` | Driver/DebugRead | lineProg: any line base and line range accepted | DriverTests `lineprog_refusals` | not measured |
 | `dr-file-time` | Driver/DebugRead | lineProg: a DWARF 2 to 4 file entry's time and size not checked | DriverTests `lineprog_refusals` | not measured |
 | `dr-reloc-unused` | Driver/DebugRead | lineProg: a relocation of a field the reader does not relocate accepted | DriverTests `lineprog_relocs` | not measured |
+| `dr-reloc-span` | Driver/DebugRead | lineProg: only relocations starting in the unit accounted (a write from before it reaching in accepted) | DriverTests `lineprog_relocs_span` | not measured |
+| `dr-scan-strict` | Driver/DebugRead | scanAddr: the strict relocation rules in the scan (another producer's function-symbol relocation refused) | DriverTests `linerows_ownership` | not measured |
+| `dr-scan-zero` | Driver/DebugRead | scanAddr: an explicit address 0 in an image is code (GNU ld's discarded sequences taken for ours) | DriverTests `linerows_ownership` | not measured |
+| `dr-two-text` | Driver/DebugRead | verdict: a relocatable object with two sections named .text accepted | DriverTests `linerows_ownership` | not measured |
+| `dr-hdr-bound` | Driver/DebugRead | lineHdr: the header's fields read past its header_length | DriverTests `lineprog_header` | not measured |
+| `dr-empty-forms` | Driver/DebugRead | lineProg: the file format's index form unchecked when the file table is empty | DriverTests `lineprog_header` | not measured |
 | `dr-second-claim` | Driver/DebugRead | verdict: a second line table for code already covered accepted | DriverTests `linerows_copies` | not measured |
 | `dr-scan-start` | Driver/DebugRead | lineRanges: the address register's initial 0 unknown in a linked file | DriverTests `linerows_copies` | not measured |
 | `dr-placements-distinct` | Driver/DebugRead | verdict: two placements of lean-cc code at one address accepted | DriverTests `linerows_copies` | not measured |

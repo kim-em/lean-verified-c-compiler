@@ -6863,6 +6863,16 @@ private def prog3 (body : List UInt8) : ByteArray :=
   unitOf 3 [] ([1, 1, 0xfb, 14, 13] ++ stdLens ++ [0] ++ cstr "a.c" ++ [0, 0, 0] ++ [0]) body
 private def prog2 (body : List UInt8) : ByteArray :=
   unitOf 2 [] ([1, 1, 0xfb, 14, 10] ++ stdLens.take 9 ++ [0] ++ cstr "a.c" ++ [0, 0, 0] ++ [0]) body
+-- A DWARF 5 program with the directories `dirs` (directory 0 first) and
+-- the files `files` (name, directory index in the form `dif`), and a
+-- DWARF 4 one with `dirs` (from directory 1) and `files` (from file 1).
+private def idxIn (dif : UInt8) (i : Nat) : List UInt8 := if dif == 0x05 then le i 2 else [i.toUInt8]
+private def progV5 (dirs : List String) (files : List (String × Nat)) (dif : UInt8 := 0x0b) (body : List UInt8) : ByteArray :=
+  unitOf 5 [8, 0] ([1, 1, 1, 0xfb, 14, 13] ++ stdLens ++ [1, 1, 0x08, dirs.length.toUInt8] ++ dirs.flatMap cstr ++
+    [2, 1, 0x08, 2, dif, files.length.toUInt8] ++ files.flatMap (fun (n, i) => cstr n ++ idxIn dif i)) body
+private def progV4 (dirs : List String) (files : List (String × Nat)) (body : List UInt8) : ByteArray :=
+  unitOf 4 [] ([1, 1, 1, 0xfb, 14, 13] ++ stdLens ++ dirs.flatMap cstr ++ [0] ++
+    files.flatMap (fun (n, i) => cstr n ++ [i.toUInt8, 0, 0]) ++ [0]) body
 -- `DW_LNE_set_address a`, `DW_LNE_end_sequence`.
 private def setAddr (a : Nat) : List UInt8 := [0, 9, 2] ++ le a 8
 private def endSeq : List UInt8 := [0, 1, 1]
@@ -6959,8 +6969,11 @@ private def dbgAB : Debug := dbgOf [cuA 5 (some 5), { cuA 5 (some 5) with stmt :
 -- to 4's none.
 private def rowsA : List LineRow := [⟨0, 1, 1, 0⟩, ⟨4, 1, 2, 0⟩]
 private def seqsOf (r : Except String LineProg) : Option (List LineSeq) := match r with | .ok p => some p.seqs | _ => none
-private def pathsOf (r : Except String LineProg) : Option (Array (Option String)) :=
-  match r with | .ok p => some (p.files.map (·.bind (·.path "/w"))) | _ => none
+private def filesOf (r : Except String LineProg) : Option (Array (Option FileEnt)) :=
+  match r with | .ok p => some p.files | _ => none
+-- A file table entry in directory 0, and one in a directory of its own.
+private def in0 (n : String) : Option FileEnt := some { dir := none, name := some n }
+private def inD (d n : String) : Option FileEnt := some { dir := some (some d), name := some n }
 private def errL (r : Except String LineProg) (t : String) : Bool := match r with | .error e => (e.splitOn t).length > 1 | _ => false
 -- A DWARF 5 program in the 64-bit format whose paths are `strp` offsets
 -- into `strs` (`/w`, then `a.c` at 3), with directory indices as `data2`.
@@ -6976,13 +6989,17 @@ theorem lineprog_versions : True := by
   -- 72; 75 is another one (4 lines up).
   run_tac expectEq (seqsOf (lineProg { line := prog2 (setAddr 0 ++ [1, 72, 2, 4] ++ endSeq) } 0) == some [⟨0, rowsA, 8⟩] &&
     seqsOf (lineProg { line := prog2 (bodyAt 0) } 0) == some [⟨0, [⟨0, 1, 1, 0⟩, ⟨4, 1, 5, 0⟩], 8⟩]) true
-  run_tac expectEq (pathsOf (lineProg { line := prog5 (bodyAt 0) } 0) == some #[some "/w/a.c", some "/w/a.c"]) true
-  run_tac expectEq (pathsOf (lineProg { line := prog4 (bodyAt 0) } 0) == some #[none, some "/w/a.c", some "/w/sub/h.h"]) true
+  run_tac expectEq (filesOf (lineProg { line := prog5 (bodyAt 0) } 0) == some #[in0 "a.c", in0 "a.c"]) true
+  run_tac expectEq (filesOf (lineProg { line := prog4 (bodyAt 0) } 0) == some #[none, in0 "a.c", inD "sub" "h.h"]) true
   -- The 64-bit format with `strp` paths and `data2` indices; `udata`
   -- indices.
   run_tac expectEq (seqsOf (lineProg { line := prog64 (bodyAt 0), str := strs } 0) == some [⟨0, rowsA, 8⟩] &&
-    pathsOf (lineProg { line := prog64 (bodyAt 0), str := strs } 0) == some #[some "/w/a.c", some "/w/a.c"] &&
+    filesOf (lineProg { line := prog64 (bodyAt 0), str := strs } 0) == some #[in0 "a.c", in0 "a.c"] &&
     seqsOf (lineProg { line := unitOf 5 [8, 0] (hdr5 (fileFmt := [2, 1, 0x08, 2, 0x0f])) (bodyAt 0) } 0) == some [⟨0, rowsA, 8⟩]) true
+  -- A nonzero directory index into a directory of its own, in each of
+  -- the three index forms.
+  run_tac expectEq ([0x0b, 0x05, 0x0f].all fun f =>
+    filesOf (lineProg { line := progV5 ["/w", "sub"] [("a.c", 0), ("h.h", 1)] f (bodyAt 0) } 0) == some #[in0 "a.c", inD "sub" "h.h"]) true
   -- Each opcode read: `advance_line` (+9, then -1 as 7f), `set_file`,
   -- `set_column`, `const_add_pc` ((255 - 13) / 14 = 17),
   -- `fixed_advance_pc`, a special opcode that lowers the line (line base
@@ -7039,8 +7056,9 @@ theorem lineprog_refusals : True := by
 
 -- Relocations in a relocatable object (`lineProg` with `rel`): the
 -- `DW_LNE_set_address` operand relocated against `.text`'s section
--- symbol is read; unrelocated, it is refused; a relocation of another
--- field (here the unit length) is refused.
+-- symbol is read; unrelocated, it is refused; an `R_X86_64_32` of the
+-- unit length, a field read unrelocated, is refused (string offsets and
+-- writes from before the unit: `lineprog_relocs_span`).
 private def textRel : Relocs :=
   { symtab := ⟨(List.replicate 24 0 ++ [0, 0, 0, 0, 3, 0] ++ le 1 2 ++ List.replicate 16 0).toArray⟩,
     secs := #[{ name := "", type := 0, flags := 0, link := 0, info := 0, entsize := 0, data := .empty },
@@ -7060,8 +7078,8 @@ theorem lineprog_relocs : True := by
 -- sequence, a file name and directory 0 that differ; a file named
 -- absolute that as writes as a name in directory 0; no symbol for the
 -- code's label, or two; the rows at another address; no model of the
--- rows; an extra row (one GNU as might add on its own, at the end of the
--- code, say) and a missing one.
+-- rows; an extra row (a third, at offset 7 of the code's 8 bytes, as a
+-- row GNU as added on its own would be) and a missing one.
 theorem linerows_verdict : True := by
   run_tac expectEq (okV (verdict "o" (dbgOf [cuA 5 (some 5)]) [eA] true true) &&
     okV (verdict "i" (dbgOf [cuA 5 (some 5)] (prog5 (bodyAt 0x401000)) [("__vcc_text.a", [0x401000])]) [eA] false false)) true
@@ -7072,11 +7090,11 @@ theorem linerows_verdict : True := by
   run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (prog5 (bodyAt 0 ++ bodyAt 8))) [eA] true true) "has 2 sequences, not one" &&
     errHas (verdict "i" (dbgOf [cuA 5 (some 5)] (prog5 (bodyAt 0 ++ bodyAt 8))) [eA] false false) "has 2 sequences, not one") true
   run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)]) [{ eA with lines := some { linesA with files := ["b.c"] } }] true true)
-    "its file 1 is some \"/w/a.c\", not the model's some \"/w/b.c\"") true
+    "its file 1 is directory 0, name some \"a.c\", not directory 0, name some \"b.c\"") true
   run_tac expectEq (okV (verdict "o" (dbgOf [cuA 5 (some 5)]) [{ eA with lines := some { linesA with files := ["/w/a.c"] } }] true true) &&
     okV (verdict "o" (dbgOf [{ cuA 5 (some 5) with compDir := some "/w/" }]) [{ eA with dir := "/w/" }] true true)) true
   run_tac expectEq (errHas (verdict "o" (dbgOf [{ cuA 5 (some 5) with compDir := some "/v" }]) [{ eA with dir := "/v" }] true true)
-    "its directory 0 is some \"/w\", not the compilation directory \"/v\"") true
+    "its directory 0 is some \"/w\", not \"/v\", which GNU as writes for the compilation directory \"/v\"") true
   run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (syms := [])) [eA] true true) "has 0 symbols in o at .text offsets" &&
     errHas (verdict "i" (dbgOf [cuA 5 (some 5)] (syms := [("__vcc_text.a", [0, 16])])) [eA] false false) "has 2 symbols") true
   run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (syms := [("__vcc_text.a", [16])])) [eA] true true) "not at its unit's code" &&
@@ -7117,6 +7135,112 @@ theorem linerows_copies : True := by
   -- Two placements of the code at one address.
   run_tac expectEq (errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)] (prog5 (bodyAt 0)) [("__vcc_text.a", [0, 0])])
     [eA, eA] false false) "two placements of lean-cc code at 0x0") true
+  trivial
+
+-- The file entries GNU `as` 2.41 writes (`asFileEnt`, `asDir0`; checked
+-- against `as` itself by tests/debug/run.sh): a name with no `/`, or
+-- whose directory part is empty (`/a.c`), whole in directory 0; one
+-- trailing `/` dropped from the directory part (`sub//a.c`) and from
+-- directory 0 (`/w//`); under DWARF 5 a directory part that is the
+-- compilation directory without one trailing `/` in directory 0, under
+-- DWARF 4 never; `.`, `..` and an empty compilation directory kept as
+-- they are.
+theorem as_file_ent : True := by
+  run_tac expectEq ([(5, "", "a.c", in0 "a.c"), (5, "", "/a.c", in0 "/a.c"), (5, "", "sub/a.c", inD "sub" "a.c"),
+      (5, ".", "./a.c", in0 "a.c"), (5, "/w", "./a.c", inD "." "a.c"), (5, "/w", "sub//a.c", inD "sub/" "a.c"),
+      (5, "/w", "sub/../x.h", inD "sub/.." "x.h"), (5, "/w", "/w/a.c", in0 "a.c"), (5, "/w/", "/w/a.c", in0 "a.c"),
+      (5, "/w//", "/w/a.c", inD "/w" "a.c"), (5, "/w//", "/w//a.c", in0 "a.c"), (5, "/w", "/o/a.c", inD "/o" "a.c"),
+      (5, "/", "//a.c", inD "/" "a.c"), (5, "//", "//a.c", in0 "a.c"), (4, "/w", "/w/a.c", inD "/w" "a.c"),
+      (4, ".", "./a.c", inD "." "a.c"), (4, "", "/a.c", in0 "/a.c")].all
+    fun (v, cd, n, e) => some (asFileEnt v cd n) == e) true
+  run_tac expectEq ([("", ""), (".", "."), ("/", "/"), ("//", "/"), ("/w", "/w"), ("/w/", "/w"), ("/w//", "/w/")].all
+    fun (cd, d0) => asDir0 cd == d0) true
+  trivial
+
+-- The verdict's file comparison is exact, against `asFileEnt`: an empty
+-- compilation directory, with a relative name and an absolute one that
+-- as writes in directory 0 (each refused for the other); `/w//`'s
+-- directory 0 `/w/` (and `/w` refused); `sub//a.c` split as `sub/` and
+-- `a.c` (and `sub` refused); `./a.c` in `.`; DWARF 4 in an empty
+-- compilation directory.
+private def pathOk (v : Nat) (cd : String) (files : List String) (line : ByteArray) : Except String (Option String) :=
+  verdict "o" (dbgOf [{ cuA v (some v) with compDir := some cd }] line) [{ eA with dir := cd, version := v, lines := some { linesA with files } }] true true
+theorem linerows_paths : True := by
+  run_tac expectEq (okV (pathOk 5 "" ["a.c"] (progV5 [""] [("a.c", 0), ("a.c", 0)] (body := bodyAt 0))) &&
+    okV (pathOk 5 "" ["/a.c"] (progV5 [""] [("a.c", 0), ("/a.c", 0)] (body := bodyAt 0))) &&
+    errHas (pathOk 5 "" ["a.c"] (progV5 [""] [("a.c", 0), ("/a.c", 0)] (body := bodyAt 0))) "its file 1 is" &&
+    errHas (pathOk 5 "" ["/a.c"] (progV5 [""] [("a.c", 0), ("a.c", 0)] (body := bodyAt 0))) "its file 1 is") true
+  run_tac expectEq (okV (pathOk 5 "/w//" ["a.c"] (progV5 ["/w/"] [("a.c", 0), ("a.c", 0)] (body := bodyAt 0))) &&
+    errHas (pathOk 5 "/w//" ["a.c"] (progV5 ["/w"] [("a.c", 0), ("a.c", 0)] (body := bodyAt 0))) "its directory 0 is") true
+  run_tac expectEq (okV (pathOk 5 "/w" ["sub//a.c"] (progV5 ["/w", "sub/"] [("a.c", 0), ("a.c", 1)] (body := bodyAt 0))) &&
+    errHas (pathOk 5 "/w" ["sub//a.c"] (progV5 ["/w", "sub"] [("a.c", 0), ("a.c", 1)] (body := bodyAt 0))) "its file 1 is") true
+  run_tac expectEq (okV (pathOk 5 "." ["./a.c"] (progV5 ["."] [("a.c", 0), ("a.c", 0)] (body := bodyAt 0)))) true
+  run_tac expectEq (okV (pathOk 4 "" ["a.c"] (progV4 [] [("a.c", 0)] (bodyAt 0))) &&
+    okV (pathOk 4 "" ["sub//a.c"] (progV4 ["sub/"] [("a.c", 1)] (bodyAt 0))) &&
+    errHas (pathOk 4 "" ["a.c"] (progV4 [] [("/a.c", 0)] (bodyAt 0))) "its file 1 is") true
+  trivial
+
+-- The header's fields up to the opcode lengths lie within its
+-- `header_length` (for the scan too); an empty DWARF 5 file table's
+-- formats are checked all the same.
+private def shortHl : ByteArray :=
+  let rest := [8, 0] ++ le 4 4 ++ hdr5 ++ bodyAt 0
+  ⟨(le (2 + rest.length) 4 ++ le 5 2 ++ rest).toArray⟩
+private def emptyFiles (fileFmt : List UInt8) : ByteArray :=
+  unitOf 5 [8, 0] ([1, 1, 1, 0xfb, 14, 13] ++ stdLens ++ [1, 1, 0x08, 1] ++ cstr "/w" ++ fileFmt ++ [0]) (bodyAt 0)
+theorem lineprog_header : True := by
+  run_tac expectEq (match lineRanges { line := shortHl } true 0 with
+    | .error e => (e.splitOn "overrun its header_length").length > 1 | _ => false) true
+  run_tac expectEq (errL (lineProg { line := emptyFiles [2, 1, 0x08, 2, 0x06] } 0) "directory index of form 6" &&
+    errL (lineProg { line := emptyFiles [2, 1, 0x1e, 2, 0x0b] } 0) "path of form 30") true
+  trivial
+
+-- Relocations of a relocatable object's line programs, by their symbols:
+-- the null symbol, `.text`'s section symbol (1), a function symbol in
+-- `.text` at 100 (2), and `.debug_str`'s section symbol (3).
+private def symEnt (info shndx value : Nat) : List UInt8 := le 0 4 ++ [info.toUInt8, 0] ++ le shndx 2 ++ le value 8 ++ le 0 8
+private def secR (n : String) : Section := { name := n, type := 1, flags := 0, link := 0, info := 0, entsize := 0, data := .empty }
+private def relR (rs : List (Nat × Rel)) : Relocs :=
+  { symtab := ⟨(symEnt 0 0 0 ++ symEnt 3 1 0 ++ symEnt 0x12 1 100 ++ symEnt 3 2 0).toArray⟩,
+    secs := #[secR "", secR ".text", secR ".debug_str"], rel := Std.HashMap.ofList rs }
+private def r64 (sym addend : Nat) : Rel := { type := 1, sym, addend }
+-- A write that starts before the unit (at 4, the unit at 8) and reaches
+-- into it is refused; one that ends where the unit starts is not. The
+-- 64-bit program's `strp` paths (at 46, 60 and 70) relocated against
+-- `.debug_str`, and one of them unrelocated.
+private def padSrc (rs : List (Nat × Rel)) : LineSrc :=
+  { line := ⟨(le 0 8).toArray⟩ ++ prog5 (bodyAt 0), rel := true, r := relR ((8 + addrOff, r64 1 0) :: rs) }
+private def s64 (rs : List (Nat × Rel)) : LineSrc := { line := prog64 (bodyAt 0), str := strs, rel := true, r := relR ((83, r64 1 0) :: rs) }
+theorem lineprog_relocs_span : True := by
+  run_tac expectEq (seqsOf (lineProg (padSrc [(4, { type := 10, sym := 1, addend := 0 })]) 8) == some [⟨0, rowsA, 8⟩] &&
+    errL (lineProg (padSrc [(4, r64 1 0)]) 8) "at offset 4 of .debug_line that applies to no field") true
+  run_tac expectEq (filesOf (lineProg (s64 [(46, r64 3 0), (60, r64 3 3), (70, r64 3 3)]) 0) == some #[in0 "a.c", in0 "a.c"] &&
+    errL (lineProg (s64 [(46, r64 3 0), (70, r64 3 3)]) 0) "unrelocated string offset") true
+  trivial
+
+-- Ownership in a relocatable object: another producer's table of the
+-- pair relocated against a function symbol with a negative addend, at
+-- .text offset 64, beside ours: not ours (the scan resolves it), so not
+-- decoded; the same at offset 0: ours, and refused by the strict
+-- decoder (its addend first); two sections named .text: refused. In an image, a sequence
+-- GNU ld left for discarded code (its `DW_LNE_set_address` 0, its rows
+-- up to 0x2001) beside ours at 0x1000: not ours; with ours at 0, a
+-- second table for it.
+private def relDbg (rs : List (Nat × Rel)) (texts : Nat := 1) : Debug :=
+  { present := true, compressed := false, units := [cuA 5 (some 5), cu2],
+    src := { line := prog5 (bodyAt 0) ++ prog5 (bodyAt 0), rel := true, r := relR ((addrOff, r64 1 0) :: rs) },
+    syms := Std.HashMap.ofList [("__vcc_text.a", [0])], texts }
+private def n1 : Nat := (prog5 (bodyAt 0)).size
+theorem linerows_ownership : True := by
+  run_tac expectEq (okV (verdict "r" (relDbg [(n1 + addrOff, r64 2 (2 ^ 64 - 36))]) [eA] true false)) true
+  run_tac expectEq (errHas (verdict "r" (relDbg [(n1 + addrOff, r64 2 (2 ^ 64 - 100))]) [eA] true false)
+    "at its unit's code, cannot be read: a negative addend") true
+  run_tac expectEq (errHas (verdict "r" (relDbg [(n1 + addrOff, r64 2 (2 ^ 64 - 36))] 2) [eA] true false)
+    "2 sections named .text") true
+  run_tac expectEq (okV (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0x1000) ++ prog5 (setAddr 0 ++ [1, 9] ++ le 0x2001 2 ++ endSeq))
+      [("__vcc_text.a", [0x1000])]) [eA] false false) &&
+    errHas (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0) ++ prog5 (setAddr 0 ++ [1, 9] ++ le 0x2001 2 ++ endSeq)))
+      [eA] false false) "a second line table") true
   trivial
 end DebugVerdict
 

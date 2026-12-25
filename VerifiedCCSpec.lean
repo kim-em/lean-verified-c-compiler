@@ -83,7 +83,8 @@ nothing from the compiler (`VerifiedCC`, `Main`, `Driver`), which
 stabilises (PLAN.md, *Components*).
 
 `Target/X64/LineRows.lean`, the line rows of a compiled unit and the
-source position each address of its code displays, is a trusted
+raw DWARF row lookup over the offsets of its code (no row before the
+first one, or at or past the code's end), is a trusted
 definition that none of the correctness or guarantee statements uses yet
 (only its tests and the driver's line-table check do): the claim that
 will use it is milestone 11's D2a2.

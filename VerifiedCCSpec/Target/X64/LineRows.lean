@@ -7,15 +7,18 @@ import VerifiedCCSpec.Target.X64.Obj
 /-!
 # The line rows of a compiled unit (milestone 11, D2e0)
 
-The source position the line table gives an address of a unit's code
-(milestone 11's D2 design note, docs/design/DEBUG-LOCATIONS.md of PR
-#1638, section 8, D2e0): the DWARF row lookup, the row whose range holds
-the address, in the unit's line table, which the assembler writes into
-`.debug_line` from the program's `.loc` items and file table
-(`Program.files`). This file is the meaning of those rows, on the
-compiled unit's own program; the driver reads the line table of each
-object and image back and checks that it holds exactly these rows
-(`Driver/DebugRead.lean`, docs/TRUST.md). Which address a debugger
+The raw DWARF row lookup in a unit's line table, which the assembler
+writes into `.debug_line` from the program's `.loc` items and file
+table (`Program.files`): for an offset of the unit's code, the row
+whose range holds it (milestone 11's D2 design note, section 8, D2e0:
+docs/design/DEBUG-LOCATIONS.md, added by PR #1638; docs/TRUST.md, *The
+line rows read back*, is this checkout's account). This file is the
+meaning of those rows, on the compiled unit's own program. The driver
+checks that a line table holds exactly these rows at two points
+(`Driver/DebugRead.lean`, `verdict`): at a checked link, in each input
+(an object, an `ld -r` object, an archive member) holding a unit record;
+and at `--check-image`, in the image, for each unit its records name
+that the link kept, when the image has its debug sections. Which address a debugger
 looks up for a frame (a caller's return address less one, say), and how
 a tool names a file when the table's entries 0 and 1 differ, are the
 tool's own and not described here.

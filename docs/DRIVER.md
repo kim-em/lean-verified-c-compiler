@@ -1649,24 +1649,41 @@ per occurrence):
   exactly the unit's line rows (`VerifiedCCSpec/Target/X64/LineRows.lean`;
   docs/TRUST.md, *The line rows read back*). The code is placed by its
   `.text` start label's symbols, one per occurrence of the unit (a
-  `.text` offset in an object, an address in an image). Each line
-  program of a compilation unit of the pair is first scanned for its
-  sequences' address ranges, whatever its producer; one that meets none
-  of the group's code is another producer's, refused in an input of one
-  record and otherwise not compared. One that meets it is read in full,
+  `.text` offset in an object, an address in an image), all distinct;
+  a relocatable object with two sections named `.text` (`ld -r
+  --unique`) is refused. Each line program of a compilation unit of the
+  pair is first scanned for its sequences' address ranges, whatever its
+  producer: the opcodes that set or advance the address are
+  interpreted, the others stepped over by their operand counts and
+  lengths, and a header or opcode that cannot be stepped over is
+  refused. In an object an address is the `.text` offset its relocation
+  gives (against any symbol of `.text`); in an image an explicit
+  address 0 is GNU ld's for discarded code, not ours, unless our code is
+  at 0. A table that meets none of the group's code is taken for
+  another producer's (a misplaced table of ours would be too, leaving
+  its code without one), refused in an input of one record and
+  otherwise not compared. One that meets it is read in full,
   and only what GNU `as` 2.41 writes for our units is read: any other
   opcode (`negate_stmt`, `set_discriminator`, `DW_LNE_define_file`, a
   vendor one), header value, file-table form or relocation is refused.
   It must have one sequence, from a placement no other table claims,
   whose rows are the `.loc` items' at their instructions' offsets with
   their files, lines and columns, ending at the code's end. Each file a
-  row uses must name the model's file as a path under the compilation
-  directory (a name in directory 0, a directory and a name, or an
-  absolute name all count by the path they name), and under DWARF 5 the
-  table's directory 0 must be the compilation directory. A mismatch names
-  the first row that differs, the end, the file, directory 0, the number
-  of sequences, or a sequence that meets the code away from its
-  placement. The file entries no row uses, and the compilation units'
+  row uses must be exactly the entry GNU `as` 2.41 writes for the
+  model's `.file` name (`DebugRead.asFileEnt`: the name split after its
+  last `/`, the directory part without that `/`, in directory 0 when it
+  has no `/` or an empty directory part, and under DWARF 5 also when the
+  directory part is the compilation directory without one trailing
+  `/`), compared as strings, with nothing normalised; under DWARF 5 the
+  table's directory 0 must be exactly what `as` writes for the
+  compilation directory (`DebugRead.asDir0`: without one trailing `/`,
+  `/` kept). tests/debug/run.sh checks both against `as` over a table of
+  path shapes. A mismatch names, for example, the first row that
+  differs (or, when only the count differs, the two counts), the end,
+  the file, directory 0, the number of sequences, a sequence that meets
+  the code away from its placement, a second table for one placement, a
+  placement with no table, or a code label with the wrong number of
+  symbols. The file entries no row uses, and the compilation units'
   address attributes, are not compared.
 
 **Prefix maps and the compilation directory** (D1b3b). At a debug

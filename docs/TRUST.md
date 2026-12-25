@@ -453,8 +453,11 @@ reads them in the image, in its record-based mode, for the source units
 the link kept. Each compilation unit is matched to a C unit by its name
 and directory, which are read from its root entry. The two versions are
 read from separate headers: the unit's header and its line program's
-header. Beyond those, only the line programs of our compilation units
-are read (*The line rows read back*, below). When a unit being checked
+header. Beyond those, the line programs of the compilation units with a
+checked unit's name and directory are read in two ways (*The line rows
+read back*, below): each, of any producer, is scanned for the address
+ranges of its sequences, and those that meet our code are decoded in
+full. When a unit being checked
 expects a compilation unit, an image without debug sections gets a note,
 not a verdict, and an input of the checked link without them is refused.
 The reader must be able to step over every root entry's attributes
@@ -488,14 +491,26 @@ The driver checks that the debug sections carry these rows
   checked group's pair (as above), each line program is first scanned,
   whatever its producer, for its sequences' address ranges
   (`lineRanges`: the addresses at which each sequence emits a row or
-  ends, every standard opcode stepped over by the header's operand
-  counts and every extended one by its length; the address register
-  starts at 0, the address 0 in a linked file and no section's in an
-  object, where a `DW_LNE_set_address` not relocated against `.text`
-  addresses another section's code too). One whose sequences meet no placement of the group's
-  units' code is another producer's (a frozen unit's, say): refused in
-  an input of one record, not decoded elsewhere. One that meets one is
-  decoded in full and must hold that unit's rows exactly.
+  ends; the opcodes that set or advance the address are interpreted,
+  the other standard opcodes stepped over by the header's operand counts
+  and the other extended ones by their length, and a header whose
+  fields overrun its `header_length`, or an opcode that overruns the
+  program, is refused; the address register starts at 0, the address 0
+  in a linked file and no section's in an object). The scan assumes of
+  addresses only what any producer's relocations give (`scanAddr`): in
+  an object, the `.text` offset of an `R_X86_64_64` against any symbol
+  defined in `.text` plus its signed addend, any other operand
+  addressing no code of ours; in a linked file, the operand, except
+  that an explicit 0 is GNU ld's for discarded code, not ours, unless a
+  placement of ours is at 0. A relocatable object with two sections
+  named `.text` is refused, as which one an offset names is not known.
+  One whose sequences meet no placement of the group's units' code is
+  taken for another producer's (a frozen unit's, say): refused in an
+  input of one record, not decoded elsewhere. Disjointness is the
+  ownership decision, not evidence of the producer: a misplaced table of
+  ours is taken for another's too, and its placement is then refused
+  for having no table. One that meets a placement is decoded in full
+  and must hold that unit's rows exactly.
 - **What is decoded.** GNU `as` 2.41's line program, and nothing else
   (`lineProg`): its header, DWARF 2 to 5, in the 32- and 64-bit formats,
   with minimum instruction length 1, one operation per instruction, an
@@ -515,7 +530,9 @@ The driver checks that the debug sections carry these rows
   exactly an address, a file, a line and a column. In a relocatable
   object every `DW_LNE_set_address` must be relocated against `.text`'s
   section symbol, every string offset against its string section, and
-  every relocation of the program's bytes must be one of these.
+  every relocation that writes any of the program's bytes (one
+  starting before the program and reaching into it among them) must be
+  one of these, at the field it relocates.
 - **What is compared.** For each unit expecting a compilation unit: its
   code's start label (`ObjSection.start`) has as many symbols in the
   file as the unit has occurrences, at `.text` offsets in an object and
@@ -523,15 +540,21 @@ The driver checks that the debug sections carry these rows
   placement is claimed by exactly one of
   our compilation units, whose line program has exactly one sequence,
   from the placement, whose rows are the model rows moved there, which
-  ends at the code's end; whose file table names each file a row uses as
-  the path, under the compilation directory, of the model's name
-  (`FileEnt.path`: GNU `as` writes a `.file` name split at its last `/`,
-  or, in the compilation directory, as its last component in directory
-  0, or whole when absolute; each spelling names the same path); and,
-  under DWARF 5, whose directory 0 is the compilation directory (without
-  a trailing `/`). A sequence of ours that meets the code but starts at
-  no placement, a second claim on a placement, and a second sequence
-  are refused.
+  ends at the code's end; whose file table holds, for each file a row
+  uses, exactly the entry GNU `as` 2.41 writes for the model's `.file`
+  name (`asFileEnt`: split after its last `/`, the directory part
+  without that `/`; in directory 0 when there is no `/` or the directory
+  part is empty, and under DWARF 5 also when it is the compilation
+  directory without one trailing `/`), compared as strings with nothing
+  normalised; and, under DWARF 5, whose directory 0 is exactly what `as`
+  writes for the compilation directory (`asDir0`: without one trailing
+  `/`, `/` kept), a check of its own. tests/debug/run.sh checks both
+  functions against `as` over a table of path shapes (an empty
+  compilation directory, `.`, `/w//`, `sub//a.c`, `./a.c`,
+  `sub/../x.h`, absolute names inside and outside the directory, among
+  others). A sequence of ours that meets the code but starts at no
+  placement, a second claim on a placement, and a second sequence are
+  refused.
 - **Not compared.** The compilation units' address attributes
   (`DW_AT_low_pc`, `DW_AT_high_pc`, `DW_AT_ranges`), by which a consumer
   may choose a compilation unit for an address: the check is of the
@@ -539,11 +562,15 @@ The driver checks that the debug sections carry these rows
   names.
 
 Tests: tests/lean/DriverTests.lean (*DebugVerdict*: `lineprog_versions`,
-`lineprog_refusals`, `lineprog_relocs`, `linerows_verdict`,
-`linerows_copies`), VerifiedCC/Target/LineRowsTests.lean, and
-tests/debug/run.sh's line rows cases, which change one byte of an
-object's and an image's line program each, and count each object's
-rows against its `.loc` lines at `-O0` and `-O2`.
+`lineprog_refusals`, `lineprog_relocs`, `lineprog_header`,
+`lineprog_relocs_span`, `as_file_ent`, `linerows_verdict`,
+`linerows_paths`, `linerows_copies`, `linerows_ownership`),
+VerifiedCC/Target/LineRowsTests.lean, and tests/debug/run.sh's line
+rows cases, which change one byte of an object's and an image's line
+program each, count each object's rows against its `.loc` lines at
+`-O0` and `-O2` (the objects' checked link and the image's
+`--check-image` passing with no missing-debug note), and compare the
+file entries with `as`'s.
 
 **The middle end's outcome counts.** `X64.Obj.passes` holds, for each
 middle-end pass a unit's level ran, how many of its functions the pass

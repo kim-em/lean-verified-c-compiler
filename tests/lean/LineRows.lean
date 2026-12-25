@@ -6,6 +6,7 @@ import Driver.Frontend
 import Driver.Flags
 import Driver.Build
 import Driver.CUnit
+import Driver.DebugRead
 import VerifiedCC.Compile.Pipeline
 
 /-!
@@ -52,6 +53,15 @@ none. It fails if the record cannot be read or the replay does not give
 the record's assembly. tests/debug/run.sh compares its output with
 `FILE.s`'s own `.file 0` line: the line, outside the record's hash, is
 reproduced by the replay from the recorded settings.
+
+`lake exe vcc-line-rows --as-file-ent V CD NAME` (D2e0) prints the
+DWARF 5 directory 0 and the file table entry the line-row check expects
+GNU `as` 2.41 to write for the `.file` name `NAME` in the compilation
+directory `CD` at DWARF version `V` (`DebugRead.asDir0`,
+`DebugRead.asFileEnt`), one per line: the directory 0, then the entry's
+directory (`0` for directory 0, else `d:` and its name), then its name.
+tests/debug/run.sh compares them with what `as` writes, over a table of
+path shapes.
 
 It is a test tool, not `lean-cc`: the driver reaches the compiler only
 through `compileProgram` (scripts/main-compiler.txt).
@@ -194,9 +204,25 @@ def replayFile0 (s : String) : IO UInt32 := do
     IO.print (Driver.CUnit.file0Asm r ob.asm.files)
     return 0
 
+/-- `--as-file-ent V CD NAME`: the directory 0 and the file entry the
+line-row check expects (see the module documentation). -/
+def asFileEnt (v cd n : String) : IO UInt32 := do
+  let some v := v.toNat? | throw (IO.userError s!"vcc-line-rows: --as-file-ent: the version {v} is not a number")
+  let e := Driver.DebugRead.asFileEnt v cd n
+  let dir := match e.dir with
+    | none => "0"
+    | some d => "d:" ++ d.getD "(not UTF-8)"
+  IO.println (Driver.DebugRead.asDir0 cd)
+  IO.println dir
+  IO.println (e.name.getD "(not UTF-8)")
+  return 0
+
 def main (args : List String) : IO UInt32 := do
   try
     if let ["--replay-file0", s] := args then return ← replayFile0 s
+    if let ["--as-file-ent", v, cd, n] := args then return ← asFileEnt v cd n
+    if args.head? == some "--as-file-ent" then
+      IO.eprintln "usage: vcc-line-rows --as-file-ent V CD NAME"; return 2
     if args.head? == some "--replay-file0" then
       IO.eprintln "usage: vcc-line-rows --replay-file0 FILE.s (one operand)"; return 2
     LineRows.main args
