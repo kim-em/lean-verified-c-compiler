@@ -139,8 +139,10 @@ theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     obtain ⟨ρ₁, m₁, h1, -⟩ := execs_cons_inv hes
     rw [hc, ← htl, List.append_assoc] at hcode
     have hrest := List.append_cancel_left hcode; subst hrest
-    refine .inr ⟨⟨_, _, Step.exec h1⟩, fun l t' hs => ?_⟩
-    obtain ⟨rfl, rfl⟩ := step_exec_det h1 hs
+    have hn : atomHit FL { a with regs := ρ } stk i = false :=
+      (stut_noAtom opt cb fa.fn.va k body fterm).atomHit (by rw [← htl]; simp)
+    refine .inr ⟨⟨_, _, Step.exec h1 hn⟩, fun l t' hs => ?_⟩
+    obtain ⟨rfl, rfl⟩ := step_exec_det h1 hn hs
     refine ⟨_, _, R.rs <| R.run (a := a) (ρ := ρ₁) (m' := m₁) (done := done ++ [i]) (rest := more ++ C) hB (by rw [hc, ← htl]; simp)
       ⟨more, by rw [← htl]; simp⟩ (by rw [execs_append hex]; simp [execs, h1]), .inr ⟨Star.refl _, ?_⟩⟩
     simp
@@ -152,7 +154,7 @@ theorem entry_cases {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Fr
     (hblk : fa.fn.block fa.fn.entry = some blk) (hpar : blk.params = [])
     (hsb : (selFunc opt cb fa.fn).block fa.fn.entry = some (selBlock opt cb fa.fn.va blk k).1)
     (hB : Bnd gs opt cb FL k { a with regs := ρ' } (selBlock opt cb fa.fn.va blk k).1.body (selBlock opt cb fa.fn.va blk k).1.term stk m' fa blk.body
-      blk.term fstk) :
+      blk.term fstk) (hna : NoAtom rest) :
     (∃ l t', Step (selUnits O gs) FL (.windows FL) (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t') ∧
       ∀ l t', Step (selUnits O gs) FL (.windows FL) (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t' →
         ∃ i' s', RS gs O FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∨
@@ -171,9 +173,11 @@ theorem entry_cases {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Fr
       exact ⟨_, _, (R.bnd hB).rs, .inr ⟨Star.refl _, by simp⟩⟩
   | cons i more =>
     obtain ⟨ρ₁, m₁, h1, h2⟩ := execs_cons_inv hex
-    refine ⟨⟨_, _, Step.exec h1⟩, fun l t' hs => ?_⟩
-    obtain ⟨rfl, rfl⟩ := step_exec_det h1 hs
-    exact ⟨_, _, (R.entry (a := { a with regs := ρ₁ }) h2 hfn hblk hpar hsb hB).rs, .inr ⟨Star.refl _, by simp⟩⟩
+    have hn : atomHit FL a stk i = false := hna.atomHit List.mem_cons_self
+    refine ⟨⟨_, _, Step.exec h1 hn⟩, fun l t' hs => ?_⟩
+    obtain ⟨rfl, rfl⟩ := step_exec_det h1 hn hs
+    exact ⟨_, _, (R.entry (a := { a with regs := ρ₁ }) h2 hfn hblk hpar hsb hB
+      (hna.sub fun _ h => List.mem_cons_of_mem _ h)).rs, .inr ⟨Star.refl _, by simp⟩⟩
 
 /-! ### The environment -/
 
@@ -502,8 +506,8 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
       rcases run_cases hgs hwf hB hc hp hex with hbad | ⟨⟨l, t', hst⟩, -⟩
       · exact .inl hbad
       · exact .inr (.inr (.inr (.inr ⟨l, t', hst⟩)))
-    | entry hex hfn hblk hpar hsb hB =>
-      obtain ⟨⟨l, t', hst⟩, -⟩ := entry_cases hex hfn hblk hpar hsb hB
+    | entry hex hfn hblk hpar hsb hB hna =>
+      obtain ⟨⟨l, t', hst⟩, -⟩ := entry_cases hex hfn hblk hpar hsb hB hna
       exact .inr (.inr (.inr (.inr ⟨l, t', hst⟩)))
   step := by
     rintro i t s l t' ⟨s₀, hE, hR⟩ hst
@@ -522,8 +526,8 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
       rcases run_cases hgs hwf hB hc hp hex with hbad | ⟨-, hm⟩
       · exact .inl hbad
       · exact .inr (hm l t' hst)
-    | entry hex hfn hblk hpar hsb hB =>
-      obtain ⟨-, hm⟩ := entry_cases hex hfn hblk hpar hsb hB
+    | entry hex hfn hblk hpar hsb hB hna =>
+      obtain ⟨-, hm⟩ := entry_cases hex hfn hblk hpar hsb hB hna
       exact .inr (hm l t' hst)
 
 end

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Live
+import VerifiedCC.Proof.Select.NoAtom
 
 /-!
 # The backward simulation of selection: relation and instruction steps
@@ -87,6 +88,21 @@ theorem stut_fence (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) {
     stut opt cb va k (.op (.afence o) :: b) t = stut opt cb va k b t := by
   cases o <;> first | rfl | exact absurd rfl ho
 
+/-- The code `stut` runs silently has no atomic access (`NoAtom`), so
+`Mx.Step.exec` steps each of its instructions. -/
+theorem stut_noAtom (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) :
+    ∀ (b : List Cfg.Inst) (t : Cfg.Term), NoAtom (stut opt cb va k b t)
+  | [], t => selTerm_noAtom cb t k
+  | .alloc _ :: b, t | .free _ :: b, t | .dynAlloc .. :: b, t | .alloca .. :: b, t => stut_noAtom opt cb va k b t
+  | .op i :: b, t => by
+    by_cases hve : ∃ p, i = .vaEnd p
+    · obtain ⟨p, rfl⟩ := hve; exact stut_noAtom opt cb va k b t
+    by_cases hf : ∃ o, i = .afence o ∧ o ≠ .seqCst
+    · obtain ⟨o, rfl, ho⟩ := hf; rw [stut_fence opt cb va k b t ho]; exact stut_noAtom opt cb va k b t
+    rw [stut_op opt cb va k b t (fun p h => hve ⟨p, h⟩)
+      (fun o h => Classical.byContradiction fun hn => hf ⟨o, h, hn⟩)]
+    exact selInstr_dropLast_noAtom i k
+
 section
 
 variable (gs : List Cfg.Unit) (O : Nat → List Rules.Rule × Bool) (opt : List Rules.Rule) (cb : Bool) (FL : FlatLayout)
@@ -112,7 +128,7 @@ inductive R : Nat → Mx.State → Cfg.FState → Prop
       a.fn = selFunc opt cb fa.fn → fa.fn.block fa.fn.entry = some blk → blk.params = [] →
       (selFunc opt cb fa.fn).block fa.fn.entry = some (selBlock opt cb fa.fn.va blk k).1 →
       Bnd gs opt cb FL k { a with regs := ρ' } (selBlock opt cb fa.fn.va blk k).1.body (selBlock opt cb fa.fn.va blk k).1.term stk m' fa blk.body
-        blk.term fstk →
+        blk.term fstk → NoAtom rest →
       R (rest.length + 1 + (selBlock opt cb fa.fn.va blk k).1.body.length) (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m)
         (.run fa blk.body blk.term fstk m')
 
@@ -180,7 +196,8 @@ theorem execs_cons_inv {P : List Mx.Unit} {FL : FlatLayout} {R : Nat → Bool} {
 /-- An instruction other than a call that runs has exactly one step. -/
 theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Instr} {is : List Mx.Instr}
     {t : Mx.Term} {stk : List Mx.Frame} {m : Mx.FMem} {ρ : Regs} {m' : Mx.FMem} {l : Option C.Event} {t' : Mx.State}
-    (he : exec P FL (rsv FL a stk) a m i = .ok (ρ, m')) (hs : Step P FL (.windows FL) (.run a (i :: is) t stk m) l t') :
+    (he : exec P FL (rsv FL a stk) a m i = .ok (ρ, m')) (hn : atomHit FL a stk i = false)
+    (hs : Step P FL (.windows FL) (.run a (i :: is) t stk m) l t') :
     l = none ∧ t' = .run { a with regs := ρ } is t stk m' := by
   cases hs with
   | exec h =>
@@ -189,10 +206,7 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
   | execWrong _ h =>
       have : exec P FL (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
-  | atomVol hh _ | atomVolWrong hh _ =>
-      have := exec_wrong_of_atomHit P FL (m := m) hh
-      have : exec P FL (rsv FL a stk) a m i = _ := this
-      rw [he] at this; cases this
+  | atomVol hh _ | atomVolWrong hh _ => rw [hn] at hh; cases hh
   | vol h | volWrong h =>
       rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) (rsv FL a stk) a m i with h' | h'
       · rw [he] at h'; cases h'
@@ -303,14 +317,16 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he
   have hlast := execs_single_inv he₂
+  have hna : atomHit FL { a with regs := ρs } stk ((selInstr opt fa.fn.va i k).1.getLast hne) = false :=
+    (selInstr_noAtom i ha k).atomHit (List.getLast_mem hne)
   refine .inr ⟨ρs, ms, (selInstr opt fa.fn.va i k).1.getLast hne :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, stut_op opt cb fa.fn.va k b fterm hve (by intro o h; subst h; cases ha) ▸ he₁, ?_, ?_⟩
   · rw [hB.code]
     simp only [stut_op opt cb fa.fn.va k b fterm hve (by intro o h; subst h; cases ha), selRest, selBody_cons, selInst]
     conv => lhs; rw [← hsplit]
     simp
-  · exact ⟨none, _, Step.exec hlast⟩
+  · exact ⟨none, _, Step.exec hlast hna⟩
   · intro l' t' hs
-    obtain ⟨rfl, rfl⟩ := step_exec_det hlast hs
+    obtain ⟨rfl, rfl⟩ := step_exec_det hlast hna hs
     exact ⟨_, _, Plus.single' (Cfg.FStep.instr hfi), R.bnd (a := { a with regs := ρ' })
       (k := (selInstr opt fa.fn.va i k).2)
       { code := rfl, term := by rw [hB.term]; rfl, act := hB.act.update hρ, body := hB.body.tail, srel := hB.srel,

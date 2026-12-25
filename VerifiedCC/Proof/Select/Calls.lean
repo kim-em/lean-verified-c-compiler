@@ -125,7 +125,7 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     (mergeT_hold hon).regsOn_of_agree (fun _ _ _ => rfl)
   refine ⟨_, entry_seq hblk _ ρ' fstk m', ?_⟩
   refine R.entry (fa := ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ', hp', B - fr.size, [], 0⟩) he rfl hblk hpar
-    (selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hblk)) ?_
+    (selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hblk)) ?_ (entry_noAtom fn)
   exact {
     code := rfl
     term := rfl

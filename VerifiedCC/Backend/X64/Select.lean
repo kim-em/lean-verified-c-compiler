@@ -772,7 +772,7 @@ def selPosBlocksImpl (opt : List Rule) (cb : Bool) (va : VaOffs) (t : PosIndex) 
   simp [selPosBlocksImpl, selPosBlocksTR_eq]
 
 def selFunc (opt : List Rule) (cb : Bool) (f : Cfg.Func) : Mx.Func :=
-  { name := f.name, sig := f.sig, slots := f.slots,
+  { name := f.name, sig := f.sig, slots := f.slots, tables := f.tables,
     params := pparams f.paramTys 0,
     entry := entryLabel f,
     blocks := (entryLabel f, entryBlock f) :: selBlocks opt cb f.va f.blocks 0,

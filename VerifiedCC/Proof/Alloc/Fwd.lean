@@ -50,7 +50,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
   | @run a' code' term' stk' a code term stk m hrun hstk =>
     rw [hrun.ecode, hrun.eterm]
     cases hs with
-    | @exec _ i is _ _ _ ρ m' h =>
+    | @exec _ i is _ _ _ ρ m' h hn =>
       obtain ⟨l0, b, pre, hb, hbody, rfl⟩ := hrun.pos
       have hrel := exec_rename P FL (ordReserved FL a stk) hrun.same m i (regs_uses hrun)
         (defs_inj (hS a.fn) hb hbody)
@@ -58,7 +58,8 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
       cases ht : exec P FL (ordReserved FL a stk) a' m (i.rename (S a.fn)) with
       | ok p =>
         rcases p with ⟨ρ', m''⟩
-        refine ⟨_, Step.exec (ρ := ρ') (m' := m'') ?_⟩
+        refine ⟨_, Step.exec (ρ := ρ') (m' := m'') ?_
+          (by rw [atomHit_rename FL hrun.same (volByte_rel hrun.same hstk) i (regs_uses hrun)]; exact hn)⟩
         rw [exec_renU, ordReserved_rel hrun.same hstk]; exact ht
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
@@ -69,7 +70,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
       rw [h] at hrel
       cases ht : exec P FL (ordReserved FL a stk) a' m (i.rename (S a.fn)) with
       | wrong =>
-        refine ⟨_, Step.execWrong (by rw [atomHit_rename FL hrun.same _ stk i (regs_uses hrun)]; exact hh) ?_⟩
+        refine ⟨_, Step.execWrong (by rw [atomHit_rename FL hrun.same (volByte_rel hrun.same hstk) i (regs_uses hrun)]; exact hh) ?_⟩
         rw [exec_renU, ordReserved_rel hrun.same hstk]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
@@ -82,7 +83,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
         rw [ht] at hrel
         obtain ⟨rfl, -, -⟩ := hrel
         refine ⟨_, Step.atomVol (ρ := ρ') (m' := m'')
-          (by rw [atomHit_rename FL hrun.same _ stk i (regs_uses hrun)]; exact hh) ?_⟩
+          (by rw [atomHit_rename FL hrun.same (volByte_rel hrun.same hstk) i (regs_uses hrun)]; exact hh) ?_⟩
         rw [aexec_renU, accReserved_rel hrun.same hstk]; exact ht
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
@@ -91,7 +92,7 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
       rw [h] at hrel
       cases ht : aexec P FL (accReserved FL a stk) a' m (i.rename (S a.fn)) with
       | wrong =>
-        refine ⟨_, Step.atomVolWrong (by rw [atomHit_rename FL hrun.same _ stk i (regs_uses hrun)]; exact hh) ?_⟩
+        refine ⟨_, Step.atomVolWrong (by rw [atomHit_rename FL hrun.same (volByte_rel hrun.same hstk) i (regs_uses hrun)]; exact hh) ?_⟩
         rw [aexec_renU, accReserved_rel hrun.same hstk]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim

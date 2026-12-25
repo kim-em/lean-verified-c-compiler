@@ -23,8 +23,10 @@ steps over it.
 * `selAtomHit_flat`: where the flat machine's event evaluator succeeds
   (`Cfg.FAct.avinstr`), `Mx.aexec` gives the flat event, memory and
   temporaries, and the `Mx` hit predicate (`Mx.atomHit`) equals the
-  flat one, as both judge the same bytes (`Mx.volByte` is
-  `FlatLayout.volB`); `item_atom` uses it where the flat access hits;
+  flat one where both judge the same bytes (`Mx.volByte`, the static
+  objects' and the live frames' volatile bytes, as `Cfg.volAllB`;
+  `volByte_eq`); `item_atom` uses it where the flat access hits, and
+  `selAtom_flat`'s, where it does not, for `Step.exec`'s no-hit premise;
 * `step_atomVol_det`: the only step of a hit whose `aexec` succeeds is
   `Step.atomVol`;
 * `item_atom`: the boundary before a selected atomic operation has its
@@ -123,12 +125,17 @@ theorem armw_bytes (t : Sty) (op : ARmwOp) (hs : armwSel op = true) (bs : List (
 /-- **A selected atomic operation's code**, where the flat machine runs
 it as an ordinary one (an access, or the `seq_cst` fence, which does
 nothing and has no code before it): the code before the instruction
-(its operands') runs to the same memory, and the instruction's `exec`
-gives the flat memory, with the registers holding the new temporaries. -/
+(its operands') runs to the same memory, the instruction's `Mx` hit
+predicate equals the flat one wherever both judge the same bytes (so it
+does not hit where the flat access does not, as `Step.exec` asks), and
+its `exec` gives the flat memory, with the registers holding the new
+temporaries. -/
 theorem selAtom_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
     (hs : atomSelB i = true) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :
     ∃ pre ai ρs ρ', (selInstr opt fa.fn.va i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
+      (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
+        atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk i) ∧
       exec P FL R { a with regs := ρs } m ai = .ok (ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
   cases i with
   | @aload t x p al o kd =>
@@ -137,14 +144,16 @@ theorem selAtom_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel f
     obtain ⟨addr, hev, bs, hb, rfl, rfl⟩ := hi
     obtain ⟨ρs, he, hρ, hA⟩ := selAload_pre (P := P) (R' := R') (m := m) (opt := opt) h p hev k
     rw [← width_bytes] at hb
-    refine ⟨_, _, ρs, _, by rw [selInstr_aload], he, ?_, hρ.setFlat x (Flat.ofBytes t.width bs)⟩
+    refine ⟨_, _, ρs, _, by rw [selInstr_aload], he, fun stk fstk hv => ?_, ?_, hρ.setFlat x (Flat.ofBytes t.width bs)⟩
+    · simp only [atomHit, hA, Cfg.FAct.atomHit, hev, width_bytes, ← hv]; rfl
     simp only [exec, readOp, hA, Res.ofOption_some, Res.ok_bind, loadBytes_ok hb, Res.pure_eq, low_ofBytes]
   | @astore t p v al o =>
     simp only [Cfg.FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨addr, hev, xv, hx, m₁, hm, rfl, rfl⟩ := hi
     obtain ⟨ρs, he, hρ, hA, hV⟩ := selAop_pre (P := P) (R' := R') (m := m) (opt := opt) h p v hev hx k
-    refine ⟨_, _, ρs, ρs, by rw [selInstr_astore], he, ?_, hρ⟩
+    refine ⟨_, _, ρs, ρs, by rw [selInstr_astore], he, fun stk fstk hv => ?_, ?_, hρ⟩
+    · simp only [atomHit, hA, Cfg.FAct.atomHit, hev, width_bytes, ← hv]; rfl
     simp only [exec, hA, Res.ofOption_some, Res.ok_bind, bytesOf_low t _ xv hV, storeBytes_ok hm, Res.pure_eq]
   | @armw t op x p v al o kd =>
     simp only [atomSelB] at hs
@@ -155,7 +164,9 @@ theorem selAtom_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel f
     rw [← width_bytes] at hb
     have hbytes := armw_bytes t op hs bs _ hV
     refine ⟨_, _, ρs, ρs.setW (width t) (tempReg x) (toW (Flat.ofBytes t.width bs)),
-      by rw [selInstr_armw, ite_eq_left_iff.mpr (fun h => absurd hs h)], he, ?_, hρ.setFlat x _⟩
+      by rw [selInstr_armw, ite_eq_left_iff.mpr (fun h => absurd hs h)], he, fun stk fstk hv => ?_, ?_, hρ.setFlat x _⟩
+    · cases op <;> simp only [armwSel, Bool.false_eq_true] at hs <;>
+        simp only [armwInstr, atomHit, hA, Cfg.FAct.atomHit, hev, width_bytes, ← hv] <;> rfl
     cases op <;> simp only [armwSel, Bool.false_eq_true] at hs <;>
       simp only [IR.ARmwOp.bits] at hm hbytes <;>
       simp only [armwInstr, exec, hA, Res.ofOption_some, Res.ok_bind, loadBytes_ok hb] at hbytes ⊢ <;>
@@ -165,7 +176,7 @@ theorem selAtom_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel f
     cases o <;> simp only [atomSelB, Bool.false_eq_true] at hs
     simp only [Cfg.FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨rfl, rfl⟩ := hi
-    exact ⟨[], .afence, a.regs, a.regs, rfl, rfl, rfl, h.regs⟩
+    exact ⟨[], .afence, a.regs, a.regs, rfl, rfl, fun _ _ _ => rfl, rfl, h.regs⟩
   | _ => simp [atomSelB] at hs
 
 /-- **A selected atomic access, by the event evaluator**: where the flat
@@ -173,12 +184,14 @@ theorem selAtom_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel f
 the `Mx` hit predicate of the access equals the flat one (so the `Mx`
 access hits where the flat one does, which `item_atom` asks), and its
 `aexec` gives the flat event and memory, with the registers holding the
-new temporaries. -/
+new temporaries; the hit predicates agree wherever both judge the same
+bytes. -/
 theorem selAtomHit_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRel fa a) (i : IR.Instr)
     (hs : atomSelB i = true) {ev : C.Event} {temps : FTemps} {m' : FMem}
     (hi : fa.avinstr FL R (fun x => !writable P FL a.heap x) m i = some (ev, temps, m')) (k : Nat) :
     ∃ pre ai ρs ρ', (selInstr opt fa.fn.va i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
-      (∀ stk, atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL i) ∧
+      (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
+        atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk i) ∧
       aexec P FL R { a with regs := ρs } m ai = .ok (ev, ρ', m') ∧ RegsHold (ofFTemps temps) ρ' := by
   cases i with
   | @aload t x p al o kd =>
@@ -187,16 +200,16 @@ theorem selAtomHit_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRe
     obtain ⟨addr, hev, bs, hb, rfl, rfl, rfl⟩ := hi
     obtain ⟨ρs, he, hρ, hA⟩ := selAload_pre (P := P) (R' := R') (m := m) (opt := opt) h p hev k
     rw [← width_bytes] at hb
-    refine ⟨_, _, ρs, _, by rw [selInstr_aload], he, fun stk => ?_, ?_, hρ.setFlat x (Flat.ofBytes t.width bs)⟩
-    · simp only [atomHit, hA, Cfg.FAct.atomHit, hev, width_bytes]; rfl
+    refine ⟨_, _, ρs, _, by rw [selInstr_aload], he, fun stk fstk hv => ?_, ?_, hρ.setFlat x (Flat.ofBytes t.width bs)⟩
+    · simp only [atomHit, hA, Cfg.FAct.atomHit, hev, width_bytes, ← hv]; rfl
     · simp only [aexec, hA, Res.ofOption_some, Res.ok_bind, loadBytes_ok hb, Res.pure_eq, low_ofBytes, abiMk_toW]
   | @astore t p v al o =>
     simp only [Cfg.FAct.avinstr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at hi
     obtain ⟨addr, hev, xv, hx, m₁, hm, rfl, rfl, rfl⟩ := hi
     obtain ⟨ρs, he, hρ, hA, hV⟩ := selAop_pre (P := P) (R' := R') (m := m) (opt := opt) h p v hev hx k
-    refine ⟨_, _, ρs, ρs, by rw [selInstr_astore], he, fun stk => ?_, ?_, hρ⟩
-    · simp only [atomHit, hA, Cfg.FAct.atomHit, hev, width_bytes]; rfl
+    refine ⟨_, _, ρs, ρs, by rw [selInstr_astore], he, fun stk fstk hv => ?_, ?_, hρ⟩
+    · simp only [atomHit, hA, Cfg.FAct.atomHit, hev, width_bytes, ← hv]; rfl
     · simp only [aexec, hA, Res.ofOption_some, Res.ok_bind, bytesOf_low t _ xv hV, storeBytes_ok hm, Res.pure_eq,
         hV, abiMk_toW]
   | @armw t op x p v al o kd =>
@@ -208,9 +221,9 @@ theorem selAtomHit_flat {R' : Nat → Bool} {fa : Cfg.FAct} {a : Act} (h : ActRe
     rw [← width_bytes] at hb
     have hbytes := armw_bytes t op hs bs _ hV
     refine ⟨_, _, ρs, ρs.setW (width t) (tempReg x) (toW (Flat.ofBytes t.width bs)),
-      by rw [selInstr_armw, ite_eq_left_iff.mpr (fun h => absurd hs h)], he, fun stk => ?_, ?_, hρ.setFlat x _⟩
+      by rw [selInstr_armw, ite_eq_left_iff.mpr (fun h => absurd hs h)], he, fun stk fstk hv => ?_, ?_, hρ.setFlat x _⟩
     · cases op <;> simp only [armwSel, Bool.false_eq_true] at hs <;>
-        simp only [armwInstr, atomHit, hA, Cfg.FAct.atomHit, hev, width_bytes] <;> rfl
+        simp only [armwInstr, atomHit, hA, Cfg.FAct.atomHit, hev, width_bytes, ← hv] <;> rfl
     · cases op <;> simp only [armwSel, Bool.false_eq_true] at hs <;>
         simp only [IR.ARmwOp.bits] at hm hbytes <;>
         simp only [armwInstr, aexec, hA, Res.ofOption_some, Res.ok_bind, loadBytes_ok hb] at hbytes ⊢ <;>
@@ -264,11 +277,11 @@ theorem avinstr_congr {S : List (Nat × Sty)} {fa : Cfg.FAct} {e₂ : FTemps} (h
 /-- Whether an atomic access hits depends only on the temporaries it
 mentions. -/
 theorem atomHit_congr {S : List (Nat × Sty)} {fa : Cfg.FAct} {e₂ : FTemps} (hA : Agree S fa.temps e₂)
-    {i : IR.Instr} (hS : ∀ p ∈ i.temps, p ∈ S) :
-    ({ fa with temps := e₂ } : Cfg.FAct).atomHit FL i = fa.atomHit FL i := by
+    {i : IR.Instr} (hS : ∀ p ∈ i.temps, p ∈ S) (stk : List Cfg.FFrame) :
+    ({ fa with temps := e₂ } : Cfg.FAct).atomHit FL stk i = fa.atomHit FL stk i := by
   cases i with
   | aload x p al o kd | astore p _ al o | armw op x p _ al o kd =>
-    simp only [Cfg.FAct.atomHit, eval_congr hA (e := p) (fun q hq => hS q (by simp [Instr.temps, hq]))]
+    simp only [Cfg.FAct.atomHit, eval_congr hA (e := p) (fun q hq => hS q (by simp [Instr.temps, hq]))]; rfl
   | _ => rfl
 
 /-- `selAtom_flat`, for registers related on a set `S` of temporaries
@@ -277,10 +290,14 @@ theorem selAtom_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct} {
     (i : IR.Instr) (hs : atomSelB i = true) (hS : ∀ p ∈ i.temps, p ∈ S) {temps : FTemps} {m' : FMem}
     (hi : fa.instr FL R (fun x => !writable P FL a.heap x) m i = some (temps, m')) (k : Nat) :
     ∃ pre ai ρs ρ', (selInstr opt fa.fn.va i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
+      (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
+        atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk i) ∧
       exec P FL R { a with regs := ρs } m ai = .ok (ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
   obtain ⟨temps', hi', hA⟩ := instr_congr (mergeT_agree S fa.temps a.regs) hS hi
-  obtain ⟨pre, ai, ρs, ρ', hc, he, hx, hh⟩ := selAtom_flat (R' := R') (opt := opt) h.merged i hs hi' k
-  exact ⟨pre, ai, ρs, ρ', hc, he, hx, hh.regsOn_of_agree hA⟩
+  obtain ⟨pre, ai, ρs, ρ', hc, he, hh, hx, hρ⟩ := selAtom_flat (R' := R') (opt := opt) h.merged i hs hi' k
+  refine ⟨pre, ai, ρs, ρ', hc, he, fun stk fstk hv => ?_, hx, hρ.regsOn_of_agree hA⟩
+  rw [hh stk fstk hv]
+  exact atomHit_congr (mergeT_agree S fa.temps a.regs) hS fstk
 
 /-- `selAtomHit_flat`, for registers related on a set `S` of temporaries
 holding every one the access mentions. -/
@@ -288,13 +305,14 @@ theorem selAtomHit_on {R' : Nat → Bool} {S : List (Nat × Sty)} {fa : Cfg.FAct
     (i : IR.Instr) (hs : atomSelB i = true) (hS : ∀ p ∈ i.temps, p ∈ S) {ev : C.Event} {temps : FTemps}
     {m' : FMem} (hi : fa.avinstr FL R (fun x => !writable P FL a.heap x) m i = some (ev, temps, m')) (k : Nat) :
     ∃ pre ai ρs ρ', (selInstr opt fa.fn.va i k).1 = pre ++ [ai] ∧ execs P FL R' a m pre = .ok (ρs, m) ∧
-      (∀ stk, atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL i) ∧
+      (∀ stk fstk, volByte FL a stk = Cfg.volAllB FL fa fstk →
+        atomHit FL { a with regs := ρs } stk ai = fa.atomHit FL fstk i) ∧
       aexec P FL R { a with regs := ρs } m ai = .ok (ev, ρ', m') ∧ RegsOn S (ofFTemps temps) ρ' := by
   obtain ⟨temps', hi', hA⟩ := avinstr_congr (mergeT_agree S fa.temps a.regs) hS hi
   obtain ⟨pre, ai, ρs, ρ', hc, he, hh, hx, hρ⟩ := selAtomHit_flat (R' := R') (opt := opt) h.merged i hs hi' k
-  refine ⟨pre, ai, ρs, ρ', hc, he, fun stk => ?_, hx, hρ.regsOn_of_agree hA⟩
-  rw [hh stk]
-  exact atomHit_congr (mergeT_agree S fa.temps a.regs) hS
+  refine ⟨pre, ai, ρs, ρ', hc, he, fun stk fstk hv => ?_, hx, hρ.regsOn_of_agree hA⟩
+  rw [hh stk fstk hv]
+  exact atomHit_congr (mergeT_agree S fa.temps a.regs) hS fstk
 
 end Flat
 
@@ -313,10 +331,7 @@ theorem step_atomVol_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.
   | atomVolWrong _ h =>
       have : aexec P FL (vrsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
-  | exec h =>
-      have h' : exec P FL (rsv FL a stk) a m i = _ := h
-      have hw : exec P FL (rsv FL a stk) a m i = .wrong := exec_wrong_of_atomHit P FL hh
-      rw [hw] at h'; cases h'
+  | exec _ h0 => rw [hh] at h0; cases h0
   | execWrong h0 _ => rw [hh] at h0; cases h0
   | vol h | volWrong h => cases i <;> simp [atomHit] at hh <;> simp [vexec] at h
   | dynFault h0 _ _ | dynWrong h0 _ => cases i <;> simp [Instr.dynSizeReg] at h0 <;> simp [atomHit] at hh
@@ -342,26 +357,28 @@ theorem item_atom {a : Act} {code : List Mx.Instr} {term : Mx.Term}
   have hf : ∀ o, i = .afence o → o = .seqCst := by rintro o rfl; cases o <;> simp_all [atomSelB]
   have hnc : ∀ dst f sig args, i ≠ .call dst f sig args := by rintro _ _ _ _ rfl; cases hs
   have hnv : Cfg.isVol i = false := by cases i <;> simp_all [atomSelB, Cfg.isVol]
-  cases hh : fa.atomHit FL i with
+  have hvb := volByte_eq hB.act hB.srel
+  cases hh : fa.atomHit FL fstk i with
   | false =>
-    cases hfi : fa.instr FL (Cfg.ordReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
+    cases hfi : fa.instr FL (Cfg.instrReserved FL fa fstk i) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
     | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hnc hnv hh hfi))
     | some r =>
     obtain ⟨temps, m'⟩ := r
     have hfi' : fa.instr FL (rsv FL a stk) (fun x => !writable (selUnits O gs) FL a.heap x) m i =
         some (temps, m') := by
-      rw [rsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
-    obtain ⟨pre, ai, ρs, ρ', hc, he, hx, hρ⟩ :=
+      rw [writable_selUnits, hB.act.heap]; exact Cfg.FAct.instr_mono (rsv_le hB.act hB.srel i) hfi
+    obtain ⟨pre, ai, ρs, ρ', hc, he, hhit, hx, hρ⟩ :=
       selAtom_on (R' := rsv FL a stk) (opt := opt) hB.act.on i hs hS hfi' k
+    have hhm : atomHit FL { a with regs := ρs } stk ai = false := (hhit stk fstk hvb).trans hh
     have hstut : stut opt cb fa.fn.va k (.op i :: b) fterm = pre := by
       rw [stut_op _ _ _ _ _ _ hve hf, hc, List.dropLast_concat]
     refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩
     · rw [hB.code, hstut]
       simp only [selRest, selBody_cons, selInst, hc]
       simp
-    · exact ⟨none, _, Step.exec hx⟩
+    · exact ⟨none, _, Step.exec hx hhm⟩
     · intro l' t' hs'
-      obtain ⟨rfl, rfl⟩ := step_exec_det hx hs'
+      obtain ⟨rfl, rfl⟩ := step_exec_det hx hhm hs'
       exact ⟨_, _, Plus.single' (Cfg.FStep.instr hfi), R.bnd (a := { a with regs := ρ' })
         (k := (selInstr opt fa.fn.va i k).2)
         { code := rfl, term := by rw [hB.term]; rfl, act := hB.act.update hρ, body := hB.body.tail, srel := hB.srel,
@@ -376,7 +393,7 @@ theorem item_atom {a : Act} {code : List Mx.Instr} {term : Mx.Term}
       rw [vrsv_eq hB.act hB.srel, writable_selUnits, hB.act.heap]; exact hfi
     obtain ⟨pre, ai, ρs, ρ', hc, he, hhit, hx, hρ⟩ :=
       selAtomHit_on (R' := rsv FL a stk) (opt := opt) hB.act.on i hs hS hfi' k
-    have hhm : atomHit FL { a with regs := ρs } stk ai = true := (hhit stk).trans hh
+    have hhm : atomHit FL { a with regs := ρs } stk ai = true := (hhit stk fstk hvb).trans hh
     have hstut : stut opt cb fa.fn.va k (.op i :: b) fterm = pre := by
       rw [stut_op _ _ _ _ _ _ hve hf, hc, List.dropLast_concat]
     refine .inr ⟨ρs, m, ai :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, hstut ▸ he, ?_, ?_⟩

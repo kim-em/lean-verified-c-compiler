@@ -7,6 +7,7 @@ import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Backend.X64.Rules
 import VerifiedCC.Backend.X64.Select
 import VerifiedCC.Backend.X64.Mx.Rename
+import VerifiedCC.Bridge.FrameVolTests
 
 /-!
 # Tests: `Mx`'s atomic operations (docs/design/ATOMICS.md, PRs A3-i, A3-ii and A5-1c-iii-b)
@@ -504,5 +505,61 @@ one that hits a volatile byte has an event, which a rule's code, run by
 it. -/
 theorem atomics_straight (i : Instr) (h : i.isAtomic = true) : i.straight = (i == .afence) := by
   cases i <;> simp_all [Instr.isAtomic, Instr.straight]
+
+
+/-! ### An access that hits a frame's volatile slot byte (A4)
+
+The frames' volatile slot bytes are hit bytes too (`Mx.volByte`, as the
+flat machine's `Cfg.volAllB`): `actVS` runs `inc` with its slot 0 a
+`volatile int` (`Bridge.FrameVolTests.volIntQT`), at `[0x3F0, 0x3F4)`.
+An atomic load of it makes the volatile event, and that is its only
+step, though its ordinary `exec` succeeds (`ordReserved` holds the
+static volatile bytes only, so that the entry read of a volatile
+parameter stays defined): `Step.exec` asks no hit. -/
+
+/-- `inc` with its slot 0 a 4-byte `volatile int`. -/
+def slotVS : IR.SlotDecl := { id := 0, size := 4, align := 4, type := FrameVolTests.volIntQT }
+
+def fnVS : Func := { incF with slots := [slotVS], tables := FrameVolTests.vFun.tables }
+
+def actVS : Act := { act0 (regs2 0 0) with fn := fnVS }
+
+def ldVS : Instr := .aload .b32 (r 1) slot0
+
+theorem actVS_volByte (x : Nat) : volByte FLV actVS [] x = (FLV.volB x || decide (0x3F0 ≤ x ∧ x < 0x3F4)) := by
+  have hs : actVS.volSlotB x = decide (0x3F0 ≤ x ∧ x < 0x3F4) := by
+    unfold Act.volSlotB
+    rw [show actVS.fn.slots = [slotVS] from rfl,
+      FrameVolTests.slotVolB_single (o := 16) rfl]
+    show (decide (0x400 - 16 ≤ x ∧ x < 0x400 - 16 + 4) &&
+      volByteB (slotObjTy FrameVolTests.vFun.tables 0 FrameVolTests.volIntQT) 4 (x - (0x400 - 16))) = _
+    by_cases h : 0x3F0 ≤ x ∧ x < 0x3F4
+    · have h1 : 0x400 - 16 ≤ x ∧ x < 0x400 - 16 + 4 := by omega
+      simp only [h1, decide_true, Bool.true_and]
+      exact volByteB_iff.2 ⟨0, FrameVolTests.vint_volatileAt _ (by omega)⟩
+    · have h1 : ¬(0x400 - 16 ≤ x ∧ x < 0x400 - 16 + 4) := by omega
+      simp only [h1, h, decide_false, Bool.false_and]
+  simp only [volByte, hs, stkVolB, Bool.or_false]
+
+theorem actVS_hit : atomHit FLV actVS [] ldVS = true := by
+  have e : volByte FLV actVS [] = fun x => FLV.volB x || decide (0x3F0 ≤ x ∧ x < 0x3F4) := funext actVS_volByte
+  simp only [atomHit, ldVS, e]
+  decide
+
+/-- **A hit of a frame's volatile slot byte** is the volatile event, its
+only step; the ordinary `exec` of the access would succeed. -/
+theorem frame_slot_hit_only_step :
+    isOk (exec [UV] FLV (ordReserved FLV actVS []) actVS memVol ldVS) = true ∧
+      OnlyStep LV (.run actVS [ldVS] (.ret none) [] memVol) (some (.vol false 0x3F0 (.mk 32 0)))
+        (fun s => regOf s (r 1) = some 0) := by
+  refine ⟨by decide, _, Step.atomVol actVS_hit rfl, nofun, rfl, ?_⟩
+  intro l s h
+  cases h with
+  | exec _ hn => rw [actVS_hit] at hn; cases hn
+  | execWrong hh _ => rw [actVS_hit] at hh; cases hh
+  | atomVol _ h => cases h; exact ⟨rfl, rfl⟩
+  | atomVolWrong _ h => cases h
+  | vol h | volWrong h => cases h
+  | dynFault h0 _ _ | dynWrong h0 _ => cases h0
 
 end VerifiedCC.Backend.X64.Mx.SemTestsAtomics

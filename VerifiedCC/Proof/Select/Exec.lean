@@ -53,6 +53,7 @@ theorem execs_append {R : Nat → Bool} {a : Act} {m : FMem} {is is' : List Inst
 theorem Act.reserved_regs (a : Act) (ρ : Regs) : ({ a with regs := ρ } : Act).reserved = a.reserved := rfl
 
 theorem execs_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame} {m : FMem} {ρ : Regs} {m' : FMem}
+    (hs : ∀ i ∈ is, i.isAtomic = false ∨ i = .afence)
     (h : execs P FL (ordReserved FL a stk) a m is = .ok (ρ, m')) :
     Star (lts P FL O) (.run a (is ++ rest) t stk m) [] (.run { a with regs := ρ } rest t stk m') := by
   induction is generalizing a m with
@@ -61,8 +62,11 @@ theorem execs_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame
       simp only [execs] at h
       split at h
       · rename_i ρ₁ m₁ he
-        have := ih (a := { a with regs := ρ₁ }) h
-        exact .step (l := none) (Step.exec he) this
+        have := ih (a := { a with regs := ρ₁ }) (fun i hi => hs i (List.mem_cons_of_mem _ hi)) h
+        exact .step (l := none) (Step.exec he (by
+          rcases hs i List.mem_cons_self with h' | rfl
+          · exact atomHit_of_not_atomic FL h'
+          · rfl)) this
       · cases h
       · cases h
 
@@ -76,7 +80,10 @@ theorem execs_wrong_star {a : Act} {is rest : List Instr} {t : Term} {stk : List
       simp only [execs] at h
       split at h
       · rename_i ρ₁ m₁ he
-        exact .step (l := none) (Step.exec he)
+        exact .step (l := none) (Step.exec he (by
+          rcases hs i List.mem_cons_self with h' | rfl
+          · exact atomHit_of_not_atomic FL h'
+          · rfl))
           (ih (a := { a with regs := ρ₁ }) (fun i hi => hs i (List.mem_cons_of_mem _ hi)) h)
       · rename_i he
         exact .step (l := none) (Step.execWrong (by
