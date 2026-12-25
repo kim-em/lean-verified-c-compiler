@@ -202,7 +202,8 @@ theorem idxOk_get : ∀ {n : Nat} {cs : List Cand}, idxOk n cs = true → ∀ (j
 /-- The facts `selOk` checks of a choice's candidates' table. -/
 theorem selOk_cands {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) :
     idxOk 0 σ.cands = true ∧
-      ∀ c ∈ σ.cands, candOk pm f (declTab f) (Std.HashSet.ofList f.dynIds) (Std.HashSet.ofList (f.params.map (·.1))) c = true := by
+      ∀ c ∈ σ.cands, candOk pm f (declTab f) (Std.HashSet.ofList f.dynIds) (Std.HashSet.ofList (f.params.map (·.1)))
+        (allocFreeSet f) c = true := by
   unfold selOk at h
   simp only [Bool.and_eq_true, List.all_eq_true] at h
   exact ⟨h.1.1.1.1.1, h.1.1.1.1.2⟩
@@ -219,7 +220,7 @@ admitted and `parOk`. -/
 theorem cand_specP {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) {s : SlotId} {c : Cand}
     (hc : (candTab σ.cands)[s]? = some c) :
     c.slot = s ∧ f.slotDecl s = some c.decl ∧ s ∉ f.dynIds ∧
-      (c.par = false → s ∉ f.params.map (·.1)) ∧ (c.par = true → pm = true ∧ parOk f c = true) ∧
+      (c.par = false → s ∉ f.params.map (·.1)) ∧ (c.par = true → pm = true ∧ parOk f (allocFreeSet f) c = true) ∧
       promotableType c.decl.type = true ∧ accessTy c.decl c.ty = true := by
   obtain ⟨hm, rfl⟩ := candTab_get hc
   have := (selOk_cands h).2 c hm
@@ -501,9 +502,10 @@ theorem entrySt_testBit (cs : List Cand) (k : Nat) :
     · rw [h2]; cases hp : c.par <;> simp [hp, testBit_bitOn, Bool.or_assoc, Bool.or_left_comm, Nat.beq_eq_true_eq, beq_iff_eq, decide_eq_true_eq] <;> rfl
     · rw [h3]; cases hp : c.par <;> simp [hp, testBit_bitOn, Bool.or_assoc, Bool.or_left_comm, Nat.beq_eq_true_eq, beq_iff_eq, decide_eq_true_eq] <;> rfl
 
-/-- **The entry state of one candidate**: a parameter candidate's slot
-is live, set and determinate (the binding's value), any other
-candidate's has no instance. -/
+/-- **The entry state of one candidate**, a fact of the certificate's
+bits: a parameter candidate's three bits are set (for the binding's
+value, which M3-d-2 relates to the slot's bytes), any other candidate's
+clear. -/
 theorem proj_entrySt {f : Func} {σ : Sel} {pm : Bool} (h : selOk f σ pm = true) {s : SlotId} {c : Cand}
     (hc : (candTab σ.cands)[s]? = some c) :
     proj c.idx (entrySt σ.cands) = if c.par then ⟨true, true, true⟩ else .zero := by

@@ -11,24 +11,28 @@ docs/design/OPT.md, section 3.3 (M3), the ruling of 2026-12-25 for
 parameter slots, option (a), its points 1 and 2 at the level of values
 and bytes. A parameter's slot is initialised by `Cfg.BindParams` with
 the argument `v` at the chunk of the parameter's IR type
-(`Mem.Initialise` at `chunkOf t`). Both ways into a function give
+(`Mem.Initialise` at `chunkOf t`; the named arguments after the hidden
+result pointer, `slotArgs`). Both ways into a function give
 determinate arguments: an internal call refuses an indeterminate one
 (`Cfg.CallStep.internal`, `¬ v.Indet`), and a call from the environment
-(`Cfg.Step.callIn`) converts each by `Cfg.OfAbi`, which gives no
-indeterminate value (`ofAbi_not_indet`, `ofAbiList_not_indet`). At an
-integer type `encode` of a value that is not indeterminate succeeds only
-for an integer, and gives integer bytes (`param_encode_int`): no pointer
-fragment and no `.undef`. A `plain` or `char` load of those bytes at
-that type, through the slot's own (unambiguous) address, leaves the
-memory as it is and reads the integer converted to the type
-(`param_load`, `param_loadV`, from `load_roundTrip` and
-`loadV_roundTrip`): the prologue's load that M3-d-2 adds is effect-free
-and its value is a function of the bytes, which every later load of
-the slot reads until a write (the slot's privacy, M3-c).
+(`Cfg.Step.callIn`: a callback, or the open program's first call)
+converts each by `Cfg.OfAbi`, which gives no indeterminate value
+(`ofAbi_not_indet`, `ofAbiList_not_indet`). At an integer chunk `encode`
+also accepts `.undef` and a `.mixed` value of the chunk's size; of a
+value that is not indeterminate it succeeds only for an integer, and
+gives integer bytes (`param_encode_int`): no pointer fragment and no
+`.undef`. A `plain` or `char` load of those bytes at that type, through
+the slot's own (unambiguous) address, leaves the memory as it is and
+reads the integer converted to the type (`param_load`, `param_loadV`,
+from `load_roundTrip` and `loadV_roundTrip`): the prologue's load that
+M3-d-2 adds is effect-free and its value is a function of the bytes.
+That every later load of the slot reads those bytes until a write is
+M3-c's startup, ownership and privacy invariant.
 
-That the binding's bytes are the slot's at the activation's start, and
-that the prologue's load has a step (point 3), are M3-d-2's, with the
-simulation.
+That the binding's bytes are the slot's at the activation's start (with
+the parameters' slots distinct, `Cfg.FuncOk`'s `paramsNodup`, and
+`VaEntry` leaving them as they are), and that the prologue's load has a
+step (point 3), are M3-d-2's, with the simulation.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -83,11 +87,13 @@ theorem param_loadV {m m' : Mem} {w : Bits} {s : Bool} {v v' : Val} {bs : List A
   exact loadV_roundTrip rfl (.inl ⟨z, rfl⟩) he hq hb hbs h
 
 /-- **A parameter candidate's binding is of an integer type**
-(`parOk`): the parameters' list binds its slot at the candidate's
-access type, an integer type. -/
-theorem parOk_int {f : Func} {c : Cand} (h : parOk f c = true) :
+(`parOk`): the first entry of the parameters' list naming its slot binds
+it at the candidate's access type, an integer type, and no `alloc` or
+`free` names it. -/
+theorem parOk_int {f : Func} {c : Cand} (h : parOk f (allocFreeSet f) c = true) :
     f.params.lookup c.slot = some c.ty ∧ (∃ w s, c.ty = Sty.int w s) ∧ c.slot ∉ allocFreeSlots f := by
-  simp only [parOk, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at h
+  simp only [parOk, allocFreeSet, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true',
+    Std.HashSet.contains_ofList] at h
   obtain ⟨⟨h1, h2⟩, h3⟩ := h
   refine ⟨h1, ?_, by simpa using h3⟩
   revert h2

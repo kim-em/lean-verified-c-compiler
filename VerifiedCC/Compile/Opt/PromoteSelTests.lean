@@ -256,16 +256,19 @@ def danglingC : Cand := { slot := 0, idx := 0, ty := .cint, decl := decl (qt int
 
 /-! ### Parameters (M3-d-1; admitted with `pm`, off in the pass)
 
-C programs through the middle end, with parameters admitted: an integer
-parameter read twice (`pinc`) is a candidate whose loads read its
-temporary from the entry (the binding's value, `entrySt`), and without
-parameters admitted it is none; a parameter copied into a local
-(`fromParam`) makes the local's load replaceable too; a parameter written
-then read (`pw`); an enumeration parameter (`pe`); parameters of two
-widths (`pl`); two parameters and a local (`pa`). Not a candidate: an
-`int` parameter whose address is passed to a call (`paddr`; the slot's
-privacy, M3-c's occurrence rule), and a pointer parameter (`pp`; left
-out of M3-d-1 and M3-d-2). -/
+The selection's choice for C programs through the middle end, with
+parameters admitted (what the rewrite then emits is M3-d-2's to test):
+an integer parameter read twice (`pinc`) is a parameter candidate both
+of whose loads the choice marks replaceable (the entry's bits,
+`entrySt`), and without parameters admitted it is no candidate; a
+parameter copied into a local (`fromParam`) makes the local's load
+replaceable too; a parameter written then read (`pw`); an enumeration
+parameter (`pe`); parameters of two widths (`pl`); two parameters and a
+local (`pa`); a write of a call's result ending the binding's value
+(`pk`), a join with such a write (`pj`), a read in a successor (`ps`).
+Not a candidate: an `int` parameter whose address is passed to a call
+(`paddr`; the slot's privacy, M3-c's occurrence rule), and a pointer
+parameter (`pp`; left out of M3-d-1 and M3-d-2). -/
 
 /-- The candidates (slot and whether a parameter's) and replaced loads of
 the named function's selection with or without parameters (`pm`), and
@@ -287,17 +290,46 @@ def pinc := "int pinc(int p) { return p + p; }"
 #guard summP "long pl(char c, long l) { return c + l + c; }" "pl" true == some ([(0, true), (1, true)], 3, true)
 #guard summP "int pa(int a, int b) { int s = a; s += b; return s * a; }" "pa" true ==
   some ([(0, true), (1, true), (2, false)], 5, true)
-/- The address of `p` passed out: no candidate, with parameters admitted. -/
+/- A write of a value not claimed determinate ends the binding's: the
+read of `p` before it and the local's read are replaced, the read after
+it kept. -/
+#guard summP "int g(void); int pk(int p) { int a = p; p = g(); return a + p; }" "pk" true ==
+  some ([(0, true), (1, false)], 2, true)
+/- A join of a path that kept the binding's value and one that wrote a
+call's result: the read after it kept, only `c`'s replaced. -/
+#guard summP "int g(void); int pj(int c, int p) { if (c) p = g(); return p; }" "pj" true ==
+  some ([(0, true), (1, true)], 1, true)
+/- A parameter first read in a successor block: replaced. -/
+#guard summP "int ps(int c, int p) { if (c) return p; return 0; }" "ps" true ==
+  some ([(0, true), (1, true)], 2, true)
+/-- Whether the named function of `src` has an instruction `pick` accepts. -/
+def hasInst (src fname : String) (pick : Inst → Bool) : Bool :=
+  match middleOf src with
+  | .ok g => g.funcs.any fun f => f.name.name == fname && f.blocks.any fun lb => lb.2.body.any pick
+  | .error _ => false
+def loadsSlot0 : Inst → Bool
+  | .op (.load _ (.slot 0) _ _) => true
+  | _ => false
+/- The address of `p` passed out: no candidate, with parameters admitted;
+the lowered function both loads `p`'s slot and passes its address. -/
 def paddr := "void h(int *); int paddr(int p) { h(&p); return p; }"
 #guard summP paddr "paddr" true == some ([], 0, true)
-/- A pointer parameter: no candidate. -/
-#guard summP "int *pp(int *q) { return q; }" "pp" true == some ([], 0, true)
+#guard hasInst paddr "paddr" loadsSlot0 && hasInst paddr "paddr" fun
+  | .op (.call _ _ _ args) => args.any fun a => slotsOf a.2 == [0]
+  | _ => false
+/- A pointer parameter: no candidate, though its slot is loaded. -/
+def ppar := "int *pp(int *q) { return q; }"
+#guard summP ppar "pp" true == some ([], 0, true)
+#guard hasInst ppar "pp" loadsSlot0
 
 /-! #### Hand-built parameter choices -/
 
-/-- `x := *p; return 1`, `p` the parameter bound at `int` to slot `0`. -/
-def parF (body : List Inst := [.op plainLoad]) (pt : Sty := .cint) : Func :=
-  { fn [decl (qt intTy)] [(0, { params := [], body, term := ret1 })] with params := [(0, pt)] }
+/-- `x := *p; return 1`, `p` the parameter bound at `pt` (by default
+`int`) to slot `0` (`ps` the parameters, `d` the slot's declaration). -/
+def parF (body : List Inst := [.op plainLoad]) (pt : Sty := .cint) (ps : List (SlotId × Sty) := [(0, pt)])
+    (d : SlotDecl := decl (qt intTy)) : Func :=
+  let f := fn [d] [(0, { params := [], body, term := ret1 })]
+  { f with params := ps, sig := { f.sig with params := ps.map (·.2) } }
 def parC : Cand := { cand0 with par := true }
 def parIns : Std.HashMap IR.Label St := ({} : Std.HashMap IR.Label St).insert 0 ⟨1, 1, 1⟩
 def parSel : Sel := { cands := [parC], claims := cl [⟨.cint, xi⟩], ins := parIns }
@@ -311,10 +343,45 @@ def parSel : Sel := { cands := [parC], claims := cl [⟨.cint, xi⟩], ins := pa
 #guard !selOk parF { parSel with cands := [cand0], ins := ins0, claims := {} } true
 /- Bound at another type than the candidate's access type. -/
 #guard !selOk (parF (pt := .int .b32 false)) parSel true
-/- A `free` of the parameter's slot in the body. -/
+/- A `free` of the parameter's slot in the body, or an `alloc`. -/
 #guard !selOk (parF [.op plainLoad, .free [0]]) parSel true
-/- A local's slot marked as a parameter's. -/
-#guard !selOk callF { good with cands := [{ cand0 with par := true }], ins := parIns } true
+#guard !selOk (parF [.op plainLoad, .alloc [0]]) parSel true
+/- A slot no parameter binds, marked as a parameter's. -/
+#guard !selOk (parF (ps := [])) parSel true
+/- The address of the parameter's slot passed to a call. -/
+def gSigP : Sig := { params := [.ptr], ret := none }
+#guard !selOk (parF [.op plainLoad, .op (.call none (.direct ⟨"g", false⟩) gSigP [⟨.ptr, .slot 0⟩])]) parSel true
+/- A pointer parameter, loaded at its own type and otherwise as the
+honest choice: only the integer restriction refuses it. -/
+def ptrParF : Func :=
+  parF [.op (.load xp (.slot 0) 8 .plain)] .ptr (d := decl (qt (.pointer (qt intTy))) 8)
+def ptrParC : Cand := { slot := 0, idx := 0, ty := .ptr, decl := decl (qt (.pointer (qt intTy))) 8, par := true }
+#guard !selOk ptrParF { cands := [ptrParC], claims := cl [⟨.ptr, xp⟩], ins := parIns } true
+/- The same at `int`, accepted: the control. -/
+#guard selOk parF { cands := [parC], claims := cl [⟨.cint, xi⟩], ins := parIns } true
+/- Each of the binding's three entry bits cleared in turn. -/
+#guard !selOk parF { parSel with ins := ({} : Std.HashMap IR.Label St).insert 0 ⟨0, 1, 1⟩, claims := {} } true
+#guard !selOk parF { parSel with ins := ({} : Std.HashMap IR.Label St).insert 0 ⟨1, 0, 1⟩, claims := {} } true
+#guard !selOk parF { parSel with ins := ({} : Std.HashMap IR.Label St).insert 0 ⟨1, 1, 0⟩, claims := {} } true
+
+/-! #### A parameter and a local -/
+
+/-- `x := *p; alloc s; *s := 1; y := *s; return 1`, `p` the parameter at
+slot `0`, `s` the local at slot `1`. -/
+def parLocF : Func :=
+  let f := fn [decl (qt intTy), decl1]
+    [(0, { params := [], body := [.op plainLoad, .alloc [1], .op (.store (.slot 1) one 4),
+             .op (.load yi (.slot 1) 4 .char)], term := ret1 })]
+  { f with params := [(0, .cint)], sig := { f.sig with params := [.cint] } }
+def parLocSel (en : St) : Sel :=
+  { cands := [parC, cand1], claims := cl [⟨.cint, xi⟩, ⟨.cint, yi⟩],
+    ins := ({} : Std.HashMap IR.Label St).insert 0 en }
+/- The parameter's bits only: accepted, both loads replaced. -/
+#guard selOk parLocF (parLocSel ⟨1, 1, 1⟩) true && nRep parLocF (parLocSel ⟨1, 1, 1⟩) == 2
+/- An extra bit for the local, in each mask. -/
+#guard !selOk parLocF (parLocSel ⟨3, 1, 1⟩) true
+#guard !selOk parLocF (parLocSel ⟨1, 3, 1⟩) true
+#guard !selOk parLocF (parLocSel ⟨1, 1, 3⟩) true
 /- The search finds the honest choice. -/
 #guard selOk parF (select parF true) true && nRep parF (select parF true) == 1
 

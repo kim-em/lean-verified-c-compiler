@@ -31,8 +31,8 @@ the pass `promote`, the schedule's first) uses it.
 slot of a writable, non-volatile, non-atomic integer or
 pointer type (`promotableType`), not a parameter's unless parameters are
 admitted (`pm`, M3-d: an integer parameter at its binding's type,
-`parOk`, whose slot then holds the binding's value at the entry,
-`entrySt`), every `Expr.slot` occurrence of which
+`parOk`, whose binding the analysis takes as a write of a determinate
+value made before the entry, `entrySt`), every `Expr.slot` occurrence of which
 is the address of a `plain` or `char` load, a store or an
 initialisation at one scalar type `ty` of its full size (`accessTy`), at
 a positive alignment dividing the slot's, whose stored value does not
@@ -194,29 +194,38 @@ def allocFreeSlots (f : Func) : List SlotId :=
     | .alloc ss | .free ss => ss
     | _ => []
 
+/-- The same as a set, built once per search or check (`parOk`). -/
+def allocFreeSet (f : Func) : Std.HashSet SlotId := Std.HashSet.ofList (allocFreeSlots f)
+
 /-- **A parameter's slot as a candidate** (M3-d; docs/design/OPT.md,
-section 3.3, *M3*, the ruling of 2026-12-25): the slot is bound by one of
-`f`'s parameters (`Func.params`, the first binding of it) at the
-candidate's access type, which is an integer type (`_Bool` and
-enumerations among them; no pointer, no floating type), so that the
-binding's chunk (`chunkOf`) is every access's, and no `alloc` or `free`
-of `f` names it. The slot's privacy is `candOk`'s and the occurrence
-rule's, as for a local: a parameter whose address is taken (passed out,
-stored or compared) or whose slot has any occurrence other than a
-candidate's load, store or initialisation is no candidate (`instOkC`,
-`termOkC`). -/
-def parOk (f : Func) (c : Cand) : Bool :=
+section 3.3, *M3*, the ruling of 2026-12-25): the first entry of `f`'s
+parameters (`Func.params`) that names the slot binds it at the
+candidate's access type, which is an IR integer type (no pointer, no
+floating type), so that the binding's chunk (`chunkOf`) is every access's
+(every candidate's accesses are at its access type), and no `alloc` or
+`free` of `f` names it (`af`, `allocFreeSet`). The first entry is the
+binding only with no slot bound twice (`Cfg.FuncOk`'s `paramsNodup`,
+which the pass's premises give). A C `_Bool` lowers to the IR type
+`.int .b8 false`, decoded as any integer; the C intake refuses
+definitions with `_Bool` parameters. The slot's privacy is `candOk`'s
+and the occurrence rule's, as for a local: a parameter whose slot has a
+surviving IR occurrence other than a candidate's load, store or
+initialisation (its address passed out, stored or compared) is no
+candidate (`instOkC`, `termOkC`); that later loads see the bytes the
+binding left also uses M3-c's startup, ownership and privacy
+invariant. -/
+def parOk (f : Func) (af : Std.HashSet SlotId) (c : Cand) : Bool :=
   (f.params.lookup c.slot == some c.ty) && (match c.ty with | .int _ _ => true | _ => false) &&
-    !(allocFreeSlots f).contains c.slot
+    !af.contains c.slot
 
 /-- A candidate's own facts: its declaration is `f`'s, and its slot and
 type are of the kinds promotion keeps; a parameter's slot only with
 parameters admitted (`pm`) and `parOk`, any other slot not a
 parameter's. -/
-def candOk (pm : Bool) (f : Func) (dt : Std.HashMap SlotId SlotDecl) (dyn par : Std.HashSet SlotId) (c : Cand) :
+def candOk (pm : Bool) (f : Func) (dt : Std.HashMap SlotId SlotDecl) (dyn par af : Std.HashSet SlotId) (c : Cand) :
     Bool :=
   dt[c.slot]?.isEqSome c.decl && !dyn.contains c.slot &&
-    (if c.par then pm && parOk f c else !par.contains c.slot) &&
+    (if c.par then pm && parOk f af c else !par.contains c.slot) &&
     promotableType c.decl.type && accessTy c.decl c.ty
 
 /-- The candidates' indices are their positions, from `n`. -/
@@ -258,9 +267,9 @@ def St.meet (a b : St) : St := ⟨a.live &&& b.live, a.set &&& b.set, a.det &&& 
 def St.imp (a b : St) : Bool := (b.live &&& a.live) == b.live && (b.set &&& a.set) == b.set && (b.det &&& a.det) == b.det
 def St.zero : St := ⟨0, 0, 0⟩
 
-/-- The state at the entry: every parameter candidate's slot holds the
-binding's determinate value (live, set and determinate; the prologue
-reads it, M3-d), every other candidate none. -/
+/-- The certificate's state at the entry: a parameter candidate's bits
+all set (live, set and determinate: the binding's value, which the
+prologue reads, M3-d), every other candidate's clear. -/
 def entrySt (cs : List Cand) : St :=
   cs.foldl (fun st c => if c.par then ⟨bitOn st.live c.idx, bitOn st.set c.idx, bitOn st.det c.idx⟩ else st)
     St.zero
@@ -374,8 +383,8 @@ def Sel.st (σ : Sel) (l : Label) : St := σ.ins.getD l .zero
 /-- **The check.** Every candidate's facts, no slot twice; the claims'
 temporaries (`claimsOk`); every instruction's and
 terminator's slot occurrences against them; at the entry the state
-`entrySt` (a parameter candidate holds its binding's value, any other
-candidate has no instance); every block's body justifies its claims
+`entrySt` (a parameter candidate's bits set, for its binding's value,
+any other candidate's clear); every block's body justifies its claims
 from its start state and ends in a state giving each successor's; every
 edge justifies its target's parameter claims. Parameter candidates are
 admitted only with `pm` (M3-d; off in the pass until M3-d-3). -/
@@ -383,8 +392,9 @@ def selOk (f : Func) (σ : Sel) (pm : Bool := false) : Bool :=
   let C := candTab σ.cands
   let dyn : Std.HashSet SlotId := Std.HashSet.ofList f.dynIds
   let par : Std.HashSet SlotId := Std.HashSet.ofList (f.params.map (·.1))
+  let af := allocFreeSet f
   let ix := f.index
-  idxOk 0 σ.cands && σ.cands.all (candOk pm f (declTab f) dyn par) && candsTabOk σ.cands && claimsOk f σ.claims &&
+  idxOk 0 σ.cands && σ.cands.all (candOk pm f (declTab f) dyn par af) && candsTabOk σ.cands && claimsOk f σ.claims &&
     σ.st f.entry == entrySt σ.cands &&
     f.blocks.all fun lb =>
       lb.2.body.all (instOkC C) && termOkC C lb.2.term &&
@@ -431,12 +441,13 @@ def findCands (f : Func) (pm : Bool := false) : List Cand :=
   let sc := scan f dt
   let dyn : Std.HashSet SlotId := Std.HashSet.ofList f.dynIds
   let par : Std.HashSet SlotId := Std.HashSet.ofList (f.params.map (·.1))
+  let af := allocFreeSet f
   let ok := f.slots.filterMap fun d =>
     match sc[d.id]? with
     | some (some t) =>
       let isPar := par.contains d.id
       if dt[d.id]?.isEqSome d && !dyn.contains d.id &&
-          (!isPar || pm && parOk f { slot := d.id, idx := 0, ty := t, decl := d, par := true }) &&
+          (!isPar || pm && parOk f af { slot := d.id, idx := 0, ty := t, decl := d, par := true }) &&
           promotableType d.type && accessTy d t then some (d, t, isPar) else none
     | _ => none
   -- One candidate per slot: the first declaration.
