@@ -16,14 +16,17 @@ Regressions for docs/design/ATOMICS.md, A5-4b:
   the `.bool` chunk, which initialises as the lowered unsigned byte; an
   atomic type whose size is not its base's has no alignment (C's
   `atomicScalarOk`), so no initialiser of it is related;
-- the conversion before a read-modify-write's `armw` (`lcStep_set`):
-  of an integer operand it steps (the stutter), of an operand with no
-  integer value it has no step (the target goes wrong, as C's operation
-  has no rule);
+- the conversion before an integer read-modify-write's `armw` (the
+  `set` whose step `lcStep_set` takes apart): an `InstrStep` of it on an
+  integer operand (the stutter's step), none on `.undef`;
 - an operate-then-fetch read-modify-write's new value through its three
   `set`s (`armwNew_setsTo`): on an `unsigned char` holding 255, plus 1,
   the old value 255 promoted to `int`, the sum 256, and the new value
-  `0`, its conversion back.
+  `0`, its conversion back, each intermediate value pinned.
+
+An `_Atomic` type whose recorded alignment exceeds its base's is
+initialised at the atomic alignment; `_Atomic float` and `_Atomic double`
+at their formats' chunks at the floats flag only.
 -/
 
 namespace VerifiedCC.Proof.Lower.AtomStepTests
@@ -60,6 +63,29 @@ no access: no initialiser of it is related (`FullRAt.init`). -/
 example : C.alignOf Target.x86_64_linux #[] aIntBadQ.ty = none ∧ C.accessOf Target.x86_64_linux #[] aIntBadQ = none := by
   decide
 
+/-- An `_Atomic int` recorded with alignment 8: C initialises it at 8,
+not at the base's 4. -/
+def aInt8Q : QualType := .mk (.atomic (.int .int) 4 8) {} none
+
+example : C.accessOf Target.x86_64_linux #[] aInt8Q = some (.int 4 true, 8) := by decide
+
+example : ∃ c, C.accessOf Target.x86_64_linux #[] aInt8Q = some (c, 8) ∧ ChunkR c (.int .b32 true) :=
+  accessOf_initTyA (fl := false) (by decide) (by decide) (by decide)
+
+/-- `_Atomic double` and `_Atomic float`: at the floats flag, their
+formats' chunks; without it, no view of them is admitted. -/
+def aDblQ : QualType := .mk (.atomic (.float .double) 8 8) {} none
+def aFltQ : QualType := .mk (.atomic (.float .float) 4 4) {} none
+
+example : ∃ c, C.accessOf Target.x86_64_linux #[] aDblQ = some (c, 8) ∧ ChunkR c (.flt .f64) :=
+  accessOf_initTyA (fl := true) (by decide) (by decide) (by decide)
+
+example : ∃ c, C.accessOf Target.x86_64_linux #[] aFltQ = some (c, 4) ∧ ChunkR c (.flt .f32) :=
+  accessOf_initTyA (fl := true) (by decide) (by decide) (by decide)
+
+example : initTy #[] false (Typed.atomBase aDblQ) = false ∧ initTy #[] false (Typed.atomBase aFltQ) = false := by
+  decide
+
 /-- The non-atomic view of a type `initTy` admits at its own view is the
 type (`initTy_atomBase` at `false`). -/
 example : initTy #[] false (Typed.atomBase (.mk (.int .int) {} none)) = true :=
@@ -79,10 +105,8 @@ def conv1 : Instr := .set (⟨5⟩ : Temp (.int .b32 true)) (.conv (.temp (⟨4�
 example (m : C.Mem) : InstrStep G ρ₁ conv1 m (ρ₁.set ⟨.int .b32 true, ⟨5⟩⟩ (.int 1)) m :=
   .set (by simp [ρ₁, Expr.eval, Cfg.Temps.set, IR.asInt]; rfl)
 
-/-- Of an operand with no integer value (nothing in temporary 4) the
-conversion has no step: the target goes wrong (`lcStep_set`), where C's
-read-modify-write has no rule (`AtomicRMWNew.arith` needs an integer
-operand). -/
+/-- Of an operand `.undef` (temporary 4 of `Cfg.Temps.init`) the
+conversion has no `InstrStep`: `lcStep_set`'s stuck case. -/
 example (m : C.Mem) : ¬ ∃ ρ' m', InstrStep G Cfg.Temps.init conv1 m ρ' m' := by
   rintro ⟨ρ', m', h⟩
   cases h with
@@ -113,6 +137,15 @@ example : SetsTo G ρ₂
   have h0 : convTo Bits.b8 false 256 = 0 := by decide
   rw [h0] at h
   exact h
+
+/-- The intermediate values: 255 promoted to `int` in temporary 5, the
+sum 256 in temporary 6 (not truncated), and the conversion back `0`. -/
+example : (Expr.conv (.temp (⟨4⟩ : Temp (.int .b8 false))) : Expr (.int .b32 true)).eval G ρ₂ = some (.int 255) ∧
+    (Expr.bin .add (.temp (⟨5⟩ : Temp (.int .b32 true))) (.const 1)).eval G
+      (ρ₂.set ⟨.int .b32 true, ⟨5⟩⟩ (.int 255)) = some (.int 256) ∧
+    (Expr.conv (.temp (⟨6⟩ : Temp (.int .b32 true))) : Expr (.int .b8 false)).eval G
+      ((ρ₂.set ⟨.int .b32 true, ⟨5⟩⟩ (.int 255)).set ⟨.int .b32 true, ⟨6⟩⟩ (.int 256)) = some (.int 0) := by
+  refine ⟨?_, ?_, ?_⟩ <;> simp [ρ₂, Expr.eval, Cfg.Temps.set, IR.asInt] <;> decide
 
 end
 

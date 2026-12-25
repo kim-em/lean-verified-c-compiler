@@ -481,7 +481,8 @@ theorem store_holding (bs bs' : List (BitVec 8)) (v : Int) (he : C.Mem.encode (.
     (C.Block.writableBytes_of_constFree rfl (constFree_ord _) _ _) he
 
 /-- **On 7: the lowered fetch steps, yielding 7 and leaving 8, and is C's**,
-an access that hits no volatile bit (`¬ VolHit`, so C's `Step.atomic`). -/
+an access that hits no volatile bit (`¬ VolHit`, the no-hit premise of
+C's `Step.atomic`). -/
 theorem fadd_seven : ∃ m₂, InstrStep G ρ₃ fadd (memAt (holding [7, 0, 0, 0]))
       (ρ₃.set ⟨.int .b32 true, ⟨4⟩⟩ (.int 7)) m₂ ∧
     (∃ blk, m₂.blocks 0 = some blk ∧ C.Mem.getBytes blk 4 4 = ([8, 0, 0, 0] : List (BitVec 8)).map .int) ∧

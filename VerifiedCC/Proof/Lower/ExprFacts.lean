@@ -122,9 +122,11 @@ inductive StartAt (fl : Bool) (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont �
       StartAt fl G X e .ret k (code ++ .ret r :: L) B
   /-- The first remaining initialiser of an automatic object, in slot
   `s` of block `b` (`C.Step.initStore` of the first step). An `_Atomic`
-  subobject is stored at its non-atomic type (`Frontend.Typed.atomBase`; C17
-  7.17.2.1p2: initialisation is not an atomic operation), and is not
-  volatile. -/
+  subobject is stored at its non-atomic type (`Frontend.Typed.atomBase`; a
+  scalar's initialisation is a store of its value, C17 6.7.9p11, not an
+  atomic operation). The match excludes a volatile atomic destination
+  (the last premise; `Typed.atomVolInit` and `Lower.initStep` refuse one,
+  volatility inherited from an enclosing object included, 6.5.2.3p3). -/
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
       C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → styOf? X.E.P.enums X.E.T sty.ty.nonAtomic fl = some t →
       C.alignOf X.E.T X.E.P.enums sty.ty = some al → LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →

@@ -25,9 +25,12 @@ type (`accessOf_slice`) or, at the flag, a floating type `initTy true`
 admits (`Slice.QualType.flt?`: with the slice's qualifiers, of default
 alignment; a `volatile double` member is not one, `accessOf_initTy`), or
 an `_Atomic` one, at its base's chunk and the atomic type's alignment
-(`accessOf_initTyA`; it is not volatile): the same chunk, but for `_Bool`, whose C chunk
-`.bool` initialises as the lowered unsigned byte does
-(`ChunkR.init_iff`); a floating type's is its format's chunk.
+(`accessOf_initTyA`; it takes the plain branch because the match requires
+an atomic destination to be non-volatile, `hav`): the same chunk, but
+for `_Bool`, whose C chunk `.bool` initialises as the lowered unsigned
+byte does, and a pointer to a function, whose C chunk `.fnPtr` the
+lowered `.ptr` stores alike (`ChunkR.init_iff`); a floating type's is
+its format's chunk.
 
 For a volatile subobject (the volatile branch, the lowered store a
 `vstore`, `initInstr`), C's initialisation is undefined if `Initialise`
@@ -170,8 +173,8 @@ theorem accessOf_initTy {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty 
       obtain ⟨hq, -, -⟩ := Progress.flt?_inv hk
       exact ⟨_, flt_access hq ht ha, .refl _⟩
 
-/-- An atomic type's chunk, once it has an alignment (`atomicScalarOk`),
-is its base's. -/
+/-- An atomic type with an alignment (`atomicScalarOk`) has its base's
+chunk, where the base has one (a bit-precise integer base has none). -/
 theorem chunkOf_atomic_base {es : Array LeanCFrontend.Ast.EnumInfo} {b : CType} {sz al₀ al : Nat} {c : C.Chunk}
     (ha : C.alignOf Target.x86_64_linux es (.atomic b sz al₀) = some al) (hb : C.chunkOf Target.x86_64_linux es b = some c) :
     C.chunkOf Target.x86_64_linux es (.atomic b sz al₀) = some c := by
@@ -188,9 +191,11 @@ theorem chunkOf_atomic_base {es : Array LeanCFrontend.Ast.EnumInfo} {b : CType} 
   · cases ha
 
 /-- **The C access of a subobject an initialiser's step matches**, of
-any type `initTy` admits at its non-atomic view (`Frontend.Typed.atomBase`): an
-`_Atomic` subobject is accessed at its base's chunk (`C.chunkOf`), at
-the atomic type's alignment. -/
+a type `initTy` admits at its non-atomic view (`Frontend.Typed.atomBase`), whose
+non-atomic type lowers (`styOf?`) and which has an alignment (for an
+`_Atomic` type, the atomic type's, which a size other than its base's
+lacks): an `_Atomic` subobject is accessed at its base's chunk
+(`C.chunkOf`), at the atomic type's alignment. -/
 theorem accessOf_initTyA {es : Array LeanCFrontend.Ast.EnumInfo} {fl : Bool} {ty : QualType} {t : Sty} {al : Nat}
     (hi : initTy es fl (Frontend.Typed.atomBase ty) = true)
     (ht : styOf? es Target.x86_64_linux ty.ty.nonAtomic fl = some t) (ha : C.alignOf Target.x86_64_linux es ty.ty = some al) :
