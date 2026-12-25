@@ -3,7 +3,7 @@
 Status: **design; nothing here is built yet.** This is the design note
 that docs/design/HARDENING.md asks for before D2's first PR ("D2b1
 onwards: variable locations"). It was written against main `6708021bd`
-(25 Dec 2026). The coordinator ruled its open points O1 to O5 on 25 Dec
+(25 Dec 2026). The coordinator ruled its open points O1 to O6 on 25 Dec
 (section 9).
 
 PLAN.md stays the authority (*The compiler*, *Debug information*;
@@ -11,7 +11,7 @@ PLAN.md stays the authority (*The compiler*, *Debug information*;
 classification (section 3, *Variable locations*), the exit criteria
 (section 7, *Debug information*) and the ruled subset (section 9,
 Q11 (a)). Where this note and either of them differ, they win and this
-note is wrong. The open points not yet ruled are in section 9.
+note is wrong.
 
 No other compiler's source, verified compiler or formal C semantics was
 consulted. The sources are DWARF 4 and DWARF 5, as registered in
@@ -500,7 +500,7 @@ an existing relation.
   DWARF 4 and 5.
 - At level 1 there are line tables only, as GCC does at `-g1`.
 - At `-gdwarf-2` and `-gdwarf-3`, line tables only, with no variable
-  DIEs (O6).
+  DIEs (O6, ruled (a)).
 - `-g0` emits nothing.
 - Each choice is recorded and replayed with the existing
   `debugLevel` and `dwarfVersion` (docs/DRIVER.md).
@@ -668,13 +668,10 @@ Ruled by the coordinator on 25 Dec:
 - **O5: the reference for D2f.** *Ruled:* printing fixtures,
   cross-checked against GCC `-O0 -g` (section 7).
 
-Open:
-
-- **O6: DWARF 2 and 3.** `-gdwarf-2` and `-gdwarf-3` are accepted
-  today.
-  - (a) Line tables only at those versions, as section 7 says.
-  - (b) Refuse `-g2` with them.
-  - (c) Emit DWARF 3's `.debug_loc`, which has DWARF 4's form, with its
-    own read-back.
-  - Recommendation: (a). It keeps every accepted invocation building,
-    and claims nothing it does not check.
+- **O6: DWARF 2 and 3.** *Ruled (a):* `-gdwarf-2` and `-gdwarf-3`,
+  which are accepted today, give line tables only, with no variable
+  DIEs (section 7). This keeps every accepted invocation building, and
+  claims nothing that is not checked. docs/DRIVER.md's `-g` text says
+  so when D2e1 lands. The options not taken were refusing `-g2` with
+  those versions, and emitting DWARF 3's `.debug_loc` with its own
+  read-back.
