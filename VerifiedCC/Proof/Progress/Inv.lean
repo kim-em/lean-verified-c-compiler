@@ -57,7 +57,7 @@ either, at both flags. So `SInv` alone does not say a state has no
 floating value: a `.ret` state of a `double` function with the memory's
 facts has it; what rules floats out at `false` is its reachability from
 units with `UnitsAt ⟨false, vo, false⟩`. The steps keep it at either flag
-`fl`, at `va = false` (`SInvAt.step`; at `va = true`, 2b-p-2); for units with `UnitsAt ⟨fl, vo, va⟩`, a state with it, the
+`fl`, and at either flag `va`, at `vo = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va⟩`, a state with it, the
 jump invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
 locals' shape (`StateShape`) is final, undefined behaviour, an
 environment violation, a fault or a trap, or has a step
@@ -723,6 +723,15 @@ def MemResOK (t : Target) (P : Program) : Prop :=
       (∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn P.composites q) ∧
       Slice.copyTyOk P.composites P.enums (P.composites.size + 1) d.type.ret.ty = true
 
+/-- A definition's body at `va`: it holds no form excluded at `va`
+(`Stmt.hasVlaStore`), and no local is a variable length array object
+(`Slice.QualType.vlaObject?`: such a local has no static size, so
+`ActOK.sizes` could not hold of an activation of it; a frontend VLA
+object always comes with its `vlaAlloc`, which the first conjunct
+excludes; VLA PR 3 lifts both). -/
+def bodyVaOk (P : Program) (b : FunctionBody) : Bool :=
+  !Stmt.hasVlaStore b.body && b.locals.toList.all fun v => (Slice.QualType.vlaObject? P.enums v.type).isNone
+
 /-- The units: in the first slice, with the typing facts of `Typed` at
 the flags `F` (`Typed.checkAt F.fl P F.va F.vo`: the floats slice, the
 variably modified types and volatile lvalues, which
@@ -730,11 +739,12 @@ variably modified types and volatile lvalues, which
 at `F.va`, `Typed.func` checks the bodies at `vol := false` whatever
 `F.vo`, `UnitsAt.vlaVo`), at `F.va` with no body of a definition of
 `P.functions` holding a form excluded at `va` (`Stmt.hasVlaStore`: a VLA
-storage statement or an `excludedNode`), and the scoping of `Scoped`, for the target of
+storage statement or an `excludedNode`) or declaring a VLA object
+(`bodyVaOk`), and the scoping of `Scoped`, for the target of
 the slice. -/
 structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
-  typed : ∀ P ∈ L.units, ((!F.va || P.functions.toList.all fun d => d.body.all fun b => !Stmt.hasVlaStore b.body) &&
+  typed : ∀ P ∈ L.units, ((!F.va || P.functions.toList.all fun d => d.body.all fun b => bodyVaOk P b) &&
     Typed.checkAt F.fl P F.va F.vo) = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
@@ -776,6 +786,19 @@ theorem UnitsAt.noStore {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program
   simp only [hva, Bool.not_true, Bool.false_or, Bool.and_eq_true, List.all_eq_true] at h
   have := h.1 d hd
   rw [hb] at this
-  simpa using this
+  simp only [Option.all_some, bodyVaOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
+  exact this.1
+
+/-- At `F.va`, no local of a definition of `P.functions` of a unit of
+`UnitsAt` is a variable length array object (`bodyVaOk`). -/
+theorem UnitsAt.noVlaObj {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units)
+    (hva : F.va = true) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {b : FunctionBody} (hb : d.body = some b) :
+    ∀ v ∈ b.locals.toList, (Slice.QualType.vlaObject? P.enums v.type).isNone = true := by
+  have h := hU.typed P hP
+  simp only [hva, Bool.not_true, Bool.false_or, Bool.and_eq_true, List.all_eq_true] at h
+  have := h.1 d hd
+  rw [hb] at this
+  simp only [Option.all_some, bodyVaOk, Bool.and_eq_true, List.all_eq_true] at this
+  exact this.2
 
 end VerifiedCC.Proof.Progress

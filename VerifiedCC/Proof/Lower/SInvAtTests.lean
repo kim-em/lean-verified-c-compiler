@@ -130,7 +130,7 @@ example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     subst hd'
     simp only [dblFn, Option.some.injEq] at hbd; subst hbd
     rfl
-  have := Progress.enter_fun dblUnit_unitsAt hdef hm hb hns
+  have := Progress.enter_fun dblUnit_unitsAt (by simp) hdef hm hb hns
   rwa [Progress.entryS_of_noVol hnv] at this
 
 /-- **The body of any activation of `dblUnit`** has the statement facts at
