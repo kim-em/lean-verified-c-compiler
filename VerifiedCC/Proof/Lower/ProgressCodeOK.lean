@@ -449,9 +449,11 @@ theorem StRAt.allOK {fn G ρ X i s k m S K m'} (h : StRAt fl G ρ X i s k m S K 
 theorem exprMatch_codeOK {ps us P X e c k a m mL code B a'} (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (h : (exprMatchAt fl us).cur X e c k a m mL code B a') :
     CodeOK a'.fn code B := by
-  rcases h with ⟨hf, -⟩ | hm
+  rcases h with ⟨hf, -⟩ | hm | hv
   · exact (fullM_allOK hf (hA.slotsDecl hX)).codeOK
   · obtain ⟨i, rest, rfl, -⟩ := hm.head
+    exact codeOK_instr
+  · obtain ⟨i, rest, rfl, -⟩ := hv.head
     exact codeOK_instr
 
 end VerifiedCC.Proof.Lower

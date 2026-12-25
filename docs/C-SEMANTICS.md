@@ -346,7 +346,9 @@ through a pointer to a `va_list` structure neither const nor volatile, at
 naming no structure or union, on the decay of an automatic `va_list`
 object of the function, named directly and used only as the operand of
 `va_start`, `va_end` and `va_arg` (`Slice.checkVaUses`, `slice.expr`,
-`slice.va-arg-comp`, `slice.va-arg-list`), `va_start` and
+`slice.va-arg-comp`, `slice.va-arg-list`; and an automatic `va_list`
+object with an initialiser is refused whether or not `va_arg` reads it,
+`slice.va-list-init`), `va_start` and
 `va_end` since PR 1b, each, in the elaborated tree, the whole
 expression of an expression statement, not inside a statement
 expression or compound literal, with an operand that is the decay of an automatic `va_list` object of the function, named directly
@@ -692,6 +694,9 @@ rule*), apart from the character read below:
   that the volatile rules give an event (`VolAbi`'s values: a volatile
   complex access has no event, `RedUB.volCplxLoad`, and the lowering
   refuses volatile floating accesses) (`VolStep.load`, which writes the pick back; `Step.volUB` and `Step.volRMWUB`, through `RevealPick`).
+  The atomic accesses of an object (`Mem.ALoad`, `Mem.ARmw`,
+  `Mem.ACasFail`) are `Mem.LoadV` reads too and pick as the ordinary ones
+  do (*Atomics*, *Picked reads*).
   Reads that do not pick:
   * a `_Bool` read (on this target every byte but 0 and 1 is a
     non-value representation of `_Bool`, System V AMD64 ABI §3.1.2; C17
@@ -701,13 +706,11 @@ rule*), apart from the character read below:
   * an `asm` read-write register operand (`AsmArgs.outRW`, `Mem.Load`):
     `asm` is GNU's, with no C17 rule for the operand's read, and its
     indeterminate value has no ABI value (restriction 2);
-  * the atomic accesses of an `_Atomic` character object and a
-    compare-exchange's read of `*expected` (`Mem.ALoad`, `Mem.ARmw`,
-    `Mem.ACasFail`: the layer the concurrency milestone replaces; an
+  * a compare-exchange's read of `*expected` (`Mem.Load`: an
     indeterminate byte read so stays indeterminate, less defined than
     C17 where the type has no non-value representation, and kept out by
-    the driver's `profile.atomics` and by `slice.atomic`, the
-    `*expected` case being #504's, *Atomics*);
+    the driver's `profile.atomics` and by `slice.atomic`, #504's,
+    *Atomics*);
   * `va_arg`'s reads (`Red.vaArgReg`, `Red.vaArgOvf`, `Red.vaArgSse`,
     `Red.vaArgSseOvf`, `Mem.Load`): of the
     `va_list` structure, whose fields are wider than a byte, and of an
@@ -6019,7 +6022,14 @@ typedef that sets no bound (*Excluded* below).
   negative is undefined (6.7.6.2p5: "each time it is evaluated it shall
   have a value greater than zero"; `vla_bound_zero_ub`,
   `vla_bound_neg_ub`), as is an indeterminate one (*Uninitialised
-  reads*; `vla_bound_indet_ub`).
+  reads*; `vla_bound_indet_ub`). The store of a positive value has no
+  rule if it fails. `Frontend.Typed` checks the bound object's exact
+  layout: `size_t`, at exactly the alignment of its access
+  (`Typed.boundObjOk`; the frontend's synthesised bound objects have it,
+  a reserved-name object declared with `_Alignas` need not, and is
+  refused), rather than make the failed store undefined (decision 72).
+  The store into a live object allocated at that layout then succeeds
+  once the value checks above pass.
 * **Allocation** (`Step.vlaAllocS`, `vlaAllocV`). The size is evaluated
   as a full expression, and a new block of that many bytes is
   allocated and given to the array in the activation (6.2.4p7: the
@@ -6199,7 +6209,12 @@ typedef that sets no bound (*Excluded* below).
   indeterminate has no step either, a restriction of the model (C17 asks
   `size_t` to hold the result of `sizeof`, 6.5.3.4p4, not the bound).
   The node is a redex of the slice, so each is undefined
-  (`vla_bound_expr_zero_no_step`, `vla_bound_expr_bad_ub`). The node's value is `rest`'s, an
+  (`vla_bound_expr_zero_no_step`, `vla_bound_expr_bad_ub`), as is any
+  other case where `Red.vlaBoundL` cannot store, such as a dead target
+  block (`Step.exprUB`). `Frontend.Typed` checks the bound object's
+  layout here too (`Typed.boundObjOk`, as at a declarator, *Bounds*
+  above), which rules out a layout failure for a live object allocated
+  at that layout. The node's value is `rest`'s, an
   rvalue, with the size's accesses kept in its footprint
   (`vla_bound_expr_value`). For a type name the frontend emits the node
   exactly when the type name has a bound of its own to evaluate: for a
@@ -8097,7 +8112,27 @@ the case as unreachable, and some forbid more, as said:
   block (`VaCursor`), which a list whose arguments all fit in registers
   may leave at any address or unwritten (`va_arg_env_no_cursor`); the
   member is still decoded (`VaListGet` or `VaListGetFp`, as every read
-  of the structure is), which may reveal or expose blocks as any pointer read does. <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
+  of the structure is), which may reveal or expose blocks as any pointer read does.
+  `VaEnvArea` asks only the slot's block's owner, not that the environment
+  started the list: a list whose bytes the units wrote, with the selected
+  area (its `reg_save_area`, or its `overflow_arg_area` for the overflow
+  rules) in storage the environment owns (an argument string, an external
+  object), meets it too, and a `va_arg` on such a list whose other premises
+  hold (its load succeeds: the area is long enough and aligned, and no
+  other undefined behaviour applies) would be defined where C17 makes it
+  undefined (no `va_start` or `va_copy` made the list fit for `va_arg`,
+  7.16.1.1p2). The disjunct is sound for compiled programs only because the
+  intake keeps every such list out: in a compiled program a list that
+  `va_arg` reads gets a usable area pointer only from `va_start`, or from
+  `va_copy` of such a list (its declaration otherwise zeroes it or leaves
+  it indeterminate, and `va_arg` only advances its cursors):
+  `slice.va-list-init` refuses every initialiser of an automatic `va_list`
+  (tests/intake/reject/va-list-init-{env,null,unread,copy}.c), and
+  `slice.va-arg-list` refuses a `va_arg` whose operand is not an automatic
+  list of the function named directly, or whose list escapes or is a
+  copy of one that does (`vaTainted`). Tying
+  `VaEnvArea` to a list the environment passed in is a later varargs item
+  (#1552). <a id="c17-55"></a>*More defined than C17 (7.16.1.1p2): forbids* treating as unreachable a `va_arg` whose selected area is the environment's (`VaEnvArea`; a units' area reached through a list in the environment's storage keeps its record checks) and whose rule's other premises hold (its load succeeds), the mismatch or exhaustion alone not making it undefined (other undefined behaviour, such as `RedUB.volVa`'s, still applies), when its type does not match the argument, or when it reads past the last actual argument (bytes left in the save area are read).
 * `va_copy` asks nothing of `src`'s bytes, its pointers' provenance
   included: an external variadic function with no variadic argument may
   leave both unwritten
@@ -8228,7 +8263,7 @@ imprecisions*); every other operand and type is refused, a completeness
 limit, with a message of its own (`float`, which arrives as `double`;
 `_Bool`, the character types and `short`, which arrive as `int`;
 `__int128`, `long double` and the complex types; structures and unions;
-any other type; the operand; and the list; tests/intake/reject/va-arg-*.c). The compiled `va_arg`
+any other type; the operand; and the list; tests/intake/reject/va-arg-*.c). Separately, an automatic `va_list` object declared with an initialiser is refused whether or not `va_arg` reads it (`slice.va-list-init`, tests/intake/reject/va-list-init-*.c): C17 allows the initialiser (6.7.9), but it can write a list that `VaEnvArea` accepts, though only `va_start` and `va_copy` make a list fit for `va_arg` (7.16.1.1p2); a completeness limit, not a C17 constraint. The compiled `va_arg`
 is the psABI's algorithm (§3.5.7), as a branch-free sequence that
 stores both cursor fields (the unchanged one rewritten with its own
 bytes) and compares a `double`'s `fp_offset` with 160, where GCC
@@ -9402,10 +9437,11 @@ compare-exchange is a read and a write in one step with nothing between
 them, so it is indivisible (7.17.7.5p2, 7.17.7.3p2, 7.17.7.4p3,
 6.5.16.2p3). Each rule reaches the bytes through `Mem.ALoad`,
 `Mem.AStore`, `Mem.ARmw` and `Mem.ACasFail`, which carry the order and
-are the ordinary `Mem.Load` and `Mem.Store` here (so the value read is
-decoded from the memory the step is given, with the same rules for
-dead, out-of-bounds, misaligned, read-only and indeterminate cases as
-any access: `load_dead_ub`, `store_readonly_ub`). Each `AtomicStep` is
+are the ordinary read and store, `Mem.LoadV` and `Mem.Store`, here (so the
+value read is decoded from the memory the step is given, with the same
+rules for dead, out-of-bounds, misaligned, read-only and indeterminate
+cases as any access, an indeterminate byte picked as an ordinary read
+picks it: `load_dead_ub`, `store_readonly_ub`). Each `AtomicStep` is
 labelled (`AtomicAcc`) with the order (`consume` labelled `acquire`, as
 GCC implements it, for the fences too, which 7.17.4.1p2 makes the same;
 `labelOrder`), the object's bytes and the values read and written, and
@@ -9414,6 +9450,34 @@ writes (`casFail`), the ordinary accesses that are part of the
 operation; `Step.atomic` drops the label. The concurrency milestone is
 to refine `Step.atomic` into an interaction with the memory model, and
 the wrappers into the memory model's operations, from this label.
+
+**Picked reads.** Since an atomic read picks an indeterminate byte as an
+ordinary read does, an operation that computes with the value read is
+judged over every pick, as `RedUB.picked` judges the ordinary operators
+(C17 3.19.3: the value is unspecified, the implementation's choice, not
+the program's): an atomic operation of the slice (`AtomicNodeIn`),
+through a non-volatile-qualified lvalue, with no step once one reveal and
+then one pick of the bytes its read reads are made (`AtomicPick`, on
+`atomicAccessNV`: at the object's chunk, a compare-exchange's `casChunk`,
+when that chunk picks), is undefined (`AtomicUBSome.pickedRMW`,
+`pickedLoad`, `pickedExchange`, `pickedCas`, through `Step.atomicUBSome`).
+This adds undefined behaviour only where C17 already has it for the value
+picked: a signed overflow of an atomic compound assignment, `x += 1` on
+an uninitialised `_Atomic int` for the pick `INT_MAX` (6.5p5,
+6.5.16.2p3), or pointer arithmetic out of the object (6.5.6p8). The
+fetch functions' signed arithmetic is two's complement with no undefined
+result (7.17.7.5p3); the pinned frontend elaborates them, and the GNU
+fetch builtins, as arithmetic in the unsigned type, so `atomic_fetch_add`
+and `atomic_fetch_sub` on such an object have a step for every pick and
+are not undefined by it. A pick does not itself take away the step of a
+load or an exchange that is otherwise defined (its order, 7.17.7.2p2, and
+the object's writability, 6.7.3p6, are checked apart from it). A volatile
+load or exchange is not judged over picks, though its object read is
+`Mem.LoadV` too. A compare-exchange
+of an `_Atomic _Bool` reads at `casChunk`, `.int 1 false`, and so picks:
+it compares representations (7.17.7.4p3, NOTE p4), and `_Bool` has
+non-value representations (6.2.6.1p5), so the pick adds no undefined
+behaviour beyond C17's.
 
 **Memory orders.** An order has no effect with one thread: it only
 constrains what other threads may observe (5.1.2.4, 7.17.3). An order

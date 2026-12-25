@@ -53,7 +53,8 @@ theorem Reach.prepend {fl : Bool} {i : Nat} {s s₁ : C.State × List C.Event} {
   · exact .inr ⟨i', s', .inr ⟨by simpa using h.trans hp, hi⟩, hr⟩
 
 /-- **From what a target step reaches to the simulation's step.** -/
-theorem RelAt.reach {fl : Bool} {vo : Bool} (hO : ObjsPos ps) (hNV : ObjsNoVol ps) (hU : Progress.UnitsAt fl vo (srcL ps)) {i : Nat} {t : Lc.State} {log : List C.Event}
+theorem RelAt.reach {fl : Bool} {vo : Bool} (hO : ObjsPos ps) (hNV : ObjsVolOK ps)
+    (hAN : ∀ P ∈ (srcL ps).units, Progress.AutoNoVol (srcL ps).target P) (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) {i : Nat} {t : Lc.State} {log : List C.Event}
     {s : C.State × List C.Event} {l : Option C.Event} {t' : Lc.State} (h : RelAt EM ps us fl vo E i (t, log) s)
     (hres' : LcRes t → LcRes t')
     (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl vo ps s₁ → LcRes t → ReachAt fl EM ps us E i (s₁, log) l t') :
@@ -78,7 +79,7 @@ theorem RelAt.reach {fl : Bool} {vo : Bool} (hO : ObjsPos ps) (hNV : ObjsNoVol p
     · exact .inr ⟨by simpa using hs.trans hp, hi⟩
   refine .inr ⟨i', s', ⟨hl'.symm, ?_⟩, hp⟩
   rcases hr with hms' | hb
-  · exact .inr ⟨s'.1, .refl _, hms', InvAt.star hU hO hNV hst₀ hinv, hres' hlr⟩
+  · exact .inr ⟨s'.1, .refl _, hms', InvAt.star hU hO hNV hAN hst₀ hinv, hres' hlr⟩
   · exact .inl hb
 
 /-- The step lemmas of one C step reach. -/

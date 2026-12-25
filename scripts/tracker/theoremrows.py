@@ -34,6 +34,7 @@ theorem-proofs.py's check, and its proof, if any, scripts/check-axioms.sh's
 Each returned row also has `kind` ("sample" or "general") and `libc`
 (resolved; empty for a general row).
 """
+import hashlib
 import os
 import re
 import sys
@@ -150,8 +151,10 @@ def units_recipe(name, p):
     """The units of the programs.toml row `p` (of program `name`), a row of
     several units (several_units), as collect.py compiles and links them:
     {"record", "units": [(constant, base, path)], "incs": [(base, path)],
-    "defs"}, `base` "repo" (a path in this repository) or "cache" (a path in
-    the bench cache, under the row's record). The units are its srcs, under
+    "defs", "inputs": [(base, path)]}, `base` "repo" (a path in this
+    repository) or "cache" (a path in the bench cache, under the row's
+    record); the inputs are its `inputs`, files of this repository, each
+    normalized path once. The units are its srcs, under
     its root, then its repo_srcs, in that order (collect.py's link order);
     the include directories its repo_incs, then its incs under its root;
     the defines its defs, each of MACRO_OPTION's form (no level, no
@@ -159,9 +162,11 @@ def units_recipe(name, p):
     plain Lean identifier, and no two units share one. ValueError if the
     row is not of that form (a generation step, libraries, or a key that
     is none of UNITS_KEYS and not an empty list). The one rule the replay
-    (theorem-ast.py) and the proof checker (theorem-proofs.py) apply. A
-    row run through a driver (repo_srcs) needs collect.py's nonblank
-    driver_calls, and no path or define holds a NUL."""
+    (theorem-ast.py), the proof checker (theorem-proofs.py) and the page
+    (generate.py) apply. A row run through a driver (repo_srcs) needs
+    collect.py's nonblank driver_calls, and no path it returns (source,
+    include directory, input) or define holds a NUL; its stdin is not
+    checked here (theorem-proofs.py reads it)."""
     if not several_units(p):
         raise ValueError(f"{name}: not a row of several units (no bench, two or more of srcs and repo_srcs)")
     extra = sorted(k for k in set(p) - UNITS_KEYS if p[k] != [])
@@ -177,7 +182,7 @@ def units_recipe(name, p):
         raise ValueError(f"{name}: its root {root!r} is not in its record {record!r}")
     base = "repo" if record == "repo" else "cache"
     lists = {}
-    for k in ("srcs", "repo_srcs", "incs", "repo_incs", "defs"):
+    for k in ("srcs", "repo_srcs", "incs", "repo_incs", "defs", "inputs"):
         v = p.get(k, [])
         if not (isinstance(v, list) and all(isinstance(x, str) for x in v)):
             raise ValueError(f"{name}: its {k} is not a list of strings")
@@ -205,7 +210,53 @@ def units_recipe(name, p):
         if any(stem == c for c, _, _ in out):
             raise ValueError(f"{name}: two of its units are named {stem!r} (each unit's constant is its name)")
         out.append((stem, b, path))
-    return {"record": record, "units": out, "incs": incs, "defs": list(lists["defs"])}
+    # The files of this repository its run reads, or a unit includes or
+    # finds by a lookup (a header of declarations too), other than its
+    # units (`inputs`): collect.py records their digests beside the
+    # units', and the program module lists them (theorem-ast.py's Input
+    # lines; its replay refuses an undeclared one a unit reads).
+    # (A spelling ending in `/` or `/.` names a directory's entry, so
+    # normalizing it away could name a file collect.py cannot open.)
+    bad = [i for i in lists["inputs"] if i.endswith(("/", "/.")) or i == "."]
+    if bad:
+        raise ValueError(f"{name}: its input {bad[0]!r} ends in '/' or '/.' (a directory's name, not a file's)")
+    inputs = [("repo", _rel(name, "input", i)) for i in lists["inputs"]]
+    if len(set(inputs)) != len(inputs):
+        raise ValueError(f"{name}: its inputs name a file twice")
+    return {"record": record, "units": out, "incs": incs, "defs": list(lists["defs"]), "inputs": inputs}
+
+
+# The keys of a tests/MANIFEST record that can fix its files, a
+# conservative set (bench/fetch.sh's verification of a fetched record
+# uses fetch, unpack and select, and checks kind; file, exclude and tree
+# are the other records' forms): the record's pin. The others (upstream,
+# revision, licence, notes) are prose.
+PIN_KEYS = ("kind", "fetch", "unpack", "select", "file", "exclude", "tree")
+
+
+def record_pin(manifest_text, record):
+    """The SHA-256 of the record `record`'s pin in the tests/MANIFEST text
+    `manifest_text`: its lines of PIN_KEYS, in order, each `key: value`
+    as written, joined by newlines (parsed as bench/fetch.sh parses it: a
+    comment or blank line skipped, `[name]` a heading); None if the
+    manifest names no such record. A module of several units of a fetched
+    record records it (theorem-ast.py's Record line), so a module of
+    another pin of the record (another header at the same path) is
+    stale."""
+    cur, found, lines = None, False, []
+    for line in manifest_text.split("\n"):
+        if re.match(r"^\s*#", line) or not line.strip():
+            continue
+        m = re.match(r"^\[([a-z0-9-]+)\]\s*$", line)
+        if m:
+            cur = m.group(1)
+            found = found or cur == record
+            continue
+        if cur == record:
+            key = line.split(": ", 1)[0]
+            if key in PIN_KEYS:
+                lines.append(line)
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest() if found else None
 
 
 # A program module's doc-comment metadata (theorem-ast.py writes it,

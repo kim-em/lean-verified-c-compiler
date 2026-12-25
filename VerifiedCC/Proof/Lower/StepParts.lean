@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr
 import VerifiedCC.Proof.Lower.CombinedPtr
+import VerifiedCC.Proof.Lower.PathTypedRed
 
 /-!
 # The parts of the expression-step theorem proved apart
@@ -120,11 +121,15 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (k : C.REx
   volAcc : VolAccAt L a k m
   /-- Every exposed block has an address (`InvAt.expAddr`). -/
   expAddr : ExpAddr m
+  /-- The node's source expressions are path-typed (`InvAt.paths`): in
+  particular a load's operand is no volatile parameter's entry read
+  (`LocalNoEntryRead`, for `OrdAccess.scalar`). -/
+  paths : RPT L a.unit a.body k
 
 /-- The setting at the expression C's steps from the node reach. -/
 theorem NodeEnv.star {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {k k' : C.RExpr} {m : C.Mem}
     (h : NodeEnv X G L a k m) (hs : RStar L a k m k' m) : NodeEnv X G L a k' m :=
-  { h with volAcc := h.volAcc.star hs }
+  { h with volAcc := h.volAcc.star hs, paths := pt_rstar hs h.paths }
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `AdvAt`, and a first statement
@@ -468,7 +473,7 @@ structure StepPartsAt (fl : Bool) : Prop where
     {k : C.RExpr} {t : Sty} {n₁ al : Nat} {pa : Expr .ptr} {c : C.Chunk} {cf fe : Bool} {rp : List LeanCFrontend.Ast.ConvKind}, e.ty.quals.volatile = false →
     C.accessOf L.target (L.enums a.unit) e.ty = some (c, al) → ChunkR c t →
     CUL L a G ρ k m pa → (¬ ∃ ρ' m', InstrStep G ρ (.load (⟨n₁⟩ : Temp t) pa al (readKind L.target (L.enums a.unit) e.ty)) m ρ' m') →
-    VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m → Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m
+    LocalNoEntryRead a.body e → VolAccAt L a (.op (.conv .lvalue e cf fe rp) ty [k]) m → Wrongs L a (.op (.conv .lvalue e cf fe rp) ty [k]) m
   /-- `-e`, `~e` with no lowered step. -/
   unaryStuck : ∀ {L : C.Linked} {a : C.Act} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {op : UnaryArith}
     {ak : ArithKind} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {w s} {v : Expr (.int w s)} {n₁ : Nat},

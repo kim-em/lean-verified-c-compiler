@@ -2390,38 +2390,38 @@ def bytes4 (x : Nat) : List (Option (BitVec 8)) := (List.range 4).map fun j => s
 
 /- An atomic load reads as a load: `0x33323130` (the bytes 0x30 to
 0x33, little-endian), the memory unchanged. -/
-#guard atomRun (t := .int .b32 false) (fun _ => false) (.aload (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst false) =
+#guard atomRun (t := .int .b32 false) (fun _ => false) (.aload (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst .char) =
   some (0x33323130, bytes4 0x33323130)
 /- An atomic store writes as a store (a `seq_cst` one too). -/
 #guard atomRun (t := .int .b32 false) (fun _ => false) (.astore (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 7) 4 .seqCst) =
   some (0, bytes4 7)
 /- `atomic_fetch_add`: the old word in `t2`, the sum stored. -/
 #guard atomRun (t := .int .b32 false)
-    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 1) 4 .relaxed false) =
+    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 1) 4 .relaxed .char) =
   some (0x33323130, bytes4 0x33323131)
 /- `sub` wraps at the object's width. -/
 #guard atomRun (t := .int .b8 false)
-    (fun _ => false) (.armw (t := .int .b8 false) .sub ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b8) (s := false) 0x31) 1 .relaxed false) =
+    (fun _ => false) (.armw (t := .int .b8 false) .sub ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b8) (s := false) 0x31) 1 .relaxed .char) =
   some (0x30, [some 0xff, some 0x31, some 0x32, some 0x33])
 /- `and`, `or`, `xor` and `xchg`. -/
 #guard atomRun (t := .int .b32 false)
-    (fun _ => false) (.armw (t := .int .b32 false) .and ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xff) 4 .relaxed false) =
+    (fun _ => false) (.armw (t := .int .b32 false) .and ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xff) 4 .relaxed .char) =
   some (0x33323130, bytes4 0x30)
 #guard atomRun (t := .int .b32 false)
-    (fun _ => false) (.armw (t := .int .b32 false) .or ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0x11) 4 .relaxed false) =
+    (fun _ => false) (.armw (t := .int .b32 false) .or ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0x11) 4 .relaxed .char) =
   some (0x33323130, bytes4 0x33323131)
 #guard atomRun (t := .int .b32 false)
-    (fun _ => false) (.armw (t := .int .b32 false) .xor ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0x11) 4 .relaxed false) =
+    (fun _ => false) (.armw (t := .int .b32 false) .xor ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0x11) 4 .relaxed .char) =
   some (0x33323130, bytes4 0x33323121)
 /- An add carries across bytes, and wraps at the width. -/
 #guard atomRun (t := .int .b32 false)
-    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xd0) 4 .relaxed false) =
+    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xd0) 4 .relaxed .char) =
   some (0x33323130, bytes4 0x33323200)
 #guard atomRun (t := .int .b32 false)
-    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xcccdced0) 4 .relaxed false) =
+    (fun _ => false) (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 0xcccdced0) 4 .relaxed .char) =
   some (0x33323130, bytes4 0)
 #guard atomRun (t := .int .b32 false)
-    (fun _ => false) (.armw (t := .int .b32 false) .xchg ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 9) 4 .seqCst false) =
+    (fun _ => false) (.armw (t := .int .b32 false) .xchg ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 9) 4 .seqCst .char) =
   some (0x33323130, bytes4 9)
 /- A fence changes nothing. -/
 #guard atomRun (t := .int .b32 false) (fun _ => false) (.afence .seqCst) = some (0, bytes4 0x33323130)
@@ -2434,23 +2434,23 @@ more defined than the source, where the source is undefined. Over a
 pointer's fragments read as an integer the source is defined
 (`lc_armw_frag`): it reads the address's bytes, as the flat machine
 does. -/
-#guard atomRun (t := .ptr) (fun _ => false) (.armw (t := .ptr) .add ⟨2⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) 8 .seqCst false) =
+#guard atomRun (t := .ptr) (fun _ => false) (.armw (t := .ptr) .add ⟨2⟩ (.temp ⟨1⟩) (.temp ⟨1⟩) 8 .seqCst .char) =
   some (0x3736353433323130, bytes4 (0x33323130 + 0x9030))
 /- A read-modify-write touching a reserved byte (here the last of the
 four) is undefined: `FAct.instr` gives none, so, with the running
 state's reserved bytes, `FStep.instrWrong` steps silently to `.wrong`,
 as for a load. -/
 #guard atomRun (t := .int .b32 false) (fun a => a == 0x9033)
-    (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 1) 4 .relaxed false) = none
-#guard atomRun (t := .int .b32 false) (fun a => a == 0x9033) (.aload (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false) = none
+    (.armw (t := .int .b32 false) .add ⟨2⟩ (.temp (t := .ptr) ⟨1⟩) (.const (w := .b32) (s := false) 1) 4 .relaxed .char) = none
+#guard atomRun (t := .int .b32 false) (fun a => a == 0x9033) (.aload (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed .char) = none
 
 /- A read-modify-write's store is checked as a store: to a byte not
 known writable it is undefined, though its read alone (an atomic load)
 is defined. -/
 #guard (Cfg.FAct.instr FLV0 (wAct 0x9030 []) (fun _ => false) (fun a => a == 0x9030) mC
-    (.armw .add (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) (.const 1) 4 .relaxed false)).isNone
+    (.armw .add (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) (.const 1) 4 .relaxed .char)).isNone
 #guard (Cfg.FAct.instr FLV0 (wAct 0x9030 []) (fun _ => false) (fun a => a == 0x9030) mC
-    (.aload (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed false)).isSome
+    (.aload (t := .int .b32 false) ⟨2⟩ (.temp ⟨1⟩) 4 .relaxed .char)).isSome
 
 /-! ### The frame's header and outgoing area (`FrameLayout.WF`) -/
 

@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Progress.Flags
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
@@ -42,9 +43,9 @@ first slice (`SInv`), from which `C.progress` follows:
 * **memory** (`C.MInv`) and **scopes** (`ScopesOK`): the blocks the
   activations will free are distinct, alive, and the units'.
 
-The parts with typing facts take the flag `fl` of the units' typing
-(`SInvAt fl`, `GoodSAt fl`, `GoodKAt fl`, `GoodCAt fl`, `GoodStepAt fl`,
-`UnitsAt fl`, ...; `SInv` is `SInvAt false`): at `true` they are
+The parts with typing facts take the flags `F : Flags` of the units'
+typing (`SInvAt F`, `GoodSAt F`, `GoodKAt F`, `GoodCAt F`, `GoodStepAt F`,
+`UnitsAt F`, ...; `SInv` is `SInvAt {}`): at `F.fl = true` they are
 `TypedAt true`'s, with floating expressions, controlling expressions,
 returns and initialisation stores. The expression facts (`GE`, `GR`,
 `NodeOK`) and the returning state's clause take no flag: `GE` has the
@@ -54,8 +55,8 @@ is `false`), and a returning state's result type is not excluded
 either, at both flags. So `SInv` alone does not say a state has no
 floating value: a `.ret` state of a `double` function with the memory's
 facts has it; what rules floats out at `false` is its reachability from
-units with `UnitsAt false`. The steps keep it at either flag
-(`SInvAt.step`); for units with `UnitsAt fl`, a state with it and the
+units with `UnitsAt ⟨false, vo, false⟩`. The steps keep it at either flag
+(`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, false⟩`, a state with it and the
 jump invariant (`JInv`) is final, undefined behaviour, an environment
 violation or a trap, or has a step (`SInvAt.progress`).
 
@@ -333,34 +334,34 @@ def stepRefs : InitStep → List String
 /-- A statement of the activation `a` (of a function of unit `P`) with
 the names `B` in scope, typed at the flag `fl` (`Typed.stmt`; with the
 floats slice at `true`). -/
-def GoodSAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  Typed.stmt (ctxOf P a) a.fn.type.ret s fl false vo = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
+  Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl false F.vo = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
 /-- `GoodSAt` without the floats slice, at `vol := false`. -/
-abbrev GoodS := GoodSAt false false
+abbrev GoodS := GoodSAt {}
 
 /-- A full expression of a statement expression at statement position
 before the statement expression starts (`SEPre`), its value discarded:
 the statement is good (`GoodSAt`, of its statements, `Typed.stmt`). -/
-def SEAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : ExprCont) : Prop :=
-  c = .discard ∧ ∃ E body, SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ GoodSAt fl vo P a B (.expr E)
+def SEAt (F : Flags) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : ExprCont) : Prop :=
+  c = .discard ∧ ∃ E body, SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ GoodSAt F P a B (.expr E)
 
 /-- An initialisation step of an object of type `ty`, typed at the flag
 `fl`. -/
-def GoodStepAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
-  Typed.initStep (ctxOf P a) ty st fl false vo = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+def GoodStepAt (F : Flags) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
+  Typed.initStep (ctxOf P a) ty st F.fl false F.vo = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
 /-- `GoodStepAt` without the floats slice, at `vol := false`. -/
-abbrev GoodStep := GoodStepAt false false
+abbrev GoodStep := GoodStepAt {}
 
 /-- A slot of an initialisation whose values may be evaluated out of
 list order (`C.InitSlot`): a step not yet taken is good, and a held value
 is that of a good store. -/
-def GoodSlotAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (ty : QualType) : InitSlot → Prop
-  | .step st => GoodStepAt fl vo P a B ty st
-  | .held path e _ _ => GoodStepAt fl vo P a B ty (.store path e)
+def GoodSlotAt (F : Flags) (P : Program) (a : Act) (B : List String) (ty : QualType) : InitSlot → Prop
+  | .step st => GoodStepAt F P a B ty st
+  | .held path e _ _ => GoodStepAt F P a B ty (.store path e)
 
 /-- The blocks of a variadic activation's register save area and
 overflow area (`Act.va`, `CallStep.internalVa`): none for another. -/
@@ -371,27 +372,27 @@ def vaBlocks (a : Act) : List BlockId :=
 
 /-- A continuation of the activation `a`, with the names `B` in scope at
 its top, typed at the flag `fl`. -/
-def GoodKAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) : List String → Cont → Prop
+def GoodKAt (F : Flags) (P : Program) (a : Act) : List String → Cont → Prop
   | _, .stop => False
-  | B, .seq rest k => (∀ s ∈ rest, GoodSAt fl vo P a B s) ∧ GoodKAt fl vo P a B k
+  | B, .seq rest k => (∀ s ∈ rest, GoodSAt F P a B s) ∧ GoodKAt F P a B k
   | B, .endBlock bs k => ∃ xs B', B = xs ++ B' ∧ (∀ x ∈ xs, ∃ b ∈ bs, a.locals x = some b) ∧
       ((k = .stop ∧ xs = a.body.params.toList.map (·.var.name) ∧ B' = [] ∧
-          ∀ b ∈ bs, (∃ x ∈ xs, a.locals x = some b) ∨ b ∈ vaBlocks a) ∨ GoodKAt fl vo P a B' k)
-  | B, .loopWhile c body k => GoodSAt fl vo P a B (.while c body) ∧ GoodKAt fl vo P a B k
-  | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStepAt fl vo P a B ty st) ∧
-      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl vo P a B k
-  | B, .loopDo body c k => GoodSAt fl vo P a B (.doWhile body c) ∧ GoodKAt fl vo P a B k
-  | B, .loopFor cond step body i k => GoodSAt fl vo P a B (.for cond step body i) ∧ GoodKAt fl vo P a B k
-  | B, .endSwitch k => GoodKAt fl vo P a B k
+          ∀ b ∈ bs, (∃ x ∈ xs, a.locals x = some b) ∨ b ∈ vaBlocks a) ∨ GoodKAt F P a B' k)
+  | B, .loopWhile c body k => GoodSAt F P a B (.while c body) ∧ GoodKAt F P a B k
+  | B, .initRest b ty steps k => (∀ st ∈ steps, GoodStepAt F P a B ty st) ∧
+      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt F P a B k
+  | B, .loopDo body c k => GoodSAt F P a B (.doWhile body c) ∧ GoodKAt F P a B k
+  | B, .loopFor cond step body i k => GoodSAt F P a B (.for cond step body i) ∧ GoodKAt F P a B k
+  | B, .endSwitch k => GoodKAt F P a B k
   -- A statement expression at statement position (`SEHole`), whose
   -- statements have no label (`seStmtListOk`), no objects and no value.
   | B, .stmtExpr bs v body e c k => bs = [] ∧ v = none ∧ c = .discard ∧ SEHole e ∧ seStmtListOk body = true ∧
-      GoodKAt fl vo P a B k
-  | B, .initSlots b ty slots k => (∀ sl ∈ slots, GoodSlotAt fl vo P a B ty sl) ∧
-      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt fl vo P a B k
+      GoodKAt F P a B k
+  | B, .initSlots b ty slots k => (∀ sl ∈ slots, GoodSlotAt F P a B ty sl) ∧
+      (∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty) ∧ GoodKAt F P a B k
 
 /-- `GoodKAt` without the floats slice, at `vol := false`. -/
-abbrev GoodK := GoodKAt false false
+abbrev GoodK := GoodKAt {}
 
 /-- The temporaries' context (`ExprCont.tmps`). -/
 def _root_.VerifiedCC.C.ExprCont.isTmps : ExprCont → Bool
@@ -399,13 +400,13 @@ def _root_.VerifiedCC.C.ExprCont.isTmps : ExprCont → Bool
   | _ => false
 
 /-- An expression context of the activation `a`, typed at the flag `fl`. -/
-def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
+def GoodCAt (F : Flags) (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
   | .discard => True
   -- A return's value of a function whose result is returned in memory
   -- takes the forms of `RetMemAt` instead.
   | .ret => a.resDest = none
-  | .ite t e => GoodSAt fl vo P a B t ∧ GoodSAt fl vo P a B e
-  | .whileCond c body => GoodSAt fl vo P a B (.while c body)
+  | .ite t e => GoodSAt F P a B t ∧ GoodSAt F P a B e
+  | .whileCond c body => GoodSAt F P a B (.while c body)
   -- A volatile object's initialisation at `vol := true` (`Step.initVol`,
   -- `Step.initVolUB`), not of a complex type, whose initialisation by a
   -- value has no rule; none at `vol := false`. The intake refuses a
@@ -415,12 +416,12 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   -- one of an automatic object of the activation in scope (`x ∈ B`), at
   -- a path (`subobject`) from its declared type.
   | .init b off ty => (accessOf L.target (L.enums a.unit) ty).isSome ∧
-      (match vo with | false => ty.quals.volatile = false | true => ty.quals.volatile = true → ¬ IsCplx L.target ty.ty) ∧
+      (match F.vo with | false => ty.quals.volatile = false | true => ty.quals.volatile = true → ¬ IsCplx L.target ty.ty) ∧
       ∃ x lv path, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧
         subobject L.target P.composites P.enums lv.type path = some (off, ty)
-  | .doCond body c => GoodSAt fl vo P a B (.doWhile body c)
-  | .forCond cond step body i | .forStep cond step body i => GoodSAt fl vo P a B (.for cond step body i)
-  | .switchCond body => GoodSAt fl vo P a B body
+  | .doCond body c => GoodSAt F P a B (.doWhile body c)
+  | .forCond cond step body i | .forStep cond step body i => GoodSAt F P a B (.for cond step body i)
+  | .switchCond body => GoodSAt F P a B body
   | .stmtVal => False
   | .asmOp .. => False
   | .initBF .. => False
@@ -429,13 +430,13 @@ def GoodCAt (fl : Bool) (vo : Bool) (L : Linked) (P : Program) (a : Act) (B : Li
   -- The temporaries of calls returned in memory (`CallStep.internalMem`,
   -- `CallStep.externalMem`), around a context that has none: their
   -- blocks are in the continuation's base (`GoodKTAt`).
-  | .tmps _ c => GoodCAt fl vo L P a B c ∧ c.isTmps = false
-  | .initHold b ty pre path e post => (∀ sl ∈ pre ++ post, GoodSlotAt fl vo P a B ty sl) ∧
-      GoodStepAt fl vo P a B ty (.store path e) ∧
+  | .tmps _ c => GoodCAt F L P a B c ∧ c.isTmps = false
+  | .initHold b ty pre path e post => (∀ sl ∈ pre ++ post, GoodSlotAt F P a B ty sl) ∧
+      GoodStepAt F P a B ty (.store path e) ∧
       ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty
 
 /-- `GoodCAt` without the floats slice, at `vol := false`. -/
-abbrev GoodC := GoodCAt false false
+abbrev GoodC := GoodCAt {}
 
 /-- The continuation `k` with the blocks `bs` added to its outermost
 frame (`Cont.addBase`), in order: the temporaries of a full expression
@@ -445,10 +446,10 @@ def _root_.VerifiedCC.C.Cont.addBases (k : Cont) (bs : List BlockId) : Cont := b
 /-- The continuation of a full expression whose value goes to `c`: a good
 one (`GoodKAt`), with the temporaries of `c` (`ExprCont.tmps`) added to
 its outermost frame, none of them already a scope's. -/
-def GoodKTAt (fl : Bool) (vo : Bool) (P : Program) (a : Act) (B : List String) (c : ExprCont) (k : Cont) : Prop :=
+def GoodKTAt (F : Flags) (P : Program) (a : Act) (B : List String) (c : ExprCont) (k : Cont) : Prop :=
   match c with
-  | .tmps bs _ => ∃ k₀, k = k₀.addBases bs ∧ (∀ b ∈ bs, b ∉ k₀.scopes) ∧ GoodKAt fl vo P a B k₀
-  | _ => GoodKAt fl vo P a B k
+  | .tmps bs _ => ∃ k₀, k = k₀.addBases bs ∧ (∀ b ∈ bs, b ∉ k₀.scopes) ∧ GoodKAt F P a B k₀
+  | _ => GoodKAt F P a B k
 
 /-! ### Activations, frames and scopes -/
 
@@ -479,12 +480,12 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
 
 /-- A suspended full expression, with one call hole, typed at the flag
 `fl`. -/
-def SuspOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
+def SuspOKAt (F : Flags) (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
   ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c = .discard ∨ NotLv e) ∧
-    GoodCAt fl vo L P a B c ∧ GoodKTAt fl vo P a B c k
+    GoodCAt F L P a B c ∧ GoodKTAt F P a B c k
 
 /-- `SuspOKAt` without the floats slice, at `vol := false`. -/
-abbrev SuspOK := SuspOKAt false false
+abbrev SuspOK := SuspOKAt {}
 
 /-- The temporaries of an expression context (`ExprCont.tmps`). -/
 def _root_.VerifiedCC.C.ExprCont.tmpsOf : ExprCont → List BlockId
@@ -503,13 +504,13 @@ def PendOutAt (L : Linked) (rt : QualType) (a : Act) (c : ExprCont) : Prop :=
 
 /-- A suspended frame: a pending call out's activation, which resumes
 without its result temporary (`Step.extRet`), as `SuspOKAt` has it. -/
-def FrameOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) : Frame → Prop
-  | .internal e c k a => SuspOKAt fl vo L m e c k a
-  | .pending _ _ _ rt e c k a => SuspOKAt fl vo L m e c k { a with outDest := none } ∧ PendOutAt L rt a c
+def FrameOKAt (F : Flags) (L : Linked) (m : Mem) : Frame → Prop
+  | .internal e c k a => SuspOKAt F L m e c k a
+  | .pending _ _ _ rt e c k a => SuspOKAt F L m e c k { a with outDest := none } ∧ PendOutAt L rt a c
   | .asm .. => False
 
 /-- `FrameOKAt` without the floats slice, at `vol := false`. -/
-abbrev FrameOK := FrameOKAt false false
+abbrev FrameOK := FrameOKAt {}
 
 /-- The blocks a suspended activation frees when it returns. -/
 def Frame.scopes : Frame → List BlockId
@@ -524,11 +525,11 @@ def ScopesOK (m : Mem) (bs : List BlockId) : Prop :=
   bs.Nodup ∧ ∀ b ∈ bs, ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit
 
 /-- The memory, scopes and suspended frames of a state, at the flag `fl`. -/
-def MemOKAt (fl : Bool) (vo : Bool) (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop :=
-  MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOKAt fl vo L m f
+def MemOKAt (F : Flags) (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop :=
+  MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOKAt F L m f
 
 /-- `MemOKAt` without the floats slice, at `vol := false`. -/
-abbrev MemOK := MemOKAt false false
+abbrev MemOK := MemOKAt {}
 
 /-! ### The invariant -/
 
@@ -569,21 +570,21 @@ def RetMemAt (L : Linked) (a : Act) (e : RExpr) (c : ExprCont) : Prop :=
 
 /-- **The progress invariant**, at the flag `fl` of the units' typing
 (`UnitsAt`): the statements and continuations typed at `fl`. -/
-def SInvAt (fl : Bool) (vo : Bool) (L : Linked) : State → Prop
-  | .stmt s k a stk m => MemOKAt fl vo L m k.scopes stk ∧ ActOK L a m ∧
-      ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt fl vo P a B s ∧ (GoodKAt fl vo P a B k ∨ (k = .stop ∧ s = .null))
-  | .expr e c k a stk m => MemOKAt fl vo L m k.scopes stk ∧ ActOK L a m ∧
-      ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt fl vo P a B e c) ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
-        (GoodCAt fl vo L P a B c ∨ RetMemAt L a e c) ∧ GoodKTAt fl vo P a B c k
-  | .ret v k a stk m => MemOKAt fl vo L m k.scopes stk ∧
+def SInvAt (F : Flags) (L : Linked) : State → Prop
+  | .stmt s k a stk m => MemOKAt F L m k.scopes stk ∧ ActOK L a m ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt F P a B s ∧ (GoodKAt F P a B k ∨ (k = .stop ∧ s = .null))
+  | .expr e c k a stk m => MemOKAt F L m k.scopes stk ∧ ActOK L a m ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt F P a B e c) ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
+        (GoodCAt F L P a B c ∨ RetMemAt L a e c) ∧ GoodKTAt F P a B c k
+  | .ret v k a stk m => MemOKAt F L m k.scopes stk ∧
       ((noAbiTy L.target a.fn.type.ret.ty = false ∧ (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none) ∨
         (a.resDest.isSome ∧ RetMemOK L a v))
-  | .wait stk m => MemOKAt fl vo L m [] stk
+  | .wait stk m => MemOKAt F L m [] stk
   | .wrong | .envWrong | .halted | .trapped | .refused => True
-  | .emit _ s => SInvAt fl vo L s
+  | .emit _ s => SInvAt F L s
 
 /-- `SInvAt` without the floats slice, at `vol := false`. -/
-abbrev SInv := SInvAt false false
+abbrev SInv := SInvAt {}
 
 /-- The received types of a unit's definitions' parameters slice as the
 declared ones, as floating types too, and are the declared ones up to
@@ -631,9 +632,9 @@ the flag `fl` (`TypedAt`; the floats slice at `true`) and at the flag
 `vo` of volatile lvalues (`Typed.checkAt fl P false vo`, which
 `Slice.QualType.sliceV?` types at `true`; volatile part (c), c-2a-iii),
 the scoping of `Scoped`, for the target of the slice. -/
-structure UnitsAt (fl : Bool) (vo : Bool) (L : Linked) : Prop where
+structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
-  typed : ∀ P ∈ L.units, Typed.checkAt fl P false vo = true
+  typed : ∀ P ∈ L.units, Typed.checkAt F.fl P false F.vo = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
   declared ones (`Slice.checkFunction`; at `true`, as floating types
@@ -641,20 +642,20 @@ structure UnitsAt (fl : Bool) (vo : Bool) (L : Linked) : Prop where
   parameters then have a `va_list` layout (`vaFixed`). -/
   incoming : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
     Slice.QualType.slice? P.enums p.incoming = Slice.QualType.slice? P.enums p.var.type ∧
-      (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)
+      (F.fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type)
   /-- The result facts of the definitions returning their result in
   memory (`MemResOK`). From the intake, whose admission of them
   (`Slice.retMemDefOk`) checks them (`Lower.SliceCheck.memRes_of_check`). -/
   memRes : ∀ P ∈ L.units, MemResOK L.target P
   /-- The received type of a definition's parameter is its declared type
   up to typedef names and qualifiers (`CType.erase`; `Slice.checkFunction`'s
-  passing check), so that at `vo := true`, where the declared type may be
+  passing check), so that at `F.vo := true`, where the declared type may be
   a slice type only of `sliceV?` (a pointer to a volatile object), the
   received one is of the same kind. -/
   incomingTy : ∀ P ∈ L.units, ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ p ∈ b.params.toList,
     p.incoming.ty.erase = p.var.type.ty.erase
 
 /-- `UnitsAt` without the floats slice, at `vol := false`. -/
-abbrev Units := UnitsAt false false
+abbrev Units := UnitsAt {}
 
 end VerifiedCC.Proof.Progress

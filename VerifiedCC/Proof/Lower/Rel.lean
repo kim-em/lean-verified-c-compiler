@@ -197,7 +197,7 @@ def memOf : C.State → Option C.Mem
 progress invariant (`Progress.SInvAt`) and the typing invariant
 (`TInvAt`) at the flag `fl`. -/
 structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
-  sinv : Progress.SInvAt fl vo (srcL ps) s
+  sinv : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
   typed : TInvAt ps fl vo s
@@ -212,22 +212,23 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   gave it (`GlobalTys`). -/
   globalTys : ∀ m, memOf s = some m → GlobalTys (srcL ps) m
   /-- Every block with a volatile bit is a symbol's, of a declared type
-  whose size covers the block (`VolSyms`, `DesigSyms.lean`; c-2a-ii
-  settled item 30), for `VolAccAt`'s aggregate fallback
-  (`Block.VolAggAt`). -/
+  whose size covers the block, or an automatic volatile object's block
+  (`AutoVolBlk`, of an `AutoVolTy` declared type whose size is the
+  block's extent) (`VolSyms`, `DesigSyms.lean`; c-2a-ii settled item 30),
+  for `VolAccAt`'s aggregate fallback (`Block.VolAggAt`). -/
   volSyms : ∀ m, memOf s = some m → VolSyms (srcL ps) m
-  /-- The blocks of the scopes, of the objects being initialised and of
-  the activations' locals have no volatile bit (`StateLocals`,
-  `DesigMem.lean`). -/
-  locals : StateLocals s
   /-- D2: the full expression being evaluated and the suspended ones of
   the call stack keep their named operands at their roots' blocks
   (`StateDesig`, `Desig.lean`; kept by `stateDesig_step`). -/
   desig : StateDesig (srcL ps) s
   /-- `PathTyped`: every source expression of the state has its member
-  operands typed where the root is volatile, and names only globals its
-  unit uses (`StatePT`, `PathTypedState.lean`; kept by `statePT_step`;
-  c-2a-ii settled item 26). -/
+  operands typed where the root is volatile, names only globals its
+  unit uses, has no member operand rooted at a local whose declared type
+  has `C.hasVolatile` (`LocalMembersOK`), and no lvalue conversion that
+  is a volatile parameter's entry read (`LocalNoEntryRead`); the two
+  body clauses are indexed by the active activation's body, and by each
+  suspended activation's for its frame (`StatePT`, `PathTypedState.lean`;
+  kept by `statePT_step`; c-2a-ii settled item 26). -/
   paths : StatePT (srcL ps) s
   /-- The linked source is well formed (`Linked.WF`), a constant of the
   run (from `SettingAt.wf`, `Statement`'s top-level hypothesis), for
@@ -247,40 +248,117 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   (`Progress.RInv`, `Progress/ResInv.lean`; kept by `Progress.RInv.step`):
   a returning activation with a result object returns to the environment. -/
   intRes : Progress.RInv s
+  /-- Every block an activation names is writable storage of the
+  declared type of the activation's object by that name (`StateLocalTys`,
+  `DesigMem.lean`; kept by `localTys_step`), for the volatile
+  initialisation of an automatic object (`InvAt.initWritable`). -/
+  localTys : StateLocalTys (srcL ps) s
 
 /-- `InvAt` without the floats slice, at `vol := false`. -/
 abbrev Inv := InvAt false false
+
+/-! ### The objects of the units' definitions -/
+
+/-- **The objects of the units' definitions are free of volatile bits or
+automatic volatile objects** (c-2a-iii-2d-2b, in place of `ObjsNoVol`; a
+fact of the intake, `objsVolOK_objs_of_lower` and
+`autoVolOK_of_lower`, VolFree.lean): the declared type of every parameter and
+automatic object of every definition has no volatile bit (`TyNoVol`) or
+is an automatic volatile object (`AutoVolTy`), so that allocating it adds
+volatile bits only of that shape; their bodies have `PathTyped`'s facts
+(`paths`); the units' definitions have `AutoVolOK` (`auto`); and a
+definition's objects have distinct names (`names`, from the typing,
+`Progress.func_facts`), so an activation's object by a name is the one
+`C.Act.localVar` finds. -/
+structure ObjsVolOK (ps : List Program) [Profiles ps] : Prop where
+  objs : ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
+    ∀ v ∈ bodyVars body, C.TyNoVol ((srcL ps).comps u) v.type ∨ AutoVolTy v.type
+  paths : BodiesPT (srcL ps)
+  auto : ∀ P ∈ (srcL ps).units, AutoVolOK (srcL ps).target P
+  names : ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) → ((bodyVars body).map (·.name)).Nodup
+
+theorem ObjsVolOK.locals {ps : List Program} [Profiles ps] (h : ObjsVolOK ps) {a : C.Act} (ha : ActIn (srcL ps) a) :
+    ∀ x lv, a.localVar x = some lv → C.TyNoVol ((srcL ps).comps a.unit) lv.type ∨ AutoVolTy lv.type := by
+  intro x lv hlv
+  obtain ⟨sym, hd⟩ := ha
+  exact h.objs _ _ _ _ hd lv (List.mem_of_find?_eq_some hlv)
+
+theorem ObjsVolOK.params {ps : List Program} [Profiles ps] (h : ObjsVolOK ps) {u sym d body}
+    (hd : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∀ p ∈ body.params.toList, C.TyNoVol ((srcL ps).comps u) p.var.type ∨ AutoVolTy p.var.type :=
+  fun p hp => h.objs _ _ _ _ hd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
+
+/-- The objects of a typed unit's definitions have distinct names. -/
+theorem bodyVars_nodup {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ L) {u sym d body}
+    (hd : L.funDefIn u sym = some (d, body)) : ((bodyVars body).map (·.name)).Nodup := by
+  obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
+  have hPm : P ∈ L.units := List.mem_of_getElem? hP
+  obtain ⟨hmem, hb⟩ := Progress.funDefIn_mem hP hd
+  exact (Progress.func_facts (Progress.defFacts (hU.typed P hPm) (hU.scope P hPm) hmem hb).func).1
 
 /-! ### The volatility facts of the sites
 
 Every site uses `VolAccAt` and `LocalNoVol` (VolAccess.lean): the first
 from the designation invariant (`volAccAt_of`, DesigAcc.lean), the
-second from `InvAt.locals`. -/
+second from the activations' blocks' declared types (`InvAt.localTys`,
+`LocalTys.noVol`): a block an activation names for an object that is not
+an automatic volatile object has no volatile bit. -/
+
+/-- **The object an activation names**: the block an activation of a
+definition names by `x` is of the declared type of the definition's
+object by that name, which has no volatile part or is an automatic
+volatile object (`ObjsVolOK`). -/
+theorem LocalTys.localVar {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {m : C.Mem} {a : C.Act}
+    (hL : LocalTys (srcL ps) m a) (ha : ActIn (srcL ps) a) {x : String} {b : C.BlockId}
+    (hb : a.locals x = some b) :
+    ∃ blk lv, m.blocks b = some blk ∧ a.localVar x = some lv ∧ blk.ty = (srcL ps).declTy a.unit lv.type ∧
+      (C.TyNoVol ((srcL ps).comps a.unit) lv.type ∨ AutoVolTy lv.type) := by
+  obtain ⟨blk, hblk, -, v, hv, hn, hty⟩ := hL x b hb
+  obtain ⟨sym, hdef⟩ := ha
+  have hfv := CStep.find_name (hV.names _ _ _ _ hdef) hv
+  exact ⟨blk, v, hblk, by rw [← hn]; exact hfv, hty, hV.objs _ _ _ _ hdef v hv⟩
+
+/-- **A block an activation names for an object that is not an automatic
+volatile object has no volatile bit**, for an activation of a
+definition of the units (`ActIn`), whose objects `ObjsVolOK` gives
+`TyNoVol` or `AutoVolTy`: excluding `AutoVolTy` leaves `TyNoVol`. -/
+theorem LocalTys.noVol {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {m : C.Mem} {a : C.Act}
+    (hL : LocalTys (srcL ps) m a) (ha : ActIn (srcL ps) a) {x : String} {b : C.BlockId} {lv : LocalVar}
+    (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hn : ¬ AutoVolTy lv.type) : LocalNoVol m b := by
+  obtain ⟨blk, lv', hblk, hlv', hty, hv⟩ := hL.localVar hV ha hb
+  rw [hlv] at hlv'; cases hlv'
+  intro blk' hb' j k
+  rw [hblk] at hb'; cases hb'
+  exact IR.NoVolTy.block (by rw [hty]; exact (hv.resolve_right hn) _ _ _) j k
 
 /-- **The access-level fact at a state's expression.** -/
-theorem InvAt.volAcc {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}
+theorem InvAt.volAcc {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
     (h : InvAt fl vo ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
-  refine volAccAt_of (fl := fl) (vo := vo) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl) h.locals.2.1 h.desig.1 h.paths.1 ?_
+  refine volAccAt_of (fl := fl) (vo := vo) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
+    (fun _ _ hb => h.localTys.1.localVar hV h.acts.1 hb) h.desig.1 h.paths.1 ?_
   rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
   · exact .inl ⟨P, hP, ht⟩
   · exact .inr (.inl ⟨E, body, hp, hv⟩)
   · exact .inr (.inr (.inl hp))
 
-/-- **The blocks of a statement state's scopes** have no volatile byte. -/
-theorem InvAt.scopeNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {s k a stk m b}
-    (h : InvAt fl vo ps (.stmt s k a stk m)) (hb : b ∈ k.scopes) : LocalNoVol m b :=
-  h.locals.1 b (List.mem_append_left _ (List.mem_append_left _ hb))
+/-- **A block a statement state's activation names** for an object that
+is not an automatic volatile object has no volatile byte, given
+`ObjsVolOK` (`LocalTys.noVol`). -/
+theorem InvAt.stmtNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
+    {s k a stk m x b lv} (h : InvAt fl vo ps (.stmt s k a stk m)) (hb : a.locals x = some b)
+    (hlv : a.localVar x = some lv) (hn : ¬ AutoVolTy lv.type) : LocalNoVol m b :=
+  h.localTys.1.noVol hV h.acts.1 hb hlv hn
 
-/-- **The object a statement state's initialisation initialises** has
-no volatile byte. -/
-theorem InvAt.initRestNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {s b ty rest k a stk m}
-    (h : InvAt fl vo ps (.stmt s (.initRest b ty rest k) a stk m)) : LocalNoVol m b :=
-  h.locals.1 b (List.mem_append_left _ (List.mem_append_right _ (by simp [contInits])))
-
-/-- **The object an initialiser initialises** has no volatile byte. -/
-theorem InvAt.initNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e b off ty k a stk m}
-    (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m)) : LocalNoVol m b :=
-  h.locals.1 b (by simp [ecInits])
+/-- **The object a non-volatile initialiser initialises** has no
+volatile byte: an initialised scalar of an automatic volatile object is
+volatile (`AutoVolTy.subobject_access`). -/
+theorem InvAt.initNoVol {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
+    {e b off ty k a stk m} (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m))
+    (hvol : ty.quals.volatile = false) : LocalNoVol m b := by
+  obtain ⟨_, _, _, _, _, _, _, _, hgc, _⟩ := h.sinv
+  obtain ⟨hc, -, x, lv, path, -, hxb, hlv, hsub⟩ := hgc.resolve_right (fun h => nomatch h.1)
+  refine h.localTys.1.noVol hV h.acts.1 hxb hlv fun hA => ?_
+  rw [hA.subobject_access hsub hc] at hvol; cases hvol
 
 /-! ### The result object of an activation -/
 
@@ -290,7 +368,7 @@ theorem ResDestOK.noVolHit {L : C.Linked} {m : C.Mem} {a : C.Act} (h : ResDestOK
     {b : C.BlockId} {off : Nat} (hp : a.resDest = some p)
     (hn : C.objSize L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = some n) (hpos : 0 < n)
     (hr : C.Mem.Resolve m (m.norm p) n al b off) : NoVolHit m b off n :=
-  fun blk hb => h p hp n hn b off (resPos_of_resolve hr hpos) blk hb
+  fun blk hb => (h p hp n hn b off (resPos_of_resolve hr hpos)).2 blk hb
 
 /-- **The result object of a returning activation** has no volatile bit
 where its pointer resolves (`NoVolHit`), for the lowered return's `copy`. -/
