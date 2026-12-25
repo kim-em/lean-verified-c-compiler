@@ -41,8 +41,9 @@ the other C guards check the resulting slot lists.
   gives an unspecified value, this target's `int` having no trap
   representation, 6.2.6.1p5.)
 
-The slice refuses automatic volatile objects and volatile parameters,
-`_Atomic` objects, variable length arrays, a one-byte packed enumeration
+An automatic volatile object and a volatile parameter lower (since the
+third volatile flip), and their slots are refused (`volL`, `volP`). The
+slice refuses `_Atomic` objects, variable length arrays, a one-byte packed enumeration
 (`enumP`, of a compatible type of one byte) and `asm` statements before
 the middle end; those refusals are checked, by rejection identifier, and
 the checker's exclusions are tested on hand-built functions too
@@ -207,11 +208,19 @@ def readFirstAl := "int readFirstAl(int c) { _Alignas(4) int x; if (c) x = 1; re
 #guard promo readFirstAl "readFirstAl" == some []
 /- `s` and `i` are promotable; `t` is not. -/
 #guard promo innerU "innerU" == some [1, 2]
+/- An automatic volatile object and a volatile parameter (in the slice
+since the third volatile flip): they lower, and their slots are refused
+(the declared type is volatile, as `volF`'s). -/
+def volL := "int volL(void) { volatile int x = 1; return x; }"
+def volP := "int volP(volatile int p) { return p; }"
+#guard match middleOf volL, middleOf volP with
+  | .ok _, .ok _ => true
+  | _, _ => false
+#guard promo volL "volL" == some []
+#guard promo volP "volP" == some []
 
 /-! ### Refused before the middle end -/
 
-#guard rejectedWith "int volL(void) { volatile int x = 1; return x; }" "slice.volatile" "'x' in 'volL' has type 'volatile int'"
-#guard rejectedWith "int volP(volatile int p) { return p; }" "slice.volatile" "'p'"
 #guard rejectedWith "int atomL(void) { _Atomic int x; x = 2; return x; }" "slice.type" "'x' in 'atomL' has type '_Atomic int'"
 #guard rejectedWith "int vlaL(int n) { int a[n]; a[0] = 1; return a[0]; }" "slice.vla" "'a' in 'vlaL' has the variably modified type"
 #guard rejectedWith "enum __attribute__((packed)) P { PA, PB }; int enumP(int c) { enum P v = c ? PA : PB; return v; }"
