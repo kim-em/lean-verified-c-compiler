@@ -9,9 +9,10 @@ import VerifiedCCLogic.InitAgg
 # Reach statement rules: all-zero initialisers of local structures, unions and arrays of them
 
 The twins of `VerifiedCCLogic/InitAgg.lean`. `Step.initAgg` zeroes the
-object's `n` bytes (`zeroMem`, into a block not protected, `¬ K b`); every
-later step of the initialiser leaves that memory as it is, so `I` moves
-along them by `IKeep.same`.
+object's `n` bytes (`zeroMem`, into a block not protected, `¬ K b`); when
+every later step stores zero into an eligible destination (`ZeroInitOK`,
+`ZeroStepOK`; not `{1}`, whose store changes the memory), those steps
+leave that memory as it is, so `I` moves along them by `IKeep.same`.
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -93,7 +94,10 @@ theorem reach_initHoldZero (hIK : IKeep I K) {pre post : List InitSlot} {path : 
   all_goals first | (exact ⟨rfl, rfl⟩) | (exfalso; val_generic)
 
 /-- **The first remaining step of an all-zero initialiser**, when the
-object is all zero (`exec_initRestHead`). -/
+object is all zero (`exec_initRestHead`): either the head step completes
+(`hrest`), or, with stores still pending, a later store's expression is
+evaluated early and the initialiser enters `initHold` (`hearly`; C17
+6.7.9p23 leaves the evaluation order unsequenced). -/
 theorem reach_initRestHead (hIK : IKeep I K) (hb : m.blocks b = some blk) (hal : blk.alive = true)
     (hn : n ≤ blk.size) {s : InitStep} {rest : List InitStep} {k : Cont}
     (hs : ZeroInitOK L a blk (zeroMem m b n) ty n s)
@@ -277,8 +281,9 @@ theorem reach_initZeros (hIK : IKeep I K) {x : String} {steps : Array InitStep} 
 
 /-- **A declaration `T x = {0};` of a local structure, union or array of
 them**, its block not protected (`exec_initZeroAgg`). Only some such
-declarations: the explicit store must target an integer subobject
-(`hint`, `hacc`), and every remaining step must satisfy `ZeroStepOK`;
+declarations: the explicit store must target a non-volatile,
+non-bit-field `.int` access, not `_Bool` and not an enumeration (`hint`,
+`hacc`, `hbf`, `hva`; cf. `IntDestOK`), and every remaining step must satisfy `ZeroStepOK`;
 `struct S { int *p; } x = {0};`, with a pointer first member, is not
 covered. -/
 theorem reach_initZeroAgg (hIK : IKeep I K) {x : String} {steps : Array InitStep} {path : Array SubobjectStep}

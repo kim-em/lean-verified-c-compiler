@@ -39,8 +39,8 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-! ### Expressions -/
 
 /-- **An expression's evaluation under `I`**: the states `.expr r c k a stk
-m'` with `Inv r m'`, each done or with silent steps only, to another such
-state with a smaller measure, and every memory `m'` keeping `K` of `m₀`,
+m'` with `Inv r m'`, each done or with a silent step (`hex`) and silent
+steps only (`hstep`), each to another such state with a smaller measure, and every memory `m'` keeping `K` of `m₀`,
 the memory of a state `s₀` where `I` holds. -/
 theorem reach_exprInv (hIK : IKeep I K) {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
     {s₀ : State} {m₀ : Mem} (hm₀ : memOf s₀ = some m₀) (Inv : RExpr → Mem → Prop) (μ : RExpr → Nat)
