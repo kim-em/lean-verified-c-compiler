@@ -458,9 +458,11 @@ theorem flow_spec {f : Func} {σ : Sel} (h : selOk f σ = true) {s : SlotId} {c 
 /-- **The claims' justification**, in each block: each instruction's in
 the state the check reaches before it, each edge's of its target's
 parameters. Its use (M3-c-2) is the invariant, by induction on the
-number of steps executed, that every claimed temporary assigned so far
-holds a determinate value (`Determ`), with these premises: a claimed
-temporary read at a reachable point has been assigned (`claims_temps`:
+number of steps executed, that every claimed temporary whose definition
+site is in scope at the point holds a determinate value (`Determ`;
+`Proof/Opt/PromoteInv.lean`, `ClaimsAt`), with these premises: a
+claimed temporary read at a reachable point has its definition in
+scope (`claims_temps`:
 its one definition site is in a block, and `Cfg.SsaIntF` makes it
 dominate the read, the temporary being non-floating; the entry
 parameter is never claimed), and the values of the source's other
