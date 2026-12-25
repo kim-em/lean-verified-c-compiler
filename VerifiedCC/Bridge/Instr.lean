@@ -92,7 +92,8 @@ hits no volatile bit of its object (`IR.NoVolHit`) touches none
 may read volatile bits of its block, a slot; it touches none of the flat
 volatile bytes for a separate reason, the slot's place in the stack
 (`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`; the premise `hVs` of
-`instr_sim`). -/
+`instr_sim`, for an entry read only, which the flat machine checks
+against the static volatile bytes alone, `Cfg.instrReserved`). -/
 
 /-- With no bytes, `VolAt` is trivial. -/
 theorem VolAt.of_false {V : Nat → Bool} (h : ∀ x, V x = false) : VolAt ta m V :=
@@ -143,6 +144,20 @@ theorem VolCover.keeps {ta' : TA} {m' : Mem} {V : Nat → Bool} (h : VolCover ta
     have ho' : blk.isObject = true := by unfold Block.isObject at ho ⊢; rw [← e4]; exact ho
     rw [hta b (by simp [hb])] at hta'
     rw [volatileAt_congr (hk.ty b blk blk' hb hb') e1] at hv
+    exact h b blk a j k hb (e3 ▸ hal) ho' hta' hv
+
+theorem VolCoverStk.keeps {FL : FlatLayout} {ta' : TA} {m' : Mem} (h : VolCoverStk FL ta m) (hk : Keeps m m')
+    (hta : ∀ b, (m.blocks b).isSome → ta' b = ta b) : VolCoverStk FL ta' m' := by
+  intro b blk' a j k hb' hal ho hta' hv
+  cases hb : m.blocks b with
+  | none => rw [hk.gone b hb] at hb'; cases hb'
+  | some blk =>
+    obtain ⟨blk₁, h₁, e1, -, e3, e4, e5, -⟩ := hk.kept b blk hb
+    rw [hb'] at h₁; cases h₁
+    have ho' : blk.isObject = true := by unfold Block.isObject at ho ⊢; rw [← e4]; exact ho
+    rw [hta b (by simp [hb])] at hta'
+    rw [volatileAt_congr (hk.ty b blk blk' hb hb') e1] at hv
+    rw [e5]
     exact h b blk a j k hb (e3 ▸ hal) ho' hta' hv
 
 /-- **An access that hits a volatile bit of its object touches `V`**
@@ -1095,9 +1110,10 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     (hW : Avoids ta m W wSel)
     (hWs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → W (x + i) = false)
-    (hVs : ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
-      ∀ i, i < blk.size → V (x + i) = false)
-    (hva : VaTgts ta m X a) {i : Instr} (hnva : i.isVaArg = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
+    {i : Instr}
+    (hVs : i.isEntryLoad = true → ∀ s b blk x, X.slot s = some b → m.blocks b = some blk → blk.alive = true →
+      ta b = some x → ∀ i, i < blk.size → V (x + i) = false)
+    (hva : VaTgts ta m X a) (hnva : i.isVaArg = false) {ρ₁ : Cfg.Temps} {m₁ : Mem}
     (hs : InstrStep X ρ i m ρ₁ m₁) :
     ∃ ρ' m' temps f', a.instr FL (fun x => R x || V x) W f i = some (temps, f') ∧
       InstrStep X ρ i m ρ' m' ∧ MemInv ta m' f' ∧ MemExt ta ta m m' ∧ Keeps m m' ∧ TempsRel ta m' ρ' temps := by
@@ -1137,7 +1153,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
         obtain ⟨s, hs⟩ := hnv
         simp only [Flat.touches, List.any_eq_false, List.mem_range]
         intro i hi
-        rw [Nat.add_assoc, hVs s b blk a₀ hs hb hal hta (off + i) (by omega)]
+        rw [Nat.add_assoc, hVs rfl s b blk a₀ hs hb hal hta (off + i) (by omega)]
         simp
       · exact hV.touches hb hal ho hta hoff (hnv.noVolHit hc)
     refine ⟨_, m'', a.temps.set x (ofBytes t.width ws), f, ?_, .load hp hL' hnv, hI', hext, hk,
@@ -1812,12 +1828,12 @@ theorem MemInv.loadAt_loc (hI : MemInv ta m f) {t : Sty} {ch : LoadKind} {al : N
 
 /-- **An ordinary step of an atomic access is no flat hit**: an
 instruction the block rule runs as `InstrStep` (an atomic one asks
-`NoVolHit`) touches no byte of the layout's volatile bytes (`VolAt`),
-so `FAct.atomHit` is `false`; every other instruction has none. -/
+`NoVolHit`) touches no volatile byte (`Cfg.volAllB`, the static objects'
+and the live frames', by `VolAt`), so `FAct.atomHit` is `false`; every other instruction has none. -/
 theorem instr_atomHit {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
-    (hρ : TempsRel ta m ρ a.temps) (hV : VolAt ta m FL.volB)
-    {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ i m ρ₁ m₁) : a.atomHit FL i = false := by
+    (hρ : TempsRel ta m ρ a.temps) {stk : List Cfg.FFrame} (hV : VolAt ta m (Cfg.volAllB FL a stk))
+    {i : Instr} {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : InstrStep X ρ i m ρ₁ m₁) : a.atomHit FL stk i = false := by
   have ev := fun {t : Sty} (e : Expr t) {v : Val} (h : e.eval X ρ = some v) => eval_rel hsym hslot hρ e h
   cases hs with
   | @aload t x p al o ch _ q b off m' v hp hL hnv =>
@@ -1844,13 +1860,13 @@ theorem instr_atomHit {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.
   | _ => rfl
 
 /-- **A hit is a flat hit**: an atomic access the block rule runs as a
-hit (`IR.AtomVolInstrStep`, `¬ NoVolHit` of its object) touches a byte
-of the layout's volatile bytes (`VolCover`), so `FAct.atomHit` is `true`. -/
+hit (`IR.AtomVolInstrStep`, `¬ NoVolHit` of its object) touches a
+volatile byte (`Cfg.volAllB`, by `VolCover`), so `FAct.atomHit` is `true`. -/
 theorem atomVol_atomHit {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)
-    (hρ : TempsRel ta m ρ a.temps) (hC : VolCover ta m FL.volB)
+    (hρ : TempsRel ta m ρ a.temps) {stk : List Cfg.FFrame} (hC : VolCover ta m (Cfg.volAllB FL a stk))
     {i : Instr} {ev₁ : Event} {ρ₁ : Cfg.Temps} {m₁ : Mem} (hs : AtomVolInstrStep X ρ i m ev₁ ρ₁ m₁) :
-    a.atomHit FL i = true := by
+    a.atomHit FL stk i = true := by
   have ev := fun {t : Sty} (e : Expr t) {v : Val} (h : e.eval X ρ = some v) => eval_rel hsym hslot hρ e h
   cases hs with
   | @load t x p al o ch _ q b off m₁ v base m₂ m₃ bits hp hL hnv _ _ =>

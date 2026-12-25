@@ -49,8 +49,9 @@ integer one only in its floating part:
   (milestone 9, until PR 5), and all but the pointer operations are not
   `Bridge.ProgOk` (until PR 4b);
 * `volSlot_not_progOk`: a function with a `volatile int` slot is not
-  `Bridge.ProgOk` (`ProgOk.slotNoVol`, docs/design/ATOMICS.md, A5-1c-iii:
-  the flat machine's volatile bytes are the static objects' only);
+  `Bridge.ProgOk` (`ProgOk.slotNoVol`, which no proof of the bridge uses
+  since the flat machine places the frames' volatile slot bytes, and
+  which the admission of volatile locals deletes, docs/design/VOLATILE.md);
 * `ptrDiff_select_floor`: the inexact negative distance, the selected
   static `ptrDiff` code run on `Mx` and the flat `ptrDiffDyn` both
   rounding down (`-1`), against x86's truncating signed division (`0`);

@@ -67,6 +67,28 @@ theorem slot_loc {fa : FAct} {s : SlotId} {d : SlotDecl} {x : Nat} (hwf : fa.fl.
   refine ⟨d, hdm, ?_⟩
   rw [hid, ho]; simp; omega
 
+/-- Two slots of a function whose current instances are one block are one
+slot: they are at one address, and distinct slots of positive size are
+disjoint (`FrameLayout.WF.disjoint`). -/
+theorem slot_unique {fn : Func} {fl : FrameLayout} {B : Nat} {ta : TA} {σ : SlotId → Option BlockId}
+    (hwf : fl.WF fn) (hpos : ∀ d ∈ fn.slots, 0 < d.size) (hB : fl.size ≤ B) (haddr : AddrRel ta m σ (slotAddrAt fl B))
+    {s s' : SlotId} {b : BlockId} {d d' : SlotDecl} (hs : σ s = some b) (hs' : σ s' = some b)
+    (hd : fn.slotDecl s = some d) (hd' : fn.slotDecl s' = some d') : s = s' := by
+  obtain ⟨-, x, -, hx, ha⟩ := haddr s b hs
+  obtain ⟨-, x', -, hx', ha'⟩ := haddr s' b hs'
+  rw [hx] at hx'; cases hx'
+  obtain ⟨hdm, hid⟩ := slotDecl_mem hd
+  obtain ⟨hdm', hid'⟩ := slotDecl_mem hd'
+  obtain ⟨o, ho, h1, h2, -⟩ := hwf.slot8 d hdm
+  obtain ⟨o', ho', h1', h2', -⟩ := hwf.slot8 d' hdm'
+  rw [hid] at ho; rw [hid'] at ho'
+  simp only [slotAddrAt, ho, Option.map_some, Option.some.injEq] at ha
+  simp only [slotAddrAt, ho', Option.map_some, Option.some.injEq] at ha'
+  refine Classical.byContradiction fun hne => ?_
+  have hdj := hwf.disjoint d hdm d' hdm' (by rw [hid, hid']; exact hne) o o' (hid ▸ ho) (hid' ▸ ho')
+  have := hpos d hdm; have := hpos d' hdm'
+  unfold Meets at hdj; omega
+
 /-- A live instance of an activation: the current instance of a declared
 slot or the register save area, inside the activation's frame and in
 no reserved byte of it; or the overflow area, at the frame base
@@ -669,7 +691,8 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
       (∀ s, s ∉ ps.map (·.1) → σ' s = σ s) ∧
       bs.Nodup ∧
       (∀ b ∈ bs, m.blocks b = none ∧ ∃ s d blk, σ' s = some b ∧ fn.slotDecl s = some d ∧
-        m'.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size) ∧
+        m'.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size ∧
+        blk.ty = fn.tables.declTy u d.type) ∧
       (∀ b blk, m'.blocks b = some blk → m.blocks b = none → b ∈ bs ∧ (∃ w, blk.kind = .object w) ∧
         blk.owner = .unit ∧ blk.addr = none ∧ blk.alive = true ∧ (∃ d ∈ fn.slots, blk.ty = fn.tables.declTy u d.type) ∧
         ∃ x, ta' b = some x ∧ B - fl.size ≤ x ∧ x + blk.size ≤ B) ∧
@@ -771,7 +794,7 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
     · intro b hb
       rcases List.mem_cons.1 hb with rfl | hb
       · refine ⟨hI.next_fresh, s, d, Mem.setBytes (newBlock m d.size d.align (fn.tables.declTy u d.type) (.object true) .unit false) 0 bs₀, hsσ, hd,
-          hold' _ _ (by rw [hm₂']; simp), rfl, rfl, rfl⟩
+          hold' _ _ (by rw [hm₂']; simp), rfl, rfl, rfl, rfl⟩
       · obtain ⟨h0, h⟩ := hL b hb
         refine ⟨?_, h⟩
         cases hmb : m.blocks b with
@@ -840,6 +863,14 @@ theorem actRel_adds {ta' : TA} {m' : Mem} {ca : Cfg.Act} {fa : FAct} (h : ActRel
     obtain ⟨blk, hb, hl⟩ := h.slotLive s b hsb
     exact ⟨blk, hk b blk hb, hl⟩
   va vf hvf := VaAt.adds (h.va vf hvf) he hk
+  slotTy b hl s d blk' hs hd hb' := by
+    obtain ⟨blk, -, hb, -⟩ := h.slots s b hs
+    rw [hk b blk hb] at hb'; rw [← Option.some.inj hb']
+    exact h.slotTy b hl s d blk hs hd hb
+  vaTy vf hvf b hl hr blk' hb' := by
+    obtain ⟨blk, hb, -⟩ := h.live_obj hl
+    rw [hk b blk hb] at hb'; rw [← Option.some.inj hb']
+    exact h.vaTy vf hvf b hl hr blk hb
 
 theorem VaOutAt.adds {m' : Mem} (hk : Adds m m') {ca : Cfg.Act} {fa : FAct} :
     ∀ {fstk : List FFrame}, VaOutAt m ca fa fstk → VaOutAt m' ca fa fstk

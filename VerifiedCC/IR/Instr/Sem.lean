@@ -140,9 +140,10 @@ lowering emits must miss them: `NoVolHit` of that access, an obligation
 of the access, not of the whole memory. The one exception is an
 ordinary `load` of kind `entry` (`LoadOk`), the entry read of a volatile
 parameter's bound value, which must read one of the activation's slots
-and may read volatile bits there; the bridge shows separately, from the
-stack layout, that a slot's bytes are in none of the flat layout's
-volatile ranges (`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`). -/
+and may read volatile bits there; the flat machine checks it against
+the static volatile ranges alone (`Cfg.instrReserved`), and the bridge
+shows separately, from the stack layout, that a slot's bytes are in
+none of them (`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`). -/
 def NoVolHit (m : Mem) (b : BlockId) (off n : Nat) : Prop :=
   ∀ blk, m.blocks b = some blk → ¬ blk.VolBits off n (fun _ => 255)
 
@@ -181,8 +182,9 @@ have volatile bits, and the simulation discharges `NoVolHit` per
 access; the bridge carries Cfg's `NoVolHit` premises through the steps
 it rebuilds, and for an ordinary `load` of kind `entry`, which asks
 `LoadOk`'s slot condition instead, uses the stack layout: a slot's
-bytes are in none of the flat layout's volatile ranges
-(`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`). -/
+bytes are in none of the flat layout's static volatile ranges, which
+the flat machine checks it against alone (`Cfg.instrReserved`;
+`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`). -/
 def NoVolMem (m : Mem) : Prop := ∀ b blk, m.blocks b = some blk → ∀ j k, ¬ blk.VolatileAt j k
 
 /-- A declared type with no volatile bit (`C.VolatileAt`), in an

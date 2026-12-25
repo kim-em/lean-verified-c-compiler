@@ -131,6 +131,15 @@ structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct)
   slotLive : ∀ s b, a.slots s = some b → ∃ blk, m.blocks b = some blk ∧ (blk.alive = true → b ∈ a.live)
   /-- A variadic activation's areas (`VaAt`). -/
   va : ∀ vf, a.va = some vf → VaAt ta m a fa vf
+  /-- A slot's current instance is of the slot's declared type, in its
+  function's tables and of its unit (`Cfg.AllocSlots`, `Cfg.BindParams`):
+  the live frames' volatile bytes are those types' (`Cfg.FAct.volSlotB`;
+  the third volatile flip). -/
+  slotTy : ∀ b ∈ a.live, ∀ s d blk, a.slots s = some b → a.fn.slotDecl s = some d → m.blocks b = some blk →
+    blk.ty = a.fn.tables.declTy a.unit d.type
+  /-- A variadic activation's areas have no declared type (`IR.vaEntryMem`). -/
+  vaTy : ∀ vf, a.va = some vf → ∀ b ∈ a.live, (b = vf.reg ∨ b = vf.ovf) → ∀ blk, m.blocks b = some blk →
+    blk.ty = .untyped
 
 /-- Each live instance of an activation is a live object. -/
 theorem ActRel.live_obj {FL : FlatLayout} {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel FL ta m a fa)
@@ -169,8 +178,11 @@ structure FrameInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (R
   volatile bytes (`VolAt`; volatile part (c), c-1c-ii-b). -/
   vol : VolAt ta m FL.volB
   /-- And every volatile bit of a live object is one of the layout's
-  volatile bytes (`VolCover`; docs/design/ATOMICS.md, A5-1c-iii). -/
-  cover : VolCover ta m FL.volB
+  static volatile bytes, or a stack byte of a block that is no
+  allocation of the environment (`VolCoverStk`; docs/design/ATOMICS.md,
+  A5-1c-iii; the third volatile flip): with the stack's shape, one of
+  the static or live frames' volatile bytes (`Bridge/FrameVol.lean`). -/
+  cover : VolCoverStk FL ta m
 
 /-- The frame invariant for fewer reserved bytes. -/
 theorem FrameInv.mono_reserved {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {R R' : Nat → Bool}
@@ -228,6 +240,14 @@ theorem ActRel.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} {a : Cfg.Act} {fa 
     obtain ⟨blk₁, h₁, r⟩ := NoRevive.ofKeeps hk b blk hb
     exact ⟨blk₁, h₁, fun hal => hl (r hal)⟩
   va vf hv := (h.va vf hv).keeps hk
+  slotTy b hl s d blk' hs hd hb' := by
+    cases hb : m.blocks b with
+    | none => rw [hk.gone b hb] at hb'; cases hb'
+    | some blk => rw [hk.ty b blk blk' hb hb']; exact h.slotTy b hl s d blk hs hd hb
+  vaTy vf hv b hl hr blk' hb' := by
+    cases hb : m.blocks b with
+    | none => rw [hk.gone b hb] at hb'; cases hb'
+    | some blk => rw [hk.ty b blk blk' hb hb']; exact h.vaTy vf hv b hl hr blk hb
 
 theorem StackRel.keeps {FL : FlatLayout} {ta : TA} {m m' : Mem} (he : MemExt ta ta m m') (hk : Keeps m m') :
     ∀ {stk fstk}, StackRel FL ta m stk fstk → StackRel FL ta m' stk fstk
@@ -248,7 +268,7 @@ theorem Covered.keeps {O : Nat → Prop} {ta : TA} {m m' : Mem} (hc : Covered ta
 theorem FrameInv.keeps {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m m' : Mem} {R : Nat → Bool}
     (h : FrameInv gs FL ta m R) (hk : Keeps m m') : FrameInv gs FL ta m' R :=
   ⟨h.reserved.keeps hk fun _ _ => rfl, h.readOnly.keeps hk fun _ _ => rfl, h.covered.keeps hk,
-    VolAt.keeps h.vol hk fun _ _ => rfl, VolCover.keeps h.cover hk fun _ _ => rfl⟩
+    VolAt.keeps h.vol hk fun _ _ => rfl, VolCoverStk.keeps h.cover hk fun _ _ => rfl⟩
 
 /-! ### Instructions other than calls -/
 
@@ -277,6 +297,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
     (hVs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → FL.volB (x + i) = false)
+    (hVA : VolAt ta m (volAllB FL fa fstk))
     (hi : isCall i = false) (hv : isVol i = false) (hna : ∀ ev ρ' m', ¬ AtomVolInstrStep (a.ctx gs) a.temps i m ev ρ' m')
     (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
@@ -298,23 +319,21 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
   cases hstep with
   | instr hf =>
     rename_i temps f'
-    rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      rcases instr_sim_va hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hVs ha.vaTgts hs₁ with
+      rcases instr_sim_rsv hI hsym hslot hρ hfi.reserved hfi.vol hVA hW hWs hVs ha.vaTgts hs₁ with
         ⟨ρ', m', temps₂, f₂, heq, hs, hI', hext, hk, hρ'⟩ | ⟨hva, M, hrm, hno⟩
       rotate_left
       · exact .inl (placed hva hrm hno)
       rw [hf] at heq; cases heq
       have h0 := ha.keeps hext hk
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
-        ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va⟩, hst.keeps hext hk, hfi.keeps hk⟩
+        ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va, h0.slotTy, h0.vaTy⟩, hst.keeps hext hk, hfi.keeps hk⟩
     · exact .inl (bad hex)
   | instrWrong _ _ _ hf =>
-    rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      rcases instr_sim_va hI hsym hslot hρ hfi.reserved hfi.vol hW hWs hVs ha.vaTgts hs₁ with
+      rcases instr_sim_rsv hI hsym hslot hρ hfi.reserved hfi.vol hVA hW hWs hVs ha.vaTgts hs₁ with
         ⟨_, _, _, _, heq, _⟩ | ⟨hva, M, hrm, hno⟩
       · rw [hf] at heq; cases heq
       · exact .inl (placed hva hrm hno)
@@ -324,7 +343,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
   | atomVol hh _ | atomVolWrong hh _ =>
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
-      rw [instr_atomHit hI hsym hslot hρ hfi.vol hs₁] at hh; cases hh
+      rw [instr_atomHit hI hsym hslot hρ hVA hs₁] at hh; cases hh
     · exact .inl (bad hex)
   | call => simp [isCall] at hi
   | callWrong => simp [isCall] at hi
@@ -338,7 +357,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
 /-- The startup states are related. -/
 theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {f₀ : FMem}
     (h : InitInv (genvOf gs) gs FL ta m₀ f₀) : StateRel gs FL ta (flatInit FL f₀) (.wait [] m₀) := by
-  refine ⟨h.mem, fun u g b hb => ?_, .nil, ⟨fun _ _ _ _ _ _ _ _ _ _ => rfl, ?_, h.covered.mono fun _ => .inl, h.vol, h.cover⟩⟩
+  refine ⟨h.mem, fun u g b hb => ?_, .nil, ⟨fun _ _ _ _ _ _ _ _ _ _ => rfl, ?_, h.covered.mono fun _ => .inl, h.vol, h.cover.stk⟩⟩
   · rw [resolve_eq_genvOf] at hb
     obtain ⟨hs, hta⟩ := h.sym _ b hb
     obtain ⟨blk, hblk⟩ := Option.isSome_iff_exists.1 hs
