@@ -7,8 +7,8 @@ import TrackerTheorems.VCG.CallSpec
 /-!
 # Statements that are a call
 
-The statements of a call `f(e₁, …, eₙ)` (`callGE`, through any
-designator, `FnG`) of a callee with a specification, each as an `Exec`
+The statements of a call `f(e₁, …, eₙ)` (`callGE`, through a
+designator `FnG` accepts) of a callee with a specification, each as an `Exec`
 rule for a `SilentSpec` callee and a `Reach` rule for an `OpenSpec` one:
 
 * `f(…);` (`exec_callGStmt`, `reach_callGStmt`): the value discarded;
