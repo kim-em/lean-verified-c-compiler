@@ -2004,6 +2004,53 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   emitter's slot-access shape must update it. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
+  M3-d (parameter slots; the ruling of 2026-12-25, option (a)): a
+  parameter's slot is promoted as M3-c promotes a local, with one
+  added load, in a new entry block with no predecessor (the prologue),
+  that reads the slot into a fresh temporary and jumps to the old
+  entry; the flow takes that load as the slot's defining write, and
+  every write is kept, as in M3-c. The prologue's load is one the
+  source does not make, so it must be effect-free and must not fail
+  wherever the source runs, and its value must be what every later
+  source load of the slot reads until a write. Pointer parameters are
+  left out of M3-d-1 and M3-d-2. For an integer or enumeration
+  parameter (not `_Bool`, unless every access of the slot is at the
+  binding's chunk) the proof sketch is:
+  1. The slot's bytes at entry are `encode (chunkOf t) v` for the
+     argument `v` (`BindParams`, through `Mem.Initialise`), and `v` is
+     `.int`: an internal call refuses an indeterminate argument
+     (`CallStep.internal`, `¬ v.Indet`), so `encode` at `.int n s`
+     gives integer bytes, and a call from the environment
+     (`Step.callIn`) converts each argument by `OfAbi`, whose integer
+     case gives `.int`; `encode` refuses every other value at an
+     integer chunk, so no binding exists for it. The bytes hold no
+     fragment and no `.undef`.
+  2. On such bytes the load is effect-free: `Mem.commit` changes only
+     an ambiguous pointer (the slot's address is `.blk`), and
+     `Decode`'s `int` case runs `ExposeFrags`, which on bytes with no
+     fragment is the identity (`ExposeFrags.other` throughout), with
+     `intBytes` defined, so the memory after the load is the memory
+     before and the value is `.int (intOfBytes s ints)`, a function of
+     the bytes.
+  3. The load does not fail: the slot is live from `BindParams` until
+     the activation returns (a parameter's slot has no `alloc` or
+     `free` in the body; the selection refuses a slot that has), at the
+     slot's alignment and full size (M3-b's access rule, at the
+     binding's chunk).
+  4. Until a write of the slot, its bytes are unchanged (the slot's
+     privacy, M3-c), so every source load of it reads the prologue's
+     value by 2; after a write, M3-c's claims and flow apply
+     unchanged. The privacy needs M3-b's occurrence rule, which the
+     selection states for parameters explicitly: a parameter whose
+     address is taken (`&p` passed out, stored or compared, say), or
+     whose slot has any access other than a candidate's load, store or
+     initialisation, is not a candidate (tested: an `int` parameter
+     whose address is passed to a call is not promoted).
+  No `Opt.Start` fact and no premise is needed: the facts come from
+  `BindParams` and the two entry steps. If a later entry path admits
+  an indeterminate integer argument, the parameter falls back to option
+  (b), a flow fact derived from `BindParams` and the value classes;
+  option (c), an escape in the raw program's link, is not taken.
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
