@@ -430,3 +430,4 @@ import TrackerTheorems.VCG.ReachRules
 import TrackerTheorems.VCG.ReachEngines
 import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG
+import TrackerTheorems.VCG.ReachAssignAgg
