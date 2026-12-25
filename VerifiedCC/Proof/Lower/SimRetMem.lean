@@ -207,6 +207,32 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, fal
         exact (objPos_revealShared hrs' (objPos_exposeClosure hcl' (objPos_freeAll _ (objPos_toAbi hto'
           (objPos_exposeFrags hef (objPos_storeAgg hst (ret_objPos hinv)))))) : ObjPos (m₄.withExt mX.extCalls)))
 
+/-- **The result object of a return into an internal caller can be
+stored into** (`RInv`'s `TmpBlk`, among the caller's scopes, so alive by
+`ScopesOK`; `Progress.step`'s `retInternalMem` case): C's `retOutMemGone`
+is for a return to the environment only. -/
+theorem ret_internal_writable {vo : Bool} {v k a e c k' a₀ stk m p n al}
+    (hinv : InvAt fl vo ps (.ret v k a (.internal e c k' a₀ :: stk) m)) (hp : a.resDest = some p)
+    (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
+    (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al) :
+    ∃ b off blk, C.Mem.Resolve m (m.norm p) n al b off ∧ m.blocks b = some blk ∧ blk.WritableBytes off n := by
+  rcases hinv.intRes.1 with hd | ⟨b, hd, hbt, hT⟩
+  · rw [hp] at hd; cases hd
+  rw [hp] at hd; cases hd
+  obtain ⟨⟨-, hsc, hfr⟩, -⟩ := hinv.sinv
+  obtain ⟨-, _, _, -, -, -, -, -, hkt⟩ := hfr _ List.mem_cons_self
+  obtain ⟨-, blk, hblk, hkd, hty, hsz, hal'⟩ := hT
+  have hsn : blk.size = n := Option.some.inj (hsz.symm.trans hn)
+  have han : blk.align = al := Option.some.inj (hal'.symm.trans hal)
+  obtain ⟨_, -, -, hks, -⟩ := Progress.GoodKTAt.scopes hkt
+  have hbk : b ∈ k'.scopes := by rw [hks]; exact List.mem_append_right _ hbt
+  obtain ⟨blk₁, hb₁, hal₁, -⟩ := hsc.2 b (List.mem_append_right _
+    (by rw [Progress.stkScopes_cons]; exact List.mem_append_left _ hbk))
+  rw [hblk] at hb₁; cases hb₁
+  refine ⟨b, 0, blk, .blk hblk hal₁ (by simp [C.Block.isObject, hkd]) (by omega) fun pl hpl => ?_, hblk,
+    ⟨by simp [C.Block.isWritable, hkd], fun j k _ _ _ hc => by simp [C.Block.ConstAt, hty] at hc⟩⟩
+  simpa [C.Mem.locOf, han] using ((hpl.1.1 b _ hblk).1)
+
 /-! ### The copy -/
 
 /-- What the typing of `return x;` says when the result is returned in
@@ -348,11 +374,14 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo false ps us) (hU : Progress
   rotate_left
   · exact .inl hb
   have hinv₄ := InvM.star hU hS.objs hS.novol hrun.star hinv
-  have hne := cNotInternal_of_res hinv₄ hp
-  -- The destination check.
+  -- The destination check (an internal caller's result object passes it:
+  -- `ret_internal_writable`).
   by_cases hw : ¬ ∃ b off blk, C.Mem.Resolve m (m.norm p) blkx.size al b off ∧ m.blocks b = some blk ∧
       blk.WritableBytes off blkx.size
-  · exact .inl (silentBad_of_star hrun.star ⟨(.envWrong, log), Star.single (l := none)
+  · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := by
+      rintro e c k' a' stk' rfl
+      exact hw (ret_internal_writable hinv₄ hp hn hal)
+    exact .inl (silentBad_of_star hrun.star ⟨(.envWrong, log), Star.single (l := none)
       ⟨.retOutMemGone (v := .agg _) hne hp (fun h => by cases h) hn hal hw, by simp⟩, .inr trivial⟩)
   rw [Classical.not_not] at hw
   obtain ⟨b, off, blk, hR, hB, hW⟩ := hw
