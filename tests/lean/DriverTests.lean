@@ -5286,6 +5286,12 @@ theorem escape_diagnostics_provenance : True := by
   run_tac do
     expectEq (← escapeIntake "#pragma GCC system_header\nstatic const char *hs = \"a\\é\";\n"
       "#include \"h.h\"\nint main(void) { return hs[0] != 97; }\n") "ok"
+  -- The tree is the text's own: a remainder from a macro's replacement is
+  -- at its column in the text, where `FoldedRem.foldedRemsIn`'s lexing of
+  -- the text finds it kept (with the provenance's positions it would be
+  -- taken for a folded one, and the unit refused).
+  run_tac do
+    expectEq (← escapeIntake "" "#define REM(n) ((n) % 3)\nint rem(int n) { return REM(n); }\nint main(void) { return rem(4) != 1; }\n") "ok"
   -- With the host preprocessor there is no provenance: the text's own
   -- diagnostic, at its column in the preprocessed text.
   run_tac do

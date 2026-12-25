@@ -9170,7 +9170,8 @@ changes one scan so that a construct it refused gets through, except
 two that change the driver's choice of the frontend's diagnostics
 rather than a scan: `drv-provenance-diag-fallback`, which lets a unit
 the text's own lexing refuses through, and `drv-provenance-diag-dropped`,
-which drops the diagnostics' source positions and macro notes and the
+which drops the diagnostics' columns in the file (leaving those in the
+preprocessed text) and macro notes and the
 refusal of a system header's escape used in the program. Each is
 killed by the scan's case in tests/lean/DriverTests.lean (those two by
 the diagnostic-selection case). The
