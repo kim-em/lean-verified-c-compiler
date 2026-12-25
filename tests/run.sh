@@ -6039,6 +6039,18 @@ elif [ "$rc" -ne 1 ]; then fail "intake: knr-merged.c: exit $rc, not a refusal: 
 elif has -E -- "knr-merged\.c:2:[0-9]+: error: a call without a prototype of 'f', whose merged type has one .*, and write the K&R definition in prototype form too.*\[slice\.call\]$" < "$out/s1.err"; then
   pass "intake: a call without a prototype of a K&R definition with a later prototype asks for both fixes"
 else fail "intake: knr-merged.c: $(head -3 "$out/s1.err")"; fi
+# A lexer diagnostic for an escape in a string from a macro's replacement
+# is at the token after the string where the macro is used (2:26, the '['
+# after 'S'), as GCC 14 has it, not at its column in the preprocessed
+# text (2:31): the driver takes the frontend's diagnostics with the text's
+# provenance (lean-c-frontend#625).
+printf '#define S "ab\\q"\nint main(void) { return S[0]; }\n' > "$out/esc-macro.c"
+"$cc" -fsyntax-only "$out/esc-macro.c" 2>"$out/s1.err"; rc=$?
+if [ "$rc" -ne 1 ]; then fail "intake: esc-macro.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
+elif has -E -- "esc-macro\.c:2:26: error: unknown escape sequence '\\\\q' \[lex\.bad-escape\]$" < "$out/s1.err" \
+     && ! has -F -- "esc-macro.c:2:31:" < "$out/s1.err"; then
+  pass "intake: an escape diagnostic in a string from a macro is at the token after the string"
+else fail "intake: esc-macro.c: expected lex.bad-escape at 2:26; $(head -3 "$out/s1.err")"; fi
 # A call C17 defines only by 6.5.2.2p6's exception (a 'char *' for an
 # 'unsigned char *'): the advice says a prototype needs a cast there.
 printf 'static int f();\nint main(void) { char c = 0; return f(&c); }\nstatic int f(p) unsigned char *p; { return *p; }\nstatic int f(unsigned char *);\n' > "$out/knr-merged-cp.c"

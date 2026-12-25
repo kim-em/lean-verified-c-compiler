@@ -5219,6 +5219,91 @@ theorem vol_header_used_object : True := by
   run_tac do expectEq (← headerIntake "static int vo;\nint vget(void) { return vo; }") "ok [vo]"
   trivial
 
+/-- The intake's result for the unit `src` beside the header `h.h` with
+the text `hdr`, in C17 (with the built-in preprocessor, or the host's
+for `cpp := .external`): `ok`, or `refused` and the positions (file, line
+and column) of the diagnostics `[lex.bad-escape]` it writes. -/
+def escapeIntake (hdr src : String) (cpp : LeanCFrontend.CppMode := .internal) : IO String := do
+  let d ← scratchDir "esci"
+  try
+    IO.FS.writeFile (d ++ "/h.h") hdr
+    IO.FS.writeFile (d ++ "/m.c") src
+    let (out, r) ← IO.FS.withIsolatedStreams
+      (frontendSlice { dialect := { std := .c17, gnu := false }, cpp } (d ++ "/m.c") (fun _ => pure none))
+    match r with
+    | .ok _ => return "ok"
+    | .error _ =>
+      let at_ := (out.splitOn "\n").filterMap fun l =>
+        if (l.splitOn "[lex.bad-escape]").length > 1 then
+          some (((l.splitOn ": error:").head!.splitOn "/").getLast!)
+        else none
+      return s!"refused {at_}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- The error and note lines the intake writes for the unit `src`, in
+C17, each from its file's name (without the scratch directory). -/
+def escapeRendered (src : String) : IO (List String) := do
+  let d ← scratchDir "escr"
+  try
+    IO.FS.writeFile (d ++ "/m.c") src
+    let (out, _) ← IO.FS.withIsolatedStreams
+      (frontendSlice { dialect := { std := .c17, gnu := false } } (d ++ "/m.c") (fun _ => pure none))
+    return (out.splitOn "\n").filterMap fun l =>
+      if (l.splitOn ": error: ").length > 1 || (l.splitOn ": note: ").length > 1 then
+        some ((l.splitOn (d ++ "/")).getLast!)
+      else none
+  finally
+    IO.FS.removeDirAll d
+
+/-- The frontend's diagnostics with the text's provenance
+(lean-c-frontend#625, `Driver/Frontend.lean`), and the fallback to the
+text's own. An escape the lexer refuses in a string from a macro's
+replacement is at the token after the string where the macro is used
+(2:26, the `[` after `S`, as GCC 14 has it), not at its column in the
+preprocessed text (2:31). With the provenance, the
+program's `"\q"` used in a header marked by `#pragma GCC system_header`
+is read with the header's rules, as `q` (lean-c-frontend#628), and the
+lexing of the text alone refuses it: the error verdicts differ, so the
+driver keeps the text's own diagnostics and refuses the unit, whose tree
+is that lexing's. -/
+theorem escape_diagnostics_provenance : True := by
+  run_tac do expectEq (← escapeIntake "" "#define S \"ab\\q\"\nint main(void) { return S[0]; }\n") "refused [m.c:2:26]"
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\nstatic const char *s = Q;\n"
+      "#define Q \"\\q\"\n#include \"h.h\"\nint main(void) { return s[0] != 113; }\n") "refused [h.h:2:24]"
+  -- A system header's macro whose escape (`\é`) its own rules allow, used
+  -- in the program: the text's lexing reads it by the header's rules and
+  -- accepts, the lexing with the provenance by the program's and refuses,
+  -- so the unit is refused, in a string and in a character constant.
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\n#define S \"a\\é\"\n"
+      "#include \"h.h\"\nint main(void) { return S[0] != 97; }\n") "refused [m.c:2:26]"
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\n#define C '\\é'\n"
+      "#include \"h.h\"\nint main(void) { return C == 0; }\n") "refused [m.c:2:25]"
+  -- The control: the same escape used in the header itself is accepted.
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\nstatic const char *hs = \"a\\é\";\n"
+      "#include \"h.h\"\nint main(void) { return hs[0] != 97; }\n") "ok"
+  -- The tree is the text's own: a remainder from a macro's replacement is
+  -- at its column in the text, where `FoldedRem.foldedRemsIn`'s lexing of
+  -- the text finds it kept (with the provenance's positions it would be
+  -- taken for a folded one, and the unit refused).
+  run_tac do
+    expectEq (← escapeIntake "" "#define REM(n) ((n) % 3)\nint rem(int n) { return REM(n); }\nint main(void) { return rem(4) != 1; }\n") "ok"
+  -- With the host preprocessor there is no provenance: the text's own
+  -- diagnostic, at its column in the preprocessed text.
+  run_tac do
+    expectEq (← escapeIntake "" "#define S \"ab\\q\"\nint main(void) { return S[0]; }\n" .external) "refused [m.c:2:31]"
+  -- The rendered error and its macro's note, for a character constant
+  -- from a macro's replacement: at the macro's name, with its note.
+  run_tac do
+    expectEq (← escapeRendered "#define C '\\q'\nint main(void) { return C; }\n")
+      ["m.c:2:25: error: unknown escape sequence '\\q' [lex.bad-escape]",
+       "m.c:2:25: note: in expansion of macro 'C'"]
+  trivial
+
 /-- Issue #132 (Codex's first review of PR #131): the designator check
 is made of the unit without the unused definitions of system headers
 (`Slice.prune`), so an unused helper in a system header does not refuse
