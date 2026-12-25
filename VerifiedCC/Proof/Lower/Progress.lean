@@ -251,7 +251,7 @@ C's would have (`retOutMemMissing`), or refuses where only a choice of
 addresses gives the closure (`retOutMemMissingRefused`); where none
 does, C goes wrong silently (`retOutMemMissingShareUB`). -/
 theorem retMissing_progress {vo : Bool} {i v k a stk m K a' stk' m' p}
-    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m))
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.ret v k a stk m))
     (hp : a.resDest = some p) :
     SilentBad (C.openLTS (srcL ps) E) (.ret v k a stk m, log) ∨ ∃ l t, Lc.Step us E log (.ret v K a' stk' m') l t := by
   cases hms with
@@ -298,7 +298,7 @@ denies), `Lc` refuses (`Lc.Step.retOutRefused`); where they hold at
 none, C's do not either (`retMem_expose_at`, `retAbi_lc_of_c`), and C is
 undefined (`retOutMemShareUB`). -/
 theorem retMemRet_progress {vo : Bool} {bs k a stk m K a' stk' mL p n al bs' b off mS P}
-    (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
+    (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
     (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al)
     (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs')
@@ -354,7 +354,7 @@ theorem retMemRet_progress {vo : Bool} {bs k a stk m K a' stk' mL p n al bs' b o
 /-- A returning activation related by `MSAt.ret`, with or without a
 result object (`ret_progress`, `retMissing_progress`). -/
 theorem retAny_progress {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
-    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt fl vo ps (.ret v k a stk m)) :
+    (hms : MSAt EM ps us fl i (.ret v K a' stk' m') (.ret v k a stk m)) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.ret v k a stk m)) :
     SilentBad (C.openLTS (srcL ps) E) (.ret v k a stk m, log) ∨ (C.openLTS (srcL ps) E).Stuck (.ret v k a stk m, log) ∨
       ∃ l t, Lc.Step us E log (.ret v K a' stk' m') l t := by
   cases hd : a.resDest with
@@ -372,7 +372,7 @@ theorem wait_progress {stk' : List Lc.Frame} {m' : C.Mem} (hne : stk' ≠ []) :
 theorem ms_progress {vo : Bool} (hR : RetsOKAt fl ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
-    {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hinv : InvAt fl vo ps s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
+    {i t s₁} (hms : MSAt EM ps us fl i t s₁) (hinv : InvAt ⟨fl, vo, false, false⟩ ps s₁) (hf : ¬ (Lc.lts us E).final (t, log)) :
     SilentBad (C.openLTS (srcL ps) E) (s₁, log) ∨ (C.openLTS (srcL ps) E).Stuck (s₁, log) ∨
       (t = .trapped ∨ t = .refused) ∨ ∃ l t', Lc.Step us E log t l t' := by
   cases hms with
@@ -398,7 +398,7 @@ theorem rel_progress (hR : RetsOKAt fl ps)
     (hcode : ∀ {P X e c k a m mL code B a'}, ActRAt fl ps us P a a' →
       X.E = (funcCtx Target.x86_64_linux P a.body).E → EM.cur X e c k a m mL code B a' → CodeOK a'.fn code B)
     {vo : Bool} {i t s}
-    (h : RelAt EM ps us fl vo E i t s) (hf : ¬ (Lc.lts us E).final t) :
+    (h : RelAt EM ps us ⟨fl, vo, false, false⟩ E i t s) (hf : ¬ (Lc.lts us E).final t) :
     SilentBad (C.openLTS (srcL ps) E) s ∨ (∃ s', Star (C.openLTS (srcL ps) E) s [] s' ∧ (C.openLTS (srcL ps) E).Stuck s') ∨
       (Lc.lts us E).fault t ∨ (Lc.lts us E).trap t ∨ ∃ l t', (Lc.lts us E).step t l t' := by
   obtain ⟨t, log⟩ := t

@@ -322,9 +322,9 @@ A scaled displacement outside the modelled block is the later
 `ptrAdd`'s failure, not this seam's.
 `StepOutAt` also admits a handoff, which that proof never takes. -/
 def MidEnterAt (fl : Bool) : Prop :=
-  ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt fl vo ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n'
+  ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, false⟩ ps us → ∀ {E log i S K a' stk' m' e c k a stk m l t' P X n code₀ r n'
       tail Kx h n₀ c₀ r₀ n₀' tail₀},
-    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt fl vo ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
+    ExprAtAt fl ps us i S K a' stk' m' a stk m P X c → InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m) → NotCall S → NoStutter S K →
     MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n' → (cfg S K).1 = code₀ ++ tail →
     FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2 →
     IsCtx Kx → RStar (srcL ps) a e m (Kx h) m → code₀ = c₀ ++ tail₀ → n ≤ n₀ →
@@ -488,7 +488,7 @@ the units to lower at `vol := false`; `exprCode_step` supplies `hAt` from
 theorem exprCode_volStep {vo : Bool}
     {i S K a' stk' m' e c k a stk m l t' P X n r n' tail Kx h n₀ iv r₀ n₀' tail₀}
     (hAt : AtomR X.E (a'.ctx us) (srcL ps) a)
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K) (hcode : (cfg S K).1 = [.instr iv] ++ tail₀ ++ tail)
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hK : IsCtx Kx) (hrs : RStar (srcL ps) a e m (Kx h) m)
@@ -612,9 +612,9 @@ step (`exprCode_volStep`: C's `Step.vol` with the same event, or C is
 undefined, `Step.volUB`, after the target's success or its failure, or C
 goes wrong silently in the catch-up or the surrounding expression); at every other head, its `HeadOKAt` (`own_headOK`),
 lifted through the decomposition. -/
-theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt fl vo ps us)
+theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl) (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {i S K a' stk' m' e c k a stk m l t' P X n code₀ r n' tail}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (hnc : NotCall S)
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m)) (hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n code₀ r n') (hne : code₀ ≠ [])
     (hcode : (cfg S K).1 = code₀ ++ tail) (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' tail (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
@@ -697,9 +697,9 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
 /-- **The expression-step theorem** for the expression match, from its
 parts (`StepPartsAt`) and the seams of the combined redexes (`MidStepAt`,
 `MidEnterAt`, lane A21), at the flag `fl`. -/
-theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
+theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') := by
@@ -734,9 +734,9 @@ redexes, `MidStepAt fl` and `MidEnterAt fl` (lane A21), which
 besides the theorem's own premises (the setting, the matched state, the
 source invariant, the target invariant `LcRes`, and a target step from a
 statement `S` with `NotCall S`). -/
-theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
+theorem exprMatch_step {fl : Bool} {vo : Bool} (hMid : MidStepAt fl) (hEnter : MidEnterAt fl) {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E log i S K a' stk' m' e c k a stk m l t'}
-    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt fl vo ps (.expr e c k a stk m))
+    (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.expr e c k a stk m)) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hlr : LcRes (.stmt S K a' stk' m')) (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt S K a' stk' m') :=

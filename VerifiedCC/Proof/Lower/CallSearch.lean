@@ -286,10 +286,10 @@ theorem callSearch {fl : Bool} : CallSearchAt fl := by
       simpa [MRP, Lc.Act.setDst] using this
 
 /-- **`ExprFactsAt.call` for the expression match at the flag.** -/
-theorem exprMatch_call {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us)
+theorem exprMatch_call {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E log i dst f sig args K a' stk' m' e c k a stk m}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m))
-    (hinv : InvAt fl vo ps (.expr e c k a stk m)) :
+    (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m)) :
     CallReadyAt ((srcL ps).enums a.unit) fl (exprMatchAt fl us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m') :=
   exprMatch_call_of callSearch hS hms hinv
