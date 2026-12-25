@@ -68,8 +68,9 @@ theorem SInvAt.vlaAllocOk {F : Flags} {L : Linked} {s : State} (hs : SInvAt F L 
     | _ => trivial
   | _ => trivial
 
-/-- Every state reachable from one satisfying the progress invariant at
-`vla := true` (at `vol := false`, `UnitsAt.vlaVo`), the jump and
+/-- For units of `UnitsAt ⟨fl, false, true⟩` (`hU`, which a call into
+them needs), every state reachable from one satisfying the progress
+invariant at `vla := true` (at `vol := false`, `UnitsAt.vlaVo`), the jump and
 result-object invariants and the locals' shape (`StateShape`, which
 `SInvAt.progress` asks at `va`) satisfies them. -/
 theorem SJRSInvAt.star {fl : Bool} {L : Linked} {E : EnvSpec} (hU : UnitsAt ⟨fl, false, true⟩ L)

@@ -32,9 +32,12 @@ from `vbState` keeps `SInvAt` (`SInvAt.step`, its `vlaBoundS` and
 every state reachable from `vbStmt` is final, undefined, a bad
 environment, a fault or a trap, or steps (`vbStmt_reach`, through
 `SJRSInvAt.star`), and `C.progress_vla` applies to the unit
-(`lv_progress`). A body with a variable length array object is excluded
-by its `vlaAlloc` alone, whatever `bodyVaOk`'s locals conjunct says
-(`vaBody_excluded`).
+(`lv_progress`). A body with a variable length array object and its
+`vlaAlloc` (as the frontend emits a VLA declaration; here a constructor
+fixture) is excluded by the `vlaAlloc` alone (`vaBody_excluded`); a local
+of the table alone, with no `vlaAlloc`, is what `bodyVaOk`'s locals
+conjunct refuses (`tableOnly_refused`), and the guard refuses a
+`vlaAlloc` with no such local (`allocOnly_refused`).
 
 The guard `Stmt.hasVlaStore` refuses each form excluded at `va`, also
 nested in a statement expression, a compound literal's initialiser and
@@ -405,9 +408,12 @@ theorem lv_progress (E : EnvSpec) {m₀ : Mem} (h₀ : Progress.InitMemUpTo LV m
 
 /-! ### A variable length array object is excluded by its allocation
 
-`bodyVaOk` asks that no local be a variable length array object; a body
-declaring one (`int a[b];`, the frontend's `vlaAlloc` with the local
-`a`) is excluded by its `vlaAlloc` (`Stmt.hasVlaStore`) already. -/
+`bodyVaOk` asks that no local be a variable length array object. A
+constructor fixture in the shape of a frontend VLA declaration
+(`int a[b];`: the local `a` and its `vlaAlloc`; here with the literal `3`
+as its byte count and no cleanup, unlike the frontend's canonical size
+and `vlaFree`) is excluded by its `vlaAlloc` (`Stmt.hasVlaStore`) already;
+each conjunct also refuses alone. -/
 
 /-- `a`, of type `int [b]`: a variable length array object. -/
 def aVar : LocalVar :=
@@ -425,6 +431,26 @@ theorem vaBody_excluded (P : Program) :
     Progress.Stmt.hasVlaStore vaBody.body = true ∧ Progress.bodyVaOk P vaBody = false := by
   have h : Progress.Stmt.hasVlaStore vaBody.body = true := by decide
   exact ⟨h, by simp [Progress.bodyVaOk, h]⟩
+
+/-- The locals conjunct alone: `a` in the table, the body `vbBody`'s
+statement (no `vlaAlloc`), which the guard passes. -/
+def tableOnly : FunctionBody := { vbBody with locals := #[bVar, aVar] }
+
+theorem tableOnly_refused :
+    Progress.Stmt.hasVlaStore tableOnly.body = false ∧ Progress.bodyVaOk vbUnit tableOnly = false := by
+  decide
+
+/-- The guard alone: a `vlaAlloc` with no variable length array local. -/
+def allocOnly : FunctionBody :=
+  { vbBody with body := .block #["b"] #[.vlaBound "b" ul3, .vlaAlloc "b" ul3 16, .ret (some i0)] }
+
+theorem allocOnly_refused :
+    (allocOnly.locals.toList.all fun v => (Slice.QualType.vlaObject? vbUnit.enums v.type).isNone) = true ∧
+      Progress.bodyVaOk vbUnit allocOnly = false := by
+  decide
+
+/-- `vbBody` itself passes both. -/
+theorem vbBody_ok : Progress.bodyVaOk vbUnit vbBody = true := by decide
 
 /-! ### The guard refuses the forms excluded at `va` -/
 

@@ -13,7 +13,9 @@ import VerifiedCC.Proof.Progress.VolEntry
 # Every step keeps the progress invariant
 
 `SInvAt.step`: for units of the first slice (`UnitsAt ⟨fl, vo, va⟩`, at either
-flag of the floats slice), every step of `C.Step` from a state
+flag of the floats slice), with `vo = false` when `va` (`hvv : va = true →
+vo = false`: at `vla := true` a body is typed at `vol := false`,
+`UnitsAt.vlaVo`), every step of `C.Step` from a state
 satisfying `SInvAt ⟨fl, vo, va⟩` leads to one that does, and so every state
 reachable from a startup memory does (`SInvAt.star`, `sInv_init`).
 
@@ -586,8 +588,8 @@ theorem act_retClause (hU : UnitsAt ⟨fl, vo, va⟩ L) {a : Act} {m : Mem} (h :
 
 /-- A type of the slice's element (`QualType.elem?`: an integer type, a
 pointer, a floating type, a structure or union as an array's element, or
-an array of fixed length of them) holds no run-time length (`Ty.hasVla`):
-those are only `QualType.vmElem?`'s. -/
+an array of fixed length of them) holds no run-time length (`Ty.hasVla`),
+unlike a result of `QualType.vmElem?` or `QualType.vlaArr?`. -/
 theorem elem_noVla (es : Array EnumInfo) (q : QualType) :
     ∀ ty, Slice.QualType.elem? es q = some ty → ty.hasVla = false := by
   apply Slice.QualType.elem?.induct es (fun t => ∀ ty, Slice.CType.slice? es t = some ty → ty.hasVla = false)
@@ -1011,8 +1013,9 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, va⟩ L) (hvv : va = true → vo = 
     cases va
     · simp [GoodSAt, Typed.stmt] at hg
     · exact absurd (hg.vguard rfl) (by simp [Stmt.hasVlaStore])
-  -- At `va`, the declaration of a variably modified object, or a lifted
-  -- one's, has no effect.
+  -- At `va`, the `vmDecl` and `vmStatic` markers have no effect: a
+  -- bound's evaluation and an initialiser are statements of their own
+  -- (`vlaBound`, `init`).
   | vmDeclS | vmStaticS =>
     obtain ⟨hm, hact, P, B, hP, hg, hk⟩ := hs
     cases va
