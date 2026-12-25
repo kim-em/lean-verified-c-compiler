@@ -101,7 +101,7 @@ theorem inert_commaOp {M : Mem} {A B : Ast.Expr} {ty : QualType} {k : RExpr} :
       all_goals first
         | exact ‹¬ ∃ _ _, _› (hex _ (hsl ‹_›))
         | (cases ‹BFRedex _ _ _›; done)
-        | simp_all [RedReadsPick, readTarget, accessed, NullptrRedex, vaAccessed, compoundLhs, bfAccessed]
+        | simp_all [accessed, NullptrRedex, vaAccessed]
     slice := fun hs => hex _ (hsl hs) }
 
 /-- **The comma's second operand under its sequence point is inert** when
@@ -134,7 +134,7 @@ theorem inert_commaSeqd {M : Mem} {A B : Ast.Expr} {ty : QualType} {fp : Footpri
       all_goals first
         | exact ‹¬ ∃ _ _, _› (hex _ (hsl ‹_›))
         | (cases ‹BFRedex _ _ _›; done)
-        | simp_all [RedReadsPick, readTarget, accessed, NullptrRedex, vaAccessed, compoundLhs, bfAccessed]
+        | simp_all [accessed, NullptrRedex, vaAccessed]
     slice := fun hs => hex _ (hsl hs) }
 
 end
@@ -282,7 +282,7 @@ theorem commaForms (hA : Forms L a FA μA) (hB : Forms L a FB μB)
           have hB0 := hAB hF (by simp [hk])
           exact ⟨.right hB0, by simp [cmW, RExpr.done]; omega⟩
         | pendLift hl => simp [liftThrough] at hl
-        | _ => simp_all [compoundLhs, vmStride, storeLhs]
+        | _ => simp_all [storeLhs]
       · cases hdA : kA.done with
         | none =>
           obtain ⟨hF', hlt⟩ := hA.step hF hdA hp' hred
