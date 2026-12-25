@@ -34,7 +34,6 @@ open Lean Meta Elab Tactic
 open VerifiedCC.C VerifiedCC.Logic LeanCFrontend
 
 initialize registerTraceClass `c_vcg
-initialize registerTraceClass `c_vcg.cost
 
 /-- Extension point of `c_side`: add `macro_rules | `(tactic| c_side_ext) => ..`. -/
 syntax "c_side_ext" : tactic
@@ -50,6 +49,28 @@ elab "c_mod_facts" : tactic => withMainContext do
         || e.isAppOfArity ``HAnd.hAnd 6) && e.getAppArgs[0]!.isConstOf ``Nat then
       r.modify (·.push e)
     if e.isAppOfArity ``BitVec.toNat 2 then r.modify (·.push e)
+  -- The `@[c_bound]` lemmas of the goal's applications.
+  let bounds ← labelled `c_bound
+  let r2 ← IO.mkRef (#[] : Array Expr)
+  forEachExpr t fun e => do
+    if let .const _ _ := e.getAppFn then
+      unless bounds.isEmpty || e.getAppNumArgs == 0 do r2.modify (·.push e)
+  for e in ← r2.get do
+    for nm in bounds do
+      let s ← saveState
+      try
+        let lem ← mkConstWithFreshMVarLevels nm
+        let (xs, _, concl) ← forallMetaTelescopeReducing (← inferType lem)
+        let lhs := concl.appFn!.appArg!
+        unless lhs.getAppFn == e.getAppFn do s.restore; continue
+        unless ← isDefEq lhs e do s.restore; continue
+        let pf ← instantiateMVars (mkAppN lem xs)
+        if pf.hasExprMVar then s.restore; continue
+        let g ← getMainGoal
+        let g ← g.assert `hbd (← inferType pf) pf
+        let (_, g) ← g.intro1P
+        replaceMainGoal [g]
+      catch _ => s.restore
   for e in ← r.get do
     if e.isAppOfArity ``BitVec.toNat 2 then
       let pf ← mkAppM ``BitVec.isLt #[e.appArg!]
@@ -64,6 +85,12 @@ elab "c_mod_facts" : tactic => withMainContext do
       else if e.isAppOfArity ``HDiv.hDiv 6 then mkAppM ``Nat.div_le_self #[a, b]
       else if e.isAppOfArity ``HShiftRight.hShiftRight 6 then mkAppM ``Nat.shiftRight_le #[a, b]
       else mkAppOptM ``Nat.and_le_left #[a, b]
+    if e.isAppOfArity ``HAnd.hAnd 6 then
+      let pf' ← mkAppOptM ``Nat.and_le_right #[a, b]
+      let g ← getMainGoal
+      let g ← g.assert `hmod (← inferType pf') pf'
+      let (_, g) ← g.intro1P
+      replaceMainGoal [g]
     let g ← getMainGoal
     let g ← g.assert `hmod (← inferType pf) pf
     let (_, g) ← g.intro1P
@@ -89,6 +116,11 @@ elab "c_arith_prep" : tactic => withMainContext do
     unless ← keep d.type do
       try g ← g.clear d.fvarId catch _ => pure ()
   replaceMainGoal [g]
+
+/-- Extension point of `c_side`, tried first: add
+`macro_rules | `(tactic| c_side_pre) => ..`. -/
+syntax "c_side_pre" : tactic
+macro_rules | `(tactic| c_side_pre) => `(tactic| fail "c_side_pre: no rule")
 
 /-- The arithmetic of a side condition, the target's widths evaluated. -/
 syntax "c_arith" : tactic
@@ -133,10 +165,69 @@ elab "c_is_exists" : tactic => do
   let ty := (← instantiateMVars (← getMainTarget)).cleanupAnnotations
   unless ty.isAppOf ``Exists do throwError "c_is_exists: not an ∃"
 
+/-- `first`, each alternative without error recovery, and a runtime
+exception of an alternative (the recursion depth reached in unfolding a
+large program, say) its failure, not the whole tactic's. -/
+syntax "c_first " withPosition((ppDedent(ppLine) colGe "| " tacticSeq)+) : tactic
+elab_rules : tactic
+  | `(tactic| c_first $[| $tacs]*) => do
+    for t in tacs do
+      let s ← saveState
+      let ok ← tryCatchRuntimeEx (do withoutRecover (evalTactic t); pure true) fun _ => do s.restore; pure false
+      if ok then return
+    throwError "c_first: no alternative applies"
+
 /-- A side condition (module documentation). -/
 syntax "c_side" : tactic
+
+/-- `ParamsOK`/`DeclsOK` over a list, one element at a time (not by
+nested `c_side`: the recursion depth grows with the list's length): each
+step's other premises by `c_side`. -/
+elab "c_spine" : tactic => do
+  let rules : List (Name × List Name × List Name) :=
+    [(``ParamsOK, [``ParamsOK.nil'], [``ParamsOK.consInt, ``ParamsOK.consPtr]),
+     (``DeclsOK, [``DeclsOK.nil'], [``DeclsOK.cons'])]
+  let mut g ← getMainGoal
+  let head (g : MVarId) : MetaM Name := do
+    return (← instantiateMVars (← g.getType)).cleanupAnnotations.getAppFn.constName?.getD .anonymous
+  let some (H, nils, conss) := rules.find? (·.1 == (← head g)) | throwError "c_spine: not a list condition"
+  let mut fuel := 10000
+  while fuel > 0 do
+    fuel := fuel - 1
+    if ← g.isAssigned then break
+    let s ← saveState
+    let mut closed := false
+    for nm in nils do
+      try
+        let gs ← g.apply (← mkConstWithFreshMVarLevels nm)
+        if gs.isEmpty then closed := true; break
+        s.restore
+      catch _ => s.restore
+    if closed then break
+    let mut next : Option MVarId := none
+    for nm in conss do
+      let s ← saveState
+      try
+        let gs ← g.apply (← mkConstWithFreshMVarLevels nm)
+        let mut rest := none
+        for g' in gs do
+          if ← g'.isAssigned then continue
+          let ty ← instantiateMVars (← g'.getType)
+          unless ← isProp ty do continue
+          if (← head g') == H then rest := some g'; continue
+          setGoals [g']
+          withoutRecover (evalTactic (← `(tactic| c_side)))
+          unless (← getUnsolvedGoals).isEmpty do throwError "c_spine: a premise"
+        let some r := rest | throwError "c_spine: no rest"
+        next := some r
+        break
+      catch _ => s.restore
+    let some r := next | throwError "c_spine: no rule for{indentExpr (← g.getType)}"
+    g := r
+  setGoals []
 macro_rules
-  | `(tactic| c_side) => `(tactic| (try simp only [List.toList_toArray] at ⊢) <;> first
+  | `(tactic| c_side) => `(tactic| (try simp only [List.toList_toArray] at ⊢) <;> c_first
+      | c_side_pre
       | c_eval_rfl
       | rfl
       | with_reducible assumption
@@ -152,14 +243,10 @@ macro_rules
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit, ‹Linked.target _ = _›]; first | rfl | decide)
       | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
-      | exact ParamsOK.nil'
-      | (apply ParamsOK.consInt <;> c_side)
-      | (apply ParamsOK.consPtr <;> c_side)
+      | c_spine
       | (rw [‹Linked.target _ = _›]; exact IntParam.x86' rfl rfl rfl rfl)
-      | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
+      | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl rfl)
       | (simp only [Fits, Bool.false_eq_true, ↓reduceIte]; c_arith)
-      | exact DeclsOK.nil'
-      | (apply DeclsOK.cons' <;> c_side)
       | (apply IntDecl.mk' <;> c_side)
       | (c_prop_ctor <;> c_side)
       | (intros; simp only [‹Linked.target _ = _›]; rfl)
@@ -220,8 +307,8 @@ def assignDecls (ty : Expr) : MetaM Unit := do
 
 /-- The heads of the goals `c_val` computes. -/
 def valHeads : List Name :=
-  [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.C.intArith, ``VerifiedCC.C.intUnary,
-    ``VerifiedCC.C.convInt, ``VerifiedCC.Logic.wrapInt, ``VerifiedCC.Logic.VCG.CS]
+  [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.Logic.locVal, ``VerifiedCC.C.intArith,
+    ``VerifiedCC.C.intUnary, ``VerifiedCC.C.convInt, ``VerifiedCC.Logic.wrapInt, ``VerifiedCC.Logic.VCG.CS]
 
 /-- Whether `ty` (under its hypotheses) is a goal `c_val` computes. -/
 def isValGoal (ty : Expr) : MetaM Bool := do
@@ -263,20 +350,32 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
   if ty.isForall then
     let (_, g') ← g.intro1
     return ← cval g'
+  -- A hypothesis that gives the value.
+  let s₀ ← saveState
+  try
+    if ← withReducible g.assumptionCore then return []
+  catch _ => s₀.restore
   let mut fallback : Option (Tactic.SavedState × List MVarId) := none
   -- Each lemma's conclusion matched first with reducible unfolding only
   -- (a lemma for another operator fails at once), then with default.
-  -- An expression's value (`pureVal`, `ptrVal`) is matched only so: its
+  -- An expression's value or place (`pureVal`, `ptrVal`, `locVal`) is matched only so: its
   -- lemmas match the expression's constructors, and unfolding `pureVal`
-  -- against a lemma that does not match is costly.
+  -- against a lemma that does not match is costly. A partial match (side
+  -- goals left) is kept as the fallback; a later complete match wins. For
+  -- an expression's value the second pass is then skipped; for arithmetic
+  -- (`intArith`, `convInt`, ..) it is not: a wrapping lemma that matches
+  -- only at default (`ia_add_uw` on `4294967295 + 1`) beats a bounded
+  -- lemma's false side goal.
   let lhsHead := if ty.isAppOfArity ``Eq 3 then ty.appFn!.appArg!.getAppFn.constName? else none
-  let exprGoal := lhsHead == some ``VerifiedCC.Logic.pureVal || lhsHead == some ``VerifiedCC.Logic.ptrVal
+  let exprGoal := [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.Logic.locVal].any
+    (lhsHead == some ·)
+  let arithGoal := [``VerifiedCC.C.intArith, ``VerifiedCC.C.intUnary, ``VerifiedCC.C.convInt,
+    ``VerifiedCC.Logic.wrapInt].any (lhsHead == some ·)
   let lemmas := (← valLemmas).toList
   let second := if exprGoal then [] else lemmas.map (false, ·)
   for (red, nm) in lemmas.map (true, ·) ++ second do
-    if fallback.isSome && !red then break
+    if fallback.isSome && !red && !arithGoal then break
     let s ← saveState
-    let hb₀ ← IO.getNumHeartbeats
     let r ← tryCatchRuntimeEx (do
         let gs ← if red then withTransparency .instances (g.apply (← mkConstWithFreshMVarLevels nm))
           else g.apply (← mkConstWithFreshMVarLevels nm)
@@ -285,11 +384,8 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
         pure (some left))
       fun ex => do
         s.restore
-        if ex.isRuntime then g.withContext do trace[c_vcg] "c_val {nm}: {ex.toMessageData}"
+        g.withContext do trace[c_vcg] "c_val {nm} ({red}): {ex.toMessageData}"
         pure none
-    let hb ← IO.getNumHeartbeats
-    if hb - hb₀ > 20000000 then
-      g.withContext do trace[c_vcg.cost] "{nm} ({red}): {(hb - hb₀) / 1000} on{indentExpr ty}"
     match r with
     | some [] => return []
     | some left =>
@@ -444,9 +540,40 @@ def step (g : MVarId) : TacticM (Option (List MVarId × List MVarId)) := g.withC
   | some (st, conts, left) => st.restore; return some (conts, left)
   | none => return none
 
+/-- `g` with its closed parameter lists `b.params.toList` in constructor
+form (`ctorForm`, by the kernel): the entry's rules then match them, and
+the parameters' names reduce, without unfolding the program in `whnf`. -/
+def normParams (g : MVarId) : MetaM MVarId := g.withContext do
+  let ty ← instantiateMVars (← g.getType)
+  let mut found : Array Expr := #[]
+  for e in go ty #[] do
+    unless found.contains e do found := found.push e
+  if found.isEmpty then return g
+  let mut ty' := ty
+  for e in found do
+    try
+      let e' ← ctorForm e
+      ty' := ty'.replace fun x => if x == e then some e' else none
+    catch _ => pure ()
+  if ty' == ty then return g
+  g.replaceTargetDefEq ty'
+where
+  /-- The subterms `Array.toList (FunctionBody.params b)`, `b` closed. -/
+  go (e : Expr) (acc : Array Expr) : Array Expr :=
+    let acc := if e.isAppOfArity ``Array.toList 2 && !e.hasFVar && !e.hasMVar &&
+        (e.appArg!.isAppOfArity ``LeanCFrontend.Ast.FunctionBody.params 1 ||
+          e.appArg!.isProj) then acc.push e else acc
+    match e with
+    | .app f a => go a (go f acc)
+    | .lam _ t b _ | .forallE _ t b _ => go b (go t acc)
+    | .letE _ t v b _ => go b (go v (go t acc))
+    | .mdata _ b | .proj _ _ b => go b acc
+    | _ => acc
+
 /-- `c_vcg` from `g`: the goals left. -/
 partial def vcg (g : MVarId) (fuel : Nat := 1000000) : TacticM (List MVarId) := do
   let some g ← enter g | return []
+  let g ← normParams g
   if fuel = 0 then return [g]
   let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
   unless ← isExecGoal ty do return [g]
