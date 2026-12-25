@@ -423,7 +423,8 @@ block's declared type and size. -/
 theorem atomicSame {m m' : C.Mem} {v e r} (h : C.AtomicSame m v e m' r) : TyKeep m m' := by
   cases h <;> first | exact refl _ | exact of_blocks rfl
 
-/-- So does a failed compare-exchange's write-back (`C.Mem.CasWriteBack`). -/
+/-- So does a compare-exchange's write-back (`C.Mem.CasWriteBack`), of a
+failure or of GNU's successful form. -/
 theorem casWriteBack {m m' : C.Mem} {b off size eb eoff} (h : m.CasWriteBack b off size eb eoff m') :
     TyKeep m m' := by
   obtain ⟨_, _, -, he, -, rfl⟩ := h
@@ -441,7 +442,8 @@ theorem atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A op} {m m' :
 
 /-- **An atomic operation (`C.AtomicStep`) keeps every block's declared
 type and size** (docs/design/ATOMICS.md, A5-4): its accesses are ordinary
-loads and stores. -/
+loads and stores, and a compare-exchange's write-back (`CasWriteBack`),
+which copies bytes without decoding them. -/
 theorem atomicStep {X : Ctx} {r r' : RExpr} {m m' : C.Mem} {acc} (h : C.AtomicStep X r m acc r' m') : TyKeep m m' := by
   cases h with
   | load _ _ hl => exact loadV hl

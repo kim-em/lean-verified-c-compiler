@@ -50,9 +50,11 @@ of C7b). This note does not restate them.
 `atomic_signal_fence` is lowered to an `Lc` no-op fence, `asfence`, at
 every order, which selection drops: no machine instruction (7.1). Selection's
 premise refuses it with the other atomic operations until A4
-(`Instr.isAtomic`, `scaleOkB`). It has code so that the simulation takes C's `Step.atomic` of
-it at a decomposition head, as for the other atomic operations, rather
-than inside a catch-up (A5-4a).
+(`Instr.isAtomic`, `scaleOkB`). It has code so that the simulation can
+take C's `Step.atomic` of it at a decomposition head, as for the other
+atomic operations, rather than inside a catch-up: A5-4a gives the
+instruction and its step (`AtomSim.asfence_sim`), A5-4b the head's case
+of the decomposition.
 
 Each keeps its order: the sequential rules ignore it, and selection
 uses it to choose the machine code. `armw` yields the old
@@ -225,7 +227,7 @@ and fences' cases of `lowR_void`, the signal fence's of `lowR_good` and
 |---|---|---|
 | `LowRTy.lean` | `lowR_valOkAt`, `lowR_valOkTAt` | the lowered result's type and range |
 | `SimVoid.lean` | `lowR_void` | a load's, exchange's and read-modify-write's result is a value (a store's and the fences' are handled) |
-| `CatchUp.lean` | `LowRAt.catchUp` | none left: every atomic node has code (`atomic_signal_fence` its `asfence`, below), and a catch-up covers only code-free operands |
+| `CatchUp.lean` | `LowRAt.catchUp` | none left: every atomic node the slice lowers has code (`atomic_signal_fence` its `asfence`, below; compare-exchange is not lowered), and a catch-up covers only operands whose remaining lowered code is empty |
 | `ExprDecomp.lean` | `LowRAt.decomp` | the decomposition of the atomic nodes |
 | `EmitFacts.lean` | `lowR_good` | the emitted instructions' facts |
 | `LinChecks.lean` | `lowR_ok` | the lowered-code checks, which also need A4's `scaleOkB` |
@@ -235,15 +237,22 @@ and fences' cases of `lowR_void`, the signal fence's of `lowR_good` and
 
 A5-4 is two PRs. A5-4a threads the flags `F` (with `am`) through the
 decomposition (`DecompAt`, `DRAt`, `DLAt`, `DCAt`), the catch-up and the
-target-side invariants, and lowers `atomic_signal_fence` to `asfence`
-(below). Until A5-4b, `am = false` is a premise only where A5-4b's
-cases are still missing, each labelled `-- atom: generalised by A5-4b`
-(or `-- atom: at am := false until A5-4b`): `ExprFactsAt`'s step, call
-and start (its `pin` field; `ExprDecomp`'s and `SEDecomp`'s `ham`, and
-the `exprMatch_*`, `CallSearchAt`, `stmtAt_reach`, `msAt_reach` above
-them), `initStore_init`, and `refinesAt`/`correctAt` over `bsimAt`.
-The intake still refuses atomics, so the top-level `am` stays `false`
-and no statement changes. A5-4b takes:
+source invariants (`TInvAt`, `ObjPos`, `FunBlocks`, `ExpAddr`, the
+designations), and lowers `atomic_signal_fence` to `asfence` (below).
+Until A5-4b, `am = false` is a premise where A5-4b's cases are still
+missing, each labelled `-- atom: generalised by A5-4b` (or `-- atom: at
+am := false until A5-4b`): the decomposition (`ExprDecomp`'s `ham`, and
+`InvAt.decomp`, `exprCode_step` above it), the concrete expression facts
+built on it (`exprMatch_step_of`, `exprMatch_step`,
+`exprMatch_step_all`, `callSearch`, `exprMatch_call`, the record
+`exprFactsAt`), `initStore_init` and the statement assembly above it
+(`init_case`, `stmt_reach`, `stmtFacts_stmt`, `stmtFacts_stmt_of_call`),
+and `stmtAt_reach`, `msAt_reach`, `refinesAt`, `correctAt` over
+`bsimAt`. The abstract interfaces (`ExprFactsAt fl am`,
+`CallSearchAt fl am`, `exprMatch_call_of`) and the postlude's
+decomposition (`sePost_decomp`) hold at any `am`. The intake still
+refuses atomics, so the top-level `am` stays `false` and the tracked
+top-level statements are unchanged. A5-4b takes:
 
 1. the atomic decomposition heads (`LowRAt.decomp`'s atomic cases,
    from `AtomSim`);
@@ -277,11 +286,13 @@ The obligations beyond them:
   A5-4 lifts the intake refusal.
 - **`atomic_signal_fence`** is lowered to an `Lc` no-op fence,
   `asfence` (`LowRAt.asfence`), which selection drops: no machine
-  instruction. So C's `Step.atomic` of it is matched by `asfence`'s step,
-  at a decomposition head as for the other atomic operations, and no
-  catch-up takes an atomic step. (A silent C-only catch-up step was the
-  earlier plan; `Step.atomic` fills its value by `PlugRet` and needs no
-  read-modify-write open, which the catch-up's `RStar` cannot express.)
+  instruction. So C's `Step.atomic` of it is to be matched by
+  `asfence`'s step (`AtomSim.asfence_sim`, A5-4a) at a decomposition
+  head as for the other atomic operations (A5-4b), and no catch-up takes
+  an atomic step. (A silent C-only catch-up step was the earlier plan;
+  but the catch-up's `RStar` steps are `Step.exprStep`s, through
+  `PlugRed` and `Red`, while `Step.atomic` is a separate transition,
+  through `PlugRet`.)
 - **The typing facts of a read-modify-write** (A5-2's rule, for A5-3 and
   A5-4): `AtomSim.armw_rmw_sim` takes as premises that the conversions
   into and out of the computation type are integer conversions

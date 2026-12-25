@@ -176,7 +176,9 @@ theorem objPos_atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A op} 
   | ptrAddr h₁ h₂ => exact objPos_conv h₂ (objPos_conv h₁ hp)
 
 /-- An atomic operation (`AtomicStep`) keeps `ObjPos` (docs/design/ATOMICS.md, A5-4):
-its accesses are ordinary loads and stores. -/
+its accesses are ordinary loads and stores, and a compare-exchange's
+write-back (`CasWriteBack`, of a failure or of GNU's successful form), which
+copies bytes without decoding them. -/
 theorem objPos_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') (hp : ObjPos m) :
     ObjPos m' := by
   cases h with

@@ -332,12 +332,17 @@ def aloadOnly : Cfg.Func := fn1 [.op (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .s
 def astoreOnly : Cfg.Func := fn1 [.op (.astore (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst)] ret7
 def armwOnly : Cfg.Func := fn1 [.op (.armw .add ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .relaxed .char)] ret7
 def afenceOnly : Cfg.Func := fn1 [.op (.afence .seqCst)] ret7
+def asfenceOnly : Cfg.Func := fn1 [.op (.asfence .seqCst)] ret7
 def plainLoadOnly : Cfg.Func := fn1 [.op (.load (t := .cint) ⟨1⟩ (.slot 0) 4 .plain)] ret7
 
 theorem atomic_refused :
     ShapeExtra.check (unitOf aloadOnly) = false ∧ ShapeExtra.check (unitOf astoreOnly) = false ∧
       ShapeExtra.check (unitOf armwOnly) = false ∧ ShapeExtra.check (unitOf afenceOnly) = false ∧
       ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
+
+/-- The signal fence is refused with the other atomics until A4
+(`isAtomic`, `scaleOkB`), though selection drops it. -/
+theorem asfence_refused : ShapeExtra.check (unitOf asfenceOnly) = false := by decide
 
 theorem atomic_static :
     Bridge.StaticFn aloadOnly ∧ Bridge.StaticFn astoreOnly ∧ Bridge.StaticFn armwOnly ∧

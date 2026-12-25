@@ -330,13 +330,15 @@ theorem zeroH {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps
 /-- **The statements' steps**, from `ExprFactsAt fl`, `SettingAt fl` and the step lemmas
 of calls; the initialisation premises come from `zeroH`. -/
 theorem stmtFacts_stmt_of_call {am : Bool} (F : ExprFactsAt fl am)
+    -- atom: generalised by A5-4b (`initStore_init`)
+    (ham : am = false)
     (hcall : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E}, CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) :
     ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us →
       ∀ {E log i S K a' stk' m' s k a stk m l t'},
       MSAt (F.EM ps us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m) → InvAt ⟨fl, vo, false, am⟩ ps (.stmt s k a stk m) →
       LcRes (.stmt S K a' stk' m') →
       Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtFacts_stmt F hcall fun hS => zeroH hS
+  stmtFacts_stmt F ham hcall fun hS => zeroH hS
 
 
 end VerifiedCC.Proof.Lower

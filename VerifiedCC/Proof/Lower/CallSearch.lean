@@ -9,7 +9,7 @@ import VerifiedCC.Proof.Lower.MatchSeqEq
 /-!
 # The call-node search
 
-`callSearch : CallSearchAt fl`, and so `ExprFactsAt.call` for the
+`callSearch : CallSearchAt fl false`, and so `ExprFactsAt.call` for the
 expression match at the flag (`exprMatch_call`). At a call instruction heading the operand
 match's code:
 
@@ -203,7 +203,8 @@ theorem Wrongs.bad {e : C.RExpr} {m : C.Mem} (h : Wrongs L a e m) :
 end
 
 /-- **The call-node search.** -/
-theorem callSearch {fl : Bool} : CallSearchAt fl := by
+-- atom: at `am := false` until A5-4b (the atomic decomposition, `MRAt.decomp`)
+theorem callSearch {fl : Bool} : CallSearchAt fl false := by
   intro vo ps us _ hS E log dst f sig args K a' m' e c k a stk m P X n rest r n' tail hA hX hV hinv hmem hm hf hK
   have hAt := hA.atomR hS.lower
   rw [← hX] at hAt

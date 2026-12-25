@@ -50,19 +50,18 @@ open VerifiedCC.Sem
   call := by
     intro vo ps us _ hS E log i dst f sig args K a' stk' m' e c k a stk m hms hinv
     exact exprMatch_call hS hms hinv
-  pin := rfl
 
 /-- **The statement simulation at the flag `fl`**: every step of the
 target from a state matched to a C statement is matched (`ReachAt fl`).
 A call instruction ready in C steps by `call_reach`. -/
--- atom: at `am := false` until A5-4b (`exprFactsAt`, `ExprFactsAt.pin`)
+-- atom: at `am := false` until A5-4b (`exprFactsAt`, `initStore_init`)
 theorem stmtAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtFacts_stmt_of_call (exprFactsAt fl)
+  stmtFacts_stmt_of_call (exprFactsAt fl) rfl
     (fun hS => by intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h; exact call_reach hS hms hinv hR h)
     hS hms hinv hlr h
 

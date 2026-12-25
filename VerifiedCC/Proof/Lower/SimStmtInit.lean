@@ -142,7 +142,10 @@ theorem initStore_init {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : Set
     (hm : MemEq m m') (hi : meas S K ≤ i) (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m) ≤ n)
     (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
-    (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t')
+    -- atom: generalised by A5-4b (an `_Atomic` subobject, initialised at
+    -- `Typed.atomBase`/`atomView`)
+    (ham : am = false) :
     ReachAt fl (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' := by
   have hat : Atoms (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)]) :=
     ((lowR_atoms hl).append (offR_atoms ho)).append (.instr _)
@@ -150,9 +153,7 @@ theorem initStore_init {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : Set
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path.toList = some (off, sty) := by
     rw [target_eq hS hX, comps_eq hA hX, enums_eq hA hX]; exact hsub
-  -- atom: generalised by A5-4b (an `_Atomic` subobject, initialised at its
-  -- non-atomic type: `Typed.atomView`)
-  obtain rfl := F.pin
+  subst ham
   have hsl : initTy X.E.P.enums fl sty = true ∧ C.inheritsVol X.E.P.composites ty path.toList sty = false := by
     obtain ⟨-, -, P₀, B₀, hP₀, -, hgk⟩ := hinv.sinv
     replace hgk := hgk.resolve_right (by rintro ⟨h, -⟩; cases h)

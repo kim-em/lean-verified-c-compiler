@@ -174,13 +174,15 @@ theorem init_case {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingA
     (hstk : StkRAt (F.EM ps us) ps us fl stk stk') (hd : DstChain a'.fn.sig.ret stk')
     (hlt : CMeas (.stmt .null (.initRest b ty steps k) a stk m) ≤ n)
     (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.stmt .null (.initRest b ty steps k) a stk m))
-    (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t')
+    -- atom: generalised by A5-4b (`initStore_init`)
+    (ham : am = false) :
     ReachAt fl (F.EM ps us) ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   cases his with
   | nil => exact initNil_init hS IH hA hX hV hk (by simpa using hc) hm hi hstk hd hlt hinv hlr h
   | cons hI his' =>
     cases hI with
-    | store hsub ht hal hl ho _ => exact initStore_init F hS hcall IH hA hX hV hb hsub ht hal hl ho his' hk hc hm hi hstk hd hlt hinv hlr h
+    | store hsub ht hal hl ho _ => exact initStore_init F hS hcall IH hA hX hV hb hsub ht hal hl ho his' hk hc hm hi hstk hd hlt hinv hlr h ham
     | @zero _ _ _ _ _ _ co _ _ cs _ hsub hz ho hzr =>
       obtain ⟨m₂, hst, hrun⟩ := hZ.1 (log := log) hA hX hb hinv hm hsub hz ho hzr
       have hat : Atoms (co ++ cs) := (offR_atoms ho).append (zeroL_atoms hzr)
@@ -289,7 +291,9 @@ theorem memStmt_none_of {am : Bool} {vo : Bool} {e k a stk m} {X : ECtx} {ms} (h
   rw [typed_stmt_memStmt? hg.1] at hms; cases hms
 
 /-- **The statement step lemmas**, for the C states of every measure. -/
-theorem stmt_reach {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) (hZ : ZeroHAt ⟨fl, vo, false, am⟩ ps us E) :
+theorem stmt_reach {am : Bool} {vo : Bool} (F : ExprFactsAt fl am)
+    -- atom: generalised by A5-4b (`initStore_init`)
+    (ham : am = false) (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) (hcall : CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E) (hZ : ZeroHAt ⟨fl, vo, false, am⟩ ps us E) :
     ∀ n, StmtIHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E n := by
   intro n
   induction n with
@@ -332,22 +336,24 @@ theorem stmt_reach {am : Bool} {vo : Bool} (F : ExprFactsAt fl am) (hS : Setting
           exact (typed_not_vlaStmt hg.1 trivial).elim
       | ahead hk hlk hc hm => exact null_ahead F hS hcall ih hA hX hV hk hlk hc hm hi hstk hd hle hinv hst hlr h
       | enter hs hk hc hm => exact enter_run hA hX hV hs hk hc hm hi hstk hd hst h
-      | init hb his hk hc hm => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm hi hstk hd hle hinv hlr h
+      | init hb his hk hc hm => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm hi hstk hd hle hinv hlr h ham
       | zero hb his hk hc hz =>
         cases hz with
-        | done hm => exact init_case F hS hcall hZ ih hA hX hV hb his hk (by simpa using hc) hm hi hstk hd hle hinv hlr h
+        | done hm => exact init_case F hS hcall hZ ih hA hX hV hb his hk (by simpa using hc) hm hi hstk hd hle hinv hlr h ham
         | step hnc hva hat hex hall =>
           exact zero_instr hA hX hV hb his hk hc (.step hnc hva hat hex hall) hi hstk hd hst hlr.1 h
       | zeroS hb his hk hz hN =>
         cases hz with
-        | done hc hm hmN => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm (by omega) hstk hd hle hinv hlr h
+        | done hc hm hmN => exact init_case F hS hcall hZ ih hA hX hV hb his hk hc hm (by omega) hstk hd hle hinv hlr h ham
         | step _ _ hform hnext => exact (zeroS_next hA hX hV hb his hk rfl hform hnext hN hstk hd hlr.1 h).2
 
 /-- **The statements' steps**, from the step lemmas of calls (`CallHAt`)
 and of the start of a zero initialisation (`ZeroHAt`):
 `stmtFacts_stmt_of_call` (InitString.lean) supplies the second, and
 `stmtAt_reach` (StmtAt.lean) the first, by `call_reach`. -/
-theorem stmtFacts_stmt {am : Bool} (F : ExprFactsAt fl am) (hcall : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E}, CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E)
+theorem stmtFacts_stmt {am : Bool} (F : ExprFactsAt fl am)
+    -- atom: generalised by A5-4b (`initStore_init`)
+    (ham : am = false) (hcall : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E}, CallHAt ⟨fl, vo, false, am⟩ (F.EM ps us) ps us E)
     (hZ : ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us → ∀ {E}, ZeroHAt ⟨fl, vo, false, am⟩ ps us E) :
     ∀ {vo : Bool} {ps us} [Profiles ps], SettingAt ⟨fl, vo, false, am⟩ ps us →
       ∀ {E log i S K a' stk' m' s k a stk m l t'},
@@ -356,6 +362,6 @@ theorem stmtFacts_stmt {am : Bool} (F : ExprFactsAt fl am) (hcall : ∀ {vo : Bo
       Lc.Step us E log (.stmt S K a' stk' m') l t' → ReachAt fl (F.EM ps us) ps us E i (.stmt s k a stk m, log) l t' :=
   by
   intro vo ps us _ hS E log i S K a' stk' m' s k a stk m l t' hms hinv hlr h
-  exact stmt_reach F hS (hcall hS) (hZ hS) _ (Nat.lt_succ_self _) hms hinv hlr h
+  exact stmt_reach F ham hS (hcall hS) (hZ hS) _ (Nat.lt_succ_self _) hms hinv hlr h
 
 end VerifiedCC.Proof.Lower

@@ -100,7 +100,7 @@ theorem InvAt.decomp {am : Bool} {fl : Bool} {vo : Bool} {ps : List Program} [Pr
     · exact MRAt.decomp hA hE ham hm hc hg ht
     · exact (not_MR_sePre hp hv hm).elim
   · exact (not_MR_sePre hp hv hm).elim
-  · exact sePost_decomp hA hE ham hp hm hc
+  · exact sePost_decomp hp hm hc
 
 theorem truth_memEqC {mC mL : C.Mem} (h : MemEq mC mL) (v : C.Val) : C.truth mC v = C.truth mL v := by
   rw [← h]; cases v <;> rfl

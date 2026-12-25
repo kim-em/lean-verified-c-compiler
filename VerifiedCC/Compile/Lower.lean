@@ -1262,7 +1262,8 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     pure none
   | .atomicSignalFence o, _ => do
     -- `C.AtomicStep.signalFence`: `asfence`, which selection drops (a
-    -- compiler barrier only; docs/design/ATOMICS.md 7.1), no value.
+    -- sequential no-op in a model without signal handlers;
+    -- docs/design/ATOMICS.md section 2, CONCURRENCY.md 7.1), no value.
     emitI (.asfence o)
     pure none
   -- Milestone 9 (docs/design/VLA.md section 4.1): pointer arithmetic on a

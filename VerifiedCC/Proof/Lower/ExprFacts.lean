@@ -259,7 +259,9 @@ abbrev CallReady (es : Array EnumInfo) := CallReadyAt es false
 def NotCall (S : St) : Prop := ∀ i, S = .instr i → Cfg.isCall i = false
 
 /-- **What the assembly takes of the expression match**, of the lowering
-at the flag `fl` (`SettingAt ⟨fl, vo, false, false⟩`, `MSAt`, `InvAt ⟨fl, vo, false, false⟩`, at the setting's `vo`). -/
+at the flag `fl` and the atomic flag `am` (`SettingAt ⟨fl, vo, false, am⟩`, `MSAt`,
+`InvAt ⟨fl, vo, false, am⟩`, at the setting's `vo`). The record built from the
+expression match, `exprFactsAt`, is at `am := false` until A5-4b. -/
 structure ExprFactsAt (fl am : Bool) where
   /-- The expression match, for the C units `ps` and their lowerings `us`. -/
   EM : List Program → List Lc.Unit → EMatch
@@ -287,12 +289,6 @@ structure ExprFactsAt (fl am : Bool) where
     MSAt (EM ps us) ps us fl i (.stmt (.instr (.call dst f sig args)) K a' stk' m') (.expr e c k a stk m) →
     InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m) → CallReadyAt ((srcL ps).enums a.unit) fl (EM ps us) ps us E log dst f sig args K a' m' e c k a stk m ∨
       HandoffAt fl (EM ps us) ps us E i (.expr e c k a stk m, log) (.stmt (.instr (.call dst f sig args)) K a' stk' m')
-  /-- The atomic flag is off: the step, call and start facts are those of
-  `exprFactsAt`, at `am := false`, until A5-4b decomposes the atomic nodes
-  and initialises an `_Atomic` subobject at its non-atomic type
-  (docs/design/ATOMICS.md, section 5). -/
-  -- atom: generalised by A5-4b
-  pin : am = false
 
 /-- `ExprFactsAt` without the floats slice. -/
 abbrev ExprFacts := ExprFactsAt false false

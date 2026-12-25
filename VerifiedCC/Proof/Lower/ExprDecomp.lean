@@ -309,6 +309,15 @@ theorem DecompAt.own {am : Bool} {h : C.RExpr} {n : Nat} {c : List St} {r : Opti
   .inr (.inl ⟨fun x => x, h, n, c, r, n', [], IsCtx.id, .refl, by simp, Nat.le_refl _, ho, hg, ht,
     fun _ _ _ _ hk _ => by simpa using hk⟩)
 
+/-- A value with lowered code (`MRAt.valSet`) is its own decomposition,
+at any flags (`sePost_decomp`'s operand). -/
+theorem MRAt.decomp_val {am : Bool} {v fp} {n : Nat} {c : List St} {r : Option AExpr} {n' : Nat}
+    (hm : MRAt X G ρ m fl (.val v fp) n c r n') (hc : c ≠ []) (hg : GR L a (.val v fp))
+    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.val v fp)) : DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.val v fp) n c (MRPAt X G fl n r n') := by
+  cases hm with
+  | val => exact absurd rfl hc
+  | valSet hv hty hx hx' => exact DecompAt.own (.valSet hv hty hx hx') hg ht
+
 /-- A head designator is its own decomposition. -/
 theorem DecompAt.ownL {am : Bool} {h : C.RExpr} {n : Nat} {c : List St} {p : Expr .ptr} {n' : Nat}
     (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h) : DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ h n c (MLPAt X G fl n p n') :=

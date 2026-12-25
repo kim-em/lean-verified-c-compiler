@@ -158,6 +158,10 @@ def accOf (src : String) (fl : Bool := false) (f : String := "f") : List String 
 -- section 2, docs/design/CONCURRENCY.md 7.1).
 #guard accOf "void f(void) { __atomic_thread_fence(5); __atomic_thread_fence(0); __atomic_signal_fence(5); __atomic_signal_fence(0); }" =
   ["scope []", "afence seq_cst", "afence relaxed", "asfence seq_cst", "asfence relaxed", "end"]
+-- Each order of the signal fence is kept.
+#guard accOf "void f(void) { __atomic_signal_fence(0); __atomic_signal_fence(1); __atomic_signal_fence(2); __atomic_signal_fence(3); __atomic_signal_fence(4); __atomic_signal_fence(5); }" =
+  ["scope []", "asfence relaxed", "asfence consume", "asfence acquire", "asfence release", "asfence acq_rel",
+   "asfence seq_cst", "end"]
 
 /-! ### Automatic `_Atomic` objects: initialised at the non-atomic type (`init`) -/
 

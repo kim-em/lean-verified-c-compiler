@@ -345,7 +345,9 @@ theorem funBlocks_atomicRMWNew {T : Target} {P : LeanCFrontend.Ast.Program} {A o
   | ptrAddr h₁ h₂ => exact funBlocks_conv h₂ (funBlocks_conv h₁ hp)
 
 /-- An atomic operation (`AtomicStep`) keeps `FunBlocks` (docs/design/ATOMICS.md, A5-4):
-its accesses are ordinary loads and stores. -/
+its accesses are ordinary loads and stores, and a compare-exchange's
+write-back (`CasWriteBack`, of a failure or of GNU's successful form), which
+copies bytes without decoding them. -/
 theorem funBlocks_atomicStep {X : Ctx} {r r' : RExpr} {m m' : Mem} {acc} (h : AtomicStep X r m acc r' m') (hp : FunBlocks L m) :
     FunBlocks L m' := by
   cases h with

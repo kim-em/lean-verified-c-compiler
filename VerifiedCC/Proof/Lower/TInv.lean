@@ -27,11 +27,12 @@ conversions; `SimVoid.lean`: a `void` operand has no result).
   `endBlock bs stop` are typed.
 * `TInv.rstep`, `TInv.rstar`: C's redex steps keep it (`RStepA.tr`).
 
-All of it is indexed by three flags: `fl` (the floats slice), `vl`
-(`vla`) and `vo` (`vol`) (`TInvAt ps ⟨fl, vo, vl, false⟩`, `TypedKAt`, `TypedCAt`,
+All of it is indexed by four flags: `fl` (the floats slice), `vl`
+(`vla`), `vo` (`vol`) and `am` (`atom`) (`TInvAt ps ⟨fl, vo, vl, am⟩`, `TypedKAt`, `TypedCAt`,
 `ExprTAt`, `TypedFAt`: `Typed`'s facts and `TRAt` at the flags, for
-units with `Typed.checkAt fl P vl vo`). At `vla := true` the units are
-checked at `vol := false`, hence `hvv : vl = true → vo = false` on the
+units with `Typed.checkAt fl P vl vo am`). At `vla := true` the units are
+checked at `vol := false` and `atom := false`, hence
+`hvv : vl = true → vo = false ∧ am = false` on the
 entry lemmas and `TInvAt.cstep`. The names without `At` are the `false`
 instances. At `vla := true` (VLA PR 2b-ii) the bound statement and the
 variably-modified declarations are typed. The VLA storage statements
@@ -178,7 +179,7 @@ abbrev TypedF (ps : List Program) := TypedFAt ps ⟨false, false, false, false�
 
 /-- **The typing invariant** of a C state, at the flags `fl`, `vl` and
 `vo` (`Typed`'s facts at the flags, `TRAt`): of the units with
-`Typed.checkAt fl P vl vo` (`TInvAt.cstep`). -/
+`Typed.checkAt fl P vl vo am` (`TInvAt.cstep`). -/
 def TInvAt (ps : List Program) (F : Progress.Flags) : C.State → Prop
   | .stmt s k a stk _ => ActT ps a (fun Y ret => Typed.stmt Y ret s F.fl F.va F.vo F.am = true ∧ TypedKAt Y ret F k) ∧
       ∀ f ∈ stk, TypedFAt ps F f
@@ -240,7 +241,7 @@ theorem find?_mem {α : Type} {p : α → Bool} : ∀ {l : List α} {x : α}, l.
     · cases h; exact List.mem_cons_self ..
     · exact List.mem_cons_of_mem _ (find?_mem h)
 
-/-- A definition of a unit with `Typed.checkAt fl P vl vo` has its
+/-- A definition of a unit with `Typed.checkAt fl P vl vo am` has its
 typing facts (`Typed.func` at the same flags). -/
 theorem typed_func {fl vl vo am : Bool} {P : Program} (hP : Typed.checkAt fl P vl vo am = true) {sym : String} {f : FunctionDecl}
     {b : FunctionBody} (hf : P.functions.toList.find? (·.symbol == sym) = some f) (hb : f.body = some b) :
