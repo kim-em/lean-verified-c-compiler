@@ -2100,9 +2100,10 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   candidates when the entry block has a predecessor, and the proof of
   points 1 to 4 with the simulation. The pass's selection takes `pm`
   from a constant, `parPm`, false until M3-d-3. The invariant, the
-  pass's contract and x86-64's checks (`Proof/Opt/PromoteX64.lean`)
-  are proved without unfolding it, so they hold for both values, and
-  after M3-d-2b the simulation too. M3-d-2 is in two parts:
+  structural fields of `Pass.Correct` and x86-64's checks
+  (`Proof/Opt/PromoteX64.lean`) are proved without unfolding it, so
+  they hold for both values, and after M3-d-2b the simulation and the
+  refinement field too. M3-d-2 is in two parts:
   M3-d-2a is the rewrite, the selection's refusals, the invariant and
   the pass's contract, with the simulation still taking `parPm`'s value
   from one transitional lemma (`Proof/Opt/PromoteMatch.lean`'s
@@ -2111,11 +2112,12 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   (`tests/lean/ParPmTests.lean`) replays the constants depending on
   `parPm` (a syntactic dependency closure; unsafe and partial ones are
   not replayed) with `parPm` an axiom and `parPm_eq` the only fact about
-  it, and checks that the invariant's, the contract's and x86-64's
-  facts do not depend on `parPm_eq`. In
-  the simulation, the raw steps of an internal call or a callback into
-  a function running the rewrite are the call's step and then the
-  callee's prologue, silent steps each with one outcome (the one-step
+  it, and checks that named facts of the invariant, of the contract's
+  structural fields and of x86-64's checks do not depend on `parPm_eq`. In
+  the simulation, the raw steps of an internal call or of a call-in from
+  the environment (a callback, or the top-level entry from an empty
+  stack, whose event is the call-in's step) into a function running the
+  rewrite are the call's step and then the callee's prologue, silent steps each with one outcome (the one-step
   lookahead of a certified write generalised to a chain of them), and
   the tracking gives the callee's candidate temporaries the prologue's
   values; the invariant's privacy, instance and ownership facts gain

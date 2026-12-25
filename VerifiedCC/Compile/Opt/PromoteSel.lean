@@ -582,10 +582,11 @@ def select (f : Func) (pm : Bool := false) : Sel :=
   if cs.isEmpty then { cands := [], claims := {}, ins := {} } else go (allTemps f) {}
 
 /-- Whether the pass's selection makes parameter candidates (M3-d):
-`selection`'s default. False until M3-d-3. The invariant, the pass's
-contract and x86-64's checks (`Proof/Opt/PromoteX64.lean`) are proved
-without unfolding it, so they hold for either value; the simulation
-takes its value from one transitional lemma
+`selection`'s default. False until M3-d-3. The invariant, the
+structural fields of the pass's contract (`Pass.Correct` but its
+refinement) and x86-64's checks (`Proof/Opt/PromoteX64.lean`) are proved
+without unfolding it, so they hold for either value; the simulation,
+and so the refinement field, takes its value from one transitional lemma
 (`Proof/Opt/PromoteMatch.lean`'s `parPm_eq`) until M3-d-2b
 (`tests/lean/ParPmTests.lean` checks both). -/
 @[irreducible] def parPm : Bool := false

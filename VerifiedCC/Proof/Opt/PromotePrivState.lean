@@ -674,8 +674,9 @@ theorem length_recordEv' : ∀ (stk : List Cfg.Frame) (ev : Event), (recordEv st
   | .internal .. :: stk, ev => by simp [Cfg.recordEv, length_recordEv' stk ev]
   | .pending .. :: _, _ => rfl
 
-/-- **A step enters a function**: an internal call or a callback, the
-callee running after it, the caller (if any) its first frame. -/
+/-- **A step enters a function**: an internal call, whose caller is the
+pushed first frame, or a call-in from the environment (a callback, or
+the top-level entry from an empty stack), the callee running after it. -/
 def Enters (s s' : Cfg.State) : Prop :=
   ∃ body term a stk m, s' = .run body term a stk m ∧
     ((∃ dst g sig args body₀ term₀ a₀ stk₀ m₀, s = .run (.op (.call dst g sig args) :: body₀) term₀ a₀ stk₀ m₀ ∧

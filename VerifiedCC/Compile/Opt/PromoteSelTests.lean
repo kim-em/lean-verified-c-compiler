@@ -453,5 +453,11 @@ def parLocF2 : Func :=
 #guard (select parLocF true).cands.map (fun c => (c.slot, c.par)) == [(0, true), (1, false)]
 #guard (select parLocF2 true).cands.map (fun c => (c.slot, c.par)) == [(1, false)] &&
   selOk parLocF2 (select parLocF2 true) true
+/- The entry jumping to itself (one block): refused, beside the control
+returning. -/
+def parSelf : Func := { parF with blocks := [(0, { params := [], body := [.op plainLoad], term := .jump (toL 0) })] }
+#guard !entryFree parSelf && !selOk parSelf parSel true
+/- A parameter only stored to (its slot referenced by the store): accepted. -/
+#guard selOk (parF [.op (.store (.slot 0) one 4)]) { parSel with claims := {} } true
 
 end VerifiedCC.Compile.Opt.PromoteSelTests

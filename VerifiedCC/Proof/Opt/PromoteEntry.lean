@@ -10,17 +10,19 @@ import VerifiedCC.Proof.Opt.PromoteParam
 
 docs/design/OPT.md, section 3.3 (M3), M3-d's points 1 and 3. A step
 entering a function (an internal call, `Cfg.CallStep.internal`, or a
-callback, `Cfg.Step.callIn`) binds its parameters (`Cfg.BindParams`):
+call-in from the environment, `Cfg.Step.callIn`: a callback, or the
+top-level entry from an empty stack) binds its parameters (`Cfg.BindParams`):
 each parameter's slot gets a fresh block, initialised with its argument
 at the parameter's chunk. With the parameters' slots distinct
 (`Cfg.FuncOk`'s `paramsNodup`) and no argument indeterminate (`¬
 Val.Indet`, weaker than promotion's `Determ`: the internal call refuses
-an indeterminate one; a callback's come from `OfAbi`,
+an indeterminate one; a call-in's come from `OfAbi`,
 `Proof.Opt.ofAbiList_not_indet`), an integer parameter's slot holds an
 integer's encoding after the binding (`bindParams_par`): its instance is
 a live object whose bytes at offset 0 are the encoding of some integer
 value `v` at the parameter's type (`SlotHolds`), so the prologue's load
-of it reads that integer (`Proof.Opt.param_load`).
+of it reads `roundVal t v` (`Proof.Opt.param_load`; an unsigned byte
+bound to 300 reads 44, C17 6.3.1.3p2).
 -/
 
 namespace VerifiedCC.Proof.Opt.Promote
@@ -43,9 +45,9 @@ theorem bindParams_other {f : Cfg.Func} {u : Nat} {σ : SlotId → Option BlockI
 /-- **An integer parameter's slot holds an integer after the binding**:
 with the parameters' slots distinct and no argument indeterminate, a
 slot the parameters' list binds at an integer type `t` has a live object
-as instance, holding the encoding at `t` of some value `v` (the
-argument converted; the statement exposes `v`, not its equation to the
-argument). -/
+as instance, holding the encoding at `t` of some value `v` (the value
+supplied to the encoding, the integer argument itself; a load reads it
+converted, `roundVal`). -/
 theorem bindParams_par {f : Cfg.Func} {u : Nat} {σ : SlotId → Option BlockId} {m : Mem} {ps : List (SlotId × Sty)}
     {vs : List Val} {σ' : SlotId → Option BlockId} {m' : Mem} {bs : List BlockId}
     (h : Cfg.BindParams f u σ m ps vs σ' m' bs) (hnd : (ps.map (·.1)).Nodup) (hv : ∀ v ∈ vs, ¬ v.Indet)

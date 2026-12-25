@@ -15,7 +15,9 @@ switch, deletes this module.
 proofs about slot promotion other than the simulation's are to hold
 whatever its value; until the chain simulation lands (M3-d-2b), only
 `Proof.Opt.Promote.parPm_eq` may unfold it. `generic` checks that by the
-kernel, not by source text. The constants of the imported environment
+kernel, not by source text: it checks the dependencies the elaborated
+declarations retain (an unfolding a tactic tried and discarded leaves
+none). The constants of the imported environment
 whose type, value or inductive data name `parPm`, transitively (a
 dependency closure by `getUsedConstantsAsSet`, extended to whole
 inductive groups with their constructors and recursors), are renamed and
@@ -23,17 +25,19 @@ replayed into the kernel (`Kernel.Environment.replay`). In the replay,
 `parPm` is an axiom of type `Bool` (no value to unfold) and `parPm_eq`
 an axiom of its statement. A replayed proof that reduces `parPm` by any
 means (`unfold`, `rfl`, `decide`, `delta`, `with_unfolding_all`, a
-`simp` or `rw` with its equation) no longer checks. The replay skips
-unsafe and partial constants (no kernel check of them is possible):
+`simp` or `rw` with its equation) no longer checks. The replay API
+(`Kernel.Environment.replay`) filters out unsafe and partial constants:
 here exactly the two compiler-only `_unsafe_rec` copies of `ExclL` and
 `CodesM`, whose kernel definitions are replayed; the test names them,
 so a new unreplayed constant fails it.
 
 Through `parPm_eq` every constant may still use the value, so the
-generic facts are also checked not to depend on `parPm_eq` at all: the
-pass's contract (`promote_refs`), x86-64's checks (`promote_x64Keeps`),
-and the invariant's steps and tracking (`inv_step`, `slot_inst_step`,
-`slot_owned_step`, `callee_flow`, `trk_total`). The check is not
+generic facts named below are also checked not to depend on `parPm_eq`
+at all: the pass's structural facts (`promote_refs`, `promote_refs_sup`,
+`promote_pre`, `promote_keepsSsa`, `promote_defines` and the raw
+rewrite's), x86-64's checks (`promote_x64Keeps`), and the invariant's
+steps and tracking (`inv_step`, `slot_inst_step`, `slot_owned_step`,
+`callee_flow`, `trk_total`). The check is not
 vacuous: `promote_refs` and `promote_x64Keeps` are among the replayed
 constants, and a theorem proved by unfolding `parPm`, added after the
 first check, makes the second fail, at that theorem. -/
@@ -132,7 +136,11 @@ run_cmd Elab.Command.liftCoreM do
   for n in [``VerifiedCC.Proof.Opt.promote_refs, ``VerifiedCC.Proof.Opt.promote_x64Keeps,
       ``VerifiedCC.Proof.Opt.Promote.inv_step, ``VerifiedCC.Proof.Opt.Priv.inv_step,
       ``VerifiedCC.Proof.Opt.Promote.slot_inst_step, ``VerifiedCC.Proof.Opt.Promote.slot_owned_step,
-      ``VerifiedCC.Proof.Opt.Promote.callee_flow, ``VerifiedCC.Proof.Opt.Promote.trk_total] do
+      ``VerifiedCC.Proof.Opt.Promote.callee_flow, ``VerifiedCC.Proof.Opt.Promote.trk_total,
+      ``VerifiedCC.Proof.Opt.promote_refs_sup, ``VerifiedCC.Proof.Opt.promote_pre,
+      ``VerifiedCC.Proof.Opt.promote_keepsSsa, ``VerifiedCC.Proof.Opt.promote_defines,
+      ``VerifiedCC.Proof.Opt.funcRefs_rwFuncWith_sub, ``VerifiedCC.Proof.Opt.funcDisc_rwFuncWith,
+      ``VerifiedCC.Proof.Opt.calls_rwFuncWith, ``VerifiedCC.Proof.Opt.sel_par_ref] do
     unless (env.find? n).isSome do throwError "no {n}"
     if E.contains n then throwError "{n} depends on the transitional parPm_eq"
   let (k, skipped) ← generic ``VerifiedCC.Compile.Opt.parPm [``VerifiedCC.Proof.Opt.Promote.parPm_eq]

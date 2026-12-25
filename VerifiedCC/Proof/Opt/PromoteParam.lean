@@ -32,7 +32,8 @@ M3-c's startup, ownership and privacy invariant.
 That the binding's bytes are the slot's at the activation's start (with
 the parameters' slots distinct, `Cfg.FuncOk`'s `paramsNodup`, and
 `VaEntry` leaving them as they are) is M3-d-2a's
-(`Proof/Opt/PromoteEntry.lean`, `entry_par`); that the prologue's load
+(`Proof/Opt/PromoteEntry.lean`'s `entry_par` at the binding, and
+`trk_total`'s `Keep.vaEntry` step for a variadic internal call); that the prologue's load
 has a step (point 3), with the simulation, is M3-d-2b's.
 -/
 

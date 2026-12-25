@@ -295,4 +295,21 @@ def proSumm (src fname : String) :
 #guard proSumm "int ps(int c, int p) { if (c) return p; return 0; }" "ps" ==
   some (2, 2, [(0, .cint, 4, true, 0), (1, .cint, 4, true, 1)], false, true, true, true, true)
 
+/- A local candidate (slot 0, index 0) before a parameter candidate
+(slot 1, index 1, declared at alignment 8, accessed at 4): the prologue
+loads slot 1 at alignment 8 into the temporary of index `N + 1`. -/
+def d8 : SlotDecl := { decl (qt intTy) with id := 1, align := 8 }
+def locParF : Func :=
+  let f := fn [decl (qt intTy), d8]
+    [(0, { params := [], body := [.alloc [0], .op (.store (.slot 0) one 4), .op plainLoad,
+             .op (.load yi (.slot 1) 4 .plain)], term := ret1 })]
+  { f with params := [(1, .cint)], sig := { f.sig with params := [.cint] } }
+def locParSel : Sel := select locParF true
+#guard locParSel.cands.map (fun c => (c.slot, c.idx, c.par)) == [(0, 0, false), (1, 1, true)] &&
+  selOk locParF locParSel true
+#guard match (rwFuncWith locParF locParSel).block 0 with
+  | some b => b.body.filterMap (proLoad (Compile.Ssa.modulus locParF)) == [(1, .cint, 8, true, 1)] &&
+      b.body.any (fun i => setReads (Compile.Ssa.modulus locParF) i == [1])
+  | none => false
+
 end VerifiedCC.Compile.Opt.PromoteRwTests
