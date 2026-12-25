@@ -9231,10 +9231,47 @@ check("tracker.yml: CompCert appears nowhere", "compcert" not in wf.lower())
 PACKAGE_RECORDS = ["nauty", "quake", "glibc-libm", "linux-lib", "lean4-compile-bench"]
 progs_ = tomlsubset.load(os.path.join(ROOT, "scripts", "tracker", "programs.toml"))["program"]
 manifest_ = collect.parse_manifest(os.path.join(ROOT, "tests", "MANIFEST"))
-fetch_ = re.search(r"(?m)^        run: bench/fetch\.sh (.*)$", wf).group(1).split()
+def workflow_fetch_records_(text):
+    """The record operands of TEXT's first `run: bench/fetch.sh` step line
+    (eight spaces in, then `run:` and spaces or tabs), for the one-line
+    command of bare words this workflow uses (no quoting, escape or
+    expansion): read as YAML reads that plain scalar, a `#` after a space
+    or tab starts a comment, which is not part of the command (#1610);
+    then split as bash splits bare words, at spaces and tabs only (a
+    no-break space is part of a word). None if there is no such line."""
+    m_ = re.search(r"(?m)^        run:[ \t]+(bench/fetch\.sh(?:[ \t].*)?)$", text)
+    if m_ is None:
+        return None
+    return [w_ for w_ in re.split(r"[ \t]+", re.split(r"[ \t]#", m_.group(1), maxsplit=1)[0]) if w_][1:]
+fetch_ = workflow_fetch_records_(wf) or []
+wfr_cases_ = [("run: bench/fetch.sh nauty quake", ["nauty", "quake"]),
+              ("run: bench/fetch.sh nauty # quake", ["nauty"]), ("run: bench/fetch.sh # nauty", []),
+              ("run: bench/fetch.sh nauty\t# quake", ["nauty"]), ("run: bench/fetch.sh nauty#x quake", ["nauty#x", "quake"]),
+              ("run: bench/fetch.sh", []), ("run:  bench/fetch.sh nauty", ["nauty"]), ("run:\tbench/fetch.sh nauty", ["nauty"]),
+              ("run: bench/fetch.sh nauty\u00a0quake", ["nauty\u00a0quake"]), ("run: bench/fetch.sh  nauty\t\tquake ", ["nauty", "quake"])]
+wfr_live_ = re.search(r"(?m)^        run:[ \t]+bench/fetch\.sh(?:[ \t].*)?$", wf)
+# The two consumers of fetch_: every record a program uses is fetched, and
+# so is every package record (the Packages check, below).
+def progs_fetched_(f_):
+    return all(p_.get("record") in ("repo", None) or (p_["record"] in manifest_ and p_["record"] in f_) for p_ in progs_)
+def packages_fetched_(f_):
+    return all(r_ in f_ for r_ in PACKAGE_RECORDS)
+# The live step with nauty moved into a trailing comment: its records are
+# exactly the others, which both consumers refuse.
+wfr_cut_ = workflow_fetch_records_(
+    wf[:wfr_live_.start()] + re.sub(r"(?<=[ \t])nauty(?=[ \t]|$)", "", wfr_live_.group(0)) + " # nauty"
+    + wf[wfr_live_.end():]) if wfr_live_ is not None else None
+check("tracker.yml: the fetch step's records are its command's bare words after bench/fetch.sh, split at spaces and tabs,"
+      " not a trailing YAML comment's (" + "; ".join(repr(c_) for c_, _ in wfr_cases_) + "), and the live step's"
+      " are unchanged by a trailing comment, and lose only nauty, which both consumers miss, when nauty is moved into one",
+      all(workflow_fetch_records_("jobs:\n        " + c_ + "\n") == w_ for c_, w_ in wfr_cases_)
+      and workflow_fetch_records_("        run: bench/fetch.shx nauty\n") is None
+      and wfr_live_ is not None and bool(fetch_) and fetch_ == workflow_fetch_records_(wf)
+      and workflow_fetch_records_(wf[:wfr_live_.end()] + " # pinned inputs, nauty" + wf[wfr_live_.end():]) == fetch_
+      and "nauty" in fetch_ and wfr_cut_ == [r_ for r_ in fetch_ if r_ != "nauty"]
+      and not progs_fetched_(wfr_cut_) and not packages_fetched_(wfr_cut_))
 check("programs.toml: every record a program uses is a tests/MANIFEST record that the tracker workflow fetches",
-      all(p_.get("record") in ("repo", None) or (p_["record"] in manifest_ and p_["record"] in fetch_)
-          for p_ in progs_))
+      progs_fetched_(fetch_))
 check("packages: each of the five new tool records is of kind tool, with a licence and its evidence, and is used by a row",
       all(manifest_.get(r_, {}).get("kind") == "tool" and manifest_[r_].get("licence")
           for r_ in PACKAGE_RECORDS)
@@ -10136,7 +10173,7 @@ fetch_once_, others_["tests/run.sh"] = run_sh_fetch_(others_["tests/run.sh"])
 check("packages: the five new tool records are fetched by the tracker workflow only, never by the gate, CI, the nightly job"
       " or tests/run.sh, but nauty, once, in tests/run.sh's theorems area (the theorem rows' record, with the"
       " checkout's tests/MANIFEST as BENCH_MANIFEST)",
-      all(r_ in fetch_ for r_ in PACKAGE_RECORDS) and fetch_once_
+      packages_fetched_(fetch_) and fetch_once_
       and not [(rel_, r_) for rel_, t_ in others_.items() for r_ in record_names_(t_)])
 # The run.sh half of that check, on texts: the accepted shape, then each
 # way of leaving it, which it refuses; those named "(count)" are refused by
