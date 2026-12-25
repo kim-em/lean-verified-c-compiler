@@ -8930,8 +8930,9 @@ if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate
 # environment has none), and otherwise tests/out/theorem-bench, never the
 # checkout's .cache/bench, which is one of the run's local inputs (the
 # --check-env state, sampled before and after the run) and so must not
-# change during it. The fetch is given this checkout's tests/MANIFEST as
-# BENCH_MANIFEST, so an inherited one never replaces it (#1610).
+# change during it. The fetch's command sets BENCH_MANIFEST to this
+# checkout's tests/MANIFEST, so an inherited BENCH_MANIFEST is not the
+# manifest it reads (#1610).
 # bench/fetch.sh keeps a copy whose every sha matches tests/MANIFEST and
 # fetches the rest; one it cannot provision verified (a mismatch it
 # cannot repair, no network) is a FAIL under the gate, and elsewhere a note,
