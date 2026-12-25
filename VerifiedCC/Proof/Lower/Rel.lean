@@ -662,7 +662,7 @@ full expression, and the typing has no temporaries (`TypedCAt`). -/
 theorem pend_outDest_none {ps : List Program} {fl vo : Bool} {F : Progress.Flags} {L : C.Linked} {m : C.Mem}
     {f : String} {args : List C.AbiVal} {hist : List C.Event} {rt : QualType} {e : C.RExpr} {c : C.ExprCont} {k : C.Cont}
     {a : C.Act} (hf : Progress.FrameOKAt F L m (.pending f args hist rt e c k a))
-    (ht : TypedFAt ps fl vo (.pending f args hist rt e c k a)) : a.outDest = none := by
+    (ht : TypedFAt ps fl vo false (.pending f args hist rt e c k a)) : a.outDest = none := by
   rcases hf.2 with ⟨h, -⟩ | ⟨b, -, -, hb, -⟩
   · exact h
   · obtain ⟨_, -, -, hc, -⟩ := ht

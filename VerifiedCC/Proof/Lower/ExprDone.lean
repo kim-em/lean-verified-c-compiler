@@ -64,7 +64,7 @@ theorem InvAt.gr_exprT {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps]
     {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ n r n' dst f sig args rest}
     (hinv : InvAt fl vo ps (.expr e c k a stk m))
     (hm : MRAt X G ρ m₀ fl e n (.instr (.call dst f sig args) :: rest) r n') :
-    Progress.GR (srcL ps) a e ∧ ExprTAt ps fl vo e c k a := by
+    Progress.GR (srcL ps) a e ∧ ExprTAt ps fl vo false e c k a := by
   have hpost : ¬ SEPost e := by
     intro hp
     generalize hcd : (Lc.Stmt.instr (.call dst f sig args) :: rest) = code at hm

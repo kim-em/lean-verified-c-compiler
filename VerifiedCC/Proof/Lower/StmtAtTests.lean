@@ -589,7 +589,7 @@ theorem halted_inv {ps : List Program} [Profiles ps] {vo : Bool} (hwf : (srcL ps
   sinv := by simp [Progress.SInvAt]
   pos := by simp [memOf]
   acts := by simp [ActsOK]
-  typed := by simp [TInvAt]
+  typed := by simp [TInvAt, TInvM]
   objs := by simp [StateObjs]
   funs := by simp [memOf]
   vdecl := by simp [memOf]

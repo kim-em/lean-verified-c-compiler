@@ -50,7 +50,7 @@ scoped instance (ps : List Program) : Profiles ps := { profile := fun _ => C.Pro
 example : condTy #[] true oneD = true ∧ condTy #[] false oneD = false := by decide
 
 /-- `while (1.0) ;` as a continuation: typed at `true`, not at `false`. -/
-example {vo : Bool} : TypedKAt ctxPv voidTy true vo (.loopWhile oneD .null .stop) := by
+example {vo : Bool} : TypedKAt ctxPv voidTy true vo false (.loopWhile oneD .null .stop) := by
   cases vo <;> exact ⟨by decide +kernel, by decide +kernel, by decide +kernel, trivial⟩
 
 example : ¬ TypedK ctxPv voidTy (.loopWhile oneD .null .stop) := fun h => by
@@ -60,12 +60,12 @@ example : ¬ TypedK ctxPv voidTy (.loopWhile oneD .null .stop) := fun h => by
 /-- The condition and body of a typed `while (1.0) ;` are typed at the
 flag (`stmt_while`, which `TInvAt.cstep`'s `while` step uses), its
 condition floating. -/
-example {vo : Bool} : TypedCAt ctxPv voidTy true vo (.src oneD) (.whileCond oneD .null) :=
+example {vo : Bool} : TypedCAt ctxPv voidTy true vo false (.src oneD) (.whileCond oneD .null) :=
   stmt_while (fl := true) (by cases vo <;> decide +kernel)
 
 /-- `return 1.0;` in a `double` function: what is done with the value is
 typed at `true`, and the `return` is refused at `false`. -/
-example {vo : Bool} : TypedCAt ctxPv dblTy true vo (.src oneD) .ret := by
+example {vo : Bool} : TypedCAt ctxPv dblTy true vo false (.src oneD) .ret := by
   intro e₀ h; cases h; cases vo <;> decide +kernel
 
 example : Typed.stmt ctxPv dblTy (.ret (some oneD)) = false := by decide +kernel
@@ -90,7 +90,7 @@ facts at `true` only, and its body is typed at `true`, at either `vol`
 flag. -/
 example {vo : Bool} {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.body = jumpBody (.block #[] #[.ret (some oneD)])) :
     ActT [dblUnit] a fun Y ret => Typed.stmt Y ret (.block #[] #[.ret (some oneD)]) true false vo = true ∧
-      TypedKAt Y ret true vo (.endBlock [] .stop) := by
+      TypedKAt Y ret true vo false (.endBlock [] .stop) := by
   have hd : (srcL [dblUnit]).funDefIn 0 dblFn.symbol = some (dblFn, jumpBody (.block #[] #[.ret (some oneD)])) := by
     simp [C.Linked.funDefIn, dblUnit, dblFn]
   exact tinv_entry (vo := vo) dblUnit_checkAt hd hu hf hb []
@@ -196,7 +196,7 @@ example : Typed.stmt { T := Target.x86_64_linux, P := volUnit, vars := [volParam
 `vol := true`, gives an activation of `f` its entry's typing. -/
 example {a : C.Act} (hu : a.unit = 0) (hfn : a.fn = volFn) (hb : a.body = volBody) (bs : List C.BlockId) :
     ActT [volUnit] a fun Y ret =>
-      Typed.stmt Y ret (C.volEntry volBody) false false true = true ∧ TypedKAt Y ret false true (.endBlock bs .stop) := by
+      Typed.stmt Y ret (C.volEntry volBody) false false true = true ∧ TypedKAt Y ret false true false (.endBlock bs .stop) := by
   have hd : (srcL [volUnit]).funDefIn 0 "f" = some (volFn, volBody) := by
     simp [C.Linked.funDefIn, volUnit, volFn, constFn]
   exact tinv_volEntry (ps := [volUnit]) (fun P hP => by simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1)

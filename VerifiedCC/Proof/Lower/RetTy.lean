@@ -59,7 +59,7 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
     (hinv : TInvAt ps fl vo (.expr (.src e) .ret k a stk m)) (hnc : ∀ k, e.ty.ty ≠ .composite k)
     (hl : LowRAt X.E fl e n code r n₁) :
     RetR r a'.fn.sig.ret ∧ r.isSome := by
-  have hinv' : ExprTAt ps fl vo (.src e) .ret k a := by
+  have hinv' : ExprTAt ps fl vo false (.src e) .ret k a := by
     rcases hinv.1 with h | ⟨h, -⟩
     · exact h
     · cases h

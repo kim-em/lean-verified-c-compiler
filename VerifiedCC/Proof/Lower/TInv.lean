@@ -66,23 +66,23 @@ def slotStep : C.InitSlot → InitStep
 /-- A statement continuation with the typing facts of `Typed`, in
 context `Y`, of a function of result type `ret`; with `floats` (`fl`),
 `Typed`'s at the flag. -/
-def TypedKAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) : C.Cont → Prop
+def TypedKAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) (mem : Bool) : C.Cont → Prop
   | .stop => True
-  | .seq rest k => Typed.stmtList Y ret rest fl false vo = true ∧ TypedKAt Y ret fl vo k
-  | .endBlock _ k => TypedKAt Y ret fl vo k
+  | .seq rest k => Typed.stmtList Y ret rest fl false vo false mem = true ∧ TypedKAt Y ret fl vo mem k
+  | .endBlock _ k => TypedKAt Y ret fl vo mem k
   | .loopWhile c body k =>
-      Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret body fl false vo = true ∧ TypedKAt Y ret fl vo k
-  | .loopDo body c k => Typed.stmt Y ret (.doWhile body c) fl false vo = true ∧ TypedKAt Y ret fl vo k
-  | .loopFor cond step body i k => Typed.stmt Y ret (.for cond step body i) fl false vo = true ∧ TypedKAt Y ret fl vo k
-  | .endSwitch k => TypedKAt Y ret fl vo k
-  | .initRest _ ty steps k => (∀ st ∈ steps, Typed.initStep Y ty st fl false vo = true) ∧ TypedKAt Y ret fl vo k
+      Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret body fl false vo false mem = true ∧ TypedKAt Y ret fl vo mem k
+  | .loopDo body c k => Typed.stmt Y ret (.doWhile body c) fl false vo false mem = true ∧ TypedKAt Y ret fl vo mem k
+  | .loopFor cond step body i k => Typed.stmt Y ret (.for cond step body i) fl false vo false mem = true ∧ TypedKAt Y ret fl vo mem k
+  | .endSwitch k => TypedKAt Y ret fl vo mem k
+  | .initRest _ ty steps k => (∀ st ∈ steps, Typed.initStep Y ty st fl false vo = true) ∧ TypedKAt Y ret fl vo mem k
   -- A statement expression at statement position (`Progress.SEHole`):
   -- its statements are in the `seq` above, typed there.
-  | .stmtExpr bs v _ e c k => bs = [] ∧ v = none ∧ c = .discard ∧ Progress.SEHole e ∧ TypedKAt Y ret fl vo k
-  | .initSlots _ ty slots k => (∀ sl ∈ slots, Typed.initStep Y ty (slotStep sl) fl false vo = true) ∧ TypedKAt Y ret fl vo k
+  | .stmtExpr bs v _ e c k => bs = [] ∧ v = none ∧ c = .discard ∧ Progress.SEHole e ∧ TypedKAt Y ret fl vo mem k
+  | .initSlots _ ty slots k => (∀ sl ∈ slots, Typed.initStep Y ty (slotStep sl) fl false vo = true) ∧ TypedKAt Y ret fl vo mem k
 
 /-- `TypedKAt` without `floats`, at `vol := false`. -/
-abbrev TypedK (Y : Typed.Ctx) (ret : QualType) := TypedKAt Y ret false false
+abbrev TypedK (Y : Typed.Ctx) (ret : QualType) := TypedKAt Y ret false false false
 
 /-- What is done with the value of the full expression `e`, with the
 typing facts of `Typed`. For `return e`, `Typed`'s check of the
@@ -90,14 +90,14 @@ typing facts of `Typed`. For `return e`, `Typed`'s check of the
 still unevaluated (`.src`): what ties the lowered result to the
 function's lowered result type when the expression starts (`RetR`).
 With `floats` (`fl`), `Typed`'s at the flag. -/
-def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) (e : C.RExpr) : C.ExprCont → Prop
+def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) (mem : Bool) (e : C.RExpr) : C.ExprCont → Prop
   | .discard | .init .. | .initBF .. => True
-  | .ret => ∀ e₀, e = .src e₀ → Typed.stmt Y ret (.ret (some e₀)) fl false vo = true
-  | .ite t e => Typed.stmt Y ret t fl false vo = true ∧ Typed.stmt Y ret e fl false vo = true
-  | .whileCond c body => Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret body fl false vo = true
-  | .doCond body c => Typed.stmt Y ret (.doWhile body c) fl false vo = true
-  | .forCond cond step body i | .forStep cond step body i => Typed.stmt Y ret (.for cond step body i) fl false vo = true
-  | .switchCond body => Typed.stmt Y ret body fl false vo = true
+  | .ret => ∀ e₀, e = .src e₀ → Typed.stmt Y ret (.ret (some e₀)) fl false vo false mem = true
+  | .ite t e => Typed.stmt Y ret t fl false vo false mem = true ∧ Typed.stmt Y ret e fl false vo false mem = true
+  | .whileCond c body => Typed.expr Y c fl false vo = true ∧ condTy Y.P.enums fl c vo = true ∧ Typed.stmt Y ret body fl false vo false mem = true
+  | .doCond body c => Typed.stmt Y ret (.doWhile body c) fl false vo false mem = true
+  | .forCond cond step body i | .forStep cond step body i => Typed.stmt Y ret (.for cond step body i) fl false vo false mem = true
+  | .switchCond body => Typed.stmt Y ret body fl false vo false mem = true
   | .stmtVal => False
   | .asmOp .. => False
   -- Variable length arrays are outside the slice: no such context is typed.
@@ -108,7 +108,7 @@ def TypedCAt (Y : Typed.Ctx) (ret : QualType) (fl : Bool) (vo : Bool) (e : C.REx
       Typed.initStep Y ty (.store path e') fl false vo = true
 
 /-- `TypedCAt` without `floats`, at `vol := false`. -/
-abbrev TypedC (Y : Typed.Ctx) (ret : QualType) := TypedCAt Y ret false false
+abbrev TypedC (Y : Typed.Ctx) (ret : QualType) := TypedCAt Y ret false false false
 
 /-- A property of the typing context of activation `a`, in its unit. -/
 def ActT (ps : List Program) (a : C.Act) (f : Typed.Ctx → QualType → Prop) : Prop :=
@@ -116,20 +116,20 @@ def ActT (ps : List Program) (a : C.Act) (f : Typed.Ctx → QualType → Prop) :
 
 /-- A full expression in mid-evaluation, its use and its continuation,
 typed (at the flag `fl`). -/
-def ExprTAt (ps : List Program) (fl : Bool) (vo : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) : Prop :=
-  ActT ps a fun Y ret => TRAt Y fl vo e ∧ TypedCAt Y ret fl vo e c ∧ TypedKAt Y ret fl vo k
+def ExprTAt (ps : List Program) (fl : Bool) (vo : Bool) (mem : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) : Prop :=
+  ActT ps a fun Y ret => TRAt Y fl vo e ∧ TypedCAt Y ret fl vo mem e c ∧ TypedKAt Y ret fl vo mem k
 
 /-- `ExprTAt` without `floats`, at `vol := false`. -/
-abbrev ExprT (ps : List Program) := ExprTAt ps false false
+abbrev ExprT (ps : List Program) := ExprTAt ps false false false
 
 /-- The full expression of a statement expression at statement position
 (`Frontend.Stmt.voidStmtExpr?`), before its statements (`Progress.SEPre`,
 of a typed statement) or after them (`SEPost`), its value discarded: it
 is not typed as an expression (`TRAt`), as the statement expression node
 is not one of `Typed.expr`'s. -/
-def SETAt (ps : List Program) (fl : Bool) (vo : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) : Prop :=
-  c = .discard ∧ ActT ps a fun Y ret => TypedKAt Y ret fl vo k ∧
-    ((∃ E body, Progress.SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ Typed.stmt Y ret (.expr E) fl false vo = true) ∨
+def SETAt (ps : List Program) (fl : Bool) (vo : Bool) (mem : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) : Prop :=
+  c = .discard ∧ ActT ps a fun Y ret => TypedKAt Y ret fl vo mem k ∧
+    ((∃ E body, Progress.SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ Typed.stmt Y ret (.expr E) fl false vo false mem = true) ∨
       SEPost e)
 
 theorem not_srcT_stmtExpr {fl vo : Bool} {Y : Typed.Ctx} {xs b v ty c l} :
@@ -158,24 +158,69 @@ theorem not_TR_sePre {fl vo : Bool} {Y : Typed.Ctx} {E : Ast.Expr} {body : Array
     | exact not_srcT_commaSE ‹_›
     | (obtain ⟨_, _, h⟩ := ‹∃ _ _, _›; first | exact not_srcT_convSE h | exact not_srcT_commaSE h)
 
-/-- A suspended caller, typed (at the flag `fl`). -/
-def TypedFAt (ps : List Program) (fl : Bool) (vo : Bool) : C.Frame → Prop
-  | .internal e c k a | .pending _ _ _ _ e c k a => ExprTAt ps fl vo e c k a
+/-- The stages of a full expression that calls a function whose result
+is returned in memory at statement position (`Typed.memStmt`, Quake Q5
+PR C2-low-1b): `f(args)` or `l = f(args)`. The call is `Typed.memCallOk`'s
+before it starts (`callSrc`) and while its callee and arguments, typed
+(`TRAt`), evaluate (`callOp`); the assignment is `Typed.memStmt`'s before
+it starts (`assignSrc`), and its designator is typed (`TRAt`), not
+volatile and of structure type while the call evaluates in its second
+operand (`assignOp`); a store left pending by an operand stays
+around it (`pend`). Every other stage, from the call's hole (`.hole`)
+on to the returned value (`.val`) and the assignment's, is typed as an
+expression (`tr`). -/
+inductive MemRAt (Y : Typed.Ctx) (fl : Bool) (vo : Bool) : C.RExpr → Prop
+  | callSrc {fn args fty gen ty c l} : Typed.memCallOk Y fn args fty ty fl vo false = true →
+      MemRAt Y fl vo (.src (.mk (.call fn args fty gen) ty c l))
+  | callOp {fn args fty gen ty kids} : Typed.memCallOk Y fn args fty ty fl vo false = true →
+      (∀ k ∈ kids, TRAt Y fl vo k) → MemRAt Y fl vo (.op (.call fn args fty gen) ty kids)
+  | assignSrc {l r ty c loc} : Typed.memStmt Y (.mk (.assign l r) ty c loc) fl vo false = true →
+      MemRAt Y fl vo (.src (.mk (.assign l r) ty c loc))
+  | assignOp {l r ty kl kc} : l.ty.quals.volatile = false → (∃ k, l.ty.ty = .composite k) →
+      TRAt Y fl vo kl → MemRAt Y fl vo kc → MemRAt Y fl vo (.op (.assign l r) ty [kl, kc])
+  | pend {st e} : MemRAt Y fl vo e → MemRAt Y fl vo (.pend st e)
+  | tr {e} : TRAt Y fl vo e → (∀ e₀, e ≠ .src e₀) → MemRAt Y fl vo e
+
+/-- A full expression of `MemRAt` at statement position, at `mem`: its
+value is discarded, under the temporaries of its call (`ExprCont.tmps`)
+once the call has started (`CallStep.internalMem`, `CallStep.externalMem`)
+and until they end (`Step.tmpsEnd`). -/
+def MemETAt (ps : List Program) (fl : Bool) (vo : Bool) (e : C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) : Prop :=
+  (c = .discard ∨ ∃ bs, c = .tmps bs .discard) ∧ ActT ps a fun Y ret => TypedKAt Y ret fl vo true k ∧ MemRAt Y fl vo e
+
+/-- A suspended caller, typed (at the flag `fl`); at `mem`, also one
+suspended in a call returned in memory at statement position
+(`MemETAt`). -/
+def TypedFAt (ps : List Program) (fl : Bool) (vo : Bool) (mem : Bool) : C.Frame → Prop
+  | .internal e c k a | .pending _ _ _ _ e c k a =>
+    match mem with
+    | false => ExprTAt ps fl vo false e c k a
+    | true => ExprTAt ps fl vo true e c k a ∨ MemETAt ps fl vo e c k a
   | .asm .. => False
 
 /-- `TypedFAt` without `floats`, at `vol := false`. -/
-abbrev TypedF (ps : List Program) := TypedFAt ps false false
+abbrev TypedF (ps : List Program) := TypedFAt ps false false false
 
 /-- **The typing invariant** of a C state, at the flag `fl` (`Typed`'s
-facts at the flag, `TRAt`): of the units with `TypedAt fl`
-(`TInvAt.cstep`). -/
-def TInvAt (ps : List Program) (fl : Bool) (vo : Bool) : C.State → Prop
-  | .stmt s k a stk _ => ActT ps a (fun Y ret => Typed.stmt Y ret s fl false vo = true ∧ TypedKAt Y ret fl vo k) ∧
-      ∀ f ∈ stk, TypedFAt ps fl vo f
-  | .expr e c k a stk _ => (ExprTAt ps fl vo e c k a ∨ SETAt ps fl vo e c k a) ∧ ∀ f ∈ stk, TypedFAt ps fl vo f
-  | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, TypedFAt ps fl vo f
+facts at the flag, `TRAt`) and `mem` (calls returned in memory at
+statement position, `MemETAt`): of the units with `Typed.checkAt` at
+the flags (`TInvAt.cstep`). At `mem := false` it has no state of
+`MemETAt` (the `match`). -/
+def TInvM (ps : List Program) (fl : Bool) (vo : Bool) (mem : Bool) : C.State → Prop
+  | .stmt s k a stk _ => ActT ps a (fun Y ret => Typed.stmt Y ret s fl false vo false mem = true ∧ TypedKAt Y ret fl vo mem k) ∧
+      ∀ f ∈ stk, TypedFAt ps fl vo mem f
+  | .expr e c k a stk _ =>
+    (match mem with
+      | false => ExprTAt ps fl vo false e c k a ∨ SETAt ps fl vo false e c k a
+      | true => ExprTAt ps fl vo true e c k a ∨ SETAt ps fl vo true e c k a ∨ MemETAt ps fl vo e c k a) ∧
+      ∀ f ∈ stk, TypedFAt ps fl vo mem f
+  | .ret _ _ _ stk _ | .wait stk _ => ∀ f ∈ stk, TypedFAt ps fl vo mem f
   | .wrong | .envWrong | .halted | .trapped | .refused => True
-  | .emit _ s => TInvAt ps fl vo s
+  | .emit _ s => TInvM ps fl vo mem s
+
+/-- `TInvM` at `mem := false`: the typing invariant of the units with
+`TypedAt fl`. -/
+abbrev TInvAt (ps : List Program) (fl : Bool) (vo : Bool) := TInvM ps fl vo false
 
 /-- The operand of a typed `return e;` of a function whose result is no
 structure or union is of a slice or floating type, so no structure or
@@ -232,20 +277,20 @@ theorem find?_mem {α : Type} {p : α → Bool} : ∀ {l : List α} {x : α}, l.
 
 /-- A definition of a unit with `Typed.checkAt` at the flags `fl` and
 `vo` (`TypedAt fl` at `vo := false`) has its typing facts. -/
-theorem typed_func {fl vo : Bool} {P : Program} (hP : Typed.checkAt fl P false vo = true) {sym : String} {f : FunctionDecl}
+theorem typed_func {fl vo mem : Bool} {P : Program} (hP : Typed.checkAt fl P false vo false mem = true) {sym : String} {f : FunctionDecl}
     {b : FunctionBody} (hf : P.functions.toList.find? (·.symbol == sym) = some f) (hb : f.body = some b) :
-    Typed.func Target.x86_64_linux P f b fl false vo = true := by
+    Typed.func Target.x86_64_linux P f b fl false vo false mem = true := by
   simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at hP
   have := hP.1.2 f (find?_mem hf)
   rw [hb] at this; exact this
 
 /-- **Entering a definition**: its body, and the end of the function's
 block (`endBlock bs stop`), are typed. -/
-theorem tinv_entry {ps : List Program} [Profiles ps] {fl vo : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true)
+theorem tinv_entry {ps : List Program} [Profiles ps] {fl vo mem : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false mem = true)
     {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) {a : C.Act}
     (hu : a.unit = u) (hfn : a.fn = d) (hb : a.body = body) (bs : List C.BlockId) :
-    ActT ps a fun Y ret => Typed.stmt Y ret body.body fl false vo = true ∧ TypedKAt Y ret fl vo (.endBlock bs .stop) := by
+    ActT ps a fun Y ret => Typed.stmt Y ret body.body fl false vo false mem = true ∧ TypedKAt Y ret fl vo mem (.endBlock bs .stop) := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -266,7 +311,7 @@ theorem tinv_entry {ps : List Program} [Profiles ps] {fl vo : Bool} (hT : ∀ P 
 reliance at `vol := false` (`Typed.func_noVolParamAt`). At `vol := true`
 a call to a function with a volatile parameter enters it by `volEntry`
 (`tinv_volEntry`). -/
-theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P false false = true) {u : Nat} {sym : String}
+theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl mem : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P false false false mem = true) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     C.hasVolParam body = false := by
   unfold C.Linked.funDefIn at hd
@@ -284,11 +329,11 @@ theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl : Bool} (hT : ∀ 
 /-- **Entering a definition with volatile parameters** (`C.volEntry`):
 typed, with the end of the function's block. At `vol := false` there is
 no such definition (`tinv_noVolParam`). -/
-theorem tinv_volEntry {ps : List Program} [Profiles ps] {fl vo : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true)
+theorem tinv_volEntry {ps : List Program} [Profiles ps] {fl vo mem : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false mem = true)
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body))
     (hv : C.hasVolParam body = true) {a : C.Act} (hu : a.unit = u) (hfn : a.fn = d) (hb : a.body = body)
     (bs : List C.BlockId) :
-    ActT ps a fun Y ret => Typed.stmt Y ret (C.volEntry body) fl false vo = true ∧ TypedKAt Y ret fl vo (.endBlock bs .stop) := by
+    ActT ps a fun Y ret => Typed.stmt Y ret (C.volEntry body) fl false vo false mem = true ∧ TypedKAt Y ret fl vo mem (.endBlock bs .stop) := by
   cases vo
   · rw [tinv_noVolParam hT hd] at hv; cases hv
   unfold C.Linked.funDefIn at hd
@@ -308,11 +353,11 @@ theorem tinv_volEntry {ps : List Program} [Profiles ps] {fl vo : Bool} (hT : ∀
 
 /-- `tinv_entry` and `tinv_volEntry`, for the statement a definition
 is entered at (`CallStep.internalVa`). -/
-theorem tinv_entryIf {ps : List Program} [Profiles ps] {fl vo : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true)
+theorem tinv_entryIf {ps : List Program} [Profiles ps] {fl vo mem : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false mem = true)
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body))
     {a : C.Act} (hu : a.unit = u) (hfn : a.fn = d) (hb : a.body = body) (bs : List C.BlockId) :
-    ActT ps a fun Y ret => Typed.stmt Y ret (if C.hasVolParam body then C.volEntry body else body.body) fl false vo = true ∧
-      TypedKAt Y ret fl vo (.endBlock bs .stop) := by
+    ActT ps a fun Y ret => Typed.stmt Y ret (if C.hasVolParam body then C.volEntry body else body.body) fl false vo false mem = true ∧
+      TypedKAt Y ret fl vo mem (.endBlock bs .stop) := by
   cases hv : C.hasVolParam body
   · simpa only [Bool.false_eq_true, ↓reduceIte] using tinv_entry hT hd hu hfn hb bs
   · simpa only [↓reduceIte] using tinv_volEntry hT hd hv hu hfn hb bs
@@ -351,8 +396,8 @@ theorem RStepA.notSrc {fl vo : Bool} {Y : Typed.Ctx} {L : C.Linked} {a : C.Act} 
 
 /-- What is done with an expression's value stays typed once the
 expression is no longer unevaluated. -/
-theorem TypedCAt.notSrc {Y : Typed.Ctx} {ret : QualType} {fl vo : Bool} {e e' : C.RExpr} {c : C.ExprCont}
-    (h : TypedCAt Y ret fl vo e c) (he : NotSrc e') : TypedCAt Y ret fl vo e' c := by
+theorem TypedCAt.notSrc {Y : Typed.Ctx} {ret : QualType} {fl vo mem : Bool} {e e' : C.RExpr} {c : C.ExprCont}
+    (h : TypedCAt Y ret fl vo mem e c) (he : NotSrc e') : TypedCAt Y ret fl vo mem e' c := by
   cases c <;> first | exact h | exact fun e₀ h₀ => absurd h₀ (he e₀) | exact h.elim
 
 theorem TInvAt.rstep {ps : List Program} {fl vo : Bool} {L : C.Linked} {e e' : C.RExpr} {c k a stk m m'}
