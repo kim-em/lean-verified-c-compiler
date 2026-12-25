@@ -637,6 +637,7 @@ import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsVolCopyFrontend
 import VerifiedCC.C.SemTestsVolCases
+import VerifiedCC.C.SemTestsVolInherit
 import VerifiedCC.C.SemTestsIntPtrVol
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend

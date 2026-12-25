@@ -155,7 +155,7 @@ type's four zero bytes at its offset** (`Step.initZero`, with
 `subobject` and `objSize` through the unit's table). -/
 theorem enum_zero_steps (E : EnvSpec) (log : List Event) (k : Cont) :
     Step LE E log (.stmt .null (.initRest 0 a3 [z1] k) aE [] mZ) none (.stmt .null (.initRest 0 a3 [] k) aE [] mZ') :=
-  .initZero (off := 4) (sty := eTy) (n := 4) rfl rfl rfl rfl rfl (by decide)
+  .initZero (off := 4) (sty := eTy) (n := 4) rfl rfl (.inl rfl) rfl rfl rfl (by decide)
 
 /-- ... bytes 4 to 7 are zero, the neighbours 3 and 8 keep `0xaa`. -/
 theorem enum_zero_bytes : ∃ blk', mZ'.blocks 0 = some blk' ∧
@@ -173,13 +173,13 @@ theorem enum_zero_only (E : EnvSpec) (log : List Event) (k : Cont) (ev : Option 
   cases h with
   | initZeroBF hsub => simp [bfSubobject, a3, arr] at hsub
   | initZeroBFUB hsub => simp [bfSubobject, a3, arr] at hsub
-  | initZero hsub _ hn hb =>
+  | initZero hsub _ _ hn hb =>
     cases hsub.symm.trans hs
     cases hn.symm.trans (rfl : objSize LE.target (LE.comps aE.unit) (LE.enums aE.unit) eTy.ty = some 4)
     simp only [mZ, mem, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
   | initZeroSplit hsub ht => cases hsub.symm.trans hs; cases ht
-  | initZeroVol hsub hv => cases hsub.symm.trans hs; cases hv
-  | initZeroVolUB hsub hv => cases hsub.symm.trans hs; cases hv
+  | initZeroVol hsub hv => cases hsub.symm.trans hs; exact absurd hv (by decide)
+  | initZeroVolUB hsub hv => cases hsub.symm.trans hs; exact absurd hv (by decide)
 
 /-! The volatile array `volatile enum U a[2]`: block 0 at 16 holds
 `0xaa`. -/
@@ -196,7 +196,7 @@ theorem vol_enum_zero_event (E : EnvSpec) (log : List Event) (k : Cont) :
       (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 va2 [] k) aE [] m') ∧
       ∀ blk', m'.blocks 0 = some blk' → Mem.getBytes blk' 0 8 =
         [.int 0xaa, .int 0xaa, .int 0xaa, .int 0xaa, .int 0, .int 0, .int 0, .int 0] := by
-  refine ⟨_, Step.initZeroVol (off := 4) (sty := veTy) (n := 4) (base := 16) (w := 32) rfl rfl (fun h => h) rfl rfl rfl
+  refine ⟨_, Step.initZeroVol (off := 4) (sty := veTy) (n := 4) (base := 16) (w := 32) rfl (.inl rfl) (fun h => h) rfl rfl rfl
     (by decide) rfl (.known rfl rfl rfl) (by decide), ?_⟩
   intro blk' h
   simp only [Mem.update, ↓reduceIte, Option.some.injEq] at h
@@ -207,7 +207,7 @@ theorem vol_enum_zero_event (E : EnvSpec) (log : List Event) (k : Cont) :
 theorem vol_enum_zero_split (E : EnvSpec) (log : List Event) (k : Cont) (m : Mem) :
     Step LE E log (.stmt .null (.initRest 0 va2 [.zero #[]] k) aE [] m) none
       (.stmt .null (.initRest 0 va2 [z0, z1] k) aE [] m) :=
-  Step.initZeroSplit (rest := []) (path := #[]) (off := 0) (sty := va2) (q := veTy) (n := 2) rfl rfl rfl
+  Step.initZeroSplit (rest := []) (path := #[]) (off := 0) (sty := va2) (q := veTy) (n := 2) rfl rfl (.inl rfl)
 
 /-- **Then `a[0]` is written, then `a[1]`**, each with its event. -/
 theorem vol_enum_zero_all_events (E : EnvSpec) (log : List Event) (k : Cont) :
@@ -216,9 +216,9 @@ theorem vol_enum_zero_all_events (E : EnvSpec) (log : List Event) (k : Cont) :
         (some (.vol true 16 (.mk 32 0))) (.stmt .null (.initRest 0 va2 [z1] k) aE [] m₁) ∧
       Step LE E log (.stmt .null (.initRest 0 va2 [z1] k) aE [] m₁)
         (some (.vol true 20 (.mk 32 0))) (.stmt .null (.initRest 0 va2 [] k) aE [] m₂) :=
-  ⟨_, _, Step.initZeroVol (off := 0) (sty := veTy) (n := 4) (base := 16) (w := 32) rfl rfl (fun h => h) rfl rfl rfl
+  ⟨_, _, Step.initZeroVol (off := 0) (sty := veTy) (n := 4) (base := 16) (w := 32) rfl (.inl rfl) (fun h => h) rfl rfl rfl
       (by decide) rfl (.known rfl rfl rfl) (by decide),
-    Step.initZeroVol (off := 4) (sty := veTy) (n := 4) (base := 16) (w := 32) rfl rfl (fun h => h) rfl rfl rfl
+    Step.initZeroVol (off := 4) (sty := veTy) (n := 4) (base := 16) (w := 32) rfl (.inl rfl) (fun h => h) rfl rfl rfl
       (by decide) rfl (.known rfl rfl rfl) (by decide)⟩
 
 /-! The no-placement fallback: a live `volatile enum U` (block 1), not
@@ -249,7 +249,7 @@ cannot be placed is undefined** (`Step.initZeroVolUB`, restriction 1
 (b)), at its compatible type's size and width. -/
 theorem vol_enum_zero_no_place (E : EnvSpec) (log : List Event) (rest : List InitStep) (k : Cont) (stk : List Frame) :
     Step LE E log (.stmt .null (.initRest 1 veTy (.zero #[] :: rest) k) aE stk mFullE) none .wrong :=
-  .initZeroVolUB (off := 0) (sty := veTy) (n := 4) (w := 32) rfl rfl (fun h => h) rfl rfl rfl (by decide) rfl
+  .initZeroVolUB (off := 0) (sty := veTy) (n := 4) (w := 32) rfl (.inl rfl) (fun h => h) rfl rfl rfl (by decide) rfl
     (fun h => by cases h) (mFullE_no_reveal _)
 
 /-! ### The intake's re-check without the volatile qualifier -/
