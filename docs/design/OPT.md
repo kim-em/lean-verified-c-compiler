@@ -19,8 +19,10 @@ checker and its selection; section 3.3,
 which runs M3-c-1's selection and which no schedule enables yet, with the privacy of promoted slots proved and the invariant
 of its simulation defined), and M3-c-2b-i (the invariant preserved
 along every valid tracking of the execution from a state meeting its
-premises, and every such execution tracked; the simulation is
-M3-c-2b-ii); the rest
+premises, and every such execution tracked), and M3-c-2b-ii-1 (the
+raw rewrite's actual records move as a tracking at each matched,
+flow-sound step;
+the simulation and its composition are M3-c-2b-ii-2 and -3); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -1868,8 +1870,32 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   `TrkStar` trace and `inv_star` applies to them. The final program's
   maps are not those: SSA construction renames `pT` and may add an
   entry jump; it is related to the raw execution by the `ssaSel`
-  composition. The simulation, its composition with `ssaSel`'s, and
-  `Pass.Correct` for `promote` follow. The rewrite keeps the position
+  composition. M3-c-2b-ii-1 (`Proof/Opt/PromoteMatch.lean`) proves its
+  step: from matched states whose records are flow-sound (`FlowSound`,
+  from `Promote.Inv`), a source step and its raw steps to states
+  of the same shape move the records as `TrkStep` says; that the raw
+  steps exist along the whole execution is the simulation's.
+  The raw program (`RawRel`) has the input's linked symbols and
+  declaration lists; each function lookup gives the chosen function's
+  raw rewrite (`rawFn`), an unchosen one the source function, and a
+  miss a miss. The intermediate program meets it, not the SSA output. A source state with its records matches a raw
+  state (`Match`) when they have the same shape and memory (`ShapeM`),
+  and each raw activation is the source's with its temporaries equal
+  off the candidates' when it runs the rewrite (all of them otherwise)
+  and its code the rewrite of the source code from
+  the point's analysis state (`ActM`, `CodeM`, `rawBody`). The records
+  are the source's points and flags with the raw activations' actual
+  temporaries (`recsOf`). `trk_target` then shows that a source step
+  and its raw steps (`RawSteps`: `rawN` counts the emitted
+  instructions, two for a certified write and its added `set`; a write
+  that fails ends at a terminal state after the first) to a state of the same
+  shape move those records as `TrkStep` says, so `Promote.Inv` holds of
+  them when it held before and `inv_step`'s premises hold
+  (`inv_target`). The
+  simulation (M3-c-2b-ii-2: matched raw steps exist, a raw step
+  determines the source's, the state between a write and its added
+  `set` related by one step of lookahead), its composition with
+  `ssaSel`'s and `Pass.Correct` for `promote` (M3-c-2b-ii-3) follow. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or
