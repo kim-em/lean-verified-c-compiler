@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "685c20fddbe1e7739d8ef55a3ed4cfaec735200f8da9642ccf114ed80526f088",
+  "digest": "7d541c88948d5fa884222e810c2d834462c3108301701070a0e8a7747a8e347c",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",

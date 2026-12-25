@@ -82,7 +82,10 @@ set -euo pipefail
 # zipinfo mode (unzip -Z) ZIPINFO and ZIPINFOOPT. An inherited one could
 # change what is listed or extracted (TAR_OPTIONS=--exclude=FILE leaves
 # a member out of the tree, with every checksum still matching), so none
-# is honoured here (#1610).
+# is honoured here (#1610). Only .tar.gz, .tgz and .zip are unpacked
+# (process_record refuses any other), so xz's, bzip2's and zstd's
+# variables (XZ_DEFAULTS, XZ_OPT, BZIP, BZIP2, ZSTD_CLEVEL) reach no
+# decompressor; a new format must add its own here.
 unset TAR_OPTIONS GZIP UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
