@@ -1252,6 +1252,7 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, va⟩ L) (hvv : va = true → vo = 
     cases (plug_GR hp he).1 with
     | src he => cases he with
       | node hk => simp [kidsOf] at hk
+      | vm hk => simp [vmKids] at hk
   | stmtExprUB => trivial
   | stmtExprEnd =>
     obtain ⟨-, -, P, B, -, -, hk⟩ := hs

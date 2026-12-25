@@ -123,6 +123,7 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {m�
       have hgv := hes (.mk (.var (.global f)) ty₁ c₁ l₁) (by simp)
       cases hgv with
       | node hk' => simp [C.kidsOf] at hk'
+      | vm hk' => simp [C.vmKids] at hk'
       | globalVar hb =>
         obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hb
         refine .inl ⟨_, _, (RStar.single (RStep.red (C.Red.unfold hk))).trans
