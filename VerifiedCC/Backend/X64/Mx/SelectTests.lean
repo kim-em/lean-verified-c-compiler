@@ -113,6 +113,15 @@ namespace VerifiedCC.Backend.X64.SelectTests
 open VerifiedCC.IR VerifiedCC.Sem VerifiedCC.Bridge VerifiedCC.Backend.X64 VerifiedCC.Backend.X64.Mx
 open VerifiedCC.Backend.X64.Select
 
+/-- Functions compared but for their slots' type tables, which have no
+computable equality (`Mx.Func.sameCode`), as lists and options. -/
+def sameFs (l l' : List Mx.Func) : Bool := l.length == l'.length && (l.zip l').all fun p => p.1.sameCode p.2
+
+def sameFo : Option Mx.Func → Option Mx.Func → Bool
+  | some f, some g => f.sameCode g
+  | none, none => true
+  | _, _ => false
+
 def ti (i : Nat) : Temp .cint := ⟨i⟩
 
 /-- `int inc(int a) { int t0 = a; int t1 = t0 + 1; return t1; }`, with
@@ -147,7 +156,7 @@ def incMx : Mx.Func :=
               .alu .add .b32 (tmpReg 0) (tempReg (ti 0)) (.imm 1), .mov .b32 (tempReg (ti 1)) (.reg (tmpReg 0))],
             term := .ret (some (.b32, tempReg (ti 1))) })] }
 
-#guard (selFunc [] false incF).erasePos = incMx
+#guard (selFunc [] false incF).erasePos.sameCode incMx
 
 def incU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [incF] }
 
@@ -155,10 +164,10 @@ def incU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], f
 `inc_select` checks. -/
 def incMxU : Mx.Unit := { selectWith [] false incU with funcs := [incMx] }
 
-#guard (selectWith [] false incU).funcs.map Mx.Func.erasePos = incMxU.funcs
+#guard sameFs ((selectWith [] false incU).funcs.map Mx.Func.erasePos) incMxU.funcs
 -- With the optional rules (`select`, every level but `-O0`): the same
 -- code but for the last copy, at 64 bits (`set64`, OPT.md B1).
-#guard (select incU).funcs.map Mx.Func.erasePos = [{ incMx with
+#guard sameFs ((select incU).funcs.map Mx.Func.erasePos) [{ incMx with
   blocks := [(1, { params := [], body := [.store .b32 { base := .slot 0 } (.reg (paramReg 0))], term := .jmp ⟨0, []⟩ }),
     (0, { params := [],
           body := [.mov .b32 (tempReg (ti 0)) (.mem { base := .slot 0 }),
@@ -197,7 +206,7 @@ theorem inc_select_runs : ∃ m', Star L (init FL mem0)
   refine ⟨memAfter, star_some (Step.callIn (f := 0x1000) (args := [.mk 32 41]) (ops := []) (u := 0)
     (fn := incMx) (fr := fr) (sp' := 0x400) (ρ := ρin)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
-    (by decide +kernel) rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    rfl rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
     ⟨rfl, by decide, trivial⟩) ?_⟩
   refine star_none (Step.exec rfl) ?_
   refine star_none (Step.jmp rfl) ?_
@@ -233,12 +242,12 @@ def idMx : Mx.Func :=
       (1, { params := [], body := [.mov .b64 (tempReg tp) (.reg (paramReg 0))], term := .jmp ⟨0, []⟩ }),
       (0, { params := [], body := [], term := .ret (some (.b64, tempReg tp)) })] }
 
-#guard (selFunc [] false idF).erasePos = idMx
+#guard (selFunc [] false idF).erasePos.sameCode idMx
 
 def idU : Cfg.Unit := { target := "x86_64-linux", globals := [], decls := [], funcs := [idF] }
 def idMxU : Mx.Unit := { selectWith [] false idU with funcs := [idMx] }
 
-#guard (selectWith [] false idU).funcs.map Mx.Func.erasePos = idMxU.funcs
+#guard sameFs ((selectWith [] false idU).funcs.map Mx.Func.erasePos) idMxU.funcs
 
 /-- `id`'s frame: 16 bytes, no slot. -/
 def frI : FrameLayout := { size := 16, outArea := 0, slotOff := fun _ => none }
@@ -265,7 +274,7 @@ theorem id_select_runs : ∃ m', Star Li (init FLi mem0)
   refine ⟨mem0, star_someI (Step.callIn (f := 0x1000) (args := [.mk 64 0x1234]) (ops := []) (u := 0)
     (fn := idMx) (fr := frI) (sp' := 0x400) (ρ := ρp)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
-    (by decide +kernel) rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    rfl rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
     ⟨rfl, by decide, trivial⟩) ?_⟩
   refine star_noneI (Step.exec rfl) ?_
   refine star_noneI (Step.jmp rfl) ?_
@@ -345,7 +354,7 @@ def undefMx : Mx.Func :=
       (1, { params := [], body := [.mov .b32 (tempReg (ti 0)) (.imm 0)], term := .jmp ⟨0, []⟩ }),
       (0, { params := [], body := [], term := .ret (some (.b32, tempReg (ti 0))) })] }
 
-#guard (selFunc [] false undefF).erasePos = undefMx
+#guard (selFunc [] false undefF).erasePos.sameCode undefMx
 
 /-- `b0: jump b1(1)`, `b1(t1): return t0 + t1`: `t0` is live at the
 entry through the edge, `t1` is the successor's parameter, which the
@@ -397,7 +406,7 @@ theorem undef_select_runs : ∃ m', Star Lu (init FLu mem0)
   refine ⟨mem0, Star.step (L := Lu) (l := some (.callIn 0x1000 [] [] 0x100 0x400)) (Step.callIn (f := 0x1000) (args := []) (ops := []) (u := 0)
     (fn := undefMx) (fr := fr) (sp' := 0x400) (ρ := ρ7)
     ⟨mem0, mem0, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩, .nil, fun _ => ⟨fun _ => rfl, fun _ _ => rfl⟩⟩
-    (by decide +kernel) rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
+    rfl rfl rfl rfl (by unfold EnvSP; decide) (by decide) hb
     trivial) ?_⟩
   refine Star.step (L := Lu) (l := none) (Step.exec rfl) ?_
   refine Star.step (L := Lu) (l := none) (Step.jmp rfl) ?_
@@ -1071,10 +1080,10 @@ blocks. (Numbered per tile, `tmpReg 0` would be written by most of
 #guard (scratchDefs (selFunc [] false incF)).Nodup
 -- The index restarts for each function: `allU`'s second function, after
 -- `allF`, is selected as `incMx`, with `tmpReg 0`.
-#guard (selectWith [] false allU).funcs.getLast?.map Mx.Func.erasePos = some incMx
+#guard sameFo ((selectWith [] false allU).funcs.getLast?.map Mx.Func.erasePos) (some incMx)
 -- With the optional rules too: `allU`'s second function is selected as
 -- `incU` is, from `tmpReg 0`.
-#guard (select allU).funcs.getLast? = (select incU).funcs.head?
+#guard sameFo (select allU).funcs.getLast? (select incU).funcs.head?
 -- `allF`'s tiles use several scratch registers between them.
 #guard (scratchDefs (selFunc [] false allF)).length ≥ 2
 
@@ -1201,7 +1210,7 @@ the immediate, with no `setcc` and no test of a 0/1 value; with it off
       | t => t }) })).any fun b =>
   match b.term with | .br .b32 .b _ _ _ _ => true | _ => false
 -- A non-comparison condition keeps the baseline in either mode.
-#guard (selFunc [] true argF).erasePos = (selFunc [] false argF).erasePos
+#guard (selFunc [] true argF).erasePos.sameCode (selFunc [] false argF).erasePos
 -- The level's mode: off at `-O0` only.
 #guard !cmpBrFor (optsAt .O0)
 #guard [Compile.OptLevel.O1, .O2, .O3, .Os, .Og].all fun l => cmpBrFor (optsAt l)

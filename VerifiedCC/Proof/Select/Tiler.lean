@@ -1187,11 +1187,11 @@ theorem vaArg_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h : A
     execs_cons_ok e18]
   rfl
 
+
 /-- A straight-line instruction's tile is never empty (but for milestone
 9's dynamic pointer arithmetic, refused by `ShapeExtra` until its PR 5,
-and the atomic operations, refused until docs/design/ATOMICS.md's PR A4:
-their rule emits no code; the varargs builtins and the bit-field
-accesses are `selInstr`'s own). -/
+whose rule emits no code; the varargs builtins, the atomic operations
+and the bit-field accesses are `selInstr`'s own). -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
     (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.isAtomic = false) (hbf : i.isBf = false)
     (hva : i.isVa = false)
@@ -1215,9 +1215,10 @@ theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig ar
       | (simp [IR.Instr.isVa] at hva; done)
       | cases hv
 
-/-- The code of an instruction is never empty (but for milestone 9's
-dynamic pointer arithmetic and the atomic operations, as
-`tileInstr_ne_nil`, `va_end`, which has no code, and
+/-- The code of an instruction other than an atomic operation (whose
+step is `Select.item_atom`'s) is never empty (but for milestone 9's
+dynamic pointer arithmetic, as `tileInstr_ne_nil`, `va_end`, which has
+no code, and
 `va_start` in a function that is not variadic, where the flat
 `va_start` is undefined). -/
 theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.isDyn = false)
@@ -1243,7 +1244,7 @@ theorem selInstr_ne_nil (opt : List Rule) (va : VaOffs) (i : IR.Instr) (hd : i.i
     exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
   | vaEnd p => exact absurd rfl (hve p)
   | vaCopy => rw [selInstr_vaCopy]; exact List.append_ne_nil_of_right_ne_nil _ (List.cons_ne_nil _ _)
-  | _ => rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl]
+  | _ => rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
          exact tileInstr_ne_nil opt _ (fun _ _ _ _ h => by cases h) rfl hd ha rfl rfl k
 
 end VerifiedCC.Backend.X64.Select

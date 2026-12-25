@@ -36,6 +36,15 @@
 #   with none given, a -g0 unit's .s assembled with --gdwarf-5, stripped
 #   and compressed inputs, a compressed image; a --strip-debug link
 #   reported as delivering none;
+# * the line rows read back (D2e0): each unit's line program holds its
+#   model rows, at the checked link and at --check-image; refused, in an
+#   object and in an image: a row's line, a row's address, the code's
+#   end, a file's name and default_is_stmt each changed; at -O0 and
+#   -O2, DWARF 5 to 2, each object's rows are exactly its .loc lines
+#   (GNU as adds none of its own), and the objects' checked link and the
+#   image's --check-image pass, also when the first row's file is not 1;
+#   the file entries and directory 0 the
+#   check expects are GNU as's, over a table of path shapes;
 # * glibc's backtrace() through -g frames (tests/unwind/chain.c);
 # * gdb: a breakpoint by line and a backtrace naming file and line
 #   through compiled frames, at -O0 (gcc -g's frames and lines) and -O1.
@@ -657,6 +666,7 @@ cd -P "$rb" || exit 1
   && objcopy --add-section .debug_line=/dev/null c0.o c0l.o 2>> rb.err \
   && ld -r c4.o m4.o -o r4.o 2>> rb.err && ld -r c4v3.o m4.o -o r3.o 2>> rb.err \
   && ld -r -S c4.o m4.o -o rS.o 2>> rb.err && ld -r --unique=.debug_info c4.o m4.o -o rU.o 2>> rb.err \
+  && ld -r --unique=.text c4.o m4.o -o rUt.o 2>> rb.err \
   && rm -f lg.a l3.a && ar rcs lg.a c4.o 2>> rb.err && ar rcs l3.a c4v3.o 2>> rb.err \
   || { echo "SETUP $(head -2 rb.err)"; exit 1; }
 # Foreign objects beside lean-cc units, from gcc: a thread-local variable
@@ -695,6 +705,12 @@ ctl "archive member" m4.o lg.a
 ctl "data-only -g unit" d.c c4.o m4.o -g
 ctl "a map to a directory ending in '/'" -g "-fdebug-prefix-map=$(pwd -P)=/rbmap/" calls.c main.c
 ctl "ld -r with gcc's thread-local unit" rT.o
+# A source named by its absolute path in the working directory: GNU as
+# writes it as a name in directory 0 under DWARF 5 and split into its
+# directory and name under DWARF 4 (D2e0's file comparison, the entry
+# `DebugRead.asFileEnt` gives).
+ctl "an absolute source path, DWARF 5" -g "$(pwd -P)/calls.c" main.c
+ctl "an absolute source path, DWARF 4" -g -gdwarf-4 "$(pwd -P)/calls.c" main.c
 ctl "ld -r with gcc's 64-bit DWARF 3 unit" rG.o
 ctl "a --gc-sections link discarding a -g unit" -Wl,--gc-sections c4.o m4.o u.o
 grep -q "^lean-cc: rb-app: discarded unit u.c " rb.std rb.err \
@@ -753,6 +769,8 @@ rbref "a stripped ld -r object of two -g units (ld -r -S)" rb.err "rS.o has no .
   "$cc" -fvcc-require-image-check rS.o -o rb-app
 rbref "an ld -r object with two .debug_info sections (ld -r --unique)" rb.err "two sections named .debug_info" \
   "$cc" -fvcc-require-image-check rU.o -o rb-app
+rbref "an ld -r object with two .text sections (ld -r --unique=.text)" rb.err "sections named .text (\`ld -r --unique\`), which the line-row check does not tell apart" \
+  "$cc" -fvcc-require-image-check rUt.o -o rb-app
 rbref "a -g0 object given a .debug_line section" rb.err "has a .debug_info or .debug_line section, but its one unit calls.c records no debug information" \
   "$cc" -fvcc-require-image-check c0l.o m4.o -o rb-app
 # An ld -r object of one lean-cc unit and a foreign unit: its one record
@@ -804,6 +822,171 @@ for z in zlib-gnu zlib-gabi; do
     rbref "--check-image of a link under --compress-debug-sections=$z" rb.err "its debug sections are compressed" \
       "$cc" --check-image=rb-z
   else fail "readback: the link under --compress-debug-sections=$z: $(head -2 rb.err)"; fi
+done
+# --- The line rows read back (D2e0; docs/TRUST.md, *The line rows read
+#     back*): each unit's line program must hold exactly its model rows
+#     (VerifiedCCSpec/Target/X64/LineRows.lean), at the checked link (in
+#     the object, at .text offsets) and at --check-image (in the image, at
+#     the unit's code). lnpatch IN OUT KIND copies IN with one byte of its
+#     first DWARF 4 line program changed: the first special opcode that
+#     moves the line (line), the first advance_pc's operand (addr: every
+#     later row moves), the last advance_pc's before the end_sequence
+#     (end), the file table's calls.c (file), default_is_stmt (stmt).
+lnpatch() {
+  python3 -I - "$@" <<'PY'
+import subprocess, sys
+src, dst, kind = sys.argv[1:4]
+b = bytearray(open(src, 'rb').read())
+hdrs = subprocess.run(['readelf', '-SW', src], capture_output=True, text=True, check=True).stdout
+off = next(int(l.split(']', 1)[1].split()[3], 16) for l in hdrs.splitlines() if ' .debug_line ' in l)
+d = off
+ulen = int.from_bytes(b[d:d + 4], 'little'); ver = int.from_bytes(b[d + 4:d + 6], 'little')
+assert ver == 4, ver
+hl = int.from_bytes(b[d + 6:d + 10], 'little')
+start, end = d + 10 + hl, d + 4 + ulen
+lrange, opbase = b[d + 14], b[d + 15]
+lens = list(b[d + 16:d + 16 + opbase - 1])
+def uleb(i):
+    while b[i] & 0x80: i += 1
+    return i + 1
+i, special, advs = start, None, []
+while i < end:
+    op = b[i]
+    if op >= opbase:
+        if special is None and (op - opbase) % lrange != lrange - 1: special = i
+        i += 1
+    elif op == 0:
+        n = b[i + 1]; i += 2 + n
+    elif op == 2:
+        advs.append(i + 1); i = uleb(i + 1)
+    elif op == 9: i += 3
+    else:
+        i += 1
+        for _ in range(lens[op - 1]): i = uleb(i)
+if kind == 'line': b[special] += 1
+elif kind == 'addr': b[advs[0]] += 1
+elif kind == 'end': b[advs[-1]] += 1
+elif kind == 'file':
+    k = b.index(b'calls.c\0', d, start); b[k] = ord('C')
+elif kind == 'stmt': b[d + 12] = 0
+open(dst, 'wb').write(b)
+PY
+}
+rm -f rb-ln
+if "$cc" -fvcc-require-image-check c4.o m4.o -o rb-ln 2> rb.err; then
+  lnin=(line "does not hold its line rows: its row at"
+        addr "does not hold its line rows: its row at"
+        end "does not hold its line rows: its sequence ends at"
+        file "does not hold its line rows: its file 1 is directory 0, name some \"Calls.c\", not directory 0, name some \"calls.c\""
+        stmt "a line program whose default_is_stmt is 0, not 1")
+  for ((k = 0; k < ${#lnin[@]}; k += 2)); do
+    kind=${lnin[k]} text=${lnin[k + 1]}
+    if lnpatch c4.o "c4$kind.o" "$kind" 2> rb.err && lnpatch rb-ln "rb-ln$kind" "$kind" 2>> rb.err; then
+      rbref "the line rows: the object's line program with its $kind changed, at the checked link" rb.err "$text" \
+        "$cc" -fvcc-require-image-check "c4$kind.o" m4.o -o rb-app
+      rbref "the line rows: the image's line program with its $kind changed, at --check-image" rb.err "$text" \
+        "$cc" --check-image="rb-ln$kind"
+    else fail "readback: the line rows' $kind patch: $(head -2 rb.err)"; fi
+  done
+else fail "readback: the line rows' link: $(head -2 rb.err)"; fi
+# GNU as adds no row of its own (none for the end of the code, none for
+# the CFI directives): at -O0 and -O2, DWARF 5 to 2, each object's line
+# program has exactly as many rows (every row but the end markers, of
+# any file) as its assembly has .loc lines, and the objects' checked link
+# and --check-image pass (the verdict, linesProblem, refuses a program
+# whose rows are not the model's, an extra one among them:
+# tests/lean/DriverTests.lean, linerows_verdict).
+# rowcount OBJ: the rows of OBJ's line programs, end markers aside (a
+# file name may hold spaces: the line number, the address and readelf's
+# optional view and statement columns end the row, which a heading's
+# text does not).
+rowcount() {
+  local t
+  t=$(LC_ALL=C readelf --debug-dump=decodedline "$1") || return 1
+  printf '%s\n' "$t" | grep -cE '^.*[^ ] +[0-9]+ +(0x[0-9a-f]+|0)( +[0-9]+)?( +x)?$'
+}
+for o in 0 2; do
+  for v in 5 4 3 2; do
+    rm -f rb-lo
+    if "$cc" -g -gdwarf-$v -O$o -S calls.c -o lo-c.s 2> rb.err && "$cc" -g -gdwarf-$v -O$o -S main.c -o lo-m.s 2>> rb.err \
+       && "$cc" -g -gdwarf-$v -O$o -c calls.c -o lo-c.o 2>> rb.err && "$cc" -g -gdwarf-$v -O$o -c main.c -o lo-m.o 2>> rb.err \
+       && "$cc" -fvcc-require-image-check lo-c.o lo-m.o -o rb-lo 2>> rb.err && ./rb-lo \
+       && "$cc" --check-image=rb-lo 2>> rb.err \
+       && ! grep -q "no .debug_info or .debug_line section" rb.err \
+       && nc=$(rowcount lo-c.o) && nm=$(rowcount lo-m.o); then
+      lc=$(grep -c $'^\t\.loc ' lo-c.s); lm=$(grep -c $'^\t\.loc ' lo-m.s)
+      if [ "$lc" -gt 0 ] && [ "$lc" = "$nc" ] && [ "$lm" = "$nm" ]; then
+        pass "readback: the line rows at -O$o, DWARF $v: the checked link and --check-image pass, $nc and $nm rows for $lc and $lm .loc lines"
+      else fail "readback: the line rows at -O$o, DWARF $v: $nc and $nm rows for $lc and $lm .loc lines"; fi
+    else fail "readback: the line rows at -O$o, DWARF $v: $(head -2 rb.err)"; fi
+  done
+done
+# A first row whose file is not 1 (D2e0): the first function's presumed
+# file maps to a name the file table cannot hold, so it takes the
+# placeholder, entry 2, after good.c; GNU as writes DW_LNS_set_file before
+# DW_LNE_set_address, which the check reads. At DWARF 5 and 4, the
+# checked link and --check-image pass.
+printf '#line 1 "bad.c"\nint f(int x) { return x + 1; }\n#line 1 "good.c"\nint main(void) { return f(-1); }\n' > ff.c
+for v in 5 4; do
+  rm -f rb-ff
+  if "$cc" -g -gdwarf-$v -fdebug-prefix-map=bad.c=hidden/ -S ff.c -o ff.s 2> rb.err \
+     && "$cc" -g -gdwarf-$v -fdebug-prefix-map=bad.c=hidden/ -c ff.c -o ff.o 2>> rb.err \
+     && "$cc" -fvcc-require-image-check ff.o -o rb-ff 2>> rb.err && "$cc" --check-image=rb-ff 2>> rb.err \
+     && ! grep -q "no .debug_info or .debug_line section" rb.err \
+     && ops=$(LC_ALL=C readelf --debug-dump=rawline ff.o | sed -n '/Line Number Statements/,$p' | grep -E '^ +\[0x' | head -2); then
+    if [ "$(grep -m1 $'^\t\.loc ' ff.s | cut -d' ' -f2)" = 2 ] && printf '%s\n' "$ops" | head -1 | has "Set File Name to entry 2" \
+       && printf '%s\n' "$ops" | tail -1 | has "Extended opcode 2: set Address"; then
+      pass "readback: a first row in file 2 (set_file before set_address), DWARF $v: the checked link and --check-image pass"
+    else fail "readback: a first row in file 2, DWARF $v: the first .loc is not in file 2, or the program does not begin with set_file then set_address: $(grep -m1 $'^\t\.loc ' ff.s); $ops"; fi
+  else fail "readback: a first row in file 2, DWARF $v: $(head -2 rb.err)"; fi
+done
+# The file entries (D2e0): for each shape of compilation directory and
+# .file name, at DWARF 5 and 4, the directory 0 and the entry the
+# line-row check expects (DebugRead.asDir0 and asFileEnt, printed by
+# vcc-line-rows --as-file-ent) are the ones GNU as writes, read back by
+# readelf: assembled as lean-cc assembles a unit (PWD the physical
+# directory, its rule --debug-prefix-map=<it>=<the directory>, the
+# DWARF 5 .file 0 naming the unit, u.c, apart from the file's name). No
+# name holds a quote or a backslash, so the directives need no escaping.
+mkdir -p fe && fdir=$(cd fe && pwd -P)
+# feread OBJ: OBJ's directory 0 (DWARF 5, else empty) and its file 1's
+# directory ("0", or "d:" and its name) and name, one per line, from
+# readelf's raw line table (its fields tab-separated).
+feread() {
+  LC_ALL=C readelf --debug-dump=rawline "$1" | python3 -I -c '
+import re, sys
+dirs, files, sect = {}, {}, None
+for ln in sys.stdin.read().split("\n"):
+    if "The Directory Table" in ln: sect = "d"; continue
+    if "The File Name Table" in ln: sect = "f"; continue
+    if "Line Number Statements" in ln: break
+    m = re.match(r"^  (\d+)\t(.*)$", ln)
+    if not m or sect is None: continue
+    f = [re.sub(r"^\(indirect (line )?string, offset: (0x[0-9a-f]+|0)\): ", "", x) for x in m.group(2).split("\t")]
+    (dirs if sect == "d" else files)[int(m.group(1))] = f
+d1 = files[1]
+v5 = 0 in dirs
+di = int(d1[0])
+print(dirs[0][0] if v5 else "")
+print("0" if di == 0 else "d:" + dirs[di][0])
+print(d1[-1])'
+}
+feshapes=("" a.c  "" sub/a.c  "" /a.c  "." a.c  "." ./a.c  "." sub/../x.h  "/w//" a.c
+          "/w//" /w//a.c  "/w//" /w/a.c  "/w" /w/a.c  "/w" /w//a.c  "/w/" /w/a.c  "/w" sub//a.c
+          "/w" ./a.c  "/w" sub/../x.h  "/w" ../a.c  "/w" /o/a.c  "/w" //a.c  "/" //a.c
+          "/" /a.c  "//" //a.c  "/w" "a b/c d.h")
+for v in 5 4; do
+  for ((k = 0; k < ${#feshapes[@]}; k += 2)); do
+    fcd=${feshapes[k]} fn=${feshapes[k + 1]}
+    { if [ $v = 5 ]; then printf '\t.file 0 "%s" "u.c"\n' "$fcd"; fi
+      printf '\t.file 1 "%s"\n\t.text\n\t.loc 1 4 0\n\tnop\n' "$fn"; } > fe/t.s
+    if (cd fe && PWD="$fdir" as --gdwarf-$v "--debug-prefix-map=$fdir=$fcd" -o t.o t.s) 2> rb.err \
+       && got=$(feread fe/t.o) && want=$("$rows" --as-file-ent $v "$fcd" "$fn" 2>> rb.err); then
+      [ $v = 5 ] || want=$(printf '\n%s' "$(printf '%s\n' "$want" | tail -n +2)")
+      if [ "$got" = "$want" ]; then pass "readback: the file entry of '$fn' in '$fcd', DWARF $v, is the one GNU as writes"
+      else fail "readback: the file entry of '$fn' in '$fcd', DWARF $v: as writes $(printf '%q' "$got"), the check expects $(printf '%q' "$want")"; fi
+    else fail "readback: the file entry of '$fn' in '$fcd', DWARF $v: $(head -2 rb.err)"; fi
+  done
 done
 cd ..
 

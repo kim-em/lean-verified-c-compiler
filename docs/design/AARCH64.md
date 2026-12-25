@@ -1894,20 +1894,30 @@ goldens stay unchanged, apart from moved modules.
   in content (PR #823, merged).
 - **R3. The C-level target flows from the back end.** `Backend` gains
   `cTarget : LeanCFrontend.Target`, with `Backend.x64.cTarget =
-  Target.x86_64_linux`. `lower`, `sourceRejections`, `sourceCheck` and
-  `checkLowered` take the target. `compileWith` passes `B.cTarget` to
-  all four. The x86-64 lemmas are restated at `Target.x86_64_linux`
-  (definitional, with no proof change beyond unfolding). At this point
-  `Slice.checkAt` still compares the AST's recorded target with the
-  fixed string `x86_64-linux` and has no requested-target input, so an
-  x86-64 AST passes it even when `cTarget` is AArch64. R3 adds a new
-  check that the AST's recorded target is the requested one, and its
-  test asserts that check's diagnostic. Its test sends an x86-64 AST while
-  requesting AArch64 (an AArch64 AST through the x86-64 entry already
-  fails with `slice.target`, whatever `cTarget` is), with x86-64 and
-  the same AST as the positive control. If that check needs S2's
-  intake, R3's API takes only `x86_64_linux` and the control moves to
-  S2.
+  Target.x86_64_linux`. The shared pipeline lowers through
+  `Compile.lowerFor B.cTarget`: the intake's decision (`sourceCheck`,
+  its error unchanged), then an internal error if the unit's recorded
+  target name (`Program.target`) is not `B.cTarget.name`, then
+  `Lower.unit B.cTarget`. The intake (`sourceRejections`, `sourceCheck`,
+  `Slice.checkAt`'s fixed `x86_64-linux`) and `checkLowered`'s typing
+  facts do not take the target; that is S2. At x86-64 the name check is
+  proved unreachable (`Proof.Lower.sourceCheck_target`, from
+  `slice.target`; docs/COMPLETENESS.md, row 3b), and `lowerFor
+  Target.x86_64_linux = lower` (`Proof.Lower.lowerFor_x86_64`). `lower`
+  stays as the x86-64 specialisation that the lowering's proofs and the
+  composition are stated about. Its test (`Compile/PipelineTests.lean`)
+  sends every accepted x86-64 AST to a back end whose `cTarget` is
+  AArch64 and checks the mismatch diagnostic, with x86-64 and the same
+  AST as the positive control; an AArch64-named AST fails with
+  `slice.target` at either back end. Two choices made in R3:
+  - the target-parametric lowering is named `lowerFor`, not `lowerAt`,
+    because `Proof.Lower.lowerAt` (the lowering at the floats flag) is
+    already taken and both namespaces are opened together;
+  - `lower` keeps its own body (`sourceCheck`, then `Lower.unit
+    Target.x86_64_linux`) instead of being defined as `lowerFor
+    Target.x86_64_linux`, so that proofs which unfold it (for example
+    `lowerAt_true`, by `rfl`) are unchanged; `lowerFor_x86_64` is the
+    bridge.
 - **R4. Proofs generic in the C-level target.** There are two kinds:
   - **R4a.** Proofs that need no intake fact about the target become
     theorems for every `T` satisfying a `Target.Supported T` predicate.
@@ -1921,6 +1931,11 @@ goldens stay unchanged, apart from moved modules.
     `Target.Supported x86_64_linux` and `Target.Supported aarch64_linux`
     are each proved by `decide`, and the x86-64 theorems become
     instances.
+    R4a's last PR removes `Compile.lower`, R3's x86-64 specialisation,
+    together with its bridge `Proof.Lower.lowerFor_x86_64`: the proofs
+    and the composition are then stated about `lowerFor T` for
+    `Supported T`, and `Compile/X64.lean` instantiates them at
+    `x64.cTarget`.
   - **R4b**, after S2. Proofs that use the intake's acceptance are
     generalised with it.
 
