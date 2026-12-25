@@ -168,11 +168,14 @@ structure FrameInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (R
   /-- The layout's volatile bytes inside a live object are that object's
   volatile bytes (`VolAt`; volatile part (c), c-1c-ii-b). -/
   vol : VolAt ta m FL.volB
+  /-- And every volatile bit of a live object is one of the layout's
+  volatile bytes (`VolCover`; docs/design/ATOMICS.md, A5-1c-iii). -/
+  cover : VolCover ta m FL.volB
 
 /-- The frame invariant for fewer reserved bytes. -/
 theorem FrameInv.mono_reserved {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m : Mem} {R R' : Nat → Bool}
     (h : FrameInv gs FL ta m R) (hR : ∀ x, R' x = true → R x = true) : FrameInv gs FL ta m R' := by
-  refine ⟨fun b blk a i hb hal ho hs hta hi => ?_, h.readOnly, h.covered, h.vol⟩
+  refine ⟨fun b blk a i hb hal ho hs hta hi => ?_, h.readOnly, h.covered, h.vol, h.cover⟩
   cases h' : R' (a + i)
   · rfl
   · have := h.reserved b blk a i hb hal ho hs hta hi
@@ -245,7 +248,7 @@ theorem Covered.keeps {O : Nat → Prop} {ta : TA} {m m' : Mem} (hc : Covered ta
 theorem FrameInv.keeps {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m m' : Mem} {R : Nat → Bool}
     (h : FrameInv gs FL ta m R) (hk : Keeps m m') : FrameInv gs FL ta m' R :=
   ⟨h.reserved.keeps hk fun _ _ => rfl, h.readOnly.keeps hk fun _ _ => rfl, h.covered.keeps hk,
-    VolAt.keeps h.vol hk fun _ _ => rfl⟩
+    VolAt.keeps h.vol hk fun _ _ => rfl, VolCover.keeps h.cover hk fun _ _ => rfl⟩
 
 /-! ### Instructions other than calls -/
 
@@ -307,7 +310,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
       refine .inr ⟨rfl, _, Step.op (R := instrSem) hi hv hs, rfl, rfl, hI', hsr.ext hext,
         ⟨h0.unit, h0.fn, h0.frame, hρ', h0.slots, h0.live, h0.liveNodup, h0.slotLive, h0.va⟩, hst.keeps hext hk, hfi.keeps hk⟩
     · exact .inl (bad hex)
-  | instrWrong _ _ hf =>
+  | instrWrong _ _ _ hf =>
     rw [ordReserved_eq] at hf
     by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
     · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
@@ -315,6 +318,13 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
         ⟨_, _, _, _, heq, _⟩ | ⟨hva, M, hrm, hno⟩
       · rw [hf] at heq; cases heq
       · exact .inl (placed hva hrm hno)
+    · exact .inl (bad hex)
+  -- A flat hit: the source has no ordinary step (`instr_atomHit`), and no
+  -- hit step either (`hna`), so it is undefined.
+  | atomVol hh _ | atomVolWrong hh _ =>
+    by_cases hex : ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m'
+    · obtain ⟨ρ₁, m₁, hs₁⟩ := hex
+      rw [instr_atomHit hI hsym hslot hρ hfi.vol hs₁] at hh; cases hh
     · exact .inl (bad hex)
   | call => simp [isCall] at hi
   | callWrong => simp [isCall] at hi
@@ -328,7 +338,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
 /-- The startup states are related. -/
 theorem init_rel {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} {m₀ : Mem} {f₀ : FMem}
     (h : InitInv (genvOf gs) gs FL ta m₀ f₀) : StateRel gs FL ta (flatInit FL f₀) (.wait [] m₀) := by
-  refine ⟨h.mem, fun u g b hb => ?_, .nil, ⟨fun _ _ _ _ _ _ _ _ _ _ => rfl, ?_, h.covered.mono fun _ => .inl, h.vol⟩⟩
+  refine ⟨h.mem, fun u g b hb => ?_, .nil, ⟨fun _ _ _ _ _ _ _ _ _ _ => rfl, ?_, h.covered.mono fun _ => .inl, h.vol, h.cover⟩⟩
   · rw [resolve_eq_genvOf] at hb
     obtain ⟨hs, hta⟩ := h.sym _ b hb
     obtain ⟨blk, hblk⟩ := Option.isSome_iff_exists.1 hs
