@@ -19,19 +19,13 @@ of its own candidate (a fallback to the input): only `changed` carries a
 function, and one that differs from the input, so "no change" and
 "fallback" return the input by construction.
 
-This module is the passes' code. What a pass must prove to join the
-schedule (its contract, `Opt.Pass.Correct`) is in
-`VerifiedCC/Proof/Opt/Pass.lean`, and `Opt.schedule_correct`
-(`VerifiedCC/Proof/Opt/Schedule.lean`) proves it of every pass of
-`schedule`.
-
-**The schedule.** `schedule` is the one global order the passes run in
-(section 8: landing order is not run order), each pass naming the levels
-that run it (`Pass.levels`). `run o` runs, in that order, the passes of
-the unit's level `o.optLevel`, and returns each one's outcome counts
-(section 2.3, *Reporting*). Since PR 1c it is constant folding (M1,
-`fold`), and since PR 2b-ii compare-and-branch (B3, `cmpbr`) after it, at
-every level but `-O0`, which runs no pass (`passesAt_schedule_O0`).
+This module is the pass framework and the passes that need nothing
+else. What a pass must prove to join the schedule (its contract,
+`Opt.Pass.Correct`) is in `VerifiedCC/Proof/Opt/Pass.lean`. The
+schedule itself (`schedule`, `run`) is `Compile/Opt/Schedule.lean`, which
+imports every pass, slot promotion's among them, and
+`Opt.schedule_correct` (`VerifiedCC/Proof/Opt/Schedule.lean`) proves the
+contract of every pass of it.
 -/
 
 namespace VerifiedCC.Compile.Opt
@@ -154,21 +148,9 @@ def cmpbr : Pass where
   needsSsa := false
   levels := [.O1, .O2, .O3, .Os, .Og]
 
-/-- **The schedule**: every middle-end pass, in the one global order
-they run in. Constant folding first: it needs nothing of the others, and
-the passes after it see its constants. Compare-and-branch last: no pass
-creates an assignment and a branch on it (folding rewrites expressions in
-place), so it sees every candidate the others leave. -/
-def schedule : List Pass := [fold, cmpbr]
-
-/-- The passes of the schedule that level `l` runs, in order. -/
+/-- The passes of `ps` that level `l` runs, in order. -/
 def passesAt (ps : List Pass) (l : OptLevel) : List Pass :=
   ps.filter (·.levels.contains l)
-
-/-- **`-O0` runs no pass** (docs/design/OPT.md, F3): an invariant of the
-schedule, separate from each pass's proof, so that registering a pass
-with `.O0` among its levels fails here, by evaluation. -/
-theorem passesAt_schedule_O0 : passesAt schedule .O0 = [] := rfl
 
 /-- Run passes `ps` in order on unit `g`, with each one's counts. -/
 def runPasses : List Pass → Cfg.Unit → Cfg.Unit × List (String × Nat × Nat × Nat)
@@ -178,12 +160,7 @@ def runPasses : List Pass → Cfg.Unit → Cfg.Unit × List (String × Nat × Na
     let (g₂, cs) := runPasses ps g₁
     (g₂, c :: cs)
 
-/-- **The middle end's passes for a unit compiled with options `o`**:
-the schedule's passes of its level, in order, with their counts. -/
-def run (o : Opts) (g : Cfg.Unit) : Cfg.Unit × List (String × Nat × Nat × Nat) :=
-  runPasses (passesAt schedule o.optLevel) g
-
-/-- The unit `run` gives is the passes' units in order. -/
+/-- The unit `runPasses` gives is the passes' units in order. -/
 theorem runPasses_fst (ps : List Pass) (g : Cfg.Unit) :
     (runPasses ps g).1 = ps.foldl (fun g P => P.unit g) g := by
   induction ps generalizing g with

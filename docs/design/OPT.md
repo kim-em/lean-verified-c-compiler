@@ -16,7 +16,7 @@ SSA value lemma, no code change; section 2.3), and B3, compare-and-branch
 folding; section 3.3, *B3*), and M3-b and M3-c-1 (slot promotion's
 checker and its selection; section 3.3,
 *M3*), and M3-c-2's first part (the rewrite and the pass `promote`,
-which runs M3-c-1's selection and which no schedule enables yet, with the privacy of promoted slots proved and the invariant
+which runs M3-c-1's selection, with the privacy of promoted slots proved and the invariant
 of its simulation defined), and M3-c-2b-i (the invariant preserved
 along every valid tracking of the execution from a state meeting its
 premises, and every such execution tracked), and M3-c-2b-ii-1 (the
@@ -24,7 +24,9 @@ raw rewrite's actual records move as a tracking at each matched,
 flow-sound step), and M3-c-2b-ii-2 (the raw program refines the input
 with no escape), and M3-c-2b-ii-3 (`promote` meets the pass contract,
 `Pass.Correct`), and M3-c-3a (`promote` keeps x86-64's checks after the
-middle end, `X64Keeps`, still unscheduled); the rest
+middle end, `X64Keeps`), and M3-c-3b (`promote` the schedule's first
+pass, at every level but `-O0`, with its searches by well-founded
+recursion and its measurement); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -1658,7 +1660,8 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   (`Compile/Opt/CmpBranch.lean`), scheduled after constant folding
   (`schedule = [fold, cmpbr]`: folding rewrites expressions in place and
   never makes an assignment and a branch on it, so no later pass of the
-  schedule makes a new candidate), at every level but `-O0`. A block
+  schedule makes a new candidate; since M3-c-3b slot promotion runs
+  before both), at every level but `-O0`. A block
   whose last instruction is `x := cmp op a b` (`x` of type `int`) and
   whose terminator is a branch on the temporary `x` becomes the block
   without the assignment and a `branch (cmp op a b)`, when `x` is read
@@ -1773,7 +1776,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   M3-c's privacy and round-trip lemmas; dead private stores (M8) are
   another route to the same gain. M3-c-1 (`Compile/Opt/PromoteSel.lean`,
   with `Proof/Opt/PromoteSel.lean`'s `flow_spec` and `claims_spec`) is
-  the analysis, which M3-c-2's unscheduled rewrite runs: each traversal handles every candidate at
+  the analysis, which M3-c-2's rewrite runs (scheduled since M3-c-3b): each traversal handles every candidate at
   once (a bit per slot in `live`, `set` and `det` masks, the candidates
   from one walk of the occurrences; the flow transfer is one visit per
   block per round for all candidates, the search iterating rounds and
@@ -1946,8 +1949,32 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   of one function keeps the per-function facts of `ShapeExtra` and
   `progExtra` (`Ssa.ssa_shapeExtra` and `ssa_progExtra` on a unit of
   that function alone), though it may add block parameters and an entry
-  block. M3-c-3b registers
-  `promote` in the schedule, with its measurement. The rewrite keeps the position
+  block. M3-c-3b registers `promote` in the schedule, first
+  (`Compile/Opt/Schedule.lean`: `schedule = [promote, fold, cmpbr]`, so
+  that constant folding folds the conversion of a constant a write adds,
+  `roundExpr`, and compare-and-branch, whose candidates promotion's
+  copies and conversions never are, still runs last), at every level
+  but `-O0`. Its proofs are the schedule's (`schedule_correct`,
+  `Proof/Opt/Schedule.lean`; `schedule_x64Keeps`,
+  `Proof/Opt/X64Schedule.lean`), which import promotion's, which in
+  turn use the chain after the middle end; so the executable schedule
+  is its own module apart from the framework (`Compile/Opt/Pass.lean`),
+  the chain reads only the schedule's headers (`schedule_header`,
+  proved from the passes' definitions, `Proof/Opt/Pass.lean`), and the
+  schedule's instances of `Pre`, references and x86-64's checks
+  (`pre_middleAt`, `refs_middleAt`, `middleAt_x64`) live with the
+  schedule's proofs. The selection's two searches (the flow states and
+  the claims) terminate by well-founded recursion with no fuel (PLAN.md,
+  *No fuel and no iteration caps*): each flow round is met with the
+  states before it, so the states only fall and the sum of their bits
+  is the measure, and the claims only shrink, their number the
+  measure; `selOk` checks the result whatever it is (the checker's own
+  flow analysis, `Opt.flowSolve`, likewise). Tests: the pass tests'
+  rosters (`Proof/Opt/PassTests.lean`, a loop whose locals promote and
+  reach a fixpoint in one run), the driver's outcome rows and
+  `opt-timer`'s stages (tests/run.sh), and tests/run.sh's level block (a
+  loop's locals loaded from the frame at `-O0` and at every other level
+  only its parameter's slot, with the same results). The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or

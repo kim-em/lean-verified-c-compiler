@@ -281,13 +281,15 @@ def alignedC (src : String) : Bool :=
 -- A branch on a variable: nothing to do.
 #guard onC "int f(int y) { if (y) return 2; return 3; }" == (("cmpbr", 0, 1, 0), 0, 0)
 
--- The pass runs at every level but `O0`, after constant folding.
+-- The pass runs at every level but `O0`, after slot promotion and
+-- constant folding.
+
 #guard
   let g := mid "int f(int a, int b) { if (a < b) return 1; return 2; }"
   let o (l : OptLevel) : Opts :=
     { debugLines := false, debugPrefixMap := [], unitTag := "u", profile := C.Profile.base, codeModel := .nonPic, optLevel := l }
   (Opt.run (o .O0) g).2.isEmpty && cmpBranches (Opt.run (o .O0) g).1 == 0 &&
     [OptLevel.O1, .O2, .O3, .Os, .Og].all fun l =>
-      (Opt.run (o l) g).2 == [("fold", 0, 1, 0), ("cmpbr", 1, 0, 0)] && cmpBranches (Opt.run (o l) g).1 == 1
+      (Opt.run (o l) g).2 == [("promote", 0, 1, 0), ("fold", 0, 1, 0), ("cmpbr", 1, 0, 0)] && cmpBranches (Opt.run (o l) g).1 == 1
 
 end VerifiedCC.Proof.Opt.CmpBranchTests

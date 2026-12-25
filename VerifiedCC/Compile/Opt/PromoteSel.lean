@@ -25,7 +25,7 @@ per round for all candidates (the search iterates rounds; the check
 walks each block once); `selOk` re-checks the choice, so the
 search needs no proof (`Proof/Opt/PromoteSel.lean` states what a choice
 that passes guarantees). M3-c-2's rewrite (`Compile/Opt/PromoteRw.lean`,
-the pass `promote`, in no schedule yet) uses it.
+the pass `promote`, the schedule's first) uses it.
 
 **Candidates** (`candOk`, `instOkC`, `termOkC`): a static, non-dynamic,
 non-parameter slot of a writable, non-volatile, non-atomic integer or

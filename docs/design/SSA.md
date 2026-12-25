@@ -801,7 +801,7 @@ A pass whose rewriting breaks SSA form, slot promotion's (docs/design/OPT.md,
 section 8), rebuilds it for the functions it rewrote and leaves the
 others as they are: `Compile.ssaSel q g` constructs the functions of
 `g` that `q` selects. No pass calls it: slot promotion's pass
-(M3-c-2, `Compile/Opt/PromoteRw.lean`, in no schedule yet) first
+(M3-c-2, `Compile/Opt/PromoteRw.lean`, the schedule's first pass since M3-c-3b) first
 rewrites each function (`rwFunc`), then calls `Ssa.func` directly on
 each rewritten function it changes, the function `ssaSel` applies to
 the selected ones. So its output is `ssaSel`'s over an intermediate
