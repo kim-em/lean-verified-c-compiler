@@ -25,7 +25,7 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   which resumes the caller with its own frame (`flt_ext_call_resume`);
 * a bit-field store writes the stored value modulo the field's width at
   the field's bits, a load reads them back as the field's type, signed
-  or not (`bf_flat_store_load`, bit-fields PR BF-1);
+  or not (`bf_flat_store_load`, docs/design/BITFIELDS.md, BF-1);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -678,7 +678,7 @@ of 13 to `bfU3`. -/
 def bfU3 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, false⟩
 def bfS3 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, true⟩
 
-/-- The flat bit-field accesses (bit-fields PR BF-1, `FAct.instr`): storing
+/-- The flat bit-field accesses (docs/design/BITFIELDS.md, BF-1, `FAct.instr`): storing
 13 into `bfU3` writes 13 modulo 8 at bits 4 to 6 of the zero byte, which
 becomes `0x50` (a byte load reads it); `bfU3` reads 5 back, and `bfS3`,
 the same bits as a signed field, `-3`. -/

@@ -52,8 +52,8 @@ integer one only in its floating part:
   `Bridge.ProgOk` (`ProgOk.slotNoVol`, docs/design/ATOMICS.md, A5-1c-iii:
   the flat machine's volatile bytes are the static objects' only);
 * `bf_refused`, `bf_static`: a bit-field load, store or initialisation
-  alone is refused by selection's premise (`scaleOkB`, until bit-fields
-  PR BF-2), and accepted by the bridge's (`StaticInst`);
+  alone is refused by selection's premise (`scaleOkB`, until
+  BF-2, docs/design/BITFIELDS.md), and accepted by the bridge's (`StaticInst`);
 * `ptrDiff_select_floor`: the inexact negative distance, the selected
   static `ptrDiff` code run on `Mx` and the flat `ptrDiffDyn` both
   rounding down (`-1`), against x86's truncating signed division (`0`);
@@ -345,9 +345,9 @@ theorem atomic_static :
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, aloadOnly, astoreOnly, armwOnly, afenceOnly,
       plainLoadOnly, fn1, ret7]
 
-/-! ### Bit-field accesses (interim, bit-fields PR BF-1)
+/-! ### Bit-field accesses (interim, docs/design/BITFIELDS.md, BF-1)
 
-Until bit-fields PR BF-2 selection refuses each bit-field access
+Until BF-2 (docs/design/BITFIELDS.md, section 3) selection refuses each bit-field access
 (`scaleOkB`); the bridge's premise accepts both (`StaticInst`), whose
 flat rules read and write the bytes that hold the field. -/
 

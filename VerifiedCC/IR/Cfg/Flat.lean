@@ -707,7 +707,7 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
         let m' ← storeBytes R W m dv.toNat bs
         pure (a.temps, m')
       else none
-  /- Bit-fields PR BF-1: a bit-field's access reads the bytes that hold
+  /- docs/design/BITFIELDS.md, BF-1: a bit-field's access reads the bytes that hold
   its bits (`C.bfCoverOff`, `C.bfCoverLen`), from the structure's
   address; a load takes the field's value from them (`C.bfValue`), in
   its temporary's width, and a store writes them back with the field's

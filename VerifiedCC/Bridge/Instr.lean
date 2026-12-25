@@ -1428,7 +1428,7 @@ theorem instr_sim {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct
     simp only [Cfg.FAct.instr, Cfg.FAct.eval, hxa, hxb, hxs, Option.bind_eq_bind, Option.bind_some, ofNat_toNat l₁,
       ofNat_toNat l₂, hs0, ↓reduceIte, hd, his]
     rfl
-  -- A bit-field access (BF-1): the flat machine reads the bytes that
+  -- A bit-field access (docs/design/BITFIELDS.md, section 2): the flat machine reads the bytes that
   -- hold the field (`C.bfCoverOff`, `C.bfCoverLen`), which the source's
   -- read gives (`MemInv.bfRead_sim`), and a store writes back their merge
   -- with the new value, which the source's write gives

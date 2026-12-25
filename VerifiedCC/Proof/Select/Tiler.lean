@@ -1193,7 +1193,7 @@ theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h 
 /-- A straight-line instruction's tile is never empty (but for milestone
 9's dynamic pointer arithmetic, refused by `ShapeExtra` until its PR 5,
 the atomic operations, refused until docs/design/ATOMICS.md's PR A4, and
-the bit-field accesses, refused until bit-fields PR BF-2: their rule emits no code; the varargs builtins are `selInstr`'s own). -/
+the bit-field accesses, refused until BF-2 (docs/design/BITFIELDS.md): their rule emits no code; the varargs builtins are `selInstr`'s own). -/
 theorem tileInstr_ne_nil (opt : List Rule) (i : IR.Instr) (hi : ∀ dst f sig args, i ≠ .call dst f sig args)
     (hv : Cfg.isVol i = false) (hd : i.isDyn = false) (ha : i.isAtomic = false) (hbf : i.isBf = false)
     (hva : i.isVa = false)

@@ -726,7 +726,7 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 
 /-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; no
 dynamic pointer operation, no atomic operation and no bit-field access
-(bit-fields PR BF-2), which have no tile yet. -/
+(until BF-2, docs/design/BITFIELDS.md), which have no tile yet. -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
@@ -906,7 +906,7 @@ inductive FSig where
   `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
   (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md),
   and the bit-field accesses (`IR.Instr.bfload`, `bfstore`, until
-  bit-fields PR BF-2): selection refuses them, through `ShapeExtra` (`Select.instExtra`),
+  BF-2, docs/design/BITFIELDS.md): selection refuses them, through `ShapeExtra` (`Select.instExtra`),
   until milestone 9's PR 5 (the dynamic forms) and PR A4 (the atomic
   operations); their fixed rule emits no code and is never reached from
   a checked unit. -/

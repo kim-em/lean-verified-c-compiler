@@ -434,7 +434,7 @@ sizes). Milestone 9's dynamic pointer arithmetic (`ptrAddDyn`,
 `ptrDiffDyn`), whose stride is a run-time value, is refused here until
 milestone 9's PR 5 selects it (interim); so are the atomic operations,
 until docs/design/ATOMICS.md's PR A4 selects them (interim), and the
-bit-field accesses, until bit-fields PR BF-2 selects them (interim). -/
+bit-field accesses, until BF-2 (docs/design/BITFIELDS.md, section 3) selects them (interim). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
   | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => false

@@ -76,7 +76,7 @@ proofs against the C semantics (docs/design/MUTATIONS.md). They test:
   `lc_armw_xchg_fnPtr` (`LoadKind.fnPtr`: C's chunk of a pointer to a
   function), `lc_afence` (`InstrStep.afence`),
   `lc_atomic_isAtomic` (`Instr.isAtomic`);
-* bit-fields (bit-fields PR BF-1): `lc_bf_value_merge` (`C.bfValue`,
+* bit-fields (docs/design/BITFIELDS.md, BF-1): `lc_bf_value_merge` (`C.bfValue`,
   `C.bfMerge`: the field's bits, signed or not, the others kept),
   `lc_bf_storeVal` (`BFStoreVal`: an integer as it is, an indeterminate
   value as any value of the field's width), `lc_bfstore_bfload`
@@ -3092,7 +3092,7 @@ theorem lc_callMem_undeclared_ub (E : EnvSpec) :
     | placeRefused hv => cases hv
     | placeMemRefused hv => cases hv
 
-/-! ### Bit-fields (bit-fields PR BF-1) -/
+/-! ### Bit-fields (docs/design/BITFIELDS.md, BF-1) -/
 
 /-- `unsigned f : 3` at bits 4 to 6 of the first byte of a 4-byte
 structure. -/
@@ -3179,7 +3179,7 @@ theorem lc_bfinit_const :
           (by intro c h; cases h) (by intro e l h; cases h) (sz := 4) (by decide +kernel) rfl (by decide) (by decide)⟩
 
 /-- `Instr.isBf`: the bit-field accesses, which selection refuses until
-bit-fields PR BF-2. -/
+BF-2 (docs/design/BITFIELDS.md, section 3). -/
 theorem lc_bf_isBf :
     (Instr.bfload (w := .b32) (s := true) ⟨2⟩ (.temp ⟨1⟩) bfU 4).isBf = true ∧
       (Instr.bfstore (.temp (t := .ptr) ⟨1⟩) (ci 5) bfU 4 false).isBf = true ∧

@@ -189,7 +189,7 @@ inductive Instr where
   elaborate to: `s`'s 24 bytes copied into `d`'s structure, which is
   marked initialised. It needs no variadic frame. -/
   | vaCopy (d s : Expr .ptr)
-  -- Bit-fields PR BF-1: the access to a bit-field, one instruction each
+  -- docs/design/BITFIELDS.md, BF-1: the access to a bit-field, one instruction each
   -- way, whose block rules are the C semantics' (`C.Mem.BFRead`,
   -- `C.Mem.BFWrite`), so that an indeterminate field reads and copies as
   -- C has it (docs/C-SEMANTICS.md, *Bit-fields*).
@@ -210,7 +210,7 @@ inductive Instr where
   deriving Repr
 
 /-- The instruction is a bit-field access (`bfload`, `bfstore`), which
-selection refuses until bit-fields PR BF-2. -/
+selection refuses until BF-2 (docs/design/BITFIELDS.md, section 3). -/
 def Instr.isBf : Instr → Bool
   | .bfload .. | .bfstore .. => true
   | _ => false
