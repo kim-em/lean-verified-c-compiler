@@ -32,7 +32,10 @@ docs/design/OPT.md, section 3.3 (M3). `promote_correct : promote.Correct`.
 * **Regressions of the simulation**, their matching premises taken as
   hypotheses: a raw call to a function block tagged for unit 1, from
   any caller, enters the raw rewrite of unit 1's `f`
-  (`Promote.call_two_units`, by inversion of the raw `CallStep`); a
+  (`Promote.call_two_units`, by inversion of the raw `CallStep`), and
+  promotion's call matching (`call_back`) matches a raw call from unit 0
+  whose callee resolves to unit 1's `f` by the source's call into unit
+  1's `f`, not unit 0's (`Promote.call_back_two_units`); a
   return with no destination, internal or external, advances the
   caller's record to `k + 1` on its successful branch
   (`Promote.ret_none_internal`, `ret_none_external`), and the internal
@@ -42,8 +45,13 @@ docs/design/OPT.md, section 3.3 (M3). `promote_correct : promote.Correct`.
   step, to `.wrong`, and the source's store goes to `.wrong` too
   (`Promote.write_undef`), and one whose raw step reaches a running
   state is followed by exactly one silent raw step, the `set`
-  (`Promote.write_ok`). `divZero` (`1 / 0`) checks separately that
-  `detE` certifies an operand with no value.
+  (`Promote.write_ok`); the rewrite of a store of `divZero` (`1 / 0`,
+  which `detE` certifies) to an `int` candidate's slot is the store and
+  its `set`, and its raw step goes to `.wrong` with the source's
+  (`Promote.write_divZero`); the simulation's index is 0 after a failing
+  write (`write_undef_index`), 1 in the lookahead (`lookahead_entry`)
+  and 0 again after the added `set`, with no source step
+  (`lookahead_exit`).
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -521,6 +529,45 @@ theorem call_two_units {g₀ g₁ : Cfg.Unit} {f₀ f₁ : Func} (h₁ : f₁.na
   | external _ _ _ hb _ hkd => exact absurd (hfun _ _ _ _ hb hkd).1 (by simp)
   | placeRefused _ _ _ hb _ hkd => exact absurd (hfun _ _ _ _ hb hkd).1 (by simp)
 
+/-- Regression: promotion's call matching looks the callee up in the
+unit its function block names, not the caller's. Two units each with a
+function named `f` (`f₀`, `f₁`), only unit 1's chosen; a raw call from
+an activation of unit 0 whose callee resolves to a block tagged
+`(some 1, "f")` is matched (`call_back`) by the source's call into `f₁`,
+at its entry block, in an activation of unit 1. (The scenario's premises
+`_h₀` and `_ha`, unit 0's same-name function and caller, are unused:
+the match does not depend on them.) -/
+theorem call_back_two_units {g₀ g₁ : Cfg.Unit} {f₀ f₁ : Func} (_h₀ : f₀.name.name = "f") (h₁ : f₁.name.name = "f")
+    {gsR : List Cfg.Unit}
+    (hG : RawRel (fun u _ => u == 1) [{ g₀ with funcs := [f₀] }, { g₁ with funcs := [f₁] }] gsR)
+    {log : List Event} {a aR : Cfg.Act} {t : Trk} {dst : Option ATemp} {f : Callee} {sig : Sig} {args : List AExpr}
+    {rest : List Inst} {term : Term} {tr : List Trk} {stk stkR : List Cfg.Frame} {m : Mem} {l : Option Event}
+    {sR : Cfg.State} (hA : ActM t.rw a aR) (_ha : a.unit = 0)
+    (hu : ∀ y ∈ instrUses (.call dst f sig args), aR.temps y = a.temps y) (hS : StkM tr stk stkR)
+    (hFl : Flags (fun u _ => u == 1) (codesOf (.run (.op (.call dst f sig args) :: rest) term a stk m)) (t :: tr))
+    (hres : ∀ p b blk u sym, calleeVal instrSem (a.ctx [{ g₀ with funcs := [f₀] }, { g₁ with funcs := [f₁] }]) a.temps f =
+      some (.ptr p) → (∃ s, m.norm p = .blk b 0 s) → m.blocks b = some blk → blk.kind = .function u sym →
+      u = some 1 ∧ sym = "f")
+    (h : CallStep instrSem gsR log aR dst f sig args (rawBody t.rw a.fn t.pt.1 (t.pt.2 + 1) rest) term stkR m l sR) :
+    l = none ∧ ∃ s', CallStep instrSem [{ g₀ with funcs := [f₀] }, { g₁ with funcs := [f₁] }] log a dst f sig args
+        rest term stk m none s' ∧
+      Post (fun u _ => u == 1) [{ g₀ with funcs := [f₀] }, { g₁ with funcs := [f₁] }]
+        (.run (.op (.call dst f sig args) :: rest) term a stk m) (t :: tr) s' sR ∧
+      ∃ eb σ bva vs va m'', f₁.block f₁.entry = some eb ∧
+        s' = .run eb.body eb.term { Cfg.Act.start 1 f₁ σ bva vs with va } (.internal dst rest term a :: stk) m'' := by
+  obtain ⟨s', hs, hP⟩ := call_back hG hA hu hS hFl h
+  have hs' := hs
+  cases hs with
+  | internal hp _ hn hb _ hkd hfn _ _ _ _ he =>
+    obtain ⟨hu', rfl⟩ := hres _ _ _ _ _ hp hn hb hkd
+    cases hu'
+    simp only [Cfg.funcIn, List.getElem?_cons_succ, List.getElem?_cons_zero, List.find?_cons, h₁, beq_self_eq_true,
+      Option.some.injEq] at hfn
+    subst hfn
+    exact ⟨rfl, _, hs', hP, _, _, _, _, _, _, he, rfl⟩
+  | external hp _ hn hb _ hkd => exact absurd (hres _ _ _ _ _ hp hn hb hkd).1 (by simp)
+  | placeRefused hp _ hn hb _ hkd => exact absurd (hres _ _ _ _ _ hp hn hb hkd).1 (by simp)
+
 section
 variable {En : Nat → Func → Bool} {gs gsR : List Cfg.Unit} (hG : RawRel En gs gsR)
 include hG
@@ -658,6 +705,72 @@ def divZero : Expr .cint := .bin .div (.const 1) (.const 0)
 theorem divZero_detE (D : Claims) : detE D divZero = true := rfl
 
 theorem divZero_eval (X : Cfg.Ctx) (ρ : Cfg.Temps) : divZero.eval X ρ = none := rfl
+
+/-- Regression: the rewrite of a store of `divZero` to a candidate's slot
+at `int` is the store followed by the candidate's `set` (`detE`
+certifying the operand), and the raw program's step from it goes to
+`.wrong`, as the source's store does (`write_undef` at `divZero`, on
+the rewrite's own instructions). -/
+theorem write_divZero {En : Nat → Func → Bool} {gs gsR : List Cfg.Unit} (hG : RawRel En gs gsR) {E : EnvSpec} {log : List Event} {a aR : Cfg.Act} (hA : ActM true a aR) {slot idx : Nat}
+    {decl : SlotDecl} (hc : (⟨slot, idx, .cint, decl⟩ : Cand) ∈ (selection a.fn).cands) {s : SlotId}
+    (hC : (Compile.Opt.candTab (selection a.fn).cands)[s]? = some ⟨slot, idx, .cint, decl⟩) {al : Nat}
+    (st : Compile.Opt.St) {rest restR : List Inst} {term : Term} {tr : List Trk} {stk stkR : List Cfg.Frame}
+    {m : Mem} {l : Option Event} {sR₁ : Cfg.State} (hS : StkM tr stk stkR)
+    (h : Cfg.Step instrSem gsR E log
+      (.run (Compile.Opt.rwInstP (Compile.Opt.candTab (selection a.fn).cands) (selection a.fn).claims
+        (Compile.Ssa.modulus a.fn) st (.op (.store (.slot s) divZero al)) ++ restR) term aR stkR m) l sR₁) :
+    Compile.Opt.rwInstP (Compile.Opt.candTab (selection a.fn).cands) (selection a.fn).claims (Compile.Ssa.modulus a.fn) st
+        (.op (.store (.slot s) divZero al)) =
+      [.op (.store (.slot s) divZero al),
+        .op (.set (promT (Compile.Ssa.modulus a.fn) ⟨slot, idx, .cint, decl⟩ .cint) (roundExpr .cint divZero))] ∧
+      l = none ∧ sR₁ = .wrong ∧
+      Cfg.Step instrSem gs E log (.run (.op (.store (.slot s) divZero al) :: rest) term a stk m) none .wrong := by
+  have hrw : Compile.Opt.rwInstP (Compile.Opt.candTab (selection a.fn).cands) (selection a.fn).claims
+      (Compile.Ssa.modulus a.fn) st (.op (.store (.slot s) divZero al)) =
+      [.op (.store (.slot s) divZero al),
+        .op (.set (promT (Compile.Ssa.modulus a.fn) ⟨slot, idx, .cint, decl⟩ .cint) (roundExpr .cint divZero))] := by
+    simp only [Compile.Opt.rwInstP, Compile.Opt.rwWrite, hC]
+    simp [divZero_detE]
+  rw [hrw] at h
+  refine ⟨hrw, write_undef hG (c := ⟨slot, idx, .cint, decl⟩) (e := divZero) hA hc rfl
+    (fun v hv => by rw [divZero_eval] at hv; cases hv) (fun y hy => by simp [Inst.uses, instrUses, divZero, exprVars] at hy)
+    (divZero_eval _ _) hS h⟩
+
+/-! The simulation's index around a certified write (`Promote.sim.step`):
+0 at a matched pair, 1 in the lookahead after a successful write's raw
+step, 0 again after the added `set` with no source step; 0 after a
+failing one. -/
+
+/-- Regression: a failing certified write (`rawN = 2`, `BackOut`'s
+terminal arm, `write_undef`) leaves the simulation at index 0, both
+executions at `.wrong`. -/
+theorem write_undef_index {En : Nat → Func → Bool} {gs gsR : List Cfg.Unit} (hG : RawRel En gs gsR) {n₀ : Nat}
+    (hSB : Priv.SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f)
+    (E : EnvSpec) {log : List Event} {s sR : Cfg.State} {ts : List Trk}
+    (hR0 : R0 En n₀ sR s) (hn : rawN s ts = 2) (hM : Match En s ts sR) (hI : Inv En n₀ s ts)
+    (hR : Cfg.Step instrSem gsR E log sR none .wrong) (hs : Cfg.Step instrSem gs E log s none .wrong) :
+    SimR gsR E En n₀ 0 (.wrong, log) (.wrong, log) := by
+  obtain ⟨-, -, -, hc, hL⟩ := hR0
+  exact ⟨rfl, r0_after hG hSB hEn E hM hI hc hL hs (by rw [hn]; exact rawSteps_two_fin hR trivial) (post_fin trivial)⟩
+
+/-- Regression: after a successful certified write's raw step (as
+`write_ok` gives), the pair is in the lookahead, at index 1. -/
+theorem lookahead_entry {gsR : List Cfg.Unit} {E : EnvSpec} {En : Nat → Func → Bool} {n₀ : Nat} {tl : List Event}
+    {sR₁ sR₂ s' : Cfg.State} (hR : IsRun sR₁) (h1 : Cfg.Step instrSem gsR E tl sR₁ none sR₂)
+    (h2 : ∀ l₂ sR₂', Cfg.Step instrSem gsR E tl sR₁ l₂ sR₂' → l₂ = none ∧ sR₂' = sR₂) (h0 : R0 En n₀ sR₂ s') :
+    SimR gsR E En n₀ 1 (sR₁, tl) (s', tl) :=
+  ⟨rfl, hR, sR₂, h1, h2, h0⟩
+
+/-- Regression: from the lookahead (any index above 0), the raw state's
+one step is silent and returns the pair to index 0 with the source's
+state unchanged (no source step). -/
+theorem lookahead_exit {gsR : List Cfg.Unit} {E : EnvSpec} {En : Nat → Func → Bool} {n₀ i : Nat}
+    {t s t' : Cfg.State} {tl sl : List Event} {l : Option Event}
+    (h : SimR gsR E En n₀ (i + 1) (t, tl) (s, sl)) (ht : Cfg.Step instrSem gsR E tl t l t') :
+    l = none ∧ SimR gsR E En n₀ 0 (t', tl) (s, sl) := by
+  obtain ⟨he, -, sR₂, -, h2, hR0⟩ := h
+  obtain ⟨rfl, rfl⟩ := h2 _ _ ht
+  exact ⟨rfl, he, hR0⟩
 
 end Promote
 
