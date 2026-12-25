@@ -20,7 +20,8 @@ against a pure model, by the call rules of `TrackerTheorems/VCG/Call*.lean`:
   `two_tri`: `2 * tri n = n * (n + 1)` for `n ≥ 0`), and `sum_to`
   returns what `sum` does (`sumToSpec`).
 
-The link is any whose unit `u` is `program` (`ExLink`).
+The link is any whose unit `u` is `program`, with the target, type
+compatibility and symbol-resolution facts `ExLink` packages.
 -/
 
 namespace VerifiedCC.Logic.VCG.Examples.CallEx
@@ -300,7 +301,8 @@ def SumPre (u : Nat) (bsum : BlockId) (args : List Val) (m : Mem) : Prop :=
 def SumPost (args : List Val) (m : Mem) (r : Val) (M : Mem) : Prop :=
   ∃ n : Int, args = [.int n] ∧ r = .int (tri n) ∧ Keeps m M
 
-/-- The measure of `sum`'s recursion: its argument. -/
+/-- The measure of `sum`'s recursion: `n.toNat` for the single integer
+argument `n` (so `0` for `n ≤ 0`), and `0` for any other list. -/
 def sumμ : List Val → Nat
   | [.int n] => n.toNat
   | _ => 0

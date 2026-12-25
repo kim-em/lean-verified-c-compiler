@@ -10,16 +10,23 @@ import TrackerTheorems.Logic.Frame
 # Silent segments under an invariant of the state
 
 An `OpenSpec` (`TrackerTheorems/VCG/Spec.lean`) has an invariant `I` of
-the state and the trace, which every state of a derivation must meet.
+the state and the trace, which every state of a derivation that steps or
+waits must meet (`Reach.step`, `Reach.wait`). A cut (`Reach.done`) checks
+its postcondition alone. A rule that cuts at a state where `I` is needed
+next establishes `I` there itself: `reach_callG` does so at the callee's
+entry, with `Kept.pushArgs`.
 The call rules' own steps (the evaluation of the designator and the
 arguments, the call step, the return, an initialiser's store) change the
 memory only by reading it, pushing fresh blocks, freeing blocks and
 storing into the caller's objects. So the rules ask one thing of `I`
-(`IKeep I K`): it is kept by a change of memory that keeps the contents
-of the *protected* blocks `K` and every block's address (`Kept`): the
-blocks it adds have no address and are not protected, and the blocks it
-changes keep their address and, if protected, their contents. A store
-into a block the rule is told is not protected (`¬ K b`) is such a change.
+(`IKeep I K`): it is kept by a change of memory that keeps the
+*protected* blocks `K` (`Kept`). Each block of the new memory is either
+one of the old memory's at the same address, with the same contents if
+protected, or an unprotected block that had no address before, now with
+none or with one apart from every protected block's. The second case is
+a new block or an old one whose address is revealed. `Kept.alloc` is
+the case of a new block with no address. A store into a block the rule
+is told is not protected (`¬ K b`) is a change that keeps `K`.
 
 The invariant of the nauty theorem, `P c.2 ∧ Sk c.1` with `Sk` saying that
 `stdout`'s block `bso` holds its startup bytes and is the only block at its

@@ -22,7 +22,15 @@ semantics (`Exec`, `Reach`, `openLTS`), not on any tactic.
 * `OpenSpec`: the same in the open semantics with events (`Reach` on
   `openLTS`), with an invariant `I` of the state and the trace (which
   holds at the entry and at the return) and waiting states `W`,
-  for functions that may call the environment (`malloc`, `free`).
+  for functions that may call the environment (`malloc`, `free`). An
+  execution reaches the return unless it stops at a state of `W`. It may
+  stay there for ever, as a pending external call may idle
+  (`Step.envIdle`), or end by the environment breaking its contract.
+  `W` is the theorem's parameter. `Reach.wait` asks no successor of a
+  `W` state, so a `W` that admits a stuck state, such as `.trapped`,
+  would let a callee that traps meet the specification. `W` must
+  therefore be genuine pending states, as the top-world theorems choose
+  them (`TrackerTheorems/Top`).
 
 `SilentSpec.open` turns the first into the second for an invariant of
 the trace only (`fun c => P c.2`); a function whose steps must keep a
@@ -77,7 +85,9 @@ theorem recordEv_internal : ∀ {stk : List Frame}, Internal stk → ∀ ev, rec
 
 /-- **An open specification** (module documentation), with the invariant
 `I` of the state and the trace and the waiting states `W`. `I` holds at
-the entry and at the return. It is for calls whose frames are all
+the entry and at the return. The return cut holds up to `W`'s states:
+an execution may stop at one instead (module documentation, on choosing
+`W`). It is for calls whose frames are all
 internal (`Internal`): a call from a callback, with an external call or
 `asm` block pending beneath, is out of its scope. -/
 def OpenSpec (L : Linked) (E : EnvSpec) (I : State × List Event → Prop) (W : State × List Event → Prop)
