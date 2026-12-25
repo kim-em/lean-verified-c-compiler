@@ -154,7 +154,7 @@ theorem IntParam.x86' {p : Param} {k : IntKind} {an : Option String} {n : Nat} {
     (ht : p.var.type = .mk (.int k) {} an) (hi : p.incoming = .mk (.int k) {} an)
     (hk : x86Ints.find? (·.1 == k) = some (k, n, sg))
     (ha : p.var.align = n) : IntParam Target.x86_64_linux p n sg :=
-  IntParam.x86 ht hi ha (List.mem_of_find?_eq_some hk)
+  IntParam.x86 ht (by rw [hi]; rfl) ha (List.mem_of_find?_eq_some hk)
 
 /-- The parameters' slots, by their names. -/
 def namedSlots : List String → List Val → List Lay → BlockId → List Slot
