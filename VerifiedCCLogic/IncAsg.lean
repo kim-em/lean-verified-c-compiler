@@ -567,14 +567,14 @@ theorem IAS.PtrOK.inert_ptrAdd (hS : S.PtrOK L a m) {M : Mem} (hsh : shapeOf M S
     (hO : PE ⟨L, a⟩ m S.O kO) (htO : TAvoid S.bx kO)
     (hI : kI.done.isSome → ∃ fp, kI = .val (.int (S.vI L.target)) fp ∧ WAt S.bx fp) :
     Inert L a M (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) := by
-  have hex : ∀ M₁, CellsEq M₁ M → (∀ k ∈ [kO, kI], k.done.isSome) →
+  have hex : ∀ M₁, CellsLE M₁ M → (∀ k ∈ [kO, kI], k.done.isSome) →
       ∃ r' m', Red ⟨L, a⟩ (.op (.ptrAdd S.O S.I S.sz S.sub) S.tP [kO, kI]) M₁ r' m' := by
     intro M₁ hce hd
     obtain ⟨f₁, hf₁, rfl⟩ := hS.o_done hO (hd kO (by simp))
     obtain ⟨f₂, rfl, hf₂⟩ := hI (hd kI (by simp))
     have hc := not_conflict_avoid hf₁ (fun t ht => htO t (by simpa [RExpr.touched] using ht)) hf₂
     refine ⟨_, _, .ptrAdd (p' := S.q) (noConflict_pair hc.1 hc.2) ?_⟩
-    simpa [Mem.norm] using ptrAdd_of_addPtr ((hce S.bo).trans hsh) hS.add
+    simpa [Mem.norm] using ptrAdd_of_addPtr ((hce S.bo).trans (.of_eq hsh)) hS.add
   exact {
     notBuiltin := rfl
     notCall := by intros; simp
@@ -591,7 +591,7 @@ theorem IAS.PtrOK.inert_ptrAdd (hS : S.PtrOK L a m) {M : Mem} (hsh : shapeOf M S
     notUB := by
       intro hu
       cases hu with
-      | placed hrm hs hn => exact hn (hex _ (cellsEq_revealMore hrm) hs.1)
+      | placed hrm hs hn => exact hn (hex _ (cellsLE_revealMore hrm) hs.1)
       | picked _ hrc => obtain ⟨_, _, _, _, hrt, -⟩ := hrc; simp [readTarget] at hrt
       | volObj hacc => simp [accessed] at hacc
       | nullptrAccess hn => simp [NullptrRedex] at hn
@@ -601,7 +601,7 @@ theorem IAS.PtrOK.inert_ptrAdd (hS : S.PtrOK L a m) {M : Mem} (hsh : shapeOf M S
       | volVa hva => simp [vaAccessed] at hva
       | earlyRead hl => simp [compoundLhs] at hl
       | earlyVolObj hl => simp [compoundLhs] at hl
-    slice := fun hs => hex _ (cellsEq_refl M) hs.1 }
+    slice := fun hs => hex _ (cellsLE_refl M) hs.1 }
 
 /-- The memories `O`, `R` and `I`'s value forms are evaluated in: before
 `I`'s store or after it. -/

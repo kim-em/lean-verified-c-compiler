@@ -107,7 +107,7 @@ theorem slotAt_elem {M : Mem} {b : BlockId} (h : CellAt M b 32 16) {j : Nat} (hj
     SlotAt M b (4 * j) 4 4 := by
   obtain ⟨blk, hb, h0, hal, hkd, hsz, hdv, -, hvol, hcf⟩ := h
   exact ⟨blk, hb, ⟨by decide, hal, by simp [Block.isObject, hkd], by omega,
-    Nat.dvd_trans (by decide) hdv, Nat.dvd_mul_right 4 j, by decide, hvol⟩,
+    .inl (Nat.dvd_trans (by decide) hdv), Nat.dvd_mul_right 4 j, by decide, hvol⟩,
     writableBytes_of_blockConstFree (by simp [Block.isWritable, hkd]) hcf _ _⟩
 
 /-! ### The values -/

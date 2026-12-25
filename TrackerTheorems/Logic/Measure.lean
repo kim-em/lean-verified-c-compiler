@@ -171,18 +171,18 @@ theorem pe_plug_red {X : Ctx} {m m' : Mem} {e : Ast.Expr} {r r₀ x r' : RExpr} 
 /-! ### Memories that read alike -/
 
 /-- Every read of the pure expressions of context `X` sees `m'` as it
-sees `m`: every live block is alike in both (`LiveAlike`, which does not
+sees `m`: every live block is alike in both (`LiveEq`, which does not
 depend on `X`: a pointer read from a variable may point to any object).
 So every pure expression has the same value in both (`pureVal_alike`). -/
-def ReadsAlike (_X : Ctx) (m' m : Mem) : Prop := LiveAlike m' m
+def ReadsAlike (_X : Ctx) (m' m : Mem) : Prop := LiveEq m' m
 
 theorem pureVal_alike {X : Ctx} {m' m : Mem} (h : ReadsAlike X m' m) (e : Ast.Expr) :
-    pureVal X m' e = pureVal X m e := (vals_liveAlike h).1 e
+    pureVal X m' e = pureVal X m e := (vals_liveEq h).1 e
 
 theorem ptrVal_alike {X : Ctx} {m' m : Mem} (h : ReadsAlike X m' m) (e : Ast.Expr) :
-    ptrVal X m' e = ptrVal X m e := (vals_liveAlike h).2 e
+    ptrVal X m' e = ptrVal X m e := (vals_liveEq h).2 e
 
 theorem PE.alike {X : Ctx} {m' m : Mem} (h : ReadsAlike X m' m) {e : Ast.Expr} {r : RExpr} (hp : PE X m e r) :
-    PE X m' e r := hp.liveAlike h
+    PE X m' e r := hp.liveLE h.le
 
 end VerifiedCC.Logic

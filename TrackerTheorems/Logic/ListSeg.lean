@@ -297,7 +297,7 @@ variable {b : BlockId}
 theorem NodeBlk.readAt_next (hw : N.WF) (h : NodeBlk N m b) : ReadAt m b N.nextOff 8 8 := by
   obtain ⟨blk, hb, ha, hk, hs, hal, hv, -⟩ := h
   exact ⟨blk, hb, by decide, ha, by simp [Block.isObject, hk], by have := hw.next_le; omega,
-    Nat.dvd_trans hw.nextAl hal, hw.nextAl_off, by decide, hv⟩
+    .inl (Nat.dvd_trans hw.nextAl hal), hw.nextAl_off, by decide, hv⟩
 
 theorem NodeBlk.slotAt_next (hw : N.WF) (h : NodeBlk N m b) : SlotAt m b N.nextOff 8 8 := by
   obtain ⟨blk, hb, hok⟩ := h.readAt_next hw
@@ -308,7 +308,7 @@ theorem NodeBlk.slotAt_next (hw : N.WF) (h : NodeBlk N m b) : SlotAt m b N.nextO
 theorem NodeBlk.slotAt_key (hw : N.WF) (h : NodeBlk N m b) : SlotAt m b N.keyOff N.keyBytes N.keyAlign := by
   obtain ⟨blk, hb, ha, hk, hs, hal, hv, hc⟩ := h
   exact ⟨blk, hb, ⟨hw.key_pos, ha, by simp [Block.isObject, hk], by have := hw.key_le; omega,
-    Nat.dvd_trans hw.keyAl hal, hw.keyAl_off, hw.keyAl_pos, hv⟩,
+    .inl (Nat.dvd_trans hw.keyAl hal), hw.keyAl_off, hw.keyAl_pos, hv⟩,
     writableBytes_of_blockConstFree (by simp [Block.isWritable, hk]) hc _ _⟩
 
 /-- **Storing a node's `next`** sets that link. -/
