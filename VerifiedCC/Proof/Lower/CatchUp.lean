@@ -15,7 +15,7 @@ import VerifiedCC.Proof.Progress.Inv
 An operand whose lowering emits no code (a constant, a local or global
 designator, a decay, `&`, `*`, a conversion that keeps its value, a
 comma of such) is evaluated by the lowered code at no step, while C
-evaluates it by redex steps. `MRAt.catchUp` (and `MLAt.catchUp`): from a
+evaluates it by redex steps. `MRAt.catchUp₀` (and `MLAt.catchUp₀`): from a
 match `MRAt … fl k n [] r n'`, C reaches by redex steps, with its memory
 unchanged, a value related to the lowered result (`CU`), or reaches an
 undefined redex (`Wrongs`). This holds at either flag: with the floats
@@ -32,8 +32,12 @@ C activation's objects (`AtomR`), C's expression has a rule everywhere
 (`Progress.GR`), and its source parts have the typing facts of `Typed`
 at the flags `fl` (floats), `vl` (`vla`) and `vo` (`vol`) (`TRAt`,
 `SrcTAt`; for the range of an integer constant). `TR` and `SrcT` are
-the instances at `fl`, `vl` and `vo` all `false`, and the catch-up
-lemmas are the simulation's instances at `vla := false`.
+the instances at `fl`, `vl` and `vo` all `false`. The catch-up on an
+operand with no code left (`LowRAt.catchUp₀`, `MRAt.catchUp₀`) holds at
+either flag `va` (VLA PR 2c-i): `sizeof` of a variable length array
+type has no code of its own, and C unfolds it (`Red.vmUnfold`) and
+catches up on its size operand (`cu_vlaSizeof`); the other variably
+modified nodes always have code.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -598,6 +602,14 @@ theorem ge_node {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd =
   | node hk' hn hes hseq => rw [hk] at hk'; cases hk'; exact ⟨hn, hes, hseq⟩
   | vm hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
 
+/-- The operands of a variably modified node (`C.vmKids`) are `GE`
+(`GE.vm`). -/
+theorem ge_vm {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.vmKids nd = some es) : ∀ e ∈ es, GE L a e := by
+  cases hg with
+  | node hk' => cases nd <;> simp [C.vmKids, C.kidsOf] at hk hk'
+  | vm hk' _ hes => rw [hk] at hk'; cases hk'; exact hes
+  | _ => simp [C.vmKids] at hk
+
 /-- The operands of a volatile access a source node unfolds to are of
 its shape (`GE.node`, `VolKids`). -/
 theorem ge_node_vol {nd ty c l es} (hg : GE L a (.mk nd ty c l)) (hk : C.kidsOf nd = some es) :
@@ -702,12 +714,12 @@ theorem fconst_cu {es : Array EnumInfo} (hT : L.target = Target.x86_64_linux) {f
 
 /-- An integer constant of an integer type, in range: its lowered constant
 has its value. -/
-theorem intConst_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
-    (hs' : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, false, false⟩ (.mk (.intConst v) ty c l)) :
+private theorem intConst_valR₀ {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
+    (hs' : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, false⟩ (.mk (.intConst v) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
   have hs := styOf?_unflag hs' (fun _ h => by cases h)
   have h : Typed.qIsIntTy Y.P.enums ty vo = true ∧ Typed.constOk Y.P.enums ty v vo = true := by
-    rcases ht with h | h | h | h <;> cases fl <;>
+    rcases ht with h | h | h | h <;> cases fl <;> cases va <;>
       simp_all [Typed.expr, Typed.fltNode, Typed.node', Typed.lvalue, Typed.callee, AggSrcT]
   obtain ⟨k, hk⟩ := sliceAt_intTy h.1
   have hr : C.InRange Target.x86_64_linux k v := by
@@ -725,13 +737,13 @@ theorem intConst_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.
   simp only [constOf, Expr.eval, Option.some.injEq, C.Val.int.injEq]
   exact constVal_ofInt hf
 
-/-- `sizeof` of a type: an integer constant (`intConst_valR`). -/
-theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
-    (hs : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, false, false⟩ (.mk (.sizeofType t v e) ty c l)) :
+/-- `sizeof` of a type: an integer constant (`intConst_valR₀`). -/
+private theorem sizeofType_valR₀ {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, false⟩ (.mk (.sizeofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
-  intConst_valR (Y := Y) (c := c) (l := l) hT hs (.inl (by
+  intConst_valR₀ (Y := Y) (va := va) (c := c) (l := l) hT hs (.inl (by
     rcases ht with h | h | h | h
-    · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true,
+    · cases fl <;> cases va <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true,
         ite_false] at h <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] <;>
       exact h
@@ -739,19 +751,37 @@ theorem sizeofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Targe
     · simp [Typed.callee] at h
     · simp [AggSrcT] at h))
 
-/-- `_Alignof` of a type: an integer constant (`intConst_valR`). -/
-theorem alignofType_valR {fl : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
-    (hs : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, false, false⟩ (.mk (.alignofType t v e) ty c l)) :
+/-- `_Alignof` of a type: an integer constant (`intConst_valR₀`). -/
+private theorem alignofType_valR₀ {fl va : Bool} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? Y.P.enums T ty.ty fl = some (.int w s)) (ht : SrcTAt Y ⟨fl, vo, va, false⟩ (.mk (.alignofType t v e) ty c l)) :
     ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) :=
-  intConst_valR (Y := Y) (c := c) (l := l) hT hs (.inl (by
+  intConst_valR₀ (Y := Y) (va := va) (c := c) (l := l) hT hs (.inl (by
     rcases ht with h | h | h | h
-    · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true,
+    · cases fl <;> cases va <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true,
         ite_false] at h <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] <;>
       exact h
     · simp [Typed.lvalue] at h
     · simp [Typed.callee] at h
     · simp [AggSrcT] at h))
+
+/-- `intConst_valR₀` over any flags whose atomic flag is off. -/
+theorem intConst_valR {F : Progress.Flags} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {v ty c l w s}
+    (hs' : styOf? Y.P.enums T ty.ty F.fl = some (.int w s)) (ht : SrcTAt Y F (.mk (.intConst v) ty c l))
+    (ham : F.am = false := by simp) : ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
+  obtain ⟨fl, vo, va, am⟩ := F; cases ham; exact intConst_valR₀ hT hs' ht
+
+/-- `sizeofType_valR₀` over any flags whose atomic flag is off. -/
+theorem sizeofType_valR {F : Progress.Flags} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? Y.P.enums T ty.ty F.fl = some (.int w s)) (ht : SrcTAt Y F (.mk (.sizeofType t v e) ty c l))
+    (ham : F.am = false := by simp) : ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
+  obtain ⟨fl, vo, va, am⟩ := F; cases ham; exact sizeofType_valR₀ hT hs ht
+
+/-- `alignofType_valR₀` over any flags whose atomic flag is off. -/
+theorem alignofType_valR {F : Progress.Flags} {Y : Typed.Ctx} {T : Target} (hT : T = Target.x86_64_linux) {t v e ty c l w s}
+    (hs : styOf? Y.P.enums T ty.ty F.fl = some (.int w s)) (ht : SrcTAt Y F (.mk (.alignofType t v e) ty c l))
+    (ham : F.am = false := by simp) : ValR G ρ (.int v) (some ⟨.int w s, constOf w s v⟩) := by
+  obtain ⟨fl, vo, va, am⟩ := F; cases ham; exact alignofType_valR₀ hT hs ht
 
 /-- The size of `__builtin_memcpy`, as a `size_t` (`Slice.memcpyLen?`). -/
 theorem memcpyLen_valR {v : Int} (h0 : 0 ≤ v) (h1 : v ≤ 4096) :
@@ -770,56 +800,65 @@ theorem unfold_cul {nd ty c l es p} (hk : C.kidsOf nd = some es) (h : CUL L a G 
     CUL L a G ρ (.src (.mk nd ty c l)) m p :=
   CUL.pre (.single (RStep.red (C.Red.unfold hk))) h
 
+/-- **`sizeof` of a variable length array type**: C catches up on its
+size operand, and the node's value is the operand's (`Red.vlaSizeof`). -/
+theorem cu_vlaSizeof {t : QualType} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {r : Option AExpr}
+    (hk : CU L a G ρ k m r) : CU L a G ρ (.op (.vlaSizeof t e) ty [k]) m r :=
+  CU.node1 trivial hk fun v fp r' m' hv hr => by
+    cases hr with
+    | vlaSizeof => exact ⟨rfl, v, fp, rfl, hv⟩
+    | pendLift _ hi => exact absurd (List.mem_of_getElem? hi) (by simp)
+
 /-! ### Catching up on source operands -/
 
 section
-variable {X : ECtx} {Y : Typed.Ctx}
+variable {X : ECtx} {Y : Typed.Ctx} {va : Bool}
 
 mutual
 /-- A source operand whose lowering emits no code. -/
-theorem LowRAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code = [] → GE L a e → SrcTAt Y ⟨fl, vo, false, false⟩ e → CU L a G ρ (.src e) m r
+private theorem LowRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
+    ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → code = [] → GE L a e → SrcTAt Y ⟨fl, vo, va, false⟩ e → CU L a G ρ (.src e) m r
   | _, _, _, _, _, _, .intConst hs, _, _, ht =>
-    .inl ⟨_, _, .single (RStep.red C.Red.intConst), intConst_valR hA.T (hE ▸ hs) ht⟩
+    .inl ⟨_, _, .single (RStep.red C.Red.intConst), intConst_valR₀ hA.T (hE ▸ hs) ht⟩
   | _, _, _, _, _, _, .sizeofType hs, _, _, ht =>
-    .inl ⟨_, _, .single (RStep.red C.Red.sizeofType), sizeofType_valR hA.T (hE ▸ hs) ht⟩
+    .inl ⟨_, _, .single (RStep.red C.Red.sizeofType), sizeofType_valR₀ hA.T (hE ▸ hs) ht⟩
   | _, _, _, _, _, _, .alignofType hs, _, _, ht =>
-    .inl ⟨_, _, .single (RStep.red C.Red.alignofType), alignofType_valR hA.T (hE ▸ hs) ht⟩
+    .inl ⟨_, _, .single (RStep.red C.Red.alignofType), alignofType_valR₀ hA.T (hE ▸ hs) ht⟩
   | _, _, _, _, _, _, .arrayDecay (e := e) (cf := cf) (fe := fe) h, hc, hg, ht => by
     have hk : C.kidsOf (.conv .arrayDecay e cf fe []) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     exact unfold_cu hk (cu_arrayDecay (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
-      (LowLAt.catchUp hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+      (LowLAt.catchUp₀ hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .funDecay (e := e) (cf := cf) (fe := fe) h, hc, hg, ht => by
     have hk : C.kidsOf (.conv .functionDecay e cf fe []) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     exact unfold_cu hk (cu_funDecay (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
-      (LowLAt.catchUp hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+      (LowLAt.catchUp₀ hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .addrOf (e := e) h, hc, hg, ht => by
     have hk : C.kidsOf (.addrOf e) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     exact unfold_cu hk (cu_addrOf (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
-      (LowLAt.catchUp hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+      (LowLAt.catchUp₀ hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .toVoid (e := e) (cf := cf) (fe := fe) h, hc, hg, ht => by
     have hk : C.kidsOf (.conv .toVoid e cf fe []) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     exact unfold_cu hk (cu_toVoid (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
-      (LowRAt.catchUp hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+      (LowRAt.catchUp₀ hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .nullPtr (e := e) (cf := cf) (fe := fe) h hr, hc, hg, ht => by
     have hk : C.kidsOf (.conv .nullToPointer e cf fe []) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     exact unfold_cu hk (cu_nullPtr (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
-      (LowRAt.catchUp hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))) hr)
+      (LowRAt.catchUp₀ hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))) hr)
   | _, _, _, _, _, _, .nullKeep (e := e) (cf := cf) (fe := fe) h, hc, hg, ht => by
     have hk : C.kidsOf (.conv .nullToPointer e cf fe []) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     exact unfold_cu hk (cu_nullKeep (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
-      (LowRAt.catchUp hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+      (LowRAt.catchUp₀ hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .ptrPtr (e := e) (cf := cf) (fe := fe) h, hc, hg, ht => by
     have hk : C.kidsOf (.conv .pointerToPointer e cf fe []) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     exact unfold_cu hk (cu_ptrPtr (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
-      (LowRAt.catchUp hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+      (LowRAt.catchUp₀ hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .convPtr (k := ck) (e := e) (cf := cf) (fe := fe) hck h hs, hc, hg, ht => by
     have hk : C.kidsOf (.conv ck e cf fe []) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
@@ -828,13 +867,13 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
       (not_volOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
     have hs := styOf?_unflag hs (fun _ h => by cases h)
     obtain rfl := convPtr_cast hck hn' hs
-    exact unfold_cu hk (cu_castPtr hn' (ptr_of_styOf hs) (LowRAt.catchUp hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+    exact unfold_cu hk (cu_castPtr hn' (ptr_of_styOf hs) (LowRAt.catchUp₀ hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .comma (a := x) (b := y) ha hb, hc, hg, ht => by
     have hk : C.kidsOf (.comma x y) = some [x] := rfl
     obtain ⟨-, hes, hseq⟩ := ge_node hg hk
     obtain ⟨hca, hcb⟩ := nil_of_append_nil hc
-    exact unfold_cu hk (cu_comma (LowRAt.catchUp hA hE ha hca (hes _ (by simp)) (srcT_kids ht hk _ (by simp)))
-      (LowRAt.catchUp hA hE hb hcb (hseq _ (by simp [seqRest])) (srcT_seqRest ht _ (by simp [seqRest]))))
+    exact unfold_cu hk (cu_comma (LowRAt.catchUp₀ hA hE ha hca (hes _ (by simp)) (srcT_kids ht hk _ (by simp)))
+      (LowRAt.catchUp₀ hA hE hb hcb (hseq _ (by simp [seqRest])) (srcT_seqRest ht _ (by simp [seqRest]))))
   | _, _, _, _, _, _, .unreachable (nm := nm) (fe := fe), _, _, _ => by
     have hk : C.kidsOf (.builtin .unreachable ⟨[]⟩ nm fe) = some [] := rfl
     exact unfold_cu hk
@@ -875,10 +914,15 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
     · simp [Typed.callee] at h
     · simp [AggSrcT] at h
   | _, _, _, _, _, _, .ptrAdd _ _ hx, hc, _, _ => by cases hx <;> simp at hc
-  | _, _, _, _, _, _, .vlaSizeof .., _, _, ht | _, _, _, _, _, _, .vmPtrAdd .., _, _, ht
-  | _, _, _, _, _, _, .vmPtrDiff .., _, _, ht | _, _, _, _, _, _, .vmPtrCompound .., _, _, ht
-  | _, _, _, _, _, _, .vmPtrIncDec .., _, _, ht => (not_srcT_vm rfl ht).elim
-  | _, _, _, _, _, _, .vlaBoundExpr .., _, _, ht => (not_srcT_vlaBound ht).elim
+  -- `sizeof` of a variable length array type: no code of its own; C
+  -- unfolds it (`Red.vmUnfold`) and catches up on its size operand.
+  | _, _, _, _, _, _, .vlaSizeof (t := t) (sz := sz) h, hc, hg, ht => by
+    have hk : C.vmKids (.vlaSizeof t sz) = some [sz] := rfl
+    exact CU.pre (.single (RStep.red (C.Red.vmUnfold hk))) (cu_vlaSizeof
+      (LowRAt.catchUp₀ hA hE h hc (ge_vm hg hk _ (by simp)) (srcT_vmKids_kids ht hk _ (by simp))))
+  | _, _, _, _, _, _, .vmPtrAdd .., hc, _, _ | _, _, _, _, _, _, .vmPtrDiff .., hc, _, _
+  | _, _, _, _, _, _, .vmPtrCompound .., hc, _, _ | _, _, _, _, _, _, .vmPtrIncDec .., hc, _, _
+  | _, _, _, _, _, _, .vlaBoundExpr .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .overflow .., hc, _, _ => by simp [Overflow.code] at hc
   | _, _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .vaStart .., hc, _, _ | _, _, _, _, _, _, .vaEnd .., hc, _, _
@@ -940,8 +984,8 @@ theorem LowRAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
       | _ => simp_all
 
 /-- A source designator whose lowering emits no code. -/
-theorem LowLAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code = [] → GE L a e → SrcTAt Y ⟨fl, vo, false, false⟩ e → CUL L a G ρ (.src e) m p
+private theorem LowLAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
+    ∀ {fl e n code p n'}, LowLAt X fl e n code p n' → code = [] → GE L a e → SrcTAt Y ⟨fl, vo, va, false⟩ e → CUL L a G ρ (.src e) m p
   | _, _, _, _, _, _, .local hs, _, hg, _ => by
     cases hg with
     | localVar hb =>
@@ -970,68 +1014,80 @@ theorem LowLAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
     have hk : C.kidsOf (.deref e sb) = some [e] := rfl
     obtain ⟨hn, hes, -⟩ := ge_node hg hk
     exact unfold_cul hk (cu_deref (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h))
-      (LowRAt.catchUp hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
+      (LowRAt.catchUp₀ hA hE h hc (hes _ (by simp)) (srcT_kids ht hk _ (by simp))))
   | _, _, _, _, _, _, .member .., hc, _, _ => by simp at hc
 end
 
-end
+/-- `LowRAt.catchUp₀` over any flags whose atomic flag is off (the `atomic_signal_fence`
+case is still dismissed by typing). -/
+theorem LowRAt.catchUp {F : Progress.Flags} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e n code r n'}
+    (h : LowRAt X F.fl e n code r n') (hc : code = []) (hg : GE L a e) (ht : SrcTAt Y F e)
+    (ham : F.am = false := by simp) : CU L a G ρ (.src e) m r := by
+  obtain ⟨fl, vo, va, am⟩ := F; cases ham; exact LowRAt.catchUp₀ hA hE h hc hg ht
 
+/-- `LowLAt.catchUp₀` over any flags whose atomic flag is off. -/
+theorem LowLAt.catchUp {F : Progress.Flags} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {e n code p n'}
+    (h : LowLAt X F.fl e n code p n') (hc : code = []) (hg : GE L a e) (ht : SrcTAt Y F e)
+    (ham : F.am = false := by simp) : CUL L a G ρ (.src e) m p := by
+  obtain ⟨fl, vo, va, am⟩ := F; cases ham; exact LowLAt.catchUp₀ hA hE h hc hg ht
+
+end
 
 /-! ### Catching up on operands in mid-evaluation -/
 
 section
-variable {X : ECtx} {Y : Typed.Ctx} {m₀ : C.Mem}
+variable {X : ECtx} {Y : Typed.Ctx} {m₀ : C.Mem} {va : Bool}
 
-theorem kid1 {vo : Bool} {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y ⟨fl, vo, false, false⟩ (.op n ty [k])) :
-    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GR L a k ∧ TRAt Y ⟨fl, vo, false, false⟩ k :=
+private theorem kid1₀ {vo va : Bool} {fl : Bool} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y ⟨fl, vo, va, false⟩ (.op n ty [k])) :
+    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GR L a k ∧ TRAt Y ⟨fl, vo, va, false⟩ k :=
   ⟨(gr_op hg).1, (gr_op hg).2.2 k (by simp), (tr_op ht).2 k (by simp)⟩
 
 mutual
 /-- An operand whose remaining lowered code is empty: C catches up. -/
-theorem MRAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl k n code r n'}, MRAt X G ρ m₀ fl k n code r n' → code = [] → GR L a k → TRAt Y ⟨fl, vo, false, false⟩ k → CU L a G ρ k m r
-  | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.catchUp hA hE h hc (gr_src hg) (tr_src ht)
+private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
+    ∀ {fl k n code r n'}, MRAt X G ρ m₀ fl k n code r n' → code = [] → GR L a k → TRAt Y ⟨fl, vo, va, false⟩ k → CU L a G ρ k m r
+  | _, _, _, _, _, _, .src h, hc, hg, ht => LowRAt.catchUp₀ hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .val hv _ _, _, _, _ => .inl ⟨_, _, .refl, hv⟩
   | _, _, _, _, _, _, .trap, hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .arrayDecay h, hc, hg, ht => by
-    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_arrayDecay (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA hE h hc hg' ht')
+    obtain ⟨hn, hg', ht'⟩ := kid1₀ hg ht
+    exact cu_arrayDecay (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp₀ hA hE h hc hg' ht')
   | _, _, _, _, _, _, .funDecay h, hc, hg, ht => by
-    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_funDecay (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA hE h hc hg' ht')
+    obtain ⟨hn, hg', ht'⟩ := kid1₀ hg ht
+    exact cu_funDecay (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp₀ hA hE h hc hg' ht')
   | _, _, _, _, _, _, .addrOf h, hc, hg, ht => by
-    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_addrOf (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp hA hE h hc hg' ht')
+    obtain ⟨hn, hg', ht'⟩ := kid1₀ hg ht
+    exact cu_addrOf (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MLAt.catchUp₀ hA hE h hc hg' ht')
   | _, _, _, _, _, _, .toVoid h, hc, hg, ht => by
-    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_toVoid (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA hE h hc hg' ht')
+    obtain ⟨hn, hg', ht'⟩ := kid1₀ hg ht
+    exact cu_toVoid (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp₀ hA hE h hc hg' ht')
   | _, _, _, _, _, _, .nullPtr h hr, hc, hg, ht => by
-    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_nullPtr (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA hE h hc hg' ht') hr
+    obtain ⟨hn, hg', ht'⟩ := kid1₀ hg ht
+    exact cu_nullPtr (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp₀ hA hE h hc hg' ht') hr
   | _, _, _, _, _, _, .nullKeep h, hc, hg, ht => by
-    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_nullKeep (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA hE h hc hg' ht')
+    obtain ⟨hn, hg', ht'⟩ := kid1₀ hg ht
+    exact cu_nullKeep (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp₀ hA hE h hc hg' ht')
   | _, _, _, _, _, _, .ptrPtr h, hc, hg, ht => by
-    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_ptrPtr (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA hE h hc hg' ht')
+    obtain ⟨hn, hg', ht'⟩ := kid1₀ hg ht
+    exact cu_ptrPtr (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp₀ hA hE h hc hg' ht')
   | _, _, _, _, _, _, .convPtr hck h hs, hc, hg, ht => by
-    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
+    obtain ⟨hn, hg', ht'⟩ := kid1₀ hg ht
     have hn' := nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)
       (not_aggOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
       (not_volOK_conv (by rcases hck with rfl | rfl | rfl | rfl | rfl <;> simp))
     have hs := styOf?_unflag hs (fun _ h => by cases h)
     obtain rfl := convPtr_cast hck hn' hs
-    exact cu_castPtr hn' (ptr_of_styOf hs) (MRAt.catchUp hA hE h hc hg' ht')
+    exact cu_castPtr hn' (ptr_of_styOf hs) (MRAt.catchUp₀ hA hE h hc hg' ht')
   | _, _, _, _, _, _, .comma (b := y) ha hb, hc, hg, ht => by
     obtain ⟨hca, hcb⟩ := nil_of_append_nil hc
-    obtain ⟨-, hg', ht'⟩ := kid1 hg ht
+    obtain ⟨-, hg', ht'⟩ := kid1₀ hg ht
     obtain ⟨⟨c, l, hst⟩, -⟩ := tr_op ht
-    exact cu_comma (MRAt.catchUp hA hE ha hca hg' ht')
-      (LowRAt.catchUp hA hE hb hcb ((gr_op hg).2.1 y (by simp [seqRest])) (srcT_seqRest hst y (by simp [seqRest])))
+    exact cu_comma (MRAt.catchUp₀ hA hE ha hca hg' ht')
+      (LowRAt.catchUp₀ hA hE hb hcb ((gr_op hg).2.1 y (by simp [seqRest])) (srcT_seqRest hst y (by simp [seqRest])))
   | _, _, _, _, _, _, .commaRight _ hb, hc, hg, ht =>
-    CU.seqd (.inr ⟨_, _, rfl⟩) (MRAt.catchUp hA hE hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
+    CU.seqd (.inr ⟨_, _, rfl⟩) (MRAt.catchUp₀ hA hE hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
   | _, _, _, _, _, _, .condVoidRight _ _ _ hb, hc, hg, ht =>
-    CU.seqd (.inl ⟨_, _, _, rfl⟩) (MRAt.catchUp hA hE hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
+    CU.seqd (.inl ⟨_, _, _, rfl⟩) (MRAt.catchUp₀ hA hE hb hc (gr_seqd hg) (tr_seqd ht)) fun _ h => h
   | _, _, _, _, _, _, .valSet .., hc, _, _ | _, _, _, _, _, _, .load .., hc, _, _
   | _, _, _, _, _, _, .ptrToInt .., hc, _, _ | _, _, _, _, _, _, .intToPtr .., hc, _, _
   | _, _, _, _, _, _, .convInt .., hc, _, _ | _, _, _, _, _, _, .unary .., hc, _, _
@@ -1062,17 +1118,41 @@ theorem MRAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
   | _, _, _, _, _, _, .overflow .., hc, _, _ => by simp [Overflow.code] at hc
   | _, _, _, _, _, _, .ptrAdd _ _ _ hx _, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, _, .ptrAddTail _ _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc
+  | _, _, _, _, _, _, .vmPtrAdd .., hc, _, _ | _, _, _, _, _, _, .vmPtrAddSz .., hc, _, _
+  | _, _, _, _, _, _, .vmPtrDiff .., hc, _, _ | _, _, _, _, _, _, .vmPtrDiffSz .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .vlaSizeof h, hc, hg, ht => by
+    obtain ⟨-, hg', ht'⟩ := kid1₀ hg ht
+    exact cu_vlaSizeof (MRAt.catchUp₀ hA hE h hc hg' ht')
 
 /-- A designator whose remaining lowered code is empty: C catches up. -/
-theorem MLAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
-    ∀ {fl k n code p n'}, MLAt X G ρ m₀ fl k n code p n' → code = [] → GR L a k → TRAt Y ⟨fl, vo, false, false⟩ k → CUL L a G ρ k m p
-  | _, _, _, _, _, _, .src h, hc, hg, ht => LowLAt.catchUp hA hE h hc (gr_src hg) (tr_src ht)
+private theorem MLAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
+    ∀ {fl k n code p n'}, MLAt X G ρ m₀ fl k n code p n' → code = [] → GR L a k → TRAt Y ⟨fl, vo, va, false⟩ k → CUL L a G ρ k m p
+  | _, _, _, _, _, _, .src h, hc, hg, ht => LowLAt.catchUp₀ hA hE h hc (gr_src hg) (tr_src ht)
   | _, _, _, _, _, _, .loc hp _ _, _, _, _ => .inl ⟨_, _, .refl, hp⟩
   | _, _, _, _, _, _, .deref h, hc, hg, ht => by
-    obtain ⟨hn, hg', ht'⟩ := kid1 hg ht
-    exact cu_deref (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp hA hE h hc hg' ht')
+    obtain ⟨hn, hg', ht'⟩ := kid1₀ hg ht
+    exact cu_deref (nodeOK_slice hn (fun _ _ _ _ h => by cases h) (fun _ _ h => by cases h)) (MRAt.catchUp₀ hA hE h hc hg' ht')
   | _, _, _, _, _, _, .member .., hc, _, _ => by simp at hc
 end
+
+
+/-- `kid1₀` over any flags whose atomic flag is off. -/
+theorem kid1 {F : Progress.Flags} {n ty k} (hg : GR L a (.op n ty [k])) (ht : TRAt Y F (.op n ty [k]))
+    (ham : F.am = false := by simp) :
+    NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty ∧ GR L a k ∧ TRAt Y F k := by
+  obtain ⟨fl, vo, va, am⟩ := F; cases ham; exact kid1₀ hg ht
+
+/-- `MRAt.catchUp₀` over any flags whose atomic flag is off. -/
+theorem MRAt.catchUp {F : Progress.Flags} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {k n code r n'}
+    (h : MRAt X G ρ m₀ F.fl k n code r n') (hc : code = []) (hg : GR L a k) (ht : TRAt Y F k)
+    (ham : F.am = false := by simp) : CU L a G ρ k m r := by
+  obtain ⟨fl, vo, va, am⟩ := F; cases ham; exact MRAt.catchUp₀ hA hE h hc hg ht
+
+/-- `MLAt.catchUp₀` over any flags whose atomic flag is off. -/
+theorem MLAt.catchUp {F : Progress.Flags} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {k n code p n'}
+    (h : MLAt X G ρ m₀ F.fl k n code p n') (hc : code = []) (hg : GR L a k) (ht : TRAt Y F k)
+    (ham : F.am = false := by simp) : CUL L a G ρ k m p := by
+  obtain ⟨fl, vo, va, am⟩ := F; cases ham; exact MLAt.catchUp₀ hA hE h hc hg ht
 
 end
 
