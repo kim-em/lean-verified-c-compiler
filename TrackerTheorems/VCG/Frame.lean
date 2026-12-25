@@ -47,10 +47,14 @@ namespace VerifiedCC.Logic.VCG
 open VerifiedCC.C VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
 /-- A slot's layout: an integer cell of `n` bytes, signed if `sg`,
-aligned to `al`, or a pointer cell (8 bytes, aligned to 8). -/
+aligned to `al`, a pointer cell (8 bytes, aligned to 8), or an object
+of `n` bytes aligned to `al` (`obj`: a structure or array local, or any
+local whose bytes the frame does not track), whose contents are cell
+facts on the memory, not the slot's value. -/
 inductive Lay where
   | int (n : Nat) (sg : Bool) (al : Nat)
   | ptr
+  | obj (n : Nat) (al : Nat)
   deriving DecidableEq, Repr
 
 /-- A slot's value: an integer, a pointer, or not known (indeterminate,
@@ -73,6 +77,7 @@ structure Slot where
 def LayOK (L : Linked) (A : Act) (ty : QualType) : Lay → Prop
   | .int n sg al => intTy ty = true ∧ accessOf L.target (L.enums A.unit) ty = some (.int n sg, al)
   | .ptr => ptrTy ty = true ∧ accessOf L.target (L.enums A.unit) ty = some (.ptr, 8)
+  | .obj _ _ => False
 
 /-- What the cell holds. -/
 def SVOK (M : Mem) (b : BlockId) : Lay → SV → Prop
@@ -80,6 +85,7 @@ def SVOK (M : Mem) (b : BlockId) : Lay → SV → Prop
   | .int n _ al, .undef => CellAt M b n al
   | .ptr, .ptr q => ptrCellAt M b 0 8 = some q ∧ SlotAt M b 0 8 8
   | .ptr, .undef => SlotAt M b 0 8 8
+  | .obj n al, .undef => CellAt M b n al
   | _, _ => False
 
 /-- **A slot holds in `M`.** -/
@@ -163,6 +169,10 @@ theorem SVOK.of_blocks {M M' : Mem} {b : BlockId} {l : Lay} {v : SV} (h : SVOK M
     | exact cellAt_eqB he h
     | exact slotAt_eqB he h
     | exact h.elim
+
+/-- An object slot's block is a cell of its size and alignment. -/
+theorem SVOK.objCell {M : Mem} {b : BlockId} {n al : Nat} {v : SV} (h : SVOK M b (.obj n al) v) : CellAt M b n al := by
+  cases v <;> simp only [SVOK] at h; exact h
 
 theorem SVOK.cellAt {M : Mem} {b : BlockId} {n : Nat} {sg : Bool} {al : Nat} {v : SV}
     (h : SVOK M b (.int n sg al) v) : CellAt M b n al := by
@@ -286,6 +296,7 @@ theorem Fr0B.reset (hF : Fr0B heap L m₀ sc A σ M) {x : String} {s : Slot} (hl
     cases hlay : s.lay with
     | int n sg al => rw [hlay] at hval; exact resetOf_cellAt hr hval.cellAt
     | ptr => rw [hlay] at hval; exact slotAt_resetOf hval.slotAt hr
+    | obj n al => rw [hlay] at hval; exact resetOf_cellAt hr hval.objCell
   rcases hr with rfl | ⟨blk, hb, -, -, rfl⟩
   · -- the bytes kept
     refine ⟨hF.ok, hF.chain, fun s' hs' => ?_, fun s' hs' => ?_, by rw [updL_map_b]; exact hF.nodup⟩
@@ -311,11 +322,13 @@ theorem Fr0B.reset (hF : Fr0B heap L m₀ sc A σ M) {x : String} {s : Slot} (hl
 def Lay.size : Lay → Nat
   | .int n _ _ => n
   | .ptr => 8
+  | .obj n _ => n
 
 /-- The alignment of a layout's object. -/
 def Lay.al : Lay → Nat
   | .int _ _ al => al
   | .ptr => 8
+  | .obj _ al => al
 
 /-- **The declarations of a block**, of layouts `ds`: each name a local
 of the activation, an automatic object (`LocalObj`) of its layout's size
@@ -424,6 +437,7 @@ theorem Fr0B.alloc (hF : Fr0B heap L m₀ sc A σ M) {xs : List String} {ds : Li
       rw [hv]; cases hsl : s.lay with
       | int n sg al => rw [hsl] at this; exact this
       | ptr => rw [hsl] at this; exact slotAt_of_cellAt this
+      | obj n al => rw [hsl] at this; exact this
   · intro s hs
     rcases List.mem_append.mp hs with hs | hs
     · obtain ⟨c, k, hck, h1, h2⟩ := hF.live s hs
