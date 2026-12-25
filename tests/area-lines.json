@@ -1288,7 +1288,7 @@
   ]
  },
  "tests/debug/run.sh": {
-  "digest": "a82831058cc8922a7b07442d387c28513bafa3964aae25838c5e1afbf4a2dc32",
+  "digest": "96bb7decf27ea6e1012f2eec1fee152ce8ac4e8be4b374f4bddd8f80b8680906",
   "none": [
    "# Debug information in the driver (M11 D1b3a; docs/design/HARDENING.md,",
    "# *D: debug information*; docs/DRIVER.md, *Line tables*): lean-cc -g.",
@@ -1347,7 +1347,9 @@
    "# tests/lean/DriverTests.lean, linerows_verdict).",
    "feshapes=(\"\" a.c  \"\" sub/a.c  \"\" /a.c  \".\" a.c  \".\" ./a.c  \".\" sub/../x.h  \"/w//\" a.c",
    "file \"does not hold its line rows: its file 1 is directory 0, name some \\\"Calls.c\\\", not directory 0, name some \\\"calls.c\\\"\"",
-   "k = b.index(b'calls.c\\0', d, start); b[k] = ord('C')"
+   "k = b.index(b'calls.c\\0', d, start); b[k] = ord('C')",
+   "# (calls.c's unit would then name main.c's line program): each is refused",
+   "# link would leave it as it is while moving those sections behind main.c's"
   ],
   "target:lean-cc": [
    "ctl \"a map to a directory ending in '/'\" -g \"-fdebug-prefix-map=$(pwd -P)=/rbmap/\" calls.c main.c",
@@ -1393,7 +1395,8 @@
    "\"$cc\" -g -gdwarf-4 -S calls.c -o c4.s 2> rb.err && \"$cc\" -g -gdwarf-4 -c calls.c -o c4.o 2>> rb.err \\\n&& \"$cc\" -g -gdwarf-4 -c main.c -o m4.o 2>> rb.err && \"$cc\" -g0 -S calls.c -o c0.s 2>> rb.err \\\n&& \"$cc\" -g0 -c calls.c -o c0.o 2>> rb.err \\\n&& as --gdwarf-4 c4.s -o c4as.o 2>> rb.err && as --gdwarf-3 c4.s -o c4v3.o 2>> rb.err && as c4.s -o c4n.o 2>> rb.err \\\n&& as --gdwarf-5 c0.s -o c0v5.o 2>> rb.err && strip --strip-debug c4.o -o c4s.o 2>> rb.err \\\n&& objcopy --compress-debug-sections=zlib c4.o c4z.o 2>> rb.err \\\n&& objcopy --add-section .debug_line=/dev/null c0.o c0l.o 2>> rb.err \\\n&& ld -r c4.o m4.o -o r4.o 2>> rb.err && ld -r c4v3.o m4.o -o r3.o 2>> rb.err \\\n&& ld -r -S c4.o m4.o -o rS.o 2>> rb.err && ld -r --unique=.debug_info c4.o m4.o -o rU.o 2>> rb.err \\\n&& ld -r --unique=.text c4.o m4.o -o rUt.o 2>> rb.err \\\n&& rm -f lg.a l3.a && ar rcs lg.a c4.o 2>> rb.err && ar rcs l3.a c4v3.o 2>> rb.err \\\n|| { echo \"SETUP $(head -2 rb.err)\"; exit 1; }",
    "ctl \"an absolute source path, DWARF 4\" -g -gdwarf-4 \"$(pwd -P)/calls.c\" main.c",
    "ctl \"an absolute source path, DWARF 5\" -g \"$(pwd -P)/calls.c\" main.c",
-   "if \"$cc\" -g -gdwarf-$v -O$o -S calls.c -o lo-c.s 2> rb.err && \"$cc\" -g -gdwarf-$v -O$o -S main.c -o lo-m.s 2>> rb.err \\\n&& \"$cc\" -g -gdwarf-$v -O$o -c calls.c -o lo-c.o 2>> rb.err && \"$cc\" -g -gdwarf-$v -O$o -c main.c -o lo-m.o 2>> rb.err \\\n&& \"$cc\" -fvcc-require-image-check lo-c.o lo-m.o -o rb-lo 2>> rb.err && ./rb-lo \\\n&& \"$cc\" --check-image=rb-lo 2>> rb.err \\\n&& ! grep -q \"no .debug_info or .debug_line section\" rb.err \\\n&& nc=$(rowcount lo-c.o) && nm=$(rowcount lo-m.o); then"
+   "if \"$cc\" -g -gdwarf-$v -O$o -S calls.c -o lo-c.s 2> rb.err && \"$cc\" -g -gdwarf-$v -O$o -S main.c -o lo-m.s 2>> rb.err \\\n&& \"$cc\" -g -gdwarf-$v -O$o -c calls.c -o lo-c.o 2>> rb.err && \"$cc\" -g -gdwarf-$v -O$o -c main.c -o lo-m.o 2>> rb.err \\\n&& \"$cc\" -fvcc-require-image-check lo-c.o lo-m.o -o rb-lo 2>> rb.err && ./rb-lo \\\n&& \"$cc\" --check-image=rb-lo 2>> rb.err \\\n&& ! grep -q \"no .debug_info or .debug_line section\" rb.err \\\n&& nc=$(rowcount lo-c.o) && nm=$(rowcount lo-m.o); then",
+   "rbref \"an unrelocated offset into $t in an object's root entry, linked after main.c's\" rb.err \\\n\"an unrelocated offset into $t in a relocatable object's .debug_info\" \"$cc\" -fvcc-require-image-check m4.o \"c4nr$t.o\" -o rb-app"
   ],
   "target:vcc-line-rows": [
    "if [ -s rootA/S5.s ] && [ -s rootA/S4.s ] && [ \"$f0\" = $'\\t.file 0 \"/vcc-mapped\" \"sub/calls.c\"' ] \\\n&& [ \"$(grep -c $'^\\t\\.file 0 ' rootA/S5.s)\" = 1 ] && [ \"$(grep -c $'^\\t\\.file 0 ' rootA/S4.s)\" = 0 ] \\\n&& (cd rootA && \"$rows\" --replay-file0 S5.s > r5.out 2> \"$out/mp.err\") && [ \"$(cat rootA/r5.out; echo x)\" = \"$f0\"$'\\n'x ] \\\n&& (cd rootA && \"$rows\" --replay-file0 S4.s > r4.out 2>> \"$out/mp.err\") && [ -e rootA/r4.out ] && [ ! -s rootA/r4.out ]; then",
@@ -2450,7 +2453,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "b133c4d4d8c72184c41eb8337d61e99969fe867c93c40f3cdf91b1cbadaa111b",
+  "digest": "4730400a01a866d49ebdec99c7d2d9bdab44fe423f39f44b7b756963d8c5a3ef",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
