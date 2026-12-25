@@ -746,7 +746,8 @@ structure or union lvalue whose type is volatile or not (`xvol`): the
 field's layout, the structure's size (`C.BFAt`'s `memberOf` and
 `compSize`) and the IR integer type of `bty`, which holds every value
 of the field (a positive width at most the type's, signed as the type
-is: `Sty.IntFits`, `Instr.bfload`'s premise). Not of a volatile field
+is: `Sty.IntFits`, `Instr.bfload`'s premise), its bytes within the
+structure's (`IR.BFOk`, as `Typed.bfMemberOk` asks). Not of a volatile field
 or object: the C rules (`Red.bfLoad`, `bfAssign`, `bfCompound`,
 `bfIncDec`) ask a non-volatile field, and a volatile one has none. -/
 def bfAcc (T : Target) (es : Array EnumInfo) (cs : Array Ast.Composite) (c i : Nat) (bty : QualType)
@@ -755,7 +756,10 @@ def bfAcc (T : Target) (es : Array EnumInfo) (cs : Array Ast.Composite) (c i : N
   match C.memberOf cs c i, C.compSize cs c, styOf? es T bty.ty floats with
   | some mb, some sz, some (.int w s) =>
     match mb.bitField with
-    | some bf => if 0 < bf.width ∧ bf.width ≤ w.n ∧ bf.signed = s then some (bf, sz, w, s) else none
+    | some bf =>
+      if 0 < bf.width ∧ bf.width ≤ w.n ∧ bf.signed = s ∧ C.bfCoverOff bf + C.bfCoverLen bf ≤ sz then
+        some (bf, sz, w, s)
+      else none
     | none => none
   | _, _, _ => none
 
