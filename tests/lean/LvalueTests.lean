@@ -397,7 +397,8 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
-  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  have hv : fromVoidPtr (.pointer tUChar) = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hv, hblk]
   simp (config := { decide := true }) [h4, hal, BlkAligned, hna]
 
 /-- Adding `const` keeps even a misaligned pointer, of any block: the
@@ -438,7 +439,8 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 2 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
-  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  have hv : fromVoidPtr (.pointer tUChar) = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hv, hblk]
   simp (config := { decide := true }) [h4]
 
 /-- A dead block of 16 bytes holds no `struct s`, though it is big
@@ -462,7 +464,8 @@ example {a : Act} {m : Mem} {b : BlockId} {blk : Block} (hu : a.unit = 0) (hblk 
     castPtr ⟨L, a⟩ m tPUChar.ty tPUInt.ty (.blk b 0 .whole) = none := by
   have h4 : ptrAlign L.target (L.prog a.unit) tUInt = 4 := by rw [hu]; rfl
   have hq : addsQuals (.pointer tUChar) tUInt = false := rfl
-  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hblk]
+  have hv : fromVoidPtr (.pointer tUChar) = false := rfl
+  simp only [castPtr, tPUChar, tPUInt, QualType.ty, hq, hv, hblk]
   simp [hd]
 
 end VerifiedCC.LvalueTests
