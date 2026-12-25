@@ -434,7 +434,7 @@ theorem initStep_of_vol (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {lo
     (hA : Slice.autoVolTy ty = true) (hnv : C.hasVolatile ty = true)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep X.P.enums loc st true).rejections.isEmpty = true)
     (hm : (Slice.compInitStep X.P.composites X.P.enums X.P.functions loc' ty st true).rejections.isEmpty = true)
-    (hva : (stepVa X.P.composites st).rejections.isEmpty = true)
+    (hva : (stepVa X.P.composites X.P.enums st).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true false true = true := by
   have hvo : Slice.volObjTy ty = true := by simp only [Slice.autoVolTy, Bool.and_eq_true] at hA; exact hA.1.1
   have hleaf : (Slice.leafQuals ty).volatile = true := by simp only [Slice.autoVolTy, Bool.and_eq_true] at hA; exact hA.2
