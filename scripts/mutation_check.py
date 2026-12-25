@@ -25061,7 +25061,7 @@ MUTATIONS += [
                  "{ blk with kind := blk.viewKind, ty := .unknown, eff := fun _ => none } }")],
          test=(C_TESTS_CALLOUT, "envView_after_return")),
     dict(id="q5-envplace-erase",
-         what="Step.envPlaceUB, EnvPlaceStep: no completing execution judged on the marked memory, so a write of a returned call out's buffer makes the fallback eligible",
+         what="Step.envPlaceUB: no completing execution judged on the marked memory, so a write of a returned call out's buffer makes the fallback eligible",
          file=C_STEP,
          hunks=[("(¬ ∃ m₁, m.eraseEnvMarks.EnvOps (E.area log) ops m₁) →",
                  "(¬ ∃ m₁, m.EnvOps (E.area log) ops m₁) →")],
