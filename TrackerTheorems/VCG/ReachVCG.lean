@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG.Tactic
 import TrackerTheorems.VCG.ReachCond
+import TrackerTheorems.VCG.ReachRules
 
 /-!
 # The Reach rules over the symbolic frame, and their tags
@@ -78,14 +79,67 @@ theorem reach_vcg_loop {α : Type} {s : Stmt} (Inv : α → Act → Mem → Prop
   induction hn : μ a using Nat.strongRecOn generalizing a A M with
   | ind n ih =>
     exact h a A M hInv hI fun a' A' M' hInv' hlt hI' => ih (μ a') (hn ▸ hlt) a' A' M' hInv' hI' rfl
+
+/-- **`x = e;`** for an integer slot `x` (`vcg_assign`). -/
+theorem reach_vcg_assign (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String}
+    {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType}
+    {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {rhs : Ast.Expr} {v : Int} (hv : pureVal ⟨L, A⟩ M rhs = some v)
+    {v' : Int} (hw : wrapInt sg n v = v') {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log))
+    (h : ∀ M', Fr L m₀ A (upd S x (.int v')) M' → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q
+      (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log) :=
+  reach_assignStmt hIK (hF.asg hl hlay hlo hv) (hF.notK hK hl) hI (h _ (hw ▸ hF.store hl hlay v))
+
+/-- **`T x;`** for a slot `x` (`vcg_initNone`). -/
+theorem reach_vcg_initNone (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String}
+    {s : Slot} (hl : look S x = some s) {lv : LocalVar} {n : Nat} (hlv : A.localVar x = some lv)
+    (hc : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps A.unit) (L.enums A.unit) lv.type.ty = some n)
+    (hI : I (.stmt (.init x #[]) k A stk M, log))
+    (h : ∀ M', Fr L m₀ A (upd S x .undef) M' → I (.stmt .null k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.init x #[]) k A stk M, log) := by
+  have hnk := hF.notK hK hl
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  exact reach_initNone hIK (hF.base.slots s (by simpa [flat] using hs)).loc hlv hc hn hnk hI
+    fun M' hr => h _ (hF.reset hl hr)
+
+/-- **A block with objects**, of layouts `ds`: a scope opened (`vcg_block`). -/
+theorem reach_vcg_block (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {xs : Array String}
+    {body : Array Stmt} {ds : List Lay} (hd : DeclsOK L A xs.toList ds) (hnd : xs.toList.Nodup)
+    (hnew : ∀ s ∈ flat S, s.x ∉ xs.toList) (hI : I (.stmt (.block xs body) k A stk M, log))
+    (h : ∀ M', Fr L m₀ (bindFrom A xs.toList M.next) (⟨M.next, xs.toList.length, newSlots xs.toList ds M.next⟩ :: S) M' →
+      I (.stmt .null (.seq body.toList (.endBlock (List.range' M.next xs.toList.length) k))
+        (bindFrom A xs.toList M.next) stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt .null (.seq body.toList (.endBlock (List.range' M.next xs.toList.length) k))
+        (bindFrom A xs.toList M.next) stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt (.block xs body) k A stk M, log) := by
+  obtain ⟨M', hal, hF'⟩ := hF.alloc hd hnd hnew
+  have hle := hF.base.chain.next_le
+  exact reach_block hIK hal hF.base.ok.fresh (fun b hb => Nat.lt_of_lt_of_le (hK b hb) hle) hI (h M' hF')
+
+/-- **The end of a block**: its scope closed (`vcg_end`). -/
+theorem reach_vcg_end (hIK : IKeep I K) {c n : Nat} {τ : List Slot} (hF : Fr L m₀ A (⟨c, n, τ⟩ :: S) M)
+    (hI : I (.stmt .null (.endBlock (List.range' c n) k) A stk M, log))
+    (h : ∀ M', Fr L m₀ A S M' → I (.stmt .null k A stk M', log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt .null (.endBlock (List.range' c n) k) A stk M, log) :=
+  reach_nullEnd hIK hI (h _ hF.pop)
+
+/-- **The end of a block with no objects** (`vcg_endNil`). -/
+theorem reach_vcg_endNil (hIK : IKeep I K) (hI : I (.stmt .null (.endBlock [] k) A stk M, log))
+    (h : I (.stmt .null k A stk M, log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M, log)) :
+    Reach (openLTS L E) I W Q (.stmt .null (.endBlock [] k) A stk M, log) :=
+  reach_nullEnd hIK hI (by simpa [Mem.freeAll] using h)
 end
 
 attribute [c_cont] TrackerTheorems.Run.Reach
 
-attribute [c_enter_rule] reach_while reach_for
+attribute [c_enter_rule] reach_while reach_for reach_forNone
 
 attribute [c_loop_rule] reach_vcg_loop
 
-attribute [c_stmt] reach_vcg_init reach_label
+attribute [c_stmt] reach_nullSeq reach_nullSeqEnd reach_vcg_endNil reach_vcg_end reach_nullWhile reach_nullFor
+  reach_block_nil reach_vcg_block reach_vcg_initNone reach_vcg_init reach_vcg_assign reach_ite reach_ret reach_label
 
 end VerifiedCC.Logic.VCG
