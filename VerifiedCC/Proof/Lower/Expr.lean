@@ -512,9 +512,9 @@ theorem slice_void {es : Array EnumInfo} {q : QualType} (h : Slice.isVoidTy q = 
 /-- `Typed`'s arm for a one-operand builtin other than `va_start` and
 `va_end` (varargs-defs PR 1b): a byte swap or bit count
 (`Typed.bitBuiltinOk`). -/
-theorem node'_bit {X : Typed.Ctx} {ty : QualType} {b : Builtin} {e : Ast.Expr} {nm : String} {fe fl vla vo : Bool}
+theorem node'_bit {X : Typed.Ctx} {ty : QualType} {b : Builtin} {e : Ast.Expr} {nm : String} {fe fl vla vo am : Bool}
     (hb : b ≠ .vaStart ∧ b ≠ .vaEnd) :
-    Typed.node' X ty (.builtin b ⟨[e]⟩ nm fe) fl vla vo = (Typed.expr X e fl vla vo &&
+    Typed.node' X ty (.builtin b ⟨[e]⟩ nm fe) fl vla vo am = (Typed.expr X e fl vla vo am &&
       Typed.bitBuiltinOk b (Typed.tyOf X.P.enums e vo) (match vo with | false => Slice.QualType.slice? X.P.enums ty | true => Slice.QualType.sliceV? X.P.enums ty)) := by
   cases b <;> first | exact absurd rfl hb.1 | exact absurd rfl hb.2 | (simp only [Typed.node']; done) | rfl
 
