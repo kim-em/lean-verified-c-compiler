@@ -1159,6 +1159,7 @@ theorem envAgree_link {os : List Opts} {ms : List Mx.Unit} {objs : List Obj} {ba
       · exact h4 h'
       · exact h3 h'
   envSlot := rfl
+  flt := rfl
   noLoader := rfl
 
 /-! ## Trampolines -/

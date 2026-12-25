@@ -68,13 +68,14 @@ def aP : FlatProfile where
   excl := 16
   envSlot := 0
   retSlot := 0
+  flt := .x86_64
 
 /-- x86-64's profile with a 64-byte exclusion below the stack. -/
 def exP : FlatProfile := { FlatProfile.x86_64 with excl := 64 }
 
-theorem aP_wf : aP.WF := ⟨by decide, by decide⟩
+theorem aP_wf : aP.WF := ⟨by decide, by decide, IR.FltOps.x86_64_ok⟩
 
-theorem exP_wf : exP.WF := ⟨by decide, by decide⟩
+theorem exP_wf : exP.WF := ⟨by decide, by decide, IR.FltOps.x86_64_ok⟩
 
 /-- A 16-byte frame whose slot 0 is at offset 4: `[B - 4, B)`, directly
 against the frame base. -/

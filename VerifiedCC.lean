@@ -314,6 +314,7 @@ import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
 import VerifiedCC.Bridge.FlatTests
 import VerifiedCC.Bridge.ProfileTests
+import VerifiedCC.Bridge.FltProfileTests
 import VerifiedCC.Bridge.FrameVolTests
 import VerifiedCC.Bridge.InitTests
 import VerifiedCC.Bridge.Basic

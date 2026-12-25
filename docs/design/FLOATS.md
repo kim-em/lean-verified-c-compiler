@@ -1051,7 +1051,9 @@ flattens these the same way.
   `ToAbiRet.missingFlt`;
 - the flat semantics computes the x86 results (`farithBits`, through
   `X86Float.C.BinOp.eval`, and `fconvBits`), and the memory bridge
-  shows that the C view permits them (`Bridge.instr_sim`).
+  shows that the C view permits them (`Bridge.instr_sim`). Since
+  AARCH64.md's R7-i these are the x86-64 instance of the layout
+  profile's `IR.FltOps`, and the bridge asks only `FltOps.OK`.
 
 Landed since: `lower` of floating expressions (floats PR 3b; see the
 status of floats PR 3b-1 below; since #692's S3b the shipped `lower` is
@@ -1745,7 +1747,8 @@ a comparison the negation rule of section 4 applies: eliminating that
 **As built: selection (#692, S1).** `Mx` has `fbin`, `fneg`, `fcvt`,
 `itof`, `ftoi`, `fsetcc` and `ftest` on 64-bit virtual registers
 (`Mx.lean`). Their semantics (`Mx/Sem.lean`) are the IR's flat bit
-functions, so the C view's: `farithBits`, `fconvBits`, `C.fltNeg`,
+functions, so the C view's: `farithBits`, `fconvBits` (since
+AARCH64.md's R7-i, the layout profile's `FltOps`), `C.fltNeg`,
 `C.fltCmp`, `C.fltTruth`, `intToFltS` and `fltToIntS`. `fsetcc` takes
 the IR's `Cmp` directly; reducing it to `oeq`/`une`/`ogt`/`oge` with
 swapped operands is emission's (S2). A floating constant is an

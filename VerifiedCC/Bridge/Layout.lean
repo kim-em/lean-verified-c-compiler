@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Sem
 import VerifiedCCSpec.C.Program
 import VerifiedCC.Bridge.FlatMem
@@ -128,6 +129,8 @@ structure FlatProfile where
   excl : Nat
   envSlot : Nat
   retSlot : Nat
+  /-- The floating arithmetic and conversions (R7). -/
+  flt : IR.FltOps
 
 /-- x86-64's profile. -/
 def FlatProfile.x86_64 : FlatProfile where
@@ -136,6 +139,7 @@ def FlatProfile.x86_64 : FlatProfile where
   excl := 16
   envSlot := 8
   retSlot := 8
+  flt := .x86_64
 
 /-- What the bridge's proofs need of a profile: the layout's bound is
 below `2 ^ 64` (so are the addresses below it), and the exclusion below
@@ -144,14 +148,17 @@ starts at 16 or above, `FlatLayout.WF.stackLo16`). -/
 structure FlatProfile.WF (P : FlatProfile) : Prop where
   addrBound : P.addrBound < 2 ^ 64
   excl : 0 < P.excl
+  /-- Its floating results are ones the C view permits. -/
+  flt : P.flt.OK
 
-theorem FlatProfile.x86_64_wf : FlatProfile.x86_64.WF := ⟨by decide, by decide⟩
+theorem FlatProfile.x86_64_wf : FlatProfile.x86_64.WF := ⟨by decide, by decide, IR.FltOps.x86_64_ok⟩
 
 @[simp] theorem FlatProfile.x86_64_privBound : FlatProfile.x86_64.privBound = 2 ^ 47 := rfl
 @[simp] theorem FlatProfile.x86_64_addrBound : FlatProfile.x86_64.addrBound = C.Mem.addrBound := rfl
 @[simp] theorem FlatProfile.x86_64_excl : FlatProfile.x86_64.excl = 16 := rfl
 @[simp] theorem FlatProfile.x86_64_envSlot : FlatProfile.x86_64.envSlot = 8 := rfl
 @[simp] theorem FlatProfile.x86_64_retSlot : FlatProfile.x86_64.retSlot = 8 := rfl
+@[simp] theorem FlatProfile.x86_64_flt : FlatProfile.x86_64.flt = .x86_64 := rfl
 
 /-- The layout of a linked program in flat memory. -/
 structure FlatLayout where

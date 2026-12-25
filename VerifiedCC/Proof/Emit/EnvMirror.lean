@@ -69,6 +69,10 @@ structure EnvAgree (E : ECtx) : Prop where
   /-- The layout's room for a call in is x86-64's return address
   (`Bridge.FlatProfile.envSlot`): the environment's `call` pushes 8 bytes. -/
   envSlot : E.FL.prof.envSlot = 8
+  /-- The layout's floating operations are x86-64's (`IR.FltOps.x86_64`:
+  `addss`, `cvtss2sd`, …, the instructions emission writes for `Mx`'s
+  `fbin` and `fcvt`). -/
+  flt : E.FL.prof.flt = .x86_64
   /-- The image lists no loader data objects (`Open.Image.loaderObjs`,
   ledger 195 T a), so the target's environment performs neither loader
   operation (`Open.Ops.loaderWrite`, `Open.Ops.handoff`); its ordinary

@@ -697,10 +697,10 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
   | @Instr.farith f x op p q => do
       let v ← a.eval FL p
       let w ← a.eval FL q
-      pure (a.temps.set x (farithBits op f v w), m)
+      pure (a.temps.set x (FL.prof.flt.arith op f v w), m)
   | @Instr.fconv f f' x p => do
       let v ← a.eval FL p
-      pure (a.temps.set x (fconvBits f f' v), m)
+      pure (a.temps.set x (FL.prof.flt.conv f f' v), m)
   | .vload .. | .vstore .. => none
   /- Milestone 9's dynamic pointer arithmetic (docs/design/VLA.md
   section 4.4). Addition: the index at its own signedness, negated for
