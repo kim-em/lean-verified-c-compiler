@@ -101,7 +101,7 @@ example {ps us} [Profiles ps] (hS : Setting ps us) {E log i S K a' stk' m' s k a
   stmtAt_reach hS hms hinv hlr h
 
 example :
-    ∃ F : ExprFactsAt true, ∀ ps us, F.EM ps us = exprMatchAt true us :=
+    ∃ F : ExprFactsAt true false, ∀ ps us, F.EM ps us = exprMatchAt true us :=
   ⟨exprFactsAt true, fun _ _ => rfl⟩
 
 /-- **The steps of every matched state at `true`**: from the setting,
@@ -222,7 +222,7 @@ example {es : Array EnumInfo} : initTy es true dblQ = true ∧ ∀ c, dblQ.ty �
 
 /-- An initialiser's step at `true` takes the `styOf?` at `true` of the
 subobject: a `double` subobject's lowered store is one it covers. -/
-example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} (F : ExprFactsAt true)
+example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} (F : ExprFactsAt true false)
     (hS : SettingAt ⟨true, vo, false, false⟩ ps us) (hcall : CallHAt ⟨true, vo, false, false⟩ (F.EM ps us) ps us E) {n : Nat}
     (IH : StmtIHAt ⟨true, vo, false, false⟩ (F.EM ps us) ps us E n)
     {log i S K a' stk' m' b ty path ex rest k a stk m l t' P X s n₀ off al code v n₁ co addr n₂ sts n₃ L B}
@@ -239,7 +239,7 @@ example {vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C
     (hinv : InvAt ⟨true, vo, false, false⟩ ps (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m))
     (hlr : LcRes (.stmt S K a' stk' m')) (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt true (F.EM ps us) ps us E i (.stmt .null (.initRest b ty (.store path ex :: rest) k) a stk m, log) l t' :=
-  initStore_init F hS hcall IH hA hX hV hb hsub (by rw [hT]; rfl) hal hl ho his hk hc hm hi hstk hd hlt hinv hlr h
+  initStore_init F hS hcall IH hA hX hV hb hsub (by rw [hT]; rfl) hal hl ho his hk hc hm hi hstk hd hlt hinv hlr h rfl
 
 /-! ### A ready call at `true` -/
 

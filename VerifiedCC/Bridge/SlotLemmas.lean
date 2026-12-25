@@ -306,6 +306,16 @@ theorem StackMapped.instr {FL : FlatLayout} {a : FAct} {R W : Nat → Bool} {f f
       Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨_, -, _, -, f₁, hc, f₂, hz, -, rfl⟩ := h
     exact zeroBytes_isSome hz (copyBytes_isSome hc hx)
+  case bfload =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, -, _, -, -, rfl⟩ := h
+    exact hx
+  case bfstore =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, -, _, -, f₁, hst, -, rfl⟩ := h
+    exact storeBytes_isSome hst hx
   all_goals
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq, Prod.mk.injEq] at h
@@ -557,6 +567,8 @@ theorem ActRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} {a : Cfg.Ac
     obtain ⟨blk', hb', hr⟩ := hd b blk hb
     exact ⟨blk', hb', fun hal => hl (hr hal)⟩
   va vf hvf := VaAt.preserve (h.va vf hvf) he hs
+  slotTy b hl s d blk hs' hd hb := h.slotTy b hl s d blk hs' hd (by rw [← hs b hl]; exact hb)
+  vaTy vf hvf b hl hr blk hb := h.vaTy vf hvf b hl hr blk (by rw [← hs b hl]; exact hb)
 
 theorem StackRel.preserve {FL : FlatLayout} {ta ta' : TA} {m m' : Mem} (he : MemExt ta ta' m m')
     (hd : NoRevive m m') :
@@ -623,6 +635,10 @@ theorem VolAt.alive {ta : TA} {m m' : Mem} {V : Nat → Bool} (h : VolAt ta m V)
 
 theorem VolCover.alive {ta : TA} {m m' : Mem} {V : Nat → Bool} (h : VolCover ta m V) (hs : AliveSame m m') :
     VolCover ta m' V :=
+  fun b blk y j k hb hal => h b blk y j k (hs b blk hb hal) hal
+
+theorem VolCoverStk.alive {FL : FlatLayout} {ta : TA} {m m' : Mem} (h : VolCoverStk FL ta m) (hs : AliveSame m m') :
+    VolCoverStk FL ta m' :=
   fun b blk y j k hb hal => h b blk y j k (hs b blk hb hal) hal
 
 end VerifiedCC.Bridge
@@ -743,18 +759,6 @@ theorem funcsOf_ok {gs : List Cfg.Unit} (hok : ProgOk gs) {u : Nat} {fn : Func} 
   simp only [Prod.mk.injEq] at e
   obtain ⟨-, rfl⟩ := e
   exact hok.ok g (List.fst_mem_of_mem_zipIdx hg) _ hfn'
-
-/-- A declared slot of a function of the units has no volatile bit
-(`ProgOk.slotNoVol`). -/
-theorem slotNoVol_of_mem {gs : List Cfg.Unit} (hok : ProgOk gs) {u : Nat} {fn : Func} (hf : (u, fn) ∈ funcsOf gs)
-    {s : SlotId} {d : SlotDecl} (hd : fn.slotDecl s = some d) : NoVolTy (fn.tables.declTy u d.type) :=
-  hok.slotNoVol u fn hf d (List.mem_of_find?_eq_some hd)
-
-/-- So for the running code's function (`CodeAt`). -/
-theorem slotNoVol_of_code {gs : List Cfg.Unit} (hok : ProgOk gs) {u : Nat} {fn : Func} {body : List Inst}
-    {term : Term} (hc : CodeAt gs u fn body term) {s : SlotId} {d : SlotDecl} (hd : fn.slotDecl s = some d) :
-    NoVolTy (fn.tables.declTy u d.type) :=
-  slotNoVol_of_mem hok hc.1 hd
 
 /-- Every slot an instruction of the units' code names is declared. -/
 theorem CodeAt.slotDecl {gs : List Cfg.Unit} (hok : ProgOk gs) {u : Nat} {fn : Func} {i : Inst}

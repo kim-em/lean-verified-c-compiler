@@ -137,9 +137,12 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .astore p v al o => .astore (renE u p) (renE u v) al o
   | .armw op x p v al o k => .armw op (renT d x) (renE u p) (renE u v) al o k
   | .afence o => .afence o
+  | .asfence o => .asfence o
   | .vaStart p => .vaStart (renE u p)
   | .vaEnd p => .vaEnd (renE u p)
   | .vaArg x p fn => .vaArg (renT d x) (renE u p) fn
+  | .bfload x p bf sz => .bfload (renT d x) (renE u p) bf sz
+  | .bfstore p v bf sz ini => .bfstore (renE u p) (renE u v) bf sz ini
 
 /-! ### Versions and environments -/
 

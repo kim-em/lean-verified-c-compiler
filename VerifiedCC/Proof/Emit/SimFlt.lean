@@ -46,9 +46,10 @@ theorem simAt_flt {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Open
   have hW := fun {v} (hv : v ∈ a.fn.vregs) => homeWritable_of_body hP hbody hin hv
   have hV := fun {v} (hv : v ∈ a.fn.vregs) => homeVal_of_body hbody hv
   have hA := fun v (hv : v ∈ i.vregs) => homeAv_of_body hP hbody hin (hvs v hv)
+  have hna : Mx.atomHit E.FL a stk i = false := by cases i <;> first | exact absurd hi id | rfl
   have wrong : Mx.exec E.P E.FL (Mx.accReserved E.FL a stk) a m i = .wrong →
       SimAt E (.run s ctl h) (.run a (i :: is) term stk m) := fun he =>
-    .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong (exec_ord_wrong he)) (Star.refl _), Or.inl trivial⟩
+    .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hna (exec_ord_wrong he)) (Star.refl _), Or.inl trivial⟩
   cases i with
   | fbin f op dst x y =>
     exact simAt_write hP hhp hdf hmem hb hdrop hterm hbody hin henv hall hne (dst := dst)

@@ -246,8 +246,10 @@ def instrOps : Instr → List AExpr
   | .ptrDiffDyn _ p q st => [⟨_, p⟩, ⟨_, q⟩, ⟨_, st⟩]
   | .aload _ p _ _ _ => [⟨_, p⟩]
   | .astore p v _ _ | .armw _ _ p v _ _ _ => [⟨_, p⟩, ⟨_, v⟩]
-  | .afence _ => []
+  | .afence _ | .asfence _ => []
   | .vaStart p | .vaEnd p | .vaArg _ p _ => [⟨_, p⟩]
+  | .bfload _ p _ _ => [⟨_, p⟩]
+  | .bfstore p v _ _ _ => [⟨_, p⟩, ⟨_, v⟩]
 
 /-- **The genuine failures** (module docstring): a running state with a
 genuine failure (`ExprUB`), in the activation's context, in some operand

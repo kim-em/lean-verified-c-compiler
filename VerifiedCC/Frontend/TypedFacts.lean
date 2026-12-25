@@ -86,7 +86,7 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
       simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hn
       exact hn.1.1
     · simp at h
-  rw [key _ (Typed.sigTyOk_slice (hs q hq).1)] at hv
+  rw [key _ (Typed.sigTyOk_slice (hs q hq))] at hv
   cases hv
 /-! ### At either flag (`TypedAt`) -/
 
@@ -166,7 +166,7 @@ theorem Typed.func_noVolParamAt {fl am : Bool} {T : Target} {d : FunctionDecl} {
           exact hn.1.1
         · simp at h
       · exact flt_notVolatile h
-    rw [key _ (Typed.sigTyOk_or_slice (hs q hq).1)] at hv
+    rw [key _ (Typed.sigTyOk_or_slice (hs q hq))] at hv
     cases hv
 end
 

@@ -1306,7 +1306,7 @@ def runWith (registry : List (String × CompiledUnit)) (injected : List (Compile
           units := units.push (CUnit.unitOfObj d.path ob); replays := replays.push (.record r ob)
           srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push ((CUnit.replayDriverOptions d).cProfile, d.path)
           recs := recs.push (discardedLine path d, n)
-          dbg := dbg.push (some (DebugRead.expectOf d ob.asm.files, n))
+          dbg := dbg.push (some (DebugRead.expectOf d ob.toObject, n))
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
       -- Every AST record given is the record of a unit of the image.
       if let some s := (sidecars.toList.zip usedSidecars.toList).find? (!·.2) |>.map (·.1) then

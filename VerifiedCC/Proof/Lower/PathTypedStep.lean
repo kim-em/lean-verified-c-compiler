@@ -375,9 +375,9 @@ theorem kpt_addBase {u : Nat} {B : FunctionBody} {b : C.BlockId} {k : C.Cont} (h
 
 /-- A call suspends its caller with a hole at the call's position, and
 enters a body that has `StmtPT` (`BodiesPT`). -/
-theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c k a stk m l s)
+theorem pt_call {am : Bool} {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c k a stk m l s)
     (hB : BodiesPT L)
-    (hi : Progress.SInvAt ⟨fl, vo, false, false⟩ L (.expr e c k a stk m)) (he : RPT L a.unit a.body e) (hc : CPT L a.unit a.body c) (hk : KPT L a.unit a.body k)
+    (hi : Progress.SInvAt ⟨fl, vo, false, am⟩ L (.expr e c k a stk m)) (he : RPT L a.unit a.body e) (hc : CPT L a.unit a.body c) (hk : KPT L a.unit a.body k)
     (hf : ∀ f ∈ stk, FramePT L f) : StatePT L s := by
   cases h with
   | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hbp =>
@@ -427,8 +427,8 @@ theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallSt
 /-! ### Every step -/
 
 /-- **`StatePT` along every C step.** -/
-theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (hB : BodiesPT L)
-    (hi : Progress.SInvAt ⟨fl, vo, false, false⟩ L s) (hs : StatePT L s) : StatePT L s' := by
+theorem statePT_step {am : Bool} {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (hB : BodiesPT L)
+    (hi : Progress.SInvAt ⟨fl, vo, false, am⟩ L s) (hs : StatePT L s) : StatePT L s' := by
   cases h
   -- Statements.
   case nullSeq => exact ⟨hs.2.1.1 _ (List.mem_cons_self ..), ⟨fun s hs' => hs.2.1.1 s (List.mem_cons_of_mem _ hs'),

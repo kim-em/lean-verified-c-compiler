@@ -70,8 +70,8 @@ theorem oneEntry_of_nodup {N : List String} {P : Ast.Program} (h : (P.globals.to
 
 /-- A unit that lowers has distinct symbols among its globals
 (`Names.check`'s `allSyms`). -/
-theorem globals_nodup_of_lowerKAt {fl vo : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
-    (h : lowerKAt ⟨fl, vo, false, false⟩ k P = .ok U) : (P.globals.toList.map (·.symbol)).Nodup := by
+theorem globals_nodup_of_lowerKAt {am : Bool} {fl vo : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
+    (h : lowerKAt ⟨fl, vo, false, am⟩ k P = .ok U) : (P.globals.toList.map (·.symbol)).Nodup := by
   have hs := (lowerAt_ok h).1
   unfold sourceRejectionsAt at hs
   rw [Array.isEmpty_iff, Array.append_eq_empty_iff] at hs
@@ -86,9 +86,9 @@ theorem globals_nodup_of_lowerKAt {fl vo : Bool} {k : List String} {P : Ast.Prog
 /-- **Lowering a rewritten unit**, retaining its rewritten entries besides,
 is rewriting the lowered unit: the rewritten unit passes the intake
 (`sourceCheckAt_rewriteProg`) and lowers so (`unit_rewriteCommons`). -/
-theorem lowerKAt_rewriteProg (N : List String) {fl vo : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
-    (h : lowerKAt ⟨fl, vo, false, false⟩ k P = .ok U) :
-    lowerKAt ⟨fl, vo, false, false⟩ (k ++ C.commonsOf N P) (rewriteProg N P) = .ok (U.rewriteCommons N) := by
+theorem lowerKAt_rewriteProg {am : Bool} (N : List String) {fl vo : Bool} {k : List String} {P : Ast.Program} {U : Lc.Unit}
+    (h : lowerKAt ⟨fl, vo, false, am⟩ k P = .ok U) :
+    lowerKAt ⟨fl, vo, false, am⟩ (k ++ C.commonsOf N P) (rewriteProg N P) = .ok (U.rewriteCommons N) := by
   have hone := oneEntry_of_nodup (N := N) (globals_nodup_of_lowerKAt h)
   have hU := (lowerAt_ok h).2.2
   unfold lowerKAt at h ⊢
@@ -98,10 +98,10 @@ theorem lowerKAt_rewriteProg (N : List String) {fl vo : Bool} {k : List String} 
     exact unit_rewriteCommons hU hone
   · cases h
 
-theorem LowersFrom.rewrite (N : List String) {fl vo : Bool} {R R' : Nat → List String} :
-    ∀ {n : Nat} {ps : List Ast.Program} {us : List Lc.Unit}, LowersFrom ⟨fl, vo, false, false⟩ R n ps us →
+theorem LowersFrom.rewrite {am : Bool} (N : List String) {fl vo : Bool} {R R' : Nat → List String} :
+    ∀ {n : Nat} {ps : List Ast.Program} {us : List Lc.Unit}, LowersFrom ⟨fl, vo, false, am⟩ R n ps us →
       (∀ i (P : Ast.Program), ps[i]? = some P → R' (n + i) = R (n + i) ++ C.commonsOf N P) →
-      LowersFrom ⟨fl, vo, false, false⟩ R' n (ps.map (rewriteProg N)) (us.map (Lc.Unit.rewriteCommons N))
+      LowersFrom ⟨fl, vo, false, am⟩ R' n (ps.map (rewriteProg N)) (us.map (Lc.Unit.rewriteCommons N))
   | _, [], [], .nil, _ => .nil
   | n, p :: ps, U :: us, .cons h hs, hR => by
     refine .cons ?_ (LowersFrom.rewrite N hs fun i P hP => ?_)

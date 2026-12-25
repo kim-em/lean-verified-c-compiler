@@ -310,8 +310,8 @@ theorem initVol_step {i S K a' stk' m' a stk m P X l t'} {s₀ : C.State × List
 
 /-- **The step of a volatile initialiser between its address and its
 store** (`InitVolMAt`): `initVol_step` from the state itself. -/
-theorem initVolM_step {vo : Bool} (hS : SettingAt ⟨fl, vo, false, false⟩ ps us) {i S K a' stk' m' e c k a stk m P X l t'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e c k a stk m))
+theorem initVolM_step {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {i S K a' stk' m' e c k a stk m P X l t'}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K) (h : InitVolMAt fl us X e c k m m' (cfg S K).1 (cfg S K).2 a')
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.expr e c k a stk m, log) l t' := by
@@ -334,11 +334,11 @@ is undefined (`initUB`); otherwise, at offset `0` the target's step is
 the `vstore` (`initVol_step`), and at a nonzero offset it is the
 address's silent `ptrAdd`, after which C waits for the `vstore`
 (`InitVolMAt`). -/
-theorem done_init {vo : Bool} (hS : SettingAt ⟨fl, vo, false, false⟩ ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
+theorem done_init {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {i S K a' stk' m' e k a stk m P X n t v n' l t'}
     {b : C.BlockId} {off : Nat} {ty : QualType} {s : SlotId} {al : Nat} {co : List St} {addr : Expr .ptr}
     {n₁ : Nat} {ty₀ : QualType} {rest : List InitStep} {n₂ : Nat} {sts : List St} {n₃ : Nat} {k' : C.Cont}
     {L : List St} {B : Lc.Cont}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.expr e (.init b off ty) k a stk m))
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.init b off ty)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e (.init b off ty) k a stk m))
     (hnc : NotCall S) (hns : NoStutter S K)
     (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] (some ⟨t, v⟩) n')
     (hb : (a'.ctx us).slot s = some b) (hst : styOf? X.E.P.enums X.E.T ty.ty fl = some t) (hal : C.alignOf X.E.T X.E.P.enums ty.ty = some al)

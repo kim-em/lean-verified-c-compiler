@@ -204,8 +204,8 @@ theorem snapLens_fltQ (a : C.Act) (m : C.Mem) {q : QualType} (h : (Slice.QualTyp
 either flag: C's snapshot of their types is the identity. This is the
 current slice, which has no variably modified type (`slice?` refuses
 them); a slice with them would need the snapshot in `Sig.vaTys`. -/
-theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
-    Typed.argList X es qs fl false vo = true → ∀ x ∈ es, C.snapLens a m x.ty.ty = x.ty.ty
+theorem argList_snap {am : Bool} (a : C.Act) (m : C.Mem) {X : Typed.Ctx} {vo : Bool} : ∀ {fl : Bool} {es : List Ast.Expr} {qs : List QualType},
+    Typed.argList X es qs fl false vo am = true → ∀ x ∈ es, C.snapLens a m x.ty.ty = x.ty.ty
   | _, [], [], _, x, hx => by cases hx
   | false, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, beq_iff_eq] at h
@@ -370,6 +370,39 @@ theorem vaClass_incoming {es : Array EnumInfo} {q q' : QualType} {fl vo : Bool}
     obtain ⟨e, -, -⟩ := Progress.flt?_inv ((hf rfl).trans hk)
     rw [e, e']; rfl
 
+/-- **A named parameter's received type, as `C.vaFixed` places it, has
+the class of its declared type's lowered IR type** (`vaClass_incoming`):
+an enumerated one at its compatible integer type (`C.vaTy`), which is the
+type the lowering gives it (`styOf?_enum_inv`). -/
+theorem vaClass_vaTy_incoming {es : Array EnumInfo} {q q' : QualType} {fl vo : Bool} {t : Sty}
+    (he : q.ty.erase = q'.ty.erase)
+    (hf : fl = true → Slice.QualType.flt? q = Slice.QualType.flt? q')
+    (hp : (Slice.QualType.sliceAt? es vo q').isSome = true ∨ (fl = true ∧ (Slice.QualType.flt? q').isSome = true))
+    (hst : styOf? es Target.x86_64_linux q'.ty fl = some t) :
+    C.vaClass Target.x86_64_linux (C.vaTy es q.ty.nonAtomic) = some (vaClassOfSty t) := by
+  rcases hp with h | ⟨rfl, h⟩
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+    obtain ⟨t0, qs, w⟩ := q
+    obtain ⟨t', qs', w', rfl, ⟨k, -, rfl | ⟨e, rfl, -⟩, -⟩ | ⟨p', τ', rfl, -⟩⟩ := sliceAt_shape hτ
+    · change t0.erase = _ at he
+      cases t0 <;> simp [CType.erase, QualType.ty] at he
+      subst he
+      exact vaClass_of_styOf? hst (fun _ h => by cases h)
+    · change t0.erase = _ at he
+      cases t0 <;> simp [CType.erase, QualType.ty] at he
+      subst he
+      obtain ⟨info, -, -, hk', hst'⟩ := styOf?_enum_inv hst
+      simp only [QualType.ty, CType.nonAtomic, C.vaTy, Slice.enumSliceKind?_enumKind hk']
+      exact vaClass_of_styOf? hst' (fun _ h => by cases h)
+    · change t0.erase = _ at he
+      cases t0 <;> simp [CType.erase, QualType.ty] at he
+      cases fl <;> simp only [QualType.ty, styOf?] at hst <;> cases hst <;> rfl
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    obtain ⟨e', -, -⟩ := Progress.flt?_inv hk
+    obtain ⟨e, -, -⟩ := Progress.flt?_inv ((hf rfl).trans hk)
+    rw [e]; rw [e'] at hst
+    exact vaClass_of_styOf? hst (fun _ h => by cases h)
+
 /-- **`C.vaFixed` over types of the classes of IR types** is `IR.fvaFix`
 over these. -/
 theorem vaFixed_fvaFix : ∀ {cs : List CType} {ts : List Sty} {gp fp o : Nat} {x : Nat × Nat × Nat},
@@ -435,8 +468,8 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
 /-- **A variadic definition has a prototype**: a variadic definition
 `Typed.func` accepts has one (`Typed.func_variadicProto`), whatever call
 reaches it. -/
-theorem callTarget_va {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (htf : Typed.func T P d body fl false vo = true) (hv : d.type.variadic = true) : d.type.prototyped = true :=
+theorem callTarget_va {am : Bool} {fl vo : Bool} {T : Target} {P : Program} {d : FunctionDecl} {body : FunctionBody}
+    (htf : Typed.func T P d body fl false vo am = true) (hv : d.type.variadic = true) : d.type.prototyped = true :=
   Typed.func_variadicProto htf hv
 
 /-- **The signature of a call with no argument through a type without a
@@ -447,10 +480,10 @@ definition no parameter: the definition is entered at a type with no
 parameter (`typed_params_length`), whose result is compatible with the
 call's (`Common.funCompatIn_retOnly`), so both are their results alone
 (`Common.retOnly`), which lower alike. -/
-theorem call_sig_noArg {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+theorem call_sig_noArg {am : Bool} {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} (hP : L.enums u₁ = P.enums)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
-    (htf : Typed.func Target.x86_64_linux P d body fl false vo = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
+    (htf : Typed.func Target.x86_64_linux P d body fl false vo am = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
     (hsig : sigOf? (L.enums u₂) Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
     fn.sig = sig := by
@@ -482,10 +515,10 @@ theorem argsOK_nil_params {T : Target} {compat : CType → CType → Prop} {exc 
 records (`Sig.vaTys`, `vaTysOf`) are the ones C lays out: past the
 definition's parameters, as many as the call's prototype has, and kept by
 C's snapshot (`argList_snap`). -/
-theorem vaTys_eq {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
+theorem vaTys_eq {am : Bool} {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fty : FunType}
     {cargs : Array Expr} {L : C.Linked} {u₁ u₂ : Nat} {a : C.Act} {m : C.Mem}
     (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
-    (htf : Typed.func Target.x86_64_linux P d body fl false vo = true)
+    (htf : Typed.func Target.x86_64_linux P d body fl false vo am = true)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hsnap : ∀ x ∈ cargs.toList, C.snapLens a m x.ty.ty = x.ty.ty) :
     vaTysOf fty cargs = (cargs.toList.map (C.snapLens a m ·.ty.ty)).drop body.params.size := by
@@ -499,10 +532,11 @@ theorem vaTys_eq {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Functio
 its named parameters (`Lower.vaOf`, `C.vaFixed`). -/
 theorem func_va_some {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {x : Nat × Nat × Nat} (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hdv : d.type.variadic = true)
-    (hx : C.vaFixed Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some x) :
+    (hx : C.vaFixed Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (C.vaTy P.enums ·.incoming.ty.nonAtomic)) =
+      some x) :
     fn.va = some x := by
   have h := func_va hf
-  simp only [vaOf, hdv, ↓reduceIte, hx] at h
+  simp only [vaOf, hdv, ↓reduceIte, LeanCFrontend.Ast.Program.view_enums, hx] at h
   injection h with h; exact h.symm
 
 
