@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.MatchExpr
 import VerifiedCC.Proof.Lower.CodeStmt
+import VerifiedCC.Proof.Lower.CallFree
 
 /-!
 # The match of a call returned in memory at statement position
@@ -16,7 +17,9 @@ lowering (`src`); while its callee and arguments evaluate, their matches
 (`MCalleeAt`, `MArgsAt`, as for a scalar call, `MRAt.callVal`) and the
 `callMem` last (`op`); once the call has returned, its value, with no
 code left (`done`). The full expression's use, `endFull` and the
-statement continuation, is the match's (`MSAt.memExpr`).
+statement continuation, is the match's (`MSAt.memExpr`). The code has
+no `Instr.call` (`CallFree`, from `memCall_cf` at the start): a state
+of the match is at no ordinary call of the target (`MemMRAt.not_call`).
 
 The expression match of the other full expressions (`MRAt`) has no node
 for this call: the facts its step machinery uses of every node it
@@ -39,7 +42,7 @@ lowered code `code` still to run for it, from fresh temporary `n` to
 `n'` (`MemCallAt`). -/
 inductive MemMRAt (fl : Bool) : C.RExpr → Nat → List St → Nat → Prop
   /-- Not yet unfolded: its lowering. -/
-  | src {fn args fty gen ty c l n code p n'} : MemCallAt X fl fn args fty n code p n' →
+  | src {fn args fty gen ty c l n code p n'} : MemCallAt X fl fn args fty n code p n' → CallFree code →
       C.retInMem X.T X.P.composites X.P.enums fty.ret.ty = true →
       MemMRAt fl (.src (.mk (.call fn args fty gen) ty c l)) n code n'
   /-- Unfolded (`C.Red.unfold`): the callee, then the arguments, left to
@@ -51,12 +54,30 @@ inductive MemMRAt (fl : Bool) : C.RExpr → Nat → List St → Nat → Prop
       sigOf? X.P.enums X.T (memCallType (Frontend.Slice.callType fty args)) fl = some sig →
       C.objSize X.T X.P.composites X.P.enums fty.ret.ty = some sz →
       C.objAlign X.T X.P.composites X.P.enums fty.ret.ty = some al →
-      ArgsTy X.P.enums fl args.toList vs → CalleeOf X fn callee →
+      ArgsTy X.P.enums fl args.toList vs → CalleeOf X fn callee → CallFree (cc ++ ca) →
       MemMRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.callMem ⟨n₂⟩ callee sig sz al vs]) (n₂ + 1)
   /-- Returned (`C.Step.retInternalMem`, `retInternalMemMissing`, or the
   external return): its value, with no code left. -/
   | done {v fp n n'} : n ≤ n' → MemMRAt fl (.val v fp) n [] n'
 
 end
+
+theorem MemMRAt.callFree {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {e n code n'}
+    (h : MemMRAt X G ρ m fl e n code n') : CallFree code := by
+  cases h with
+  | src _ hcf _ => exact hcf
+  | op _ _ _ _ _ _ _ _ _ _ _ _ hcf => exact hcf.append rfl
+  | done _ => exact .nil
+
+/-- **A state of the match is at no `Instr.call`**: the code still to
+run for the call returned in memory, then `endFull`, begins with none. -/
+theorem MemMRAt.not_call {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {e n code n'}
+    (h : MemMRAt X G ρ m fl e n code n') {L rest : List St} {dst f sig args}
+    (he : code ++ .endFull :: L = .instr (.call dst f sig args) :: rest) : False := by
+  cases code with
+  | nil => simp at he
+  | cons s l =>
+    simp only [List.cons_append, List.cons.injEq] at he
+    have := h.callFree.head; rw [he.1] at this; cases this
 
 end VerifiedCC.Proof.Lower

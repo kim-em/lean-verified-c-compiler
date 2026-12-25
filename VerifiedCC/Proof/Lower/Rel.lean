@@ -731,7 +731,7 @@ theorem memMR_not_tinvAt {ps : List Program} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.
     (ht : TInvAt ps fl' false vo (.expr e c k a stk m)) : False := by
   rcases hc with ⟨rfl, -, hv⟩ | ⟨-, rfl⟩
   · cases hm with
-    | src _ hr =>
+    | src _ _ hr =>
       obtain ⟨c₀, hc₀⟩ := C.comp_of_retInMem hr
       rcases ht.1 with ⟨P, -, ht, -, -⟩ | ⟨-, P, -, -, ⟨E, body, hpre, hve, -⟩ | hpost⟩
       · cases ht with
