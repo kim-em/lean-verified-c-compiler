@@ -82,6 +82,11 @@ private theorem argsNA (es : List AExpr) (k : Nat) : NoAtom (selArgs (ET opt) es
 private theorem one {i : Mx.Instr} (h : i.isAtomic = false) : NoAtom [i] := by
   intro j hj; simp only [List.mem_singleton] at hj; subst hj; exact .inl h
 
+/-- A bit-field access's code (BF-2) has no atomic access. -/
+private theorem bfNA {a : Mx.Addr} {o : Mx.Opnd} {y : Mx.Instr} (h : BfInstr a o y) : y.isAtomic = false := by
+  rcases h with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, _, rfl⟩ |
+    ⟨_, _, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
+
 /-- **The code of an instruction other than an atomic operation** has no
 atomic access. -/
 theorem selInstr_noAtom (i : IR.Instr) (ha : i.isAtomic = false) (k : Nat) : NoAtom (selInstr opt va i k).1 := by
@@ -113,8 +118,14 @@ theorem selInstr_noAtom (i : IR.Instr) (ha : i.isAtomic = false) (k : Nat) : NoA
       rfl | rfl <;> rfl
   | aload | astore | armw | afence => simp [IR.Instr.isAtomic] at ha
   | ptrAddDyn | ptrDiffDyn => exact NoAtom.nil
+  | bfload x p bf sz =>
+    rw [selInstr_bfload]
+    exact (addrNA p k).append (NoAtom.of_mem fun y hy => bfNA (bfLoadCode_bf (o := .imm 0) hy))
+  | bfstore p v bf sz ini =>
+    rw [selInstr_bfstore]
+    exact ((addrNA p k).append (exprNA v _)).append (NoAtom.of_mem fun y hy => bfNA (bfStoreCode_bf hy))
   | _ =>
-    rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl]
+    rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
     exact NoAtom.of_codeIn (tileInstr_in (S := fun _ => True) (G := fun _ => True) opt _
       ⟨fun _ _ => trivial, fun _ _ => trivial⟩ k)
 

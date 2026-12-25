@@ -159,6 +159,76 @@ theorem vaCopyCode_mem {d a : Mx.Addr} {k : Nat} {y : Mx.Instr} (hy : y ∈ Rule
     refine ⟨fun g hg => ?_, fun _ _ _ => Mx.Instr.noConfusion, fun _ _ _ => Mx.Instr.noConfusion⟩ <;>
     simp_all [Mx.Instr.refSyms, Mx.Opnd.refSyms, Mx.Addr.refSyms]
 
+/-- An instruction of a bit-field access's code (`Rules.bfLoadCode`,
+`bfStoreCode`) for the address `a` and the stored value's operand `o`:
+a byte load or store at `a` moved up, or one on registers and
+immediates (the value's extension reads `o`). -/
+def BfInstr (a : Mx.Addr) (o : Mx.Opnd) (y : Mx.Instr) : Prop :=
+  (∃ (r : Mx.VReg) (d : Int), y = .mov .b8 r (.mem { a with disp := d })) ∨
+  (∃ (r : Mx.VReg) (d : Int), y = .store .b8 { a with disp := d } (.reg r)) ∨
+  (∃ r v, y = .mov .b64 r (.imm v)) ∨
+  (∃ op r r' c, y = .shift op .b64 r r' (.imm c)) ∨
+  (∃ op r r' r'', y = .alu op .b64 r r' (.reg r'')) ∨
+  (∃ op r r' c, y = .alu op .b64 r r' (.imm c)) ∨
+  (∃ e w r, y = .movx e w r o)
+
+theorem bfGather_bf {a : Mx.Addr} {o : Mx.Opnd} : ∀ {j k : Nat} {y : Mx.Instr}, y ∈ Rules.bfGather a j k →
+    BfInstr a o y
+  | 0, _, _, hy => by simp [Rules.bfGather] at hy
+  | j + 1, k, y, hy => by
+    simp only [Rules.bfGather, List.cons_append, List.nil_append, List.mem_cons] at hy
+    rcases hy with rfl | rfl | rfl | hy
+    · exact Or.inl ⟨_, _, rfl⟩
+    · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, _, rfl⟩)))
+    · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, _, rfl⟩))))
+    · exact bfGather_bf hy
+
+theorem bfScatter_bf {a : Mx.Addr} {o : Mx.Opnd} {src : Mx.VReg} {k : Nat} : ∀ {n : Nat} {y : Mx.Instr},
+    y ∈ Rules.bfScatter a src k n → BfInstr a o y
+  | 0, _, hy => by simp [Rules.bfScatter] at hy
+  | n + 1, y, hy => by
+    simp only [Rules.bfScatter, List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hy
+    rcases hy with hy | rfl | rfl
+    · exact bfScatter_bf hy
+    · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, _, rfl⟩)))
+    · exact Or.inr (Or.inl ⟨_, _, rfl⟩)
+
+theorem bfLoadCode_bf {bf : LeanCFrontend.Ast.BitFieldLayout} {d : Mx.VReg} {a : Mx.Addr} {o : Mx.Opnd} {k : Nat}
+    {y : Mx.Instr} (hy : y ∈ Rules.bfLoadCode bf d a k) : BfInstr a o y := by
+  simp only [Rules.bfLoadCode, Rules.bfReadCode, List.cons_append, List.mem_cons, List.mem_append,
+    List.not_mem_nil, or_false] at hy
+  rcases hy with rfl | hy | rfl | rfl | rfl
+  · exact Or.inr (Or.inr (Or.inl ⟨_, _, rfl⟩))
+  · exact bfGather_bf hy
+  all_goals exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, _, rfl⟩)))
+
+theorem bfStoreCode_bf {bf : LeanCFrontend.Ast.BitFieldLayout} {w : Bits} {s : Bool} {o : Mx.Opnd} {a : Mx.Addr}
+    {k : Nat} {y : Mx.Instr} (hy : y ∈ Rules.bfStoreCode bf w s o a k) : BfInstr a o y := by
+  simp only [Rules.bfStoreCode, Rules.bfReadCode, List.cons_append, List.mem_cons, List.mem_append,
+    List.not_mem_nil, or_false, or_assoc] at hy
+  rcases hy with rfl | hy | rfl | rfl | rfl | rfl | rfl | rfl | hy
+  · exact Or.inr (Or.inr (Or.inl ⟨_, _, rfl⟩))
+  · exact bfGather_bf hy
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, _, rfl⟩)))))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, _, rfl⟩))))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨_, _, _, rfl⟩)))))
+  · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, _, rfl⟩)))
+  · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, _, rfl⟩)))
+  · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, _, rfl⟩))))
+  · exact bfScatter_bf hy
+
+/-- A bit-field access's code names only its address's and its stored
+operand's slots and symbols, and has no call and no dynamic-stack
+instruction. -/
+theorem BfInstr.facts {a : Mx.Addr} {o : Mx.Opnd} {y : Mx.Instr} (h : BfInstr a o y) :
+    (∀ s ∈ y.slots, s ∈ a.slots ∨ s ∈ o.slots) ∧ (∀ g ∈ y.refSyms, g ∈ a.refSyms ∨ g ∈ o.refSyms) ∧
+      y.isDyn = false ∧ (∀ f args r, y ≠ .call f args r) ∧ (∀ f args r, y ≠ .callInd f args r) := by
+  rcases h with ⟨r, d, rfl⟩ | ⟨r, d, rfl⟩ | ⟨r, v, rfl⟩ | ⟨op, r, r', c, rfl⟩ | ⟨op, r, r', r'', rfl⟩ |
+    ⟨op, r, r', c, rfl⟩ | ⟨e, w, r, rfl⟩ <;>
+    refine ⟨fun s hs => ?_, fun g hg => ?_, rfl, fun _ _ _ => Mx.Instr.noConfusion,
+      fun _ _ _ => Mx.Instr.noConfusion⟩ <;>
+    simp_all [Mx.Instr.slots, Mx.Opnd.slots, Mx.Addr.slots, Mx.Instr.refSyms, Mx.Opnd.refSyms, Mx.Addr.refSyms]
+
 theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).1 (instrSlots i) := by
   cases i with
   | call dst f sig args =>
@@ -246,8 +316,30 @@ theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).
     simp only [Rules.vaArgCode, List.flatMap_cons, List.flatMap_nil, Mx.Instr.slots, Mx.Opnd.slots,
       List.append_nil, List.mem_append, Mx.Addr.slots, List.not_mem_nil, false_or, or_self] at hs
     exact h.2.1 s hs
+  | bfload x p bf sz =>
+    rw [selInstr_bfload]
+    have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
+    refine (CodeIn.slotsIn h.1).append ?_
+    intro s hs
+    simp only [List.mem_flatMap] at hs
+    obtain ⟨y, hy, hs⟩ := hs
+    rcases (bfLoadCode_bf (o := .imm 0) hy).facts.1 s hs with hs | hs
+    · exact h.2.1 s (by simpa [Mx.Addr.slots] using hs)
+    · simp [Mx.Opnd.slots] at hs
+  | bfstore p v bf sz ini =>
+    rw [selInstr_bfstore]
+    have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
+    have hv := selExpr_in (S := (· ∈ exprSlots v)) (G := fun _ => True) opt v (selAddr (ET opt) p k).2.2
+      (exprIn_slots fun _ h => h)
+    refine (((CodeIn.slotsIn h.1).mono sub_l).append ((CodeIn.slotsIn hv).mono sub_r)).append ?_
+    intro s hs
+    simp only [List.mem_flatMap] at hs
+    obtain ⟨y, hy, hs⟩ := hs
+    rcases (bfStoreCode_bf hy).facts.1 s hs with hs | hs
+    · exact sub_l s (h.2.1 s (by simpa [Mx.Addr.slots] using hs))
+    · rw [resOK_slots (selExpr_resOK opt v _)] at hs; cases hs
   | _ =>
-    rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl]
+    rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
     exact CodeIn.slotsIn (tileInstr_in opt _ ⟨fun _ h => h, fun _ _ => trivial⟩ k)
 
 theorem selTerm_slots (t : Cfg.Term) (k : Nat) :
@@ -460,20 +552,20 @@ milestone 9's PR 5 selects it (interim). The atomic operations are
 selected by their fixed rules (docs/design/ATOMICS.md, PR A4), but for a
 bitwise read-modify-write (`Rules.armwSel`), refused until PR A7's
 `cmpxchg` loop, whether or not its old value is used: a completeness
-limit. The bit-field accesses are refused until BF-2
-(docs/design/BITFIELDS.md, section 3) selects them (interim). -/
+limit. A bit-field access's layout is one selection lowers
+(`Rules.BfSel`: a guard that BF-3's typing check for an accessed field,
+`Typed.bfMemberOk` at `bf := true`, implies; docs/design/BITFIELDS.md,
+section 2). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
   | .ptrAddDyn .. | .ptrDiffDyn .. => false
-  | .bfload .. | .bfstore .. => false
+  | .bfload _ _ bf _ | .bfstore _ _ bf _ _ => decide (Rules.BfSel bf)
   | .armw op .. => Rules.armwSel op
   | _ => true
 
 theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = false := by
   cases i <;> simp_all [scaleOkB, IR.Instr.isDyn]
 
-theorem isBf_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isBf = false := by
-  cases i <;> simp_all [scaleOkB, IR.Instr.isBf]
 
 
 /-- What selection's correctness needs of an instruction: `scaleOkB`

@@ -210,7 +210,8 @@ inductive Instr where
   deriving Repr
 
 /-- The instruction is a bit-field access (`bfload`, `bfstore`), which
-selection refuses until BF-2 (docs/design/BITFIELDS.md, section 3). -/
+selection lowers by its own fixed rules, not by the tiler
+(`Rules.bfLoadRule`, `bfStoreRule`; docs/design/BITFIELDS.md, BF-2). -/
 def Instr.isBf : Instr → Bool
   | .bfload .. | .bfstore .. => true
   | _ => false

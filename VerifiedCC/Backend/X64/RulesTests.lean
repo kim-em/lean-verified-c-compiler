@@ -79,7 +79,9 @@ theorem sigs_complete_instr (i : IR.Instr) : sigOf i ∈ Sigs.all := by
   | @armw t _ _ _ _ _ _ _ =>
     rcases t with ⟨w, s⟩ | _ | f <;> (try cases w) <;> (try cases s) <;> (try cases f) <;> simp only [sigOf] <;>
       exact mem_fixed (by decide)
-  | ptrAddDyn | ptrDiffDyn | afence | vaStart | vaEnd | vaCopy | bfload | bfstore =>
+  | @bfload w s _ _ _ _ | @bfstore w s _ _ _ _ _ =>
+    cases w <;> cases s <;> simp only [sigOf] <;> exact mem_fixed (by decide)
+  | ptrAddDyn | ptrDiffDyn | afence | vaStart | vaEnd | vaCopy =>
     (try simp only [sigOf]); exact mem_fixed (by decide)
   | _ => exact mem_table (table_complete _)
 
