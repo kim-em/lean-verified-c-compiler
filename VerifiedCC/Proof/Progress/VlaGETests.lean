@@ -136,7 +136,7 @@ private def X : Typed.Ctx := ctxOf wUnit aW
 /-! ### Each arm `vla := true` splits -/
 
 theorem ge_pR : GE LW aW pR :=
-  ge_exprAt hcW false true false pR (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false pR (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 /-- `*p` (`Typed.lvalue`'s `deref` at `vla`: through a pointer to a
 variable length array) and its decay to `int *`. -/
@@ -144,7 +144,7 @@ def decayP : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref pR false) vlaQ .lvalue pos) false false []) intPtrQ .rvalue pos
 
 theorem ge_decay : GE LW aW decayP :=
-  ge_exprAt hcW false true false decayP (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false decayP (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 private def p2R : Ast.Expr :=
   .mk (.conv .lvalue (.mk (.var (.local "p2")) vptr2Q .lvalue pos) false false []) vptr2Q .rvalue pos
@@ -154,45 +154,45 @@ def decayP2 : Ast.Expr :=
   .mk (.conv .arrayDecay (.mk (.deref p2R false) vla2Q .lvalue pos) false false []) vptrQ .rvalue pos
 
 theorem ge_decay2 : GE LW aW decayP2 :=
-  ge_exprAt hcW false true false decayP2 (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false decayP2 (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 def nullP : Ast.Expr := .mk (.conv .nullToPointer i0 false false []) vptrQ .rvalue pos
 
 theorem ge_null : GE LW aW nullP :=
-  ge_exprAt hcW false true false nullP (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false nullP (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 def toVoidP : Ast.Expr := .mk (.conv .pointerToPointer pR false false []) voidPtrQ .rvalue pos
 
 theorem ge_toVoid : GE LW aW toVoidP :=
-  ge_exprAt hcW false true false toVoidP (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false toVoidP (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 def castN : Ast.Expr := .mk (.conv .cast nR true false []) longQ .rvalue pos
 
 theorem ge_cast : GE LW aW castN :=
-  ge_exprAt hcW false true false castN (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false castN (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 def cmpP : Ast.Expr := .mk (.cmp .eq .pointer pR pR false) intQ .rvalue pos
 
 theorem ge_cmpP : GE LW aW cmpP :=
-  ge_exprAt hcW false true false cmpP (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false cmpP (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 def cmpI : Ast.Expr := .mk (.cmp .lt (.signed 32) nR nR false) intQ .rvalue pos
 
 theorem ge_cmpI : GE LW aW cmpI :=
-  ge_exprAt hcW false true false cmpI (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false cmpI (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 def addrN : Ast.Expr := .mk (.addrOf nL) intPtrQ .rvalue pos
 
 theorem ge_addr : GE LW aW addrN :=
-  ge_exprAt hcW false true false addrN (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false addrN (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 def assignP : Ast.Expr := .mk (.assign pL pR) vptrQ .rvalue pos
 
 theorem ge_assign : GE LW aW assignP :=
-  ge_exprAt hcW false true false assignP (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false assignP (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 theorem ge_call : GE LW aW callG :=
-  ge_exprAt hcW false true false callG (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
+  ge_exprAt hcW false true false false callG (by decide +kernel) (fun _ => rfl) (by decide +kernel) (by decide +kernel)
 
 /-- The instances above that involve `p`'s variably modified type are not
 typed at `vla := false` (`int (*)[b]` has no slice type there), so they

@@ -56,8 +56,8 @@ is `false`), and a returning state's result type is not excluded
 either, at both flags. So `SInv` alone does not say a state has no
 floating value: a `.ret` state of a `double` function with the memory's
 facts has it; what rules floats out at `false` is its reachability from
-units with `UnitsAt ⟨false, vo, false⟩`. The steps keep it at either flag
-`fl`, and at either flag `va`, at `vo = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va⟩`, a state with it, the
+units with `UnitsAt ⟨false, vo, false, am⟩`. The steps keep it at either flag
+`fl` and `am`, and at either flag `va`, at `vo = false` and `am = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va, am⟩`, a state with it, the
 jump invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
 locals' shape (`StateShape`) is final, undefined behaviour, an
 environment violation, a fault or a trap, or has a step
@@ -119,6 +119,29 @@ theorem volOK_cases {T : Target} {es : Array EnumInfo} {n : ExprNode} {ty : Qual
   · exact .inr ⟨_, _, rfl⟩
   · exact h.elim
 
+/-- An atomic operation the progress invariant admits (docs/design/ATOMICS.md,
+A5-3; a superset of the forms A5-1 lowers): a load, store or exchange of an object with a lock-free scalar
+access (`atomicAccessOf`, volatile or not), a read-modify-write of
+`AtomicRMWOpIn` on a non-volatile one (`atomicAccessNV`), or a fence.
+Not a compare-exchange, nor GCC's buffer forms. With its operands of
+the shape `AtomKids` keeps, evaluated, it is an `AtomicRedex`
+(`AtomOK.atomicRedex`); at an evaluable position of a full expression
+with no expression conflict and no open read-modify-write
+(`rmwOpen = false`), `atomic_step` gives it a step by `Step.atomic`,
+`Step.atomicVol`, `Step.atomicUB`, `Step.atomicVolUB` or
+`Step.atomicHitUB` (others, such as `Step.atomicUBSome`, may also
+apply). -/
+def AtomOK (T : Target) (es : Array EnumInfo) : ExprNode → Prop
+  | .atomicLoad obj _ false | .atomicStore obj _ _ false | .atomicExchange obj _ _ false =>
+      (atomicAccessOf T es obj.ty).isSome
+  | .atomicRMW op obj _ _ _ => (atomicAccessNV T es obj.ty).isSome ∧ AtomicRMWOpIn T es obj.ty.ty.nonAtomic op
+  | .atomicFence _ | .atomicSignalFence _ => True
+  | _ => False
+
+theorem AtomOK.nodeIn {T : Target} {es : Array EnumInfo} {n : ExprNode} (h : AtomOK T es n) : AtomicNodeIn T es n := by
+  unfold AtomOK at h
+  split at h <;> first | exact h.elim | simp_all [AtomicNodeIn]
+
 /-- A node the semantics has a rule for, or undefinedness for: one of the
 slice (`NodeInSlice`, whose redexes are then `RedInSlice`), a call with
 no argument or result of a type without an ABI value (`noAbiTy`: a
@@ -131,14 +154,16 @@ call type's parameters (`vaClass`, `chunkOf`: so a call to a variadic definition
 `VaCallOut` for its trailing arguments' types), `__builtin_trap()` (`Step.trap`), a structure or union node of the
 unit's table `cs` (`AggOK`, `Step.exprAggUB`), or a volatile scalar load
 or assignment (`VolOK`, `Step.vol` and `Step.volUB`, once its operands
-have the shape `VolKids` keeps). -/
+have the shape `VolKids` keeps), or an atomic operation of `AtomOK`'s forms
+(which include A5-1's; `Step.atomic` and the others, once its operands
+have the shape `AtomKids` keeps). -/
 def NodeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (n : ExprNode) (ty : QualType) : Prop :=
   NodeInSlice T es n ty ∨
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
       (∀ c, fty.ret.ty ≠ .composite c) ∧
       ∀ x ∈ args.toList.drop fty.params.length, (vaClass T x.ty.ty).isSome ∧ (chunkOf T #[] x.ty.ty).isSome) ∨
-    (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs es n ty ∨ VolOK T es n ty
+    (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs es n ty ∨ VolOK T es n ty ∨ AtomOK T es n
 
 /-- The operands a sequenced operator may evaluate after its first: for
 pointer arithmetic on a pointer to a variable length array, the element
@@ -237,6 +262,87 @@ theorem VolKids.set {n : ExprNode} {kids : List RExpr} {i : Nat} {k k' : RExpr} 
       | succ i => simp at hi
   · exact h.elim
 
+/-! ### The operands of an atomic operation (A5-3)
+
+An atomic operation is an `AtomicRedex` once its operands are
+evaluated; its successful rules (`AtomicStep`'s) also ask its object
+operand to be a designator and its value operand a value. `GE` and `GR`
+ask of an atomic operation (`AtomOK`) that its object operand evaluates
+only to a designator (`IsLv`) and its value operand never to one
+(`NotLv`): `AtomKids`. -/
+
+/-- The operands of an atomic operation (`AtomOK`). -/
+def AtomKids : ExprNode → List RExpr → Prop
+  | .atomicLoad _ _ _, [k] => IsLv k
+  | .atomicStore .., [l, r] | .atomicExchange .., [l, r] | .atomicRMW .., [l, r] => IsLv l ∧ NotLv r
+  | .atomicFence _, [] | .atomicSignalFence _, [] => True
+  | _, _ => False
+
+/-- The operands of an atomic operation keep their shape when one of
+them steps. -/
+theorem AtomKids.set {n : ExprNode} {kids : List RExpr} {i : Nat} {k k' : RExpr} (h : AtomKids n kids)
+    (hi : kids[i]? = some k) (hl : IsLv k → IsLv k') (hn : NotLv k → NotLv k') : AtomKids n (kids.set i k') := by
+  unfold AtomKids at h
+  split at h
+  · cases i with
+    | zero => simp at hi; subst hi; simpa [AtomKids] using hl h
+    | succ i => simp at hi
+  all_goals first
+    | exact h.elim
+    | (cases i with
+        | zero => simp at hi
+        | succ i => simp at hi)
+    | (cases i with
+        | zero => simp at hi; subst hi; simpa [AtomKids] using And.intro (hl h.1) h.2
+        | succ i =>
+          cases i with
+          | zero => simp at hi; subst hi; simpa [AtomKids] using And.intro h.1 (hn h.2)
+          | succ i => simp at hi)
+
+/-! ### A compound assignment's held read (A5-3)
+
+A compound assignment's early read (`Red.compoundRead`) is made only
+when what remains of its right operand has no atomic operation
+(`RExpr.earlyOk`), and no atomic operation steps while it is held
+(`Step.atomic` asks `RExpr.rmwOpen = false`). `GR` keeps the first fact:
+a compound assignment node with more than two operands has one of the
+shapes the rules give it (`HeldShape`), its held right operand (or
+element size) with `earlyOk`. The element size of `+=` on a pointer to a
+variable length array, which `Red.vmCompoundStrideHeld` starts after the
+read, has `earlyOk` from the node (`VmSzOK`). -/
+
+/-- `+=` or `-=` on a pointer to a variable length array. -/
+def VmCompound (n : ExprNode) : Prop := ∃ l i e sub, n = .vmPtrCompoundAssign l i e sub
+
+/-- The element size of pointer arithmetic on a pointer to a variable
+length array (`vmStride`) makes no call it cannot give a held read up
+for, and evaluates no atomic operation nor builtin other than the
+supported `__builtin_alloca`, which counts as a call (`exprEarlyOk`). -/
+def VmSzOK (n : ExprNode) : Prop := ∀ sz, vmStride n = some sz → exprEarlyOk true sz = true
+
+/-- The shapes of a compound assignment's operands past its first two:
+its read held, with its right operand running or evaluated (`compoundRead`);
+for a pointer to a variable length array, its element size started
+(`vmCompoundStride`), or started with its read held
+(`vmCompoundStrideHeld`). -/
+def HeldShape (n : ExprNode) (kids : List RExpr) : Prop :=
+  (∃ p f r bs, kids = [.loc p f, r, .val (.agg bs) []] ∧ r.earlyOk true = true) ∨
+  (VmCompound n ∧ ∃ k₁ k₂ s, kids = [k₁, k₂, s] ∧ k₁.done.isSome ∧ k₂.done.isSome) ∨
+  (VmCompound n ∧ ∃ p f y f₂ bs s, kids = [.loc p f, .val y f₂, .val (.agg bs) [], s] ∧ s.earlyOk true = true)
+
+/-- A compound assignment node has at most two operands, or the shapes
+of `HeldShape`. -/
+def HeldOK (n : ExprNode) (kids : List RExpr) : Prop :=
+  (compoundLhs n).isSome → kids.length ≤ 2 ∨ HeldShape n kids
+
+/-- The default proofs of `GE.node'`'s and `GR.op`'s premises on atomic
+operands, element sizes and held reads: by the node's shape, or from the
+context (a premise of the same node, kept). -/
+macro "atom_kids_tac" : tactic => `(tactic| first | (intro hv; simp [AtomOK] at hv; done) | assumption)
+macro "vm_sz_tac" : tactic => `(tactic| first | (intro _ h; simp [vmStride] at h; done) | assumption)
+macro "held_tac" : tactic =>
+  `(tactic| first | (intro h; simp [compoundLhs] at h; done) | (intro _; simp; done) | assumption)
+
 /-- A source expression every part of which has a rule: locals bound in
 `a`, globals resolved in `a`'s unit, nodes `NodeOK`. -/
 inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
@@ -252,16 +358,22 @@ inductive GE (L : Linked) (a : Act) : Ast.Expr → Prop
   | sizeofType {t v e ty cat loc} : GE L a (.mk (.sizeofType t v e) ty cat loc)
   | alignofType {t v e ty cat loc} : GE L a (.mk (.alignofType t v e) ty cat loc)
   | node {n ty cat loc es} : kidsOf n = some es → NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty → (∀ e ∈ es, GE L a e) →
-      (∀ e ∈ seqRest n, GE L a e) → (VolOK L.target (L.enums a.unit) n ty → VolKids n (es.map .src)) → GE L a (.mk n ty cat loc)
+      (∀ e ∈ seqRest n, GE L a e) → (VolOK L.target (L.enums a.unit) n ty → VolKids n (es.map .src)) →
+      (AtomOK L.target (L.enums a.unit) n → AtomKids n (es.map .src)) → VmSzOK n → GE L a (.mk n ty cat loc)
 
 /-- `GE.node` at a node that is not a volatile access (`VolOK` is
 `False` there, by its definition), or with the operand shape `hv` of
-one, which the static facts (`Static.lean`) take from the typing. -/
+one, which the static facts (`Static.lean`) take from the typing; the
+same for an atomic operation's operand shape (`hat`, `AtomKids`) and a
+vm node's element size (`hvm`, `VmSzOK`), by default from the node's
+shape. -/
 theorem GE.node' {L : Linked} {a : Act} {n ty cat loc es} (hk : kidsOf n = some es)
     (hn : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty) (hes : ∀ e ∈ es, GE L a e) (hseq : ∀ e ∈ seqRest n, GE L a e)
-    (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n (es.map .src) := by intro hv; simp [VolOK] at hv) :
+    (hv : VolOK L.target (L.enums a.unit) n ty → VolKids n (es.map .src) := by intro hv; simp [VolOK] at hv)
+    (hat : AtomOK L.target (L.enums a.unit) n → AtomKids n (es.map .src) := by atom_kids_tac)
+    (hvm : VmSzOK n := by vm_sz_tac) :
     GE L a (.mk n ty cat loc) :=
-  .node hk hn hes hseq hv
+  .node hk hn hes hseq hv hat hvm
 
 /-- A runtime expression every part of which has a rule. -/
 inductive GR (L : Linked) (a : Act) : RExpr → Prop
@@ -270,7 +382,10 @@ inductive GR (L : Linked) (a : Act) : RExpr → Prop
   | loc {p fp} : GR L a (.loc p fp)
   | hole {fp} : GR L a (.hole fp)
   | op {n ty kids} : NodeOK L.target (L.comps a.unit) (L.enums a.unit) n ty → (∀ e ∈ seqRest n, GE L a e) → (∀ k ∈ kids, GR L a k) →
-      (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → (VolOK L.target (L.enums a.unit) n ty → VolKids n kids) → GR L a (.op n ty kids)
+      (∀ nm fe, n = .builtin .trap ⟨[]⟩ nm fe → kids = []) → (VolOK L.target (L.enums a.unit) n ty → VolKids n kids) →
+      (hat : AtomOK L.target (L.enums a.unit) n → AtomKids n kids := by atom_kids_tac) →
+      (hvm : VmSzOK n := by vm_sz_tac) → (hho : HeldOK n kids := by held_tac) →
+      GR L a (.op n ty kids)
   /-- A sequenced operator's remaining operand; not a compound literal's
   store being evaluated (`Red.litPick`), whose literal has no rule here. -/
   | seqd {n ty fp r} : (∀ x st, n ≠ .compoundLit x st) → GR L a r → GR L a (.seqd n ty fp r)
@@ -335,10 +450,10 @@ def stepRefs : InitStep → List String
 
 /-- A statement of the activation `a` (of a function of unit `P`) with
 the names `B` in scope, typed at the flags `F` (`Typed.stmt` at
-`F.fl`, `F.va` and `F.vo`), and at `F.va` with no form excluded at `va`
+`F.fl`, `F.va`, `F.vo` and `F.am`), and at `F.va` with no form excluded at `va`
 (`Stmt.hasVlaStore`). -/
 def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo F.am) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
@@ -355,7 +470,7 @@ def SEAt (F : Flags) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : 
 `F`, and at `F.va` with no form excluded at `va`
 (`InitStep.hasVlaStore`). -/
 def GoodStepAt (F : Flags) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
-  ((!F.va || !InitStep.hasVlaStore st) && Typed.initStep (ctxOf P a) ty st F.fl F.va F.vo) = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+  ((!F.va || !InitStep.hasVlaStore st) && Typed.initStep (ctxOf P a) ty st F.fl F.va F.vo F.am) = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
 /-- `GoodStepAt` without the floats slice, at `vol := false`. -/
 abbrev GoodStep := GoodStepAt {}
@@ -620,11 +735,11 @@ def bodyVaOk (P : Program) (b : FunctionBody) : Bool :=
   !Stmt.hasVlaStore b.body && b.locals.toList.all fun v => (Slice.QualType.vlaObject? P.enums v.type).isNone
 
 /-- The units: in the first slice, with the typing facts of `Typed` at
-the flags `F` (`Typed.checkAt F.fl P F.va F.vo`: the floats slice, the
+the flags `F` (`Typed.checkAt F.fl P F.va F.vo F.am`: the floats slice, the
 variably modified types and volatile lvalues, which
 `Slice.QualType.sliceV?` types at `true`; volatile part (c), c-2a-iii;
-at `F.va`, `Typed.func` checks the bodies at `vol := false` whatever
-`F.vo`, `UnitsAt.vlaVo`), at `F.va` with no body of a definition of
+at `F.va`, `Typed.func` checks the bodies at `vol := false` and
+`atom := false` whatever `F.vo` and `F.am`, `UnitsAt.vlaVo`), at `F.va` with no body of a definition of
 `P.functions` holding a form excluded at `va` (`Stmt.hasVlaStore`: a VLA
 storage statement or an `excludedNode`) or declaring a VLA object
 (`bodyVaOk`), and the scoping of `Scoped`, for the target of
@@ -632,7 +747,7 @@ the slice. -/
 structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
   typed : ∀ P ∈ L.units, ((!F.va || P.functions.toList.all fun d => d.body.all fun b => bodyVaOk P b) &&
-    Typed.checkAt F.fl P F.va F.vo) = true
+    Typed.checkAt F.fl P F.va F.vo F.am) = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
   declared ones (`Slice.checkFunction`; at `true`, as floating types
@@ -658,7 +773,7 @@ abbrev Units := UnitsAt {}
 
 /-- The typing of a unit of `UnitsAt`, at its flags. -/
 theorem UnitsAt.checkAt {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units) :
-    Typed.checkAt F.fl P F.va F.vo = true := by
+    Typed.checkAt F.fl P F.va F.vo F.am = true := by
   have h := hU.typed P hP
   simp only [Bool.and_eq_true] at h
   exact h.2

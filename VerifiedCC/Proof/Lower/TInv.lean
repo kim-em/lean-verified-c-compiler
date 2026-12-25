@@ -381,4 +381,55 @@ theorem TInv.rstar {ps : List Program} {L : C.Linked} {e e' : C.RExpr} {c k a st
     (h : TInv ps (.expr e c k a stk m)) (hs : RStar L a e m e' m') : TInv ps (.expr e' c k a stk m') :=
   TInvAt.rstar h hs
 
+/-! ### No atomic operation at `atom := false`
+
+The lowering's typing keeps `atom := false` (A5-4a gives it the atomic
+forms): a typed runtime expression has no atomic operation in redex
+position, nor has a statement expression's. -/
+
+theorem TRAt.not_atomicStep {fl vo : Bool} {Y : Typed.Ctx} {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem}
+    {acc : C.AtomicAcc} (ht : TRAt Y fl vo r) (ha : C.AtomicStep X r m acc r' m') : False := by
+  cases ha <;> (rcases ht with _ | _ | _ | _ | ⟨⟨c, l, h⟩, -⟩
+                cases fl <;> cases vo <;>
+                  simp [SrcTAt, AggSrcT, Typed.expr, Typed.lvalue, Typed.callee, Typed.node', Typed.fltNode,
+                    Typed.nodeF] at h)
+
+theorem plugRet_val_redex {v : C.Val} {fp : C.Footprint} {r r' e' : C.RExpr} (h : C.PlugRet (.val v fp) r r' e') :
+    r = .val v fp := by
+  cases h; rfl
+
+/-- The redex of a statement expression's full expression after its
+statements is no atomic operation. -/
+theorem SEPost.not_atomicStep {e r r'' e' r' : C.RExpr} {X : C.Ctx} {m m' : C.Mem} {acc : C.AtomicAcc}
+    (hs : SEPost e) (hp : C.PlugRet e r r'' e') (ha : C.AtomicStep X r m acc r' m') : False := by
+  cases hs with
+  | conv =>
+    cases hp with
+    | here => cases ha
+    | kid hi hk =>
+      have := List.mem_of_getElem? hi
+      simp only [List.mem_singleton] at this; subst this
+      cases plugRet_val_redex hk; cases ha
+  | comma =>
+    cases hp with
+    | here => cases ha
+    | seqd hk => cases plugRet_val_redex hk; cases ha
+
+/-- At `atom := false`, the redex of a typed full expression is no atomic
+operation. -/
+theorem TInvAt.not_atomicStep {ps : List Program} {fl vo : Bool} {e r r'' e' r' : C.RExpr} {c k a stk m}
+    {X : C.Ctx} {m₀ m' : C.Mem} {acc : C.AtomicAcc} (ht : TInvAt ps fl vo (.expr e c k a stk m))
+    (hp : C.PlugRet e r r'' e') (ha : C.AtomicStep X r m₀ acc r' m') : False := by
+  rcases ht.1 with ⟨P, -, htr, -⟩ | ⟨-, P, -, -, ⟨E, body, hse, -⟩ | hpost⟩
+  · exact (plugRet_TR hp htr).1.not_atomicStep ha
+  · have := (Progress.SEPre.ok hse).plugRet hp; cases ha <;> cases this
+  · exact hpost.not_atomicStep hp ha
+
+theorem TInvAt.not_atomicVolStep {ps : List Program} {fl vo : Bool} {e r r'' e' r' : C.RExpr} {c k a stk m}
+    {L : C.Linked} {a' : C.Act} {m₀ m' : C.Mem} {ev : C.Event} (ht : TInvAt ps fl vo (.expr e c k a stk m))
+    (hp : C.PlugRet e r r'' e') (hv : C.AtomicVolStep L a' r m₀ ev r' m') : False := by
+  cases hv with
+  | load _ ha | store _ ha | exchange _ ha | hitLoad ha | hitStore ha | hitExchange ha | hitRMW ha | hitCas ha =>
+    exact ht.not_atomicStep hp ha
+
 end VerifiedCC.Proof.Lower

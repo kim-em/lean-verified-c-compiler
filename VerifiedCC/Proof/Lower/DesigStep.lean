@@ -39,7 +39,7 @@ theorem inArgs_pres {L : C.Linked} {m m' : C.Mem} {u d body args vs dest} (h : C
   | mem _ ha _ _ _ _ _ _ h => exact (CStep.ofAbi_pres ha).trans (CStep.ofAbiList_pres h)
 
 /-- The memory invariant of a state's memory, from the progress invariant. -/
-theorem minv_of_sinv {fl vo : Bool} {L : C.Linked} : ∀ {s : C.State} {m : C.Mem}, Progress.SInvAt ⟨fl, vo, false⟩ L s → memOf s = some m → C.MInv m
+theorem minv_of_sinv {fl vo : Bool} {L : C.Linked} : ∀ {s : C.State} {m : C.Mem}, Progress.SInvAt ⟨fl, vo, false, false⟩ L s → memOf s = some m → C.MInv m
   | .stmt .., _, h, hm | .expr .., _, h, hm | .ret .., _, h, hm => by cases hm; exact h.1.1
   | .wait .., _, h, hm => by cases hm; exact h.1
   | .emit _ s, _, h, hm => minv_of_sinv (s := s) h hm
@@ -102,13 +102,9 @@ theorem memGrow_step (hV : ObjsVolOK ps)
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
   | atomic _ hpl _ ha =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomic ha).elim
-  | atomicVol _ hpl hv =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
+    -- No atomic operation at `atom := false` (`TInvAt.not_atomicStep`).
+    exact (hinv.typed.not_atomicStep hpl ha).elim
+  | atomicVol _ hpl hv => exact (hinv.typed.not_atomicVolStep hpl hv).elim
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>

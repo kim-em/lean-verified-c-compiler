@@ -8,7 +8,7 @@ import VerifiedCC.Proof.Lower.ExprFacts
 # The invariants of the overall relation, along every C step
 
 `InvAt fl ps s` (`Rel.lean`) is the C semantics' progress invariant
-(`Progress.SInvAt ⟨fl, vo, false⟩`, preserved by every step: `SInvAt.step`) and the positive
+(`Progress.SInvAt ⟨fl, vo, false, false⟩`, preserved by every step: `SInvAt.step`) and the positive
 sizes of the live objects (`ObjPos`). Here `ObjPos` is preserved by every
 step of the C semantics, given that the objects a step allocates have
 positive sizes: the automatic objects of every definition of the units
@@ -293,14 +293,9 @@ theorem objPos_step (hO : ObjsPos ps)
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · exact ((sePre_pos hp hpl.plug).no_volRMW hv).elim
   | atomic _ hpl _ ha =>
-    -- No atomic operation in the slice (`GR.not_atomicStep`).
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomic ha).elim
-  | atomicVol _ hpl hv =>
-    obtain ⟨-, -, P, B, -, he | ⟨-, E₀, body, hp, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-    · exact ((sePre_pos hp hpl.plug.choose_spec.1).no_atomicVol hv).elim
+    -- No atomic operation at `atom := false` (`TInvAt.not_atomicStep`).
+    exact (hinv.typed.not_atomicStep hpl ha).elim
+  | atomicVol _ hpl hv => exact (hinv.typed.not_atomicVolStep hpl hv).elim
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
@@ -386,12 +381,12 @@ theorem objPos_step (hO : ObjsPos ps)
   | _ => first | (cases hm'; done) | (cases hm'; exact hp _ rfl) | (split at hm' <;> (cases hm'; exact hp _ rfl))
 
 /-- **The invariants along every C step.** -/
-theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
+theorem InvAt.cstep {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
     {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') (hinv : InvAt fl vo ps s) : InvAt fl vo ps s' :=
   InvAt.step hU hV h hinv (objPos_step hO h hinv)
 
 /-- The invariants along executions of `C.openLTS`. -/
-theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
+theorem InvAt.star {fl : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)) (hO : ObjsPos ps) (hV : ObjsVolOK ps)
     {s s' : C.State × List C.Event} {tr}
     (h : Star (C.openLTS (srcL ps) E) s tr s') (hinv : InvAt fl vo ps s.1) : InvAt fl vo ps s'.1 := by
   induction h with

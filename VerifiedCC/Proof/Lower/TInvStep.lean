@@ -413,13 +413,13 @@ theorem srcT_of_typedRet {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo 
 /-- The progress invariant's expression is good (`Progress.GR`) when the
 typing invariant's is typed. -/
 theorem gr_of_typed {L : C.Linked} {fl' : Bool} {P : Program} {a : C.Act} {B : List String} {Y : Typed.Ctx} {e : C.RExpr} {c : C.ExprCont}
-    (h : Progress.GR L a e ∨ Progress.SEAt ⟨fl', vo, false⟩ P a B e c) (ht : TRAt Y fl vo e) : Progress.GR L a e := by
+    (h : Progress.GR L a e ∨ Progress.SEAt ⟨fl', vo, false, false⟩ P a B e c) (ht : TRAt Y fl vo e) : Progress.GR L a e := by
   rcases h with h | ⟨-, E, body, hp, hv, -⟩
   · exact h
   · exact (not_TR_sePre hp hv ht).elim
 
 theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s) (hs : TInvAt₀ ps fl vo s)
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, false, false⟩ (srcL ps) s) (hs : TInvAt₀ ps fl vo s)
     (hn : ¬ SESpecial s) : TInvAt₀ ps fl vo s' := by
   cases h with
   | nullSeq =>
@@ -657,17 +657,9 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       hc.notSrc (plug_notSrc hp.plug (fun _ h => by cases h)), hk⟩, typedF_foldlRecordEv evs hf⟩
   | volRMWUB | volRMWReadConflictUB | asmVolRMWConflictUB | asmVolRMWConflictTmpsUB => trivial
   | atomic _ hp _ ha =>
-    obtain ⟨-, -, P, B, -, he, -⟩ := hsi
-    have ht₀ := hs.1
-    obtain ⟨_, _, ht₀, -⟩ := ht₀
-    replace he := gr_of_typed he ht₀
-    exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-  | atomicVol _ hp hv =>
-    obtain ⟨-, -, P, B, -, he, -⟩ := hsi
-    have ht₀ := hs.1
-    obtain ⟨_, _, ht₀, -⟩ := ht₀
-    replace he := gr_of_typed he ht₀
-    exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
+    -- No atomic operation at `atom := false` (`TInvAt.not_atomicStep`).
+    exact (hs.up.not_atomicStep hp ha).elim
+  | atomicVol _ hp hv => exact (hs.up.not_atomicVolStep hp hv).elim
   | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB | callPreCompUB => trivial
   | call _ hc =>
@@ -767,7 +759,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     · exact hs g (List.mem_cons_of_mem _ hg)
 
 /-- **Every C step keeps the typing invariant**, for units with
-`TypedAt fl`, from a state with `Progress.SInvAt ⟨fl, vo, false⟩`. A statement
+`TypedAt fl`, from a state with `Progress.SInvAt ⟨fl, vo, false, false⟩`. A statement
 expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 (`Step.exprS`) a full expression of `SETAt`, whose steps (`sePre_step`,
 `sePost_step`) are to the statements, typed by the view's statement
@@ -775,7 +767,7 @@ expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 of the statements (`seEnd_step`) is to the `.void` value or to a state
 of `SETAt`. -/
 theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s) (hs : TInvAt ps fl vo s) :
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, false, false⟩ (srcL ps) s) (hs : TInvAt ps fl vo s) :
     TInvAt ps fl vo s' := by
   cases s with
   | expr e c k a stk m =>
