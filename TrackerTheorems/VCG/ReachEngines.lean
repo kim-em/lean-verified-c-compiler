@@ -110,9 +110,9 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 /-- **`if (x' op R) t else e`** for an integer slot `x`, where `x'` is
 `++x`, `--x`, `x++` or `x--` (`pre`, `inc`; `vcg_iteInc`). The comparison
 uses the new value for a prefix operator and the old one for a postfix
-one (C17 6.5.2.4p2); either branch starts from the memory with the
+one (C17 6.5.2.4p2-3 for postfix, 6.5.3.1p2-3 for prefix); either branch starts from the memory with the
 updated `x`. -/
-theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String}
+theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
     (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
@@ -122,6 +122,7 @@ theorem reach_vcg_iteInc (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} {y : Int} (hkc : cmpIsInt kcm) (hR : pureVal ⟨L, A⟩ M R = some y)
     (hag : ∀ e₀, Sub e₀ R → ValsAgree ⟨L, A⟩ (storeMem M s.b n (convInt L.target kl r)) M e₀)
     (hav : LoadsAvoid ⟨L, A⟩ M s.b R) {v' : Int} (hw : wrapInt sg n (convInt L.target kl r) = v') {tS eS : Stmt}
+    (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.ite (.mk (.cmp o kcm (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
       tyI catI locI) R fe') ty cat loc) tS eS) k A stk M, log))
     (ht : cmpRes o (incVal L.target pre kl z r) y ≠ 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →

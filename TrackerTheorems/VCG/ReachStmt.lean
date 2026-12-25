@@ -235,7 +235,7 @@ theorem reach_compoundStmt (hIK : IKeep I K) {lhs rhs : Ast.Expr} {o : ArithOp} 
 /-- **The end of a pass through a `for` body with a step**: the step to
 the evaluation of the `for` step expression (`hs`, from its first state).
 `reach_nullForStepR` composes the evaluation to its value, the value
-discarded and the loop tested again. -/
+discarded and the return to the loop head. -/
 theorem reach_nullForStep (hIK : IKeep I K) {c : Option Ast.Expr} {e : Ast.Expr} {body : Stmt} {i : ForInit}
     {k a stk m} (hI : I (.stmt .null (.loopFor c (some e) body i k) a stk m, log))
     (hs : I (.expr (.src e) (.forStep c (some e) body i) k a stk m, log) →
@@ -246,7 +246,7 @@ theorem reach_nullForStep (hIK : IKeep I K) {c : Option Ast.Expr} {e : Ast.Expr}
 /-- **The end of a pass through a `for` body with a step**, composed
 (`exec_nullForStep`): the step's evaluation (`hs`, a derivation to the
 states `R`), each of which is a value of the step, with `I`, from which,
-the value discarded, the loop is tested again (`hR`). The evaluation may
+the value discarded, the loop returns to its head (`hR`). The evaluation may
 make events. -/
 theorem reach_nullForStepR (hIK : IKeep I K) {c : Option Ast.Expr} {e : Ast.Expr} {body : Stmt} {i : ForInit}
     {k a stk m} {R : State × List Event → Prop} (hI : I (.stmt .null (.loopFor c (some e) body i k) a stk m, log))
@@ -375,7 +375,8 @@ theorem reach_loop {c : Ast.Expr} {body k a stk} (inv : Mem → List Event → P
       Reach (openLTS L E) I W Q (.stmt (.while c body) k a stk m, log) :=
   reach_loopStmt inv μ h
 
-/-- **A `for` loop cut at its test** (`exec_loopFor`). -/
+/-- **A `for` loop cut at its loop head** (`exec_loopFor`; the head of
+`for (;;)`, `c = none`, has no test). -/
 theorem reach_loopFor {c : Option Ast.Expr} {st : Option Ast.Expr} {body : Stmt} {i : ForInit} {k a stk}
     (inv : Mem → List Event → Prop) (μ : Mem → Nat)
     (h : ∀ m log, inv m log → I (.stmt (.for c st body i) k a stk m, log) →
