@@ -675,10 +675,10 @@ code, the blocks `fr`). -/
 def RetOK (us : List Lc.Unit) (E : EnvSpec) (X : Lc.State) (lg : List Event) (a : Lc.Act) (stk' : List Lc.Frame)
     (m : Mem) (fr : List BlockId) (v : Val) : Prop :=
   ∃ kk mm, Star (Lc.lts us E) (X, lg) [] (.ret v kk a stk' mm, lg) ∧ mm.freeAll kk.scopes = m.freeAll fr ∧
-    (∀ f m₁ x, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x → ∃ m₁', Cfg.ToAbiRet (mm.withAddrs f) a.fn.sig.ret v m₁' x ∧
-      m₁'.freeAll kk.scopes = m₁.freeAll fr) ∧
-    (∀ f m₁' x, Cfg.ToAbiRet (mm.withAddrs f) a.fn.sig.ret v m₁' x → ∃ m₁, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ x ∧
-      m₁'.freeAll kk.scopes = m₁.freeAll fr)
+    (∀ f m₁ x, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ x →
+      ∃ m₁', Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (mm.withAddrs f) v m₁' x ∧ m₁'.freeAll kk.scopes = m₁.freeAll fr) ∧
+    (∀ f m₁' x, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (mm.withAddrs f) v m₁' x →
+      ∃ m₁, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ x ∧ m₁'.freeAll kk.scopes = m₁.freeAll fr)
 
 theorem RetOK.pre {X Y : Lc.State} {lg a stk' m fr v} (h : Star (Lc.lts us E) (X, lg) [] (Y, lg))
     (hY : RetOK us E Y lg a stk' m fr v) : RetOK us E X lg a stk' m fr v := by
@@ -776,6 +776,16 @@ theorem toAbiRet_void {m m' : Mem} {rt m₁ x} (h : Cfg.ToAbiRet m rt .void m₁
   | missing h => exact ⟨rfl, .missing h⟩
   | missingFlt => exact ⟨rfl, .missingFlt⟩
 
+/-- Returning no value prepares the return from any memory, and leaves
+the memory alone: the preparation skips the result object, if any, and
+exposes nothing (`Cfg.RetExpose.missing`). -/
+theorem retPrep_void {m m' : Mem} {rb rt m₁ x} (h : Cfg.RetPrep rb rt m .void m₁ x) :
+    m₁ = m ∧ Cfg.RetPrep rb rt m' .void m' x := by
+  obtain ⟨m₀, he, ht⟩ := h
+  cases he with
+  | plain => obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m') ht; exact ⟨rfl, ⟨m', .plain, h'⟩⟩
+  | missing => obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m') ht; exact ⟨rfl, ⟨m', .missing, h'⟩⟩
+
 theorem retOK_top (a : Lc.Act) (bs : List BlockId) (stk' : List Lc.Frame) (m : Mem) (lg : List Event) (v : Val)
     (L : List BlockId) (hv : Cfg.retVal instrSem (us.map linearise) (cact a L) none = some v) :
     RetOK us E (.stmt .skip (.scope bs .stop) a stk' m) lg a stk' m bs v := by
@@ -784,9 +794,9 @@ theorem retOK_top (a : Lc.Act) (bs : List BlockId) (stk' : List Lc.Frame) (m : M
       (.ret .void .stop a stk' (m.freeAll bs), lg) :=
     Star.step (l := none) (lcSilent Lc.Step.skipScope) (Star.single (l := none) (lcSilent Lc.Step.skipStop))
   refine ⟨.stop, m.freeAll bs, hs, rfl, fun f m₁ x h => ?_, fun f m₁ x h => ?_⟩
-  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := (m.freeAll bs).withAddrs f) h
+  · obtain ⟨rfl, h'⟩ := retPrep_void (m' := (m.freeAll bs).withAddrs f) h
     exact ⟨_, h', by simp [Lc.Cont.scopes, C.Mem.freeAll, C.Mem.withAddrs_freeAll]⟩
-  · obtain ⟨rfl, h'⟩ := toAbiRet_void (m' := m.withAddrs f) h
+  · obtain ⟨rfl, h'⟩ := retPrep_void (m' := m.withAddrs f) h
     exact ⟨_, h', by simp [Lc.Cont.scopes, C.Mem.freeAll, C.Mem.withAddrs_freeAll]⟩
 
 /-- **What the code's return frees**, `Lc` frees: at a return of the
@@ -1354,20 +1364,22 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) (L := L) hck hds (SI.skip hk) hLR hax
           hsuf.tail hstk htm) (.instr hx)
-      | opUB hc hv hno hnf =>
-        refine Goal.bad (.instrUB hc hv (fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩) fun h => hnf ?_)
+      | opUB hc hv hno hna =>
+        refine Goal.bad (.instrUB hc hv (fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩)
+          (fun ⟨ev, ρ', m', h⟩ => hna ⟨ev, ρ', m', h.atomVolEv, ?_⟩))
         · show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
-        · change Cfg.ExposeFails (instrSem.eval _ _) _ _; rw [ctx_cact]; exact h
+        · show AtomVolInstrStep _ _ _ _ _ _ _; rw [ctx_cact]; exact h
       | vaArgPlacedUB hva hrm hno =>
         refine Goal.bad (.vaArgPlacedUB hva hrm fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩)
         show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
-      | exposeRefused hf =>
-        change Cfg.ExposeFails (instrSem.eval _ _) _ _ at hf; rw [ctx_cact] at hf
-        exact Goal.step .refused (.exposeRefused hf)
       | @vol _ _ _ _ _ _ ev ρ' m' _ _ hx =>
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) (L := L) hck hds (SI.skip hk) hLR hax
           hsuf.tail (recordEv_rel hstk) htm) (.vol hx)
+      | @atomVol _ _ _ _ _ _ ev ρ' m' _ _ hx =>
+        rw [ctx_cact] at hx
+        exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) (L := L) hck hds (SI.skip hk) hLR hax
+          hsuf.tail (recordEv_rel hstk) htm) (.atomVol hx)
       | volUB hv hno =>
         refine Goal.bad (.volUB hv fun ⟨ev, ρ', m', h⟩ => hno ⟨ev, ρ', m', h.volEv, ?_⟩)
         show VolInstrStep _ _ _ _ _ _ _; rw [ctx_cact]; exact h

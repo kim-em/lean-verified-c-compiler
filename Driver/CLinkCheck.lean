@@ -1213,7 +1213,7 @@ def fnNamed (P : Program) : List Nat :=
   let rec go : Nat → List Nat → List Nat
     | 0, _ => List.range n
     | k + 1, seen =>
-      match (VerifiedCC.Frontend.Slice.twinHits (fun c => !seen.contains c) P (fun _ => true))[0]? with
+      match (VerifiedCC.Frontend.Slice.twinHits (fun c => !seen.contains c) (fun _ => false) P (fun _ => true))[0]? with
       | none => seen
       | some h => if h.comp < n then go k (h.comp :: seen) else List.range n
   go (n + 1) []
@@ -1262,7 +1262,7 @@ def crossTwinHit (L : Linked) : Option (Nat × Option (Nat × Nat) × VerifiedCC
     -- one: the unit defined it, so its type is a site as it was before
     -- the rewrite.
     let ret := L.retained u
-    (VerifiedCC.Frontend.Slice.twinHits bad P (fun n => defs.refs.contains n || ret.contains n))[0]?.map fun h =>
+    (VerifiedCC.Frontend.Slice.twinHits bad (fun _ => false) P (fun n => defs.refs.contains n || ret.contains n))[0]?.map fun h =>
       (u, (xs.find? (·.1 == h.comp)).map (·.2), h)
 
 /-- No unit of the link has a site whose type holds a function type
@@ -1281,12 +1281,85 @@ def twinProblem (L : Linked) : String :=
     s!"{h.loc}: {h.what} has type '{VerifiedCC.Frontend.Slice.QualType.show (L.enums u) h.type}', whose function type names {VerifiedCC.Frontend.Slice.compDesc (L.comps u) h.comp}, and {twin}, of the same tag and kind or, untagged, of the same member names and bit-field widths, that the link check does not find compatible with it: a type of a third unit may be compatible with both (C17 6.2.7p1), and then a call through a pointer converted between function types naming the two may be defined in C17 where the semantics, which compares the called type with the function's through the defining unit's tables (or those of one home unit, for a definition outside the checked units) and asks completed entries of two units for one layout (C.CompMatch), leaves it undefined; refused as a conservative test for that possible mismatch (decision 72; docs/C-SEMANTICS.md, the home of an external definition) [slice.fnptr-twin]"
   | none => "the link check fails"
 
+/-- **Enumerated twins across units** (decision 72, docs/design/ENUMS.md
+E3-ii): the first pair of units `u < v` and entries of their tables that
+are compatible in C17 (6.2.7p1: complete, the same tag, the same
+constants) but of different compatible integer types or uses of a fixed
+underlying type (`Slice.enumTwin`: GCC's `packed` attribute or
+`-fshort-enums` in one unit), which the semantics' `C.enumMatch` does not
+relate. A call through a pointer type naming one of a function defined
+with the other, or a `va_arg` of a pointer to one of an argument of a
+pointer to the other, is defined in C and undefined in the semantics.
+Refused, every pair of the units' tables whether or not they are used;
+the intake refuses twins within one unit (`Slice.checkEnumTwins`). -/
+def enumTwinHit (L : Linked) : Option (Nat × Nat × EnumInfo) :=
+  -- The units' nonempty tables once, in order, each with its index.
+  let ts := ((List.range L.units.length).map fun u => (u, (L.enums u).toList)).filter (!·.2.isEmpty)
+  let rec go : List (Nat × List EnumInfo) → Option (Nat × Nat × EnumInfo)
+    | [] => none
+    | (u, es) :: rest =>
+      (rest.findSome? fun (v, es') =>
+        es.findSome? fun e => if es'.any (VerifiedCC.Frontend.Slice.enumTwin e) then some (u, v, e) else none) <|> go rest
+  go ts
+
+/-- No two units of the link have enumerated twins (`enumTwinHit`). -/
+def enumTwinUnitsOK (L : Linked) : Bool := (enumTwinHit L).isNone
+
+/-- Why `enumTwinUnitsOK` fails. -/
+def enumTwinProblem (L : Linked) : String :=
+  match enumTwinHit L with
+  | some (u, v, e) =>
+    s!"C units {u + 1} and {v + 1} of the link have complete enumerated types{(e.tag.map (s!" 'enum " ++ · ++ "'")).getD " without a tag"} with the same constants and different compatible integer types (GCC's packed attribute or -fshort-enums): they are compatible in C17 (6.2.7p1), but the semantics compares enumerated types of two units by their compatible integer types too (C.enumMatch), so a call or va_arg through one of a function or argument of the other would be undefined there where C defines it; refused as a conservative test (decision 72, docs/design/ENUMS.md E3-ii) [slice.type]"
+  | none => "the link check fails"
+
+/-- **Calls out with an enumerated type in the signature** (decision 72,
+docs/design/ENUMS.md E3-ii): the first unit and declaration among its
+used declarations of a function it does not define whose type holds an
+enumerated type, or, in a unit with an enumerated type, that has a
+declaration at block scope (`Slice.enumOutDecls`, with the unit's `used` as
+`crossTwinHit` recomputes it), when no unit of the link defines the
+function, so that the environment does (`C.Linked.funDefs` empty;
+`C.ExtDefOK`). The environment's definition is read in one home unit's
+tables, which another translation unit's enumerated type may not be in:
+with `int f(enum E *);` declared, for `enum E { V = 256 }`, and the
+environment's `f` taking a pointer to GCC's `packed` `enum E { V = 256
+}`, of compatible type `unsigned short`, a direct call and a call
+through a pointer of type `int (*)(unsigned short *)` the environment
+gives are both defined in C (C17 6.2.7p1, 6.7.2.2p4, 6.5.2.2p9), and no
+type of a home is compatible with both. A function one of the link's
+units defines is called by `C.CallStep.internal`, at its definition's
+type, and is not refused. A declaration the unit does not use is not
+refused (as before E3-ii, when the intake refused the used ones by
+type): `C.ExtDefOK` still compares it, a known imprecision
+(docs/C-SEMANTICS.md, the home of an external definition). -/
+def enumOutHit (L : Linked) : Option (Nat × FunctionDecl) :=
+  (List.range L.units.length).findSome? fun u =>
+    let P := L.prog u
+    let cands := VerifiedCC.Frontend.Slice.enumOutDecls P (fun _ => true)
+    if cands.isEmpty then none else
+    let defs := VerifiedCC.Frontend.Slice.defsCheck true P
+    let ret := L.retained u
+    (VerifiedCC.Frontend.Slice.enumOutDecls P (fun n => defs.refs.contains n || ret.contains n)).findSome? fun f =>
+      if (L.funDefs (symOf u f.symbol f.linkage)).isEmpty then some (u, f) else none
+
+/-- No unit calls out to the environment through a declaration whose
+type holds an enumerated type (`enumOutHit`). -/
+def enumOutOK (L : Linked) : Bool := (enumOutHit L).isNone
+
+/-- Why `enumOutOK` fails. -/
+def enumOutProblem (L : Linked) : String :=
+  match enumOutHit L with
+  | some (u, f) =>
+    s!"{f.loc}: the function '{f.name}', of type '{VerifiedCC.Frontend.Slice.QualType.show (L.enums u) (.mk (.function f.type) {} none)}', which holds an enumerated type or, in a unit with one, is declared at block scope (where its visible type may hold one), is declared and used but defined by no C unit of the link: the environment's definition is read in one unit's tables, and another translation unit's enumerated type (GCC's packed attribute, -fshort-enums, a forward declaration) may be compatible with types the semantics does not relate (C17 6.2.7p1, 6.7.2.2p4), so its calls may be defined in C17 where the semantics leaves them undefined; refused as a conservative test until the environment's definition has tables of its own (decision 72; docs/design/ENUMS.md E3-ii; docs/C-SEMANTICS.md, the home of an external definition) [slice.type]"
+  | none => "the link check fails"
+
 /-- `wfCheck` given `wfCore`'s result: the one place that combines it
-with the member-type guard (`enumUnitsOK`) and the twin guard
-(`twinUnitsOK`), so that `problem`, which has computed
+with the member-type guard (`enumUnitsOK`), the twin guard
+(`twinUnitsOK`), the enumerated twin guard (`enumTwinUnitsOK`) and the
+enumerated call-out guard (`enumOutOK`), so that `problem`, which has computed
 `wfCore` already, runs neither test twice (issue #111). -/
 def wfCheckWith (core : Bool) (L : Linked) : Bool :=
-  core && enumUnitsOK L && twinUnitsOK L
+  core && enumUnitsOK L && twinUnitsOK L && enumTwinUnitsOK L && enumOutOK L
 
 /-- **The link check** of units elaborated by the frontend, for any
 caller (the driver's post-link gate through `problem`, `--check-image`
@@ -1302,9 +1375,9 @@ Enumerated types elsewhere in a declaration's type are compared by
 their definitions (C17 6.2.7p1), and this does not refuse them (issue
 #111): a prototype returning `enum e { A }` does not link with a
 definition returning `enum d { B, C }`, whatever their indices, and
-does with one returning `enum e { A }`. The intake refuses enumerated
-parameters and results (`Slice.enumSigReject`, until
-docs/design/ENUMS.md E3-ii).
+does with one returning `enum e { A }`. Since docs/design/ENUMS.md
+E3-ii the intake admits enumerated parameters and results; the
+semantics' calls compare them at the units' tables (`C.Linked.CompatTy`).
 A caller with elaborated units that have not passed the intake
 (`Slice.check`) gets `C.Linked.WF` from this check, not the slice.
 
@@ -1330,8 +1403,10 @@ def wfCheck (L : Linked) : Bool :=
 
 /-- **Soundness**: a set of units `wfCheck` accepts links (`C.Linked.WF`). -/
 theorem wfCheck_sound {L : Linked} (h : wfCheck L = true) : L.WF := by
-  simp only [wfCheck, wfCheckWith, Bool.and_eq_true] at h
-  exact wfCore_sound h.1.1
+  -- Through `wfCore` alone, so that the guards after it may change.
+  cases hc : wfCore L
+  · simp [wfCheck, wfCheckWith, hc] at h
+  · exact wfCore_sound hc
 
 /-- Why units that pass `wfCore` fail `enumUnitsOK`: the first symbol a
 declaration of which reaches a member whose type mentions an enumerated
@@ -1339,7 +1414,7 @@ type outside the slice, or a complex or atomic type
 (`enumOK`), which the slice refuses, though the units link. -/
 def enumProblem (L : Linked) : String :=
   match L.syms.find? (!enumOK L ·) with
-  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type mentions an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a GNU one with a constant outside int and no fixed underlying type, a bit-field, or one in a function type), or a complex or atomic type; these types in structures and unions are outside the slice"
+  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type mentions an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or a complex or atomic type; these types in structures and unions are outside the slice"
   | none => "the link check fails"
 
 /-- The first static initialiser of `P` whose typed form names a
@@ -1495,7 +1570,9 @@ def problem (units : List (Profile × Program)) (names : List (String × String)
   let U := useSets L
   let core := wfCoreWith U L
   if wfCheckWith core L then none
-  else if core then some (if enumUnitsOK L then twinProblem L else enumProblem L)
+  else if core then some (if !enumUnitsOK L then enumProblem L
+    else if !twinUnitsOK L then twinProblem L
+    else if !enumTwinUnitsOK L then enumTwinProblem L else enumOutProblem L)
   else coreProblemWith U L fun u => match names[u]? with
     | some (n, t) => if (names.filter (·.1 == n)).length > 1 then s!"{n} (tag {t})" else n
     | none => s!"unit {u + 1}"

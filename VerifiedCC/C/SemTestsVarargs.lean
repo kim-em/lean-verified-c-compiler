@@ -2319,7 +2319,7 @@ theorem vaCallOut_no_ub (L : Linked) (E : EnvSpec) (log : List Event) {e c k a s
     rw [hb] at hb'; cases hb'
     rw [hkd] at hkd'; cases hkd'
   | stmtExprUB _ hp => cases hs; exact hse _ _ _ _ _ _ _ _ hp
-  | atomicUB hp har | atomicVolUB hp har => cases hs; exact (hat _ _ _ hp).1 har
+  | atomicUB hp har | atomicVolUB hp har | atomicHitUB hp har => cases hs; exact (hat _ _ _ hp).1 har
   | atomicUBSome hp hu => cases hs; exact (hat _ _ _ hp).2 hu
   | call _ hcs => subst hw; cases hcs
   | asmConflictUB | asmUB | asmVolUB | asmPlaceUB => cases hs; exact absurd rfl (hasm _ _ _ _ _)

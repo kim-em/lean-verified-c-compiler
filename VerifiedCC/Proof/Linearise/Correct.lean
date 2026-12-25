@@ -155,13 +155,13 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
             instrSem.vexec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ev ρ' m'
         · obtain ⟨ev, ρ', m', he, h⟩ := h; exact ⟨some ev, _, .vol hv he h⟩
         · exact ⟨none, _, .volUB hv h⟩
+      by_cases ha : ∃ ev ρ' m', Cfg.AtomVolEv i ev ∧
+          instrSem.avexec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ev ρ' m'
+      · obtain ⟨ev, ρ', m', he, h⟩ := ha; exact ⟨some ev, _, .atomVol h.isAtomic he h⟩
       by_cases hc : Cfg.isCall i = false
       · by_cases h : ∃ ρ' m', instrSem.exec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ρ' m'
         · obtain ⟨ρ', m', h⟩ := h; exact ⟨none, _, .op hc (by simpa using hv) h⟩
-        · by_cases hx : Cfg.ExposeFails (instrSem.eval ((cact a live).ctx (us.map linearise)) (cact a live).temps) m i
-          · cases i <;> simp only [Cfg.ExposeFails] at hx
-            exact ⟨none, _, .exposeRefused hx⟩
-          · exact ⟨none, _, .opUB hc (by simpa using hv) h hx⟩
+        · exact ⟨none, _, .opUB hc (by simpa using hv) h ha⟩
       · cases i with
         | call dst f sig args =>
           by_cases h : ∃ l c, Cfg.CallStep instrSem (us.map linearise) lg (cact a live) dst f sig args rest term stk m l c
@@ -240,17 +240,17 @@ theorem run_progress {s k a stk stk' m env T Δ L} {t : Tail} (lg : List Event) 
         · exact .inr ⟨none, _, .retInternal hrv hi⟩
       · have hn : ∀ dst body term a' stk₀, stk ≠ .internal dst body term a' :: stk₀ :=
           fun dst body term a' stk₀ h => hint ⟨dst, body, term, a', stk₀, h⟩
-        by_cases hex : ∃ m₁ x m₃ m₄ sn, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+        by_cases hex : ∃ m₁ x m₃ m₄ sn, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x ∧
             (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ ∧ m₄.SnapOK sn
         · obtain ⟨m₁, x, m₃, m₄, sn, hT, hE, hrs, hsn⟩ := hex
           exact .inr ⟨_, _, .retOut hn hrv hT hE hrs hsn⟩
-        by_cases hrf : (∃ f' m₁ x m₃, Cfg.ToAbiRet (m.withAddrs f') a.fn.sig.ret v m₁ x ∧
+        by_cases hrf : (∃ f' m₁ x m₃, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f') v m₁ x ∧
             (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃) ∧
-            ¬ ∃ m₁ x m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ x ∧
+            ¬ ∃ m₁ x m₃ m₄, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ x ∧
               (m₁.freeAll ((cact a L).retFrees f)).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
         · obtain ⟨⟨f', m₁, x, m₃, hT, hE⟩, hno⟩ := hrf
           exact .inr ⟨_, _, .retOutRefused hn hrv hT hE hno⟩
-        · by_cases hT : ∃ f' m₁ x, Cfg.ToAbiRet (m.withAddrs f') a.fn.sig.ret v m₁ x
+        · by_cases hT : ∃ f' m₁ x, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f') v m₁ x
           · obtain ⟨f', m₁, x, hT⟩ := hT
             obtain ⟨kk, mm, h1, -, hA, hB⟩ := hX v hrv
             refine .inl ⟨_, h1, by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], by simp [Lc.lts], ?_⟩

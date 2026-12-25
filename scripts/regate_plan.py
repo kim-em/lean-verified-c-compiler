@@ -176,8 +176,8 @@ tampering). tests/run.sh --gate --check-env adds its own
 conditions: PYTHONDONTWRITEBYTECODE=1 exactly; a checkout path of
 letters, digits and . _ / + - only (the harnesses split tool paths on
 blanks); no replacement refs (git runs without replacement objects, as
-here); no FIFO, socket or device in the checkout outside .git and
-.lake, every directory there readable, writable and searchable, and no
+here); no FIFO, socket or device in the checkout outside .git, .lake
+and tests/out, every directory there readable, writable and searchable, and no
 default ACL on one; a umask leaving the owner every bit; HOME, TMPDIR
 and LAKE_CACHE_DIR, when set, absolute; and scripts/dep_pins.py
 --strict (the packages directory relative, inside the workspace, with
@@ -200,8 +200,9 @@ pins), and once more after all the checks have finished, and both must exit 0 wi
 state line; after the run the checkout holds the run's
 own tests/out/ and __pycache__/, which that check allows: status allows
 them as ignored entries, and its special-file, permission and ACL scans
-skip tests/out/ (the run's probes leave a FIFO and default ACLs there;
-before the run, the gate's own scan covers it).
+skip tests/out/ (the run's probes leave default ACLs there, and one
+stopped part way could leave its FIFO; before the run, the gate's own
+scan covers it).
 
 What counts as a changed input of an entry:
   - tests/run.sh, for an area: any change (its blocks share setup,

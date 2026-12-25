@@ -150,7 +150,7 @@ theorem step_inv {gs : List Cfg.Unit} {E : C.EnvSpec} {log : List C.Event} {s : 
     {s' : State} (hi : Inv s) (h : Step instrSem gs E log s l s') : Inv s' := by
   cases h with
   | op => exact ⟨hi.1.tail, hi.2⟩
-  | vol => exact ⟨hi.1.tail, frames_recordEv _ _ hi.2⟩
+  | vol | atomVol => exact ⟨hi.1.tail, frames_recordEv _ _ hi.2⟩
   | call hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ _ _ he =>
@@ -430,13 +430,16 @@ theorem step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C.
     (hi : Inv s) (h : Step instrSem gs E log s l s') : Step instrSem (gs.map prune) E log (prState s) l (prState s') := by
   cases h with
   | op hc hv he => exact .op hc hv (by rw [ctx_pr]; exact he)
-  | opUB hc hv hn hf => exact .opUB hc hv (by rw [ctx_pr]; exact hn) (by rw [ctx_pr]; exact hf)
+  | opUB hc hv hn ha => exact .opUB hc hv (by rw [ctx_pr]; exact hn) (by rw [ctx_pr]; exact ha)
   | vaArgPlacedUB hva hrm hn => exact .vaArgPlacedUB hva hrm (by rw [ctx_pr]; exact hn)
-  | exposeRefused hf => exact .exposeRefused (by rw [ctx_pr]; exact hf)
   | vol hv he hx =>
     show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
     rw [← prFrame_recordEv]
     exact .vol hv he (by rw [ctx_pr]; exact hx)
+  | atomVol hv he hx =>
+    show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
+    rw [← prFrame_recordEv]
+    exact .atomVol hv he (by rw [ctx_pr]; exact hx)
   | volUB hv hn => exact .volUB hv (by rw [ctx_pr]; exact hn)
   | call hc => exact .call (callStep_fwd hc)
   | callUB hn => exact .callUB fun ⟨l, s, hc⟩ => hn (callStep_iff.mp ⟨l, s, hc⟩)
@@ -471,13 +474,13 @@ theorem step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C.
     show Step _ _ _ _ _ _ (.wait (List.map _ _) _)
     rw [← prFrame_recordEv]
     exact .retOut ((pr_notInternal _).mpr hn) (by rw [retVal_pr]; exact hv)
-      (by rw [prAct_fn, pruneFunc_sig]; exact ha) hx hrs hs
+      (by rw [prAct_fn, pruneFunc_sig, pruneFunc_resBytes]; exact ha) hx hrs hs
   | retOutRefused hn hv ha hx hno =>
     exact .retOutRefused ((pr_notInternal _).mpr hn) (by rw [retVal_pr]; exact hv)
-      (by rw [prAct_fn, pruneFunc_sig]; exact ha) hx (by rw [prAct_fn, pruneFunc_sig]; exact hno)
+      (by rw [prAct_fn, pruneFunc_sig, pruneFunc_resBytes]; exact ha) hx (by rw [prAct_fn, pruneFunc_sig, pruneFunc_resBytes]; exact hno)
   | retOutUB hn hv ha =>
     exact .retOutUB ((pr_notInternal _).mpr hn) (by rw [retVal_pr]; exact hv)
-      (by rw [prAct_fn, pruneFunc_sig]; exact ha)
+      (by rw [prAct_fn, pruneFunc_sig, pruneFunc_resBytes]; exact ha)
   | retUB hv => exact .retUB (by rw [retVal_pr]; exact hv)
   | trap => exact .trap
   | @extRet f args hist rt dst body term a stk m r ops m₁ m₂ v hops habi hbr =>
@@ -545,18 +548,18 @@ theorem step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C
         | retOut hn hv ha hx hrs hs =>
           subst hS
           rw [retVal_pr] at hv
-          rw [prAct_fn, pruneFunc_sig] at ha
+          rw [prAct_fn, pruneFunc_sig, pruneFunc_resBytes] at ha
           refine ⟨_, .retOut ((pr_notInternal _).mp hn) hv ha hx hrs hs, ?_⟩
           simp only [prState, prFrame_recordEv]
         | retOutRefused hn hv ha hx hno =>
           subst hS
           rw [retVal_pr] at hv
-          rw [prAct_fn, pruneFunc_sig] at ha hno
+          rw [prAct_fn, pruneFunc_sig, pruneFunc_resBytes] at ha hno
           exact ⟨.refused, .retOutRefused ((pr_notInternal _).mp hn) hv ha hx hno, rfl⟩
         | retOutUB hn hv ha =>
           subst hS
           rw [retVal_pr] at hv
-          rw [prAct_fn, pruneFunc_sig] at ha
+          rw [prAct_fn, pruneFunc_sig, pruneFunc_resBytes] at ha
           exact ⟨_, .retOutUB ((pr_notInternal _).mp hn) hv ha, rfl⟩
         | retUB hv =>
           rw [retVal_pr] at hv
@@ -571,12 +574,15 @@ theorem step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C
         simp only [prState] at h
         cases h with
         | op hc hv he => rw [ctx_pr] at he; exact ⟨_, .op hc hv he, rfl⟩
-        | opUB hc hv hn hf => rw [ctx_pr] at hn hf; exact ⟨_, .opUB hc hv hn hf, rfl⟩
+        | opUB hc hv hn ha => rw [ctx_pr] at hn ha; exact ⟨_, .opUB hc hv hn ha, rfl⟩
         | vaArgPlacedUB hva hrm hn => rw [ctx_pr] at hn; exact ⟨_, .vaArgPlacedUB hva hrm hn, rfl⟩
-        | exposeRefused hf => rw [ctx_pr] at hf; exact ⟨_, .exposeRefused hf, rfl⟩
         | vol hv he hx =>
           rw [ctx_pr] at hx
           refine ⟨_, .vol hv he hx, ?_⟩
+          simp only [prState, prFrame_recordEv]; rfl
+        | atomVol hv he hx =>
+          rw [ctx_pr] at hx
+          refine ⟨_, .atomVol hv he hx, ?_⟩
           simp only [prState, prFrame_recordEv]; rfl
         | volUB hv hn => rw [ctx_pr] at hn; exact ⟨_, .volUB hv hn, rfl⟩
         | call hc =>

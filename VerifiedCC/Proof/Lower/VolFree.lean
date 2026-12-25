@@ -567,32 +567,10 @@ theorem objsNoVol_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us 
   exact noVolTy_good (def_vars_good (inSlice_of_lowers hl hP) hmem hb v hv)
 
 open VolFree in
-/-- **No subobject of a parameter or an automatic object of a unit that
-lowers is volatile** (`Progress.AutoNoVol`, `SettingAt.autoNoVol`):
-their types are `Good` (`def_vars_good`, from `Slice.checkLocal` and
-`Slice.compFunction`, at either flag of the floats slice and whatever
-the flag `vol` of the typing), and so is each
-subobject (`WellTyped.subobject_good`), whose qualifiers then have no
-`volatile` (`hasVolatile`). -/
-theorem autoNoVol_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InSliceAt fl P) :
-    Progress.AutoNoVol Target.x86_64_linux P := by
-  intro d hd b hb v hv path off sty hsub
-  exact C.VolFree.hasVolatile_quals (WellTyped.subobject_good path v.type (def_vars_good h hd hb v hv) hsub).1
-
-open VolFree in
-/-- So for every unit that lowers. -/
-theorem autoNoVol_of_lower {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
-    (hl : LowersAt fl vo R ps us) : ∀ P ∈ ps, Progress.AutoNoVol Target.x86_64_linux P := by
-  intro P hP
-  obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
-  exact autoNoVol_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
-
-
-
-open VolFree in
 /-- **The parameters and automatic objects of a unit that lowers have
 `AutoVolOK`**, always by its case (a): no subobject of them is volatile
-(`autoNoVol_of_inSliceAt`), and none is an automatic volatile object,
+(their types are `Good`, `def_vars_good`, and so is each subobject,
+`WellTyped.subobject_good`, whose qualifiers have no `volatile`), and none is an automatic volatile object,
 their types having no volatile part (`def_vars_good`). Until the third
 flip, which admits case (b). -/
 theorem autoVolOK_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InSliceAt fl P) :
@@ -601,7 +579,8 @@ theorem autoVolOK_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InS
   have hg : ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, ¬ AutoVolTy v.type := fun v hv hA => by
     have := (def_vars_good h hd hb v hv).1
     rw [hA.hasVolatile] at this; cases this
-  exact ⟨fun v hv => .inl (autoNoVol_of_inSliceAt h d hd b hb v hv),
+  exact ⟨fun v hv => .inl fun path _ _ hsub =>
+      C.VolFree.hasVolatile_quals (WellTyped.subobject_good path v.type (def_vars_good h hd hb v hv) hsub).1,
     fun p hp hA => (hg p.var (List.mem_append_left _ (List.mem_map_of_mem hp)) hA).elim,
     fun v hv hA => (hg v (List.mem_append_right _ hv) hA).elim⟩
 

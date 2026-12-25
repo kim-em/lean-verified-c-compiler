@@ -18,8 +18,9 @@ return to the frame's own unit and body (the suspended activation's).
 The progress invariant is used for the active definition at a `goto`,
 to exclude temporary contexts and the `asm` contexts and frames, outside
 the slice, and to exclude `internalMemVol` (`no_internalMem`). The
-transitional `AutoNoVol` of the units dismisses the three other volatile
-entries (labels 17–19).
+other volatile entries (`internalVol`, `callInVol`, `internalVa` with a
+volatile parameter) enter `volEntry body`, which has the body's
+`StmtPT` (`stmtPT_volEntry`).
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -30,34 +31,34 @@ variable {L : C.Linked} {u : Nat} {B : FunctionBody}
 
 /-! ### The parts of a statement -/
 
-theorem stmtList_pt : ∀ {ss : List Stmt}, SrcPT L u B (stmtListMems ss) (stmtListRefs ss) (stmtListReads ss) ↔ ∀ s ∈ ss, StmtPT L u B s
-  | [] => by simp [stmtListMems, stmtListRefs, stmtListReads, SrcPT]
+theorem stmtList_pt : ∀ {ss : List Stmt}, SrcPT L u B (stmtListMems ss) (stmtListRefs ss) ↔ ∀ s ∈ ss, StmtPT L u B s
+  | [] => by simp [stmtListMems, stmtListRefs, SrcPT]
   | s :: ss => by
-    simp only [stmtListMems, stmtListRefs, stmtListReads, SrcPT.append_iff, stmtList_pt, List.forall_mem_cons, StmtPT]
+    simp only [stmtListMems, stmtListRefs, SrcPT.append_iff, stmtList_pt, List.forall_mem_cons, StmtPT]
 
 theorem stmtArr_pt {body : Array Stmt} :
-    SrcPT L u B (stmtArrMems body) (stmtArrRefs body) (stmtArrReads body) ↔ ∀ s ∈ body.toList, StmtPT L u B s := by
-  rcases body with ⟨ss⟩; simp only [stmtArrMems, stmtArrRefs, stmtArrReads]; exact stmtList_pt
+    SrcPT L u B (stmtArrMems body) (stmtArrRefs body) ↔ ∀ s ∈ body.toList, StmtPT L u B s := by
+  rcases body with ⟨ss⟩; simp only [stmtArrMems, stmtArrRefs]; exact stmtList_pt
 
 theorem stepList_pt : ∀ {sts : List InitStep},
-    SrcPT L u B (stepListMems sts) (stepListRefs sts) (stepListReads sts) ↔ ∀ st ∈ sts, StepPT L u B st
-  | [] => by simp [stepListMems, stepListRefs, stepListReads, SrcPT]
+    SrcPT L u B (stepListMems sts) (stepListRefs sts) ↔ ∀ st ∈ sts, StepPT L u B st
+  | [] => by simp [stepListMems, stepListRefs, SrcPT]
   | .store _ e :: sts => by
-    simp only [stepListMems, stepListRefs, stepListReads, SrcPT.append_iff, stepList_pt, List.forall_mem_cons, StepPT, ExprPT]
+    simp only [stepListMems, stepListRefs, SrcPT.append_iff, stepList_pt, List.forall_mem_cons, StepPT, ExprPT]
   | .zero _ :: sts | .string .. :: sts => by
-    simp only [stepListMems, stepListRefs, stepListReads, stepList_pt, List.forall_mem_cons, StepPT, true_and]
+    simp only [stepListMems, stepListRefs, stepList_pt, List.forall_mem_cons, StepPT, true_and]
 
 theorem stepArr_pt {steps : Array InitStep} :
-    SrcPT L u B (stepArrMems steps) (stepArrRefs steps) (stepArrReads steps) ↔ ∀ st ∈ steps.toList, StepPT L u B st := by
-  rcases steps with ⟨sts⟩; simp only [stepArrMems, stepArrRefs, stepArrReads]; exact stepList_pt
+    SrcPT L u B (stepArrMems steps) (stepArrRefs steps) ↔ ∀ st ∈ steps.toList, StepPT L u B st := by
+  rcases steps with ⟨sts⟩; simp only [stepArrMems, stepArrRefs]; exact stepList_pt
 
-theorem optPT_some {e} : OptPT L u B (some e) ↔ ExprPT L u B e := by simp only [OptPT, optMems, optRefs, optReads, ExprPT]
-theorem optPT_none : OptPT L u B none := by simp [OptPT, optMems, optRefs, optReads, SrcPT]
+theorem optPT_some {e} : OptPT L u B (some e) ↔ ExprPT L u B e := by simp only [OptPT, optMems, optRefs, ExprPT]
+theorem optPT_none : OptPT L u B none := by simp [OptPT, optMems, optRefs, SrcPT]
 
-macro "stmt_pt" : tactic => `(tactic| simp only [StmtPT, ExprPT, OptPT, stmtMems, stmtRefs, stmtReads, SrcPT.append_iff])
+macro "stmt_pt" : tactic => `(tactic| simp only [StmtPT, ExprPT, OptPT, stmtMems, stmtRefs, SrcPT.append_iff])
 
-theorem stmtPT_null : StmtPT L u B .null := by simp [StmtPT, stmtMems, stmtRefs, stmtReads, SrcPT]
-theorem stmtPT_goto {l} : StmtPT L u B (.goto l) := by simp [StmtPT, stmtMems, stmtRefs, stmtReads, SrcPT]
+theorem stmtPT_null : StmtPT L u B .null := by simp [StmtPT, stmtMems, stmtRefs, SrcPT]
+theorem stmtPT_goto {l} : StmtPT L u B (.goto l) := by simp [StmtPT, stmtMems, stmtRefs, SrcPT]
 theorem stmtPT_ite {c t e} : StmtPT L u B (.ite c t e) ↔ (ExprPT L u B c ∧ StmtPT L u B t) ∧ StmtPT L u B e := by stmt_pt
 theorem stmtPT_while {c b} : StmtPT L u B (.while c b) ↔ ExprPT L u B c ∧ StmtPT L u B b := by stmt_pt
 theorem stmtPT_switch {c b} : StmtPT L u B (.switch c b) ↔ ExprPT L u B c ∧ StmtPT L u B b := by stmt_pt
@@ -70,36 +71,46 @@ theorem stmtPT_default {b} : StmtPT L u B (.default b) ↔ StmtPT L u B b := by 
 theorem stmtPT_expr {e} : StmtPT L u B (.expr e) ↔ ExprPT L u B e := by stmt_pt
 theorem stmtPT_ret {e} : StmtPT L u B (.ret e) ↔ OptPT L u B e := by stmt_pt
 theorem stmtPT_block {xs body} : StmtPT L u B (.block xs body) ↔ ∀ s ∈ body.toList, StmtPT L u B s := by
-  simp only [StmtPT, stmtMems, stmtRefs, stmtReads]; exact stmtArr_pt
+  simp only [StmtPT, stmtMems, stmtRefs]; exact stmtArr_pt
 theorem stmtPT_init {x steps} : StmtPT L u B (.init x steps) ↔ ∀ st ∈ steps.toList, StepPT L u B st := by
-  simp only [StmtPT, stmtMems, stmtRefs, stmtReads]; exact stepArr_pt
+  simp only [StmtPT, stmtMems, stmtRefs]; exact stepArr_pt
 
-theorem exprPT_of_arr {args : Array Ast.Expr} {e} (h : SrcPT L u B (exprArrMems args) (exprArrRefs args) (exprArrReads args))
+theorem exprPT_of_arr {args : Array Ast.Expr} {e} (h : SrcPT L u B (exprArrMems args) (exprArrRefs args))
     (he : e ∈ args.toList) : ExprPT L u B e :=
-  h.mono (exprArr_sub he).1 (exprArr_sub he).2.1 (exprArr_sub he).2.2
+  h.mono (exprArr_sub he).1 (exprArr_sub he).2
 
 /-- A statement expression's parts. -/
 theorem exprPT_stmtExpr {xs body v ty c l} (h : ExprPT L u B ⟨.stmtExpr xs body v, ty, c, l⟩) :
     (∀ s ∈ body.toList, StmtPT L u B s) ∧ OptPT L u B v := by
   have h := exprPT_mk.1 h
-  simp only [nodeMems, nodeRefs, nodeReads, SrcPT.append_iff] at h
+  simp only [nodeMems, nodeRefs, SrcPT.append_iff] at h
   exact ⟨stmtArr_pt.1 h.1, h.2⟩
 
-/-- **`StmtPT` of the entry statement `volEntry body`** of a definition
-with no volatile parameter (`hasVolParam = false`): its generated prefix
-is empty, so it is the body in a block. -/
-theorem stmtPT_volEntry {body : FunctionBody} (h : StmtPT L u B body.body) (hv : hasVolParam body = false) :
-    StmtPT L u B (volEntry body) := by
+/-- **`StmtPT` of the entry statement `volEntry body`**: its generated
+prefix, the volatile parameters' initialisations from their bindings
+(`paramRead`), has no member access and names no global, so it is the
+body's. -/
+theorem stmtPT_volEntry {body : FunctionBody} (h : StmtPT L u B body.body) : StmtPT L u B (volEntry body) := by
   simp only [volEntry]
   refine stmtPT_block.2 fun s hs => ?_
   simp only [Array.toList_push, List.mem_append, List.mem_singleton,
     List.mem_filterMap] at hs
-  rcases hs with ⟨p, hp, hp'⟩ | rfl
+  rcases hs with ⟨p, -, hp'⟩ | rfl
   · split at hp'
-    · rename_i hpv
-      simp only [hasVolParam, List.any_eq_false, Bool.not_eq_true] at hv
-      rw [hv p hp] at hpv; cases hpv
     · cases hp'
+      refine stmtPT_init.2 fun st hst => ?_
+      simp only [List.toList_toArray, List.mem_singleton, Array.toList] at hst
+      subst hst
+      simp [StepPT, ExprPT, paramRead, exprMems, nodeMems, exprRefs, nodeRefs, SrcPT]
+    · cases hp'
+  · exact h
+
+/-- **`StmtPT` of the statement a definition runs** (the one `Step`'s
+`goto` rules seek in): its body, or `volEntry`'s block (`stmtPT_volEntry`). -/
+theorem stmtPT_entry {body : FunctionBody} (h : StmtPT L u B body.body) :
+    StmtPT L u B (if hasVolParam body then volEntry body else body.body) := by
+  split
+  · exact stmtPT_volEntry h
   · exact h
 
 /-! ### Paths to a jump's target -/
@@ -365,7 +376,7 @@ theorem kpt_addBase {u : Nat} {B : FunctionBody} {b : C.BlockId} {k : C.Cont} (h
 /-- A call suspends its caller with a hole at the call's position, and
 enters a body that has `StmtPT` (`BodiesPT`). -/
 theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c k a stk m l s)
-    (hB : BodiesPT L) (hAN : ∀ P ∈ L.units, Progress.AutoNoVol L.target P)
+    (hB : BodiesPT L)
     (hi : Progress.SInvAt ⟨fl, vo, false⟩ L (.expr e c k a stk m)) (he : RPT L a.unit a.body e) (hc : CPT L a.unit a.body c) (hk : KPT L a.unit a.body k)
     (hf : ∀ f ∈ stk, FramePT L f) : StatePT L s := by
   cases h with
@@ -380,8 +391,7 @@ theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallSt
     have hu := bindParams_unit hbp
     have hb := bindParams_body hbp
     refine ⟨?_, trivial, ?_⟩
-    -- vol := false: generalised by c-2a-iii-2d (label 17)
-    · rw [hu, hb]; exact stmtPT_volEntry (hB _ _ _ _ hdef) (Progress.def_noVolParam hAN hdef)
+    · rw [hu, hb]; exact stmtPT_volEntry (hB _ _ _ _ hdef)
     · simp only [List.mem_cons, forall_eq_or_imp]
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, hc, hk⟩, hf⟩
   | internalMem hp _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ _ hbp =>
@@ -393,7 +403,7 @@ theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallSt
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, cpt_addTmp hc, kpt_addBase hk⟩, hf⟩
   -- No slice state calls a function whose result is in memory internally (`no_internalMem`).
   -- Depends on Q5: if the Quake lane admits internal memory-result calls (#1544), this case
-  -- needs the `volEntry` handling, which is c-2a-iii-2d's, with labels 17–19.
+  -- needs the `volEntry` handling, as `internalVol` has (`stmtPT_volEntry`).
   | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr => exact (no_internalMem hi hp hcmp hr).elim
   | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hbp =>
     have hu := bindParams_unit hbp
@@ -402,8 +412,7 @@ theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallSt
     · show StmtPT L _ _ _
       rw [hu, hb]
       split
-      -- vol := false: generalised by c-2a-iii-2d (label 19)
-      · exact stmtPT_volEntry (hB _ _ _ _ hdef) (Progress.def_noVolParam hAN hdef)
+      · exact stmtPT_volEntry (hB _ _ _ _ hdef)
       · exact hB _ _ _ _ hdef
     · simp only [List.mem_cons, forall_eq_or_imp]
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, hc, hk⟩, hf⟩
@@ -419,7 +428,6 @@ theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallSt
 
 /-- **`StatePT` along every C step.** -/
 theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (hB : BodiesPT L)
-    (hAN : ∀ P ∈ L.units, Progress.AutoNoVol L.target P)
     (hi : Progress.SInvAt ⟨fl, vo, false⟩ L s) (hs : StatePT L s) : StatePT L s' := by
   cases h
   -- Statements.
@@ -509,11 +517,11 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
   case vlaExitS => exact ⟨hs.1, hs.2.1, hs.2.2⟩
   case gotoLeave =>
     obtain ⟨sym, hdef⟩ := hi.2.1.defn
-    have hp := seek_ppt _ (hB _ _ _ _ hdef) ‹seek _ _ = _›
+    have hp := seek_ppt _ (stmtPT_entry (hB _ _ _ _ hdef)) ‹seek _ _ = _›
     exact ⟨stmtPT_goto, (keptPart_eq_kpt ‹keptPart _ _ _ _ = _› hp hs.2.1.base).1, hs.2.2⟩
   case gotoS =>
     obtain ⟨sym, hdef⟩ := hi.2.1.defn
-    have hp := seek_ppt _ (hB _ _ _ _ hdef) ‹seek _ _ = _›
+    have hp := seek_ppt _ (stmtPT_entry (hB _ _ _ _ hdef)) ‹seek _ _ = _›
     have := keptPart_eq_kpt ‹keptPart _ _ _ _ = _› hp hs.2.1.base
     have hen := ‹Enter _ _ _ _ _ _ _ _›
     simp only [StatePT, enter_unit hen, enter_body hen]
@@ -564,9 +572,9 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
   case exprStep hp hr => exact ⟨pt_plugRed hp (pt_red hr) hs.1, hs.2⟩
   case alloca hp _ =>
     exact ⟨pt_plugRet hp (fun _ => rpt_val) hs.1, hs.2.1, hs.2.2.1.addBase, hs.2.2.2⟩
-  case call => exact pt_call ‹CallStep _ _ _ _ _ _ _ _ _ _ _› hB hAN hi hs.1 hs.2.1 hs.2.2.1 hs.2.2.2
+  case call => exact pt_call ‹CallStep _ _ _ _ _ _ _ _ _ _ _› hB hi hs.1 hs.2.1 hs.2.2.1 hs.2.2.2
   case vol hp hv => exact ⟨pt_plug hp (fun _ => pt_volStep hv) hs.1, hs.2.1, hs.2.2.1, framePT_recordEv hs.2.2.2 _⟩
-  case atomic hp _ ha _ => exact ⟨pt_plugRet hp (fun _ => pt_atomicStep ha) hs.1, hs.2⟩
+  case atomic hp _ ha _ _ => exact ⟨pt_plugRet hp (fun _ => pt_atomicStep ha) hs.1, hs.2⟩
   case atomicVol hp hv _ =>
     exact ⟨pt_plugRet hp (fun _ => pt_atomicVolStep hv) hs.1, hs.2.1, hs.2.2.1, framePT_recordEv hs.2.2.2 _⟩
   case volRMW hp hv _ _ =>
@@ -604,8 +612,7 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     rw [hu, hb]
     first
       | exact hB _ _ _ _ hdef
-      -- vol := false: generalised by c-2a-iii-2d (label 18)
-      | exact stmtPT_volEntry (hB _ _ _ _ hdef) (Progress.def_noVolParam hAN hdef)
+      | exact stmtPT_volEntry (hB _ _ _ _ hdef)
   case envIdle | asmIdle => exact hs
   case envStep =>
     simp only [StatePT, FramePT, List.mem_cons, forall_eq_or_imp] at hs ⊢
@@ -616,7 +623,7 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
   case asmS hj =>
     refine ⟨rpt_src.2 ?_, trivial, hs.2⟩
     have hh : StmtPT L _ _ (.asm _ _ _) := hs.1
-    simp only [StmtPT, stmtMems, stmtRefs, stmtReads, SrcPT.append_iff] at hh
+    simp only [StmtPT, stmtMems, stmtRefs, SrcPT.append_iff] at hh
     rcases List.mem_append.1 (List.mem_of_getElem? hj) with he | he
     · exact exprPT_of_arr hh.1 he
     · exact exprPT_of_arr hh.2 he

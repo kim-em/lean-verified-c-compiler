@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Progress.Flags
+import VerifiedCC.Proof.Progress.VlaStore
 import VerifiedCCSpec.Frontend.Scoped
 import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Plug
@@ -56,9 +57,11 @@ either, at both flags. So `SInv` alone does not say a state has no
 floating value: a `.ret` state of a `double` function with the memory's
 facts has it; what rules floats out at `false` is its reachability from
 units with `UnitsAt ⟨false, vo, false⟩`. The steps keep it at either flag
-(`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, false⟩`, a state with it and the
-jump invariant (`JInv`) is final, undefined behaviour, an environment
-violation or a trap, or has a step (`SInvAt.progress`).
+`fl`, and at either flag `va`, at `vo = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va⟩`, a state with it, the
+jump invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
+locals' shape (`StateShape`) is final, undefined behaviour, an
+environment violation, a fault or a trap, or has a step
+(`SInvAt.progress`).
 
 Owner: lane A.
 -/
@@ -124,9 +127,9 @@ complex type, or a floating one of no ABI format; whose rules are
 whose result is no structure or union, or one returned in memory
 (`retInMem`: `CallStep.internalMem`, `CallStep.externalMem`; the typing
 admits such a call at statement position only, Quake Q5 PR C2-low-1b),
-and with a `va_list` class and chunk for each argument (`vaClass`,
-`chunkOf`: so a call to a variadic definition is not `VaCallOut` for its
-trailing arguments' types), `__builtin_trap()` (`Step.trap`), a structure or union node of the
+and with a `va_list` class and chunk for each argument past the
+call type's parameters (`vaClass`, `chunkOf`: so a call to a variadic definition is not
+`VaCallOut` for its trailing arguments' types), `__builtin_trap()` (`Step.trap`), a structure or union node of the
 unit's table `cs` (`AggOK`, `Step.exprAggUB`), or a volatile scalar load
 or assignment (`VolOK`, `Step.vol` and `Step.volUB`, once its operands
 have the shape `VolKids` keeps). -/
@@ -135,7 +138,7 @@ def NodeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (n : ExprNo
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
       ((∀ c, fty.ret.ty ≠ .composite c) ∨ retInMem T cs es fty.ret.ty = true) ∧
-      ∀ x ∈ args.toList, (vaClass T x.ty.ty).isSome ∧ (chunkOf T #[] x.ty.ty).isSome) ∨
+      ∀ x ∈ args.toList.drop fty.params.length, (vaClass T x.ty.ty).isSome ∧ (chunkOf T #[] x.ty.ty).isSome) ∨
     (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs es n ty ∨ VolOK T es n ty
 
 /-- The operands a sequenced operator may evaluate after its first: for
@@ -332,10 +335,11 @@ def stepRefs : InitStep → List String
   | _ => []
 
 /-- A statement of the activation `a` (of a function of unit `P`) with
-the names `B` in scope, typed at the flag `fl` (`Typed.stmt`; with the
-floats slice at `true`). -/
+the names `B` in scope, typed at the flags `F` (`Typed.stmt` at
+`F.fl`, `F.va` and `F.vo`), and at `F.va` with no form excluded at `va`
+(`Stmt.hasVlaStore`). -/
 def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl false F.vo = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
@@ -348,13 +352,28 @@ the statement is good (`GoodSAt`, of its statements, `Typed.stmt`). -/
 def SEAt (F : Flags) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : ExprCont) : Prop :=
   c = .discard ∧ ∃ E body, SEPre E e ∧ Stmt.voidStmtExpr? (.expr E) = some body ∧ GoodSAt F P a B (.expr E)
 
-/-- An initialisation step of an object of type `ty`, typed at the flag
-`fl`. -/
+/-- An initialisation step of an object of type `ty`, typed at the flags
+`F`, and at `F.va` with no form excluded at `va`
+(`InitStep.hasVlaStore`). -/
 def GoodStepAt (F : Flags) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
-  Typed.initStep (ctxOf P a) ty st F.fl false F.vo = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+  ((!F.va || !InitStep.hasVlaStore st) && Typed.initStep (ctxOf P a) ty st F.fl F.va F.vo) = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
 /-- `GoodStepAt` without the floats slice, at `vol := false`. -/
 abbrev GoodStep := GoodStepAt {}
+
+/-- The typing part of `GoodSAt` and `GoodStepAt`: the typing at the
+flags (`vlaFree_store` gives the guard's half: at `va`, no excluded
+form). -/
+theorem vlaFree_typed {va : Bool} {x t : Bool} (h : ((!va || !x) && t) = true) : t = true := by
+  cases va <;> cases x <;> cases t <;> simp_all
+
+/-- The guard's half of `GoodSAt` and `GoodStepAt`: at `va`, no excluded
+form (`Stmt.hasVlaStore`: a VLA storage statement or an `excludedNode`). -/
+theorem vlaFree_store {va : Bool} {x t : Bool} (h : ((!va || !x) && t) = true) : va = true → x = false := by
+  cases va <;> cases x <;> cases t <;> simp_all
+
+theorem vlaFree_mk {va : Bool} {x t : Bool} (hx : va = true → x = false) (ht : t = true) : ((!va || !x) && t) = true := by
+  cases va <;> cases x <;> cases t <;> simp_all
 
 /-- A slot of an initialisation whose values may be evaluated out of
 list order (`C.InitSlot`): a step not yet taken is good, and a held value
@@ -371,7 +390,7 @@ def vaBlocks (a : Act) : List BlockId :=
   | none => []
 
 /-- A continuation of the activation `a`, with the names `B` in scope at
-its top, typed at the flag `fl`. -/
+its top, typed at the flags `F`. -/
 def GoodKAt (F : Flags) (P : Program) (a : Act) : List String → Cont → Prop
   | _, .stop => False
   | B, .seq rest k => (∀ s ∈ rest, GoodSAt F P a B s) ∧ GoodKAt F P a B k
@@ -399,7 +418,7 @@ def _root_.VerifiedCC.C.ExprCont.isTmps : ExprCont → Bool
   | .tmps .. => true
   | _ => false
 
-/-- An expression context of the activation `a`, typed at the flag `fl`. -/
+/-- An expression context of the activation `a`, typed at the flags `F`. -/
 def GoodCAt (F : Flags) (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
   | .discard => True
   -- A return's value of a function whose result is returned in memory
@@ -425,8 +444,18 @@ def GoodCAt (F : Flags) (L : Linked) (P : Program) (a : Act) (B : List String) :
   | .stmtVal => False
   | .asmOp .. => False
   | .initBF .. => False
-  -- Variable length arrays are outside the slice: no such context arises.
-  | .vlaBound .. | .vlaAlloc .. => False
+  -- A declarator's bound being stored at the flag `va` (`Step.vlaBoundV`,
+  -- `Step.vlaBoundUB`): into the block of a local of the activation in
+  -- scope, of an integer type, declared at the alignment of its access.
+  -- These are what the store needs; the typing of a source `vlaBound`
+  -- (`Typed.stmt`, `Typed.boundObjOk`) gives more (the type is
+  -- `size_t`). None without the flag.
+  | .vlaBound b ty => F.va = true ∧ (∃ kb, ty.ty = .int kb) ∧
+      ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty ∧
+        (accessOf L.target (L.enums a.unit) ty).any (fun ca => lv.align == ca.2) = true
+  -- A variable length array's allocation is VLA PR 3's (`Stmt.hasVlaStore`):
+  -- no such context arises.
+  | .vlaAlloc .. => False
   -- The temporaries of calls returned in memory (`CallStep.internalMem`,
   -- `CallStep.externalMem`), around a context that has none: their
   -- blocks are in the continuation's base (`GoodKTAt`).
@@ -478,8 +507,8 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   vaLive : ∀ b ∈ vaBlocks a, ∃ blk, m.blocks b = some blk
   vaLocal : ∀ x b, a.locals x = some b → b ∉ vaBlocks a
 
-/-- A suspended full expression, with one call hole, typed at the flag
-`fl`. -/
+/-- A suspended full expression, with one call hole, typed at the flags
+`F`. -/
 def SuspOKAt (F : Flags) (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
   ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c = .discard ∨ NotLv e) ∧
     GoodCAt F L P a B c ∧ GoodKTAt F P a B c k
@@ -524,7 +553,7 @@ units'. -/
 def ScopesOK (m : Mem) (bs : List BlockId) : Prop :=
   bs.Nodup ∧ ∀ b ∈ bs, ∃ blk, m.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit
 
-/-- The memory, scopes and suspended frames of a state, at the flag `fl`. -/
+/-- The memory, scopes and suspended frames of a state, at the flags `F`. -/
 def MemOKAt (F : Flags) (L : Linked) (m : Mem) (cur : List BlockId) (stk : List Frame) : Prop :=
   MInv m ∧ ScopesOK m (cur ++ stkScopes stk) ∧ ∀ f ∈ stk, FrameOKAt F L m f
 
@@ -568,8 +597,9 @@ returned in memory, at a form of `RetMemE`. -/
 def RetMemAt (L : Linked) (a : Act) (e : RExpr) (c : ExprCont) : Prop :=
   c = .ret ∧ a.resDest.isSome ∧ RetMemE L a e
 
-/-- **The progress invariant**, at the flag `fl` of the units' typing
-(`UnitsAt`): the statements and continuations typed at `fl`. -/
+/-- **The progress invariant**, at the flags `F` of the units' typing
+(`UnitsAt`): the statements and continuations typed at `F` (`GoodSAt`,
+`GoodKAt`, `GoodCAt`). -/
 def SInvAt (F : Flags) (L : Linked) : State → Prop
   | .stmt s k a stk m => MemOKAt F L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt F P a B s ∧ (GoodKAt F P a B k ∨ (k = .stop ∧ s = .null))
@@ -596,16 +626,6 @@ def IncomingOK (P : Program) : Prop :=
       Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type ∧
       p.incoming.ty.erase = p.var.type.ty.erase
 
-/-- No subobject of a parameter or an automatic object of a unit's
-definitions is `volatile`, with the unit's table (`Slice.checkLocal`
-refuses a volatile part of their types: `checkObjTy`, of `sliceQuals`,
-and the members' `memberOk`). Block-scope statics are not here: the
-frontend lifts them to globals (`FunctionBody.locals` lists the
-automatic objects only). -/
-def AutoNoVol (T : Target) (P : Program) : Prop :=
-  ∀ d ∈ P.functions.toList, ∀ b, d.body = some b → ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList,
-    ∀ path off sty, subobject T P.composites P.enums v.type path = some (off, sty) → sty.quals.volatile = false
-
 /-- The result facts of a unit's definitions that return their result in
 memory (`C.retInMem`) at the target `t`: a result type laid out
 (`LaidOut`), of a size and an alignment, with no volatile part in any
@@ -627,14 +647,29 @@ def MemResOK (t : Target) (P : Program) : Prop :=
       (∀ q : QualType, q.ty = d.type.ret.ty → q.quals.volatile = false → ¬ VolIn P.composites q) ∧
       Slice.copyTyOk P.composites P.enums (P.composites.size + 1) d.type.ret.ty = true
 
+/-- A definition's body at `va`: it holds no form excluded at `va`
+(`Stmt.hasVlaStore`), and no local is a variable length array object
+(`Slice.QualType.vlaObject?`: such a local has no static size, so
+`ActOK.sizes` could not hold of an activation of it; a frontend VLA
+object always comes with its `vlaAlloc`, which the first conjunct
+excludes; VLA PR 3 lifts both). -/
+def bodyVaOk (P : Program) (b : FunctionBody) : Bool :=
+  !Stmt.hasVlaStore b.body && b.locals.toList.all fun v => (Slice.QualType.vlaObject? P.enums v.type).isNone
+
 /-- The units: in the first slice, with the typing facts of `Typed` at
-the flag `fl` (`TypedAt`; the floats slice at `true`) and at the flag
-`vo` of volatile lvalues (`Typed.checkAt fl P false vo`, which
-`Slice.QualType.sliceV?` types at `true`; volatile part (c), c-2a-iii),
-the scoping of `Scoped`, for the target of the slice. -/
+the flags `F` (`Typed.checkAt F.fl P F.va F.vo`: the floats slice, the
+variably modified types and volatile lvalues, which
+`Slice.QualType.sliceV?` types at `true`; volatile part (c), c-2a-iii;
+at `F.va`, `Typed.func` checks the bodies at `vol := false` whatever
+`F.vo`, `UnitsAt.vlaVo`), at `F.va` with no body of a definition of
+`P.functions` holding a form excluded at `va` (`Stmt.hasVlaStore`: a VLA
+storage statement or an `excludedNode`) or declaring a VLA object
+(`bodyVaOk`), and the scoping of `Scoped`, for the target of
+the slice. -/
 structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
-  typed : ∀ P ∈ L.units, Typed.checkAt F.fl P false F.vo = true
+  typed : ∀ P ∈ L.units, ((!F.va || P.functions.toList.all fun d => d.body.all fun b => bodyVaOk P b) &&
+    Typed.checkAt F.fl P F.va F.vo) = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
   declared ones (`Slice.checkFunction`; at `true`, as floating types
@@ -657,5 +692,37 @@ structure UnitsAt (F : Flags) (L : Linked) : Prop where
 
 /-- `UnitsAt` without the floats slice, at `vol := false`. -/
 abbrev Units := UnitsAt {}
+
+/-- The typing of a unit of `UnitsAt`, at its flags. -/
+theorem UnitsAt.checkAt {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units) :
+    Typed.checkAt F.fl P F.va F.vo = true := by
+  have h := hU.typed P hP
+  simp only [Bool.and_eq_true] at h
+  exact h.2
+
+/-- At `F.va`, the bodies of the definitions of `P.functions` of a unit
+of `UnitsAt` hold no form excluded at `va` (`Stmt.hasVlaStore`: a VLA
+storage statement or an `excludedNode`). -/
+theorem UnitsAt.noStore {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units)
+    (hva : F.va = true) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {b : FunctionBody} (hb : d.body = some b) :
+    Stmt.hasVlaStore b.body = false := by
+  have h := hU.typed P hP
+  simp only [hva, Bool.not_true, Bool.false_or, Bool.and_eq_true, List.all_eq_true] at h
+  have := h.1 d hd
+  rw [hb] at this
+  simp only [Option.all_some, bodyVaOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
+  exact this.1
+
+/-- At `F.va`, no local of a definition of `P.functions` of a unit of
+`UnitsAt` is a variable length array object (`bodyVaOk`). -/
+theorem UnitsAt.noVlaObj {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units)
+    (hva : F.va = true) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {b : FunctionBody} (hb : d.body = some b) :
+    ∀ v ∈ b.locals.toList, (Slice.QualType.vlaObject? P.enums v.type).isNone = true := by
+  have h := hU.typed P hP
+  simp only [hva, Bool.not_true, Bool.false_or, Bool.and_eq_true, List.all_eq_true] at h
+  have := h.1 d hd
+  rw [hb] at this
+  simp only [Option.all_some, bodyVaOk, Bool.and_eq_true, List.all_eq_true] at this
+  exact this.2
 
 end VerifiedCC.Proof.Progress

@@ -20,15 +20,15 @@ frontend's, so that the lowering's simulation relates equal memories:
 * statements run with an explicit continuation (`Cont`): the rest of a
   sequence, the `block`s and `loop`s an `exit` can leave, and the
   `scope`s whose slot instances are freed on every way out;
-* instructions are the shared rules (`IR.InstrStep`, and
-  `IR.VolInstrStep` for a volatile access, with its event) over the
-  activation's slots and temporaries; one with no step is undefined
+* instructions are the shared rules (`IR.InstrStep`,
+  `IR.VolInstrStep` for a volatile access, with its event, and
+  `IR.AtomVolInstrStep` for an atomic access that hits a volatile bit,
+  with its event, `atomVol`) over the activation's slots and
+  temporaries; one with no step is undefined
   (`instrUB`, `volUB`), as a redex of the C semantics in its coverage
   with no rule is (`RedInSlice`, `Step.exprUB`; for a volatile access,
   `VolRedex` and `RevealPick`, `Step.volUB`: a volatile `_Complex` read
-  is outside it). The exception is a failed exposure of a valid operand
-  (`Cfg.ExposeFails`), which has no step but refuses silently, a fault
-  (`exposeRefused`);
+  is outside it);
 * calls are the C semantics' `CallStep`: a call through a pointer to a
   function block that one of the units defines runs that function, with
   no event (so calls between linked units are internal); one to a
@@ -243,11 +243,12 @@ inductive State where
   /-- The program has trapped (`Stmt.trap`, `C.State.trapped`). -/
   | trapped
   /-- The units refused (`C.State.refused`): a fault. At a handover, where
-  a placement-dependent preparation (for example a return's ABI value,
-  `ToAbiRet`) has no witness at the memory but has one at some choice of
-  addresses, or where the shared dead fragments cannot all be resolved;
-  or at an exposure instruction whose fragments cannot all be exposed
-  (`exposeRefused`). -/
+  the preparation and the closure of what is handed over have a witness
+  at some choice of addresses (`Mem.withAddrs`; for a call, one that
+  could be a placement, `Mem.ShapeAddrs`), but the preparation (for
+  example a return's `Cfg.RetPrep`), the closure and the resolution of
+  the shared fragments (`RevealShared`, of live and dead pointees alike)
+  do not all have one at the memory (`placeRefused`, `retOutRefused`). -/
   | refused
 
 /-- Record an event in the history of the innermost pending external
@@ -502,10 +503,10 @@ inductive Step : State → Option Event → State → Prop
   | instr {i k a stk m ρ' m'} : InstrStep (a.ctx us) a.temps i m ρ' m' →
       Step (.stmt (.instr i) k a stk m) none (.stmt .skip k { a with temps := ρ' } stk m')
   /-- An instruction other than a call or a volatile access with no step
-  is undefined (see each `InstrStep` rule), but for a failed exposure
-  (`exposeRefused`). -/
+  is undefined (see each `InstrStep` rule). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
-      ¬ Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m i → Step (.stmt (.instr i) k a stk m) none .wrong
+      (¬ ∃ ev ρ' m', AtomVolInstrStep (a.ctx us) a.temps i m ev ρ' m') →
+      Step (.stmt (.instr i) k a stk m) none .wrong
   /-- A `va_arg` with no step once some addresses not yet revealed are
   fixed (`Mem.RevealMore`) is undefined, as the C semantics' `RedUB.placed`
   makes it: reading `gp_offset` (or `fp_offset`, or a pointer member that is
@@ -515,20 +516,15 @@ inductive Step : State → Option Event → State → Prop
   | vaArgPlacedUB {i k a stk m m₁} : i.isVaArg = true → Mem.RevealMore m m₁ →
       (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m₁ ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
-  /-- A failed exposure (`Cfg.ExposeFails`) refuses: a fault, never
-  undefined behaviour. The operand is a valid range of a live object
-  (any one, not only a returned object), but `Mem.ExposeFrags` has no
-  witness for its bytes. A dead fragment may have no address to reveal,
-  and a live fragment with an offset past its block's end cannot be
-  converted (`PtrToInt`), whatever the placement. The lowering emits the
-  instruction for a memory return, whose placement refusal in C is
-  `C.Step.retOutMemRefused`. -/
-  | exposeRefused {p n k a stk m} : Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m (.exposeFrags p n) →
-      Step (.stmt (.instr (.exposeFrags p n)) k a stk m) none .refused
   /-- A volatile access (`IR.VolInstrStep`), with its event, appended to
   the innermost pending external call's history (`recordEv`), which the
   frame carries for the correspondence with `C.Step.vol`. -/
   | vol {i k a stk m ev ρ' m'} : VolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
+      Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
+  /-- An atomic access that hits a volatile bit (`IR.AtomVolInstrStep`;
+  docs/design/ATOMICS.md, A5-1c-ii), with its event, recorded as `vol`'s
+  (`C.Step.atomicVol` with the `hit` rules). -/
+  | atomVol {i k a stk m ev ρ' m'} : AtomVolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
       Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
   /-- A volatile access with no step is undefined (as `C.Step.volUB` is
   for a redex its volatile rules cover, `VolRedex`, `RevealPick`). -/
@@ -682,14 +678,14 @@ inductive Step : State → Option Event → State → Prop
         (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll (k.scopes ++ a.tmps)))
   | retIndetUB {v k a dst k' a' stk m} : v.Indet → Step (.ret v k a (.internal dst k' a' :: stk) m) none .wrong
   | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      Cfg.ToAbiRet m a.fn.sig.ret v m₁ r → (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
+      Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ r → (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
   | retOutRefused {v k a stk m f m₁ r m₃} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r → (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ →
-      (¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r ∧ (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ ∧
+      Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ r → (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ →
+      (¬ ∃ m₁ r m₃ m₄, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ r ∧ (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ ∧
         m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused
   | retOutUB {v k a stk m} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      (¬ ∃ f m₁ r, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
+      (¬ ∃ f m₁ r, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`,
   -- `envStep`, `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} : m.EnvOps (E.area log) ops m₁ →
@@ -733,16 +729,17 @@ theorem Step.retInternal_nil {v k a dst k' a' stk m} (htm : a.tmps = []) (hv : �
   rwa [htm, List.append_nil] at h
 
 theorem Step.retOut_nil {v k a stk m m₁ r m₃ m₄ s} (htm : a.tmps = [])
-    (hn : ∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') (hr : Cfg.ToAbiRet m a.fn.sig.ret v m₁ r)
+    (hn : ∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') (hr : Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ r)
     (hx : (m₁.freeAll k.scopes).ExposeClosure [v] m₃) (hrs : m₃.RevealShared m₄) (hs : m₄.SnapOK s) :
     Step us E log (.ret v k a stk m) (some (.retOut r s))
       (.wait (recordEv stk (.retOut r (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet) :=
   .retOut hn hr (by rw [htm, List.append_nil]; exact hx) hrs hs
 
 theorem Step.retOutRefused_nil {v k a stk m f m₁ r m₃} (htm : a.tmps = [])
-    (hn : ∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') (hr : Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r)
+    (hn : ∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk')
+    (hr : Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ r)
     (hx : (m₁.freeAll k.scopes).ExposeClosure [v] m₃)
-    (hno : ¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧
+    (hno : ¬ ∃ m₁ r m₃ m₄, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧
       m₃.RevealShared m₄) : Step us E log (.ret v k a stk m) none .refused :=
   .retOutRefused hn hr (by rw [htm, List.append_nil]; exact hx) (by rw [htm, List.append_nil]; exact hno)
 

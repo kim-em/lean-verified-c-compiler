@@ -524,7 +524,7 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
       · rw [nonAtomic_sig (sigTy_of_par h.parTy).2] at hte
         have hsm := hvv.same h.valTyV hte
         have hrs : ((Slice.QualType.sliceV? X.P.enums ret).isSome || (Slice.QualType.flt? ret).isSome) = true := by
-          rcases h.1 with h | h
+          rcases h with h | h
           · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
             simp [Lower.sliceV_of_slicePG hτ]
           · simp [h]

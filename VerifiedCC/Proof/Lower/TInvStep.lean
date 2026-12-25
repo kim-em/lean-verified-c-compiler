@@ -446,7 +446,10 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
     obtain ⟨-, -, P, B, -, hg, -⟩ := hsi
     simp [Progress.GoodSAt, Typed.stmt] at hg
-  | vlaBoundV | vlaAllocV =>
+  | vlaBoundV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
+    exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
+  | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | vlaBoundUB | vlaAllocUB | allocaUB => trivial
@@ -595,14 +598,14 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | labelS => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨by simpa [Typed.stmt] using h₁, h⟩, hs.2⟩
   | @gotoLeave l k a stk m fs t k₁ rest hseek hkp _ =>
     obtain ⟨sym, hd⟩ := hsi.2.1.defn
-    have hb := (tinv_entry hT hd rfl rfl rfl []).mono fun _ _ h => h.1
+    have hb := (tinv_entryIf hT hd rfl rfl rfl []).mono fun _ _ h => h.1
     exact ⟨(hs.1.and hb).mono fun _ _ ⟨⟨_, hk⟩, hbt⟩ => by
       have := keptPart_tk (a := a) (keep := k.scopes) (seek_tpath _ hbt hseek) (TypedK.base _ hk)
       rw [hkp] at this
       exact ⟨by rw [Typed.stmt], this.1⟩, hs.2⟩
   | @gotoS l k a stk m fs t k₁ rest a' m' k' hseek hkp _ hen =>
     obtain ⟨sym, hd⟩ := hsi.2.1.defn
-    have hb := (tinv_entry hT hd rfl rfl rfl []).mono fun _ _ h => h.1
+    have hb := (tinv_entryIf hT hd rfl rfl rfl []).mono fun _ _ h => h.1
     exact ⟨ActT.congr ((hs.1.and hb).mono fun _ _ ⟨⟨_, hk⟩, hbt⟩ => by
       have := keptPart_tk (a := a) (keep := k.scopes) (seek_tpath _ hbt hseek) (TypedK.base _ hk)
       rw [hkp] at this
@@ -665,7 +668,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     obtain ⟨_, _, ht₀, -⟩ := ht₀
     replace he := gr_of_typed he ht₀
     exact ((Progress.plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-  | atomicUB | atomicVolUB | atomicUBSome => trivial
+  | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome => trivial
   | exprUB | exprUBSome | exprConflictUB | callUB | callPreUB | callPreCompUB => trivial
   | call _ hc =>
     cases hc with
@@ -729,7 +732,6 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) ‹C.PlugRet _ _ _ _› (hr := fun _ => .val)
         (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | retInternalMemRefused | retInternalMemShareUB => trivial
   -- No slice state has temporaries (`GoodCAt`).
   | tmpsEnd =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi

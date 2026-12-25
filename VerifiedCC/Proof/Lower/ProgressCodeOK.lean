@@ -284,9 +284,9 @@ theorem lowS_allOK {fn X s n S₀ n' B} (h : LowSAt fl X s n S₀ n') (hc : CtxO
     show AllOK fn (flatS (seqList _) ++ [_]) B
     rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK.append (AllOK.cons (by trivial) AllOK.nil)
   | .retMem _ _ _ hl => by
-    show AllOK fn (flatS (seqList _) ++ ([_] ++ ([_] ++ [_]))) B
+    show AllOK fn (flatS (seqList _) ++ ([_] ++ [_])) B
     rw [(lowL_plain hl).seqFlat]
-    exact (lowL_plain hl).allOK.append (AllOK.cons (by trivial) (AllOK.cons (by trivial) (AllOK.cons (by trivial) AllOK.nil)))
+    exact (lowL_plain hl).allOK.append (AllOK.cons (by trivial) (AllOK.cons (by trivial) AllOK.nil))
   | .retNone => AllOK.cons (by trivial) AllOK.nil
   | .null => AllOK.nil
   | .switch hv hb => by
@@ -421,7 +421,7 @@ theorem ActRAt.slotsDecl {ps us P a a'} (hA : ActRAt fl ps us P a a') {X : SCtx}
 theorem zeroRun_plain {G : Cfg.Ctx} {ρ mL rem mC} (h : ZeroRun G ρ mL rem mC) : Plain rem := by
   induction h with
   | done => exact Plain.nil
-  | step _ _ _ _ ih =>
+  | step _ _ _ _ _ ih =>
     obtain ⟨ρ', mL', hst⟩ := ‹∃ ρ' mL', _›
     exact Plain.cons trivial (ih ρ' mL' hst)
 

@@ -73,7 +73,7 @@ def checkD72Arr (p : Program) (used : String → Bool) : Result :=
     | some b => acc ++ d72Stmt p.composites p.enums (confinedParam p) (Stmt.addrLocals b.body) b.body
     | none => acc) ok ++
   p.functions.foldl (fun acc f => acc ++ checkRedeclShape f) ok ++
-  checkTwins p used
+  checkTwins p used ++ checkEnumTwins p ++ checkEnumFnSites p used
 
 /-- `Slice.checkComps` over the arrays. -/
 def checkCompsArr (p : Program) (used : String → Bool) (floats : Bool := false) : Result :=

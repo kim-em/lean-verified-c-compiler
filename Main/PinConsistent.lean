@@ -134,7 +134,7 @@ theorem pin_placed {units : List (Opts × Ast.Program)} {bases : List (List Nat)
     exact ha'
   have hnext : m.next = (srcAt .x86_64_linux units foreign).statics.length := hi.1
   have hsm := startMem_of hlw hwf (funcSymsUnique_at hp hwf) hga hm hnext hrev
-    (vols_correspond hp hb hbs hf hl hwf hld hos hm (volsCovered hwf))
+    (vols_correspond hp hb hbs hf hl hwf hld hos hm (volsCovered hwf)) (vols_cover hp hwf hm)
   exact ⟨_, Bridge.StartMem.consistent hWF (startMem_pin hp hWF hsm), Bridge.StartMem.bounded hWF (startMem_pin hp hWF hsm)⟩
 
 /-- **The pinned startup memory has a consistent placement** (issue

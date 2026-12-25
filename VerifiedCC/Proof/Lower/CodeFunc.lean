@@ -13,8 +13,8 @@ import VerifiedCC.Proof.Lower.Syms
 `func_inv`: the lowered function's body is the lowering of the
 statement the definition is entered at (`LowEntryAt`, from temporary 0)
 in the function's context `funcCtx`: its body (`LowS`), or, with a
-volatile parameter, `C.volEntry`'s, with its parameter reads marked
-`entry` reads. Its signature is that of the function type. Its slots
+volatile parameter, `C.volEntry`'s, whose parameter reads are `entry`
+reads by their shape (`convKind`). Its signature is that of the function type. Its slots
 are the definition's objects, parameters then locals, in that order
 (`funcVars`: one slot per object, so a function with one parameter and
 one local has two); its parameter list is the parameters' slots alone,
@@ -33,19 +33,20 @@ def funcVars (body : FunctionBody) : List LocalVar := body.params.toList.map (·
 /-- The context `func` lowers a function's body in. -/
 def funcCtx (T : Target) (P : Program) (body : FunctionBody) : SCtx :=
   { E := { T, P := P.view, slotOf := fun x => (funcVars body).findIdx? (·.name == x),
-           lab := fun x => (labs body.body).idxOf? (some x) }, vars := funcVars body }
+           lab := fun x => (labs body.body).idxOf? (some x), entryAt := entryAtOf body }, vars := funcVars body }
 
 /-! ### The statement a definition runs on entry -/
 
 /-- **The lowering of the statement a definition runs on entry**
 (`Lower.entryStmt`, of `Lower.entrySrc`): for a function with no volatile
 parameter, the lowering of its body (`LowSAt`); for one with a volatile
-parameter, the lowering of `C.volEntry`'s block, its first statements,
-the volatile parameters' initialisations, with their reads marked
-`entry` reads (`markInits`). -/
+parameter, the lowering of `C.volEntry`'s block, its first statements
+the volatile parameters' initialisations, whose reads are `entry` reads
+by their shape (`convKind`) in a context whose entry-read test is the
+body's (`entryAtOf body`, as `funcCtx` sets it). -/
 def LowEntryAt (fl : Bool) (X : SCtx) (body : FunctionBody) (n : Nat) (S : Lc.Stmt) (n' : Nat) : Prop :=
   (C.hasVolParam body = false ∧ LowSAt fl X body.body n S n') ∨
-  (C.hasVolParam body = true ∧ ∃ S₀, LowSAt fl X (C.volEntry body) n S₀ n' ∧ S = markInits (entryInits body).length S₀)
+  (C.hasVolParam body = true ∧ LowSAt fl X (C.volEntry body) n S n')
 
 theorem LowEntryAt.noVol {fl : Bool} {X : SCtx} {body : FunctionBody} {n : Nat} {S : Lc.Stmt} {n' : Nat}
     (h : LowEntryAt fl X body n S n') (hv : C.hasVolParam body = false) : LowSAt fl X body.body n S n' := by
@@ -53,45 +54,35 @@ theorem LowEntryAt.noVol {fl : Bool} {X : SCtx} {body : FunctionBody} {n : Nat} 
   · exact h
   · rw [hv] at h; cases h
 
-theorem markEntry_setPaths (B : Lc.Stmt) : ∀ s, setPaths B (markEntry s) = markEntry (setPaths B s)
-  | .seq a b => by simp only [markEntry, setPaths, markEntry_setPaths B a, markEntry_setPaths B b]
-  | .instr i => by cases i <;> rfl
-  | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .scope _ _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
+/-- **The entry statement's lowering is that of `entrySrc`.** -/
+theorem LowEntryAt.src {fl : Bool} {X : SCtx} {body : FunctionBody} {n : Nat} {S : Lc.Stmt} {n' : Nat}
+    (h : LowEntryAt fl X body n S n') : LowSAt fl X (entrySrc body) n S n' := by
+  rcases h with ⟨hv, h⟩ | ⟨hv, h⟩ <;> simpa [entrySrc, hv] using h
 
-theorem markSeq_setPaths (B : Lc.Stmt) : ∀ k s, setPaths B (markSeq k s) = markSeq k (setPaths B s)
-  | 0, _ => rfl
-  | k + 1, .seq a b => by simp only [markSeq, setPaths, markEntry_setPaths, markSeq_setPaths B k b]
-  | _ + 1, .instr i => by simp only [markSeq, markEntry_setPaths]; rfl
-  | _ + 1, .goto _ _ | _ + 1, .label _ _ | _ + 1, .case _ _ _ _ | _ + 1, .dflt _ _ | _ + 1, .block _
-  | _ + 1, .loop _ | _ + 1, .scope _ _ | _ + 1, .switch _ _ | _ + 1, .ite _ _ _ | _ + 1, .skip
-  | _ + 1, .exit _ | _ + 1, .ret _ | _ + 1, .trap | _ + 1, .dynExit _ _ | _ + 1, .dynAlloc _ _ _
-  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ | _ + 1, .callMem .. | _ + 1, .endFull => by simp only [markSeq, markEntry_setPaths]; rfl
-
-theorem markInits_setPaths (B : Lc.Stmt) (k : Nat) : ∀ s, setPaths B (markInits k s) = markInits k (setPaths B s)
-  | .scope ss t => by simp only [markInits, setPaths, markSeq_setPaths]
-  | .seq _ _ | .instr _ | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
+/-- **A fact of the entry statement, by cases** (`entrySrc`): from the
+body's when no parameter is volatile and from `C.volEntry`'s when one
+is. -/
+theorem entrySrc_cases {body : FunctionBody} {P : Ast.Stmt → Prop} (h0 : C.hasVolParam body = false → P body.body)
+    (h1 : C.hasVolParam body = true → P (C.volEntry body)) : P (entrySrc body) := by
+  cases hv : C.hasVolParam body
+  · simpa [entrySrc, hv] using h0 hv
+  · simpa [entrySrc, hv] using h1 hv
 
 theorem LowEntryAt.setPaths {fl : Bool} {X : SCtx} {body : FunctionBody} {n : Nat} {S : Lc.Stmt} {n' : Nat} (B : Lc.Stmt)
     (h : LowEntryAt fl X body n S n') : LowEntryAt fl X body n (setPaths B S) n' := by
-  rcases h with ⟨hv, h⟩ | ⟨hv, S₀, h, rfl⟩
+  rcases h with ⟨hv, h⟩ | ⟨hv, h⟩
   · exact .inl ⟨hv, lowS_setPaths B h⟩
-  · exact .inr ⟨hv, _, lowS_setPaths B h, markInits_setPaths B _ S₀⟩
+  · exact .inr ⟨hv, lowS_setPaths B h⟩
 
 /-- **The entry statement's lowering, inverted** (`stmt_inv`). -/
 theorem entryStmt_inv {fl : Bool} {X : SCtx} {body : FunctionBody} {s : LState} {S : Lc.Stmt} {s' : LState}
     (h : (entryStmt X body fl).run s = .ok (S, s')) : LowEntryAt fl X.noLb body s.next S s'.next := by
-  unfold entryStmt at h
+  unfold entryStmt entrySrc at h
   cases hv : C.hasVolParam body
   · simp only [hv, Bool.false_eq_true, ↓reduceIte] at h
     exact .inl ⟨hv, (stmt_inv _ _ _ _ _ h).1⟩
-  · simp only [hv, ↓reduceIte, StateT.run_bind] at h
-    cases hr : (stmt X (C.volEntry body) fl).run s with
-    | error e => rw [hr] at h; cases h
-    | ok p =>
-      rw [hr] at h; cases h
-      exact .inr ⟨hv, _, (stmt_inv _ _ _ _ _ hr).1, rfl⟩
+  · simp only [hv, ↓reduceIte] at h
+    exact .inr ⟨hv, (stmt_inv _ _ _ _ _ h).1⟩
 
 /-! #### Labels and jump paths of the entry statement -/
 
@@ -105,48 +96,15 @@ theorem mem_pathScopes {ss : List SlotId} : ∀ {fs : List Lc.PathFrame},
   | .scope ss' :: fs => by simp [Lc.PathFrame.scopes, mem_pathScopes (fs := fs)]
   | .seq _ :: fs | .block :: fs | .loop _ :: fs => by simp [Lc.PathFrame.scopes, mem_pathScopes (fs := fs)]
 
-theorem seekScopes_markEntry (J : Lc.JumpTo) : ∀ s, seekScopes J (markEntry s) = seekScopes J s
-  | .seq a b => by
-    have ha := seekScopes_markEntry J a
-    have hb := seekScopes_markEntry J b
-    simp only [seekScopes, markEntry, Lc.seek] at ha hb ⊢
-    cases h1 : Lc.seek J (markEntry a) <;> cases h2 : Lc.seek J a <;>
-      simp_all [Lc.PathFrame.scopes]
-  | .instr i => by cases i <;> rfl
-  | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .scope _ _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
-
-theorem seekScopes_markSeq (J : Lc.JumpTo) : ∀ k s, seekScopes J (markSeq k s) = seekScopes J s
-  | 0, _ => rfl
-  | k + 1, .seq a b => by
-    have ha := seekScopes_markEntry J a
-    have hb := seekScopes_markSeq J k b
-    simp only [seekScopes, markSeq, Lc.seek] at ha hb ⊢
-    cases h1 : Lc.seek J (markEntry a) <;> cases h2 : Lc.seek J a <;>
-      simp_all [Lc.PathFrame.scopes]
-  | _ + 1, .instr _ | _ + 1, .goto _ _ | _ + 1, .label _ _ | _ + 1, .case _ _ _ _ | _ + 1, .dflt _ _
-  | _ + 1, .block _ | _ + 1, .loop _ | _ + 1, .scope _ _ | _ + 1, .switch _ _ | _ + 1, .ite _ _ _ | _ + 1, .skip
-  | _ + 1, .exit _ | _ + 1, .ret _ | _ + 1, .trap | _ + 1, .dynExit _ _ | _ + 1, .dynAlloc _ _ _
-  | _ + 1, .dynFree _ | _ + 1, .alloca _ _ | _ + 1, .callMem .. | _ + 1, .endFull => seekScopes_markEntry J _
-
-theorem seekScopes_markInits (J : Lc.JumpTo) (k : Nat) : ∀ s, seekScopes J (markInits k s) = seekScopes J s
-  | .scope ss t => by
-    have ht := seekScopes_markSeq J k t
-    simp only [seekScopes, markInits, Lc.seek] at ht ⊢
-    cases h1 : Lc.seek J (markSeq k t) <;> cases h2 : Lc.seek J t <;>
-      simp_all [Lc.PathFrame.scopes]
-  | .seq _ _ | .instr _ | .goto _ _ | .label _ _ | .case _ _ _ _ | .dflt _ _ | .block _ | .loop _ | .switch _ _
-  | .ite _ _ _ | .skip | .exit _ | .ret _ | .trap | .dynExit _ _ | .dynAlloc _ _ _ | .dynFree _ | .alloca _ _ | .callMem .. | .endFull => rfl
-
 /-- The entry statement's lowering is the lowering of a statement with
 the definition's labels (the body, or `C.volEntry`), up to the jump
 paths' scopes. -/
 theorem LowEntryAt.seekS {fl : Bool} {X : SCtx} {body : FunctionBody} {n : Nat} {S : Lc.Stmt} {n' : Nat}
     (h : LowEntryAt fl X body n S n') :
     ∃ s S₀, LowSAt fl X s n S₀ n' ∧ labs s = labs body.body ∧ ∀ J, seekScopes J S = seekScopes J S₀ := by
-  rcases h with ⟨-, h⟩ | ⟨-, S₀, h, rfl⟩
+  rcases h with ⟨-, h⟩ | ⟨-, h⟩
   · exact ⟨_, _, h, rfl, fun _ => rfl⟩
-  · exact ⟨_, _, h, labs_volEntry body, fun J => seekScopes_markInits J _ S₀⟩
+  · exact ⟨_, _, h, labs_volEntry body, fun _ => rfl⟩
 
 theorem liftOpt_ok {α : Type} {msg : String} {o : Option α} {a : α} (h : liftOpt msg o = .ok a) : o = some a := by
   cases o <;> cases h; rfl
@@ -228,16 +186,17 @@ theorem funcMem_body {T : Target} {P : Program} {f : FunctionDecl} {body : Funct
     exact ⟨_, (entryStmt_inv hr').setPaths _⟩
 
 /-- **The lowered body's jump targets**, of either lowering: those of
-the source body's lowering (from temporary 0 by `funcScalar`, from 1 by
-`funcMem`), for a definition with no volatile parameter. -/
+the lowering of the statement the definition runs on entry (`entrySrc`:
+its body, or `C.volEntry`'s block; from temporary 0 by `funcScalar`,
+from 1 by `funcMem`). -/
 theorem func_body_seek {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P.view f body fl = .ok fn) (hv : C.hasVolParam body = false) :
-    ∃ n₀ S n, LowSAt fl (funcCtx T P body) body.body n₀ S n ∧ ∀ J, Lc.seek J fn.body = Lc.seek J S := by
+    (h : func T P.view f body fl = .ok fn) :
+    ∃ n₀ S n, LowSAt fl (funcCtx T P body) (entrySrc body) n₀ S n ∧ ∀ J, Lc.seek J fn.body = Lc.seek J S := by
   cases hm : C.retInMem T P.composites P.enums f.type.ret.ty
   · obtain ⟨-, -, -, -, n, hS⟩ := func_inv h hm
-    exact ⟨0, fn.body, n, hS.noVol hv, fun _ => rfl⟩
+    exact ⟨0, fn.body, n, hS.src, fun _ => rfl⟩
   · obtain ⟨n, hS⟩ := funcMem_body h hm
-    exact ⟨1, fn.body, n, hS.noVol hv, fun _ => rfl⟩
+    exact ⟨1, fn.body, n, hS.src, fun _ => rfl⟩
 
 /-- **The lowered body's jump paths' scopes**, of either lowering, with
 or without volatile parameters (`func_body_seek`, `LowEntryAt.seekS`). -/
@@ -325,6 +284,35 @@ theorem func_resParam {T : Target} {P : Program} {f : FunctionDecl} {body : Func
   obtain ⟨sig, -, h⟩ := bind_ok h
   obtain ⟨_, -, h⟩ := bind_ok h
   obtain ⟨b, -, h⟩ := bind_ok h
+  cases h; rfl
+
+/-- A function lowered by `funcScalar` records no result in memory
+(`Lc.Func.resBytes`). -/
+theorem func_resBytes {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = false) :
+    fn.resBytes = none := by
+  rw [func_eq_scalar hm] at h; unfold funcScalar at h
+  obtain ⟨slots, -, h⟩ := bind_ok h
+  obtain ⟨params, -, h⟩ := bind_ok h
+  obtain ⟨sig, -, h⟩ := bind_ok h
+  obtain ⟨_, -, h⟩ := bind_ok h
+  obtain ⟨b, -, h⟩ := bind_ok h
+  cases h; rfl
+
+/-- A function lowered by `funcMem` records its result's size
+(`Lc.Func.resBytes`), whose bytes a return to the environment exposes
+(`Cfg.RetExpose`). -/
+theorem funcMem_resBytes {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
+    (h : func T P.view f body fl = .ok fn) (hm : C.retInMem T P.composites P.enums f.type.ret.ty = true) :
+    fn.resBytes = C.objSize T P.composites P.enums f.type.ret.ty := by
+  rw [func_eq_mem hm] at h
+  unfold Lower.funcMem at h
+  obtain ⟨slots, -, h⟩ := bind_ok h
+  obtain ⟨params, -, h⟩ := bind_ok h
+  obtain ⟨sig, -, h⟩ := bind_ok h
+  split at h
+  · cases h
+  obtain ⟨bd, -, h⟩ := bind_ok h
   cases h; rfl
 
 /-- A function lowered by `funcMem` receives the result object's address

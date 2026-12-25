@@ -19,14 +19,14 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 # blocks run in file order.
 area_list=(
   "fixtures: the two-unit fixtures (tests/fixtures), all lean-cc/gcc combinations, PIE, the driver's links and ld's, --check-image, common definitions (tests/commons)"
+  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "separate-link: the linked-image check on the delivery path, separate links and their replay, --check-image of ld's links"
   "intake: tests/intake: accept/ and accept-libc/ end to end, the slice check's accept and reject fixtures, dialects, --emit-c-unit"
-  "driver: the driver's behaviour, the code model (PIE or not, the compile-default probe), the time report, tests/driver (flags, tooltables, probes, ast-record, frozen-ast, image-ast, frozen-kernel)"
   "build-systems: tests/build-systems (Autoconf, CMake and Meson builds with CC=lean-cc) and its self-tests"
   "pipefail: the has helper and scripts/pipefail-lint.sh (#58, #68, #84)"
   "scripts: this script's own selector and area-block self-tests, its sub-harness wrapper, the test scripts' scratch location, emission's rows of docs/COMPLETENESS.md, scripts/spec-imports.sh, scripts/logic-imports.sh, scripts/dep_pins.py, scripts/doc_anchors.py, scripts/golden_merge.py, scripts/main-theorems.sh, scripts/statement-deps.sh's probe directory (#1186), tests/mutation_check_test.py, tests/daily_main_test.py, tests/compile_caps_test.py, tests/intake_lean_h_test.py, tests/musl_shared_inventory_test.py, tests/musl_run_guard_test.py"
-  "tracker: tests/tracker_test.py, tests/externals_test.py (external proofs: externals.toml, their records, the page's status, scripts/tracker/external-check.py on local fixture repositories)"
   "theorems: the tracker's sample theorems (docs/TRACKER.md, Theorems): each program module is lean-cc's unit (scripts/tracker/theorem-ast.py --check; --gate under the merge gate, VCC_GATE_ENV=1, or with TRACKER_THEOREM_GATE=1), then each proof proves its statement with the standard axioms (scripts/tracker/theorem-proofs.py), tables broken one rule at a time refused"
+  "tracker: tests/tracker_test.py, tests/externals_test.py (external proofs: externals.toml, their records, the page's status, scripts/tracker/external-check.py on local fixture repositories)"
   "libc: the contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean, #238): each is lean-cc's unit for its header-only source (scripts/libc/headers.py --check), a tampered module refused, an unreadable source reported; printf's rendering (Libc.Fmt.render) against glibc"
   "link-image: tests/link-image.sh"
   "unwind: the emitted CFI (tests/unwind): _Unwind_Backtrace through lean-cc's frames against gcc's, checked links (PIE and not), no CFI past the backend's CFI limits"
@@ -259,9 +259,11 @@ if [ "$gate" = 1 ]; then
     # searchable, as the run needs to write its outputs and probes. Over
     # the physical root (the checkout reached through a link to it would be
     # one link to find, not a tree). Not inside tests/out/, the run's own
-    # outputs: its probes leave a FIFO and default ACLs there, which the
-    # sample after the checks must allow; before the run the gate's own
-    # scan (all of the checkout but .git) finds anything planted there.
+    # outputs: its probes leave default ACLs there, and one stopped part
+    # way could leave its FIFO (separate-link's and ast-record's remove
+    # theirs), which the sample after the checks must allow; before the
+    # run the gate's own scan (all of the checkout but .git) finds
+    # anything planted there.
     gate_prune=( \( -path "$root_p/.git" -o -path "$root_p/.lake" -o -path "$root_p/tests/out" \) -prune -o )
     if ! gate_odd=$(find "$root_p" "${gate_prune[@]}" ! -type f ! -type d ! -type l -print -quit 2> /dev/null) \
         || ! gate_perm=$(find "$root_p" "${gate_prune[@]}" -type d \( ! -readable -o ! -writable -o ! -executable \) -print -quit 2> /dev/null); then
@@ -4103,6 +4105,10 @@ rm -f "$r5/fifo"; mkfifo "$r5/fifo"
 "$cc" "$fx/a.c" "$fx/b.c" -o "$r5/fifo" 2>"$r5/err" && fail "delivery: a FIFO destination must be refused" \
   || { grep -q "not a regular file" "$r5/err" && [ -p "$r5/fifo" ] && pass "delivery: a non-regular destination (a FIFO) is refused" \
        || fail "delivery: FIFO: $(head -3 "$r5/err")"; }
+# The FIFO is removed at once, and its removal checked: a FIFO left in
+# tests/out/ makes the next gate in this worktree refuse to run (gate.sh
+# exits 2 on a FIFO, socket or device in the worktree).
+rm -f "$r5/fifo" && [ ! -e "$r5/fifo" ] || fail "delivery: the FIFO fixture $r5/fifo could not be removed"
 #     The freestanding startup calls main with no arguments.
 printf 'int main(int argc, int **argv) { return argc; }\n' > "$r5/argm.c"
 "$cc" -nostdlib "$r5/argm.c" -o "$r5/argm" 2>"$r5/err" && fail "freestanding: main(int, int **) must be refused" \
@@ -4522,6 +4528,29 @@ for f in "$root"/tests/intake/accept/*.c; do
       || { grep -q "must define 'int main(void)' in a C unit compiled by lean-cc" "$o/free.err" && [ ! -e "$o/free" ] \
            && pass "accept $n: freestanding link with a foreign main refused" || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"; }
   fi
+done
+# --- tests/gcc14, end to end: units whose output GCC 11 and GCC 14 give
+#     differently (docs/design/ENUMS.md E3b: GCC 14's typing of a GNU
+#     enumeration with a constant outside `int`, ruling 2). The host's gcc
+#     is not consulted: each unit's expected output is NAME.stdout, GCC
+#     14.2's, and lean-cc's program (linked with the C library and
+#     freestanding, the image checked) must exit 0 printing it. Where
+#     gcc14-gcc is installed, its program must print NAME.stdout too, so
+#     the pin is checked against GCC 14; elsewhere that check is skipped.
+for f in "$root"/tests/gcc14/*.c; do
+  n=$(basename "$f" .c); o="$out/gcc14-$n"; mkdir -p "$o"
+  exp_out="${f%.c}.stdout"; exp_rc=0
+  if command -v gcc14-gcc >/dev/null 2>&1; then
+    if gcc14-gcc -std=gnu17 -O0 -w "$f" -o "$o/gcc14-run" && "$o/gcc14-run" > "$o/gcc14.stdout" && cmp -s "$o/gcc14.stdout" "$exp_out"; then
+      pass "gcc14 $n: GCC 14's program exits 0 printing $n.stdout"
+    else fail "gcc14 $n: GCC 14's program does not exit 0 printing $n.stdout"; fi
+  fi
+  "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
+    && check_run "gcc14 $n: lean-cc link with the C library, the image checked, prints $n.stdout" "$o/dyn" \
+    || fail "gcc14 $n: link with the C library: $(head -3 "$o/dyn.err")"
+  "$cc" -nostdlib -fvcc-require-image-check "$f" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
+    && check_run "gcc14 $n: freestanding lean-cc link, the image checked, prints $n.stdout" "$o/free" \
+    || fail "gcc14 $n: freestanding link: $(head -3 "$o/free.err")"
 done
 # --- tests/intake/accept-libc, end to end: units that call the C library
 #     (malloc, free, memset, ...), so linked with it only, never
@@ -5675,14 +5704,23 @@ fi # scripts
 
 if area intake; then
 # --- C input: lean-c-frontend and the first-slice check (tests/intake).
-# Every file in accept/ and accept-libc/ (and every fixture source) is in
+# Every file in accept/, accept-libc/ and tests/gcc14/ (and every fixture source) is in
 # the slice; every
 # file in reject/ is not, for the reason its `expect:` line names. An
 # `expect: ID (frontend)` line means lean-c-frontend itself rejects it,
 # before the slice check.
-for f in "$root"/tests/intake/accept/*.c "$root"/tests/intake/accept-libc/*.c "$root"/tests/fixtures/*/[ab].c; do
+for f in "$root"/tests/intake/accept/*.c "$root"/tests/intake/accept-libc/*.c "$root"/tests/gcc14/*.c "$root"/tests/fixtures/*/[ab].c; do
   n=${f#"$root"/tests/}
-  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
+  # With NAME.stderr beside the unit, the diagnostics are that file's
+  # (the unit named relative to the repository root, where it is run):
+  # the frontend's warning on a GNU enumerator outside `int` (C17
+  # 6.7.2.2p2, 5.1.1.3p1; C-SEMANTICS c17-845-1), which must be emitted.
+  # Every other unit has none.
+  if [ -e "${f%.c}.stderr" ]; then
+    if (cd "$root" && "$cc" -fsyntax-only "tests/$n") 2>"$out/s1.err" && cmp -s "$out/s1.err" "${f%.c}.stderr"; then
+      pass "intake: accepts $n, with the diagnostics of ${n%.c}.stderr"
+    else fail "intake: accepts $n, with the diagnostics of ${n%.c}.stderr: $(head -3 "$out/s1.err")"; fi
+  elif "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
   else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi
 done
 # Returning a void expression in a void function (lean-c-frontend#231):
@@ -6140,6 +6178,7 @@ for t in "retmem-complex:5:10:slice.type:$rr" \
          "retmem-long-double:5:10:slice.type:$rr" "retmem-union:4:9:slice.type:$rr" \
          "retmem-variadic:5:10:slice.type:$rr" "retmem-volatile-member:6:10:slice.type:$rr" \
          "retmem-params:6:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
+         "retmem-enum-param-params:8:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
          "retmem-return-global:6:27:slice.type:the lvalue conversion has type" \
          "retmem-call:6:21:slice.type:a call has type" \
          "retmem-volatile-param:5:26:slice.volatile:'x' in 'f' has type 'volatile long'"; do
@@ -6227,6 +6266,32 @@ done
 if "$cc" "$lu/twin-plain-a.c" "$lu/twin-plain-b.c" -o "$tx/plain" 2>"$tx/plain.err" && got=$("$tx/plain") && [ "$got" = 3 ]; then
   pass "link check: twins no function type names link (twin-plain-a.c, twin-plain-b.c print 3)"
 else fail "link check: twin-plain-a.c with twin-plain-b.c: $(head -3 "$tx/plain.err")"; fi
+# A call out with an enumerated type in the signature (docs/design/ENUMS.md
+# E3-ii round 3; Driver.CLinkCheck.enumOutOK): enum-return.c calls the
+# environment's `enum e get(void)`, defined by its foreign component
+# enum-return-env.c; the intake takes the unit, and the link check refuses
+# the declaration (line 12), since another unit's enumerated type may be
+# compatible with types no unit's tables relate. GCC's build prints 42.
+gcc -fPIE -c "$lu/enum-return-env.c" -o "$tx/enum-return-env.o"
+if "$cc" -fPIE -pie "$lu/enum-return.c" "$tx/enum-return-env.o" -o "$tx/enum-return" 2>"$tx/enum-return.err"; then
+  fail "link check: enum-return.c, calling the environment's enum e get(void), must be refused"
+elif grep -F "the C units do not link: $lu/enum-return.c:12:" "$tx/enum-return.err" | grep -F "the function 'get'" | has -F "[slice.type]"; then
+  pass "link check: enum-return.c's call out with an enumerated result is refused at line 12 (slice.type)"
+else fail "link check: enum-return.c: $(head -3 "$tx/enum-return.err")"; fi
+if gcc -std=c17 -w "$lu/enum-return.c" "$lu/enum-return-env.c" -o "$tx/enum-return-gcc" && got=$("$tx/enum-return-gcc") && [ "$got" = 42 ]; then
+  pass "link check: GCC's build of enum-return.c with enum-return-env.c prints 42"
+else fail "link check: GCC's build of enum-return.c with enum-return-env.c"; fi
+# Two units sharing a GNU enumeration with a constant outside `int`
+# (docs/design/ENUMS.md E3b): a call between them passes and returns one,
+# and one unit's global holds one; the link check takes them, and the
+# program prints as GCC's build (both GCC 11 and 14).
+if "$cc" -fPIE -pie "$lu/enum-wide-a.c" "$lu/enum-wide-b.c" -o "$tx/enum-wide" 2>"$tx/enum-wide.err" \
+   && got=$("$tx/enum-wide") && [ "$got" = "1099511627777 2199023255552" ]; then
+  pass "link check: enum-wide-a.c with enum-wide-b.c links and prints 1099511627777 2199023255552"
+else fail "link check: enum-wide-a.c with enum-wide-b.c: $(head -3 "$tx/enum-wide.err")"; fi
+if gcc -w "$lu/enum-wide-a.c" "$lu/enum-wide-b.c" -o "$tx/enum-wide-gcc" && got=$("$tx/enum-wide-gcc") && [ "$got" = "1099511627777 2199023255552" ]; then
+  pass "link check: GCC's build of enum-wide-a.c with enum-wide-b.c prints 1099511627777 2199023255552"
+else fail "link check: GCC's build of enum-wide-a.c with enum-wide-b.c"; fi
 # A use of a member of a function pointer type outside the slice (a
 # pointer to a function type with a `long double` parameter; a variadic
 # one until fn-ptr F3d) is refused by type at the node
@@ -7891,7 +7956,7 @@ touch "$out/selector-canary"
 # Each case is its arguments separated by '|', then '=>' and the areas
 # selected, comma-separated.
 for good in "=>$(paste -sd, <<< "$all_areas")" "--only|driver=>driver" "--only=workflows=>workflows" \
-            "--only|driver,intake=>intake,driver" "--only|abi,difftest,abi=>difftest,abi"; do
+            "--only|intake,driver=>driver,intake" "--only|abi,difftest,abi=>difftest,abi"; do
   IFS='|' read -r -d '' -a good_args < <(printf '%s' "${good%%=>*}")
   [ -n "${good%%=>*}" ] || good_args=()
   got=$(VCC_RUN_SH_SELFTEST=1 timeout 20 "$root/tests/run.sh" --selftest-areas "${good_args[@]}" 2>&1 | paste -sd, -); r=$?
@@ -8130,9 +8195,10 @@ fi
 mkfifo "$gate_repo/pipe"; g_fifo=$(gate_ce "$gate_base")
 ln -s "$gate_repo" "$gate_dir/rootalias"; g_afifo=$(g_run="$gate_dir/rootalias/tests/run.sh" gate_ce "$gate_base"); rm "$gate_dir/rootalias" "$gate_repo/pipe"
 mkfifo "$g_dep/scratch.lean"; g_dfifo=$(gate_ce "$gate_base"); rm "$g_dep/scratch.lean"
-# Round 29: the run's own outputs (tests/out/) hold a FIFO and a default
-# ACL after a full run (separate-link's and ast-record's probes): allowed,
-# the state that of the checkout without them.
+# Round 29: the run's own outputs (tests/out/) can hold a default ACL
+# after a full run, and a FIFO after a probe stopped part way
+# (separate-link's and ast-record's remove theirs once checked): allowed,
+# the state that of the checkout without them. The fixture plants both.
 # Each fixture verified made (a FIFO; a default ACL, where the filesystem
 # takes one, else the ACL half reported skipped).
 g_ownok=0 g_ownacl=" (the default-ACL half skipped: no ACL here)"
@@ -8197,23 +8263,25 @@ fi
 # stops a run that reaches one naming an unlisted area.
 IFS= read -r -d '' blocks_py <<'PY' || true
 import re, sys
-open_, bad, seen = None, [], set()
+open_, bad, seen, order = None, [], set(), []
 for n, l in enumerate(open(sys.argv[1]), 1):
     m = re.match(r"if area ([a-z-]+); then$", l)
     if m:
         if open_: bad.append(f"{n}: {m[1]} opens inside {open_}")
-        open_ = m[1]; seen.add(m[1])
+        open_ = m[1]
+        if m[1] not in seen: order.append(m[1])
+        seen.add(m[1])
     m = re.match(r"fi # ([a-z-]+)$", l)
     if m:
         if m[1] != open_: bad.append(f"{n}: fi # {m[1]} closes {open_}")
         open_ = None
 if open_: bad.append(f"{open_} is not closed")
-print(" ".join(sorted(seen)), "|", "; ".join(bad))
+print(" ".join(order), "|", "; ".join(bad))
 PY
 blocks=$(python3 -I -c "$blocks_py" "$root/tests/run.sh")
-want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | sort | paste -sd' ' -) | "
+want_blocks="$(for e in "${area_list[@]}"; do echo "${e%%:*}"; done | paste -sd' ' -) | "
 if [ "$blocks" = "$want_blocks" ]; then
-  pass "run.sh: every line that is exactly \`if area NAME; then\` (from column 0; a textual convention, not shell parsing) names a listed area and is closed by its own \`fi # NAME\` line, and every listed area has one"
+  pass "run.sh: every line that is exactly \`if area NAME; then\` (from column 0; a textual convention, not shell parsing) names a listed area and is closed by its own \`fi # NAME\` line, and every listed area has one, first appearing in area_list's order"
 else fail "run.sh: area blocks: $blocks (want $want_blocks)"; fi
 
 # --- The completeness census (docs/COMPLETENESS.md) of emission's error
@@ -8837,17 +8905,9 @@ python3 -I -B "$root/tests/musl_run_guard_test.py" > "$out/musl-run-guard-test.l
 sub_harness "musl-run-guard unit tests" musl-run-guard-test "$out/musl-run-guard-test.log" "$mrgrc"
 fi # scripts
 
-if area tracker; then
-# --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
-VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
-sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
-# The external proofs (docs/design/EXTERNAL-PROOFS.md): the table, the
-# records, the page's status and the checker, on local fixture
-# repositories built with the pinned toolchain (no network).
-python3 -I "$root/tests/externals_test.py" > "$out/externals-test.log" 2>&1; xrc=$?
-sub_harness "external proofs unit tests" externals "$out/externals-test.log" "$xrc"
-fi # tracker
-
+# The theorems area's fetch sets this to 1 where it passes; the tracker area
+# reads it (#1599). Set here so an inherited value is never read.
+thm_rec_ok=0
 if area theorems; then
 # --- The tracker's sample theorems (docs/TRACKER.md, Theorems), in order:
 # 1. theorem-ast.py --check: each program module is the unit lean-cc
@@ -8879,6 +8939,7 @@ if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate
 thm_cache=${BENCH_CACHE:-"$out/theorem-bench"}
 if BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
   pass "theorems: bench/fetch.sh provides the theorem rows' record nauty, verified against tests/MANIFEST"
+  thm_rec_ok=1  # the tracker block below reads this cache where selected (#1599)
 elif [ "${#gate[@]}" -gt 0 ]; then
   fail "theorems: bench/fetch.sh could not provide the theorem rows' record nauty verified (a missing prerequisite under the gate): $(tail -n 1 "$out/theorem-fetch.log")"
 else
@@ -9678,6 +9739,30 @@ PY
   rm -rf -- "$deep"
 else fail "theorems: no scratch directory for the deep unit's module"; fi
 fi # theorems
+
+if area tracker; then
+# --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
+# This block follows the theorems block (#1599). Where both areas are
+# selected and that area's bench/fetch.sh provided its fetched record
+# verified (thm_rec_ok), into
+# $thm_cache ($BENCH_CACHE, or tests/out/theorem-bench), tracker_test.py's
+# build of the theorem rows' drivers reads that cache, as
+# VCC_TRACKER_RECORD_CACHE; otherwise it reads $BENCH_CACHE or
+# .cache/bench, as before. Either way the check is made only where gcc is
+# on PATH and the cache has the record's directory, and it then verifies the
+# record again (bench/fetch.sh --verify-only) before building from it: a
+# record directory that does not verify is its FAIL. A handed-over cache
+# without the record's directory is tracker_test.py's FAIL.
+trk_rec=
+if [ "${thm_rec_ok:-0}" = 1 ]; then trk_rec=$thm_cache; fi
+VCC_TRACKER_RECORD_CACHE="$trk_rec" VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
+sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
+# The external proofs (docs/design/EXTERNAL-PROOFS.md): the table, the
+# records, the page's status and the checker, on local fixture
+# repositories built with the pinned toolchain (no network).
+python3 -I "$root/tests/externals_test.py" > "$out/externals-test.log" 2>&1; xrc=$?
+sub_harness "external proofs unit tests" externals "$out/externals-test.log" "$xrc"
+fi # tracker
 
 if area libc; then
 # --- The contract libraries' header units (VerifiedCCSpec/C/Libc/Library.lean,

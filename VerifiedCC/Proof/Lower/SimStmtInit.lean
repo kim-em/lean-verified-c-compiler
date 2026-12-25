@@ -162,7 +162,7 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
     have hPe : (Progress.ctxOf P₀ a).P.enums = X.E.P.enums := by
       rw [← enums_eq hA hX, CStep.enums_of_unit hP₀]; rfl
     cases fl <;>
-    · simp only [hT, ← hT', hPc, hPe, hsub, Bool.and_eq_true] at h₁
+    · simp only [hT, ← hT', hPc, hPe, hsub, Bool.not_false, Bool.true_or, Bool.true_and, Bool.and_eq_true] at h₁
       have h₂ := h₁.1.1.1
       first
         | exact sliceV_isSome_of_sliceAt (vo := vo) h₂
@@ -187,7 +187,7 @@ theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t'
     ReachAt fl EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn (by simpa using hc)
   cases hz with
-  | step hnc hva hex hall =>
+  | step hnc hva hat hex hall =>
     cases h with
     | instr hst =>
       refine reach_stay (.stmt (i := meas .skip K) (hA.temps _ (hA.stepStk_resTemp hr (Lc.Step.instr (E := E) (log := log) (stk := stk') hst))) hX hV
@@ -196,10 +196,10 @@ theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t'
       omega
     | instrUB _ _ hno => exact absurd hex hno
     | vaArgPlacedUB hv => rw [hva] at hv; cases hv
-    | exposeRefused hf => obtain ⟨_, _, hs'⟩ := hex; exact absurd hf hs'.not_exposeFails
     | call hc' => cases hc' <;> simp [Cfg.isCall] at hnc
     | callUB hc' => rw [hnc] at hc'; cases hc'
     | vol hs => obtain ⟨_, _, hs'⟩ := hex; exact absurd (VolInstrStep.isVol hs) (by rw [InstrStep.isVol hs']; decide)
     | volUB hv => obtain ⟨_, _, hs'⟩ := hex; rw [InstrStep.isVol hs'] at hv; cases hv
+    | atomVol hs => rw [hs.isAtomic] at hat; cases hat
 
 end VerifiedCC.Proof.Lower

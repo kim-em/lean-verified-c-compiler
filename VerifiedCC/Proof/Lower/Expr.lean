@@ -599,23 +599,18 @@ theorem succ_symRef {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) {s : String}
   obtain ⟨l, hl⟩ := Option.isSome_iff_exists.mp h
   rw [show Y.P.view.linkage s = C.declLinkage Y.P s from rfl, hl]; exact Succ.pure trivial
 
-@[simp] theorem sigStyOf?_enum {es : Array EnumInfo} {T : Target} {fl : Bool} {e : Nat} :
-    sigStyOf? es T (.enum e) fl = none := rfl
-
-/-- A parameter or result type lowers as `styOf?` does, and is not an
-enumerated type (`sigStyOf?`). -/
+/-- A parameter or result type lowers as `styOf?` does (`sigStyOf?`;
+an enumerated one as its compatible integer type, docs/design/ENUMS.md
+E3-ii). -/
 theorem sigStyOf?_some {es : Array EnumInfo} {fl : Bool} {T : Target} {t : CType} {s : Sty}
-    (h : sigStyOf? es T t fl = some s) : styOf? es T t fl = some s ∧ ∀ e, t ≠ .enum e := by
-  cases t <;> simp only [sigStyOf?] at h <;> first | cases h | exact ⟨h, fun _ => nofun⟩
+    (h : sigStyOf? es T t fl = some s) : styOf? es T t fl = some s := h
 
-/-- `styOf?` at a type that is not enumerated is `sigStyOf?`. -/
+/-- `styOf?` is `sigStyOf?`. -/
 theorem sigStyOf?_of_styOf? {es : Array EnumInfo} {fl : Bool} {T : Target} {t : CType} {s : Sty}
-    (h : styOf? es T t fl = some s) (hne : ∀ e, t ≠ .enum e) : sigStyOf? es T t fl = some s := by
-  cases t <;> first | exact absurd rfl (hne _) | exact h
+    (h : styOf? es T t fl = some s) : sigStyOf? es T t fl = some s := h
 
-theorem sigStyOf?_notEnum {es : Array EnumInfo} {T : Target} {fl : Bool} {c : CType} (h : ∀ e, c ≠ .enum e) :
-    sigStyOf? es T c fl = styOf? es T c fl := by
-  cases c <;> first | exact absurd rfl (h _) | rfl
+theorem sigStyOf?_notEnum {es : Array EnumInfo} {T : Target} {fl : Bool} {c : CType} (_h : ∀ e, c ≠ .enum e) :
+    sigStyOf? es T c fl = styOf? es T c fl := rfl
 
 theorem mapM_sigStyOf?_some {es : Array EnumInfo} {fl : Bool} {T : Target} :
     ∀ {l : List QualType} {ps : List Sty}, l.mapM (fun q => sigStyOf? es T q.ty fl) = some ps →
@@ -625,7 +620,7 @@ theorem mapM_sigStyOf?_some {es : Array EnumInfo} {fl : Bool} {T : Target} :
     simp only [List.mapM_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at h ⊢
     obtain ⟨s, hs, ss, hss, rfl⟩ := h
-    exact ⟨s, (sigStyOf?_some hs).1, ss, mapM_sigStyOf?_some hss, rfl⟩
+    exact ⟨s, sigStyOf?_some hs, ss, mapM_sigStyOf?_some hss, rfl⟩
 
 theorem sigOf?_params {es : Array EnumInfo} {T : Target} {f : FunType} {sig : Sig} {fl : Bool} (h : sigOf? es T f fl = some sig) :
     f.params.mapM (fun q => styOf? es T q.ty fl) = some sig.params := by
@@ -652,7 +647,7 @@ theorem sigOf?_ret_of {es : Array EnumInfo} {T : Target} {f : FunType} {sig : Si
     simp only [Option.bind_eq_bind, Option.bind_some] at h
     cases hs : sigStyOf? es T f.ret.ty fl with
     | none => rw [hs] at h; cases h
-    | some t => rw [hs] at h; cases h; exact (sigStyOf?_some hs).1.symm
+    | some t => rw [hs] at h; cases h; exact (sigStyOf?_some hs).symm
 
 /-- A function type `f` with a signature `sigOf? T f fl` returns no
 structure or union (`styOf?` has no aggregate type). The lowering of a
@@ -684,19 +679,19 @@ theorem sigOf?_ok {es : Array EnumInfo} {f : FunType} (h : Typed.funTypeOk es f 
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (Typed.sigTyOk_slice (hl q (by simp)))
       obtain ⟨ps, hps2⟩ := ih fun q' hq' => hl q' (by simp [hq'])
       exact ⟨sty τ :: ps, by
-        simp [List.mapM_cons, sigStyOf?_of_styOf? (styOf?_slice hτ) (Typed.sigTyOk_not_enum (hl q (by simp))), hps2]⟩
+        simp [List.mapM_cons, sigStyOf?_of_styOf? (styOf?_slice hτ), hps2]⟩
   have hps' := key f.params hps
   obtain ⟨ps, hps2⟩ := hps'
   simp only [sigOf?, hps2, Option.pure_def, Option.bind_eq_bind, Option.bind_some]
   rcases hret with hret | hret
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp (Typed.sigTyOk_slice hret)
     refine ⟨{ params := ps, ret := some (sty τ), fnParams := fnMarks f.params, fnRet := isFnPtr f.ret.ty }, ?_, fun τ' hτ' => by rw [hτ] at hτ'; cases hτ'; rfl⟩
-    have hs := sigStyOf?_of_styOf? (styOf?_slice hτ) (Typed.sigTyOk_not_enum hret)
+    have hs := sigStyOf?_of_styOf? (styOf?_slice hτ)
     obtain ⟨t, qs, w, hq, -, ht⟩ := slice_ty hτ
     rw [hq] at hs ⊢
     rcases ctype_slice ht with ⟨k, hk, rfl | ⟨e, rfl, he⟩, rfl⟩ | ⟨q', τ', rfl, rfl⟩
     · simp only [QualType.ty] at hs ⊢; simp [hs]
-    · simp [QualType.ty, sigStyOf?_enum] at hs
+    · simp only [QualType.ty] at hs ⊢; simp [hs]
     · rfl
   · refine ⟨{ params := ps, ret := none, fnParams := fnMarks f.params }, ?_, fun τ' hτ' => by rw [slice_void hret] at hτ'; cases hτ'⟩
     revert hret
@@ -724,8 +719,7 @@ theorem sigStyOf?_true {es : Array EnumInfo} {T : Target} {c : CType} (h : ∀ k
 /-- `styOf?_mono` for parameter and result types. -/
 theorem sigStyOf?_mono {es : Array EnumInfo} {T : Target} {c : CType} {x : Sty} (h : sigStyOf? es T c = some x) :
     sigStyOf? es T c true = some x := by
-  obtain ⟨h, hne⟩ := sigStyOf?_some h
-  exact sigStyOf?_of_styOf? (styOf?_mono h) hne
+  exact sigStyOf?_of_styOf? (styOf?_mono (sigStyOf?_some h))
 
 theorem sigOf?_fl {es : Array EnumInfo} {T : Target} {f : FunType} (h : Typed.funTypeOk es f = true) {fl : Bool} :
     sigOf? es T f fl = sigOf? es T f := by

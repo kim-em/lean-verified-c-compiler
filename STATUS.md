@@ -1,160 +1,132 @@
 # Status of lean-verified-c-compiler
 
-As of 25 Dec about 05:50 AEDT, main at `eddd0f8cf` (#1566, merged 03:38
-on 25 Dec), after merge train 16. All times are AEDT.
+As of 25 Dec about 19:00 AEDT, main at `905b4d49d` (#1622, merged 18:59
+on 25 Dec), after merge train 23. All times are AEDT.
 
 Toolchain `leanprover/lean4:v4.38.0-rc2`. Pins (`lake-manifest.json`):
 lean-c-frontend `3e8cb26e` (Lake package `LeanCFrontend`, #1521),
 lean-verified-asm `4bd7a3c3`, Kraken `ced3a53d`, hardwarefloat `c992de6c`.
-lean-c-frontend's main is at `355f1c2f`; no re-pin PR is open.
+lean-c-frontend's main is at `ec2bbf49`; the bump to it is local and
+waits on lean-c-frontend #625.
 
 ## Where the project stands
 
-Four trains have landed since the last snapshot (#1533), 24 PRs in
-all:
-
-- **Train 13**, 22:24 to 22:27 on 24 Dec: nauty N1, the graph vocabulary
-  (#1481); an anchor rename (#1532); VLA 2a, the lowering of the
-  storage-free variably modified forms (#1535); and start-up function
-  pointers, so external objects' initialisers may hold pointers to
-  functions, as nauty's `dispatch_graph` needs (#1536).
-- **Train 14**, 23:18 to 23:30 on 24 Dec: atomics A2, their flat
-  semantics (#1537); VLA 4a-iii, the dynamic stack (#1538); `va_copy`
-  (#1502); d72-unions U1 and UA4′ (#1086); volatile iii-2d-2a (#1539);
-  Quake C2-int, internal calls whose structure result is returned in
-  memory (#1544); and enums E3-i and E4, enumerated objects and
-  structures with enumerated members (#1540, #1542).
-- **Train 15**, 01:26 to 01:32 on 25 Dec: nauty N2 (#1555); the
-  any-reading rule for `va_arg` (#1550); optimisation B3 2b-i, the
-  selection case of compare-and-branch (#1546); and the C2 anchor rename
-  (#1556).
-- **Train 16**, 03:24 to 03:38 on 25 Dec: VLA 2b-p-0, the progress
-  invariants indexed by a flags record (#1564), and VLA 2b-i (#1557);
-  `EVAL_EXEMPT` keyed by exact line text (#1561); E4's SLICES.md copy
-  list (#1563); atomics A3-i and A3-ii, the `Mx` atomic forms through
-  emission (#1548, #1549); optimisation B3 2b-ii, the compare-and-branch
-  pass (#1560); and volatile iii-2d-2b-1, automatic volatile objects in
-  the lowering invariant (#1566).
-
-nauty's canonical-labelling theorem is now stated on main
-(`TrackerTheorems/NautyCanonIO/Canon.lean`). It is not yet proved, and
-the tracker page has no theorem cell for it until #1575 (for #1534)
-lands. B3, the second optimisation, is complete: at `-O1` it cuts
-micro-suite instructions by 8.6 % and corpus `.text` by 2.1 % (tests)
-and 2.3 % (generated programs). Milestone 4's language work left is
-enums E3-ii, volatile iii-2d-2b-2 to 2d and Quake's remaining
-structure-return steps (C2-ext, C2-low, C2-slice). Milestone 9 has
-atomics A5 and VLA 2b-p-1 in progress. Milestones 6 (its exit record),
-11 and 13 have no one on them.
+- **nauty.** The canonical-labelling statements are on main
+  (`TrackerTheorems/NautyCanonIO/Canon.lean`). They are built with
+  `WORDSIZE=64` and no `MAXN`, so nauty sizes its arrays at run time and
+  graphs with more than 64 vertices are in scope (ledger 209). The
+  general theorem's cell needs an `externals.toml` row, which names a
+  proofs repository, and that repository waits for Kim (ledger 223).
+  The proofs are in progress locally. The tracker area now runs after
+  the theorems area and reads its verified nauty record (#1621, closing
+  #1599).
+- **Quake.** Calls that return a structure in memory, internal (C2-int)
+  and external (C2-ext), are in the C semantics. The `Lc` IR and the
+  lowering have the allocating call (C2-low-1a), which the pipeline still
+  refuses. C2 F1 and the exposeFrags removal (#1615) are on main. F2
+  (the environment's write mark after a call returns) is ready and held
+  for ledger 224 C. Left after it: C2-low-1b, C2-low-2 and C2-slice.
+- **Atomics (M9).** A2, A3, A5-1, A5-2, A5-1b, A5-1c-i and A5-1c-ii
+  (#1618) are on main. A5-1c-iii-a is in progress, and A5-3, A5-4 and A6
+  (admission) come after A5-1c. Ledger 224 A asks how atomic accesses to
+  volatile storage are defined at admission.
+- **VLA (M9).** 2a, 4a-iii, 2b-p-0, 2b-i, `boundObjOk`, 2b-p-1 and
+  2b-p-2a are on main. 2b-p-2b (#1623) is open, and 2b-p-3 (#1584) is in
+  progress. #1624 (`Typed` at `vla := true` must admit every VLA-free
+  program that `vla := false` admits) is an exit criterion for switching
+  the pipeline to `vla := true`.
+- **Optimisation (M8).** B3 is complete. For M3, slot promotion, SSA
+  construction (M3-a), the checker (M3-b), the selection (M3-c-1) and
+  the pass (M3-c-2a, #1616) are on main, not enabled. The pass's proof,
+  M3-c-2b-i and M3-c-2b-ii, is in progress, and M3-c-3 enables it.
+- **Volatile (M4).** iii-2d is on main, ending with 2d-2d (#1622), the
+  entries of functions with volatile parameters. The third flip, F1 to
+  F4, is in progress; ledger 224 B asks for its guarantee.
+- **Enums (M4).** E3-i, E4, E3-ii and E3b are on main. E5 (one-byte
+  enums, `va_arg` of an enum, `_Atomic enum`, enum bit-fields) is next,
+  with no one on it.
+- Milestones 6 (its exit record), 11 and 13 have no one on them.
 
 ## Milestones and targets
 
 Milestone numbers are PLAN.md's (*Milestones*). Every date is an
-estimate. It assumes the pace of the last four trains, one merge train
-every one to three hours, and rests on the work in flight below.
+estimate. It assumes the pace of the last trains, one merge train every
+two to four hours, and rests on the work in flight below.
 
 | Item | State | Estimated completion (AEDT) |
 |---|---|---|
-| M4 language slices, and the `quake` row compiling | C2-int on main (#1544); C2-ext in train 17 (#1568); C2-low-1a and 1b in progress, then C2-slice | about 3 Jan, low confidence |
-| nauty tracker theorem cell (statements on main, #1555) | #1575, the multi-unit `theorem_of`, in train 17 | about 26 Dec |
-| M9 atomics | A2, A3-i and A3-ii on main (#1537, #1548, #1549); A5-1 and A5-2 open; A5-1b gating | about 8 Jan |
-| M9 VLA | 2a, 4a-iii, 2b-p-0 and 2b-i on main (#1535, #1538, #1564, #1557); `boundObjOk`, 2b-p-1 and 2b-p-3 in progress | about 5 Jan |
-| M8 optimisation | B3 on main (#1546, #1560); M3-a in train 17 (#1574); M3-b in review | about 10 Jan |
-| M4 volatile iii-2d | 2a and 2b-1 on main (#1539, #1566); 2b-2 in train 17 (#1581); 2c open (#1583) | about 28 Dec |
-| M4 enums E3-ii | E3-i and E4 on main (#1540, #1542); E3-ii (#1541) in its fifth review round | about 27 Dec |
+| M4 language slices, and the `quake` row compiling | C2-int, C2-ext, C2-low-1a, C2 F1 and the exposeFrags removal on main (#1544, #1568, #1592, #1606, #1615); F2 held for ledger 224 C; then C2-low-1b, C2-low-2 and C2-slice | about 4 Jan, low confidence |
+| nauty tracker theorem cells (statements on main) | the general theorem's cell waits for the proofs repository (ledger 223), then the proof and one trusted `externals.toml` PR | not dated until ledger 223 |
+| M9 atomics | A5-1c-ii on main (#1618); A5-1c-iii-a in progress | about 8 Jan |
+| M9 VLA | 2b-p-2b open (#1623); 2b-p-3 (#1584) in progress; #1624 before the switch | about 5 Jan |
+| M8 optimisation | M3-c-2a on main (#1616); M3-c-2b-i and 2b-ii in progress; M3-c-3 enables | about 10 Jan |
+| M4 volatile, the third flip | iii-2d complete (#1622); F1 to F4 in progress | about 28 Dec |
+| M4 enums | E3b on main (#1614); E5 next | E5 not staffed |
 | M6 PIC, the exit record | #645, its last listed item, closed by #1334; exit not recorded | not staffed |
 | M11 hardening and debug information | `-g` series on main; no PR | not staffed |
 | M13 AArch64 | no PR | not staffed |
 
-Changes since the last snapshot:
-
-- **nauty.** The statements landed on 25 Dec, two days early, so the
-  row now tracks the theorem cell, which needs only #1575.
-- **Enums.** E3-i and E4 landed on 24 Dec as estimated. The row now
-  tracks E3-ii, at about 27 Dec, because its first three review rounds
-  each found new P1 defects.
-- **Volatile iii-2d.** 29 Dec becomes 28 Dec, because 2a and 2b-1
-  landed two trains apart.
-- **Quake, atomics, VLA and optimisation.** Unchanged. Train 16 landed
-  what each row expected (A3, VLA 2b-p-0 and 2b-i, B3 2b-ii), and the
-  PRs left in each row did not shrink.
-
 Notes on the estimates:
 
-- **Quake.** On the tracker page the `quake` row is refused by three
-  kinds: fn-ptr, aggregates and enums-abi. abi-domain, provenance and
-  d72-unions no longer appear. The page predates #1086, #1540, #1542 and
-  #1544, which work on these kinds. The page shows only each unit's first
-  refusing stage, so lifting one kind can expose others; hence the low
-  confidence.
-- **nauty.** The date is for the page cell. The proofs live in another
-  repository (ledger 209 a) and are dated separately.
+- **Quake.** The date assumes ledger 224 C is answered b (land F2's
+  mark now). Answer a (redesign F2 outside `Mem`) moves it later. The
+  tracker shows only each unit's first refusing stage, so lifting one
+  kind can expose others; hence the low confidence.
+- **nauty.** The cell's date depends on ledger 223 and on the
+  proof, whose main risk is the agreement between the nauty model and
+  HexGraphIso's canonical form.
+- **VLA.** #1624 adds work before the switch to `vla := true`; the date
+  is unchanged but at risk.
+- **Volatile.** The date assumes ledger 224 B is answered a.
+- **Atomics and optimisation.** Unchanged: trains 22 and 23 landed what
+  each row expected.
 - **Milestones not in the table.** M1, M2, M3 and M7 are done. M5
   trails M4 by a few days. M10 waits on M9's atomics. M12 (musl; shared
   `libc.so` statement on main, unproved) and M14 (the tracker theorems
-  and C function specifications) are unchanged since the last snapshot.
+  and C function specifications) are unchanged.
 
 ## Tracker
 
 The live page (https://kim-em.github.io/lean-verified-c-compiler/) is
-stamped "Generated from results of 2026-12-24T11:49:38Z · revision
-d64574359", that is 22:49 on 24 Dec, on main as of #1481, the first PR
-of train 13. It shows none of the rest of train 13 or of trains 14 to
-16. The tracker run on `05b7c65f3` (train 14) failed. A run on
-`fd7b4a515` (train 15) has been running since 02:23 on 25 Dec, and the
-runs for train 16 were skipped.
-
-On that page, 73 of 131 programs compile, 57 are refused and one is
-counted as other.
+stamped "Generated from results of 2026-12-25T03:48:51Z · revision
+9323454a4", that is 14:48 on 25 Dec; `9323454a4` is #1602 (train 20).
+A tracker run on `f7ed0389e` (#1620) has been in progress since 16:35,
+and one on `cf746dfc5` (train 22) has been pending since 18:34.
 
 ## Work in flight
 
-Open PRs and local work, with heads at about 05:50:
+Open PRs and local work, with heads at about 19:00:
 
-- **Train 17, gating:**
-  - Quake C2-ext (#1568, `6a5d7eb69`, TRUSTED): the result buffer of a
-    call to an external function lives to the end of the full
-    expression;
-  - the `va_list` initialiser fix (#1569, `55ac954b7`, TRUSTED), which
-    refuses initialisers of automatic `va_list` objects. Such an
-    initialiser could make `va_arg` defined, a gap that predates #1490;
-  - the nauty theorem cell (#1575, `ce96d56a2`, TRUSTED), for #1534;
-  - optimisation M3-a (#1574, `5007f25fa`), SSA construction of selected
-    functions, proved, not yet enabled;
-  - volatile iii-2d-2b-2 (#1581, `ca3a303fe`), volatile local roots in
-    the designation invariant;
-  - the test-infrastructure stack, each PR stacked on the one before:
-    #1570 (`87e2943c7`, for #1562), #1571 (`4fc2575c8`, for #1565),
-    #1572 (`046a3754e`, twin-site refusals exit 1) and #1576
-    (`7bb82c248`, the memcpy-volatile site check exits 1).
-- **Train 18 and later:**
-  - #1582 (`1b5d3691c`, TRUSTED, stacked on #1576), which classifies
-    every unlisted trigger line in area-lines;
-  - volatile iii-2d-2c (#1583, `a5414479a`), volatile initialisation of
-    automatic objects, simulated;
-  - atomics A5: A5-1 (#1545, `69cbc9985`), A5-2 (#1553, `3da82e5cc`,
-    TRUSTED `Typed.lean`, stacked on A5-1) and A5-1b (local, gating),
-    which makes atomic reads pick their object's representation. They
-    merge train 16 before they join a train.
-- **Other work, local:**
-  - enums E3-ii (#1541), enumerated parameters, results and calls; in
-    its fifth review round;
-  - Quake C2-low-1a (`Lc` semantics of calls returning in memory) and
-    C2-low-1b (their simulation, stacked), then C2-slice;
-  - VLA `boundObjOk` (TRUSTED), which refuses array-bound objects not of
-    `size_t`'s size and alignment (the frontend never makes them), past
-    its last review round; VLA 2b-p-1, progress at the flag `va`; and
-    VLA 2b-p-3 (issue #1584), the expression forms that use VLA types,
-    deferred from 2b-p;
-  - optimisation M3-b, the checker of which slots can be promoted, in
-    review.
+- **Landed since the last snapshot:**
+  - train 22, 17:13 to 17:17 on 25 Dec: #1615 (Quake exposeFrags
+    removal), #1616 (M3-c-2a) and #1618 (A5-1c-ii);
+  - train 23, 18:57 to 18:59 on 25 Dec: #1621 (the tracker area runs
+    after theorems, closing #1599) and #1622 (volatile iii-2d-2d).
+- **Open:** VLA 2b-p-2b (#1623, `f2484a770`, untrusted), `SInvAt` at
+  `va` and `progress_vla`.
+- **In progress, not yet PRs:**
+  - the volatile third flip, F1, F2, F3 and F4;
+  - atomics A5-1c-iii-a;
+  - optimisation M3-c-2b-i and M3-c-2b-ii, the pass's proof;
+  - VLA 2b-p-3;
+  - Quake F2, held for ledger 224 C;
+  - the lean-c-frontend pin bump to `ec2bbf49`, waiting on
+    lean-c-frontend #625 (escape diagnostic columns in macro-expanded
+    and spliced literals);
+  - the #1610 manifest fix (the theorems fetch obeys an inherited
+    `BENCH_MANIFEST`);
+  - the nauty proofs, local until ledger 223 is decided.
+- **Priorities,** in order: nauty (theorem scope n > 64), Quake, then
+  #243 and #245.
 - **Also open:** #1238 (`b84931bd4`) and #1315 (`2460ae84c`), #1207's
   `extern T a[]` across units; #1142 (`4e5d7f71d`, DOC); drafts #1196
   (`6be74db26`), #1316 (`e061e2459`), #1325 (`76bdc18e3`) and #1055
   (`92f89194a`); plan drafts #709 (`592a36476`) and #712 (`ac5b62d62`).
 
-**Hosted CI.** Main runs only the essentials (#1265); CI on `eddd0f8cf`
-is running. The full suite runs in the local gate before each merge.
+**Hosted CI.** Main runs only the essentials (#1265). CI is pending on
+`905b4d49d` and in progress on `26056c596`; it passed on `0eb392cdf`
+and `cf746dfc5`. The full suite runs in the local gate before each
+merge.
 
 ## Issues of interest
 
@@ -163,38 +135,39 @@ is running. The full suite runs in the local gate before each merge.
   (`Main/ToImage.lean`, `compile_toImage`).
 - **The frontend pin** (for lean-c-ffi-proofs and verified-extern-29):
   main pins lean-c-frontend `3e8cb26e` (#1521); its main is at
-  `355f1c2f`, and no re-pin PR is open.
+  `ec2bbf49`. The bump is local and waits on lean-c-frontend #625
+  (open).
 - **#1181** (from lean-c-ffi-proofs, `CImplementsFrom.topLevel_entry`):
   open, no PR.
-- **#243** (lean-cc as Lake's C compiler): open; comes after M9's
+- **#243** (lean-cc as Lake's C compiler): open, no PR; comes after M9's
   atomics, for `lean.h`.
-- **#245** (symbol visibility): open; the shared-object variant comes
-  with the `-shared` slice.
+- **#245** (symbol visibility): open, no PR; the shared-object variant
+  comes with the `-shared` slice.
 - **#1242** (varargs 1b): open; `va_arg` (#1490), `va_copy` (#1502) and
-  the any-reading rule (#1550) are on main. #975 and #1491 are closed.
+  the any-reading rule (#1550) are on main, and automatic `va_list`
+  initialisers are refused (#1569).
 - **#1207** (`extern T a[]` across units): open; #1238 and #1315.
 - **#1370** (completeness limits of the first volatile flip), **#1004**
   (volatile `float` and `double`) and **#1498** (`Step.initZero` zeroes
-  a volatile member with no event; fixed before the third volatile
-  flip): open.
+  a volatile member with no event; fixed in the third flip's F1): open.
 - **#1554** (`addrTaken` misses direct atomic assignments): open; must
   be fixed before atomics are admitted (A5-4).
+- **#1610** (theorem-ast `--check` rejections not checked to come before
+  any compile; its latest comment adds the `BENCH_MANIFEST` P2): open;
+  the manifest fix is in progress.
 - **#999** (DOC findings): open.
-- **Filed since the last snapshot,** all open unless stated: #1534
-  (nauty theorem cell, #1575), #1541 (E3-ii), #1543 (E4 deferred test
-  depth), #1547 (`codegen-baseline.sh` misses include paths for 21 corpus
-  files), #1551 (any-reading rule test gaps), #1552 (tie `VaEnvArea` to a
-  list the environment passed in), #1554 (above), #1558 (`theorem_of`'s
-  one-unit path does not compare the recorded run), #1562 and #1565
-  (intake test checks, #1570 and #1571), #1567 (pre-existing enum
-  completeness gates and a lost 6.2.7p2 check), #1573 (type tables for
-  the environment's function definitions), #1577 and #1580 (`fetch.sh`
-  listing and path checks), #1578 (optimisation framework premises),
-  #1579 (theorem-ast messages and a regate self-test count), #1584 (VLA
-  2b-p-3, above); #1559 closed as a duplicate of #1488.
+- **Closed since the last snapshot:** #1580 (by #1613) and #1599 (by
+  #1621).
+- **Filed since the last snapshot:** #1624 (VLA exit criterion, above),
+  open.
+- **Still open from earlier snapshots:** #1543, #1547, #1551, #1552,
+  #1558, #1567, #1573, #1578, #1579, #1584 (VLA 2b-p-3), #1585, #1591,
+  #1596, #1600, #1603, #1605, #1607, #1617 and #1619.
 
 ## Open decisions for Kim
 
-- 219: the daily guarantee digest of 24 Dec, six blocks (A to F).
-- 220: the nauty theorem cell; option a is in effect.
-- 221: the N2 statement; merged under the default a.
+- **223:** create `kim-em/lvcc-nauty-proofs` (public, Apache-2.0) to
+  hold the nauty theorem's proofs? Open.
+- **224:** the 25 Dec guarantee digest, blocks A (atomics on volatile
+  storage), B (the third volatile flip), C (the struct-return buffer and
+  F2's write mark), E (unions), F (varargs) and G (enums). Open.

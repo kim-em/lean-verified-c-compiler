@@ -3994,21 +3994,86 @@ theorem enum_second_unit : True := by
     fun ps => (countedWalks { target := LeanCFrontend.Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := ps }).1) (some false)
   trivial
 
+/-- **Enumerated twins across units** (Codex round 2 on
+docs/design/ENUMS.md E3-ii, P1.2, P1.4, P1.5; `CLinkCheck.enumTwinUnitsOK`):
+two units with complete `enum E { V = 256 }`, one `packed` (so of another
+compatible integer type), link in `C.Linked.WF` (`wfCore`) but fail the
+link check, whether or not a symbol names them; the same definition in
+both, or different constants, link. -/
+theorem eii_enum_twin_units : True := by
+  run_tac expectEq (wfLinks? ["enum E { V = 256 }; int a;", "enum __attribute__((packed)) E { V = 256 }; int b;"]) (some (true, false))
+  run_tac expectEq (links? ["enum E { V = 256 }; int a;", "enum __attribute__((packed)) E { V = 256 }; int b;"]) (some false)
+  run_tac expectEq (wfLinks? ["enum E { V = 256 }; int a;", "enum E { V = 256 }; int b;"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum E { V = 256 }; int a;", "enum __attribute__((packed)) E { V = 255, W }; int b;"]) (some (true, true))
+  -- Round 3 P3: three units, the twins at nonzero indices of the second
+  -- and third, their constants in another order; same-count controls
+  -- with one value or one name changed link.
+  run_tac expectEq (wfLinks? ["int a;", "enum Y { P }; enum E { V = 256, U = 1 }; int b;",
+    "enum Z { Q }; enum X { R }; enum __attribute__((packed)) E { U = 1, V = 256 }; int c;"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["int a;", "enum Y { P }; enum E { V = 256, U = 1 }; int b;",
+    "enum Z { Q }; enum X { R }; enum __attribute__((packed)) E { V = 256, U = 2 }; int c;"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["int a;", "enum Y { P }; enum E { V = 256, U = 1 }; int b;",
+    "enum Z { Q }; enum X { R }; enum __attribute__((packed)) E { V = 256, T = 1 }; int c;"]) (some (true, true))
+  trivial
+
+/-- Calls out with an enumerated type in the signature (E3-ii r3;
+`CLinkCheck.enumOutOK`): a used declaration of a function no unit of the
+link defines, whose type holds an enumerated type, as a result or
+through a pointer parameter, is refused by the link check (the
+environment's definition may take another unit's `packed` enum); the
+same with a unit of the link defining it, unused, or with an integer
+signature links. A function of an integer merged type declared at block
+scope in a unit with an enumerated type is refused too (round 4), unless
+another unit defines it. -/
+theorem eii_enum_out : True := by
+  run_tac expectEq (wfLinks? ["enum E { A, B }; enum E get(void); int f(void) { return get() == B; }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A }; int g(enum E *); int f(void) { return g(0); }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { A, B }; enum E get(void); int f(void) { return get() == B; }",
+    "enum E { A, B }; enum E get(void) { return B; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum E { A, B }; int k; enum E get(void); int f(void) { return get() == B; }",
+    "int k2; enum E { A, B }; enum E get(void) { return B; }", "int k3;"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["enum E { A }; enum E get(void); int f(void) { return 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["unsigned get(void); int f(void) { return get() == 0; }"]) (some (true, true))
+  -- Codex round 4 P2: block-scope declarations naming `enum E` that do
+  -- not see the hidden file-scope integer ones (the merged types are
+  -- `unsigned get(void)` and `int take(unsigned *)`); with a unit
+  -- defining both, and without enumerated types, they link.
+  run_tac expectEq (wfLinks? ["enum E { V = 256 }; unsigned get(void); int take(unsigned *); int run(void) { int get, take; { \x65xtern enum E get(void); \x65xtern int take(enum E *); return get() == V && take(0); } }"]) (some (true, false))
+  run_tac expectEq (wfLinks? ["enum E { V = 256 }; unsigned get(void); int take(unsigned *); int run(void) { int get, take; { \x65xtern enum E get(void); \x65xtern int take(enum E *); return get() == V && take(0); } }",
+    "unsigned get(void) { return 256; } int take(unsigned *p) { return p == 0; }"]) (some (true, true))
+  run_tac expectEq (wfLinks? ["unsigned get(void); int run(void) { int get; { \x65xtern unsigned get(void); return get() != 0; } }"]) (some (true, true))
+  -- Round 5 P3: after `__builtin_strcmp`, whose prototype the frontend
+  -- records first, a file-scope `enum S strcmp(...)` gives its calls the
+  -- result `enum S` and leaves the merged result `int`: not a candidate,
+  -- and harmless, the merged type being a home (C17 6.2.7p2).
+  run_tac expectEq (wfLinks? ["enum S { LT = -1, EQ, GT }; int g(const char *a, const char *b) { return __builtin_strcmp(a, b); } enum S strcmp(const char *, const char *); int h(const char *a, const char *b) { return strcmp(a, b) == LT; }"]) (some (true, true))
+  run_tac expectEq ((["enum E { A, B }; enum E get(void); int f(void) { return get() == B; }"].mapM elabUnit?).bind fun ps =>
+    (linkProblem ps).map fun e => (e.endsWith "[slice.type]", decide ((e.splitOn "the function 'get'").length > 1))) (some (true, true))
+  trivial
+
 /-- Issue #111: when the units pass `wfCore`, `problem` runs only the
-enumerated-type guard and the twin check (`twinUnitsOK`) and their
-diagnoses (`enumProblem`, `twinProblem`), not `symOK` over every symbol
+enumerated-type guard, the twin check (`twinUnitsOK`), the enumerated
+twin check (`enumTwinUnitsOK`) and the enumerated call-out check
+(`enumOutOK`) and their diagnoses (`enumProblem`, `twinProblem`,
+`enumTwinProblem`, `enumOutProblem`), not `symOK` over every symbol
 again. -/
 theorem problem_core_once (us : List (VerifiedCC.C.Profile × LeanCFrontend.Ast.Program))
     (h : CLinkCheck.wfCore (CLinkCheck.linkedOf us) = true) :
     CLinkCheck.problem us =
       if CLinkCheck.enumUnitsOK (CLinkCheck.linkedOf us) then
-        (if CLinkCheck.twinUnitsOK (CLinkCheck.linkedOf us) then none
+        (if CLinkCheck.twinUnitsOK (CLinkCheck.linkedOf us) then
+          (if CLinkCheck.enumTwinUnitsOK (CLinkCheck.linkedOf us) then
+            (if CLinkCheck.enumOutOK (CLinkCheck.linkedOf us) then none
+             else some (CLinkCheck.enumOutProblem (CLinkCheck.linkedOf us)))
+           else some (CLinkCheck.enumTwinProblem (CLinkCheck.linkedOf us)))
          else some (CLinkCheck.twinProblem (CLinkCheck.linkedOf us)))
       else some (CLinkCheck.enumProblem (CLinkCheck.linkedOf us)) := by
   simp only [CLinkCheck.wfCore] at h
   simp only [CLinkCheck.problem, CLinkCheck.wfCheckWith, h, Bool.true_and]
   cases he : CLinkCheck.enumUnitsOK (CLinkCheck.linkedOf us) <;>
-    cases ht : CLinkCheck.twinUnitsOK (CLinkCheck.linkedOf us) <;> simp
+    cases ht : CLinkCheck.twinUnitsOK (CLinkCheck.linkedOf us) <;>
+    cases hx : CLinkCheck.enumTwinUnitsOK (CLinkCheck.linkedOf us) <;>
+    cases ho : CLinkCheck.enumOutOK (CLinkCheck.linkedOf us) <;> simp
 
 /-- The intake's side of it (`Slice.checkLinkReach`): a function the unit
 only declares, never calls, is left to the link check; called, or
@@ -4037,7 +4102,7 @@ theorem enum_reach_unused_fun : True := by
 its constants (C17 6.2.7p1, `C.enumMatch`), so a prototype returning
 `enum e { A }`, called, fails `wfCore` and `wfCheck` against a
 definition returning `enum d { B, C }` at the same index. The intake
-refuses both units too (an enumerated type is not a type of the slice). -/
+takes both units since docs/design/ENUMS.md E3-ii. -/
 def enumRetCall : String := "enum e { A }; enum e f(void); int main(void) { return f(); }"
 def enumRetDef : String := "enum d { B, C }; enum d f(void) { return C; }"
 
@@ -4055,15 +4120,12 @@ def cDeclKw : String := "ext" ++ "ern"
 
 theorem link_enum_signature_gap : True := by
   run_tac expectEq (wfLinks? [enumRetCall, enumRetDef]) (some (false, false))
-  -- Issue #121: the refusals for the enumerated types themselves, not
-  -- only the id, which `return C;` (a conversion of an enumerated
-  -- value) also produces. Issue #130: each fixture has one enumerated
-  -- type and nothing else to refuse. The call's fixture is refused at
-  -- two sites, `f`'s result type as declared and as called
-  -- (`checkFunType`; the call is discarded, so no value is converted);
-  -- the definition's, whose body never returns, at one, its result type.
-  run_tac expectEq (sliceIds? "enum e { A }; enum e f(void); int main(void) { (void)f(); return 0; }") (some ["slice.type", "slice.type"])
-  run_tac expectEq (sliceIds? "enum d { B, C }; enum d f(void) { for (;;) ; }") (some ["slice.type"])
+  -- Issue #121, #130: each fixture has one enumerated type and nothing
+  -- else to refuse. Since docs/design/ENUMS.md E3-ii an enumerated result
+  -- is of the slice, so the intake takes both; the link check is what
+  -- refuses the pair.
+  run_tac expectEq (sliceIds? "enum e { A }; enum e f(void); int main(void) { (void)f(); return 0; }") (some [])
+  run_tac expectEq (sliceIds? "enum d { B, C }; enum d f(void) { for (;;) ; }") (some [])
   -- Unused, the prototype is not refused: it is left to the link check,
   -- and the definition it links with is refused.
   run_tac expectEq (sliceIds? "enum e { A }; enum e f(void); int main(void) { return 0; }") (some [])

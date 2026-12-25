@@ -13,7 +13,15 @@ PR 1c (#863: constant folding, M1, the first pass of the schedule; section
 3.3, *M1*) and M2 (#1024: SSA of the non-floating temporaries and the
 SSA value lemma, no code change; section 2.3), and B3, compare-and-branch
 (PR 2b-i, #1546, the selection case, and PR 2b-ii, the pass after constant
-folding; section 3.3, *B3*); the rest has not (section 8). It fixes
+folding; section 3.3, *B3*), and M3-b and M3-c-1 (slot promotion's
+checker and its selection; section 3.3,
+*M3*), and M3-c-2's first part (the rewrite and the pass `promote`,
+which runs M3-c-1's selection and which no schedule enables yet, with the privacy of promoted slots proved and the invariant
+of its simulation defined), and M3-c-2b-i (the invariant preserved
+along every valid tracking of the execution from a state meeting its
+premises, and every such execution tracked; the simulation is
+M3-c-2b-ii); the rest
+has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
 proves the main theorems, the first ordered repertoire with each
@@ -255,7 +263,9 @@ violation, holds when no model-only failure is reachable.
   declarations, and for each function its name, signature, slots, object
   tables (`Func.tables`, which give its slots' declared types, c17-profile
   PR 3b), dynamic slots (`dyns`, milestone 9), parameters, temp entry
-  parameter (`resParam`) and variadic record (`va`), in order. `FuncSymsUnique`, the symbols and their C-side
+  parameter (`resParam`), size of a result returned in memory
+  (`resBytes`, which the return to the environment's exposure reads) and
+  variadic record (`va`), in order. `FuncSymsUnique`, the symbols and their C-side
   sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
   (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
   equality carries them to the units after the passes. `Cfg.funcIn` is
@@ -391,9 +401,10 @@ separate: `Opt.Pass` (`Compile/Opt/Pass.lean`) is the pass's data
 exact forms:
 
 * `header : ∀ g f, Header (P.func g f) = Header f`, where `Header f` is
-  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params, f.resParam, f.va)`
+  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params, f.resParam, f.resBytes, f.va)`
   (F7; `f.dyns`, the dynamic slots, since milestone 9's PR 1b; `f.resParam`,
-  the temp entry parameter, and `f.va`, the variadic record);
+  the temp entry parameter, `f.resBytes`, the size of a result returned in
+  memory, Quake Q5 PR C2, and `f.va`, the variadic record);
 * `pre`, `refs` (`∀ g k, Refs (P.unit g) k → Refs g k`) and `imports`
   (`∀ g k, Foreign g k → Foreign (P.unit g) k`). `Refs g` is the set of
   `RefKey`s of its blocks: `call (some f) sig` and `call none sig` for
@@ -433,7 +444,10 @@ facts of the units' headers (`unitHead`: each function's blocks
 dropped and its entry label set to 0), so that every pass's input has them (`Start.of_some`):
 `sym` (each symbol's block has an entry in the block table, below
 `m₀.next`; an entry, not a live block), `noOther`,
-and `funs` (`Bridge.FunKindOK` for every function block).
+`funs` (`Bridge.FunKindOK` for every function block), and, since
+M3-c-2, `noFuture` (no startup object's byte in range points to a block
+not yet allocated) and `funSmall` (a function block has size at most
+1).
 
 `Opt.Refines MO T t S s` (`Proof/Opt/Refines.lean`) is: every behaviour
 `bt` of `T` from `t` has a behaviour `bs` of `S` from `s` with `bt = bs`,
@@ -545,7 +559,9 @@ edit can change). Header equality does not transport those. `Pre` of each pass i
 (from `Lc.Ok`, with positive slot sizes read from `progExtra` after the
 passes through the headers), `Cfg.SsaInt` of each is `ssaInt_passInputs`
 (`ssaInt_middle`, from `Lc.Ok`, since M2), `Opt.Start` is `Main.start_of_initRel`
-(from the bridge's `InitRel` and `C.InitMem.noOther`), and the bridge's
+(from the bridge's `InitRel`, `C.InitMem.noOther`, and
+`noFuture_of_initMem` and `funSmall_of_initMem` of `C.InitMem`,
+`Proof/Opt/StartMem.lean`), and the bridge's
 `FreshAllocs'` is `freshAllocs_of_slotDisc` of `Pre.slots`. The
 composition's files (`Main/Compose.lean`, `Main/Start*.lean`,
 `Main/DataImage.lean`, `Main/PinConsistent.lean`, `Main/Theorems.lean`)
@@ -586,7 +602,11 @@ chain over `Opt.run_refines` (PR 1b-ii-a): each symbol's block is the one symbol
 function block's kind names its unit and function (`some u`), or no
 unit for a foreign function (`none`); every symbol's block is below
 `m₀.next`, and no block exists at or above it (`C.InitMem.noOther`), so
-no `alloc` reuses a symbol's block.
+no `alloc` reuses a symbol's block; no startup object's byte in range
+points to a block not yet allocated (`noFuture`,
+`noFuture_of_initMem`); and a function block has size at most 1
+(`funSmall`, `funSmall_of_initMem`). The last two are slot promotion's
+(M3-c-2).
 Inlining (M9) uses it, since `Cfg.CallStep.internal` finds the callee
 through its function block. A pass needing a further startup fact (the
 initial bytes of a `static const` object, say) adds it to `Opt.Start` in
@@ -1358,7 +1378,7 @@ pass owes (section 6).
 | 2b | B3 | Branch on a comparison's flags instead of a materialised truth value | proved, with a selection case | 9 % less time, after B2 | medium | none |
 | 3 | M2 | SSA of the non-floating temporaries, and the facts SSA gives (no code change) | proof prerequisite | none by itself; enables M3 and M5–M7 | medium | none |
 | 4 | B2 | Direct branches (`jmp`/`jcc` with 32-bit displacements) | emission, with a `TRUSTED` object-model change | 28 % less time | medium | none |
-| 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (proxy: volatile locals cost `gcc -O1` 1.59×) | high | open: enabled with threads only once write-backs are shown to cover every observation by another thread or its contracts |
+| 5 | M3 | Keep scalar locals whose address does not escape in temporaries | proved | the largest middle-end item (proxy: volatile locals cost `gcc -O1` 1.59×) | high | open: M3-c keeps every write, so memory is the source's; M3-e, which drops writes, is enabled with threads only once the remaining writes are shown to cover every observation by another thread or its contracts |
 | 6 | M4b, M4a | Remove dead pure instructions; substitute single-use pure temporaries | proved | small to medium after M3 | low, medium | none |
 | 7 | M5 | Sparse conditional constant propagation, branch folding, unreachable blocks | validated | small before M3, medium after it | medium | none |
 | 8 | B4a–c | Strength reduction: multiplication by powers of two, division and remainder by constants | rule (B4c also an `Mx` operation whose emission is proved in `Emit.correct`) | B4a small; B4b, B4c large on division-heavy code, none elsewhere | low to medium | none |
@@ -1692,13 +1712,19 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   execution), and `SsaInt` preserved by every pass on inputs with `Pre`
   (`keepsSsa`), including passes that never consume it.
 * **M3**: writable slots only; parameter slots loaded once in a
-  predecessor-free prologue; effect-free promoted loads; write-backs at
-  calls and frees reproducing the source's bytes; the temporary related
-  to the stored value's round trip; any further startup fact, added to
-  `Opt.Start` and derived from `C.InitMem`; milestone 9's `asm` statements as write-back points.
+  predecessor-free prologue; effect-free promoted loads; every write kept
+  (M3-c), and the source's bytes at every observation (calls, frees,
+  milestone 9's `asm` statements) once writes are dropped (M3-e); the
+  temporary related to the stored value's round trip; the slot's
+  privacy; any further startup fact, added to `Opt.Start` and derived
+  from `C.InitMem`.
   SSA of the non-floating temporaries (`Cfg.SsaInt`) is rebuilt for the
-  functions promotion rewrites only, by the helper M3-a supplies
-  (`Compile.ssaSel`, `Opt.correct_sel`, `Opt.ssaInt_ssaSel`;
+  functions promotion rewrites only, by M3-a's construction (the pass
+  calls `Ssa.func` on each function it changes; its proof composes with
+  the unit-level helper `Compile.ssaSel` and its lemmas
+  `Opt.correct_sel` and `Opt.ssaInt_ssaSel`, applied to the intermediate
+  unit in which only the changed functions are replaced by their raw
+  rewrite, with the selection of those functions;
   docs/design/SSA.md, section 3.6).
   Which slots (M3-b, done: `Compile/Opt/Promote.lean`, `promotable`,
   with `Proof/Opt/PromoteCheck.lean`'s `promotable_spec`): a static,
@@ -1719,22 +1745,133 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   is not `register`-like), while a `plain` load reads through `Mem.Load`
   and may give an indeterminate value (`.undef` or `mixed`); pointer
   bytes are interpreted against the memory at each load. So no promoted
-  load reads the `alloc`'s bytes. Left to M3-c, in its plan: the
-  writes' failures (every removed store's or initialisation's value is
-  encodable, `Mem.encode`: a `.void` from a `ret none` is not, or the
-  pass keeps the write's check); the loads' results and memory effects
-  (the stored value is determinate, or the pass keeps the affected
-  accesses: `Mem.encode` accepts `.undef`, and a later `char` load may
-  pick a determinate value where returning the temporary's `.undef`
-  goes `wrong`, or two loads observe one pick where a temporary may be
-  observed as two values; the choice is the coordinator's); write-back
-  only into a live instance; the operational lemma relating the analysis's
-  invariant to `Cfg.Step` and the activation's instances; the premises
-  that no startup memory holds a pointer to a block not yet allocated
-  (`Opt.Start`, from `C.InitMem`) and that one `free` names a slot once
-  (both filed as an issue); and one walk of the function collecting
-  every slot's facts, for the linear budget of section 5 (the access
-  scan, kind scan, solver and check are separate traversals per slot).
+  load reads the `alloc`'s bytes. Left to M3-c, as ruled: the writes'
+  failures are the source's, every write being kept; the loads' results
+  and memory effects are the source's where the selection replaces a
+  load (the stored value is determinate: `Mem.encode` accepts `.undef`,
+  and a later `char` load may pick a determinate value where the
+  temporary's `.undef` goes `wrong`), and every other load stays in
+  memory; the slot's privacy (no write to it but its own accesses); the
+  round trip of a determinate value through the slot's bytes; the
+  operational lemma relating the analysis's invariant to `Cfg.Step` and
+  the activation's instances; the premises that no startup object's
+  byte in range holds a pointer to a block not yet allocated
+  (`Opt.Start`'s `noFuture`, from `C.InitMem`; #1578(i)), a `free [s, s]` being kept as the source's
+  step; and one
+  walk of the function collecting every slot's facts, for the linear
+  budget of section 5 (M3-c-1's, below).
+  The order (the coordinator's ruling): M3-c keeps every store,
+  initialisation, `alloc` and `free` and promotes loads only (a write
+  to a promoted slot whose value the claims certify also sets its
+  temporary; a replaced load becomes a
+  read of it; no write-backs), so memory stays the source's and the
+  writes' failures are the source's; M3-e drops the stores, reusing
+  M3-c's privacy and round-trip lemmas; dead private stores (M8) are
+  another route to the same gain. M3-c-1 (`Compile/Opt/PromoteSel.lean`,
+  with `Proof/Opt/PromoteSel.lean`'s `flow_spec` and `claims_spec`) is
+  the analysis, which M3-c-2's unscheduled rewrite runs: each traversal handles every candidate at
+  once (a bit per slot in `live`, `set` and `det` masks, the candidates
+  from one walk of the occurrences; the flow transfer is one visit per
+  block per round for all candidates, the search iterating rounds and
+  the check walking each block once), and a load is replaced
+  only where its slot's last write on every path stored a value the
+  checker certifies determinate (`Determ`: an integer, pointer or
+  floating value). The certificate is a set of temporaries checked per
+  definition (an operator's result, a pointer instruction's, a load
+  that is replaced, a copy of a certified temporary) and per edge for
+  block parameters, of non-floating temporaries with a definition site
+  in a block, not the temp entry parameter, and is re-checked rather
+  than trusted. A circular claim is sound because M3-c-2 uses
+  `claims_spec` as a step-indexed invariant, every claimed temporary
+  whose definition site is in scope at the point holding a determinate
+  value (a temporary assigned on one arm may be out of scope at the
+  join); a certified read at a reachable point is of such a temporary
+  (its one definition site dominates it, `Cfg.SsaIntF`), so a cycle
+  only carries values an earlier step established. A load
+  whose reaching value is not certified (a parameter's copy, a call's
+  result) stays a memory load, which is sound because memory is
+  exact. An `intToPtr` of an address no live, exposed object covers
+  (`Mem.Cand`) gives a pointer of no provenance, a determinate value
+  (`intToPtr_unexposed`; the model's mapping, C17 6.3.2.3p5).
+  Certifying more values (loads of other memory, calls) is #1591.
+  M3-c-2's first part (not yet in a schedule): the rewrite
+  (`Compile/Opt/PromoteRw.lean`: a write of a candidate whose value
+  `detE` certifies also sets its temporary, to the value converted to
+  the candidate's type, `roundExpr`, so an integer outside its type's
+  range is rounded as a load of the stored bytes reads it; a replaced
+  load reads the temporary; the output put back in SSA form of its
+  non-floating temporaries (`Cfg.SsaIntF`) by
+  `Ssa.func`, the selection helper's construction, whose premises the
+  rewrite keeps, `funcOk_rwFuncWith`, `params_rwFuncWith`, and only when
+  a load was replaced; the extra
+  conversion's cost is measured in M3-c-3), the round trip
+  (`Proof/Opt/PromoteRound.lean`), and the privacy of every promoted
+  slot's instance in every reachable state
+  (`Proof/Opt/PromotePriv.lean`, `PromotePrivState.lean`'s
+  `owned_priv_start`), from two startup facts in `Opt.Start`, both
+  derived from `C.InitMem` (`Proof/Opt/StartMem.lean`): no startup
+  object's byte in range points to a block not yet allocated
+  (`NoFuture`, #1578(i)) and every function block has size at most 1
+  (`funSmall`; `C.InitMem`'s have size exactly 1). The argument rests
+  on `Cfg`'s rules, the environment's included, reading only bytes of
+  objects below their size (`Mem.SharedAt`, the sharing closure's
+  words). At startup an environment object's bytes past its end and a
+  function block's bytes are constrained only by `fragsWhole`, so a
+  fragment naming a future block may sit there; those
+  bytes are read only by the C level's inline-assembly view
+  (`Mem.envView`, passed to `AsmContract.pre`, a precondition), which
+  `Cfg` has no rule for; external contracts see `Mem.sharedView`. A
+  future memory operation that consumed such a fragment would break
+  the argument. The invariant the
+  simulation keeps (`Proof/Opt/PromoteInv.lean`'s `Promote.Inv`) is
+  defined, for the pass's choice of rewritten functions. It tracks each
+  activation's point (as the SSA value proof does, `Ssa.adv`: a
+  reachable block, a suspended caller at its call) and whether it runs
+  the rewrite (exactly the chosen functions; only those owe the flow
+  and claim facts, and are in SSA form). Its fields: `slot_private`;
+  `slot_inst`, a candidate's instance with its allocation's size,
+  alignment, type and owner and no loader mark, which give a replaced load's bounds,
+  alignment and `NoVolHit` (its liveness is the `det` bit's) and keep
+  any environment `free` or loader write from it; `live_below`, live
+  lists holding allocated blocks only; `slot_owned`, each promoted
+  instance exclusively its slot's (no other slot, and no other
+  activation's live list, holds it); and `flow_sound`, the tracking
+  describing the execution and the analysis's `live` and `det` bits
+  true at the point (a `live` bit giving a live object, a `det` bit
+  also bytes that encode a determinate value the temporary holds
+  rounded; `set` is only a guard of replaceability),
+  with its projection `claims_hold`, a claimed temporary whose
+  definition is in scope at the point determinate.
+  M3-c-2b-i (`Proof/Opt/PromoteKeep.lean`, `PromoteFlow.lean`,
+  `PromoteClaims.lean`, `PromoteFlowStep.lean`): every step keeps the
+  invariant (`Promote.inv_step`), when its tracking moves as `TrkStep`
+  says: points by `Ssa.adv`; at an instruction, the candidates'
+  temporaries of an activation running the raw rewrite set as its added
+  `set` sets them (`certT`); across edges, resumptions of a caller and
+  external returns, the surviving record's kept (`PromAgree`); a call or
+  callback pushes a record with the pass's flag, a return out pops one.
+  `inv_star` consumes a `TrkStar` and carries the invariant along it.
+  The only premise on the pass's choice is `hEn`: every selected input
+  function found by `Cfg.funcIn` is in SSA form of its non-floating
+  temporaries (`SsaIntF`), which `Pass.Some`'s `needsSsa` premise gives.
+  Every step has a tracking given only the records' number
+  (`trk_total`), and every execution from a state with `Promote.Inv`,
+  `Prune.Inv` and `LO`, under `SymBelow` (`hS`) and `hEn`, has a
+  `TrkStar` (`trkStar_of_star`), so the invariant is not vacuous; but
+  `trk_total` is existential, and on its own `inv_star` constrains
+  nothing about the rewritten program's actual temporaries. M3-c-2b-ii's
+  first obligation is realisability, `Promote.trk_target`: along the
+  simulation, the records read off the activations of the intermediate
+  raw rewrite's execution (`rwFunc`, before SSA construction; each
+  record's point, whether it runs the rewrite, and its actual
+  temporaries) satisfy `TrkStep` at every input step, so they form a
+  `TrkStar` trace and `inv_star` applies to them. The final program's
+  maps are not those: SSA construction renames `pT` and may add an
+  entry jump; it is related to the raw execution by the `ssaSel`
+  composition. The simulation, its composition with `ssaSel`'s, and
+  `Pass.Correct` for `promote` follow. The rewrite keeps the position
+  table in step (`rwPosWith`: an added `set` takes its write's
+  position).
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses

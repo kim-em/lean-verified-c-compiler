@@ -13,8 +13,10 @@ machine's jumps, branches and returns (`termSim`). A jump or branch is
 matched by the source taking the same edge (or silently going wrong when
 an argument or the condition does not evaluate); a return by the
 source's return, its frees leaving the flat frame bytes free to change
-(`ret_free`), and, to the environment, the source choosing the flat ABI
-value (`toAbiRet_match`). A `ret none` of a function with a result type
+(`ret_free`), and, to the environment, the source preparing the return
+as the flat machine's ABI value asks (`retPrep_match`: the exposure of a
+result returned in memory, `Cfg.RetExpose`, which always has a witness
+at the target's addresses, then the conversion, `toAbiRet_match_of`). A `ret none` of a function with a result type
 returns `.void` in the source and any bits of the type in the flat
 machine (`retInternalMissing`, `retOutMissing`), which the temporaries'
 relation allows (`tRel_void`). The flat machine goes wrong at a return
@@ -306,9 +308,11 @@ theorem actRel_setDst {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel 
       · cases hset
 
 /-- The value returned to the environment: the source can make the ABI
-value the flat one. -/
-theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret : Option Sty} {val : Val}
-    {res : Option FVal} {g : BlockId → Option Nat} {m₁' : Mem} {x' : Option AbiVal} (hab : ToAbiRet (m.withAddrs g) ret val m₁' x')
+value the flat one, given a conversion at any memory `M` whose live
+pointers are the source's (`m.withAddrs g`, or one after an exposure). -/
+theorem toAbiRet_match_of {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret : Option Sty} {val : Val}
+    {res : Option FVal} {M : Mem} (hlive : ∀ p, M.LivePtr (M.norm p) → m.LivePtr (m.norm p))
+    {m₁' : Mem} {x' : Option AbiVal} (hab : ToAbiRet M ret val m₁' x')
     (hty : res.map (·.1) = ret) (hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
     ∃ m₁, ToAbiRet m ret val m₁ (res.map FVal.abi) ∧ MemInv ta m₁ f ∧ Grow m m₁ := by
   cases hab with
@@ -327,7 +331,7 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
         exact ⟨m, .val .int, hI, Grow.refl m⟩
       | ptr hl _ =>
         obtain ⟨tt, hp, hy⟩ := hr.1
-        simp only [C.Mem.norm_withAddrs, C.Mem.livePtr_withAddrs] at hl
+        replace hl := hlive _ hl
         obtain ⟨m', hpi, hI', hg, -⟩ := MemInv.ptrToInt_exists hI hp.norm hl
         subst hy
         exact ⟨m', .val (.ptr hl hpi), hI', hg⟩
@@ -354,6 +358,48 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
     · simp at hty
     · simp at hty; subst hty
       exact ⟨m, .missingFlt, hI, Grow.refl m⟩
+
+/-- `toAbiRet_match_of` at a choice of addresses. -/
+theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret : Option Sty} {val : Val}
+    {res : Option FVal} {g : BlockId → Option Nat} {m₁' : Mem} {x' : Option AbiVal} (hab : ToAbiRet (m.withAddrs g) ret val m₁' x')
+    (hty : res.map (·.1) = ret) (hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
+    ∃ m₁, ToAbiRet m ret val m₁ (res.map FVal.abi) ∧ MemInv ta m₁ f ∧ Grow m m₁ :=
+  toAbiRet_match_of hI (fun p hl => by simpa only [C.Mem.norm_withAddrs, C.Mem.livePtr_withAddrs] using hl) hab hty hres
+
+/-- **The exposure moved to the return to the environment, matched**
+(`Cfg.RetPrep`, Quake Q5 PR C2, #1544's F1): where the source can
+prepare the return at some choice of addresses, it can at its own memory,
+exposing the result object's fragments at their target addresses
+(`MemInv.exposeFrags_exists`) and then making the ABI value the flat one; the flat
+machine changes nothing for the exposure. -/
+theorem retPrep_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {rb : Option Nat} {ret : Option Sty} {val : Val}
+    {res : Option FVal} {g : BlockId → Option Nat} {m₁' : Mem} {x' : Option AbiVal}
+    (hab : Cfg.RetPrep rb ret (m.withAddrs g) val m₁' x')
+    (hty : res.map (·.1) = ret) (hres : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta m t val y) :
+    ∃ m₁, Cfg.RetPrep rb ret m val m₁ (res.map FVal.abi) ∧ MemInv ta m₁ f ∧ Grow m m₁ := by
+  obtain ⟨mE', hE, ht⟩ := hab
+  cases hE with
+  | plain =>
+    obtain ⟨m₁, h₁, hI₁, hg₁⟩ := toAbiRet_match hI ht hty hres
+    exact ⟨m₁, ⟨m, .plain, h₁⟩, hI₁, hg₁⟩
+  | missing =>
+    obtain ⟨m₁, h₁, hI₁, hg₁⟩ := toAbiRet_match hI ht hty hres
+    exact ⟨m₁, ⟨m, .missing, h₁⟩, hI₁, hg₁⟩
+  | @expose n _ pp b off sub blk _ hn hb hal ho hsz hf =>
+    simp only [C.Mem.norm_withAddrs] at hn
+    simp only [C.Mem.withAddrs, Option.map_eq_some_iff] at hb
+    obtain ⟨blk₀, hb₀, rfl⟩ := hb
+    obtain ⟨mE, hEf, hIE, hgE, -⟩ := hI.exposeFrags_exists _ (hI.frags_tgt hb₀ hal ho hsz)
+    have hg' := exposeFrags_grow hf
+    have hres' : res = none ∨ ∃ t y, res = some ⟨t, y⟩ ∧ TRel ta mE t (.ptr pp) y := by
+      rcases hres with h | ⟨t, y, h, hr⟩
+      · exact .inl h
+      · exact .inr ⟨t, y, h, hr.ext (hgE.memExt ta)⟩
+    obtain ⟨m₁, h₁, hI₁, hg₁⟩ := toAbiRet_match_of hIE (M := mE') (fun p hl => by
+        rw [hg'.norm, C.Mem.norm_withAddrs] at hl
+        rw [hgE.norm, hgE.livePtr_iff]
+        simpa only [C.Mem.livePtr_withAddrs] using (hg'.livePtr_iff _).1 hl) ht hty hres'
+    exact ⟨m₁, ⟨mE, .expose hn hb₀ hal ho hsz hEf, h₁⟩, hI₁, hgE.trans hg₁⟩
 
 theorem heapInv_freeAll {ta : TA} {m : Mem} {H : Heap} (h : HeapInv gs FL ta m H) (bs : List BlockId) :
     HeapInv gs FL ta (m.freeAll bs) H :=
@@ -436,7 +482,7 @@ theorem retInternal_goal (hlo : FL.stackLo % 16 = 0) {ta : TA} {fa : FAct} {r : 
             reach := reach_step hI.reach hs
             rel := ⟨rfl, rfl, hM', hsr', ha', hsk'',
               ⟨reserved_run hlo hf' hgn' hownR ha' hsk'' hvaR (accReserved_heap (a := { c with temps, heap := fa.heap, vaOut := 0 }) hH' hf' hgn' hI.room),
-                hfi'.readOnly, hfi'.covered, hfi'.vol⟩⟩
+                hfi'.readOnly, hfi'.covered, hfi'.vol, hfi'.cover⟩⟩
             geo := ⟨hf', hgn'⟩
             own := by show StackOwn _ _ _ ((a'.setDst dst val).live ++ _) _; rw [hl]; exact hown'
             fn := hfn'
@@ -470,10 +516,10 @@ theorem retOut_goal {ta : TA} {fa : FAct} {r : Option AExpr} {fstk : List FFrame
   cases hv : retVal instrSem gs a r with
   | none => exact .inl (bad hv)
   | some val =>
-    by_cases hex : ∃ g m₁ x, ToAbiRet (m.withAddrs g) a.fn.sig.ret val m₁ x
+    by_cases hex : ∃ g m₁ x, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs g) val m₁ x
     · obtain ⟨g, m₁', x', hab⟩ := hex
       have hres := hval a stk m rfl val hv
-      obtain ⟨m₁, hab₁, hM₁, hg₁⟩ := toAbiRet_match hM hab (by rw [hty, ha.fn]) hres
+      obtain ⟨m₁, hab₁, hM₁, hg₁⟩ := retPrep_match hM hab (by rw [hty, ha.fn]) hres
       have hk₁ := Keeps.ofGrow hg₁
       have he₁ := hg₁.memExt ta
       obtain ⟨hgf, hgn⟩ := hI.geo

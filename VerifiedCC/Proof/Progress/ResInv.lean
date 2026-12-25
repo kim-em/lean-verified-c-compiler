@@ -26,7 +26,7 @@ namespace VerifiedCC.Proof.Progress
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
-variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool}
+variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool} {va : Bool}
 
 /-- The activation `a`, on the stack `stk`, and every activation of the
 stack's frames, has no result object where it is directly above an
@@ -99,15 +99,15 @@ theorem RInv.recordEv_stmt {s k a stk m} (ev : Event) (h : RInv (.stmt s k a stk
 /-- A returning activation with no result object returns a result not
 in memory: the progress invariant of a return (`SInvAt`) gives a result
 type with no structure or union, or a result object. -/
-theorem SInvAt.ret_notMem {v k a stk m} (hs : SInvAt ⟨fl, vo, false⟩ L (.ret v k a stk m)) (hd : a.resDest = none) :
+theorem SInvAt.ret_notMem {v k a stk m} (hs : SInvAt ⟨fl, vo, va⟩ L (.ret v k a stk m)) (hd : a.resDest = none) :
     retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = false := by
   rcases hs.2 with ⟨-, hc, -⟩ | ⟨hsome, -⟩
   · exact retInMem_of_notComp hc
   · rw [hd] at hsome; cases hsome
 
 /-- Every step from a state of `SInvGR` keeps the result-object invariant. -/
-theorem RInv.step_gr (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s' : State} {l : Option Event}
-    (h : Step L E log s l s') (hs : SInvGR fl vo L s) (hr : RInv s) : RInv s' := by
+theorem RInv.step_gr (hU : UnitsAt ⟨fl, vo, va⟩ L) {log : List Event} {s s' : State} {l : Option Event}
+    (h : Step L E log s l s') (hs : SInvGR fl vo va L s) (hr : RInv s) : RInv s' := by
   cases h
   case call hc =>
     obtain ⟨-, -, P, B, -, he, -, -, -, -⟩ := hs
@@ -140,8 +140,8 @@ theorem RInv.step_gr (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s 
 /-- **Every step keeps the result-object invariant**, given the progress
 invariant (`SInvAt`), which rules out an internal call returned in
 memory. -/
-theorem RInv.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s' : State} {l : Option Event}
-    (h : Step L E log s l s') (hs : SInvAt ⟨fl, vo, false⟩ L s) (hr : RInv s) : RInv s' := by
+theorem RInv.step (hU : UnitsAt ⟨fl, vo, va⟩ L) {log : List Event} {s s' : State} {l : Option Event}
+    (h : Step L E log s l s') (hs : SInvAt ⟨fl, vo, va⟩ L s) (hr : RInv s) : RInv s' := by
   cases s with
   | expr e c k a stk m =>
     obtain ⟨hm, hact, P, B, hP, he | ⟨rfl, E₀, body, hpre, hv, hg⟩, hh, hn, hc | ⟨hc, -, hrm⟩, hk⟩ := hs
@@ -160,11 +160,12 @@ theorem RInv.step (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s s' 
 
 /-- Every state reachable from one satisfying the three invariants
 satisfies them. -/
-theorem SJRInvAt.star (hU : UnitsAt ⟨fl, vo, false⟩ L) {s s' : State × List Event} {tr : List Event}
-    (h : Star (openLTS L E) s tr s') (hs : SInvAt ⟨fl, vo, false⟩ L s.1 ∧ JInv s.1 ∧ RInv s.1) :
-    SInvAt ⟨fl, vo, false⟩ L s'.1 ∧ JInv s'.1 ∧ RInv s'.1 := by
+theorem SJRInvAt.star (hU : UnitsAt ⟨fl, vo, va⟩ L) {s s' : State × List Event} {tr : List Event}
+    (h : Star (openLTS L E) s tr s') (hs : SInvAt ⟨fl, vo, va⟩ L s.1 ∧ JInv s.1 ∧ RInv s.1)
+    (hvv : va = true → vo = false := by simp) :
+    SInvAt ⟨fl, vo, va⟩ L s'.1 ∧ JInv s'.1 ∧ RInv s'.1 := by
   induction h with
   | refl => exact hs
-  | step h₁ _ ih => exact ih ⟨SInvAt.step hU h₁.1 hs.1, JInv.step hU h₁.1 hs.1 hs.2.1, RInv.step hU h₁.1 hs.1 hs.2.2⟩
+  | step h₁ _ ih => exact ih ⟨SInvAt.step hU h₁.1 hs.1 hvv, JInv.step hU h₁.1 hs.1 hs.2.1 hvv, RInv.step hU h₁.1 hs.1 hs.2.2⟩
 
 end VerifiedCC.Proof.Progress

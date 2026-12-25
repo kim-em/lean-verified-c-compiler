@@ -223,6 +223,24 @@ its `CallsOK` witness), so for those programs its meaning is narrower
 than before, and a real startup that allocates and publishes storage
 before `main` is outside both statements.
 
+**The hosted start-up profile** (`World.startup`, ledger 219 B). A world
+selects the hosted start-up it assumes: `Startup.general`, the default,
+which adds no restriction on stores to the world's caller (whose call in
+of `main` may then store to any byte that caller admits: under
+`Libc.hostedTop`, any byte the environment may write; under
+`Libc.hostedTopS`, none of `stdout`'s), or `Startup.plain`, the plain hosted start-up, whose
+call in stores nothing (`Libc.noEntryWrite`), so every object of the
+program holds its initial value when `main` starts. `.plain` is a premise
+on the supported start-up, not a fact of C17: C17 gives the initialisation
+before program startup (5.1.2p1) but says nothing of code run between it
+and the call of `main` (a foreign constructor, an `.init_array` entry, a
+preloaded library), which this profile assumes writes nothing; its
+docstring in `TrackerTheorems/Common.lean` is the one statement of it.
+Any world may select it; the nauty worlds do (nauty's results depend on
+the initial values of its external objects, such as the dispatch vector
+`dispatch_graph`). The default stays `.general`, so no other world's
+statement assumes it.
+
 **Only the listed contracts are installed.** So a world that lists only
 `putchar` keeps `EnvSpec.PreTrue`. Fib, hanoi, rgb and ptrdiff are restated as
 `envOf {} …`. That is not `Common.env A` unfolded: `Common.env` installs
@@ -2539,6 +2557,30 @@ of the integer and pointer prerequisites supply. Its PR brings those
 rules, picks a one-line fact checked against `tests/tracker_test.py`'s
 `mandel_ref`, and takes Kim's approval of the summary (ledger 167), as
 every row does.
+
+
+**nauty's random-number file** (nauty-canon16 and nauty-canonio; ledger
+219 C). nauty's `schreier.c` refers to one function of `naurng.c`,
+`ran_nextran` (naurng.h's `KRAN`, in its random Schreier-Sims, which
+`densenauty` runs only with `options.schreier`), so the link needs a
+definition of `ran_nextran` (C17 6.9p5): without `naurng.c` or a stand-in
+for it, the reference is unresolved. `naurng.c`'s licence is unverified (tests/MANIFEST), so
+the repository commits neither it nor its parse tree. The plan:
+- **Now:** the rows link `scripts/tracker/packages/nauty/rngstub.c`, whose
+  `ran_nextran` aborts. Both drivers keep `schreier` off, so no run calls
+  it, and the theorems cover nauty with the random-number generator
+  unreachable: `abort` is not among the worlds' library functions, so an
+  execution that called it would break `Common.CallsOK` (every external
+  call an execution makes is to a function of `W.libc`), which both
+  statements require, whatever response the environment then gave.
+  tests/tracker_test.py builds both drivers with the stub and
+  with the release's `naurng.c` (from the verified record, compiled at
+  test time, never committed) and requires the same output, and requires
+  the stub's `ran_nextran` to abort when called.
+- **Once `naurng.c` is released under a free licence** like the rest of
+  nauty (Kim is asking Brendan McKay): the rows link `naurng.c`, its
+  parse tree is committed as the other units' are (ledger 217 c), and
+  `rngstub.c` is dropped, so the theorems' program is stock nauty.
 
 ## 12. Order and sizes
 

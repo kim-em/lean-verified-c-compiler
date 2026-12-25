@@ -103,12 +103,6 @@ inductive Instr where
   structure assignment's padding bytes, `C.PadStore`) is written as zero
   instead. -/
   | copy (d s : Expr .ptr) (n : Nat) (pad : List Nat)
-  /-- Expose the pointer fragments among the `n` bytes at `p`
-  (`C.Mem.ExposeFrags`): no byte changes. The lowering of a structure
-  result returned in memory runs it on the bytes it stored (Quake Q5 PR
-  C1b-ii-b), as `C.Step.retOutMem` exposes
-  the stored bytes before the return; the machine does nothing for it. -/
-  | exposeFrags (p : Expr .ptr) (n : Nat)
   /-- `dst := f(args)` with the call's signature. -/
   | call (dst : Option ATemp) (f : Callee) (sig : Sig) (args : List AExpr)
   -- The floats slice (docs/design/FLOATS.md, F14): the floating

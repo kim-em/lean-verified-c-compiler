@@ -284,8 +284,9 @@ def RetTyped (fn : Func) : Term → Prop
 `alloca`), interim: the bridge does not cover them until milestone 9's
 PR 4b. (The dynamic pointer operations, `ptrAddDyn` and `ptrDiffDyn`,
 are covered, and so are the atomic operations since
-docs/design/ATOMICS.md's PR A2 and the varargs builtins since
-varargs-defs PR 1b-ii.) -/
+docs/design/ATOMICS.md's PR A2, an atomic access that hits a volatile
+bit (`Cfg.Step.atomVol`, the flat machine's `FStep.atomVol`) since
+A5-1c-iii, and the varargs builtins since varargs-defs PR 1b-ii.) -/
 def StaticInst : Inst → Prop
   | .dynAlloc .. | .alloca .. => False
   | _ => True
@@ -330,6 +331,14 @@ structure ProgOk (gs : List Cfg.Unit) : Prop where
   calls : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → ∀ i ∈ blk.body, CallTyped i
   rets : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → RetTyped fn blk.term
   static : StaticProg gs
+  /-- No slot has a volatile bit (`IR.NoVolTy` of its declared type in
+  its function's tables): the flat machine's atomic hit
+  (`FAct.atomHit`) looks at the layout's volatile bytes only, which are
+  the static objects' (docs/design/ATOMICS.md, A5-1c-iii). The lowering
+  admits no parameter or automatic object with a volatile part until
+  the third volatile flip (docs/design/VOLATILE.md), which replaces this
+  with the frames' volatile slot ranges (`Main.slotNoVol_of_pipeline`). -/
+  slotNoVol : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ d ∈ fn.slots, NoVolTy (fn.tables.declTy u d.type)
   /-- A variadic function's initial offsets are its parameters'
   (`IR.fvaFixed`, as Lower's `vaOf` computes them from the C types):
   the variadic slots' places then do not overlap (`IR.fvaFixed_fp`), and

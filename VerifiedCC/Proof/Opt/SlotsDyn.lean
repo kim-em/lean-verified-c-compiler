@@ -276,8 +276,8 @@ theorem dyn_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hd : ∀ g ∈ gs, g.DynOk) {s 
   | op _ _ hx => exact ⟨(h.1.keep (nd _)).congr rfl rfl rfl, h.2⟩
   | opUB => trivial
   | vaArgPlacedUB => trivial
-  | exposeRefused => trivial
   | vol _ _ hx => exact ⟨(h.1.keep (nd _)).congr rfl rfl rfl, stkDyn_recordEv h.2 _⟩
+  | atomVol _ _ hx => exact ⟨(h.1.keep (nd _)).congr rfl rfl rfl, stkDyn_recordEv h.2 _⟩
   | volUB => trivial
   | call hc =>
     cases hc with

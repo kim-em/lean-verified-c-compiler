@@ -390,7 +390,7 @@ theorem read_reached {m₀ : C.Mem} (hm : C.InitMem S m₀) :
       S.syms[0]? = some sv ∧ ∃ blk, m.blocks 0 = some blk ∧ ∃ blk₀, C.InitBlock S sv blk₀ ∧ blk.ty = blk₀.ty := by
   obtain ⟨fa, a₀, log, m, ha, h⟩ := reach hm
   have hS := rUnit_setting
-  have hinv := InvAt.star hS.units hS.objs hS.novol hS.autoNoVol h (invAt_init hm)
+  have hinv := InvAt.star hS.units hS.objs hS.novol h (invAt_init hm)
   obtain ⟨-, hs, hb⟩ := rRead_block hinv rfl rfl
   exact ⟨fa, a₀, log, m, ha, h, hs, hb⟩
 

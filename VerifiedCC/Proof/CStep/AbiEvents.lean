@@ -211,6 +211,16 @@ theorem AtomicVolStep.unitOK {L a r m ev r' m'} (h : AtomicVolStep L a r m ev r'
   | store _ _ _ hv => exact Event.vol_unitOK hv.not_unread
   | exchange _ _ _ h₁ h₂ =>
     exact ⟨by simp, by simp, by simp [Event.abiVals, h₁.not_unread, h₂.not_unread]⟩
+  | hitLoad _ _ he => cases he with | load _ _ hv => exact Event.vol_unitOK hv.not_unread
+  | hitStore _ _ he => cases he with | store _ _ hv => exact Event.vol_unitOK hv.not_unread
+  | hitExchange _ _ he =>
+    cases he with | exchange _ _ h₁ h₂ => exact ⟨by simp, by simp, by simp [Event.abiVals, h₁.not_unread, h₂.not_unread]⟩
+  | hitRMW _ _ he =>
+    cases he with | rmw _ h₁ h₂ => exact ⟨by simp, by simp, by simp [Event.abiVals, h₁.not_unread, h₂.not_unread]⟩
+  | hitCas _ _ he =>
+    cases he with
+    | casOk _ h₁ h₂ => exact ⟨by simp, by simp, by simp [Event.abiVals, h₁.not_unread, h₂.not_unread]⟩
+    | casFail _ h₁ => exact ⟨by simp, by simp, by simp [Event.abiVals, h₁.not_unread]⟩
 
 theorem VolRMW.unitOK {es : Array LeanCFrontend.Ast.EnumInfo} {T P r m evs r' m'} (h : VolRMW T es P r m evs r' m') : ∀ ev ∈ evs, ev.UnitOK := by
   cases h <;>

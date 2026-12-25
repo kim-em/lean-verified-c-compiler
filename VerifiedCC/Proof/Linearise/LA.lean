@@ -214,7 +214,6 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
     refine ((commit m pd true).trans (commit _ ps true)).trans ?_
     exact update (by rw [OwnK.commit_blocks, OwnK.commit_blocks]; exact hbd) (by rfl) (by rfl) (by rfl)
   | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
-  | exposeFrags _ _ _ _ _ _ hE => exact ofGrow (exposeFrags_grow hE)
   | farith => exact refl _
   | fconv => exact refl _
 
@@ -223,6 +222,15 @@ theorem vinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event}
   cases h with
   | load _ _ hL hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
   | store _ _ hS hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+
+theorem avinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : AtomVolInstrStep X ρ i m ev ρ' m') : KeepA m m' := by
+  cases h with
+  | load _ hL _ hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | store _ _ hS _ hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | rmw _ _ hL _ hS _ hR hV₁ hV₂ =>
+    exact ((loadAt hL).trans (store hS)).trans
+      (ofGrow ((reveal_grow hR).trans ((volVal_grow hV₁).trans (volVal_grow hV₂))))
 
 theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a v m') : KeepA m m' := by
   obtain ⟨_, _, _, _, _, he, _, hc⟩ := h
@@ -256,6 +264,14 @@ theorem toAbiRet {m : Mem} {t : Option Sty} {v : Val} {m' : Mem} {x : Option Abi
   | val ht => exact ofGrow (CallStep.toAbi_grow ht)
   | missing => exact refl _
   | missingFlt => exact refl _
+
+theorem retPrep {rb : Option Nat} {m : Mem} {t : Option Sty} {v : Val} {m' : Mem} {x : Option AbiVal}
+    (h : RetPrep rb t m v m' x) : KeepA m m' := by
+  obtain ⟨m₀, he, ht⟩ := h
+  refine (?_ : KeepA m m₀).trans (toAbiRet ht)
+  cases he with
+  | expose _ _ _ _ _ hf => exact ofGrow (exposeFrags_grow hf)
+  | _ => exact refl _
 
 theorem ofAbi {m : Mem} {t : AbiTy} {a : AbiVal} {m' : Mem} {v : Val} (h : OfAbi m t a m' v) : KeepA m m' := by
   cases h with
@@ -442,9 +458,10 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
     simp only [LA, liveOf, memOf] at h ⊢; exact LA.mono h (KeepA.instr hx)
   | opUB => exact hnil
   | vaArgPlacedUB => exact hnil
-  | exposeRefused => exact ⟨List.nodup_nil, fun _ h => by cases h⟩
   | vol _ _ hx =>
     simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢; exact LA.mono h (KeepA.vinstr hx)
+  | atomVol _ _ hx =>
+    simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢; exact LA.mono h (KeepA.avinstr hx)
   | volUB => exact hnil
   | call hc =>
     cases hc with
@@ -501,7 +518,7 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
   | retIndetUB => exact hnil
   | @retOut r first a stk m v m₁ x m₃ m₄ sn _ _ hta hec hrs _ =>
     simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢
-    have h₀ := LA.mono h (KeepA.toAbiRet hta)
+    have h₀ := LA.mono h (KeepA.retPrep hta)
     have h₁ := LA.free h₀ (L' := stkLive stk) (List.sublist_append_right _ _)
       fun b hb hb' => liveOf_disj h₀.1 b hb (retFrees_sub a first b hb')
     exact LA.mono h₁ ((KeepA.ofGrow (exposeClosure_grow hec)).trans

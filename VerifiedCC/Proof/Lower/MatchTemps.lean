@@ -28,7 +28,7 @@ def Instr.dst : Instr → Option Nat
   | .set x _ | .load x _ _ _ | .ptrAdd x .. | .ptrCmp x .. | .ptrDiff x .. | .ptrToInt x _ | .intToPtr x _
   | .ptrTruth x _ | .farith x .. | .fconv x _ | .vload x .. | .ptrAddDyn x .. | .ptrDiffDyn x .. => some x.idx
   | .aload x .. | .armw _ x .. | .vaArg x .. => some x.idx
-  | .store .. | .init .. | .copy .. | .exposeFrags .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
+  | .store .. | .init .. | .copy .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
   | .call d .. => d.map (·.2.idx)
 
 /-- The temporaries a statement sets. -/
@@ -144,7 +144,7 @@ mutual
 theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r n' →
     n ≤ n' ∧ WritesIn n n' code ∧ RB n' r
   | .intConst _ | .sizeofType _ | .alignofType _ => ⟨Nat.le_refl _, .nil, .some .const⟩
-  | .load h _ _ _ => by
+  | .load h _ _ _ _ => by
     obtain ⟨h₁, h₂, h₃⟩ := lowL_temps h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩
   | .arrayDecay h | .funDecay h | .addrOf h => by

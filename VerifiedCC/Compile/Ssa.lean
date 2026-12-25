@@ -126,7 +126,6 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .ptrTruth x p => .ptrTruth (renT d x) (renE u p)
   | .copy dd s n pad => .copy (renE u dd) (renE u s) n pad
   | .vaCopy dd s => .vaCopy (renE u dd) (renE u s)
-  | .exposeFrags p n => .exposeFrags (renE u p) n
   | .call dst f sig args => .call (dst.map fun x => ⟨x.1, ⟨d x⟩⟩) (renCallee u f) sig (args.map (renA u))
   | .farith x op a b => .farith (renT d x) op (renE u a) (renE u b)
   | .fconv x a => .fconv (renT d x) (renE u a)
@@ -621,6 +620,8 @@ theorem syms_middle (lcs : List IR.Lc.Unit) : IR.Cfg.syms (lcs.map middle) = IR.
 @[simp] theorem middleFunc_va (f : IR.Lc.Func) : (middleFunc f).va = f.va := by
   unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
 @[simp] theorem middleFunc_resParam (f : IR.Lc.Func) : (middleFunc f).resParam = f.resParam := by
+  unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
+@[simp] theorem middleFunc_resBytes (f : IR.Lc.Func) : (middleFunc f).resBytes = f.resBytes := by
   unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl
 @[simp] theorem middleFunc_slots (f : IR.Lc.Func) : (middleFunc f).slots = f.slots := by
   unfold middleFunc IR.Cfg.pruneFunc; split <;> rfl

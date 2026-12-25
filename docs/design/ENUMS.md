@@ -387,18 +387,42 @@ These pin both checks after the lowering has erased the distinction.
   definition.
 - Deferred to E3b, not E5: GNU enumerators outside `int` (`constantsHaveEnumType`
   without a fixed underlying type, #844 item 5) are admitted in E3b, after E3-ii (rulings 6, 7), with
-  GCC 14's typing (section 11, ruling 2).
+  GCC 14's typing (section 11, ruling 2). Done: E3b drops `Slice.gnuWideEnum`
+  from `enumSliceKind?`, after a probe found the pinned frontend's types
+  equal to GCC 14.2's (`SemTestsEnumAbiFrontend.frontend_enum_wide`,
+  tests/gcc14/enum-wide-typing.c).
 
 ## 4. `Typed` and `Slice`
 
 - `CType.slice? es` (and `QualType.slice?`, `elem?`, `sliceParams?`)
   maps a complete `.enum e` to `Ty.int k` when `enumSliceKind?` gives a
-  kind (a multi-byte, not bit-precise, not 128-bit, not GNU-wide
-  enumeration). So, since E3-i, such an enum is in the slice where its
+  kind (a multi-byte, not bit-precise, not 128-bit enumeration; until
+  E3b also not GNU-wide). So, since E3-i, such an enum is in the slice where its
   compatible type is as an object: scalars, arrays of fixed length,
-  pointees and members (`memberEnumOk`). Parameters, results and calls
-  holding one stay out until E3-ii, at any depth of a signature
-  (`CType.enumHeld`: `enumSigReject`, `sigPart?`, `Typed.sigTyOk`).
+  pointees and members (`memberEnumOk`). Since E3-ii also parameters,
+  results and calls holding one, at any depth of a signature (`sigPart?`,
+  `Typed.sigTyOk`), with the calls' compatibility checked at the unit's
+  own enumerated types (`Typed.calleeCompat`: `C.funCompatIn` with
+  `C.EnumCmp.within`, an enumerated type compatible with its integer
+  type, C17 6.7.2.2p4). What stays refused until E5: an enumerated value
+  passed as a trailing argument of a variadic call or as an argument of a
+  call without a prototype (`CType.enumVal`: `enumVaReject`,
+  `Typed.callArity`; the frontend promotes such arguments, so only a
+  constructed tree reaches the refusal), a named parameter of enumerated
+  type of a variadic definition (`checkFunction`, `Typed.func`), the
+  implicit conversion between pointers compatible only through an
+  enumerated type (`enumPtrCompat`) and enumerated types in members'
+  function types (`memberEnumOk`). Since E3-ii's third review round, until the
+  environment's definition has type tables of its own (C-SEMANTICS,
+  the home of an external definition), there are two more refusals:
+  every site whose type holds a function type naming an enumerated type,
+  except a direct call's callee (`checkEnumFnSites`), and, at the link,
+  a used declaration holding an enumerated type (or, in a unit with
+  one, declared at block scope) of a function no unit of the link
+  defines (`CLinkCheck.enumOutOK`;
+  tests/link-units/enum-return.c). Another translation unit's `packed`
+  or forward-declared enumerated type may be compatible with types no
+  unit's tables relate. Calls between the link's own units stay in.
   Not yet, in E3:
   - arrays of enums initialised by a wide string (`enum E a[] = U"ab";`
     for an `E` compatible with `char32_t`, allowed by 6.7.9p15):
@@ -597,9 +621,10 @@ session through the coordinator.
 ## 9. Tracker effect
 
 - The `enums-abi` row today has 9 programs and 1356 refusals
-  (`slice.type`, `slice.conv`). `lights` is its only-blocker demo. E3-i
+  (`slice.type`, `slice.conv`). `lights` was its only-blocker demo. E3-i
   lifts the scalar refusals, E3-ii the parameter and result ones;
-  `lights` should compile after whichever its refusals need.
+  `lights` compiles since E3-ii, and `levels` (a named enumerated
+  parameter of a variadic definition, refused until E5) is the demo now.
 - Quake's enum refusals (about 1600, plus most of about 4200 member
   messages, from ledger 188) are mostly members (`qboolean` in
   `trace_t` and others). So most of Quake's lift is E3-i (ruling 7). Quake also
@@ -619,7 +644,7 @@ session through the coordinator.
 | **E3-i** | partly (Slice, Typed, Driver) | `CType.slice? es`; `styOf? es T`; the lowering; the transport lemmas and proof; intake admits multi-byte scalar enums, arrays of them and enumerated members of structures and unions (the former E4): `Slice.memberOk` (through `memberEnumOk`), and `checkLinkReach`'s `linkFree` and `CLinkCheck.enumOK` (both through `linkFree`) narrowed from every enumerated member to the ones outside the slice (`memberEnumOk`: one-byte, `bool`-backed, bit-precise, 128-bit, incomplete and GNU-wide enums, enum bit-fields, and enumerated types in a member's function type stay refused there, with complex and atomic members, `CType.unmodelled`); Quake's member sites; frontend-boundary tests; tracker rules. Parameters, results and calls of enumerated type stay refused, at any depth of the signature (`CType.enumHeld` through pointers, arrays and atomic types: `sigPart?`, `enumSigReject`, `Typed.sigTyOk`) | E2a; E2b for the conversions it admits |
 | **E3-ii** | partly (Slice, Typed) | intake admits enumerated parameters, results and calls; their argument and return lowering and its proof; `lights` in if its blocker is one of these; carry /var/tmp/q5-pr4-e2c-fixtures.patch (retmem-enum-param accept/reject), header changed to E3-ii (the patch is in E3-ii's follow-up issue) | E2c, E3-i |
 | **E4** | yes (Slice) | aggregate copies with enum members: `copyTyOk`'s `.enum` arm (an enumerated member in when `enumSliceKind?` gives a kind), so structures holding one are assigned (C17 6.5.16.1p2), and, with Quake PR 4a (`Slice.retMemDefOk`, which asks `copyOk`), those its definition gate and the ABI return in memory (`retInMem`: more than 16 bytes) are returned (6.8.6.4p3; Quake's `trace_t` with `qboolean`; structure parameters stay outside the slice); the copy and result proofs over such members (`CopyFacts`' enumerated cases; `RetMemTests.unitQ_memRes`, a predicate fixture) | E3-i |
-| **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E3-ii |
+| **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E3-ii, E4 |
 | **E5** | yes, each | one-byte enums' loads, stores and admission (3.4, with its predicate audit and pins); `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3-ii; the owning milestone |
 
 Test depth deferred from E1b's review (round 1), each to the stage that
