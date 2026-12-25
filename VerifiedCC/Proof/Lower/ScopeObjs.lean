@@ -445,6 +445,14 @@ theorem funBack_atomicVolStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem}
   | store _ ha hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
   | exchange _ ha hr ht₁ ht₂ =>
     exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans ((funBack_volAbi ht₁).trans (funBack_volAbi ht₂)))
+  | hitLoad ha _ he => cases he with | load _ hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+  | hitStore ha _ he => cases he with | store _ hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
+  | hitExchange ha _ he => cases he with | exchange _ hr ht₁ ht₂ => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans ((funBack_volAbi ht₁).trans (funBack_volAbi ht₂)))
+  | hitRMW ha _ he => cases he with | rmw hr ht₁ ht₂ => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans ((funBack_volAbi ht₁).trans (funBack_volAbi ht₂)))
+  | hitCas ha _ he =>
+    cases he with
+    | casOk hr ht₁ ht₂ => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans ((funBack_volAbi ht₁).trans (funBack_volAbi ht₂)))
+    | casFail hr ht => exact (funBack_atomicStep ha).trans ((funBack_reveal hr).trans (funBack_volAbi ht))
 
 theorem funBack_ofAbiList {T : Target} {cs es} {m m' : Mem} {ts as vs} (h : OfAbiList T cs es m ts as m' vs) : FunBack m m' := by
   induction h with
@@ -826,9 +834,9 @@ theorem stateObjs_step {s s' : State} {l : Option Event} (h : Step L E log s l s
   | retInternal =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact hs.leave _
-  | retInternalMem _ _ _ _ _ _ hst hf _ =>
+  | retInternalMem _ _ _ _ _ _ hst _ =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
-    exact (hs.back ((funBack_storeAgg hst).trans (funBack_exposeFrags hf))).leave _
+    exact (hs.back (funBack_storeAgg hst)).leave _
   | retInternalMemMissing =>
     simp only [StateObjs, stkScopes_cons, Frame.scopes] at hs ⊢
     exact hs.leave _

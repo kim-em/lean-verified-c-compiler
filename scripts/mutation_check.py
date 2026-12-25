@@ -5481,6 +5481,19 @@ MUTATIONS += [
          test=(JUMPTESTS, "switch_enters_scope")),
 ]
 
+# goto's seek target: a function with a volatile parameter runs volEntry,
+# and its gotos to labels of its statements (not of a statement
+# expression's) seek their label there, keeping volEntry's block frame.
+VOLGOTO_TESTS = "VerifiedCC/C/SemTestsVolGoto.lean"
+MUTATIONS += [
+    dict(id="vol-goto-seek-body",
+         what="Step.gotoS: a goto in a function with a volatile parameter seeks in the body, dropping volEntry's block frame",
+         file=C_STEP,
+         hunks=[("  | gotoS {l k a stk m fs t k₁ rest a' m' k'} : seek (.label l) (if hasVolParam a.body then volEntry a.body else a.body.body) = some (fs, t) →",
+                 "  | gotoS {l k a stk m fs t k₁ rest a' m' k'} : seek (.label l) a.body.body = some (fs, t) →")],
+         test=(VOLGOTO_TESTS, "vol_goto_back")),
+]
+
 # PR 49, Codex round 1: the frontend's case conversion and duplicate
 # check (mutated in the scratch copy's LeanCFrontend package; the package
 # itself is not changed), and the jump kinds and exit depth of Lc.
@@ -5661,7 +5674,7 @@ MUTATIONS += [
 # Milestone 4, structures and unions: Codex round 2 on PR #51.
 MUTATIONS += [
     dict(id="m4s-r2-member-enum",
-         what="Slice.memberOk: a member of an enumerated type outside the slice (memberEnumOk: a missing or incomplete entry, one-byte, 'bool'-backed, bit-precise, 128-bit or GNU-wide, an enumerated bit-field, or an enumerated type in a member's function type) is of the slice",
+         what="Slice.memberOk: a member of an enumerated type outside the slice (memberEnumOk: a missing or incomplete entry, one-byte, 'bool'-backed, bit-precise or 128-bit, an enumerated bit-field, or an enumerated type in a member's function type) is of the slice",
          file=SLICE,
          hunks=[('!QualType.volatileHeld m.type && memberEnumOk es m &&', "!QualType.volatileHeld m.type &&")],
          test=(STRUCTS_TESTS, "comp_member_align_enum")),
@@ -14344,7 +14357,7 @@ MUTATIONS += [
                  "  | .op (.atomicExchange obj _ _ false) _ _ => obj.ty.quals.volatile = true",
                  "  | .op (.atomicLoad obj _ false) _ _ | .op (.atomicStore obj _ _ false) _ _\n"
                  "  | .op (.atomicExchange obj _ _ false) _ _ => False")],
-         test=(C_TESTS_ATOM, "step_atomicVolUB")),
+         test=(C_TESTS_ATOM, "atomic_vol_not_silent")),
     dict(id="atom-redex-done",
          what="AtomicRedex: operands need not be evaluated",
          file=C_ATOMIC,
@@ -14366,8 +14379,8 @@ MUTATIONS += [
     dict(id="atom-step-mem",
          what="Step.atomic: the memory is not updated",
          file=C_STEP,
-         hunks=[("e.rmwOpen = false → Step (.expr e c k a stk m) none (.expr e' c k a stk m')",
-                 "e.rmwOpen = false → Step (.expr e c k a stk m) none (.expr e' c k a stk m)")],
+         hunks=[("e.rmwOpen = false → ¬ acc.VolHit m →\n      Step (.expr e c k a stk m) none (.expr e' c k a stk m')",
+                 "e.rmwOpen = false → ¬ acc.VolHit m →\n      Step (.expr e c k a stk m) none (.expr e' c k a stk m)")],
          test=(C_TESTS_ATOM, "step_atomic")),
     dict(id="atom-stepvol-record",
          what="Step.atomicVol: the event is not recorded for the pending call",
@@ -24940,7 +24953,7 @@ MUTATIONS += [
     dict(id="q5-c2-retmem-nostore",
          what="Step.retInternalMem: the caller resumes from the memory before the store",
          file=C_STEP,
-         hunks=[("      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m₂.freeAll k.scopes))",
+         hunks=[("      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m₁.freeAll k.scopes))",
                  "      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m.freeAll k.scopes))")],
          test=(C_TESTS_INTMEM, "ret_mem_stores")),
     dict(id="q5-c2-retinternal-any",
@@ -24964,9 +24977,19 @@ MUTATIONS += [
 
 # A call out whose result is returned in memory (Quake Q5 PR C1a-ii):
 # the temporary (`CallStep.externalMem`, `Act.outDest`), the response's
-# shape (`RetShape`), the read and free (`ExtRetVal`) and the reset
-# (`Step.extRet`), tested in VerifiedCC/C/SemTestsCallOutMem.lean.
+# shape (`RetShape`), its read (`ExtRetVal`; `Step.tmpsEnd` frees it at
+# the end of the full expression) and the reset (`Step.extRet`), tested
+# in VerifiedCC/C/SemTestsCallOutMem.lean. The refusal of an unplaceable
+# temporary and the reset are tested in SemTestsCallOutMemPlace.lean,
+# which imports only the semantics and SemTestsRetMemFixtures, so that no
+# imported module's proof, built first, hides the named test:
+# q5-placemem-refused breaks SemTestsVarargs.vaCallOut_no_ub's
+# `cases hcs`, and q5-extret-reset can break Progress/Pres.lean's
+# rewrite of the reset, both imported by SemTestsCallOutMem;
+# q5-placemem-noplace shares call_mem_refused, and q5-placemem-pre,
+# which breaks call_mem_refused's proof, names refused_needs_pre beside it.
 C_TESTS_CALLOUT = "VerifiedCC/C/SemTestsCallOutMem.lean"
+C_TESTS_CALLOUT_PLACE = "VerifiedCC/C/SemTestsCallOutMemPlace.lean"
 MUTATIONS += [
     dict(id="q5-ext-retinmem",
          what="CallStep.external: a call whose result is returned in memory may pass no temporary",
@@ -24979,12 +25002,12 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →\n      CallStep log e c k a stk m none .refused\n",
                  "      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →\n      CallStep log e c k a stk m none .wrong\n")],
-         test=(C_TESTS_CALLOUT, "call_mem_refused")),
+         test=(C_TESTS_CALLOUT_PLACE, "call_mem_refused")),
     dict(id="q5-placemem-noplace",
          what="CallStep.placeMemRefused: the call is refused where the temporary can be placed, not where it cannot",
          file=C_STEP,
          hunks=[("      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →", "      (∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →")],
-         test=(C_TESTS_CALLOUT, "call_mem_refused")),
+         test=(C_TESTS_CALLOUT_PLACE, "call_mem_refused")),
     dict(id="q5-extmem-dest",
          what="CallStep.externalMem: the pending frame does not keep the temporary",
          file=C_STEP,
@@ -25031,7 +25054,7 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("        (.expr e' c k { a with outDest := none } stk m₂.popView)\n",
                  "        (.expr e' c k a stk m₂.popView)\n")],
-         test=(C_TESTS_CALLOUT, "extRet_outDest")),
+         test=(C_TESTS_CALLOUT_PLACE, "extRet_outDest")),
     dict(id="q5-noreturn-extretval",
          what="Step.extRetNoreturnUB: a _Noreturn function's result is read as OfAbiRet reads it, not as ExtRetVal does",
          file=C_STEP,
@@ -25072,7 +25095,7 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("  | placeMemRefused {e c k a stk m fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt} :\n      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →\n      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →\n      m.norm p = .blk b 0 s → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →\n      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →\n      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →\n      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))\n        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →\n",
                  "  | placeMemRefused {e c k a stk m fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt} :\n      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →\n      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →\n      m.norm p = .blk b 0 s → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →\n      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →\n      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →\n      True →\n")],
-         test=(C_TESTS_CALLOUT, "refused_needs_pre")),
+         test=(C_TESTS_CALLOUT_PLACE, "refused_needs_pre")),
 ]
 
 
@@ -25766,16 +25789,9 @@ MUTATIONS += [
     dict(id="ei-kind-size",
          what="enumSliceKind?: a one-byte (packed) enumerated type has a slice kind",
          file=SLICE,
-         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) && !gnuWideEnum es e then some k else none",
-                 "  | some k => if intKindOk k && !gnuWideEnum es e then some k else none")],
+         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none",
+                 "  | some k => if intKindOk k then some k else none")],
          test=(EI_T, "ei_onebyte_refused")),
-    dict(id="ei-kind-gnuwide",
-         what="enumSliceKind?: a GNU enumeration outside int (constants of the enumerated type, no fixed "
-              "underlying type) has a slice kind before E3b",
-         file=SLICE,
-         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) && !gnuWideEnum es e then some k else none",
-                 "  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none")],
-         test=(EI_T, "ei_gnuwide_refused")),
     dict(id="ei-slice-arm",
          what="CType.slice?: an enumerated type has no slice type (the E3-i admission undone)",
          file=SLICE,
@@ -26052,6 +26068,33 @@ MUTATIONS += [
          test=(EI_D, "eii_enum_out")),
 ]
 
+# --- ENUMS.md E3b: GNU enumerators outside int, with GCC 14's typing ---
+MUTATIONS += [
+    dict(id="e3b-kind-gnuwide",
+         what="enumSliceKind?: a GNU enumeration with a constant outside int (constants of the enumerated "
+              "type, no fixed underlying type) has no slice kind (the E3b admission undone)",
+         file=SLICE,
+         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none",
+                 "  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) "
+                 "&& !(es[e]?.any fun i => i.constantsHaveEnumType && !i.fixedUnderlying) then some k else none")],
+         test=(EI_T, "e3b_gnuwide_admitted")),
+    dict(id="e3b-kind-compat",
+         what="enumSliceKind?: an enumeration whose constants have its type (constantsHaveEnumType, so "
+              "a C23 fixed-underlying one too) has the kind unsigned int, not its compatible type",
+         file=SLICE,
+         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none",
+                 "  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) "
+                 "then some (if es[e]?.any (·.constantsHaveEnumType) then .uint else k) else none")],
+         test=(EI_T, "e3b_gnuwide_kind")),
+    dict(id="e3b-const-range",
+         what="Typed.constOk: a constant is checked against int's range, not its type's range",
+         file=TYPED,
+         hunks=[("  | some (.int k) => decide (VerifiedCC.C.InRange Target.x86_64_linux k v)\n  | _ => false\n\n/-- The integer conversion kinds. -/",
+                 "  | some (.int _) => decide (VerifiedCC.C.InRange Target.x86_64_linux .int v)\n  | _ => false\n\n/-- The integer conversion kinds. -/")],
+         test=(EI_T, "e3b_gnuwide_admitted")),
+]
+
+
 # --- ENUMS.md E2c: enumerated parameters ---
 C_TESTS_EP = "VerifiedCC/C/SemTestsEnumParams.lean"
 MUTATIONS += [
@@ -26221,6 +26264,75 @@ MUTATIONS += [
          hunks=[('  sty.ty.isAtomic && (sty.quals.volatile || C.volAbove X.P.composites ty path.toList)',
                  '  sty.ty.isAtomic && sty.quals.volatile')],
          test=(ATOM_TYPED_TESTS, 'atom_init_volatile_refused')),
+]
+
+# A5-1c (docs/design/ATOMICS.md): an atomic access that hits a volatile
+# bit is a volatile atomic access, with one event; `AccsMatch.rmw`.
+C_TESTS_ATOM_HIT = "VerifiedCC/C/SemTestsAtomicHit.lean"
+
+MUTATIONS += [
+    dict(id="a51c-atomic-hit-silent",
+         what="AtomicAcc.VolHit: a load's, store's, exchange's or read-modify-write's access never hits, so a valid one through a non-volatile lvalue may step silently though it hits a volatile bit",
+         file=C_ATOMIC,
+         hunks=[("  | .access _ b off sz _ _ | .casOk _ b off sz _ _ _ _ _ | .casFail _ b off sz _ _ _ _ => m.VolHitAt b off sz",
+                 "  | .casOk _ b off sz _ _ _ _ _ | .casFail _ b off sz _ _ _ _ => m.VolHitAt b off sz\n  | .access .. => False")],
+         test=(C_TESTS_ATOM_HIT, "hit_load_not_silent")),
+    dict(id="a51c-volhit-mask",
+         what="Mem.VolHitAt: no bit of an access is looked at, so nothing hits",
+         file=C_ATOMIC,
+         hunks=[("  ∃ blk, m.blocks b = some blk ∧ blk.VolBits off n (fun _ => 255)",
+                 "  ∃ blk, m.blocks b = some blk ∧ blk.VolBits off n (fun _ => 0)")],
+         test=(C_TESTS_ATOM_HIT, "hit4")),
+    dict(id="a51c-volhit-first",
+         what="Mem.VolHitAt: only an access's first byte is looked at, so a straddling access does not hit",
+         file=C_ATOMIC,
+         hunks=[("  ∃ blk, m.blocks b = some blk ∧ blk.VolBits off n (fun _ => 255)",
+                 "  ∃ blk, m.blocks b = some blk ∧ blk.VolBits off (min n 1) (fun _ => 255)")],
+         test=(C_TESTS_ATOM_HIT, "straddle_hit")),
+    dict(id="a51c-hit-rmw-two",
+         what="HitEv.rmw: the event writes back the old value, not the new",
+         file=C_STEP,
+         hunks=[("      HitEv a (.op (.atomicRMW op obj val old o) ty kids) (.access o' b off sz (some x) (some z)) m₁\n"
+                 "        (.volRMW (base + off) av₁ av₂) m₄",
+                 "      HitEv a (.op (.atomicRMW op obj val old o) ty kids) (.access o' b off sz (some x) (some z)) m₁\n"
+                 "        (.volRMW (base + off) av₁ av₁) m₄")],
+         test=(C_TESTS_ATOM_HIT, "hit_fetch_add_max_steps")),
+    dict(id="a51c-hit-casfail-read",
+         what="HitEv.casFail: a failed compare-exchange's hit is a volatile read, not a read-modify-write (D2)",
+         file=C_STEP,
+         hunks=[("(.casFail o' b off sz x be oe e) m₁\n        (.volRMW (base + off) av av) m₃",
+                 "(.casFail o' b off sz x be oe e) m₁\n        (.vol false (base + off) av) m₃")],
+         test=(C_TESTS_ATOM_HIT, "hit_cas_fail")),
+    dict(id="a51c-hit-casok-old",
+         what="HitEv.casOk: a successful compare-exchange's event writes the value read, not desired",
+         file=C_STEP,
+         hunks=[("(.casOk o' b off sz x v be oe e) m₁\n        (.volRMW (base + off) av₁ av₂) m₄",
+                 "(.casOk o' b off sz x v be oe e) m₁\n        (.volRMW (base + off) av₁ av₁) m₄")],
+         test=(C_TESTS_ATOM_HIT, "hit_cas_ok")),
+    dict(id="a51c-accs-rmw-drop",
+         what="AccsMatch: no case for a volatile read-modify-write (`rmw` unusable)",
+         file=ABI,
+         hunks=[("  | rmw {addr w r₁ r₂ as cs v₁ v₂} : AccsMatch X xchg as cs → v₁.isUnread = false → v₂.isUnread = false →",
+                 "  | rmw {addr w r₁ r₂ as cs v₁ v₂} : False → AccsMatch X xchg as cs → v₁.isUnread = false → v₂.isUnread = false →")],
+         test=(ABI_TESTS, "accsMatch_rmw")),
+    dict(id="a51c-accs-rmw-old",
+         what="AccsMatch.rmw: the bytes read need not be the old value's",
+         file=ABI,
+         hunks=[("      w * 8 = valWidth v₁ → w * 8 = valWidth v₂ → r₁ = some (valBytes v₁) → r₂ = some (valBytes v₂) →",
+                 "      w * 8 = valWidth v₁ → w * 8 = valWidth v₂ → True → r₂ = some (valBytes v₂) →")],
+         test=(ABI_TESTS, "not_accsMatch_rmw_old")),
+    dict(id="a51c-hitub-drop",
+         what="Step.atomicHitUB: never applies, so a hit outcome with no event is neither stepped nor undefined",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ ev m'', HitEv L a r acc m' ev m'') → e.rmwOpen = false →",
+                 "      False → e.rmwOpen = false →")],
+         test=(C_TESTS_ATOM_HIT, "hit_store_undef_ub")),
+    dict(id="a51c-hitub-any",
+         what="Step.atomicHitUB: judged over all outcomes (no volatile step at all), so an eventful spurious failure masks a success with no event",
+         file=C_STEP,
+         hunks=[("      (¬ ∃ ev m'', HitEv L a r acc m' ev m'') → e.rmwOpen = false →",
+                 "      (¬ ∃ ev r₀ m'', AtomicVolStep L a r m₁ ev r₀ m'') → e.rmwOpen = false →")],
+         test=(C_TESTS_ATOM_HIT, "weak_cas_undef_ub")),
 ]
 
 if __name__ == "__main__":

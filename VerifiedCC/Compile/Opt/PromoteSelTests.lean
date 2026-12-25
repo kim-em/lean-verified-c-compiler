@@ -1,0 +1,239 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Compile.Opt.PromoteSel
+import VerifiedCC.Compile.Opt.PromoteTests
+
+/-!
+# Tests of slot promotion's selection (`Compile/Opt/PromoteSel.lean`, M3-c-1)
+
+C programs through the middle end (`SsaTests.middleOf`): the promoted
+slots, and how many loads read a temporary (`promoSummary`); the search's
+choice passes its check (`selOk`) on each.
+
+* every candidate's load replaced: `inc`, a loop's counter and sum (`loop`, `deep`),
+  a pointer from pointer arithmetic on a parameter (`ptrArith`), a copy
+  loop whose stores are of values read back from promoted slots (`copyLoop`,
+  claims justified circularly), a value from both arms of a branch
+  (`bothArms`) or of a conditional expression (`tern`, a block
+  parameter's edges' arguments), a `switch` (`sw`);
+* loads kept: a read before any store on one path (`readFirst`), a copy
+  of a parameter (`fromParam`: a memory load's result is not claimed
+  determinate), of a call's result (`fromCall`), a store on one arm of a
+  value that is not determinate (`mixArms`);
+* not a candidate: a slot whose address is passed (`addrCall`).
+
+Hand-built choices that the check refuses (`selOk`), each beside one it
+accepts where the refusal is not otherwise forced: a claim on a call's
+result, on a load the state does not make replaceable, on a block
+parameter fed a call's result, on a temporary with no definition (of
+one index with a defined one), on a floating temporary, on the temp
+entry parameter; a start state saying more than its predecessor gives, a
+nonzero entry state; two candidates with one bit, one slot listed twice,
+an index not its position, an escaping address, a wrong declaration or
+access type. And which loads are replaced, by position, across a `free`
+and a new `alloc`, after an initialisation, and of two slots.
+-/
+
+namespace VerifiedCC.Compile.Opt.PromoteSelTests
+
+open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile.SsaTests VerifiedCC.Compile.Opt.PromoteTests
+
+/-- The promoted slots and replaced loads of the named function, and
+whether the search's choice passes its check. -/
+def summ (src fname : String) : Option (List SlotId × Nat × Bool) :=
+  match middleOf src with
+  | .ok g => (g.funcs.find? (·.name.name == fname)).map fun f =>
+      let (a, b) := promoSummary f
+      (a, b, selOk f (select f))
+  | .error _ => none
+
+/-! ### Every candidate's load replaced -/
+
+#guard summ inc "inc" == some ([0], 2, true)
+#guard summ loop "loop" == some ([1, 2], 5, true)
+def deep := "int deep(int n) { int s = 0; for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) s += i * j; return s; }"
+#guard summ deep "deep" == some ([1, 2, 3], 8, true)
+def ptrArith := "int *ptrArith(int *q) { int *p = q + 1; return p; }"
+#guard summ ptrArith "ptrArith" == some ([1], 1, true)
+def copyLoop := "int copyLoop(int n) { int x = 1; int y; for (int i = 0; i < n; i++) { y = x; x = y; } return x; }"
+#guard summ copyLoop "copyLoop" == some ([1, 2, 3], 5, true)
+#guard summ bothArms "bothArms" == some ([1], 1, true)
+def tern := "int tern(int c) { int x = c ? 3 : 4; return x; }"
+#guard summ tern "tern" == some ([1], 1, true)
+/- `tern`'s value reaches its store through a block parameter. -/
+#guard match middleOf tern with
+  | .ok g => g.funcs.any fun f => f.blocks.any fun lb => !lb.2.params.isEmpty
+  | .error _ => false
+def sw := "long sw(int c) { long r = 0; switch (c) { case 1: r = 5; break; case 2: r = 7; break; default: r = 9; } return r; }"
+#guard summ sw "sw" == some ([1], 1, true)
+
+/-! ### Loads kept -/
+
+#guard summ readFirst "readFirst" == some ([1], 0, true)
+def fromParam := "int fromParam(int p) { int x = p; return x; }"
+#guard summ fromParam "fromParam" == some ([1], 0, true)
+def fromCall := "int g(void); int fromCall(void) { int x = g(); return x + x; }"
+#guard summ fromCall "fromCall" == some ([0], 0, true)
+def mixArms := "int mixArms(int c, int p) { int x = 1; if (c) x = p; return x; }"
+#guard summ mixArms "mixArms" == some ([2], 0, true)
+#guard summ addrCall "addrCall" == some ([], 0, true)
+
+/-! ### Hand-built choices the check refuses -/
+
+def gSig0 : Sig := { params := [], ret := some .cint }
+def cand0 : Cand := { slot := 0, idx := 0, ty := .cint, decl := decl (qt intTy) }
+/-- Claims on the temporaries `xs`. -/
+def cl (xs : List ATemp) : Claims := Std.HashSet.ofList (xs.map tkey)
+/-- The replaced loads' count. -/
+def nRep (f : Func) (σ : Sel) : Nat := ((σ.replaced f).map (·.2.length)).sum
+
+/-- `alloc`; `*s := 1`; `y := *s`; `x := g()`; `*s := x`; return 1. -/
+def callF : Func :=
+  oneBlock (decl (qt intTy))
+    [.alloc [0], .op plainStore, .op (.load yi (.slot 0) 4 .char),
+     .op (.call (some ⟨.cint, xi⟩) (.direct ⟨"g", false⟩) gSig0 []), .op (.store (.slot 0) (.temp xi) 4)]
+
+/-- The block's start state: no instance. -/
+def ins0 : Std.HashMap IR.Label St := ({} : Std.HashMap IR.Label St).insert 0 .zero
+
+def good : Sel := { cands := [cand0], claims := cl [⟨.cint, yi⟩], ins := ins0 }
+/- The honest choice: `y` claimed, from the replaceable load. -/
+#guard selOk callF good && nRep callF good == 1
+/- The search finds one that passes. -/
+#guard selOk callF (select callF)
+/- A claim on the call's result `x`. -/
+#guard !selOk callF { good with claims := cl [⟨.cint, yi⟩, ⟨.cint, xi⟩] }
+/- A claim on a load before any store. -/
+def loadFirstC : Func := oneBlock (decl (qt intTy)) [.alloc [0], .op plainLoad, .op plainStore]
+#guard selOk loadFirstC { good with claims := {} }
+#guard !selOk loadFirstC { good with claims := cl [⟨.cint, xi⟩] }
+/- A nonzero entry state. -/
+#guard !selOk callF { good with ins := ({} : Std.HashMap IR.Label St).insert 0 ⟨1, 1, 1⟩ }
+/- A candidate's index not its position. -/
+#guard !selOk callF { good with cands := [{ cand0 with idx := 1 }] }
+/- A candidate whose address escapes (`x := &s`). -/
+#guard !selOk (oneSlot (decl (qt intTy)) (more := [.set xp (.slot 0)])) { good with claims := {} }
+
+/-! #### Two slots: one bit each, and each slot once -/
+
+def decl1 : SlotDecl := { decl (qt intTy) with id := 1 }
+def cand1 : Cand := { slot := 1, idx := 1, ty := .cint, decl := decl1 }
+def twoSlots : Func :=
+  fn [decl (qt intTy), decl1]
+    [(0, { params := [], body := [.alloc [0, 1], .op plainStore, .op plainLoad,
+             .op (.store (.slot 1) one 4), .op (.load yi (.slot 1) 4 .char)], term := ret1 })]
+def twoSel (cs : List Cand) : Sel := { cands := cs, claims := cl [⟨.cint, xi⟩, ⟨.cint, yi⟩], ins := ins0 }
+#guard selOk twoSlots (twoSel [cand0, cand1]) && nRep twoSlots (twoSel [cand0, cand1]) == 2
+/- The second at the first's bit. -/
+#guard !selOk twoSlots (twoSel [cand0, { cand1 with idx := 0 }])
+/- One slot twice, the shadowed entry at another type (its accesses not
+checked against it). -/
+#guard !selOk twoSlots (twoSel [cand0, cand1, { cand0 with idx := 2, ty := .int .b32 false }])
+
+/-! #### The declaration and the access type -/
+
+/- A declaration of alignment 8: its own candidate passes; a candidate
+that says alignment 4 (the accesses still dividing it) does not. -/
+def al8 : SlotDecl := { decl (qt intTy) with align := 8 }
+def al8F : Func := oneSlot al8
+#guard selOk al8F { good with cands := [{ cand0 with decl := al8 }], claims := cl [⟨.cint, xi⟩] }
+#guard !selOk al8F { good with cands := [cand0], claims := cl [⟨.cint, xi⟩] }
+/- Unsigned accesses (the load in a second block): an unsigned candidate
+passes, a signed one, of the same width, does not; and the other way. -/
+def xu' : Temp (.int .b32 false) := ⟨7⟩
+def u32 : Sty := .int .b32 false
+def acrossU (st : IR.Instr) (ld : IR.Instr) : Func :=
+  fn [decl (qt intTy)]
+    [(0, { params := [], body := [.alloc [0], .op st], term := .jump { target := 1, args := [] } }),
+     (1, { params := [], body := [.op ld], term := ret1 })]
+def uF := acrossU (.store (.slot 0) (.const (w := .b32) (s := false) (BitVec.ofNat 32 1)) 4) (.load xu' (.slot 0) 4 .char)
+def insU (b : Nat) : Std.HashMap IR.Label St := ins0.insert 1 ⟨1, 1, b⟩
+#guard selOk uF { cands := [{ cand0 with ty := u32 }], claims := cl [⟨u32, xu'⟩], ins := insU 1 }
+#guard !selOk uF { cands := [cand0], claims := {}, ins := insU 1 }
+#guard !selOk (acrossU plainStore plainLoad) { cands := [{ cand0 with ty := u32 }], claims := {}, ins := insU 1 }
+
+/-! #### The start states -/
+
+/- A start state saying more than the predecessor gives: block 1's state
+claims `set` for slot 0, which block 0 does not store. -/
+def twoB : Func :=
+  fn [decl (qt intTy)]
+    [(0, { params := [], body := [.alloc [0]], term := .jump { target := 1, args := [] } }),
+     (1, { params := [], body := [.op plainLoad], term := ret1 })]
+#guard selOk twoB { cands := [cand0], claims := {}, ins := ins0.insert 1 ⟨1, 0, 0⟩ }
+#guard !selOk twoB { cands := [cand0], claims := {}, ins := ins0.insert 1 ⟨1, 1, 1⟩ }
+
+/-! #### The claims' temporaries -/
+
+/- A block parameter claimed, whose edge passes a call's result: refused;
+with a constant: accepted. -/
+def paramB (arg : Expr .cint) : Func :=
+  fn [decl (qt intTy)]
+    [(0, { params := [], body := [.op (.call (some ⟨.cint, xi⟩) (.direct ⟨"g", false⟩) gSig0 [])],
+           term := .jump { target := 1, args := [⟨.cint, arg⟩] } }),
+     (1, { params := [⟨.cint, yi⟩], body := [], term := ret1 })]
+#guard !selOk (paramB (.temp xi)) { cands := [], claims := cl [⟨.cint, yi⟩], ins := ins0 }
+#guard selOk (paramB one) { cands := [], claims := cl [⟨.cint, yi⟩], ins := ins0 }
+
+/- A temporary with no definition (`u8#2`, beside the defined `ptr#2` of
+one index) initialising a one-byte slot: no claim on it passes, so its
+load stays a memory load (a `char` load may pick the byte the
+temporary's `.undef` would not give). -/
+def u8 : Sty := .int .b8 false
+def ub : Temp u8 := ⟨2⟩
+def ub3 : Temp u8 := ⟨3⟩
+def ucD : SlotDecl := decl (qt (.int .uchar)) 1
+def undefF : Func := oneBlock ucD [.alloc [0], .op (.init (.slot 0) (.temp ub) 1), .op (.load ub3 (.slot 0) 1 .char)]
+def ucC : Cand := { slot := 0, idx := 0, ty := u8, decl := ucD }
+#guard selOk undefF { cands := [ucC], claims := cl [⟨.ptr, pp⟩], ins := ins0 }
+#guard nRep undefF { cands := [ucC], claims := cl [⟨.ptr, pp⟩], ins := ins0 } == 0
+#guard !selOk undefF { cands := [ucC], claims := cl [⟨.ptr, pp⟩, ⟨u8, ub⟩], ins := ins0 }
+#guard selOk undefF (select undefF) && nRep undefF (select undefF) == 0
+/- A floating temporary is never claimed (`f64#1 := f64#1`). -/
+def f64 : Sty := .flt .f64
+def fx : Temp f64 := ⟨1⟩
+def fltSelf : Func := oneBlock (decl (qt intTy)) [.op (.set fx (.temp fx))]
+#guard !selOk fltSelf { cands := [], claims := cl [⟨f64, fx⟩], ins := ins0 }
+#guard selOk fltSelf (select fltSelf) && !(select fltSelf).claims.contains (tkey ⟨f64, fx⟩)
+/- The temp entry parameter is never claimed, even with a definition in
+a block as well (which `Cfg.SsaIntF` rules out, but the check does not
+assume): claimed without the entry parameter, it passes. -/
+def resBody : List Inst := [.op (.set xp .null)]
+def resF : Func := { oneBlock (decl (qt intTy)) resBody with resParam := some ⟨.ptr, xp⟩ }
+#guard selOk (oneBlock (decl (qt intTy)) resBody) { cands := [], claims := cl [⟨.ptr, xp⟩], ins := ins0 }
+#guard !selOk resF { cands := [], claims := cl [⟨.ptr, xp⟩], ins := ins0 }
+#guard !(select resF).claims.contains (tkey ⟨.ptr, xp⟩)
+
+/-! #### Which loads: lifetimes and two slots, by position -/
+
+/- Positions count `oneBlock`'s leading `pp := null`. A load after a
+`free` and a new `alloc` stays (1 `alloc`, 2 store, 3 `free`, 4 `alloc`,
+5 load, 6 store, 7 load); an initialisation as the only write makes its
+load replaceable. -/
+def lifeF : Func :=
+  oneBlock (decl (qt intTy))
+    [.alloc [0], .op plainStore, .free [0], .alloc [0], .op plainLoad, .op plainStore,
+     .op (.load yi (.slot 0) 4 .char)]
+#guard (select lifeF).replaced lifeF == [(0, [7])]
+#guard selOk lifeF (select lifeF)
+def initF : Func := oneBlock (decl (qt intTy)) [.alloc [0], .op (.init (.slot 0) one 4), .op plainLoad]
+#guard (select initF).replaced initF == [(0, [3])] && selOk initF (select initF)
+/- Slot 0 written, slot 1 not: 0's load replaced, 1's kept; then 1
+written with a call's result: its load still kept, and a `plain` load of
+0 after both still replaced. -/
+def twoLife : Func :=
+  fn [decl (qt intTy), decl1]
+    [(0, { params := [], body := [.alloc [0, 1], .op plainStore, .op plainLoad,
+             .op (.load yi (.slot 1) 4 .char),
+             .op (.call (some ⟨.cint, ⟨11⟩⟩) (.direct ⟨"g", false⟩) gSig0 []),
+             .op (.store (.slot 1) (.temp (⟨11⟩ : Temp .cint)) 4), .op (.load (⟨12⟩ : Temp .cint) (.slot 1) 4 .char),
+             .op (.load (⟨13⟩ : Temp .cint) (.slot 0) 4 .plain)], term := ret1 })]
+#guard (select twoLife).replaced twoLife == [(0, [2, 7])]
+#guard selOk twoLife (select twoLife)
+/- Of a C read-before-write whose slot is not `register`-like
+(`_Alignas`): the load stays. -/
+#guard summ readFirstAl "readFirstAl" == some ([1], 0, true)
+
+end VerifiedCC.Compile.Opt.PromoteSelTests

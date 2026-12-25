@@ -2338,6 +2338,7 @@ The C semantics' jumps (`VerifiedCCSpec/C/Step.lean`; docs/C-SEMANTICS.md,
 | `m4-switch-indet` | C/Step | Step.switchUB: a switch on an indeterminate value is not undefined | C/SemTestsJump `switch_indet_ub` | not measured |
 | `m4-goto-nofree` | C/Step | Step.gotoLeave: leaving a block by goto keeps its objects | C/SemTestsJump `goto_out_frees` | not measured |
 | `m4-goto-keep-all` | C/Step | Step.gotoS: every block of the path is entered anew | C/SemTestsJump `goto_back_keeps` | not measured |
+| `vol-goto-seek-body` | C/Step | Step.gotoS: a goto in a function with a volatile parameter seeks in the body, dropping volEntry's block frame | C/SemTestsVolGoto `vol_goto_back` | not measured |
 
 The linearisation of the jumps (`VerifiedCC/Compile/Linearise.lean`: the
 compare chain of a `switch`, the frees and allocations of a `goto`) and
@@ -5334,7 +5335,7 @@ each batch was run once on its own.
 | `atom-sigfence-value` | C/Atomic | AtomicStep.signalFence: not `void` | C/SemTestsAtomics `fences_noop` | not measured |
 | `atom-nodein-ex-vol` | C/Atomic | AtomicNodeIn: volatile `expected` covered | C/SemTestsAtomics `stuck_outside` | not measured |
 | `atom-nodein-vol-load` | C/Atomic | AtomicNodeIn: volatile loads and stores not covered | C/SemTestsAtomics `step_atomicVolUB` | not measured |
-| `atom-volredex` | C/Atomic | AtomicVolRedex: never | C/SemTestsAtomics `step_atomicVolUB` | not measured |
+| `atom-volredex` | C/Atomic | AtomicVolRedex: never | C/SemTestsAtomics `atomic_vol_not_silent` | not measured |
 | `atom-redex-done` | C/Atomic | AtomicRedex: operands not evaluated | C/SemTestsAtomics `stuck_outside` | not measured |
 | `atom-vol-load-addr` | C/Step | AtomicVolStep.load: the object's address | C/SemTestsAtomics `atomic_vol_load` | not measured |
 | `atom-vol-store-read` | C/Step | AtomicVolStep.store: a read event | C/SemTestsAtomics `atomic_vol_store` | not measured |
@@ -6134,7 +6135,6 @@ killed by the named test. The compiler's proofs were not run against the mutants
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ei-kind-size` | Frontend/Slice | enumSliceKind?: a one-byte (packed) enumerated type has a slice kind | IntakeTests `ei_onebyte_refused` | not measured |
-| `ei-kind-gnuwide` | Frontend/Slice | enumSliceKind?: a GNU enumeration outside `int` has a slice kind before E3b | IntakeTests `ei_gnuwide_refused` | not measured |
 | `ei-slice-arm` | Frontend/Slice | CType.slice?: an enumerated type has no slice type | IntakeTests `ei_enum_object_admitted` | not measured |
 | `ei-sliceV-arm` | Frontend/Slice | CType.sliceV?: an enumerated type has no slice type at the volatile views | IntakeTests `ei_typed_enum_object_admitted` | not measured |
 | `ei-held-ptr` | Frontend/Slice | CType.enumHeld: a pointer to an enumerated type holds none (`enumPtrCompat` admits `enum E **` for `unsigned **`) | IntakeTests `ei_enum_ptr_compat_deep` | not measured |
@@ -6152,7 +6152,7 @@ killed by the named test. The compiler's proofs were not run against the mutants
 | `ei-ptrcompat-typed-vla` | Frontend/Typed | node' (variably modified `pointerToPointer` arm): that implicit conversion is typed at `vla := true` | IntakeTests `ei_typed_enum_ptr_compat_refused` | not measured |
 | `ei-cHasInt-enum` | Driver/BoolInit | cHasInt: an enumerated object is not scanned for an erased initialiser reference | DriverTests `bool_init_enum_objects` | not measured |
 
-Re-anchor note (E3-i): E3-i passes the enum table (`es`) through the intake, adds `CType.slice?`'s enumerated arm and replaces the members' `hasEnum` test by `memberEnumOk`, so these earlier mutants were re-anchored to the current text, with the same condition dropped or flipped at the same site: `agg-b-typed-node`, `aos2-decay-row`, `c2-pun2-byte`, `c2c-fnptr-paramv-plain`, `c2c-proto-params-strict`, `c2c-slice-access-size-vol`, `c2c-slice-voidarith-strict`, `c2c-slice-volrest-global`, `c2c-slice-volrest-local`, `c2c-typed-addrof`, `c2c-typed-ptrint`, `c2c-typed-ptrptr-vla-void`, `cfr-link-unmodelled-reach`, `cfr-slice-identity-cast`, `cfr-slice-identity-cast-compat`, `cfr-slice-identity-cast-kind`, `cfr-slice-identity-cast-ptr`, `cfr-slice-identity-cast-same`, `fnptr-addr-type`, `fnptr-callee-va`, `fnptr-param-plain`, `fnptr-va-part`, `knr-param-erase`, `m4-bi-scoped1-builtin`, `m4-bi-slice1-args`, `m4-dowhile-body`, `m4-dowhile-body-flt`, `m4-dowhile-scalar`, `m4-dowhile-scalar-flt`, `m4-for-scalar`, `m4-for-scalar-flt`, `m4-mc-slice-len`, `m4-ovf-typed-target`, `m4-scoped1-case-body`, `m4-scoped1-dowhile-body`, `m4-scoped1-dowhile-cond`, `m4-scoped1-for-cond`, `m4-scoped1-label-body`, `m4-scoped1-switch-cond`, `m4-typed1-case-fits`, `m4-typed1-switch-int`, `m440b-tcin-inttoptr`, `m4a-cmp-int`, `m4a-const-range`, `m4a-ptradd-size`, `m4a-ptrconv-ints`, `m4a-right-operand`, `m4b-boolparam`, `m4b-compound-bool`, `m4b-incdec-bool`, `m4b-tobool-any`, `m4b-typed-tobool`, `m4s-r2-init-dest`, `m4s-r2-init-dest-obj`, `m4s-r2-member-enum`, `m4s-r3-enum-reach-unit`, `m72-union-addr-confined-addrlocals`, `m72-union-addr-confined-write`, `m72-union-unseq-root`, `mdc-decay-any`, `mdc-elem-quals`, `mdc-elem-zero`, `mdc-object-count`, `mdc-object-depth`, `mdc-ptr-target`, `p361-widechunk-off`, `proto-params-exempt-all`, `proto-params-unchecked`, `ptrdiff-void-refused`, `s1-memcpy-erased-vm`, `slice-notbool-vol`, `slice-sliceV-fnptr`, `typed-addrof-fn`, `typed-fcompound-int-control`, `typed-fnptr-callee`, `typed-isptr-fn`, `typed-ptrdiff-positive`, `typed-ptrdiff-result`, `typed-ptrptr-fn`, `typed-vol-compound-rmw`, `typed-vol-fcompound-strict`, `typed-vol-incdec-rmw`, `typed-vol-ptrincdec-rmw`, `typed1-compound-conv`, `typed1-funtype-proto`, `typed1-null-void`, `typed1-used-decl-slice`, `typed1-void-comma`, `typed1-void-cond`, `va-call-double-flag`, `va-def-unproto-typed`, `vp-align-restored`, `vp-condarms-addrderef`, `vp-condarms-arrmode`, `vp-condarms-convin`, `vp-condarms-convin-identity`, `vp-condarms-convin-null`, `vp-condarms-deep`, `vp-condarms-lvmember`, `vp-condarms-memberaddr`, `vp-condarms-memberdecay`, `vp-condarms-mixedaddrderef`, `vp-condarms-mixedaddzero`, `vp-condarms-nested`, `vp-condarms-off`, `vp-condarms-paststart`, `vp-condarms-toplevel`, `vp-pun-off`, `vp-starttc-chain`, `vp-starttc-identity`, `vp-tcin-arith`, `vp-tcin-void`, `vp-void-const`, `vp-void-out`, `vp-void-qual`, `wt-slice1-bswap-ty`, `wt-slice1-memcpy-size-ty`. One re-anchor changes a mutant's scope: `m4s-r2-member-enum` dropped `!QualType.hasEnum m.type`, which refused every enumerated member, and now drops `memberEnumOk es m`, whose checks cover the entry's completeness and width, GNU-wide constants, enumerated bit-fields and enumerated types in a member's function type, so it admits only the enumerated members outside the slice; `comp_member_align_enum` kills it by the missing entry (the empty table). After Codex round 1 on E3-i, `unproto-indirect-msg` (the general message now in the arm for an argument holding no enumerated type) and `vp-align-restored` (the size refusal ahead of the `.conv` arm's `checkConv`, after its `enumPtrCompat` refusal) were re-anchored too.
+Re-anchor note (E3-i): E3-i passes the enum table (`es`) through the intake, adds `CType.slice?`'s enumerated arm and replaces the members' `hasEnum` test by `memberEnumOk`, so these earlier mutants were re-anchored to the current text, with the same condition dropped or flipped at the same site: `agg-b-typed-node`, `aos2-decay-row`, `c2-pun2-byte`, `c2c-fnptr-paramv-plain`, `c2c-proto-params-strict`, `c2c-slice-access-size-vol`, `c2c-slice-voidarith-strict`, `c2c-slice-volrest-global`, `c2c-slice-volrest-local`, `c2c-typed-addrof`, `c2c-typed-ptrint`, `c2c-typed-ptrptr-vla-void`, `cfr-link-unmodelled-reach`, `cfr-slice-identity-cast`, `cfr-slice-identity-cast-compat`, `cfr-slice-identity-cast-kind`, `cfr-slice-identity-cast-ptr`, `cfr-slice-identity-cast-same`, `fnptr-addr-type`, `fnptr-callee-va`, `fnptr-param-plain`, `fnptr-va-part`, `knr-param-erase`, `m4-bi-scoped1-builtin`, `m4-bi-slice1-args`, `m4-dowhile-body`, `m4-dowhile-body-flt`, `m4-dowhile-scalar`, `m4-dowhile-scalar-flt`, `m4-for-scalar`, `m4-for-scalar-flt`, `m4-mc-slice-len`, `m4-ovf-typed-target`, `m4-scoped1-case-body`, `m4-scoped1-dowhile-body`, `m4-scoped1-dowhile-cond`, `m4-scoped1-for-cond`, `m4-scoped1-label-body`, `m4-scoped1-switch-cond`, `m4-typed1-case-fits`, `m4-typed1-switch-int`, `m440b-tcin-inttoptr`, `m4a-cmp-int`, `m4a-const-range`, `m4a-ptradd-size`, `m4a-ptrconv-ints`, `m4a-right-operand`, `m4b-boolparam`, `m4b-compound-bool`, `m4b-incdec-bool`, `m4b-tobool-any`, `m4b-typed-tobool`, `m4s-r2-init-dest`, `m4s-r2-init-dest-obj`, `m4s-r2-member-enum`, `m4s-r3-enum-reach-unit`, `m72-union-addr-confined-addrlocals`, `m72-union-addr-confined-write`, `m72-union-unseq-root`, `mdc-decay-any`, `mdc-elem-quals`, `mdc-elem-zero`, `mdc-object-count`, `mdc-object-depth`, `mdc-ptr-target`, `p361-widechunk-off`, `proto-params-exempt-all`, `proto-params-unchecked`, `ptrdiff-void-refused`, `s1-memcpy-erased-vm`, `slice-notbool-vol`, `slice-sliceV-fnptr`, `typed-addrof-fn`, `typed-fcompound-int-control`, `typed-fnptr-callee`, `typed-isptr-fn`, `typed-ptrdiff-positive`, `typed-ptrdiff-result`, `typed-ptrptr-fn`, `typed-vol-compound-rmw`, `typed-vol-fcompound-strict`, `typed-vol-incdec-rmw`, `typed-vol-ptrincdec-rmw`, `typed1-compound-conv`, `typed1-funtype-proto`, `typed1-null-void`, `typed1-used-decl-slice`, `typed1-void-comma`, `typed1-void-cond`, `va-call-double-flag`, `va-def-unproto-typed`, `vp-align-restored`, `vp-condarms-addrderef`, `vp-condarms-arrmode`, `vp-condarms-convin`, `vp-condarms-convin-identity`, `vp-condarms-convin-null`, `vp-condarms-deep`, `vp-condarms-lvmember`, `vp-condarms-memberaddr`, `vp-condarms-memberdecay`, `vp-condarms-mixedaddrderef`, `vp-condarms-mixedaddzero`, `vp-condarms-nested`, `vp-condarms-off`, `vp-condarms-paststart`, `vp-condarms-toplevel`, `vp-pun-off`, `vp-starttc-chain`, `vp-starttc-identity`, `vp-tcin-arith`, `vp-tcin-void`, `vp-void-const`, `vp-void-out`, `vp-void-qual`, `wt-slice1-bswap-ty`, `wt-slice1-memcpy-size-ty`. One re-anchor changes a mutant's scope: `m4s-r2-member-enum` dropped `!QualType.hasEnum m.type`, which refused every enumerated member, and now drops `memberEnumOk es m`, whose checks cover the entry's completeness and width, GNU-wide constants (until E3b), enumerated bit-fields and enumerated types in a member's function type, so it admits only the enumerated members outside the slice; `comp_member_align_enum` kills it by the missing entry (the empty table). After Codex round 1 on E3-i, `unproto-indirect-msg` (the general message now in the arm for an argument holding no enumerated type) and `vp-align-restored` (the size refusal ahead of the `.conv` arm's `checkConv`, after its `enumPtrCompat` refusal) were re-anchored too.
 
 Retired by E3-ii (docs/design/ENUMS.md): E3-ii admits enumerated
 parameters, results and arguments, so the refusals these mutants undid are
@@ -6230,6 +6230,22 @@ in `checkUnprotoCall`'s indirect arm directly, the enum-specific arm gone)
 and `typed1-callee-compat` (`calleeCompat` now `C.funCompatIn` within the
 unit) were re-anchored to the current text, with the same change at the
 same site, and rerun.
+
+## Enums E3b: GNU enumerators outside `int`
+
+E3b (docs/design/ENUMS.md, ruling 2) admits a GNU enumeration with a
+constant outside `int`, with GCC 14's types, so `ei-kind-gnuwide`, which
+undid its refusal in `enumSliceKind?`, is retired with the refusal
+(`Slice.gnuWideEnum`), and `ei-kind-size` is re-anchored to the
+shorter condition, its change the same. These mutants undo the admission,
+give it a kind other than the compatible type, or check its constants
+against `int`'s range.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `e3b-kind-gnuwide` | Frontend/Slice | enumSliceKind?: a GNU enumeration with a constant outside `int` has no slice kind | IntakeTests `e3b_gnuwide_admitted` | not measured |
+| `e3b-kind-compat` | Frontend/Slice | enumSliceKind?: an enumeration whose constants have its type (`constantsHaveEnumType`, a C23 fixed-underlying one too) has the kind `unsigned int`, not its compatible type (no change where that already is `unsigned int`) | IntakeTests `e3b_gnuwide_kind` | not measured |
+| `e3b-const-range` | Frontend/Typed | constOk: a constant is checked against `int`'s range, not its type's (a range-check mutant: `WIDE = 4294967296UL` as a value is refused) | IntakeTests `e3b_gnuwide_admitted` | not measured |
 
 ## Enumerated types: parameters (ENUMS.md E2c)
 
@@ -6801,7 +6817,8 @@ The rules mutated here are `C.CallStep.external`,
 `C.SigCovered`; see their definitions. The fourteen mutations below (a fifteenth, `q5-extretval-nofree`, was removed by PR C2-ext, below) have
 not yet had a hosted run (the weekly hosted run takes them; local runs
 are recorded under PR C2-ext, below); each changes a rule one
-assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` or
+assertion of `VerifiedCC/C/SemTestsCallOutMem.lean`,
+`VerifiedCC/C/SemTestsCallOutMemPlace.lean` or
 `VerifiedCC/C/SemTestsHandoff.lean` is meant to reject. The trackers'
 `ExtCallAt.mem` has none: `TrackerTheorems/` is outside the mutations'
 scope (*Scope*), and `ExtCallAt.of_step` does not build without it.
@@ -6841,16 +6858,16 @@ with the same named targets:
 | `q5-extmem-dest` | C/Step | CallStep.externalMem: the pending frame does not keep the temporary | C/SemTestsCallOutMem `call_out_mem` | not measured |
 | `q5-retshape-mem` | C/Step | RetShape: a result returned in memory answered in the result type's shape | C/SemTestsCallOutMem `retShape_mem` | not measured |
 | `q5-extretval-ofabiret` | C/Step | ExtRetVal: a result returned in memory read as OfAbiRet reads it | C/SemTestsCallOutMem `extRetVal_reads` | not measured |
-| `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its temporary | C/SemTestsCallOutMem `extRet_outDest` | not measured |
+| `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its `Act.outDest` (the temporary's designation), not cleared | C/SemTestsCallOutMemPlace `extRet_outDest` | not measured |
 | `q5-noreturn-extretval` | C/Step | Step.extRetNoreturnUB: the result read as OfAbiRet reads it | C/SemTestsCallOutMem `noreturn_mem_ret_ub` | not measured |
 | `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
 | `q5-envviol-ofabiret` | C/Step | EnvViolation: a return checked as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_no_violation` | not measured |
 | `q5-respok-ofabiret` | C/Step | EnvRespOK: a return admitted only as OfAbiRet reads it | C/SemTestsCallOutMem `mem_ret_respOK` | not measured |
-| `q5-placemem-refused` | C/Step | CallStep.placeMemRefused: an unplaceable temporary undefined, not refused | C/SemTestsCallOutMem `call_mem_refused` | not measured |
-| `q5-placemem-noplace` | C/Step | CallStep.placeMemRefused: refused where the temporary can be placed | C/SemTestsCallOutMem `call_mem_refused` | not measured |
+| `q5-placemem-refused` | C/Step | CallStep.placeMemRefused: an unplaceable temporary undefined, not refused | C/SemTestsCallOutMemPlace `call_mem_refused` | not measured |
+| `q5-placemem-noplace` | C/Step | CallStep.placeMemRefused: refused where the temporary can be placed | C/SemTestsCallOutMemPlace `call_mem_refused` | not measured |
 | `q5-extmem-untyped` | C/Step | CallStep.externalMem: the temporary has the result's declared type, so the callee cannot write a `const` member's bytes, and a `volatile` member keeps the temporary from being a callback's result object | C/SemTestsCallOutMem `call_out_mem_untyped` | not measured |
 | `q5-extmem-push` | C/Step | CallStep.externalMem: the call out pushes no view | C/SemTestsHandoff `external_pushes` | not measured |
-| `q5-placemem-pre` | C/Step | CallStep.placeMemRefused: refused whether or not the precondition holds | C/SemTestsCallOutMem `refused_needs_pre` | not measured |
+| `q5-placemem-pre` | C/Step | CallStep.placeMemRefused: refused whether or not the precondition holds | C/SemTestsCallOutMemPlace `refused_needs_pre` | not measured |
 
 ## Quake Q5 PR C2-ext: a call out's result buffer lives until the end of the full expression
 
@@ -6864,12 +6881,21 @@ with `ToAbi`), with the same named targets, and added the four below,
 each killed by its named test in VerifiedCC/C/SemTestsCallOutMem.lean
 when run locally.
 
-Known ELSEWHERE: `q5-placemem-refused` (the refusal of an unplaceable
-buffer made undefined) is rejected first by an unchanged proof,
-`VerifiedCC/C/SemTestsVarargs.lean:2324` (`| call _ hcs => subst hw;
-cases hcs`), whose claim no longer holds once `placeMemRefused` goes to
-`.wrong`, so its named test `call_mem_refused` is not reached. This
-predates PR C2-ext and is passed to the test infrastructure.
+Until the move below, `q5-placemem-refused` (the refusal of an
+unplaceable buffer made undefined) came out ELSEWHERE: the proof of
+`SemTestsVarargs.vaCallOut_no_ub` (`| call _ hcs => subst hw; cases
+hcs`) failed first, in a module `SemTestsCallOutMem` imports through
+`SemTestsRetMem`, so its named test `call_mem_refused` was not reached.
+That theorem's statement still holds: its hypothesis `VaCallOut` needs a
+callee defined in a unit (`.function (some u) sym`), and
+`placeMemRefused` an external one (`.function none sym`), so the new
+`.wrong` step only adds a constructor case that `cases` cannot close by
+itself. `call_mem_refused`, `refused_needs_pre` (the target of
+`q5-placemem-pre`, which breaks `call_mem_refused`'s proof too) and
+`extRet_outDest` (the target of `q5-extret-reset`, which
+`Progress/Pres.lean`'s rewrite of the reset can hide the same way) are now in
+VerifiedCC/C/SemTestsCallOutMemPlace.lean, which imports only the
+semantics and `SemTestsRetMemFixtures`.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|

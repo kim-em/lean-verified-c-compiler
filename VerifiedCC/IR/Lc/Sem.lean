@@ -520,9 +520,9 @@ inductive Step : State → Option Event → State → Prop
   (any one, not only a returned object), but `Mem.ExposeFrags` has no
   witness for its bytes. A dead fragment may have no address to reveal,
   and a live fragment with an offset past its block's end cannot be
-  converted (`PtrToInt`), whatever the placement. The lowering emits the
-  instruction for a memory return, whose placement refusal in C is
-  `C.Step.retOutMemRefused`. -/
+  converted (`PtrToInt`), whatever the placement. The lowering no longer
+  emits the instruction: a memory return's exposure is its return's
+  (`Cfg.RetExpose`). -/
   | exposeRefused {p n k a stk m} : Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m (.exposeFrags p n) →
       Step (.stmt (.instr (.exposeFrags p n)) k a stk m) none .refused
   /-- A volatile access (`IR.VolInstrStep`), with its event, appended to
@@ -682,14 +682,14 @@ inductive Step : State → Option Event → State → Prop
         (.stmt .skip k' (a'.setDst dst v) stk (m.freeAll (k.scopes ++ a.tmps)))
   | retIndetUB {v k a dst k' a' stk m} : v.Indet → Step (.ret v k a (.internal dst k' a' :: stk) m) none .wrong
   | retOut {v k a stk m m₁ r m₃ m₄ s} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      Cfg.ToAbiRet m a.fn.sig.ret v m₁ r → (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
+      Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ r → (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ → m₃.RevealShared m₄ → m₄.SnapOK s →
       Step (.ret v k a stk m) (some (.retOut r s)) (.wait (recordEv stk (.retOut r (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet)
   | retOutRefused {v k a stk m f m₁ r m₃} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r → (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ →
-      (¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r ∧ (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ ∧
+      Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ r → (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ →
+      (¬ ∃ m₁ r m₃ m₄, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ r ∧ (m₁.freeAll (k.scopes ++ a.tmps)).ExposeClosure [v] m₃ ∧
         m₃.RevealShared m₄) → Step (.ret v k a stk m) none .refused
   | retOutUB {v k a stk m} : (∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') →
-      (¬ ∃ f m₁ r, Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r) → Step (.ret v k a stk m) none .wrong
+      (¬ ∃ f m₁ r, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ r) → Step (.ret v k a stk m) none .wrong
   -- The environment (`C.Step.extRet`, `callIn`, `callInUB`, `exit`, `abort`, `envIdle`,
   -- `envStep`, `envBad`).
   | extRet {f args hist rt dst k a stk m r ops m₁ m₂ v} : m.EnvOps (E.area log) ops m₁ →
@@ -733,16 +733,17 @@ theorem Step.retInternal_nil {v k a dst k' a' stk m} (htm : a.tmps = []) (hv : �
   rwa [htm, List.append_nil] at h
 
 theorem Step.retOut_nil {v k a stk m m₁ r m₃ m₄ s} (htm : a.tmps = [])
-    (hn : ∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') (hr : Cfg.ToAbiRet m a.fn.sig.ret v m₁ r)
+    (hn : ∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') (hr : Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ r)
     (hx : (m₁.freeAll k.scopes).ExposeClosure [v] m₃) (hrs : m₃.RevealShared m₄) (hs : m₄.SnapOK s) :
     Step us E log (.ret v k a stk m) (some (.retOut r s))
       (.wait (recordEv stk (.retOut r (C.Snapshot.restrict s m₄.sharedMask))) m₄.recordRet) :=
   .retOut hn hr (by rw [htm, List.append_nil]; exact hx) hrs hs
 
 theorem Step.retOutRefused_nil {v k a stk m f m₁ r m₃} (htm : a.tmps = [])
-    (hn : ∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk') (hr : Cfg.ToAbiRet (m.withAddrs f) a.fn.sig.ret v m₁ r)
+    (hn : ∀ dst k' a' stk', stk ≠ .internal dst k' a' :: stk')
+    (hr : Cfg.RetPrep a.fn.resBytes a.fn.sig.ret (m.withAddrs f) v m₁ r)
     (hx : (m₁.freeAll k.scopes).ExposeClosure [v] m₃)
-    (hno : ¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m a.fn.sig.ret v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧
+    (hno : ¬ ∃ m₁ r m₃ m₄, Cfg.RetPrep a.fn.resBytes a.fn.sig.ret m v m₁ r ∧ (m₁.freeAll k.scopes).ExposeClosure [v] m₃ ∧
       m₃.RevealShared m₄) : Step us E log (.ret v k a stk m) none .refused :=
   .retOutRefused hn hr (by rw [htm, List.append_nil]; exact hx) (by rw [htm, List.append_nil]; exact hno)
 

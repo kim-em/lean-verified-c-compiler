@@ -88,7 +88,7 @@ theorem adj_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolS
 
 theorem adj_atomicVolStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : AtomicVolStep L a r m ev r' m')
     (d : Nat) : adj d (some ev) = d := by
-  cases h <;> rfl
+  cases h <;> first | rfl | (cases ‹HitEv _ _ _ _ _ _ _› <;> rfl)
 
 theorem neutral_volRMW {T : Target} {es : Array EnumInfo} {P : Program} {r r' : RExpr} {m m' : Mem} {evs : List Event}
     (h : VolRMW T es P r m evs r' m') : ∀ e ∈ evs, Neutral e := by
@@ -221,7 +221,7 @@ theorem callIn_wait {log : List Event} {s s' : State} {fa : Nat} {args : List Ab
   all_goals first | exact ⟨_, _, rfl⟩ | skip
   case emitCons => exact (hn.1 _ List.mem_cons_self).elim
   case vol hv => cases hv
-  case atomicVol => cases ‹AtomicVolStep _ _ _ _ _ _ _›
+  case atomicVol => cases ‹AtomicVolStep _ _ _ _ _ _ _› <;> cases ‹HitEv _ _ _ _ _ _ _›
   case call => cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
 
 /-- A step labelled with an uncovered call in from a state satisfying
@@ -232,7 +232,7 @@ theorem callInUncovered_wait {log : List Event} {s s' : State} {fa : Nat} {ops :
   all_goals first | exact ⟨_, _, rfl⟩ | skip
   case emitCons => exact (hn.1 _ List.mem_cons_self).elim
   case vol hv => cases hv
-  case atomicVol => cases ‹AtomicVolStep _ _ _ _ _ _ _›
+  case atomicVol => cases ‹AtomicVolStep _ _ _ _ _ _ _› <;> cases ‹HitEv _ _ _ _ _ _ _›
   case call => cases ‹CallStep _ _ _ _ _ _ _ _ _ _ _›
 
 end VerifiedCC.Proof.CallSpec
