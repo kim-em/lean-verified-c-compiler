@@ -1152,8 +1152,9 @@ def entryReadsOf (fl : Bool) (src : String) : Option (Bool × Nat) :=
 (an `ite`'s two arms concatenated in syntax order), each with the slot it
 addresses (`?` for an address that is not a literal slot): `load.k@s`
 and `vload.k@s` with their load kind `k`, `store@s`, `vstore@s`,
-`init@s`, and the other memory instructions by name (`copy`, the atomic
-ones, `va_*`, `exposeFrags`, `call`). -/
+`init@s`, the other memory instructions by name (`copy`, the atomic
+ones, `va_*`, `exposeFrags`, `call`), and the statements that call or
+allocate (`callMem`, `endFull`, `dynAlloc`, `dynFree`, `alloca`). -/
 def slotAccs : Lc.Stmt → List String
   | .instr (.load _ p _ k) => [s!"load.{kindName k}@{slotName p}"]
   | .instr (.vload _ p _ k) => [s!"vload.{kindName k}@{slotName p}"]
@@ -1170,6 +1171,11 @@ def slotAccs : Lc.Stmt → List String
   | .instr (.vaCopy ..) => ["va_copy"]
   | .instr (.exposeFrags ..) => ["exposeFrags"]
   | .instr (.call ..) => ["call"]
+  | .callMem .. => ["callMem"]
+  | .endFull => ["endFull"]
+  | .dynAlloc .. => ["dynAlloc"]
+  | .dynFree .. => ["dynFree"]
+  | .alloca .. => ["alloca"]
   | .seq a b | .ite _ a b => slotAccs a ++ slotAccs b
   | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => slotAccs b
   | _ => []
@@ -1191,6 +1197,16 @@ def slotAccsOf (fl : Bool) (src : String) : Option (List String) :=
     | .ok u => (u.funcs.find? (·.name.name == "f")).map (slotAccs ·.body)
     | .error _ => none
 
+-- The whole lowered body, in order, at both flags (`accOf`): which access
+-- belongs to which source operation (`x++` adds 1, `x += 2` adds 2,
+-- `--x` subtracts 1), and no jump or other statement among them.
+#guard [false, true].map (accOf "int f(volatile int x) { x++; x += 2; --x; return x; }" ·) = List.replicate 2
+  ["scope []", "t0 := load i32 @&slot0 al4 entry", "vstore i32 @&slot0 t0 al4", "scope []",
+   "t1 := vload i32 @&slot0 al4 char", "t2 := i32(t1)", "t3 := (t2 + 1:i32)", "t4 := i32(t3)",
+   "vstore i32 @&slot0 t4 al4", "t5 := vload i32 @&slot0 al4 char", "t6 := i32(t5)", "t7 := (t6 + 2:i32)",
+   "t8 := i32(t7)", "vstore i32 @&slot0 t8 al4", "t9 := vload i32 @&slot0 al4 char", "t10 := i32(t9)",
+   "t11 := (t10 - 1:i32)", "t12 := i32(t11)", "vstore i32 @&slot0 t12 al4", "t13 := vload i32 @&slot0 al4 char",
+   "ret t13", "end", "end"]
 -- The same function, instruction by instruction: the prologue's `entry`
 -- load and its `vstore` (the parameter's initialisation, `C.volEntry`),
 -- then each read-modify-write's `vload` (kind `char`) and `vstore` of
@@ -1486,6 +1502,17 @@ theorem c_vol_param_prologue {E : C.EnvSpec} {log : List Event} (k : C.Cont) :
     .initVol (c := .int 1 true) (al := 1) (base := 32) rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (fun _ _ => Nat.mod_one _)) rfl rfl) (.known rfl rfl rfl) (.int rfl),
     .initNil, .nullSeq⟩
+
+/-- **Both entry reads of the C trace are `C.EntryRead`** (`x`'s at
+block 0, `c`'s at block 1, in `actXC`), so `RedUB.volObj`, which asks
+`¬ C.EntryRead`, makes neither undefined: the trace's loads are the only
+steps of those redexes' rules that apply. -/
+theorem c_entry_reads :
+    C.EntryRead ⟨L, actXC⟩ (.op (.conv .lvalue (.mk (.var (.local "x")) (.mk (.int .int) {} none) .lvalue default) false false [])
+      (.mk (.int .int) {} none) [.loc (.blk 0 0 .whole) []]) ∧
+    C.EntryRead ⟨L, actXC⟩ (.op (.conv .lvalue (.mk (.var (.local "c")) (.mk (.int .char) {} none) .lvalue default) false false [])
+      (.mk (.int .char) {} none) [.loc (.blk 1 0 .whole) []]) :=
+  ⟨⟨pX, by simp [actXC, bodyXC], rfl, rfl, rfl⟩, ⟨pC, by simp [actXC, bodyXC], rfl, rfl, rfl⟩⟩
 
 /-- **The same events, in the same order**: from the same memory, the
 lowered prologue's ten-step trace and C's eighteen-step trace from

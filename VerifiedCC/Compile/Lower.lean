@@ -677,10 +677,12 @@ shape, the read `C.volEntry` makes of a volatile parameter's bound value
 removed): `convKind_entry_iff`, at an `AtomR` of the activation, is the
 classification. The simulation of the `entry` load (`head_load`) further
 needs the parameter's type to be an integer other than `_Bool`
-(`NodeEnv.volParam`, from `ObjsVolOK`): a `volatile _Bool` parameter's
-read is `C.EntryRead`-shaped, but C's `_Bool` chunk refuses a byte the
-lowered integer read decodes (C17 6.2.6.1p5). Within that domain no
-intake exclusion of EntryRead-shaped source reads is needed. At the third flip, when volatile
+(`NodeEnv.volParam`, from `ObjsVolOK`), and the proof assumes that
+domain: a `volatile _Bool` parameter's read is `C.EntryRead`-shaped,
+but the model's x86-64 `_Bool` chunk refuses a byte (such as 2) that the
+lowered integer read decodes (a trap representation, C17 6.2.6.1p5).
+Within that domain no intake exclusion of EntryRead-shaped source reads
+is needed. At the third flip, when volatile
 parameters are admitted, the shape test is to become ruling (iii)'s
 entry-only marker test: the marker on `C.paramRead`'s conversion has to
 reach this test (which sees the operand only), and the shape-dependent

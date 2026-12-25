@@ -27,7 +27,12 @@ The parameter's received type is its declared type, `volatile int`
 `Slice.QualType.slice?` types `int` and refuses `volatile int`
 (`volParam_not_incomingOK`). So the third flip has to restate
 `IncomingOK` only for volatile parameters of K&R definitions, which the
-slice admits (`Slice.checkFunction`, its K&R check).
+slice admits (`Slice.checkFunction`, its K&R check) when their
+parameters pass `Slice.checkSigTy`: that check of a K&R parameter's
+declared type refuses `volatile int` today independently, and the flip
+has to admit it there too for such a definition to reach `IncomingOK`
+(the received type the frontend gives it is pinned by
+`LocalFlipTests`' K&R guard).
 
 Owner: lane A.
 -/

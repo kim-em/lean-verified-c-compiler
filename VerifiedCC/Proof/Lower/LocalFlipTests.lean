@@ -72,13 +72,14 @@ def volRefused (es : Array EnumInfo) (fn : String) (b : FunctionBody) (fl : Bool
   (b.params.toList.map (·.var) ++ b.locals.toList).map fun v =>
     (Slice.checkLocal es fn v fl).rejections.any (·.id == "slice.volatile")
 
-/-- Today's check (at `fl`) refuses each object of `b` with nothing but
-`slice.volatile`, if at all: so a control on `b` that `checkLocalFlip`
-refuses is refused by a flip rule, not by another of `Slice.checkLocal`'s
-refusals. -/
+/-- Today's check (at `fl`) refuses each object of `b` with a volatile
+part with exactly `slice.volatile`, and the others not at all: so a
+control on `b` that `checkLocalFlip` refuses is refused by a flip rule,
+not by another of `Slice.checkLocal`'s refusals, and today's
+`slice.volatile` refusal of it is still there. -/
 def onlyVolRefusals (es : Array EnumInfo) (fn : String) (b : FunctionBody) (fl : Bool := true) : Bool :=
   (b.params.toList.map (·.var) ++ b.locals.toList).all fun v =>
-    (Slice.checkLocal es fn v fl).rejections.all (·.id == "slice.volatile")
+    (Slice.checkLocal es fn v fl).rejections.toList.map (·.id) == if C.hasVolatile v.type then ["slice.volatile"] else []
 
 def vq : Quals := { volatile := true }
 def vInt : QualType := .mk (.int .int) vq none
@@ -190,6 +191,28 @@ element) is refused. -/
 example : onlyVolRefusals #[] "g" { gBody with locals := #[{ la with type := .mk (.array intTy (.fixed 2)) vq none }] } ∧
     checkLocalFlip #[] "g" { gBody with locals := #[{ la with type := .mk (.array intTy (.fixed 2)) vq none }] } = false := by
   decide +kernel
+/-- The floats flag reaches `Slice.checkLocal`: `f` with a plain `double`
+local is admitted at `true` and refused at `false` (`slice.float`). -/
+example : (checkLocalFlip #[] "f" { fBody with locals := #[ly, { name := "d", source := "d", type := .mk (.float .double) {} none, align := 8, loc := pos0 }] } true,
+    checkLocalFlip #[] "f" { fBody with locals := #[ly, { name := "d", source := "d", type := .mk (.float .double) {} none, align := 8, loc := pos0 }] } false) =
+    (true, false) := by
+  decide +kernel
+
+-- The K&R boundary of the received type: for `void f(p) volatile int p;
+-- { }` the frontend gives the parameter object the type `volatile int`
+-- and the received type unqualified `int` (`ProgressVolTests`,
+-- `volParam_not_incomingOK`), while a prototyped definition receives
+-- `volatile int` (`parsedObjs`).
+#guard (match parse "void f(p) volatile int p; { }" with
+  | .ok p => (p.functions.toList.find? (fun (d : FunctionDecl) => d.symbol == "f")).bind (·.body) |>.map fun b =>
+      b.params.toList.map fun q => (q.var.type, q.incoming)
+  | .error _ => none) =
+  some [(vInt, intTy)]
+-- ... and such a K&R parameter's declared type is refused today by the
+-- separate check of K&R parameter types too (`Slice.checkSigTy`), at
+-- both flags, besides `slice.volatile`.
+#guard [false, true].map (fun fl => (Slice.checkSigTy #[] pos0 "p" vInt fl).rejections.isEmpty) = [false, false]
+
 /-- `slice.range` stays: a (plain) GNU range temporary is refused. -/
 example : checkLocalFlip #[] "f"
     { fBody with locals := #[ly, { name := "__range.0", source := "", type := intTy, align := 4, loc := pos0 }] } = false := by

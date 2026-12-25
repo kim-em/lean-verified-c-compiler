@@ -34,8 +34,10 @@ definition's named parameters a `va_list` layout; `MemResOK`, from
 `InSlice`'s `Slice.retMemDefOk`, the results returned in memory a layout,
 a size, an alignment, no volatile part (`VolIn`, which the aggregate load
 of `return x;` checks) and `Slice.copyTyOk` (which the lowered copy's
-padding mask needs). Progress needs no intake premise excluding
-volatile parameters or automatic objects: the entry of a function with volatile parameters
+padding mask needs). Progress has no blanket exclusion of volatile
+parameters or automatic objects (only `IncomingOK`'s received-type
+condition, which a volatile parameter received unqualified, as a K&R
+definition's is, fails; `ProgressVolTests`): the entry of a function with volatile parameters
 (`C.volEntry`, chosen by `hasVolParam`) and a volatile object's
 initialisation (`Step.initVol`, whose volatility and non-complex facts
 `GoodCAt`'s `.init` context carries from the typing) keep its
