@@ -29,6 +29,7 @@ import VerifiedCC.Proof.Ssa.Preserve
 import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
 import VerifiedCC.Proof.Opt.Slots
+import VerifiedCC.Proof.Opt.StartMem
 import VerifiedCC.Proof.Opt.X64
 import VerifiedCC.C.RetainedFacts
 import VerifiedCC.Proof.Lower.VolFree
@@ -340,20 +341,23 @@ theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {o
   exact Proof.Opt.pre_middleAt _ (pre_middle_of hp hU)
 
 /-- A function of a unit with `ShapeExtra` has no dynamic allocation
-form of milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and
+form of milestone 9 and no atomic access (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and
 `instExtra` and `termExtra` refuse the allocations and a nonempty
-`first`. -/
+`first`, and `instExtra` the atomic accesses (`scaleOkB`, until
+docs/design/ATOMICS.md's A4), which `StaticInst` refuses until A5-1c-iii. -/
 theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Bridge.StaticFn fn := by
   refine ⟨h.dyns, fun l blk hb => ⟨fun i hi => ?_, ?_⟩⟩
   · have hx := h.insts (l, blk) hb i hi
     cases i with
-    | op i | alloc | free => trivial
+    | op i =>
+      cases i <;> first | trivial | simp [X64.Select.instExtra, X64.Select.scaleOkB] at hx
+    | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb
     cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]
 
-/-- Units with `ShapeExtra` have no dynamic allocation form
-(`static_of_funcExtra`). -/
+/-- Units with `ShapeExtra` have no dynamic allocation form and no
+atomic access (`static_of_funcExtra`). -/
 theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Select.ShapeExtra g) :
     Bridge.StaticProg gs := by
   intro u fn hf
@@ -436,7 +440,8 @@ theorem vaFix_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Un
   exact vaFix_of_lower hlow fn₀ hfn₀
 
 /-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, no
-dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim),
+dynamic allocation form and no atomic access (`Bridge.StaticProg`,
+milestone 9's and docs/design/ATOMICS.md's interim),
 and the variadic functions' offsets their parameters'
 (`Bridge.ProgOk.vaFix`). -/
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
@@ -459,7 +464,7 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
 
 /-- **`prog_ok`**: the units of a pipeline after the passes are
 `Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`; call and return typing and slot
-sizes the pipeline's `progExtra`; no dynamic allocation form, `ProgOk.static`, its
+sizes the pipeline's `progExtra`; no dynamic allocation form and no atomic access, `ProgOk.static`, its
 `ShapeExtra`, `staticProg_of_shapeExtra`; the variadic functions'
 offsets their parameters', `ProgOk.vaFix`, `vaFix_of_pipeline`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
@@ -630,13 +635,16 @@ def InitRel (gs : List Cfg.Unit) (FL : Bridge.FlatLayout) (m₀ : C.Mem) (f₀ :
 /-- **The passes' startup facts** (`Opt.Start`, docs/design/OPT.md,
 section 2.1) of the middle end's units, from the bridge's initial
 relation on the units after the passes (each symbol's block, and each
-function block's kind) and `C.InitMem`'s `noOther`. `Opt.Start` reads only
+function block's kind), `C.InitMem.noOther`, and two facts derived from
+`C.InitMem`: `NoFuture` (`Proof.Opt.noFuture_of_initMem`) and the
+function blocks' size (`Proof.Opt.funSmall_of_initMem`). `Opt.Start` reads only
 the headers, which the passes keep (`heads_middles`). -/
 theorem start_of_initRel {os : List Opts} {lcs : List Lc.Unit} {FL : Bridge.FlatLayout} {m : C.Mem}
-    {f₀ : X64.Mx.FMem} (hrel : InitRel (middles os lcs) FL m f₀) (hno : ∀ b, m.next ≤ b → m.blocks b = none) :
+    {f₀ : X64.Mx.FMem} (hrel : InitRel (middles os lcs) FL m f₀) (hno : ∀ b, m.next ≤ b → m.blocks b = none)
+    (hfut : Proof.Opt.NoFuture m) (hsm : ∀ b blk, m.blocks b = some blk → blk.isObject = false → blk.size ≤ 1) :
     Proof.Opt.Start (lcs.map middle) m := by
   obtain ⟨ta, hta⟩ := hrel
-  refine ⟨fun s b hs => ?_, hno, fun b blk uo x hb hk => ?_⟩
+  refine ⟨fun s b hs => ?_, hno, fun b blk uo x hb hk => ?_, hfut, hsm⟩
   · rw [← heads_middles os lcs, Proof.Opt.genvOf_heads] at hs
     have h1 := (hta.sym s b hs).1
     refine ⟨h1, Nat.lt_of_not_le fun hle => ?_⟩
@@ -1024,7 +1032,8 @@ theorem Chain.refines' (c : Chain) : ∀ (prof : Link.Profile) (E : C.EnvSpec) (
     -- The passes' link (`Opt.run_refines`, its `Sem.Refines` conjunct), for
     -- each unit at its own level.
     have hst : Proof.Opt.Start ((passInputs (units.map (·.1)) lcs).map (·.2)) (pin units (srcAt .x86_64_linux units foreign) L m₀) := by
-      rw [passInputs_snd]; exact start_of_initRel hrel (fun b hb => hm₀.noOther b hb)
+      rw [passInputs_snd]; exact start_of_initRel hrel (fun b hb => hm₀.noOther b hb) (fun b blk i p k b' => Proof.Opt.noFuture_of_initMem hm₀ b blk i p k b')
+        (fun b blk hb ho => Proof.Opt.funSmall_of_initMem hm₀ b blk hb ho)
     have hrun := (Proof.Opt.run_refines (passInputs (units.map (·.1)) lcs) E (pin units (srcAt .x86_64_linux units foreign) L m₀)
       (pre_passInputs hp) (ssaInt_passInputs hp) hst).2.1
     rw [passInputs_snd] at hrun

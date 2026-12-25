@@ -295,9 +295,13 @@ theorem ptrDiff_select_floor :
 
 /-! ### Atomic operations (interim, docs/design/ATOMICS.md)
 
-Until PR A4 selection refuses each atomic operation (`scaleOkB`); since
-PR A2 the bridge's premise accepts it (`StaticInst`), as it accepts a
-plain load of the same object, which both accept. -/
+Until PR A4 selection refuses each atomic operation (`scaleOkB`). Since
+PR A5-1c-ii the bridge's premise (`StaticInst`) refuses the atomic
+accesses too, until A5-1c-iii: a successful atomic access that hits a
+volatile bit makes an event (`AtomVolInstrStep`) that the flat semantics
+cannot yet match. The bridge accepts the fence; both checks accept a
+plain load of the same object. A5-1c-iii flips `atomic_static_refused`
+back to accepted. -/
 
 def aloadOnly : Cfg.Func := fn1 [.op (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .char)] ret7
 def astoreOnly : Cfg.Func := fn1 [.op (.astore (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst)] ret7
@@ -310,10 +314,14 @@ theorem atomic_refused :
       ShapeExtra.check (unitOf armwOnly) = false ∧ ShapeExtra.check (unitOf afenceOnly) = false ∧
       ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
 
+theorem atomic_static_refused :
+    ¬ Bridge.StaticFn aloadOnly ∧ ¬ Bridge.StaticFn astoreOnly ∧ ¬ Bridge.StaticFn armwOnly := by
+  refine ⟨?_, ?_, ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, aloadOnly, astoreOnly, armwOnly, fn1]
+
 theorem atomic_static :
-    Bridge.StaticFn aloadOnly ∧ Bridge.StaticFn astoreOnly ∧ Bridge.StaticFn armwOnly ∧
-      Bridge.StaticFn afenceOnly ∧ Bridge.StaticFn plainLoadOnly := by
-  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
+    Bridge.StaticFn afenceOnly ∧ Bridge.StaticFn plainLoadOnly := by
+  refine ⟨?_, ?_⟩ <;>
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, aloadOnly, astoreOnly, armwOnly, afenceOnly,
       plainLoadOnly, fn1, ret7]
 

@@ -200,20 +200,6 @@ theorem param_enumChunk {es : Array EnumInfo} {q : QualType}
     simp [accessOf, hc] at ha
   · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h; rw [(flt?_inv hk).1] at he; cases he
 
-/-- A function of units with no volatile part in a parameter or an
-automatic object (`AutoNoVol`, which the Lower proof's `SettingAt.autoNoVol`
-carries from the intake's `Slice.checkLocal`) has no volatile parameter.
-Progress does not read it: the C entry of a function with volatile
-parameters (`entryS`) is handled as any other. -/
-theorem def_noVolParam (hA : ∀ P ∈ L.units, AutoNoVol L.target P) {u : Nat} {sym : String} {d : FunctionDecl}
-    {body : FunctionBody} (hdef : L.funDefIn u sym = some (d, body)) : hasVolParam body = false := by
-  obtain ⟨P, hP⟩ := funDefIn_unit hdef
-  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  simp only [hasVolParam, List.any_eq_false, Bool.not_eq_true]
-  intro p hp
-  exact hA P (List.mem_of_getElem? hP) d hd body hbd p.var (List.mem_append_left _ (List.mem_map_of_mem hp))
-    [] 0 p.var.type rfl
-
 /-- A definition of the units that does not return its result in memory,
 or is variadic, has a result type `noAbiTy` does not exclude from the ABI
 boundary, at either flag: at `true` a floating one has an ABI format. -/
@@ -800,20 +786,6 @@ theorem GoodStepAt.initCtx (hU : UnitsAt ⟨fl, vo, false⟩ L) {P : Program} {a
       · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hsl
         exact (flt?_inv hk).2.2
     | true => exact fun _ => hU.target ▸ sliceAtFlt_notCplx (vo := true) hsl
-
-/-- **The object an `.init` context initialises is not volatile**, at
-every flag `vo`, in units with no volatile part in an automatic object
-(`AutoNoVol`, the Lower proof's `SettingAt.autoNoVol`): it is a subobject of
-an automatic object of the activation (`GoodCAt`'s `.init` link), not by
-the typing at `vol := false`. Progress does not read it (`Step.initVol`
-keeps `SInvAt` as any volatile store does). -/
-theorem GoodCAt.init_notVol {P : Program} {a : Act} {m : Mem} {B : List String} {b : BlockId} {off : Nat}
-    {ty : QualType} (hA : AutoNoVol L.target P) (hact : ActOK L a m) (hP : L.units[a.unit]? = some P)
-    (hc : GoodCAt ⟨fl, vo, false⟩ L P a B (.init b off ty)) : ty.quals.volatile = false := by
-  obtain ⟨-, -, x, lv, path, -, -, hlv, hsub⟩ := hc
-  obtain ⟨sym, hdef⟩ := hact.defn
-  obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
-  exact hA _ hd _ hbd lv (List.mem_of_find?_eq_some hlv) path _ _ hsub
 
 /-- `SInvAt` with the full expression of an expression state good
 (`GR`) and its context good (`GoodCAt`): a state other than one of a

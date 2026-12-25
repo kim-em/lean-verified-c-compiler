@@ -111,8 +111,8 @@ theorem MRAt.seqEq {fl : Bool} : ∀ {e e' n code r n'}, MRAt X G ρ m fl e n co
   | _, _, _, _, _, _, h@(.logOrReady ..), hs | _, _, _, _, _, _, h@(.condVoidReady ..), hs
   | _, _, _, _, _, _, h@(.condValReady ..), hs | _, _, _, _, _, _, h@(.ovfTail ..), hs => by
     rw [seqEq_flat hs (by simp [Flat, Leafy])]; exact h
-  | _, _, _, _, _, _, .load h ht ha hv, hs => by
-    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .load (MLAt.seqEq h h₁) ht ha hv
+  | _, _, _, _, _, _, .load h ht ha hv hen, hs => by
+    obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .load (MLAt.seqEq h h₁) ht ha hv hen
   | _, _, _, _, _, _, .vload h ht ha hv hk, hs => by
     obtain ⟨_, rfl, h₁⟩ := seqEq_op1 hs; exact .vload (MLAt.seqEq h h₁) ht ha hv hk
   | _, _, _, _, _, _, .arrayDecay h, hs => by
