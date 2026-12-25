@@ -482,7 +482,7 @@ theorem retInternal_goal (hlo : FL.stackLo % 16 = 0) {ta : TA} {fa : FAct} {r : 
             reach := reach_step hI.reach hs
             rel := ⟨rfl, rfl, hM', hsr', ha', hsk'',
               ⟨reserved_run hlo hf' hgn' hownR ha' hsk'' hvaR (accReserved_heap (a := { c with temps, heap := fa.heap, vaOut := 0 }) hH' hf' hgn' hI.room),
-                hfi'.readOnly, hfi'.covered, hfi'.vol⟩⟩
+                hfi'.readOnly, hfi'.covered, hfi'.vol, hfi'.cover⟩⟩
             geo := ⟨hf', hgn'⟩
             own := by show StackOwn _ _ _ ((a'.setDst dst val).live ++ _) _; rw [hl]; exact hown'
             fn := hfn'

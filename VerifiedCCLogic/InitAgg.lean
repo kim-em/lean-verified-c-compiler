@@ -144,11 +144,16 @@ theorem exec_initValIntAt {k a stk m} {b : BlockId} {off : Nat} {ty : QualType} 
 `off`, inside the object's first `n` bytes, not a bit-field, and with
 `hasVolatile` false of its type (the type's own qualifier, through
 array element types; members of a structure or union are not inspected,
-as the slice has no `volatile` member). -/
+as the slice has no `volatile` member), and not inside a volatile object
+(`volAbove` false). That premise suffices for `Step.initZero`; it is
+stronger than the rule asks of a structure or union, or of a complex or
+`nullptr_t` leaf, which `Step.initZero` also zeroes inside a volatile
+object. -/
 def ZeroStepOK (L : Linked) (a : Act) (ty : QualType) (n : Nat) (s : InitStep) : Prop :=
   ∃ path off sty k, s = .zero path ∧ subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) ∧
     hasVolatile sty = false ∧ objSize L.target (L.comps a.unit) (L.enums a.unit) sty.ty = some k ∧ off + k ≤ n ∧
-    bfSubobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = none
+    bfSubobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = none ∧
+    volAbove (L.comps a.unit) ty path.toList = false
 
 /-- The destination of a store of zero (`ZeroInitOK`): the store at
 `path` of an object of type `ty` writes a subobject at offset `off`
@@ -156,12 +161,14 @@ that is no bit-field (`bfSubobject` none), of a type satisfying `intTy`
 (an integer type other than `_Bool`, not `volatile`) with an `.int`
 access chunk of `kk` bytes aligned to `al`, a nonvolatile, aligned read
 in the object's block `blk` (`ReadOK`), within the object's first `n`
-bytes. -/
+bytes, not inside a volatile object (`volAbove`: `Step.initStore` stores
+at the declared type, `inheritVol`). -/
 def IntDestOK (L : Linked) (a : Act) (blk : Block) (ty : QualType) (n : Nat) (path : Array SubobjectStep) :
     Prop :=
   ∃ off sty kk sg al, subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) ∧
     bfSubobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = none ∧ intTy sty = true ∧
-    accessOf L.target (L.enums a.unit) sty = some (.int kk sg, al) ∧ ReadOK blk off kk al ∧ off + kk ≤ n
+    accessOf L.target (L.enums a.unit) sty = some (.int kk sg, al) ∧ ReadOK blk off kk al ∧ off + kk ≤ n ∧
+    volAbove (L.comps a.unit) ty path.toList = false
 
 /-- A step of an initialiser that leaves the object all zero: an
 ordinary zero step (`ZeroStepOK`; C17 6.7.9p10, p21), or a store into a
@@ -207,7 +214,7 @@ theorem exec_initZeroVal {path : Array SubobjectStep} {off : Nat} {sty : QualTyp
     (hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty))
     (h : Exec L E log Q (.stmt .null k a stk (zeroMem m b n))) :
     Exec L E log Q (.expr (.val (.int 0) fp) (.init b off sty) k a stk (zeroMem m b n)) := by
-  obtain ⟨off', sty', kk, sg, al, hsub', -, hint, hacc, hok, hkn⟩ := hd
+  obtain ⟨off', sty', kk, sg, al, hsub', -, hint, hacc, hok, hkn, -⟩ := hd
   rw [hsub] at hsub'; cases hsub'
   obtain ⟨ik, htk, -, hsv⟩ := intTy_ty hint
   have hstore : setMem (zeroMem m b n) b off ((bytesOfInt kk 0).map VerifiedCC.C.AByte.int) =
@@ -215,16 +222,12 @@ theorem exec_initZeroVal {path : Array SubobjectStep} {off : Nat} {sty : QualTyp
     rw [bytesOfInt_zero]; exact setMem_zeroMem hkn
   exact exec_initValIntAt (by simp [htk, holdsComp]) hacc hsv (readAt_zeroMem hb hok) (by rw [hstore]; exact h)
 
-/-- The subobject of an `IntDestOK` destination is no structure or
-union, so `volAbove` does not constrain its store
-(`Step.initStore`, `Step.initSlotsHeld`). -/
-theorem IntDestOK.noComp {path : Array SubobjectStep} {off : Nat} {sty : QualType}
-    (hd : IntDestOK L a blk ty n path) (hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty)) :
-    ∀ c, sty.ty = .composite c → volAbove (L.comps a.unit) ty path.toList = false := by
-  obtain ⟨off', sty', kk, sg, al, hsub', -, hint, -⟩ := hd
-  rw [hsub] at hsub'; cases hsub'
-  obtain ⟨ik, htk, -⟩ := intTy_ty hint
-  intro c hc; rw [htk] at hc; cases hc
+/-- The store into an `IntDestOK` destination is at the subobject's
+declared type (`inheritVol`: no enclosing object is volatile). -/
+theorem IntDestOK.inheritVol {path : Array SubobjectStep} (hd : IntDestOK L a blk ty n path) (sty : QualType) :
+    inheritVol (L.comps a.unit) ty path.toList sty = sty := by
+  obtain ⟨-, -, -, -, -, -, -, -, -, -, -, hva⟩ := hd
+  simp [VerifiedCC.C.inheritVol, inheritsVol, hva]
 
 /-- **The value of a store of `0` evaluated early** (`Step.initEarly`,
 `Step.initSlotsEarly`; C17 6.7.9p23) in the all-zero object, then held
@@ -254,7 +257,7 @@ theorem exec_initRestHead (hb : m.blocks b = some blk) (hal : blk.alive = true) 
       Exec L E log Q (.expr (.src e) (.initHold b ty (pre.map .step) path e (post.map .step)) k a stk
         (zeroMem m b n))) :
     Exec L E log Q (.stmt .null (.initRest b ty (s :: rest) k) a stk (zeroMem m b n)) := by
-  rcases hs with ⟨path, off, sty, kz, rfl, hsub, hvol, hsz, hle, hbf⟩ | ⟨path, e, rfl, hd, hv⟩
+  rcases hs with ⟨path, off, sty, kz, rfl, hsub, hvol, hsz, hle, hbf, hva⟩ | ⟨path, e, rfl, hd, hv⟩
   · have hsv : sty.quals.volatile = false := by
       cases sty with
       | mk t q an =>
@@ -269,10 +272,11 @@ theorem exec_initRestHead (hb : m.blocks b = some blk) (hal : blk.alive = true) 
       unfold setMem at this
       rw [hb'] at this
       exact this
-    refine .step ⟨_, .initZero hsub hvol hsz hb' (by simpa [Mem.setBytes] using hal) hle'⟩ ?_ ?_
+    refine .step ⟨_, .initZero hsub hvol (.inl (by simp [inheritsVol, hva])) hsz hb'
+      (by simpa [Mem.setBytes] using hal) hle'⟩ ?_ ?_
     · intro l st hs
       cases hs with
-      | initZeroVol hsub' hv' => rw [hsub] at hsub'; cases hsub'; simp [hsv] at hv'
+      | initZeroVol hsub' hv' => rw [hsub] at hsub'; cases hsub'; simp [hsv, hva] at hv'
       | initZero => rfl
       | initZeroVolUB => rfl
       | initZeroSplit => rfl
@@ -281,22 +285,23 @@ theorem exec_initRestHead (hb : m.blocks b = some blk) (hal : blk.alive = true) 
       | initEarly => rfl
     · intro st hs
       cases hs with
-      | initZero hsub' _ hsz' hb₂ =>
+      | initZero hsub' _ _ hsz' hb₂ =>
         rw [hsub] at hsub'; cases hsub'
         rw [hb'] at hb₂; cases hb₂
         rw [hsz] at hsz'; cases hsz'
         rw [hz0]; exact hrest
-      | initZeroVolUB hsub' hv' => rw [hsub] at hsub'; cases hsub'; simp [hsv] at hv'
-      | initZeroSplit hsub' _ hv' => rw [hsub] at hsub'; cases hsub'; simp [hvol] at hv'
+      | initZeroVolUB hsub' hv' => rw [hsub] at hsub'; cases hsub'; simp [hsv, hva] at hv'
+      | initZeroSplit hsub' _ hv' => rw [hsub] at hsub'; cases hsub'; simp [hvol, hva] at hv'
       | initZeroBF hbf' => rw [hbf] at hbf'; cases hbf'
       | initZeroBFUB hbf' => rw [hbf] at hbf'; cases hbf'
       | initEarly heq => exact hearly _ _ _ _ heq (List.cons_ne_nil _ _)
   · obtain ⟨off, sty, -, -, -, hsub, hbf, -⟩ := id hd
-    refine .step ⟨_, .initStore hsub (hd.noComp hsub)⟩ (by intro l st hs; cases hs <;> rfl) ?_
+    refine .step ⟨_, .initStore hsub⟩ (by intro l st hs; cases hs <;> rfl) ?_
     intro st hs
     cases hs with
     | initStore hsub' =>
       rw [hsub] at hsub'; cases hsub'
+      rw [hd.inheritVol]
       refine (exec_pure notAsm_init (by simp [hv])).bind ?_
       rintro _ ⟨v', fp, hv', -, rfl⟩
       rw [hv] at hv'; cases hv'
@@ -367,20 +372,21 @@ theorem exec_initSlotsZero (hb : m.blocks b = some blk) (hal : blk.alive = true)
       | initSlotsStep => exact exec_initRestOne hb hal hn hs hrest
       | initSlotsEarly heq => exact hearly _ _ _ _ heq
       | initSlotsSplit hsub' _ hv' =>
-        rcases hs with ⟨path, off, sty, kz, he, hsub, hvol, -⟩ | ⟨_, _, he, -⟩
+        rcases hs with ⟨path, off, sty, kz, he, hsub, hvol, -, -, -, hva⟩ | ⟨_, _, he, -⟩
         · cases he
-          rw [hsub] at hsub'; cases hsub'; simp [hvol] at hv'
+          rw [hsub] at hsub'; cases hsub'; simp [hvol, hva] at hv'
         · cases he
     | .held path e v fp :: rest, hsl, hearly, hμ =>
       have hrest := ih _ (by rw [← hμ]; simp [slotWeight]) rfl
         (fun x hx => hsl x (List.mem_cons_of_mem _ hx)) h
       obtain ⟨rfl, hd⟩ : v = .int 0 ∧ IntDestOK L a blk ty n path := hsl _ List.mem_cons_self
       obtain ⟨off, sty, -, -, -, hsub, hbf, -⟩ := id hd
-      refine .step ⟨_, .initSlotsHeld hsub (hd.noComp hsub)⟩ (by intro l st hs; cases hs <;> rfl) ?_
+      refine .step ⟨_, .initSlotsHeld hsub⟩ (by intro l st hs; cases hs <;> rfl) ?_
       intro st hst
       cases hst with
       | initSlotsHeld hsub' =>
         rw [hsub] at hsub'; cases hsub'
+        rw [hd.inheritVol]
         exact exec_initZeroVal hb hd hsub hrest
       | initSlotsHeldBF hbf' => rw [hbf] at hbf'; cases hbf'
       | initSlotsEarly heq => exact hearly _ _ _ _ heq
@@ -458,9 +464,13 @@ theorem exec_initZeros {x : String} {steps : Array InitStep} {k : Cont} {lv : Lo
 them** (`holdsComp`; not an array of scalars): steps a store of `0` into
 a non-bit-field subobject satisfying `intTy` with an `.int` access
 chunk (the first scalar) and zero steps (`ZeroStepOK`) for the rest, in
-a live block of at least `n` bytes whose bytes at the first scalar are a
-nonvolatile, aligned read (`ReadOK`: no volatile range in the block, so
-not `volatile struct S { int n; } s = {0};`, C17 6.7.3p7). Every execution leaves the object's `n` bytes zero
+a live block of at least `n` bytes. The caller supplies two facts about
+the first scalar:
+- its bytes are a nonvolatile, aligned read (`ReadOK`: no volatile range
+  in the block, C17 6.7.3p7);
+- no enclosing object along its path is volatile (`hva`, `volAbove`
+  false), so it is stored at its declared type (`inheritVol`).
+Together they exclude `volatile struct S { int n; } s = {0};`. Every execution leaves the object's `n` bytes zero
 (`zeroMem`), as `exec_initZeros` gives, of which this is the instance
 with one store, first. (Sketch; the definition is normative.) -/
 theorem exec_initZeroAgg {x : String} {steps : Array InitStep} {path : Array SubobjectStep} {e : Ast.Expr}
@@ -472,6 +482,7 @@ theorem exec_initZeroAgg {x : String} {steps : Array InitStep} {path : Array Sub
     (hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) lv.type path.toList = some (off, sty))
     (hbf : bfSubobject L.target (L.comps a.unit) (L.enums a.unit) lv.type path.toList = none) (hint : intTy sty = true)
     (hacc : accessOf L.target (L.enums a.unit) sty = some (.int kk sg, al)) (hok : ReadOK blk off kk al) (hkn : off + kk ≤ n)
+    (hva : volAbove (L.comps a.unit) lv.type path.toList = false)
     (hv : pureVal ⟨L, a⟩ (zeroMem m b n) e = some 0) (hz : ∀ s ∈ zs, ZeroStepOK L a lv.type n s)
     (h : Exec L E log Q (.stmt .null k a stk (zeroMem m b n))) :
     Exec L E log Q (.stmt (.init x steps) k a stk m) := by
@@ -479,7 +490,7 @@ theorem exec_initZeroAgg {x : String} {steps : Array InitStep} {path : Array Sub
   rw [hsteps]
   intro s hs
   rcases List.mem_cons.mp hs with rfl | hs
-  · exact .inr ⟨path, e, rfl, ⟨off, sty, kk, sg, al, hsub, hbf, hint, hacc, hok, hkn⟩, hv⟩
+  · exact .inr ⟨path, e, rfl, ⟨off, sty, kk, sg, al, hsub, hbf, hint, hacc, hok, hkn, hva⟩, hv⟩
   · exact .inl (hz s hs)
 
 end

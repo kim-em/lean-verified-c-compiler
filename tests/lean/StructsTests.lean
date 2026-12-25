@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import LeanCFrontend.Syntax.Parser
 import LeanCFrontend.Elab.Decl
+import LeanCFrontend.Link
 import VerifiedCCSpec.Frontend.Slice
 import VerifiedCCSpec.Frontend.Typed
 import VerifiedCC.Compile.PadMask
@@ -2448,6 +2449,44 @@ lists completions of other units is refused, every entry of the table
 whether or not the unit uses it, as no single translation unit has one. -/
 theorem linked_forward_refused : True := by
   run_tac expectEq (incompleteProg.map fun p => (Slice.check (withLinked p)).toList.map rejOf) (some [("slice.type", "the structure or union table has an entry 's' that a link made compatible with completions of its tag in other units (linkedForward), which no translation unit has", none)])
+  trivial
+
+/-- Two units linked by the frontend (`Link.link`), each defining a
+structure whose member points to an array, of unknown length in one and of
+length 4 in the other: compatible definitions (C17 6.2.7p1, 6.7.6.2p6)
+though not the same type, which linking keeps as two entries, each listing
+the other (`Composite.linkedCompatible`, lean-c-frontend#619). `tag` is
+the structure's tag, `"S"`, or the empty string for untagged structures. -/
+def linkedPair (tag : String) : Option Ast.Program := do
+  let a ← elab? s!"struct {tag} \{ int (*p)[]; } x; int main(void) \{ return 0; }"
+  let b ← elab? s!"struct {tag} \{ int (*p)[4]; } y;"
+  (Link.link #[a, b]).toOption
+
+/-- `linkedPair` with typedefs only, so that no object or function of
+either unit uses the entries. -/
+def linkedTypedefs (tag : String) : Option Ast.Program := do
+  let a ← elab? s!"typedef struct {tag} \{ int (*p)[]; } T; int main(void) \{ return 0; }"
+  let b ← elab? s!"typedef struct {tag} \{ int (*p)[4]; } U;"
+  (Link.link #[a, b]).toOption
+
+/-- The table's `linkedCompatible` lists, and the rejections of `Slice.check`. -/
+def compatOf (p : Ast.Program) : Array (Array Nat) × List (String × String × Option SrcPos) :=
+  (p.composites.map (·.linkedCompatible), (Slice.check p).toList.map rejOf)
+
+/-- **No linked compatible entry** (`Slice.checkIncomplete`): an entry that
+lists compatible definitions of other units is refused, every entry of
+the table whether or not the unit uses it, as no single translation unit
+has one; tagged or not. With the lists cleared, the same table is
+admitted, so the refusal is theirs. -/
+theorem linked_compatible_refused : True := by
+  run_tac expectEq ((linkedPair "S").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry 'S' that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
+  run_tac expectEq ((linkedPair "").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
+  run_tac expectEq ((linkedPair "S").map fun p => (Slice.check { p with composites := p.composites.map fun d => { d with linkedCompatible := #[] } }).toList.map rejOf) (some [])
+  run_tac expectEq ((linkedPair "").map fun p => (Slice.check { p with composites := p.composites.map fun d => { d with linkedCompatible := #[] } }).toList.map rejOf) (some [])
+  -- Through the frozen intake too: DriverTests `linked_compatible_frozen`.
+  -- Entries no object or function uses: typedefs only.
+  run_tac expectEq ((linkedTypedefs "S").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry 'S' that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
+  run_tac expectEq ((linkedTypedefs "").map compatOf) (some (#[#[], #[2], #[1]], [("slice.type", "the structure or union table has an entry that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets", none)]))
   trivial
 
 theorem incomplete_with_members : True := by

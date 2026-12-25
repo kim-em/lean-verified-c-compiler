@@ -6,7 +6,7 @@ import Driver.Frontend
 import Driver.Flags
 import Driver.Build
 import Driver.CUnit
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 
 /-!
 # `opt-timer`: the pipeline's stages, timed one by one

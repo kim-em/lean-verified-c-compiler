@@ -86,7 +86,7 @@ theorem memGrow_step (hV : ObjsVolOK ps)
   | nullEnd => cases hm'; exact kp rfl (TyKeep.freeAll _ _)
   | block hal =>
     cases hm'; obtain ⟨h₁, h₂, -⟩ := allocLocals_grow hal (hV.locals hinv.acts.1) (hw _ rfl); exact ⟨_, rfl, h₁, h₂⟩
-  | initZero _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
+  | initZero _ _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
   | initString _ _ _ _ _ _ _ hb => cases hm'; exact kp rfl (TyKeep.setBytes hb _ _)
   | initZeroBF _ _ hw' => cases hm'; exact kp rfl (TyKeep.bfWrite hw')
   | initBFV _ _ hw' => cases hm'; exact kp rfl (TyKeep.bfWrite hw')
