@@ -11,12 +11,15 @@ import VerifiedCC.Proof.Opt.PromoteRw
 docs/design/OPT.md, section 3.3 (M3). Slot promotion's output is the raw
 rewrite (`rwFunc`) of the functions the pass chose, put back in SSA form
 (`Ssa.func`). The simulation goes through the intermediate program
-(`RawRel`: the input with the chosen functions' raw rewrites), related
-to the final output by SSA construction (`Opt.correct_sel`). This file
-relates the raw program's states to the input's (`Match`) and proves
-that the raw execution's actual temporaries form a tracking
-(`trk_target`), so `inv_step` carries the invariant along them
-(`inv_target`):
+(`RawRel`: the same linked symbols and declaration lists, and every
+function lookup giving the source function's raw rewrite where the
+pass chose it), related to the final output by SSA construction
+(`Opt.correct_sel`). This file relates the raw program's states to the
+input's (`Match`) and proves that a source step and its raw steps from
+matched states, to states of the same shape, move the raw activations'
+actual temporaries as a tracking does (`trk_target`), so `inv_step`
+carries the invariant along them (`inv_target`). That these raw steps
+exist along the whole execution is the simulation's:
 
 * `Match`: the same shape and memory, each raw activation the source
   one with its function rewritten where the pass chose it (`rawFn`), its
@@ -26,7 +29,8 @@ that the raw execution's actual temporaries form a tracking
   temporaries (`recsOf`);
 * `RawSteps`: the raw steps that a source step corresponds to, one for
   every instruction of the source instruction's rewrite (`rawN`: two
-  for a certified write and its added `set`, one otherwise);
+  for a certified write and its added `set`, one otherwise), except
+  that a write that fails ends the execution at its first raw step;
 * `trk_target` (realisability): a source step and its raw steps, to a
   raw state of the same shape as the source's (`ShapeM`), move the
   records as `TrkStep` says. The case analysis is over both steps; a
@@ -52,9 +56,12 @@ open VerifiedCC.Proof.Opt.Priv (selection_cands SymBelow)
 (`rw`) or not. -/
 def rawFn (rw : Bool) (f : Func) : Func := if rw then rwFunc f else f
 
-/-- **The raw program**: the same symbols and declarations, and each
-function found in unit `u` the raw rewrite of `f` where the pass chose
-it (`En u f`), `f` itself elsewhere. -/
+/-- **The raw program**: the same linked symbols (`syms`) and
+declaration lists, and every function lookup in unit `u` giving the raw
+rewrite of the source's `f` where the pass chose it (`En u f`), `f`
+itself elsewhere. It constrains nothing else (units' globals, for
+instance); the pass's output meets it by changing only the chosen
+functions. -/
 structure RawRel (En : Nat → Func → Bool) (gs gsR : List Cfg.Unit) : Prop where
   syms : syms gsR = syms gs
   decls : gsR.map (·.decls) = gs.map (·.decls)
@@ -143,17 +150,21 @@ def FrameK : Cfg.Frame → Cfg.Frame → Prop
   | .pending f args hist rt .., .pending f' args' hist' rt' .. => f' = f ∧ args' = args ∧ hist' = hist ∧ rt' = rt
   | _, _ => False
 
-/-- **The same shape**: both running, both waiting (with frames of the
-same kinds, and the same memory), or the same final state. -/
+/-- **The same shape**: both running or both waiting, in either case
+with the same memory and frame lists of the same kinds pairwise
+(`FrameK`: a pending frame's callee, arguments, history and result
+type equal), or the same final state. -/
 def ShapeM : Cfg.State → Cfg.State → Prop
   | .run _ _ _ stk m, .run _ _ _ stkR mR => mR = m ∧ F2 FrameK stk stkR
   | .wait stk m, .wait stkR mR => mR = m ∧ F2 FrameK stk stkR
   | .wrong, .wrong | .envWrong, .envWrong | .halted, .halted | .trapped, .trapped | .refused, .refused => True
   | _, _ => False
 
-/-- The records read off the activations, each from the points `pts`:
-the source activation's flag (`En` of its unit and function) and the
-raw activation's temporaries. -/
+/-- The records read off the activations, one for each of the points
+`pts`: the source activation's flag (`En` of its unit and function) and
+the raw activation's temporaries, defaulting to `false` and
+`Temps.init` where the lists run out (in a `Match`, `codes` gives an
+activation of each for every record). -/
 def recsL (En : Nat → Func → Bool) : List Ssa.Pt → List Code → List Code → List Trk
   | p :: ps, xs, xsR =>
     ⟨p, (xs.head?.map fun x => En x.act.unit x.act.fn).getD false, (xsR.head?.map (·.act.temps)).getD Temps.init⟩ ::
@@ -181,18 +192,37 @@ structure Match (En : Nat → Func → Bool) (s : Cfg.State) (ts : List Trk) (sR
 
 /-! ### The raw steps of a source step -/
 
-/-- How many raw steps a source step from `s` with records `ts` takes:
-one for each instruction of the running instruction's raw code, one
-for every other step. -/
+/-- A final state: no step leaves it. -/
+def Fin : Cfg.State → Prop
+  | .wrong | .envWrong | .halted | .trapped | .refused => True
+  | _ => False
+
+/-- How many raw instructions a source step from `s` with records `ts`
+runs: those of the running instruction's raw code (one, or two for a
+certified write and its added `set`), one for every other step. A
+failing write takes only the first (`RawSteps`). -/
 def rawN : Cfg.State → List Trk → Nat
   | .run (ins :: _) _ a _ _, t :: _ => (rawIns t.rw a.fn t.pt.1 t.pt.2 ins).length
   | _, _ => 1
 
-/-- `n` raw steps from `sR` to `sR'`, the first with label `l`, any
-others silent. -/
+/-- The raw steps from `sR` to `sR'` of a source step with `n` raw
+instructions, the first step with label `l`. For `n = 1`, one step. For
+`n = 2` (a certified write and its added `set`), a first step and then
+either a silent second one, or the first step's final state itself (a
+write that fails, such as one whose operand is undefined, ends the
+execution before the added `set`). No other count arises (`rawN` is 1
+or 2), and none is accepted. -/
 def RawSteps (gsR : List Cfg.Unit) (E : EnvSpec) (log : List Event) : Nat → Cfg.State → Option Event → Cfg.State → Prop
-  | 2, sR, l, sR' => ∃ sM, Cfg.Step instrSem gsR E log sR l sM ∧ Cfg.Step instrSem gsR E (log ++ l.toList) sM none sR'
-  | _, sR, l, sR' => Cfg.Step instrSem gsR E log sR l sR'
+  | 1, sR, l, sR' => Cfg.Step instrSem gsR E log sR l sR'
+  | 2, sR, l, sR' => ∃ sM, Cfg.Step instrSem gsR E log sR l sM ∧
+      (Cfg.Step instrSem gsR E (log ++ l.toList) sM none sR' ∨ (Fin sM ∧ sR' = sM))
+  | _, _, _, _ => False
+
+/-- Regression: a write that fails at its first raw step has its raw
+steps, to the final state of that step. -/
+theorem rawSteps_two_fin {gsR : List Cfg.Unit} {E : EnvSpec} {log : List Event} {sR sM : Cfg.State}
+    {l : Option Event} (h : Cfg.Step instrSem gsR E log sR l sM) (hF : Fin sM) : RawSteps gsR E log 2 sR l sM :=
+  ⟨sM, h, .inr ⟨hF, rfl⟩⟩
 
 /-! ### Steps within a block -/
 
@@ -202,11 +232,6 @@ def RawSteps (gsR : List Cfg.Unit) (E : EnvSpec) (log : List Event) : Nat → Cf
 @[simp] theorem codesOf_wait (stk : List Cfg.Frame) (m : Mem) :
     codesOf (.wait stk m) = stk.map codesOf.frameCode := rfl
 
-/-- A final state: no step leaves it. -/
-def Fin : Cfg.State → Prop
-  | .wrong | .envWrong | .halted | .trapped | .refused => True
-  | _ => False
-
 theorem Fin.noStep {R : InstrSem} {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cfg.State}
     {l : Option Event} (h : Fin s) : ¬ Cfg.Step R gs E log s l s' := by
   intro hs; cases hs <;> simp [Fin] at h
@@ -215,8 +240,9 @@ theorem Fin.codes {s : Cfg.State} (h : Fin s) : codesOf s = [] := by
   cases s <;> simp_all [Fin, codesOf]
 
 /-- **A step of an instruction other than a call** stays in its block,
-changing only the instruction's destination and, for a `set`, giving it
-the expression's value; or it ends the execution. -/
+changing no temporary but the instruction's destination and, for a
+`set`, giving it the expression's value (slots, liveness and memory may
+change, as at an `alloc`); or it ends the execution. -/
 theorem step_noCall {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {j : Inst} {b : List Inst} {tm : Term}
     {a : Cfg.Act} {stk : List Cfg.Frame} {m : Mem} {l : Option Event} {s' : Cfg.State}
     (hj : ∀ dst f sig args, j ≠ .op (.call dst f sig args)) (h : Cfg.Step instrSem gs E log (.run (j :: b) tm a stk m) l s') :
@@ -432,7 +458,8 @@ theorem trkTemps_fin {s s' : Cfg.State} {ts : List Trk} (h : Fin s') {sR' : Cfg.
 /-- **The raw steps of a block's instructions**: one or two that are
 not calls, the first an `op` when there are two, from a running state
 to a running one, change the temporaries as `IRun` says and keep the
-frames. -/
+frames' activations and code (a volatile access may record an event in
+a pending frame). -/
 theorem raw_steps {gsR : List Cfg.Unit} {E : EnvSpec} {log : List Event} {js rest : List Inst} {tm : Term}
     {aR : Cfg.Act} {stkR : List Cfg.Frame} {mR : Mem} {l : Option Event} {sR' : Cfg.State}
     (hjs : (∃ j, js = [j]) ∨ ∃ o j, js = [.op o, j]) (hnc : ∀ j ∈ js, ∀ dst f sig args, j ≠ .op (.call dst f sig args))
@@ -444,7 +471,9 @@ theorem raw_steps {gsR : List Cfg.Unit} {E : EnvSpec} {log : List Event} {js res
     rcases step_noCall (hnc j (by simp)) h with ⟨aR', stkR', mR', rfl, hu, hfn, hfr, hstk, hset, -⟩ | hF
     · exact ⟨aR', stkR', mR', rfl, hu, hfn, hstk, aR'.temps, ⟨hfr, hset⟩, rfl⟩
     · exact absurd hF hf
-  · obtain ⟨sM, h₁, h₂⟩ := h
+  · obtain ⟨sM, h₁, h₂ | ⟨hFM, rfl⟩⟩ := h
+    rotate_left
+    · exact absurd hFM hf
     rcases step_noCall (hnc _ (by simp)) h₁ with ⟨aM, stkM, mM, rfl, huM, hfM, hfrM, hstkM, hsetM, hsv⟩ | hF
     · rcases step_noCall (hnc j (by simp)) h₂ with ⟨aR', stkR', mR', rfl, hu, hfn, hfr, hstk, hset, -⟩ | hF
       · obtain ⟨hsl, hva⟩ := hsv o rfl
@@ -735,8 +764,9 @@ theorem env_codes {E : EnvSpec} {log : List Event} {stkR stkR' : List Cfg.Frame}
 
 /-- **The environment moves the records as `TrkTemps` says**: an
 external call's return keeps its caller's candidate temporaries, a
-callback pushes the callee's record, the environment's other steps keep
-them. -/
+callback pushes the callee's record, the environment's steps that stay
+waiting keep them, and a step to a final state (`exit`, `abort`, an
+undefined callback or environment) leaves none. -/
 theorem trk_wait {E : EnvSpec} {log logR : List Event} {stk : List Cfg.Frame} {m : Mem} {ts : List Trk}
     {l lR : Option Event} {sR s' sR' : Cfg.State}
     (hF : FlowSound En (.wait stk m) ts) (hM : Match En (.wait stk m) ts sR)
