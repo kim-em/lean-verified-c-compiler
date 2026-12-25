@@ -1129,8 +1129,8 @@ theorem scoped_rewriteProg (N : List String) (P : Program) :
 
 /-- **The intake of the rewritten unit** (A2): the rewritten unit passes
 the intake at the flag whenever the unit does, for any names. -/
-theorem sourceCheckAt_rewriteProg (N : List String) {fl vo : Bool} {P : Program} (h : sourceCheckAt fl P vo = .ok ()) :
-    sourceCheckAt fl (rewriteProg N P) vo = .ok () := by
+theorem sourceCheckAt_rewriteProg (N : List String) {fl vo : Bool} {P : Program} (h : sourceCheckAt ⟨fl, vo, false, false⟩ P = .ok ()) :
+    sourceCheckAt ⟨fl, vo, false, false⟩ (rewriteProg N P) = .ok () := by
   unfold sourceCheckAt sourceRejectionsAt at h ⊢
   simp only at h ⊢
   by_cases he : (Frontend.Slice.checkAt fl P ++ Frontend.Bounds.check P ++ Frontend.Names.check P).isEmpty = true

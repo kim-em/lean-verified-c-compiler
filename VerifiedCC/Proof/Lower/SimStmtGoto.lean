@@ -157,11 +157,11 @@ theorem keptR {X : SCtx} {fs : List C.PathFrame} {fs' : List Lc.PathFrame} {Y : 
 
 /-- **`goto`**: the lowered `goto` leaves the blocks C's leaves, or enters
 the scopes of the blocks C's enters, or both are undefined. -/
-theorem goto_run {vo : Bool} (hS : SettingAt fl vo ps us) {EM : EMatch} {log i S K a' stk' m' lb k a stk m l t' P X lN path L B}
+theorem goto_run {vo : Bool} (hS : SettingAt ⟨fl, vo, false, false⟩ ps us) {EM : EMatch} {log i S K a' stk' m' lb k a stk m l t' P X lN path L B}
     (hA : ActRAt fl ps us P a a') (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
     (hV : X.vars = funcVars a.body) (hl : X.lab lb = some lN) (hk : LowKAt fl X k L B)
     (hc : cfg S K = (.goto lN path :: L, B)) (hm : MemEq m m') (hstk : StkRAt EM ps us fl stk stk')
-    (hd : DstChain a'.fn.sig.ret stk') (hinv : InvAt fl vo ps (.stmt (.goto lb) k a stk m)) (hn : ¬ Stutter S K)
+    (hd : DstChain a'.fn.sig.ret stk') (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.stmt (.goto lb) k a stk m)) (hn : ¬ Stutter S K)
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl EM ps us E i (.stmt (.goto lb) k a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn hc

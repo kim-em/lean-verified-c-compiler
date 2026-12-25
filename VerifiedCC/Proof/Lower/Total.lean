@@ -803,7 +803,7 @@ theorem total {p : Program} {fl vo : Bool} (h1 : Slice.InSliceAt fl p) (h2 : Fro
     simp only [Slice.InSliceAt, Frontend.Bounds, Frontend.Names, Array.isEmpty_iff_size_eq_zero] at h1 h2 hn
     simp only [sourceRejectionsAt, Array.isEmpty_iff_size_eq_zero, Array.size_append, h1, h2, hn]
   unfold lowerAt lowerKAt
-  rw [sourceCheckAt_of he h3 h4]
+  rw [sourceCheckAt_of (F := ⟨fl, vo, false, false⟩) he h3 h4]
   refine unit_ok h3 (fun g hg hk => bounds_volScope h2 hg hk) herase fun g hg _ => ?_
   -- The slice refuses a `const` common definition (`slice_noConstCommon`),
   -- so `constCommonCheck` passes.

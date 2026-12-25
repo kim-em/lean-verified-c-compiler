@@ -76,7 +76,7 @@ successor with a memory: the allocations are of those objects or of
 no declared type, and the other operations keep each block's declared
 type, size and kind. -/
 theorem memGrow_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, false⟩ ps s) :
     ∀ m', memOf s' = some m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' := by
   have hw : ∀ m, memOf s = some m → C.MInv m := fun _ hm => minv_of_sinv hinv.sinv hm
   have kp : ∀ {m m'}, memOf s = some m → TyKeep m m' → ∃ m, memOf s = some m ∧ TyGrow m m' ∧ NVBack m m' :=
@@ -195,21 +195,21 @@ theorem memGrow_step (hV : ObjsVolOK ps)
 
 /-- **D1 along every C step.** -/
 theorem volDeclOK_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, false⟩ ps s)
     (hd : ∀ m, memOf s = some m → VolDeclOK m) : ∀ m, memOf s' = some m → VolDeclOK m := fun _ hm' => by
   obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
   exact (hd m hm).back hk
 
 /-- **The symbols' blocks' types along every C step.** -/
 theorem globalTys_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, false⟩ ps s)
     (hg : ∀ m, memOf s = some m → GlobalTys (srcL ps) m) : ∀ m, memOf s' = some m → GlobalTys (srcL ps) m := fun _ hm' => by
   obtain ⟨m, hm, hk, -⟩ := memGrow_step hV h hinv _ hm'
   exact (hg m hm).grow hk
 
 /-- **`VolSyms` along every C step** (c-2a-ii settled item 30). -/
 theorem volSyms_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s)
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, false⟩ ps s)
     (hg : ∀ m, memOf s = some m → VolSyms (srcL ps) m) : ∀ m, memOf s' = some m → VolSyms (srcL ps) m := fun _ hm' => by
   obtain ⟨m, hm, -, hk⟩ := memGrow_step hV h hinv _ hm'
   exact (hg m hm).back hk
@@ -224,7 +224,7 @@ in starts, `InArgs.mem` supplies a destination block the memory has,
 with no volatile hit on the result's bytes at the potential positions of
 its result pointer (`resDestOK_startIn`). -/
 theorem resDests_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, false⟩ ps s) :
     ∀ m', memOf s' = some m' → ResDests (srcL ps) m' s' := by
   intro m' hm'
   obtain ⟨m, hm, hg, hk⟩ := memGrow_step hV h hinv _ hm'
@@ -352,7 +352,7 @@ step**: the memory keeps each block's declared type, size and kind
 of the declared type of the object it binds (`allocLocals_tys`,
 `bindParams_tys`, `enter_tys`). -/
 theorem localTys_step (hV : ObjsVolOK ps)
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, false⟩ ps s) :
     StateLocalTys (srcL ps) s' := by
   set_option linter.unusedSimpArgs false in
   refine stateLocalTys_iff.2 fun m' hm' => ?_
@@ -478,7 +478,7 @@ volatile part, so of case (b) of `AutoVolOK` (`AutoVolTy`, never
 (`InvAt.localTys`), none of whose bits is `const`. -/
 theorem InvAt.initWritable {vo fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps)
     {e : C.RExpr} {b : C.BlockId} {off : Nat} {ty : QualType} {k : C.Cont} {a : C.Act} {stk : List C.Frame} {m : C.Mem}
-    (h : InvAt fl vo ps (.expr e (.init b off ty) k a stk m)) (hvol : ty.quals.volatile = true) :
+    (h : InvAt ⟨fl, vo, false, false⟩ ps (.expr e (.init b off ty) k a stk m)) (hvol : ty.quals.volatile = true) :
     ∀ blk, m.blocks b = some blk → ∀ n, blk.WritableBytes off n := by
   obtain ⟨_, hact, P, _, hP, _, _, _, hgc, _⟩ := h.sinv
   obtain ⟨-, -, x, lv, path, -, hxb, hlv, hsub⟩ := hgc.resolve_right (fun h => nomatch h.1)

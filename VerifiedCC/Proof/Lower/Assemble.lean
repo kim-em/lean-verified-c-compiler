@@ -54,10 +54,10 @@ theorem Reach.prepend {fl : Bool} {i : Nat} {s s₁ : C.State × List C.Event} {
 
 /-- **From what a target step reaches to the simulation's step.** -/
 theorem RelAt.reach {fl : Bool} {vo : Bool} (hO : ObjsPos ps) (hNV : ObjsVolOK ps) (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)) {i : Nat} {t : Lc.State} {log : List C.Event}
-    {s : C.State × List C.Event} {l : Option C.Event} {t' : Lc.State} (h : RelAt EM ps us fl vo E i (t, log) s)
+    {s : C.State × List C.Event} {l : Option C.Event} {t' : Lc.State} (h : RelAt EM ps us ⟨fl, vo, false, false⟩ E i (t, log) s)
     (hres' : LcRes t → LcRes t')
-    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt fl vo ps s₁ → LcRes t → ReachAt fl EM ps us E i (s₁, log) l t') :
-    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us fl vo E i' (t', log ++ l.toList) s' ∧
+    (hm : ∀ s₁, MSAt EM ps us fl i t s₁ → InvAt ⟨fl, vo, false, false⟩ ps s₁ → LcRes t → ReachAt fl EM ps us E i (s₁, log) l t') :
+    SilentBad (C.openLTS (srcL ps) E) s ∨ ∃ i' s', RelAt EM ps us ⟨fl, vo, false, false⟩ E i' (t', log ++ l.toList) s' ∧
       (Plus (C.openLTS (srcL ps) E) s l.toList s' ∨ (Star (C.openLTS (srcL ps) E) s l.toList s' ∧ i' < i)) := by
   obtain ⟨sC, slog⟩ := s
   obtain ⟨hlog, hb | ⟨s₁, hs, hms, hinv, hlr⟩⟩ := h
@@ -83,7 +83,7 @@ theorem RelAt.reach {fl : Bool} {vo : Bool} (hO : ObjsPos ps) (hNV : ObjsVolOK p
 
 /-- The step lemmas of one C step reach. -/
 theorem Matched.reach {fl : Bool} {vo : Bool} {i : Nat} {log : List C.Event} {s₁ : C.State} {l : Option C.Event} {t' : Lc.State}
-    (h : MatchedAt EM ps us fl vo E log s₁ l t') : ReachAt fl EM ps us E i (s₁, log) l t' := by
+    (h : MatchedAt EM ps us ⟨fl, vo, false, false⟩ E log s₁ l t') : ReachAt fl EM ps us E i (s₁, log) l t' := by
   obtain ⟨s', hst, hr⟩ := h
   have hp : Plus (C.openLTS (srcL ps) E) (s₁, log) l.toList (s', log ++ l.toList) := by
     simpa using Plus.step (L := C.openLTS (srcL ps) E) (s' := (s', log ++ l.toList)) (l := l) ⟨hst, rfl⟩ (.refl _)
