@@ -218,4 +218,65 @@ theorem TblAt.of_blocks {m m' : Mem} {btbl bsq : BlockId} (h : TblAt m btbl bsq)
   obtain ⟨blk, hb, h1, h2, h3, h4⟩ := h
   exact ⟨blk, e.trans hb, h1, h2, h3, (ptrCellAt_of_blocks e _ _).trans h4⟩
 
+/-! ### Function pointers, locals, frames -/
+
+theorem pv_tblF {L : Linked} {A : Act} {M : Mem} {btbl bsq : BlockId} (hT : L.target = Target.x86_64_linux)
+    (hu : L.units[A.unit]? = some program) (hc : L.comps A.unit = program.composites)
+    (hr : L.resolve A.unit "tbl" = some btbl) (h : TblAt M btbl bsq) (l : List SrcPos) :
+    ptrVal ⟨L, A⟩ M (tblF l) = some (.blk bsq 0 .whole) := by
+  obtain ⟨blk, hb, hal, hob, hsz, hp⟩ := h
+  have hmb : memberOf (L.comps A.unit) 1 0 = some (program.composites[1]!.members[0]!) := by
+    rw [hc]; rfl
+  have hcs : compSize (L.comps A.unit) 1 = some 8 := by rw [hc]; rfl
+  have hm := memberPtr_blk (X := ⟨L, A⟩) (m := M) (off := 0) hmb hcs
+    (by rw [show program.composites[1]!.members[0]!.offset = 0 from rfl]; omega) hb hal hob (by simpa using hsz)
+  have hacc : accessOf L.target (L.enums A.unit) tPF = some (.fnPtr, 8) := by rw [hT]; rfl
+  have hv : volFree ⟨L, A⟩ (.mk (.member (.mk (.var (.global "tbl" none)) tOps .lvalue l[0]!) 1 0) tPF .lvalue l[1]!) =
+      true := by
+    simp only [volFree, namedObj, hu, hc]; rfl
+  have hoff : program.composites[1]!.members[0]!.offset = 0 := rfl
+  have hpt : ptrTy tPF = true := rfl
+  simp only [ptrVal, hpt, hv, Bool.and_self, ↓reduceIte, locVal, refBlock, hr, Option.map_some, hm, hacc, hoff]
+  simpa using hp
+
+/-- The locals and parameters of the four functions: `int` objects. -/
+theorem lv_int {A : Act} {s x : String} (hA : A.body = bodyOf s)
+    (h : (s = "both" ∧ (x = "a" ∨ x = "s" ∨ x = "t")) ∨ (s = "sum" ∧ (x = "n" ∨ x = "r"))) :
+    ∃ lv, A.localVar x = some lv ∧ IntVar Target.x86_64_linux lv 4 true := by
+  unfold Act.localVar; rw [hA]
+  rcases h with ⟨rfl, rfl | rfl | rfl⟩ | ⟨rfl, rfl | rfl⟩ <;>
+    exact ⟨_, rfl, IntVar.x86 rfl rfl (by simp [x86Ints])⟩
+
+theorem declVol_of_int {L : Linked} {A : Act} {x : String} {lv : LocalVar} {T : Target} (hlv : A.localVar x = some lv)
+    (hi : IntVar T lv 4 true) : VerifiedCC.Logic.declVol ⟨L, A⟩ (.local x) = false := by
+  simp [VerifiedCC.Logic.declVol, hlv, hi.not_vol]
+
+
+theorem cellAt_of_blocks {m m' : Mem} {b : BlockId} {n al : Nat} (h : CellAt m b n al) (e : m'.blocks b = m.blocks b) :
+    CellAt m' b n al := by
+  obtain ⟨blk, hb, hok⟩ := h; exact ⟨blk, e.trans hb, hok⟩
+
+theorem fnBlock_of_blocks {m m' : Mem} {b : BlockId} {u : Nat} {s : String} (h : FnBlock m b u s)
+    (e : m'.blocks b = m.blocks b) : FnBlock m' b u s := by
+  obtain ⟨blk, hb, h⟩ := h; exact ⟨blk, e.trans hb, h⟩
+
+/-- A block pushed and kept since is private. -/
+theorem unshared_of_pushed {m E M : Mem} {k : Nat} (hp : Pushed m E k) {b : BlockId} (h1 : m.next ≤ b)
+    (h2 : b < m.next + k) (e : M.blocks b = E.blocks b) : ∀ blk, M.blocks b = some blk → blk.shared = false := by
+  intro blk hb
+  obtain ⟨blk', h', hsh, -⟩ := hp.new b h1 h2
+  rw [e, h'] at hb; cases hb; exact hsh
+
+
+/-! ### Comparisons and constants -/
+
+theorem pv_cI {X : Ctx} {M : Mem} (k : Int) (l : SrcPos) : pureVal X M (cI k l) = some k := by
+  simp [pureVal]
+
+theorem pv_cmpI {X : Ctx} {M : Mem} {o : CmpOp} {e₁ e₂ : Ast.Expr} {x y : Int} (h₁ : pureVal X M e₁ = some x)
+    (h₂ : pureVal X M e₂ = some y) (ht₁ : e₁.ty = tI) (ht₂ : e₂.ty = tI) (l : SrcPos) :
+    pureVal X M (.mk (.cmp o (.signed 32) e₁ e₂ false) tI .rvalue l) = some (if cmpNum o x y then 1 else 0) := by
+  simp only [pureVal, ht₁, ht₂, h₁, h₂]
+  simp (config := { decide := true }) only [intTy, cmpIsInt, QualType.ty, QualType.quals, ↓reduceIte, Bool.and_self]
+
 end VerifiedCC.Logic.VCG.Examples.CallEx
