@@ -22,15 +22,16 @@ state, and continuations given `I` at theirs.
   premise; `CallStmt.lean`'s `reach_initEnter` is the same step with a
   plain `Reach` continuation); `reach_initValPtr` and `reach_initValIntI`
   store an already evaluated value into a nonvolatile slot whose access is
-  `.ptr` or `.int`, the block not protected; `reach_initPtr` composes them
-  for a pure pointer initialiser (not a function pointer, `.fnPtr`, nor a
-  volatile slot).
+  `.ptr` or `.int` (the integer store alternative), the block not
+  protected; `reach_initPtr` enters the declaration, evaluates its pure
+  pointer initialiser and stores it by `reach_initValPtr` (not a function
+  pointer, `.fnPtr`, nor a volatile slot).
 * `reach_ptrIncDec`, `reach_ptrIncDecStmt`: `p++`, `p--`, `++p`, `--p` on
   a nonvolatile pointer variable (`PInc`; not a member such as `s.p`)
   whose cell is not protected.
-No rule here gives a block an address (no memory but `m` and `storePtrMem`);
-any future rule that reveals an address must handle zero-size and
-dead-block reveals.
+No rule here gives a block an address (no memory but `m`, `storePtrMem`
+and `storeMem`); any future rule that reveals an address must handle
+zero-size and dead-block reveals.
 -/
 
 namespace VerifiedCC.Logic.VCG

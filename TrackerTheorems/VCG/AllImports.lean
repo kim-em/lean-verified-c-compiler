@@ -45,9 +45,9 @@ import TrackerTheorems.VCG.Tactic
 /-!
 # Every VCG module, imported together
 
-A regression check: Lean rejects two imported declarations with the same
-name, so this module fails to build when two VCG modules (`Reach*.lean`,
-`Call*.lean`, the frame rules, the examples) declare the same name, even
+A regression check: Lean rejects conflicting imported declarations with
+the same name, so this module fails to build when two VCG modules (`Reach*.lean`,
+`Call*.lean`, the frame rules, the examples) declare the same name with different statements, even
 when each builds alone (`reach_initEnter`, `CallStmt.lean` and
 `ReachPtrStmt.lean`). A new module under `TrackerTheorems/VCG` is added
 here.
