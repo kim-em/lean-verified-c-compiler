@@ -79,27 +79,44 @@ flat byte as its `fill`.
   value's low `width` bits (the value extended to 64 bits by its
   signedness) at the field's position, then stores the bytes one at a
   time. An initialisation (`init`) has the same code. Reading only the
-  bytes it keeps bits of (`C.bfKept`) would read fewer: an optimisation,
+  bytes whose bits it partly overwrites (`C.bfKept`) would save one read
+  for each byte the field fills completely: an optimisation,
   docs/OPTIMISATIONS.md, B9b (ruling on BF-2). The extra reads touch no
   byte outside the field's memory location (C17 3.14), whose bytes the
-  C store touches. On volatile memory each would be an observable
-  access, so this rests on volatile bit-field objects staying refused:
-  the rules' `NoVolHit` over the bytes, the flat machine's reserved
-  bytes (which hold its volatile ones; `Select.BitFieldTests.sel_bf_reserved`),
-  and BF-5's refusal of volatile bit-field members (section 4).
-- **Read-modify-write order.** Every read of a store's code precedes
-  every write, and no other instruction runs between them: the
-  sequence is one IR instruction's, and `Mx` is sequential. So its
-  outcome is the one-step flat store's, the bits of a neighbouring
-  field that shares a byte included (`bfstore_flat`). Concurrency is
-  BF-5's and milestone 10's: a neighbouring field is in the same memory
-  location (C17 3.14), so another thread's access to it while the store
-  runs is a data race.
-- **The range guard** (`Rules.BfSel`, `Select.scaleOkB`): selection
-  lowers a field of positive width whose bytes number at most 8, so that
-  the field and its shift fit one 64-bit register; it refuses the
-  others. This is a guard, not a completeness limit: every bit-field
-  the intake can admit has such a layout (BF-3's `Typed.bfMemberOk`).
+  C store touches. An access to a volatile object is observable (C17
+  5.1.2.3p6; what constitutes one is implementation-defined, 6.7.3p7),
+  so an extra read of a volatile byte would add one. This rests on
+  volatile bit-field objects staying refused: the rules' `NoVolHit` over
+  the bytes; the flat step and the selected code's ordinary byte
+  accesses go wrong on a reserved byte (the ordinary caller's reserved
+  bytes include the flat machine's volatile ones; ordinary reserved-byte
+  rejection is `Select.BitFieldTests.sel_bf_reserved`); and BF-5's
+  refusal of volatile bit-field members (section 4).
+- **Read-modify-write order.** Every read of a field byte in a store's
+  code precedes every write of one (the mask, the extension and the
+  shifts run between them), and no unrelated IR instruction or foreign
+  step runs between them in the sequential model: the sequence is one
+  IR instruction's, and `Mx` is sequential. So, from a successful flat
+  step, its outcome is the one-step flat store's, the bits of a
+  neighbouring field that shares a byte included (`bfstore_flat`).
+  Concurrency is BF-5's and milestone 10's: adjacent nonzero-width
+  bit-fields of a structure are one memory location (C17 3.14), so
+  another thread's access to a neighbour in the same run, with neither
+  access happening before the other, is a data race (C17 5.1.2.4p4,
+  p25); union members that overlap are the concurrency design's own
+  rule.
+- **The range guard** (`Rules.BfSel`, checked by `Select.scaleOkB` in
+  `ShapeExtra.check`, which refuses the unit before selection runs):
+  the selected code is correct for a field of positive width whose bytes
+  number at most 8, so that the field and its shift fit one 64-bit
+  register; that is a premise of `bfload_flat` and `bfstore_flat`, and
+  `selInstr` called directly on another layout still gives code. This
+  is a guard, not a completeness limit: BF-2 adds no restriction beyond
+  BF-3's accesses (`Typed.bfMemberOk` admits accesses only to such
+  layouts). The layout profile can still describe a field covering 9
+  bytes (a packed 64-bit member at bit 1 of an unpacked structure,
+  docs/PROFILE.md); the refusal of accesses to it is recorded when BF-5
+  documents admission.
 - One byte at a time: wider accesses are an optimisation,
   docs/OPTIMISATIONS.md, B9a.
 
@@ -112,7 +129,7 @@ may run in parallel.
 | PR | Scope | Trusted | State |
 |---|---|---|---|
 | BF-1 | section 2's forms, their `Lc` and `Cfg` semantics and every pass's structural cases; the flat semantics and the bridge's simulation (`instr_sim`); selection refuses both forms (`scaleOkB`, interim until BF-2); this note | no | #1654 |
-| BF-2 | selection's expansion of both forms into existing `Mx` byte loads, shifts, masks and stores, one byte at a time (a load reads the field's bytes exactly; a store reads every byte that holds the field, as the flat store does, not only the partial first and last bytes `C.bfKept` keeps bits of), with selection's proof; the range guard `Rules.BfSel` (section 2, *Selection*) | no | this PR |
+| BF-2 | selection's expansion of both forms into existing `Mx` byte loads, shifts, masks and stores, one byte at a time (a load reads the field's bytes exactly; a store reads every byte that holds the field, as the flat store does, not only the covering bytes whose bits it only partly overwrites, `C.bfKept`), with selection's proof; the range guard `Rules.BfSel` (section 2, *Selection*) | no | this PR |
 | BF-3 | `Typed`'s facts for bit-field designators in a load, `=`, an integer compound assignment and `++`/`--` (`bf := true`); `check` pins `bf := false` until BF-5 | yes (`Typed.lean`) | #1646 |
 | BF-4 | the lowering of `Red.bfLoad`, `bfAssign`, `bfAssignIndet`, `bfCompound` and `bfIncDec` to the forms, with its simulation and progress; still refused by the intake | no | planned |
 | BF-5 | admission (section 4) | yes | planned |

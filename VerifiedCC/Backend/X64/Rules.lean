@@ -727,8 +727,9 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 /-- The bit-field layouts selection lowers (BF-2, docs/design/BITFIELDS.md,
 section 3): a positive width, and at most 8 bytes holding the field, so
 that the field's bits and its shift fit one 64-bit register. A guard,
-not a completeness limit: every bit-field the intake can admit has one
-(`Typed.bfMemberOk`). -/
+not a completeness limit: it is the guard BF-3's planned access check
+(`Typed.bfMemberOk`) shares, which admits accesses only to such layouts
+(a structure may still declare a field covering 9 bytes). -/
 def BfSel (bf : LeanCFrontend.Ast.BitFieldLayout) : Prop := 0 < bf.width ∧ C.bfCoverLen bf ≤ 8
 
 instance (bf : LeanCFrontend.Ast.BitFieldLayout) : Decidable (BfSel bf) := inferInstanceAs (Decidable (_ ∧ _))

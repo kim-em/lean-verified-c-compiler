@@ -526,8 +526,9 @@ sizes). Milestone 9's dynamic pointer arithmetic (`ptrAddDyn`,
 `ptrDiffDyn`), whose stride is a run-time value, is refused here until
 milestone 9's PR 5 selects it (interim); so are the atomic operations,
 until docs/design/ATOMICS.md's PR A4 selects them (interim). A bit-field
-access's layout is one selection lowers (`Rules.BfSel`: a guard every
-layout the intake admits meets, docs/design/BITFIELDS.md, section 3). -/
+access's layout is one selection lowers (`Rules.BfSel`: a guard that
+BF-3's planned typing check for an accessed field implies,
+docs/design/BITFIELDS.md, section 2). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
   | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => false

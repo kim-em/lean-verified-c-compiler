@@ -26,10 +26,11 @@ of optional rules (each carries its proofs), with no proof per tile:
   semantics runs it by `FAct.instr` (never a volatile access, `FAct.vinstr`'s), its tile runs to the same memory with the
   registers holding the new temporaries (`InstrSound`, and
   `ScratchSsa`'s writes: only scratch registers and the destination);
-  the varargs builtins' code (`vaStart_flat`, `vaCopy_flat`,
-  `vaArg_flat`). `selInstr_flat`, every straight-line instruction's
-  code, is in `Proof/Select/BitField.lean`, with the bit-field
-  accesses'.
+  it requires `isVa = false` and `isBf = false`;
+* the varargs builtins' fixed-rule code (`vaStart_flat`, `vaCopy_flat`,
+  `vaArg_flat`). Their dispatcher, `selInstr_flat` (every straight-line
+  instruction's code), is in `Proof/Select/BitField.lean`, with the
+  bit-field accesses' lemmas.
 
 Owner: lane D.
 -/
