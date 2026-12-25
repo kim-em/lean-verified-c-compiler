@@ -361,6 +361,44 @@ theorem retAny_progress {vo : Bool} (hR : RetsOKAt fl ps) {i v k a stk m K a' st
   | none => exact ret_progress (i := i) hR hms hd
   | some p => exact (retMissing_progress (i := i) hms hinv hd).imp_right .inr
 
+theorem mCallee_plain {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {k n code c n'}
+    (h : MCalleeAt X G ρ m fl k n code c n') : Plain code := by
+  cases h with
+  | src h => exact calleeR_plain h
+  | val => exact Plain.nil
+  | indirect h => exact mr_plain h
+
+theorem mArgs_plain {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} :
+    ∀ {ks n code vs n'}, MArgsAt X G ρ m fl ks n code vs n' → Plain code
+  | _, _, _, _, _, .nil => Plain.nil
+  | _, _, _, _, _, .cons h hs _ => (mr_plain h).append (mArgs_plain hs)
+
+/-- The code of a call returned in memory is the operands' (`Plain`),
+then its `callMem`. -/
+theorem MemMRAt.allOK {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {e n code n'} {fn : Lc.Func}
+    {B : Lc.Cont} (h : MemMRAt X G ρ m fl e n code n') : AllOK fn code B := by
+  cases h with
+  | src hm =>
+    cases hm with
+    | mk _ _ hcal hargs => exact ((calleeR_plain hcal).append (lowArgs_plain hargs)).allOK.append (AllOK.cons trivial AllOK.nil)
+  | op hcal hargs => exact ((mCallee_plain hcal).append (mArgs_plain hargs)).allOK.append (AllOK.cons trivial AllOK.nil)
+  | done => exact AllOK.nil
+
+/-- **A state of a call returned in memory at statement position has a
+step** of the target (`MSAt.memExpr`): its code, then `endFull`. -/
+theorem memExpr_progress {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {e n code n' S K a' stk' m' L B}
+    (hm : MemMRAt X G ρ m fl e n code n') (hcode : cfg S K = (code ++ .endFull :: L, B)) :
+    ∃ l t, Lc.Step us E log (.stmt S K a' stk' m') l t := by
+  refine lc_stmt_step ?_
+  rw [hcode]
+  intro st rest h
+  cases code with
+  | nil => cases h; trivial
+  | cons s code =>
+    simp only [List.cons_append, List.cons.injEq] at h
+    obtain ⟨rfl, -⟩ := h
+    exact (hm.allOK (fn := a'.fn) (B := B)) _ (List.mem_cons_self ..)
+
 /-- The environment in control, with a frame on the stack, has a step. -/
 theorem wait_progress {stk' : List Lc.Frame} {m' : C.Mem} (hne : stk' ≠ []) :
     ∃ l t, Lc.Step us E log (.wait stk' m') l t := by
@@ -381,7 +419,7 @@ theorem ms_progress {vo : Bool} (hR : RetsOKAt fl ps)
     · exact .inr (.inr (.inr (lc_stmt_step h.codeOK)))
     · exact .inr (.inr (.inr (h _ _ _ _ _ rfl rfl)))
   | expr hA hX _ hc => exact .inr (.inr (.inr (lc_stmt_step (hcode hA hX hc))))
-  | memExpr _ _ _ _ hm hc => exact (hinv.not_memMR hm hc).elim
+  | memExpr _ _ _ _ hm _ _ hcode => exact .inr (.inr (.inr (memExpr_progress hm hcode)))
   | ret hA hk hrv hs hdc hm hrn =>
     exact (retAny_progress (i := i) hR (.ret hA hk hrv hs hdc hm hrn) hinv).imp_right (Or.imp_right .inr)
   | retMem hp hA hn hal hps hst hs _ hw =>
