@@ -2541,16 +2541,32 @@ own functions' addresses (G6) are ledger 229.
 
 ### G2: the link model and the check (no emission, no statement change)
 
-* **Slots.** `Linked` gains `got : List (Label × Nat)`: each name our
-  pieces reach through `@GOTPCREL`, and its slot's address. The check
-  fills it from the image. A slot is an 8-byte field in an allocated,
-  writable, non-executable section, wholly on the `PT_GNU_RELRO` pages.
+* **Slots.** The statements link through `Link.linkWith` over the
+  units' components and the foreign ones, so the slots come in as
+  input, on a foreign component: `Component.gotSlots : List (Label ×
+  Nat)` names, for the linker's `.got` piece (opaque, `.data`), each
+  name with a slot and the slot's offset in the piece. `linkWith` reads
+  them into `Linked.got : List (Label × Nat)` (name and slot address).
+  It refuses (a new `LinkError.gotSlot`) a slot outside its piece, two
+  slots that overlap, two slots for one name, a slot of a name our units
+  define, and a `.got` reference of ours to a name the link gives
+  neither a slot nor a definition. The check builds that component from
+  the image. A slot is an 8-byte field in an allocated, writable,
+  non-executable section, wholly on the `PT_GNU_RELRO` pages.
   It is written by exactly one dynamic relocation, an `R_X86_64_GLOB_DAT`
   with addend 0 against the name, whose version is the one the image's
   `.dynsym` gives it. It meets no other field, none of the loader's
-  metadata, and none of our pieces. A name with a slot has no definition
-  in the image: a name the image defines is relaxed instead, and an
-  image linked with `--no-relax`, a `RELATIVE` slot, is refused.
+  metadata, and none of our pieces. A name the image defines is relaxed
+  instead (below). An image linked with `--no-relax`, which has a
+  `RELATIVE` slot, is refused. So is a relaxed reference whose target
+  is a PLT entry (`pltSymbols`).
+* **Relaxation form.** Whether `ld` relaxed to the `lea` or to the
+  `mov $imm32` depends on the output's kind (an `ET_EXEC` takes the
+  second), which neither `Profile` nor the components record today. The
+  linker's component also carries it (`Component.fixedLoad : Bool`, true
+  in an `ET_EXEC`). That keeps Correctness.lean's text unchanged: the
+  statements already quantify over every foreign component. Two
+  components that disagree are refused.
 * **Model.** `Linked.model` keeps `got _ := none` for the static
   argument. The loaded model is `Linked.modelAt (res : Label → Option
   Int64)`, with `pre l = true` and `got l = some slot` for a slotted
