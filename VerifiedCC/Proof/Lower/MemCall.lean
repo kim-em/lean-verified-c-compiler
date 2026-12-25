@@ -92,7 +92,8 @@ def CIntMem (L : C.Linked) (a : C.Act) (m : C.Mem) (cargs : Array Ast.Expr) (fty
 function: `CallStep.external`, `placeRefused`, `externalMem`,
 `placeMemRefused`). -/
 def CExtB (m : C.Mem) (vp : C.Val) : Prop :=
-  ∃ p b s blk sym, vp = .ptr p ∧ m.norm p = .blk b 0 s ∧ m.blocks b = some blk ∧ blk.kind = .function none sym
+  ∃ p b s blk sym, vp = .ptr p ∧ m.norm p = .blk b 0 s ∧ m.blocks b = some blk ∧ blk.alive ∧
+    blk.kind = .function none sym
 
 /-- **A call C makes at the root call node of a call returned in
 memory** is into a definition whose result is returned in memory, or to
@@ -125,14 +126,14 @@ theorem cstep_mem_at {fl vo va mem : Bool} {L : C.Linked} (hU : Progress.UnitsAt
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inl ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl, hnf, hn, hb, hal, hk, hdef, hvar, hcomp, hargs, hpass,
       hr, hsz, hal', halloc, hcons, hbind⟩
-  | external hp hv' _ hn hb _ hk | placeRefused hp hv' _ hn hb _ hk | externalMem hp hv' _ hn hb _ hk
-  | placeMemRefused hp hv' _ hn hb _ hk =>
+  | external hp hv' _ hn hb ha hk | placeRefused hp hv' _ hn hb ha hk | externalMem hp hv' _ hn hb ha hk
+  | placeMemRefused hp hv' _ hn hb ha hk =>
     obtain ⟨h1, -⟩ := plug_vals_root hv hN hp
     cases h1
     rw [hv] at hv'
     simp only [Option.some.injEq, Prod.mk.injEq, List.cons.injEq] at hv'
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
-    exact .inr ⟨_, _, _, _, _, rfl, hn, hb, hk⟩
+    exact .inr ⟨_, _, _, _, _, rfl, hn, hb, ha, hk⟩
 
 /-- **A call returned in memory ready to be made**, against `Lc`'s
 `callMem` of `callee` and `vs` (`MemMRAt.op` with no code left before
@@ -336,5 +337,25 @@ theorem callMem_enter {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     ⟨.inr ⟨rfl, funcMem_sigRet hf hrm', by simp [Lc.Act.withRes]⟩, by simpa [Lc.Act.withRes] using hdc⟩⟩
 
 end
+
+/-- **Transitional (Quake Q5 PR C2-low-1b-iii-A; 1b-iii-B discharges
+it):** `Lc`'s callee of a `callMem` is a function of the environment (a
+function block of no definition). Its three `CallMemStep`s
+(`external`, `placeRefused`, `placeMemRefused`) and C's
+(`externalMem`, `placeRefused`, `placeMemRefused`: `CExtB`) are
+1b-iii-B's, and the typing admits such a callee (`Typed.callee` asks only
+a declaration), so they cannot be refuted here: `callMem_reach` takes
+`¬ LcEnvCallee` as a premise, which 1b-iii-B replaces by the simulation
+of those steps. -/
+def LcEnvCallee (us : List Lc.Unit) (a' : Lc.Act) (m' : C.Mem) (callee : Callee) : Prop :=
+  ∃ v b sym, Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some v ∧ CalleeBlock m' v b (.function none sym)
+
+/-- C's environment callee is `Lc`'s (`CExtB` through equal memories). -/
+theorem lcEnvCallee_of_c {us : List Lc.Unit} {a' : Lc.Act} {m m' : C.Mem} {callee : Callee} {vp : C.Val}
+    (hme : MemEq m m') (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some vp) (h : CExtB m vp) :
+    LcEnvCallee us a' m' callee := by
+  obtain ⟨p, b, s, blk, sym, rfl, hn, hb, ha, hk⟩ := h
+  have hnn : ∀ q, m'.norm q = m.norm q := fun q => by rw [← hme]; rfl
+  exact ⟨_, b, sym, hcv, p, blk, rfl, ⟨_, by rw [hnn]; exact hn⟩, by rw [← hme.blocks]; exact hb, ha, hk⟩
 
 end VerifiedCC.Proof.Lower
