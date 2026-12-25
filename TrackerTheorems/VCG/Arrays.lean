@@ -46,6 +46,30 @@ theorem IntsAt.ofFr {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Me
     (h : IntsAt m₀ b off n sg len f) : IntsAt M b off n sg len f :=
   h.of_blocks hF.base.chain.next_le (hF.base.chain.blocks_lt h.lt)
 
+/-- **The integers from element `j` on**, for a pointer moved past `j`
+elements (`gi += m`). -/
+theorem IntsAt.shift {m : Mem} {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
+    (h : IntsAt m b off n sg len f) {j : Nat} (hj : j ≤ len) :
+    IntsAt m b (off + n * j) n sg (len - j) (fun k => f (k + j)) := by
+  obtain ⟨hlt, ⟨blk, hb, ha, ho, hs⟩, hc⟩ := h
+  refine ⟨hlt, ⟨blk, hb, ha, ho, ?_⟩, fun i hi => ?_⟩
+  · have : n * j + n * (len - j) = n * len := by rw [← Nat.mul_add, Nat.add_sub_cancel' hj]
+    omega
+  · have := hc (i + j) (by omega)
+    rwa [show off + n * (i + j) = off + n * j + n * i by rw [Nat.mul_add]; omega] at this
+
+/-- **A move by `y` elements within the integers**, to at most one past the
+last (C17 6.5.6p8; `addPtr`). -/
+theorem IntsAt.addPtr {m : Mem} {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
+    (h : IntsAt m b off n sg len f) {y : Int} (h0 : 0 ≤ y) (hy : y ≤ len) (ps : PtrSub) :
+    addPtr m (.blk b off ps) (y * n) = some (.blk b (((off : Int) + y * n).toNat) ps) := by
+  obtain ⟨-, ⟨blk, hb, ha, ho, hs⟩, -⟩ := h
+  have h1 : y * (n : Int) ≤ (len : Int) * n := Int.mul_le_mul_of_nonneg_right hy (Int.natCast_nonneg _)
+  have h2 : 0 ≤ y * (n : Int) := Int.mul_nonneg h0 (Int.natCast_nonneg _)
+  have h3 : ((n * len : Nat) : Int) = (len : Int) * n := by push_cast; rw [Int.mul_comm]
+  simp only [VerifiedCC.Logic.addPtr, hb]
+  exact ite_eq_left ⟨ha, ho, by omega, by omega, by omega⟩
+
 section
 variable {X : Ctx} {m : Mem}
 

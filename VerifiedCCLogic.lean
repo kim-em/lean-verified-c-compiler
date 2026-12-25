@@ -29,6 +29,9 @@ import VerifiedCCLogic.SubVals
 import VerifiedCCLogic.AssignC
 import VerifiedCCLogic.AssignAgg
 import VerifiedCCLogic.DoWhile
+import VerifiedCCLogic.Forms
+import VerifiedCCLogic.PtrCompound
+import VerifiedCCLogic.Comma
 
 /-!
 # Proof tools for C units (milestone 14, #241)
