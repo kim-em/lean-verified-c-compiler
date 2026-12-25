@@ -522,11 +522,7 @@ theorem funBlocks_step
   | continueS => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
   | exprStep _ _ hr => cases hm'; exact funBlocks_red hr (hp _ rfl)
   | vol _ _ hv => cases hm'; exact funBlocks_volStep hv (hp _ rfl)
-  | volRMW _ hpl hv =>
-    -- Nor a volatile read-modify-write (`GR.not_volRMW`).
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
-    · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
+  | volRMW _ _ hv => cases hm'; exact funBlocks_volRMW hv (hp _ rfl)
   | atomic _ hpl _ ha =>
     -- No atomic operation in the slice (`GR.not_atomicStep`).
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
@@ -644,11 +640,7 @@ theorem expAddr_step
   | continueS => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
   | exprStep _ _ hr => cases hm'; exact expAddr_red hr (hp _ rfl)
   | vol _ _ hv => cases hm'; exact expAddr_volStep hv (hp _ rfl)
-  | volRMW _ hpl hv =>
-    -- Nor a volatile read-modify-write (`GR.not_volRMW`).
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
-    · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
+  | volRMW _ _ hv => cases hm'; exact expAddr_volRMW hv (hp _ rfl)
   | atomic _ hpl _ ha =>
     -- No atomic operation in the slice (`GR.not_atomicStep`).
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv

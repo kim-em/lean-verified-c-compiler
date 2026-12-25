@@ -427,27 +427,6 @@ theorem volRMW_val {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : Lea
     {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') : ∃ v fp, r' = .val v fp := by
   cases h <;> exact ⟨_, _, rfl⟩
 
-/-! ### Volatile read-modify-writes
-
-`GR` admits volatile scalar loads and assignments (`NodeOK`'s `VolOK`),
-whose steps are `Step.vol` and `Step.volUB`, but no volatile
-read-modify-write yet (iii-3). -/
-
-/-- Nor a volatile read-modify-write: `NodeInSlice` asks the lvalue of
-a compound assignment or `++`/`--` to be non-volatile. -/
-theorem GR.not_volRMW {P : LeanCFrontend.Ast.Program} {r r' : RExpr} {m m' : Mem} {evs : List Event} (h : GR L a r)
-    (hv : VolRMW L.target (L.enums a.unit) P r m evs r' m') : False := by
-  cases hv with
-  | compound hv | ptrCompound hv | incDec hv | ptrIncDec hv | vmPtrCompound hv | vmPtrIncDec hv =>
-    cases h with
-    | op hn =>
-      rcases hn with hn | ⟨_, _, _, _, hn, -⟩ | ⟨_, _, hn⟩ | hn | hn
-      · simp only [NodeInSlice] at hn; rw [hv] at hn; exact Bool.noConfusion hn.1
-      · cases hn
-      · cases hn
-      · simp [AggOK] at hn
-      · simp [VolOK] at hn
-
 /-! ### Atomics
 
 An expression of the slice has no atomic operation: `NodeInSlice` has no
