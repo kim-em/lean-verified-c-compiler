@@ -63,6 +63,7 @@ import VerifiedCCSpec.Frontend.Embed
 import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Correctness
 import VerifiedCCSpec.Target.X64.StackFrontier
+import VerifiedCCSpec.Target.X64.LineRows
 import VerifiedCCSpec.Hardening
 import VerifiedCCSpec.Target.X64.VarLoc
 import VerifiedCCSpec.ImageGuarantee
@@ -86,4 +87,11 @@ stabilises (PLAN.md, *Components*).
 is a trusted definition that none of the correctness or guarantee
 statements uses yet (only its tests do): the claim that will use it is
 milestone 11's D2a2.
+
+`Target/X64/LineRows.lean`, the line rows of a compiled unit and the
+raw DWARF row lookup over the offsets of its code (no row before the
+first one, or at or past the code's end), is a trusted
+definition that none of the correctness or guarantee statements uses yet
+(only its tests and the driver's line-table check do): the claim that
+will use it is milestone 11's D2a2.
 -/
