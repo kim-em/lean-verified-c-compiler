@@ -1312,8 +1312,8 @@ theorem combinedLoadUB (X : Ctx) : CombinedLoadUB X where
 
 Volatile part (c), c-2a-iii-3-b-1: the read of a volatile
 read-modify-write reveals its block's address for the event
-(`Mem.Reveal`), which the store after it must find aligned. Every reveal
-a read makes (and the reveal of the event) is at an address some
+(`Mem.Reveal`), which the store after it must find aligned. A known
+reveal leaves the memory as it is; a fresh one is at an address some
 placement before it gives the block (`ValidAddr`, `DeadAddr`), so each
 placement after it is one before (`placement_setAddr`); the read's other
 effects (exposure, a commit, a pick, `bumpAmb`) keep what placements
