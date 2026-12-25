@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.VaEntry
+import VerifiedCCSpec.C.BitField
 import VerifiedCC.Bridge.Layout
 import VerifiedCC.Bridge.SlotVol
 import VerifiedCC.Bridge.FlatMem
@@ -807,6 +808,28 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
         let m' ← storeBytes R W m dv.toNat bs
         pure (a.temps, m')
       else none
+  /- docs/design/BITFIELDS.md, BF-1: a bit-field's access reads the bytes that hold
+  its bits (`C.bfCoverOff`, `C.bfCoverLen`), from the structure's
+  address; a load takes the field's value from them (`C.bfValue`), in
+  its temporary's width, and a store writes them back with the field's
+  bits replaced (`C.bfMerge`, of the value at the temporary's
+  signedness), the other bits as they were. An initialisation behaves as
+  a store, as `init` does. Undefined where those bytes run past `2 ^ 64`,
+  as for `va_start` (no object of the source does, `C.Mem.addrBound`). -/
+  | @Instr.bfload w _ x p bf _ => do
+      let addr ← a.eval FL p
+      if addr.toNat + C.bfCoverOff bf + C.bfCoverLen bf ≤ 2 ^ 64 then
+        let bs ← loadBytes R m (addr.toNat + C.bfCoverOff bf) (C.bfCoverLen bf)
+        pure (a.temps.set x (show BitVec w.n from BitVec.ofInt w.n (C.bfValue bf bs)), m)
+      else none
+  | @Instr.bfstore _ s p v bf _ _ => do
+      let addr ← a.eval FL p
+      let y ← a.eval FL v
+      if addr.toNat + C.bfCoverOff bf + C.bfCoverLen bf ≤ 2 ^ 64 then
+        let bs ← loadBytes R m (addr.toNat + C.bfCoverOff bf) (C.bfCoverLen bf)
+        let m' ← storeBytes R W m (addr.toNat + C.bfCoverOff bf) (C.bfMerge bf bs (ival s y))
+        pure (a.temps, m')
+      else none
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or
@@ -991,6 +1014,24 @@ theorem FAct.instr_mono {FL : FlatLayout} {a : FAct} {W : Nat → Bool} {m : FMe
         storeBytes_mono hR h7, h8⟩
     · cases h
   case vaCopy =>
+    obtain ⟨x, h3, y, h4, h⟩ := h
+    refine ⟨x, h3, y, h4, ?_⟩
+    split at h
+    · rw [if_pos (by assumption)]
+      simp only [Option.bind_eq_some_iff] at h ⊢
+      obtain ⟨bs, h5, m₁, h6, h7⟩ := h
+      exact ⟨bs, loadBytes_mono hR h5, m₁, storeBytes_mono hR h6, h7⟩
+    · cases h
+  case bfload =>
+    obtain ⟨x, h3, h⟩ := h
+    refine ⟨x, h3, ?_⟩
+    split at h
+    · rw [if_pos (by assumption)]
+      simp only [Option.bind_eq_some_iff] at h ⊢
+      obtain ⟨bs, h5, h6⟩ := h
+      exact ⟨bs, loadBytes_mono hR h5, h6⟩
+    · cases h
+  case bfstore =>
     obtain ⟨x, h3, y, h4, h⟩ := h
     refine ⟨x, h3, y, h4, ?_⟩
     split at h

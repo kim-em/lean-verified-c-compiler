@@ -6,6 +6,7 @@ import VerifiedCC.IR.Instr
 import VerifiedCC.IR.Instr.LoadV
 import VerifiedCC.IR.Expr.Sem
 import VerifiedCC.IR.Expr.Flat
+import VerifiedCCSpec.C.BitField
 
 /-!
 # The instruction rules over block memory
@@ -43,6 +44,8 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `vaStart` | `Mem.Resolve`, `NoVolHit`, `Mem.commit`, `Mem.setAt` of `vaListBytes`, `Mem.setLive` (`Red.vaStart`) |
 | `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
 | `vaCopy` | `Mem.Resolve` of both, `NoVolHit` of both, `Mem.commit` of both, `Mem.setAt` of the source's bytes, `Mem.setLive` (`Red.vaCopy`) |
+| `bfload` | `Mem.Resolve`, `NoVolHit` of the bytes that hold the field, `Mem.commit`, `Mem.BFRead` (`Red.bfLoad`) |
+| `bfstore` | `Mem.Resolve`, `Block.BFWritable` (not for `init`, which needs a slot), `NoVolHit` as `bfload`, `Mem.commit`, `Mem.BFWrite` (`Red.bfAssign`, `Red.bfAssignIndet`; `Step.initBFV`, `Step.initBFIndet`) |
 | `vaArg` | `VaListGet` (`VaListGetFp` for the SSE class), `Mem.PtrAdd` or `VaCursor`, `Mem.Load` at `aChunk`, `NoVolHit`, `Mem.setAt` of the moved cursor (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`; not the slot's record, `VaEnvArea`, `VaArgOK`, `VaShape`) |
 
 An instruction other than a call or a volatile access with no step is
@@ -247,6 +250,20 @@ theorem zeroPad_getElem? (pad : List Nat) (bs : List C.AByte) (i : Nat) :
 
 @[simp] theorem zeroPad_length (pad : List Nat) (bs : List C.AByte) : (zeroPad pad bs).length = bs.length := by
   simp [zeroPad]
+
+/-- A bit-field layout the IR's accesses take (`InstrStep.bfload`,
+`bfstore`, `bfinit`): of positive width, its bytes (`C.bfCoverOff`,
+`C.bfCoverLen`) within the `sz` bytes of the structure or union, as the
+slice admits them (`Typed.bfMemberOk`). -/
+def BFOk (bf : LeanCFrontend.Ast.BitFieldLayout) (sz : Nat) : Prop :=
+  0 < bf.width ∧ C.bfCoverOff bf + C.bfCoverLen bf ≤ sz
+
+/-- The integer `x` a bit-field store of the value `v` writes
+(`InstrStep.bfstore`, `bfinit`): `v` itself, or, for an indeterminate
+`v` (`C.bfIndetVal`), any value of the field's width (`C.bfWrap`), as
+`C.Red.bfAssignIndet` and `C.Step.initBFIndet` choose. -/
+def BFStoreVal (bf : LeanCFrontend.Ast.BitFieldLayout) (v : Val) (x : Int) : Prop :=
+  v = .int x ∨ C.bfIndetVal v = true ∧ C.bfWrap bf x = x
 
 /-- One step of an instruction other than a call or a volatile access
 (`VolInstrStep`), in context `X`, with temporaries `ρ` and memory `m`:
@@ -533,6 +550,40 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       m₂.blocks b = some blk → blk.WritableBytes (off + 8) 8 → NoVolHit m b off C.vaListSize →
       C.VaOvfNext m₂ bo (oo + 8) m₃ np →
       InstrStep X ρ (.vaArg x p fn) m (ρ.set ⟨_, x⟩ v) (m₃.setAt b (off + 8) (C.ptrFrags np))
+  /-- `x := p->f` (C17 6.3.2.1p2, 6.7.2.1p10; `C.Red.bfLoad`): the
+  structure or union of `sz` bytes at `p` must be a live object (`Mem.Resolve`
+  at alignment 1, as `C.BFAt`), and the field's value is read as
+  `Mem.BFRead` reads it, after `p` is committed (`Mem.commit`). Undefined
+  on a volatile bit of the bytes that hold the field (`NoVolHit`, of whole
+  bytes: more than C, where only the field's own bits count, `C.BFTouch`;
+  the intake keeps out a field sharing a byte with a volatile bit). The
+  layout must be one the slice admits (`BFOk`), and every value of the
+  field must fit the temporary's type (`Sty.IntFits`; the field's
+  declared type holds them all). -/
+  | bfload {w : Bits} {s : Bool} {x : Temp (.int w s)} {p : Expr .ptr} {bf sz m q b o m' v} :
+      BFOk bf sz → (∀ ints, Sty.IntFits w s (C.bfValue bf ints)) →
+      p.eval X ρ = some (.ptr q) → m.Resolve (m.norm q) sz 1 b o →
+      NoVolHit m b (o + C.bfCoverOff bf) (C.bfCoverLen bf) → (m.commit q true).BFRead bf b o m' v →
+      InstrStep X ρ (.bfload x p bf sz) m (ρ.set ⟨_, x⟩ v) m'
+  /-- `p->f := v` (C17 6.5.16.1p2; `C.Red.bfAssign`, `C.Red.bfAssignIndet`):
+  as `bfload` resolves the object, which must be writable at the field's
+  bits (`Block.BFWritable`, 6.7.3p6); `v` is stored in the field's width
+  (`Mem.BFWrite`); an indeterminate `v` (`C.bfIndetVal`) is copied, the
+  field's bits taking any value of its width (`BFStoreVal`). -/
+  | bfstore {w : Bits} {s : Bool} {p : Expr .ptr} {e : Expr (.int w s)} {bf sz m q b o blk v x m'} :
+      BFOk bf sz → p.eval X ρ = some (.ptr q) → e.eval X ρ = some v → BFStoreVal bf v x →
+      m.Resolve (m.norm q) sz 1 b o → m.blocks b = some blk → blk.BFWritable bf o →
+      NoVolHit m b (o + C.bfCoverOff bf) (C.bfCoverLen bf) → (m.commit q true).BFWrite bf b o x m' →
+      InstrStep X ρ (.bfstore p e bf sz false) m ρ m'
+  /-- The initialisation `p->f := v` of a bit-field of an automatic
+  object (C17 6.7.9; `C.Step.initBFV`, `C.Step.initBFIndet`): as
+  `bfstore`, also into a `const` object, and only into the current
+  instance of one of the activation's slots, as `init`. -/
+  | bfinit {w : Bits} {s : Bool} {p : Expr .ptr} {e : Expr (.int w s)} {bf sz m q b o v x m'} {sl : SlotId} :
+      BFOk bf sz → p.eval X ρ = some (.ptr q) → e.eval X ρ = some v → BFStoreVal bf v x →
+      m.Resolve (m.norm q) sz 1 b o → X.slot sl = some b →
+      NoVolHit m b (o + C.bfCoverOff bf) (C.bfCoverLen bf) → (m.commit q true).BFWrite bf b o x m' →
+      InstrStep X ρ (.bfstore p e bf sz true) m ρ m'
 
 /-- A value of IR type `t` that `C.VolAbi` may give an event value: an
 integer, a floating value of the type's format, or a pointer whose
