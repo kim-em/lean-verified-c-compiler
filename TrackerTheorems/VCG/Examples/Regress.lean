@@ -26,15 +26,15 @@ example (L : Linked) (A : Act) : ParamsOK L A [] [] [] ∧ True := by
   trivial
 
 /-- An `int` rvalue's type. -/
-abbrev tI : QualType := .mk (.int .int) {} none
+abbrev rgI : QualType := .mk (.int .int) {} none
 
 /-- `0 == 0` and `!0` against a given value. -/
 example (X : Ctx) (m : Mem) (l : SrcPos) :
-    pureVal X m (.mk (.cmp .eq (.signed 32) (.mk (.intConst 0) tI .rvalue l) (.mk (.intConst 0) tI .rvalue l) false)
-      tI .rvalue l) = some 1 := by c_val
+    pureVal X m (.mk (.cmp .eq (.signed 32) (.mk (.intConst 0) rgI .rvalue l) (.mk (.intConst 0) rgI .rvalue l) false)
+      rgI .rvalue l) = some 1 := by c_val
 
 example (X : Ctx) (m : Mem) (l : SrcPos) :
-    pureVal X m (.mk (.logNot (.mk (.intConst 0) tI .rvalue l)) tI .rvalue l) = some 1 := by c_val
+    pureVal X m (.mk (.logNot (.mk (.intConst 0) rgI .rvalue l)) rgI .rvalue l) = some 1 := by c_val
 
 /-- Unsigned `<<` out of range wraps (C17 6.5.7p4). -/
 example : intArith .shl false 32 2147483648 1 = some 0 := by c_val
