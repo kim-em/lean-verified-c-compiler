@@ -8782,6 +8782,9 @@ EVAL_EXEMPT = {
     ("tests/lean/LogicTests.lean", "run_elab do"):
         "runs c_exec's condShape and pureShape screens on six pointer comparisons and differences and on "
         "!p++, p++ && 0 and p++ || 1, and throws if one is screened wrongly; adds no declaration",
+    ("tests/lean/ParPmTests.lean", "run_cmd Elab.Command.liftCoreM do"):
+        "replays parPm's dependents into a copy of the kernel environment that it discards, and throws if one "
+        "fails to check, a named fact depends on parPm_eq, or the control is not refused; adds no declaration",
     ("tests/lean/VolsTests.lean", "run_cmd do"):
         "walks the constants the chain's volatile-range facts reach, and throws if one misses a lemma it "
         "should use or a removed refusal lemma is still there; adds no declaration",

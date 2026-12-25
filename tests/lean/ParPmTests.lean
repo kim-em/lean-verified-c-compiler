@@ -100,12 +100,14 @@ of `root`, except through the theorems `allowed`.** Each dependent of
 `root` replaced by an axiom of its type (no value to unfold) and each of
 `allowed` by an axiom of its statement; a proof that unfolds `root`
 itself (by `unfold`, `rfl`, `decide`, `delta`, `with_unfolding_all`,
-...) fails to check. Unsafe and partial constants are not replayed.
-Returns the number of dependents replayed and the names of those not
-replayed. -/
-def generic (root : Name) (allowed : List Name) : CoreM (Nat × List Name) := do
+...) fails to check. The dependents `exclude` (the control, which no
+other constant uses) are left out, and unsafe and partial constants are
+not replayed. Returns the number of dependents replayed and the names of
+those not replayed. The replay's kernel environment is discarded: the
+check adds no declaration. -/
+def generic (root : Name) (allowed exclude : List Name) : CoreM (Nat × List Name) := do
   let env ← getEnv
-  let D := dependents env root
+  let D := exclude.foldl (fun s n => s.erase n) (dependents env root)
   let S := D.insert root
   let some rc := env.find? root | throwError "no {root}"
   let mut m : Std.HashMap Name ConstantInfo := {}
@@ -126,10 +128,18 @@ def generic (root : Name) (allowed : List Name) : CoreM (Nat × List Name) := do
 
 end ParPmTests
 
+/-- A proof by unfolding `parPm`, the control. -/
+theorem unfoldsParPm : VerifiedCC.Compile.Opt.parPm = false := by unfold VerifiedCC.Compile.Opt.parPm; rfl
+
+/- The check, then the control: the replay without `unfoldsParPm` passes,
+and with it fails, at it. One command, so that the mutation checker's
+list of evaluating commands (`EVAL_EXEMPT`, scripts/mutation_check.py)
+names one line. -/
 open ParPmTests in
 run_cmd Elab.Command.liftCoreM do
   let env ← getEnv
-  let D := dependents env ``VerifiedCC.Compile.Opt.parPm
+  let ctl := ``unfoldsParPm
+  let D := (dependents env ``VerifiedCC.Compile.Opt.parPm).erase ctl
   for n in [``VerifiedCC.Proof.Opt.promote_refs, ``VerifiedCC.Proof.Opt.promote_x64Keeps] do
     unless D.contains n do throwError "{n} does not depend on parPm: the check would be vacuous for it"
   let E := dependents env ``VerifiedCC.Proof.Opt.Promote.parPm_eq
@@ -143,21 +153,17 @@ run_cmd Elab.Command.liftCoreM do
       ``VerifiedCC.Proof.Opt.calls_rwFuncWith, ``VerifiedCC.Proof.Opt.sel_par_ref] do
     unless (env.find? n).isSome do throwError "no {n}"
     if E.contains n then throwError "{n} depends on the transitional parPm_eq"
-  let (k, skipped) ← generic ``VerifiedCC.Compile.Opt.parPm [``VerifiedCC.Proof.Opt.Promote.parPm_eq]
+  let allowed := [``VerifiedCC.Proof.Opt.Promote.parPm_eq]
+  let (k, skipped) ← generic ``VerifiedCC.Compile.Opt.parPm allowed [ctl]
   let expected := [``VerifiedCC.Proof.Opt.Promote.ExclL._unsafe_rec, ``VerifiedCC.Proof.Opt.Promote.CodesM._unsafe_rec]
   unless skipped.length == expected.length && expected.all skipped.contains do
     throwError "the dependents of parPm not replayed are {skipped}, not {expected}"
   logInfo m!"replayed {k} of the {D.size} dependents of parPm; not replayed: {skipped}"
-
-/-- A proof by unfolding `parPm`, the control. -/
-theorem unfoldsParPm : VerifiedCC.Compile.Opt.parPm = false := by unfold VerifiedCC.Compile.Opt.parPm; rfl
-
-open ParPmTests in
-run_cmd Elab.Command.liftCoreM do
-  unless (dependents (← getEnv) ``VerifiedCC.Compile.Opt.parPm).contains ``unfoldsParPm do
+  -- The control.
+  unless (dependents env ``VerifiedCC.Compile.Opt.parPm).contains ctl do
     throwError "the control does not depend on parPm"
   let msg ← try
-      let _ ← generic ``VerifiedCC.Compile.Opt.parPm [``VerifiedCC.Proof.Opt.Promote.parPm_eq]
+      let _ ← generic ``VerifiedCC.Compile.Opt.parPm allowed []
       pure none
     catch e => pure (some (← e.toMessageData.toString))
   match msg with
