@@ -484,8 +484,10 @@ claims, from the states of the claims before (fewer claims give lower
 states, so the iteration starts above them), then claims rounds in
 those states until one drops no claim (`claimFix`), until the claims
 are stable (well-founded recursion on the number of claims; a round
-only drops claims). Every block's state is in the result (`flowStepC`
-records each of `flowLabels`), as `Sel.st` reads it. -/
+only drops claims). With candidates, every block's state is in the
+result (`flowStepC` records each of `flowLabels`), as `Sel.st` reads it;
+with none the map is empty and `Sel.st` reads `.zero` at every label,
+which every transfer keeps. -/
 def select (f : Func) : Sel :=
   let cs := findCands f
   let C := candTab cs

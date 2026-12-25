@@ -4982,7 +4982,8 @@ done
 #   locals s and i are read from the frame at -O0 and kept in
 #   temporaries at every other level, where the only C slot f reads is
 #   its parameter n's (a parameter's slot is no candidate), and the
-#   writes of s and i are kept (M3-c keeps every write). The test's
+#   writes of s and i are kept (M3-c keeps every write; the test checks
+#   this fixture's write counts). The test's
 #   recognition rule, for the current emitter: within f's own body (from
 #   `f:` to its `.cfi_endproc`, with no other global label between), a
 #   C slot access is `lea K(%rsp), %rcx` then a move from `(%rcx)` (a
@@ -4991,12 +4992,14 @@ done
 #   line with a memory operand is the stack probe `cmpb $0, (%rsp)`, a
 #   `(%rip)` address, the entry's save of a callee-saved register
 #   (`movq %R, K(%rsp)`, before f's first jump) or that register's
-#   restore from the same offset, so no slot read escapes the rule. The
+#   matching reload from the same offset (anywhere in f's body). The
 #   program checks the loop's zero-, one- and many-trip results (each
 #   iteration adds i + 1), the same at every level.
 printf 'int f(int n) { int s = 0; for (int i = 0; i < n; i++) s += i + 1; return s; }\nint main(void) { return f(0) == 0 && f(1) == 1 && f(10) == 55 ? 0 : 1; }\n' > "$out/prom.c"
-#   prom_loads FILE.s MODE: with MODE O0, f reads n's slot and two others;
-#   with MODE opt, only n's; with either, f writes two slots besides n's.
+#   prom_loads FILE.s MODE: with either MODE, f writes n's slot once and
+#   two other slots twice each (an initialiser's and the loop's store);
+#   with MODE O0, the slots f reads are exactly the three it writes; with
+#   MODE opt, exactly n's.
 prom_loads='import re, sys
 L = [l.strip() for l in open(sys.argv[1])]
 i = L.index("f:")
@@ -5020,8 +5023,9 @@ for k, l in enumerate(L):
     sys.exit(1)
 if not wr: sys.exit(1)
 p = wr[0]
-want = 3 if sys.argv[2] == "O0" else 1
-ok = p in rd and len(set(rd)) == want and len(set(wr) - {p}) == 2
+o = set(wr) - {p}
+ok = len(o) == 2 and wr.count(p) == 1 and all(wr.count(x) == 2 for x in o)
+ok = ok and set(rd) == (set(wr) if sys.argv[2] == "O0" else {p})
 sys.exit(0 if ok else 1)'
 pok=1
 "$cc" -O0 -S "$out/prom.c" -o "$out/prom-O0.s" && python3 -I -c "$prom_loads" "$out/prom-O0.s" O0 || pok=0

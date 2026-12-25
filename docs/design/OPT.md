@@ -26,7 +26,7 @@ with no escape), and M3-c-2b-ii-3 (`promote` meets the pass contract,
 `Pass.Correct`), and M3-c-3a (`promote` keeps x86-64's checks after the
 middle end, `X64Keeps`), and M3-c-3b (`promote` the schedule's first
 pass, at every level but `-O0`, with its searches by well-founded
-recursion; its measurement is recorded in docs/OPTIMISATIONS.md); the rest
+recursion; its measurement goes in docs/OPTIMISATIONS.md's M3 row); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -1983,19 +1983,25 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   rounds in those states to stability (`claimFix`) before solving
   again, and a function with no candidate skips the search (for the
   compile-time cap, section 5); `selOk` checks the result whatever it
-  is, in one walk. M3-b's standalone checker (`promotable`, which the pass does
+  is, in a bounded number of non-iterative walks (the block index and
+  definition keys, the occurrences, then each block body's claim and
+  flow transfer). M3-b's standalone checker (`promotable`, which the pass does
   not run) solves its own flow analysis, `Opt.flowSolve`, the same way,
   its measure the number of set facts, and `flowOk` checks that. Tests: the pass tests'
   rosters (`Proof/Opt/PassTests.lean`, a loop whose locals promote and
   reach a fixpoint in one run), the driver's outcome rows and
   `opt-timer`'s stages (tests/run.sh), a write of a constant whose
   added conversion folding folds (`Proof/Opt/PassTests.lean`), and
-  tests/run.sh's level block (by the current emitter's slot-access
-  sequence, with every other memory operand of the function accounted
-  for, a loop function reads three distinct C slots at `-O0` and at
-  every other level one, the first it writes, which the emitter's
-  parameter stores make its parameter's, and writes two others at
-  every level, with the same zero-, one- and many-trip results). The rewrite keeps the position
+  tests/run.sh's middle-end outcome section (`prom_loads`: by the
+  current emitter's slot-access sequence, with every other memory
+  operand of the function either a callee-saved register's save or
+  matching reload, the stack probe, or a `(%rip)` address, a loop
+  function writes the first slot it writes, which the emitter's
+  parameter stores make its parameter's, once and two others twice
+  each at every level, and reads exactly those three slots at `-O0`
+  and at every other level only the parameter's, with the same zero-, one- and many-trip results). That
+  test reads the emitter's output shape, so any change to the
+  emitter's slot-access shape must update it. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or
