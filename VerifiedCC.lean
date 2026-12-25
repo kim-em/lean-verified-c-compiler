@@ -170,6 +170,7 @@ import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.PromoteSel
 import VerifiedCC.Proof.Opt.PromoteRound
 import VerifiedCC.Proof.Opt.PromoteRw
+import VerifiedCC.Proof.Opt.PromotePriv
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.SlotsLinearise
