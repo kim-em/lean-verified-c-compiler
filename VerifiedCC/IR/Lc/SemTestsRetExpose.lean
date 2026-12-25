@@ -35,15 +35,17 @@ returns the address of its result object, block 0 of `memP`
   address and not exposed, and it is the only step there.
 * `ext_step`, `ext_step_exposes` (#1607): the return to the environment
   as an `Lc.Step.retOut` (exposing `tgt`, converting the address,
-  sharing both blocks, resolving and snapshotting the shared bytes), and
+  sharing both blocks; the shared bytes are already resolved, which the
+  resolution phase checks, and the snapshot is taken), and
   every step from that state that waits leaves `tgt` exposed, since the
   cleanup, the closure and the resolution keep exposed blocks exposed
   (`pk_exposeClosure`, `pk_revealShared`); `cfg_ext_step`,
   `cfg_ext_step_exposes`: the same in Cfg, for `Cfg.Func.resBytes = some 1`.
 * Which failure the return takes (#1607), in Lc and Cfg: with a
   fragment of a dead block too large to place (`memF`), it refuses
-  (`gone_lc_refused`, `gone_cfg_refused`), since a choice of addresses
-  gives the preparation, and does not go wrong (`gone_lc_not_wrong`,
+  (`gone_lc_refused`, `gone_cfg_refused`): the preparation and the
+  closure hold at the choice `fG`, and at `memF` itself the preparation
+  already fails (`gone_no_prep`); it does not go wrong (`gone_lc_not_wrong`,
   `gone_cfg_not_wrong`); with a fragment 5 bytes into a live 1-byte
   object (`memB`), no choice gives it (`past_no_prep`), so it goes wrong
   (`past_lc_wrong`, `past_cfg_wrong`) and does not refuse
@@ -207,19 +209,23 @@ theorem void_prep (w : BitVec 64) :
 
 /-! ### A return to the environment, as a step (#1607, item 1) -/
 
+/-- Recording the return (`Mem.recordRet`) keeps every block as it is. -/
+theorem pk_recordRet (m : Mem) : PickKeep m m.recordRet := ⟨rfl, rfl, fun _ blk h => ⟨blk, h, id⟩⟩
+
 /-- Every step from `fnR`'s return of its result object's address to the
 environment that waits leaves `tgt` exposed: its preparation exposes
 `tgt` (`ext_prep_exposes`), and the cleanup, the sharing closure and the
 resolution of the shared bytes keep it exposed (`pk_freeAll`,
-`pk_exposeClosure`, `pk_revealShared`); the other steps there refuse or
-go wrong, and no step returns into a caller of the units. -/
+`pk_exposeClosure`, `pk_revealShared`); the refusal and undefined
+constructors do not end in a waiting state, and none returns into a
+caller of the units. -/
 theorem ext_step_exposes {E : EnvSpec} {log : List Event} {l : Option Event} {s : State}
     (h : Step [] E log (.ret (.ptr p0) .stop aR [] memP) l s) : ∀ stk m, s = .wait stk m → Exp m 1 := by
   cases h with
   | retOut _ hp hcl hrs _ =>
     rintro _ _ ⟨⟩
     exact (((ext_prep_exposes hp).keep (pk_freeAll _ _)).keep (pk_exposeClosure hcl)).keep
-      ((pk_revealShared hrs).trans ⟨rfl, rfl, fun _ blk h => ⟨blk, h, id⟩⟩)
+      ((pk_revealShared hrs).trans (pk_recordRet _))
   | _ => rintro _ _ ⟨⟩
 
 /-- `memP'` with `arrP` given 4096 and exposed, by the conversion of its address. -/
@@ -329,7 +335,7 @@ theorem cfg_ext_step_exposes {E : EnvSpec} {log : List Event} {l : Option Event}
     rintro _ _ ⟨⟩
     cases hv
     exact (((ext_prep_exposes hp).keep (pk_freeAll _ _)).keep (pk_exposeClosure hcl)).keep
-      ((pk_revealShared hrs).trans ⟨rfl, rfl, fun _ blk h => ⟨blk, h, id⟩⟩)
+      ((pk_revealShared hrs).trans (pk_recordRet _))
   | _ => rintro _ _ ⟨⟩
 
 /-- **`cfgR`'s return to the environment, as a step**, waits with `tgt`
@@ -486,7 +492,3 @@ theorem past_cfg_not_refused {E : EnvSpec} {log : List Event} {l : Option Event}
   | retOutRefused _ hv hp _ _ => cases hv; exact past_no_prep _ hp
 
 end VerifiedCC.IR.Lc.SemTestsRetExpose
-
-
-
-

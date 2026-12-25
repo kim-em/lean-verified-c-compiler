@@ -47,9 +47,10 @@ On fixtures of their own (#1607):
   and every such return leaves `ptee` exposed in `Lc`'s waiting memory
   and in that of the C step it is matched with;
 * `lost_lc_refused`, `lost_lc_not_wrong`: with a fragment of the dead
-  `lost`, which no address fits, the moved exposure makes `Lc` refuse
-  silently (a choice of addresses gives the preparation), and no step
-  goes wrong;
+  `lost`, which no address fits, `Lc`'s return fails during its
+  preparation, at the moved exposure (`bsL_no_expose`), while at a choice
+  of addresses the preparation and the closure hold, so `Lc` refuses
+  silently, and no step goes wrong;
 * `past_no_prep`, `past_lc_wrong`, `past_lastWindow`: after the store of
   `bsPast`, no choice of addresses gives `Lc`'s preparation, so `Lc`
   goes wrong (`Lc.Step.retOutUB`), and `retMemRet_step` matches that
@@ -184,7 +185,7 @@ theorem padStore_bsO : C.PadStore LS.target (LS.comps aS.unit) (LS.enums aS.unit
 theorem store_bsO : mO.StoreAgg 24 8 pRes bsO 1 0 mSO :=
   .mk (.blk rfl rfl rfl (by decide) (aligned_buf rfl)) rfl (C.Block.writableBytes_of_constFree rfl rfl 0 24) rfl
 
-/-- Integer bytes before the rest change nothing. -/
+/-- Zero bytes before the rest change nothing. -/
 theorem exposeFrags_int_pre {m m' : C.Mem} : ∀ (n : Nat) {bs : List C.AByte},
     (m.ExposeFrags (List.replicate n (.int 0) ++ bs) m' ↔ m.ExposeFrags bs m')
   | 0, _ => Iff.rfl
@@ -192,6 +193,10 @@ theorem exposeFrags_int_pre {m m' : C.Mem} : ∀ (n : Nat) {bs : List C.AByte},
       cases h with
       | other _ h => exact (exposeFrags_int_pre n).1 h,
     fun h => .other (fun _ _ h => by cases h) ((exposeFrags_int_pre n).2 h)⟩
+
+/-- Zero bytes alone change nothing. -/
+theorem exposeFrags_ints (m : C.Mem) (n : Nat) : m.ExposeFrags (List.replicate n (.int 0)) m := by
+  simpa using (exposeFrags_int_pre (m := m) (m' := m) n (bs := [])).2 .nil
 
 /-- **`ptee` is exposed by every exposure of the returned bytes**: the
 eight integer bytes change nothing, and the fragment's pointer is to the
@@ -203,9 +208,6 @@ theorem bsO_exposes {M : C.Mem} (h : mSO.ExposeFrags bsO M) : Exp M 4 := by
   | fragLive _ hp hr => exact (exp_ptrToInt hp).keep (pk_exposeFrags hr)
   | fragDead hl _ _ => exact absurd (by simp [C.Mem.LivePtr, C.Mem.norm, C.Mem.isAlive, mO, ptee, bufBlk, C.Mem.update, C.SemTestsRetMem.mem]) hl
   | other hne _ => exact absurd rfl (hne _ _)
-
-/-- `Exp` sees only the blocks. -/
-theorem exp_withExt {m : C.Mem} {d} {b : C.BlockId} : Exp (m.withExt d) b ↔ Exp m b := Iff.rfl
 
 /-- **Every step of `Lc` at the last window that waits leaves `ptee`
 exposed, and so does the C step it is matched with**: `retMemRet_step`
@@ -271,10 +273,7 @@ theorem expose_bsO : mSO.ExposeFrags bsO mSO' := by
     rcases b' with _ | _ | _ | _ | _ | b' <;> simp [mO, C.SemTestsRetMem.mem, C.Mem.update] at h hne <;> subst h <;>
       simp [bufO, bufBlk, C.Mem.setBytes] at ha ⊢
     omega
-  · generalize 15 = n
-    induction n with
-    | zero => exact .nil
-    | succ n ih => exact .other (fun _ _ h => by cases h) ih
+  · exact exposeFrags_ints _ 15
 
 theorem mSO₃_blocks (b : C.BlockId) (blk : C.Block) (h : mSO₃.blocks b = some blk) :
     (b = 1 ∧ blk = { bufO with exposed := true }) ∨ (b = 4 ∧ blk = { ptee with addr := some 8192, exposed := true, shared := true }) := by
@@ -282,7 +281,8 @@ theorem mSO₃_blocks (b : C.BlockId) (blk : C.Block) (h : mSO₃.blocks b = som
   · exact .inl ⟨rfl, h.symm⟩
   · exact .inr ⟨rfl, h.symm⟩
 
-/-- Every byte of the stored result object is 0, the fragment, or indeterminate. -/
+/-- Each of the stored result object's 24 bytes is 0 or the fragment;
+past them (index 24 on, outside the object), `.undef`. -/
 theorem bufO_contents (j : Nat) :
     bufO.contents j = .int 0 ∨ bufO.contents j = .frag (.blk 4 0 .whole) 0 ∨ bufO.contents j = .undef := by
   simp only [bufO, C.Mem.setBytes]
@@ -345,17 +345,19 @@ theorem frag_lastWindow_retOut {us : List Lc.Unit} {E : C.EnvSpec} {log : List C
   obtain ⟨r, s, stk, mL, h⟩ := frag_lc_retOut (us := us) (E := E) (log := log) hsig htm hrb
   exact ⟨r, s, stk, mL, h, frag_lastWindow hsig htm hrb h stk mL rfl⟩
 
-/-! ### A refusal caused by the moved exposure (#1607, item 4)
+/-! ### A refusal at the moved exposure (#1607, item 4)
 
 The returned bytes' first byte is fragment 0 of a pointer to `lost`
 (block 3), dead, with no address, and as large as the address space,
 so that no address can be revealed for it at the memory itself
 (`Mem.DeadAddr`). At a choice of addresses that gives it one
 (`Mem.withAddrs`), `Lc`'s exposure at its return (`Cfg.RetExpose`)
-reveals it (`RevealDead.known`), and the rest of the return holds. So
-`Lc` refuses, silently (`Lc.Step.retOutRefused`), and it is not
-undefined (`Lc.Step.retOutUB` asks that no choice give the
-preparation). -/
+accepts the address recorded there (`RevealDead.known`, which changes
+nothing), and the conversion and the closure that
+`Lc.Step.retOutRefused` asks for then hold. At the memory itself the
+return fails during its preparation, at that exposure
+(`bsL_no_expose`). So `Lc` refuses, silently, and it is not undefined
+(`Lc.Step.retOutUB` asks that no choice give the preparation). -/
 
 /-- `lost`: dead, with no address, as large as the address space. -/
 def lost : C.Block := { ptee with size := C.Mem.addrBound, alive := false, died := some 1 }
@@ -378,12 +380,6 @@ theorem store_bsL : mL₀.StoreAgg 24 8 pRes bsL 1 0 mSL :=
 
 /-- The choice of addresses giving `lost` the address 8. -/
 def fL : C.BlockId → Option Nat := fun b => if b = 3 then some 8 else none
-
-/-- Integer bytes change nothing. -/
-theorem exposeFrags_ints (m : C.Mem) (n : Nat) : m.ExposeFrags (List.replicate n (.int 0)) m := by
-  induction n with
-  | zero => exact .nil
-  | succ n ih => exact .other (fun _ _ h => by cases h) ih
 
 /-- At `fL`, the exposure of the returned bytes reveals nothing new:
 `lost` has its address there. -/
@@ -412,6 +408,19 @@ theorem bsL_no_expose (M : C.Mem) : ¬ mSL.ExposeFrags bsL M := by
     | other hne => exact absurd rfl (hne _ _ _)
   | other hne _ => exact absurd rfl (hne _ _)
 
+/-- At `fL`, the preparation of `Lc`'s return holds: the exposure
+(`expose_bsL_at`), then the conversion of the result object's address,
+at 4096. -/
+theorem lost_prep_at {a' : Lc.Act} (hsig : a'.fn.sig.ret = some .ptr) (hrb : a'.fn.resBytes = some 24) :
+    Cfg.RetPrep a'.fn.resBytes a'.fn.sig.ret (mSL.withAddrs fL) (.ptr pRes)
+      (((mSL.withAddrs fL).withExt (mSL.withAddrs fL).extCalls).update 1 { bufL with exposed := true })
+      (some (.mk 64 (BitVec.ofNat 64 (4096 + 0)))) := by
+  have hex := (retMem_expose_at fL store_bsL (by decide) (MemEq.refl _)).2 expose_bsL_at
+  have hb1 : ((mSL.withAddrs fL).withExt (mSL.withAddrs fL).extCalls).blocks 1 = some bufL := by
+    simp [C.Mem.withAddrs, bufL, bufBlk, C.Mem.setBytes, fL]
+  exact ⟨_, by rw [hrb]; exact hex, by
+    rw [hsig]; exact .val (.ptr ⟨_, hb1, rfl⟩ (.blk hb1 (by decide) (.mk (.known hb1 rfl rfl) hb1)))⟩
+
 /-- **`Lc` refuses at the last window** (`Lc.Step.retOutRefused`): at
 `fL` the exposure and the conversion of the address hold, and the
 closure is done (`lost` is dead, so not reachable); at the memory itself
@@ -419,12 +428,7 @@ the exposure has no witness (`bsL_no_expose`). -/
 theorem lost_lc_refused {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {a' : Lc.Act}
     (hsig : a'.fn.sig.ret = some .ptr) (htm : a'.tmps = []) (hrb : a'.fn.resBytes = some 24) :
     Lc.Step us E log (.ret (.ptr pRes) .stop a' [] mSL) none .refused := by
-  have hex := (retMem_expose_at fL store_bsL (by decide) (MemEq.refl _)).2 expose_bsL_at
-  have hb1 : ((mSL.withAddrs fL).withExt (mSL.withAddrs fL).extCalls).blocks 1 = some bufL := by
-    simp [C.Mem.withAddrs, bufL, bufBlk, C.Mem.setBytes, fL]
-  refine .retOutRefused_nil (f := fL) htm (fun _ _ _ _ h => nomatch h)
-    ⟨_, by rw [hrb]; exact hex, by
-      rw [hsig]; exact .val (.ptr ⟨_, hb1, rfl⟩ (.blk hb1 (by decide) (.mk (.known hb1 rfl rfl) hb1)))⟩
+  refine .retOutRefused_nil (f := fL) htm (fun _ _ _ _ h => nomatch h) (lost_prep_at hsig hrb)
     (.done fun b blk hr hb => ?_) ?_
   · obtain ⟨⟨blk', hb', ha⟩, -⟩ := hr
     rw [hb] at hb'; cases hb'
@@ -446,14 +450,9 @@ choice). -/
 theorem lost_lc_not_wrong {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {a' : Lc.Act}
     {l : Option C.Event} (hsig : a'.fn.sig.ret = some .ptr) (hrb : a'.fn.resBytes = some 24) :
     ¬ Lc.Step us E log (.ret (.ptr pRes) .stop a' [] mSL) l .wrong := by
-  have hex := (retMem_expose_at fL store_bsL (by decide) (MemEq.refl _)).2 expose_bsL_at
-  have hb1 : ((mSL.withAddrs fL).withExt (mSL.withAddrs fL).extCalls).blocks 1 = some bufL := by
-    simp [C.Mem.withAddrs, bufL, bufBlk, C.Mem.setBytes, fL]
   intro h
   cases h with
-  | retOutUB _ hno =>
-    exact hno ⟨fL, _, _, ⟨_, by rw [hrb]; exact hex, by
-      rw [hsig]; exact .val (.ptr ⟨_, hb1, rfl⟩ (.blk hb1 (by decide) (.mk (.known hb1 rfl rfl) hb1)))⟩⟩
+  | retOutUB _ hno => exact hno ⟨fL, _, _, lost_prep_at hsig hrb⟩
 
 /-! ### The undefined branch at the last window (#1607, item 5)
 
@@ -501,8 +500,3 @@ theorem past_lastWindow {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
   · cases h
 
 end VerifiedCC.Proof.Lower.SimRetMemTests
-
-
-
-
-
