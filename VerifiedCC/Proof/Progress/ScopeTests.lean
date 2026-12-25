@@ -124,4 +124,35 @@ theorem scN_ptrDiff :
       (false, false, true) := by
   decide
 
+/-- `x`, an `int` local, as a designator. -/
+def lvX : Ast.Expr := .mk (.var (.local "x")) (.mk (.int .int) {} none) .lvalue default
+
+/-- The statement `e;` of a `void` expression node `n`. -/
+def stmtOf (n : Ast.ExprNode) : Stmt := .expr (.mk n (.mk .void {} none) .rvalue default)
+
+/-- The operands of the atomic operations are scoped (`scN`, A5-3): an
+atomic load, store, exchange, read-modify-write or compare-exchange
+whose object, or whose value operand, names `x` out of its scope is not
+`Scoped` (`scS`); with `x` in scope each is. -/
+theorem scS_atomics :
+    (scS #[] [] (stmtOf (.atomicLoad lvX .seqCst false)),
+      scS #[] [] (stmtOf (.atomicStore lvX zero .seqCst false)), scS #[] [] (stmtOf (.atomicStore lvX readX .seqCst false)),
+      scS #[] [] (stmtOf (.atomicExchange lvX zero .seqCst false)), scS #[] [] (stmtOf (.atomicExchange lvX readX .seqCst false))) =
+      (false, false, false, false, false) := by
+  decide +kernel
+
+/-- The same for a read-modify-write and a compare-exchange (its three
+operands), and every atomic operation with `x` in scope is `Scoped`. -/
+theorem scS_atomics₂ :
+    (scS #[] [] (stmtOf (.atomicRMW (.ptrAdd 1 false) lvX zero true .seqCst)),
+      scS #[] [] (stmtOf (.atomicRMW (.ptrAdd 1 false) lvX readX true .seqCst)),
+      scS #[] [] (stmtOf (.atomicCompareExchange lvX zero zero false .seqCst .seqCst false false)),
+      scS #[] [] (stmtOf (.atomicCompareExchange zero lvX zero false .seqCst .seqCst false false)),
+      scS #[] [] (stmtOf (.atomicCompareExchange zero zero readX false .seqCst .seqCst false false)),
+      scS #[] ["x"] (.block #[] #[stmtOf (.atomicLoad lvX .seqCst false), stmtOf (.atomicStore lvX readX .seqCst false),
+        stmtOf (.atomicExchange lvX readX .seqCst false), stmtOf (.atomicRMW (.ptrAdd 1 false) lvX readX true .seqCst),
+        stmtOf (.atomicCompareExchange lvX lvX readX false .seqCst .seqCst false false), stmtOf (.atomicFence .seqCst)])) =
+      (false, false, false, false, false, true) := by
+  decide +kernel
+
 end VerifiedCC.Proof.Progress.ScopeTests
