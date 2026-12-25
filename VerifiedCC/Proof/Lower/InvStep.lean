@@ -334,6 +334,7 @@ theorem objPos_step (hO : ObjsPos ps)
   | retOut _ _ hr hx hrs => cases hm'; exact objPos_recordRet (objPos_revealShared hrs (objPos_exposeClosure hx (objPos_freeAll _ (objPos_toAbiRet hr (hp _ rfl)))))
   | extRet _ hops hv _ =>
     cases hm'
+    rw [(hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest, C.Mem.endEnvWrite_none]
     exact objPos_popView (objPos_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest)
       (objPos_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>

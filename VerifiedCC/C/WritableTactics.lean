@@ -7,7 +7,7 @@ import VerifiedCC.C.WritableFacts
 /-!
 # Tactics closing writability goals of concrete test blocks
 
-`writable_bytes`, `zero_dst` and `bf_writable`, over the lemmas of
+`writable_bytes`, `env_writable`, `zero_dst` and `bf_writable`, over the lemmas of
 `VerifiedCC/C/WritableFacts.lean`. They live apart from those lemmas so
 that `WritableFacts` holds no syntax quotation and can name a mutation's
 killing lemma (docs/design/MUTATIONS.md).
@@ -17,6 +17,12 @@ killing lemma (docs/design/MUTATIONS.md).
 storage with no `const` part (`Block.writableBytes_of_constFree`). -/
 macro "writable_bytes" : tactic =>
   `(tactic| exact VerifiedCC.C.Block.writableBytes_of_constFree (by decide) (by decide +kernel) _ _)
+
+/-- Closes `blk.EnvWritable off`, the environment's write check, for a
+concrete block of writable storage with no `const` part that is no
+returned call out's result buffer (`Block.envNoWrite`). -/
+macro "env_writable" : tactic =>
+  `(tactic| exact ⟨VerifiedCC.C.Block.writableBytes_of_constFree (by decide) (by decide +kernel) _ _, rfl⟩)
 
 /-- Closes `Mem.ZeroDst`'s block check for a concrete block of writable
 storage with no `const` part (`Block.zeroDst_of_constFree`). -/

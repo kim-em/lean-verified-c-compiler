@@ -1085,7 +1085,7 @@ theorem wEnvBadOps {R W : Nat → Bool} {A O Q : Nat → Prop}
     rcases h with h | h | h
     · have := hR b blk base (a - base) hb hal ho rfl hta (by omega)
       rw [show base + (a - base) = a by omega, h] at this; cases this
-    · have := hW b blk base (a - base) hb hal ho (wSel_of_writableBytes hwr (by omega) (by omega)) hta (by omega)
+    · have := hW b blk base (a - base) hb hal ho (wSel_of_writableBytes hwr.1 (by omega) (by omega)) hta (by omega)
       rw [show base + (a - base) = a by omega, h] at this; cases this
     · obtain ⟨w, hw, -⟩ := hI.contents b blk base (a - base) hb hal ho hta (by omega)
       rw [show base + (a - base) = a by omega, h] at hw; cases hw

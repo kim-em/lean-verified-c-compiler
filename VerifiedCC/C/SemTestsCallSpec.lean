@@ -1182,7 +1182,7 @@ theorem flagMem_minv : MInv (hMem2 flagBlk) := hMem2_minv rfl rfl rfl rfl
 def flagSet : Mem := (hMem2 flagBlk).update 1 (Mem.setBytes flagBlk 0 [.int 1])
 
 theorem flag_write {A : Nat → Prop} : (hMem2 flagBlk).EnvOps A [.write 128 1] flagSet :=
-  .write (b := 1) (blk := flagBlk) (base := 128) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (by writable_bytes) .nil
+  .write (b := 1) (blk := flagBlk) (base := 128) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (by env_writable) .nil
 
 /-- `h` is still the target at 64 after the write. -/
 theorem flagSet_target : CallInTarget LH flagSet 64 0 hF hBody :=

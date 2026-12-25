@@ -314,7 +314,7 @@ one; the ordinary access and sequencing rules still apply
 inductive EnvOps (A : Nat → Prop) : Mem → List EnvOp → Mem → Prop
   | nil {m} : EnvOps A m [] m
   | read {m m₁ m' a v ops} : ReadOK m a v m₁ → EnvOps A m₁ ops m' → EnvOps A m (.read a v :: ops) m'
-  | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
+  | write {m m' a v ops b blk base} : SharedAt m a b blk base → blk.EnvWritable (a - base) →
       EnvOps A (m.update b (setBytes blk (a - base) [.int v])) ops m' → EnvOps A m (.write a v :: ops) m'
   | alloc {m m' a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
       (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
@@ -354,9 +354,9 @@ constructors. -/
 inductive EnvBadOps (A : Nat → Prop) : Mem → List EnvOp → Prop
   | readBad {m a v ops} : (∀ b blk base, ¬ SharedAt m a b blk base) → EnvBadOps A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvBadOps A m₁ ops → EnvBadOps A m (.read a v :: ops)
-  | writeBad {m a v ops} : (∀ b blk base, SharedAt m a b blk base → ¬ blk.WritableBytes (a - base) 1) →
+  | writeBad {m a v ops} : (∀ b blk base, SharedAt m a b blk base → ¬ blk.EnvWritable (a - base)) →
       EnvBadOps A m (.write a v :: ops)
-  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.EnvWritable (a - base) →
       EnvBadOps A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvBadOps A m (.write a v :: ops)
   | allocBad {m a n ops} : (n = 0 ∨ (∃ i, i < n ∧ A (a + i)) ∨
       ∀ blk, (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
@@ -413,7 +413,7 @@ inductive EnvPlaceFail (A : Nat → Prop) : Mem → List EnvOp → Prop
       (intByte m₁ (blk.contents (a - base)) = some v ∨ intByte m₁ (blk.contents (a - base)) = none) →
       (¬ ∃ m', ExposeClosure [] m₁ m') → EnvPlaceFail A m (.read a v :: ops)
   | read {m m₁ a v ops} : ReadOK m a v m₁ → EnvPlaceFail A m₁ ops → EnvPlaceFail A m (.read a v :: ops)
-  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.WritableBytes (a - base) 1 →
+  | write {m a v ops b blk base} : SharedAt m a b blk base → blk.EnvWritable (a - base) →
       EnvPlaceFail A (m.update b (setBytes blk (a - base) [.int v])) ops → EnvPlaceFail A m (.write a v :: ops)
   | alloc {m a n ops blk} : 0 < n → (∀ i, i < n → ¬ A (a + i)) →
       (m.alloc n 1 .unknown (.object true) .envHeap false).1.blocks m.next = some blk →
@@ -549,7 +549,7 @@ inductive ArgView where
 6.7.3p6) is read-only to a contract, as its kind made it before the
 declared type carried it; an object with some `const` part only is
 writable, its `const` bytes refused write by write (`EnvOps.write`,
-`Block.WritableBytes`). -/
+`Block.EnvWritable`). -/
 def Block.shKind (blk : Block) : ShKind :=
   match blk.viewKind with
   | .object w => .object w blk.owner

@@ -64,7 +64,7 @@ theorem envOps_keep {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : m.E
     have hne : b' ≠ b := fun e => by
       subst e; rw [hs.1] at hb'; cases hb'
       rcases hw' with hw' | hw'
-      · exact absurd hwr.1 (by simp [hw'])
+      · exact absurd hwr.1.1 (by simp [hw'])
       · have := hs.2.2.2.1; rw [hw'.1] at this; cases this
     simp [Mem.update, hne, hb']
   | @alloc m₀ _ a n ops blk hn ha hb hv hkb hrest ih =>
@@ -121,7 +121,7 @@ theorem envOps_fnBlock {A : Nat → Prop} {m m' : Mem} {ops : List EnvOp} (he : 
       subst hb₁
       exfalso
       have hk' : blk.kind = blk'.kind := by simpa [Mem.setBytes] using hk
-      have hw : blk.isWritable = true := hwr.1
+      have hw : blk.isWritable = true := hwr.1.1
       revert hw hf
       simp only [Block.isWritable, Block.isObject, hk']
       split <;> simp

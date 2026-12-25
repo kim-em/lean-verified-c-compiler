@@ -1179,7 +1179,7 @@ theorem extRet_dbl (L : Linked) (hT : L.target = T) (E : EnvSpec) (log : List Ev
     (hops : m.EnvOps (E.area log) ops m₁) (hr : rt.ty = .float .double)
     (hp : PlugRet e (.hole fp) (.val (.f64 x) fp.settleCall) e') (hbr : ¬ RetBreach log m₁) :
     Step L E log (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet (some (.sse 64 x)) ops))
-      (.expr e' c k { a with outDest := none } stk m₁.popView) := by
+      (.expr e' c k { a with outDest := none } stk (m₁.endEnvWrite a.outDest).popView) := by
   refine .extRet hal hops ?_ hp hbr
   unfold ExtRetVal
   simp only [hr, retInMem, Bool.false_eq_true, ↓reduceIte]

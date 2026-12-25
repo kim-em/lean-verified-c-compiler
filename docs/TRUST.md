@@ -2070,10 +2070,15 @@ assumes of the other code in the process:
     bound in a type name belongs to the enclosing one. If a jump out of
     a GNU statement expression abandons the full expression, the buffer
     stays allocated and shared until the calling function returns.
-  - **What the premise lets the environment do with it.** Until then,
-    the environment may read and write the buffer's bytes with its
-    operations (`Mem.EnvOps`), as any live shared storage of the units,
-    in a later call out or in a callback. Raw byte access does not make
+  - **What the premise lets the environment do with it.** Until the
+    call returns, the environment may read and write the buffer's bytes
+    with its operations (`Mem.EnvOps`), as any live shared storage of the
+    units. After the return, in a later call out or in a callback, it may
+    still read them but may not write them: `C.Step.extRet` marks the
+    buffer (`Block.envNoWrite`), and such a write is the environment's
+    violation (`Block.EnvWritable`, `Mem.EnvBadOps.writeBad`). The mark
+    leaves the buffer shared and in every view, and no store of the
+    units' reads it. Raw byte access does not make
     the buffer an object: a callback given its address as the
     callback's own result destination finds no object there, so that
     call in fails `C.InArgs.mem` and is the environment's violation

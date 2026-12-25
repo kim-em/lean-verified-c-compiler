@@ -2094,7 +2094,8 @@ theorem thread_create_unannounced_any (args : List AbiVal) (hist : List Event)
     (k : Cont) (a : Act) (m : Mem) (hbr : ¬ RetBreach log m) :
     Step LV EnvSpec.any log (.wait [.pending "pthread_create" args hist intTy (.hole []) .discard k a] m)
       (some (.extRet (some (.mk 32 0)) []))
-        (.expr (.val (.int 0) (Footprint.settleCall [])) .discard k { a with outDest := none } [] m.popView) :=
+        (.expr (.val (.int 0) (Footprint.settleCall [])) .discard k { a with outDest := none } []
+          (m.endEnvWrite a.outDest).popView) :=
   .extRet trivial .nil (OfAbiRet.val (.int (k := .int) (n := 4) (by decide) rfl rfl)) .here hbr
 
 /-- **Ending the main thread before the process** (`thrd_exit` from

@@ -130,6 +130,17 @@ structure Block where
   handoff (`Mem.EnvOps.loaderWrite`, `Mem.handedOff`). `none` for every
   other block, every allocation's included. -/
   loaderData : Option String := none
+  /-- **The environment may no longer write the block** (Quake Q5 PR
+  C2, F2): the result buffer of a call out returned in memory after
+  that call's return (C17 6.2.4p8; psABI §3.2.3). Set only by
+  `Step.extRet`, on the block `Act.outDest` keeps; read only by the
+  environment's write rules (`Block.EnvWritable`: the `write` rules of
+  `Mem.EnvOps`, `Mem.EnvBadOps` and `Mem.EnvPlaceFail`, and
+  `Mem.EnvBadOps.writeBad`). The block stays shared: the environment
+  still reads it and contracts still see it (`Mem.SharedAt`,
+  `Mem.sharedView`), and a store of the units' is unaffected. `false`
+  for every other block, every allocation's included. -/
+  envNoWrite : Bool := false
 
 /-- The block is an object (not a function designator). -/
 def Block.isObject (blk : Block) : Bool :=
@@ -196,6 +207,12 @@ def Block.WritableAt (blk : Block) (off n : Nat) (mask : Nat → BitVec 8) : Pro
 /-- All bits of the bytes `[off, off + n)` of the block may be modified. -/
 def Block.WritableBytes (blk : Block) (off n : Nat) : Prop :=
   blk.WritableAt off n (fun _ => 255)
+
+/-- The environment may write byte `off` of the block: it may be
+modified (`WritableBytes`), and the block is not a returned call out's
+result buffer (`Block.envNoWrite`). -/
+def Block.EnvWritable (blk : Block) (off : Nat) : Prop :=
+  blk.WritableBytes off 1 ∧ blk.envNoWrite = false
 
 /-! ### Bytes, chunks and values -/
 

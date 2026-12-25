@@ -656,7 +656,7 @@ theorem memC₁_eq : memC₁ = memC 0 := by
 
 /-- The decrement's operations: writing 0 over the count of 1. -/
 theorem dec_write_ops {A : Nat → Prop} : (memC 1).EnvOps A [.write 0x3000 0] memC₁ :=
-  .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ (by writable_bytes) .nil
+  .write ⟨rfl, rfl, rfl, rfl, rfl, by omega, by simp [cntBlk, bytesBlk, blk0]⟩ (by env_writable) .nil
 
 /-- **The decrement**: from a count of 1 the environment writes 0, and
 the call stays pending. -/

@@ -1159,7 +1159,7 @@ theorem pq_keeps : KeepsInv LPQ cbE DZero [] pqMem pqLog 64 [] pqOps 0 0 := ⟨p
 def dSet : Mem := pqMem.pushView.recordRet.popView.recordRet.update 2 (Mem.setBytes dBlk 0 [.int 1])
 
 theorem d_write {A : Nat → Prop} : pqMem.pushView.recordRet.popView.recordRet.EnvOps A [.write 96 1] dSet :=
-  .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (by writable_bytes) .nil
+  .write (b := 2) (blk := dBlk) (base := 96) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ (by env_writable) .nil
 
 theorem dSet_block {b : BlockId} {blk : Block} (h : dSet.blocks b = some blk) :
     (b = 2 ∧ blk = Mem.setBytes dBlk 0 [.int 1]) ∨ (b ≠ 2 ∧ pqMem.blocks b = some blk) := by

@@ -855,7 +855,7 @@ theorem asm_callIn_mem_ops_bad (log : List Event) (k : Cont) (a : Act) (f : Nat)
       .envWrong := by
   have hc : ¬ ContractOK L EnvSpec.any log mem [.asm addMemInfo [] [] [] [] k a] (.callIn f [] [.write 48 1] 0 0) :=
     fun h => absurd (h.2.2 _ (List.mem_singleton_self _)) (by decide)
-  exact ⟨hc, .envBad (.inr ⟨_, .write sharedG (by writable_bytes) .nil, hs _ (.write sharedG (by writable_bytes) .nil), .inl hc⟩)⟩
+  exact ⟨hc, .envBad (.inr ⟨_, .write sharedG (by env_writable) .nil, hs _ (.write sharedG (by env_writable) .nil), .inl hc⟩)⟩
 
 /-- **An end of the process during a block carries input and output
 only** (`asmRespOK`): under `EnvSpec.any`, even with `"memory"`, an

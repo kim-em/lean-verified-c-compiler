@@ -3344,9 +3344,17 @@ destination's padding through a character type is defined. Indeterminate member 
   address none fits (`Step.volUB`, `Step.initVolUB` for a fresh
   `volatile` object), or the bounded-placement imprecision of
   [c17-129](#c17-129). The environment can read and write the buffer
-  through its shared storage (`Mem.SharedAt`, `Mem.EnvOps`) until it is
-  freed, and a later call's contract sees it in its views, so its
-  precondition's verdict can depend on it (docs/TRUST.md).
+  through its shared storage (`Mem.SharedAt`, `Mem.EnvOps`) until the
+  call returns. After the return it may still read the buffer, until the
+  end of the full expression frees it, but may not write it: `Step.extRet`
+  marks the buffer (`Mem.endEnvWrite`, `Block.envNoWrite`), and a later
+  write of the environment's to it is the environment's violation
+  (`Block.EnvWritable`, `Mem.EnvBadOps.writeBad`; Quake Q5 PR C2, F2).
+  The buffer stays shared: a later call's contract sees it in its views
+  as before, so its precondition's verdict can still depend on it
+  (docs/TRUST.md). This takes nothing from a program: no store of the
+  units' reads the mark, and the units have no pointer to the buffer
+  anyway.
 * A whole read or assignment through a non-volatile structure lvalue
   designating a volatile object (`*(struct s *)&v` for `volatile struct
   s v`, 6.7.3p6) is undefined (`RedUB.volAgg`, *Volatile accesses*).

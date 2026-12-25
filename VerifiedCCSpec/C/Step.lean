@@ -862,6 +862,17 @@ inductive OfAbiRet (cs : Array Composite) (es : Array EnumInfo) : Mem → CType 
   | void {m} : OfAbiRet cs es m .void none m .void
   | val {m t a m' v} : OfAbi L.target cs es m t a m' v → OfAbiRet cs es m t (some a) m' v
 
+/-- The memory after the return of a call out whose result buffer is
+`p` (`Act.outDest`, a call with a result in memory): the environment may
+no longer write the buffer (`Block.envNoWrite`; Quake Q5 PR C2, F2),
+which stays shared, so the environment may still read it until the end
+of the full expression frees it (`Step.tmpsEnd`). Unchanged for a call
+with no buffer. -/
+def Mem.endEnvWrite (m : Mem) : Option Ptr → Mem
+  | some (.blk b _ _) =>
+    { m with blocks := fun b' => if b' = b then (m.blocks b').map ({ · with envNoWrite := true }) else m.blocks b' }
+  | _ => m
+
 /-- **The value an external call returns** to the activation `a` that
 made it, with result type `rt`, read in `m` (giving `m₂`). A structure
 result returned in memory (`retInMem`) is read from the temporary the
@@ -2752,13 +2763,16 @@ inductive Step : State → Option Event → State → Prop
   to the call out's witness `sp`, when the trace has such a call
   (`RetBreach`). The call's operands are settled,
   by the call, with the first operands of the sequenced operators it is
-  evaluated after (`PlugRet`), as for `retInternal`. -/
+  evaluated after (`PlugRet`), as for `retInternal`. After the return
+  the environment may no longer write the call's result buffer, if it
+  has one (`Mem.endEnvWrite`, `Block.envNoWrite`), which it may still
+  read until the end of the full expression (`Step.tmpsEnd`). -/
   | extRet {f args hist rt e c k a stk m r ops m₁ m₂ v fp e'} :
       (E.contract f).allowed (L.profile a.unit).std (Event.eraseLog (m.histView log)) args (Event.eraseLog hist) m.lastView m.sharedView (.extRet r ops) → m.EnvOps (E.area log) ops m₁ →
       ExtRetVal L m₁ a rt r m₂ v → PlugRet e (.hole fp) (.val v fp.settleCall) e' →
       ¬ RetBreach log m₁ →
       Step (.wait (.pending f args hist rt e c k a :: stk) m) (some (.extRet r ops))
-        (.expr e' c k { a with outDest := none } stk m₂.popView)
+        (.expr e' c k { a with outDest := none } stk (m₂.endEnvWrite a.outDest).popView)
   /-- The environment calls a function shared with it, at the top level
   or as a callback during an external call or an `asm` block (one with
   `asmMemory`, `asmRespOK`), as `ContractOK` allows. The definition is in the ABI

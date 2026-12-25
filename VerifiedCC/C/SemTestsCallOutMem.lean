@@ -76,9 +76,13 @@ unit 0's table; its temporary is shared and not exposed.
   freed (`not_p_zero`, which evaluates `truth` of `.addr 4096` there:
   the step that makes `!p` 0 in `p = (g(), (unsigned char *)a)`); a pointer a callback receives with
   that address has none either (`callback_ptr_addr_only`). The
-  environment reads and writes it after the return
-  (`env_rw_after_return`), and not after the end of the full expression
-  (`env_read_after_end_bad`).
+  environment reads and writes it before the return
+  (`env_rw_before_return`); after the return it still reads it
+  (`env_read_after_return`) but may not write it (Quake Q5 PR C2, F2:
+  `Block.envNoWrite`; `write_after_return_bad`, which pins the mark on
+  `Step.extRet`), and a store of the units' to it is unaffected
+  (`store_after_return`); after the end of the full expression it
+  cannot even read it (`env_read_after_end_bad`).
 
 The traces below (PR C2-low) pin these down further:
 
@@ -88,7 +92,8 @@ The traces below (PR C2-low) pin these down further:
 * **The result is the bytes the environment wrote** (`ret_writes`): a
   response writing `0xAB` returns an aggregate whose first byte is `0xAB`,
   whatever INTEGER bits it returns (`extRetVal_bits`), and a later write
-  to the temporary leaves that value as it was (`later_write_keeps_result`).
+  to the temporary is the environment's violation, the result being the
+  value copied out at the return (`later_write_bad`).
 * **Two temporaries, and an abandoned one** (`first_call_tmps`,
   `second_call_tmps`, `two_tmps_end`, `abandon_then_complete`): the IDs
   recorded, in order, and the clock at which each dies, once.
@@ -99,9 +104,10 @@ The traces below (PR C2-low) pin these down further:
   destination of positive size (`onePast_no_resolve`), so a call in with
   it as its hidden argument has no `InArgs` (`adj_no_inArgs`).
 * **A later call's contract sees the temporary** (`pre_sees_tmp`,
-  `h_trace`, `tmp_gone_after_end`): its precondition sees it, its return
-  is judged against the handoff view and the current one, and after the
-  end of the full expression the temporary is gone from the view.
+  `h_write_bad`, `tmp_gone_after_end`): its precondition sees it after
+  `g` returned, a response of it writing the temporary is the
+  environment's violation (`Step.envBad`), and after the end of the full
+  expression the temporary is gone from the view.
 * **Exhaustion from a retained temporary** (`first_fills`,
   `full_unplaceable`, `second_mem_refused`, `after_free_places`): the
   first temporary fills the last hole, so a second in the same full
@@ -397,7 +403,7 @@ response carrying it is allowed is its contract's). -/
 theorem env_writes_temp (A : Nat → Prop) :
     ∃ m', mT.EnvOps A [.write 4096 1] m' :=
   ⟨_, .write (b := 1) (blk := tmpBlk) (base := 4096) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
-    ⟨rfl, fun _ _ _ _ _ h => h⟩ .nil⟩
+    ⟨⟨rfl, fun _ _ _ _ _ h => h⟩, rfl⟩ .nil⟩
 
 /-- **The temporary forwarded to a callback meets `InArgs.mem`'s
 writability and volatility premises**: its bytes are writable and none
@@ -542,6 +548,20 @@ theorem kT_eq : kT = .endBlock [1] .stop := rfl
 /-- The result `extRet` gives the full expression. -/
 def resT : RExpr := .val (.agg (Mem.getBytes tmpBlk 0 24)) (Footprint.settleCall [])
 
+/-- The temporary after its call's return: the environment may no longer
+write it (`Block.envNoWrite`; Quake Q5 PR C2, F2). -/
+def tmpBlkR : Block := { tmpBlk with envNoWrite := true }
+
+/-- The memory `Step.extRet` resumes `g()`'s caller with, before its view
+is popped: the temporary marked (`Mem.endEnvWrite` of `aT.outDest`). -/
+def mR : Mem := mT.endEnvWrite aT.outDest
+
+theorem mR_blocks (b : BlockId) :
+    mR.blocks b = if b = 0 then some sBlk else if b = 1 then some tmpBlkR else none := by
+  by_cases h1 : b = 1
+  · subst h1; rfl
+  · simp only [mR, aT, Mem.endEnvWrite, h1, ↓reduceIte]; simp [mT, mem, h1]
+
 /-- **The return leaves the temporary alive, and the end of the full
 expression frees it**: from the pending call `g()` as a discarded full
 expression with block 1 its temporary, `Step.extRet` resumes it with
@@ -551,11 +571,11 @@ base. -/
 theorem ret_then_end (hbr : ¬ RetBreach log mT) :
     Step LS EnvSpec.any log (.wait [.pending "g" [] [] tTy (.hole []) (.tmps [1] .discard) kT aT] mT)
         (some (.extRet (some (.mk 64 4096)) []))
-        (.expr resT (.tmps [1] .discard) kT { aT with outDest := none } [] mT.popView) ∧
-    (mT.popView.blocks 1).map (·.alive) = some true ∧
-    Step LS EnvSpec.any log (.expr resT (.tmps [1] .discard) kT { aT with outDest := none } [] mT.popView) none
-        (.expr resT .discard (.endBlock [] .stop) { aT with outDest := none } [] (mT.popView.freeAll [1])) ∧
-    ((mT.popView.freeAll [1]).blocks 1).map (·.alive) = some false :=
+        (.expr resT (.tmps [1] .discard) kT { aT with outDest := none } [] mR.popView) ∧
+    (mR.popView.blocks 1).map (·.alive) = some true ∧
+    Step LS EnvSpec.any log (.expr resT (.tmps [1] .discard) kT { aT with outDest := none } [] mR.popView) none
+        (.expr resT .discard (.endBlock [] .stop) { aT with outDest := none } [] (mR.popView.freeAll [1])) ∧
+    ((mR.popView.freeAll [1]).blocks 1).map (·.alive) = some false :=
   ⟨.extRet trivial .nil extRetVal_reads .here hbr, rfl, .tmpsEnd rfl, rfl⟩
 
 /-- **A jump that abandons the full expression keeps the temporary until
@@ -610,7 +630,7 @@ ended**: the truth value of `.addr 4096` in the memory after
 `Step.tmpsEnd` freed the temporary (`ret_then_end`) is `true`, the
 value `!p` negates to 0. The test evaluates `truth` on the pointer
 directly, not the `!` redex. -/
-theorem not_p_zero : truth (mT.popView.freeAll [1]) (.ptr (.addr 4096)) = some true := rfl
+theorem not_p_zero : truth (mR.popView.freeAll [1]) (.ptr (.addr 4096)) = some true := rfl
 
 /-- **A pointer the environment passes with that address has no
 provenance either**: a callback's pointer argument, or its result
@@ -622,42 +642,93 @@ theorem callback_ptr_addr_only {T : Target} {cs : Array Composite} {es : Array E
   | ptr _ hi => exact cast_addr_only _ hi
   | funPtr hf _ => exact absurd hf (hq _)
 
-/-- **The environment reads and writes the temporary after the return**,
-as during a later call out or callback in the same full expression: in
-the memory `Step.extRet` resumes with (`ret_then_end`), byte 0 is shared
-storage (`Mem.SharedAt`), so a read and then a write of it are
-operations of the environment (`Mem.EnvOps`). -/
-theorem env_rw_after_return (A : Nat → Prop) :
-    ∃ m', mT.popView.EnvOps A [.read 4096 0, .write 4096 1] m' :=
-  ⟨_, .read ⟨1, tmpBlk, 4096, mT.popView, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩,
+/-- **Before the return the environment reads and writes the temporary**:
+in the memory the call waits in, byte 0 is shared storage
+(`Mem.SharedAt`) the environment may write (`Block.EnvWritable`), so a
+read and then a write of it are operations of the environment
+(`Mem.EnvOps`), as in a response that writes the result. -/
+theorem env_rw_before_return (A : Nat → Prop) :
+    ∃ m', mT.EnvOps A [.read 4096 0, .write 4096 1] m' :=
+  ⟨_, .read ⟨1, tmpBlk, 4096, mT, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩,
       .other (fun _ _ h => by cases h) .nil, .inr rfl,
       .done fun b blk _ hb => by
-        simp only [Mem.popView, mT, mem] at hb
+        simp only [mT, mem] at hb
         split at hb
         · cases hb; rfl
         · split at hb
           · cases hb; rfl
           · cases hb⟩
     (.write (b := 1) (blk := tmpBlk) (base := 4096) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
-      ⟨rfl, fun _ _ _ _ _ h => h⟩ .nil)⟩
+      ⟨⟨rfl, fun _ _ _ _ _ h => h⟩, rfl⟩ .nil)⟩
+
+/-- **After the return the environment still reads the temporary**, as
+during a later call out or callback in the same full expression: in the
+memory `Step.extRet` resumes with (`ret_then_end`), byte 0 is still
+shared storage, so a read of it is an operation of the environment. -/
+theorem env_read_after_return (A : Nat → Prop) : ∃ m', mR.popView.EnvOps A [.read 4096 0] m' :=
+  ⟨_, .read ⟨1, tmpBlkR, 4096, mR.popView, ⟨mR_blocks 1, rfl, rfl, rfl, rfl, by decide, by decide⟩,
+      .other (fun _ _ h => by cases h) .nil, .inr rfl,
+      .done fun b blk _ hb => by
+        simp only [Mem.popView, mR_blocks] at hb
+        split at hb
+        · cases hb; rfl
+        · split at hb
+          · cases hb; rfl
+          · cases hb⟩ .nil⟩
+
+/-- In a memory with `mR`'s blocks, no shared byte at 4096 may be written
+by the environment: the only one is the marked temporary's. -/
+theorem write_4096_bad {A : Nat → Prop} {m : Mem} (hm : m.blocks = mR.blocks) (v : BitVec 8) :
+    Mem.EnvBadOps A m [.write 4096 v] := by
+  refine .writeBad ?_
+  rintro b blk base ⟨hb, -, -, -, hadd, hle, hlt⟩ ⟨-, hw⟩
+  rw [hm, mR_blocks] at hb
+  split at hb
+  · cases hb; simp [sBlk] at hadd; subst hadd; simp [sBlk] at hlt
+  · split at hb
+    · cases hb; simp [tmpBlkR] at hw
+    · cases hb
+
+/-- **After the return the environment may not write the temporary**
+(Quake Q5 PR C2, F2): the return step (`Step.extRet`, taken here on its own so that a
+mutant of its result memory is caught in this theorem) resumes with a memory in which a write of byte 0 is the
+environment's violation (`Mem.EnvBadOps.writeBad`: `Block.envNoWrite`),
+though the byte is still shared (`env_read_after_return`). -/
+theorem write_after_return_bad (A : Nat → Prop) (hbr : ¬ RetBreach log mT) :
+    ∃ M, Step LS EnvSpec.any log (.wait [.pending "g" [] [] tTy (.hole []) (.tmps [1] .discard) kT aT] mT)
+        (some (.extRet (some (.mk 64 4096)) []))
+        (.expr resT (.tmps [1] .discard) kT { aT with outDest := none } [] M) ∧
+      Mem.EnvBadOps A M [.write 4096 1] :=
+  ⟨_, .extRet trivial .nil extRetVal_reads .here hbr, write_4096_bad rfl 1⟩
+
+/-- **A store of the units' to the temporary after the return is
+unaffected** (`Block.envNoWrite` is read only by the environment's write
+rules): in the resumed memory, a 24-byte store to the temporary's start
+(`Mem.StoreAgg`, as a structure assignment's) has its premises. The
+units have no pointer to the temporary (`call_out_mem_unexposed`); this
+pins the store rule alone. -/
+theorem store_after_return :
+    ∃ m', mR.popView.StoreAgg 24 8 (.blk 1 0 .whole) (List.replicate 24 (.int 0)) 1 0 m' :=
+  ⟨_, .mk (.blk (mR_blocks 1) rfl rfl (by decide) (SemTestsVarargs.aligned_of (mR_blocks 1) (by decide) (by decide)))
+    (mR_blocks 1) ⟨rfl, fun _ _ _ _ _ h => h⟩ rfl⟩
 
 /-- **And after the end of the full expression it is inaccessible**: in
 the memory after `Step.tmpsEnd` (`ret_then_end`), no shared live block
 holds address 4096, so a read of it is the environment's violation
 (`Mem.EnvBadOps.readBad`). -/
 theorem env_read_after_end_bad (A : Nat → Prop) :
-    Mem.EnvBadOps A (mT.popView.freeAll [1]) [.read 4096 0] := by
+    Mem.EnvBadOps A (mR.popView.freeAll [1]) [.read 4096 0] := by
   refine .readBad ?_
   rintro b blk base ⟨hb, hal, -, -, hadd, hle, hlt⟩
   by_cases h1 : b = 1
   · subst h1
-    simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mT, mem] at hb
+    simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mR_blocks] at hb
     subst hb; simp at hal
   · by_cases h0 : b = 0
     · subst h0
-      simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mT, mem] at hb
+      simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mR_blocks] at hb
       subst hb; simp [sBlk] at hadd; subst hadd; simp [sBlk] at hlt
-    · simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mT, mem, h1, h0] at hb
+    · simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mR_blocks, h1, h0] at hb
 
 /-! ### The hidden argument is the temporary's address (PR C2-low, C2-ext r2 P3 1) -/
 
@@ -703,7 +774,7 @@ theorem wBlk_head : (Mem.getBytes wBlk 0 24).head? = some (.int 0xAB) := rfl
 operation of the environment's. -/
 theorem env_write_AB (A : Nat → Prop) : mT.EnvOps A [.write 4096 0xAB] mW :=
   .write (b := 1) (blk := tmpBlk) (base := 4096) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
-    ⟨rfl, fun _ _ _ _ _ h => h⟩ .nil
+    ⟨⟨rfl, fun _ _ _ _ _ h => h⟩, rfl⟩ .nil
 
 theorem tmpW_resolve : Mem.Resolve mW (mW.norm (.blk 1 0 .whole)) 24 8 1 0 :=
   .blk rfl rfl rfl (by decide) (SemTestsVarargs.aligned_of rfl (by decide) (by decide))
@@ -725,24 +796,32 @@ then reads the result from the written temporary. -/
 theorem ret_writes :
     Step LS EnvSpec.any [] (.wait [.pending "g" [] [] tTy (.hole []) (.tmps [1] .discard) kT aT] mT)
         (some (.extRet (some (.mk 64 4096)) [.write 4096 0xAB]))
-        (.expr resW (.tmps [1] .discard) kT { aT with outDest := none } [] mW.popView) :=
+        (.expr resW (.tmps [1] .discard) kT { aT with outDest := none } [] (mW.endEnvWrite aT.outDest).popView) :=
   .extRet trivial (env_write_AB _) (extRetVal_bits 4096) .here (RetBreach.nil _)
 
-/-- The temporary after a later write of `0xCD`. -/
-def wBlk₂ : Block := Mem.setBytes wBlk 0 [.int 0xCD]
-
-/-- **A later environment write to the temporary leaves the returned
-value as it was**: the result is a value, copied out at the return, so a
-write of `0xCD` to the temporary in the resumed memory (as during a
-later call out in the same full expression, `env_rw_after_return`)
-changes the temporary's first byte and not the result's. -/
-theorem later_write_keeps_result (A : Nat → Prop) :
-    mW.popView.EnvOps A [.write 4096 0xCD] (mW.popView.update 1 wBlk₂) ∧
-      (Mem.getBytes wBlk₂ 0 24).head? = some (.int 0xCD) ∧
+/-- **A later environment write to the temporary is the environment's
+violation, and the result is the value copied out at the return**
+(Quake Q5 PR C2, F2): in the memory `ret_writes` resumes with, a write of
+`0xCD` to the temporary's first byte (as during a later call out in the
+same full expression) breaks the environment's contract
+(`Mem.EnvBadOps.writeBad`: `Block.envNoWrite`), and the result is the
+value read at the return, whose first byte is `0xAB`. -/
+theorem later_write_bad (A : Nat → Prop) :
+    Mem.EnvBadOps A (mW.endEnvWrite aT.outDest).popView [.write 4096 0xCD] ∧
       resW = .val (.agg (Mem.getBytes wBlk 0 24)) (Footprint.settleCall []) ∧
-      (Mem.getBytes wBlk 0 24).head? = some (.int 0xAB) :=
-  ⟨.write (b := 1) (blk := wBlk) (base := 4096) ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩
-    ⟨rfl, fun _ _ _ _ _ h => h⟩ .nil, rfl, rfl, rfl⟩
+      (Mem.getBytes wBlk 0 24).head? = some (.int 0xAB) := by
+  refine ⟨.writeBad ?_, rfl, rfl⟩
+  rintro b blk base ⟨hb, -, -, -, hadd, hle, hlt⟩ ⟨-, hw⟩
+  by_cases h1 : b = 1
+  · subst h1
+    simp only [Mem.popView, Mem.endEnvWrite, aT, mW, Mem.update, ↓reduceIte, Option.map_some,
+      Option.some.injEq] at hb
+    subst hb; simp at hw
+  · by_cases h0 : b = 0
+    · subst h0
+      simp [Mem.popView, Mem.endEnvWrite, aT, mW, Mem.update, mT, mem] at hb
+      subst hb; simp [sBlk] at hadd; subst hadd; simp [sBlk] at hlt
+    · simp [Mem.popView, Mem.endEnvWrite, aT, mW, Mem.update, mT, mem, h0, h1] at hb
 
 /-! ### Two temporaries, and an abandoned one (C2-ext r2 P3 3) -/
 
@@ -930,14 +1009,10 @@ theorem adj_no_inArgs {d : FunctionDecl} {body : FunctionBody} {args : List AbiV
 def tmpSh : ShBlock := ⟨4096, 24, tmpBlk.shKind⟩
 
 /-- `void h(void)`'s contract: its precondition needs the temporary of
-the earlier call `g()` in the shared view; its return is permitted only
-where byte 4096 had no value when control passed to the environment
-(`Mem.lastView`) and has `0xAB` now (`Mem.sharedView`). -/
+the earlier call `g()` in the shared view; it allows every response. -/
 def cH : Contract where
   pre _ _ _ V := V.blocks tmpSh
-  allowed _ _ _ _ V₀ V e := match e with
-    | .extRet _ _ => (∀ v, ¬ V₀.byte 4096 v) ∧ V.byte 4096 0xAB
-    | _ => True
+  allowed _ _ _ _ _ _ _ := True
 
 def EH : EnvSpec := { contract := fun _ => cH }
 
@@ -949,59 +1024,31 @@ def pH (hist : List Event) : Frame := .pending "h" [] hist voidTy (.hole []) (.t
 /-- **The temporary of `g()` is in the view `h`'s precondition is judged
 in** (`Mem.sharedView` of the memory after `g` returned), so `h`'s call
 is not undefined for lack of it ... -/
-theorem pre_sees_tmp (std : Std) (log : List Event) : (EH.contract "h").pre std log [] mT.popView.sharedView :=
+theorem pre_sees_tmp (std : Std) (log : List Event) : (EH.contract "h").pre std log [] mR.popView.sharedView :=
   ⟨1, rfl⟩
 
-/-- No byte of `mT` at 4096 has a value: the temporary's is indeterminate. -/
-theorem mT_no_byte (v : BitVec 8) : ¬ mT.sharedView.byte 4096 v := by
-  rintro ⟨b, blk, base, ⟨hb, -, -, -, ha, hle, hlt⟩, hi⟩
-  simp only [mT, mem] at hb
-  split at hb
-  · cases hb; simp [sBlk] at ha; subst ha; simp [sBlk] at hlt
-  · split at hb
-    · cases hb; simp [tmpBlk] at ha; subst ha; simp [tmpBlk, Mem.intByte] at hi
-    · cases hb
-
-/-- The memory after the environment's write of `0xAB` during `h`'s call. -/
-def mH : Mem := mT.pushView.update 1 wBlk
-
-theorem mH_byte : mH.sharedView.byte 4096 0xAB := ⟨1, wBlk, 4096, ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩, rfl⟩
-
-/-- **... a response of `h` changes the temporary's byte** (`Step.envStep`,
-a write of `0xAB`, the call staying pending), **and its return is judged
-against the view at the call, not the current one**: `cH.allowed` holds
-of the return with the handoff view (`Mem.lastView`, in which the byte had
-no value) and the current view (in which it is `0xAB`), and would not
-with the current view in both places. The trace ends where `Step.extRet`
-resumes the full expression; its end (`Step.tmpsEnd`) is
-`tmp_gone_after_end`'s. -/
-theorem h_trace :
-    Step LS EH [] (.wait [pH []] mT.pushView) (some (.envStep [.write 4096 0xAB]))
-        (.wait [pH [.envStep [.write 4096 0xAB]]] mH) ∧
-    Step LS EH [] (.wait [pH [.envStep [.write 4096 0xAB]]] mH) (some (.extRet none []))
-        (.expr (.val .void (Footprint.settleCall [])) (.tmps [1] .discard) kT { aT with outDest := none } [] mH.popView) ∧
-    ¬ cH.allowed .c17 [] [] [.envStep [.write 4096 0xAB]] mH.sharedView mH.sharedView (.extRet none []) := by
-  refine ⟨.envStep trivial (.write (b := 1) (blk := tmpBlk) (base := 4096)
-      ⟨rfl, rfl, rfl, rfl, rfl, by decide, by decide⟩ ⟨rfl, fun _ _ _ _ _ h => h⟩ .nil),
-    .extRet ⟨mT_no_byte, mH_byte⟩ .nil ?_ .here (RetBreach.nil _), fun h => h.1 _ mH_byte⟩
-  unfold ExtRetVal
-  split
-  case isTrue hc => exact absurd hc (by decide)
-  exact .void
+/-- **A response of `h` writing `g()`'s temporary is the environment's
+violation** (Quake Q5 PR C2, F2): in the memory `h`'s call waits in
+after `g` returned (`mR`, with `h`'s view pushed), a write of `0xAB` to
+the temporary's first byte breaks the environment's contract
+(`Step.envBad`, `Mem.EnvBadOps.writeBad`: `Block.envNoWrite`), whatever
+`h`'s contract allows, though `h`'s precondition sees the temporary
+(`pre_sees_tmp`). -/
+theorem h_write_bad : Step LS EH [] (.wait [pH []] mR.pushView) (some (.envStep [.write 4096 0xAB])) .envWrong :=
+  .envBad (.inl (write_4096_bad (m := mR.pushView) rfl _))
 
 /-- **After the end of the full expression the temporary is gone from
 the live view** (`Mem.sharedView`), so a later call whose precondition
 needs it is undefined (`Step.callPreUB`). -/
 theorem tmp_gone_after_end (std : Std) (log : List Event) :
-    ¬ (EH.contract "h").pre std log [] (mH.popView.freeAll [1]).sharedView := by
+    ¬ (EH.contract "h").pre std log [] (mR.popView.freeAll [1]).sharedView := by
   rintro ⟨b, hb⟩
   by_cases h1 : b = 1
-  · subst h1; simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mH, Mem.pushView, Mem.shBlock?] at hb
+  · subst h1; simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mR_blocks, Mem.shBlock?] at hb
   · by_cases h0 : b = 0
     · subst h0
-      simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mH, Mem.pushView, Mem.shBlock?, mT, mem, sBlk,
-        tmpSh] at hb
-    · simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mH, Mem.pushView, Mem.shBlock?, mT, mem, h1, h0] at hb
+      simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mR_blocks, Mem.shBlock?, sBlk, tmpSh] at hb
+    · simp [Mem.freeAll, Mem.free, Mem.update, Mem.popView, mR_blocks, Mem.shBlock?, h1, h0] at hb
 
 /-! ### Exhaustion from a retained temporary (C2-ext r2 P3 6) -/
 

@@ -579,6 +579,7 @@ theorem funBlocks_step
   | retOutRefused => cases hm'
   | extRet _ hops hv _ =>
     cases hm'
+    rw [(hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest]
     exact funBlocks_popView (funBlocks_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest)
       (funBlocks_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
@@ -701,6 +702,7 @@ theorem expAddr_step
   | retOutRefused => cases hm'
   | extRet _ hops hv _ =>
     cases hm'
+    rw [(hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest]
     exact expAddr_popView (expAddr_ofAbiRet (hv.ofAbiRet_of_outDest (hinv.sinv.2.2 _ (List.mem_cons_self ..)).1.outDest)
       (expAddr_envOps hops (hp _ rfl)))
   | callIn _ ht _ hops hv _ hb | callInVol _ ht _ hops hv _ hb =>
@@ -1063,7 +1065,9 @@ theorem extRet_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : 
     have hst := C.Step.extRet (L := srcL ps) (E := E) (log := log) (c := c) (k := k) (a := a) (stk := stk₀) ha hops'
       ((C.extRetVal_iff_ofAbiRet (retTyR_retInMem (es := (srcL ps).enums a.unit) hr)).2 (by rw [retTyR_nonAtomic hr]; exact hv')) hpl
       (fun h => hbr ((retBreach_withExt _ _ _).1 h))
-    rw [C.Act.outDest_none_eq ((wait_memOK hinv).2.2 _ (List.mem_cons_self ..)).1.outDest] at hst
+    have hod := ((wait_memOK hinv).2.2 _ (List.mem_cons_self ..)).1.outDest
+    rw [hod, C.Act.outDest_none_eq hod] at hst
+    change C.Step _ _ _ _ _ (.expr _ _ _ _ _ (m₂.withExt m.extCalls).popView) at hst
     refine ⟨_, hst, .inr (.inr ⟨meas .skip K, .expr (hA.setDst dst v (hA.frameDst hlr.1)) hX hXv
       (hres X e c k a dst _ _ a' rt₀ fp e' v _ _ hsusp hpl (map_abiOf_ty rt₀ rt.ty ▸ retVal_ofAbiRet hv)
         (map_abiOf_ty rt₀ rt.ty ▸ (hdc none).1) (by exact memEq_withExt m₂.popView m.extCalls))

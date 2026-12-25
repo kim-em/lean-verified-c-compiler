@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.CStep.EndEnvWrite
 import Lean.Elab.Tactic
 import VerifiedCCSpec.C.CallSpec
 import VerifiedCCSpec.C.Closed
@@ -229,6 +230,12 @@ theorem shk_update_fresh {S Y : Mem} {b : BlockId} {blk' : Block} (h : ShapeKeep
 
 theorem ShapeKeep.next_le {m m' : Mem} (h : ShapeKeep m m') : m.next ≤ m'.next := h.1
 
+theorem shk_endEnvWrite (m : Mem) (p : Option Ptr) : ShapeKeep m (m.endEnvWrite p) := by
+  refine ⟨by simp, fun b blk _ hb => ?_⟩
+  rcases blocks_endEnvWrite_some (p := p) hb with h | h
+  · exact ⟨_, h, rfl, rfl⟩
+  · exact ⟨_, h, rfl, rfl⟩
+
 theorem shk_alloc_snd {m m' : Mem} {n al ty kind owner rl b} (h : m.alloc n al ty kind owner rl = (m', b)) :
     b = m.next := by
   have : (m.alloc n al ty kind owner rl).2 = m.next := rfl
@@ -309,6 +316,7 @@ macro "shk_one" : tactic =>
     | (shk_head Mem.recordRet; with_reducible refine ShapeKeep.trans ?_ (shk_recordRet _))
     | (shk_head Mem.pushView; with_reducible refine ShapeKeep.trans ?_ (shk_pushView _))
     | (shk_head Mem.popView; with_reducible refine ShapeKeep.trans ?_ (shk_popView _))
+    | (shk_head Mem.endEnvWrite; with_reducible refine ShapeKeep.trans ?_ (shk_endEnvWrite _ _))
     | (shk_head Mem.recordExt; with_reducible refine ShapeKeep.trans ?_ (shk_recordExt _ _ _ _))
     | (shk_head Mem.setLive; with_reducible refine ShapeKeep.trans ?_ (shk_setLive _ _ _ _))
     | (shk_head Mem.setAt; with_reducible refine ShapeKeep.trans ?_ (shk_setAt _ _ _ _))
