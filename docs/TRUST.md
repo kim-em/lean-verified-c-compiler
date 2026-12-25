@@ -2007,13 +2007,16 @@ assumes of the other code in the process:
     name (psABI §3.2.3), so a caller lowering `g = f()` must not pass
     `&g` when `f` can read `g`; the semantics stores the result where it
     is given.
-  - On an executable's executions, foreign space on the modelled stack
-    cannot be used: the executable's footprint reserves the whole stack
-    (`Open.footprint`, below), so a caller that passes a buffer of its
-    own frame (`%rsp`, as GCC does for `struct S r = f();`) is the
-    environment's violation. A live, aligned, writable object of the
-    units there (a local whose address they gave the environment) can
-    still be the destination when it meets `C.InArgs.mem`.
+  - **Covered result buffers.** A result buffer is covered when it is on
+    the heap, in an object the environment announced, or a live object
+    of the units whose address they gave the environment, and it meets
+    `C.InArgs.mem` (the address decodes and resolves, at the result's
+    size and alignment, to writable bytes with no volatile bits). On an
+    executable's executions the executable's footprint reserves the
+    whole modelled stack (`Open.footprint`, below), so a foreign caller's
+    stack-local result buffer (the address of a buffer in its own frame,
+    as GCC passes for `struct S r = f();`) is the environment's violation
+    and outside the guarantee; #1324 tracks covering it.
 
   In the source model, the address is call metadata of the callee's
   activation (`C.Act.resDest`), which only the return reads
@@ -2059,7 +2062,7 @@ assumes of the other code in the process:
   passes its address as the first, INTEGER, argument; the pending
   activation keeps it (`Act.outDest`). The buffer is shared but not
   exposed, so no integer the program or the environment converts to a
-  pointer gets its provenance (docs/C-SEMANTICS.md, c17-C2E-1). The
+  pointer gets its provenance (docs/C-SEMANTICS.md, c17-1568-1). The
   return is INTEGER 64 bits, and `C.Step.extRet` reads the result from
   the buffer, as bytes, and clears `Act.outDest`; it does not free the
   buffer.

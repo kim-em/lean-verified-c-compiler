@@ -362,7 +362,7 @@ theorem step_retInternal {L : Linked} {E : EnvSpec} {log : List Event} {v : Val}
     l = none ∧ ∃ fp e', PlugRet e (.hole fp) (.val v fp.settleCall) e' ∧ s = .expr e' c k' a' stk (m.freeAll k.scopes) := by
   cases hs with
   | retInternal _ _ hp => exact ⟨rfl, _, _, hp, rfl⟩
-  | retInternalMem h | retInternalMemMissing h | retInternalMemRefused h | retInternalMemShareUB h =>
+  | retInternalMem h | retInternalMemMissing h =>
     rw [hrm] at h; cases h
   | retIndetUB h => exact absurd hpass h
   | retOut hne => exact absurd rfl (hne _ _ _ _ _)

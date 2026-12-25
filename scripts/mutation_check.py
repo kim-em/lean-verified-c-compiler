@@ -24940,7 +24940,7 @@ MUTATIONS += [
     dict(id="q5-c2-retmem-nostore",
          what="Step.retInternalMem: the caller resumes from the memory before the store",
          file=C_STEP,
-         hunks=[("      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m₂.freeAll k.scopes))",
+         hunks=[("      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m₁.freeAll k.scopes))",
                  "      Step (.ret v k a (.internal e c k' a' :: stk) m) none (.expr e' c k' a' stk (m.freeAll k.scopes))")],
          test=(C_TESTS_INTMEM, "ret_mem_stores")),
     dict(id="q5-c2-retinternal-any",

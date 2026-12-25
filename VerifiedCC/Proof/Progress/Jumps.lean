@@ -465,7 +465,6 @@ theorem JInv.step_gr (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s 
   | retInternal | retInternalMem | retInternalMemMissing =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩
-  | retInternalMemRefused | retInternalMemShareUB => trivial
   -- No slice state has temporaries (`GoodCAt`).
   | tmpsEnd =>
     obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs

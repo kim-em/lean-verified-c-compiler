@@ -326,7 +326,7 @@ theorem ret_dest_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act}
   | retOutMemRefused | retOutMemMissingRefused => exact .inr (.inr (.inl rfl))
   | retOutMemShareUB | retOutMemMissingShareUB | retNoreturnUB => exact .inr (.inl rfl)
   | retOutMemGone => exact .inl rfl
-  | retInternalMem | retInternalMemMissing | retInternalMemRefused | retInternalMemShareUB =>
+  | retInternalMem | retInternalMemMissing =>
     exact absurd rfl (hn _ _ _ _ _)
 
 /-! ### Unit-internal calls and returns -/
@@ -342,7 +342,7 @@ theorem internal_ret_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : 
   cases hs with
   | retInternal _ _ hp => exact ⟨rfl, .inr ⟨_, _, hp, rfl⟩⟩
   | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
-  | retInternalMem h | retInternalMemMissing h | retInternalMemRefused h | retInternalMemShareUB h =>
+  | retInternalMem h | retInternalMemMissing h =>
     rw [hrm] at h; cases h
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
     | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne

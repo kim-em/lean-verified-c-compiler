@@ -3267,29 +3267,17 @@ destination's padding through a character type is defined. Indeterminate member 
   The object cannot fail the store: it is the caller's fresh, live,
   untyped block of the result's size and alignment (the value must
   still be of the result's size, with a layout `PadStore` knows).
-* <a id="c17-1544-3"></a>**The exposure at an internal return in memory
+* <a id="c17-1544-3"></a>**No exposure at an internal return in memory
   (Quake Q5 PR C2).** When a function of the units returns a structure
-  in memory to a caller of the units, the return exposes every object
-  that a pointer stored in the returned bytes points to
-  (`Step.retInternalMem`, `Mem.ExposeFrags`), as a return to the
-  environment does (`Step.retOutMem`). Exposure gives such an object a
-  placed address. *More defined than C17 (6.3.2.3p5, p6): forbids*
-  assuming that the return of an internal call leaves unexposed the
-  object a pointer member of the result points to. After the return, an
-  integer equal to that address converted to a pointer can reach the
-  object. C17 makes that conversion's result implementation-defined and
-  need not let it reach an object whose address was never converted to
-  an integer. The model exposes here because the compiled return
-  exposes the same objects, so the source must allow every use the
-  target allows.
-  Where the exposure holds only with other addresses chosen (no
-  placement of the memory itself gives the objects addresses), the
-  return is refused (`Step.retInternalMemRefused`, restriction 1 (b),
-  #309). Where it fails at every choice of addresses (a pointer past its
-  object's end), the return is undefined (`Step.retInternalMemShareUB`,
-  as `Step.retOutMemShareUB`). While the memory after the store has a
-  bounded consistent placement, the exposure succeeds.
-* <a id="c17-C2E-1"></a>**The lifetime of a call out's result buffer
+  in memory to a caller of the units, the return of the value (C17
+  6.8.6.4p3) runs no exposure of the stored bytes' pointer fragments
+  (`Step.retInternalMem`): an object such a pointer points to keeps its
+  exposure and its address as they were, while the callee's own objects
+  still end their lifetime at the return (6.2.4p2). Only a return to the
+  environment runs the stored bytes through `Mem.ExposeFrags`
+  (`Step.retOutMem`), which exposes the block of each live fragment and
+  reveals the address of each dead one.
+* <a id="c17-1568-1"></a>**The lifetime of a call out's result buffer
   (psABI §3.2.3, C17 6.2.4p8; Quake Q5 PR C2-ext).** A call to the
   environment whose result `retInMem` puts in memory passes the address
   of a buffer for the result, storage of the caller's
@@ -15014,7 +15002,6 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Structures and unions as values](#c17-23) | 6.2.4p2 | assuming that a pointer member received from the environment is dead after its object's lifetime ends (dead-pointer reasoning on such values) |
 | [Structures and unions as values](#c17-24) | 6.7.3p6 | assuming that a `const` member keeps its value across a whole store into it through a cast |
 | [Structures and unions as values](#c17-25) | 6.2.4p2, 6.5.6p9, 6.5.3.2p4 | the same lifetime assumption for pointers the environment stores in a structure, and carrying the provenance one use of such a pointer resolved to another use of it (each load resolves afresh, so `s.p - a` and `*s.p` are both defined) |
-| [Structures and unions as values](#c17-1544-3) | 6.3.2.3p5, p6 | assuming that the return of an internal call leaves unexposed the object a pointer member of the result points to (`Step.retInternalMem` exposes the stored bytes' fragments, `Mem.ExposeFrags`) |
 | [Bit-fields](#c17-26) | 6.2.4p6, 6.7.9p10 | giving the never-written neighbouring bits different values at different uses: the model fixes them at the store, where C17 leaves them indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies); PR 4's per-bit determinacy (docs/design/C17-PROFILE.md, section 6) keeps the choice, and retiring it is a later PR of its own (section 9 there, the retirement obligation) |
 | [Bit-fields](#c17-27) | 6.2.4p6, 6.7.9p10 | giving the field different values at different uses: the model fixes its bits at the copy, where C17 leaves it indeterminate (an unspecified value at each use, or undefined to use where 6.3.2.1p2 applies): the field holds determinate bits in the model |
 | [Bit-fields](#c17-28) | 6.3.2.3p7, 6.5.2.3p4, 6.5.3.2p4 | assuming a structure's alignment for a bit-field access through a misaligned structure pointer |

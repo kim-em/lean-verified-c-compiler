@@ -732,7 +732,6 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) ‹C.PlugRet _ _ _ _› (hr := fun _ => .val)
         (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  | retInternalMemRefused | retInternalMemShareUB => trivial
   -- No slice state has temporaries (`GoodCAt`).
   | tmpsEnd =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
