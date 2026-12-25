@@ -23,7 +23,9 @@ memory (`commitAdd_blk`), and the lowered `init` is C's
 related to the lowered type's chunk (`ChunkR`), its type being a slice
 type (`accessOf_slice`) or, at the flag, a floating type `initTy true`
 admits (`Slice.QualType.flt?`: with the slice's qualifiers, of default
-alignment; a `volatile double` member is not one, `accessOf_initTy`): the same chunk, but for `_Bool`, whose C chunk
+alignment; a `volatile double` member is not one, `accessOf_initTy`), or
+an `_Atomic` one, at its base's chunk and the atomic type's alignment
+(`accessOf_initTyA`; it is not volatile): the same chunk, but for `_Bool`, whose C chunk
 `.bool` initialises as the lowered unsigned byte does
 (`ChunkR.init_iff`); a floating type's is its format's chunk.
 

@@ -102,7 +102,9 @@ inductive FullRAt (fl : Bool) (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprC
   not `void` (`Typed`'s check of `return e`). -/
   | ret {X k r n L B} : RetR r rt → r.isSome → LowKAt fl X k L B → FullRAt fl G rt X .ret k r n (.ret r :: L) B
   /-- An initialiser of the subobject at `off` of the object in slot `s`
-  (whose block is `b`), of a type the slice stores to (`initTy`): its
+  (whose block is `b`), of a type the slice stores to (`initTy`), at its
+  non-atomic view (`Frontend.Typed.atomBase`: an `_Atomic` subobject, which is not
+  volatile, is stored at its base's lowered type): its
   address, then the initialising store (`initInstr`: `Instr.init`, or
   `vstore` into a volatile subobject), then the object's
   remaining initialisation steps, in the same slot (`LowIs`), and the
