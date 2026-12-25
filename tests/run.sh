@@ -259,9 +259,11 @@ if [ "$gate" = 1 ]; then
     # searchable, as the run needs to write its outputs and probes. Over
     # the physical root (the checkout reached through a link to it would be
     # one link to find, not a tree). Not inside tests/out/, the run's own
-    # outputs: its probes leave a FIFO and default ACLs there, which the
-    # sample after the checks must allow; before the run the gate's own
-    # scan (all of the checkout but .git) finds anything planted there.
+    # outputs: its probes leave default ACLs there, and one stopped part
+    # way could leave its FIFO (separate-link's and ast-record's remove
+    # theirs), which the sample after the checks must allow; before the
+    # run the gate's own scan (all of the checkout but .git) finds
+    # anything planted there.
     gate_prune=( \( -path "$root_p/.git" -o -path "$root_p/.lake" -o -path "$root_p/tests/out" \) -prune -o )
     if ! gate_odd=$(find "$root_p" "${gate_prune[@]}" ! -type f ! -type d ! -type l -print -quit 2> /dev/null) \
         || ! gate_perm=$(find "$root_p" "${gate_prune[@]}" -type d \( ! -readable -o ! -writable -o ! -executable \) -print -quit 2> /dev/null); then
@@ -4103,6 +4105,10 @@ rm -f "$r5/fifo"; mkfifo "$r5/fifo"
 "$cc" "$fx/a.c" "$fx/b.c" -o "$r5/fifo" 2>"$r5/err" && fail "delivery: a FIFO destination must be refused" \
   || { grep -q "not a regular file" "$r5/err" && [ -p "$r5/fifo" ] && pass "delivery: a non-regular destination (a FIFO) is refused" \
        || fail "delivery: FIFO: $(head -3 "$r5/err")"; }
+# The FIFO is removed at once, and its removal checked: a FIFO left in
+# tests/out/ makes the next gate in this worktree refuse to run (gate.sh
+# exits 2 on a FIFO, socket or device in the worktree).
+rm -f "$r5/fifo" && [ ! -e "$r5/fifo" ] || fail "delivery: the FIFO fixture $r5/fifo could not be removed"
 #     The freestanding startup calls main with no arguments.
 printf 'int main(int argc, int **argv) { return argc; }\n' > "$r5/argm.c"
 "$cc" -nostdlib "$r5/argm.c" -o "$r5/argm" 2>"$r5/err" && fail "freestanding: main(int, int **) must be refused" \
@@ -8130,9 +8136,10 @@ fi
 mkfifo "$gate_repo/pipe"; g_fifo=$(gate_ce "$gate_base")
 ln -s "$gate_repo" "$gate_dir/rootalias"; g_afifo=$(g_run="$gate_dir/rootalias/tests/run.sh" gate_ce "$gate_base"); rm "$gate_dir/rootalias" "$gate_repo/pipe"
 mkfifo "$g_dep/scratch.lean"; g_dfifo=$(gate_ce "$gate_base"); rm "$g_dep/scratch.lean"
-# Round 29: the run's own outputs (tests/out/) hold a FIFO and a default
-# ACL after a full run (separate-link's and ast-record's probes): allowed,
-# the state that of the checkout without them.
+# Round 29: the run's own outputs (tests/out/) can hold a default ACL
+# after a full run, and a FIFO after a probe stopped part way
+# (separate-link's and ast-record's remove theirs once checked): allowed,
+# the state that of the checkout without them. The fixture plants both.
 # Each fixture verified made (a FIFO; a default ACL, where the filesystem
 # takes one, else the ACL half reported skipped).
 g_ownok=0 g_ownacl=" (the default-ACL half skipped: no ACL here)"
