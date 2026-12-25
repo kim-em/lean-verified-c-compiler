@@ -1414,7 +1414,7 @@ type outside the slice, or a complex or atomic type
 (`enumOK`), which the slice refuses, though the units link. -/
 def enumProblem (L : Linked) : String :=
   match L.syms.find? (!enumOK L ·) with
-  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type mentions an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a GNU one with a constant outside int and no fixed underlying type, a bit-field, or one in a function type), or a complex or atomic type; these types in structures and unions are outside the slice"
+  | some s => s!"a declaration of '{s.name}' names a structure or union that has, or reaches through its members, a member whose type mentions an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or a complex or atomic type; these types in structures and unions are outside the slice"
   | none => "the link check fails"
 
 /-- The first static initialiser of `P` whose typed form names a

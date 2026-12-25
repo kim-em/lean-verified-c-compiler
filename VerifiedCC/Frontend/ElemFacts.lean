@@ -176,7 +176,7 @@ theorem enumSliceKind?_ok {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : enu
   unfold enumSliceKind? at h
   split at h
   · split at h
-    · rename_i hk; cases h; simp only [Bool.and_eq_true] at hk; exact hk.1.1
+    · rename_i hk; cases h; simp only [Bool.and_eq_true] at hk; exact hk.1
     · cases h
   · cases h
 
@@ -199,7 +199,7 @@ theorem enumSliceKind?_ne_bool {es : Array EnumInfo} {e : Nat} {k : IntKind} (h 
   unfold enumSliceKind? at h
   split at h
   · split at h
-    · rename_i hk; cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hk; exact absurd hk.1.2 (by decide)
+    · rename_i hk; cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hk; exact absurd hk.2 (by decide)
     · cases h
   · cases h
 
@@ -209,7 +209,7 @@ theorem enumSliceKind?_size {es : Array EnumInfo} {e : Nat} {k : IntKind} (h : e
   unfold enumSliceKind? at h
   split at h
   · split at h
-    · rename_i hk; cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hk; exact hk.1.2
+    · rename_i hk; cases h; simp only [Bool.and_eq_true, decide_eq_true_eq] at hk; exact hk.2
     · cases h
   · cases h
 
