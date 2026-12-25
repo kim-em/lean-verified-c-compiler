@@ -14,9 +14,6 @@ volatility proofs use. It is weaker than the intake (`admit_of_intake`),
 so that the proofs do not change when the intake later admits volatile
 objects of static storage duration:
 
-* no parameter or automatic object of a definition has a volatile part
-  (`objs`: no volatile bit, `TyNoVol`), so a block of a scope never has a
-  volatile byte;
 * a global the unit defines, or declares and uses, has a type with no
   volatile part in its composite closure (`WellTyped.Good`: its structures
   and unions complete and with no volatile member, to any depth), or
@@ -29,12 +26,18 @@ objects of static storage duration:
   (`VolFree.noVolTy_compat`);
 * every member access of a definition's body whose operand is rooted at
   a used global with a volatile part has an operand of a structure or
-  union type (`paths`, `MemberTyped`; c-2a-ii settled item 26).
+  union type (`paths`, `MemberTyped`; c-2a-ii settled item 26);
+* every member access of a definition's body whose operand is rooted at
+  one of its parameters or automatic objects has a root with no volatile
+  part (`localPaths`, `LocalMembersOK`).
 
 Since c-2c the intake admits volatile globals of integer types and
 arrays of them, which `admit_of_intake` gives the second case, and
 refuses every member access rooted at a global with a volatile part
-(`Slice.checkVolMembers`), so `paths` holds.
+(`Slice.checkVolMembers`), so `paths` holds. Since the third volatile
+flip it admits volatile parameters and automatic objects of those types,
+and refuses every member access rooted at one (`Slice.volMemberRoot`'s
+local clause), so `localPaths` holds.
 -/
 
 namespace VerifiedCC.Proof.Lower
@@ -44,9 +47,6 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 /-- **The admission predicate**: the facts of a unit the volatility
 proofs use (see the module docstring). -/
 structure Admit (p : Program) : Prop where
-  /-- No parameter or automatic object of a definition has a volatile bit. -/
-  objs : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b →
-    ∀ v ∈ b.params.toList.map (·.var) ++ b.locals.toList, TyNoVol p.composites v.type
   /-- A kept global has a `Good` type (so no volatile bit, also through a
   compatible declaration of another unit, `VolFree.noVolTy_compat`), or
   is volatile throughout. -/
@@ -61,8 +61,7 @@ structure Admit (p : Program) : Prop where
   /-- The member operands of a body rooted at one of its parameters or
   automatic objects have a root whose declared type passes
   `C.hasVolatile v.type = false` (`LocalMembersOK`, the shallow
-  qualifier-and-array test; the slice's own facts exclude volatile
-  members). -/
+  qualifier-and-array test; `Slice.volMemberRoot`'s local clause). -/
   localPaths : ∀ d ∈ p.functions.toList, ∀ b, d.body = some b →
     ∀ e ∈ stmtMems b.body, LocalMembersOK b e
 
@@ -70,7 +69,6 @@ open VolFree in
 /-- **The intake admits**: a unit of the slice, at either flag, satisfies
 `Admit`. -/
 theorem admit_of_intake {fl : Bool} {p : Program} (h : Frontend.Slice.InSliceAt fl p) : Admit p where
-  objs _ hd _ hb v hv := noVolTy_good (def_vars_good h hd hb v hv)
   globals _ hg hk := global_good h hg hk
   inc := SliceCheck.check_incompleteAt h
   paths L u hL _ hd _ hb _ he s _ P g hr hP _ hg hv := by
@@ -78,6 +76,15 @@ theorem admit_of_intake {fl : Bool} {p : Program} (h : Frontend.Slice.InSliceAt 
     have hc := SliceCheck.check_volMembersAt h hd hb he
     simp only [Frontend.Slice.volMemberRoot, hr, hg, hv, ↓reduceIte] at hc
     exact absurd hc (by simp [SliceCheck.reject_ne])
-  localPaths _ hd b hb := fun _ _ _ _ v hv _ => (def_vars_good h hd hb v hv).1
+  localPaths _ hd b hb e he x hr v hv hn := by
+    have hc := SliceCheck.check_volMembersAt h hd hb he
+    simp only [Frontend.Slice.volMemberRoot, hr] at hc
+    cases hvv : hasVolatile v.type
+    · rfl
+    · have hany : (b.params.toList.map (·.var) ++ b.locals.toList).any
+          (fun v => v.name == x && hasVolatile v.type) = true :=
+        List.any_eq_true.2 ⟨v, hv, by simp [hn, hvv]⟩
+      rw [hany] at hc
+      exact absurd hc (by simp [SliceCheck.reject_ne])
 
 end VerifiedCC.Proof.Lower

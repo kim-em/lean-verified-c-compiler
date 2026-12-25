@@ -27,18 +27,20 @@ open VerifiedCC.Proof.Lower.SliceCheck (rej_append isEmpty_append reject_ne fold
 
 /-- The objects of a function, and its result type `ret`, as the
 statements of its body need them: distinct names, `Good` object types of
-the slice with a size, and a result of the slice or `void`, or, with
+the slice or automatic volatile objects of the slice, with a size, and a result of the slice or `void`, or, with
 `mr` (a definition `Slice.retMemDefOk` admits), a structure returned in
 memory. -/
 structure Objs (X : Typed.Ctx) (ret : QualType) (mr : Bool := false) : Prop where
   target : X.T = Target.x86_64_linux
   nodup : (X.vars.map (·.name)).Nodup
-  good : ∀ v ∈ X.vars, Good X.P.composites X.P.enums v.type
+  /-- An object with no volatile part has a `Good` type. -/
+  good : ∀ v ∈ X.vars, C.hasVolatile v.type = false → Good X.P.composites X.P.enums v.type
   /-- An object type of the invariant at `true` (`ObjTyV`). -/
   obj : ∀ v ∈ X.vars, ObjTyV X.P.enums true v.type
-  /-- The locals and parameters have no volatile part (the slice refuses
-  volatile ones, `Slice.checkLocal`). -/
-  nonvol : ∀ v ∈ X.vars, C.hasVolatile v.type = false
+  /-- A local or parameter with a volatile part is an automatic volatile
+  object of the slice (`Slice.autoVolTy`; `Slice.checkLocal`, the third
+  volatile flip). -/
+  vol : ∀ v ∈ X.vars, C.hasVolatile v.type = true → Slice.autoVolTy v.type = true
   size : ∀ v ∈ X.vars, (C.objSize X.T X.P.composites X.P.enums v.type.ty).isSome = true
   /-- With `mr`, a structure returned in memory (`C.retInMem`). -/
   mem : mr = true → C.retInMem X.T X.P.composites X.P.enums ret.ty = true ∧ ∃ c, ret.ty = .composite c
@@ -219,12 +221,36 @@ theorem vaStmtList_fold {cs : Array Composite} : ∀ ss : List Stmt, (Slice.vaSt
     exact ⟨vaStmt_fold s h.1, vaStmtList_fold ss h.2⟩
 end
 
-theorem init_zero (hO : Objs X ret mr) {v : LocalVar} (hv : v ∈ X.vars) :
+/-- A volatile object of the slice holds no structure or union. -/
+theorem volObjTy_holdsComp : ∀ {q : QualType}, Slice.volObjTy q = true → C.holdsComp q.ty = false
+  | .mk (.array e (.fixed n)) _ _, h => by
+    simp only [Slice.volObjTy, Bool.and_eq_true] at h
+    obtain ⟨et, eq, ew⟩ := e
+    exact volObjTy_holdsComp (q := .mk et eq ew) h.2
+  | .mk (.int _) _ _, _ => rfl
+  | .mk (.array _ .incomplete) _ _, h | .mk (.array _ (.variable _)) _ _, h
+  | .mk (.array _ .unspecified) _ _, h
+  | .mk .void _ _, h | .mk (.enum _) _ _, h | .mk (.float _) _ _, h | .mk (.complex _) _ _, h
+  | .mk (.function _) _ _, h | .mk (.composite _) _ _, h | .mk .nullptr _ _, h
+  | .mk (.pointer _) _ _, h | .mk (.atomic ..) _ _, h => by simp [Slice.volObjTy] at h
+
+/-- An object of the function that holds a structure or union has no
+volatile part (an automatic volatile object of the slice holds none). -/
+theorem Objs.noVol_of_holdsComp (hO : Objs X ret mr) {v : LocalVar} (hv : v ∈ X.vars)
+    (hc : C.holdsComp v.type.ty = true) : C.hasVolatile v.type = false := by
+  cases h : C.hasVolatile v.type
+  · rfl
+  · have hA := hO.vol v hv h
+    simp only [Slice.autoVolTy, Bool.and_eq_true] at hA
+    rw [volObjTy_holdsComp hA.1.1] at hc; cases hc
+
+theorem init_zero (hO : Objs X ret mr) {v : LocalVar} (hv : v ∈ X.vars) (hc : C.holdsComp v.type.ty = true) :
     Typed.initStep X v.type (.zero #[]) true false true = true := by
   obtain ⟨n, hn⟩ := Option.isSome_iff_exists.1 (hO.size v hv)
+  have hg := hO.good v hv (hO.noVol_of_holdsComp hv hc)
   have hsub : C.subobject X.T X.P.composites X.P.enums v.type (#[] : Array SubobjectStep).toList = some (0, v.type) := rfl
   vo_simp [Typed.initStep, hsub, Typed.fits, hn, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq]
-  exact ⟨⟨by omega, (hO.good v hv).1⟩, volAbove_good (hO.good v hv) _⟩
+  exact ⟨⟨by omega, hg.1⟩, volAbove_good hg _⟩
 
 /-- A value type of the invariant at `true` is no structure or union. -/
 theorem valTyV_notComp {es : Array LeanCFrontend.Ast.EnumInfo} {q : QualType} (h : ValTyV es true q) : ∀ c, q.ty ≠ .composite c := by
@@ -262,7 +288,7 @@ theorem retMem_var {Γ : Env} {v : LocalVar} {x : String} {xt t : QualType} {cx 
     subst hvn
     simp [Typed.Ctx.varTy, find_name hO.nodup hv]
   have hvv : v.type.quals.volatile = false := by
-    have := hO.nonvol v hv
+    have := hO.noVol_of_holdsComp hv (by rw [hvt]; rfl)
     cases hq : v.type with
     | mk t qs w =>
       rw [hq] at this
@@ -367,15 +393,18 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
       unfold C.initPre at hst'
       rcases List.mem_append.1 hst' with h | h
       · split at h
-        · rw [List.mem_singleton] at h; subst h; exact init_zero hO hv
+        · next hcomp => rw [List.mem_singleton] at h; subst h; exact init_zero hO hv hcomp
         · cases h
-      · refine initStep_of hS hO.target (hO.good v hv) (by
-          by_cases hsc : ScalV X.P.enums v.type
-          · exact .inr hsc
-          · exact .inl ((hO.obj v hv).strict (hO.nonvol v hv) hsc)) (hst st h) (hcs st h) (hms st h) (hvs st h) ?_
-        intro s hs
-        have harr : C.stepArrRefs steps = C.stepListRefs steps.toList := by cases steps; rfl
-        exact hr s (by simp only [C.stmtRefs, harr]; exact stepListRefs_mem h s hs)
+      · have hrs : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P := by
+          intro s hs
+          have harr : C.stepArrRefs steps = C.stepListRefs steps.toList := by cases steps; rfl
+          exact hr s (by simp only [C.stmtRefs, harr]; exact stepListRefs_mem h s hs)
+        cases hnv : C.hasVolatile v.type
+        · exact initStep_of hS hO.target (hO.good v hv hnv) (by
+            by_cases hsc : ScalV X.P.enums v.type
+            · exact .inr hsc
+            · exact .inl ((hO.obj v hv).strict hnv hsc)) (hst st h) (hcs st h) (hms st h) (hvs st h) hrs
+        · exact initStep_of_vol hS hO.target (hO.vol v hv hnv) hnv (hst st h) (hcs st h) (hms st h) (hvs st h) hrs
   | .block xs ⟨ss⟩, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     simp only [Slice.checkStmt, Slice.checkStmts] at hc
     simp only [Slice.compStmt, Slice.compStmts] at hm

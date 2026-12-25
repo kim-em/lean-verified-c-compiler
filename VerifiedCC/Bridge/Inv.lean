@@ -331,14 +331,6 @@ structure ProgOk (gs : List Cfg.Unit) : Prop where
   calls : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → ∀ i ∈ blk.body, CallTyped i
   rets : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → RetTyped fn blk.term
   static : StaticProg gs
-  /-- No slot has a volatile bit (`IR.NoVolTy` of its declared type in
-  its function's tables; `Main.slotNoVol_of_pipeline`). No proof of the
-  bridge uses it: the flat machine places the live frames' volatile
-  slot bytes (`Cfg.volAllB`, `Cfg.FAct.volSlotB`; the third volatile
-  flip, docs/design/VOLATILE.md, `Bridge/FrameVol.lean`). The lowering
-  admits no parameter or automatic object with a volatile part until
-  the flip's admission, which deletes this. -/
-  slotNoVol : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ d ∈ fn.slots, NoVolTy (fn.tables.declTy u d.type)
   /-- A variadic function's initial offsets are its parameters'
   (`IR.fvaFixed`, as Lower's `vaOf` computes them from the C types):
   the variadic slots' places then do not overlap (`IR.fvaFixed_fp`), and
