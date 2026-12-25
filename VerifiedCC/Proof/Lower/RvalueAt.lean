@@ -409,7 +409,7 @@ theorem nodeF_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l tr
   simp only [Typed.nodeF, Bool.and_eq_true, and_assoc] at h
   obtain ⟨hl, hf, hr, hrl, -⟩ := h
   obtain ⟨k, hk⟩ := isFlt_of hf
-  rw [rvalueNode_assign fun _ h => by rw [flt?_ty hk] at h; cases h]
+  rw [rvalueNode_assign (fun _ h => by rw [flt?_ty hk] at h; cases h) (isBfDesig_of_lvalue hl)]
   refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfF hc.T hk) fun t ht => ?_
   subst ht
   refine Succ.bindF (ihr hr) ((fltOf_eq hrl).trans hk) fun _ => Succ.bind (succ_asTy rfl) fun _ _ => ?_

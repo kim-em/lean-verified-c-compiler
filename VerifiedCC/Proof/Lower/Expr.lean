@@ -526,9 +526,18 @@ def ValOk (es : Array EnumInfo) (ty : QualType) (r : Option AExpr) : Prop :=
 theorem valOk_some {es : Array EnumInfo} {ty : QualType} {v : AExpr} (h : ∀ τ, Slice.QualType.slice? es ty = some τ → v.1 = sty τ) :
     ValOk es ty (some v) := fun τ hτ => ⟨v, rfl, h τ hτ⟩
 
+/-- A designator `Typed.lvalue` takes is no bit-field designator (a
+bit-field has no address; `Typed.bfLvalue` types it, BF-3), so the
+lowering takes it by its ordinary branches (`isBfDesig`). -/
+theorem isBfDesig_of_lvalue {Y : Typed.Ctx} {l : Ast.Expr} {fl vl vo atom bf : Bool}
+    (h : Typed.lvalue Y l fl vl vo atom bf = true) : isBfDesig l = false := by
+  obtain ⟨n, ty, c, lc⟩ := l
+  cases n <;> first | rfl | simp [Typed.lvalue] at h
+
 /-- The lowering of a scalar assignment: the address, the value, the
 store. -/
-theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool} (h : ∀ c, l.ty.ty ≠ .composite c) :
+theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool} (h : ∀ c, l.ty.ty ≠ .composite c)
+    (hb : isBfDesig l = false) :
     rvalueNode X ty (.assign l r) fl = (do
       let a ← lvalue X l fl
       let t ← styOf X.P.enums X.T l.ty fl
@@ -537,7 +546,9 @@ theorem rvalueNode_assign {X : ECtx} {ty : QualType} {l r : Ast.Expr} {fl : Bool
       pure (some ⟨t, v⟩)) := by
   rw [rvalueNode.eq_def]; dsimp only; split
   · rename_i hc; exact absurd hc (h _)
-  · rfl
+  · split
+    · simp [isBfDesig] at hb
+    · rfl
 
 /-- The lowering of a structure assignment `l = e` (`e` under its lvalue
 conversion): the two addresses, then the `copy` of the structure's size. -/
@@ -553,7 +564,7 @@ theorem rvalueNode_assignAgg {X : ECtx} {ty : QualType} {l e : Ast.Expr} {cf fe 
         emitI (.copy a b n (Compile.aggPad X.T X.P.composites X.P.enums k n))
         pure none
       | none => fail "a structure or union assignment of unknown size") := by
-  rw [rvalueNode]; split
+  rw [rvalueNode.eq_def]; dsimp only; split
   · rename_i hk'; rw [h] at hk'; cases hk'; simp only [hlv, hev, Bool.or_false, Bool.false_eq_true, hok, if_true, if_false]; rfl
   · rename_i hc; exact absurd h (hc k)
 

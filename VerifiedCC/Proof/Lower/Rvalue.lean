@@ -862,7 +862,7 @@ theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l fl 
     obtain ⟨hs, hr, hrl, hty⟩ := h
     obtain ⟨τ, hτ⟩ := scalarAt_of hs
     have hτr : Slice.QualType.sliceAt? Y.P.enums vo r.ty = some τ := hrl.trans hτ
-    rw [rvalueNode_assign fun _ hcomp => by rw [sliceAt_comp hcomp] at hτ; cases hτ]
+    rw [rvalueNode_assign (fun _ hcomp => by rw [sliceAt_comp hcomp] at hτ; cases hτ) (isBfDesig_of_lvalue hl)]
     refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfAt hc.T hc.enums hτ) fun t ht => ?_
     subst ht
     refine Succ.bindValAt (ihr hr) hτr fun v hv => Succ.bind (succ_asTy hv) fun _ _ => ?_
