@@ -239,8 +239,8 @@ theorem sourceCheckAt_ok {F : Progress.Flags} {p : Program} (h : sourceCheckAt F
     · cases h
   · cases h
 
-/-- The intake, at either flag, accepts only units whose recorded target
-name is x86-64 Linux's, `Target.x86_64_linux.name` (`Slice.checkAt`'s
+/-- The intake, at any flags `F`, accepts only units whose recorded target
+name is x86-64 Linux's, `Target.x86_64_linux.name` (`Slice.checkAt F.fl`'s
 `slice.target`). -/
 theorem sourceCheckAt_target {F : Progress.Flags} {p : Program} (h : sourceCheckAt F p = .ok ()) :
     p.target = Target.x86_64_linux.name := by

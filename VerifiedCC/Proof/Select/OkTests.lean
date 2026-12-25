@@ -432,8 +432,9 @@ theorem stut_weak_fence :
 (docs/design/ATOMICS.md, section 2). -/
 theorem asfence_accepted (o : LeanCFrontend.Ast.MemOrder) :
     ShapeExtra.check (unitOf (fn1 [.op (.asfence o)] ret7)) = true ∧ (Instr.asfence o).isAtomic = true ∧
-      selInstr [] none (.asfence o) 3 = ([], 3) := by
-  cases o <;> decide
+      selInstr [] none (.asfence o) 3 = ([], 3) ∧ Rules.sigOf (Instr.asfence o) = Rules.OpSig.fixed .afence ∧
+      ¬ Rules.ScaleLegal (.asfence o) := by
+  cases o <;> exact ⟨by decide, rfl, rfl, rfl, fun h => h⟩
 
 theorem atomic_static :
     Bridge.StaticFn aloadOnly ∧ Bridge.StaticFn astoreOnly ∧ Bridge.StaticFn armwOnly ∧

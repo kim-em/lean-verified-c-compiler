@@ -734,7 +734,8 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 dynamic pointer operation or bit-field access (until BF-2,
 docs/design/BITFIELDS.md), which have no tile yet, and no atomic
 operation, which has no tile: selection lowers the ones it accepts by
-their fixed rules, and refuses a bitwise read-modify-write. -/
+their fixed rules, but for the signal fence (`asfence`), which it drops
+directly, and refuses a bitwise read-modify-write. -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
@@ -748,9 +749,10 @@ refuses until milestone 9's PR 5, no bit-field access (`bfload`,
 `bfstore`), which it refuses until BF-2 (docs/design/BITFIELDS.md), and
 no atomic operation. The checker (`ShapeExtra`, `checkLinearised`)
 accepts more: the atomic operations, which have fixed rules instead of
-table rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for
-a bitwise read-modify-write, which selection refuses
-(`Select.scaleOkB`). -/
+table rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), and the
+signal fence (`asfence`), which selection drops (its own case of
+`Select.itemOK`), but for a bitwise read-modify-write, which selection
+refuses (`Select.scaleOkB`). -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an
@@ -925,7 +927,10 @@ inductive FSig where
   | astore (t : Sty)
   | armw (t : Sty)
   /-- A fence (`IR.Instr.afence`): `Mx.Instr.afence` at `seq_cst`, no
-  code at a weaker order (`Rules.afenceRule`). -/
+  code at a weaker order (`Rules.afenceRule`). A signal fence
+  (`IR.Instr.asfence`) has this signature too, but selection drops it
+  directly at every order (`Select.selInstr_asfence`), not by this
+  rule. -/
   | afence
   /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
   `Cfg.Inst.dynAlloc`, `alloca`) and the bit-field accesses

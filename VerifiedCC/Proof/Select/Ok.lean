@@ -458,7 +458,8 @@ def isTempArg : AExpr → Bool
 sizes). Milestone 9's dynamic pointer arithmetic (`ptrAddDyn`,
 `ptrDiffDyn`), whose stride is a run-time value, is refused here until
 milestone 9's PR 5 selects it (interim). The atomic operations are
-selected by their fixed rules (docs/design/ATOMICS.md, PR A4), but for a
+selected by their fixed rules (docs/design/ATOMICS.md, PR A4), the signal
+fence (`asfence`) dropped, but for a
 bitwise read-modify-write (`Rules.armwSel`), refused until PR A7's
 `cmpxchg` loop, whether or not its old value is used: a completeness
 limit. The bit-field accesses are refused until BF-2
