@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.WellTyped.Comps
+import VerifiedCC.Proof.WellTyped.VolAbove
 import VerifiedCC.Proof.WellTyped.Expr
 
 /-!
@@ -99,6 +99,23 @@ theorem subobject_good {es : Array LeanCFrontend.Ast.EnumInfo} {cs : Array Compo
         · cases h
       · cases h
     all_goals simp [C.subobject] at h
+
+/-! ### The volatile checks of a zero step (`Typed.initStep`), of a `Good` object -/
+
+/-- The structures and unions a `Good` type holds have members with no
+volatile part (`NoVolM`). -/
+theorem Good.noVolM {cs : Array Composite} {es : Array EnumInfo} {t : QualType} (h : Good cs es t) : NoVolM cs t := by
+  intro c hc c' hr
+  obtain ⟨d, hd, hok⟩ := h.2 c (by rw [← heldComp_ty]; exact hc) c' hr
+  refine ⟨d, hd, fun m hm => ?_⟩
+  simp only [Slice.compShallowOk, Bool.and_eq_true, Array.all_eq_true_iff_forall_mem] at hok
+  have hmo := hok.2 m (Array.mem_toList_iff.1 hm)
+  simp only [Slice.memberOk, Bool.and_eq_true, Bool.not_eq_true'] at hmo
+  rw [hasVolatile_eq]; exact hmo.1.1.1.1.2
+
+theorem volAbove_good {cs : Array Composite} {es : Array EnumInfo} {ty : QualType} (h : Good cs es ty)
+    (path : List SubobjectStep) : C.volAbove cs ty path = false :=
+  volAbove_noVolM path ty h.1 h.noVolM
 
 /-- **The subobject a step names is the one the judgement types.** -/
 theorem subobject_pathType {P : Program} :
@@ -266,8 +283,8 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
           have hsm := hvv.same hpv hte
           have hsv : Typed.sameVal X.P.enums v.ty sty true = true := by
             simp only [Typed.sameVal, hsm.1, hsm.2.1, beq_self_eq_true, Bool.and_self]
-          simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.or_eq_true]
-          exact ⟨⟨⟨hcond.1.1, hve⟩, hsv⟩, hcond.2⟩
+          simp only [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true']
+          exact ⟨⟨⟨⟨hcond.1.1, hve⟩, hsv⟩, hcond.2⟩, by simp [C.inheritsVol, volAbove_good hg]⟩
   | zero path =>
     simp only [Slice.compInitStepNV] at hm
     have hrow : Slice.rowsOnPath X.P.composites ty path.toList = false := by
@@ -284,7 +301,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
       have hf := ite_ok hm
       have hgs := subobject_good path.toList ty hg hsub
       vo_simp [Typed.initStep, hT, hsub, Bool.and_eq_true, Bool.not_eq_true']
-      exact ⟨fits_of hT hf, hgs.1⟩
+      exact ⟨⟨fits_of hT hf, hgs.1⟩, volAbove_good hg _⟩
   | string path units count =>
     simp only [Slice.compInitStepNV] at hm
     cases hsub : C.subobject Target.x86_64_linux X.P.composites X.P.enums ty path.toList with

@@ -1283,6 +1283,51 @@ theorem macro_names : True := by
   run_tac expectEq (undefName "LOCAL\\u00E9") "LOCAL\u00E9"
   trivial
 
+/-- **A delimited or named universal character name in a macro operand
+is refused** (`delimitedUcnOperand?`; Codex round 2 of the
+lean-c-frontend bump to `ec2bbf49`): in a GNU dialect the frontend reads
+`-DM\u{e9}=9` as a definition of `Mé`, while lean-cc's reading of `-UM\u{e9}` stops at
+`M`, so the `-U` would leave the macro defined. Joined or separate, `-D`
+or `-U`, `\u{...}` or `\N{...}`, in the name or the value; not a
+fixed-width UCN, nor another option's operand. -/
+theorem delimited_ucn_operands : True := by
+  run_tac (expectEq ([["-DM\\u{e9}=9", "-UM\\u{e9}"], ["-UM\\u{e9}"], ["-D", "M\\u{e9}=9"], ["-U", "M\\N{LATIN SMALL LETTER E WITH ACUTE}"],
+      ["-DS=\"\\u{e9}\""], ["-DM\\u00e9=9", "-UM\\u00e9"], ["-I", "-DM\\u{e9}"], ["-Xpreprocessor", "-DM\\u{e9}"], ["-DA=1", "-UB"]].map delimitedUcnOperand?)
+    [some ("-D", "M\\u{e9}=9"), some ("-U", "M\\u{e9}"), some ("-D", "M\\u{e9}=9"), some ("-U", "M\\N{LATIN SMALL LETTER E WITH ACUTE}"),
+      some ("-D", "S=\"\\u{e9}\""), none, none, none, none])
+  -- The refusal's message (`frontendOptions`), for a spelling in the value
+  -- too, and with a line break in the operand printed escaped.
+  run_tac (expectEq ([["-DS=\"\\u{e9}\"", "x.c"], ["-DS=\"\\u{e9}\"\nT", "x.c"]].map fun a =>
+      (ok a).map fun o => match frontendOptions o with | .error e => e | .ok _ => "")
+    [some "lean-cc: -D 'S=\"\\u{e9}\"': a delimited or named universal character name (\\u{...} or \\N{...}) in a macro operand is not supported with C input (lean-c-frontend reads a delimited one in a macro's name, and lean-cc's checks of the operand's name do not, so lean-cc refuses either spelling anywhere in the operand)",
+     some "lean-cc: -D 'S=\"\\u{e9}\"\\nT': a delimited or named universal character name (\\u{...} or \\N{...}) in a macro operand is not supported with C input (lean-c-frontend reads a delimited one in a macro's name, and lean-cc's checks of the operand's name do not, so lean-cc refuses either spelling anywhere in the operand)"])
+  trivial
+
+/-- A C unit elaborated by the frontend, or none on an error. -/
+def linkedCompatElab? (src : String) : Option LeanCFrontend.Ast.Program :=
+  let (tu, ds, sys) := LeanCFrontend.Syntax.parseTextFull LeanCFrontend.Dialect.default "t.c" src
+  if ds.any (·.severity == .error) then none else
+  let (p, ds') := LeanCFrontend.Elab.elaborate {} sys tu
+  if ds'.any (·.severity == .error) then none else some p
+
+/-- `linked_compatible_frozen`'s two units, linked by the frontend. -/
+def linkedCompatPair : Option LeanCFrontend.Ast.Program := do
+  let a ← linkedCompatElab? "struct S { int (*p)[]; } x; int main(void) { return 0; }"
+  let b ← linkedCompatElab? "struct S { int (*p)[4]; } y;"
+  (LeanCFrontend.Link.link #[a, b]).toOption
+
+/-- **A linked compatible entry is refused by the frozen intake too**
+(`Driver.FrozenIntake.checkPruned`, through `Slice.checkIncomplete`;
+StructsTests `linked_compatible_refused`): two units linked by the
+frontend, each defining `struct S` with a member pointing to an array, of
+unknown length in one and of length 4 in the other, so that each entry
+lists the other (`Composite.linkedCompatible`); admitted with the lists
+cleared. -/
+theorem linked_compatible_frozen : True := by
+  run_tac expectEq (linkedCompatPair.map fun p => (p.composites.map (·.linkedCompatible), (FrozenIntake.checkPruned "u" p).toOption.isSome)) (some (#[#[], #[2], #[1]], false))
+  run_tac expectEq (linkedCompatPair.map fun p => (FrozenIntake.checkPruned "u" { p with composites := p.composites.map fun d => { d with linkedCompatible := #[] } }).toOption.isSome) (some true)
+  trivial
+
 /-- **The compile-default probe runs only when the frontend uses it**
 (#187's third to fifth reviews): C it compiles or checks without a
 code-model flag, not a plan, `-E` or `-M` alone, assembly or a link of

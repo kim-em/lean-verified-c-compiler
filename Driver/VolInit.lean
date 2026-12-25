@@ -15,7 +15,10 @@ places the implicit zeros among them; `C.Step`'s `initStore` and
 subobject's type is volatile-qualified (a volatile scalar object or
 element, a member declared `volatile`, not a bit-field: a volatile one
 has no step, `bfSubobject`) is a volatile event when the model has an
-ABI value for it (`Step.initVol`, `Step.initZeroVol`, `VolAbi`). An automatic compound
+ABI value for it (`Step.initVol`, `Step.initZeroVol`, `VolAbi`). So is
+one whose scalar subobject is volatile only through its enclosing
+object, other than a complex or `nullptr_t` one (`C.inheritVol`,
+`C.volAbove`). An automatic compound
 literal with a volatile part is not started (`Red.litStart`,
 `Red.litStartAgg`).
 The pinned lean-c-frontend emits the initialisation

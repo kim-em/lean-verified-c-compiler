@@ -671,7 +671,7 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
       (∀ b ∈ bs, m.blocks b = none ∧ ∃ s d blk, σ' s = some b ∧ fn.slotDecl s = some d ∧
         m'.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size) ∧
       (∀ b blk, m'.blocks b = some blk → m.blocks b = none → b ∈ bs ∧ (∃ w, blk.kind = .object w) ∧
-        blk.owner = .unit ∧ blk.addr = none ∧ blk.alive = true ∧
+        blk.owner = .unit ∧ blk.addr = none ∧ blk.alive = true ∧ (∃ d ∈ fn.slots, blk.ty = fn.tables.declTy u d.type) ∧
         ∃ x, ta' b = some x ∧ B - fl.size ≤ x ∧ x + blk.size ≤ B) ∧
       (∀ s b, σ' s = some b → σ s = some b ∨ b ∈ bs) ∧
       (∀ x, f' x ≠ f x → ∃ s ∈ ps.map (·.1), ∃ d o, fn.slotDecl s = some d ∧ fl.slotOff s = some o ∧
@@ -791,7 +791,7 @@ theorem bind_sim {fn : Func} {u : Nat} {fl : FrameLayout} {B : Nat} (hfl : fl.WF
         subst hbn
         rw [hold' _ _ hb₂] at hb; cases hb
         rw [hm₂'] at hb₂; simp only [↓reduceIte, Option.some.injEq] at hb₂; subst hb₂
-        refine ⟨List.mem_cons_self, ⟨_, rfl⟩, rfl, rfl, rfl, B - o, ?_, by omega, ?_⟩
+        refine ⟨List.mem_cons_self, ⟨_, rfl⟩, rfl, rfl, rfl, ⟨d, hdm, rfl⟩, B - o, ?_, by omega, ?_⟩
         · rw [he'.ta_eq _ (by rw [hm₂']; simp)]; simp [extTa]
         · show B - o + d.size ≤ B; omega
     · intro s' b h
