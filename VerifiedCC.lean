@@ -561,6 +561,7 @@ import VerifiedCC.Proof.Lower.SimRetMemTests
 import VerifiedCC.Proof.Lower.SimRetMemCopyTests
 import VerifiedCC.Proof.Lower.MemDecomp
 import VerifiedCC.Proof.Lower.MemStep
+import VerifiedCC.Proof.Lower.MemCallSig
 import VerifiedCC.Proof.Lower.MemCall
 import VerifiedCC.Proof.Lower.SimStmtMain
 import VerifiedCC.Proof.Lower.InitZero

@@ -4,6 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.MemStep
 import VerifiedCC.Proof.Lower.SimCall
+import VerifiedCC.Proof.Lower.MemCallSig
 
 /-!
 # The call of a call returned in memory
@@ -335,6 +336,108 @@ theorem callMem_enter {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     (.run hlow.src (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
     (Nat.le_refl _) (.cons hfr hstk)
     ⟨.inr ⟨rfl, funcMem_sigRet hf hrm', by simp [Lc.Act.withRes]⟩, by simpa [Lc.Act.withRes] using hdc⟩⟩
+
+/-- **`Lc` calls the definition C calls, its result returned in memory**
+(`CallMemStep.internal` from `CIntMem`; as `lc_of_c`'s `CInt` case): the
+same result object (`compat_retMem_layout`, the memories agree), the
+parameters bound alike (`bindParams_mem_c`), and the definition's
+signature the call's (`funcMem_sig`, `callMem_sig`: the `void`-result
+types' signatures agree by the scalar calls' cores, the call's checks
+`hcd` choosing the core). -/
+theorem lcMem_of_c {fl vo mem : Bool} (hS : SettingAt fl vo mem ps us) {log : List C.Event} {a : C.Act} {a' : Lc.Act}
+    {K stk' m₁ m' dst f sig sz al args cargs fty vp vs fps}
+    (hm₁ : MemEq m₁ m')
+    (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps f = some vp)
+    (hpw : Pw (fun (v : AExpr) w => ValR (a'.ctx us) a'.temps w (some v)) args vs)
+    (habi : Pw (AbiTyRAt ((srcL ps).enums a.unit) fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (args.map (·.1)))
+    (hsig : sigOf? ((srcL ps).enums a.unit) Target.x86_64_linux (memCallType (Frontend.Slice.callType fty cargs)) fl = some sig)
+    (hfv : fty.variadic = false) {Y : Typed.Ctx} (hY : Y.P.enums = (srcL ps).enums a.unit)
+    (hal : Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true)
+    (hcd : ∀ p b sb blk u sym d body, vp = .ptr p → m₁.norm p = .blk b 0 sb → m₁.blocks b = some blk →
+      blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
+      ((d.type.prototyped = true ∧ fty.prototyped = true) ∨
+        (u = a.unit ∧ ∃ b', d.body = some b' ∧ C.funCompat (Frontend.Slice.defType d b') (Frontend.Slice.callType fty cargs) = true) ∨
+        Frontend.Slice.NoArgCall d fty cargs) ∨ (d.type.prototyped = false ∧ fty.prototyped = true) ∨
+        (fty.prototyped = false ∧ Frontend.Slice.unprotoIndirectOk fty cargs = true) ∨
+        (fty.prototyped = false ∧ fty.params = [] ∧ cargs = #[]))
+    (hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = true)
+    (hsz : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = some sz)
+    (hal' : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = some al)
+    (h : CIntMem (srcL ps) a m₁ cargs fty vp vs fps) :
+    ∃ l s, Lc.CallMemStep us log a' K stk' m' dst f sig sz al args l s := by
+  obtain ⟨p, b, sb, blk, u, sym, d, body, n, al₀, m₀C, bt, a'', m'', bs, rfl, -, hn, hb, halv, hk, hdef, hvar, hcomp,
+    hargs, hpass, hrmd, hszd, hald, hallocC, hconsC, hbindC⟩ := h
+  obtain ⟨P, fn, hP, hfi, hf, hok⟩ := def_mem_facts hS hdef
+  have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
+  have hcs : (srcL ps).comps u = P.composites := by simp [C.Linked.comps, hP]
+  have hPe : (srcL ps).enums u = P.enums := by simp [C.Linked.enums, hP]
+  have hrm' : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true := by
+    rw [← hT, ← hcs, ← hPe]; exact hrmd
+  have hok := hok hrm'
+  obtain ⟨hsz', hal''⟩ := compat_retMem_layout hcomp hrmd hrm
+  rw [hsz', hsz] at hszd; cases hszd
+  rw [hal'', hal'] at hald; cases hald
+  -- `Lc`'s result object is C's.
+  have hm₁' : m₁.withExt m'.extCalls = m' := hm₁
+  have hallocL : m'.alloc sz al .untyped (.object true) .unit false = (m₀C.withExt m'.extCalls, bt) := by
+    have := alloc_ext (d := m'.extCalls) m₁ sz al .untyped (.object true) .unit false
+    rw [hallocC, hm₁'] at this
+    exact this.symm
+  -- The parameters, bound alike.
+  have hev := evalList_of hpw
+  have hfits := argFits_of hpw
+  rw [hvar, hok.incoming_nonAtomic] at hargs
+  have hids := entryIds_call habi hfits hok.entry.params hargs (defSlice_params (def_slice hS hdef))
+    (incoming_erase hS hdef) (def_slice hS hdef).nobool
+  obtain ⟨σ', hbl⟩ := bindParams_mem_c hP hf hok.entry hids hbindC
+  have hres := hok.entry.res
+  have hsa : fn.slotArgs (.ptr (.blk bt 0 .whole) :: vs) = vs := by
+    simp only [Lc.Func.slotArgs, hres.1, slotArgs_some, List.drop_one, List.tail_cons]
+  have hf' := hf
+  rw [func_eq_mem hrm'] at hf'
+  obtain ⟨_, prs, _, _, _, hps, _, _, _, _, _, _, hprs, _, hva, _⟩ := funcMem_inv hf'
+  -- The signatures: the `void`-result types' agree.
+  obtain ⟨s₁, hs₁, hfs⟩ := funcMem_sig hf hrm'
+  obtain ⟨cc, hcc⟩ := C.comp_of_retInMem hrm
+  obtain ⟨s₂, hs₂, rfl⟩ := callMem_sig (by rw [hcc]; nofun) hsig
+  have hc' := compatTy_voidRet hcomp
+  have hsg : fn.sig = memSig s₂ := by
+    rw [hfs]
+    congr 1
+    rcases hcd _ _ _ _ _ _ _ _ rfl hn hb hk hdef with (⟨hdp, hfp⟩ | ⟨rfl, b', hb', hc''⟩ | ⟨hb', -⟩) | ⟨hdp, hfp⟩ |
+        ⟨hfp, hui⟩ | ⟨hfp, hfn, hca⟩
+    · rw [callType_voidRet, Frontend.Slice.callType_of_not_variadic hfv hfp] at hs₂
+      exact sig_proto (d := voidDecl d) (fty := voidRet fty) hPe (by simpa [voidDecl] using hdp) (by simpa using hfp)
+        hs₁ hs₂ hc'
+    · obtain ⟨P', hP'⟩ := Progress.funDefIn_unit hdef
+      rw [(Progress.funDefIn_mem hP' hdef).2] at hb'; cases hb'
+      have hc₀ := funCompat_voidRet hc''
+      rw [← defType_voidDecl, ← callType_voidRet] at hc₀
+      exact sig_def hc₀ hs₁ (hPe ▸ hs₂)
+    · obtain ⟨P', hP'⟩ := Progress.funDefIn_unit hdef
+      rw [(Progress.funDefIn_mem hP' hdef).2] at hb'; cases hb'
+    · rw [callType_voidRet, Frontend.Slice.callType_of_not_variadic hfv hfp] at hs₂
+      rw [Frontend.Slice.callType_of_not_variadic hfv hfp] at hal
+      have hargs' := hargs
+      rw [hfp] at hargs'
+      exact sig_old (d := voidDecl d) (fty := voidRet fty) hPe hY hs₁ hps (by simpa [voidDecl] using hdp)
+        (by simpa using hfp) (hprs ▸ pw_imp (fun _ _ h => h.1) hok.abi) (incoming_erase hS hdef) hs₂ hc'
+        (by simpa using hargs') (by simpa using hal)
+    · have hds := def_slice hS hdef
+      exact sig_ptr (d := voidDecl d) (fty := voidRet fty) hPe hs₁ (by rw [defType_voidDecl, voidRet_params]; exact hds.pmap)
+        hds.params (by simpa using hfp) (by rw [unprotoIndirectOk_voidRet]; exact hui) hs₂ hc' hargs
+    · subst hca
+      have hb0 := argsOK_nil_params (by simpa using hargs)
+      obtain ⟨P₀, hP₀, htf⟩ := typed_funDefIn hS.units.typed hdef
+      have hdp : (Frontend.Slice.defType (voidDecl d) body).params = [] := by
+        have := Progress.typed_params_length htf
+        rw [List.map_eq_nil_iff.1 hb0] at this
+        rw [defType_voidDecl, voidRet_params]
+        exact List.eq_nil_of_length_eq_zero this.symm
+      exact sig_noArg hPe hs₁ hdp (by simpa using hfp) (by simpa using hfn) rfl hs₂ hc'
+  exact ⟨_, _, .internal hcv hev ⟨p, blk, rfl, ⟨_, by rw [← hm₁']; exact hn⟩, by rw [← hm₁.blocks]; exact hb, halv, hk⟩
+    hfi hva hsg (fun x hx => passable_not_indet (hpass x hx)) hallocL (by obtain ⟨pl, hpl⟩ := hconsC; exact ⟨pl, hpl⟩)
+    (by rw [hsa]; have := hbl.ext m'.extCalls; rwa [show m''.withExt m'.extCalls = _ from rfl] at this)⟩
 
 end
 

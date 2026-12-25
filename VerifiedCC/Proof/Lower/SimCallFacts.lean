@@ -101,9 +101,10 @@ theorem call_typed {fl vo mem : Bool} {ps : List Program} [Profiles ps] {e₁ : 
     · simp [AggSrcT] at h
 
 /-- A definition of the units has the typing facts of `Typed.func`. -/
-theorem typed_funDefIn {fl vo : Bool} {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true)
+theorem typed_funDefIn {fl vo mem : Bool} {ps : List Program} [Profiles ps]
+    (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo false false mem = true)
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl false vo = true := by
+    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl false vo false false mem = true := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
