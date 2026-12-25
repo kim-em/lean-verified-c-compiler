@@ -800,7 +800,19 @@ pass that sets `needsSsa` may assume it of each unit it transforms
 A pass whose rewriting breaks SSA form, slot promotion's (docs/design/OPT.md,
 section 8), rebuilds it for the functions it rewrote and leaves the
 others as they are: `Compile.ssaSel q g` constructs the functions of
-`g` that `q` selects. No pass calls it yet; slot promotion (M3-c) will.
+`g` that `q` selects. No pass calls it: slot promotion's pass
+(M3-c-2, `Compile/Opt/PromoteRw.lean`, in no schedule yet) first
+rewrites each function (`rwFunc`), then calls `Ssa.func` directly on
+each rewritten function it changes, the function `ssaSel` applies to
+the selected ones. So its output is `ssaSel`'s over an intermediate
+unit, in which only the changed functions are replaced by their raw
+rewrite (not the original unit, whose `ssaSel` keeps the loads, nor the
+unit with every function rewritten, which would keep a kept function's
+added `set`s), with those functions selected; its proof (M3-c-2b)
+composes with `ssaSel`'s lemmas below. The form built is that of the
+non-floating temporaries (`Cfg.SsaIntF`). Where `Cfg.Ok` admits two
+functions of one name, a selection by name may not express the choice;
+the proof then selects by occurrence or argues `Mix` directly.
 
 * **The relation, generalised** (`Proof/Ssa/Rel.lean`). The output units
   are a `Mix En gs gs'`: the same symbols and declarations, and every
