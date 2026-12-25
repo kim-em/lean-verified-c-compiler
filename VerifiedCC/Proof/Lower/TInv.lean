@@ -186,10 +186,11 @@ PR C2-low-1b): `f(args)` or `l = f(args)`. What each constructor keeps:
 - `callOp`: a call of `Typed.memCallOk` whose callee and arguments are
   typed (`TRAt`);
 - `assignSrc`: an assignment of `Typed.memStmt`, not yet started;
-- `assignOp`: an assignment whose designator is typed (`TRAt`), its
-  left operand not volatile at top level and of structure or union type
-  (no `Slice.copyOk` witness is kept), and whose second operand is of
-  `MemRAt`, the call evaluating or already returned;
+- `assignOp`: an assignment whose designator `l` is typed (`SrcTAt`, kept
+  for the copy's access once its operand is a location), its operand
+  typed (`TRAt`), `l` not volatile at top level and of a structure or
+  union type the slice copies (`Slice.copyOk`), and whose second operand
+  is of `MemRAt`, the call evaluating or already returned;
 - `pend`: a store left pending by an operand, around a `MemRAt`;
 - `tr`: any expression of `TRAt` whose root is no longer `.src`, not
   only a stage of these statements.
@@ -204,7 +205,8 @@ inductive MemRAt (Y : Typed.Ctx) (fl : Bool) (vo : Bool) : C.RExpr → Prop
       (∀ k ∈ kids, TRAt Y fl false vo k) → MemRAt Y fl vo (.op (.call fn args fty gen) ty kids)
   | assignSrc {l r ty c loc} : Typed.memStmt Y (.mk (.assign l r) ty c loc) fl vo false false = true →
       MemRAt Y fl vo (.src (.mk (.assign l r) ty c loc))
-  | assignOp {l r ty kl kc} : l.ty.quals.volatile = false → (∃ k, l.ty.ty = .composite k) →
+  | assignOp {l r ty kl kc} : l.ty.quals.volatile = false →
+      (∃ k, l.ty.ty = .composite k ∧ Slice.copyOk Y.P.composites Y.P.enums k = true) → SrcTAt Y fl false vo l →
       TRAt Y fl false vo kl → MemRAt Y fl vo kc → MemRAt Y fl vo (.op (.assign l r) ty [kl, kc])
   | pend {st e} : MemRAt Y fl vo e → MemRAt Y fl vo (.pend st e)
   | tr {e} : TRAt Y fl false vo e → (∀ e₀, e ≠ .src e₀) → MemRAt Y fl vo e

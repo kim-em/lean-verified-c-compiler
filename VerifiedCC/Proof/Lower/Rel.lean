@@ -361,14 +361,22 @@ theorem LocalTys.noVol {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {m 
   exact IR.NoVolTy.block (by rw [hty]; exact (hv.resolve_right hn) _ _ _) j k
 
 /-- **The access-level fact at a state's expression.** -/
-theorem InvM.volAcc {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
-    (h : InvAt fl vo ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
+theorem InvM.volAcc {vo mem : Bool} {fl : Bool} {ps : List Program} [Profiles ps] (hV : ObjsVolOK ps) {e c k a stk m}
+    (h : InvM fl vo mem ps (.expr e c k a stk m)) : VolAccAt (srcL ps) a e m := by
   refine volAccAt_of (fl := fl) (vo := vo) h.wf (h.vdecl m rfl) (h.globalTys m rfl) (h.volSyms m rfl)
     (fun _ _ hb => h.localTys.1.localVar hV h.acts.1 hb) h.desig.1 h.paths.1 ?_
-  rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
-  · exact .inl ⟨P, hP, ht⟩
-  · exact .inr (.inl ⟨E, body, hp, hv⟩)
-  · exact .inr (.inr (.inl hp))
+  cases mem with
+  | false =>
+    rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩
+    · exact .inl ⟨P, hP, ht⟩
+    · exact .inr (.inl (.inl ⟨E, body, hp, hv⟩))
+    · exact .inr (.inl (.inr (.inl hp)))
+  | true =>
+    rcases h.typed.1 with ⟨P, hP, ht, -⟩ | ⟨-, P, hP, -, ⟨E, body, hp, hv, -⟩ | hp⟩ | ⟨-, P, hP, -, hm⟩
+    · exact .inl ⟨P, hP, ht⟩
+    · exact .inr (.inl (.inl ⟨E, body, hp, hv⟩))
+    · exact .inr (.inl (.inr (.inl hp)))
+    · exact .inr (.inr ⟨P, hP, hm⟩)
 
 /-- **A block a statement state's activation names** for an object that
 is not an automatic volatile object has no volatile byte, given

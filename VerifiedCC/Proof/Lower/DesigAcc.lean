@@ -10,7 +10,7 @@ import VerifiedCC.Proof.Lower.VolWhole
 import VerifiedCC.Proof.Lower.PathTypedRed
 import VerifiedCC.Proof.Lower.ExprInstr
 import VerifiedCC.Proof.Lower.SEStep
-import VerifiedCC.Proof.Lower.TInv
+import VerifiedCC.Proof.Lower.TInvMem
 
 /-!
 # `VolAccAt` from the designation invariant (building blocks)
@@ -840,6 +840,94 @@ theorem volAcc_redex {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {
         ((rpt_op.1 hpt).1.sub (kidsOf_sub hk (List.mem_singleton_self _))) hqa hres
       simpa [hqa] using volTouch_of_hit hv (hN_scalar hn0 hwf hG hD hS hA hblk hv hpe hR)
 
+/-- The facts `accessed_facts` gives, at the copy of a memory
+statement's assignment (`MemRAt.assignOp`), whose designator `l` is a
+chain (`ChainL`) rather than typed through the node. -/
+theorem accessed_assign_facts {L : C.Linked} {a : C.Act} {m : C.Mem} {l q : Ast.Expr} {ty kl kc}
+    {p : C.Ptr} {t : QualType} {e : Ast.Expr} {n al b off}
+    (hd : DesigOK L a (.op (.assign l q) ty [kl, kc])) (hpt : RPT L a.unit a.body (.op (.assign l q) ty [kl, kc]))
+    (hc : ChainL l) (hacc : C.accessed (.op (.assign l q) ty [kl, kc]) = some (p, t, some e))
+    (hres : m.Resolve (m.norm p) n al b off) :
+    SrcPT L a.unit a.body (exprMems e) (exprRefs e) ∧ ∀ o, namedObj ⟨L, a⟩ e = some o → ∃ r₀, rootL e = some r₀ ∧ varBlock L a r₀ = some b := by
+  rcases accessed_loc hacc with ⟨n', ty', fp, ks, es, h, hk⟩ | ⟨_, _, _, _, _, _, _, _, _, h, -⟩
+  · cases h
+    have hk' : C.kidsOf (.assign l q) = some (e :: es) := hk.resolve_right fun h => by simp [C.vmKids] at h
+    have he : e = l := by simp [C.kidsOf] at hk'; exact hk'.1.symm
+    subst he
+    have hK : KidOK L a e (.loc p fp) := hd.1 (e :: es) (.inl hk') 0 e _ rfl rfl
+    refine ⟨((rpt_op.1 hpt).1.sub (kidsOf_sub hk' (List.mem_cons_self ..))).mono (fun _ h => h) (fun _ h => h),
+      fun o hn => ?_⟩
+    obtain ⟨r₀, b₀, o₀, _, hr₀, rfl, hb₀⟩ := named_root_block hK hc hn
+    exact ⟨r₀, hr₀, by rw [resolve_norm_blk hres]; exact hb₀⟩
+  · cases h
+
+/-- **`VolAccAt` at the copy of a memory statement's assignment**
+(`Red.assignAgg` of `MemRAt.assignOp`): as `volAcc_redex`'s aggregate
+case, with the layout from the statement's `Slice.copyOk` and the
+designator's chain from its typing. -/
+theorem volAcc_memAssign {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {m : C.Mem}
+    {P : Program} (hwf : (srcL ps).WF) (hD : VolDeclOK m) (hG : GlobalTys (srcL ps) m) (hS : VolSyms (srcL ps) m)
+    (hA : LocalBinds (srcL ps) m a) {l q : Ast.Expr} {ty kl kc}
+    (hd : DesigOK (srcL ps) a (.op (.assign l q) ty [kl, kc]))
+    (hpt : RPT (srcL ps) a.unit a.body (.op (.assign l q) ty [kl, kc])) (hP : ps[a.unit]? = some P)
+    (hc : ∃ k, l.ty.ty = .composite k ∧ Slice.copyOk (actY P a).P.composites (actY P a).P.enums k = true)
+    (hl : SrcTAt (actY P a) fl false vo l) {b off n}
+    (ho : OrdAccess ⟨srcL ps, a⟩ (.op (.assign l q) ty [kl, kc]) m b off n)
+    (hu : ¬ C.RedUB ⟨srcL ps, a⟩ (.op (.assign l q) ty [kl, kc]) m) : IR.NoVolHit m b off n := by
+  refine Classical.byContradiction fun hh => hu ?_
+  obtain ⟨blk, hblk, hv⟩ := hit_bits hh
+  obtain ⟨k, hk, hcp⟩ := hc
+  cases ho with
+  | @scalar p t eo c al _ _ hacc hvol hne hacc' hres hsl =>
+    have htl := accessed_assign_ty hacc
+    subst htl
+    rw [Progress.accessOf_composite hk] at hacc'
+    cases hacc'
+  | @agg p t eo k' _ al _ _ hacc hvol hvin hc' hsz hal hres =>
+    refine .volAgg hacc hvol hvin hc' hsz hal hres ?_ hblk
+      (volTouchAgg_of (volAggAt_of_hit hS hD hblk hv (resolve_le hres hblk)) ?_)
+    · rintro l' q' ty' kids h
+      cases h
+      have htl := accessed_assign_ty hacc
+      subst htl
+      have hlo : LaidOut Target.x86_64_linux (actY P a).P.composites (actY P a).P.enums l.ty.ty := by
+        rw [hk]; exact copyTyOk_laidOut _ _ (by simp only [Slice.copyOk, Bool.and_eq_true] at hcp; exact hcp.2)
+      rwa [CStep.comps_of_unit (L := srcL ps) hP, CStep.enums_of_unit (L := srcL ps) hP]
+    · cases eo with
+      | none => intro _ _ _ _ _ _ h; cases h
+      | some e =>
+        obtain ⟨hpe, hR⟩ := accessed_assign_facts hd hpt (chainL_of_srcT l hl) hacc hres
+        exact hN_agg hwf hG hD hS hA hblk hv hpe hR
+  | copy hr => cases hr
+  | va hr => cases hr
+  | vaCopy hr => cases hr
+  | vaArg hr => cases hr
+
+/-- **`VolAccAt` at a redex of a memory statement's full expression**
+(`MemRAt`): a redex of one of its typed parts (`volAcc_redex`), the copy
+of its assignment (`volAcc_memAssign`), or a stage that accesses nothing
+(the unstarted `.src` stages, the call, a pending store). -/
+theorem volAcc_memR {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {r : C.RExpr} {m : C.Mem}
+    {P : Program} (hwf : (srcL ps).WF) (hD : VolDeclOK m) (hG : GlobalTys (srcL ps) m) (hS : VolSyms (srcL ps) m)
+    (hA : LocalBinds (srcL ps) m a) (hd : DesigOK (srcL ps) a r) (hpt : RPT (srcL ps) a.unit a.body r)
+    (hP : ps[a.unit]? = some P)
+    (ht : MemRAt (actY P a) fl vo r) {b off n} (ho : OrdAccess ⟨srcL ps, a⟩ r m b off n)
+    (hu : ¬ C.RedUB ⟨srcL ps, a⟩ r m) : IR.NoVolHit m b off n := by
+  cases ht with
+  | tr ht _ => exact volAcc_redex hwf hD hG hS hA hd hpt hP ht ho hu
+  | assignOp _ hc hl _ _ => exact volAcc_memAssign hwf hD hG hS hA hd hpt hP hc hl ho hu
+  | callSrc | assignSrc | callOp | pend =>
+    exfalso
+    cases ho <;> simp_all [C.accessed]
+
+theorem memR_rstar {Y : Typed.Ctx} {fl vo : Bool} {L : C.Linked} {a : C.Act} {x x' : C.RExpr} {m m' : C.Mem}
+    (h : RStar L a x m x' m') (hx : MemRAt Y fl vo x) : MemRAt Y fl vo x' := by
+  induction h with
+  | refl => exact hx
+  | step hs _ ih =>
+    obtain ⟨r, r', hp, hr⟩ := RStep.toA hs
+    exact ih (memR_plugRed hp hr hx)
+
 /-- The full expressions of a statement expression at statement position
 (`SETAt`), along their redex steps. -/
 def SEForm (x : C.RExpr) : Prop :=
@@ -876,13 +964,20 @@ expression's redexes access nothing (`SEOk`). -/
 theorem volAccAt_of {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {a : C.Act} {e : C.RExpr} {m : C.Mem}
     (hwf : (srcL ps).WF) (hD : VolDeclOK m) (hG : GlobalTys (srcL ps) m) (hS : VolSyms (srcL ps) m)
     (hA : LocalBinds (srcL ps) m a) (hd : DesigOK (srcL ps) a e) (hpt : RPT (srcL ps) a.unit a.body e)
-    (ht : (∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl false vo e) ∨ SEForm e) : VolAccAt (srcL ps) a e m := by
+    (ht : (∃ P, ps[a.unit]? = some P ∧ TRAt (actY P a) fl false vo e) ∨ SEForm e ∨
+      ∃ P, ps[a.unit]? = some P ∧ MemRAt (actY P a) fl vo e) : VolAccAt (srcL ps) a e m := by
   intro K r m' hK hs b off n ho hu
   have hk := TyKeep.rstar hs
-  rcases ht with ⟨P, hP, ht⟩ | hse
+  rcases ht with ⟨P, hP, ht⟩ | hse | ⟨P, hP, ht⟩
   · exact volAcc_redex hwf (hD.keep hk) (hG.grow hk.grow) (hS.back hk.nvBack)
       (hA.keep hk) (desig_redex hK hs hd) ((pt_rstar hs hpt).of_plug (hK r r)) hP
       ((RStar.tr hs ht).of_plug (hK r r)) ho hu
+  rotate_left
+  · rcases memR_plug (hK r r) (memR_rstar hs ht) with ⟨h, -⟩ | ⟨h, -⟩
+    · exact volAcc_redex hwf (hD.keep hk) (hG.grow hk.grow) (hS.back hk.nvBack)
+        (hA.keep hk) (desig_redex hK hs hd) ((pt_rstar hs hpt).of_plug (hK r r)) hP h ho hu
+    · exact volAcc_memR hwf (hD.keep hk) (hG.grow hk.grow) (hS.back hk.nvBack)
+        (hA.keep hk) (desig_redex hK hs hd) ((pt_rstar hs hpt).of_plug (hK r r)) hP h ho hu
   · have hok := (hse.rstar hs).ok.plug (hK r r)
     exfalso
     cases hok <;> cases ho <;> simp_all [C.accessed]

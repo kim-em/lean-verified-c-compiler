@@ -44,7 +44,8 @@ theorem memCallOk_args {fn : Ast.Expr} {args fty ty} (h : Typed.memCallOk Y fn a
 /-- The assignment `Typed.memStmt` admits: to a typed designator, not
 volatile, of a structure type, of a call `Typed.memCallOk` admits. -/
 theorem memStmt_assign {l r : Ast.Expr} {ty c loc} (h : Typed.memStmt Y (.mk (.assign l r) ty c loc) fl vo false false = true) :
-    Typed.lvalue Y l fl false vo = true ∧ l.ty.quals.volatile = false ∧ (∃ k, l.ty.ty = .composite k) ∧
+    Typed.lvalue Y l fl false vo = true ∧ l.ty.quals.volatile = false ∧
+      (∃ k, l.ty.ty = .composite k ∧ Slice.copyOk Y.P.composites Y.P.enums k = true) ∧
       ∃ fn args fty gen rty rc rl, r = .mk (.call fn args fty gen) rty rc rl ∧
         Typed.memCallOk Y fn args fty rty fl vo false false = true := by
   unfold Typed.memStmt at h
@@ -55,7 +56,7 @@ theorem memStmt_assign {l r : Ast.Expr} {ty c loc} (h : Typed.memStmt Y (.mk (.a
     split at h
     · next k hk =>
       simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
-      exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.2, ⟨k, hk⟩, fn, args, fty, gen, rty, rc, rl, rfl, h.1.1.1.2⟩
+      exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.2, ⟨k, hk, h.2⟩, fn, args, fty, gen, rty, rc, rl, rfl, h.1.1.1.2⟩
     · cases h
   · cases h
 
@@ -79,15 +80,15 @@ theorem memR_plug {e r r' e' : C.RExpr} (h : C.Plug e r r' e') (he : MemRAt Y fl
     | callOp hok hkids =>
       obtain ⟨h₁, h₂⟩ := plug_TR hp (hkids _ (List.mem_of_getElem? hk))
       exact .inl ⟨h₁, fun ht hn => .callOp hok (forall_mem_set hkids (h₂ ht hn))⟩
-    | assignOp hv hc hkl hkc =>
+    | assignOp hv hc hl hkl hkc =>
       rcases i with _ | _ | i
       · cases hk
         obtain ⟨h₁, h₂⟩ := plug_TR hp hkl
-        exact .inl ⟨h₁, fun ht hn => .assignOp hv hc (h₂ ht hn) hkc⟩
+        exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl (h₂ ht hn) hkc⟩
       · cases hk
         rcases ih hkc with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩
-        · exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hkl (h₂ ht hn)⟩
-        · exact .inr ⟨h₁, fun hm => .assignOp hv hc hkl (h₂ hm)⟩
+        · exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl hkl (h₂ ht hn)⟩
+        · exact .inr ⟨h₁, fun hm => .assignOp hv hc hl hkl (h₂ hm)⟩
       · simp at hk
     | tr ht hn =>
       obtain ⟨h₁, h₂⟩ := plug_TR (.kid hk hp) ht
@@ -118,15 +119,15 @@ theorem memR_plugRet {e r r' e' : C.RExpr} (h : C.PlugRet e r r' e') (he : MemRA
     | callOp hok hkids =>
       obtain ⟨h₁, h₂⟩ := plugRet_TR hp (hkids _ (List.mem_of_getElem? hk))
       exact .inl ⟨h₁, fun ht hn => .callOp hok (forall_mem_set hkids (h₂ ht hn))⟩
-    | assignOp hv hc hkl hkc =>
+    | assignOp hv hc hl hkl hkc =>
       rcases i with _ | _ | i
       · cases hk
         obtain ⟨h₁, h₂⟩ := plugRet_TR hp hkl
-        exact .inl ⟨h₁, fun ht hn => .assignOp hv hc (h₂ ht hn) hkc⟩
+        exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl (h₂ ht hn) hkc⟩
       · cases hk
         rcases ih hkc with ⟨h₁, h₂⟩ | ⟨h₁, h₂⟩
-        · exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hkl (h₂ ht hn)⟩
-        · exact .inr ⟨h₁, fun hm => .assignOp hv hc hkl (h₂ hm)⟩
+        · exact .inl ⟨h₁, fun ht hn => .assignOp hv hc hl hkl (h₂ ht hn)⟩
+        · exact .inr ⟨h₁, fun hm => .assignOp hv hc hl hkl (h₂ hm)⟩
       · simp at hk
     | tr ht hn =>
       obtain ⟨h₁, h₂⟩ := plugRet_TR (.kid hk hp) ht
@@ -187,19 +188,19 @@ theorem memR_red {X : C.Ctx} {r r' : C.RExpr} {m m' : C.Mem} (h : C.Red X r m r'
     | unfold hk =>
       simp only [C.kidsOf, Option.some.injEq] at hk
       subst hk
-      exact .assignOp hvol hc (.src (.inr (.inl hl))) (.callSrc hok)
+      exact .assignOp hvol hc (.inr (.inl hl)) (.src (.inr (.inl hl))) (.callSrc hok)
     | vmUnfold hk => simp [C.vmKids] at hk
-  | assignOp hvol hc hkl hkc =>
+  | assignOp hvol hc hl hkl hkc =>
     cases h with
     | @pendLift _ _ _ i _ _ _ _ hi =>
       rcases i with _ | _ | i
       · cases hi
         cases hkl with
-        | pend _ hk => exact .pend (.assignOp hvol hc hk hkc)
+        | pend _ hk => exact .pend (.assignOp hvol hc hl hk hkc)
       · cases hi
         cases hkc with
-        | pend hm => exact .pend (.assignOp hvol hc hkl hm)
-        | tr ht _ => cases ht with | pend hn hk => exact .pend (.assignOp hvol hc hkl (.tr hk hn))
+        | pend hm => exact .pend (.assignOp hvol hc hl hkl hm)
+        | tr ht _ => cases ht with | pend hn hk => exact .pend (.assignOp hvol hc hl hkl (.tr hk hn))
       · simp at hi
     | _ =>
       first
