@@ -746,7 +746,7 @@ theorem node_atomicLoad (hc : Compat X Y) {ty : QualType} {obj o b} (ihl : IHL X
   cases am <;> cases b <;> simp only [Typed.node', Bool.and_eq_true, reduceCtorEq] at h
   obtain ⟨⟨⟨hl, hs⟩, ho⟩, -⟩ := h
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-  obtain ⟨al, lk, hA⟩ := atomAcc_some hc.YT hτ fl
+  obtain ⟨al, lk, hA⟩ := atomAcc_some hc.typedT hτ fl
   rw [← hc.T, ← hc.enums] at hA
   rw [rvalueNode, hA]
   simp only [ho, ↓reduceIte]
@@ -759,7 +759,7 @@ theorem node_atomicStore (hc : Compat X Y) {ty : QualType} {obj val o b} (ihl : 
   cases am <;> cases b <;> simp only [Typed.node', Bool.and_eq_true, reduceCtorEq] at h
   obtain ⟨⟨⟨⟨⟨hl, hs⟩, ho⟩, hr⟩, hv⟩, -⟩ := h
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-  obtain ⟨al, lk, hA⟩ := atomAcc_some hc.YT hτ fl
+  obtain ⟨al, lk, hA⟩ := atomAcc_some hc.typedT hτ fl
   rw [← hc.T, ← hc.enums] at hA
   have hv' : Slice.QualType.sliceAt? Y.P.enums vo val.ty = some τ := by
     rw [← tyOf_eq, ← hτ]; exact beq_iff_eq.mp hv
@@ -774,7 +774,7 @@ theorem node_atomicExchange (hc : Compat X Y) {ty : QualType} {obj val o b} (ihl
   cases am <;> cases b <;> simp only [Typed.node', Bool.and_eq_true, reduceCtorEq] at h
   obtain ⟨⟨⟨⟨hl, hs⟩, hr⟩, hv⟩, -⟩ := h
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
-  obtain ⟨al, lk, hA⟩ := atomAcc_some hc.YT hτ fl
+  obtain ⟨al, lk, hA⟩ := atomAcc_some hc.typedT hτ fl
   rw [← hc.T, ← hc.enums] at hA
   have hv' : Slice.QualType.sliceAt? Y.P.enums vo val.ty = some τ := by
     rw [← tyOf_eq, ← hτ]; exact beq_iff_eq.mp hv
@@ -793,8 +793,8 @@ theorem node_atomicRMW (hc : Compat X Y) {ty : QualType} {op obj val old o} (ihl
   obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
   obtain ⟨k0, rfl, hna, hk0b, hk0⟩ := atomTyOf_int hτ hi hb
   obtain ⟨kc, hcsl, hct, -, hkcok⟩ := qIsIntTy_int hci hcb hce'
-  have hwid := atomWidthOk_bits hc.YT hw hna hct hk0 hkcok
-  obtain ⟨al, lk, hA⟩ := atomAcc_some hc.YT hτ fl
+  have hwid := atomWidthOk_bits hc.typedT hw hna hct hk0 hkcok
+  obtain ⟨al, lk, hA⟩ := atomAcc_some hc.typedT hτ fl
   rw [← hc.T, ← hc.enums] at hA
   obtain ⟨rop, hrop⟩ : ∃ r, armwOf op = some r := by
     cases op <;> simp [Typed.atomArithOp] at hop <;> exact ⟨_, rfl⟩

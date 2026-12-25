@@ -585,7 +585,11 @@ structure Compat (X : ECtx) (Y : Typed.Ctx) : Prop where
   T : X.T = Target.x86_64_linux
   P : X.P = Y.P.view
   slot : ∀ x, (Y.varTy x).isSome → (X.slotOf x).isSome
-  YT : Y.T = Target.x86_64_linux
+  YT : Y.T = X.T
+
+/-- The typing context's target is x86-64 (`Compat.YT`, `Compat.T`). -/
+theorem Compat.typedT {X : ECtx} {Y : Typed.Ctx} (hc : Compat X Y) : Y.T = Target.x86_64_linux :=
+  hc.YT.trans hc.T
 
 theorem succ_styOf' {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
     (h : Slice.QualType.slice? es q = some τ) : Succ (styOf es T q fl) (· = sty τ) := by
