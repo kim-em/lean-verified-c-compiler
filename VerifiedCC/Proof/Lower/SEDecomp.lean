@@ -23,11 +23,11 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress VerifiedCC.Frontend
 
 section
-variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {vo : Bool}
-variable {am : Bool}
+variable {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-theorem sePost_decomp {fl e n code r n'} (hp : SEPost e) (hm : MRAt X G ρ m fl e n code r n') (hc : code ≠ []) :
-    DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ e n code (MRPAt X G fl n r n') := by
+theorem sePost_decomp {F : Progress.Flags} {e n code r n'} (hp : SEPost e) (hm : MRAt X G ρ m F.fl e n code r n') (hc : code ≠ []) :
+    DecompAt L a X G Y ρ m F e n code (MRPAt X G F.fl n r n') := by
+  obtain ⟨_, _, _, _⟩ := F
   cases hp with
   | conv =>
     cases hm

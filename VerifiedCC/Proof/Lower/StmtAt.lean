@@ -34,6 +34,7 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem
 
 /-- **The facts of the expression match at the flag `fl`.** -/
+-- atom: at `am := false` until A5-4b (`exprMatch_step_all`, `exprMatch_call`)
 @[reducible] def exprFactsAt (fl : Bool) : ExprFactsAt fl false where
   EM _ us := exprMatchAt fl us
   resumesExt _ us := exprMatch_resumesExt us
@@ -73,7 +74,7 @@ are `exprMatch_step_all` and, at a call instruction, `exprMatch_call`
 then `call_reach`; the returns' and the environment's are `ret_step` and
 `wait_step`; the windows of the return of a result in memory
 (`MSAt.retMem`) are `retMemWin_reach`. -/
--- atom: at `am := false` until A5-4b (`exprFactsAt`, `ExprFactsAt.pin`)
+-- atom: at `am := false` until A5-4b (`exprFactsAt`, `initStore_init`)
 theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E : C.EnvSpec} {log i t s₁ l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt ⟨fl, vo, false, false⟩ ps s₁) (hlr : LcRes t)

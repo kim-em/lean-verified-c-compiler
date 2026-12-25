@@ -304,23 +304,24 @@ theorem DecompAt.pre {F : Progress.Flags} {k k₁ : C.RExpr} {lo : Nat} {code : 
   · exact .inr (.inr ⟨K, h, n₀, c₀, p₀, n₀', tail, hK, hs.trans hs', hc, hn, ho, hg, ht, hm⟩)
 
 /-- A head is its own decomposition. -/
-theorem DecompAt.own {am : Bool} {h : C.RExpr} {n : Nat} {c : List St} {r : Option AExpr} {n' : Nat}
-    (ho : OwnAt X G ρ m fl h n c r n') (hg : GR L a h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h) : DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ h n c (MRPAt X G fl n r n') :=
+theorem DecompAt.own {F : Progress.Flags} {h : C.RExpr} {n : Nat} {c : List St} {r : Option AExpr} {n' : Nat}
+    (ho : OwnAt X G ρ m F.fl h n c r n') (hg : GR L a h) (ht : TRAt Y F h) : DecompAt L a X G Y ρ m F h n c (MRPAt X G F.fl n r n') :=
   .inr (.inl ⟨fun x => x, h, n, c, r, n', [], IsCtx.id, .refl, by simp, Nat.le_refl _, ho, hg, ht,
     fun _ _ _ _ hk _ => by simpa using hk⟩)
 
 /-- A value with lowered code (`MRAt.valSet`) is its own decomposition,
 at any flags (`sePost_decomp`'s operand). -/
-theorem MRAt.decomp_val {am : Bool} {v fp} {n : Nat} {c : List St} {r : Option AExpr} {n' : Nat}
-    (hm : MRAt X G ρ m fl (.val v fp) n c r n') (hc : c ≠ []) (hg : GR L a (.val v fp))
-    (ht : TRAt Y ⟨fl, vo, false, am⟩ (.val v fp)) : DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ (.val v fp) n c (MRPAt X G fl n r n') := by
+theorem MRAt.decomp_val {F : Progress.Flags} {v fp} {n : Nat} {c : List St} {r : Option AExpr} {n' : Nat}
+    (hm : MRAt X G ρ m F.fl (.val v fp) n c r n') (hc : c ≠ []) (hg : GR L a (.val v fp))
+    (ht : TRAt Y F (.val v fp)) : DecompAt L a X G Y ρ m F (.val v fp) n c (MRPAt X G F.fl n r n') := by
+  obtain ⟨_, _, _, _⟩ := F
   cases hm with
   | val => exact absurd rfl hc
   | valSet hv hty hx hx' => exact DecompAt.own (.valSet hv hty hx hx') hg ht
 
 /-- A head designator is its own decomposition. -/
-theorem DecompAt.ownL {am : Bool} {h : C.RExpr} {n : Nat} {c : List St} {p : Expr .ptr} {n' : Nat}
-    (ho : OwnLAt X G ρ m fl h n c p n') (hg : GR L a h) (ht : TRAt Y ⟨fl, vo, false, am⟩ h) : DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ h n c (MLPAt X G fl n p n') :=
+theorem DecompAt.ownL {F : Progress.Flags} {h : C.RExpr} {n : Nat} {c : List St} {p : Expr .ptr} {n' : Nat}
+    (ho : OwnLAt X G ρ m F.fl h n c p n') (hg : GR L a h) (ht : TRAt Y F h) : DecompAt L a X G Y ρ m F h n c (MLPAt X G F.fl n p n') :=
   .inr (.inr ⟨fun x => x, h, n, c, p, n', [], IsCtx.id, .refl, by simp, Nat.le_refl _, ho, hg, ht,
     fun _ _ _ _ hk _ => by simpa using hk⟩)
 
@@ -917,8 +918,8 @@ theorem dec_comma {am : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) 
   · exact DecompAt.lift (isCtx_one _ _) (Nat.le_refl _) (d h0 (gr_kid hg (by simp)) (tr_kid ht (by simp)))
       fun _ _ _ _ h _ => MRAt.comma h hy
 
-theorem DecompAt.lo {am : Bool} {k : C.RExpr} {lo lo' : Nat} {code : List St} {P} (hlo : lo' ≤ lo)
-    (h : DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ k lo code P) : DecompAt L a X G Y ρ m ⟨fl, vo, false, am⟩ k lo' code P :=
+theorem DecompAt.lo {F : Progress.Flags} {k : C.RExpr} {lo lo' : Nat} {code : List St} {P} (hlo : lo' ≤ lo)
+    (h : DecompAt L a X G Y ρ m F k lo code P) : DecompAt L a X G Y ρ m F k lo' code P :=
   (DecompAt.lift IsCtx.id hlo h (rest := []) (Q := P) fun _ _ _ _ hp _ => by simpa using hp).code (by simp)
 
 /-- A call: the callee's code, the arguments', then the call. -/

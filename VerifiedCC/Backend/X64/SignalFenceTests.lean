@@ -34,23 +34,36 @@ def sfAsm (src : String) : Except String String := do
   | .ok o => return o.asm.print
   | .error e => throw s!"emission failed: {reprStr e}"
 
-/-- The middle end's output for a source, before selection. -/
-def sfMid (src : String) : Option String := do
+/-- The middle end's output for a source at options `o`, before selection. -/
+def sfMid (src : String) (o : Compile.Opts := sfOpts) : Option String := do
   let p ← (IR.Lc.LowerTests.parse src).toOption
   let lc ← (Lower.unit Target.x86_64_linux p false).toOption
-  return reprStr (Compile.middleAt sfOpts lc)
+  return reprStr (Compile.middleAt o lc)
 
--- The code handed to selection still has the fences (`asfence`, one
--- per call), so the assembly comparison is not vacuous.
-#guard ((sfMid "void f(void) { __atomic_signal_fence(5); __atomic_signal_fence(0); }").map
-  fun t => (t.splitOn "asfence").length) == some 3
+/-- The orders of the `asfence`s in the middle end's output, in order. -/
+def sfOrders (src : String) (o : Compile.Opts := sfOpts) : Option (List String) :=
+  (sfMid src o).map fun t => ((t.splitOn "asfence").drop 1).map fun x =>
+    (((x.splitOn "MemOrder.").getD 1 "").splitOn ")").headD ""
 
--- Each of the six orders, alone and together: the same assembly as the
--- empty function.
+def sixFences : String :=
+  "void f(void) { __atomic_signal_fence(0); __atomic_signal_fence(1); __atomic_signal_fence(2); " ++
+  "__atomic_signal_fence(3); __atomic_signal_fence(4); __atomic_signal_fence(5); }"
+
+-- The code handed to selection keeps each fence at its order, at `-O0`
+-- and at `-O1` (beside a foldable expression), so the assembly
+-- comparison below is not vacuous.
+#guard sfOrders sixFences == some ["relaxed", "consume", "acquire", "release", "acqRel", "seqCst"]
+#guard sfOrders "int f(void) { int x = 2 + 3; __atomic_signal_fence(2); return x * 1; }" { sfOpts with optLevel := .O1 } ==
+  some ["acquire"]
+
+-- Selection drops the fence and keeps the temporary counter.
+#guard (Select.selInstr [] none (.asfence .acquire) 7).1.isEmpty && (Select.selInstr [] none (.asfence .acquire) 7).2 == 7
+
+-- Each of the six orders alone, and all six together: the same assembly
+-- as the empty function.
 #guard (sfAsm "void f(void) { }").toOption.isSome
 #guard [0, 1, 2, 3, 4, 5].all fun o =>
   (sfAsm s!"void f(void) \{ __atomic_signal_fence({o}); }").toOption == (sfAsm "void f(void) { }").toOption
-#guard (sfAsm "void f(void) { __atomic_signal_fence(5); __atomic_signal_fence(0); __atomic_signal_fence(2); }").toOption ==
-  (sfAsm "void f(void) { }").toOption
+#guard (sfAsm sixFences).toOption == (sfAsm "void f(void) { }").toOption
 
 end VerifiedCC.Backend.X64.SignalFenceTests

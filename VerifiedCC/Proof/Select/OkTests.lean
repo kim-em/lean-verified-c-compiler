@@ -344,6 +344,12 @@ theorem atomic_refused :
 (`isAtomic`, `scaleOkB`), though selection drops it. -/
 theorem asfence_refused : ShapeExtra.check (unitOf asfenceOnly) = false := by decide
 
+/-- At every order, the signal fence is atomic (`isAtomic`) and refused. -/
+theorem asfence_refused_all :
+    [LeanCFrontend.Ast.MemOrder.relaxed, .consume, .acquire, .release, .acqRel, .seqCst].all
+      (fun o => (Instr.asfence o).isAtomic && !ShapeExtra.check (unitOf (fn1 [.op (.asfence o)] ret7))) = true := by
+  decide
+
 theorem atomic_static :
     Bridge.StaticFn aloadOnly ∧ Bridge.StaticFn astoreOnly ∧ Bridge.StaticFn armwOnly ∧
       Bridge.StaticFn afenceOnly ∧ Bridge.StaticFn plainLoadOnly := by

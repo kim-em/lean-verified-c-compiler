@@ -290,9 +290,10 @@ The obligations beyond them:
   `asfence`'s step (`AtomSim.asfence_sim`, A5-4a) at a decomposition
   head as for the other atomic operations (A5-4b), and no catch-up takes
   an atomic step. (A silent C-only catch-up step was the earlier plan;
-  but the catch-up's `RStar` steps are `Step.exprStep`s, through
-  `PlugRed` and `Red`, while `Step.atomic` is a separate transition,
-  through `PlugRet`.)
+  but the catch-up's `RStar` is made of `RStep`s, through `Plug` and
+  `Red`, each lifted to C's `Step.exprStep` where the surrounding
+  expression allows it, or else to a conflict failure; `Step.atomic` is a
+  separate transition, through `PlugRet`, with no `Red` rule.)
 - **The typing facts of a read-modify-write** (A5-2's rule, for A5-3 and
   A5-4): `AtomSim.armw_rmw_sim` takes as premises that the conversions
   into and out of the computation type are integer conversions
