@@ -178,13 +178,13 @@ theorem hv_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : m'.handoffVie
   induction h <;> hv_sat <;> hv_close
 
 theorem hv_aLoad {o} {m m' : Mem} {c al p b off v} (h : Mem.ALoad o m c al p b off m' v) : m'.handoffViews = m.handoffViews :=
-  hv_load h
+  hv_loadV h
 theorem hv_aStore {o} {m m' : Mem} {c al p v b off} (h : Mem.AStore o m c al p v b off m') : m'.handoffViews = m.handoffViews :=
   hv_store h
 theorem hv_aRmw {o} {m m₁ m₂ m₃ : Mem} {c al p b off x z} (h : Mem.ARmw o m c al p b off m₁ x m₂ z m₃) :
-    m₁.handoffViews = m.handoffViews ∧ m₃.handoffViews = m₂.handoffViews := ⟨hv_load h.1, hv_store h.2⟩
+    m₁.handoffViews = m.handoffViews ∧ m₃.handoffViews = m₂.handoffViews := ⟨hv_loadV h.1, hv_store h.2⟩
 theorem hv_aCasFail {o} {m m' : Mem} {c al p b off v} (h : Mem.ACasFail o m c al p b off m' v) : m'.handoffViews = m.handoffViews :=
-  hv_load h
+  hv_loadV h
 theorem hv_casWriteBack {m m' : Mem} {b off size eb eoff} (h : Mem.CasWriteBack m b off size eb eoff m') :
     m'.handoffViews = m.handoffViews := by
   obtain ⟨_, _, -, -, -, rfl⟩ := h; rfl
@@ -237,8 +237,8 @@ theorem hv_extRetVal {L : Linked} {m m' : Mem} {a rt r v} (h : ExtRetVal L m a r
     m'.handoffViews = m.handoffViews := by
   unfold ExtRetVal at h
   split at h
-  · obtain ⟨-, _, _, _, _, _, _, _, _, -, -, -, hl, -, rfl, -⟩ := h
-    rw [hvf_free, hv_loadAgg hl]
+  · obtain ⟨-, _, _, _, _, _, _, -, -, -, hl, -⟩ := h
+    exact hv_loadAgg hl
   · exact hv_ofAbiRet h
 theorem hv_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') : m'.handoffViews = m.handoffViews := by
   cases h <;> hv_sat <;> hv_close

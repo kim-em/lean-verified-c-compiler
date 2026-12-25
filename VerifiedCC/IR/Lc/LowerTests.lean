@@ -119,6 +119,8 @@ def tags : Lc.Stmt → List String
   | .dynFree ss => [s!"dynFree {ss}"]
   | .dynExit ss j => [s!"dynExit {ss}"] ++ tags j
   | .alloca .. => ["alloca"]
+  | .callMem .. => ["callMem"]
+  | .endFull => ["endFull"]
 
 /-- The tags of function `f` of a lowered source. -/
 def bodyTags (src : String) (f : String) : List String :=
@@ -1969,7 +1971,7 @@ def callArgs : Lc.Stmt → List (Sig × List (Sty × String))
   | .seq a b | .ite _ a b => callArgs a ++ callArgs b
   | .block b | .scope _ b | .loop b | .switch _ b => callArgs b
   | .label _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => callArgs b
-  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => []
+  | .skip | .instr _ | .exit _ | .ret _ | .goto _ _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. | .callMem .. | .endFull => []
 
 /-- The same, for function `f` of a source of the floats slice, lowered
 at `floats`. -/
@@ -3103,6 +3105,32 @@ theorem va_arg_list_copy :
     ((checkVaUses vaProg (vaFn3 (.block #[] #[cp "ar" "aq", cp "aq" "ap", rd]))).rejections.map (·.id)).toList = [] := by
   decide +kernel
 
+open VerifiedCC.Frontend.Slice (checkVaUses) in
+/-- `checkVaUses` refuses an automatic `va_list` object with an
+initialiser (`slice.va-list-init`; the diagnostics' codes): whether or
+not `va_arg` reads it, a store or a zero-only initialiser (`= {0}` with
+no stores), at any depth (under a label and a loop), and a `const` one;
+and not one declared without an initialiser, nor an initialised `int`,
+`int[2]` or array of two `va_list` structures (not a `va_list`,
+`vaListTy`). -/
+theorem va_list_init :
+    let zero : Ast.Expr := .mk (.intConst 0) intTy .rvalue pos0
+    let rd : Ast.Stmt := .expr (.mk (.vaArg (apD {})) intTy .rvalue pos0)
+    let withX (t : Ast.QualType) (st : Ast.Stmt) : Ast.FunctionDecl :=
+      { (default : Ast.FunctionDecl) with
+        body := some { params := #[], locals := #[{ name := "x", type := t, align := 8, loc := pos0 }], body := st } }
+    let ids (f : Ast.FunctionDecl) := ((checkVaUses vaProg f).rejections.map (·.id)).toList
+    let cvaQ : Ast.QualType := .mk (.array (.mk (.composite 0) { const := true } none) (.fixed 1)) {} none
+    ids (vaFn (.block #[] #[.init "ap" #[.store #[] zero], rd])) = ["slice.va-list-init"] ∧
+    ids (vaFn (.init "ap" #[.store #[] zero])) = ["slice.va-list-init"] ∧
+    ids (vaFn (.label "l" (.while zero (.block #[] #[.init "ap" #[.zero #[]]])))) = ["slice.va-list-init"] ∧
+    ids (withX cvaQ (.init "x" #[.store #[] zero])) = ["slice.va-list-init"] ∧
+    ids (vaFn (.block #[] #[.init "ap" #[], rd])) = [] ∧
+    ids (withX intTy (.init "x" #[.store #[] zero])) = [] ∧
+    ids (withX (.mk (.array intTy (.fixed 2)) {} none) (.init "x" #[.store #[] zero])) = [] ∧
+    ids (withX (.mk (.array compQ (.fixed 2)) {} none) (.init "x" #[.store #[] zero])) = [] := by
+  decide +kernel
+
 open VerifiedCC.Frontend.Slice (checkExpr) in
 /-- `checkExpr` checks `va_arg`'s operand as an expression: a bit-field
 read (outside the slice) on the left of a comma in it is refused, and
@@ -3136,5 +3164,92 @@ theorem va_arg_volptr :
     Frontend.Typed.expr ctxPv (.mk (.vaArg readP) intPtrTy .rvalue pos0) false false false = true ∧
     Frontend.Typed.expr ctxPv (.mk (.vaArg readP) intPtrTy .rvalue pos0) false false true = true := by
   decide +kernel
+
+/-! ### Calls whose result is returned in memory (Quake Q5 PR C2-low)
+
+`f(args);` and `x = f(args);`, with a 24-byte structure result
+(`C.retInMem`) and arguments of no effect, lower to `callMem` and
+`endFull` (`Lower.memStmt`), without the source predicates: the intake
+refuses these calls (`slice.type`), and so does `Lc.Ok`. -/
+
+/-- A pointer temporary's number. -/
+def tempIdx? : Expr .ptr → Option Nat
+  | .temp x => some x.idx
+  | _ => none
+
+/-- The `callMem` statements of a statement, in order: the result
+temporary, the direct callee's name, the signature's parameters and
+result, the result object's size and alignment, and the number of
+arguments. -/
+def memCalls : Lc.Stmt → List (Nat × Option String × List Sty × Option Sty × Nat × Nat × Nat)
+  | .seq a b => memCalls a ++ memCalls b
+  | .scope _ b | .block b | .loop b => memCalls b
+  | .callMem p f sig n al vs =>
+    [(p.idx, (match f with | .direct r => some r.name | .indirect _ => none), sig.params, sig.ret, n, al, vs.length)]
+  | _ => []
+
+/-- The `copy` instructions of a statement: the source temporary and the
+size. -/
+def copies : Lc.Stmt → List (Option Nat × Nat)
+  | .seq a b => copies a ++ copies b
+  | .scope _ b | .block b | .loop b => copies b
+  | .instr (.copy _ s n _) => [(tempIdx? s, n)]
+  | _ => []
+
+/-- The `memCalls` and `copies` of function `f`, lowered without the
+source predicates. -/
+def bodyMem (src : String) (f : String) :
+    Except String (List (Nat × Option String × List Sty × Option Sty × Nat × Nat × Nat) × List (Option Nat × Nat)) :=
+  match parse src with
+  | .error e => .error e
+  | .ok p => match Lower.unit Target.x86_64_linux p with
+    | .ok u => match u.funcs.find? (·.name.name == f) with
+      | some fn => .ok (memCalls fn.body, copies fn.body)
+      | none => .error "no function"
+    | .error e => .error (reprStr e)
+
+/-- A 24-byte structure, returned in memory, and a function returning it. -/
+def bigSrc : String := "struct big { long a, b, c; }; struct big g(int); "
+
+-- `g(x);`: the argument, the call, then `endFull`.
+#guard bodyTagsAny (bigSrc ++ "void f(int x) { g(x); }") "f" =
+  ["scope []", "load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "callMem", "endFull", "end"]
+
+-- The call passes the result object's address first (`memCallType`): a
+-- pointer result and first parameter, then `int`; 24 bytes at 8.
+#guard (match bodyMem (bigSrc ++ "void f(int x) { g(x); }") "f" with
+  | .ok ([(_, some "g", [.ptr, .int .b32 true], some .ptr, 24, 8, 1)], []) => true
+  | _ => false)
+
+-- `y = g(x);`: the destination's address, the call, the `copy` of 24
+-- bytes from the call's result temporary, then `endFull`.
+#guard (bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; y = g(x); }") "f").drop 11 =
+  ["load VerifiedCC.IR.Sty.int (VerifiedCC.IR.Bits.b32) true char", "callMem", "copy 24", "endFull", "end"]
+
+#guard (match bodyMem (bigSrc ++ "void f(int x) { struct big y; y = g(x); }") "f" with
+  | .ok ([(p, some "g", _, _, 24, 8, 1)], [(some q, 24)]) => p == q
+  | _ => false)
+
+-- Through a pointer to the function too.
+#guard (match bodyMem (bigSrc ++ "struct big (*gp)(int); void f(int x) { struct big y; y = gp(x); }") "f" with
+  | .ok ([(p, none, [.ptr, .int .b32 true], some .ptr, 24, 8, 1)], [(some q, 24)]) => p == q
+  | _ => false)
+
+-- Refused: an argument with an effect, a cast to `void`, a `for` step, a
+-- variadic prototype, and a call inside a larger expression.
+#guard (bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; y = g(x++); }") "f") =
+  ["VerifiedCC.Compile.CompileError.internal \"lower\" \"a call returned in memory with an argument that has an effect\""]
+#guard !(bodyTagsAny (bigSrc ++ "void f(int x) { (void)g(x); }") "f").contains "callMem"
+#guard !(bodyTagsAny (bigSrc ++ "void f(int x) { for (;; g(x)) ; }") "f").contains "callMem"
+#guard !(bodyTagsAny "struct big { long a, b, c; }; struct big g(int, ...); void f(int x) { g(x); }" "f").contains "callMem"
+#guard !(bodyTagsAny (bigSrc ++ "void f(int x) { struct big y; int z; z = (y = g(x), 1); }") "f").contains "callMem"
+
+-- The fixture's 16-byte structure, two naturally aligned `long`s, is returned
+-- in registers (the model's `C.retInMem` is false for it):
+-- no `callMem`.
+#guard !(bodyTagsAny "struct sm { long a, b; }; struct sm g(int); void f(int x) { g(x); }" "f").contains "callMem"
+
+-- The intake refuses these calls.
+#guard rejections (bigSrc ++ "void f(int x) { g(x); }") = ["slice.type"]
 
 end VerifiedCC.IR.Lc.LowerTests

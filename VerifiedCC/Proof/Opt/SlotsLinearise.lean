@@ -59,7 +59,7 @@ def labSets : Lc.Stmt → List SlotId → List (Nat × List SlotId)
   | .block b, S | .loop b, S | .switch _ b, S => labSets b S
   | .scope ss b, S => labSets b (ss ++ S)
   | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .goto _ _, _ => []
-  | .dynAlloc .., _ | .dynFree _, _ | .dynExit .., _ | .alloca .., _ => []
+  | .dynAlloc .., _ | .dynFree _, _ | .dynExit .., _ | .alloca .., _  | .callMem .., _  | .endFull, _ => []
 
 theorem labSets_labels : ∀ (s : Lc.Stmt) (S : List SlotId), (labSets s S).map (·.1) = s.labels
   | .label l b, S | .case l _ _ b, S | .dflt l b, S => by simp [labSets, Lc.Stmt.labels, labSets_labels b S]
@@ -67,7 +67,7 @@ theorem labSets_labels : ∀ (s : Lc.Stmt) (S : List SlotId), (labSets s S).map 
   | .block b, S | .loop b, S | .switch _ b, S => by simp [labSets, Lc.Stmt.labels, labSets_labels b S]
   | .scope ss b, S => by simp [labSets, Lc.Stmt.labels, labSets_labels b (ss ++ S)]
   | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ | .goto _ _, _ => rfl
-  | .dynAlloc .., _ | .dynFree _, _ | .dynExit .., _ | .alloca .., _ => rfl
+  | .dynAlloc .., _ | .dynFree _, _ | .dynExit .., _ | .alloca .., _  | .callMem .., _  | .endFull, _ => rfl
 
 /-- A labelled statement found by `cands` has an entry of `labSets` with
 the slots of the scopes on its path. -/
@@ -573,7 +573,8 @@ theorem go_disc {S : List SlotId} {N : Nat} {P : List SlotId} (hP : P = F.params
     obtain ⟨A₁, ha₁, hb₁, hd₁⟩ := go_disc hP j hi' hk he hs.2 hg hN hso.dynExit.1 hB
       (by rw [hlj]; intro p hp; cases hp) hed hb hkd (fun x hx => hdy x (by simp [Lc.Stmt.dynSlots, hx]))
     exact ⟨A₁, ha₁, hb₁, tailOk_dynExitTail ss hd₁⟩
-  | .trap, _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, _, hdy => ⟨A, Agree.refl _ _, hb, by simp [go, tailOk, Cfg.Term.edges]⟩
+  | .trap, _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, _, hdy | .callMem .., _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, _, hdy
+  | .endFull, _, _, _, _, A, _, _, _, _, _, _, _, _, _, _, hb, _, hdy => ⟨A, Agree.refl _ _, hb, by simp [go, tailOk, Cfg.Term.edges]⟩
   | .label l b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd, hdy
   | .case l _ _ b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd, hdy
   | .dflt l b, Q, env, k, st, A, hi, hk, he, hs, hg, hN, hso, hB, hlab, hed, hb, hkd, hdy => by

@@ -25,12 +25,12 @@ def link (units : List LeanCFrontend.Ast.Program) : C.Linked :=
   { target := Target.x86_64_linux, units := units, profile := fun _ => C.Profile.base }
 
 theorem canon16_startupClass :
-    Common.StartupClass (link [nauty, nautil, naugraph, schreier, lvccrng, canon16]) :=
+    Common.StartupClass (link [nauty, nautil, naugraph, schreier, rngstub, canon16]) :=
   Top.startupClass_of_check (by decide +kernel)
 
 theorem canonio_startupClass :
     Common.StartupClass (link [NautyCanonIO.nauty, NautyCanonIO.nautil, NautyCanonIO.naugraph,
-      NautyCanonIO.schreier, NautyCanonIO.lvccrng, NautyCanonIO.canonio]) :=
+      NautyCanonIO.schreier, NautyCanonIO.rngstub, NautyCanonIO.canonio]) :=
   Top.startupClass_of_check (by decide +kernel)
 
 end TrackerTheorems.NautyCanon.StartupTest

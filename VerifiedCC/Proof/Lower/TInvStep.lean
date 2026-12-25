@@ -446,7 +446,10 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
   | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
     obtain ⟨-, -, P, B, -, hg, -⟩ := hsi
     simp [Progress.GoodSAt, Typed.stmt] at hg
-  | vlaBoundV | vlaAllocV =>
+  | vlaBoundV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
+    exact hc.elim (fun h => absurd h.1 (by simp)) (fun h => nomatch h.1)
+  | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
     exact hc.elim (fun h => h.elim) (fun h => nomatch h.1)
   | vlaBoundUB | vlaAllocUB | allocaUB => trivial
@@ -690,8 +693,12 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true) 
       rw [Progress.internal_retNotComp hp (gr_of_typed he ht₀) hcmp] at hr; cases hr
     | external hp =>
       exact typedF_cons (ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)) hs.2
-    | externalMem hp =>
-      exact typedF_cons (ActT.congr (ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)) ⟨rfl, rfl, rfl⟩) hs.2
+    -- Nor a call out returned in memory.
+    | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
+      obtain ⟨-, -, P, B, -, he, -⟩ := hsi
+      have ht₀ := hs.1
+      obtain ⟨_, _, ht₀, -⟩ := ht₀
+      rw [VerifiedCC.C.retInMem_of_notComp (Progress.call_retNotComp hp (gr_of_typed he ht₀))] at hr; cases hr
   | discardV | discardL => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨typed_null, h⟩, hs.2⟩
   | @iteV v fp t e =>
     exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨by split <;> first | exact hc.1 | exact hc.2, h⟩, hs.2⟩

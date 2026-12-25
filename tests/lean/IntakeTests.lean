@@ -5789,6 +5789,36 @@ private def vlaStmts : List Stmt :=
 #guard [false, true].all fun fl => vlaStmts.all fun s =>
   (VerifiedCC.Frontend.Typed.stmt (vlaX (unit #[])) intQ s fl false,
    VerifiedCC.Frontend.Typed.stmt (vlaX (unit #[])) intQ s fl true) == (false, true)
+-- A bound's object (`vlaBound`'s target, and a type name's
+-- `vlaBoundExpr`'s) of `size_t` at a noncanonical alignment (other than
+-- its access's 8) is refused (`Typed.boundObjOk`), as is one of `int` at
+-- `int`'s own canonical 4 (so the type check alone decides); the `size_t`
+-- control at 8 is accepted. (Fresh frontend bound objects are at 8.)
+private def vlaXb (q : QualType) (al : Nat) : VerifiedCC.Frontend.Typed.Ctx :=
+  { P := unit #[], vars := [{ lv "b" q with align := al }] }
+private def vlaBe : Expr := ex (.vlaBoundExpr "b" i0 i0) intQ
+theorem vla_bound_obj_misaligned_refused :
+    ([false, true].all fun fl => [1, 2, 4, 16].all fun al =>
+      !VerifiedCC.Frontend.Typed.stmt (vlaXb ulQ al) intQ (.vlaBound "b" i0) fl true) = true := by
+  decide +kernel
+theorem vla_bound_expr_obj_misaligned_refused :
+    ([false, true].all fun fl => [1, 2, 4, 16].all fun al =>
+      !VerifiedCC.Frontend.Typed.expr (vlaXb ulQ al) vlaBe fl true) = true := by
+  decide +kernel
+theorem vla_bound_obj_accepted :
+    ([false, true].all fun fl =>
+      VerifiedCC.Frontend.Typed.stmt (vlaXb ulQ 8) intQ (.vlaBound "b" i0) fl true &&
+        !VerifiedCC.Frontend.Typed.stmt (vlaXb intQ 4) intQ (.vlaBound "b" i0) fl true &&
+        VerifiedCC.Frontend.Typed.expr (vlaXb ulQ 8) vlaBe fl true &&
+        !VerifiedCC.Frontend.Typed.expr (vlaXb intQ 4) vlaBe fl true) = true := by
+  decide +kernel
+-- The same through the whole-unit check (`Typed.checkAt`): a `size_t`
+-- bound object at 4 (an alignment the function's locals check admits) is
+-- refused for both setter forms; at 8 it is accepted.
+private def bObj (al : Nat) (s : Stmt) : Program :=
+  vmFn #[{ lv "b" ulQ with align := al }] #["b"] #[s]
+#guard [8, 4].map (fun al => vmOk (bObj al (.vlaBound "b" i0))) == [(true, true), (false, false)]
+#guard [8, 4].map (fun al => vmOk (bObj al (.expr vlaBe))) == [(true, true), (false, false)]
 #guard (elab? ptrStatic).any fun p => (markerTy? p).any fun t => p.globals.toList.any fun g =>
   [false, true].all fun fl =>
     (VerifiedCC.Frontend.Typed.stmt (vlaX p) intQ (.vmStatic g.symbol t) fl false,

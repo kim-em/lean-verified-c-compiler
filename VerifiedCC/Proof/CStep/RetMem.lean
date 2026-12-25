@@ -134,7 +134,7 @@ theorem ExtRetVal.ofAbiRet_of_outDest {L : Linked} {m : Mem} {a : Act} {rt r m�
     OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v := by
   unfold ExtRetVal at h
   split at h
-  · obtain ⟨-, _, _, _, _, _, _, _, _, hp, -⟩ := h
+  · obtain ⟨-, _, _, _, _, _, _, hp, -⟩ := h
     rw [ho] at hp; cases hp
   · exact h
 
@@ -143,7 +143,7 @@ theorem ExtRetVal.ofAbiRet_of_outDest {L : Linked} {m : Mem} {a : Act} {rt r m�
 theorem extRetVal_iff_ofAbiRet {L : Linked} {m : Mem} {a : Act} {rt r m₂ v}
     (hr : retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = false) :
     ExtRetVal L m a rt r m₂ v ↔ OfAbiRet L (L.comps a.unit) (L.enums a.unit) m rt.ty.nonAtomic r m₂ v := by
-  unfold ExtRetVal; rw [if_neg (by rw [hr]; decide)]
+  unfold ExtRetVal; simp [hr]
 
 /-- Resetting an activation's absent result temporary changes nothing. -/
 theorem Act.outDest_none_eq {a : Act} (h : a.outDest = none) : { a with outDest := none } = a := by
