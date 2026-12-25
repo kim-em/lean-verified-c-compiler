@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "a3cd0339c0497d92a8919aea9e1ec9004f07500421be864691d7ba3f9db6708a",
+  "digest": "d83c39cea69331ec0c4ad39691b88ba5efa37083a274ccc39380989137549d51",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -492,7 +492,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "d258cf5916838a5bab15aac33f030577aab6d122afc0959163ea6581febc5a68",
+  "digest": "75da474d0b327819ffdfab2c0212f10e6aecb719f9625f8e74fed3c7a4812776",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -872,13 +872,17 @@
    "pass \"fetch.sh --verify-only holds the record's lock through its check: a fetch waits for it\"",
    "pass \"fetch.sh --verify-only refuses a record whose lock file appeared while it was checked, printing no ok line\"",
    "pass \"fetch.sh unpacks two zip archives of one record, each through the scratch's link\"",
-   "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: dupdemo: $dd_m (refusing)\" ] && ! grep -q \"^  ok: \\|^  fetch \" \"$t/v.log\" \\\n&& [ ! -e \"$t/dupnonet.log\" ] && [ -z \"$(ls -A -- \"$dd_/dupdemo\")\" ]; then",
-   "else fail \"fetch.sh ${vo:-(fetch)}, fetch lines $dd_a and $dd_b: $(tail -1 \"$t/v.log\"), cache: $(ls -A -- \"$dd_/dupdemo\" | tr '\\n' ' ')\"; fi",
-   "expect_listing_refused \"fetch.sh (fetch) refuses a record whose field listing fails\" \\\nawk '-F\\t -v r=demo $1 == r { print $2 \"\\t\" $3 }' 1 \"demo: cannot list its fields (the listing exited with status 3)\" \"$t/cache\" bench/fetch.sh demo",
-   "expect_listing_refused \"fetch.sh --verify-only refuses a record whose field listing fails\" \\\nawk '-F\\t -v r=demo $1 == r { print $2 \"\\t\" $3 }' 1 \"demo: cannot list its fields (the listing exited with status 3)\" \"$t/cache\" bench/fetch.sh --verify-only demo",
    "fail \"fetch.sh ${vo:-(fetch)} accepts fetch lines $dd_a and $dd_b\"",
-   "if PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/dupnonet.log\" BENCH_CACHE=\"$dd_\" BENCH_MANIFEST=\"$t/DUPMANIFEST\" \\\nbench/fetch.sh $vo dupdemo > \"$t/v.log\" 2>&1; then",
-   "pass \"fetch.sh ${vo:-(fetch)} refuses fetch lines $dd_a and $dd_b before fetching either\""
+   "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: dupdemo: $dd_m\" ] && ! grep -q \"^  ok: \\|^  fetch \\|^\\[\" \"$t/v.log\" \\\n&& [ ! -e \"$t/dupserve.log\" ] \\\n&& { if [ -n \"$vo\" ]; then dd_after=$(cd \"$dd_\" && find . | LC_ALL=C sort) && [ \"$dd_after\" = \"$dd_before\" ]; else [ ! -e \"$dd_\" ]; fi; }; then",
+   "else fail \"fetch.sh ${vo:-(fetch)}, fetch lines $dd_a and $dd_b: $(tail -1 \"$t/v.log\"), curl: $(cat -- \"$t/dupserve.log\" 2> /dev/null | tr '\\n' ' ')\"; fi",
+   "else fail \"fetch.sh (fetch), a failing field listing (call $ff_n): cache $(ls -A \"$t/ffcache\" 2>&1 | tr '\\n' ' '), curl $(cat \"$t/nonet.log\" 2>&1)\"; fi",
+   "expect_listing_refused \"fetch.sh (fetch) refuses a record whose field listing fails (call $ff_n)\" \\\nawk \"$ff_m\" \"$ff_n\" \"$ff_d\" \"$t/ffcache\" env BENCH_CACHE=\"$t/ffcache\" bench/fetch.sh demo",
+   "expect_listing_refused \"fetch.sh --verify-only refuses a record whose field listing fails at the record\" \\\nawk \"$ff_m\" 2 \"$ff_d\" \"$t/cache\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh --verify-only refuses a record whose field listing fails\" \\\nawk \"$ff_m\" 1 \"$ff_d\" \"$t/cache\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh --verify-only, unlocked, refuses a record whose field listing fails at the record\" \\\nawk \"$ff_m\" 2 \"$ff_d\" \"$t/ulcache\" env BENCH_CACHE=\"$t/ulcache\" bench/fetch.sh --verify-only demo",
+   "if PATH=\"$t/dupserve:$PATH\" BENCH_CACHE=\"$dd_\" BENCH_MANIFEST=\"$t/DUPMANIFEST\" \\\nbench/fetch.sh $vo okrec dupdemo > \"$t/v.log\" 2>&1; then",
+   "if [ ! -e \"$t/ffcache\" ] && [ ! -e \"$t/nonet.log\" ]; then pass \"fetch.sh (fetch), a failing field listing (call $ff_n): no cache made, nothing fetched\"",
+   "pass \"fetch.sh ${vo:-(fetch)} refuses fetch lines $dd_a and $dd_b before fetching anything\""
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
