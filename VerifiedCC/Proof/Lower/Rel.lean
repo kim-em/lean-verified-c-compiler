@@ -745,6 +745,17 @@ theorem InvAt.not_memMR {ps : List Program} [Profiles ps] {X : ECtx} {G : Cfg.Ct
     (hc : (c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard)) : False :=
   memMR_not_tinvAt hm hc hinv.typed
 
+
+/-- A caller of `TypedFAt` at `mem := false` is suspended in no call
+returned in memory (`MemSuspRAt`: its full expression has temporaries,
+which `TypedCAt` refuses). -/
+theorem typedF_not_memSusp {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl fl' vo : Bool}
+    {e c k a dst K a'} (h : TypedFAt ps fl' vo false (.internal e c k a)) (hm : MemSuspRAt ps us fl e c k a dst K a') :
+    False := by
+  obtain ⟨-, _, _, _, _, _, _, -, -, -, -, -, -, -, rfl, -⟩ := hm
+  obtain ⟨_, -, -, hc, -⟩ := h
+  exact hc
+
 end
 
 end VerifiedCC.Proof.Lower

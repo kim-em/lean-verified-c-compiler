@@ -352,7 +352,7 @@ theorem retShape_c {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc
     | some (.unread ..), hnu => exact absurd rfl (hnu _ _)
   | cons hf _ =>
     cases hf with
-    | internal => match r, hnu with
+    | internal | internalMem => match r, hnu with
       | none, _ | some (.mk ..), _ | some (.sse ..), _ | some (.agg ..), _ => trivial
       | some (.unread ..), hnu => exact absurd rfl (hnu _ _)
     | @pending f args hist rt e c k a rt' dst K a' _ hr =>

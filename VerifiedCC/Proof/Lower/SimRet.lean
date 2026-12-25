@@ -158,7 +158,9 @@ theorem retInternal_step (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL
   cases hms with
   | retMem _ _ _ _ _ _ _ _ hw => cases hw
   | ret hA hk hrv hs hdc hm =>
-    obtain ⟨e, c, k', a₀, stk₀, rfl, ⟨P, X, hA', hX, hXv, hsusp⟩, hs₀⟩ := hs.internal
+    obtain ⟨e, c, k', a₀, stk₀, rfl, hsr, hs₀⟩ := hs.internal
+    obtain ⟨P, X, hA', hX, hXv, hsusp⟩ :=
+      hsr.resolve_right fun hmem => typedF_not_memSusp (hinv.typed _ (List.mem_cons_self ..)) hmem
     by_cases hp : C.Passable m v
     · obtain ⟨fp, hplug⟩ := internal_hole hinv.1.1
       obtain ⟨e₀, hpl₀⟩ := hplug (.val v fp.settleCall)
