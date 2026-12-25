@@ -464,7 +464,53 @@ records, or in an image, others are not compared. Compressed sections are refuse
 read-back*).
 The sections GNU `as` writes from the rows (`.debug_line`,
 `.debug_info` and their companions) are not loaded and not in the
-model: the rows are unverified metadata.
+model: the rows are unverified metadata, but the line table must hold
+exactly the unit's model rows (*The line rows read back*, next).
+
+**The line rows read back (milestone 11, D2e0).** What source position
+a debugger displays for an address of a unit's code is trusted
+(`VerifiedCCSpec/Target/X64/LineRows.lean`): the unit's line rows are
+its one `.text` section's `.loc` items, each at the offset of the
+instruction directly after it, under the object model's sizes
+(`rowsOf`, `textRows`); an offset has the row whose range holds it,
+up to the next row's offset or the code's end (`rowAt`); a row displays
+its file's name in the program's file table, its line and its column
+(`Row.pos`). None of the correctness or guarantee statements uses it yet
+(only its tests and the driver's check do): the claim that will (D2a2)
+waits for ledger 230. The driver checks that the debug sections carry
+these rows (`Driver.DebugRead`, `lineProg`, `linesProblem`, in
+`verdict`), and is trusted for that check:
+- **What is decoded.** The line program of each compilation unit of
+  ours (matched by its pair, as above), in full: its header, DWARF 2 to
+  5, in the 32- and 64-bit formats, with minimum instruction length 1,
+  one operation per instruction, an 8-byte address and no segment
+  selector, `default_is_stmt` true, an opcode base from 10 to 13 and the
+  standard opcodes' operand counts; its file table (DWARF 5's entry
+  formats with `DW_LNCT_path` as `string`, `strp` or `line_strp` and
+  `DW_LNCT_directory_index` as `udata`, `data1` or `data2`), each file's
+  path its directory, `/`, and its name, or its name alone in directory
+  0 or when absolute (`joinPath`, how GNU `as` 2.41 splits a `.file`
+  name); and its rows, by the DWARF state machine. Only the opcodes GNU
+  `as` 2.41 writes are read; the others (`negate_stmt`,
+  `set_basic_block`, `set_prologue_end`, `set_epilogue_begin`,
+  `set_isa`, `DW_LNE_define_file`, `set_discriminator`, vendor ones)
+  are refused, so a decoded row is exactly an address, a file, a line
+  and a column. In a relocatable object every `DW_LNE_set_address` must
+  be relocated against `.text`'s section symbol. Other producers' line
+  programs are not decoded.
+- **What is compared.** For each unit expecting a compilation unit: its
+  code's start label (`ObjSection.start`) has as many symbols in the
+  file as the unit has occurrences, at `.text` offsets in an object and
+  at addresses in an image; at each, a compilation unit of its pair has a
+  line program of exactly one sequence whose rows are the model rows
+  moved there, which ends at the code's end, and whose file table names
+  each file a row uses as `Program.files` does. A compilation unit of the
+  pair at none of the group's placements is refused in an input of one
+  record and not compared elsewhere (another producer's, a frozen
+  unit's). Tests: tests/lean/DriverTests.lean (*DebugVerdict*),
+  VerifiedCC/Target/LineRowsTests.lean, and tests/debug/run.sh's line
+  rows cases, which change one byte of an object's and an image's line
+  program each.
 
 **The middle end's outcome counts.** `X64.Obj.passes` holds, for each
 middle-end pass a unit's level ran, how many of its functions the pass

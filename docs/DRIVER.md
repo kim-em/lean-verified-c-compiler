@@ -1643,6 +1643,22 @@ per occurrence):
   uncompressed. `--check-image` of its output is refused when the
   linker actually compressed a debug section; GNU ld leaves a section
   uncompressed when compressing would not make it smaller.
+- **The line rows** (D2e0). Where a group expects a compilation unit,
+  each of its units' line programs must hold exactly the unit's line
+  rows (`VerifiedCCSpec/Target/X64/LineRows.lean`): one sequence, from
+  the unit's code (its `.text` start label's symbol: a `.text` offset in
+  an object, an address in an image; one symbol per occurrence of the
+  unit), whose rows are the `.loc` items' at their instructions' offsets
+  with their files, lines and columns, ending at the code's end, with
+  the file table naming each file as the program's table does. Only the
+  line programs of our compilation units are decoded, and only what GNU
+  `as` 2.41 writes for them is read: any other opcode (`negate_stmt`,
+  `set_discriminator`, `DW_LNE_define_file`, a vendor one), header value
+  or file-table form is refused (docs/TRUST.md, *The line rows read
+  back*). A mismatch names the first row that differs, or the end, the
+  file, or the number of sequences. A compilation unit of the group's
+  pair at none of its units' code is refused in an input of one record,
+  and is another producer's elsewhere (not compared).
 
 **Prefix maps and the compilation directory** (D1b3b). At a debug
 level above 0 the compiler maps every name it writes under the

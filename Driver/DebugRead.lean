@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import Driver.CUnit
+import VerifiedCCSpec.Target.X64.LineRows
 
 /-!
 # Reading back the debug sections (M11 D1b3b-ii)
@@ -79,10 +80,10 @@ def debugFamilies : List String := [".debug_", ".zdebug_", ".gnu.linkonce.w", ".
 
 /-- Whether this reader copies a section whose name has the bytes `raw`, of
 type `ty`: a
-section of a debug family, a relocation table (`SHT_RELA`, `SHT_REL`) or a symbol
-table. -/
+section of a debug family, a relocation table (`SHT_RELA`, `SHT_REL`), a symbol
+table, or a string table (`SHT_STRTAB`, for the symbol names). -/
 def kept (raw : ByteArray) (ty : Nat) : Bool :=
-  debugFamilies.any (bytesStartWith raw) || ty == 4 || ty == 9 || ty == 2
+  debugFamilies.any (bytesStartWith raw) || ty == 4 || ty == 9 || ty == 2 || ty == 3
 
 /-- The sections of the ELF file `b` (64-bit, little-endian), in header
 order, with extended section numbering as `UnitRecord.elfScan` reads it.
@@ -178,17 +179,9 @@ structure CU where
   name : Option String
   compDir : Option String
   lineVersion : Option Nat
+  /-- The offset of its line program in `.debug_line` (`DW_AT_stmt_list`). -/
+  stmt : Option Nat := none
   deriving BEq, Repr
-
-/-- What a file's debug sections hold: whether it has `.debug_info` or
-`.debug_line` at all, compressed or not (`present`), whether a debug
-section is compressed (`compressed`), and its compilation units
-(`units`; empty when compressed: they are not read). -/
-structure Debug where
-  present : Bool
-  compressed : Bool
-  units : List CU
-  deriving Repr
 
 /-- The header of the unit at `off` of `d` (`.debug_info` or
 `.debug_line`): its `unit_length` (4 bytes, or `0xffffffff` and 8) and
@@ -409,6 +402,312 @@ def rootEntry (info abv str lineStr : ByteArray) (r : Relocs) (off : Nat) :
     p := p + sz
   return ({ version := v, name, compDir := dir, lineVersion := none }, stmt, next)
 
+/-! ### The line programs (D2e0)
+
+A compilation unit's line program, decoded in full: its file table and
+its sequences of rows, by the DWARF state machine (DWARF 5 section 6.2;
+DWARF 2 to 4 the same, with their own file tables). Only what GNU `as`
+2.41 writes for a lean-cc unit is read: any other opcode, form or header
+value is refused rather than modelled (docs/TRUST.md, *The line rows
+read back*). It is decoded only for the compilation units of our units
+(`verdict`): another producer's line program (GCC's, with MD5 sums, say)
+is never read. -/
+
+/-- The signed LEB128 at `off` of `d`, at most 64 bits, and the offset
+after it. -/
+def sleb (d : ByteArray) (off : Nat) : Except String (Int × Nat) := do
+  let mut v : Nat := 0
+  let mut shift := 0
+  let mut i := off
+  for _ in [0:10] do
+    let some c := readLE d i 1 | throw "a truncated LEB128 number"
+    v := v + (c % 128) * 2 ^ shift
+    i := i + 1
+    shift := shift + 7
+    if c < 128 then
+      return (if c &&& 0x40 != 0 then (v : Int) - 2 ^ shift else v, i)
+  throw "a LEB128 number longer than ten bytes"
+
+/-- A decoded row of a line program: its address, file, line and column.
+Its other registers keep their initial values, since the opcodes that
+set them are refused: `is_stmt` is true (the header's default must be),
+and the discriminator, ISA, `basic_block`, `prologue_end` and
+`epilogue_begin` are unset. -/
+structure LineRow where
+  addr : Nat
+  file : Nat
+  line : Nat
+  column : Nat
+  deriving BEq, Repr
+
+/-- A sequence of a line program: its rows, and the address of its
+`DW_LNE_end_sequence` (the end of the code it covers). -/
+structure LineSeq where
+  rows : List LineRow
+  endAddr : Nat
+  deriving BEq, Repr
+
+/-- A decoded line program: its file names by number (`none` for a number
+with no entry; under DWARF 2 to 4 number 0 has none), each the joined
+path of its directory and name (`joinPath`), and its sequences. -/
+structure LineProg where
+  files : Array (Option String)
+  seqs : List LineSeq
+  deriving BEq, Repr
+
+/-- The path of a file-table entry of name `name` in the directory `dir`
+(`none` for directory 0, the compilation directory): the name alone when
+it is absolute or in directory 0, else the directory, `/`, and the name.
+This is how GNU `as` 2.41 splits a `.file` name (at its last `/`). -/
+def joinPath (dir : Option String) (name : String) : String :=
+  match dir with
+  | none => name
+  | some d => if name.startsWith "/" then name else d ++ "/" ++ name
+
+/-- The path of a file-table entry (`joinPath`) whose directory is `dir`
+(`none` for directory 0; `some none` for a directory whose name is not
+UTF-8) and whose name is `name` (`none` if not UTF-8): `none` when a
+part is not UTF-8, since no file of ours has such a name. -/
+def entryPath (dir : Option (Option String)) (name : Option String) : Option String :=
+  match dir, name with
+  | none, some n => some (joinPath none n)
+  | some (some d), some n => some (joinPath (some d) n)
+  | _, _ => none
+
+/-- The standard opcodes' operand counts, opcodes 1 to 12 (DWARF 5
+table 6.2's `standard_opcode_lengths`). -/
+def stdOpcodeLengths : List Nat := [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
+
+/-- The sources of a file's line programs: `.debug_line`, the string
+sections its DWARF 5 file tables name, the relocations of `.debug_line`
+in a relocatable object (`rel`), and whether the file is relocatable. -/
+structure LineSrc where
+  line : ByteArray := .empty
+  str : ByteArray := .empty
+  lineStr : ByteArray := .empty
+  r : Relocs := {}
+  rel : Bool := false
+
+/-- A DWARF 5 entry format's pairs (content type, form) at `p`, with the
+offset after them. -/
+def entryFormat (d : ByteArray) (p : Nat) : Except String (List (Nat × Nat) × Nat) := do
+  let some n := readLE d p 1 | throw "a truncated line program header"
+  let mut q := p + 1
+  let mut out : Array (Nat × Nat) := #[]
+  for _ in [0:n] do
+    let (c, q1) ← uleb d q
+    let (f, q2) ← uleb d q1
+    out := out.push (c, f)
+    q := q2
+  return (out.toList, q)
+
+/-- The entries of a DWARF 5 directory or file table at `p`, in the
+format `fmt`: each entry's path and directory index (`DW_LNCT_path` as
+`string`, `strp` or `line_strp`; `DW_LNCT_directory_index` as `udata`,
+`data1` or `data2`); any other content type or form is refused. -/
+def entries (s : LineSrc) (w64 : Bool) (fmt : List (Nat × Nat)) (p : Nat) :
+    Except String (List (Option String × Nat) × Nat) := do
+  let d := s.line
+  let osz := if w64 then 8 else 4
+  let (n, q0) ← uleb d p
+  let mut q := q0
+  let mut out : Array (Option String × Nat) := #[]
+  for _ in [0:n] do
+    let mut path : Option (Option String) := none
+    let mut dir := 0
+    for (c, f) in fmt do
+      match c, f with
+      | 1, 0x08 => let (x, len) ← strAt d q; path := some x; q := q + len + 1
+      | 1, 0x0e => let o ← fieldAt d s.r q osz ".debug_str"; path := some (← strAt s.str o).1; q := q + osz
+      | 1, 0x1f => let o ← fieldAt d s.r q osz ".debug_line_str"; path := some (← strAt s.lineStr o).1; q := q + osz
+      | 2, 0x0f => let (x, q') ← uleb d q; dir := x; q := q'
+      | 2, 0x0b =>
+        let some x := readLE d q 1 | throw "a truncated line program header"
+        dir := x; q := q + 1
+      | 2, 0x05 =>
+        let some x := readLE d q 2 | throw "a truncated line program header"
+        dir := x; q := q + 2
+      | _, _ => throw s!"a line program file table entry of content type {c} in form {f}, which this reader does not read"
+    let some pa := path | throw "a line program file table entry without a path"
+    out := out.push (pa, dir)
+  return (out.toList, q)
+
+/-- The line program at offset `o` of `.debug_line` (see the section's
+documentation). The opcodes read are those GNU `as` 2.41 writes: the
+special opcodes, `DW_LNS_copy`, `advance_pc`, `advance_line`,
+`set_file`, `set_column`, `const_add_pc` and `fixed_advance_pc`, and
+`DW_LNE_end_sequence` and `set_address`. The others (`negate_stmt`,
+`set_basic_block`, `set_prologue_end`, `set_epilogue_begin`, `set_isa`,
+`DW_LNE_define_file`, `set_discriminator`, vendor opcodes) are refused,
+and so is a header whose `default_is_stmt` is false: the rows are then
+exactly their address, file, line and column (`LineRow`). In a
+relocatable object, every `DW_LNE_set_address` must be relocated
+(`R_X86_64_64`) against the section symbol of `.text`, so its address
+is a `.text` offset. -/
+def lineProg (s : LineSrc) (o : Nat) : Except String LineProg := do
+  let d := s.line
+  let (v, len, hdr, w64) ← unitHeader ".debug_line" d o lineMin
+  let osz := if w64 then 8 else 4
+  let unitEnd := o + hdr + len
+  let base := o + hdr + 2
+  let hlOff ← if v == 5 then do
+      let some asz := readLE d base 1 | throw "a truncated line program header"
+      let some seg := readLE d (base + 1) 1 | throw "a truncated line program header"
+      unless asz == 8 && seg == 0 do throw s!"a line program with address size {asz} and segment selector size {seg}, not 8 and 0"
+      pure (base + 2)
+    else pure base
+  let some hl := readLE d hlOff osz | throw "a truncated line program header"
+  let mut p := hlOff + osz
+  let progStart := p + hl
+  if progStart > unitEnd then throw "a line program header that overruns its unit"
+  let byte (q : Nat) : Except String Nat := match readLE d q 1 with
+    | some x => pure x
+    | none => throw "a truncated line program header"
+  let minInst ← byte p
+  p := p + 1
+  if v ≥ 4 then
+    let maxOps ← byte p
+    unless maxOps == 1 do throw s!"a line program with {maxOps} operations per instruction, not 1"
+    p := p + 1
+  unless minInst == 1 do throw s!"a line program with minimum instruction length {minInst}, not 1"
+  unless (← byte p) != 0 do throw "a line program whose default_is_stmt is false"
+  let lb0 ← byte (p + 1)
+  let lineBase : Int := if lb0 ≥ 128 then (lb0 : Int) - 256 else lb0
+  let lineRange ← byte (p + 2)
+  let opBase ← byte (p + 3)
+  p := p + 4
+  unless lineRange != 0 do throw "a line program with line range 0"
+  unless 10 ≤ opBase && opBase ≤ 13 do throw s!"a line program with opcode base {opBase}, not 10 to 13"
+  for i in [0:opBase - 1] do
+    unless (← byte (p + i)) == stdOpcodeLengths[i]! do
+      throw s!"a line program whose standard opcode {i + 1} has a nonstandard operand count"
+  p := p + (opBase - 1)
+  -- The file table: a name by file number.
+  let mut files : Array (Option String) := #[]
+  if v == 5 then
+    let (df, p1) ← entryFormat d p
+    let (dirs, p2) ← entries s w64 df p1
+    let (ff, p3) ← entryFormat d p2
+    let (fs, p4) ← entries s w64 ff p3
+    p := p4
+    for (n, di) in fs do
+      let dir : Option (Option String) ← if di == 0 then pure none else match dirs[di]? with
+        | some (x, _) => pure (some x)
+        | none => throw "a line program file entry whose directory is out of range"
+      files := files.push (entryPath dir n)
+  else
+    let mut dirs : Array (Option String) := #[]
+    repeat
+      let (x, len) ← strAt d p
+      p := p + len + 1
+      if len == 0 then break
+      dirs := dirs.push x
+    files := #[none]
+    repeat
+      let (x, len) ← strAt d p
+      p := p + len + 1
+      if len == 0 then break
+      let (di, q1) ← uleb d p
+      let q2 ← lebEnd d q1
+      p ← lebEnd d q2
+      let dir : Option (Option String) ← if di == 0 then pure none else match dirs[di - 1]? with
+        | some y => pure (some y)
+        | none => throw "a line program file entry whose directory is out of range"
+      files := files.push (entryPath dir x)
+  unless p == progStart do throw "a line program header whose length is not that of its fields"
+  -- The state machine.
+  let mut seqs : Array LineSeq := #[]
+  let mut rows : Array LineRow := #[]
+  let mut addr := 0
+  let mut file := 1
+  let mut line : Int := 1
+  let mut col := 0
+  let mut q := progStart
+  let row (addr file : Nat) (line : Int) (col : Nat) : Except String LineRow := do
+    if line < 0 then throw "a line program row with a negative line"
+    if addr ≥ 2 ^ 64 then throw "a line program row past the end of the address space"
+    return { addr, file, line := line.toNat, column := col }
+  while q < unitEnd do
+    let some op := readLE d q 1 | throw "a truncated line program"
+    q := q + 1
+    if op ≥ opBase then
+      let adj := op - opBase
+      addr := addr + adj / lineRange
+      line := line + lineBase + ((adj % lineRange : Nat) : Int)
+      rows := rows.push (← row addr file line col)
+    else if op == 0 then
+      let (elen, q1) ← uleb d q
+      if elen == 0 || q1 + elen > unitEnd then throw "an extended opcode that overruns its line program"
+      let some sub := readLE d q1 1 | throw "a truncated line program"
+      match sub with
+      | 1 =>
+        unless elen == 1 do throw "a DW_LNE_end_sequence with operands"
+        let _ ← row addr file line col
+        seqs := seqs.push { rows := rows.toList, endAddr := addr }
+        rows := #[]; addr := 0; file := 1; line := 1; col := 0
+      | 2 =>
+        unless elen == 9 do throw "a DW_LNE_set_address whose operand is not 8 bytes"
+        if s.rel && !s.r.rel.contains (q1 + 1) then
+          throw "an unrelocated DW_LNE_set_address in a relocatable object"
+        addr ← fieldAt d s.r (q1 + 1) 8 ".text"
+      | _ => throw s!"the extended line opcode {sub}, which this reader does not read"
+      q := q1 + elen
+    else
+      match op with
+      | 1 => rows := rows.push (← row addr file line col)
+      | 2 => let (x, q') ← uleb d q; addr := addr + x; q := q'
+      | 3 => let (x, q') ← sleb d q; line := line + x; q := q'
+      | 4 => let (x, q') ← uleb d q; file := x; q := q'
+      | 5 => let (x, q') ← uleb d q; col := x; q := q'
+      | 8 => addr := addr + (255 - opBase) / lineRange
+      | 9 =>
+        let some x := readLE d q 2 | throw "a truncated line program"
+        addr := addr + x; q := q + 2
+      | _ => throw s!"the standard line opcode {op}, which this reader does not read"
+  unless q == unitEnd do throw "a line program that overruns its unit"
+  unless rows.isEmpty do throw "a line program whose last sequence has no DW_LNE_end_sequence"
+  return { files, seqs := seqs.toList }
+
+/-- What a file's debug sections hold: whether it has `.debug_info` or
+`.debug_line` at all, compressed or not (`present`), whether a debug
+section is compressed (`compressed`), and its compilation units
+(`units`; empty when compressed: they are not read), with what their
+line programs are decoded from and the file's symbols (for the
+placement of our units' code, `verdict`). -/
+structure Debug where
+  present : Bool
+  compressed : Bool
+  units : List CU
+  /-- What its line programs are decoded from (`lineProg`). -/
+  src : LineSrc := {}
+  /-- The values of its defined symbols, by name (`symbolValues`). -/
+  syms : Std.HashMap String (List Nat) := {}
+
+/-- The values of the defined symbols of the file's symbol table
+(`SHT_SYMTAB`), by name: those in a section (not undefined, not of a
+reserved index), and in a relocatable object only those in `.text`, so
+that each is a `.text` offset. A file without a symbol table has none;
+one with two is refused. -/
+def symbolValues (b : ByteArray) (secs : Array Section) : Except String (Std.HashMap String (List Nat)) := do
+  let tabs := secs.filter (·.type == 2)
+  if tabs.size > 1 then throw "two symbol tables, which this reader does not tell apart"
+  let some st := tabs[0]? | return {}
+  unless st.entsize == 24 && st.data.size % 24 == 0 do throw s!"the symbol table {st.name} does not have whole 24-byte entries"
+  let some strs := secs[st.link]? | throw "a symbol table whose string table is out of range"
+  unless strs.type == 3 do throw "a symbol table that does not link a string table"
+  let rel := UnitRecord.elfType b == some 1
+  let mut out : Std.HashMap String (List Nat) := {}
+  for k in [0:st.data.size / 24] do
+    let e := k * 24
+    let some nm := readLE st.data e 4 | throw "a truncated symbol"
+    let some shndx := readLE st.data (e + 6) 2 | throw "a truncated symbol"
+    let some v := readLE st.data (e + 8) 8 | throw "a truncated symbol"
+    if shndx == 0 || shndx ≥ 0xff00 then continue
+    if rel && (secs[shndx]?.map (·.name)) != some ".text" then continue
+    let some n := (← strAt strs.data nm).1 | continue
+    out := out.insert n (v :: (out.getD n []))
+  return out
+
 /-- The sections whose contents this reader reads, by name, each of
 which a file may hold once (`read`). -/
 def readNames : List String :=
@@ -454,6 +753,14 @@ def read (b : ByteArray) : Except String Debug := do
   let line := (find ".debug_line").map (·.2.data) |>.getD ByteArray.empty
   let (rel, symtab) ← relocsFor b secs ii
   let r : Relocs := { rel, symtab, secs }
+  -- The line programs' sources: `.debug_line` with its own relocations.
+  let lr ← match secs.zipIdx.find? (·.1.name == ".debug_line") with
+    | some (_, li) => do
+      let (lrel, lsym) ← relocsFor b secs li
+      pure ({ rel := lrel, symtab := lsym, secs } : Relocs)
+    | none => pure {}
+  let src : LineSrc := { line, str, lineStr, r := lr, rel := UnitRecord.elfType b == some 1 }
+  let syms ← symbolValues b secs
   let mut off := 0
   let mut out : Array CU := #[]
   -- Each unit advances `off` (by at least its 6-byte header).
@@ -470,33 +777,84 @@ def read (b : ByteArray) : Except String Debug := do
         let some hl := readLE line hlOff (if w64 then 8 else 4) | throw "a truncated line program header"
         if hlOff + (if w64 then 8 else 4) + hl > o + hdr + len then throw "a line program header that overruns its unit"
         pure (some v)
-    out := out.push { cu with lineVersion := lv }
+    out := out.push { cu with lineVersion := lv, stmt }
     off := next
-  return { present, compressed, units := out.toList }
+  return { present, compressed, units := out.toList, src, syms }
+
+/-- The line rows a compiled unit's line program must hold
+(`VerifiedCCSpec/Target/X64/LineRows.lean`): the label at the start of
+its `.text` section (`anchor`, whose symbol places the code), the rows
+of `.text` (`LineRows.textRows`) and its size, and the program's file
+table (`Program.files`, numbered from 1). -/
+structure Lines where
+  anchor : String
+  rows : List VerifiedCC.Target.X64.LineRows.Row
+  size : Nat
+  files : List String
+  deriving BEq, Repr
 
 /-- What a C unit's record and compiled object say its debug sections
 are: the unit, for the messages (`what`); its compilation unit's name and
 directory (`name`, `dir`); whether it has one (`present`: a debug level
-above 0 and code, so a file table); and its DWARF version. -/
+above 0 and code, so a file table); its DWARF version; and its line rows
+(`lines`; `none` when the model gives none, which a unit that has a
+compilation unit is refused for). -/
 structure Expect where
   what : String
   name : String
   dir : String
   present : Bool
   version : Nat
+  lines : Option Lines := none
   deriving BEq, Repr
+
+/-- The line rows of a compiled unit (`Lines`): its `.text` section's
+start label (`ObjSection.start` of its code section) and model rows. -/
+def linesOf (o : VerifiedCC.Backend.X64.Object) : Option Lines := do
+  let t ← o.sections.find? (·.kind == .text)
+  let (rows, size) ← VerifiedCC.Target.X64.LineRows.textRows o
+  return { anchor := t.start, rows, size, files := o.asm.files }
 
 /-- The expectation of the unit with record `r` whose compiled object's
 file table is `files` (`Expect`): GNU `as` 2.41 names the compilation
 unit after `.file 0` under DWARF 5 (`CUnit.file0Asm`: the source path as
 given, mapped, `CUnit.debugUnitName`), else after the table's first
 name; its directory is the record's (`Record.compDir`). -/
-def expectOf (r : UnitRecord.Record) (files : List String) : Expect :=
+def expectOf (r : UnitRecord.Record) (o : VerifiedCC.Backend.X64.Object) : Expect :=
+  let files := o.asm.files
   { what := r.path,
     name := if r.dwarfVersion == 5 then CUnit.debugUnitName r.debugMaps r.path else files.headD "",
     dir := r.compDir,
     present := r.debugLevel > 0 && !files.isEmpty,
-    version := r.dwarfVersion }
+    version := r.dwarfVersion,
+    lines := linesOf o }
+
+/-- An address, in hexadecimal, for the messages. -/
+def hexAddr (a : Nat) : String := "0x" ++ String.ofList (Nat.toDigits 16 a)
+
+/-- Why the decoded line program `p` of a compilation unit of the unit
+`u`, starting at `start`, does not hold exactly the unit's line rows
+`l`, if it does not: one sequence, from `start`, whose rows are the
+model's rows at `start` plus their offsets (with their files, lines and
+columns), ending at `start` plus the code's size, and whose file table
+gives each file number a row names the model's name for it. -/
+def linesProblem (p : LineProg) (start : Nat) (l : Lines) : Option String :=
+  match p.seqs with
+  | [q] =>
+    let want := l.rows.map fun r => ({ addr := start + r.off, file := r.file, line := r.line, column := r.column } : LineRow)
+    if q.rows != want then
+      let bad := (q.rows.zip want).find? (fun (a, b) => a != b)
+      some (match bad with
+        | some (a, b) => s!"its row at {hexAddr a.addr} (file {a.file}, line {a.line}, column {a.column}) is not the model's (at {hexAddr b.addr}: file {b.file}, line {b.line}, column {b.column})"
+        | none => s!"it has {q.rows.length} rows where the model has {want.length}")
+    else if q.endAddr != start + l.size then
+      some s!"its sequence ends at {hexAddr q.endAddr}, not at the end of the unit's code ({hexAddr (start + l.size)})"
+    else
+      (l.rows.map (·.file)).eraseDups.findSome? fun f =>
+        if f != 0 && p.files[f]? == some (l.files[f - 1]?) then none
+        else some s!"its file {f} is {repr (p.files[f]?.join)}, not the model's {repr (if f == 0 then none else l.files[f - 1]?)}"
+  | qs => some s!"it has {qs.length} sequences, not one"
+
 
 /-- The verdict on the debug sections `d` of `file` holding the C units
 `us` (one entry per occurrence of a unit's record), or why they are
@@ -517,7 +875,19 @@ version they expect, is refused as ambiguous. A group of `k` units
 expecting one needs at least `k` compilation units of its pair (exactly
 `k` when `exclusive`), each with the recorded version in its header and
 in its line program's; a group expecting none has no compilation unit
-of its pair. -/
+of its pair.
+
+The line rows (D2e0): a unit expecting a compilation unit needs a model
+of its line rows (`Expect.lines`), and its code's start label must have
+as many symbols in the file as the unit has occurrences (in an object, at
+`.text` offsets; in an image, at addresses). Each such placement must be
+the start of a compilation unit of the pair whose line program holds
+exactly the unit's rows there (`linesProblem`). A compilation unit of the
+pair whose program starts at no placement of the group's units is
+refused in an exclusive input, and is another producer's elsewhere (a
+frozen unit's, whose line rows are not checked): not ours, so not
+compared. A compilation unit's start is its one sequence's first row's
+address less the model's first row's offset. -/
 def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bool) :
     Except String (Option String) := do
   if us.isEmpty then return none
@@ -547,6 +917,39 @@ def verdict (file : String) (d : Debug) (us : List Expect) (input exclusive : Bo
       for c in ms do
         unless c.version == u.version && c.lineVersion == some u.version do
           throw s!"lean-cc: {file}: the unit {u.what} records DWARF version {u.version}, but {file} has a compilation unit named {repr u.name} in {repr u.dir} of version {c.version}, {match c.lineVersion with | some l => s!"with a line table of version {l}" | none => "with no DW_AT_stmt_list (no line table)"}"
+      -- The line rows (D2e0), over the group, once.
+      if grp.head? == some u then
+        -- Each unit of the group with its placements.
+        let mut owners : Array (Nat × Expect × Lines) := #[]
+        for v in grp.eraseDups do
+          let some l := v.lines
+            | throw s!"lean-cc: {file}: the unit {v.what} has no model of its line rows (its program has no one .text section, or a .loc not directly before an instruction), so its line table cannot be checked"
+          let as := d.syms.getD l.anchor []
+          let k := (us.filter (· == v)).length
+          unless as.length == k do
+            throw s!"lean-cc: {file}: the unit {v.what} occurs {k} times, but its code's label {l.anchor} has {as.length} symbols in {file}{if input then " at .text offsets" else ""}, so its line rows cannot be placed"
+          for a in as do owners := owners.push (a, v, l)
+        let mut covered : Array Nat := #[]
+        for c in ms do
+          let some o := c.stmt | continue
+          let p ← match lineProg d.src o with
+            | .ok p => pure p
+            | .error e => throw s!"lean-cc: {file}: the line table of the compilation unit named {repr u.name} in {repr u.dir} cannot be read: {e}"
+          let first := match p.seqs with
+            | [q] => q.rows.head?.map (·.addr)
+            | _ => none
+          let own := owners.toList.find? fun (a, _, l) => first.isSome && first == l.rows.head?.map (a + ·.off)
+          match own with
+          | some (a, v, l) =>
+            if let some why := linesProblem p a l then
+              throw s!"lean-cc: {file}: the line table of the unit {v.what} (its code at {hexAddr a}) does not hold its line rows: {why}"
+            covered := covered.push a
+          | none =>
+            if exclusive then
+              throw s!"lean-cc: {file}: the line table of the compilation unit named {repr u.name} in {repr u.dir} is not at its unit's code ({match p.seqs with | [_] => "its rows start elsewhere" | qs => s!"it has {qs.length} sequences, not one"})"
+        for (a, v, l) in owners do
+          unless covered.contains a do
+            throw s!"lean-cc: {file}: no line table of a compilation unit named {repr u.name} in {repr u.dir} holds the line rows of the unit {v.what} at its code ({l.anchor} at {hexAddr a})"
     else if !ms.isEmpty then
       throw s!"lean-cc: {file}: the unit {u.what} records no debug information (debug level 0, or no code), but {file} has a compilation unit named {repr u.name} in {repr u.dir}"
   if exclusive then

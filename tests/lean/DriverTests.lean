@@ -6843,10 +6843,39 @@ open Driver.DepFile in
 -- one unit record.
 section DebugVerdict
 open Driver.DebugRead
-private def eA : Expect := { what := "a.c", name := "a.c", dir := "/w", present := true, version := 5 }
-private def cuA (v : Nat) (lv : Option Nat) : CU := { version := v, name := some "a.c", compDir := some "/w", lineVersion := lv }
+-- Line programs for the fixtures (D2e0), built byte by byte: a 32-bit
+-- header of DWARF 5 (`string` paths, the directory `/w` and the files
+-- `a.c`, `a.c`; `prog5`), 4 (`prog4`, with the files `a.c` and, in
+-- directory 1 `sub`, `h.h`), 3 or 2 (`prog3`, `prog2`, with the file
+-- `a.c`), then the opcodes `body`.
+private def le (n w : Nat) : List UInt8 := (List.range w).map fun i => (n / 256 ^ i % 256).toUInt8
+private def cstr (s : String) : List UInt8 := s.toUTF8.toList ++ [0]
+private def stdLens : List UInt8 := [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 1]
+private def unitOf (v : Nat) (pre hdr body : List UInt8) : ByteArray :=
+  let rest := pre ++ le hdr.length 4 ++ hdr ++ body
+  ⟨(le (2 + rest.length) 4 ++ le v 2 ++ rest).toArray⟩
+private def hdr5 (fixed : List UInt8 := [1, 1, 1, 0xfb, 14, 13] ++ stdLens) (fileFmt : List UInt8 := [2, 1, 0x08, 2, 0x0b]) : List UInt8 :=
+  fixed ++ [1, 1, 0x08, 1] ++ cstr "/w" ++ fileFmt ++ [2] ++ cstr "a.c" ++ [0] ++ cstr "a.c" ++ [0]
+private def prog5 (body : List UInt8) : ByteArray := unitOf 5 [8, 0] (hdr5) body
+private def prog4 (body : List UInt8) : ByteArray :=
+  unitOf 4 [] ([1, 1, 1, 0xfb, 14, 13] ++ stdLens ++ cstr "sub" ++ [0] ++ cstr "a.c" ++ [0, 0, 0] ++ cstr "h.h" ++ [1, 0, 0] ++ [0]) body
+private def prog3 (body : List UInt8) : ByteArray :=
+  unitOf 3 [] ([1, 1, 0xfb, 14, 13] ++ stdLens ++ [0] ++ cstr "a.c" ++ [0, 0, 0] ++ [0]) body
+private def prog2 (body : List UInt8) : ByteArray :=
+  unitOf 2 [] ([1, 1, 0xfb, 14, 10] ++ stdLens.take 9 ++ [0] ++ cstr "a.c" ++ [0, 0, 0] ++ [0]) body
+-- `DW_LNE_set_address a`, `DW_LNE_end_sequence`.
+private def setAddr (a : Nat) : List UInt8 := [0, 9, 2] ++ le a 8
+private def endSeq : List UInt8 := [0, 1, 1]
+-- The rows of `eA`'s unit: line 1 at 0, line 2 at 4 (a special opcode:
+-- (2 - 1 + 5) + 14 * 4 + 13 = 75), the code's end at 8.
+private def bodyAt (a : Nat) : List UInt8 := setAddr a ++ [1, 75, 2, 4] ++ endSeq
+private def linesA : Lines :=
+  { anchor := "__vcc_text.a", rows := [⟨0, 1, 1, 0⟩, ⟨4, 1, 2, 0⟩], size := 8, files := ["a.c"] }
+private def eA : Expect := { what := "a.c", name := "a.c", dir := "/w", present := true, version := 5, lines := some linesA }
+private def cuA (v : Nat) (lv : Option Nat) : CU := { version := v, name := some "a.c", compDir := some "/w", lineVersion := lv, stmt := some 0 }
 private def cuX : CU := { version := 5, name := some "x.s", compDir := some "/w", lineVersion := some 5 }
-private def dbgOf (us : List CU) : Debug := { present := true, compressed := false, units := us }
+private def dbgOf (us : List CU) (line : ByteArray := prog5 (bodyAt 0)) (syms : List (String × List Nat) := [("__vcc_text.a", [0])]) : Debug :=
+  { present := true, compressed := false, units := us, src := { line }, syms := Std.HashMap.ofList syms }
 private def none' : Debug := { present := false, compressed := false, units := [] }
 private def okV (r : Except String (Option String)) : Bool := match r with | .ok none => true | _ => false
 private def noteV (r : Except String (Option String)) : Bool := match r with | .ok (some _) => true | _ => false
@@ -6917,6 +6946,85 @@ private def errHas (r : Except String (Option String)) (t : String) : Bool :=
 #guard match strAt ⟨#[0x63, 0x61]⟩ 0 with | .error _ => true | _ => false
 -- A signed LEB128 of ten bytes (a negative 64-bit value) is skipped.
 #guard match lebEnd ⟨#[0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x7f]⟩ 0 with | .ok 10 => true | _ => false
+
+-- The line programs (D2e0, `lineProg`). The rows of `bodyAt 0` under
+-- DWARF 5, 4, 3 and 2 alike; the file tables, joined (`sub/h.h`), with
+-- DWARF 5's file 0 and DWARF 2 to 4's none.
+private def rowsA : List LineRow := [⟨0, 1, 1, 0⟩, ⟨4, 1, 2, 0⟩]
+private def seqsOf (r : Except String LineProg) : Option (List LineSeq) := match r with | .ok p => some p.seqs | _ => none
+private def errL (r : Except String LineProg) (t : String) : Bool := match r with | .error e => (e.splitOn t).length > 1 | _ => false
+theorem lineprog_versions : True := by
+  run_tac expectEq ([prog5, prog4, prog3].all fun pr => seqsOf (lineProg { line := pr (bodyAt 0) } 0) == some [⟨rowsA, 8⟩]) true
+  -- Under DWARF 2's opcode base 10, the special opcode of the same step is
+  -- 72; 75 is another one (4 lines up).
+  run_tac expectEq (seqsOf (lineProg { line := prog2 (setAddr 0 ++ [1, 72, 2, 4] ++ endSeq) } 0) == some [⟨rowsA, 8⟩] &&
+    seqsOf (lineProg { line := prog2 (bodyAt 0) } 0) == some [⟨[⟨0, 1, 1, 0⟩, ⟨4, 1, 5, 0⟩], 8⟩]) true
+  run_tac expectEq (match lineProg { line := prog5 (bodyAt 0) } 0 with | .ok p => p.files == #[some "a.c", some "a.c"] | _ => false) true
+  run_tac expectEq (match lineProg { line := prog4 (bodyAt 0) } 0 with | .ok p => p.files == #[none, some "a.c", some "sub/h.h"] | _ => false) true
+  -- Each opcode read: `advance_line` (-1 as 7f), `set_file`, `set_column`,
+  -- `const_add_pc` ((255 - 13) / 14 = 17), `fixed_advance_pc`, a special
+  -- opcode that lowers the line (line base -5: 13 + 0 = line - 5), and two
+  -- sequences.
+  run_tac expectEq (seqsOf (lineProg { line := prog5 (setAddr 16 ++ [3, 9, 1, 4, 2, 5, 7, 8, 1, 9, 3, 0, 1, 13] ++ endSeq ++
+      setAddr 0 ++ [1] ++ endSeq) } 0) ==
+    some [⟨[⟨16, 1, 10, 0⟩, ⟨33, 2, 10, 7⟩, ⟨36, 2, 10, 7⟩, ⟨36, 2, 5, 7⟩], 36⟩, ⟨[⟨0, 1, 1, 0⟩], 0⟩]) true
+  trivial
+
+-- What the producer never writes is refused: `negate_stmt`,
+-- `set_basic_block`, `set_prologue_end`, `set_epilogue_begin`,
+-- `set_isa`, `DW_LNE_define_file`, `DW_LNE_set_discriminator`, a vendor
+-- extended opcode; a header whose `default_is_stmt` is false, whose
+-- minimum instruction length is not 1, whose opcode base is above 13,
+-- or whose standard opcode lengths are not the standard ones; an MD5
+-- column; a program without its last `end_sequence`; a line below 1.
+theorem lineprog_refusals : True := by
+  run_tac expectEq ([[6], [7], [10], [11], [12, 0], [0, 2, 3, 0], [0, 2, 4, 1], [0, 1, 0x80]].all fun op =>
+    errL (lineProg { line := prog5 (setAddr 0 ++ op ++ endSeq) } 0) "which this reader does not read") true
+  run_tac expectEq (errL (lineProg { line := unitOf 5 [8, 0] (hdr5 ([1, 1, 0, 0xfb, 14, 13] ++ stdLens)) (bodyAt 0) } 0) "default_is_stmt") true
+  run_tac expectEq (errL (lineProg { line := unitOf 5 [8, 0] (hdr5 ([4, 1, 1, 0xfb, 14, 13] ++ stdLens)) (bodyAt 0) } 0) "minimum instruction length 4") true
+  run_tac expectEq (errL (lineProg { line := unitOf 5 [8, 0] (hdr5 ([1, 1, 1, 0xfb, 14, 14] ++ stdLens ++ [0])) (bodyAt 0) } 0) "opcode base 14") true
+  run_tac expectEq (errL (lineProg { line := unitOf 5 [8, 0] (hdr5 ([1, 1, 1, 0xfb, 14, 13] ++ [0, 1, 1, 1, 1, 0, 0, 0, 1, 0, 0, 2])) (bodyAt 0) } 0) "nonstandard operand count") true
+  run_tac expectEq (errL (lineProg { line := unitOf 5 [8, 0] (hdr5 (fileFmt := [3, 1, 0x08, 2, 0x0b, 5, 0x1e])) (bodyAt 0) } 0) "content type 5") true
+  run_tac expectEq (errL (lineProg { line := prog5 (setAddr 0 ++ [1]) } 0) "no DW_LNE_end_sequence") true
+  run_tac expectEq (errL (lineProg { line := prog5 (setAddr 0 ++ [3, 0x7e, 1] ++ endSeq) } 0) "negative line") true
+  -- In a relocatable object, an unrelocated `DW_LNE_set_address`.
+  run_tac expectEq (errL (lineProg { line := prog5 (bodyAt 0), rel := true } 0) "unrelocated DW_LNE_set_address") true
+  trivial
+
+-- The line rows' verdict (`verdict`, `linesProblem`): `eA`'s rows at its
+-- code, in an exclusive input and in an image; a line, an end, a second
+-- sequence and a file name that differ; no symbol for the code's label,
+-- or two; the rows at another address; no model of the rows.
+theorem linerows_verdict : True := by
+  run_tac expectEq (okV (verdict "o" (dbgOf [cuA 5 (some 5)]) [eA] true true) &&
+    okV (verdict "i" (dbgOf [cuA 5 (some 5)] (prog5 (bodyAt 0x401000)) [("__vcc_text.a", [0x401000])]) [eA] false false)) true
+  run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (prog5 (setAddr 0 ++ [1, 76, 2, 4] ++ endSeq))) [eA] true true)
+    "its row at 0x4 (file 1, line 3, column 0) is not the model's (at 0x4: file 1, line 2, column 0)") true
+  run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (prog5 (setAddr 0 ++ [1, 75, 2, 5] ++ endSeq))) [eA] true true)
+    "its sequence ends at 0x9, not at the end of the unit's code (0x8)") true
+  run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (prog5 (bodyAt 0 ++ bodyAt 8))) [eA] true true) "not at its unit's code") true
+  run_tac expectEq (errHas (verdict "i" (dbgOf [cuA 5 (some 5)] (prog5 (bodyAt 0 ++ bodyAt 8))) [eA] false false) "no line table") true
+  run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)]) [{ eA with lines := some { linesA with files := ["b.c"] } }] true true)
+    "its file 1 is some \"a.c\", not the model's some \"b.c\"") true
+  run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (syms := [])) [eA] true true) "has 0 symbols in o at .text offsets" &&
+    errHas (verdict "i" (dbgOf [cuA 5 (some 5)] (syms := [("__vcc_text.a", [0, 16])])) [eA] false false) "has 2 symbols") true
+  run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (syms := [("__vcc_text.a", [16])])) [eA] true true) "not at its unit's code" &&
+    errHas (verdict "i" (dbgOf [cuA 5 (some 5)] (syms := [("__vcc_text.a", [16])])) [eA] false false) "no line table") true
+  run_tac expectEq (errHas (verdict "o" (dbgOf [cuA 5 (some 5)]) [{ eA with lines := none }] true true) "no model of its line rows") true
+  trivial
+
+-- Two copies of the unit in an image, each with its line table; one of
+-- them missing.
+theorem linerows_copies : True := by
+  run_tac expectEq (okV (verdict "i" (dbgOf [cuA 5 (some 5), { cuA 5 (some 5) with stmt := some (prog5 (bodyAt 0)).size }]
+      (prog5 (bodyAt 0) ++ prog5 (bodyAt 32)) [("__vcc_text.a", [0, 32])]) [eA, eA] false false) &&
+    errHas (verdict "i" (dbgOf [cuA 5 (some 5), cuA 5 (some 5)] (prog5 (bodyAt 0)) [("__vcc_text.a", [0, 32])]) [eA, eA] false false)
+      "(__vcc_text.a at 0x20)") true
+  -- Another producer's compilation unit of the pair elsewhere, in an image:
+  -- not compared.
+  run_tac expectEq (okV (verdict "i" (dbgOf [cuA 5 (some 5), { cuA 5 (some 5) with stmt := some (prog5 (bodyAt 0)).size }]
+      (prog5 (bodyAt 0) ++ prog5 (setAddr 64 ++ [1] ++ endSeq))) [eA] false false)) true
+  trivial
 end DebugVerdict
 
 /-! ## Links with our commons (docs/design/COMMON-EVIDENCE.md, sections 5.6 and 9)

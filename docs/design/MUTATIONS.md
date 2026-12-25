@@ -9333,3 +9333,32 @@ tests/lean/IntakeTests.lean. Registered and run on the PR.
 | `q5-retmem-quals` | Frontend/Slice | retMemDefOk: a result with a recorded qualifier passes | IntakeTests `retmem_quals` | not measured |
 | `q5-bounds-hidden` | Frontend/Bounds | tooMany: the result's address not counted | IntakeTests `retmem_bounds_hidden` | not measured |
 | `q5-bounds-hidden-def` | Frontend/Bounds | check: a memory-result definition passes no hidden parameter | IntakeTests `retmem_bounds_hidden` | not measured |
+
+## Milestone 11, D2e0: the line rows and their read-back
+
+The line rows of a compiled unit (`VerifiedCCSpec/Target/X64/LineRows.lean`)
+and the driver's check that the debug sections carry them
+(`Driver/DebugRead.lean`, docs/TRUST.md, *The line rows read back*).
+Five mutations change the model rows or the lookup. Ten change the
+decoder or the verdict: an opcode's arithmetic, the file path join, a
+refusal of what the producer never writes, or one of the comparisons.
+Each is killed by its named test in VerifiedCC/Target/LineRowsTests.lean
+or tests/lean/DriverTests.lean. Registered and run on the PR.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `lr-loc-offset` | Target/X64/LineRows | rowsOf: a row at the offset after its instruction's start | LineRowsTests `rows_offsets` | not measured |
+| `lr-loc-any` | Target/X64/LineRows | rowsOf: a .loc not directly before an instruction is a row all the same | LineRowsTests `rows_label_between` | not measured |
+| `lr-at-end` | Target/X64/LineRows | rowAt: the last row's range includes the code's end | LineRowsTests `at_end` | not measured |
+| `lr-at-exact` | Target/X64/LineRows | rowAt: only a row's own offset has it | LineRowsTests `at_between` | not measured |
+| `lr-pos-index` | Target/X64/LineRows | Row.pos: file numbers from 0, not 1 | LineRowsTests `pos_named` | not measured |
+| `dr-special-base` | Driver/DebugRead | lineProg: a special opcode's line step without the line base | DriverTests `lineprog_versions` | not measured |
+| `dr-const-add-pc` | Driver/DebugRead | lineProg: DW_LNS_const_add_pc advances by the adjusted opcode 255, not its address step | DriverTests `lineprog_versions` | not measured |
+| `dr-join` | Driver/DebugRead | joinPath: a file's directory dropped | DriverTests `lineprog_versions` | not measured |
+| `dr-negate-stmt` | Driver/DebugRead | lineProg: DW_LNS_negate_stmt read (ignored) instead of refused | DriverTests `lineprog_refusals` | not measured |
+| `dr-stdlens` | Driver/DebugRead | lineProg: nonstandard standard_opcode_lengths accepted | DriverTests `lineprog_refusals` | not measured |
+| `dr-unrelocated` | Driver/DebugRead | lineProg: an unrelocated DW_LNE_set_address accepted in a relocatable object | DriverTests `lineprog_refusals` | not measured |
+| `dr-end-unchecked` | Driver/DebugRead | linesProblem: the sequence's end not compared with the code's end | DriverTests `linerows_verdict` | not measured |
+| `dr-file-unchecked` | Driver/DebugRead | linesProblem: the file table's names not compared | DriverTests `linerows_verdict` | not measured |
+| `dr-anchor-count` | Driver/DebugRead | verdict: any number of symbols of the code's label accepted | DriverTests `linerows_verdict` | not measured |
+| `dr-cover` | Driver/DebugRead | verdict: a placement of a unit's code without a line table accepted | DriverTests `linerows_copies` | not measured |

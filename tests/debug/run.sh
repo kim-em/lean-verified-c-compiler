@@ -36,6 +36,10 @@
 #   with none given, a -g0 unit's .s assembled with --gdwarf-5, stripped
 #   and compressed inputs, a compressed image; a --strip-debug link
 #   reported as delivering none;
+# * the line rows read back (D2e0): each unit's line program holds its
+#   model rows, at the checked link and at --check-image; refused, in an
+#   object and in an image: a row's line, a row's address, the code's
+#   end, a file's name and default_is_stmt each changed;
 # * glibc's backtrace() through -g frames (tests/unwind/chain.c);
 # * gdb: a breakpoint by line and a backtrace naming file and line
 #   through compiled frames, at -O0 (gcc -g's frames and lines) and -O1.
@@ -805,6 +809,72 @@ for z in zlib-gnu zlib-gabi; do
       "$cc" --check-image=rb-z
   else fail "readback: the link under --compress-debug-sections=$z: $(head -2 rb.err)"; fi
 done
+# --- The line rows read back (D2e0; docs/TRUST.md, *The line rows read
+#     back*): each unit's line program must hold exactly its model rows
+#     (VerifiedCCSpec/Target/X64/LineRows.lean), at the checked link (in
+#     the object, at .text offsets) and at --check-image (in the image, at
+#     the unit's code). lnpatch IN OUT KIND copies IN with one byte of its
+#     first DWARF 4 line program changed: the first special opcode that
+#     moves the line (line), the first advance_pc's operand (addr: every
+#     later row moves), the last advance_pc's before the end_sequence
+#     (end), the file table's calls.c (file), default_is_stmt (stmt).
+lnpatch() {
+  python3 -I - "$@" <<'PY'
+import subprocess, sys
+src, dst, kind = sys.argv[1:4]
+b = bytearray(open(src, 'rb').read())
+hdrs = subprocess.run(['readelf', '-SW', src], capture_output=True, text=True, check=True).stdout
+off = next(int(l.split(']', 1)[1].split()[3], 16) for l in hdrs.splitlines() if ' .debug_line ' in l)
+d = off
+ulen = int.from_bytes(b[d:d + 4], 'little'); ver = int.from_bytes(b[d + 4:d + 6], 'little')
+assert ver == 4, ver
+hl = int.from_bytes(b[d + 6:d + 10], 'little')
+start, end = d + 10 + hl, d + 4 + ulen
+lrange, opbase = b[d + 14], b[d + 15]
+lens = list(b[d + 16:d + 16 + opbase - 1])
+def uleb(i):
+    while b[i] & 0x80: i += 1
+    return i + 1
+i, special, advs = start, None, []
+while i < end:
+    op = b[i]
+    if op >= opbase:
+        if special is None and (op - opbase) % lrange != lrange - 1: special = i
+        i += 1
+    elif op == 0:
+        n = b[i + 1]; i += 2 + n
+    elif op == 2:
+        advs.append(i + 1); i = uleb(i + 1)
+    elif op == 9: i += 3
+    else:
+        i += 1
+        for _ in range(lens[op - 1]): i = uleb(i)
+if kind == 'line': b[special] += 1
+elif kind == 'addr': b[advs[0]] += 1
+elif kind == 'end': b[advs[-1]] += 1
+elif kind == 'file':
+    k = b.index(b'calls.c\0', d, start); b[k] = ord('C')
+elif kind == 'stmt': b[d + 12] = 0
+open(dst, 'wb').write(b)
+PY
+}
+rm -f rb-ln
+if "$cc" -fvcc-require-image-check c4.o m4.o -o rb-ln 2> rb.err; then
+  lnin=(line "does not hold its line rows: its row at"
+        addr "does not hold its line rows: its row at"
+        end "does not hold its line rows: its sequence ends at"
+        file "does not hold its line rows: its file 1 is some \"Calls.c\", not the model's some \"calls.c\""
+        stmt "a line program whose default_is_stmt is false")
+  for ((k = 0; k < ${#lnin[@]}; k += 2)); do
+    kind=${lnin[k]} text=${lnin[k + 1]}
+    if lnpatch c4.o "c4$kind.o" "$kind" 2> rb.err && lnpatch rb-ln "rb-ln$kind" "$kind" 2>> rb.err; then
+      rbref "the line rows: the object's line program with its $kind changed, at the checked link" rb.err "$text" \
+        "$cc" -fvcc-require-image-check "c4$kind.o" m4.o -o rb-app
+      rbref "the line rows: the image's line program with its $kind changed, at --check-image" rb.err "$text" \
+        "$cc" --check-image="rb-ln$kind"
+    else fail "readback: the line rows' $kind patch: $(head -2 rb.err)"; fi
+  done
+else fail "readback: the line rows' link: $(head -2 rb.err)"; fi
 cd ..
 
 # --- glibc's backtrace() through -g frames: h g f top main, each
