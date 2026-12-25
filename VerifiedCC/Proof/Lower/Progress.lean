@@ -258,8 +258,13 @@ theorem retMissing_progress {vo : Bool} {i v k a stk m K a' stk' m' p}
   | retMem _ _ _ _ _ _ _ _ hw => cases hw
   | ret hA hk _ hs _ hm hrn =>
     obtain rfl : v = .void := hrn.resolve_left (by rw [hp]; nofun)
-    have hne := cNotInternal_of_res hinv hp
-    have hn' := notInternal_of_res hinv hp hs
+    -- An internal caller (one suspended in a call returned in memory):
+    -- `Lc` returns into it.
+    by_cases hti : ∃ dst K₀ a'' stk₀, stk' = .internal dst K₀ a'' :: stk₀
+    · obtain ⟨dst, K₀, a'', stk₀, rfl⟩ := hti
+      exact .inr ⟨_, _, .retInternal (by simp [C.Val.Indet])⟩
+    have hn' : ∀ dst K₀ a'' stk₀, stk' ≠ .internal dst K₀ a'' :: stk₀ := fun _ _ _ _ h => hti ⟨_, _, _, _, h⟩
+    have hne := hs.notInternal hn'
     have h₁ : ∀ M, Cfg.RetPrep a'.fn.resBytes a'.fn.sig.ret M .void M (some (.mk 64 0)) := fun M => by
       rw [Cfg.retPrep_void, hA.sigRet_mem hp]; exact .missing (t := .ptr) rfl
     by_cases hfull : ∃ m₃ m₄, (m.freeAll k.scopes).ExposeClosure [] m₃ ∧ m₃.RevealShared m₄
@@ -306,8 +311,11 @@ theorem retMemRet_progress {vo : Bool} {bs k a stk m K a' stk' mL p n al bs' b o
     (hm : MemEq mS mL) :
     SilentBad (C.openLTS (srcL ps) E) (.ret (.agg bs) k a stk m, log) ∨
       ∃ l t, Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t := by
-  have hne := cNotInternal_of_res hinv hp
-  have hn' := notInternal_of_res hinv hp hs
+  by_cases hti : ∃ dst K₀ a'' stk₀, stk' = .internal dst K₀ a'' :: stk₀
+  · obtain ⟨dst, K₀, a'', stk₀, rfl⟩ := hti
+    exact .inr ⟨_, _, .retInternal (by simp [C.Val.Indet])⟩
+  have hn' : ∀ dst K₀ a'' stk₀, stk' ≠ .internal dst K₀ a'' :: stk₀ := fun _ _ _ _ h => hti ⟨_, _, _, _, h⟩
+  have hne := hs.notInternal hn'
   have hsig := hA.sigRet_mem hp
   have hrb := hA.resBytes_mem rfl hp hn
   have hn0 : 0 < n := by have := hinv.resSize hp hn; omega
