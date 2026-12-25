@@ -78,8 +78,8 @@ def LayOK (L : Linked) (A : Act) (ty : QualType) : Lay → Prop
 def SVOK (M : Mem) (b : BlockId) : Lay → SV → Prop
   | .int n sg al, .int z => CellAt M b n al ∧ cellVal M b n sg al = some z
   | .int n _ al, .undef => CellAt M b n al
-  | .ptr, .ptr q => ptrCellAt M b 0 8 = some q
-  | .ptr, .undef => True
+  | .ptr, .ptr q => ptrCellAt M b 0 8 = some q ∧ SlotAt M b 0 8 8
+  | .ptr, .undef => SlotAt M b 0 8 8
   | _, _ => False
 
 /-- **A slot holds in `M`.** -/
@@ -137,15 +137,24 @@ theorem slot_eq_of_b {σ : List Slot} (hn : (σ.map Slot.b).Nodup) {s t : Slot} 
 
 /-! ### Cells kept -/
 
+theorem slotAt_eqB {M M' : Mem} {b : BlockId} {off n al : Nat} (he : M'.blocks b = M.blocks b)
+    (h : SlotAt M b off n al) : SlotAt M' b off n al := by
+  obtain ⟨blk, hb, h1, h2⟩ := h; exact ⟨blk, he.trans hb, h1, h2⟩
+
+/-- A pointer slot's cell is a writable slot. -/
+theorem SVOK.slotAt {M : Mem} {b : BlockId} {v : SV} (h : SVOK M b .ptr v) : SlotAt M b 0 8 8 := by
+  cases v <;> simp only [SVOK] at h
+  all_goals first | exact h.2 | exact h | exact h.elim
+
 theorem SVOK.of_blocks {M M' : Mem} {b : BlockId} {l : Lay} {v : SV} (h : SVOK M b l v)
     (he : M'.blocks b = M.blocks b) : SVOK M' b l v := by
   cases l <;> cases v <;> simp only [SVOK] at h ⊢
   all_goals first
     | exact ⟨cellAt_eqB he h.1, by rw [cellVal_eqB he]; exact h.2⟩
-    | (rw [ptrCellAt_eqB he]; exact h)
+    | exact ⟨by rw [ptrCellAt_eqB he]; exact h.1, slotAt_eqB he h.2⟩
     | exact cellAt_eqB he h
+    | exact slotAt_eqB he h
     | exact h.elim
-    | trivial
 
 theorem SVOK.cellAt {M : Mem} {b : BlockId} {n : Nat} {sg : Bool} {al : Nat} {v : SV}
     (h : SVOK M b (.int n sg al) v) : CellAt M b n al := by
@@ -229,7 +238,7 @@ theorem Fr0.ptrVal (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : loo
   have h := hF.slots s hs
   have hva := h.val
   rw [hlay] at hva; rw [hv] at hva
-  have hq : ptrCellAt M s.b 0 8 = some q := hva
+  have hq : ptrCellAt M s.b 0 8 = some q := hva.1
   simp [VerifiedCC.Logic.ptrVal, readPtr, hlo.1, h.vol, refBlock, h.loc, hlo.2, hq]
 
 /-! ### Writes -/
@@ -268,7 +277,7 @@ theorem Fr0.reset (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : look
   have hcell : SVOK M' s.b s.lay .undef := by
     cases hlay : s.lay with
     | int n sg al => rw [hlay] at hval; exact resetOf_cellAt hr hval.cellAt
-    | ptr => trivial
+    | ptr => rw [hlay] at hval; exact slotAt_resetOf hval.slotAt hr
   rcases hr with rfl | ⟨blk, hb, -, -, rfl⟩
   · -- the bytes kept
     refine ⟨hF.ok, hF.chain, fun s' hs' => ?_, fun s' hs' => ?_, by rw [updL_map_b]; exact hF.nodup⟩
@@ -406,7 +415,7 @@ theorem Fr0.alloc (hF : Fr0 L m₀ sc A σ M) {xs : List String} {ds : List Lay}
       have := hnewc s hs
       rw [hv]; cases hsl : s.lay with
       | int n sg al => rw [hsl] at this; exact this
-      | ptr => trivial
+      | ptr => rw [hsl] at this; exact slotAt_of_cellAt this
   · intro s hs
     rcases List.mem_append.mp hs with hs | hs
     · obtain ⟨c, k, hck, h1, h2⟩ := hF.live s hs
@@ -566,9 +575,9 @@ theorem entrySlots_ok {A : Act} {u : Nat} : ∀ {ps : List Param} {vs : List Val
     | ptr q =>
       obtain ⟨⟨rfl, hp⟩, hv, hr⟩ := h
       rcases hs with rfl | hs
-      · obtain ⟨hq, blk, hb, hok, -⟩ := pushArgs_ptr (dt := L.declTy u) hf m 0 (by simp) (q := q) rfl
-        simp only [Nat.add_zero] at hq hb
-        exact ⟨hq, ⟨blk, hb, hok.2.1⟩, hv⟩
+      · obtain ⟨hq, blk, hb, hok, hw⟩ := pushArgs_ptr (dt := L.declTy u) hf m 0 (by simp) (q := q) rfl
+        simp only [Nat.add_zero] at hq hb hok hw
+        exact ⟨⟨hq, blk, hb, hok, hw⟩, ⟨blk, hb, hok.2.1⟩, hv⟩
       · have e : (pushVal m p.var.align (L.declTy u p.var.type) (.ptr q)).next = m.next + 1 := by
           simp [pushVal]
         have := entrySlots_ok (u := u) hr (pushVal m p.var.align (L.declTy u p.var.type) (.ptr q)) s (by rw [e]; exact hs)
