@@ -16,17 +16,17 @@ with the floats slice (`fl = true`), on `double f(void) { return 1.0; }`
 (`dblUnit`), whose unit has `TypedAt true` (`Typed`, since #692's S3b)
 but not `TypedAt false`:
 
-- the unit has `Progress.UnitsAt ⟨true, vo, false⟩` and not `Progress.UnitsAt ⟨false, vo, false⟩`
+- the unit has `Progress.UnitsAt ⟨true, vo, false, false⟩` and not `Progress.UnitsAt ⟨false, vo, false, false⟩`
   (`Progress.Units`);
 - it does not get stuck (`C.progress` at `true`);
-- every C step from a waiting state with `SInvAt ⟨true, vo, false⟩` keeps it
+- every C step from a waiting state with `SInvAt ⟨true, vo, false, false⟩` keeps it
   (`SInvAt.step`), a call in to `f` among them;
 - the start of `f`'s body has the statement facts at `true`
-  (`GoodSAt ⟨true, vo, false⟩`) and has no `SInv` at `false`; entering a function of
+  (`GoodSAt ⟨true, vo, false, false⟩`) and has no `SInv` at `false`; entering a function of
   the unit, and the body of any activation of it, have the facts at
   `vol := true` too (`enter_fun`, `body_good`);
 - the floating constant `1.0` has the expression facts (`GE.floatConst`),
-  and `f`'s returning state has `SInvAt ⟨true, vo, false⟩`;
+  and `f`'s returning state has `SInvAt ⟨true, vo, false, false⟩`;
 - a `double` crosses the ABI boundary at `true` (`AbiTyRAt true`,
   `RetTyRAt true`) and not at `false`, and a pending external call with
   a `double` result is a frame at `true` (`FrameRAt.pending`); a
@@ -61,7 +61,7 @@ theorem dblUnit_typedV : ∀ P ∈ [dblUnit], Typed.checkAt true P false true = 
 
 /-- `dblUnit` has the progress invariant's facts of the units at `true`,
 at either flag `vo`. -/
-theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt ⟨true, vo, false⟩ (srcL [dblUnit]) where
+theorem dblUnit_unitsAt {vo : Bool} : Progress.UnitsAt ⟨true, vo, false, false⟩ (srcL [dblUnit]) where
   target := rfl
   typed := dblUnit_checkAt
   scope := by
@@ -98,27 +98,27 @@ example {vo : Bool} (E : C.EnvSpec) {m₀ : C.Mem} (h₀ : C.InitMem (srcL [dblU
     ¬ Behaves (C.openLTS (srcL [dblUnit]) E) (.wait [] m₀, []) (.stuck tr) :=
   C.progress E _ (dblUnit_unitsAt (vo := vo)) (Progress.InitMemUpTo.of_initMem h₀) tr
 
-/-- Every C step from a waiting state of `dblUnit` with `SInvAt ⟨true, vo, false⟩`, a
-call in to `f` among them, keeps `SInvAt ⟨true, vo, false⟩`, at either `vol`. -/
+/-- Every C step from a waiting state of `dblUnit` with `SInvAt ⟨true, vo, false, false⟩`, a
+call in to `f` among them, keeps `SInvAt ⟨true, vo, false, false⟩`, at either `vol`. -/
 example {vo : Bool} {E : C.EnvSpec} {log : List C.Event} {m : C.Mem} {l} {s' : C.State}
-    (hs : Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
-    Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) s' :=
+    (hs : Progress.SInvAt ⟨true, vo, false, false⟩ (srcL [dblUnit]) (.wait [] m)) (h : C.Step (srcL [dblUnit]) E log (.wait [] m) l s') :
+    Progress.SInvAt ⟨true, vo, false, false⟩ (srcL [dblUnit]) s' :=
   Progress.SInvAt.step dblUnit_unitsAt h hs
 
 /-- The start of `f`'s body has the statement facts at `true`. -/
-example {vo : Bool} : Progress.GoodSAt ⟨true, vo, false⟩ dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
+example {vo : Bool} : Progress.GoodSAt ⟨true, vo, false, false⟩ dblUnit dblAct [] (.block #[] #[.ret (some oneD)]) := by
   cases vo <;> (unfold Progress.GoodSAt; decide +kernel)
 
 /-- **Entering a function of `dblUnit` at `vol := true`**: the start of
-its body has `SInvAt ⟨true, true, false⟩` (`enter_fun`, generic in `vo` since
-c-2a-iii-2b-1, through `UnitsAt ⟨true, true, false⟩`, at the entry statement
+its body has `SInvAt ⟨true, true, false, false⟩` (`enter_fun`, generic in `vo` since
+c-2a-iii-2b-1, through `UnitsAt ⟨true, true, false, false⟩`, at the entry statement
 `entryS`, which is the body itself: `f` has no volatile parameter). -/
 example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : (srcL [dblUnit]).funDefIn u sym = some (d, body)) {m m' : C.Mem} {stk : List C.Frame}
     {vs : List C.Val} {a' : C.Act} {bs : List C.BlockId}
-    (hm : Progress.MemOKAt ⟨true, true, false⟩ (srcL [dblUnit]) m [] stk)
+    (hm : Progress.MemOKAt ⟨true, true, false, false⟩ (srcL [dblUnit]) m [] stk)
     (hb : C.BindParams (srcL [dblUnit]) (C.Act.start u d body) m body.params.toList vs a' m' bs) :
-    Progress.SInvAt ⟨true, true, false⟩ (srcL [dblUnit]) (.stmt body.body (.endBlock bs .stop) a' stk m') := by
+    Progress.SInvAt ⟨true, true, false, false⟩ (srcL [dblUnit]) (.stmt body.body (.endBlock bs .stop) a' stk m') := by
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hdef
   obtain ⟨hd, hbd⟩ := Progress.funDefIn_mem hP hdef
   have hns := dblUnit_retInMem P (List.mem_of_getElem? hP) _ hd _ hbd
@@ -137,7 +137,7 @@ example {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
 `vol := true` (`body_good`, which a `goto` needs). -/
 example {a : C.Act} {m : C.Mem} (hact : Progress.ActOK (srcL [dblUnit]) a m)
     (hP : (srcL [dblUnit]).units[a.unit]? = some dblUnit) :
-    Progress.GoodSAt ⟨true, true, false⟩ dblUnit a (Progress.pnames a.body) a.body.body :=
+    Progress.GoodSAt ⟨true, true, false, false⟩ dblUnit a (Progress.pnames a.body) a.body.body :=
   (Progress.body_good dblUnit_unitsAt (by simp) hact hP).1
 
 /-- And no `SInv` without the flag: `return 1.0;` is untyped at `false`. -/
@@ -196,10 +196,10 @@ example {EM : EMatch} {ps : List Program} {us : List Lc.Unit} {f args hist e c k
     FrameRAt EM ps us true (.pending f args hist dblTy e c k a) (.pending f args hist ((some (.flt fm)).map (abiOf dblTy.ty)) dst K a') :=
   .pending hs (.inr ⟨_, rfl, by simp [Compile.Lower.styOf?, dblTy, QualType.ty, hf], rfl⟩)
 
-/-- **The returning state of `f`** has `SInvAt ⟨true, vo, false⟩` with its memory's
+/-- **The returning state of `f`** has `SInvAt ⟨true, vo, false, false⟩` with its memory's
 facts: its result type `double` passes the return clause. -/
-example {vo : Bool} {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt ⟨true, vo, false⟩ (srcL [dblUnit]) m [] []) :
-    Progress.SInvAt ⟨true, vo, false⟩ (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
+example {vo : Bool} {v : C.Val} {m : C.Mem} (hm : Progress.MemOKAt ⟨true, vo, false, false⟩ (srcL [dblUnit]) m [] []) :
+    Progress.SInvAt ⟨true, vo, false, false⟩ (srcL [dblUnit]) (.ret v .stop dblAct [] m) :=
   ⟨hm, .inl ⟨rfl, (fun c h => by cases h), rfl⟩⟩
 
 /-- A parameter `x` of declared type `t`, passed as `inc`. -/
@@ -466,7 +466,7 @@ def gCall : Ast.Expr :=
 of the progress invariant (`NodeOK`'s call, `noAbiTy` of `double`
 being `false`), in an activation of `g`'s unit, where `g` resolves. -/
 example {a : C.Act} (ha : a.unit = 0) : Progress.GE (srcL [gUnit]) a gCall := by
-  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, (fun _ h => by cases h), fun x hx => by
+  refine .node rfl (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, .inl (fun _ h => by cases h), fun x hx => by
     simp [gTy, FunType.params] at hx⟩)) ?_ (fun e h => by cases h)
     nofun
   · intro x hx; simp only [List.mem_singleton] at hx; subst hx; rfl
@@ -484,7 +484,7 @@ example {a : C.Act} {vf vx : C.Val} {fp₁ fp₂ : C.Footprint} :
     Progress.GR (srcL [gUnit]) a
       (.op (.call (.mk (.var (.global "g")) (.mk (.function gTy) {} none) .lvalue pos0) #[oneD] gTy false) dblTy
         [.val vf fp₁, .val vx fp₂]) := by
-  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, (fun _ h => by cases h), fun x hx => by
+  refine .op (.inr (.inl ⟨_, _, _, _, rfl, ?_, ?_, rfl, .inl (fun _ h => by cases h), fun x hx => by
     simp [gTy, FunType.params] at hx⟩)) (fun e h => by cases h) ?_ (fun _ _ h => by cases h)
     nofun
   · intro x hx; simp only [Array.toList, List.mem_singleton] at hx; subst hx; rfl

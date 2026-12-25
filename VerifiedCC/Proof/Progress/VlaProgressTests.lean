@@ -13,7 +13,7 @@ The progress part of VLA PR 2b-p-1 (docs/design/VLA.md, section 10), on
 type `unsigned long` at its access alignment 8, and its `vlaBound`):
 
 - the unit has the progress invariant's facts of the units at
-  `va := true` (`UnitsAt ⟨false, false, true⟩`): it is typed at `vla`,
+  `va := true` (`UnitsAt ⟨false, false, true, false⟩`): it is typed at `vla`,
   and has no VLA storage statement (`Stmt.hasVlaStore`);
 - the state storing the bound's value 3 into `b`'s block (`vbState`) has
   the progress invariant (`SInvAt`), the jump facts (`JInv`) and the
@@ -54,6 +54,7 @@ Owner: the VLA lane (2b-p-1, 2b-p-3).
 
 namespace VerifiedCC.Proof.Progress.VlaProgressTests
 
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
 private def pos : SrcPos := { file := "t.c", line := 1, col := 1 }
@@ -87,7 +88,7 @@ theorem vbUnit_typed : ∀ P ∈ LV.units, ((!true || P.functions.toList.all fun
   simp only [LV, List.mem_singleton] at hP; subst hP
   decide +kernel
 
-theorem vbUnit_unitsAt : Progress.UnitsAt ⟨false, false, true⟩ LV where
+theorem vbUnit_unitsAt : Progress.UnitsAt ⟨false, false, true, false⟩ LV where
   target := rfl
   typed := vbUnit_typed
   scope := by
@@ -176,7 +177,7 @@ theorem vbAct_ok : Progress.ActOK LV vbAct vbMem where
   vaLive b hb := by simp [Progress.vaBlocks, vbAct] at hb
   vaLocal _ _ _ hb := by simp [Progress.vaBlocks, vbAct] at hb
 
-theorem vbState_sInv : Progress.SInvAt ⟨false, false, true⟩ LV vbState := by
+theorem vbState_sInv : Progress.SInvAt ⟨false, false, true, false⟩ LV vbState := by
   refine ⟨⟨vbMem_minv, ⟨by simp [vbK, Cont.scopes, Progress.stkScopes], fun b hb => ?_⟩, fun _ h => by cases h⟩,
     vbAct_ok, vbUnit, ["b"], rfl, .inl .val, rfl, .inr trivial, .inl ?_, ?_⟩
   · simp [vbK, Cont.scopes, Progress.stkScopes] at hb; subst hb
@@ -324,7 +325,7 @@ into the bound's value context `vlaBound 0 ulQ` of `vbState`. -/
 
 def vbStmt : State := .stmt (.vlaBound "b" ul3) vbK vbAct [] vbMem
 
-theorem vbStmt_sInv : Progress.SInvAt ⟨false, false, true⟩ LV vbStmt := by
+theorem vbStmt_sInv : Progress.SInvAt ⟨false, false, true, false⟩ LV vbStmt := by
   refine ⟨⟨vbMem_minv, ⟨by simp [vbK, Cont.scopes, Progress.stkScopes], fun b hb => ?_⟩, fun _ h => by cases h⟩,
     vbAct_ok, vbUnit, ["b"], rfl, ?_, .inl ?_⟩
   · simp [vbK, Cont.scopes, Progress.stkScopes] at hb; subst hb
@@ -378,20 +379,20 @@ theorem vbStmt_chain (E : EnvSpec) (log : List Event) :
 invariant (`SInvAt.step`: the bound's value context `GoodCAt .vlaBound`,
 from `Typed.boundObjOk`). -/
 theorem vbStmt_pres (E : EnvSpec) (log : List Event) {l : Option Event} {s' : State}
-    (h : Step LV E log vbStmt l s') : Progress.SInvAt ⟨false, false, true⟩ LV s' :=
+    (h : Step LV E log vbStmt l s') : Progress.SInvAt ⟨false, false, true, false⟩ LV s' :=
   Progress.SInvAt.step vbUnit_unitsAt h vbStmt_sInv (fun _ => rfl)
 
 /-- Every step of the bound's store keeps it (the store changes the
 contents of `b`'s block only, `initialise_pres`). -/
 theorem vbState_pres (E : EnvSpec) (log : List Event) {l : Option Event} {s' : State}
-    (h : Step LV E log vbState l s') : Progress.SInvAt ⟨false, false, true⟩ LV s' :=
+    (h : Step LV E log vbState l s') : Progress.SInvAt ⟨false, false, true, false⟩ LV s' :=
   Progress.SInvAt.step vbUnit_unitsAt h vbState_sInv (fun _ => rfl)
 
 /-- The state after the store, the `.null` before the `return`, has the
 invariant. -/
 theorem vbStore_sInv (E : EnvSpec) (log : List Event) :
     ∃ m', Step LV E log vbState none (.stmt .null vbK vbAct [] m') ∧
-      Progress.SInvAt ⟨false, false, true⟩ LV (.stmt .null vbK vbAct [] m') ∧ boundVal m' 0 = some 3 :=
+      Progress.SInvAt ⟨false, false, true, false⟩ LV (.stmt .null vbK vbAct [] m') ∧ boundVal m' 0 = some 3 :=
   let ⟨m', h, hv⟩ := vbState_stores E log
   ⟨m', h, vbState_pres E log h, hv⟩
 
@@ -522,13 +523,13 @@ theorem guard_vlaBound : Progress.Stmt.hasVlaStore (.vlaBound "b" ul3) = false :
 Each refuses an excluded form whatever its typing: a statement
 (`GoodSAt`) and an initialisation step (`GoodStepAt`). -/
 
-theorem goodS_refuses (P a B) : ¬ Progress.GoodSAt ⟨false, false, true⟩ P a B (.ret (some (eOf (.vlaBoundExpr "b" ul3 i0)))) :=
+theorem goodS_refuses (P a B) : ¬ Progress.GoodSAt ⟨false, false, true, false⟩ P a B (.ret (some (eOf (.vlaBoundExpr "b" ul3 i0)))) :=
   fun h => by
     have := Progress.vlaFree_store h.1 rfl
     rw [guard_vlaBoundExpr] at this; cases this
 
 theorem goodStep_refuses (P a B ty) :
-    ¬ Progress.GoodStepAt ⟨false, false, true⟩ P a B ty (.store #[] (eOf (.vlaBoundExpr "b" ul3 i0))) :=
+    ¬ Progress.GoodStepAt ⟨false, false, true, false⟩ P a B ty (.store #[] (eOf (.vlaBoundExpr "b" ul3 i0))) :=
   fun h => by
     have := Progress.vlaFree_store h.1 rfl
     cases this
@@ -550,7 +551,7 @@ theorem vsUnit_typed : Typed.checkAt false vsUnit true false = true := by decide
 
 /-- The unit is one of `UnitsAt` at `va := true` (2b-p-3: the guard
 admits `vlaSizeof`). -/
-theorem vsUnit_unitsAt : Progress.UnitsAt ⟨false, false, true⟩ { LV with units := [vsUnit] } where
+theorem vsUnit_unitsAt : Progress.UnitsAt ⟨false, false, true, false⟩ { LV with units := [vsUnit] } where
   target := rfl
   typed := by
     intro P hP

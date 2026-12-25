@@ -971,7 +971,8 @@ theorem lowS_good {vo : Bool} (hT : E.T = Target.x86_64_linux) (hY : Y.P.view = 
     rw [Typed.stmt] at ht
     split at ht
     · next hv => rw [lowR_view_none hR] at hv; cases hv
-    · exact CodeGood.seq (lowR_good hT hY hR ht hr).1
+    · simp only [Bool.not_false, Bool.true_and, Bool.and_false, Bool.false_and, Bool.or_false] at ht
+      exact CodeGood.seq (lowR_good hT hY hR ht hr).1
   case stmtExpr =>
     intro X e body n sts n₁ hv _ _ ih hE hvv ht hr
     rw [Typed.stmt] at ht

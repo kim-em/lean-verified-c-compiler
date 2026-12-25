@@ -11,12 +11,16 @@ import VerifiedCC.Proof.StmtExprView
 
 The facts of the progress invariant about the activations of a
 function whose result is returned in memory (`C.retInMem`, psABI §3.2.3):
-only a call in enters one (`ActOK.resDest`), since an internal call's
-type returns no structure or union (`NodeOK`'s call) and is compatible
-with the definition's (`compat_ret_notComp`); a return with a value of
+a call in, or an internal call whose type returns its result in memory
+(`NodeOK`'s call, `CallStep.internalMem`, Quake Q5 PR C2-low-1b), enters
+one (`ActOK.resDest`); an internal call whose type returns no structure
+or union is compatible with a definition that returns none
+(`compat_ret_notComp`); a return with a value of
 the shape the invariant records (`RetMemOK`) stores it when the result
-object is valid (`Step.retOutMem`), with fallbacks otherwise; falling
-off the end stores nothing (`Step.retOutMemMissing`).
+object is valid (`Step.retOutMem` to the environment,
+`Step.retInternalMem` to an internal caller), with fallbacks otherwise;
+falling off the end stores nothing (`Step.retOutMemMissing`,
+`Step.retInternalMemMissing`).
 
 Owner: lane A.
 -/
@@ -41,10 +45,10 @@ theorem compat_ret_notComp {u₁ u₂ : Nat} {f g : FunType} (h : L.CompatTy u�
   cases t' <;> first | exact absurd rfl (hg _) | simp_all [tyCompatIn]
 
 /-- The type of a call the invariant's expression facts cover returns no
-structure or union (`NodeOK`'s call). -/
+structure or union, or returns its result in memory (`NodeOK`'s call). -/
 theorem call_retNotComp {e e' r' : RExpr} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool}
     {ty : QualType} {kids : List RExpr} (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (he : GR L a e) :
-    ∀ c, fty.ret.ty ≠ .composite c := by
+    (∀ c, fty.ret.ty ≠ .composite c) ∨ retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = true := by
   have hg := (plug_GR hp he).1
   cases hg with
   | op hn _ _ _ _ =>
@@ -54,17 +58,6 @@ theorem call_retNotComp {e e' r' : RExpr} {fn : Ast.Expr} {args : Array Ast.Expr
     · cases heq
     · simp [AggOK] at hn
     · simp [VolOK] at hn
-
-/-- The definition an internal call enters does not return its result in
-memory (`CallStep.internal`'s compatibility, `call_retNotComp`); that it
-returns no structure or union at all is `compat_ret_notComp`. -/
-theorem internal_retNotComp {e e' r' : RExpr} {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool}
-    {ty : QualType} {kids : List RExpr} {u : Nat} {d : FunctionDecl}
-    (hp : Plug e (.op (.call fn args fty gen) ty kids) r' e') (he : GR L a e)
-    (hc : L.CompatTy u a.unit (.function d.type) (.function fty)) :
-    retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = false :=
-  retInMem_of_notComp (compat_ret_notComp hc (call_retNotComp hp he))
-
 
 /-! ### The return of `x` -/
 

@@ -22,6 +22,7 @@ namespace VerifiedCC.Proof.Progress
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
 variable {L : Linked} {fl : Bool} {vo : Bool} {va : Bool}
+variable {mem : Bool}
 
 /-- Every block of `m` is a block of `m'` of the same size. -/
 def SizeKeep (m m' : Mem) : Prop :=
@@ -65,27 +66,27 @@ theorem ActOK.lt_next {a : Act} {m : Mem} (h : ActOK L a m) (hw : MInv m) :
   obtain ⟨_, blk, -, hb, -⟩ := h.bound x b hx
   exact hw.lt_next hb
 
-theorem SuspOKAt.sk {m m' : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} (h : SuspOKAt ⟨fl, vo, va⟩ L m e c k a)
-    (hk : SizeKeep m m') : SuspOKAt ⟨fl, vo, va⟩ L m' e c k a := ⟨h.1.sk hk, h.2⟩
+theorem SuspOKAt.sk {m m' : Mem} {e : RExpr} {c : ExprCont} {k : Cont} {a : Act} (h : SuspOKAt ⟨fl, vo, va, mem⟩ L m e c k a)
+    (hk : SizeKeep m m') : SuspOKAt ⟨fl, vo, va, mem⟩ L m' e c k a := ⟨h.1.sk hk, h.2⟩
 
-theorem FrameOKAt.sk {m m' : Mem} {f : Frame} (h : FrameOKAt ⟨fl, vo, va⟩ L m f) (hk : SizeKeep m m') : FrameOKAt ⟨fl, vo, va⟩ L m' f := by
+theorem FrameOKAt.sk {m m' : Mem} {f : Frame} (h : FrameOKAt ⟨fl, vo, va, mem⟩ L m f) (hk : SizeKeep m m') : FrameOKAt ⟨fl, vo, va, mem⟩ L m' f := by
   cases f with
   | internal => exact SuspOKAt.sk h hk
-  | pending => exact SuspOKAt.sk h hk
+  | pending => exact ⟨SuspOKAt.sk h.1 hk, h.2⟩
   | asm => exact h
 
 theorem ScopesOK.keep {m m' : Mem} {bs : List BlockId} (h : ScopesOK m bs) (hk : Keep m m') : ScopesOK m' bs :=
   ⟨h.1, fun b hb => keep_alive_unit hk (h.2 b hb)⟩
 
 /-- A memory change that keeps the invariant and the blocks. -/
-theorem MemOKAt.pres {m m' : Mem} {cur : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va⟩ L m cur stk) (hp : Pres m m') :
-    MemOKAt ⟨fl, vo, va⟩ L m' cur stk ∧ Keep m m' := by
+theorem MemOKAt.pres {m m' : Mem} {cur : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va, mem⟩ L m cur stk) (hp : Pres m m') :
+    MemOKAt ⟨fl, vo, va, mem⟩ L m' cur stk ∧ Keep m m' := by
   obtain ⟨hw', hk⟩ := hp h.1
   exact ⟨⟨hw', h.2.1.keep hk, fun f hf => (h.2.2 f hf).sk (Keep.sizeKeep hk)⟩, hk⟩
 
 /-- Leaving scopes. -/
-theorem MemOKAt.freeAll {m : Mem} {bs cur : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va⟩ L m (bs ++ cur) stk) :
-    MemOKAt ⟨fl, vo, va⟩ L (m.freeAll bs) cur stk ∧ SizeKeep m (m.freeAll bs) := by
+theorem MemOKAt.freeAll {m : Mem} {bs cur : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va, mem⟩ L m (bs ++ cur) stk) :
+    MemOKAt ⟨fl, vo, va, mem⟩ L (m.freeAll bs) cur stk ∧ SizeKeep m (m.freeAll bs) := by
   obtain ⟨hw, ⟨hnd, hal⟩, hfr⟩ := h
   rw [List.append_assoc] at hnd hal
   obtain ⟨hnd₁, hnd₂, hdis⟩ := List.nodup_append.1 hnd
@@ -99,10 +100,10 @@ theorem MemOKAt.freeAll {m : Mem} {bs cur : List BlockId} {stk : List Frame} (h 
   exact ⟨blk, hrest b blk (fun h' => hdis b h' b hb rfl) h1, h2, h3⟩
 
 /-- Entering a block, or a function: new scopes of fresh blocks. -/
-theorem MemOKAt.enter {m m' : Mem} {bs cur : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va⟩ L m cur stk)
+theorem MemOKAt.enter {m m' : Mem} {bs cur : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va, mem⟩ L m cur stk)
     (hw' : MInv m') (hk : Keep m m') (hnd : bs.Nodup) (hfresh : ∀ b ∈ bs, m.next ≤ b)
     (hlive : ∀ b ∈ bs, ∃ blk, m'.blocks b = some blk ∧ blk.alive = true ∧ blk.owner = .unit) :
-    MemOKAt ⟨fl, vo, va⟩ L m' (bs ++ cur) stk := by
+    MemOKAt ⟨fl, vo, va, mem⟩ L m' (bs ++ cur) stk := by
   obtain ⟨hw, ⟨hnd₀, hal⟩, hfr⟩ := h
   refine ⟨hw', ⟨?_, fun b hb => ?_⟩, fun f hf => (hfr f hf).sk (Keep.sizeKeep hk)⟩
   · rw [List.append_assoc]
@@ -125,8 +126,8 @@ theorem recordEv_scopes : ∀ (stk : List Frame) (ev : Event), stkScopes (record
   | .pending .. :: _, _ => rfl
   | .asm .. :: _, _ => rfl
 
-theorem recordEv_frames {m : Mem} : ∀ {stk : List Frame} (ev : Event), (∀ f ∈ stk, FrameOKAt ⟨fl, vo, va⟩ L m f) →
-    ∀ f ∈ recordEv stk ev, FrameOKAt ⟨fl, vo, va⟩ L m f
+theorem recordEv_frames {m : Mem} : ∀ {stk : List Frame} (ev : Event), (∀ f ∈ stk, FrameOKAt ⟨fl, vo, va, mem⟩ L m f) →
+    ∀ f ∈ recordEv stk ev, FrameOKAt ⟨fl, vo, va, mem⟩ L m f
   | [], _, h => h
   | .internal e c k a :: stk, ev, h => fun f hf => by
     rcases List.mem_cons.1 hf with rfl | hf
@@ -141,29 +142,29 @@ theorem recordEv_frames {m : Mem} : ∀ {stk : List Frame} (ev : Event), (∀ f 
     · exact h (.asm info ins hist rs ds k a) (List.mem_cons_self ..)
     · exact h f (List.mem_cons_of_mem _ hf)
 
-theorem MemOKAt.recordEv {m : Mem} {cur : List BlockId} {stk : List Frame} (ev : Event) (h : MemOKAt ⟨fl, vo, va⟩ L m cur stk) :
-    MemOKAt ⟨fl, vo, va⟩ L m cur (recordEv stk ev) :=
+theorem MemOKAt.recordEv {m : Mem} {cur : List BlockId} {stk : List Frame} (ev : Event) (h : MemOKAt ⟨fl, vo, va, mem⟩ L m cur stk) :
+    MemOKAt ⟨fl, vo, va, mem⟩ L m cur (recordEv stk ev) :=
   ⟨h.1, by rw [recordEv_scopes]; exact h.2.1, recordEv_frames ev h.2.2⟩
 
 theorem ActOK.recordRet {a : Act} {m : Mem} (h : ActOK L a m) : ActOK L a m.recordRet := by
   cases h; constructor <;> assumption
 
-theorem FrameOKAt.recordRet {m : Mem} {f : Frame} (h : FrameOKAt ⟨fl, vo, va⟩ L m f) : FrameOKAt ⟨fl, vo, va⟩ L m.recordRet f := by
+theorem FrameOKAt.recordRet {m : Mem} {f : Frame} (h : FrameOKAt ⟨fl, vo, va, mem⟩ L m f) : FrameOKAt ⟨fl, vo, va, mem⟩ L m.recordRet f := by
   cases f with
   | internal => exact ⟨h.1.recordRet, h.2⟩
-  | pending => exact ⟨h.1.recordRet, h.2⟩
+  | pending => exact ⟨⟨h.1.1.recordRet, h.1.2⟩, h.2⟩
   | asm => exact h.elim
 
 /-- Recording a return's mask (`Mem.recordRet`) keeps `MemOKAt`. -/
-theorem MemOKAt.recordRet {m : Mem} {cur : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va⟩ L m cur stk) :
-    MemOKAt ⟨fl, vo, va⟩ L m.recordRet cur stk :=
+theorem MemOKAt.recordRet {m : Mem} {cur : List BlockId} {stk : List Frame} (h : MemOKAt ⟨fl, vo, va, mem⟩ L m cur stk) :
+    MemOKAt ⟨fl, vo, va, mem⟩ L m.recordRet cur stk :=
   ⟨h.1.recordRet, h.2.1, fun f hf => (h.2.2 f hf).recordRet⟩
 
 /-- Suspending the current full expression at a call. -/
 theorem suspend {e fe e' : RExpr} {fps : Footprint} {c : ExprCont} {a : Act} {m : Mem} {P : Program}
     {B : List String} {k : Cont} (hp : Plug e fe (.hole fps) e') (hP : L.units[a.unit]? = some P)
-    (hact : ActOK L a m) (he : GR L a e) (hh : e.holes = 0) (hl : c = .discard ∨ NotLv e) (hc : GoodCAt ⟨fl, vo, va⟩ L P a B c)
-    (hk : GoodKAt ⟨fl, vo, va⟩ P a B k) (hf : ¬ IsLv fe) : SuspOKAt ⟨fl, vo, va⟩ L m e' c k a := by
+    (hact : ActOK L a m) (he : GR L a e) (hh : e.holes = 0) (hl : c.base = .discard ∨ NotLv e) (hc : GoodCAt ⟨fl, vo, va, mem⟩ L P a B c)
+    (hk : GoodKTAt ⟨fl, vo, va, mem⟩ P a B c k) (hf : ¬ IsLv fe) : SuspOKAt ⟨fl, vo, va, mem⟩ L m e' c k a := by
   refine ⟨hact, P, B, hP, (plug_GR hp he).2 .hole (fun h => (hf h).elim) fun _ => trivial, ?_, ?_, hc, hk⟩
   · have h₁ := hp.holes; have h₂ := hp.holes_le
     simp only [RExpr.holes] at h₁; omega
@@ -173,9 +174,9 @@ theorem suspend {e fe e' : RExpr} {fps : Footprint} {c : ExprCont} {a : Act} {m 
 
 /-- Resuming a suspended full expression with a value. -/
 theorem resume {e e' : RExpr} {fp : Footprint} {v : Val} {fp' : Footprint} {c : ExprCont} {a : Act} {m : Mem}
-    {k : Cont} (hp : PlugRet e (.hole fp) (.val v fp') e') (h : SuspOKAt ⟨fl, vo, va⟩ L m e c k a) :
-    ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e' ∧ e'.holes = 0 ∧ (c = .discard ∨ NotLv e') ∧
-      GoodCAt ⟨fl, vo, va⟩ L P a B c ∧ GoodKAt ⟨fl, vo, va⟩ P a B k := by
+    {k : Cont} (hp : PlugRet e (.hole fp) (.val v fp') e') (h : SuspOKAt ⟨fl, vo, va, mem⟩ L m e c k a) :
+    ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e' ∧ e'.holes = 0 ∧ (c.base = .discard ∨ NotLv e') ∧
+      GoodCAt ⟨fl, vo, va, mem⟩ L P a B c ∧ GoodKTAt ⟨fl, vo, va, mem⟩ P a B c k := by
   obtain ⟨hact, P, B, hP, he, hh, hl, hc, hk⟩ := h
   refine ⟨hact, P, B, hP, (plugRet_GR hp he).2 .val (fun h => nomatch h) fun _ => trivial, ?_, ?_, hc, hk⟩
   · have h₁ := hp.holes; simp only [RExpr.holes] at h₁; omega

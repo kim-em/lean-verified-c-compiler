@@ -56,8 +56,8 @@ is `false`), and a returning state's result type is not excluded
 either, at both flags. So `SInv` alone does not say a state has no
 floating value: a `.ret` state of a `double` function with the memory's
 facts has it; what rules floats out at `false` is its reachability from
-units with `UnitsAt ⟨false, vo, false⟩`. The steps keep it at either flag
-`fl`, and at either flag `va`, at `vo = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va⟩`, a state with it, the
+units with `UnitsAt ⟨false, vo, false, mem⟩`. The steps keep it at either flag
+`fl`, and at either flag `va`, at `vo = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va, mem⟩`, a state with it, the
 jump invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
 locals' shape (`StateShape`) is final, undefined behaviour, an
 environment violation, a fault or a trap, or has a step
@@ -67,6 +67,8 @@ Owner: lane A.
 -/
 
 namespace VerifiedCC.Proof.Progress
+
+variable {mem : Bool}
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
@@ -124,9 +126,10 @@ slice (`NodeInSlice`, whose redexes are then `RedInSlice`), a call with
 no argument or result of a type without an ABI value (`noAbiTy`: a
 complex type, or a floating one of no ABI format; whose rules are
 `CallStep` and `Step.callUB`, `FltCallOut` being out of the domain),
-whose result is no structure or union (no definition entered by an
-internal call returns its result in memory, Quake Q5 C1b-ii-b; the
-typing refuses such calls), and with a `va_list` class and chunk for each argument past the
+whose result is no structure or union, or one returned in memory
+(`retInMem`: `CallStep.internalMem`, `CallStep.externalMem`; the typing
+admits such a call at statement position only, Quake Q5 PR C2-low-1b),
+and with a `va_list` class and chunk for each argument past the
 call type's parameters (`vaClass`, `chunkOf`: so a call to a variadic definition is not
 `VaCallOut` for its trailing arguments' types), `__builtin_trap()` (`Step.trap`), a structure or union node of the
 unit's table `cs` (`AggOK`, `Step.exprAggUB`), or a volatile scalar load
@@ -136,7 +139,7 @@ def NodeOK (T : Target) (cs : Array Composite) (es : Array EnumInfo) (n : ExprNo
   NodeInSlice T es n ty ∨
     (∃ f args fty gen, n = .call f args fty gen ∧ (∀ x ∈ args.toList, noAbiTy T x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy T fty.ret.ty = false ∧
-      (∀ c, fty.ret.ty ≠ .composite c) ∧
+      ((∀ c, fty.ret.ty ≠ .composite c) ∨ retInMem T cs es fty.ret.ty = true) ∧
       ∀ x ∈ args.toList.drop fty.params.length, (vaClass T x.ty.ty).isSome ∧ (chunkOf T #[] x.ty.ty).isSome) ∨
     (∃ nm fe, n = .builtin .trap ⟨[]⟩ nm fe) ∨ AggOK T cs es n ty ∨ VolOK T es n ty
 
@@ -343,10 +346,10 @@ def stepRefs : InitStep → List String
 
 /-- A statement of the activation `a` (of a function of unit `P`) with
 the names `B` in scope, typed at the flags `F` (`Typed.stmt` at
-`F.fl`, `F.va` and `F.vo`), and at `F.va` with no form excluded at `va`
+`F.fl`, `F.va`, `F.vo` and `F.mem`), and at `F.va` with no form excluded at `va`
 (`Stmt.hasVlaStore`). -/
 def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo false false F.mem) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
@@ -420,6 +423,11 @@ def GoodKAt (F : Flags) (P : Program) (a : Act) : List String → Cont → Prop
 /-- `GoodKAt` without the floats slice, at `vol := false`. -/
 abbrev GoodK := GoodKAt {}
 
+/-- The temporaries' context (`ExprCont.tmps`). -/
+def _root_.VerifiedCC.C.ExprCont.isTmps : ExprCont → Bool
+  | .tmps .. => true
+  | _ => false
+
 /-- An expression context of the activation `a`, typed at the flags `F`. -/
 def GoodCAt (F : Flags) (L : Linked) (P : Program) (a : Act) (B : List String) : ExprCont → Prop
   | .discard => True
@@ -458,15 +466,29 @@ def GoodCAt (F : Flags) (L : Linked) (P : Program) (a : Act) (B : List String) :
   -- A variable length array's allocation is VLA PR 3's (`Stmt.hasVlaStore`):
   -- no such context arises.
   | .vlaAlloc .. => False
-  -- A call returned in memory (`CallStep.internalMem`) is outside the
-  -- slice (`Slice.checkExpr`): no temporaries arise.
-  | .tmps .. => False
+  -- The temporaries of calls returned in memory (`CallStep.internalMem`,
+  -- `CallStep.externalMem`), around a context that has none: their
+  -- blocks are in the continuation's base (`GoodKTAt`).
+  | .tmps _ c => GoodCAt F L P a B c ∧ c.isTmps = false
   | .initHold b ty pre path e post => (∀ sl ∈ pre ++ post, GoodSlotAt F P a B ty sl) ∧
       GoodStepAt F P a B ty (.store path e) ∧
       ∃ x lv, x ∈ B ∧ a.locals x = some b ∧ a.localVar x = some lv ∧ lv.type = ty
 
 /-- `GoodCAt` without the floats slice, at `vol := false`. -/
 abbrev GoodC := GoodCAt {}
+
+/-- The continuation `k` with the blocks `bs` added to its outermost
+frame (`Cont.addBase`), in order: the temporaries of a full expression
+(`CallStep.internalMem`, `CallStep.externalMem`). -/
+def _root_.VerifiedCC.C.Cont.addBases (k : Cont) (bs : List BlockId) : Cont := bs.foldl (fun k b => k.addBase b) k
+
+/-- The continuation of a full expression whose value goes to `c`: a good
+one (`GoodKAt`), with the temporaries of `c` (`ExprCont.tmps`) added to
+its outermost frame, none of them already a scope's. -/
+def GoodKTAt (F : Flags) (P : Program) (a : Act) (B : List String) (c : ExprCont) (k : Cont) : Prop :=
+  match c with
+  | .tmps bs _ => ∃ k₀, k = k₀.addBases bs ∧ (∀ b ∈ bs, b ∉ k₀.scopes) ∧ GoodKAt F P a B k₀
+  | _ => GoodKAt F P a B k
 
 /-! ### Activations, frames and scopes -/
 
@@ -495,18 +517,45 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   vaLive : ∀ b ∈ vaBlocks a, ∃ blk, m.blocks b = some blk
   vaLocal : ∀ x b, a.locals x = some b → b ∉ vaBlocks a
 
+/-- An expression context under its temporaries (`ExprCont.tmps`): a
+full expression whose value is discarded, once its temporaries end, is
+not asked to be no designator. -/
+def _root_.VerifiedCC.C.ExprCont.base : ExprCont → ExprCont
+  | .tmps _ c => c.base
+  | c => c
+
 /-- A suspended full expression, with one call hole, typed at the flags
 `F`. -/
 def SuspOKAt (F : Flags) (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
-  ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c = .discard ∨ NotLv e) ∧
-    GoodCAt F L P a B c ∧ GoodKAt F P a B k
+  ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c.base = .discard ∨ NotLv e) ∧
+    GoodCAt F L P a B c ∧ GoodKTAt F P a B c k
 
 /-- `SuspOKAt` without the floats slice, at `vol := false`. -/
 abbrev SuspOK := SuspOKAt {}
 
+/-- The temporaries of an expression context (`ExprCont.tmps`). -/
+def _root_.VerifiedCC.C.ExprCont.tmpsOf : ExprCont → List BlockId
+  | .tmps bs _ => bs
+  | _ => []
+
+/-- The result temporary of a pending call out (`Act.outDest`,
+`CallStep.externalMem`): none for a result returned in registers (or
+none at all), else a pointer to the whole of one of the temporaries of
+the full expression the call is in (`ExprCont.tmpsOf`), at a result type
+that has a size and an alignment. -/
+def PendOutAt (L : Linked) (rt : QualType) (a : Act) (c : ExprCont) : Prop :=
+  (a.outDest = none ∧ retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = false) ∨
+    ∃ b, a.outDest = some (.blk b 0 .whole) ∧ retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = true ∧
+      b ∈ c.tmpsOf ∧ (objSize L.target (L.comps a.unit) (L.enums a.unit) rt.ty).isSome ∧
+      (objAlign L.target (L.comps a.unit) (L.enums a.unit) rt.ty).isSome
+
+/-- A suspended frame: a pending call out's activation, which resumes
+with its result temporary's metadata cleared (`Act.outDest := none`,
+`Step.extRet`; the temporary stays live until `Step.tmpsEnd`), as
+`SuspOKAt` has it. -/
 def FrameOKAt (F : Flags) (L : Linked) (m : Mem) : Frame → Prop
   | .internal e c k a => SuspOKAt F L m e c k a
-  | .pending _ _ _ _ e c k a => SuspOKAt F L m e c k a
+  | .pending _ _ _ rt e c k a => SuspOKAt F L m e c k { a with outDest := none } ∧ PendOutAt L rt a c
   | .asm .. => False
 
 /-- `FrameOKAt` without the floats slice, at `vol := false`. -/
@@ -575,8 +624,8 @@ def SInvAt (F : Flags) (L : Linked) : State → Prop
   | .stmt s k a stk m => MemOKAt F L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt F P a B s ∧ (GoodKAt F P a B k ∨ (k = .stop ∧ s = .null))
   | .expr e c k a stk m => MemOKAt F L m k.scopes stk ∧ ActOK L a m ∧
-      ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt F P a B e c) ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
-        (GoodCAt F L P a B c ∨ RetMemAt L a e c) ∧ GoodKAt F P a B k
+      ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt F P a B e c) ∧ e.holes = 0 ∧ (c.base = .discard ∨ NotLv e) ∧
+        (GoodCAt F L P a B c ∨ RetMemAt L a e c) ∧ GoodKTAt F P a B c k
   | .ret v k a stk m => MemOKAt F L m k.scopes stk ∧
       ((noAbiTy L.target a.fn.type.ret.ty = false ∧ (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none) ∨
         (a.resDest.isSome ∧ RetMemOK L a v))
@@ -640,7 +689,7 @@ the slice. -/
 structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
   typed : ∀ P ∈ L.units, ((!F.va || P.functions.toList.all fun d => d.body.all fun b => bodyVaOk P b) &&
-    Typed.checkAt F.fl P F.va F.vo) = true
+    Typed.checkAt F.fl P F.va F.vo false false F.mem) = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
   declared ones (`Slice.checkFunction`; at `true`, as floating types
@@ -666,7 +715,7 @@ abbrev Units := UnitsAt {}
 
 /-- The typing of a unit of `UnitsAt`, at its flags. -/
 theorem UnitsAt.checkAt {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units) :
-    Typed.checkAt F.fl P F.va F.vo = true := by
+    Typed.checkAt F.fl P F.va F.vo false false F.mem = true := by
   have h := hU.typed P hP
   simp only [Bool.and_eq_true] at h
   exact h.2

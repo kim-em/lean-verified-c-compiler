@@ -678,8 +678,7 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         fun r ⟨k₁, k₂, k₃, k₄, k₅, k₆⟩ => ⟨k₁, by rw [k₂, h₅]; simp [Typed.blockVars], by rw [k₃, h₂]; simp [nlabels],
           by rw [h₆] at k₄; simpa [Typed.gotoNames] using k₄, by rw [k₅, h₃]; simp [Typed.caseRanges], k₆⟩
     · rename_i hv
-      rw [Progress.typed_stmt_expr_none hv] at h
-      exact Succ.mono (succ_exprStmt hc h) fun r h' => SOk.of_stOk h' rfl rfl rfl
+      exact Succ.mono (succ_exprStmt hc (typed_stmt_expr_noMem hv h)) fun r h' => SOk.of_stOk h' rfl rfl rfl
   | X, .init x steps, _, _, hc, _, h, _, hla, hgo => by
     simp only [Typed.stmt] at h
     split at h

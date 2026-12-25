@@ -26,6 +26,7 @@ namespace VerifiedCC.Proof.Progress
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
 variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool} {va : Bool}
+variable {mem : Bool}
 
 /-! ### Redexes -/
 
@@ -339,9 +340,9 @@ theorem view_vlaStore {E₀ : Ast.Expr} {body : Array Stmt} (hv : Stmt.voidStmtE
 
 /-- The statements of a good statement expression at statement position
 are good, in the same scope, and of the forms it may have. -/
-theorem GoodSAt.view {E₀ : Ast.Expr} {body : Array Stmt} (hg : GoodSAt ⟨fl, vo, va⟩ P a B (.expr E₀))
+theorem GoodSAt.view {E₀ : Ast.Expr} {body : Array Stmt} (hg : GoodSAt ⟨fl, vo, va, mem⟩ P a B (.expr E₀))
     (hv : Stmt.voidStmtExpr? (.expr E₀) = some body) :
-    (∀ s ∈ body.toList, GoodSAt ⟨fl, vo, va⟩ P a B s) ∧ seStmtListOk body.toList = true := by
+    (∀ s ∈ body.toList, GoodSAt ⟨fl, vo, va, mem⟩ P a B s) ∧ seStmtListOk body.toList = true := by
   obtain ⟨h₁, h₂, -, -, h₅, -⟩ := hg
   have hst := vlaFree_store h₁; replace h₁ := vlaFree_typed h₁
   rw [typed_stmt_expr_some hv, Bool.and_eq_true] at h₁
@@ -349,7 +350,7 @@ theorem GoodSAt.view {E₀ : Ast.Expr} {body : Array Stmt} (hg : GoodSAt ⟨fl, 
   obtain ⟨hok, ht⟩ := h₁
   obtain ⟨ss⟩ := body
   simp only [seStmtsOk] at hok
-  have hb : GoodSAt ⟨fl, vo, va⟩ P a B (.block #[] ⟨ss⟩) := by
+  have hb : GoodSAt ⟨fl, vo, va, mem⟩ P a B (.block #[] ⟨ss⟩) := by
     refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
     · refine vlaFree_mk (fun h => ?_) (by simpa [Typed.stmt] using ht)
       simpa [Stmt.hasVlaStore] using view_vlaStore hv (hst h)

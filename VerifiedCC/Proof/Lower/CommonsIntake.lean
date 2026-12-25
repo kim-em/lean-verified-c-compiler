@@ -94,6 +94,51 @@ theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo ao : Bool) (
     rename_i _ b _ _ _ _ _ _ _ _ h1 h2 ih
     cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
 
+theorem lvalue_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo ao : Bool) (bf : Bool := false) :
+    lvalue (ctxRw N X) e fl vl vo ao bf = lvalue X e fl vl vo ao bf := by
+  have hd := declLinkage_rewriteProg N X.P
+  induction e, fl, vl, vo, ao, bf using lvalue.induct
+    (motive_1 := fun e fl vl vo ao bf => expr (ctxRw N X) e fl vl vo ao bf = expr X e fl vl vo ao bf)
+    (motive_2 := fun ty n vl vo ao bf => nodeF (ctxRw N X) ty n vl vo ao bf = nodeF X ty n vl vo ao bf)
+    (motive_4 := fun ty n fl vl vo ao bf => node' (ctxRw N X) ty n fl vl vo ao bf = node' X ty n fl vl vo ao bf)
+    (motive_5 := fun es qs fl vl vo ao bf => argList (ctxRw N X) es qs fl vl vo ao bf = argList X es qs fl vl vo ao bf)
+    (motive_6 := fun l r ty fl vl vo ao bf => aggAssignOk (ctxRw N X) l r ty fl vl vo ao bf = aggAssignOk X l r ty fl vl vo ao bf)
+    (motive_7 := fun e fl vl vo ao => bfLvalue (ctxRw N X) e fl vl vo ao = bfLvalue X e fl vl vo ao)
+  all_goals (intros; simp only [expr, nodeF, node', lvalue, bfLvalue, bfMemberOk, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
+    calleeCompat_ctxRw, enums_ctxRw, boundObjOk_ctxRw, boundObjOk_rewriteProg, atomTyOf, Bool.false_eq_true, ↓reduceIte, ctxRw,
+    rewriteProg_composites, rewriteProg_enums, rewriteProg_strings, rewriteProg_functions, *]; try rfl)
+  next =>
+    rename_i _ b _ _ _ _ _ _ _ _ h1 h2 ih
+    cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
+
+theorem argList_ctxRw (N : List String) (X : Ctx) (es : List Expr) (qs : List QualType) (fl vl vo ao : Bool) (bf : Bool := false) :
+    argList (ctxRw N X) es qs fl vl vo ao bf = argList X es qs fl vl vo ao bf := by
+  have hd := declLinkage_rewriteProg N X.P
+  induction es, qs, fl, vl, vo, ao, bf using argList.induct
+    (motive_1 := fun e fl vl vo ao bf => expr (ctxRw N X) e fl vl vo ao bf = expr X e fl vl vo ao bf)
+    (motive_2 := fun ty n vl vo ao bf => nodeF (ctxRw N X) ty n vl vo ao bf = nodeF X ty n vl vo ao bf)
+    (motive_3 := fun e fl vl vo ao bf => lvalue (ctxRw N X) e fl vl vo ao bf = lvalue X e fl vl vo ao bf)
+    (motive_4 := fun ty n fl vl vo ao bf => node' (ctxRw N X) ty n fl vl vo ao bf = node' X ty n fl vl vo ao bf)
+    (motive_6 := fun l r ty fl vl vo ao bf => aggAssignOk (ctxRw N X) l r ty fl vl vo ao bf = aggAssignOk X l r ty fl vl vo ao bf)
+    (motive_7 := fun e fl vl vo ao => bfLvalue (ctxRw N X) e fl vl vo ao = bfLvalue X e fl vl vo ao)
+  all_goals (intros; simp only [expr, nodeF, node', lvalue, bfLvalue, bfMemberOk, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
+    calleeCompat_ctxRw, enums_ctxRw, boundObjOk_ctxRw, boundObjOk_rewriteProg, atomTyOf, Bool.false_eq_true, ↓reduceIte, ctxRw,
+    rewriteProg_composites, rewriteProg_enums, rewriteProg_strings, rewriteProg_functions, *]; try rfl)
+  next =>
+    rename_i _ b _ _ _ _ _ _ _ _ h1 h2 ih
+    cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
+
+theorem memStmt_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vo ao bf : Bool) :
+    memStmt (ctxRw N X) e fl vo ao bf = memStmt X e fl vo ao bf := by
+  have hd := declLinkage_rewriteProg N X.P
+  unfold memStmt memCallOk
+  split
+  · simp only [expr_ctxRw, argList_ctxRw, callee, calleeCompat_ctxRw, enums_ctxRw, T_ctxRw, ctxRw, rewriteProg_composites,
+      rewriteProg_enums, rewriteProg_functions, *]
+  · split <;> simp only [expr_ctxRw, lvalue_ctxRw, argList_ctxRw, callee, calleeCompat_ctxRw, enums_ctxRw, T_ctxRw, ctxRw,
+      rewriteProg_composites, rewriteProg_enums, rewriteProg_functions, *]
+  · rfl
+
 theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo ao : Bool) (bf : Bool := false) :
     initStep (ctxRw N X) ty st fl vl vo ao bf = initStep X ty st fl vl vo ao bf := by
   cases st <;> cases fl <;> cases vl <;>
@@ -116,15 +161,15 @@ theorem vmStatic_rewriteCommon (N : List String) (ty : QualType) (v : GlobalVar)
   · rw [rewriteCommon_of_not hr]
   · rw [rewriteCommon_of hr, isCommonDef_linkage (Bool.and_eq_true_iff.mp hr).1]; rfl
 
-theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl vl vo ao : Bool) (bf : Bool := false) :
-    stmt (ctxRw N X) ret s fl vl vo ao bf = stmt X ret s fl vl vo ao bf := by
-  induction s, fl, vl, vo, ao, bf using stmt.induct (X := X)
-    (motive2 := fun ss fl vl vo ao bf => stmts (ctxRw N X) ret ss fl vl vo ao bf = stmts X ret ss fl vl vo ao bf)
-    (motive3 := fun ss fl vl vo ao bf => stmtList (ctxRw N X) ret ss fl vl vo ao bf = stmtList X ret ss fl vl vo ao bf)
-  case case1 _ _ _ _ _ h ih =>
+theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl vl vo ao bf mo : Bool) :
+    stmt (ctxRw N X) ret s fl vl vo ao bf mo = stmt X ret s fl vl vo ao bf mo := by
+  induction s, fl, vl, vo, ao, bf, mo using stmt.induct (X := X)
+    (motive2 := fun ss fl vl vo ao bf mo => stmts (ctxRw N X) ret ss fl vl vo ao bf mo = stmts X ret ss fl vl vo ao bf mo)
+    (motive3 := fun ss fl vl vo ao bf mo => stmtList (ctxRw N X) ret ss fl vl vo ao bf mo = stmtList X ret ss fl vl vo ao bf mo)
+  case case1 _ _ _ _ _ _ h ih =>
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all
-  case case2 _ _ _ _ h =>
-    rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all [expr_ctxRw]
+  case case2 _ _ _ _ _ h =>
+    rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all [expr_ctxRw, memStmt_ctxRw]
   all_goals (intros; first
     | (simp only [stmt, stmts, stmtList, expr_ctxRw, initStep_ctxRw, enums_ctxRw, isVlaObj_ctxRw, varTy_ctxRw, retMem_ctxRw,
         boundObjOk_ctxRw, vars_ctxRw,
@@ -1100,18 +1145,18 @@ theorem names_check_rewriteProg (N : List String) (P : Program) (h : Frontend.Na
   exact fun x hx => h1 x (names_rewriteProg N P hx)
 
 theorem func_rewriteProg (N : List String) (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody)
-    (fl vla vol ao : Bool) :
-    Frontend.Typed.func T (rewriteProg N P) f b fl vla vol ao = Frontend.Typed.func T P f b fl vla vol ao := by
-  have hs : ∀ (vars : List LocalVar) ret s fl vl vo ao,
-      Frontend.Typed.stmt { T, P := rewriteProg N P, vars } ret s fl vl vo ao = Frontend.Typed.stmt { T, P, vars } ret s fl vl vo ao :=
+    (fl vla vol ao bf mo : Bool) :
+    Frontend.Typed.func T (rewriteProg N P) f b fl vla vol ao bf mo = Frontend.Typed.func T P f b fl vla vol ao bf mo := by
+  have hs : ∀ (vars : List LocalVar) ret s fl vl vo ao bf mo,
+      Frontend.Typed.stmt { T, P := rewriteProg N P, vars } ret s fl vl vo ao bf mo = Frontend.Typed.stmt { T, P, vars } ret s fl vl vo ao bf mo :=
     fun vars => stmt_ctxRw N { T, P, vars }
   have hm : ∀ fl vo, Frontend.Typed.defRetMemOk T (rewriteProg N P) f b fl vo = Frontend.Typed.defRetMemOk T P f b fl vo :=
     fun _ _ => rfl
   cases fl <;> cases vla <;> simp only [Frontend.Typed.func, hs, hm, rewriteProg_composites, rewriteProg_enums] <;> rfl
 
-theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) {vla vol : Bool}
-    (h : Frontend.Typed.checkAt fl P vla vol = true) :
-    Frontend.Typed.checkAt fl (rewriteProg N P) vla vol = true := by
+theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) {vla vol mo : Bool}
+    (h : Frontend.Typed.checkAt fl P vla vol false false mo = true) :
+    Frontend.Typed.checkAt fl (rewriteProg N P) vla vol false false mo = true := by
   unfold Frontend.Typed.checkAt at h ⊢
   unfold Frontend.Typed.usedDeclsOk at h ⊢
   simp only [Bool.and_eq_true, rewriteProg_functions, usedSyms_rewriteProg, func_rewriteProg, rewriteProg_composites, rewriteProg_enums]

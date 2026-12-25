@@ -10,17 +10,18 @@ import VerifiedCCSpec.C.Args
 import VerifiedCC.Proof.CStep.Mem
 
 /-!
-# Existing blocks keep their alignment and kind
+# Existing blocks keep their alignment, kind, size and declared type
 
 **`ShapeKeep m m'`**: every block of `m` below `m.next` is a block of
-`m'`, with the same alignment (`Block.align`) and kind (`Block.kind`),
-and `m'.next` is not below `m.next`. The runtime memory transitions of
-`Step` change no alignment or kind of a block below the source's `next`: they write
+`m'`, with the same alignment (`Block.align`), kind (`Block.kind`), size
+(`Block.size`) and declared type (`Block.ty`), and `m'.next` is not
+below `m.next`. The runtime memory transitions of
+`Step` change no alignment, kind, size or declared type of a block below the source's `next`: they write
 contents, flags and addresses, free, or allocate at `next` (`shk_*`, for
 the memory functions and relations the steps use; `shk_update` takes the
 equalities a direct `Mem.update` must keep, which the uses supply). Not
 every memory function is one: the contract projection `Mem.envView`
-may change a `const` object's kind, and has no lemma here.
+may change a `const` object's kind and type, and has no lemma here.
 `shapeKeep_step` (ShapeKeepStep.lean) splits over every constructor of
 `Step`, so it is the exhaustive statement.
 
@@ -29,7 +30,10 @@ This is the fact the bound store of a VLA declarator
 still an object (`Block.isObject`) at the alignment of its allocation
 (`AllocLocals`), which the locals' shape records for the locals of an
 activation (`ActShape`, lifted to states by `StateShape`,
-LocalShape.lean).
+LocalShape.lean); and the store of a result returned in memory into the
+caller's result object (`Step.retInternalMem`, `Mem.StoreAgg`) needs of
+that object: it is still writable storage with no declared type, of the
+result's size and alignment (`RInv`, Progress/ResInv.lean).
 
 `shk_sat` adds, for every hypothesis one of a fixed list of `shk_*`
 relation lemmas applies to, the `ShapeKeep` fact it gives, skipping a
@@ -42,45 +46,51 @@ namespace VerifiedCC.Proof.CStep
 
 open VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem
 
-/-- Every block of `m` below `m.next` is one of `m'` with its alignment
-and kind, and `m'.next` is not below `m.next`. -/
+/-- The fields of a block `ShapeKeep` keeps: its alignment, kind, size
+and declared type. -/
+def SameShape (blk blk' : Block) : Prop :=
+  blk'.align = blk.align ∧ blk'.kind = blk.kind ∧ blk'.size = blk.size ∧ blk'.ty = blk.ty
+
+/-- Every block of `m` below `m.next` is one of `m'` with its alignment,
+kind, size and declared type, and `m'.next` is not below `m.next`. -/
 def ShapeKeep (m m' : Mem) : Prop :=
   m.next ≤ m'.next ∧ ∀ b blk, b < m.next → m.blocks b = some blk →
-    ∃ blk', m'.blocks b = some blk' ∧ blk'.align = blk.align ∧ blk'.kind = blk.kind
+    ∃ blk', m'.blocks b = some blk' ∧ SameShape blk blk'
 
-theorem ShapeKeep.refl (m : Mem) : ShapeKeep m m := ⟨Nat.le_refl _, fun _ blk _ h => ⟨blk, h, rfl, rfl⟩⟩
+theorem ShapeKeep.refl (m : Mem) : ShapeKeep m m := ⟨Nat.le_refl _, fun _ blk _ h => ⟨blk, h, rfl, rfl, rfl, rfl⟩⟩
 
 theorem ShapeKeep.trans {m₁ m₂ m₃ : Mem} (h₁ : ShapeKeep m₁ m₂) (h₂ : ShapeKeep m₂ m₃) : ShapeKeep m₁ m₃ := by
   refine ⟨Nat.le_trans h₁.1 h₂.1, fun b blk hb hblk => ?_⟩
-  obtain ⟨blk₂, hb₂, ha₂, hk₂⟩ := h₁.2 b blk hb hblk
-  obtain ⟨blk₃, hb₃, ha₃, hk₃⟩ := h₂.2 b blk₂ (Nat.lt_of_lt_of_le hb h₁.1) hb₂
-  exact ⟨blk₃, hb₃, ha₃.trans ha₂, hk₃.trans hk₂⟩
+  obtain ⟨blk₂, hb₂, ha₂, hk₂, hs₂, ht₂⟩ := h₁.2 b blk hb hblk
+  obtain ⟨blk₃, hb₃, ha₃, hk₃, hs₃, ht₃⟩ := h₂.2 b blk₂ (Nat.lt_of_lt_of_le hb h₁.1) hb₂
+  exact ⟨blk₃, hb₃, ha₃.trans ha₂, hk₃.trans hk₂, hs₃.trans hs₂, ht₃.trans ht₂⟩
 
 theorem ShapeKeep.of_eq {m m' : Mem} (h : m' = m) : ShapeKeep m m' := h ▸ ShapeKeep.refl m
 
 theorem shk_of_blocks {m m' : Mem} (hb : m'.blocks = m.blocks) (hn : m'.next = m.next) : ShapeKeep m m' :=
-  ⟨hn ▸ Nat.le_refl _, fun b blk _ h => ⟨blk, by rw [hb]; exact h, rfl, rfl⟩⟩
+  ⟨hn ▸ Nat.le_refl _, fun b blk _ h => ⟨blk, by rw [hb]; exact h, rfl, rfl, rfl, rfl⟩⟩
 
 /-! ### The memory functions -/
 
 theorem shk_update {m : Mem} {b : BlockId} {blk' : Block}
-    (h : ∀ blk, m.blocks b = some blk → blk'.align = blk.align ∧ blk'.kind = blk.kind) :
+    (h : ∀ blk, m.blocks b = some blk → SameShape blk blk') :
     ShapeKeep m (m.update b blk') := by
   refine ⟨Nat.le_refl _, fun b₀ blk _ hb => ?_⟩
   by_cases e : b₀ = b
-  · subst e; exact ⟨blk', update_self .., (h blk hb).1, (h blk hb).2⟩
-  · exact ⟨blk, by rw [update_ne _ _ e]; exact hb, rfl, rfl⟩
+  · subst e; exact ⟨blk', update_self .., h blk hb⟩
+  · exact ⟨blk, by rw [update_ne _ _ e]; exact hb, rfl, rfl, rfl, rfl⟩
 
 /-- An update of a block from itself (`update_of`'s premise) that keeps
-its alignment and kind. -/
+its alignment, kind, size and declared type. -/
 theorem shk_update_of {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk)
-    (ha : blk'.align = blk.align) (hk : blk'.kind = blk.kind) : ShapeKeep m (m.update b blk') :=
-  shk_update fun x hx => by rw [hb] at hx; cases hx; exact ⟨ha, hk⟩
+    (ha : blk'.align = blk.align) (hk : blk'.kind = blk.kind) (hs : blk'.size = blk.size) (ht : blk'.ty = blk.ty) :
+    ShapeKeep m (m.update b blk') :=
+  shk_update fun x hx => by rw [hb] at hx; cases hx; exact ⟨ha, hk, hs, ht⟩
 
 /-- A block put at `next` (`alloc`, `allocArg`, `allocTls`). -/
 theorem shk_atNext {m m' : Mem} {blk : Block} (hb : m'.blocks = (m.update m.next blk).blocks)
     (hn : m.next ≤ m'.next) : ShapeKeep m m' := by
-  refine ⟨hn, fun b x hlt hx => ⟨x, ?_, rfl, rfl⟩⟩
+  refine ⟨hn, fun b x hlt hx => ⟨x, ?_, rfl, rfl, rfl, rfl⟩⟩
   rw [hb, update_ne _ _ (Nat.ne_of_lt hlt)]; exact hx
 
 theorem shk_alloc (m : Mem) (n al ty k o rl) : ShapeKeep m (m.alloc n al ty k o rl).1 :=
@@ -112,7 +122,7 @@ theorem shk_threadStart (L : Linked) (m : Mem) : ShapeKeep m (m.threadStart L).1
   exact ⟨h.1, h.2⟩
 
 theorem shk_free (m : Mem) (b : BlockId) (blk : Block)
-    (h : ∀ x, m.blocks b = some x → blk.align = x.align ∧ blk.kind = x.kind) : ShapeKeep m (m.free b blk) :=
+    (h : ∀ x, m.blocks b = some x → SameShape x blk) : ShapeKeep m (m.free b blk) :=
   (shk_update (blk' := { blk with alive := false, died := some m.clock }) h).trans
     (shk_of_blocks rfl rfl)
 
@@ -121,7 +131,7 @@ theorem shk_freeAll : ∀ (m : Mem) (bs : List BlockId), ShapeKeep m (m.freeAll 
   | m, b :: bs => by
     unfold Mem.freeAll; split
     · next blk hb =>
-      exact (shk_free m b blk fun x hx => by rw [hb] at hx; cases hx; exact ⟨rfl, rfl⟩).trans (shk_freeAll _ bs)
+      exact (shk_free m b blk fun x hx => by rw [hb] at hx; cases hx; exact ⟨rfl, rfl, rfl, rfl⟩).trans (shk_freeAll _ bs)
     · exact shk_freeAll m bs
 
 theorem shk_commit (m : Mem) (p s) : ShapeKeep m (m.commit p s) :=
@@ -140,7 +150,7 @@ theorem shk_recordExt (m : Mem) (sym h c) : ShapeKeep m (m.recordExt sym h c) :=
 theorem shk_setLive (m : Mem) (b off x) : ShapeKeep m (m.setLive b off x) := shk_of_blocks rfl rfl
 theorem shk_setAt (m : Mem) (b off bs) : ShapeKeep m (m.setAt b off bs) := by
   unfold Mem.setAt; split
-  · next blk hb => exact shk_update_of hb rfl rfl
+  · next blk hb => exact shk_update_of hb rfl rfl rfl rfl
   · exact ShapeKeep.refl m
 theorem shk_vaInstall : ∀ (m : Mem) (R O : BlockId) (xs : List VaSlot), ShapeKeep m (m.vaInstall R O xs)
   | _, _, _, [] => ShapeKeep.refl _
@@ -149,10 +159,10 @@ theorem shk_vaInstall : ∀ (m : Mem) (R O : BlockId) (xs : List VaSlot), ShapeK
     split <;> (refine ShapeKeep.trans ?_ (shk_vaInstall _ R O r); exact (shk_setAt _ _ _ _).trans (shk_of_blocks rfl rfl))
 theorem shk_asmKill (rs) (m : Mem) : ShapeKeep m (asmKill rs m) := by
   refine ⟨Nat.le_refl _, fun b blk _ hb => ?_⟩
-  simp [asmKill, hb]
+  simp [asmKill, hb, SameShape]
 theorem shk_withAddrs (m : Mem) (f) : ShapeKeep m (m.withAddrs f) := by
   refine ⟨Nat.le_refl _, fun b blk _ hb => ?_⟩
-  simp [Mem.withAddrs, hb]
+  simp [Mem.withAddrs, hb, SameShape]
 
 open Lean Elab Tactic Meta in
 /-- For every hypothesis of the goal that one of a fixed list of `shk_*`
@@ -211,15 +221,16 @@ elab "shk_sat" : tactic => withMainContext do
       pure [g]
 
 /-- An update of a block `b` of `Y`, from a memory `S` it keeps the
-shape of: the new block has the alignment and kind of `S`'s. -/
+shape of: the new block has the alignment, kind, size and declared type
+of `S`'s (`SameShape`). -/
 theorem shk_update_after {S Y : Mem} {b : BlockId} {blk' : Block} (h : ShapeKeep S Y)
-    (hs : ∀ x, b < S.next → S.blocks b = some x → blk'.align = x.align ∧ blk'.kind = x.kind) :
+    (hs : ∀ x, b < S.next → S.blocks b = some x → SameShape x blk') :
     ShapeKeep S (Y.update b blk') := by
   refine ⟨h.1, fun b₀ x hlt hx => ?_⟩
   by_cases e : b₀ = b
-  · subst e; exact ⟨blk', update_self .., (hs x hlt hx).1, (hs x hlt hx).2⟩
-  · obtain ⟨y, hy, ha, hk⟩ := h.2 b₀ x hlt hx
-    exact ⟨y, by rw [update_ne _ _ e]; exact hy, ha, hk⟩
+  · subst e; exact ⟨blk', update_self .., hs x hlt hx⟩
+  · obtain ⟨y, hy, hsh⟩ := h.2 b₀ x hlt hx
+    exact ⟨y, by rw [update_ne _ _ e]; exact hy, hsh⟩
 
 /-- An update of a block at or above `S.next` (one allocated since `S`):
 `S`'s blocks keep their shape. -/
@@ -235,7 +246,7 @@ theorem shk_alloc_snd {m m' : Mem} {n al ty kind owner rl b} (h : m.alloc n al t
   rw [h] at this; exact this
 
 theorem shk_free_after {S Y : Mem} {b : BlockId} {blk : Block} (h : ShapeKeep S Y)
-    (hs : ∀ x, b < S.next → S.blocks b = some x → blk.align = x.align ∧ blk.kind = x.kind) :
+    (hs : ∀ x, b < S.next → S.blocks b = some x → SameShape x blk) :
     ShapeKeep S (Y.free b blk) :=
   (shk_update_after (blk' := { blk with alive := false, died := some Y.clock }) h hs).trans (shk_of_blocks rfl rfl)
 
@@ -254,10 +265,10 @@ macro "shk_side" : tactic =>
       (try have := asmAccess_blocks ‹AsmAccess _ _ _ _ _ _ _ _›)
       first
         | exact absurd hlt (Nat.lt_irrefl _)
-        | (simp_all only [Option.some.injEq, Mem.setBytes, and_self]; done)
-        | (simp_all only [Option.some.injEq, Mem.setBytes, and_self]; (constructor <;> with_unfolding_all rfl); done)
-        | (obtain ⟨_, h1, h2, h3⟩ := (‹ShapeKeep _ _›).2 _ _ hlt hx
-           simp_all only [Option.some.injEq, Mem.setBytes, and_self]; done))
+        | (simp_all only [SameShape, Option.some.injEq, Mem.setBytes, and_self]; done)
+        | (simp_all only [SameShape, Option.some.injEq, Mem.setBytes, and_self]; (refine ⟨?_, ?_, ?_, ?_⟩ <;> with_unfolding_all rfl); done)
+        | (obtain ⟨_, h1, h2, h3, h4, h5⟩ := (‹ShapeKeep _ _›).2 _ _ hlt hx
+           simp_all only [SameShape, Option.some.injEq, Mem.setBytes, and_self]; done))
 
 open Lean Elab Tactic Meta in
 /-- Reduce a goal `ShapeKeep S T` to `ShapeKeep S A` by a fact
@@ -488,10 +499,10 @@ theorem shk_red {X r r'} {m m' : Mem} (h : Red X r m r' m') : ShapeKeep m m' := 
   | vmPtrCompound _ _ _ hl _ hs => exact (shk_loadV hl).trans ((shk_commitAdd _ _ _).trans (shk_store hs))
   | vmPtrIncDec _ _ hl _ hs => exact (shk_loadV hl).trans ((shk_commitAdd _ _ _).trans (shk_store hs))
   | vlaBoundL _ _ _ _ _ _ hi => exact shk_initialise hi
-  | litStartAgg _ _ _ _ _ _ hblk => exact shk_update_of hblk rfl rfl
-  | litZero _ _ _ _ _ _ _ hblk => exact shk_update_of hblk rfl rfl
-  | litZeroAgg _ _ _ _ _ _ _ hblk => exact shk_update_of hblk rfl rfl
-  | litString _ _ _ _ _ _ _ _ _ hblk => exact shk_update_of hblk rfl rfl
+  | litStartAgg _ _ _ _ _ _ hblk => exact shk_update_of hblk rfl rfl rfl rfl
+  | litZero _ _ _ _ _ _ _ hblk => exact shk_update_of hblk rfl rfl rfl rfl
+  | litZeroAgg _ _ _ _ _ _ _ hblk => exact shk_update_of hblk rfl rfl rfl rfl
+  | litString _ _ _ _ _ _ _ _ _ hblk => exact shk_update_of hblk rfl rfl rfl rfl
   | litStore _ _ _ _ _ _ _ hst => exact shk_initialise hst
   | litStoreBF _ _ _ _ _ _ hw => exact shk_bfWrite hw
   | litBFIndet _ _ _ _ _ _ _ hw => exact shk_bfWrite hw
@@ -528,12 +539,12 @@ theorem shk_red {X r r'} {m m' : Mem} (h : Red X r m r' m') : ShapeKeep m m' := 
   | loadAgg _ _ _ _ _ hl => exact shk_loadAgg hl
   | assignAgg _ _ _ _ _ _ _ hs _ _ => exact shk_storeAgg hs
   | memberVal _ _ _ _ hd => exact shk_decode hd
-  | defer _ _ _ _ _ hb hb₂ _ ih => exact ih.trans (shk_update_of hb₂ rfl rfl)
-  | pendFire hb => exact shk_update_of hb rfl rfl
+  | defer _ _ _ _ _ hb hb₂ _ ih => exact ih.trans (shk_update_of hb₂ rfl rfl rfl rfl)
+  | pendFire hb => exact shk_update_of hb rfl rfl rfl rfl
   | @compoundHeld _ _ _ _ _ _ bs _ _ _ _ _ off blk _ _ _ _ _ _ hb _ ih =>
-    exact (shk_update_of (blk' := Mem.setBytes blk off bs) hb rfl rfl).trans ih
+    exact (shk_update_of (blk' := Mem.setBytes blk off bs) hb rfl rfl rfl rfl).trans ih
   | @vmCompoundHeld _ _ _ _ _ _ _ _ _ bs _ _ _ _ _ _ off blk _ _ _ _ _ hb _ ih =>
-    exact (shk_update_of (blk' := Mem.setBytes blk off bs) hb rfl rfl).trans ih
+    exact (shk_update_of (blk' := Mem.setBytes blk off bs) hb rfl rfl rfl rfl).trans ih
   | memcpyZero _ _ hZd hZs => exact (shk_zeroPick hZd).trans (shk_zeroPick hZs)
   | _ => exact ShapeKeep.refl _
 theorem shk_revealPick {es : Array LeanCFrontend.Ast.EnumInfo} {T r} {m m' : Mem} (h : RevealPick T es r m m') :

@@ -259,13 +259,13 @@ theorem lowS_allOK {fn X s n S₀ n' B} (h : LowSAt fl X s n S₀ n') (hc : CtxO
   | .expr _ hl => by rw [(lowR_plain hl).seqFlat]; exact (lowR_plain hl).allOK
   | .callMem _ hl => by
     cases hl with
-    | mk _ hc ha _ _ _ _ =>
+    | mk _ _ hc ha _ _ _ _ =>
       simpa only [List.append_assoc, List.cons_append, List.nil_append] using
         allOK_plain_tail (fn := fn) (B := B) ((calleeR_plain hc).append (lowArgs_plain ha)) [_, .endFull]
           (by simp [flatS, StOK])
   | .assignMem _ _ _ _ hll hl => by
     cases hl with
-    | mk _ hc ha _ _ _ _ =>
+    | mk _ _ hc ha _ _ _ _ =>
       simpa only [List.append_assoc, List.cons_append, List.nil_append] using
         allOK_plain_tail (fn := fn) (B := B) (((lowL_plain hll).append (calleeR_plain hc)).append (lowArgs_plain ha))
           [_, .instr _, .endFull] (by simp [flatS, StOK])

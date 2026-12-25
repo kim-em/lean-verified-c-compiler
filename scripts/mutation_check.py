@@ -5558,20 +5558,20 @@ MUTATIONS += [
     dict(id="m4-func-jumps",
          what="Typed.func: a function body's break and continue need not be inside a loop",
          file=TYPED,
-         hunks=[('    stmt X f.type.ret b.body false false vo atom bf &&\n    stmtScoped (b.params.toList.map (·.var.name)) b.body &&\n    jumps false false b.body',
-                 '    stmt X f.type.ret b.body false false vo atom bf &&\n    stmtScoped (b.params.toList.map (·.var.name)) b.body')],
+         hunks=[('    stmt X f.type.ret b.body false false vo atom bf mem &&\n    stmtScoped (b.params.toList.map (·.var.name)) b.body &&\n    jumps false false b.body',
+                 '    stmt X f.type.ret b.body false false vo atom bf mem &&\n    stmtScoped (b.params.toList.map (·.var.name)) b.body')],
          test=(LOWER_TESTS, "typed_func_jumps")),
     dict(id="m4-dowhile-scalar",
          what="Typed.stmt: the condition of a do statement need not be scalar",
          file=TYPED,
-         hunks=[('  | .doWhile b c, false, vl, vo, atom, bf => expr X c false vl vo atom bf && isScalar X.P.enums c vo && stmt X ret b false vl vo atom bf',
-                 '  | .doWhile b c, false, vl, vo, atom, bf => expr X c false vl vo atom bf && stmt X ret b false vl vo atom bf')],
+         hunks=[('  | .doWhile b c, false, vl, vo, atom, bf, mem => expr X c false vl vo atom bf && isScalar X.P.enums c vo && stmt X ret b false vl vo atom bf mem',
+                 '  | .doWhile b c, false, vl, vo, atom, bf, mem => expr X c false vl vo atom bf && stmt X ret b false vl vo atom bf mem')],
          test=(LOWER_TESTS, "typed_loop_conds")),
     dict(id="m4-dowhile-body",
          what="Typed.stmt: the body of a do statement is not typed",
          file=TYPED,
-         hunks=[('  | .doWhile b c, false, vl, vo, atom, bf => expr X c false vl vo atom bf && isScalar X.P.enums c vo && stmt X ret b false vl vo atom bf',
-                 '  | .doWhile b c, false, vl, vo, atom, bf => expr X c false vl vo atom bf && isScalar X.P.enums c vo')],
+         hunks=[('  | .doWhile b c, false, vl, vo, atom, bf, mem => expr X c false vl vo atom bf && isScalar X.P.enums c vo && stmt X ret b false vl vo atom bf mem',
+                 '  | .doWhile b c, false, vl, vo, atom, bf, _ => expr X c false vl vo atom bf && isScalar X.P.enums c vo')],
          test=(LOWER_TESTS, "typed_loop_parts")),
     dict(id="m4-for-scalar",
          what="Typed.stmt: the condition of a for statement need not be scalar",
@@ -5588,14 +5588,14 @@ MUTATIONS += [
     dict(id="m4-dowhile-scalar-flt",
          what="Typed.stmt with floats: the condition of a do statement need not be scalar or floating",
          file=TYPED,
-         hunks=[('  | .doWhile b c, true, vl, vo, atom, bf => expr X c true vl vo atom bf && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo atom bf',
-                 '  | .doWhile b c, true, vl, vo, atom, bf => expr X c true vl vo atom bf && stmt X ret b true vl vo atom bf')],
+         hunks=[('  | .doWhile b c, true, vl, vo, atom, bf, mem => expr X c true vl vo atom bf && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo atom bf mem',
+                 '  | .doWhile b c, true, vl, vo, atom, bf, mem => expr X c true vl vo atom bf && stmt X ret b true vl vo atom bf mem')],
          test=(LOWER_TESTS, "typed_loop_conds_flt")),
     dict(id="m4-dowhile-body-flt",
          what="Typed.stmt with floats: the body of a do statement is not typed",
          file=TYPED,
-         hunks=[('  | .doWhile b c, true, vl, vo, atom, bf => expr X c true vl vo atom bf && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo atom bf',
-                 '  | .doWhile b c, true, vl, vo, atom, bf => expr X c true vl vo atom bf && (isScalar X.P.enums c vo || isFlt c)')],
+         hunks=[('  | .doWhile b c, true, vl, vo, atom, bf, mem => expr X c true vl vo atom bf && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo atom bf mem',
+                 '  | .doWhile b c, true, vl, vo, atom, bf, _ => expr X c true vl vo atom bf && (isScalar X.P.enums c vo || isFlt c)')],
          test=(LOWER_TESTS, "typed_loop_parts_flt")),
     dict(id="m4-for-scalar-flt",
          what="Typed.stmt with floats: the condition of a for statement need not be scalar or floating",
@@ -5612,7 +5612,7 @@ MUTATIONS += [
     dict(id="m4-for-body-flt",
          what="Typed.stmt with floats: the body of a for statement is not typed",
          file=TYPED,
-         hunks=[('      | none => true) && stmt X ret b true vl vo atom bf\n',
+         hunks=[('      | none => true) && stmt X ret b true vl vo atom bf mem\n',
                  '      | none => true)\n')],
          test=(LOWER_TESTS, "typed_loop_parts_flt")),
     dict(id="m4-for-scoped",
@@ -6170,8 +6170,8 @@ MUTATIONS += [
     dict(id="m4-typed1-switch-int",
          what="Typed.stmt: the controlling expression of a switch need not have an integer type",
          file=TYPED,
-         hunks=[('  | .switch e b, fl, vl, vo, atom, bf => expr X e fl vl vo atom bf && isIntTy X.P.enums e vo && stmt X ret b fl vl vo atom bf &&',
-                 '  | .switch e b, fl, vl, vo, atom, bf => expr X e fl vl vo atom bf && stmt X ret b fl vl vo atom bf &&')],
+         hunks=[('  | .switch e b, fl, vl, vo, atom, bf, mem => expr X e fl vl vo atom bf && isIntTy X.P.enums e vo && stmt X ret b fl vl vo atom bf mem &&',
+                 '  | .switch e b, fl, vl, vo, atom, bf, mem => expr X e fl vl vo atom bf && stmt X ret b fl vl vo atom bf mem &&')],
          test=(LOWER_TESTS, "typed_switch")),
     dict(id="m4-typed1-case-fits",
          what="Typed.stmt: a case value need not be a value of the controlling expression's type",
@@ -6182,8 +6182,8 @@ MUTATIONS += [
     dict(id="m4-typed1-switch-body",
          what="Typed.stmt: the statement of a default label is not typed",
          file=TYPED,
-         hunks=[('  | .case _ _ s, fl, vl, vo, atom, bf | .default s, fl, vl, vo, atom, bf | .label _ s, fl, vl, vo, atom, bf => stmt X ret s fl vl vo atom bf\n  | .goto _, _, _, _, _, _ => true',
-                 '  | .case _ _ s, fl, vl, vo, atom, bf | .label _ s, fl, vl, vo, atom, bf => stmt X ret s fl vl vo atom bf\n  | .default _, _, _, _, _, _ => true\n  | .goto _, _, _, _, _, _ => true')],
+         hunks=[('  | .case _ _ s, fl, vl, vo, atom, bf, mem | .default s, fl, vl, vo, atom, bf, mem | .label _ s, fl, vl, vo, atom, bf, mem => stmt X ret s fl vl vo atom bf mem\n  | .goto _, _, _, _, _, _, _ => true',
+                 '  | .case _ _ s, fl, vl, vo, atom, bf, mem | .label _ s, fl, vl, vo, atom, bf, mem => stmt X ret s fl vl vo atom bf mem\n  | .default _, _, _, _, _, _, _ => true\n  | .goto _, _, _, _, _, _, _ => true')],
          test=(LOWER_TESTS, "typed_switch")),
     dict(id="m4-typed1-jumps-switch-cont",
          what="Typed.jumps: a continue inside a switch needs no loop",
@@ -6318,8 +6318,8 @@ MUTATIONS += [
     dict(id="m4-typed1-label-body",
          what="Typed.stmt: the statement of a label is not typed",
          file=TYPED,
-         hunks=[('  | .case _ _ s, fl, vl, vo, atom, bf | .default s, fl, vl, vo, atom, bf | .label _ s, fl, vl, vo, atom, bf => stmt X ret s fl vl vo atom bf\n  | .goto _, _, _, _, _, _ => true',
-                 '  | .case _ _ s, fl, vl, vo, atom, bf | .default s, fl, vl, vo, atom, bf => stmt X ret s fl vl vo atom bf\n  | .label _ _, _, _, _, _, _ | .goto _, _, _, _, _, _ => true')],
+         hunks=[('  | .case _ _ s, fl, vl, vo, atom, bf, mem | .default s, fl, vl, vo, atom, bf, mem | .label _ s, fl, vl, vo, atom, bf, mem => stmt X ret s fl vl vo atom bf mem\n  | .goto _, _, _, _, _, _, _ => true',
+                 '  | .case _ _ s, fl, vl, vo, atom, bf, mem | .default s, fl, vl, vo, atom, bf, mem => stmt X ret s fl vl vo atom bf mem\n  | .label _ _, _, _, _, _, _, _ | .goto _, _, _, _, _, _, _ => true')],
          test=(LOWER_TESTS, "typed_labels")),
     dict(id="m4-scoped1-label-body",
          what="Scoped (scS): the statement of a label is not scoped",
@@ -25300,6 +25300,16 @@ MUTATIONS += [
 # VerifiedCC/C/SemTestsInternalMem.lean and VerifiedCC/C/SemTestsAsm.lean.
 C_TESTS_INTMEM = "VerifiedCC/C/SemTestsInternalMem.lean"
 MUTATIONS += [
+    dict(id="q5-c2-internalmem-place",
+         what="CallStep.internalMem: the result object needs no consistent placement",
+         file=C_STEP,
+         hunks=[("      hasVolParam body = false → retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true →\n"
+                 "      objSize L.target (L.comps u) (L.enums u) d.type.ret.ty = some n → objAlign L.target (L.comps u) (L.enums u) d.type.ret.ty = some al →\n"
+                 "      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) → (∃ pl, Mem.Consistent m₀ pl) →\n",
+                 "      hasVolParam body = false → retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true →\n"
+                 "      objSize L.target (L.comps u) (L.enums u) d.type.ret.ty = some n → objAlign L.target (L.comps u) (L.enums u) d.type.ret.ty = some al →\n"
+                 "      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) → True →\n")],
+         test=(C_TESTS_INTMEM, "call_mem_unplaced")),
     dict(id="q5-c2-tmpsend-free",
          what="Step.tmpsEnd: the end of the full expression does not free its temporaries",
          file=C_STEP,
@@ -26783,6 +26793,19 @@ MUTATIONS += [
          hunks=[("      (¬ ∃ ev m'', HitEv L a r acc m' ev m'') → e.rmwOpen = false →",
                  "      (¬ ∃ ev r₀ m'', AtomicVolStep L a r m₁ ev r₀ m'') → e.rmwOpen = false →")],
          test=(C_TESTS_ATOM_HIT, "weak_cas_undef_ub")),
+]
+
+# Calls returned in memory at statement position (Quake Q5 PR C2-low-1b):
+# `Typed.stmt`'s `mem` flag, which `Typed.check` pins to `false`, tested in
+# VerifiedCC/Proof/Progress/RetMemTests.lean.
+PROGRESS_RETMEM_TESTS = "VerifiedCC/Proof/Progress/RetMemTests.lean"
+MUTATIONS += [
+    dict(id="q5-c2low-typed-mem",
+         what="Typed.stmt: a call returned in memory at statement position is typed whatever `mem`, so Typed admits it",
+         file=TYPED,
+         hunks=[("    | none => expr X e fl vl vo atom bf || !vl && mem && memStmt X e fl vo atom bf\n",
+                 "    | none => expr X e fl vl vo atom bf || !vl && memStmt X e fl vo atom bf\n")],
+         test=(PROGRESS_RETMEM_TESTS, "unitM_mem")),
 ]
 
 # --- Bit-fields BF-3: Typed's bf flag ---

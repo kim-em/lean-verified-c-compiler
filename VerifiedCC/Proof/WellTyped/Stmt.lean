@@ -341,6 +341,7 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
       · split at hm
         · next body hv' => rw [hv] at hv'; cases hv'
         · simp only [rej_append, isEmpty_append] at hc
+          simp only [Bool.not_false, Bool.true_and, Bool.and_false, Bool.false_and, Bool.or_false]
           exact res_disc hS e he ⟨⟨_, hc.2⟩, hm, hr, ⟨true, hva⟩⟩ (discarded_rvalue hc.1)
   | .init x steps, _, loc, loc', hS, _, hw, hc, hm, hr, hva => by
     cases hw

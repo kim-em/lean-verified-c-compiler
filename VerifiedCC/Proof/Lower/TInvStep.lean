@@ -390,6 +390,19 @@ theorem funTypeOk_notComp {es : Array EnumInfo} {f : FunType} {fl vo : Bool} (hf
   have h1' := hs vo ▸ h1
   cases fl <;> cases vo <;> simp_all [Typed.funTypeOk, Typed.sigTyOk]
 
+/-- Nor one `Typed.funTypeOkV` admits, at `vla := true` (`Progress.funTypeV_ret`). -/
+theorem funTypeOkV_notComp {es : Array EnumInfo} {f : FunType} {fl : Bool} (hf : Typed.funTypeOkV es f fl = true) :
+    ∀ c, f.ret.ty ≠ .composite c := by
+  intro c hc
+  have h1 := sliceAt_comp (es := es) (vo := false) hc
+  have h2 : Slice.QualType.flt? f.ret = none := by
+    revert hc; generalize f.ret = q; obtain ⟨t, q, a⟩ := q
+    intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+  have h3 : Slice.isVoidTy f.ret = false := by
+    revert hc; generalize f.ret = q; obtain ⟨t, q, a⟩ := q
+    intro hc; simp only [QualType.ty] at hc; subst hc; rfl
+  rcases Progress.funTypeV_ret hf with h | h | h <;> simp_all
+
 /-- The operand of a typed `return e;` has typing facts (`SrcTAt`): a
 value's (`Typed.expr`), or, returning `x` of a result returned in memory
 (`Typed.retMem`), those of the right operand of a structure assignment
@@ -414,13 +427,85 @@ theorem srcT_of_typedRet {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vl 
 /-- The progress invariant's expression is good (`Progress.GR`) when the
 typing invariant's is typed. -/
 theorem gr_of_typed {L : C.Linked} {fl' vo' va' : Bool} {P : Program} {a : C.Act} {B : List String} {Y : Typed.Ctx} {e : C.RExpr} {c : C.ExprCont}
-    (h : Progress.GR L a e ∨ Progress.SEAt ⟨fl', vo', va'⟩ P a B e c) (ht : TRAt Y fl vl vo e) : Progress.GR L a e := by
+    (h : Progress.GR L a e ∨ Progress.SEAt ⟨fl', vo', va', false⟩ P a B e c) (ht : TRAt Y fl vl vo e) : Progress.GR L a e := by
   rcases h with h | ⟨-, E, body, hp, hv, -⟩
   · exact h
   · exact (not_TR_sePre hp hv ht).elim
 
+/-- The typing facts of a redex in a context (`TRAt.of_plug`). -/
+theorem trAt_redex {Y : Typed.Ctx} {fl vl vo : Bool} {e r r' e' : C.RExpr} (hp : C.Plug e r r' e') (h : TRAt Y fl vl vo e) :
+    TRAt Y fl vl vo r := by
+  induction hp with
+  | here => exact h
+  | kid hi _ ih => cases h with | op _ hk => exact ih (hk _ (List.mem_of_getElem? hi))
+  | seqd _ ih => cases h with | seqd _ hr => exact ih hr
+  | pend _ ih => cases h with | pend _ hr => exact ih hr
+
+/-- A call of a typed runtime expression returns no structure or union:
+`Typed.expr` types a call through `Typed.funTypeOk`; a call returned in
+memory is typed only as a statement (`Typed.memStmt`), which `TRAt`
+does not cover. -/
+theorem trAt_call_notComp {Y : Typed.Ctx} {fl vl vo : Bool} {e r' e' : C.RExpr} {fn args fty gen ty kids}
+    (ht : TRAt Y fl vl vo e) (hp : C.Plug e (.op (.call fn args fty gen) ty kids) r' e') :
+    ∀ c, fty.ret.ty ≠ .composite c := by
+  have hr : TRAt Y fl vl vo (.op (.call fn args fty gen) ty kids) := trAt_redex hp ht
+  cases hr with
+  | op hs _ =>
+    obtain ⟨c', l', h | h | h | ⟨_, _, _, _, _, _, _, _, heq, -⟩⟩ := hs
+    · cases vl
+      · have hft : Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty args) fl vo = true := by
+          cases fl <;> simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node',
+            Bool.and_eq_true, and_assoc] at h <;> exact h.2.1
+        exact Frontend.Slice.callType_ret fty args ▸ funTypeOk_notComp hft
+      · have hft : Typed.funTypeOkV Y.P.enums (Frontend.Slice.callType fty args) fl = true := by
+          cases fl <;> simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node',
+            Bool.and_eq_true, and_assoc] at h <;> exact h.2.1
+        exact Frontend.Slice.callType_ret fty args ▸ funTypeOkV_notComp hft
+    · cases fl <;> simp [Typed.lvalue] at h
+    · simp [Typed.callee] at h
+    · cases heq
+
+/-- A call of the full expression of a state of the typing invariant
+returns no structure or union (`trAt_call_notComp`; a statement
+expression's pre- and post-statements make no call). -/
+theorem tinv_call_notComp {ps : List Program} {fl vl vo : Bool} {e c k a stk m} {r' e' : C.RExpr} {fn args fty gen ty kids}
+    (ht : TInvAt ps fl vl vo (.expr e c k a stk m)) (hp : C.Plug e (.op (.call fn args fty gen) ty kids) r' e') :
+    ∀ c, fty.ret.ty ≠ .composite c := by
+  rcases ht.1 with ⟨P, -, ht, -, -⟩ | ⟨-, P, -, -, ⟨E, body, hpre, -, -⟩ | hpost⟩
+  · exact trAt_call_notComp ht hp
+  · exact absurd rfl (sePre_pos hpre hp).not_call
+  · exact absurd rfl (sePost_pos hpost hp).not_call
+
+/-- No state of the typing invariant calls a function internally whose
+result is returned in memory (`CallStep.internalMem`): the call returns
+no structure or union (`tinv_call_notComp`), and neither, by the
+compatibility of the types, does the definition it enters. -/
+theorem no_internalMem {ps : List Program} {fl vl vo : Bool} {L : C.Linked} {e c k a stk m fn args fty gen ty kids r' e' u}
+    {d : FunctionDecl}
+    (ht : TInvAt ps fl vl vo (.expr e c k a stk m))
+    (hp : C.Plug e (.op (.call fn args fty gen) ty kids) r' e')
+    (hc : L.CompatTy u a.unit (.function d.type) (.function fty))
+    (hr : C.retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true) : False := by
+  rw [C.retInMem_of_notComp (Progress.compat_ret_notComp hc (tinv_call_notComp ht hp))] at hr; cases hr
+
+/-- Nor a call out whose result is returned in memory
+(`CallStep.externalMem`, `CallStep.placeMemRefused`). -/
+theorem no_externalMem {ps : List Program} {fl vl vo : Bool} {T : Target} {cs es} {e c k a stk m fn args fty gen ty kids r' e'}
+    (ht : TInvAt ps fl vl vo (.expr e c k a stk m))
+    (hp : C.Plug e (.op (.call fn args fty gen) ty kids) r' e')
+    (hr : C.retInMem T cs es fty.ret.ty = true) : False := by
+  rw [C.retInMem_of_notComp (tinv_call_notComp ht hp)] at hr; cases hr
+
+/-- No state of the typing invariant has temporaries (`TypedCAt`): a call
+returned in memory is outside the slice. -/
+theorem tinv_no_tmps {ps : List Program} {fl vl vo : Bool} {e bs c k a stk m}
+    (ht : TInvAt ps fl vl vo (.expr e (.tmps bs c) k a stk m)) : False := by
+  rcases ht.1 with ⟨_, -, -, hc, -⟩ | ⟨h, -⟩
+  · exact hc
+  · cases h
+
 theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl⟩ (srcL ps) s) (hs : TInvAt₀ ps fl vl vo s)
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl, false⟩ (srcL ps) s) (hs : TInvAt₀ ps fl vl vo s)
     (hn : ¬ SESpecial s) (hvv : vl = true → vo = false := by simp) : TInvAt₀ ps fl vl vo s' := by
   cases h with
   | nullSeq =>
@@ -436,7 +521,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E 
   | @exprS e =>
     have hv : Stmt.voidStmtExpr? (.expr e) = none := by simpa [SESpecial] using hn
     exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ =>
-      ⟨.src (.inl (by rwa [Progress.typed_stmt_expr_none hv] at h₁)), trivial, h⟩, hs.2⟩
+      ⟨.src (.inl (typed_stmt_expr_noMem hv h₁)), trivial, h⟩, hs.2⟩
   | @block xs body _ _ _ _ _ _ _ hal =>
     refine ⟨ActT.congr (hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨typed_null, ?_, h⟩) (allocLocals_same hal), hs.2⟩
     cases body
@@ -713,18 +798,14 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E 
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
     -- The slice admits no internal call returned in memory.
     | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
-      obtain ⟨-, -, P, B, -, he, -⟩ := hsi
-      have ht₀ := hs.1
-      obtain ⟨_, _, ht₀, -⟩ := ht₀
-      rw [Progress.internal_retNotComp hp (gr_of_typed he ht₀) hcmp] at hr; cases hr
+      obtain ⟨_, _, ht₀, -⟩ := hs.1
+      rw [C.retInMem_of_notComp (Progress.compat_ret_notComp hcmp (trAt_call_notComp ht₀ hp))] at hr; cases hr
     | external hp =>
       exact typedF_cons (ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)) hs.2
     -- Nor a call out returned in memory.
     | externalMem hp _ _ _ _ _ _ _ _ _ _ _ _ _ _ hr =>
-      obtain ⟨-, -, P, B, -, he, -⟩ := hsi
-      have ht₀ := hs.1
-      obtain ⟨_, _, ht₀, -⟩ := ht₀
-      rw [VerifiedCC.C.retInMem_of_notComp (Progress.call_retNotComp hp (gr_of_typed he ht₀))] at hr; cases hr
+      obtain ⟨_, _, ht₀, -⟩ := hs.1
+      rw [C.retInMem_of_notComp (trAt_call_notComp ht₀ hp)] at hr; cases hr
   | discardV | discardL => exact ⟨hs.1.mono fun _ _ ⟨_, _, h⟩ => ⟨typed_null, h⟩, hs.2⟩
   | @iteV v fp t e =>
     exact ⟨hs.1.mono fun _ _ ⟨_, hc, h⟩ => ⟨by split <;> first | exact hc.1 | exact hc.2, h⟩, hs.2⟩
@@ -758,10 +839,10 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E 
     exact ⟨ExprT.plugRet (hs (.internal _ _ _ _) List.mem_cons_self) ‹C.PlugRet _ _ _ _› (hr := fun _ => .val)
         (fun _ h => nomatch h),
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
-  -- No slice state has temporaries (`GoodCAt`).
+  -- No slice state has temporaries (`TypedCAt`).
   | tmpsEnd =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hsi
-    rcases hc with hc | hc <;> simp [Progress.GoodCAt, Progress.RetMemAt] at hc
+    obtain ⟨_, -, -, hc, -⟩ := hs.1
+    exact hc.elim
   | retIndetUB | retOutUB | retOutShareUB | retOutRefused | retOutMemRefused | retOutMemMissingRefused
     | retOutMemShareUB | retOutMemMissingShareUB | retOutMemGone => trivial
   | retOut | retOutMem | retOutMemMissing => exact typedF_recordEv hs _
@@ -794,7 +875,7 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E 
 
 /-- **Every C step keeps the typing invariant**, for units with
 `Typed.checkAt fl P vl vo` (`hvv : vl = true → vo = false`), from a
-state with `Progress.SInvAt ⟨fl, vo, vl⟩`. A statement
+state with `Progress.SInvAt ⟨fl, vo, vl, false⟩`. A statement
 expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 (`Step.exprS`) a full expression of `SETAt`, whose steps (`sePre_step`,
 `sePost_step`) are to the statements, typed by the view's statement
@@ -802,7 +883,7 @@ expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 of the statements (`seEnd_step`) is to the `.void` value or to a state
 of `SETAt`. -/
 theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl⟩ (srcL ps) s) (hs : TInvAt ps fl vl vo s)
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl, false⟩ (srcL ps) s) (hs : TInvAt ps fl vl vo s)
     (hvv : vl = true → vo = false := by simp) :
     TInvAt ps fl vl vo s' := by
   cases s with
