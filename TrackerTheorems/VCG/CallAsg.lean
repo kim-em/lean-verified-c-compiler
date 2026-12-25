@@ -57,7 +57,7 @@ inductive AsgPost : RExpr → Prop
 end
 
 section
-variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {u : Nat} {sym : String}
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {u : Nat} {sym : String}
   {d : FunctionDecl} {b : FunctionBody} {fty : FunType} {bg : BlockId} {es : Array Ast.Expr} {vs : List Val}
   {lhs f : Ast.Expr} {gen : Bool} {tyg : QualType} {catg : ValueCat} {lg : SrcPos} {ty : QualType} {cat : ValueCat}
   {loc : SrcPos} {bx n : Nat} {sg : Bool} {al : Nat} {c : ExprCont} {kk : Cont} {stk : List Frame} {m₀ : Mem}
@@ -66,6 +66,29 @@ theorem CallG.rhsV {X : Ctx} {m : Mem} {k : RExpr} (h : CallG X m f es fty gen t
     RhsV z k := by
   refine ⟨fun st e he => ?_, fun fp hf => by simp [h.done] at hf⟩
   cases h <;> cases he
+
+/-- The ready calls of the assignment `x = f(…)` as it is evaluated are
+the call of `bg` (`Callee.enter`'s `hpos`). -/
+theorem asg_pos {m : Mem} {kl kr : RExpr} (hpe : PE ⟨L, a⟩ m lhs kl)
+    (hop : CallG ⟨L, a⟩ m f es fty gen tyg catg lg bg kr) (hv : argVals ⟨L, a⟩ m es.toList = some vs) :
+    ∀ fn args fty' gen' ty' kids x e', Plug (.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, kr])
+      (.op (.call fn args fty' gen') ty' kids) x e' →
+      (∀ kd ∈ kids, kd.done.isSome) → ∃ fn'' gen'' ty'' fpf kas, Reads fpf ∧ ArgVals kas vs ∧
+        RExpr.op (.call fn args fty' gen') ty' kids = .op (.call fn'' es fty gen'') ty'' (.val (.ptr (.blk bg 0 .whole)) fpf :: kas) := by
+  intro fn args fty' gen' ty' kids y e' hp hkd
+  rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
+  · cases he
+  · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hpe; cases he₀
+  · exact hop.pos hv _ _ _ _ _ _ _ _ hp₁ hkd
+
+/-- After the call returned, the assignment has no call node. -/
+theorem asgVal_noCall {m : Mem} {kl : RExpr} {w : Val} {fp : Footprint} (hpe : PE ⟨L, a⟩ m lhs kl)
+    {fn args fty' gen' ty' kids x e'} (hp : Plug (.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, .val w fp])
+      (.op (.call fn args fty' gen') ty' kids) x e') : False := by
+  rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
+  · cases he
+  · obtain ⟨e₀, he₀, -⟩ := plug_PE hp₁ hpe; cases he₀
+  · cases (plug_val hp₁).1
 
 /-- **The assignment enters the callee**: from `m₀`, `x` an integer
 variable whose cell is `bx`, the designator evaluating to `bg` and the
@@ -81,7 +104,7 @@ theorem exec_asgEnter (hc : NotAsm c) (hk : CallOK L a u sym d b fty bg es vs m�
   have hgood : Good ⟨L, a⟩ m₀ lhs := by
     obtain ⟨r, t, l, he, hb, -⟩ := hlv.var
     subst he; exact .inr (.inl ⟨r, t, l, rfl, by simp [hb]⟩)
-  refine exec_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
+  refine exec_callsP (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M k => M = m₀ ∧ AsgPre ⟨L, a⟩ M lhs f es fty gen tyg catg lg bg ty cat loc k) μa hc ?_ ?_ ?_ ?_ ?_ m₀ _
     ⟨rfl, .src⟩
   · rintro M k ⟨rfl, h⟩ hd
@@ -90,7 +113,8 @@ theorem exec_asgEnter (hc : NotAsm c) (hk : CallOK L a u sym d b fty bg es vs m�
     cases h with
     | src =>
       have hrd : Redexes L a M (.src (asgGE lhs f es fty gen tyg catg lg ty cat loc)) := .src (by intros; simp)
-      refine ⟨hrd.plug, hrd.plugRet, not_exprConflict_src, ?_⟩
+      refine ⟨preOK_none (fun _ _ _ _ _ _ _ _ hp => by cases (plug_src hp).1), hrd.plug, hrd.plugRet,
+        not_exprConflict_src, ?_⟩
       intro fn args fty' gen' ty' kids y e' hp
       cases (plug_src hp).1
     | @node kl kr hpe hop =>
@@ -99,7 +123,7 @@ theorem exec_asgEnter (hc : NotAsm c) (hk : CallOK L a u sym d b fty bg es vs m�
           simp at hk'; rcases hk' with rfl | rfl
           · exact .pe hpe
           · exact hop.redexes)
-      refine ⟨hrd.plug, hrd.plugRet,
+      refine ⟨preOK_of_pos hk.fn (asg_pos hpe hop hv), hrd.plug, hrd.plugRet,
         not_exprConflict_of_reads (by simpa [RExpr.touched, touchedList] using reads_append hpe.reads hop.reads), ?_⟩
       intro fn args fty' gen' ty' kids y e' hp hkd' _
       rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
@@ -202,7 +226,8 @@ theorem reach_asgEnter {I W : State × List Event → Prop} {K : BlockId → Pro
     cases h with
     | src =>
       have hrd : Redexes L a M (.src (asgGE lhs f es fty gen tyg catg lg ty cat loc)) := .src (by intros; simp)
-      refine ⟨hrd.plug, hrd.plugRet, not_exprConflict_src, ?_⟩
+      refine ⟨preOK_none (fun _ _ _ _ _ _ _ _ hp => by cases (plug_src hp).1), hrd.plug, hrd.plugRet,
+        not_exprConflict_src, ?_⟩
       intro fn args fty' gen' ty' kids y e' hp
       cases (plug_src hp).1
     | @node kl kr hpe hop =>
@@ -211,7 +236,7 @@ theorem reach_asgEnter {I W : State × List Event → Prop} {K : BlockId → Pro
           simp at hk'; rcases hk' with rfl | rfl
           · exact .pe hpe
           · exact hop.redexes)
-      refine ⟨hrd.plug, hrd.plugRet,
+      refine ⟨preOK_of_pos hk.fn (asg_pos hpe hop hv), hrd.plug, hrd.plugRet,
         not_exprConflict_of_reads (by simpa [RExpr.touched, touchedList] using reads_append hpe.reads hop.reads), ?_⟩
       intro fn args fty' gen' ty' kids y e' hp hkd' _
       rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
@@ -299,7 +324,7 @@ theorem exec_asgFinish {z : Int} {M : Mem} (hc : NotAsm c) (hlv : AsgVar ⟨L, a
       (.expr (.op (.assign lhs (callGE f es fty gen tyg catg lg)) ty [kl, .val (.int z) fp]) c kk a stk M) := by
   have hrv : ∀ fp, Reads fp → RhsV z (.val (.int z) fp) := fun fp hf =>
     ⟨fun _ _ h => (by cases h), fun f' hf' => by simp [RExpr.done] at hf'; subst hf'; exact ⟨rfl, hf⟩⟩
-  refine exec_calls (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
+  refine exec_callsP (L := L) (E := E) (log := log) (c := c) (k := kk) (a := a) (stk := stk)
     (fun M' k => (M' = M ∧ AsgPost ⟨L, a⟩ M lhs f es fty gen tyg catg lg ty bx n z k) ∨
       (M' = storeMem M bx n z ∧ ∃ fp, k = .val (.int z) fp)) μa hc ?_ ?_ ?_ ?_ ?_ M _
     (.inl ⟨rfl, .node hpe hfp⟩)
@@ -314,7 +339,7 @@ theorem exec_asgFinish {z : Int} {M : Mem} (hc : NotAsm c) (hlv : AsgVar ⟨L, a
             simp at hk'; rcases hk' with rfl | rfl
             · exact .pe hpe'
             · exact .val)
-        refine ⟨hrd.plug, hrd.plugRet,
+        refine ⟨preOK_none (fun _ _ _ _ _ _ _ _ hp => asgVal_noCall hpe' hp), hrd.plug, hrd.plugRet,
           not_exprConflict_of_reads (by simpa [RExpr.touched, touchedList] using reads_append hpe'.reads hfp'), ?_⟩
         intro fn args fty' gen' ty' kids y e' hp
         rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
@@ -323,7 +348,8 @@ theorem exec_asgFinish {z : Int} {M : Mem} (hc : NotAsm c) (hlv : AsgVar ⟨L, a
         · cases (plug_val hp₁).1
       | @pend fp' =>
         have hpi : Inert L a M' (.pend (asgPend bx n z) (.val (.int z) fp')) := hlv.asg.inert_pend
-        refine ⟨fun r₀ y r' hp => ?_, fun r₀ y r' hp => ?_, not_exprConflict_pend, ?_⟩
+        refine ⟨preOK_none (fun _ _ _ _ _ _ _ _ hp => by cases hp with | pend hp' => cases (plug_val hp').1),
+          fun r₀ y r' hp => ?_, fun r₀ y r' hp => ?_, not_exprConflict_pend, ?_⟩
         · cases hp with
           | here => exact .inl hpi
           | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; exact .inl inert_val
@@ -409,7 +435,7 @@ theorem reach_asgFinish {I W : State × List Event → Prop} {K : BlockId → Pr
             simp at hk'; rcases hk' with rfl | rfl
             · exact .pe hpe'
             · exact .val)
-        refine ⟨hrd.plug, hrd.plugRet,
+        refine ⟨preOK_none (fun _ _ _ _ _ _ _ _ hp => asgVal_noCall hpe' hp), hrd.plug, hrd.plugRet,
           not_exprConflict_of_reads (by simpa [RExpr.touched, touchedList] using reads_append hpe'.reads hfp'), ?_⟩
         intro fn args fty' gen' ty' kids y e' hp
         rcases plug_pair hp with ⟨he, -⟩ | ⟨k₁, hp₁, -⟩ | ⟨k₁, hp₁, -⟩
@@ -418,7 +444,8 @@ theorem reach_asgFinish {I W : State × List Event → Prop} {K : BlockId → Pr
         · cases (plug_val hp₁).1
       | @pend fp' =>
         have hpi : Inert L a M' (.pend (asgPend bx n z) (.val (.int z) fp')) := hlv.asg.inert_pend
-        refine ⟨fun r₀ y r' hp => ?_, fun r₀ y r' hp => ?_, not_exprConflict_pend, ?_⟩
+        refine ⟨preOK_none (fun _ _ _ _ _ _ _ _ hp => by cases hp with | pend hp' => cases (plug_val hp').1),
+          fun r₀ y r' hp => ?_, fun r₀ y r' hp => ?_, not_exprConflict_pend, ?_⟩
         · cases hp with
           | here => exact .inl hpi
           | pend hp' => obtain ⟨rfl, -⟩ := plug_val hp'; exact .inl inert_val
@@ -511,9 +538,9 @@ theorem exec_asgCallG {Q : State → Prop} {Pre : List Val → Mem → Prop} {Po
   refine (exec_asgEnter (ty := ty) (cat := cat) (loc := loc) (tyg := tyg) (catg := catg) (lg := lg) (gen := gen) hc hk
     hlv hfs hv).bind ?_
   rintro _ ⟨kl, fp, hpe, hfp, rfl⟩
-  refine hS log Q m₀ _ vs hk.ok hpre fun k' m₂ a' w hfn hok₂ hpo => ?_
+  refine hS log Q m₀ _ vs hk.ok hpre fun k' m₂ a' w hfn hu hok₂ hpo => ?_
   obtain ⟨z, rfl⟩ := hint _ _ hpo
-  refine hk.callee.ret (.int z) hfn ⟨fp, _, .kid (i := 1) rfl .here⟩ fun fp' e' hpr => ?_
+  refine hk.callee.ret (.int z) hfn hu ⟨fp, _, .kid (i := 1) rfl .here⟩ fun fp' e' hpr => ?_
   rw [plugRet_asgHole hpe hpr]
   refine (exec_asgFinish hc (hlvR _ _ hpo) (asgVar_pe_mem hlv hpe) (reads_settleCall hfp)).bind ?_
   rintro _ ⟨fp'', rfl⟩
@@ -524,7 +551,7 @@ as `exec_asgCallG`, in the open semantics, under the callee's invariant
 `I` (as `reach_callG`), `x`'s cell `bx` not protected. -/
 theorem reach_asgCallG {I W Q : State × List Event → Prop} {K : BlockId → Prop}
     {Pre : List Event → List Val → Mem → Prop} {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
-    (hc : NotAsm c) (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u sym d b fty bg es vs m₀)
+    (hc : NotAsm c) (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk) (hk : CallOK L a u sym d b fty bg es vs m₀)
     (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next) (hkx : ¬ K bx)
     (hI : I (.expr (.src (asgGE lhs f es fty gen tyg catg lg ty cat loc)) c kk a stk m₀, log))
     (hpre : Pre log vs m₀) (hint : ∀ w log' M, Post log vs m₀ w log' M → ∃ z : Int, w = .int z)
@@ -538,9 +565,10 @@ theorem reach_asgCallG {I W Q : State × List Event → Prop} {K : BlockId → P
   refine (reach_asgEnter (log := log) (ty := ty) (cat := cat) (loc := loc) (tyg := tyg) (catg := catg)
     (lg := lg) (gen := gen) hc hk hlv hfs hv hIK hI).bind ?_
   rintro _ ⟨kl, fp, hpe, hfp, rfl⟩
-  refine hS log Q m₀ _ vs (hIK _ _ log m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok hK) hI) hk.ok hpre fun k' m₂ a' w log' hI' hfn hok₂ hpo => ?_
+  refine hS log Q m₀ _ vs hstk (hIK _ _ log m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok hK) hI) hk.ok hpre
+    fun k' m₂ a' w log' hI' hfn hu hok₂ hpo => ?_
   obtain ⟨z, rfl⟩ := hint _ _ _ hpo
-  refine reach_retInternal (by rw [hfn]; exact hk.callee.retMem _) ((ScalarVal.int z).passable _)
+  refine reach_retInternal (by rw [hfn, hu]; exact hk.callee.retMem) ((ScalarVal.int z).passable _)
     (by rw [hfn]; exact hk.callee.noreturn) ⟨fp, _, .kid (i := 1) rfl .here⟩ hI' fun fp' e' hpr => ?_
   rw [plugRet_asgHole hpe hpr]
   refine (reach_asgFinish hc (hlvR _ _ _ hpo) (asgVar_pe_mem hlv hpe) (reads_settleCall hfp) hIK hkx
@@ -564,7 +592,7 @@ theorem exec_asgCallGStmt {Q : State → Prop} {Pre : List Val → Mem → Prop}
 invariant `I`. -/
 theorem reach_asgCallGStmt {I W Q : State × List Event → Prop} {K : BlockId → Prop}
     {Pre : List Event → List Val → Mem → Prop} {Post : List Event → List Val → Mem → Val → List Event → Mem → Prop}
-    (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u sym d b fty bg es vs m₀)
+    (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk) (hk : CallOK L a u sym d b fty bg es vs m₀)
     (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next) (hkx : ¬ K bx)
     (hI : I (.stmt (.expr (asgGE lhs f es fty gen tyg catg lg ty cat loc)) kk a stk m₀, log))
     (hpre : Pre log vs m₀) (hint : ∀ w log' M, Post log vs m₀ w log' M → ∃ z : Int, w = .int z)
@@ -575,7 +603,7 @@ theorem reach_asgCallGStmt {I W Q : State × List Event → Prop} {K : BlockId �
       I (.stmt .null kk a stk (storeMem M bx n z), log') →
       Reach (openLTS L E) I W Q (.stmt .null kk a stk (storeMem M bx n z), log')) :
     Reach (openLTS L E) I W Q (.stmt (.expr (asgGE lhs f es fty gen tyg catg lg ty cat loc)) kk a stk m₀, log) :=
-  Only.reachK only_exprS hI <| reach_asgCallG notAsm_discard hS hk hIK hK hkx (hIK.same rfl rfl hI) hpre hint hfs hv
+  Only.reachK only_exprS hI <| reach_asgCallG notAsm_discard hS hstk hk hIK hK hkx (hIK.same rfl rfl hI) hpre hint hfs hv
     hlv hlvR fun z log' M _ hpo hok hI' =>
       Only.reachK only_discardV hI' (h z log' M hpo hok (hIK.same rfl rfl hI'))
 end

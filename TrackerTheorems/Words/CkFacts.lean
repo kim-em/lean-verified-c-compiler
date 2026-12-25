@@ -183,9 +183,9 @@ theorem ckLV_s_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (ckLV
 theorem ckLV_i_int (hT : L.target = Target.x86_64_linux) : IntVar L.target (ckLV "i") 4 true := by
   rw [hT]; exact IntVar.x86 rfl rfl (by simp [x86Ints])
 theorem ckLV_b_ptr (hT : L.target = Target.x86_64_linux) : PtrVar L.target (ckLV "b") := by
-  rw [hT]; exact PtrVar.x86 rfl (by intro _ _ _ h; cases h) rfl
+  rw [hT]; exact PtrVar.x86 rfl rfl
 theorem ckLV_w_ptr (hT : L.target = Target.x86_64_linux) : PtrVar L.target (ckLV "w") := by
-  rw [hT]; exact PtrVar.x86 rfl (by intro _ _ _ h; cases h) rfl
+  rw [hT]; exact PtrVar.x86 rfl rfl
 
 theorem access_tI {es : Array LeanCFrontend.Ast.EnumInfo} (hT : L.target = Target.x86_64_linux) : accessOf L.target es tI = some (.int 4 true, 4) := by
   rw [hT]; rfl

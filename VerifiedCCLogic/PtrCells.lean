@@ -312,21 +312,29 @@ theorem store_ptrCell_inv (h : SlotAt m b off 8 al) {p : Ptr} {b' off' : Nat} {m
     rw [encode_ptr] at he; cases he
     exact ⟨rfl, rfl, by simp [setMem, hb, Mem.commit]⟩
 
-/-- **An initialisation of a pointer object**, as a store. -/
-theorem initialise_ptrCell (h : ReadAt m b off 8 al) (p : Ptr) :
-    m.Initialise .ptr al (.blk b off .whole) (.ptr p) b off (storePtrMem m b off p) := by
+/-- **An initialisation of a pointer object**, as a store: an object
+pointer's (`.ptr`) or a function pointer's (`.fnPtr`), both encoded as
+the pointer's fragments. -/
+theorem initialise_ptrCell {c : Chunk} (hc : c = .ptr ∨ c = .fnPtr) (h : ReadAt m b off 8 al) (p : Ptr) :
+    m.Initialise c al (.blk b off .whole) (.ptr p) b off (storePtrMem m b off p) := by
   obtain ⟨blk, hb, hok⟩ := h
-  have := Mem.Initialise.mk (c := .ptr) (v := .ptr p) (p := .blk b off .whole) (resolve_at hb hok) hb (encode_ptr p)
-  simpa [setMem, hb, Mem.commit] using this
+  rcases hc with rfl | rfl
+  · have := Mem.Initialise.mk (c := .ptr) (v := .ptr p) (p := .blk b off .whole) (resolve_at hb hok) hb (rfl : _ = some (ptrFrags p))
+    simpa [setMem, hb, Mem.commit] using this
+  · have := Mem.Initialise.mk (c := .fnPtr) (v := .ptr p) (p := .blk b off .whole) (resolve_at hb hok) hb (rfl : _ = some (ptrFrags p))
+    simpa [setMem, hb, Mem.commit] using this
 
-theorem initialise_ptrCell_inv (h : ReadAt m b off 8 al) {p : Ptr} {b' off' : Nat} {m' : Mem}
-    (hs : m.Initialise .ptr al (.blk b off .whole) (.ptr p) b' off' m') : m' = storePtrMem m b off p := by
+theorem initialise_ptrCell_inv {c : Chunk} (hc : c = .ptr ∨ c = .fnPtr) (h : ReadAt m b off 8 al) {p : Ptr}
+    {b' off' : Nat} {m' : Mem}
+    (hs : m.Initialise c al (.blk b off .whole) (.ptr p) b' off' m') : m' = storePtrMem m b off p := by
   obtain ⟨blk, hb, hok⟩ := h
+  have he' : Mem.encode c (.ptr p) = some (ptrFrags p) := by rcases hc with rfl | rfl <;> rfl
+  have hsz : c.size = 8 := by rcases hc with rfl | rfl <;> rfl
   cases hs with
   | mk hr hb' he =>
     obtain ⟨rfl, rfl⟩ := resolve_at_inv hr
     rw [hb] at hb'; cases hb'
-    rw [encode_ptr] at he; cases he
+    rw [he'] at he; cases he
     simp [setMem, hb, Mem.commit]
 
 /-- **An initialisation of an integer cell** of a readable block (a

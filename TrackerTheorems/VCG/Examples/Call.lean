@@ -54,7 +54,7 @@ theorem callee {s : String} (hs : s ∈ fns) (hn : ¬ L.NoreturnFn (declOf s)) :
   variadic := decl_variadic hs
   compat := by rw [decl_type hs]; exact hL.compat
   vol := body_hasVolParam hs
-  retMem := by intro u'; rw [decl_type hs]; rfl
+  retMem := by rw [decl_type hs]; rfl
   noreturn := hn
 end
 
@@ -93,7 +93,7 @@ theorem sqSpec {L : Linked} {E : EnvSpec} {u : Nat} (hT : L.target = Target.x86_
     (pv_arI hT hx hx' rfl rfl (intArith_mul_signed (by have := sq_nonneg' x; simp only [FitsSigned]; omega)) l) ?_))
   have hp := pushArgs_pushed (dt := L.declTy u) hf m
   obtain ⟨hK, hok⟩ := frame_end hm hp (Keeps.refl (hm.pushArgs hf).fresh) (hm.pushArgs hf)
-  refine hk _ _ _ _ (by simp [bindFrom, Act.bind]; rfl) ?_ ⟨x, rfl, rfl, ?_⟩ <;>
+  refine hk _ _ _ _ (by simp [bindFrom, Act.bind]; rfl) (by simp [bindFrom, Act.bind]; rfl) ?_ ⟨x, rfl, rfl, ?_⟩ <;>
     simpa [Cont.scopes] using ‹_›
 
 
@@ -241,7 +241,7 @@ theorem bothSpec {E : EnvSpec} [E.PreTrue] : SilentSpec L E u bothD bothB (BothP
       (.endBlock (List.range' m.next 1) .stop))).scopes =
       (M''.freeAll (List.range' M1.next 2)).freeAll (List.range' m.next 1) := fun M'' => by
     simp only [Cont.scopes, List.append_nil, freeAll_append, List.length_cons, List.length_nil]
-  refine hk _ _ A2 _ (by rw [← hA2]; rfl) ?_ ⟨x, rfl, rfl, ?_⟩
+  refine hk _ _ A2 _ (by rw [← hA2]; rfl) (by rw [← hA2]; rfl) ?_ ⟨x, rfl, rfl, ?_⟩
   · rw [hsc]; exact hm.keeps hKf ⟨_, hC⟩
   · rw [hsc]; exact hKf
 end
@@ -370,7 +370,7 @@ theorem sumSpec {E : EnvSpec} [E.PreTrue] : SilentSpec L E u sumD sumB (SumPre u
     have hKf := Keeps.frame hm.fresh hok1.fresh hp1 hl hKs
     obtain ⟨pl, hcons⟩ := hok5.minv.consistent
     have hC := Keeps.frame_consistent hok1.fresh hp1 hl hKs hcons
-    refine hk _ _ A2 _ (by rw [← hA2]; rfl) ?_ ⟨x, rfl, by rw [hr], ?_⟩
+    refine hk _ _ A2 _ (by rw [← hA2]; rfl) (by rw [← hA2]; rfl) ?_ ⟨x, rfl, by rw [hr], ?_⟩
     · rw [hsc]; exact hm.keeps hKf ⟨_, hC⟩
     · rw [hsc]; exact hKf
   -- `if (n <= 0) return 0;`
@@ -469,7 +469,7 @@ theorem sumToSpec {E : EnvSpec} [E.PreTrue] : SilentSpec L E u sumToD sumToB (Su
   simp only [List.cons.injEq, Val.int.injEq, and_true] at hy; subst hy
   simp only [Val.int.injEq] at hz; subst hz
   obtain ⟨hK', hok'⟩ := frame_end hm hp1 hK hokM
-  refine hk _ _ A1 _ (by rw [← hA1]; rfl) ?_ ⟨_, rfl, rfl, ?_⟩ <;> simpa [Cont.scopes] using ‹_›
+  refine hk _ _ A1 _ (by rw [← hA1]; rfl) (by rw [← hA1]; rfl) ?_ ⟨_, rfl, rfl, ?_⟩ <;> simpa [Cont.scopes] using ‹_›
 end
 
 end VerifiedCC.Logic.VCG.Examples.CallEx
