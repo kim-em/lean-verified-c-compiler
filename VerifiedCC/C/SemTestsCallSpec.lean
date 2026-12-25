@@ -1290,7 +1290,7 @@ theorem h_pre_false : CImplements LH EnvSpec.any hSym noCallSpec :=
 
 /-! ### An uncovered definition
 
-`void cbc(enum c x)` (`SemTestsEnumAbi.cbcDecl`, `enum c` packed, one byte wide): a definition with a
+`void cbc(enum b x)` (`SemTestsEnumAbi.cbcDecl`, C23's `enum b : bool`, with no chunk): a definition with a
 parameter of enumerated type that no rule binds is outside the ABI relation's domain
 (`DefCovered`), so a call in to it is `callInUncovered`. Here `cbc` is
 callable before any operations, and with none the list has an outcome
@@ -1302,7 +1302,7 @@ forbidden operation does not make the call `callInUncovered`. `CallAdmits` check
 binding for it. -/
 
 open SemTestsEnumAbi in
-/-- `cbc`, alone in a unit with `enum c`. -/
+/-- `cbc`, alone in a unit with `enum b`. -/
 def LUc : Linked := { SemTestsEnumAbi.LE with units := [{ SemTestsEnumAbi.unitE with functions := #[cbcDecl] }] }
 
 /-- A private block as large as the address space, unplaced: no
@@ -1327,16 +1327,16 @@ theorem ucMem_target {u d body} (ht : CallInTarget LUc ucMem 64 u d body) : u = 
     · simp [ucMem, h0, h1] at hb
 
 open SemTestsEnumAbi in
-/-- In `ucMem`, the argument 7 decodes as `cbc`'s parameter, but no
+/-- In `ucMem`, the argument 1 decodes as `cbc`'s parameter, but no
 binding of it exists, for two independent reasons: `cbc`'s parameter, of
-the packed `enum c`, has no chunk, so no rule binds it in any memory
-(`SemTestsEnumParams.unbound_packed`); and allocating any parameter's
+C23's `enum b : bool`, has no chunk, so no rule binds it in any memory
+(`SemTestsEnumParams.unbound_bool`); and allocating any parameter's
 object in `ucMem` needs a placement, and none exists. -/
 theorem uc_decodes_no_bind :
     OfAbiList LUc.target (LUc.comps 0) (LUc.enums 0) ucMem
-        (cbcBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 8 7] ucMem [.int 7] ∧
+        (cbcBody.params.toList.map (·.incoming.ty.nonAtomic)) [.mk 8 1] ucMem [.int 1] ∧
       ∀ a vs a' m₃ bs, ¬ BindParams LUc a ucMem cbcBody.params.toList vs a' m₃ bs := by
-  refine ⟨.cons (.enum rfl rfl (OfAbi.int (k := .uchar) (n := 1) (v := 7) (by decide) rfl rfl)) .nil, ?_⟩
+  refine ⟨.cons (.enum rfl rfl (OfAbi.bool (v := 1) (by decide))) .nil, ?_⟩
   intro a vs a' m₃ bs h
   cases h with
   | cons _ _ hpl _ _ =>
@@ -1362,7 +1362,7 @@ open SemTestsEnumAbi in
 /-- **`CallAdmits` skips an uncovered definition** (its `DefCovered`
 premise): it holds of a call in to `cbc` in `ucMem`, although the
 argument decodes and no binding exists (`uc_decodes_no_bind`). -/
-theorem admits_uncovered : CallAdmits LUc EnvSpec.any ucMem 64 [.mk 8 7] [] := by
+theorem admits_uncovered : CallAdmits LUc EnvSpec.any ucMem 64 [.mk 8 1] [] := by
   intro u d body m₁ m₂ vs dest ht hcov hops _
   cases hops
   obtain ⟨rfl, rfl, rfl⟩ := ucMem_target ht

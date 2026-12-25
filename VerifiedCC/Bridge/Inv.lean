@@ -332,12 +332,12 @@ structure ProgOk (gs : List Cfg.Unit) : Prop where
   rets : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ l blk, (l, blk) ∈ fn.blocks → RetTyped fn blk.term
   static : StaticProg gs
   /-- No slot has a volatile bit (`IR.NoVolTy` of its declared type in
-  its function's tables): the flat machine's atomic hit
-  (`FAct.atomHit`) looks at the layout's volatile bytes only, which are
-  the static objects' (docs/design/ATOMICS.md, A5-1c-iii). The lowering
+  its function's tables; `Main.slotNoVol_of_pipeline`). No proof of the
+  bridge uses it: the flat machine places the live frames' volatile
+  slot bytes (`Cfg.volAllB`, `Cfg.FAct.volSlotB`; the third volatile
+  flip, docs/design/VOLATILE.md, `Bridge/FrameVol.lean`). The lowering
   admits no parameter or automatic object with a volatile part until
-  the third volatile flip (docs/design/VOLATILE.md), which replaces this
-  with the frames' volatile slot ranges (`Main.slotNoVol_of_pipeline`). -/
+  the flip's admission, which deletes this. -/
   slotNoVol : ∀ u fn, (u, fn) ∈ funcsOf gs → ∀ d ∈ fn.slots, NoVolTy (fn.tables.declTy u d.type)
   /-- A variadic function's initial offsets are its parameters'
   (`IR.fvaFixed`, as Lower's `vaOf` computes them from the C types):

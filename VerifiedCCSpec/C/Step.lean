@@ -750,7 +750,7 @@ initialises it on entry, even where the argument's representation
 carries indeterminate bytes). A parameter of enumerated type is stored
 with its compatible integer type's chunk (`chunkOf`, `accessOf`), read in
 the enum table of the callee's unit (`L.enums a.unit`, never the
-caller's: enum indices are per unit); one with no chunk (one byte wide,
+caller's: enum indices are per unit); one with no chunk (`bool`-backed,
 bit-precise, incomplete, or atomic) is bound by no rule (`EnumParams`). -/
 inductive BindParams : Act → Mem → List Param → List Val → Act → Mem → List BlockId → Prop
   | nil {a m} : BindParams a m [] [] a m []
@@ -1165,7 +1165,10 @@ through a hidden pointer in the first register, `%rdi`, moving every
 argument along: not modelled, `CallStep.internalVa` asks another result
 type), or passes an argument, named or variadic, with no layout here
 (`vaLayout`, `vaFixed`, `vaClass`: a `long double` or complex one, or a
-C23 `nullptr_t` one, `f(1, nullptr)`), or is made on a target whose
+C23 `nullptr_t` one, `f(1, nullptr)`, or a variadic argument of
+enumerated type, which the default argument promotions the frontend
+applies leave none of, C17 6.5.2.2p6, p7; a named parameter of a complete
+enumerated type is placed as its compatible integer type, `vaTy`), or is made on a target whose
 `va_list` is not System V's (`Target.vaList`: AAPCS64's, which
 `CallStep.internalVa` does not lay out). A `float` or `double` is of
 the SSE class (the vector registers' part of the register save area,
@@ -1187,7 +1190,7 @@ def VaCallOut (u₀ : Nat) (m : Mem) (args : Array Expr) (fty : FunType) (kids :
       (body.params.toList.map (·.incoming.ty.nonAtomic)) vs ∧
     (∃ a' m' bs, BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs) ∧
     ((∃ c, d.type.ret.ty.nonAtomic = .composite c) ∨
-      vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = none ∨
+      vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (vaTy (L.enums u) ·.incoming.ty.nonAtomic)) = none ∨
       (∃ t ∈ (args.toList.map (·.ty.ty)).drop body.params.size, vaClass L.target t = none ∨ chunkOf L.target #[] t = none) ∨
       L.target.vaList ≠ .sysvX86_64)
 /-- Some argument type past the first `n` (the parameters of a
@@ -1260,13 +1263,13 @@ def IntAtomicCplx (m : Mem) (kids : List RExpr) : Prop :=
 type, or an atomic one (`_Atomic enum E`, its non-atomic type
 `CType.nonAtomic` enumerated), that has no chunk in the enum table `es`
 of the definition's unit (`chunkOf`): an atomic one, or one whose
-compatible type is one byte wide (a GCC `packed` enumeration compatible
-with a character type, a C23 `enum E : bool`), bit-precise, or unknown
-(an incomplete enumeration). No rule binds it (`accessOf` has none, so
-`BindParams` cannot store the argument; docs/design/ENUMS.md, ruling
-5). A complete enumerated parameter wider than a byte whose compatible
-type is not bit-precise has that type's chunk, and `BindParams` binds
-it. A call into a definition with a parameter no rule binds, by the
+compatible type is `_Bool` (a C23 `enum E : bool`), bit-precise, or
+unknown (an incomplete enumeration). No rule binds it (`accessOf` has
+none, so `BindParams` cannot store the argument). A complete enumerated
+parameter whose compatible type is neither of those has that type's
+chunk, a one-byte one too since docs/design/ENUMS.md E5a (a GCC `packed`
+enumeration compatible with `unsigned char` or `signed char`), and
+`BindParams` binds it. A call into a definition with a parameter no rule binds, by the
 units that could be valid (`IntEnumCall`) or by the environment (which
 `DefCovered` refuses: `Event.callInUncovered`), is outside the domain,
 not undefined: a value of enumerated type can be passed (`ToAbi.enum`,
@@ -1309,12 +1312,12 @@ definition with a structure or union parameter with a volatile part
 (`IntVolAgg`) or with an atomic complex parameter (`IntAtomicCplx`),
 which are outside the domain; and none that could be
 valid into a definition with a parameter of enumerated type that no
-rule binds (`IntEnumCall`: an atomic, one-byte, bit-precise or
+rule binds (`IntEnumCall`: an atomic, `bool`-backed, bit-precise or
 incomplete one, `EnumParams`), ready or not: a call through a function type whose
 parameter is the enumerated type's compatible integer type is compatible
 with it (C17 6.7.2.2p4, 6.7.6.3p15). One into such a definition that could
 not be valid (an incompatible type, `((void (*)(double))cbc)(1.0)` for
-`void cbc(enum c x)`, `enum c` packed; the wrong number of arguments,
+`void cbc(enum b x)`, `enum b : bool`; the wrong number of arguments,
 `((void (*)())cbkx)()` for the old-style `cbkx`; or an argument undefined
 to pass) stays undefined. A call into a definition whose enumerated
 parameters all have a chunk is none of these: it steps, or is undefined,
@@ -1423,7 +1426,8 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   arguments, the rest (already promoted, 6.5.2.2p7), are the abstract
   list of the activation (`vaArgsOf`), laid out as the System V psABI
   passes them (`vaLayout`, §3.2.3, §3.5.7: past the registers and the
-  stack bytes the named parameters take, `vaFixed`, the two register
+  stack bytes the named parameters take, `vaFixed`, an enumerated one as
+  its compatible integer type, `vaTy`, the two register
   banks apart) in a register save area `R` of 176 bytes
   and an overflow area `O` (of at least one byte: an empty block's start
   would also be its end, a third candidate for an address where one object
@@ -1447,7 +1451,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
         (body.params.toList.map (·.incoming.ty.nonAtomic)) vs →
       (∀ v ∈ vs, Passable m v) →
       BindParams L (Act.start u d body) m body.params.toList (vs.take body.params.size) a' m' bs →
-      vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some (gp, fo, o) →
+      vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (vaTy (L.enums u) ·.incoming.ty.nonAtomic)) = some (gp, fo, o) →
       vaLayout L.target gp fo o
         (vaArgsOf a.unit ((args.toList.map (snapLens a m ·.ty.ty)).drop body.params.size)
           (vs.drop body.params.size)) =

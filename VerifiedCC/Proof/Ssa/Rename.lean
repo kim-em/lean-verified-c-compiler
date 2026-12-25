@@ -236,6 +236,18 @@ theorem step_ren {i : Instr} {m ρ' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u 
     | vaArgOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 h10 => exact ⟨_, .vaArgOvf h0 (by rw [← eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9 h10, _, rfl, rfl⟩
     | vaArgSse h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgSse h0 (by rw [← eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
     | vaArgSseOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 h10 => exact ⟨_, .vaArgSseOvf h0 (by rw [← eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9 h10, _, rfl, rfl⟩
+  | bfload x p bf sz =>
+    cases h with
+    | bfload h0 h1 hp h2 h3 h4 => exact ⟨_, .bfload h0 h1 (by rw [← eval_ren hu]; exact hp) h2 h3 h4, _, rfl, rfl⟩
+  | bfstore p v bf sz ini =>
+    simp only [instrUses, List.mem_append] at hu
+    cases h with
+    | bfstore h0 hp hv h3 h4 h5 h6 h7 h8 =>
+      exact ⟨_, .bfstore h0 (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) h3 h4 h5 h6 h7 h8, rfl, rfl⟩
+    | bfinit h0 hp hv h3 h4 h5 h6 h7 =>
+      exact ⟨_, .bfinit h0 (by rw [← eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+        (by rw [← eval_ren fun x hx => hu x (.inr hx)]; exact hv) h3 h4 h5 h6 h7, rfl, rfl⟩
 
 /-- **A step of the original instruction is a step of the renamed one.** -/
 theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap u x) = ρs x)
@@ -313,6 +325,15 @@ theorem step_ren' {i : Instr} {m ρs' m'} (hu : ∀ x ∈ instrUses i, ρ (rmap 
   | vaArgOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 h10 => exact ⟨_, .vaArgOvf h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9 h10, _, rfl, rfl⟩
   | vaArgSse h0 hp h2 h3 h4 h5 h6 h7 h8 h9 => exact ⟨_, .vaArgSse h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9, _, rfl, rfl⟩
   | vaArgSseOvf h0 hp h2 h3 h4 h5 h6 h7 h8 h9 h10 => exact ⟨_, .vaArgSseOvf h0 (by rw [eval_ren hu]; exact hp) h2 h3 h4 h5 h6 h7 h8 h9 h10, _, rfl, rfl⟩
+  | bfload h0 h1 hp h2 h3 h4 => exact ⟨_, .bfload h0 h1 (by rw [eval_ren hu]; exact hp) h2 h3 h4, _, rfl, rfl⟩
+  | bfstore h0 hp hv h3 h4 h5 h6 h7 h8 =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .bfstore h0 (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) h3 h4 h5 h6 h7 h8, rfl, rfl⟩
+  | bfinit h0 hp hv h3 h4 h5 h6 h7 =>
+    simp only [instrUses, List.mem_append] at hu
+    exact ⟨_, .bfinit h0 (by rw [eval_ren fun x hx => hu x (.inl hx)]; exact hp)
+      (by rw [eval_ren fun x hx => hu x (.inr hx)]; exact hv) h3 h4 h5 h6 h7, rfl, rfl⟩
 
 /-- **A volatile access of the renamed instruction is one of the
 original**, with the same event. -/
