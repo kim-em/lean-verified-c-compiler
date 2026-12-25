@@ -54,10 +54,81 @@ placement. -/
 def SameBlockCon (m : Mem) (c : PlaceCon) : Prop :=
   ∃ b o₁ o₂, m.isAlive b ∧ c = ⟨.blk b o₁, .blk b o₂, o₁ == o₂⟩
 
-/-- `m'` is `m` with more constraints recorded by comparisons of
-pointers into one live block. -/
+/-- **A constraint `Red.ptrEq` records whose outcome holds in every
+consistent placement of `m`** (`ObsCon.holds`): two pointers into one live
+block (`SameBlockCon`); a pointer into a live block and the null pointer,
+unequal (`Consistent` places every block at a positive address); two
+integer addresses; or two pointers strictly inside two distinct live
+blocks whose lifetimes overlap, unequal (`Consistent` keeps such blocks
+apart). -/
+inductive ObsCon (m : Mem) : PlaceCon → Prop
+  | sameBlock {b o₁ o₂} : m.isAlive b → ObsCon m ⟨.blk b o₁, .blk b o₂, o₁ == o₂⟩
+  | nullR {b o} : m.isAlive b → ObsCon m ⟨.blk b o, .addr 0, false⟩
+  | nullL {b o} : m.isAlive b → ObsCon m ⟨.addr 0, .blk b o, false⟩
+  | addr {x y} : ObsCon m ⟨.addr x, .addr y, x == y⟩
+  | apart {b₁ b₂ o₁ o₂ blk₁ blk₂} : b₁ ≠ b₂ → m.blocks b₁ = some blk₁ → m.blocks b₂ = some blk₂ →
+      blk₁.alive → blk₂.alive → o₁ < blk₁.size → o₂ < blk₂.size →
+      Mem.lifetimesOverlap blk₁ blk₂ → Mem.lifetimesOverlap blk₂ blk₁ → ObsCon m ⟨.blk b₁ o₁, .blk b₂ o₂, false⟩
+
+theorem SameBlockCon.obsCon {m : Mem} {c : PlaceCon} (h : SameBlockCon m c) : ObsCon m c := by
+  obtain ⟨b, o₁, o₂, hb, rfl⟩ := h; exact .sameBlock hb
+
+/-- The blocks of `m` alive there, with the same size and lifetime in
+`m'`: what an `ObsCon` asks of a memory. -/
+def LiveSame (m m' : Mem) : Prop :=
+  ∀ b blk, m.blocks b = some blk → blk.alive = true →
+    ∃ blk', m'.blocks b = some blk' ∧ blk'.alive = true ∧ blk'.size = blk.size ∧ blk'.born = blk.born ∧
+      blk'.died = blk.died
+
+theorem LiveSame.of_blocks {m m' : Mem} (h : m'.blocks = m.blocks) : LiveSame m m' :=
+  fun b blk hb ha => ⟨blk, by rw [h]; exact hb, ha, rfl, rfl, rfl⟩
+
+theorem LiveSame.isAlive {m m' : Mem} (h : LiveSame m m') {b : BlockId} (hb : m.isAlive b) : m'.isAlive b := by
+  obtain ⟨blk, hb, ha⟩ := hb
+  obtain ⟨blk', hb', ha', -⟩ := h b blk hb ha
+  exact ⟨blk', hb', ha'⟩
+
+/-- An `ObsCon` moves to a memory with the same live blocks. -/
+theorem ObsCon.mono {m m' : Mem} {c : PlaceCon} (h : ObsCon m c) (hl : LiveSame m m') : ObsCon m' c := by
+  cases h with
+  | sameBlock hb => exact .sameBlock (hl.isAlive hb)
+  | nullR hb => exact .nullR (hl.isAlive hb)
+  | nullL hb => exact .nullL (hl.isAlive hb)
+  | addr => exact .addr
+  | apart hne h₁ h₂ ha₁ ha₂ hs₁ hs₂ hov₁ hov₂ =>
+    obtain ⟨blk₁', h₁', ha₁', hz₁, hb₁, hd₁⟩ := hl _ _ h₁ ha₁
+    obtain ⟨blk₂', h₂', ha₂', hz₂, hb₂, hd₂⟩ := hl _ _ h₂ ha₂
+    refine .apart hne h₁' h₂' ha₁' ha₂' (hz₁ ▸ hs₁) (hz₂ ▸ hs₂) ?_ ?_
+    · simpa [Mem.lifetimesOverlap, hb₁, hd₂] using hov₁
+    · simpa [Mem.lifetimesOverlap, hb₂, hd₁] using hov₂
+
+/-- **An observation holds in every consistent placement.** -/
+theorem ObsCon.holds {m : Mem} {c : PlaceCon} (h : ObsCon m c) {pl : BlockId → Nat} (hpl : Mem.Consistent m pl) :
+    decide (Mem.locOf pl c.p = Mem.locOf pl c.q) = c.eq := by
+  cases h with
+  | @sameBlock b o₁ o₂ => by_cases ho : o₁ = o₂ <;> simp [Mem.locOf, ho]
+  | nullR hb =>
+    obtain ⟨blk, hb, -⟩ := hb
+    have := (hpl.1 _ _ hb).2.1
+    simp [Mem.locOf]; omega
+  | nullL hb =>
+    obtain ⟨blk, hb, -⟩ := hb
+    have := (hpl.1 _ _ hb).2.1
+    simp [Mem.locOf]; omega
+  | @addr x y =>
+    by_cases e : x = y
+    · simp [Mem.locOf, e]
+    · have : ¬ x.toNat = y.toNat := fun h' => e (BitVec.eq_of_toNat_eq h')
+      simp [Mem.locOf, e, this]
+  | apart hne h₁ h₂ _ _ hs₁ hs₂ hov₁ hov₂ =>
+    have := hpl.2.1 _ _ _ _ hne h₁ h₂ hov₁ hov₂
+    simp only [Mem.locOf]
+    exact decide_eq_false (by omega)
+
+/-- `m'` is `m` with more constraints recorded by pointer comparisons
+whose outcomes hold in every consistent placement (`ObsCon`). -/
 def Observed (m m' : Mem) : Prop :=
-  ∃ cs : List PlaceCon, m' = { m with constraints := cs ++ m.constraints } ∧ ∀ c ∈ cs, SameBlockCon m c
+  ∃ cs : List PlaceCon, m' = { m with constraints := cs ++ m.constraints } ∧ ∀ c ∈ cs, ObsCon m c
 
 namespace Observed
 
@@ -72,7 +143,7 @@ theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Observed m₁ m₂) (h₂ : Observe
   refine ⟨cs₂ ++ cs₁, by simp, ?_⟩
   intro c hc
   rcases List.mem_append.mp hc with hc | hc
-  · exact hc₂ c hc
+  · exact (hc₂ c hc).mono (LiveSame.of_blocks rfl)
   · exact hc₁ c hc
 
 theorem next {m m' : Mem} (h : Observed m m') : m'.next = m.next := by
@@ -97,9 +168,9 @@ theorem extCalls {m m' : Mem} (h : Observed m m') : m'.extCalls = m.extCalls := 
 theorem rest {m m' : Mem} (h : Observed m m') : { m' with constraints := m.constraints } = m := by
   obtain ⟨cs, rfl, -⟩ := h; rfl
 
-/-- The constraints added, each of pointers into one live block. -/
+/-- The constraints added, each an `ObsCon`. -/
 theorem constraints {m m' : Mem} (h : Observed m m') :
-    ∃ cs, m'.constraints = cs ++ m.constraints ∧ ∀ c ∈ cs, SameBlockCon m c := by
+    ∃ cs, m'.constraints = cs ++ m.constraints ∧ ∀ c ∈ cs, ObsCon m c := by
   obtain ⟨cs, rfl, hc⟩ := h; exact ⟨cs, rfl, hc⟩
 
 theorem cellsEq {m m' : Mem} (h : Observed m m') : CellsEq m' m := by
@@ -117,7 +188,12 @@ theorem isAlive_iff {m m' : Mem} (h : Observed m m') (b : BlockId) : m'.isAlive 
 /-- The comparison `Red.ptrEq` makes of two pointers into one live block. -/
 theorem observe {m : Mem} {b : BlockId} {s₁ s₂ : PtrSub} (hb : m.isAlive b) (o₁ o₂ : Nat) :
     Observed m (m.observe (.blk b o₁ s₁) (.blk b o₂ s₂) (o₁ == o₂)) :=
-  ⟨[⟨.blk b o₁, .blk b o₂, o₁ == o₂⟩], rfl, by simpa using ⟨b, o₁, o₂, hb, rfl⟩⟩
+  ⟨[⟨.blk b o₁, .blk b o₂, o₁ == o₂⟩], rfl, by simpa using ObsCon.sameBlock hb⟩
+
+/-- One recorded comparison whose outcome is an `ObsCon`. -/
+theorem observe_obsCon {m : Mem} {p q : Ptr} {r : Bool} (h : ObsCon m ⟨p.loc, q.loc, r⟩) :
+    Observed m (m.observe p q r) :=
+  ⟨[⟨p.loc, q.loc, r⟩], rfl, by simpa using h⟩
 
 /-- **An observation holds in every placement.** -/
 theorem sameBlockCon_holds {m : Mem} {c : PlaceCon} (h : SameBlockCon m c) (pl : BlockId → Nat) :
@@ -135,7 +211,7 @@ theorem consistent_iff {m m' : Mem} (h : Observed m m') (pl : BlockId → Nat) :
   · rintro ⟨h₁, h₂, h₃⟩
     refine ⟨h₁, h₂, fun c hc' => ?_⟩
     rcases hc' with hc' | hc'
-    · exact sameBlockCon_holds (hc c hc') pl
+    · exact (hc c hc').holds ⟨h₁, h₂, h₃⟩
     · exact h₃ c hc'
 
 theorem placement_iff {m m' : Mem} (h : Observed m m') (pl : BlockId → Nat) :
