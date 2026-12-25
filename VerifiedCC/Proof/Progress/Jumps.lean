@@ -444,6 +444,7 @@ theorem JInv.step_gr (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true →
     cases (plug_GR hp he).1 with
     | src he => cases he with
       | node hk => simp [kidsOf] at hk
+      | vm hk => simp [vmKids] at hk
   | stmtExprEnd =>
     obtain ⟨-, -, P, B, -, -, hk⟩ := hs
     rcases hk with hk | ⟨h, -⟩

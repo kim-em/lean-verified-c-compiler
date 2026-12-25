@@ -138,7 +138,8 @@ theorem memStmt_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vo ao : Bool) :
 
 theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo ao : Bool) :
     initStep (ctxRw N X) ty st fl vl vo ao = initStep X ty st fl vl vo ao := by
-  cases st <;> cases fl <;> cases vl <;> simp only [initStep, atomVolInit, expr_ctxRw, fits_ctxRw, ctxRw, rewriteProg_composites, rewriteProg_enums]
+  cases st <;> cases fl <;> cases vl <;>
+    simp only [initStep, atomVolInit, expr_ctxRw, fits_ctxRw, ctxRw, rewriteProg_composites, rewriteProg_enums]
 
 /-- A lifted block-scope static's entry (`.vmStatic`) is of no linkage,
 which no rewritten entry is. -/

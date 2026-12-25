@@ -2,11 +2,11 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 import VerifiedCC.IR.Lc.LowerTests
 
 /-!
-# Tests of the pipeline (`Compile/Pipeline.lean`)
+# Tests of the pipeline (`Compile/Pipeline.lean`, and its x86-64 instance `Compile/X64.lean`)
 
 Every accepted first-slice program (`tests/intake/accept`) passes the
 checks after the middle end (`ShapeExtra`, `progExtra`) and compiles

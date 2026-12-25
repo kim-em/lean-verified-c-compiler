@@ -654,7 +654,8 @@ structure ECtx where
   /-- The entry-read test `convKind` consults, a supplied predicate (by
   default always `false`). `funcScalar` and `funcMem` set it to
   `entryAtOf body`: `x` is a volatile parameter of the function and `t`
-  its type with `volatile` removed, `C.EntryRead`'s shape. -/
+  its type with `volatile` removed, `C.EntryRead`'s shape (`convKind`
+  also asks the entry-only marker). -/
   entryAt : String → QualType → Bool := fun _ _ => false
 
 /-- **The entry-read test of a function's parameters** (`ECtx.entryAt`):
@@ -665,49 +666,57 @@ def entryAtOf (body : FunctionBody) (x : String) (t : QualType) : Bool :=
   body.params.toList.any fun p => p.var.name == x && p.var.type.quals.volatile &&
     t == .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
 
-/-- **How an lvalue conversion of `e` reads** (`Instr.load`): an `entry`
-read (`LoadKind.entry`) when `e` is a local variable read at a
-non-volatile type that `X.entryAt` approves, else `readKind` of its type.
-In the function context (`entryAtOf body`) that is `C.EntryRead`'s
-shape, the read `C.volEntry` makes of a volatile parameter's bound value
-(`C.paramRead`: the parameter by name, through its type with `volatile`
-removed): `convKind_entry_iff`, at an `AtomR` of the activation, is the
-classification. The simulation of the `entry` load (`head_load`) further
-needs the parameter's type to be an integer other than `_Bool`
+/-- **How an lvalue conversion of `e` reads** (`Instr.load`), `cst` the
+conversion's `fromCast` flag: an `entry` read (`LoadKind.entry`) when
+the conversion carries the entry-only marker (`cst`, `C.paramRead`'s)
+and `e` is a local variable read at a non-volatile type that
+`X.entryAt` approves, else `readKind` of its type. In the function
+context (`entryAtOf body`) that is `C.EntryRead`, the read `C.volEntry`
+makes of a volatile parameter's bound value (`C.paramRead`: the
+parameter by name, through its type with `volatile` removed, marked):
+`convKind_entry_iff`, at an `AtomR` of the activation, is the
+classification. A source read is never one: the frontend never marks an
+lvalue conversion (`CastFlagOK`) and `Typed.func` refuses a body with
+the marker (`Typed.entryMark`). The shape is still tested, so the
+classification needs no invariant that marked reads have it. The
+simulation of the `entry` load (`head_load`) further needs the
+parameter's type to be an integer other than `_Bool`
 (`NodeEnv.volParam`, from `ObjsVolOK`), and the proof assumes that
-domain: a `volatile _Bool` parameter's read is `C.EntryRead`-shaped,
+domain: a `volatile _Bool` parameter's entry read is a `C.EntryRead`,
 but the model's x86-64 `_Bool` chunk refuses a byte (such as 2) that the
-lowered integer read decodes (a trap representation, C17 6.2.6.1p5).
-Within that domain no intake exclusion of EntryRead-shaped source reads
-is needed. At the third flip, when volatile
-parameters are admitted, the shape test is to become ruling (iii)'s
-entry-only marker test: the marker on `C.paramRead`'s conversion has to
-reach this test (which sees the operand only), and the shape-dependent
-lemmas follow; `convKind_entry_iff` is the proof obligation the new test
-has to meet. -/
-def convKind (X : ECtx) (e : Ast.Expr) : LoadKind :=
+lowered integer read decodes (a trap representation, C17 6.2.6.1p5). -/
+def convKind (X : ECtx) (e : Ast.Expr) (cst : Bool) : LoadKind :=
   match e with
-  | .mk (.var (.local x)) t _ _ => if !t.quals.volatile && X.entryAt x t then .entry else readKind X.T X.P.enums t
+  | .mk (.var (.local x)) t _ _ => if cst && !t.quals.volatile && X.entryAt x t then .entry else readKind X.T X.P.enums t
   | _ => readKind X.T X.P.enums e.ty
 
 /-- A volatile lvalue's conversion reads by `readKind` (`convKind`'s
 `entry` reads are through non-volatile lvalues). -/
-theorem convKind_of_vol (X : ECtx) {e : Ast.Expr} (h : e.ty.quals.volatile = true) :
-    convKind X e = readKind X.T X.P.enums e.ty := by
+theorem convKind_of_vol (X : ECtx) {e : Ast.Expr} (cst : Bool) (h : e.ty.quals.volatile = true) :
+    convKind X e cst = readKind X.T X.P.enums e.ty := by
   unfold convKind; split
   · simp_all [Ast.Expr.ty]
   · rfl
 
 /-- An `entry` read is of a variable (`convKind`'s shape). -/
-theorem convKind_entry_local {X : ECtx} {e : Ast.Expr} (h : convKind X e = .entry) :
+theorem convKind_entry_local {X : ECtx} {e : Ast.Expr} {cst : Bool} (h : convKind X e cst = .entry) :
     ∃ x t c l, e = .mk (.var (.local x)) t c l := by
   unfold convKind at h; split at h
   · exact ⟨_, _, _, _, rfl⟩
   · exact absurd h (readKind_ne_entry _ _ _)
 
+/-- An `entry` read carries the entry-only marker (`convKind`'s `cst`). -/
+theorem convKind_entry_marked {X : ECtx} {e : Ast.Expr} {cst : Bool} (h : convKind X e cst = .entry) :
+    cst = true := by
+  unfold convKind at h; split at h
+  · split at h
+    · rename_i hc; simp only [Bool.and_eq_true] at hc; exact hc.1.1
+    · exact absurd h (readKind_ne_entry _ _ _)
+  · exact absurd h (readKind_ne_entry _ _ _)
+
 /-- `convKind` is `entry` or `readKind`. -/
-theorem convKind_cases (X : ECtx) (e : Ast.Expr) :
-    convKind X e = .entry ∨ convKind X e = readKind X.T X.P.enums e.ty := by
+theorem convKind_cases (X : ECtx) (e : Ast.Expr) (cst : Bool) :
+    convKind X e cst = .entry ∨ convKind X e cst = readKind X.T X.P.enums e.ty := by
   unfold convKind; split
   · split
     · exact .inl rfl
@@ -751,12 +760,12 @@ def rvalueNode (X : ECtx) (ty : QualType) : ExprNode → (floats : Bool := false
     | .flt .f32, .binary32 b => pure (some ⟨.flt .f32, .fconst (f := .f32) b⟩)
     | .flt .f64, .binary64 b => pure (some ⟨.flt .f64, .fconst (f := .f64) b⟩)
     | _, _ => fail "a floating constant of another format than its type's"
-  | .conv .lvalue e _ _ _, fl => do
+  | .conv .lvalue e cst _ _, fl => do
     let a ← lvalue X e fl
     let t ← styOf X.P.enums X.T ty fl
     let al ← alignOfQ X.T X.P.enums e.ty
     let x ← fresh t
-    loadI x a al (convKind X e) e.ty
+    loadI x a al (convKind X e cst) e.ty
     pure (some ⟨t, .temp x⟩)
   | .conv .arrayDecay e _ _ _, fl | .conv .functionDecay e _ _ _, fl => do
     pure (some ⟨.ptr, ← lvalue X e fl⟩)
@@ -1939,7 +1948,7 @@ def entrySrc (body : FunctionBody) : Ast.Stmt :=
 /-- **The statement a definition runs on entry, lowered** (`entrySrc`):
 `C.volEntry`'s block for a function with a volatile parameter, else its
 body. The volatile parameters' initialisations' reads (`C.paramRead`)
-are `entry` reads by their shape (`convKind`) when `X`'s entry-read test
+are `entry` reads by their marker and shape (`convKind`) when `X`'s entry-read test
 is the body's (`X.E.entryAt = entryAtOf body`, as `funcScalar` and
 `funcMem` set it). With the default test they are ordinary loads; with
 another, each read's kind is whatever that test gives it. -/

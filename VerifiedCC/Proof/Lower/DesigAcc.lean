@@ -39,7 +39,7 @@ volatile part is refused (`LocalMembersOK`), so the member typing is
 vacuous there. The entry read of a volatile parameter (`C.EntryRead`),
 the C model's silent load for parameter binding, is not an ordinary
 access (`OrdAccess.scalar` excludes it); the lowering reads an
-EntryRead-shaped conversion by `LoadKind.entry` (`convKind_entry_iff`).
+`C.EntryRead` conversion (marked, of its shape) by `LoadKind.entry` (`convKind_entry_iff`).
 -/
 
 namespace VerifiedCC.Proof.Lower

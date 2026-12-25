@@ -98,9 +98,9 @@ theorem exec_initEnter {x : String} {e : Ast.Expr} {k a stk m} {b : BlockId} {lv
     | initS hb' hlv' => rw [hb] at hb'; cases hb'; rw [hlv] at hlv'; cases hlv'; exact ⟨rfl, rfl⟩
     | initAgg hb' hlv' hc' => rw [hlv] at hlv'; cases hlv'; simp [hcomp] at hc'
   have hsub : subobject L.target (L.comps a.unit) (L.enums a.unit) lv.type (#[] : Array SubobjectStep).toList = some (0, lv.type) := rfl
-  have hnc : ∀ c, lv.type.ty = .composite c → volAbove (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList = false := by
-    intro c hc'; simp [hc', holdsComp] at hcomp
-  refine Exec.det (.initStore hsub hnc) ?_ h
+  have hiv : inheritVol (L.comps a.unit) lv.type (#[] : Array SubobjectStep).toList lv.type = lv.type := by
+    simp [inheritVol, inheritsVol, volAbove]
+  refine Exec.det (.initStore hsub) ?_ (by rw [hiv]; exact h)
   intro l st hs
   cases hs with
   | initStore hs' => rw [hsub] at hs'; cases hs'; exact ⟨rfl, rfl⟩

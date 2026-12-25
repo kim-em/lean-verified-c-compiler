@@ -960,9 +960,15 @@ def atomVolInit (X : Ctx) (ty : QualType) (path : Array SubobjectStep) (sty : Qu
 
 /-- An initialisation step of the object of type `ty`: the subobject
 exists (`C.subobject`) within the object (`fits`), and a store stores a
-value of its type; a zero initialisation's subobject satisfies
-`!C.hasVolatile` (see there; for the rule see `C.Step.initZero`; for the
-intake's refusals see `Slice.checkObjTy`
+value of its type, at the subobject's own type (`!C.inheritsVol`: not
+volatile only through an enclosing object, which `C.Step.initStore`
+stores at the inherited type); a zero initialisation's subobject satisfies
+`!C.hasVolatile` and is not inside a volatile object (`!C.volAbove`).
+That check is stricter than the semantic one, `C.Step.initZero`, which
+asks `C.inheritsVol` false or a structure or union, and so also zeroes
+an unqualified complex or `nullptr_t` leaf or a structure inside a
+volatile object by a plain write. The checker refuses all of them. For
+the intake's refusals see `Slice.checkObjTy`
 for a volatile-qualified object and `Slice.checkCompObj` for an
 aggregate with a volatile member); a string step's array is
 `fits` and admitted by `Slice.strArrOk` (see there; for the semantic
@@ -972,21 +978,24 @@ atomic type, which has no slice type. -/
 def initStep (X : Ctx) (ty : QualType) : InitStep → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → Bool
   | .store path e, false, false, vo, atom => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => ((match vo with | false => QualType.slice? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty) | true => Slice.QualType.sliceV? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty))).isSome && expr X e false false vo atom && tyOf X.P.enums e vo == (match vo with | false => QualType.slice? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty) | true => Slice.QualType.sliceV? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty)) &&
-        fits X ty off sty
+        fits X ty off sty && !C.inheritsVol X.P.composites ty path.toList sty
     | none => false
   -- With `floats`, also a store of a floating value into a floating subobject.
   | .store path e, true, false, vo, atom => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => (((match vo with | false => QualType.slice? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty) | true => Slice.QualType.sliceV? X.P.enums (atomView (atom && !atomVolInit X ty path sty) sty))).isSome || (QualType.flt? (atomView (atom && !atomVolInit X ty path sty) sty)).isSome) && expr X e true false vo atom &&
-        sameVal X.P.enums e.ty (atomView (atom && !atomVolInit X ty path sty) sty) vo && fits X ty off sty
+        sameVal X.P.enums e.ty (atomView (atom && !atomVolInit X ty path sty) sty) vo && fits X ty off sty &&
+        !C.inheritsVol X.P.composites ty path.toList sty
     | none => false
   -- With `vla`, also a store of a pointer to a variable length array
   -- (`int (*p)[n] = a;`), at the variably modified views.
   | .store path e, fl, true, vo, atom => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
     | some (off, sty) => ((Slice.QualType.vmSlice? X.P.enums sty).isSome || fl && (QualType.flt? sty).isSome) &&
-        expr X e fl true vo atom && sameValV X.P.enums e.ty sty && fits X ty off sty
+        expr X e fl true vo atom && sameValV X.P.enums e.ty sty && fits X ty off sty &&
+        !C.inheritsVol X.P.composites ty path.toList sty
     | none => false
   | .zero path, _, _, _, _ => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
-    | some (off, sty) => fits X ty off sty && !C.hasVolatile sty
+    | some (off, sty) => fits X ty off sty && !C.hasVolatile sty &&
+        !C.volAbove X.P.composites ty path.toList
     | none => false
   -- An array initialised from a string literal (`C.Step.initString`).
   | .string path units count, _, _, _, _ => match C.subobject X.T X.P.composites X.P.enums ty path.toList with
@@ -1383,6 +1392,14 @@ a `goto`'s target, and the lowering numbers it. -/
 def labelsOk (body : Stmt) : Bool :=
   (labelNames body).Nodup && (gotoNames body).all (· ∈ labelNames body)
 
+/-- An lvalue conversion carrying the entry-only marker (`fromCast`), which
+only the semantics' read of a volatile parameter at entry has
+(`C.paramRead`, `C.EntryRead`): the frontend marks only a kind a cast
+performs (`CastFlagOK`, `ConvKind.castable`), never `lvalue`. -/
+def entryMark : ExprNode → Bool
+  | .conv .lvalue _ true _ _ => true
+  | _ => false
+
 /-- The typing facts of a function definition: no parameter is a
 `_Bool`, and its parameters and locals have distinct names and object
 types with a positive size (`objSize`, structures and unions of the
@@ -1395,7 +1412,9 @@ C's values of type `_Bool` that the proof does not track
 (docs/C-SEMANTICS.md, *Known restrictions*). A variadic definition has a
 prototype (an identifier list has no ellipsis, C17 6.7.6p1), which a
 frontend type need not say, so it is asked here (`Slice.checkFunction`
-refuses the rest). -/
+refuses the rest). No expression of the body carries the entry-only
+marker (`entryMark`): the read `C.volEntry` makes of a volatile
+parameter is the semantics' own, never the program's (`C.EntryRead`). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → (mem : Bool := false) → Bool
   | false, false, vo, atom, mem =>
@@ -1415,7 +1434,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body false false vo atom mem &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
-    jumps false false b.body && labelsOk b.body
+    jumps false false b.body && (labelsOk b.body && !Slice.Stmt.anyNode entryMark b.body)
   -- With `floats`, also floating parameters, of the same floating types
   -- as the function type's.
   | true, false, vo, atom, mem =>
@@ -1434,7 +1453,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
     stmt X f.type.ret b.body true false vo atom mem &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
-    jumps false false b.body && labelsOk b.body
+    jumps false false b.body && (labelsOk b.body && !Slice.Stmt.anyNode entryMark b.body)
   -- With `vla`, the variably modified views of the parameters
   -- (`Slice.QualType.vmSlice?`), and the variable length array objects
   -- (`Slice.QualType.vlaObject?`): such an object has no static size (C17
@@ -1462,7 +1481,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (b.params.toList.map (·.var.name) ++ bv).Nodup &&
     stmt X f.type.ret b.body fl true &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body true &&
-    jumps false false b.body && labelsOk b.body
+    jumps false false b.body && (labelsOk b.body && !Slice.Stmt.anyNode entryMark b.body)
 
 /-- A function type with a signature of the slice: its parameters and
 result slice types (or `void`), so that the lowering gives it a signature

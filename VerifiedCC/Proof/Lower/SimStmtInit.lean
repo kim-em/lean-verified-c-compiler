@@ -150,7 +150,7 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
   obtain ⟨h1, h2⟩ := cfg_eq_parts hc
   have hsub' : C.subobject (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) ty path.toList = some (off, sty) := by
     rw [target_eq hS hX, comps_eq hA hX, enums_eq hA hX]; exact hsub
-  have hsl : initTy X.E.P.enums fl sty = true := by
+  have hsl : initTy X.E.P.enums fl sty = true ∧ C.inheritsVol X.E.P.composites ty path.toList sty = false := by
     obtain ⟨-, -, P₀, B₀, hP₀, -, hgk⟩ := hinv.sinv
     replace hgk := hgk.resolve_right (by rintro ⟨h, -⟩; cases h)
     have h₁ := (hgk.1 _ (List.mem_cons_self ..)).1
@@ -163,16 +163,20 @@ theorem initStore_init {vo : Bool} (F : ExprFactsAt fl) (hS : SettingAt fl vo ps
       rw [← enums_eq hA hX, CStep.enums_of_unit hP₀]; rfl
     cases fl <;>
     · simp only [hT, ← hT', hPc, hPe, hsub, Bool.not_false, Bool.true_or, Bool.true_and, Bool.and_eq_true] at h₁
-      have h₂ := h₁.1.1.1
+      refine ⟨?_, by simpa using h₁.2⟩
+      have h₂ := h₁.1.1.1.1
       first
         | exact sliceV_isSome_of_sliceAt (vo := vo) h₂
         | (simp only [initTy, Bool.or_eq_true] at h₂ ⊢; exact h₂.imp_left (sliceV_isSome_of_sliceAt (vo := vo)))
+  obtain ⟨hsl, hinh⟩ := hsl
+  have hiv : C.inheritVol ((srcL ps).comps a.unit) ty path.toList sty = sty := by
+    rw [comps_eq hA hX]; exact C.inheritVol_of hinh
   -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation,
   -- which the typing refuses: `initTy`)
   rw [nonAtomic_eq (notAtomic_of_initTy hsl)] at ht
-  refine start_stay F hS hcall IH (.initStore hsub'
-    (fun c hc => absurd hc (initTy_notComp hsl c))) hA hX hV
+  refine start_stay F hS hcall IH ?hstep hA hX hV
     (by rw [h1, h2]; simpa using StartAt.init hb hsub ht hal hl ho his hk hsl) hm hi hstk hd ?_ hinv hlr h
+  case hstep => exact hiv ▸ C.Step.initStore hsub'
   simp only [CMeas, cMeas, kMeas] at hlt ⊢; simp at hlt ⊢; omega
 
 /-- **A lowered zero store still to run** after C's zero
