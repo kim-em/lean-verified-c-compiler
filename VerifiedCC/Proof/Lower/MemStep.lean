@@ -15,7 +15,15 @@ node itself (`red_call_root`): C's reductions are inside its operands,
 which stay of no effect (`rstar_callRoot`). A head of their
 decomposition is then of no effect (`head_noEff`), so it is no combined
 redex, no `__builtin_trap()` and no volatile access (`NoEffR.not_comb`,
-`NoEffR.not_trap`, `NoEffR.not_volHead`).
+`NoEffR.not_trap`, `NoEffR.not_volHead`); a builtin's step
+(`RStarB`) is of none of them (`rstarB_callRoot`).
+
+`memExpr_kidStep`: a step of the operands' code (`MSAt.memExpr` at
+`MemMRAt.op`, before its `callMem`) is matched as `exprCode_step` matches
+one of another full expression's operands, at a member's `ptrAdd`
+(`ownL_step`) or at any other head (`own_headOK`), through
+`kids_decomp`; the operands are typed and of `GR` (`InvM.memOp`), and
+the code left has no call (`codeStep_callFree`). It holds at any `mem`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -24,6 +32,7 @@ namespace VerifiedCC.Proof.Lower
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend VerifiedCC.C VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
+open VerifiedCC.Sem VerifiedCC.C.Mem
 
 /-- **No `C.Red` rule fires at a call node** whose operands are of no
 effect (none is a pending store, for `pendLift`). -/
@@ -172,6 +181,26 @@ theorem NoEffR.not_volHead {h : C.RExpr} {c : List St} (hn : NoEffR h) : ¬VolHe
   · cases hn with
     | op hnd _ => simp [NodeNE, Frontend.Slice.ExprNode.noEffect] at hnd
 
+theorem callFree_flatS : ∀ {s : St}, St.callFree s = true → CallFree (flatS s)
+  | .skip, _ => .nil
+  | .seq a b, h => by
+    simp only [St.callFree, Bool.and_eq_true] at h
+    exact (callFree_flatS h.1).append (callFree_flatS h.2)
+  | .instr _, h | .callMem .., h | .endFull, h | .exit _, h | .ret _, h | .trap, h | .dynAlloc .., h
+  | .dynFree _, h | .alloca .., h | .goto .., h | .ite .., h | .block _, h | .loop _, h | .scope .., h
+  | .dynExit .., h | .label .., h | .case .., h | .dflt .., h | .switch .., h => CallFree.cons h .nil
+
+/-- **A step of code with no call** leaves code with no call. -/
+theorem codeStep_callFree {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {s s' : St} (h : CodeStep G ρ m s ρ' m' s')
+    (hs : St.callFree s = true) : CallFree (flatS s') := by
+  cases h with
+  | instr => exact .nil
+  | @ite _ _ _ s₁ s₂ _ b =>
+    simp only [St.callFree, Bool.and_eq_true] at hs
+    cases b
+    · exact callFree_flatS hs.2
+    · exact callFree_flatS hs.1
+
 /-- **The operands of a call returned in memory** in mid-evaluation are
 typed (`MemRAt.callOp`; the node itself is refused by `TRAt`, and is no
 stage of a statement expression) and of `GR`, at any `mem`. -/
@@ -203,4 +232,147 @@ theorem InvM.memOp {fl vo mem : Bool} {ps : List Program} [Profiles ps] {fn args
       | callOp _ hk => exact ⟨P, hP, hk, fun x hx => gr_kid hgr hx⟩
       | tr ht _ => exact (hnt ht).elim
 
+mutual
+theorem SeqEq.symm' : ∀ {e e' : C.RExpr}, SeqEq e e' → SeqEq e' e
+  | _, _, .src => .src
+  | _, _, .val => .val
+  | _, _, .loc => .loc
+  | _, _, .hole => .hole
+  | _, _, .op hs => .op (SeqEqL.symm' hs)
+  | _, _, .seqd hs => .seqd (SeqEq.symm' hs)
+  | _, _, .pend hs => .pend (SeqEq.symm' hs)
+
+theorem SeqEqL.symm' : ∀ {ks ks' : List C.RExpr}, SeqEqL ks ks' → SeqEqL ks' ks
+  | _, _, .nil => .nil
+  | _, _, .cons h hs => .cons (SeqEq.symm' h) (SeqEqL.symm' hs)
+end
+
+section
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool}
+
+/-- **A step of the code of the operands of a call returned in memory**
+(`MemMRAt.op`, before its `callMem`): as for an operand of another full
+expression (`exprCode_step`), at a member's `ptrAdd` (`ownL_step`) or at
+any other head (`own_headOK`), lifted through the decomposition of the
+operands (`kids_decomp`). The heads are of no effect (`head_noEff_mem`):
+no combined redex, no `__builtin_trap()` and no volatile access. C
+reaches the match of the call with the rest of the code, or goes wrong. -/
+theorem memExpr_kidStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
+    {E : C.EnvSpec} {log : List C.Event} {i S K a' stk' m' fn args fty gen ty kids c k bs a stk m l t' P}
+    {X : SCtx} {n code n' L B}
+    (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hm : MemMRAt X.E (a'.ctx us) a'.temps m fl (.op (.call fn args fty gen) ty kids) n code n')
+    (hc : (c = .discard ∧ bs = []) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
+    (hk : LowKAt fl X k L B) (hcode : cfg S K = (code ++ .endFull :: L, B)) (hme : MemEq m m') (hi : meas S K ≤ i)
+    (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hinv : InvM fl vo mem ps (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m))
+    (hnc : NotCall S) (hns : NoStutter S K) (hres : ActRes a'.fn S K)
+    (hcm : ∀ d f sg sz al vs rest, code ≠ .callMem d f sg sz al vs :: rest)
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    ReachAt fl EM ps us E i (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m, log) l t' := by
+  have hAt := hA.atomR hS.lower
+  rw [← hX] at hAt
+  have hmi : C.MInv m := hinv.sinv.1.1
+  have hE : X.E.P.enums = (actY P a).P.enums := by rw [hX]; rfl
+  have hcf := hm.callFree
+  cases hm with
+  | @op _ _ _ _ _ kf ks _ cc callee n₁ ca vs n₂ sig sz al hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf₀ hkne =>
+  have hne₀ : cc ++ ca ≠ [] := by
+    intro h; rw [h] at hcm; exact hcm _ _ _ _ _ _ [] rfl
+  obtain ⟨P', hP', hty, hgr⟩ := hinv.memOp hrm
+  rw [hA.prog] at hP'; cases hP'
+  have hdec := kids_decomp hAt hE hcal hargs hq hne₀ (rest := [.callMem ⟨n₂⟩ callee sig sz al vs])
+    (Q := fun ρ' m' e c => CallFree c → (∀ kids, e = .op (.call fn args fty gen) ty kids → ∀ x ∈ kids, NoEffR x) →
+      MemMRAt X.E (a'.ctx us) ρ' m' fl e n c (n₂ + 1))
+    (fun ρ' m' kf' ks' cc' ca' hcal' hargs' hq' hcf' hne' =>
+      .op hcal' hargs' hq' hrm hna hnf hva hsig hsz hal hat hco (by simpa using hcf'.left) (hne' _ rfl)) hgr hty
+  have hcode₁ : (cfg S K).1 = (cc ++ ca ++ [.callMem ⟨n₂⟩ callee sig sz al vs]) ++ .endFull :: L := by rw [hcode]
+  have hcf₁ : CallFree (cc ++ ca ++ [.callMem ⟨n₂⟩ callee sig sz al vs]) := hcf
+  -- The new state, from the match of the call after the step.
+  have hfin : ∀ {s' : St} {ρ' : Cfg.Temps} {mC' mL' : C.Mem} {y : C.RExpr} {c' : List St},
+      Lc.Step us E log (.stmt S K a' stk' m') none (.stmt s' K { a' with temps := ρ' } stk' mL') →
+      (kflat K).1 = c' ++ .endFull :: L →
+      MemMRAt X.E (a'.ctx us) ρ' mC' fl y n (flatS s' ++ c') (n₂ + 1) →
+      (∃ kids', y = .op (.call fn args fty gen) ty kids') → MemEq mC' mL' → meas s' K < meas S K →
+      MSAt EM ps us fl (meas s' K) (.stmt s' K { a' with temps := ρ' } stk' mL') (.expr y c (k.addBases bs) a stk mC') := by
+    intro s' ρ' mC' mL' y c' hst' hK₁ hmy hy hmem' _
+    obtain ⟨kids', rfl⟩ := hy
+    refine .memExpr (hA.temps ρ' fun _ hp => lcStep_resTemp_stk hst' (hA.resW hres hp).1) htm hX hV hmy ?_ hk
+      ?_ hmem' (Nat.le_refl _) hstk hdc
+    · rcases hc with ⟨h₁, h₂⟩ | h
+      · exact .inl ⟨h₁, h₂, fun _ _ h => by cases h⟩
+      · exact .inr h
+    · simp only [cfg, hK₁, List.append_assoc]
+      rw [show (kflat K).2 = B from congrArg Prod.snd hcode]
+  rcases hdec with hw | ⟨Kx, h, n₀, c₀, r₀, n₀', tail₀, hK, hrs, hc₀, hlo, ho, hgh, hth, hmc⟩ |
+    ⟨Kx, h, n₀, c₀, p₀, n₀', tail₀, hK, hrs, hc₀, hlo, ho, hgh, hth, hmc⟩
+  · exact .inl hw.bad
+  rotate_left
+  · -- A member's `ptrAdd` (`ownL_step`).
+    have hcs : (srcL ps).comps a.unit = X.E.P.composites := by
+      rw [CStep.comps_of_unit hA.prog, hX]; rfl
+    obtain ⟨s, rfl, hwr, hsh, -, hok₁, hok₂⟩ := ownL_step hAt hE hmi hcs ho hgh hth
+    rw [hc₀] at hcode₁ hcf₁
+    obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode₁) hns
+    obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
+    rotate_left
+    · exact .inl (((hok₂ (codeStuck_memEq hme hstuck)).ctx hK).pre hrs).bad
+    obtain ⟨ρ', mL', s', hcs', rfl⟩ := hstep
+    obtain ⟨mC', hcs'', hmem'⟩ := codeStep_memEq hme hcs'
+    rcases hok₁ ρ' mC' s' hcs'' with hw | ⟨h', hrs', hml'⟩
+    · exact .inl ((hw.ctx hK).pre hrs).bad
+    have hag := codeStep_agree hcs'' (lo := n₀) (hi := n₀') fun x hx' => hwr x (by simp_all)
+    have hme' := hmc ρ' mC' h' (flatS s' ++ []) (by simpa using hml') hag
+    have hrs₂ := hrs.trans (hrs'.ctx hK)
+    obtain ⟨kids', hy, hkn⟩ := rstar_callRoot hkne hrs₂
+    have hcfs : CallFree (flatS s' ++ [] ++ tail₀) := by
+      simpa using (codeStep_callFree hcs'' hcf₁.head).append hcf₁.tail
+    have hmy := hme' hcfs (fun _ h => by rw [hy] at h; cases h; exact hkn)
+    rcases RStar.star (E := E) (c := c) (k := k.addBases bs) (stk := stk) (log := log) hrs₂ with hstar | hbad
+    rotate_left
+    · exact .inl hbad
+    have hlt := codeStep_meas hcs'' K
+    refine .inr ⟨meas s' K, _, .inr ⟨hstar, by omega⟩, .inl (hfin (c' := tail₀) hst (by simpa using hK₁) (by simpa using hmy) ⟨_, hy⟩ hmem' hlt)⟩
+  have hnh := head_noEff_mem hK hkne hrs hrm hth
+  rcases ho.headOf with hho | ⟨ty', nm, fe, rfl, rfl⟩ | hvh
+  rotate_left
+  · exact hnh.not_trap.elim
+  · exact (hnh.not_volHead hvh).elim
+  obtain ⟨s, rest, rfl, hsh⟩ := hho.cons
+  rw [hc₀] at hcode₁ hcf₁
+  obtain ⟨rfl, hK₁⟩ := cfg_consD (by simpa using hcode₁) hns
+  have henv : NodeEnv X.E (a'.ctx us) (srcL ps) a h m :=
+    ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hA.prog, hX]; rfl,
+      by rw [CStep.enums_of_unit hA.prog, hX]; rfl, ((hinv.volAcc hS.novol).star hrs).ctx hK, hinv.expAddr m rfl,
+      hS.novol.volParam hinv.acts.1⟩
+  have hok := own_headOK (stepPartsAt fl) henv hE hgh hth ho hnh.not_comb (by rintro rfl; exact hsh)
+    (fun i hi => by subst hi; exact hsh.1)
+  obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
+  obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
+  rotate_left
+  · exact .inl (((hok.2 (codeStuck_memEq hme hstuck)).ctx hK).pre hrs).bad
+  obtain ⟨ρ', mL', s', hcs', rfl⟩ := hstep
+  obtain ⟨mC', hcs'', hmem'⟩ := codeStep_memEq hme hcs'
+  rcases hok.1 ρ' mC' s' hcs'' with hw | ⟨h', hrs', hmr'⟩
+  · exact .inl ((hw.ctx hK).pre hrs).bad
+  have hag := codeStep_agree hcs'' (lo := n₀) (hi := n₀') fun x hx' => hwr x (by simp_all)
+  obtain ⟨e', hrs'', hse⟩ := hrs'.ctx hK
+  have hrs₂ := hrs''.pre hrs
+  obtain ⟨kids', hy, hkn⟩ := rstarB_callRoot hkne hrs₂
+  have hcfs : CallFree (flatS s' ++ rest ++ tail₀) := by
+    have := hcf₁.tail
+    simpa using (codeStep_callFree hcs'' hcf₁.head).append this
+  have hmy := hmc ρ' mC' h' (flatS s' ++ rest) hmr' hag hcfs (fun kk h => by
+    rw [h, hy] at hse
+    obtain ⟨_, he, hks⟩ := seqEq_opL hse
+    cases he
+    exact NoEffR.seqEqL (SeqEqL.symm' hks) hkn)
+  rcases RStarB.star (E := E) (c := c) (k := k.addBases bs) (stk := stk) (log := log) hrs₂ with hstar | hbad
+  rotate_left
+  · exact .inl hbad
+  have hlt := codeStep_meas hcs'' K
+  refine .inr ⟨meas s' K, _, .inr ⟨hstar, by omega⟩, .inl (hfin (c' := rest ++ tail₀) hst (by simpa using hK₁) (by simpa using hmy.seqEq hse) ⟨_, hy⟩ hmem' hlt)⟩
+
+end
 end VerifiedCC.Proof.Lower
