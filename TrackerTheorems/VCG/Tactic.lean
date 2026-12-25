@@ -34,6 +34,7 @@ open Lean Meta Elab Tactic
 open VerifiedCC.C VerifiedCC.Logic LeanCFrontend
 
 initialize registerTraceClass `c_vcg
+initialize registerTraceClass `c_vcg.cost
 
 /-- Extension point of `c_side`: add `macro_rules | `(tactic| c_side_ext) => ..`. -/
 syntax "c_side_ext" : tactic
@@ -68,10 +69,32 @@ elab "c_mod_facts" : tactic => withMainContext do
     let (_, g) ← g.intro1P
     replaceMainGoal [g]
 
+/-- Clear the hypotheses `c_arith` does not use (any but propositions of
+naturals and integers and the target's), so that its `simp at *` sees no
+statement or frame. -/
+elab "c_arith_prep" : tactic => withMainContext do
+  let mut g ← getMainGoal
+  let keep (t : Expr) : MetaM Bool := do
+    let t := (← instantiateMVars t).cleanupAnnotations
+    if t.isAppOfArity ``Eq 3 then
+      let ty := (← instantiateMVars t.appFn!.appFn!.appArg!)
+      return ty.isConstOf ``Nat || ty.isConstOf ``Int || ty.isConstOf ``Target || ty.isConstOf ``Bool
+    if t.isAppOfArity ``LT.lt 4 || t.isAppOfArity ``LE.le 4 || t.isAppOfArity ``Ne 3 then return true
+    if t.isAppOfArity ``Not 1 then return true
+    return false
+  for d in (← getLCtx).decls.toList.reverse do
+    let some d := d | continue
+    if d.isImplementationDetail then continue
+    unless ← isProp d.type do continue
+    unless ← keep d.type do
+      try g ← g.clear d.fvarId catch _ => pure ()
+  replaceMainGoal [g]
+
 /-- The arithmetic of a side condition, the target's widths evaluated. -/
 syntax "c_arith" : tactic
 macro_rules
   | `(tactic| c_arith) => `(tactic| (
+      c_arith_prep
       (try simp only [‹Linked.target _ = _›] at *)
       (try simp only [c_norm, FitsSigned, Nat.reduceSub, Nat.reducePow, Nat.reduceMul, Nat.reduceAdd,
         Int.reducePow, Int.reduceNeg, Int.reduceToNat, ne_eq, ← Int.natCast_emod, ← Int.natCast_ediv] at *)
@@ -116,7 +139,7 @@ macro_rules
   | `(tactic| c_side) => `(tactic| (try simp only [List.toList_toArray] at ⊢) <;> first
       | c_eval_rfl
       | rfl
-      | assumption
+      | with_reducible assumption
       | decide
       | (apply IntsAt.ofFr <;> assumption)
       | (c_is_exists; exact ⟨_, rfl⟩)
@@ -127,6 +150,8 @@ macro_rules
       | ((try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
       | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit, ‹Linked.target _ = _›]; first | rfl | decide)
+      | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
+      | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
       | exact ParamsOK.nil'
       | (apply ParamsOK.consInt <;> c_side)
       | (apply ParamsOK.consPtr <;> c_side)
@@ -251,6 +276,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
   for (red, nm) in lemmas.map (true, ·) ++ second do
     if fallback.isSome && !red then break
     let s ← saveState
+    let hb₀ ← IO.getNumHeartbeats
     let r ← tryCatchRuntimeEx (do
         let gs ← if red then withTransparency .instances (g.apply (← mkConstWithFreshMVarLevels nm))
           else g.apply (← mkConstWithFreshMVarLevels nm)
@@ -261,6 +287,9 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
         s.restore
         if ex.isRuntime then g.withContext do trace[c_vcg] "c_val {nm}: {ex.toMessageData}"
         pure none
+    let hb ← IO.getNumHeartbeats
+    if hb - hb₀ > 20000000 then
+      g.withContext do trace[c_vcg.cost] "{nm} ({red}): {(hb - hb₀) / 1000} on{indentExpr ty}"
     match r with
     | some [] => return []
     | some left =>
@@ -479,7 +508,8 @@ elab_rules : tactic
     for nm in ← labelled `c_loop_rule do
       try
         let r := mkIdent nm
-        evalTactic (← `(tactic| refine $r $I $μ ?pass $a _ _ ?start))
+        Term.withoutErrToSorry <| withoutRecover <|
+          evalTactic (← `(tactic| refine $r $I $μ ?pass $a _ _ ?start))
         return
       catch _ => s.restore
     throwError "c_loop: no rule applies"
