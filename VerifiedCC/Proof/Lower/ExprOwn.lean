@@ -56,8 +56,9 @@ theorem HeadOKAt.instr {fl : Bool} {k : C.RExpr} {n n' : Nat} {i : Instr} {r : O
 theorem nis_of_gr {nd ty ks} (hg : GR L a (.op nd ty ks)) (hnc : ∀ f args fty gen, nd ≠ .call f args fty gen)
     (htr : ∀ nm fe, nd ≠ .builtin .trap ⟨[]⟩ nm fe)
     (hag : ¬ AggOK L.target (L.comps a.unit) (L.enums a.unit) nd ty := by simp [AggOK])
-    (hvo : ¬ VolOK L.target (L.enums a.unit) nd ty := by simp [VolOK]) : C.NodeInSlice L.target (L.enums a.unit) nd ty :=
-  nodeOK_slice (gr_op hg).1 hnc htr hag hvo
+    (hvo : ¬ VolOK L.target (L.enums a.unit) nd ty := by simp [VolOK])
+    (hat : ¬ AtomOK L.target (L.enums a.unit) nd := by simp [AtomOK]) : C.NodeInSlice L.target (L.enums a.unit) nd ty :=
+  nodeOK_slice (gr_op hg).1 hnc htr hag hvo hat
 
 theorem rb_temp {t : Sty} {x n' : Nat} (h : x < n') : RB n' (some ⟨t, .temp ⟨x⟩⟩) :=
   fun _ hv => by cases hv; exact ReadsBelow.temp h
