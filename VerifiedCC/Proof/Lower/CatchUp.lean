@@ -1061,6 +1061,12 @@ theorem MRAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :
   | _, _, _, _, _, _, .overflow .., hc, _, _ => by simp [Overflow.code] at hc
   | _, _, _, _, _, _, .ptrAdd _ _ _ hx _, hc, _, _ => by cases hx <;> simp at hc
   | _, _, _, _, _, _, .ptrAddTail _ _ _ hx _ _ _, hc, _, _ => by cases hx <;> simp at hc
+  | _, _, _, _, _, _, .vmPtrAdd .., hc, _, _ | _, _, _, _, _, _, .vmPtrAddSz .., hc, _, _
+  | _, _, _, _, _, _, .vmPtrDiff .., hc, _, _ | _, _, _, _, _, _, .vmPtrDiffSz .., hc, _, _ => by simp at hc
+  -- At `vla := false` no variably modified node is typed (`not_srcT_vm`).
+  | _, _, _, _, _, _, .vlaSizeof .., _, _, ht => by
+    obtain ⟨⟨_, _, h⟩, -⟩ := tr_op ht
+    exact (not_srcT_vm rfl h).elim
 
 /-- A designator whose remaining lowered code is empty: C catches up. -/
 theorem MLAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) :

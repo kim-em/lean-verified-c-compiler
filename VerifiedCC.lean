@@ -506,6 +506,7 @@ import VerifiedCC.Proof.Lower.SimCallVa
 import VerifiedCC.Proof.Lower.SimCall
 import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr
+import VerifiedCC.Proof.Lower.ExprVla
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.InvStep
 import VerifiedCC.Proof.Lower.TInvStep
