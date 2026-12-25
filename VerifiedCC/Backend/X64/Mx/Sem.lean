@@ -48,7 +48,11 @@ volatile byte of the units' static objects (`FlatLayout.vols`,
 every access but a `vload`'s read
 and a `vstore`'s write of its destination (`vexec`'s volatile access,
 checked against `accReserved` only), a `vstore`'s memory source
-included, an ordinary read; a store
+included, an ordinary read; not an atomic access that touches one
+(`atomHit`), which instead makes the volatile event when its access
+succeeds and goes wrong silently when it fails (`aexec`,
+`Step.atomVol`, `Step.atomVolWrong`, docs/design/ATOMICS.md,
+A5-1c-iii-b); a store
 to a byte not known to be writable (`writable`: only the stack, the
 units' objects that are not read-only and the environment's live
 allocations are; foreign read-only data and padding inside the units'
@@ -309,6 +313,18 @@ is checked against `accReserved` only; a `vstore`'s memory source, an
 ordinary read, against `ordReserved`. -/
 def ordReserved (FL : FlatLayout) (a : Act) (stk : List Frame) (x : Nat) : Bool :=
   accReserved FL a stk x || FL.volB x
+
+/-- The volatile bytes an access may hit while activation `a` runs on
+call stack `stk`: today the units' static objects' (`FlatLayout.volB`)
+only, since no slot has a volatile bit until volatile locals are
+admitted (docs/design/VOLATILE.md, the third flip, which adds the frames'
+volatile slot bytes here and to `ordReserved`). Each is ordinary-reserved
+(`volByte_ord`). -/
+def volByte (FL : FlatLayout) (_a : Act) (_stk : List Frame) (x : Nat) : Bool := FL.volB x
+
+theorem volByte_ord {FL : FlatLayout} {a : Act} {stk : List Frame} {x : Nat} (h : volByte FL a stk x = true) :
+    ordReserved FL a stk x = true := by
+  simp [ordReserved, show FL.volB x = true from h]
 
 /-- **The stack nobody owns**, a parameter of the semantics: the part of
 the stack that the environment may use while it has control, at a wait
@@ -733,6 +749,88 @@ def vexec (R Ro : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (C.Event ×
       pure (.vol true p (.mk w.n (low w v)), a.regs, m')
   | _ => .stuck
 
+/-- **An atomic access that hits a volatile byte** (`aload`, `astore`,
+`axchg`, `axadd`, `alock` whose `w.bytes` bytes touch `volByte`; as the
+flat machine's `FAct.atomHit`, docs/design/ATOMICS.md, A5-1c-iii-b).
+`false` for every other instruction, and where the address does not
+evaluate. -/
+def atomHit (a : Act) (stk : List Frame) : Instr → Bool
+  | .aload w _ x | .astore w _ x _ | .axchg w _ x _ | .axadd _ w _ x _ | .alock _ w x _ =>
+      match addrOf FL a x with
+      | some p => touches (volByte FL a stk) p w.bytes
+      | none => false
+  | _ => false
+
+/-- **The event evaluator of an atomic access**, with the reserved
+bytes `R` (`accReserved`, as `vexec`'s access): its event, and the new
+registers and memory. It does not check the hit itself: the step
+constructors that use it (`Step.atomVol`, `Step.atomVolWrong`) ask
+`atomHit`. It reads and writes as `exec` does; a
+load makes `vload`'s event (`C.Event.vol false`), a store `vstore`'s
+(`vol true`), and an exchange or read-modify-write one `volRMW` event
+with the old and the new word (as `Cfg.FAct.avinstr`). When a check
+fails the result is `.wrong`, with no event (`Step.atomVolWrong`).
+Every other instruction has none (`.stuck`). -/
+def aexec (R : Nat → Bool) (a : Act) (m : FMem) : Instr → Res (C.Event × Regs × FMem)
+  | .aload w dst x => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      pure (.vol false p (.mk w.n (low w (ofBytes bs))), a.regs.setW w dst (low w (ofBytes bs)), m)
+  | .astore w _ x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (a.regs src))
+      pure (.vol true p (.mk w.n (low w (a.regs src))), a.regs, m')
+  | .axchg w dst x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (a.regs src))
+      pure (.volRMW p (.mk w.n (low w (ofBytes bs))) (.mk w.n (low w (a.regs src))),
+        a.regs.setW w dst (low w (ofBytes bs)), m')
+  | .axadd sub w dst x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      let old := low w (ofBytes bs)
+      let y := low w (a.regs src)
+      let new := if sub then old - y else old + y
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (new.setWidth 64))
+      pure (.volRMW p (.mk w.n old) (.mk w.n new), a.regs.setW w dst old, m')
+  | .alock op w x src => do
+      let p ← Res.ofOption (addrOf FL a x)
+      let bs ← loadBytes R m p w.bytes
+      let old := low w (ofBytes bs)
+      let new := op.eval old (low w (a.regs src))
+      let m' ← storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (new.setWidth 64))
+      pure (.volRMW p (.mk w.n old) (.mk w.n new), a.regs, m')
+  | _ => .stuck
+
+/-- An instruction that is no atomic operation hits no volatile byte. -/
+theorem atomHit_of_not_atomic {a : Act} {stk : List Frame} {i : Instr} (h : i.isAtomic = false) :
+    atomHit FL a stk i = false := by
+  cases i <;> simp_all [Instr.isAtomic, atomHit]
+
+/-- A superset of touched bytes is touched. -/
+theorem touches_mono' {R V : Nat → Bool} (h : ∀ x, V x = true → R x = true) {a n : Nat}
+    (hv : touches V a n = true) : touches R a n = true := by
+  simp only [touches, List.any_eq_true] at hv ⊢
+  obtain ⟨i, hi, hx⟩ := hv
+  exact ⟨i, hi, h _ hx⟩
+
+/-- An atomic access that hits a volatile byte has no ordinary step:
+`ordReserved` holds the bytes it touches. -/
+theorem exec_wrong_of_atomHit {a : Act} {stk : List Frame} {m : FMem} {i : Instr}
+    (h : atomHit FL a stk i = true) : exec P FL (ordReserved FL a stk) a m i = .wrong := by
+  have hR : ∀ {x n : Nat}, touches (volByte FL a stk) x n = true → touches (ordReserved FL a stk) x n = true :=
+    touches_mono' fun _ hx => volByte_ord hx
+  cases i with
+  | aload w d x | astore w o x s | axchg w d x s | axadd sub w d x s | alock op w x s =>
+    simp only [atomHit] at h
+    cases hp : addrOf FL a x with
+    | none => simp [hp] at h
+    | some p =>
+      simp only [hp] at h
+      simp [exec, readOp, hp, loadBytes, storeBytes, bytesOf, hR h, bind, Res.ofOption]
+  | _ => simp [atomHit] at h
+
 /-- An instruction is run by at most one of `exec` and `vexec`. -/
 theorem exec_or_vexec_stuck (R R' Ro : Nat → Bool) (a : Act) (m : FMem) (i : Instr) :
     exec P FL R a m i = .stuck ∨ vexec P FL R' Ro a m i = .stuck := by
@@ -841,10 +939,26 @@ def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → P
 /-- The step relation. -/
 inductive Step : State → Option C.Event → State → Prop
   /-- An instruction other than a call, a volatile access or a
-  dynamic-stack instruction (each has its own rules below). -/
+  dynamic-stack instruction (each has its own rules below). On an atomic
+  access that hits a volatile byte, `exec` evaluates to `.wrong`
+  (`exec_wrong_of_atomHit`), so this rule does not apply, nor does
+  `execWrong`, which asks no hit: such an access has only its own rules
+  (`atomVol`, `atomVolWrong`). -/
   | exec {a i is t stk m ρ m'} : exec P FL (ordReserved FL a stk) a m i = .ok (ρ, m') →
       Step (.run a (i :: is) t stk m) none (.run { a with regs := ρ } is t stk m')
-  | execWrong {a i is t stk m} : exec P FL (ordReserved FL a stk) a m i = .wrong →
+  | execWrong {a i is t stk m} : atomHit FL a stk i = false → exec P FL (ordReserved FL a stk) a m i = .wrong →
+      Step (.run a (i :: is) t stk m) none .wrong
+  /-- An atomic access that hits a volatile byte (`atomHit`), with its
+  event (`aexec`), checked against `accReserved` as a volatile access
+  is, when its access succeeds. Its `exec` evaluates to `.wrong`
+  (`exec_wrong_of_atomHit`), but neither `exec` nor `execWrong` steps
+  it, so this is its only step. -/
+  | atomVol {a i is t stk m ev ρ m'} : atomHit FL a stk i = true →
+      aexec P FL (accReserved FL a stk) a m i = .ok (ev, ρ, m') →
+      Step (.run a (i :: is) t stk m) (some ev) (.run { a with regs := ρ } is t stk m')
+  /-- An undefined atomic access that hits a volatile byte (as `volWrong`). -/
+  | atomVolWrong {a i is t stk m} : atomHit FL a stk i = true →
+      aexec P FL (accReserved FL a stk) a m i = .wrong →
       Step (.run a (i :: is) t stk m) none .wrong
   /-- A volatile access, with its event (`vexec`). -/
   | vol {a i is t stk m ev ρ m'} : vexec P FL (accReserved FL a stk) (ordReserved FL a stk) a m i = .ok (ev, ρ, m') →

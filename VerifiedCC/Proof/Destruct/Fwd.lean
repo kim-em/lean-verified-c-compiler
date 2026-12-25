@@ -139,13 +139,33 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
         rw [exec_unit, hR]; exact ht
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
-    | execWrong h =>
+    | execWrong hh h =>
       have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
       rw [h] at hrel
       cases ht : exec P FL (ordReserved FL a stk) a' m i with
       | wrong =>
-        refine ⟨_, _, Step.execWrong ?_⟩
+        refine ⟨_, _, Step.execWrong (by rw [atomHit_agree FL hs stk' stk (hpos.uses hrg)]; exact hh) ?_⟩
         rw [exec_unit, hR]; exact ht
+      | ok p => rw [ht] at hrel; exact (hrel : False).elim
+      | stuck => rw [ht] at hrel; exact (hrel : False).elim
+    | atomVol hh h =>
+      have hrel := aexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+      rw [h] at hrel
+      cases ht : aexec P FL (accReserved FL a stk) a' m i with
+      | ok p =>
+        rcases p with ⟨ev', ρ', m''⟩
+        refine ⟨_, _, Step.atomVol (ev := ev') (ρ := ρ') (m' := m'')
+          (by rw [atomHit_agree FL hs stk' stk (hpos.uses hrg)]; exact hh) ?_⟩
+        rw [aexec_unit, hV]; exact ht
+      | wrong => rw [ht] at hrel; exact (hrel : False).elim
+      | stuck => rw [ht] at hrel; exact (hrel : False).elim
+    | atomVolWrong hh h =>
+      have hrel := aexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+      rw [h] at hrel
+      cases ht : aexec P FL (accReserved FL a stk) a' m i with
+      | wrong =>
+        refine ⟨_, _, Step.atomVolWrong (by rw [atomHit_agree FL hs stk' stk (hpos.uses hrg)]; exact hh) ?_⟩
+        rw [aexec_unit, hV]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | vol h =>

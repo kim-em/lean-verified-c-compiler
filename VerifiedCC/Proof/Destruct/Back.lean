@@ -183,13 +183,36 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
       exact ⟨_, _, Step.exec hsrc, .run (RunRel.body (same_with hs ρ' ρ) hfn hok (agree_upd hrg hup) hpos.next) hstk⟩
     | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
-  | execWrong h =>
+  | execWrong hh h =>
+    rw [atomHit_agree FL hs stk' stk (hpos.uses hrg)] at hh
     rw [exec_unit, ordReserved_rel hs hstk] at h
     have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
     cases hsrc : exec P FL (ordReserved FL a stk) a m i with
     | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
-    | wrong => exact ⟨_, _, Step.execWrong hsrc, .wrong⟩
+    | wrong => exact ⟨_, _, Step.execWrong hh hsrc, .wrong⟩
+    | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
+  | @atomVol _ _ _ _ _ _ ev ρ' m' hh h =>
+    rw [atomHit_agree FL hs stk' stk (hpos.uses hrg)] at hh
+    rw [aexec_unit, accReserved_rel hs hstk] at h
+    have hrel := aexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [h] at hrel
+    cases hsrc : aexec P FL (accReserved FL a stk) a m i with
+    | ok p =>
+      rcases p with ⟨ev', ρ, m''⟩
+      rw [hsrc] at hrel
+      obtain ⟨rfl, rfl, hup⟩ := hrel
+      exact ⟨_, _, Step.atomVol hh hsrc, .run (RunRel.body (same_with hs ρ' ρ) hfn hok (agree_upd hrg hup) hpos.next) hstk⟩
+    | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
+    | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
+  | atomVolWrong hh h =>
+    rw [atomHit_agree FL hs stk' stk (hpos.uses hrg)] at hh
+    rw [aexec_unit, accReserved_rel hs hstk] at h
+    have hrel := aexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [h] at hrel
+    cases hsrc : aexec P FL (accReserved FL a stk) a m i with
+    | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
+    | wrong => exact ⟨_, _, Step.atomVolWrong hh hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | @vol _ _ _ _ _ _ ev ρ' m' h =>
     rw [vexec_unit, accReserved_rel hs hstk, ordReserved_rel hs hstk] at h
