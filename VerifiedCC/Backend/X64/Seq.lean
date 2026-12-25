@@ -500,7 +500,11 @@ by an indirect jump (the target model refuses a `jcc`, whose size the
 layout decides, `layoutBranch`): `lea lr, r11`; `lea le, rdx`;
 `cmovne r11, rdx`; `jmp *rdx`; `le:`. A failed `cmpxchg` leaves the
 object's value in `rax`'s low `w` bits, which the retry uses. It leaves
-the old value in `rax`'s low `w` bits. -/
+the old value in `rax`'s low `w` bits. Under IBT (milestone 11,
+docs/design/HARDENING.md C1a) the `jmp *rdx` is one of the
+register-indirect jumps within a function that become `notrack`, like
+the branches', so neither label is a tracked destination or needs an
+`endbr64`. -/
 def loopCore (op : Mx.LockOp) (w : Bits) (lr le : String) : Code :=
   movReg .r10 .rax :: loadAt w .rax ++
   [.label lr, movReg .r11 .rax, loopAlu op, X86Asm.Atomic.cmpxchgIns (kw w) atomAt .r11, leaLabel .r11 lr,
