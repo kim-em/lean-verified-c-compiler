@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "68c5ac7682fdc183daa0a2b4a315e7b9145a0f778fb6b09b66864137e26d441a",
+  "digest": "7a44c92e63890ec2e3fab7eb52250287196a88634b112fd2cbb7fe986ade9ec4",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -491,7 +491,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "45917dad800f4db4289a4de1b3e9801289755567e481b75b0ac7491baa2daaad",
+  "digest": "61cac6712d0e92619f5a821af44a867e0e9cb427af245e52a1be4a4791cceddf",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -809,15 +809,27 @@
    "fail \"fetch.sh --verify-only accepts an extracted file whose execute bit changed (chmod $xcase)\"",
    "for xcase in \"u-x run.sh\" \"u+x data.txt\"; do",
    "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh --verify-only xdemo > \"$t/v.log\" 2>&1; then",
-   "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh xdemo > \"$t/v.log\" 2>&1 && [ -x \"$xu/run.sh\" ]; then",
-   "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh xdemo > \"$t/v.log\" 2>&1 \\\n&& [ -x \"$xu/run.sh\" ] && [ ! -x \"$xu/data.txt\" ] \\\n&& BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh --verify-only xdemo > /dev/null 2>&1; then",
    "if [ -z \"$lc_\" ]; then pass \"fetch.sh decodes a zip name under C (skipped: no UTF-8 locale here)\"",
    "if env \"$as\" BENCH_CACHE=\"$oc\" BENCH_MANIFEST=\"$man\" bench/fetch.sh --verify-only \"$rec\" > \"$t/e2.log\" 2>&1 \\\n&& grep -q \"^  ok: \" \"$t/e2.log\" && [ \"$(tail -1 \"$t/e2.log\")\" = \"fetch.sh: all checksums verified\" ] \\\n&& \"$chk\" \"$oc/$rec/unpacked\"; then",
    "if env \"$as\" PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/envnonet.log\" BENCH_CACHE=\"$oc\" BENCH_MANIFEST=\"$man\" \\\nbench/fetch.sh \"$rec\" > \"$t/e1.log\" 2>&1 \\\n&& grep -q \"^  ok: \" \"$t/e1.log\" && [ \"$(tail -1 \"$t/e1.log\")\" = \"fetch.sh: all checksums verified\" ] \\\n&& \"$chk\" \"$oc/$rec/unpacked\" && [ ! -e \"$t/envnonet.log\" ]; then",
    "pass \"fetch.sh --verify-only refuses an extracted file whose execute bit changed (chmod $xcase)\"",
    "pass \"fetch.sh ignores an inherited $as ($d), for a fetch and with --verify-only\"",
    "pass \"fetch.sh re-extracts a tree whose execute bit changed (chmod $xcase)\"",
-   "printf '#!/bin/sh\\necho x\\n' > \"$t/src/x/xpkg/run.sh\"; chmod 755 \"$t/src/x/xpkg/run.sh\""
+   "printf '#!/bin/sh\\necho x\\n' > \"$t/src/x/xpkg/run.sh\"; chmod 755 \"$t/src/x/xpkg/run.sh\"",
+   "PATH=\"$ac/bin:$PATH\" BENCH_CACHE=\"$ac/cache\" bench/fetch.sh demo > \"$t/v.log\" 2>&1; acl_rc=$?",
+   "[ \"$acl_rc\" != 0 ] && grep -q \"cannot make the lock file\" \"$t/v.log\" && [ ! -e \"$ac/cache/.lock.demo\" ] \\\n&& ! compgen -G \"$ac/cache/.tmp.*\" > /dev/null \\\n&& pass \"fetch.sh does not publish a lock file when getfacl fails\" \\\n|| fail \"fetch.sh with a failing getfacl: exit $acl_rc, $(tail -1 \"$t/v.log\")\"",
+   "chmod 755 \"$xu/run.sh\"; chmod 644 \"$xu/data.txt\"   # one change at a time",
+   "elif [[ \"$(tail -1 \"$t/v.log\")\" == \"fetch.sh: error: $xd\"* ]]; then",
+   "else fail \"fetch.sh --verify-only, cache -dcache: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh --verify-only, failing $xt: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "fail \"fetch.sh --verify-only accepts a tree whose listing of executable files failed ($xt $xa)\"",
+   "if (cd \"$t\" && BENCH_CACHE=-dcache BENCH_MANIFEST=\"$t/XMANIFEST\" \"$root/bench/fetch.sh\" --verify-only xdemo) > \"$t/v.log\" 2>&1 \\\n&& [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: all checksums verified\" ]; then",
+   "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh xdemo > \"$t/v.log\" 2>&1 && [ \"$(obit \"$xu/run.sh\")\" = x ]; then",
+   "if BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh xdemo > \"$t/v.log\" 2>&1 \\\n&& [ \"$(obit \"$xu/run.sh\")\" = x ] && [ \"$(obit \"$xu/data.txt\")\" = - ] \\\n&& BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh --verify-only xdemo > /dev/null 2>&1; then",
+   "if PATH=\"$t/xfail:$PATH\" BENCH_CACHE=\"$xc\" BENCH_MANIFEST=\"$t/XMANIFEST\" bench/fetch.sh --verify-only xdemo > \"$t/v.log\" 2>&1; then",
+   "if [ -z \"$lc_\" ]; then pass \"fetch.sh extracts a pax name under C (skipped: no ISO-8859-1 locale here)\"",
+   "pass \"fetch.sh --verify-only on a relative cache path beginning with -\"",
+   "pass \"fetch.sh --verify-only refuses a tree whose listing of executable files failed ($xt $xa, status $xs)\""
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",

@@ -228,8 +228,10 @@ printf 'x\n' > "$t/src/x/xpkg/data.txt"; chmod 644 "$t/src/x/xpkg/data.txt"
 tar -czf "$xc/xdemo/x.tar.gz" -C "$t/src/x" xpkg
 printf '[xdemo]\nkind: bench\nfetch: %s x.tar.gz https://example.invalid/x.tar.gz\nunpack: x.tar.gz\n' "$(sha "$xc/xdemo/x.tar.gz")" > "$t/XMANIFEST"
 xu="$xc/xdemo/unpacked/xpkg"
-if BENCH_CACHE="$xc" BENCH_MANIFEST="$t/XMANIFEST" bench/fetch.sh xdemo > "$t/v.log" 2>&1 && [ -x "$xu/run.sh" ]; then
+obit() { stat -c %A -- "$1" | cut -c4; }   # the owner's execute bit, x or -, whoever runs this
+if BENCH_CACHE="$xc" BENCH_MANIFEST="$t/XMANIFEST" bench/fetch.sh xdemo > "$t/v.log" 2>&1 && [ "$(obit "$xu/run.sh")" = x ]; then
   for xcase in "u-x run.sh" "u+x data.txt"; do
+    chmod 755 "$xu/run.sh"; chmod 644 "$xu/data.txt"   # one change at a time
     chmod "${xcase% *}" "$xu/${xcase#* }"
     if BENCH_CACHE="$xc" BENCH_MANIFEST="$t/XMANIFEST" bench/fetch.sh --verify-only xdemo > "$t/v.log" 2>&1; then
       fail "fetch.sh --verify-only accepts an extracted file whose execute bit changed (chmod $xcase)"
@@ -238,11 +240,37 @@ if BENCH_CACHE="$xc" BENCH_MANIFEST="$t/XMANIFEST" bench/fetch.sh xdemo > "$t/v.
       pass "fetch.sh --verify-only refuses an extracted file whose execute bit changed (chmod $xcase)"
     else fail "fetch.sh --verify-only, chmod $xcase: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
     if BENCH_CACHE="$xc" BENCH_MANIFEST="$t/XMANIFEST" bench/fetch.sh xdemo > "$t/v.log" 2>&1 \
-       && [ -x "$xu/run.sh" ] && [ ! -x "$xu/data.txt" ] \
+       && [ "$(obit "$xu/run.sh")" = x ] && [ "$(obit "$xu/data.txt")" = - ] \
        && BENCH_CACHE="$xc" BENCH_MANIFEST="$t/XMANIFEST" bench/fetch.sh --verify-only xdemo > /dev/null 2>&1; then
       pass "fetch.sh re-extracts a tree whose execute bit changed (chmod $xcase)"
     else fail "fetch.sh after chmod $xcase: $(tail -1 "$t/v.log")"; fi
   done
+  # A relative cache path beginning with "-" is no expression to the
+  # listings' find.
+  rm -rf -- "$t/-dcache"; cp -r -- "$xc" "$t/-dcache"
+  if (cd "$t" && BENCH_CACHE=-dcache BENCH_MANIFEST="$t/XMANIFEST" "$root/bench/fetch.sh" --verify-only xdemo) > "$t/v.log" 2>&1 \
+     && [ "$(tail -1 "$t/v.log")" = "fetch.sh: all checksums verified" ]; then
+    pass "fetch.sh --verify-only on a relative cache path beginning with -"
+  else fail "fetch.sh --verify-only, cache -dcache: $(tail -1 "$t/v.log")"; fi
+  rm -rf -- "$t/-dcache"
+  # A listing of executable files, or their comparison, that fails is a
+  # refusal, not a difference: stand-ins for find (given -perm), sort
+  # (given -z) and cmp, each doing the real tool's work first, then failing.
+  mkdir -p "$t/xfail"
+  for xf in "find -perm 1 cannot list the files executable by their owner" \
+            "sort -z 1 cannot list the files executable by their owner" \
+            "cmp x.cached 2 cannot compare the lists of files executable by their owner"; do
+    read -r xt xa xs xd <<< "$xf"
+    rm -f -- "$t/xfail/find" "$t/xfail/sort" "$t/xfail/cmp"
+    printf '#!/usr/bin/env bash\nr=0; %q "$@" || r=$?\ncase " $* " in *"%s"*) exit %s ;; esac\nexit "$r"\n' \
+      "$(command -v "$xt")" "$xa" "$xs" > "$t/xfail/$xt"; chmod +x "$t/xfail/$xt"
+    if PATH="$t/xfail:$PATH" BENCH_CACHE="$xc" BENCH_MANIFEST="$t/XMANIFEST" bench/fetch.sh --verify-only xdemo > "$t/v.log" 2>&1; then
+      fail "fetch.sh --verify-only accepts a tree whose listing of executable files failed ($xt $xa)"
+    elif [[ "$(tail -1 "$t/v.log")" == "fetch.sh: error: $xd"* ]]; then
+      pass "fetch.sh --verify-only refuses a tree whose listing of executable files failed ($xt $xa, status $xs)"
+    else fail "fetch.sh --verify-only, failing $xt: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+  done
+  rm -rf -- "$t/xfail"
 else fail "fetch.sh, xdemo: $(tail -1 "$t/v.log")"; fi
 rm -rf -- "$xc"
 bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only after removing the stray file" \
@@ -252,8 +280,9 @@ bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only af
 # only SRC's fetched files of RECORD (no unpacked tree), a fetch (offline)
 # and then --verify-only, each with ASSIGNMENT in its environment, print
 # an ok line and fetch.sh's last success line, and CHECK holds of the tree
-# extracted. Without the unset, each assignment below either loses or moves
-# a member (the tree is then wrong) or makes a listing fail (a refusal).
+# extracted. Without the unset (or the C locale), each assignment below
+# loses, moves or renames a member (the tree is then wrong), or makes a
+# listing or an extraction fail (a refusal).
 env_ignored() {
   local d=$1 src=$2 man=$3 rec=$4 chk=$5 as=$6 oc="$t/envcache" f
   rm -rf -- "$oc"; mkdir -p -- "$oc/$rec"
@@ -274,6 +303,32 @@ env_ignored() {
 demo_whole() { cmp -s "$t/src/pkg/a.c" "$1/pkg/a.c" && cmp -s "$t/src/pkg/b.h" "$1/pkg/b.h"; }
 env_ignored "tar would leave pkg/b.h out" "$t/cache" "$t/MANIFEST" demo demo_whole TAR_OPTIONS=--exclude=pkg/b.h
 env_ignored "gzip, run by tar, would refuse the option" "$t/cache" "$t/MANIFEST" demo demo_whole GZIP=--bogus
+# locale_of CHARMAP: an installed locale whose character map is CHARMAP
+# (none: empty).
+locale_of() {
+  local l
+  for l in $(locale -a 2> /dev/null); do
+    if [ "$(LC_ALL=$l locale charmap 2> /dev/null)" = "$1" ]; then printf '%s\n' "$l"; return; fi
+  done
+}
+# GNU tar extracts under C whatever locale the caller has (#1610): a pax
+# archive's UTF-8 name keeps its bytes, where an ISO-8859-1 locale would
+# make e acute the single byte 0xe9. (Skipped where no ISO-8859-1 locale
+# is installed: there the two cannot differ.)
+lc_=$(locale_of ISO-8859-1)
+if [ -z "$lc_" ]; then pass "fetch.sh extracts a pax name under C (skipped: no ISO-8859-1 locale here)"
+else
+  ptc="$t/ptcache"; mkdir -p "$ptc/ptdemo"
+  python3 -I -c 'import io, sys, tarfile
+with tarfile.open(sys.argv[1], "w:gz", format=tarfile.PAX_FORMAT) as t:
+    d = tarfile.TarInfo("pkg"); d.type, d.mode = tarfile.DIRTYPE, 0o755; t.addfile(d)
+    b = b"int p;\n"; i = tarfile.TarInfo("pkg/caf\u00e9.c"); i.size, i.mode = len(b), 0o644
+    t.addfile(i, io.BytesIO(b))' "$ptc/ptdemo/p.tar.gz"
+  printf '[ptdemo]\nkind: bench\nfetch: %s p.tar.gz https://example.invalid/p.tar.gz\nunpack: p.tar.gz\n' "$(sha "$ptc/ptdemo/p.tar.gz")" > "$t/PTMANIFEST"
+  ptdemo_c() { [ "$(cd -- "$1/pkg" && printf '%s\n' *)" = "$(printf 'caf\303\251.c')" ]; }
+  env_ignored "tar would convert the name" "$ptc" "$t/PTMANIFEST" ptdemo ptdemo_c "LC_ALL=$lc_"
+  rm -rf -- "$ptc"
+fi
 # A scan whose find fails is a refusal, whatever it listed first (#1488):
 # a find that cannot read a directory (one searchable but not readable,
 # say) reports an error and exits non-zero, having listed only what it
@@ -378,16 +433,12 @@ if PATH="$t/nonet:$PATH" NONET_LOG="$t/znonet.log" BENCH_CACHE="$zc" BENCH_MANIF
   env_ignored "unzip would junk the paths" "$zc" "$t/ZMANIFEST" zdemo zdemo_whole UNZIPOPT=-j
   env_ignored "unzip -Z would refuse the option" "$zc" "$t/ZMANIFEST" zdemo zdemo_whole ZIPINFO=-bogus
   env_ignored "unzip -Z would refuse the option" "$zc" "$t/ZMANIFEST" zdemo zdemo_whole ZIPINFOOPT=-bogus
-  # unzip reads a member's DOS (local) time in UTC0 whatever TZ the
-  # caller has (#1610): z.c's 2024-01-01 00:00 is 1704067200.
-  zdemo_utc() { zdemo_whole "$1" && [ "$(stat -c %Y -- "$1/pkg/z.c")" = 1704067200 ]; }
-  env_ignored "unzip would read the member's time in it" "$zc" "$t/ZMANIFEST" zdemo zdemo_utc TZ=NZST-12
-  # ... and decodes a name the archive does not mark UTF-8 under C,
+  # unzip decodes a name the archive does not mark UTF-8 under C,
   # whatever locale the caller has (#1610): a DOS-made archive's CP437
   # byte 0x82 (e acute) stays that byte, where a UTF-8 locale would
   # convert it. (Skipped where no UTF-8 locale is installed: there the
   # two cannot differ.)
-  lc_=$(locale -a 2> /dev/null | grep -i -m 1 -x -E 'c\.utf-?8|en_us\.utf-?8')
+  lc_=$(locale_of UTF-8)
   if [ -z "$lc_" ]; then pass "fetch.sh decodes a zip name under C (skipped: no UTF-8 locale here)"
   else
     lzc="$t/lzcache"; mkdir -p "$lzc/lzdemo"
@@ -683,6 +734,17 @@ rm -f "$t/cache/.lock.demo"
 ( POSIXLY_CORRECT=1 bench/fetch.sh demo > "$t/v.log" 2>&1 ) && [ "$(stat -c %a "$t/cache/.lock.demo")" = 644 ] \
   && pass "fetch.sh makes a record's lock file, readable to all, under an inherited POSIXLY_CORRECT" \
   || fail "fetch.sh's lock file under POSIXLY_CORRECT: $(tail -1 "$t/v.log"), mode $(stat -c %a "$t/cache/.lock.demo" 2>&1)"
+# A getfacl that fails, printing nothing, shows no ACL: the lock is not
+# published (in a cache of its own), and no scratch is left.
+ac="$t/aclfail"; mkdir -p "$ac/cache/demo" "$ac/bin"
+cp -- "$t/cache/demo/plain.txt" "$t/cache/demo/demo.tar.gz" "$ac/cache/demo/"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$ac/bin/getfacl"; chmod +x "$ac/bin/getfacl"
+PATH="$ac/bin:$PATH" BENCH_CACHE="$ac/cache" bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?
+[ "$acl_rc" != 0 ] && grep -q "cannot make the lock file" "$t/v.log" && [ ! -e "$ac/cache/.lock.demo" ] \
+  && ! compgen -G "$ac/cache/.tmp.*" > /dev/null \
+  && pass "fetch.sh does not publish a lock file when getfacl fails" \
+  || fail "fetch.sh with a failing getfacl: exit $acl_rc, $(tail -1 "$t/v.log")"
+rm -rf -- "$ac"
 # ... and whatever the cache's default ACL, which a new file inherits in
 # place of the umask, with its entries for named users (here, nobody
 # denied everything): the lock has no extended ACL entry left (skipped

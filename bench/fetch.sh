@@ -88,12 +88,16 @@ set -euo pipefail
 # (process_record refuses any other), so the variables of xz, bzip2 and
 # zstd (XZ_DEFAULTS, XZ_OPT, BZIP, BZIP2, ZSTD_CLEVEL) reach no
 # decompressor; a new format must unset those of the tool it runs. PIGZ
-# is pigz's, where pigz stands in for gzip. POSIXLY_CORRECT turns GNU
-# tools' options off: getfacl's -s, for one, which make_lock reads
-# (#1610). unzip runs under LC_ALL=C and TZ=UTC0 (below): the caller's
-# locale chooses how it decodes a name not marked UTF-8 (CP437 bytes are
-# kept as they are under C, converted under a UTF-8 locale), and the time
-# zone how it reads a member's DOS (local) time.
+# is pigz's, where pigz stands in for gzip. POSIXLY_CORRECT changes GNU
+# tools' option parsing: chmod then stops reading options at its first
+# operand (make_lock's `chmod 644 -- FILE` names a file "--"), and
+# getfacl refuses -s (#1610). Every tar and unzip listing and extraction
+# runs under LC_ALL=C (below), since the caller's locale chooses how they
+# turn a member's name into the bytes of a file name: GNU tar converts a
+# pax (UTF-8) name to an ISO-8859-1 locale's single bytes, and a
+# Unicode-enabled Info-ZIP unzip (such as this repository's hosts' 6.0)
+# converts a CP437 name not marked UTF-8 under a UTF-8 locale; under C
+# both keep the archive's bytes.
 unset TAR_OPTIONS GZIP PIGZ UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT UNZIP_DISABLE_ZIPBOMB_DETECTION POSIXLY_CORRECT
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -150,16 +154,24 @@ sha_of() { sha256sum -- "$1" | cut -c1-64; }
 # same_exec_bits FRESH CACHED SCRATCH: whether the same regular files of
 # the two trees (whose names and contents diff -rq has found equal) are
 # executable by their owner. diff compares no mode; an executable that
-# lost its execute bit would otherwise pass, and stay (#1610). A listing
-# that fails is a difference. The difference is written to SCRATCH/diff.
+# lost its execute bit would otherwise pass, and stay (#1610). A
+# difference is written to SCRATCH/diff; a listing or a comparison that
+# fails is a refusal. (A relative tree is given to find as ./TREE, so
+# that a cache path beginning with "-" is not read as an expression.)
 same_exec_bits() {
-  find "$1" -type f -perm -u+x -printf '%P\0' | LC_ALL=C sort -z > "$3/x.fresh" \
-    || { echo "cannot list the executable files of $1" >> "$3/diff"; return 1; }
-  find "$2" -type f -perm -u+x -printf '%P\0' | LC_ALL=C sort -z > "$3/x.cached" \
-    || { echo "cannot list the executable files of $2" >> "$3/diff"; return 1; }
-  cmp -s -- "$3/x.fresh" "$3/x.cached" && return 0
-  echo "the files executable by their owner differ between $1 and $2" >> "$3/diff"
-  return 1
+  local d k=fresh rc
+  for d in "$1" "$2"; do
+    [[ "$d" == /* ]] || d=./$d
+    find "$d" -type f -perm -u+x -printf '%P\0' | LC_ALL=C sort -z > "$3/x.$k" \
+      || die "cannot list the files executable by their owner in $d"
+    k=cached
+  done
+  rc=0; cmp -s -- "$3/x.fresh" "$3/x.cached" || rc=$?
+  case $rc in
+    0) return 0 ;;
+    1) echo "the files executable by their owner differ between $1 and $2" >> "$3/diff"; return 1 ;;
+    *) die "cannot compare the lists of files executable by their owner in $1 and $2 (cmp exited with status $rc)" ;;
+  esac
 }
 
 check_sha() { # file expected
@@ -263,14 +275,14 @@ download() { # url dest-abs expected-sha
 # status.)
 list_safe_tar() { # archive: fail unless every member is a safe regular file/dir
   local line
-  tar -tvzf "$1" >/dev/null || die "cannot list $1"
+  LC_ALL=C tar -tvzf "$1" >/dev/null || die "cannot list $1"
   while IFS= read -r line; do
     case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
-  done < <(tar -tvzf "$1")
+  done < <(LC_ALL=C tar -tvzf "$1")
   wait "$!" || die "cannot list $1: tar -tvzf exited with status $?"
   while IFS= read -r line; do
     safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
-  done < <(tar -tzf "$1")
+  done < <(LC_ALL=C tar -tzf "$1")
   wait "$!" || die "cannot list $1: tar -tzf exited with status $?"
 }
 
@@ -380,10 +392,10 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
       case "$f" in
         *.tar.gz|*.tgz)
           list_safe_tar "$dir/$f"
-          tar -xzf "$dir/$f" -C "$tmp/unpacked" --no-same-owner --no-same-permissions ;;
+          LC_ALL=C tar -xzf "$dir/$f" -C "$tmp/unpacked" --no-same-owner --no-same-permissions ;;
         *.zip)
           list_safe_zip "$dir/$f"
-          LC_ALL=C TZ=UTC0 unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
+          LC_ALL=C unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
         *) die "$name: don't know how to unpack $f" ;;
       esac
     done
