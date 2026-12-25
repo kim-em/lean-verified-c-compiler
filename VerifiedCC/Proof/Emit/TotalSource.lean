@@ -201,8 +201,35 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
       refine ⟨fun g hg => ha.2.2 g (hs g (by rwa [instrSyms_eq] at hg)), ?_⟩
       cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl | simp [Mx.Instr.isDyn] at hnd
     | _ => simp [IR.Instr.isVa] at hva
+  by_cases hbf : i.isBf = true
+  · have hc' : ∀ y : Mx.Instr, y.isDyn = false → (∀ f args r, y ≠ .call f args r) →
+        (∀ f args r, y ≠ .callInd f args r) → NotCall y := fun y hnd hc₁ hc₂ => by
+      cases y <;> first | trivial | exact hc₁ _ _ _ rfl | exact hc₂ _ _ _ rfl | simp [Mx.Instr.isDyn] at hnd
+    cases i with
+    | bfload x p bf sz =>
+      rw [selInstr_bfload]
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h)
+      refine (MxSyms.of_codeIn ha.1).append ?_
+      intro y hy
+      obtain ⟨-, hs, hnd, hc₁, hc₂⟩ := (bfLoadCode_bf (o := .imm 0) hy).facts
+      refine ⟨fun g hg => ?_, hc' y hnd hc₁ hc₂⟩
+      rcases hs g (by rwa [instrSyms_eq] at hg) with hg | hg
+      · exact ha.2.2 g hg
+      · simp [Mx.Opnd.refSyms] at hg
+    | bfstore p v bf sz ini =>
+      rw [selInstr_bfstore]
+      have ha := selAddr_in (S := fun _ => True) opt p k (exprIn_syms h.1)
+      have hv' := selExpr_syms opt v (selAddr (ET opt) p k).2.2 h.2
+      refine ((MxSyms.of_codeIn ha.1).append hv'.1).append ?_
+      intro y hy
+      obtain ⟨-, hs, hnd, hc₁, hc₂⟩ := (bfStoreCode_bf hy).facts
+      refine ⟨fun g hg => ?_, hc' y hnd hc₁ hc₂⟩
+      rcases hs g (by rwa [instrSyms_eq] at hg) with hg | hg
+      · exact ha.2.2 g hg
+      · revert hg hv'; cases (ET opt _ v (selAddr (ET opt) p k).2.2).2.1 <;> simp [OpNoMem, Mx.Opnd.refSyms]
+    | _ => simp [IR.Instr.isBf] at hbf
   cases hv : Cfg.isVol i
-  · rw [selInstr_tile opt va hnc hv (by simpa using hva)]
+  · rw [selInstr_tile opt va hnc hv (by simpa using hva) (by simpa using hbf)]
     exact MxSyms.of_codeIn (tileInstr_in opt i ⟨fun _ _ => trivial, isyms_irSyms h hc⟩ k)
   · cases i with
     | vload x p al q =>

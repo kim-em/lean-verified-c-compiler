@@ -351,6 +351,8 @@ import VerifiedCC.Proof.Select.Sound
 import VerifiedCC.Proof.Select.Scratch
 import VerifiedCC.Proof.Select.OptSound
 import VerifiedCC.Proof.Select.Tiler
+import VerifiedCC.Proof.Select.BitField
+import VerifiedCC.Proof.Select.BitFieldTests
 import VerifiedCC.Proof.Select.Refs
 import VerifiedCC.Proof.Emit.OpenRun
 import VerifiedCC.Proof.Emit.Placement

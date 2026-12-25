@@ -278,7 +278,7 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
     | none => simp [Cfg.FAct.instr, hva] at hfi
     | some _ => rfl
   have hne := selInstr_ne_nil opt fa.fn.va i (isDyn_of_scaleOkB hx.1) (isAtomic_of_scaleOkB hx.1)
-    (isBf_of_scaleOkB hx.1) hvs hve k
+    hvs hve k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he

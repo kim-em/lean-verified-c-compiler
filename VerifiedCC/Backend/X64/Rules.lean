@@ -724,14 +724,23 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 
 /-! ### Soundness -/
 
-/-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; no
-dynamic pointer operation, no atomic operation and no bit-field access
-(until BF-2, docs/design/BITFIELDS.md), which have no tile yet. -/
+/-- The bit-field layouts selection lowers (BF-2, docs/design/BITFIELDS.md,
+section 3): a positive width, and at most 8 bytes holding the field, so
+that the field's bits and its shift fit one 64-bit register. A guard,
+not a completeness limit: every bit-field the intake can admit has one
+(`Typed.bfMemberOk`). -/
+def BfSel (bf : LeanCFrontend.Ast.BitFieldLayout) : Prop := 0 < bf.width ∧ C.bfCoverLen bf ≤ 8
+
+instance (bf : LeanCFrontend.Ast.BitFieldLayout) : Decidable (BfSel bf) := inferInstanceAs (Decidable (_ ∧ _))
+
+/-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; a
+bit-field access's layout one selection lowers (`BfSel`); no dynamic
+pointer operation and no atomic operation, which have no tile yet. -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
   | .aload .. | .astore .. | .armw .. | .afence _ => False
-  | .bfload .. | .bfstore .. => False
+  | .bfload _ _ bf _ | .bfstore _ _ bf _ _ => BfSel bf
   | _ => True
 
 /-- The IR facts selection's proof assumes of an instruction
@@ -902,11 +911,19 @@ inductive FSig where
   `va_list` fields (`Rules.vaArgCode`), which no table pattern
   describes. -/
   | vaArg (t : Sty)
+  /-- The bit-field accesses (`IR.Instr.bfload`, `bfstore`; BF-2,
+  docs/design/BITFIELDS.md): a load into a temporary of width `w` and
+  signedness `s`, a store of a value of that type. Each reads the bytes
+  that hold the field one at a time and combines them in a register; a
+  store then merges the value's bits and stores the bytes back one at a
+  time (`Rules.bfLoadCode`, `bfStoreCode`), which no table pattern
+  describes. -/
+  | bfload (w : Bits) (s : Bool)
+  | bfstore (w : Bits) (s : Bool)
   /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
   `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
-  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md),
-  and the bit-field accesses (`IR.Instr.bfload`, `bfstore`, until
-  BF-2, docs/design/BITFIELDS.md): selection refuses them, through `ShapeExtra` (`Select.instExtra`),
+  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md):
+  selection refuses them, through `ShapeExtra` (`Select.instExtra`),
   until milestone 9's PR 5 (the dynamic forms) and PR A4 (the atomic
   operations); their fixed rule emits no code and is never reached from
   a checked unit. -/
@@ -1002,7 +1019,9 @@ instance : HasSig IR.Instr where
     | .vaEnd _ => .fixed .vaEnd
     | .vaCopy .. => .fixed .vaCopy
     | .vaArg (t := t) .. => .fixed (.vaArg t)
-    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .bfload .. | .bfstore .. =>
+    | .bfload (w := w) (s := s) .. => .fixed (.bfload w s)
+    | .bfstore (w := w) (s := s) .. => .fixed (.bfstore w s)
+    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ =>
       .fixed .dyn
 
 instance : HasSig Cfg.Inst where
@@ -1068,7 +1087,8 @@ return's result type, a volatile access's accessed type). -/
 def Sigs.fixed : List FSig :=
   (none :: Sty.all.map some).map .callDirect ++ (none :: Sty.all.map some).map .callInd ++ [.alloc, .free, .jump] ++
     ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap] ++
-    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.vaStart, .vaEnd, .vaCopy] ++ Sty.all.map .vaArg ++ [.dyn]
+    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.vaStart, .vaEnd, .vaCopy] ++ Sty.all.map .vaArg ++
+    ints.map (fun p => .bfload p.1 p.2) ++ ints.map (fun p => .bfstore p.1 p.2) ++ [.dyn]
 
 /-- Every signature of the IR. -/
 def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
@@ -1088,7 +1108,8 @@ step; none of these is a straight-line `Mx.execs` run):
 `vaEnd` (`Proof/Select/Correct.lean`, `itemOK`'s cases, by
 `itemOK_lift`); `va_start`'s and `va_arg`'s code are straight-line
 runs, proved with the other instructions' tiles (`Select.selInstr_flat`,
-by `vaStart_flat` and `vaArg_flat`). -/
+by `vaStart_flat` and `vaArg_flat`), as are the bit-field accesses'
+(`bfload_flat`, `bfstore_flat`, `Proof/Select/BitField.lean`). -/
 
 /-- An expression tiler: what the fixed rules lower operands with. -/
 abbrev ETiler := (t : Sty) → Expr t → Nat → Tile
@@ -1112,12 +1133,15 @@ def FSig.Node : FSig → Type
   | .vaEnd => Unit
   | .vaCopy => Expr .ptr × Expr .ptr
   | .vaArg t => Temp t × Expr .ptr
+  | .bfload w s => Temp (.int w s) × Expr .ptr × LeanCFrontend.Ast.BitFieldLayout
+  | .bfstore w s => Expr .ptr × Expr (.int w s) × LeanCFrontend.Ast.BitFieldLayout
   | .dyn => Unit
 
 /-- What a fixed rule produces: an instruction's code, or a terminator's
 code and `Mx` terminator. -/
 def FSig.Code : FSig → Type
-  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .vaStart | .vaEnd | .vaCopy | .vaArg _ | .dyn => List Mx.Instr
+  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .vaStart | .vaEnd | .vaCopy | .vaArg _ | .bfload _ _
+  | .bfstore _ _ | .dyn => List Mx.Instr
   | _ => List Mx.Instr × Mx.Term
 
 /-- A fixed rule of signature `s`. Its lowering numbers scratch registers

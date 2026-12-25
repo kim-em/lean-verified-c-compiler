@@ -64,6 +64,45 @@ an integer is the flat byte, so the source's value is the flat one or
 indeterminate; an indeterminate byte the source writes back takes the
 flat byte as its `fill`.
 
+**Selection** (BF-2) lowers each form by a fixed rule
+(`Rules.bfLoadRule`, `bfStoreRule`), not a table pattern, into existing
+`Mx` instructions; `Mx` and emission are unchanged. Its proof is
+`Proof/Select/BitField.lean` (`bfload_flat`, `bfstore_flat`).
+
+- **A load** (`Rules.bfLoadCode`) reads the bytes that hold the field
+  one at a time (zero-extended byte loads), exactly the flat load's,
+  combines them in one register, and shifts the field's bits down to
+  bit 0, up to bit 63 and down again, arithmetically for a signed field
+  (its sign extended), into the destination, last.
+- **A store** (`Rules.bfStoreCode`) reads every byte that holds the
+  field, as the flat store does, clears the field's bits, adds the
+  value's low `width` bits (the value extended to 64 bits by its
+  signedness) at the field's position, then stores the bytes one at a
+  time. An initialisation (`init`) has the same code. Reading only the
+  bytes it keeps bits of (`C.bfKept`) would read fewer: an optimisation,
+  docs/OPTIMISATIONS.md, B9b (ruling on BF-2). The extra reads touch no
+  byte outside the field's memory location (C17 3.14), whose bytes the
+  C store touches. On volatile memory each would be an observable
+  access, so this rests on volatile bit-field objects staying refused:
+  the rules' `NoVolHit` over the bytes, the flat machine's reserved
+  bytes (which hold its volatile ones; `Select.BitFieldTests.sel_bf_reserved`),
+  and BF-5's refusal of volatile bit-field members (section 4).
+- **Read-modify-write order.** Every read of a store's code precedes
+  every write, and no other instruction runs between them: the
+  sequence is one IR instruction's, and `Mx` is sequential. So its
+  outcome is the one-step flat store's, the bits of a neighbouring
+  field that shares a byte included (`bfstore_flat`). Concurrency is
+  BF-5's and milestone 10's: a neighbouring field is in the same memory
+  location (C17 3.14), so another thread's access to it while the store
+  runs is a data race.
+- **The range guard** (`Rules.BfSel`, `Select.scaleOkB`): selection
+  lowers a field of positive width whose bytes number at most 8, so that
+  the field and its shift fit one 64-bit register; it refuses the
+  others. This is a guard, not a completeness limit: every bit-field
+  the intake can admit has such a layout (BF-3's `Typed.bfMemberOk`).
+- One byte at a time: wider accesses are an optimisation,
+  docs/OPTIMISATIONS.md, B9a.
+
 ## 3. The PRs
 
 Each PR refuses downstream what it does not yet carry, so no compiled
@@ -72,8 +111,8 @@ may run in parallel.
 
 | PR | Scope | Trusted | State |
 |---|---|---|---|
-| BF-1 | section 2's forms, their `Lc` and `Cfg` semantics and every pass's structural cases; the flat semantics and the bridge's simulation (`instr_sim`); selection refuses both forms (`scaleOkB`, interim until BF-2); this note | no | this PR |
-| BF-2 | selection's expansion of both forms into existing `Mx` byte loads, shifts, masks and stores (a load takes the field's bytes exactly; a store reads only its partial first and last bytes, as `C.bfKept` exposes them), with selection's proof | no | planned |
+| BF-1 | section 2's forms, their `Lc` and `Cfg` semantics and every pass's structural cases; the flat semantics and the bridge's simulation (`instr_sim`); selection refuses both forms (`scaleOkB`, interim until BF-2); this note | no | #1654 |
+| BF-2 | selection's expansion of both forms into existing `Mx` byte loads, shifts, masks and stores, one byte at a time (a load reads the field's bytes exactly; a store reads every byte that holds the field, as the flat store does, not only the partial first and last bytes `C.bfKept` keeps bits of), with selection's proof; the range guard `Rules.BfSel` (section 2, *Selection*) | no | this PR |
 | BF-3 | `Typed`'s facts for bit-field designators in a load, `=`, an integer compound assignment and `++`/`--` (`bf := true`); `check` pins `bf := false` until BF-5 | yes (`Typed.lean`) | #1646 |
 | BF-4 | the lowering of `Red.bfLoad`, `bfAssign`, `bfAssignIndet`, `bfCompound` and `bfIncDec` to the forms, with its simulation and progress; still refused by the intake | no | planned |
 | BF-5 | admission (section 4) | yes | planned |
