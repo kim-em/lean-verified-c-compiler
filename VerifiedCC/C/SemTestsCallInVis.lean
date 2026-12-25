@@ -380,9 +380,81 @@ theorem uncovered_after_reads :
       ¬ EnvViolation LG EnvSpec.any log [] m₀ (.callInUncovered 64 []) := by
   refine ⟨.envBad (.inr ⟨m₂, .read read_shares .nil, 0, gDecl, gBody,
     ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide⟩), ?_⟩
-  rintro (⟨⟨u, d, body, ht, -⟩, -⟩ | ⟨m', hops, u, d, body, ht, -⟩)
-  · exact no_target_m₀ ⟨u, d, body, ht⟩
+  rintro (⟨ops₁, ops₂, m', he, hops, ⟨u, d, body, ht, -⟩, -⟩ | ⟨m', hops, u, d, body, ht, -⟩)
+  · obtain ⟨rfl, -⟩ := List.append_eq_nil_iff.1 he.symm
+    cases hops; exact no_target_m₀ ⟨u, d, body, ht⟩
   · cases hops; exact no_target_m₀ ⟨u, d, body, ht⟩
+
+theorem target_m₂G : CallInTarget LG m₂ 64 0 gDecl gBody := ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+/-- **The same call in, its read followed by an operation the environment
+may not make, is the environment's violation** (a zero-sized allocation,
+`EnvBadOps.allocBad`): `callInUncovered`'s `EnvBadOps` arm judges the
+target after the read, the prefix of the operations the environment may
+make, where `f` is callable (Codex's pre-existing instance, Quake Q5 PR
+C2, F2 round 3). -/
+theorem uncovered_after_reads_alloc0 :
+    Step LG EnvSpec.any log (.wait [] m₀) (some (.callInUncovered 64 [.read 128 64, .alloc 8192 0])) .envWrong :=
+  .envBad (.inl ⟨[.read 128 64], [.alloc 8192 0], m₂, rfl, .read read_shares .nil, ⟨0, gDecl, gBody, target_m₂G, by decide⟩,
+    .allocBad (.inl rfl)⟩)
+
+/-! ### The uncovered variant with a returned call out's result buffer -/
+
+/-- A returned call out's result buffer at 4096, shared, marked
+(`Block.envNoWrite`, as `Step.extRet` marks one). -/
+def resBlk : Block := { bufBlk with addr := some 4096, contents := fun _ => .int 0, envNoWrite := true }
+def memR (f : Block) : Mem := { mem f with blocks := fun b => if b = 2 then some resBlk else (mem f).blocks b, next := 3 }
+/-- `m₀` with the marked buffer as block 2. -/
+def m₀R : Mem := memR fBlk
+/-- `m₂` with the marked buffer as block 2. -/
+def m₂R : Mem := memR { fBlk with exposed := true, shared := true }
+
+/-- `read_shares` with the marked buffer. -/
+theorem read_sharesR : Mem.ReadOK m₀R 128 64 m₂R := by
+  refine ⟨1, bufBlk, 128, m₀R.update 0 { fBlk with exposed := true },
+    ⟨rfl, rfl, rfl, rfl, rfl, Nat.le_refl _, by decide⟩, ?_, .inl rfl, ?_⟩
+  · refine .fragLive ⟨fBlk, rfl, rfl⟩ (.blk rfl (Nat.zero_le _) (.mk (.known rfl rfl rfl) rfl)) .nil
+  · refine .step (.mk (b := 0) ⟨⟨_, rfl, rfl⟩, .inl ⟨_, rfl, rfl⟩⟩ rfl rfl (.mk (.known rfl rfl rfl) rfl)) ?_
+    have hm : (m₀R.update 0 { fBlk with exposed := true }).update 0
+        { fBlk with exposed := true, shared := true } = m₂R := by
+      simp only [m₂R, memR, mem, m₀R, Mem.update, Mem.mk.injEq, and_true]
+      funext b; by_cases h0 : b = 0 <;> simp [h0]
+    rw [hm]
+    refine .done fun b blk _ hb => ?_
+    by_cases h0 : b = 0
+    · subst h0; simp [m₂R, memR, mem] at hb; subst hb; rfl
+    · by_cases h1 : b = 1
+      · subst h1; simp [m₂R, memR, mem] at hb; subst hb; rfl
+      · by_cases h2 : b = 2
+        · subst h2; simp only [m₂R, memR, ↓reduceIte, Option.some.injEq] at hb; subst hb; rfl
+        · simp [m₂R, memR, mem, h0, h1, h2] at hb
+
+/-- The write of the marked buffer after the read is one the environment
+may not make (`EnvBadOps.writeBad`). -/
+theorem write_res_bad {A : Nat → Prop} : m₂R.EnvBadOps A [.write 4096 1] := by
+  refine .writeBad fun b blk base hsa hw => ?_
+  obtain ⟨hb, -, hobj, -, hra, hle, hlt⟩ := hsa
+  by_cases h0 : b = 0
+  · subst h0; simp [m₂R, memR, mem] at hb; subst hb
+    simp [fBlk, Block.isObject] at hobj
+  · by_cases h1 : b = 1
+    · subst h1; simp [m₂R, memR, mem] at hb; subst hb
+      simp only [bufBlk, Option.some.injEq] at hra; subst hra; simp [bufBlk] at hlt
+    · by_cases h2 : b = 2
+      · subst h2; simp only [m₂R, memR, ↓reduceIte, Option.some.injEq] at hb; subst hb
+        simp [Block.EnvWritable, resBlk] at hw
+      · simp [m₂R, memR, mem, h0, h1, h2] at hb
+
+/-- **A call in to the uncovered `f` whose own read makes it callable,
+then a write of a returned call out's result buffer, is the
+environment's violation** (Quake Q5 PR C2, F2 round 3): the write is
+not permitted (`write_res_bad`), and `callInUncovered`'s `EnvBadOps` arm
+judges the target after the read, where `f` is callable. Without the
+mark, the operations complete and the `EnvOps` arm applies. -/
+theorem uncovered_after_reads_marked :
+    Step LG EnvSpec.any log (.wait [] m₀R) (some (.callInUncovered 64 [.read 128 64, .write 4096 1])) .envWrong :=
+  .envBad (.inl ⟨[.read 128 64], [.write 4096 1], m₂R, rfl, .read read_sharesR .nil,
+    ⟨0, gDecl, gBody, ⟨0, _, "f", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, by decide⟩, write_res_bad⟩)
 
 /-! ### The visibility premises of `callInVol_after_ops` and `callInUB_after_ops` are satisfiable -/
 

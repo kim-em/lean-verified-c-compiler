@@ -3339,10 +3339,17 @@ destination's padding through a character type is defined. Indeterminate member 
   activation returns), but its operations may not write it: `Step.extRet`
   marks the buffer (`Mem.endEnvWrite`, `Block.envNoWrite`), and a later
   write operation of the environment's that reaches it fails
-  `Block.EnvWritable` (Quake Q5 PR C2, F2); the response is then
-  classified as any other by `EnvViolation` (its contract, shape and
-  earlier operations first; a write that is reached makes it the
-  environment's violation, `Mem.EnvBadOps.writeBad`). The buffer stays
+  `Block.EnvWritable` (Quake Q5 PR C2, F2). Its operations are then not
+  permitted (`Mem.EnvBadOps.writeBad`, after the permitted ones before
+  it), and the response is classified as any other with such operations,
+  by `EnvViolation`'s arm for them, which checks no contract and only its
+  event's own conditions: none for an `envStep`, `exit` or `abort`, a
+  result of the call's shape for an `extRet` (`RetShape`), the argument
+  shapes before the operations for a `callIn` (`CallInShape`), and for a
+  `callInUncovered` a target outside the ABI relation's domain after a
+  permitted prefix of the operations (the prefix with no operations
+  included), so that a read in the response that makes the callee
+  callable counts. The buffer stays
   shared: a later call's contract sees it in the current shared view as
   before, so its precondition's verdict can still depend on it
   (docs/TRUST.md). This takes nothing from a program: no store of the

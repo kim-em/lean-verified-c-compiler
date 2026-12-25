@@ -878,10 +878,12 @@ def Mem.endEnvWrite (m : Mem) : Option Ptr → Mem
 it erased (`Block.envNoWrite`, `Mem.endEnvWrite`). Used only for the
 "no execution of the operations completes" premise of the environment's
 placement fallback (`Step.envPlaceUB`, and `EnvPlaceStep`, which
-classifies its steps): the mark makes a write of a returned call out's
-result buffer the environment's violation, and must not also turn a
-response whose only completing execution writes that buffer into the
-program's undefined behaviour (Quake Q5 PR C2, F2). -/
+classifies its steps): with the mark, a write of a returned call out's
+result buffer is not permitted (`Mem.EnvBadOps`, which `EnvViolation`
+then classifies with the checks of the response's own event), and the
+mark must not also turn a response whose only completing execution
+writes that buffer into the program's undefined behaviour (Quake Q5 PR
+C2, F2). -/
 def Mem.eraseEnvMarks (m : Mem) : Mem :=
   { m with blocks := fun b => (m.blocks b).map ({ · with envNoWrite := false }) }
 
@@ -1641,8 +1643,9 @@ C2). The
 operations are judged over the area after the trace (`EnvSpec.area`:
 the image's, and the stack the calls in progress hold). A call in's target
 and shapes are judged in the memory after its operations, whose reads
-may share the callee (issue #487); in the `Mem.EnvBadOps` arm, in the
-memory before them. No such function
+may share the callee (issue #487); in the `callIn` event's
+`Mem.EnvBadOps` arm, in the memory before them (for `callInUncovered`,
+see below). No such function
 includes a call in, with any arguments, at an address where no function
 may be called (`CallInTarget` fails): the middle of a function, or a
 function the environment cannot call (a static one it never saw). That
@@ -1656,7 +1659,11 @@ memory before any violation makes it impossible instead, as below. A call in to 
 definition outside the ABI relation's domain (not `DefCovered`) that
 `CallInTarget` accepts has its own event, `callInUncovered`, which is a
 violation unless a read in it disagrees with memory before any
-violation. A response
+violation. Its target is judged in the memory after a prefix of the
+operations the environment may do (`Mem.EnvOps`), where the rest are not
+permitted (`Mem.EnvBadOps`), or after all of them: a read in the response
+may share the callee before a later operation breaks the contract. A
+prefix with no operations judges it in the memory before them. A response
 whose values do not have the shapes of the pending call's result
 (`RetShape`) or the callee's incoming list (`CallInShape`, `inShapes`:
 its parameters, after a result returned in memory's address) is impossible: it
@@ -1687,8 +1694,9 @@ def EnvViolation (log : List Event) (stk : List Frame) (m : Mem) : Event → Pro
             ¬ ∃ m₂ vs dest, InArgs L m₁ u d body args m₂ vs dest) ∨
           m₁.EnvMeets lo top)
   | .callInUncovered f ops =>
-    ((∃ u d body, CallInTarget L m f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false) ∧
-      m.EnvBadOps (E.area log) ops) ∨
+    (∃ ops₁ ops₂ m₁, ops = ops₁ ++ ops₂ ∧ m.EnvOps (E.area log) ops₁ m₁ ∧
+      (∃ u d body, CallInTarget L m₁ f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false) ∧
+      m₁.EnvBadOps (E.area log) ops₂) ∨
     ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧
       ∃ u d body, CallInTarget L m₁ f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false
   | ev@(.exit _ ops) | ev@(.abort ops) => m.EnvBadOps (E.area log) ops ∨ ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧ ¬ ContractOK L E log m stk ev
@@ -2943,10 +2951,13 @@ inductive Step : State → Option Event → State → Prop
   | envBad {stk m ev} : EnvViolation L E log stk m ev → Step (.wait stk m) (some ev) .envWrong
   /-- The resource fallback of an environment response (explicit
   restriction: docs/C-SEMANTICS.md, *Restrictions*, 1 (b); issue #309):
-  see the premises and `envRespOps`. That no execution completes is
-  judged with the marks of returned call outs' result buffers erased
-  (`Mem.eraseEnvMarks`): a write of such a buffer is the environment's
-  violation only (`envBad`), never the reason for this fallback. -/
+  see the premises and `envRespOps`. The placement failure is judged on
+  the memory as it is (`Mem.EnvPlaceFail`, with the marks of returned
+  call outs' result buffers), and that no execution completes with those
+  marks erased (`Mem.eraseEnvMarks`): a response that completes but for a
+  write of such a buffer is not this fallback; the write is not
+  permitted (`Mem.EnvBadOps`), so the response is the environment's
+  violation (`envBad`) wherever `EnvViolation` classifies its event so. -/
   | envPlaceUB {stk m ev ops} : envRespOps ev = some ops → ContractOK L E log m stk ev → EnvRespOK L stk m ev →
       m.EnvPlaceFail (E.area log) ops → (¬ ∃ m₁, m.eraseEnvMarks.EnvOps (E.area log) ops m₁) →
       Step (.wait stk m) (some ev) .wrong

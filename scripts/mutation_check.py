@@ -20686,10 +20686,10 @@ MUTATIONS += [
     dict(id="c1-uncov-ops",
          what="EnvViolation.callInUncovered: a call in whose read disagrees with memory is a violation",
          file=C_STEP,
-         hunks=[("  | .callInUncovered f ops =>\n    ((∃",
+         hunks=[("  | .callInUncovered f ops =>\n    (∃ ops₁",
                  "  | .callInUncovered f ops =>\n"
                  "    (∃ u d body, CallInTarget L m f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false) ∨\n"
-                 "    ((∃")],
+                 "    (∃ ops₁")],
          test=(C_TESTS_SHAPE, "callInUncovered_impossible_ops")),
     dict(id="c1-step-callin-covered",
          what="Step.callIn: a call in may enter a definition that is not covered",
@@ -20777,7 +20777,7 @@ MUTATIONS += [
     dict(id="c1-uncov-badops",
          what="EnvViolation.callInUncovered: operations the environment may not make are no violation",
          file=C_STEP,
-         hunks=[("      m.EnvBadOps (E.area log) ops) ∨\n    ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body",
+         hunks=[("      m₁.EnvBadOps (E.area log) ops₂) ∨\n    ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body",
                  "      False) ∨\n    ∃ m₁, m.EnvOps (E.area log) ops m₁ ∧\n      ∃ u d body, CallInTarget L m₁ f u d body")],
          test=(C_TESTS_SHAPE, "callInUncovered_bad_ops")),
     dict(id="c1-envviol-extret-conv",
@@ -23568,6 +23568,12 @@ MUTATIONS += [
          hunks=[("      ∃ u d body, CallInTarget L m₁ f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false\n  | ev@(.exit _ ops)",
                  "      ∃ u d body, CallInTarget L m f u d body ∧ DefCovered L.target (L.comps u) (L.enums u) d.type body = false\n  | ev@(.exit _ ops)")],
          test=(C_TESTS_CV, "uncovered_after_reads")),
+    dict(id="q5-uncov-prefix",
+         what="EnvViolation (callInUncovered): in the EnvBadOps arm, the target is judged before the operations, so an uncovered callee its own read makes callable, followed by an operation the environment may not make (a write of a returned call out's marked buffer), has no step",
+         file=C_STEP,
+         hunks=[("    (∃ ops₁ ops₂ m₁, ops = ops₁ ++ ops₂ ∧ m.EnvOps (E.area log) ops₁ m₁ ∧",
+                 "    (∃ ops₁ ops₂ m₁, ops = ops₁ ++ ops₂ ∧ ops₁ = [] ∧ m₁ = m ∧")],
+         test=(C_TESTS_CV, "uncovered_after_reads_marked")),
 ]
 
 # --- Milestone 14, function specifications (#239): `CallInTotal`,

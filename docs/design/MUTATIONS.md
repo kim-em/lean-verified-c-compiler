@@ -6893,13 +6893,19 @@ semantics and `SemTestsRetMemFixtures`.
 The rules mutated here are `C.Step.extRet` (which marks the buffer,
 `Mem.endEnvWrite`), `C.Mem.EnvOps.write` (which reads the mark through
 `Block.EnvWritable`) and `C.Mem.envView` (which erases it from an `asm`
-block's contract's view), and `C.Step.envPlaceUB` (whose "no execution
-completes" clause is judged with the marks erased, `Mem.eraseEnvMarks`).
-Each of the four below is killed by its named test when run locally. `q5-envops-write-mark` also breaks
+block's contract's view), `C.Step.envPlaceUB` (whose "no execution
+completes" clause is judged with the marks erased, `Mem.eraseEnvMarks`)
+and `C.EnvViolation`'s `callInUncovered` arm (whose `EnvBadOps` arm
+judges the target after a prefix of the operations the environment may
+make, so that a marked write after a read that makes the callee
+callable is still classified).
+Each of the five below is killed by its named test when run locally. `q5-envops-write-mark` also breaks
 `Proof.CStep.envOps_widen`, which `SemTestsCallOutMem` imports, so its
 test is in VerifiedCC/C/SemTestsCallOutMemPlace.lean; so is
 `q5-envplace-erase`'s, since the proofs elsewhere that use the erased
-clause break under it too.
+clause break under it too. That test's fixture rebuilds
+`SemTestsCallSpec.mFrI` there, and the mutant makes the test false, not
+only its proof.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
@@ -6907,6 +6913,7 @@ clause break under it too.
 | `q5-envops-write-mark` | C/Env | EnvOps.write: the environment's write ignores the mark | C/SemTestsCallOutMemPlace `no_env_write_marked` | not measured |
 | `q5-envview-mark` | C/Env | Mem.envView: an `asm` block's contract sees the mark | C/SemTestsCallOutMem `envView_after_return` | not measured |
 | `q5-envplace-erase` | C/Step | Step.envPlaceUB: no completing execution judged on the marked memory | C/SemTestsCallOutMemPlace `marked_write_no_fallback` | not measured |
+| `q5-uncov-prefix` | C/Step | EnvViolation (callInUncovered): in the EnvBadOps arm, the target is judged before the operations | C/SemTestsCallInVis `uncovered_after_reads_marked` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 

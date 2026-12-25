@@ -141,9 +141,11 @@ theorem callIn_unread_not_respOK (L : Linked) {stk m fa ops u d body} (q : QualT
 /-! ### Calls in outside the domain -/
 
 /-- **A covered definition's call in is never `callInUncovered`**: that
-event is no violation there, so it is impossible. -/
+event is no violation there, so it is impossible. The target is the
+covered definition after every prefix of the operations the environment
+may make (the empty one included), where `EnvViolation` judges it. -/
 theorem callInUncovered_covered (L : Linked) (E : EnvSpec) {stk m fa ops u d body}
-    (ht : OneTarget L m fa u d body) (hops : ∀ m₁, m.EnvOps (E.area log) ops m₁ → OneTarget L m₁ fa u d body)
+    (hops : ∀ ops₁ ops₂ m₁, ops = ops₁ ++ ops₂ → m.EnvOps (E.area log) ops₁ m₁ → OneTarget L m₁ fa u d body)
     (hcov : DefCovered L.target (L.comps u) (L.enums u) d.type body = true) :
     ¬ EnvViolation L E log stk m (.callInUncovered fa ops) := by
   have key : ∀ m', OneTarget L m' fa u d body →
@@ -153,19 +155,36 @@ theorem callInUncovered_covered (L : Linked) (E : EnvSpec) {stk m fa ops u d bod
     obtain ⟨rfl, rfl, rfl⟩ := huniq _ _ _ h
     rw [hcov] at hc
     cases hc
-  rintro (⟨h, -⟩ | ⟨m₁, h₁, h⟩)
-  · exact key m ht h
-  · exact key m₁ (hops m₁ h₁) h
+  rintro (⟨ops₁, ops₂, m₁, he, h₁, h, -⟩ | ⟨m₁, h₁, h⟩)
+  · exact key m₁ (hops ops₁ ops₂ m₁ he h₁) h
+  · exact key m₁ (hops ops [] m₁ (List.append_nil _).symm h₁) h
 
-/-- **Nor is it at an address where no function may be called**: there the
-call in is a `callIn` violation (`callIn_no_target`). -/
+/-- **Nor is it at an address where no function may be called**, after
+any prefix of the operations the environment may make (the empty one
+included): there the call in is a `callIn` violation
+(`callIn_no_target`). -/
 theorem callInUncovered_no_target (L : Linked) (E : EnvSpec) {stk m fa ops}
-    (hn : ¬ ∃ u d body, CallInTarget L m fa u d body)
-    (hops : ∀ m₁, m.EnvOps (E.area log) ops m₁ → ¬ ∃ u d body, CallInTarget L m₁ fa u d body) :
+    (hops : ∀ ops₁ ops₂ m₁, ops = ops₁ ++ ops₂ → m.EnvOps (E.area log) ops₁ m₁ →
+      ¬ ∃ u d body, CallInTarget L m₁ fa u d body) :
     ¬ EnvViolation L E log stk m (.callInUncovered fa ops) := by
-  rintro (⟨⟨u, d, body, h, -⟩, -⟩ | ⟨m₁, h₁, u, d, body, h, -⟩)
-  · exact hn ⟨u, d, body, h⟩
-  · exact hops m₁ h₁ ⟨u, d, body, h⟩
+  rintro (⟨ops₁, ops₂, m₁, he, h₁, ⟨u, d, body, h, -⟩, -⟩ | ⟨m₁, h₁, u, d, body, h, -⟩)
+  · exact hops ops₁ ops₂ m₁ he h₁ ⟨u, d, body, h⟩
+  · exact hops ops [] m₁ (List.append_nil _).symm h₁ ⟨u, d, body, h⟩
+
+/-- Operations the environment may make (`Mem.EnvOps`), then ones it may
+not (`Mem.EnvBadOps`), are ones it may not. -/
+theorem envBadOps_append {A : Nat → Prop} {m m₁ : Mem} {ops₁ ops₂ : List EnvOp}
+    (h₁ : m.EnvOps A ops₁ m₁) (h₂ : m₁.EnvBadOps A ops₂) : m.EnvBadOps A (ops₁ ++ ops₂) := by
+  induction h₁ with
+  | nil => exact h₂
+  | read hr _ ih => exact .read hr (ih h₂)
+  | write hs hw _ ih => exact .write hs hw (ih h₂)
+  | alloc hn ha hb hv hk _ ih => exact .alloc hn ha hb hv hk (ih h₂)
+  | free hb hal ho hr _ ih => exact .free hb hal ho hr (ih h₂)
+  | output _ ih => exact .output (ih h₂)
+  | input _ ih => exact .input (ih h₂)
+  | loaderWrite h0 hb hd hal ho hw _ ih => exact .loaderWrite h0 hb hd hal ho hw (ih h₂)
+  | handoff hl hh _ ih => exact .handoff hl hh (ih h₂)
 
 /-- **Nor when the operations are neither permitted nor a violation** (a
 read that disagrees with memory), even at an uncovered definition: no
@@ -175,8 +194,8 @@ theorem callInUncovered_impossible_ops (L : Linked) (E : EnvSpec) {stk m fa ops 
     (_ht : CallInTarget L m fa u d body) (_hnc : DefCovered L.target (L.comps u) (L.enums u) d.type body = false)
     (hnb : ¬ m.EnvBadOps (E.area log) ops) (hno : ∀ m₁, ¬ m.EnvOps (E.area log) ops m₁) :
     ¬ EnvViolation L E log stk m (.callInUncovered fa ops) := by
-  rintro (⟨-, hb⟩ | ⟨m₁, h, -⟩)
-  · exact hnb hb
+  rintro (⟨ops₁, ops₂, m₁, rfl, h₁, -, hb⟩ | ⟨m₁, h, -⟩)
+  · exact hnb (envBadOps_append h₁ hb)
   · exact hno m₁ h
 
 /-- **Operations the environment may not make are a violation** at a
@@ -185,7 +204,7 @@ theorem callInUncovered_bad_ops (L : Linked) (E : EnvSpec) {stk m fa ops u d bod
     (ht : CallInTarget L m fa u d body) (hnc : DefCovered L.target (L.comps u) (L.enums u) d.type body = false)
     (hb : m.EnvBadOps (E.area log) ops) :
     Step L E log (.wait stk m) (some (.callInUncovered fa ops)) .envWrong :=
-  .envBad (.inl ⟨⟨u, d, body, ht, hnc⟩, hb⟩)
+  .envBad (.inl ⟨[], ops, m, rfl, .nil, ⟨u, d, body, ht, hnc⟩, hb⟩)
 
 /-- **No step enters a definition that is not covered, or is undefined
 there**: every step on a `callIn` event at such an address is the

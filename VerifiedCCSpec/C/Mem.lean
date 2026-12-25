@@ -132,12 +132,15 @@ structure Block where
   loaderData : Option String := none
   /-- **The environment may no longer write the block**: the result
   buffer of a call out returned in memory (psABI §3.2.3: the hidden
-  argument), after that call's return. The model gives every such
-  buffer a lifetime that ends with the full expression, the boundary C17
-  6.2.4p8 and 6.8p4 give a temporary (docs/C-SEMANTICS.md, row
-  c17-1568-1; a model choice: 6.2.4p8 gives an object only to a value
-  with an array member); that the environment's write access to it ends
-  at the return is the premise of Quake Q5 PR C2, F2 (docs/TRUST.md).
+  argument), after that call's return. C17 6.2.4p8 gives a temporary
+  (an object only for a value with an array member) a lifetime that ends
+  with its containing full expression or full declarator (6.8p4); the
+  model gives every such buffer one, a model choice (docs/C-SEMANTICS.md,
+  row c17-1568-1), that ends where the model's full expression ends
+  (`Step.tmpsEnd` frees the buffer) or, where a jump out of a statement
+  expression abandons the full expression, when the caller's activation
+  returns (`Mem.endEnvWrite`). That the environment's write access to it
+  ends at the return is the premise of Quake Q5 PR C2, F2 (docs/TRUST.md).
   Set only by `Step.extRet`, on the block `Act.outDest` keeps; read only
   by the environment's write rules (`Block.EnvWritable`: the `write`
   rules of `Mem.EnvOps`, `Mem.EnvBadOps` and `Mem.EnvPlaceFail`, and

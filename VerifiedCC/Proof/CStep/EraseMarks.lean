@@ -295,8 +295,9 @@ theorem envOps_eraseEnvMarks' {A : Nat → Prop} {m : Mem} {ops : List EnvOp} (h
     ∃ m', m.eraseEnvMarks.EnvOps A ops m' :=
   let ⟨_, h⟩ := h; ⟨_, envOps_eraseEnvMarks h⟩
 
-/-- In a memory with no marked block, the operations have no outcome with
-the marks erased exactly when they have none. -/
+/-- In a memory with no marked block, operations with no outcome have
+none with the marks erased either (erasing changes no block there,
+`eraseEnvMarks_eq`). -/
 theorem not_envOps_erase {A : Nat → Prop} {m : Mem} {ops : List EnvOp}
     (hu : ∀ b blk, m.blocks b = some blk → blk.envNoWrite = false) (hn : ¬ ∃ m', m.EnvOps A ops m') :
     ¬ ∃ m', m.eraseEnvMarks.EnvOps A ops m' := by

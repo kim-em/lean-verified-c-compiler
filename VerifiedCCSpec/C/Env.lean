@@ -460,10 +460,12 @@ the declared type is `const` stays visible in the kind
 (`Block.viewKind`); compatible declarations agree on it (6.7.3p10).
 The mark that the environment may no longer write a returned call
 out's result buffer (`Block.envNoWrite`) is erased too: it is a premise
-of the environment's own write rules only (`Block.EnvWritable`), so the
-memory an `asm` block's contract is given does not tell a returned
-call's buffer from one still being filled (Quake Q5 PR C2, F2); the
-projected history it is also given, a separate input, does record the
+of the environment's own write rules only (`Block.EnvWritable`), so two
+memories that differ only in the mark give the same view (Quake Q5 PR
+C2, F2): the view does not tell a returned call's buffer from the same
+buffer, with the same contents, still being filled. Its contents, which
+the call's return may have written, stay visible, and the projected
+history the contract is also given, a separate input, does record the
 call's return. -/
 def envView (m : Mem) : Mem :=
   { m with extCalls := fun _ => none, handoffViews := [], retMasks := [],

@@ -2079,12 +2079,18 @@ assumes of the other code in the process:
     units. After the return, in a later call out or in a callback, it may
     still read them but may not write them: `C.Step.extRet` marks the
     buffer (`Block.envNoWrite`), and a write operation that reaches one
-    of its bytes fails `Block.EnvWritable`. The response is then
-    classified as any other (`C.EnvViolation`: its contract, shape and
-    earlier operations as before; a reached write makes it the
-    environment's violation, `Mem.EnvBadOps.writeBad`), and such a write
-    never makes a response the placement fallback (`C.Step.envPlaceUB`
-    asks whether the operations could complete with the marks erased,
+    of its bytes fails `Block.EnvWritable`. Two judgments follow, in
+    order. First, the operations: those before the write are permitted
+    or not as before, and if they are, the write makes the operations
+    not permitted (`Mem.EnvBadOps.writeBad`). Second, the response:
+    `C.EnvViolation`'s arm for operations that are not permitted checks
+    no contract and only the event's own conditions (a result's shape
+    for a return; argument shapes, before the operations, for a call in;
+    for a call in to a definition outside the ABI relation's domain, its
+    target after a permitted prefix of the operations), and where they
+    hold the response is the environment's violation. Such a write never
+    makes a response the placement fallback (`C.Step.envPlaceUB` asks
+    whether the operations could complete with the marks erased,
     `Mem.eraseEnvMarks`). The mark leaves the buffer shared and in the
     current shared view (a view saved earlier keeps what it had), no
     contract's memory carries it (`C.Mem.envView` erases it), and no

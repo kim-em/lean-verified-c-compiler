@@ -640,8 +640,10 @@ theorem write_after_return_bad (A : Nat → Prop) (hbr : ¬ RetBreach log mT) :
 
 /-- **Nor is the write an operation it may do**: in the memory
 `Step.extRet` resumes with, a write of byte 0 has no successful outcome
-(`Mem.EnvOps.write` needs `Block.EnvWritable`); a response with it steps
-only to `.envWrong` (`Step.envBad`, as `h_write_bad`). -/
+(`Mem.EnvOps.write` needs `Block.EnvWritable`). For the step this
+leaves a response with such a write, see `h_write_bad`: in `mR` with
+`h`'s view pushed, `h`'s `envStep` of the write `[.write 4096 0xAB]`
+steps to `.envWrong`. -/
 theorem no_write_after_return (A : Nat → Prop) (v : BitVec 8) :
     ¬ ∃ m', mR.popView.EnvOps A [.write 4096 v] m' := by
   rintro ⟨m', h⟩
