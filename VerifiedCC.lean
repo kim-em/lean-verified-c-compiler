@@ -88,6 +88,7 @@ import VerifiedCC.Spike.WitnessCheck
 import VerifiedCC.Target.LinkCheck
 import VerifiedCC.Target.StackProbed
 import VerifiedCC.Target.LinkTests
+import VerifiedCC.Target.VarLocTests
 import VerifiedCC.Target.LinkLowTests
 import VerifiedCC.Target.LinkWithFacts
 import VerifiedCC.Target.CommonEvidence
@@ -98,6 +99,7 @@ import VerifiedCC.Target.AbiTests
 import VerifiedCC.Target.AccessBytes
 import VerifiedCC.Target.AbiClassify
 import VerifiedCC.Target.ObjModelsTests
+import VerifiedCC.Target.LineRowsTests
 import VerifiedCC.Target.Elf
 import VerifiedCC.Target.Disasm
 import VerifiedCC.Target.ImageCheck
@@ -413,6 +415,7 @@ import VerifiedCC.Proof.Select.Sim
 import VerifiedCC.Proof.Select.Calls
 import VerifiedCC.Proof.Select.Terms
 import VerifiedCC.Proof.Select.Vol
+import VerifiedCC.Proof.Select.Atom
 import VerifiedCC.Proof.Select.Correct
 import VerifiedCC.Bridge.Instr
 import VerifiedCC.Bridge.VaArg
@@ -470,6 +473,7 @@ import VerifiedCC.Proof.Lower.VolAccessTests
 import VerifiedCC.Proof.Lower.EntryReadTests
 import VerifiedCC.Proof.Lower.LocalFlipTests
 import VerifiedCC.Proof.Lower.TInvTests
+import VerifiedCC.Proof.Lower.TInvVlaTests
 import VerifiedCC.Proof.Lower.SInvAtTests
 import VerifiedCC.Proof.Progress.RetMemTests
 import VerifiedCC.Proof.Lower.MatchAtTests

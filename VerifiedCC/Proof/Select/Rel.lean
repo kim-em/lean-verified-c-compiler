@@ -297,6 +297,33 @@ theorem rsv_le {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : Fl
   rw [rsv_eq ha hs] at h
   exact Cfg.instrReserved_ge i h
 
+/-- An activation's volatile slot bytes are its flat one's: selection
+keeps the slots and their tables (`selFunc`), and the frame. -/
+theorem ARel.volSlotB {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout} {fa : Cfg.FAct}
+    {a : Act} (h : ARel gs opt cb FL fa a) : a.volSlotB = fa.volSlotB := by
+  funext x
+  simp only [Act.volSlotB, Cfg.FAct.volSlotB, h.fn, h.on.unit, h.on.base, h.on.frame, selFunc]
+
+theorem StkRel.volB {gs : List Cfg.Unit} {FL : FlatLayout} :
+    ∀ {stk : List Mx.Frame} {fstk : List Cfg.FFrame}, StkRel gs FL stk fstk → stkVolB stk = Cfg.stackVolB fstk := by
+  intro stk fstk hs
+  induction hs with
+  | nil => funext x; rfl
+  | cons hf _ _ ih =>
+      funext x
+      cases hf with
+      | internal ha _ => simp only [stkVolB, Cfg.stackVolB, ha.volSlotB, ih]
+      | pending ha _ _ => simp only [stkVolB, Cfg.stackVolB, ha.volSlotB, ih]
+
+/-- **The bytes an atomic access hits** are the flat machine's
+(`Mx.volByte`, `Cfg.volAllB`): the static objects' and the live
+frames' volatile bytes. -/
+theorem volByte_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout} {fa : Cfg.FAct}
+    {a : Act} {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (ha : ARel gs opt cb FL fa a)
+    (hs : StkRel gs FL stk fstk) : volByte FL a stk = Cfg.volAllB FL fa fstk := by
+  funext x
+  simp only [volByte, Cfg.volAllB, Cfg.frameVolB, ha.volSlotB, hs.volB, Bool.or_assoc]
+
 theorem StkRel.notInt {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
     (hs : StkRel gs FL stk fstk) : NotInt stk ↔ Cfg.NotInternal fstk := by
   constructor

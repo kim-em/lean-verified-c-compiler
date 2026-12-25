@@ -630,8 +630,67 @@ def vaArgRule (t : Sty) : FixedRule (.vaArg t) where
     let (ia, a, k₁) := selAddr T p k
     (ia ++ vaArgCode t (tempReg x) a k₁, k₁ + 15)
 
-/-- The refusal of milestone 9's dynamic forms and the atomic operations
-(`FSig.dyn`): no code.
+/-- An atomic load (docs/design/ATOMICS.md, PR A4): its address
+(`selAddr`, as `vload`'s), then one `aload` of the type's width into the
+destination's register (`mov`'s sequence when emitted). -/
+def aloadRule (t : Sty) : FixedRule (.aload t) where
+  name := "aload"
+  lower := fun T (x, p) k =>
+    let (ia, a, k₁) := selAddr T p k
+    (ia ++ [.aload (Mx.width t) (tempReg x) a], k₁)
+
+/-- An atomic store: its address, its value in a register (a `?r` hole's
+`toReg`), then one `astore` of the type's width, which keeps the order
+for emission (`mov` for relaxed and release, `xchg` for every other
+order; of C17's store orders, 7.17.7.1p2, that is `seq_cst`). -/
+def astoreRule (t : Sty) : FixedRule (.astore t) where
+  name := "astore"
+  lower := fun T (p, v, o) k =>
+    let (ia, a, k₁) := selAddr T p k
+    let (iv, r, k₂) := toReg (T t v k₁)
+    (ia ++ iv ++ [.astore (Mx.width t) o a r], k₂)
+
+/-- The read-modify-writes selection takes (docs/design/ATOMICS.md,
+section 4): an exchange, and an add or sub, whose old value goes to the
+destination whether or not it is used. A bitwise one (`and`, `or`,
+`xor`) is refused (`Select.scaleOkB`) until PR A7's `cmpxchg` loop:
+`alock` writes no destination, which the destination's register must
+hold. -/
+def armwSel : IR.ARmwOp → Bool
+  | .xchg | .add | .sub => true
+  | .and | .or | .xor => false
+
+/-- The `Mx` instruction of a selected read-modify-write (`armwSel`):
+`axchg` for an exchange, `axadd` for an add or a sub. The bitwise
+operations, which `armwSel` refuses, are never reached. -/
+def armwInstr (w : Bits) (dst : Mx.VReg) (a : Mx.Addr) (src : Mx.VReg) : IR.ARmwOp → Mx.Instr
+  | .xchg => .axchg w dst a src
+  | .sub => .axadd true w dst a src
+  | .add | .and | .or | .xor => .axadd false w dst a src
+
+/-- An atomic read-modify-write: its address and its operand in a
+register (as `astoreRule`'s), then its `armwInstr` of the type's width
+into the destination's register. A refused operation (`armwSel`) has no
+code and is never reached from a checked unit. -/
+def armwRule (t : Sty) : FixedRule (.armw t) where
+  name := "armw"
+  lower := fun T (op, x, p, v) k =>
+    let (ia, a, k₁) := selAddr T p k
+    let (iv, r, k₂) := toReg (T t v k₁)
+    if armwSel op then (ia ++ iv ++ [armwInstr (Mx.width t) (tempReg x) a r op], k₂) else ([], k)
+
+/-- A fence's code: `afence` (`mfence`) at `seq_cst`; none at a weaker
+order, which x86-TSO's plain loads and stores already give
+(docs/design/ATOMICS.md, section 4). -/
+def fenceCode : LeanCFrontend.Ast.MemOrder → List Mx.Instr
+  | .seqCst => [.afence]
+  | .relaxed | .consume | .acquire | .release | .acqRel => []
+
+def afenceRule : FixedRule .afence where
+  name := "afence"
+  lower := fun _ o k => (fenceCode o, k)
+
+/-- The refusal of milestone 9's dynamic forms (`FSig.dyn`): no code.
 `ShapeExtra` refuses every unit with one (`Select.instExtra`), so no
 checked unit reaches it. -/
 def dynRule : FixedRule .dyn := { name := "dyn (refused)", lower := fun _ _ k => ([], k) }
@@ -653,6 +712,10 @@ def fixedFor : (s : FSig) → FixedRule s
   | .vaEnd => vaEndRule
   | .vaCopy => vaCopyRule
   | .vaArg t => vaArgRule t
+  | .aload t => aloadRule t
+  | .astore t => astoreRule t
+  | .armw t => armwRule t
+  | .afence => afenceRule
   | .dyn => dynRule
 
 /-- The fixed rules, in the order of `Sigs.fixed`. -/
