@@ -2545,12 +2545,17 @@ own functions' addresses (G6) are ledger 229.
   units' components and the foreign ones, so the slots come in as
   input, on a foreign component: `Component.gotSlots : List (Label ×
   Nat)` names, for the linker's `.got` piece (opaque, `.data`), each
-  name with a slot and the slot's offset in the piece. `linkWith` reads
-  them into `Linked.got : List (Label × Nat)` (name and slot address).
-  It refuses (a new `LinkError.gotSlot`) a slot outside its piece, two
-  slots that overlap, two slots for one name, a slot of a name our units
-  define, and a `.got` reference of ours to a name the link gives
-  neither a slot nor a definition. The check builds that component from
+  name with a slot and the slot's address. `linkWith` keeps in
+  `Linked.got : List (Label × Nat)` (`gotKept`) the slots that pass the
+  slot rules. It drops, and does not refuse, any slot that is outside
+  its component's `.data`, any slot of a name our units define, and both
+  slots of a clash (two that overlap, or two for one name). The kept
+  slots are then pairwise apart and for distinct names
+  (`gotKept_pairwise`). Dropping rather than refusing keeps Theorem 1's
+  totality, whose `ForeignFor` says nothing of slots (coordinator's
+  ruling, G2a). A dropped slot's bytes are ordinary image data, unknown
+  to the model. A `.got` reference of ours to a name the link gives
+  neither a kept slot nor a definition is refused. The check builds that component from
   the image. A slot is an 8-byte field in an allocated, writable,
   non-executable section, wholly on the `PT_GNU_RELRO` pages.
   It is written by exactly one dynamic relocation, an `R_X86_64_GLOB_DAT`

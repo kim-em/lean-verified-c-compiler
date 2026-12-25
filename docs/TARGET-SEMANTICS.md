@@ -765,7 +765,39 @@ it links against foreign `.rodata`. Tests: `Target/LinkTests.lean`
 (`writable_outside_rodata`, `writable_in_rodata_rejected`,
 `writable_foreign_rodata_rejected`, `writable_foreign_unchecked`,
 `two_object_writable_links`, `two_object_own_rodata_rejected`);
-mutations `link-e6-readonly-object` and `link-roobj-one-hull`. The result is a `Linked` program: the
+mutations `link-e6-readonly-object` and `link-roobj-one-hull`.
+A foreign component may carry GOT slots (`Component.gotSlots`, #859,
+docs/design/CODE-MODELS.md section 11). Each slot names an import and
+gives the address of the 8-byte word the linker allocated for that
+import's address. The link keeps a slot in its GOT (`Linked.got`,
+`gotKept`) only when the slot passes four rules
+(`Component.gotSlotBad`):
+- it lies inside one of its component's `.data` pieces;
+- it meets no other slot of the link;
+- it is the only slot for its name;
+- it names nothing one of our units defines.
+
+A slot that breaks any rule is dropped, not refused, so the link still
+succeeds. A rule involving two slots (two that meet, or two for one
+name) drops both, never only the later one. As a result, the kept slots
+are for distinct names and pairwise apart: `LinkWithFacts.gotKept_pairwise`
+proves this from the rule and does not assume it. A dropped slot's bytes
+are ordinary data of the image's `.data` piece, and the model knows
+nothing of them. This is sound because the model claims something about
+a slot's memory (the loaded address in it) only for a kept slot, and a
+reference through the GOT needs a kept slot for its name. A dropped
+slot is therefore only as good as no slot. A reference to a name with no
+kept slot is still refused (`modifier`, test `got_ref_dropped_slot_rejected`).
+So is every `.got` reference for now, since nothing reads the GOT yet.
+Dropping rather than refusing keeps Theorem 1's totality, whose foreign
+components (`ForeignFor`) say nothing of slots. The link also records
+whether the output is loaded at its link-time address
+(`Component.fixedLoad`, `Linked.fixedLoad`). A link of components with
+no slots is the link it was before the GOT fields
+(`LinkWithFacts.linkWith_got_free`). Tests: `Target/LinkTests.lean`
+(`got_slots_kept`, `got_slot_outside_data_dropped`,
+`got_slot_overlap_dropped`, `got_slot_twice_dropped`,
+`got_slot_ours_dropped`, `got_ref_dropped_slot_rejected`). The result is a `Linked` program: the
 pieces sorted by address, the externals (foreign functions with an arity
 that won), the exported functions (our functions that won), `envRet` and
 the symbol table (the winners).

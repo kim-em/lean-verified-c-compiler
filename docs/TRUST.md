@@ -3754,6 +3754,20 @@ non-local names of the retained relocations it keeps; the input witness
 itself is the standalone correspondence premise's, as for the rest of
 the common evidence. The legacy merged component's `extSyms` is lossy (the cases above), so the planned joint theorem will read `extSyms` only of per-object foreign components, each tied to one input object as the evidence components are (for `libc.so`, by the MUSL-SH-5 check).
 
+**A foreign component's GOT slots** (`Component.gotSlots`,
+`Component.fixedLoad`; #859, docs/design/CODE-MODELS.md section 11). The
+link keeps in `Linked.got` the slots that pass the slot rules (`gotKept`,
+`Component.gotSlotBad`) and drops the rest. Two slots that clash are
+both dropped, so the kept ones are for distinct names and pairwise apart
+(`LinkWithFacts.gotKept_pairwise`). It copies `fixedLoad` into
+`Linked.fixedLoad`. Neither is read by the link's checks, by the model
+(`Linked.exe`, `Linked.model`), or by any current correctness statement,
+and every `.got` reference is still refused (`modifier`). A dropped slot
+is ordinary image data, of which nothing is assumed. No reader fills the
+fields yet, and our units' are `[]`/`false`
+(`Main.Handoff.place_unitOf`). A link without slots is the link it was
+before (`LinkWithFacts.linkWith_got_free`).
+
 ### The dynamic loader (lane D, dynamically linked executables)
 
 A non-PIE executable linked against shared libraries with eager binding

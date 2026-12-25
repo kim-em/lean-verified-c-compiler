@@ -84,7 +84,14 @@ f4 1f 00 00` (the load, `0x403000 - 0x40100c`), `c3`; `.quad 0x402000`.
 * `writable_outside_rodata`, `writable_in_rodata_rejected`,
   `writable_foreign_rodata_rejected`, `writable_foreign_unchecked` (lane
   E6): an object our unit may modify links in `.data` or `.bss`, and
-  overlapping `.rodata` (ours or a foreign definition) is a link error.
+  overlapping `.rodata` (ours or a foreign definition) is a link error;
+* `got_slots_kept`, `got_slot_outside_data_dropped`,
+  `got_slot_overlap_dropped`, `got_slot_twice_dropped`,
+  `got_slot_ours_dropped`, `got_ref_dropped_slot_rejected` (#859): a
+  foreign component's GOT slots inside its `.data`, apart, one per name
+  and for names our units do not define are the link's GOT; any other
+  slot is dropped (both of a clash), and a `.got` reference stays
+  refused (`modifier`).
 -/
 
 namespace VerifiedCC.Target.LinkTests
@@ -1032,6 +1039,79 @@ ours). -/
 theorem writable_foreign_unchecked : errors (link [unitA, { libcRO with writable := [("table", 4)] }] envRetL) = [] := by
   decide +kernel
 
+/-! ### GOT slots (#859)
+
+The kept GOT slots (`gotKept`, docs/design/CODE-MODELS.md, section 11):
+a foreign component's slot (`Component.gotSlots`) is in the link's GOT
+(`Linked.got`) when it lies inside one of its component's `.data`
+pieces, meets no other slot, is the only slot for its name and is for a
+name none of our units defines. Any other slot is dropped, not refused:
+the link succeeds and its GOT lacks the slot. A clash of two drops both.
+A link of components with no slots is unchanged
+(`LinkWithFacts.gotKept_eq_nil`, `LinkWithFacts.linkWith_got_free`), and
+the kept slots are apart (`LinkWithFacts.gotKept_pairwise`). -/
+
+/-- The C library with a 24-byte `.data` piece holding the slots `got`. -/
+def libcG (got : List (Label × Nat)) : Component :=
+  { libc with pieces := libc.pieces ++ [opaquePiece .data 0x403100 24 []], gotSlots := got }
+
+/-- The errors and the GOT of a link (`[]` for a failed one). -/
+def gotOfLink (r : Except (List LinkError) Linked) : List LinkError × List (Label × Nat) :=
+  match r with | .ok L => ([], L.got) | .error e => (e, [])
+
+theorem got_slots_kept :
+    gotOfLink (link [unitA, libcG [("puts", 0x403100), ("helper", 0x403108)]] envRetL) =
+        ([], [("puts", 0x403100), ("helper", 0x403108)]) ∧
+      gotOfLink (linkWith [] [unitA, libcG [("puts", 0x403100), ("helper", 0x403108)]] envRetL) =
+        ([], [("puts", 0x403100), ("helper", 0x403108)]) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- A slot past the end of the `.data` piece, or in no `.data` piece, is
+dropped; the other slot is kept. -/
+theorem got_slot_outside_data_dropped :
+    gotOfLink (link [unitA, libcG [("puts", 0x403114), ("helper", 0x403100)]] envRetL) =
+        ([], [("helper", 0x403100)]) ∧
+      gotOfLink (link [unitA, libcG [("puts", 0x401010)]] envRetL) = ([], []) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- Two slots that meet are both dropped, not the later one alone; a
+third, apart, is kept. -/
+theorem got_slot_overlap_dropped :
+    gotOfLink (link [unitA, libcG [("puts", 0x403100), ("helper", 0x403104), ("abs", 0x403110)]] envRetL) =
+      ([], [("abs", 0x403110)]) := by
+  decide +kernel
+
+/-- Two slots for one name are both dropped, at two addresses or one. -/
+theorem got_slot_twice_dropped :
+    gotOfLink (link [unitA, libcG [("puts", 0x403100), ("puts", 0x403108)]] envRetL) = ([], []) ∧
+      gotOfLink (link [unitA, libcG [("puts", 0x403100), ("puts", 0x403100)]] envRetL) = ([], []) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- A slot for a name our unit defines, and a slot on our unit, are
+dropped. -/
+theorem got_slot_ours_dropped :
+    gotOfLink (link [unitA, libcG [("counter", 0x403100)]] envRetL) = ([], []) ∧
+      gotOfLink (link [{ unitA with gotSlots := [("puts", 0x403000)] }, libc] envRetL) = ([], []) ∧
+      gotOfLink (linkWith [] [unitA, libcG [("counter", 0x403100)]] envRetL) = ([], []) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
+/-- A GOT load of `helper` from our unit. -/
+def gotHelper : AddrExpr := { base := some .rip, idx := none, disp := .sym .got "helper", seg := none }
+
+def gotLoadI : Instr := .regular .W64 .W64 (.mov (.reg (.low .rax .W64)) (.regOrMem (.mem gotHelper))) false
+
+/-- **A `.got` reference to a name with no kept slot stays refused**
+(`modifier`): here both of `helper`'s slots are dropped. Until the
+model reads the GOT, a reference with a kept slot is refused as well. -/
+theorem got_ref_dropped_slot_rejected :
+    gotOfLink (link [unitLoad gotLoadI, libcG [("helper", 0x403100), ("helper", 0x403108)]] envRetL) =
+        ([.modifier 0x401000 .got "helper"], []) ∧
+      gotOfLink (linkWith [] [unitLoad gotLoadI, libcG [("helper", 0x403100), ("helper", 0x403108)]] envRetL) =
+        ([.modifier 0x401000 .got "helper"], []) ∧
+      gotOfLink (link [unitLoad gotLoadI, libcG [("helper", 0x403100)]] envRetL) =
+        ([.modifier 0x401000 .got "helper"], []) := by
+  refine ⟨?_, ?_, ?_⟩ <;> decide +kernel
+
 /-! #### Per loaded object (B(iv)a)
 
 The check reads the `.rodata` range of each loaded object with `.rodata`
@@ -1702,8 +1782,9 @@ def relroKeptOld (cs : List Component) (L : Linked) : List (Nat × Nat) :=
     rs.filter fun (lo, hi) => ws.all fun (a, b) => b ≤ a || b ≤ lo || hi ≤ a
 
 /-- `Link.link` as it was before this PR, verbatim but for the name,
-`relroKeptOld` and the later per-object read-only check
-(`Linked.readOnlyObjects`, B(iv)a) (origin/main at 29b9253fb). The `Linked` it builds takes
+`relroKeptOld`, the later per-object read-only check
+(`Linked.readOnlyObjects`, B(iv)a) and the later GOT fields
+(`Linked.got`, `Linked.fixedLoad`, #859) (origin/main at 29b9253fb). The `Linked` it builds takes
 the new fields' defaults (`inputs`, `owners`, `commonPieces`,
 `commonTails`, all empty), as before this PR's fields existed. -/
 def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Except (List LinkError) Linked :=
@@ -1724,7 +1805,9 @@ def linkOld (cs : List Component) (envRet : Label) (prof : Profile := .exe) : Ex
       symbols := wins.map (·.2)
       vols := (cs.filter (!·.foreign)).flatMap Component.ownVols
       relro := []
-      profile := prof }
+      profile := prof
+      got := gotKept cs
+      fixedLoad := cs.any (·.fixedLoad) }
   let env := if prof == .lib || pieces.any fun p => p.foreign && p.kind == .text && envRet ∈ p.labels then []
     else [LinkError.envRet envRet]
   let noArity := ((cs.filter (!·.foreign)).flatMap Component.mentions).eraseDups.filterMap fun l =>
