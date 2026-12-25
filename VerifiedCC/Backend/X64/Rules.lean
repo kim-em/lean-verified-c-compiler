@@ -60,8 +60,9 @@ open VerifiedCC.IR VerifiedCC.Bridge
 
 namespace Mx
 
-/-- Neither a call, a volatile access nor a dynamic-stack instruction:
-the instructions a rule's code may contain. -/
+/-- Neither a call, a volatile access, an atomic access (all but
+`afence`) nor a dynamic-stack instruction: the instructions a rule's
+code may contain. -/
 def Instr.straight : Instr → Bool
   | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => false
   | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. => false
@@ -72,7 +73,8 @@ suspends the frame; it is a fixed rule's, not a rule's, code), and no
 volatile access (`vload`, `vstore`: its step, when it succeeds, has an
 event, and `exec`, the rules' semantics, does not run it; volatile part
 (c)), no atomic access (`aload`, `astore`, `axchg`, `axadd`, `alock`:
-one that hits a volatile byte has an event, `Step.atomVol`,
+one that hits a volatile byte has an event when its access succeeds,
+`Step.atomVol`,
 docs/design/ATOMICS.md, A5-1c-iii-b; `afence` is straight), and no
 dynamic-stack instruction (`dynAlloc`, `alloca`, `release`: their own
 step rules, docs/design/VLA.md section 4.5). -/

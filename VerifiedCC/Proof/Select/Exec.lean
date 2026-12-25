@@ -10,7 +10,9 @@ import VerifiedCC.Backend.X64.Mx.Sem
 `execs` runs a list of instructions other than calls, as `Mx.Step.exec`
 does one at a time; `execs_star` turns a successful run into silent
 `Mx.lts` steps, `execs_wrong_star` a run that reaches undefined behaviour
-into silent steps to `wrong`. Lemmas about widths (`Regs.setW_same`, ...)
+into silent steps to `wrong`, for instructions that are no atomic access
+but `afence` (an atomic access that hits a volatile byte has its own
+rules, `Mx.Step.atomVol`). Lemmas about widths (`Regs.setW_same`, ...)
 used by the tile proofs.
 
 Owner: lane D.
@@ -65,7 +67,7 @@ theorem execs_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame
       · cases h
 
 theorem execs_wrong_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame} {m : FMem}
-    (hs : ∀ i ∈ is, i.isAtomic = false)
+    (hs : ∀ i ∈ is, i.isAtomic = false ∨ i = .afence)
     (h : execs P FL (ordReserved FL a stk) a m is = .wrong) :
     Star (lts P FL O) (.run a (is ++ rest) t stk m) [] .wrong := by
   induction is generalizing a m with
@@ -77,7 +79,10 @@ theorem execs_wrong_star {a : Act} {is rest : List Instr} {t : Term} {stk : List
         exact .step (l := none) (Step.exec he)
           (ih (a := { a with regs := ρ₁ }) (fun i hi => hs i (List.mem_cons_of_mem _ hi)) h)
       · rename_i he
-        exact .step (l := none) (Step.execWrong (atomHit_of_not_atomic FL (hs i List.mem_cons_self)) he) (.refl _)
+        exact .step (l := none) (Step.execWrong (by
+          rcases hs i List.mem_cons_self with h' | rfl
+          · exact atomHit_of_not_atomic FL h'
+          · rfl) he) (.refl _)
       · cases h
 
 end Exec

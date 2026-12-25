@@ -482,8 +482,11 @@ bits, then the store of `rax` into the result's home; nothing for no
 result): a call (`CallSite`), or
 an access whose result is `(w, false, some d)`, from `rax` (`ContAcc`):
 a volatile load `vload w d _` (volatile part (c)), or an atomic load,
-exchange or fetch-add with destination `d` at width `w`, whose access
-hits a volatile byte (docs/design/ATOMICS.md, A5-1c-iii-b).
+exchange or fetch-add with destination `d` at width `w`. The predicate
+is structural (a code position and a result shape, with no hit
+premise); the emission proof uses it for an atomic access that hits a
+volatile byte, once its access has finished and its result is still to
+be stored in its home (docs/design/ATOMICS.md, A5-1c-iii-b).
 Such an instruction's code is its access and what precedes it
 (`callPre`; for a volatile load, its address, its access's label,
 `volLabel`, and its access), then exactly a call's `callRet`; its

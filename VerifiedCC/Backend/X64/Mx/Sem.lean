@@ -47,8 +47,10 @@ volatile byte of the units' static objects (`FlatLayout.vols`,
 and a `vstore`'s write of its destination (`vexec`'s volatile access,
 checked against `accReserved` only), a `vstore`'s memory source
 included, an ordinary read; not an atomic access that touches one
-(`atomHit`), which makes the volatile event instead (`aexec`,
-`Step.atomVol`, docs/design/ATOMICS.md, A5-1c-iii-b); a store
+(`atomHit`), which instead makes the volatile event when its access
+succeeds and goes wrong silently when it fails (`aexec`,
+`Step.atomVol`, `Step.atomVolWrong`, docs/design/ATOMICS.md,
+A5-1c-iii-b); a store
 to a byte not known to be writable (`writable`: only the stack, the
 units' objects that are not read-only and the environment's live
 allocations are; foreign read-only data and padding inside the units'
@@ -755,9 +757,11 @@ def atomHit (a : Act) (stk : List Frame) : Instr → Bool
       | none => false
   | _ => false
 
-/-- **An atomic access that hits a volatile byte** (`atomHit`), with the
-reserved bytes `R` (`accReserved`, as `vexec`'s access): its event, and
-the new registers and memory. It reads and writes as `exec` does; a
+/-- **The event evaluator of an atomic access**, with the reserved
+bytes `R` (`accReserved`, as `vexec`'s access): its event, and the new
+registers and memory. It does not check the hit itself: the step
+constructors that use it (`Step.atomVol`, `Step.atomVolWrong`) ask
+`atomHit`. It reads and writes as `exec` does; a
 load makes `vload`'s event (`C.Event.vol false`), a store `vstore`'s
 (`vol true`), and an exchange or read-modify-write one `volRMW` event
 with the old and the new word (as `Cfg.FAct.avinstr`). When a check
@@ -931,17 +935,20 @@ def EnvWrong (stk : List Frame) (m : FMem) (sp : Nat) (h : Heap) : C.Event → P
 /-- The step relation. -/
 inductive Step : State → Option C.Event → State → Prop
   /-- An instruction other than a call, a volatile access or a
-  dynamic-stack instruction (each has its own rules below); an atomic
-  access that hits a volatile byte goes wrong here (`exec_wrong_of_atomHit`)
-  and has its own rules (`atomVol`, `atomVolWrong`). -/
+  dynamic-stack instruction (each has its own rules below). On an atomic
+  access that hits a volatile byte, `exec` evaluates to `.wrong`
+  (`exec_wrong_of_atomHit`), so this rule does not apply, nor does
+  `execWrong`, which asks no hit: such an access has only its own rules
+  (`atomVol`, `atomVolWrong`). -/
   | exec {a i is t stk m ρ m'} : exec P FL (ordReserved FL a stk) a m i = .ok (ρ, m') →
       Step (.run a (i :: is) t stk m) none (.run { a with regs := ρ } is t stk m')
   | execWrong {a i is t stk m} : atomHit FL a stk i = false → exec P FL (ordReserved FL a stk) a m i = .wrong →
       Step (.run a (i :: is) t stk m) none .wrong
   /-- An atomic access that hits a volatile byte (`atomHit`), with its
   event (`aexec`), checked against `accReserved` as a volatile access
-  is. Its ordinary step goes wrong (`exec_wrong_of_atomHit`), which
-  `execWrong` does not take. -/
+  is, when its access succeeds. Its `exec` evaluates to `.wrong`
+  (`exec_wrong_of_atomHit`), but neither `exec` nor `execWrong` steps
+  it, so this is its only step. -/
   | atomVol {a i is t stk m ev ρ m'} : atomHit FL a stk i = true →
       aexec P FL (accReserved FL a stk) a m i = .ok (ev, ρ, m') →
       Step (.run a (i :: is) t stk m) (some ev) (.run { a with regs := ρ } is t stk m')

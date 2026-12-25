@@ -10,16 +10,18 @@ import VerifiedCC.Proof.Emit.SimEntry
 
 docs/design/ATOMICS.md, PR A5-1c-iii-b. An `Mx` atomic access (`aload`,
 `astore`, `axchg`, `axadd`, `alock`) whose bytes touch a volatile byte
-(`Mx.atomHit`) makes the volatile event (`Mx.aexec`, `Mx.Step.atomVol`),
-or goes wrong silently (`Mx.Step.atomVolWrong`). Its code is the one
-`SimMem.lean` proves for the ordinary access; here the access
-instruction's step is the one labelled step, matched to the event
-through `Abi.AccsMatch`:
+(`Mx.atomHit`) makes the volatile event when its access succeeds
+(`Mx.aexec`, `Mx.Step.atomVol`), or goes wrong silently
+(`Mx.Step.atomVolWrong`). Its code is the one `SimMem.lean` proves for
+the ordinary access; here the access instruction's step is the one step
+that matches a source event, through `Abi.AccsMatch` (the code before
+it, whose accesses avoid the volatile ranges, matches none):
 
 * a load (`mov`'s sequence, `loadAt`) or a plain store (`storeAt`): one
   read (write) of the span, the event `vol false` (`vol true`), through
   `AccsMatch.vol`, as a volatile access's (`simAt_vload`, `simAt_vstore`);
-* a store by `xchg` (a sequentially consistent `astore`): the read and
+* a store by `xchg` (an `astore` of any order but relaxed and release;
+  of the orders C allows a store, `seq_cst`): the read and
   the write of the span by one `xchg`, the event `vol true`, through
   `AccsMatch.xchg`;
 * an exchange (`xchg`), a fetch-add (`lock xadd`) or a locked
@@ -451,7 +453,8 @@ theorem simAt_alock_hit {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : St
 
 /-- **`astore` that hits a volatile byte, at a body position**: its
 source and address run quietly; its access, a `mov` (an order whose
-store is plain) or an `xchg` (sequentially consistent), labelled
+store is plain: relaxed, release) or an `xchg` (every other order),
+labelled
 (`.mem`) by its write, or by the `xchg`'s read and write, matches the
 source's `vol true` event (`Abi.AccsMatch.vol`, `Abi.AccsMatch.xchg`);
 when the source's `aexec` fails, the source goes wrong. -/
@@ -590,7 +593,7 @@ theorem simAt_astore_hit {E : ECtx} (hP : Placed E) (hN : SlotsNodup E) (hSW : S
       refine .mem (Abi.AccsMatch.vol .nil rfl (by cases w <;> rfl) ?_)
       rw [valBytes_low]
       exact hvb _ hbyte
-  · -- a sequentially consistent store: one `xchg`
+  · -- a store of any other order (of C's store orders, `seq_cst`): one `xchg`
     have hcode : c.instrAt l k (.astore w o x src) = (c.ldV .rax src ++ c.addr x) ++
         .instr (.regular .W64 (kw w) (.xchg (.mem atomAt.op) (.low .rax (kw w))) false) :: [] := by
       rw [hcode0, ite_eq_right hpl]; rfl
