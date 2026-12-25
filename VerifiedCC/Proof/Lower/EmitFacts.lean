@@ -111,6 +111,8 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .intToPtr _ e => ESyms G e
   | .ptrTruth _ p => ESyms G p
   | .copy d s _ _ | .vaCopy d s => ESyms G d ∧ ESyms G s
+  | .bfload _ p _ _ => ESyms G p
+  | .bfstore p v _ _ _ => ESyms G p ∧ ESyms G v
   | .call _ f _ args => (match f with
       | .direct g => G g
       | .indirect p => ESyms G p) ∧ ∀ a ∈ args, ESyms G a.2

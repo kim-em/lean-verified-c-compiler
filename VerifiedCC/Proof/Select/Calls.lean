@@ -513,7 +513,8 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     · intro l' t' hs
       cases hs with
       | exec h => rw [exec_call_stuck] at h; cases h
-      | execWrong h => rw [exec_call_stuck] at h; cases h
+      | execWrong _ h => rw [exec_call_stuck] at h; cases h
+      | atomVol hh _ | atomVolWrong hh _ => simp [atomHit] at hh
       | vol h => simp [vexec] at h
       | volWrong h => simp [vexec] at h
       | dynFault h0 _ _ | dynWrong h0 _ => simp [Instr.dynSizeReg] at h0
@@ -592,7 +593,8 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     · intro l' t' hs
       cases hs with
       | exec h => rw [exec_callInd_stuck] at h; cases h
-      | execWrong h => rw [exec_callInd_stuck] at h; cases h
+      | execWrong _ h => rw [exec_callInd_stuck] at h; cases h
+      | atomVol hh _ | atomVolWrong hh _ => simp [atomHit] at hh
       | vol h => simp [vexec] at h
       | volWrong h => simp [vexec] at h
       | dynFault h0 _ _ | dynWrong h0 _ => simp [Instr.dynSizeReg] at h0

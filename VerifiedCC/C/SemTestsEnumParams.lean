@@ -31,7 +31,8 @@ types: parameters (ENUMS.md E2c)*) name `entry_vals`,
 the bindings, their bytes and the refusals:
 
 * binding (`BindParams.cons`): `bind_enum_u` (`void f(enum U e)` bound to
-  7: four bytes, `07 00 00 00`), `bind_enum_w` (a 128-bit `enum W`
+  7: four bytes, `07 00 00 00`), `bind_enum_p` (the packed `enum P`
+  bound to 200: one byte, `c8`, E5a), `bind_enum_w` (a 128-bit `enum W`
   parameter, sixteen bytes), `bind_knr_s` (the K&R `f(e) enum S e;` bound
   to the `int` -1: `ff ff ff ff`), `bind_knr_h` (`f(h) enum H h;` bound
   to 65537: two bytes, `01 00`);
@@ -40,25 +41,26 @@ the bindings, their bytes and the refusals:
   stays, and an incomplete `enum F` has no conversion), `entry_vals_signed`
   (32768 into the packed `enum K`, `short`, is -32768, -32769 is 32767);
 * the parameters no rule binds (`EnumParams`, `IntEnumCall`):
-  `enumParams_narrowed` (atomic, packed and incomplete ones are, `enum
-  U`, `enum W` and the K&R `enum S` are not), `intEnumCall_atomic` (a
+  `enumParams_narrowed` (atomic, `bool`-backed and incomplete ones are,
+  `enum U`, `enum W`, the K&R `enum S` and since E5a the packed `enum P`
+  are not), `intEnumCall_atomic` (a
   call into `void fa(_Atomic enum U)` is outside the domain, not
   undefined), `intEnumCall_u_none` (one into `void g(enum U)` is not
-  outside the domain), and the negatives `unbound_packed` and
-  `unbound_incomplete` (a one-byte or incomplete parameter has no
-  binding: stuck, with `intEnumCall_packed`, not undefined);
+  outside the domain), and the negatives `unbound_bool` and
+  `unbound_incomplete` (a `bool`-backed or incomplete parameter has no
+  binding: stuck, with `intEnumCall_bool`, not undefined);
 * the call in (`DefCovered`, `Step.callIn`): `defCovered_enum` (`int
-  cb(enum U)` is covered; `_Atomic enum U` and the packed `enum P` are
-  not), `callIn_binds_enum` (the environment's call of `void cb(enum U)`
+  cb(enum U)` is covered, and since E5a the packed `enum P`; `_Atomic
+  enum U` and `enum B : bool` are not), `callIn_binds_enum` (the environment's call of `void cb(enum U)`
   with the 32 bits `0xFFFFFFFF` reads 4294967295, `OfAbi.enum`, and binds
   `e` to `ff ff ff ff`);
 * the callee's table, not the caller's: `collide_call_binds` (from unit
-  1, whose enum 0 is the packed `P`, a call of unit 0's `void g(enum U e)`
+  1, whose enum 0 is `enum B : bool`, a call of unit 0's `void g(enum U e)`
   through `void (unsigned)` with 256 steps into `g`, `e` four bytes
   holding `00 01 00 00`, `CallStep.internal`), `collide_not_enumCall`
   (nor is that call outside the domain, `IntEnumCall`),
   `callIn_collide_binds` (a call in to unit 1's `void cb(enum U e)`,
-  unit 0's enum 0 being the packed `P`, is covered and binds `e` in unit
+  unit 0's enum 0 being `enum B : bool`, is covered and binds `e` in unit
   1's table).
 -/
 
@@ -132,8 +134,10 @@ type of `unsigned short`). -/
 def bH : FunctionBody := body1 (prm "h" (qe 7) intQ 2) true
 /-- `void f(enum W w)`, 128 bits. -/
 def bW : FunctionBody := body1 (prm "w" (qe 5) (qe 5) 16)
-/-- `void f(enum P p)`, one byte. -/
+/-- `void f(enum P p)`, one byte (packed, `unsigned char`). -/
 def bP : FunctionBody := body1 (prm "p" (qe 2) (qe 2) 1)
+/-- `void f(enum B b)`, C23 `enum B : bool`, one byte with no chunk. -/
+def bB : FunctionBody := body1 (prm "b" (qe 4) (qe 4) 1)
 /-- `void f(enum F g)`, `F` incomplete (hand-built). -/
 def bF : FunctionBody := body1 (prm "g" (qe 3) (qe 3) 4)
 /-- `void f(_Atomic enum U a)`. -/
@@ -147,10 +151,10 @@ def fdOf (n : String) (ps : List QualType) (b : FunctionBody) : FunctionDecl :=
 
 def gFd : FunctionDecl := fdOf "g" [qe 0] bU
 def faFd : FunctionDecl := fdOf "fa" [aeQ] bA
-def fpFd : FunctionDecl := fdOf "fp" [qe 2] bP
+def fbFd : FunctionDecl := fdOf "fb" [qe 4] bB
 
-/-- One unit with these enumerations and `g`, `fa` and `fp`. -/
-def unitP : Program := { unitE with enums := enums7, functions := #[gFd, faFd, fpFd] }
+/-- One unit with these enumerations and `g`, `fa` and `fb`. -/
+def unitP : Program := { unitE with enums := enums7, functions := #[gFd, faFd, fbFd] }
 
 def LP : Linked := { target := T, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitP] }
 
@@ -190,6 +194,15 @@ theorem bind_enum_u :
     ∃ a' m', BindParams LP (act bU) Mem.empty bU.params.toList [.int 7] a' m' [0] ∧
       (m'.blocks 0).map (·.size) = some 4 ∧ bytesAt m' 0 4 = some (ints [7, 0, 0, 0]) :=
   ⟨_, _, .cons (v := .int 7) rfl rfl ⟨_, empty_alloc_consistent (by decide) (by decide) (by decide) (by decide)⟩
+      (.mk (.blk rfl rfl rfl (by decide) (fun pl hc => (hc.1.1 0 _ rfl).1)) rfl rfl) .nil, rfl, by decide⟩
+
+/-- **A one-byte enumerated parameter** (E5a): `void f(enum P p)`, `enum
+P` packed and compatible with `unsigned char`, bound to 200 holds the one
+byte `c8`. -/
+theorem bind_enum_p :
+    ∃ a' m', BindParams LP (act bP) Mem.empty bP.params.toList [.int 200] a' m' [0] ∧
+      (m'.blocks 0).map (·.size) = some 1 ∧ bytesAt m' 0 1 = some (ints [200]) :=
+  ⟨_, _, .cons (v := .int 200) rfl rfl ⟨_, empty_alloc_consistent (by decide) (by decide) (by decide) (by decide)⟩
       (.mk (.blk rfl rfl rfl (by decide) (fun pl hc => (hc.1.1 0 _ rfl).1)) rfl rfl) .nil, rfl, by decide⟩
 
 /-- **A 128-bit enumerated parameter** (`enum W : __int128`, C23 6.7.2.2):
@@ -253,20 +266,22 @@ theorem entry_vals_signed :
 /-! ### The parameters no rule binds -/
 
 /-- **`EnumParams` is the enumerated parameters with no chunk only**,
-for example `_Atomic enum U`, the packed `enum P` and the incomplete
+for example `_Atomic enum U`, the C23 `enum B : bool` and the incomplete
 `enum F` (a bit-precise one has none either), so no rule binds them;
-`enum U`, `enum W` and the K&R `enum S` have their compatible type's. -/
+`enum U`, `enum W`, the K&R `enum S` and, since E5a, the packed `enum P`
+have their compatible type's. -/
 theorem enumParams_narrowed :
-    EnumParams T enums7 bA ∧ EnumParams T enums7 bP ∧ EnumParams T enums7 bF ∧
-      ¬ EnumParams T enums7 bU ∧ ¬ EnumParams T enums7 bW ∧ ¬ EnumParams T enums7 bS := by
+    EnumParams T enums7 bA ∧ EnumParams T enums7 bB ∧ EnumParams T enums7 bF ∧
+      ¬ EnumParams T enums7 bU ∧ ¬ EnumParams T enums7 bW ∧ ¬ EnumParams T enums7 bS ∧
+      ¬ EnumParams T enums7 bP := by
   have hno : ∀ b : FunctionBody, ∀ p : Param, b.params.toList = [p] → chunkOf T enums7 p.var.type.ty ≠ none →
       ¬ EnumParams T enums7 b := by
     rintro b p hb hc ⟨q, hq, e, -, hq'⟩
     rw [hb, List.mem_singleton] at hq
     subst hq; exact hc hq'
-  exact ⟨⟨_, List.mem_singleton_self _, 0, rfl, rfl⟩, ⟨_, List.mem_singleton_self _, 2, rfl, rfl⟩,
+  exact ⟨⟨_, List.mem_singleton_self _, 0, rfl, rfl⟩, ⟨_, List.mem_singleton_self _, 4, rfl, rfl⟩,
     ⟨_, List.mem_singleton_self _, 3, rfl, rfl⟩, hno bU _ rfl (by decide), hno bW _ rfl (by decide),
-    hno bS _ rfl (by decide)⟩
+    hno bS _ rfl (by decide), hno bP _ rfl (by decide)⟩
 
 /-- **A call into `void fa(_Atomic enum U a)` that could be valid is
 outside the domain**: its parameter is one no rule binds, so
@@ -288,17 +303,17 @@ theorem intEnumCall_atomic (E : EnvSpec) (log : List Event) {m args kids p fps b
       exact .cons (.inl (.inl (Linked.compatTy_none (by decide)))) .nil
   exact ⟨hx, fun ⟨_, h⟩ => h hx⟩
 
-/-- **And one into the packed `void fp(enum P p)`** (a parameter one byte
-wide, E5's): also outside the domain, stuck, not undefined. -/
-theorem intEnumCall_packed (E : EnvSpec) (log : List Event) {m args kids p fps b blk}
-    (hargs : args.toList.map (·.ty.ty) = [.enum 2])
+/-- **And one into `void fb(enum B b)`** (C23 `enum B : bool`, which has
+no chunk): also outside the domain, stuck, not undefined. -/
+theorem intEnumCall_bool (E : EnvSpec) (log : List Event) {m args kids p fps b blk}
+    (hargs : args.toList.map (·.ty.ty) = [.enum 4])
     (hv : valsOf kids = some (.ptr p :: [.int 1], fps)) (hnc : NoConflict fps)
     (hn : m.norm p = .blk b 0 .whole) (hb : m.blocks b = some blk) (hal : blk.alive = true)
-    (hk : blk.kind = .function (some 0) "fp") :
-    IntEnumCall LP 0 m args fpFd.type kids ∧ ¬ CallUBGuard LP E log 0 m args fpFd.type kids := by
-  have hx : IntEnumCall LP 0 m args fpFd.type kids := by
-    refine ⟨p, [.int 1], fps, b, .whole, blk, 0, "fp", fpFd, bP, hv, hnc, hn, hb, hal, ?_, hk, rfl,
-      ⟨_, List.mem_singleton_self _, 2, rfl, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
+    (hk : blk.kind = .function (some 0) "fb") :
+    IntEnumCall LP 0 m args fbFd.type kids ∧ ¬ CallUBGuard LP E log 0 m args fbFd.type kids := by
+  have hx : IntEnumCall LP 0 m args fbFd.type kids := by
+    refine ⟨p, [.int 1], fps, b, .whole, blk, 0, "fb", fbFd, bB, hv, hnc, hn, hb, hal, ?_, hk, rfl,
+      ⟨_, List.mem_singleton_self _, 4, rfl, rfl⟩, Linked.compatTy_none (by decide), ?_⟩
     · intro v hv'
       simp only [List.mem_singleton] at hv'
       subst hv'
@@ -321,10 +336,11 @@ theorem intEnumCall_u_none {u₀ m args fty kids p vs fps b s blk}
   rw [show LP.funDefIn 0 "g" = some (gFd, bU) from rfl] at hd'; cases hd'
   exact enumParams_narrowed.2.2.2.1 he
 
-/-- **A one-byte enumerated parameter has no binding** (`enum P`: no
-chunk, so `accessOf` has none): stuck at entry, for any argument. -/
-theorem unbound_packed (m : Mem) (v : Val) :
-    ¬ ∃ a' m' bs, BindParams LP (act bP) m bP.params.toList [v] a' m' bs := by
+/-- **A `bool`-backed enumerated parameter has no binding** (C23 `enum
+B : bool`: no chunk, so `accessOf` has none): stuck at entry, for any
+argument. -/
+theorem unbound_bool (m : Mem) (v : Val) :
+    ¬ ∃ a' m' bs, BindParams LP (act bB) m bB.params.toList [v] a' m' bs := by
   rintro ⟨a', m', bs, h⟩
   cases h with
   | cons _ hacc => cases hacc
@@ -343,11 +359,13 @@ theorem unbound_incomplete (m : Mem) (v : Val) :
 /-! ### The call in -/
 
 /-- **A call in to `int cb(enum U e)` is covered** (`DefCovered`); one to
-`int cb(_Atomic enum U a)` or to `int cb(enum P p)` (one byte) is not. -/
+`int cb(_Atomic enum U a)` or to `int cb(enum B b)` (`bool`-backed) is
+not; since E5a one to `int cb(enum P p)` (one byte, packed) is. -/
 theorem defCovered_enum :
     DefCovered T #[] enums7 (.mk intQ [qe 0] false true) bU = true ∧
       DefCovered T #[] enums7 (.mk intQ [aeQ] false true) bA = false ∧
-      DefCovered T #[] enums7 (.mk intQ [qe 2] false true) bP = false := by
+      DefCovered T #[] enums7 (.mk intQ [qe 4] false true) bB = false ∧
+      DefCovered T #[] enums7 (.mk intQ [qe 2] false true) bP = true := by
   decide
 
 /-- `void cb(enum U e)`, the only function of `LC`, at block 0 of `mC`,
@@ -428,8 +446,9 @@ theorem callIn_binds_enum :
 
 /-! ### The callee's table, not the caller's -/
 
-/-- Unit 1, the caller: its enum 0 is the packed `P` (one byte). -/
-def unitQ : Program := { unitE with enums := #[eP], functions := #[] }
+/-- Unit 1, the caller: its enum 0 is the C23 `enum B : bool` (one byte,
+no chunk). -/
+def unitQ : Program := { unitE with enums := #[eB], functions := #[] }
 
 /-- Unit 0 defines `void g(enum U e)`; unit 1's index 0 is another,
 narrower, enumeration. -/
@@ -458,7 +477,7 @@ def gCall : RExpr := .op (.call gFn gArgs gUTy false) voidQ [.val (.ptr (.blk 0 
 /-- **From unit 1, `g(256u)` steps into unit 0's `g` with `e` bound in
 unit 0's table** (`CallStep.internal`, `BindParams`, `entryVal`): `e` is
 four bytes (`unsigned int`'s), holding `00 01 00 00`, though unit 1's
-enum 0 is the packed `P`, one byte, in which 256 would convert to 0 and
+enum 0 is `enum B : bool`, one byte, in which 256 would convert to 1 and
 no rule binds a parameter. -/
 theorem collide_call_binds (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Cont) (stk : List Frame) :
     ∃ a' m', CallStep LX E log gCall c k actQ stk mG none
@@ -475,7 +494,7 @@ theorem collide_call_binds (E : EnvSpec) (log : List Event) (c : ExprCont) (k : 
 
 /-- **Nor is that call outside the domain** (`IntEnumCall` reads `g`'s
 parameter in its own unit's table, where `enum U` has a chunk, not in
-unit 1's, where enum 0 is the packed `P`, which has none). -/
+unit 1's, where enum 0 is `enum B : bool`, which has none). -/
 theorem collide_not_enumCall (m : Mem) (kids : List RExpr) {p vs fps b s blk}
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hn : m.norm p = .blk b s .whole) (hb : m.blocks b = some blk)
     (hk : blk.kind = .function (some 0) "g") : ¬ IntEnumCall LX 1 m gArgs gUTy kids := by
@@ -488,7 +507,7 @@ theorem collide_not_enumCall (m : Mem) (kids : List RExpr) {p vs fps b s blk}
   exact enumParams_narrowed.2.2.2.1 he
 
 /-- `void cb(enum U e)` in unit 1, whose enum 0 is `enum U`; unit 0's
-enum 0 is the packed `P`, which has no chunk. -/
+enum 0 is `enum B : bool`, which has no chunk. -/
 def LY : Linked := { LP with units := [unitQ, { unitP with functions := #[cbFd] }] }
 
 /-- `cb`'s block, of unit 1, at 64, visible to the environment. -/
@@ -498,7 +517,7 @@ def mC1 : Mem := memWith cbBlk1
 
 /-- **A call in to unit 1's `cb` reads and binds `e` in unit 1's table**
 (`Step.callIn`): `DefCovered` holds there (`enum U` has a chunk), though
-in unit 0's table, where enum 0 is the packed `P`, it fails; the 32 bits
+in unit 0's table, where enum 0 is `enum B : bool`, it fails; the 32 bits
 are read as `unsigned int` (`InArgs`, `OfAbi.enum`) and `e` holds `ff ff
 ff ff`. -/
 theorem callIn_collide_binds :

@@ -370,6 +370,39 @@ theorem vaClass_incoming {es : Array EnumInfo} {q q' : QualType} {fl vo : Bool}
     obtain ⟨e, -, -⟩ := Progress.flt?_inv ((hf rfl).trans hk)
     rw [e, e']; rfl
 
+/-- **A named parameter's received type, as `C.vaFixed` places it, has
+the class of its declared type's lowered IR type** (`vaClass_incoming`):
+an enumerated one at its compatible integer type (`C.vaTy`), which is the
+type the lowering gives it (`styOf?_enum_inv`). -/
+theorem vaClass_vaTy_incoming {es : Array EnumInfo} {q q' : QualType} {fl vo : Bool} {t : Sty}
+    (he : q.ty.erase = q'.ty.erase)
+    (hf : fl = true → Slice.QualType.flt? q = Slice.QualType.flt? q')
+    (hp : (Slice.QualType.sliceAt? es vo q').isSome = true ∨ (fl = true ∧ (Slice.QualType.flt? q').isSome = true))
+    (hst : styOf? es Target.x86_64_linux q'.ty fl = some t) :
+    C.vaClass Target.x86_64_linux (C.vaTy es q.ty.nonAtomic) = some (vaClassOfSty t) := by
+  rcases hp with h | ⟨rfl, h⟩
+  · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 h
+    obtain ⟨t0, qs, w⟩ := q
+    obtain ⟨t', qs', w', rfl, ⟨k, -, rfl | ⟨e, rfl, -⟩, -⟩ | ⟨p', τ', rfl, -⟩⟩ := sliceAt_shape hτ
+    · change t0.erase = _ at he
+      cases t0 <;> simp [CType.erase, QualType.ty] at he
+      subst he
+      exact vaClass_of_styOf? hst (fun _ h => by cases h)
+    · change t0.erase = _ at he
+      cases t0 <;> simp [CType.erase, QualType.ty] at he
+      subst he
+      obtain ⟨info, -, -, hk', hst'⟩ := styOf?_enum_inv hst
+      simp only [QualType.ty, CType.nonAtomic, C.vaTy, Slice.enumSliceKind?_enumKind hk']
+      exact vaClass_of_styOf? hst' (fun _ h => by cases h)
+    · change t0.erase = _ at he
+      cases t0 <;> simp [CType.erase, QualType.ty] at he
+      cases fl <;> simp only [QualType.ty, styOf?] at hst <;> cases hst <;> rfl
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    obtain ⟨e', -, -⟩ := Progress.flt?_inv hk
+    obtain ⟨e, -, -⟩ := Progress.flt?_inv ((hf rfl).trans hk)
+    rw [e]; rw [e'] at hst
+    exact vaClass_of_styOf? hst (fun _ h => by cases h)
+
 /-- **`C.vaFixed` over types of the classes of IR types** is `IR.fvaFix`
 over these. -/
 theorem vaFixed_fvaFix : ∀ {cs : List CType} {ts : List Sty} {gp fp o : Nat} {x : Nat × Nat × Nat},
@@ -499,10 +532,11 @@ theorem vaTys_eq {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Functio
 its named parameters (`Lower.vaOf`, `C.vaFixed`). -/
 theorem func_va_some {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {x : Nat × Nat × Nat} (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hdv : d.type.variadic = true)
-    (hx : C.vaFixed Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic)) = some x) :
+    (hx : C.vaFixed Target.x86_64_linux 0 C.vaGpEnd 0 (body.params.toList.map (C.vaTy P.enums ·.incoming.ty.nonAtomic)) =
+      some x) :
     fn.va = some x := by
   have h := func_va hf
-  simp only [vaOf, hdv, ↓reduceIte, hx] at h
+  simp only [vaOf, hdv, ↓reduceIte, LeanCFrontend.Ast.Program.view_enums, hx] at h
   injection h with h; exact h.symm
 
 

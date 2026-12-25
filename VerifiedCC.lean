@@ -308,6 +308,7 @@ import VerifiedCC.Bridge.FlatMem
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.Cfg.Flat
 import VerifiedCC.Bridge.FlatTests
+import VerifiedCC.Bridge.FrameVolTests
 import VerifiedCC.Bridge.InitTests
 import VerifiedCC.Bridge.Basic
 import VerifiedCC.Bridge.Rel
@@ -365,6 +366,7 @@ import VerifiedCC.Proof.Emit.SimFlt
 import VerifiedCC.Proof.Emit.SeqDiv
 import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimMem
+import VerifiedCC.Proof.Emit.SimAtomHit
 import VerifiedCC.Proof.Emit.SimBr
 import VerifiedCC.Proof.Emit.SimRet
 import VerifiedCC.Proof.Emit.EnvMirror
@@ -613,6 +615,8 @@ import VerifiedCC.Bridge.StepCases
 import VerifiedCC.Bridge.Start
 import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Bridge.StepTerm
+import VerifiedCC.Bridge.SlotVol
+import VerifiedCC.Bridge.FrameVol
 import VerifiedCC.Bridge.StepSlot
 import VerifiedCC.Bridge.CallLemmas
 import VerifiedCC.Bridge.StepCall
