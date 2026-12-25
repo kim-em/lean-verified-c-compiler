@@ -121,11 +121,15 @@ inductive StartAt (fl : Bool) (G : Cfg.Ctx) : SCtx → Ast.Expr → C.ExprCont �
   | ret {X e k n code r n₁ L B} : (∀ k, e.ty.ty ≠ .composite k) → LowRAt X.E fl e n code r n₁ → LowKAt fl X k L B →
       StartAt fl G X e .ret k (code ++ .ret r :: L) B
   /-- The first remaining initialiser of an automatic object, in slot
-  `s` of block `b` (`C.Step.initStore` of the first step). -/
+  `s` of block `b` (`C.Step.initStore` of the first step). An `_Atomic`
+  subobject is stored at its non-atomic type (`Frontend.Typed.atomBase`; C17
+  7.17.2.1p2: initialisation is not an atomic operation), and is not
+  volatile. -/
   | init {X b ty} {path : Array SubobjectStep} {e rest k s n off sty t al code v n₁ co addr n₂ sts n₃ L B} : G.slot s = some b →
-      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → styOf? X.E.P.enums X.E.T sty.ty fl = some t →
+      C.subobject X.E.T X.E.P.composites X.E.P.enums ty path.toList = some (off, sty) → styOf? X.E.P.enums X.E.T sty.ty.nonAtomic fl = some t →
       C.alignOf X.E.T X.E.P.enums sty.ty = some al → LowRAt X.E fl e n code (some ⟨t, v⟩) n₁ → OffR (.slot s) off n₁ co addr n₂ →
-      LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy X.E.P.enums fl sty = true →
+      LowIsAt fl X s ty rest n₂ sts n₃ → LowKAt fl X k L B → initTy X.E.P.enums fl (Frontend.Typed.atomBase sty) = true →
+      (sty.ty.isAtomic = true → sty.quals.volatile = false) →
       StartAt fl G X e (.init b off sty) (.initRest b ty rest k)
         (code ++ co ++ [.instr (initInstr addr v al sty.quals.volatile)] ++ sts.flatMap flatS ++ L) B
   /-- The controlling expression of `switch` (`C.Step.switchS`), of

@@ -108,8 +108,9 @@ inductive FullRAt (fl : Bool) (G : Cfg.Ctx) (rt : Option Sty) : SCtx → C.ExprC
   remaining initialisation steps, in the same slot (`LowIs`), and the
   continuation. -/
   | init {X b off ty k s t al v n co addr n₁ ty₀ rest n₂ sts n₃ L B} : G.slot s = some b →
-      styOf? X.E.P.enums X.E.T ty.ty fl = some t → C.alignOf X.E.T X.E.P.enums ty.ty = some al → OffR (.slot s) off n co addr n₁ →
-      LowIsAt fl X s ty₀ rest n₂ sts n₃ → LowKAt fl X k L B → initTy X.E.P.enums fl ty = true →
+      styOf? X.E.P.enums X.E.T ty.ty.nonAtomic fl = some t → C.alignOf X.E.T X.E.P.enums ty.ty = some al → OffR (.slot s) off n co addr n₁ →
+      LowIsAt fl X s ty₀ rest n₂ sts n₃ → LowKAt fl X k L B → initTy X.E.P.enums fl (Frontend.Typed.atomBase ty) = true →
+      (ty.ty.isAtomic = true → ty.quals.volatile = false) →
       FullRAt fl G rt X (.init b off ty) (.initRest b ty₀ rest k) (some ⟨t, v⟩) n
         (co ++ [.instr (initInstr addr v al ty.quals.volatile)] ++ (sts.flatMap flatS ++ L)) B
   /-- The controlling expression of `switch (e) body`, of integer result
