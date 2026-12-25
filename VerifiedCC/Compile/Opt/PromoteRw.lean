@@ -92,13 +92,44 @@ def rwBodyP (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) : St → List I
   | _, [] => []
   | st, i :: is => rwInstP C D N st i ++ rwBodyP C D N (stepC C D st i) is
 
+/-- The number of instructions each instruction of a block's body
+becomes (`rwInstP`), from the state at its start. -/
+def rwCounts (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) : St → List Inst → List Nat
+  | _, [] => []
+  | st, i :: is => (rwInstP C D N st i).length :: rwCounts C D N (stepC C D st i) is
+
+/-- A block's body positions, each repeated as many times as its
+instruction's rewrite has instructions (`rwCounts`): a replaced load
+keeps its position, and a write's added `set` takes the write's.
+Positions past the counts (a table too long for its block) are kept. -/
+def rwExpand : List (Option LinePos) → List Nat → List (Option LinePos)
+  | p :: ps, n :: ns => List.replicate n p ++ rwExpand ps ns
+  | ps, [] => ps
+  | [], _ :: _ => []
+
+/-- **The rewrite's positions** (the rule for passes, `IR/Pos.lean`):
+the entry of a label whose first block the rewrite
+changes has its body positions expanded (`rwExpand`); terminators,
+every other entry and the table's order are kept. An aligned table
+stays aligned. -/
+def rwPosWith (f : Func) (σ : Sel) : PosTable :=
+  let C := candTab σ.cands
+  let N := Ssa.modulus f
+  let cnts : Std.HashMap Label (List Nat) :=
+    f.blocks.foldl (fun m lb => if m.contains lb.1 then m else
+      m.insert lb.1 (rwCounts C σ.claims N (σ.st lb.1) lb.2.body)) {}
+  f.pos.map fun lp => match cnts.get? lp.1 with
+    | some ns => (lp.1, { lp.2 with body := rwExpand lp.2.body ns })
+    | none => lp
+
 /-- **The rewrite** of `f` with the choice `σ`: every block's body, from
-its start state; the header, labels, parameters and terminators kept. -/
+its start state, and the positions in step (`rwPosWith`); the header,
+labels, parameters and terminators kept. -/
 def rwFuncWith (f : Func) (σ : Sel) : Func :=
   let C := candTab σ.cands
   let N := Ssa.modulus f
-  { f with blocks := f.blocks.map fun lb =>
-      (lb.1, { lb.2 with body := rwBodyP C σ.claims N (σ.st lb.1) lb.2.body }) }
+  let bs := f.blocks.map fun lb => (lb.1, { lb.2 with body := rwBodyP C σ.claims N (σ.st lb.1) lb.2.body })
+  { f with blocks := bs, pos := rwPosWith f σ }
 
 /-- The rewrite with the checked selection (`selection`). -/
 def rwFunc (f : Func) : Func := rwFuncWith f (selection f)
@@ -116,15 +147,18 @@ def promoteBody (f : Func) : Func := Ssa.func (rwFunc f)
 
 /-- **Slot promotion (M3-c)**: each function rewritten with its
 selection and put back in SSA form, counted as changed when that
-removed a load (`loadCount`). It needs SSA of its input (the claims'
+removed a load (`loadCount`; SSA construction runs only when the
+rewrite removed one). It needs SSA of its input (the claims'
 definitions dominate their reads). No schedule runs it yet. -/
 def promote : Pass where
   name := "promote"
   prep g := { unit := g }
   run _ f :=
-    let f' := promoteBody f
-    if h : loadCount f' < loadCount f then
-      .changed f' fun e => by rw [e] at h; exact Nat.lt_irrefl _ h
+    if loadCount (rwFunc f) < loadCount f then
+      let f' := promoteBody f
+      if h : loadCount f' < loadCount f then
+        .changed f' fun e => by rw [e] at h; exact Nat.lt_irrefl _ h
+      else .noChange
     else .noChange
   needsSsa := true
   levels := [.O1, .O2, .O3, .Os, .Og]

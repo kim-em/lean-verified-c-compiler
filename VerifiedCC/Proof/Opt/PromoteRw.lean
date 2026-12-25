@@ -117,7 +117,8 @@ def rwBlk (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) (σ : Sel) (l : I
   { b with body := rwBodyP C D N (σ.st l) b.body }
 
 theorem rwFuncWith_eq (f : Func) (σ : Sel) :
-    rwFuncWith f σ = mapBlocks (rwBlk (candTab σ.cands) σ.claims (Compile.Ssa.modulus f) σ) f := rfl
+    rwFuncWith f σ = { mapBlocks (rwBlk (candTab σ.cands) σ.claims (Compile.Ssa.modulus f) σ) f with
+      pos := rwPosWith f σ } := rfl
 
 @[simp] theorem rwFuncWith_name (f : Func) (σ : Sel) : (rwFuncWith f σ).name = f.name := rfl
 @[simp] theorem rwFuncWith_entry (f : Func) (σ : Sel) : (rwFuncWith f σ).entry = f.entry := rfl

@@ -1792,10 +1792,20 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   read only by a contract's view (`Mem.envView`), a precondition. A
   future `EnvSpec` rule that read past-end or function-block bytes and
   acted on a pointer found there would break it. The invariant the
-  simulation keeps (`Proof/Opt/PromoteInv.lean`'s `Promote.Inv`: its
-  projections `slot_private`, `flow_sound`, `claims_hold`) is defined;
-  `flow_sound`'s and `claims_hold`'s preservation and the simulation
-  are the second part.
+  simulation keeps (`Proof/Opt/PromoteInv.lean`'s `Promote.Inv`) is
+  defined. It tracks each activation's point (as the SSA value proof
+  does, `Ssa.adv`) and whether it runs the rewrite (only those owe the
+  flow and claim facts, and are in SSA form). Its projections:
+  `slot_private`; `slot_owned`, each promoted instance exclusively its
+  slot's (no other slot or live list holds it, and it is the units'
+  own block, not the loader's data); `flow_sound`, the analysis's bits
+  true at the point (a `det` bit giving a live object whose bytes
+  encode a determinate value the temporary holds rounded); and
+  `claims_hold`, a claimed temporary whose definition is in scope at
+  the point determinate. Preserving the last three, and
+  the simulation, are the second part. The rewrite keeps the position
+  table in step (`rwPosWith`: an added `set` takes its write's
+  position).
 * **M4**: operand stability for substitution; no slot address or
   floating temporary substituted.
 * **M5**: the executable-edge closure and per-edge values; witnesses
