@@ -24964,9 +24964,19 @@ MUTATIONS += [
 
 # A call out whose result is returned in memory (Quake Q5 PR C1a-ii):
 # the temporary (`CallStep.externalMem`, `Act.outDest`), the response's
-# shape (`RetShape`), the read and free (`ExtRetVal`) and the reset
-# (`Step.extRet`), tested in VerifiedCC/C/SemTestsCallOutMem.lean.
+# shape (`RetShape`), its read (`ExtRetVal`; `Step.tmpsEnd` frees it at
+# the end of the full expression) and the reset (`Step.extRet`), tested
+# in VerifiedCC/C/SemTestsCallOutMem.lean. The refusal of an unplaceable
+# temporary and the reset are tested in SemTestsCallOutMemPlace.lean,
+# which imports only the semantics and SemTestsRetMemFixtures, so that no
+# imported module's proof, built first, hides the named test:
+# q5-placemem-refused breaks SemTestsVarargs.vaCallOut_no_ub's
+# `cases hcs`, and q5-extret-reset can break Progress/Pres.lean's
+# rewrite of the reset, both imported by SemTestsCallOutMem;
+# q5-placemem-noplace shares call_mem_refused, and q5-placemem-pre,
+# which breaks call_mem_refused's proof, names refused_needs_pre beside it.
 C_TESTS_CALLOUT = "VerifiedCC/C/SemTestsCallOutMem.lean"
+C_TESTS_CALLOUT_PLACE = "VerifiedCC/C/SemTestsCallOutMemPlace.lean"
 MUTATIONS += [
     dict(id="q5-ext-retinmem",
          what="CallStep.external: a call whose result is returned in memory may pass no temporary",
@@ -24979,12 +24989,12 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →\n      CallStep log e c k a stk m none .refused\n",
                  "      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →\n      CallStep log e c k a stk m none .wrong\n")],
-         test=(C_TESTS_CALLOUT, "call_mem_refused")),
+         test=(C_TESTS_CALLOUT_PLACE, "call_mem_refused")),
     dict(id="q5-placemem-noplace",
          what="CallStep.placeMemRefused: the call is refused where the temporary can be placed, not where it cannot",
          file=C_STEP,
          hunks=[("      (¬ ∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →", "      (∃ m₄ a₀, m₃'.Reveal bt m₄ a₀) →")],
-         test=(C_TESTS_CALLOUT, "call_mem_refused")),
+         test=(C_TESTS_CALLOUT_PLACE, "call_mem_refused")),
     dict(id="q5-extmem-dest",
          what="CallStep.externalMem: the pending frame does not keep the temporary",
          file=C_STEP,
@@ -25031,7 +25041,7 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("        (.expr e' c k { a with outDest := none } stk m₂.popView)\n",
                  "        (.expr e' c k a stk m₂.popView)\n")],
-         test=(C_TESTS_CALLOUT, "extRet_outDest")),
+         test=(C_TESTS_CALLOUT_PLACE, "extRet_outDest")),
     dict(id="q5-noreturn-extretval",
          what="Step.extRetNoreturnUB: a _Noreturn function's result is read as OfAbiRet reads it, not as ExtRetVal does",
          file=C_STEP,
@@ -25072,7 +25082,7 @@ MUTATIONS += [
          file=C_STEP,
          hunks=[("  | placeMemRefused {e c k a stk m fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt} :\n      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →\n      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →\n      m.norm p = .blk b 0 s → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →\n      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →\n      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →\n      (E.contract sym).pre (L.profile a.unit).std (Event.eraseLog (m₃.histView log))\n        (m₃.argViewsAt L.target (L.comps a.unit) (L.enums a.unit) (args.toList.map (·.ty.ty)) vs) m₃.sharedView →\n",
                  "  | placeMemRefused {e c k a stk m fn args fty gen ty kids e' p vs fps b s blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt} :\n      Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →\n      valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →\n      m.norm p = .blk b 0 s → m.blocks b = some blk → blk.alive → blk.kind = .function none sym →\n      ExtCallOK L E m a.unit sym fty (args.toList.map (·.ty.ty)) vs h t knr → noAbiTy L.target fty.ret.ty = false →\n      ¬ VarAggs t.params.length (args.toList.map (·.ty.ty)) →\n      True →\n")],
-         test=(C_TESTS_CALLOUT, "refused_needs_pre")),
+         test=(C_TESTS_CALLOUT_PLACE, "refused_needs_pre")),
 ]
 
 
