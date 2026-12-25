@@ -72,7 +72,7 @@ theorem opSim (hwf : FL.WF gs) (hok : ProgOk gs) : OpSim gs E FL m₀ := by
     have bad : isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
         (¬ ∃ ev ρ' m', AtomVolEv i ev ∧ instrSem.avexec (a.ctx gs) a.temps m i ev ρ' m') →
         SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
-      fun hv hex hna => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex hna (hMI.not_exposeFails _ _))), Or.inl trivial⟩
+      fun hv hex hna => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex hna)), Or.inl trivial⟩
     have hit : ∀ {ev ρ' m'}, instrSem.avexec (a.ctx gs) a.temps m i ev ρ' m' → fa.atomHit FL i = true :=
       fun h => atomVol_atomHit hMI hsym hslot hρ hfi.cover h
     -- A `va_arg` with no step at some placement (`vaArg_sim`).

@@ -1,0 +1,5 @@
+tests/intake/accept/enum-wide.c:17:31: warning: enumerator value for 'HUGE' is outside the range of int [enum.value-out-of-range]
+tests/intake/accept/enum-wide.c:17:49: warning: enumerator value for 'TOP' is outside the range of int [enum.value-out-of-range]
+tests/intake/accept/enum-wide.c:18:23: warning: enumerator value for 'NHIGH' is outside the range of int [enum.value-out-of-range]
+tests/intake/accept/enum-wide.c:19:10: warning: enumerator value for 'QA' is outside the range of int [enum.value-out-of-range]
+tests/intake/accept/enum-wide.c:20:20: warning: enumerator value for 'CW' is outside the range of int [enum.value-out-of-range]

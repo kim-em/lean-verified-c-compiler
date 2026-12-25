@@ -370,8 +370,7 @@ theorem toAbiRet_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {ret 
 (`Cfg.RetPrep`, Quake Q5 PR C2, #1544's F1): where the source can
 prepare the return at some choice of addresses, it can at its own memory,
 exposing the result object's fragments at their target addresses
-(`MemInv.exposeFrags_exists`, as an `exposeFrags` instruction does,
-`instr_sim`) and then making the ABI value the flat one; the flat
+(`MemInv.exposeFrags_exists`) and then making the ABI value the flat one; the flat
 machine changes nothing for the exposure. -/
 theorem retPrep_match {ta : TA} {m : Mem} {f : FMem} (hI : MemInv ta m f) {rb : Option Nat} {ret : Option Sty} {val : Val}
     {res : Option FVal} {g : BlockId → Option Nat} {m₁' : Mem} {x' : Option AbiVal}

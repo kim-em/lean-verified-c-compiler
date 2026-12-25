@@ -38,7 +38,7 @@ A slot is promotable when
 
 So the checker refuses every other use of the slot's address: pointer
 arithmetic and comparison, a copy, a call's callee or argument, an edge
-argument, a returned value, a conversion to an integer, an exposure,
+argument, a returned value, a conversion to an integer,
 `x := &s`, a store of `&s` itself, a volatile or atomic access (an
 atomic assignment's destination included, #1554), a `va_list`
 operation, and a function-pointer or volatile-entry load. The counts
@@ -91,7 +91,6 @@ def instrCount (s : SlotId) : Instr → Nat
   | .ptrTruth _ p => slotCount s p
   | .copy d p _ _ => slotCount s d + slotCount s p
   | .vaCopy d p => slotCount s d + slotCount s p
-  | .exposeFrags p _ => slotCount s p
   | .call _ f _ args => calleeCount s f + argsCount s args
   | .farith _ _ a b => slotCount s a + slotCount s b
   | .fconv _ a => slotCount s a

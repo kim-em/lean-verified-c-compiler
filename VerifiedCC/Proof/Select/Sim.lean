@@ -54,24 +54,22 @@ open VerifiedCC.Bridge.Flat (frameBase)
 /-- The `Mx` code that runs before the instruction matching the next flat
 step: every instruction of the next instruction's tile but its last, or
 the code of the terminator, tiled from scratch index `k`, in a function
-with variadic offsets `va`. Like the allocation markers, a `va_end` and
-the exposure have no code and are skipped. -/
+with variadic offsets `va`. Like the allocation markers, a `va_end` has
+no code and is skipped. -/
 def stut (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) : List Cfg.Inst → Cfg.Term → List Mx.Instr
   | .alloc _ :: b, t => stut opt cb va k b t
   | .free _ :: b, t => stut opt cb va k b t
   | .dynAlloc .. :: b, t => stut opt cb va k b t
   | .alloca .. :: b, t => stut opt cb va k b t
   | .op (.vaEnd _) :: b, t => stut opt cb va k b t
-  | .op (.exposeFrags ..) :: b, t => stut opt cb va k b t
   | .op i :: _, _ => (selInstr opt va i k).1.dropLast
   | [], t => (selTerm opt cb t k).1
 
-/-- `stut` at an instruction other than `va_end` and the exposure (which
-have no code). -/
+/-- `stut` at an instruction other than `va_end` (which has no code). -/
 theorem stut_op (opt : List Rules.Rule) (cb : Bool) (va : VaOffs) (k : Nat) {i : IR.Instr} (b : List Cfg.Inst) (t : Cfg.Term)
-    (hve : ∀ p, i ≠ .vaEnd p) (hx : ∀ p n, i ≠ .exposeFrags p n) :
+    (hve : ∀ p, i ≠ .vaEnd p) :
     stut opt cb va k (.op i :: b) t = (selInstr opt va i k).1.dropLast := by
-  cases i <;> first | rfl | exact absurd rfl (hve _) | exact absurd rfl (hx _ _)
+  cases i <;> first | rfl | exact absurd rfl (hve _)
 
 section
 
@@ -256,11 +254,9 @@ volatile access is `item_vol`'s, in `Proof/Select/Vol.lean`) or a
 theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {code : List Mx.Instr} {term : Mx.Term}
     {stk : List Mx.Frame} {m : Mx.FMem} {fa : Cfg.FAct} {i : IR.Instr} {b : List Cfg.Inst} {fterm : Cfg.Term}
     {fstk : List Cfg.FFrame} {k : Nat} (hB : Bnd gs opt cb FL k a code term stk m fa (.op i :: b) fterm fstk)
-    (hi : ∀ dst f sig args, i ≠ .call dst f sig args) (hv : Cfg.isVol i = false) (hve : ∀ p, i ≠ .vaEnd p)
-    (hx : ∀ p n, i ≠ .exposeFrags p n) :
+    (hi : ∀ dst f sig args, i ≠ .call dst f sig args) (hv : Cfg.isVol i = false) (hve : ∀ p, i ≠ .vaEnd p) :
     ItemOK gs O opt cb FL k a code term stk m fa (.op i :: b) fterm fstk := by
   obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
-  have hxe := hx
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, Bool.and_eq_true] at hx
   cases hfi : fa.instr FL (Cfg.ordReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
@@ -281,14 +277,14 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
     cases hva : fa.fn.va with
     | none => simp [Cfg.FAct.instr, hva] at hfi
     | some _ => rfl
-  have hne := selInstr_ne_nil opt fa.fn.va i (isDyn_of_scaleOkB hx.1) (isAtomic_of_scaleOkB hx.1) hvs hve hxe k
+  have hne := selInstr_ne_nil opt fa.fn.va i (isDyn_of_scaleOkB hx.1) (isAtomic_of_scaleOkB hx.1) hvs hve k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he
   have hlast := execs_single_inv he₂
-  refine .inr ⟨ρs, ms, (selInstr opt fa.fn.va i k).1.getLast hne :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, stut_op opt cb fa.fn.va k b fterm hve hxe ▸ he₁, ?_, ?_⟩
+  refine .inr ⟨ρs, ms, (selInstr opt fa.fn.va i k).1.getLast hne :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va i k).2 b fterm, ?_, stut_op opt cb fa.fn.va k b fterm hve ▸ he₁, ?_, ?_⟩
   · rw [hB.code]
-    simp only [stut_op opt cb fa.fn.va k b fterm hve hxe, selRest, selBody_cons, selInst]
+    simp only [stut_op opt cb fa.fn.va k b fterm hve, selRest, selBody_cons, selInst]
     conv => lhs; rw [← hsplit]
     simp
   · exact ⟨none, _, Step.exec hlast⟩

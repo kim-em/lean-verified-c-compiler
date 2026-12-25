@@ -35,6 +35,7 @@ import VerifiedCC.C.SemTestsInts
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsJumpFrontend
+import VerifiedCC.C.SemTestsVolGoto
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsDeep
@@ -145,15 +146,16 @@ import VerifiedCC.Compile.Opt.SlotsTests
 import VerifiedCC.Compile.Opt.Promote
 import VerifiedCC.Compile.Opt.PromoteTests
 import VerifiedCC.Compile.Opt.PromoteSel
+import VerifiedCC.Compile.Opt.PromoteRw
 import VerifiedCC.Compile.Opt.PromoteSelTests
-import VerifiedCC.Compile.Opt.Promote
-import VerifiedCC.Compile.Opt.PromoteTests
+import VerifiedCC.Compile.Opt.PromoteRwTests
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.Proof.Opt.ModelOnly
 import VerifiedCC.Proof.Opt.BSim
 import VerifiedCC.Proof.Opt.TEq
 import VerifiedCC.Proof.Opt.Plan
 import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.StartMem
 import VerifiedCC.Proof.Opt.ExprMap
 import VerifiedCC.Proof.Opt.MapSsa
 import VerifiedCC.Proof.Opt.Fold
@@ -166,8 +168,12 @@ import VerifiedCC.Proof.Opt.DynOkKeep
 import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.PromoteSel
+import VerifiedCC.Proof.Opt.PromoteRound
+import VerifiedCC.Proof.Opt.PromoteRw
+import VerifiedCC.Proof.Opt.PromotePriv
+import VerifiedCC.Proof.Opt.PromotePrivState
+import VerifiedCC.Proof.Opt.PromoteInv
 import VerifiedCC.Proof.Opt.SsaSel
-import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
@@ -233,7 +239,6 @@ import VerifiedCC.IR.Lc.SemTestsVa
 import VerifiedCC.IR.Lc.SemTestsVaPlaced
 import VerifiedCC.IR.Lc.SemTestsEnvMem
 import VerifiedCC.IR.Lc.SemTestsHandoff
-import VerifiedCC.IR.Lc.SemTestsExpose
 import VerifiedCC.IR.Lc.SemTestsAtomVol
 import VerifiedCC.IR.Lc.SemTestsRetExpose
 import VerifiedCC.IR.Lc.LowerTests
@@ -499,7 +504,6 @@ import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
 import VerifiedCC.Proof.Lower.RetTy
-import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
 import VerifiedCC.Proof.Lower.ExprExt
@@ -586,6 +590,7 @@ import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
 import VerifiedCC.Proof.Progress.VlaProgressTests
+import VerifiedCC.Proof.Progress.VlaGETests
 import VerifiedCC.Proof.CStep.EvalOrder
 import VerifiedCC.Proof.CStep.Placed
 import VerifiedCC.Bridge.Inv

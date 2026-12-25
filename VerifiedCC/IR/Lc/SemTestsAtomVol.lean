@@ -145,7 +145,7 @@ theorem lc_aload_vol_not_wrong (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
     ¬ Lc.Step [] E log (.stmt (.instr alI) k a stk memVDs) none .wrong := by
   intro h
   cases h with
-  | instrUB _ _ _ hna _ => rw [hc, ht] at hna; exact hna ⟨_, _, _, lc_aload_vol⟩
+  | instrUB _ _ _ hna => rw [hc, ht] at hna; exact hna ⟨_, _, _, lc_aload_vol⟩
   | vaArgPlacedUB hva => cases hva
   | volUB hv => cases hv
   | call hcs => cases hcs
@@ -169,7 +169,7 @@ theorem lc_astore_vol_not_wrong (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) 
     ¬ Lc.Step [] E log (.stmt (.instr asI) k a stk memVD) none .wrong := by
   intro h
   cases h with
-  | instrUB _ _ _ hna _ => rw [hc, ht] at hna; exact hna ⟨_, _, _, lc_astore_vol⟩
+  | instrUB _ _ _ hna => rw [hc, ht] at hna; exact hna ⟨_, _, _, lc_astore_vol⟩
   | vaArgPlacedUB hva => cases hva
   | volUB hv => cases hv
   | call hcs => cases hcs
@@ -179,7 +179,7 @@ theorem lc_armw_vol_not_wrong (hc : a.ctx [] = ctxArr) (ht : a.temps = ρ₁) :
     ¬ Lc.Step [] E log (.stmt (.instr armI) k a stk memVDs) none .wrong := by
   intro h
   cases h with
-  | instrUB _ _ _ hna _ => rw [hc, ht] at hna; exact hna ⟨_, _, _, lc_armw_vol⟩
+  | instrUB _ _ _ hna => rw [hc, ht] at hna; exact hna ⟨_, _, _, lc_armw_vol⟩
   | vaArgPlacedUB hva => cases hva
   | volUB hv => cases hv
   | call hcs => cases hcs
@@ -207,7 +207,7 @@ theorem cfg_aload_vol_not_wrong :
     ¬ Cfg.Step instrSem [] E log (.run [.op alI] (.ret none) actA stkC memVDs) none .wrong := by
   intro h
   cases h with
-  | opUB _ _ _ hna _ => exact hna ⟨_, _, _, lc_aload_vol.atomVolEv, lc_aload_vol⟩
+  | opUB _ _ _ hna => exact hna ⟨_, _, _, lc_aload_vol.atomVolEv, lc_aload_vol⟩
   | vaArgPlacedUB hva => cases hva
   | volUB hv => cases hv
 
@@ -216,7 +216,7 @@ theorem cfg_astore_vol_not_wrong :
     ¬ Cfg.Step instrSem [] E log (.run [.op asI] (.ret none) actA stkC memVD) none .wrong := by
   intro h
   cases h with
-  | opUB _ _ _ hna _ => exact hna ⟨_, _, _, lc_astore_vol.atomVolEv, lc_astore_vol⟩
+  | opUB _ _ _ hna => exact hna ⟨_, _, _, lc_astore_vol.atomVolEv, lc_astore_vol⟩
   | vaArgPlacedUB hva => cases hva
   | volUB hv => cases hv
 
@@ -224,7 +224,7 @@ theorem cfg_armw_vol_not_wrong :
     ¬ Cfg.Step instrSem [] E log (.run [.op armI] (.ret none) actA stkC memVDs) none .wrong := by
   intro h
   cases h with
-  | opUB _ _ _ hna _ => exact hna ⟨_, _, _, lc_armw_vol.atomVolEv, lc_armw_vol⟩
+  | opUB _ _ _ hna => exact hna ⟨_, _, _, lc_armw_vol.atomVolEv, lc_armw_vol⟩
   | vaArgPlacedUB hva => cases hva
   | volUB hv => cases hv
 

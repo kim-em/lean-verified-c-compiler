@@ -592,9 +592,6 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       let m' ← copyBytes R W dv sv n m
       let m'' ← zeroBytes R W dv pad m'
       pure (a.temps, m'')
-  /- Exposure changes no byte: the machine does nothing for it (the block
-  rule, `IR.InstrStep.exposeFrags`, records the exposure). -/
-  | .exposeFrags .. => pure (a.temps, m)
   | .call .. => none
   | @Instr.farith f x op p q => do
       let v ← a.eval FL p

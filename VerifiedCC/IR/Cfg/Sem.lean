@@ -58,12 +58,15 @@ They are shared with `Lc` and are lane A's (`IR/Expr/Sem.lean`,
 `IR/Instr/Sem.lean`); `Cfg.ltsWith R gs E` is this semantics for rules
 `R`, and `Cfg.lts gs E` (`IR/Cfg/Lts.lean`) is `Cfg.ltsWith` at lane A's
 rules, `IR.instrSem`, the rules `Lc` uses too, at which linearisation
-is proved (`Linearise.correct`). A non-call instruction with
-no step under `R` (for an atomic access, neither `exec` nor `avexec`) is undefined (as the C semantics' `exprUB`), as is an
-expression that does not evaluate, but for a failed exposure of a valid
-operand (`ExposeFails`), which refuses (`Step.exposeRefused`). The
-rules' successful exposures have the premises of success
-(`InstrSem.exec_expose`), so the two never overlap.
+is proved (`Linearise.correct`). An instruction other than a call or a
+volatile access with no step under `R` (for an atomic access, neither
+`exec` nor `avexec`) is undefined (`Step.opUB`, as the C semantics'
+`exprUB`); a volatile access with no step that makes an
+event its instruction admits (`VolEv`) is too (`Step.volUB`). Whether an
+expression that does not evaluate leaves its instruction with no step is
+the rules' to say (`IR.instrSem` gives it none); a return value or a
+branch condition that does not evaluate is undefined here (`retUB`,
+`branchUB`).
 
 Symbols resolve as in the C semantics (`C.Linked.resolve`): one with
 external linkage is one block across the units, one with internal
@@ -302,53 +305,12 @@ def isVol : Instr → Bool
   | .vload .. | .vstore .. => true
   | _ => false
 
-/-- **A failed exposure** (`Instr.exposeFrags`, with `eval` the
-operands' values): the operand is a range of a live object, as the
-instruction's rule asks (`IR.InstrStep.exposeFrags`), but the pointer
-fragments among its bytes cannot all be exposed (`Mem.ExposeFrags` has
-no witness). Such an instruction refuses (`Step.exposeRefused`): a
-fault, not undefined behaviour. Any other failure of the exposure
-instruction, of its operand included, is undefined (`Step.opUB`). -/
-def ExposeFails (eval : {t : Sty} → Expr t → Option Val) (m : Mem) : Instr → Prop
-  | .exposeFrags p n => ∃ pp b off sub blk, eval p = some (.ptr pp) ∧ m.norm pp = .blk b off sub ∧
-      m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + n ≤ blk.size ∧
-      ¬ ∃ m', Mem.ExposeFrags m (Mem.getBytes blk off n) m'
-  | _ => False
-
-/-- **A successful exposure's premises** (`Instr.exposeFrags`, with
-`eval` the operands' values): the operand is a range of a live object
-and the pointer fragments among its bytes can all be exposed
-(`Mem.ExposeFrags` has a witness), as `IR.InstrStep.exposeFrags` asks.
-True of every other instruction. Every instruction rules' successful
-exposure has them (`InstrSem.exec_expose`), so a failed exposure
-(`ExposeFails`) has no successful step. -/
-def ExposeOk (eval : {t : Sty} → Expr t → Option Val) (m : Mem) : Instr → Prop
-  | .exposeFrags p n => ∃ pp b off sub blk, eval p = some (.ptr pp) ∧ m.norm pp = .blk b off sub ∧
-      m.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ off + n ≤ blk.size ∧
-      ∃ m', Mem.ExposeFrags m (Mem.getBytes blk off n) m'
-  | _ => True
-
-/-- An exposure with the premises of success has not failed. -/
-theorem ExposeOk.not_fails {eval : {t : Sty} → Expr t → Option Val} {m : Mem} {i : Instr}
-    (h : ExposeOk eval m i) : ¬ ExposeFails eval m i := by
-  cases i with
-  | exposeFrags p n =>
-    obtain ⟨pp, b, off, sub, blk, hp, hn, hb, -, -, -, hw⟩ := h
-    rintro ⟨pp', b', off', sub', blk', hp', hn', hb', -, -, -, hno⟩
-    rw [hp] at hp'; cases hp'
-    rw [hn] at hn'; cases hn'
-    rw [hb] at hb'; cases hb'
-    exact hno hw
-  | _ => exact id
-
 /-- The instruction rules shared with `Lc` (lane A): the value of a pure
 expression (`none`: undefined, for example signed overflow), and the
 steps of an instruction other than a call or a volatile access (none:
-undefined, but for a failed exposure, `ExposeFails`, which refuses),
-and the steps of a volatile access (`isVol`), each with its event
-(none: undefined). A successful exposure has the premises of
-`IR.InstrStep.exposeFrags` (`exec_expose`), so a failed one has no
-step and refuses only. -/
+undefined, `Step.opUB`), and the steps of a volatile access (`isVol`),
+each with its event (none with an event the instruction admits,
+`VolEv`: undefined, `Step.volUB`). -/
 structure InstrSem where
   eval : Ctx → Temps → {t : Sty} → Expr t → Option Val
   exec : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
@@ -357,12 +319,6 @@ structure InstrSem where
   (docs/design/ATOMICS.md, A5-1c-ii), each with its event
   (`AtomVolEv`). -/
   avexec : Ctx → Temps → Mem → Instr → Event → Temps → Mem → Prop
-  exec_expose : ∀ {c ρ m i ρ' m'}, exec c ρ m i ρ' m' → ExposeOk (eval c ρ) m i
-
-/-- An instruction the rules step has not failed to expose. -/
-theorem InstrSem.exec_not_exposeFails (R : InstrSem) {c ρ m i ρ' m'} (h : R.exec c ρ m i ρ' m') :
-    ¬ ExposeFails (R.eval c ρ) m i :=
-  (R.exec_expose h).not_fails
 
 /-- The width of a volatile access's value at IR type `t` (as
 `Sty.width`, `IR/Expr/Flat.lean`, which imports this module). -/
@@ -499,11 +455,12 @@ inductive State where
   /-- The program has trapped (`Term.trap`). -/
   | trapped
   /-- The units refused (`C.State.refused`): a fault. At a handover, where
-  a placement-dependent preparation (for example a return's ABI value,
-  `ToAbiRet`) has no witness at the memory but has one at some choice of
-  addresses, or where the shared dead fragments cannot all be resolved;
-  or at an exposure instruction whose fragments cannot all be exposed
-  (`exposeRefused`). -/
+  the preparation and the closure of what is handed over have a witness
+  at some choice of addresses (`Mem.withAddrs`; for a call, one that
+  could be a placement, `Mem.ShapeAddrs`), but the preparation (for
+  example a return's `RetPrep`), the closure and the resolution of the
+  shared fragments (`RevealShared`, of live and dead pointees alike) do
+  not all have one at the memory (`placeRefused`, `retOutRefused`). -/
   | refused
 
 /-- Record an event in the history of the innermost pending external
@@ -772,10 +729,10 @@ inductive Step : State → Option Event → State → Prop
   | op {i body term a stk m ρ' m'} : isCall i = false → isVol i = false → R.exec (a.ctx gs) a.temps m i ρ' m' →
       Step (.run (.op i :: body) term a stk m) none (.run body term { a with temps := ρ' } stk m')
   /-- An instruction with no step is undefined (the rules give a step to
-  every defined case), but for a failed exposure (`exposeRefused`). -/
+  every defined case). -/
   | opUB {i body term a stk m} : isCall i = false → isVol i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
       (¬ ∃ ev ρ' m', AtomVolEv i ev ∧ R.avexec (a.ctx gs) a.temps m i ev ρ' m') →
-      ¬ ExposeFails (R.eval (a.ctx gs) a.temps) m i → Step (.run (.op i :: body) term a stk m) none .wrong
+      Step (.run (.op i :: body) term a stk m) none .wrong
   /-- A `va_arg` with no step once some addresses not yet revealed are
   fixed (`C.Mem.RevealMore`) is undefined (`Lc.Step.vaArgPlacedUB`, the
   C semantics' `RedUB.placed`): the placement is the implementation's
@@ -783,17 +740,6 @@ inductive Step : State → Option Event → State → Prop
   | vaArgPlacedUB {i body term a stk m m₁} : i.isVaArg = true → C.Mem.RevealMore m m₁ →
       (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m₁ i ρ' m') →
       Step (.run (.op i :: body) term a stk m) none .wrong
-  /-- A failed exposure (`ExposeFails`) refuses: a fault, never undefined
-  behaviour. The operand is a valid range of a live object (any one, not
-  only a returned object), but `Mem.ExposeFrags` has no witness for its
-  bytes. A dead fragment may have no address to reveal, and a live
-  fragment with an offset past its block's end cannot be converted
-  (`PtrToInt`), whatever the placement. The lowering no longer emits the
-  instruction: a memory return's exposure is its return's (`RetExpose`).
-  No rule's successful step overlaps it
-  (`InstrSem.exec_expose`). -/
-  | exposeRefused {p n body term a stk m} : ExposeFails (R.eval (a.ctx gs) a.temps) m (.exposeFrags p n) →
-      Step (.run (.op (.exposeFrags p n) :: body) term a stk m) none .refused
   /-- A volatile access, by the shared rules, with its event, appended to
   the innermost pending external call's history (`recordEv`), to mirror
   `C.Step.vol`. -/
