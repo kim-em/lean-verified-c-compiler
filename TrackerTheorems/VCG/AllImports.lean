@@ -22,6 +22,7 @@ import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.NautyBody
 import TrackerTheorems.VCG.Examples.ReachGcd
+import TrackerTheorems.VCG.Examples.ReachMember
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Examples.Wrap
 import TrackerTheorems.VCG.FirstBit

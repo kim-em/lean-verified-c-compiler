@@ -18,6 +18,9 @@ block pointer is `AsgL` (`asgL_int`, `asgL_ptr`), with its Reach twin
 
 * `memberPtr_of_add`, `locVal_memberDeref`: the member's designator, for a
   member of `*p` with `p` a block pointer (`p->f`);
+* `locVal_var`, `locVal_derefV`, `locVal_memberV` (`@[c_val]`): a
+  designator's place, one constructor at a time (a variable, `*p`, a
+  member of any designator), for `c_val`'s `locVal` goals;
 * `pv_memberInt`, `pv_memberPtr` (`@[c_val]`): a member's value, read
   from its cell (integer, or a data or function pointer), the member of
   any designator whose `locVal` is known;
@@ -62,6 +65,23 @@ theorem locVal_memberDeref {p : Ast.Expr} {sb : Bool} {dt t : QualType} {l₀ l 
   simp only [locVal, hp]
   exact memberPtr_of_add hmb hsz hle hadd
 
+/-- **`*p`'s designator**, at `p`'s value (`locVal_deref`), in the
+`locVal … = some _` form `c_val` searches. -/
+theorem locVal_derefV {p : Ast.Expr} {sb : Bool} {t : QualType} {l : SrcPos} {q : Ptr}
+    (hp : ptrVal X m p = some q) : locVal X m (.mk (.deref p sb) t .lvalue l) = some q := by
+  rw [locVal_deref, hp]
+
+/-- **`e.f`'s designator**: the member of `e`'s place, for any designator
+`e` (a variable, `*p`, another member). -/
+theorem locVal_memberV {e : Ast.Expr} {t : QualType} {l : SrcPos} {c : CompositeId} {i : Nat}
+    {b : BlockId} {off : Nat} {s : PtrSub} {mb : Member} {sz : Nat}
+    (he : locVal X m e = some (.blk b off s))
+    (hmb : memberOf (X.L.comps X.act.unit) c i = some mb) (hsz : compSize (X.L.comps X.act.unit) c = some sz)
+    (hle : mb.offset ≤ sz) (hadd : (addPtr m (.blk b off s) sz).isSome) :
+    locVal X m (.mk (.member e c i) t .lvalue l) = some (.blk b (off + mb.offset) s) := by
+  rw [locVal_member, he]
+  exact memberPtr_of_add hmb hsz hle hadd
+
 /-- **An integer member's value**, read from its cell. -/
 theorem pv_memberInt {e : Ast.Expr} {c : CompositeId} {i : Nat} {t ty : QualType} {cat : ValueCat} {l l' : SrcPos}
     {f₁ f₂ : Bool} {rp} {b : BlockId} {off : Nat} {s : PtrSub} {n : Nat} {sg : Bool} {al : Nat} {v : Int}
@@ -88,7 +108,7 @@ theorem pv_memberPtr {e : Ast.Expr} {c : CompositeId} {i : Nat} {t ty : QualType
 
 end
 
-attribute [c_val] pv_memberInt pv_memberPtr
+attribute [c_val] pv_memberInt pv_memberPtr locVal_var locVal_derefV locVal_memberV
 
 
 section
