@@ -9653,10 +9653,11 @@ rng_root_ = os.path.join(rng_cache_, "nauty", "unpacked", "nauty2_9_3")
 # A cache handed over by tests/run.sh's theorems area has the record's
 # directory; without it there, the drivers' check below is not made. Only
 # that check's bench/fetch.sh --verify-only establishes the record itself.
+rng_has_dir_ = os.path.isdir(os.path.join(rng_cache_, "nauty"))
 if os.environ.get("VCC_TRACKER_RECORD_CACHE"):
-    check("packages: VCC_TRACKER_RECORD_CACHE, the theorems area's cache, has a nauty directory (the drivers' check verifies the record)",
-          os.path.isdir(os.path.join(rng_cache_, "nauty")))
-if os.path.isdir(os.path.join(rng_cache_, "nauty")) and shutil.which("gcc"):
+    check("packages: VCC_TRACKER_RECORD_CACHE, the theorems area's cache, has a nauty directory",
+          rng_has_dir_)
+if rng_has_dir_ and shutil.which("gcc"):
     rng_bad_ = []
     with tempfile.TemporaryDirectory(prefix="vcc-tracker-nautyrng-", dir=os.environ.get("TMPDIR") or "/var/tmp") as rng_dir_:
         rng_ver_ok_, rng_ver_out_ = childenv.verify_records(["nauty"], cache=rng_cache_, tmpdir=rng_dir_)

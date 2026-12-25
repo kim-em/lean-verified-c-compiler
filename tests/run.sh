@@ -8939,7 +8939,7 @@ if [ "${TRACKER_THEOREM_GATE:-}" = 1 ] || [ "${VCC_GATE_ENV:-}" = 1 ]; then gate
 thm_cache=${BENCH_CACHE:-"$out/theorem-bench"}
 if BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} bash "$root/bench/fetch.sh" --kind=tool -- nauty > "$out/theorem-fetch.log" 2>&1; then
   pass "theorems: bench/fetch.sh provides the theorem rows' record nauty, verified against tests/MANIFEST"
-  thm_rec_ok=1  # the tracker area, which runs next, reads this cache (#1599)
+  thm_rec_ok=1  # the tracker block below reads this cache where selected (#1599)
 elif [ "${#gate[@]}" -gt 0 ]; then
   fail "theorems: bench/fetch.sh could not provide the theorem rows' record nauty verified (a missing prerequisite under the gate): $(tail -n 1 "$out/theorem-fetch.log")"
 else
@@ -9742,8 +9742,9 @@ fi # theorems
 
 if area tracker; then
 # --- The software tracker's scripts (scripts/tracker, docs/TRACKER.md).
-# This area runs after the theorems area (#1599). Where that area's
-# bench/fetch.sh provided its fetched record verified (thm_rec_ok), into
+# This block follows the theorems block (#1599). Where both areas are
+# selected and that area's bench/fetch.sh provided its fetched record
+# verified (thm_rec_ok), into
 # $thm_cache ($BENCH_CACHE, or tests/out/theorem-bench), tracker_test.py's
 # build of the theorem rows' drivers reads that cache, as
 # VCC_TRACKER_RECORD_CACHE; otherwise it reads $BENCH_CACHE or
