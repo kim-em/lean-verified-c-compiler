@@ -45,12 +45,22 @@ def memOf : State → Option Mem
   | .emit _ s => memOf s
   | _ => none
 
-/-- **`m'` keeps the protected blocks `K` and the addresses of `m`**: each
-block of `m'` is either new, with no address and not protected, or one of
-`m`'s, at the same address, with the same contents if protected. -/
+/-- **The address `x` is apart from the protected blocks' in `m'`**: no
+protected block of `m'` is at it. -/
+def AddrApart (K : BlockId → Prop) (m' : Mem) (x : Option Nat) : Prop :=
+  ∀ a, x = some a → ∀ b₀ blk₀, K b₀ → m'.blocks b₀ = some blk₀ → blk₀.addr ≠ some a
+
+/-- **`m'` keeps the protected blocks `K` of `m`**: each block of `m'` is
+either not protected, with no address before (new, or one of `m`'s with
+none) and an address apart from the protected blocks' (`AddrApart`; a
+block revealed, or none), or one of `m`'s at the same address, with the
+same contents if protected; and every block of `m` is still a block of
+`m'` (blocks are never removed, only freed). -/
 def Kept (K : BlockId → Prop) (m m' : Mem) : Prop :=
-  ∀ b blk', m'.blocks b = some blk' →
-    (blk'.addr = none ∧ ¬ K b) ∨ ∃ blk, m.blocks b = some blk ∧ blk'.addr = blk.addr ∧ (K b → blk'.contents = blk.contents)
+  (∀ b blk', m'.blocks b = some blk' →
+    (¬ K b ∧ AddrApart K m' blk'.addr ∧ (m.blocks b = none ∨ ∃ blk, m.blocks b = some blk ∧ blk.addr = none)) ∨
+    ∃ blk, m.blocks b = some blk ∧ blk'.addr = blk.addr ∧ (K b → blk'.contents = blk.contents)) ∧
+  (∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk')
 
 /-- **`I` is kept by every change of memory that keeps `K`** (`Kept`), the
 trace and the rest of the state aside. -/
@@ -61,25 +71,49 @@ def IKeep (I : State × List Event → Prop) (K : BlockId → Prop) : Prop :=
 namespace Kept
 variable {K : BlockId → Prop}
 
-theorem refl (m : Mem) : Kept K m m := fun b blk h => .inr ⟨blk, h, rfl, fun _ => rfl⟩
+theorem refl (m : Mem) : Kept K m m :=
+  ⟨fun b blk h => .inr ⟨blk, h, rfl, fun _ => rfl⟩, fun b blk h => ⟨blk, h⟩⟩
+
+/-- A protected block of `m'` is one of `m`'s, at the same address. -/
+theorem protected_old {m m' : Mem} (h : Kept K m m') {b : BlockId} {blk' : Block} (hk : K b)
+    (hb : m'.blocks b = some blk') : ∃ blk, m.blocks b = some blk ∧ blk'.addr = blk.addr ∧ blk'.contents = blk.contents := by
+  rcases h.1 b blk' hb with ⟨hn, -⟩ | ⟨blk, hb', ha, hc⟩
+  · exact absurd hk hn
+  · exact ⟨blk, hb', ha, hc hk⟩
 
 theorem trans {m₁ m₂ m₃ : Mem} (h₁ : Kept K m₁ m₂) (h₂ : Kept K m₂ m₃) : Kept K m₁ m₃ := by
-  intro b blk₃ hb₃
-  rcases h₂ b blk₃ hb₃ with hn | ⟨blk₂, hb₂, ha₂, hc₂⟩
-  · exact .inl hn
-  · rcases h₁ b blk₂ hb₂ with ⟨hn, hk⟩ | ⟨blk₁, hb₁, ha₁, hc₁⟩
-    · exact .inl ⟨ha₂.trans hn, hk⟩
-    · exact .inr ⟨blk₁, hb₁, ha₂.trans ha₁, fun hk => (hc₂ hk).trans (hc₁ hk)⟩
+  refine ⟨fun b blk₃ hb₃ => ?_, fun b blk hb => ?_⟩
+  · rcases h₂.1 b blk₃ hb₃ with ⟨hk, hap, hn⟩ | ⟨blk₂, hb₂, ha₂, hc₂⟩
+    · refine .inl ⟨hk, hap, ?_⟩
+      rcases hn with hn | ⟨blk₂, hb₂, ha₂⟩
+      · refine .inl ?_
+        cases h : m₁.blocks b with
+        | none => rfl
+        | some blk₁ => obtain ⟨blk₂, hb₂'⟩ := h₁.2 b blk₁ h; rw [hn] at hb₂'; cases hb₂'
+      · rcases h₁.1 b blk₂ hb₂ with ⟨-, -, hn'⟩ | ⟨blk₁, hb₁, ha₁, -⟩
+        · exact hn'
+        · exact .inr ⟨blk₁, hb₁, ha₁ ▸ ha₂⟩
+    · rcases h₁.1 b blk₂ hb₂ with ⟨hk, hap, hn⟩ | ⟨blk₁, hb₁, ha₁, hc₁⟩
+      · refine .inl ⟨hk, fun a ha b₀ blk₀ hk₀ hb₀ => ?_, hn⟩
+        obtain ⟨blk₀', hb₀', ha₀, -⟩ := h₂.protected_old hk₀ hb₀
+        rw [ha₀]; exact hap a (ha₂ ▸ ha) b₀ blk₀' hk₀ hb₀'
+      · exact .inr ⟨blk₁, hb₁, ha₂.trans ha₁, fun hk => (hc₂ hk).trans (hc₁ hk)⟩
+  · obtain ⟨blk₂, hb₂⟩ := h₁.2 b blk hb
+    exact h₂.2 b blk₂ hb₂
 
 /-- Replacing a block by one at the same address, with the same contents
 if it is protected. -/
 theorem update {m : Mem} {b : BlockId} {blk blk' : Block} (hb : m.blocks b = some blk) (ha : blk'.addr = blk.addr)
     (hc : K b → blk'.contents = blk.contents) : Kept K m (m.update b blk') := by
-  intro b' blk'' h
-  simp only [Mem.update] at h
-  split at h
-  · next e => subst e; cases h; exact .inr ⟨blk, hb, ha, hc⟩
-  · exact .inr ⟨blk'', h, rfl, fun _ => rfl⟩
+  refine ⟨fun b' blk'' h => ?_, fun b' blk₀ h => ?_⟩
+  · simp only [Mem.update] at h
+    split at h
+    · next e => subst e; cases h; exact .inr ⟨blk, hb, ha, hc⟩
+    · exact .inr ⟨blk'', h, rfl, fun _ => rfl⟩
+  · simp only [Mem.update]
+    split
+    · exact ⟨_, rfl⟩
+    · exact ⟨blk₀, h⟩
 
 /-- Bytes written into a block not protected. -/
 theorem setMem {m : Mem} {b : BlockId} (hk : ¬ K b) (off : Nat) (bs : List AByte) :
@@ -94,22 +128,31 @@ theorem storeMem {m : Mem} {b : BlockId} (hk : ¬ K b) (n : Nat) (v : Int) :
     Kept K m (VerifiedCC.Logic.storeMem m b n v) := by
   rw [storeMem_eq_setMem]; exact setMem hk _ _
 
-/-- A block allocated, not protected. -/
-theorem alloc {m : Mem} (hk : ¬ K m.next) (size align : Nat) (ty : DeclTy) (kd : BlockKind) (o : Owner) (rl : Bool) :
-    Kept K m (m.alloc size align ty kd o rl).1 := by
-  intro b blk' h
-  simp only [Mem.alloc, Mem.update] at h
-  split at h
-  · next e => subst e; cases h; exact .inl ⟨rfl, hk⟩
-  · exact .inr ⟨blk', h, rfl, fun _ => rfl⟩
+/-- A block allocated, not protected, at the next block, which is none
+of `m`'s. -/
+theorem alloc {m : Mem} (hk : ¬ K m.next) (hf : m.blocks m.next = none) (size align : Nat) (ty : DeclTy)
+    (kd : BlockKind) (o : Owner) (rl : Bool) : Kept K m (m.alloc size align ty kd o rl).1 := by
+  refine ⟨fun b blk' h => ?_, fun b blk₀ h => ?_⟩
+  · simp only [Mem.alloc, Mem.update] at h
+    split at h
+    · next e => subst e; cases h; exact .inl ⟨hk, (fun a ha => by cases ha), .inl hf⟩
+    · exact .inr ⟨blk', h, rfl, fun _ => rfl⟩
+  · simp only [Mem.alloc, Mem.update]
+    split
+    · exact ⟨_, rfl⟩
+    · exact ⟨blk₀, h⟩
 
 /-- A block freed. -/
 theorem free {m : Mem} {b : BlockId} {blk : Block} (hb : m.blocks b = some blk) : Kept K m (m.free b blk) := by
-  intro b' blk' h
-  simp only [Mem.free, Mem.update] at h
-  split at h
-  · next e => subst e; cases h; exact .inr ⟨blk, hb, rfl, fun _ => rfl⟩
-  · exact .inr ⟨blk', h, rfl, fun _ => rfl⟩
+  refine ⟨fun b' blk' h => ?_, fun b' blk₀ h => ?_⟩
+  · simp only [Mem.free, Mem.update] at h
+    split at h
+    · next e => subst e; cases h; exact .inr ⟨blk, hb, rfl, fun _ => rfl⟩
+    · exact .inr ⟨blk', h, rfl, fun _ => rfl⟩
+  · simp only [Mem.free, Mem.update]
+    split
+    · exact ⟨_, rfl⟩
+    · exact ⟨blk₀, h⟩
 
 /-- Blocks freed. -/
 theorem freeAll : ∀ (m : Mem) (bs : List BlockId), Kept K m (m.freeAll bs)
@@ -120,22 +163,25 @@ theorem freeAll : ∀ (m : Mem) (bs : List BlockId), Kept K m (m.freeAll bs)
     · next blk hb => exact (free hb).trans (freeAll _ bs)
     · exact freeAll m bs
 
-/-- **The arguments pushed** (`pushArgs`), above every protected block. -/
+/-- **The arguments pushed** (`pushArgs`) on a sound memory, above every
+protected block. -/
 theorem pushArgs {T : Target} {ps : List Param} {vs : List Val} {dt : QualType → DeclTy} (hargs : ArgsFit T ps vs) :
-    ∀ {m : Mem}, (∀ b, K b → b < m.next) → Kept K m (VerifiedCC.Logic.pushArgs dt m ps vs) := by
+    ∀ {m : Mem}, MemOK m → (∀ b, K b → b < m.next) → Kept K m (VerifiedCC.Logic.pushArgs dt m ps vs) := by
   induction hargs with
-  | nil => intro m _; exact refl m
+  | nil => intro m _ _; exact refl m
   | @int p ps x vs n sg hp _ _ ih =>
-    intro m hK
+    intro m hok hK
     have hk : ¬ K m.next := fun h => Nat.lt_irrefl _ (hK _ h)
-    simp only [VerifiedCC.Logic.pushArgs, pushVal]
-    refine ((alloc hk _ _ _ _ _ _).trans (storeMem (by simpa using hk) _ _)).trans (ih fun b hb => ?_)
+    simp only [VerifiedCC.Logic.pushArgs, pushVal, hp.var.align]
+    refine ((alloc hk (hok.fresh _ (Nat.le_refl _)) _ _ _ _ _ _).trans (storeMem (by simpa using hk) _ _)).trans
+      (ih (hok.pushCell hp.var.pos hp.var.le_eight _ x) fun b hb => ?_)
     rw [pushCell_next]; exact Nat.lt_succ_of_lt (hK b hb)
   | @ptr p ps q vs hp _ ih =>
-    intro m hK
+    intro m hok hK
     have hk : ¬ K m.next := fun h => Nat.lt_irrefl _ (hK _ h)
     simp only [VerifiedCC.Logic.pushArgs, pushVal]
-    refine ((alloc hk _ _ _ _ _ _).trans (setMem (by simpa using hk) _ _)).trans (ih fun b hb => ?_)
+    refine ((alloc hk (hok.fresh _ (Nat.le_refl _)) _ _ _ _ _ _).trans (setMem (by simpa using hk) _ _)).trans
+      (ih (hok.pushPtr _ q) fun b hb => ?_)
     rw [pushPtr_next]; exact Nat.lt_succ_of_lt (hK b hb)
 
 end Kept
