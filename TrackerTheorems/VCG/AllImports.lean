@@ -20,6 +20,7 @@ import TrackerTheorems.VCG.Examples.CallProgram
 import TrackerTheorems.VCG.Examples.Gcd
 import TrackerTheorems.VCG.Examples.IncIdx
 import TrackerTheorems.VCG.Examples.NautyBody
+import TrackerTheorems.VCG.Examples.Next
 import TrackerTheorems.VCG.Examples.ReachGcd
 import TrackerTheorems.VCG.Examples.ReachTypedef
 import TrackerTheorems.VCG.Examples.Wrap
