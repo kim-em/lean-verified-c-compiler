@@ -198,4 +198,143 @@ theorem rmwOpen_callVals {fn cargs fty gen ty kids ws fps} (h : C.valsOf kids = 
   unfold C.heldRead
   split <;> first | rfl | simp_all [C.valsOf] | simp [C.compoundLhs]
 
+/-- Compatible function types whose results are returned in memory have
+results of one size and alignment (`CompMatch`: complete compatible
+structures are laid out alike). -/
+theorem compat_retMem_layout {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
+    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) {T : Target} {es₁ es₂ : Array EnumInfo}
+    (h₁ : C.retInMem T (L.comps u₁) es₁ f.ret.ty = true) (h₂ : C.retInMem T (L.comps u₂) es₂ g.ret.ty = true) :
+    C.objSize T (L.comps u₁) es₁ f.ret.ty = C.objSize T (L.comps u₂) es₂ g.ret.ty ∧
+      C.objAlign T (L.comps u₁) es₁ f.ret.ty = C.objAlign T (L.comps u₂) es₂ g.ret.ty := by
+  obtain ⟨c₁, hc₁⟩ := retInMem_comp h₁
+  obtain ⟨c₂, hc₂⟩ := retInMem_comp h₂
+  obtain ⟨R, hR, -, hP⟩ := h
+  obtain ⟨⟨t, q, w⟩, ps, v, p⟩ := f
+  obtain ⟨⟨t', q', w'⟩, ps', v', p'⟩ := g
+  simp only [QualType.ty] at hc₁ hc₂ h₁ h₂ ⊢
+  subst hc₁ hc₂
+  have hr : R c₁ c₂ = true := by
+    simp only [tyCompatIn, funCompatIn, qtCompatIn, Bool.and_eq_true] at hP
+    exact hP.1.2
+  obtain ⟨d₁, d₂, hd₁, hd₂, -, -, hm⟩ := hR c₁ c₂ hr
+  have hk₁ : d₁.complete = true := by
+    simp only [FunType.ret, C.retInMem, hd₁] at h₁; revert h₁; cases d₁.complete <;> simp
+  have hk₂ : d₂.complete = true := by
+    simp only [FunType.ret, C.retInMem, hd₂] at h₂; revert h₂; cases d₂.complete <;> simp
+  obtain ⟨hs, ha, -⟩ := hm (by simp [hk₁, hk₂])
+  simp [FunType.ret, C.objSize, C.objAlign, C.compSize, C.compAlign, hd₁, hd₂, hs, ha, hk₁, hk₂]
+
+/-- `def_facts` at any `mem`, for a definition whose result is returned
+in memory (`DefMemOKAt`). -/
+theorem def_mem_facts {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl vo mem : Bool}
+    (hS : SettingAt fl vo mem ps us) {u sym d body}
+    (hdef : (srcL ps).funDefIn u sym = some (d, body)) :
+    ∃ P fn, ps[u]? = some P ∧ Lc.funcIn us u sym = some fn ∧ Lower.func Target.x86_64_linux P.view d body fl = .ok fn ∧
+      (C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = true → DefMemOKAt fl P d body fn) := by
+  obtain ⟨P, fn, hP, hfi, hf⟩ := funcIn_of_funDefInAt hS.lower hdef
+  exact ⟨P, fn, hP, hfi, hf, (hS.defs u sym P d body fn hP hdef hf).2⟩
+
+theorem addBases_snoc (k : C.Cont) (bs : List BlockId) (b : BlockId) :
+    (k.addBases bs).addBase b = k.addBases (bs ++ [b]) := by
+  simp [C.Cont.addBases, List.foldl_append]
+
+section
+variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool}
+
+/-- **C enters a definition whose result is returned in memory** with
+`Lc` (`CallStep.internalMem`/`internalMemVol` against
+`Lc.CallMemStep.internal`): the same result object (the memories agree,
+and the sizes and alignments of compatible results do,
+`compat_retMem_layout`), the parameters bound alike (`actR_entry_mem`),
+the caller suspended as `FrameRAt.internalMem` with the object among its
+temporaries, and the callee's pointer result discarded (`DstChain`). -/
+theorem callMem_enter {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
+    {E : C.EnvSpec} {log : List C.Event} {i : Nat} {K : Lc.Cont} {a' : Lc.Act} {stk' m' fn cargs fty gen ty kids c k bs}
+    {a : C.Act} {stk m P} {X : SCtx} {L B n₂ vs sz al}
+    (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hc : (c = .discard ∧ bs = []) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
+    (hk : LowKAt fl X k L B) (hK : kflat K = (.endFull :: L, B)) (hme : MemEq m m')
+    (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hn₂ : ∀ q, a.resDest = some q → n₂ ≠ resTemp.idx)
+    (hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = true)
+    (hsz : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = some sz)
+    (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = some al)
+    (habi : Pw (AbiTyRAt ((srcL ps).enums a.unit) fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (vs.map (·.1)))
+    {kids' p ws fps}
+    (hstar : Star (C.openLTS (srcL ps) E) (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m, log) []
+      (.expr (.op (.call fn cargs fty gen) ty kids') c (k.addBases bs) a stk m, log))
+    (hcf : ¬ C.ExprConflict (.op (.call fn cargs fty gen) ty kids'))
+    (hvals : C.valsOf kids' = some (.ptr p :: ws, fps))
+    (hpw : Pw (fun (v : AExpr) w => ValR (a'.ctx us) a'.temps w (some v)) vs ws)
+    (hC : CIntMem (srcL ps) a m cargs fty (.ptr p) ws fps)
+    {b u sym fnL m₀ bt σ' m'' bsL}
+    (hcb : CalleeBlock m' (.ptr p) b (.function (some u) sym)) (hfi : Lc.funcIn us u sym = some fnL)
+    (halloc : m'.alloc sz al .untyped (.object true) .unit false = (m₀, bt))
+    (hbind : BindParams fnL.slots (fnL.tables.declTy u) (fun _ => none) m₀ fnL.params
+      (fnL.slotArgs (.ptr (.blk bt 0 .whole) :: ws)) σ' m'' bsL) :
+    ReachAt fl EM ps us E i (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m, log) none
+      (.stmt fnL.body (.scope bsL .stop) { Lc.Act.start u fnL (.ptr (.blk bt 0 .whole) :: ws) with slots := σ' }
+        (.internal none K (a'.withRes ⟨n₂⟩ bt) :: stk') m'') := by
+  obtain ⟨p₀, b₀, s₀, blk, u₀, sym₀, d, body, n, al₀, m₀C, btC, -, -, -, hvp, hnf, hn, hb, halv, hkd, hdef, hvar,
+    hcomp, hargs, hpass, hrmd, hszd, hald, hallocC, hconsC, -⟩ := hC
+  cases hvp
+  obtain ⟨rfl, hk'⟩ := calleeBlock_c hme hn hb hcb
+  rw [hkd] at hk'; cases hk'
+  obtain ⟨P', fn₀, hP', hfi₀, hf, hok⟩ := def_mem_facts hS hdef
+  rw [hfi] at hfi₀; cases hfi₀
+  have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
+  have hcs' : (srcL ps).comps u = P'.composites := by simp [C.Linked.comps, hP']
+  have hes' : (srcL ps).enums u = P'.enums := by simp [C.Linked.enums, hP']
+  have hrm' : C.retInMem Target.x86_64_linux P'.composites P'.enums d.type.ret.ty = true := by
+    rw [← hT, ← hcs', ← hes']; exact hrmd
+  have hok := hok hrm'
+  obtain ⟨hsz', hal'⟩ := compat_retMem_layout hcomp hrmd hrm
+  rw [hsz', hsz] at hszd; cases hszd
+  rw [hal', hal] at hald; cases hald
+  -- The same result object.
+  have hallocC' : m.alloc sz al .untyped (.object true) .unit false = (m₀.withExt m.extCalls, bt) := by
+    have := alloc_ext (d := m.extCalls) m' sz al .untyped (.object true) .unit false
+    rw [halloc] at this
+    conv => lhs; rw [hme.eq_withExt]
+    exact this.symm
+  rw [hallocC'] at hallocC; cases hallocC
+  -- The parameters, bound alike.
+  have hres := hok.entry.res
+  simp only [Lc.Func.slotArgs, hres.1, slotArgs_some, List.drop_one, List.tail_cons] at hbind
+  rw [hvar, hok.incoming_nonAtomic] at hargs
+  have hids := entryIds_call habi (argFits_of hpw) hok.entry.params hargs (defSlice_params (def_slice hS hdef))
+    (incoming_erase hS hdef) (def_slice hS hdef).nobool
+  obtain ⟨a'', hbC, hA', hbody, hrd⟩ := actR_entry_mem (us := us) (p := .blk bt 0 .whole) hP' hf hok.entry hrm' hids
+    (hbind.ext m.extCalls)
+  rw [← hvar, ← hok.incoming_nonAtomic] at hargs
+  have hpe : C.Plug (.op (.call fn cargs fty gen) ty kids') (.op (.call fn cargs fty gen) ty kids')
+      (.hole fps.flatten) (.hole fps.flatten) := .here
+  have hstC := entrySrc_cases (P := fun s => C.Step (srcL ps) E log _ none (.stmt s _ _ _ _))
+    (fun hvp => C.Step.call hcf (C.CallStep.internalMem (L := srcL ps) (E := E) (log := log) (c := c)
+      (k := k.addBases bs) (stk := stk) hpe hvals hnf hn hb halv hkd hdef hvar hcomp hargs hpass hvp hrmd (hsz'.trans hsz) (hal'.trans hal)
+      hallocC' hconsC hbC) (rmwOpen_callVals hvals))
+    (fun hvp => C.Step.call hcf (C.CallStep.internalMemVol (L := srcL ps) (E := E) (log := log) (c := c)
+      (k := k.addBases bs) (stk := stk) hpe hvals hnf hn hb halv hkd hdef hvar hcomp hargs hpass hvp hrmd (hsz'.trans hsz) (hal'.trans hal)
+      hallocC' hconsC hbC) (rmwOpen_callVals hvals))
+  obtain ⟨nE, hlow⟩ := hres.2
+  -- The caller, suspended with the result object among its temporaries.
+  have hfr : FrameRAt EM ps us fl (.internal (.hole fps.flatten) (c.addTmp bt) ((k.addBases bs).addBase bt) a)
+      (.internal none K (a'.withRes ⟨n₂⟩ bt)) := by
+    rw [addBases_snoc]
+    refine .internalMem (P := P) (X := X) ?_ (by simp [Lc.Act.withRes, htm]) (by simp) hX hV ⟨_, rfl⟩ ?_ hk hK
+    · exact hA.temps _ fun q hq => by
+        simp only [Lc.Act.withRes, Cfg.Temps.set]
+        split
+        · next h => exact absurd (congrArg (fun x : ATemp => x.2.idx) h).symm (hn₂ q hq)
+        · rfl
+    · rcases hc with ⟨rfl, rfl⟩ | ⟨-, rfl⟩ <;> rfl
+  exact .inr ⟨_, (_, log), .inl (plus_of_star_step hstar ⟨hstC, by simp⟩), .inl <| .stmt
+    (X := funcCtx Target.x86_64_linux P' body) hA' (by rw [hbody]) (by rw [hbody]; rfl)
+    (.run hlow.src (LowKAt.endBlock (K := .stop) (.stop rfl rfl)) (by simp [cfg, kflat]) (memEq_withExt _ _))
+    (Nat.le_refl _) (.cons hfr hstk)
+    ⟨.inr ⟨rfl, funcMem_sigRet hf hrm', by simp [Lc.Act.withRes]⟩, by simpa [Lc.Act.withRes] using hdc⟩⟩
+
+end
+
 end VerifiedCC.Proof.Lower

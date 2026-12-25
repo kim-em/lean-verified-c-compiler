@@ -169,7 +169,7 @@ theorem def_facts {fl vo : Bool} (hS : SettingAt fl vo false ps us) {u sym d bod
 
 /-- The received parameter types of the definition C calls are the
 declared ones up to typedef names and qualifiers (`Slice.checkFunction`). -/
-theorem incoming_erase {fl vo : Bool} (hS : SettingAt fl vo false ps us) {u sym d body}
+theorem incoming_erase {fl vo mem : Bool} (hS : SettingAt fl vo mem ps us) {u sym d body}
     (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     ∀ p ∈ body.params.toList, p.incoming.ty.erase = p.var.type.ty.erase := by
   unfold C.Linked.funDefIn at hd
@@ -199,7 +199,7 @@ theorem funTypeOk_proto {es : Array EnumInfo} {fl : Bool} {f : FunType} (h : Typ
 
 /-- The definition C calls is received at its declared types
 (`SF.DefSliceAt`). -/
-theorem def_slice {fl vo : Bool} (hS : SettingAt fl vo false ps us) {u sym d body}
+theorem def_slice {fl vo mem : Bool} (hS : SettingAt fl vo mem ps us) {u sym d body}
     (hd : (srcL ps).funDefIn u sym = some (d, body)) : SF.DefSliceAt fl vo ((srcL ps).enums u) d body := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
