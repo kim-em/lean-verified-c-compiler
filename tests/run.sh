@@ -9747,17 +9747,12 @@ if area tracker; then
 # .cache/bench, as before. Either way it verifies the record again
 # (bench/fetch.sh --verify-only) before building from it: a record
 # directory that does not verify is its FAIL, and with none the check is
-# not made. Where the cache was handed over and gcc is present, the
-# drivers' check must have run and passed.
+# not made; a handed-over cache without the record is tracker_test.py's
+# FAIL.
 trk_rec=
 if [ "${thm_rec_ok:-0}" = 1 ]; then trk_rec=$thm_cache; fi
 VCC_TRACKER_RECORD_CACHE="$trk_rec" VCC_TRACKER_LEAN_CC="$cc" python3 -I "$root/tests/tracker_test.py" > "$out/tracker-test.log" 2>&1; trc=$?
 sub_harness "tracker unit tests" tracker "$out/tracker-test.log" "$trc"
-if [ -n "$trk_rec" ] && command -v gcc > /dev/null; then
-  if grep -q "^PASS tracker: packages: [a-z]*'s theorem drivers, built with naurng.c and with lvccrng.c, give the same verified output" "$out/tracker-test.log"; then
-    pass "tracker: the theorem rows' drivers are built and compared from the record the theorems area provided"
-  else fail "tracker: the theorems area provided its record, but tracker_test.py's check of the theorem rows' drivers did not pass"; fi
-fi
 # The external proofs (docs/design/EXTERNAL-PROOFS.md): the table, the
 # records, the page's status and the checker, on local fixture
 # repositories built with the pinned toolchain (no network).
