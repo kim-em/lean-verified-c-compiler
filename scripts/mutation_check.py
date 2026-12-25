@@ -24487,6 +24487,61 @@ MUTATIONS += [
          test=(STACKFRONTIER_TESTS, "codeAt")),
 ]
 
+# --- Milestone 11, D2a1: the DWARF location interpreter (docs/TRUST.md,
+# *Variable locations*) ---
+VARLOC = "VerifiedCCSpec/Target/X64/VarLoc.lean"
+VARLOC_TESTS = "VerifiedCC/Target/VarLocTests.lean"
+MUTATIONS += [
+    dict(id="vl-gpr-order",
+         what="gprOfDwarf: DWARF register 1 is rcx, not rdx (the psABI's order is rax, rdx, rcx, rbx)",
+         file=VARLOC,
+         hunks=[("  | 0 => some .rax | 1 => some .rdx | 2 => some .rcx | 3 => some .rbx\n",
+                 "  | 0 => some .rax | 1 => some .rcx | 2 => some .rdx | 3 => some .rbx\n")],
+         test=(VARLOC_TESTS, "dwarf_gpr_map")),
+    dict(id="vl-ra-column",
+         what="xmmOfDwarf: DWARF register 16, the return-address column, is xmm0",
+         file=VARLOC,
+         hunks=[("  if 17 ≤ n ∧ n ≤ 32 then", "  if 16 ≤ n ∧ n ≤ 32 then")],
+         test=(VARLOC_TESTS, "ra_column_none")),
+    dict(id="vl-gpr-width",
+         what="SimpleLoc.read: a general-purpose register holds a 9-byte object",
+         file=VARLOC,
+         hunks=[("    | some g, _ => if n ≤ 8 then", "    | some g, _ => if n ≤ 9 then")],
+         test=(VARLOC_TESTS, "reg_too_wide")),
+    dict(id="vl-xmm-width",
+         what="SimpleLoc.read: an xmm register holds a 17-byte object",
+         file=VARLOC,
+         hunks=[("    | none, some x => if n ≤ 16 then", "    | none, some x => if n ≤ 17 then")],
+         test=(VARLOC_TESTS, "xmm_too_wide")),
+    dict(id="vl-breg-sign",
+         what="SimpleLoc.read: DW_OP_breg7 k reads at %rsp - k",
+         file=VARLOC,
+         hunks=[("    let base := d.regs.rsp.toBitVec + BitVec.ofInt 64 k\n",
+                 "    let base := d.regs.rsp.toBitVec - BitVec.ofInt 64 k\n")],
+         test=(VARLOC_TESTS, "breg7_read")),
+    dict(id="vl-pieces-sum",
+         what="VarLoc.read: a composite whose pieces cover fewer bytes than the object is defined",
+         file=VARLOC,
+         hunks=[("    if (ps.map (·.2)).sum = n then", "    if (ps.map (·.2)).sum ≤ n then")],
+         test=(VARLOC_TESTS, "pieces_short")),
+    dict(id="vl-pieces-order",
+         what="VarLoc.read: a composite's pieces are taken in reverse order (each piece's bytes kept in order)",
+         file=VARLOC,
+         hunks=[("p.1.read d p.2).map List.flatten", "p.1.read d p.2).map (fun x => x.reverse.flatten)")],
+         test=(VARLOC_TESTS, "pieces_concat")),
+    dict(id="vl-span-wrap",
+         what="SimpleLoc.read: a slot's bytes wrap past the end of the address space to address 0",
+         file=VARLOC,
+         hunks=[("    (List.range n).mapM fun i => byte d.dmem (base.toNat + i)",
+                 "    (List.range n).mapM fun i => byte d.dmem (base + BitVec.ofNat 64 i).toNat")],
+         test=(VARLOC_TESTS, "breg7_span_end")),
+    dict(id="vl-xmm-index",
+         what="xmmOfDwarf: DWARF register 17 is xmm1 (an off-by-one in the xmm numbering)",
+         file=VARLOC,
+         hunks=[("      .mm14, .mm15][n - 17]?", "      .mm14, .mm15][n - 16]?")],
+         test=(VARLOC_TESTS, "dwarf_xmm_map")),
+]
+
 # --- #699, per-return snapshot masks: the contracts and the function
 # specifications see the projected history (docs/C-SEMANTICS.md, *The
 # projected history*); #789, the specifications see it erased.

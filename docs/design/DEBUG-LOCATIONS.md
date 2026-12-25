@@ -100,6 +100,30 @@ confirmed (O4).
     bytes and the bytes of an incomplete pointer representation are
     determinate only as the C memory has them.
   - HARDENING.md section 3 is amended with this PR to say the same.
+- **The witness is tied to the stop's position** (coordinator, 25 Dec,
+  after D2a's first review). A source state with the run's trace alone
+  is not enough: within an event-free stretch it could be one from
+  before an assignment, where the variable is still indeterminate. So
+  D2a2's claim also asks the witness to be at the source position the
+  debugger displays for the stop, read back from the line rows (D2e0).
+  The form of that position is Kim's ruling, ledger 230: (b3) the
+  statement, from the continuation alone, or (b2) the full expression,
+  which needs its position carried in the C semantics' expression
+  states. Either way, a lag remains among source states with the same
+  displayed position, such as the iterations of an event-free loop at
+  one point. D2a2 states that residual. A step counter in the position,
+  which would remove it, was rejected: the machine carries no such
+  count.
+- **Pointer bytes.** Byte `i` of a pointer's representation is claimed
+  as byte `i` of the address one placement of the stop's memory gives
+  the pointer, also when the pointee is dead (coordinator, P1.2 (a)): a
+  dangling pointer object's stored bytes are claimed, since C17 makes
+  the pointer's value indeterminate (6.2.4p2), not the bytes, and a
+  byte copied from it keeps its value (6.2.6.1p4). D2d needs the
+  bridge's flat addresses to be such a placement. A stronger form,
+  where the placement also puts each variable with a slot location at
+  that slot's machine address, is a possible strengthening at D2d
+  (Q-b).
 - **The source execution is existential.** The simulations are backward
   (COMPILER-ARCH.md D6), and the source is nondeterministic: the order
   of evaluation, the `LoadChar.pick` cases, and the `initS` versus
@@ -596,10 +620,12 @@ that document's section 3 rule.
 
 | PR | Goal | Trust | Needs |
 |---|---|---|---|
-| D2a | the meaning of a variable location: the interpreter of the subset for the active frame, and section 1's claim. Exact text to the coordinator | TRUSTED (new VerifiedCCSpec definitions, docs/TRUST.md) | nothing |
+| D2a1 | the interpreter of the subset for the active frame (`Dwarf.VarLoc.read`) | TRUSTED (a new VerifiedCCSpec definition, docs/TRUST.md) | nothing |
+| D2e0 | the line rows read back: `.debug_line` decoded to a map from code addresses to file, line and column | TRUSTED (Driver, docs/TRUST.md) | D1b3b (landed) |
+| D2a2 | section 1's claim, with the witness tied to the stop's displayed source position (ledger 230) | TRUSTED (new VerifiedCCSpec definitions, docs/TRUST.md) | D2a1, D2e0, ledger 230 |
 | D2b1 | the variable table, the scope tree, visibility, the lifetime analysis, with their lowering and linearisation invariants | not trusted | nothing |
 | D2b2 | the tables through selection, allocation and destruction; the origin table; `DbgAt` | not trusted | D2b1 |
-| D2c | the validator of section 5 | not trusted | D2a, D2b2 |
+| D2c | the validator of section 5 | not trusted | D2a2, D2b2 |
 | D2d | `validate_sound` at `-O0` | not trusted | D2c |
 | D2e1 | the producer of section 7 | not trusted | D2d, D1b3b (landed), the companion's debug sections |
 | D2e2, D2e3 | the object read-backs, DWARF 5 then DWARF 4 | TRUSTED (Driver, docs/TRUST.md, tests/run.sh's `debug` area) | D2e1 (D2e3 also D2e2) |

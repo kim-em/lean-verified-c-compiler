@@ -64,6 +64,7 @@ import VerifiedCCSpec.Compile.Error
 import VerifiedCCSpec.Correctness
 import VerifiedCCSpec.Target.X64.StackFrontier
 import VerifiedCCSpec.Hardening
+import VerifiedCCSpec.Target.X64.VarLoc
 import VerifiedCCSpec.ImageGuarantee
 
 /-!
@@ -80,4 +81,8 @@ themselves (`Correctness.lean`, with the hardening guarantees in
 nothing from the compiler (`VerifiedCC`, `Main`, `Driver`), which
 `scripts/spec-imports.sh` checks; it moves to its own repository once it
 stabilises (PLAN.md, *Components*).
+
+`Target/X64/VarLoc.lean`, the interpreter of DWARF variable locations,
+is a trusted definition that no statement uses yet: the claim that will
+use it is milestone 11's D2a2.
 -/
