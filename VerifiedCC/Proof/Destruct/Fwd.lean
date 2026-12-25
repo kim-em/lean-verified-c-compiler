@@ -129,13 +129,14 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
     have hV : (accReserved FL a' stk') = (accReserved FL a stk) := by
       rw [accReserved_rel hs hstk]
     cases hst with
-    | exec h =>
+    | exec h hn =>
       have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
       rw [h] at hrel
       cases ht : exec P FL (ordReserved FL a stk) a' m i with
       | ok p =>
         rcases p with ⟨ρ', m''⟩
-        refine ⟨_, _, Step.exec (ρ := ρ') (m' := m'') ?_⟩
+        refine ⟨_, _, Step.exec (ρ := ρ') (m' := m'') ?_
+          (by rw [atomHit_agree FL hs (volByte_rel hs hstk) (hpos.uses hrg)]; exact hn)⟩
         rw [exec_unit, hR]; exact ht
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
@@ -144,7 +145,7 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       rw [h] at hrel
       cases ht : exec P FL (ordReserved FL a stk) a' m i with
       | wrong =>
-        refine ⟨_, _, Step.execWrong (by rw [atomHit_agree FL hs stk' stk (hpos.uses hrg)]; exact hh) ?_⟩
+        refine ⟨_, _, Step.execWrong (by rw [atomHit_agree FL hs (volByte_rel hs hstk) (hpos.uses hrg)]; exact hh) ?_⟩
         rw [exec_unit, hR]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
@@ -155,7 +156,7 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       | ok p =>
         rcases p with ⟨ev', ρ', m''⟩
         refine ⟨_, _, Step.atomVol (ev := ev') (ρ := ρ') (m' := m'')
-          (by rw [atomHit_agree FL hs stk' stk (hpos.uses hrg)]; exact hh) ?_⟩
+          (by rw [atomHit_agree FL hs (volByte_rel hs hstk) (hpos.uses hrg)]; exact hh) ?_⟩
         rw [aexec_unit, hV]; exact ht
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
@@ -164,7 +165,7 @@ theorem fwd_body {a' a : Act} {code : List Mx.Instr} {term : Term} {l : IR.Label
       rw [h] at hrel
       cases ht : aexec P FL (accReserved FL a stk) a' m i with
       | wrong =>
-        refine ⟨_, _, Step.atomVolWrong (by rw [atomHit_agree FL hs stk' stk (hpos.uses hrg)]; exact hh) ?_⟩
+        refine ⟨_, _, Step.atomVolWrong (by rw [atomHit_agree FL hs (volByte_rel hs hstk) (hpos.uses hrg)]; exact hh) ?_⟩
         rw [aexec_unit, hV]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim

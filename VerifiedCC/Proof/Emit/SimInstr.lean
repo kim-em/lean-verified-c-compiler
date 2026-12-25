@@ -43,6 +43,7 @@ namespace VerifiedCC.Proof.Emit
 
 open VerifiedCC.Sem VerifiedCC.IR VerifiedCC.Target VerifiedCC.Target.X64 VerifiedCC.Backend.X64
   VerifiedCC.Compile
+open scoped VerifiedCC.Backend.X64.Mx.FuncEq
 
 /-! ## Homes and saved registers -/
 
@@ -828,7 +829,7 @@ theorem simAt_write {E : ECtx} (hP : Placed E) {s : MachineState} {ctl : List Op
   · exact .inl ⟨.wrong, Star.step (l := none) (Mx.Step.execWrong hna hwr) (Star.refl _), Or.inl trivial⟩
   refine simAt_body_run hP hu hf rfl hb hdrop hbody.1 henv hv hne'
     (hw (fun e => InstrPost (fctx E a) s.data e dst X) hS fun _ h => h) fun e he => ?_
-  refine ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [heq]; exact hexec)) (Star.refl _), ?_⟩
+  refine ⟨_, Plus.step (l := none) (Mx.Step.exec (by rw [heq]; exact hexec) hna) (Star.refl _), ?_⟩
   exact match_after_dst hP.valid hhp hdf hmem hb hdrop hterm hbody hin hdst' he
 
 /-! ## The straight-line instructions -/

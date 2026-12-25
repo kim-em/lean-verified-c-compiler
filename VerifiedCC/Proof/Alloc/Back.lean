@@ -36,10 +36,12 @@ variable {a' a : Act} {code : List Mx.Instr} {term' term : Mx.Term} {stk' stk : 
 
 theorem back_exec (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : Mx.Instr} {is' : List Mx.Instr}
     {ρ' : Regs} {m' : FMem} (hrun : RunRel S a' (i' :: is') term' a code term) (hstk : StkRel S stk' stk)
-    (hex : exec (P.map (renU S)) FL (ordReserved FL a' stk') a' m i' = .ok (ρ', m')) :
+    (hex : exec (P.map (renU S)) FL (ordReserved FL a' stk') a' m i' = .ok (ρ', m'))
+    (hn : atomHit FL a' stk' i' = false) :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S (.run { a' with regs := ρ' } is' term' stk' m') s1 := by
   obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
   obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
+  rw [atomHit_rename FL hrun.same (volByte_rel hrun.same hstk) i (regs_uses hrun)] at hn
   rw [exec_renU, ordReserved_rel hrun.same hstk] at hex
   have hrel := exec_rename P FL (ordReserved FL a stk) hrun.same m i (regs_uses hrun)
     (defs_inj (hS a.fn) hb hbody)
@@ -49,7 +51,7 @@ theorem back_exec (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : Mx.In
     rcases p with ⟨ρ, m''⟩
     rw [hsrc] at hrel
     obtain ⟨rfl, hup⟩ := hrel
-    exact ⟨_, Step.exec hsrc, .run ⟨hrun.same.with _ _, hrun.fn, ⟨l, b, pre ++ [i], hb, by simp [hbody], rfl⟩,
+    exact ⟨_, Step.exec hsrc hn, .run ⟨hrun.same.with _ _, hrun.fn, ⟨l, b, pre ++ [i], hb, by simp [hbody], rfl⟩,
       rfl, hrun.eterm, after_exec (hS a.fn) hb hbody hrun.regs hup (exec_copy hsrc)⟩ hstk⟩
   | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
   | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
@@ -61,7 +63,7 @@ theorem back_execWrong (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : 
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
   obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
   obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
-  rw [atomHit_rename FL hrun.same stk' stk i (regs_uses hrun)] at hh
+  rw [atomHit_rename FL hrun.same (volByte_rel hrun.same hstk) i (regs_uses hrun)] at hh
   rw [exec_renU, ordReserved_rel hrun.same hstk] at hex
   have hrel := exec_rename P FL (ordReserved FL a stk) hrun.same m i (regs_uses hrun)
     (defs_inj (hS a.fn) hb hbody)
@@ -118,7 +120,7 @@ theorem back_atomVol (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {i' : Mx
       SR S (.run { a' with regs := ρ' } is' term' stk' m') s1 := by
   obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
   obtain ⟨l, b, pre, hb, hbody, rfl⟩ := hrun.pos
-  rw [atomHit_rename FL hrun.same stk' stk i (regs_uses hrun)] at hh
+  rw [atomHit_rename FL hrun.same (volByte_rel hrun.same hstk) i (regs_uses hrun)] at hh
   rw [aexec_renU, accReserved_rel hrun.same hstk] at hex
   have hrel := aexec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
   rw [hex] at hrel
@@ -141,7 +143,7 @@ theorem back_atomVolWrong {i' : Mx.Instr} {is' : List Mx.Instr}
     (hex : aexec (P.map (renU S)) FL (accReserved FL a' stk') a' m i' = .wrong) :
     ∃ s1, Step P FL (.windows FL) (.run a code term stk m) none s1 ∧ SR S .wrong s1 := by
   obtain ⟨i, is, rfl, rfl, rfl⟩ := code_cons hrun.ecode
-  rw [atomHit_rename FL hrun.same stk' stk i (regs_uses hrun)] at hh
+  rw [atomHit_rename FL hrun.same (volByte_rel hrun.same hstk) i (regs_uses hrun)] at hh
   rw [aexec_renU, accReserved_rel hrun.same hstk] at hex
   have hrel := aexec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
   rw [hex] at hrel
@@ -559,7 +561,7 @@ theorem step_back (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s t1 : S
   cases hr with
   | run hrun hstk =>
     cases hst with
-    | exec h => exact back_exec P FL hS hrun hstk h
+    | exec h hn => exact back_exec P FL hS hrun hstk h hn
     | execWrong hh h => exact back_execWrong P FL hS hrun hstk hh h
     | atomVol hh h => exact back_atomVol P FL hS hrun hstk hh h
     | atomVolWrong hh h => exact back_atomVolWrong P FL hrun hstk hh h
