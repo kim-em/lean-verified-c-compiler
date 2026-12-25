@@ -44,7 +44,9 @@ nested in a statement expression, a compound literal's initialiser and
 a call's argument (`guard_*`); `GoodSAt` and `GoodStepAt` consult it
 (`goodS_refuses`, `goodStep_refuses`). It admits the nodes whose
 operands are `vmKids` (`sizeof` of a variable length array type and the
-pointer arithmetic through a pointer to one; 2b-p-3): a synthetic unit
+pointer arithmetic through a pointer to one; 2b-p-3), the pointer
+arithmetic only with an element size that is `C.exprEarlyOk true`
+(`guard_vm_stride`; A5-3's merge): a synthetic unit
 returning a `vlaSizeof` node of `int [b]` with a constant size is one of
 `UnitsAt` (`vsUnit_unitsAt`), and
 `C.progress_vla` applies to it (`vs_progress`).
@@ -500,6 +502,19 @@ theorem guard_vm_nested :
       gx (.vmPtrCompoundAssign bx i0 ul3 false) ∧ gx (.vmPtrCompoundAssign pl bx ul3 false) ∧
       gx (.vmPtrCompoundAssign pl i0 bx false) ∧
       gx (.vmPtrIncDec false true bx ul3) ∧ gx (.vmPtrIncDec false true pl bx) := by
+  decide
+/-- A pointer operation whose element size is not `C.exprEarlyOk true`
+(here an atomic load) is refused, for each of the four (`VmSzOK`, A5-3:
+no atomic operation may step while a compound assignment's read is
+held); the same atomic load in an operand that is not the stride, or as
+a `vlaSizeof`'s size, is admitted, and so is a stride that is a call
+with clean operands (`exprEarlyOk true` admits calls). -/
+private def ax : Ast.Expr := eOf (.atomicLoad pl .seqCst false)
+theorem guard_vm_stride :
+    gx (.vmPtrAdd pv i0 ax false) ∧ gx (.vmPtrDiff pv pv ax) ∧ gx (.vmPtrCompoundAssign pl i0 ax false) ∧
+      gx (.vmPtrIncDec false true pl ax) ∧
+      gx (.vmPtrAdd pv ax ul3 false) = false ∧ gx (.vmPtrIncDec false true ax ul3) = false ∧
+      gx (.vlaSizeof intQ ax) = false ∧ gx (.vmPtrAdd pv i0 (eOf (.call x1 #[i0] vbFn.type false)) false) = false := by
   decide
 theorem guard_stmtExpr :
     Progress.Stmt.hasVlaStore (.expr (eOf (.stmtExpr #[] #[.vlaFree #["x"]] none))) = true := rfl

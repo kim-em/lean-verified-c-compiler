@@ -74,6 +74,8 @@ def instrRefs (fn : SymRef) : Instr → List RefKey
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprRefs fn p ++ exprRefs fn v
   | .afence _ => []
   | .vaStart p | .vaEnd p | .vaArg _ p _ => exprRefs fn p
+  | .bfload _ p _ _ => exprRefs fn p
+  | .bfstore p v _ _ _ => exprRefs fn p ++ exprRefs fn v
 
 /-- The references of a block instruction: `alloc`, `free` and
 `dynAlloc` name slots; `dynAlloc` and `alloca` their size's

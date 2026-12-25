@@ -358,7 +358,7 @@ inductive VaHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Pr
       VaHeadAt (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n [.instr (.vaStart p)] none n₁
   | end_ {e ty k n p n₁ nm fe} : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ →
       VaHeadAt (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n [.instr (.vaEnd p)] none n₁
-  | arg {e ty k n p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
+  | arg {e ty k n p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk (C.vaTy X.P.enums ty.ty) = true →
       MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ →
       VaHeadAt (.op (.vaArg e) ty [k]) n [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))]
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)

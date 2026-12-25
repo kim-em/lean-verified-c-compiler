@@ -81,7 +81,7 @@ structure Setting (Γ : Check.Env) (X : Typed.Ctx) : Prop where
 /-- The checks of `va_start`, `va_end` and `va_arg` (`Slice.vaExpr`) find
 nothing in the expression, at the root or not (varargs PR 2: `va_arg`'s
 type, `Slice.vaArgAt`, is checked there, not by `checkExpr`). -/
-def VaOk (X : Typed.Ctx) (e : Expr) : Prop := ∃ r, (Slice.vaExpr X.P.composites r e).rejections.isEmpty = true
+def VaOk (X : Typed.Ctx) (e : Expr) : Prop := ∃ r, (Slice.vaExpr X.P.composites X.P.enums r e).rejections.isEmpty = true
 
 /-- `VaOk` of an operand from its node's: `Slice.vaNode` checks each
 operand, not at the root. -/
@@ -96,8 +96,8 @@ macro "va_sub " h:term : tactic => `(tactic| (
 macro "va_kid " h:term : tactic => `(tactic| va_sub ($h).va)
 
 /-- `VaOk` of a list's member. -/
-theorem vaList_mem {cs : Array Composite} : ∀ {es : List Expr} {a : Expr},
-    (Slice.vaList cs es).rejections.isEmpty = true → a ∈ es → (Slice.vaExpr cs false a).rejections.isEmpty = true
+theorem vaList_mem {cs : Array Composite} {en : Array EnumInfo} : ∀ {es : List Expr} {a : Expr},
+    (Slice.vaList cs en es).rejections.isEmpty = true → a ∈ es → (Slice.vaExpr cs en false a).rejections.isEmpty = true
   | e :: es, a, h, hm => by
     simp only [Slice.vaList, rej_append, isEmpty_append] at h
     rcases List.mem_cons.1 hm with rfl | hm

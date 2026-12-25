@@ -26,8 +26,9 @@ literals too, in the shape of `C.Stmt.hasDynAlloc` (`hasVlaStore`):
   (`vlaBoundExpr`, `Red.vlaBoundL`) and `__builtin_alloca` in any of its
   forms; and pointer arithmetic on a pointer to a variable length array
   whose element size is not `exprEarlyOk true` (A5-3: a compound
-  assignment's read is held while its element size is evaluated,
-  `Red.vmCompoundStrideHeld`, and no atomic operation may step then).
+  assignment's read may already be held when its element size starts,
+  `Red.vmCompoundStrideHeld`, and no atomic operation may step while it
+  is).
   The element sizes the frontend builds, reads of the saved bounds and
   arithmetic, are; VLA PR 2c discharges this on the compile path.
 
