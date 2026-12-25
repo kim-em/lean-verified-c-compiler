@@ -129,9 +129,10 @@ may run in parallel.
 | PR | Scope | Trusted | State |
 |---|---|---|---|
 | BF-1 | section 2's forms, their `Lc` and `Cfg` semantics and every pass's structural cases; the flat semantics and the bridge's simulation (`instr_sim`); selection refuses both forms (`scaleOkB`, interim until BF-2); this note | no | #1654 |
-| BF-2 | selection's expansion of both forms into existing `Mx` byte loads, shifts, masks and stores, one byte at a time (a load reads the field's bytes exactly; a store reads every byte that holds the field, as the flat store does, not only the covering bytes whose bits it only partly overwrites, `C.bfKept`), with selection's proof; the range guard `Rules.BfSel` (section 2, *Selection*) | no | this PR |
+| BF-2 | selection's expansion of both forms into existing `Mx` byte loads, shifts, masks and stores, one byte at a time (a load reads the field's bytes exactly; a store reads every byte that holds the field, as the flat store does, not only the covering bytes whose bits it only partly overwrites, `C.bfKept`), with selection's proof; the range guard `Rules.BfSel` (section 2, *Selection*) | no | #1668 |
 | BF-3 | `Typed`'s facts for bit-field designators in a load, `=`, an integer compound assignment and `++`/`--` (`bf := true`); `check` pins `bf := false` until BF-5 | yes (`Typed.lean`) | #1646 |
-| BF-4 | the lowering of `Red.bfLoad`, `bfAssign`, `bfAssignIndet`, `bfCompound` and `bfIncDec` to the forms, with its simulation and progress; still refused by the intake | no | planned |
+| BF-4a | the lowering of `Red.bfLoad`, `bfAssign`, `bfAssignIndet`, `bfCompound` (in an integer computation type) and `bfIncDec` to the forms (`Lower.bfAcc`: a non-volatile designator of a non-volatile object; a store is followed by a `bfload` of the field, the value of an assignment and of a prefix `++`/`--`, so no arithmetic is done on an indeterminate value: for an indeterminate stored value it reads the defined bits the store chose, a refinement of C's `.undef`; a postfix `++`/`--` gives the value read first), the `LowRAt` constructors and their inversion, the instruction-level simulation (`BfSim`: `bfload_sim`, `bfstore_sim`); the `LowRAt` consumers that need the typing dismiss the four cases by `Typed` at `bf := false` (`BfPins.typed_bf`, each labelled `-- bf: generalised by BF-4b`: `LinChecks.lowR_ok`, `LowRTy.lowR_valOkAt` and `lowR_valOkTAt`, `SimVoid.lowR_void`, `EmitFacts.lowR_good`, `ExprDecomp.LowRAt.decomp`), the others prove their facts of them outright; still refused by the intake | no | this PR |
+| BF-4b | the run's match (`bfload_sim` and `bfstore_sim` against the C steps, the read-back's value `bfWrap`), the decomposition and catch-up, totality, and `Lower.correct` at `bf := true`, generalising BF-4a's dismissals | no | planned |
 | BF-5 | admission (section 4) | yes | planned |
 | BF-6 | automatic initialisers of bit-fields: the intake lifts `slice.init` for a bit-field's path, and the lowering of `Step.initBFV`, `initBFIndet` and the zero-initialisation uses `bfstore`'s `init` form | partly (`Slice.lean`) | planned |
 | BF-7 | `_Bool` bit-fields (`memberOk` exempts them from `boolHeld`); a floating compound assignment to a bit-field (`Red.bfFCompound`), if floating compound assignment is in the slice | yes | planned |
@@ -148,6 +149,20 @@ may run in parallel.
   in an admitted object no byte that holds a field holds a volatile
   bit. Refusing is allowed (decision 72). BF-5 records the limit in
   COMPLETENESS.md and in its digest line.
+- **Wide fields in arithmetic (a completeness limit, BF-4a).** A field
+  wider than `int` that does not fill its type promotes to the
+  frontend's type of the field (`IntKind.bits`: GCC's wide-field
+  promotion, an implementation choice), which is outside the lowering's
+  types (`Lower.styOf?`). An access whose computation, or an operand's
+  promoted type, is that type is refused: `p->z++` and `p->z += 1` for
+  `unsigned long z : 40` or `long z : 33`, an assignment of `p->z + 1`,
+  and `p->y += p->z` or `p->y <<= p->z` with `z` such a field. Loads and
+  plain assignments of such a field are lowered, as are the
+  full-width `unsigned long x : 64`'s arithmetic (it keeps its type) and
+  `p->z += v` with `unsigned long v` (computed in `unsigned long`; C17
+  6.3.1.1p2, 6.3.1.8p1) (`LowerTestsBitfield`). BF-5 keeps the refused
+  ones out at intake and records the limit in COMPLETENESS.md beside
+  the volatile one.
 - **`slice.bf-unseq`** (decision 72): an unsequenced pair of bit-field
   accesses, one a write, with distinct designations and the same first
   bit and width, is refused. `Touch.Same` makes two such fields of

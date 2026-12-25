@@ -131,6 +131,10 @@ theorem lowR_jf {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code r 
   | .armwOld _ _ _ _ _ _ hl hr | .armwNew _ _ _ _ _ _ hl hr _ => ((lowL_jf hl).append (lowR_jf hr)).append rfl
   | .afence => rfl
   | .asfence => .nil
+  | .bfload h _ => (lowL_jf h).append (.instr _)
+  | .bfassign hl _ hr => ((lowL_jf hl).append (lowR_jf hr)).append rfl
+  | .bfcompound hl _ hr _ _ _ => ((lowL_jf hl).append (lowR_jf hr)).append rfl
+  | .bfincDec hl _ _ _ => (lowL_jf hl).append rfl
   | .vlaSizeof h => lowR_jf h
   | .vlaBoundExpr hs _ _ hr => ((lowR_jf hs).append (.instr _)).append (lowR_jf hr)
   | .vmPtrAdd hp hi hs => (((lowR_jf hp).append (lowR_jf hi)).append (lowR_jf hs)).append (.instr _)
