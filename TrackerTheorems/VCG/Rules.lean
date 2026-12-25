@@ -209,7 +209,7 @@ theorem vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {xs : Li
     (h : ∀ M', Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → Exec L E log Q (.stmt s k A stk M')) :
     Exec L E log Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs)) := by
   subst hA hn
-  have hF := Fr.entry (u := u) (A₀ := A₀) hok hp hnd
+  have hF := FrB.entry (heap := false) (u := u) (A₀ := A₀) hok hp hnd
   rw [entrySlots_named] at hF
   exact h _ hF
 

@@ -9,7 +9,7 @@ import TrackerTheorems.Logic.CastCall
 /-!
 # The symbolic frame of a call
 
-`Fr0 L m₀ sc A σ M`: in the memory `M` of a call from the caller's memory
+`Fr0B heap L m₀ sc A σ M`: in the memory `M` of a call from the caller's memory
 `m₀`, with the activation `A`, the open scopes `sc` (`Chain`), the
 locals and parameters named in the slots `σ` hold their values. A slot
 is a name, its block, its layout (`Lay`: an integer
@@ -32,7 +32,7 @@ slot's layout (`LayOK`).
 The caller's memory `m₀` is the one the call keeps: a write through a
 pointer to one of the caller's blocks is made on both (`Chain.setMem_lt`).
 
-The public frame is `Fr L m₀ A S M`: `S` the open scopes, innermost
+The public frame is `FrB heap L m₀ A S M`: `S` the open scopes, innermost
 first, each `⟨c, k, σ⟩` its first block `c`, its number of blocks `k`
 and its slots `σ`. Its operations are those of `Fr0` over `flat S`
 (the slots) and `bounds S` (the scopes, outermost first): `Fr.alloc`
@@ -90,12 +90,20 @@ structure SlotOK (L : Linked) (A : Act) (M : Mem) (s : Slot) : Prop where
 
 /-- **The symbolic frame over a flat list of slots**, the scopes `sc`
 outermost first (`Fr` is the frame of the module documentation). -/
-structure Fr0 (L : Linked) (m₀ : Mem) (sc : List (BlockId × Nat)) (A : Act) (σ : List Slot) (M : Mem) : Prop where
+structure Fr0B (heap : Bool) (L : Linked) (m₀ : Mem) (sc : List (BlockId × Nat)) (A : Act) (σ : List Slot) (M : Mem) :
+    Prop where
   ok : MemOK M
-  chain : Chain m₀ sc M
+  chain : ChainB heap m₀ sc M
   slots : ∀ s ∈ σ, SlotOK L A M s
   live : ∀ s ∈ σ, ∃ c k, (c, k) ∈ sc ∧ c ≤ s.b ∧ s.b < c + k
   nodup : (σ.map Slot.b).Nodup
+
+/-- **The symbolic frame of a run with no heap or external call**: its
+chain's links `Keeps`, so a return keeps the caller's memory
+(`Fr0B.ret` gives `Keeps`). A run that may call `malloc`, `free` or the
+environment's output has `Fr0B true`, whose links are `KeepsH`. -/
+abbrev Fr0 (L : Linked) (m₀ : Mem) (sc : List (BlockId × Nat)) (A : Act) (σ : List Slot) (M : Mem) : Prop :=
+  Fr0B false L m₀ sc A σ M
 
 /-! ### Slot lists -/
 
@@ -162,13 +170,13 @@ theorem SVOK.cellAt {M : Mem} {b : BlockId} {n : Nat} {sg : Bool} {al : Nat} {v 
   all_goals first | exact h.1 | exact h
 
 section
-variable {L : Linked} {m₀ : Mem} {sc : List (BlockId × Nat)} {A : Act} {σ : List Slot} {M : Mem}
+variable {heap : Bool} {L : Linked} {m₀ : Mem} {sc : List (BlockId × Nat)} {A : Act} {σ : List Slot} {M : Mem}
 
 /-- A write into the block of slot `s` alone, the slot's new contents
 `v`: the frame with the slot updated. -/
-theorem Fr0.setMem (hF : Fr0 L m₀ sc A σ M) {s : Slot} (hs : s ∈ σ) (off : Nat) (bs : List AByte) {v : SV}
+theorem Fr0B.setMem (hF : Fr0B heap L m₀ sc A σ M) {s : Slot} (hs : s ∈ σ) (off : Nat) (bs : List AByte) {v : SV}
     (hv : SVOK (VerifiedCC.Logic.setMem M s.b off bs) s.b s.lay v) :
-    Fr0 L m₀ sc A (updL σ s.x v) (VerifiedCC.Logic.setMem M s.b off bs) := by
+    Fr0B heap L m₀ sc A (updL σ s.x v) (VerifiedCC.Logic.setMem M s.b off bs) := by
   obtain ⟨c, k, hck, h1, h2⟩ := hF.live s hs
   refine ⟨hF.ok.setMem (hF.chain.live hck h1 h2).2 off bs, hF.chain.setMem hck h1 h2 off bs, ?_, ?_, ?_⟩
   · intro s' hs'
@@ -200,7 +208,7 @@ theorem Fr0.setMem (hF : Fr0 L m₀ sc A σ M) {s : Slot} (hs : s ∈ σ) (off :
 
 /-- **A call that kept the memory** (`Keeps M M'`, the memory after
 it sound): the frame holds in its memory. -/
-theorem Fr0.keeps (hF : Fr0 L m₀ sc A σ M) {M' : Mem} (hk : Keeps M M') (hok : MemOK M') : Fr0 L m₀ sc A σ M' :=
+theorem Fr0B.keeps (hF : Fr0B heap L m₀ sc A σ M) {M' : Mem} (hk : Keeps M M') (hok : MemOK M') : Fr0B heap L m₀ sc A σ M' :=
   ⟨hok, hF.chain.keepsEnd hk, fun s hs => by
     have h := hF.slots s hs
     exact ⟨h.loc, h.vol, h.val.of_blocks (hk.old _ (by
@@ -210,7 +218,7 @@ theorem Fr0.keeps (hF : Fr0 L m₀ sc A σ M) {M' : Mem} (hk : Keeps M M') (hok 
 /-! ### Reads -/
 
 /-- **The value of an integer slot's variable.** -/
-theorem Fr0.readVal (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) {n : Nat} {sg : Bool}
+theorem Fr0B.readVal (hF : Fr0B heap L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
     (hlo : LayOK L A t (.int n sg al)) :
     VerifiedCC.Logic.readVal ⟨L, A⟩ M (.local x) t = some z := by
@@ -221,7 +229,7 @@ theorem Fr0.readVal (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : lo
   rw [readVal_eq hlo.1 h.vol h.loc hlo.2]; exact hva.2
 
 /-- **A read of an integer slot's variable**, `x` as an rvalue. -/
-theorem Fr0.pureVal (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) {n : Nat} {sg : Bool}
+theorem Fr0B.pureVal (hF : Fr0B heap L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t t' : QualType}
     (hlo : LayOK L A t (.int n sg al)) {l₁ l₂ : SrcPos} {f₁ f₂ : Bool} {rp : List ConvKind} {c : ValueCat} :
     VerifiedCC.Logic.pureVal ⟨L, A⟩ M (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) f₁ f₂ rp) t' c l₂) =
@@ -229,7 +237,7 @@ theorem Fr0.pureVal (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : lo
   simp only [VerifiedCC.Logic.pureVal]; exact hF.readVal hl hlay hv hlo
 
 /-- **A read of a pointer slot's variable.** -/
-theorem Fr0.ptrVal (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) (hlay : s.lay = .ptr)
+theorem Fr0B.ptrVal (hF : Fr0B heap L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) (hlay : s.lay = .ptr)
     {q : Ptr} (hv : s.v = .ptr q) {t t' : QualType} (hlo : LayOK L A t .ptr) {l₁ l₂ : SrcPos} {f₁ f₂ : Bool}
     {rp : List ConvKind} {c : ValueCat} :
     VerifiedCC.Logic.ptrVal ⟨L, A⟩ M (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) f₁ f₂ rp) t' c l₂) =
@@ -245,7 +253,7 @@ theorem Fr0.ptrVal (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : loo
 
 /-- **An assignment to an integer slot's variable**: the premises of
 `exec_assignStmt` from the slot. -/
-theorem Fr0.asg (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) {n : Nat} {sg : Bool}
+theorem Fr0B.asg (hF : Fr0B heap L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType} (hlo : LayOK L A t (.int n sg al)) {l : SrcPos}
     {rhs : Ast.Expr} {v : Int}
     (hv : VerifiedCC.Logic.pureVal ⟨L, A⟩ M rhs = some v) :
@@ -258,9 +266,9 @@ theorem Fr0.asg (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL 
 
 /-- **A store into an integer slot**: the slot holds the value stored,
 wrapped to its cell. -/
-theorem Fr0.store (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) {n : Nat} {sg : Bool}
+theorem Fr0B.store (hF : Fr0B heap L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) (v : Int) :
-    Fr0 L m₀ sc A (updL σ x (.int (wrapInt sg n v))) (VerifiedCC.Logic.storeMem M s.b n v) := by
+    Fr0B heap L m₀ sc A (updL σ x (.int (wrapInt sg n v))) (VerifiedCC.Logic.storeMem M s.b n v) := by
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   have hc : CellAt M s.b n al := by have := (hF.slots s hs).val; rw [hlay] at this; exact this.cellAt
   rw [storeMem_eq_setMem]
@@ -270,8 +278,8 @@ theorem Fr0.store (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : look
 
 /-- **A declaration with no initialiser** of a slot's object: the slot's
 value is not known. -/
-theorem Fr0.reset (hF : Fr0 L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) {n' : Nat} {M' : Mem}
-    (hr : ResetOf M s.b n' M') : Fr0 L m₀ sc A (updL σ x .undef) M' := by
+theorem Fr0B.reset (hF : Fr0B heap L m₀ sc A σ M) {x : String} {s : Slot} (hl : lookL σ x = some s) {n' : Nat} {M' : Mem}
+    (hr : ResetOf M s.b n' M') : Fr0B heap L m₀ sc A (updL σ x .undef) M' := by
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   have hval := (hF.slots s hs).val
   have hcell : SVOK M' s.b s.lay .undef := by
@@ -377,19 +385,19 @@ theorem newSlots_nodup : ∀ (xs : List String) (ds : List Lay) (b : BlockId),
     exact ⟨fun h => by have := newSlots_map_b xs ds (b + 1) b h; bomega, newSlots_nodup xs ds (b + 1)⟩
 
 section
-variable {L : Linked} {m₀ : Mem} {sc : List (BlockId × Nat)} {A : Act} {σ : List Slot} {M : Mem}
+variable {heap : Bool} {L : Linked} {m₀ : Mem} {sc : List (BlockId × Nat)} {A : Act} {σ : List Slot} {M : Mem}
 
-theorem Fr0.slot_lt (hF : Fr0 L m₀ sc A σ M) {s : Slot} (hs : s ∈ σ) : s.b < M.next := by
+theorem Fr0B.slot_lt (hF : Fr0B heap L m₀ sc A σ M) {s : Slot} (hs : s ∈ σ) : s.b < M.next := by
   obtain ⟨c, k, hck, h1, h2⟩ := hF.live s hs
   have := (hF.chain.bounds c k hck).2; bomega
 
 /-- **Entering a block**, its objects declared `ds` (`DeclsOK`), of
 names not among the slots': the block's allocation (the premise of
 `exec_block`) and the frame with a scope opened and a slot per object. -/
-theorem Fr0.alloc (hF : Fr0 L m₀ sc A σ M) {xs : List String} {ds : List Lay} (hd : DeclsOK L A xs ds)
+theorem Fr0B.alloc (hF : Fr0B heap L m₀ sc A σ M) {xs : List String} {ds : List Lay} (hd : DeclsOK L A xs ds)
     (hnd : xs.Nodup) (hnew : ∀ s ∈ σ, s.x ∉ xs) :
     ∃ M', AllocLocals L A M xs (bindFrom A xs M.next) M' (List.range' M.next xs.length) ∧
-      Fr0 L m₀ (sc ++ [(M.next, xs.length)]) (bindFrom A xs M.next) (σ ++ newSlots xs ds M.next) M' := by
+      Fr0B heap L m₀ (sc ++ [(M.next, xs.length)]) (bindFrom A xs M.next) (σ ++ newSlots xs ds M.next) M' := by
   obtain ⟨M', hal, hp, hc, hok⟩ := allocLocals_memOK hd.obj hF.ok
   have hvol : ∀ y, declVol ⟨L, bindFrom A xs M.next⟩ (.local y) = declVol ⟨L, A⟩ (.local y) := by
     intro y; simp [declVol]
@@ -397,7 +405,7 @@ theorem Fr0.alloc (hF : Fr0 L m₀ sc A σ M) {xs : List String} {ds : List Lay}
     intro s hs
     obtain ⟨i, hi, hx, hb, -, ⟨lv, hlv, hobj⟩, -⟩ := mem_newSlots hd hs
     rw [hb]; exact hc i hi (hx ▸ hlv) hobj
-  refine ⟨M', hal, hok, Chain.push' hF.chain hp ?_ hok.fresh, ?_, ?_, ?_⟩
+  refine ⟨M', hal, hok, ChainB.push' hF.chain hp ?_ hok.fresh, ?_, ?_, ?_⟩
   · intro b h1 h2
     obtain ⟨i, rfl⟩ : ∃ i, b = M.next + i := ⟨b - M.next, by bomega⟩
     have hi : i < xs.length := by bomega
@@ -431,8 +439,8 @@ theorem Fr0.alloc (hF : Fr0 L m₀ sc A σ M) {xs : List String} {ds : List Lay}
     bomega
 
 /-- **The end of a block**: its scope closed, its objects' slots dropped. -/
-theorem Fr0.pop {c k : Nat} (hF : Fr0 L m₀ (sc ++ [(c, k)]) A σ M) :
-    Fr0 L m₀ sc A (σ.filter (fun s => decide (s.b < c))) (M.freeAll (List.range' c k)) := by
+theorem Fr0B.pop {c k : Nat} (hF : Fr0B heap L m₀ (sc ++ [(c, k)]) A σ M) :
+    Fr0B heap L m₀ sc A (σ.filter (fun s => decide (s.b < c))) (M.freeAll (List.range' c k)) := by
   have hmem : (c, k) ∈ sc ++ [(c, k)] := by simp
   refine ⟨hF.ok.freeAll_alive List.nodup_range' fun b hb => ?_, hF.chain.pop, fun s hs => ?_, fun s hs => ?_, ?_⟩
   · obtain ⟨h1, h2⟩ := List.mem_range'_1.mp hb
@@ -455,8 +463,8 @@ def scopesOf (sc : List (BlockId × Nat)) : List BlockId :=
 
 /-- **All scopes closed**: the caller's memory kept, and the memory
 sound. -/
-theorem Fr0.close : ∀ (n : Nat) {sc : List (BlockId × Nat)} {σ : List Slot} {M : Mem}, sc.length = n →
-    Fr0 L m₀ sc A σ M → Keeps m₀ (M.freeAll (scopesOf sc)) ∧ MemOK (M.freeAll (scopesOf sc))
+theorem Fr0B.close : ∀ (n : Nat) {sc : List (BlockId × Nat)} {σ : List Slot} {M : Mem}, sc.length = n →
+    Fr0B heap L m₀ sc A σ M → KeepsB heap m₀ (M.freeAll (scopesOf sc)) ∧ MemOK (M.freeAll (scopesOf sc))
   | 0, sc, σ, M, hn, hF => by
     rw [List.length_eq_zero_iff.mp hn] at hF ⊢; exact ⟨hF.chain.keeps, hF.ok⟩
   | n + 1, sc, σ, M, hn, hF => by
@@ -465,13 +473,13 @@ theorem Fr0.close : ∀ (n : Nat) {sc : List (BlockId × Nat)} {σ : List Slot} 
     rw [List.concat_eq_append] at hF ⊢
     have e : scopesOf (sc' ++ [(c, k)]) = List.range' c k ++ scopesOf sc' := by simp [scopesOf]
     rw [e, freeAll_append]
-    exact Fr0.close n (by simpa using hn) hF.pop
+    exact Fr0B.close n (by simpa using hn) hF.pop
 
 /-- **A `return`**: when the continuation's scopes are the frame's, the
 memory with them freed keeps the caller's and is sound. -/
-theorem Fr0.ret (hF : Fr0 L m₀ sc A σ M) {k : Cont} (hk : k.scopes = scopesOf sc) :
-    Keeps m₀ (M.freeAll k.scopes) ∧ MemOK (M.freeAll k.scopes) := by
-  rw [hk]; exact Fr0.close _ rfl hF
+theorem Fr0B.ret (hF : Fr0B heap L m₀ sc A σ M) {k : Cont} (hk : k.scopes = scopesOf sc) :
+    KeepsB heap m₀ (M.freeAll k.scopes) ∧ MemOK (M.freeAll k.scopes) := by
+  rw [hk]; exact Fr0B.close _ rfl hF
 
 end
 
@@ -503,7 +511,7 @@ def entrySlots : List Param → List Val → List Lay → BlockId → List Slot
   | _, _, _, _ => []
 
 section
-variable {L : Linked}
+variable {heap : Bool} {L : Linked}
 
 theorem ParamsOK.argsFit {A : Act} {ps : List Param} {vs : List Val} {ls : List Lay} (h : ParamsOK L A ps vs ls) :
     ArgsFit L.target ps vs := by
@@ -588,14 +596,14 @@ theorem entrySlots_ok {A : Act} {u : Nat} : ∀ {ps : List Param} {vs : List Val
 /-- **A function's entry**: the parameters' cells pushed on the caller's
 sound memory `m` hold the arguments (`ParamsOK`), named in turn in the
 activation; the frame is one scope, the parameters'. -/
-theorem Fr0.entry {u : Nat} {A₀ : Act} {m : Mem} {ps : List Param} {vs : List Val} {ls : List Lay} (hok : MemOK m)
+theorem Fr0B.entry {u : Nat} {A₀ : Act} {m : Mem} {ps : List Param} {vs : List Val} {ls : List Lay} (hok : MemOK m)
     (hp : ParamsOK L (bindFrom A₀ (ps.map (·.var.name)) m.next) ps vs ls) (hnd : (ps.map (·.var.name)).Nodup) :
-    Fr0 L m [(m.next, vs.length)] (bindFrom A₀ (ps.map (·.var.name)) m.next) (entrySlots ps vs ls m.next)
+    Fr0B heap L m [(m.next, vs.length)] (bindFrom A₀ (ps.map (·.var.name)) m.next) (entrySlots ps vs ls m.next)
       (pushArgs (L.declTy u) m ps vs) := by
   have hf := hp.argsFit
   have hok' := MemOK.pushArgs (dt := L.declTy u) hf hok
   have hpu := pushArgs_pushed (dt := L.declTy u) hf m
-  refine ⟨hok', .push (Keeps.refl hok.fresh) hpu (fun b h1 h2 => ?_) (.top (Keeps.refl hok'.fresh)),
+  refine ⟨hok', .push (KeepsB.refl hok.fresh) hpu (fun b h1 h2 => ?_) (.top (KeepsB.refl hok'.fresh)),
     fun s hs => ?_, fun s hs => ?_, entrySlots_nodup ps vs ls m.next⟩
   · -- every pushed block is a parameter's
     obtain ⟨i, rfl⟩ : ∃ i, b = m.next + i := ⟨b - m.next, by bomega⟩
@@ -650,9 +658,16 @@ def scopes (S : List Scope) : List BlockId := (S.map fun s => List.range' s.c s.
 
 /-- **The symbolic frame** (module documentation): the scopes `S`,
 innermost first, each with the slots of its objects. -/
-structure Fr (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (M : Mem) : Prop where
-  base : Fr0 L m₀ (bounds S) A (flat S) M
+structure FrB (heap : Bool) (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (M : Mem) : Prop where
+  base : Fr0B heap L m₀ (bounds S) A (flat S) M
   within : ∀ s ∈ S, ∀ x ∈ s.σ, s.c ≤ x.b ∧ x.b < s.c + s.k
+
+/-- **The symbolic frame of a run with no heap or external call**: the
+frame whose return keeps the caller's memory (`FrB.ret` gives `Keeps`,
+the frame of a call of a function that allocates nothing it keeps and
+calls no external function). `FrB true` is the frame of a run that may
+call the environment's heap and output functions (`KeepsH`). -/
+abbrev Fr (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (M : Mem) : Prop := FrB false L m₀ A S M
 
 /-- The slot named `x`, the innermost. -/
 def look (S : List Scope) (x : String) : Option Slot := lookL (flat S) x
@@ -679,19 +694,19 @@ theorem scopes_bounds (S : List Scope) : scopesOf (bounds S) = scopes S := by
   simp [scopesOf, bounds, scopes, Function.comp_def]
 
 section
-variable {L : Linked} {m₀ : Mem} {A : Act} {σ σ' : List Slot} {sc : List (BlockId × Nat)} {M : Mem}
+variable {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {σ σ' : List Slot} {sc : List (BlockId × Nat)} {M : Mem}
 
 /-- The flat frame of a permutation of the slots. -/
-theorem Fr0.perm (hF : Fr0 L m₀ sc A σ M) (h : σ.Perm σ') : Fr0 L m₀ sc A σ' M :=
+theorem Fr0B.perm (hF : Fr0B heap L m₀ sc A σ M) (h : σ.Perm σ') : Fr0B heap L m₀ sc A σ' M :=
   ⟨hF.ok, hF.chain, fun s hs => hF.slots s (h.symm.mem_iff.mp hs), fun s hs => hF.live s (h.symm.mem_iff.mp hs),
     (h.map Slot.b).nodup_iff.mp hF.nodup⟩
 
 end
 
 section
-variable {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+variable {heap : Bool} {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
 
-theorem Fr.within_upd (hF : Fr L m₀ A S M) (x : String) (v : SV) :
+theorem FrB.within_upd (hF : FrB heap L m₀ A S M) (x : String) (v : SV) :
     ∀ s ∈ upd S x v, ∀ y ∈ s.σ, s.c ≤ y.b ∧ y.b < s.c + s.k := by
   intro s hs y hy
   obtain ⟨s₀, hs₀, rfl⟩ := List.mem_map.mp hs
@@ -700,27 +715,27 @@ theorem Fr.within_upd (hF : Fr L m₀ A S M) (x : String) (v : SV) :
 
 /-- A write into the block of slot `s` alone, the slot's new contents
 `v`: the frame with the slot updated. -/
-theorem Fr.setMem (hF : Fr L m₀ A S M) {s : Slot} (hs : look S s.x = some s) (off : Nat) (bs : List AByte) {v : SV}
+theorem FrB.setMem (hF : FrB heap L m₀ A S M) {s : Slot} (hs : look S s.x = some s) (off : Nat) (bs : List AByte) {v : SV}
     (hv : SVOK (VerifiedCC.Logic.setMem M s.b off bs) s.b s.lay v) :
-    Fr L m₀ A (upd S s.x v) (VerifiedCC.Logic.setMem M s.b off bs) := by
+    FrB heap L m₀ A (upd S s.x v) (VerifiedCC.Logic.setMem M s.b off bs) := by
   have h := hF.base.setMem (lookL_mem hs).1 off bs hv
   rw [← flat_upd, ← bounds_upd S s.x v] at h
   exact ⟨h, hF.within_upd _ _⟩
 
 /-- **A call that kept the memory** (`Keeps M M'`, the memory after
 it sound): the frame holds in its memory. -/
-theorem Fr.keeps (hF : Fr L m₀ A S M) {M' : Mem} (hk : Keeps M M') (hok : MemOK M') : Fr L m₀ A S M' :=
+theorem FrB.keeps (hF : FrB heap L m₀ A S M) {M' : Mem} (hk : Keeps M M') (hok : MemOK M') : FrB heap L m₀ A S M' :=
   ⟨hF.base.keeps hk hok, hF.within⟩
 
 /-- **The value of an integer slot's variable.** -/
-theorem Fr.readVal (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+theorem FrB.readVal (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
     (hlo : LayOK L A t (.int n sg al)) :
     VerifiedCC.Logic.readVal ⟨L, A⟩ M (.local x) t = some z :=
   hF.base.readVal hl hlay hv hlo
 
 /-- **A read of an integer slot's variable**, `x` as an rvalue. -/
-theorem Fr.pureVal (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+theorem FrB.pureVal (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t t' : QualType}
     (hlo : LayOK L A t (.int n sg al)) {l₁ l₂ : SrcPos} {f₁ f₂ : Bool} {rp : List ConvKind} {c : ValueCat} :
     VerifiedCC.Logic.pureVal ⟨L, A⟩ M (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) f₁ f₂ rp) t' c l₂) =
@@ -728,7 +743,7 @@ theorem Fr.pureVal (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x
   hF.base.pureVal hl hlay hv hlo
 
 /-- **A read of a pointer slot's variable.** -/
-theorem Fr.ptrVal (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
+theorem FrB.ptrVal (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) (hlay : s.lay = .ptr)
     {q : Ptr} (hv : s.v = .ptr q) {t t' : QualType} (hlo : LayOK L A t .ptr) {l₁ l₂ : SrcPos} {f₁ f₂ : Bool}
     {rp : List ConvKind} {c : ValueCat} :
     VerifiedCC.Logic.ptrVal ⟨L, A⟩ M (.mk (.conv .lvalue (.mk (.var (.local x)) t .lvalue l₁) f₁ f₂ rp) t' c l₂) =
@@ -737,7 +752,7 @@ theorem Fr.ptrVal (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x 
 
 /-- **An assignment to an integer slot's variable**: the premises of
 `exec_assignStmt` from the slot. -/
-theorem Fr.asg (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+theorem FrB.asg (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType} (hlo : LayOK L A t (.int n sg al)) {l : SrcPos}
     {rhs : Ast.Expr} {v : Int} (hv : VerifiedCC.Logic.pureVal ⟨L, A⟩ M rhs = some v) :
     Asg ⟨L, A⟩ M (.mk (.var (.local x)) t .lvalue l) rhs s.b n sg al v :=
@@ -745,17 +760,17 @@ theorem Fr.asg (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = s
 
 /-- **A store into an integer slot**: the slot holds the value stored,
 wrapped to its cell. -/
-theorem Fr.store (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+theorem FrB.store (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
     {al : Nat} (hlay : s.lay = .int n sg al) (v : Int) :
-    Fr L m₀ A (upd S x (.int (wrapInt sg n v))) (VerifiedCC.Logic.storeMem M s.b n v) := by
+    FrB heap L m₀ A (upd S x (.int (wrapInt sg n v))) (VerifiedCC.Logic.storeMem M s.b n v) := by
   have h := hF.base.store hl hlay v
   rw [← flat_upd, ← bounds_upd S x (.int (wrapInt sg n v))] at h
   exact ⟨h, hF.within_upd _ _⟩
 
 /-- **A declaration with no initialiser** of a slot's object: the slot's
 value is not known. -/
-theorem Fr.reset (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n' : Nat} {M' : Mem}
-    (hr : ResetOf M s.b n' M') : Fr L m₀ A (upd S x .undef) M' := by
+theorem FrB.reset (hF : FrB heap L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n' : Nat} {M' : Mem}
+    (hr : ResetOf M s.b n' M') : FrB heap L m₀ A (upd S x .undef) M' := by
   have h := hF.base.reset hl hr
   rw [← flat_upd, ← bounds_upd S x .undef] at h
   exact ⟨h, hF.within_upd _ _⟩
@@ -763,10 +778,10 @@ theorem Fr.reset (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x =
 /-- **Entering a block**, its objects of layouts `ds` (`DeclsOK`), of
 names not among the slots': the block's allocation (the premise of
 `exec_block`) and the frame with a scope opened, a slot per object. -/
-theorem Fr.alloc (hF : Fr L m₀ A S M) {xs : List String} {ds : List Lay} (hd : DeclsOK L A xs ds)
+theorem FrB.alloc (hF : FrB heap L m₀ A S M) {xs : List String} {ds : List Lay} (hd : DeclsOK L A xs ds)
     (hnd : xs.Nodup) (hnew : ∀ s ∈ flat S, s.x ∉ xs) :
     ∃ M', AllocLocals L A M xs (bindFrom A xs M.next) M' (List.range' M.next xs.length) ∧
-      Fr L m₀ (bindFrom A xs M.next) (⟨M.next, xs.length, newSlots xs ds M.next⟩ :: S) M' := by
+      FrB heap L m₀ (bindFrom A xs M.next) (⟨M.next, xs.length, newSlots xs ds M.next⟩ :: S) M' := by
   obtain ⟨M', hal, h⟩ := hF.base.alloc hd hnd hnew
   refine ⟨M', hal, ⟨?_, ?_⟩⟩
   · rw [bounds_cons, flat_cons]; exact h.perm List.perm_append_comm
@@ -777,9 +792,9 @@ theorem Fr.alloc (hF : Fr L m₀ A S M) {xs : List String} {ds : List Lay} (hd :
 
 /-- **The end of a block**: its scope closed, its objects' slots
 dropped. -/
-theorem Fr.pop {c k : Nat} {τ : List Slot} (hF : Fr L m₀ A (⟨c, k, τ⟩ :: S) M) :
-    Fr L m₀ A S (M.freeAll (List.range' c k)) := by
-  have hb : Fr0 L m₀ (bounds S ++ [(c, k)]) A (flat (⟨c, k, τ⟩ :: S)) M := by
+theorem FrB.pop {c k : Nat} {τ : List Slot} (hF : FrB heap L m₀ A (⟨c, k, τ⟩ :: S) M) :
+    FrB heap L m₀ A S (M.freeAll (List.range' c k)) := by
+  have hb : Fr0B heap L m₀ (bounds S ++ [(c, k)]) A (flat (⟨c, k, τ⟩ :: S)) M := by
     have := hF.base; rwa [bounds_cons] at this
   have h := hb.pop
   have hin := hb.chain
@@ -793,7 +808,7 @@ theorem Fr.pop {c k : Nat} {τ : List Slot} (hF : Fr L m₀ A (⟨c, k, τ⟩ ::
       intro y hy
       obtain ⟨s, hs, hy⟩ : ∃ s ∈ S, y ∈ s.σ := by simpa [flat] using hy
       have h1 := (hF.within s (List.mem_cons_of_mem _ hs) y hy).2
-      have h2 := Chain.ordered hin s.c s.k (by simp [bounds]; exact ⟨s, hs, rfl, rfl⟩)
+      have h2 := ChainB.ordered hin s.c s.k (by simp [bounds]; exact ⟨s, hs, rfl, rfl⟩)
       simp; bomega
     rw [e1, e2, List.nil_append]
   rw [e] at h
@@ -801,18 +816,18 @@ theorem Fr.pop {c k : Nat} {τ : List Slot} (hF : Fr L m₀ A (⟨c, k, τ⟩ ::
 
 /-- **A `return`**: when the continuation's scopes are the frame's, the
 memory with them freed keeps the caller's and is sound. -/
-theorem Fr.ret (hF : Fr L m₀ A S M) {k : Cont} (hk : k.scopes = scopes S) :
-    Keeps m₀ (M.freeAll k.scopes) ∧ MemOK (M.freeAll k.scopes) :=
+theorem FrB.ret (hF : FrB heap L m₀ A S M) {k : Cont} (hk : k.scopes = scopes S) :
+    KeepsB heap m₀ (M.freeAll k.scopes) ∧ MemOK (M.freeAll k.scopes) :=
   hF.base.ret (by rw [hk, scopes_bounds])
 
 /-- **A function's entry** (`Fr0.entry`): the frame is one scope, the
 parameters'. -/
-theorem Fr.entry {u : Nat} {A₀ : Act} {m : Mem} {ps : List Param} {vs : List Val} {ls : List Lay} (hok : MemOK m)
+theorem FrB.entry {u : Nat} {A₀ : Act} {m : Mem} {ps : List Param} {vs : List Val} {ls : List Lay} (hok : MemOK m)
     (hp : ParamsOK L (bindFrom A₀ (ps.map (·.var.name)) m.next) ps vs ls) (hnd : (ps.map (·.var.name)).Nodup) :
-    Fr L m (bindFrom A₀ (ps.map (·.var.name)) m.next) [⟨m.next, vs.length, entrySlots ps vs ls m.next⟩]
+    FrB heap L m (bindFrom A₀ (ps.map (·.var.name)) m.next) [⟨m.next, vs.length, entrySlots ps vs ls m.next⟩]
       (pushArgs (L.declTy u) m ps vs) := by
   refine ⟨?_, ?_⟩
-  · have h := Fr0.entry (u := u) hok hp hnd
+  · have h := Fr0B.entry (heap := heap) (u := u) hok hp hnd
     simpa [bounds, flat] using h
   · intro s hs y hy
     simp only [List.mem_singleton] at hs; subst hs

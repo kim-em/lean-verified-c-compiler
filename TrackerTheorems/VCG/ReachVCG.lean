@@ -163,7 +163,22 @@ theorem reach_vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {x
       Reach (openLTS L E) I W Q (.stmt s k A stk M', log)) :
     Reach (openLTS L E) I W Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log) := by
   subst hA hn
-  have hF := Fr.entry (u := u) (A₀ := A₀) hok hp hnd
+  have hF := FrB.entry (heap := false) (u := u) (A₀ := A₀) hok hp hnd
+  rw [entrySlots_named] at hF
+  exact h _ hF hI
+
+/-- **A function's entry into a frame that may call the environment's
+heap** (`reach_vcg_entry` at `FrB true`): for a body that calls `malloc`,
+`free` or the environment's output, whose return gives `KeepsH`. Not a
+`c_stmt` rule: a proof chooses it. -/
+theorem reach_vcg_entryH {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {xs : List String} {A₀ : Act}
+    {s : Stmt} (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
+    {ls : List Lay} (hp : ParamsOK L A ps vs ls) (hI : I (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log))
+    (h : ∀ M', FrB true L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → I (.stmt s k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt s k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log) := by
+  subst hA hn
+  have hF := FrB.entry (heap := true) (u := u) (A₀ := A₀) hok hp hnd
   rw [entrySlots_named] at hF
   exact h _ hF hI
 

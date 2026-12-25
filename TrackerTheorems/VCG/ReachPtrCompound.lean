@@ -432,7 +432,7 @@ theorem reach_vcg_nullForIncPtrCompound (hIK : IKeep I K) (hF : Fr L m₀ A S M)
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   have hok := hF.base.slots s (by simpa [flat] using hs)
   have hva := hok.val; rw [hlay, hv] at hva
-  have hF₁ := hw ▸ hF.store hl hlay (convInt L.target kl r)
+  have hF₁ : Fr _ _ _ _ _ := hw ▸ hF.store hl hlay (convInt L.target kl r)
   have ha := hF₁.pcpd (l := lp) hlp hlayp hvp hlop hvtp (hy _ hF₁) (by rw [storeMem_eq_setMem, addPtr_setMem]; exact hadd)
   exact reach_nullForIncPtrCompound hIK
     ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩ ha hnk
@@ -471,7 +471,7 @@ theorem reach_vcg_asgIntPtr (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String
       (.stmt (.expr (.mk (.comma (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs₁) ty₁ cat₁ loc₁)
         (.mk (.assign (.mk (.var (.local xp)) tp .lvalue lp) rhs₂) ty₂ cat₂ loc₂)) ty cat loc)) k A stk M, log) := by
   have hnk := hF.notK hK hl
-  have hF₁ := hw ▸ hF.store hl hlay v
+  have hF₁ : Fr _ _ _ _ _ := hw ▸ hF.store hl hlay v
   have ha₂ := hF₁.asgLPtr (l := lp) hlp hlayp hlop (hq _ hF₁)
   rw [storeMem_eq_setMem] at ha₂
   exact reach_asgAsgStmt hIK (hF.asgLInt hl hlay hlo hv) ha₂ hnk (hF₁.notK hK hlp) hI
