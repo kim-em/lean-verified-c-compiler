@@ -574,6 +574,89 @@ theorem callMem_reach {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     | placeRefused hcv' _ hcb => exact absurd ⟨_, _, _, hcv', hcb⟩ hNoEnv
     | placeMemRefused hcv' _ hcb => exact absurd ⟨_, _, _, hcv', hcb⟩ hNoEnv
 
+/-- **A step of the target from the match of a call returned in memory
+unfolded** (`MSAt.memExpr` at `MemMRAt.op`, the target's statement no
+stutter): at its lone `callMem`, `callMem_reach`; else a step of the
+operands' code, `memExpr_kidStep`. -/
+theorem memExpr_opStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
+    {E : C.EnvSpec} {log : List C.Event} {i S K a' stk' m' fn args fty gen ty kids c k bs a stk m l t' P}
+    {X : SCtx} {n code n' L B}
+    (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hm : MemMRAt X.E (a'.ctx us) a'.temps m fl (.op (.call fn args fty gen) ty kids) n code n')
+    (hc : (c = .discard ∧ bs = []) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
+    (hk : LowKAt fl X k L B) (hcode : cfg S K = (code ++ .endFull :: L, B)) (hme : MemEq m m') (hi : meas S K ≤ i)
+    (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hinv : InvM fl vo mem ps (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m))
+    (hns : NoStutter S K) (hres : ActRes a'.fn S K)
+    (hNoEnv : ∀ d callee sig sz al vs, S = .callMem d callee sig sz al vs → ¬ LcEnvCallee us a' m' callee)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    ReachAt fl EM ps us E i (.expr (.op (.call fn args fty gen) ty kids) c (k.addBases bs) a stk m, log) l t' := by
+  by_cases hlone : ∃ d f sg sz al vs, code = [.callMem d f sg sz al vs]
+  · obtain ⟨⟨n₂⟩, f, sg, sz, al, vs, rfl⟩ := hlone
+    obtain ⟨rfl, hK₁⟩ := cfg_consD (S := S) (by rw [hcode]; rfl) hns
+    have hK : kflat K = (.endFull :: L, B) := by
+      have h₂ : (kflat K).2 = B := congrArg Prod.snd hcode
+      exact Prod.ext hK₁ h₂
+    have hn₂ : ∀ q, a.resDest = some q → n₂ ≠ resTemp.idx := fun q hq he =>
+      (hres (hA.memBody hq)).2 (by simp [stWrites, he])
+    exact callMem_reach hS hA htm hX hV hm rfl hc hk hK hme hstk hdc hinv hn₂ (hNoEnv _ _ _ _ _ _ rfl) h
+  · have hcm : ∀ d f sg sz al vs, code ≠ [.callMem d f sg sz al vs] := fun d f sg sz al vs he =>
+      hlone ⟨d, f, sg, sz, al, vs, he⟩
+    have hnc : NotCall S := by
+      intro x hx
+      subst hx
+      cases code with
+      | nil => obtain ⟨h₁, -⟩ := cfg_consD (S := .instr x) (by rw [hcode]; rfl) hns; cases h₁
+      | cons s rest =>
+        obtain ⟨rfl, -⟩ := cfg_consD (S := .instr x) (by rw [hcode]; rfl) hns
+        have := hm.callFree.head
+        cases x <;> simp_all [St.callFree, Cfg.isCall]
+    exact memExpr_kidStep hS hA htm hX hV hm hc hk hcode hme hi hstk hdc hinv hnc hns hres hcm h
+
+/-- **A step of the target from the match of a call returned in memory**
+(`MSAt.memExpr`, the target's statement no stutter): before the
+unfolding, C unfolds (`memExpr_unfold`) and then steps as at the unfolded
+node (`memExpr_opStep`); after the call, at `endFull` (`memExpr_end`). -/
+theorem memExpr_step {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
+    {E : C.EnvSpec} {log : List C.Event} {i S K a' stk' m' e c k bs a stk m l t' P}
+    {X : SCtx} {n code n' L B}
+    (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hm : MemMRAt X.E (a'.ctx us) a'.temps m fl e n code n')
+    (hc : (c = .discard ∧ bs = [] ∧ ∀ v fp, e ≠ .val v fp) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
+    (hk : LowKAt fl X k L B) (hcode : cfg S K = (code ++ .endFull :: L, B)) (hme : MemEq m m') (hi : meas S K ≤ i)
+    (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hinv : InvM fl vo mem ps (.expr e c (k.addBases bs) a stk m))
+    (hns : NoStutter S K) (hres : ActRes a'.fn S K)
+    (hNoEnv : ∀ d callee sig sz al vs, S = .callMem d callee sig sz al vs → ¬ LcEnvCallee us a' m' callee)
+    (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    ReachAt fl EM ps us E i (.expr e c (k.addBases bs) a stk m, log) l t' := by
+  have hc' : (c = .discard ∧ bs = []) ∨ (bs ≠ [] ∧ c = .tmps bs .discard) := by
+    rcases hc with ⟨h₁, h₂, -⟩ | h₁
+    · exact .inl ⟨h₁, h₂⟩
+    · exact .inr h₁
+  cases hm with
+  | @src fn args fty gen ty c₀ l₀ _ _ _ _ hlow hcf hrm =>
+    have hAt : AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a := hA.atomR hS.lower
+    rw [← hX] at hAt
+    have hE : X.E.P.enums = (actY P a).P.enums := by rw [hX]; rfl
+    obtain ⟨P', hP', hty⟩ := hinv.memSrc hrm
+    rw [hA.prog] at hP'; cases hP'
+    have hm₀ : MemMRAt X.E (a'.ctx us) a'.temps m fl (.src (.mk (.call fn args fty gen) ty c₀ l₀)) n code n' :=
+      .src hlow hcf hrm
+    have hm' := hm₀.unfold hAt.T hE hty
+    rcases (RStep.red (L := srcL ps) (a := a) (m := m) (C.Red.unfold (n := .call fn args fty gen) (ty := ty)
+        (cat := c₀) (loc := l₀) rfl)).plus (E := E) (c := c) (k := k.addBases bs) (stk := stk) (log := log) with hp | hb
+    · exact ReachAt.pre hp.star (memExpr_opStep hS hA htm hX hV hm' hc' hk hcode hme hi hstk hdc
+        (InvM.star hS.units hS.objs (SettingAt.novol hS) hp.star hinv) hns hres hNoEnv h)
+    · exact .inl hb
+  | op hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf hkne =>
+    exact memExpr_opStep hS hA htm hX hV (.op hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf hkne) hc' hk hcode hme hi
+      hstk hdc hinv hns hres hNoEnv h
+  | done hle =>
+    exact memExpr_end hA htm hX hV hc hk hcode hme hstk hdc hinv hns h
+
 end
 
 end VerifiedCC.Proof.Lower
