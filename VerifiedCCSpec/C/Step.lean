@@ -1658,12 +1658,17 @@ call in whose operations are admissible (`Mem.EnvBadOps` or
 memory before any violation makes it impossible instead, as below. A call in to a
 definition outside the ABI relation's domain (not `DefCovered`) that
 `CallInTarget` accepts has its own event, `callInUncovered`, which is a
-violation unless a read in it disagrees with memory before any
-violation. Its target is judged in the memory after a prefix of the
+violation when the definition is such a target after a prefix of the
 operations the environment may do (`Mem.EnvOps`), where the rest are not
 permitted (`Mem.EnvBadOps`), or after all of them: a read in the response
 may share the callee before a later operation breaks the contract. A
-prefix with no operations judges it in the memory before them. The
+prefix with no operations judges it in the memory before them. When an
+operation that is not permitted comes before the read that makes the
+callee callable, no prefix has the target and this event has no step;
+the machine's call in is then matched by a `callIn` event, whose
+`Mem.EnvBadOps` arm judges the target in the memory before the
+operations. A read that disagrees with memory before any violation makes
+either event impossible. The
 split matters: when the callee first becomes callable through a read in
 the response, only a prefix that includes that read has the target. Under `MInv`, and with no block at the address
 owned by `.envHeap`, a target after one prefix is one after every longer
