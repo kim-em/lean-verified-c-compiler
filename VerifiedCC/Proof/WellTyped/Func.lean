@@ -407,7 +407,8 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   have hS : Setting (Env.ofFunction Target.x86_64_linux p f b) X :=
     ⟨rfl, rfl, rfl, fun_symbols_nodup hw, fun d hd hu => Lower.SliceRefs.used_decl_checked (fl := true) hs hd hu,
       fun g hg hu => (global_checked hs hg (Bool.or_eq_true_iff.2 (.inr (List.contains_iff_mem.2 hu)))).1,
-      Slice.InSlice.strings hs, noLinked_of (Lower.SliceCheck.check_linkedForwardAt hs)⟩
+      Slice.InSlice.strings hs, noLinked_of (Lower.SliceCheck.check_linkedForwardAt hs)
+        (Lower.SliceCheck.check_linkedCompatibleAt hs)⟩
   have hO : Objs X f.type.ret mr :=
     { target := rfl
       nodup := hFW.namesUnique
