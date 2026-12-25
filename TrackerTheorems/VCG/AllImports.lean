@@ -14,6 +14,7 @@ import TrackerTheorems.VCG.CallStmt
 import TrackerTheorems.VCG.Chain
 import TrackerTheorems.VCG.Changes
 import TrackerTheorems.VCG.CompoundLt
+import TrackerTheorems.VCG.AssignChainLt
 import TrackerTheorems.VCG.CondEval
 import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
