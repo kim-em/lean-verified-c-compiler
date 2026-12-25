@@ -418,6 +418,37 @@ expect_listing_refused "fetch.sh refuses a manifest whose record list's deduplic
   awk '!seen[$0]++' 1 "$t/MANIFEST: cannot list its records (the listing exited with status 3)" "$t/cache" bench/fetch.sh --verify-only demo
 expect_listing_refused "fetch.sh refuses a manifest whose bench-record list's producer fails (no record named)" \
   awk '-F\t $2 == "kind" && $3 == "bench" { print $1 }' 1 "$t/MANIFEST: cannot list its bench records (the listing exited with status 3)" "$t/cache" bench/fetch.sh --verify-only
+# A record's field listing that fails, after writing all of the record's
+# fields, is a refusal before the record's ok line (#1610), in both modes.
+expect_listing_refused "fetch.sh --verify-only refuses a record whose field listing fails" \
+  awk '-F\t -v r=demo $1 == r { print $2 "\t" $3 }' 1 "demo: cannot list its fields (the listing exited with status 3)" "$t/cache" bench/fetch.sh --verify-only demo
+expect_listing_refused "fetch.sh (fetch) refuses a record whose field listing fails" \
+  awk '-F\t -v r=demo $1 == r { print $2 "\t" $3 }' 1 "demo: cannot list its fields (the listing exited with status 3)" "$t/cache" bench/fetch.sh demo
+# Two fetch lines naming one file, or one inside another's file, are
+# refused before anything is fetched, in both modes (#1610): with two
+# checksums for one dest, each was verified in turn, the second file
+# replacing the first, and the fetch printed success for a cache that
+# --verify-only then refused. Offline, in a cache of its own.
+dd_="$t/dupcache"
+dd_sha1=$(printf 'one\n' | sha256sum | cut -c1-64); dd_sha2=$(printf 'two\n' | sha256sum | cut -c1-64)
+for ddc in "f.txt f.txt two fetch lines name f.txt" \
+           "a a/b fetch line a/b is inside a, another's file" \
+           "a/b a fetch line a is a directory of another's path"; do
+  read -r dd_a dd_b dd_m <<< "$ddc"
+  printf '[dupdemo]\nkind: bench\nfetch: %s %s https://example.invalid/one\nfetch: %s %s https://example.invalid/two\n' \
+    "$dd_sha1" "$dd_a" "$dd_sha2" "$dd_b" > "$t/DUPMANIFEST"
+  for vo in --verify-only ""; do
+    rm -rf -- "$dd_"; mkdir -p -- "$dd_/dupdemo"; rm -f -- "$t/dupnonet.log"
+    if PATH="$t/nonet:$PATH" NONET_LOG="$t/dupnonet.log" BENCH_CACHE="$dd_" BENCH_MANIFEST="$t/DUPMANIFEST" \
+         bench/fetch.sh $vo dupdemo > "$t/v.log" 2>&1; then
+      fail "fetch.sh ${vo:-(fetch)} accepts fetch lines $dd_a and $dd_b"
+    elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: dupdemo: $dd_m (refusing)" ] && ! grep -q "^  ok: \|^  fetch " "$t/v.log" \
+         && [ ! -e "$t/dupnonet.log" ] && [ -z "$(ls -A -- "$dd_/dupdemo")" ]; then
+      pass "fetch.sh ${vo:-(fetch)} refuses fetch lines $dd_a and $dd_b before fetching either"
+    else fail "fetch.sh ${vo:-(fetch)}, fetch lines $dd_a and $dd_b: $(tail -1 "$t/v.log"), cache: $(ls -A -- "$dd_/dupdemo" | tr '\n' ' ')"; fi
+  done
+done
+rm -rf -- "$dd_" "$t/DUPMANIFEST" "$t/dupnonet.log"
 # A zip record, in a cache of its own: its listings, and a good one passes
 # (so unzip's listings exit 0 on a sound archive).
 zc="$t/zcache"; mkdir -p "$zc/zdemo"
