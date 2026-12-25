@@ -675,16 +675,20 @@ theorem intAtomicCplx_none {L : Linked} (hP : ParamsNotAtomicCplx L) {m : Mem} {
     ¬ IntAtomicCplx L m kids :=
   fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, hd, q, hq, fk, sz, al, he⟩ => hP u sym d body hd q hq fk sz al he
 
-/-- No definition of the units has a parameter of enumerated type, or
-of an atomic one. -/
+/-- No definition of the units has a parameter of enumerated type (or
+of an atomic one) that no rule binds (`C.EnumParams`: one with no
+chunk, an atomic, one-byte, bit-precise or incomplete one). Since
+docs/design/ENUMS.md E3-ii a parameter of a multi-byte enumerated type
+of the slice is bound at its compatible integer type's chunk. -/
 def ParamsNotEnum (L : Linked) : Prop :=
   ∀ u sym d body, L.funDefIn u sym = some (d, body) → ∀ q ∈ body.params.toList, ∀ e,
-    q.var.type.ty.nonAtomic ≠ .enum e
+    q.var.type.ty.nonAtomic = .enum e → chunkOf L.target (L.enums u) q.var.type.ty ≠ none
 
-/-- Nor a call into a function with an enumerated parameter (`IntEnumCall`). -/
+/-- Nor a call into a function with an enumerated parameter no rule
+binds (`IntEnumCall`). -/
 theorem intEnumCall_none {L : Linked} (hP : ParamsNotEnum L) {u₀ : Nat} {m : Mem} {args : Array Expr}
     {fty : FunType} {kids : List RExpr} : ¬ IntEnumCall L u₀ m args fty kids :=
-  fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he, _⟩, _⟩ => hP u sym d body hd q hq e he
+  fun ⟨_, _, _, _, _, _, u, sym, d, body, _, _, _, _, _, _, _, hd, ⟨q, hq, e, he, hc⟩, _⟩ => hP u sym d body hd q hq e he hc
 
 /-- A call with no argument or result of a type without an ABI value
 (`noAbiTy`) is not outside the domain. -/
@@ -696,24 +700,59 @@ theorem not_fltCallOut {L : Linked} {E : EnvSpec} {log : List Event} {u₀ : Nat
   · rw [hr] at h; cases h
 
 -- Varargs.
+theorem paramsCompatIn_length {R : Nat → Nat → Bool} {E : C.EnumCmp} :
+    ∀ {ps ps' : List QualType}, C.paramsCompatIn R E ps ps' = true → ps.length = ps'.length
+  | [], [], _ => rfl
+  | .mk _ _ _ :: _, .mk _ _ _ :: _, h => by
+    simp only [C.paramsCompatIn, Bool.and_eq_true] at h
+    simp [paramsCompatIn_length h.2]
+  | [], _ :: _, h => by simp [C.paramsCompatIn] at h
+  | _ :: _, [], h => by simp [C.paramsCompatIn] at h
+
+/-- **A function type compatible with a prototyped variadic one** is
+prototyped and variadic, with as many parameters (`C.funCompatIn`; C17
+6.7.6.3p15 for a declarator that is not a definition). -/
+theorem compatTy_fun_variadic {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
+    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.variadic = true) (hp : f.prototyped = true) :
+    g.prototyped = true ∧ g.variadic = true ∧ g.params.length = f.params.length := by
+  obtain ⟨R, -, -, h⟩ := h
+  simp only [C.tyCompatIn] at h
+  obtain ⟨r, ps, v, p⟩ := f
+  obtain ⟨r', ps', v', p'⟩ := g
+  simp only [FunType.prototyped, FunType.variadic, FunType.params] at hf hp ⊢
+  subst hf hp
+  cases p' <;> simp only [C.funCompatIn, Bool.and_eq_true, Bool.true_and, Bool.and_true, ite_true,
+    Bool.false_eq_true, ite_false, Bool.not_true, beq_iff_eq] at h
+  · exact absurd h.2 (by simp)
+  · exact ⟨rfl, h.2.1.symm, (paramsCompatIn_length h.2.2).symm⟩
+
 /-- Nor a call to a variadic definition (`VaCallOut`) whose result is
 no structure or union, whose named parameters have a layout (`vaFixed`),
-and whose arguments have classes and chunks, on System V's `va_list`:
-the clause names types only. -/
+and whose arguments past the call type's parameters have classes and
+chunks, on System V's `va_list`: the clause names types only. A
+variadic definition has a prototype listing its parameters (`hN`), so a
+type compatible with it lists as many (`compatTy_fun_variadic`): the
+arguments past them are the trailing ones. -/
 theorem not_vaCallOut {L : Linked}
     (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
-    (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) →
+    (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
+    (hN : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
+      d.type.prototyped = true ∧ body.params.size = d.type.params.length)
     (hT : L.target.vaList = .sysvX86_64) {u₀ : Nat} {m : Mem}
     {args : Array Ast.Expr} {fty : FunType} {kids : List RExpr}
-    (hA : ∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome = true ∧ (chunkOf L.target #[] x.ty.ty).isSome = true) :
+    (hA : ∀ x ∈ args.toList.drop fty.params.length,
+      (vaClass L.target x.ty.ty).isSome = true ∧ (chunkOf L.target #[] x.ty.ty).isSome = true) :
     ¬ VaCallOut L u₀ m args fty kids := by
-  rintro ⟨-, -, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, hvar, -, -, -, hor⟩
+  rintro ⟨-, -, -, -, -, -, u, sym, d, body, -, -, -, -, -, -, -, hd, hvar, hc, -, -, hor⟩
   rcases hor with ⟨c, hc⟩ | hf | ⟨t, ht, hn⟩ | hv
   · exact hR hd hvar c hc
-  · have := hF hd; rw [hf] at this; cases this
-  · obtain ⟨x, hx, rfl⟩ := List.mem_map.1 (List.mem_of_mem_drop ht)
+  · have := hF hd hvar; rw [hf] at this; cases this
+  · obtain ⟨hp, hl⟩ := hN hd hvar
+    obtain ⟨-, -, hfl⟩ := compatTy_fun_variadic hc hvar hp
+    rw [← List.map_drop, hl, ← hfl] at ht
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.1 ht
     obtain ⟨h₁, h₂⟩ := hA x hx
     rcases hn with hn | hn
     · rw [hn] at h₁; cases h₁
@@ -805,7 +844,8 @@ def Next (L : Linked) (a : Act) (m : Mem) (r : RExpr) : Prop :=
   (∃ r'' m', Red ⟨L, a⟩ r m r'' m') ∨ RedInSlice L.target (L.enums a.unit) r ∨
     (∃ fn args fty gen ty kids, r = .op (.call fn args fty gen) ty kids ∧ (∀ x ∈ args.toList, noAbiTy L.target x.ty.ty = false) ∧
       (∀ x ∈ args.toList, ∀ c, x.ty.ty ≠ .composite c) ∧ noAbiTy L.target fty.ret.ty = false ∧
-      (∀ x ∈ args.toList, (vaClass L.target x.ty.ty).isSome ∧ (chunkOf L.target #[] x.ty.ty).isSome) ∧ ∀ k ∈ kids, k.done.isSome) ∨
+      (∀ x ∈ args.toList.drop fty.params.length, (vaClass L.target x.ty.ty).isSome ∧ (chunkOf L.target #[] x.ty.ty).isSome) ∧
+      ∀ k ∈ kids, k.done.isSome) ∨
     (∃ ty nm fe, r = .op (.builtin .trap ⟨[]⟩ nm fe) ty []) ∨
     (∃ n ty kids, r = .op n ty kids ∧ (∀ k ∈ kids, k.done.isSome) ∧ AggNodeIn L.target (L.comps a.unit) (L.enums a.unit) n ty kids) ∨
     VolRedex L.target (L.enums a.unit) r
@@ -983,8 +1023,10 @@ theorem vol_step {E : EnvSpec} {log : List Event} {e r : RExpr} {c : ExprCont} {
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
     {m : Mem} (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
-    (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) →
+    (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
+    (hN : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
+      d.type.prototyped = true ∧ body.params.size = d.type.params.length)
     (hT : L.target.vaList = .sysvX86_64)
     (hP : ParamsNotComp L) (hPE : ParamsNotEnum L) (hPA : ParamsNotAtomicCplx L) (he : GR L a e) (hh : e.holes = 0) (hd : e.done = none) :
     ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
@@ -1025,7 +1067,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     · obtain ⟨l, s, hc⟩ := hc
       exact ⟨_, _, .call hx hc (by simpa using hrmw)⟩
     · obtain ⟨e', hp⟩ := hr (.hole [])
-      exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hR hF hT hva)
+      exact ⟨_, _, .callUB hp (not_fltCallOut ha hty) (not_vaCallOut hR hF hN hT hva)
         ⟨Or.inl ⟨aggsLaidOut_args hac, extVarAggs_args hac, intVolAgg_none hP, intAtomicCplx_none hPA⟩, intEnumCall_none hPE⟩ hall hc (by simpa using hrmw)⟩
   · obtain ⟨e', hp⟩ := hr (.hole [])
     exact ⟨_, _, .trap hx hp⟩

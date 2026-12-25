@@ -219,6 +219,7 @@ theorem bindParams_map (k : (t : Sty) → Expr t → Expr t) {f : Func} {u σ m 
 @[simp] theorem mapFunc_params (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).params = f.params := rfl
 @[simp] theorem mapFunc_va (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).va = f.va := rfl
 @[simp] theorem mapFunc_resParam (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).resParam = f.resParam := rfl
+@[simp] theorem mapFunc_resBytes (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).resBytes = f.resBytes := rfl
 @[simp] theorem mapFunc_sig (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).sig = f.sig := rfl
 @[simp] theorem mapFunc_slots (k : (t : Sty) → Expr t → Expr t) (f : Func) : (mapFunc k f).slots = f.slots := rfl
 

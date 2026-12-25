@@ -157,7 +157,7 @@ theorem callTarget (hl : LowersAt fl vo (Profiles.retained ps) ps us) {a : C.Act
     {b : Nat} (hr : (srcL ps).resolve a.unit g = some b) {m : C.Mem} (hfb : FunBlocks (srcL ps) m) {blk : C.Block}
     (hb : m.blocks b = some blk) :
     (∀ u sym d body, blk.kind = .function (some u) sym → (srcL ps).funDefIn u sym = some (d, body) →
-      ∀ b₀, d₀.body = some b₀ → d = d₀ ∧ body = b₀) ∧
+      ∀ b₀, d₀.body = some b₀ → u = a.unit ∧ d = d₀ ∧ body = b₀) ∧
     (∀ sym, blk.kind = .function none sym → d₀.body = none) := by
   have hnd := units_nodup hl hP
   have hdm := List.mem_of_find?_eq_some hd₀
@@ -216,7 +216,7 @@ theorem callTarget (hl : LowersAt fl vo (Profiles.retained ps) ps us) {a : C.Act
     simp only [Prod.mk.injEq] at hm
     obtain ⟨rfl, rfl, rfl⟩ := hm
     rw [hbQ] at hfb'; cases hfb'
-    exact ⟨rfl, rfl⟩
+    exact ⟨rfl, rfl, rfl⟩
   · obtain ⟨s, hs, rfl, hfo⟩ := hfb b blk hb _ _ hk
     rw [hsyms] at hs; cases hs
     rcases hfo with ⟨u', f', body', -, hu⟩ | ⟨hfd, -⟩

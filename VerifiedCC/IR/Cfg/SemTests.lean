@@ -271,7 +271,7 @@ theorem retOut_local_exposed (E : EnvSpec) :
       subst hb'; rfl
     · simp [act, Mem.freeAll, Mem.free, Mem.update, exposedObj, mem1, Mem.alloc, Mem.empty, h] at hb'
   refine ⟨_, .retOut (by intro _ _ _ _ _ h; cases h) rfl
-    (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb))))
+    (.plain <| .val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb))))
     (.done fun b blk hr _ => ?_)
     (.done fun _ ⟨_, b, blk', _, _, ⟨hb', ha, _⟩, _⟩ => by simp [hdead b blk' hb'] at ha)
     fun _ b blk' _ ⟨hb', ha, _⟩ => by simp [hdead b blk' hb'] at ha⟩
@@ -1175,7 +1175,8 @@ theorem ret_first_failures (E : EnvSpec) (m : Mem) :
       Step R [] E [] (.run [] (.ret (some ⟨_, .temp x0⟩) [3]) aD2 [.internal none [] (.ret none) caller] m) none .wrong ∧
       Step R [] E [] (.run [] (.ret (some ⟨_, .temp x0⟩) [3]) aD2 [] m) none .wrong :=
   ⟨.retUB rfl, .retIndetUB rfl (by simp [Val.Indet, aD2, act, Temps.init]),
-    .retOutUB (fun _ _ _ _ _ h => by cases h) rfl fun ⟨_, _, _, h⟩ => by
+    .retOutUB (fun _ _ _ _ _ h => by cases h) rfl fun ⟨_, _, _, _, he, h⟩ => by
+      cases he
       change ToAbiRet _ _ .undef _ _ at h
       cases h with | val h => cases h⟩
 
@@ -1254,7 +1255,7 @@ theorem retOut_first_dynamic (E : EnvSpec) :
       (m3Out.blocks 1).bind (·.died) = some 3 ∧ (m3Out.blocks 2).bind (·.died) = some 4 := by
   have hb : memOut.blocks 1 = some blkV := rfl
   refine ⟨.retOut (v := .ptr (.blk 1 0 .whole)) (m₁ := memOut.update 1 { blkV with exposed := true }) (fun _ _ _ _ _ h => by cases h)
-    rfl (.val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb)))) (.done fun b blk hr hb' => ?_)
+    rfl (.plain <| .val (.ptr ⟨_, hb, rfl⟩ (.blk hb (by decide) (.mk (.known hb rfl rfl) hb)))) (.done fun b blk hr hb' => ?_)
     (.done fun _ ⟨_, b, blk, _, _, ⟨hb', ha, _⟩, hc⟩ => ?_) ?_,
     ?_, ?_, ?_, by decide, by decide⟩
   · obtain ⟨⟨blk', hb'', ha⟩, -⟩ := hr
@@ -1302,7 +1303,7 @@ theorem retOut_reveal_dynamic (E : EnvSpec) :
           (.ret none) caller] m₃.recordRet) ∧
       (m₃.blocks 0).map (fun b => (b.addr, b.exposed, b.alive)) = some (some 16, true, false) := by
   refine ⟨_, .retOut (v := .ptr (.blk 0 0 .whole)) (fun _ _ _ _ _ h => by cases h) rfl
-    (.val (.ptr ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.fresh rfl rfl rfl
+    (.plain <| .val (.ptr ⟨_, rfl, rfl⟩ (.blk rfl (by decide) (.mk (.fresh rfl rfl rfl
       ⟨by decide, by decide, by simp [C.vlaBytes, Mem.addrBound],
         fun b' _ _ hne hb _ _ => by simp [mU, allocDyn, Mem.alloc, Mem.update, Mem.empty, hne] at hb,
         ⟨_, Mem.placement_of_bounded (allocDyn_consistent 4 _ (by decide)) mU_bounded, rfl⟩⟩) rfl))))
@@ -1882,7 +1883,7 @@ theorem callback_steps :
       (memL_closed [] (by simp)) (.done memL_resolved)),
     .callIn (u := 0) (fn := kFn) (m₁ := memL.pushView) (m₂ := memL.pushView) (vs := []) (σ := fun _ => none) (bs := []) (by trivial)
       ⟨2, _, "k", rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ .nil .nil .nil rfl (not_meets_empty _),
-    .retOut (m₃ := memL.pushView) (m₄ := memL.pushView) (fun _ _ _ _ _ h => by cases h) rfl .void (memL_closed_pushView [.void] (by simp [Mem.ValReach])) (by exact .done memL_resolved)
+    .retOut (m₃ := memL.pushView) (m₄ := memL.pushView) (fun _ _ _ _ _ h => by cases h) rfl (.plain .void) (memL_closed_pushView [.void] (by simp [Mem.ValReach])) (by exact .done memL_resolved)
       (by exact memL_snap),
     .extRet .nil .void ?_, .free, .jump (blk := loopBlk) ⟨rfl, [], rfl, rfl, rfl⟩,
     .dynAlloc (sz := 4) (d := { id := 3 }) rfl rfl rfl rfl

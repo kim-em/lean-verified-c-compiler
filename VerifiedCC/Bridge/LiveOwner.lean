@@ -290,6 +290,16 @@ theorem toAbiRet {m : Mem} {t : Option Sty} {v : Val} {m' : Mem} {x : Option Abi
   | missing => exact refl _
   | missingFlt => exact refl _
 
+/-- The preparation of a return to the environment (`RetPrep`: the
+exposure of a result returned in memory, then the conversion). -/
+theorem retPrep {rb : Option Nat} {m : Mem} {t : Option Sty} {v : Val} {m' : Mem} {x : Option AbiVal}
+    (h : RetPrep rb t m v m' x) : OwnK m m' := by
+  obtain ⟨m₀, he, ht⟩ := h
+  refine (?_ : OwnK m m₀).trans (toAbiRet ht)
+  cases he with
+  | expose _ _ _ _ _ hf => exact ofGrow (exposeFrags_grow hf)
+  | _ => exact refl _
+
 theorem ofAbi {m : Mem} {t : AbiTy} {a : AbiVal} {m' : Mem} {v : Val} (h : OfAbi m t a m' v) : OwnK m m' := by
   cases h with
   | int => exact refl _
@@ -478,7 +488,7 @@ theorem lo_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs : S
     exact List.mem_append_right _ hx
   | retIndetUB => exact good_nil _
   | retOut _ _ hta hec hrs =>
-    refine Good.sub ?_ (h.mono (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans
+    refine Good.sub ?_ (h.mono (((OwnK.retPrep hta).trans (OwnK.freeAll _ _)).trans
       ((OwnK.ofGrow ((exposeClosure_grow hec).trans (revealShared_grow hrs))).trans (OwnK.ofGrow (Grow.recordRet _)))))
     intro x hx
     simp only [liveOf, stkLive_recordEv] at hx

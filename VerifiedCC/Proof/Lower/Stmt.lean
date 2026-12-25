@@ -886,16 +886,16 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         Succ.pure ⟨fun d _ => ?_, ?_, ?_, ?_, ?_, ?_⟩
       · simp only [lvalue, lvalueNode, hsl]; exact Succ.pure rfl
       · simp only [Lc.Stmt.check, Bool.and_eq_true, hst.check, hsr]
-        exact ⟨trivial, rfl, rfl, rfl⟩
-      · show s.binders ++ ([] ++ ([] ++ [])) = _
+        exact ⟨trivial, rfl, rfl⟩
+      · show s.binders ++ ([] ++ []) = _
         rw [hst.2.1]; simp [Typed.blockVars]
-      · show s.labels ++ ([] ++ ([] ++ [])) = _
+      · show s.labels ++ ([] ++ []) = _
         rw [jumpFree_labels hst.2.2.1]; rfl
-      · show GotoOkL X.lab _ (gotoTargets s ++ ([] ++ ([] ++ [])))
+      · show GotoOkL X.lab _ (gotoTargets s ++ ([] ++ []))
         rw [gotoTargets_jf hst.2.2.1]; exact GotoOkL.nil
-      · show caseRangesLc s ++ ([] ++ ([] ++ [])) = _
+      · show caseRangesLc s ++ ([] ++ []) = _
         rw [jumpFree_caseRanges hst.2.2.1]; rfl
-      · show (s.isStatic && (true && (true && true))) = true
+      · show (s.isStatic && (true && true)) = true
         rw [hst.2.2.2]; rfl
     -- The value has the lowered result type: of a slice type, or, with the
     -- flag, of a floating type.

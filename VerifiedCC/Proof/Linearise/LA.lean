@@ -266,6 +266,14 @@ theorem toAbiRet {m : Mem} {t : Option Sty} {v : Val} {m' : Mem} {x : Option Abi
   | missing => exact refl _
   | missingFlt => exact refl _
 
+theorem retPrep {rb : Option Nat} {m : Mem} {t : Option Sty} {v : Val} {m' : Mem} {x : Option AbiVal}
+    (h : RetPrep rb t m v m' x) : KeepA m m' := by
+  obtain ⟨m₀, he, ht⟩ := h
+  refine (?_ : KeepA m m₀).trans (toAbiRet ht)
+  cases he with
+  | expose _ _ _ _ _ hf => exact ofGrow (exposeFrags_grow hf)
+  | _ => exact refl _
+
 theorem ofAbi {m : Mem} {t : AbiTy} {a : AbiVal} {m' : Mem} {v : Val} (h : OfAbi m t a m' v) : KeepA m m' := by
   cases h with
   | int => exact refl _
@@ -512,7 +520,7 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
   | retIndetUB => exact hnil
   | @retOut r first a stk m v m₁ x m₃ m₄ sn _ _ hta hec hrs _ =>
     simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢
-    have h₀ := LA.mono h (KeepA.toAbiRet hta)
+    have h₀ := LA.mono h (KeepA.retPrep hta)
     have h₁ := LA.free h₀ (L' := stkLive stk) (List.sublist_append_right _ _)
       fun b hb hb' => liveOf_disj h₀.1 b hb (retFrees_sub a first b hb')
     exact LA.mono h₁ ((KeepA.ofGrow (exposeClosure_grow hec)).trans

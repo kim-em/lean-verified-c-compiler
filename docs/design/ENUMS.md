@@ -396,9 +396,30 @@ These pin both checks after the lowering has erased the distinction.
   kind (a multi-byte, not bit-precise, not 128-bit, not GNU-wide
   enumeration). So, since E3-i, such an enum is in the slice where its
   compatible type is as an object: scalars, arrays of fixed length,
-  pointees and members (`memberEnumOk`). Parameters, results and calls
-  holding one stay out until E3-ii, at any depth of a signature
-  (`CType.enumHeld`: `enumSigReject`, `sigPart?`, `Typed.sigTyOk`).
+  pointees and members (`memberEnumOk`). Since E3-ii also parameters,
+  results and calls holding one, at any depth of a signature (`sigPart?`,
+  `Typed.sigTyOk`), with the calls' compatibility checked at the unit's
+  own enumerated types (`Typed.calleeCompat`: `C.funCompatIn` with
+  `C.EnumCmp.within`, an enumerated type compatible with its integer
+  type, C17 6.7.2.2p4). What stays refused until E5: an enumerated value
+  passed as a trailing argument of a variadic call or as an argument of a
+  call without a prototype (`CType.enumVal`: `enumVaReject`,
+  `Typed.callArity`; the frontend promotes such arguments, so only a
+  constructed tree reaches the refusal), a named parameter of enumerated
+  type of a variadic definition (`checkFunction`, `Typed.func`), the
+  implicit conversion between pointers compatible only through an
+  enumerated type (`enumPtrCompat`) and enumerated types in members'
+  function types (`memberEnumOk`). Since E3-ii's third review round, until the
+  environment's definition has type tables of its own (C-SEMANTICS,
+  the home of an external definition), there are two more refusals:
+  every site whose type holds a function type naming an enumerated type,
+  except a direct call's callee (`checkEnumFnSites`), and, at the link,
+  a used declaration holding an enumerated type (or, in a unit with
+  one, declared at block scope) of a function no unit of the link
+  defines (`CLinkCheck.enumOutOK`;
+  tests/link-units/enum-return.c). Another translation unit's `packed`
+  or forward-declared enumerated type may be compatible with types no
+  unit's tables relate. Calls between the link's own units stay in.
   Not yet, in E3:
   - arrays of enums initialised by a wide string (`enum E a[] = U"ab";`
     for an `E` compatible with `char32_t`, allowed by 6.7.9p15):
@@ -597,9 +618,10 @@ session through the coordinator.
 ## 9. Tracker effect
 
 - The `enums-abi` row today has 9 programs and 1356 refusals
-  (`slice.type`, `slice.conv`). `lights` is its only-blocker demo. E3-i
+  (`slice.type`, `slice.conv`). `lights` was its only-blocker demo. E3-i
   lifts the scalar refusals, E3-ii the parameter and result ones;
-  `lights` should compile after whichever its refusals need.
+  `lights` compiles since E3-ii, and `levels` (a named enumerated
+  parameter of a variadic definition, refused until E5) is the demo now.
 - Quake's enum refusals (about 1600, plus most of about 4200 member
   messages, from ledger 188) are mostly members (`qboolean` in
   `trace_t` and others). So most of Quake's lift is E3-i (ruling 7). Quake also

@@ -24,8 +24,8 @@ and, each at the flag `fl` of the lowering (`MSAt`, `RetsOKAt fl`,
   `.void` (`MSAt.ret`'s condition; in supported typed source, a fall
   through the closing `}`; `retMissing_progress`), and at the last window
   of the return of a result in memory (`RetWin.ret`,
-  `retMemRet_progress`); at the two earlier windows `Lc`'s statement
-  steps (`lc_stmt_step`);
+  `retMemRet_progress`); at the earlier window (`RetWin.copied`) `Lc`'s
+  statement steps (`lc_stmt_step`);
 * the environment, with a call pending, computes silently (or breaks
   the call's contract); with an internal caller on top it may always
   terminate the process (`exit`, no operations).
@@ -169,6 +169,14 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
   · obtain ⟨hne, hna, hto, hcl⟩ := hbad
     exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retOutShareUB hne hd hna hto hcl, by simp⟩, .inl trivial⟩
   refine .inr ?_
+  -- The result is not returned in memory, so `Lc` prepares the return by
+  -- its value's conversion alone (`Cfg.retPrep_none`).
+  have hrb : a'.fn.resBytes = none := by
+    cases hms with
+    | retMem hp => simp [hd] at hp
+    | ret hA => exact hA.resBytes_none hd
+  have eqP : ∀ M w m₁ r, Cfg.RetPrep a'.fn.resBytes a'.fn.sig.ret M w m₁ r ↔ Cfg.ToAbiRet M a'.fn.sig.ret w m₁ r := by
+    intro M w m₁ r; rw [hrb, Cfg.retPrep_none]
   have htm : a'.tmps = [] := by
     cases hms with
     | ret hA => exact hA.tmps
@@ -184,12 +192,12 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
   · by_cases hx : ∃ m₁ r m₃ m₄ sn, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
         (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄ ∧ m₄.SnapOK sn
     · obtain ⟨m₁, r, m₃, m₄, sn, h₁, h₂, h₃, h₄⟩ := hx
-      exact .inr ⟨_, _, .retOut_nil htm hn h₁ h₂ h₃ h₄⟩
+      exact .inr ⟨_, _, .retOut_nil htm hn ((eqP ..).2 h₁) h₂ h₃ h₄⟩
     by_cases hrf : (∃ f m₁ r m₃, Cfg.ToAbiRet (m'.withAddrs f) a'.fn.sig.ret v m₁ r ∧
         (m₁.freeAll K.scopes).ExposeClosure [v] m₃) ∧ ¬ ∃ m₁ r m₃ m₄, Cfg.ToAbiRet m' a'.fn.sig.ret v m₁ r ∧
         (m₁.freeAll K.scopes).ExposeClosure [v] m₃ ∧ m₃.RevealShared m₄
     · obtain ⟨⟨f, m₁, r, m₃, h₁, h₂⟩, h₃⟩ := hrf
-      exact .inr ⟨_, _, .retOutRefused_nil htm hn h₁ h₂ h₃⟩
+      exact .inr ⟨_, _, .retOutRefused_nil htm hn ((eqP ..).2 h₁) h₂ (by simpa only [eqP] using h₃)⟩
     · refine .inl ⟨id, id, id, id, id, fun l s' hst => ?_⟩
       cases hms with
       | retMem _ _ _ _ _ _ _ _ hw => cases hw
@@ -213,7 +221,7 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
         obtain ⟨hs', -⟩ := hst
         dsimp only at hs'
         cases hs' with
-        | retInternal | retInternalMem | retInternalMemMissing | retInternalMemRefused | retInternalMemShareUB =>
+        | retInternal | retInternalMem | retInternalMemMissing =>
           exact hsk.notInternal hn _ _ _ _ _ rfl
         | retIndetUB => exact hsk.notInternal hn _ _ _ _ _ rfl
         | retOut _ _ h₁ h₂ h₃ h₄ =>
@@ -235,7 +243,7 @@ theorem ret_progress (hR : RetsOKAt fl ps) {i v k a stk m K a' stk' m'}
           obtain ⟨f, m₁, r, h⟩ := hr
           refine hno ⟨f, m₁.withExt m.extCalls, r, ?_⟩
           rw [hm.eq_withExt, ← C.Mem.withAddrs_withExt, retTyR_nonAtomic hrt]; exact toAbiRetAt_lc hrt (h.ext _)
-  · exact .inr ⟨_, _, .retOutUB hn hr⟩
+  · exact .inr ⟨_, _, .retOutUB hn (by simpa only [eqP] using hr)⟩
 
 /-- A returning activation with a result object, related by `MSAt.ret`,
 whose value is then `.void` (the relation's condition; in supported
@@ -255,8 +263,8 @@ theorem retMissing_progress {vo : Bool} {i v k a stk m K a' stk' m' p}
     obtain rfl : v = .void := hrn.resolve_left (by rw [hp]; nofun)
     have hne := cNotInternal_of_res hinv hp
     have hn' := notInternal_of_res hinv hp hs
-    have h₁ : ∀ M, Cfg.ToAbiRet M a'.fn.sig.ret .void M (some (.mk 64 0)) := fun M => by
-      rw [hA.sigRet_mem hp]; exact .missing (t := .ptr) rfl
+    have h₁ : ∀ M, Cfg.RetPrep a'.fn.resBytes a'.fn.sig.ret M .void M (some (.mk 64 0)) := fun M => by
+      rw [Cfg.retPrep_void, hA.sigRet_mem hp]; exact .missing (t := .ptr) rfl
     by_cases hfull : ∃ m₃ m₄, (m.freeAll k.scopes).ExposeClosure [] m₃ ∧ m₃.RevealShared m₄
     · obtain ⟨m₃, m₄, hcl, hrs⟩ := hfull
       obtain ⟨hm₂, -⟩ := Progress.MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hinv.sinv.1)
@@ -270,7 +278,7 @@ theorem retMissing_progress {vo : Bool} {i v k a stk m K a' stk' m' p}
       rw [freeAll_ext, C.Mem.withAddrs_withExt, hm, hk] at hcl'
       refine .inr ⟨_, _, .retOutRefused_nil hA.tmps hn' (h₁ _) hcl' ?_⟩
       rintro ⟨m₁, r, m₃l, m₄l, g₁, g₂, g₃⟩
-      rw [hA.sigRet_mem hp] at g₁
+      rw [Cfg.retPrep_void, hA.sigRet_mem hp] at g₁
       obtain rfl : m₁ = m' := by
         cases g₁ with
         | val h => cases h
@@ -280,40 +288,71 @@ theorem retMissing_progress {vo : Bool} {i v k a stk m K a' stk' m' p}
       exact hfull ⟨_, _, g₂', g₃.ext _⟩
     · exact .inl ⟨(.wrong, log), Star.single (l := none) ⟨.retOutMemMissingShareUB hne hp hsh, by simp⟩, .inl trivial⟩
 
-/-- **The return of a result in memory, after the copy and the exposure**
-(`RetWin.ret`): `Lc` steps. Where its conversion of the address, closure
-and resolution of the shared bytes hold, C's do (`retAbi_c_of_lc`), after
-which C has a snapshot (`MInv`), so `Lc` has one (`Lc.Step.retOut`);
-otherwise `Lc` refuses, its return having its shape at some choice of
-addresses (`retMem_lcShape`, `Lc.Step.retOutRefused`). -/
-theorem retMemRet_progress {vo : Bool} {bs k a stk m K a' stk' mL p n al bs' b off mS mX P}
+/-- **The return of a result in memory, after the copy** (`RetWin.ret`):
+`Lc` steps, or C goes wrong silently. Where `Lc`'s preparation of the
+return (the exposure of the stored bytes, `Cfg.RetExpose`, then the
+conversion of the address), closure and resolution of the shared bytes
+hold, C's exposure (`retMem_expose`), conversion (`retAbi_c_of_lc`) and
+closure do, after which C has a snapshot (`MInv`), so `Lc` has one
+(`Lc.Step.retOut`); otherwise, where the preparation and the closure
+hold at some choice of addresses (the resolution of the shared bytes
+belongs to the success at the memory itself, which the refusal
+denies), `Lc` refuses (`Lc.Step.retOutRefused`); where they hold at
+none, C's do not either (`retMem_expose_at`, `retAbi_lc_of_c`), and C is
+undefined (`retOutMemShareUB`). -/
+theorem retMemRet_progress {vo : Bool} {bs k a stk m K a' stk' mL p n al bs' b off mS P}
     (hinv : InvAt fl vo ps (.ret (.agg bs) k a stk m)) (hp : a.resDest = some p) (hA : ActRAt fl ps us P a a')
     (hn : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some n)
+    (hal : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = some al)
+    (hps : C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs')
     (hst : m.StoreAgg n al p bs' b off mS) (hs : StkRAt EM ps us fl stk stk') (hk : K.scopes = k.scopes)
-    (hef : mS.ExposeFrags bs' mX) (hm : MemEq mX mL) :
-    ∃ l t, Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t := by
+    (hm : MemEq mS mL) :
+    SilentBad (C.openLTS (srcL ps) E) (.ret (.agg bs) k a stk m, log) ∨
+      ∃ l t, Lc.Step us E log (.ret (.ptr p) K a' stk' mL) l t := by
+  have hne := cNotInternal_of_res hinv hp
   have hn' := notInternal_of_res hinv hp hs
   have hsig := hA.sigRet_mem hp
-  obtain ⟨hP, -⟩ := storeAgg_facts hst (by have := hinv.resSize hp hn; omega)
-  have hPL : Pinned mL p b off := by rw [← hm]; exact (hP.keep (pk_exposeFrags hef)).keep (pk_withExt _ _)
-  by_cases hfull : ∃ m₁ r m₃ m₄, Cfg.ToAbiRet mL a'.fn.sig.ret (.ptr p) m₁ r ∧
+  have hrb := hA.resBytes_mem rfl hp hn
+  have hn0 : 0 < n := by have := hinv.resSize hp hn; omega
+  obtain ⟨hP, -⟩ := storeAgg_facts hst hn0
+  obtain ⟨hex, -⟩ := retMem_expose hst hn0 hm
+  have hexf : ∀ f {M}, (mS.withAddrs f).ExposeFrags bs' M → Cfg.RetExpose (some n) (mL.withAddrs f) (.ptr p) (M.withExt mL.extCalls) :=
+    fun f => (retMem_expose_at f hst hn0 hm).2
+  by_cases hfull : ∃ m₁ r m₃ m₄, Cfg.RetPrep a'.fn.resBytes a'.fn.sig.ret mL (.ptr p) m₁ r ∧
       (m₁.freeAll K.scopes).ExposeClosure [.ptr p] m₃ ∧ m₃.RevealShared m₄
-  · obtain ⟨m₁, r, m₃, m₄, h₁, h₂, h₃⟩ := hfull
-    have h₁' := h₁
-    rw [hsig] at h₁'
+  · obtain ⟨m₁, r, m₃, m₄, hpre, h₂, h₃⟩ := hfull
+    obtain ⟨m₀, he, h₁⟩ := hpre
+    rw [hrb] at he
+    rw [hsig] at h₁
+    have hef := hex he
+    have hm' := memEq_withExt m₀ mS.extCalls
+    have hPL : Pinned m₀ p b off := by rw [← hm']; exact (hP.keep (pk_exposeFrags hef)).keep (pk_withExt _ _)
     obtain ⟨w, rfl, hto, hcl'⟩ := retAbi_c_of_lc (T := (srcL ps).target) (cs := (srcL ps).comps a.unit)
-      (es := (srcL ps).enums a.unit) (t := a.fn.type.ret) (bs := bs) hPL h₁' h₂
-    have hto' := hto.ext (d := mX.extCalls)
-    rw [← hm.eq_withExt] at hto'
-    have hcl'' := hcl'.ext (d := mX.extCalls)
+      (es := (srcL ps).enums a.unit) (t := a.fn.type.ret) (bs := bs) hPL h₁ h₂
+    have hto' := hto.ext (d := (m₀.withExt mS.extCalls).extCalls)
+    rw [← hm'.eq_withExt] at hto'
+    have hcl'' := hcl'.ext (d := (m₀.withExt mS.extCalls).extCalls)
     rw [freeAll_ext, hk] at hcl''
     obtain ⟨hm₁, -⟩ := Progress.MemOKAt.pres hinv.sinv.1
       (((storeAgg_pres hst).trans (exposeFrags_pres hef)).trans (toAbi_pres hto'))
     obtain ⟨hm₂, -⟩ := Progress.MemOKAt.freeAll (bs := k.scopes) (cur := []) (by simpa using hm₁)
-    have hsn := snapOK_snapOf ((revealShared_pres (h₃.ext (d := mX.extCalls))) ((exposeClosure_pres hcl'') hm₂.1).1).1
-    exact ⟨_, _, .retOut_nil hA.tmps hn' h₁ h₂ h₃ (hsn.ext (d := m₄.extCalls))⟩
-  · obtain ⟨f, m₁, r, m₃, h₁, h₂⟩ := retMem_lcShape K.scopes hinv hp hn hst hef hm
-    exact ⟨_, _, .retOutRefused_nil hA.tmps hn' (by rw [hsig]; exact h₁) h₂ hfull⟩
+    have hsn := snapOK_snapOf ((revealShared_pres (h₃.ext (d := (m₀.withExt mS.extCalls).extCalls)))
+      ((exposeClosure_pres hcl'') hm₂.1).1).1
+    exact .inr ⟨_, _, .retOut_nil hA.tmps hn' ⟨m₀, by rw [hrb]; exact he, by rw [hsig]; exact h₁⟩ h₂ h₃
+      (hsn.ext (d := m₄.extCalls))⟩
+  by_cases hsh : ∃ f m₁ r m₃, Cfg.RetPrep a'.fn.resBytes a'.fn.sig.ret (mL.withAddrs f) (.ptr p) m₁ r ∧
+      (m₁.freeAll K.scopes).ExposeClosure [.ptr p] m₃
+  · obtain ⟨f, m₁, r, m₃, h₁, h₂⟩ := hsh
+    exact .inr ⟨_, _, .retOutRefused_nil hA.tmps hn' h₁ h₂ hfull⟩
+  · refine .inl ⟨(.wrong, log), Star.single (l := none)
+      ⟨C.Step.retOutMemShareUB hne hp rfl hn hal hps hst ?_, by simp⟩, .inl trivial⟩
+    rintro ⟨f, m₁', m₂, r, m₃, hef, hto, hcl⟩
+    have hP' : Pinned m₁' p b off := (hP.keep (pk_withAddrs _ f)).keep (pk_exposeFrags hef)
+    obtain ⟨hT, hC⟩ := retAbi_lc_of_c (bs := bs) (sc := k.scopes) hP' hto hcl
+    have hC' := hC.ext (d := mL.extCalls)
+    rw [freeAll_ext, ← hk] at hC'
+    rw [hsig, hrb] at hsh
+    exact hsh ⟨f, _, _, _, ⟨_, hexf f hef, hT.ext (d := mL.extCalls)⟩, hC'⟩
 
 /-- A returning activation related by `MSAt.ret`, with or without a
 result object (`ret_progress`, `retMissing_progress`). -/
@@ -347,11 +386,11 @@ theorem ms_progress {vo : Bool} (hR : RetsOKAt fl ps)
   | expr hA hX _ hc => exact .inr (.inr (.inr (lc_stmt_step (hcode hA hX hc))))
   | ret hA hk hrv hs hdc hm hrn =>
     exact (retAny_progress (i := i) hR (.ret hA hk hrv hs hdc hm hrn) hinv).imp_right (Or.imp_right .inr)
-  | retMem hp hA hn _ _ hst hs _ hw =>
+  | retMem hp hA hn hal hps hst hs _ hw =>
     cases hw with
     | copied hc => exact .inr (.inr (.inr (lc_stmt_step (by rw [hc]; rintro st rest ⟨⟩; trivial))))
-    | exposed hc => exact .inr (.inr (.inr (lc_stmt_step (by rw [hc]; rintro st rest ⟨⟩; trivial))))
-    | ret hk hef hm _ => exact .inr (.inr (.inr (retMemRet_progress hinv hp hA hn hst hs hk hef hm)))
+    | ret hk hm _ =>
+      exact (retMemRet_progress hinv hp hA hn hal hps hst hs hk hm).elim .inl (fun h => .inr (.inr (.inr h)))
   | @wait _ _ _ stk' => exact .inr (.inr (.inr (wait_progress fun h => hf (by subst h; trivial))))
   | halted => exact absurd trivial hf
   | trapped => exact .inr (.inr (.inl (.inl rfl)))

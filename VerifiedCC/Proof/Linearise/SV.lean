@@ -178,7 +178,7 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
     exact stk_mono (fun fr hf => h.2 fr (List.mem_cons_of_mem _ hf)) hn
   | retIndetUB => trivial
   | retOut _ _ hta hec hrs =>
-    have hn := (((OwnK.toAbiRet hta).trans (OwnK.freeAll _ _)).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
+    have hn := (((OwnK.retPrep hta).trans (OwnK.freeAll _ _)).trans (OwnK.ofGrow ((Bridge.exposeClosure_grow hec).trans
       (Bridge.revealShared_grow hrs)))).next
     exact stk_recordEv (stk_mono h.2 hn) _
   | retOutRefused => trivial

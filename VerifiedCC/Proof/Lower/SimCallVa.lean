@@ -217,7 +217,7 @@ theorem argList_snap (a : C.Act) (m : C.Mem) {X : Typed.Ctx} {vo : Bool} : ∀ {
   | true, e :: es, q :: qs, h, x, hx => by
     simp only [Typed.argList, Bool.and_eq_true, Bool.or_eq_true] at h
     rcases List.mem_cons.1 hx with rfl | hx
-    · obtain ⟨⟨⟨⟨-, -⟩, hsv⟩, hq⟩, -⟩ := h
+    · obtain ⟨⟨⟨-, hsv⟩, hq⟩, -⟩ := h
       simp only [Typed.sameVal, Bool.and_eq_true, beq_iff_eq, Progress.optFk_beq] at hsv
       rcases hq with hq | hq
       · refine snapLens_sliceAtQ (es := X.P.enums) (vo := vo) a m ?_
@@ -248,32 +248,6 @@ theorem pw_take {α β : Type} {R : α → β → Prop} : ∀ {l : List α} {r :
   | _, _, n + 1, .cons h hs => .cons h (pw_take n hs)
 
 /-! ### Compatible variadic types -/
-
-theorem paramsCompatIn_length {R : Nat → Nat → Bool} {E : C.EnumCmp} :
-    ∀ {ps ps' : List QualType}, C.paramsCompatIn R E ps ps' = true → ps.length = ps'.length
-  | [], [], _ => rfl
-  | .mk _ _ _ :: _, .mk _ _ _ :: _, h => by
-    simp only [C.paramsCompatIn, Bool.and_eq_true] at h
-    simp [paramsCompatIn_length h.2]
-  | [], _ :: _, h => by simp [C.paramsCompatIn] at h
-  | _ :: _, [], h => by simp [C.paramsCompatIn] at h
-
-/-- **A function type compatible with a prototyped variadic one** is
-prototyped and variadic, with as many parameters (`C.funCompatIn`; C17
-6.7.6.3p15 for a declarator that is not a definition). -/
-theorem compatTy_fun_variadic {L : C.Linked} {u₁ u₂ : Nat} {f g : FunType}
-    (h : L.CompatTy u₁ u₂ (.function f) (.function g)) (hf : f.variadic = true) (hp : f.prototyped = true) :
-    g.prototyped = true ∧ g.variadic = true ∧ g.params.length = f.params.length := by
-  obtain ⟨R, -, -, h⟩ := h
-  simp only [C.tyCompatIn] at h
-  obtain ⟨r, ps, v, p⟩ := f
-  obtain ⟨r', ps', v', p'⟩ := g
-  simp only [FunType.prototyped, FunType.variadic, FunType.params] at hf hp ⊢
-  subst hf hp
-  cases p' <;> simp only [C.funCompatIn, Bool.and_eq_true, Bool.true_and, Bool.and_true, ite_true,
-    Bool.false_eq_true, ite_false, Bool.not_true, beq_iff_eq] at h
-  · exact absurd h.2 (by simp)
-  · exact ⟨rfl, h.2.1.symm, (paramsCompatIn_length h.2.2).symm⟩
 
 /-! ### The signature of a call into a variadic definition -/
 
@@ -424,16 +398,16 @@ starts with the call type's prototype's, the definition's
 (`forall₂_vaTyFits`). -/
 theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {x : Nat × Nat × Nat}
-    (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
+    (hP : L.enums u₁ = P.enums) (hdp : d.type.prototyped = true) (hdv : d.type.variadic = true)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
-    (hsig : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
+    (hsig : sigOf? (L.enums u₂) Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some { sig with vaTys := [], va := false })
     (hvt : sig.vaTys = vaTysOf fty cargs) (hvb : sig.va = vaCallOf fty)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hva : fn.va = some x) :
     SigFits fn.va fn.sig sig := by
-  obtain ⟨hfp, hfv, -⟩ := compatTy_fun_variadic hc hdv hdp
+  obtain ⟨hfp, hfv, -⟩ := Progress.compatTy_fun_variadic hc hdv hdp
   have hvb' : sig.va = true := by rw [hvb, vaCallOf, hfp, hfv]; rfl
   obtain ⟨-, hfs, -⟩ := func_inv hf hm
-  rw [Frontend.Slice.defType_of_prototyped hdp] at hfs
+  rw [Frontend.Slice.defType_of_prototyped hdp, ← hP] at hfs
   obtain ⟨R, -, -, hc'⟩ := hc
   simp only [C.tyCompatIn] at hc'
   obtain ⟨r, ps, v, p⟩ := fty
@@ -444,32 +418,19 @@ theorem call_sigFits_va {fl : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     simp [Frontend.Slice.callType, FunType.variadic, FunType.params, FunType.ret]
   rw [hct] at hsig
   obtain ⟨s, hs, hp, hr, hm, hfr⟩ := sigOf?_prefix (v := true) (p := true) hsig
-  have he : fn.sig = s := VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux hc' hdp rfl hfs hs
+  have he : fn.sig = s := VerifiedCC.Proof.Common.sigOf?_compatLinked Target.x86_64_linux hc' hdp rfl hfs hs
   subst he
   rw [hva]
   simp only [SigFits, Option.isSome_some, ↓reduceIte]
   refine ⟨hp, hr, hm, hfr, ?_, hvb'⟩
-  have hq : (ps ++ (cargs.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? P.enums Target.x86_64_linux q.ty fl) =
+  have hq : (ps ++ (cargs.toList.drop ps.length).map (·.ty)).mapM (fun q => styOf? (L.enums u₂) Target.x86_64_linux q.ty fl) =
       some sig.params := sigOf?_params hsig
   obtain ⟨zs₁, zs₂, h₁, h₂, he⟩ := mapM_append_split hq
-  have hs₁ : ps.mapM (fun q => styOf? P.enums Target.x86_64_linux q.ty fl) = some fn.sig.params := sigOf?_params hs
+  have hs₁ : ps.mapM (fun q => styOf? (L.enums u₂) Target.x86_64_linux q.ty fl) = some fn.sig.params := sigOf?_params hs
   rw [h₁] at hs₁; cases hs₁
   rw [he, List.drop_left, hvt]
   have h3 := forall₂_vaTyFits h₂
   simpa [vaTysOf, FunType.prototyped, FunType.variadic, FunType.params, List.map_map, Function.comp_def] using h3
-
-/-- A definition `Typed.func` accepts has as many parameters as the type
-it is entered at. -/
-theorem typed_params_length {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (ht : Typed.func Target.x86_64_linux P d body fl false vo = true) :
-    body.params.toList.length = (Frontend.Slice.defType d body).params.length := by
-  cases fl with
-  | false =>
-    simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at ht
-    simpa using congrArg List.length ht.1.1.1.1.1.1.2
-  | true =>
-    simp only [Typed.func, Bool.and_eq_true, beq_iff_eq] at ht
-    simpa using congrArg List.length ht.1.1.1.1.1.1.1.2
 
 /-- **A variadic definition has a prototype**: a variadic definition
 `Typed.func` accepts has one (`Typed.func_variadicProto`), whatever call
@@ -487,25 +448,25 @@ parameter (`typed_params_length`), whose result is compatible with the
 call's (`Common.funCompatIn_retOnly`), so both are their results alone
 (`Common.retOnly`), which lower alike. -/
 theorem call_sig_noArg {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
-    {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat}
+    {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} (hP : L.enums u₁ = P.enums)
     (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
     (htf : Typed.func Target.x86_64_linux P d body fl false vo = true) (hfp : fty.prototyped = false) (hfn : fty.params = []) (hca : cargs = #[])
-    (hsig : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
+    (hsig : sigOf? (L.enums u₂) Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) (hb : body.params.toList = []) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf hm
   have hdp : (Frontend.Slice.defType d body).params = [] := by
-    have := typed_params_length htf
+    have := Progress.typed_params_length htf
     rw [hb] at this
     exact List.eq_nil_of_length_eq_zero this.symm
   rw [VerifiedCC.Proof.Common.sigOf?_retOnly_of_nil _ hdp] at hfs
   have hr : VerifiedCC.Proof.Common.retOnly (Frontend.Slice.defType d body) = VerifiedCC.Proof.Common.retOnly d.type := by
     simp only [VerifiedCC.Proof.Common.retOnly, Frontend.Slice.defType]; split <;> rfl
-  rw [hr] at hfs
+  rw [hr, ← hP] at hfs
   rw [Frontend.Slice.callType_noArg hfp hfn hca] at hsig
   obtain ⟨R, -, -, hc⟩ := hc
   simp only [C.tyCompatIn] at hc
-  exact VerifiedCC.Proof.Common.sigOf?_compatIn Target.x86_64_linux (VerifiedCC.Proof.Common.funCompatIn_retOnly hc)
+  exact VerifiedCC.Proof.Common.sigOf?_compatLinked Target.x86_64_linux (VerifiedCC.Proof.Common.funCompatIn_retOnly hc)
     rfl rfl hfs hsig
 
 /-- The arguments a call passes to a definition that is not variadic
@@ -528,9 +489,9 @@ theorem vaTys_eq {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Functio
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hsnap : ∀ x ∈ cargs.toList, C.snapLens a m x.ty.ty = x.ty.ty) :
     vaTysOf fty cargs = (cargs.toList.map (C.snapLens a m ·.ty.ty)).drop body.params.size := by
-  obtain ⟨hfp, hfv, hl⟩ := compatTy_fun_variadic hc hdv hdp
+  obtain ⟨hfp, hfv, hl⟩ := Progress.compatTy_fun_variadic hc hdv hdp
   have hn : fty.params.length = body.params.size := by
-    rw [hl, ← Frontend.Slice.defType_of_prototyped hdp body, ← typed_params_length htf, Array.length_toList]
+    rw [hl, ← Frontend.Slice.defType_of_prototyped hdp body, ← Progress.typed_params_length htf, Array.length_toList]
   rw [List.map_congr_left hsnap]
   simp [vaTysOf, hfp, hfv, hn, List.map_drop]
 
