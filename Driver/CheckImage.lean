@@ -1207,7 +1207,7 @@ def runWithScripts (registry : List (String × CompiledUnit)) (injected : List (
     -- replayed at the anchors it was linked with (PR 21's fifth review).
     let mut used : List String := []
     for (v, ov) in cUnitOptions o cUnits do
-      match ← CUnit.compileCSrc v ov used with
+      match ← CUnit.compileCSrc v ov used (memo := some scripts.probes) with
       | .ok (p, ob) =>
         units := units.push (CUnit.unitOfObj v ob); replays := replays.push (.explicit ob.tag ob)
         srcs := srcs.push (p, ob.tag); srcProfiles := srcProfiles.push (ov.cProfile, v); used := used ++ [ob.tag]

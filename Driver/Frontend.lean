@@ -1200,9 +1200,14 @@ def probeMemoKey (fo : LeanCFrontend.Options) : IO ProbeMemoKey := do
            cwd := (← IO.currentDir).toString,
            env := ← probeMemoEnvVars.mapM fun v => IO.getEnv v }
 
-/-- The environments this process has probed and checked
-(`probeCheckedMemo`), each with its key. -/
-initialize probeMemo : IO.Ref (Array (ProbeMemoKey × ExternalCpp.CheckedEnv)) ← IO.mkRef #[]
+/-- The environments a run has probed and checked (`probeCheckedMemo`),
+each with its key: made by the owner of a loop of probes (`--check-image`,
+a checked link's replays: `CUnit.ReplayScripts`) and passed down, so no
+state outlives its run. -/
+abbrev ProbeMemo := IO.Ref (Array (ProbeMemoKey × ExternalCpp.CheckedEnv))
+
+/-- An empty `ProbeMemo`. -/
+def ProbeMemo.new : IO ProbeMemo := IO.mkRef #[]
 
 /-- Whether the frontend's header cache is as the probe's
 `Headers.materialise` leaves it, so that the probe's call of it changes
@@ -1217,12 +1222,13 @@ def headerCacheReady : IO Bool := do
     return (← d.isDir) && (← (LeanCFrontend.Headers.tmpDirOf d).isDir) &&
       (← LeanCFrontend.Headers.validate d.toString).isNone
 
-/-- `ExternalCpp.probeChecked fo`, its success reused within a process
-for the same inputs (`ProbeMemoKey`) while the frontend's header cache is
-ready (`headerCacheReady`; a cold or damaged cache takes one more probe,
-which makes it ready, before any reuse): a later call with the same inputs (the units of one
-`--check-image --c-unit=`, one compile's sources, or a loop of replays
-whose shared script makes their compiler the same, `CUnit.ReplayScripts`)
+/-- `ExternalCpp.probeChecked fo`, its success reused within a run, in
+`memo` (none: no reuse), for the same inputs (`ProbeMemoKey`) while the
+frontend's header cache is ready (`headerCacheReady`; a cold or damaged
+cache takes one more probe, which makes it ready, before any reuse): a
+later call with the same inputs (the units of one `--check-image
+--c-unit=`, or a loop of replays whose shared script makes their compiler
+the same, `CUnit.ReplayScripts`)
 is given the checked environment of the first, without running the host
 compiler again (its runs, nine for GCC, five of them with `cc1`, are most
 of the processes a small unit's compile starts). The probe's
@@ -1243,8 +1249,9 @@ the memo. What a hit trusts is that the host compiler, the files and
 directories it reads and the variables outside `probeMemoEnvVars` do not
 change within the run, and that its answers do not depend on the
 driver's other writes (its outputs, intermediates and scratch files). -/
-def probeCheckedMemo (fo : LeanCFrontend.Options) :
+def probeCheckedMemo (memo : Option ProbeMemo) (fo : LeanCFrontend.Options) :
     IO (Except LeanCFrontend.Diagnostic ExternalCpp.CheckedEnv) := do
+  let some probeMemo := memo | ExternalCpp.probeChecked fo
   let some key ← (try some <$> probeMemoKey fo catch _ => pure none)
     | ExternalCpp.probeChecked fo
   let ready ← headerCacheReady
@@ -1274,7 +1281,8 @@ another). The result names every stage (`Intake`); `frontendSlice` is its
 unit. -/
 def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := [])
-    (fresh : Bool := true) (transTime : Option (String × String) := none) :
+    (fresh : Bool := true) (transTime : Option (String × String) := none)
+    (memo : Option ProbeMemo := none) :
     IO (Except String Intake) := do
   -- The intake has no record of the files the host preprocessor reads, so a C99
   -- unit it would preprocess is refused before it runs (decision 70(b),
@@ -1285,7 +1293,7 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     return .error s!"lean-cc: {path}: '{m}' is not supported with C input: lean-c-frontend's preprocessor does not apply it to the names __FILE__ expands to (issue #19)"
   if let some v ← depEnvSet getEnv then
     return .error s!"lean-cc: {path}: the environment variable {v} is set: lean-c-frontend's host preprocessor would write the dependency file it names, which this invocation does not ask for; unset it"
-  let checked ← match ← probeCheckedMemo fo with
+  let checked ← match ← probeCheckedMemo memo fo with
     | .error d => return .error s!"lean-cc: {path}: the frontend's preprocessor probe failed: {d.message} [{d.id}]"
     | .ok c => pure c
   -- The frontend always reports its warnings to us (it drops them under
@@ -1541,8 +1549,9 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
 (`frontendSliceFull`): the unit compiled, or why there is none. -/
 def frontendSlice (fo : LeanCFrontend.Options) (path : String)
     (getEnv : String → IO (Option String) := fun v => IO.getEnv v) (macroMaps : List String := [])
-    (fresh : Bool := true) (transTime : Option (String × String) := none) :
+    (fresh : Bool := true) (transTime : Option (String × String) := none)
+    (memo : Option ProbeMemo := none) :
     IO (Except String Ast.Program) :=
-  return (← frontendSliceFull fo path getEnv macroMaps fresh transTime).map (·.unit)
+  return (← frontendSliceFull fo path getEnv macroMaps fresh transTime memo).map (·.unit)
 
 end Driver

@@ -248,12 +248,13 @@ check replays those the unit was compiled with (PR 21's fourth review).
 `used` are the tags of the units compiled before it in the invocation
 being replayed: the tag is `uniqueTag used` of the resolved path, as the
 driver gives it (PR 21's fifth review: one file given twice). -/
-def compileCSrc (path : String) (o : Options := {}) (used : List String := []) :
+def compileCSrc (path : String) (o : Options := {}) (used : List String := [])
+    (memo : Option ProbeMemo := none) :
     IO (Except String (LeanCFrontend.Ast.Program × Backend.X64.Obj)) := do
   let fo ← match frontendOptions o with
     | .ok fo => pure fo
     | .error e => return .error e
-  match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) with
+  match ← frontendSlice fo path (macroMaps := macroPrefixMaps o.codegen.prefixMaps) (memo := memo) with
   | .error e => return .error e
   -- The profile of the options (`Options.cProfile`): the edition of
   -- their `-std=` and the trailing-array level of their
@@ -687,11 +688,13 @@ structure ReplayScripts where
   /-- Each resolution: the name, `PATH` and caller's directory, and what
   `resolveHostCC` found. -/
   found : IO.Ref (Array ((String × Option String × String) × String))
+  /-- The loop's probes of the host compiler (`Driver.probeCheckedMemo`). -/
+  probes : ProbeMemo
 
 /-- No replay script yet; directories from `scratch`. -/
 def ReplayScripts.new (scratch : IO String) : IO ReplayScripts :=
   return { scratch, made := ← IO.mkRef #[], dirs := ← IO.mkRef #[], spare := ← IO.mkRef none,
-           found := ← IO.mkRef #[] }
+           found := ← IO.mkRef #[], probes := ← ProbeMemo.new }
 
 /-- Remove every directory `rs` made, each attempted, forgetting its
 scripts: one whose removal fails is kept for a later `cleanup`, and the
@@ -845,7 +848,8 @@ def compileRecorded (scratch : IO String) (r : UnitRecord.Record)
     -- has them (`Record.transDate`), so that `__DATE__` and `__TIME__`
     -- expand as they did there.
     let transTime := if r.transDate.isEmpty then none else some (r.transDate, r.transTime)
-    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) (transTime := transTime) with
+    match ← frontendSlice fo r.path (replayGetEnv fun v => IO.getEnv v) (fresh := false) (transTime := transTime)
+        (memo := scripts.map (·.probes)) with
     | .error e => return .error e
     | .ok p =>
       -- The dynamic-allocation gate, under the recorded setting.

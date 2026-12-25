@@ -278,8 +278,8 @@ C source, one trusts:
   files on `PATH` do not change within one `lean-cc` run, and that its
   answers to the frontend's probe do not depend on the driver's outputs,
   intermediates and scratch files: a successful probe of the host compiler
-  is reused for a later probe with the same inputs in the run
-  (`Driver.probeCheckedMemo`, keyed on the compiler's name, the target,
+  is reused for a later probe with the same inputs in a `--check-image`
+  run or a checked link's replays (`Driver.probeCheckedMemo`, keyed on the compiler's name, the target,
   the dialect, the working directory and the variables of
   `probeMemoEnvVars`). The probe's own write of the header cache
   (`Headers.materialise`, which creates its directories and rewrites a
