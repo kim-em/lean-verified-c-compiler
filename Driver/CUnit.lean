@@ -657,19 +657,22 @@ def withRecordedCwd {α : Type} (r : UnitRecord.Record) (act : IO (Except String
 /-- The replay scripts (`replayCppScript`) of one loop of replays (a
 checked link's, `--check-image`'s): each script is written once, in a
 private directory that `scratch` makes, and given to every later replay of
-the loop whose script would have the same name and text, so that those
-replays name one host compiler: the compiler part of the frontend's probe
-key is then the same (`Driver.probeCheckedMemo`), and the probe runs once
-for the replays whose other inputs (recorded directory, dialect,
-include-path variables) agree. A replay makes its private directory
-before it finds the host compiler, as without sharing: the loop keeps one
-made directory spare (`spare`) for the next new script. The loop's owner
-removes the directories (`cleanup`) after its last replay, before any
-result of the loop is used, and again however it ends. And the host
-compiler as `resolveHostCC` found it for a name, `PATH` and caller's
-directory, found once per loop: what this trusts is that the files on
-`PATH` do not change within the loop, as the probe's memo trusts of the
-host compiler. -/
+the loop whose script would have the same name and text (not to a replay
+whose script names the caller's directory through a link in its own
+directory, `callerPathNeedsLink`, which has its own as without sharing),
+so that those replays name one host compiler. That makes the compiler
+part of the frontend's probe key the same (`Driver.probeCheckedMemo`): the
+probe is reused for the replays whose other inputs (recorded directory,
+dialect, include-path variables) agree too, and runs again for the
+others. The first replay of the loop with a script of a name makes its
+private directory before it finds the host compiler, as without sharing:
+the loop keeps one made directory spare (`spare`) for a new script. The
+loop's owner removes the directories (`cleanup`) after its last replay,
+before the checks that follow the loop and any publication, and again
+however it ends. And the host compiler as `resolveHostCC` found it for a
+name, `PATH` and caller's directory is found once per loop: what this
+trusts is that the files on `PATH` do not change within the loop, as the
+probe's memo trusts of the host compiler. -/
 structure ReplayScripts where
   scratch : IO String
   /-- Each script written: its name and text, and its path. -/
@@ -758,10 +761,21 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
     | .error e => return .error e
   -- Named as the compiler it runs, which the frontend's diagnostics name.
   let name := (System.FilePath.mk fo.hostCC).fileName.getD "cc"
-  if let some rs := scripts then
-    if !(← callerPathNeedsLink) then
-      -- Its private directory first, as below (`reserve`; a loop's later
-      -- replay that reuses a script makes none).
+  -- Shared unless the script would name the caller's directory through a
+  -- link in its own directory, or that directory cannot be read (then the
+  -- per-unit path below reports it, as without `scripts`).
+  let shared ← match scripts with
+    | none => pure none
+    | some rs => do
+      match ← callerPathNeedsLink.toBaseIO with
+      | .ok false => pure (some rs)
+      | _ => pure none
+  if let some rs := shared then
+    do
+      -- Its private directory first, as below (`reserve`), for the first
+      -- replay of the loop with a script of this name; a later one makes
+      -- none, or, for a script of new text, one after the resolution
+      -- (`ReplayScripts.script`).
       if !(← rs.made.get).any (·.1.1 == name) then discard rs.reserve
       -- Found from the caller's directory, before the replay leaves it, as
       -- below; `callerPathAbs` needs no directory here.

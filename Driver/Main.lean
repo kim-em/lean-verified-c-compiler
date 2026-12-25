@@ -875,9 +875,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
   -- it ends, from the moment it is made, whether or not another's removal
   -- fails, and the first failure is reported (#385, a3).
   let scratchDirs ← IO.mkRef (#[] : Array String)
-  -- The checked link's replay scripts (`CUnit.ReplayScripts`): one per
-  -- name and text for its replays, removed after them, before the
-  -- link's result is used, and again below however the link ends.
+  -- The checked link's replay scripts (`CUnit.ReplayScripts`): shared by
+  -- its replays where they can be, removed after its replay loop, before
+  -- the checks that follow it, and again below however the link ends.
   let replayScripts ← CUnit.ReplayScripts.new mkTempDir
   try
     -- ld (2.40 and later) reads a `%` in a map's name as the output's
@@ -1256,8 +1256,9 @@ def driver (ref : IO.Ref Timing) (o : Options) : IO Unit := do
                                         profile := (CUnit.replayDriverOptions d).cProfile, optLevel := d.level,
                                         debugLines := (CUnit.replayDriverOptions d).codegen.debugLines,
                                         debugPrefixMap := (CUnit.replayDriverOptions d).codegen.debugPrefixMap }
-        -- The replays' scripts removed before their results are used (and
-        -- the link published); a failure is the link's.
+        -- The replays' scripts removed after the loop (its stale-unit
+        -- refusals aside), before the checks that follow it and the
+        -- link's publication; a failure is the link's.
         replayScripts.cleanup
         let us := here ++ replayed.toList
         -- The debug-section read-back (D1b3b): each included input with

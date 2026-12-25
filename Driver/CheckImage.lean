@@ -1092,8 +1092,10 @@ host gcc's compile default (`Driver.pieLevelOf`: of the bare baseline,
 as the driver reads it for a compile; #324), which a C unit
 given none of the code-model flags is compiled with, as the driver
 compiles it (#187's first review); a unit record carries its levels.
-The image's replays share their scripts (`scripts`, `CUnit.ReplayScripts`;
-`runWith` makes them, and removes them after the run, however it ends). -/
+The image's source replays share their scripts where they can (`scripts`,
+`CUnit.ReplayScripts`, which says where not), removed after the replay
+loop, before the checks that follow it; `runWith` makes them, and removes
+them again after the run, however it ends. -/
 def runWithScripts (registry : List (String × CompiledUnit)) (injected : List (CompiledUnit × String))
     (scratch : IO String) (hostPieLevel : Options → IO Nat) (version : String) (args : List String)
     (scripts : CUnit.ReplayScripts) : IO UInt32 := do
@@ -1311,9 +1313,9 @@ def runWithScripts (registry : List (String × CompiledUnit)) (injected : List (
           recs := recs.push (discardedLine path d, n)
           dbg := dbg.push (some (DebugRead.expectOf d ob.asm.files, n))
         | .error e => return ← fail s!"lean-cc: {path}: the unit {d.path} (compiled in {d.cwd}) cannot be recompiled: {e}"
-      -- The replays' scripts removed before their results are used; a
-      -- failure is the check's (`runWith` removes them too, however it
-      -- ends).
+      -- The replays' scripts removed after the loop (its stale-unit
+      -- refusals aside), before the checks that follow it; a failure is
+      -- the check's (`runWith` removes them too, however it ends).
       scripts.cleanup
       -- Every AST record given is the record of a unit of the image.
       if let some s := (sidecars.toList.zip usedSidecars.toList).find? (!·.2) |>.map (·.1) then

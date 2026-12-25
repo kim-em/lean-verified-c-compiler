@@ -275,18 +275,22 @@ C source, one trusts:
   (`CUnit.replayOptions`) alike, so for `lean-cc` the probe and the
   built-in guard apply;
 - that the host compiler, the files and directories it reads and the
-  files on `PATH` do not change within one `lean-cc` run, but for the
-  driver's own writes: a successful probe of the host compiler by the
-  frontend is reused for a later probe with the same inputs in the run
+  files on `PATH` do not change within one `lean-cc` run, and that its
+  answers to the frontend's probe do not depend on the driver's outputs,
+  intermediates and scratch files: a successful probe of the host compiler
+  is reused for a later probe with the same inputs in the run
   (`Driver.probeCheckedMemo`, keyed on the compiler's name, the target,
   the dialect, the working directory and the variables of
-  `probeMemoEnvVars`; the header cache is written again on each call),
-  except a probe that made the header cache's directories, which the next
-  probe repeats; and a checked link's or `--check-image`'s loop of replays
-  resolves the host compiler once per name, `PATH` and caller's directory
-  and shares a replay script per name and text (`CUnit.ReplayScripts`;
-  but for a caller's directory with a `:` and a relative `PATH` entry,
-  where each replay has its own), so that their probes have one compiler;
+  `probeMemoEnvVars`). The probe's own write of the header cache
+  (`Headers.materialise`, which creates its directories and replaces an
+  entry that is not a bundled header's bytes as a regular file) is not
+  trusted to leave the answers alone: a probe is reused only if the cache
+  was already as that write leaves it, and only while it still is. A
+  checked link's or `--check-image`'s loop of replays resolves the host
+  compiler once per name, `PATH` and caller's directory and shares a
+  replay script per name and text (`CUnit.ReplayScripts`; but for a
+  caller's directory with a `:` and a relative `PATH` entry, where each
+  replay has its own), so that their probes have one compiler;
 - the specification: the C semantics, the target lifting and Kraken
   (above), and its known weaknesses (below);
 - the asm library's printer (`VerifiedAsm.Program.print`: that the text
