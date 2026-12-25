@@ -1646,6 +1646,19 @@ theorem entry_read_unmarked :
     ¬ EntryRead ⟨L, actV⟩ (.op (.conv .lvalue readB false false []) intTy [.loc (.blk 0 0 .whole) []]) := by
   simp [EntryRead]
 
+/-- ... so `RedUB.volObj` applies to it: the unmarked read of `b` by name
+through `int`, of `b`'s volatile block, is a non-volatile access to a
+volatile object (C17 6.7.3p7 (N1570's p6)), undefined, where the marked
+`entryRd` of the same bytes is not (`entry_read_not_volObj`). -/
+theorem entry_read_unmarked_volObj :
+    RedUB ⟨L, actV⟩ (.op (.conv .lvalue readB false false []) intTy [.loc (.blk 0 0 .whole) []]) (mem 8 seven vI2) :=
+  .volObj rfl rfl entry_read_unmarked rfl (.blk rfl rfl rfl (by simp [blk]; decide) (aligned0 rfl rfl (by decide))) rfl
+    (by
+      simp [VolTouch, readB, namedObj, Act.localVar, actV, bodyV, pVol, pInt]
+      rw [if_pos (by decide)]
+      exact .inl ⟨rfl, ⟨0, by decide⟩, 0, by decide⟩)
+    (by vslice)
+
 /-! ### Which bytes are volatile (`volRanges`) -/
 
 /-- A volatile object's bytes are all volatile, a plain one's none. -/

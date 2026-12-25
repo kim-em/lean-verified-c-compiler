@@ -86,6 +86,21 @@ example : convKind ctxV readB false = readKind ctxV.T ctxV.P.enums intTy ∧ con
 example : ¬ C.EntryRead ⟨L, actV⟩ (.op (.conv .lvalue readB false false []) intTy [.loc (.blk 0 0 .whole) []]) :=
   fun h => absurd ((convKind_entry_iff atomV).2 h) (by decide +kernel)
 
+/-- The load kinds of the lowered `b` read at `int` (`Lower.rvalue`, through
+`rvalueNode`'s lvalue-conversion arm, which passes the conversion's own
+`fromCast` to `convKind`), marked (`cst := true`) or not. -/
+def loadKindsOf (cst : Bool) : List LoadKind :=
+  match (rvalue ctxV (.mk (.conv .lvalue readB cst false []) intTy .rvalue default)).run {} with
+  | .ok (_, st) => st.out.toList.filterMap fun | .instr (.load _ _ _ k) => some k | _ => none
+  | .error _ => []
+
+/-- **The lowering reads by the conversion's own marker**: the marked read
+is one `entry` load, the unmarked one of the same shape one `readKind`
+load. -/
+example : loadKindsOf true = [.entry] ∧ loadKindsOf false = [readKind ctxV.T ctxV.P.enums intTy] ∧
+    readKind ctxV.T ctxV.P.enums intTy ≠ .entry := by
+  decide +kernel
+
 /-- **A read of `b` at its declared `volatile int` is not `entry`** (it
 reads by `readKind`, a `vload`), and its conversion is no entry read. -/
 example : convKind ctxV readBV true ≠ .entry := by decide +kernel

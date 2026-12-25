@@ -1142,10 +1142,11 @@ def entryReadsOf (fl : Bool) (src : String) : Option (Bool × Nat) :=
 #guard [false, true].map (entryReadsOf · "int f(volatile int *p, int x) { volatile int y = x; return *p + y; }") =
   [some (true, 0), some (true, 0)]
 -- A read-modify-write of a volatile parameter reads it by `readKind`, a
--- `vload`, not `entry` (`convKind` tests the entry-only marker and the
--- read's shape, and the operand of `x++` or `x += 2` is `x` at its
--- declared volatile type, unmarked): the only `entry` read is the
--- prologue's.
+-- `vload`, not `entry`: `x++`, `x += 2` and `--x` lower through the
+-- read-modify-write branches, which call `readKind` directly, and the
+-- lvalue conversion of `return x`, which `convKind` classifies, is
+-- unmarked and of `x` at its declared volatile type. The only `entry`
+-- read is the prologue's.
 #guard [false, true].map (entryReadsOf · "int f(volatile int x) { x++; x += 2; --x; return x; }") =
   [some (true, 1), some (true, 1)]
 

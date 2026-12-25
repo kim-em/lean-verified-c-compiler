@@ -197,10 +197,11 @@ theorem vol_local_ok (fl : Bool) :
 /-! ### The entry-only marker (ruling (iii))
 
 `int f(int p) { return p; }`, with `p`'s read by an unmarked lvalue
-conversion, as the frontend elaborates it, is typed at every flag; the
-same body with the read marked `fromCast` (`Typed.entryMark`, the marker
-of `C.paramRead`'s read, which source never carries) is refused at every
-flag, in each of `Typed.func`'s three arms. -/
+conversion, as the frontend elaborates it, is typed at each of the 16
+values of `Typed.func`'s flags (`floats`, `vla`, `vol`, `atom`); the same
+body with the read marked `fromCast` (`Typed.entryMark`, the marker of
+`C.paramRead`'s read, which source never carries) is refused at each of
+them, in each of `Typed.func`'s three arms. -/
 
 def pParam : Param := { var := { name := "p", source := "p", type := intTy, align := 4, loc := pos0 }, incoming := intTy }
 
@@ -215,8 +216,66 @@ def mF (cst : Bool) : FunctionDecl :=
 def mUnit (cst : Bool) : Program := { (default : Program) with target := "x86_64-linux", functions := #[mF cst] }
 
 theorem typed_entryMark_refused :
-    (∀ fl va vo, Frontend.Typed.func Target.x86_64_linux (mUnit false) (mF false) (mBody false) fl va vo = true) ∧
-      ∀ fl va vo, Frontend.Typed.func Target.x86_64_linux (mUnit true) (mF true) (mBody true) fl va vo = false := by
+    (∀ fl va vo am, Frontend.Typed.func Target.x86_64_linux (mUnit false) (mF false) (mBody false) fl va vo am = true) ∧
+      ∀ fl va vo am, Frontend.Typed.func Target.x86_64_linux (mUnit true) (mF true) (mBody true) fl va vo am = false := by
   decide +kernel
+
+/-- Mark the lvalue conversions of the local `p` in `e`, through
+conversions (the elaborated operand of an initialiser or a bound). -/
+def markP : Expr → Expr
+  | .mk (.conv .lvalue x@(.mk (.var (.local "p")) _ _ _) _ fe rp) T c l => .mk (.conv .lvalue x true fe rp) T c l
+  | .mk (.conv k x fc fe rp) T c l => .mk (.conv k (markP x) fc fe rp) T c l
+  | e => e
+
+/-- `markP` in an initialisation's stores and a bound, in the statements
+of a function body's block. -/
+def markStmt : Ast.Stmt → Ast.Stmt
+  | .init n steps => .init n (steps.map fun | .store path e => .store path (markP e) | st => st)
+  | .vlaBound n e => .vlaBound n (markP e)
+  | st => st
+
+def markBody : Ast.Stmt → Ast.Stmt
+  | .block ls ss => .block ls (ss.map markStmt)
+  | st => st
+
+/-- `Typed.func` of `src`'s definition `f`, at each of the 16 flag values,
+of its body and of the body with `p`'s reads marked (`markBody`), and
+whether the marked body carries the marker. -/
+def markTyped (src : String) : Option (List Bool × List Bool × Bool) := match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => match p.functions.toList.filterMap (fun f => f.body.map (f, ·)) with
+    | (f, b) :: _ =>
+      let flags := [false, true].flatMap fun fl => [false, true].flatMap fun va =>
+        [false, true].flatMap fun vo => [false, true].map fun am => (fl, va, vo, am)
+      let ty (b : FunctionBody) := flags.map fun (fl, va, vo, am) => Frontend.Typed.func Target.x86_64_linux p f b fl va vo am
+      some (ty b, ty { b with body := markBody b.body }, Frontend.Slice.Stmt.anyNode Frontend.Typed.entryMark (markBody b.body))
+    | [] => none
+  | .error _ => none
+
+-- **The refusal looks inside an initialiser and a bound**: with the only
+-- marked conversion in a local's initialiser, or in a variable length
+-- array's bound (`vlaBound`, typed at `vla := true`), the body is refused
+-- at every flag, where the unmarked body is typed at some.
+#guard (markTyped "int f(int p) { int x = p; return x; }").map (fun (t, m, k) => (t.any id, m.any id, k)) =
+  some (true, false, true)
+#guard (markTyped "int f(int p) { int a[p]; return 0; }").map (fun (t, m, k) => (t.any id, m.any id, k)) =
+  some (true, false, true)
+
+/-- `Typed.func` of `src`'s `f` at the 16 flag values, and whether its body
+has a conversion marked `fromCast` and one carrying the entry-only marker. -/
+def castTyped (src : String) : Option (List Bool × Bool × Bool) := match VerifiedCC.IR.Lc.LowerTests.parse src with
+  | .ok p => match p.functions.toList.filterMap (fun f => f.body.map (f, ·)) with
+    | (f, b) :: _ =>
+      let flags := [false, true].flatMap fun fl => [false, true].flatMap fun va =>
+        [false, true].flatMap fun vo => [false, true].map fun am => (fl, va, vo, am)
+      some (flags.map (fun (fl, va, vo, am) => Frontend.Typed.func Target.x86_64_linux p f b fl va vo am),
+        Frontend.Slice.Stmt.anyNode (fun | .conv _ _ true _ _ => true | _ => false) b.body,
+        Frontend.Slice.Stmt.anyNode Frontend.Typed.entryMark b.body)
+    | [] => none
+  | .error _ => none
+
+-- **A cast is not the marker**: `(int)p` is a conversion marked
+-- `fromCast` (a `cast`, C17 6.5.4), of the unmarked lvalue conversion of
+-- `p`; the body is typed at every flag.
+#guard castTyped "int f(int p) { return (int)p; }" = some (List.replicate 16 true, true, false)
 
 end VerifiedCC.Proof.Lower.TotalVolTests
