@@ -80,6 +80,70 @@ theorem head_noEff {L : C.Linked} {a : C.Act} {K : C.RExpr → C.RExpr} {fn args
   · exact .inl ⟨_, rfl⟩
   · exact .inr h₁
 
+/-- A redex a builtin's value fills in an expression of no effect is of
+no effect. -/
+theorem NoEffR.plugRet {x r r' x' : C.RExpr} (hp : C.PlugRet x r r' x') (hx : NoEffR x) : NoEffR r := by
+  induction hp with
+  | here => exact hx
+  | kid hk _ ih => cases hx with | op _ hks => exact ih (hks _ (List.mem_of_getElem? hk))
+  | seqd _ ih => cases hx with | seqd _ he => exact ih he
+  | pend _ _ => cases hx
+
+theorem NoEffR.not_builtin {r : C.RExpr} (hr : NoEffR r) : r.isBuiltin = false := by
+  cases hr with
+  | @op n _ _ hnd _ => cases n <;> simp_all [C.RExpr.isBuiltin, NodeNE, Frontend.Slice.ExprNode.noEffect]
+  | _ => rfl
+
+/-- `rstar_callRoot`, with perhaps one more step of any redex
+(`RStarB`). -/
+theorem rstarB_callRoot {L : C.Linked} {a : C.Act} {fn args fty gen ty kids x m m'} (hk : ∀ k ∈ kids, NoEffR k)
+    (h : RStarB L a (.op (.call fn args fty gen) ty kids) m x m') :
+    ∃ kids', x = .op (.call fn args fty gen) ty kids' ∧ ∀ k ∈ kids', NoEffR k := by
+  obtain ⟨x₁, m₁, hs, ⟨rfl, rfl⟩ | ⟨r, r', hp, hr⟩⟩ := h
+  · exact rstar_callRoot hk hs
+  obtain ⟨kids₁, rfl, hk₁⟩ := rstar_callRoot hk hs
+  unfold C.PlugRed at hp
+  split at hp
+  · rename_i hb
+    cases hp with
+    | here => simp [C.RExpr.isBuiltin] at hb
+    | kid hi hp' =>
+      have := ((hk₁ _ (List.mem_of_getElem? hi)).plugRet hp').not_builtin
+      rw [this] at hb; cases hb
+  · rcases plug_op_noEff hk₁ hp with ⟨rfl, -⟩ | ⟨h₁, h₂⟩
+    · exact (red_call_root hk₁ hr).elim
+    · exact h₂ (h₁.red hr)
+
+mutual
+theorem NoEffR.seqEq : ∀ {e e' : C.RExpr}, SeqEq e e' → NoEffR e → NoEffR e'
+  | _, _, .src, h | _, _, .val, h | _, _, .loc, h | _, _, .hole, h => h
+  | _, _, .op hs, .op hnd hks => .op hnd (NoEffR.seqEqL hs hks)
+  | _, _, .seqd hs, .seqd hnd he => .seqd hnd (NoEffR.seqEq hs he)
+  | _, _, .pend _, h => by cases h
+
+theorem NoEffR.seqEqL : ∀ {ks ks' : List C.RExpr}, SeqEqL ks ks' → (∀ k ∈ ks, NoEffR k) → ∀ k ∈ ks', NoEffR k
+  | _, _, .nil, _ => by simp
+  | _, _, .cons h hs, hks => by
+    intro k hk
+    rcases List.mem_cons.mp hk with rfl | hk
+    · exact NoEffR.seqEq h (hks _ List.mem_cons_self)
+    · exact NoEffR.seqEqL hs (fun k hk => hks k (List.mem_cons_of_mem _ hk)) k hk
+end
+
+/-- The match of a call returned in memory is up to `SeqEq`. -/
+theorem MemMRAt.seqEq {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem} {fl : Bool} {e e' n code n'}
+    (h : MemMRAt X G ρ m fl e n code n') (hs : SeqEq e e') : MemMRAt X G ρ m fl e' n code n' := by
+  cases h with
+  | src h₁ h₂ h₃ => cases hs; exact .src h₁ h₂ h₃
+  | done h₁ => cases hs; exact .done h₁
+  | op hcal hargs hq h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ hcf hne =>
+    cases hs with
+    | op hs =>
+      cases hs with
+      | cons hf hks =>
+        exact .op (hcal.seqEq hf) (hargs.seqEq hks) (orSrc_seqEqL hq hks) h₄ h₅ h₆ h₇ h₈ h₉ h₁₀ h₁₁ h₁₂ hcf
+          (NoEffR.seqEqL (.cons hf hks) hne)
+
 /-- **A typed head of a decomposition under a call returned in memory** is
 of no effect: the call node itself is refused by `TRAt`
 (`trAt_call_notComp`). -/
