@@ -465,6 +465,35 @@ theorem decode_ok {m m' : Mem} {c : Chunk} {bs : List AByte} {v : Val} {b : Bloc
     exact ⟨h1, intToFunPtr_unref h1.flags hi⟩
   | fnIndet _ hr _ => exact ⟨(revealFrags_same hr).memOK h, mixed_intAByte_unref _ _⟩
 
+/-- **A bit-field read of bytes in range of an object** (`Mem.BFRead`):
+the memory keeps `MemOK`, and the value, an integer or indeterminate,
+does not refer to `b`. -/
+theorem bfRead_ok {m m' : Mem} {bf : LeanCFrontend.Ast.BitFieldLayout} {b b' : BlockId} {o : Nat} {v : Val}
+    (hB : Mem.BFRead m bf b' o m' v) (h : MemOK m b)
+    (hr : ∀ blk, m.blocks b' = some blk → blk.isObject = true ∧ o + bfCoverOff bf + bfCoverLen bf ≤ blk.size) :
+    MemOK m' b ∧ ¬ ValRef b v := by
+  cases hB with
+  | mk hb he =>
+    obtain ⟨ho, hn⟩ := hr _ hb
+    refine ⟨(exposeFrags_same he (getBytes_unref h.bytes hb ho hn)).memOK h, ?_⟩
+    unfold bfVal
+    split <;> exact fun h => h
+
+/-- **A bit-field write of bytes in range of an object** (`Mem.BFWrite`)
+keeps `MemOK`: it writes integer bytes. -/
+theorem bfWrite_ok {m m' : Mem} {bf : LeanCFrontend.Ast.BitFieldLayout} {b b' : BlockId} {o : Nat} {x : Int}
+    (hB : Mem.BFWrite m bf b' o x m') (h : MemOK m b)
+    (hr : ∀ blk, m.blocks b' = some blk → blk.isObject = true ∧ o + bfCoverOff bf + bfCoverLen bf ≤ blk.size) :
+    MemOK m' b := by
+  cases hB with
+  | mk hb he hb₁ _ =>
+    obtain ⟨ho, hn⟩ := hr _ hb
+    have h1 := (exposeFrags_same he fun y hy =>
+      getBytes_unref h.bytes hb ho hn y (Bridge.mem_of_mem_bfKept hy)).memOK h
+    exact memOK_setBytes h1 hb₁ _ fun y hy => by
+      obtain ⟨z, -, rfl⟩ := List.mem_map.1 hy
+      exact not_byteRef_int
+
 theorem load_ok {m m' : Mem} {c : Chunk} {al : Nat} {p : Ptr} {b b' : BlockId} {off : Nat} {v : Val}
     (hL : Mem.Load m c al p b' off m' v) (h : MemOK m b) : MemOK m' b ∧ ¬ ValRef b v := by
   cases hL with
@@ -1061,6 +1090,19 @@ theorem instr_ok {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : Mem} {b 
     unfold ARmwOp.apply at hap
     split at hap <;> (try cases hap) <;> first | exact hy | exact fun h => h
   | afence => exact ⟨h, hρ⟩
+  | bfload hok _ _ hR _ hB =>
+    obtain ⟨blk, hb, ho, hn⟩ := resolve_obj hR
+    obtain ⟨h1, hv⟩ := bfRead_ok hB (h.of_blocks (commit_blocks _ _ _)) fun blk' hb' => by
+      rw [commit_blocks, hb] at hb'; cases hb'; exact ⟨ho, by have := hok.2; omega⟩
+    exact ⟨h1, Temps.set_unref hρ _ hv⟩
+  | bfstore hok _ _ _ hR _ _ _ hB =>
+    obtain ⟨blk, hb, ho, hn⟩ := resolve_obj hR
+    exact ⟨bfWrite_ok hB (h.of_blocks (commit_blocks _ _ _)) fun blk' hb' => by
+      rw [commit_blocks, hb] at hb'; cases hb'; exact ⟨ho, by have := hok.2; omega⟩, hρ⟩
+  | bfinit hok _ _ _ hR _ _ hB =>
+    obtain ⟨blk, hb, ho, hn⟩ := resolve_obj hR
+    exact ⟨bfWrite_ok hB (h.of_blocks (commit_blocks _ _ _)) fun blk' hb' => by
+      rw [commit_blocks, hb] at hb'; cases hb'; exact ⟨ho, by have := hok.2; omega⟩, hρ⟩
   | vaStart hva _ _ _ _ _ =>
     obtain ⟨hr, ho⟩ := hX.va _ hva
     refine ⟨setLive_ok (setAt_ok (h.of_blocks (commit_blocks _ _ _)) ?_), hρ⟩

@@ -579,8 +579,10 @@ def instrDst : IR.Instr → Option ATemp
   | .vload (t := t) x _ _ _ => some ⟨t, x⟩
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
+  | .bfload (w := w) (s := s) x .. => some ⟨.int w s, x⟩
   | .aload (t := t) x .. | .armw (t := t) _ x .. | .vaArg (t := t) x .. => some ⟨t, x⟩
-  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
+  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _
+  | .bfstore .. => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -729,20 +731,23 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 /-! ### Soundness -/
 
 /-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; no
-dynamic pointer operation, which has no tile yet, and no atomic
+dynamic pointer operation or bit-field access (until BF-2,
+docs/design/BITFIELDS.md), which have no tile yet, and no atomic
 operation, which has no tile: selection lowers the ones it accepts by
 their fixed rules, and refuses a bitwise read-modify-write. -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
   | .aload .. | .astore .. | .armw .. | .afence _ => False
+  | .bfload .. | .bfstore .. => False
   | _ => True
 
 /-- The IR facts selection's proof assumes of an instruction
 (`ShapeExtra`, checked by `checkLinearised`): a `ptrDiff`'s scale in
 range, no dynamic pointer operation (`ptrAddDyn`, `ptrDiffDyn`), which
-selection refuses until milestone 9's PR 5, and no atomic operation.
-`Legal` is the table rules' premise; the atomic operations have fixed
+selection refuses until milestone 9's PR 5, no bit-field access
+(`bfload`, `bfstore`), which it refuses until BF-2
+(docs/design/BITFIELDS.md), and no atomic operation. `Legal` is the table rules' premise; the atomic operations have fixed
 rules instead (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), and
 selection refuses a bitwise read-modify-write (`Select.scaleOkB`). -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
@@ -922,9 +927,12 @@ inductive FSig where
   code at a weaker order (`Rules.afenceRule`). -/
   | afence
   /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
-  `Cfg.Inst.dynAlloc`, `alloca`): selection refuses them, through
-  `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5; their
-  fixed rule emits no code and is never reached from a checked unit. -/
+  `Cfg.Inst.dynAlloc`, `alloca`) and the bit-field accesses
+  (`IR.Instr.bfload`, `bfstore`): selection refuses them, through
+  `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5 (the
+  dynamic forms) and BF-2 (the bit-field accesses,
+  docs/design/BITFIELDS.md); their fixed rule emits no code and is never
+  reached from a checked unit. -/
   | dyn
   deriving DecidableEq, Repr
 
@@ -1021,7 +1029,7 @@ instance : HasSig IR.Instr where
     | .astore (t := t) .. => .fixed (.astore t)
     | .armw (t := t) .. => .fixed (.armw t)
     | .afence _ => .fixed .afence
-    | .ptrAddDyn .. | .ptrDiffDyn .. => .fixed .dyn
+    | .ptrAddDyn .. | .ptrDiffDyn .. | .bfload .. | .bfstore .. => .fixed .dyn
 
 instance : HasSig Cfg.Inst where
   sigOf

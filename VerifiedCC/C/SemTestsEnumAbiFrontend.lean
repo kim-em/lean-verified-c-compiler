@@ -61,9 +61,10 @@ theorem frontend_enum_compatible : True := by
     expectOk (compatOf "c23" "enum f : long { F };") [.long]
   trivial
 
-/-- `SemTestsEnumAbi.enums` has these compatible types. -/
+/-- `SemTestsEnumAbi.enums` has these compatible types (its first five
+entries; the sixth, C23's `enum b : bool`, is hand-built). -/
 theorem enums_compatible :
-    SemTestsEnumAbi.enums.toList.map (·.compatible) = [.uint, .int, .uchar, .uint, .uint] := rfl
+    (SemTestsEnumAbi.enums.toList.take 5).map (·.compatible) = [.uint, .int, .uchar, .uint, .uint] := rfl
 
 /-- The completeness flag that `OfAbi.enum`, `ToAbi.enum` and
 `ToAbiRet.missingEnum` ask (`EnumInfo.complete`): an enumeration with
@@ -77,9 +78,10 @@ theorem frontend_enum_complete : True := by
     expectOk (completeOf "c23" "enum e : unsigned int;") [(.uint, true)]
   trivial
 
-/-- `SemTestsEnumAbi.enums` has these completeness flags. -/
+/-- `SemTestsEnumAbi.enums` has these completeness flags (its first five
+entries). -/
 theorem enums_complete :
-    SemTestsEnumAbi.enums.toList.map (·.complete) = [true, true, true, true, false] := rfl
+    (SemTestsEnumAbi.enums.toList.take 5).map (·.complete) = [true, true, true, true, false] := rfl
 
 theorem frontend_enum_result : True := by
   run_tac do

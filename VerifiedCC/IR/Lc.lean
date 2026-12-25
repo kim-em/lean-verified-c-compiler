@@ -513,6 +513,8 @@ def _root_.VerifiedCC.IR.Instr.slotRefs : Instr → List SlotId
   | .astore p v _ _ | .armw _ _ p v _ _ _ => p.slotRefs ++ v.slotRefs
   | .afence _ => []
   | .vaStart p | .vaEnd p | .vaArg _ p _ => p.slotRefs
+  | .bfload _ p _ _ => p.slotRefs
+  | .bfstore p v _ _ _ => p.slotRefs ++ v.slotRefs
 
 /-- The temporaries an instruction reads or writes, with their types. -/
 def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
@@ -539,6 +541,8 @@ def _root_.VerifiedCC.IR.Instr.temps : Instr → List (Nat × Sty)
   | .afence _ => []
   | .vaStart p | .vaEnd p => p.temps
   | .vaArg (t := t) x p _ => (x.idx, t) :: p.temps
+  | .bfload (w := w) (s := s) x p _ _ => (x.idx, .int w s) :: p.temps
+  | .bfstore p v _ _ _ => p.temps ++ v.temps
 
 /-- A call agrees with its signature: the arguments have the parameter
 types, the destination (if any) the result type. -/
