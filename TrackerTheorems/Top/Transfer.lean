@@ -141,6 +141,6 @@ theorem ExtCallAt.of_step {L : Linked} {E : EnvSpec} {e : RExpr} {ec : ExprCont}
     | externalMem hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs hrm hsz hal' hta' hto hxc' =>
       exact ⟨_, .mem hconf hrmw hp hv hnc hn hb hal hk hx hna hva hpre hta hlen hxc hrs hrm hsz hal' hta' hto hxc', rfl⟩
   | vol _ _ hv => cases hv
-  | atomicVol _ _ hv => cases hv
+  | atomicVol _ _ hv => cases hv <;> cases ‹HitEv _ _ _ _ _ _ _›
 
 end TrackerTheorems.Top

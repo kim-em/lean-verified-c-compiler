@@ -28,7 +28,7 @@
   ]
  },
  "bench/fetch.sh": {
-  "digest": "ef4cbae16521804dcd1d969400211ddab0d9f2e77c2b23a3c29420f746a6dd42",
+  "digest": "987a08c870c19e78bded70d54f6fa39cbb84071540e9cb928805eac04cedaf01",
   "none": [
    "# bench/fetch.sh: fetch the third-party benchmark inputs recorded in",
    "# tests/MANIFEST into the ignored cache directory, at their pinned",
@@ -47,8 +47,7 @@
    "[[ \"$k\" == bench || \"$k\" == tool ]] || die \"tests/MANIFEST: record [$r] needs exactly one 'kind: bench' or 'kind: tool'\"",
    "[[ -n \"${kind_of[$w]:-}\" ]] || die \"no record [$w] in tests/MANIFEST\"",
    "# (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file",
-   "echo \"fetch.sh: all checksums verified\"",
-   "wait \"$!\" || die \"$name: find could not list the record directory $dir (its error is above), so a file not in tests/MANIFEST may be hidden in it\""
+   "echo \"fetch.sh: all checksums verified\""
   ]
  },
  "bench/micro/measure.py": {
@@ -492,7 +491,7 @@
   ]
  },
  "tests/bench-smoke.sh": {
-  "digest": "a7b9f27c37e7c4ba7ef093fabbaf74924b224ab1c141ce3906d6f95035724ebd",
+  "digest": "b78288ba3920975a8794d6b2a1344547dd712199ab527ff725399b9b97b71e50",
   "none": [
    "for f in bench/fetch.sh bench/run.sh tests/run.sh tests/bench-smoke.sh tests/difftest/quick.sh tests/abi/quick.sh \\\nscripts/audit.sh scripts/audit-selftest.sh scripts/check-axioms.sh scripts/codegen-baseline.sh; do",
    "# tests/bench-smoke.sh: offline tests of the benchmark scripts (bench/).",
@@ -635,7 +634,11 @@
    "python3 -I -c 'import json, os, subprocess, sys",
    "ra_git checkout -q -- bench/run.sh",
    "ra_run() { # RA_FAIL RA_RC ARGS...: run-all.sh's exit status; its log in $ra/log",
-   "return {\"repo\": {\"bench/run.sh\": \"f\"}}"
+   "return {\"repo\": {\"bench/run.sh\": \"f\"}}",
+   "# leave empty; the diagnostic is matched as fetch.sh's whole last line.",
+   "# The other listings fetch.sh reads through a process substitution and",
+   "# The scan runs from where fetch.sh starts, so a relative PATH entry",
+   "# refused as an unexpected file (fetch.sh starts in the repository, which"
   ],
   "script:bench/fetch.sh": [
    "printf 'x\\n' >> \"$u/a.c\";                 expect_refused \"edited extracted source (archive unchanged)\"",
@@ -749,7 +752,46 @@
    "else fail \"fetch.sh ${vo:-(fetch)}, failing find: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
    "else fail \"fetch.sh, failing find: the stand-in could not be made\"; fi",
    "if PATH=\"$t/findfail:$PATH\" bench/fetch.sh $vo demo > \"$t/v.log\" 2>&1; then fail \"fetch.sh ${vo:-(fetch)} must refuse a record whose scan's find fails\"",
-   "pass \"fetch.sh ${vo:-(fetch)} refuses a record whose scan's find fails after listing it\""
+   "pass \"fetch.sh ${vo:-(fetch)} refuses a record whose scan's find fails after listing it\"",
+   "else fail \"fetch.sh --verify-only with '*' in the cache path, before the stray file: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh --verify-only with '[x]' in the cache path: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh --verify-only, '*' in the cache path: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, zip record: $(tail -1 \"$t/v.log\")\"; fi",
+   "fail \"fetch.sh --verify-only with '*' in the cache path: a stray file in x/nest/unpacked must be refused\"",
+   "pass \"fetch.sh --verify-only with '*' in the cache path refuses a stray file in a nested directory named like unpacked\"",
+   "pass \"fetch.sh unpacks and verifies a zip record offline\"",
+   "if BENCH_CACHE=\"$gsr\" BENCH_MANIFEST=\"$t/NMANIFEST\" bench/fetch.sh --verify-only nest > \"$t/v.log\" 2>&1; then",
+   "if BENCH_CACHE=\"$pc\" BENCH_MANIFEST=\"$t/LMANIFEST\" bench/fetch.sh --verify-only locked > \"$t/v.log\" 2>&1; then",
+   "if BENCH_CACHE=\"$rel/gl[x]\" bench/fetch.sh --verify-only demo > \"$t/v.log\" 2>&1; then pass \"fetch.sh --verify-only with '[x]' in the cache path\"",
+   "elif PATH=\".:$rel/launch:$PATH\" BENCH_CACHE=\"$pc\" BENCH_MANIFEST=\"$t/PMANIFEST\" bench/fetch.sh --verify-only pdemo > \"$t/v.log\" 2>&1; then",
+   "elif [ \"$(tail -1 \"$t/v.log\")\" != \"fetch.sh: error: $diag\" ] || grep -q \"all checksums verified\" \"$t/v.log\" || grep -q \"^  ok: \" \"$t/v.log\"; then",
+   "else fail \"fetch.sh, a planted $planted in the record: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "fail \"fetch.sh --verify-only must refuse a planted $planted in a record, PATH starting with '.'\"",
+   "fail \"fetch.sh, a planted $planted in the record: the fixture could not be made\"",
+   "pass \"fetch.sh scans with the programs PATH names where it starts, not a planted $planted in the record\"",
+   "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: locked: find could not list the record directory $pc/locked (status 1), so a file not in $t/LMANIFEST may be hidden in it\" ] \\\n&& ! grep -q \"^  ok: \" \"$t/v.log\" \\\n&& ! grep -q \"all checksums verified\" \"$t/v.log\"; then",
+   "else fail \"fetch.sh --verify-only, '[x]' in the cache path, a stray file: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh --verify-only, a record directory it cannot read: wrong diagnostic: $(tail -1 \"$t/v.log\")\"; fi",
+   "else fail \"fetch.sh, a record with restrictive directories: $(tail -1 \"$t/v.log\")\"; fi",
+   "expect_listing_refused \"fetch.sh ${vo:-(fetch)} removes scratch holding restrictive directories when a later listing fails\" \\\ntar \"-tvzf\" 4 \"cannot list $rc_/rodemo/b.tar.gz: tar -tvzf exited with status 3\" \"$rc_\" env BENCH_CACHE=\"$rc_\" BENCH_MANIFEST=\"$t/RMANIFEST\" bench/fetch.sh $vo rodemo",
+   "expect_listing_refused \"fetch.sh (fetch) refuses a tar archive whose member-type listing fails\" \\\ntar \"-tvzf\" 2 \"cannot list $rel/cache/demo/demo.tar.gz: tar -tvzf exited with status 3\" \"$t/cache\" bench/fetch.sh demo",
+   "expect_listing_refused \"fetch.sh --verify-only refuses a tar archive whose member-path listing fails\" \\\ntar \"-tzf\" 1 \"cannot list $rel/cache/demo/demo.tar.gz: tar -tzf exited with status 3\" \"$t/cache\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh --verify-only refuses a tar archive whose member-type listing fails\" \\\ntar \"-tvzf\" 2 \"cannot list $rel/cache/demo/demo.tar.gz: tar -tvzf exited with status 3\" \"$t/cache\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh refuses a manifest whose bench-record list's producer fails (no record named)\" \\\nawk '-F\\t $2 == \"kind\" && $3 == \"bench\" { print $1 }' 1 \"$t/MANIFEST: cannot list its bench records (the listing exited with status 3)\" \"$t/cache\" bench/fetch.sh --verify-only",
+   "expect_listing_refused \"fetch.sh refuses a manifest whose record list's deduplication fails\" \\\nawk '!seen[$0]++' 1 \"$t/MANIFEST: cannot list its records (the listing exited with status 3)\" \"$t/cache\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh refuses a manifest whose record list's producer fails\" \\\ncut \"-f1\" 1 \"$t/MANIFEST: cannot list its records (the listing exited with status 3)\" \"$t/cache\" bench/fetch.sh --verify-only demo",
+   "expect_listing_refused \"fetch.sh refuses a zip archive whose member-path listing fails\" \\\nunzip \"-Z1\" 1 \"cannot list $zc/zdemo/z.zip: unzip -Z1 exited with status 3\" \"$zc\" env BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo",
+   "expect_listing_refused \"fetch.sh refuses a zip archive whose member-type listing fails\" \\\nunzip \"-Z -l\" 1 \"cannot list $zc/zdemo/z.zip: the mode listing (unzip -Z -l | sed) exited with status 3\" \"$zc\" env BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo",
+   "expect_listing_refused \"fetch.sh refuses a zip archive whose member-type listing's filter fails\" \\\nsed \"-n /^[-dl?]/p\" 1 \"cannot list $zc/zdemo/z.zip: the mode listing (unzip -Z -l | sed) exited with status 3\" \"$zc\" env BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo",
+   "fail \"fetch.sh --verify-only must refuse a record directory it cannot read\"",
+   "if BENCH_CACHE=\"$rel/gl[x]\" bench/fetch.sh --verify-only demo > \"$t/v.log\" 2>&1; then fail \"fetch.sh --verify-only with '[x]' in the cache path must refuse a stray file\"",
+   "pass \"fetch.sh --verify-only refuses a record directory it cannot read\"",
+   "pass \"fetch.sh --verify-only with '[x]' in the cache path refuses a stray file in the record\"",
+   "python3 -I -c 'import sys, zipfile",
+   "python3 -I -c 'import io, sys, tarfile",
+   "elif (umask 022 && PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/nonet.log\" BENCH_CACHE=\"$rc_\" BENCH_MANIFEST=\"$t/RMANIFEST\" bench/fetch.sh rodemo) > \"$t/v.log\" 2>&1 \\\n&& [ \"$(cat \"$rc_/rodemo/unpacked/ro/r.txt\")\" = r ] && [ \"$(stat -c %a \"$rc_/rodemo/unpacked/ro\" \"$rc_/rodemo/unpacked/ro/hid\" \"$rc_/rodemo/unpacked/ro/wx\" | tr '\\n' ' ')\" = \"555 0 300 \" ]; then",
+   "elif [ \"$(tail -1 \"$t/v.log\")\" = \"fetch.sh: error: demo: unexpected file in the cache: $rel/gl[x]/demo/stdio.h (not in tests/MANIFEST; remove it)\" ] \\\n&& ! grep -q \"^  ok: \" \"$t/v.log\" && ! grep -q \"all checksums verified\" \"$t/v.log\"; then",
+   "if PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh zdemo > \"$t/v.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v.log\" \\\n&& PATH=\"$t/nonet:$PATH\" NONET_LOG=\"$t/znonet.log\" BENCH_CACHE=\"$zc\" BENCH_MANIFEST=\"$t/ZMANIFEST\" bench/fetch.sh --verify-only zdemo > \"$t/v2.log\" 2>&1 \\\n&& grep -qx \"  ok: 1 fetched, 1 unpacked trees and 0 selected files verified\" \"$t/v2.log\" && grep -qx \"fetch.sh: all checksums verified\" \"$t/v2.log\" \\\n&& printf 'int z;\\n' | cmp -s - \"$zc/zdemo/unpacked/pkg/z.c\" && [ ! -e \"$t/znonet.log\" ]; then"
   ],
   "script:bench/compare.py": [
    "py bench/compare.py \"$t/full.json\" \"$t/full.json\" --json \"$t/cmp-full.json\" > /dev/null \\\n&& json_has \"$t/cmp-full.json\" '\"bg-nbody\" in d[\"excluded\"] and \"bg-nbody\" not in d[\"runtime\"]' \\\n&& pass \"compare.py excludes a workload with wrong output\" || fail \"compare.py: wrong-output workload not excluded\"",
@@ -2282,7 +2324,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "3744e2ed39df17ba44e353c4b3969472d301cbd67f990be70bfc0ea9d1b85e04",
+  "digest": "cd0f6c6b2b81bfd4772be61cadb349a125ad346fa6bae5864befee99b5d99bd1",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2705,7 +2747,8 @@
    "#   functions branch on comparisons, so its counts differ from b.c's,",
    "#   unit's own compilation's (a.c's folds -7 / 2's negation, and both its",
    "# stage, with a.c's counts in its own lean-cc report; none at -O0).",
-   "assert c(a[ua]) == [(\"fold\", 1, 1, 0), (\"cmpbr\", 2, 0, 0)] and c(b[ub]) == [(\"fold\", 0, 1, 0), (\"cmpbr\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\""
+   "assert c(a[ua]) == [(\"fold\", 1, 1, 0), (\"cmpbr\", 2, 0, 0)] and c(b[ub]) == [(\"fold\", 0, 1, 0), (\"cmpbr\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\"",
+   "# not the first store (docs/C-SEMANTICS.md, Variadic functions, *The"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
@@ -3228,7 +3271,21 @@
    "say(\"FAIL\", r[\"program\"], f\"{r['ast']} is not the unit lean-cc compiles now\"\nf\" (regenerate it with scripts/tracker/theorem-ast.py, then fix the proofs; a host\"\nf\" header outside the list, one of macros only, or another selection of headers, as\"\nf\" of another GCC's, can also cause this)\")",
    "say(\"FAIL\", r[\"program\"], f\"{r['ast']} is not the units lean-cc compiles now (regenerate it with\"\n\" scripts/tracker/theorem-ast.py, then fix the proofs; a host header outside the list, one of macros\"\n\" only, or another selection of headers, as of another GCC's, can also cause this)\")",
    "say(\"FAIL\", r[\"program\"], f\"{r['ast']} {why} (regenerate it with scripts/tracker/theorem-ast.py)\")",
-   "with open(MANIFEST, encoding=\"utf-8\") as f:"
+   "with open(MANIFEST, encoding=\"utf-8\") as f:",
+   "\"\"\"The module of the row of several units `row`: one constant per unit,\nnamed after it, in link order, each the document `docs[k]` of the\nsource whose SHA-256 is `shas[k]`; and an `Input: SHA  repo/PATH` line\nfor each of its inputs, in order, `ins[k]` the k-th's SHA-256; for a\nfetched record's row, a `Record: PIN  NAME` line, PIN its pin\n(theoremrows.record_pin of tests/MANIFEST), which the record's files\nare verified against.\"\"\"",
+   "\"\"\"The pin of the recipe `rec`'s fetched record in tests/MANIFEST\n(theoremrows.record_pin), or None for a row of this repository's\nfiles; RuntimeError if the manifest cannot be read or names no such\nrecord.\"\"\"",
+   "\"\"\"Why the record's pin is no longer `pin` (tests/MANIFEST changed\nduring the run), or None.\"\"\"",
+   "# (Read as its bytes are, line ends untranslated, as generate.py",
+   "# Input lines, whose digests generate.py compares with the result's),",
+   "# digest of that file, so generate.py could attach the theorem to a",
+   "inl += f\"\"\"\n\nThe fetched record's pin (theoremrows.record_pin: a conservative set of\nits tests/MANIFEST lines, those that fix its files), against whose\nmanifest its units and headers are verified:\n\nRecord: {pin}  {rec[\"record\"]}\"\"\"",
+   "inl = (\"\" if not inputs else f\"\"\"\n\nThe files of this repository, other than its units, that its units\ninclude or find by a lookup, or its run reads (the row's inputs;\ngenerate.py attaches the theorem only to a result whose inputs have\nthese digests):\n{il}\"\"\")",
+   "raise RuntimeError(f\"tests/MANIFEST cannot be read: {e}\") from e",
+   "raise RuntimeError(f\"the record {rec['record']} is not one tests/MANIFEST names\")",
+   "return (f\"a unit may read, of this repository's files, only the row's units and inputs (programs.toml's\"\nf\" inputs), not {', '.join(sorted(bad))}\")",
+   "return (f\"a unit's __has_include, __has_include_next or __has_embed may find, of this repository's files,\"\nf\" only the row's units and inputs (programs.toml's inputs), not\"\nf\" {', '.join(f'{x} (by {op})' for op, x in sorted(bad, key=lambda p: (p[1], p[0])))}\")",
+   "return None if now == pin else \"tests/MANIFEST's pin of the record changed during the run; run again\"",
+   "say(\"FAIL\", r[\"program\"], f\"{r['ast']} records \"\n+ (f\"the record pin {', '.join(recorded_pins)}\" if recorded_pins else \"no record pin\")\n+ (f\", not tests/MANIFEST's pin of the record {rec['record']} ({pin})\" if pin else\n\", though the row has no fetched record\")\n+ \" (move the stale module aside, then regenerate it with scripts/tracker/theorem-ast.py)\")"
   ],
   "script:bench/run.py": [
    "_BENCH_RUN.append(load_module(\"bench_run\", os.path.join(REPO, \"bench\", \"run.py\")))",
@@ -3252,6 +3309,9 @@
   ],
   "script:scripts/tracker/theoremrows.py": [
    "import theoremrows  # noqa: E402"
+  ],
+  "script:bench/fetch.sh": [
+   "with open(MANIFEST, encoding=\"utf-8\", newline=\"\") as f:"
   ]
  },
  "scripts/tracker/childenv.py": {
@@ -3298,10 +3358,19 @@
    "raise ValueError(f\"{name}: a row run through a driver (repo_srcs) needs driver_calls, a nonblank string\"\n\" (collect.py)\")",
    "raise ValueError(f\"{name}: not a program of programs.toml built from one bench workload\"\n\" or from one source of this repository\")",
    "raise ValueError(f\"{path}: {prog!r}: not a program of programs.toml\")",
-   "raise ValueError(f\"{path}: {prog}: a general row has no {', '.join(extra)} (none of\"\nf\" {', '.join(SAMPLE_ONLY)}: its world may depend on the input, and its proof is\"\n\" checked through scripts/main-statements.txt)\")"
+   "raise ValueError(f\"{path}: {prog}: a general row has no {', '.join(extra)} (none of\"\nf\" {', '.join(SAMPLE_ONLY)}: its world may depend on the input, and its proof is\"\n\" checked through scripts/main-statements.txt)\")",
+   "# The keys of a tests/MANIFEST record that can fix its files, a",
+   "# normalizing it away could name a file collect.py cannot open.)",
+   "# units (`inputs`): collect.py records their digests beside the",
+   "# units', and the program module lists them (theorem-ast.py's Input",
+   "import hashlib"
   ],
   "script:scripts/tracker/tomlsubset.py": [
    "import tomlsubset  # noqa: E402"
+  ],
+  "script:bench/fetch.sh": [
+   "\"\"\"The SHA-256 of the record `record`'s pin in the tests/MANIFEST text\n`manifest_text`: its lines of PIN_KEYS, in order, each `key: value`\nas written, joined by newlines (parsed as bench/fetch.sh parses it: a\ncomment or blank line skipped, `[name]` a heading); None if the\nmanifest names no such record. A module of several units of a fetched\nrecord records it (theorem-ast.py's Record line), so a module of\nanother pin of the record (another header at the same path) is\nstale.\"\"\"",
+   "# conservative set (bench/fetch.sh's verification of a fetched record"
   ]
  },
  "scripts/tracker/tomlsubset.py": {

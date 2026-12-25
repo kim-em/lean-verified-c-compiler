@@ -55,9 +55,9 @@ import VerifiedCC.C.SemTests
   selected (`putstr_defined_not_exposes`), nor one whose external
   `putstr` another unit defines with external linkage
   (`putstr_other_unit_not_exposes`);
-* **`stdoutModelled` and `entryWrites`**: a world with `stdout` modelled
+* **`stdoutModelled` and the plain start-up**: a world with `stdout` modelled
   and `getchar` (`wModel`) has `stdout` among its names, `putcharS`, and
-  `hostedTopS`, under `noEntryWrite` for `entryWrites := false`
+  `hostedTopS`, under `noEntryWrite` for `startup := .plain`
   (`fibLike_model_caller`, `arena_model_caller` with `noEntryAlloc`); its
   caller refuses a write and a loader write at the entry, which `{}`'s
   admits (`model_write_refused`, `model_loaderWrite_refused`), and a
@@ -260,14 +260,14 @@ theorem arena_alloc_refused (A : Nat → Prop) (V : SharedView) :
   rw [arena_caller, fibLike_caller]
   simp [Libc.noEntryAlloc, Libc.NoAllocs, Libc.hostedTopAt, Libc.hostedTop, Libc.NoReads]
 
-/-! ### `stdoutModelled` and `entryWrites` -/
+/-! ### `stdoutModelled` and the plain start-up -/
 
 /-- A world whose units read `stdout` without `fputs`, with `getchar`, and
 no store at the entry (nauty's). -/
-def wModel : World := { libc := [.putchar, .getchar], stdin := some [], stdoutModelled := true, entryWrites := false }
+def wModel : World := { libc := [.putchar, .getchar], stdin := some [], stdoutModelled := true, startup := .plain }
 
 /-- `stdout` modelled selects `hostedTopS` (and `stdout` is a name);
-`entryWrites := false` wraps it in `noEntryWrite`. -/
+`startup := .plain` wraps it in `noEntryWrite`. -/
 theorem fibLike_model_caller (syms : String → Nat) (A : Nat → Prop) :
     (envOf wModel (link fibLikeUnit) syms A).topLevel =
       Libc.noEntryWrite (Libc.hostedTopS (syms "main") (syms "stdout")) := by

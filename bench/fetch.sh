@@ -105,6 +105,19 @@ fi
 
 die() { echo "fetch.sh: error: $*" >&2; exit 1; }
 
+# scrub DIR: remove the scratch directory DIR. An archive may hold
+# directories its owner cannot read, search or write, which rm -rf could
+# not empty, so each such directory is first given u+rwx, before find
+# descends into it (-exec ... \;, run as each is reached); find does not
+# follow a symlink in DIR (-P), and -type d is never true of one.
+scrub() {
+  local d=$1
+  [[ -e "$d" || -L "$d" ]] || return 0
+  [[ "$d" == /* ]] || d=./$d   # (never taken for an option)
+  find -P "$d" -type d ! -perm -u+rwx -exec chmod u+rwx -- {} \; 2> /dev/null || true
+  rm -rf -- "$d"
+}
+
 safe_rel() { # a relative path with no empty, "." or ".." components
   local p=$1
   [[ -n "$p" && "$p" != /* && "$p" != *//* ]] || return 1
@@ -205,15 +218,26 @@ download() { # url dest-abs expected-sha
   rm -rf -- "$tmp"
 }
 
+# Each of the four listing loops below reads its listing through a
+# process substitution, whose status is not the loop's: a listing that
+# fails may have shown only some of the members, so its status is taken
+# after the loop (wait on $!, the substitution; bash 4.4 or later, and an
+# earlier bash's error is a refusal too), and a failure refuses the
+# archive (#1577). In the zip mode listing, pipefail (inherited by the
+# substitution) makes a failure of unzip or of sed the pipeline's. (The
+# lister may print no error of its own: the refusal names it and its
+# status.)
 list_safe_tar() { # archive: fail unless every member is a safe regular file/dir
   local line
   tar -tvzf "$1" >/dev/null || die "cannot list $1"
   while IFS= read -r line; do
     case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
   done < <(tar -tvzf "$1")
+  wait "$!" || die "cannot list $1: tar -tvzf exited with status $?"
   while IFS= read -r line; do
     safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
   done < <(tar -tzf "$1")
+  wait "$!" || die "cannot list $1: tar -tzf exited with status $?"
 }
 
 list_safe_zip() {
@@ -221,10 +245,12 @@ list_safe_zip() {
   while IFS= read -r line; do
     safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
   done < <(unzip -Z1 "$1")
+  wait "$!" || die "cannot list $1: unzip -Z1 exited with status $?"
   # Symlinks in zip files show as 'l' in the mode column of zipinfo.
   while IFS= read -r line; do
     case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
   done < <(unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
+  wait "$!" || die "cannot list $1: the mode listing (unzip -Z -l | sed) exited with status $?"
 }
 
 # canon VAR PATH: VAR set to PATH resolved (realpath -m, symlinks
@@ -308,9 +334,15 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     fi
     if ((verify_only)); then verify_scratch_ok; tmp=$(mktemp -d -- "$vscratch/vcc-fetch.XXXXXX")
     else tmp=$(mktemp -d "$cache/.tmp.XXXXXX"); fi
+    # Until the scratch is removed, an exit (a refusal, or a failed listing
+    # or extraction) attempts its removal after its diagnostic is printed:
+    # process_record runs in a subshell of its own (the two call sites,
+    # below), so the trap is the record's alone, and it is cleared once
+    # the scratch is gone.
+    trap 'scrub "$tmp"' EXIT
     mkdir "$tmp/unpacked"
     for f in "${unpacks[@]}"; do
-      safe_rel "$f" || { rm -rf -- "$tmp"; die "$name: unsafe unpack '$f'"; }
+      safe_rel "$f" || die "$name: unsafe unpack '$f'"
       case "$f" in
         *.tar.gz|*.tgz)
           list_safe_tar "$dir/$f"
@@ -318,7 +350,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
         *.zip)
           list_safe_zip "$dir/$f"
           unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
-        *) rm -rf -- "$tmp"; die "$name: don't know how to unpack $f" ;;
+        *) die "$name: don't know how to unpack $f" ;;
       esac
     done
     # (unpacked's type as seen once, before the comparison: an unlocked
@@ -326,14 +358,12 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     local ut=missing
     if [[ -d "$dir/unpacked" ]]; then ut=dir; elif [[ -e "$dir/unpacked" || -L "$dir/unpacked" ]]; then ut=other; fi
     if [[ "$ut" == dir ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1; then
-      rm -rf -- "$tmp"
+      scrub "$tmp"
     elif ((verify_only)); then
       if [[ "$ut" == dir ]]; then
         head -n 5 "$tmp/diff" >&2
-        rm -rf -- "$tmp"
         die "$name: unpacked tree differs from its verified archives (run without --verify-only to re-extract)"
       fi
-      rm -rf -- "$tmp"
       [[ "$ut" == other ]] && die "$name: $dir/unpacked is not a directory (run without --verify-only to extract the tree)"
       die "$name: unpacked tree missing (run without --verify-only to extract it)"
     else
@@ -343,8 +373,9 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
       echo "  unpack ${unpacks[*]}"
       rm -rf -- "$dir/unpacked"
       mv -T -- "$tmp/unpacked" "$dir/unpacked"
-      rm -rf -- "$tmp"
+      scrub "$tmp"
     fi
+    trap - EXIT
   fi
   # Nothing else may be in the record's directory: the compiler is given
   # these directories (-I, and a source file's own directory), so a stray
@@ -358,21 +389,31 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     while [[ "$e" == */* ]]; do e=${e%/*}; allowed["$e"]=d; done
   done
   ((${#unpacks[@]})) && allowed[unpacked]=d
+  # The scan's find starts in the caller's directory (no record is
+  # entered). Its -path operand is a pattern, so the record's path is
+  # escaped in it (each backslash, '*', '?' and '['): unescaped, a cache
+  # path with '[' or '*' in it would miss unpacked, or prune another
+  # directory whose path the pattern matches, its files unseen (#1580).
+  # (A relative path is given as ./PATH, so that one starting with '-'
+  # is never an option.)
+  local sdir=$dir pat bs='\'
+  [[ "$sdir" == /* ]] || sdir=./$sdir
+  pat=${sdir//"$bs"/"$bs$bs"}; pat=${pat//'*'/"$bs*"}; pat=${pat//'?'/"$bs?"}; pat=${pat//'['/"$bs["}
   while IFS= read -r -d '' e; do
-    e=${e#"$dir"/}
+    e=${e#"$sdir/"}
     case "${allowed[$e]:-}" in
       f) [[ -f "$dir/$e" && ! -L "$dir/$e" ]] || die "$name: $e is not a regular file" ;;
       d) [[ -d "$dir/$e" && ! -L "$dir/$e" ]] || die "$name: $e is not a directory" ;;
       *) die "$name: unexpected file in the cache: $dir/$e (not in tests/MANIFEST; remove it)" ;;
     esac
-  done < <(find "$dir" -mindepth 1 -path "$dir/unpacked" -prune -print0 -o -print0)
-  # A find that fails (a directory it cannot read, the record's own
-  # included, or a read error) may have listed only part of the directory,
-  # and the loop above sees no error: the status of a process substitution
-  # is not the loop's. So its status is taken here (wait on $!, the
-  # substitution; bash 4.4 or later, and an earlier bash's error is a
-  # refusal too), and a failure refuses the record (#1488).
-  wait "$!" || die "$name: find could not list the record directory $dir (its error is above), so a file not in tests/MANIFEST may be hidden in it"
+  done < <(find "$sdir" -mindepth 1 -path "$pat/unpacked" -prune -print0 -o -print0)
+  # A find that fails (a directory it cannot read or search, the record's
+  # own included, or a read error) may have listed only part of the
+  # directory, and the loop above sees no error: the status of a process
+  # substitution is not the loop's. So its status is taken here (wait on
+  # $!, the substitution; bash 4.4 or later, and an earlier bash's error
+  # is a refusal too), and a failure refuses the record (#1488).
+  wait "$!" || die "$name: find could not list the record directory $dir (status $?), so a file not in $manifest may be hidden in it"
   for f in "${selects[@]}"; do
     read -r sha dest < <(printf '%s\n' "$f")
     safe_rel "$dest" || die "$name: unsafe select '$dest'"
@@ -428,7 +469,11 @@ parsed_out() { printf '%s\n' "$parsed"; }
 perr=$(parsed_out | awk -F'\t' '$1 == "ERR" { print $2 }')
 [[ -z "$perr" ]] || die "tests/MANIFEST: $perr"
 
+# (Each record list is read through a process substitution; its status,
+# pipefail's, is taken after it, as in list_safe_tar: a producer that
+# fails may have listed only some of the records, #1577.)
 mapfile -t records < <(parsed_out | cut -f1 | awk '!seen[$0]++')
+wait "$!" || die "$manifest: cannot list its records (the listing exited with status $?)"
 # Every record has exactly one kind, bench or tool.
 declare -A kind_of=()
 for r in "${records[@]}"; do
@@ -444,7 +489,8 @@ if ((${#want[@]})); then
   done
   records=("${want[@]}")
 else
-  mapfile -t records < <(awk -F'\t' '$2 == "kind" && $3 == "bench" { print $1 }' < <(parsed_out))
+  mapfile -t records < <(parsed_out | awk -F'\t' '$2 == "kind" && $3 == "bench" { print $1 }')
+  wait "$!" || die "$manifest: cannot list its bench records (the listing exited with status $?)"
 fi
 
 # A fetch that may write a record holds that record's lock, the file
@@ -455,7 +501,7 @@ fi
 # it), so its cache may be read-only.
 for r in "${records[@]}"; do
   if ((verify_only)); then
-    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | process_record "$r"
+    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | (process_record "$r")
   else
     # (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file
     # system's flock takes an exclusive lock through any descriptor, but
@@ -466,7 +512,7 @@ for r in "${records[@]}"; do
     mkdir -p -- "$cache" || die "cannot make the cache $cache"
     make_lock "$cache/.lock.$r"
     parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' \
-      | { flock 3 && process_record "$r"; } 3< "$cache/.lock.$r"
+      | (flock 3 && process_record "$r") 3< "$cache/.lock.$r"
   fi
 done
 echo "fetch.sh: all checksums verified"

@@ -63,7 +63,7 @@ theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt ⟨fl, 
   | @stuck _ s₁ hst hstk =>
     obtain ⟨hf, hu, hfa, he, ht, hn⟩ := hstk
     have hi := SJRInvAt.star hU hst ⟨(sjInv_init (fl := fl) (vo := vo) h₀).1, (sjInv_init (fl := fl) (vo := vo) h₀).2, trivial⟩
-    rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2.1 hi.2.2 with h | h | h | h | h | ⟨l, s', h⟩
+    rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2.1 hi.2.2 (by simp) with h | h | h | h | h | ⟨l, s', h⟩
     · exact hf h
     · exact hu h
     · exact he h

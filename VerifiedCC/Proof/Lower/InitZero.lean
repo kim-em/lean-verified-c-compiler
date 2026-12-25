@@ -534,7 +534,7 @@ theorem InvAt.zeroNoVol {vo : Bool} (hV : ObjsVolOK ps) {b ty path rest k a stk 
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
   refine hinv.stmtNoVol hV hbx hlv fun hA => ?_
   rw [hty] at hA
-  simp only [Frontend.Typed.initStep] at h₁
+  simp only [Frontend.Typed.initStep, Bool.not_false, Bool.true_or, Bool.true_and] at h₁
   split at h₁
   · rename_i hsub
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
@@ -563,7 +563,7 @@ theorem zeroH_of_obj {vo : Bool} (hS : SettingAt fl vo ps us)
   have hE₀ : (Progress.ctxOf P₀ a).P.enums = (srcL ps).enums a.unit := by
     rw [CStep.enums_of_unit hP₀]; rfl
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
-  simp only [Frontend.Typed.initStep] at h₁
+  simp only [Frontend.Typed.initStep, Bool.not_false, Bool.true_or, Bool.true_and] at h₁
   rw [hT₀, hC₀, hE₀, hsub'] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
   obtain ⟨h₁, hnv⟩ := h₁
@@ -609,7 +609,7 @@ theorem zero_cstep {vo : Bool} (hS : SettingAt fl vo ps us) {log : List C.Event}
   have hE₀ : (Progress.ctxOf P₀ a).P.enums = (srcL ps).enums a.unit := by
     rw [CStep.enums_of_unit hP₀]; rfl
   obtain ⟨h₁, -⟩ := hsteps _ (List.mem_cons_self ..)
-  simp only [Frontend.Typed.initStep] at h₁
+  simp only [Frontend.Typed.initStep, Bool.not_false, Bool.true_or, Bool.true_and] at h₁
   rw [hT₀, hC₀, hE₀, hsub'] at h₁
   simp only [Bool.and_eq_true, Bool.not_eq_true'] at h₁
   obtain ⟨h₁, hnv⟩ := h₁
