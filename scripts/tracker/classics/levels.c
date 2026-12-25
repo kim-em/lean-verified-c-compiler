@@ -5,12 +5,13 @@
  * level, a variadic function whose named parameter is of an enumerated
  * type (software tracker, docs/TRACKER.md).
  *
- * The enums-abi demo: its only construct outside lean-cc's intake is a named
- * parameter of enumerated type of a variadic definition (`level`), refused
- * until ENUMS.md E5 gives enumerated types a variadic class. The
- * trailing arguments are ints, read by va_arg. It took the role over
- * from lights.c when docs/design/ENUMS.md E3-ii admitted enumerated
- * parameters, results and calls.
+ * The enums-abi demo until docs/design/ENUMS.md E5 admitted its named
+ * parameter of enumerated type of a variadic definition (`level`),
+ * placed as its compatible integer type; lean-cc now compiles it, and
+ * opcall.c (an implicit conversion from `enum op *` to `unsigned int *`)
+ * is the demo now. The trailing arguments are ints, read by va_arg. It
+ * took the role over from lights.c when docs/design/ENUMS.md E3-ii
+ * admitted enumerated parameters, results and calls.
  */
 #include <stdarg.h>
 #include <stdio.h>

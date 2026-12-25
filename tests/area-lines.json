@@ -1175,7 +1175,7 @@
   ]
  },
  "tests/debug/run.sh": {
-  "digest": "2f792188492dc28f34785fc748980604fcbba8076a80fb3d0454dd127e7eeb66",
+  "digest": "a82831058cc8922a7b07442d387c28513bafa3964aae25838c5e1afbf4a2dc32",
   "none": [
    "# Debug information in the driver (M11 D1b3a; docs/design/HARDENING.md,",
    "# *D: debug information*; docs/DRIVER.md, *Line tables*): lean-cc -g.",
@@ -1224,7 +1224,17 @@
    "# --- The debug-section read-back (D1b3b-ii; docs/design/HARDENING.md,",
    "cp calls.c main.c \"$rb/\"",
    "# docs/DRIVER.md documents (--gdwarf-4), an ld -r of them, an archive",
-   "# refused (docs/DRIVER.md, *The debug-section read-back*)."
+   "# refused (docs/DRIVER.md, *The debug-section read-back*).",
+   "\"/\" /a.c  \"//\" //a.c  \"/w\" \"a b/c d.h\")",
+   "\"/w\" ./a.c  \"/w\" sub/../x.h  \"/w\" ../a.c  \"/w\" /o/a.c  \"/w\" //a.c  \"/\" //a.c",
+   "\"/w//\" /w//a.c  \"/w//\" /w/a.c  \"/w\" /w/a.c  \"/w\" /w//a.c  \"/w/\" /w/a.c  \"/w\" sub//a.c",
+   "#     (VerifiedCCSpec/Target/X64/LineRows.lean), at the checked link (in",
+   "#     (end), the file table's calls.c (file), default_is_stmt (stmt).",
+   "# --- The line rows read back (D2e0; docs/TRUST.md, *The line rows read",
+   "# tests/lean/DriverTests.lean, linerows_verdict).",
+   "feshapes=(\"\" a.c  \"\" sub/a.c  \"\" /a.c  \".\" a.c  \".\" ./a.c  \".\" sub/../x.h  \"/w//\" a.c",
+   "file \"does not hold its line rows: its file 1 is directory 0, name some \\\"Calls.c\\\", not directory 0, name some \\\"calls.c\\\"\"",
+   "k = b.index(b'calls.c\\0', d, start); b[k] = ord('C')"
   ],
   "target:lean-cc": [
    "ctl \"a map to a directory ending in '/'\" -g \"-fdebug-prefix-map=$(pwd -P)=/rbmap/\" calls.c main.c",
@@ -1260,14 +1270,17 @@
    "if (cd rootA && \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA\"=/vcc-mapped -S \"$phys/rootA/sub/calls.c\" -o A5.s) 2> mp.err \\\n&& python3 -I - rootA/A5.s rootA/nm.s <<'PY'",
    "if (cd \"c,d\" && \"$cc\" -g -fdebug-prefix-map=\"$phys/c,d=/vcc-m,apped\" -c calls.c -o cm.o) 2> mp.err \\\n&& n=$(dwname \"c,d/cm.o\") && [ \"$(sed -n 2,3p <<< \"$n\")\" = \"$(printf '/vcc-m,apped\\n/vcc-m,apped')\" ]; then",
    "if (cd rootA && \"$cc\" -g -fdebug-prefix-map=\"$phys/rootA\"= -c \"$phys/rootA/sub/calls.c\" -o emo.o \\\n&& \"$cc\" -fvcc-require-image-check emo.o mm.o -o emapp && ./emapp && \"$cc\" --check-image=emapp) 2> mp.err \\\n&& f14=$(notefield rootA/emo.o 14) && [ -z \"$f14\" ] && [ \"$(notefield rootA/emo.o 13)\" = g2:5 ] \\\n&& ei=$(LC_ALL=C readelf --debug-dump=info,line rootA/emo.o) \\\n&& has -E 'DW_AT_comp_dir +: \\(indirect (line )?string, offset: [0-9a-fx]+\\): $' <<< \"$ei\" \\\n&& has -E '^  0'$'\\t''\\(indirect line string, offset: [0-9a-fx]+\\): $' <<< \"$ei\"; then",
-   "\"$cc\" -g -gdwarf-4 -S calls.c -o c4.s 2> rb.err && \"$cc\" -g -gdwarf-4 -c calls.c -o c4.o 2>> rb.err \\\n&& \"$cc\" -g -gdwarf-4 -c main.c -o m4.o 2>> rb.err && \"$cc\" -g0 -S calls.c -o c0.s 2>> rb.err \\\n&& \"$cc\" -g0 -c calls.c -o c0.o 2>> rb.err \\\n&& as --gdwarf-4 c4.s -o c4as.o 2>> rb.err && as --gdwarf-3 c4.s -o c4v3.o 2>> rb.err && as c4.s -o c4n.o 2>> rb.err \\\n&& as --gdwarf-5 c0.s -o c0v5.o 2>> rb.err && strip --strip-debug c4.o -o c4s.o 2>> rb.err \\\n&& objcopy --compress-debug-sections=zlib c4.o c4z.o 2>> rb.err \\\n&& objcopy --add-section .debug_line=/dev/null c0.o c0l.o 2>> rb.err \\\n&& ld -r c4.o m4.o -o r4.o 2>> rb.err && ld -r c4v3.o m4.o -o r3.o 2>> rb.err \\\n&& ld -r -S c4.o m4.o -o rS.o 2>> rb.err && ld -r --unique=.debug_info c4.o m4.o -o rU.o 2>> rb.err \\\n&& rm -f lg.a l3.a && ar rcs lg.a c4.o 2>> rb.err && ar rcs l3.a c4v3.o 2>> rb.err \\\n|| { echo \"SETUP $(head -2 rb.err)\"; exit 1; }",
    "rbref \"the -S output assembled with --gdwarf-3, at the checked link\" rb.err \"$v4msg c4v3.o has a compilation unit named \\\"calls.c\\\" in \\\"$(pwd -P)\\\" of version 3, with a line table of version 3\" \\\n\"$cc\" -fvcc-require-image-check c4v3.o m4.o -o rb-app",
    "rbref \"the --gdwarf-3 object in an ld -r object\" rb.err \"$v4msg r3.o has a compilation unit named \\\"calls.c\\\" in \\\"$(pwd -P)\\\" of version 3, with a line table of version 3\" \\\n\"$cc\" -fvcc-require-image-check r3.o -o rb-app",
    "rbref \"the --gdwarf-3 object as an archive member\" rb.err \"$v4msg l3.a(c4v3.o) has a compilation unit named \\\"calls.c\\\" in \\\"$(pwd -P)\\\" of version 3, with a line table of version 3\" \\\n\"$cc\" -fvcc-require-image-check m4.o l3.a -o rb-app",
    "rbref \"the -g0 -S output assembled with --gdwarf-5 (debug sections the record has none of)\" rb.err \\\n\"has a .debug_info or .debug_line section, but its one unit calls.c records no debug information\" \"$cc\" -fvcc-require-image-check c0v5.o m4.o -o rb-app",
    "rbref \"a -g0 object given a .debug_line section\" rb.err \"has a .debug_info or .debug_line section, but its one unit calls.c records no debug information\" \\\n\"$cc\" -fvcc-require-image-check c0l.o m4.o -o rb-app",
    "rbref \"--check-image of an image of the --gdwarf-3 object\" rb.err \"$v4msg rb-v3 has a compilation unit named \\\"calls.c\\\" in \\\"$(pwd -P)\\\" of version 3, with a line table of version 3\" \"$cc\" --check-image=rb-v3",
-   "cc=\"$root/.lake/build/bin/lean-cc\""
+   "cc=\"$root/.lake/build/bin/lean-cc\"",
+   "\"$cc\" -g -gdwarf-4 -S calls.c -o c4.s 2> rb.err && \"$cc\" -g -gdwarf-4 -c calls.c -o c4.o 2>> rb.err \\\n&& \"$cc\" -g -gdwarf-4 -c main.c -o m4.o 2>> rb.err && \"$cc\" -g0 -S calls.c -o c0.s 2>> rb.err \\\n&& \"$cc\" -g0 -c calls.c -o c0.o 2>> rb.err \\\n&& as --gdwarf-4 c4.s -o c4as.o 2>> rb.err && as --gdwarf-3 c4.s -o c4v3.o 2>> rb.err && as c4.s -o c4n.o 2>> rb.err \\\n&& as --gdwarf-5 c0.s -o c0v5.o 2>> rb.err && strip --strip-debug c4.o -o c4s.o 2>> rb.err \\\n&& objcopy --compress-debug-sections=zlib c4.o c4z.o 2>> rb.err \\\n&& objcopy --add-section .debug_line=/dev/null c0.o c0l.o 2>> rb.err \\\n&& ld -r c4.o m4.o -o r4.o 2>> rb.err && ld -r c4v3.o m4.o -o r3.o 2>> rb.err \\\n&& ld -r -S c4.o m4.o -o rS.o 2>> rb.err && ld -r --unique=.debug_info c4.o m4.o -o rU.o 2>> rb.err \\\n&& ld -r --unique=.text c4.o m4.o -o rUt.o 2>> rb.err \\\n&& rm -f lg.a l3.a && ar rcs lg.a c4.o 2>> rb.err && ar rcs l3.a c4v3.o 2>> rb.err \\\n|| { echo \"SETUP $(head -2 rb.err)\"; exit 1; }",
+   "ctl \"an absolute source path, DWARF 4\" -g -gdwarf-4 \"$(pwd -P)/calls.c\" main.c",
+   "ctl \"an absolute source path, DWARF 5\" -g \"$(pwd -P)/calls.c\" main.c",
+   "if \"$cc\" -g -gdwarf-$v -O$o -S calls.c -o lo-c.s 2> rb.err && \"$cc\" -g -gdwarf-$v -O$o -S main.c -o lo-m.s 2>> rb.err \\\n&& \"$cc\" -g -gdwarf-$v -O$o -c calls.c -o lo-c.o 2>> rb.err && \"$cc\" -g -gdwarf-$v -O$o -c main.c -o lo-m.o 2>> rb.err \\\n&& \"$cc\" -fvcc-require-image-check lo-c.o lo-m.o -o rb-lo 2>> rb.err && ./rb-lo \\\n&& \"$cc\" --check-image=rb-lo 2>> rb.err \\\n&& ! grep -q \"no .debug_info or .debug_line section\" rb.err \\\n&& nc=$(rowcount lo-c.o) && nm=$(rowcount lo-m.o); then"
   ],
   "target:vcc-line-rows": [
    "if [ -s rootA/S5.s ] && [ -s rootA/S4.s ] && [ \"$f0\" = $'\\t.file 0 \"/vcc-mapped\" \"sub/calls.c\"' ] \\\n&& [ \"$(grep -c $'^\\t\\.file 0 ' rootA/S5.s)\" = 1 ] && [ \"$(grep -c $'^\\t\\.file 0 ' rootA/S4.s)\" = 0 ] \\\n&& (cd rootA && \"$rows\" --replay-file0 S5.s > r5.out 2> \"$out/mp.err\") && [ \"$(cat rootA/r5.out; echo x)\" = \"$f0\"$'\\n'x ] \\\n&& (cd rootA && \"$rows\" --replay-file0 S4.s > r4.out 2>> \"$out/mp.err\") && [ -e rootA/r4.out ] && [ ! -s rootA/r4.out ]; then",
@@ -2087,7 +2100,7 @@
   ]
  },
  "tests/link-image.sh": {
-  "digest": "f7a121335061ca7032f249a9ccdc7eb43b680607d3bc008cac5990b6fec775b0",
+  "digest": "be3c462f3ce086289326535dfbcbb9beba79b5b9c2bf9ca75f5a8c067c30c074",
   "none": [
    "# The linked-image check end to end (PLAN.md, *Testing*, item 6):",
    "# registered units (VerifiedCC/Target/ImageUnits.lean) printed by",
@@ -2150,8 +2163,8 @@
    "# (a completeness restriction, docs/COMPLETENESS.md).",
    "# MUSL-SH-3 (docs/TRUST.md, *musl's dynamic loader*): the loader is the",
    "pass \"a musl-interpreter PIE needing libc.so, an import from it: passes under --loader=musl\"",
-   "# - clink-e1.c declares f (unused) with struct in holding a one-byte",
-   "#   (packed) enumerated member and clink-e2.c defines it with struct in incomplete: the units"
+   "# - clink-e1.c declares f (unused) with struct in holding a 128-bit",
+   "#   (GNU) enumerated member and clink-e2.c defines it with struct in incomplete: the units"
   ],
   "target:lean-cc": [
    "acceptso \"an import through the PLT (labs)\" imp imp",
@@ -2324,7 +2337,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "0b0897de27c46bb987818bf12cdbb2c179563694555c8633f2158b8ee192f217",
+  "digest": "b133c4d4d8c72184c41eb8337d61e99969fe867c93c40f3cdf91b1cbadaa111b",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2744,10 +2757,10 @@
    "for t in \"twin-get twin-call foreign.o:twin-get.c:10:\" \"twin-flex-get twin-flex-call :twin-flex-get.c:10:\" \\\n\"ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:\" \\\n\"twin-packed-get twin-packed-call :twin-packed-get.c:10:\"; do",
    "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\"",
    "e=\"$out/reject-memcpy-volatile-dst.c.err\"; mvp=\"$root/tests/intake/reject/memcpy-volatile-dst.c\"",
-   "#   functions branch on comparisons, so its counts differ from b.c's,",
-   "#   unit's own compilation's (a.c's folds -7 / 2's negation, and both its",
-   "# stage, with a.c's counts in its own lean-cc report; none at -O0).",
-   "assert c(a[ua]) == [(\"fold\", 1, 1, 0), (\"cmpbr\", 2, 0, 0)] and c(b[ub]) == [(\"fold\", 0, 1, 0), (\"cmpbr\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\"",
+   "#   branch on comparisons, so its counts differ from b.c's, which has",
+   "#   unit, each the unit's own compilation's (a.c's main promotes its",
+   "# timed as its own stage, with a.c's counts in its own lean-cc report;",
+   "assert c(a[ua]) == [(\"promote\", 1, 1, 0), (\"fold\", 1, 1, 0), (\"cmpbr\", 2, 0, 0)] and c(b[ub]) == [(\"promote\", 0, 1, 0), (\"fold\", 0, 1, 0), (\"cmpbr\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a promote, a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\"",
    "#     differently (docs/design/ENUMS.md E3b: GCC 14's typing of a GNU",
    "# (docs/design/ENUMS.md E3b): a call between them passes and returns one,",
    "else fail \"link check: GCC's build of enum-wide-a.c with enum-wide-b.c\"; fi",
@@ -2766,7 +2779,9 @@
    "if gcc -std=c17 -w \"$lu/enum-return.c\" \"$lu/enum-return-env.c\" -o \"$tx/enum-return-gcc\" && got=$(\"$tx/enum-return-gcc\") && [ \"$got\" = 42 ]; then",
    "pass \"link check: GCC's build of enum-return.c with enum-return-env.c prints 42\"",
    "pass \"link check: enum-return.c's call out with an enumerated result is refused at line 12 (slice.type)\"",
-   "# not the first store (docs/C-SEMANTICS.md, Variadic functions, *The"
+   "# not the first store (docs/C-SEMANTICS.md, Variadic functions, *The",
+   "#   Slot promotion in the emitted code (OPT.md M3, `Opt.promote`): f's",
+   "prom_loads='import re, sys"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",

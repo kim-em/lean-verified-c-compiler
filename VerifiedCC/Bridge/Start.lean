@@ -107,6 +107,9 @@ units' or the environment's static storage). -/
   /-- The layout's volatile bytes in the symbol's extent are bytes of
   its block with a volatile bit (volatile part (c), c-1c-ii-b). -/
   vol : ∀ a i, FL.symAddr s = some a → i < blk.size → FL.volB (a + i) = true → blk.VolBits i 1 (fun _ => 255)
+  /-- Every volatile bit of the block lies in the layout's volatile bytes
+  at the symbol's address (`VolCover`; docs/design/ATOMICS.md, A5-1c-iii). -/
+  cover : ∀ a j k, FL.symAddr s = some a → blk.VolatileAt j k → FL.volB (a + j) = true
 
 /-- A startup memory of the units: one block per symbol, as `StartBlock`
 describes; nothing else; the only comparisons recorded put a symbol's
@@ -218,7 +221,7 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     (hstack : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome) :
     InitRel (genvOf gs) gs FL m₀ f₀ := by
   have hI := startMem_inv hwf hm hd
-  refine ⟨startTa gs FL, ⟨hI, ?_, ?_, ?_, hstack, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
+  refine ⟨startTa gs FL, ⟨hI, ?_, ?_, ?_, hstack, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
   · -- sym
     intro s b hb
     have hs := genvOf_iff.1 hb
@@ -312,6 +315,11 @@ theorem init (hwf : FL.WF gs) (hm : StartMem gs FL m₀) (hd : DataImage gs FL m
     obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
     rw [startTa_eq hs] at hta
     exact hS.vol a i hta hi hv
+  · -- cover
+    intro b blk a j k hb _ _ hta hv
+    obtain ⟨s, hs, hS⟩ := symAt_of_block hm hb
+    rw [startTa_eq hs] at hta
+    exact hS.cover a j k hta hv
 
 /-- The stack is mapped in the loaded image (`InitInv.stackMapped`, in the
 form `Select.correct` takes). -/

@@ -14,7 +14,7 @@ import VerifiedCC.Proof.Lower.Syms
 statement the definition is entered at (`LowEntryAt`, from temporary 0)
 in the function's context `funcCtx`: its body (`LowS`), or, with a
 volatile parameter, `C.volEntry`'s, whose parameter reads are `entry`
-reads by their shape (`convKind`). Its signature is that of the function type. Its slots
+reads by their marker and shape (`convKind`). Its signature is that of the function type. Its slots
 are the definition's objects, parameters then locals, in that order
 (`funcVars`: one slot per object, so a function with one parameter and
 one local has two); its parameter list is the parameters' slots alone,
@@ -42,7 +42,7 @@ def funcCtx (T : Target) (P : Program) (body : FunctionBody) : SCtx :=
 parameter, the lowering of its body (`LowSAt`); for one with a volatile
 parameter, the lowering of `C.volEntry`'s block, its first statements
 the volatile parameters' initialisations, whose reads are `entry` reads
-by their shape (`convKind`) in a context whose entry-read test is the
+by their marker and shape (`convKind`) in a context whose entry-read test is the
 body's (`entryAtOf body`, as `funcCtx` sets it). -/
 def LowEntryAt (fl : Bool) (X : SCtx) (body : FunctionBody) (n : Nat) (S : Lc.Stmt) (n' : Nat) : Prop :=
   (C.hasVolParam body = false ∧ LowSAt fl X body.body n S n') ∨
@@ -227,7 +227,7 @@ theorem func_slots {T : Target} {P : Program} {f : FunctionDecl} {body : Functio
 
 /-- A lowered function's variadic record is `Lower.vaOf`'s. -/
 theorem func_va {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
-    (h : func T P.view f body fl = .ok fn) : vaOf f body = .ok fn.va := by
+    (h : func T P.view f body fl = .ok fn) : vaOf P.view.enums f body = .ok fn.va := by
   cases hm : C.retInMem T P.composites P.enums f.type.ret.ty
   · rw [func_eq_scalar hm] at h; unfold funcScalar at h
     obtain ⟨slots, -, h⟩ := bind_ok h
@@ -242,7 +242,8 @@ theorem func_va {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBo
 
 /-- A definition's lowering records no variadic entry exactly when it
 is not variadic (`Lower.vaOf`). -/
-theorem vaOf_none_iff {f : FunctionDecl} {body : FunctionBody} : vaOf f body = .ok none ↔ f.type.variadic = false := by
+theorem vaOf_none_iff {es : Array EnumInfo} {f : FunctionDecl} {body : FunctionBody} :
+    vaOf es f body = .ok none ↔ f.type.variadic = false := by
   unfold vaOf
   cases hv : f.type.variadic
   · simp; rfl
@@ -253,7 +254,7 @@ theorem vaOf_none_iff {f : FunctionDecl} {body : FunctionBody} : vaOf f body = .
 definition is not variadic. -/
 theorem func_va_none {T : Target} {P : Program} {f : FunctionDecl} {body : FunctionBody} {fn : Lc.Func} {fl : Bool}
     (h : func T P.view f body fl = .ok fn) : fn.va = none ↔ f.type.variadic = false := by
-  rw [← vaOf_none_iff, func_va h]
+  rw [← vaOf_none_iff (es := P.view.enums), func_va h]
   constructor
   · intro h'; rw [h']
   · intro h'; injection h'

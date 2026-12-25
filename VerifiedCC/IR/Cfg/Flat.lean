@@ -4,7 +4,9 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.IR.Expr.Flat
 import VerifiedCC.IR.VaEntry
+import VerifiedCCSpec.C.BitField
 import VerifiedCC.Bridge.Layout
+import VerifiedCC.Bridge.SlotVol
 import VerifiedCC.Bridge.FlatMem
 import VerifiedCCSpec.Sem.Behaviour
 
@@ -45,14 +47,20 @@ promoted:
   program may access a stack buffer the environment announced there
   (`accReserved`). A returning activation's frame
   may hold anything afterwards (`FrameMem`).
-* **Volatile bytes.** An ordinary access (`FAct.instr`) to a byte of the
-  volatile parts of the units' static objects (`FlatLayout.vols`) is
-  undefined too: `ordReserved` rejects a hit byte in the layout's static
-  volatile ranges, as an ordinary access to a volatile byte is on the
-  block side (`IR.NoVolHit`); a volatile access (`FAct.vinstr`) is not.
-  The block side's one exception, an ordinary `load` of kind `entry` of
-  an activation's slot (`IR.LoadOk`), needs none here: the bridge shows
-  from stack-slot placement that a slot is in none of those ranges
+* **Volatile bytes.** An ordinary access (`FAct.instr`) to a volatile
+  byte is undefined too: `ordReserved` rejects a byte of the volatile
+  parts of the units' static objects (`FlatLayout.vols`) or of the live
+  frames' slots (`frameVolB`, `Bridge.slotVolB`: the bytes at which a
+  slot's declared type has a volatile bit; the third volatile flip), as
+  an ordinary access to a volatile byte is on the block side
+  (`IR.NoVolHit`); a volatile access (`FAct.vinstr`) is not, and an
+  atomic access that touches one is a hit (`FAct.atomHit`, the
+  classifier), which makes an event (`FStep.atomVol`) or, where the
+  access's own checks fail, goes wrong (`FStep.atomVolWrong`). The block side's
+  one exception, an ordinary `load` of kind `entry` of an activation's
+  slot (`IR.LoadOk`), is checked against `entryReserved`, which leaves
+  the frames' volatile bytes out (`instrReserved`); the bridge shows from
+  stack-slot placement that a slot is in none of the static ranges
   (`ActRel.slot_notVol`).
 * **The stack is finite.** A call whose frame would reach below
   `FL.stackLo` faults (`fault`, the spike's `callFault`): the back end
@@ -250,16 +258,108 @@ as its callee's stack parameter, which it may pass to a callback). -/
 def accReserved (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Bool :=
   runReserved a stk x && !(inHeap a.heap x && inWindows FL.top (pendSps stk) x)
 
+/-- The volatile bytes of the activation's static slots (`Bridge.slotVolB`:
+byte `j` of a slot whose declared type has a volatile bit at `j`, at
+the slot's place in the frame; the third volatile flip,
+docs/design/VOLATILE.md). They are the frame's for the whole activation,
+as its slots' bytes are, whichever instances are live: the block
+semantics decides which accesses to them are defined. -/
+noncomputable def FAct.volSlotB (a : FAct) (x : Nat) : Bool :=
+  slotVolB a.fn.tables a.unit a.fn.slots a.fl a.base x
+
+/-- The volatile slot bytes of the suspended activations of a call stack. -/
+noncomputable def stackVolB : List FFrame → Nat → Bool
+  | [], _ => false
+  | .internal a .. :: stk, x => a.volSlotB x || stackVolB stk x
+  | .pending a .. :: stk, x => a.volSlotB x || stackVolB stk x
+
+/-- **The volatile bytes of the live frames** while activation `a` runs
+on call stack `stk`: its own slots' and the suspended activations'
+(`FAct.volSlotB`). -/
+noncomputable def frameVolB (a : FAct) (stk : List FFrame) (x : Nat) : Bool := a.volSlotB x || stackVolB stk x
+
+/-- **The volatile bytes** while activation `a` runs on call stack `stk`:
+the units' static objects' (`FlatLayout.volB`) and the live frames'
+(`frameVolB`). This is the volatility mask of `ordReserved` and of
+`FAct.atomHit`; which access is defined at it is `instrReserved`'s and
+`FStep`'s: an ordinary access other than an entry read is not
+(`ordReserved`), an entry read is checked against `entryReserved`
+instead, and an atomic access that touches it is a hit, with an event
+(`FStep.atomVol`) or wrong (`FStep.atomVolWrong`). -/
+noncomputable def volAllB (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Bool :=
+  FL.volB x || frameVolB a stk x
+
 /-- The bytes an ordinary program access (`FAct.instr`, `FStep.instr`)
-may not touch: those of `accReserved`, and the volatile bytes of the
-units' static objects (`FlatLayout.volB`; volatile part (c), c-1c-ii-b).
-A volatile access (`FAct.vinstr`) is checked against `accReserved`
-only. -/
-def ordReserved (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Bool :=
-  accReserved FL a stk x || FL.volB x
+may not touch: those of `accReserved`, and the volatile bytes
+(`volAllB`: the units' static objects', `FlatLayout.volB`, volatile part
+(c), c-1c-ii-b; and the live frames' slots', `frameVolB`, the third
+volatile flip). A volatile access (`FAct.vinstr`) is checked against
+`accReserved` only, and an entry read (`Instr.isEntryLoad`) against
+`entryReserved` (`instrReserved`). -/
+noncomputable def ordReserved (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Bool :=
+  accReserved FL a stk x || volAllB FL a stk x
 
 theorem ordReserved_eq (FL : FlatLayout) (a : FAct) (stk : List FFrame) :
-    ordReserved FL a stk = fun x => accReserved FL a stk x || FL.volB x := rfl
+    ordReserved FL a stk = fun x => accReserved FL a stk x || volAllB FL a stk x := rfl
+
+/-- The bytes the entry read of a volatile parameter (`Instr.isEntryLoad`)
+may not touch: those of `accReserved`, and the units' static objects'
+volatile bytes (`FlatLayout.volB`), not the frames' (`frameVolB`);
+`instrReserved` applies it to an entry read in place of `ordReserved`.
+The block semantics defines the read, an ordinary `load` of kind
+`entry`, at one of the activation's slots whatever its volatile bits
+(`IR.LoadOk`; C's `paramRead`, `C.EntryRead`). The flat machine's read
+is still undefined where its address does not evaluate, or a byte is in
+`entryReserved` or unmapped; a byte of `frameVolB` alone does not make
+it undefined, at any frame, more than the block semantics, which the
+refinement permits. -/
+def entryReserved (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Bool :=
+  accReserved FL a stk x || FL.volB x
+
+/-- An ordinary `load` of kind `entry` (`IR.LoadKind.entry`): the entry
+read of a volatile parameter's bound value. -/
+def _root_.VerifiedCC.IR.Instr.isEntryLoad : Instr → Bool
+  | .load _ _ _ .entry => true
+  | _ => false
+
+/-- The bytes instruction `i` may not touch, when it is run by `FAct.instr`
+(`FStep.instr`): `entryReserved` for an entry read, `ordReserved`
+otherwise. -/
+noncomputable def instrReserved (FL : FlatLayout) (a : FAct) (stk : List FFrame) (i : Instr) : Nat → Bool :=
+  if i.isEntryLoad then entryReserved FL a stk else ordReserved FL a stk
+
+theorem instrReserved_of_not_entry {FL : FlatLayout} {a : FAct} {stk : List FFrame} {i : Instr}
+    (h : i.isEntryLoad = false) : instrReserved FL a stk i = ordReserved FL a stk := by
+  simp [instrReserved, h]
+
+theorem instrReserved_of_entry {FL : FlatLayout} {a : FAct} {stk : List FFrame} {i : Instr}
+    (h : i.isEntryLoad = true) : instrReserved FL a stk i = entryReserved FL a stk := by
+  simp [instrReserved, h]
+
+/-- Every byte `instrReserved` holds, `ordReserved` holds. -/
+theorem instrReserved_le {FL : FlatLayout} {a : FAct} {stk : List FFrame} {i : Instr} {x : Nat}
+    (h : instrReserved FL a stk i x = true) : ordReserved FL a stk x = true := by
+  unfold instrReserved at h
+  split at h
+  · simp only [entryReserved, Bool.or_eq_true] at h
+    simp only [ordReserved, volAllB, Bool.or_eq_true]
+    rcases h with h | h
+    · exact .inl h
+    · exact .inr (.inl h)
+  · exact h
+
+/-- `instrReserved` holds the static objects' volatile bytes and
+`accReserved`'s. -/
+theorem instrReserved_ge {FL : FlatLayout} {a : FAct} {stk : List FFrame} (i : Instr) {x : Nat}
+    (h : (accReserved FL a stk x || FL.volB x) = true) : instrReserved FL a stk i x = true := by
+  unfold instrReserved
+  split
+  · exact h
+  · simp only [Bool.or_eq_true] at h
+    simp only [ordReserved, volAllB, Bool.or_eq_true]
+    rcases h with h | h
+    · exact .inl h
+    · exact .inr (.inl h)
 
 /-- The reserved bytes the environment's listed reads and writes may
 not touch at a wait state with call stack `stk`: the suspended frames'
@@ -621,8 +721,10 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       if z.toNat = 0 then none else
         pure (a.temps.set x (BitVec.ofInt 64 (((v.toNat : Int) - w.toNat) / z.toNat)), m)
   /- Milestone 9's atomic operations (docs/design/ATOMICS.md, PR A2),
-  under the sequential semantics: with one thread an atomic access is an
-  ordinary one, and its order changes nothing. An atomic load reads as
+  under the sequential semantics: with one thread an atomic access that
+  is no volatile hit (`FAct.atomHit`, taken by `FStep.atomVol` and
+  `FStep.atomVolWrong` instead) is an ordinary one, and its order
+  changes nothing. An atomic load reads as
   `load` does (for `fn`, a pointer to a function, the same eight bytes),
   an atomic store writes as `store` does, and a fence does nothing. -/
   | @Instr.aload t x p _ _ _ => do
@@ -706,6 +808,28 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
         let m' ← storeBytes R W m dv.toNat bs
         pure (a.temps, m')
       else none
+  /- docs/design/BITFIELDS.md, BF-1: a bit-field's access reads the bytes that hold
+  its bits (`C.bfCoverOff`, `C.bfCoverLen`), from the structure's
+  address; a load takes the field's value from them (`C.bfValue`), in
+  its temporary's width, and a store writes them back with the field's
+  bits replaced (`C.bfMerge`, of the value at the temporary's
+  signedness), the other bits as they were. An initialisation behaves as
+  a store, as `init` does. Undefined where those bytes run past `2 ^ 64`,
+  as for `va_start` (no object of the source does, `C.Mem.addrBound`). -/
+  | @Instr.bfload w _ x p bf _ => do
+      let addr ← a.eval FL p
+      if addr.toNat + C.bfCoverOff bf + C.bfCoverLen bf ≤ 2 ^ 64 then
+        let bs ← loadBytes R m (addr.toNat + C.bfCoverOff bf) (C.bfCoverLen bf)
+        pure (a.temps.set x (show BitVec w.n from BitVec.ofInt w.n (C.bfValue bf bs)), m)
+      else none
+  | @Instr.bfstore _ s p v bf _ _ => do
+      let addr ← a.eval FL p
+      let y ← a.eval FL v
+      if addr.toNat + C.bfCoverOff bf + C.bfCoverLen bf ≤ 2 ^ 64 then
+        let bs ← loadBytes R m (addr.toNat + C.bfCoverOff bf) (C.bfCoverLen bf)
+        let m' ← storeBytes R W m (addr.toNat + C.bfCoverOff bf) (C.bfMerge bf bs (ival s y))
+        pure (a.temps, m')
+      else none
 
 /-- One volatile access (`Cfg.isVol`), with reserved bytes `R` and bytes
 `W` a store may not write: its event, the new temporaries and memory, or
@@ -725,6 +849,199 @@ def FAct.vinstr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : I
       let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
       pure (.vol true addr.toNat (.mk t.width x), a.temps, m')
   | _ => none
+
+/-- An atomic access (`aload`, `astore`, `armw`) whose bytes touch the
+volatile bytes while `a` runs on call stack `stk` (`volAllB`: the
+layout's static volatile byte ranges, `FlatLayout.volB`, docs/design/ATOMICS.md,
+A5-1c-iii; and the live frames' volatile slot bytes, `frameVolB`, the
+third volatile flip): the flat counterpart of the block rule's hit
+(`IR.AtomVolInstrStep`, `¬ IR.NoVolHit`), which the bridge shows agrees
+with it (`Bridge.VolAt`, `Bridge.VolCover`).
+`false` for every other instruction, and where the address does not
+evaluate. -/
+noncomputable def FAct.atomHit (FL : FlatLayout) (a : FAct) (stk : List FFrame) : Instr → Bool
+  | @Instr.aload t _ p _ _ _ | @Instr.astore t p _ _ _ | @Instr.armw t _ _ p _ _ _ _ =>
+      match a.eval FL p with
+      | some addr => touches (volAllB FL a stk) addr.toNat (t.width / 8)
+      | none => false
+  | _ => false
+
+/-- An atomic access that hits a volatile byte (`FAct.atomHit`), with
+reserved bytes `R` and bytes `W` a store may not write: its event, as a
+volatile access makes one (`FAct.vinstr`), the new temporaries and
+memory, or `none` if it is undefined. An atomic load and store make
+`vload`'s and `vstore`'s events; a read-modify-write reads the old word,
+writes `ARmwOp.bits` of it and the operand, and makes one `volRMW`
+event with both words (`IR.AtomVolInstrStep.rmw`). -/
+def FAct.avinstr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : Instr → Option (C.Event × FTemps × FMem)
+  | @Instr.aload t x p _ _ _ => do
+      let addr ← a.eval FL p
+      let bs ← loadBytes R m addr.toNat (t.width / 8)
+      let v : BitVec t.width := ofBytes t.width bs
+      pure (.vol false addr.toNat (.mk t.width v), a.temps.set x v, m)
+  | @Instr.astore t p v _ _ => do
+      let addr ← a.eval FL p
+      let x ← a.eval FL v
+      let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
+      pure (.vol true addr.toNat (.mk t.width x), a.temps, m')
+  | @Instr.armw t op x p v _ _ _ => do
+      let addr ← a.eval FL p
+      let y ← a.eval FL v
+      let bs ← loadBytes R m addr.toNat (t.width / 8)
+      let old : BitVec t.width := ofBytes t.width bs
+      let m' ← storeBytes R W m addr.toNat (bytesOf (op.bits old y) (t.width / 8))
+      pure (.volRMW addr.toNat (.mk t.width old) (.mk t.width (op.bits old y)), a.temps.set x old, m')
+  | _ => none
+
+/-- A superset of touched bytes is touched. -/
+theorem touches_mono {R V : Nat → Bool} (h : ∀ x, V x = true → R x = true) {a n : Nat}
+    (hv : touches V a n = true) : touches R a n = true := by
+  simp only [touches, List.any_eq_true] at hv ⊢
+  obtain ⟨i, hi, hx⟩ := hv
+  exact ⟨i, hi, h _ hx⟩
+
+/-- An atomic access that hits a volatile byte has no ordinary flat step:
+`ordReserved` holds the volatile bytes, which its bytes touch
+(`FAct.atomHit`). -/
+theorem FAct.instr_none_of_atomHit {FL : FlatLayout} {a : FAct} {stk : List FFrame} {W : Nat → Bool} {m : FMem}
+    {i : Instr} (h : a.atomHit FL stk i = true) : a.instr FL (instrReserved FL a stk i) W m i = none := by
+  have hR : ∀ {x n : Nat}, touches (volAllB FL a stk) x n = true → touches (ordReserved FL a stk) x n = true :=
+    touches_mono fun x hx => by simp [ordReserved, hx]
+  cases i with
+  | @aload t x p al o k | @astore t p v al o | @armw t op x p v al o k =>
+    simp only [FAct.atomHit] at h
+    rw [instrReserved_of_not_entry rfl]
+    cases he : a.eval FL p with
+    | none => simp [he] at h
+    | some addr =>
+      simp only [he] at h
+      simp [FAct.instr, he, loadBytes, storeBytes, bytesOf, hR h]
+  | _ => simp [FAct.atomHit] at h
+
+/-! ### Fewer reserved bytes
+
+A flat instruction that is defined under reserved bytes `R` is defined,
+with the same result, under any fewer (`FAct.instr_mono`): `Mx`, whose
+ordinary accesses refuse the static volatile bytes only
+(`Mx.ordReserved`, `entryReserved`'s bytes), runs selection's tiles of
+an instruction the flat machine runs under `instrReserved`. -/
+
+section Mono
+variable {R R' : Nat → Bool} (hR : ∀ x, R' x = true → R x = true)
+include hR
+
+theorem touches_false_mono {a n : Nat} (h : touches R a n = false) : touches R' a n = false := by
+  cases h' : touches R' a n
+  · rfl
+  · rw [touches_mono hR h'] at h; cases h
+
+theorem loadBytes_mono {m : FMem} {a n : Nat} {bs : List (BitVec 8)} (h : loadBytes R m a n = some bs) :
+    loadBytes R' m a n = some bs := by
+  unfold loadBytes at h ⊢
+  cases ht : touches R a n
+  · rw [ht] at h; rw [touches_false_mono hR ht]; exact h
+  · rw [ht] at h; cases h
+
+theorem storeBytes_mono {W : Nat → Bool} {m m' : FMem} {a : Nat} {bs : List (BitVec 8)}
+    (h : storeBytes R W m a bs = some m') : storeBytes R' W m a bs = some m' := by
+  unfold storeBytes at h ⊢
+  cases ht : touches R a bs.length
+  · rw [ht] at h; rw [touches_false_mono hR ht]; exact h
+  · rw [ht] at h; simp at h
+
+theorem copyPieces_mono {W : Nat → Bool} {d s : BitVec 64} {k : Nat} :
+    ∀ {o q : Nat} {m m' : FMem}, copyPieces R W d s k o q m = some m' → copyPieces R' W d s k o q m = some m'
+  | _, 0, _, _, h => h
+  | o, q + 1, m, m', h => by
+    simp only [copyPieces, Option.bind_eq_bind, Option.bind_eq_some_iff] at h ⊢
+    obtain ⟨bs, h1, m₁, h2, h3⟩ := h
+    exact ⟨bs, loadBytes_mono hR h1, m₁, storeBytes_mono hR h2, copyPieces_mono h3⟩
+
+theorem copyBytes_mono {W : Nat → Bool} {d s : BitVec 64} {n : Nat} {m m' : FMem}
+    (h : copyBytes R W d s n m = some m') : copyBytes R' W d s n m = some m' := by
+  simp only [copyBytes, Option.bind_eq_bind, Option.bind_eq_some_iff] at h ⊢
+  obtain ⟨m₁, h1, h2⟩ := h
+  exact ⟨m₁, copyPieces_mono hR h1, copyPieces_mono hR h2⟩
+
+theorem zeroBytes_mono {W : Nat → Bool} {d : BitVec 64} :
+    ∀ {pad : List Nat} {m m' : FMem}, zeroBytes R W d pad m = some m' → zeroBytes R' W d pad m = some m'
+  | [], _, _, h => h
+  | o :: os, m, m', h => by
+    simp only [zeroBytes, Option.bind_eq_bind, Option.bind_eq_some_iff] at h ⊢
+    obtain ⟨m₁, h1, h2⟩ := h
+    exact ⟨m₁, storeBytes_mono hR h1, zeroBytes_mono h2⟩
+
+/-- **A defined flat instruction is defined under fewer reserved bytes**,
+with the same result. -/
+theorem FAct.instr_mono {FL : FlatLayout} {a : FAct} {W : Nat → Bool} {m : FMem} {i : Instr}
+    {r : FTemps × FMem} (h : a.instr FL R W m i = some r) : a.instr FL R' W m i = some r := by
+  cases i <;> simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h ⊢
+  all_goals first
+    | exact h
+    | (obtain ⟨x₁, h₁, h⟩ := h
+       first
+        | exact ⟨x₁, h₁, h⟩
+        | exact ⟨x₁, h₁, by
+            first
+              | (obtain ⟨x₂, h₂, h⟩ := h; exact ⟨x₂, loadBytes_mono hR h₂, h⟩)
+              | (obtain ⟨x₂, h₂, h⟩ := h; exact ⟨x₂, h₂, by
+                  first
+                    | (obtain ⟨x₃, h₃, h⟩ := h; exact ⟨x₃, storeBytes_mono hR h₃, h⟩)
+                    | (obtain ⟨x₃, h₃, h⟩ := h; exact ⟨x₃, loadBytes_mono hR h₃, by
+                        obtain ⟨x₄, h₄, h⟩ := h; exact ⟨x₄, storeBytes_mono hR h₄, h⟩⟩)
+                    | (obtain ⟨x₃, h₃, h⟩ := h; exact ⟨x₃, copyBytes_mono hR h₃, by
+                        obtain ⟨x₄, h₄, h⟩ := h; exact ⟨x₄, zeroBytes_mono hR h₄, h⟩⟩)
+                    | exact h⟩)
+              | exact h⟩)
+    | skip
+  case vaStart =>
+    obtain ⟨g, h1, r₀, h2, x, h3, h⟩ := h
+    refine ⟨g, h1, r₀, h2, x, h3, ?_⟩
+    split at h
+    · rw [if_pos (by assumption)]
+      simp only [Option.bind_eq_some_iff] at h ⊢
+      obtain ⟨m₁, h4, h5⟩ := h
+      exact ⟨m₁, storeBytes_mono hR h4, h5⟩
+    · cases h
+  case vaArg =>
+    obtain ⟨x, h3, h⟩ := h
+    refine ⟨x, h3, ?_⟩
+    split at h
+    · rw [if_pos (by assumption)]
+      simp only [Option.bind_eq_some_iff] at h ⊢
+      obtain ⟨hd, h4, bs, h5, m₁, h6, m₂, h7, h8⟩ := h
+      exact ⟨hd, loadBytes_mono hR h4, bs, loadBytes_mono hR h5, m₁, storeBytes_mono hR h6, m₂,
+        storeBytes_mono hR h7, h8⟩
+    · cases h
+  case vaCopy =>
+    obtain ⟨x, h3, y, h4, h⟩ := h
+    refine ⟨x, h3, y, h4, ?_⟩
+    split at h
+    · rw [if_pos (by assumption)]
+      simp only [Option.bind_eq_some_iff] at h ⊢
+      obtain ⟨bs, h5, m₁, h6, h7⟩ := h
+      exact ⟨bs, loadBytes_mono hR h5, m₁, storeBytes_mono hR h6, h7⟩
+    · cases h
+  case bfload =>
+    obtain ⟨x, h3, h⟩ := h
+    refine ⟨x, h3, ?_⟩
+    split at h
+    · rw [if_pos (by assumption)]
+      simp only [Option.bind_eq_some_iff] at h ⊢
+      obtain ⟨bs, h5, h6⟩ := h
+      exact ⟨bs, loadBytes_mono hR h5, h6⟩
+    · cases h
+  case bfstore =>
+    obtain ⟨x, h3, y, h4, h⟩ := h
+    refine ⟨x, h3, y, h4, ?_⟩
+    split at h
+    · rw [if_pos (by assumption)]
+      simp only [Option.bind_eq_some_iff] at h ⊢
+      obtain ⟨bs, h5, m₁, h6, h7⟩ := h
+      exact ⟨bs, loadBytes_mono hR h5, m₁, storeBytes_mono hR h6, h7⟩
+    · cases h
+
+end Mono
 
 /-! ### States and steps -/
 
@@ -1046,14 +1363,26 @@ inductive FStep : FState → Option C.Event → FState → Prop
       (a.dynSize FL i = some none ∨ ∃ v, a.dynSize FL i = some (some v) ∧ C.Mem.addrBound < 16 + C.vlaBytes v.toNat) →
       FStep (.run a (i :: body) term stk m) none .wrong
   | instr {a i body term stk m temps m'} :
-      a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = some (temps, m') →
+      a.instr FL (instrReserved FL a stk i) (fun x => !writableB gs FL a.heap x) m i = some (temps, m') →
       FStep (.run a (.op i :: body) term stk m) none (.run { a with temps } body term stk m')
   /-- An instruction the flat machine does not run: an undefined one (an
   undefined integer operation, an access to reserved, volatile
   (`ordReserved`) or unmapped bytes, a store to a byte not known to be
-  writable, `writableB`). -/
+  writable, `writableB`; `instrReserved`). Not an atomic access that hits a volatile byte
+  (`FAct.atomHit`), which `atomVol` runs. -/
   | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) → isVol i = false →
-      a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
+      a.atomHit FL stk i = false →
+      a.instr FL (instrReserved FL a stk i) (fun x => !writableB gs FL a.heap x) m i = none →
+      FStep (.run a (.op i :: body) term stk m) none .wrong
+  /-- An atomic access that hits a volatile byte (`FAct.atomHit`,
+  `FAct.avinstr`), with its event, checked against `accReserved` as a
+  volatile access is (docs/design/ATOMICS.md, A5-1c-iii). -/
+  | atomVol {a i body term stk m ev temps m'} : a.atomHit FL stk i = true →
+      a.avinstr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = some (ev, temps, m') →
+      FStep (.run a (.op i :: body) term stk m) (some ev) (.run { a with temps } body term stk m')
+  /-- An undefined atomic access that hits a volatile byte (as `volWrong`). -/
+  | atomVolWrong {a i body term stk m} : a.atomHit FL stk i = true →
+      a.avinstr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
       FStep (.run a (.op i :: body) term stk m) none .wrong
   /-- A volatile access (`FAct.vinstr`), with its event. -/
   | vol {a i body term stk m ev temps m'} : isVol i = true →

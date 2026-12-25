@@ -125,8 +125,8 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
       LowRAt X fl (.mk (.alignofType t v e) ty c l) n [] (some ⟨.int w s, constOf w s v⟩) n
   | load {fl e ty c l n code a n₁ t al cf fe rp} : LowLAt X fl e n code a n₁ → styOf? X.P.enums X.T ty.ty fl = some t →
       C.alignOf X.T X.P.enums e.ty.ty = some al → e.ty.quals.volatile = false →
-      (convKind X e = .entry → ∃ s, a = .slot s) →
-      LowRAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (convKind X e))])
+      (convKind X e cf = .entry → ∃ s, a = .slot s) →
+      LowRAt X fl (.mk (.conv .lvalue e cf fe rp) ty c l) n (code ++ [.instr (.load (⟨n₁⟩ : Temp t) a al (convKind X e cf))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)
   | arrayDecay {fl e ty c l n code a n₁ cf fe rp} : LowLAt X fl e n code a n₁ →
       LowRAt X fl (.mk (.conv .arrayDecay e cf fe rp) ty c l) n code (some ⟨.ptr, a⟩) n₁
@@ -183,7 +183,7 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
   /-- `va_arg(ap, T)` (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`,
   `vaArgSseOvf`): the pointer, then the `vaArg` through it at `T`'s IR
   type, for a `T` of one eightbyte (`vaArgTyOk`). -/
-  | vaArg {fl e ty c l n code p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
+  | vaArg {fl e ty c l n code p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk (C.vaTy X.P.enums ty.ty) = true →
       LowRAt X fl e n code (some ⟨.ptr, p⟩) n₁ →
       LowRAt X fl (.mk (.vaArg e) ty c l) n (code ++ [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))])
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)

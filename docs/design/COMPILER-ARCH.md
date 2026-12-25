@@ -67,9 +67,10 @@ left so marked.
 ```
 
 `Compile.compileUnit o p = compileWith Backend.x64 o p`
-(`VerifiedCC/Compile/Pipeline.lean`) is the compiler; the main
+(`VerifiedCC/Compile/X64.lean`; `compileWith` is in
+`VerifiedCC/Compile/Pipeline.lean`) is the compiler; the main
 theorems are about `compileObj o p = (compileUnit o p).map
-Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
+Obj.toObject` (`Compile/X64.lean`, and `scripts/main-compiler.txt`).
 
 ### Decisions
 
@@ -147,13 +148,17 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
   its selection takes of the middle end's output (`ready`, decided;
   x86-64's is `ShapeExtra.check`, and the pipeline's
   `Compile.checkLinearised B` checks it), a total selection, an
-  emission, an artifact. Above `Cfg` the passes are not
-  parameterised by the target, but they are not target-independent
+  emission, an artifact, and since milestone 13's R3 the C-level target
+  the lowering is at (`cTarget`). Above `Cfg` only the lowering is
+  parameterised by the target, and the passes are not target-independent
   either: the intake checks the unit's target name (`Slice.targetName`,
   `x86_64-linux`), the slice hard-codes x86-64 Linux for its
   target-dependent calculations and takes the layouts recorded in the
-  AST as they are (docs/TRUST.md: a unit's recorded `sizeof` and layouts are not checked against the profile), `lower`
-  lowers at `Target.x86_64_linux` (`Lower.unit Target.x86_64_linux`), and
+  AST as they are (docs/TRUST.md: the target-parametric refinement and safety statements have no general premise that the recorded `sizeof` and layouts agree with the profile; `WellTyped`, a premise of `TotalWTStatement`, recomputes retained `sizeof` values, and the intake compares some layouts, such as a member's alignment), the
+  lowering takes the back end's C-level target (`Backend.cTarget`,
+  `lowerFor B.cTarget`, milestone 13's R3; x86-64's is
+  `Target.x86_64_linux`), while `checkLowered`'s typing facts are
+  x86-64's, and
   the target enters through the frontend's data layout
   (`LeanCFrontend.Target`) and the flat layout's stack convention. The
   checks between the passes are fixed too: `progExtra`'s slot alignment
@@ -185,7 +190,7 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
 | `Backend/X64/Obj.lean` | `Obj` (checked asm program + model sections + symbol definitions), `Obj.component` (real) |
 | `Compile/Error.lean` | `CompileError` (`rejected`, `internal`), `Opts` (`unitTag`) |
 | `Compile/{Lower,Linearise}.lean`, `Backend/X64/{Select,Emit}.lean` | the passes (in the skeleton, signatures with placeholder bodies; now the lanes' real bodies, see below) |
-| `Backend/Target.lean`, `Backend/X64.lean`, `Compile/Pipeline.lean` | `Backend`, `x64`, `compileWith`, `compileUnit` |
+| `Backend/Target.lean`, `Backend/X64.lean`, `Compile/Pipeline.lean`, `Compile/X64.lean` | `Backend`, `x64`, `compileWith` (`Pipeline`), `compileUnit` (`X64`) |
 
 Restricted by construction (PLAN.md, *Typed intermediate languages*):
 an ill-typed operand is unrepresentable (`Expr t`, `Temp t`); pointer

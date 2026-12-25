@@ -20,7 +20,8 @@ block identifier, and is a block owned by the units. Being below `next`
 matters: the environment's allocations take `next` (`Mem.alloc`), so
 they never replace a live instance. The memory relation `OwnK` (more
 block identifiers in use, and every block below the old `next` still
-there with its owner) holds across every step.
+there with its owner and its other allocation attributes, `Block.attrs`)
+holds across every step to a running or waiting state.
 -/
 
 namespace VerifiedCC.Bridge.LiveOwner
@@ -30,11 +31,21 @@ open VerifiedCC.Bridge
 
 variable {gs : List Cfg.Unit} {E : EnvSpec} {m₀ : Mem}
 
-/-- `m'` keeps the blocks of `m` below its `next`, with their owners,
-and uses at least as many block identifiers. -/
+/-- The attributes of a block fixed at its allocation that `SlotInst` and
+the ownership argument use: its size, alignment, declared type, kind,
+owner and loader mark. -/
+def _root_.VerifiedCC.C.Block.attrs (blk : C.Block) : Nat × Nat × DeclTy × BlockKind × Owner × Option String :=
+  (blk.size, blk.align, blk.ty, blk.kind, blk.owner, blk.loaderData)
+
+theorem attrs_owner {blk blk' : C.Block} (h : blk'.attrs = blk.attrs) : blk'.owner = blk.owner := by
+  simp only [C.Block.attrs, Prod.mk.injEq] at h; exact h.2.2.2.2.1
+
+/-- `m'` keeps the blocks of `m` below its `next`, with their owners and
+other allocation attributes (`Block.attrs`), and uses at least as many
+block identifiers. -/
 structure OwnK (m m' : Mem) : Prop where
   next : m.next ≤ m'.next
-  kept : ∀ b blk, b < m.next → m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.owner = blk.owner
+  kept : ∀ b blk, b < m.next → m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.attrs = blk.attrs
 
 namespace OwnK
 
@@ -55,7 +66,7 @@ theorem ofEq {m m' : Mem} (hb : m'.blocks = m.blocks) (hn : m'.next = m.next) : 
   ⟨by rw [hn]; exact Nat.le_refl _, fun _ blk _ h => ⟨blk, by rw [hb]; exact h, rfl⟩⟩
 
 theorem update {m : Mem} {b : BlockId} {blk blk' : C.Block} (hb : m.blocks b = some blk)
-    (ho : blk'.owner = blk.owner) : OwnK m (m.update b blk') :=
+    (ho : blk'.attrs = blk.attrs) : OwnK m (m.update b blk') :=
   ⟨Nat.le_refl _, fun b' blk'' _ h => by
     by_cases e : b' = b
     · subst e; rw [hb] at h; cases h; exact ⟨blk', by simp [Mem.update], ho⟩
@@ -206,6 +217,18 @@ theorem sameObj {m : Mem} {p q : Ptr} {m' : Mem} {b : BlockId} {o₁ o₂ : Nat}
     OwnK m m' := by
   cases h <;> first | exact refl _ | exact commit _ _ _ | exact (commit _ _ _).trans (commit _ _ _) | exact ofEq rfl rfl
 
+/-- A bit-field read (`Mem.BFRead`) only exposes blocks. -/
+theorem bfRead {m : Mem} {bf : LeanCFrontend.Ast.BitFieldLayout} {b : BlockId} {o : Nat} {m' : Mem} {v : Val}
+    (h : Mem.BFRead m bf b o m' v) : OwnK m m' := by
+  cases h with
+  | mk _ he => exact ofGrow (exposeFrags_grow he)
+
+/-- A bit-field write (`Mem.BFWrite`): exposures, then new bytes. -/
+theorem bfWrite {m : Mem} {bf : LeanCFrontend.Ast.BitFieldLayout} {b : BlockId} {o : Nat} {x : Int} {m' : Mem}
+    (h : Mem.BFWrite m bf b o x m') : OwnK m m' := by
+  cases h with
+  | mk _ he hb₁ _ => exact (ofGrow (exposeFrags_grow he)).trans (update hb₁ (by rfl))
+
 theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
     (h : InstrStep X ρ i m ρ' m') : OwnK m m' := by
   cases h with
@@ -241,6 +264,9 @@ theorem instr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Te
   | copyZero _ _ hZd hZs => exact (zeroPick hZd).trans (zeroPick hZs)
   | farith => exact refl _
   | fconv => exact refl _
+  | bfload _ _ _ _ _ hB => exact (commit _ _ _).trans (bfRead hB)
+  | bfstore _ _ _ _ _ _ _ _ hB => exact (commit _ _ _).trans (bfWrite hB)
+  | bfinit _ _ _ _ _ _ _ hB => exact (commit _ _ _).trans (bfWrite hB)
 
 theorem vinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
     (h : VolInstrStep X ρ i m ev ρ' m') : OwnK m m' := by
@@ -331,7 +357,7 @@ theorem Good.mono {m m' : Mem} {L : List BlockId} (hk : OwnK m m') (h : Good m L
   intro b hb
   obtain ⟨hlt, blk, h1, h2⟩ := h b hb
   obtain ⟨blk', h1', h2'⟩ := hk.kept b blk hlt h1
-  exact ⟨Nat.lt_of_lt_of_le hlt hk.next, blk', h1', h2'.trans h2⟩
+  exact ⟨Nat.lt_of_lt_of_le hlt hk.next, blk', h1', (attrs_owner h2').trans h2⟩
 
 theorem Good.append {m : Mem} {L₁ L₂ : List BlockId} (h₁ : Good m L₁) (h₂ : Good m L₂) : Good m (L₁ ++ L₂) := by
   intro b hb

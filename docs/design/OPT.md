@@ -16,8 +16,17 @@ SSA value lemma, no code change; section 2.3), and B3, compare-and-branch
 folding; section 3.3, *B3*), and M3-b and M3-c-1 (slot promotion's
 checker and its selection; section 3.3,
 *M3*), and M3-c-2's first part (the rewrite and the pass `promote`,
-which runs M3-c-1's selection and which no schedule enables yet, with the privacy of promoted slots proved and the invariant
-of its simulation defined; the simulation is the second part); the rest
+which runs M3-c-1's selection, with the privacy of promoted slots proved and the invariant
+of its simulation defined), and M3-c-2b-i (the invariant preserved
+along every valid tracking of the execution from a state meeting its
+premises, and every such execution tracked), and M3-c-2b-ii-1 (the
+raw rewrite's actual records move as a tracking at each matched,
+flow-sound step), and M3-c-2b-ii-2 (the raw program refines the input
+with no escape), and M3-c-2b-ii-3 (`promote` meets the pass contract,
+`Pass.Correct`), and M3-c-3a (`promote` keeps x86-64's checks after the
+middle end, `X64Keeps`), and M3-c-3b (`promote` the schedule's first
+pass, at every level but `-O0`, with its searches by well-founded
+recursion; its measurement goes in docs/OPTIMISATIONS.md's M3 row); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -563,7 +572,7 @@ passes through the headers), `Cfg.SsaInt` of each is `ssaInt_passInputs`
 composition's files (`Main/Compose.lean`, `Main/Start*.lean`,
 `Main/DataImage.lean`, `Main/PinConsistent.lean`, `Main/Theorems.lean`)
 and the header files they read (`Proof/Opt/Post.lean`,
-`Proof/Iface/Lower.lean`, `Proof/Iface/Mx.lean`) set
+`Proof/Iface/Lower.lean`, `Proof/Iface/Select.lean`, `Proof/Iface/Mx.lean`) set
 `attribute [local irreducible] Compile.Opt.schedule`, a check of
 ordinary definitional unfolding: no proof there can close a goal by
 unfolding the schedule to its concrete pass list implicitly (`rfl`, `simp`,
@@ -643,7 +652,7 @@ emitted unit; a later PR that adds an emitted form re-proves it for
 that form.
 *As implemented (PR 1b-ii-c, 2026-12-20):* `Opt.run_refs`
 (`Proof/Opt/Schedule.lean`, from each pass's `refs` through
-`foldl_refs` and `runOn_refs`, `Proof/Opt/Pass.lean`) and `Opt.refs_middleAt` (`Proof/Opt/Post.lean`) carry the
+`foldl_refs` and `runOn_refs`, `Proof/Opt/Pass.lean`) and `Opt.refs_middleAt` (`Proof/Opt/Post.lean` then; since M3-c-3b `Proof/Opt/Schedule.lean`) carry the
 references through the passes of a level: every reference of the output
 is one of the input's (a pass may drop references, not add them). Emission's facts on the bodies
 are `Proof.Emit.BlockGood` (`Proof/Emit/TotalSource.lean`), and
@@ -1226,7 +1235,9 @@ facts (`namesOk'_of`, `unitChecks_of_lower`, over `middleAt`, from
 re-proved for the objects emitted with each unit's actual options
 (`Links.mOf o U`, over `middleAt o U`). The bridging lemma
 `Main.middleAt_totality` and `Compile.middleAt_eq` are removed: no proof
-reads the schedule beyond `schedule_correct` and `schedule_x64Keeps`.
+reads the schedule beyond `schedule_correct` and `schedule_x64Keeps`
+(and, since M3-c-3b, `schedule_header`, whose header facts the chain
+after the middle end reads apart from the passes' proofs).
 
 ### 2.5 An `Mx` pass
 
@@ -1533,9 +1544,11 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   defined or not. The schedule's instances (`schedule_correct`,
   `run_pre`, `run_refs`, `run_refines`) moved to `Proof/Opt/Schedule.lean`,
   which imports each pass's proof. **Its place in the global order:**
-  first, at `O1`, `O2`, `O3`, `Os` and `Og` (`Pass.levels`), so that
-  later passes see folded operands; it was the only pass when it
-  landed (compare-and-branch follows it since PR 2b-ii), and its
+  first when it landed, at `O1`, `O2`, `O3`, `Os` and `Og`
+  (`Pass.levels`), so that later passes see folded operands; it was the
+  only pass then (compare-and-branch follows it since PR 2b-ii, and
+  slot promotion precedes it since M3-c-3b, so that it folds the
+  conversions promotion adds), and its
   estimate assumes the `-O1` pipeline of that day (`Rules.opt`, no other
   pass). It folds within one expression only: the lowering puts the
   result of each arithmetic operator in its own temporary, so
@@ -1649,9 +1662,12 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   zero-fill and loops take both outcomes, run at `-O1` too).
   *As implemented, the pass (PR 2b-ii, 2026-12-24):* `Opt.cmpbr`
   (`Compile/Opt/CmpBranch.lean`), scheduled after constant folding
-  (`schedule = [fold, cmpbr]`: folding rewrites expressions in place and
-  never makes an assignment and a branch on it, so no later pass of the
-  schedule makes a new candidate), at every level but `-O0`. A block
+  (then `schedule = [fold, cmpbr]`: folding rewrites expressions in place
+  and never makes an assignment and a branch on it, so no earlier pass of
+  the schedule makes a new candidate; since M3-c-3b
+  `schedule = [promote, fold, cmpbr]`, promotion's added assignments
+  being temporary reads, integer conversions and pointer expressions,
+  none a comparison), at every level but `-O0`. A block
   whose last instruction is `x := cmp op a b` (`x` of type `int`) and
   whose terminator is a branch on the temporary `x` becomes the block
   without the assignment and a `branch (cmp op a b)`, when `x` is read
@@ -1696,8 +1712,9 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   lowered `if`,
   `while`, `&&`, unsigned `>=`, a comparison stored in a variable and a
   branch on a variable, and the levels), `Proof/Opt/PassTests.lean`
-  (fold then cmpbr reach a fixpoint: the first run's counts, and a
-  second run changes nothing), and tests/run.sh's level block
+  (at PR 2b-ii, fold then cmpbr reach a fixpoint: the first run's
+  counts, and a second run changes nothing; since M3-c-3b the same of
+  the three passes), and tests/run.sh's level block
   (`if (a < b)`: a `setl` at `-O0`; at `-O1` a `cmpl` and a `cmov` on
   its condition, with no `setcc`; both run, over signed operands across
   the sign bit, an equality and unsigned operands with the high bit
@@ -1766,7 +1783,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   M3-c's privacy and round-trip lemmas; dead private stores (M8) are
   another route to the same gain. M3-c-1 (`Compile/Opt/PromoteSel.lean`,
   with `Proof/Opt/PromoteSel.lean`'s `flow_spec` and `claims_spec`) is
-  the analysis, which M3-c-2's unscheduled rewrite runs: each traversal handles every candidate at
+  the analysis, which M3-c-2's rewrite runs (scheduled since M3-c-3b): each traversal handles every candidate at
   once (a bit per slot in `live`, `set` and `det` masks, the candidates
   from one walk of the occurrences; the flow transfer is one visit per
   block per round for all candidates, the search iterating rounds and
@@ -1827,7 +1844,7 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   the rewrite (exactly the chosen functions; only those owe the flow
   and claim facts, and are in SSA form). Its fields: `slot_private`;
   `slot_inst`, a candidate's instance with its allocation's size,
-  alignment, type and owner, which give a replaced load's bounds,
+  alignment, type and owner and no loader mark, which give a replaced load's bounds,
   alignment and `NoVolHit` (its liveness is the `det` bit's) and keep
   any environment `free` or loader write from it; `live_below`, live
   lists holding allocated blocks only; `slot_owned`, each promoted
@@ -1838,9 +1855,153 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   also bytes that encode a determinate value the temporary holds
   rounded; `set` is only a guard of replaceability),
   with its projection `claims_hold`, a claimed temporary whose
-  definition is in scope at the point determinate. Preserving all but
-  the first, and
-  the simulation, are the second part. The rewrite keeps the position
+  definition is in scope at the point determinate.
+  M3-c-2b-i (`Proof/Opt/PromoteKeep.lean`, `PromoteFlow.lean`,
+  `PromoteClaims.lean`, `PromoteFlowStep.lean`): every step keeps the
+  invariant (`Promote.inv_step`), when its tracking moves as `TrkStep`
+  says: points by `Ssa.adv`; at an instruction, the candidates'
+  temporaries of an activation running the raw rewrite set as its added
+  `set` sets them (`certT`); across edges, resumptions of a caller and
+  external returns, the surviving record's kept (`PromAgree`); a call or
+  callback pushes a record with the pass's flag, a return out pops one.
+  `inv_star` consumes a `TrkStar` and carries the invariant along it.
+  The only premise on the pass's choice is `hEn`: every selected input
+  function found by `Cfg.funcIn` is in SSA form of its non-floating
+  temporaries (`SsaIntF`), which `Pass.Some`'s `needsSsa` premise gives.
+  Every step has a tracking given only the records' number
+  (`trk_total`), and every execution from a state with `Promote.Inv`,
+  `Prune.Inv` and `LO`, under `SymBelow` (`hS`) and `hEn`, has a
+  `TrkStar` (`trkStar_of_star`), so the invariant is not vacuous; but
+  `trk_total` is existential, and on its own `inv_star` constrains
+  nothing about the rewritten program's actual temporaries. M3-c-2b-ii's
+  first obligation is realisability, `Promote.trk_target`: along the
+  simulation, the records read off the activations of the intermediate
+  raw rewrite's execution (`rwFunc`, before SSA construction; each
+  record's point, whether it runs the rewrite, and its actual
+  temporaries) satisfy `TrkStep` at every input step, so they form a
+  `TrkStar` trace and `inv_star` applies to them. The final program's
+  maps are not those: SSA construction renames `pT` and may add an
+  entry jump; it is related to the raw execution by the `ssaSel`
+  composition. M3-c-2b-ii-1 (`Proof/Opt/PromoteMatch.lean`) proves its
+  step: from matched states whose records are flow-sound (`FlowSound`,
+  from `Promote.Inv`), a source step and its raw steps to states
+  of the same shape move the records as `TrkStep` says; that the raw
+  steps exist along the whole execution is the simulation's.
+  The raw program (`RawRel`) has the input's linked symbols and
+  declaration lists; each function lookup gives the chosen function's
+  raw rewrite (`rawFn`), an unchosen one the source function, and a
+  miss a miss. The intermediate program meets it, not the SSA output. A source state with its records matches a raw
+  state (`Match`) when they have the same shape and memory (`ShapeM`),
+  and each raw activation is the source's with its temporaries equal
+  off the candidates' when it runs the rewrite (all of them otherwise)
+  and its code the rewrite of the source code from
+  the point's analysis state (`ActM`, `CodeM`, `rawBody`). The records
+  are the source's points and flags with the raw activations' actual
+  temporaries (`recsOf`). `trk_target` then shows that a source step
+  and its raw steps (`RawSteps`: `rawN` counts the emitted
+  instructions, two for a certified write and its added `set`; a write
+  that fails ends at a terminal state after the first) to a state of the same
+  shape move those records as `TrkStep` says, so `Promote.Inv` holds of
+  them when it held before and `inv_step`'s premises hold
+  (`inv_target`). M3-c-2b-ii-2 (`Proof/Opt/PromoteSim.lean`) is the
+  simulation, `Promote.sim`, an `Opt.MxBSim` of the raw program's
+  `Cfg.lts` by the input's: a matched state (`R0`: `Match` with
+  `Promote.Inv` of the records, `Prune.Inv` and `LO`), or, after a
+  certified write's raw step, a running raw state whose only step,
+  silent, is the added `set` to a state matched with the source's
+  after the write (`R1`, one step of lookahead, at index 1, so that
+  step is matched by no source step: the simulation consumes zero
+  source steps there). Each raw step from an `R0` pair gives the
+  source's (`sim_back`): a kept instruction, a terminator, a call and an
+  environment step are the source's own; a replaced load's `set`
+  reads the value the candidate's temporary holds, which is what the
+  source's load reads, the `det` bit giving the slot's bytes and the
+  slot instance's attributes (`SlotInst`) with the candidate's access
+  facts giving the load's bounds, alignment and `NoVolHit`
+  (`load_back`); a certified write's first raw step is the source's
+  write: one that fails ends both executions at the same terminal
+  state, and after one that succeeds the added `set` evaluates, the
+  claims making the written value determinate (`write_back`). Every
+  source step from an `R0` pair has a raw step (`sim_fwd`), for
+  progress. `Promote.refines` gives `Opt.Refines MO`
+  for every marking from every start, under `SymBelow` of the start
+  memory's next block and `hEn`. M3-c-2b-ii-3 (`Proof/Opt/PromotePass.lean`)
+  proves `promote_correct : promote.Correct`. A function the pass
+  changes (`promEn`: the raw rewrite's and its SSA construction's load
+  counts each strictly below the input's) is SSA construction of its
+  raw rewrite (`promote_func`), so a link of the pass is two links: the
+  raw program, which differs from the input only in the chosen
+  functions (`RawRel`, from `Pass.Some`'s selected units, which are in
+  SSA form of their non-floating temporaries, giving `hEn`), refines the
+  input for the input's marking (`Promote.refines`, which consumes
+  `Start` itself and `SymBelow`, derived from `Start.sym`); the output,
+  SSA construction of the raw program's chosen functions (`Ssa.Mix`,
+  each raw function constructed when the first function of its name
+  that `funcIn` finds in the same unit of the input was chosen), refines
+  the raw program for every marking (`Ssa.correct_mixOpt`, at
+  `fun _ => True`); `Opt.Refines.trans_mo` composes this output-to-raw
+  link, which takes no escape through undefined behaviour, with the
+  raw-to-input one. The raw rewrite keeps `Cfg.FuncOk`, the block parameters, the
+  slot discipline (it adds only `set`s), call and return typing, and the
+  references but a replaced load's slot reference (SSA construction
+  keeps all of them, `funcRefs_func`), so `Pre` is kept, the output's
+  references are among the input's (the pass adds none; a slot whose
+  only reference was a replaced load may lose it), and the foreign
+  references are kept; SSA construction gives `SsaInt` of a changed
+  function. M3-c-3a (`Proof/Opt/PromoteX64.lean`) proves
+  `promote_x64Keeps : X64Keeps promote`, the schedule's other per-pass
+  obligation: the raw rewrite adds only `set`s, which the back end's
+  instruction checks accept, keeps the block parameters, terminators and
+  header, and names only slots the input's blocks name; SSA construction
+  of one function keeps the per-function facts of `ShapeExtra` and
+  `progExtra` (`Ssa.ssa_shapeExtra` and `ssa_progExtra` on a unit of
+  that function alone), though it may add block parameters and an entry
+  block. M3-c-3b registers `promote` in the schedule, first
+  (`Compile/Opt/Schedule.lean`: `schedule = [promote, fold, cmpbr]`, so
+  that constant folding folds the conversion of a constant a write adds,
+  `roundExpr`, and compare-and-branch, whose candidates promotion's
+  added assignments, temporary reads, integer conversions and pointer
+  expressions, never are, still runs last), at every level
+  but `-O0`. Its proofs are the schedule's (`schedule_correct`,
+  `Proof/Opt/Schedule.lean`; `schedule_x64Keeps`,
+  `Proof/Opt/X64Schedule.lean`), which import promotion's, which in
+  turn use the chain after the middle end; so the executable schedule
+  is its own module apart from the framework (`Compile/Opt/Pass.lean`),
+  the header facts of the passes' output that chain uses
+  (`Proof/Opt/Post.lean`: `header_runFunc_middle` and the `postFunc`
+  lemmas from it) come from `schedule_header`, proved from the passes'
+  definitions (`Proof/Opt/Pass.lean`), and the schedule's instances of
+  `Pre`, references and x86-64's checks (`pre_middleAt`,
+  `refs_middleAt`, `middleAt_x64`), which emission's totality and the
+  composition use, live with the schedule's proofs. The selection's two searches (the flow states and
+  the claims) terminate by well-founded recursion with no fuel (PLAN.md,
+  *No fuel and no iteration caps*): each flow round is met with the
+  states before it, so the states only fall and the sum of their
+  masks' values is the measure, and the claims only shrink, their
+  number the measure. Each claims iteration starts the flow from the
+  states before it (fewer claims give lower states) and runs claims
+  rounds in those states to stability (`claimFix`) before solving
+  again, and a function with no candidate skips the search (for the
+  compile-time cap, section 5); `selOk` checks the result whatever it
+  is, in a bounded number of non-iterative walks (the block index and
+  definition keys, the occurrences, then each block body's claim and
+  flow transfer). M3-b's standalone checker (`promotable`, which the pass does
+  not run) solves its own flow analysis, `Opt.flowSolve`, the same way,
+  its measure the number of set facts, and `flowOk` checks that. Tests: the pass tests'
+  rosters (`Proof/Opt/PassTests.lean`, a loop whose locals promote and
+  reach a fixpoint in one run), the driver's outcome rows and
+  `opt-timer`'s stages (tests/run.sh), a write of a constant whose
+  added conversion folding folds (`Proof/Opt/PassTests.lean`), and
+  tests/run.sh's middle-end outcome section (`prom_loads`: by the
+  current emitter's slot-access sequence, with every other memory
+  operand of the function either a callee-saved register's save or
+  matching reload, the stack probe, or a `(%rip)` address, a loop
+  function writes the first slot it writes, which the emitter's
+  parameter stores make its parameter's, once and two others twice
+  each at every level, and reads exactly those three slots at `-O0`
+  and at every other level only the parameter's, with the same zero-, one- and many-trip results). That
+  test reads the emitter's output shape, so any change to the
+  emitter's slot-access shape must update it. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or

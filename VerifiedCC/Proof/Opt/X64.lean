@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Opt.Fold
 import VerifiedCC.Proof.Opt.CmpBranchCode
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 import VerifiedCC.Proof.Prune.Basic
 
 /-!
@@ -15,19 +15,24 @@ docs/design/OPT.md, section 2.1, *Back-end facts are separate*.
 x86-64 frame's slot alignments) are the checks after the middle end
 (`checkLinearised`), not part of `Opt.Pre`: each back end adds its own
 preservation obligation for its pass list. `X64Keeps P` is x86-64's;
-`schedule_x64Keeps` proves it of every pass of the schedule (constant
+`schedule_x64Keeps` (`Proof/Opt/X64Schedule.lean`) proves it of every
+pass of the schedule (constant
 folding's is `fold_x64Keeps`: a rewrite in place keeps every check that
 reads only the code's shape, types, slots and the temporaries of branch
 arguments, and folding keeps the slots an expression names and its
 temporaries; compare-and-branch's is `cmpbr_x64Keeps`: it drops an
 assignment and moves its comparison, with its slots, to the branch,
-whose edges it keeps), and `runOn_x64` carries the checks through the passes of
-a level.
+whose edges it keeps; slot promotion's is `promote_x64Keeps`,
+`Proof/Opt/PromoteX64.lean`), and `runOn_x64` carries the checks through
+the passes of a level. This module is the obligation and its generic
+facts, apart from the schedule's instance, so that a pass's module can
+prove the obligation and the schedule's instance can import it.
 -/
 
 namespace VerifiedCC.Proof.Opt
 
-open VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Opt
+open VerifiedCC.IR VerifiedCC.Compile
+open VerifiedCC.Compile.Opt hiding argsSlots instrSlots instSlots termSlots
 open VerifiedCC.Backend.X64.Select (ShapeExtra FuncExtra exprSlots argsSlots instrSlots instSlots termSlots blockSlots
   instExtra termExtra scaleOkB isTempArg paramOkB)
 
@@ -290,13 +295,6 @@ theorem cmpbr_x64Keeps : X64Keeps cmpbr := by
     simp only [cbB, retTypedB_cbC]
     exact h4
 
-theorem schedule_x64Keeps : ∀ P ∈ schedule, X64Keeps P := by
-  intro P h
-  simp only [schedule, List.mem_cons, List.not_mem_nil, or_false] at h
-  rcases h with rfl | rfl
-  · exact fold_x64Keeps
-  · exact cmpbr_x64Keeps
-
 theorem foldl_x64 : ∀ (qs : List Pass), (∀ P ∈ qs, X64Keeps P) → ∀ g,
     Backend.X64.Select.ShapeExtra g → progExtra g = true →
       Backend.X64.Select.ShapeExtra (qs.foldl (fun g P => P.unit g) g) ∧
@@ -330,16 +328,5 @@ theorem shapeExtra_prune {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (Cfg.pru
 
 theorem progExtra_prune {g : Cfg.Unit} (hs : ShapeExtra g) (h : progExtra g = true) : progExtra (Cfg.prune g) = true := by
   rw [prune_of_shapeExtra hs]; exact h
-
-/-- The checks after the middle end at a level follow from those of
-`middle`. -/
-theorem middleAt_x64 (o : Opts) {lc : Lc.Unit} (h₁ : Backend.X64.Select.ShapeExtra (middle lc))
-    (h₂ : progExtra (middle lc) = true) :
-    Backend.X64.Select.ShapeExtra (middleAt o lc) ∧ progExtra (middleAt o lc) = true := by
-  unfold middleAt
-  rw [run_eq_runOn]
-  have h := runOn_x64 schedule schedule_x64Keeps o h₁ h₂
-  rw [prune_of_shapeExtra h.1]
-  exact h
 
 end VerifiedCC.Proof.Opt

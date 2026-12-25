@@ -483,7 +483,7 @@ structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
 (`maxCopySize`), padding bytes allowed (since the nauty padding lift), and whose members at any depth
 are only of integer, pointer, `float` and `double` (since #949), enumerated with a kind of the
-slice (since docs/design/ENUMS.md E4: `enumSliceKind?`, so not one byte wide, bit-precise,
+slice (since docs/design/ENUMS.md E4: `enumSliceKind?`, so not `bool`-backed (one-byte kinds since E5a), bit-precise,
 128-bit or incomplete; a GNU enumeration with a constant outside `int` whose compatible kind is of the slice is one since E3b), array (of a nonzero
 length) or such structure types, none a bit-field or `volatile` (so no union, `long double`,
 atomic or complex member, no other enumerated one, and no flexible array member;
@@ -1548,7 +1548,9 @@ operand of `va_start`, `va_end`, `va_copy` and `va_arg` (`Expr.vaObj?`,
 transitively (`Slice.vaTainted`; `slice.va-arg-list`, at the `va_arg` or
 at the object's declaration), and `T` is `int`, `unsigned int`, `long`,
 `unsigned long`, `long long`, `unsigned long long`, a pointer type of the
-slice or `double` (`Slice.vaArgTyMsg?`), naming no structure or union
+slice, `double`, or an enumerated type of the slice compatible with one
+of these integer types (`Slice.vaArgTyMsgIn?`, docs/design/ENUMS.md E5),
+naming no structure or union
 (`CType.namesComp`, `slice.va-arg-comp`, decision 72:
 docs/C-SEMANTICS.md, the flexible-member compatibility entry).
 `Typed`'s `vaArg` arms type it (`node'` for the integer and pointer

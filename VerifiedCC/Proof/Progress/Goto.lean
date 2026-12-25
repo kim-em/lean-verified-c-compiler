@@ -125,7 +125,9 @@ theorem body_good (hU : UnitsAt ⟨fl, vo, va⟩ L) (hvv : va = true → vo = fa
     have hf := checkAt_func ht.2 hd hbd
     obtain ⟨-, hnd, hst⟩ := func_factsV hf
     have hns : Stmt.hasVlaStore a.body.body = false := by
-      have := ht.1 _ hd; rw [hbd] at this; simpa using this
+      have := ht.1 _ hd; rw [hbd] at this
+      simp only [Option.all_some, bodyVaOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
+      exact this.1
     obtain ⟨hsc, hrefs⟩ := defScoped (hU.scope P hPm) hd hbd
     exact ⟨⟨by simp only [hns, Bool.not_false, Bool.or_true, Bool.true_and]; exact hst, hsc,
       fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
@@ -153,7 +155,7 @@ theorem func_noVolParamV {fl vo : Bool} {P : Program} {d : FunctionDecl} {body :
     intro q hq
     cases fl <;>
     · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
-      exact (h.1.1.1.1.1.1.1.1.2 q hq).1
+      exact (h.1.1.1.1.1.1.1.1.2 q hq)
   simp only [hasVolParam, List.any_eq_false]
   intro q hq hv
   rcases Bool.or_eq_true _ _ ▸ hs q hq with h1 | h1

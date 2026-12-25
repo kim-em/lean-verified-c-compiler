@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Terms
-import VerifiedCC.Proof.Select.Vol
+import VerifiedCC.Proof.Select.Atom
 
 /-!
 # `Select.correct`
@@ -37,8 +37,10 @@ return resumes the caller under its own saved witness.
 * At a tile boundary, the next flat item's `ItemOK` (`itemOK`): the
   instruction lemmas of `Proof/Select/Sim.lean`, the calls of
   `Proof/Select/Calls.lean`, the volatile accesses of
-  `Proof/Select/Vol.lean`, the terminators of
-  `Proof/Select/Terms.lean`.
+  `Proof/Select/Vol.lean`, the atomic operations of
+  `Proof/Select/Atom.lean`, the terminators of
+  `Proof/Select/Terms.lean`; `itemOK` itself erases the items with no
+  code (`alloc`, `free`, `va_end`, a fence weaker than `seq_cst`).
 * Inside a tile (`R.run` before the end of `stut`) and inside the
   selected entry block (`R.entry`), `Mx` steps silently, the index (the
   `Mx` instructions left) decreasing.
@@ -91,11 +93,23 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
     · -- `va_end` has no code: its flat step is silent and matches nothing.
       obtain ⟨p, rfl⟩ := hve
       exact itemOK_lift rfl (Cfg.FStep.instr rfl) (itemOK hgs hwf (hB.tail rfl))
+    by_cases hwk : ∃ o, i = .afence o ∧ o ≠ .seqCst
+    · -- A fence weaker than `seq_cst` has no code (`Rules.fenceCode`):
+      -- its flat step is silent and matches nothing.
+      obtain ⟨o, rfl, ho⟩ := hwk
+      exact itemOK_lift (stut_fence _ _ _ _ _ _ ho) (Cfg.FStep.instr rfl)
+        (itemOK hgs hwf (hB.tail (by cases o <;> first | rfl | exact absurd rfl ho)))
+    by_cases ha : i.isAtomic = true
+    · -- `instExtra` accepts only the atomic operations selection takes.
+      obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
+      have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
+      refine item_atom hB ?_
+      cases i <;> simp_all [instExtra, scaleOkB, atomSelB, IR.Instr.isAtomic]
     by_cases hc : ∃ dst f sig args, i = .call dst f sig args
     · obtain ⟨dst, f, sig, args, rfl⟩ := hc
       exact item_call hgs hwf hB
     · cases hv : Cfg.isVol i
-      · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv
+      · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv (by simpa using ha)
           (fun p h => hve ⟨p, h⟩)
       · exact item_vol hB hv
 
@@ -125,8 +139,10 @@ theorem run_cases (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     obtain ⟨ρ₁, m₁, h1, -⟩ := execs_cons_inv hes
     rw [hc, ← htl, List.append_assoc] at hcode
     have hrest := List.append_cancel_left hcode; subst hrest
-    refine .inr ⟨⟨_, _, Step.exec h1⟩, fun l t' hs => ?_⟩
-    obtain ⟨rfl, rfl⟩ := step_exec_det h1 hs
+    have hn : atomHit FL { a with regs := ρ } stk i = false :=
+      (stut_noAtom opt cb fa.fn.va k body fterm).atomHit (by rw [← htl]; simp)
+    refine .inr ⟨⟨_, _, Step.exec h1 hn⟩, fun l t' hs => ?_⟩
+    obtain ⟨rfl, rfl⟩ := step_exec_det h1 hn hs
     refine ⟨_, _, R.rs <| R.run (a := a) (ρ := ρ₁) (m' := m₁) (done := done ++ [i]) (rest := more ++ C) hB (by rw [hc, ← htl]; simp)
       ⟨more, by rw [← htl]; simp⟩ (by rw [execs_append hex]; simp [execs, h1]), .inr ⟨Star.refl _, ?_⟩⟩
     simp
@@ -138,7 +154,7 @@ theorem entry_cases {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Fr
     (hblk : fa.fn.block fa.fn.entry = some blk) (hpar : blk.params = [])
     (hsb : (selFunc opt cb fa.fn).block fa.fn.entry = some (selBlock opt cb fa.fn.va blk k).1)
     (hB : Bnd gs opt cb FL k { a with regs := ρ' } (selBlock opt cb fa.fn.va blk k).1.body (selBlock opt cb fa.fn.va blk k).1.term stk m' fa blk.body
-      blk.term fstk) :
+      blk.term fstk) (hna : NoAtom rest) :
     (∃ l t', Step (selUnits O gs) FL (.windows FL) (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t') ∧
       ∀ l t', Step (selUnits O gs) FL (.windows FL) (.run a rest (.jmp ⟨fa.fn.entry, []⟩) stk m) l t' →
         ∃ i' s', RS gs O FL i' t' s' ∧ (Plus (Cfg.flatLTS gs FL) (.run fa blk.body blk.term fstk m') l.toList s' ∨
@@ -157,9 +173,11 @@ theorem entry_cases {k : Nat} {a : Act} {rest : List Mx.Instr} {stk : List Mx.Fr
       exact ⟨_, _, (R.bnd hB).rs, .inr ⟨Star.refl _, by simp⟩⟩
   | cons i more =>
     obtain ⟨ρ₁, m₁, h1, h2⟩ := execs_cons_inv hex
-    refine ⟨⟨_, _, Step.exec h1⟩, fun l t' hs => ?_⟩
-    obtain ⟨rfl, rfl⟩ := step_exec_det h1 hs
-    exact ⟨_, _, (R.entry (a := { a with regs := ρ₁ }) h2 hfn hblk hpar hsb hB).rs, .inr ⟨Star.refl _, by simp⟩⟩
+    have hn : atomHit FL a stk i = false := hna.atomHit List.mem_cons_self
+    refine ⟨⟨_, _, Step.exec h1 hn⟩, fun l t' hs => ?_⟩
+    obtain ⟨rfl, rfl⟩ := step_exec_det h1 hn hs
+    exact ⟨_, _, (R.entry (a := { a with regs := ρ₁ }) h2 hfn hblk hpar hsb hB
+      (hna.sub fun _ h => List.mem_cons_of_mem _ h)).rs, .inr ⟨Star.refl _, by simp⟩⟩
 
 /-! ### The environment -/
 
@@ -488,8 +506,8 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
       rcases run_cases hgs hwf hB hc hp hex with hbad | ⟨⟨l, t', hst⟩, -⟩
       · exact .inl hbad
       · exact .inr (.inr (.inr (.inr ⟨l, t', hst⟩)))
-    | entry hex hfn hblk hpar hsb hB =>
-      obtain ⟨⟨l, t', hst⟩, -⟩ := entry_cases hex hfn hblk hpar hsb hB
+    | entry hex hfn hblk hpar hsb hB hna =>
+      obtain ⟨⟨l, t', hst⟩, -⟩ := entry_cases hex hfn hblk hpar hsb hB hna
       exact .inr (.inr (.inr (.inr ⟨l, t', hst⟩)))
   step := by
     rintro i t s l t' ⟨s₀, hE, hR⟩ hst
@@ -508,8 +526,8 @@ def bsim (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) :
       rcases run_cases hgs hwf hB hc hp hex with hbad | ⟨-, hm⟩
       · exact .inl hbad
       · exact .inr (hm l t' hst)
-    | entry hex hfn hblk hpar hsb hB =>
-      obtain ⟨-, hm⟩ := entry_cases hex hfn hblk hpar hsb hB
+    | entry hex hfn hblk hpar hsb hB hna =>
+      obtain ⟨-, hm⟩ := entry_cases hex hfn hblk hpar hsb hB hna
       exact .inr (hm l t' hst)
 
 end

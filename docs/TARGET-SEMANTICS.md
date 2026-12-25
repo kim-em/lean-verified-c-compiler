@@ -1530,7 +1530,9 @@ docs/C-SEMANTICS.md, *Atomics*). Which accesses make events is
 the profile's (docs/PROFILE.md, *Volatile*, C17 5.1.2.3p6 and 6.7.3p8
 (N1570's p7)), as the step rules define it: in the initialisation of an
 automatic volatile structure or union object, a write into the object
-makes an event only for a scalar subobject whose own type is volatile, explicit or
+makes an event for a scalar subobject whose own type is volatile, or
+that inherits the qualifier from the enclosing object (`C.inheritVol`,
+`C.volAbove`; not a complex or `nullptr_t` one), explicit or
 implicit zero (`C.Step.initVol`, `C.Step.initZeroVol`; the other
 initialisation rules include `C.Step.initS`, `initAgg`, `initStore` and
 `initAggV`), and a static object's bytes are in the startup memory

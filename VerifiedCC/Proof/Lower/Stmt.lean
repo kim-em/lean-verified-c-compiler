@@ -263,7 +263,7 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
   · rename_i off sty hsub
     rw [hsub]
     simp only [Typed.sameVal, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at h
-    obtain ⟨⟨⟨hs, he⟩, hts, htf⟩, -⟩ := h
+    obtain ⟨⟨⟨⟨hs, he⟩, hts, htf⟩, -⟩, -⟩ := h
     dsimp only
     rcases hs with hs | hf
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
@@ -303,7 +303,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
     · rename_i off sty hsub
       rw [hsub]
       simp only [Bool.and_eq_true, beq_iff_eq] at h
-      obtain ⟨⟨⟨hs, he⟩, hte⟩, -⟩ := h
+      obtain ⟨⟨⟨⟨hs, he⟩, hte⟩, -⟩, -⟩ := h
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       dsimp only
       -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation)
@@ -325,7 +325,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       rw [hsub]
       dsimp only
       simp only [Bool.and_eq_true] at h
-      replace h := h.1
+      replace h := h.1.1
       unfold Typed.fits at h
       rw [hc.T] at h
       split at h

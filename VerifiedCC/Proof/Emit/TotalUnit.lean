@@ -3,13 +3,14 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.TotalSource
-import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Iface.Select
 import VerifiedCC.Proof.Alloc.Keep
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCC.Proof.Lower.SliceRefs
 import VerifiedCC.Proof.Lower.Pre
 import VerifiedCC.Proof.Opt.Middle
-import VerifiedCC.Proof.Opt.X64
+import VerifiedCC.Proof.Opt.X64Schedule
+import VerifiedCC.Proof.Opt.Schedule
 
 /-!
 # Emission's premises, of the selected unit

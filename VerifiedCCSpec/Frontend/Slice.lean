@@ -248,7 +248,8 @@ slice adds, and `check`, the shipped intake, is `checkAt true`.
     least two distinct `(composite, member index)` pairs; or with a
     union member access whose union is not rooted (`C.rootedLv`), a
     dereference, a write not at its root through a union member or a
-    dereference, and a character or `_Bool` access through either;
+    dereference, and a character, `_Bool` or one-byte enumerated access
+    through either;
   - `slice.builtin-rmw`: a callee-like builtin with a read-modify-write,
     not at the root, that it may reach;
   - `slice.call-order`: a write not at the root with another access
@@ -633,11 +634,11 @@ end
 /-- The integer kind of the slice that a complete enumerated type of the
 unit's table `es` is (docs/design/ENUMS.md, E3-i): its compatible type
 (`C.enumKind`, C17 6.7.2.2p4) when that is a kind of the slice
-(`intKindOk`) wider than a byte, the types that have an access
-(`C.chunkOf`'s enumerated arm). An incomplete enumerated type, a one-byte
-one (a GCC `packed` enum compatible with a character type, or a C23
-`enum E : bool`) and one with a bit-precise or 128-bit compatible type
-have none. Since E3b a GNU enumeration with a constant outside `int`
+(`intKindOk`) other than `_Bool`, the types that have an access
+(`C.chunkOf`'s enumerated arm). Since E5a that includes a one-byte one
+(a GCC `packed` enum compatible with `unsigned char` or `signed char`).
+An incomplete enumerated type, a C23 `enum E : bool` and one with a
+bit-precise or 128-bit compatible type have none. Since E3b a GNU enumeration with a constant outside `int`
 (against the constraint of C17 6.7.2.2p2) is of the slice when its
 compatible type meets the same conditions (not one needing a 128-bit
 type): that type is GCC 14's, and so are the types of its constants,
@@ -645,7 +646,7 @@ the enumerated type after the closing brace
 (`EnumInfo.constantsHaveEnumType`; docs/C-SEMANTICS.md, `c17-845-1`). -/
 def enumSliceKind? (es : Array EnumInfo) (e : Nat) : Option IntKind :=
   match VerifiedCC.C.enumKind es e with
-  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none
+  | some k => if intKindOk k && k != .bool then some k else none
   | none => none
 
 mutual
@@ -1326,22 +1327,23 @@ def checkObjTyV (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualTy
 
 /-- An enumerated type, or an atomic one (`_Atomic enum E`): the type of
 a value with no variadic class (`C.vaClass`), which a trailing argument
-of a variadic call may not have until docs/design/ENUMS.md E5
-(`enumVaReject`). A pointer to one is passed as any pointer. -/
+of a variadic call may not have (`enumVaReject`). A pointer to one is
+passed as any pointer. -/
 def CType.enumVal : CType → Bool
   | .enum _ => true
   | .atomic t _ _ => CType.enumVal t
   | _ => false
 
 /-- The refusal of a value of enumerated type (`CType.enumVal`) where no
-prototype's parameter type receives it, or where a variadic definition
-binds it: a trailing argument of a variadic call, an argument of a call
-without a prototype (whose default argument promotion `checkConv`
-refuses too), or a named parameter of a variadic definition. Such a value
-has no variadic class (`C.vaClass`) until docs/design/ENUMS.md E5. -/
+prototype's parameter type receives it: a trailing argument of a variadic
+call, or an argument of a call without a prototype. Such a value has no
+variadic class (`C.vaClass`); the frontend applies the default argument
+promotions to every such argument (C17 6.5.2.2p6, p7), which give an
+enumerated one its compatible integer type or `int`, so an argument
+still of enumerated type is one they did not convert. -/
 def enumVaReject (es : Array EnumInfo) (loc : SrcPos) (what : String) (q : QualType) : Result :=
   reject "slice.type" loc
-    s!"{what} has type '{QualType.show es q}', outside the slice: an enumerated type has no variadic class and no default argument promotion until a later item (docs/design/ENUMS.md, E5), so no trailing argument of a variadic call, argument of a call without a prototype, or named parameter of a variadic definition may have one"
+    s!"{what} has type '{QualType.show es q}', outside the slice: a trailing argument of a variadic call or an argument of a call without a prototype is passed after the default argument promotions (C17 6.5.2.2p6, p7), which give an enumerated value its compatible integer type or int, and an enumerated type has no variadic class"
 
 /-- A parameter or argument type of a function without a prototype (a
 K&R definition's parameters, an unprototyped call's arguments): a slice
@@ -1762,15 +1764,11 @@ def checkConv (es : Array EnumInfo) (loc : SrcPos) (k : ConvKind) (src dst : Qua
   | .lvalue | .nullToPointer | .toVoid => ok
   | .intPromotion | .usualArith | .assign | .cast | .defaultArgPromotion =>
     -- The default argument promotion of an enumerated value (C17 6.5.2.2p6,
-    -- p7): an argument of a call without a prototype or a trailing one of a
-    -- variadic call, which stays refused (docs/design/ENUMS.md: an
-    -- enumerated type has no variadic class until E5, `C.vaClass`; such
-    -- arguments are `checkVaArgs`' and `checkUnprotoArgs`' `enumVaReject`).
+    -- p7: an argument of a call without a prototype or a trailing one of a
+    -- variadic call) is a conversion between integer types, to the
+    -- enumerated type's compatible type or `int` (docs/design/ENUMS.md E5).
     -- An identity cast of a pointer (`identityPtrCast`, #808) is a no-op.
-    if k == .defaultArgPromotion && src.ty matches .enum _ then
-      reject "slice.conv" loc
-        s!"a {ConvKind.show k} from '{QualType.show es src}' to '{QualType.show es dst}' is outside the slice (an argument of enumerated type to a variadic function or a function without a prototype)"
-    else if intToIntConv es src dst || identityPtrCast es k src dst then ok
+    if intToIntConv es src dst || identityPtrCast es k src dst then ok
     else match floats with
     | false =>
       -- The frontend makes a cast of a pointer to its own type an identity
@@ -3082,7 +3080,8 @@ after the default argument promotions (C17 6.5.2.2p7), a scalar type of
 the slice or, with `floats`, `double` (`checkVaArgTy`), a pointer to a
 function among them (passed as any pointer, fn-ptr F3b-i), and not a
 structure or union (`C.VarAggs`) or an enumerated type (no variadic
-class, `C.vaClass`, until docs/design/ENUMS.md E5; `enumVaReject`); and the call passes, at the types of
+class, `C.vaClass`; the promotions give an enumerated argument its
+compatible integer type or `int`, `enumVaReject`); and the call passes, at the types of
 `callType`, at most `maxCallArgs` arguments of class INTEGER and
 `maxSseArgs` of class SSE (its floating ones, named and trailing, with
 the floats flag). The count diagnostics name the call's `callee`: a
@@ -3111,7 +3110,7 @@ def checkVaArgs (es : Array EnumInfo) (loc : SrcPos) (name : String) (fty : FunT
 their own types (`callType`), hold no pointer to a function: those would
 be parameters of the call's type, which F3b-i admits only with a
 prototype (`checkSigTy`); nor are they of an enumerated type
-(`enumVaReject`, until docs/design/ENUMS.md E5). -/
+(`enumVaReject`: the default argument promotions convert one). -/
 def checkUnprotoArgs (es : Array EnumInfo) (loc : SrcPos) (name : String) (fty : FunType) (args : Array Expr) : Result :=
   if fty.prototyped then ok else
     args.toList.foldl (fun acc a => acc ++ if CType.enumVal a.ty.ty then
@@ -4460,13 +4459,6 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
     (if f.type.prototyped then ok else
       b.params.foldl (fun acc p => acc ++ checkSigTy es p.var.loc s!"a parameter of '{f.name}'" p.var.type floats) ok) ++
     b.params.foldl (fun acc p => acc ++ checkLocal es f.name p.var floats ++
-      -- A named parameter of enumerated type of a variadic definition: the
-      -- definition's `va_list` layout (`C.vaFixed`) needs its variadic
-      -- class (`C.vaClass`), which an enumerated type has not until
-      -- docs/design/ENUMS.md E5 (`Typed.func`).
-      (if f.type.variadic && CType.enumVal p.var.type.ty then
-        enumVaReject es p.var.loc s!"the named parameter '{p.var.name}' of the variadic definition '{f.name}'" p.var.type
-       else ok) ++
       -- C converts an argument to a `_Bool` parameter at entry (`C.entryVal`),
       -- which the proof does not yet follow (`Typed.func`).
       (if notBoolTy es p.var.type then ok else
@@ -4687,9 +4679,9 @@ end
 
 /-- The enumerated types a member's type `t` names are of the slice
 (docs/design/ENUMS.md E3-i): through pointers and arrays, each a complete
-one wider than a byte with a compatible kind of the slice
-(`enumSliceKind?`; not a one-byte or `bool`-backed one, refused until
-E5, nor a bit-precise, 128-bit or incomplete one); inside
+one with a compatible kind of the slice (`enumSliceKind?`, which
+includes one-byte kinds since E5a, but not a `bool`-backed, bit-precise,
+128-bit or incomplete one); inside
 a function type none at all (`FunType.hasEnum`: E3-ii admits
 enumerated parameters and results of functions and of pointers to them,
 but not yet as members' types). -/
@@ -4701,7 +4693,9 @@ def CType.memberEnumOk (es : Array EnumInfo) : CType → Bool
   | _ => true
 
 /-- A member's enumerated types are of the slice (`CType.memberEnumOk`),
-and a bit-field names none (enumerated bit-fields are E5's). -/
+and a bit-field names none (enumerated bit-fields wait for the
+bit-field intake; `ExprNode.forbidden?` refuses every bit-field access
+node today). -/
 def memberEnumOk (es : Array EnumInfo) (m : Member) : Bool :=
   if m.bitField.isSome then !QualType.hasEnum m.type else CType.memberEnumOk es m.type.ty
 
@@ -4925,7 +4919,7 @@ def checkAggAssign (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (
   | .composite c =>
     if copyOk cs es c then ok else
       reject "slice.type" loc
-        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, enumerated (with a supported compatible integer kind: not one byte wide, bit-precise, 128-bit or incomplete), fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
+        s!"an assignment of '{QualType.show es l.ty}' is outside the slice: only a structure whose layout is in the slice (not packed, for example) of 1 to {maxCopySize} bytes, whose members are of integer, pointer, float, double, enumerated (with a supported compatible integer kind: not `_Bool`, bit-precise, 128-bit or incomplete), fixed nonempty array or such structure types (no union, bit-field or long double at any depth), none volatile, and with no flexible array member, is assigned"
   | _ => ok
 
 /-- The bound of member offsets, exclusive (an implementation limit, as
@@ -4965,7 +4959,7 @@ def checkCompObj (cs : Array Composite) (es : Array EnumInfo) (loc : SrcPos) (wh
           reject "slice.align" loc s!"{what} has alignment {align}; explicit alignment is outside the slice"
       | _, _ => reject "slice.type" loc s!"{what} has an incomplete structure or union type"
     else reject "slice.type" loc
-      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (one-byte, bit-precise, 128-bit, incomplete, GNU with a constant outside int and no fixed underlying type, in a function type, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
+      s!"{what} has the type '{QualType.show es q}' of a structure or union outside the slice (incomplete, empty, packed, with a flexible array member, an alignment above 16, a const or volatile member, an enumerated one outside the slice (`bool`-backed, bit-precise, 128-bit, incomplete, in a function type, or a bit-field), an explicitly aligned or misaligned member, or such a structure or union inside)"
   | none => ok
 
 /-- An argument type a call without a prototype through a pointer to a
@@ -5325,9 +5319,11 @@ def compInitStep (cs : Array Composite) (es : Array EnumInfo) (fs : Array Functi
   -- of c-2c's first flip). For a volatile scalar or array of scalars, the
   -- profile makes its initialisation's stores volatile accesses (what an
   -- access is is implementation-defined, C17 6.7.3p8, N1570's p7); a
-  -- structure or union's members do not inherit the qualifier in the
-  -- model yet (C-SEMANTICS, the inherited-qualifier entry), and are
-  -- refused here all the same. So `compInitStepNV`'s `.store` exemption is only for a type
+  -- structure or union's scalar members inherit the qualifier in the
+  -- model (`C.inheritVol`), but its structure and union stores and its
+  -- string steps have no rule there, and a structure or union is zeroed
+  -- by one plain write (C-SEMANTICS, the inherited-qualifier entry), so
+  -- such an object is refused here all the same. So `compInitStepNV`'s `.store` exemption is only for a type
   -- with no volatile part that `checkObjTy` refuses: the one caller,
   -- `compStmt`'s `.init`, initialises a local, whose type `checkLocal`
   -- checks.
@@ -5546,7 +5542,7 @@ function the unit defines, or declares and uses (`used`; its symbols of
 `C.unitSyms`). A restriction: the semantics compares these types across
 units as C17 6.2.7p1 does (`C.tyCompatIn`, `C.enumMatch`, an enumerated
 type with its compatible integer type too, 6.7.2.2p4), so the comparison
-is not what this keeps out: the semantics has no access to a one-byte,
+is not what this keeps out: the semantics has no access to a `bool`-backed,
 bit-precise or incomplete enumerated member object, nor to an enumerated
 bit-field, and the slice admits no complex or atomic type until the
 compiler supports them (`CType.unmodelled`). `memberOk` keeps these
@@ -5564,7 +5560,7 @@ def checkLinkReach (p : Program) (used : String → Bool) : Result :=
   let roots := gs.flatMap globalRoots ++ fs.flatMap funRoots
   if reachAll p.composites (linkFree p.enums) roots then ok else
     let msg (what : String) :=
-      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a one-byte, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
+      s!"{what} names a structure or union that has, or reaches through its members, a member of an enumerated type outside the slice (a `bool`-backed, bit-precise, 128-bit or incomplete one, a bit-field, or one in a function type), or of a complex or atomic type (or a malformed table entry); these types in structures and unions are outside the slice"
     match gs.find? (fun g => !reachAll p.composites (linkFree p.enums) (globalRoots g)) with
     | some g => reject "slice.type" g.loc (msg s!"the type of '{g.name}'")
     | none => match fs.find? (fun f => !reachAll p.composites (linkFree p.enums) (funRoots f)) with
@@ -5711,13 +5707,17 @@ def Expr.mayOverlap (cs : Array Composite) (e : Expr) : Bool :=
 
 /-- The lvalue is of a type whose accesses `Touch.Same` treats as byte
 accesses: a character type, which may access any object's
-representation (6.5p7), or `_Bool` (a `_Bool` member of a union the
-environment defines may share a byte with a member the units name); and
-it may share bytes with an object distinct from it (`Expr.mayOverlap`). -/
-def Expr.reprAccess (cs : Array Composite) (e : Expr) : Bool :=
+representation (6.5p7), `_Bool` (a `_Bool` member of a union the
+environment defines may share a byte with a member the units name), or,
+since docs/design/ENUMS.md E5a, a one-byte enumerated type, which has a
+character type's chunk (`C.chunkOf`; `Touch.Same` asks the access's size,
+not its type); and it may share bytes with an object distinct from it
+(`Expr.mayOverlap`). -/
+def Expr.reprAccess (cs : Array Composite) (es : Array EnumInfo) (e : Expr) : Bool :=
   (match e.ty with
    | .mk (.int .char) _ _ | .mk (.int .schar) _ _ | .mk (.int .uchar) _ _
    | .mk (.int .bool) _ _ => true
+   | .mk (.enum en) _ _ => (enumSliceKind? es en).any fun k => (Target.x86_64_linux.intLayout k).size == 1
    | _ => false) && Expr.mayOverlap cs e
 
 mutual
@@ -5931,8 +5931,8 @@ passes through a union (`unionWrite`), whether it has a dereference
 union member or a dereference (`riskyWrite`: one that may share bytes
 with a distinct object, `Expr.mayOverlap`; a premise of the `slice.pun`
 read lift, docs/C-SEMANTICS.md, *Accesses read in place*), whether it
-has an access of character or `_Bool` type through a union member or a
-dereference, at its root or not (`reprAcc`, `Expr.reprAccess`), whether
+has an access of character, `_Bool` or one-byte enumerated type through
+a union member or a dereference, at its root or not (`reprAcc`, `Expr.reprAccess`), whether
 it has a builtin that acts
 as a callee (`__builtin_memcpy` and the overflow builtins: `builtin`),
 and whether it has a read-modify-write (`++`, `--`, a compound
@@ -6054,7 +6054,7 @@ def ExprNode.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List Str
     let w : Access := if track then Access.of es addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      reprAcc := Expr.reprAccess cs a,
+      reprAcc := Expr.reprAccess cs es a,
       accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
       rootWrite := if root then some w else none,
       nWrites := if nested then 1 else 0,
@@ -6065,7 +6065,7 @@ def ExprNode.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List Str
     let w : Access := if track then Access.of es addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      reprAcc := Expr.reprAccess cs a,
+      reprAcc := Expr.reprAccess cs es a,
       rmw := if root then [] else [Expr.localName? a],
       accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
       rootWrite := if root then some w else none,
@@ -6078,7 +6078,7 @@ def ExprNode.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List Str
     let w : Access := if track then Access.of es addr a else (none, none)
     let nested := !root && track
     { unionWrite := !root && Expr.unionPath cs a, riskyWrite := !root && Expr.mayOverlap cs a,
-      reprAcc := Expr.reprAccess cs a,
+      reprAcc := Expr.reprAccess cs es a,
       rmw := if root then [] else [Expr.localName? a],
       accs := if nested then [(w, 1)] else [], accsN := if nested then [(w, 1)] else [],
       rootWrite := if root then some w else none,
@@ -6138,7 +6138,7 @@ def ExprNode.facts (cs : Array Composite) (es : Array EnumInfo) (addr : List Str
   | .conv .lvalue e _ _ _, _ =>
     let fe := Expr.facts cs es addr track e
     let r := Access.of es addr e
-    { reprAcc := Expr.reprAccess cs e,
+    { reprAcc := Expr.reprAccess cs es e,
       accs := if track then [(r, 1)] else [], accsN := if track then [(r, 1)] else [] } ++
       { fe with nestedWrites := NestedWrite.pairAccess track fe.nestedWrites r }
   | .logAnd a b, _ | .logOr a b, _ => FullFacts.seq track (Expr.facts cs es addr track a) (Expr.facts cs es addr track b) false
@@ -6212,8 +6212,8 @@ initialiser's value).
   Also refused: a member access to a union whose lvalue is not rooted
   (`p->c`, `a[i].u.c` for a pointer `a`), a dereference, a write, other
   than at the root, through a union member or a dereference, and an
-  access of character or `_Bool` type through a union member or a
-  dereference (`((p->i = 2) != 0) + *q` with `q` an `unsigned char *`):
+  access of character, `_Bool` or one-byte enumerated type through a
+  union member or a dereference (`((p->i = 2) != 0) + *q` with `q` an `unsigned char *`):
   `p` may point into storage with no declared layout, where the
   semantics keeps the syntactic classification (#1507) and takes a
   character access through `q` to the byte of a distinct member, the
@@ -6231,7 +6231,8 @@ initialiser's value).
   member only as an aggregate containing it, as without the
   dereference; two accesses neither rooted nor through a union member
   are as in an expression with no union member access, which this rule
-  never refused. Without a character or `_Bool` access, such an
+  never refused. Without a character, `_Bool` or one-byte enumerated
+  access, such an
   expression conflates two members only where a pointer the
   environment hands over, or one the program converts, or obtains by
   reinterpreting or copying the representation of a pointer to the union
@@ -6314,7 +6315,7 @@ def fullChecks (cs : Array Composite) (es : Array EnumInfo) (addr : List String)
       "an expression with a write, not at its root, through a union member, and member accesses selecting two distinct members of unions: the semantics takes two members with the same bytes for one object, where C17 has two, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else if f.unionUnrooted && f.deref && f.riskyWrite && f.reprAcc then
     reject "slice.union-unseq" e.loc
-      "an expression with a member access to a union reached through a pointer, a call or a conversion rather than named from a variable (`p->i`, not `g.i` or `s.u.i`), a dereference, a write, not at its root, through a union member or a pointer, and a character or `_Bool` access through a union member or a pointer: the semantics may take such a byte access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
+      "an expression with a member access to a union reached through a pointer, a call or a conversion rather than named from a variable (`p->i`, not `g.i` or `s.u.i`), a dereference, a write, not at its root, through a union member or a pointer, and a character, `_Bool` or one-byte enumerated access through a union member or a pointer: the semantics may take such a byte access for one to the representation of another member, where C17 has distinct objects, and the check does not tell whether the accesses overlap or are sequenced (docs/C-SEMANTICS.md, decision 72)"
   else ok) ++
   (if f.pun2 && f.riskyWrite then
     reject "slice.pun-unseq" e.loc
@@ -7377,6 +7378,19 @@ def checkIncomplete (p : Program) : Result :=
   | some d =>
     { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that a link made compatible with completions of its tag in other units (linkedForward), which no translation unit has" }] }
   | none => ok)
+  ++
+  -- **No linked compatible entry** (`Composite.linkedCompatible`,
+  -- lean-c-frontend#619, its decision 95a): set by the frontend's linking
+  -- only, for a complete entry compatible with another unit's definition
+  -- of its kind and tag (or both untagged), a definition that is not the
+  -- same type (C17 6.2.7p1). As
+  -- above, the intake takes one translation unit, whose table lists none,
+  -- so an entry that lists any is refused, every entry of the table
+  -- whether or not the unit uses it.
+  (match p.composites.toList.find? fun d => !d.linkedCompatible.isEmpty with
+  | some d =>
+    { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that lists other entries as compatible definitions of other units (linkedCompatible), which only a link of several translation units sets" }] }
+  | none => ok)
 
 mutual
 /-- The type has GNU `may_alias` (`Quals.mayAlias`, lean-c-frontend#480)
@@ -7747,7 +7761,7 @@ def vaArgWideMsg : String :=
 def vaArgAggMsg : String :=
   "a va_arg of a structure or union type is outside the slice"
 def vaArgOtherMsg : String :=
-  "a va_arg of a type other than int, long, long long, their unsigned types, a pointer and double is outside the slice"
+  "a va_arg of a type other than int, long, long long, their unsigned types, a pointer, double and an enumerated type of the slice compatible with one of these is outside the slice"
 
 /-- The types `va_arg` reads in the slice (varargs-defs PR 2): one
 eightbyte of the INTEGER class after the default argument promotions
@@ -7762,6 +7776,24 @@ def vaArgTyMsg? : CType → Option String
   | .int .int128 | .int .uint128 | .float .longDouble | .complex _ => some vaArgWideMsg
   | .composite _ => some vaArgAggMsg
   | _ => some vaArgOtherMsg
+
+/-- `Slice.checkVaUses`'s message for an enumerated `va_arg` type whose
+compatible type the default argument promotions change. -/
+def vaArgEnumPromotedMsg : String :=
+  "a va_arg of an enumerated type whose compatible type is _Bool, a character type or short is outside the slice (such an argument arrives promoted to int, C17 6.5.2.2p7, a type the enumerated type is not compatible with, 7.16.1.1p2)"
+
+/-- The types `va_arg` reads in the slice with the enum table `es`
+(docs/design/ENUMS.md E5): those of `vaArgTyMsg?`, and an enumerated type
+of the slice (`enumSliceKind?`) whose compatible integer type it admits,
+which an argument of the enumerated type arrives as (C17 6.7.2.2p4,
+6.5.2.2p7: the default argument promotions leave that type unchanged)
+and the semantics reads as that type (`C.vaTy`); otherwise the refusal's
+message. -/
+def vaArgTyMsgIn? (es : Array EnumInfo) : CType → Option String
+  | .enum e => match enumSliceKind? es e with
+    | some k => if (vaArgTyMsg? (.int k)).isNone then none else some vaArgEnumPromotedMsg
+    | none => some vaArgOtherMsg
+  | t => vaArgTyMsg? t
 
 mutual
 /-- The type names a structure or union: is one, or holds one through
@@ -7794,18 +7826,18 @@ or union. -/
 def vaArgCompMsg : String :=
   "a va_arg of a type that names a structure or union (a pointer to one, say) is outside the slice: the semantics compares such a type with the argument's across translation units by layout (C.CompMatch), which is stricter than C17's compatibility (6.2.7p1, 6.7.6.2p6: a structure ending in 'char data[]' and one ending in 'char data[1]'), so a read C17 defines could be undefined; refused as a conservative test for that possible mismatch (decision 72)"
 
-/-- A type `va_arg` reads in the slice: one `vaArgTyMsg?` admits, naming
+/-- A type `va_arg` reads in the slice: one `vaArgTyMsgIn?` admits, naming
 no structure or union (`CType.namesComp`, decision 72: `vaArgCompMsg`). -/
-def vaArgTyOk (t : CType) : Bool := (vaArgTyMsg? t).isNone && !CType.namesComp t
+def vaArgTyOk (es : Array EnumInfo) (t : CType) : Bool := (vaArgTyMsgIn? es t).isNone && !CType.namesComp t
 
 /-- The checks of a `va_arg` node of type `ty`: its operand
-(`vaArgOperandOk`) and its type (`vaArgTyMsg?`, then `CType.namesComp`
+(`vaArgOperandOk`) and its type (`vaArgTyMsgIn?`, then `CType.namesComp`
 under its own code, `slice.va-arg-comp`), each with its own diagnostic
 at the node's location. -/
-def vaArgAt (cs : Array Composite) (ty : QualType) (loc : SrcPos) : ExprNode → Result
+def vaArgAt (cs : Array Composite) (es : Array EnumInfo) (ty : QualType) (loc : SrcPos) : ExprNode → Result
   | .vaArg e => (if !vaArgOperandOk cs e then reject "slice.expr" loc vaArgOperandMsg
       else if (Expr.vaObj? cs e).isNone then reject "slice.va-arg-list" loc vaArgListMsg else ok) ++
-      (match vaArgTyMsg? ty.ty with
+      (match vaArgTyMsgIn? es ty.ty with
        | some msg => reject "slice.expr" loc msg
        | none => if CType.namesComp ty.ty then reject "slice.va-arg-comp" loc vaArgCompMsg else ok)
   | _ => ok
@@ -7820,78 +7852,78 @@ builtin inside a statement expression or a compound literal's
 initialiser is misplaced, the statement expression's own statements
 included (`vaStmt`); any refusal of the enclosing construct itself is
 another check's, at its location. -/
-def vaExpr (cs : Array Composite) (root : Bool) : Expr → Result
-  | .mk node ty _ loc => vaArgAt cs ty loc node ++ vaNode cs root loc node
+def vaExpr (cs : Array Composite) (es : Array EnumInfo) (root : Bool) : Expr → Result
+  | .mk node ty _ loc => vaArgAt cs es ty loc node ++ vaNode cs es root loc node
 
-def vaNode (cs : Array Composite) (root : Bool) (loc : SrcPos) : ExprNode → Result
+def vaNode (cs : Array Composite) (es : Array EnumInfo) (root : Bool) (loc : SrcPos) : ExprNode → Result
   | .builtin b args nm fe =>
       (if ExprNode.isVaSE (.builtin b args nm fe) && !root then reject "slice.expr" loc vaPlaceMsg
        else if ExprNode.vaBadOperand cs (.builtin b args nm fe) then reject "slice.expr" loc vaOperandMsg
        else ok) ++
-      vaArgs cs args
-  | .stmtExpr _ body v => vaStmts cs body ++ vaOpt cs v
-  | .compoundLit _ steps => vaSteps cs steps
+      vaArgs cs es args
+  | .stmtExpr _ body v => vaStmts cs es body ++ vaOpt cs es v
+  | .compoundLit _ steps => vaSteps cs es steps
   | .var _ | .intConst _ | .floatConst _ | .complexConst .. | .stringLit _ | .sizeofType ..
   | .alignofType .. | .atomicFence _ | .atomicSignalFence _ | .labelAddr .. => ok
   | .vlaSizeof _ e | .conv _ e _ _ _ | .unary _ _ e | .logNot e | .deref e _ | .addrOf e | .member e _ _
   | .bitField e _ _ | .complexPart _ e | .incDec _ _ e _ _ _ | .ptrIncDec _ _ e _ | .vaArg e
-  | .atomicLoad e _ _ => vaExpr cs false e
+  | .atomicLoad e _ _ => vaExpr cs es false e
   | .arith _ _ a b _ | .cmp _ _ a b _ | .ptrAdd a b _ _ | .ptrDiff a b _ | .logAnd a b | .logOr a b
   | .comma a b | .assign a b | .compoundAssign _ _ a b _ _ _ _ | .ptrCompoundAssign a b _ _
   | .intPtrAddAssign a b _ _ | .atomicStore a b _ _ | .atomicExchange a b _ _ | .atomicRMW _ a b _ _
-  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b => vaExpr cs false a ++ vaExpr cs false b
+  | .vlaBoundExpr _ a b | .vmPtrIncDec _ _ a b => vaExpr cs es false a ++ vaExpr cs es false b
   | .cond a b c | .vmPtrAdd a b c _ | .vmPtrDiff a b c | .atomicCompareExchange a b c _ _ _ _ _
-  | .vmPtrCompoundAssign a b c _ => vaExpr cs false a ++ vaExpr cs false b ++ vaExpr cs false c
-  | .call f args _ _ => vaExpr cs false f ++ vaArgs cs args
+  | .vmPtrCompoundAssign a b c _ => vaExpr cs es false a ++ vaExpr cs es false b ++ vaExpr cs es false c
+  | .call f args _ _ => vaExpr cs es false f ++ vaArgs cs es args
 
-def vaArgs (cs : Array Composite) : Array Expr → Result
-  | ⟨es⟩ => vaList cs es
+def vaArgs (cs : Array Composite) (es : Array EnumInfo) : Array Expr → Result
+  | ⟨xs⟩ => vaList cs es xs
 
-def vaList (cs : Array Composite) : List Expr → Result
+def vaList (cs : Array Composite) (es : Array EnumInfo) : List Expr → Result
   | [] => ok
-  | e :: es => vaExpr cs false e ++ vaList cs es
+  | e :: xs => vaExpr cs es false e ++ vaList cs es xs
 
-def vaOpt (cs : Array Composite) : Option Expr → Result
+def vaOpt (cs : Array Composite) (es : Array EnumInfo) : Option Expr → Result
   | none => ok
-  | some e => vaExpr cs false e
+  | some e => vaExpr cs es false e
 
-def vaSteps (cs : Array Composite) : Array InitStep → Result
-  | ⟨st⟩ => vaStepList cs st
+def vaSteps (cs : Array Composite) (es : Array EnumInfo) : Array InitStep → Result
+  | ⟨st⟩ => vaStepList cs es st
 
-def vaStepList (cs : Array Composite) : List InitStep → Result
+def vaStepList (cs : Array Composite) (es : Array EnumInfo) : List InitStep → Result
   | [] => ok
-  | .store _ e :: st => vaExpr cs false e ++ vaStepList cs st
-  | _ :: st => vaStepList cs st
+  | .store _ e :: st => vaExpr cs es false e ++ vaStepList cs es st
+  | _ :: st => vaStepList cs es st
 
 /-- `vaExpr` on every expression of a statement of a statement
 expression, none of them at the root. -/
-def vaStmt (cs : Array Composite) : Stmt → Result
-  | .expr e => vaExpr cs false e
-  | .init _ steps => vaSteps cs steps
-  | .block _ body => vaStmts cs body
-  | .ite c t e => vaExpr cs false c ++ vaStmt cs t ++ vaStmt cs e
-  | .while c b | .switch c b => vaExpr cs false c ++ vaStmt cs b
-  | .doWhile b c => vaStmt cs b ++ vaExpr cs false c
-  | .for c st b _ => vaOpt cs c ++ vaOpt cs st ++ vaStmt cs b
-  | .case _ _ b | .default b | .label _ b => vaStmt cs b
-  | .ret e => vaOpt cs e
-  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => vaExpr cs false e
-  | .vlaExit _ j => vaStmt cs j
-  | .asm _ outs ins => vaArgs cs outs ++ vaArgs cs ins
+def vaStmt (cs : Array Composite) (es : Array EnumInfo) : Stmt → Result
+  | .expr e => vaExpr cs es false e
+  | .init _ steps => vaSteps cs es steps
+  | .block _ body => vaStmts cs es body
+  | .ite c t e => vaExpr cs es false c ++ vaStmt cs es t ++ vaStmt cs es e
+  | .while c b | .switch c b => vaExpr cs es false c ++ vaStmt cs es b
+  | .doWhile b c => vaStmt cs es b ++ vaExpr cs es false c
+  | .for c st b _ => vaOpt cs es c ++ vaOpt cs es st ++ vaStmt cs es b
+  | .case _ _ b | .default b | .label _ b => vaStmt cs es b
+  | .ret e => vaOpt cs es e
+  | .vlaBound _ e | .vlaAlloc _ e _ | .computedGoto e => vaExpr cs es false e
+  | .vlaExit _ j => vaStmt cs es j
+  | .asm _ outs ins => vaArgs cs es outs ++ vaArgs cs es ins
   | .goto _ | .break | .continue | .null | .vlaFree _ | .vmDecl _ | .vmStatic .. | .pragma _ => ok
 
-def vaStmts (cs : Array Composite) : Array Stmt → Result
-  | ⟨ss⟩ => vaStmtList cs ss
+def vaStmts (cs : Array Composite) (es : Array EnumInfo) : Array Stmt → Result
+  | ⟨ss⟩ => vaStmtList cs es ss
 
-def vaStmtList (cs : Array Composite) : List Stmt → Result
+def vaStmtList (cs : Array Composite) (es : Array EnumInfo) : List Stmt → Result
   | [] => ok
-  | st :: ss => vaStmt cs st ++ vaStmtList cs ss
+  | st :: ss => vaStmt cs es st ++ vaStmtList cs es ss
 end
 
 /-- The restriction on one full expression (`stmt`: an expression
 statement's), `vaExpr`. -/
-def checkVaFull (cs : Array Composite) (stmt : Bool) (e : Expr) : Result :=
-  vaExpr cs stmt e
+def checkVaFull (cs : Array Composite) (es : Array EnumInfo) (stmt : Bool) (e : Expr) : Result :=
+  vaExpr cs es stmt e
 
 mutual
 /-- `g` on every full expression of the statement, told whether it is an
@@ -7985,7 +8017,7 @@ def checkVaUses (p : Program) (f : FunctionDecl) : Result :=
       let inits := stmtInits b.body
       let tainted := vaTainted p.composites
         ((b.locals.toList.filter (fun v => vaListObjTy p.composites v.type)).map (·.name)) b.body
-      Stmt.foldFull (checkVaFull p.composites) b.body ++
+      Stmt.foldFull (checkVaFull p.composites p.enums) b.body ++
       b.locals.toList.foldl (fun acc v =>
         if vaListObjTy p.composites v.type && Stmt.vaArgReads p.composites v.name b.body &&
             tainted.contains v.name then

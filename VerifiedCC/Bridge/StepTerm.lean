@@ -95,7 +95,7 @@ theorem take_sim {ta : TA} {fa fa' : FAct} {term : Term} {fstk : List FFrame} {f
     obtain ⟨-, -, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom, hva⟩ := hI
     exact {
       reach := hreach
-      rel := ⟨rfl, rfl, hM, hsr, ⟨ha.unit, ha.fn, ha.frame, hρ, ha.slots, ha.live, ha.liveNodup, ha.slotLive, ha.va⟩, hst, hfi⟩
+      rel := ⟨rfl, rfl, hM, hsr, ⟨ha.unit, ha.fn, ha.frame, hρ, ha.slots, ha.live, ha.liveNodup, ha.slotLive, ha.va, ha.slotTy, ha.vaTy⟩, hst, hfi⟩
       geo := ⟨⟨hgeo.1.sp, hgeo.1.base16, hgeo.1.lo, hgeo.1.caller, hgeo.1.hi⟩, hgeo.2⟩
       own := hown
       fn := hfn
@@ -294,7 +294,7 @@ theorem actRel_setDst {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel 
   cases dst with
   | none =>
     have : fa.temps = temps := by simpa [setDst] using hset
-    subst this; exact ⟨h.unit, h.fn, h.frame, h.temps, h.slots, h.live, h.liveNodup, h.slotLive, h.va⟩
+    subst this; exact ⟨h.unit, h.fn, h.frame, h.temps, h.slots, h.live, h.liveNodup, h.slotLive, h.va, h.slotTy, h.vaTy⟩
   | some x =>
     obtain ⟨t, x⟩ := x
     rcases hres with rfl | ⟨t', y, rfl, hr⟩
@@ -304,7 +304,7 @@ theorem actRel_setDst {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} (h : ActRel 
       · rename_i heq
         subst heq
         cases hset
-        exact ⟨h.unit, h.fn, h.frame, TempsRel.set h.temps x hr, h.slots, h.live, h.liveNodup, h.slotLive, h.va⟩
+        exact ⟨h.unit, h.fn, h.frame, TempsRel.set h.temps x hr, h.slots, h.live, h.liveNodup, h.slotLive, h.va, h.slotTy, h.vaTy⟩
       · cases hset
 
 /-- The value returned to the environment: the source can make the ABI
@@ -482,7 +482,7 @@ theorem retInternal_goal (hlo : FL.stackLo % 16 = 0) {ta : TA} {fa : FAct} {r : 
             reach := reach_step hI.reach hs
             rel := ⟨rfl, rfl, hM', hsr', ha', hsk'',
               ⟨reserved_run hlo hf' hgn' hownR ha' hsk'' hvaR (accReserved_heap (a := { c with temps, heap := fa.heap, vaOut := 0 }) hH' hf' hgn' hI.room),
-                hfi'.readOnly, hfi'.covered, hfi'.vol⟩⟩
+                hfi'.readOnly, hfi'.covered, hfi'.vol, hfi'.cover⟩⟩
             geo := ⟨hf', hgn'⟩
             own := by show StackOwn _ _ _ ((a'.setDst dst val).live ++ _) _; rw [hl]; exact hown'
             fn := hfn'

@@ -2,13 +2,15 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 import VerifiedCC.IR.Lc.LowerTests
 
 /-!
-# Tests of the pipeline (`Compile/Pipeline.lean`)
+# Tests of the pipeline (`Compile/Pipeline.lean`, and its x86-64 instance `Compile/X64.lean`)
 
-Every accepted first-slice program (`tests/intake/accept`) passes the
+Every accepted first-slice program (`tests/intake/accept`) that
+`hasDirective` does not flag (a lexical test for a directive line)
+passes the
 checks after the middle end (`ShapeExtra`, `progExtra`) and compiles
 through `compileUnit`, with the lanes' passes; a unit with a
 slot of size 0, or with a slot aligned to more than 16, fails
@@ -20,7 +22,17 @@ fails `checkLinearised` and `compileWith` with the premise's error
 (`readyError`), even where `progExtra` fails too; and one whose premise
 accepts only units printed as that program's middle-end output is
 (`onlyFor`) passes both, and refuses a copy of that output with another
-target name. An exception fails the build.
+target name. The pipeline lowers at the back end's C-level target
+(`Backend.cTarget`, `lowerFor`): for every such program, a back end like
+x86-64's but for AArch64 Linux (`otherTarget`) fails `compileWith` with
+the lowering's target error (`targetError`), since the program's
+recorded target name is x86-64 Linux's; a copy with AArch64 Linux's
+name recorded is rejected by the intake (which still requires x86-64
+Linux's name), at either back end, before the target check; and a unit
+the intake rejects for another reason (23 parameters, as
+`many-params.c`) is rejected at `otherTarget` with the intake's reasons.
+`lowerFor` lowers at the whole target it is given (`flippedChar`, also
+through `compileWith`), and checks the name before lowering (`int24`). An exception fails the build.
 -/
 
 namespace VerifiedCC.Compile.PipelineTests
@@ -44,6 +56,37 @@ form omits some implicit fields (a comparison's signedness, for one),
 so this is not equality; it tells the middle end's output from a unit
 that differs in a printed field, such as its target name. -/
 def onlyFor (g : Cfg.Unit) : Backend.Backend := { Backend.x64 with ready := fun h => reprStr h == reprStr g }
+
+/-- x86-64's back end, with a premise accepting every unit, but for the
+C-level target AArch64 Linux. -/
+def otherTarget : Backend.Backend :=
+  { Backend.x64 with cTarget := LeanCFrontend.Target.aarch64_linux, ready := fun _ => true }
+
+/-- Whether a compilation failed with the lowering's error for a unit
+whose recorded target name is `rec` at a back end whose C-level target's
+name is `req` (`lowerFor`), with the two names in their places. -/
+def targetError {α : Type} (rec req : String) : Except CompileError α → Bool
+  | .error (.internal "lower" m) => m == s!"the unit was elaborated for '{rec}', not the back end's target '{req}'"
+  | _ => false
+
+/-- x86-64 Linux's C-level target with plain `char`'s signedness flipped
+(C17 6.2.5p15 allows either), under the same name: `lowerFor` lowers at
+the target it is given, not at `Target.x86_64_linux`. -/
+def flippedChar : LeanCFrontend.Target :=
+  { LeanCFrontend.Target.x86_64_linux with charSigned := !LeanCFrontend.Target.x86_64_linux.charSigned }
+
+#guard match Lc.LowerTests.parse "int f(void) { return 0; }\n" with
+  | .error _ => false
+  | .ok p =>
+    match lowerFor flippedChar p with
+    | .ok u => !u.funcs.isEmpty && u.funcs.all (·.tables.target.charSigned == flippedChar.charSigned)
+    | .error _ => false
+
+/-- Whether a compilation failed with the intake's rejection of the
+unit's target (`Slice.checkAt`'s `slice.target`). -/
+def targetRejected {α : Type} : Except CompileError α → Bool
+  | .error (.rejected rs) => rs.any (·.id == "slice.target")
+  | _ => false
 
 /-- Whether a check or a compilation failed with the back end's
 premise's error. -/
@@ -79,6 +122,14 @@ def checkPipeline : IO PUnit := do
         unless progExtra g do throw (IO.userError s!"{f}: fails progExtra")
         let o : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
         unless (compileUnit o p).isOk do throw (IO.userError s!"{f}: compileUnit fails")
+        unless targetError p.target LeanCFrontend.Target.aarch64_linux.name (compileWith otherTarget o p) do
+          throw (IO.userError s!"{f}: compileWith at otherTarget (C-level target aarch64-linux) does not fail with the target error for the unit recorded as '{p.target}'")
+        -- The same AST with its recorded target name changed to AArch64's.
+        let pa := { p with target := LeanCFrontend.Target.aarch64_linux.name }
+        unless targetRejected (compileWith otherTarget o pa) do
+          throw (IO.userError s!"{f}: compileWith at otherTarget does not reject with slice.target a unit recorded as '{pa.target}'")
+        unless targetRejected (compileUnit o pa) do
+          throw (IO.userError s!"{f}: compileUnit (x86-64) does not reject with slice.target a unit recorded as '{pa.target}'")
         unless readyError (checkLinearised refuseAll g) do
           throw (IO.userError s!"{f}: checkLinearised does not refuse with the premise's error for a back end whose premise refuses the unit")
         unless readyError (compileWith refuseAll o p) do
@@ -98,6 +149,21 @@ def checkPipeline : IO PUnit := do
           unless readyError (checkLinearised refuseAll (overAligned g)) do
             throw (IO.userError s!"{f}: checkLinearised does not check the back end's premise before progExtra")
   if negatives == 0 then throw (IO.userError "no accepted program has a slot (the negative test did not run)")
+  -- The intake's other rejections also precede the target check: a unit
+  -- with 23 parameters (`bounds.params`, as tests/intake/reject/many-params.c,
+  -- inlined so that the build trace covers it) is rejected at
+  -- `otherTarget` exactly as the intake rejects it.
+  let ps := String.intercalate ", " ((List.range 23).map (s!"int a{·}"))
+  let mp := s!"int f({ps}) \{ return a0 + a22; }\n"
+  match Lc.LowerTests.parse mp with
+  | .error e => throw (IO.userError s!"the 23-parameter unit: {e}")
+  | .ok p =>
+    let o : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
+    match compileWith otherTarget o p, sourceCheck p with
+    | .error (.rejected a), .error (.rejected b) =>
+      unless a == b && a.any (·.id == "bounds.params") do
+        throw (IO.userError "the 23-parameter unit: compileWith at otherTarget does not reject with the intake's reasons")
+    | _, _ => throw (IO.userError "the 23-parameter unit: not rejected by the intake at otherTarget")
 
 #eval checkPipeline
 
@@ -232,6 +298,7 @@ def prunedShape (g : Cfg.Unit) : Bool :=
 pruned shape. -/
 def inspect : Backend.Backend where
   target := Backend.x64.target
+  cTarget := Backend.x64.cTarget
   Mach := Cfg.Unit
   Obj := Cfg.Unit
   ready := prunedShape
@@ -260,6 +327,47 @@ def hideCheck : Bool :=
       | .ok (g : Cfg.Unit) => prunedShape g && IR.Cfg.DynOk.checkUnit g
 
 #guard hideCheck
+
+/-- `inspect` at the C-level target `T`, with a premise accepting every
+unit. -/
+def inspectAt (T : LeanCFrontend.Target) : Backend.Backend := { inspect with cTarget := T, ready := fun _ => true }
+
+/-- The unit `compileWith` hands `inspectAt T` at `hideOpts`. -/
+def inspectOut (T : LeanCFrontend.Target) (p : LeanCFrontend.Ast.Program) : Except CompileError Cfg.Unit :=
+  compileWith (inspectAt T) hideOpts p
+
+-- The pipeline lowers at the whole of the back end's C-level target, not
+-- only its name: with plain `char`'s signedness flipped (`flippedChar`,
+-- same name), a `char` parameter's lowering differs.
+#guard match Lc.LowerTests.parse "int f(char c) { return c; }\n" with
+  | .error _ => false
+  | .ok p =>
+    match inspectOut LeanCFrontend.Target.x86_64_linux p, inspectOut flippedChar p with
+    | .ok a, .ok b => reprStr a != reprStr b
+    | _, _ => false
+
+-- The lowering compares the unit's name with `cTarget.name`, not with the
+-- back end's own name (`Backend.target`): a back end named otherwise at
+-- x86-64's C-level target compiles the unit.
+#guard match Lc.LowerTests.parse "int f(void) { return 0; }\n" with
+  | .error _ => false
+  | .ok p => (compileWith { inspectAt Backend.x64.cTarget with target := "renamed" } hideOpts p).isOk
+
+/-- x86-64 Linux's C-level target with a three-byte `int`, which the
+lowering cannot lower (`bitsOf`), under another name. -/
+def int24 : LeanCFrontend.Target :=
+  { LeanCFrontend.Target.x86_64_linux with
+    name := "test-int24"
+    intLayout := fun | .int => ⟨3, 4⟩ | k => LeanCFrontend.Target.x86_64_linux.intLayout k }
+
+-- `lowerFor` checks the name before lowering: at `int24`'s profile under
+-- x86-64's name the lowering fails, but at `int24` the result is the
+-- name mismatch.
+#guard match Lc.LowerTests.parse "int f(void) { return 0; }\n" with
+  | .error _ => false
+  | .ok p =>
+    !(lowerFor { int24 with name := LeanCFrontend.Target.x86_64_linux.name } p).isOk &&
+      targetError p.target int24.name (lowerFor int24 p)
 
 /-- A pass that replaces each function's blocks by one reachable entry
 block freeing its dynamic slots out of order (`dynAlloc 1; dynAlloc 2;

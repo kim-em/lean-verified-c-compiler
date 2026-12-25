@@ -69,16 +69,23 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
         · obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk
           exact .src (hes e he)
         · subst h; simp [kidsOf, builtinKids] at hk; subst hk; rfl
+      | vm hk' => rw [kidsOf_of_vmKids hk'] at hk; cases hk
   | vmUnfold hk =>
     cases hr with
     | src he =>
       cases he with
       | node hk' => rw [kidsOf_of_vmKids hk] at hk'; cases hk'
+      | vm hk' hn hes hseq =>
+        rw [hk] at hk'; cases hk'
+        refine .op hn hseq (fun k hk' => ?_) (fun _ _ h => by subst h; simp [vmKids] at hk)
+          (fun hv => by rcases volOK_cases hv with ⟨_, _, _, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [vmKids] at hk)
+        obtain ⟨e, he, rfl⟩ := List.mem_map.1 hk'
+        exact .src (hes e he)
       | _ => simp [vmKids] at hk
   | allocaUnfold hb =>
     cases hb
     cases hr with
-    | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk'
+    | src he => cases he with | node hk' => simp [kidsOf, builtinKids, bitWidthOk] at hk' | vm hk' => simp [vmKids] at hk'
   | @vmStride n _ sz _ _ _ _ _ hk =>
     cases hr with
     | op hn hseq hks htr =>
@@ -161,7 +168,7 @@ theorem red_GR {r r' : RExpr} {m m' : Mem} (h : Red ⟨L, a⟩ r m r' m') (hr : 
   | intConst | sizeofType | alignofType | floatConst | load | arrayDecay | funDecay | conv | unary | fneg | logNot | arith | farith
   | cmpInt | cmpFlt | ptrEq | ptrRel | ptrAdd | ptrDiff | logR | valR | addrOf | assign | compound | ptrCompound | incDec
   | ptrIncDec | builtin | overflow | memcpy | memcpyZero | fcompound | fincDec => exact .val
-  | litStart | litStartAgg => cases hr with | src he => cases he with | node hk => simp [kidsOf] at hk
+  | litStart | litStartAgg => cases hr with | src he => cases he with | node hk => simp [kidsOf] at hk | vm hk => simp [vmKids] at hk
   | litPick | litZero | litDone | litHold | litStore => cases hr with | op hn => simp [NodeOK, NodeInSlice, AggOK, VolOK] at hn
   | litEval => cases hr with | seqd hn => exact absurd rfl (hn _ _)
   | litZeroAgg | litString => cases hr with | op hn => simp [NodeOK, NodeInSlice, AggOK, VolOK] at hn
@@ -321,10 +328,10 @@ theorem red_pres {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') : P
   | vmPtrIncDec _ _ hl _ hs => exact (loadV_pres hl).trans ((commitAdd_pres _ _ _).trans (store_pres hs))
   | vlaBoundL _ _ _ _ _ _ hi => exact initialise_pres hi
   | litStartAgg _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
-  | litZero _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
-  | litZeroAgg _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  | litZero _ _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
+  | litZeroAgg _ _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
   | litString _ _ _ _ _ _ _ _ _ hblk => exact pres_update hblk ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ rfl
-  | litStore _ _ _ _ _ _ hst => exact initialise_pres hst
+  | litStore _ _ _ _ _ _ _ hst => exact initialise_pres hst
   | litStoreBF _ _ _ _ _ _ hw => exact bfWrite_pres hw
   | litBFIndet _ _ _ _ _ _ _ hw => exact bfWrite_pres hw
   | litZeroBF _ _ _ _ _ hw => exact bfWrite_pres hw
@@ -737,7 +744,7 @@ theorem not_vaCallOut {L : Linked}
     (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
     (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
-      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
+      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (vaTy (L.enums u) ·.incoming.ty.nonAtomic))).isSome = true)
     (hN : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       d.type.prototyped = true ∧ body.params.size = d.type.params.length)
     (hT : L.target.vaList = .sysvX86_64) {u₀ : Nat} {m : Mem}
@@ -868,6 +875,7 @@ theorem ge_red {m : Mem} {e : Ast.Expr} (h : GE L a e) : ∃ r'' m', Red ⟨L, a
   | sizeofType => exact ⟨_, _, .sizeofType⟩
   | alignofType => exact ⟨_, _, .alignofType⟩
   | node hk => exact ⟨_, _, .unfold hk⟩
+  | vm hk => exact ⟨_, _, .vmUnfold hk⟩
 
 /-- **Decomposition**: a full expression that is not a value has a
 position (`Plug`) with a redex that can step, is of the slice, or is a
@@ -1024,7 +1032,7 @@ theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k
     {m : Mem} (hR : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       ∀ c, d.type.ret.ty.nonAtomic ≠ .composite c)
     (hF : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
-      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true)
+      (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (vaTy (L.enums u) ·.incoming.ty.nonAtomic))).isSome = true)
     (hN : ∀ {u sym d body}, L.funDefIn u sym = some (d, body) → d.type.variadic = true →
       d.type.prototyped = true ∧ body.params.size = d.type.params.length)
     (hT : L.target.vaList = .sysvX86_64)

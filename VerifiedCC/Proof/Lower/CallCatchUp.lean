@@ -101,7 +101,7 @@ theorem OwnAt.callHead {h n₀ c₀ r₀ n₀'} (ho : OwnAt X G ρ m fl h n₀ c
 
 /-- **C catches up on a code-less callee**, to its lowered value. -/
 theorem MCalleeAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {m₀ : C.Mem} {fl : Bool} {vo : Bool} {kf n callee n₁}
-    (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GR L a kf) (ht : TRAt Y fl vo kf) :
+    (h : MCalleeAt X G ρ m₀ fl kf n [] callee n₁) (hg : GR L a kf) (ht : TRAt Y fl false vo kf) :
     (∃ v fp, RStar L a kf m (.val v fp) m ∧ Cfg.calleeVal instrSem G ρ callee = some v) ∨ Wrongs L a kf m := by
   cases h with
   | val hv _ _ => exact .inl ⟨_, _, .refl, hv⟩
@@ -123,6 +123,7 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {m�
       have hgv := hes (.mk (.var (.global f)) ty₁ c₁ l₁) (by simp)
       cases hgv with
       | node hk' => simp [C.kidsOf] at hk'
+      | vm hk' => simp [C.vmKids] at hk'
       | globalVar hb =>
         obtain ⟨b, hb⟩ := Option.isSome_iff_exists.1 hb
         refine .inl ⟨_, _, (RStar.single (RStep.red (C.Red.unfold hk))).trans
@@ -134,7 +135,7 @@ theorem MCalleeAt.catchUp (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {m�
 lowered values; they then match as values. -/
 theorem MArgsAt.catchUp {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums) {m₀ : C.Mem} :
     ∀ {fl ks n code vs n'}, MArgsAt X G ρ m₀ fl ks n code vs n' → code = [] → (∀ k ∈ ks, GR L a k) →
-      (∀ k ∈ ks, TRAt Y fl vo k) →
+      (∀ k ∈ ks, TRAt Y fl false vo k) →
       ∀ (nd : ExprNode) (ty : QualType) (pre : List C.RExpr),
       Wrongs L a (.op nd ty (pre ++ ks)) m ∨
         ∃ ks' ws fps, RStar L a (.op nd ty (pre ++ ks)) m (.op nd ty (pre ++ ks')) m ∧

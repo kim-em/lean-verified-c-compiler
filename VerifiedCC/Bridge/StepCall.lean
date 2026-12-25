@@ -152,17 +152,25 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       temps := htr.ext hext,
       slots := fun g b h => by
         simpa [FAct.slotAddr, FAct.isDynSlot, (hok.static u fn hmem).1] using haddr' g b h
-      live := fun b hb => .inl (hL b hb).2, liveNodup := hnd
+      live := fun b hb => by
+        obtain ⟨-, s, d, blk, h1, h2, h3, h4, h5, h6, -⟩ := hL b hb
+        exact .inl ⟨s, d, blk, h1, h2, h3, h4, h5, h6⟩
+      liveNodup := hnd
       slotLive := fun s b hsb => by
         rcases hσo s b hsb with h | hb
         · cases h
         · obtain ⟨-, -, -, blk, -, -, hblk, -⟩ := hL b hb
           exact ⟨blk, hblk, fun _ => hb⟩
-      va := fun vf h => by cases h }
+      va := fun vf h => by cases h
+      slotTy := fun b hb s d blk hsb hd hblk => by
+        obtain ⟨-, s', d', blk', hs', hd', hb', -, -, -, hty⟩ := hL b hb
+        have e := slot_unique hflwf (hok.slotPos u fn hmem) (by omega) haddr' hsb hs' hd hd'
+        subst e; cases (hd'.symm.trans hd : some d' = some d); rw [hblk] at hb'; cases hb'; exact hty
+      vaTy := fun vf h => by cases h }
   -- The caller records no overflow area (`FAct.vaOut`): the callee is not variadic.
   have ha₁ := actRel_adds ha hext hold
   have ha₀ : ActRel FL ta' m' ca { fa with vaOut := 0 } :=
-    ⟨ha₁.unit, ha₁.fn, ha₁.frame, ha₁.temps, ha₁.slots, ha₁.live, ha₁.liveNodup, ha₁.slotLive, ha₁.va⟩
+    ⟨ha₁.unit, ha₁.fn, ha₁.frame, ha₁.temps, ha₁.slots, ha₁.live, ha₁.liveNodup, ha₁.slotLive, ha₁.va, ha₁.slotTy, ha₁.vaTy⟩
   have hstk : StackRel FL ta' m' (.internal dst body term ca :: stk) (.internal { fa with vaOut := 0 } dst body term :: fstk) :=
     .internal ha₀ (stackRel_adds hext hold hs)
   have hfits' : Fits FL ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.start fn.resParam fvs, fa.heap, frameBase fa.sp - fl.size, [], 0⟩
@@ -179,7 +187,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
   have hnew : ∀ b blk a, m'.blocks b = some blk → m.blocks b = none → ta' b = some a →
       FL.stackLo ≤ a ∧ a + blk.size ≤ FL.top := by
     intro b blk a hb hm hta
-    obtain ⟨-, -, -, -, -, x, hx, h1, h2⟩ := hN b blk hb hm
+    obtain ⟨-, -, -, -, -, -, x, hx, h1, h2⟩ := hN b blk hb hm
     rw [hx] at hta; cases hta
     omega
   have hown' : StackOwn FL ta' m' ((Act.start u fn σ bs vs).live ++ stkLive (.internal dst body term ca :: stk))
@@ -217,6 +225,19 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
       rw [hb] at this; cases this
       rw [hext.ta_eq b (by simp [hm])] at hta
       exact hfi.vol b blk a i hm hal ho hta hi hv
+  have hcover : VolCoverStk FL ta' m' := by
+    intro b blk a j k hb hal ho hta hv
+    cases hm : m.blocks b with
+    | none =>
+      obtain ⟨-, -, how, -⟩ := hN b blk hb hm
+      have := hnew b blk a hb hm hta
+      have := volatileAt_lt_size hv
+      exact .inr ⟨by rw [how]; nofun, by omega, by omega⟩
+    | some blk₀ =>
+      have := hold b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hext.ta_eq b (by simp [hm])] at hta
+      exact hfi.cover b blk a j k hm hal ho hta hv
   have hcov : Covered ta' m' (OwnedStk gs FL) := by
     intro b blk a hb hal hadd hta i hi
     cases hm : m.blocks b with
@@ -241,7 +262,7 @@ theorem enter_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {dst 
   exact
     { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨rfl, rfl, hI', hsr.ext hext, hact, hstk,
-        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' hvaN (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.start fn.resParam fvs, fa.heap, frameBase fa.sp - fl.size, [], 0⟩) hheap' hfits' hnest' hroom), hro, hcov, hvol⟩⟩
+        ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' hvaN (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.start fn.resParam fvs, fa.heap, frameBase fa.sp - fl.size, [], 0⟩) hheap' hfits' hnest' hroom), hro, hcov, hvol, hcover⟩⟩
       geo := ⟨hfits', hnest'⟩
       own := hown'
       fn := funInv_adds hfun hext hold fun b blk hb hm => (hN b blk hb hm).2.1
@@ -308,7 +329,8 @@ theorem ext_sim (hwf : FL.WF gs) {ta : TA} {fa : FAct} {dst : Option ATemp}
     { reach := reach_step ⟨tr, hreach⟩ hstep
       rel := ⟨hI₃, hsr.ext he, hstk, ⟨wait_avoids hwf.stackLo.2 hown' hstk hnest' hvaW
           (fun _ hy => envReserved_free hnest' ⟨hroom', hroom⟩ hy),
-        hfi.readOnly.keeps hk' fun _ _ => rfl, hfi.covered.grow hg, VolAt.keeps hfi.vol hk' fun _ _ => rfl⟩⟩
+        hfi.readOnly.keeps hk' fun _ _ => rfl, hfi.covered.grow hg, VolAt.keeps hfi.vol hk' fun _ _ => rfl,
+        VolCoverStk.keeps hfi.cover hk' fun _ _ => rfl⟩⟩
       geo := ⟨Nat.le_refl _, hnest'⟩
       own := hown'
       fn := funInv_grow hfun hg
@@ -445,9 +467,11 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
         AddrRel ta' m' σ (slotAddrAt fl (frameBase fa.sp)) ∧ (∀ x, (f₂ x).isSome = (f₁ x).isSome) ∧
         bs.Nodup ∧
         (∀ b ∈ bs, m.blocks b = none ∧ ∃ s d blk, σ s = some b ∧ fn.slotDecl s = some d ∧
-          m'.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size) ∧
+          m'.blocks b = some blk ∧ blk.alive = true ∧ blk.isObject = true ∧ blk.size = d.size ∧
+          blk.ty = fn.tables.declTy u d.type) ∧
         (∀ b blk, m'.blocks b = some blk → m.blocks b = none → b ∈ bs ∧ (∃ w, blk.kind = .object w) ∧
           blk.owner = .unit ∧ blk.addr = none ∧ blk.alive = true ∧
+          (∃ d ∈ fn.slots, blk.ty = fn.tables.declTy u d.type) ∧
           ∃ x, ta' b = some x ∧ frameBase fa.sp - fl.size ≤ x ∧ x + blk.size ≤ frameBase fa.sp) ∧
         (∀ s b, σ s = some b → (fun _ => none) s = some b ∨ b ∈ bs) ∧
         (∀ x, f₂ x ≠ f₁ x → ∃ s ∈ fn.params.map (·.1), ∃ d o, fn.slotDecl s = some d ∧ fl.slotOff s = some o ∧
@@ -512,7 +536,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
       exact hcR₀ b blk x hm hal hx
     | none =>
       obtain ⟨hbs, -, -, -, -, -⟩ := hN b blk hb hm
-      obtain ⟨-, s, d, blk', hσ, hd, hb', -, -, hsz⟩ := hL b hbs
+      obtain ⟨-, s, d, blk', hσ, hd, hb', -, -, hsz, -⟩ := hL b hbs
       rw [hb] at hb'; cases hb'
       obtain ⟨blk₂, a, hb₂, hta, hsa⟩ := haddr' s b hσ
       rw [hx] at hta; cases hta
@@ -528,7 +552,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
       rw [hext.ta_eq b (by simp [hm])] at hx
       exact hcO₀ _ hw b blk x hm hal hx
     | none =>
-      obtain ⟨-, -, -, -, -, x', hx', h1, h2⟩ := hN b blk hb hm
+      obtain ⟨-, -, -, -, -, -, x', hx', h1, h2⟩ := hN b blk hb hm
       rw [hx] at hx'; cases hx'
       left; omega
   -- The flat bytes of the two areas: the entry's, which the parameters' stores keep.
@@ -581,24 +605,24 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
   -- The new blocks: the parameters' and the two areas, in the stack.
   have hNB : ∀ b blk, ((vaAlloc m' osz).1.vaInstall (vaAlloc m' osz).2.1 (vaAlloc m' osz).2.2 lay).blocks b = some blk →
       m.blocks b = none → b ∈ bs ++ [m'.next, m'.next + 1] ∧ (∃ w, blk.kind = .object w) ∧ blk.owner = .unit ∧
-      ∃ x, extTa (extTa ta' m'.next (frameBase fa.sp - r)) (m'.next + 1) (frameBase fa.sp) b = some x ∧
+      (blk.ty = .untyped ∨ ∃ d ∈ fn.slots, blk.ty = fn.tables.declTy u d.type) ∧ ∃ x, extTa (extTa ta' m'.next (frameBase fa.sp - r)) (m'.next + 1) (frameBase fa.sp) b = some x ∧
         FL.stackLo ≤ x ∧ x + blk.size ≤ FL.top := by
     intro b blk hb hm
     by_cases eR : b = m'.next
     · subst eR
       rw [hRb] at hb; cases hb
-      refine ⟨by simp, ⟨true, rfl⟩, rfl, frameBase fa.sp - r, by simp [extTa], by omega, ?_⟩
+      refine ⟨by simp, ⟨true, rfl⟩, rfl, .inl rfl, frameBase fa.sp - r, by simp [extTa], by omega, ?_⟩
       simp only [newBlock]; omega
     by_cases eO : b = m'.next + 1
     · subst eO
       rw [hOb] at hb; cases hb
-      refine ⟨by simp, ⟨true, rfl⟩, rfl, frameBase fa.sp, by simp [extTa], by omega, ?_⟩
+      refine ⟨by simp, ⟨true, rfl⟩, rfl, .inl rfl, frameBase fa.sp, by simp [extTa], by omega, ?_⟩
       simp only [newBlock]; omega
     have hb' : m'.blocks b = some blk := by
       rw [vaInstall_other (R := (vaAlloc m' osz).2.1) (O := (vaAlloc m' osz).2.2) eR eO lay _] at hb
       simpa [vaAlloc, alloc_blocks, eR, eO] using hb
-    obtain ⟨hbs, hk, how, -, -, x, hx, h1, h2⟩ := hN b blk hb' hm
-    exact ⟨List.mem_append_left _ hbs, hk, how, x, by simp [extTa, eR, eO, hx], by omega, by omega⟩
+    obtain ⟨hbs, hk, how, -, -, hty, x, hx, h1, h2⟩ := hN b blk hb' hm
+    exact ⟨List.mem_append_left _ hbs, hk, how, .inr hty, x, by simp [extTa, eR, eO, hx], by omega, by omega⟩
   generalize hMd : ((vaAlloc m' osz).1.vaInstall (vaAlloc m' osz).2.1 (vaAlloc m' osz).2.2 lay) = M at *
   generalize hTd : extTa (extTa ta' m'.next (frameBase fa.sp - r)) (m'.next + 1) (frameBase fa.sp) = ta'' at *
   have hRta : ta'' m'.next = some (frameBase fa.sp - r) := by rw [← hTd]; simp [extTa]
@@ -620,7 +644,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
         simpa [FAct.slotAddr, FAct.isDynSlot, (hok.static u fn hmem).1] using (haddr'.ext he₂) g b h
       live := fun b hb => by
         rcases List.mem_append.1 hb with hb | hb
-        · obtain ⟨-, s, d, blk, h1, h2, h3, h4, h5, h6⟩ := hL b hb
+        · obtain ⟨-, s, d, blk, h1, h2, h3, h4, h5, h6, -⟩ := hL b hb
           exact .inl ⟨s, d, blk, h1, h2, hold₂ _ _ h3, h4, h5, h6⟩
         · refine .inr ⟨_, rfl, ?_⟩
           simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
@@ -649,11 +673,24 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
           rw [hosz] at this
           show o ≤ max osz 1 ∧ max osz 1 ≤ argWindow; omega
         · have := hσN s _ h; exact Nat.lt_irrefl _ this
-        · have := hσN s _ h; exact Nat.lt_irrefl _ (Nat.lt_of_succ_lt this) }
+        · have := hσN s _ h; exact Nat.lt_irrefl _ (Nat.lt_of_succ_lt this)
+      slotTy := fun b hb s d blk hsb hd hblk => by
+        have hbs : b ∈ bs := by
+          rcases hσo s b hsb with h | h
+          · cases h
+          · exact h
+        obtain ⟨-, s', d', blk', hs', hd', hb', -, -, -, hty⟩ := hL b hbs
+        have e := slot_unique hflwf (hok.slotPos u fn hmem) (by omega) haddr' hsb hs' hd hd'
+        subst e; cases (hd'.symm.trans hd : some d' = some d); rw [hold₂ _ _ hb'] at hblk; cases hblk; exact hty
+      vaTy := fun vf h b _ hb' blk hblk => by
+        cases h
+        rcases hb' with rfl | rfl
+        · have e := hblk.symm.trans hRb; cases e; rfl
+        · have e := hblk.symm.trans hOb; cases e; rfl }
   -- The caller records the overflow area (`FAct.vaOut`).
   have ha₁ := actRel_adds ha hmext hadds
   have ha₀ : ActRel FL ta'' M ca { fa with vaOut := max osz 1 } :=
-    ⟨ha₁.unit, ha₁.fn, ha₁.frame, ha₁.temps, ha₁.slots, ha₁.live, ha₁.liveNodup, ha₁.slotLive, ha₁.va⟩
+    ⟨ha₁.unit, ha₁.fn, ha₁.frame, ha₁.temps, ha₁.slots, ha₁.live, ha₁.liveNodup, ha₁.slotLive, ha₁.va, ha₁.slotTy, ha₁.vaTy⟩
   have hstk : StackRel FL ta'' M (.internal dst body term ca :: stk)
       (.internal { fa with vaOut := max osz 1 } dst body term :: fstk) :=
     .internal ha₀ (stackRel_adds hmext hadds hs)
@@ -690,7 +727,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
   have hnew : ∀ b blk a, M.blocks b = some blk → m.blocks b = none → ta'' b = some a →
       FL.stackLo ≤ a ∧ a + blk.size ≤ FL.top := by
     intro b blk a hb hm hta
-    obtain ⟨-, -, -, x, hx, h1, h2⟩ := hNB b blk hb hm
+    obtain ⟨-, -, -, -, x, hx, h1, h2⟩ := hNB b blk hb hm
     rw [hx] at hta; cases hta
     exact ⟨h1, h2⟩
   have hro : Avoids ta'' M (readOnlyB gs FL) wSel := by
@@ -715,6 +752,19 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
       rw [hb] at this; cases this
       rw [hmext.ta_eq b (by simp [hm])] at hta
       exact hfi.vol b blk a i hm hal ho hta hi hv
+  have hcover : VolCoverStk FL ta'' M := by
+    intro b blk a j k hb hal ho hta hv
+    cases hm : m.blocks b with
+    | none =>
+      obtain ⟨-, -, how, -⟩ := hNB b blk hb hm
+      have := hnew b blk a hb hm hta
+      have := volatileAt_lt_size hv
+      exact .inr ⟨by rw [how]; nofun, by omega, by omega⟩
+    | some blk₀ =>
+      have := hadds b blk₀ hm
+      rw [hb] at this; cases this
+      rw [hmext.ta_eq b (by simp [hm])] at hta
+      exact hfi.cover b blk a j k hm hal ho hta hv
   have hcov : Covered ta'' M (OwnedStk gs FL) := by
     intro b blk a hb hal hadd hta i hi
     cases hm : m.blocks b with
@@ -742,7 +792,7 @@ theorem enter_va_sim (hwf : FL.WF gs) (hok : ProgOk gs) {ta : TA} {fa : FAct} {d
       rel := ⟨rfl, rfl, hI'', hsr.ext hmext, hact, hstk,
         ⟨run_avoids h16.2 hown' hact hstk hfits' hnest' hvaN
           (accReserved_heap (a := ⟨u, fn, fl, frameBase fa.sp, fa.sp, FTemps.zero, fa.heap, frameBase fa.sp - fl.size, [], 0⟩)
-            hheap' hfits' hnest' hroom), hro, hcov, hvol⟩⟩
+            hheap' hfits' hnest' hroom), hro, hcov, hvol, hcover⟩⟩
       geo := ⟨hfits', hnest'⟩
       own := hown'
       fn := funInv_adds hfun hmext hadds fun b blk hb hm => (hNB b blk hb hm).2.1
@@ -823,6 +873,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
           | instrWrong h _ => exact absurd rfl (h _ _ _ _)
           | vol hv _ => cases hv
           | volWrong hv _ => cases hv
+          | atomVol hh _ | atomVolWrong hh _ => simp [FAct.atomHit] at hh
           | dynFault h => simp [FAct.dynSize] at h
           | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
         | none =>
@@ -871,6 +922,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
         | vol hv _ => cases hv
         | volWrong hv _ => cases hv
+        | atomVol hh _ | atomVolWrong hh _ => simp [FAct.atomHit] at hh
         | dynFault h => simp [FAct.dynSize] at h
         | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
       | @external p vs b blk x m₁ abis m₂ m₃ _ hc hev hn hb hal hk hx hT hlen hX _ =>
@@ -897,6 +949,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
         | vol hv _ => cases hv
         | volWrong hv _ => cases hv
+        | atomVol hh _ | atomVolWrong hh _ => simp [FAct.atomHit] at hh
         | dynFault h => simp [FAct.dynSize] at h
         | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
       | placeRefused hc hev hn hb hal hk hx _ hT hlen hX _ =>
@@ -923,6 +976,7 @@ theorem callSim (hwf : FL.WF gs) (hok : ProgOk gs) : CallSim gs E FL m₀ := by
         | instrWrong h _ => exact absurd rfl (h _ _ _ _)
         | vol hv _ => cases hv
         | volWrong hv _ => cases hv
+        | atomVol hh _ | atomVolWrong hh _ => simp [FAct.atomHit] at hh
         | dynFault h => simp [FAct.dynSize] at h
         | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> simp [FAct.dynSize] at h
     · exact .inl ⟨_, Star.single (l := none) (cstep (Step.callUB (R := instrSem) hex)), Or.inl trivial⟩

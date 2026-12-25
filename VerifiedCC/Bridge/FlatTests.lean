@@ -23,6 +23,13 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   return (`flt_param_roundtrip`), and through an outbound call with mixed
   INTEGER and SSE arguments and an SSE result (`flt_ext_call_roundtrip`),
   which resumes the caller with its own frame (`flt_ext_call_resume`);
+* a bit-field store writes the stored value modulo the field's width at
+  the field's bits, keeping the other bits and the temporaries, and a
+  load decodes them as the field is signed or not (`bf_flat_store_load`,
+  `bf_flat_wide`: a field across two bytes, at an offset, and a stored
+  value read at its own signedness); a reserved, unwritable or unmapped
+  byte of the field's, or bytes past `2 ^ 64`, refuse the accesses
+  (`bf_flat_checks`, docs/design/BITFIELDS.md, BF-1);
 * integer operators keep the C semantics' undefined cases
   (`feval_add_overflow`, `feval_div_zero`, `feval_shift_wide`) and its
   defined results (`feval_unsigned_wrap`, `feval_conv_sign`);
@@ -118,7 +125,13 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   it while it has control, which a resumed volatile load sees
   (`env_write_then_vload`, `env_write_read_not_envWrong`), while a
   response misreporting the byte it wrote has no step
-  (`env_write_misread_no_step`);
+  (`env_write_misread_no_step`); an atomic access touching it has a
+  volatile access's labelled step and no other (`aload4_hit_only_step`,
+  `aload4_partial_hit_only_step`, `astore4_hit_only_step`,
+  `armw4_hit_only_step`, one `volRMW` event, and
+  `atomic_last_byte_hit_only_step`), one touching none of it is
+  an ordinary access (`atomic_nohit_only_step`), and one that hits it is
+  undefined where a volatile access is (`atomic_ro_marked_only_wrong`);
 * pointer subtraction is the distance from the second operand to the
   first (`ptrDiff_dist`);
 * milestone 9's dynamic allocations (docs/design/VLA.md section 4.4):
@@ -663,20 +676,129 @@ theorem farith_nan_first :
       (.farith (⟨0⟩ : Temp (.flt .f64)) .add (.fconst 0x7FF8000000000001) (.fconst 0x7FF8000000000002))).map
       (fun p => p.1.get (⟨0⟩ : Temp (.flt .f64))) = some 0x7FF8000000000001 := by decide +kernel
 
+/-- `unsigned f : 3` (`bfU3`) and `signed f : 3` (`bfS3`) at bits 4 to 6
+of the first byte of `g`'s slot; `bfAfterStore i`: `i` after the store
+of 13 to `bfU3`, with the temporaries the store returns, from temporary
+7 holding 42. -/
+def bfU3 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, false⟩
+def bfS3 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, true⟩
+
+def gAct7 : FAct := { gAct with temps := FTemps.zero.set (⟨7⟩ : Temp .cint) 42 }
+
+def bfAfterStore (i : Instr) : Option (FTemps × FMem) :=
+  (gAct7.instr FL1 (fun _ => false) (fun _ => false) m1
+    (.bfstore (.slot 0) (.const (s := true) (w := .b32) 13) bfU3 4 false)).bind fun p =>
+      { gAct7 with temps := p.1 }.instr FL1 (fun _ => false) (fun _ => false) p.2 i
+
+/-- The flat bit-field accesses (docs/design/BITFIELDS.md, BF-1,
+`FAct.instr`): storing 13 into `bfU3` writes 13 modulo 8 at bits 4 to 6
+of the zero byte, which becomes `0x50` (a byte load reads it), and keeps
+the temporaries; `bfU3` reads 5 back, and `bfS3`, the same bits as a
+signed field, `-3`. -/
+theorem bf_flat_store_load :
+    (bfAfterStore (.load (t := .int .b8 false) ⟨1⟩ (.slot 0) 1 .plain)).map
+        (fun p => (p.1.get (⟨1⟩ : Temp (.int .b8 false)) : BitVec 8)) = some 0x50 ∧
+      (bfAfterStore (.load (t := .int .b8 false) ⟨1⟩ (.slot 0) 1 .plain)).map
+        (fun p => (p.1.get (⟨7⟩ : Temp .cint) : BitVec 32)) = some 42 ∧
+      (bfAfterStore (.bfload (w := .b32) (s := true) ⟨0⟩ (.slot 0) bfU3 4)).map
+        (fun p => (p.1.get (⟨0⟩ : Temp .cint) : BitVec 32)) = some 5 ∧
+      (bfAfterStore (.bfload (w := .b32) (s := true) ⟨0⟩ (.slot 0) bfS3 4)).map
+        (fun p => (p.1.get (⟨0⟩ : Temp .cint) : BitVec 32)) = some (BitVec.ofInt 32 (-3)) := by
+  decide +kernel
+
+/-- A field of 5 bits from bit 14 (`bfW5`, signed `bfW5s`): its bytes are
+bytes 1 and 2 of the structure (`C.bfCoverOff`, `C.bfCoverLen`); a
+12-bit field from bit 0 (`bf12`). -/
+def bfW5 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 14, 5, false⟩
+def bfW5s : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 14, 5, true⟩
+def bf12 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 0, 12, false⟩
+
+/-- `i` after the bit-field store `st` to `g`'s slot, which holds zero
+(`bfAfter0`), or after an ordinary store of `0xFFFFFFFF` to it, then
+`st` (`bfAfter1`); `ld32 r`: the slot's word, as `r` gives it. -/
+def bfAfter0 (st i : Instr) : Option (FTemps × FMem) :=
+  (gAct.instr FL1 (fun _ => false) (fun _ => false) m1 st).bind fun p =>
+    gAct.instr FL1 (fun _ => false) (fun _ => false) p.2 i
+
+def bfAfter1 (st i : Instr) : Option (FTemps × FMem) :=
+  (gAct.instr FL1 (fun _ => false) (fun _ => false) m1
+    (.store (.slot 0) (.const (s := false) (w := .b32) 0xFFFFFFFF) 4)).bind fun p =>
+  (gAct.instr FL1 (fun _ => false) (fun _ => false) p.2 st).bind fun p =>
+    gAct.instr FL1 (fun _ => false) (fun _ => false) p.2 i
+
+def w32 : Instr := .load (t := .int .b32 false) ⟨1⟩ (.slot 0) 4 .plain
+
+def ld32 (r : Option (FTemps × FMem)) : Option (BitVec 32) :=
+  r.map fun p => (p.1.get (⟨1⟩ : Temp (.int .b32 false)) : BitVec 32)
+
+def ldI (r : Option (FTemps × FMem)) : Option (BitVec 32) :=
+  r.map fun p => (p.1.get (⟨0⟩ : Temp .cint) : BitVec 32)
+
+def stW5 : Instr := .bfstore (.slot 0) (.const (s := true) (w := .b32) 0x15) bfW5 4 false
+
+/-- **A field across two bytes, at an offset, between set bits**: storing
+`0x15` into `bfW5` of the all-ones word replaces bits 14 to 18 only
+(the word becomes `0xFFFD7FFF`); `bfW5` reads `0x15` back and `bfW5s`
+`-11`. **The stored value is read at its own signedness** (`ival`):
+the `signed char` `-1` stored into the 12-bit field of a zero word writes
+`0xFFF`, the `unsigned char` 255 writes `0x0FF`. -/
+theorem bf_flat_wide :
+    ld32 (bfAfter1 stW5 w32) = some 0xFFFD7FFF ∧
+      ldI (bfAfter1 stW5 (.bfload (w := .b32) (s := true) ⟨0⟩ (.slot 0) bfW5 4)) = some 0x15 ∧
+      ldI (bfAfter1 stW5 (.bfload (w := .b32) (s := true) ⟨0⟩ (.slot 0) bfW5s 4)) = some (BitVec.ofInt 32 (-11)) ∧
+      ld32 (bfAfter0 (.bfstore (.slot 0) (.const (s := true) (w := .b8) 0xFF) bf12 4 false) w32) = some 0x00000FFF ∧
+      ld32 (bfAfter0 (.bfstore (.slot 0) (.const (s := false) (w := .b8) 0xFF) bf12 4 false) w32) = some 0x000000FF := by
+  decide +kernel
+
+/-- An activation whose temporary 5 holds the address `x`; every byte
+mapped (`fullMem`), or only `0x100` (`oneMem`). -/
+def gAt (x : BitVec 64) : FAct := { gAct with temps := FTemps.zero.set (⟨5⟩ : Temp .ptr) x }
+def fullMem : FMem := fun _ => some 0
+def oneMem : FMem := fun a => if a = 0x100 then some 0 else none
+
+/-- `bfW8`: 8 bits from bit 4, in bytes 0 and 1. -/
+def bfW8 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 8, false⟩
+
+def bfL8 : Instr := .bfload (w := .b32) (s := true) ⟨0⟩ (.temp ⟨5⟩) bfW8 4
+def bfS8 (init : Bool) : Instr := .bfstore (.temp ⟨5⟩) (.const (s := true) (w := .b32) 0xAB) bfW8 4 init
+
+/-- **The flat checks of a bit-field access**, at the last of its two
+bytes: a reserved byte (`R`) refuses the load, the store and the
+initialisation; a byte a store may not write (`W`) refuses the store and
+the initialisation but not the load; an unmapped one refuses all three;
+and bytes running past `2 ^ 64` refuse all three. An initialisation
+writes as a store does. -/
+theorem bf_flat_checks :
+    (gAt 0x100).instr FL1 (fun a => a = 0x101) (fun _ => false) fullMem bfL8 = none ∧
+      (gAt 0x100).instr FL1 (fun a => a = 0x101) (fun _ => false) fullMem (bfS8 false) = none ∧
+      (gAt 0x100).instr FL1 (fun a => a = 0x101) (fun _ => false) fullMem (bfS8 true) = none ∧
+      ((gAt 0x100).instr FL1 (fun _ => false) (fun a => a = 0x101) fullMem bfL8).isSome ∧
+      (gAt 0x100).instr FL1 (fun _ => false) (fun a => a = 0x101) fullMem (bfS8 false) = none ∧
+      (gAt 0x100).instr FL1 (fun _ => false) (fun a => a = 0x101) fullMem (bfS8 true) = none ∧
+      (gAt 0x100).instr FL1 (fun _ => false) (fun _ => false) oneMem bfL8 = none ∧
+      (gAt 0x100).instr FL1 (fun _ => false) (fun _ => false) oneMem (bfS8 false) = none ∧
+      (gAt 0x100).instr FL1 (fun _ => false) (fun _ => false) oneMem (bfS8 true) = none ∧
+      (gAt 0xFFFFFFFFFFFFFFFF).instr FL1 (fun _ => false) (fun _ => false) fullMem bfL8 = none ∧
+      (gAt 0xFFFFFFFFFFFFFFFF).instr FL1 (fun _ => false) (fun _ => false) fullMem (bfS8 false) = none ∧
+      (gAt 0xFFFFFFFFFFFFFFFF).instr FL1 (fun _ => false) (fun _ => false) fullMem (bfS8 true) = none ∧
+      ((gAt 0x100).instr FL1 (fun _ => false) (fun _ => false) fullMem (bfS8 true)).map
+        (fun p => (p.2 0x100, p.2 0x101, p.2 0x102)) = some (some 0xB0, some 0x0A, some 0) := by
+  decide +kernel
+
 /-- The byte after `g`'s slot is its return address: storing to it is
 undefined. -/
 theorem store_retaddr_wrong : Star (flatLTS [unit1] FL1)
     (.run gAct [.op (.ptrAdd ⟨1⟩ (.slot 0) (.const 4) 1 none),
       .op (.store (Expr.temp ⟨1⟩) (Expr.const (w := .b8) (s := false) 0) 1), .free [0]] (.ret none) [] m1) [] .wrong := by
   refine Star.silent (.instr rfl) ?_
-  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
+  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl) (.refl _)
 
 /-- A load from an unmapped address is undefined. -/
 theorem load_unmapped_wrong : Star (flatLTS [unit1] FL1)
     (.run gAct [.op (.ptrAdd ⟨1⟩ .null (.const 0x100) 1 none), .op (.load (ti 2) (.temp ⟨1⟩) 4 .plain)] (.ret none) [] m1)
     [] .wrong := by
   refine Star.silent (.instr rfl) ?_
-  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
+  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl) (.refl _)
 
 /-- A call in with the stack pointer 16 bytes above the stack's bottom
 cannot hold `f`'s 32-byte frame: the probe faults. -/
@@ -967,7 +1089,7 @@ its bytes are mapped. -/
 theorem store_readonly_wrong : Star (flatLTS [unit2] FL2)
     (.run gAct [.op (.store (Expr.sym ⟨"k", false⟩) (Expr.const (w := .b32) (s := true) 1) 4)] (.ret none) [] m3)
     [] .wrong :=
-  Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
+  Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl) (.refl _)
 
 /-- The environment writing `k` breaks its contract. -/
 theorem env_write_readonly_bad :
@@ -1034,12 +1156,12 @@ environment covers it (the heap arm of `writableB` grants nothing in a
 symbol's extent; a writable declared object such as `y` would stay
 writable through its own arm). -/
 theorem store_padding_wrong : (flatLTS [unitW] FLW).step (stW 0x9004 []) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl
 theorem store_foreign_wrong : (flatLTS [unitW] FLW).step (stW 0x8000 []) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl
 theorem store_heap_over_rodata_wrong :
     (flatLTS [unitW] FLW).step (stW 0x9000 [(0x9000, 0x9010)]) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl
 
 /-! ### Volatile accesses (volatile part (c), `FAct.vinstr`) -/
 
@@ -1078,13 +1200,15 @@ theorem vload_event : ∃ s, (flatLTS [unitW] FLW).step (vstW vloadIt 0x9013 mV5
 theorem vstore_not_wrong : ¬ (flatLTS [unitW] FLW).step (vstW vstoreIt 0x9013) none .wrong := by
   intro h
   cases h with
-  | instrWrong _ hv _ => cases hv
+  | instrWrong _ hv _ _ => cases hv
+  | atomVolWrong hh _ => cases hh
   | volWrong _ hf => exact absurd hf (Option.ne_none_iff_isSome.2 rfl)
   | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> cases h
 theorem vload_not_wrong : ¬ (flatLTS [unitW] FLW).step (vstW vloadIt 0x9013 mV5) none .wrong := by
   intro h
   cases h with
-  | instrWrong _ hv _ => cases hv
+  | instrWrong _ hv _ _ => cases hv
+  | atomVolWrong hh _ => cases hh
   | volWrong _ hf => exact absurd hf (Option.ne_none_iff_isSome.2 rfl)
   | dynWrong h => rcases h with h | ⟨_, h, _⟩ <;> cases h
 
@@ -1276,7 +1400,7 @@ def OnlyStep (FL : FlatLayout) (s : FState) (l : Option C.Event) (Q : FState →
 
 /-- Each case of a step of an instruction, given the step it must be. -/
 macro "flat_inv" : tactic =>
-  `(tactic| first | exact absurd ‹FAct.dynSize _ _ _ = some (some _)› (fun h => by cases h) | (rcases ‹FAct.dynSize _ _ _ = some none ∨ _› with h | ⟨_, h, _⟩ <;> cases h) | exact ⟨rfl, rfl⟩ | (rename_i _ h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; done) | (rename_i h _; cases h; done))
+  `(tactic| first | exact absurd ‹FAct.dynSize _ _ _ = some (some _)› (fun h => by cases h) | (rcases ‹FAct.dynSize _ _ _ = some none ∨ _› with h | ⟨_, h, _⟩ <;> cases h) | exact ⟨rfl, rfl⟩ | (rename_i _ h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; exact ⟨rfl, rfl⟩) | (rename_i h; cases h; done) | (rename_i h _; cases h; done) | (rename_i h _ _; cases h; done))
 
 /-- The 4-byte load of `v`'s lower half, outside the volatile range, has
 its one step, reading `0x30, ..., 0x33` ... -/
@@ -1285,18 +1409,18 @@ theorem ord_load4_low_only_step : OnlyStep FLV (vsC load4It 0x9030) none (fun s 
 /-- ... but the same load widened to 8 bytes reaches the volatile upper
 half and goes wrong, though defined with no volatile range. -/
 theorem ord_load8_low_only_wrong : OnlyWrong FLV (vsC load8It 0x9030) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem ord_load8_low_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vsC load8It 0x9030) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
 
 /-- An ordinary load or store of the upper half goes wrong, a one-byte
 load at `lo` itself included ... -/
 theorem ord_load1_lo_only_wrong : OnlyWrong FLV (vsC load1It 0x9034) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem ord_load4_high_only_wrong : OnlyWrong FLV (vsC load4It 0x9034) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem ord_store4_high_only_wrong : OnlyWrong FLV (vsC store4It 0x9034) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 /-- ... though each is defined with no volatile range ... -/
 theorem ord_load1_lo_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vsC load1It 0x9034) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
@@ -1314,7 +1438,7 @@ theorem ord_store4_low_only_step :
 the byte at `hi` (`u`'s first, `0x9038`) is not volatile: an ordinary
 load and store of it are defined. -/
 theorem ord_store4_cross_lo_only_wrong : OnlyWrong FLV (vsC store4It 0x9032) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem ord_store4_cross_lo_ok_novol : ∃ s, (flatLTS [unitV] FLV0).step (vsC store4It 0x9032) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
 theorem ord_hi_byte_only_step : OnlyStep FLV (vsC load1It 0x9038) none (fun s => dstAt s = some 0x38) ∧
@@ -1327,9 +1451,9 @@ theorem ord_hi_byte_only_step : OnlyStep FLV (vsC load1It 0x9038) none (fun s =>
 under `FLV`, which lacks the range), while one in the gap, `0x9039`,
 steps, reading `0x39`. -/
 theorem ord_first_range_only_wrong : OnlyWrong FLV2 (vsC load1It 0x9034) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem ord_second_range_only_wrong : OnlyWrong FLV2 (vsC load1It 0x903A) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem ord_second_range_ok_first_only : ∃ s, (flatLTS [unitV] FLV).step (vsC load1It 0x903A) none s ∧ s ≠ .wrong :=
   ⟨_, .instr rfl, nofun⟩
 theorem ord_gap_only_step : OnlyStep FLV2 (vsC load1It 0x9039) none (fun s => dstAt s = some 0x39) :=
@@ -1359,19 +1483,19 @@ def copy12FromIt : Inst := .op (.copy (Expr.sym ⟨"v", false⟩) (Expr.sym ⟨"
 def copy12ToIt : Inst := .op (.copy (Expr.sym ⟨"z", false⟩) (Expr.sym ⟨"v", false⟩) 12 [])
 
 theorem copy_src_vol_only_wrong : OnlyWrong FLV (vsC copyFromIt 0x9034) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem copy_dst_vol_only_wrong : OnlyWrong FLV (vsC copyToIt 0x9034) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem copy8_src_vol_only_wrong : OnlyWrong FLV (vsC copy8FromIt 0x9030) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem copy8_dst_vol_only_wrong : OnlyWrong FLV (vsC copy8ToIt 0x9030) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 /-- Under `FLV3` (`[0x9048, 0x904C)`, the last 4 of `z`-and-`y8`'s 12
 bytes), the 12-byte copy out of them and the one into them. -/
 theorem copy12_src_tail_only_wrong : OnlyWrong FLV3 (vsC copy12FromIt 0) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem copy12_dst_tail_only_wrong : OnlyWrong FLV3 (vsC copy12ToIt 0) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem copy_vol_ok_novol : (∃ s, (flatLTS [unitV] FLV0).step (vsC copyFromIt 0x9034) none s ∧ s ≠ .wrong) ∧
     (∃ s, (flatLTS [unitV] FLV0).step (vsC copyToIt 0x9034) none s ∧ s ≠ .wrong) ∧
     (∃ s, (flatLTS [unitV] FLV0).step (vsC copy8FromIt 0x9030) none s ∧ s ≠ .wrong) ∧
@@ -1413,15 +1537,15 @@ def copy0DstIt : Inst := .op (.copy (Expr.sym ⟨"nope", false⟩) (Expr.temp �
 theorem copy0_vol_only_step : OnlyStep FLV (vsC copy0It 0x9034) none (fun s => memOfS s = some mC) :=
   ⟨_, .instr rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem copy0_src_unresolved_only_wrong : OnlyWrong FLV (vsC copy0SrcIt 0x9034) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem copy0_dst_unresolved_only_wrong : OnlyWrong FLV (vsC copy0DstIt 0x9034) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, fun l s h => by cases h <;> flat_inv⟩
 
 /-- `.init` is checked as a store (`FAct.instr`; the block rule defines
 it only on a slot, so this is the instruction alone): a 4-byte `init` of
 the volatile upper half is undefined under `FLV`, and defined under
 `FLV0`; one of the lower half is defined under `FLV`. -/
-def initAt (FL : FlatLayout) (x : BitVec 64) : Bool :=
+noncomputable def initAt (FL : FlatLayout) (x : BitVec 64) : Bool :=
   ((wAct x []).instr FL (ordReserved FL (wAct x []) []) (fun y => !writableB [unitV] FL [] y) m3
     (.init (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 0x12345678) 4)).isSome
 
@@ -1453,6 +1577,65 @@ theorem vload_ro_marked_only_step :
   ⟨_, .vol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
 theorem vstore_ro_marked_only_wrong : OnlyWrong FLVR (vsC vstore4It 0x9050) :=
   ⟨.volWrong rfl rfl, fun l s h => by cases h <;> flat_inv⟩
+
+/-! #### Atomic accesses that hit a volatile byte (`FAct.atomHit`, docs/design/ATOMICS.md, A5-1c-iii) -/
+
+def aload4It : Inst := .op (.aload (t := .int .b32 false) ⟨2⟩ (Expr.temp ⟨1⟩) 4 .seqCst .char)
+def astore4It : Inst := .op (.astore (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 0x12345678) 4 .seqCst)
+def armw4It : Inst :=
+  .op (.armw (t := .int .b32 false) .add ⟨2⟩ (Expr.temp ⟨1⟩) (Expr.const (w := .b32) (s := false) 1) 4 .seqCst .char)
+
+/-- An atomic access that touches a byte of a volatile range has the
+labelled step of a volatile access, and no other: a load and a store
+make `vload`'s and `vstore`'s events, a read-modify-write one `volRMW`
+event with the old and the new word, writing the new one; touching part
+of the range is enough (the load at `0x9032`, touching two of its bytes),
+and so is touching its first byte alone, with the access's last byte
+(`atomic_last_byte_hit_only_step`, at `0x9031`). -/
+theorem aload4_hit_only_step :
+    OnlyStep FLV (vsC aload4It 0x9034) (some (.vol false 0x9034 (.mk 32 0x37363534))) (fun s => dst32At s = some 0x37363534) :=
+  ⟨_, .atomVol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem aload4_partial_hit_only_step :
+    OnlyStep FLV (vsC aload4It 0x9032) (some (.vol false 0x9032 (.mk 32 0x35343332))) (fun s => dst32At s = some 0x35343332) :=
+  ⟨_, .atomVol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
+theorem astore4_hit_only_step :
+    OnlyStep FLV (vsC astore4It 0x9034) (some (.vol true 0x9034 (.mk 32 0x12345678)))
+      (fun s => memAt s 0x9034 = some 0x78 ∧ memAt s 0x9037 = some 0x12 ∧ memAt s 0x9038 = some 0x38) :=
+  ⟨_, .atomVol rfl rfl, nofun, ⟨rfl, rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩
+theorem armw4_hit_only_step :
+    OnlyStep FLV (vsC armw4It 0x9034) (some (.volRMW 0x9034 (.mk 32 0x37363534) (.mk 32 0x37363535)))
+      (fun s => dst32At s = some 0x37363534 ∧ memAt s 0x9034 = some 0x35 ∧ memAt s 0x9037 = some 0x37) :=
+  ⟨_, .atomVol rfl rfl, nofun, ⟨rfl, rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩
+
+/-- Each atomic access whose last byte alone is marked (`[0x9031,
+0x9035)` against the range from `0x9034`) hits it. -/
+theorem atomic_last_byte_hit_only_step :
+    OnlyStep FLV (vsC aload4It 0x9031) (some (.vol false 0x9031 (.mk 32 0x34333231))) (fun s => dst32At s = some 0x34333231) ∧
+      OnlyStep FLV (vsC astore4It 0x9031) (some (.vol true 0x9031 (.mk 32 0x12345678)))
+        (fun s => memAt s 0x9031 = some 0x78 ∧ memAt s 0x9034 = some 0x12) ∧
+      OnlyStep FLV (vsC armw4It 0x9031) (some (.volRMW 0x9031 (.mk 32 0x34333231) (.mk 32 0x34333232)))
+        (fun s => dst32At s = some 0x34333231 ∧ memAt s 0x9031 = some 0x32) :=
+  ⟨⟨_, .atomVol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨_, .atomVol rfl rfl, nofun, ⟨rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨_, .atomVol rfl rfl, nofun, ⟨rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩⟩
+
+/-- An atomic access that touches no byte of a volatile range is an
+ordinary one, a silent step (`v`'s lower half under `FLV`, and the
+upper half with no range, under `FLV0`). -/
+theorem atomic_nohit_only_step :
+    OnlyStep FLV (vsC aload4It 0x9030) none (fun s => dst32At s = some 0x33323130) ∧
+      OnlyStep FLV0 (vsC astore4It 0x9034) none (fun s => memAt s 0x9034 = some 0x78) ∧
+      OnlyStep FLV (vsC armw4It 0x9030) none (fun s => dst32At s = some 0x33323130 ∧ memAt s 0x9030 = some 0x31) :=
+  ⟨⟨_, .instr rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨_, .instr rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨_, .instr rfl, nofun, ⟨rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩⟩
+
+/-- An atomic access that hits a volatile byte is undefined where a
+volatile access is: a store to the marked read-only `ro` goes wrong
+(`atomVolWrong`), and so does a read-modify-write of it. -/
+theorem atomic_ro_marked_only_wrong : OnlyWrong FLVR (vsC astore4It 0x9050) ∧ OnlyWrong FLVR (vsC armw4It 0x9050) :=
+  ⟨⟨.atomVolWrong rfl rfl, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨.atomVolWrong rfl rfl, fun l s h => by cases h <;> flat_inv⟩⟩
 
 /-- The environment may write and read a volatile byte while it has
 control: a return from the (synthetic) pending call to `e` in `g`'s
@@ -1844,7 +2027,7 @@ theorem vla_read_after_free_wrong :
   refine ⟨rfl, rfl, rfl, ?_, ⟨_, .instr rfl, nofun⟩⟩
   refine Star.silent (.dynAlloc rfl rfl (by decide) (by decide)) ?_
   refine Star.silent (.freeDyn (seg := [vlaE]) (rest := []) rfl rfl rfl (frameMem_refl _ _ _)) ?_
-  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl) (.refl _)
+  exact Star.silent (.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl) (.refl _)
 
 /-- The two blocks of `two_allocs_leaf`, newest first. -/
 def twoE : List FDyn := [⟨some 2, 0x1FFB0, 20, 0x1FFD0⟩, ⟨some 1, 0x1FFD0, 5, 0x1FFE0⟩]
@@ -2288,7 +2471,7 @@ theorem dyn_ptr_zero_stride (gs : List Cfg.Unit) (b : List Inst) (t : Term) :
     FStep gs FL1 (.run (dynAct 0x1000 0) (.op (.ptrAddDyn ⟨3⟩ (.temp ⟨1⟩) (.const (s := true) (w := .b32) 1) true
         (.const 0)) :: b) t [] m1) none
       (.run { dynAct 0x1000 0 with temps := (dynAct 0x1000 0).temps.set (⟨3⟩ : Temp .ptr) 0x1000 } b t [] m1) :=
-  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl, .instr rfl⟩
+  ⟨.instrWrong (fun _ _ _ _ h => by cases h) rfl rfl rfl, .instr rfl⟩
 
 /-- At the state level, nonzero-stride steps leave memory as it was
 (`m1` before and after): the addition `0x1000 + 1 * 4`, the exact
@@ -3186,7 +3369,7 @@ theorem vaEnd_noop (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .
 theorem vaStart_not_variadic_wrong (gs : List Cfg.Unit) (FL : FlatLayout) (a : FAct) (p : Expr .ptr)
     (b : List Inst) (t : Term) (stk : List FFrame) (m : FMem) (hva : a.fn.va = none) :
     FStep gs FL (.run a (.op (.vaStart p) :: b) t stk m) none .wrong :=
-  .instrWrong (fun _ _ _ _ h => by cases h) rfl (by simp [FAct.instr, hva])
+  .instrWrong (fun _ _ _ _ h => by cases h) rfl rfl (by simp [FAct.instr, hva])
 
 /-- `va_start` in a variadic activation (`vaCallee`: offsets
 `fvaFixed [] = (0, 48, 0)`, frame base `0x1FF60`, register save area at
