@@ -5219,6 +5219,44 @@ theorem vol_header_used_object : True := by
   run_tac do expectEq (← headerIntake "static int vo;\nint vget(void) { return vo; }") "ok [vo]"
   trivial
 
+/-- The intake's result for the unit `src` beside the header `h.h` with
+the text `hdr`, in C17: `ok`, or `refused` and the positions (file, line
+and column) of the diagnostics `[lex.bad-escape]` it writes. -/
+def escapeIntake (hdr src : String) : IO String := do
+  let d ← scratchDir "esci"
+  try
+    IO.FS.writeFile (d ++ "/h.h") hdr
+    IO.FS.writeFile (d ++ "/m.c") src
+    let (out, r) ← IO.FS.withIsolatedStreams
+      (frontendSlice { dialect := { std := .c17, gnu := false } } (d ++ "/m.c") (fun _ => pure none))
+    match r with
+    | .ok _ => return "ok"
+    | .error _ =>
+      let at_ := (out.splitOn "\n").filterMap fun l =>
+        if (l.splitOn "[lex.bad-escape]").length > 1 then
+          some (((l.splitOn ": error:").head!.splitOn "/").getLast!)
+        else none
+      return s!"refused {at_}"
+  finally
+    IO.FS.removeDirAll d
+
+/-- The frontend's diagnostics with the text's provenance
+(lean-c-frontend#625, `Driver/Frontend.lean`), and the fallback to the
+text's own. An escape the lexer refuses in a macro's replacement is at
+the macro's name where it is used (2:26, as GCC 14 has it), not at its
+column in the preprocessed text (2:31). With the provenance, the
+program's `"\q"` used in a header marked by `#pragma GCC system_header`
+is read with the header's rules, as `q` (lean-c-frontend#628), and the
+lexing of the text alone refuses it: the error verdicts differ, so the
+driver keeps the text's own diagnostics and refuses the unit, whose tree
+is that lexing's. -/
+theorem escape_diagnostics_provenance : True := by
+  run_tac do expectEq (← escapeIntake "" "#define S \"ab\\q\"\nint main(void) { return S[0]; }\n") "refused [m.c:2:26]"
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\nstatic const char *s = Q;\n"
+      "#define Q \"\\q\"\n#include \"h.h\"\nint main(void) { return s[0] != 113; }\n") "refused [h.h:2:24]"
+  trivial
+
 /-- Issue #132 (Codex's first review of PR #131): the designator check
 is made of the unit without the unused definitions of system headers
 (`Slice.prune`), so an unused helper in a system header does not refuse

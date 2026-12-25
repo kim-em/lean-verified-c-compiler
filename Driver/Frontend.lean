@@ -1276,6 +1276,19 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     | none => { diagnostics := pdiags, tu := none }
     | some text =>
       let (tu, ds, sys) := Syntax.parseTextFull fo'.dialect (displayName path) text
+      -- The lexer's and parser's diagnostics, when there are any, as the
+      -- frontend positions them with the provenance of the text
+      -- (`Syntax.parseTextFullWithProvenance`, lean-c-frontend#625): at
+      -- the column of their spelling in the file, or of the outermost
+      -- macro name for a token produced by macro replacement, with the
+      -- macros' notes, not at their column in the preprocessed text. Only
+      -- when they reject exactly when the text's own do, so the verdict is
+      -- unchanged. The tree keeps the text's positions, which the driver's
+      -- scans of the text (`FoldedRem.foldedRemsIn`, `CaseRange`,
+      -- `Overflow`) compare with their own lexing of it.
+      let ds := if ds.isEmpty then ds else
+        let ds' := (Syntax.parseTextFullWithProvenance fo'.dialect (displayName path) text (full?.bind (·.2))).2.1
+        if ds'.any (·.severity == .error) == ds.any (·.severity == .error) then ds' else ds
       { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
   -- `<threads.h>` read by a C99 unit, before elaboration and before the
   -- case-range refusal (decision 70(b)). The diagnostics so far (the
