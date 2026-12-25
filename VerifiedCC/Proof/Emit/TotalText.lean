@@ -580,9 +580,8 @@ theorem term_ok {c : SCtx} (n : Nat) {t : Mx.Term}
 theorem loopCore_ok (op : Mx.LockOp) (w : Bits) {lr le : String} (hr : R lr) (he : R le) :
     CodeOk R (loopCore op w lr le) := by
   cases op <;> cases w <;>
-    simp [loopCore, X86Asm.Atomic.loopOp, X86Asm.Atomic.aluOp, X86Asm.Atomic.movRR,
-      X86Asm.Atomic.loadIns, X86Asm.Atomic.cmpxchgIns, atomOp, kw, CodeOk_cons, CodeOk_append, CodeOk_nil, DirOk,
-      X86Asm.Atomic.ins, X86Asm.Atomic.reg, X86Asm.Block.Addr.op, X86Asm.Block.Addr.at, atomAt] <;> dir_ok <;>
+    simp [loopCore, loopAlu, loadAt, movReg, X86Asm.Atomic.cmpxchgIns, kw, CodeOk_cons, CodeOk_append, CodeOk_nil,
+      DirOk, X86Asm.Atomic.ins, X86Asm.Atomic.reg, X86Asm.Block.Addr.op, X86Asm.Block.Addr.at, atomAt] <;> dir_ok <;>
     exact ⟨hr, he⟩
 
 end builders

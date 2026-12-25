@@ -607,10 +607,11 @@ theorem saves_ne (f : Mx.Func) (a : Assignment) : ∀ p ∈ (Frame.ofFunc f a).s
 
 theorem enc_loopCore (op : Mx.LockOp) (w : Bits) (lr le : Kraken.Label) : Enc (loopCore op w lr le) := by
   unfold loopCore
-  refine ((Enc.cons ?_ (Enc.cons ?_ (Enc.cons (Enc.label _) (Enc.one ?_)))).append ?_).append
-    (Enc.cons ?_ (Enc.cons (encB_leaLabel _ _) (Enc.cons (encB_leaLabel _ _)
-      (Enc.cons ?_ (Enc.cons ?_ (Enc.one (Enc.label _)))))))
-  all_goals first | (cases w <;> decide +kernel) | (exact Enc.of_all (by cases op <;> cases w <;> decide +kernel))
+  refine Enc.cons (by decide +kernel) ((enc_loadAt w .rax).append (Enc.cons (Enc.label _) (Enc.cons
+    (by decide +kernel) (Enc.cons ?_ (Enc.cons ?_ (Enc.cons (encB_leaLabel _ _) (Enc.cons (encB_leaLabel _ _)
+      (Enc.cons (by decide +kernel) (Enc.cons (by decide +kernel) (Enc.one (Enc.label _)))))))))))
+  · cases op <;> decide +kernel
+  · cases w <;> decide +kernel
 
 theorem enc_instrAt (c : SCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) : Enc (c.instrAt l j i) := by
   have ha : Reg64.rax ≠ .rsp := by decide

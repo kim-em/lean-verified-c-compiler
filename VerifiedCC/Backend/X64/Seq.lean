@@ -482,20 +482,30 @@ in `rax`, which gets the old value: `lock xadd`
 def xaddCore (sub : Bool) (w : Bits) : Code :=
   if sub then X86Asm.Atomic.fetchSubProg (kw w) atomAt .rax else X86Asm.Atomic.fetchAddProg (kw w) atomAt .rax
 
+/-- The operation of a `cmpxchg` loop's body: `r11 := r11 op r10`, at
+64 bits (the loop's `cmpxchg` stores the low bits, which agree). -/
+def loopAlu : Mx.LockOp → Directive
+  | .add => i64 (w := .W64) (.add (.reg (r64 .r11)) (.reg (r64 .r10)))
+  | .sub => i64 (w := .W64) (.sub (.reg (r64 .r11)) (.reg (r64 .r10)))
+  | .and => i64 (w := .W64) (.and (.reg (r64 .r11)) (.reg (r64 .r10)))
+  | .or => i64 (w := .W64) (.or (.reg (r64 .r11)) (.reg (r64 .r10)))
+  | .xor => i64 (w := .W64) (.xor (.reg (r64 .r11)) (.reg (r64 .r10)))
+
 /-- The `cmpxchg` loop of an `aloop` at width `w` on `[rcx]`, the
 source in `rax`, the retry point `lr` and the exit `le`: the source to
-`r10`, `mov (rcx), rax`; `lr:`; `mov rax, r11`; `op r10, r11`
-(`X86Asm.Atomic.loopOp`); `lock cmpxchg r11, (rcx)`; then the back edge
-as `SCtx.term`'s branches are, an indirect jump (the target model
-refuses a `jcc`, whose size the layout decides, `layoutBranch`): `lea
-lr, r11`; `lea le, rdx`; `cmovne r11, rdx`; `jmp *rdx`; `le:`. It
-leaves the old value in `rax`. -/
+`r10`; the object's old value, zero-extended, to `rax` (`loadAt`);
+`lr:`; `r11 := rax op r10` (`loopAlu`); `lock cmpxchg r11, (rcx)` at
+width `w`; then the back edge as `SCtx.term`'s branches take theirs,
+by an indirect jump (the target model refuses a `jcc`, whose size the
+layout decides, `layoutBranch`): `lea lr, r11`; `lea le, rdx`;
+`cmovne r11, rdx`; `jmp *rdx`; `le:`. A failed `cmpxchg` leaves the
+object's value in `rax`'s low `w` bits, which the retry uses. It leaves
+the old value in `rax`'s low `w` bits. -/
 def loopCore (op : Mx.LockOp) (w : Bits) (lr le : String) : Code :=
-  [X86Asm.Atomic.movRR (kw w) .r10 .rax, X86Asm.Atomic.loadIns (kw w) atomAt .rax, .label lr,
-    X86Asm.Atomic.movRR (kw w) .r11 .rax] ++ X86Asm.Atomic.loopOp (kw w) (atomOp op) .r10 .r11 ++
-  [X86Asm.Atomic.cmpxchgIns (kw w) atomAt .r11, leaLabel .r11 lr, leaLabel .rdx le,
-    i64 (w := .W64) (.cmovcc .nz (r64 .rdx) (.reg (r64 .r11))), i64 (w := .W64) (.jmp (.reg (r64 .rdx)) false),
-    .label le]
+  movReg .r10 .rax :: loadAt w .rax ++
+  [.label lr, movReg .r11 .rax, loopAlu op, X86Asm.Atomic.cmpxchgIns (kw w) atomAt .r11, leaLabel .r11 lr,
+    leaLabel .rdx le, i64 (w := .W64) (.cmovcc .nz (r64 .rdx) (.reg (r64 .r11))),
+    i64 (w := .W64) (.jmp (.reg (r64 .rdx)) false), .label le]
 
 /-- The Kraken sequence of an `Mx` instruction. -/
 def SCtx.instr (c : SCtx) : Mx.Instr → Code

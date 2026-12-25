@@ -432,9 +432,11 @@ theorem instr_probed {c : SCtx} (hc : HomesOk c.toFCtx) (i : Mx.Instr) : StackPr
 /-- A `cmpxchg` loop writes no `%rsp`. -/
 theorem loopCore_q (op : Mx.LockOp) (w : Bits) (lr le : Kraken.Label) : QCode (loopCore op w lr le) := by
   unfold loopCore
-  simp only [QCode_append, QCode_cons, QCode_nil, and_true]
-  repeat' constructor
-  all_goals first | (cases w <;> decide) | (cases op <;> cases w <;> decide) | q_ok
+  simp only [List.cons_append, QCode_append, QCode_cons, QCode_nil, and_true]
+  refine ⟨by decide, loadAt_q w (by decide), trivial, by decide, ?_, ?_, ?_, ?_, by decide, by decide, trivial⟩
+  · cases op <;> decide
+  · cases w <;> decide
+  all_goals q_ok
 
 theorem instrAt_probed {c : SCtx} (hc : HomesOk c.toFCtx) (l : IR.Label) (j : Nat) (i : Mx.Instr) :
     StackProbed (c.instrAt l j i) := by

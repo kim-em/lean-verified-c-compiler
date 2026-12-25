@@ -761,12 +761,11 @@ theorem allI_instrAll (c : SCtx) (i : Mx.Instr) : AllI (c.instr i) := by
 theorem ilCode_loopCore (op : Mx.LockOp) (w : Bits) (lr le : Kraken.Label) : ILCode (loopCore op w lr le) := by
   intro d hd
   unfold loopCore at hd
-  simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hd
-  rcases hd with ((rfl | rfl | rfl | rfl) | hd) | (rfl | rfl | rfl | rfl | rfl | rfl)
-  all_goals first | exact .inl ⟨_, rfl⟩ | exact .inr ⟨_, rfl⟩ | skip
-  unfold X86Asm.Atomic.loopOp at hd
-  split at hd <;> simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hd <;>
-    rcases hd with rfl | rfl <;> exact .inl ⟨_, rfl⟩
+  simp only [List.cons_append, List.mem_cons, List.mem_append, List.not_mem_nil, or_false] at hd
+  rcases hd with rfl | hd | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact .inl ⟨_, rfl⟩
+  · exact .inl (allI_loadAt w .rax d hd)
+  all_goals first | exact .inl ⟨_, rfl⟩ | exact .inr ⟨_, rfl⟩ | (cases op <;> exact .inl ⟨_, rfl⟩)
 
 /-- The code of a block's instruction at a position is instructions,
 and, for a volatile access, its label, for a `cmpxchg` loop its two. -/
