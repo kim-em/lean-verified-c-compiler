@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Opt.Schedule
+import VerifiedCC.Proof.Opt.Pass
 import VerifiedCC.Compile.Pipeline
 import VerifiedCC.Proof.Emit.Correct
 import VerifiedCC.Proof.Prune.Basic
@@ -13,7 +13,7 @@ import VerifiedCC.Proof.Prune.Basic
 docs/design/OPT.md, section 2.1, F7, and *How a pass joins the chain*.
 The pipeline passes `middleAt o lc`, the middle end's output `middle lc`
 after the passes of `o`'s level and the prune, to selection. Every pass
-of the schedule keeps the headers (`Pass.Correct.header`), and the prune
+of the schedule keeps the headers (`schedule_header`), and the prune
 keeps all of a header but its dynamic slots, so `middleAt o lc` is
 `middle lc` with each function `middleFunc f` replaced by
 `postFunc o lc f`, of the same name, signature, slots, object tables and
@@ -45,24 +45,13 @@ theorem foldl_unit : ∀ (ps : List Pass) (g : Cfg.Unit),
     rw [List.foldl_cons, foldl_unit ps (P.unit g)]
     simp [Pass.unit, runFunc, List.map_map, Function.comp_def]
 
-/-- Passes that meet the contract keep every function's header. -/
-theorem header_runFunc : ∀ (ps : List Pass), (∀ P ∈ ps, P.Correct) → ∀ (g : Cfg.Unit) (f : Cfg.Func),
-    Header (runFunc ps g f) = Header f
+/-- Passes that keep every function's header keep it through
+`runFunc`. -/
+theorem header_runFunc : ∀ (ps : List Pass), (∀ P ∈ ps, ∀ g f, Header (P.func g f) = Header f) →
+    ∀ (g : Cfg.Unit) (f : Cfg.Func), Header (runFunc ps g f) = Header f
   | [], _, _, _ => rfl
   | P :: ps, h, g, f => by
-    rw [runFunc, header_runFunc ps (fun Q hQ => h Q (List.mem_cons_of_mem _ hQ)), (h P List.mem_cons_self).header]
-
-/-- **`Pre` after the middle end at options `o`** (`run_pre`,
-`Prune.pre_prune`). -/
-theorem pre_middleAt (o : Opts) {lc : Lc.Unit} (h : Pre (middle lc)) : Pre (middleAt o lc) :=
-  Prune.pre_prune (run_pre o h)
-
-/-- **The references after the middle end at options `o`** are among the
-middle end's (`run_refs`, `Prune.refs_prune`): every reference of the
-output is one of the input's (a pass or the prune may drop references,
-not add them). -/
-theorem refs_middleAt (o : Opts) {lc : Lc.Unit} {k : RefKey} (h : Refs (middleAt o lc) k) : Refs (middle lc) k :=
-  run_refs o (Prune.refs_prune h)
+    rw [runFunc, header_runFunc ps (fun Q hQ => h Q (List.mem_cons_of_mem _ hQ)), h P List.mem_cons_self]
 
 /-! ### What the startup facts read: the headers -/
 
@@ -109,7 +98,7 @@ def postFunc (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : Cfg.Func :=
 
 theorem header_runFunc_middle (o : Opts) (lc : Lc.Unit) (f : Lc.Func) :
     Header (runFunc (Opt.passesAt Opt.schedule o.optLevel) (middle lc) (middleFunc f)) = Header (middleFunc f) :=
-  header_runFunc _ (fun P hP => schedule_correct P (List.mem_filter.mp hP).1) _ _
+  header_runFunc _ (fun P hP => schedule_header P (List.mem_filter.mp hP).1) _ _
 
 @[simp] theorem postFunc_name (o : Opts) (lc : Lc.Unit) (f : Lc.Func) : (postFunc o lc f).name = f.name :=
   (Proof.Prune.pruneFunc_name _).trans ((congrArg (·.1) (header_runFunc_middle o lc f)).trans (middleFunc_name f))

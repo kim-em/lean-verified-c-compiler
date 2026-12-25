@@ -2324,7 +2324,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "9411c086e48ee4d5666d199eed746d2dbe45c9351402c2d792e48a6f88a17e44",
+  "digest": "b133c4d4d8c72184c41eb8337d61e99969fe867c93c40f3cdf91b1cbadaa111b",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2744,10 +2744,10 @@
    "for t in \"twin-get twin-call foreign.o:twin-get.c:10:\" \"twin-flex-get twin-flex-call :twin-flex-get.c:10:\" \\\n\"ext-bind-twin-a ext-bind-twin-b foreign.o:ext-bind-twin-a.c:15:\" \\\n\"twin-packed-get twin-packed-call :twin-packed-get.c:10:\"; do",
    "pass \"intake: memcpy-volatile-dst.c is refused for its operand alone\"",
    "e=\"$out/reject-memcpy-volatile-dst.c.err\"; mvp=\"$root/tests/intake/reject/memcpy-volatile-dst.c\"",
-   "#   functions branch on comparisons, so its counts differ from b.c's,",
-   "#   unit's own compilation's (a.c's folds -7 / 2's negation, and both its",
-   "# stage, with a.c's counts in its own lean-cc report; none at -O0).",
-   "assert c(a[ua]) == [(\"fold\", 1, 1, 0), (\"cmpbr\", 2, 0, 0)] and c(b[ub]) == [(\"fold\", 0, 1, 0), (\"cmpbr\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\"",
+   "#   branch on comparisons, so its counts differ from b.c's, which has",
+   "#   unit, each the unit's own compilation's (a.c's main promotes its",
+   "# timed as its own stage, with a.c's counts in its own lean-cc report;",
+   "assert c(a[ua]) == [(\"promote\", 1, 1, 0), (\"fold\", 1, 1, 0), (\"cmpbr\", 2, 0, 0)] and c(b[ub]) == [(\"promote\", 0, 1, 0), (\"fold\", 0, 1, 0), (\"cmpbr\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a promote, a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\"",
    "#     differently (docs/design/ENUMS.md E3b: GCC 14's typing of a GNU",
    "# (docs/design/ENUMS.md E3b): a call between them passes and returns one,",
    "else fail \"link check: GCC's build of enum-wide-a.c with enum-wide-b.c\"; fi",
@@ -2766,7 +2766,9 @@
    "if gcc -std=c17 -w \"$lu/enum-return.c\" \"$lu/enum-return-env.c\" -o \"$tx/enum-return-gcc\" && got=$(\"$tx/enum-return-gcc\") && [ \"$got\" = 42 ]; then",
    "pass \"link check: GCC's build of enum-return.c with enum-return-env.c prints 42\"",
    "pass \"link check: enum-return.c's call out with an enumerated result is refused at line 12 (slice.type)\"",
-   "# not the first store (docs/C-SEMANTICS.md, Variadic functions, *The"
+   "# not the first store (docs/C-SEMANTICS.md, Variadic functions, *The",
+   "#   Slot promotion in the emitted code (OPT.md M3, `Opt.promote`): f's",
+   "prom_loads='import re, sys"
   ],
   "target:lean-cc": [
    "} && printf 'add 5 dot 2420\\n' > \"$lk/want.txt\" && write_lakefile \"${interim[@]}\" \\\n|| { fail \"lake: cannot write the package\"; return; }",
