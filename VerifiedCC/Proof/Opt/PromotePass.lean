@@ -32,7 +32,9 @@ docs/design/OPT.md, section 3.3 (M3). `promote_correct : promote.Correct`.
   unit's same-name function enters the callee unit's raw function
   (`Promote.call_two_units`); a return with no destination, internal
   or external, advances the caller's record to `k + 1`
-  (`Promote.ret_none_internal`, `ret_none_external`); a certified write
+  (`Promote.ret_none_internal`, `ret_none_external`; the premises, taken
+  as hypotheses, are met with records running the rewrite,
+  `ret_none_internal_witness`); a certified write
   whose operand has no value (`1 / 0`, `divZero`) ends both executions
   at `.wrong` after one raw step (`Promote.write_undef`), and one that
   succeeds is followed by exactly one silent raw step, the added `set`
@@ -546,6 +548,28 @@ theorem ret_none_internal {E : EnvSpec} {log : List Event} {a aR a₀ aR₀ : Cf
   | retOutRefused hn => exact (hn _ _ _ _ _ rfl).elim
   | retOutUB hn => exact (hn _ _ _ _ _ rfl).elim
   | retUB => exact .inl rfl
+
+omit hG in
+/-- **Non-vacuity of `ret_none_internal`**: its premises hold, with both
+activations running the raw rewrite (`rw = true`), the raw activations
+the source's with their functions' raw rewrites, and the raw program's
+return (of no value) into a caller with no destination; so its
+conclusion is reached, the caller's record at `(l, k + 1)`. -/
+theorem ret_none_internal_witness (E : EnvSpec) (log : List Event) (a a₀ : Cfg.Act) (l k : Nat)
+    (body : List Inst) (term' : Term) (m : Mem) :
+    ∃ s', Cfg.Step instrSem [] E log (.run [] (.ret none []) a (.internal none body term' a₀ :: []) m) none s' ∧
+      (s' = .wrong ∨ (∃ v m', s' = .run body term' (a₀.setDst none v) [] m') ∧
+        ∃ ts', ts'.map (·.pt) = [(l, k + 1)] ∧
+          CodesM (codesOf s') ts'
+            (codesOf (.run (rawBody true a₀.fn l (k + 1) body) term' ({ a₀ with fn := rawFn true a₀.fn }.setDst none .void) []
+              (m.freeAll ({ a with fn := rawFn true a.fn }.retFrees []))))) := by
+  have hG : RawRel (fun _ _ => true) [] [] := ⟨rfl, rfl, fun u sym => by simp [Cfg.funcIn]⟩
+  have hA : ActM true a { a with fn := rawFn true a.fn } := ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
+  have hA₀ : ActM true a₀ { a₀ with fn := rawFn true a₀.fn } := ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
+  have hFl : Flags (fun _ _ => true) (codesOf (.run [] (.ret none []) a (.internal none body term' a₀ :: []) m))
+      [⟨(0, 0), true, Temps.init⟩, ⟨(l, k), true, Temps.init⟩] := .cons rfl (.cons rfl .nil)
+  exact ret_none_internal (t := ⟨(0, 0), true, Temps.init⟩) (t₁ := ⟨(l, k), true, Temps.init⟩) hG hA
+    (fun _ h => by simp [Term.uses] at h) hA₀ .nil hFl (.retInternal rfl (by simp [Val.Indet]))
 
 /-- Regression: an external call's return with no destination resumes
 the caller after its call: the caller's record advances to the next
