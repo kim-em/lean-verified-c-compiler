@@ -68,6 +68,7 @@ theorem scopesIn_of_binders {S : List SlotId} :
   | .goto _ _, _, _ => trivial
   | .dynAlloc .., hc, _ | .dynFree _, hc, _ | .dynExit .., hc, _ | .alloca .., hc, _ => by
     simp [Lc.Stmt.isStatic] at hc
+  | .callMem .., _, _ | .endFull, _, _ => trivial
 
 theorem gotosIn_of_ok {B : Lc.Stmt} {S : List SlotId} {N : Nat} (hl : ∀ l ∈ B.labels, l < N)
     (hb : ∀ x ∈ B.binders, x ∈ S) : ∀ {s : Lc.Stmt} {S' : List SlotId}, Lc.Stmt.gotosOk B S' s = true →
@@ -79,7 +80,7 @@ theorem gotosIn_of_ok {B : Lc.Stmt} {S : List SlotId} {N : Nat} (hl : ∀ l ∈ 
   | .block b, _, h | .loop b, _, h | .scope _ b, _, h | .label _ b, _, h | .case _ _ _ b, _, h | .dflt _ b, _, h
   | .switch _ b, _, h => by
     simp only [Lc.Stmt.gotosOk] at h; exact gotosIn_of_ok (s := b) hl hb h
-  | .dynAlloc .., _, _ | .dynFree _, _, _ | .alloca .., _, _ => trivial
+  | .dynAlloc .., _, _ | .dynFree _, _, _ | .alloca .., _, _  | .callMem .., _, _  | .endFull, _, _ => trivial
   | .dynExit _ b, _, h => by
     simp only [Lc.Stmt.gotosOk] at h; exact gotosIn_of_ok (s := b) hl hb h
   | .goto l path, _, h => by

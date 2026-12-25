@@ -2,6 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
+import VerifiedCC.Proof.Lower.AtomPins
 import VerifiedCC.Proof.Lower.RvalueAt
 import VerifiedCC.Proof.Lower.IntKinds
 import VerifiedCC.Proof.Lower.GotoPaths
@@ -67,6 +68,12 @@ structure SCompat (X : SCtx) (Y : Typed.Ctx) : Prop where
 theorem succ_exprStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {e : Ast.Expr}
     (h : Typed.expr Y e fl false vo = true) : Succ (exprStmt X e fl) StOk := by
   unfold exprStmt
+  rw [typed_memStmt? h]
+  exact Succ.bind (succ_sub' (rvalue_succ hc.E e h)) fun _ hr => Succ.pure hr.2
+
+theorem succ_stepStmt {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) {e : Ast.Expr}
+    (h : Typed.expr Y e fl false vo = true) : Succ (stepStmt X e fl) StOk := by
+  unfold stepStmt
   exact Succ.bind (succ_sub' (rvalue_succ hc.E e h)) fun _ hr => Succ.pure hr.2
 
 /-- The controlling expression of an `if` or a loop (C17 6.8.4.1p1,
@@ -249,7 +256,7 @@ theorem initGroups_mem {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {cs 
 /-- A store of a scalar or floating value, with the flag. -/
 theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotId} {ty : QualType} {path e}
     (h : Typed.initStep Y ty (.store path e) true false vo = true) : Succ (initStep X s ty (.store path e) true) StOk := by
-  simp only [Typed.initStep] at h
+  simp only [Typed.initStep, Typed.atomView, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
   rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
   rw [hc.T] at h
   split at h
@@ -260,6 +267,8 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
     dsimp only
     rcases hs with hs | hf
     · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
+      -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation)
+      rw [if_neg (by simp [notAtomic_of_sliceAt (vo := vo) hτ]), qual_nonAtomic (notAtomic_of_sliceAt (vo := vo) hτ)]
       refine Succ.bind (succ_styOfAt rfl rfl hτ) fun t ht => ?_
       refine Succ.bind (succ_alignOfQAt rfl rfl hτ) fun _ _ => ?_
       subst ht
@@ -268,6 +277,8 @@ theorem succ_initStoreT {X : SCtx} {Y : Typed.Ctx} (hc : SCompat X Y) {s : SlotI
           succ_initI _ _ _ _ _ (volOk_sliceAt rfl hτ))) fun _ hr => ?_
       exact Succ.pure hr.2
     · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.mp hf
+      -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation)
+      rw [if_neg (by simp [notAtomic_of_flt hk]), qual_nonAtomic (notAtomic_of_flt hk)]
       refine Succ.bind (succ_styOfF rfl hk) fun t ht => ?_
       refine Succ.bind (succ_alignOfF rfl hk) fun _ _ => ?_
       subst ht
@@ -285,7 +296,7 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
   | store path e =>
     cases fl
     case true => exact succ_initStoreT hc h
-    simp only [Typed.initStep] at h
+    simp only [Typed.initStep, Typed.atomView, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
     rw [initStep, hc.E.T, hc.E.P, Program.view_composites, Program.view_enums]
     rw [hc.T] at h
     split at h
@@ -295,6 +306,8 @@ theorem succ_initStep {X : SCtx} {Y : Typed.Ctx} {fl : Bool} (hc : SCompat X Y) 
       obtain ⟨⟨⟨hs, he⟩, hte⟩, -⟩ := h
       obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.mp hs
       dsimp only
+      -- atom: generalised by A5-4 (an `_Atomic` subobject's initialisation)
+      rw [if_neg (by simp [notAtomic_of_sliceAt (vo := vo) hτ]), qual_nonAtomic (notAtomic_of_sliceAt (vo := vo) hτ)]
       refine Succ.bind (succ_styOfAt rfl rfl hτ) fun t ht => ?_
       refine Succ.bind (succ_alignOfQAt rfl rfl hτ) fun _ _ => ?_
       subst ht
@@ -492,7 +505,7 @@ theorem GotoOkL.mono {lab : String → Option Nat} {ns ns' : List String} {a : L
 
 theorem gotoTargets_jf : ∀ {st : Lc.Stmt}, st.jumpFree = true → gotoTargets st = []
   | .skip, _ | .instr _, _ | .exit _, _ | .ret _, _ | .trap, _ => rfl
-  | .dynAlloc .., _ | .dynFree _, _ | .alloca .., _ => rfl
+  | .dynAlloc .., _ | .dynFree _, _ | .alloca .., _  | .callMem .., _  | .endFull, _ => rfl
   | .dynExit _ b, h => by simp only [Lc.Stmt.jumpFree] at h; simp [gotoTargets, gotoTargets_jf h]
   | .seq a b, h | .ite _ a b, h => by
     simp only [Lc.Stmt.jumpFree, Bool.and_eq_true] at h
@@ -835,11 +848,11 @@ theorem stmt_succ {Y : Typed.Ctx} {ret : QualType} {sret : Option Sty} {fl : Boo
         (fun h0 => by subst h0; simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h; exact ⟨h.1.1, trivial⟩)
         (fun h1 => by subst h1; simp only [Progress.typed_stmt_for_false, Progress.typed_stmt_for_true, Bool.and_eq_true] at h; exact ⟨h.1.1, trivial⟩)
       cases step with
-      | some e => rw [stmt.eq_def]; exact key _ _ (succ_loopTest hc hcc) (succ_exprStmt hc (hst e rfl))
+      | some e => rw [stmt.eq_def]; exact key _ _ (succ_loopTest hc hcc) (succ_stepStmt hc (hst e rfl))
       | none => rw [stmt.eq_def]; exact key _ _ (succ_loopTest hc hcc) hskip
     | none =>
       cases step with
-      | some e => rw [stmt.eq_def]; exact key _ _ hskip' (succ_exprStmt hc (hst e rfl))
+      | some e => rw [stmt.eq_def]; exact key _ _ hskip' (succ_stepStmt hc (hst e rfl))
       | none => rw [stmt.eq_def]; exact key _ _ hskip' hskip
   | X, .break, brk, _, _, hl, _, hj, hla, hgo => by
     simp only [Typed.jumps] at hj

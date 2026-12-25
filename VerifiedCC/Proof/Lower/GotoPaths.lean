@@ -90,7 +90,7 @@ theorem cands_setPaths (B : Lc.Stmt) (sw : Bool) :
     split
     · exact map_cons_mapCand B .block _
     · rfl
-  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. => rfl
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .goto _ _ | .dynAlloc .. | .dynFree _ | .dynExit .. | .alloca .. | .callMem .. | .endFull => rfl
 
 /-- **`seek` in `setPaths B s`** finds the target of `seek` in `s`, mapped. -/
 theorem seek_setPaths (B : Lc.Stmt) (J : JumpTo) (s : Lc.Stmt) :
@@ -136,7 +136,7 @@ def gotoTargets : Lc.Stmt → List Nat
   | .label _ t | .case _ _ _ t | .dflt _ t | .block t | .loop t | .scope _ t | .switch _ t => gotoTargets t
   | .seq a b | .ite _ a b => gotoTargets a ++ gotoTargets b
   | .dynExit _ t => gotoTargets t
-  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => []
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. | .callMem .. | .endFull => []
 
 /-- The `goto`s of a statement, each with the slots of the scopes around
 it, outermost first. -/
@@ -146,7 +146,7 @@ def gotoSites : Lc.Stmt → List (Nat × List (List SlotId))
   | .scope ss t => (gotoSites t).map fun p => (p.1, ss :: p.2)
   | .seq a b | .ite _ a b => gotoSites a ++ gotoSites b
   | .dynExit _ t => gotoSites t
-  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. => []
+  | .skip | .instr _ | .exit _ | .ret _ | .trap | .dynAlloc .. | .dynFree _ | .alloca .. | .callMem .. | .endFull => []
 
 theorem mem_gotoTargets : ∀ {s : Lc.Stmt} {q : Nat × List (List SlotId)}, q ∈ gotoSites s → q.1 ∈ gotoTargets s
   | .goto l _, q, h => by simp_all [gotoSites, gotoTargets]
@@ -163,7 +163,7 @@ theorem mem_gotoTargets : ∀ {s : Lc.Stmt} {q : Nat × List (List SlotId)}, q �
     · simp [gotoTargets, mem_gotoTargets h]
   | .dynExit _ t, q, h => by simpa [gotoTargets] using mem_gotoTargets (s := t) h
   | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h | .trap, _, h | .dynAlloc .., _, h
-  | .dynFree _, _, h | .alloca .., _, h => by simp [gotoSites] at h
+  | .dynFree _, _, h | .alloca .., _, h  | .callMem .., _, h  | .endFull, _, h => by simp [gotoSites] at h
 
 /-- The scopes around a `goto` bind slots the statement binds. -/
 theorem gotoSites_binders : ∀ {s : Lc.Stmt} {q : Nat × List (List SlotId)}, q ∈ gotoSites s →
@@ -182,7 +182,7 @@ theorem gotoSites_binders : ∀ {s : Lc.Stmt} {q : Nat × List (List SlotId)}, q
     · exact (gotoSites_binders h).trans (List.sublist_append_right _ _)
   | .dynExit _ t, q, h => by simpa [Lc.Stmt.binders] using gotoSites_binders (s := t) h
   | .skip, _, h | .instr _, _, h | .exit _, _, h | .ret _, _, h | .trap, _, h | .dynAlloc .., _, h
-  | .dynFree _, _, h | .alloca .., _, h => by simp [gotoSites] at h
+  | .dynFree _, _, h | .alloca .., _, h  | .callMem .., _, h  | .endFull, _, h => by simp [gotoSites] at h
 
 /-- The path `setPaths B` gives a `goto l`. -/
 def pathOf (B : Lc.Stmt) (l : Nat) : List (List SlotId) :=
@@ -214,7 +214,7 @@ theorem gotosOk_setPaths_of_sites (B B' : Lc.Stmt) : ∀ (s : Lc.Stmt) (S₀ : L
   | .dynExit _ t, S₀, h => by
     simp only [setPaths, Lc.Stmt.gotosOk]; exact gotosOk_setPaths_of_sites B B' t S₀ h
   | .skip, _, _ | .instr _, _, _ | .exit _, _, _ | .ret _, _, _ | .trap, _, _ | .dynAlloc .., _, _
-  | .dynFree _, _, _ | .alloca .., _, _ => rfl
+  | .dynFree _, _, _ | .alloca .., _, _  | .callMem .., _, _  | .endFull, _, _ => rfl
 
 /-! ### The scopes around a `goto` and on the way to a label -/
 

@@ -374,4 +374,230 @@ theorem load_int_again {m m₁ m₁' : Mem} {n : Nat} {s : Bool} {al : Nat} {q :
         have := intBytes_isSome_of (exposeFrags_intByte he (hwf blk hb) |> fun h x hx => h x hx (hnu x hx))
         rw [hnone] at this; cases this
 
+/-! ### Flagged reads (`IR.LoadAt`, `Mem.LoadV`): the same facts
+
+Since A5-1b an atomic read is a `load`'s read of its kind (`IR.LoadAt`):
+for `char` and `entry` a `Mem.LoadV`, which may pick the indeterminate
+bytes it reads (`Mem.LoadChar.pick`, `Mem.LoadV.wide`). A pick writes
+only the bytes it picks, so the facts above hold of such reads too:
+`store_after_loadAt` and `loadAt_int_again`. -/
+
+/-- A `Load` at an integer chunk gives an integer or an indeterminate
+value (`Mem.Decode.int`, `Mem.Decode.indet`), `.undef` at one byte. -/
+theorem load_int_cases {m m' : Mem} {n : Nat} {s : Bool} {al : Nat} {q : Ptr} {b : BlockId} {off : Nat} {v : Val}
+    (hL : m.Load (.int n s) al q b off m' v) : (∃ a, v = .int a) ∨ ((n = 1 → v = .undef) ∧ v.Indet) := by
+  cases hL with
+  | mk _ _ hD =>
+    cases hD with
+    | int _ _ => exact .inl ⟨_, rfl⟩
+    | indet _ _ _ _ =>
+      refine .inr ⟨fun hn => ?_, ?_⟩
+      · subst hn; simp [Chunk.isByte, Chunk.size]
+      · split <;> trivial
+
+/-- **An integer read of defined bytes**: a `Load` at an integer chunk
+of bytes none of which is `.undef`, whose fragments are of well-formed
+pointers (as `MemInv` relates them), reads an integer
+(`exposeFrags_intByte`). -/
+theorem load_int_of_defined {m m' : Mem} {n : Nat} {s : Bool} {al : Nat} {q : Ptr} {b : BlockId} {off : Nat}
+    {v : Val} {blk : Block} (hL : m.Load (.int n s) al q b off m' v) (hb : m.blocks b = some blk)
+    (hnu : ∀ x ∈ Mem.getBytes blk off (Chunk.int n s).size, x ≠ .undef)
+    (hwf : ∀ p j, (.frag p j : AByte) ∈ Mem.getBytes blk off (Chunk.int n s).size →
+      ∃ t, PtrTgt ta (m.commit q true) p t) :
+    ∃ a, v = .int a := by
+  cases hL with
+  | mk _ hb' hD =>
+    rw [hb] at hb'; cases hb'
+    cases hD with
+    | int _ _ => exact ⟨_, rfl⟩
+    | indet _ _ he hnone =>
+      have := intBytes_isSome_of (exposeFrags_intByte he hwf |> fun h x hx => h x hx (hnu x hx))
+      rw [hnone] at this; cases this
+
+theorem mem_fillUndef {x : AByte} : ∀ {bs : List AByte} {xs : List (BitVec 8)}, x ∈ Mem.fillUndef bs xs →
+    x ∈ bs ∨ ∃ y, x = .int y
+  | [], _, h => by cases ‹List (BitVec 8)› <;> simp [Mem.fillUndef] at h
+  | a :: bs, [], h => .inl (by simpa [Mem.fillUndef] using h)
+  | a :: bs, y :: xs, h => by
+    cases a with
+    | undef =>
+      simp only [Mem.fillUndef, List.mem_cons] at h
+      rcases h with rfl | h
+      · exact .inr ⟨y, rfl⟩
+      · rcases mem_fillUndef h with h | h
+        · exact .inl (List.mem_cons_of_mem _ h)
+        · exact .inr h
+    | _ =>
+      simp only [Mem.fillUndef, List.mem_cons] at h
+      rcases h with rfl | h
+      · exact .inl (List.mem_cons_self ..)
+      · rcases mem_fillUndef h with h | h
+        · exact .inl (List.mem_cons_of_mem _ h)
+        · exact .inr h
+
+theorem undef_not_mem_fillUndef : ∀ {bs : List AByte} {xs : List (BitVec 8)}, bs.length ≤ xs.length →
+    (.undef : AByte) ∉ Mem.fillUndef bs xs
+  | [], _, _ => by cases ‹List (BitVec 8)› <;> simp [Mem.fillUndef]
+  | a :: bs, [], h => by simp at h
+  | a :: bs, y :: xs, h => by
+    have ih := undef_not_mem_fillUndef (bs := bs) (xs := xs) (by simpa using h)
+    cases a <;> simp_all [Mem.fillUndef]
+
+theorem getBytes_setBytes_same (blk : Block) (off : Nat) {bs : List AByte} {n : Nat} (h : bs.length = n) :
+    Mem.getBytes (Mem.setBytes blk off bs) off n = bs := by
+  subst h
+  apply List.ext_getElem (by simp [Mem.getBytes])
+  intro i h₁ h₂
+  simp only [Mem.getBytes, Mem.setBytes, List.getElem_map, List.getElem_range]
+  rw [if_pos ⟨Nat.le_add_right _ _, by omega⟩]
+  simp [List.getD_eq_getElem?_getD, h₂]
+
+/-- The object a `LoadV` reads, in the memory it leaves: the same block
+but for its address, exposure and sharing and the bytes a pick writes,
+so with the same writable bytes. -/
+theorem loadV_block {m m₁ : Mem} {c : Chunk} {al : Nat} {q : Ptr} {b : BlockId} {off : Nat} {v : Val}
+    (hL : m.LoadV c al q b off m₁ v) :
+    ∃ blk, m.blocks b = some blk ∧ ∃ B, m₁.blocks b = some B ∧ ∀ o n, B.WritableBytes o n ↔ blk.WritableBytes o n := by
+  rcases Mem.loadV_frame hL with h | ⟨m₀, v₀, blk₀, bs, hl, hb₀, rfl, -⟩ | ⟨m₂, v₂, blk, bs, v₀, hl₁, hb, -, hl⟩
+  · obtain ⟨blk, hb, addr, e, s, hb₁⟩ := load_block h
+    exact ⟨blk, hb, _, hb₁, fun _ _ => Iff.rfl⟩
+  · obtain ⟨blk, hb, addr, e, s, hb₁⟩ := load_block hl
+    rw [hb₀] at hb₁; cases hb₁
+    exact ⟨blk, hb, _, Mem.update_self _ _ _, fun _ _ => Iff.rfl⟩
+  · obtain ⟨blk', hb', addr, e, s, hb₁⟩ := load_block hl
+    rw [Mem.update_self] at hb'; cases hb'
+    exact ⟨blk, hb, _, hb₁, fun _ _ => Iff.rfl⟩
+
+/-- A nonempty `LoadV` leaves its pointer resolved to its object, in
+any memory it may leave that has a bounded consistent placement
+(`load_resolve`; a pick writes bytes only). -/
+theorem loadV_resolve {m m₁ : Mem} {c : Chunk} {al : Nat} {q : Ptr} {b : BlockId} {off : Nat} {v : Val}
+    (hn : 0 < c.size) (hL : m.LoadV c al q b off m₁ v)
+    (hB : ∃ pl, Mem.Consistent m₁ pl ∧ Mem.Bounded m₁ pl) : m₁.Resolve (m₁.norm q) c.size al b off := by
+  rcases Mem.loadV_frame hL with h | ⟨m₀, v₀, blk₀, bs, hl, hb₀, rfl, -⟩ | ⟨m₂, v₂, blk, bs, v₀, hl₁, hb, -, hl⟩
+  · exact load_resolve hn h hB
+  · obtain ⟨pl, hc, hbd⟩ := hB
+    have hB₀ : ∃ pl, Mem.Consistent m₀ pl ∧ Mem.Bounded m₀ pl :=
+      ⟨pl, (Mem.consistent_update_setBytes hb₀ off bs pl).1 hc, (Mem.bounded_update_setBytes hb₀ off bs pl).1 hbd⟩
+    rw [Mem.norm_update_setBytes hb₀ off bs q]
+    exact Mem.resolve_update_setBytes hb₀ off bs (load_resolve hn hl hB₀)
+  · exact load_resolve hn hl hB
+
+/-- **The store after a `LoadV`** (`store_after_load`): where the source
+reads through `q` with `LoadV`, picks included, and then stores in the
+memory the read left, any other result of the same read with a bounded
+consistent placement allows the store of any encodable value. -/
+theorem store_after_loadV {m m₁ m₁' m₂ : Mem} {c c' : Chunk} {al : Nat} {q : Ptr} {b : BlockId} {off : Nat}
+    {v v' z z' : Val} {bs : List AByte} (hn : 0 < c.size) (hc : c'.size = c.size) (hL : m.LoadV c al q b off m₁ v)
+    (hS : m₁.Store c' al q z b off m₂) (hL' : m.LoadV c al q b off m₁' v')
+    (hB : ∃ pl, Mem.Consistent m₁' pl ∧ Mem.Bounded m₁' pl) (he : Mem.encode c' z' = some bs) :
+    ∃ m₂', m₁'.Store c' al q z' b off m₂' := by
+  obtain ⟨blk, hb, B, hB₁, hw₁⟩ := loadV_block hL
+  obtain ⟨blk', hb', B', hB₁', hw₁'⟩ := loadV_block hL'
+  rw [hb] at hb'; cases hb'
+  have hwr : B'.WritableBytes off c'.size := by
+    cases hS with
+    | mk _ hb₃ hw _ => rw [hB₁] at hb₃; cases hb₃; exact (hw₁' _ _).2 ((hw₁ _ _).1 hw)
+  exact ⟨_, .mk (hc ▸ loadV_resolve hn hL' hB) hB₁' hwr he⟩
+
+/-- **The store after a flagged load** (`IR.LoadAt`, of any kind; at
+kind `fnPtr` the IR type `ptr` reads at `Chunk.fnPtr`, of the same
+size). -/
+theorem store_after_loadAt {k : LoadKind} {m m₁ m₁' m₂ : Mem} {c c' : Chunk} {al : Nat} {q : Ptr} {b : BlockId}
+    {off : Nat} {v v' z z' : Val} {bs : List AByte} (hn : 0 < c.size) (hc : c'.size = c.size)
+    (hL : LoadAt k m c al q b off m₁ v) (hS : m₁.Store c' al q z b off m₂) (hL' : LoadAt k m c al q b off m₁' v')
+    (hB : ∃ pl, Mem.Consistent m₁' pl ∧ Mem.Bounded m₁' pl) (he : Mem.encode c' z' = some bs) :
+    ∃ m₂', m₁'.Store c' al q z' b off m₂' := by
+  cases k
+  case plain => exact store_after_load hn hc hL hS hL' hB he
+  case char => exact store_after_loadV hn hc hL hS hL' hB he
+  case entry => exact store_after_loadV hn hc hL hS hL' hB he
+  case fnPtr =>
+    cases c
+    case ptr => exact store_after_loadV (c := .fnPtr) (by decide) hc hL hS hL' hB he
+    case fnPtr => exact store_after_loadV hn hc hL hS hL' hB he
+    all_goals exact store_after_load hn hc hL hS hL' hB he
+
+/-- **An integer read, again, of a `LoadV`** (`load_int_again`): where
+the source reads an integer through `q` with `LoadV`, picks included,
+every other result of the same read whose bytes' fragments are of
+well-formed pointers is an integer too. A pick reads integer bytes; a
+read that is not a pick, where the source's was one, read an
+indeterminate byte, which it would have picked. -/
+theorem loadV_int_again {m m₁ m₁' : Mem} {n : Nat} {s : Bool} {al : Nat} {q : Ptr} {b : BlockId} {off : Nat}
+    {a : Int} {v' : Val} (hL : m.LoadV (.int n s) al q b off m₁ (.int a))
+    (hL' : m.LoadV (.int n s) al q b off m₁' v')
+    (hwf : ∀ blk, m.blocks b = some blk → ∀ p j, (.frag p j : AByte) ∈ Mem.getBytes blk off (Chunk.int n s).size →
+      ∃ t, PtrTgt ta (m.commit q true) p t) :
+    ∃ a', v' = .int a' := by
+  rcases Mem.loadV_cases hL' with ⟨h', hnp⟩ | ⟨s', m₀, blk, x, -, -, -, -, -, -, rfl⟩ |
+      ⟨m₂, v₂, xs, m₀, hw, -, hx, hp, hl⟩
+  · -- Not a pick: an integer, or indeterminate where the source picked.
+    rcases load_int_cases h' with hi | ⟨h1, hind⟩
+    · exact hi
+    rcases Mem.loadV_cases hL with ⟨h, -⟩ | ⟨s₁, m₀, blk, x, hc, -, hb, hr, hu, -, -⟩ |
+        ⟨m₂, v₂, xs, m₀, hw, -, hx, hp, -⟩
+    · exact load_int_again h h' hwf
+    · cases hc
+      obtain ⟨blk', hb', h⟩ := hnp.1 s rfl (h1 rfl)
+      rw [hb] at hb'; cases hb'
+      rcases h with h | h
+      · rw [hr] at h; cases h
+      · exact absurd hu h
+    · cases hp with
+      | mk hb hal hr hu =>
+        obtain ⟨i, hi, hiu⟩ := hu
+        obtain ⟨blk', hb', h⟩ := hnp.2 hw hind
+        rw [hb] at hb'; cases hb'
+        rcases h with h | h
+        · rw [hr] at h; cases h
+        · exact absurd hiu (h i (by rw [← hx]; exact hi))
+  · exact ⟨_, rfl⟩
+  · -- A wide pick: the bytes read are defined.
+    cases hp with
+    | @mk blk hb hal hr hu =>
+      have hlen : (Mem.getBytes blk off xs.length).length = xs.length := by simp [Mem.getBytes]
+      have hget : Mem.getBytes (Mem.setBytes blk off (Mem.fillUndef (Mem.getBytes blk off xs.length) xs)) off
+          (Chunk.int n s).size = Mem.fillUndef (Mem.getBytes blk off xs.length) xs :=
+        getBytes_setBytes_same _ _ (by rw [Mem.fillUndef_length hlen.symm, hlen, hx])
+      have hext : MemExt ta ta (m.commit q true)
+          ((m.update b (Mem.setBytes blk off (Mem.fillUndef (Mem.getBytes blk off xs.length) xs))).commit q true) :=
+        ⟨fun _ _ => rfl, fun b' blk' h => by
+          rw [commit_blocks'] at h ⊢
+          by_cases hbb : b' = b
+          · subst hbb; rw [hb] at h; cases h; exact ⟨_, Mem.update_self _ _ _, rfl, id⟩
+          · exact ⟨blk', by rw [Mem.update_ne _ _ hbb]; exact h, rfl, id⟩⟩
+      refine load_int_of_defined (ta := ta) hl (Mem.update_self _ _ _) ?_ ?_
+      · rw [hget]; exact fun x hx hu => undef_not_mem_fillUndef (by rw [hlen]; exact Nat.le_refl _) (hu ▸ hx)
+      · rw [hget]
+        intro p j hpj
+        rcases mem_fillUndef hpj with h | ⟨y, h⟩
+        · obtain ⟨t, ht⟩ := hwf blk hb p j (by rw [← hx]; exact h)
+          exact ⟨t, hext.ptrTgt ht⟩
+        · cases h
+
+/-- **An integer read, again, of a flagged load** (`IR.LoadAt`, of any
+kind, at an integer chunk). -/
+theorem loadAt_int_again {k : LoadKind} {m m₁ m₁' : Mem} {n : Nat} {s : Bool} {al : Nat} {q : Ptr} {b : BlockId}
+    {off : Nat} {a : Int} {v' : Val} (hL : LoadAt k m (.int n s) al q b off m₁ (.int a))
+    (hL' : LoadAt k m (.int n s) al q b off m₁' v')
+    (hwf : ∀ blk, m.blocks b = some blk → ∀ p j, (.frag p j : AByte) ∈ Mem.getBytes blk off (Chunk.int n s).size →
+      ∃ t, PtrTgt ta (m.commit q true) p t) :
+    ∃ a', v' = .int a' := by
+  cases k
+  case plain => exact load_int_again hL hL' hwf
+  case char => exact loadV_int_again hL hL' hwf
+  case entry => exact loadV_int_again hL hL' hwf
+  case fnPtr => exact load_int_again hL hL' hwf
+
+/-- A `LoadV` at a chunk other than a character's reads what some
+`Load` at the chunk reads (its own, or the one after a wide pick). -/
+theorem loadV_val_of_load {P : Val → Prop} {m m' : Mem} {c : Chunk} {al : Nat} {q : Ptr} {b : BlockId} {off : Nat}
+    {v : Val} (hc : ∀ s, c ≠ .int 1 s)
+    (hP : ∀ {m₀ m₀' : Mem} {v₀ : Val}, m₀.Load c al q b off m₀' v₀ → P v₀) (h : m.LoadV c al q b off m' v) : P v := by
+  rcases Mem.loadV_cases h with ⟨h, -⟩ | ⟨s, m₀, blk, x, e, -⟩ | ⟨m₁, v₁, xs, m₀, hw, hl₁, hx, hp, hl⟩
+  · exact hP h
+  · exact absurd e (hc s)
+  · exact hP hl
+
 end VerifiedCC.Bridge

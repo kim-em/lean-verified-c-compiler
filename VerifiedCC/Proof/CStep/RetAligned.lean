@@ -193,13 +193,13 @@ theorem rm_envOps {A} {m m' : Mem} {ops} (h : EnvOps A m ops m') : m'.retMasks =
   induction h <;> rm_sat <;> rm_close
 
 theorem rm_aLoad {o} {m m' : Mem} {c al p b off v} (h : Mem.ALoad o m c al p b off m' v) : m'.retMasks = m.retMasks :=
-  rm_load h
+  rm_loadV h
 theorem rm_aStore {o} {m m' : Mem} {c al p v b off} (h : Mem.AStore o m c al p v b off m') : m'.retMasks = m.retMasks :=
   rm_store h
 theorem rm_aRmw {o} {m m₁ m₂ m₃ : Mem} {c al p b off x z} (h : Mem.ARmw o m c al p b off m₁ x m₂ z m₃) :
-    m₁.retMasks = m.retMasks ∧ m₃.retMasks = m₂.retMasks := ⟨rm_load h.1, rm_store h.2⟩
+    m₁.retMasks = m.retMasks ∧ m₃.retMasks = m₂.retMasks := ⟨rm_loadV h.1, rm_store h.2⟩
 theorem rm_aCasFail {o} {m m' : Mem} {c al p b off v} (h : Mem.ACasFail o m c al p b off m' v) : m'.retMasks = m.retMasks :=
-  rm_load h
+  rm_loadV h
 theorem rm_casWriteBack {m m' : Mem} {b off size eb eoff} (h : Mem.CasWriteBack m b off size eb eoff m') :
     m'.retMasks = m.retMasks := by
   obtain ⟨_, _, -, -, -, rfl⟩ := h; rfl
@@ -254,8 +254,8 @@ theorem rm_extRetVal {L : Linked} {m m' : Mem} {a rt r v} (h : ExtRetVal L m a r
     m'.retMasks = m.retMasks := by
   unfold ExtRetVal at h
   split at h
-  · obtain ⟨-, _, _, _, _, _, _, _, _, -, -, -, hl, -, rfl, -⟩ := h
-    rw [rmf_free, rm_loadAgg hl]
+  · obtain ⟨-, _, _, _, _, _, _, -, -, -, hl, -⟩ := h
+    exact rm_loadAgg hl
   · exact rm_ofAbiRet h
 theorem rm_asmShare {mem roots} {m m' : Mem} (h : AsmShare mem roots m m') : m'.retMasks = m.retMasks := by
   cases h <;> rm_sat <;> rm_close

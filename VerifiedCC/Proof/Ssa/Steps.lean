@@ -221,21 +221,22 @@ theorem pre_edge {f : Func} (hok : ok f = true) {l : Label} {b : Block} (hb : (p
       · cases h
   · exact old hb
 
-theorem Same.ctx {gs : List Cfg.Unit} {a' a : Act} (h : Same a' a) : a'.ctx (gs.map ssa) = a.ctx gs := by
-  simp [Act.ctx, resolve_ssa, h.unit, h.slots, h.va]
+theorem Same.ctx {gs gs' : List Cfg.Unit} {a' a : Act} (hr : resolve gs' = resolve gs) (h : Same a' a) :
+    a'.ctx gs' = a.ctx gs := by
+  simp [Act.ctx, hr, h.unit, h.slots, h.va]
 
 namespace RunAt
 
 /-- An operand of the next instruction, renamed, has the original's value. -/
-theorem eval_inst {gs : List Cfg.Unit} {a' a : Act} {body' : List Inst} {term' : Term}
+theorem eval_inst {gs gs' : List Cfg.Unit} (hr : resolve gs' = resolve gs) {a' a : Act} {body' : List Inst} {term' : Term}
     {term : Term} {l : Label} {b : Block} {done : List Inst} {i : Inst} {rest : List Inst}
     (h : RunAt a' body' term' a (i :: rest) term l b done) {t : Sty} {e : Expr t}
     (he : ∀ y ∈ exprVars e, y ∈ i.uses) :
-    instrSem.eval (a'.ctx (gs.map ssa)) a'.temps (renE (uRen (cf a.fn).N (σAt a.fn l done)) e) =
+    instrSem.eval (a'.ctx gs') a'.temps (renE (uRen (cf a.fn).N (σAt a.fn l done)) e) =
       instrSem.eval (a.ctx gs) a.temps e := by
-  rw [h.same.ctx]; exact eval_ren fun y hy => h.uses y (he y hy)
+  rw [h.same.ctx hr]; exact eval_ren fun y hy => h.uses y (he y hy)
 
-variable {gs : List Cfg.Unit} {a' a : Act} {term' term : Term} {l : Label} {b : Block} {done : List Inst}
+variable {gs gs' : List Cfg.Unit} {a' a : Act} {term' term : Term} {l : Label} {b : Block} {done : List Inst}
 
 theorem done_eq (h : RunAt a' [] term' a [] term l b done) : done = b.body := by
   rw [h.ebody, List.append_nil]
@@ -245,20 +246,20 @@ theorem term_uses (h : RunAt a' [] term' a [] term l b done) :
   have := h.temps x (by rw [liveBefore_nil]; exact mem_liveOut.mpr (.inl hx))
   rw [h.done_eq] at this; exact this
 
-theorem retVal_eq {r : Option AExpr} {f : List SlotId} (h : RunAt a' [] term' a [] (.ret r f) l b done) :
-    retVal instrSem (gs.map ssa) a' (r.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body)))) =
+theorem retVal_eq (hr : resolve gs' = resolve gs) {r : Option AExpr} {f : List SlotId} (h : RunAt a' [] term' a [] (.ret r f) l b done) :
+    retVal instrSem gs' a' (r.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body)))) =
       retVal instrSem gs a r := by
   cases r with
   | none => rfl
   | some e =>
-    simp only [retVal, Option.map_some, instrSem, renA, h.same.ctx]
+    simp only [retVal, Option.map_some, instrSem, renA, h.same.ctx hr]
     exact eval_ren fun x hx => h.term_uses x (by simp [Term.uses, hx])
 
-theorem cond_eq {w : Bits} {s : Bool} {c : Expr (.int w s)} {t f : Edge}
+theorem cond_eq (hr : resolve gs' = resolve gs) {w : Bits} {s : Bool} {c : Expr (.int w s)} {t f : Edge}
     (h : RunAt a' [] term' a [] (.branch c t f) l b done) :
-    instrSem.eval (a'.ctx (gs.map ssa)) a'.temps (renE (uRen (cf a.fn).N (σAt a.fn l b.body)) c) =
+    instrSem.eval (a'.ctx gs') a'.temps (renE (uRen (cf a.fn).N (σAt a.fn l b.body)) c) =
       instrSem.eval (a.ctx gs) a.temps c := by
-  simp only [instrSem, h.same.ctx]
+  simp only [instrSem, h.same.ctx hr]
   exact eval_ren fun x hx => h.term_uses x (by simp [Term.uses, hx])
 
 theorem edge_uses {e : Edge} (he : e ∈ term.edges) {x : ATemp} (hx : x ∈ e.uses) : x ∈ term.uses := by
@@ -286,15 +287,15 @@ theorem evalList_phi (X : Ctx) (ρ : Temps) (N : Nat) (σ : Env) :
     simp only [evalList, List.map_cons, List.mapM_cons] at this ⊢
     rw [this]; rfl
 
-theorem args_eq {e : Edge} (h : RunAt a' [] term' a [] term l b done) (he : e ∈ term.edges) :
-    evalList instrSem (a'.ctx (gs.map ssa)) a'.temps (rwEdge (cf a.fn).N (cf a.fn).phiOf (σAt a.fn l b.body) e).args =
+theorem args_eq (hr : resolve gs' = resolve gs) {e : Edge} (h : RunAt a' [] term' a [] term l b done) (he : e ∈ term.edges) :
+    evalList instrSem (a'.ctx gs') a'.temps (rwEdge (cf a.fn).N (cf a.fn).phiOf (σAt a.fn l b.body) e).args =
       (evalList instrSem (a.ctx gs) a.temps e.args).map
         (· ++ phiVals a' (cf a.fn).N ((cf a.fn).phiOf e.target) (σAt a.fn l b.body)) := by
-  have h1 : evalList instrSem (a'.ctx (gs.map ssa)) a'.temps (e.args.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body)))) =
+  have h1 : evalList instrSem (a'.ctx gs') a'.temps (e.args.map (renA (uRen (cf a.fn).N (σAt a.fn l b.body)))) =
       evalList instrSem (a.ctx gs) a.temps e.args := by
-    rw [h.same.ctx]
+    rw [h.same.ctx hr]
     exact evalList_ren fun x hx => h.term_uses x (edge_uses he hx)
-  have h2 := evalList_phi (a'.ctx (gs.map ssa)) a'.temps (cf a.fn).N (σAt a.fn l b.body) ((cf a.fn).phiOf e.target)
+  have h2 := evalList_phi (a'.ctx gs') a'.temps (cf a.fn).N (σAt a.fn l b.body) ((cf a.fn).phiOf e.target)
   simp only [rwEdge, evalList, List.mapM_append] at h1 h2 ⊢
   rw [h1, h2]
   cases List.mapM (fun e => instrSem.eval (a.ctx gs) a.temps e.snd) e.args <;> rfl
@@ -442,7 +443,7 @@ theorem start_rel (hG : Good) {fn : Func} (hok : ok fn = true) {eb : Block} (heb
 
 namespace StartAt
 
-variable {gs : List Cfg.Unit} {E : C.EnvSpec} {log : List C.Event} {a' a : Act} {body' : List Inst} {term' : Term}
+variable {gs' : List Cfg.Unit} {E : C.EnvSpec} {log : List C.Event} {a' a : Act} {body' : List Inst} {term' : Term}
   {body : List Inst} {term : Term}
 
 theorem term_eq (h : StartAt a' body' term' a body term) :
@@ -458,7 +459,7 @@ theorem entry_block (h : StartAt a' body' term' a body term) :
   exact ⟨eb, heb, h1, h2, by rw [h.same.fn, func_block h.same.ok, pre_block heb]; rfl, h4⟩
 
 theorem args_eval :
-    evalList instrSem (a'.ctx (gs.map ssa)) a'.temps
+    evalList instrSem (a'.ctx gs') a'.temps
       (rwEdge (cf a.fn).N (cf a.fn).phiOf ((cf a.fn).env (pre a.fn).entry) ⟨a.fn.entry, []⟩).args =
       some (RunAt.phiVals a' (cf a.fn).N ((cf a.fn).phiOf a.fn.entry) ((cf a.fn).env (pre a.fn).entry)) := by
   simp only [rwEdge, List.map_nil, List.nil_append]
@@ -479,7 +480,7 @@ theorem runAt (hG : Good) (h : StartAt a' body' term' a body term) :
 activation, matched by no step of the input. -/
 theorem step (hG : Good) {stk' : List Frame} {m : C.Mem} {l : Option C.Event} {t' : State}
     (h : StartAt a' body' term' a body term)
-    (hs : Step instrSem (gs.map ssa) E log (.run body' term' a' stk' m) l t') :
+    (hs : Step instrSem gs' E log (.run body' term' a' stk' m) l t') :
     l = none ∧ ∃ a'' body'' term'', t' = .run body'' term'' a'' stk' m ∧ RunRel a'' body'' term'' a body term := by
   obtain ⟨eb, heb, hb, ht, heb', hp⟩ := h.entry_block
   rw [h.cbody, h.term_eq] at hs
@@ -499,7 +500,7 @@ theorem step (hG : Good) {stk' : List Frame} {m : C.Mem} {l : Option C.Event} {t
   | edgeUB hn => rw [args_eval] at hn; cases hn
 
 theorem progress {stk' : List Frame} {m : C.Mem} (h : StartAt a' body' term' a body term) :
-    ∃ t', Step instrSem (gs.map ssa) E log (.run body' term' a' stk' m) none t' := by
+    ∃ t', Step instrSem gs' E log (.run body' term' a' stk' m) none t' := by
   obtain ⟨eb, _, _, _, heb', hp⟩ := h.entry_block
   rw [h.cbody, h.term_eq]
   exact ⟨_, .jump ⟨heb', _, args_eval, by simp [rwBlock, hp], rfl⟩⟩

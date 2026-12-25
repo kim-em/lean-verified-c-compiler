@@ -72,9 +72,9 @@ def mapInstr : Instr → Instr
   | .vstore p v al => .vstore (k _ p) (k _ v) al
   | .ptrAddDyn x p n sub st => .ptrAddDyn x (k _ p) (k _ n) sub (k _ st)
   | .ptrDiffDyn x p q st => .ptrDiffDyn x (k _ p) (k _ q) (k _ st)
-  | .aload x p al o fn => .aload x (k _ p) al o fn
+  | .aload x p al o lk => .aload x (k _ p) al o lk
   | .astore p v al o => .astore (k _ p) (k _ v) al o
-  | .armw op x p v al o fn => .armw op x (k _ p) (k _ v) al o fn
+  | .armw op x p v al o lk => .armw op x (k _ p) (k _ v) al o lk
   | .afence o => .afence o
   | .vaStart p => .vaStart (k _ p)
   | .vaEnd p => .vaEnd (k _ p)
