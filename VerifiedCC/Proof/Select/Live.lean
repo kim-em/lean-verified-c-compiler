@@ -250,6 +250,20 @@ theorem instr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S f
     simp only [FAct.instr, Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨e₂, by simp [FAct.instr], hA⟩
+  | bfload x p bf sz =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, hc, bs, hb, rfl, rfl⟩ := h
+    refine ⟨_, ?_, hA.set_self x _⟩
+    simp only [FAct.instr, ev p (fun u hu => by simpa [instrUses] using hu), hv,
+      Option.bind_eq_bind, Option.bind_some, hc, ↓reduceIte, hb]; rfl
+  | bfstore p e bf sz ini =>
+    simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨v, hv, xv, hx, hc, bs, hb, m₁, hm, rfl, rfl⟩ := h
+    refine ⟨e₂, ?_, hA⟩
+    simp only [FAct.instr, ev p (fun u hu => by simp [instrUses, hu]), ev e (fun u hu => by simp [instrUses, hu]),
+      hv, hx, Option.bind_eq_bind, Option.bind_some, hc, ↓reduceIte, hb, hm]; rfl
   | vaArg x p fn =>
     simp only [FAct.instr, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.ite_none_right_eq_some, Option.some.injEq, Prod.mk.injEq] at h

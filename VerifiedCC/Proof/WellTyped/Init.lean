@@ -204,8 +204,8 @@ theorem fits_of (hT : X.T = Target.x86_64_linux) {ty sty : QualType} {off : Nat}
   unfold Typed.fits; rw [hT]; exact h
 
 /-- `Slice.checkVaUses`'s check of an initialisation step: of its value. -/
-def stepVa (cs : Array Composite) : InitStep → Slice.Result
-  | .store _ v => Slice.checkVaFull cs false v
+def stepVa (cs : Array Composite) (en : Array EnumInfo) : InitStep → Slice.Result
+  | .store _ v => Slice.checkVaFull cs en false v
   | _ => Slice.ok
 
 /-- **`Typed.initStep` of a well-typed initialisation step of the slice**
@@ -216,7 +216,7 @@ theorem initStep_of (hS : Setting Γ X) (hT : X.T = Target.x86_64_linux) {loc lo
     (hobj : ObjTy X.P.enums ty ∨ ScalV X.P.enums ty)
     {st : InitStep} (hw : InitStepWT Γ ty.ty st) (hc : (Slice.checkInitStep X.P.enums loc st true).rejections.isEmpty = true)
     (hm : (Slice.compInitStep X.P.composites X.P.enums X.P.functions loc' ty st true).rejections.isEmpty = true)
-    (hva : (stepVa X.P.composites st).rejections.isEmpty = true)
+    (hva : (stepVa X.P.composites X.P.enums st).rejections.isEmpty = true)
     (hr : ∀ s ∈ C.stepListRefs [st], s ∈ C.usedSyms X.P) : Typed.initStep X ty st true false true = true := by
   have hnv : C.hasVolatile ty = false := hg.1
   simp only [Slice.compInitStep, hnv, Bool.false_eq_true, ↓reduceIte] at hm

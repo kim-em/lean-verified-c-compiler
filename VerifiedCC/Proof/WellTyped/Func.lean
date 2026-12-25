@@ -429,7 +429,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
     · obtain ⟨pa, hpa', rfl⟩ := List.mem_map.1 h
       have := hpa pa hpa'
       simp only [rej_append, isEmpty_append] at this
-      exact this.1.1.1.1.2
+      exact this.1.1.1.2
     · exact hla v h
   have hok : ∀ v ∈ vars, _ := fun v hv => local_ok (hloc v hv) (hvo v hv)
   let X : Typed.Ctx := { T := Target.x86_64_linux, P := p, vars }
@@ -511,20 +511,9 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   obtain ⟨hmap, hfmap, hpty, hdpar⟩ := hdef
   unfold Typed.func
   simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq, beq_iff_eq]
-  -- A named parameter of a variadic definition is of no enumerated type
-  -- (`Slice.checkFunction`'s `enumVaReject`, until docs/design/ENUMS.md E5).
-  have hpty' : ∀ x ∈ b.params.toList,
-      (Typed.sigTyOk p.enums x.var.type true || (Slice.QualType.flt? x.var.type).isSome) = true ∧
-        (!f.type.variadic || !Slice.CType.enumVal x.var.type.ty) = true := fun x hx => by
-    refine ⟨hpty x hx, ?_⟩
-    have := hpa x hx
-    simp only [rej_append, isEmpty_append] at this
-    have h := this.1.1.1.2
-    revert h
-    cases f.type.variadic <;> cases Slice.CType.enumVal x.var.type.ty <;> simp [Slice.enumVaReject, reject_ne]
   have hmap' : b.params.toList.map (fun pa => Slice.QualType.sliceAt? p.enums true pa.var.type) =
       (Slice.defType f b).params.map (Slice.QualType.sliceAt? p.enums true) := hmap
-  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, hFW.namesUnique⟩, ?_⟩, hpty'⟩, hmap'⟩, ?_⟩, ?_⟩, names_nodup hFW⟩, ?_⟩, ?_⟩, ?_⟩,
+  refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, hFW.namesUnique⟩, ?_⟩, hpty⟩, hmap'⟩, ?_⟩, ?_⟩, names_nodup hFW⟩, ?_⟩, ?_⟩, ?_⟩,
     labelsOk_of hFW, by simpa using stmt_noMark hFW.body⟩
   · intro pa h
     have := hpa pa h

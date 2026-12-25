@@ -103,24 +103,9 @@ theorem func_paramTy {T : Target} {p : Program} {d : FunctionDecl} {b : Function
       (Slice.QualType.flt? q.var.type).isSome = true := by
   cases fl
   · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
-    exact fun q hq => .inl (sigTyOk_sliceAt (h.1.1.1.1.1.1.1.2 q hq).1)
+    exact fun q hq => .inl (sigTyOk_sliceAt (h.1.1.1.1.1.1.1.2 q hq))
   · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at h
-    exact fun q hq => (h.1.1.1.1.1.1.1.1.2 q hq).1.imp_left sigTyOk_sliceAt
-
-/-- A variadic definition `Typed.func` admits has no parameter of
-enumerated type (it would have no variadic class, `C.vaClass`, until
-docs/design/ENUMS.md E5). -/
-theorem func_paramNotEnumVa {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
-    (h : Typed.func T p d b fl false vo = true) (hv : d.type.variadic = true) :
-    ∀ q ∈ b.params.toList, ∀ e, q.var.type.ty ≠ .enum e := by
-  intro q hq e he
-  have hn : (!d.type.variadic || !Slice.CType.enumVal q.var.type.ty) = true := by
-    cases fl
-    · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
-      exact (h.1.1.1.1.1.1.1.2 q hq).2
-    · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
-      exact (h.1.1.1.1.1.1.1.1.2 q hq).2
-  simp [hv, he, Slice.CType.enumVal] at hn
+    exact fun q hq => (h.1.1.1.1.1.1.1.1.2 q hq).imp_left sigTyOk_sliceAt
 
 /-- A definition `Typed.func` accepts has as many parameters as the type
 it is entered at. -/
@@ -278,20 +263,19 @@ theorem vmSlice_tyCases {es : Array EnumInfo} {q : QualType} (h : (Slice.QualTyp
   · cases h
 
 /-- The parameters of a definition `Typed.func` accepts at `vla := true`
-have a variably modified view, or, at `true`, a floating type; of a
-variadic definition, none of enumerated type (docs/design/ENUMS.md E3-ii,
-`Slice.CType.enumVal`). -/
+have a variably modified view, or, at `true`, a floating type (a named
+enumerated parameter of a variadic definition too, since
+docs/design/ENUMS.md E5). -/
 theorem func_paramTyV {T : Target} {p : Program} {d : FunctionDecl} {b : FunctionBody}
     (h : Typed.func T p d b fl true vo = true) :
-    ∀ q ∈ b.params.toList, (d.type.variadic = false ∨ Slice.CType.enumVal q.var.type.ty = false) ∧
-      ((Slice.QualType.vmSlice? p.enums q.var.type).isSome = true ∨
-        fl = true ∧ (Slice.QualType.flt? q.var.type).isSome = true) := by
+    ∀ q ∈ b.params.toList, (Slice.QualType.vmSlice? p.enums q.var.type).isSome = true ∨
+        fl = true ∧ (Slice.QualType.flt? q.var.type).isSome = true := by
   intro q hq
   cases fl <;>
   · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
     have := h.1.1.1.1.1.1.1.1.2 q hq
     simp only [Bool.and_eq_true, Bool.or_eq_true] at this
-    simpa using And.intro this.2 this.1
+    simpa using this
 
 /-- An enumerated type's view is its slice type. -/
 theorem vmSlice_enum_slice {es : Array EnumInfo} {q : QualType} {e : EnumId} (ht : q.ty = .enum e) :
@@ -350,7 +334,7 @@ theorem units_paramsNotComp (hU : UnitsAt ⟨fl, vo, va⟩ L) : ParamsNotComp L 
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   cases va
   · exact param_notComp (func_paramTy (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func q hq)
-  · exact (paramV_facts (func_paramTyV (checkAt_func (hU.checkAt hPm) hd hbd) q hq).2).1
+  · exact (paramV_facts (func_paramTyV (checkAt_func (hU.checkAt hPm) hd hbd) q hq)).1
 
 /-- Nor one of atomic complex type. -/
 theorem units_paramsNotAtomicCplx (hU : UnitsAt ⟨fl, vo, va⟩ L) : ParamsNotAtomicCplx L := by
@@ -360,7 +344,7 @@ theorem units_paramsNotAtomicCplx (hU : UnitsAt ⟨fl, vo, va⟩ L) : ParamsNotA
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
   cases va
   · exact param_notAtomicCplx (func_paramTy (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func q hq)
-  · exact (paramV_facts (func_paramTyV (checkAt_func (hU.checkAt hPm) hd hbd) q hq).2).2.1
+  · exact (paramV_facts (func_paramTyV (checkAt_func (hU.checkAt hPm) hd hbd) q hq)).2.1
 
 /-- Nor one of enumerated type that no rule binds (`C.EnumParams`). -/
 theorem units_paramsNotEnum (hU : UnitsAt ⟨fl, vo, va⟩ L) : ParamsNotEnum L := by
@@ -373,7 +357,7 @@ theorem units_paramsNotEnum (hU : UnitsAt ⟨fl, vo, va⟩ L) : ParamsNotEnum L 
   · have h := func_paramTyV (checkAt_func (hU.checkAt hPm) hd hbd) q hq
     rw [hU.target, enums_of_unit hP]
     intro e he
-    rcases h.2 with h | ⟨-, h⟩
+    rcases h with h | ⟨-, h⟩
     · rcases vmSlice_tyCases h with ⟨k, -, ht⟩ | ⟨e', ht⟩ | ⟨q', ht⟩
       · rw [ht] at he; cases he
       · refine param_enumChunk (vo := false) (.inl ?_) e he
@@ -418,28 +402,43 @@ theorem def_retNotCompNA (hU : UnitsAt ⟨fl, vo, va⟩ L) {u : Nat} {sym : Stri
     rwa [Frontend.Slice.namedType_ret, Frontend.Slice.defType_ret] at h
 
 /-- The received type of a parameter of a definition of the units is of
-the slice, or floating at `true`: it has a `va_list` class. -/
+the slice, or floating at `true`: it has a `va_list` class, an enumerated
+one at its compatible integer type (`vaTy`). -/
 theorem param_incoming (hU : UnitsAt ⟨fl, vo, va⟩ L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
-    (hdef : L.funDefIn u sym = some (d, body)) (hv : d.type.variadic = true) :
-    ∀ p ∈ body.params.toList, (vaClass Target.x86_64_linux p.incoming.ty.nonAtomic).isSome = true := by
+    (hdef : L.funDefIn u sym = some (d, body)) :
+    ∀ p ∈ body.params.toList, (vaClass Target.x86_64_linux (vaTy (L.enums u) p.incoming.ty.nonAtomic)).isSome = true := by
   obtain ⟨P, hP⟩ := funDefIn_unit hdef
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
   obtain ⟨hd, hbd⟩ := funDefIn_mem hP hdef
+  rw [enums_of_unit hP]
   intro p hp
   obtain ⟨-, hfl⟩ := hU.incoming P hPm d hd body hbd p hp
   have he := hU.incomingTy P hPm d hd body hbd p hp
+  -- An enumerated parameter of the slice is classed as its slice kind.
+  have henum : ∀ e k, p.var.type.ty = .enum e → Frontend.Slice.enumSliceKind? P.enums e = some k →
+      Frontend.Slice.intKindOk k = true →
+      (vaClass Target.x86_64_linux (vaTy P.enums p.incoming.ty.nonAtomic)).isSome = true := by
+    intro e k ht hk hok
+    have hi : p.incoming.ty = .enum e := by
+      rw [ht] at he; revert he; cases p.incoming.ty <;> simp [CType.erase]
+    have hek := Frontend.Slice.enumSliceKind?_enumKind hk
+    rw [hi]; simp only [CType.nonAtomic, vaTy, hek]
+    cases k <;> simp [Frontend.Slice.intKindOk] at hok <;> rfl
   cases va with
   | true =>
     -- At `vla := true`: a variably modified view (an integer type of the
-    -- slice or a pointer; a variadic definition has no enumerated
-    -- parameter, `Slice.CType.enumVal`) or a floating type.
-    obtain ⟨hen, h⟩ := func_paramTyV (checkAt_func (hU.checkAt hPm) hd hbd) p hp
+    -- slice, an enumerated one, or a pointer) or a floating type.
+    have h := func_paramTyV (checkAt_func (hU.checkAt hPm) hd hbd) p hp
     rcases h with h | ⟨rfl, h⟩
     · rcases vmSlice_tyCases h with ⟨k, hk, ht⟩ | ⟨e', ht⟩ | ⟨q', ht⟩
       · have hi : p.incoming.ty = .int k := by
           rw [ht] at he; revert he; cases p.incoming.ty <;> simp [CType.erase]
         rw [hi]; cases k <;> simp [Slice.intKindOk] at hk <;> rfl
-      · rw [ht] at hen; simp [Slice.CType.enumVal, hv] at hen
+      · rw [vmSlice_enum_slice ht] at h
+        rcases sliceAt_tyCases (vo := false) h with ⟨k, hk, ht' | ⟨e'', ht', hes⟩⟩ | ⟨q', ht'⟩
+        · rw [ht] at ht'; cases ht'
+        · rw [ht] at ht'; cases ht'; exact henum _ _ ht hes hk
+        · rw [ht] at ht'; cases ht'
       · have hi : ∃ q'', p.incoming.ty = .pointer q'' := by
           rw [ht] at he; revert he; cases p.incoming.ty <;> simp [CType.erase]
         obtain ⟨q'', hi⟩ := hi
@@ -450,13 +449,14 @@ theorem param_incoming (hU : UnitsAt ⟨fl, vo, va⟩ L) {u : Nat} {sym : String
   | false =>
   have hf := (defFacts (hU.typed P hPm) (hU.scope P hPm) hd hbd).func
   rcases func_paramTy hf p hp with h | h
-  · -- An integer type of the slice or a pointer: the received type is
-    -- the same one up to typedef names and qualifiers (`CType.erase`).
-    rcases sliceAt_tyCases h with ⟨k, hk, ht | ⟨e', ht, -⟩⟩ | ⟨q', ht⟩
+  · -- An integer type of the slice, an enumerated one or a pointer: the
+    -- received type is the same one up to typedef names and qualifiers
+    -- (`CType.erase`).
+    rcases sliceAt_tyCases h with ⟨k, hk, ht | ⟨e', ht, hes⟩⟩ | ⟨q', ht⟩
     · have hi : p.incoming.ty = .int k := by
         rw [ht] at he; revert he; cases p.incoming.ty <;> simp [CType.erase]
       rw [hi]; cases k <;> simp [Slice.intKindOk] at hk <;> rfl
-    · exact absurd ht (func_paramNotEnumVa hf hv p hp e')
+    · exact henum _ _ ht hes hk
     · have hi : ∃ q'', p.incoming.ty = .pointer q'' := by
         rw [ht] at he; revert he; cases p.incoming.ty <;> simp [CType.erase]
       obtain ⟨q'', hi⟩ := hi
@@ -465,7 +465,7 @@ theorem param_incoming (hU : UnitsAt ⟨fl, vo, va⟩ L) {u : Nat} {sym : String
     | false =>
       -- Not floating: at `false` the parameters have slice types.
       simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at hf
-      have h' : (Slice.QualType.sliceAt? P.enums vo p.var.type).isSome = true := sigTyOk_sliceAt (hf.1.1.1.1.1.1.1.2 p hp).1
+      have h' : (Slice.QualType.sliceAt? P.enums vo p.var.type).isSome = true := sigTyOk_sliceAt (hf.1.1.1.1.1.1.1.2 p hp)
       obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
       have := sliceAt_notFlt h'
       rw [(flt?_inv hk).1] at this; simp [isFltTy] at this
@@ -476,10 +476,10 @@ theorem param_incoming (hU : UnitsAt ⟨fl, vo, va⟩ L) {u : Nat} {sym : String
 
 /-- So its named parameters have a `va_list` layout (`vaFixed`). -/
 theorem def_vaFixed (hU : UnitsAt ⟨fl, vo, va⟩ L) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
-    (hdef : L.funDefIn u sym = some (d, body)) (hv : d.type.variadic = true) :
-    (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (·.incoming.ty.nonAtomic))).isSome = true := by
+    (hdef : L.funDefIn u sym = some (d, body)) (_hv : d.type.variadic = true) :
+    (vaFixed L.target 0 vaGpEnd 0 (body.params.toList.map (vaTy (L.enums u) ·.incoming.ty.nonAtomic))).isSome = true := by
   rw [hU.target]
-  have h := param_incoming hU hdef hv
+  have h := param_incoming hU hdef
   have key : ∀ (ts : List CType), (∀ t ∈ ts, (vaClass Target.x86_64_linux t).isSome = true) →
       ∀ gp fp o, (vaFixed Target.x86_64_linux gp fp o ts).isSome = true := by
     intro ts
@@ -629,7 +629,7 @@ theorem def_entryFacts (hU : UnitsAt ⟨fl, vo, va⟩ L) {P : Program} (hPm : P 
       rcases List.mem_append.1 hv with hv | hv
       · obtain ⟨q, hq, rfl⟩ := List.mem_map.1 hv
         apply vlaObject_notArr
-        rcases (func_paramTyV hf q hq).2 with h | ⟨-, h⟩
+        rcases func_paramTyV hf q hq with h | ⟨-, h⟩
         · rcases vmSlice_tyCases h with ⟨k, -, ht⟩ | ⟨e', ht⟩ | ⟨q', ht⟩ <;> rw [ht] <;> intro _ _ hc <;> cases hc
         · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
           rw [(flt?_inv hk).1]; intro _ _ hc; cases hc
