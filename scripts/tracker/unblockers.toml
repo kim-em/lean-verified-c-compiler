@@ -242,6 +242,16 @@ prs = []
 issues = [245]
 
 [[unblocker]]
+id = "got"
+title = "Function addresses through the GOT (code models)"
+order = 40
+plan = "milestones"
+milestone = "6 (code models)"
+prs = []
+issues = [859]
+note = "the address of a shared library's function, taken through the GOT as GCC does: docs/design/CODE-MODELS.md, sections 2 and 10"
+
+[[unblocker]]
 id = "codegen-settings"
 title = "Code-generation settings the verified backend does not implement yet (frame pointer, -fno-plt; unwind tables and -fexceptions until #247)"
 order = 41
@@ -1353,7 +1363,7 @@ unblocker = "pic"
 # modelled and checked (section 2).
 [[rule]]
 code = "driver.fn-addr-pic"
-unblocker = "pic"
+unblocker = "got"
 
 # The address of a function a unit only declares and no lean-cc unit of
 # the link defines, in a dynamically linked non-PIE executable (Driver/FnAddr.lean,
@@ -1364,7 +1374,7 @@ unblocker = "pic"
 # in our data also needs the loader's write to it modelled and checked.
 [[rule]]
 code = "driver.fn-addr-nopie"
-unblocker = "pic"
+unblocker = "got"
 
 # GNU constants the pinned frontend folds to values other than GCC's,
 # which the driver refuses (Driver/GnuFold.lean, issue #980): __alignof__

@@ -68,7 +68,7 @@ DEMOS = {
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("levels", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordptr", "d72-unions"),
-        ("cursor", "d72-sequencing"), ("popcount", "pic"),
+        ("cursor", "d72-sequencing"), ("popcount", "pic"), ("fnaddr", "got"),
         ("pascal", "vla"), ("tlscount", "tls"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("constcommon", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
@@ -7747,7 +7747,7 @@ try:
           r26["link"] == "failed" and r26["status"] == "link-failed" and "run" not in r26
           and any("PANIC at X.y" in x for x in c26["programs"][0]["other_errors"]))
     # A lean-cc link refused by the non-PIE guard (Driver/FnAddr.lean,
-    # linkNoPieRefusal): a refusal with its code, credited to pic.
+    # linkNoPieRefusal): a refusal with its code, credited to got.
     nopie_ = ("lean-cc: wc.c:5:3: the address of 'putchar', a function with external linkage no lean-cc C unit of "
               "the link defines, taken by a unit linked into a non-PIE executable (-no-pie), is outside the verified "
               "subset (...) a PIE takes a shared library's function's address through the GOT, which lean-cc does not "
@@ -7757,11 +7757,11 @@ try:
     p41 = c41["programs"][0]
     r41 = p41["results"]["lean-cc"]["-O1"]
     d41 = [d for d in p41.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
-    check("collect: a lean-cc link that ends in a coded driver refusal (the non-PIE guard) is a refusal, its code kept and credited to pic",
+    check("collect: a lean-cc link that ends in a coded driver refusal (the non-PIE guard) is a refusal, its code kept and credited to got",
           r41["link"] == "failed" and r41["status"] == "refused" and len(d41) == 1 and d41[0].get("line") == 5
           and not any(nopie_ in x for x in p41.get("other_errors", []))
           and set(gen.reasons(p41, gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]))
-          == {"pic"})
+          == {"got"})
     # ... and one whose location a `#line` name holding a newline split
     # (C17 6.10.4): the refusal read from the joined record, and neither
     # piece kept under the other messages.
@@ -8538,7 +8538,7 @@ DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "dr
              "driver.hidden-sysdef": "pic", "driver.alignof-function": "gnu-ext",
              "driver.alignof-assign": "gnu-ext",
              "driver.alignof-comma": "driver",
-             "driver.fn-addr-pic": "pic", "driver.fn-addr-nopie": "pic"}
+             "driver.fn-addr-pic": "got", "driver.fn-addr-nopie": "got"}
 
 
 def dcode_rule_ok_(c_):
