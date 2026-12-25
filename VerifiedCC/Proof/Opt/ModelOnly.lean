@@ -305,6 +305,16 @@ theorem volInstrStep_none {X : Ctx} {ρ : Temps} {i : Instr} {m ev ρ' m'}
     | (subst he; simp_all)
     | (rcases he with rfl | rfl <;> simp_all)
 
+theorem atomVolInstrStep_none {X : Ctx} {ρ : Temps} {i : Instr} {m ev ρ' m'}
+    (h : ∃ e ∈ instrOps i, ExprUB X ρ e.2) : ¬ AtomVolInstrStep X ρ i m ev ρ' m' := by
+  obtain ⟨e, he, hu⟩ := h
+  have hn := hu.eval_none
+  intro hs
+  cases hs <;> simp only [instrOps, List.mem_cons, List.not_mem_nil, or_false] at he <;>
+    first
+    | (subst he; simp_all)
+    | (rcases he with rfl | rfl <;> simp_all)
+
 theorem retVal_genuine {gs : List Cfg.Unit} {r : Option AExpr} {first : List SlotId} {a : Act} {stk : List Frame}
     {m : C.Mem} (hg : Genuine gs (.run [] (.ret r first) a stk m)) : retVal instrSem gs a r = none := by
   cases r with
@@ -332,6 +342,7 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
     have h0 := hu.eval_none
     exact absurd (h0.symm.trans hp) (by simp)
   | vol _ _ hx => exact absurd hx (volInstrStep_none hg)
+  | atomVol _ _ hx => exact absurd hx (atomVolInstrStep_none hg)
   | volUB => trivial
   | call hc =>
     exfalso

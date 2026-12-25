@@ -342,12 +342,15 @@ theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {o
 /-- A function of a unit with `ShapeExtra` has no dynamic allocation
 form of milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and
 `instExtra` and `termExtra` refuse the allocations and a nonempty
-`first`. -/
+`first`, and `instExtra` the atomic accesses (`scaleOkB`, until
+docs/design/ATOMICS.md's A4), which `StaticInst` refuses until A5-1c-iii. -/
 theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Bridge.StaticFn fn := by
   refine ⟨h.dyns, fun l blk hb => ⟨fun i hi => ?_, ?_⟩⟩
   · have hx := h.insts (l, blk) hb i hi
     cases i with
-    | op i | alloc | free => trivial
+    | op i =>
+      cases i <;> first | trivial | simp [X64.Select.instExtra, X64.Select.scaleOkB] at hx
+    | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb
     cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]

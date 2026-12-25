@@ -123,7 +123,7 @@ theorem typed_step (hok : ProgOk gs) {log : List Event} {s s' : Cfg.State} {l : 
   | opUB => trivial
   | vaArgPlacedUB => trivial
   | exposeRefused => trivial
-  | vol _ _ _ =>
+  | vol _ _ _ | atomVol _ _ _ =>
     obtain ⟨hb, hf, hbl, hc⟩ := h
     exact ⟨fun i hi => hb i (List.mem_cons_of_mem _ hi), hf, below_recordEv _ hbl, chain_recordEv _ hc⟩
   | volUB => trivial

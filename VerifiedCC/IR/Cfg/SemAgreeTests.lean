@@ -51,6 +51,7 @@ structure InstrSem.Refines (R R' : InstrSem) : Prop where
   eval : ∀ c ρ {t} (e : Expr t) v, R.eval c ρ e = some v → R'.eval c ρ e = some v
   exec : ∀ c ρ m i ρ' m', R.exec c ρ m i ρ' m' → R'.exec c ρ m i ρ' m'
   vexec : ∀ c ρ m i ev ρ' m', R.vexec c ρ m i ev ρ' m' → R'.vexec c ρ m i ev ρ' m'
+  avexec : ∀ c ρ m i ev ρ' m', R.avexec c ρ m i ev ρ' m' → R'.avexec c ρ m i ev ρ' m'
 
 section
 
@@ -108,6 +109,7 @@ theorem step_refine {gs E log s l s'} (hs : Step R gs E log s l s') (hw : s' ≠
     obtain ⟨pp, b, off, sub, blk, hp, hr⟩ := hf
     exact .exposeRefused ⟨pp, b, off, sub, blk, h.eval _ _ _ _ hp, hr⟩
   | vol h1 h2 h3 => exact .vol h1 h2 (h.vexec _ _ _ _ _ _ _ h3)
+  | atomVol h1 h2 h3 => exact .atomVol h1 h2 (h.avexec _ _ _ _ _ _ _ h3)
   | call h1 => exact .call (callStep_refine h h1)
   | alloc h1 => exact .alloc h1
   | free => exact .free
@@ -177,6 +179,7 @@ theorem R_refines : InstrSem.Refines SemTests.R instrSem where
     cases hx with
     | set hv => exact InstrStep.set (ev_eval _ _ _ _ hv)
   vexec _ _ _ _ _ _ _ hx := hx.elim
+  avexec _ _ _ _ _ _ _ hx := hx.elim
 
 /-- A run of `SemTests` at `R` that does not end at `.wrong` is a run of
 `Cfg.lts`. -/

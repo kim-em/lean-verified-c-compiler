@@ -159,7 +159,7 @@ theorem expose_refused_not_wrong {E : EnvSpec} {log : List Event} {k : Cont} {st
     ¬ Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk memF) none .wrong := by
   intro h
   cases h with
-  | instrUB _ _ _ hnf => exact hnf (by rw [aArr_ctx]; exact expose_fails)
+  | instrUB _ _ _ _ hnf => exact hnf (by rw [aArr_ctx]; exact expose_fails)
   | call hc => cases hc
   | callUB hc => cases hc
   | volUB hv => cases hv
@@ -169,7 +169,7 @@ theorem expose_refused_not_wrong {E : EnvSpec} {log : List Event} {k : Cont} {st
 the object's end. -/
 theorem expose_past_end_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame) :
     Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 17)) k aArr stk memArr) none .wrong :=
-  .instrUB rfl rfl (by rw [aArr_ctx]; exact fun ⟨_, _, h⟩ => expose_past_end h)
+  .instrUB rfl rfl (by rw [aArr_ctx]; exact fun ⟨_, _, h⟩ => expose_past_end h) (noAtomVolStep rfl)
     (by rw [aArr_ctx]; exact expose_past_end_not_fails)
 
 /-! ### Which failures refuse
@@ -193,7 +193,7 @@ theorem bad_wrong {E : EnvSpec} {log : List Event} {k : Cont} {stk : List Frame}
     {p : Expr .ptr} {n : Nat} (hbad : BadOperand (fun e => e.eval (a.ctx []) a.temps) m p n) :
     Step [] E log (.stmt (.instr (.exposeFrags p n)) k a stk m) none .wrong ∧
       ¬ Step [] E log (.stmt (.instr (.exposeFrags p n)) k a stk m) none .refused := by
-  refine ⟨.instrUB rfl rfl ?_ ?_, fun h => ?_⟩
+  refine ⟨.instrUB rfl rfl ?_ (noAtomVolStep rfl) ?_, fun h => ?_⟩
   · rintro ⟨_, _, h⟩
     cases h with
     | exposeFrags hp hn hb ha ho hs _ => exact hbad ⟨_, _, _, _, _, hp, hn, hb, ha, ho, hs⟩
@@ -350,9 +350,10 @@ theorem rAll_memF (E : EnvSpec) (log : List Event) :
   refine ⟨.exposeRefused hf, fun l s' h => ?_⟩
   cases h with
   | op _ _ hx => exact absurd hf (Cfg.SemTests.RAll.exec_not_exposeFails hx)
-  | opUB _ _ _ hnf => exact absurd hf hnf
+  | opUB _ _ _ _ hnf => exact absurd hf hnf
   | exposeRefused => rfl
   | vol hv => cases hv
+  | atomVol ha => cases ha
   | volUB hv => cases hv
   | vaArgPlacedUB hva => cases hva
 
@@ -367,9 +368,10 @@ theorem cfg_memF_refused (E : EnvSpec) (log : List Event) :
   refine ⟨.exposeRefused hf, fun l s' h => ?_⟩
   cases h with
   | op _ _ hx => exact absurd hf (instrSem.exec_not_exposeFails hx)
-  | opUB _ _ _ hnf => exact absurd hf hnf
+  | opUB _ _ _ _ hnf => exact absurd hf hnf
   | exposeRefused => rfl
   | vol hv => cases hv
+  | atomVol ha => cases ha
   | volUB hv => cases hv
   | vaArgPlacedUB hva => cases hva
 
@@ -380,7 +382,7 @@ theorem cfg_past_end_wrong (E : EnvSpec) (log : List Event) :
       ¬ Cfg.Step instrSem [] E log (runF 17 memArr) none .refused := by
   have hnf : ¬ Cfg.ExposeFails (instrSem.eval (actF.ctx []) actF.temps) memArr (.exposeFrags (.slot 0) 17) :=
     expose_past_end_not_fails
-  refine ⟨.opUB rfl rfl (fun ⟨_, _, h⟩ => expose_past_end h) hnf, fun h => ?_⟩
+  refine ⟨.opUB rfl rfl (fun ⟨_, _, h⟩ => expose_past_end h) (noAtomVol rfl) hnf, fun h => ?_⟩
   cases h with
   | exposeRefused hf => exact hnf hf
 
@@ -410,7 +412,7 @@ theorem cfg_memF_past_end_wrong (E : EnvSpec) (log : List Event) :
     simp [arrF, arr] at hsz
   have hnf : ¬ Cfg.ExposeFails (instrSem.eval (actF.ctx []) actF.temps) memF (.exposeFrags (.slot 0) 17) :=
     fun ⟨pp, b, off, sub, blk, hp, hn, hb, _, _, hsz, _⟩ => hbad pp b off sub blk hp hn hb hsz
-  refine ⟨.opUB rfl rfl (fun ⟨_, _, h⟩ => ?_) hnf, fun h => ?_⟩
+  refine ⟨.opUB rfl rfl (fun ⟨_, _, h⟩ => ?_) (noAtomVol rfl) hnf, fun h => ?_⟩
   · cases h with
     | exposeFrags hp hn hb _ _ hsz _ => exact hbad _ _ _ _ _ hp hn hb hsz
   · cases h with
@@ -453,7 +455,7 @@ theorem lc_live_refused :
       ¬ Step [] E log (.stmt (.instr (.exposeFrags (.slot 0) 1)) k aArr stk memL) none .wrong := by
   refine ⟨.exposeRefused (by rw [aArr_ctx]; exact expose_fails_live), fun h => ?_⟩
   cases h with
-  | instrUB _ _ _ hnf => exact hnf (by rw [aArr_ctx]; exact expose_fails_live)
+  | instrUB _ _ _ _ hnf => exact hnf (by rw [aArr_ctx]; exact expose_fails_live)
   | call hc => cases hc
   | callUB hc => cases hc
   | volUB hv => cases hv
@@ -468,9 +470,10 @@ theorem cfg_live_refused (E : EnvSpec) (log : List Event) :
   refine ⟨.exposeRefused hf, fun l s' h => ?_⟩
   cases h with
   | op _ _ hx => exact absurd hf (instrSem.exec_not_exposeFails hx)
-  | opUB _ _ _ hnf => exact absurd hf hnf
+  | opUB _ _ _ _ hnf => exact absurd hf hnf
   | exposeRefused => rfl
   | vol hv => cases hv
+  | atomVol ha => cases ha
   | volUB hv => cases hv
   | vaArgPlacedUB hva => cases hva
 

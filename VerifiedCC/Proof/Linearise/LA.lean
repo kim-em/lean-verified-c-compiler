@@ -224,6 +224,15 @@ theorem vinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event}
   | load _ _ hL hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
   | store _ _ hS hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
 
+theorem avinstr {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
+    (h : AtomVolInstrStep X ρ i m ev ρ' m') : KeepA m m' := by
+  cases h with
+  | load _ hL _ hR hV => exact (loadAt hL).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | store _ _ hS _ hR hV => exact (store hS).trans (ofGrow ((reveal_grow hR).trans (volVal_grow hV)))
+  | rmw _ _ hL _ hS _ hR hV₁ hV₂ =>
+    exact ((loadAt hL).trans (store hS)).trans
+      (ofGrow ((reveal_grow hR).trans ((volVal_grow hV₁).trans (volVal_grow hV₂))))
+
 theorem readOK {m : Mem} {a : Nat} {v : BitVec 8} {m' : Mem} (h : Mem.ReadOK m a v m') : KeepA m m' := by
   obtain ⟨_, _, _, _, _, he, _, hc⟩ := h
   exact ofGrow ((exposeFrags_grow he).trans (exposeClosure_grow hc))
@@ -445,6 +454,8 @@ theorem la_step {gs : List Cfg.Unit} {E : EnvSpec} {log : List Event} {s s' : Cf
   | exposeRefused => exact ⟨List.nodup_nil, fun _ h => by cases h⟩
   | vol _ _ hx =>
     simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢; exact LA.mono h (KeepA.vinstr hx)
+  | atomVol _ _ hx =>
+    simp only [LA, liveOf, memOf, LiveOwner.stkLive_recordEv] at h ⊢; exact LA.mono h (KeepA.avinstr hx)
   | volUB => exact hnil
   | call hc =>
     cases hc with

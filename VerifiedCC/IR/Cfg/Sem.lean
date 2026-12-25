@@ -301,6 +301,10 @@ structure InstrSem where
   eval : Ctx → Temps → {t : Sty} → Expr t → Option Val
   exec : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
   vexec : Ctx → Temps → Mem → Instr → Event → Temps → Mem → Prop
+  /-- The steps of an atomic access that hits a volatile bit
+  (docs/design/ATOMICS.md, A5-1c-ii), each with its event
+  (`AtomVolEv`). -/
+  avexec : Ctx → Temps → Mem → Instr → Event → Temps → Mem → Prop
   exec_expose : ∀ {c ρ m i ρ' m'}, exec c ρ m i ρ' m' → ExposeOk (eval c ρ) m i
 
 /-- An instruction the rules step has not failed to expose. -/
@@ -329,6 +333,16 @@ in the flat machine's range. -/
 def VolEv : Instr → Event → Prop
   | @Instr.vload t _ _ _ _, .vol false _ (.mk w _) => w = volWidth t
   | @Instr.vstore t _ _ _, .vol true _ (.mk w _) => w = volWidth t
+  | _, _ => False
+
+/-- The events an atomic access that hits a volatile bit may make
+(docs/design/ATOMICS.md, A5-1c-ii), whatever the rules: an `aload`'s is
+a read, an `astore`'s a write, an `armw`'s one read-modify-write
+(`C.Event.volRMW`), of values of the type's width. -/
+def AtomVolEv : Instr → Event → Prop
+  | @Instr.aload t _ _ _ _ _, .vol false _ (.mk w _) => w = volWidth t
+  | @Instr.astore t _ _ _ _, .vol true _ (.mk w _) => w = volWidth t
+  | @Instr.armw t _ _ _ _ _ _ _, .volRMW _ (.mk w₁ _) (.mk w₂ _) => w₁ = volWidth t ∧ w₂ = volWidth t
   | _, _ => False
 
 /-- Evaluate a list of expressions. -/
@@ -708,6 +722,7 @@ inductive Step : State → Option Event → State → Prop
   /-- An instruction with no step is undefined (the rules give a step to
   every defined case), but for a failed exposure (`exposeRefused`). -/
   | opUB {i body term a stk m} : isCall i = false → isVol i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
+      (¬ ∃ ev ρ' m', AtomVolEv i ev ∧ R.avexec (a.ctx gs) a.temps m i ev ρ' m') →
       ¬ ExposeFails (R.eval (a.ctx gs) a.temps) m i → Step (.run (.op i :: body) term a stk m) none .wrong
   /-- A `va_arg` with no step once some addresses not yet revealed are
   fixed (`C.Mem.RevealMore`) is undefined (`Lc.Step.vaArgPlacedUB`, the
@@ -731,6 +746,12 @@ inductive Step : State → Option Event → State → Prop
   the innermost pending external call's history (`recordEv`), to mirror
   `C.Step.vol`. -/
   | vol {i body term a stk m ev ρ' m'} : isVol i = true → VolEv i ev → R.vexec (a.ctx gs) a.temps m i ev ρ' m' →
+      Step (.run (.op i :: body) term a stk m) (some ev) (.run body term { a with temps := ρ' } (recordEv stk ev) m')
+  /-- An atomic access that hits a volatile bit (docs/design/ATOMICS.md,
+  A5-1c-ii; `C.Step.atomicVol` with `C.AtomicVolStep.hitLoad` and the
+  other `hit` rules), with its event, recorded as `vol`'s. -/
+  | atomVol {i body term a stk m ev ρ' m'} : i.isAtomic = true → AtomVolEv i ev →
+      R.avexec (a.ctx gs) a.temps m i ev ρ' m' →
       Step (.run (.op i :: body) term a stk m) (some ev) (.run body term { a with temps := ρ' } (recordEv stk ev) m')
   /-- A volatile access with no step is undefined. -/
   | volUB {i body term a stk m} : isVol i = true → (¬ ∃ ev ρ' m', VolEv i ev ∧ R.vexec (a.ctx gs) a.temps m i ev ρ' m') →

@@ -215,13 +215,14 @@ theorem retMemWin_reach {vo : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (
       refine reach_stay (.retMem hp hA hn hal hps hst hs hdc
         (.exposed (by rw [cfg_skip, hK]) hsc hef (memEq_withExt _ _) (Nat.le_refl _))) ?_
       simp only [meas, stSize] at hi ⊢; omega
-    | instrUB _ _ hno hnf =>
+    | instrUB _ _ hno _ hnf =>
       by_cases hx : ∃ M, mS.ExposeFrags bs' M
       · obtain ⟨M, hx⟩ := hx
         exact absurd ⟨_, _, retMem_expose_lc hinv hp hA hn hst hm hx⟩ hno
       · exact absurd (retMem_exposeFails hinv hp hA hn hst hm hx) hnf
     | exposeRefused => exact reach_refused (by simp only [meas, stSize] at hi; omega)
     | vol hv => cases hv
+    | atomVol hv => cases hv
     | volUB hv => cases hv
     | call hc => cases hc
     | callUB hc => cases hc
@@ -482,6 +483,7 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
     | copyZero => omega
   | instrUB _ _ hno => exact absurd ⟨_, _, hcopyL hsl⟩ hno
   | vol hv => cases hv
+  | atomVol hv => cases hv
   | volUB hv => cases hv
   | call hc => cases hc
   | callUB hc => cases hc

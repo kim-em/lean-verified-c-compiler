@@ -282,13 +282,24 @@ def RetTyped (fn : Func) : Term → Prop
 
 /-- An instruction is no dynamic allocation of milestone 9 (`dynAlloc`,
 `alloca`), interim: the bridge does not cover them until milestone 9's
-PR 4b. (The dynamic pointer operations, `ptrAddDyn` and `ptrDiffDyn`,
-are covered, and so are the atomic operations since
-docs/design/ATOMICS.md's PR A2 and the varargs builtins since
-varargs-defs PR 1b-ii.) -/
+PR 4b. Nor is it an atomic access (`aload`, `astore`, `armw`), interim
+too: since docs/design/ATOMICS.md's A5-1c-ii, one that hits a volatile
+bit makes its event in `Cfg` (`Cfg.Step.atomVol`), which the flat
+machine does not make until A5-1c-iii, whose exit criterion is lifting
+this refusal; selection refuses every atomic operation until A4 anyway
+(`scaleOkB`). (The dynamic pointer operations, `ptrAddDyn` and
+`ptrDiffDyn`, are covered, and so are fences since PR A2 and the
+varargs builtins since varargs-defs PR 1b-ii.) -/
 def StaticInst : Inst → Prop
   | .dynAlloc .. | .alloca .. => False
+  | .op (.aload ..) | .op (.astore ..) | .op (.armw ..) => False
   | _ => True
+
+/-- An instruction `StaticInst` admits has no hit step
+(`IR.AtomVolInstrStep`: only `aload`, `astore` and `armw` have one). -/
+theorem StaticInst.not_atomVol {i : Instr} (hs : StaticInst (.op i)) {X : Cfg.Ctx} {ρ : Cfg.Temps}
+    {m : C.Mem} {ev : C.Event} {ρ' : Cfg.Temps} {m' : C.Mem} : ¬ IR.AtomVolInstrStep X ρ i m ev ρ' m' := by
+  intro h; cases h <;> exact hs
 
 /-- A return's `first` list is empty (interim, as `StaticInst`): the
 dynamic slots it names are milestone 9's PR 4b. -/

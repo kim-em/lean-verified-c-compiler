@@ -611,6 +611,43 @@ inductive VolInstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Event 
       e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m₁ → m₁.Reveal b m₂ base → VolVal m₂ t v m₃ bits →
       VolInstrStep X ρ (.vstore p e al) m (.vol true (base + off) (.mk t.width bits)) ρ m₃
 
+/-- One step of an atomic access that hits a volatile bit
+(docs/design/ATOMICS.md, A5-1c-ii; `C.AtomicVolStep.hitLoad` and the
+other `hit` rules, with `C.HitEv`'s event): an `aload`, `astore` or
+`armw` whose access is not `NoVolHit` makes the event of its access, as
+`VolInstrStep` does (the block revealed, `Mem.Reveal`, and the values as
+the event's, `VolVal`), where `InstrStep`'s rules ask `NoVolHit`. Each
+outcome is judged by its own access, as C judges each `AtomicStep`
+outcome (an ambiguous pointer's resolutions may differ). A load is a volatile read and a store a volatile write; a
+read-modify-write is one `Event.volRMW` with the old value and the new,
+one indivisible access. A value that is not `VolDef` has any bits
+(`VolVal.indet`), where the source is undefined (`C.Step.atomicHitUB`). -/
+inductive AtomVolInstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Event → Cfg.Temps → Mem → Prop
+  | load {t : Sty} {x : Temp t} {p : Expr .ptr} {al o k m q b off m₁ v base m₂ m₃ bits} :
+      p.eval X ρ = some (.ptr q) → LoadAt k m (Cfg.chunkOf t) al q b off m₁ v →
+      ¬ NoVolHit m b off (Cfg.chunkOf t).size → m₁.Reveal b m₂ base → VolVal m₂ t v m₃ bits →
+      AtomVolInstrStep X ρ (.aload x p al o k) m (.vol false (base + off) (.mk t.width bits)) (ρ.set ⟨_, x⟩ v) m₃
+  | store {t : Sty} {p : Expr .ptr} {e : Expr t} {al o m q v b off m₁ base m₂ m₃ bits} :
+      p.eval X ρ = some (.ptr q) → e.eval X ρ = some v → m.Store (Cfg.chunkOf t) al q v b off m₁ →
+      ¬ NoVolHit m b off (Cfg.chunkOf t).size → m₁.Reveal b m₂ base → VolVal m₂ t v m₃ bits →
+      AtomVolInstrStep X ρ (.astore p e al o) m (.vol true (base + off) (.mk t.width bits)) ρ m₃
+  | rmw {t : Sty} {op : ARmwOp} {x : Temp t} {p : Expr .ptr} {e : Expr t}
+      {al o k m q y b off m₁ v z m₂ base m₃ m₄ bits₁ m₅ bits₂} :
+      p.eval X ρ = some (.ptr q) → e.eval X ρ = some y → LoadAt k m (Cfg.chunkOf t) al q b off m₁ v →
+      op.apply t v y = some z → m₁.Store (Cfg.chunkOf t) al q z b off m₂ →
+      ¬ NoVolHit m b off (Cfg.chunkOf t).size → m₂.Reveal b m₃ base → VolVal m₃ t v m₄ bits₁ →
+      VolVal m₄ t z m₅ bits₂ →
+      AtomVolInstrStep X ρ (.armw op x p e al o k) m
+        (.volRMW (base + off) (.mk t.width bits₁) (.mk t.width bits₂)) (ρ.set ⟨_, x⟩ v) m₅
+
+theorem AtomVolInstrStep.isAtomic {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event}
+    {ρ' : Cfg.Temps} {m' : Mem} (h : AtomVolInstrStep X ρ i m ev ρ' m') : i.isAtomic = true := by
+  cases h <;> rfl
+
+theorem AtomVolInstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event}
+    {ρ' : Cfg.Temps} {m' : Mem} (h : AtomVolInstrStep X ρ i m ev ρ' m') : Cfg.isVol i = false := by
+  cases h <;> rfl
+
 theorem VolInstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps}
     {m' : Mem} (h : VolInstrStep X ρ i m ev ρ' m') : Cfg.isVol i = true := by
   cases h <;> rfl
@@ -621,6 +658,10 @@ theorem volWidth_eq (t : Sty) : Cfg.volWidth t = t.width := by
 theorem VolInstrStep.volEv {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event} {ρ' : Cfg.Temps}
     {m' : Mem} (h : VolInstrStep X ρ i m ev ρ' m') : Cfg.VolEv i ev := by
   cases h <;> exact (volWidth_eq _).symm
+
+theorem AtomVolInstrStep.atomVolEv {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ev : Event}
+    {ρ' : Cfg.Temps} {m' : Mem} (h : AtomVolInstrStep X ρ i m ev ρ' m') : Cfg.AtomVolEv i ev := by
+  cases h <;> simp [Cfg.AtomVolEv, volWidth_eq]
 
 theorem InstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
     (h : InstrStep X ρ i m ρ' m') : Cfg.isVol i = false := by
@@ -650,7 +691,19 @@ def instrSem : Cfg.InstrSem where
   eval X ρ _ e := e.eval X ρ
   exec X ρ m i ρ' m' := InstrStep X ρ i m ρ' m'
   vexec X ρ m i ev ρ' m' := VolInstrStep X ρ i m ev ρ' m'
+  avexec X ρ m i ev ρ' m' := AtomVolInstrStep X ρ i m ev ρ' m'
   exec_expose h := InstrStep.exposeOk h
+
+/-- An instruction that is no atomic operation has no hit step
+(`Lc.Step.instrUB`'s premise). -/
+theorem noAtomVolStep {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} (h : i.isAtomic = false) :
+    ¬ ∃ ev ρ' m', AtomVolInstrStep X ρ i m ev ρ' m' :=
+  fun ⟨_, _, _, hx⟩ => by rw [hx.isAtomic] at h; cases h
+
+/-- The same, as `Cfg.Step.opUB`'s premise. -/
+theorem noAtomVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} (h : i.isAtomic = false) :
+    ¬ ∃ ev ρ' m', Cfg.AtomVolEv i ev ∧ instrSem.avexec X ρ m i ev ρ' m' :=
+  fun ⟨ev, ρ', m', _, hx⟩ => noAtomVolStep h ⟨ev, ρ', m', hx⟩
 
 /-! ### Shared parts of calls -/
 

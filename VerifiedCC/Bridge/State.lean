@@ -274,7 +274,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
       ∀ i, i < blk.size → (!writableB gs FL fa.heap (x + i)) = false)
     (hVs : ∀ s b blk x, (a.ctx gs).slot s = some b → m.blocks b = some blk → blk.alive = true → ta b = some x →
       ∀ i, i < blk.size → FL.volB (x + i) = false)
-    (hi : isCall i = false) (hv : isVol i = false)
+    (hi : isCall i = false) (hv : isVol i = false) (hna : ∀ ev ρ' m', ¬ AtomVolInstrStep (a.ctx gs) a.temps i m ev ρ' m')
     (hstep : FStep gs FL (.run fa (.op i :: body) term fstk f) l fs') :
     Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) ∨
       (l = none ∧ ∃ s', Step instrSem gs E log (.run (.op i :: body) term a stk m) none s' ∧
@@ -285,7 +285,7 @@ theorem op_sim {gs : List Cfg.Unit} {FL : FlatLayout} {ta : TA} (E : EnvSpec) {f
   have hρ : TempsRel ta m a.temps fa.temps := ha.temps
   have bad : (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
       Sem.SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
-    fun hex => ⟨(.wrong, log ++ []), Sem.Star.single (l := none) ⟨Step.opUB (R := instrSem) hi hv hex (hI.not_exposeFails _ _), rfl⟩,
+    fun hex => ⟨(.wrong, log ++ []), Sem.Star.single (l := none) ⟨Step.opUB (R := instrSem) hi hv hex (fun ⟨_, _, _, _, h⟩ => hna _ _ _ h) (hI.not_exposeFails _ _), rfl⟩,
       Or.inl trivial⟩
   have placed : ∀ {M}, i.isVaArg = true → C.Mem.RevealMore m M →
       (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i M ρ' m') →

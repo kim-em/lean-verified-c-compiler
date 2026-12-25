@@ -155,6 +155,14 @@ theorem vexec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ev : C.Eve
       | (apply VolInstrStep.load <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
       | (apply VolInstrStep.store <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
 
+theorem avexec_map (X : Cfg.Ctx) (ρ : Temps) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
+    AtomVolInstrStep X ρ (mapInstr k i) m ev ρ' m' ↔ AtomVolInstrStep X ρ i m ev ρ' m' := by
+  cases i <;> simp only [mapInstr] <;> constructor <;> intro h <;> cases h <;>
+    first
+      | (apply AtomVolInstrStep.load <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply AtomVolInstrStep.store <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+      | (apply AtomVolInstrStep.rmw <;> first | assumption | (rw [hk]; assumption) | (rw [← hk]; assumption))
+
 end
 
 theorem isCall_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : isCall (mapInstr k i) = isCall i := by
@@ -162,6 +170,13 @@ theorem isCall_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : isCall (m
 
 theorem isVol_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : isVol (mapInstr k i) = isVol i := by
   cases i <;> rfl
+
+theorem isAtomic_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : (mapInstr k i).isAtomic = i.isAtomic := by
+  cases i <;> rfl
+
+theorem atomVolEv_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) (ev : C.Event) :
+    AtomVolEv (mapInstr k i) ev ↔ AtomVolEv i ev := by
+  cases i <;> simp only [mapInstr] <;> first | rfl | (cases ev <;> first | rfl | (rename_i b _ v; cases b <;> cases v <;> rfl) | (rename_i _ v w; cases v <;> cases w <;> rfl))
 
 theorem isVaArg_map (k : (t : Sty) → Expr t → Expr t) (i : Instr) : (mapInstr k i).isVaArg = i.isVaArg := by
   cases i <;> rfl
@@ -532,6 +547,11 @@ theorem RwOk.vexec (a : Act) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps
       instrSem.vexec (a.ctx gs) a.temps m i ev ρ' m' := by
   rw [hK.ctx]; exact vexec_map (hK.eval _ _) _ _ _ _ _ _ _
 
+theorem RwOk.avexec (a : Act) (m : C.Mem) (i : Instr) (ev : C.Event) (ρ' : Temps) (m' : C.Mem) :
+    instrSem.avexec ((rwAct K a).ctx gs') (rwAct K a).temps m (mapInstr (K a.unit a.fn) i) ev ρ' m' ↔
+      instrSem.avexec (a.ctx gs) a.temps m i ev ρ' m' := by
+  rw [hK.ctx]; exact avexec_map (hK.eval _ _) _ _ _ _ _ _ _
+
 theorem RwOk.retVal (a : Act) (r : Option AExpr) :
     Cfg.retVal instrSem gs' (rwAct K a) (r.map fun x => ⟨x.1, K a.unit a.fn x.1 x.2⟩) = Cfg.retVal instrSem gs a r := by
   cases r with
@@ -637,8 +657,9 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
   cases h with
   | op hc hv he =>
     exact .op (by rwa [isCall_map]) (by rwa [isVol_map]) ((hK.exec _ _ _ _ _).mpr he)
-  | opUB hc hv hn hf =>
+  | opUB hc hv hn ha hf =>
     exact .opUB (by rwa [isCall_map]) (by rwa [isVol_map]) (fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩)
+      (fun ⟨ev, ρ', m', he, hx⟩ => ha ⟨ev, ρ', m', (atomVolEv_map _ _ _).mp he, (hK.avexec _ _ _ _ _ _).mp hx⟩)
       fun he => hf ((hK.exposeFails _ _ _).mp he)
   | vaArgPlacedUB hva hrm hn =>
     exact .vaArgPlacedUB (by rwa [isVaArg_map]) hrm fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mp he⟩
@@ -647,6 +668,10 @@ theorem RwOk.step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opti
     show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
     rw [← rwFrame_recordEv]
     exact .vol (by rwa [isVol_map]) ((volEv_map _ _ _).mpr he) ((hK.vexec _ _ _ _ _ _).mpr hx)
+  | atomVol hv he hx =>
+    show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
+    rw [← rwFrame_recordEv]
+    exact .atomVol (by rwa [isAtomic_map]) ((atomVolEv_map _ _ _).mpr he) ((hK.avexec _ _ _ _ _ _).mpr hx)
   | volUB hv hn =>
     exact .volUB (by rwa [isVol_map]) fun ⟨ev, ρ', m', he, hx⟩ =>
       hn ⟨ev, ρ', m', (volEv_map _ _ _).mp he, (hK.vexec _ _ _ _ _ _).mp hx⟩
@@ -782,11 +807,12 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
           rw [isVol_map] at hv
           rw [isCall_map] at hc
           exact ⟨_, .op hc hv ((hK.exec _ _ _ _ _).mp he), rfl⟩
-        | opUB hc hv hn hf =>
+        | opUB hc hv hn ha hf =>
           subst hi
           rw [isCall_map] at hc
           rw [isVol_map] at hv
           exact ⟨_, .opUB hc hv (fun ⟨ρ', m', he⟩ => hn ⟨ρ', m', (hK.exec _ _ _ _ _).mpr he⟩)
+            (fun ⟨ev, ρ', m', he, hx⟩ => ha ⟨ev, ρ', m', (atomVolEv_map _ _ _).mpr he, (hK.avexec _ _ _ _ _ _).mpr hx⟩)
             (fun he => hf ((hK.exposeFails _ _ _).mpr he)), rfl⟩
         | vaArgPlacedUB hva hrm hn =>
           subst hi
@@ -799,6 +825,11 @@ theorem RwOk.step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Opt
           subst hi
           rw [isVol_map] at hv
           refine ⟨_, .vol hv ((volEv_map _ _ _).mp he) ((hK.vexec _ _ _ _ _ _).mp hx), ?_⟩
+          simp only [rwState, rwFrame_recordEv]; rfl
+        | atomVol hv he hx =>
+          subst hi
+          rw [isAtomic_map] at hv
+          refine ⟨_, .atomVol hv ((atomVolEv_map _ _ _).mp he) ((hK.avexec _ _ _ _ _ _).mp hx), ?_⟩
           simp only [rwState, rwFrame_recordEv]; rfl
         | volUB hv hn =>
           subst hi

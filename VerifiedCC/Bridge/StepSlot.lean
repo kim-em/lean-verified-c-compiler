@@ -57,7 +57,7 @@ theorem ActRel.slot_notVol {ta : TA} {m : Mem} {a : Cfg.Act} {fa : FAct} {hi : N
   exact hwf.volB_stack (by omega) (by omega)
 
 /-- **Instructions other than calls.** -/
-theorem opSim (hwf : FL.WF gs) : OpSim gs E FL m₀ := by
+theorem opSim (hwf : FL.WF gs) (hok : ProgOk gs) : OpSim gs E FL m₀ := by
   intro ta fa i body term fstk f s log l t' hi hI hst
   obtain ⟨hreach, hrel, hgeo, hown, hfn, hcode, hmap, hheap, hcalls, hroom, hva⟩ := hI
   match s, hrel, hown, hfn, hcode, hreach, hheap with
@@ -66,9 +66,11 @@ theorem opSim (hwf : FL.WF gs) : OpSim gs E FL m₀ := by
     have hsym := ha.addrSym hsr
     have hslot : AddrRel ta m (a.ctx gs).slot fa.slotAddr := ha.slots
     have hρ : TempsRel ta m a.temps fa.temps := ha.temps
+    have hna : ¬ ∃ ev ρ' m', AtomVolEv i ev ∧ instrSem.avexec (a.ctx gs) a.temps m i ev ρ' m' :=
+      fun ⟨_, _, _, _, h⟩ => (static_of_code hok.static hcode.1).1 _ List.mem_cons_self |>.not_atomVol h
     have bad : isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
         SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
-      fun hv hex => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex (hMI.not_exposeFails _ _))), Or.inl trivial⟩
+      fun hv hex => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex hna (hMI.not_exposeFails _ _))), Or.inl trivial⟩
     -- A `va_arg` with no step at some placement (`vaArg_sim`).
     have placed : ∀ {M}, i.isVaArg = true → C.Mem.RevealMore m M →
         (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i M ρ' m') →

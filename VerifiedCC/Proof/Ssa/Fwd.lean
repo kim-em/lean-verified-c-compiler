@@ -37,14 +37,19 @@ theorem step_fwd (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {t s : St
       obtain ⟨ρ', hx', _⟩ := step_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))
         h.uses hx
       exact ⟨_, .op (by rwa [isCall_renI]) (by rwa [isVol_renI]) (by change InstrStep _ _ _ _ _ _; rw [h.same.ctx hK.resolve]; exact hx')⟩
-    | opUB hcall hvol hno hnf =>
+    | opUB hcall hvol hno hna hnf =>
       rw [h.cbody]
-      refine ⟨_, .opUB (by rwa [isCall_renI]) (by rwa [isVol_renI]) ?_ ?_⟩
+      refine ⟨_, .opUB (by rwa [isCall_renI]) (by rwa [isVol_renI]) ?_ ?_ ?_⟩
       · rintro ⟨ρ', m', hx⟩
         change InstrStep _ _ _ _ _ _ at hx
         rw [h.same.ctx hK.resolve] at hx
         obtain ⟨ρs', hx', _⟩ := step_ren h.uses hx
         exact hno ⟨ρs', m', hx'⟩
+      · rintro ⟨ev, ρ', m', -, hx⟩
+        change AtomVolInstrStep _ _ _ _ _ _ _ at hx
+        rw [h.same.ctx hK.resolve] at hx
+        obtain ⟨ρs', hx', _⟩ := avstep_ren h.uses hx
+        exact hna ⟨ev, ρs', m', hx'.atomVolEv, hx'⟩
       · intro ht
         change ExposeFails (instrSem.eval _ _) _ _ at ht
         rw [h.same.ctx hK.resolve] at ht
@@ -70,6 +75,12 @@ theorem step_fwd (hK : Mix En gs gs') (hG : Good) (hall : AllOk En gs) {t s : St
         h.uses hx
       exact ⟨_, .vol (by rwa [isVol_renI]) hx'.volEv
         (by change VolInstrStep _ _ _ _ _ _ _; rw [h.same.ctx hK.resolve]; exact hx')⟩
+    | atomVol _ _ hx =>
+      rw [h.cbody]
+      obtain ⟨ρ', hx', _⟩ := avstep_ren' (d := dRen (cf _).N ((cf _).baseOf l + done.length))
+        h.uses hx
+      exact ⟨_, .atomVol hx'.isAtomic hx'.atomVolEv
+        (by change AtomVolInstrStep _ _ _ _ _ _ _; rw [h.same.ctx hK.resolve]; exact hx')⟩
     | volUB hvol hno =>
       rw [h.cbody]
       refine ⟨_, .volUB (by rwa [isVol_renI]) ?_⟩

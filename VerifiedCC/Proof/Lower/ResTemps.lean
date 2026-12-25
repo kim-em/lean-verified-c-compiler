@@ -535,7 +535,7 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
   case skipStop => exact ⟨fun _ => by simp [contWrites], h.2⟩
   case seq => exact ⟨h.1.seq, h.2⟩
   case instr | dynAlloc | dynFree | endFull => exact ⟨h.1.skip id, h.2⟩
-  case vol => exact ⟨h.1.skip id, framesRes_recordEv _ h.2⟩
+  case vol | atomVol => exact ⟨h.1.skip id, framesRes_recordEv _ h.2⟩
   case alloca => exact ⟨h.1.skip (by rw [contWrites_addBase]; exact id), h.2⟩
   case switchSkip => exact ⟨h.1.skip id, h.2⟩
   case ite b _ _ =>
@@ -582,6 +582,12 @@ theorem lcRes_step {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {t t
   case envIdle | envStep => exact h
 
 /-- A volatile access sets at most its destination. -/
+theorem atomVolInstrStep_temps {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : C.Mem} {ev : C.Event}
+    (h : AtomVolInstrStep X ρ i m ev ρ' m') {hi : Nat} (hd : ∀ x, Instr.dst i = some x → hi ≤ x) : AgreeBelow hi ρ ρ' := by
+  cases h <;> first
+    | exact AgreeBelow.refl _
+    | exact AgreeBelow.set _ (hd _ (by simp [Instr.dst])) _
+
 theorem volInstrStep_temps {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : C.Mem} {ev : C.Event}
     (h : VolInstrStep X ρ i m ev ρ' m') {hi : Nat} (hd : ∀ x, Instr.dst i = some x → hi ≤ x) : AgreeBelow hi ρ ρ' := by
   cases h <;> first
@@ -604,6 +610,10 @@ theorem lcStep_resTemp {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} 
     omega
   | vol hv =>
     refine (volInstrStep_temps hv (hi := 1) (fun x hx => ?_) ⟨.ptr, resTemp⟩ (by rw [h0]; decide)).symm
+    have : x ≠ 0 := fun e => hS (by simp [stWrites, hx, e])
+    omega
+  | atomVol hv =>
+    refine (atomVolInstrStep_temps hv (hi := 1) (fun x hx => ?_) ⟨.ptr, resTemp⟩ (by rw [h0]; decide)).symm
     have : x ≠ 0 := fun e => hS (by simp [stWrites, hx, e])
     omega
   | call hc =>
@@ -644,6 +654,7 @@ theorem lcStep_resTemp_stk {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Eve
     cases hst with
     | instr h => cases h
     | vol h => cases h
+    | atomVol h => cases h
     | call hc =>
       cases hc with
       | internal =>

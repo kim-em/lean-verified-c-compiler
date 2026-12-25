@@ -505,6 +505,7 @@ inductive Step : State → Option Event → State → Prop
   is undefined (see each `InstrStep` rule), but for a failed exposure
   (`exposeRefused`). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
+      (¬ ∃ ev ρ' m', AtomVolInstrStep (a.ctx us) a.temps i m ev ρ' m') →
       ¬ Cfg.ExposeFails (fun e => e.eval (a.ctx us) a.temps) m i → Step (.stmt (.instr i) k a stk m) none .wrong
   /-- A `va_arg` with no step once some addresses not yet revealed are
   fixed (`Mem.RevealMore`) is undefined, as the C semantics' `RedUB.placed`
@@ -529,6 +530,11 @@ inductive Step : State → Option Event → State → Prop
   the innermost pending external call's history (`recordEv`), which the
   frame carries for the correspondence with `C.Step.vol`. -/
   | vol {i k a stk m ev ρ' m'} : VolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
+      Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
+  /-- An atomic access that hits a volatile bit (`IR.AtomVolInstrStep`;
+  docs/design/ATOMICS.md, A5-1c-ii), with its event, recorded as `vol`'s
+  (`C.Step.atomicVol` with the `hit` rules). -/
+  | atomVol {i k a stk m ev ρ' m'} : AtomVolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
       Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
   /-- A volatile access with no step is undefined (as `C.Step.volUB` is
   for a redex its volatile rules cover, `VolRedex`, `RevealPick`). -/
