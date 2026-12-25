@@ -65,9 +65,13 @@ inductive CodeStep (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Cfg.Temps
   | ite {w s} {c : Expr (.int w s)} {s₁ s₂ : St} {v : C.Val} {b : Bool} : c.eval G ρ = some v →
       C.truth m v = some b → CodeStep G ρ m (.ite c s₁ s₂) ρ m (if b then s₁ else s₂)
 
-/-- An instruction the target takes to `.wrong`: it has no step
-(`Lc.Step.instrUB`), or it is a `va_arg` with no step once some
-addresses not yet revealed are fixed (`Lc.Step.vaArgPlacedUB`). -/
+/-- An instruction with no ordinary step: it has no `InstrStep`, or it
+is a `va_arg` with no step once some addresses not yet revealed are
+fixed (`Lc.Step.vaArgPlacedUB`). The target takes it to `.wrong` when it
+is also no volatile access and has no `AtomVolInstrStep`
+(`Lc.Step.instrUB`), as for a `CodeHead`, which is neither volatile nor
+atomic (`lcStep_code`); an atomic access that hits a volatile bit can
+have this and still make its event (`Lc.Step.atomVol`). -/
 def InstrStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (i : Instr) (m : C.Mem) : Prop :=
   (¬ ∃ ρ' m', InstrStep G ρ i m ρ' m') ∨
     (i.isVaArg = true ∧ ∃ m₁, C.Mem.RevealMore m m₁ ∧ ¬ ∃ ρ' m', InstrStep G ρ i m₁ ρ' m')
@@ -79,13 +83,16 @@ theorem InstrStuck.of_not_va {G : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : C.M
   · exact h
   · rw [hv] at h; cases h
 
-/-- A statement of an operand's lowered code with no `CodeStep`: an
-instruction that is no call and has no `InstrStep` (a volatile access,
-which has a `VolInstrStep` instead, included), or an `ite` whose
-condition has no truth value. For a non-volatile head (`CodeHead`),
+/-- A stuck statement of an operand's lowered code: an instruction that
+is no call and is stuck (`InstrStuck`: it has no `InstrStep` at the
+memory, a volatile access, which has a `VolInstrStep` instead, and an
+atomic access that hits a volatile bit, which may have an
+`AtomVolInstrStep`, included; or it is a `va_arg` with no `InstrStep`
+once some addresses not yet revealed are fixed, though it may have one
+at the memory), or an `ite` whose condition has no truth value. For a
+non-volatile, non-atomic head (`CodeHead`),
 `lcStep_code` gives the target's outcome: it goes wrong
-(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`) or, at a failed exposure, refuses
-(`Lc.Step.exposeRefused`). -/
+(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`). -/
 def CodeStuck (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem) : St → Prop
   | .instr i => Cfg.isCall i = false ∧ InstrStuck G ρ i m
   | .ite c _ _ => ∀ v, c.eval G ρ = some v → C.truth m v = none

@@ -411,6 +411,13 @@ theorem priv_step {K : Func → SlotId → Prop} (hK : ∀ f s, K f s → s ∈ 
       exact code_op hc (hK _ _ (hA.slots s hbb)) (by rw [escSlots_none (isVol_accessOf hv)]; exact hs)
     obtain ⟨hm', hρ⟩ := vinstr_ok hx hm hA.temps (ctxOK hS hb hA) hesc
     exact priv_run.mpr ⟨hm', hA.setTemps hρ, frames_recordEv ev hF⟩
+  | @atomVol i body term a stk m ev ρ' m' _ _ hx =>
+    obtain ⟨hm, hA, hF⟩ := priv_run.mp h
+    have hesc : ∀ s ∈ escSlots i, ∀ bb, (a.ctx gs).slot s = some bb → bb ≠ b := by
+      intro s hs bb hbb e; subst e
+      exact code_op hc (hK _ _ (hA.slots s hbb)) hs
+    obtain ⟨hm', hρ⟩ := avinstr_ok hx hm hA.temps (ctxOK hS hb hA) hesc
+    exact priv_run.mpr ⟨hm', hA.setTemps hρ, frames_recordEv ev hF⟩
   | @call dst f sig args body term a stk m l s hcs =>
     obtain ⟨hm, hA, hF⟩ := priv_run.mp h
     have hargs : ∀ s ∈ argsSlots args, s ∉ candSlots a.fn := fun s hs hc' =>
@@ -579,6 +586,7 @@ theorem step_next {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs :
   cases hs with
   | op _ _ hx => exact .inr (OwnK.instr hx).next
   | vol _ _ hx => exact .inr (OwnK.vinstr hx).next
+  | atomVol _ _ hx => exact .inr (OwnK.avinstr hx).next
   | call hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ hbp hva _ =>
@@ -647,6 +655,7 @@ theorem slots_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs 
   cases hs with
   | op => exact same (sameActs_run rfl rfl rfl rfl rfl fun _ h => h)
   | vol => exact same (sameActs_run rfl rfl rfl rfl rfl (acts_recordEv _ _))
+  | atomVol => exact same (sameActs_run rfl rfl rfl rfl rfl (acts_recordEv _ _))
   | call hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ hbp _ _ =>

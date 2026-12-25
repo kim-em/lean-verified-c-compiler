@@ -269,7 +269,6 @@ theorem instr_keep {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : IR.Instr} {m m' : Mem
     have hq := pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hd
     exact (Keep.commit _ _ _).trans ((Keep.commit _ _ _).trans (Keep.update_ne _ (resolve_ne hR hq)))
   | copyZero _ _ hZd hZs => exact (Keep.zeroPick hZd).trans (Keep.zeroPick hZs)
-  | exposeFrags _ _ _ _ _ _ hE => exact Keep.ofGrow (Bridge.exposeFrags_grow hE)
   | farith => exact Keep.refl _ _
   | fconv => exact Keep.refl _ _
 
@@ -287,6 +286,26 @@ theorem vinstr_keep {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : IR.Instr} {m m' : Me
   | store hp _ hS hR hV =>
     exact (Keep.store hS (pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hp)).trans
       (Keep.ofGrow ((Bridge.reveal_grow hR).trans (Bridge.volVal_grow hV)))
+
+/-- **An atomic access that hits a volatile bit keeps a block it cannot
+name**, as `vinstr_keep`. -/
+theorem avinstr_keep {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : IR.Instr} {m m' : Mem} {ev : Event} {b : BlockId}
+    (hI : AtomVolInstrStep X ρ i m ev ρ' m') (hρ : ∀ x, ¬ ValRef b (ρ x)) (hX : CtxOK X b)
+    (hsl : ∀ s ∈ Compile.Opt.instrSlots i, ∀ bb, X.slot s = some bb → bb ≠ b) : Keep b m m' := by
+  have pv : ∀ (e : Expr .ptr) {q : Ptr}, (∀ s ∈ Compile.Opt.slotsOf e, s ∈ Compile.Opt.instrSlots i) →
+      e.eval X ρ = some (.ptr q) → ¬ Mem.PtrBlock q b := fun e q hs he =>
+    Priv.eval_unref hρ hX.sym e (fun s bb ht hb => hsl s (hs s (Priv.topSlot_mem ht)) bb hb) he
+  cases hI with
+  | load hp hL _ hR hV =>
+    exact (Keep.loadAt hL (pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hp)).trans
+      (Keep.ofGrow ((Bridge.reveal_grow hR).trans (Bridge.volVal_grow hV)))
+  | store hp _ hS _ hR hV =>
+    exact (Keep.store hS (pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hp)).trans
+      (Keep.ofGrow ((Bridge.reveal_grow hR).trans (Bridge.volVal_grow hV)))
+  | rmw hp _ hL _ hS _ hR hV₁ hV₂ =>
+    have hq := pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hp
+    exact ((Keep.loadAt hL hq).trans (Keep.store hS hq)).trans
+      (Keep.ofGrow (((Bridge.reveal_grow hR).trans (Bridge.volVal_grow hV₁)).trans (Bridge.volVal_grow hV₂)))
 
 /-! ### Allocation, the ABI, the environment -/
 

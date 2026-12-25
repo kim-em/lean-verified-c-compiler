@@ -40,6 +40,7 @@ theorem step_ownK {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs :
   cases hs with
   | op _ _ hx => exact .inr (OwnK.instr hx)
   | vol _ _ hx => exact .inr (OwnK.vinstr hx)
+  | atomVol _ _ hx => exact .inr (OwnK.avinstr hx)
   | call hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ hbp hva _ =>

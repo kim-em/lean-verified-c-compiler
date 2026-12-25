@@ -971,8 +971,11 @@ other than C17's (C17 6.2.1p4 and p7; Codex rounds 4 and 5 on PR #795):
   (`aligned(N)` before `enum { N = 16 }`); it takes `_Alignas` in
   source order, and `_Alignas` is included only conservatively;
 * an enumeration whose constants have the enumerated type (a GNU value
-  outside `int`), whose constants the frontend types so even when GCC
-  gives `int`.
+  outside `int`): the frontend types every constant so after the
+  closing brace, as GCC 14 does (GCC 11 gives those that fit `int` type
+  `int`), and inside the list each keeps its provisional type; the
+  driver follows GCC 14 (docs/C-SEMANTICS.md, *Enumerated types*), and
+  this keeps the strict check for such a unit only conservatively.
 
 In such a unit an integer object's static initialiser names no
 identifier at all and no `__builtin_offsetof` (`IntNames.strict`),

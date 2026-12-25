@@ -1,0 +1,5 @@
+tests/gcc14/enum-wide-typing.c:13:19: warning: enumerator value for 'HIGH' is outside the range of int [enum.value-out-of-range]
+tests/gcc14/enum-wide-typing.c:14:20: warning: enumerator value for 'OHIGH' is outside the range of int [enum.value-out-of-range]
+tests/gcc14/enum-wide-typing.c:16:19: warning: enumerator value for 'MB' is outside the range of int [enum.value-out-of-range]
+tests/gcc14/enum-wide-typing.c:17:18: warning: enumerator value for 'PB' is outside the range of int [enum.value-out-of-range]
+tests/gcc14/enum-wide-typing.c:18:10: warning: enumerator value for 'QA' is outside the range of int [enum.value-out-of-range]
