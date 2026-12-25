@@ -18,8 +18,10 @@ store, which may be made at once or deferred past the comparison.
 The forms (`CF`): the source; the node over `I`'s forms (`IFv`, before its
 store) and `R`'s; the node with `I`'s value, the store made (`vd`); the
 node under `I`'s pending store (`lift`); the comparison's value under the
-store (`pval`); the value, the store made (`done`). Every execution reaches
-the comparison of `I`'s value with `R`'s, the store made (`exec_cmpIncV`).
+store (`pval`); the value, the store made (`done`). Under `ICS.OK` and a
+continuation that is not an `asm` operand's (`NotAsm`), every execution
+reaches the comparison of `I`'s value with `R`'s, the store made
+(`exec_cmpIncV`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -499,7 +501,8 @@ section
 variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {m : Mem} {S : ICS}
 
 /-- **`I op R` evaluates silently** to the comparison of `I`'s value with
-`R`'s, `I`'s store made. -/
+`R`'s, `I`'s store made, under `S.OK` and a continuation that is not an
+`asm` operand's. -/
 theorem exec_cmpIncV (hS : S.OK L a m) {ec : ExprCont} {k : Cont} {stk : List Frame} (hc : NotAsm ec) :
     Exec L E log (fun st => ∃ fp, st = .expr (.val (.int (S.z L.target)) fp) ec k a stk (S.mS L.target m))
       (.expr (.src S.E) ec k a stk m) := by

@@ -13,7 +13,7 @@ object holding `len` integers of `n` bytes, signed if `sg`, from byte
 keeps the caller's blocks (`Fr`, through `Chain.blocks_lt`), so such a
 predicate of the caller's memory holds in the call's (`IntsAt.ofFr`).
 
-* `pv_ptrIdx`: `p[i]` for a pointer `p` to the start of such a block and
+* `pv_ptrIdx`: `p[i]` for a pointer `p` to the start of such a region and
   an index of value `k < len` reads `f k` (`pv_ptrIdxI` for an index
   given as an `Int`).
 * `pv_globIdx`: `a[i]` for a global array `a` whose block holds such

@@ -18,14 +18,15 @@ and its value (`SV`: an integer, a pointer, or none known). The memory
 is sound (`MemOK`). A read or write at a type checks the type has the
 slot's layout (`LayOK`).
 
-* The value of a read of a slot's variable is the slot's (`Fr0.pureVal`,
-  `Fr0.ptrVal`, through `Fr0.readVal`).
+* The value of a read of a slot's variable is the slot's (`Fr0.pureVal`
+  through `Fr0.readVal` for an integer, `Fr0.ptrVal` through `readPtr`
+  and `ptrCellAt` for a pointer).
 * An assignment to an integer slot (`Fr0.asg`, `Fr0.store`) and a
   declaration with no initialiser (`Fr0.reset`) update the slot.
 * Entering a block (`Fr0.alloc`) opens a scope with a slot per object;
   its end (`Fr0.pop`) closes it and drops them. With no scope left the
-  caller's memory is kept (`Fr0.done`); the scopes a `return` frees are
-  `Fr0.scopes`, so `Fr0.ret` gives `Keeps` and `MemOK` of the returned
+  caller's memory is kept (`Fr0.close`); the scopes a `return` frees are
+  `scopesOf`, so `Fr0.ret` gives `Keeps` and `MemOK` of the returned
   memory.
 * The entry of a function (`Fr0.entry`) opens the parameters' scope.
 

@@ -11,7 +11,9 @@ import TrackerTheorems.VCG.Rules
 Each lemma gives the value of one node from the values of its operands,
 in a normal form: `x + y` for a signed sum in range (C17 6.5p5),
 `(x + y) % 2 ^ w` for an unsigned one out of range (6.2.5p9), `x / 2 ^ k`
-for a right shift (6.5.7p5, of a nonnegative operand or arithmetic), the
+for a right shift (6.5.7p5 for a nonnegative operand; for a negative
+signed one, the target's arithmetic shift, an implementation-defined
+choice), the
 bits of the operands as naturals for `&`. Conversions keep values in the
 target type's range (6.3.1.3p1). A conditional `c ? t : e` has the value
 `if x ≠ 0 then zt else ze` (6.5.15p4), evaluated as an expression of
@@ -130,6 +132,16 @@ attribute [c_val_low] pv_ptrIdxI pv_globIdxI
   simp only [intArith, show ¬ (y < 0 ∨ (w : Int) ≤ y) from by omega, ↓reduceIte]; simp only [Bool.false_eq_true, ↓reduceIte, Option.some.injEq]
   exact wrapU_of_lt (Int.mul_nonneg hx (Int.pow_nonneg (by decide))) hx'
 
+/-- `<<`, unsigned, reduced modulo `2 ^ w` (C17 6.5.7p4). -/
+@[c_val_low] theorem ia_shl_uw {w : Nat} {x y : Int} (h0 : 0 ≤ y) (h1 : y < w) :
+    intArith .shl false w x y = some ((x * 2 ^ y.toNat) % 2 ^ w) := by
+  simp only [intArith, show ¬ (y < 0 ∨ (w : Int) ≤ y) from by omega, ↓reduceIte]; simp [wrapU]
+
+/-- `<<`, signed, GCC's reading of the reduced product (`intArith`). -/
+@[c_val_low] theorem ia_shl_sw {w : Nat} {x y : Int} (h0 : 0 ≤ y) (h1 : y < w) :
+    intArith .shl true w x y = some (wrapS w (x * 2 ^ y.toNat)) := by
+  simp only [intArith, show ¬ (y < 0 ∨ (w : Int) ≤ y) from by omega, ↓reduceIte]
+
 theorem bv_ofInt_nat {w a : Nat} (ha : a < 2 ^ w) : BitVec.ofInt w (a : Int) = BitVec.ofNat w a := by
   apply BitVec.eq_of_toNat_eq; simp [Nat.mod_eq_of_lt ha]
 
@@ -175,6 +187,10 @@ theorem bv_ofInt_nat {w a : Nat} (ha : a < 2 ^ w) : BitVec.ofInt w (a : Int) = B
 
 @[c_val] theorem iu_neg_s {w : Nat} {x : Int} (h0 : -2 ^ (w - 1) ≤ -x) (h1 : -x < 2 ^ (w - 1)) :
     intUnary .neg true w x = some (-x) := by simp [intUnary, checkS, FitsSigned, h0, h1]
+
+/-- Unary minus, unsigned: reduced modulo `2 ^ w` (C17 6.5.3.3p3, 6.2.5p9). -/
+@[c_val_low] theorem iu_neg_uw {w : Nat} {x : Int} : intUnary .neg false w x = some ((-x) % 2 ^ w) := by
+  simp [intUnary, wrapU]
 
 /-! ### Conversions and stores -/
 
