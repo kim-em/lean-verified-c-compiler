@@ -578,11 +578,14 @@ theorem sty_scalar (τ : Ty) : IsIntSty (sty τ) ∨ sty τ = .ptr := by
 /-- The expression context of the lowering and the typing context
 `Typed.Ctx` describe the same function, of units that agree on the
 lowering's view (`Lower.UnitView`: the typing context's unit's view is
-the lowering's), every variable it types having a slot. -/
+the lowering's), every variable it types having a slot, for the same
+target (the typing's facts of an atomic object's access are at its
+target, `Typed.atomTyOf`). -/
 structure Compat (X : ECtx) (Y : Typed.Ctx) : Prop where
   T : X.T = Target.x86_64_linux
   P : X.P = Y.P.view
   slot : ∀ x, (Y.varTy x).isSome → (X.slotOf x).isSome
+  YT : Y.T = Target.x86_64_linux
 
 theorem succ_styOf' {es : Array EnumInfo} {T : Target} (hT : T = Target.x86_64_linux) {q : QualType} {τ : Ty} {fl : Bool}
     (h : Slice.QualType.slice? es q = some τ) : Succ (styOf es T q fl) (· = sty τ) := by
