@@ -264,7 +264,11 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, Bool.and_eq_true] at hx
   cases hfi : fa.instr FL (Cfg.ordReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
-  | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hv hfi))
+  | none =>
+    have hh : fa.atomHit FL i = false := by
+      have := isAtomic_of_scaleOkB hx.1
+      cases i <;> simp_all [Cfg.FAct.atomHit, IR.Instr.isAtomic]
+    exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hv hh hfi))
   | some r =>
   obtain ⟨temps, m'⟩ := r
   have hS : ∀ p ∈ i.temps, p ∈ funcTemps fa.fn := fun p hp =>
