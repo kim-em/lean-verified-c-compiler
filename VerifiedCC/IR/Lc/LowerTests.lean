@@ -2851,7 +2851,7 @@ message. The list read must be an automatic `va_list` object of the
 function, named directly, that does not escape (`slice.va-arg-list`). -/
 
 open VerifiedCC.Frontend.Slice (vaArgOperandMsg vaArgFloatMsg vaArgPromotedMsg vaArgWideMsg vaArgAggMsg
-  vaArgOtherMsg vaArgCompMsg vaArgListMsg)
+  vaArgOtherMsg vaArgCompMsg vaArgListMsg vaArgEnumPromotedMsg)
 
 def vaArgSrc : String :=
   "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); int x = __builtin_va_arg(ap, int); " ++
@@ -2872,7 +2872,7 @@ def vaArgSrc : String :=
 def vaArgMsgs (src : String) : List String :=
   (rejectionMsgs src).filter fun m =>
     [vaArgOperandMsg, vaArgFloatMsg, vaArgPromotedMsg, vaArgWideMsg, vaArgAggMsg, vaArgOtherMsg, vaArgCompMsg,
-      vaArgListMsg].contains m
+      vaArgListMsg, vaArgEnumPromotedMsg].contains m
 
 def vaArgOf (ty : String) : String :=
   "int f(int n, ...) { __builtin_va_list ap; __builtin_va_start(ap, n); __builtin_va_arg(ap, " ++ ty ++ "); __builtin_va_end(ap); return n; }"
@@ -2887,9 +2887,15 @@ def vaArgOf (ty : String) : String :=
 #guard vaArgMsgs (vaArgOf "float _Complex") = [vaArgWideMsg]
 #guard vaArgMsgs (vaArgOf "double _Complex") = [vaArgWideMsg]
 #guard vaArgMsgs (vaArgOf "struct P { int a; }") = [vaArgAggMsg]
--- An enumerated type is the frontend's `.enum`, not an integer type: the
--- catch-all.
-#guard vaArgMsgs ("enum E { A }; " ++ vaArgOf "enum E") = [vaArgOtherMsg]
+-- An enumerated type is read as its compatible integer type (docs/design/ENUMS.md
+-- E5): `unsigned int` for `E`, `int` for `S`, `unsigned long` for GNU-wide `W`, so
+-- they are in and lower; a GCC `packed` one compatible with `unsigned short`
+-- arrives promoted to `int`.
+#guard vaArgMsgs ("enum E { A }; " ++ vaArgOf "enum E") = []
+#guard vaLowers ("enum E { A }; " ++ vaArgOf "enum E")
+#guard vaLowers ("enum S { SA = -1 }; " ++ vaArgOf "enum S")
+#guard vaLowers ("enum W { WA = 0x100000000 }; " ++ vaArgOf "enum W")
+#guard vaArgMsgs ("enum __attribute__((packed)) P { PA = 300 }; " ++ vaArgOf "enum P") = [vaArgEnumPromotedMsg]
 -- Naming a structure or union, through a pointer, an array's pointer or a
 -- function type (decision 72).
 #guard vaArgMsgs ("struct S { int a; }; " ++ vaArgOf "struct S *") = [vaArgCompMsg]
@@ -3030,14 +3036,14 @@ type's refusals, each under its code; a pointer to the structure that
 is not the decay of an automatic list named directly is refused under
 `slice.va-arg-list`. -/
 theorem va_arg_at :
-    ((vaArgAt vaCs intTy pos0 (.vaArg (apD {}))).rejections.map (·.id)).toList = [] ∧
-    ((vaArgAt vaCs (.mk (.float .float) {} none) pos0 (.vaArg (apD {}))).rejections.map (·.id)).toList = ["slice.expr"] ∧
-    ((vaArgAt vaCs (ptrQ compQ) pos0 (.vaArg (apD {}))).rejections.map (·.id)).toList = ["slice.va-arg-comp"] ∧
-    ((vaArgAt vaCs intTy pos0 (.vaArg (apD { volatile := true }))).rejections.map (·.id)).toList = ["slice.expr"] ∧
-    ((vaArgAt vaCs intTy pos0 (.vaArg (apD { const := true }))).rejections.map (·.id)).toList = ["slice.expr"] ∧
-    ((vaArgAt vaCs intTy pos0 (.vaArg readP)).rejections.map (·.id)).toList = ["slice.expr"] ∧
-    ((vaArgAt vaCs intTy pos0 (.vaArg (apQ {}))).rejections.map (·.id)).toList = ["slice.va-arg-list"] ∧
-    ((checkVaFull vaCs false (.mk (.vaArg (apD {})) (.mk (.float .float) {} none) .rvalue pos0)).rejections.map (·.id)).toList =
+    ((vaArgAt vaCs #[] intTy pos0 (.vaArg (apD {}))).rejections.map (·.id)).toList = [] ∧
+    ((vaArgAt vaCs #[] (.mk (.float .float) {} none) pos0 (.vaArg (apD {}))).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((vaArgAt vaCs #[] (ptrQ compQ) pos0 (.vaArg (apD {}))).rejections.map (·.id)).toList = ["slice.va-arg-comp"] ∧
+    ((vaArgAt vaCs #[] intTy pos0 (.vaArg (apD { volatile := true }))).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((vaArgAt vaCs #[] intTy pos0 (.vaArg (apD { const := true }))).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((vaArgAt vaCs #[] intTy pos0 (.vaArg readP)).rejections.map (·.id)).toList = ["slice.expr"] ∧
+    ((vaArgAt vaCs #[] intTy pos0 (.vaArg (apQ {}))).rejections.map (·.id)).toList = ["slice.va-arg-list"] ∧
+    ((checkVaFull vaCs #[] false (.mk (.vaArg (apD {})) (.mk (.float .float) {} none) .rvalue pos0)).rejections.map (·.id)).toList =
       ["slice.expr"] := by
   decide +kernel
 
