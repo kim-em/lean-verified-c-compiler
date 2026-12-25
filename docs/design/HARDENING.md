@@ -1737,8 +1737,9 @@ sketched:
   what a variable holds at a reachable state, with section 3's
   availability rule (lifetime and a determinate source value). Exact text to the
   coordinator.
-- **D2b1 onwards: variable locations.** *Design pending: fixed in its
-  own design note before its first PR.* Goal: PLAN.md's verified
+- **D2b1 onwards: variable locations.** *Designed in
+  docs/design/DEBUG-LOCATIONS.md, which refines the table below and
+  supersedes it where they differ.* Goal: PLAN.md's verified
   variable locations, in the subset D2a fixes (Q11), emitted in DWARF 5
   (and DWARF 4 under `-gdwarf-4`) and read back. The PRs, as currently
   sketched:
