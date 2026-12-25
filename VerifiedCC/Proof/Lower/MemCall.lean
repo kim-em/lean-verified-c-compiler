@@ -134,4 +134,68 @@ theorem cstep_mem_at {fl vo va mem : Bool} {L : C.Linked} (hU : Progress.UnitsAt
     obtain ⟨⟨rfl, rfl⟩, rfl⟩ := hv'
     exact .inr ⟨_, _, _, _, _, rfl, hn, hb, hk⟩
 
+/-- **A call returned in memory ready to be made**, against `Lc`'s
+`callMem` of `callee` and `vs` (`MemMRAt.op` with no code left before
+the `callMem`): C goes wrong silently, or catches up on the callee and
+the arguments, with no step changing the memory, to a call node whose
+operands are values, the lowered callee's and arguments' values, with no
+conflict. As `CallReadyAt`, at the root of the full expression. -/
+def CallMemReady (ps : List Program) [Profiles ps] (us : List Lc.Unit) (E : C.EnvSpec) (log : List C.Event)
+    (callee : Callee) (vs : List AExpr) (a' : Lc.Act) (fn : Ast.Expr) (cargs : Array Ast.Expr) (fty : FunType) (gen : Bool)
+    (ty : QualType) (kids : List C.RExpr) (c : C.ExprCont) (k : C.Cont) (a : C.Act) (stk : List C.Frame) (m : C.Mem) :
+    Prop :=
+  SilentBad (C.openLTS (srcL ps) E) (.expr (.op (.call fn cargs fty gen) ty kids) c k a stk m, log) ∨
+  ∃ kids' vp ws fps,
+    Star (C.openLTS (srcL ps) E) (.expr (.op (.call fn cargs fty gen) ty kids) c k a stk m, log) []
+      (.expr (.op (.call fn cargs fty gen) ty kids') c k a stk m, log) ∧
+    ¬ C.ExprConflict (.op (.call fn cargs fty gen) ty kids') ∧
+    C.valsOf kids' = some (vp :: ws, fps) ∧ Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some vp ∧
+    Pw (fun (v : AExpr) w => ValR (a'.ctx us) a'.temps w (some v)) vs ws
+
+/-- **C catches up on a call returned in memory** whose callee and
+arguments have no code left (`MCalleeAt.catchUp`, `MArgsAt.catchUp`). -/
+theorem memCallReady_of {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event}
+    {X : ECtx} {Y : Typed.Ctx} {fl vo : Bool} {a' : Lc.Act} {a : C.Act}
+    (hAt : AtomR X (a'.ctx us) (srcL ps) a) (hE : X.P.enums = Y.P.enums)
+    {m₀ : C.Mem} {kf ks n callee n₁ vs n₂ fn cargs fty gen ty c k stk m}
+    (hcal : MCalleeAt X (a'.ctx us) a'.temps m₀ fl kf n [] callee n₁)
+    (hargs : MArgsAt X (a'.ctx us) a'.temps m₀ fl ks n₁ [] vs n₂)
+    (hgr : ∀ x ∈ kf :: ks, GR (srcL ps) a x) (hty : ∀ x ∈ kf :: ks, TRAt Y fl false vo x) :
+    CallMemReady ps us E log callee vs a' fn cargs fty gen ty (kf :: ks) c k a stk m := by
+  have hmid := isCtx_mid (.call fn cargs fty gen) ty [] ks
+  rcases MCalleeAt.catchUp hAt hE hcal (hgr kf (by simp)) (hty kf (by simp)) (m := m) with
+    ⟨vp, fpf, hsf, hvp⟩ | hwf
+  rotate_left
+  · exact .inl (hwf.ctx hmid).bad
+  rcases MArgsAt.catchUp hAt hE hargs rfl (fun x hx => hgr x (by simp [hx])) (fun x hx => hty x (by simp [hx]))
+    (.call fn cargs fty gen) ty [.val vp fpf] (m := m) with hwa | ⟨ks', ws, fps, hsa, hvals, hpw, -⟩
+  · exact .inl (hwa.pre (hsf.ctx hmid)).bad
+  have hs : RStar (srcL ps) a (.op (.call fn cargs fty gen) ty (kf :: ks)) m
+      (.op (.call fn cargs fty gen) ty (.val vp fpf :: ks')) m :=
+    (hsf.ctx hmid).trans (by simpa using hsa)
+  rcases RStar.star (E := E) (c := c) (k := k) (stk := stk) (log := log) hs with hstar | hbad
+  rotate_left
+  · exact .inl hbad
+  by_cases hcf : C.ExprConflict (.op (.call fn cargs fty gen) ty (.val vp fpf :: ks'))
+  · exact .inl (silentBad_of_star hstar (silentBad_of_conflict hcf))
+  exact .inr ⟨_, vp, ws, fpf :: fps, hstar, hcf, by simp [C.valsOf, hvals], hvp, hpw⟩
+
+/-- The operands `valsOf` reads have no read-modify-write open. -/
+theorem rmwOpenList_vals : ∀ {ks : List C.RExpr} {ws fps}, C.valsOf ks = some (ws, fps) → C.rmwOpenList ks = false
+  | [], _, _, _ => rfl
+  | k₀ :: ks, ws, fps, h => by
+    cases k₀ with
+    | val v fp =>
+      simp only [C.valsOf, Option.map_eq_some_iff] at h
+      obtain ⟨⟨ws', fps'⟩, h', -⟩ := h
+      simp [C.rmwOpenList, C.RExpr.rmwOpen, rmwOpenList_vals h']
+    | _ => simp [C.valsOf] at h
+
+/-- A call node whose operands are values has no read-modify-write open. -/
+theorem rmwOpen_callVals {fn cargs fty gen ty kids ws fps} (h : C.valsOf kids = some (ws, fps)) :
+    (C.RExpr.op (.call fn cargs fty gen) ty kids).rmwOpen = false := by
+  simp only [C.RExpr.rmwOpen, rmwOpenList_vals h, Bool.or_false]
+  unfold C.heldRead
+  split <;> first | rfl | simp_all [C.valsOf] | simp [C.compoundLhs]
+
 end VerifiedCC.Proof.Lower
