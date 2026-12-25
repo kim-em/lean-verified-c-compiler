@@ -425,4 +425,5 @@ import TrackerTheorems.VCG.ReachCore
 import TrackerTheorems.VCG.ReachStmt
 import TrackerTheorems.VCG.ReachCond
 import TrackerTheorems.VCG.ReachVCG
+import TrackerTheorems.VCG.ReachAsg
 import TrackerTheorems.VCG
