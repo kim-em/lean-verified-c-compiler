@@ -24,15 +24,21 @@ leave no gap, no allocation can be placed, and the derivation must still
 classify that wait as a wait. So `Wt` carries only the shape of the wait
 (`HeapRow.wt`), and the room is asked only where
 `GBase.exec_of_respond` asks for a response, at a state with `Good` and a
-path property `Z` of the row's choosing (`HeapRow.room`). `Z` holds at
-the state that path starts from (`HeapRow.z₀`: the call in at `main`'s
-grid address on `startMem`), is kept by the steps of the world's
-environment at the grid symbols with the empty image area from program
-states (`HeapRow.z_step`) and by the responses it allows at the
-`putchar`, `getchar` and `free` waits (`HeapRow.z_ret`), and every state
-the room's own response leads to has it (`MallocRoom`). A row takes for
-`Z` the states its path can reach, with the placements it chooses: then
-`Z` excludes the other startups and placements. From these,
+path property `Z` of the row's choosing (`HeapRow.room`: at the waits of
+`F.Wt` at the grid symbols with the empty image area that have `Good`,
+`Z` and `MallocW`). `Z` is a set of states closed under the transitions
+that path may take: it holds at the state the path starts from
+(`HeapRow.z₀`: the call in at `main`'s grid address on `startMem`, which
+fixes the startup), is kept by the steps of the world's environment at
+the grid symbols with the empty image area from program states, whatever
+their call-out witnesses (`HeapRow.z_step`), and by the return steps at
+`putchar`, `getchar` and `free` waits with `Good` and `Z` whose
+destination is no environment breach (`HeapRow.z_ret`: every compliant
+response, `putchar`'s `EOF` included), and at each `malloc` wait it
+covers the row chooses one response, the room's, every non-breaching
+destination of which has `Z` (`MallocRoom`). With `Z` the states so
+reached from `startMem`, under the placements the row chooses, `Z`
+excludes the other startups and placements. From these,
 `GBase.genHeap` gives the row's facts (`GFacts`), and `GBase.c_run_heap`
 its full description.
 
@@ -55,8 +61,8 @@ def HeapLib (W : World) : Prop :=
 
 /-- **The waiting states of a row that calls `putchar`, `getchar`,
 `malloc` and `free`**: a pending call of one of them, at any position its
-return fills, with the ABI arguments and the (non-atomic) result type
-each response needs (`PutWx`, `GetWx`, `MallocW`, `FreeW`; the call step
+return fills, with the ABI arguments and the result type, as
+`rt.ty.nonAtomic`, each response needs (`PutWx`, `GetWx`, `MallocW`, `FreeW`; the call step
 checks the source prototype), and for `free` the argument null or a live
 heap block's address in the waiting memory. -/
 def HeapW (c : State × List Event) : Prop := PutWx c ∨ GetWx c ∨ MallocW c ∨ FreeW c
@@ -75,13 +81,15 @@ variable {units : List Ast.Program} {W : World} {R : Plan W}
 (module documentation), for `Eg` the world's environment at the grid
 symbols with the empty image area and `c₀` the state after the call in
 at `main`'s grid address on `startMem` (`GBase.exec_of_respond`'s path
-start): its waits are `HeapW` (`wt`); a path property `Z` of the row's
-choosing holds at `c₀` (`z₀`), is kept by `Eg`'s steps from its
-program states (`z_step`) and by the responses `Eg` allows at its
-`putchar`, `getchar` and `free` waits (`z_ret`); and at each `malloc`
-wait with `Good` and `Z` there is room, with `Z` after its response
-(`room`). `Z` is the row's record of its path: of where it placed the
-earlier blocks, and that it started at `c₀`. -/
+start): its waits are `HeapW` (`wt`); a set of states `Z` of the row's
+choosing holds at `c₀` (`z₀`), is kept by `Eg`'s steps from its program
+states (`z_step`) and by `Eg`'s return steps at its `putchar`, `getchar`
+and `free` waits with `Good` whose destination is no environment breach
+(`z_ret`); and at each wait of `F.Wt` at the grid symbols with the empty
+image area that has `Good`, `Z` and `MallocW`, there is room, every
+non-breaching destination of whose response has `Z` (`room`). `Z` is
+closed under the transitions the path may take, with one response chosen
+at each `malloc` wait it covers. -/
 structure HeapRow (F : GBase units W R) where
   wt : ∀ os, UnitOpts os units → ∀ syms A c, F.Wt os syms A c → HeapW c
   Z : List Compile.Opts → State × List Event → Prop
@@ -93,7 +101,9 @@ structure HeapRow (F : GBase units W R) where
       Z os c'
   z_ret : ∀ os, UnitOpts os units → ∀ c r ops c', Z os c → Good c → PutWx c ∨ GetWx c ∨ FreeW c →
     (openLTS (linkOf units os) (envOf W (linkOf units os) (gridSyms (linkOf units os)) fun _ => False)).step
-      c (some (.extRet r ops)) c' → Z os c'
+      c (some (.extRet r ops)) c' →
+    ¬ (openLTS (linkOf units os) (envOf W (linkOf units os) (gridSyms (linkOf units os)) fun _ => False)).envBad c' →
+      Z os c'
   room : ∀ os, UnitOpts os units → ∀ c, F.Wt os (gridSyms (linkOf units os)) (fun _ => False) c → Good c →
     Z os c → MallocW c →
       MallocRoom (Z os) (linkOf units os) (envOf W (linkOf units os) (gridSyms (linkOf units os)) fun _ => False) c
@@ -127,7 +137,7 @@ def GBase.genHeap (F : GBase units W R) (hl : HeapLib W) (H : HeapRow F) : GFact
           · exact putWx_good (envOf_putchar hl.1) hsz h hg
           · exact getWx_good (envOf_getchar hl.2.1) hsz h hg
           · exact freeWx_good (envOf_free hl.2.2.2) h hg
-        exact ⟨_, c', hs, by simp, he, hg', H.z_ret os ho c r ops c' hz hg ho' hs⟩
+        exact ⟨_, c', hs, by simp, he, hg', H.z_ret os ho c r ops c' hz hg ho' hs he⟩
       rcases hh with h | h | h | h
       · exact hother (.inl h)
       · exact hother (.inr (.inl h))
@@ -164,17 +174,19 @@ theorem outOf_bytes {n : Nat} (σ : Perm n) (C : Graph n) : ∃ T, (· = outOf �
   ⟨_, rfl, bytes_map_ofNat _⟩
 
 /-- **The C theorem of the `canonio` row on `G`** with the fact
-`Says (worldOf G) (· = out)` (`Common.Says`: a terminating trace with no
-failed output call writes `out`; otherwise the text written, before the
-breaking event for an environment breach, is a prefix of `out`), from its
-derivations' facts in the world `worldOf G` with the plan `Plan.says`,
-and a `HeapRow` for them. -/
+`Says (worldOf G) (· = out)` (`Common.Says`: the empty termination; a
+nonempty terminating trace that writes `out` with no failed output call,
+or a prefix of `out` after a failed one; a divergence pending in a call of
+the world's library with a prefix of `out` written; an environment
+breach with a prefix of `out` written before the breaking event), from
+its derivations' facts in the world `worldOf G` with the plan
+`Plan.says`, and a `HeapRow` for them. -/
 theorem canon_c_run {n : Nat} {G : Graph n} {out : List Char} (hb : ∃ T, (· = out) T ∧ Bytes T)
     (F : GBase General.units (worldOf G) (Plan.says (worldOf G) (· = out) hb)) (H : HeapRow F) :
     CSpecOf General.units (worldOf G) (Says (worldOf G) (· = out)) :=
   F.c_run_heap (heapLib_worldOf G) H
 
-/-- **The C conjunct of `CanonStatement`** (`LvccNautyProofs.IOConjunct`),
+/-- **The C conjunct of `CanonStatement`** (its third conjunct),
 for `canon` and `labOf`: for every graph of 1 to `nMax` vertices, from
 the `canonio` row's derivations' facts on it, in the world `worldOf G`
 with the plan `Plan.says (worldOf G) (· = outOf (labOf n G) (canon n G))`,

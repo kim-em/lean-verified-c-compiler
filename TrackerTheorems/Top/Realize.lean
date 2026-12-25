@@ -226,10 +226,10 @@ theorem putW_good {L : Linked} {E : EnvSpec} {c : State × List Event}
       (fun _ _ _ he => by cases he), trivial⟩
 
 /-- **A state waiting in a call of `getchar`**, the call the last event
-of the trace, its result an `int` and the call the whole of its operand
-(the hole). Whole-expression calls only (the call's hole is the
-expression); see `LibWait` (`TrackerTheorems/Top/Heap.lean`) for calls at
-any return position. -/
+of the trace and its result type `int` as `rt.ty.nonAtomic`.
+Whole-expression calls only: the suspended expression is exactly the
+call's hole `.hole fp`; see `LibWait` (`TrackerTheorems/Top/Heap.lean`)
+for calls at any return position. -/
 def GetW (c : State × List Event) : Prop :=
   (∃ hist rt fp c' k a stk m, c.1 = .wait (.pending "getchar" [] hist rt (.hole fp) c' k a :: stk) m ∧
     rt.ty.nonAtomic = .int .int) ∧ ∃ p sp, c.2 = p ++ [.extCall "getchar" [] sp]
