@@ -290,14 +290,12 @@ end
 section
 variable {L : Linked} {E' : EnvSpec} {I W Q : State × List Event → Prop} {K : BlockId → Prop} {log : List Event}
 
-/-- **An expression of the fragment through heap pointers**: it runs to
-the value the pure layer gives it in the view (`hview M E`), silently,
-in a memory that has only committed the cells' classes. -/
-theorem reach_heap_pure (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
+/-- **An expression of the fragment through heap pointers**, with the
+real memory it ends in: a real memory of the run (`HInv`). -/
+theorem reach_heap_pureI (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
     {M : Mem} (hc : NotAsm c) {E : List HCell} (hE : HCells M E) (hf : HFrag e) {x : Int}
     (hv : pureVal ⟨L, a⟩ (hview M E) e = some x) (hI : I (.expr (.src e) c k a stk M, log))
-    (hk : ∀ M' fp, HeapFrame M M' [] → M'.blocks = M.blocks → ChoicesFromL M M' E → HCells M' E → Reads fp →
-      I (.expr (.val (.int x) fp) c k a stk M', log) →
+    (hk : ∀ M' fp, HInv M E M' → Reads fp → I (.expr (.val (.int x) fp) c k a stk M', log) →
       Reach (openLTS L E') I W Q (.expr (.val (.int x) fp) c k a stk M', log)) :
     Reach (openLTS L E') I W Q (.expr (.src e) c k a stk M, log) := by
   refine reach_exprInv hIK (s₀ := .expr (.src e) c k a stk M) rfl
@@ -312,7 +310,22 @@ theorem reach_heap_pure (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Con
     obtain ⟨v, fp, hv', hfp, rfl⟩ := hpe.done_val (hrel.done_of hd) (by simp [hv])
     rw [hv] at hv'; cases hv'
     cases hrel with
-    | val _ => exact hk m' fp hI'.frame hI'.blocks hI'.choices (hI'.cells hE) hfp hI''
+    | val _ => exact hk m' fp hI' hfp hI''
+
+/-- **An expression of the fragment through heap pointers**: it runs to
+the value the pure layer gives it in the view (`hview M E`), silently,
+in a memory that is `M` with other choices, made only in the cells'
+classes. -/
+theorem reach_heap_pure (hIK : IKeep I K) {e : Ast.Expr} {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame}
+    {M : Mem} (hc : NotAsm c) {E : List HCell} (hE : HCells M E) (hf : HFrag e) {x : Int}
+    (hv : pureVal ⟨L, a⟩ (hview M E) e = some x) (hI : I (.expr (.src e) c k a stk M, log))
+    (hk : ∀ M' fp, HeapFrame M M' [] → M'.blocks = M.blocks → (∃ f, M' = { M with ambChoice := f }) →
+      ChoicesFromL M M' E → HCells M' E → Reads fp →
+      I (.expr (.val (.int x) fp) c k a stk M', log) →
+      Reach (openLTS L E') I W Q (.expr (.val (.int x) fp) c k a stk M', log)) :
+    Reach (openLTS L E') I W Q (.expr (.src e) c k a stk M, log) :=
+  reach_heap_pureI hIK hc hE hf hv hI fun M' fp hI' hfp hI'' =>
+    hk M' fp hI'.frame hI'.blocks hI'.eq hI'.choices (hI'.cells hE) hfp hI''
 
 end
 
