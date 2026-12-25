@@ -300,7 +300,7 @@ theorem copy_aggSteps (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e
     {ty : QualType} {kl ke : C.RExpr} {n n₁ n₂ k sz : Nat} {pa pb : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m)
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
-    (ht : TRAt Y fl vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
+    (ht : TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : MLAt X G ρ m fl ke n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     (∀ ρ' m', InstrStep G ρ (.copy pa pb sz (Compile.aggPad X.T X.P.composites X.P.enums k sz)) m ρ' m' →
@@ -311,7 +311,7 @@ theorem copy_aggSteps (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e
           [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m) := by
   have hA := henv.atom
   have hgc : GR L a (.op (.conv .lvalue e cf fe rp) rty [ke]) := gr_kid hg (by simp)
-  have htc : TRAt Y fl vo (.op (.conv .lvalue e cf fe rp) rty [ke]) := tr_kid ht (by simp)
+  have htc : TRAt Y fl false vo (.op (.conv .lvalue e cf fe rp) rty [ke]) := tr_kid ht (by simp)
   -- The structure: of the left operand's type, one the slice assigns.
   have hek : e.ty.ty = .composite k := by
     rcases tr_nodeFl ht (fun _ _ => rfl) (fun _ _ => rfl) with ⟨-, hf, -⟩ | h
@@ -359,7 +359,7 @@ theorem copy_aggHeadOp (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv 
     {ty : QualType} {kl ke : C.RExpr} {n n₁ n₂ k sz : Nat} {pa pb : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]) m)
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
-    (ht : TRAt Y fl vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
+    (ht : TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .op (.conv .lvalue e cf fe rp) rty [ke]]))
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : MLAt X G ρ m fl ke n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
@@ -372,7 +372,7 @@ theorem copy_aggHead (hE : X.P.enums = Y.P.enums) {fl : Bool} {vo : Bool} {lv e 
     (henv : NodeEnv X G L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
       [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]) m)
     (hg : GR L a (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
-    (ht : TRAt Y fl vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
+    (ht : TRAt Y fl false vo (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty [kl, .src (.mk (.conv .lvalue e cf fe rp) rty c' l')]))
     (hk : lv.ty.ty = .composite k) (hl : MLAt X G ρ m fl kl n [] pa n₁) (he : LowLAt X fl e n₁ [] pb n₂)
     (hz : AggCopy X k sz) :
     HeadOKAt L a X G ρ m fl (.op (.assign lv (.mk (.conv .lvalue e cf fe rp) rty c' l')) ty
