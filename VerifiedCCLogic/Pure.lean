@@ -35,9 +35,9 @@ by.
   6.2.6.1p4-5). (Sketch; the definition is normative.)
 * `ptrVal X m e`: the pointer a pure pointer expression `e` evaluates
   to: the read of a pointer variable (a whole pointer's bytes,
-  `ptrCellAt`, `readPtr`) or of an object or `void` pointer member
-  (`ptrCellAt` at the member's location; there is no pointer-valued read
-  of `*p` or of a function pointer member), the
+  `ptrCellAt`, `readPtr`) or of a pointer member, an object, `void` or
+  function pointer (`ptrCellAt` at the member's location, at the access
+  chunk `.ptr` or `.fnPtr`; there is no pointer-valued read of `*p`), the
   decay of a named array, a member array at offset 0 of a named
   variable, or a string literal, of a type with no run-time bound
   (`decayPtr`), pointer
