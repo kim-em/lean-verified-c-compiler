@@ -181,6 +181,7 @@ import VerifiedCC.Proof.Opt.PromoteInvStep
 import VerifiedCC.Proof.Opt.PromoteOwned
 import VerifiedCC.Proof.Opt.PromoteKeep
 import VerifiedCC.Proof.Opt.PromoteFlow
+import VerifiedCC.Proof.Opt.PromoteEntry
 import VerifiedCC.Proof.Opt.PromoteClaims
 import VerifiedCC.Proof.Opt.PromoteFlowStep
 import VerifiedCC.Proof.Opt.PromoteMatch
