@@ -1943,8 +1943,10 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   obligation: the raw rewrite adds only `set`s, which the back end's
   instruction checks accept, keeps the block parameters, terminators and
   header, and names only slots the input's blocks name; SSA construction
-  of one function keeps the same facts (`Ssa.ssa_shapeExtra` and
-  `ssa_progExtra` on a unit of that function alone). M3-c-3b registers
+  of one function keeps the per-function facts of `ShapeExtra` and
+  `progExtra` (`Ssa.ssa_shapeExtra` and `ssa_progExtra` on a unit of
+  that function alone), though it may add block parameters and an entry
+  block. M3-c-3b registers
   `promote` in the schedule, with its measurement. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).

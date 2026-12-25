@@ -18,9 +18,11 @@ schedule meets besides `Pass.Correct` (`Opt.schedule_x64Keeps`).
   slots its blocks name are among the input's (`bodySlots_rwBodyP`: a
   replaced load's `set` names none, a write's added `set` its value's
   slots, which the write names).
-* SSA construction of one function keeps them (`func_x64`,
-  `func_progExtra`, from `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra`
-  on a unit of that function alone).
+* SSA construction of one function keeps the per-function facts of
+  `ShapeExtra` and `progExtra` (`func_x64`, `func_progExtra`, from
+  `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra` on a unit of that
+  function alone); it may add block parameters and an entry block, so it
+  keeps those facts, not the blocks themselves.
 -/
 
 namespace VerifiedCC.Proof.Opt
@@ -62,7 +64,7 @@ theorem exprSlots_roundExpr : ∀ (t : Sty) (e : Expr t), exprSlots (roundExpr t
 
 /-- The slots of what the raw rewrite makes of an instruction are among
 the instruction's. -/
-theorem Backend.X64.Select.instSlots_rwInstP {C : Std.HashMap SlotId Cand} {D : Claims} {N : Nat} {st : St} {i : Inst} {s : SlotId}
+theorem instSlots_rwInstP {C : Std.HashMap SlotId Cand} {D : Claims} {N : Nat} {st : St} {i : Inst} {s : SlotId}
     (h : s ∈ (rwInstP C D N st i).flatMap Backend.X64.Select.instSlots) : s ∈ Backend.X64.Select.instSlots i := by
   rcases Promote.rwInstP_cases C D N st i with e | ⟨ty, x, p, al, k, c, rfl, e⟩ |
       ⟨ty, sl, ex, al, c, hw, -, -, -, e⟩
@@ -81,7 +83,7 @@ theorem bodySlots_rwBodyP {C : Std.HashMap SlotId Cand} {D : Claims} {N : Nat} {
   | st, i :: is, h => by
     simp only [rwBodyP, List.flatMap_append, List.mem_append, List.flatMap_cons] at h ⊢
     rcases h with h | h
-    · exact .inl (Backend.X64.Select.instSlots_rwInstP h)
+    · exact .inl (instSlots_rwInstP h)
     · exact .inr (bodySlots_rwBodyP h)
 
 theorem instExtra_set {t : Sty} (x : Temp t) (e : Expr t) : instExtra (.op (.set x e)) = true := rfl
