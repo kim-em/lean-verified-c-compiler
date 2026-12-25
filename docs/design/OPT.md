@@ -22,8 +22,8 @@ along every valid tracking of the execution from a state meeting its
 premises, and every such execution tracked), and M3-c-2b-ii-1 (the
 raw rewrite's actual records move as a tracking at each matched,
 flow-sound step), and M3-c-2b-ii-2 (the raw program refines the input
-with no escape; its composition with SSA construction and the pass's
-contract are M3-c-2b-ii-3); the rest
+with no escape), and M3-c-2b-ii-3 (`promote` meets the pass contract,
+`Pass.Correct`, still unscheduled); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -1914,8 +1914,30 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   source step from an `R0` pair has a raw step (`sim_fwd`), for
   progress. `Promote.refines` gives `Opt.Refines MO`
   for every marking from every start, under `SymBelow` of the start
-  memory's next block and `hEn`. Its composition with `ssaSel`'s and
-  `Pass.Correct` for `promote` (M3-c-2b-ii-3) follow. The rewrite keeps the position
+  memory's next block and `hEn`. M3-c-2b-ii-3 (`Proof/Opt/PromotePass.lean`)
+  proves `promote_correct : promote.Correct`. A function the pass
+  changes (`promEn`: the raw rewrite's and its SSA construction's load
+  counts each strictly below the input's) is SSA construction of its
+  raw rewrite (`promote_func`), so a link of the pass is two links: the
+  raw program, which differs from the input only in the chosen
+  functions (`RawRel`, from `Pass.Some`'s selected units, which are in
+  SSA form of their non-floating temporaries, giving `hEn`), refines the
+  input for the input's marking (`Promote.refines`, which consumes
+  `Start` itself and `SymBelow`, derived from `Start.sym`); the output,
+  SSA construction of the raw program's chosen functions (`Ssa.Mix`,
+  each raw function constructed when the first function of its name
+  that `funcIn` finds in the same unit of the input was chosen), refines
+  the raw program for every marking (`Ssa.correct_mixOpt`, at
+  `fun _ => True`); `Opt.Refines.trans_mo` composes this output-to-raw
+  link, which takes no escape through undefined behaviour, with the
+  raw-to-input one. The raw rewrite keeps `Cfg.FuncOk`, the block parameters, the
+  slot discipline (it adds only `set`s), call and return typing, and the
+  references but a replaced load's slot reference (SSA construction
+  keeps all of them, `funcRefs_func`), so `Pre` is kept, the output's
+  references are among the input's (the pass adds none; a slot whose
+  only reference was a replaced load may lose it), and the foreign
+  references are kept; SSA construction gives `SsaInt` of a changed
+  function. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or
