@@ -47,7 +47,9 @@ instruction, `callUB` included, which the calls' proof covers):
   event (`Lc.Step.vol`), and C makes the same access with the same event
   (`C.Step.vol`), or is undefined (`C.Step.volUB`), or goes wrong on the
   way; where the target's access has no step (`Lc.Step.volUB`), neither
-  has C's, from the same memory. Every other head has `HeadOKAt`
+  has C's, from the same memory. At an atomic operation (`AtomHead`)
+  the target's step is matched by C's atomic transition
+  (`exprCode_atomStep`). Every other head has `HeadOKAt`
   (`own_headOK`): the target's step, in the lowered memory, is one in
   C's (`codeStep_memEq`), so C goes wrong, or reaches an expression that
   matches the code after the step, which the decomposition's context

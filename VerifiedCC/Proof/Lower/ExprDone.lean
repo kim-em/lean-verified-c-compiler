@@ -57,7 +57,7 @@ theorem InvAt.cu {am : Bool} {fl : Bool} {vo : Bool} {ps : List Program} [Profil
 
 /-- A full expression in mid-evaluation whose matched lowered code starts
 with a call is neither in the prelude (`not_MR_sePre`) nor in the
-postlude (whose code is at most the setting of its value) of a
+postlude (whose code cannot start with a call) of a
 statement expression at statement position: it has the invariants of
 an ordinary full expression. -/
 theorem InvAt.gr_exprT {am : Bool} {vo : Bool} {fl : Bool} {ps : List Program} [Profiles ps] {e c k a stk m}

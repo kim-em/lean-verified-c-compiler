@@ -28,7 +28,10 @@ matched by `OwnAt` (a member designator's address is `OwnLAt`'s,
 `ownL_step`) other than a combined redex (`CombinedHead`, whose load enters the mid-stage,
 `MidHAt`) and `__builtin_trap()` (whose `trap` statement
 `exprCode_step` takes apart, `RStar.trap`) and a volatile access (`hvl`, whose
-`vload`/`vstore` takes a labelled step, `Lc.Step.vol`, or fails, `Lc.Step.volUB`) has `HeadOKAt`; the floating
+`vload`/`vstore` takes a labelled step, `Lc.Step.vol`, or fails, `Lc.Step.volUB`) and an atomic
+operation (`AtomHead`, whose step is `exprCode_atomStep`'s) has `HeadOKAt`,
+the `set`s after an operate-then-fetch read-modify-write's `armw`
+(`MRAt.valSets`) included; the floating
 heads are `ExprFlt.lean`'s.
 
 Owner: lane A (`Lower.correct`).
@@ -436,7 +439,7 @@ theorem OwnAt.toMR {fl : Bool} {k n c r n'} (h : OwnAt X G ρ m fl k n c r n') :
     exact .armwNewArm hA hop hct hb hwc hk hp hrp hn h₂ hev hre har
   | valSets hs hty hw hx hn => exact .valSets hs hty hw hx hn
 
-/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()` and a volatile access -/
+/-! ### Every `OwnAt` head but a combined redex, `__builtin_trap()`, a volatile access and an atomic operation -/
 
 /-- The combined redexes (`compoundAssign`, `incDec` and their pointer
 forms, floating ones included): their load enters the mid-stage
