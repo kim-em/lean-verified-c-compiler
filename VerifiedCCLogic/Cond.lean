@@ -318,7 +318,9 @@ null**: `b₁` alive and not at address 0 at its one-past-end offset, `b₂`
 alive and not at address 0 at its start. `Red.ptrEq` compares `m.norm` of
 the pointer (Mem.lean, `norm`), which is the ambiguous pointer itself,
 `.blk b₁ (blockSize b₁)` or `.blk b₂ 0`, by the recorded choice and the
-blocks' liveness; under this test each of them is unequal to null, so the
+blocks' liveness (the ambiguous pointer itself when no choice is recorded
+and both blocks are alive); under this test each of them is unequal to
+null, so the
 outcome does not depend on the choice. An ambiguous pointer with `b₁`
 dead (freed after the conversion that made it) has none: its outcome
 depends on the choice (a stated limit; `IntToPtr.two` makes one only of
