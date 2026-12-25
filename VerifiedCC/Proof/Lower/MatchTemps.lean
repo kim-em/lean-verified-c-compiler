@@ -29,7 +29,7 @@ def Instr.dst : Instr → Option Nat
   | .ptrTruth x _ | .farith x .. | .fconv x _ | .vload x .. | .ptrAddDyn x .. | .ptrDiffDyn x .. => some x.idx
   | .aload x .. | .armw _ x .. | .vaArg x .. | .bfload x .. => some x.idx
   | .bfstore .. => none
-  | .store .. | .init .. | .copy .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
+  | .store .. | .init .. | .copy .. | .vstore .. | .astore .. | .afence _ | .asfence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
   | .call d .. => d.map (·.2.idx)
 
 /-- The temporaries a statement sets. -/
@@ -327,7 +327,7 @@ theorem lowR_temps {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hc
     rcases hc with rfl | rfl | rfl | rfl | rfl <;> simp [stWrites, Instr.dst] at hi <;> omega
   | .afence => ⟨Nat.le_refl _, .instr (by simp [Instr.dst]), .none⟩
-  | .asfence => ⟨Nat.le_refl _, .nil, .none⟩
+  | .asfence => ⟨Nat.le_refl _, .instr (by simp [Instr.dst]), .none⟩
   | .bfload h _ => by
     obtain ⟨h₁, h₂, h₃⟩ := lowL_temps h
     exact ⟨by omega, (h₂.mono (by omega) (by omega)).append (.instr (by simp [Instr.dst]; omega)), .some (.temp (by omega))⟩

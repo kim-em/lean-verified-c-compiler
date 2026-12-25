@@ -1660,8 +1660,10 @@ theorem inv_afence {o ty c l} : RInvAt X fl (.mk (.atomicFence o) ty c l) := by
 theorem inv_asfence {o ty c l} : RInvAt X fl (.mk (.atomicSignalFence o) ty c l) := by
   intro s r s' h
   rw [rvalue, rvalueNode] at h
-  obtain ⟨rfl, rfl⟩ := run_pure h
-  exact ⟨[], Em.refl rfl, .asfence⟩
+  obtain ⟨u, s₁, h₁, k₁⟩ := run_bind h
+  obtain ⟨hn₁, ho₁⟩ := run_emitI h₁
+  obtain ⟨rfl, rfl⟩ := run_pure k₁
+  exact ⟨_, Em.push ho₁, hn₁ ▸ .asfence⟩
 
 /-! ### The induction over expressions -/
 

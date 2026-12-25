@@ -268,6 +268,7 @@ def selInstr (opt : List Rule) (va : VaOffs) : IR.Instr → Nat → List Mx.Inst
   | .astore (t := t) p v _ o, k => (fixedFor (.astore t)).lower (ET opt) (p, v, o) k
   | .armw (t := t) op x p v _ _ _, k => (fixedFor (.armw t)).lower (ET opt) (op, x, p, v) k
   | .afence o, k => (fixedFor .afence).lower (ET opt) o k
+  | .asfence _, k => ([], k)
   | .ptrAddDyn .., k | .ptrDiffDyn .., k => (fixedFor .dyn).lower (ET opt) () k
   | i, k => tileInstr opt i k
 
@@ -488,6 +489,10 @@ theorem selInstr_armw (opt : List Rule) (va : VaOffs) {t : Sty} (op : ARmwOp) (x
 
 theorem selInstr_afence (opt : List Rule) (va : VaOffs) (o : LeanCFrontend.Ast.MemOrder) (k : Nat) :
     selInstr opt va (.afence o) k = (fenceCode o, k) := rfl
+
+/-- A signal fence has no code (docs/design/ATOMICS.md, section 2). -/
+theorem selInstr_asfence (opt : List Rule) (va : VaOffs) (o : LeanCFrontend.Ast.MemOrder) (k : Nat) :
+    selInstr opt va (.asfence o) k = ([], k) := rfl
 
 /-- Any instruction other than a call, a volatile access, a varargs
 builtin, an atomic operation or a bit-field access is tiled by its rule. -/

@@ -10,6 +10,7 @@ import VerifiedCC.Proof.Lower.VolTyped
 import VerifiedCC.Proof.Lower.VlaTyped
 import VerifiedCC.Proof.Lower.SliceV
 import VerifiedCC.Proof.Lower.AtomPins
+import VerifiedCC.Proof.Lower.AtomTyped
 import VerifiedCC.Proof.Lower.VlaViews
 
 /-!
@@ -102,21 +103,32 @@ theorem flt?_comp {q : QualType} {k : Nat} (h : q.ty = .composite k) : Slice.Qua
 /-- **The result type of a lowered expression** of `Typed` at the flag
 `vol` is the lowered type of its slice type at the flag (`ValOkAt`); a
 volatile access's (`vload`, `vassign`, ...) as its ordinary twin's. -/
-theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {va vo : Bool} :
-    ∀ (e : Ast.Expr) {n code r n'}, LowR X e n code r n' → Typed.expr Y e false va vo = true → ValOkAt Y.P.enums vo e.ty r
+theorem lowR_valOkAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {va vo am : Bool} :
+    ∀ (e : Ast.Expr) {n code r n'}, LowR X e n code r n' → Typed.expr Y e false va vo am = true → ValOkAt Y.P.enums vo e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
     have ht0 := ht
     simp only [Typed.expr] at ht
     change ValOkAt Y.P.enums vo ty r
     cases h with
-    -- atom: generalised by A5-4
-    | aload => atom_untyped ht
-    | astore => atom_untyped ht
-    | axchg => atom_untyped ht
-    | armwOld => atom_untyped ht
-    | armwNew => atom_untyped ht
-    | afence => atom_untyped ht
-    | asfence => atom_untyped ht
+    -- The atomic nodes (A5-4): the object's slice type (`valOkAt_atom`).
+    | aload _ hA _ | axchg _ hA _ | armwOld hA _ _ _ _ _ _ _ | armwNew hA _ _ _ _ _ _ _ _ =>
+      cases am
+      · atom_untyped ht
+      · simp only [Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+        exact valOkAt_atom (hE ▸ hT ▸ hA) ht.2 _
+    | astore _ hA _ _ =>
+      cases am
+      · atom_untyped ht
+      · simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at ht
+        unfold storeRes; split
+        · rename_i hv; exact valOkAt_none (sliceAt_voidTy hv)
+        · rcases ht.2 with hv | hv
+          · exact valOkAt_none' (sliceAt_void hv)
+          · exact valOkAt_atom (hE ▸ hT ▸ hA) hv _
+    | afence | asfence =>
+      cases am
+      · atom_untyped ht
+      · simp only [Typed.node'] at ht; exact valOkAt_none (sliceAt_void ht)
     -- bf: generalised by BF-4b
     | bfload => bf_untyped ht
     | bfassign => bf_untyped ht
@@ -597,22 +609,42 @@ theorem fltOk_isFlt {es : Array EnumInfo} {e : Ast.Expr} {t : Sty} {x : Expr t} 
 typing facts of `Typed` with the flag, the result has the lowered type
 of the expression's slice type (`ValOk`) or of its floating type
 (`FltOk`). -/
-theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {va vo : Bool} :
-    ∀ (e : Ast.Expr) {n code r n'}, LowRAt X true e n code r n' → Typed.expr Y e true va vo = true →
+theorem lowR_valOkTAt {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums) {va vo am : Bool} :
+    ∀ (e : Ast.Expr) {n code r n'}, LowRAt X true e n code r n' → Typed.expr Y e true va vo am = true →
       ValOkAt Y.P.enums vo e.ty r ∧ FltOk Y.P.enums e.ty r
   | .mk node ty c l, n, code, r, n', h, ht => by
     have ht0 := ht
     simp only [Typed.expr] at ht
     change ValOkAt Y.P.enums vo ty r ∧ FltOk Y.P.enums ty r
     cases h with
-    -- atom: generalised by A5-4
-    | aload => atom_untyped ht
-    | astore => atom_untyped ht
-    | axchg => atom_untyped ht
-    | armwOld => atom_untyped ht
-    | armwNew => atom_untyped ht
-    | afence => atom_untyped ht
-    | asfence => atom_untyped ht
+    -- The atomic nodes (A5-4): the object's slice type (`valOkAt_atom`),
+    -- an integer or pointer type.
+    | aload _ hA _ | axchg _ hA _ | armwOld hA _ _ _ _ _ _ _ | armwNew hA _ _ _ _ _ _ _ _ =>
+      cases am
+      · atom_untyped ht
+      · simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, beq_iff_eq] at ht
+        have hs : Slice.QualType.sliceAt? Y.P.enums vo ty = _ := ht.2
+        obtain ⟨τ, hτ⟩ : ∃ τ, Slice.QualType.sliceAt? Y.P.enums vo ty = some τ := by
+          rw [hs]; exact Option.isSome_iff_exists.mp (by clear hs; revert ht; simp only [and_imp]; intros; assumption)
+        exact ⟨valOkAt_atom (hE ▸ hT ▸ hA) hs _, fltOk_none (sliceAt_flt? hτ)⟩
+    | astore _ hA _ _ =>
+      cases am
+      · atom_untyped ht
+      · simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node', Bool.and_eq_true, Bool.or_eq_true,
+          beq_iff_eq] at ht
+        unfold storeRes; split
+        · rename_i hv; exact ⟨valOkAt_none (sliceAt_voidTy hv), fltOk_none (void_flt? hv)⟩
+        · rcases ht.2 with hv | hv
+          · exact ⟨valOkAt_none' (sliceAt_void hv), fltOk_none (isVoidTy_flt? hv)⟩
+          · replace hv : Slice.QualType.sliceAt? Y.P.enums vo ty = _ := hv
+            obtain ⟨τ, hτ⟩ : ∃ τ, Slice.QualType.sliceAt? Y.P.enums vo ty = some τ := by
+              rw [hv]; exact Option.isSome_iff_exists.mp (by clear hv; revert ht; simp only [and_imp]; intros; assumption)
+            exact ⟨valOkAt_atom (hE ▸ hT ▸ hA) hv _, fltOk_none (sliceAt_flt? hτ)⟩
+    | afence | asfence =>
+      cases am
+      · atom_untyped ht
+      · simp only [Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node'] at ht
+        exact ⟨valOkAt_none (sliceAt_void ht), fltOk_none (isVoidTy_flt? ht)⟩
     -- bf: generalised by BF-4b
     | bfload => bf_untyped ht
     | bfassign => bf_untyped ht

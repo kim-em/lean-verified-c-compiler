@@ -379,7 +379,7 @@ theorem lowR_atoms {fl : Bool} {X : ECtx} {e n code r n'} : LowRAt X fl e n code
   | .astore hl _ _ hr | .axchg hl _ hr => ((lowL_atoms hl).append (lowR_atoms hr)).append (.instr _)
   | .armwOld _ _ _ _ _ _ hl hr | .armwNew _ _ _ _ _ _ hl hr _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (by rfl)
   | .afence => .instr _
-  | .asfence => .nil
+  | .asfence => .instr _
   | .bfload h _ => (lowL_atoms h).append (.instr _)
   | .bfassign hl _ hr => ((lowL_atoms hl).append (lowR_atoms hr)).append (by rfl)
   | .bfcompound hl _ hr _ _ _ => ((lowL_atoms hl).append (lowR_atoms hr)).append (by rfl)

@@ -105,7 +105,7 @@ def ISyms (G : SymRef → Prop) : IR.Instr → Prop
   | .ptrDiffDyn _ p q st => ESyms G p ∧ ESyms G q ∧ ESyms G st
   | .aload _ p _ _ _ => ESyms G p
   | .astore p v _ _ | .armw _ _ p v _ _ _ => ESyms G p ∧ ESyms G v
-  | .afence _ => True
+  | .afence _ | .asfence _ => True
   | .vaStart p | .vaEnd p => ESyms G p
   | .vaArg _ p _ => ESyms G p
   | .ptrToInt _ p => ESyms G p
@@ -207,11 +207,11 @@ end
 
 /-! ### Typing facts -/
 
-theorem argList_expr {Y : Typed.Ctx} {fl vo : Bool} : ∀ {es : List Ast.Expr} {qs : List QualType},
-    Typed.argList Y es qs fl false vo = true → ∀ e ∈ es, Typed.expr Y e fl false vo = true
+theorem argList_expr {Y : Typed.Ctx} {fl vo am : Bool} : ∀ {es : List Ast.Expr} {qs : List QualType},
+    Typed.argList Y es qs fl false vo am = true → ∀ e ∈ es, Typed.expr Y e fl false vo am = true
   | [], [], _ => fun _ h => nomatch h
   | e :: es, q :: qs, h => by
-    have h' : Typed.expr Y e fl false vo = true ∧ Typed.argList Y es qs fl false vo = true := by
+    have h' : Typed.expr Y e fl false vo am = true ∧ Typed.argList Y es qs fl false vo am = true := by
       cases fl <;> cases vo <;> simp only [Typed.argList, Bool.and_eq_true] at h <;> exact ⟨h.1.1.1, h.2⟩
     intro e' he'
     rcases List.mem_cons.1 he' with rfl | he'
@@ -385,29 +385,29 @@ variable {X : ECtx} {Y : Typed.Ctx} {S : List String} {vo : Bool}
 
 /-- **The lowered code of a `Typed` expression** names only good symbols
 and makes only good calls, at either flag `fl`. -/
-theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : Bool} {e n code r n'}
+theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl am : Bool} {e n code r n'}
     (h : LowRAt X fl e n code r n') :
-    Typed.expr Y e fl false vo = true → (∀ s ∈ C.exprRefs e, s ∈ S) → CodeGood Y.P S code vo ∧ RGood Y.P S r := by
+    Typed.expr Y e fl false vo am = true → (∀ s ∈ C.exprRefs e, s ∈ S) → CodeGood Y.P S code vo ∧ RGood Y.P S r := by
   have hYl : ∀ s, X.P.linkage s = C.declLinkage Y.P s := fun s => by rw [← hY]; rfl
   have hYs : X.P.strings = Y.P.strings := by rw [← hY]; rfl
   have hYe : X.P.enums = Y.P.enums := by rw [← hY]; rfl
   apply LowRAt.rec
-    (motive_1 := fun fl e _ code r _ _ => Typed.expr Y e fl false vo = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
+    (motive_1 := fun fl e _ code r _ _ => Typed.expr Y e fl false vo am = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
       CodeGood Y.P S code vo ∧ RGood Y.P S r)
-    (motive_2 := fun fl fn _ code c _ _ => (Typed.callee Y fn || Typed.expr Y fn fl false vo && Typed.isFnPtrE Y.P.enums fn vo) = true →
+    (motive_2 := fun fl fn _ code c _ _ => (Typed.callee Y fn || Typed.expr Y fn fl false vo am && Typed.isFnPtrE Y.P.enums fn vo) = true →
       (∀ s ∈ C.exprRefs fn, s ∈ S) → CodeGood Y.P S code vo ∧ match c with
         | .direct g => ∃ s ln, g = refOf s ln ∧ directOf fn = some s ∧ X.P.linkage s = some ln ∧ s ∈ S
         | .indirect p => ESyms (SymGood Y.P S) p ∧ directOf fn = none)
-    (motive_3 := fun fl e _ code a _ _ => Typed.lvalue Y e fl false vo = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
+    (motive_3 := fun fl e _ code a _ _ => Typed.lvalue Y e fl false vo am = true → (∀ s ∈ C.exprRefs e, s ∈ S) →
       CodeGood Y.P S code vo ∧ ESyms (SymGood Y.P S) a)
-    (motive_4 := fun fl es _ code vs _ _ => (∀ e ∈ es, Typed.expr Y e fl false vo = true) →
+    (motive_4 := fun fl es _ code vs _ _ => (∀ e ∈ es, Typed.expr Y e fl false vo am = true) →
       (∀ s ∈ C.exprListRefs es, s ∈ S) → CodeGood Y.P S code vo ∧ ∀ v ∈ vs, ESyms (SymGood Y.P S) v.2) (t := h)
   case intConst => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case sizeofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case alignofType => intros; exact ⟨CodeGood.nil, RGood.of (by simp)⟩
   case vlaSizeof | vlaBoundExpr | vmPtrAdd | vmPtrDiff | vmPtrCompound | vmPtrIncDec =>
     -- At `vla := false` only until VLA PRs 6a/7b: `CallGood`'s `funTypeOk` refuses variably modified parameters.
-    intros; exact (typed_not_vlaNode ‹Typed.expr Y _ _ false vo = true› (by simp [VlaNode])).elim
+    intros; exact (typed_not_vlaNode ‹Typed.expr Y _ _ false vo am = true› (by simp [VlaNode])).elim
   case vload =>
     intro fl e ty c l n code a n₁ t al _ _ _ hL hs hal _ _ ih ht hr
     have := ih (by typed_op ht) hr
@@ -449,14 +449,53 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     refine ⟨h1.1.append ?_, RGood.of trivial⟩
     exact CodeGood.cons ⟨h1.2, trivial⟩ (CodeGood.cons ⟨⟨trivial, by simp⟩, trivial⟩
       (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩ CodeGood.nil))
-  -- atom: generalised by A5-4
-  case aload => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
-  case astore => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
-  case axchg => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
-  case armwOld => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
-  case armwNew => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
-  case afence => intros; rename_i ht _; exact (typed_atomic (by trivial) ht).elim
-  case asfence => intros; exact ⟨CodeGood.nil, RGood.none⟩
+  -- The atomic nodes (A5-4): the object's address and the operand.
+  case aload =>
+    intro fl obj o ty c l n code a n₁ t al lk _ _ _ ih ht hr
+    cases am
+    · exact (typed_atomic (by trivial) ht).elim
+    have h1 := ih (by typed_op ht) hr
+    exact ⟨h1.1.append (CodeGood.one ⟨h1.2, trivial⟩), RGood.temp⟩
+  case astore =>
+    intro fl obj val o ty c l n cl a n₁ t al lk cr v n₂ _ _ _ _ ihl ihr ht hr
+    cases am
+    · exact (typed_atomic (by trivial) ht).elim
+    simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
+    have h1 := ihl (by typed_op ht) (fun s hs => hr s (.inl hs))
+    have h2 := ihr (by typed_op ht) (fun s hs => hr s (.inr hs))
+    refine ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2, h2.2.get⟩, trivial⟩), ?_⟩
+    unfold storeRes; split
+    · exact RGood.none
+    · exact RGood.of h2.2.get
+  case axchg =>
+    intro fl obj val o ty c l n cl a n₁ t al lk cr v n₂ _ _ _ ihl ihr ht hr
+    cases am
+    · exact (typed_atomic (by trivial) ht).elim
+    simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
+    have h1 := ihl (by typed_op ht) (fun s hs => hr s (.inl hs))
+    have h2 := ihr (by typed_op ht) (fun s hs => hr s (.inr hs))
+    exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2, h2.2.get⟩, trivial⟩), RGood.temp⟩
+  case armwOld =>
+    intro fl op k ct tc fc obj val o ty c l n cl a n₁ cr wv sv ev n₂ w s al lk rop wc sc _ _ _ _ _ _ _ _ ihl ihr ht hr
+    cases am
+    · exact (typed_atomic (by trivial) ht).elim
+    simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
+    have h1 := ihl (by typed_op ht) (fun s hs => hr s (.inl hs))
+    have h2 := ihr (by typed_op ht) (fun s hs => hr s (.inr hs))
+    exact ⟨(h1.1.append h2.1).append (CodeGood.cons ⟨h2.2.get, trivial⟩
+      (CodeGood.one ⟨⟨h1.2, trivial⟩, trivial⟩)), RGood.temp⟩
+  case armwNew =>
+    intro fl op k ct tc fc obj val o ty c l n cl a n₁ cr wv sv ev n₂ w s al lk rop wc sc er _ _ _ _ _ _ _ _ har ihl ihr ht hr
+    cases am
+    · exact (typed_atomic (by trivial) ht).elim
+    simp only [C.exprRefs, C.nodeRefs, List.mem_append] at hr
+    have h1 := ihl (by typed_op ht) (fun s hs => hr s (.inl hs))
+    have h2 := ihr (by typed_op ht) (fun s hs => hr s (.inr hs))
+    have he := arithR_good har trivial h2.2.get
+    exact ⟨(h1.1.append h2.1).append (CodeGood.cons ⟨h2.2.get, trivial⟩ (CodeGood.cons ⟨⟨h1.2, trivial⟩, trivial⟩
+      (CodeGood.cons ⟨trivial, trivial⟩ (CodeGood.cons ⟨he, trivial⟩ (CodeGood.one ⟨trivial, trivial⟩))))), RGood.temp⟩
+  case afence => intros; exact ⟨CodeGood.one ⟨trivial, trivial⟩, RGood.none⟩
+  case asfence => intros; exact ⟨CodeGood.one ⟨trivial, trivial⟩, RGood.none⟩
   -- bf: generalised by BF-4b
   case bfload => intros; rename_i ht _; exact (typed_bf (by simp [BfNode, isBfDesig]) ht).elim
   case bfassign => intros; rename_i ht _; exact (typed_bf (by simp [BfNode, isBfDesig]) ht).elim
@@ -496,13 +535,13 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case convInt =>
     intro fl k e ty c l n code w s v n₁ w' s' _ _ _ hk hR hs ih ht hr
-    have he : Typed.expr Y e fl false vo = true := by
+    have he : Typed.expr Y e fl false vo am = true := by
       rcases hk with rfl | rfl | rfl | rfl | rfl <;> typed_op ht
     have := ih he hr
     exact ⟨this.1.append (CodeGood.one ⟨this.2.get, trivial⟩), RGood.temp⟩
   case convPtr =>
     intro fl k e ty c l n code p n₁ _ _ _ hk hR hs ih ht hr
-    have he : Typed.expr Y e fl false vo = true := by
+    have he : Typed.expr Y e fl false vo am = true := by
       rcases hk with rfl | rfl | rfl | rfl | rfl <;> typed_op ht
     exact ih he hr
   case unary =>
@@ -521,7 +560,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     exact ⟨this.1.append (CodeGood.one ⟨esyms_bitExpr hb this.2.get, trivial⟩), RGood.temp⟩
   case overflow =>
     intro fl o a b p ty c l n ca wa sa ea wb sb eb ep n₁ k pq wk sk al es _ _ _ hA _ _ hs iha ht hr
-    have hn : Typed.expr Y a fl false vo = true ∧ Typed.expr Y b fl false vo = true ∧ Typed.expr Y p fl false vo = true := by
+    have hn : Typed.expr Y a fl false vo am = true ∧ Typed.expr Y b fl false vo am = true ∧ Typed.expr Y p fl false vo am = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true, and_assoc] at h'
         exact ⟨h'.1, h'.2.1, h'.2.2.1⟩
@@ -536,7 +575,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
   case memcpyLen => intros; exact ⟨CodeGood.nil, RGood.of (esyms_constOf ▸ trivial)⟩
   case memcpy =>
     intro fl d s k ty c l n ca pd ps v n₁ _ _ _ hA iha ht hr
-    have hn : Typed.expr Y d fl false vo = true ∧ Typed.expr Y s fl false vo = true ∧ Typed.expr Y k fl false vo = true := by
+    have hn : Typed.expr Y d fl false vo am = true ∧ Typed.expr Y s fl false vo am = true ∧ Typed.expr Y k fl false vo am = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true, and_assoc] at h'
         exact ⟨h'.1, h'.2.1, h'.2.2.1⟩
@@ -548,7 +587,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     exact ⟨h2.1.append (CodeGood.one ⟨⟨g₁, g₂⟩, trivial⟩), RGood.of g₁⟩
   case vaCopy =>
     intro fl d s ty c l n ca pd ps n₁ _ _ hA iha ht hr
-    have hn : Typed.expr Y d fl false vo = true ∧ Typed.expr Y s fl false vo = true := by
+    have hn : Typed.expr Y d fl false vo am = true ∧ Typed.expr Y s fl false vo am = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · simp only [Typed.node', Bool.and_eq_true] at h'
         exact ⟨h'.1.1.1.1, h'.1.1.2⟩
@@ -594,7 +633,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2.get, h2.2.get⟩, trivial⟩), RGood.temp⟩
   case cmpInt =>
     intro fl op k a b ty c l n ca w s ea n₁ cb eb n₂ _ hk hA hB iha ihb ht hr
-    have hab : Typed.expr Y a fl false vo = true ∧ Typed.expr Y b fl false vo = true := by
+    have hab : Typed.expr Y a fl false vo am = true ∧ Typed.expr Y b fl false vo am = true := by
       rcases expr_node ht with h' | ⟨rfl, h'⟩
       · exact node_cmp h'
       · simp_all [Typed.nodeF]
@@ -760,7 +799,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
   case fconst64 => intros; exact ⟨CodeGood.nil, RGood.of trivial⟩
   case fltConv =>
     intro k e ty c l n code v n₁ t st _ _ _ hk hR hs hb hst ih ht hr
-    have he : Typed.expr Y e true false vo = true := by
+    have he : Typed.expr Y e true false vo am = true := by
       rcases hk with rfl | rfl | rfl | rfl | rfl <;> typed_op ht
     have := ih he hr
     exact ⟨this.1.append (CodeGood.one (fltConvR_good hst this.2.get)), RGood.temp⟩
@@ -776,7 +815,7 @@ theorem lowR_good (hT : X.T = Target.x86_64_linux) (hY : Y.P.view = X.P) {fl : B
     exact ⟨(h1.1.append h2.1).append (CodeGood.one ⟨⟨h1.2.get, h2.2.get⟩, trivial⟩), RGood.temp⟩
   case fcmp =>
     intro op k a b ty c l n ca f ea n₁ cb eb n₂ _ hk hA hB hc iha ihb ht hr
-    have hab : Typed.expr Y a true false vo = true ∧ Typed.expr Y b true false vo = true := by
+    have hab : Typed.expr Y a true false vo am = true ∧ Typed.expr Y b true false vo am = true := by
       rcases expr_node ht with h' | ⟨-, h'⟩
       · exact node_cmp h'
       · simp_all [Typed.nodeF]

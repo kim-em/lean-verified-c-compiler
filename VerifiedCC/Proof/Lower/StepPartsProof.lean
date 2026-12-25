@@ -35,8 +35,8 @@ variable {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {
 /-- **The step of a `for` has run**: the target starts the next
 iteration of its `loop` (`skipLoop`); C, after a successful catch-up,
 runs the `for` statement again (`forStepV`), or goes wrong. -/
-theorem done_forStep {vo : Bool} {fi : ForInit} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e cond st body k a stk m l t' P X n r n' n₀ body' n₁ K₁}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.forStep cond st body fi)) (hinv : InvAt fl vo ps (.expr e (.forStep cond st body fi) k a stk m))
+theorem done_forStep {am : Bool} {vo : Bool} {fi : ForInit} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {i S K a' stk' m' e cond st body k a stk m l t' P X n r n' n₀ body' n₁ K₁}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X (.forStep cond st body fi)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e (.forStep cond st body fi) k a stk m))
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hl : LowSAt fl X (.for cond st body fi) n₀ (.loop body') n₁) (hk : LowKAt fl X k (kflat K₁).1 (kflat K₁).2)
     (hT : (cfg S K).1 = []) (hB : (cfg S K).2 = .loop body' K₁)
@@ -53,8 +53,8 @@ theorem done_forStep {vo : Bool} {fi : ForInit} (hS : SettingAt fl vo ps us) {i 
     · exact .inl hb
 
 /-- **The expression's lowered code has run.** -/
-theorem done_step {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e c k a stk m l t' P X n r n'}
-    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt fl vo ps (.expr e c k a stk m)) (_hnc : NotCall S)
+theorem done_step {am : Bool} {vo : Bool} (hS : SettingAt ⟨fl, vo, false, am⟩ ps us) {i S K a' stk' m' e c k a stk m l t' P X n r n'}
+    (hx : ExprAtAt fl ps us i S K a' stk' m' a stk m P X c) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e c k a stk m)) (_hnc : NotCall S)
     (hns : NoStutter S K) (hmr : MRAt X.E (a'.ctx us) a'.temps m fl e n [] r n')
     (hf : FullRAt fl (a'.ctx us) a'.fn.sig.ret X c k r n' (cfg S K).1 (cfg S K).2)
     (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :

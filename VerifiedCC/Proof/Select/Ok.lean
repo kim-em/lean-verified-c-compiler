@@ -279,6 +279,7 @@ theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).
   | afence o =>
     rw [selInstr_afence]
     cases o <;> first | exact .nil | exact .single (by simp [Mx.Instr.slots])
+  | asfence o => rw [selInstr_asfence]; exact .nil
   | vaStart p =>
     rw [selInstr_vaStart]
     rcases va with _ | ⟨gp, fp, o⟩
@@ -549,7 +550,8 @@ def isTempArg : AExpr → Bool
 sizes). Milestone 9's dynamic pointer arithmetic (`ptrAddDyn`,
 `ptrDiffDyn`), whose stride is a run-time value, is refused here until
 milestone 9's PR 5 selects it (interim). The atomic operations are
-selected by their fixed rules (docs/design/ATOMICS.md, PR A4), but for a
+selected by their fixed rules (docs/design/ATOMICS.md, PR A4), the signal
+fence (`asfence`) dropped, but for a
 bitwise read-modify-write (`Rules.armwSel`), refused until PR A7's
 `cmpxchg` loop, whether or not its old value is used: a completeness
 limit. A bit-field access's layout is one selection lowers
