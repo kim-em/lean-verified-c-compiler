@@ -31,10 +31,13 @@ target's).
 
 What it assumes (`EnvAgree`):
 
-* the layout's bottom of the stack is the image's;
+* the layout's bottom and top of the stack are the image's;
+* the layout's room for a call in is x86-64's return address
+  (`envSlot`: `Bridge.FlatProfile.envSlot = 8`);
 * every byte private to the open process's environment is private to the
   layout's (`Open.Private ⊆ FlatLayout.Private`). The two differ: the
-  layout's excludes the stack and the 16 bytes below it, and the extent
+  layout's excludes the stack and the profile's exclusion below it (16
+  bytes on x86-64), and the extent
   of every symbol of the units (as the units declare it), while the open
   process's excludes the code, the guard and the stack, our units'
   pieces and the extent of every object symbol of the link's symbol table

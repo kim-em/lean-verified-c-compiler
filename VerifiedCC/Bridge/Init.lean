@@ -13,8 +13,9 @@ import VerifiedCC.IR.Cfg.Flat
 (`C.InitMem`) to the loaded flat memory `f₀` (`docs/design/COMPILER-ARCH.md`,
 *The memory bridge*, *Statement*): there is a target placement `ta`
 putting each symbol's block at the symbol's address in the layout, under
-which the memory invariant holds; no block meets the stack (or the 16
-bytes below it), and the stack is mapped; the units' blocks lie in the memory the
+which the memory invariant holds; no live block meets the stack (or the
+profile's exclusion below it, `FlatProfile.excl`), and the stack is
+mapped; the units' blocks lie in the memory the
 units own (`Owned`), and every block whose address the source has not
 revealed is the units'. `genv` is the block of each symbol in the block
 semantics of `Cfg` (the startup memory has one block per symbol,
@@ -132,9 +133,10 @@ structure InitInv (genv : C.Sym → Option BlockId) (gs : List IR.Cfg.Unit) (FL 
   sym : ∀ s b, genv s = some b → (m₀.blocks b).isSome ∧ ta b = FL.symAddr s
   /-- Every block is a symbol's. -/
   onlySyms : ∀ b, (m₀.blocks b).isSome → ∃ s, genv s = some b
-  /-- The stack, and the profile's exclusion below it, are free of
-  blocks; the stack is mapped (the exclusion lies in the loader's
-  unmapped guard). -/
+  /-- No live block meets the stack or the profile's exclusion below it
+  (`Clear`); the stack's mapping is the next field, `stackMapped`. That
+  the exclusion is unmapped, in the guard, is the machine loader's fact
+  (x86-64: `X64.Loaded.guard`), not this relation's. -/
   stack : Clear ta m₀ (FL.stackLo - FL.prof.excl) FL.top
   stackMapped : ∀ x, FL.stackLo ≤ x → x < FL.top → (f₀ x).isSome
   /-- The units' blocks are in the memory the units own. -/

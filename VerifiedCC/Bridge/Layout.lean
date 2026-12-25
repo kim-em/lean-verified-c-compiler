@@ -216,9 +216,11 @@ control the environment may change, map or unmap these bytes without
 listing it (`Flat.Scribble`): the C library's own state, which no C
 object of the source semantics occupies. `Target.Open.Private` also
 excludes the code and the whole guard, which the layout does not know;
-it is therefore contained in this predicate when the guard covers the
-`excl` bytes below the stack, the units' functions lie in the code and the
-units' objects in `Image.visible` (lane E). -/
+it is therefore contained in this predicate when the two describe one
+image (the same stack), the machine's private bytes lie below
+`privBound` (x86-64's are canonical, below `2 ^ 47`), the guard covers
+the `excl` bytes below the stack, the units' functions lie in the code
+and the units' objects in `Image.visible` (lane E; `EnvAgree.priv`). -/
 def FlatLayout.Private (FL : FlatLayout) (syms : List (C.Sym × Nat)) (h : Flat.Heap) (a : Nat) : Prop :=
   a < FL.prof.privBound ∧ ¬ (FL.stackLo - FL.prof.excl ≤ a ∧ a < FL.top) ∧
     ¬ (∃ s n b, (s, n) ∈ syms ∧ FL.symAddr s = some b ∧ b ≤ a ∧ a < b + n) ∧ ¬ Flat.InRanges h a
@@ -345,12 +347,14 @@ theorem FrameLayout.WF.slotRet {fl : FrameLayout} {P : FlatProfile} {f : Cfg.Fun
 
 /-- The layout is well formed for the units `gs`:
 * the stack `[stackLo, top)` is 16-byte aligned at both ends, with room
-  for the profile's exclusion below it (`excl`, 16 bytes on x86-64; the
-  spike's `stackFree`), and lies below the profile's `addrBound`;
+  for the profile's exclusion below it (`excl ≤ stackLo`, 16 bytes on
+  x86-64; the spike's `stackFree`), and `top ≤ addrBound` (the
+  profile's);
 * every function the units define has a well-formed frame;
 * every symbol the units reference has an address; every symbol with an
-  address is aligned (objects to their alignment), positive, below the
-  profile's `addrBound`, outside the stack and the exclusion below it;
+  address is aligned (objects to their alignment), at a positive address,
+  with its extent ending at or below the profile's `addrBound`
+  (`a + n ≤ addrBound`), outside the stack and the exclusion below it;
 * distinct symbols have disjoint ranges, and one symbol has one size;
 * every volatile byte (`FlatLayout.vols`) lies in a symbol's extent;
 * the profile is well formed (`FlatProfile.WF`).
@@ -368,8 +372,9 @@ structure FlatLayout.WF (FL : FlatLayout) (gs : List Cfg.Unit) : Prop where
   blocks, `C.unitSyms`) has an address. An unused declaration need not
   (C11 6.9p5: it needs no definition, so the link may not place it). -/
   symAddr : ∀ s n, (s, n) ∈ symsOf gs → s ∈ IR.Cfg.syms gs → (FL.symAddr s).isSome
-  /-- A symbol with an address is placed positive, below the profile's
-  bound, outside the stack and the profile's exclusion below it. -/
+  /-- A symbol with an address is placed at a positive address, its extent
+  ending at or below the profile's bound (`a + n ≤ addrBound`), outside
+  the stack and the profile's exclusion below it. -/
   sym : ∀ s n a, (s, n) ∈ symsOf gs → FL.symAddr s = some a → 0 < a ∧ a + n ≤ FL.prof.addrBound ∧
     (a + n + FL.prof.excl ≤ FL.stackLo ∨ FL.top ≤ a)
   oneSize : ∀ s n n', (s, n) ∈ symsOf gs → (s, n') ∈ symsOf gs → n = n'

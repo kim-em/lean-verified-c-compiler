@@ -65,8 +65,10 @@ theorem volBits_of_slot {blk : C.Block} {tb : ObjTables} {u : Nat} {d : SlotDecl
   ⟨i, k, Nat.le_refl _, Nat.lt_succ_self _, allOnes_getLsbD (volatileAt_k_lt hk), by
     unfold C.Block.VolatileAt; rw [hty, declTy_eq_slotObjTy, hsz]; exact ⟨hsz ▸ hi, hk⟩⟩
 
-/-- Where a volatile slot byte of a frame is: in a slot of the frame,
-below its return slot and above its outgoing area. -/
+/-- Where a volatile slot byte of a frame is: in a slot of the frame, at
+an offset below the return slot and above the outgoing area (the bounds
+on `o`). The absolute bounds against the stack pointer and the frame
+base need a fitting frame (`volSlotB_bounds`, from `Fits`). -/
 theorem volSlotB_slot {fa : FAct} (hwf : fa.fl.WF P fa.fn) {y : Nat} (h : fa.volSlotB y = true) :
     ∃ d ∈ fa.fn.slots, ∃ o, fa.fl.slotOff d.id = some o ∧ fa.base - o ≤ y ∧ y < fa.base - o + d.size ∧
       d.size + P.retSlot ≤ o ∧ o ≤ fa.fl.size ∧ o + fa.fl.outArea ≤ fa.fl.size ∧

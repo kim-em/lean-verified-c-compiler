@@ -8,7 +8,10 @@ import VerifiedCC.Bridge.Init
 # The memory bridge: the startup memories are related (`Bridge.init`)
 
 `Bridge.init` (COMPILER-ARCH.md 3.3), kept parametric in the data image:
-for a layout `FL` well formed for the units, a block startup memory `m₀`
+for a layout `FL` well formed for the units whose profile's address
+bound is within the C memory's (`FL.prof.addrBound ≤ C.Mem.addrBound`,
+so each symbol's address can be its block's, `MemInv.placed`), a block
+startup memory `m₀`
 of the shape the C semantics' `C.InitMem` gives the `Cfg` units
 (`StartMem`: one live block per symbol of `Cfg.syms gs`, block `b` for
 symbol `b`, with the facts about sizes, kinds, owners and revealed

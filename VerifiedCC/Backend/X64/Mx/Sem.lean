@@ -1130,7 +1130,8 @@ inductive Step : State → Option C.Event → State → Prop
         (.run { a with regs := ρ, heap := heapDrop FL.stackLo (chainBase a stk) (heapAfter h ops) } is t stk m')
   /-- The environment calls a function of the units, with a 16-byte
   aligned stack pointer `sp'` of its choice, above the guard with room for
-  a return address, where `O` lets it call in (`EnvSP`), forgetting the
+  the profile's `envSlot` (a return address, on x86-64), where `O` lets
+  it call in (`EnvSP`), forgetting the
   environment's stack buffers below `sp'` (as `Cfg.FStep.callIn`). -/
   | callIn {stk m sp h f args ops m' u fn fr sp' b ρ} :
       EnvResp P FL O stk sp m h ops m' →

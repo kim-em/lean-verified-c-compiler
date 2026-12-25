@@ -17,10 +17,12 @@ state. The backward simulation of `Bridge.correct` carries more:
   aligned, above the guard and below the stack pointer of the activation
   it returns to, which lies below the next suspended one's;
 * every live block is outside the stack and the exclusion below it, or is
-  a live slot instance of an activation of the source state
-  (`StackOwn`): so the stack below the running activation, a returning
-  activation's frame, and the free stack the environment uses hold no
-  live object;
+  a live instance of an activation of the source state (a slot instance,
+  or a variadic activation's register save or overflow area), or is an
+  environment allocation in the stack no call in progress holds
+  (`StackOwn`): so the stack below the running activation and a
+  returning activation's frame hold no live object of the units, and the
+  free stack the environment uses holds only the environment's own;
 * function blocks are the blocks of the units' function symbols, at the
   symbols' addresses, never freed, and say whether the unit defines the
   function (`FunInv`): so the source and the flat machine decide a call
@@ -105,8 +107,10 @@ def fmemOf : FState → FMem
   | .wait _ f _ _ => f
   | _ => fun _ => some 0
 
-/-- `[x, x + n)` lies outside the stack and the profile's exclusion below
-it (`FlatProfile.excl`, 16 bytes on x86-64). -/
+/-- `[x, x + n)` ends at or below the start of the profile's exclusion
+below the stack (`x + n + excl ≤ stackLo`; `FlatProfile.excl`, 16 bytes
+on x86-64) or starts at or above the stack's top: for a nonempty range,
+it is outside the stack and the exclusion. -/
 def OutStack (FL : FlatLayout) (x n : Nat) : Prop := x + n + FL.prof.excl ≤ FL.stackLo ∨ FL.top ≤ x
 
 /-! ### The units' calls in progress -/
@@ -205,10 +209,12 @@ def StackOwn (FL : FlatLayout) (ta : TA) (m : Mem) (L : List BlockId) (C : List 
   ∀ b blk x, m.blocks b = some blk → blk.alive = true → ta b = some x → OutStack FL x blk.size ∨ b ∈ L ∨
     (blk.owner = .envHeap ∧ FL.stackLo ≤ x ∧ 0 < blk.size ∧ ∀ i, i < blk.size → ∀ c ∈ C, ¬ c.Holds (x + i))
 
-/-- The stack is mapped. (Not the exclusion below it: in an x86-64 loaded image
-they are the start of the unmapped guard, `X64.Loaded.guard` with
-`Open.Boundary.guard`; they are kept free of blocks and owned by the units,
-`Clear`, `Owned`, but no step of either semantics reads or writes them.) -/
+/-- The stack `[stackLo, top)` is mapped. This says nothing of the
+exclusion below it: in an x86-64 loaded image its bytes are the upper
+end of the unmapped guard (`X64.Loaded.guard` with `Open.Boundary.guard`),
+a fact of the loader, not of this predicate; they are kept free of blocks
+and owned by the units (`Clear`, `Owned`), but no step of either
+semantics reads or writes them. -/
 def StackMapped (FL : FlatLayout) (f : FMem) : Prop :=
   ∀ x, FL.stackLo ≤ x → x < FL.top → (f x).isSome
 
@@ -229,8 +235,8 @@ def InSym (gs : List Cfg.Unit) (FL : FlatLayout) (x : Nat) : Prop :=
 /-- **No live object is private to the environment** (`FlatLayout.Private`,
 which the environment may change unlisted, `Flat.Scribble`): every live
 allocation of the environment is recorded in the flat state's heap `H`,
-and every other live object lies in the stack (or the exclusion below it)
-or in a symbol's extent. -/
+and every byte of every other live object lies in the stack (or the
+exclusion below it) or in some symbol's extent. -/
 structure HeapInv (gs : List Cfg.Unit) (FL : FlatLayout) (ta : TA) (m : Mem) (H : Heap) : Prop where
   recorded : ∀ b blk x, m.blocks b = some blk → blk.alive = true → blk.owner = .envHeap → ta b = some x →
     (x, x + blk.size) ∈ H

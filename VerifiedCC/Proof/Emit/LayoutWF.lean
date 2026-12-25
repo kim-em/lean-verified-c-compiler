@@ -174,8 +174,10 @@ theorem callsOut_selFunc (opt : List Rules.Rule) (cb : Bool) (f : Cfg.Func) (h :
   exact callsOut_prepare (List.mem_cons_of_mem _ hk)
     (by rw [Select.selBlock_body]; exact List.mem_append_left _ (hk' i hi)) ho
 
-/-- **Emission's frame is well formed for the function** with no dynamic
-allocation (header size 8) whose slot identifiers are distinct and whose
+/-- **Emission's frame is well formed for the function** whose header,
+under the profile `P`, is 8 bytes (`f.headerSize P = 8`: at x86-64's
+profile, a function with no dynamic allocation), whose slot identifiers
+are distinct and whose
 slots' alignments divide 16: the frame of any machine function `mf` with
 the function's slots (its selection, after register allocation),
 whatever its registers, that has the outgoing area if the function may

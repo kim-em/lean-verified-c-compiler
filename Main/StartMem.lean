@@ -23,7 +23,10 @@ memory with every block unshared, `preMem`, `exportReach_similar`).
 `startMem_spec` proves it a `C.InitMem` of the shape `StartShape` from
 facts of the units (`BlockFacts`: linking's checks, `Bounds.alignPow2`,
 and complete, positive sizes) and of the layout (`AddrFacts`, which
-`addrFacts_of` derives from `FlatLayout.WF` and `LinkFacts`).
+`addrFacts_of` derives from `FlatLayout.WF`, the agreement of the
+layout's address bound with the C memory's, `FL.prof.addrBound ≤
+C.Mem.addrBound`, which x86-64's profile has by definition, and
+`LinkFacts`).
 `startMemPiece_of` assembles `StartMemPiece` from the pipeline, given
 the alignment of each symbol's address for its block and the mapping
 of the environment's objects. `startAlign` and `startMapped` prove both

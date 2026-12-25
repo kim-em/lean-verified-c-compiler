@@ -41,7 +41,8 @@ variable {prof : VerifiedCC.Target.Link.Profile}
 open LeanCFrontend VerifiedCC.Sem VerifiedCC.Target VerifiedCC.Compile VerifiedCC.IR VerifiedCC.Backend
 
 /-- A startup memory of the units' shape (`Bridge.StartMem`) under a
-well-formed layout is placed consistently: each block at its symbol's
+well-formed layout whose profile's address bound is within the C
+memory's (`FL.prof.addrBound ≤ C.Mem.addrBound`) is placed consistently: each block at its symbol's
 address in the layout. This is `Bridge.startMem_inv`'s placement part,
 and needs no data image. -/
 theorem _root_.VerifiedCC.Bridge.StartMem.consistent {gs : List IR.Cfg.Unit} {FL : Bridge.FlatLayout}
@@ -71,7 +72,8 @@ theorem _root_.VerifiedCC.Bridge.StartMem.consistent {gs : List IR.Cfg.Unit} {FL
     simp [C.Mem.locOf, hta, Nat.mod_eq_of_lt hlt]
 
 /-- The same placement is below the address-space bound
-(`C.Mem.Bounded`): each block ends at or below `2 ^ 47`. -/
+(`C.Mem.Bounded`), given the same agreement of the bounds: each block ends
+at or below `C.Mem.addrBound` (`2 ^ 47`). -/
 theorem _root_.VerifiedCC.Bridge.StartMem.bounded {gs : List IR.Cfg.Unit} {FL : Bridge.FlatLayout}
     {m : C.Mem} (hwf : FL.WF gs) (hab : FL.prof.addrBound ≤ C.Mem.addrBound) (hm : Bridge.StartMem gs FL m) :
     C.Mem.Bounded m (fun b => (Bridge.startTa gs FL b).getD 0) := by

@@ -42,7 +42,10 @@ theorem slotDecl_mem {fn : Func} {s : SlotId} {d : SlotDecl} (h : fn.slotDecl s 
   unfold Func.slotDecl at h
   exact ⟨List.mem_of_find?_eq_some h, by simpa using List.find?_some h⟩
 
-/-- A slot's address lies in its frame, below the return slot. -/
+/-- A slot's address is at its offset `o` below the frame base, with the
+slot below the return slot and inside the frame (`d.size + retSlot ≤ o ≤
+fl.size`); it lies in the frame `[base - fl.size, base)` when
+`fl.size ≤ base`. -/
 theorem slotAddr_in {fl : FrameLayout} {P : FlatProfile} {fn : Func} (hwf : fl.WF P fn) {s : SlotId} {d : SlotDecl}
     (hd : fn.slotDecl s = some d) {base x : Nat} (hx : slotAddrAt fl base s = some x) :
     ∃ o, fl.slotOff s = some o ∧ x = base - o ∧ d.size + P.retSlot ≤ o ∧ o ≤ fl.size := by

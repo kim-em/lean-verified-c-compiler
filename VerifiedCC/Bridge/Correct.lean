@@ -268,7 +268,7 @@ theorem init_inv {ta : TA} {f₀ : FMem} (hwf : FL.WF gs) (h : InitInv (genvOf g
 /-- **`Bridge.correct`** (the statement; COMPILER-ARCH.md 3.3): the flat
 semantics refines the block semantics from related startup states, for
 a layout whose profile's address bound is within the C memory's
-placement bound (`FlatProfile.addrBound ≤ C.Mem.addrBound`: the layout's
+placement bound (`FL.prof.addrBound ≤ C.Mem.addrBound`: the layout's
 addresses can be source blocks' addresses, `MemInv.placed`; x86-64's
 profile has the C bound itself, and S1 makes the C bound per target,
 docs/design/AARCH64.md, R6), in an environment whose image area covers the layout's memory of the units
