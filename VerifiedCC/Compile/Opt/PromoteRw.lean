@@ -1,0 +1,132 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Compile.Opt.PromoteSel
+import VerifiedCC.Compile.Opt.Pass
+import VerifiedCC.Compile.Ssa
+
+/-!
+# Slot promotion's rewrite (M3-c-2)
+
+docs/design/OPT.md, section 3.3 (M3). The selection
+(`Compile/Opt/PromoteSel.lean`, `selection`) chooses the promoted slots
+(the candidates), the replaceable loads and the claims; this module
+rewrites a function with it, keeping every store, initialisation,
+`alloc` and `free` (ruling R1a):
+
+* each store or initialisation `*s := v` of candidate `c`'s slot whose
+  value the claims certify determinate (`detE`) is followed by
+  `T_c := round(v)`, where `T_c` is the candidate's temporary
+  (`promT`) and `round` is a conversion to the slot's integer type
+  (`roundExpr`: the value a load of the bytes reads back,
+  `Proof/Opt/PromoteRound.lean`'s `roundVal`), or `v` itself at the
+  pointer type;
+* a load of `s` that the state before it makes replaceable
+  (`replaceable`: on every path the last write passed `detE`) becomes
+  `x := T_c`;
+* every other instruction is kept.
+
+A write whose value fails `detE` sets no temporary and clears the
+slot's `det` bit (`St.write`), so no later load reads `T_c` before
+another write passing `detE` (`Proof/Opt/PromoteRw.lean`,
+`det_stepC_of_testBit`).
+
+**Fresh temporaries.** `T_c` has index `N + c.idx` at the candidate's
+type, `N` being `Ssa.modulus f`: one more than every index of a
+temporary of `f`, its blocks' and its temp entry parameter's
+(`Proof/Opt/PromoteRw.lean`, `promT_fresh`). The candidates' indices
+are distinct (`idxOk`), so the temporaries are distinct from each
+other and from every temporary of `f`.
+
+**SSA.** The rewritten function defines each `T_c` once per write, so
+it is not in SSA form; the pass rebuilds SSA of the functions it
+changes (`Ssa.func`, M3-a's helper; docs/design/SSA.md, section 3.6).
+
+**The pass** (`promote`): a function is changed when the rewrite, in
+SSA form, has fewer loads than the input (`loadCount`), which it has
+exactly when a load was replaced (construction keeps the instructions'
+kinds). No schedule runs it yet (M3-c-3 enables it).
+-/
+
+namespace VerifiedCC.Compile.Opt
+
+open VerifiedCC.IR VerifiedCC.IR.Cfg
+
+/-- Candidate `c`'s temporary at type `t` (the candidate's own type
+`c.ty` wherever the rewrite uses it), of index `N + c.idx`. -/
+def promT (N : Nat) (c : Cand) (t : Sty) : Temp t := ⟨N + c.idx⟩
+
+/-- The value a load at type `t` reads back of a store of `e`'s value:
+converted to the integer type (`convTo`, `Proof/Opt/PromoteRound.lean`,
+`roundVal`), and the value itself at the other types. -/
+def roundExpr : (t : Sty) → Expr t → Expr t
+  | .int _ _, e => .conv e
+  | _, e => e
+
+/-- A write of a candidate's slot also sets its temporary: the
+instructions `*s := v` becomes. -/
+def rwWrite (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) (i : Inst) (t : Sty) (s : SlotId)
+    (v : Expr t) : List Inst :=
+  match C[s]? with
+  | some c => if c.ty = t ∧ detE D v = true then [i, .op (.set (promT N c t) (roundExpr t v))] else [i]
+  | none => [i]
+
+/-- The instructions an instruction becomes, in the state `st` before
+it. -/
+def rwInstP (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) (st : St) (i : Inst) : List Inst :=
+  match i with
+  | .op (.load (t := t) x (.slot s) _ k) =>
+    match C[s]? with
+    | some c =>
+      if c.ty = t ∧ (k = .plain ∨ k = .char) ∧ replaceable C st s = true then
+        [.op (.set x (.temp (promT N c t)))]
+      else [i]
+    | none => [i]
+  | .op (.store (t := t) (.slot s) v _) => rwWrite C D N i t s v
+  | .op (.init (t := t) (.slot s) v _) => rwWrite C D N i t s v
+  | _ => [i]
+
+/-- A block's body rewritten, from the state at its start. -/
+def rwBodyP (C : Std.HashMap SlotId Cand) (D : Claims) (N : Nat) : St → List Inst → List Inst
+  | _, [] => []
+  | st, i :: is => rwInstP C D N st i ++ rwBodyP C D N (stepC C D st i) is
+
+/-- **The rewrite** of `f` with the choice `σ`: every block's body, from
+its start state; the header, labels, parameters and terminators kept. -/
+def rwFuncWith (f : Func) (σ : Sel) : Func :=
+  let C := candTab σ.cands
+  let N := Ssa.modulus f
+  { f with blocks := f.blocks.map fun lb =>
+      (lb.1, { lb.2 with body := rwBodyP C σ.claims N (σ.st lb.1) lb.2.body }) }
+
+/-- The rewrite with the checked selection (`selection`). -/
+def rwFunc (f : Func) : Func := rwFuncWith f (selection f)
+
+/-- Whether an instruction is a memory `load`. -/
+def Inst.isLoad : Inst → Bool
+  | .op (.load ..) => true
+  | _ => false
+
+/-- The number of memory loads of a function. -/
+def loadCount (f : Func) : Nat := (f.blocks.map fun lb => lb.2.body.countP Inst.isLoad).sum
+
+/-- The pass's body for `f`: the rewrite in SSA form. -/
+def promoteBody (f : Func) : Func := Ssa.func (rwFunc f)
+
+/-- **Slot promotion (M3-c)**: each function rewritten with its
+selection and put back in SSA form, counted as changed when that
+removed a load (`loadCount`). It needs SSA of its input (the claims'
+definitions dominate their reads). No schedule runs it yet. -/
+def promote : Pass where
+  name := "promote"
+  prep g := { unit := g }
+  run _ f :=
+    let f' := promoteBody f
+    if h : loadCount f' < loadCount f then
+      .changed f' fun e => by rw [e] at h; exact Nat.lt_irrefl _ h
+    else .noChange
+  needsSsa := true
+  levels := [.O1, .O2, .O3, .Os, .Og]
+
+end VerifiedCC.Compile.Opt
