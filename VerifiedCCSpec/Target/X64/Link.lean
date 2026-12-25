@@ -269,8 +269,10 @@ structure Component where
   kept slots. `linkWith` and `link` keep in `Linked.got` the slots that
   pass the slot rules (`gotKept`, `Component.gotSlotBad`) and drop the
   rest, both slots of a clash. A dropped slot adds no link error and no
-  premise about any byte: whatever it names stays under the ordinary
-  rules of pieces and the loader. Default `[]`. -/
+  premise about any byte: the 8 bytes at its candidate address (in
+  whatever piece holds them, or none), like the bytes of the name it is
+  for, stay under the ordinary rules of pieces and the loader. Default
+  `[]`. -/
   gotSlots : List (Label × Nat) := []
   /-- Metadata for the linker's component: the output is an executable
   loaded at its link-time address (`ET_EXEC`). There `ld` may relax an
@@ -1229,8 +1231,8 @@ def Component.gotSlotBad (c : Component) (all : List (Label × Nat)) (ours : Lis
 section 11): the candidate slots of the components (`gotOf`) that break
 no slot rule (`Component.gotSlotBad`), in link order. A slot that breaks
 one is dropped, not refused: it adds no link error (the link may still
-fail for another reason) and no premise about any byte, whatever it
-names. A slot of a clash of two (two slots that meet, or two for one
+fail for another reason) and no premise about any byte, neither the 8
+bytes at its candidate address nor those of the name it is for. A slot of a clash of two (two slots that meet, or two for one
 name) is dropped with the other, so the kept slots are for distinct
 names and pairwise apart (`LinkWithFacts.gotKept_pairwise`). A name of
 our units keeps no slot. A link with no candidate reads none of our

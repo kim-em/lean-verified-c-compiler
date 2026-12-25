@@ -3917,9 +3917,12 @@ that pass the slot rules (`gotKept`, `Component.gotSlotBad`) and drops
 the rest. Two candidates that reach `gotKept` and clash are both
 dropped, so the kept ones of a successful link are for distinct names
 and pairwise apart (`LinkWithFacts.gotKept_pairwise`). In the joint
-link every candidate reaches it, a raw `$` spelling listed twice. It sets `Linked.fixedLoad` to
-`cs.any (·.fixedLoad)`. Neither field is read by the link's checks, by
-the model (`Linked.exe`, `Linked.model`) or by any current correctness
+link every candidate reaches it, a raw `$` spelling listed twice. The
+link reads the component fields only to fill the two output fields:
+`Linked.got` (the kept candidates) and `Linked.fixedLoad`
+(`cs.any (·.fixedLoad)`). Neither `Linked.got` nor `Linked.fixedLoad`
+is read by the link's checks, by the model (`Linked.exe`,
+`Linked.model`), by the loader's checks or by any current correctness
 statement. `Linked.wfErrors` still refuses every `.got` operand
 (`modifier`) when the link reaches it. The slot metadata adds no premise
 about any byte: a dropped candidate's bytes keep only the ordinary

@@ -430,7 +430,7 @@ theorem gotKept_pairwise (cs : List Component) :
     simp only [Component.gotSlotBad, Bool.not_or, Bool.and_eq_true, Bool.not_not, decide_eq_false_iff_not,
       Bool.not_eq_true'] at hbad
     have := hbad.1.2
-    simp only [decide_eq_false_iff_not, Nat.not_lt] at this
+    simp only [Nat.not_lt] at this
     exact this
   · intro a b hab
     simp only [p, Bool.or_eq_false_iff, beq_eq_false_iff_ne, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hab

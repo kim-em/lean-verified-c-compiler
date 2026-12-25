@@ -2558,9 +2558,10 @@ own functions' addresses (G6) are ledger 229.
   slots are then pairwise apart and for distinct names
   (`gotKept_pairwise`). Dropping rather than refusing keeps Theorem 1's
   totality, whose `ForeignFor` says nothing of slots (coordinator's
-  ruling, G2a). A dropped slot adds no memory claim: whatever it names
-  (data, our data, code or no piece) keeps the usual piece and loader
-  rules. A retained GOT load (not relaxed) of ours needs a kept slot for
+  ruling, G2a). A dropped slot adds no memory claim: the 8 bytes at its
+  candidate address keep the usual piece and loader rules of the piece
+  that holds them, if any (data, our data or code), and so do the bytes
+  of the name it is for. A retained GOT load (not relaxed) of ours needs a kept slot for
   its name, and is refused otherwise. A relaxed reference to a name the
   image defines needs no slot. The check builds that component from
   the image. A slot is an 8-byte field in an allocated, writable,

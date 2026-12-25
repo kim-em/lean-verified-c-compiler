@@ -788,9 +788,10 @@ both, never only the later one. As a result, the kept slots of a
 successful link are for distinct names and pairwise apart:
 `LinkWithFacts.gotKept_pairwise` proves this from the rules and does not
 assume it. G2a attaches no memory claim to any slot, kept or dropped.
-Whatever a dropped candidate names (its piece's data, our data, code, or
-no piece) stays under the ordinary rules of pieces and the loader, and
-the slot metadata adds no premise about those bytes. This stays sound
+The 8 bytes at a dropped candidate's address (whether they fall in its
+piece's data, our data, code, or no piece) stay under the ordinary rules
+of pieces and the loader, as do the bytes of the name it is for, and the
+slot metadata adds no premise about either. This stays sound
 when the GOT is read (later G2 PRs) because only kept slots will carry
 the loaded-address premise, and a retained GOT load will need a kept
 slot for its name (a reference relaxed to the address of a name the
