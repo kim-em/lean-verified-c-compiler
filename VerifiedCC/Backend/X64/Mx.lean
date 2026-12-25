@@ -224,7 +224,8 @@ inductive Instr where
   semantics they are ordinary, silent accesses (`exec`). Emission
   (`SCtx.instr`) gives `aload` `mov`'s sequence and each other form
   `X86Asm.Atomic`'s directives (docs/design/CONCURRENCY.md 7.1), and
-  selection (PR A4) chooses how rules produce them. An atomic load, `dst := *a` at
+  selection selects them by fixed rules (PR A4; `Rules.aloadRule`,
+  `astoreRule`, `armwRule`, `afenceRule`). An atomic load, `dst := *a` at
   width `w`, zero-extended: `mov`'s meaning (one load of exactly
   `w.bytes` bytes, at every order). -/
   | aload (w : Bits) (dst : VReg) (a : Addr)

@@ -563,7 +563,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       rw [selInstr_indirect, ht]; dsimp only; rw [hsa]
     refine .inr ⟨ρs, m, .callInd rp rs (selDst sig.ret dst) :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va (.call dst (.indirect p) sig args) k).2 b fterm, ?_, ?_, ?_, ?_⟩
     · rw [hB.code]; simp [stut_op, selRest, selBody_cons, selInst_op, hsel]
-    · simp only [stut_op, ne_eq, reduceCtorEq, not_false_eq_true, implies_true, hsel, List.dropLast_concat]
+    · rw [stut_op _ _ _ _ _ _ (fun _ h => by cases h) (fun _ h => by cases h), hsel, List.dropLast_concat]
       rw [execs_append he₁]; exact he₂
     · cases hfd : Mx.findDef (selUnits O gs) s' with
       | none =>

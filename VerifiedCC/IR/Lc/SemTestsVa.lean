@@ -22,8 +22,8 @@ called as `f(1, 5, 7L, -1, s, 9L, 11, (__int128)1 << 70)`, with the
 * `lc_vaArg_class`: the IR type picks the class (an `int` read is no SSE
   step, a `double` one no INTEGER step);
 * `lc_vaArg_isVaArg`: `Instr.isVaArg` tells `vaArg` apart, and it is no
-  atomic operation (`Instr.isAtomic`, which selection refuses until
-  docs/design/ATOMICS.md's PR A4).
+  atomic operation (`Instr.isAtomic`, which selection lowers by its own
+  fixed rules, docs/design/ATOMICS.md's PR A4).
 -/
 
 namespace VerifiedCC.IR.SemTestsVa
@@ -146,8 +146,8 @@ theorem lc_vaArg_class (ρ' : Cfg.Temps) (m m' : Mem) :
     | vaArgSseOvf h0 => cases h0
 
 /-- `va_arg` is told apart (`Instr.isVaArg`; `va_start` is not), and it
-is no atomic operation (`Instr.isAtomic`, which selection refuses until
-docs/design/ATOMICS.md's PR A4). -/
+is no atomic operation (`Instr.isAtomic`, which selection lowers by its
+own fixed rules, docs/design/ATOMICS.md's PR A4). -/
 theorem lc_vaArg_isVaArg :
     (Instr.vaArg (t := .cint) ⟨2⟩ (.temp ⟨1⟩) false).isVaArg = true ∧
       (Instr.vaStart (.temp ⟨1⟩)).isVaArg = false ∧

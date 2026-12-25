@@ -2902,10 +2902,9 @@ theorem lc_armw_frag :
   · rfl
 
 /-- The atomic operations are told apart from the ordinary ones
-(`Instr.isAtomic`); selection's `scaleOkB` matches the constructors
-itself, and an instruction it accepts is not atomic
-(`isAtomic_of_scaleOkB`), until docs/design/ATOMICS.md's PR A4. The
-flat machine runs them since PR A2 (`Bridge.FlatTests`). -/
+(`Instr.isAtomic`), which selection's proof sends to `Select.item_atom`
+since docs/design/ATOMICS.md's PR A4. The flat machine runs them since
+PR A2 (`Bridge.FlatTests`). -/
 theorem lc_atomic_isAtomic :
     (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst .char).isAtomic = true ∧
     (Instr.afence .relaxed).isAtomic = true ∧

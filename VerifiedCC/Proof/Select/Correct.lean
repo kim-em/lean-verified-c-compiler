@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Select.Terms
-import VerifiedCC.Proof.Select.Vol
+import VerifiedCC.Proof.Select.Atom
 
 /-!
 # `Select.correct`
@@ -91,11 +91,23 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
     · -- `va_end` has no code: its flat step is silent and matches nothing.
       obtain ⟨p, rfl⟩ := hve
       exact itemOK_lift rfl (Cfg.FStep.instr rfl) (itemOK hgs hwf (hB.tail rfl))
+    by_cases hwk : ∃ o, i = .afence o ∧ o ≠ .seqCst
+    · -- A fence weaker than `seq_cst` has no code (`Rules.fenceCode`):
+      -- its flat step is silent and matches nothing.
+      obtain ⟨o, rfl, ho⟩ := hwk
+      exact itemOK_lift (stut_fence _ _ _ _ _ _ ho) (Cfg.FStep.instr rfl)
+        (itemOK hgs hwf (hB.tail (by cases o <;> first | rfl | exact absurd rfl ho)))
+    by_cases ha : i.isAtomic = true
+    · -- `instExtra` accepts only the atomic operations selection takes.
+      obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
+      have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
+      refine item_atom hB ?_
+      cases i <;> simp_all [instExtra, scaleOkB, atomSelB, IR.Instr.isAtomic]
     by_cases hc : ∃ dst f sig args, i = .call dst f sig args
     · obtain ⟨dst, f, sig, args, rfl⟩ := hc
       exact item_call hgs hwf hB
     · cases hv : Cfg.isVol i
-      · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv
+      · exact item_instr hgs hB (fun dst f sig args h => hc ⟨dst, f, sig, args, h⟩) hv (by simpa using ha)
           (fun p h => hve ⟨p, h⟩)
       · exact item_vol hB hv
 

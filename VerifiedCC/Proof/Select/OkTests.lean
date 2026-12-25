@@ -316,24 +316,58 @@ theorem ptrDiff_select_floor :
       (0x1000 - 0x1001 : BitVec 64).sdiv 4 = 0 := by
   refine ⟨by decide +kernel, by decide, by decide⟩
 
-/-! ### Atomic operations (interim, docs/design/ATOMICS.md)
+/-! ### Atomic operations (docs/design/ATOMICS.md, PR A4)
 
-Until PR A4 selection refuses each atomic operation (`scaleOkB`); the
-bridge's premise accepts it (`StaticInst`), as it accepts a plain load of
-the same object, which both accept: since PR A2, but for the atomic
-accesses from A5-1c-ii, whose hit of a volatile bit the flat machine
-matches since A5-1c-iii (`Cfg.FStep.atomVol`). -/
+Selection accepts each atomic operation since PR A4 (`scaleOkB`), but
+for a bitwise read-modify-write; the bridge's premise accepts it
+(`StaticInst`), as it accepts a plain load of the same object: since PR
+A2, but for the atomic accesses from A5-1c-ii, whose hit of a volatile
+bit the flat machine matches since A5-1c-iii (`Cfg.FStep.atomVol`). -/
 
 def aloadOnly : Cfg.Func := fn1 [.op (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .char)] ret7
 def astoreOnly : Cfg.Func := fn1 [.op (.astore (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst)] ret7
 def armwOnly : Cfg.Func := fn1 [.op (.armw .add ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .relaxed .char)] ret7
 def afenceOnly : Cfg.Func := fn1 [.op (.afence .seqCst)] ret7
 def plainLoadOnly : Cfg.Func := fn1 [.op (.load (t := .cint) ⟨1⟩ (.slot 0) 4 .plain)] ret7
+def xchgOnly : Cfg.Func := fn1 [.op (.armw .xchg ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst .plain)] ret7
+def subOnly : Cfg.Func := fn1 [.op (.armw .sub ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .acqRel .plain)] ret7
+def acquireOnly : Cfg.Func := fn1 [.op (.afence .acquire)] ret7
 
-theorem atomic_refused :
-    ShapeExtra.check (unitOf aloadOnly) = false ∧ ShapeExtra.check (unitOf astoreOnly) = false ∧
-      ShapeExtra.check (unitOf armwOnly) = false ∧ ShapeExtra.check (unitOf afenceOnly) = false ∧
-      ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
+/-- The bitwise read-modify-writes, refused until PR A7 whether or not
+the old value is used (docs/design/ATOMICS.md, section 4). -/
+def andOnly : Cfg.Func := fn1 [.op (.armw .and ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst .plain)] ret7
+def orOnly : Cfg.Func := fn1 [.op (.armw .or ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst .plain)] ret7
+def xorOnly : Cfg.Func := fn1 [.op (.armw .xor ⟨1⟩ (.slot 0) (.const (s := true) (w := .b32) 1) 4 .relaxed .plain)] ret7
+
+/-- Since PR A4 selection accepts each atomic operation it selects: the
+load, the store, the exchange, the add and sub, and every fence. -/
+theorem atomic_accepted :
+    ShapeExtra.check (unitOf aloadOnly) = true ∧ ShapeExtra.check (unitOf astoreOnly) = true ∧
+      ShapeExtra.check (unitOf armwOnly) = true ∧ ShapeExtra.check (unitOf afenceOnly) = true ∧
+      ShapeExtra.check (unitOf xchgOnly) = true ∧ ShapeExtra.check (unitOf subOnly) = true ∧
+      ShapeExtra.check (unitOf acquireOnly) = true ∧ ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
+
+theorem bitwise_rmw_refused :
+    ShapeExtra.check (unitOf andOnly) = false ∧ ShapeExtra.check (unitOf orOnly) = false ∧
+      ShapeExtra.check (unitOf xorOnly) = false := by decide
+
+/-- The selected code: a weaker fence has none, a `seq_cst` one is
+`afence`; a load into the destination's register; a read-modify-write's
+operand in a scratch register, then `axchg` or `axadd` (`sub` set for a
+sub). -/
+theorem atomic_code :
+    (selInstr [] none (.afence .acquire) 0).1 = [] ∧ (selInstr [] none (.afence .release) 0).1 = [] ∧
+      (selInstr [] none (.afence .seqCst) 0).1 = [.afence] ∧
+      (selInstr [] none (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .plain) 0).1 =
+        [.aload .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 }] ∧
+      (selInstr [] none (.armw .sub (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .seqCst .plain) 0).1 =
+        [.axadd true .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 } (tempReg (t := .cint) ⟨2⟩)] ∧
+      (selInstr [] none (.armw .xchg (t := .cint) ⟨1⟩ (.slot 0) (.const 7) 4 .seqCst .plain) 0).1 =
+        [.mov .b64 (tmpReg 0) (.imm 7), .axchg .b32 (tempReg (t := .cint) ⟨1⟩) { base := .slot 0 } (tmpReg 0)] ∧
+      (selInstr [] none (.astore (t := .cint) (.slot 0) (.temp ⟨2⟩) 4 .release) 0).1 =
+        [.astore .b32 .release { base := .slot 0 } (tempReg (t := .cint) ⟨2⟩)] ∧
+      (selInstr [] none (.armw .and (t := .cint) ⟨1⟩ (.slot 0) (.temp ⟨2⟩) 4 .seqCst .plain) 0).1 = [] := by
+  decide +kernel
 
 theorem atomic_static :
     Bridge.StaticFn aloadOnly ∧ Bridge.StaticFn astoreOnly ∧ Bridge.StaticFn armwOnly ∧

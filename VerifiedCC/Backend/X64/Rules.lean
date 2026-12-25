@@ -729,8 +729,8 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 /-! ### Soundness -/
 
 /-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; no
-dynamic pointer operation and no atomic operation, which have no tile
-yet. -/
+dynamic pointer operation, which has no tile yet, and no atomic
+operation, which has none (selection lowers it by its fixed rule). -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
@@ -741,8 +741,8 @@ def ScaleLegal : IR.Instr → Prop
 (`ShapeExtra`, checked by `checkLinearised`): a `ptrDiff`'s scale in
 range, no dynamic pointer operation (`ptrAddDyn`, `ptrDiffDyn`), which
 selection refuses until milestone 9's PR 5, and no atomic operation,
-which selection refuses (`scaleOkB`) until docs/design/ATOMICS.md's PR
-A4. -/
+which is no table instruction: selection lowers it by its fixed rule
+(docs/design/ATOMICS.md, PR A4; `Select.item_atom`). -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an
@@ -905,13 +905,22 @@ inductive FSig where
   `va_list` fields (`Rules.vaArgCode`), which no table pattern
   describes. -/
   | vaArg (t : Sty)
+  /-- The atomic operations of type `t` (`IR.Instr.aload`, `astore`,
+  `armw`; docs/design/ATOMICS.md, PR A4): not table signatures, so no
+  rule fuses one into another instruction (an atomic access is one
+  access of exactly its width). Each is its address, its operand in a
+  register, then one `Mx` atomic instruction (`Rules.aloadRule`,
+  `astoreRule`, `armwRule`). -/
+  | aload (t : Sty)
+  | astore (t : Sty)
+  | armw (t : Sty)
+  /-- A fence (`IR.Instr.afence`): `Mx.Instr.afence` at `seq_cst`, no
+  code at a weaker order (`Rules.afenceRule`). -/
+  | afence
   /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
-  `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
-  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md):
-  selection refuses them, through `ShapeExtra` (`Select.instExtra`),
-  until milestone 9's PR 5 (the dynamic forms) and PR A4 (the atomic
-  operations); their fixed rule emits no code and is never reached from
-  a checked unit. -/
+  `Cfg.Inst.dynAlloc`, `alloca`): selection refuses them, through
+  `ShapeExtra` (`Select.instExtra`), until milestone 9's PR 5; their
+  fixed rule emits no code and is never reached from a checked unit. -/
   | dyn
   deriving DecidableEq, Repr
 
@@ -1004,7 +1013,11 @@ instance : HasSig IR.Instr where
     | .vaEnd _ => .fixed .vaEnd
     | .vaCopy .. => .fixed .vaCopy
     | .vaArg (t := t) .. => .fixed (.vaArg t)
-    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
+    | .aload (t := t) .. => .fixed (.aload t)
+    | .astore (t := t) .. => .fixed (.astore t)
+    | .armw (t := t) .. => .fixed (.armw t)
+    | .afence _ => .fixed .afence
+    | .ptrAddDyn .. | .ptrDiffDyn .. => .fixed .dyn
 
 instance : HasSig Cfg.Inst where
   sigOf
@@ -1069,7 +1082,8 @@ return's result type, a volatile access's accessed type). -/
 def Sigs.fixed : List FSig :=
   (none :: Sty.all.map some).map .callDirect ++ (none :: Sty.all.map some).map .callInd ++ [.alloc, .free, .jump] ++
     ints.map (fun p => .branch p.1 p.2) ++ (none :: Sty.all.map some).map .ret ++ [.trap] ++
-    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.vaStart, .vaEnd, .vaCopy] ++ Sty.all.map .vaArg ++ [.dyn]
+    Sty.all.map .vload ++ Sty.all.map .vstore ++ [.vaStart, .vaEnd, .vaCopy] ++ Sty.all.map .vaArg ++
+    Sty.all.map .aload ++ Sty.all.map .astore ++ Sty.all.map .armw ++ [.afence, .dyn]
 
 /-- Every signature of the IR. -/
 def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
@@ -1077,17 +1091,19 @@ def Sigs.all : List OpSig := Sigs.table.map .table ++ Sigs.fixed.map .fixed
 /-! ### Fixed rules
 
 Calls, the lifetime instructions, the terminators (SSA.md 6.2), the
-volatile accesses and the varargs builtins: a fixed lowering per
-signature, parametric in the expression tiler, which lowers their
-operand expressions. The soundness of the calls, terminators and
-volatile accesses is a simulation-step lemma each (a call suspends the
-frame, a terminator transfers control, a volatile access is a labelled
-step; none of these is a straight-line `Mx.execs` run):
-`item_call` (`Proof/Select/Calls.lean`), `item_jump`, `item_branch`,
-`item_ret`, `item_trap` (`Proof/Select/Terms.lean`), `item_vol`
-(`Proof/Select/Vol.lean`), and the erasure of `alloc`, `free` and
-`vaEnd` (`Proof/Select/Correct.lean`, `itemOK`'s cases, by
-`itemOK_lift`); `va_start`'s and `va_arg`'s code are straight-line
+volatile accesses, the varargs builtins and the atomic operations: a
+fixed lowering per signature, parametric in the expression tiler, which
+lowers their operand expressions. The soundness of the calls,
+terminators, volatile accesses and atomic operations is a
+simulation-step lemma each (a call suspends the frame, a terminator
+transfers control, a volatile access is a labelled step, an atomic
+access is labelled where it hits a volatile byte; none of these is a
+straight-line `Mx.execs` run): `item_call` (`Proof/Select/Calls.lean`),
+`item_jump`, `item_branch`, `item_ret`, `item_trap`
+(`Proof/Select/Terms.lean`), `item_vol` (`Proof/Select/Vol.lean`),
+`item_atom` (`Proof/Select/Atom.lean`), and the erasure of `alloc`,
+`free`, `vaEnd` and a fence weaker than `seq_cst`
+(`Proof/Select/Correct.lean`, `itemOK`'s cases, by `itemOK_lift`); `va_start`'s and `va_arg`'s code are straight-line
 runs, proved with the other instructions' tiles (`Select.selInstr_flat`,
 by `vaStart_flat` and `vaArg_flat`). -/
 
@@ -1097,7 +1113,8 @@ abbrev ETiler := (t : Sty) → Expr t → Nat → Tile
 /-- What a fixed rule lowers, by its signature: a call's destination,
 callee and arguments; the slots of a lifetime instruction; a
 terminator's operands; a volatile load's destination and address, a
-volatile store's address and stored value. -/
+volatile store's address and stored value; an atomic operation's
+destination, address, operand, order and operation. -/
 def FSig.Node : FSig → Type
   | .callDirect _ => Option ATemp × SymRef × List AExpr
   | .callInd _ => Option ATemp × Expr .ptr × List AExpr
@@ -1113,12 +1130,17 @@ def FSig.Node : FSig → Type
   | .vaEnd => Unit
   | .vaCopy => Expr .ptr × Expr .ptr
   | .vaArg t => Temp t × Expr .ptr
+  | .aload t => Temp t × Expr .ptr
+  | .astore t => Expr .ptr × Expr t × LeanCFrontend.Ast.MemOrder
+  | .armw t => ARmwOp × Temp t × Expr .ptr × Expr t
+  | .afence => LeanCFrontend.Ast.MemOrder
   | .dyn => Unit
 
 /-- What a fixed rule produces: an instruction's code, or a terminator's
 code and `Mx` terminator. -/
 def FSig.Code : FSig → Type
-  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .vaStart | .vaEnd | .vaCopy | .vaArg _ | .dyn => List Mx.Instr
+  | .callDirect _ | .callInd _ | .alloc | .free | .vload _ | .vstore _ | .vaStart | .vaEnd | .vaCopy | .vaArg _
+  | .aload _ | .astore _ | .armw _ | .afence | .dyn => List Mx.Instr
   | _ => List Mx.Instr × Mx.Term
 
 /-- A fixed rule of signature `s`. Its lowering numbers scratch registers
