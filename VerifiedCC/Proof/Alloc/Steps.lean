@@ -121,7 +121,7 @@ theorem runRel_resume {c' c : Act} {ret' ret : Option (Bits × Bool × Option VR
     RunRel S { c' with regs := ρ', heap := h' } is' t' { c with regs := ρ, heap := h } is t := by
   obtain ⟨l, b, pre, i, hb, hbody, hterm, _, _⟩ := hs.pos
   exact ⟨⟨hs.same.unit, hs.same.base, hs.same.frame, hs.same.outSP, hh, hs.same.slots, hs.same.sig, hs.same.va,
-    hs.same.vaOut, hs.same.sp, hs.same.dyn⟩, hs.fn,
+    hs.same.vaOut, hs.same.sp, hs.same.dyn, hs.same.tables⟩, hs.fn,
     ⟨l, b, pre ++ [i], hb, by simp [hbody], hterm⟩, hs.ecode, hs.eterm, hr⟩
 
 /-- The value returned by the renamed callee is the original's. -/

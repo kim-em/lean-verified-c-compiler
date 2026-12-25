@@ -2407,9 +2407,38 @@ def sourceCheck (p : Program) : Except CompileError Unit :=
     else .error (.internal "lower" "the unit does not have the facts of Typed and Scoped")
   else .error (.rejected rs)
 
-/-- Lower one translation unit: reject it if the intake does not accept
-it (`sourceCheck`), otherwise lower it for x86-64 Linux, with the floats
-slice (#692, S3b). -/
+/-- Lower one translation unit for the C-level target `T` (the back
+end's, `Backend.cTarget`; milestone 13, R3): if the intake does not
+accept it (`sourceCheck`), the intake's error unchanged (a rejection, or
+its internal error); otherwise, if the unit's recorded target name
+(`Program.target`) is not `T.name`, an internal error; otherwise lower
+it at `T`, with the floats slice (#692, S3b).
+
+The intake is still x86-64's (`Slice.checkAt` requires the recorded
+name `Slice.targetName`, x86-64 Linux's; per-target intake is milestone
+13's S2), so at `T := Target.x86_64_linux` the name check never fails on
+an accepted unit (`Proof.Lower.sourceCheck_target`,
+docs/COMPLETENESS.md, row 3b), and at a `T` whose name is not x86-64
+Linux's no unit reaches `Lower.unit`. The check compares names
+only, not the targets' other fields; it is made here so that a back end
+never lowers a unit whose recorded name is another target's, whatever
+the intake becomes. -/
+def lowerFor (T : Target) (p : Program) : Except CompileError Lc.Unit :=
+  match sourceCheck p with
+  | .ok () =>
+    if p.target == T.name then Lower.unit T p true
+    else .error (.internal "lower" s!"the unit was elaborated for '{p.target}', not the back end's target '{T.name}'")
+  | .error e => .error e
+
+/-- The lowering at x86-64 Linux, the C-level target of the x86-64 back
+end (`Backend.x64.cTarget`): `lowerFor Target.x86_64_linux`
+(`Proof.Lower.lowerFor_x86_64`), whose name check never fails on a
+unit the intake accepts, and the specialisation the lowering's proofs
+and the composition are stated about. It is defined without the check so
+that those proofs see the intake's decision and `Lower.unit` directly.
+It goes when they are stated over the supported targets (milestone 13,
+R4a, `Target.Supported`;
+docs/design/AARCH64.md). -/
 def lower (p : Program) : Except CompileError Lc.Unit :=
   match sourceCheck p with
   | .ok () => Lower.unit Target.x86_64_linux p true

@@ -255,6 +255,30 @@ theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).
     rcases hs with hs | hs
     · exact sub_l s (h.2.1 s hs)
     · rw [resOK_slots (selExpr_resOK opt v _)] at hs; cases hs
+  | aload x p al o kd =>
+    rw [selInstr_aload]
+    have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
+    exact (CodeIn.slotsIn h.1).append (.single (by simpa [Mx.Instr.slots] using h.2.1))
+  | astore p v al o =>
+    rw [selInstr_astore]
+    have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
+    refine (((CodeIn.slotsIn h.1).mono sub_l).append ((toReg_selExpr_slots v _).mono sub_r)).append (.single ?_)
+    intro s hs
+    simp only [Mx.Instr.slots] at hs
+    exact sub_l s (h.2.1 s hs)
+  | armw op x p v al o kd =>
+    rw [selInstr_armw]
+    split
+    · have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
+      refine (((CodeIn.slotsIn h.1).mono sub_l).append ((toReg_selExpr_slots v _).mono sub_r)).append (.single ?_)
+      intro s hs
+      have hs' : s ∈ (selAddr (ET opt) p k).2.1.slots := by
+        cases op <;> simpa [Rules.armwInstr, Mx.Instr.slots] using hs
+      exact sub_l s (h.2.1 s hs')
+    · exact .nil
+  | afence o =>
+    rw [selInstr_afence]
+    cases o <;> first | exact .nil | exact .single (by simp [Mx.Instr.slots])
   | vaStart p =>
     rw [selInstr_vaStart]
     rcases va with _ | ⟨gp, fp, o⟩
@@ -315,7 +339,7 @@ theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).
     · exact sub_l s (h.2.1 s (by simpa [Mx.Addr.slots] using hs))
     · rw [resOK_slots (selExpr_resOK opt v _)] at hs; cases hs
   | _ =>
-    rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl]
+    rw [selInstr_tile opt va (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
     exact CodeIn.slotsIn (tileInstr_in opt _ ⟨fun _ h => h, fun _ _ => trivial⟩ k)
 
 theorem selTerm_slots (t : Cfg.Term) (k : Nat) :
@@ -524,22 +548,24 @@ def isTempArg : AExpr → Bool
 /-- The scale of a `ptrDiff` is positive and below `2 ^ 63` (element
 sizes). Milestone 9's dynamic pointer arithmetic (`ptrAddDyn`,
 `ptrDiffDyn`), whose stride is a run-time value, is refused here until
-milestone 9's PR 5 selects it (interim); so are the atomic operations,
-until docs/design/ATOMICS.md's PR A4 selects them (interim). A bit-field
-access's layout is one selection lowers (`Rules.BfSel`: a guard that
-BF-3's planned typing check for an accessed field implies,
-docs/design/BITFIELDS.md, section 2). -/
+milestone 9's PR 5 selects it (interim). The atomic operations are
+selected by their fixed rules (docs/design/ATOMICS.md, PR A4), but for a
+bitwise read-modify-write (`Rules.armwSel`), refused until PR A7's
+`cmpxchg` loop, whether or not its old value is used: a completeness
+limit. A bit-field access's layout is one selection lowers
+(`Rules.BfSel`: a guard that BF-3's typing check for an accessed field,
+`Typed.bfMemberOk` at `bf := true`, implies; docs/design/BITFIELDS.md,
+section 2). -/
 def scaleOkB : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
-  | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => false
+  | .ptrAddDyn .. | .ptrDiffDyn .. => false
   | .bfload _ _ bf _ | .bfstore _ _ bf _ _ => decide (Rules.BfSel bf)
+  | .armw op .. => Rules.armwSel op
   | _ => true
 
 theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = false := by
   cases i <;> simp_all [scaleOkB, IR.Instr.isDyn]
 
-theorem isAtomic_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isAtomic = false := by
-  cases i <;> simp_all [scaleOkB, IR.Instr.isAtomic]
 
 
 /-- What selection's correctness needs of an instruction: `scaleOkB`

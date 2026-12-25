@@ -7,8 +7,8 @@ import VerifiedCC.IR.Expr.Sem
 /-!
 # Constant folding (M1)
 
-docs/design/OPT.md, sections 3.2 and 8 (PR 1c). The first middle-end
-pass: every integer operator whose operands are constants, after their
+docs/design/OPT.md, sections 3.2 and 8 (PR 1c). A middle-end pass (the
+first when it landed; since M3-c-3b after slot promotion): every integer operator whose operands are constants, after their
 own folding, is replaced by the constant it evaluates to, where it
 evaluates (`Expr.eval`). An operator with an undefined case on its
 constant operands (signed overflow, a division by zero, a shift count
