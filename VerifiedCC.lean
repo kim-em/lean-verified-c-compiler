@@ -354,6 +354,7 @@ import VerifiedCC.Proof.Emit.SimFlt
 import VerifiedCC.Proof.Emit.SeqDiv
 import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimMem
+import VerifiedCC.Proof.Emit.SimAtomHit
 import VerifiedCC.Proof.Emit.SimBr
 import VerifiedCC.Proof.Emit.SimRet
 import VerifiedCC.Proof.Emit.EnvMirror

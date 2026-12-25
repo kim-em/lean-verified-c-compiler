@@ -467,27 +467,39 @@ def CallSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool �
   ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
     ((∃ f args, b.body[k]? = some (.call f args ret)) ∨ ∃ g args, b.body[k]? = some (.callInd g args ret))
 
+/-- The accesses after which the code continues with `callRet` of the
+result `(w, false, some d)` (`ContSite`): a volatile load, and an atomic
+load, exchange or fetch-add, of width `w` into `d`. -/
+def ContAcc (w : Bits) (d : Mx.VReg) : Mx.Instr → Prop
+  | .vload w' d' _ | .aload w' d' _ | .axchg w' d' _ _ | .axadd _ w' d' _ _ => w' = w ∧ d' = d
+  | _ => False
+
 /-- Instruction `k` of block `l` of `c`'s function is one whose code
 continues, at its continuation (`contAddr`), with `callRet` of its
 result `ret` (for a result of width `w`: a floating one moved from
 `%xmm0` into `rax`, the zero extension of `rax` from `w`, nothing at 64
 bits, then the store of `rax` into the result's home; nothing for no
 result): a call (`CallSite`), or
-a volatile load `vload w d _`, whose result is `(w, false, some d)`,
-from `rax` (volatile part (c)).
-A load's code is its address, its access's label (`volLabel`) and its
-access (`callPre`), then exactly a call's `callRet`; its access's step completes the source's volatile
-event, so the code after it is a continuation, as after a call's
-return. Only `ContAt` uses this: a frame's return address is a call's
-(`Rest`'s `CallSite`), never a load's. -/
+an access whose result is `(w, false, some d)`, from `rax` (`ContAcc`):
+a volatile load `vload w d _` (volatile part (c)), or an atomic load,
+exchange or fetch-add with destination `d` at width `w`, whose access
+hits a volatile byte (docs/design/ATOMICS.md, A5-1c-iii-b).
+Such an instruction's code is its access and what precedes it
+(`callPre`; for a volatile load, its address, its access's label,
+`volLabel`, and its access), then exactly a call's `callRet`; its
+access's step completes the source's volatile event, so the code after
+it is a continuation, as after a call's return. Only `ContAt` uses
+this: a frame's return address is a call's (`Rest`'s `CallSite`), never
+an access's. -/
 def ContSite (c : Mx.Act) (l : IR.Label) (k : Nat) (ret : Option (Bits × Bool × Option Mx.VReg))
     (is : List Mx.Instr) (t : Mx.Term) : Prop :=
   CallSite c l k ret is t ∨
     ∃ b, c.fn.block l = some b ∧ is = b.body.drop (k + 1) ∧ t = b.term ∧
-      ∃ w d x, ret = some (w, false, some d) ∧ b.body[k]? = some (.vload w d x)
+      ∃ w d i, ret = some (w, false, some d) ∧ b.body[k]? = some i ∧ ContAcc w d i
 
 /-- The return address of the call at instruction `k` of block `l`, or
-the address just after the access of a volatile load there. -/
+the address just after the access of a volatile load or of an atomic
+access with a result there (`ContAcc`). -/
 def contAddr (E : ECtx) (c : Mx.Act) (l : IR.Label) (k : Nat) : BitVec 64 :=
   (E.addr (E.pl.cont c.unit (fidx E c) l k)).toBitVec
 
@@ -636,7 +648,8 @@ def EntryAt (E : ECtx) (s : MachineState) (a : Mx.Act) (l : IR.Label) (k : Nat) 
   EntryCore E s a l k stk ctl ∧ a.fn.va = none
 
 /-- Just after the `call` of instruction `k - 1`, its callee returned
-(or just after the access of a volatile load `k - 1`: `ContSite`):
+(or just after the access of a volatile load or of an atomic access
+with a result `k - 1`: `ContSite`):
 the result's low bits, of the result's width, in `rax`, or for an SSE
 one in `%xmm0`'s low 64 bits (`retVal`; the register may hold other bits
 above the width, which the code after the call discards when it

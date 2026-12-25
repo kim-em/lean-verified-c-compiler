@@ -65,6 +65,7 @@ theorem execs_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame
       · cases h
 
 theorem execs_wrong_star {a : Act} {is rest : List Instr} {t : Term} {stk : List Frame} {m : FMem}
+    (hs : ∀ i ∈ is, i.isAtomic = false)
     (h : execs P FL (ordReserved FL a stk) a m is = .wrong) :
     Star (lts P FL O) (.run a (is ++ rest) t stk m) [] .wrong := by
   induction is generalizing a m with
@@ -73,9 +74,10 @@ theorem execs_wrong_star {a : Act} {is rest : List Instr} {t : Term} {stk : List
       simp only [execs] at h
       split at h
       · rename_i ρ₁ m₁ he
-        exact .step (l := none) (Step.exec he) (ih (a := { a with regs := ρ₁ }) h)
+        exact .step (l := none) (Step.exec he)
+          (ih (a := { a with regs := ρ₁ }) (fun i hi => hs i (List.mem_cons_of_mem _ hi)) h)
       · rename_i he
-        exact .step (l := none) (Step.execWrong he) (.refl _)
+        exact .step (l := none) (Step.execWrong (atomHit_of_not_atomic FL (hs i List.mem_cons_self)) he) (.refl _)
       · cases h
 
 end Exec
