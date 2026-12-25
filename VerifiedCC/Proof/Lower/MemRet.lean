@@ -2,7 +2,7 @@
 Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
-import VerifiedCC.Proof.Lower.MemStep
+import VerifiedCC.Proof.Lower.ExprDone
 
 /-!
 # The return of a call returned in memory into its caller
@@ -27,6 +27,49 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Frontend VerifiedCC.C VerifiedCC.Proof.CStep VerifiedCC.Proof.Progress
 open VerifiedCC.Sem VerifiedCC.C.Mem
+
+/-- **A suspended match is at no context with temporaries**: an
+expression with a hole suspended in an ordinary call (`EMatch.susp`)
+has none (`.tmps`), which only a call returned in memory adds. With
+`Progress.ResOK`, a callee with a result object has no such caller
+(`susp_not_res`). -/
+def NoTmpsSusp (EM : EMatch) : Prop :=
+  ∀ X e c k a dst code B a' (_ : C.Mem), EM.susp X e c k a dst code B a' → e.holes ≠ 0 → c.tmpsOf = []
+
+theorem fullR_tmpsOf {fl : Bool} {G rt X c k r n tail B} (h : FullRAt fl G rt X c k r n tail B) : c.tmpsOf = [] := by
+  cases h <;> rfl
+
+theorem decR_tmpsOf {fl : Bool} {X c k t code B} (h : DecRAt fl X c k t code B) : c.tmpsOf = [] := by
+  cases h <;> rfl
+
+/-- **The expression match is `NoTmpsSusp`**: the suspended expression,
+its hole plugged (`hole_plug`, `Plug.plugRet`) with `.void`, a value for
+every destination, is `FullMAt`, whose contexts (`FullRAt`, `DecRAt`)
+have no temporaries. -/
+theorem exprMatch_noTmpsSusp (fl : Bool) (us : List Lc.Unit) : NoTmpsSusp (exprMatchAt fl us) := by
+  intro X e c k a dst code B a' m hs hh
+  obtain ⟨fp, hp⟩ := hole_plug e hh
+  obtain ⟨_, hp⟩ := hp (.val .void fp.settleCall)
+  obtain ⟨e', hr⟩ := hp.plugRet
+  have hd : DstOK dst .void := by
+    rcases dst with _ | ⟨t, x⟩
+    · rfl
+    · cases t <;> simp [DstOK, RetVal, TyOK]
+  rcases hs fp e' .void m hr hd with ⟨_, _, _, _, _, -, -, hf⟩ | ⟨_, _, _, -, -, hd⟩ |
+    ⟨_, _, _, _, _, _, _, -, -, -, -, hf⟩
+  · exact fullR_tmpsOf hf
+  · exact decR_tmpsOf hd
+  · exact fullR_tmpsOf hf
+
+/-- **A callee with a result object has no ordinary suspended caller**
+(`NoTmpsSusp`, `Progress.ResOK`: its caller's context holds the object's
+block among its temporaries). -/
+theorem susp_not_res {EM : EMatch} (hN : NoTmpsSusp EM) {L : C.Linked} {m : C.Mem} {a a₀ : C.Act} {e c k stk p}
+    {X dst code B a'} (hr : Progress.ResOK L m a (.internal e c k a₀ :: stk)) (hp : a.resDest = some p)
+    (hs : EM.susp X e c k a₀ dst code B a') (hh : e.holes ≠ 0) : False := by
+  rcases hr.1 with h | ⟨b, -, hb, -⟩
+  · rw [hp] at h; cases h
+  · rw [hN _ _ _ _ _ _ _ _ _ m hs hh] at hb; cases hb
 
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool}
 
