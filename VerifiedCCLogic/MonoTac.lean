@@ -7,13 +7,17 @@ import Lean.Elab.Tactic
 /-!
 # `mono_facts`
 
-`mono_facts [f₁, …]` adds, for each equation hypothesis `hx` and each
-term `f` (the listed terms and the local hypotheses that are
-implications or `∀`s), the hypothesis `f … hx` when `hx` fits `f`'s last
-premise, filling any other propositional premise left open with a
-hypothesis of its type, and the result has no metavariable left. It
-saturates one
-round: what it adds is not itself fed back. The proofs that a value a
+`mono_facts [f₁, …]` adds, for each equation hypothesis `hx` (its type
+an `Eq` up to reducible unfolding) and each term `f` (the listed terms
+and the local hypotheses whose type is an implication or a `∀` up to
+reducible unfolding), the hypothesis `f … hx` when `hx` fits `f`'s last
+premise (up to definitional equality), each other propositional premise
+left open is filled by the first hypothesis of its type in context
+order, with no backtracking, and the result has no metavariable, of
+terms or of universes, left. It is a heuristic that adds facts and never
+closes or changes the goal, so a missed application only leaves a goal
+unproved. It saturates one round: what it adds is not itself fed
+back. The proofs that a value a
 pure expression has in one memory it has in another
 (`vals_liveLE_all`) use it to turn each sub-expression's value in the
 first memory into its value in the second.
@@ -28,11 +32,11 @@ elab "mono_facts" "[" ts:term,* "]" : tactic => withMainContext do
   let mut srcs : Array (Option Syntax × Option Expr) := #[]
   for t in ts.getElems do srcs := srcs.push (some t.raw, none)
   for d in hyps do
-    if (← instantiateMVars d.type).isForall then srcs := srcs.push (none, some d.toExpr)
+    if (← whnfR (← instantiateMVars d.type)).isForall then srcs := srcs.push (none, some d.toExpr)
   for (stx, ex) in srcs do
     for hx in hyps do
       let hxT ← instantiateMVars hx.type
-      unless hxT.isAppOfArity ``Eq 3 do continue
+      unless (← whnfR hxT).isAppOfArity ``Eq 3 do continue
       let ok ← observing? do
         let f ← match stx, ex with
           | some t, _ => Term.withSynthesize (Term.elabTerm t none)
@@ -53,7 +57,7 @@ elab "mono_facts" "[" ts:term,* "]" : tactic => withMainContext do
               a.mvarId!.assign d.toExpr
               break
         let pf ← instantiateMVars (mkAppN f args)
-        if pf.hasExprMVar then failure
+        if pf.hasMVar || (← inferType pf).hasMVar then failure
         pure pf
       if let some pf := ok then
         let g ← getMainGoal
