@@ -7,10 +7,11 @@ import VerifiedCCSpec.C.Step
 /-!
 # The inherited volatile qualifier of an initialisation step
 
-`C.inheritVol` is the declared type of the subobject unless the
-subobject is volatile only through an enclosing object
-(`C.inheritsVol`), as at the empty path and wherever no enclosing object
-is volatile (`C.volAbove`).
+`C.inheritVol` is the declared type of the subobject unless
+`C.inheritsVol` holds: the subobject is volatile only through an
+enclosing object (`C.volAbove`) and is not complex or `nullptr_t`,
+which keep their declared type. So it is the declared type at the empty
+path and wherever no enclosing object is volatile.
 -/
 
 namespace VerifiedCC.C

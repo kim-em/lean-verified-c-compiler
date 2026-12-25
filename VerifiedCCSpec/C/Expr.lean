@@ -2116,9 +2116,10 @@ format has no rule). -/
   the footprint (of a whole complex object for a complex subobject,
   `TouchKind.whole`). A value that cannot be stored is undefined
   (`RedUB.litStoreUB`), as `Step.initUB`. The subobject is not volatile,
-  nor inside a volatile object (`volAbove`, as `Step.initZero` asks;
-  `Red.litStart` already refuses a literal with a volatile part,
-  `VolPart`, so a store inside a volatile literal has no rule twice). -/
+  nor inside a volatile object (`volAbove` false, asked directly). No
+  such state is reached: `Red.litStart` and `Red.litStartAgg` already
+  refuse a literal with a volatile part (`VolPart`), so a store inside a
+  volatile literal has no rule twice. -/
   | litStore {x steps rest ty fp v hfp hs m b lv path e off sty c al m'} : X.act.locals x = some b →
       X.act.localVar x = some lv → steps.toList = .store path e :: rest →
       subobject X.L.target (X.L.comps X.act.unit) (X.L.enums X.act.unit) lv.type path.toList = some (off, sty) →

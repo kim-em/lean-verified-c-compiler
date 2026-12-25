@@ -7,10 +7,10 @@ import VerifiedCC.Proof.WellTyped.Comps
 /-!
 # No volatile enclosing object in an object of the slice (`C.volAbove`)
 
-`Typed.initStep` checks a zero step's subobject with `!C.volAbove`
-(`C.Step.initZero` asks a scalar or array subobject not to be volatile
-through an enclosing object, `C.inheritsVol`), and a store's with
-`!C.inheritsVol`. An object of the slice (`Proof.WellTyped.Init`'s
+`Typed.initStep` checks a zero step's subobject with `!C.volAbove`, and
+a store's with `!C.inheritsVol`. The typing proof needs exactly that no
+enclosing object along the path is volatile; Progress then builds
+`C.Step.initZero` and `C.Step.initStore` at the declared type. An object of the slice (`Proof.WellTyped.Init`'s
 `Good`) has no volatile member at any depth (`NoVolM`), so no enclosing
 object along any path is volatile (`volAbove_noVolM`).
 -/

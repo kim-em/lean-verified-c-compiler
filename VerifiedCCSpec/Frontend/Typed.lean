@@ -962,10 +962,12 @@ exists (`C.subobject`) within the object (`fits`), and a store stores a
 value of its type, at the subobject's own type (`!C.inheritsVol`: not
 volatile only through an enclosing object, which `C.Step.initStore`
 stores at the inherited type); a zero initialisation's subobject satisfies
-`!C.hasVolatile` and is not inside a volatile object (`!C.volAbove`,
-which `C.Step.initZero` asks of a scalar or an array, `C.inheritsVol`;
-see there; for the
-intake's refusals see `Slice.checkObjTy`
+`!C.hasVolatile` and is not inside a volatile object (`!C.volAbove`).
+That check is stricter than the semantic one, `C.Step.initZero`, which
+asks `C.inheritsVol` false or a structure or union, and so also zeroes
+an unqualified complex or `nullptr_t` leaf or a structure inside a
+volatile object by a plain write. The checker refuses all of them. For
+the intake's refusals see `Slice.checkObjTy`
 for a volatile-qualified object and `Slice.checkCompObj` for an
 aggregate with a volatile member); a string step's array is
 `fits` and admitted by `Slice.strArrOk` (see there; for the semantic

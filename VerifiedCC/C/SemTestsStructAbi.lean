@@ -2016,10 +2016,11 @@ def mVb : Mem :=
   mem1 (objWith 12 (.object true) (.int 7) (L.declTy 0 (.mk (.composite 8) { volatile := true } none)))
 
 /-- `volatile struct b o = { .s = v };`: the member `s` has volatile type
-(C11 6.5.2.3p3) though its declared type has no qualifier, so its store
-writes a `volatile struct a` (`inheritVol`, `Step.initStore`), whose
-write as a structure value has no rule (`Step.initAggV` asks no volatile
-part, `VolIn`). -/
+(C17 6.5.2.3p3) though its declared type has no qualifier, so its store
+enters the frame of a `volatile struct a` (`inheritVol`,
+`Step.initStore`). There, once `v` is evaluated, a successful write of
+the structure value is ruled out (`Step.initAggV` asks no volatile part,
+`VolIn`). -/
 theorem init_vol_outer_member_inherits (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame)
     (e : Ast.Expr) :
     Step L E log (.stmt .null (.initRest 0 (.mk (.composite 8) { volatile := true } none)
@@ -2027,6 +2028,16 @@ theorem init_vol_outer_member_inherits (E : EnvSpec) (log : List Event) (k : Con
       (.expr (.src e) (.init 0 0 (.mk (.composite 7) { volatile := true } none))
         (.initRest 0 (.mk (.composite 8) { volatile := true } none) [] k) X.act stk mVb) :=
   .initStore (off := 0) (sty := .mk (.composite 7) {} none) rfl
+
+/-- The missing value of a call (`.void`) in the `volatile struct a`
+frame of `init_vol_outer_member_inherits` is undefined
+(`Step.initAggUB`, C17 6.9.1p12): only the missing value has that rule
+in a frame with a volatile part. -/
+theorem init_vol_outer_member_void_ub (E : EnvSpec) (log : List Event) (k : Cont) (stk : List Frame)
+    (fp : Footprint) :
+    Step L E log (.expr (.val .void fp) (.init 0 0 (.mk (.composite 7) { volatile := true } none)) k X.act stk mVb)
+      none .wrong :=
+  .initAggUB (c := 7) (n := 8) (al := 4) rfl (.inl rfl) rfl rfl (fun ⟨_, _, _, h, _⟩ => by cases h)
 
 /-- **But its value may be evaluated early** (`Step.initEarly`, C17
 6.7.9p23): only the store's write has no rule, and an evaluation that

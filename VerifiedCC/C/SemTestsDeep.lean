@@ -6,6 +6,7 @@ import VerifiedCC.Proof.CStep.Mem
 import VerifiedCC.Proof.CStep.Snap
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsDeepTactics
+import VerifiedCC.C.SemTestsVolInherit
 
 /-!
 # Tests: running out of address space (issue #309)
@@ -210,6 +211,41 @@ theorem init_zero_vol_full_ub (E : EnvSpec) (log : List Event) (rest : List Lean
       none .wrong := by
   refine .initZeroVolUB rfl (.inl rfl) (fun h => (h : False)) rfl rfl rfl (by decide) rfl
     (fun h => by cases h) (mFullV_no_reveal _)
+
+/-- A live `volatile struct pt` (16 bytes, `SemTestsVolInherit.vptTy`),
+not revealed. -/
+def vPtBlk : Block :=
+  { oneBlk with size := 16, align := 8, ty := SemTestsCompLit.LS.declTy 0 SemTestsVolInherit.vptTy }
+
+/-- `vPtBlk` (block 1) beside `fullBlk`. -/
+def mFullS : Mem :=
+  { blocks := fun b => if b = 0 then some fullBlk
+      else if b = 1 then some vPtBlk else none,
+    next := 2, clock := 1, retMasks := [], handoffViews := [], vaSlots := fun _ _ => none, ambRep := id, vaLive := fun _ _ => false }
+
+/-- In `mFullS`, block 1, whatever its bytes, cannot be revealed. -/
+theorem mFullS_no_reveal (off : Nat) (bs : List AByte) :
+    ¬ ∃ m₁ base, (mFullS.update 1 (Mem.setBytes vPtBlk off bs)).Reveal 1 m₁ base := by
+  rintro ⟨m₁, base, h⟩
+  cases h with
+  | known hb _ ha => simp [mFullS, Mem.update] at hb; subst hb; cases ha
+  | fresh hb _ _ hv =>
+    simp [mFullS, Mem.update] at hb; subst hb
+    obtain ⟨-, h0, h1, hd, -⟩ := hv
+    have := hd 0 fullBlk 1 (by decide) (by simp [mFullS, Mem.update]) rfl trivial
+    simp [fullBlk, vPtBlk, oneBlk, Mem.setBytes, Mem.addrBound] at h1 this
+    omega
+
+/-- **`Step.initZeroVolUB`'s witness for an inherited qualifier**: the
+zero of the omitted `long y` of `volatile struct pt s`, whose own type
+has no qualifier (`volAbove`), with no address left for `s`
+(restriction 1 (b)). -/
+theorem init_zero_inherited_full_ub (E : EnvSpec) (log : List Event) (rest : List LeanCFrontend.Ast.InitStep)
+    (k : Cont) (stk : List Frame) :
+    Step SemTestsCompLit.LS E log (.stmt .null (.initRest 1 SemTestsVolInherit.vptTy (.zero #[.member 0 2] :: rest) k)
+      SemTestsVolInherit.act stk mFullS) none .wrong :=
+  .initZeroVolUB (off := 8) (sty := SemTestsStructs.longTy) (n := 8) rfl (.inr rfl) (fun h => (h : False)) rfl rfl
+    rfl (by decide) rfl (fun h => by cases h) (mFullS_no_reveal _ _)
 
 /-! ### The other fallbacks of a failed placement (issue #309) -/
 

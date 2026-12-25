@@ -634,13 +634,16 @@ def initPre (ty : QualType) (steps : Array InitStep) : List InitStep :=
 `sty` (`subobject`), is volatile only through an enclosing object
 (`volAbove`: a member of a volatile structure or union has volatile
 type, C17 6.5.2.3p3, and so has an element of a volatile array,
-6.7.3p10), and is not complex or `nullptr_t`. Its initialisation is
-then a volatile write (`inheritVol`). A complex or `nullptr_t`
-subobject inside a volatile object keeps its declared type, as a
-volatile one has no initialisation rule (`VolAbi` gives a complex value
-no ABI value; `Step.initNullptr` is for a non-volatile one): its store
-or zeroing is the plain write, with no event, made inside a non-volatile
-object (an imprecision, docs/C-SEMANTICS.md, *Known imprecisions*). -/
+6.7.3p10), and is not complex or `nullptr_t`. It is then stored at
+the volatile type (`inheritVol`). A complex or `nullptr_t` subobject
+inside a volatile object keeps its declared type. A volatile complex
+subobject has no successful initialisation, only the undefined one of an
+indeterminate value (`Step.initVolCplxUB`), since `VolAbi` gives a
+complex value no ABI value. A volatile `nullptr_t` subobject has no
+initialisation rule at all (`Step.initNullptr` is for a non-volatile
+one). So the store or zeroing of either is the plain write made inside
+a non-volatile object, with no event (an imprecision, docs/C-SEMANTICS.md,
+*Known imprecisions*). -/
 def inheritsVol (cs : Array Composite) (ty : QualType) (path : List SubobjectStep) (sty : QualType) : Bool :=
   volAbove cs ty path && !sty.quals.volatile && match sty.ty with
     | .complex _ | .nullptr => false
@@ -649,10 +652,13 @@ def inheritsVol (cs : Array Composite) (ty : QualType) (path : List SubobjectSte
 /-- The type that an initialisation step stores at: the declared type
 `sty` of the subobject at `path` of an object of type `ty`, made
 volatile when it is volatile through an enclosing object
-(`inheritsVol`), so that its store is a volatile write with its event,
-in list order (6.7.9p19), as a declared volatile scalar's is
-(`Step.initVol`). A structure or union so made volatile has no store
-rule (`Step.initAggV` asks for no volatile part, `VolIn`). -/
+(`inheritsVol`). A store at that type whose type and value `Step.initVol`
+takes is a volatile write with its event, in list order (6.7.9p19), as
+a declared volatile scalar's is. The qualifier is added whether or not
+a write rule exists. A structure or union so made volatile has no
+successful store rule (`Step.initAggV` asks for no volatile part,
+`VolIn`), nor has a scalar with no access chunk (baseline x87 `long
+double`, `accessOf`). -/
 def inheritVol (cs : Array Composite) (ty : QualType) (path : List SubobjectStep) (sty : QualType) : QualType :=
   if inheritsVol cs ty path sty then sty.withQuals { sty.quals with volatile := true } else sty
 
@@ -2011,27 +2017,37 @@ inductive Step : State → Option Event → State → Prop
   stores; docs/C-SEMANTICS.md, *Small constructs*). The value is
   stored at the subobject's type with the qualifier of an enclosing
   volatile object (`inheritVol`: the member `n` of `volatile struct S
-  x`, declared `int`, is stored by a volatile write, `initVol`). A
-  structure or union subobject inside a volatile object (`.inner` of
-  `volatile struct Outer o`) is so made volatile, and its value has no
-  store rule: its whole store would be volatile accesses, which the
-  rules for structure values leave out (`VolIn`, `Step.initAggV`). -/
+  x`, declared `int`, is stored by a volatile write, `initVol`). This
+  step only enters the frame of that type. The write is then made by the
+  rule for the type and value. A structure or union subobject inside a
+  volatile object (`.inner` of `volatile struct Outer o`) is so made
+  volatile. Its value is evaluated, and then a structure value has no
+  write there: its whole store would be volatile accesses, which the
+  rules for structure values leave out (`VolIn`, `Step.initAggV`). Only
+  the missing value of a call is undefined there (`Step.initAggUB`, C17
+  6.9.1p12). -/
   | initStore {b ty path e rest k a stk m off sty} :
       subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) →
       Step (.stmt .null (.initRest b ty (.store path e :: rest) k) a stk m) none
         (.expr (.src e) (.init b off (inheritVol (L.comps a.unit) ty path.toList sty)) (.initRest b ty rest k) a stk m)
   /-- Zero initialisation of a subobject (C11 6.7.9p10): every byte
   zero, which is arithmetic zero and, on this target, the null pointer
-  (psABI: the null pointer is all zero bits). A scalar or array
-  subobject is not volatile through an enclosing object (`inheritsVol`:
-  a member of `volatile struct S`), whose zeroing is volatile writes
-  (`initZeroVol`, `initZeroSplit`). A structure or union subobject is
-  zeroed by this one plain write even inside a volatile object or with
-  a volatile member at some depth (an omitted member `t` of `struct S {
-  struct T { volatile int x; } t; }`, issue #1498): there is no split of
-  a structure or union into its members' zero steps yet, so its
-  volatile members' zeroing has no event (docs/C-SEMANTICS.md, *Known
-  imprecisions*). -/
+  (psABI: the null pointer is all zero bits). The subobject's own type
+  has no volatile part of its own (`hasVolatile`: its qualifier and its
+  array elements'). The subobject also does not inherit the qualifier
+  (`inheritsVol` false), or it is a structure or union.
+  - A scalar or array that inherits it (a member of `volatile struct S`)
+    is zeroed by volatile writes instead (`initZeroVol`, `initZeroSplit`).
+  - A complex or `nullptr_t` scalar never inherits it (`inheritsVol`),
+    so it is zeroed by this plain write even inside a volatile object.
+  - A structure or union whose own type is not volatile is zeroed by this
+    one plain write, even inside a volatile object or with a volatile
+    member at some depth (an omitted member `t` of `struct S { struct T {
+    volatile int x; } t; }`, issue #1498). There is no split of a
+    structure or union into its members' zero steps yet, so the zeroing
+    of its volatile members has no event (docs/C-SEMANTICS.md, *Known
+    imprecisions*). A structure declared `volatile` itself fails
+    `hasVolatile` and has no zero rule. -/
   | initZero {b ty path rest k a stk m off sty n blk} :
       subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) → hasVolatile sty = false →
       (inheritsVol (L.comps a.unit) ty path.toList sty = false ∨ ∃ c, sty.ty = .composite c) →
@@ -2045,10 +2061,12 @@ inductive Step : State → Option Event → State → Prop
   volatile write of zero, with
   its event, at the subobject's address (revealed), in list order as every
   step is. Not of a complex subobject, whose volatile accesses have no
-  event yet (outside the domain, `VolRedex`; inside a volatile object
-  `initZero` zeroes it, `inheritsVol`). A volatile `nullptr_t`
-  subobject has no rule, as its explicit initialisation has none
-  (`initNullptr`; *Small constructs*). -/
+  event yet (outside the domain, `VolRedex`). An unqualified complex
+  subobject inside a volatile object, of a supported layout, is zeroed by
+  `initZero` (`inheritsVol` is false for it). A declared volatile one has
+  no zero rule, and neither has a baseline `long double _Complex`, which
+  has no size. Nor has a volatile `nullptr_t` subobject, as its explicit
+  initialisation has none (`initNullptr`; *Small constructs*). -/
   | initZeroVol {b ty path rest k a stk m off sty n blk m₁ base w} :
       subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) →
       (sty.quals.volatile = true ∨ volAbove (L.comps a.unit) ty path.toList = true) →
@@ -2073,9 +2091,11 @@ inductive Step : State → Option Event → State → Prop
   element in turn, in its
   place (6.7.9p10 zeroes each element; each volatile scalar's is then
   its own volatile write, `initZeroVol`, in order). A zero step over a
-  structure or union is not split: `initZero` zeroes it by one plain
-  write, even with volatile parts or inside a volatile object (no slice
-  construct makes one). -/
+  structure or union is not split. If its own type is not volatile,
+  `initZero` zeroes it by one plain write, even with volatile parts or
+  inside a volatile object (no slice construct makes one). An array of
+  explicitly volatile structures is split here, and then its first
+  element has no zero rule. -/
   | initZeroSplit {b ty path rest k a stk m off sty q n} :
       subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) → sty.ty = .array q (.fixed n) →
       (hasVolatile sty = true ∨ volAbove (L.comps a.unit) ty path.toList = true) →

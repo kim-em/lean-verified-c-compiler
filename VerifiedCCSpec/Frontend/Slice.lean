@@ -5325,9 +5325,11 @@ def compInitStep (cs : Array Composite) (es : Array EnumInfo) (fs : Array Functi
   -- of c-2c's first flip). For a volatile scalar or array of scalars, the
   -- profile makes its initialisation's stores volatile accesses (what an
   -- access is is implementation-defined, C17 6.7.3p8, N1570's p7); a
-  -- structure or union's members do not inherit the qualifier in the
-  -- model yet (C-SEMANTICS, the inherited-qualifier entry), and are
-  -- refused here all the same. So `compInitStepNV`'s `.store` exemption is only for a type
+  -- structure or union's scalar members inherit the qualifier in the
+  -- model (`C.inheritVol`), but its structure and union stores and its
+  -- string steps have no rule there, and a structure or union is zeroed
+  -- by one plain write (C-SEMANTICS, the inherited-qualifier entry), so
+  -- such an object is refused here all the same. So `compInitStepNV`'s `.store` exemption is only for a type
   -- with no volatile part that `checkObjTy` refuses: the one caller,
   -- `compStmt`'s `.init`, initialises a local, whose type `checkLocal`
   -- checks.

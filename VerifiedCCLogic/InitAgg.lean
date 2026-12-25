@@ -145,7 +145,10 @@ theorem exec_initValIntAt {k a stk m} {b : BlockId} {off : Nat} {ty : QualType} 
 `hasVolatile` false of its type (the type's own qualifier, through
 array element types; members of a structure or union are not inspected,
 as the slice has no `volatile` member), and not inside a volatile object
-(`volAbove`, as `Step.initZero` asks of a scalar or an array). -/
+(`volAbove` false). That premise suffices for `Step.initZero`; it is
+stronger than the rule asks of a structure or union, or of a complex or
+`nullptr_t` leaf, which `Step.initZero` also zeroes inside a volatile
+object. -/
 def ZeroStepOK (L : Linked) (a : Act) (ty : QualType) (n : Nat) (s : InitStep) : Prop :=
   ∃ path off sty k, s = .zero path ∧ subobject L.target (L.comps a.unit) (L.enums a.unit) ty path.toList = some (off, sty) ∧
     hasVolatile sty = false ∧ objSize L.target (L.comps a.unit) (L.enums a.unit) sty.ty = some k ∧ off + k ≤ n ∧
@@ -461,9 +464,13 @@ theorem exec_initZeros {x : String} {steps : Array InitStep} {k : Cont} {lv : Lo
 them** (`holdsComp`; not an array of scalars): steps a store of `0` into
 a non-bit-field subobject satisfying `intTy` with an `.int` access
 chunk (the first scalar) and zero steps (`ZeroStepOK`) for the rest, in
-a live block of at least `n` bytes whose bytes at the first scalar are a
-nonvolatile, aligned read (`ReadOK`: no volatile range in the block, so
-not `volatile struct S { int n; } s = {0};`, C17 6.7.3p7). Every execution leaves the object's `n` bytes zero
+a live block of at least `n` bytes. The caller supplies two facts about
+the first scalar:
+- its bytes are a nonvolatile, aligned read (`ReadOK`: no volatile range
+  in the block, C17 6.7.3p7);
+- no enclosing object along its path is volatile (`hva`, `volAbove`
+  false), so it is stored at its declared type (`inheritVol`).
+Together they exclude `volatile struct S { int n; } s = {0};`. Every execution leaves the object's `n` bytes zero
 (`zeroMem`), as `exec_initZeros` gives, of which this is the instance
 with one store, first. (Sketch; the definition is normative.) -/
 theorem exec_initZeroAgg {x : String} {steps : Array InitStep} {path : Array SubobjectStep} {e : Ast.Expr}
