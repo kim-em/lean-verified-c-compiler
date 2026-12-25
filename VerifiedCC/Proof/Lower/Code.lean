@@ -466,8 +466,9 @@ inductive LowRAt (X : ECtx) : Bool → Ast.Expr → Nat → List St → Option A
         (some ⟨.int w s, .temp ⟨n₂ + 4⟩⟩) (n₂ + 5)
   /-- `atomic_thread_fence` (`C.AtomicStep.fence`). -/
   | afence {fl o ty c l n} : LowRAt X fl (.mk (.atomicFence o) ty c l) n [.instr (.afence o)] none n
-  /-- `atomic_signal_fence` (`C.AtomicStep.signalFence`): no code. -/
-  | asfence {fl o ty c l n} : LowRAt X fl (.mk (.atomicSignalFence o) ty c l) n [] none n
+  /-- `atomic_signal_fence` (`C.AtomicStep.signalFence`): `asfence`, which
+  selection drops. -/
+  | asfence {fl o ty c l n} : LowRAt X fl (.mk (.atomicSignalFence o) ty c l) n [.instr (.asfence o)] none n
   -- docs/design/BITFIELDS.md, BF-4a: the bit-field accesses, through
   -- the structure's address (`Lower.bfAcc`).
   /-- The lvalue conversion of a bit-field (`C.Red.bfLoad`): `bfload`. -/

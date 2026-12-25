@@ -503,8 +503,8 @@ theorem funBlocks_vaInstall {L : C.Linked} {m : C.Mem} (hp : FunBlocks L m) (R O
 
 /-- **Every step of the C semantics keeps the function blocks**
 (`FunBlocks`), from a state satisfying the slice's invariant. -/
-theorem funBlocks_step
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+theorem funBlocks_step {am : Bool}
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am⟩ ps s) :
     ∀ m, memOf s' = some m → FunBlocks (srcL ps) m := by
   have hp : ∀ m, memOf s = some m → FunBlocks (srcL ps) m := hinv.funs
   intro m' hm'
@@ -527,15 +527,8 @@ theorem funBlocks_step
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
-  | atomic _ hpl _ ha =>
-    -- No atomic operation in the slice (`GR.not_atomicStep`).
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-    · have := (Progress.SEPre.ok hse).plugRet hpl; cases ha <;> cases this
-  | atomicVol _ hpl hv =>
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-    · have := (Progress.SEPre.ok hse).plugRet hpl; cases hv <;> cases this
+  | atomic _ _ _ ha => cases hm'; exact funBlocks_atomicStep ha (hp _ rfl)
+  | atomicVol _ _ hv => cases hm'; exact funBlocks_atomicVolStep hv (hp _ rfl)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
@@ -625,8 +618,8 @@ theorem funBlocks_step
 
 /-- **Every step of the C semantics keeps `ExpAddr`**, from a state
 satisfying the slice's invariant. -/
-theorem expAddr_step
-    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt fl vo ps s) :
+theorem expAddr_step {am : Bool}
+    {s s' : C.State} {l} (h : C.Step (srcL ps) E log s l s') {fl : Bool} (hinv : InvAt ⟨fl, vo, false, am⟩ ps s) :
     ∀ m, memOf s' = some m → ExpAddr m := by
   have hp : ∀ m, memOf s = some m → ExpAddr m := hinv.expAddr
   intro m' hm'
@@ -649,15 +642,8 @@ theorem expAddr_step
     obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
     · exact ((Progress.plug_GR hpl.plug he).1.not_volRMW hv).elim
     · have := (Progress.SEPre.ok hse).plug hpl.plug; cases hv <;> cases this
-  | atomic _ hpl _ ha =>
-    -- No atomic operation in the slice (`GR.not_atomicStep`).
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicStep ha).elim
-    · have := (Progress.SEPre.ok hse).plugRet hpl; cases ha <;> cases this
-  | atomicVol _ hpl hv =>
-    obtain ⟨-, -, -, -, -, he | ⟨-, _, _, hse, -⟩, -⟩ := hinv.sinv
-    · exact ((Progress.plug_GR hpl.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-    · have := (Progress.SEPre.ok hse).plugRet hpl; cases hv <;> cases this
+  | atomic _ _ _ ha => cases hm'; exact expAddr_atomicStep ha (hp _ rfl)
+  | atomicVol _ _ hv => cases hm'; exact expAddr_atomicVolStep hv (hp _ rfl)
   | call _ hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb | internalVol _ _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
@@ -753,10 +739,10 @@ theorem retBreach_withExt (log : List C.Event) (m : C.Mem) (d) : C.RetBreach log
 
 /-- The invariants after a C step, given the positive sizes of its
 memory's live objects. -/
-theorem InvAt.step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) {s s' : C.State} {l}
+theorem InvAt.step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ (srcL ps)) (hV : ObjsVolOK ps) {s s' : C.State} {l}
     (hst : C.Step (srcL ps) E log s l s')
-    (hinv : InvAt fl vo ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) :
-    InvAt fl vo ps s' :=
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps s) (hpos : ∀ m, memOf s' = some m → ObjPos m) :
+    InvAt ⟨fl, vo, false, am⟩ ps s' :=
   ⟨Progress.SInvAt.step hU hst hinv.1, hpos, ActsOK.step hst hinv.acts, TInvAt.cstep hU.typed hst hinv.1 hinv.typed,
     stateObjs_step hst hinv.objs, funBlocks_step hst hinv,
     volDeclOK_step hV hst hinv hinv.vdecl,
@@ -764,10 +750,10 @@ theorem InvAt.step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : O
     stateDesig_step hst hinv.desig hinv.sinv, statePT_step hst hV.paths hinv.sinv hinv.paths, hinv.wf,
     expAddr_step hst hinv, resDests_step hV hst hinv, Progress.RInv.step hU hst hinv.1 hinv.intRes, localTys_step hV hst hinv⟩
 
-theorem wait_memOK {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl vo ps (.wait stk m)) :
-    Progress.MemOKAt ⟨fl, vo, false⟩ (srcL ps) m [] stk := hinv.1
+theorem wait_memOK {am : Bool} {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.wait stk m)) :
+    Progress.MemOKAt ⟨fl, vo, false, am⟩ (srcL ps) m [] stk := hinv.1
 
-theorem wait_objPos {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt fl vo ps (.wait stk m)) : ObjPos m := hinv.2 m rfl
+theorem wait_objPos {am : Bool} {vo : Bool} {stk : List C.Frame} {m : C.Mem} (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.wait stk m)) : ObjPos m := hinv.2 m rfl
 
 omit [Profiles ps] in
 theorem stkR_pendHist {f args hist rt e c k a stk rt' dst K a' stk'}
@@ -787,7 +773,7 @@ theorem lc_ofAbiRet_back {es : Array EnumInfo} {m₁ m₂ : C.Mem} {d} {rt : Qua
 
 /-- The function the environment calls, by its address: the C
 definition of its block, whose lowering `Lc` runs. -/
-theorem callInTarget_lc (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {mC mL : C.Mem} (hm : MemEq mC mL)
+theorem callInTarget_lc {am : Bool} (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {mC mL : C.Mem} (hm : MemEq mC mL)
     {f u fn} (h : Lc.CallInTarget us mL f u fn) :
     ∃ P d body, ps[u]? = some P ∧ C.CallInTarget (srcL ps) mC f u d body ∧
       Lower.func Target.x86_64_linux P.view d body fl = .ok fn ∧
@@ -800,7 +786,7 @@ theorem callInTarget_lc (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD :
     hf, hok⟩
 
 /-- Where `Lc` has no function to call, C has none either. -/
-theorem noTarget_c (hl : LowersAt fl vo (Profiles.retained ps) ps us) {mC mL : C.Mem} (hm : MemEq mC mL) {f}
+theorem noTarget_c {am : Bool} (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) {mC mL : C.Mem} (hm : MemEq mC mL) {f}
     (hno : ¬ ∃ u fn, Lc.CallInTarget us mL f u fn) : ¬ ∃ u d body, C.CallInTarget (srcL ps) mC f u d body := by
   rintro ⟨u, d, body, b, blk, sym, hb, hal, hsh, ha, hk, hdef, hv⟩
   obtain ⟨P, fn, -, hfn, hf⟩ := funcIn_of_funDefInAt hl hdef
@@ -808,7 +794,7 @@ theorem noTarget_c (hl : LowersAt fl vo (Profiles.retained ps) ps us) {mC mL : C
 
 /-- The shape rule for a call in, in `Lc`, gives C's: the callee and
 its parameters' shapes are the same. -/
-theorem callInShape_c (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {mC mL : C.Mem} (hm : MemEq mC mL)
+theorem callInShape_c {am : Bool} (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {mC mL : C.Mem} (hm : MemEq mC mL)
     {f args} (h : Lc.CallInShape us mL f args) : C.CallInShape (srcL ps) mC f args := by
   rcases h with hno | ⟨u, fn, ht, hfit⟩
   · exact .inl (noTarget_c hl hm hno)
@@ -868,7 +854,7 @@ theorem MemEq.lcContractOK {mC mL : C.Mem} (h : MemEq mC mL) {E : C.EnvSpec} {lo
 
 /-- **Contract violations.** Every contract violation of the environment
 in `Lc` is one in C. -/
-theorem envViolation_lc (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {stk stk' mC mL}
+theorem envViolation_lc {am : Bool} (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {stk stk' mC mL}
     (hs : StkRAt EM ps us fl stk stk') (hm : MemEq mC mL) {ev}
     (h : Lc.EnvViolation us E log stk' mL ev) : C.EnvViolation (srcL ps) E log stk mC ev := by
   cases ev with
@@ -947,17 +933,17 @@ theorem envViolation_lc (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD :
 /-! ### The steps -/
 
 /-- The environment broke its contract. -/
-theorem envBad_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {i stk m stk' m' ev}
+theorem envBad_step {am : Bool} (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps) {i stk m stk' m' ev}
     (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (h : Lc.EnvViolation us E log stk' m' ev) :
-    MatchedAt EM ps us fl vo E log (.wait stk m) (some ev) .envWrong := by
+    MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log (.wait stk m) (some ev) .envWrong := by
   cases hms with
   | wait hs hdc hm => exact ⟨_, .envBad (envViolation_lc hl hD hs hm h), .inr (.inl rfl)⟩
 
 /-- The environment computes silently (whatever the call's contract
 says: `C.Step.envIdle`). -/
-theorem envIdle_step {i stk m stk' m' f args hist rt dst K a'}
-    (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m)) :
-    MatchedAt EM ps us fl vo E log (.wait stk m) none (.wait (.pending f args hist rt dst K a' :: stk') m') := by
+theorem envIdle_step {am : Bool} {i stk m stk' m' f args hist rt dst K a'}
+    (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.wait stk m)) :
+    MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log (.wait stk m) none (.wait (.pending f args hist rt dst K a' :: stk') m') := by
   cases hms with
   | wait hs hdc hm =>
     obtain ⟨rt₀, e, c, k, a, stk₀, rfl, -, -⟩ := hs.pending
@@ -965,10 +951,10 @@ theorem envIdle_step {i stk m stk' m' f args hist rt dst K a'}
 
 /-- The environment makes operations during a call: as its contract
 allows, at the calling unit's edition, or C's environment breaks it. -/
-theorem envStep_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) {i stk m stk' m' f args hist rt dst K a' ops m₁}
+theorem envStep_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ (srcL ps)) (hV : ObjsVolOK ps) {i stk m stk' m' f args hist rt dst K a' ops m₁}
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt dst K a' :: stk') m') (.wait stk m))
-    (hinv : InvAt fl vo ps (.wait stk m)) (hops : m'.EnvOps (E.area log) ops m₁) :
-    MatchedAt EM ps us fl vo E log (.wait stk m) (some (.envStep ops))
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.wait stk m)) (hops : m'.EnvOps (E.area log) ops m₁) :
+    MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log (.wait stk m) (some (.envStep ops))
       (.wait (.pending f args (hist ++ [.envStep ops]) rt dst K a' :: stk') m₁) := by
   cases hms with
   | wait hs hdc hm =>
@@ -986,10 +972,10 @@ theorem envStep_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV :
 /-- The environment terminates the process, or, where its contract at
 the pending call's edition forbids that (`C.ContractOK`, which `Lc` does
 not check), C's environment breaks its contract (`C.Step.envBad`). -/
-theorem exit_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) {i stk m stk' m' st ops m₁}
-    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
+theorem exit_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ (srcL ps)) (hV : ObjsVolOK ps) {i stk m stk' m' st ops m₁}
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.wait stk m))
     (hops : m'.EnvOps (E.area log) ops m₁) :
-    MatchedAt EM ps us fl vo E log (.wait stk m) (some (.exit st ops)) .halted := by
+    MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log (.wait stk m) (some (.exit st ops)) .halted := by
   cases hms with
   | wait hs hdc hm =>
     by_cases hc : C.ContractOK (srcL ps) E log m stk (.exit st ops)
@@ -1000,10 +986,10 @@ theorem exit_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : Ob
 
 /-- The environment aborts the process, or breaks its contract in C, as
 `exit_step`. -/
-theorem abort_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) {i stk m stk' m' ops m₁}
-    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
+theorem abort_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ (srcL ps)) (hV : ObjsVolOK ps) {i stk m stk' m' ops m₁}
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.wait stk m))
     (hops : m'.EnvOps (E.area log) ops m₁) :
-    MatchedAt EM ps us fl vo E log (.wait stk m) (some (.abort ops)) .halted := by
+    MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log (.wait stk m) (some (.abort ops)) .halted := by
   cases hms with
   | wait hs hdc hm =>
     by_cases hc : C.ContractOK (srcL ps) E log m stk (.abort ops)
@@ -1013,16 +999,16 @@ theorem abort_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : O
     exact ⟨_, hst, .inr (.inr ⟨0, .halted, InvAt.step hU hV hst hinv (fun _ h => by cases h)⟩)⟩
 
 /-- A suspended frame of the progress invariant has its call hole. -/
-theorem pending_hole {vo : Bool} {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
-    (h : Progress.MemOKAt ⟨fl, vo, false⟩ L m [] (.pending f args hist rt e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
+theorem pending_hole {am : Bool} {vo : Bool} {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
+    (h : Progress.MemOKAt ⟨fl, vo, false, am⟩ L m [] (.pending f args hist rt e c k a :: stk)) : ∃ fp, ∀ x, ∃ e', C.Plug e (.hole fp) x e' := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, hh, -⟩ := hf _ (List.mem_cons_self ..)
   exact hole_plug e (by omega)
 
 /-- A suspended full expression returning its value has no result
 object: `GoodCAt .ret` (a return of a result in memory has no call). -/
-theorem pending_retNone {vo : Bool} {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
-    (h : Progress.MemOKAt ⟨fl, vo, false⟩ L m [] (.pending f args hist rt e c k a :: stk)) : c = .ret → a.resDest = none := by
+theorem pending_retNone {am : Bool} {vo : Bool} {L : C.Linked} {m : C.Mem} {f args hist rt e c k a stk}
+    (h : Progress.MemOKAt ⟨fl, vo, false, am⟩ L m [] (.pending f args hist rt e c k a :: stk)) : c = .ret → a.resDest = none := by
   obtain ⟨-, -, hf⟩ := h
   obtain ⟨-, P, B, -, -, -, -, hc, -⟩ := hf _ (List.mem_cons_self ..)
   rintro rfl; exact hc
@@ -1033,12 +1019,12 @@ suspended expression's hole; the expression match resumes
 (`ResumesExt`). Where the call's contract, at the calling unit's edition,
 does not allow the response (`C.ContractOK`, which `Lc` does not check),
 C's environment breaks its contract instead (`C.Step.envBad`). -/
-theorem extRet_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps) (hres : ResumesExt EM)
+theorem extRet_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ (srcL ps)) (hV : ObjsVolOK ps) (hres : ResumesExt EM)
     {i stk m stk' m' f args hist rt' dst K a' r ops m₁ m₂ v}
     (hms : MSAt EM ps us fl i (.wait (.pending f args hist rt' dst K a' :: stk') m') (.wait stk m))
-    (hinv : InvAt fl vo ps (.wait stk m)) (hlr : LcRes (.wait (.pending f args hist rt' dst K a' :: stk') m'))
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.wait stk m)) (hlr : LcRes (.wait (.pending f args hist rt' dst K a' :: stk') m'))
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiRet m₁ rt' r m₂ v) (hbr : ¬ C.RetBreach log m₁) :
-    MatchedAt EM ps us fl vo E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂.popView) := by
+    MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log (.wait stk m) (some (.extRet r ops)) (.stmt .skip K (a'.setDst dst v) stk' m₂.popView) := by
   cases hms with
   | wait hs hdc hm =>
     obtain ⟨rt, e, c, k, a, stk₀, rfl, ⟨P, X, hA, hX, hXv, hsusp⟩, rt₀, rfl, hr, hs₀⟩ := hs.pending
@@ -1090,14 +1076,14 @@ rejects an argument `Lc` accepts (an invalid `_Bool` value) or, for a
 result returned in memory, the destination (`InArgs.mem`: unresolved,
 too few writable bytes, misaligned or volatile), it does so too
 (`.envWrong`). -/
-theorem callIn_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
-    (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
+theorem callIn_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ (srcL ps)) (hV : ObjsVolOK ps)
+    (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops lo top u fn m₁ m₂ vs σ' m₃ bs}
-    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
     (hb : BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
-    MatchedAt EM ps us fl vo E log (.wait stk m) (some (.callIn f args ops lo top))
+    MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log (.wait stk m) (some (.callIn f args ops lo top))
       (.stmt fn.body (.scope bs .stop) { Lc.Act.start u fn vs with slots := σ' } (Lc.recordEv stk' (.callIn f args ops lo top)) m₃) := by
   cases hms with
   | wait hs hdc hm =>
@@ -1198,13 +1184,13 @@ in `Lc`, cannot be in C either (`.wrong`); or C's environment breaks its
 contract (`C.ContractOK`) or passes an argument C cannot decode, or, for
 a result returned in memory, a destination C rejects (unresolved, too
 few writable bytes, misaligned or volatile). -/
-theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
+theorem callInUB_step {am : Bool} (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
     {i stk m stk' m' f args ops lo top u fn m₁ m₂ vs}
-    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.wait stk m))
     (ht : Lc.CallInTarget us m₁ f u fn)
     (hops : m'.EnvOps (E.area log) ops m₁) (hv : Cfg.OfAbiList m₁ fn.abiParams args m₂ vs)
     (hno : ¬ ∃ σ' m₃ bs, BindParams fn.slots (fn.tables.declTy u) (fun _ => none) m₂ fn.params (fn.slotArgs vs) σ' m₃ bs) (hbr : ¬ m₁.EnvMeets lo top) :
-    MatchedAt EM ps us fl vo E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
+    MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log (.wait stk m) (some (.callIn f args ops lo top)) .wrong := by
   cases hms with
   | wait hs hdc hm =>
     have hm₁ := memEq_withExt m₁ m.extCalls
@@ -1282,12 +1268,12 @@ theorem callInUB_step (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : D
 
 /-- **The environment's steps.** Every step of a matching `Lc` state in
 which the environment has control is matched. -/
-theorem wait_step (hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
-    (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
+theorem wait_step {am : Bool} (hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ (srcL ps)) (hV : ObjsVolOK ps)
+    (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (hD : DefsOKAt fl ps)
     (hres : ResumesExt EM) {i stk m stk' m' l t'}
-    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt fl vo ps (.wait stk m))
+    (hms : MSAt EM ps us fl i (.wait stk' m') (.wait stk m)) (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.wait stk m))
     (hlr : LcRes (.wait stk' m'))
-    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt EM ps us fl vo E log (.wait stk m) l t' := by
+    (h : Lc.Step us E log (.wait stk' m') l t') : MatchedAt EM ps us ⟨fl, vo, false, am⟩ E log (.wait stk m) l t' := by
   cases h with
   | extRet hops hv hbr => exact extRet_step hU hV hres hms hinv hlr hops hv hbr
   | callIn _ ht hops hv hb hbr => exact callIn_step hU hV hl hD hms hinv ht hops hv hb hbr

@@ -620,7 +620,7 @@ theorem selInstr_flat (opt : List Rule) {m : FMem} {fa : Cfg.FAct} {a : Act} (h 
   | vaCopy d s => exact vaCopy_flat opt h d s hi k
   | bfload x p bf sz => exact bfload_flat opt h x p bf sz hs hi k
   | bfstore p v bf sz ini => exact bfstore_flat opt h p v bf sz ini hs hi k
-  | aload | astore | armw | afence => exact hs.elim
+  | aload | astore | armw | afence | asfence => exact hs.elim
   | _ =>
     rw [selInstr_tile opt _ (fun _ _ _ _ h => by cases h) rfl rfl rfl rfl]
     exact tileInstr_flat opt h _ hs rfl rfl hi k

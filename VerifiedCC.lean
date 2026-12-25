@@ -212,6 +212,7 @@ import VerifiedCC.Backend.X64.Mx.Live
 import VerifiedCC.Backend.X64.Regalloc
 import VerifiedCC.Backend.X64.Place
 import VerifiedCC.Backend.X64.RegallocTests
+import VerifiedCC.Backend.X64.SignalFenceTests
 import VerifiedCC.Backend.X64.Destruct
 import VerifiedCC.Backend.X64.Prepare
 import VerifiedCC.Backend.X64.DestructTests
@@ -479,6 +480,7 @@ import VerifiedCC.Proof.Lower.EntryReadTests
 import VerifiedCC.Proof.Lower.LocalFlipTests
 import VerifiedCC.Proof.Lower.TInvTests
 import VerifiedCC.Proof.Lower.TInvVlaTests
+import VerifiedCC.Proof.Lower.ExprVlaTests
 import VerifiedCC.Proof.Lower.SInvAtTests
 import VerifiedCC.Proof.Progress.RetMemTests
 import VerifiedCC.Proof.Lower.MatchAtTests
@@ -520,6 +522,7 @@ import VerifiedCC.Proof.Lower.SimCallVa
 import VerifiedCC.Proof.Lower.SimCall
 import VerifiedCC.Proof.Lower.ExprSteps
 import VerifiedCC.Proof.Lower.ExprPtr
+import VerifiedCC.Proof.Lower.ExprVla
 import VerifiedCC.Proof.Lower.Acts
 import VerifiedCC.Proof.Lower.InvStep
 import VerifiedCC.Proof.Lower.TInvStep
@@ -531,6 +534,8 @@ import VerifiedCC.Proof.Lower.VlaTypedTests
 import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
+import VerifiedCC.Proof.Lower.AtomHitSim
+import VerifiedCC.Proof.Lower.AtomTyped
 import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
@@ -603,6 +608,7 @@ import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Progress.Expr
 import VerifiedCC.Proof.Progress.MemRes
 import VerifiedCC.Proof.Progress.VolKidsTests
+import VerifiedCC.Proof.Progress.AtomKidsTests
 import VerifiedCC.Proof.Progress.Static
 import VerifiedCC.Proof.Progress.Unit
 import VerifiedCC.Proof.Progress.VolEntry

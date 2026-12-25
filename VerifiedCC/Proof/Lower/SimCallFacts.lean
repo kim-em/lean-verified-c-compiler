@@ -52,10 +52,10 @@ theorem valsOf_done_kids : ∀ {kids : List C.RExpr} {vs fps}, C.valsOf kids = s
 
 /-- A call node of a C state with the invariants has the typing facts of
 `Typed`. -/
-theorem call_typed {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
-    (hinv : InvAt fl vo ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
+theorem call_typed {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RExpr} {c k a stk m fn cargs fty gen ty kids x e'}
+    (hinv : InvAt ⟨fl, vo, false, am⟩ ps (.expr e₁ c k a stk m)) (hp : C.Plug e₁ (.op (.call fn cargs fty gen) ty kids) x e') :
     ∃ Y, Y.P.enums = (srcL ps).enums a.unit ∧
-      Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true ∧
+      Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo am = true ∧
       Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty cargs) fl vo = true ∧ Typed.callArity fty cargs = true := by
   obtain ⟨ht, -⟩ := hinv.typed
   rcases ht with ⟨P, hP, htr, -⟩ | ⟨_, _, _, _, ⟨_, _, hse, _⟩ | hse⟩
@@ -81,9 +81,9 @@ theorem call_typed {fl vo : Bool} {ps : List Program} [Profiles ps] {e₁ : C.RE
     · simp [AggSrcT] at h
 
 /-- A definition of the units has the typing facts of `Typed.func`. -/
-theorem typed_funDefIn {fl vo : Bool} {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo = true)
+theorem typed_funDefIn {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] (hT : ∀ P ∈ ps, Typed.checkAt fl P false vo am = true)
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
-    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl false vo = true := by
+    ∃ P, ps[u]? = some P ∧ Typed.func Target.x86_64_linux P d body fl false vo am = true := by
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd

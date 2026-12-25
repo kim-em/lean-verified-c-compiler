@@ -116,7 +116,7 @@ theorem selInstr_noAtom (i : IR.Instr) (ha : i.isAtomic = false) (k : Nat) : NoA
     simp only [vaArgCode, List.mem_cons, List.not_mem_nil, or_false] at hy
     rcases hy with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl |
       rfl | rfl <;> rfl
-  | aload | astore | armw | afence => simp [IR.Instr.isAtomic] at ha
+  | aload | astore | armw | afence | asfence => simp [IR.Instr.isAtomic] at ha
   | ptrAddDyn | ptrDiffDyn => exact NoAtom.nil
   | bfload x p bf sz =>
     rw [selInstr_bfload]
@@ -146,6 +146,7 @@ theorem selInstr_dropLast_noAtom (i : IR.Instr) (k : Nat) : NoAtom (selInstr opt
       · rw [List.dropLast_concat]; exact (addrNA p k).append (toRegNA v _)
       · exact NoAtom.nil
     | afence o => rw [selInstr_afence]; cases o <;> exact NoAtom.nil
+    | asfence o => rw [selInstr_asfence]; exact NoAtom.nil
     | _ => simp [IR.Instr.isAtomic] at hat
 
 private theorem selEdge_code (T : Rules.ETiler) (e : Cfg.Edge) (k : Nat) : (selEdge T e k).1 = (selArgs T e.args k).1 := by

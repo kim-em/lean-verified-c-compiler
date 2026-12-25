@@ -310,14 +310,14 @@ theorem noVolTy_compat {es : Array LeanCFrontend.Ast.EnumInfo} {cs₁ cs₀ : Ar
 open SliceRefs
 
 /-- Each unit of a list that lowers lowers (`SliceFacts.lowerAt_unit`). -/
-theorem unit_lowers {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
-    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerKAt fl (R u) P vo = .ok U := by
+theorem unit_lowers {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us)
+    {u : Nat} {P : Program} (hP : ps[u]? = some P) : ∃ U, lowerKAt ⟨fl, vo, false, am⟩ (R u) P = .ok U := by
   rcases hl.getElem? u with ⟨h1, -⟩ | ⟨P', U, h1, -, hl'⟩
   · rw [h1] at hP; cases hP
   · rw [h1] at hP; cases hP; exact ⟨U, hl'⟩
 
 /-- A unit that lowers is in the slice at the flag (`sourceCheckAt`). -/
-theorem inSlice_of_lowers {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
+theorem inSlice_of_lowers {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us)
     {u : Nat} {P : Program} (hP : ps[u]? = some P) : InSliceAt fl P := by
   obtain ⟨U, hU⟩ := unit_lowers hl hP
   obtain ⟨hsrc, -, -⟩ := lowerAt_ok hU
@@ -555,8 +555,8 @@ open VolFree in
 /-- **The objects of the definitions of units that lower have no
 volatile bit**: their types are `Good` (`def_vars_good`, from
 `Slice.checkLocal` and `Slice.compFunction`), so `noVolTy_good`. -/
-theorem objsNoVol_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : LowersAt fl vo (Profiles.retained ps) ps us) :
+theorem objsNoVol_of_lower {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) :
     ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
       ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
         C.TyNoVol ((srcL ps).comps u) v.type := by
@@ -586,8 +586,8 @@ theorem autoVolOK_of_inSliceAt {fl : Bool} {P : Program} (h : Frontend.Slice.InS
 
 open VolFree in
 /-- So for every unit that lowers (`ObjsVolOK.auto`). -/
-theorem autoVolOK_of_lower {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
-    (hl : LowersAt fl vo R ps us) : ∀ P ∈ ps, AutoVolOK Target.x86_64_linux P := by
+theorem autoVolOK_of_lower {am : Bool} {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit}
+    (hl : LowersAt ⟨fl, vo, false, am⟩ R ps us) : ∀ P ∈ ps, AutoVolOK Target.x86_64_linux P := by
   intro P hP
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   exact autoVolOK_of_inSliceAt (inSlice_of_lowers hl (List.getElem?_eq_getElem hu))
@@ -595,8 +595,8 @@ theorem autoVolOK_of_lower {fl vo : Bool} {ps : List Program} {R : Nat → List 
 /-- **The objects of the definitions of units that lower** have no
 volatile bit or are automatic volatile objects (`ObjsVolOK.objs`):
 always the first, `objsNoVol_of_lower`, until the third flip. -/
-theorem objsVolOK_objs_of_lower {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : LowersAt fl vo (Profiles.retained ps) ps us) :
+theorem objsVolOK_objs_of_lower {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) :
     ∀ u sym d body, (srcL ps).funDefIn u sym = some (d, body) →
       ∀ v ∈ body.params.toList.map (·.var) ++ body.locals.toList,
         C.TyNoVol ((srcL ps).comps u) v.type ∨ AutoVolTy v.type :=

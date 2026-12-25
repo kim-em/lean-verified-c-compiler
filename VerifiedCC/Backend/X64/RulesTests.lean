@@ -81,7 +81,7 @@ theorem sigs_complete_instr (i : IR.Instr) : sigOf i ∈ Sigs.all := by
       exact mem_fixed (by decide)
   | @bfload w s _ _ _ _ | @bfstore w s _ _ _ _ _ =>
     cases w <;> cases s <;> simp only [sigOf] <;> exact mem_fixed (by decide)
-  | ptrAddDyn | ptrDiffDyn | afence | vaStart | vaEnd | vaCopy =>
+  | ptrAddDyn | ptrDiffDyn | afence | asfence | vaStart | vaEnd | vaCopy =>
     (try simp only [sigOf]); exact mem_fixed (by decide)
   | _ => exact mem_table (table_complete _)
 

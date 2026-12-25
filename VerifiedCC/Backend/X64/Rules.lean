@@ -581,7 +581,7 @@ def instrDst : IR.Instr → Option ATemp
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
   | .bfload (w := w) (s := s) x .. => some ⟨.int w s, x⟩
   | .aload (t := t) x .. | .armw (t := t) _ x .. | .vaArg (t := t) x .. => some ⟨t, x⟩
-  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _
+  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ | .asfence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _
   | .bfstore .. => none
 
 /-- The destination the tiler gives an instruction's rule. -/
@@ -744,11 +744,12 @@ instance (bf : LeanCFrontend.Ast.BitFieldLayout) : Decidable (BfSel bf) := infer
 bit-field access's layout one selection lowers (`BfSel`); no dynamic
 pointer operation, which has no tile yet, and no atomic operation, which
 has no tile: selection lowers the ones it accepts by their fixed rules,
-and refuses a bitwise read-modify-write. -/
+but for the signal fence (`asfence`), which it drops directly, and
+refuses a bitwise read-modify-write. -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
-  | .aload .. | .astore .. | .armw .. | .afence _ => False
+  | .aload .. | .astore .. | .armw .. | .afence _ | .asfence _ => False
   | .bfload _ _ bf _ | .bfstore _ _ bf _ _ => BfSel bf
   | _ => True
 
@@ -758,9 +759,10 @@ refuses until milestone 9's PR 5, a bit-field access's layout one
 selection lowers (`BfSel`; BF-2, docs/design/BITFIELDS.md), and no
 atomic operation. The checker (`ShapeExtra`, `checkLinearised`)
 accepts more: the atomic operations, which have fixed rules instead of
-table rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for
-a bitwise read-modify-write, which selection refuses
-(`Select.scaleOkB`). -/
+table rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), and the
+signal fence (`asfence`), which selection drops (its own case of
+`Select.itemOK`), but for a bitwise read-modify-write, which selection
+refuses (`Select.scaleOkB`). -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an
@@ -944,7 +946,10 @@ inductive FSig where
   | astore (t : Sty)
   | armw (t : Sty)
   /-- A fence (`IR.Instr.afence`): `Mx.Instr.afence` at `seq_cst`, no
-  code at a weaker order (`Rules.afenceRule`). -/
+  code at a weaker order (`Rules.afenceRule`). A signal fence
+  (`IR.Instr.asfence`) has this signature too, but selection drops it
+  directly at every order (`Select.selInstr_asfence`), not by this
+  rule. -/
   | afence
   /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
   `Cfg.Inst.dynAlloc`, `alloca`): selection refuses them, through
@@ -1047,7 +1052,7 @@ instance : HasSig IR.Instr where
     | .aload (t := t) .. => .fixed (.aload t)
     | .astore (t := t) .. => .fixed (.astore t)
     | .armw (t := t) .. => .fixed (.armw t)
-    | .afence _ => .fixed .afence
+    | .afence _ | .asfence _ => .fixed .afence
     | .ptrAddDyn .. | .ptrDiffDyn .. => .fixed .dyn
 
 instance : HasSig Cfg.Inst where

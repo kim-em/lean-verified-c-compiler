@@ -256,6 +256,7 @@ theorem selInstr_syms (opt : List Rules.Rule) (va : VaOffs) (i : IR.Instr) (h : 
       rw [selInstr_afence]
       cases o <;> first | exact MxSyms.nil | exact MxSyms.one (fun g hg => by
         rw [instrSyms_eq] at hg; simp [Mx.Instr.refSyms] at hg)
+    | asfence o => rw [selInstr_asfence]; exact MxSyms.nil
     | _ => simp [IR.Instr.isAtomic] at hat
   cases hv : Cfg.isVol i
   · rw [selInstr_tile opt va hnc hv (by simpa using hva) (by simpa using hat) (by simpa using hbf)]

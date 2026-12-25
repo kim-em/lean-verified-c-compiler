@@ -92,6 +92,7 @@ def Instr.tag : Instr → String
   | .astore (t := t) .. => s!"astore {reprStr t}"
   | .armw (t := t) op .. => s!"armw {reprStr op} {reprStr t}"
   | .afence o => s!"afence {reprStr o}"
+  | .asfence o => s!"asfence {reprStr o}"
   | .vaStart _ => "vaStart"
   | .vaEnd _ => "vaEnd"
   | .vaCopy _ _ => "vaCopy"
