@@ -51,7 +51,7 @@ three, a write sets `set` to `live` and `det` to `live` and the value's
 determinacy. A load of candidate `s` at type `ty` is replaceable where
 `set` and `det` hold of `s`: the bytes it reads are then those a write
 of a determinate value put there, which read back as that value
-converted to the slot's type with no memory effect (`Mem.Decode.int`,
+converted to the candidate's access type `ty` with no memory effect (`Mem.Decode.int`,
 `ptrWhole`; no pick), so `x := T_s` gives the source's result. That
 read-back is M3-c-2's round-trip lemma (`Proof/Opt/PromoteRound.lean`),
 whose premises are the bytes matching the value's encoding, the load
@@ -60,7 +60,7 @@ slot's privacy is what keeps the bytes from the write to the load. A
 value outside its type's range
 (`.int 300` stored at one unsigned byte reads back as `44`) needs no
 typing premise: the temporary is set to the value converted to the
-slot's type (`roundExpr`), which is what the load reads.
+access type `ty` (`roundExpr`), which is what the load reads.
 
 **Determinacy** (`detE`, `defOk`, `edgeDetOk`, `claimsOk`). Every
 operator of `Expr.eval` needs determinate operands (integers, or
@@ -82,11 +82,13 @@ definition site in a block, and not the temp entry parameter
 asks nothing of floating ones, and `Act.start` assigns the entry
 parameter from the caller. The claims may be circular (a loop's
 `x := T_s; *s := x`). M3-c-2's induction over the execution keeps
-"every claimed temporary assigned so far is determinate"; a claimed
-temporary read at a reachable point has been assigned, by its one
-definition site, which dominates the read (`Cfg.SsaIntF`, for its
-non-floating type), so every certified read sees a value an earlier
-step established.
+"every claimed temporary whose definition site is in scope at the
+point is determinate" (`Proof/Opt/PromoteInv.lean`, `ClaimsAt`; a
+temporary assigned on one arm may be out of scope at the join); a
+claimed temporary read at a reachable point has its one definition
+site in scope, dominating the read (`Cfg.SsaIntF`, for its non-floating
+type), so every certified read sees a value an earlier step
+established.
 -/
 
 namespace VerifiedCC.Compile.Opt

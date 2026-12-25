@@ -12,8 +12,8 @@ C programs through the middle end (`SsaTests.middleOf`), then the
 rewrite (`rwFunc`) and the pass (`promote.run`, whose reported body,
 when it reports a change, is the rewrite in SSA form, `promoteBody`):
 
-* the ordinary memory loads (`Instr.load`) before and after (`loadCount`): every replaced load
-  gone, as `PromoteSelTests` counts them (`inc`, `loop`, `deep`,
+* the number of ordinary memory loads (`Instr.load`) before and after
+  (`loadCount`): fewer by the number of replaced loads, as `PromoteSelTests` counts them (`inc`, `loop`, `deep`,
   `copyLoop`, `tern`, `sw`, `bothArms`, `ptrArith`; the loads left read
   parameter slots, which are not candidates), none where no load is
   replaced (`readFirst`, `fromParam`, `fromCall`, `mixArms`, and
@@ -81,7 +81,7 @@ def rwSumm (src fname : String) : Option (Nat × Nat × Bool × Bool) :=
     let nd (h : Func) : Bool := h.blocks.all fun lb => lb.2.params.Nodup
     let (changed, bodyOk) := match promote.run (promote.prep g) f with
       | .changed h _ => (true, checkFunc h && nd h && Ssa.check h && h.posAligned &&
-          loadCount h == loadCount f' && reprStr h == reprStr (promoteBody f))
+          loadCount h == loadCount f')
       | .noChange => (false, true)
       | _ => (false, false)
     (loadCount f, loadCount f', changed,
@@ -121,26 +121,57 @@ def stale := "int stale(int p) { int x = 1; x = p; return x; }"
 
 /-- A `u8` temporary, claimed determinate. -/
 def x8 : Temp u8 := ⟨5⟩
+def i8 : Sty := .int .b8 true
 def cU : Cand := { slot := 0, idx := 0, ty := u8, decl := ucD }
 def CU : Std.HashMap SlotId Cand := candTab [cU]
 def DU : Claims := cl [⟨u8, x8⟩]
 def stU : St := ⟨1, 0, 0⟩
 
-/- The store of `x8` also sets the candidate's temporary (index `9 + 0`)
-to `x8` converted to `u8`; with `x8` unclaimed, `rwInstP` emits the
-store alone. -/
-#guard reprStr (rwInstP CU DU 9 stU (.op (.store (.slot 0) (.temp x8) 1))) ==
-  reprStr ([.op (.store (.slot 0) (.temp x8) 1), .op (.set (⟨9⟩ : Temp u8) (.conv (.temp x8)))] : List Inst)
-#guard reprStr (rwInstP CU {} 9 stU (.op (.store (.slot 0) (.temp x8) 1))) ==
-  reprStr ([.op (.store (.slot 0) (.temp x8) 1)] : List Inst)
-/- An initialisation too. -/
-#guard reprStr (rwInstP CU DU 9 stU (.op (.init (.slot 0) (.temp x8) 1))) ==
-  reprStr ([.op (.init (.slot 0) (.temp x8) 1), .op (.set (⟨9⟩ : Temp u8) (.conv (.temp x8)))] : List Inst)
+/-- A typed check of a write of slot 0: a store (`init = false`) or an
+initialisation of temporary `x` at type `t`, alignment 1. `reprStr`
+would not do: the derived `Repr` omits implicit arguments, the types
+among them. -/
+def writeIs (init : Bool) (t : Sty) (x : Nat) : Inst → Bool
+  | .op (.store (t := t') (.slot 0) (.temp y) 1) => !init && decide (t' = t) && y.idx == x
+  | .op (.init (t := t') (.slot 0) (.temp y) 1) => init && decide (t' = t) && y.idx == x
+  | _ => false
 
-/-- `x8` holding 300: the temporary gets 44. -/
+/-- A typed check of an added assignment: temporary `n` at integer type
+`.int w s` set to the conversion of temporary `x` at type `src`. -/
+def setConvIs (n : Nat) (w : Bits) (s : Bool) (x : Nat) (src : Sty) : Inst → Bool
+  | .op (.set (t := .int w' s') y (.conv (w := w₀) (s := s₀) (.temp z))) =>
+    decide (w' = w) && s' == s && y.idx == n && decide (Sty.int w₀ s₀ = src) && z.idx == x
+  | _ => false
+
+def ctx0 : Cfg.Ctx := { sym := fun _ => none, slot := fun _ => none }
+
+/-- The rewrite of a write as checked: the write kept, then (with
+`added`) the candidate's temporary set to the converted value, whose
+evaluation in `ρ` is `v`. -/
+def rwIs (is : List Inst) (init : Bool) (t : Sty) (w : Bits) (s : Bool) (ρ : Cfg.Temps) (v : Option C.Val)
+    (added : Bool) : Bool :=
+  match is, added with
+  | [i, j@(.op (.set (t := .int w' s') _ e))], true =>
+    writeIs init t 5 i && setConvIs 9 w s 5 t j && decide (w' = w) && s' == s && e.eval ctx0 ρ == v
+  | [i], false => writeIs init t 5 i
+  | _, _ => false
+
+/-- `x8` holding 300, and 511. -/
 def ρU : Cfg.Temps := fun y => if y = ⟨u8, x8⟩ then .int 300 else .undef
-example : (roundExpr u8 (.temp x8)).eval { sym := fun _ => none, slot := fun _ => none } ρU = some (.int 44) := by
-  decide
+def ρU' : Cfg.Temps := fun y => if y = ⟨u8, x8⟩ then .int 511 else .undef
+
+/- The store of `x8` also sets the candidate's temporary (index `9 + 0`)
+to `x8` converted to `u8`, which in `ρU` is 44 (and 255 of 511, which a
+signed reading would make −1); with `x8` unclaimed, `rwInstP` emits the
+store alone. -/
+#guard rwIs (rwInstP CU DU 9 stU (.op (.store (.slot 0) (.temp x8) 1))) false u8 .b8 false ρU (some (.int 44)) true
+#guard rwIs (rwInstP CU DU 9 stU (.op (.store (.slot 0) (.temp x8) 1))) false u8 .b8 false ρU' (some (.int 255)) true
+#guard rwIs (rwInstP CU {} 9 stU (.op (.store (.slot 0) (.temp x8) 1))) false u8 .b8 false ρU none false
+/- An initialisation too. -/
+#guard rwIs (rwInstP CU DU 9 stU (.op (.init (.slot 0) (.temp x8) 1))) true u8 .b8 false ρU (some (.int 44)) true
+/- The checks refuse a wrong operand type or a wrong value. -/
+#guard !rwIs (rwInstP CU DU 9 stU (.op (.store (.slot 0) (.temp x8) 1))) false i8 .b8 false ρU (some (.int 44)) true
+#guard !rwIs (rwInstP CU DU 9 stU (.op (.store (.slot 0) (.temp x8) 1))) false u8 .b8 false ρU (some (.int 300)) true
 
 /-- The two halves of the round trip, checked separately: the byte a
 store of 300 at `u8` writes (`Mem.encode`), and that byte read as an
@@ -148,23 +179,16 @@ unsigned integer (`intOfBytes`, `Mem.Decode`'s integer case): 44, the
 temporary's value (`Proof.Opt.load_roundTrip` proves the whole). -/
 example : C.Mem.encode (chunkOf u8) (.int 300) = some ((C.bytesOfInt 1 300).map .int) := by decide
 example : C.intOfBytes false (C.bytesOfInt 1 300) = 44 := by decide
+example : C.intOfBytes false (C.bytesOfInt 1 511) = 255 := by decide
 
 /-- Signed: an `i8` temporary holding 128 gives the candidate's
 temporary −128. -/
-def i8 : Sty := .int .b8 true
 def x8s : Temp i8 := ⟨5⟩
 def ρS : Cfg.Temps := fun y => if y = ⟨i8, x8s⟩ then .int 128 else .undef
-example : (roundExpr i8 (.temp x8s)).eval { sym := fun _ => none, slot := fun _ => none } ρS = some (.int (-128)) := by
-  decide
 example : C.intOfBytes true (C.bytesOfInt 1 128) = -128 := by decide
 def cS : Cand := { slot := 0, idx := 0, ty := i8, decl := ucD }
 def DS : Claims := cl [⟨i8, x8s⟩]
-/- The emitted assignment of a signed store, evaluated: −128. -/
-#guard reprStr (rwInstP (candTab [cS]) DS 9 stU (.op (.store (.slot 0) (.temp x8s) 1))) ==
-  reprStr ([.op (.store (.slot 0) (.temp x8s) 1), .op (.set (⟨9⟩ : Temp i8) (.conv (.temp x8s)))] : List Inst)
-#guard match rwInstP (candTab [cS]) DS 9 stU (.op (.store (.slot 0) (.temp x8s) 1)) with
-  | [_, .op (.set (t := .int .b8 true) _ e)] =>
-    e.eval { sym := fun _ => none, slot := fun _ => none } ρS == some (.int (-128))
-  | _ => false
+#guard rwIs (rwInstP (candTab [cS]) DS 9 stU (.op (.store (.slot 0) (.temp x8s) 1))) false i8 .b8 true ρS
+  (some (.int (-128))) true
 
 end VerifiedCC.Compile.Opt.PromoteRwTests

@@ -18,7 +18,9 @@ rewrites a function with it, keeping every store, initialisation,
 * each store or initialisation `*s := v` of candidate `c`'s slot whose
   value the claims certify determinate (`detE`) is followed by
   `T_c := round(v)`, where `T_c` is the candidate's temporary
-  (`promT`) and `round` is a conversion to the slot's integer type
+  (`promT`) and `round` is a conversion to the candidate's integer
+  access type `c.ty` (the IR type of its accesses, not the slot's
+  declared C type)
   (`roundExpr`: the value a load of the bytes reads back,
   `Proof/Opt/PromoteRound.lean`'s `roundVal`), or `v` itself at the
   pointer type;
@@ -36,8 +38,9 @@ selection's block states (`selection`'s `selOk`); with an unchecked
 choice the rewrite may replace a load no certified write reaches.
 
 **Fresh temporaries.** `T_c` has index `N + c.idx` at the candidate's
-type, `N` being `Ssa.modulus f`: one more than every index of a
-temporary of `f`, its blocks' and its temp entry parameter's
+type, `N` being `Ssa.modulus f`: one more than the largest index of a
+temporary of `f` (at least 1), so above every index of its blocks' and
+its temp entry parameter's temporaries
 (`Proof/Opt/PromoteRw.lean`, `promT_fresh`). The candidates' indices
 are distinct (`idxOk`), so the temporaries are distinct from each
 other and from every temporary of `f`.
@@ -160,9 +163,11 @@ def Inst.isLoad : Inst → Bool
 /-- The number of ordinary memory loads of a function (`Inst.isLoad`). -/
 def loadCount (f : Func) : Nat := (f.blocks.map fun lb => lb.2.body.countP Inst.isLoad).sum
 
-/-- The rewrite in SSA form of its non-floating temporaries: the body the pass reports when it reports a
-change (`promote`). Computed alone it may rename temporaries of a
-function the pass keeps. -/
+/-- The unconditional SSA construction (of the non-floating temporaries)
+of the raw rewrite: the body the pass reports when it reports a change
+(`promote`). Of a function the pass keeps it may differ from the input
+by more than renaming (a certified write's added `set`, with no load
+replaced). -/
 def promoteBody (f : Func) : Func := Ssa.func (rwFunc f)
 
 /-- **Slot promotion (M3-c)**: each function rewritten with its

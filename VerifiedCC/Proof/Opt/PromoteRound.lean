@@ -14,9 +14,9 @@ or the pointer type, not a floating one), reads `roundVal t v` and
 leaves the memory as it is (`decode_roundTrip`, `load_roundTrip`,
 `loadV_roundTrip`): no pick, no exposure, no ambiguity committed. The
 premises: the encoding succeeds, the block's bytes at the load's offset
-are that encoding, and the load's pointer is not ambiguous (`.amb`,
-whose commit would change the memory; a candidate's own `.slot`
-operand never is). The access's validity (bounds, liveness, C17
+are that encoding, and the load's pointer is not ambiguous (not
+`.amb`), which suffices to rule out any commit effect (a candidate's
+own `.slot` operand never is ambiguous). The access's validity (bounds, liveness, C17
 6.5.3.2p4) is contained in the load witness (`Mem.Load`, `Mem.LoadV`)
 each theorem takes, so a caller proving that a replaced load could
 execute must establish it separately. At an integer type that value is the
@@ -28,7 +28,7 @@ pointer's fragments, none `.undef`, so `Mem.LoadV` has no pick
 (`loadV_roundTrip`).
 
 So the pass sets the slot's temporary to `roundVal`'s expression at each
-write of a determinate value (`roundExpr`: `conv` at an integer type, the
+write whose value `detE` certifies determinate (`roundExpr`: `conv` at an integer type, the
 value at the pointer type), which needs no typing of the temporaries.
 -/
 

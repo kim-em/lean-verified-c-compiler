@@ -1714,9 +1714,11 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   from `C.InitMem`.
   SSA of the non-floating temporaries (`Cfg.SsaInt`) is rebuilt for the
   functions promotion rewrites only, by M3-a's construction (the pass
-  calls `Ssa.func` on each function it changes; the unit-level helper
-  `Compile.ssaSel` and its lemmas `Opt.correct_sel` and
-  `Opt.ssaInt_ssaSel` are what its proof composes with;
+  calls `Ssa.func` on each function it changes; its proof composes with
+  the unit-level helper `Compile.ssaSel` and its lemmas
+  `Opt.correct_sel` and `Opt.ssaInt_ssaSel`, applied to the intermediate
+  unit in which only the changed functions are replaced by their raw
+  rewrite, with the selection of those functions;
   docs/design/SSA.md, section 3.6).
   Which slots (M3-b, done: `Compile/Opt/Promote.lean`, `promotable`,
   with `Proof/Opt/PromoteCheck.lean`'s `promotable_spec`): a static,
@@ -1775,10 +1777,11 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   in a block, not the temp entry parameter, and is re-checked rather
   than trusted. A circular claim is sound because M3-c-2 uses
   `claims_spec` as a step-indexed invariant, every claimed temporary
-  assigned so far holding a determinate value; a certified read at a
-  reachable point is of an assigned temporary (its one definition site
-  dominates it, `Cfg.SsaIntF`), so a cycle only carries values an
-  earlier step established. A load
+  whose definition site is in scope at the point holding a determinate
+  value (a temporary assigned on one arm may be out of scope at the
+  join); a certified read at a reachable point is of such a temporary
+  (its one definition site dominates it, `Cfg.SsaIntF`), so a cycle
+  only carries values an earlier step established. A load
   whose reaching value is not certified (a parameter's copy, a call's
   result) stays a memory load, which is sound because memory is
   exact. An `intToPtr` of an address no live, exposed object covers
@@ -1821,8 +1824,9 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   the rewrite (exactly the chosen functions; only those owe the flow
   and claim facts, and are in SSA form). Its fields: `slot_private`;
   `slot_inst`, a candidate's instance with its allocation's size,
-  alignment, type and owner, so that a replaced load's checks pass and
-  no environment `free` or loader write reaches it; `live_below`, live
+  alignment, type and owner, which give a replaced load's bounds,
+  alignment and `NoVolHit` (its liveness is the `det` bit's) and keep
+  any environment `free` or loader write from it; `live_below`, live
   lists holding allocated blocks only; `slot_owned`, each promoted
   instance exclusively its slot's (no other slot, and no other
   activation's live list, holds it); and `flow_sound`, the tracking

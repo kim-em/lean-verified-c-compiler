@@ -245,4 +245,21 @@ theorem params_rwFuncWith {f : Func} {σ : Sel} (h : ∀ lb ∈ f.blocks, lb.2.p
   obtain ⟨b, hm', rfl⟩ := mem_rwFuncWith_blocks hm
   exact h (l, b) hm'
 
+/-- **The body the pass reports is the rewrite in SSA form**
+(`promoteBody`), and it never falls back. -/
+theorem promote_changed {u : Compile.Opt.UnitCtx} {f h : Func} {ne : h ≠ f}
+    (e : promote.run u f = .changed h ne) : h = promoteBody f := by
+  simp only [promote] at e
+  split at e
+  · split at e
+    · cases e; rfl
+    · cases e
+  · cases e
+
+theorem promote_not_fallback (u : Compile.Opt.UnitCtx) (f : Func) : promote.run u f ≠ .fallback := by
+  simp only [promote]
+  split
+  · split <;> nofun
+  · nofun
+
 end VerifiedCC.Proof.Opt

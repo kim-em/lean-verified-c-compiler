@@ -148,8 +148,6 @@ import VerifiedCC.Compile.Opt.PromoteSel
 import VerifiedCC.Compile.Opt.PromoteRw
 import VerifiedCC.Compile.Opt.PromoteSelTests
 import VerifiedCC.Compile.Opt.PromoteRwTests
-import VerifiedCC.Compile.Opt.Promote
-import VerifiedCC.Compile.Opt.PromoteTests
 import VerifiedCC.Proof.Opt.Refines
 import VerifiedCC.Proof.Opt.ModelOnly
 import VerifiedCC.Proof.Opt.BSim
@@ -175,7 +173,6 @@ import VerifiedCC.Proof.Opt.PromotePriv
 import VerifiedCC.Proof.Opt.PromotePrivState
 import VerifiedCC.Proof.Opt.PromoteInv
 import VerifiedCC.Proof.Opt.SsaSel
-import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
 import VerifiedCC.Proof.Opt.Post
@@ -505,7 +502,6 @@ import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
 import VerifiedCC.Proof.Lower.RetTy
-import VerifiedCC.Proof.Lower.ExprMatch
 import VerifiedCC.Proof.Lower.Assemble
 import VerifiedCC.Proof.Lower.StepParts
 import VerifiedCC.Proof.Lower.ExprExt

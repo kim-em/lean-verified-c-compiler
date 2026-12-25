@@ -29,7 +29,9 @@ tracked (`Trk`) by three things, which `flow_sound` binds to it
   temporaries (`Cfg.SsaIntF`, the pass's `needsSsa`);
 * the temporaries of the rewritten activation: those of the rewrite
   before SSA construction (`rwFunc`), whose promoted temporaries are
-  `promT`'s, unversioned.
+  `promT`'s, unversioned. The invariant constrains only those cache
+  entries (`CandOK.det`); that the record is the rewritten activation's
+  temporaries is the simulation relation's (2b).
 
 The fields:
 
@@ -100,8 +102,10 @@ structure CandOK (m : Mem) (a : Cfg.Act) (ρ' : Cfg.Temps) (c : Cand) (p : SStat
     ρ' ⟨c.ty, promT (Compile.Ssa.modulus a.fn) c c.ty⟩ = Proof.Opt.roundVal c.ty v
 
 /-- **The analysis's state is true at position `k` of block `l`** of
-`a.fn`: every candidate's bits there (the block's start state folded
-over its first `k` instructions) true of `m` and `ρ'`. -/
+`a.fn`: for every candidate, the implications of its `live` and `det`
+bits there (the block's start state folded over its first `k`
+instructions; `CandOK`) true of `m` and `ρ'` (the `set` bit carries
+none). -/
 def FlowAt (m : Mem) (a : Cfg.Act) (ρ' : Cfg.Temps) (l : IR.Label) (k : Nat) : Prop :=
   ∃ blk, a.fn.block l = some blk ∧
     ∀ c ∈ (selection a.fn).cands,
@@ -169,7 +173,8 @@ def Code.flowPos (x : Code) (p : Ssa.Pt) : Nat := if x.dst.isSome then p.2 + 1 e
 /-- **One activation's tracking describes it**: its code is at its
 point, it runs the rewrite exactly when the pass's choice `En` rewrote
 its function (of its unit), and then its function is in SSA form, the
-analysis's state is true after the instructions it executed, and the
+`live` and `det` bits' implications hold after the instructions it
+executed (`FlowAt`), and the
 claims in scope at its point (before a suspended caller's call) hold. -/
 def ActFlow (En : Nat → Func → Bool) (m : Mem) (x : Code) (t : Trk) : Prop :=
   CodeAt x t.pt ∧ t.rw = En x.act.unit x.act.fn ∧

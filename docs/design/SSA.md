@@ -804,11 +804,15 @@ others as they are: `Compile.ssaSel q g` constructs the functions of
 (M3-c-2, `Compile/Opt/PromoteRw.lean`, in no schedule yet) first
 rewrites each function (`rwFunc`), then calls `Ssa.func` directly on
 each rewritten function it changes, the function `ssaSel` applies to
-the selected ones. So its output is `ssaSel`'s over the unit after the
-rewrite (not over the original unit), with the same per-function
-selection, and its proof (M3-c-2b) composes with `ssaSel`'s lemmas
-below. The form built is that of the non-floating temporaries
-(`Cfg.SsaIntF`).
+the selected ones. So its output is `ssaSel`'s over an intermediate
+unit, in which only the changed functions are replaced by their raw
+rewrite (not the original unit, whose `ssaSel` keeps the loads, nor the
+unit with every function rewritten, which would keep a kept function's
+added `set`s), with those functions selected; its proof (M3-c-2b)
+composes with `ssaSel`'s lemmas below. The form built is that of the
+non-floating temporaries (`Cfg.SsaIntF`). Where `Cfg.Ok` admits two
+functions of one name, a selection by name may not express the choice;
+the proof then selects by occurrence or argues `Mix` directly.
 
 * **The relation, generalised** (`Proof/Ssa/Rel.lean`). The output units
   are a `Mix En gs gs'`: the same symbols and declarations, and every
