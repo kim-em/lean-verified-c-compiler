@@ -61,14 +61,19 @@ def VolAt (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
 
 /-- **The other direction of `VolAt`**: every volatile bit of a live
 object (`Block.VolatileAt`) lies at a byte of `V`, the layout's volatile
-bytes (`FlatLayout.volB`). With `VolAt`, an atomic access hits a
-volatile bit of its object (`¬ IR.NoVolHit`) exactly when its flat bytes
-touch `V` (`FAct.atomHit`; docs/design/ATOMICS.md, A5-1c-iii), for
-every kind of block: a static object's volatile bits are in its
-symbol's volatile range (`StartBlock.cover`, `Main.vols_cover`); a slot
-has none (`ProgOk.slotNoVol`); a variadic area, a function block and
-the environment's storage and allocations have no declared type, so
-none. -/
+bytes (`FlatLayout.volB`). With `VolAt`, an atomic access whose span is
+in bounds of a live object, at the address `ta` gives it, hits a
+volatile bit of the object (`¬ IR.NoVolHit`) exactly when its flat bytes
+touch `V` (`FAct.atomHit`, the address its pointer expression evaluates
+to; docs/design/ATOMICS.md, A5-1c-iii): an ordinary block step of it has
+no flat hit (`instr_atomHit`), and a hit step has one
+(`atomVol_atomHit`). This holds for every kind of block: a static
+object's volatile bits, an object the environment supplies included
+(`C.InitBlock.objEnv`), are in its symbol's volatile range
+(`StartBlock.cover`, `Main.vols_cover`); a slot has none
+(`ProgOk.slotNoVol`); a variadic area, a function block, the
+environment's private static storage and its new allocations have no
+declared type, so none. -/
 def VolCover (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
   ∀ b blk a j k, m.blocks b = some blk → blk.alive = true → blk.isObject = true → ta b = some a →
     blk.VolatileAt j k → V (a + j) = true

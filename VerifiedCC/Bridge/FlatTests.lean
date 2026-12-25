@@ -121,7 +121,8 @@ the compiler's IRs are outside the mutation scope, covered by the proofs
   (`env_write_misread_no_step`); an atomic access touching it has a
   volatile access's labelled step and no other (`aload4_hit_only_step`,
   `aload4_partial_hit_only_step`, `astore4_hit_only_step`,
-  `armw4_hit_only_step`, one `volRMW` event), one touching none of it is
+  `armw4_hit_only_step`, one `volRMW` event, and
+  `atomic_last_byte_hit_only_step`), one touching none of it is
   an ordinary access (`atomic_nohit_only_step`), and one that hits it is
   undefined where a volatile access is (`atomic_ro_marked_only_wrong`);
 * pointer subtraction is the distance from the second operand to the
@@ -1471,8 +1472,10 @@ def armw4It : Inst :=
 /-- An atomic access that touches a byte of a volatile range has the
 labelled step of a volatile access, and no other: a load and a store
 make `vload`'s and `vstore`'s events, a read-modify-write one `volRMW`
-event with the old and the new word, writing the new one; touching one
-byte of the range is enough (the load at `0x9032`). -/
+event with the old and the new word, writing the new one; touching part
+of the range is enough (the load at `0x9032`, touching two of its bytes),
+and so is touching its first byte alone, with the access's last byte
+(`atomic_last_byte_hit_only_step`, at `0x9031`). -/
 theorem aload4_hit_only_step :
     OnlyStep FLV (vsC aload4It 0x9034) (some (.vol false 0x9034 (.mk 32 0x37363534))) (fun s => dst32At s = some 0x37363534) :=
   ⟨_, .atomVol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩
@@ -1487,6 +1490,18 @@ theorem armw4_hit_only_step :
     OnlyStep FLV (vsC armw4It 0x9034) (some (.volRMW 0x9034 (.mk 32 0x37363534) (.mk 32 0x37363535)))
       (fun s => dst32At s = some 0x37363534 ∧ memAt s 0x9034 = some 0x35 ∧ memAt s 0x9037 = some 0x37) :=
   ⟨_, .atomVol rfl rfl, nofun, ⟨rfl, rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩
+
+/-- Each atomic access whose last byte alone is marked (`[0x9031,
+0x9035)` against the range from `0x9034`) hits it. -/
+theorem atomic_last_byte_hit_only_step :
+    OnlyStep FLV (vsC aload4It 0x9031) (some (.vol false 0x9031 (.mk 32 0x34333231))) (fun s => dst32At s = some 0x34333231) ∧
+      OnlyStep FLV (vsC astore4It 0x9031) (some (.vol true 0x9031 (.mk 32 0x12345678)))
+        (fun s => memAt s 0x9031 = some 0x78 ∧ memAt s 0x9034 = some 0x12) ∧
+      OnlyStep FLV (vsC armw4It 0x9031) (some (.volRMW 0x9031 (.mk 32 0x34333231) (.mk 32 0x34333232)))
+        (fun s => dst32At s = some 0x34333231 ∧ memAt s 0x9031 = some 0x32) :=
+  ⟨⟨_, .atomVol rfl rfl, nofun, rfl, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨_, .atomVol rfl rfl, nofun, ⟨rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩,
+    ⟨_, .atomVol rfl rfl, nofun, ⟨rfl, rfl⟩, fun l s h => by cases h <;> flat_inv⟩⟩
 
 /-- An atomic access that touches no byte of a volatile range is an
 ordinary one, a silent step (`v`'s lower half under `FLV`, and the

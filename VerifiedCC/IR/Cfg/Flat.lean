@@ -734,8 +734,9 @@ layout's volatile bytes (`FlatLayout.volB`, the volatile static objects'
 extents; docs/design/ATOMICS.md, A5-1c-iii): the flat counterpart of the
 block rule's hit (`IR.AtomVolInstrStep`, `¬ IR.NoVolHit`), which the
 bridge shows agrees with it (`Bridge.VolAt`, `Bridge.VolCover`). No
-slot of a frame has a volatile bit (`Bridge.ProgOk.slotNoVol`, which
-`Compile.progExtra` checks), so the layout's bytes are all of them.
+slot of a frame has a volatile bit (`Bridge.ProgOk.slotNoVol`, proved
+of the lowering, `Main.slotNoVol_of_pipeline`), so the layout's bytes
+are all of them.
 `false` for every other instruction, and where the address does not
 evaluate. -/
 def FAct.atomHit (FL : FlatLayout) (a : FAct) : Instr → Bool
