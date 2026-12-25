@@ -157,6 +157,19 @@ theorem objPos_volStep {L : Linked} {a : Act} {r r' : RExpr} {m m' : Mem} {ev : 
   | load _ _ hl _ hr ha => exact hab ha (objPos_reveal hr (objPos_loadV hl hp))
   | store _ _ _ hs _ hr ha => exact hab ha (objPos_reveal hr (objPos_store hs hp))
 
+/-- A volatile read-modify-write (`VolRMW`) keeps live objects of positive size: its read, the
+address revealed, the computation and the write. -/
+theorem objPos_volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : RExpr}
+    {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') (hp : ObjPos m) : ObjPos m' := by
+  cases h with
+  | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
+    exact objPos_volAbi hb (objPos_store hs (objPos_conv hc₂ (objPos_conv hc₁ (objPos_volAbi ha (objPos_reveal hr (objPos_loadV hl hp))))))
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
+  | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
+    exact objPos_volAbi hb (objPos_store hs (objPos_commitAdd (objPos_volAbi ha (objPos_reveal hr (objPos_loadV hl hp))) _ _))
+  | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
+    exact objPos_volAbi hb (objPos_store hs (objPos_volAbi ha (objPos_reveal hr (objPos_loadV hl hp))))
+
 /-- **The redex steps** keep live objects of positive size. -/
 theorem objPos_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : ObjPos m) : ObjPos m' := by
   induction h with

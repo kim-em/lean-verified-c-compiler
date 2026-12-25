@@ -400,6 +400,33 @@ theorem volStep_val {r r' : RExpr} {m m' : Mem} {ev : Event} (h : VolStep L a r 
     ∃ v fp, r' = .val v fp := by
   cases h <;> exact ⟨_, _, rfl⟩
 
+/-- A volatile read-modify-write (`VolRMW`) keeps the memory's invariant
+and its blocks: its read, the address revealed, the computation and the
+write, as `VolStep` and the ordinary forms make them. -/
+theorem volRMW_pres {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : RExpr}
+    {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') : Pres m m' := by
+  cases h with
+  | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
+    exact (loadV_pres hl).trans ((reveal_pres hr).trans ((volAbi_pres ha).trans ((conv_pres hc₁).trans
+      ((conv_pres hc₂).trans ((store_pres hs).trans (volAbi_pres hb))))))
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
+  | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
+    exact (loadV_pres hl).trans ((reveal_pres hr).trans ((volAbi_pres ha).trans
+      ((commitAdd_pres _ _ _).trans ((store_pres hs).trans (volAbi_pres hb)))))
+  | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
+    exact (loadV_pres hl).trans ((reveal_pres hr).trans ((volAbi_pres ha).trans
+      ((store_pres hs).trans (volAbi_pres hb))))
+
+/-- A volatile read-modify-write's redex is no designator. -/
+theorem volRMW_not_isLv {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : RExpr}
+    {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') : ¬ IsLv r := by
+  intro hl; cases h <;> cases hl
+
+/-- A volatile read-modify-write evaluates its redex to a value. -/
+theorem volRMW_val {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : RExpr}
+    {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') : ∃ v fp, r' = .val v fp := by
+  cases h <;> exact ⟨_, _, rfl⟩
+
 /-! ### Volatile read-modify-writes
 
 `GR` admits volatile scalar loads and assignments (`NodeOK`'s `VolOK`),
@@ -1026,6 +1053,45 @@ theorem vol_step {E : EnvSpec} {log : List Event} {e r : RExpr} {c : ExprCont} {
     exact ⟨_, _, .vol hx hp hs⟩
   · obtain ⟨e', hp⟩ := hr r
     exact ⟨_, _, .volUB hp hv (.reveal .refl) hs⟩
+
+/-- A position of `Plug` is one of `Plug2`: the redex replaced at it by
+`a`, and at the same position by any `b`. -/
+theorem _root_.VerifiedCC.C.Plug.plug2 {e r a ea : RExpr} (h : Plug e r a ea) (b : RExpr) : ∃ eb, Plug2 e r a ea b eb := by
+  induction h with
+  | here => exact ⟨_, .here⟩
+  | kid hk _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .kid hk h⟩
+  | seqd _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .seqd h⟩
+  | pend _ ih => obtain ⟨_, h⟩ := ih; exact ⟨_, .pend h⟩
+
+/-- **A volatile read-modify-write with its operands evaluated**
+(`VolRMWRedex`) steps (`Step.volRMW`); or its read conflicts, within the
+expression (`Step.volRMWReadConflictUB`) or with an `asm` operand
+evaluated before (`Step.asmVolRMWConflictUB`,
+`Step.asmVolRMWConflictTmpsUB`); or it has no step and is undefined
+(`Step.volRMWUB`, with no further address revealed, after the read's
+event if the read can be made). -/
+theorem volRMW_step {E : EnvSpec} {log : List Event} {e r : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}
+    {m : Mem} (hx : ¬ ExprConflict e) (hr : ∀ r', ∃ e', Plug e r r' e') (hv : VolRMWRedex L.target (L.enums a.unit) r) :
+    ∃ l s', Step L E log (.expr e c k a stk m) l s' := by
+  by_cases hs : ∃ evs r'' m', VolRMW L.target (L.enums a.unit) (L.prog a.unit) r m evs r'' m'
+  · obtain ⟨evs, r'', m', hs⟩ := hs
+    obtain ⟨e', hp⟩ := hr r''
+    obtain ⟨eR, hp₂⟩ := hp.plug2 (rmwAfterRead r'')
+    by_cases hc : ExprConflict eR
+    · exact ⟨_, _, .volRMWReadConflictUB hx hp₂ hs hc⟩
+    · by_cases ha : c.asmConflict eR.touched
+      · cases c with
+        | asmOp info outs ins res i => exact ⟨_, _, .asmVolRMWConflictUB hx hp₂ hs ha⟩
+        | tmps bs c => exact ⟨_, _, .asmVolRMWConflictTmpsUB hx hp₂ hs ha⟩
+        | _ => simp [ExprCont.asmConflict] at ha
+      · exact ⟨_, _, .volRMW hx hp₂ hs hc ha⟩
+  · obtain ⟨e', hp⟩ := hr r
+    have hevs : ∃ evs, VolRMWReadEvs L.target (L.enums a.unit) r m evs := by
+      by_cases hrd : ∃ ev, VolRMWRead L.target (L.enums a.unit) r m ev
+      · obtain ⟨ev, hrd'⟩ := hrd; exact ⟨_, .inl ⟨ev, hrd', rfl⟩⟩
+      · exact ⟨_, .inr ⟨hrd, rfl⟩⟩
+    obtain ⟨evs, hevs⟩ := hevs
+    exact ⟨_, _, .volRMWUB hx hp hv (.reveal .refl) hevs hs⟩
 
 /-- **Progress of a full expression**: one that is not a value steps. -/
 theorem expr_step (E : EnvSpec) {log : List Event} {e : RExpr} {c : ExprCont} {k : Cont} {stk : List Frame}

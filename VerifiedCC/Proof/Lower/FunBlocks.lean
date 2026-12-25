@@ -327,6 +327,19 @@ theorem funBlocks_volStep {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h 
   | load _ _ hl _ hr ha => exact hab ha (funBlocks_reveal hr (funBlocks_loadV hl hp))
   | store _ _ _ hs _ hr ha => exact hab ha (funBlocks_reveal hr (funBlocks_store hs hp))
 
+/-- A volatile read-modify-write (`VolRMW`) keeps the function blocks: its read, the
+address revealed, the computation and the write. -/
+theorem funBlocks_volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : RExpr}
+    {m m' : Mem} {evs : List Event} (h : VolRMW T es P r m evs r' m') (hp : FunBlocks L m) : FunBlocks L m' := by
+  cases h with
+  | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
+    exact funBlocks_volAbi hb (funBlocks_store hs (funBlocks_conv hc₂ (funBlocks_conv hc₁ (funBlocks_volAbi ha (funBlocks_reveal hr (funBlocks_loadV hl hp))))))
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
+  | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
+    exact funBlocks_volAbi hb (funBlocks_store hs (funBlocks_commitAdd (funBlocks_volAbi ha (funBlocks_reveal hr (funBlocks_loadV hl hp))) _ _))
+  | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
+    exact funBlocks_volAbi hb (funBlocks_store hs (funBlocks_volAbi ha (funBlocks_reveal hr (funBlocks_loadV hl hp))))
+
 /-- **The redex steps** keep `FunBlocks`: every function block stays the
 link definition of its symbol or an environment one. -/
 theorem funBlocks_red {X : Ctx} {r r' : RExpr} {m m' : Mem} (h : Red X r m r' m') (hp : FunBlocks L m) : FunBlocks L m' := by

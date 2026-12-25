@@ -418,6 +418,19 @@ theorem volStep {L : C.Linked} {a : C.Act} {r r' : C.RExpr} {m m' : C.Mem} {ev} 
   | load _ _ hl _ hr ha => exact (loadV hl).trans ((reveal hr).trans (volAbi ha))
   | store _ _ _ hs _ hr ha => exact (store hs).trans ((reveal hr).trans (volAbi ha))
 
+/-- A volatile read-modify-write (`C.VolRMW`) keeps every block's
+declared type and size. -/
+theorem volRMW {T : Target} {es : Array LeanCFrontend.Ast.EnumInfo} {P : LeanCFrontend.Ast.Program} {r r' : C.RExpr}
+    {m m' : C.Mem} {evs} (h : C.VolRMW T es P r m evs r' m') : TyKeep m m' := by
+  cases h with
+  | compound _ _ _ hl hr ha hc₁ _ _ hc₂ hs _ hb =>
+    exact (loadV hl).trans ((reveal hr).trans ((volAbi ha).trans ((conv hc₁).trans ((conv hc₂).trans ((store hs).trans (volAbi hb))))))
+  | ptrCompound _ _ _ hl hr ha _ hs _ hb | ptrIncDec _ _ hl hr ha _ hs _ hb
+  | vmPtrCompound _ _ _ hl hr ha _ hs _ hb | vmPtrIncDec _ _ hl hr ha _ hs _ hb =>
+    exact (loadV hl).trans ((reveal hr).trans ((volAbi ha).trans ((commitAdd _ _ _).trans ((store hs).trans (volAbi hb)))))
+  | incDec _ _ _ _ _ hl hr ha _ hs _ hb =>
+    exact (loadV hl).trans ((reveal hr).trans ((volAbi ha).trans ((store hs).trans (volAbi hb))))
+
 end TyKeep
 
 /-- D1 carries over to a memory whose blocks keep their declared types and sizes. -/
