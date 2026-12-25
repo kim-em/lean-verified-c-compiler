@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.SimEnv
 import VerifiedCC.Proof.Emit.SimCall
 import VerifiedCC.Proof.Emit.SimEntry
+import VerifiedCC.Proof.Emit.SimAtomHit
 import VerifiedCC.Proof.Emit.PlacedLink
 import VerifiedCC.Proof.Emit.LinkFacts
 import VerifiedCC.Proof.Emit.EmitChecks
@@ -69,6 +70,8 @@ so that the open process calls out there.
 set_option linter.unusedVariables false
 
 namespace VerifiedCC.Proof.Emit
+
+open scoped VerifiedCC.Backend.X64.Mx.FuncEq
 
 variable {prof : VerifiedCC.Target.Link.Profile}
 

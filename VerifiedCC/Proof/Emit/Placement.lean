@@ -228,6 +228,9 @@ def callPre (c : SCtx) (l : IR.Label) (j : Nat) : Mx.Instr → Code
       stackArgs c.toFCtx args ++ argMoves c.toFCtx args ++ c.ldV .r10 g ++ sseMoves c.toFCtx args ++
         [alSet (sseArgs args).length, i64 (w := .W64) (.call (.reg (r64 .r10)) false)]
   | .vload w _ a => c.addr a ++ .label (volLabel c.o c.fi l j) :: loadAt w .rax
+  | .aload w _ a => c.addr a ++ loadAt w .rax
+  | .axchg w _ a s => c.ldV .rax s ++ c.addr a ++ X86Asm.Atomic.exchangeProg (kw w) atomAt .rax
+  | .axadd sub w _ a s => c.ldV .rax s ++ c.addr a ++ xaddCore sub w
   | _ => []
 
 theorem instr_call (c : SCtx) (l : IR.Label) (j : Nat) (f : SymRef) (args : List Mx.Arg)
@@ -243,6 +246,19 @@ theorem instr_callInd (c : SCtx) (l : IR.Label) (j : Nat) (g : Mx.VReg) (args : 
 theorem instrAt_vload (c : SCtx) (l : IR.Label) (j : Nat) (w : Bits) (d : Mx.VReg) (a : Mx.Addr) :
     c.instrAt l j (.vload w d a) = callPre c l j (.vload w d a) ++ callRet c.toFCtx false (some (w, d)) := by
   simp [SCtx.instrAt, callPre, callRet]
+
+theorem instrAt_aload (c : SCtx) (l : IR.Label) (j : Nat) (w : Bits) (d : Mx.VReg) (a : Mx.Addr) :
+    c.instrAt l j (.aload w d a) = callPre c l j (.aload w d a) ++ callRet c.toFCtx false (some (w, d)) := by
+  simp [SCtx.instrAt, SCtx.instr, SCtx.ldOp, callPre, callRet]
+
+theorem instrAt_axchg (c : SCtx) (l : IR.Label) (j : Nat) (w : Bits) (d : Mx.VReg) (a : Mx.Addr) (s : Mx.VReg) :
+    c.instrAt l j (.axchg w d a s) = callPre c l j (.axchg w d a s) ++ callRet c.toFCtx false (some (w, d)) := by
+  simp [SCtx.instrAt, SCtx.instr, callPre, callRet]
+
+theorem instrAt_axadd (c : SCtx) (l : IR.Label) (j : Nat) (sub : Bool) (w : Bits) (d : Mx.VReg) (a : Mx.Addr)
+    (s : Mx.VReg) :
+    c.instrAt l j (.axadd sub w d a s) = callPre c l j (.axadd sub w d a s) ++ callRet c.toFCtx false (some (w, d)) := by
+  simp [SCtx.instrAt, SCtx.instr, callPre, callRet]
 
 /-- **The emitted code's placement**: the part of `Placed` about the code
 itself (where each function's code is, and that it runs), which
@@ -272,8 +288,9 @@ structure Placed (E : ECtx) : Prop extends CodePlaced E where
   body : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b →
     E.pl.body u fi l k = E.pl.entry u fi + instrOff (E.opts u) (E.fns u) fi f (E.al f) l b k
-  /-- The position just after a call's `call` instruction, or a volatile
-load's access: after its `callPre`. -/
+  /-- The position just after a call's `call` instruction, or the access
+of a volatile load or of an atomic load, exchange or fetch-add (`ContAcc`):
+after its `callPre`. -/
   cont : ∀ (u : Nat) (un : Mx.Unit) (fi : Nat) (f : Mx.Func) (l : IR.Label) (b : Mx.Block) (k : Nat) (i : Mx.Instr),
     E.P[u]? = some un → un.funcs[fi]? = some f → f.block l = some b → b.body[k]? = some i →
     E.pl.cont u fi l k = E.pl.body u fi l k + (callPre (ectxOf E u fi f) l k i).length

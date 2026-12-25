@@ -149,7 +149,7 @@ def HeadStepsAt (fl : Bool)
     (H : ECtx → Cfg.Ctx → Cfg.Temps → C.Mem → C.RExpr → Nat → List St → Option AExpr → Nat → Prop) : Prop :=
   ∀ {vo : Bool} {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Typed.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
     {k : C.RExpr} {n : Nat} {s : St} {rest : List St} {r : Option AExpr} {n' : Nat},
-    NodeEnv X G L a k m → X.P.enums = Y.P.enums → GR L a k → TRAt Y fl vo k → H X G ρ m k n (s :: rest) r n' →
+    NodeEnv X G L a k m → X.P.enums = Y.P.enums → GR L a k → TRAt Y fl false vo k → H X G ρ m k n (s :: rest) r n' →
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' → AdvAt X L a G fl ρ' k m m' n (flatS s' ++ rest) r n') ∧
       (CodeStuck G ρ m s → Wrongs L a k m)
 
@@ -206,7 +206,7 @@ inductive CondHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → 
 
 /-- The index of typed pointer arithmetic is an `int` operand of `Typed`. -/
 theorem ptrAdd_idx {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y fl vo (.mk (.ptrAdd p i sz sub) ty c l)) : Typed.expr Y i fl false vo = true ∧ Typed.isIntTy Y.P.enums i vo = true := by
+    (h : SrcTAt Y fl false vo (.mk (.ptrAdd p i sz sub) ty c l)) : Typed.expr Y i fl false vo = true ∧ Typed.isIntTy Y.P.enums i vo = true := by
   rcases h with h | h | h | h
   · cases fl <;>
       simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, Bool.false_eq_true, ite_false] at h <;>
@@ -217,7 +217,7 @@ theorem ptrAdd_idx {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz 
 
 /-- The element size of typed pointer arithmetic is positive. -/
 theorem ptrAdd_sz {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {sz sub ty c l}
-    (h : SrcTAt Y fl vo (.mk (.ptrAdd p i sz sub) ty c l)) : 0 < sz := by
+    (h : SrcTAt Y fl false vo (.mk (.ptrAdd p i sz sub) ty c l)) : 0 < sz := by
   rcases h with h | h | h | h
   · cases fl <;> simp only [Typed.expr, Typed.fltNode, Typed.node', Bool.and_eq_true, decide_eq_true_eq,
       Bool.false_eq_true, ite_false] at h <;> exact h.2
@@ -230,14 +230,14 @@ its slice type (`lowR_valOkAt`; `lowR_valOkTAt` with the flag), for
 `MRAt.ptrAdd`. -/
 theorem ptrAdd_idx_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums)
     {p i : Ast.Expr} {sz sub ty c l n code vi n'} : ∀ {fl : Bool}, LowRAt X fl i n code (some vi) n' →
-      SrcTAt Y fl vo (.mk (.ptrAdd p i sz sub) ty c l) → ValOkAt Y.P.enums true i.ty (some vi)
+      SrcTAt Y fl false vo (.mk (.ptrAdd p i sz sub) ty c l) → ValOkAt Y.P.enums true i.ty (some vi)
   | false, hb, h => (lowR_valOkAt hT hE i hb (ptrAdd_idx h).1).toTrue (intTyAt_of (ptrAdd_idx h).2).choose_spec
   | true, hb, h => (lowR_valOkTAt hT hE i hb (ptrAdd_idx h).1).1.toTrue (intTyAt_of (ptrAdd_idx h).2).choose_spec
 
 /-- The operand of a typed value conversion is typed. -/
 theorem conv_kid {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y fl vo (.mk (.conv ck e cf fe rp) ty c l)) : Typed.expr Y e fl false vo = true := by
+    (h : SrcTAt Y fl false vo (.mk (.conv ck e cf fe rp) ty c l)) : Typed.expr Y e fl false vo = true := by
   rcases h with h | h | h | h <;> rcases hck with rfl | rfl | rfl | rfl | rfl
   all_goals first
     | (simp [Typed.lvalue] at h; done)
@@ -252,7 +252,7 @@ theorem conv_kid {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
 type at the flag `vol` or a floating type. -/
 theorem conv_src_tyAt {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y true vo (.mk (.conv ck e cf fe rp) ty c l)) :
+    (h : SrcTAt Y true false vo (.mk (.conv ck e cf fe rp) ty c l)) :
     (∃ τ, Slice.QualType.sliceAt? Y.P.enums vo e.ty = some τ) ∨ ∃ k, Slice.QualType.flt? e.ty = some k := by
   cases hfl : Slice.QualType.flt? e.ty with
   | some fk => exact .inr ⟨fk, rfl⟩
@@ -289,7 +289,7 @@ true`, its type being of `sliceAt? vol` or floating (`conv_src_tyAt`). -/
 theorem fltConv_valOk {vo : Bool} {X : ECtx} (hT : X.T = Target.x86_64_linux) {Y : Typed.Ctx} (hE : X.P.enums = Y.P.enums)
     {ck e cf fe rp ty c l n code v n'}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y true vo (.mk (.conv ck e cf fe rp) ty c l)) :
+    (hb : LowRAt X true e n code (some v) n') (h : SrcTAt Y true false vo (.mk (.conv ck e cf fe rp) ty c l)) :
     ValOkAt Y.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v) :=
   let hv := lowR_valOkTAt hT hE e hb (conv_kid hck h)
   ⟨hv.1.toTrue' ((conv_src_tyAt hck h).imp_right fun ⟨k, hk⟩ => ⟨k, flt?_ty hk⟩), hE ▸ hv.2⟩
@@ -358,7 +358,7 @@ inductive VaHeadAt : C.RExpr → Nat → List St → Option AExpr → Nat → Pr
       VaHeadAt (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n [.instr (.vaStart p)] none n₁
   | end_ {e ty k n p n₁ nm fe} : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ →
       VaHeadAt (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n [.instr (.vaEnd p)] none n₁
-  | arg {e ty k n p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk ty.ty = true →
+  | arg {e ty k n p n₁ t} : styOf? X.P.enums X.T ty.ty fl = some t → vaArgTyOk (C.vaTy X.P.enums ty.ty) = true →
       MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁ →
       VaHeadAt (.op (.vaArg e) ty [k]) n [.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))]
         (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1)

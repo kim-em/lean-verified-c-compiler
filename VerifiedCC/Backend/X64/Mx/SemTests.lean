@@ -1344,7 +1344,7 @@ theorem ord_load8_low_wrong :
     isWrong (ordRun FLV (.mov .b64 (r 1) (.mem (vAt 0)))) = true ∧
       isOk (ordRun FLV0 (.mov .b64 (r 1) (.mem (vAt 0)))) = true := by decide
 theorem ord_load8_low_only_wrong : OnlyWrong LV (stV (.mov .b64 (r 1) (.mem (vAt 0)))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 
 /-- Every ordinary access to the upper half goes wrong, and is defined
@@ -1362,28 +1362,28 @@ theorem ord_high_wrong :
     highInstrs.all (fun i => isWrong (ordRun FLV i) && isOk (ordRun FLV0 i)) = true := by decide
 
 theorem ord_load1_lo_only_wrong : OnlyWrong LV (stV (.mov .b8 (r 1) (.mem (vAt 4)))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_load4_high_only_wrong : OnlyWrong LV (stV (.mov .b32 (r 1) (.mem (vAt 4)))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_store4_high_only_wrong : OnlyWrong LV (stV (.store .b32 (vAt 4) (.imm 7))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_alu_mem_high_only_wrong : OnlyWrong LV (stV (.alu .add .b32 (r 1) (r 0) (.mem (vAt 4)))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_store_src_high_only_wrong : OnlyWrong LV (stV (.store .b32 (uAt 0) (.mem (vAt 4)))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_movx_high_only_wrong : OnlyWrong LV (stV (.movx .zero .b16 (r 1) (.mem (vAt 4)))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_shift_high_only_wrong : OnlyWrong LV (stV (.shift .shl .b32 (r 1) (r 0) (.mem (vAt 4)))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_setcc_high_only_wrong : OnlyWrong LV (stV (.setcc .b32 .e (r 1) (r 0) (.mem (vAt 4)))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 
 /-- An operand is read at its own width, which can differ from the
@@ -1404,7 +1404,7 @@ theorem ord_store4_cross_lo_wrong :
     isWrong (ordRun FLV (.store .b32 (vAt 2) (.imm 7))) = true ∧ isOk (ordRun FLV0 (.store .b32 (vAt 2) (.imm 7))) = true := by
   decide
 theorem ord_store4_cross_lo_only_wrong : OnlyWrong LV (stV (.store .b32 (vAt 2) (.imm 7))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_hi_byte_ok :
     ordReg FLV (regs2 0 0) (.mov .b8 (r 1) (.mem (uAt 0))) (r 1) = some 0x55 ∧
@@ -1420,10 +1420,10 @@ theorem ord_two_ranges :
       isWrong (ordRun FLV2 (.mov .b8 (r 1) (.mem (uAt 2)))) = true ∧
       isOk (ordRun FLV (.mov .b8 (r 1) (.mem (uAt 2)))) = true := by decide
 theorem ord_first_range_only_wrong : OnlyWrong LV2 (stV (.mov .b8 (r 1) (.mem (vAt 4)))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_second_range_only_wrong : OnlyWrong LV2 (stV (.mov .b8 (r 1) (.mem (uAt 2)))) :=
-  ⟨Step.execWrong (eq_wrong_of_isWrong (by decide)), fun l s h => by
+  ⟨Step.execWrong rfl (eq_wrong_of_isWrong (by decide)), fun l s h => by
     cases h <;> first | exact ⟨rfl, rfl⟩ | (rename_i h; cases h)⟩
 theorem ord_gap_only_step : OnlyStep LV2 (stV (.mov .b8 (r 1) (.mem (uAt 1)))) none (fun s => regOf s (r 1) = some 0x55) :=
   ⟨_, Step.exec rfl, nofun, rfl, fun l s h => by cases h <;> (rename_i h; cases h) <;> exact ⟨rfl, rfl⟩⟩
@@ -1659,7 +1659,7 @@ the frame's own (`Act.reserved`): a write to it is undefined. -/
 theorem dynAlloc_padding_wrong :
     ∃ s1, L.step (dynSt 5 [.dynAlloc (r 2) (r 3) (r 0), .store .b8 { base := .reg (r 2), disp := 5 } (.imm 7)])
       none s1 ∧ L.step s1 none .wrong :=
-  ⟨_, Step.dynAlloc (by decide) (by decide), Step.execWrong rfl⟩
+  ⟨_, Step.dynAlloc (by decide) (by decide), Step.execWrong rfl rfl⟩
 
 /-- **A second allocation after a release**: the release restores the
 stack pointer to the mark, and a second `dynAlloc` (another instruction,
@@ -1684,7 +1684,8 @@ theorem release_only_wrong {a : Act} {mk : VReg} {is : List Instr} {t : Term} {s
     | release h' _ => rw [h] at h'; cases h'
     | releaseWrong _ => exact ⟨rfl, rfl⟩
     | exec h' => cases h'
-    | execWrong h' => cases h'
+    | execWrong _ h' => cases h'
+    | atomVol hh _ | atomVolWrong hh _ => simp [atomHit] at hh
     | vol h' => cases h'
     | volWrong h' => cases h'
     | dynFault h' _ _ => cases h'
@@ -1726,9 +1727,10 @@ theorem dyn_only_wrong {a : Act} {i : Instr} {n : VReg} {is : List Instr} {t : T
     | dynFault hn' h' _ => rw [hn] at hn'; cases hn'; omega
     | dynWrong _ _ => exact ⟨rfl, rfl⟩
     | exec h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
-    | execWrong h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | execWrong _ h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
     | vol h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
     | volWrong h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | atomVol hh _ | atomVolWrong hh _ => cases i <;> simp [Instr.isDynAlloc, atomHit] at hi hh
     | _ => simp [Instr.isDynAlloc] at hi⟩
 
 /-- **`UINT64_MAX` bytes** are outside the size domain: undefined (the
@@ -1763,9 +1765,10 @@ theorem dyn_only_fault {a : Act} {i : Instr} {n : VReg} {is : List Instr} {t : T
     | dynFault _ _ _ => exact ⟨rfl, rfl⟩
     | dynWrong hn' h' => rw [hn] at hn'; cases hn'; omega
     | exec h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
-    | execWrong h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | execWrong _ h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
     | vol h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
     | volWrong h' => cases i <;> simp [Instr.isDynAlloc] at hi <;> cases h'
+    | atomVol hh _ | atomVolWrong hh _ => cases i <;> simp [Instr.isDynAlloc, atomHit] at hi hh
     | _ => simp [Instr.isDynAlloc] at hi⟩
 
 /-- **`addrBound - 16` bytes** are in the size domain; the 0x300-byte
@@ -1907,7 +1910,7 @@ theorem dyn_out_access :
       none s1 ∧ L.step s1 none .wrong) ∧
     (∃ s1 s2, L.step (dynStO 0x1E0 [.alloca (r 2) (r 0), .store .b8 { base := .reg (r 2) } (.imm 7)]) none s1 ∧
       L.step s1 none s2 ∧ memOf s2 0x180 = some 7) :=
-  ⟨⟨_, Step.alloca (by decide) (by decide), Step.execWrong rfl⟩,
+  ⟨⟨_, Step.alloca (by decide) (by decide), Step.execWrong rfl rfl⟩,
     ⟨_, _, Step.alloca (by decide) (by decide), Step.exec rfl, by decide⟩⟩
 
 /-- **`alloca(0)`** is one byte too: written and read at its address. -/

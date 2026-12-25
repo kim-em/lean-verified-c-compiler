@@ -23,7 +23,8 @@ to `Red.vmPtrAdd` and `Red.vmPtrDiff`, `vaStart`, `vaEnd` and `vaCopy` to
 `Red.vaStart`, `Red.vaEnd` and `Red.vaCopy`, `vaArg` to `Red.vaArgReg`, `vaArgOvf`, `vaArgSse` and
 `vaArgSseOvf`, `aload`, `astore`, `armw` and `afence` to `AtomicStep` (an atomic read as `LoadAt` reads, at C's chunk of the object, except a
 `_Bool`'s, read at the IR's unsigned one-byte chunk, `load_achunk`), `ptrTruth` to `truth`, `copy` to
-`Red.memcpy`, `call` to
+`Red.memcpy`, `bfload` and `bfstore` to `Red.bfLoad`, `Red.bfAssign`,
+`Red.bfAssignIndet` (`Mem.BFRead`, `Mem.BFWrite`), `call` to
 `CallStep` (internal or external, decided by the callee's block, as in
 the C semantics, so that linking makes calls internal without changing
 the instruction).
@@ -188,10 +189,36 @@ inductive Instr where
   elaborate to: `s`'s 24 bytes copied into `d`'s structure, which is
   marked initialised. It needs no variadic frame. -/
   | vaCopy (d s : Expr .ptr)
+  -- docs/design/BITFIELDS.md, BF-1: the access to a bit-field, one instruction each
+  -- way, whose block rules are the C semantics' (`C.Mem.BFRead`,
+  -- `C.Mem.BFWrite`), so that an indeterminate field reads and copies as
+  -- C has it (docs/C-SEMANTICS.md, *Bit-fields*).
+  /-- `x := p->f`, the bit-field `bf` of the structure or union of `sz`
+  bytes that `p` points to (C17 6.3.2.1p2, 6.7.2.1p10; `C.Red.bfLoad`):
+  the field's value (`C.Mem.BFRead`), of the field's declared type `t`,
+  indeterminate if one of the bytes that hold it is. -/
+  | bfload {w : Bits} {s : Bool} (x : Temp (.int w s)) (p : Expr .ptr) (bf : LeanCFrontend.Ast.BitFieldLayout)
+      (sz : Nat)
+  /-- `p->f := v`, the store of `v` in the bit-field `bf` of the
+  structure or union of `sz` bytes that `p` points to (C17 6.5.16.1p2;
+  `C.Red.bfAssign`, `C.Mem.BFWrite`), in the field's width; an
+  indeterminate `v` is copied (`C.Red.bfAssignIndet`). `init` for the
+  initialisation of a bit-field of an automatic object (C17 6.7.9;
+  `C.Step.initBFV`, `initBFIndet`): also into a `const` one. -/
+  | bfstore {w : Bits} {s : Bool} (p : Expr .ptr) (v : Expr (.int w s)) (bf : LeanCFrontend.Ast.BitFieldLayout)
+      (sz : Nat) (init : Bool)
   deriving Repr
 
-/-- The instruction is an atomic operation, which selection refuses
-until docs/design/ATOMICS.md's PR A4. -/
+/-- The instruction is a bit-field access (`bfload`, `bfstore`), which
+selection refuses until BF-2 (docs/design/BITFIELDS.md, section 3). -/
+def Instr.isBf : Instr → Bool
+  | .bfload .. | .bfstore .. => true
+  | _ => false
+
+/-- The instruction is an atomic operation (`aload`, `astore`, `armw`,
+`afence`). Selection lowers these by their own fixed rules
+(docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for a bitwise
+`armw`, which it refuses until PR A7. -/
 def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ => true
   | _ => false

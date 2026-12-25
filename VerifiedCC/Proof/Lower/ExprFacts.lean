@@ -66,13 +66,13 @@ and the flag `vo` of volatile lvalues: the units `ps` lower to `us`, each
 retaining its retained list (`LowersAt fl vo (Profiles.retained ps)`),
 are of the first slice with its facts at the flags, and link: the
 progress invariant's facts of the units
-(`Progress.UnitsAt ⟨fl, vo, false⟩`, of `Typed.checkAt fl · false vo`), the definitions'
+(`Progress.UnitsAt ⟨fl, vo, false, false⟩`, of `Typed.checkAt fl · false vo`), the definitions'
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
 structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
   lower : LowersAt fl vo (Profiles.retained ps) ps us
-  units : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps)
+  units : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)
   defs : DefsOKAt fl ps
   rets : RetsOKAt fl ps
   objs : ObjsPos ps

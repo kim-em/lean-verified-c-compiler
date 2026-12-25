@@ -263,22 +263,66 @@ theorem vrsv_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : F
     vrsv FL a stk = Cfg.accReserved FL fa fstk := by
   funext x; simp only [vrsv, accReserved, Cfg.accReserved, Cfg.runReserved, ha.reserved, hs.reserved, hs.pendSps, ha.heap]
 
-/-- Selection's ordinary accesses refuse the flat ones' bytes: those of
-`vrsv_eq`, and the same volatile bytes (`FlatLayout.volB`; volatile part
-(c), c-1c-ii-b). `selInstr_on` runs a defined flat instruction's tile
-under this same predicate: the tile succeeds under the flat
-instruction's `ordReserved`, so its accesses avoid every byte that
-predicate refuses, volatile bytes included. (It does not say the tile
-accesses the flat instruction's bytes at its width; the current tiles
-do, e.g. `Rules.loadCode`'s one load of the type's width, and a tile
-widening that load fails `load_sound`.) -/
+/-- Selection's ordinary accesses refuse the bytes the flat machine's
+entry read does (`Cfg.entryReserved`): those of `vrsv_eq`, and the same
+static volatile bytes (`FlatLayout.volB`; volatile part (c), c-1c-ii-b).
+Every other flat instruction refuses at least these (`Cfg.instrReserved`,
+`rsv_le`), and besides them any volatile bytes of the live frames
+(`Cfg.frameVolB`, the third volatile flip; none when every live slot is
+plain),
+and a flat instruction defined under more is defined, with the same
+result, under fewer (`Cfg.FAct.instr_mono`). `selInstr_on` runs a defined
+flat instruction's tile under this predicate: the tile succeeds under
+it, so its accesses avoid every byte it refuses, the static volatile
+bytes included. `Mx` need not refuse the frames' volatile bytes: the
+boundary's volatile ranges are the static objects'
+(`Target.Open.volRangesOf`), and `Mx` may be more defined than the flat
+machine. (It does not say the tile accesses the flat instruction's bytes
+at its width; the current tiles do, e.g. `Rules.loadCode`'s one load of
+the type's width, and a tile widening that load fails `load_sound`.) -/
 theorem rsv_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} {stk : List Mx.Frame}
     {fstk : List Cfg.FFrame} (ha : ARel gs opt cb FL fa a) (hs : StkRel gs FL stk fstk) :
-    rsv FL a stk = Cfg.ordReserved FL fa fstk := by
+    rsv FL a stk = Cfg.entryReserved FL fa fstk := by
   funext x
   have := congrFun (vrsv_eq ha hs) x
   simp only [vrsv] at this
-  simp only [rsv, ordReserved, Cfg.ordReserved, this]
+  simp only [rsv, ordReserved, Cfg.entryReserved, this]
+
+/-- Selection's ordinary accesses refuse no more than any flat
+instruction's (`rsv_eq`, `Cfg.instrReserved_ge`). -/
+theorem rsv_le {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout} {fa : Cfg.FAct} {a : Act} {stk : List Mx.Frame}
+    {fstk : List Cfg.FFrame} (ha : ARel gs opt cb FL fa a) (hs : StkRel gs FL stk fstk) (i : IR.Instr) :
+    ∀ x, rsv FL a stk x = true → Cfg.instrReserved FL fa fstk i x = true := by
+  intro x h
+  rw [rsv_eq ha hs] at h
+  exact Cfg.instrReserved_ge i h
+
+/-- An activation's volatile slot bytes are its flat one's: selection
+keeps the slots and their tables (`selFunc`), and the frame. -/
+theorem ARel.volSlotB {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout} {fa : Cfg.FAct}
+    {a : Act} (h : ARel gs opt cb FL fa a) : a.volSlotB = fa.volSlotB := by
+  funext x
+  simp only [Act.volSlotB, Cfg.FAct.volSlotB, h.fn, h.on.unit, h.on.base, h.on.frame, selFunc]
+
+theorem StkRel.volB {gs : List Cfg.Unit} {FL : FlatLayout} :
+    ∀ {stk : List Mx.Frame} {fstk : List Cfg.FFrame}, StkRel gs FL stk fstk → stkVolB stk = Cfg.stackVolB fstk := by
+  intro stk fstk hs
+  induction hs with
+  | nil => funext x; rfl
+  | cons hf _ _ ih =>
+      funext x
+      cases hf with
+      | internal ha _ => simp only [stkVolB, Cfg.stackVolB, ha.volSlotB, ih]
+      | pending ha _ _ => simp only [stkVolB, Cfg.stackVolB, ha.volSlotB, ih]
+
+/-- **The bytes an atomic access hits** are the flat machine's
+(`Mx.volByte`, `Cfg.volAllB`): the static objects' and the live
+frames' volatile bytes. -/
+theorem volByte_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : FlatLayout} {fa : Cfg.FAct}
+    {a : Act} {stk : List Mx.Frame} {fstk : List Cfg.FFrame} (ha : ARel gs opt cb FL fa a)
+    (hs : StkRel gs FL stk fstk) : volByte FL a stk = Cfg.volAllB FL fa fstk := by
+  funext x
+  simp only [volByte, Cfg.volAllB, Cfg.frameVolB, ha.volSlotB, hs.volB, Bool.or_assoc]
 
 theorem StkRel.notInt {gs : List Cfg.Unit} {FL : FlatLayout} {stk : List Mx.Frame} {fstk : List Cfg.FFrame}
     (hs : StkRel gs FL stk fstk) : NotInt stk ↔ Cfg.NotInternal fstk := by
