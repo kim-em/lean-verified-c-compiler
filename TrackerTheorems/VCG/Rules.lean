@@ -111,17 +111,19 @@ theorem vcg_iteInc (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x
     {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
     (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
     {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int} (hct : ct.ty = .int kc)
-    (hkd : arithIntOf kd = some (sg', w)) (har : intArith (if inc then .add else .sub) sg' w (convInt L.target kc z) 1 = some r)
+    (hkd : arithIntOf kd = some (sg', w)) {z' : Int} (hzc : convInt L.target kc z = z')
+    (har : intArith (if inc then .add else .sub) sg' w z' 1 = some r) {r' : Int} (hrc : convInt L.target kl r = r')
     {tyI : QualType} {catI : ValueCat} {locI : SrcPos} {o : CmpOp} {kcm : CmpKind} {R : Ast.Expr} {fe' : Bool}
     {ty : QualType} {cat : ValueCat} {loc : SrcPos} {y : Int} (hkc : cmpIsInt kcm) (hR : pureVal ⟨L, A⟩ M R = some y)
-    (hag : ∀ e₀, Sub e₀ R → ValsAgree ⟨L, A⟩ (storeMem M s.b n (convInt L.target kl r)) M e₀)
-    (hav : LoadsAvoid ⟨L, A⟩ M s.b R) {v' : Int} (hw : wrapInt sg n (convInt L.target kl r) = v') {tS eS : Stmt}
+    (hag : ∀ e₀, Sub e₀ R → ValsAgree ⟨L, A⟩ (storeMem M s.b n r') M e₀)
+    (hav : LoadsAvoid ⟨L, A⟩ M s.b R) {v' : Int} (hw : wrapInt sg n r' = v') {tS eS : Stmt}
     (ht : cmpRes o (incVal L.target pre kl z r) y ≠ 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
       Exec L E log Q (.stmt tS k A stk M'))
     (he : cmpRes o (incVal L.target pre kl z r) y = 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
       Exec L E log Q (.stmt eS k A stk M')) :
     Exec L E log Q (.stmt (.ite (.mk (.cmp o kcm (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
       tyI catI locI) R fe') ty cat loc) tS eS) k A stk M) := by
+  subst hzc hrc
   obtain ⟨hs, rfl⟩ := lookL_mem hl
   have hok := hF.base.slots s (by simpa [flat] using hs)
   have hva := hok.val; rw [hlay, hv] at hva

@@ -30,7 +30,7 @@ open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem VerifiedCC.Sem VerifiedCC.Logic Le
   TrackerTheorems.Run
 
 section
-variable {L : Linked} {E : EnvSpec} [E.PreTrue] {log : List Event} {a : Act} {u : Nat} {sym : String}
+variable {L : Linked} {E : EnvSpec} {log : List Event} {a : Act} {u : Nat} {sym : String}
   {d : FunctionDecl} {b : FunctionBody} {fty : FunType} {bg : BlockId} {es : Array Ast.Expr} {vs : List Val}
   {f : Ast.Expr} {gen : Bool} {ty : QualType} {cat : ValueCat} {l : SrcPos} {k : Cont} {stk : List Frame} {m₀ : Mem}
 
@@ -134,7 +134,7 @@ theorem reach_initValInt {b₀ : BlockId} {ty : QualType} {n : Nat} {sg : Bool} 
 
 /-- **`f(…);`**, `f` with an open specification, under its invariant `I`
 (`reach_callG`). -/
-theorem reach_callGStmt (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u sym d b fty bg es vs m₀)
+theorem reach_callGStmt (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk) (hk : CallOK L a u sym d b fty bg es vs m₀)
     (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (callGE f es fty gen ty cat l)) k a stk m₀, log))
     (hpre : Pre log vs m₀) (hsc : ∀ w log' M, Post log vs m₀ w log' M → ScalarVal w)
@@ -142,13 +142,13 @@ theorem reach_callGStmt (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a 
     (h : ∀ w log' M, Post log vs m₀ w log' M → MemOK M → I (.stmt .null k a stk M, log') →
       Reach (openLTS L E) I W Q (.stmt .null k a stk M, log')) :
     Reach (openLTS L E) I W Q (.stmt (.expr (callGE f es fty gen ty cat l)) k a stk m₀, log) :=
-  Only.reachK only_exprS hI <| reach_callG notAsm_discard hS hk hIK hK (hIK.same rfl rfl hI) hpre hsc hfs hv
+  Only.reachK only_exprS hI <| reach_callG notAsm_discard hstk hS hk hIK hK (hIK.same rfl rfl hI) hpre hsc hfs hv
     fun w log' M _ hpo hok _ hI' =>
       Only.reachK only_discardV hI' (h w log' M hpo hok (hIK.same rfl rfl hI'))
 
 /-- **`return f(…);`**, `f` with an open specification returning
 integers, under its invariant `I`. -/
-theorem reach_retCallG (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u sym d b fty bg es vs m₀)
+theorem reach_retCallG (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk) (hk : CallOK L a u sym d b fty bg es vs m₀)
     (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.ret (some (callGE f es fty gen ty cat l))) k a stk m₀, log))
     (hpre : Pre log vs m₀) (hint : ∀ w log' M, Post log vs m₀ w log' M → ∃ z : Int, w = .int z)
@@ -156,7 +156,7 @@ theorem reach_retCallG (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u
     (h : ∀ (z : Int) log' M, Post log vs m₀ (.int z) log' M → MemOK M → I (.ret (.int z) k a stk M, log') →
       Reach (openLTS L E) I W Q (.ret (.int z) k a stk M, log')) :
     Reach (openLTS L E) I W Q (.stmt (.ret (some (callGE f es fty gen ty cat l))) k a stk m₀, log) := by
-  refine Only.reachK only_retSome hI <| reach_callG notAsm_ret hS hk hIK hK (hIK.same rfl rfl hI) hpre
+  refine Only.reachK only_retSome hI <| reach_callG notAsm_ret hstk hS hk hIK hK (hIK.same rfl rfl hI) hpre
     (fun w log' M hpo => by obtain ⟨z, rfl⟩ := hint w log' M hpo; exact .int z) hfs hv
     fun w log' M _ hpo hok _ hI' => ?_
   obtain ⟨z, rfl⟩ := hint w log' M hpo
@@ -166,7 +166,7 @@ theorem reach_retCallG (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u
 `f` with an open specification, under its invariant `I`: as
 `exec_initCallG`. -/
 theorem reach_initCallG {x : String} {b₀ : BlockId} {lv : LocalVar} {n : Nat} {sg : Bool} {al : Nat}
-    (hS : OpenSpec L E I W u d b Pre Post) (hk : CallOK L a u sym d b fty bg es vs m₀)
+    (hS : OpenSpec L E I W u d b Pre Post) (hstk : Internal stk) (hk : CallOK L a u sym d b fty bg es vs m₀)
     (hIK : IKeep I K) (hK : ∀ b, K b → b < m₀.next) (hkb : ¬ K b₀)
     (hI : I (.stmt (.init x #[.store #[] (callGE f es fty gen ty cat l)]) k a stk m₀, log))
     (hpre : Pre log vs m₀) (hint : ∀ w log' M, Post log vs m₀ w log' M → ∃ z : Int, w = .int z)
@@ -179,7 +179,7 @@ theorem reach_initCallG {x : String} {b₀ : BlockId} {lv : LocalVar} {n : Nat} 
       I (.stmt .null k a stk (storeMem M b₀ n z), log') →
       Reach (openLTS L E) I W Q (.stmt .null k a stk (storeMem M b₀ n z), log')) :
     Reach (openLTS L E) I W Q (.stmt (.init x #[.store #[] (callGE f es fty gen ty cat l)]) k a stk m₀, log) := by
-  refine reach_initEnter hIK hb hlv hcomp hbf hI <| reach_callG notAsm_init hS hk hIK hK (hIK.same rfl rfl hI) hpre
+  refine reach_initEnter hIK hb hlv hcomp hbf hI <| reach_callG notAsm_init hstk hS hk hIK hK (hIK.same rfl rfl hI) hpre
     (fun w log' M hpo => by obtain ⟨z, rfl⟩ := hint w log' M hpo; exact .int z) hfs hv
     fun w log' M _ hpo hok _ hI' => ?_
   obtain ⟨z, rfl⟩ := hint w log' M hpo

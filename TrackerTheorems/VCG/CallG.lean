@@ -448,13 +448,13 @@ theorem readyG_rmwOpen (hav : ArgVals kas vs) : (readyG f es fty gen ty bg fpf k
 
 /-- **The steps of a call ready to be made** are its call steps, as
 `step_readyN`. -/
-theorem step_readyG [E.PreTrue] (hc : NotAsm c) (hf : Reads fpf) (hav : ArgVals kas vs)
+theorem step_readyG (hpre : PreOK L E log (readyG f es fty gen ty bg fpf kas) a m) (hc : NotAsm c) (hf : Reads fpf) (hav : ArgVals kas vs)
     (hcs : ∃ l s, CallStep L E log (readyG f es fty gen ty bg fpf kas) c kk a stk m l s)
     {l : Option Event} {s : State} (hs : Step L E log (.expr (readyG f es fty gen ty bg fpf kas) c kk a stk m) l s) :
     CallStep L E log (readyG f es fty gen ty bg fpf kas) c kk a stk m l s := by
   have hx := readyG_redexes (L := L) (a := a) (m := m) (f := f) (es := es) (fty := fty) (gen := gen) (ty := ty)
     (bg := bg) (fpf := fpf) hav
-  rcases step_calls hx.plug hx.plugRet (not_exprConflict_of_reads (readyG_reads hf hav)) rfl hc
+  rcases step_callsP hpre hx.plug hx.plugRet (not_exprConflict_of_reads (readyG_reads hf hav)) rfl hc
       (fun _ _ _ _ _ _ _ _ _ _ _ => hcs) hs with ⟨-, r₀, x, r', m', hp, hi, hr, -⟩ | h
   · rcases readyG_plug hav hp with ⟨rfl, -⟩ | ⟨w, fp, rfl⟩
     · exact absurd rfl (hi.notCall _ _ _ _ _ _)
@@ -462,7 +462,7 @@ theorem step_readyG [E.PreTrue] (hc : NotAsm c) (hf : Reads fpf) (hav : ArgVals 
   · exact h
 
 /-- A call step of the ready call gives a step. -/
-theorem step_of_readyG [E.PreTrue] (hf : Reads fpf) (hav : ArgVals kas vs) {l : Option Event} {s : State}
+theorem step_of_readyG (hf : Reads fpf) (hav : ArgVals kas vs) {l : Option Event} {s : State}
     (hcs : CallStep L E log (readyG f es fty gen ty bg fpf kas) c kk a stk m l s) :
     Step L E log (.expr (readyG f es fty gen ty bg fpf kas) c kk a stk m) l s :=
   .call (not_exprConflict_of_reads (readyG_reads hf hav)) hcs (readyG_rmwOpen hav)

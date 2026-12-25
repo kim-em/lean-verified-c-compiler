@@ -281,7 +281,7 @@ theorem crcBody_body : ∃ (l₀ : SrcPos) (lz lc li lt lx lb ls : List SrcPos) 
 /-- `crc32`'s parameters, `p` and `n`. -/
 theorem crcBody_params : ∃ p₁ p₂, crcBody.params.toList = [p₁, p₂] ∧ PtrParam Target.x86_64_linux p₁ ∧
     IntParam Target.x86_64_linux p₂ 8 false :=
-  ⟨_, _, rfl, PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
+  ⟨_, _, rfl, PtrParam.x86 rfl rfl rfl, IntParam.x86 rfl rfl rfl (by simp [x86Ints])⟩
 
 theorem crcBody_names : crcBody.params.toList.map (·.var.name) = ["p", "n"] := by rfl
 
