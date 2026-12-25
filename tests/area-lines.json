@@ -2324,7 +2324,7 @@
   ]
  },
  "tests/run.sh": {
-  "digest": "cd0f6c6b2b81bfd4772be61cadb349a125ad346fa6bae5864befee99b5d99bd1",
+  "digest": "89beb3a096ee0cf45517727010e6839c4c019ef96609162bd8062bbaf748399b",
   "none": [
    "#     Compare-and-branch (OPT.md B3): a branch whose condition is a",
    "if python3 -I -c 'import sys",
@@ -2748,6 +2748,24 @@
    "#   unit's own compilation's (a.c's folds -7 / 2's negation, and both its",
    "# stage, with a.c's counts in its own lean-cc report; none at -O0).",
    "assert c(a[ua]) == [(\"fold\", 1, 1, 0), (\"cmpbr\", 2, 0, 0)] and c(b[ub]) == [(\"fold\", 0, 1, 0), (\"cmpbr\", 0, 1, 0)], (a, b)' \\\n\"$out/time.jsonl\" \"$out/ta.jsonl\" \"$out/tb.jsonl\" \"$fx/a.c\" \"$fx/b.c\" \\\n&& pass \"time report: outcome counts at $lvl (a fold and a cmpbr row per unit, each its own compilation's, a.c's and b.c's differing)\" || fail \"time report: outcome counts at $lvl\"",
+   "#     differently (docs/design/ENUMS.md E3b: GCC 14's typing of a GNU",
+   "# (docs/design/ENUMS.md E3b): a call between them passes and returns one,",
+   "else fail \"link check: GCC's build of enum-wide-a.c with enum-wide-b.c\"; fi",
+   "else fail \"link check: enum-wide-a.c with enum-wide-b.c: $(head -3 \"$tx/enum-wide.err\")\"; fi",
+   "if gcc -w \"$lu/enum-wide-a.c\" \"$lu/enum-wide-b.c\" -o \"$tx/enum-wide-gcc\" && got=$(\"$tx/enum-wide-gcc\") && [ \"$got\" = \"1099511627777 2199023255552\" ]; then",
+   "pass \"link check: GCC's build of enum-wide-a.c with enum-wide-b.c prints 1099511627777 2199023255552\"",
+   "pass \"link check: enum-wide-a.c with enum-wide-b.c links and prints 1099511627777 2199023255552\"",
+   "# A call out with an enumerated type in the signature (docs/design/ENUMS.md",
+   "# E3-ii round 3; Driver.CLinkCheck.enumOutOK): enum-return.c calls the",
+   "# enum-return-env.c; the intake takes the unit, and the link check refuses",
+   "elif grep -F \"the C units do not link: $lu/enum-return.c:12:\" \"$tx/enum-return.err\" | grep -F \"the function 'get'\" | has -F \"[slice.type]\"; then",
+   "else fail \"link check: GCC's build of enum-return.c with enum-return-env.c\"; fi",
+   "else fail \"link check: enum-return.c: $(head -3 \"$tx/enum-return.err\")\"; fi",
+   "fail \"link check: enum-return.c, calling the environment's enum e get(void), must be refused\"",
+   "gcc -fPIE -c \"$lu/enum-return-env.c\" -o \"$tx/enum-return-env.o\"",
+   "if gcc -std=c17 -w \"$lu/enum-return.c\" \"$lu/enum-return-env.c\" -o \"$tx/enum-return-gcc\" && got=$(\"$tx/enum-return-gcc\") && [ \"$got\" = 42 ]; then",
+   "pass \"link check: GCC's build of enum-return.c with enum-return-env.c prints 42\"",
+   "pass \"link check: enum-return.c's call out with an enumerated result is refused at line 12 (slice.type)\"",
    "# not the first store (docs/C-SEMANTICS.md, Variadic functions, *The"
   ],
   "target:lean-cc": [
@@ -2880,7 +2898,9 @@
    "if fp -pie scc $c1 $c2 -fvcc-require-image-check \"$shd/fa-init.c\" -o \"$shd/fa-pie\" --time-report=\"$shd/time.jsonl\" 2>\"$shd/err\" \\\n&& LC_ALL=C readelf -h \"$shd/fa-pie\" 2>&1 | has \"Type: *DYN\" \\\n&& python3 -I -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert any(p[\"pass\"] == \"check-image\" for p in r[\"passes\"])' \"$shd/time.jsonl\" 2>/dev/null \\\n&& \"$shd/fa-pie\"; then",
    "if gcc -Wl,-z,now \"$o/lean.o\" \"${env[@]}\" -o \"$o/now\" 2>\"$o/now.err\" \\\n&& \"$cc\" --check-image=\"$o/now\" --c-unit=\"$f\" --foreign=ext_klen:1 2>>\"$o/now.err\"; then",
    "lake_run lake --no-build build > \"$lk/b2.log\" 2>&1; r=$?",
-   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?"
+   "\"$cc\" -fvcc-require-image-check \"$cm/common-get.c\" \"$cm/main.c\" \"$o/foreign-strong.o\" -o \"$o/override\" 2>\"$o/override.err\"; st=$?",
+   "if \"$cc\" -fPIE -pie \"$lu/enum-wide-a.c\" \"$lu/enum-wide-b.c\" -o \"$tx/enum-wide\" 2>\"$tx/enum-wide.err\" \\\n&& got=$(\"$tx/enum-wide\") && [ \"$got\" = \"1099511627777 2199023255552\" ]; then",
+   "if \"$cc\" -fPIE -pie \"$lu/enum-return.c\" \"$tx/enum-return-env.o\" -o \"$tx/enum-return\" 2>\"$tx/enum-return.err\"; then"
   ],
   "target:opt-timer": [
    "timer_refuses \"not an option opt-timer takes\" -fno-plt \"$fx/b.c\"",

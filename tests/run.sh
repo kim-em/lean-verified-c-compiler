@@ -4529,6 +4529,29 @@ for f in "$root"/tests/intake/accept/*.c; do
            && pass "accept $n: freestanding link with a foreign main refused" || fail "accept $n: freestanding link: $(head -3 "$o/free.err")"; }
   fi
 done
+# --- tests/gcc14, end to end: units whose output GCC 11 and GCC 14 give
+#     differently (docs/design/ENUMS.md E3b: GCC 14's typing of a GNU
+#     enumeration with a constant outside `int`, ruling 2). The host's gcc
+#     is not consulted: each unit's expected output is NAME.stdout, GCC
+#     14.2's, and lean-cc's program (linked with the C library and
+#     freestanding, the image checked) must exit 0 printing it. Where
+#     gcc14-gcc is installed, its program must print NAME.stdout too, so
+#     the pin is checked against GCC 14; elsewhere that check is skipped.
+for f in "$root"/tests/gcc14/*.c; do
+  n=$(basename "$f" .c); o="$out/gcc14-$n"; mkdir -p "$o"
+  exp_out="${f%.c}.stdout"; exp_rc=0
+  if command -v gcc14-gcc >/dev/null 2>&1; then
+    if gcc14-gcc -std=gnu17 -O0 -w "$f" -o "$o/gcc14-run" && "$o/gcc14-run" > "$o/gcc14.stdout" && cmp -s "$o/gcc14.stdout" "$exp_out"; then
+      pass "gcc14 $n: GCC 14's program exits 0 printing $n.stdout"
+    else fail "gcc14 $n: GCC 14's program does not exit 0 printing $n.stdout"; fi
+  fi
+  "$cc" -fvcc-require-image-check "$f" -o "$o/dyn" 2>"$o/dyn.err" \
+    && check_run "gcc14 $n: lean-cc link with the C library, the image checked, prints $n.stdout" "$o/dyn" \
+    || fail "gcc14 $n: link with the C library: $(head -3 "$o/dyn.err")"
+  "$cc" -nostdlib -fvcc-require-image-check "$f" "$out/putchar.o" -o "$o/free" 2>"$o/free.err" \
+    && check_run "gcc14 $n: freestanding lean-cc link, the image checked, prints $n.stdout" "$o/free" \
+    || fail "gcc14 $n: freestanding link: $(head -3 "$o/free.err")"
+done
 # --- tests/intake/accept-libc, end to end: units that call the C library
 #     (malloc, free, memset, ...), so linked with it only, never
 #     freestanding: each compiled by lean-cc (-c, and linked by lean-cc with
@@ -5681,14 +5704,23 @@ fi # scripts
 
 if area intake; then
 # --- C input: lean-c-frontend and the first-slice check (tests/intake).
-# Every file in accept/ and accept-libc/ (and every fixture source) is in
+# Every file in accept/, accept-libc/ and tests/gcc14/ (and every fixture source) is in
 # the slice; every
 # file in reject/ is not, for the reason its `expect:` line names. An
 # `expect: ID (frontend)` line means lean-c-frontend itself rejects it,
 # before the slice check.
-for f in "$root"/tests/intake/accept/*.c "$root"/tests/intake/accept-libc/*.c "$root"/tests/fixtures/*/[ab].c; do
+for f in "$root"/tests/intake/accept/*.c "$root"/tests/intake/accept-libc/*.c "$root"/tests/gcc14/*.c "$root"/tests/fixtures/*/[ab].c; do
   n=${f#"$root"/tests/}
-  if "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
+  # With NAME.stderr beside the unit, the diagnostics are that file's
+  # (the unit named relative to the repository root, where it is run):
+  # the frontend's warning on a GNU enumerator outside `int` (C17
+  # 6.7.2.2p2, 5.1.1.3p1; C-SEMANTICS c17-845-1), which must be emitted.
+  # Every other unit has none.
+  if [ -e "${f%.c}.stderr" ]; then
+    if (cd "$root" && "$cc" -fsyntax-only "tests/$n") 2>"$out/s1.err" && cmp -s "$out/s1.err" "${f%.c}.stderr"; then
+      pass "intake: accepts $n, with the diagnostics of ${n%.c}.stderr"
+    else fail "intake: accepts $n, with the diagnostics of ${n%.c}.stderr: $(head -3 "$out/s1.err")"; fi
+  elif "$cc" -fsyntax-only "$f" 2>"$out/s1.err" && [ ! -s "$out/s1.err" ]; then pass "intake: accepts $n"
   else fail "intake: accepts $n: $(head -3 "$out/s1.err")"; fi
 done
 # Returning a void expression in a void function (lean-c-frontend#231):
@@ -6249,6 +6281,17 @@ else fail "link check: enum-return.c: $(head -3 "$tx/enum-return.err")"; fi
 if gcc -std=c17 -w "$lu/enum-return.c" "$lu/enum-return-env.c" -o "$tx/enum-return-gcc" && got=$("$tx/enum-return-gcc") && [ "$got" = 42 ]; then
   pass "link check: GCC's build of enum-return.c with enum-return-env.c prints 42"
 else fail "link check: GCC's build of enum-return.c with enum-return-env.c"; fi
+# Two units sharing a GNU enumeration with a constant outside `int`
+# (docs/design/ENUMS.md E3b): a call between them passes and returns one,
+# and one unit's global holds one; the link check takes them, and the
+# program prints as GCC's build (both GCC 11 and 14).
+if "$cc" -fPIE -pie "$lu/enum-wide-a.c" "$lu/enum-wide-b.c" -o "$tx/enum-wide" 2>"$tx/enum-wide.err" \
+   && got=$("$tx/enum-wide") && [ "$got" = "1099511627777 2199023255552" ]; then
+  pass "link check: enum-wide-a.c with enum-wide-b.c links and prints 1099511627777 2199023255552"
+else fail "link check: enum-wide-a.c with enum-wide-b.c: $(head -3 "$tx/enum-wide.err")"; fi
+if gcc -w "$lu/enum-wide-a.c" "$lu/enum-wide-b.c" -o "$tx/enum-wide-gcc" && got=$("$tx/enum-wide-gcc") && [ "$got" = "1099511627777 2199023255552" ]; then
+  pass "link check: GCC's build of enum-wide-a.c with enum-wide-b.c prints 1099511627777 2199023255552"
+else fail "link check: GCC's build of enum-wide-a.c with enum-wide-b.c"; fi
 # A use of a member of a function pointer type outside the slice (a
 # pointer to a function type with a `long double` parameter; a variadic
 # one until fn-ptr F3d) is refused by type at the node
