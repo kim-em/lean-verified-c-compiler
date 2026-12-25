@@ -1581,7 +1581,12 @@ unit with another form in its root (some other compiler's) makes the
 read fail, even where such a unit would be allowed. String and section
 offsets are relocated in a relocatable object, with `R_X86_64_32` and
 `R_X86_64_64` against the section they name, read where a field needs
-them. A file with two sections of one name that the reader reads (from
+them. In a relocatable object every such offset the reader reads (the
+abbreviation offset, `DW_AT_stmt_list`, a `strp` or `line_strp` name or
+directory) must be relocated, as GNU `as` writes it: a link leaves an
+unrelocated one as it is while it moves the section the offset points
+into, so the input's bytes would say nothing of the output's (issue
+#1662). A file with two sections of one name that the reader reads (from
 `ld -r --unique`) is refused, and so is one with a debug contribution
 it does not read in their place: a GNU link-once section
 (`.gnu.linkonce.wi.*` and the rest of `.gnu.linkonce.w*`, which `ld -r`
