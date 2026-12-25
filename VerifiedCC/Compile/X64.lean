@@ -9,11 +9,14 @@ import VerifiedCC.Proof.Select.Ok
 /-!
 # The compiler for x86-64: one translation unit
 
-The x86-64 instance of the target-neutral pipeline
-(`Compile/Pipeline.lean`, `compileWith`) at the back end `Backend.x64`
-(`Backend/X64.lean`), split out of `Compile/Pipeline.lean` so that the
-pipeline and the middle end's proofs import no back end (milestone 13,
-R0; docs/design/AARCH64.md).
+The instance of the pipeline that is parametric in the back end
+(`Compile/Pipeline.lean`, `compileWith`) at `Backend.x64`
+(`Backend/X64.lean`; the lowering is at `Target.x86_64_linux` whatever
+the back end, `Compile.lower`), split out of `Compile/Pipeline.lean` so
+that `Compile/Pipeline.lean` and `Proof/Iface/Lower.lean` import no back
+end (milestone 13, R0; docs/design/AARCH64.md). Other middle-end proofs
+still reach one through the x86-64 premise's proofs (`Proof/Lower/LinChecks.lean`,
+`Proof/Opt/X64.lean`).
 
 `compileUnit` is the driver's entry point (`Driver.CUnit`).
 `compileBare` is `compileUnit` with the middle end's outcome counts

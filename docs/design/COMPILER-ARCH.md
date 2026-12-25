@@ -67,9 +67,10 @@ left so marked.
 ```
 
 `Compile.compileUnit o p = compileWith Backend.x64 o p`
-(`VerifiedCC/Compile/Pipeline.lean`) is the compiler; the main
+(`VerifiedCC/Compile/X64.lean`; `compileWith` is in
+`VerifiedCC/Compile/Pipeline.lean`) is the compiler; the main
 theorems are about `compileObj o p = (compileUnit o p).map
-Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
+Obj.toObject` (`Compile/X64.lean`, and `scripts/main-compiler.txt`).
 
 ### Decisions
 

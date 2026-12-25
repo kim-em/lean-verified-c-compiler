@@ -42,11 +42,16 @@ passes of `o`'s level and the second prune (`middleAt`, `Opt.run`;
 docs/design/OPT.md), whose outcome counts the object carries
 (`Backend.report`; for x86-64, `X64.Obj.passes`).
 
-This module is target-neutral: it names no back end. The x86-64
-instance (`compileUnit`, `compileBare` and `compileObj`, the function
-both main theorems are about, with their lemmas) is in
-`Compile/X64.lean` (milestone 13, R0; docs/design/AARCH64.md). Only
-`lower` rejects (on the named source predicates).
+This module takes the back end as a parameter and imports none: no
+module it imports, directly or not, is a back end's or a target
+instance's (milestone 13, R0; docs/design/AARCH64.md;
+`Compile/NeutralTests.lean` checks it). It is not yet target-neutral:
+`lower` and the intake's checks fix `Target.x86_64_linux` (R3). The
+x86-64 instance (`compileUnit`, `compileBare` and `compileObj`, the
+function both main theorems are about, with their lemmas) is in
+`Compile/X64.lean`. In that instance only `lower` rejects (on the named
+source predicates): x86-64 emission's errors are internal ones, proved
+unreachable (below); another back end's `emit` could return any error.
 
 **Checks between passes.** Each is decidable, and an internal error if it
 fails, so that correctness may assume it and totality owes it (PLAN.md,
