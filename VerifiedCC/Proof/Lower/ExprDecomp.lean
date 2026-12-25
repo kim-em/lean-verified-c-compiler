@@ -1104,13 +1104,13 @@ theorem argList_typed {Y : Typed.Ctx} :
     simp only [Typed.argList, Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
-    · exact h.1.1.1.2
+    · exact h.1.1.1
     · exact argList_typed h.2 x hx
   | true, e :: es, q :: qs, h => by
     simp only [Typed.argList, Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.1 hx with rfl | hx
-    · exact h.1.1.1.2
+    · exact h.1.1.1
     · exact argList_typed h.2 x hx
   | false, _ :: _, [], h | true, _ :: _, [], h => by simp [Typed.argList] at h
 

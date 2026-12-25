@@ -100,7 +100,7 @@ theorem retTyR_ofAt {es : Array EnumInfo} {f : FunType} {sig : Sig} {fl : Bool} 
       | none => rw [hs] at h; cases h
       | some t =>
         rw [hs] at h; cases h
-        have hs' := (sigStyOf?_some hs).1
+        have hs' := (sigStyOf?_some hs)
         exact .inr ⟨t, rfl, hs', noAbiTy_of_styOfAt hs'⟩
 
 /-- **`RetsOKAt` holds**, at either flag. -/

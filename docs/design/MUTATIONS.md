@@ -6120,10 +6120,10 @@ test. Each mutant below was run once (`scripts/mutation_check.py`,
 Mutations of the intake's admission of enumerated objects
 (docs/design/ENUMS.md E3-i; `Slice.enumSliceKind?`, the enumerated arms
 of `CType.slice?` and `sliceV?`, `memberEnumOk`, `checkGlobalEnumStr`)
-and of the refusals that stay until E3-ii, E3b or E5 (`CType.enumHeld`,
-`sigPart?`, `enumSigReject`, `checkConv`'s variadic promotion,
-`unprotoPtrArg`, the pointer subtraction's integer type, `Typed.sigTyOk`,
-`argList` and the computation types of `node'`), and of the link gate's
+and of the refusals that stay until E3b, E5 or a later item
+(`CType.enumHeld` in `enumPtrCompat`, `checkConv`'s variadic promotion,
+the pointer subtraction's integer type and the computation types of
+`node'`), and of the link gate's
 member walk (`CLinkCheck.enumWalk`, the one-walk form of `enumOK` that
 `enumUnitsOK` runs). Each is killed by a named test of
 tests/lean/IntakeTests.lean (the `ei_*` theorems) or, for the link gate,
@@ -6137,19 +6137,13 @@ killed by the named test. The compiler's proofs were not run against the mutants
 | `ei-kind-gnuwide` | Frontend/Slice | enumSliceKind?: a GNU enumeration outside `int` has a slice kind before E3b | IntakeTests `ei_gnuwide_refused` | not measured |
 | `ei-slice-arm` | Frontend/Slice | CType.slice?: an enumerated type has no slice type | IntakeTests `ei_enum_object_admitted` | not measured |
 | `ei-sliceV-arm` | Frontend/Slice | CType.sliceV?: an enumerated type has no slice type at the volatile views | IntakeTests `ei_typed_enum_object_admitted` | not measured |
-| `ei-held-ptr` | Frontend/Slice | CType.enumHeld: a pointer to an enumerated type holds none | IntakeTests `ei_enum_ptr_param_refused` | not measured |
-| `ei-held-arr` | Frontend/Slice | CType.enumHeld: an array of an enumerated type holds none | IntakeTests `ei_enum_arr_ptr_param_refused` | not measured |
-| `ei-sigpart` | Frontend/Slice | sigPart?: an enumerated parameter of a function type is a part of the slice | IntakeTests `ei_fnptr_enum_refused` | not measured |
-| `ei-typed-sigty` | Frontend/Typed | sigTyOk: an enumerated parameter or result type is typed | IntakeTests `ei_typed_enum_param_refused` | not measured |
-| `ei-typed-arg` | Frontend/Typed | argList (first arm): an argument of enumerated type is typed | IntakeTests `ei_typed_enum_arg_refused` | not measured |
+| `ei-held-ptr` | Frontend/Slice | CType.enumHeld: a pointer to an enumerated type holds none (`enumPtrCompat` admits `enum E **` for `unsigned **`) | IntakeTests `ei_enum_ptr_compat_deep` | not measured |
+| `ei-held-arr` | Frontend/Slice | CType.enumHeld: an array of an enumerated type holds none (`enumPtrCompat` admits `enum E (*)[3]` for `unsigned (*)[3]`) | IntakeTests `ei_enum_ptr_compat_deep` | not measured |
 | `ei-typed-compound` | Frontend/Typed | node': a compound assignment computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
 | `ei-typed-incdec` | Frontend/Typed | node': `++`/`--` computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
 | `ei-conv-vararg` | Frontend/Slice | checkConv: the default argument promotion of an enumerated value is in | IntakeTests `ei_enum_vararg_refused` | not measured |
-| `ei-sig-reject` | Frontend/Slice | enumSigReject: never refuses | IntakeTests `ei_enum_param_refused` | not measured |
-| `ei-param-object` | Frontend/Slice | checkFunction: a prototyped definition's enumerated parameter object is not refused | IntakeTests `ei_enum_param_refused` | not measured |
 | `ei-member` | Frontend/Slice | memberEnumOk: every enumerated member is of the slice | IntakeTests `ei_member_onebyte_refused` | not measured |
 | `ei-global-wstr` | Frontend/Slice | checkGlobalEnumStr: a static enumerated array initialised from a wide string is in (c17-139) | IntakeTests `ei_static_enum_wstr_refused` | not measured |
-| `ei-unproto-ptr` | Frontend/Slice | unprotoPtrArg: a pointer to an enumerated type is passed by a call without a prototype through a pointer | IntakeTests `ei_unproto_enum_ptr_arg_refused` | not measured |
 | `ei-ptrdiff-slice` | Frontend/Slice | checkExpr: a pointer subtraction of an enumerated type is in | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
 | `ei-ptrdiff-typed` | Frontend/Typed | node': a pointer subtraction of an enumerated type is typed | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
 | `ei-link-enumok` | Driver/CLinkCheck | enumWalk (enumUnitsOK): no linked declaration is refused for an enumerated member outside the slice | DriverTests `link_enum_unused` | not measured |
@@ -6157,9 +6151,85 @@ killed by the named test. The compiler's proofs were not run against the mutants
 | `ei-ptrcompat-typed` | Frontend/Typed | node' (ordinary `pointerToPointer` arm): that implicit conversion is typed | IntakeTests `ei_typed_enum_ptr_compat_refused` | not measured |
 | `ei-ptrcompat-typed-vla` | Frontend/Typed | node' (variably modified `pointerToPointer` arm): that implicit conversion is typed at `vla := true` | IntakeTests `ei_typed_enum_ptr_compat_refused` | not measured |
 | `ei-cHasInt-enum` | Driver/BoolInit | cHasInt: an enumerated object is not scanned for an erased initialiser reference | DriverTests `bool_init_enum_objects` | not measured |
-| `ei-funtypeokv` | Frontend/Typed | funTypeOkV: a signature holding an enumerated type is typed on the variably modified path | IntakeTests `ei_typed_vla_enum_refused` | not measured |
 
 Re-anchor note (E3-i): E3-i passes the enum table (`es`) through the intake, adds `CType.slice?`'s enumerated arm and replaces the members' `hasEnum` test by `memberEnumOk`, so these earlier mutants were re-anchored to the current text, with the same condition dropped or flipped at the same site: `agg-b-typed-node`, `aos2-decay-row`, `c2-pun2-byte`, `c2c-fnptr-paramv-plain`, `c2c-proto-params-strict`, `c2c-slice-access-size-vol`, `c2c-slice-voidarith-strict`, `c2c-slice-volrest-global`, `c2c-slice-volrest-local`, `c2c-typed-addrof`, `c2c-typed-ptrint`, `c2c-typed-ptrptr-vla-void`, `cfr-link-unmodelled-reach`, `cfr-slice-identity-cast`, `cfr-slice-identity-cast-compat`, `cfr-slice-identity-cast-kind`, `cfr-slice-identity-cast-ptr`, `cfr-slice-identity-cast-same`, `fnptr-addr-type`, `fnptr-callee-va`, `fnptr-param-plain`, `fnptr-va-part`, `knr-param-erase`, `m4-bi-scoped1-builtin`, `m4-bi-slice1-args`, `m4-dowhile-body`, `m4-dowhile-body-flt`, `m4-dowhile-scalar`, `m4-dowhile-scalar-flt`, `m4-for-scalar`, `m4-for-scalar-flt`, `m4-mc-slice-len`, `m4-ovf-typed-target`, `m4-scoped1-case-body`, `m4-scoped1-dowhile-body`, `m4-scoped1-dowhile-cond`, `m4-scoped1-for-cond`, `m4-scoped1-label-body`, `m4-scoped1-switch-cond`, `m4-typed1-case-fits`, `m4-typed1-switch-int`, `m440b-tcin-inttoptr`, `m4a-cmp-int`, `m4a-const-range`, `m4a-ptradd-size`, `m4a-ptrconv-ints`, `m4a-right-operand`, `m4b-boolparam`, `m4b-compound-bool`, `m4b-incdec-bool`, `m4b-tobool-any`, `m4b-typed-tobool`, `m4s-r2-init-dest`, `m4s-r2-init-dest-obj`, `m4s-r2-member-enum`, `m4s-r3-enum-reach-unit`, `m72-union-addr-confined-addrlocals`, `m72-union-addr-confined-write`, `m72-union-unseq-root`, `mdc-decay-any`, `mdc-elem-quals`, `mdc-elem-zero`, `mdc-object-count`, `mdc-object-depth`, `mdc-ptr-target`, `p361-widechunk-off`, `proto-params-exempt-all`, `proto-params-unchecked`, `ptrdiff-void-refused`, `s1-memcpy-erased-vm`, `slice-notbool-vol`, `slice-sliceV-fnptr`, `typed-addrof-fn`, `typed-fcompound-int-control`, `typed-fnptr-callee`, `typed-isptr-fn`, `typed-ptrdiff-positive`, `typed-ptrdiff-result`, `typed-ptrptr-fn`, `typed-vol-compound-rmw`, `typed-vol-fcompound-strict`, `typed-vol-incdec-rmw`, `typed-vol-ptrincdec-rmw`, `typed1-compound-conv`, `typed1-funtype-proto`, `typed1-null-void`, `typed1-used-decl-slice`, `typed1-void-comma`, `typed1-void-cond`, `va-call-double-flag`, `va-def-unproto-typed`, `vp-align-restored`, `vp-condarms-addrderef`, `vp-condarms-arrmode`, `vp-condarms-convin`, `vp-condarms-convin-identity`, `vp-condarms-convin-null`, `vp-condarms-deep`, `vp-condarms-lvmember`, `vp-condarms-memberaddr`, `vp-condarms-memberdecay`, `vp-condarms-mixedaddrderef`, `vp-condarms-mixedaddzero`, `vp-condarms-nested`, `vp-condarms-off`, `vp-condarms-paststart`, `vp-condarms-toplevel`, `vp-pun-off`, `vp-starttc-chain`, `vp-starttc-identity`, `vp-tcin-arith`, `vp-tcin-void`, `vp-void-const`, `vp-void-out`, `vp-void-qual`, `wt-slice1-bswap-ty`, `wt-slice1-memcpy-size-ty`. One re-anchor changes a mutant's scope: `m4s-r2-member-enum` dropped `!QualType.hasEnum m.type`, which refused every enumerated member, and now drops `memberEnumOk es m`, whose checks cover the entry's completeness and width, GNU-wide constants, enumerated bit-fields and enumerated types in a member's function type, so it admits only the enumerated members outside the slice; `comp_member_align_enum` kills it by the missing entry (the empty table). After Codex round 1 on E3-i, `unproto-indirect-msg` (the general message now in the arm for an argument holding no enumerated type) and `vp-align-restored` (the size refusal ahead of the `.conv` arm's `checkConv`, after its `enumPtrCompat` refusal) were re-anchored too.
+
+Retired by E3-ii (docs/design/ENUMS.md): E3-ii admits enumerated
+parameters, results and arguments, so the refusals these mutants undid are
+gone from the trusted text, and with them the mutants: `ei-sigpart`
+(`sigPart?`'s enumerated test), `ei-typed-sigty` (`Typed.sigTyOk`'s),
+`ei-typed-arg` (`argList`'s), `ei-sig-reject` (`enumSigReject`),
+`ei-param-object` (`checkFunction`'s parameter-object refusal),
+`ei-unproto-ptr` (`unprotoPtrArg`'s) and `ei-funtypeokv` (`funTypeOkV`'s).
+`ei-held-ptr` and `ei-held-arr` keep their hunks: `CType.enumHeld` now
+serves `enumPtrCompat` alone, so their tests are now
+`ei_enum_ptr_compat_deep`'s pointers to pointers and to arrays.
+
+## Enums E3-ii: enumerated parameters, results and calls
+
+Mutations of what stays refused after E3-ii admits signatures holding
+enumerated types (docs/design/ENUMS.md E3-ii): a value of enumerated type
+where it would need a variadic class or a default argument promotion
+(`CType.enumVal`, `enumVaReject`: a trailing argument of a variadic call,
+`checkVaArgs`; an argument of a call without a prototype,
+`checkUnprotoArgs`; a named parameter of a variadic definition,
+`checkFunction`), and `Typed`'s counterparts (`callArity`'s trailing
+arguments and `Typed.func`'s named parameters, at each of its three
+arms), and the callee compatibility `Typed.calleeCompat` checks within
+the unit (`C.funCompatIn` with `C.EnumCmp.within`); and, from Codex round 1,
+`CType.enumHeld` through function types (`enumPtrCompat`) and
+`checkRedeclShape`'s enumerated-type guards; and, from round 2, the
+internal-linkage result guard and the enumerated twins of one unit
+(`checkEnumTwins`) and across units (`CLinkCheck.enumTwinUnitsOK`). Each is killed by a
+named test of tests/lean/IntakeTests.lean. Each mutant below was run once
+(`scripts/mutation_check.py`, `-j 4`, without the artifact cache) and
+killed by the named test. The compiler's proofs were not run against the
+mutants.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `eii-va-trailing` | Frontend/Slice | checkVaArgs: a trailing argument of enumerated type is in | IntakeTests `ei_enum_va_trailing_refused` | not measured |
+| `eii-enumval-atomic` | Frontend/Slice | CType.enumVal: an atomic enumerated type is none | IntakeTests `ei_enum_va_trailing_refused` | not measured |
+| `eii-unproto-arg` | Frontend/Slice | checkUnprotoArgs: an argument of enumerated type of a call without a prototype is in | IntakeTests `ei_enum_unproto_arg_refused` | not measured |
+| `eii-va-named` | Frontend/Slice | checkFunction: a named enumerated parameter of a variadic definition is in | IntakeTests `ei_enum_va_named_refused` | not measured |
+| `eii-typed-va-named` | Frontend/Typed | func (floats off): a named enumerated parameter of a variadic definition is typed | IntakeTests `ei_typed_enum_va_named_refused` | not measured |
+| `eii-typed-va-named-flt` | Frontend/Typed | func (floats on): the same | IntakeTests `ei_typed_enum_va_named_refused` | not measured |
+| `eii-typed-va-named-vla` | Frontend/Typed | func (variably modified path): the same | IntakeTests `ei_typed_enum_va_named_refused` | not measured |
+| `eii-typed-arity` | Frontend/Typed | callArity: a trailing argument of enumerated type is typed | IntakeTests `ei_typed_enum_va_trailing_refused` | not measured |
+| `eii-callee-within` | Frontend/Typed | calleeCompat: the callee's type compared without the unit's enumerated types (`C.funCompat`) | IntakeTests `ei_typed_callee_enum_compat_admitted` | not measured |
+| `eii-held-fn` | Frontend/Slice | CType.enumHeld: a function type holds no enumerated type (`enumPtrCompat` admits `FE *` for `FU *`) | IntakeTests `eii_enum_ptr_compat_fnptr` | not measured |
+| `eii-redecl-param` | Frontend/Slice | checkRedeclShape: a parameter differing from the merged type's in its enumerated types is in | IntakeTests `eii_redecl_enum_param` | not measured |
+| `eii-enumshape-enum` | Frontend/Slice | CType.enumShape: an enumerated leaf is recorded as none | IntakeTests `eii_redecl_enum_param` | not measured |
+| `eii-redecl-ret` | Frontend/Slice | checkRedeclShape: a result holding an enumerated type with a block-scope declaration is in | IntakeTests `eii_redecl_enum_ret` | not measured |
+| `eii-redecl-ret-static` | Frontend/Slice | checkRedeclShape: a static definition's enumerated result with another declaration is in | IntakeTests `eii_redecl_enum_ret_static` | not measured |
+| `eii-enum-twins-unit` | Frontend/Slice | checkEnumTwins: enumerated twins of one unit are in | IntakeTests `eii_enum_twins_unit` | not measured |
+| `eii-enum-twin-kind` | Frontend/Slice | enumTwin: the compatible integer types are not compared | IntakeTests `eii_enum_twins_unit` | not measured |
+| `eii-enum-twin-units` | Driver/CLinkCheck | wfCheckWith: enumerated twins across units link | DriverTests `eii_enum_twin_units` | not measured |
+| `eii-enumfn-arm` | Frontend/Slice | fnTwin?: no enumerated type a function type names is picked (checkEnumFnSites refuses nothing) | IntakeTests `eii_enum_fn_sites` | not measured |
+| `eii-enumfn-infn` | Frontend/Slice | fnTwin?: an enumerated type is picked outside function types too | IntakeTests `eii_enum_fn_sites` | not measured |
+| `eii-enumout-link` | Driver/CLinkCheck | wfCheckWith: a call out through a declaration holding an enumerated type links | DriverTests `eii_enum_out` | not measured |
+| `eii-enumout-defs` | Driver/CLinkCheck | enumOutHit: a function another unit defines counts as a call out | DriverTests `eii_enum_out` | not measured |
+| `eii-enumout-used` | Frontend/Slice | enumOutDecls: unused declarations count | DriverTests `eii_enum_out` | not measured |
+| `eii-enumout-held` | Frontend/Slice | enumOutDecls: every used declaration of a function the environment defines counts | DriverTests `eii_enum_out` | not measured |
+
+Re-anchor note (E3-ii, Codex round 3): the twin walk (`Slice.fnTwin?`
+and the walks over it) takes a second predicate, `ebad`, for enumerated
+entries, so `fnptr-twin-callee`, `fnptr-twin-stmt`, `fnptr-twin-stmt-expr`,
+`fnptr-twin-vla-size` and `fnptr-twin-vla-exit` read `bad ebad` where they
+read `bad`, their conditions and sites unchanged; `eii-enum-twin-kind` now
+mutates `enumTwin`'s compatible-type test, which replaces its
+`C.enumMatch` conjunct (equivalent for complete entries of one tag and
+the same constants), placed before the constants' comparison.
+
+Re-anchor note (E3-ii, Codex round 1): `redecl-shape-params`'s hunk now
+spans its condition's two lines, since the enumerated-type guard after it
+starts with the same first line; the condition and site are unchanged.
+
+Re-anchor note (E3-ii): `unproto-indirect-msg` (the general message, now
+in `checkUnprotoCall`'s indirect arm directly, the enum-specific arm gone)
+and `typed1-callee-compat` (`calleeCompat` now `C.funCompatIn` within the
+unit) were re-anchored to the current text, with the same change at the
+same site, and rerun.
 
 ## Enumerated types: parameters (ENUMS.md E2c)
 

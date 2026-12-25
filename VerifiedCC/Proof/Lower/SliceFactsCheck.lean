@@ -224,8 +224,7 @@ theorem checkFunType_notComp {es : Array EnumInfo} {loc : SrcPos} {name : String
   simp only [rej_append, isEmpty_append] at h
   have hv : isVoidTy f.ret = false := by
     revert hc; obtain ⟨t, qs, wr⟩ := f.ret; intro hc; simp only [QualType.ty] at hc; subst hc; rfl
-  rw [hv] at h
-  simp only [hc, Bool.false_eq_true, ↓reduceIte] at h
+  simp only [hv, Bool.or_false, Bool.false_eq_true, ↓reduceIte] at h
   exact checkTy_notComp h.1 c hc
 
 /-- A function the intake checks without `memRes` returns no structure or

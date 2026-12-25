@@ -5,9 +5,10 @@
  * state machine over an enumerated type, run for a day of ticks (software
  * tracker, docs/TRACKER.md).
  *
- * The enums-abi demo: its only construct outside lean-cc's intake is a
- * parameter of an enumerated type (C17 6.7.2.2; `duration`), refused
- * until docs/design/ENUMS.md E3-ii. Objects of the type, and the
+ * The enums-abi demo until docs/design/ENUMS.md E3-ii admitted its
+ * parameter of an enumerated type (C17 6.7.2.2; `duration`), which
+ * lean-cc now compiles; levels.c (a named enumerated parameter of a
+ * variadic definition) is the demo now. Objects of the type, and the
  * conversions from them, are in since E3-i. The type is multi-byte and
  * complete, so the parameter has an access and is not abi-domain. It
  * prints with putchar.

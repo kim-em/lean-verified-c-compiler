@@ -6146,6 +6146,7 @@ for t in "retmem-complex:5:10:slice.type:$rr" \
          "retmem-long-double:5:10:slice.type:$rr" "retmem-union:4:9:slice.type:$rr" \
          "retmem-variadic:5:10:slice.type:$rr" "retmem-volatile-member:6:10:slice.type:$rr" \
          "retmem-params:6:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
+         "retmem-enum-param-params:8:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
          "retmem-return-global:6:27:slice.type:the lvalue conversion has type" \
          "retmem-call:6:21:slice.type:a call has type" \
          "retmem-volatile-param:5:26:slice.volatile:'x' in 'f' has type 'volatile long'"; do
@@ -6233,6 +6234,21 @@ done
 if "$cc" "$lu/twin-plain-a.c" "$lu/twin-plain-b.c" -o "$tx/plain" 2>"$tx/plain.err" && got=$("$tx/plain") && [ "$got" = 3 ]; then
   pass "link check: twins no function type names link (twin-plain-a.c, twin-plain-b.c print 3)"
 else fail "link check: twin-plain-a.c with twin-plain-b.c: $(head -3 "$tx/plain.err")"; fi
+# A call out with an enumerated type in the signature (docs/design/ENUMS.md
+# E3-ii round 3; Driver.CLinkCheck.enumOutOK): enum-return.c calls the
+# environment's `enum e get(void)`, defined by its foreign component
+# enum-return-env.c; the intake takes the unit, and the link check refuses
+# the declaration (line 12), since another unit's enumerated type may be
+# compatible with types no unit's tables relate. GCC's build prints 42.
+gcc -fPIE -c "$lu/enum-return-env.c" -o "$tx/enum-return-env.o"
+if "$cc" -fPIE -pie "$lu/enum-return.c" "$tx/enum-return-env.o" -o "$tx/enum-return" 2>"$tx/enum-return.err"; then
+  fail "link check: enum-return.c, calling the environment's enum e get(void), must be refused"
+elif grep -F "the C units do not link: $lu/enum-return.c:12:" "$tx/enum-return.err" | grep -F "the function 'get'" | has -F "[slice.type]"; then
+  pass "link check: enum-return.c's call out with an enumerated result is refused at line 12 (slice.type)"
+else fail "link check: enum-return.c: $(head -3 "$tx/enum-return.err")"; fi
+if gcc -std=c17 -w "$lu/enum-return.c" "$lu/enum-return-env.c" -o "$tx/enum-return-gcc" && got=$("$tx/enum-return-gcc") && [ "$got" = 42 ]; then
+  pass "link check: GCC's build of enum-return.c with enum-return-env.c prints 42"
+else fail "link check: GCC's build of enum-return.c with enum-return-env.c"; fi
 # A use of a member of a function pointer type outside the slice (a
 # pointer to a function type with a `long double` parameter; a variadic
 # one until fn-ptr F3d) is refused by type at the node

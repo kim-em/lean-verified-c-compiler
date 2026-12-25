@@ -77,16 +77,6 @@ theorem Slice.unprotoIndirectOk_facts {fty : FunType} {args : Array Expr}
   obtain ⟨⟨⟨hv, hn⟩, hs⟩, ha⟩ := h
   exact ⟨hv, hn, hs, fun a hma => Slice.unprotoPtrArg_ptr (ha a (Array.mem_toList_iff.1 hma))⟩
 
-/-- The arguments `Slice.unprotoIndirectOk` takes hold no enumerated type
-(`Slice.CType.enumHeld`, `Slice.unprotoPtrArg`). -/
-theorem Slice.unprotoIndirectOk_noEnum {fty : FunType} {args : Array Expr}
-    (h : Slice.unprotoIndirectOk fty args = true) : ∀ a ∈ args.toList, Slice.CType.enumHeld a.ty.ty = false := by
-  simp only [Slice.unprotoIndirectOk, Bool.and_eq_true, Array.all_eq_true_iff_forall_mem] at h
-  intro a ha
-  have := h.2 a (Array.mem_toList_iff.1 ha)
-  simp only [Slice.unprotoPtrArg, Bool.and_eq_true, Bool.not_eq_true'] at this
-  exact this.1
-
 /-! ### The type a definition is entered at (`Slice.defType`) -/
 
 @[simp] theorem Slice.defType_variadic (f : FunctionDecl) (b : FunctionBody) :

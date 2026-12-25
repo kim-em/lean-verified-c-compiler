@@ -457,7 +457,7 @@ theorem sigOfT_ret {es : Array EnumInfo} {f : FunType} {sig : Sig} (h : sigOf? e
       | none => rw [hs] at h; cases h
       | some t' =>
         rw [hs] at h; cases h
-        exact ⟨fun _ h => (by cases h; exact (sigStyOf?_some hs).1), fun h => (by cases h)⟩
+        exact ⟨fun _ h => (by cases h; exact (sigStyOf?_some hs)), fun h => (by cases h)⟩
 
 /-- `==` of floating types is their equality (`FloatKind`'s `BEq` is
 derived beside its `DecidableEq`). -/
