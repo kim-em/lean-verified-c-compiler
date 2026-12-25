@@ -2502,6 +2502,7 @@ already compiles.
 | `m4s-compok-packed` | Frontend/Slice | compOk: packed structures | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-incomplete-members` | Frontend/Slice | checkIncomplete: an incomplete table entry that lists members is admitted | tests/lean/StructsTests `incomplete_with_members` | not measured |
 | `m4s-linked-forward` | Frontend/Slice | checkIncomplete: an entry that lists completions of other units (linkedForward) is admitted | tests/lean/StructsTests `linked_forward_refused` | not measured |
+| `m4s-linked-compatible` | Frontend/Slice | checkIncomplete: an entry that lists compatible definitions of other units (linkedCompatible) is admitted | tests/lean/StructsTests `linked_compatible_refused` | not measured |
 | `m4s-may-alias-composite` | Frontend/Slice | checkMayAlias: a structure or union defined with may_alias is admitted | tests/lean/IntakeTests `may_alias_composite_rejected` | not measured |
 | `m4s-may-alias-member` | Frontend/Slice | checkMayAlias: a member of the table with a may_alias type is admitted | tests/lean/IntakeTests `may_alias_member_fn_rejected` | not measured |
 | `m4s-may-alias-global` | Frontend/Slice | checkMayAlias: an object with a may_alias type gets no slice.may-alias | tests/lean/IntakeTests `may_alias_rejected` | not measured |

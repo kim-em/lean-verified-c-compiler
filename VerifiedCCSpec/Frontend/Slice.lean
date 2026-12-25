@@ -7377,6 +7377,18 @@ def checkIncomplete (p : Program) : Result :=
   | some d =>
     { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that a link made compatible with completions of its tag in other units (linkedForward), which no translation unit has" }] }
   | none => ok)
+  ++
+  -- **No linked compatible entry** (`Composite.linkedCompatible`,
+  -- lean-c-frontend#619, its decision 95a): set by the frontend's linking
+  -- only, for a complete entry compatible with a definition of its kind
+  -- and tag in another unit that is not the same type (C17 6.2.7p1). As
+  -- above, the intake takes one translation unit, whose table lists none,
+  -- so an entry that lists any is refused, every entry of the table
+  -- whether or not the unit uses it.
+  (match p.composites.toList.find? fun d => !d.linkedCompatible.isEmpty with
+  | some d =>
+    { rejections := #[{ id := "slice.type", message := s!"the structure or union table has an entry{(d.tag.map (s!" '" ++ · ++ "'")).getD ""} that a link made compatible with definitions of its tag in other units (linkedCompatible), which no translation unit has" }] }
+  | none => ok)
 
 mutual
 /-- The type has GNU `may_alias` (`Quals.mayAlias`, lean-c-frontend#480)

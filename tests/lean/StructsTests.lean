@@ -2450,6 +2450,25 @@ theorem linked_forward_refused : True := by
   run_tac expectEq (incompleteProg.map fun p => (Slice.check (withLinked p)).toList.map rejOf) (some [("slice.type", "the structure or union table has an entry 's' that a link made compatible with completions of its tag in other units (linkedForward), which no translation unit has", none)])
   trivial
 
+/-- The fixture with a complete `struct s` entry appended that lists entry
+1 as a compatible definition of another unit (`Composite.linkedCompatible`,
+which only the frontend's linking sets, lean-c-frontend#619). -/
+def withCompat (p : Ast.Program) : Ast.Program :=
+  match p.composites.toList.find? (!·.complete) with
+  | some d =>
+    let e : Composite := { d with complete := true, members := #[], linkedCompatible := #[p.composites.size] }
+    { p with composites := p.composites.push e }
+  | none => p
+
+/-- **No linked compatible entry** (`Slice.checkIncomplete`): an entry that
+lists compatible definitions of other units is refused, every entry of
+the table whether or not the unit uses it, as no single translation unit
+has one. -/
+theorem linked_compatible_refused : True := by
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check p).toList.map rejOf) (some [])
+  run_tac expectEq (incompleteProg.map fun p => (Slice.check (withCompat p)).toList.map rejOf) (some [("slice.type", "the structure or union table has an entry 's' that a link made compatible with definitions of its tag in other units (linkedCompatible), which no translation unit has", none)])
+  trivial
+
 theorem incomplete_with_members : True := by
   run_tac expectEq (incompleteProg.map gPremise) (some true)
   run_tac expectEq (incompleteProg.map fun p => (p.composites.any (!·.complete), (Slice.check p).toList.map (·.id))) (some (true, []))
