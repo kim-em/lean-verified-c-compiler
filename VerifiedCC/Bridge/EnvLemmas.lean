@@ -56,10 +56,11 @@ theorem ofKeeps {m m' : Mem} (h : Keeps m m') : Persist m m' :=
 end Persist
 
 /-- Every block of `m'` not in `m` is an object the environment
-allocated, outside `O` at its target address. -/
+allocated, of no known type (`C.Mem.EnvOps.alloc`: `.unknown`, so with
+no volatile bit), outside `O` at its target address. -/
 def NewIn (ta : TA) (m m' : Mem) (O : Nat → Prop) : Prop :=
   ∀ b blk', m.blocks b = none → m'.blocks b = some blk' → blk'.owner = .envHeap ∧ blk'.isObject = true ∧
-    ∀ x, ta b = some x → ∀ i, i < blk'.size → ¬ O (x + i)
+    blk'.ty = .unknown ∧ ∀ x, ta b = some x → ∀ i, i < blk'.size → ¬ O (x + i)
 
 theorem NewIn.none_of {ta : TA} {m m' : Mem} {O : Nat → Prop} (h : ∀ b, m.blocks b = none → m'.blocks b = none) :
     NewIn ta m m' O := fun b blk' hn h' => by rw [h b hn] at h'; cases h'
@@ -70,18 +71,18 @@ theorem NewIn.trans {ta₁ ta' : TA} {m m₁ m' : Mem} {O : Nat → Prop} (h₁ 
   cases h₁b : m₁.blocks b with
   | none => exact h₂ b blk' h₁b h'
   | some blk₁ =>
-    obtain ⟨o1, ob1, hx1⟩ := h₁ b blk₁ hn h₁b
+    obtain ⟨o1, ob1, ty1, hx1⟩ := h₁ b blk₁ hn h₁b
     obtain ⟨blk₂, h₂', e1, -, e3, e4, -⟩ := hp.kept b blk₁ h₁b
     rw [h'] at h₂'; cases h₂'
-    refine ⟨e4.trans o1, ?_, fun x hx i hi => ?_⟩
+    refine ⟨e4.trans o1, ?_, (hp.ty b blk₁ blk' h₁b h').trans ty1, fun x hx i hi => ?_⟩
     · unfold Block.isObject at ob1 ⊢; rw [e3]; exact ob1
     · rw [he.ta_eq b (by simp [h₁b])] at hx
       exact hx1 x hx i (e1 ▸ hi)
 
 theorem NewIn.mono {ta : TA} {m m' : Mem} {O O' : Nat → Prop} (h : NewIn ta m m' O) (hO : ∀ x, O' x → O x) :
     NewIn ta m m' O' := fun b blk' hn h' =>
-  let ⟨h1, h2, h3⟩ := h b blk' hn h'
-  ⟨h1, h2, fun x hx i hi ho => h3 x hx i hi (hO _ ho)⟩
+  let ⟨h1, h2, h4, h3⟩ := h b blk' hn h'
+  ⟨h1, h2, h4, fun x hx i hi ho => h3 x hx i hi (hO _ ho)⟩
 
 variable {ta : TA} {m : Mem} {f : FMem}
 
@@ -184,7 +185,7 @@ theorem wEnvOps {A R O W Q : Nat → Prop} (hI : MemInv ta m f)
         intro b blk' hnb h'
         by_cases hbb : b = m.next
         · subst hbb; simp [exposeM] at h'; subst h'
-          refine ⟨rfl, rfl, fun x' hx' i hi => ?_⟩
+          refine ⟨rfl, rfl, rfl, fun x' hx' i hi => ?_⟩
           simp [extTa] at hx'; subst hx'
           have hi' : i < n := by simpa [newBlock] using hi
           exact fun h => h.elim (hfree i hi').1 (hnA i hi')

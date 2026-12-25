@@ -214,8 +214,6 @@ def readFirstAl := "int readFirstAl(int c) { _Alignas(4) int x; if (c) x = 1; re
 #guard rejectedWith "int volP(volatile int p) { return p; }" "slice.volatile" "'p'"
 #guard rejectedWith "int atomL(void) { _Atomic int x; x = 2; return x; }" "slice.type" "'x' in 'atomL' has type '_Atomic int'"
 #guard rejectedWith "int vlaL(int n) { int a[n]; a[0] = 1; return a[0]; }" "slice.vla" "'a' in 'vlaL' has the variably modified type"
-#guard rejectedWith "enum __attribute__((packed)) P { PA, PB }; int enumP(int c) { enum P v = c ? PA : PB; return v; }"
-  "slice.type" "'v' in 'enumP' has type 'enum P'"
 /-- `asm` with the address of a local as an operand: refused by the
 lowering, so no `Cfg` code has an `asm` operand (the obligation on
 `instrCount` if it ever has). -/

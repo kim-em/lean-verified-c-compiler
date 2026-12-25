@@ -60,18 +60,24 @@ open VerifiedCC.IR VerifiedCC.Bridge
 
 namespace Mx
 
-/-- Neither a call, a volatile access nor a dynamic-stack instruction:
-the instructions a rule's code may contain. -/
+/-- Neither a call, a volatile access, an atomic access (all but
+`afence`) nor a dynamic-stack instruction: the instructions a rule's
+code may contain. -/
 def Instr.straight : Instr → Bool
   | .call .. | .callInd .. | .vload .. | .vstore .. | .dynAlloc .. | .alloca .. | .release .. => false
+  | .aload .. | .astore .. | .axchg .. | .axadd .. | .alock .. => false
   | _ => true
 
 /-- Straight-line `Mx` instructions: no `call` or `callInd` (a call
 suspends the frame; it is a fixed rule's, not a rule's, code), and no
 volatile access (`vload`, `vstore`: its step, when it succeeds, has an
 event, and `exec`, the rules' semantics, does not run it; volatile part
-(c)), and no dynamic-stack instruction (`dynAlloc`, `alloca`, `release`:
-their own step rules, docs/design/VLA.md section 4.5). -/
+(c)), no atomic access (`aload`, `astore`, `axchg`, `axadd`, `alock`:
+one that hits a volatile byte has an event when its access succeeds,
+`Step.atomVol`,
+docs/design/ATOMICS.md, A5-1c-iii-b; `afence` is straight), and no
+dynamic-stack instruction (`dynAlloc`, `alloca`, `release`: their own
+step rules, docs/design/VLA.md section 4.5). -/
 abbrev Straight := { i : Instr // i.straight = true }
 
 /-- The symbols an address names. -/
@@ -573,8 +579,10 @@ def instrDst : IR.Instr → Option ATemp
   | .vload (t := t) x _ _ _ => some ⟨t, x⟩
   | .ptrAddDyn x .. => some ⟨.ptr, x⟩
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
+  | .bfload (w := w) (s := s) x .. => some ⟨.int w s, x⟩
   | .aload (t := t) x .. | .armw (t := t) _ x .. | .vaArg (t := t) x .. => some ⟨t, x⟩
-  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _ => none
+  | .store .. | .init .. | .copy .. | .call .. | .vstore .. | .astore .. | .afence _ | .vaStart _ | .vaEnd _ | .vaCopy _ _
+  | .bfstore .. => none
 
 /-- The destination the tiler gives an instruction's rule. -/
 def destOf (i : IR.Instr) : Dest :=
@@ -723,12 +731,13 @@ def RefsOk (pat : Pat) (code : Match → Operands → Dest → Nat → List Mx.S
 /-! ### Soundness -/
 
 /-- A `ptrDiff`'s scale in `(0, 2 ^ 63)`, which its tile divides by; no
-dynamic pointer operation and no atomic operation, which have no tile
-yet. -/
+dynamic pointer operation, no atomic operation and no bit-field access
+(until BF-2, docs/design/BITFIELDS.md), which have no tile yet. -/
 def ScaleLegal : IR.Instr → Prop
   | .ptrDiff _ _ _ scale => 0 < scale ∧ scale < 2 ^ 63
   | .ptrAddDyn .. | .ptrDiffDyn .. => False
   | .aload .. | .astore .. | .armw .. | .afence _ => False
+  | .bfload .. | .bfstore .. => False
   | _ => True
 
 /-- The IR facts selection's proof assumes of an instruction
@@ -901,8 +910,9 @@ inductive FSig where
   | vaArg (t : Sty)
   /-- Milestone 9's dynamic forms (`IR.Instr.ptrAddDyn`, `ptrDiffDyn`,
   `Cfg.Inst.dynAlloc`, `alloca`) and atomic operations
-  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md):
-  selection refuses them, through `ShapeExtra` (`Select.instExtra`),
+  (`IR.Instr.aload`, `astore`, `armw`, `afence`; docs/design/ATOMICS.md),
+  and the bit-field accesses (`IR.Instr.bfload`, `bfstore`, until
+  BF-2, docs/design/BITFIELDS.md): selection refuses them, through `ShapeExtra` (`Select.instExtra`),
   until milestone 9's PR 5 (the dynamic forms) and PR A4 (the atomic
   operations); their fixed rule emits no code and is never reached from
   a checked unit. -/
@@ -998,7 +1008,8 @@ instance : HasSig IR.Instr where
     | .vaEnd _ => .fixed .vaEnd
     | .vaCopy .. => .fixed .vaCopy
     | .vaArg (t := t) .. => .fixed (.vaArg t)
-    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ => .fixed .dyn
+    | .ptrAddDyn .. | .ptrDiffDyn .. | .aload .. | .astore .. | .armw .. | .afence _ | .bfload .. | .bfstore .. =>
+      .fixed .dyn
 
 instance : HasSig Cfg.Inst where
   sigOf

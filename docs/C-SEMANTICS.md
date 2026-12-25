@@ -144,7 +144,7 @@ a trace prefix, and a trap after a trace (`Beh.trap`, `__builtin_trap()`).
 ## The input: the frontend's elaborated AST
 
 The semantics is defined directly over `LeanCFrontend.Ast` (lean-c-frontend,
-Lake package `LeanCFrontend`, at `3e8cb26e` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
+Lake package `LeanCFrontend`, at `ec2bbf49` on its `main`, docs/TOOLCHAIN.md; its `docs/AST.md`
 and `docs/INTERFACE.md`). The frontend makes
 every implicit conversion an explicit, tagged `conv` node and resolves
 every operator to a typed form (`ArithKind`, `CmpKind`), so the semantics
@@ -632,7 +632,8 @@ rule*), apart from the character read below:
   (docs/design/CHOICE-ORACLE.md, sections 3 and 9: the
   indeterminate-read fix's first PR, #267). <a id="c17-145"></a>*More
   defined than C17 (3.19.3, 6.2.6.1p4, p5, with DR 260, DR 451): forbids*
-  giving repeated character reads, or since #574 wide scalar reads
+  giving repeated character reads (since docs/design/ENUMS.md E5a also
+  those of a one-byte enumerated type), or since #574 wide scalar reads
   (`Mem.LoadV.wide`, `c17-147`), of one indeterminate byte, with no
   write between, different bits (so, for a character read with the same
   signedness, different values: a pick of `0xff` reads as 255 through `unsigned char` and as
@@ -737,12 +738,14 @@ rule*), apart from the character read below:
     source policy is open, #328);
   * any read of a `register`-like block (6.3.2.1p2).
   An enumerated object whose type is complete and whose compatible
-  integer type is wider than a byte and not one of the frontend's
-  bit-precise kinds (`IntKind.bits`) is read as that integer type
-  (`chunkOf`; *Enumerated types*, *Accesses*), so it picks as that type
-  does (`enum_read_picks`); any other enumerated object (a one-byte one:
-  packed, or with a fixed underlying `bool`; one of a bit-precise kind;
-  an incomplete one) is read by no rule (no chunk);
+  integer type is not `_Bool` or one of the frontend's bit-precise kinds
+  (`IntKind.bits`) is read as that integer type (`chunkOf`; *Enumerated
+  types*, *Accesses*), so it picks as that type does
+  (`enum_read_picks`): since docs/design/ENUMS.md E5a a packed one-byte
+  one, compatible with `unsigned char` or `signed char`, is a character
+  read (`LoadChar`) as that type's, though not of a character type; any
+  other enumerated object (one with a fixed underlying `bool`; one of a
+  bit-precise kind; an incomplete one) is read by no rule (no chunk);
 * any other byte-sized read (`Chunk.isByte`: `_Bool`) of an indeterminate
   byte yields `undef`; a wider read containing one yields `mixed bs`
   where it does not pick (a read of a `register`-like block, or a read
@@ -2604,8 +2607,9 @@ and alignments above 16, `const` and `volatile` members
 outside the slice whatever its objects' initialisers store), members of
 a type naming an enumerated type outside the slice (`Slice.memberEnumOk`:
 since docs/design/ENUMS.md E3-i a member may be of a multi-byte
-enumerated type of the slice, an array of one or a pointer to one; a
-one-byte, bit-precise, 128-bit or incomplete enumerated type,
+enumerated type of the slice, an array of one or a pointer to one, and
+since E5a of a one-byte one; a `bool`-backed, bit-precise, 128-bit or
+incomplete enumerated type,
 an enumerated bit-field, and one inside a function type stay out), `_Bool` members (and arrays of `_Bool`
 as members: `CType.boolHeld`; for now, as a restriction: a `_Bool`
 member's byte can be written through a union's other members or left by
@@ -2633,9 +2637,9 @@ types is `candidate` and `memberPairs`), and that relation
 *Type compatibility*, so the comparison is not what the restriction
 keeps out. The
 reasons differ by type. An enumerated value is carried through its
-compatible integer type, and a multi-byte enumerated object has its
-compatible type's access (`C.chunkOf`), but a one-byte, bit-precise or
-incomplete one has none, nor has an enumerated bit-field (a character
+compatible integer type, and an enumerated object has its compatible
+type's access (`C.chunkOf`; a one-byte one since docs/design/ENUMS.md
+E5a), but a `bool`-backed, bit-precise or incomplete one has none, nor has an enumerated bit-field (a character
 lvalue can read its representation, C17 6.5p7; *Small constructs*;
 `Slice.memberOk`). Complex values have their rules
 (*Complex types*) and atomic objects their atomic operations
@@ -2767,13 +2771,15 @@ b[static 2]`, `register int m[2][3];` and `int c[static 2][3]`):
   silently, as an omitted element of `struct S a[2] = {{3}}` is (6.7.9p10,
   p21; the intake refuses every structure with a `volatile` member,
   `Slice.compositeOk`, *Structures and unions*);
-* a store into a member of a `volatile` structure or union in its
-  initialiser is a plain store: `subobject` gives a member its declared
-  type, without the enclosing object's qualifiers (6.5.2.3p3), so the
-  four stores of `volatile struct S { int m[2][2]; } s = {{{1, 2}, {3,
-  4}}};` are not volatile writes, as the one store of `volatile struct T
-  { int x; } t = {1};` is not (the intake refuses every `volatile`
-  object, `QualType.slice?`);
+* `subobject` gives a member its declared type, without the enclosing
+  object's qualifiers (6.5.2.3p3), but the initialisation steps add the
+  inherited `volatile` (`inheritVol`, `volAbove`). So the four stores of
+  `volatile struct S { int m[2][2]; } s = {{{1, 2}, {3, 4}}};` are
+  volatile writes of `int` elements, in list order, as the one store of
+  `volatile struct T { int x; } t = {1};` is (*Volatile accesses*). The
+  intake refuses an automatic object with a volatile part
+  (`slice.volatile`) and a structure with a `volatile` member
+  (`Slice.compositeOk`), so no admitted program has these steps;
 * an array declared `register` decays as any other: the frontend's nodes
   do not record the storage class, so `register int a[2][3]; a[0][0] =
   1; return a[0][0];` is defined here, as `register int a[3]` indexed is,
@@ -3008,19 +3014,32 @@ destination's padding through a character type is defined. Indeterminate member 
   initialisation by a value): its whole access would access its
   volatile members, whose accesses are events (*Volatile accesses*),
   and C does not say how many. Such an operation has no step: outside
-  the domain, not undefined. A member inherits its object's
-  qualifiers (6.5.2.3p3), so a structure member of a volatile object
-  initialised by a value has no step either, even if its declared type
-  is unqualified (`volAbove` in `Step.initStore`,
-  `init_vol_outer_member_stuck`). The steps are taken in list order
-  (*Volatile accesses*), so a later step whose subobject's type has a
-  volatile part comes after such a store, which has no rule itself: the
-  initialisation is stuck there (`init_vol_inner_waits`). The implicit
-  zeroing of an omitted structure or union member with a volatile part
-  is one plain store of zeros (`Step.initZero`, with no event), as in
-  *Arrays of arrays* above, taken in its place among the steps. A
-  scalar member of a volatile object does not yet inherit the qualifier
-  (*Known imprecisions*). A parameter is assigned its argument
+  the domain, not undefined. A member's type has its object's
+  qualifiers (6.5.2.3p3). An initialisation step adds only `volatile`
+  of them to the type it stores at (`inheritVol` in `Step.initStore`
+  and `Step.initSlotsHeld`; not to a complex or `nullptr_t` member,
+  `inheritsVol`). So a structure member of a volatile object
+  initialised by a value enters the frame of a volatile structure, even
+  if its declared type is unqualified (`init_vol_outer_member_inherits`).
+  The value is evaluated, and then a structure value has no write there
+  (`Step.initAggV` asks no volatile part). Only the missing value of a
+  call is undefined there (`Step.initAggUB`,
+  `init_vol_outer_member_void_ub`). The steps are taken in list order
+  (*Volatile accesses*). So a volatile store is not taken ahead of an
+  earlier pending one (`init_vol_inner_waits`: a store to a structure
+  member with a volatile part does not jump ahead of the store to a
+  volatile `x` before it), and a step after a store that has no write
+  is never reached. An omitted structure or union member whose own
+  type is not volatile is zeroed by one plain store of zeros
+  (`Step.initZero`, with no event), even with a volatile part or inside
+  a volatile object, as in *Arrays of arrays* above, taken in its place
+  among the steps. There is no split of a structure or union into its
+  members' zero steps yet (issue #1498; *Known imprecisions*). An
+  omitted member declared `volatile struct T t` has no zero rule
+  (`hasVolatile`). A supported scalar member of a volatile object,
+  other than a complex or `nullptr_t` one, inherits the qualifier: its
+  store and its zero are volatile writes (`Step.initVol`,
+  `Step.initZeroVol`; `SemTestsVolInherit`). A parameter is assigned its argument
   (6.5.2.2p4), a whole store, so a structure or union parameter with a
   volatile part is not bound (`BindParams.consAgg`,
   `bind_vol_member_param`), and a call into such a function, from the
@@ -3048,7 +3067,7 @@ destination's padding through a character type is defined. Indeterminate member 
   `f().inner` when `inner` has a volatile member (`member_val_agg_vol`),
   and then `.x` of it. Nor does any rule select a bit-field member (`f().bits`,
   elaborated as a `.bitField` node, which has no evaluation rule) or a
-  one-byte or incomplete enumerated one (no `accessOf`): such a
+  `bool`-backed, bit-precise or incomplete enumerated one (no `accessOf`): such a
   selection has no step, outside the domain, where C17 6.5.2.3p3 defines
   it for a complete member type (an incomplete one is a model control:
   C17 6.7.2.1p3 allows no such member). An enumerated member with an
@@ -3060,10 +3079,10 @@ destination's padding through a character type is defined. Indeterminate member 
   domain too. The intake refuses the selection of a bit-field from an
   aggregate value (an ordinary bit-field member is laid out and in, C17
   6.7.2.1p5), enumerated bit-fields (their layout), and enumerated
-  members outside the slice (one-byte, bit-precise, 128-bit or
+  members outside the slice (`bool`-backed, bit-precise, 128-bit or
   incomplete ones, `Slice.memberEnumOk`); a multi-byte enumerated member
   is in since docs/design/ENUMS.md E3-i, a GNU one with a constant
-  outside `int` since E3b.
+  outside `int` since E3b, a one-byte one since E5a.
 * An empty structure (a GNU extension; 6.7.2.1p8 makes one undefined)
   is no parameter (`BindParams.consAgg` asks a positive size).
 * A store to a member of a union, of structure type as of scalar type,
@@ -3651,9 +3670,11 @@ is unchanged). A zero step for a whole subobject that contains a
 volatile bit-field (`struct O { int x; struct S s; } o = { 1 };`, with a
 volatile bit-field in `S`: the frontend zeroes `o.s` in one step) is the
 ordinary `Step.initZero`, silent, as for a structure with a volatile
-ordinary member (`hasVolatile` does not look inside structures;
-structures with volatile members are outside the intake, *Structures
-and unions*). A compound literal's bit-fields are initialised by the
+ordinary member (`Step.initZero` zeroes a structure or union whose own
+type is not volatile, here the unqualified `o.s`, by one write; a
+directly qualified one has no zero rule; structures with volatile
+members are outside the intake,
+*Structures and unions*). A compound literal's bit-fields are initialised by the
 same steps, as `Red` rules (`Red.litPickBF` to `Red.litZeroBF`;
 *Compound literals*).
 
@@ -3963,7 +3984,20 @@ uninitialised-read rule*). An `asm` memory operand (`m`, `=m`, `+m`) of
 an enumerated lvalue passes its address and a region of the
 compatible type's size (`AsmArgs.outMem`), whose bytes the block
 reads and writes one at a time, as for the compatible type; an
-enumerated register output is refused (`asmOutType`). A volatile access gives
+enumerated register output is refused (`asmOutType`). Since
+docs/design/ENUMS.md E5a a GCC `packed` enumeration of one byte,
+compatible with `unsigned char` (or `signed char`, with a negative
+constant), has that type's chunk too (`access_penum`, `access_cenum`):
+an lvalue read of an indeterminate byte of a block that is not
+`register`-like picks as that character type's does (`LoadChar`,
+`c17-145`), while a member selected from an aggregate value decodes such
+a byte as `.undef`, as a character member does (`Mem.Decode`); a byte it
+reads decodes as that type's (`0xff` is 255 or -1). It is not a
+character type where a rule names those (7.16.1.1p2's `isCharPtr`,
+`PtrSub.charTy`). An access through it of an object of its compatible
+type is one 6.5p7 permits (6.7.2.2p4); one of another object that
+6.5p7 does not permit, such as a pointer object's byte, is `c17-3`'s,
+as for any non-character lvalue. A volatile access gives
 its compatible type's events, at that type's width (5.1.2.3p6, 6.7.3p8;
 `VolAbi.enum`, `vol_enum_abi`, `vol_wenum_abi`, `vol_shenum_abi`,
 `vol_enum_read_event`, `vol_enum_store_event`, `vol_enum_rmw_redex`).
@@ -3971,11 +4005,8 @@ GNU `e += p` for an enumerated `e` stays refused: GCC rejects it, and
 `Red.intPtrAdd` and `NodeInSlice` ask an integer lvalue
 (`enum_intPtrAdd_not_inSlice`, `enum_intPtrAdd_no_step`). Refused
 (stuck, not undefined): an incomplete enumerated type, which has no
-compatible type, a one-byte one (a packed one compatible with a
-character type, or one with the fixed underlying type `bool`), whose
-accesses wait for their own rules (ENUMS.md ruling 5, E5), and one of a
-bit-precise compatible kind (`access_penum_none`, `access_cenum_none`,
-`access_benum_none`, `access_fenum_none`, `access_bits_enum_none`,
+compatible type, one with the fixed underlying type `bool` (C23), and
+one of a bit-precise compatible kind (`access_benum_none`, `access_fenum_none`, `access_bits_enum_none`,
 `incomplete_incDec_not_inSlice`), as are enumerated bit-fields,
 `_Atomic` enumerated types and `va_arg` of an enumerated type.
 
@@ -4527,10 +4558,18 @@ defined:
   type is volatile). A zero step of an enclosing structure is not: for
   `struct I { volatile double _Complex z; }; struct S { int n; struct I
   i; };`, `struct S s = {1};` zeroes `s.i` by one step of `struct I`,
-  which `Step.initZero` takes without an event, since `hasVolatile` does
-  not look into members. That is the existing treatment of every
-  volatile member under an omitted aggregate, shared with the volatile
-  scalars, not a rule of the complex types. A volatile complex
+  which `Step.initZero` takes without an event, as it takes every
+  structure or union whose own type is not volatile (`struct I` here).
+  That is the existing treatment of every volatile
+  member under an omitted aggregate, shared with the volatile scalars,
+  not a rule of the complex types. A complex member volatile only by
+  inheritance keeps the plain write (`inheritsVol` leaves complex and
+  `nullptr_t` members out, as `VolAbi` has no complex case). An example
+  is `z` in `volatile struct { int n; double _Complex z; } s = {1};`,
+  whose omitted `z` is zeroed by one step at its declared type. That is
+  an imprecision, named in *Known imprecisions*. (With GNU `{}` the
+  example would show nothing: the whole object's zero step is at the
+  volatile structure's own type, which `Step.initZero` refuses.) A volatile complex
   object with static storage duration is initialised before program
   startup with its initialiser's bytes, as every static object is
   (`InitBlock.objUnit`, 5.1.2p1, 6.7.9p10), with no event:
@@ -6555,7 +6594,7 @@ requires a refusal of such a bound or a wider hidden bound. A
 parameter's adjusted-away outer bound, which main dropped, is now
 evaluated (`Param.outerBound`), with every restriction of the model's
 expressions: a bound above `SIZE_MAX` is undefined (`Step.vlaBoundUB`),
-and a read of an enumerated object with no access (one-byte, of a bit-precise kind or incomplete; [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416)), an x87 value or an
+and a read of an enumerated object with no access (`bool`-backed, of a bit-precise kind or incomplete; [#416](https://github.com/kim-em/lean-verified-c-compiler/issues/416)), an x87 value or an
 operation on an indeterminate value has no step or is undefined.
 (The pointer-update refusals `ExprNode.vmRmwUnsafe`, `Stmt.vmRmwCall`
 and `ExprNode.vmAtomicPtrAdd`, and the entries for the `asm` jump, the
@@ -8428,21 +8467,36 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   (`vol_init_event`, `vol_ptr_init_event`; it is not silent,
   `vol_init_not_silent`). For zero initialisation of an element of
   a volatile array, see `Step.initZeroVol` and `initZeroVolUB`
-  (`vol_zero_event`, `vol_zero_not_silent`). A zero step over an array with volatile parts
+  (`vol_zero_event`, `vol_zero_not_silent`). A scalar member of a
+  volatile structure or union is volatile (6.5.2.3p3). Its store takes
+  the inherited qualifier (`inheritVol`), and so does its zero
+  (`volAbove`). For a covered scalar destination and value, each is a
+  volatile write with its event (`SemTestsVolInherit`:
+  `vol_member_store_event`, `vol_member_held_store`,
+  `vol_member_zero_event`, `vol_member_zero_not_silent`). The
+  exceptions are a complex or `nullptr_t` member, which keeps the plain
+  write (`vol_member_cplx_nullptr_plain`), and a scalar with no access
+  chunk. A complete one-byte enum, for example, has a zero rule but no
+  explicit store rule. A zero step over an array with volatile parts
   (`hasVolatile`; `volatile int a[2] = {};`, an empty list, a GNU
   extension in C17 (C23's, 6.7.10) that strict C17 rejects
   (`frontend_strict_partial`), is one zero step over the whole array,
   `frontend_zero_all`) is split, silently, into the zero
   steps of its elements, in their place (`initZeroSplit`,
   `vol_zero_all_split`), each then its own volatile write
-  (`vol_zero_all_events`). The initialisation occurs in initialiser list
+  (`vol_zero_all_events`). So is a zero step over an unqualified array
+  inside a volatile object (`volAbove`; an omitted `int m[2][2]` member
+  of a volatile structure), recursively, in both continuation forms
+  (`initZeroSplit`, `initSlotsSplit`; `vol_member_array_split`,
+  `vol_member_array_slots_split`). The initialisation occurs in initialiser list
   order (6.7.9p19), and the writes of volatile subobjects are
   observable, so they are made in that order: every initialisation
   rule's write (`initStore`, `initZeroVol`, ...) is the first pending
   step's, though a later value may be evaluated and held first
   (`Step.initEarly`)
-  (a structure store with a volatile part has no rule itself, so the
-  steps after it wait, `init_vol_inner_waits`;
+  (a store is not taken ahead of an earlier pending one,
+  `init_vol_inner_waits`; a structure store with a volatile part has no
+  write rule, so the steps after it are never reached;
   `volatile int a[2] = {1, 2};` writes `a[0]`, then `a[1]`,
   `vol_init_list_order`, `frontend_init_list`; `vol_zero_all_in_order`;
   in strict C17, `volatile int a[2] = {1};` stores `a[0]`, then zeroes
@@ -8481,9 +8535,12 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   before its store or earlier, held for it (`Step.initEarly`, issue
   #688), as 6.7.9p23 leaves the order of the evaluations unspecified;
   the writes stay in list order. <a id="c17-58"></a>*More defined than C17 (6.7.9p23), narrowed by #688: forbids* a write between two sequence points of a later value's evaluation, or after the evaluation of a later value with an implicit conversion as if by assignment (`convAtWrite`), for volatile and other objects alike (#812); since #688 the evaluations are in any order, for volatile and other objects alike (a converted value, `convAtWrite`, only as the head step's; none early while a store assigning a GNU range temporary is pending, `RangeTemp`), each write between whole evaluations ([c17-39](#c17-39), #812); a value that reads the object it initialises (`int a[2] = {1, a[0]};`) may be evaluated before the store it reads (`Step.initEarly`), so it reads `a[0]` indeterminate (`c17-147`), and the intake refuses it (`Slice.selfReadAt?`; since lean-c-frontend's decision 56 the frontend hoists no value). A zero step over
-  a structure or union with volatile parts has no rule (the slice has no
-  volatile member), and the zeroing of a whole structure or union by
-  `Step.initAgg` makes no event: the events of a volatile structure or
+  a structure or union declared volatile itself has no rule. One whose
+  own type is not volatile is zeroed by one plain write, with no event,
+  even with a volatile member or inside a volatile object (`Step.initZero`,
+  `vol_struct_zero_plain`; issue #1498; the slice has no volatile
+  member). The zeroing of a whole structure or union by `Step.initAgg`
+  before its first step makes no event either: the events of a volatile structure or
   union object are not modelled yet.
   An initialiser with no ABI value is undefined (`Step.initVolUB`,
   restriction 2). The initialisation of a static volatile object is
@@ -8848,9 +8905,14 @@ plain `int x`, 6.3.2.3p2) is defined, and is a volatile access with its
 event. The semantics' own
 reads and writes are not affected: the read of a volatile parameter's
 bound value at entry (`paramRead`; `EntryRead`: that parameter by name
-through its type without `volatile`, which the program cannot write,
-since it names a parameter only with its declared type; nothing else is
-exempt, `entry_read_narrow`), its binding (`Mem.Initialise`), the
+through its type without `volatile`, its lvalue conversion carrying the
+entry-only marker, `fromCast`, which source never carries: the frontend
+may set `fromCast` only on a conversion of a kind a cast performs, and
+an lvalue conversion is not one (`CastFlagOK`, `ConvKind.castable`), and
+`Typed.func` refuses a body with the marker, `Typed.entryMark`; nothing
+else is exempt: neither a marked read of another parameter or type,
+`entry_read_narrow`, nor an unmarked read of that shape,
+`entry_read_unmarked`), its binding (`Mem.Initialise`), the
 initialisation steps, and the environment's operations
 (`entry_read_not_volObj`; `vol_param_entry_trace` still holds).
 A compound assignment's early read (`Red.compoundRead`, *Evaluation
@@ -10648,13 +10710,14 @@ or `u` for a callback):
   have the type's shape, so such a return is impossible, not even a
   violation (`RetShape`, `ext_enum_ret_bad_width`). The call returns the
   value (`ext_enum_ret_step`). A parameter of a complete enumerated
-  type wider than a byte, not bit-precise, clears `DefCovered`'s
+  type not `_Bool` and not bit-precise (since docs/design/ENUMS.md E5a a
+  one-byte one too), clears `DefCovered`'s
   enumerated-parameter condition (its other conditions, and
   `CallInTarget`'s, still apply): the argument is read so and bound,
   below (`SemTestsEnumParams.defCovered_enum`,
   `callIn_binds_enum`). One into a definition with a parameter no rule
   binds (`EnumParams`) is outside the domain: the definition is not
-  `DefCovered` (`callIn_enum_param_uncovered`, a packed `enum c`);
+  `DefCovered` (`callIn_enum_param_uncovered`, a C23 `enum b : bool`);
 * `ToAbi.enum`: an enumerated argument to the environment, or a result
   returned to it, is passed as the compatible type's bits; an
   indeterminate one has none, as for an integer (undefined to pass,
@@ -10664,7 +10727,9 @@ or `u` for a callback):
   (6.9.1p12, as `ToAbiRet.missing`; `toAbiRet_missing_enum`).
 
 **Parameters** (docs/design/ENUMS.md, E2c). A parameter of a complete
-enumerated type wider than a byte, not bit-precise, is an object with
+enumerated type whose compatible kind is neither `_Bool` nor bit-precise
+(one byte wide too since E5a: `bind_enum_p`, a packed `enum P` bound to
+200 holds `c8`) is an object with
 its compatible integer type's chunk (`chunkOf`, *Enumerated types*,
 *Accesses*), so `BindParams.cons` allocates and initialises it on entry
 (6.9.1p10) with the argument converted as if by assignment to the
@@ -10677,15 +10742,14 @@ the enumerated type itself (`SemTestsEnumParams.bind_enum_u`,
 32768 into a `short` one is -32768, 6.3.1.3p3 as GCC defines it). The enum table is
 the callee's unit's (`L.enums a.unit` of the callee's activation), not
 the caller's: enum indices are per unit, so a call from a unit whose
-index 0 is a packed enumeration into another unit's `void g(enum U e)`
+index 0 is a C23 `enum B : bool` into another unit's `void g(enum U e)`
 binds `e` as `enum U`'s four bytes (`collide_call_binds`,
 `collide_not_enumCall`), and a call in to unit 1's `void cb(enum U e)`
 is covered and binds `e` in unit 1's table though unit 0's enum 0 is
-packed (`callIn_collide_binds`). A parameter with no chunk, an atomic one or
-one whose compatible type is one byte wide (a GCC `packed` enumeration
-compatible with a character type, a C23 `enum E : bool`), bit-precise
-or unknown (an incomplete enumeration), is bound by no rule
-(`unbound_packed`, `unbound_incomplete`; stage E5). A call into a
+`enum B : bool` (`callIn_collide_binds`). A parameter with no chunk, an
+atomic one or one whose compatible type is `_Bool` (a C23 `enum E :
+bool`), bit-precise or unknown (an incomplete enumeration), is bound by
+no rule (`unbound_bool`, `unbound_incomplete`). A call into a
 definition with one, by the units when it could be valid or by the
 environment, is therefore outside the domain, not undefined (*(choice)*: the
 restriction of *Small constructs*, made explicit now that an enumerated
@@ -10703,8 +10767,8 @@ definition has no class in `vaFixed`, so `CallStep.internalVa` does not
 step; ENUMS.md 3.7, stage E5). The units' case
 covers every such call that could be valid, not only one otherwise
 ready (`CallReady`): a call through a function type whose parameter is
-the compatible integer type, `((void (*)(unsigned char))cbc)(1)` for
-`void cbc(enum c)` (`enum c` packed, compatible with `unsigned char`), is
+the compatible integer type, `((void (*)(_Bool))cbc)(1)` for
+`void cbc(enum b)` (C23's `enum b : bool`, compatible with `_Bool`), is
 compatible (6.7.2.2p4, 6.7.6.3p15), so it too is
 outside the domain rather than undefined. `IntEnumCall` asks what
 `CallReady` asks of a call into the units (a live callee, operands
@@ -10742,7 +10806,7 @@ those for the other parameters, are still checked
 `cbkm_knr_mixed_ub`: `((void (*)())cbkm)(1, 1.0)` for `void cbkm(x, y)
 _Atomic enum c x; int y; {}` is too). The exceptions of 6.5.2.2p6 apply
 as `CallReady` applies them: `((void (*)())cbkx)(1, 1)` for `void
-cbkx(x, y) enum c x; unsigned y; {}` is outside the domain,
+cbkx(x, y) enum b x; unsigned y; {}` is outside the domain,
 `((void (*)())cbkx)(1, -1)` undefined (`cbk_noproto_signed`). The alignment reaches array
 elements and atomic bases (`enum u (*)[2]` and `unsigned (*)[2]`,
 `_Atomic enum u` and `_Atomic unsigned`: `enum_compat_array_atomic`). Two distinct enumerated types with one
@@ -10825,7 +10889,7 @@ declaration of a function with an enumerated signature that the program
 never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The boundary
 relation takes an enumerated value as its compatible integer type's ABI
 value (`tyShape`, `abiScalar`, `C/AbiDomain.lean`); a definition with a
-parameter of enumerated type that no rule binds (atomic, one byte wide,
+parameter of enumerated type that no rule binds (atomic, `bool`-backed,
 bit-precise or incomplete) is not covered for a call in (`DefCovered`,
 `EnumParams`), and one whose enumerated parameters all have a chunk
 clears that condition (`DefCovered`'s others still apply).
@@ -12116,10 +12180,11 @@ startup memory holds them like any other static initialiser.
   stuck at the string step); a store earlier in the elaborated step list
   (list order, 6.7.9p19) than the string step is made first, including one to a member that is volatile only through its
   enclosing object (`volatile struct { int n; char s[3]; } x = { 1, "ab"
-  };`: `Step.initStore` sees `n`'s declared type, as everywhere in the
-  semantics, where the events of a volatile structure object are not
-  modelled yet, *Volatile accesses*), and its initialiser's events are
-  made, as for any refused construct reached after an effect.
+  };`: `Step.initStore` stores `n` at the inherited `volatile int`,
+  `inheritVol`, so its write of 1 is a volatile write with its event
+  before the stuck string step, *Volatile accesses*), and its
+  initialiser's events are made, as for any refused construct reached
+  after an effect.
   <a id="c17-138"></a>*Less defined than C17 (6.7.9p14, p15, 6.5.2.3p3), for automatic
   initialisation: kept out by* `slice.init`
   (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, and the member of a
@@ -12573,8 +12638,12 @@ sound, not complete. The frontend's own linking marks an incomplete
 entry that units complete differently elsewhere as compatible with each
 of those completions (`Composite.linkedForward`,
 `Compatible.linkedTag`, lean-c-frontend#495, as 6.2.7p1 allows:
-compatibility across units is not transitive); the intake takes single
-units, whose tables list none, and refuses an entry that lists any
+compatibility across units is not transitive), and may mark a complete
+entry as compatible with other entries, of the same kind and tag (or both
+untagged), that other units define compatibly though not as the same
+type (`Composite.linkedCompatible`, lean-c-frontend#619); the intake takes
+single units, whose tables list neither, and refuses an entry that lists
+any
 (`Slice.checkIncomplete`), so the slice's typing compares composite
 types by entry alone. Enumerated types are
 compared through their entries too (`Linked.enumRel`, `enumMatch`;
@@ -12706,8 +12775,9 @@ enumerated type but a direct call's callee (`Slice.checkEnumFnSites`,
 enumerated type (or, in a unit with an enumerated type, declared at
 block scope, whose visible type may hold one its merged type does not),
 of a function no unit of the link defines
-(`Driver.CLinkCheck.enumOutOK`). A multi-byte enumerated object has its compatible
-integer type's access (`C.chunkOf`); a one-byte, bit-precise or
+(`Driver.CLinkCheck.enumOutOK`). An enumerated object has its compatible
+integer type's access (`C.chunkOf`; a one-byte one since
+docs/design/ENUMS.md E5a); a `bool`-backed, bit-precise or
 incomplete one has none, nor has an enumerated bit-field (a character
 lvalue reads a member's representation, 6.5p7; *Restrictions*). The
 intake's exclusion of a GNU enumeration with a constant outside `int`,
@@ -14716,15 +14786,17 @@ marked *(choice)*.
   and `ptrEq` compares them (`nullptr_load`, `nullptr_assign`,
   `nullptr_cmp`, `nullptr_init`). A volatile `nullptr_t` object has no
   rule (stuck; *Restrictions*), neither for an explicit initialiser nor
-  for zero initialisation (`Step.initZeroVol`). A `nullptr_t` member of a
-  volatile structure or union (`volatile struct { nullptr_t n; } s = {
-  nullptr };`) is different: it is initialised through its declared,
-  unqualified type, without an event, as an integer member is. 6.5.2.3p3
-  makes such a member volatile, but the events of a volatile structure
-  or union object are not modelled yet (*Volatile accesses*, *String
-  literals*: `Step.initStore` sees the member's declared type
-  everywhere). This is the existing limitation, not a new rule, and the
-  intake refuses `nullptr_t`. A `nullptr_t` member of a packed
+  for zero initialisation (`Step.initZeroVol`). A `nullptr_t` member
+  declared unqualified in a volatile structure or union (`volatile
+  struct { nullptr_t n; } s = { nullptr };`) is different: it is
+  initialised through its declared, unqualified type, without an event.
+  A member declared `volatile nullptr_t n` keeps its own qualifier and
+  has no rule, as above. 6.5.2.3p3 makes such a member
+  volatile, and an integer member's initialisation takes the inherited
+  qualifier (`inheritVol`), but a `nullptr_t` one does not
+  (`inheritsVol` leaves it out, since a volatile `nullptr_t` object has
+  no rule): an imprecision, not a new rule, and the intake refuses
+  `nullptr_t`. A `nullptr_t` member of a packed
   structure, misaligned for its type, is accessed with a pointer's
   alignment, so its reads and stores are undefined or stuck, as for a
   packed member of any scalar type: packed members are outside the
@@ -15022,7 +15094,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Alignment](#c17-4) | 6.3.2.3p1, p7 | inferring the destination type's alignment from the conversion alone (folding a later test of the pointer's low bits, say); a direct load or store of the destination type through the pointer still has that alignment (`Mem.Aligned`), so alignment-based loads and stores at such an access stay allowed; a member access does not (`Red.member` forms the member's designator from a misaligned structure pointer and `Mem.Load` checks only the member's alignment, *Pointer arithmetic within a structure*), so a `char` member read through a `struct S *` from `void *` is no evidence of `struct S`'s alignment |
 | [Pointer operations](#c17-5) | 6.3.2.3p7, 6.5.6p8 | using the first element's representation as the bound of a character pointer derived from it (`(unsigned char *)&a[0] + 5` for `int a[2]`), to rule out its reaching the next element; the library's rule for `memcpy` covers only the library's accesses, not ordinary character-pointer arithmetic |
 | [Conversions (`Conv`)](#c17-160) | 6.5.6p8, 6.5.3.2p4 | deducing, from an evaluated `*p` of an array type with no run-time length that only decays, that `p` designates a whole array object (`a[2]` for `int a[2][3]`, `*(&a + 1)`, a row only partly in its object), which no known GCC or Clang pass does |
-| [Bytes and the uninitialised-read rule](#c17-145) | 3.19.3, 6.2.6.1p4, p5, with DR 260, DR 451 | for a C scalar character read (`Mem.LoadV`), or since #574 a wide scalar read (`Mem.LoadV.wide`), of a byte stored as `.undef` in a block whose `regLike` is false (a foreign `.read` of the byte reports its own value and leaves it `.undef`), giving repeated reads of one indeterminate byte, with no write between, different bits (for a character read with the same signedness, different values), or treating the value read (of a `.undef` byte of a block whose `regLike` is false) as indeterminate: a use of it is undefined only where the consuming operation's own checks make it so for the value picked, never for its indeterminacy (deleting its path, or folding `c == c`, `c` a character, to anything but 1); for a byte of a pointer object whose own represented pointer is to a dead block (a pointer object that still represents a live pointer, one of whose bytes is an equal byte copied from a pointer to a now-dead block, is `c17-143`'s), or a copy of such a byte made after the death (DR 451's proposed response), giving repeated reads different bits, or treating a resolved character read of it as `.undef` (one read and `+ 1` is defined): every successful read that resolves the fragment gives the same determinate byte (`Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`, `SemTestsLostFrag.own_unplaced_stable`, `own_copy_dead`; the snapshot and shared view before any reveal are `c17-143`'s interim case); for a pointer load of a pointer object whose own pointee has died, from bytes that are no longer one whole pointer's fragments, treating the value as indeterminate (6.2.4p2) where the load takes `Mem.Decode.ptrInts` (a live pointer that only received an equal byte from another pointer is `c17-143`'s, not this), so deleting the branch of a truth test of it, such as `if (p)`, because the pointee died is forbidden (passing or returning it: `Passable`, `Step.retIndetUB`, `Step.retOutUB` where it happens, *Restrictions* 2) |
+| [Bytes and the uninitialised-read rule](#c17-145) | 3.19.3, 6.2.6.1p4, p5, with DR 260, DR 451 | for a C scalar character read (`Mem.LoadV`; since docs/design/ENUMS.md E5a one of a one-byte enumerated type too), or since #574 a wide scalar read (`Mem.LoadV.wide`), of a byte stored as `.undef` in a block whose `regLike` is false (a foreign `.read` of the byte reports its own value and leaves it `.undef`), giving repeated reads of one indeterminate byte, with no write between, different bits (for a character read with the same signedness, different values), or treating the value read (of a `.undef` byte of a block whose `regLike` is false) as indeterminate: a use of it is undefined only where the consuming operation's own checks make it so for the value picked, never for its indeterminacy (deleting its path, or folding `c == c`, `c` a character, to anything but 1); for a byte of a pointer object whose own represented pointer is to a dead block (a pointer object that still represents a live pointer, one of whose bytes is an equal byte copied from a pointer to a now-dead block, is `c17-143`'s), or a copy of such a byte made after the death (DR 451's proposed response), giving repeated reads different bits, or treating a resolved character read of it as `.undef` (one read and `+ 1` is defined): every successful read that resolves the fragment gives the same determinate byte (`Mem.intByte`, `Mem.fragAddr`, `Mem.RevealDead`, `SemTestsLostFrag.own_unplaced_stable`, `own_copy_dead`; the snapshot and shared view before any reveal are `c17-143`'s interim case); for a pointer load of a pointer object whose own pointee has died, from bytes that are no longer one whole pointer's fragments, treating the value as indeterminate (6.2.4p2) where the load takes `Mem.Decode.ptrInts` (a live pointer that only received an equal byte from another pointer is `c17-143`'s, not this), so deleting the branch of a truth test of it, such as `if (p)`, because the pointee died is forbidden (passing or returning it: `Passable`, `Step.retIndetUB`, `Step.retOutUB` where it happens, *Restrictions* 2) |
 | [Integers](#c17-137) | 6.5.7p4 | taking the sign of `E1`, or that `E1 × 2^E2` is not representable, alone as the reason a signed left shift `E1 << E2` of evaluated operands with `0 ≤ E2 <` the width of the promoted left operand is undefined (deleting its path, or inferring from the operator alone that the result is non-negative or equals `E1 × 2^E2` as an integer) |
 | [Builtins](#c17-6) | 6.7.3p6 | discarding the path of a nonempty copy into a `const` member of a writable object, or assuming the member unchanged across it (PR 3's `WritableAt` makes the structure case undefined; a union whose overlapping member is writable, `union { const int x; int y; } u` copied into through `(void *)&u.x`, still passes until decision 52 (whose designation, kept apart from a `void *` cast's widened bounds, judges it), though the expression names `u.x`, and a copy of the whole union whose writable witnesses come from an alternative other than the one last stored (`{ .x = 1 }` copied to through `&u`, or bits spread over alternatives) stays defined beyond it, until the semantics records the union's last-stored member, and so does a copy into a `const` flexible array element that lies within the structure's size, which also has an unqualified padding witness (a copy through `&s.a[0]` until decision 52; a copy of the whole structure through `&s` beyond it, a separate follow-up): PR 3 keeps #162's designation check for volatility only, and adds none for `const`) |
 | [Builtins](#c17-7) | 7.1.4p1, 7.24.1p2 | using a zero-length copy's `const`-member destination to discard the path (PR 3 keeps it for a pointer that may also designate a writable enclosing object, and decision 52's designated subobject makes it exact; docs/design/C17-PROFILE.md section 4.4) |
@@ -16152,15 +16224,18 @@ over-approximation, and refuses more than the programs it is for:
   p->c` with a character member). Also a full expression with a member
   access to a union whose lvalue is not rooted (`p->i`, `a[k].u.i` for a
   pointer `a`), a dereference, a write, other than at its root, through
-  a union member or a dereference, and an access of character type or of
-  `_Bool` through a union member or a dereference (`((p->i = 2) != 0) +
+  a union member or a dereference, and an access of character type, of
+  `_Bool` or (since docs/design/ENUMS.md E5a) of a one-byte enumerated
+  type through a union member or a dereference (`((p->i = 2) != 0) +
   *q`, `p->i = (*q = 1)`, `*q = (p->i = 2)` with an `unsigned char *q`):
   `p` may point into storage with no declared layout, where `q` may be
   the address of a byte member of the union that the environment
   computed or the program converted, which the units' code cannot see,
   and a character access through it is a representation access (a
   `_Bool` access counts as one, `Touch.Same` taking it as a byte
-  access). Since UA4′ (folded into d72-unions U1) a full expression
+  access, and so, since docs/design/ENUMS.md E5a, does an access of a
+  one-byte enumerated type, `Slice.Expr.reprAccess`,
+  `e5a_onebyte_repr_unseq`). Since UA4′ (folded into d72-unions U1) a full expression
   whose union member accesses are all rooted (`g.i`, `s.u.b[1]`, `*&g.i`)
   is exempt from this clause (`((g.i = 2) != 0) + *q`, `*q = (g.i = 2)`):
   a rooted lvalue names part of a variable, whose block has a declared
@@ -18439,9 +18514,10 @@ refusal.
   (`Step.initAgg`'s whole-object prefill comes before them all,
   [c17-11](#c17-11); a converted value's evaluation starts only at the
   head step, below). A zero step
-  over an array with volatile parts splits in its place among the slots
-  (`Step.initSlotsSplit`), so a value may also be evaluated between the
-  elements' writes. The writes stay in list order, volatile ones
+  over an array with volatile parts, or over an unqualified array inside
+  a volatile object (`volAbove`), splits in its place among the slots
+  (`Step.initSlotsSplit`, `vol_member_array_slots_split`), so a value may
+  also be evaluated between the elements' writes. The writes stay in list order, volatile ones
   included, and a write is made only after every earlier step's; a value
   may be evaluated before an earlier subobject is initialised, as the
   footnote to 6.7.9p23 allows ("the evaluation order need not be the
@@ -18462,12 +18538,17 @@ refusal.
   and `init_held_waits` show the source side. A value is evaluated early
   when its store has a destination (`InitStoreOK`, a subobject or a
   bit-field); the restrictions of the write itself, such as the missing
-  rule for a structure or union inside a volatile object (`volAbove`),
-  apply at its turn (`Step.initSlotsHeld`), so `volatile struct O o =
-  {1 / z, (exit(0), s)};` has the execution that exits first
-  (`SemTestsStructAbi.init_vol_outer_member_early`). (A single remaining
-  such store has no rule even for its value's evaluation, `initStore`:
-  outside the domain, and refused by the intake. A volatile bit-field,
+  rule for a structure or union inside a volatile object (a volatile
+  structure's write, `inheritVol`), apply at its turn (`Step.initSlotsHeld`).
+  So in `volatile struct O o = {1 / z, (exit(0), s)};` a later store's
+  value may be evaluated, and exit, before the structure store's write
+  is reached. `SemTestsStructAbi.init_vol_outer_member_early` proves the
+  early transition, for two pending stores to the same structure member.
+  (A single remaining such store evaluates its value (`initStore`). The
+  evaluation may end the execution there. Otherwise a structure value
+  has no write rule, which is outside the domain and refused by the
+  intake, and the missing value of a call is undefined (`Step.initAggUB`,
+  `init_vol_outer_member_void_ub`). A volatile bit-field,
   or one under a volatile aggregate, has no destination for
   `bfSubobject`, so its value is not evaluated early either; the intake
   refuses both.) A value is held whatever it
@@ -18638,10 +18719,10 @@ refusal.
   (`ptrAlign`, the structure's alignment at the innermost depth; `c17-129`'s
   case, as for a structure pointer), a pointer to a `va_list` object
   excepted (`slice.va-list-ptr` where `Slice.typeReject` refuses it); the
-  enumerated pointees outside the slice (one-byte, bit-precise, 128-bit
-  or incomplete, `enumSliceKind?`; the others are in since
+  enumerated pointees outside the slice (`bool`-backed, bit-precise,
+  128-bit or incomplete, `enumSliceKind?`; the others are in since
   docs/design/ENUMS.md E3-i, GNU ones with a constant outside `int` since
-  E3b, and judged at the value as an integer
+  E3b, one-byte ones since E5a, and judged at the value as an integer
   pointee is), atomic, complex and x87 pointees stay outside the slice. The other exemption stays a model choice: a
   conversion **from** `void *` (`struct S *s = v`, `int *p = v`) checks
   no alignment for any destination type (`fromVoidPtr`, *Alignment*, and
@@ -18688,20 +18769,30 @@ refusal.
   (an lvalue conversion as the right operand, not a computed value such
   as `u.a + 0.0`) and where, and to have no step on a partial overlap
   (issue #190).
-* The initialisation of a member of a volatile structure object is not
-  treated as a volatile store. Given `volatile struct { int n; int m; }
-  s = {1};`, the implicit zero of `s.m` (and the store of `1` to `s.n`)
-  is an ordinary initialisation, with no event (C17 6.7.9p10, p19 zero
-  the member; 6.7.3p7 makes every access to an object of volatile type
-  an event): the initialiser's subobjects carry the member's own type,
-  which drops the enclosing object's qualifiers, so `Step.initVolUB` and
-  `Step.initZeroVol` do not see the volatile. The same holds for a
-  complex member (`volatile struct { int n; double _Complex z; } s =
-  {1};` zeroes `z` with no event), although a volatile complex object's
-  own initialisation is outside the domain. This predates the complex
-  types and belongs to the volatile semantics: the fix is for the
-  initialisation to carry the qualifiers of the object being
-  initialised down to its subobjects.
+* The initialisation of a complex or `nullptr_t` member of a volatile
+  structure object is not treated as a volatile store. A supported
+  scalar member other than these takes the inherited qualifier
+  (`inheritVol`, `volAbove`). Given `volatile struct { int n; int m; } s
+  = {1};`, the store of `1` to `s.n` and the implicit zero of `s.m` are
+  volatile writes with their events (C17 6.7.9p10, p19, 6.5.2.3p3; that
+  a write to a volatile object is an event is this profile's
+  interpretation of 5.1.2.3p6 and 6.7.3p8; `SemTestsVolInherit`). A
+  complex member keeps its declared type's plain write (`volatile struct
+  { int n; double _Complex z; } s = {1};` zeroes `z` with no event,
+  `inheritsVol`), since `VolAbi` has no complex case, although a
+  volatile complex object's own initialisation is outside the domain. A
+  `nullptr_t` member keeps it too (`vol_member_cplx_nullptr_plain`). The
+  fixes differ: a volatile event for a complex object, and for
+  `nullptr_t` an initialisation rule for a volatile one
+  (`Step.initNullptr` is for a non-volatile one).
+* A structure or union whose own type is not volatile is zeroed by one
+  plain write with no event (`Step.initZero`). That applies to such a
+  member left out of a volatile object's initialiser, and to one with
+  a volatile member at some depth (`struct T { volatile int x; };
+  struct S { int y; struct T t; } s = {1};`, issue #1498). A directly
+  qualified omitted member (`volatile struct T t`) has no zero rule
+  (`hasVolatile`). The fix is to split the zero step into its members',
+  as `Step.initZeroSplit` splits an array's.
 * A part of a complex object accessed through a pointer to it read from
   an object (`p = &__real__ z; *p`) or converted to another pointed-to
   type (`((double *)&z)[0]`), rather than through `__real__`, `__imag__`
@@ -19074,32 +19165,46 @@ refusal.
   E3-ii, whose intake refused only used and defined signatures holding an
   enumerated type). The fix is the struct case's, tables of the
   environment's own. *Less defined than C17 (6.2.7p1, 6.3.2.3p8, 6.5.2.2p9): kept out*, for the `int f();` case, *by* `slice.call` for a call with arguments through a declaration without a prototype (tests/intake/reject/unproto.c) and `slice.function` for a used such declaration whose result is a pointer, a structure or a union (unproto-ptr-result.c; `Slice.unprotoDeclOk`), a result the signature checks refuse anyway, as `long double`, getting `slice.type`: its calls pass no argument (6.5.2.2p6), so neither they nor their result carry a structure or a pointer, and for the calls through a pointer by `slice.fnptr-twin` (since fn-ptr F3b-ii; *The decision-72 refusals*): no expression of an admitted unit but a direct call's callee, and no object, parameter or signature it defines or uses, has a type holding a function type that names a structure or union with a twin in the unit, or with a twin in another unit of the link that the link check does not find compatible with it (tests/intake/reject/fncast-blockstruct.c, passing a block-scope `struct S` object's address through the cast; fnptr-twin-tag.c, whose foreign unit tests/intake/reject-env/fnptr-twin-tag.c defines `f` with a pointer to an incomplete `struct S`, so that GCC's program runs the call C17 defines; fnptr-twin-untagged.c, fnptr-twin-union.c, fnptr-twin-bytes.c, fnptr-twin-member.c, fnptr-twin-flex.c and fnptr-twin-packed.c; across units, tests/link-units/twin-get.c with twin-call.c, twin-flex-get.c with twin-flex-call.c and twin-packed-get.c with twin-packed-call.c). Twins are untagged structures with the same member names and bit-field widths, sizes and (since #1404, as GNU layout attributes can change them) offsets aside, or tagged ones of one tag (*The decision-72 refusals*). The same holds for two untagged structures of the same member data but different sizes, one ending in a flexible array member (`C.CompMatch` asks for one size where 6.2.7p1 and 6.7.6.2p6 do not), in one unit or in two.
-* Initialisation does not give a subobject its object's qualifiers: in
-  `volatile struct o { struct a s; int n; } x = { .s = v, .n = 1 };`,
-  the member `n` has volatile type (6.5.2.3p3), but `Step.initStore`
-  and `Step.initZero` take the type `subobject` gives, its declared
-  `int`. Its store or zeroing is then an ordinary write with no event
-  (in its place among the steps), where the planned inherited-qualifier
-  rule (docs/design/C17-PROFILE.md) makes it a volatile write in list
-  order (6.7.9p19), as for a volatile scalar's initialisation: the model
-  admits a trace without that event (docs/PROFILE.md records none yet
-  for a volatile structure, so C17 alone, 6.7.3p7, does not require it). Against that rule it is not a refinement: the
-  trace misses an event the rule requires, so it is an imprecision, which the
-  intake keeps out of reach by refusing volatile structures (the typed
-  blocks of docs/design/C17-PROFILE.md fix it for scalar members with a
-  volatile store rule: PR 3 makes their stores and zeroing take the
-  inherited qualifier, as volatile writes in list order; an
-  inherited-volatile complex member keeps this plain write, enumerated
-  and x87 `long double` members keep having no leaf rule, and volatile string and bit-field steps stay
-  without a rule; an implicit zero step over a subtree containing such a
-  leaf is zeroed by one plain write over it, without its volatile
-  events (main's silent `Step.initZero` transitions are kept, and the
-  fallback can supply one where main has none), its section 4.4). Only a string step (`Step.initString`) and a structure
-  or union store (`Step.initStore`) inside a volatile object check
-  `volAbove`, and they have no rule. The intake refuses volatile
-  structures and unions, so no compiled program has such an
-  initialiser. The fix for scalar members, in PR 3, is for `initStore`
-  and `initZero` to take the inherited qualifier. *Less defined than the profile's planned inherited-qualifier rule (docs/design/C17-PROFILE.md, init-inherited-vol; C17 6.7.3p8, N1570's p7, leaves what constitutes a volatile access implementation-defined, and docs/PROFILE.md records no event yet for a volatile structure's initialisation): kept out by* `slice.type` and `slice.volatile` (tests/intake/reject/struct-volatile-member.c, volatile-struct-init.c; issue #289).
+* Initialisation gives a subobject its object's volatile qualifier
+  (6.5.2.3p3). The qualifier is added (`inheritsVol`) to every
+  subobject inside a volatile object except a complex or `nullptr_t`
+  one. Whether a write then follows depends on the type's rule.
+  - In `volatile struct o { int m; int n; } x = { .m = 1 };`, both
+    members have volatile type. The store of `m` (`Step.initStore`,
+    `Step.initSlotsHeld`, `inheritVol`) and the implicit zero of `n`
+    (`Step.initZeroVol`, `volAbove`) are volatile writes in list order
+    (6.7.9p19), each with its event, as a volatile scalar's
+    initialisation is (`SemTestsVolInherit`).
+  - A complete enumerated member of a width with an access chunk is
+    written as its volatile integer is (`VolAbi.enum`). A complete
+    one-byte enumerated member has a zero rule (`Step.initZeroVol`) but
+    no explicit store rule, as it has no access chunk.
+  - A baseline x87 `long double` member has neither a leaf size nor an
+    access chunk, so it has no rule, qualified or not.
+  - A complex or `nullptr_t` member volatile only by inheritance keeps
+    the plain write of its declared type (`inheritsVol` leaves them out:
+    `VolAbi` has no complex case, and a volatile `nullptr_t` object has
+    no rule). That is an imprecision against the profile's
+    inherited-qualifier rule (docs/design/C17-PROFILE.md,
+    init-inherited-vol).
+  - The volatile string and bit-field steps stay without a rule.
+  - The store of a structure or union inside a volatile object enters
+    the frame of a volatile structure. Its value is evaluated, and then
+    it has no write rule (`Step.initAggV` asks no volatile part). So in
+    `volatile struct p { struct a s; int n; } y = { .s = v, .n = 1 };`
+    the store of `n` is never reached.
+  - A zero step over a structure or union whose own type is not
+    volatile (`hasVolatile sty = false`), with a volatile part or inside
+    a volatile object, is one plain write, without its volatile members'
+    events (`Step.initZero`, as before; `vol_struct_zero_plain`). That is
+    an imprecision against the profile's rule, which splits it into its
+    members' zero steps (PR 3e; issue #1498), as `Step.initZeroSplit`
+    splits an array.
+
+  A compound literal's store or zero step inside a volatile object has
+  no rule (`Red.litStore`, `Red.litZero`, `Red.litZeroAgg` ask
+  `volAbove` false). These states sit behind the refusal of a literal
+  with a volatile part by `Red.litStart` and `Red.litStartAgg`. *Less defined than the profile's planned inherited-qualifier rule (docs/design/C17-PROFILE.md, init-inherited-vol, PR 3e; C17 6.7.3p8, N1570's p7, leaves what constitutes a volatile access implementation-defined), for the structure and union stores and the string steps above: kept out by* `slice.type` and `slice.volatile` for the volatile object (tests/intake/reject/struct-volatile-member.c, volatile-struct-init.c; issue #289), and by `slice.init` for a string step whose object type otherwise passes the intake. The scalar members' events above are this PR's; docs/PROFILE.md records them, and the profile's planned rule adds the whole-aggregate case.
 * A conversion from `void *` is not checked for alignment (`c17-4`).
   A pointer to `T` not aligned for `T` (an implementation-defined
   integer conversion, bytes, the environment or an unchecked conversion
@@ -19257,7 +19362,7 @@ refusal.
   compiled program meets it. *Less defined than C23 (7.21.2; `nullptr_t` is C23's): kept out by* `slice.type` (tests/lean/IntakeTests.lean, the `nullptr_t` guards; the parameter and result guards check the signature check's own message, by role).
 * Calls with enum parameters that have no access are outside the
   domain: a call into a definition with a parameter of an atomic
-  enumerated type, or of one with no chunk (one byte wide, bit-precise
+  enumerated type, or of one with no chunk (`bool`-backed, bit-precise
   or incomplete; `EnumParams`), by the units (`IntEnumCall` in
   `CallUBGuard`: one that could be valid, each enumerated type counted
   as its compatible integer type), has no step, where C defines it
@@ -19268,10 +19373,11 @@ refusal.
   boundary*). The intake admits enumerated parameters only of the
   slice's enumerated types, which have a chunk (`Slice.enumSliceKind?`,
   since docs/design/ENUMS.md E3-ii, which E2c's binding covers), and
-  refuses the rest (one-byte, bit-precise, incomplete and atomic ones,
+  refuses the rest (`bool`-backed, bit-precise, incomplete and atomic ones,
   and named enumerated parameters of variadic definitions), so no
-  compiled program meets it. Stage E5, which gives the remaining
-  enumerated types (no chunk, atomic) their rules, lifts this entry.
+  compiled program meets it. E5a gave one-byte enumerated types a
+  chunk; E5d (atomic ones, after atomics admission) narrows the entry
+  further; the `bool`-backed, bit-precise and incomplete ones stay in it.
 * A floating-point operation in the scope of `#pragma STDC FENV_ACCESS
   ON` (its `fenvAccess` flag) is evaluated in the default environment,
   rounding to nearest with no flags, as outside it (`Red.farith` and the

@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Select.Ok
 import VerifiedCC.Backend.X64.Emit
 import VerifiedCC.Bridge.Inv
+import VerifiedCC.C.VolChecks
 
 /-!
 # Regression tests of selection's checks on floating code and volatile accesses
@@ -47,6 +48,12 @@ integer one only in its floating part:
   return with a nonempty `first`), is refused by selection's premise
   (milestone 9, until PR 5), and all but the pointer operations are not
   `Bridge.ProgOk` (until PR 4b);
+* `volSlot_not_progOk`: a function with a `volatile int` slot is not
+  `Bridge.ProgOk` (`ProgOk.slotNoVol`, docs/design/ATOMICS.md, A5-1c-iii:
+  the flat machine's volatile bytes are the static objects' only);
+* `bf_refused`, `bf_static`: a bit-field load, store or initialisation
+  alone is refused by selection's premise (`scaleOkB`, until
+  BF-2, docs/design/BITFIELDS.md), and accepted by the bridge's (`StaticInst`);
 * `ptrDiff_select_floor`: the inexact negative distance, the selected
   static `ptrDiff` code run on `Mx` and the flat `ptrDiffDyn` both
   rounding down (`-1`), against x86's truncating signed division (`0`);
@@ -246,6 +253,25 @@ theorem dyn_forms_not_progOk :
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, IR.Instr.isAtomic, IR.Instr.isVaArg, IR.Instr.isVa, dynAllocOnly, allocaOnly,
       ptrAddDynOnly, ptrDiffDynOnly, retFirstOnly, fn1, ret7]
 
+/-- `volatile int`. -/
+def volIntQT : LeanCFrontend.Ast.QualType := .mk (.int .int) { volatile := true } none
+
+/-- `int f(void) { volatile int s; return 7; }`, with `s` in slot 0. -/
+def volSlotFn : Cfg.Func := fn1 [] ret7 volIntQT
+
+/-- A unit whose function has a slot with a volatile bit is not
+`Bridge.ProgOk` (`ProgOk.slotNoVol`): a block of the slot's declared
+type has one (`C.Block.volatileAt_of_volAtB`). The lowering admits no
+such slot (`Main.slotNoVol_of_pipeline`). -/
+theorem volSlot_not_progOk : ¬ Bridge.ProgOk [unitOf volSlotFn] := by
+  intro hok
+  have h := hok.slotNoVol 0 volSlotFn (by simp [Bridge.funcsOf, unitOf]) _ (List.mem_singleton_self _)
+  let blk : C.Block :=
+    { size := 4, align := 4, contents := fun _ => .undef, alive := true, addr := none,
+      exposed := false, born := 0, died := none, kind := .object true, owner := .unit,
+      ty := volSlotFn.tables.declTy 0 volIntQT }
+  exact IR.NoVolTy.block (blk := blk) h 0 0 (C.Block.volatileAt_of_volAtB (by decide +kernel))
+
 /-! ### The selection boundary's inexact negative distance
 
 docs/design/VLA.md section 10, PR 4a: `p = 0x1000`, `q = 0x1001`, stride
@@ -295,13 +321,11 @@ theorem ptrDiff_select_floor :
 
 /-! ### Atomic operations (interim, docs/design/ATOMICS.md)
 
-Until PR A4 selection refuses each atomic operation (`scaleOkB`). Since
-PR A5-1c-ii the bridge's premise (`StaticInst`) refuses the atomic
-accesses too, until A5-1c-iii: a successful atomic access that hits a
-volatile bit makes an event (`AtomVolInstrStep`) that the flat semantics
-cannot yet match. The bridge accepts the fence; both checks accept a
-plain load of the same object. A5-1c-iii flips `atomic_static_refused`
-back to accepted. -/
+Until PR A4 selection refuses each atomic operation (`scaleOkB`); the
+bridge's premise accepts it (`StaticInst`), as it accepts a plain load of
+the same object, which both accept: since PR A2, but for the atomic
+accesses from A5-1c-ii, whose hit of a volatile bit the flat machine
+matches since A5-1c-iii (`Cfg.FStep.atomVol`). -/
 
 def aloadOnly : Cfg.Func := fn1 [.op (.aload (t := .cint) ⟨1⟩ (.slot 0) 4 .seqCst .char)] ret7
 def astoreOnly : Cfg.Func := fn1 [.op (.astore (.slot 0) (.const (s := true) (w := .b32) 1) 4 .seqCst)] ret7
@@ -314,16 +338,33 @@ theorem atomic_refused :
       ShapeExtra.check (unitOf armwOnly) = false ∧ ShapeExtra.check (unitOf afenceOnly) = false ∧
       ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
 
-theorem atomic_static_refused :
-    ¬ Bridge.StaticFn aloadOnly ∧ ¬ Bridge.StaticFn astoreOnly ∧ ¬ Bridge.StaticFn armwOnly := by
-  refine ⟨?_, ?_, ?_⟩ <;>
-    simp [Bridge.StaticFn, Bridge.StaticInst, aloadOnly, astoreOnly, armwOnly, fn1]
-
 theorem atomic_static :
-    Bridge.StaticFn afenceOnly ∧ Bridge.StaticFn plainLoadOnly := by
-  refine ⟨?_, ?_⟩ <;>
+    Bridge.StaticFn aloadOnly ∧ Bridge.StaticFn astoreOnly ∧ Bridge.StaticFn armwOnly ∧
+      Bridge.StaticFn afenceOnly ∧ Bridge.StaticFn plainLoadOnly := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩ <;>
     simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, aloadOnly, astoreOnly, armwOnly, afenceOnly,
       plainLoadOnly, fn1, ret7]
+
+/-! ### Bit-field accesses (interim, docs/design/BITFIELDS.md, BF-1)
+
+Until BF-2 (docs/design/BITFIELDS.md, section 3) selection refuses each bit-field access
+(`scaleOkB`); the bridge's premise accepts both (`StaticInst`), whose
+flat rules read and write the bytes that hold the field. -/
+
+/-- `unsigned f : 3` at bits 4 to 6 of the first byte of the slot. -/
+def bfU3 : LeanCFrontend.Ast.BitFieldLayout := ⟨0, 4, 4, 3, false⟩
+
+def bfloadOnly : Cfg.Func := fn1 [.op (.bfload (w := .b32) (s := true) ⟨1⟩ (.slot 0) bfU3 4)] ret7
+def bfstoreOnly : Cfg.Func := fn1 [.op (.bfstore (.slot 0) (.const (s := true) (w := .b32) 1) bfU3 4 false)] ret7
+def bfinitOnly : Cfg.Func := fn1 [.op (.bfstore (.slot 0) (.const (s := true) (w := .b32) 1) bfU3 4 true)] ret7
+
+theorem bf_refused :
+    ShapeExtra.check (unitOf bfloadOnly) = false ∧ ShapeExtra.check (unitOf bfstoreOnly) = false ∧
+      ShapeExtra.check (unitOf bfinitOnly) = false ∧ ShapeExtra.check (unitOf plainLoadOnly) = true := by decide
+
+theorem bf_static : Bridge.StaticFn bfloadOnly ∧ Bridge.StaticFn bfstoreOnly ∧ Bridge.StaticFn bfinitOnly := by
+  refine ⟨?_, ?_, ?_⟩ <;>
+    simp [Bridge.StaticFn, Bridge.StaticInst, Bridge.StaticTerm, bfloadOnly, bfstoreOnly, bfinitOnly, fn1, ret7]
 
 /-! ### The varargs builtins (varargs PR 1b-ii)
 

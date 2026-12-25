@@ -173,6 +173,15 @@ import VerifiedCC.Proof.Opt.PromoteRw
 import VerifiedCC.Proof.Opt.PromotePriv
 import VerifiedCC.Proof.Opt.PromotePrivState
 import VerifiedCC.Proof.Opt.PromoteInv
+import VerifiedCC.Proof.Opt.PromoteInvStep
+import VerifiedCC.Proof.Opt.PromoteOwned
+import VerifiedCC.Proof.Opt.PromoteKeep
+import VerifiedCC.Proof.Opt.PromoteFlow
+import VerifiedCC.Proof.Opt.PromoteClaims
+import VerifiedCC.Proof.Opt.PromoteFlowStep
+import VerifiedCC.Proof.Opt.PromoteMatch
+import VerifiedCC.Proof.Opt.PromoteSim
+import VerifiedCC.Proof.Opt.PromotePass
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.SlotsLinearise
 import VerifiedCC.Proof.Opt.Middle
@@ -208,6 +217,8 @@ import VerifiedCC.Backend.X64.EmitLayout
 import VerifiedCC.Backend.X64.Lines
 import VerifiedCC.Backend.X64
 import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
+import VerifiedCC.Compile.NeutralTests
 import VerifiedCC.Compile.PosTests
 import VerifiedCC.Compile.LinesTests
 import VerifiedCC.Compile.CodeModelTests
@@ -354,6 +365,7 @@ import VerifiedCC.Proof.Emit.SimFlt
 import VerifiedCC.Proof.Emit.SeqDiv
 import VerifiedCC.Proof.Emit.SimTerm
 import VerifiedCC.Proof.Emit.SimMem
+import VerifiedCC.Proof.Emit.SimAtomHit
 import VerifiedCC.Proof.Emit.SimBr
 import VerifiedCC.Proof.Emit.SimRet
 import VerifiedCC.Proof.Emit.EnvMirror
@@ -611,6 +623,7 @@ import VerifiedCC.Bridge.LiveOwner
 import VerifiedCC.Proof.Lower.Final
 import VerifiedCC.Proof.Common.CompatSig
 import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Iface.Select
 import VerifiedCC.Proof.Iface.Mx
 import VerifiedCC.Proof.Iface.MxAt
 import VerifiedCC.Proof.Iface.MxAtTests
@@ -631,6 +644,7 @@ import VerifiedCC.C.SemTestsAsm
 import VerifiedCC.C.SemTestsAsmFrontend
 import VerifiedCC.C.SemTestsVolCopyFrontend
 import VerifiedCC.C.SemTestsVolCases
+import VerifiedCC.C.SemTestsVolInherit
 import VerifiedCC.C.SemTestsIntPtrVol
 import VerifiedCC.C.SemTestsFltCompound
 import VerifiedCC.C.SemTestsFltCompoundFrontend

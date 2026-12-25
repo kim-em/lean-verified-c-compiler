@@ -68,7 +68,7 @@ DEMOS = {
         ("sentinel", "fn-ptr"), ("fwdcall", "functions"), ("bubble", "jumps"), ("bufsize", "builtins"),
         ("levels", "enums-abi"), ("hooks", "attributes"), ("kadane", "gnu-ext"), ("dot", "pragma"),
         ("utoa", "names"), ("states", "driver"), ("wordptr", "d72-unions"),
-        ("cursor", "d72-sequencing"), ("popcount", "pic"),
+        ("cursor", "d72-sequencing"), ("popcount", "pic"), ("fnaddr", "got"),
         ("pascal", "vla"), ("tlscount", "tls"), ("refcount", "atomics"),
         ("barrier", "asm"), ("gauss", "complex"), ("constcommon", "common"), ("fact128", "unsupported"),
         ("threaded", "computed-goto"), ("floorprobe", "math-builtins"), ("wrap", "return-void-expr"),
@@ -1018,7 +1018,7 @@ d72_msgs = [
      "where C17 has two, and the check does not tell whether the accesses overlap or are sequenced "
      "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
     ("slice.union-unseq", "an expression with a member access to a union reached through a pointer, a call or a conversion "
-     "rather than named from a variable (`p->i`, not `g.i` or `s.u.i`), a dereference, a write, not at its root, through a union member or a pointer, and a character or `_Bool` access through a union member or a pointer: the "
+     "rather than named from a variable (`p->i`, not `g.i` or `s.u.i`), a dereference, a write, not at its root, through a union member or a pointer, and a character, `_Bool` or one-byte enumerated access through a union member or a pointer: the "
      "semantics may take such a byte access for one to the representation of another member, where C17 has "
      "distinct objects, and the check does not tell whether the accesses overlap or are sequenced "
      "(docs/C-SEMANTICS.md, decision 72)", "d72-unions"),
@@ -7747,7 +7747,7 @@ try:
           r26["link"] == "failed" and r26["status"] == "link-failed" and "run" not in r26
           and any("PANIC at X.y" in x for x in c26["programs"][0]["other_errors"]))
     # A lean-cc link refused by the non-PIE guard (Driver/FnAddr.lean,
-    # linkNoPieRefusal): a refusal with its code, credited to pic.
+    # linkNoPieRefusal): a refusal with its code, credited to got.
     nopie_ = ("lean-cc: wc.c:5:3: the address of 'putchar', a function with external linkage no lean-cc C unit of "
               "the link defines, taken by a unit linked into a non-PIE executable (-no-pie), is outside the verified "
               "subset (...) a PIE takes a shared library's function's address through the GOT, which lean-cc does not "
@@ -7757,11 +7757,11 @@ try:
     p41 = c41["programs"][0]
     r41 = p41["results"]["lean-cc"]["-O1"]
     d41 = [d for d in p41.get("diagnostics", []) if d.get("code") == "driver.fn-addr-nopie"]
-    check("collect: a lean-cc link that ends in a coded driver refusal (the non-PIE guard) is a refusal, its code kept and credited to pic",
+    check("collect: a lean-cc link that ends in a coded driver refusal (the non-PIE guard) is a refusal, its code kept and credited to got",
           r41["link"] == "failed" and r41["status"] == "refused" and len(d41) == 1 and d41[0].get("line") == 5
           and not any(nopie_ in x for x in p41.get("other_errors", []))
           and set(gen.reasons(p41, gen.load_unblockers(os.path.join(ROOT, "scripts", "tracker", "unblockers.toml"))[1]))
-          == {"pic"})
+          == {"got"})
     # ... and one whose location a `#line` name holding a newline split
     # (C17 6.10.4): the refusal read from the joined record, and neither
     # piece kept under the other messages.
@@ -8538,7 +8538,7 @@ DCODE_UB_ = {"driver.overflow": "driver", "driver.overflow-check": "driver", "dr
              "driver.hidden-sysdef": "pic", "driver.alignof-function": "gnu-ext",
              "driver.alignof-assign": "gnu-ext",
              "driver.alignof-comma": "driver",
-             "driver.fn-addr-pic": "pic", "driver.fn-addr-nopie": "pic"}
+             "driver.fn-addr-pic": "got", "driver.fn-addr-nopie": "got"}
 
 
 def dcode_rule_ok_(c_):
@@ -8646,6 +8646,14 @@ else:
                   + ("" if not notok_ else f": {notok_}"), not notok_)
             libbad_ = {n_: (got_.get(n_), runs_.get(n_)) for n_ in LEAN_LIB_OK
                        if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) is not None}
+            # fnaddr is refused at its -fPIC compile for the PIC guard alone
+            # (driver.fn-addr-pic, once), not for a link's guard, which the
+            # same unblocker also takes.
+            fa_codes_ = [d_.get("code") for p_ in lres_["programs"] if p_["name"] == "fnaddr"
+                         for d_ in p_.get("diagnostics", [])]
+            check("demos through lean-cc: fnaddr is refused for driver.fn-addr-pic alone, once"
+                  + ("" if fa_codes_ == ["driver.fn-addr-pic"] else f": {fa_codes_}"),
+                  fa_codes_ == ["driver.fn-addr-pic"])
             check("demos through lean-cc: the former library-unit demos (trace.c) compile at -O1 with their "
                   "compile-only settings, not run" + ("" if not libbad_ else f": {libbad_}"), not libbad_)
             # vsum (va_arg, varargs-defs PR 2) at every level the tracker
@@ -10074,28 +10082,88 @@ shutil.rmtree(lfake_, ignore_errors=True)
 # (4) the five new tool records are fetched only by the tracker workflow:
 # not by the gate, CI, the nightly job or tests/run.sh, with one exception.
 # tests/run.sh's theorems area fetches nauty (bench/fetch.sh --kind=tool --
-# nauty, verified against tests/MANIFEST), because nauty-canon16 and
-# nauty-canonio are the first theorem rows on a fetched record, and their
-# parse trees' replay (theorem-ast.py --check) must stay byte for byte
-# under the gate (ledger 217 c). The exception is that one command, of that
-# one record, inside that area, once; nothing else mentions a record.
+# nauty, with BENCH_MANIFEST set to the checkout's tests/MANIFEST in the
+# command, so an inherited BENCH_MANIFEST is not what it reads, #1610),
+# because nauty-canon16 and nauty-canonio are the first theorem rows on a
+# fetched record, and their parse trees' replay (theorem-ast.py --check)
+# must stay byte for byte under the gate (ledger 217 c). The check is
+# textual. The exception is one line, exactly THEOREM_FETCH_LINE (the `if`
+# whose condition is that fetch of that one record, and its redirection),
+# once in run.sh, between the `if area theorems; then` line and the
+# `fi # theorems` line; and between those lines the phrases "theorem rows'
+# record nauty" and "the record nauty". Nothing else in run.sh or in a
+# workflow (.yml or .yaml, all but .github/workflows/tracker.yml itself)
+# names a record.
+def scanned_workflows_(rels):
+    """The workflow paths (relative to ROOT) of RELS that check (4) scans."""
+    return [r_ for r_ in rels if r_.endswith((".yml", ".yaml"))
+            and r_ != os.path.join(".github", "workflows", "tracker.yml")]
 others_ = {}
-for rel_ in ["tests/run.sh"] + [os.path.relpath(x, ROOT) for x in glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml"))]:
-    if rel_.endswith("tracker.yml"):
-        continue
+wf_rels_ = sorted(os.path.relpath(x, ROOT) for x in glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml"))
+                  + glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yaml")))
+for rel_ in ["tests/run.sh"] + scanned_workflows_(wf_rels_):
     with open(os.path.join(ROOT, rel_), encoding="utf-8") as f:
         others_[rel_] = f.read()
-THEOREM_FETCH = 'bash "$root/bench/fetch.sh" --kind=tool -- nauty'
-run_thm_ = re.search(r"(?ms)^if area theorems; then\n(.*?)^fi # theorems$", others_["tests/run.sh"])
-fetch_once_ = others_["tests/run.sh"].count(THEOREM_FETCH) == 1 and run_thm_ is not None \
-    and THEOREM_FETCH in run_thm_.group(1)
-others_["tests/run.sh"] = others_["tests/run.sh"].replace(THEOREM_FETCH, "")
-others_["tests/run.sh"] = re.sub(r"theorem rows' record nauty|the record nauty", "", others_["tests/run.sh"])
+wf_probe_ = [os.path.join(".github", "workflows", n_) for n_ in ("tracker.yml", "other-tracker.yml", "x.yaml", "y.yml")]
+check("packages: check (4) scans every .yml and .yaml workflow but .github/workflows/tracker.yml (other-tracker.yml"
+      " and x.yaml included), and the checkout's workflows but tracker.yml",
+      scanned_workflows_(wf_probe_) == wf_probe_[1:]
+      and sorted(k_ for k_ in others_ if k_ != "tests/run.sh")
+      == sorted(r_ for r_ in wf_rels_ if r_ != os.path.join(".github", "workflows", "tracker.yml")))
+THEOREM_FETCH = 'BENCH_MANIFEST="$root/tests/MANIFEST" bash "$root/bench/fetch.sh" --kind=tool -- nauty'
+THEOREM_FETCH_LINE = ('if BENCH_CACHE=$thm_cache TMPDIR=${TMPDIR:-/var/tmp} ' + THEOREM_FETCH
+                      + ' > "$out/theorem-fetch.log" 2>&1; then')
+THEOREM_FETCH_RE = re.compile(r"(?m)^" + re.escape(THEOREM_FETCH_LINE) + r"$")
+THEOREM_PHRASES_RE = re.compile(r"theorem rows' record nauty|the record nauty")
+def run_sh_fetch_(text):
+    """(whether TEXT has the line THEOREM_FETCH_LINE exactly once, and that
+    one between the first `if area theorems; then` line and the next
+    `fi # theorems` line; TEXT with, between those lines, that line and
+    the two phrases removed)."""
+    m_ = re.search(r"(?ms)^if area theorems; then\n(.*?)^fi # theorems$", text)
+    if m_ is None:
+        return False, text
+    a_, b_ = m_.span(1)
+    once_ = len(THEOREM_FETCH_RE.findall(text)) == 1 and len(THEOREM_FETCH_RE.findall(text[a_:b_])) == 1
+    return once_, text[:a_] + THEOREM_PHRASES_RE.sub("", THEOREM_FETCH_RE.sub("", text[a_:b_])) + text[b_:]
+def record_names_(text):
+    """The PACKAGE_RECORDS TEXT names."""
+    return [r_ for r_ in PACKAGE_RECORDS if re.search(rf"(?<![\w-]){re.escape(r_)}(?![\w-])", text)]
+def run_sh_records_ok_(text):
+    once_, rest_ = run_sh_fetch_(text)
+    return once_ and not record_names_(rest_)
+fetch_once_, others_["tests/run.sh"] = run_sh_fetch_(others_["tests/run.sh"])
 check("packages: the five new tool records are fetched by the tracker workflow only, never by the gate, CI, the nightly job"
-      " or tests/run.sh, but nauty, once, in tests/run.sh's theorems area (the theorem rows' record)",
+      " or tests/run.sh, but nauty, once, in tests/run.sh's theorems area (the theorem rows' record, with the"
+      " checkout's tests/MANIFEST as BENCH_MANIFEST)",
       all(r_ in fetch_ for r_ in PACKAGE_RECORDS) and fetch_once_
-      and not [(rel_, r_) for rel_, t_ in others_.items() for r_ in PACKAGE_RECORDS
-               if re.search(rf"(?<![\w-]){re.escape(r_)}(?![\w-])", t_)])
+      and not [(rel_, r_) for rel_, t_ in others_.items() for r_ in record_names_(t_)])
+# The run.sh half of that check, on texts: the accepted shape, then each
+# way of leaving it, which it refuses; those named "(count)" are refused by
+# the count itself, before the scan for record names.
+rf_ok_ = ('if area theorems; then\n' + THEOREM_FETCH_LINE + '\n'
+          '  pass "theorems: provides the theorem rows\' record nauty"\nelse\n  echo "SKIP the record nauty"\nfi\n'
+          'fi # theorems\n')
+rf_bad_ = {
+    "the BENCH_MANIFEST assignment removed (count)": rf_ok_.replace('BENCH_MANIFEST="$root/tests/MANIFEST" ', ""),
+    "a longer name ending in BENCH_MANIFEST (count)": rf_ok_.replace("BENCH_MANIFEST=", "VCC_BENCH_MANIFEST="),
+    "another record whose name starts nauty (count)": rf_ok_.replace("-- nauty >", "-- nauty-canon16 >"),
+    "a second record after nauty (count)": rf_ok_.replace("-- nauty >", "-- nauty cerberus >"),
+    "the fetch echoed, not run (count)": rf_ok_.replace("if BENCH_CACHE=", "if echo BENCH_CACHE="),
+    "the fetch line commented out (count)": rf_ok_.replace(THEOREM_FETCH_LINE, "# " + THEOREM_FETCH_LINE),
+    "the fetch after the theorems block (count)": rf_ok_.replace(THEOREM_FETCH_LINE, "if true; then")
+                                                 + THEOREM_FETCH_LINE + "\n",
+    "a second fetch outside the block (count)": rf_ok_ + THEOREM_FETCH_LINE + "\n",
+    "the block's closing marker missing (count)": rf_ok_.replace("fi # theorems\n", "fi\n"),
+    "the fetch with no area guard (count)": rf_ok_.replace("if area theorems; then\n", "").replace("fi # theorems\n", ""),
+    "a result phrase outside the block": rf_ok_ + 'echo "the record nauty"\n',
+    "the other phrase outside the block": rf_ok_ + "# the theorem rows' record nauty\n",
+}
+check("packages: check (4)'s run.sh test accepts the theorems block's one fetch and refuses each of: "
+      + "; ".join(rf_bad_),
+      run_sh_records_ok_(rf_ok_)
+      and not [k_ for k_, t_ in rf_bad_.items() if run_sh_records_ok_(t_)]
+      and not [k_ for k_, t_ in rf_bad_.items() if k_.endswith("(count)") and run_sh_fetch_(t_)[0]])
 # (1) our stand-ins, drivers and steps say they copy nothing. Binary data
 # files, which cannot carry a header, are listed here one by one, each with
 # the check that pins its content: nauty-canonio's stdin is canon16.h's

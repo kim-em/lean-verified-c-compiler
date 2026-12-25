@@ -166,12 +166,13 @@ theorem step_vol_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Inst
   | volWrong h =>
       have : vexec P FL (vrsv FL a stk) (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this
-  | exec h | execWrong h =>
+  | exec h | execWrong _ h =>
       rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) (rsv FL a stk) a m i with h' | h'
       · have : exec P FL (rsv FL a stk) a m i = _ := h
         rw [h'] at this; cases this
       · rw [he] at h'; cases h'
   | dynFault h0 _ _ | dynWrong h0 _ => cases i <;> simp [Instr.dynSizeReg] at h0 <;> simp [vexec] at he
+  | atomVol hh _ | atomVolWrong hh _ => cases i <;> simp [atomHit] at hh <;> simp [vexec] at he
   | _ => simp [vexec] at he
 
 section Item
