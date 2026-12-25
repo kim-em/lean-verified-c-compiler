@@ -202,7 +202,7 @@ theorem lit_bf_store_runs :
     .litPickBF (i := 0) rfl rfl rfl bfs_a (slots_open (slots_open slots_nil)) (fun _ => rfl), _,
     .litStoreBF (z := 1) rfl rfl rfl bfs_a ⟨_, rfl, rfl, rfl, by decide⟩ (by decide)
       (.mk (fill := [0]) rfl (exposeFrags_ints _ _ (by decide)) rfl rfl) (slots_open slots_nil), _,
-    .litZero (n := 4) (off := 4) (sty := intTy) (b := 0) rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
+    .litZero (n := 4) (off := 4) (sty := intTy) (b := 0) rfl rfl rfl rfl rfl rfl rfl rfl (by decide) (by decide) rfl
       ⟨4, rfl, SemTestsR1.aligned_of _ 0 _ _ _ rfl (by decide) (by decide)⟩ slots_nil,
     .litDone rfl, bfRead_ints rfl (by decide) (by decide)⟩
 
@@ -284,7 +284,7 @@ theorem lit_bf_nested_zero :
       (.op (litN ⟨[]⟩) outerTy [.val .void (byteWrites 0 8 16)]) m' ∧
       Mem.BFRead m' bfA 0 8 m' (.int 0) ∧ Mem.BFRead m' bfB 0 8 m' (.int 0) ∧
       (m'.blocks 0).map (·.contents 0) = some (.int 120) :=
-  ⟨_, .litZeroAgg (n := 16) (off := 8) (sty := s1Ty) (b := 0) (rest := []) rfl rfl rfl rfl rfl rfl rfl rfl
+  ⟨_, .litZeroAgg (n := 16) (off := 8) (sty := s1Ty) (b := 0) (rest := []) rfl rfl rfl rfl rfl rfl rfl rfl rfl
       (by decide) rfl slots_nil,
     bfRead_ints rfl rfl (by decide), bfRead_ints rfl rfl (by decide), rfl⟩
 

@@ -11,7 +11,7 @@ import VerifiedCCSpec.Frontend.Typed
 The lowering enters a function with a volatile parameter by lowering
 `C.volEntry` (`Lower.entryStmt`): the volatile parameters'
 initialisations from their bindings, then the body. Their reads
-(`C.paramRead`) are `entry` reads by their shape (`Lower.convKind`).
+(`C.paramRead`) are `entry` reads by their marker and shape (`Lower.convKind`).
 `C.volEntry`'s initialisations declare, label, jump to and select
 nothing: its labels, block variables, `goto` targets, `case` ranges and
 jumps are the body's: the lowering's labels here (`labs_volEntry`,
