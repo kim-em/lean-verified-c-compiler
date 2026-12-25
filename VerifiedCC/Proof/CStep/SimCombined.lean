@@ -60,6 +60,15 @@ def PtrIncDecTail (r : Bool) (kd : TouchKind) (inc : Bool) (sz : Nat) (p : Ptr) 
     (m₁.commitAdd q ((if inc then 1 else -1) * sz)).Store .ptr al p (.ptr q') b off m₂ ∧
     ¬ WriteClash fp ⟨true, b, off, 8, false, false, r, kd⟩
 
+/-- The rest of `Red.vmPtrCompound` and `Red.vmPtrIncDec` after the load
+of `x` into `m₁` (VLA PR 2c-ii-b): the pointer arithmetic by the
+displacement `k`, the element size computed at run time already in it,
+and the store. -/
+def VmPtrTail (r : Bool) (kd : TouchKind) (k : Int) (p : Ptr) (fp : Footprint) (al b off : Nat) (m₁ : Mem)
+    (x : Val) : Prop :=
+  ∃ q q' m₂, x = .ptr q ∧ m₁.PtrAdd (m₁.norm q) k q' ∧ (m₁.commitAdd q k).Store .ptr al p (.ptr q') b off m₂ ∧
+    ¬ WriteClash fp ⟨true, b, off, 8, false, false, r, kd⟩
+
 /-- The rest of `Red.fcompound` after the load of `x` into `m₁`. -/
 def FCompoundTail (X : Ctx) (o : ArithOp) (k : ArithKind) (l : Ast.Expr) (ct : QualType) (tc fc : ConvKind) (p : Ptr)
     (y : Val) (f₁ f₂ : Footprint) (c : Chunk) (al b off : Nat) (m m₁ : Mem) (x : Val) : Prop :=
@@ -99,6 +108,19 @@ structure CombinedLoadUB (X : Ctx) : Prop where
     (∃ kc, ct.ty = .int kc) → m.LoadV c al p b off m₁ x →
     ¬ IncDecTail X inc l k ct p fp c al b off m m₁ x →
     RedWrong X (.op (.incDec pre inc l k ct fe) ty [.loc p fp]) m
+  /-- `+=`/`-=` on a pointer to a variable length array, its element size
+  computed (`Red.vmPtrCompound`; VLA PR 2c-ii-b). -/
+  vmPtrCompound {l i e sub ty p n sz f₁ f₂ f₃ m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) → CompoundNoConflict f₁ ⟨false, b, off, 8, false, false, MemberRepr m b off l, touchKindAt m b off .ptr l⟩ f₂ →
+    m.LoadV .ptr al p b off m₁ x →
+    ¬ VmPtrTail (MemberRepr m b off l) (touchKindAt m b off .ptr l) ((if sub then -n else n) * sz) p (f₁ ++ f₂ ++ f₃) al b off m₁ x →
+    RedWrong X (.op (.vmPtrCompoundAssign l i e sub) ty [.loc p f₁, .val (.int n) f₂, .val (.int sz) f₃]) m
+  /-- `++`/`--` on a pointer to a variable length array, its element size
+  computed (`Red.vmPtrIncDec`; VLA PR 2c-ii-b). -/
+  vmPtrIncDec {pre inc l e ty p sz fp f₃ m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
+    accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) → m.LoadV .ptr al p b off m₁ x →
+    ¬ VmPtrTail (MemberRepr m b off l) (touchKindAt m b off .ptr l) ((if inc then 1 else -1) * sz) p (fp ++ f₃) al b off m₁ x →
+    RedWrong X (.op (.vmPtrIncDec pre inc l e) ty [.loc p fp, .val (.int sz) f₃]) m
   ptrIncDec {pre inc l sz ty p fp m al b off m₁ x} : MInv m → ObjPos m → l.ty.quals.volatile = false →
     accessOf X.L.target (X.L.enums X.act.unit) l.ty = some (.ptr, al) → m.LoadV .ptr al p b off m₁ x →
     ¬ PtrIncDecTail (MemberRepr m b off l) (touchKindAt m b off .ptr l) inc sz p fp al b off m₁ x →

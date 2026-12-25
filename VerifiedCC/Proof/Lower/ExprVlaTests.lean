@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.ExprVlaMod
+import VerifiedCC.Proof.Lower.CombinedVla
 import VerifiedCC.Proof.Lower.TInvVlaTests
 
 /-!
@@ -28,7 +29,10 @@ the progress invariant's tests (`Progress.VlaGETests`):
 - the no-held-read premise of `MRAt.vmPtrCompoundSz` holds with the size
   started and fails at the held stage (`C.heldRead`);
 - C starts the element size of `p += 1` and `p++` concretely
-  (`Red.vmCompoundStride`, `Red.vmIncDecStride`).
+  (`Red.vmCompoundStride`, `Red.vmIncDecStride`);
+- (2c-ii-b) a bound of `0` or of `2 ^ 64` goes wrong (`vlaBound_wrong`),
+  while `vbx`'s `3` and `2 ^ 64 - 1` meet `vlaBound_init`'s premises;
+  the lowered `++`/`--` displacement is C's (`incDec_disp`).
 
 Owner: the VLA lane (2c-i, 2c-ii).
 -/
@@ -130,5 +134,32 @@ example {m : C.Mem} {p : C.Ptr} {f : C.Footprint} :
     RStar LW aW (.op vmInc.node vmInc.ty [.loc p f]) m
       (.op vmInc.node vmInc.ty [.loc p f, .src (.mk (.intConst 4) ulQ .rvalue posB)]) m :=
   .step (.red (C.Red.vmIncDecStride rfl)) .refl
+
+/-! ### VLA PR 2c-ii-b -/
+
+/-- A bound of `0` is undefined (C17 6.7.6.2p5): `Red.vlaBoundL` has no
+step and the redex goes wrong. -/
+example {m : C.Mem} {lv : LocalVar} {sz rest : Ast.Expr} {ty : QualType}
+    (hlv : aW.localVar "b" = some lv) (hkb : lv.type.ty = .int .ulong) :
+    C.RedWrong ⟨LW, aW⟩ (.op (.vlaBoundExpr "b" sz rest) ty [.val (.int 0) []]) m :=
+  vlaBound_wrong hlv hkb (by simp)
+
+/-- So is one that `size_t` cannot hold (`2 ^ 64`, a restriction of the
+model). -/
+example {m : C.Mem} {lv : LocalVar} {sz rest : Ast.Expr} {ty : QualType}
+    (hlv : aW.localVar "b" = some lv) (hkb : lv.type.ty = .int .ulong) :
+    C.RedWrong ⟨LW, aW⟩ (.op (.vlaBoundExpr "b" sz rest) ty [.val (.int (2 ^ 64)) []]) m :=
+  vlaBound_wrong hlv hkb (by decide)
+
+/-- The bound `3` of `vbx` meets `vlaBound_init`'s positivity and range
+premises, and `2 ^ 64 - 1` is the largest that does. -/
+example : (0 < (3 : Int) ∧ C.InRange LW.target .ulong 3) ∧
+    C.InRange LW.target .ulong (2 ^ 64 - 1) ∧ ¬ C.InRange LW.target .ulong (2 ^ 64) := by decide
+
+/-- The lowered `++` steps by `+1`, `--` by `-1`, scaled (`ptrAddDyn`'s
+`sub := !inc`), as C's `Red.vmPtrIncDec`. -/
+example : (if (!true) = true then (-1 : Int) else 1) * 12 = 12 ∧ (if (!false) = true then (-1 : Int) else 1) * 12 = -12 ∧
+    (if true then (1 : Int) else -1) * 12 = (if (!true) = true then -1 else 1) * 12 :=
+  ⟨rfl, rfl, incDec_disp true 12⟩
 
 end VerifiedCC.Proof.Lower.ExprVlaTests

@@ -33,7 +33,10 @@ at any flags with `F.am = false`, so at either flag `va`,
 `vmPtrCompoundAssign`, `vmPtrIncDec` and `vlaBoundExpr`,
 `MatchExpr.lean`; the catch-up of a stored bound's `rest`,
 `CatchUp.lean` (the pointer updates always have code); and the two
-pointer updates' strides, `ExprVlaMod.lean`).
+pointer updates' strides, `ExprVlaMod.lean`; 2c-ii-b: the lowered
+read, `ptrAddDyn` and write of the pointer updates against
+`Red.vmPtrCompound` and `Red.vmPtrIncDec`, and the bound's `init`
+against `Red.vlaBoundL`, `CombinedVla.lean`).
 -/
 
 namespace VerifiedCC.Proof.Lower
