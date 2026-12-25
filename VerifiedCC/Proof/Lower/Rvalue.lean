@@ -436,12 +436,28 @@ theorem node_two {nm : String} {fe : Bool} {ty : QualType} {bi d e} (ihd : IH X 
   all_goals simp [Typed.node'] at h
 
 /-- The slice's `va_arg` types are the lowering's. -/
-theorem vaArgTyOk_of_slice {t : CType} (h : Slice.vaArgTyOk t = true) : vaArgTyOk t = true := by
+theorem vaArgTyOk_of_slice {es : Array EnumInfo} {t : CType} (h : Slice.vaArgTyOk es t = true) :
+    vaArgTyOk (C.vaTy es t) = true := by
   simp only [Slice.vaArgTyOk, Bool.and_eq_true, Option.isNone_iff_eq_none] at h
   have h1 := h.1
-  revert h1
-  unfold Slice.vaArgTyMsg? vaArgTyOk
-  split <;> simp_all
+  cases t with
+  | enum e =>
+    simp only [Slice.vaArgTyMsgIn?] at h1
+    cases hk : Slice.enumSliceKind? es e with
+    | none => simp [hk] at h1
+    | some k =>
+      simp only [hk] at h1
+      have hek := Slice.enumSliceKind?_enumKind hk
+      have hm : Slice.vaArgTyMsg? (.int k) = none := by split at h1 <;> simp_all
+      simp only [C.vaTy, hek]
+      revert hm
+      unfold Slice.vaArgTyMsg? vaArgTyOk
+      split <;> simp_all
+  | _ =>
+    simp only [Slice.vaArgTyMsgIn?, C.vaTy] at h1 ⊢
+    revert h1
+    unfold Slice.vaArgTyMsg? vaArgTyOk
+    split <;> simp_all
 
 /-- `va_arg(ap, T)` (varargs PR 2): the pointer, a fresh temporary of
 `T`'s IR type, the instruction. -/
@@ -454,7 +470,10 @@ theorem node_vaArg (hc : Compat X Y) {ty : QualType} {e} (ih : IH X Y e fl vo)
   rw [rvalueNode]
   refine Succ.bind (succ_styOfAt hc.T hc.enums hτ) fun t ht => ?_
   subst ht
-  rw [if_pos (vaArgTyOk_of_slice hok)]
+  have hok' : vaArgTyOk (C.vaTy X.P.enums ty.ty) = true := by
+    have := vaArgTyOk_of_slice hok
+    first | (rw [hc.enums]; exact this) | (rw [← hc.enums]; exact this)
+  rw [if_pos hok']
   exact Succ.bindValAt (ih he) hτp fun v hv' => Succ.bind (succ_asTy hv') fun _ _ =>
     Succ.bind (succ_fresh _) fun _ _ => Succ.bind (succ_emitI _) fun _ _ =>
       Succ.pure (valOkAt_some fun τ' hτ' => by rw [hτ] at hτ'; cases hτ'; rfl)
