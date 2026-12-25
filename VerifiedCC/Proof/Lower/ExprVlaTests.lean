@@ -66,13 +66,13 @@ example {m : C.Mem} : RStar LW aW (.src vlaSz) m (.val (.int 4) []) m :=
     ((RStar.step (.red C.Red.intConst) .refl).ctx (isCtx_one _ _)).trans
       (.step (.red C.Red.vlaSizeof) .refl)
 
-/-- The public catch-up holds at an abstract flag record with only its
-atomic flag off: no relation between `va`, `vo` and `fl` is assumed. -/
+/-- The public catch-up holds at an abstract flag record: no relation
+between `va`, `vo`, `fl` and `am` is assumed. -/
 example {X : Lower.ECtx} {Y : Typed.Ctx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {ρ : Cfg.Temps} {m : C.Mem}
     {F : Progress.Flags} {e : Ast.Expr} {n n' : Nat} {r : Option AExpr} (hA : AtomR X G L a)
-    (hE : X.P.enums = Y.P.enums) (h : LowRAt X F.fl e n [] r n') (hg : Progress.GE L a e) (ht : SrcTAt Y F e)
-    (ham : F.am = false) : CU L a G ρ (.src e) m r :=
-  LowRAt.catchUp hA hE h rfl hg ht ham
+    (hE : X.P.enums = Y.P.enums) (h : LowRAt X F.fl e n [] r n') (hg : Progress.GE L a e) (ht : SrcTAt Y F e) :
+    CU L a G ρ (.src e) m r :=
+  LowRAt.catchUp hA hE h rfl hg ht
 
 /-! ### VLA PR 2c-ii-a -/
 

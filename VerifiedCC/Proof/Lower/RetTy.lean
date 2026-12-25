@@ -39,8 +39,8 @@ function whose result is none either: for a `.composite` result,
 type (`retMem_shape`). So the lowering of `return e` by
 `LowSAt.retSome` is of a function whose result is not returned in
 memory. -/
-theorem ret_notComp_of_val {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo : Bool}
-    (h : Typed.stmt Y ret (.ret (some e)) fl false vo = true) (he : ∀ k, e.ty.ty ≠ .composite k) :
+theorem ret_notComp_of_val {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl vo am : Bool}
+    (h : Typed.stmt Y ret (.ret (some e)) fl false vo am = true) (he : ∀ k, e.ty.ty ≠ .composite k) :
     ∀ k, ret.ty ≠ .composite k := by
   intro k hk
   obtain ⟨_, _, _, _, _, _, _, ty, _, _, rfl, -, -, hty⟩ := retMem_shape (typed_retMem_of_comp h hk)
@@ -52,14 +52,14 @@ function's result type. Without the floats slice,
 `Typed` asks the result's slice type to be the function's; with it, the
 result's slice and floating types (`sameVal`), so the lowered result is
 the scalar or floating type of the function's result (`lowR_valOkTAt`). -/
-theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.Act} {a' : Lc.Act} {X : SCtx}
+theorem retR_start {am : Bool} {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Program} {a : C.Act} {a' : Lc.Act} {X : SCtx}
     {fl : Bool} {e : Ast.Expr} {k : C.Cont} {stk : List C.Frame} {m : C.Mem} {n : Nat} {code : List St}
     {r : Option AExpr} {n₁ : Nat} (hA : ActRAt fl ps us P a a')
     (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E)
-    (hinv : TInvAt ps ⟨fl, vo, false, false⟩ (.expr (.src e) .ret k a stk m)) (hnc : ∀ k, e.ty.ty ≠ .composite k)
+    (hinv : TInvAt ps ⟨fl, vo, false, am⟩ (.expr (.src e) .ret k a stk m)) (hnc : ∀ k, e.ty.ty ≠ .composite k)
     (hl : LowRAt X.E fl e n code r n₁) :
     RetR r a'.fn.sig.ret ∧ r.isSome := by
-  have hinv' : ExprTAt ps ⟨fl, vo, false, false⟩ (.src e) .ret k a := by
+  have hinv' : ExprTAt ps ⟨fl, vo, false, am⟩ (.src e) .ret k a := by
     rcases hinv.1 with h | ⟨h, -⟩
     · exact h
     · cases h
@@ -74,7 +74,7 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
   cases fl with
   | false =>
     -- `Typed.stmt`'s equations unfold at a constructor flag only.
-    have h' : Typed.expr (actY P a) e false false vo = true ∧
+    have h' : Typed.expr (actY P a) e false false vo am = true ∧
         (Slice.QualType.sliceAt? P.enums vo a.fn.type.ret).isSome = true ∧
         Typed.tyOf P.enums e vo = Slice.QualType.sliceAt? P.enums vo a.fn.type.ret := by
       cases vo <;> (simp only [Typed.stmt, C.typed_retMem_of_notComp hRet, Bool.or_false, Bool.and_eq_true, beq_iff_eq] at h; exact ⟨h.1.1, h.1.2, h.2⟩)
@@ -85,7 +85,7 @@ theorem retR_start {vo : Bool} {ps : List Program} {us : List Lc.Unit} {P : Prog
     obtain ⟨v, rfl, hv⟩ := lowR_valOkAt hT hE e hl he τ hty'
     rw [hsig]; exact ⟨congrArg some hv, rfl⟩
   | true =>
-    have h' : Typed.expr (actY P a) e true false vo = true ∧
+    have h' : Typed.expr (actY P a) e true false vo am = true ∧
         ((Slice.QualType.sliceAt? P.enums vo a.fn.type.ret).isSome = true ∨ (Slice.QualType.flt? a.fn.type.ret).isSome = true) ∧
         Slice.QualType.sliceAt? P.enums vo e.ty = Slice.QualType.sliceAt? P.enums vo a.fn.type.ret ∧
         Slice.QualType.flt? e.ty = Slice.QualType.flt? a.fn.type.ret := by

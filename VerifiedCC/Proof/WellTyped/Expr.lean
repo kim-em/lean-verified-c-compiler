@@ -4505,7 +4505,7 @@ theorem res_vaArg (_hS : Setting Γ X) {ap : Expr} {ty : QualType} {c : ValueCat
   have hc := compNode_of hs.comp
   simp only [checkNode] at hn
   simp only [compNode] at hc
-  have hok : Slice.vaArgTyOk ty.ty = true := by
+  have hok : Slice.vaArgTyOk X.P.enums ty.ty = true := by
     obtain ⟨r, hva⟩ := hs.va
     simp only [Slice.vaExpr, Slice.vaArgAt, rej_append, isEmpty_append] at hva
     have h1 := hva.1.2
@@ -4539,7 +4539,7 @@ theorem res_vaArg (_hS : Setting Γ X) {ap : Expr} {ty : QualType} {c : ValueCat
           obtain ⟨t, q, w⟩ := ty
           simp only [isVoidTy] at h
           simp only [QualType.ty] at hok
-          revert hok h; cases t <;> simp [Slice.vaArgTyOk, Slice.vaArgTyMsg?]
+          revert hok h; cases t <;> simp [Slice.vaArgTyOk, Slice.vaArgTyMsgIn?, Slice.vaArgTyMsg?]
         · exact h
         · rw [hf] at h; cases h
       vo_simp [Typed.expr, Typed.fltNode, hf, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, Typed.node',
@@ -4549,7 +4549,7 @@ theorem res_vaArg (_hS : Setting Γ X) {ap : Expr} {ty : QualType} {c : ValueCat
       have hk : k = .double := by
         have ht := VerifiedCC.Proof.Lower.flt?_ty hf
         rw [ht] at hok
-        cases k <;> simp_all [Slice.vaArgTyOk, Slice.vaArgTyMsg?]
+        cases k <;> simp_all [Slice.vaArgTyOk, Slice.vaArgTyMsgIn?, Slice.vaArgTyMsg?]
       subst hk
       vo_simp [Typed.expr, Typed.fltNode, hf, Option.isSome_some, ↓reduceIte, Typed.nodeF, Bool.and_eq_true]
       exact ⟨⟨hxe, hpp⟩, rfl⟩

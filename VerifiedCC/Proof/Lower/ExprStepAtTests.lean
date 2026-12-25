@@ -347,10 +347,13 @@ def ppI : Instr → String
   | .armw (t := t) op x p v al o ch =>
     s!"t{x.idx}:{tyS t} := armw{match ch with | .char => " char" | .fnPtr => " fnptr" | .entry => " entry" | .plain => ""} {ctor (reprStr op)} {ctor (reprStr o)} {ppE p} {ppE v} @{al}"
   | .afence o => s!"afence {ctor (reprStr o)}"
+  | .asfence o => s!"asfence {ctor (reprStr o)}"
   | .vaStart p => s!"vaStart {ppE p}"
   | .vaEnd p => s!"vaEnd {ppE p}"
   | .vaCopy d q => s!"vaCopy {ppE d} {ppE q}"
   | .vaArg (t := t) x p fn => s!"t{x.idx}:{tyS t} := vaArg {ppE p} fn {fn}"
+  | .bfload (w := w) (s := s) x p bf sz => s!"t{x.idx}:{tyS (.int w s)} := bfload {ppE p} {reprStr bf} {sz}"
+  | .bfstore p v bf sz ini => s!"bfstore {ppE p} {ppE v} {reprStr bf} {sz} init {ini}"
 
 /-- A braced statement. -/
 def br (s : String) : String := "{" ++ s ++ "}"

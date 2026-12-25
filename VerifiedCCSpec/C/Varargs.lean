@@ -111,9 +111,23 @@ inductive VaClass where
   | sse
   deriving DecidableEq, Repr
 
+/-- The type at which a `va_arg` type or a named parameter's type `t` is
+classed and read (`vaWords`, `vaFixed`): a complete enumerated type of
+the enum table `es` at its compatible integer type (`enumKind`: C17
+6.7.2.2p4, of which GCC gives the enumerated type the representation, so
+the psABI passes it as that type), any other type at itself, an
+incomplete enumerated type included, which has no class. -/
+def vaTy (es : Array EnumInfo) : CType → CType
+  | .enum e => match enumKind es e with
+    | some k => .int k
+    | none => .enum e
+  | t => t
+
 /-- The number of eightbytes of an argument of the INTEGER class: one for
 an integer type of at most 8 bytes or a pointer, two for a 16-byte integer
-type (`__int128`). Other types have no layout here (`none`). -/
+type (`__int128`). Other types have no layout here (`none`), an
+enumerated type included: its users class it at its compatible integer
+type (`vaTy`). -/
 def vaWords (T : Target) (t : CType) : Option Nat :=
   match t with
   | .int _ | .pointer _ => match scalarSize T #[] t with

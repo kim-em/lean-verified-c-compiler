@@ -27,13 +27,14 @@ which A5-2's `Typed` rule supplies to A5-3 and A5-4:
 * `armw_apply`: the locked operation, at the object's width, is C's
   integer operation in a computation type at least as wide (`armwOf`; the
   lowering checks the width), converted back;
-* `aload_sim`, `astore_sim`, `axchg_sim`, `armw_rmw_sim`, `afence_sim`:
+* `aload_sim`, `astore_sim`, `axchg_sim`, `armw_rmw_sim`, `afence_sim`,
+  `asfence_sim`:
   the operations; `armwNew_sets`: the new value of an operate-then-fetch,
   recomputed after the read-modify-write.
 
-`atomic_signal_fence` emits no code (`LowRAt.asfence`): C's
-`AtomicStep.signalFence` is a step with no lowered counterpart, which
-A5-4's catch-up takes.
+`atomic_signal_fence` is `asfence` (`LowRAt.asfence`), which does
+nothing, as C's `AtomicStep.signalFence` (`asfence_sim`); selection
+drops it.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -523,6 +524,12 @@ theorem afence_sim (h : InstrStep G ρ (.afence o) m ρ' m') :
     ρ' = ρ ∧ m' = m ∧ ∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicFence o) ty []) m acc (.val .void []) m := by
   cases h with
   | afence => exact ⟨rfl, rfl, _, .fence⟩
+
+/-- **A signal fence** (`Instr.asfence`) is C's `AtomicStep.signalFence`. -/
+theorem asfence_sim (h : InstrStep G ρ (.asfence o) m ρ' m') :
+    ρ' = ρ ∧ m' = m ∧ ∃ acc, C.AtomicStep ⟨L, a⟩ (.op (.atomicSignalFence o) ty []) m acc (.val .void []) m := by
+  cases h with
+  | asfence => exact ⟨rfl, rfl, _, .signalFence⟩
 
 
 /-- **The new value, recomputed** (`LowRAt.armwNew`): from the old value

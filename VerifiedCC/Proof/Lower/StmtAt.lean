@@ -34,7 +34,8 @@ open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC
 open VerifiedCC.Sem
 
 /-- **The facts of the expression match at the flag `fl`.** -/
-@[reducible] def exprFactsAt (fl : Bool) : ExprFactsAt fl where
+-- atom: at `am := false` until A5-4b (`exprMatch_step_all`, `exprMatch_call`)
+@[reducible] def exprFactsAt (fl : Bool) : ExprFactsAt fl false where
   EM _ us := exprMatchAt fl us
   resumesExt _ us := exprMatch_resumesExt us
   resumesInt _ us := exprMatch_resumesInt us
@@ -54,13 +55,14 @@ open VerifiedCC.Sem
 /-- **The statement simulation at the flag `fl`**: every step of the
 target from a state matched to a C statement is matched (`ReachAt fl`).
 A call instruction ready in C steps by `call_reach`. -/
+-- atom: at `am := false` until A5-4b (`exprFactsAt`, `initStore_init`)
 theorem stmtAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
     (hinv : InvAt ⟨fl, vo, false, false⟩ ps (.stmt s k a stk m)) (hlr : LcRes (.stmt S K a' stk' m'))
     (h : Lc.Step us E log (.stmt S K a' stk' m') l t') :
     ReachAt fl (exprMatchAt fl us) ps us E i (.stmt s k a stk m, log) l t' :=
-  stmtFacts_stmt_of_call (exprFactsAt fl)
+  stmtFacts_stmt_of_call (exprFactsAt fl) rfl
     (fun hS => by intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hms hinv hR h; exact call_reach hS hms hinv hR h)
     hS hms hinv hlr h
 
@@ -72,6 +74,7 @@ are `exprMatch_step_all` and, at a call instruction, `exprMatch_call`
 then `call_reach`; the returns' and the environment's are `ret_step` and
 `wait_step`; the windows of the return of a result in memory
 (`MSAt.retMem`) are `retMemWin_reach`. -/
+-- atom: at `am := false` until A5-4b (`exprFactsAt`, `initStore_init`)
 theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E : C.EnvSpec} {log i t s₁ l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt ⟨fl, vo, false, false⟩ ps s₁) (hlr : LcRes t)
@@ -143,6 +146,7 @@ object sizes from the lowering and the startup memory's `InitMem`
 (`objPos_init`). The memory is a startup memory up to
 recorded placement facts (`Progress.InitMemUpTo`), as in
 `CorrectStatement`. -/
+-- atom: at `am := false` until A5-4b (`bsimAt`)
 theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us) {E : C.EnvSpec} {m₀ : C.Mem}
     (hk : RetainedOK (srcL ps)) (hm : Progress.InitMemUpTo (srcL ps) m₀) (hpos : CStep.ObjPos m₀)
     (hA : ∀ (u : Nat) P, (srcL ps).units[u]? = some P → Admit P) :
@@ -163,11 +167,11 @@ theorem refinesAt {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo
 lower at `fl`, each retaining its retained list
 (`LowersAt ⟨fl, vo, false, false⟩ (Profiles.retained ps)`), and link are `SettingAt fl`, with the
 facts of their definitions, results and objects (`sliceFacts_setting`). -/
-theorem settingAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
-    (hl : LowersAt ⟨fl, vo, false, false⟩ (Profiles.retained ps) ps us) (hwf : (srcL ps).WF) : SettingAt ⟨fl, vo, false, false⟩ ps us := by
+theorem settingAt {am : Bool} {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit}
+    (hl : LowersAt ⟨fl, vo, false, am⟩ (Profiles.retained ps) ps us) (hwf : (srcL ps).WF) : SettingAt ⟨fl, vo, false, am⟩ ps us := by
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
-  have hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps) := ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
+  have hU : Progress.UnitsAt ⟨fl, vo, false, am⟩ (srcL ps) := ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
     fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb,
     fun P hP => SF.memResAt hl hP,
     fun P hP _ hd _ hb => SF.defIncomingTyAt hl hP hd hb⟩
@@ -188,6 +192,7 @@ covering the floats slice; at `false` it is the integer slice's. Both
 come with `TypedAt fl` and `Scoped` from the
 lowering itself (`SF.lowerAt_units`: `lowerKAt fl` runs
 `sourceCheckAt fl`). -/
+-- atom: at `am := false` until A5-4b (`bsimAt`)
 theorem correctAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {E : C.EnvSpec} {m₀ : C.Mem}
     (hl : LowersAt ⟨fl, vo, false, false⟩ (Profiles.retained ps) ps us) (hk : RetainedOK (srcL ps))
     (hwf : (srcL ps).WF) (hm : Progress.InitMemUpTo (srcL ps) m₀) :

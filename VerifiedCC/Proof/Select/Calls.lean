@@ -125,7 +125,7 @@ theorem entry_R (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs)
     (mergeT_hold hon).regsOn_of_agree (fun _ _ _ => rfl)
   refine ⟨_, entry_seq hblk _ ρ' fstk m', ?_⟩
   refine R.entry (fa := ⟨u, fn, fr, B, csp, mergeT (entryTemps fn) (FTemps.start fn.resParam vs) ρ', hp', B - fr.size, [], 0⟩) he rfl hblk hpar
-    (selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hblk)) ?_
+    (selFunc_block_of_lookup (by rw [lookup_eq_block]; exact hblk)) ?_ (entry_noAtom fn)
   exact {
     code := rfl
     term := rfl
@@ -513,7 +513,8 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     · intro l' t' hs
       cases hs with
       | exec h => rw [exec_call_stuck] at h; cases h
-      | execWrong h => rw [exec_call_stuck] at h; cases h
+      | execWrong _ h => rw [exec_call_stuck] at h; cases h
+      | atomVol hh _ | atomVolWrong hh _ => simp [atomHit] at hh
       | vol h => simp [vexec] at h
       | volWrong h => simp [vexec] at h
       | dynFault h0 _ _ | dynWrong h0 _ => simp [Instr.dynSizeReg] at h0
@@ -562,7 +563,7 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
       rw [selInstr_indirect, ht]; dsimp only; rw [hsa]
     refine .inr ⟨ρs, m, .callInd rp rs (selDst sig.ret dst) :: selRest opt cb fa.fn.va (selInstr opt fa.fn.va (.call dst (.indirect p) sig args) k).2 b fterm, ?_, ?_, ?_, ?_⟩
     · rw [hB.code]; simp [stut_op, selRest, selBody_cons, selInst_op, hsel]
-    · simp only [stut_op, ne_eq, reduceCtorEq, not_false_eq_true, implies_true, hsel, List.dropLast_concat]
+    · rw [stut_op _ _ _ _ _ _ (fun _ h => by cases h) (fun _ h => by cases h), hsel, List.dropLast_concat]
       rw [execs_append he₁]; exact he₂
     · cases hfd : Mx.findDef (selUnits O gs) s' with
       | none =>
@@ -592,7 +593,8 @@ theorem item_call (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF g
     · intro l' t' hs
       cases hs with
       | exec h => rw [exec_callInd_stuck] at h; cases h
-      | execWrong h => rw [exec_callInd_stuck] at h; cases h
+      | execWrong _ h => rw [exec_callInd_stuck] at h; cases h
+      | atomVol hh _ | atomVolWrong hh _ => simp [atomHit] at hh
       | vol h => simp [vexec] at h
       | volWrong h => simp [vexec] at h
       | dynFault h0 _ _ | dynWrong h0 _ => simp [Instr.dynSizeReg] at h0

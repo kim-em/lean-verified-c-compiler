@@ -196,6 +196,18 @@ theorem vaListGetFp {m : Mem} {p : Ptr} {b' : BlockId} {off : Nat} {m' : Mem} {f
   cases h with
   | mk _ _ hd h₁ h₂ => exact (commit m p true).trans ((decode hd).trans ((vaPtrField h₁).trans (vaPtrField h₂)))
 
+/-- A bit-field read writes no byte. -/
+theorem bfRead {m : Mem} {bf : LeanCFrontend.Ast.BitFieldLayout} {b' : BlockId} {o : Nat} {m' : Mem} {v : Val}
+    (h : Mem.BFRead m bf b' o m' v) : Keep b m m' := by
+  cases h with
+  | mk _ he => exact ofGrow (Bridge.exposeFrags_grow he)
+
+/-- A bit-field write writes only its own block. -/
+theorem bfWrite {m : Mem} {bf : LeanCFrontend.Ast.BitFieldLayout} {b' : BlockId} {o : Nat} {x : Int} {m' : Mem}
+    (h : Mem.BFWrite m bf b' o x m') (hne : b' ≠ b) : Keep b m m' := by
+  cases h with
+  | mk _ he _ _ => exact (ofGrow (Bridge.exposeFrags_grow he)).trans (update_ne _ hne)
+
 theorem vaOvfNext {m m' : Mem} {b' : BlockId} {o : Nat} {np : Ptr} (h : C.VaOvfNext m b' o m' np) : Keep b m m' := by
   cases h with
   | inBlock => exact refl _ _
@@ -237,7 +249,7 @@ theorem instr_keep {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : IR.Instr} {m m' : Mem
   | armw hp _ hL _ hS _ =>
     have hq := pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hp
     exact (Keep.loadAt hL hq).trans (Keep.store hS hq)
-  | afence => exact Keep.refl _ _
+  | afence | asfence => exact Keep.refl _ _
   | vaStart _ hp hR _ _ _ =>
     have hq := pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hp
     exact (Keep.commit _ _ _).trans ((Keep.setAt_ne _ _ (resolve_ne hR hq)).trans (Keep.setLive _ _ _ _))
@@ -271,6 +283,13 @@ theorem instr_keep {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : IR.Instr} {m m' : Mem
   | copyZero _ _ hZd hZs => exact (Keep.zeroPick hZd).trans (Keep.zeroPick hZs)
   | farith => exact Keep.refl _ _
   | fconv => exact Keep.refl _ _
+  | bfload _ _ _ _ _ hB => exact (Keep.commit _ _ _).trans (Keep.bfRead hB)
+  | bfstore _ hp _ _ hR _ _ _ hB =>
+    have hq := pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hp
+    exact (Keep.commit _ _ _).trans (Keep.bfWrite hB (resolve_ne hR hq))
+  | bfinit _ hp _ _ hR _ _ hB =>
+    have hq := pv _ (fun s hs => by simp [Compile.Opt.instrSlots, hs]) hp
+    exact (Keep.commit _ _ _).trans (Keep.bfWrite hB (resolve_ne hR hq))
 
 /-- **A volatile access keeps a block it cannot name**, as `instr_keep`. -/
 theorem vinstr_keep {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : IR.Instr} {m m' : Mem} {ev : Event} {b : BlockId}

@@ -5,6 +5,8 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Emit.TotalOk
 
 namespace VerifiedCC.Proof.Emit
+
+open scoped VerifiedCC.Backend.X64.Mx.FuncEq
 open VerifiedCC.Backend.X64 VerifiedCC.Compile VerifiedCC.IR
 open VerifiedAsm (Item Symbol Section SectionName Program Pos)
 open X86Asm (x86_64)
