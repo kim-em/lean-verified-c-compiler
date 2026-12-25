@@ -21,8 +21,9 @@ of its simulation defined), and M3-c-2b-i (the invariant preserved
 along every valid tracking of the execution from a state meeting its
 premises, and every such execution tracked), and M3-c-2b-ii-1 (the
 raw rewrite's actual records move as a tracking at each matched,
-flow-sound step;
-the simulation and its composition are M3-c-2b-ii-2 and -3); the rest
+flow-sound step), and M3-c-2b-ii-2 (the raw program refines the input
+with no escape; its composition with SSA construction and the pass's
+contract are M3-c-2b-ii-3); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -1891,11 +1892,27 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   that fails ends at a terminal state after the first) to a state of the same
   shape move those records as `TrkStep` says, so `Promote.Inv` holds of
   them when it held before and `inv_step`'s premises hold
-  (`inv_target`). The
-  simulation (M3-c-2b-ii-2: matched raw steps exist, a raw step
-  determines the source's, the state between a write and its added
-  `set` related by one step of lookahead), its composition with
-  `ssaSel`'s and `Pass.Correct` for `promote` (M3-c-2b-ii-3) follow. The rewrite keeps the position
+  (`inv_target`). M3-c-2b-ii-2 (`Proof/Opt/PromoteSim.lean`) is the
+  simulation, `Promote.sim`, an `Opt.MxBSim` of the raw program's
+  `Cfg.lts` by the input's: a matched state (`R0`: `Match` with
+  `Promote.Inv` of the records, `Prune.Inv` and `LO`), or, after a
+  certified write's raw step, a running raw state whose only step,
+  silent, is the added `set` to a state matched with the source's
+  after the write (`R1`, one step of lookahead, at index 1, so that
+  step is matched by no source step). Each raw step gives the source's
+  (`sim_back`): a kept instruction, a terminator, a call and an
+  environment step are the source's own; a replaced load's `set`
+  reads the value the candidate's temporary holds, which is what the
+  source's load reads, the `det` bit giving the slot's bytes and the
+  slot instance's attributes (`SlotInst`) with the candidate's access
+  facts giving the load's bounds, alignment and `NoVolHit`
+  (`load_back`); a certified write's first raw step is the source's
+  write, and its added `set` evaluates, the claims making the written
+  value determinate (`write_back`). Every source step has a raw step
+  (`sim_fwd`), for progress. `Promote.refines` gives `Opt.Refines MO`
+  for every marking from every start, under `SymBelow` of the start
+  memory's next block and `hEn`. Its composition with `ssaSel`'s and
+  `Pass.Correct` for `promote` (M3-c-2b-ii-3) follow. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or
