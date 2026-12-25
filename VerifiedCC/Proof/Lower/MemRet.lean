@@ -15,7 +15,8 @@ the address (`Lc.Step.retInternal`, no destination); C stores the result
 and plugs it into the caller's hole (`C.Step.retInternalMem`), and the
 two are matched again by `MSAt.memExpr` with the call's value back
 (`MemMRAt.done`), its temporaries still alive (`.tmps`), the target at
-`endFull` (`retMemRet_internalMem`). Its `endFull` is
+`endFull` (`retMemRet_internalMem`; with no value, a fall through the
+callee's closing `}`, `retMissing_internalMem`). Its `endFull` is
 `memExpr_end`'s. At any `mem`.
 
 Owner: lane A (`Lower.correct`).
@@ -64,5 +65,37 @@ theorem retMemRet_internalMem {E : C.EnvSpec} {log : List C.Event} {i l t' bs k 
       (Nat.le_refl _) hstk hdc
     · simp [cfg, flatS, hK₀]
     · rw [htm, List.append_nil, hsc]; exact (hm.freeAll _).2
+
+/-- **The return of no value into a caller suspended in a call returned
+in memory** (`MSAt.ret` at `.void` of a callee with a result object, a
+fall through its closing `}`): `Lc`'s `ret` to the caller's
+`.internal none K₀` frame, against C's `retInternalMemMissing`. -/
+theorem retMissing_internalMem {E : C.EnvSpec} {log : List C.Event} {i l t' k a e c k₀ bs₀ a₀ stk₁ m a' a'' stk₁'
+    p K K₀ mL P₀} {X : SCtx} {L B}
+    (hrm : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty = true)
+    (hp : a.resDest = some p) (htm : a'.tmps = []) (hsc : k.scopes = K.scopes) (hm : MemEq m mL)
+    (hA₀ : ActRAt fl ps us P₀ a₀ { a'' with tmps := [] }) (htm₀ : a''.tmps = bs₀) (hbs : bs₀ ≠ [])
+    (hX : X.E = (funcCtx Target.x86_64_linux P₀ a₀.body).E) (hV : X.vars = funcVars a₀.body)
+    (he : ∃ fp, e = .hole fp) (hc : c = .tmps bs₀ .discard) (hk : LowKAt fl X k₀ L B)
+    (hK₀ : kflat K₀ = (.endFull :: L, B))
+    (hstk : StkRAt EM ps us fl stk₁ stk₁') (hdc : DstChain a''.fn.sig.ret stk₁')
+    (h : Lc.Step us E log (.ret .void K a' (.internal none K₀ a'' :: stk₁') mL) l t') :
+    ReachAt fl EM ps us E i (.ret .void k a (.internal e c (k₀.addBases bs₀) a₀ :: stk₁) m, log) l t' := by
+  obtain ⟨fp, rfl⟩ := he
+  subst hc
+  cases h with
+  | retIndetUB hI => exact hI.elim
+  | retOut hne => exact absurd rfl (hne _ _ _ _)
+  | retOutRefused hne => exact absurd rfl (hne _ _ _ _)
+  | retOutUB hne => exact absurd rfl (hne _ _ _ _)
+  | retInternal =>
+    have h₁ : C.Step (srcL ps) E log (.ret .void k a (.internal (.hole fp) (.tmps bs₀ .discard) (k₀.addBases bs₀) a₀ :: stk₁) m)
+        none (.expr (.val .void fp.settleCall) (.tmps bs₀ .discard) (k₀.addBases bs₀) a₀ stk₁ (m.freeAll k.scopes)) :=
+      .retInternalMemMissing hrm hp .here
+    refine .inr ⟨meas .skip K₀, _, .inl (cstep_plusD h₁), .inl ?_⟩
+    refine .memExpr hA₀ htm₀ hX hV (.done (n := 0) (n' := 0) (Nat.le_refl _)) (.inr ⟨hbs, rfl⟩) hk ?_ ?_
+      (Nat.le_refl _) hstk hdc
+    · simp [cfg, flatS, hK₀]
+    · rw [htm, List.append_nil, ← hsc]; exact (hm.freeAll _).2
 
 end VerifiedCC.Proof.Lower
