@@ -3264,7 +3264,7 @@ theorem compileProgram_sourceCheck {path tag : String} {prof : VerifiedCC.C.Prof
   | ok u => rfl
   | error e =>
     simp [VerifiedCC.Compile.compileUnit, VerifiedCC.Compile.compileWith, VerifiedCC.Compile.compileWithPasses,
-      VerifiedCC.Compile.lower, hs, bind, Except.bind, Except.mapError] at h
+      VerifiedCC.Compile.lowerFor, hs, bind, Except.bind, Except.mapError] at h
 
 /-- The tags of the entries `CLinkCheck.fnNamed` finds in a unit, sorted. -/
 def fnNamedTags? (src : String) : Option (List String) :=
