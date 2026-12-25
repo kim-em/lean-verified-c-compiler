@@ -445,6 +445,54 @@ theorem ReachAt.pre {EM : EMatch} {ps : List Program} [Profiles ps] {us : List L
   · exact .inr ⟨i', s', .inl (by simpa using h.trans_plus hp), hm⟩
   · exact .inr ⟨i', s', .inr ⟨by simpa using h.trans hs, hi⟩, hm⟩
 
+/-! ### The end of the full expression -/
+
+theorem addBase_eq_stop {b : BlockId} : ∀ {k : Cont}, k.addBase b = .stop → k = .stop
+  | .stop, _ => rfl
+  | .endBlock bs k, h => by
+    by_cases hk : k = .stop
+    · subst hk; simp [Cont.addBase] at h
+    · rw [addBase_endBlock hk] at h; cases h
+  | .seq .., h | .loopWhile .., h | .loopDo .., h | .loopFor .., h | .initRest .., h | .initSlots .., h
+  | .endSwitch .., h | .stmtExpr .., h => by simp [Cont.addBase] at h
+
+theorem addBase_inj {b : BlockId} : ∀ {k k' : Cont}, k.addBase b = k'.addBase b → k = k'
+  | .stop, k', h => (addBase_eq_stop h.symm).symm
+  | .endBlock bs k, k', h => by
+    by_cases hk : k = .stop
+    · subst hk
+      cases k' with
+      | endBlock bs' k'' =>
+        by_cases hk' : k'' = .stop
+        · subst hk'; simp [Cont.addBase] at h; simp [h]
+        · rw [addBase_endBlock hk'] at h; simp [Cont.addBase] at h; exact (hk' (addBase_eq_stop h.2.symm)).elim
+      | _ => simp [Cont.addBase] at h
+    · rw [addBase_endBlock hk] at h
+      cases k' with
+      | endBlock bs' k'' =>
+        by_cases hk' : k'' = .stop
+        · subst hk'; simp [Cont.addBase] at h; exact (hk (addBase_eq_stop h.2)).elim
+        · rw [addBase_endBlock hk'] at h; simp at h; rw [h.1, addBase_inj h.2]
+      | stop => simp [Cont.addBase] at h
+      | _ => simp [Cont.addBase] at h
+  | .seq _ k, k', h | .loopWhile _ _ k, k', h | .loopDo _ _ k, k', h | .loopFor _ _ _ _ k, k', h
+  | .initRest _ _ _ k, k', h | .initSlots _ _ _ k, k', h | .endSwitch k, k', h | .stmtExpr _ _ _ _ _ k, k', h => by
+    cases k' with
+    | endBlock bs' k'' =>
+      by_cases hk' : k'' = .stop
+      · subst hk'; simp [Cont.addBase] at h
+      · rw [addBase_endBlock hk'] at h; simp [Cont.addBase] at h
+    | _ =>
+      simp only [Cont.addBase, reduceCtorEq, Cont.seq.injEq, Cont.loopWhile.injEq, Cont.loopDo.injEq, Cont.loopFor.injEq,
+        Cont.initRest.injEq, Cont.initSlots.injEq, Cont.endSwitch.injEq, Cont.stmtExpr.injEq] at h
+      all_goals (repeat' (obtain ⟨rfl, h⟩ := h)); rw [addBase_inj h]
+
+theorem addBases_inj : ∀ (bs : List BlockId) {k k' : Cont}, k.addBases bs = k'.addBases bs → k = k'
+  | [], _, _, h => h
+  | b :: bs, _, _, h => by
+    rw [addBases_cons, addBases_cons] at h
+    exact addBase_inj (addBases_inj bs h)
+
 section
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool}
 
@@ -482,6 +530,42 @@ theorem memExpr_unfold {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
     · exact .inl ⟨h₁, h₂, fun _ _ h => by cases h⟩
     · exact .inr h
   · exact .inl hb
+
+/-- **The end of a call returned in memory at statement position**: its
+value is back (`MemMRAt.done`, with no code left) and the target ends the full expression
+(`Lc.Stmt.endFull`, freeing the call's temporaries); C ends it too
+(`Step.tmpsEnd`, freeing the same blocks and leaving the activation's
+base as it was, `dropBase_addBases`), then discards the value
+(`Step.discardV`), to the `null` statement, matched by the lowered
+continuation. -/
+theorem memExpr_end {vo mem : Bool}
+    {E : C.EnvSpec} {log : List C.Event} {i S K a' stk' m' v fp c k bs a stk m l t' P}
+    {X : SCtx} {L B}
+    (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hc : (c = .discard ∧ bs = [] ∧ ∀ v₀ fp₀, C.RExpr.val v fp ≠ .val v₀ fp₀) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
+    (hk : LowKAt fl X k L B) (hcode : cfg S K = ([] ++ .endFull :: L, B)) (hme : MemEq m m')
+    (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hinv : InvM fl vo mem ps (.expr (.val v fp) c (k.addBases bs) a stk m)) (hns : NoStutter S K)
+    (hst : Lc.Step us E log (.stmt S K a' stk' m') l t') :
+    ReachAt fl EM ps us E i (.expr (.val v fp) c (k.addBases bs) a stk m, log) l t' := by
+  rcases hc with ⟨-, -, hv⟩ | ⟨-, rfl⟩
+  · exact (hv _ _ rfl).elim
+  obtain ⟨rfl, hK₁⟩ := cfg_consD (S := S) (by rw [hcode]; rfl) hns
+  cases hst
+  have hB : (kflat K).2 = B := congrArg Prod.snd hcode
+  obtain ⟨-, -, _, _, _, -, -, -, -, k₀, hk₀, hf, hgk⟩ := hinv.sinv
+  obtain rfl := addBases_inj bs hk₀
+  have hdrop : (k.addBases bs).dropBase bs = k := dropBase_addBases bs hgk.based hf
+  have h₁ : C.Step (srcL ps) E log (.expr (.val v fp) (.tmps bs .discard) (k.addBases bs) a stk m) none
+      (.expr (.val v fp) .discard k a stk (m.freeAll bs)) := by
+    have := C.Step.tmpsEnd (L := srcL ps) (E := E) (log := log) (r := .val v fp) (bs := bs) (c := .discard)
+      (k := k.addBases bs) (a := a) (stk := stk) (m := m) rfl
+    rwa [hdrop] at this
+  refine .inr ⟨meas .skip K, (.stmt .null k a stk (m.freeAll bs), log),
+    .inl (by simpa using (cstep_plusD h₁).star.trans_plus (cstep_plusD .discardV)), .inl ?_⟩
+  refine .stmt hA hX hV (.run (n := 0) .null hk (by simp [cfg, flatS, hK₁, hB]) ?_) (Nat.le_refl _) hstk hdc
+  rw [← htm]; exact (hme.freeAll _).2
 
 end
 end VerifiedCC.Proof.Lower
