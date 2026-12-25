@@ -5481,6 +5481,19 @@ MUTATIONS += [
          test=(JUMPTESTS, "switch_enters_scope")),
 ]
 
+# goto's seek target: a function with a volatile parameter runs volEntry,
+# and its gotos to labels of its statements (not of a statement
+# expression's) seek their label there, keeping volEntry's block frame.
+VOLGOTO_TESTS = "VerifiedCC/C/SemTestsVolGoto.lean"
+MUTATIONS += [
+    dict(id="vol-goto-seek-body",
+         what="Step.gotoS: a goto in a function with a volatile parameter seeks in the body, dropping volEntry's block frame",
+         file=C_STEP,
+         hunks=[("  | gotoS {l k a stk m fs t k₁ rest a' m' k'} : seek (.label l) (if hasVolParam a.body then volEntry a.body else a.body.body) = some (fs, t) →",
+                 "  | gotoS {l k a stk m fs t k₁ rest a' m' k'} : seek (.label l) a.body.body = some (fs, t) →")],
+         test=(VOLGOTO_TESTS, "vol_goto_back")),
+]
+
 # PR 49, Codex round 1: the frontend's case conversion and duplicate
 # check (mutated in the scratch copy's LeanCFrontend package; the package
 # itself is not changed), and the jump kinds and exit depth of Lc.
@@ -5661,7 +5674,7 @@ MUTATIONS += [
 # Milestone 4, structures and unions: Codex round 2 on PR #51.
 MUTATIONS += [
     dict(id="m4s-r2-member-enum",
-         what="Slice.memberOk: a member of an enumerated type outside the slice (memberEnumOk: a missing or incomplete entry, one-byte, 'bool'-backed, bit-precise, 128-bit or GNU-wide, an enumerated bit-field, or an enumerated type in a member's function type) is of the slice",
+         what="Slice.memberOk: a member of an enumerated type outside the slice (memberEnumOk: a missing or incomplete entry, one-byte, 'bool'-backed, bit-precise or 128-bit, an enumerated bit-field, or an enumerated type in a member's function type) is of the slice",
          file=SLICE,
          hunks=[('!QualType.volatileHeld m.type && memberEnumOk es m &&', "!QualType.volatileHeld m.type &&")],
          test=(STRUCTS_TESTS, "comp_member_align_enum")),
@@ -25812,16 +25825,9 @@ MUTATIONS += [
     dict(id="ei-kind-size",
          what="enumSliceKind?: a one-byte (packed) enumerated type has a slice kind",
          file=SLICE,
-         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) && !gnuWideEnum es e then some k else none",
-                 "  | some k => if intKindOk k && !gnuWideEnum es e then some k else none")],
+         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none",
+                 "  | some k => if intKindOk k then some k else none")],
          test=(EI_T, "ei_onebyte_refused")),
-    dict(id="ei-kind-gnuwide",
-         what="enumSliceKind?: a GNU enumeration outside int (constants of the enumerated type, no fixed "
-              "underlying type) has a slice kind before E3b",
-         file=SLICE,
-         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) && !gnuWideEnum es e then some k else none",
-                 "  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none")],
-         test=(EI_T, "ei_gnuwide_refused")),
     dict(id="ei-slice-arm",
          what="CType.slice?: an enumerated type has no slice type (the E3-i admission undone)",
          file=SLICE,
@@ -26097,6 +26103,33 @@ MUTATIONS += [
                  "      (true || (!p.enums.isEmpty && f.declLocs.any (·.scope == .block)))")],
          test=(EI_D, "eii_enum_out")),
 ]
+
+# --- ENUMS.md E3b: GNU enumerators outside int, with GCC 14's typing ---
+MUTATIONS += [
+    dict(id="e3b-kind-gnuwide",
+         what="enumSliceKind?: a GNU enumeration with a constant outside int (constants of the enumerated "
+              "type, no fixed underlying type) has no slice kind (the E3b admission undone)",
+         file=SLICE,
+         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none",
+                 "  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) "
+                 "&& !(es[e]?.any fun i => i.constantsHaveEnumType && !i.fixedUnderlying) then some k else none")],
+         test=(EI_T, "e3b_gnuwide_admitted")),
+    dict(id="e3b-kind-compat",
+         what="enumSliceKind?: an enumeration whose constants have its type (constantsHaveEnumType, so "
+              "a C23 fixed-underlying one too) has the kind unsigned int, not its compatible type",
+         file=SLICE,
+         hunks=[("  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) then some k else none",
+                 "  | some k => if intKindOk k && decide (1 < (Target.x86_64_linux.intLayout k).size) "
+                 "then some (if es[e]?.any (·.constantsHaveEnumType) then .uint else k) else none")],
+         test=(EI_T, "e3b_gnuwide_kind")),
+    dict(id="e3b-const-range",
+         what="Typed.constOk: a constant is checked against int's range, not its type's range",
+         file=TYPED,
+         hunks=[("  | some (.int k) => decide (VerifiedCC.C.InRange Target.x86_64_linux k v)\n  | _ => false\n\n/-- The integer conversion kinds. -/",
+                 "  | some (.int _) => decide (VerifiedCC.C.InRange Target.x86_64_linux .int v)\n  | _ => false\n\n/-- The integer conversion kinds. -/")],
+         test=(EI_T, "e3b_gnuwide_admitted")),
+]
+
 
 # --- ENUMS.md E2c: enumerated parameters ---
 C_TESTS_EP = "VerifiedCC/C/SemTestsEnumParams.lean"

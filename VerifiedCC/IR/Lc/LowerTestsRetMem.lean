@@ -81,7 +81,7 @@ def memRets : Lc.Stmt → List (Option (Nat × Nat × List Nat))
     match d, s, r with
     | .temp ⟨0⟩, .slot x, ⟨.ptr, .temp ⟨0⟩⟩ => [some (x, n, pad)]
     | _, _, _ => [none]
-  | .instr (.copy ..) | .instr (.exposeFrags ..) | .ret (some _) => [none]
+  | .instr (.copy ..) | .ret (some _) => [none]
   | .seq a b | .ite _ a b => memRets a ++ memRets b
   | .block b | .loop b | .scope _ b | .label _ b | .case _ _ _ b | .dflt _ b | .switch _ b
   | .dynExit _ b => memRets b
@@ -128,7 +128,6 @@ def src₁ : String :=
 #guard (funcOf src₁ "f").map (fun fn => memRets fn.body) = some [some (1, 24, [])]
 #guard (funcOf src₁ "f").map (fun fn => (tags fn.body).drop ((tags fn.body).length - 3)) = some
   ["copy 24", "ret value", "end"]
-#guard (funcOf src₁ "f").map (fun fn => (tags fn.body).contains "exposeFrags 24") = some false
 #guard (funcOf src₁ "f").map (·.resBytes) = some (some 24)
 -- The recorded size is the result's own: 40 bytes for a structure of
 -- five `long`s; none for a scalar pointer result, returned in a

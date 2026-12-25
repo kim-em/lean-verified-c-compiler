@@ -1350,6 +1350,7 @@ theorem ldX_silent {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k : Lc.Cont)
   rintro ⟨ev, s', h⟩
   cases h with
   | vol hv => cases hv
+  | atomVol hv => cases hv
   | call hc => cases hc
 
 /-- **The second entry read is silent**, as `ldX_silent`. -/
@@ -1358,6 +1359,7 @@ theorem ldC_silent {E : C.EnvSpec} {log : List Event} (a : Lc.Act) (k : Lc.Cont)
   rintro ⟨ev, s', h⟩
   cases h with
   | vol hv => cases hv
+  | atomVol hv => cases hv
   | call hc => cases hc
 
 end Prologue

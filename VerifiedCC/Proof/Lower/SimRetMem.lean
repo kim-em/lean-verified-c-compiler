@@ -421,6 +421,7 @@ theorem retMem_run {vo : Bool} (hS : SettingAt fl vo ps us) (hU : Progress.Units
     | copyZero => omega
   | instrUB _ _ hno => exact absurd ⟨_, _, hcopyL hsl⟩ hno
   | vol hv => cases hv
+  | atomVol hv => cases hv
   | volUB hv => cases hv
   | call hc => cases hc
   | callUB hc => cases hc

@@ -158,6 +158,7 @@ theorem done_cond {vo : Bool} (hS : SettingAt fl vo ps us) {i S K a' stk' m' e c
     | callUB hcall => simp [Cfg.isCall] at hcall
     | vol hs => cases hs
     | volUB hv => cases hv
+    | atomVol hs => cases hs
   | @flt f x =>
     cases ht : C.truth m v with
     | none => exact .inl (reach_condUBD hcond ht)

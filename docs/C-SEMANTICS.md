@@ -2572,9 +2572,8 @@ docs/design/ENUMS.md E4: its bytes are its compatible type's, none of
 them padding, `C.PadAt`, so the copy keeps them), array (of a nonzero
 length) or such structure types, none a bit-field or `volatile` (so no
 union, `long double`, atomic or complex member, no enumerated one of no
-kind of the slice, one byte wide, bit-precise, 128-bit, incomplete or a
-GNU enumeration with a constant outside `int`, and no flexible array
-member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
+kind of the slice, one byte wide, bit-precise, 128-bit or incomplete,
+and no flexible array member: `Slice.copyTyOk`); the compiler copies its bytes (`Instr.copy`, which
 the overlap rule's exact overlap, `x = x`, also runs, 6.5.16.1p3).
 These rules are gates in addition to the slice's other refusals, which
 still apply: with `union U { struct S s; int a; } g;`, `(g.s = src, g.a
@@ -2606,9 +2605,7 @@ outside the slice whatever its objects' initialisers store), members of
 a type naming an enumerated type outside the slice (`Slice.memberEnumOk`:
 since docs/design/ENUMS.md E3-i a member may be of a multi-byte
 enumerated type of the slice, an array of one or a pointer to one; a
-one-byte, bit-precise, 128-bit or incomplete enumerated type, a GNU one
-with a constant outside `int` and no fixed underlying type
-(`Slice.gnuWideEnum`, which has an access but no slice kind until E3b),
+one-byte, bit-precise, 128-bit or incomplete enumerated type,
 an enumerated bit-field, and one inside a function type stay out), `_Bool` members (and arrays of `_Bool`
 as members: `CType.boolHeld`; for now, as a restriction: a `_Bool`
 member's byte can be written through a union's other members or left by
@@ -3063,9 +3060,10 @@ destination's padding through a character type is defined. Indeterminate member 
   domain too. The intake refuses the selection of a bit-field from an
   aggregate value (an ordinary bit-field member is laid out and in, C17
   6.7.2.1p5), enumerated bit-fields (their layout), and enumerated
-  members outside the slice (one-byte, bit-precise, 128-bit, incomplete
-  or GNU-wide ones, `Slice.memberEnumOk`); a multi-byte enumerated member
-  is in since docs/design/ENUMS.md E3-i.
+  members outside the slice (one-byte, bit-precise, 128-bit or
+  incomplete ones, `Slice.memberEnumOk`); a multi-byte enumerated member
+  is in since docs/design/ENUMS.md E3-i, a GNU one with a constant
+  outside `int` since E3b.
 * An empty structure (a GNU extension; 6.7.2.1p8 makes one undefined)
   is no parameter (`BindParams.consAgg` asks a positive size).
 * A store to a member of a union, of structure type as of scalar type,
@@ -3890,6 +3888,41 @@ initialiser and `cast` for a cast (`frontend_enum_float_conv`,
 `frontend_enum_cast_flag`); a cast of a pointer to an enumerated type is
 `pointerToInt`, and an implicit one (a return of a pointer from an
 `enum` function) is refused (`conv.pointer-to-int`).
+
+<a id="c17-845-1"></a>*More defined than C17 (6.7.2.2p2, 5.1.1.3p1;
+a GNU extension): forbids* treating a program as undefined, or rejecting
+it after the diagnostic, on the ground that an enumeration constant's
+value (without a fixed underlying type) is not representable as an
+`int` (`enum W { LOW = 0, HIGH = 1ULL << 40 };`). C17 makes that a
+constraint violation: an implementation must diagnose it (5.1.1.3p1),
+and C17 does not define the behaviour of a program that has one. Such a
+program is then admitted as the GNU extension, typed as GCC 14 types it,
+as ledger 191 has the GNU extensions' values follow GCC 14
+(docs/design/ENUMS.md, ruling 2, since E3b), where the slice's other
+checks admit it: its compatible type must be a kind of the slice
+(`Slice.enumSliceKind?`; one needing a 128-bit type is not), and the
+program can still be undefined, or refused, for any other reason. In a
+GNU dialect the frontend diagnoses the value with a warning
+(`enum.value-out-of-range`, which tests/run.sh's intake loop expects for
+the E3b fixtures in their `.stderr` files), except after `__extension__`
+or in a system header, where it is silent, as GCC's `-pedantic` is; so
+there the diagnostic of 5.1.1.3p1 is not issued, a further departure
+of the extension. In a strict dialect (`-std=c17`) it is an error. Its
+compatible type is GCC's choice (above): `unsigned
+long` for `W`, `long` for `enum M { MA = -1, MB = 0x80000000u }`, and
+`unsigned int` for `enum Q { QA = 0xFFFFFFFFu }`, whose type is four
+bytes although its constant is outside `int`. After the closing brace
+every constant has the enumerated type (`EnumInfo.constantsHaveEnumType`), the ones that fit
+in `int` too. So `sizeof LOW` is 8, `_Generic(LOW, enum W: 1, default:
+0)` is 1, and `LOW - 1` is `ULONG_MAX`. GCC 11 gives `LOW` type `int`
+(4, 0 and -1). Inside the enumerator list a constant keeps its
+provisional type, so in `enum P { PA = 1, PB = sizeof(PA) + 0x100000000
+};` `PB` is 4294967300 for GCC 11 and 14 alike. An enumeration without a
+fixed underlying type whose constants all fit in `int` keeps them `int`
+(6.7.2.2p3), in the same unit too. The tests check these values against GCC 14.2
+(tests/gcc14/enum-wide-typing.c, with its expected output pinned,
+since the host's GCC may be 11; `VerifiedCC/C/SemTestsEnumAbiFrontend.lean`
+`frontend_enum_wide`).
 
 <a id="c17-1351-1"></a>*More defined than C17 (6.7.2.2p1, p4, 6.3.1.4p1, 6.3.1.7p2,
 6.3.2.3p6; a C23 fixed underlying type, an extension): forbids* treating as undefined or
@@ -5813,20 +5846,26 @@ every `case` value to be representable in it (`WellTyped`'s `switch` and
 `case` values are integers in the same range and are compared as
 integers.
 
-* **Jump targets** (`JumpTo`, `seek`). A jump goes to a statement of the
-  function body (`goto l`: the statement labelled `l`; labels have
-  function scope, 6.2.1p3, so `seek` looks inside nested blocks, loops,
-  `if` arms and nested `switch`es) or of the `switch` body (the `case`
-  label whose range holds the value, 6.8.4.2p4, else the `default` label,
-  6.8.4.2p5; the labels of a nested `switch` are its own, 6.8.4.2p3, so
-  `seek` does not look inside one). `seek` returns the target and the
-  frames of its continuation (`PathFrame`, outermost first): the rest of
-  each compound statement after it, each block on the way (by its
-  objects' names), the end of each loop body (so that the loop runs on
-  after the jump, as if the body had been entered in order), the end of
-  a nested `switch`. Labels do not alter the flow of control (6.8.1p4):
-  a labelled statement, and a `case` or `default` label reached in order
-  (fall-through), runs its statement (`labelS`, `caseS`, `defaultS`).
+* **Jump targets** (`JumpTo`, `seek`). A jump goes to a statement inside
+  the statement the function runs (`goto l`: the statement labelled `l`
+  there; the function runs its body, or, for a function with volatile
+  parameters, `volEntry`'s block around it, whose labels are the body's,
+  so a jump keeps that block's frame, `vol_goto_back`; without one the
+  jump seeks in the body, `novol_goto_back`; a label in a statement
+  expression is found by `Cont.seekIn` instead, *Jumps inside*; labels
+  have function scope, 6.2.1p3, so `seek` looks inside nested blocks,
+  loops, `if` arms and nested `switch`es) or of the `switch` body
+  (the `case` label whose range holds the value, 6.8.4.2p4, else the
+  `default` label, 6.8.4.2p5; the labels of a nested `switch` are its
+  own, 6.8.4.2p3, so `seek` does not look inside one). `seek` returns the
+  target and the frames of its continuation (`PathFrame`, outermost
+  first): the rest of each compound statement after it, each block on the
+  way (by its objects' names), the end of each loop body (so that the
+  loop runs on after the jump, as if the body had been entered in order),
+  the end of a nested `switch`. Labels do not alter the flow of control
+  (6.8.1p4): a labelled statement, and a `case` or `default` label reached
+  in order (fall-through), runs its statement (`labelS`, `caseS`,
+  `defaultS`).
 * **`switch`** (6.8.4.2). The controlling expression is a full
   expression (`switchS`, `ExprCont.switchCond`). Its value `n`, an
   integer, selects the target (`selectCase`: a `case` whose range holds
@@ -10797,13 +10836,18 @@ It keeps what involves no such value: the enumeration constants of an
 enumeration without a fixed underlying type whose constants all fit in
 `int`, which have type `int` (C17 6.7.2.2p2–p3; `enum E { A }; int
 f(void) { return A; }`). The pinned frontend gives the constants of
-other enumerations the enumerated type, so a use of one as a value that
-reaches the slice is refused (one the frontend folds into a constant
-first, as in the static initializer of `enum E : int { A = 7 }; struct
-S { int x; }; struct S s = {A};`, is kept, as the integer it folds to): those of a C23 enumeration with a fixed underlying type (`enum
-E : int { A }; int f(void) { return A; }`) and, in GNU mode, those of an
-enumeration with a constant outside `int` (even `A` of `enum E { A = 1,
-WIDE = 4294967296UL };`). It also keeps a
+other enumerations the enumerated type: those of a C23 enumeration with
+a fixed underlying type (`enum E : int { A }; int f(void) { return A;
+}`) and, in GNU mode, those of an enumeration with a constant outside
+`int` (even `A` of `enum E { A = 1, WIDE = 4294967296UL };`, as GCC 14
+gives, *Enumerated types (`intKindIn`)*). Such a constant is a value of
+its enumerated type, which can pass the value-type check where that type
+is of the slice (`Slice.enumSliceKind?`; the GNU ones since
+docs/design/ENUMS.md E3b), subject to the checks at its use (a static
+initialiser in a unit with such a GNU enumeration names no identifier,
+`Driver/BoolInit.lean`'s `scopeHazard`), and is refused otherwise (one the frontend folds into a constant first, as
+in the static initializer of `enum E : int { A = 7 }; struct S { int x;
+}; struct S s = {A};`, is kept, as the integer it folds to). It also keeps a
 declaration of a function with an enumerated signature that the program
 never calls (`enum E get(void);`, not checked by `Slice.checkFunType`). The boundary
 relation takes an enumerated value as its compatible integer type's ABI
@@ -12692,10 +12736,10 @@ of a function no unit of the link defines
 (`Driver.CLinkCheck.enumOutOK`). A multi-byte enumerated object has its compatible
 integer type's access (`C.chunkOf`); a one-byte, bit-precise or
 incomplete one has none, nor has an enumerated bit-field (a character
-lvalue reads a member's representation, 6.5p7; *Restrictions*). A
-multi-byte GNU enumeration with a constant outside `int` and no fixed
-underlying type has an access but stays outside the intake until
-docs/design/ENUMS.md E3b (`Slice.gnuWideEnum`). A complex member has
+lvalue reads a member's representation, 6.5p7; *Restrictions*). The
+intake's exclusion of a GNU enumeration with a constant outside `int`,
+which had an access already, is gone since docs/design/ENUMS.md E3b, for
+the kinds of the slice. A complex member has
 its rules (its loads, stores and parts, and `Red.memberVal`'s decoding
 of it; *Complex types*), and an atomic one its atomic operations
 (*Atomics*), but complex and atomic types stay outside the intake,
@@ -15106,6 +15150,7 @@ contracts'). Two readings apply where C99's words are weaker:
 | [Linking, *Common symbols*](#c17-164) | 6.9p5, J.5.11 | treating as undefined a program whose units each have a common tentative definition of one object that meet `Linked.WF` |
 | [Linking, *Binding across images*](#c17-173) | 6.9p5 | treating an admitted program as undefined because two of its images define the same identifier with external linkage, a library identifier among them (for an identifier more than one image exports, the first image's definition prevails and the later ones are dropped, `Linked.demoteLosers`; one an image does not export is that image's own, spelt apart, and both definitions are kept) |
 | [Conversions, *Enumerated types*](#c17-1351-1) | 6.7.2.2p1, p4, 6.3.1.4p1, 6.3.1.7p2, 6.3.2.3p6 | treating as undefined or unreachable a conversion of a real or complex floating value, or of a pointer, to an enumerated type with the C23 fixed underlying type `bool` (the truth value, as the conversion to `_Bool` gives, as GCC 14 does) |
+| [Conversions, *Enumerated types*](#c17-845-1) | 6.7.2.2p2, 5.1.1.3p1 | treating a program as undefined, or rejecting it after the frontend's diagnostic, on the ground that an enumeration constant without a fixed underlying type is not representable as an `int`, where the slice's other checks admit it (the GNU extension, typed as GCC 14 types it: the enumerated type for every constant after the closing brace, and GCC's compatible type; no diagnostic after `__extension__` or in a system header) |
 | [Linkage attributes and inline definitions](#c17-73) | 6.7.4p7 | using the inline definition for a call made through a pointer (devirtualising `p()` into the inline body) |
 | [Linkage attributes and inline definitions](#c17-74) | 6.7.4p7 | choosing different definitions at different evaluations of one call position (peeling a loop and inlining only one iteration's call) where the two definitions behave differently, and treating as undefined an execution that is undefined only under such a mixed choice |
 | [Linkage attributes and inline definitions](#c17-75) | 6.7.4p3, 6.9p5 | rejecting the program, or discarding its elaborated execution, on the strength of an erased reference to a `static` identifier in an inline definition with external linkage, or of an erased use of an inline-only function with no external definition, or of a use of an undefined symbol in an uncalled inline-only body, which the AST keeps but link checks ignore (`liveUsedSyms` checks `liveProg` without that body, so `ResolveOK.weakRefs` asks no definition of `missing` for an uncalled `inline int helper(void) { return missing(); }`, though 6.9p5 counts the use) |
@@ -17782,20 +17827,18 @@ a byte swap whose result type is not its operand's (`checkBuiltinTy`;
 the judgement asks only an unsigned type of the width of each),
 a `__builtin_memcpy` size that converts an integer constant
 whose type is not an integer type of the slice, `const` or not (an
-enumerated, `__int128` or `volatile` one; `memcpyLen?`: the frontend
+enumerated one with no slice kind, an `__int128` or a `volatile` one; `memcpyLen?`: the frontend
 gives an integer literal an unqualified standard type, and a C17
 enumeration constant type `int`, 6.7.2.2p3; but a constant of a C23
 enumeration with a fixed underlying type has the enumerated type (C23,
 *Enumeration specifiers*), and so have all the constants of one without
 a fixed type once one of them is outside the range of `int` (C23; the
-frontend does this in GNU17 too, with a warning), so
-`enum count { N = 1, WIDE = 4294967296UL };` and
-`__builtin_memcpy(d, s, N)` is refused from source, a GNU-wide
-enumeration being outside the slice (E3b); since docs/design/ENUMS.md
-E3-i an enumerated type of the slice is a length, through the
-conversion arm, as for `enum count : unsigned int { N = 1 };`, whose C23
-syntax the frontend's tests reach although the driver accepts no C23
-input), and a
+frontend does this in GNU17 too, with a warning, as GCC 14 does). Since
+docs/design/ENUMS.md E3-i an enumerated type of the slice is a length
+through the conversion arm, as for `enum count : unsigned int { N = 1
+};`, whose C23 syntax the frontend's tests reach although the driver
+accepts no C23 input, and since E3b so is a GNU one, as for `enum count
+{ N = 1, WIDE = 4294967296UL };` and `__builtin_memcpy(d, s, N)`), and a
 `__builtin_memcpy` whose own type is not `void *` (`slice.expr`; the
 judgement asks only that it be `d`'s type up to typedef names, so
 `void * const`, an aligned `void *` and `const void *` are admitted,
@@ -18622,9 +18665,10 @@ refusal.
   (`ptrAlign`, the structure's alignment at the innermost depth; `c17-129`'s
   case, as for a structure pointer), a pointer to a `va_list` object
   excepted (`slice.va-list-ptr` where `Slice.typeReject` refuses it); the
-  enumerated pointees outside the slice (one-byte, bit-precise, 128-bit,
-  incomplete or GNU-wide, `enumSliceKind?`; the others are in since
-  docs/design/ENUMS.md E3-i and judged at the value as an integer
+  enumerated pointees outside the slice (one-byte, bit-precise, 128-bit
+  or incomplete, `enumSliceKind?`; the others are in since
+  docs/design/ENUMS.md E3-i, GNU ones with a constant outside `int` since
+  E3b, and judged at the value as an integer
   pointee is), atomic, complex and x87 pointees stay outside the slice. The other exemption stays a model choice: a
   conversion **from** `void *` (`struct S *s = v`, `int *p = v`) checks
   no alignment for any destination type (`fromVoidPtr`, *Alignment*, and
