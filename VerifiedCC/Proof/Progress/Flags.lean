@@ -17,7 +17,10 @@ one positional `Bool` each, so that a further flag is one more field:
   `GoodStepAt` and `UnitsAt.typed` type at it and, at `true`, refuse
   the forms excluded at `va` (`Stmt.hasVlaStore`); `GoodCAt .vlaBound`
   (a bound's store) arises only at `true`; `SInvAt.progress` at `true`
-  takes `StateShape`.
+  takes `StateShape`;
+* `am`: atomic operations (`Typed`'s `atom`; docs/design/ATOMICS.md,
+  the A5-3 row). `GoodSAt`, `GoodStepAt` and `UnitsAt.typed` type at
+  it; the steps keep `SInvAt` and it makes progress at either value.
 
 `{}` is the default index, with every flag `false`. The trusted checker
 (`Frontend.Typed.checkAt`) keeps its positional flags.
@@ -33,6 +36,8 @@ structure Flags where
   vo : Bool := false
   /-- Variably modified types. -/
   va : Bool := false
+  /-- Atomic operations (`Typed`'s `atom`, docs/design/ATOMICS.md, A5-3). -/
+  am : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 end VerifiedCC.Proof.Progress

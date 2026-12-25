@@ -56,8 +56,8 @@ is `false`), and a returning state's result type is not excluded
 either, at both flags. So `SInv` alone does not say a state has no
 floating value: a `.ret` state of a `double` function with the memory's
 facts has it; what rules floats out at `false` is its reachability from
-units with `UnitsAt ⟨false, vo, false⟩`. The steps keep it at either flag
-`fl`, and at either flag `va`, at `vo = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va⟩`, a state with it, the
+units with `UnitsAt ⟨false, vo, false, am⟩`. The steps keep it at either flag
+`fl` and `am`, and at either flag `va`, at `vo = false` and `am = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va, am⟩`, a state with it, the
 jump invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
 locals' shape (`StateShape`) is final, undefined behaviour, an
 environment violation, a fault or a trap, or has a step
@@ -448,10 +448,10 @@ def stepRefs : InitStep → List String
 
 /-- A statement of the activation `a` (of a function of unit `P`) with
 the names `B` in scope, typed at the flags `F` (`Typed.stmt` at
-`F.fl`, `F.va` and `F.vo`), and at `F.va` with no form excluded at `va`
+`F.fl`, `F.va`, `F.vo` and `F.am`), and at `F.va` with no form excluded at `va`
 (`Stmt.hasVlaStore`). -/
 def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo F.am) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
@@ -468,7 +468,7 @@ def SEAt (F : Flags) (P : Program) (a : Act) (B : List String) (e : RExpr) (c : 
 `F`, and at `F.va` with no form excluded at `va`
 (`InitStep.hasVlaStore`). -/
 def GoodStepAt (F : Flags) (P : Program) (a : Act) (B : List String) (ty : QualType) (st : InitStep) : Prop :=
-  ((!F.va || !InitStep.hasVlaStore st) && Typed.initStep (ctxOf P a) ty st F.fl F.va F.vo) = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
+  ((!F.va || !InitStep.hasVlaStore st) && Typed.initStep (ctxOf P a) ty st F.fl F.va F.vo F.am) = true ∧ scStep P.enums B st = true ∧ ∀ r ∈ stepRefs st, r ∈ usedSyms P
 
 /-- `GoodStepAt` without the floats slice, at `vol := false`. -/
 abbrev GoodStep := GoodStepAt {}
@@ -733,7 +733,7 @@ def bodyVaOk (P : Program) (b : FunctionBody) : Bool :=
   !Stmt.hasVlaStore b.body && b.locals.toList.all fun v => (Slice.QualType.vlaObject? P.enums v.type).isNone
 
 /-- The units: in the first slice, with the typing facts of `Typed` at
-the flags `F` (`Typed.checkAt F.fl P F.va F.vo`: the floats slice, the
+the flags `F` (`Typed.checkAt F.fl P F.va F.vo F.am`: the floats slice, the
 variably modified types and volatile lvalues, which
 `Slice.QualType.sliceV?` types at `true`; volatile part (c), c-2a-iii;
 at `F.va`, `Typed.func` checks the bodies at `vol := false` whatever
@@ -745,7 +745,7 @@ the slice. -/
 structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
   typed : ∀ P ∈ L.units, ((!F.va || P.functions.toList.all fun d => d.body.all fun b => bodyVaOk P b) &&
-    Typed.checkAt F.fl P F.va F.vo) = true
+    Typed.checkAt F.fl P F.va F.vo F.am) = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
   declared ones (`Slice.checkFunction`; at `true`, as floating types
@@ -771,7 +771,7 @@ abbrev Units := UnitsAt {}
 
 /-- The typing of a unit of `UnitsAt`, at its flags. -/
 theorem UnitsAt.checkAt {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units) :
-    Typed.checkAt F.fl P F.va F.vo = true := by
+    Typed.checkAt F.fl P F.va F.vo F.am = true := by
   have h := hU.typed P hP
   simp only [Bool.and_eq_true] at h
   exact h.2

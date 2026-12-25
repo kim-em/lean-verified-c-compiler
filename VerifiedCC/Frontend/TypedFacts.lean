@@ -37,7 +37,7 @@ the array it initialises, of `n` elements of an integer kind `k` of the
 slice, within the object, with no volatile part and not inside a
 volatile object, and the counts `C.Step.initString` asks for. -/
 theorem Typed.strStep_facts {X : Typed.Ctx} {ty : QualType} {path : Array SubobjectStep} {units : Array Nat}
-    {count : Nat} {fl vla vo : Bool} (h : Typed.initStep X ty (.string path units count) fl vla vo = true) :
+    {count : Nat} {fl vla vo am : Bool} (h : Typed.initStep X ty (.string path units count) fl vla vo am = true) :
     ∃ off sty k qs a n, C.subobject X.T X.P.composites X.P.enums ty path.toList = some (off, sty) ∧
       sty.ty = .array (.mk (.int k) qs a) (.fixed n) ∧ Slice.intKindOk k = true ∧ C.hasVolatile sty = false ∧
       C.volAbove X.P.composites ty path.toList = false ∧ count = min n units.size ∧ units.size ≤ n + 1 ∧
@@ -72,8 +72,8 @@ theorem Typed.usedDecls (h : Typed p) : Typed.usedDeclsOk p true true = true := 
 
 /-- A function `Typed.func` accepts has no volatile parameter (they are
 of slice types, which are not `volatile`). -/
-theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func T p d body = true) : C.hasVolParam body = false := by
+theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBody} {am : Bool}
+    (h : Typed.func T p d body false false false am = true) : C.hasVolParam body = false := by
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
   have hs := h.1.1.1.1.1.1.1.2
   simp only [C.hasVolParam, List.any_eq_false]
@@ -128,8 +128,8 @@ theorem TypedAt.funcs {fl : Bool} (h : TypedAt fl p) : ∀ f ∈ p.functions.toL
 /-- **A variadic definition `Typed.func` accepts has a prototype** (C17
 6.7.6p1: a function declarator with an identifier list has no ellipsis;
 `Typed.func` asks it). -/
-theorem Typed.func_variadicProto {fl vo : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func T p d body fl false vo = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
+theorem Typed.func_variadicProto {fl vo am : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body fl false vo am = true) (hv : d.type.variadic = true) : d.type.prototyped = true := by
   cases hp : d.type.prototyped
   · cases fl <;> simp [Typed.func, hv, hp] at h
   · rfl
@@ -145,8 +145,8 @@ theorem flt_notVolatile {t : QualType} (h : (Slice.QualType.flt? t).isSome = tru
 
 /-- `Typed.func_noVolParam` at either flag: a floating parameter's type
 is unqualified (`QualType.flt?`). -/
-theorem Typed.func_noVolParamAt {fl : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func T p d body fl = true) : C.hasVolParam body = false := by
+theorem Typed.func_noVolParamAt {fl am : Bool} {T : Target} {d : FunctionDecl} {body : FunctionBody}
+    (h : Typed.func T p d body fl false false am = true) : C.hasVolParam body = false := by
   cases fl
   · exact Typed.func_noVolParam h
   · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h

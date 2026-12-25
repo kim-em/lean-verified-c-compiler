@@ -170,7 +170,7 @@ example {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt true vo ps us)
 invariant and result at the volatile flag, none of them from the
 setting's flags-off typing, and with no intake excluding volatile objects: a unit with
 volatile parameters or automatic objects is covered. -/
-example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
+example {ps us} [Profiles ps] (hU : Progress.UnitsAt ⟨true, true, false, false⟩ (srcL ps)) (hV : ObjsVolOK ps)
     (hR : RetsOKAt true ps)
     {E log i v k a stk m K a' stk' m' l t'}
     (hms : MSAt (exprMatchAt true us) ps us true i (.ret v K a' stk' m') (.ret v k a stk m))
