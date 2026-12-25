@@ -589,6 +589,22 @@ macro "nc_simp" : tactic => `(tactic| simp_all [stNC, kNC, ecNC, stkNC, actNC, r
     stmtNC, optNC, stmtArrNC_iff, stmtListNC_iff, stepArrNC_eq, stepListNC_iff, slotNC, allocLocals_body,
     enter_body, addBase_nc, dropBase_nc, addTmp_nc, Act.bind, stkNC_recordEvs, exprArrNC_iff, optRNC])
 
+/-- The statement a function runs (`Step`'s `goto` rules seek in it)
+has no call when its body has none: `volEntry`'s initialisations read
+the parameters (`paramRead`), calling nothing. -/
+theorem entry_nc (b : FunctionBody) (h : stmtNC b.body = true) :
+    stmtNC (if hasVolParam b then volEntry b else b.body) = true := by
+  split
+  · rw [volEntry, stmtNC, stmtArrNC_iff]
+    intro s hs
+    simp only [Array.toList_push, List.toList_toArray, List.mem_append, List.mem_filterMap, List.mem_singleton] at hs
+    rcases hs with ⟨p, -, hp⟩ | rfl
+    · split at hp
+      · cases hp; simp [stmtNC, stepArrNC_eq, stepListNC, paramRead, exprNC, nodeNC]
+      · cases hp
+    · exact h
+  · exact h
+
 set_option maxHeartbeats 8000000 in
 /-- **Every silent step keeps `stNC`.** -/
 theorem step_nc {L : Linked} {E : EnvSpec} {log : List Event} {s s' : State} (h : Step L E log s none s')
@@ -604,12 +620,12 @@ theorem step_nc {L : Linked} {E : EnvSpec} {log : List Event} {s s' : State} (h 
   case breakS => have := breakOut_nc ‹_› (hS hs).2.1; nc_simp
   case continueS => have := continueAt_nc ‹_› (hS hs).2.1; nc_simp
   case gotoLeave l k a stk m fs t k₁ rest hseek hkept _ =>
-    have h1 := seek_nc _ _ hseek (hS hs).2.2.1
+    have h1 := seek_nc _ _ hseek (entry_nc a.body (hS hs).2.2.1)
     have h2 := keptPart_nc a k.scopes h1.1 (base_nc _ (hS hs).2.1)
     rw [hkept] at h2
     nc_simp
   case gotoS l k a stk m fs t k₁ rest a' m' k' hseek hkept _ hent =>
-    have h1 := seek_nc _ _ hseek (hS hs).2.2.1
+    have h1 := seek_nc _ _ hseek (entry_nc a.body (hS hs).2.2.1)
     have h2 := keptPart_nc a k.scopes h1.1 (base_nc _ (hS hs).2.1)
     rw [hkept] at h2
     have h3 := enter_nc hent h2.2 h2.1

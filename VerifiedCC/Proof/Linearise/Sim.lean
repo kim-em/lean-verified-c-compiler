@@ -1364,18 +1364,14 @@ theorem step_run (hok : ∀ U ∈ us, OkD U) : ∀ (n : Nat) {s : Lc.Stmt} {k : 
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) (L := L) hck hds (SI.skip hk) hLR hax
           hsuf.tail hstk htm) (.instr hx)
-      | opUB hc hv hno hna hnf =>
+      | opUB hc hv hno hna =>
         refine Goal.bad (.instrUB hc hv (fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩)
-          (fun ⟨ev, ρ', m', h⟩ => hna ⟨ev, ρ', m', h.atomVolEv, ?_⟩) fun h => hnf ?_)
+          (fun ⟨ev, ρ', m', h⟩ => hna ⟨ev, ρ', m', h.atomVolEv, ?_⟩))
         · show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
         · show AtomVolInstrStep _ _ _ _ _ _ _; rw [ctx_cact]; exact h
-        · change Cfg.ExposeFails (instrSem.eval _ _) _ _; rw [ctx_cact]; exact h
       | vaArgPlacedUB hva hrm hno =>
         refine Goal.bad (.vaArgPlacedUB hva hrm fun ⟨ρ', m', h⟩ => hno ⟨ρ', m', ?_⟩)
         show InstrStep _ _ _ _ _ _; rw [ctx_cact]; exact h
-      | exposeRefused hf =>
-        change Cfg.ExposeFails (instrSem.eval _ _) _ _ at hf; rw [ctx_cact] at hf
-        exact Goal.step .refused (.exposeRefused hf)
       | @vol _ _ _ _ _ _ ev ρ' m' _ _ hx =>
         rw [ctx_cact] at hx
         exact Goal.step (Rel.run (a := { a with temps := ρ' }) (t := kt) (L := L) hck hds (SI.skip hk) hLR hax

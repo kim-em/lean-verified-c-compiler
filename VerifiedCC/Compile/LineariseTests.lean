@@ -569,7 +569,7 @@ theorem lin_const_vla (E : EnvSpec) :
   refine ⟨by decide, by decide, rfl, rfl, _, _,
     .dynAlloc (sz := 8) (d := { id := 6, type := cintN }) (by decide) rfl rfl rfl
       ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
-    rfl, rfl, .opUB rfl rfl ?_ (noAtomVol rfl) nofun⟩
+    rfl, rfl, .opUB rfl rfl ?_ (noAtomVol rfl)⟩
   rintro ⟨ρ', m', hx⟩
   cases hx with
   | store hp _ hs _ =>
@@ -623,7 +623,7 @@ theorem lin_volatile_vla (E : EnvSpec) :
   refine ⟨by decide, by decide, rfl, rfl, _, _,
     .dynAlloc (sz := 8) (d := { id := 6, type := vintN }) (by decide) rfl rfl rfl
       ⟨_, consistent_spread (spread_empty.allocDyn (by decide) _)⟩,
-    rfl, rfl, .opUB rfl rfl ?_ (noAtomVol rfl) nofun⟩
+    rfl, rfl, .opUB rfl rfl ?_ (noAtomVol rfl)⟩
   rintro ⟨ρ', m', hx⟩
   cases hx with
   | store hp _ hs hv =>

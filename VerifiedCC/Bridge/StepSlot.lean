@@ -70,7 +70,7 @@ theorem opSim (hwf : FL.WF gs) (hok : ProgOk gs) : OpSim gs E FL m₀ := by
       fun ⟨_, _, _, _, h⟩ => (static_of_code hok.static hcode.1).1 _ List.mem_cons_self |>.not_atomVol h
     have bad : isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i m ρ' m') →
         SilentBad (Cfg.lts gs E) (.run (.op i :: body) term a stk m, log) :=
-      fun hv hex => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex hna (hMI.not_exposeFails _ _))), Or.inl trivial⟩
+      fun hv hex => ⟨_, Star.single (l := none) (cstep (Step.opUB (R := instrSem) hi hv hex hna)), Or.inl trivial⟩
     -- A `va_arg` with no step at some placement (`vaArg_sim`).
     have placed : ∀ {M}, i.isVaArg = true → C.Mem.RevealMore m M →
         (¬ ∃ ρ' m', InstrStep (a.ctx gs) a.temps i M ρ' m') →

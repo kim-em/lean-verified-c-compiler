@@ -107,4 +107,47 @@ theorem frontend_take_get : True := by
       "enum u { A, B }; void take(enum u); enum u get(void); void f(void) { take(get()); }") true
   trivial
 
+/-- The returned operand of `f`'s first statement, under the `assign`
+conversion to the result type: an integer constant's value and type, or
+a `sizeof` type's size, as `(value, type)`. -/
+def retConst (src : String) : Except String (Int × CType) := do
+  let ss ← SemTestsSmallGapsFrontend.stmtsOf "" src
+  match ss with
+  | .ret (some (.mk (.conv .assign (.mk (.intConst v) ty _ _) _ _ _) _ _ _)) :: _ => return (v, ty.ty)
+  | .ret (some (.mk (.intConst v) ty _ _)) :: _ => return (v, ty.ty)
+  | .ret (some (.mk (.conv .assign (.mk (.sizeofType _ n _) ty _ _) _ _ _) _ _ _)) :: _ => return (n, ty.ty)
+  | _ => throw "no constant return"
+
+/-- The compatible types and the constants' typing flag of the program's
+enum entries, in order. -/
+def wideOf (src : String) : Except String (List (IntKind × Bool)) :=
+  match parse "" src with
+  | .error ids => .error s!"rejected: {ids}"
+  | .ok p => .ok (p.enums.toList.map fun i => (i.compatible, i.constantsHaveEnumType))
+
+/-- **GNU enumerations with a constant outside `int`, at the frontend**
+(docs/design/ENUMS.md E3b; docs/C-SEMANTICS.md, *Enumerated types*): the
+pinned frontend gives them GCC 14's types, as measured with GCC 14.2
+(`-std=gnu17`; tests/gcc14/enum-wide-typing.c). The compatible type is
+`unsigned long` for `W`, `long` for `M`, `unsigned int` for `Q`, and
+after the closing brace every constant has the enumerated type, those
+that fit `int` too (`LOW`, `MA`, `PA`; GCC 11 gives them `int`), while
+an enumeration whose constants fit keeps them `int`. Inside the list a
+constant keeps its provisional type: `sizeof(PA)` there is 4, so `PB` is
+4294967300. -/
+theorem frontend_enum_wide : True := by
+  run_tac do
+    let decls := "enum W { LOW = 0, HIGH = 1ULL << 40 }; enum N { NA = 1 }; " ++
+      "enum M { MA = -1, MB = 0x80000000u }; enum Q { QA = 0xFFFFFFFFu }; " ++
+      "enum P { PA = 1, PB = sizeof(PA) + 0x100000000 }; "
+    expectOk (wideOf decls) [(.ulong, true), (.uint, false), (.long, true), (.uint, true), (.ulong, true)]
+    expectOk (retConst (decls ++ "long f(void) { return LOW; }")) (0, .enum 0)
+    expectOk (retConst (decls ++ "long f(void) { return NA; }")) (1, .int .int)
+    expectOk (retConst (decls ++ "long f(void) { return MA; }")) (-1, .enum 2)
+    expectOk (retConst (decls ++ "long f(void) { return QA; }")) (4294967295, .enum 3)
+    expectOk (retConst (decls ++ "long f(void) { return PB; }")) (4294967300, .enum 4)
+    expectOk (retConst (decls ++ "long f(void) { return sizeof LOW; }")) (8, .int .ulong)
+    expectOk (retConst (decls ++ "long f(void) { return _Generic(PA, enum P: 1, int: 2, default: 0); }")) (1, .int .int)
+  trivial
+
 end VerifiedCC.C.SemTestsEnumAbiFrontend

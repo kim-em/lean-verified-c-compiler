@@ -120,7 +120,6 @@ theorem sv_step {gs : List Cfg.Unit} {E : EnvSpec} {s s' : Cfg.State × List Eve
     exact ⟨h.1.mono hn, stk_mono h.2 hn⟩
   | opUB => trivial
   | vaArgPlacedUB => trivial
-  | exposeRefused => trivial
   | vol _ _ hx =>
     have hn := (OwnK.vinstr hx).next
     exact ⟨h.1.mono hn, stk_recordEv (stk_mono h.2 hn) _⟩

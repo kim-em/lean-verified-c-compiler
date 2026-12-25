@@ -44,7 +44,7 @@ or ill-shaped target), as the output already is.
 namespace VerifiedCC.Proof.Opt
 
 open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.Compile.Opt VerifiedCC.Sem
-open VerifiedCC.Proof.Ssa (eval_congr step_ren step_ren' vstep_ren vstep_ren' avstep_ren avstep_ren' exposeFails_ren WRel rmap)
+open VerifiedCC.Proof.Ssa (eval_congr step_ren step_ren' vstep_ren vstep_ren' avstep_ren avstep_ren' WRel rmap)
 
 /-! The proof's own names (`Agree`, `FrRel`, `StkRel`, ...) live in `CmpBr`, apart from
 the other passes' relations in this namespace. -/
@@ -607,8 +607,8 @@ theorem CbOk.inst_back {E : C.EnvSpec} {log : List C.Event} {a : Act} {ρ : Temp
       rw [hK.ctx] at he
       obtain ⟨ρs', he', hw⟩ := step_ren (u := idR) (d := idR) hu' (by rw [renI_idR]; exact he)
       exact ⟨_, .op hc hv he', SR.run' _ _ rfl (agree_wrel hA hw) hC hS⟩
-    | opUB hc hv hn ha hf =>
-      refine ⟨_, .opUB hc hv ?_ ?_ ?_, .wrong⟩
+    | opUB hc hv hn ha =>
+      refine ⟨_, .opUB hc hv ?_ ?_, .wrong⟩
       · rintro ⟨ρs', m', he⟩
         obtain ⟨ρ', he', -⟩ := step_ren' (u := idR) (d := idR) (X := a.ctx gs) hu' he
         rw [renI_idR] at he'
@@ -617,24 +617,12 @@ theorem CbOk.inst_back {E : C.EnvSpec} {log : List C.Event} {a : Act} {ρ : Temp
         obtain ⟨ρ', hx', -⟩ := avstep_ren' (u := idR) (d := idR) (X := a.ctx gs) hu' hx
         rw [renI_idR] at hx'
         exact ha ⟨ev, ρ', m', he, by change AtomVolInstrStep ((tAct En a ρ).ctx gs') ρ ins m _ _ _; rw [hK.ctx]; exact hx'⟩
-      · intro hx
-        apply hf
-        change ExposeFails (instrSem.eval ((tAct En a ρ).ctx gs') ρ) m ins
-        rw [hK.ctx]
-        have := (exposeFails_ren (u := idR) (d := idR) (X := a.ctx gs) (m := m) hu').mpr hx
-        rwa [renI_idR] at this
     | vaArgPlacedUB hva hrm hn =>
       refine ⟨_, .vaArgPlacedUB hva hrm ?_, .wrong⟩
       rintro ⟨ρs', m', he⟩
       obtain ⟨ρ', he', -⟩ := step_ren' (u := idR) (d := idR) (X := a.ctx gs) hu' he
       rw [renI_idR] at he'
       exact hn ⟨ρ', m', by change InstrStep ((tAct En a ρ).ctx gs') ρ ins _ _ _; rw [hK.ctx]; exact he'⟩
-    | exposeRefused hf =>
-      refine ⟨_, .exposeRefused ?_, .refused⟩
-      change ExposeFails (instrSem.eval ((tAct En a ρ).ctx gs') ρ) m _ at hf
-      rw [hK.ctx] at hf
-      have := (exposeFails_ren (u := idR) (d := idR) (X := a.ctx gs) (m := m) hu').mp (by rw [renI_idR]; exact hf)
-      exact this
     | vol hv he hx =>
       change VolInstrStep ((tAct En a ρ).ctx gs') ρ ins m _ _ _ at hx
       rw [hK.ctx] at hx
@@ -764,7 +752,7 @@ theorem CbOk.stutter_back {E : C.EnvSpec} {log : List C.Event} {a : Act} {ρ : T
   | branchUB hn =>
     cases he : (Expr.cmp op c₁ c₂).eval (a.ctx gs) a.temps with
     | none =>
-      refine ⟨_, .wrong, rfl, .inl (.opUB rfl rfl (set_step_none he) (noAtomVol rfl) (by simp [ExposeFails]))⟩
+      refine ⟨_, .wrong, rfl, .inl (.opUB rfl rfl (set_step_none he) (noAtomVol rfl))⟩
     | some v =>
       refine ⟨_, .wrong, rfl, .inr ⟨_, hset v he, .branchUB fun v' hv' => ?_⟩⟩
       simp only [instrSem, Expr.eval, Temps.set, ite_true, Option.some.injEq] at hv'
@@ -937,8 +925,8 @@ theorem CbOk.inst_fwd {E : C.EnvSpec} {log : List C.Event} {a : Act} {ρ : Temps
       obtain ⟨ρ', he', -⟩ := step_ren' (u := idR) (d := idR) (X := a.ctx gs) hu' he
       rw [renI_idR] at he'
       exact ⟨_, _, .op hc hv (by change InstrStep ((tAct En a ρ).ctx gs') ρ ins m _ _; rw [hK.ctx]; exact he')⟩
-    | opUB hc hv hn ha hf =>
-      refine ⟨_, _, .opUB hc hv ?_ ?_ ?_⟩
+    | opUB hc hv hn ha =>
+      refine ⟨_, _, .opUB hc hv ?_ ?_⟩
       · rintro ⟨ρ', m', he⟩
         change InstrStep ((tAct En a ρ).ctx gs') ρ ins m _ _ at he
         rw [hK.ctx] at he
@@ -949,10 +937,6 @@ theorem CbOk.inst_fwd {E : C.EnvSpec} {log : List C.Event} {a : Act} {ρ : Temps
         rw [hK.ctx] at hx
         obtain ⟨ρs', hx', -⟩ := avstep_ren (u := idR) (d := idR) hu' (by rw [renI_idR]; exact hx)
         exact ha ⟨ev, ρs', m', he, hx'⟩
-      · intro hx
-        change ExposeFails (instrSem.eval ((tAct En a ρ).ctx gs') ρ) m ins at hx
-        rw [hK.ctx] at hx
-        exact hf ((exposeFails_ren (u := idR) (d := idR) (X := a.ctx gs) (m := m) hu').mp (by rw [renI_idR]; exact hx))
     | vaArgPlacedUB hva hrm hn =>
       refine ⟨_, _, .vaArgPlacedUB hva hrm ?_⟩
       rintro ⟨ρ', m', he⟩
@@ -960,12 +944,6 @@ theorem CbOk.inst_fwd {E : C.EnvSpec} {log : List C.Event} {a : Act} {ρ : Temps
       rw [hK.ctx] at he
       obtain ⟨ρs', he', -⟩ := step_ren (u := idR) (d := idR) hu' (by rw [renI_idR]; exact he)
       exact hn ⟨ρs', m', he'⟩
-    | exposeRefused hf =>
-      refine ⟨_, _, .exposeRefused ?_⟩
-      change ExposeFails (instrSem.eval ((tAct En a ρ).ctx gs') ρ) m _
-      rw [hK.ctx]
-      have := (exposeFails_ren (u := idR) (d := idR) (X := a.ctx gs) (m := m) hu').mpr hf
-      rwa [renI_idR] at this
     | vol hv he hx =>
       obtain ⟨ρ', hx', -⟩ := vstep_ren' (u := idR) (d := idR) (X := a.ctx gs) hu' hx
       rw [renI_idR] at hx'

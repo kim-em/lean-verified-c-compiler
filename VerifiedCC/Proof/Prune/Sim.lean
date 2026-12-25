@@ -430,9 +430,8 @@ theorem step_fwd {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C.
     (hi : Inv s) (h : Step instrSem gs E log s l s') : Step instrSem (gs.map prune) E log (prState s) l (prState s') := by
   cases h with
   | op hc hv he => exact .op hc hv (by rw [ctx_pr]; exact he)
-  | opUB hc hv hn ha hf => exact .opUB hc hv (by rw [ctx_pr]; exact hn) (by rw [ctx_pr]; exact ha) (by rw [ctx_pr]; exact hf)
+  | opUB hc hv hn ha => exact .opUB hc hv (by rw [ctx_pr]; exact hn) (by rw [ctx_pr]; exact ha)
   | vaArgPlacedUB hva hrm hn => exact .vaArgPlacedUB hva hrm (by rw [ctx_pr]; exact hn)
-  | exposeRefused hf => exact .exposeRefused (by rw [ctx_pr]; exact hf)
   | vol hv he hx =>
     show Step _ _ _ _ _ _ (.run _ _ _ (List.map _ _) _)
     rw [← prFrame_recordEv]
@@ -575,9 +574,8 @@ theorem step_back {E : C.EnvSpec} {log : List C.Event} {s : State} {l : Option C
         simp only [prState] at h
         cases h with
         | op hc hv he => rw [ctx_pr] at he; exact ⟨_, .op hc hv he, rfl⟩
-        | opUB hc hv hn ha hf => rw [ctx_pr] at hn ha hf; exact ⟨_, .opUB hc hv hn ha hf, rfl⟩
+        | opUB hc hv hn ha => rw [ctx_pr] at hn ha; exact ⟨_, .opUB hc hv hn ha, rfl⟩
         | vaArgPlacedUB hva hrm hn => rw [ctx_pr] at hn; exact ⟨_, .vaArgPlacedUB hva hrm hn, rfl⟩
-        | exposeRefused hf => rw [ctx_pr] at hf; exact ⟨_, .exposeRefused hf, rfl⟩
         | vol hv he hx =>
           rw [ctx_pr] at hx
           refine ⟨_, .vol hv he hx, ?_⟩

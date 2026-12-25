@@ -85,8 +85,6 @@ theorem midStep {fl vo : Bool} {ps us} [Profiles ps] (hS : SettingAt fl vo ps us
   | instrUB _ _ hn => exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl (hstep.2 hn))))
   | atomVol h => exact absurd h.isAtomic (by rw [hH.head_nonAtomic rfl]; decide)
   | vaArgPlacedUB hv => rw [hiva] at hv; cases hv
-  | exposeRefused hf =>
-    exact .inl (.inl (silentBad_of_redWrong hK .refl (.inl (hstep.2 fun ⟨_, _, h⟩ => h.not_exposeFails hf))))
   | call hc => cases hc <;> simp [Cfg.isCall] at hic
   | callUB hc => rw [hic] at hc; cases hc
   | vol hs => exact absurd (VolInstrStep.isVol hs) (by rw [hiv]; decide)
