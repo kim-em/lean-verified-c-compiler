@@ -121,8 +121,6 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (k : C.REx
   volAcc : VolAccAt L a k m
   /-- Every exposed block has an address (`InvAt.expAddr`). -/
   expAddr : ExpAddr m
-  /-- The node's source expressions are path-typed (`InvAt.paths`). -/
-  paths : RPT L a.unit a.body k
   /-- A volatile parameter of the activation is an integer other than
   `_Bool` (`ObjsVolOK.volParam`): an `entry` load reads at `Cfg`'s chunk
   of its type, C's (`head_load`). -/
@@ -132,7 +130,7 @@ structure NodeEnv (X : ECtx) (G : Cfg.Ctx) (L : C.Linked) (a : C.Act) (k : C.REx
 /-- The setting at the expression C's steps from the node reach. -/
 theorem NodeEnv.star {X : ECtx} {G : Cfg.Ctx} {L : C.Linked} {a : C.Act} {k k' : C.RExpr} {m : C.Mem}
     (h : NodeEnv X G L a k m) (hs : RStar L a k m k' m) : NodeEnv X G L a k' m :=
-  { h with volAcc := h.volAcc.star hs, paths := pt_rstar hs h.paths }
+  { h with volAcc := h.volAcc.star hs }
 
 /-- **The steps of a node's own code**, for the node shapes `H`: every
 step of the first statement gives an `AdvAt`, and a first statement

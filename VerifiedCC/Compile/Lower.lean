@@ -298,8 +298,10 @@ def readKind (T : Target) (es : Array EnumInfo) (q : QualType) : LoadKind :=
   | some (c, _) => if c.picks then .char else .plain
   | none => .plain
 
-/-- `readKind` never gives `entry`, which the lowering gives only to the
-entry reads of volatile parameters (`convKind`). -/
+/-- `readKind` never gives `entry`, which the lowering gives only where
+its context's entry-read test approves the read (`convKind`): in the
+function context `funcScalar` and `funcMem` install (`entryAtOf body`),
+the entry reads of volatile parameters. -/
 theorem readKind_ne_entry (T : Target) (es : Array EnumInfo) (q : QualType) : readKind T es q ≠ .entry := by
   unfold readKind; split
   · nofun
@@ -652,9 +654,10 @@ structure ECtx where
   /-- The number of each label of the function (`labs`, in source order
   among the labels, `case` and `default` labels of the function body). -/
   lab : String → Option Nat := fun _ => none
-  /-- The entry-read shape (`C.EntryRead`): `entryAt x t` when `x` is a
-  volatile parameter of the function and `t` its type with `volatile`
-  removed (`entryAtOf`). -/
+  /-- The entry-read test `convKind` consults, a supplied predicate (by
+  default always `false`). `funcScalar` and `funcMem` set it to
+  `entryAtOf body`: `x` is a volatile parameter of the function and `t`
+  its type with `volatile` removed, `C.EntryRead`'s shape. -/
   entryAt : String → QualType → Bool := fun _ _ => false
 
 /-- **The entry-read test of a function's parameters** (`ECtx.entryAt`):
@@ -666,12 +669,18 @@ def entryAtOf (body : FunctionBody) (x : String) (t : QualType) : Bool :=
     t == .mk p.var.type.ty { p.var.type.quals with volatile := false } p.var.type.written
 
 /-- **How an lvalue conversion of `e` reads** (`Instr.load`): an `entry`
-read (`LoadKind.entry`) when `e` has `C.EntryRead`'s shape, the read
-`C.volEntry` makes of a volatile parameter's bound value (`C.paramRead`:
-the parameter by name, through its type with `volatile` removed;
-`ECtx.entryAt`), else `readKind` of its type. The C model reads any
-EntryRead-shaped conversion the same way (`convKind_entry_iff`), so no
-intake exclusion is needed here. At the third flip, when volatile
+read (`LoadKind.entry`) when `e` is a local variable read at a
+non-volatile type that `X.entryAt` approves, else `readKind` of its type.
+In the function context (`entryAtOf body`) that is `C.EntryRead`'s
+shape, the read `C.volEntry` makes of a volatile parameter's bound value
+(`C.paramRead`: the parameter by name, through its type with `volatile`
+removed): `convKind_entry_iff`, at an `AtomR` of the activation, is the
+classification. The simulation of the `entry` load (`head_load`) further
+needs the parameter's type to be an integer other than `_Bool`
+(`NodeEnv.volParam`, from `ObjsVolOK`): a `volatile _Bool` parameter's
+read is `C.EntryRead`-shaped, but C's `_Bool` chunk refuses a byte the
+lowered integer read decodes (C17 6.2.6.1p5). Within that domain no
+intake exclusion of EntryRead-shaped source reads is needed. At the third flip, when volatile
 parameters are admitted, the shape test is to become ruling (iii)'s
 entry-only marker test: the marker on `C.paramRead`'s conversion has to
 reach this test (which sees the operand only), and the shape-dependent
@@ -1929,9 +1938,9 @@ def entrySrc (body : FunctionBody) : Ast.Stmt :=
 `C.volEntry`'s block for a function with a volatile parameter, else its
 body. The volatile parameters' initialisations' reads (`C.paramRead`)
 are `entry` reads by their shape (`convKind`) when `X`'s entry-read test
-is the body's (`X.E.entryAt = entryAtOf body`, as `func` and `funcMem`
-set it); with another test (the default, say) they are ordinary
-loads. -/
+is the body's (`X.E.entryAt = entryAtOf body`, as `funcScalar` and
+`funcMem` set it). With the default test they are ordinary loads; with
+another, each read's kind is whatever that test gives it. -/
 def entryStmt (X : SCtx) (body : FunctionBody) (floats : Bool := false) : LM Lc.Stmt :=
   stmt X (entrySrc body) floats
 

@@ -32,8 +32,9 @@ checks below on the parsed units themselves.
   (`Typed.checkAt true _ false true`);
 * today's slice refuses each of their objects with `slice.volatile`
   (`volRefused`), and `checkLocalFlip` admits them; it refuses the R1,
-  R2 (scalar and array) and R4 controls and the alignment and explicit
-  register controls;
+  R2 (scalar and array), N2 and R4 controls, each of which today's check
+  refuses with `slice.volatile` alone (`onlyVolRefusals`), and the
+  alignment, explicit register and range-temporary controls;
 * both have the facts the Lower proof assumes of their
   objects: `AutoVolOK` and `ObjsVolOK`.
 -/
@@ -43,23 +44,41 @@ namespace VerifiedCC.Proof.Lower.LocalFlipTests
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.Frontend VerifiedCC.Proof.Lower
 open VerifiedCC.IR.Lc.LowerTests (pos0 intTy constFn parse)
 
-/-- **The flip's local check** (R1, R2, R4): `Slice.checkLocal` refuses
-an object of `b` with nothing but `slice.volatile`, and an object with a
-volatile part has a type of the slice's volatile objects (R1), with no
-`const` at any level (R2: `Slice.volObjTy` admits `const`; `AutoVolTy`
-does not), and is a parameter or initialised at its declaration (R4). -/
-def checkLocalFlip (es : Array EnumInfo) (fn : String) (b : FunctionBody) : Bool :=
+/-- The qualifiers of an array type's innermost element (of any other
+type, its own). -/
+def leafQuals : QualType → Quals
+  | .mk (.array e _) _ _ => leafQuals e
+  | .mk _ q _ => q
+
+/-- **The flip's local check** (R1, R2, R4, N2), at the floats flag `fl`
+(`Slice.checkLocal`'s; `true` by default, as `onParsed`'s typing): every
+refusal `Slice.checkLocal` makes of an object of `b`, if any, is
+`slice.volatile`, and an object with a volatile part has a type of the
+slice's volatile objects (R1), with no `const` at any level (R2:
+`Slice.volObjTy` admits `const`; `AutoVolTy` does not), with `volatile`
+on its innermost element (N2: `volObjTy` admits a `volatile`-qualified
+array of plain `int`; `AutoVolTy` does not), and is a parameter or
+initialised at its declaration (R4). -/
+def checkLocalFlip (es : Array EnumInfo) (fn : String) (b : FunctionBody) (fl : Bool := true) : Bool :=
   (b.params.toList.map (·.var) ++ b.locals.toList).all fun v =>
-    (Slice.checkLocal es fn v).rejections.all (·.id == "slice.volatile") &&
+    (Slice.checkLocal es fn v fl).rejections.all (·.id == "slice.volatile") &&
     (!C.hasVolatile v.type ||
-      Slice.volObjTy v.type && !(C.arrayQuals v.type).const && !v.type.quals.const &&
+      Slice.volObjTy v.type && !(C.arrayQuals v.type).const && !v.type.quals.const && (leafQuals v.type).volatile &&
         (b.params.toList.any (·.var.name == v.name) || (Slice.stmtInits b.body).contains v.name))
 
-/-- For each parameter and local of `b`, in order: today's check refuses
-it with `slice.volatile`. -/
-def volRefused (es : Array EnumInfo) (fn : String) (b : FunctionBody) : List Bool :=
+/-- For each parameter and local of `b`, in order: today's check (at the
+floats flag `fl`) refuses it with `slice.volatile`. -/
+def volRefused (es : Array EnumInfo) (fn : String) (b : FunctionBody) (fl : Bool := true) : List Bool :=
   (b.params.toList.map (·.var) ++ b.locals.toList).map fun v =>
-    (Slice.checkLocal es fn v).rejections.any (·.id == "slice.volatile")
+    (Slice.checkLocal es fn v fl).rejections.any (·.id == "slice.volatile")
+
+/-- Today's check (at `fl`) refuses each object of `b` with nothing but
+`slice.volatile`, if at all: so a control on `b` that `checkLocalFlip`
+refuses is refused by a flip rule, not by another of `Slice.checkLocal`'s
+refusals. -/
+def onlyVolRefusals (es : Array EnumInfo) (fn : String) (b : FunctionBody) (fl : Bool := true) : Bool :=
+  (b.params.toList.map (·.var) ++ b.locals.toList).all fun v =>
+    (Slice.checkLocal es fn v fl).rejections.all (·.id == "slice.volatile")
 
 def vq : Quals := { volatile := true }
 def vInt : QualType := .mk (.int .int) vq none
@@ -140,16 +159,20 @@ def parsedObjs (src fn : String) (b : FunctionBody) : Bool :=
 
 /-- R4: `g` without its initialiser (the frontend's empty `.init` node) is
 refused ... -/
-example : checkLocalFlip #[] "g" { gBody with body := .block #["a"] #[.init "a" #[], .ret (some (ic 0))] } = false := by
+example : onlyVolRefusals #[] "g" { gBody with body := .block #["a"] #[.init "a" #[], .ret (some (ic 0))] } ∧
+    checkLocalFlip #[] "g" { gBody with body := .block #["a"] #[.init "a" #[], .ret (some (ic 0))] } = false := by
   decide +kernel
 /-- ... and R2: a `const volatile int` local, initialised ... -/
-example : checkLocalFlip #[] "f"
+example : onlyVolRefusals #[] "f" { fBody with locals := #[{ ly with type := .mk (.int .int) { const := true, volatile := true } none }] } ∧
+    checkLocalFlip #[] "f"
     { fBody with locals := #[{ ly with type := .mk (.int .int) { const := true, volatile := true } none }] } = false := by
   decide +kernel
 /-- ... and an array of `const volatile int`, initialised (the qualifier
 on the element type only) ... -/
-example : checkLocalFlip #[] "g"
-    { gBody with locals := #[{ la with type := .mk (.array (.mk (.int .int) { const := true, volatile := true } none) (.fixed 2)) {} none }] } = false := by
+example : onlyVolRefusals #[] "g"
+      { gBody with locals := #[{ la with type := .mk (.array (.mk (.int .int) { const := true, volatile := true } none) (.fixed 2)) {} none }] } ∧
+    checkLocalFlip #[] "g"
+      { gBody with locals := #[{ la with type := .mk (.array (.mk (.int .int) { const := true, volatile := true } none) (.fixed 2)) {} none }] } = false := by
   decide +kernel
 /-- ... and the refusals other than `slice.volatile` stay: a volatile
 local at an alignment the slice refuses ... -/
@@ -158,7 +181,18 @@ example : checkLocalFlip #[] "f" { fBody with locals := #[{ ly with align := 16 
 example : checkLocalFlip #[] "f" { fBody with locals := #[{ ly with asmRegister := some "rbx" }] } = false := by
   decide +kernel
 /-- R1: a volatile `_Bool` parameter is outside the slice's volatile objects. -/
-example : checkLocalFlip #[] "f" { fBody with params := #[{ px with var := { px.var with type := .mk (.int .bool) vq none } }] } = false := by
+example : onlyVolRefusals #[] "f" { fBody with params := #[{ px with var := { px.var with type := .mk (.int .bool) vq none, align := 1 } }] } ∧
+    checkLocalFlip #[] "f" { fBody with params := #[{ px with var := { px.var with type := .mk (.int .bool) vq none, align := 1 } }] } = false := by
+  decide +kernel
+/-- N2: an initialised array that is `volatile` while its elements are
+plain `int` (not the frontend's shape, which puts `volatile` on the
+element) is refused. -/
+example : onlyVolRefusals #[] "g" { gBody with locals := #[{ la with type := .mk (.array intTy (.fixed 2)) vq none }] } ∧
+    checkLocalFlip #[] "g" { gBody with locals := #[{ la with type := .mk (.array intTy (.fixed 2)) vq none }] } = false := by
+  decide +kernel
+/-- `slice.range` stays: a (plain) GNU range temporary is refused. -/
+example : checkLocalFlip #[] "f"
+    { fBody with locals := #[ly, { name := "__range.0", source := "", type := intTy, align := 4, loc := pos0 }] } = false := by
   decide +kernel
 
 /-! ### `AutoVolOK` and `ObjsVolOK` -/

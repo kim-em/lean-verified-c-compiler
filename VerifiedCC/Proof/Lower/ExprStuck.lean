@@ -94,8 +94,9 @@ theorem step_load_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : 
   | loadNullptr _ ht => simp [C.accessOf, C.chunkOf, ht] at hacc
   | loadAgg _ _ hcomp => simp [C.accessOf, C.chunkOf, hcomp] at hacc
 
-/-- **An `entry` load of a slot with no lowered step**: C's `Red.load`
-would give it one. An `entry` load reads as C's lvalue conversion does
+/-- **An `entry` load of a slot with no lowered step**: then C's
+conversion goes wrong (`Wrongs`), since any `Red.load` of it would supply
+the missing lowered step. An `entry` load reads as C's lvalue conversion does
 (`Mem.LoadV` at the chunk, `IR.LoadAt`), and `IR.LoadOk` asks of it only
 that its block be a slot's, which the slot's address gives. -/
 theorem step_loadEntry_stuck {cf fe : Bool} {rp} {e : Ast.Expr} {ty : QualType} {k : C.RExpr} {t : Sty} {n₁ al : Nat}

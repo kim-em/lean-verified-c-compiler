@@ -1148,15 +1148,28 @@ def entryReadsOf (fl : Bool) (src : String) : Option (Bool × Nat) :=
 #guard [false, true].map (entryReadsOf · "int f(volatile int x) { x++; x += 2; --x; return x; }") =
   [some (true, 1), some (true, 1)]
 
-/-- The memory accesses of a lowered statement, in order, with their
-kinds and the slot they address (`?` for an address that is not a
-literal slot): `E` an `entry` load, `L` another load, `VL` a `vload`
-(`VE` if marked `entry`), `S` a store, `VS` a `vstore`. -/
+/-- The memory instructions of a lowered statement, in structural order
+(an `ite`'s two arms concatenated in syntax order), each with the slot it
+addresses (`?` for an address that is not a literal slot): `load.k@s`
+and `vload.k@s` with their load kind `k`, `store@s`, `vstore@s`,
+`init@s`, and the other memory instructions by name (`copy`, the atomic
+ones, `va_*`, `exposeFrags`, `call`). -/
 def slotAccs : Lc.Stmt → List String
-  | .instr (.load _ p _ k) => [s!"{if k == .entry then "E" else "L"}{slotName p}"]
-  | .instr (.vload _ p _ k) => [s!"{if k == .entry then "VE" else "VL"}{slotName p}"]
-  | .instr (.store p _ _) => [s!"S{slotName p}"]
-  | .instr (.vstore p _ _) => [s!"VS{slotName p}"]
+  | .instr (.load _ p _ k) => [s!"load.{kindName k}@{slotName p}"]
+  | .instr (.vload _ p _ k) => [s!"vload.{kindName k}@{slotName p}"]
+  | .instr (.store p _ _) => [s!"store@{slotName p}"]
+  | .instr (.vstore p _ _) => [s!"vstore@{slotName p}"]
+  | .instr (.init p _ _) => [s!"init@{slotName p}"]
+  | .instr (.copy ..) => ["copy"]
+  | .instr (.aload ..) => ["aload"]
+  | .instr (.astore ..) => ["astore"]
+  | .instr (.armw ..) => ["armw"]
+  | .instr (.vaStart ..) => ["va_start"]
+  | .instr (.vaEnd ..) => ["va_end"]
+  | .instr (.vaArg ..) => ["va_arg"]
+  | .instr (.vaCopy ..) => ["va_copy"]
+  | .instr (.exposeFrags ..) => ["exposeFrags"]
+  | .instr (.call ..) => ["call"]
   | .seq a b | .ite _ a b => slotAccs a ++ slotAccs b
   | .block b | .loop b | .scope _ b | .label _ b | .switch _ b | .case _ _ _ b | .dflt _ b | .dynExit _ b => slotAccs b
   | _ => []
@@ -1164,6 +1177,11 @@ where
   slotName : IR.Expr .ptr → String
     | .slot n => s!"{n}"
     | _ => "?"
+  kindName : IR.LoadKind → String
+    | .plain => "plain"
+    | .char => "char"
+    | .fnPtr => "fnPtr"
+    | .entry => "entry"
 
 /-- `slotAccs` of function `f` of `src`, lowered at the flag `fl`. -/
 def slotAccsOf (fl : Bool) (src : String) : Option (List String) :=
@@ -1173,13 +1191,16 @@ def slotAccsOf (fl : Bool) (src : String) : Option (List String) :=
     | .ok u => (u.funcs.find? (·.name.name == "f")).map (slotAccs ·.body)
     | .error _ => none
 
--- The same function, access by access: the prologue's `entry` load and
--- its `vstore` (the parameter's initialisation, `C.volEntry`), then each
--- read-modify-write's `vload` and `vstore` of slot 0, then `return x`'s
--- `vload`. No RMW read is an ordinary load, and none is missing.
+-- The same function, instruction by instruction: the prologue's `entry`
+-- load and its `vstore` (the parameter's initialisation, `C.volEntry`),
+-- then each read-modify-write's `vload` (kind `char`) and `vstore` of
+-- slot 0, then `return x`'s `vload`. No RMW read is an ordinary load,
+-- none is missing, and there is no other memory instruction.
 #guard [false, true].map (slotAccsOf · "int f(volatile int x) { x++; x += 2; --x; return x; }") =
-  [some ["E0", "VS0", "VL0", "VS0", "VL0", "VS0", "VL0", "VS0", "VL0"],
-   some ["E0", "VS0", "VL0", "VS0", "VL0", "VS0", "VL0", "VS0", "VL0"]]
+  [some ["load.entry@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0",
+     "vload.char@0"],
+   some ["load.entry@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0", "vload.char@0", "vstore@0",
+     "vload.char@0"]]
 -- The scan rejects an ordinary `entry` load whose operand is not a
 -- literal slot address (here a temporary) ...
 #guard entryReads (.instr (.load (t := .int .b32 true) ⟨2⟩ (.temp ⟨1⟩) 4 .entry)) = (false, 1)
