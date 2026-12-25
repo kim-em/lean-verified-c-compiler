@@ -5,6 +5,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import VerifiedCC.Proof.Lower.PathTypedRed
 import VerifiedCC.Proof.Progress.Inv
 import VerifiedCC.Proof.Lower.SEStep
+import VerifiedCC.Proof.Progress.Temps
 
 /-!
 # `PathTyped` along every C step
@@ -377,7 +378,7 @@ theorem kpt_addBase {u : Nat} {B : FunctionBody} {b : C.BlockId} {k : C.Cont} (h
 enters a body that has `StmtPT` (`BodiesPT`). -/
 theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallStep L E log e c k a stk m l s)
     (hB : BodiesPT L)
-    (hi : Progress.SInvAt ⟨fl, vo, false⟩ L (.expr e c k a stk m)) (he : RPT L a.unit a.body e) (hc : CPT L a.unit a.body c) (hk : KPT L a.unit a.body k)
+    (hi : Progress.SInvAt ⟨fl, vo, false, false⟩ L (.expr e c k a stk m)) (he : RPT L a.unit a.body e) (hc : CPT L a.unit a.body c) (hk : KPT L a.unit a.body k)
     (hf : ∀ f ∈ stk, FramePT L f) : StatePT L s := by
   cases h with
   | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hbp =>
@@ -394,17 +395,20 @@ theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallSt
     · rw [hu, hb]; exact stmtPT_volEntry (hB _ _ _ _ hdef)
     · simp only [List.mem_cons, forall_eq_or_imp]
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, hc, hk⟩, hf⟩
-  | internalMem hp _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ _ hbp =>
+  | internalMem hp _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ _ _ hbp =>
     have hu := bindParams_unit hbp
     have hb := bindParams_body hbp
     refine ⟨?_, trivial, ?_⟩
     · rw [hu, hb]; exact hB _ _ _ _ hdef
     · simp only [List.mem_cons, forall_eq_or_imp]
       exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, cpt_addTmp hc, kpt_addBase hk⟩, hf⟩
-  -- No slice state calls a function whose result is in memory internally (`no_internalMem`).
-  -- Depends on Q5: if the Quake lane admits internal memory-result calls (#1544), this case
-  -- needs the `volEntry` handling, as `internalVol` has (`stmtPT_volEntry`).
-  | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr => exact (no_internalMem hi hp hcmp hr).elim
+  | internalMemVol hp _ _ _ _ _ _ hdef _ _ _ _ _ _ _ _ _ _ hbp =>
+    have hu := bindParams_unit hbp
+    have hb := bindParams_body hbp
+    refine ⟨?_, trivial, ?_⟩
+    · rw [hu, hb]; exact stmtPT_volEntry (hB _ _ _ _ hdef)
+    · simp only [List.mem_cons, forall_eq_or_imp]
+      exact ⟨⟨pt_plug hp (fun _ => rpt_hole) he, cpt_addTmp hc, kpt_addBase hk⟩, hf⟩
   | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hbp =>
     have hu := bindParams_unit hbp
     have hb := bindParams_body hbp
@@ -426,9 +430,23 @@ theorem pt_call {fl vo : Bool} {E log e c k} {a : C.Act} {stk m l s} (h : CallSt
 
 /-! ### Every step -/
 
+
+/-- Dropping blocks from a continuation's base (`Cont.dropBase`) keeps
+`KPT`, which reads no block. -/
+theorem kPT_dropBase (bs : List BlockId) : ∀ k : Cont,
+    KPT L u B (k.dropBase bs) ↔ KPT L u B k
+  | .stop => by simp [Cont.dropBase]
+  | .endBlock bs' k => by
+    by_cases hk : k = .stop
+    · subst hk; simp [Cont.dropBase, KPT]
+    · rw [Progress.dropBase_endBlock hk]; simp only [KPT]; exact kPT_dropBase bs k
+  | .seq rest k | .loopWhile _ _ k | .loopDo _ _ k | .loopFor _ _ _ _ k | .initRest _ _ _ k | .initSlots _ _ _ k
+  | .endSwitch k | .stmtExpr _ _ _ _ _ k => by
+    simp only [Cont.dropBase, KPT, kPT_dropBase bs k]
+
 /-- **`StatePT` along every C step.** -/
 theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (hB : BodiesPT L)
-    (hi : Progress.SInvAt ⟨fl, vo, false⟩ L s) (hs : StatePT L s) : StatePT L s' := by
+    (hi : Progress.SInvAt ⟨fl, vo, false, false⟩ L s) (hs : StatePT L s) : StatePT L s' := by
   cases h
   -- Statements.
   case nullSeq => exact ⟨hs.2.1.1 _ (List.mem_cons_self ..), ⟨fun s hs' => hs.2.1.1 s (List.mem_cons_of_mem _ hs'),
@@ -634,10 +652,8 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     exact ⟨trivial, framePT_recordEv hs.2.2 _⟩
   case asmRet | asmStep =>
     exact (hi.2.2 _ (List.mem_cons_self ..)).elim
-  -- No slice state has temporaries (`GoodCAt`).
-  case tmpsEnd =>
-    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hi
-    rcases hc with hc | hc <;> simp [Progress.GoodCAt, Progress.RetMemAt] at hc
+  -- The end of the temporaries: the base dropped, as no path reads it.
+  case tmpsEnd => exact ⟨hs.1, hs.2.1, (kPT_dropBase _ _).2 hs.2.2.1, hs.2.2.2⟩
   all_goals first
     | trivial
     | exact hs

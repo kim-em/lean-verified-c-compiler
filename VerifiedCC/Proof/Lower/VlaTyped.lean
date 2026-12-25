@@ -55,4 +55,14 @@ theorem typed_not_vlaStmt {Y : Typed.Ctx} {ret : QualType} {fl vo : Bool} {st : 
     (h : Typed.stmt Y ret st fl false vo = true) (hv : VlaStmt st) : False := by
   cases st <;> simp only [VlaStmt] at hv <;> simp [Typed.stmt] at h
 
+/-- A typed expression statement (no statement expression), at
+`mem := false`, is a typed expression. -/
+theorem typed_stmt_expr_noMem {Y : Typed.Ctx} {ret : QualType} {e : Ast.Expr} {fl va vo : Bool}
+    (hn : Stmt.voidStmtExpr? (.expr e) = none) (h : Typed.stmt Y ret (.expr e) fl va vo false false = true) :
+    Typed.expr Y e fl va vo = true := by
+  rw [Typed.stmt] at h
+  split at h
+  · next hv => rw [hn] at hv; cases hv
+  · simpa only [Bool.and_false, Bool.false_and, Bool.or_false] using h
+
 end VerifiedCC.Proof.Lower

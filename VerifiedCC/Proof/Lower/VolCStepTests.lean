@@ -114,7 +114,7 @@ theorem pAct_ok : Progress.ActOK LP pAct (mem 8 seven vI2) where
   vaLocal _ _ h := by cases h
 
 /-- **The progress invariant at `vol := true`**, proved. -/
-theorem pState_sInv {vo : Bool} : Progress.SInvAt ⟨true, vo, false⟩ LP pState :=
+theorem pState_sInv {vo : Bool} : Progress.SInvAt ⟨true, vo, false, false⟩ LP pState :=
   ⟨⟨minv7, ⟨List.nodup_nil, fun _ h => by simp [Progress.stkScopes, C.Cont.scopes] at h⟩, fun _ h => by cases h⟩,
     pAct_ok, pUnit, [], rfl, .inl pLoad_gr, rfl, .inl rfl, .inl trivial,
     ⟨[], [], rfl, (fun _ h => by cases h), Or.inl ⟨rfl, rfl, rfl, fun _ h => by cases h⟩⟩⟩

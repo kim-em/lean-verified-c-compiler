@@ -196,7 +196,7 @@ def memOf : C.State → Option C.Mem
 progress invariant (`Progress.SInvAt`) and the typing invariant
 (`TInvAt`) at the flag `fl`. -/
 structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C.State) : Prop where
-  sinv : Progress.SInvAt ⟨fl, vo, false⟩ (srcL ps) s
+  sinv : Progress.SInvAt ⟨fl, vo, false, false⟩ (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
   typed : TInvAt ps fl vo s
@@ -246,7 +246,7 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   object, and a waiting stack has no internal frame on top
   (`Progress.RInv`, `Progress/ResInv.lean`; kept by `Progress.RInv.step`):
   a returning activation with a result object returns to the environment. -/
-  intRes : Progress.RInv s
+  intRes : Progress.RInv (srcL ps) s
   /-- Every block an activation names is writable storage of the
   declared type of the activation's object by that name (`StateLocalTys`,
   `DesigMem.lean`; kept by `localTys_step`), for the volatile
@@ -308,7 +308,7 @@ theorem ObjsVolOK.volParam {ps : List Program} [Profiles ps] (h : ObjsVolOK ps) 
     rw [he] at h0; exact h0.2.2.2.2
 
 /-- The objects of a typed unit's definitions have distinct names. -/
-theorem bodyVars_nodup {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, false⟩ L) {u sym d body}
+theorem bodyVars_nodup {fl vo : Bool} {L : C.Linked} (hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ L) {u sym d body}
     (hd : L.funDefIn u sym = some (d, body)) : ((bodyVars body).map (·.name)).Nodup := by
   obtain ⟨P, hP⟩ := Progress.funDefIn_unit hd
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -639,5 +639,30 @@ theorem RelAt.final {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.
       | retMem _ _ _ _ _ _ _ _ hw => cases hw
     | halted => cases hms with | halted => trivial | retMem _ _ _ _ _ _ _ _ hw => cases hw
     | _ => first | cases hf | cases hms
+
+/-- In the slice, an activation returning to an internal caller has no
+result object: the result-object invariant (`Progress.RInv`) allows only
+a temporary of the caller's full expression, and the typing has no
+temporaries (`TypedCAt`). -/
+theorem intRes_none {ps : List Program} {fl vo : Bool} {L : C.Linked} {v : C.Val} {k k' : C.Cont} {a a' : C.Act}
+    {e : C.RExpr} {c : C.ExprCont} {stk : List C.Frame} {m : C.Mem}
+    (hr : Progress.RInv L (.ret v k a (.internal e c k' a' :: stk) m))
+    (ht : TInvAt ps fl vo (.ret v k a (.internal e c k' a' :: stk) m)) : a.resDest = none := by
+  rcases hr.1 with h | ⟨b, -, hb, -⟩
+  · exact h
+  · obtain ⟨P, -, -, hc, -⟩ := ht _ (List.mem_cons_self ..)
+    cases c <;> first | exact hc.elim | simp [C.ExprCont.tmpsOf] at hb
+
+/-- In the slice, a pending call out has no result temporary
+(`Act.outDest`): the frame's `PendOutAt` allows only a temporary of its
+full expression, and the typing has no temporaries (`TypedCAt`). -/
+theorem pend_outDest_none {ps : List Program} {fl vo : Bool} {F : Progress.Flags} {L : C.Linked} {m : C.Mem}
+    {f : String} {args : List C.AbiVal} {hist : List C.Event} {rt : QualType} {e : C.RExpr} {c : C.ExprCont} {k : C.Cont}
+    {a : C.Act} (hf : Progress.FrameOKAt F L m (.pending f args hist rt e c k a))
+    (ht : TypedFAt ps fl vo (.pending f args hist rt e c k a)) : a.outDest = none := by
+  rcases hf.2 with ⟨h, -⟩ | ⟨b, -, -, hb, -⟩
+  · exact h
+  · obtain ⟨_, -, -, hc, -⟩ := ht
+    cases c <;> first | exact hc.elim | simp [C.ExprCont.tmpsOf] at hb
 
 end VerifiedCC.Proof.Lower

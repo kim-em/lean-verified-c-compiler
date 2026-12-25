@@ -1427,7 +1427,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c
     refine GE.node' rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_factsV hargs x hx).1,
       fun x hx => (argList_factsV hargs x hx).2.1,
       hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funTypeV_noAbi hft).1),
-      Frontend.Slice.callType_ret fty args ▸ (funTypeV_noAbi hft).2,
+      .inl (Frontend.Slice.callType_ret fty args ▸ (funTypeV_noAbi hft).2),
       fun x hx => hc.target ▸ (argList_factsV hargs x (List.mem_of_mem_drop hx)).2.2
         (callArity_notEnum hca x hx)⟩)) (fun e he => ?_)
       (by simp [seqRest])
@@ -1447,7 +1447,7 @@ theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c
     refine GE.node' rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_noAbiAt hargs x hx).1,
       fun x hx => (argList_noAbiAt hargs x hx).2,
       hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).1),
-      Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).2,
+      .inl (Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).2),
       fun x hx => hc.target ▸ argList_vaTrail hargs hca x hx⟩)) (fun e he => ?_)
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
@@ -1688,5 +1688,62 @@ theorem ge_list (hc : SCtx L a P B) (fl vo : Bool) (es : List Ast.Expr) (qs : Li
     (h₁ : Typed.argList (ctxOf P a) es qs fl false vo = true) : scList P.enums B es = true →
       (∀ s ∈ exprListRefs es, s ∈ usedSyms P) → ∀ e ∈ es, GE L a e :=
   ge_listAt hc fl false vo es qs h₁ (fun h => absurd h Bool.false_ne_true)
+
+/-! The calls returned in memory at statement position (`Typed.memStmt`,
+Quake Q5 PR C2-low-1b), typed at `vla := false` only. -/
+
+/-- A result returned in memory is of a structure, so `noAbiTy` does
+not exclude it. -/
+theorem noAbi_of_retInMem {T T' : Target} {cs : Array Composite} {es : Array EnumInfo} {t : CType}
+    (h : retInMem T cs es t = true) : noAbiTy T' t = false := by
+  cases t <;> first | rfl | simp [retInMem] at h
+
+/-- A call `Typed.memCallOk` types is good: its result is returned in
+memory (`NodeOK`'s `retInMem` disjunct). -/
+theorem ge_memCall (hc : SCtx L a P B) {fn : Ast.Expr} {args : Array Ast.Expr} {fty : FunType} {gen : Bool}
+    {ty rty : QualType} {c : ValueCat} {l : SrcPos} {fl vo : Bool}
+    (h : Typed.memCallOk (ctxOf P a) fn args fty rty fl vo false = true) (h₂ : scN P.enums B (.call fn args fty gen) = true)
+    (h₃ : ∀ s ∈ nodeRefs (.call fn args fty gen), s ∈ usedSyms P) : GE L a (.mk (.call fn args fty gen) ty c l) := by
+  simp only [Typed.memCallOk, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hf, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, hrm⟩, -⟩, hca⟩, hargs⟩, -⟩ := h
+  simp only [scN, Bool.and_eq_true] at h₂
+  simp only [nodeRefs] at h₃
+  have hgf : GE L a fn := by
+    simp only [Bool.or_eq_true, Bool.and_eq_true] at hf
+    rcases hf with hf | ⟨hf, -⟩
+    · exact ge_callee hc hf (refs_sub h₃).1
+    · exact ge_exprAt hc fl false vo fn hf (fun h => absurd h Bool.false_ne_true) h₂.1 (refs_sub h₃).1
+  refine GE.node' rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_noAbiAt hargs x hx).1,
+    fun x hx => (argList_noAbiAt hargs x hx).2, noAbi_of_retInMem hrm,
+    .inr (by rw [hc.target, hc.comps, hc.enums]; exact hrm),
+    fun x hx => hc.target ▸ argList_vaTrail hargs hca x hx⟩)) (fun e he => ?_)
+    (by simp [seqRest])
+  rcases List.mem_cons.1 he with rfl | he
+  · exact hgf
+  · exact ge_argsAt hc fl false vo args _ hargs (fun h => absurd h Bool.false_ne_true) h₂.2 (refs_sub h₃).2 e he
+
+/-- A memory statement's expression (`Typed.memStmt`) is good, and not a
+designator. -/
+theorem ge_memStmt (hc : SCtx L a P B) {e : Ast.Expr} {fl vo : Bool} (h : Typed.memStmt (ctxOf P a) e fl vo false = true)
+    (h₂ : scE P.enums B e = true) (h₃ : ∀ s ∈ exprRefs e, s ∈ usedSyms P) : GE L a e ∧ NotLv (.src e) := by
+  unfold Typed.memStmt at h
+  split at h
+  · exact ⟨ge_memCall hc h (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃), by simp [NotLv]⟩
+  · rename_i x fn args fty gen rty c' l' ty c lc
+    split at h
+    · rename_i k hk
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+      obtain ⟨⟨⟨⟨⟨⟨hx, -⟩, hvl⟩, hmc⟩, -⟩, -⟩, hok⟩ := h
+      simp only [scE, scN, Bool.and_eq_true] at h₂
+      simp only [exprRefs, nodeRefs] at h₃
+      have hok' : Slice.copyOk (L.comps a.unit) (L.enums a.unit) k = true := by rw [hc.comps, hc.enums]; exact hok
+      obtain ⟨n, al, hn, -, -, -, hlo, -, hnv⟩ := copyOk_facts hok' hk hvl
+      refine ⟨ge_two rfl (.inr (.inr (.inr (.inl (by
+          simp only [AggOK, hc.target]; exact ⟨⟨k, hk⟩, by rw [hn]; rfl, hvl, hnv, hlo⟩))))) rfl
+        (ge_lvalueAt hc fl false vo x hx (fun h => absurd h Bool.false_ne_true) h₂.1 (refs_sub h₃).1)
+        (ge_memCall hc hmc (by simpa [scN] using h₂.2) (by simpa [nodeRefs] using (refs_sub h₃).2))
+        fun _ => ⟨.src (lvSrc_of_lvalue x hx), by simp [NotLv]⟩, by simp [NotLv]⟩
+    · cases h
+  · cases h
 
 end VerifiedCC.Proof.Progress

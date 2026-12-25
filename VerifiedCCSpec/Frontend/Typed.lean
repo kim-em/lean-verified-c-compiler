@@ -1118,50 +1118,50 @@ mutual
 A statement expression at statement position (`Stmt.voidStmtExpr?`) has
 those of its statements, which are of the forms it may have
 (`seStmtsOk`). -/
-def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → Bool
-  | .expr e, fl, vl, vo, atom =>
+def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → (mem : Bool := false) → Bool
+  | .expr e, fl, vl, vo, atom, mem =>
     match _h : Stmt.voidStmtExpr? (.expr e) with
-    | some body => seStmtsOk body && stmts X ret body fl vl vo atom
+    | some body => seStmtsOk body && stmts X ret body fl vl vo atom mem
     -- Or a call returned in memory at statement position (`memStmt`).
-    | none => expr X e fl vl vo atom || !vl && memStmt X e fl vo atom
-  | .init x steps, fl, vl, vo, atom => match X.varTy x with
+    | none => expr X e fl vl vo atom || !vl && mem && memStmt X e fl vo atom
+  | .init x steps, fl, vl, vo, atom, _ => match X.varTy x with
     | some ty => (C.initPre ty steps).all (initStep X ty · fl vl vo atom)
     | none => false
-  | .block xs body, fl, vl, vo, atom => xs.toList.all (fun x => (X.varTy x).isSome) && stmts X ret body fl vl vo atom
-  | .ite c t e, false, vl, vo, atom => expr X c false vl vo atom && isScalar X.P.enums c vo && stmt X ret t false vl vo atom && stmt X ret e false vl vo atom
-  | .while c b, false, vl, vo, atom => expr X c false vl vo atom && isScalar X.P.enums c vo && stmt X ret b false vl vo atom
-  | .doWhile b c, false, vl, vo, atom => expr X c false vl vo atom && isScalar X.P.enums c vo && stmt X ret b false vl vo atom
-  | .for c st b _, false, vl, vo, atom =>
+  | .block xs body, fl, vl, vo, atom, mem => xs.toList.all (fun x => (X.varTy x).isSome) && stmts X ret body fl vl vo atom mem
+  | .ite c t e, false, vl, vo, atom, mem => expr X c false vl vo atom && isScalar X.P.enums c vo && stmt X ret t false vl vo atom mem && stmt X ret e false vl vo atom mem
+  | .while c b, false, vl, vo, atom, mem => expr X c false vl vo atom && isScalar X.P.enums c vo && stmt X ret b false vl vo atom mem
+  | .doWhile b c, false, vl, vo, atom, mem => expr X c false vl vo atom && isScalar X.P.enums c vo && stmt X ret b false vl vo atom mem
+  | .for c st b _, false, vl, vo, atom, mem =>
     (match c with
       | some c => expr X c false vl vo atom && isScalar X.P.enums c vo
       | none => true) &&
     (match st with
       | some e => expr X e false vl vo atom
-      | none => true) && stmt X ret b false vl vo atom
+      | none => true) && stmt X ret b false vl vo atom mem
   -- With `floats`, a controlling expression may be floating (C17
   -- 6.8.4.1p1, 6.8.5p2: a scalar type), and a function return a
   -- floating value.
-  | .ite c t e, true, vl, vo, atom => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c) && stmt X ret t true vl vo atom && stmt X ret e true vl vo atom
-  | .while c b, true, vl, vo, atom => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo atom
-  | .doWhile b c, true, vl, vo, atom => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo atom
-  | .for c st b _, true, vl, vo, atom =>
+  | .ite c t e, true, vl, vo, atom, mem => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c) && stmt X ret t true vl vo atom mem && stmt X ret e true vl vo atom mem
+  | .while c b, true, vl, vo, atom, mem => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo atom mem
+  | .doWhile b c, true, vl, vo, atom, mem => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c) && stmt X ret b true vl vo atom mem
+  | .for c st b _, true, vl, vo, atom, mem =>
     (match c with
       | some c => expr X c true vl vo atom && (isScalar X.P.enums c vo || isFlt c)
       | none => true) &&
     (match st with
       | some e => expr X e true vl vo atom
-      | none => true) && stmt X ret b true vl vo atom
-  | .break, _, _, _, _ | .continue, _, _, _, _ => true
-  | .ret (some e), false, vl, vo, atom => (expr X e false vl vo atom && ((match vo with | false => QualType.slice? X.P.enums ret | true => Slice.QualType.sliceV? X.P.enums ret)).isSome && tyOf X.P.enums e vo == (match vo with | false => QualType.slice? X.P.enums ret | true => Slice.QualType.sliceV? X.P.enums ret)) ||
+      | none => true) && stmt X ret b true vl vo atom mem
+  | .break, _, _, _, _, _ | .continue, _, _, _, _, _ => true
+  | .ret (some e), false, vl, vo, atom, _ => (expr X e false vl vo atom && ((match vo with | false => QualType.slice? X.P.enums ret | true => Slice.QualType.sliceV? X.P.enums ret)).isSome && tyOf X.P.enums e vo == (match vo with | false => QualType.slice? X.P.enums ret | true => Slice.QualType.sliceV? X.P.enums ret)) ||
       retMem X ret e
-  | .ret (some e), true, vl, vo, atom => (expr X e true vl vo atom && (((match vo with | false => QualType.slice? X.P.enums ret | true => Slice.QualType.sliceV? X.P.enums ret)).isSome || (QualType.flt? ret).isSome) &&
+  | .ret (some e), true, vl, vo, atom, _ => (expr X e true vl vo atom && (((match vo with | false => QualType.slice? X.P.enums ret | true => Slice.QualType.sliceV? X.P.enums ret)).isSome || (QualType.flt? ret).isSome) &&
       sameVal X.P.enums e.ty ret vo) || retMem X ret e
-  | .ret none, _, _, _, _ => isVoidTy ret
-  | .null, _, _, _, _ => true
-  | .switch e b, fl, vl, vo, atom => expr X e fl vl vo atom && isIntTy X.P.enums e vo && stmt X ret b fl vl vo atom &&
+  | .ret none, _, _, _, _, _ => isVoidTy ret
+  | .null, _, _, _, _, _ => true
+  | .switch e b, fl, vl, vo, atom, mem => expr X e fl vl vo atom && isIntTy X.P.enums e vo && stmt X ret b fl vl vo atom mem &&
       (caseRanges b).all fun r => constOk X.P.enums e.ty r.1 vo && constOk X.P.enums e.ty r.2 vo
-  | .case _ _ s, fl, vl, vo, atom | .default s, fl, vl, vo, atom | .label _ s, fl, vl, vo, atom => stmt X ret s fl vl vo atom
-  | .goto _, _, _, _, _ => true
+  | .case _ _ s, fl, vl, vo, atom, mem | .default s, fl, vl, vo, atom, mem | .label _ s, fl, vl, vo, atom, mem => stmt X ret s fl vl vo atom mem
+  | .goto _, _, _, _, _, _ => true
   -- With `vla`, the VLA statements (lean-c-frontend docs/AST.md,
   -- *Variably modified types*): a declarator's bound, of a promoted
   -- integer type, stored in a `size_t` object of the function (as for
@@ -1175,26 +1175,26 @@ def stmt (X : Ctx) (ret : QualType) : Stmt → (floats : Bool := false) → (vla
   -- lifted from the block and defined, whose type is the marker's with
   -- its variable dimensions erased (`vmBacks`). A bound's object has the
   -- layout of `size_t` (`boundObjOk`).
-  | .vlaBound b sz, fl, true, vo, atom => (X.vars.find? (·.name == b)).any (boundObjOk X) && expr X sz fl true vo atom && qIsPromoted X.P.enums sz.ty
-  | .vlaAlloc a sz al, fl, true, vo, atom => (X.vars.find? (·.name == a)).any (fun v =>
+  | .vlaBound b sz, fl, true, vo, atom, _ => (X.vars.find? (·.name == b)).any (boundObjOk X) && expr X sz fl true vo atom && qIsPromoted X.P.enums sz.ty
+  | .vlaAlloc a sz al, fl, true, vo, atom, _ => (X.vars.find? (·.name == a)).any (fun v =>
       (Slice.QualType.vlaObject? X.P.enums v.type).isSome && v.align == al) && expr X sz fl true vo atom && qIsSizeT X.P.enums X.T sz.ty
-  | .vlaFree xs, _, true, _, _ => xs.toList.all (isVlaObj X)
-  | .vlaExit xs j, fl, true, vo, atom => xs.toList.all (isVlaObj X) && isJump j && stmt X ret j fl true vo atom
-  | .vmDecl x, _, true, _, _ => (X.varTy x).any (isVmObj X.P.enums)
-  | .vmStatic g ty, _, true, _, _ => isVmObj X.P.enums ty && (X.P.globals.toList.find? (·.symbol == g)).any fun v =>
+  | .vlaFree xs, _, true, _, _, _ => xs.toList.all (isVlaObj X)
+  | .vlaExit xs j, fl, true, vo, atom, mem => xs.toList.all (isVlaObj X) && isJump j && stmt X ret j fl true vo atom mem
+  | .vmDecl x, _, true, _, _, _ => (X.varTy x).any (isVmObj X.P.enums)
+  | .vmStatic g ty, _, true, _, _, _ => isVmObj X.P.enums ty && (X.P.globals.toList.find? (·.symbol == g)).any fun v =>
       v.linkage == .none && v.status != .declaration && vmBacks ty v.type
-  | .vlaBound .., _, _, _, _ | .vlaAlloc .., _, _, _, _ | .vlaFree _, _, _, _, _ | .vlaExit .., _, _, _, _ | .vmDecl _, _, _, _, _
-  | .vmStatic .., _, _, _, _ | .asm .., _, _, _, _ | .pragma _, _, _, _, _ | .computedGoto _, _, _, _, _ => false
+  | .vlaBound .., _, _, _, _, _ | .vlaAlloc .., _, _, _, _, _ | .vlaFree _, _, _, _, _, _ | .vlaExit .., _, _, _, _, _ | .vmDecl _, _, _, _, _, _
+  | .vmStatic .., _, _, _, _, _ | .asm .., _, _, _, _, _ | .pragma _, _, _, _, _, _ | .computedGoto _, _, _, _, _, _ => false
   termination_by s => sizeOf s
   decreasing_by all_goals first | exact VerifiedCC.Frontend.Stmt.voidStmtExpr?_sizeOf _h | decreasing_tactic
 
-def stmts (X : Ctx) (ret : QualType) : Array Stmt → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → Bool
-  | ⟨ss⟩, fl, vl, vo, atom => stmtList X ret ss fl vl vo atom
+def stmts (X : Ctx) (ret : QualType) : Array Stmt → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → (mem : Bool := false) → Bool
+  | ⟨ss⟩, fl, vl, vo, atom, mem => stmtList X ret ss fl vl vo atom mem
   termination_by ss => sizeOf ss
 
-def stmtList (X : Ctx) (ret : QualType) : List Stmt → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → Bool
-  | [], _, _, _, _ => true
-  | s :: ss, fl, vl, vo, atom => stmt X ret s fl vl vo atom && stmtList X ret ss fl vl vo atom
+def stmtList (X : Ctx) (ret : QualType) : List Stmt → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → (mem : Bool := false) → Bool
+  | [], _, _, _, _, _ => true
+  | s :: ss, fl, vl, vo, atom, mem => stmt X ret s fl vl vo atom mem && stmtList X ret ss fl vl vo atom mem
   termination_by ss => sizeOf ss
 end
 
@@ -1396,8 +1396,8 @@ prototype (an identifier list has no ellipsis, C17 6.7.6p1), which a
 frontend type need not say, so it is asked here (`Slice.checkFunction`
 refuses the rest). -/
 def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
-    (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → Bool
-  | false, false, vo, atom =>
+    (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → (mem : Bool := false) → Bool
+  | false, false, vo, atom, mem =>
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let X : Ctx := { T, P, vars }
     b.params.toList.all (fun p => !qIsBool P.enums p.var.type vo) &&
@@ -1412,12 +1412,12 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     ((funTypeOk P.enums (Slice.namedType (Slice.defType f b)) false vo || defRetMemOk T P f b false vo) &&
       (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
-    stmt X f.type.ret b.body false false vo atom &&
+    stmt X f.type.ret b.body false false vo atom mem &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
     jumps false false b.body && labelsOk b.body
   -- With `floats`, also floating parameters, of the same floating types
   -- as the function type's.
-  | true, false, vo, atom =>
+  | true, false, vo, atom, mem =>
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let X : Ctx := { T, P, vars }
     b.params.toList.all (fun p => !qIsBool P.enums p.var.type vo) &&
@@ -1431,7 +1431,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     ((funTypeOk P.enums (Slice.namedType (Slice.defType f b)) true vo || defRetMemOk T P f b true vo) &&
       (f.type.prototyped || !f.type.variadic)) &&
     (b.params.toList.map (·.var.name) ++ blockVars b.body).Nodup &&
-    stmt X f.type.ret b.body true false vo atom &&
+    stmt X f.type.ret b.body true false vo atom mem &&
     stmtScoped (b.params.toList.map (·.var.name)) b.body &&
     jumps false false b.body && labelsOk b.body
   -- With `vla`, the variably modified views of the parameters
@@ -1442,7 +1442,7 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
   -- list (lean-c-frontend docs/AST.md, *Variably modified types*).
   -- `vol` is not combined with `vla`: at `vla := true` the function is
   -- checked at `vol := false` (the variably modified views are strict).
-  | fl, true, _, _ =>
+  | fl, true, _, _, _ =>
     let vars := b.params.toList.map (·.var) ++ b.locals.toList
     let X : Ctx := { T, P, vars }
     let bv := blockVars b.body
@@ -1525,14 +1525,17 @@ declarations are checked at `vol := false`. `check` pins `vol := false`.
 With `atom` (milestone 9, docs/design/ATOMICS.md, A5-2), the value forms
 of the atomic operations on a scalar object are typed (`node'`, `atomTyOf`)
 and an `_Atomic` subobject is initialised at its non-atomic type
-(`atomView`); `check` pins `atom := false` until A6. -/
-def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := false) (atom : Bool := false) : Bool :=
+(`atomView`); `check` pins `atom := false` until A6.
+With `mem` (C2-low-1b), a call returned in memory at statement position
+(`memStmt`) is typed; `check` pins `mem := false` until the lowering
+simulates it (C2-low-1b-iii). -/
+def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := false) (atom : Bool := false) (mem : Bool := false) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&
   (p.functions.toList.map (·.symbol)).Nodup &&
   (p.globals.toList.filter fun g => g.status != .declaration || (C.usedSyms p).contains g.symbol).all
     (fun g => (C.objSize Target.x86_64_linux p.composites p.enums g.type.ty).any (0 < ·)) &&
   p.functions.toList.all (fun f => match f.body with
-    | some b => func Target.x86_64_linux p f b floats vla vol atom
+    | some b => func Target.x86_64_linux p f b floats vla vol atom mem
     | none => !(C.usedSyms p).contains f.symbol || f.type.prototyped ||
         f.type.params.isEmpty && !f.type.variadic) &&
   usedDeclsOk p floats (vol && !vla)

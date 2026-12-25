@@ -6808,6 +6808,17 @@ with their tests kept (adapted to the new premises).
 | `q5-c2-retinternal-any` | C/Step | Step.retInternal: a result returned in memory may be returned directly | C/SemTestsInternalMem `ret_mem_only` | not measured |
 | `q5-c2-asmconflict-tmps` | C/Step | Step.asmConflictTmpsUB: no conflict under a call's temporaries is undefined | C/SemTestsAsm `asm_conflict_tmps_ub` | not measured |
 | `q5-c2-asmconflict-def` | C/Step | ExprCont.asmConflict: no conflict seen under a call's temporaries | C/SemTestsAsm `asm_vol_rmw_read_conflict_tmps_ub` | not measured |
+| `q5-c2-internalmem-place` | C/Step | CallStep.internalMem: the result object needs no consistent placement | C/SemTestsInternalMem `call_mem_unplaced` | not measured |
+
+## Quake Q5 PR C2-low-1b: calls returned in memory at statement position
+
+`Typed.stmt`'s `mem` flag admits `f(args);` and `x = f(args);` with a
+result returned in memory (`Typed.memStmt`); `Typed.check` pins it to
+`false` until the lowering simulates such calls.
+
+| Mutation | Module | Change | Test | Kill |
+|---|---|---|---|---|
+| `q5-c2low-typed-mem` | Frontend/Typed | Typed.stmt: a memory call statement is typed whatever `mem` | Progress/RetMemTests `unitM_mem` | not measured |
 
 ## Quake Q5 PR C1a-ii: a call out whose result is returned in memory
 

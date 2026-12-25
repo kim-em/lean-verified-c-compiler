@@ -461,10 +461,10 @@ theorem not_GR_alloca {b args nm fe ty kids} (hb : IsAlloca b) : ¬ GR L a (.op 
   cases h with
   | op hn => rcases hn with hn | ⟨_, _, _, hn⟩ | ⟨_, _, hn⟩ | hn | hn <;> simp [NodeInSlice, bitWidthOk, AggOK, VolOK] at hn
 
-/-- A call of the progress invariant (`GR`) returns no structure or union
-(`NodeOK`'s call clause). -/
+/-- A call of the progress invariant (`GR`) returns no structure or union,
+or one returned in memory (`NodeOK`'s call clause). -/
 theorem GR.call_retNotComp {f args fty gen ty kids} (h : GR L a (.op (.call f args fty gen) ty kids)) :
-    ∀ c, fty.ret.ty ≠ .composite c := by
+    (∀ c, fty.ret.ty ≠ .composite c) ∨ retInMem L.target (L.comps a.unit) (L.enums a.unit) fty.ret.ty = true := by
   cases h with
   | op hn =>
     rcases hn with hn | ⟨_, _, _, _, he, -, -, -, hc, -⟩ | ⟨_, _, hn⟩ | hn | hn

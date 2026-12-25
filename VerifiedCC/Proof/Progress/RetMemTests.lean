@@ -43,6 +43,7 @@ The fixture is a definition `f` returning `struct t { long a, b, c; }`
 
 namespace VerifiedCC.Proof.Progress.RetMemTests
 
+
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.Progress
 
 /-! ### The fixture -/
@@ -147,7 +148,7 @@ theorem unitV_not_memRes : ¬ MemResOK Target.x86_64_linux unitV := fun h =>
 /-- **A unit with a definition whose result is returned in memory and has
 a volatile member is not `UnitsAt`**, by `memRes`: the rest of
 `UnitsAt` is not used. -/
-theorem not_unitsAt_vol {fl vo : Bool} : ¬ UnitsAt ⟨fl, vo, false⟩ (linkOf unitV) := fun hU =>
+theorem not_unitsAt_vol {fl vo : Bool} : ¬ UnitsAt ⟨fl, vo, false, false⟩ (linkOf unitV) := fun hU =>
   unitV_not_memRes (hU.memRes unitV (List.mem_singleton_self _))
 
 /-- `struct l { long double x; long y; }`: 32 bytes aligned to 16, laid
@@ -279,7 +280,7 @@ theorem unitP_not_memRes : ¬ MemResOK Target.x86_64_linux unitP := fun h => by
 def aT : Act := Act.startIn 0 fF fBody (some (.blk 1 0 .whole))
 
 /-- `return x;` is good in `f`'s activation, with `x` in scope. -/
-theorem retE_good {fl vo : Bool} : GoodSAt ⟨fl, vo, false⟩ unitT aT ["x"] (.ret (some retE)) := by
+theorem retE_good {fl vo : Bool} : GoodSAt ⟨fl, vo, false, false⟩ unitT aT ["x"] (.ret (some retE)) := by
   refine ⟨?_, by decide +kernel, by simp [Typed.blockVars], by simp [Typed.blockVars], ?_, by simp [Typed.gotoNames]⟩
   · cases fl <;> cases vo <;> decide +kernel
   · simp [stmtRefs, optRefs, retE, xE, exprRefs, nodeRefs]
@@ -387,5 +388,30 @@ theorem xLoad_retV {E : EnvSpec} {log : List Event} {k : Cont} :
 theorem xLoad_retMemOK : RetMemOK (linkOf unitT) (aT.bind "x" 2) (.agg xBytes) :=
   ⟨retInMem_t, (unitT_memRes fF (List.mem_singleton_self _) fBody rfl retInMem_t).1, 24, 8, by decide, by decide,
     .inr ⟨_, rfl, by decide⟩⟩
+
+/-! ### A call returned in memory at statement position (`Typed`'s `mem`) -/
+
+/-- `f`, decayed to a pointer: the callee of `f()`. -/
+def fCallee : Ast.Expr :=
+  .mk (.conv .functionDecay (.mk (.var (.global "f" none)) (.mk (.function fTy) {} none) .lvalue default) false false [])
+    (.mk (.pointer (.mk (.function fTy) {} none)) {} none) .rvalue default
+/-- `f();`, whose result `struct t` is returned in memory. -/
+def fCall : Ast.Expr := .mk (.call fCallee #[] fTy false) tTy .rvalue default
+/-- `void g(void) { f(); }`. -/
+def gBody : FunctionBody := { params := #[], locals := #[], body := .block #[] #[.expr fCall] }
+def gTy : FunType := .mk (.mk .void {} none) [] false true
+def gF : FunctionDecl :=
+  { name := "g", symbol := "g", type := gTy, linkage := .external, definition := .external, isInline := false,
+    noreturn := false, body := some gBody, loc := default }
+/-- `unitT` with `g`. -/
+def unitM : Program := { unitT with functions := #[fF, gF] }
+
+/-- **A unit with a call returned in memory at statement position is not
+`Frontend.Typed`**, whose `mem` is `false`, and is typed at
+`mem := true` (`Typed.memStmt`): the flag is what admits it. -/
+theorem unitM_mem : ¬ Frontend.Typed unitM ∧ Typed.checkAt true unitM false true false true = true := by
+  refine ⟨fun h => ?_, by decide +kernel⟩
+  have : Typed.check unitM = false := by decide +kernel
+  exact absurd h (by simp [Frontend.Typed, this])
 
 end VerifiedCC.Proof.Progress.RetMemTests

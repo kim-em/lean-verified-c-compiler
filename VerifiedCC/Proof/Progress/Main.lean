@@ -7,7 +7,7 @@ import VerifiedCC.Proof.Progress.Step
 /-!
 # Progress of the source semantics for the first slice
 
-`C.progress`: linked units satisfying `UnitsAt ⟨fl, vo, false⟩` (see it: the linked
+`C.progress`: linked units satisfying `UnitsAt ⟨fl, vo, false, mem⟩` (see it: the linked
 target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
 parameters' received types (`incoming`, and up to typedef names and
 qualifiers `incomingTy`), the result facts of definitions returning in
@@ -53,6 +53,8 @@ Owner: lane A.
 
 namespace VerifiedCC.Proof.Progress
 
+variable {mem : Bool}
+
 open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.C VerifiedCC.Proof.CStep
 
 /-- A state of the progress invariant allocates no variable length array
@@ -70,15 +72,15 @@ theorem SInvAt.vlaAllocOk {F : Flags} {L : Linked} {s : State} (hs : SInvAt F L 
     | _ => trivial
   | _ => trivial
 
-/-- For units of `UnitsAt ⟨fl, false, true⟩` (`hU`, which a call into
+/-- For units of `UnitsAt ⟨fl, false, true, mem⟩` (`hU`, which a call into
 them needs), every state reachable from one satisfying the progress
 invariant at `vla := true` (at `vol := false`, `UnitsAt.vlaVo`), the jump and
 result-object invariants and the locals' shape (`StateShape`, which
 `SInvAt.progress` asks at `va`) satisfies them. -/
-theorem SJRSInvAt.star {fl : Bool} {L : Linked} {E : EnvSpec} (hU : UnitsAt ⟨fl, false, true⟩ L)
+theorem SJRSInvAt.star {fl : Bool} {L : Linked} {E : EnvSpec} (hU : UnitsAt ⟨fl, false, true, mem⟩ L)
     {s s' : State × List Event} {tr : List Event} (h : Star (openLTS L E) s tr s')
-    (hs : SInvAt ⟨fl, false, true⟩ L s.1 ∧ JInv s.1 ∧ RInv s.1 ∧ StateShape s.1) :
-    SInvAt ⟨fl, false, true⟩ L s'.1 ∧ JInv s'.1 ∧ RInv s'.1 ∧ StateShape s'.1 := by
+    (hs : SInvAt ⟨fl, false, true, mem⟩ L s.1 ∧ JInv s.1 ∧ RInv L s.1 ∧ StateShape s.1) :
+    SInvAt ⟨fl, false, true, mem⟩ L s'.1 ∧ JInv s'.1 ∧ RInv L s'.1 ∧ StateShape s'.1 := by
   induction h with
   | refl => exact hs
   | step h₁ _ ih =>
@@ -91,16 +93,18 @@ namespace VerifiedCC.C
 
 open LeanCFrontend VerifiedCC.Sem VerifiedCC.Frontend VerifiedCC.Proof.Progress
 
+variable {mem : Bool}
+
 /-- **Progress** of linked units of the first slice, at either flag of
 the floats slice, from a startup memory up to recorded placement facts
 (`InitMemUpTo`, the statements' pinned initial memory). -/
-theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt ⟨fl, vo, false⟩ L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
+theorem progress {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt ⟨fl, vo, false, mem⟩ L) {m₀ : Mem} (h₀ : InitMemUpTo L m₀) (tr : List Event) :
     ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
   intro hb
   cases hb with
   | @stuck _ s₁ hst hstk =>
     obtain ⟨hf, hu, hfa, he, ht, hn⟩ := hstk
-    have hi := SJRInvAt.star hU hst ⟨(sjInv_init (fl := fl) (vo := vo) (va := false) h₀).1, (sjInv_init (fl := fl) (vo := vo) (va := false) h₀).2, trivial⟩
+    have hi := SJRInvAt.star hU hst ⟨(sjInv_init (fl := fl) (vo := vo) (va := false) (mem := mem) h₀).1, (sjInv_init (fl := fl) (vo := vo) (va := false) (mem := mem) h₀).2, trivial⟩
     rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2.1 hi.2.2 (by simp) with h | h | h | h | h | ⟨l, s', h⟩
     · exact hf h
     · exact hu h
@@ -116,7 +120,7 @@ semantics from a startup memory up to recorded placement facts, as at
 `vla := false` (`progress`). At `vla := true` the units are typed at `vol
 := false` (`UnitsAt.vlaVo`), and the locals' shape (`StateShape`) is an
 invariant too (`SJRSInvAt.star`). -/
-theorem progress_vla {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt ⟨fl, vo, true⟩ L) {m₀ : Mem}
+theorem progress_vla {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt ⟨fl, vo, true, mem⟩ L) {m₀ : Mem}
     (h₀ : InitMemUpTo L m₀) (tr : List Event) :
     ¬ Behaves (openLTS L E) (.wait [] m₀, []) (.stuck tr) := by
   have hU := hU.vlaVo
@@ -124,7 +128,7 @@ theorem progress_vla {fl vo : Bool} (E : EnvSpec) (L : Linked) (hU : UnitsAt ⟨
   cases hb with
   | @stuck _ s₁ hst hstk =>
     obtain ⟨hf, hu, hfa, he, ht, hn⟩ := hstk
-    have h₀' := sjInv_init (fl := fl) (vo := false) (va := true) h₀
+    have h₀' := sjInv_init (fl := fl) (vo := false) (va := true) (mem := mem) h₀
     have hi := SJRSInvAt.star hU hst ⟨h₀'.1, h₀'.2, trivial, fun _ h => by cases h⟩
     rcases hi.1.progress (E := E) (log := s₁.2) hU hi.2.1 hi.2.2.1 (fun _ => hi.2.2.2) with h | h | h | h | h | ⟨l, s', h⟩
     · exact hf h
@@ -145,7 +149,7 @@ theorem progress_units {α : Type} (E : EnvSpec) (units : List (α × Ast.Progra
     (hmr : ∀ u ∈ units, MemResOK Target.x86_64_linux u.2)
     (h₀ : InitMemUpTo { target := Target.x86_64_linux, profile, units := units.map (·.2) } m₀) (tr : List Event) :
     ¬ Behaves (openLTS { target := Target.x86_64_linux, profile, units := units.map (·.2) } E) (.wait [] m₀, []) (.stuck tr) := by
-  refine progress (fl := true) (vo := true) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
+  refine progress (fl := true) (vo := true) (mem := false) E _ ⟨rfl, fun P hP => ?_, fun P hP => ?_, fun P hP d hd b hb p hp => ?_,
     fun P hP => ?_, fun P hP d hd b hb p hp => ?_⟩ h₀ tr
   · obtain ⟨u, hu, rfl⟩ := List.mem_map.1 hP
     exact ht u hu

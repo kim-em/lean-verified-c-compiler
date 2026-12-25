@@ -404,7 +404,7 @@ theorem notInternal_of_res {EM : EMatch} {fl vo : Bool} {ps : List Program} [Pro
     (hs : StkRAt EM ps us fl stk stk') : ∀ dst K a'' stk₀, stk' ≠ .internal dst K a'' :: stk₀ := by
   rintro dst K a'' stk₀ rfl
   obtain ⟨e, c, k', a₀, stk₁, rfl, -, -⟩ := hs.internal
-  have h : a.resDest = none := hinv.intRes.1
+  have h : a.resDest = none := intRes_none hinv.intRes hinv.typed
   rw [hp] at h; cases h
 
 /-- C's stack of a returning activation with a result object has no
@@ -413,7 +413,7 @@ theorem cNotInternal_of_res {fl vo : Bool} {ps : List Program} [Profiles ps] {v 
     (hinv : InvAt fl vo ps (.ret v k a stk m)) {p : C.Ptr} (hp : a.resDest = some p) :
     ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := by
   rintro e c k' a' stk' rfl
-  have h : a.resDest = none := hinv.intRes.1
+  have h : a.resDest = none := intRes_none hinv.intRes hinv.typed
   rw [hp] at h; cases h
 
 /-- The result object of a returning activation is more than 16 bytes

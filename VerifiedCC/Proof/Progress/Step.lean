@@ -10,8 +10,8 @@ import VerifiedCC.Proof.CStep.LocalShape
 /-!
 # A state satisfying the invariant is not stuck
 
-`SInvAt.progress`: a state of units of the first slice (`UnitsAt ⟨fl, vo, va⟩`)
-that satisfies the progress invariant (`SInvAt ⟨fl, vo, va⟩`), the jump
+`SInvAt.progress`: a state of units of the first slice (`UnitsAt ⟨fl, vo, va, mem⟩`)
+that satisfies the progress invariant (`SInvAt ⟨fl, vo, va, mem⟩`), the jump
 invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
 locals' shape (`StateShape`), is final, undefined behaviour, an
 environment violation, a fault or a trap (`__builtin_trap()`), or has a
@@ -27,6 +27,7 @@ namespace VerifiedCC.Proof.Progress
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep VerifiedCC.Sem
 
 variable {L : Linked} {E : EnvSpec} {fl : Bool} {vo : Bool} {va : Bool}
+variable {mem : Bool}
 
 /-! ### The bound store of a VLA declarator -/
 
@@ -43,7 +44,7 @@ theorem eq_of_nodup_name : ∀ {l : List LocalVar}, (l.map (·.name)).Nodup → 
 
 /-- At `vla := true` the names of an activation's declarations are
 distinct (`Typed.func`). -/
-theorem decls_nodup {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true⟩ L) {a : Act} {m : Mem} {P : Program}
+theorem decls_nodup {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true, mem⟩ L) {a : Act} {m : Mem} {P : Program}
     (hact : ActOK L a m) (hP : L.units[a.unit]? = some P) : ((Act.decls a).map (·.name)).Nodup := by
   obtain ⟨sym, hdef⟩ := hact.defn
   have hPm : P ∈ L.units := List.mem_of_getElem? hP
@@ -69,10 +70,10 @@ theorem accessOf_int_x86 {es : Array EnumInfo} {cs} {q : QualType} {kb : IntKind
 the bound object `x` of the activation, in scope (`B`), is a live
 object (`ScopesOK`, `StateShape`) of the size of its integer type
 (`ActOK`), at the alignment of its access (`Typed.boundObjOk`). -/
-theorem vlaBound_init {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true⟩ L) {a : Act} {m : Mem} {P : Program}
+theorem vlaBound_init {fl vo : Bool} (hU : UnitsAt ⟨fl, vo, true, mem⟩ L) {a : Act} {m : Mem} {P : Program}
     {B : List String} {k : Cont} {stk : List Frame} {x : String} {b : BlockId} {lv : LocalVar} {kb : IntKind}
-    {c : Chunk} {al : Nat} (hm : MemOKAt ⟨fl, vo, true⟩ L m k.scopes stk) (hact : ActOK L a m)
-    (hsh : ActShape a m) (hP : L.units[a.unit]? = some P) (hk : GoodKAt ⟨fl, vo, true⟩ P a B k) (hxB : x ∈ B)
+    {c : Chunk} {al : Nat} (hm : MemOKAt ⟨fl, vo, true, mem⟩ L m k.scopes stk) (hact : ActOK L a m)
+    (hsh : ActShape a m) (hP : L.units[a.unit]? = some P) (hk : GoodKAt ⟨fl, vo, true, mem⟩ P a B k) (hxB : x ∈ B)
     (hxb : a.locals x = some b) (hlv : a.localVar x = some lv) (hkb : lv.type.ty = .int kb)
     (hca : accessOf L.target (L.enums a.unit) lv.type = some (c, al)) (hal : lv.align = al) (v : Int) :
     ∃ m', m.Initialise c al (.blk b 0 .whole) (.int v) b 0 m' := by
@@ -127,8 +128,8 @@ theorem store_notComp {X : Typed.Ctx} {ty : QualType} {path : Array SubobjectSte
   · exact (paramV_facts (fl := true) (by simpa using h.1.1.1)).1
 
 /-- **Progress** of a state satisfying the invariant. -/
-theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va⟩ L) {log : List Event} {s : State} (hs : SInvAt ⟨fl, vo, va⟩ L s) (hj : JInv s)
-    (hr : RInv s) (hsh : va = true → StateShape s) :
+theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) {log : List Event} {s : State} (hs : SInvAt ⟨fl, vo, va, mem⟩ L s) (hj : JInv s)
+    (hr : RInv L s) (hsh : va = true → StateShape s) :
     (openLTS L E).final (s, log) ∨ (openLTS L E).ub (s, log) ∨ (openLTS L E).envBad (s, log) ∨
       (openLTS L E).trap (s, log) ∨ (openLTS L E).fault (s, log) ∨ ∃ l s', Step L E log s l s' := by
   cases s with
@@ -147,17 +148,49 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va⟩ L) {log : List Event} {s 
     refine .inr (.inr (.inr (.inr (.inr ?_))))
     by_cases hi : ∃ e c k' a' stk', stk = .internal e c k' a' :: stk'
     · obtain ⟨e, c, k', a', stk', rfl⟩ := hi
-      by_cases hp : Passable m v
-      · have hrm := SInvAt.ret_notMem hs hr.1
-        obtain ⟨⟨-, -, hfr⟩, -⟩ := hs
-        obtain ⟨-, -, -, -, -, h1, -⟩ := hfr _ (List.mem_cons_self ..)
+      rcases hr.1 with hd | ⟨b, hd, hbt, hT⟩
+      · by_cases hp : Passable m v
+        · have hrm := SInvAt.ret_notMem hs hd
+          obtain ⟨⟨-, -, hfr⟩, -⟩ := hs
+          obtain ⟨-, -, -, -, -, h1, -⟩ := hfr _ (List.mem_cons_self ..)
+          obtain ⟨fp, hpl⟩ := hole_plug e (by omega)
+          obtain ⟨e₀, hpe₀⟩ := hpl (.val v fp.settleCall)
+          obtain ⟨e', hpe⟩ := hpe₀.plugRet
+          -- An activation above an internal frame with no result object (`RInv`) returns
+          -- a result not in memory (`SInvAt.ret_notMem`).
+          exact ⟨_, _, .retInternal hrm hp hpe⟩
+        · exact ⟨_, _, .retIndetUB hp⟩
+      · -- A result returned in memory, into the caller's temporary (`RInv`, `TmpBlk`):
+        -- stored there (`Step.retInternalMem`), or missing (`Step.retInternalMemMissing`).
+        obtain ⟨⟨-, hsc, hfr⟩, hret⟩ := hs
+        rcases hret with ⟨-, -, hnone⟩ | ⟨-, hrm, hl, n, al, hn, hal, hv⟩
+        · rw [hd] at hnone; cases hnone
+        obtain ⟨-, _, _, -, -, h1, -, -, hkt⟩ := hfr _ (List.mem_cons_self ..)
         obtain ⟨fp, hpl⟩ := hole_plug e (by omega)
-        obtain ⟨e₀, hpe₀⟩ := hpl (.val v fp.settleCall)
-        obtain ⟨e', hpe⟩ := hpe₀.plugRet
-        -- An activation above an internal frame has no result object (`RInv`), so its result
-        -- is not returned in memory (`SInvAt.ret_notMem`).
-        exact ⟨_, _, .retInternal hrm hp hpe⟩
-      · exact ⟨_, _, .retIndetUB hp⟩
+        rcases hv with rfl | ⟨bs, rfl, hlen⟩
+        · obtain ⟨e₀, hpe₀⟩ := hpl (.val .void fp.settleCall)
+          obtain ⟨e', hpe⟩ := hpe₀.plugRet
+          exact ⟨_, _, .retInternalMemMissing hrm hd hpe⟩
+        · obtain ⟨bs', hps⟩ := padStore_exists hl bs
+          obtain ⟨-, blk, hblk, hkd, hty, hsz, hal'⟩ := hT
+          have hsn : blk.size = n := Option.some.inj (hsz.symm.trans hn)
+          have han : blk.align = al := Option.some.inj (hal'.symm.trans hal)
+          -- The temporary is among the caller's scopes, so alive (`ScopesOK`).
+          obtain ⟨_, -, -, hks, -⟩ := GoodKTAt.scopes hkt
+          have hbk : b ∈ k'.scopes := by rw [hks]; exact List.mem_append_right _ hbt
+          obtain ⟨blk₁, hb₁, hal₁, -⟩ := hsc.2 b (List.mem_append_right _
+            (by rw [stkScopes_cons]; exact List.mem_append_left _ hbk))
+          rw [hblk] at hb₁; cases hb₁
+          have hres : Mem.Resolve m (m.norm (.blk b 0 .whole)) n al b 0 :=
+            .blk hblk hal₁ (by simp [Block.isObject, hkd]) (by omega) fun pl hpl => by
+              simpa [Mem.locOf, han] using ((hpl.1.1 b _ hblk).1)
+          have hwr : blk.WritableBytes 0 n :=
+            ⟨by simp [Block.isWritable, hkd], fun j k _ _ _ hc => by simp [Block.ConstAt, hty] at hc⟩
+          have hst := Mem.StoreAgg.mk (m := m) (n := n) (al := al) (p := .blk b 0 .whole) (bs := bs') hres hblk hwr
+            (by rw [hps.2.1, hlen])
+          obtain ⟨e₀, hpe₀⟩ := hpl (.val (.agg bs') fp.settleCall)
+          obtain ⟨e', hpe⟩ := hpe₀.plugRet
+          exact ⟨_, _, .retInternalMem hrm hd rfl hn hal hps hst hpe⟩
     · have hne : ∀ e c k' a' stk', stk ≠ .internal e c k' a' :: stk' := fun e c k' a' stk' h =>
         hi ⟨e, c, k', a', stk', h⟩
       rcases hs.2 with ⟨hna, hnc, hn⟩ | ⟨hsm, -, hl, n, al, hn, hal, hv⟩
@@ -214,7 +247,7 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va⟩ L) {log : List Event} {s 
   | expr e c k a stk m =>
     refine .inr (.inr (.inr (.inr (.inr ?_))))
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, hc, hk⟩ := hs
-    replace hc : GoodCAt ⟨fl, vo, va⟩ L P a B c ∨ c = .ret := hc.imp_right (·.1)
+    replace hc : GoodCAt ⟨fl, vo, va, mem⟩ L P a B c ∨ c = .ret := hc.imp_right (·.1)
     rcases he with he | ⟨rfl, E₀, body, hpre, hv, -⟩
     rotate_left
     · exact sePre_progress hpre hv
@@ -307,6 +340,7 @@ theorem SInvAt.progress (hU : UnitsAt ⟨fl, vo, va⟩ L) {log : List Event} {s 
       | loc p fp =>
         cases c with
         | discard => exact ⟨_, _, .discardL⟩
+        | tmps => exact ⟨_, _, .tmpsEnd (by simp [RExpr.done])⟩
         | _ => exact False.elim (hl.resolve_left fun h => by cases h)
       | _ => simp [RExpr.done] at hd
   | stmt st k a stk m =>

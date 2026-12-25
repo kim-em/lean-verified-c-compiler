@@ -24932,6 +24932,16 @@ MUTATIONS += [
 # VerifiedCC/C/SemTestsInternalMem.lean and VerifiedCC/C/SemTestsAsm.lean.
 C_TESTS_INTMEM = "VerifiedCC/C/SemTestsInternalMem.lean"
 MUTATIONS += [
+    dict(id="q5-c2-internalmem-place",
+         what="CallStep.internalMem: the result object needs no consistent placement",
+         file=C_STEP,
+         hunks=[("      hasVolParam body = false → retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true →\n"
+                 "      objSize L.target (L.comps u) (L.enums u) d.type.ret.ty = some n → objAlign L.target (L.comps u) (L.enums u) d.type.ret.ty = some al →\n"
+                 "      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) → (∃ pl, Mem.Consistent m₀ pl) →\n",
+                 "      hasVolParam body = false → retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true →\n"
+                 "      objSize L.target (L.comps u) (L.enums u) d.type.ret.ty = some n → objAlign L.target (L.comps u) (L.enums u) d.type.ret.ty = some al →\n"
+                 "      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) → True →\n")],
+         test=(C_TESTS_INTMEM, "call_mem_unplaced")),
     dict(id="q5-c2-tmpsend-free",
          what="Step.tmpsEnd: the end of the full expression does not free its temporaries",
          file=C_STEP,
@@ -26333,6 +26343,19 @@ MUTATIONS += [
          hunks=[("      (¬ ∃ ev m'', HitEv L a r acc m' ev m'') → e.rmwOpen = false →",
                  "      (¬ ∃ ev r₀ m'', AtomicVolStep L a r m₁ ev r₀ m'') → e.rmwOpen = false →")],
          test=(C_TESTS_ATOM_HIT, "weak_cas_undef_ub")),
+]
+
+# Calls returned in memory at statement position (Quake Q5 PR C2-low-1b):
+# `Typed.stmt`'s `mem` flag, which `Typed.check` pins to `false`, tested in
+# VerifiedCC/Proof/Progress/RetMemTests.lean.
+PROGRESS_RETMEM_TESTS = "VerifiedCC/Proof/Progress/RetMemTests.lean"
+MUTATIONS += [
+    dict(id="q5-c2low-typed-mem",
+         what="Typed.stmt: a call returned in memory at statement position is typed whatever `mem`, so Typed admits it",
+         file=TYPED,
+         hunks=[("    | none => expr X e fl vl vo atom || !vl && mem && memStmt X e fl vo atom\n",
+                 "    | none => expr X e fl vl vo atom || !vl && memStmt X e fl vo atom\n")],
+         test=(PROGRESS_RETMEM_TESTS, "unitM_mem")),
 ]
 
 if __name__ == "__main__":

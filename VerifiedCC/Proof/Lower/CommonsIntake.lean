@@ -157,14 +157,14 @@ theorem vmStatic_rewriteCommon (N : List String) (ty : QualType) (v : GlobalVar)
   · rw [rewriteCommon_of_not hr]
   · rw [rewriteCommon_of hr, isCommonDef_linkage (Bool.and_eq_true_iff.mp hr).1]; rfl
 
-theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl vl vo ao : Bool) :
-    stmt (ctxRw N X) ret s fl vl vo ao = stmt X ret s fl vl vo ao := by
-  induction s, fl, vl, vo, ao using stmt.induct (X := X)
-    (motive2 := fun ss fl vl vo ao => stmts (ctxRw N X) ret ss fl vl vo ao = stmts X ret ss fl vl vo ao)
-    (motive3 := fun ss fl vl vo ao => stmtList (ctxRw N X) ret ss fl vl vo ao = stmtList X ret ss fl vl vo ao)
-  case case1 _ _ _ _ _ h ih =>
+theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl vl vo ao mo : Bool) :
+    stmt (ctxRw N X) ret s fl vl vo ao mo = stmt X ret s fl vl vo ao mo := by
+  induction s, fl, vl, vo, ao, mo using stmt.induct (X := X)
+    (motive2 := fun ss fl vl vo ao mo => stmts (ctxRw N X) ret ss fl vl vo ao mo = stmts X ret ss fl vl vo ao mo)
+    (motive3 := fun ss fl vl vo ao mo => stmtList (ctxRw N X) ret ss fl vl vo ao mo = stmtList X ret ss fl vl vo ao mo)
+  case case1 _ _ _ _ _ _ h ih =>
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all
-  case case2 _ _ _ _ h =>
+  case case2 _ _ _ _ _ h =>
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all [expr_ctxRw, memStmt_ctxRw]
   all_goals (intros; first
     | (simp only [stmt, stmts, stmtList, expr_ctxRw, initStep_ctxRw, enums_ctxRw, isVlaObj_ctxRw, varTy_ctxRw, retMem_ctxRw,
@@ -1141,18 +1141,18 @@ theorem names_check_rewriteProg (N : List String) (P : Program) (h : Frontend.Na
   exact fun x hx => h1 x (names_rewriteProg N P hx)
 
 theorem func_rewriteProg (N : List String) (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody)
-    (fl vla vol ao : Bool) :
-    Frontend.Typed.func T (rewriteProg N P) f b fl vla vol ao = Frontend.Typed.func T P f b fl vla vol ao := by
-  have hs : ∀ (vars : List LocalVar) ret s fl vl vo ao,
-      Frontend.Typed.stmt { T, P := rewriteProg N P, vars } ret s fl vl vo ao = Frontend.Typed.stmt { T, P, vars } ret s fl vl vo ao :=
+    (fl vla vol ao mo : Bool) :
+    Frontend.Typed.func T (rewriteProg N P) f b fl vla vol ao mo = Frontend.Typed.func T P f b fl vla vol ao mo := by
+  have hs : ∀ (vars : List LocalVar) ret s fl vl vo ao mo,
+      Frontend.Typed.stmt { T, P := rewriteProg N P, vars } ret s fl vl vo ao mo = Frontend.Typed.stmt { T, P, vars } ret s fl vl vo ao mo :=
     fun vars => stmt_ctxRw N { T, P, vars }
   have hm : ∀ fl vo, Frontend.Typed.defRetMemOk T (rewriteProg N P) f b fl vo = Frontend.Typed.defRetMemOk T P f b fl vo :=
     fun _ _ => rfl
   cases fl <;> cases vla <;> simp only [Frontend.Typed.func, hs, hm, rewriteProg_composites, rewriteProg_enums] <;> rfl
 
-theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) {vla vol : Bool}
-    (h : Frontend.Typed.checkAt fl P vla vol = true) :
-    Frontend.Typed.checkAt fl (rewriteProg N P) vla vol = true := by
+theorem typed_rewriteProg (N : List String) (fl : Bool) (P : Program) {vla vol mo : Bool}
+    (h : Frontend.Typed.checkAt fl P vla vol false mo = true) :
+    Frontend.Typed.checkAt fl (rewriteProg N P) vla vol false mo = true := by
   unfold Frontend.Typed.checkAt at h ⊢
   unfold Frontend.Typed.usedDeclsOk at h ⊢
   simp only [Bool.and_eq_true, rewriteProg_functions, usedSyms_rewriteProg, func_rewriteProg, rewriteProg_composites, rewriteProg_enums]

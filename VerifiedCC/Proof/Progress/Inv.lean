@@ -56,8 +56,8 @@ is `false`), and a returning state's result type is not excluded
 either, at both flags. So `SInv` alone does not say a state has no
 floating value: a `.ret` state of a `double` function with the memory's
 facts has it; what rules floats out at `false` is its reachability from
-units with `UnitsAt ⟨false, vo, false⟩`. The steps keep it at either flag
-`fl`, and at either flag `va`, at `vo = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va⟩`, a state with it, the
+units with `UnitsAt ⟨false, vo, false, mem⟩`. The steps keep it at either flag
+`fl`, and at either flag `va`, at `vo = false` when `va` (`SInvAt.step`); for units with `UnitsAt ⟨fl, vo, va, mem⟩`, a state with it, the
 jump invariant (`JInv`), the result invariant (`RInv`) and, at `va`, the
 locals' shape (`StateShape`) is final, undefined behaviour, an
 environment violation, a fault or a trap, or has a step
@@ -67,6 +67,8 @@ Owner: lane A.
 -/
 
 namespace VerifiedCC.Proof.Progress
+
+variable {mem : Bool}
 
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C VerifiedCC.Frontend VerifiedCC.Proof.CStep
 
@@ -339,7 +341,7 @@ the names `B` in scope, typed at the flags `F` (`Typed.stmt` at
 `F.fl`, `F.va` and `F.vo`), and at `F.va` with no form excluded at `va`
 (`Stmt.hasVlaStore`). -/
 def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
-  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
+  ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo false F.mem) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
     (Typed.blockVars s).Nodup ∧ (∀ r ∈ stmtRefs s, r ∈ usedSyms P) ∧
     ∀ l ∈ Typed.gotoNames s, l ∈ Typed.labelNames a.body.body
 
@@ -507,10 +509,17 @@ structure ActOK (L : Linked) (a : Act) (m : Mem) : Prop where
   vaLive : ∀ b ∈ vaBlocks a, ∃ blk, m.blocks b = some blk
   vaLocal : ∀ x b, a.locals x = some b → b ∉ vaBlocks a
 
+/-- An expression context under its temporaries (`ExprCont.tmps`): a
+full expression whose value is discarded, once its temporaries end, is
+not asked to be no designator. -/
+def _root_.VerifiedCC.C.ExprCont.base : ExprCont → ExprCont
+  | .tmps _ c => c.base
+  | c => c
+
 /-- A suspended full expression, with one call hole, typed at the flags
 `F`. -/
 def SuspOKAt (F : Flags) (L : Linked) (m : Mem) (e : RExpr) (c : ExprCont) (k : Cont) (a : Act) : Prop :=
-  ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c = .discard ∨ NotLv e) ∧
+  ActOK L a m ∧ ∃ P B, L.units[a.unit]? = some P ∧ GR L a e ∧ e.holes = 1 ∧ (c.base = .discard ∨ NotLv e) ∧
     GoodCAt F L P a B c ∧ GoodKTAt F P a B c k
 
 /-- `SuspOKAt` without the floats slice, at `vol := false`. -/
@@ -604,7 +613,7 @@ def SInvAt (F : Flags) (L : Linked) : State → Prop
   | .stmt s k a stk m => MemOKAt F L m k.scopes stk ∧ ActOK L a m ∧
       ∃ P B, L.units[a.unit]? = some P ∧ GoodSAt F P a B s ∧ (GoodKAt F P a B k ∨ (k = .stop ∧ s = .null))
   | .expr e c k a stk m => MemOKAt F L m k.scopes stk ∧ ActOK L a m ∧
-      ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt F P a B e c) ∧ e.holes = 0 ∧ (c = .discard ∨ NotLv e) ∧
+      ∃ P B, L.units[a.unit]? = some P ∧ (GR L a e ∨ SEAt F P a B e c) ∧ e.holes = 0 ∧ (c.base = .discard ∨ NotLv e) ∧
         (GoodCAt F L P a B c ∨ RetMemAt L a e c) ∧ GoodKTAt F P a B c k
   | .ret v k a stk m => MemOKAt F L m k.scopes stk ∧
       ((noAbiTy L.target a.fn.type.ret.ty = false ∧ (∀ c, a.fn.type.ret.ty ≠ .composite c) ∧ a.resDest = none) ∨
@@ -669,7 +678,7 @@ the slice. -/
 structure UnitsAt (F : Flags) (L : Linked) : Prop where
   target : L.target = Target.x86_64_linux
   typed : ∀ P ∈ L.units, ((!F.va || P.functions.toList.all fun d => d.body.all fun b => bodyVaOk P b) &&
-    Typed.checkAt F.fl P F.va F.vo) = true
+    Typed.checkAt F.fl P F.va F.vo false F.mem) = true
   scope : ∀ P ∈ L.units, Scoped P
   /-- The received types of the definitions' parameters slice as the
   declared ones (`Slice.checkFunction`; at `true`, as floating types
@@ -695,7 +704,7 @@ abbrev Units := UnitsAt {}
 
 /-- The typing of a unit of `UnitsAt`, at its flags. -/
 theorem UnitsAt.checkAt {F : Flags} {L : Linked} (hU : UnitsAt F L) {P : Program} (hP : P ∈ L.units) :
-    Typed.checkAt F.fl P F.va F.vo = true := by
+    Typed.checkAt F.fl P F.va F.vo false F.mem = true := by
   have h := hU.typed P hP
   simp only [Bool.and_eq_true] at h
   exact h.2

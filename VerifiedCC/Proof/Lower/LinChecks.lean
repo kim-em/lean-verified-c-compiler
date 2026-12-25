@@ -1175,7 +1175,8 @@ theorem lowS_ok {vo : Bool} {fl : Bool} {ret : QualType} :
     rw [Typed.stmt] at ht
     split at ht
     · next hv => rw [lowR_view_none hl] at hv; cases hv
-    · exact every_seqList' (lowR_ok hN hl ht).1
+    · simp only [Bool.not_false, Bool.true_and, Bool.and_false, Bool.false_and, Bool.or_false] at ht
+      exact every_seqList' (lowR_ok hN hl ht).1
   | _, _, _, _, _, .callMem hm _, _, _, ht => by rw [typed_stmt_memStmt? ht] at hm; cases hm
   | _, _, _, _, _, .assignMem hm _ _ _ _ _, _, _, ht => by rw [typed_stmt_memStmt? ht] at hm; cases hm
   | _, _, _, _, _, .stmtExpr hv _ hl, hN, hV, ht => by

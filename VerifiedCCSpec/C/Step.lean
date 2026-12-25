@@ -1346,9 +1346,11 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
   (`Cont.addBase`, as `__builtin_alloca`'s object), so that a jump
   abandoning the full expression leaves it to the caller's return
   (until then it stays in the memory every `asm` contract sees,
-  `Mem.envView`, as every other object of the units). Where the
-  parameters cannot be bound, the call is undefined, as for `internal`
-  (`Step.callUB`, within its guards). -/
+  `Mem.envView`, as every other object of the units). The object has a
+  consistent placement, as every allocation asks (`internalVa`,
+  `BindParams`); where it has none, or the parameters cannot be bound,
+  the call is undefined, as for `internal` (`Step.callUB`, within its
+  guards; docs/C-SEMANTICS.md, *Restrictions*, 1). -/
   | internalMem {e c k a stk m fn args fty gen ty kids e' p vs fps b s blk u sym d body n al m₀ bt a' m' bs} :
       Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e' →
       valsOf kids = some (.ptr p :: vs, fps) → NoConflict fps →
@@ -1360,7 +1362,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       (∀ v ∈ vs, Passable m v) →
       hasVolParam body = false → retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true →
       objSize L.target (L.comps u) (L.enums u) d.type.ret.ty = some n → objAlign L.target (L.comps u) (L.enums u) d.type.ret.ty = some al →
-      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) →
+      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) → (∃ pl, Mem.Consistent m₀ pl) →
       BindParams L (Act.startIn u d body (some (.blk bt 0 .whole))) m₀ body.params.toList vs a' m' bs →
       CallStep log e c k a stk m none
         (.stmt body.body (.endBlock bs .stop) a' (.internal e' (c.addTmp bt) (k.addBase bt) a :: stk) m')
@@ -1377,7 +1379,7 @@ inductive CallStep (log : List Event) : RExpr → ExprCont → Cont → Act → 
       (∀ v ∈ vs, Passable m v) →
       hasVolParam body = true → retInMem L.target (L.comps u) (L.enums u) d.type.ret.ty = true →
       objSize L.target (L.comps u) (L.enums u) d.type.ret.ty = some n → objAlign L.target (L.comps u) (L.enums u) d.type.ret.ty = some al →
-      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) →
+      m.alloc n al .untyped (.object true) .unit false = (m₀, bt) → (∃ pl, Mem.Consistent m₀ pl) →
       BindParams L (Act.startIn u d body (some (.blk bt 0 .whole))) m₀ body.params.toList vs a' m' bs →
       CallStep log e c k a stk m none
         (.stmt (volEntry body) (.endBlock bs .stop) a' (.internal e' (c.addTmp bt) (k.addBase bt) a :: stk) m')
