@@ -122,6 +122,21 @@ theorem pk_exposeFrags {m m' : Mem} {bs : List AByte} (h : ExposeFrags m bs m') 
   | fragDead _ h _ ih => exact (pk_revealDead h).trans ih
   | other _ _ ih => exact ih
 
+/-- The sharing closure keeps every block, exposed ones exposed (its
+steps are `Share`s). -/
+theorem pk_exposeClosure {roots : List Val} {m m' : Mem} (h : ExposeClosure roots m m') : PickKeep m m' := by
+  induction h with
+  | done => exact PickKeep.refl _
+  | step hs _ ih => cases hs with | mk _ _ _ hsh => exact (pk_share hsh).trans ih
+
+/-- The resolution of the shared bytes' fragments keeps every block,
+exposed ones exposed (its steps are `RevealDead`s and `Reveal`s). -/
+theorem pk_revealShared {m m' : Mem} (h : RevealShared m m') : PickKeep m m' := by
+  induction h with
+  | done => exact PickKeep.refl _
+  | step _ hd _ ih => exact (pk_revealDead hd).trans ih
+  | live _ _ hr _ ih => exact (pk_reveal hr).trans ih
+
 /-- `m'` has every block of `m`, alive as it was, of its size. -/
 def LiveKeep (m m' : Mem) : Prop :=
   ∀ b blk, m.blocks b = some blk → ∃ blk', m'.blocks b = some blk' ∧ blk'.alive = blk.alive ∧ blk'.size = blk.size

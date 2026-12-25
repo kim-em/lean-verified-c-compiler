@@ -430,7 +430,7 @@ theorem const_lit_inits (E : EnvSpec) (log : List Event) (c : ExprCont) (k : Con
       ∀ ch al v b off m₃, 0 < ch.size → ¬ litInit.Store ch al (.blk 0 0 .whole) v b off m₃ := by
   refine ⟨.exprStep (SemTestsR1.noExprConflict_vals _ _ _ (by simp))
     (by simp only [PlugRed, RExpr.isBuiltin]; exact .here)
-    (.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl
+    (.litStore (c := .int 4 true) (al := 4) rfl rfl rfl rfl rfl rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (SemTestsCompLit.al4 _ _ true)) rfl rfl) SemTestsCompLit.slots_nil), ?_⟩
   rintro ch al v b off m₃ hc ⟨hr, hb, hw, -⟩
   cases hr with

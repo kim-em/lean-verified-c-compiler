@@ -2951,7 +2951,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `m4v-ptr-expose-store` | C/Step | VolStep.store: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_store_private` | not measured |
 | `m4v-placed` | C/Step | Step.volUB: no `Mem.RevealMore`, so an access undefined for some placements only is defined | C/SemTestsVolatile `vol_bool_placement_ub` | not measured |
 | `m4v-zero-order` | C/Step | Step.initZeroVol: the last pending step is taken, so a volatile element may be zeroed before an earlier one | C/SemTestsVolatile `vol_zero_all_in_order` | not measured |
-| `m4v-zero-split` | C/Step | Step.initZeroSplit: never applies, so `volatile int a[2] = {};` is stuck | C/SemTestsVolatile `vol_zero_all_split` | not measured |
+| `m4v-zero-split` | C/Step | Step.initZeroSplit: never applies to a volatile array, so `volatile int a[2] = {};` is stuck | C/SemTestsVolatile `vol_zero_all_split` | not measured |
 | `m4v-record-all` | C/Step | recordEv: the event is recorded for every pending external call, not only the nearest | C/SemTestsVolatile `vol_step_event_nearest` | not measured |
 | `m4v-param-unrevealed` | C/Step | Step.initVol: the block must already be revealed, so a fresh volatile parameter is never written | C/SemTestsVolatile `vol_param_entry_trace` | not measured |
 
@@ -5564,7 +5564,6 @@ still refuses them. The named tests are in
 | `m4sv-volin-unnamed` | C/Value | VolIn: an unnamed volatile bit-field counts | C/SemTestsStructAbi `unnamed_vol_novol` | not measured |
 | `m4sv-covers-unnamed` | C/Layout | memberCovers: an unnamed bit-field covers the bytes of its bits | C/SemTestsStructAbi `pad_at_unnamed_bitfield` | not measured |
 | `m4sv-initaggub-void` | C/Step | Step.initAggUB: the missing value into an unlaid-out structure is stuck | C/SemTestsStructAbi `init_enum_missing_wrong` | not measured |
-| `m4sv-initstore-volabove` | C/Step | Step.initStore: a structure store under a volatile object has a rule | C/SemTestsStructAbi `init_vol_outer_member_stuck` | not measured |
 | `m4sv-extret-step-unit` | C/Step | Step.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_step` | not measured |
 | `m4sv-missingagg-size` | C/Step | ToAbiRet.missingAgg: any number of bytes | C/SemTestsStructAbi `toAbiRet_missing_agg` | not measured |
 | `m4sv-initagg-store` | C/Mem | InitAgg: stores nothing | C/SemTestsStructAbi `bind_agg_param` | not measured |
@@ -8952,6 +8951,38 @@ retargeted mutants, `c-r4-extern-const` names
 | `wr-objenv-all` | C/Program | InitBlock.objEnv: writable only if no declaration is const | C/SemTestsWritable `objEnv_one_writable` | not measured |
 | `wr-bindparams-store` | C/Step | BindParams.cons: a parameter bound by a store | C/SemTestsWritable `const_param_binds` | not measured |
 | `wr-litstore-store` | C/Expr | Red.litStore: a compound literal's member stored, not initialised | C/SemTestsWritable `const_lit_inits` | not measured |
+
+## Inherited volatility in initialisation (the third volatile flip, F1)
+
+A member of a volatile object is volatile (C17 6.5.2.3p3), and so is an
+element of one (6.7.3p10). The initialisation of a scalar member of
+this kind, other than a complex or `nullptr_t` one, is a volatile write:
+an explicit store (`Step.initStore`, `Step.initSlotsHeld`, `inheritVol`)
+or the implicit zero of a member left out (`Step.initZeroVol`). An
+array is split into its elements (`Step.initZeroSplit`,
+`Step.initSlotsSplit`, `volAbove`). A structure or union is still zeroed
+by one plain write, as on main (issue #1498), and a compound literal's
+store or zero there has no rule (`Red.litStore`, `Red.litZero`,
+`Red.litZeroAgg`). The mutations drop:
+
+- the inherited qualifier, in turn and held;
+- the `volAbove` case of the volatile zero and of both splits;
+- `Step.initZero`'s refusal of an inherited qualifier;
+- its exemption of a structure or union;
+- the three literal rules' refusals under a volatile object.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vi-initstore-inherit` | C/Step | Step.initStore: a member's store in a volatile structure a plain write | C/SemTestsVolInherit `vol_member_store_event` | not measured |
+| `vi-zerovol-above` | C/Step | Step.initZeroVol: no event for a member left out of a volatile structure | C/SemTestsVolInherit `vol_member_zero_event` | not measured |
+| `vi-zero-inherits` | C/Step | Step.initZero: that zero may be silent | C/SemTestsVolInherit `vol_member_zero_not_silent` | not measured |
+| `vi-zero-comp` | C/Step | Step.initZero: a structure inside a volatile object stuck | C/SemTestsVolInherit `vol_struct_zero_plain` | not measured |
+| `vi-litstore-above` | C/Expr | Red.litStore: a literal's member store inside a volatile object a plain write | C/SemTestsVolInherit `lit_vol_member_store_stuck` | not measured |
+| `vi-held-inherit` | C/Step | Step.initSlotsHeld: a held member's store in a volatile structure a plain write | C/SemTestsVolInherit `vol_member_held_store` | not measured |
+| `vi-split-above` | C/Step | Step.initZeroSplit: an array inside a volatile structure not split, its zero stuck | C/SemTestsVolInherit `vol_member_array_split` | not measured |
+| `vi-slots-split-above` | C/Step | Step.initSlotsSplit: that array not split among the slots | C/SemTestsVolInherit `vol_member_array_slots_split` | not measured |
+| `vi-litzero-above` | C/Expr | Red.litZero: a literal's member zero inside a volatile object a plain write | C/SemTestsVolInherit `lit_vol_member_zero_stuck` | not measured |
+| `vi-litzeroagg-above` | C/Expr | Red.litZeroAgg: a literal's structure zero inside a volatile object a plain write | C/SemTestsVolInherit `lit_vol_struct_zero_stuck` | not measured |
 
 ## Arrays of floating types and pointers to them (#869)
 

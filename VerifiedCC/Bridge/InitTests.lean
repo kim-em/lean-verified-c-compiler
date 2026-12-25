@@ -68,6 +68,7 @@ theorem guard_unmapped_init : InitInv (genvOf []) [] FL0 (fun _ => none) m0 f0 w
   notHeap := fun _ _ h => by simp [m0, Mem.empty] at h
   writableW := fun _ _ _ h => by simp [m0, Mem.empty] at h
   vol := fun _ _ _ _ h => by simp [m0, Mem.empty] at h
+  cover := fun _ _ _ _ _ h => by simp [m0, Mem.empty] at h
 
 /-- The invariant's `StackMapped` holds of the same memory. -/
 theorem guard_unmapped_stackMapped : StackMapped FL0 f0 := fun x h1 h2 => by

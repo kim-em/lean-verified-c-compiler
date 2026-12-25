@@ -726,6 +726,74 @@ def FAct.vinstr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : I
       pure (.vol true addr.toNat (.mk t.width x), a.temps, m')
   | _ => none
 
+/-- An atomic access (`aload`, `astore`, `armw`) whose bytes touch the
+layout's volatile bytes (`FlatLayout.volB`, the volatile static objects'
+extents; docs/design/ATOMICS.md, A5-1c-iii): the flat counterpart of the
+block rule's hit (`IR.AtomVolInstrStep`, `¬ IR.NoVolHit`), which the
+bridge shows agrees with it (`Bridge.VolAt`, `Bridge.VolCover`). No
+slot of a frame has a volatile bit (`Bridge.ProgOk.slotNoVol`, proved
+of the lowering, `Main.slotNoVol_of_pipeline`), so the layout's bytes
+are all of them.
+`false` for every other instruction, and where the address does not
+evaluate. -/
+def FAct.atomHit (FL : FlatLayout) (a : FAct) : Instr → Bool
+  | @Instr.aload t _ p _ _ _ | @Instr.astore t p _ _ _ | @Instr.armw t _ _ p _ _ _ _ =>
+      match a.eval FL p with
+      | some addr => touches FL.volB addr.toNat (t.width / 8)
+      | none => false
+  | _ => false
+
+/-- An atomic access that hits a volatile byte (`FAct.atomHit`), with
+reserved bytes `R` and bytes `W` a store may not write: its event, as a
+volatile access makes one (`FAct.vinstr`), the new temporaries and
+memory, or `none` if it is undefined. An atomic load and store make
+`vload`'s and `vstore`'s events; a read-modify-write reads the old word,
+writes `ARmwOp.bits` of it and the operand, and makes one `volRMW`
+event with both words (`IR.AtomVolInstrStep.rmw`). -/
+def FAct.avinstr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : Instr → Option (C.Event × FTemps × FMem)
+  | @Instr.aload t x p _ _ _ => do
+      let addr ← a.eval FL p
+      let bs ← loadBytes R m addr.toNat (t.width / 8)
+      let v : BitVec t.width := ofBytes t.width bs
+      pure (.vol false addr.toNat (.mk t.width v), a.temps.set x v, m)
+  | @Instr.astore t p v _ _ => do
+      let addr ← a.eval FL p
+      let x ← a.eval FL v
+      let m' ← storeBytes R W m addr.toNat (bytesOf x (t.width / 8))
+      pure (.vol true addr.toNat (.mk t.width x), a.temps, m')
+  | @Instr.armw t op x p v _ _ _ => do
+      let addr ← a.eval FL p
+      let y ← a.eval FL v
+      let bs ← loadBytes R m addr.toNat (t.width / 8)
+      let old : BitVec t.width := ofBytes t.width bs
+      let m' ← storeBytes R W m addr.toNat (bytesOf (op.bits old y) (t.width / 8))
+      pure (.volRMW addr.toNat (.mk t.width old) (.mk t.width (op.bits old y)), a.temps.set x old, m')
+  | _ => none
+
+/-- A superset of touched bytes is touched. -/
+theorem touches_mono {R V : Nat → Bool} (h : ∀ x, V x = true → R x = true) {a n : Nat}
+    (hv : touches V a n = true) : touches R a n = true := by
+  simp only [touches, List.any_eq_true] at hv ⊢
+  obtain ⟨i, hi, hx⟩ := hv
+  exact ⟨i, hi, h _ hx⟩
+
+/-- An atomic access that hits a volatile byte has no ordinary flat step:
+`ordReserved` holds the layout's volatile bytes, which its bytes touch
+(`FAct.atomHit`). -/
+theorem FAct.instr_none_of_atomHit {FL : FlatLayout} {a : FAct} {stk : List FFrame} {W : Nat → Bool} {m : FMem}
+    {i : Instr} (h : a.atomHit FL i = true) : a.instr FL (ordReserved FL a stk) W m i = none := by
+  have hR : ∀ {x n : Nat}, touches FL.volB x n = true → touches (ordReserved FL a stk) x n = true :=
+    touches_mono fun x hx => by simp [ordReserved, hx]
+  cases i with
+  | @aload t x p al o k | @astore t p v al o | @armw t op x p v al o k =>
+    simp only [FAct.atomHit] at h
+    cases he : a.eval FL p with
+    | none => simp [he] at h
+    | some addr =>
+      simp only [he] at h
+      simp [FAct.instr, he, loadBytes, storeBytes, bytesOf, hR h]
+  | _ => simp [FAct.atomHit] at h
+
 /-! ### States and steps -/
 
 inductive FState where
@@ -1051,9 +1119,21 @@ inductive FStep : FState → Option C.Event → FState → Prop
   /-- An instruction the flat machine does not run: an undefined one (an
   undefined integer operation, an access to reserved, volatile
   (`ordReserved`) or unmapped bytes, a store to a byte not known to be
-  writable, `writableB`). -/
+  writable, `writableB`). Not an atomic access that hits a volatile byte
+  (`FAct.atomHit`), which `atomVol` runs. -/
   | instrWrong {a i body term stk m} : (∀ dst f sig args, i ≠ .call dst f sig args) → isVol i = false →
+      a.atomHit FL i = false →
       a.instr FL (ordReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
+      FStep (.run a (.op i :: body) term stk m) none .wrong
+  /-- An atomic access that hits a volatile byte (`FAct.atomHit`,
+  `FAct.avinstr`), with its event, checked against `accReserved` as a
+  volatile access is (docs/design/ATOMICS.md, A5-1c-iii). -/
+  | atomVol {a i body term stk m ev temps m'} : a.atomHit FL i = true →
+      a.avinstr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = some (ev, temps, m') →
+      FStep (.run a (.op i :: body) term stk m) (some ev) (.run { a with temps } body term stk m')
+  /-- An undefined atomic access that hits a volatile byte (as `volWrong`). -/
+  | atomVolWrong {a i body term stk m} : a.atomHit FL i = true →
+      a.avinstr FL (accReserved FL a stk) (fun x => !writableB gs FL a.heap x) m i = none →
       FStep (.run a (.op i :: body) term stk m) none .wrong
   /-- A volatile access (`FAct.vinstr`), with its event. -/
   | vol {a i body term stk m ev temps m'} : isVol i = true →
