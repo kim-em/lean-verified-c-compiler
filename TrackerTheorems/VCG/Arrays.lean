@@ -46,6 +46,14 @@ theorem IntsAt.ofFr {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Me
     (h : IntsAt m₀ b off n sg len f) : IntsAt M b off n sg len f :=
   h.of_blocks hF.base.chain.next_le (hF.base.chain.blocks_lt h.lt)
 
+/-- A fact of the caller's block holding `IntsAt` (its alignment, say),
+kept by the frame. -/
+theorem IntsAt.blockOfFr {L : Linked} {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem}
+    (hF : Fr L m₀ A S M) {b : BlockId} {off n : Nat} {sg : Bool} {len : Nat} {f : Nat → Int}
+    (h : IntsAt m₀ b off n sg len f) {P : Block → Prop} (hP : ∀ blk, m₀.blocks b = some blk → P blk) :
+    ∀ blk, M.blocks b = some blk → P blk := by
+  rw [hF.base.chain.blocks_lt h.lt]; exact hP
+
 section
 variable {X : Ctx} {m : Mem}
 
