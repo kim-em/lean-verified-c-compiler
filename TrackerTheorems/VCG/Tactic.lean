@@ -146,16 +146,27 @@ elab "c_prop_ctor" : tactic => do
     unless ← isProp (← g'.getType) do throwError "c_prop_ctor: a data field"
   replaceMainGoal gs
 
-/-- `lhs = ?x`, `?x` not yet known: `?x` is `lhs` reduced. -/
+/-- `lhs = ?x`, `?x` not yet known: `?x` is `lhs` reduced (a list of
+names), or, `lhs` closed, its constructor form (`ctorForm`, by the
+kernel; the right side then any pattern with unknowns, `some ?g`). -/
 elab "c_eval_rfl" : tactic => withMainContext do
   let g ← getMainGoal
   let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
   unless ty.isAppOfArity ``Eq 3 do throwError "c_eval_rfl: not an equation"
   let rhs := ty.appArg!
+  unless rhs.hasExprMVar do throwError "c_eval_rfl: the right side is known"
+  let lhs := ty.appFn!.appArg!
+  -- A closed left side (a lookup in the program, say): its constructor
+  -- form, by the kernel.
+  if !lhs.hasFVar && !lhs.hasMVar then
+    let v ← ctorForm lhs
+    unless ← isDefEq rhs v do throwError "c_eval_rfl: cannot assign"
+    g.assign (← mkEqRefl v)
+    replaceMainGoal []; return
   unless rhs.isMVar do throwError "c_eval_rfl: the right side is known"
   unless (← instantiateMVars (← inferType rhs)) == mkApp (mkConst ``List [0]) (mkConst ``String) do
     throwError "c_eval_rfl: not a list of names"
-  let v ← Meta.reduce ty.appFn!.appArg! (explicitOnly := false)
+  let v ← Meta.reduce lhs (explicitOnly := false)
   unless ← isDefEq rhs v do throwError "c_eval_rfl: cannot assign"
   g.assign (← mkEqRefl v)
   replaceMainGoal []
@@ -191,6 +202,16 @@ elab "c_spine" : tactic => do
   let head (g : MVarId) : MetaM Name := do
     return (← instantiateMVars (← g.getType)).cleanupAnnotations.getAppFn.constName?.getD .anonymous
   let some (H, nils, conss) := rules.find? (·.1 == (← head g)) | throwError "c_spine: not a list condition"
+  -- A closed list (`b.params.toList` of a large unit, say) in constructor
+  -- form first, by the kernel: matching `p :: ps` against it in `whnf`
+  -- unfolds the unit.
+  let ty ← instantiateMVars (← g.getType)
+  let xs := ty.getAppArgs[2]!
+  if !xs.hasFVar && !xs.hasMVar && !xs.isAppOf ``List.cons && !xs.isAppOf ``List.nil then
+    try
+      let xs' ← ctorForm xs
+      g ← g.replaceTargetDefEq (mkAppN ty.getAppFn (ty.getAppArgs.set! 2 xs'))
+    catch _ => pure ()
   let mut fuel := 10000
   while fuel > 0 do
     fuel := fuel - 1
@@ -233,6 +254,7 @@ macro_rules
       | with_reducible assumption
       | decide
       | (apply IntsAt.ofFr <;> assumption)
+      | (apply IntsAt.blockOfFr <;> assumption)
       | (c_is_exists; exact ⟨_, rfl⟩)
       | (simp only [‹Linked.target _ = _›]; first | rfl | decide)
       | (refine ⟨?_, ?_⟩ <;> first | rfl | (simp only [‹Linked.target _ = _›]; rfl))
@@ -242,10 +264,12 @@ macro_rules
       | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit, ‹Linked.target _ = _›]; first | rfl | decide)
       | (simp only [bindFrom_unit, bindFrom_fn, bindFrom_body]; with_reducible assumption)
+      | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
       | c_spine
       | (rw [‹Linked.target _ = _›]; exact IntParam.x86' rfl rfl rfl rfl)
       | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
+      | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl rfl)
       | (simp only [Fits, Bool.false_eq_true, ↓reduceIte]; c_arith)
       | (apply IntDecl.mk' <;> c_side)
       | (c_prop_ctor <;> c_side)
@@ -341,7 +365,7 @@ def side (g : MVarId) : TacticM (List MVarId) := do
       return [g]
 
 /-- The lemma names, in order. -/
-def valLemmas : CoreM (Array Name) := return (← labelled `c_val) ++ (← labelled `c_val_low)
+def valLemmas : CoreM (Array Name) := return (← labelled `c_expr) ++ (← labelled `c_val) ++ (← labelled `c_val_low)
 
 mutual
 /-- `c_val` on `g`: the side conditions left. -/
@@ -358,7 +382,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
   let mut fallback : Option (Tactic.SavedState × List MVarId) := none
   -- Each lemma's conclusion matched first with reducible unfolding only
   -- (a lemma for another operator fails at once), then with default.
-  -- An expression's value or place (`pureVal`, `ptrVal`, `locVal`) is matched only so: its
+  -- An expression's value or place (`pureVal`, `ptrVal`, `locVal`, `CS`) is matched only so: its
   -- lemmas match the expression's constructors, and unfolding `pureVal`
   -- against a lemma that does not match is costly. A partial match (side
   -- goals left) is kept as the fallback; a later complete match wins. For
@@ -368,9 +392,10 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
   -- lemma's false side goal.
   let lhsHead := if ty.isAppOfArity ``Eq 3 then ty.appFn!.appArg!.getAppFn.constName? else none
   let exprGoal := [``VerifiedCC.Logic.pureVal, ``VerifiedCC.Logic.ptrVal, ``VerifiedCC.Logic.locVal].any
-    (lhsHead == some ·)
+    (lhsHead == some ·) || ty.isAppOf ``VerifiedCC.Logic.VCG.CS
   let arithGoal := [``VerifiedCC.C.intArith, ``VerifiedCC.C.intUnary, ``VerifiedCC.C.convInt,
     ``VerifiedCC.Logic.wrapInt].any (lhsHead == some ·)
+  let exprRules := (← labelled `c_expr).toList
   let lemmas := (← valLemmas).toList
   let second := if exprGoal then [] else lemmas.map (false, ·)
   for (red, nm) in lemmas.map (true, ·) ++ second do
@@ -379,7 +404,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
     let r ← tryCatchRuntimeEx (do
         let gs ← if red then withTransparency .instances (g.apply (← mkConstWithFreshMVarLevels nm))
           else g.apply (← mkConstWithFreshMVarLevels nm)
-        let (left, conts) ← premises gs
+        let (left, conts) ← premises gs (keepData := exprRules.contains nm)
         unless conts.isEmpty do throwError "c_val: a continuation"
         pure (some left))
       fun ex => do
@@ -389,6 +414,9 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
     match r with
     | some [] => return []
     | some left =>
+      -- An expression rule's match is taken, its side goals left: the
+      -- other lemmas would take the expression apart.
+      if exprRules.contains nm then return left
       if fallback.isNone then fallback := some (← saveState, left)
       s.restore
     | none => pure ()
@@ -398,8 +426,9 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
 
 /-- The premises `gs` of a rule or lemma: value goals by `c_val`, others
 by `c_side`; execution goals are the continuations. Returns the goals
-left and the continuations. -/
-partial def premises (gs : List MVarId) : TacticM (List MVarId × List MVarId) := do
+left and the continuations; an argument not determined fails, or, if
+`keepData` (an expression rule's), is left too. -/
+partial def premises (gs : List MVarId) (keepData : Bool := false) : TacticM (List MVarId × List MVarId) := do
   let mut left := []
   let mut conts := []
   let mut data := []
@@ -420,7 +449,8 @@ partial def premises (gs : List MVarId) : TacticM (List MVarId × List MVarId) :
     if ← g.isAssigned then continue
     left := left ++ (← side g)
   for g in data do
-    unless ← g.isAssigned do throwError "c_val: an argument not determined"
+    unless ← g.isAssigned do
+      if keepData then left := left ++ [g] else throwError "c_val: an argument not determined"
   return (left, conts)
 end
 
