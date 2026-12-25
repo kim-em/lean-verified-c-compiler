@@ -254,21 +254,31 @@ if BENCH_CACHE="$xc" BENCH_MANIFEST="$t/XMANIFEST" bench/fetch.sh xdemo > "$t/v.
   else fail "fetch.sh --verify-only, cache -dcache: $(tail -1 "$t/v.log")"; fi
   rm -rf -- "$t/-dcache"
   # A listing of executable files, or their comparison, that fails is a
-  # refusal, not a difference: stand-ins for find (given -perm), sort
-  # (given -z) and cmp, each doing the real tool's work first, then failing.
+  # refusal, not a difference, with --verify-only and for a fetch (which
+  # then keeps the cached tree, the same directory, and leaves no
+  # scratch): stand-ins for find (given -u+x), sort (given -z) and cmp,
+  # each doing the real tool's work first, then failing at its Nth such
+  # call (the listing of the fresh tree is the first, of the cached tree
+  # the second; the count shows the earlier one succeeded).
   mkdir -p "$t/xfail"
-  for xf in "find -perm 1 cannot list the files executable by their owner" \
-            "sort -z 1 cannot list the files executable by their owner" \
-            "cmp x.cached 2 cannot compare the lists of files executable by their owner"; do
-    read -r xt xa xs xd <<< "$xf"
-    rm -f -- "$t/xfail/find" "$t/xfail/sort" "$t/xfail/cmp"
-    printf '#!/usr/bin/env bash\nr=0; %q "$@" || r=$?\ncase " $* " in *"%s"*) exit %s ;; esac\nexit "$r"\n' \
-      "$(command -v "$xt")" "$xa" "$xs" > "$t/xfail/$xt"; chmod +x "$t/xfail/$xt"
-    if PATH="$t/xfail:$PATH" BENCH_CACHE="$xc" BENCH_MANIFEST="$t/XMANIFEST" bench/fetch.sh --verify-only xdemo > "$t/v.log" 2>&1; then
-      fail "fetch.sh --verify-only accepts a tree whose listing of executable files failed ($xt $xa)"
-    elif [[ "$(tail -1 "$t/v.log")" == "fetch.sh: error: $xd"* ]]; then
-      pass "fetch.sh --verify-only refuses a tree whose listing of executable files failed ($xt $xa, status $xs)"
-    else fail "fetch.sh --verify-only, failing $xt: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+  for xf in "find -u+x 1 1 cannot list the files executable by their owner" \
+            "find -u+x 2 1 cannot list the files executable by their owner" \
+            "sort -z 1 1 cannot list the files executable by their owner" \
+            "sort -z 2 1 cannot list the files executable by their owner" \
+            "cmp x.cached 1 2 cannot compare the lists of files executable by their owner"; do
+    read -r xt xa xn xs xd <<< "$xf"
+    for vo in --verify-only ""; do
+      rm -f -- "$t/xfail/find" "$t/xfail/sort" "$t/xfail/cmp" "$t/xfail/n"
+      printf '#!/usr/bin/env bash\nr=0; %q "$@" || r=$?\ncase " $* " in *"%s"*) n=$(( $(cat %q 2> /dev/null || echo 0) + 1 )); echo "$n" > %q; [ "$n" != %s ] || exit %s ;; esac\nexit "$r"\n' \
+        "$(command -v "$xt")" "$xa" "$t/xfail/n" "$t/xfail/n" "$xn" "$xs" > "$t/xfail/$xt"; chmod +x "$t/xfail/$xt"
+      xi=$(stat -c %i -- "$xc/xdemo/unpacked")
+      if PATH="$t/xfail:$PATH" BENCH_CACHE="$xc" BENCH_MANIFEST="$t/XMANIFEST" bench/fetch.sh $vo xdemo > "$t/v.log" 2>&1; then
+        fail "fetch.sh ${vo:-(fetch)} accepts a tree whose listing of executable files failed ($xt $xa, call $xn)"
+      elif [[ "$(tail -1 "$t/v.log")" == "fetch.sh: error: $xd"* ]] && [ "$(cat "$t/xfail/n")" = "$xn" ] \
+           && [ "$(stat -c %i -- "$xc/xdemo/unpacked")" = "$xi" ] && ! compgen -G "$xc/.tmp.*" > /dev/null; then
+        pass "fetch.sh ${vo:-(fetch)} refuses a tree whose listing of executable files failed ($xt $xa, call $xn, status $xs)"
+      else fail "fetch.sh ${vo:-(fetch)}, failing $xt (call $xn): wrong outcome: $(tail -1 "$t/v.log"), calls $(cat "$t/xfail/n" 2>&1)"; fi
+    done
   done
   rm -rf -- "$t/xfail"
 else fail "fetch.sh, xdemo: $(tail -1 "$t/v.log")"; fi
@@ -277,8 +287,8 @@ bench/fetch.sh --verify-only > /dev/null 2>&1 && pass "fetch.sh --verify-only af
   || fail "fetch.sh after removing the stray file"
 # The archivers' option variables are not honoured (#1610). env_ignored
 # DESC SRC MANIFEST RECORD CHECK ASSIGNMENT: in a cache of its own, holding
-# only SRC's fetched files of RECORD (no unpacked tree), a fetch (offline)
-# and then --verify-only, each with ASSIGNMENT in its environment, print
+# only SRC's fetched files of RECORD (no unpacked tree), a fetch and then
+# --verify-only, both offline, each with ASSIGNMENT in its environment, print
 # an ok line and fetch.sh's last success line, and CHECK holds of the tree
 # extracted. Without the unset (or the C locale), each assignment below
 # loses, moves or renames a member (the tree is then wrong), or makes a
@@ -292,9 +302,10 @@ env_ignored() {
        bench/fetch.sh "$rec" > "$t/e1.log" 2>&1 \
      && grep -q "^  ok: " "$t/e1.log" && [ "$(tail -1 "$t/e1.log")" = "fetch.sh: all checksums verified" ] \
      && "$chk" "$oc/$rec/unpacked" && [ ! -e "$t/envnonet.log" ]; then
-    if env "$as" BENCH_CACHE="$oc" BENCH_MANIFEST="$man" bench/fetch.sh --verify-only "$rec" > "$t/e2.log" 2>&1 \
+    if env "$as" PATH="$t/nonet:$PATH" NONET_LOG="$t/envnonet.log" BENCH_CACHE="$oc" BENCH_MANIFEST="$man" \
+         bench/fetch.sh --verify-only "$rec" > "$t/e2.log" 2>&1 \
        && grep -q "^  ok: " "$t/e2.log" && [ "$(tail -1 "$t/e2.log")" = "fetch.sh: all checksums verified" ] \
-       && "$chk" "$oc/$rec/unpacked"; then
+       && "$chk" "$oc/$rec/unpacked" && [ ! -e "$t/envnonet.log" ]; then
       pass "fetch.sh ignores an inherited $as ($d), for a fetch and with --verify-only"
     else fail "fetch.sh --verify-only, inherited $as: $(tail -1 "$t/e2.log")"; fi
   else fail "fetch.sh, inherited $as: $(tail -1 "$t/e1.log")"; fi
@@ -304,19 +315,25 @@ demo_whole() { cmp -s "$t/src/pkg/a.c" "$1/pkg/a.c" && cmp -s "$t/src/pkg/b.h" "
 env_ignored "tar would leave pkg/b.h out" "$t/cache" "$t/MANIFEST" demo demo_whole TAR_OPTIONS=--exclude=pkg/b.h
 env_ignored "gzip, run by tar, would refuse the option" "$t/cache" "$t/MANIFEST" demo demo_whole GZIP=--bogus
 # locale_of CHARMAP: an installed locale whose character map is CHARMAP
-# (none: empty).
+# (none: empty), or status 2 where the probe failed (locale -a, or a
+# locale charmap, failed, and no locale was found).
 locale_of() {
-  local l
-  for l in $(locale -a 2> /dev/null); do
-    if [ "$(LC_ALL=$l locale charmap 2> /dev/null)" = "$1" ]; then printf '%s\n' "$l"; return; fi
+  local l ls m bad=0
+  ls=$(locale -a 2> /dev/null) || return 2
+  for l in $ls; do
+    if m=$(LC_ALL=$l locale charmap 2> /dev/null); then
+      if [ "$m" = "$1" ]; then printf '%s\n' "$l"; return 0; fi
+    else bad=1; fi
   done
+  return $((bad * 2))
 }
 # GNU tar extracts under C whatever locale the caller has (#1610): a pax
 # archive's UTF-8 name keeps its bytes, where an ISO-8859-1 locale would
-# make e acute the single byte 0xe9. (Skipped where no ISO-8859-1 locale
-# is installed: there the two cannot differ.)
-lc_=$(locale_of ISO-8859-1)
-if [ -z "$lc_" ]; then pass "fetch.sh extracts a pax name under C (skipped: no ISO-8859-1 locale here)"
+# make e acute the single byte 0xe9. (Skipped where no ISO-8859-1 locale,
+# the one this test uses, is installed.)
+lc_rc=0; lc_=$(locale_of ISO-8859-1) || lc_rc=$?
+if [ "$lc_rc" != 0 ]; then fail "fetch.sh extracts a pax name under C: the locale probe failed"
+elif [ -z "$lc_" ]; then skip "fetch.sh extracts a pax name under C (no ISO-8859-1 locale here)"
 else
   ptc="$t/ptcache"; mkdir -p "$ptc/ptdemo"
   python3 -I -c 'import io, sys, tarfile
@@ -438,8 +455,9 @@ if PATH="$t/nonet:$PATH" NONET_LOG="$t/znonet.log" BENCH_CACHE="$zc" BENCH_MANIF
   # byte 0x82 (e acute) stays that byte, where a UTF-8 locale would
   # convert it. (Skipped where no UTF-8 locale is installed: there the
   # two cannot differ.)
-  lc_=$(locale_of UTF-8)
-  if [ -z "$lc_" ]; then pass "fetch.sh decodes a zip name under C (skipped: no UTF-8 locale here)"
+  lc_rc=0; lc_=$(locale_of UTF-8) || lc_rc=$?
+  if [ "$lc_rc" != 0 ]; then fail "fetch.sh decodes a zip name under C: the locale probe failed"
+  elif [ -z "$lc_" ]; then skip "fetch.sh decodes a zip name under C (no UTF-8 locale here)"
   else
     lzc="$t/lzcache"; mkdir -p "$lzc/lzdemo"
     python3 -I -c 'import sys, zipfile
@@ -455,6 +473,58 @@ with zipfile.ZipFile(sys.argv[1], "w") as z:
     env_ignored "unzip would convert the name" "$lzc" "$t/LZMANIFEST" lzdemo lzdemo_c "LC_ALL=$lc_"
     rm -rf -- "$lzc"
   fi
+  # Every tar and unzip call, listing or extraction, runs under C, whatever
+  # LC_ALL is inherited (#1610): stand-ins record each call's LC_ALL and
+  # arguments, then run the real tool. A fetch and then --verify-only, in a
+  # cache of its own: tar -tvzf twice, -tzf and -xzf each run; unzip -Z1,
+  # -Z -l and the extraction each run.
+  lc_calls() { # TOOL SRC MANIFEST RECORD EXPECTED: the calls recorded, as "LC_ALL first-argument"
+    local tool=$1 src=$2 man=$3 rec=$4 want=$5 oc="$t/lccache" f got
+    rm -rf -- "$oc" "$t/lcrec"; mkdir -p -- "$oc/$rec" "$t/lcrec"
+    for f in "$src/$rec"/*; do if [ -f "$f" ]; then cp -- "$f" "$oc/$rec/"; fi; done
+    printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "${LC_ALL-unset}" "$1" >> %q\nexec %q "$@"\n' \
+      "$t/lcrec/log" "$(command -v "$tool")" > "$t/lcrec/$tool"; chmod +x "$t/lcrec/$tool"
+    if LC_ALL=xx_XX.UTF-8 PATH="$t/lcrec:$t/nonet:$PATH" NONET_LOG="$t/lcnonet.log" BENCH_CACHE="$oc" BENCH_MANIFEST="$man" \
+         bench/fetch.sh "$rec" > "$t/v.log" 2>&1 \
+       && LC_ALL=xx_XX.UTF-8 PATH="$t/lcrec:$t/nonet:$PATH" NONET_LOG="$t/lcnonet.log" BENCH_CACHE="$oc" BENCH_MANIFEST="$man" \
+         bench/fetch.sh --verify-only "$rec" > "$t/v2.log" 2>&1; then
+      got=$(LC_ALL=C sort "$t/lcrec/log" | tr '\n' ';')
+      if [ "$got" = "$want" ]; then pass "fetch.sh runs every $tool call under LC_ALL=C, whatever LC_ALL it inherits"
+      else fail "fetch.sh's $tool calls under an inherited LC_ALL: $got"; fi
+    else fail "fetch.sh, $tool calls recorded: $(tail -1 "$t/v.log") / $(tail -1 "$t/v2.log" 2>&1)"; fi
+    rm -rf -- "$oc" "$t/lcrec" "$t/lcnonet.log"
+  }
+  lc_calls tar "$t/cache" "$t/MANIFEST" demo "C -tvzf;C -tvzf;C -tvzf;C -tvzf;C -tzf;C -tzf;C -xzf;C -xzf;"
+  lc_calls unzip "$zc" "$t/ZMANIFEST" zdemo "C -Z;C -Z;C -Z1;C -Z1;C -q;C -q;"
+  # Info-ZIP reads its archive operand as a wildcard (#1610): with
+  # w[1].zip and w1.zip both fetched and only w[1].zip unpacked, the tree
+  # is w[1].zip's (pkg/a.c), never w1.zip's (pkg/b.c). A fetch and then
+  # --verify-only, offline, in a cache of its own.
+  wc_="$t/wzcache"; rm -rf -- "$wc_"; mkdir -p "$wc_/wzdemo"
+  python3 -I -c 'import sys, zipfile
+for path, member in ((sys.argv[1], "pkg/a.c"), (sys.argv[2], "pkg/b.c")):
+    with zipfile.ZipFile(path, "w") as z:
+        for name, mode, data in (("pkg/", 0o40755, ""), (member, 0o100644, "int w;\n")):
+            i = zipfile.ZipInfo(name, (2024, 1, 1, 0, 0, 0))
+            i.create_system, i.external_attr = 3, mode << 16 | (0x10 if name.endswith("/") else 0)
+            z.writestr(i, data)' "$wc_/wzdemo/w[1].zip" "$wc_/wzdemo/w1.zip"
+  printf '[wzdemo]\nkind: bench\nfetch: %s w[1].zip https://example.invalid/w1a.zip\nfetch: %s w1.zip https://example.invalid/w1b.zip\nunpack: w[1].zip\n' \
+    "$(sha "$wc_/wzdemo/w[1].zip")" "$(sha "$wc_/wzdemo/w1.zip")" > "$t/WZMANIFEST"
+  rm -f -- "$t/wznonet.log"
+  if PATH="$t/nonet:$PATH" NONET_LOG="$t/wznonet.log" BENCH_CACHE="$wc_" BENCH_MANIFEST="$t/WZMANIFEST" bench/fetch.sh wzdemo > "$t/v.log" 2>&1 \
+     && PATH="$t/nonet:$PATH" NONET_LOG="$t/wznonet.log" BENCH_CACHE="$wc_" BENCH_MANIFEST="$t/WZMANIFEST" bench/fetch.sh --verify-only wzdemo > "$t/v2.log" 2>&1 \
+     && [ "$(tail -1 "$t/v2.log")" = "fetch.sh: all checksums verified" ] && [ ! -e "$t/wznonet.log" ] \
+     && [ "$(cd -- "$wc_/wzdemo/unpacked/pkg" && printf '%s\n' *)" = a.c ]; then
+    pass "fetch.sh unpacks the zip archive named, not one its name matches as a wildcard"
+  else fail "fetch.sh, w[1].zip beside w1.zip: $(tail -1 "$t/v.log") / $(tail -1 "$t/v2.log" 2>&1); tree: $(ls "$wc_/wzdemo/unpacked/pkg" 2>&1)"; fi
+  rm -rf -- "$wc_"
+  # A relative cache path beginning with "-" is no option to unzip.
+  rm -rf -- "$t/-zcache"; cp -r -- "$zc" "$t/-zcache"
+  if (cd "$t" && BENCH_CACHE=-zcache BENCH_MANIFEST="$t/ZMANIFEST" "$root/bench/fetch.sh" --verify-only zdemo) > "$t/v.log" 2>&1 \
+     && [ "$(tail -1 "$t/v.log")" = "fetch.sh: all checksums verified" ]; then
+    pass "fetch.sh --verify-only of a zip record on a relative cache path beginning with -"
+  else fail "fetch.sh --verify-only, zip record, cache -zcache: $(tail -1 "$t/v.log")"; fi
+  rm -rf -- "$t/-zcache"
 else fail "fetch.sh, zip record: $(tail -1 "$t/v.log")"; fi
 # The scan for unlisted files names unpacked literally, whatever the cache
 # path holds (#1580): with '[x]' in it, the tree is still left to its
@@ -729,57 +799,63 @@ rm -f "$t/cache/.lock.demo"
 # ... and under an inherited POSIXLY_CORRECT (#1610), which fetch.sh
 # unsets: under it GNU chmod reads `644 -- FILE` as operands only (so the
 # lock was never made), and getfacl refuses -s (so its silence read as no
-# ACL entry left).
-rm -f "$t/cache/.lock.demo"
-( POSIXLY_CORRECT=1 bench/fetch.sh demo > "$t/v.log" 2>&1 ) && [ "$(stat -c %a "$t/cache/.lock.demo")" = 644 ] \
+# ACL entry left). In a cache of its own (own_cache DIR: DIR holding the
+# demo record's fetched files only), as are the lock fixtures below, so
+# that a failure leaves nothing behind for later ones.
+own_cache() { rm -rf -- "$1"; mkdir -p -- "$1/demo" && cp -- "$t/cache/demo/plain.txt" "$t/cache/demo/demo.tar.gz" "$1/demo/"; }
+pc="$t/pxcache"; own_cache "$pc"
+( POSIXLY_CORRECT=1 BENCH_CACHE="$pc" bench/fetch.sh demo > "$t/v.log" 2>&1 ) && [ "$(stat -c %a "$pc/.lock.demo")" = 644 ] \
   && pass "fetch.sh makes a record's lock file, readable to all, under an inherited POSIXLY_CORRECT" \
-  || fail "fetch.sh's lock file under POSIXLY_CORRECT: $(tail -1 "$t/v.log"), mode $(stat -c %a "$t/cache/.lock.demo" 2>&1)"
+  || fail "fetch.sh's lock file under POSIXLY_CORRECT: $(tail -1 "$t/v.log"), mode $(stat -c %a "$pc/.lock.demo" 2>&1)"
+rm -rf -- "$pc"
 # A getfacl that fails, printing nothing, shows no ACL: the lock is not
-# published (in a cache of its own), and no scratch is left.
-ac="$t/aclfail"; mkdir -p "$ac/cache/demo" "$ac/bin"
-cp -- "$t/cache/demo/plain.txt" "$t/cache/demo/demo.tar.gz" "$ac/cache/demo/"
-printf '#!/usr/bin/env bash\nexit 1\n' > "$ac/bin/getfacl"; chmod +x "$ac/bin/getfacl"
+# published, and no scratch is left. (The stand-in leaves a mark: the
+# refusal is its doing.)
+ac="$t/aclfail"; own_cache "$ac/cache"; mkdir -p "$ac/bin"
+printf '#!/usr/bin/env bash\n: > %q\nexit 1\n' "$ac/getfacl.ran" > "$ac/bin/getfacl"; chmod +x "$ac/bin/getfacl"
 PATH="$ac/bin:$PATH" BENCH_CACHE="$ac/cache" bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?
 [ "$acl_rc" != 0 ] && grep -q "cannot make the lock file" "$t/v.log" && [ ! -e "$ac/cache/.lock.demo" ] \
-  && ! compgen -G "$ac/cache/.tmp.*" > /dev/null \
+  && [ -e "$ac/getfacl.ran" ] && ! compgen -G "$ac/cache/.tmp.*" > /dev/null \
   && pass "fetch.sh does not publish a lock file when getfacl fails" \
   || fail "fetch.sh with a failing getfacl: exit $acl_rc, $(tail -1 "$t/v.log")"
 rm -rf -- "$ac"
 # ... and whatever the cache's default ACL, which a new file inherits in
 # place of the umask, with its entries for named users (here, nobody
 # denied everything): the lock has no extended ACL entry left (skipped
-# where ACLs cannot be set or read). No scratch is left.
-rm -f "$t/cache/.lock.demo"
-if ! command -v getfacl > /dev/null || ! setfacl -d -m u::rwx,u:nobody:---,g::---,o::--- "$t/cache" 2> /dev/null; then
-  pass "fetch.sh's lock file under a default ACL (skipped: cannot set one)"
+# where ACLs cannot be set or read). No scratch is left. In a cache of its
+# own, whose default ACL is set for each case and then removed.
+dc="$t/daclcache"; own_cache "$dc"
+dacl() { setfacl -d -m u::rwx,u:nobody:---,g::---,o::--- "$dc"; }
+if ! command -v getfacl > /dev/null || ! dacl 2> /dev/null; then
+  skip "fetch.sh's lock file under a default ACL (cannot set one)"
 else
-  bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?; setfacl -k "$t/cache"
-  acl=$(getfacl -c -- "$t/cache/.lock.demo" 2> /dev/null | grep -v '^$')
-  [ "$acl_rc" = 0 ] && [ "$(stat -c %a "$t/cache/.lock.demo")" = 644 ] && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
+  BENCH_CACHE="$dc" bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?; setfacl -k "$dc"
+  acl=$(getfacl -c -- "$dc/.lock.demo" 2> /dev/null | grep -v '^$')
+  [ "$acl_rc" = 0 ] && [ "$(stat -c %a "$dc/.lock.demo")" = 644 ] && ! compgen -G "$dc/.tmp.*" > /dev/null \
     && [ "$acl" = "$(printf 'user::rw-\ngroup::r--\nother::r--')" ] \
     && pass "fetch.sh makes a record's lock file readable to all, under a default ACL naming a user" \
-    || fail "fetch.sh's lock file under a default ACL: exit $acl_rc, mode $(stat -c %a "$t/cache/.lock.demo" 2>&1), ACL ${acl//$'\n'/ }"
+    || fail "fetch.sh's lock file under a default ACL: exit $acl_rc, mode $(stat -c %a "$dc/.lock.demo" 2>&1), ACL ${acl//$'\n'/ }"
   # A setfacl that fails, leaving the named entry: the lock is not
-  # published, and no scratch is left.
-  rm -f "$t/cache/.lock.demo"; mkdir -p "$t/badacl"
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$t/badacl/setfacl"; chmod +x "$t/badacl/setfacl"
-  setfacl -d -m u::rwx,u:nobody:---,g::---,o::--- "$t/cache"
-  PATH="$t/badacl:$PATH" bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?; setfacl -k "$t/cache"
-  [ "$acl_rc" != 0 ] && grep -q "cannot make the lock file" "$t/v.log" && [ ! -e "$t/cache/.lock.demo" ] \
-    && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
-    && pass "fetch.sh does not publish a lock file whose named ACL entries it could not remove" \
-    || fail "fetch.sh with a failing setfacl: exit $acl_rc, $(tail -1 "$t/v.log")"
-  # ... whatever POSIXLY_CORRECT is inherited (#1610): under it getfacl
-  # refuses -s, printing nothing, which would read as no entry left.
-  rm -f "$t/cache/.lock.demo"
-  setfacl -d -m u::rwx,u:nobody:---,g::---,o::--- "$t/cache"
-  POSIXLY_CORRECT=1 PATH="$t/badacl:$PATH" bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?; setfacl -k "$t/cache"
-  [ "$acl_rc" != 0 ] && grep -q "cannot make the lock file" "$t/v.log" && [ ! -e "$t/cache/.lock.demo" ] \
-    && ! compgen -G "$t/cache/.tmp.*" > /dev/null \
-    && pass "fetch.sh does not publish a lock file whose named ACL entries it could not remove, under POSIXLY_CORRECT" \
-    || fail "fetch.sh with a failing setfacl, under POSIXLY_CORRECT: exit $acl_rc, $(tail -1 "$t/v.log")"
+  # published, and no scratch is left. The stand-in leaves a mark, and a
+  # recording getfacl shows the reason: the entry for nobody, still there.
+  mkdir -p "$t/badacl"
+  printf '#!/usr/bin/env bash\n: > %q\nexit 1\n' "$t/badacl/setfacl.ran" > "$t/badacl/setfacl"; chmod +x "$t/badacl/setfacl"
+  printf '#!/usr/bin/env bash\nset -o pipefail\nr=0; %q "$@" | tee -a %q || r=$?\nexit "$r"\n' "$(command -v getfacl)" "$t/badacl/getfacl.out" > "$t/badacl/getfacl"
+  chmod +x "$t/badacl/getfacl"
+  for px in "" POSIXLY_CORRECT=1; do
+    # (Under POSIXLY_CORRECT, getfacl refuses -s, printing nothing, which
+    # would read as no entry left (#1610).)
+    rm -f -- "$dc/.lock.demo" "$t/badacl/setfacl.ran" "$t/badacl/getfacl.out"; dacl
+    env $px PATH="$t/badacl:$PATH" BENCH_CACHE="$dc" bench/fetch.sh demo > "$t/v.log" 2>&1; acl_rc=$?; setfacl -k "$dc"
+    [ "$acl_rc" != 0 ] && grep -q "cannot make the lock file" "$t/v.log" && [ ! -e "$dc/.lock.demo" ] \
+      && [ -e "$t/badacl/setfacl.ran" ] && grep -q "^user:nobody:---" "$t/badacl/getfacl.out" \
+      && ! compgen -G "$dc/.tmp.*" > /dev/null \
+      && pass "fetch.sh does not publish a lock file whose named ACL entries it could not remove${px:+, under $px}" \
+      || fail "fetch.sh with a failing setfacl${px:+, under $px}: exit $acl_rc, $(tail -1 "$t/v.log")"
+  done
   rm -rf "$t/badacl"
 fi
+rm -rf -- "$dc"
 # Two first fetches meeting at an absent lock: another one makes it
 # between this one's check and its publication (a stand-in chmod, run on
 # the scratch file just before, makes it). The other's lock stays, the
@@ -794,6 +870,41 @@ PATH="$t/racechmod:$PATH" RACE_LOCK="$t/cache/.lock.demo" RACE_INO="$t/race.ino"
   && pass "fetch.sh keeps a lock another fetch made first, and takes it" \
   || fail "fetch.sh and a lock another fetch made first: $(tail -1 "$t/v.log"); inode $(stat -c %i "$t/cache/.lock.demo" 2>&1) vs $(cat "$t/race.ino" 2>&1)"
 rm -rf "$t/racechmod"
+# --verify-only holds a record's lock shared, where its lock file exists
+# (#1610): while a fetch holds it (here, a holder of the exclusive lock,
+# until a release file appears) the check waits, printing nothing, and then
+# passes. In a cache of its own.
+lk="$t/lkcache"; rm -rf -- "$lk" "$t/lk.go" "$t/lk.held"; mkdir -p "$lk/demo"
+cp -- "$t/cache/demo/plain.txt" "$t/cache/demo/demo.tar.gz" "$lk/demo/"
+if BENCH_CACHE="$lk" bench/fetch.sh demo > "$t/v.log" 2>&1 && [ -e "$lk/.lock.demo" ]; then
+  ( flock -x 9 && : > "$t/lk.held" && for _ in $(seq 6000); do [ -e "$t/lk.go" ] && break; sleep 0.05; done ) 9< "$lk/.lock.demo" &
+  lk_h=$!
+  for _ in $(seq 600); do [ -e "$t/lk.held" ] && break; sleep 0.05; done
+  BENCH_CACHE="$lk" timeout 300 bench/fetch.sh --verify-only demo > "$t/lk.log" 2>&1 &
+  lk_v=$!
+  sleep 3
+  lk_w=no; if [ -e "$t/lk.held" ] && kill -0 "$lk_v" 2> /dev/null && [ ! -s "$t/lk.log" ]; then lk_w=yes; fi
+  : > "$t/lk.go"; wait "$lk_h"
+  lk_rc=0; wait "$lk_v" || lk_rc=$?
+  if [ "$lk_w" = yes ] && [ "$lk_rc" = 0 ] && [ "$(tail -1 "$t/lk.log")" = "fetch.sh: all checksums verified" ]; then
+    pass "fetch.sh --verify-only waits for a fetch holding the record's lock, then checks it"
+  else fail "fetch.sh --verify-only beside a held lock: waited $lk_w, exit $lk_rc, $(tail -1 "$t/lk.log")"; fi
+else fail "fetch.sh, the lock fixture's cache: $(tail -1 "$t/v.log")"; fi
+# ... and where the lock file is absent, it checks unlocked (making no
+# lock), and refuses the record if the file appeared meanwhile (a fetch
+# started): a stand-in diff, run on the comparison, makes it first.
+rm -f -- "$lk/.lock.demo"
+if BENCH_CACHE="$lk" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 && [ ! -e "$lk/.lock.demo" ]; then
+  pass "fetch.sh --verify-only checks a record with no lock file, making none"
+else fail "fetch.sh --verify-only, no lock file: $(tail -1 "$t/v.log"), lock $(ls -A "$lk" | tr '\n' ' ')"; fi
+mkdir -p "$t/lkdiff"
+printf '#!/usr/bin/env bash\n: > %q\nexec %q "$@"\n' "$lk/.lock.demo" "$(command -v diff)" > "$t/lkdiff/diff"; chmod +x "$t/lkdiff/diff"
+if PATH="$t/lkdiff:$PATH" BENCH_CACHE="$lk" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then
+  fail "fetch.sh --verify-only accepts a record whose lock file appeared while it was checked"
+elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: demo: a fetch that may write it started while it was checked (run again)" ]; then
+  pass "fetch.sh --verify-only refuses a record whose lock file appeared while it was checked"
+else fail "fetch.sh --verify-only, a lock file appearing: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+rm -rf -- "$lk" "$t/lkdiff" "$t/lk.go" "$t/lk.held" "$t/lk.log"
 if BENCH_CACHE="$t/nocache" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/nocache" ]; then
   fail "fetch.sh --verify-only must refuse a missing cache without making it"
 elif grep -q "no cache at" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing cache, and does not make it"
@@ -804,8 +915,9 @@ if bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1 || [ -e "$t/cache/demo" ]
 elif grep -q "demo: not in the cache" "$t/v.log"; then pass "fetch.sh --verify-only refuses a missing record, and does not make its directory"
 else fail "fetch.sh --verify-only, missing record: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
 mv "$t/demo.away" "$t/cache/demo"
-# --verify-only takes no lock: while an exclusive lock on the record is
-# held, it verifies the good archive and tree, extraction and all. A fetch
+# --verify-only takes the record's lock shared (#1610): while an exclusive
+# lock on the record is held, it waits for it (seen as below, its request
+# shared), having printed nothing (it is then stopped). A fetch
 # that may write waits for the record's lock: once it is seen waiting (its
 # flock in /proc/locks, blocked behind the holder's, or asleep in
 # flock(2) on the lock file: waiting, below), it has not touched
@@ -866,22 +978,13 @@ def wait_unreaped(p, timeout):
     return rc
 
 try:
-    verr = os.path.join(os.path.dirname(log), "lock-verify.err")
-    v = start(["bench/fetch.sh", "--verify-only", "demo"], stdout=subprocess.DEVNULL, stderr=open(verr, "w"))
-    if wait_unreaped(v, 120) != 0:
-        sys.exit(f"--verify-only did not verify the good record while the lock was held: {open(verr).read()[-200:]}")
-    with open(a_c, "a") as f:
-        f.write("x\n")
-    with open(arch, "ab") as f:
-        f.write(b"x")
-    p = start(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT)
-
     denied = []
 
-    def waiting(k):
-        """Is the Kth flock run (from 0) blocked on the lock of the record?
-        Either /proc/locks lists its request, exclusive, as blocked ("->"
-        before the type, WRITE, then its PID), or it sleeps in flock(2), exclusive and
+    def waiting(k, mode=fcntl.LOCK_EX):
+        """Is the Kth flock run (from 0) blocked on the lock of the record,
+        its request of MODE (exclusive, or shared)? Either /proc/locks
+        lists its request as blocked ("->" before the type, WRITE or READ,
+        then its PID), or it sleeps in flock(2), of MODE and
         blocking, on a descriptor open on the lock file (/proc/PID/syscall:
         the number of the call, then its arguments). /proc/locks alone is
         not enough: in a PID namespace (as in the container of the hosted
@@ -896,7 +999,8 @@ try:
         if len(ps) <= k:
             return False
         with open("/proc/locks") as f:
-            if any(l.split()[1:3] == ["->", "FLOCK"] and l.split()[4] == "WRITE" and l.split()[5] == ps[k] for l in f):
+            kind = "WRITE" if mode == fcntl.LOCK_EX else "READ"
+            if any(l.split()[1:3] == ["->", "FLOCK"] and l.split()[4] == kind and l.split()[5] == ps[k] for l in f):
                 return True
         try:
             with open(f"/proc/{ps[k]}/stat") as f:
@@ -917,9 +1021,28 @@ try:
             denied[:] = [f"; /proc/{ps[k]}/syscall or its descriptor unreadable: {e}"]
             return False
         here = os.stat(lock)
-        return op == fcntl.LOCK_EX and (held.st_dev, held.st_ino) == (here.st_dev, here.st_ino)
+        return op == mode and (held.st_dev, held.st_ino) == (here.st_dev, here.st_ino)
+    verr = os.path.join(os.path.dirname(log), "lock-verify.err")
+    v = start(["bench/fetch.sh", "--verify-only", "demo"], stdout=open(verr + ".out", "w"), stderr=open(verr, "w"))
     deadline = time.monotonic() + 60
-    while not waiting(0):
+    while not waiting(0, fcntl.LOCK_SH):
+        if (rc := ended(v)) is not None:
+            sys.exit(f"--verify-only ended (exit {rc}) while the lock was held: {open(verr).read()[-200:]}")
+        if time.monotonic() > deadline:
+            sys.exit("--verify-only was not seen waiting for the lock, shared, within 60 s" + "".join(denied))
+        time.sleep(0.05)
+    if os.path.getsize(verr + ".out") or os.path.getsize(verr):
+        sys.exit("--verify-only printed something before it had the lock")
+    os.killpg(v.pid, signal.SIGKILL)
+    wait_unreaped(v, 60)
+    with open(a_c, "a") as f:
+        f.write("x\n")
+    with open(arch, "ab") as f:
+        f.write(b"x")
+    p = start(["bench/fetch.sh", "demo"], stdout=open(log, "w"), stderr=subprocess.STDOUT)
+
+    deadline = time.monotonic() + 60
+    while not waiting(1):
         if (rc := ended(p)) is not None:
             sys.exit(f"the fetch ended (exit {rc}) while the lock was held")
         if time.monotonic() > deadline:
@@ -940,7 +1063,7 @@ try:
         time.sleep(0.05)
     p2 = start(["bench/fetch.sh", "demo"], stdout=open(log + ".2", "w"), stderr=subprocess.STDOUT)
     deadline = time.monotonic() + 60
-    while not waiting(1):
+    while not waiting(2):
         if (rc := ended(p2)) is not None:
             sys.exit(f"a second fetch ended (exit {rc}) while the first was downloading under the lock")
         if time.monotonic() > deadline:
@@ -953,7 +1076,7 @@ try:
         if (rc := ended(p)) is not None or time.monotonic() > deadline:
             sys.exit(f"the fetch did not reach the publication of the tree (exit {rc})")
         time.sleep(0.05)
-    if ended(p2) is not None or not waiting(1):
+    if ended(p2) is not None or not waiting(2):
         sys.exit("a second fetch did not wait while the first published the repaired tree" + "".join(denied))
     open(mv_go, "w").close()
     # And at its scan for unlisted files, after the publication.
@@ -962,7 +1085,7 @@ try:
         if (rc := ended(p)) is not None or time.monotonic() > deadline:
             sys.exit(f"the fetch did not reach its scan for unlisted files (exit {rc})")
         time.sleep(0.05)
-    if ended(p2) is not None or not waiting(1):
+    if ended(p2) is not None or not waiting(2):
         sys.exit("a second fetch did not wait while the first checked the published tree" + "".join(denied))
     open(find_go, "w").close()
     if (rc := wait_unreaped(p, 120)) != 0:
@@ -986,7 +1109,7 @@ finally:
         q.wait()
 ' "$t/cache/.lock.demo" "$u/a.c" "$t/v.log" "$t/nonet.log" "$t/cache/demo/demo.tar.gz" "$t/good.tar.gz" "$t/curl-go" \
   "$t/flock.pids" "$t/mv-at" "$t/mv-go" "$t/find-at" "$t/find-go" 2> "$t/lock.err" \
-  && pass "fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record, holding the lock throughout; --verify-only takes no lock" \
+  && pass "fetch.sh waits for a record's lock before downloading or replacing, then the same fetch repairs the record, holding the lock throughout; --verify-only waits for it" \
   || fail "fetch.sh and the record's lock: $(tail -1 "$t/lock.err")"
 cp "$t/good.tar.gz" "$t/cache/demo/demo.tar.gz"; bench/fetch.sh demo > /dev/null 2>&1
 # nightly caches the cache's entries, all but build, results, .tmp.* and

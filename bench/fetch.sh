@@ -68,8 +68,14 @@
 # interpreted by this script.
 #
 # Concurrency: a fetch that may write (no --verify-only) holds the lock
-# file $BENCH_CACHE/.lock.<record> (flock) while it processes that record,
-# so fetches sharing a cache do not replace one record's files at once.
+# file $BENCH_CACHE/.lock.<record> (flock, exclusive) while it processes
+# that record, so fetches sharing a cache do not replace one record's
+# files at once. --verify-only holds the same lock shared, where the lock
+# file exists, so that no fetch replaces an archive or the tree while it
+# is checked (it waits for a fetch that holds it); where the file is
+# absent it checks unlocked and is refused if the file appeared meanwhile
+# (a fetch makes it before it writes anything), so its verdict is never
+# one of a record changed while it was checked.
 # The cache must be on a local file system (the lock is taken through a
 # read-only descriptor, which NFS's emulation of flock refuses) that has
 # hard links (a lock file is published by ln, so that two fetches never
@@ -97,7 +103,11 @@ set -euo pipefail
 # pax (UTF-8) name to an ISO-8859-1 locale's single bytes, and a
 # Unicode-enabled Info-ZIP unzip (such as this repository's hosts' 6.0)
 # converts a CP437 name not marked UTF-8 under a UTF-8 locale; under C
-# both keep the archive's bytes.
+# both write the archive's bytes as the file name in these two cases
+# (tests/bench-smoke.sh's pax and CP437 fixtures). (What a listing shows
+# may still differ from those bytes: GNU tar escapes a non-printable byte
+# in it. The listings are read only for the type column and for "/", "."
+# and ".." components, which no escape hides.)
 unset TAR_OPTIONS GZIP PIGZ UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT UNZIP_DISABLE_ZIPBOMB_DETECTION POSIXLY_CORRECT
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -286,17 +296,17 @@ list_safe_tar() { # archive: fail unless every member is a safe regular file/dir
   wait "$!" || die "cannot list $1: tar -tzf exited with status $?"
 }
 
-list_safe_zip() {
-  local line
+list_safe_zip() { # archive [name shown]: as list_safe_tar
+  local line n=${2:-$1}
   while IFS= read -r line; do
-    safe_rel "${line%/}" || die "refusing $1: unsafe member path '$line'"
+    safe_rel "${line%/}" || die "refusing $n: unsafe member path '$line'"
   done < <(LC_ALL=C unzip -Z1 "$1")
-  wait "$!" || die "cannot list $1: unzip -Z1 exited with status $?"
+  wait "$!" || die "cannot list $n: unzip -Z1 exited with status $?"
   # Symlinks in zip files show as 'l' in the mode column of zipinfo.
   while IFS= read -r line; do
-    case "${line:0:1}" in -|d) ;; *) die "refusing $1: member is not a regular file or directory: $line" ;; esac
+    case "${line:0:1}" in -|d) ;; *) die "refusing $n: member is not a regular file or directory: $line" ;; esac
   done < <(LC_ALL=C unzip -Z -l "$1" | sed -n '/^[-dl?]/p')
-  wait "$!" || die "cannot list $1: the mode listing (unzip -Z -l | sed) exited with status $?"
+  wait "$!" || die "cannot list $n: the mode listing (unzip -Z -l | sed) exited with status $?"
 }
 
 # canon VAR PATH: VAR set to PATH resolved (realpath -m, symlinks
@@ -373,7 +383,7 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
     # (it may be read-only); otherwise it is in the cache, so that the tree
     # is moved into place within one file system (when the record's
     # directory is on the cache's: a record mounted apart is copied).
-    local tmp
+    local tmp za zl
     # (A missing tree is refused first: it needs no scratch to compare.)
     if ((verify_only)) && [[ ! -e "$dir/unpacked" && ! -L "$dir/unpacked" ]]; then
       die "$name: unpacked tree missing (run without --verify-only to extract it)"
@@ -394,16 +404,27 @@ process_record() { # name, then fields on stdin as "key<TAB>value"
           list_safe_tar "$dir/$f"
           LC_ALL=C tar -xzf "$dir/$f" -C "$tmp/unpacked" --no-same-owner --no-same-permissions ;;
         *.zip)
-          list_safe_zip "$dir/$f"
-          LC_ALL=C unzip -q -o "$dir/$f" -d "$tmp/unpacked" ;;
+          # Info-ZIP reads its archive operand as a wildcard pattern (no
+          # escape turns that off): given pkg[1].zip it would open
+          # pkg1.zip, a different file of the record. So it is given a
+          # symbolic link of a fixed name in the scratch, to the verified
+          # archive by its absolute path (and never a name beginning with
+          # "-").
+          za=$dir/$f; [[ "$za" == /* ]] || za=$PWD/$za
+          zl=$tmp/archive.zip; [[ "$zl" == /* ]] || zl=./$zl
+          rm -f -- "$zl"
+          ln -s -- "$za" "$zl" || die "$name: cannot link $f into the scratch"
+          list_safe_zip "$zl" "$dir/$f"
+          LC_ALL=C unzip -q -o "$zl" -d "$tmp/unpacked" ;;
         *) die "$name: don't know how to unpack $f" ;;
       esac
     done
-    # (unpacked's type as seen once, before the comparison: an unlocked
-    # --verify-only may see a writer replace the tree meanwhile.)
+    # (unpacked's type as seen once, before the comparison. diff -rq runs
+    # under C: a diffutils before 3.4 compares names by the locale's
+    # collation, which may equate two different names.)
     local ut=missing
     if [[ -d "$dir/unpacked" ]]; then ut=dir; elif [[ -e "$dir/unpacked" || -L "$dir/unpacked" ]]; then ut=other; fi
-    if [[ "$ut" == dir ]] && diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1 \
+    if [[ "$ut" == dir ]] && LC_ALL=C diff -rq --no-dereference -- "$tmp/unpacked" "$dir/unpacked" >"$tmp/diff" 2>&1 \
        && same_exec_bits "$tmp/unpacked" "$dir/unpacked" "$tmp"; then
       scrub "$tmp"
     elif ((verify_only)); then
@@ -483,10 +504,10 @@ fi
 # may write the record can take its lock: the ACL entries the scratch
 # file inherits are removed (where setfacl is installed: with no setfacl
 # and a default ACL naming users, the lock may stay unreadable to them;
-# where getfacl shows an entry left, the lock is not published) and its
+# where getfacl fails, or shows an entry left, the lock is not published) and its
 # mode set, and then it is linked to LOCK. ln, unlike a rename, never replaces
 # a lock another fetch made meanwhile, which stays the lock.
-acl_none() { # file: getfacl (where installed) shows no extended entry on it
+acl_none() { # file: getfacl (where installed) succeeds and shows no extended entry on it
   command -v getfacl > /dev/null || return 0
   local a
   a=$(getfacl -s -- "$1" 2> /dev/null) || return 1
@@ -547,14 +568,29 @@ else
 fi
 
 # A fetch that may write a record holds that record's lock, the file
-# $BENCH_CACHE/.lock.<record>, for all of it: two fetches that may write,
-# sharing a cache, do not download, replace or check one record at once
-# (a --verify-only run may check it meanwhile). --verify-only
-# writes nothing in the cache (no lock, no directory, its scratch outside
-# it), so its cache may be read-only.
+# $BENCH_CACHE/.lock.<record>, exclusively for all of it: two fetches that
+# may write, sharing a cache, do not download, replace or check one record
+# at once. --verify-only writes nothing in the cache (no lock, no
+# directory, its scratch outside it), so its cache may be read-only: it
+# holds the lock shared where the lock file exists (taken through a
+# read-only descriptor, as a fetch's is), so a fetch replaces nothing of
+# the record while it checks it; where the file is absent it checks
+# unlocked, and then refuses the record if the file has appeared (a fetch
+# makes it before it writes anything, and no fetch removes it), since a
+# fetch may have replaced the record's files while they were checked.
 for r in "${records[@]}"; do
   if ((verify_only)); then
-    parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | (process_record "$r")
+    lk="$cache/.lock.$r"
+    if [[ -e "$lk" ]]; then
+      parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' \
+        | (exec 3< "$lk" || die "$r: cannot read the lock file $lk"
+           flock -s 3 || die "$r: cannot take the lock file $lk"
+           process_record "$r")
+    else
+      parsed_out | awk -F'\t' -v r="$r" '$1 == r { print $2 "\t" $3 }' | (process_record "$r")
+      [[ ! -e "$lk" && ! -L "$lk" ]] \
+        || die "$r: a fetch that may write it started while it was checked (run again)"
+    fi
   else
     # (Read-only, as scripts/pipefail-lint.sh's subset has it: a local file
     # system's flock takes an exclusive lock through any descriptor, but
