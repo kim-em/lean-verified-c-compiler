@@ -2240,17 +2240,18 @@ def sourceCheck (p : Program) : Except CompileError Unit :=
   else .error (.rejected rs)
 
 /-- Lower one translation unit for the C-level target `T` (the back
-end's, `Backend.cTarget`; milestone 13, R3): reject it if the intake
-does not accept it (`sourceCheck`); otherwise, if the unit's recorded
-target name (`Program.target`) is not `T.name`, an internal error;
-otherwise lower it at `T`, with the floats slice (#692, S3b).
+end's, `Backend.cTarget`; milestone 13, R3): if the intake does not
+accept it (`sourceCheck`), the intake's error unchanged (a rejection, or
+its internal error); otherwise, if the unit's recorded target name
+(`Program.target`) is not `T.name`, an internal error; otherwise lower
+it at `T`, with the floats slice (#692, S3b).
 
 The intake is still x86-64's (`Slice.checkAt` requires the recorded
 name `Slice.targetName`, x86-64 Linux's; per-target intake is milestone
 13's S2), so at `T := Target.x86_64_linux` the name check never fails on
 an accepted unit (`Proof.Lower.sourceCheck_target`,
 docs/COMPLETENESS.md, row 3b), and at a `T` whose name is not x86-64
-Linux's every unit is rejected or fails it. The check compares names
+Linux's no unit reaches `Lower.unit`. The check compares names
 only, not the targets' other fields; it is made here so that a back end
 never lowers a unit whose recorded name is another target's, whatever
 the intake becomes. -/

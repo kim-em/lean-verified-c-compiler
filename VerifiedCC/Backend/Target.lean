@@ -62,8 +62,9 @@ structure Backend where
 (its optimisation level chooses the optional rules). -/
   select : Opts → Cfg.Unit → Mach
   /-- Register assignment and emission. The pipeline passes on any error
-  it returns; x86-64's fails only with internal errors proved
-  unreachable (docs/COMPLETENESS.md, rows 4 to 5c). -/
+  it returns; x86-64's fails only with internal errors, proved
+  unreachable under x86-64's totality premises (docs/COMPLETENESS.md,
+  rows 4 to 5c). -/
   emit : Opts → Mach → Except CompileError Obj
   /-- The artifact with the middle end's outcome counts attached, one
   `(pass, changed, noChange, fallback)` per pass the unit's level ran, in

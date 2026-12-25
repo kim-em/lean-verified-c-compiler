@@ -54,7 +54,8 @@ both main theorems are about, with their lemmas) is in
 `Compile/X64.lean`, where `lowerFor x64.cTarget` is `lower`
 (`Proof.Lower.lowerFor_x86_64`). In that instance only the lowering
 rejects (on the named source predicates): x86-64 emission's errors are internal ones, proved
-unreachable (below); another back end's `emit` could return any error.
+unreachable under the totality premises (below; among them the unit
+tag's, `Opts.TagOk`); another back end's `emit` could return any error.
 
 **Checks between passes.** Each is decidable, and an internal error if it
 fails, so that correctness may assume it and totality owes it (PLAN.md,
@@ -67,7 +68,8 @@ fails, so that correctness may assume it and totality owes it (PLAN.md,
   here too is redundant, but keeps the premise of the composition
   independent of the lowering's own checks;
 * after the lowering, the lowered unit is well formed (`Lc.Ok`, the premise of
-  `Linearise.correct`; `Lower.total` proves it);
+  `Linearise.correct`; for the x86-64 specialisation, `lower`,
+  `Lower.total` proves it);
 * after the middle end (`linearise`, then `ssa`, then the passes of the
   unit's level, `middleAt`), the back end's premise on its output
   (`Backend.ready`; for x86-64, lane D's `ShapeExtra`, decided by

@@ -154,7 +154,7 @@ Obj.toObject` (`Compile/X64.lean`, and `scripts/main-compiler.txt`).
   either: the intake checks the unit's target name (`Slice.targetName`,
   `x86_64-linux`), the slice hard-codes x86-64 Linux for its
   target-dependent calculations and takes the layouts recorded in the
-  AST as they are (docs/TRUST.md: a unit's recorded `sizeof` and layouts are not checked against the profile), the
+  AST as they are (docs/TRUST.md: the theorems' premises do not ask the recorded `sizeof` and layouts to agree with the profile, though the intake compares some, such as a member's alignment), the
   lowering takes the back end's C-level target (`Backend.cTarget`,
   `lowerFor B.cTarget`, milestone 13's R3; x86-64's is
   `Target.x86_64_linux`), while `checkLowered`'s typing facts are

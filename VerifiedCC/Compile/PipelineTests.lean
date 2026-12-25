@@ -28,9 +28,10 @@ the lowering's target error (`targetError`), since the program's
 recorded target name is x86-64 Linux's; a copy with AArch64 Linux's
 name recorded is rejected by the intake (which still requires x86-64
 Linux's name), at either back end, before the target check; and a unit
-the intake rejects for another reason (`many-params.c`) is rejected at
-`otherTarget` with the intake's reasons. `lowerFor` lowers at the target
-it is given (`flippedChar`). An exception fails the build.
+the intake rejects for another reason (23 parameters, as
+`many-params.c`) is rejected at `otherTarget` with the intake's reasons.
+`lowerFor` lowers at the whole target it is given (`flippedChar`, also
+through `compileWith`), and checks the name before lowering (`int24`). An exception fails the build.
 -/
 
 namespace VerifiedCC.Compile.PipelineTests
@@ -148,18 +149,20 @@ def checkPipeline : IO PUnit := do
             throw (IO.userError s!"{f}: checkLinearised does not check the back end's premise before progExtra")
   if negatives == 0 then throw (IO.userError "no accepted program has a slot (the negative test did not run)")
   -- The intake's other rejections also precede the target check: a unit
-  -- with too many parameters (`bounds.params`) is rejected at
+  -- with 23 parameters (`bounds.params`, as tests/intake/reject/many-params.c,
+  -- inlined so that the build trace covers it) is rejected at
   -- `otherTarget` exactly as the intake rejects it.
-  let mp : System.FilePath := "tests/intake/reject/many-params.c"
-  match Lc.LowerTests.parse (← IO.FS.readFile mp) with
-  | .error e => throw (IO.userError s!"{mp}: {e}")
+  let ps := String.intercalate ", " ((List.range 23).map (s!"int a{·}"))
+  let mp := s!"int f({ps}) \{ return a0 + a22; }\n"
+  match Lc.LowerTests.parse mp with
+  | .error e => throw (IO.userError s!"the 23-parameter unit: {e}")
   | .ok p =>
     let o : Opts := { debugLines := false, debugPrefixMap := [], unitTag := "u1", profile := VerifiedCC.C.Profile.base, codeModel := .nonPic }
     match compileWith otherTarget o p, sourceCheck p with
     | .error (.rejected a), .error (.rejected b) =>
       unless a == b && a.any (·.id == "bounds.params") do
-        throw (IO.userError s!"{mp}: compileWith at otherTarget does not reject with the intake's reasons")
-    | _, _ => throw (IO.userError s!"{mp}: not rejected by the intake at otherTarget")
+        throw (IO.userError "the 23-parameter unit: compileWith at otherTarget does not reject with the intake's reasons")
+    | _, _ => throw (IO.userError "the 23-parameter unit: not rejected by the intake at otherTarget")
 
 #eval checkPipeline
 
@@ -323,6 +326,40 @@ def hideCheck : Bool :=
       | .ok (g : Cfg.Unit) => prunedShape g && IR.Cfg.DynOk.checkUnit g
 
 #guard hideCheck
+
+/-- `inspect` at the C-level target `T`, with a premise accepting every
+unit. -/
+def inspectAt (T : LeanCFrontend.Target) : Backend.Backend := { inspect with cTarget := T, ready := fun _ => true }
+
+/-- The unit `compileWith` hands `inspectAt T` at `hideOpts`. -/
+def inspectOut (T : LeanCFrontend.Target) (p : LeanCFrontend.Ast.Program) : Except CompileError Cfg.Unit :=
+  compileWith (inspectAt T) hideOpts p
+
+-- The pipeline lowers at the whole of the back end's C-level target, not
+-- only its name: with plain `char`'s signedness flipped (`flippedChar`,
+-- same name), a `char` parameter's lowering differs.
+#guard match Lc.LowerTests.parse "int f(char c) { return c; }\n" with
+  | .error _ => false
+  | .ok p =>
+    match inspectOut LeanCFrontend.Target.x86_64_linux p, inspectOut flippedChar p with
+    | .ok a, .ok b => reprStr a != reprStr b
+    | _, _ => false
+
+/-- x86-64 Linux's C-level target with a three-byte `int`, which the
+lowering cannot lower (`bitsOf`), under another name. -/
+def int24 : LeanCFrontend.Target :=
+  { LeanCFrontend.Target.x86_64_linux with
+    name := "test-int24"
+    intLayout := fun | .int => ⟨3, 4⟩ | k => LeanCFrontend.Target.x86_64_linux.intLayout k }
+
+-- `lowerFor` checks the name before lowering: at `int24`'s profile under
+-- x86-64's name the lowering fails, but at `int24` the result is the
+-- name mismatch.
+#guard match Lc.LowerTests.parse "int f(void) { return 0; }\n" with
+  | .error _ => false
+  | .ok p =>
+    !(lowerFor { int24 with name := LeanCFrontend.Target.x86_64_linux.name } p).isOk &&
+      targetError p.target int24.name (lowerFor int24 p)
 
 /-- A pass that replaces each function's blocks by one reachable entry
 block freeing its dynamic slots out of order (`dynAlloc 1; dynAlloc 2;
