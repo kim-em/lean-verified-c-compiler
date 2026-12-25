@@ -167,7 +167,7 @@ theorem settingAt {fl vo : Bool} {ps : List Program} [Profiles ps] {us : List Lc
     (hl : LowersAt fl vo (Profiles.retained ps) ps us) (hwf : (srcL ps).WF) : SettingAt fl vo ps us := by
   obtain ⟨hD, hR, hO⟩ := sliceFacts_setting hl
   have ht := SF.lowerAt_units hl
-  have hU : Progress.UnitsAt ⟨fl, vo, false⟩ (srcL ps) := ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
+  have hU : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps) := ⟨rfl, fun P hP => (ht P hP).1, fun P hP => (ht P hP).2,
     fun P hP _ hd _ hb => SF.defIncomingFlAt hl hP hd hb,
     fun P hP => SF.memResAt hl hP,
     fun P hP _ hd _ hb => SF.defIncomingTyAt hl hP hd hb⟩

@@ -1524,7 +1524,11 @@ facts the proofs take see `Typed.initStep` and `Typed.strStep_facts`. `Scoped` f
 (`Proof.WellTyped.scoped_of_typed`, so `scoped_of_wt` from `WellTyped`):
 its scoping is `Typed.func`'s `stmtScoped`, and the slice admits an
 integer conversion kind only between integer types (`Slice.checkConv`),
-so none converts a pointer (`convOk_of`). On the notion of "used" (part 2 of
+so none converts a pointer (`convOk_of`). `scN` also checks the operands
+of the atomic operations (A5-3), which the slice refuses
+(`slice.atomic`, `Slice.ExprNode.forbidden?`), so `scoped_of_typed` does
+not reach them; `Typed` at `atom := true` types them, and its proofs
+take their operands' scoping from `scN`. On the notion of "used" (part 2 of
 the issue), the coverage is one way: `Slice` checks the declarations its
 own references reach, and those references include `C.usedSyms`, the
 notion `Typed` and the lowering use (`SliceRefs.used_refs`, an
