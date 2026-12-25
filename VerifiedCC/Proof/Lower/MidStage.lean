@@ -147,4 +147,15 @@ theorem MidRAt.head {fl X G ρ m mL e n code r n'} (h : MidRAt X G ρ m mL fl e 
   obtain ⟨i, rest, rfl, hi, hv, hva⟩ := hm.head
   exact ⟨i, rest ++ tail, rfl, hi, hv, hva⟩
 
+/-- The head instruction of a combined stage is no atomic operation. -/
+theorem MidHAt.head_nonAtomic {fl G ρ₀ m es h n₀ ρ mL cs r₀ n₀'} (h : MidHAt G ρ₀ m es fl h n₀ ρ mL cs r₀ n₀')
+    {i : Instr} {rest : List St} (he : cs = .instr i :: rest) : i.isAtomic = false := by
+  cases h with
+  | compound _ _ _ _ _ _ _ _ _ _ _ hs => cases hs <;> cases he <;> rfl
+  | incDec _ _ _ _ _ _ _ hs => cases hs <;> cases he <;> rfl
+  | ptrCompound _ _ _ _ _ _ _ hs => cases hs <;> cases he <;> rfl
+  | ptrIncDec _ _ _ _ _ _ hs => cases hs <;> cases he <;> rfl
+  | fcompound _ _ _ _ _ hcy hcz _ _ _ _ _ hs => cases hs <;> cases hcy <;> cases hcz <;> cases he <;> rfl
+  | fincDec _ _ _ _ _ _ _ _ hs => cases hs <;> cases he <;> rfl
+
 end VerifiedCC.Proof.Lower

@@ -16,6 +16,16 @@ scope (`scE`) and bound, and whose globals the unit uses, is `GE`
 (`ge_expr`): every node of it has a rule. An expression `Typed` types
 as a value is not a designator (`notLv_of_expr`).
 
+The same at the flag `vla` (`ge_exprAt`, VLA PR 2b-p-2a,
+docs/design/VLA.md section 10), with the same premises (the context
+`SCtx`: the target, the names in scope bound, the used globals resolved
+in `L`, the string literals' blocks, the unit's tables; `scE`; the
+references used): at `vla := true`, of an expression without the forms
+the progress invariant excludes at `va` (`Expr.hasVlaStore`), some of
+whose values may be of variably modified types (`int (*)[n]`).
+`ge_expr`, `ge_nodeF`, `ge_node`, `ge_lvalue`, `ge_args` and `ge_list`
+are the instances at `vla := false`.
+
 Owner: lane A.
 -/
 
@@ -689,6 +699,108 @@ theorem volOK_facts {es : Array LeanCFrontend.Ast.EnumInfo} {vo : Bool} {ty q : 
     obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 hs
     exact ⟨hv, ⟨τ, he.trans hτ, hτ⟩, sliceAt_access hs, sliceAt_notCplx hs⟩
 
+/-! ### The variably modified views (`vla := true`)
+
+At `vla := true`, the arms of `Typed.node'` that consult it (the lvalue
+conversion, the assignment of a scalar, the pointer conversions and
+comparisons) give a value its variably modified view
+(`Slice.QualType.vmSlice?`): an integer or enumerated type of the slice,
+or a pointer, to a variable length array too (`int (*)[n]`). -/
+
+/-- A variably modified view is of a non-volatile integer type of the
+slice, an enumerated type of the slice, or a pointer. -/
+theorem vm_tyCases {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.vmSlice? es q).isSome = true) :
+    q.quals.volatile = false ∧ ((∃ k, Slice.intKindOk k = true ∧ (q.ty = .int k ∨
+      ∃ e, q.ty = .enum e ∧ Slice.enumSliceKind? es e = some k)) ∨ ∃ q', q.ty = .pointer q') := by
+  obtain ⟨t, qs, w⟩ := q
+  simp only [Slice.QualType.vmSlice?] at h
+  split at h
+  · rename_i hq
+    refine ⟨by simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hq; exact hq.1.1, ?_⟩
+    cases t with
+    | int k =>
+      simp only [Slice.CType.vmSlice?] at h
+      split at h
+      · rename_i hk; exact .inl ⟨k, hk, .inl rfl⟩
+      · cases h
+    | enum e =>
+      simp only [Slice.CType.vmSlice?, Option.isSome_map] at h
+      obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+      exact .inl ⟨k, (Slice.enumSliceKind?_ok hk), .inr ⟨e, rfl, hk⟩⟩
+    | pointer q' => exact .inr ⟨q', rfl⟩
+    | _ => simp [Slice.CType.vmSlice?] at h
+  · cases h
+
+theorem vm_access {es : Array EnumInfo} {q : QualType} (h : (Slice.QualType.vmSlice? es q).isSome = true) :
+    q.quals.volatile = false ∧ (accessOf Target.x86_64_linux es q).isSome = true := by
+  refine ⟨(vm_tyCases h).1, ?_⟩
+  obtain ⟨t, qs, w⟩ := q
+  rcases (vm_tyCases h).2 with ⟨k, hk, ht | ⟨e, ht, hes⟩⟩ | ⟨q', ht⟩ <;> simp only [QualType.ty] at ht <;> subst ht
+  · cases k <;> first | rfl | simp [Slice.intKindOk] at hk
+  · rw [Slice.accessOf_enum_slice hes]; cases k <;> first | rfl | simp [Slice.intKindOk] at hk
+  · obtain ⟨t', _, _⟩ := q'
+    cases t' <;> rfl
+
+theorem vptr_ty {es : Array EnumInfo} {q : QualType} (h : Typed.qIsVPtr es q = true) : ∃ q', q.ty = .pointer q' := by
+  obtain ⟨t, qs, w⟩ := q
+  cases t with
+  | pointer q' => exact ⟨q', rfl⟩
+  | int k =>
+    simp only [Typed.qIsVPtr, Slice.QualType.vmSlice?, Slice.CType.vmSlice?] at h
+    split at h <;> (try split at h) <;> simp_all
+  | enum e =>
+    simp only [Typed.qIsVPtr, Slice.QualType.vmSlice?, Slice.CType.vmSlice?] at h
+    split at h <;> simp_all
+  | _ => simp [Typed.qIsVPtr, Slice.QualType.vmSlice?, Slice.CType.vmSlice?] at h
+
+theorem isVPtr_ty {es : Array EnumInfo} {e : Ast.Expr} (h : Typed.isVPtr es e = true) : ∃ q', e.ty.ty = .pointer q' :=
+  vptr_ty (q := e.ty) h
+
+/-- The arguments of a call typed at `vla := true` have types `noAbiTy`
+does not exclude, none a structure or union, and those not of an
+enumerated type a `va_list` class and a chunk: their variably modified
+views are integer or enumerated types of the slice or pointers, or at
+`floats`, floating. -/
+theorem argList_factsV {X : Typed.Ctx} {fl vo : Bool} : ∀ {es : List Ast.Expr} {qs : List QualType},
+    Typed.argList X es qs fl true vo = true → ∀ x ∈ es,
+      noAbiTy Target.x86_64_linux x.ty.ty = false ∧ (∀ c, x.ty.ty ≠ .composite c) ∧
+        ((∀ e, x.ty.ty ≠ .enum e) →
+          (vaClass Target.x86_64_linux x.ty.ty).isSome = true ∧ (chunkOf Target.x86_64_linux #[] x.ty.ty).isSome = true)
+  | [], [], _, x, hx => by cases hx
+  | e :: es, q :: qs, h, x, hx => by
+    have h' := h
+    simp only [Typed.argList, Bool.and_eq_true] at h'
+    rcases List.mem_cons.1 hx with rfl | hx
+    · obtain ⟨⟨-, hsv⟩, hq⟩ := h'.1
+      simp only [Typed.sameValV, Bool.and_eq_true, beq_iff_eq, optFk_beq] at hsv
+      rcases Bool.or_eq_true_iff.1 hq with hq | hq
+      · rcases (vm_tyCases (q := x.ty) (by rw [hsv.1]; exact hq)).2 with ⟨k, hk, ht | ⟨e', ht, -⟩⟩ | ⟨q', ht⟩
+        · rw [ht]; cases k <;> simp [Slice.intKindOk] at hk <;> exact ⟨rfl, by simp, fun _ => ⟨rfl, rfl⟩⟩
+        · rw [ht]; exact ⟨rfl, by simp, fun hne => absurd rfl (hne e')⟩
+        · rw [ht]
+          obtain ⟨t', qs', w'⟩ := q'
+          cases t' <;> exact ⟨rfl, by simp, fun _ => ⟨rfl, rfl⟩⟩
+      · simp only [Bool.and_eq_true] at hq
+        obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 hq.2
+        have hk' : Slice.QualType.flt? x.ty = some k := by rw [hsv.2]; exact hk
+        exact ⟨fltQ_noAbi hk', fltQ_notComp hk', fun _ => fltQ_va hk'⟩
+    · exact argList_factsV h'.2 x hx
+  | [], _ :: _, h, _, _ => by cases fl <;> simp [Typed.argList] at h
+  | _ :: _, [], h, _, _ => by cases fl <;> simp [Typed.argList] at h
+
+/-- A function type of `funTypeOkV` returns a type `noAbiTy` does not
+exclude, no structure or union. -/
+theorem funTypeV_noAbi {es : Array EnumInfo} {f : FunType} {fl : Bool} (hf : Typed.funTypeOkV es f fl = true) :
+    noAbiTy Target.x86_64_linux f.ret.ty = false ∧ ∀ c, f.ret.ty ≠ .composite c := by
+  simp only [Typed.funTypeOkV, Bool.and_eq_true, Bool.or_eq_true] at hf
+  rcases hf.2 with (h | ⟨-, h⟩) | h
+  · exact ⟨sliceAt_noAbi (vo := false) h, sliceAt_notComp (vo := false) h⟩
+  · obtain ⟨k, hk⟩ := Option.isSome_iff_exists.1 h
+    exact ⟨fltQ_noAbi hk, fltQ_notComp hk⟩
+  · generalize f.ret = q at h ⊢
+    obtain ⟨t, _, _⟩ := q
+    cases t <;> first | (simp [Slice.isVoidTy] at h; done) | exact ⟨rfl, fun c hc => by cases hc⟩
+
 /-! ### Expressions -/
 
 variable {L : Linked} {a : Act} {P : Program} {B : List String}
@@ -711,6 +823,29 @@ abbrev IHE (L : Linked) (a : Act) (P : Program) (B : List String) (fl vo : Bool)
 
 abbrev IHL (L : Linked) (a : Act) (P : Program) (B : List String) (fl vo : Bool) (e : Ast.Expr) : Prop :=
   Typed.lvalue (ctxOf P a) e fl false vo = true → scE P.enums B e = true → (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
+
+/-- `IHE` at the flag `vla` (`vl`): at `true`, of an expression without
+the forms the progress invariant excludes at `va` (`Expr.hasVlaStore`,
+the guard of `GoodSAt`). -/
+abbrev IHEV (L : Linked) (a : Act) (P : Program) (B : List String) (fl vl vo : Bool) (e : Ast.Expr) : Prop :=
+  Typed.expr (ctxOf P a) e fl vl vo = true → (vl = true → Expr.hasVlaStore e = false) → scE P.enums B e = true →
+    (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
+
+/-- `IHL` at the flag `vla`, as `IHEV`. -/
+abbrev IHLV (L : Linked) (a : Act) (P : Program) (B : List String) (fl vl vo : Bool) (e : Ast.Expr) : Prop :=
+  Typed.lvalue (ctxOf P a) e fl vl vo = true → (vl = true → Expr.hasVlaStore e = false) → scE P.enums B e = true →
+    (∀ s ∈ exprRefs e, s ∈ usedSyms P) → GE L a e
+
+set_option hygiene false in
+/-- The guard (`Expr.hasVlaStore`) of an operand, from its node's `hg`. -/
+local macro "vla_guard" : tactic => `(tactic| (
+  intro hv; have hg' := hg hv
+  simp only [Expr.hasVlaStore, ExprNode.kidsVlaStore, Expr.argsVlaStore, Expr.listVlaStore, excludedNode,
+    Bool.false_or, Bool.or_false, Bool.or_eq_false_iff] at hg'
+  first
+    | exact hg'
+    | simp only [hg', Expr.hasVlaStore, ExprNode.kidsVlaStore, Expr.argsVlaStore, Expr.listVlaStore, excludedNode,
+        Bool.false_or, Bool.or_false]))
 
 theorem refs_sub {xs ys : List String} {P : Program} (h : ∀ s ∈ xs ++ ys, s ∈ usedSyms P) :
     (∀ s ∈ xs, s ∈ usedSyms P) ∧ ∀ s ∈ ys, s ∈ usedSyms P :=
@@ -740,6 +875,20 @@ theorem notLv_of_expr {X : Typed.Ctx} {e : Ast.Expr} {fl vo : Bool} (h : Typed.e
     NotLv (.src e) := by
   obtain ⟨n, ty, c, l⟩ := e
   cases fl <;> cases vo <;> cases n <;> simp_all [NotLv, Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF]
+
+/-- At `vla := true`, of an expression that is not a type name's bound
+(`vlaBoundExpr`): `NotLv` does not hold of that wrapper before its
+`rest` is evaluated, whatever `rest` is; the guard `Expr.hasVlaStore`
+excludes it. -/
+theorem notLv_of_exprAt {X : Typed.Ctx} {e : Ast.Expr} {fl vl vo : Bool} (h : Typed.expr X e fl vl vo = true)
+    (hg : vl = true → Expr.hasVlaStore e = false) : NotLv (.src e) := by
+  cases vl
+  · exact notLv_of_expr h
+  · obtain ⟨n, ty, c, l⟩ := e
+    have hg := hg rfl
+    cases n
+    case vlaBoundExpr => simp [Expr.hasVlaStore, excludedNode] at hg
+    all_goals cases fl <;> cases vo <;> simp_all [NotLv, Typed.expr, Typed.node', Typed.fltNode, Typed.nodeF]
 
 /-- A `va_arg` type the intake admits (`Slice.vaArgTyMsg?`) has a
 class and a chunk on x86-64 Linux (`NodeInSlice` at `.vaArg`). -/
@@ -777,14 +926,15 @@ theorem ge_callee (hc : SCtx L a P B) {fn : Ast.Expr} (h : Typed.callee (ctxOf P
 `cast` on a pointer operand; `Typed` gives the operand and result types:
 integers, or for a `cast` of a pointer the identity pointer cast
 (`Slice.identityPtrCast`, `C.CastSame`). -/
-theorem ge_convInt {fl vo cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty : QualType} {c : ValueCat} {l : SrcPos}
-    (hc : SCtx L a P B) (ih : IHE L a P B fl vo e) (hk : Typed.intConv k = true)
-    (h₁ : Typed.node' (ctxOf P a) ty (.conv k e cf fe rp) fl false vo = true) (h₂ : scN P.enums B (.conv k e cf fe rp) = true)
+theorem ge_convInt {fl vl vo cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty : QualType} {c : ValueCat} {l : SrcPos}
+    (hc : SCtx L a P B) (ih : IHEV L a P B fl vl vo e) (hk : Typed.intConv k = true)
+    (h₁ : Typed.node' (ctxOf P a) ty (.conv k e cf fe rp) fl vl vo = true)
+    (hg : vl = true → Expr.hasVlaStore (.mk (.conv k e cf fe rp) ty c l) = false) (h₂ : scN P.enums B (.conv k e cf fe rp) = true)
     (h₃ : ∀ s ∈ nodeRefs (.conv k e cf fe rp), s ∈ usedSyms P) : GE L a (.mk (.conv k e cf fe rp) ty c l) := by
-  have hn : Typed.intConv k = true ∧ Typed.expr (ctxOf P a) e fl false vo = true ∧
+  have hn : Typed.intConv k = true ∧ Typed.expr (ctxOf P a) e fl vl vo = true ∧
       ((Typed.isIntTy (ctxOf P a).P.enums e vo = true ∧ Typed.qIsIntTy (ctxOf P a).P.enums ty vo = true ∧ Typed.qIsBool (ctxOf P a).P.enums ty vo = false) ∨
         (Slice.identityPtrCast (ctxOf P a).P.enums k e.ty ty = true ∧ Typed.isPtr (ctxOf P a).P.enums e vo = true ∧ Typed.qIsPtr (ctxOf P a).P.enums ty vo = true)) := by
-    cases k <;> simp_all [Typed.node', Typed.intConv, and_assoc]
+    cases vl <;> cases k <;> simp_all [Typed.node', Typed.intConv, and_assoc]
   simp only [scN, Bool.and_eq_true] at h₂
   have hn' : NodeInSlice L.target (L.enums a.unit) (.conv k e cf fe rp) ty := by
     rcases hn.2.2 with hc' | hid
@@ -795,24 +945,24 @@ theorem ge_convInt {fl vo cf fe : Bool} {rp} {k : ConvKind} {e : Ast.Expr} {ty :
     · obtain ⟨rfl, -, -, hcomp⟩ := identityPtrCast_spec hid.1
       obtain ⟨p, hp⟩ := ptrAt_ty (q := e.ty) hid.2.1
       exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, Or.inl ⟨p, hp, hcomp⟩⟩)))))))
-  exact ge_one rfl (.inl hn') rfl (ih hn.2.1 h₂.2 (by simpa [nodeRefs] using h₃))
+  exact ge_one rfl (.inl hn') rfl (ih hn.2.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
     fun hv => by cases k <;> simp [VolOK, Typed.intConv] at hv hk
 
 mutual
-theorem ge_expr (hc : SCtx L a P B) : ∀ (fl vo : Bool) (e : Ast.Expr), IHE L a P B fl vo e
-  | false, vo, .mk n ty c l, h₁, h₂, h₃ => ge_node hc false vo ty c l n (by simpa [Typed.expr] using h₁)
+theorem ge_exprAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (e : Ast.Expr), IHEV L a P B fl vl vo e
+  | false, vl, vo, .mk n ty c l, h₁, hg, h₂, h₃ => ge_nodeAt hc false vl vo ty c l n (by simpa [Typed.expr] using h₁) hg
       (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃)
-  | true, vo, .mk n ty c l, h₁, h₂, h₃ => by
+  | true, vl, vo, .mk n ty c l, h₁, hg, h₂, h₃ => by
     simp only [Typed.expr] at h₁
     split at h₁
-    · exact ge_nodeF hc vo ty c l n h₁ (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃)
-    · exact ge_node hc true vo ty c l n h₁ (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃)
+    · exact ge_nodeFAt hc vl vo ty c l n h₁ hg (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃)
+    · exact ge_nodeAt hc true vl vo ty c l n h₁ hg (by simpa [scE] using h₂) (by simpa [exprRefs] using h₃)
 
 /-- The nodes of the floats slice (`Typed.nodeF`) have rules. -/
-theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
-    Typed.nodeF (ctxOf P a) ty n false vo = true → scN P.enums B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
-      GE L a (.mk n ty c l)
-  | vo, ty, _, _, .floatConst v, h₁, _, _ => by
+theorem ge_nodeFAt (hc : SCtx L a P B) : ∀ (vl vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
+    Typed.nodeF (ctxOf P a) ty n vl vo = true → (vl = true → Expr.hasVlaStore (.mk n ty c l) = false) →
+      scN P.enums B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) → GE L a (.mk n ty c l)
+  | vl, vo, ty, _, _, .floatConst v, h₁, _, _, _ => by
     simp only [Typed.nodeF] at h₁
     cases v with
     | binary32 b =>
@@ -822,7 +972,7 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : Valu
       simp only [Typed.fltConstOk, optFk_beq] at h₁
       exact .floatConst (flt?_inv h₁).1 (by rw [hc.target]; rfl) rfl
     | _ => simp [Typed.fltConstOk] at h₁
-  | vo, ty, _, _, .conv k e cf fe _, h₁, h₂, h₃ => by
+  | vl, vo, ty, _, _, .conv k e cf fe _, h₁, hg, h₂, h₃ => by
     simp only [scN, Bool.and_eq_true] at h₂
     have hr : ∀ s ∈ exprRefs e, s ∈ usedSyms P := by simpa [nodeRefs] using h₃
     cases k with
@@ -831,7 +981,7 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : Valu
       obtain ⟨⟨hl, hf⟩, -⟩ := h₁
       obtain ⟨fk, hfk, -, -, hv⟩ := isFlt_inv hf
       exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hv, flt_access hfk⟩)) rfl
-        (ge_lvalue hc true vo e hl h₂.2 hr) fun _ => .src (lvSrc_of_lvalue e hl)
+        (ge_lvalueAt hc true _ vo e hl (by vla_guard) h₂.2 hr) fun _ => .src (lvSrc_of_lvalue e hl)
     | toBool =>
       simp only [Typed.nodeF, Bool.and_eq_true] at h₁
       obtain ⟨⟨he, hf⟩, -⟩ := h₁
@@ -839,29 +989,29 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : Valu
       exact ge_one rfl (.inl (by
           simp only [NodeInSlice, ConvInSlice, hc.target, ht]
           exact .inl (by rcases hk with rfl | rfl <;> rfl))) rfl
-        (ge_expr hc true vo e he h₂.2 hr)
+        (ge_exprAt hc true _ vo e he (by vla_guard) h₂.2 hr)
     | arrayDecay | functionDecay =>
       simp only [Typed.nodeF, Bool.and_eq_true] at h₁
-      exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (ge_expr hc true vo e h₁.1 h₂.2 hr)
+      exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (ge_exprAt hc true _ vo e h₁.1 (by vla_guard) h₂.2 hr)
     | intPromotion | usualArith | nullToPointer | pointerToInt | intToPointer | pointerToPointer | toVoid
     | defaultArgPromotion | assign | cast | toTransparentUnion =>
       simp only [Typed.nodeF, Bool.and_eq_true] at h₁
       have hs := fltConvOk_inSlice h₁.2
-      exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact hs)) rfl (ge_expr hc true vo e h₁.1 h₂.2 hr)
-  | vo, _, _, _, .unary o k e, h₁, h₂, h₃ => by
+      exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact hs)) rfl (ge_exprAt hc true _ vo e h₁.1 (by vla_guard) h₂.2 hr)
+  | vl, vo, _, _, _, .unary o k e, h₁, hg, h₂, h₃ => by
     cases o
     case neg =>
       simp only [Typed.nodeF, Bool.and_eq_true] at h₁
       obtain ⟨⟨⟨he, -⟩, hk⟩, -⟩ := h₁
       obtain ⟨-, f, -, -, hf⟩ := fltArithOk_some hk
       exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, hf]; exact .inr (.inl (by simp)))) rfl
-        (ge_expr hc true vo e he (by simpa [scN] using h₂) (by simpa [nodeRefs] using h₃))
+        (ge_exprAt hc true _ vo e he (by vla_guard) (by simpa [scN] using h₂) (by simpa [nodeRefs] using h₃))
     all_goals simp [Typed.nodeF] at h₁
-  | vo, _, _, _, .logNot e, h₁, h₂, h₃ => by
+  | vl, vo, _, _, _, .logNot e, h₁, hg, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl
-      (ge_expr hc true vo e h₁.1.1 (by simpa [scN] using h₂) (by simpa [nodeRefs] using h₃))
-  | vo, _, _, _, .arith _ k x y _, h₁, h₂, h₃ => by
+      (ge_exprAt hc true _ vo e h₁.1.1 (by vla_guard) (by simpa [scN] using h₂) (by simpa [nodeRefs] using h₃))
+  | vl, vo, _, _, _, .arith _ k x y _, h₁, hg, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
@@ -869,51 +1019,51 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : Valu
     obtain ⟨-, f, -, -, hf⟩ := fltArithOk_some hk
     exact ge_two rfl (.inl (by
         simp only [NodeInSlice, hc.target, hf]; exact .inr (.inl ⟨fltOp_some hop, rfl⟩))) rfl
-      (ge_expr hc true vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc true vo y hy h₂.2 (refs_sub h₃).2)
-  | vo, _, _, _, .cmp _ k x y _, h₁, h₂, h₃ => by
+      (ge_exprAt hc true _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc true _ vo y hy (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | vl, vo, _, _, _, .cmp _ k x y _, h₁, hg, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨hk, hx⟩, hy⟩, -⟩, -⟩, -⟩ := h₁
     exact ge_two rfl (.inl (by
         simp only [NodeInSlice, hc.target]; exact .inr (.inr (.inl (fltCmpOk_some hk))))) rfl
-      (ge_expr hc true vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc true vo y hy h₂.2 (refs_sub h₃).2)
-  | vo, _, _, _, .logAnd x y, h₁, h₂, h₃ => by
+      (ge_exprAt hc true _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc true _ vo y hy (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | vl, vo, _, _, _, .logAnd x y, h₁, hg, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true vo x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
-      (by simpa [seqRest] using ge_expr hc true vo y h₁.1.1.1.2 h₂.2 (refs_sub h₃).2)
-  | vo, _, _, _, .logOr x y, h₁, h₂, h₃ => by
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_exprAt hc true _ vo x h₁.1.1.1.1 (by vla_guard) h₂.1 (refs_sub h₃).1)
+      (by simpa [seqRest] using ge_exprAt hc true _ vo y h₁.1.1.1.2 (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | vl, vo, _, _, _, .logOr x y, h₁, hg, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true vo x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
-      (by simpa [seqRest] using ge_expr hc true vo y h₁.1.1.1.2 h₂.2 (refs_sub h₃).2)
-  | vo, _, _, _, .comma x y, h₁, h₂, h₃ => by
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_exprAt hc true _ vo x h₁.1.1.1.1 (by vla_guard) h₂.1 (refs_sub h₃).1)
+      (by simpa [seqRest] using ge_exprAt hc true _ vo y h₁.1.1.1.2 (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | vl, vo, _, _, _, .comma x y, h₁, hg, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true vo x h₁.1.1.1 h₂.1 (refs_sub h₃).1)
-      (by simpa [seqRest] using ge_expr hc true vo y h₁.1.1.2 h₂.2 (refs_sub h₃).2)
-  | vo, _, _, _, .cond x y z, h₁, h₂, h₃ => by
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_exprAt hc true _ vo x h₁.1.1.1 (by vla_guard) h₂.1 (refs_sub h₃).1)
+      (by simpa [seqRest] using ge_exprAt hc true _ vo y h₁.1.1.2 (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | vl, vo, _, _, _, .cond x y z, h₁, hg, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     have r₁ := refs_sub h₃
     have r₂ := refs_sub r₁.1
-    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc true vo x h₁.1.1.1.1 h₂.1.1 r₂.1)
-      (by simpa [seqRest] using ⟨ge_expr hc true vo y h₁.1.1.2 h₂.1.2 r₂.2, ge_expr hc true vo z h₁.1.2 h₂.2 r₁.2⟩)
-  | vo, _, _, _, .assign x y, h₁, h₂, h₃ => by
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_exprAt hc true _ vo x h₁.1.1.1.1 (by vla_guard) h₂.1.1 r₂.1)
+      (by simpa [seqRest] using ⟨ge_exprAt hc true _ vo y h₁.1.1.2 (by vla_guard) h₂.1.2 r₂.2, ge_exprAt hc true _ vo z h₁.1.2 (by vla_guard) h₂.2 r₁.2⟩)
+  | vl, vo, _, _, _, .assign x y, h₁, hg, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨hx, hf⟩, hy⟩, -⟩, -⟩ := h₁
     obtain ⟨fk, hfk, -, -, hv⟩ := isFlt_inv hf
     exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hv, flt_access hfk⟩)) rfl
-      (ge_lvalue hc true vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc true vo y hy h₂.2 (refs_sub h₃).2)
-      fun _ => ⟨.src (lvSrc_of_lvalue x hx), notLv_of_expr hy⟩
-  | vo, _, _, _, .compoundAssign _ k x y ct c₁ c₂ _, h₁, h₂, h₃ => by
+      (ge_lvalueAt hc true _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc true _ vo y hy (by vla_guard) h₂.2 (refs_sub h₃).2)
+      fun _ => ⟨.src (lvSrc_of_lvalue x hx), notLv_of_exprAt hy (by vla_guard)⟩
+  | vl, vo, _, _, _, .compoundAssign _ k x y ct c₁ c₂ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
@@ -955,8 +1105,8 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : Valu
     exact ge_two rfl (.inl (by
         simp only [NodeInSlice, hc.target, hc.enums]
         exact ⟨hlv.1, hlv.2.1, .inr ⟨fltOp_some hop, ⟨fk, f, hct', hfmt, hf⟩, hlv.2.2.1, hlv.2.2.2⟩⟩)) rfl
-      (ge_lvalue hc true vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc true vo y hy h₂.2 (refs_sub h₃).2)
-  | vo, _, _, _, .incDec _ _ x k ct _, h₁, h₂, h₃ => by
+      (ge_lvalueAt hc true _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc true _ vo y hy (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | vl, vo, _, _, _, .incDec _ _ x k ct _, h₁, hg, h₂, h₃ => by
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN] at h₂
     obtain ⟨⟨⟨⟨hx, hf⟩, hct⟩, hk⟩, -⟩ := h₁
@@ -968,8 +1118,8 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : Valu
     exact ge_one rfl (.inl (by
         simp only [NodeInSlice, hc.target, hc.enums]
         exact ⟨hvx, flt_access hfx, .inr ⟨fx, f, htx, by rw [hctt, htx], hfmt, harith⟩⟩)) rfl
-      (ge_lvalue hc true vo x hx h₂ (by simpa [nodeRefs] using h₃))
-  | vo, ty, _, _, .vaArg ap, h₁, h₂, h₃ => by
+      (ge_lvalueAt hc true _ vo x hx (by vla_guard) h₂ (by simpa [nodeRefs] using h₃))
+  | vl, vo, ty, _, _, .vaArg ap, h₁, hg, h₂, h₃ => by
     -- `va_arg(ap, double)` (`Red.vaArgSse`, `Red.vaArgSseOvf`).
     simp only [Typed.nodeF, Bool.and_eq_true] at h₁
     simp only [scN] at h₂
@@ -980,29 +1130,38 @@ theorem ge_nodeF (hc : SCtx L a P B) : ∀ (vo : Bool) (ty : QualType) (c : Valu
       | some k => cases k <;> intro h <;> first | rfl | exact absurd h (by decide)
     have ht := (flt?_inv hd).1
     exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, ht]; exact ⟨rfl, rfl, rfl⟩)) rfl
-      (ge_expr hc true vo ap h₁.1.1 h₂ (by simpa [nodeRefs] using h₃))
-  | vo, _, _, _, .intConst _, h, _, _ | vo, _, _, _, .sizeofType .., h, _, _ | vo, _, _, _, .alignofType .., h, _, _
-  | vo, _, _, _, .var _, h, _, _ | vo, _, _, _, .stringLit _, h, _, _ | vo, _, _, _, .ptrAdd .., h, _, _
-  | vo, _, _, _, .ptrDiff .., h, _, _ | vo, _, _, _, .deref .., h, _, _ | vo, _, _, _, .member .., h, _, _
-  | vo, _, _, _, .bitField .., h, _, _ | vo, _, _, _, .addrOf _, h, _, _ | vo, _, _, _, .ptrCompoundAssign .., h, _, _
-  | vo, _, _, _, .ptrIncDec .., h, _, _ | vo, _, _, _, .call .., h, _, _ | vo, _, _, _, .builtin .., h, _, _
-  | vo, _, _, _, .compoundLit .., h, _, _ | vo, _, _, _, .stmtExpr .., h, _, _
-  | vo, _, _, _, .complexConst .., h, _, _ | vo, _, _, _, .vlaSizeof .., h, _, _ | vo, _, _, _, .vmPtrAdd .., h, _, _
-  | vo, _, _, _, .vmPtrDiff .., h, _, _ | vo, _, _, _, .complexPart .., h, _, _ | vo, _, _, _, .intPtrAddAssign .., h, _, _
-  | vo, _, _, _, .atomicLoad .., h, _, _ | vo, _, _, _, .atomicStore .., h, _, _ | vo, _, _, _, .atomicExchange .., h, _, _
-  | vo, _, _, _, .atomicRMW .., h, _, _ | vo, _, _, _, .atomicCompareExchange .., h, _, _
-  | vo, _, _, _, .atomicFence .., h, _, _ | vo, _, _, _, .atomicSignalFence .., h, _, _ => by simp [Typed.nodeF] at h
+      (ge_exprAt hc true _ vo ap h₁.1.1 (by vla_guard) h₂ (by simpa [nodeRefs] using h₃))
+  | vl, vo, _, _, _, .intConst _, h, _, _, _ | vl, vo, _, _, _, .sizeofType .., h, _, _, _ | vl, vo, _, _, _, .alignofType .., h, _, _, _
+  | vl, vo, _, _, _, .var _, h, _, _, _ | vl, vo, _, _, _, .stringLit _, h, _, _, _ | vl, vo, _, _, _, .ptrAdd .., h, _, _, _
+  | vl, vo, _, _, _, .ptrDiff .., h, _, _, _ | vl, vo, _, _, _, .deref .., h, _, _, _ | vl, vo, _, _, _, .member .., h, _, _, _
+  | vl, vo, _, _, _, .bitField .., h, _, _, _ | vl, vo, _, _, _, .addrOf _, h, _, _, _ | vl, vo, _, _, _, .ptrCompoundAssign .., h, _, _, _
+  | vl, vo, _, _, _, .ptrIncDec .., h, _, _, _ | vl, vo, _, _, _, .call .., h, _, _, _ | vl, vo, _, _, _, .builtin .., h, _, _, _
+  | vl, vo, _, _, _, .compoundLit .., h, _, _, _ | vl, vo, _, _, _, .stmtExpr .., h, _, _, _
+  | vl, vo, _, _, _, .complexConst .., h, _, _, _ | vl, vo, _, _, _, .vlaSizeof .., h, _, _, _ | vl, vo, _, _, _, .vmPtrAdd .., h, _, _, _
+  | vl, vo, _, _, _, .vmPtrDiff .., h, _, _, _ | vl, vo, _, _, _, .complexPart .., h, _, _, _ | vl, vo, _, _, _, .intPtrAddAssign .., h, _, _, _
+  | vl, vo, _, _, _, .atomicLoad .., h, _, _, _ | vl, vo, _, _, _, .atomicStore .., h, _, _, _ | vl, vo, _, _, _, .atomicExchange .., h, _, _, _
+  | vl, vo, _, _, _, .atomicRMW .., h, _, _, _ | vl, vo, _, _, _, .atomicCompareExchange .., h, _, _, _
+  | vl, vo, _, _, _, .atomicFence .., h, _, _, _ | vl, vo, _, _, _, .atomicSignalFence .., h, _, _, _ => by simp [Typed.nodeF] at h
 
-theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
-    Typed.node' (ctxOf P a) ty n fl false vo = true → scN P.enums B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
-      GE L a (.mk n ty c l)
-  | fl, vo, _, _, _, .intConst _, _, _, _ => .intConst
-  | fl, vo, _, _, _, .sizeofType .., _, _, _ => .sizeofType
-  | fl, vo, _, _, _, .alignofType .., _, _, _ => .alignofType
-  | fl, vo, _, _, _, .conv .lvalue e _ _ _, h₁, h₂, h₃ => by
+theorem ge_nodeAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode),
+    Typed.node' (ctxOf P a) ty n fl vl vo = true → (vl = true → Expr.hasVlaStore (.mk n ty c l) = false) →
+      scN P.enums B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) → GE L a (.mk n ty c l)
+  | fl, vl, vo, _, _, _, .intConst _, _, _, _, _ => .intConst
+  | fl, vl, vo, _, _, _, .sizeofType .., _, _, _, _ => .sizeofType
+  | fl, vl, vo, _, _, _, .alignofType .., _, _, _, _ => .alignofType
+  | fl, true, vo, _, _, _, .conv .lvalue e _ _ _, h₁, hg, h₂, h₃ => by
+    -- With `vla`, of the variably modified view of a non-volatile lvalue
+    -- (`vm_access`): a pointer to a variable length array is a value.
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
-    have hge := ge_lvalue hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃)
+    have hge := ge_lvalueAt hc fl _ vo e h₁.1.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃)
+    have hva := vm_access (q := e.ty) h₁.1.2
+    exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact hva)) rfl hge
+      fun _ => .src (lvSrc_of_lvalue e h₁.1.1)
+  | fl, false, vo, _, _, _, .conv .lvalue e _ _ _, h₁, hg, h₂, h₃ => by
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    have hge := ge_lvalueAt hc fl _ vo e h₁.1.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃)
     -- A non-volatile lvalue's access is of the slice; at `vol := true` a
     -- volatile one is a volatile access (`VolOK`).
     cases hv : e.ty.quals.volatile
@@ -1011,21 +1170,37 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
     · exact ge_one rfl (.inr (.inr (.inr (.inr (by
           simp only [VolOK, hc.target, hc.enums]; exact volOK_facts h₁.1.2 (beq_iff_eq.1 h₁.2) hv))))) rfl hge
         fun _ => .src (lvSrc_of_lvalue e h₁.1.1)
-  | fl, vo, _, _, _, .conv .arrayDecay e _ _ _, h₁, h₂, h₃ => by
-    simp only [Typed.node', Bool.and_eq_true] at h₁
-    simp only [scN, Bool.and_eq_true] at h₂
-    exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (ge_lvalue hc fl vo e h₁.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, vo, _, _, _, .conv .toVoid e _ _ _, h₁, h₂, h₃ => by
+  | fl, vl, vo, _, _, _, .conv .arrayDecay e _ _ _, h₁, hg, h₂, h₃ => by
+    cases vl <;> simp only [Typed.node', Bool.and_eq_true] at h₁ <;>
+    · simp only [scN, Bool.and_eq_true] at h₂
+      exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (ge_lvalueAt hc fl _ vo e h₁.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, vl, vo, _, _, _, .conv .toVoid e _ _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     exact ge_one rfl (.inl (by simp [NodeInSlice, ConvInSlice])) rfl
-      (ge_expr hc fl vo e h₁.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, vo, ty, _, _, .conv .nullToPointer e _ _ _, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo e h₁.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, true, vo, ty, _, _, .conv .nullToPointer e _ _ _, h₁, hg, h₂, h₃ => by
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using Or.inl (vptr_ty h₁.2))) rfl
+      (ge_exprAt hc fl _ vo e h₁.1.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, false, vo, ty, _, _, .conv .nullToPointer e _ _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using Or.inl ((Bool.or_eq_true_iff.1 h₁.2).elim ptrAt_ty fnPtr_ty))) rfl
-      (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, vo, ty, _, _, .conv .pointerToPointer e _ _ _, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo e h₁.1.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, true, vo, ty, _, _, .conv .pointerToPointer e _ _ _, h₁, hg, h₂, h₃ => by
+    -- With `vla`, of a pointer to a variable length array too (`isVPtr`).
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    have hpp : (∃ q, e.ty.ty = .pointer q) ∧ ∃ q', ty.ty = .pointer q' := by
+      refine ⟨isVPtr_ty h₁.1.2, ?_⟩
+      rcases Bool.or_eq_true_iff.1 h₁.2 with h | h
+      · exact vptr_ty h
+      · simp only [Bool.and_eq_true] at h; exact voidPtr_ty h.1
+    exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using hpp)) rfl
+      (ge_exprAt hc fl _ vo e h₁.1.1.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, false, vo, ty, _, _, .conv .pointerToPointer e _ _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     replace h₁ := h₁.1.1
     simp only [scN, Bool.and_eq_true] at h₂
@@ -1035,37 +1210,39 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       · -- Between two pointers to functions (fn-ptr F3b-i).
         exact ⟨fnPtr_ty (q := e.ty) h.1, fnPtr_ty h.2⟩
     exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using hpp)) rfl
-      (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, vo, ty, _, _, .conv .intPromotion e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
-  | fl, vo, ty, _, _, .conv .usualArith e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
-  | fl, vo, ty, _, _, .conv .defaultArgPromotion e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
-  | fl, vo, ty, _, _, .conv .assign e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
-  | fl, vo, ty, _, _, .conv .cast e _ _ _, h₁, h₂, h₃ => ge_convInt hc (ge_expr hc fl vo e) rfl h₁ h₂ h₃
-  | fl, vo, _, _, _, .unary _ k e, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo e h₁.1.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, vl, vo, ty, _, _, .conv .intPromotion e _ _ _, h₁, hg, h₂, h₃ => ge_convInt hc (ge_exprAt hc fl vl vo e) rfl h₁ hg h₂ h₃
+  | fl, vl, vo, ty, _, _, .conv .usualArith e _ _ _, h₁, hg, h₂, h₃ => ge_convInt hc (ge_exprAt hc fl vl vo e) rfl h₁ hg h₂ h₃
+  | fl, vl, vo, ty, _, _, .conv .defaultArgPromotion e _ _ _, h₁, hg, h₂, h₃ => ge_convInt hc (ge_exprAt hc fl vl vo e) rfl h₁ hg h₂ h₃
+  | fl, vl, vo, ty, _, _, .conv .assign e _ _ _, h₁, hg, h₂, h₃ => ge_convInt hc (ge_exprAt hc fl vl vo e) rfl h₁ hg h₂ h₃
+  | fl, vl, vo, ty, _, _, .conv .cast e _ _ _, h₁, hg, h₂, h₃ => ge_convInt hc (ge_exprAt hc fl vl vo e) rfl h₁ hg h₂ h₃
+  | fl, vl, vo, _, _, _, .unary _ k e, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN] at h₂
     obtain ⟨⟨⟨hk, he⟩, -⟩, -⟩ := h₁
     exact ge_one rfl (.inl (by
         simp only [NodeInSlice]; exact .inl (arithOk_isSome hk))) rfl
-      (ge_expr hc fl vo e he h₂ (by simpa [nodeRefs] using h₃))
-  | fl, vo, _, _, _, .logNot e, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo e he (by vla_guard) h₂ (by simpa [nodeRefs] using h₃))
+  | fl, vl, vo, _, _, _, .logNot e, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN] at h₂
-    exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (ge_expr hc fl vo e h₁.1.1 h₂ (by simpa [nodeRefs] using h₃))
-  | fl, vo, _, _, _, .arith _ k x y _, h₁, h₂, h₃ => by
+    exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (ge_exprAt hc fl _ vo e h₁.1.1 (by vla_guard) h₂ (by simpa [nodeRefs] using h₃))
+  | fl, vl, vo, _, _, _, .arith _ k x y _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨hk, hx⟩, hy⟩, -⟩, -⟩, -⟩ := h₁
     exact ge_two rfl (.inl (by
         simp only [NodeInSlice]; exact .inl (arithOk_isSome hk))) rfl
-      (ge_expr hc fl vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2)
-  | fl, vo, _, _, _, .cmp _ k x y _, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc fl _ vo y hy (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | fl, vl, vo, _, _, _, .cmp _ k x y _, h₁, hg, h₂, h₃ => by
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    have : Typed.expr (ctxOf P a) x fl false vo = true ∧ Typed.expr (ctxOf P a) y fl false vo = true ∧ (cmpIsInt k ∨ k = .pointer) := by
-      cases k with
-      | pointer => simp only [Typed.node', Bool.and_eq_true] at h₁; exact ⟨h₁.1.1.1, h₁.1.1.2, .inr rfl⟩
+    have : Typed.expr (ctxOf P a) x fl vl vo = true ∧ Typed.expr (ctxOf P a) y fl vl vo = true ∧ (cmpIsInt k ∨ k = .pointer) := by
+      cases vl <;> cases k with
+      | pointer =>
+        simp only [Typed.node', Bool.and_eq_true] at h₁
+        first | exact ⟨h₁.1.1.1, h₁.1.1.2, .inr rfl⟩ | exact ⟨h₁.1.1.1.1, h₁.1.1.1.2, .inr rfl⟩
       | signed w =>
         simp only [Typed.node', Bool.and_eq_true] at h₁; exact ⟨h₁.1.1.1.1.2, h₁.1.1.1.2, .inl rfl⟩
       | unsigned w =>
@@ -1084,59 +1261,92 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
         simp only [NodeInSlice]; rcases this.2.2 with h | h
         · exact .inl h
         · exact .inr (.inl h))) rfl
-      (ge_expr hc fl vo x this.1 h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y this.2.1 h₂.2 (refs_sub h₃).2)
-  | fl, vo, _, _, _, .ptrAdd x y _ _, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo x this.1 (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc fl _ vo y this.2.1 (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | fl, vl, vo, _, _, _, .ptrAdd x y _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     exact ge_two rfl (.inl (by simp [NodeInSlice])) rfl
-      (ge_expr hc fl vo x h₁.1.1.1.1.1 h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y h₁.1.1.1.1.2 h₂.2 (refs_sub h₃).2)
-  | fl, vo, _, _, _, .ptrDiff x y _, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo x h₁.1.1.1.1.1 (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc fl _ vo y h₁.1.1.1.1.2 (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | fl, vl, vo, _, _, _, .ptrDiff x y _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨⟨⟨⟨⟨⟨⟨-, hx⟩, hy⟩, -⟩, -⟩, -⟩, -⟩, -⟩ := h₁
     exact ge_two rfl (.inl (by simp [NodeInSlice])) rfl
-      (ge_expr hc fl vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2)
-  | fl, vo, _, _, _, .logAnd x y, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc fl _ vo y hy (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | fl, vl, vo, _, _, _, .logAnd x y, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl vo x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
-      (by simpa [seqRest] using ge_expr hc fl vo y h₁.1.1.1.2 h₂.2 (refs_sub h₃).2)
-  | fl, vo, _, _, _, .logOr x y, h₁, h₂, h₃ => by
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_exprAt hc fl _ vo x h₁.1.1.1.1 (by vla_guard) h₂.1 (refs_sub h₃).1)
+      (by simpa [seqRest] using ge_exprAt hc fl _ vo y h₁.1.1.1.2 (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | fl, vl, vo, _, _, _, .logOr x y, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl vo x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
-      (by simpa [seqRest] using ge_expr hc fl vo y h₁.1.1.1.2 h₂.2 (refs_sub h₃).2)
-  | fl, vo, _, _, _, .comma x y, h₁, h₂, h₃ => by
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_exprAt hc fl _ vo x h₁.1.1.1.1 (by vla_guard) h₂.1 (refs_sub h₃).1)
+      (by simpa [seqRest] using ge_exprAt hc fl _ vo y h₁.1.1.1.2 (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | fl, vl, vo, _, _, _, .comma x y, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
-    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl vo x h₁.1.1 h₂.1 (refs_sub h₃).1)
-      (by simpa [seqRest] using ge_expr hc fl vo y h₁.1.2 h₂.2 (refs_sub h₃).2)
-  | fl, vo, _, _, _, .cond x y z, h₁, h₂, h₃ => by
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_exprAt hc fl _ vo x h₁.1.1 (by vla_guard) h₂.1 (refs_sub h₃).1)
+      (by simpa [seqRest] using ge_exprAt hc fl _ vo y h₁.1.2 (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | fl, vl, vo, _, _, _, .cond x y z, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     have r₁ := refs_sub h₃
     have r₂ := refs_sub r₁.1
-    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_expr hc fl vo x h₁.1.1.1.1 h₂.1.1 r₂.1)
-      (by simpa [seqRest] using ⟨ge_expr hc fl vo y h₁.1.1.2 h₂.1.2 r₂.2, ge_expr hc fl vo z h₁.1.2 h₂.2 r₁.2⟩)
-  | fl, vo, _, _, _, .addrOf e, h₁, h₂, h₃ => by
-    simp only [Typed.node', Bool.and_eq_true] at h₁
-    replace h₁ := h₁.1
+    exact GE.node' rfl (.inl (by simp [NodeInSlice])) (by simpa using ge_exprAt hc fl _ vo x h₁.1.1.1.1 (by vla_guard) h₂.1.1 r₂.1)
+      (by simpa [seqRest] using ⟨ge_exprAt hc fl _ vo y h₁.1.1.2 (by vla_guard) h₂.1.2 r₂.2, ge_exprAt hc fl _ vo z h₁.1.2 (by vla_guard) h₂.2 r₁.2⟩)
+  | fl, vl, vo, _, _, _, .addrOf e, h₁, hg, h₂, h₃ => by
+    have h₁ : Typed.lvalue (ctxOf P a) e fl vl vo = true := by
+      cases vl <;> simp only [Typed.node', Bool.and_eq_true] at h₁ <;> exact h₁.1.1
     simp only [scN] at h₂
-    exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (ge_lvalue hc fl vo e h₁.1 h₂ (by simpa [nodeRefs] using h₃))
-  | fl, vo, _, _, _, .assign x y, h₁, h₂, h₃ => by
+    exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl (ge_lvalueAt hc fl _ vo e h₁ (by vla_guard) h₂ (by simpa [nodeRefs] using h₃))
+  | fl, true, vo, _, _, _, .assign x y, h₁, hg, h₂, h₃ => by
+    -- With `vla`, of the variably modified view of a non-volatile lvalue,
+    -- as the lvalue conversion; or a structure assignment, as at `false`.
+    simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    simp only [nodeRefs] at h₃
+    obtain ⟨hx, h₁ | h₁⟩ := h₁
+    · obtain ⟨⟨⟨hsx, hy⟩, -⟩, -⟩ := h₁
+      have hva := vm_access (q := x.ty) hsx
+      exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact hva)) rfl
+        (ge_lvalueAt hc fl _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc fl _ vo y hy (by vla_guard) h₂.2 (refs_sub h₃).2)
+        fun _ => ⟨.src (lvSrc_of_lvalue x hx), notLv_of_exprAt hy (by vla_guard)⟩
+    · -- A structure assignment: `y` is the lvalue conversion of `e`.
+      obtain ⟨k, e₀, cf, fe, rp, rty, c', lc, hy, hk, -, hek, -, hvl, hve, he, hok⟩ := aggAssignOk_spec h₁
+      -- Split `y` itself, so that `e` is its operand (for the recursion).
+      cases y with | mk yn yty yc yl =>
+      cases yn <;> try (simp at hy; done)
+      rename_i ck e ycf yfe yrp
+      cases ck <;> try (simp at hy; done)
+      simp only [Expr.mk.injEq, ExprNode.conv.injEq, true_and] at hy
+      obtain ⟨⟨rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl⟩ := hy
+      have hok' : Slice.copyOk (L.comps a.unit) (L.enums a.unit) k = true := by rw [hc.comps, hc.enums]; exact hok
+      obtain ⟨n, al, hn, -, -, -, hlo, -, hnv⟩ := copyOk_facts hok' hk hvl
+      obtain ⟨n', al', hn', -, -, -, -, -, hnv'⟩ := copyOk_facts hok' hek hve
+      have hge : GE L a e := ge_lvalueAt hc fl _ vo e he (by vla_guard) (by simp only [scE, scN, Bool.and_eq_true] at h₂; exact h₂.2.2)
+        (by simpa [exprRefs, nodeRefs] using (refs_sub h₃).2)
+      exact ge_two rfl (.inr (.inr (.inr (.inl (by
+          simp only [AggOK, hc.target]; exact ⟨⟨k, hk⟩, by rw [hn]; rfl, hvl, hnv, hlo⟩))))) rfl
+        (ge_lvalueAt hc fl _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1)
+        (GE.node' rfl (.inr (.inr (.inr (.inl (by
+          simp only [AggOK, hc.target]; exact ⟨hve, hnv', ⟨k, hek⟩, by rw [hn']; rfl⟩))))) (by simpa using hge)
+          (by simp [seqRest]) fun _ => by simpa [VolKids] using IsLv.src (lvSrc_of_lvalue e he))
+        fun _ => ⟨.src (lvSrc_of_lvalue x hx), by simp [NotLv]⟩
+  | fl, false, vo, _, _, _, .assign x y, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true, Bool.or_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
     obtain ⟨hx, h₁ | h₁⟩ := h₁
     · obtain ⟨⟨⟨hsx, hy⟩, -⟩, hty⟩ := h₁
-      have hgx := ge_lvalue hc fl vo x hx h₂.1 (refs_sub h₃).1
-      have hgy := ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2
+      have hgx := ge_lvalueAt hc fl _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1
+      have hgy := ge_exprAt hc fl _ vo y hy (by vla_guard) h₂.2 (refs_sub h₃).2
       -- A volatile scalar assignment at `vol := true` (`VolOK`).
       cases hv : x.ty.quals.volatile
       · exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hv, sliceAt_access hsx⟩)) rfl hgx hgy
@@ -1156,16 +1366,16 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       have hok' : Slice.copyOk (L.comps a.unit) (L.enums a.unit) k = true := by rw [hc.comps, hc.enums]; exact hok
       obtain ⟨n, al, hn, -, -, -, hlo, -, hnv⟩ := copyOk_facts hok' hk hvl
       obtain ⟨n', al', hn', -, -, -, -, -, hnv'⟩ := copyOk_facts hok' hek hve
-      have hge : GE L a e := ge_lvalue hc fl vo e he (by simp only [scE, scN, Bool.and_eq_true] at h₂; exact h₂.2.2)
+      have hge : GE L a e := ge_lvalueAt hc fl _ vo e he (by vla_guard) (by simp only [scE, scN, Bool.and_eq_true] at h₂; exact h₂.2.2)
         (by simpa [exprRefs, nodeRefs] using (refs_sub h₃).2)
       exact ge_two rfl (.inr (.inr (.inr (.inl (by
           simp only [AggOK, hc.target]; exact ⟨⟨k, hk⟩, by rw [hn]; rfl, hvl, hnv, hlo⟩))))) rfl
-        (ge_lvalue hc fl vo x hx h₂.1 (refs_sub h₃).1)
+        (ge_lvalueAt hc fl _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1)
         (GE.node' rfl (.inr (.inr (.inr (.inl (by
           simp only [AggOK, hc.target]; exact ⟨hve, hnv', ⟨k, hek⟩, by rw [hn']; rfl⟩))))) (by simpa using hge)
           (by simp [seqRest]) fun _ => by simpa [VolKids] using IsLv.src (lvSrc_of_lvalue e he))
         fun _ => ⟨.src (lvSrc_of_lvalue x hx), by simp [NotLv]⟩
-  | fl, vo, _, _, _, .compoundAssign _ k x y ct _ _ _, h₁, h₂, h₃ => by
+  | fl, vl, vo, _, _, _, .compoundAssign _ k x y ct _ _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
@@ -1177,8 +1387,8 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
         simp only [NodeInSlice, hc.target, hc.enums]
         exact ⟨hnv, sliceAt_access (intTyAt_scalar (q := x.ty) hix),
           .inl ⟨hk', intTyAt_ty (q := x.ty) hix, int_of_intKindIn (intTyAt_ty hct) (notEnum_of_match hcte)⟩⟩)) rfl
-      (ge_lvalue hc fl vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2)
-  | fl, vo, _, _, _, .ptrCompoundAssign x y _ _, h₁, h₂, h₃ => by
+      (ge_lvalueAt hc fl _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc fl _ vo y hy (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | fl, vl, vo, _, _, _, .ptrCompoundAssign x y _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
@@ -1186,8 +1396,8 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
     have hnv : x.ty.quals.volatile = false := by simpa using hnv
     exact ge_two rfl (.inl (by
       simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hnv, sliceAt_access (ptrAt_scalar (q := x.ty) hpx)⟩)) rfl
-      (ge_lvalue hc fl vo x hx h₂.1 (refs_sub h₃).1) (ge_expr hc fl vo y hy h₂.2 (refs_sub h₃).2)
-  | fl, vo, _, _, _, .incDec _ _ x k ct _, h₁, h₂, h₃ => by
+      (ge_lvalueAt hc fl _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1) (ge_exprAt hc fl _ vo y hy (by vla_guard) h₂.2 (refs_sub h₃).2)
+  | fl, vl, vo, _, _, _, .incDec _ _ x k ct _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN] at h₂
     obtain ⟨⟨⟨⟨⟨⟨hk, hx⟩, hix⟩, hct⟩, hcte⟩, -, -⟩, hnv⟩ := h₁
@@ -1197,16 +1407,34 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
         simp only [NodeInSlice, hc.target, hc.enums]
         exact ⟨hnv, sliceAt_access (intTyAt_scalar (q := x.ty) hix),
           .inl ⟨hk', intTyAt_ty (q := x.ty) hix, int_of_intKindIn (intTyAt_ty hct) (notEnum_of_match hcte)⟩⟩)) rfl
-      (ge_lvalue hc fl vo x hx h₂ (by simpa [nodeRefs] using h₃))
-  | fl, vo, _, _, _, .ptrIncDec _ _ x _, h₁, h₂, h₃ => by
+      (ge_lvalueAt hc fl _ vo x hx (by vla_guard) h₂ (by simpa [nodeRefs] using h₃))
+  | fl, vl, vo, _, _, _, .ptrIncDec _ _ x _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN] at h₂
     obtain ⟨⟨⟨hx, hpx⟩, -⟩, hnv⟩ := h₁
     have hnv : x.ty.quals.volatile = false := by simpa using hnv
     exact ge_one rfl (.inl (by
       simp only [NodeInSlice, hc.target, hc.enums]; exact ⟨hnv, sliceAt_access (ptrAt_scalar (q := x.ty) hpx)⟩)) rfl
-      (ge_lvalue hc fl vo x hx h₂ (by simpa [nodeRefs] using h₃))
-  | fl, vo, _, _, _, .call fn args fty _, h₁, h₂, h₃ => by
+      (ge_lvalueAt hc fl _ vo x hx (by vla_guard) h₂ (by simpa [nodeRefs] using h₃))
+  | fl, true, vo, _, _, _, .call fn args fty _, h₁, hg, h₂, h₃ => by
+    -- With `vla`, of a named function only, through a type that may have
+    -- variably modified parameters (`funTypeOkV`), its arguments at their
+    -- views.
+    simp only [Typed.node', Bool.and_eq_true] at h₁
+    simp only [scN, Bool.and_eq_true] at h₂
+    simp only [nodeRefs] at h₃
+    obtain ⟨⟨⟨⟨⟨hf, hft⟩, -⟩, hca⟩, hargs⟩, -⟩ := h₁
+    refine GE.node' rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_factsV hargs x hx).1,
+      fun x hx => (argList_factsV hargs x hx).2.1,
+      hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funTypeV_noAbi hft).1),
+      Frontend.Slice.callType_ret fty args ▸ (funTypeV_noAbi hft).2,
+      fun x hx => hc.target ▸ (argList_factsV hargs x (List.mem_of_mem_drop hx)).2.2
+        (callArity_notEnum hca x hx)⟩)) (fun e he => ?_)
+      (by simp [seqRest])
+    rcases List.mem_cons.1 he with rfl | he
+    · exact ge_callee hc hf (refs_sub h₃).1
+    · exact ge_argsAt hc fl _ vo args _ hargs (by vla_guard) h₂.2 (refs_sub h₃).2 e he
+  | fl, false, vo, _, _, _, .call fn args fty _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     simp only [nodeRefs] at h₃
@@ -1215,7 +1443,7 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       simp only [Bool.or_eq_true, Bool.and_eq_true] at hf
       rcases hf with hf | ⟨hf, -⟩
       · exact ge_callee hc hf (refs_sub h₃).1
-      · exact ge_expr hc fl vo fn hf h₂.1 (refs_sub h₃).1
+      · exact ge_exprAt hc fl _ vo fn hf (by vla_guard) h₂.1 (refs_sub h₃).1
     refine GE.node' rfl (.inr (.inl ⟨_, _, _, _, rfl, fun x hx => hc.target ▸ (argList_noAbiAt hargs x hx).1,
       fun x hx => (argList_noAbiAt hargs x hx).2,
       hc.target ▸ (Frontend.Slice.callType_ret fty args ▸ (funType_noAbiAt hft).1),
@@ -1224,38 +1452,38 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       (by simp [seqRest])
     rcases List.mem_cons.1 he with rfl | he
     · exact hgf
-    · exact ge_args hc fl vo args _ hargs h₂.2 (refs_sub h₃).2 e he
-  | fl, vo, _, _, _, .var _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .floatConst _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .stringLit _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .deref _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .member _ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .bitField _ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, ty, _, _, .builtin b ⟨[e]⟩ nm fe, h₁, h₂, h₃ => by
+    · exact ge_argsAt hc fl _ vo args _ hargs (by vla_guard) h₂.2 (refs_sub h₃).2 e he
+  | fl, vl, vo, _, _, _, .var _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .floatConst _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .stringLit _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .deref _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .member _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .bitField _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, ty, _, _, .builtin b ⟨[e]⟩ nm fe, h₁, hg, h₂, h₃ => by
     by_cases hva : b = .vaStart ∨ b = .vaEnd
     · -- `va_start` and `va_end` (varargs-defs PR 1b).
       simp only [scN, scArgs, scList, Bool.and_true] at h₂
       rcases hva with rfl | rfl <;>
       · simp only [Typed.node', Bool.and_eq_true] at h₁
         exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; rfl)) rfl
-          (ge_expr hc fl vo e h₁.1.1 h₂ (by simpa [nodeRefs, exprArrRefs, exprListRefs] using h₃))
-    have hT : Typed.node' (ctxOf P a) ty (.builtin b ⟨[e]⟩ nm fe) fl false vo =
-        (Typed.expr (ctxOf P a) e fl false vo && Typed.bitBuiltinOk b (Typed.tyOf P.enums e vo) (Slice.QualType.sliceAt? P.enums vo ty)) := by
-      cases vo <;> cases b <;> first | exact absurd (Or.inl rfl) hva | exact absurd (Or.inr rfl) hva | rfl
+          (ge_exprAt hc fl _ vo e h₁.1.1 (by vla_guard) h₂ (by simpa [nodeRefs, exprArrRefs, exprListRefs] using h₃))
+    have hT : Typed.node' (ctxOf P a) ty (.builtin b ⟨[e]⟩ nm fe) fl vl vo =
+        (Typed.expr (ctxOf P a) e fl vl vo && Typed.bitBuiltinOk b (Typed.tyOf P.enums e vo) (Slice.QualType.sliceAt? P.enums vo ty)) := by
+      cases vl <;> cases vo <;> cases b <;> first | exact absurd (Or.inl rfl) hva | exact absurd (Or.inr rfl) hva | rfl
     rw [hT] at h₁
     simp only [Bool.and_eq_true] at h₁
     simp only [scN, scArgs, scList, Bool.and_true] at h₂
     have hk : kidsOf (.builtin b ⟨[e]⟩ nm fe) = some [e] := by
       cases b <;> simp_all [kidsOf, builtinKids, Typed.bitBuiltinOk, bitWidthOk]
     exact ge_one hk (.inl (bit_nodeInSlice h₁.2)) rfl
-      (ge_expr hc fl vo e h₁.1 h₂ (by simpa [nodeRefs, exprArrRefs, exprListRefs] using h₃))
-  | fl, vo, _, _, _, .builtin b ⟨[]⟩ _ _, h₁, _, _ => by
+      (ge_exprAt hc fl _ vo e h₁.1 (by vla_guard) h₂ (by simpa [nodeRefs, exprArrRefs, exprListRefs] using h₃))
+  | fl, vl, vo, _, _, _, .builtin b ⟨[]⟩ _ _, h₁, _, _, _ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     obtain ⟨hb, -⟩ := h₁
     cases b <;> try cases hb
     · exact GE.node' rfl (.inl trivial) (by simp) (by simp [seqRest])
     · exact GE.node' rfl (.inr (.inr (.inl ⟨_, _, rfl⟩))) (by simp) (by simp [seqRest])
-  | fl, vo, _, _, _, .builtin bi ⟨[x, y, z]⟩ _ _, h₁, h₂, h₃ => by
+  | fl, vl, vo, _, _, _, .builtin bi ⟨[x, y, z]⟩ _ _, h₁, hg, h₂, h₃ => by
     cases bi
     case overflow o =>
       simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
@@ -1270,9 +1498,9 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
         refine GE.node' rfl (.inl ⟨k, pq, hov, hs.1, by rw [hc.target, hc.enums]; exact hs.2⟩) (fun e he => ?_) (by simp [seqRest])
         simp only [List.mem_cons, List.mem_nil_iff, or_false] at he
         rcases he with he | he | he <;> rw [he]
-        · exact ge_expr hc fl vo x hx h₂.1 (refs_sub h₃).1
-        · exact ge_expr hc fl vo y hy h₂.2.1 (refs_sub (refs_sub h₃).2).1
-        · exact ge_expr hc fl vo z hz h₂.2.2 (by simpa using (refs_sub (refs_sub h₃).2).2)
+        · exact ge_exprAt hc fl _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1
+        · exact ge_exprAt hc fl _ vo y hy (by vla_guard) h₂.2.1 (refs_sub (refs_sub h₃).2).1
+        · exact ge_exprAt hc fl _ vo z hz (by vla_guard) h₂.2.2 (by simpa using (refs_sub (refs_sub h₃).2).2)
       · cases hok
     case memcpy =>
       simp only [Typed.node', Bool.and_eq_true, and_assoc] at h₁
@@ -1282,144 +1510,183 @@ theorem ge_node (hc : SCtx L a P B) : ∀ (fl vo : Bool) (ty : QualType) (c : Va
       refine GE.node' rfl (.inl trivial) (fun e he => ?_) (by simp [seqRest])
       simp only [List.mem_cons, List.mem_nil_iff, or_false] at he
       rcases he with he | he | he <;> rw [he]
-      · exact ge_expr hc fl vo x hx h₂.1 (refs_sub h₃).1
-      · exact ge_expr hc fl vo y hy h₂.2.1 (refs_sub (refs_sub h₃).2).1
-      · exact ge_expr hc fl vo z hz h₂.2.2 (by simpa using (refs_sub (refs_sub h₃).2).2)
+      · exact ge_exprAt hc fl _ vo x hx (by vla_guard) h₂.1 (refs_sub h₃).1
+      · exact ge_exprAt hc fl _ vo y hy (by vla_guard) h₂.2.1 (refs_sub (refs_sub h₃).2).1
+      · exact ge_exprAt hc fl _ vo z hz (by vla_guard) h₂.2.2 (by simpa using (refs_sub (refs_sub h₃).2).2)
     all_goals simp [Typed.node'] at h₁
-  | fl, vo, _, _, _, .builtin b ⟨[x, y]⟩ _ _, h₁, h₂, h₃ => by
-    cases b <;> (try (cases fl <;> simp [Typed.node'] at h₁; done))
+  | fl, vl, vo, _, _, _, .builtin b ⟨[x, y]⟩ _ _, h₁, hg, h₂, h₃ => by
+    cases b <;> (try (cases fl <;> cases vl <;> simp [Typed.node'] at h₁; done))
     -- `va_copy` (varargs-defs PR 3).
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, scArgs, scList, Bool.and_eq_true, Bool.and_true] at h₂
     simp only [nodeRefs, exprArrRefs, exprListRefs] at h₃
     exact ge_two rfl (.inl (by simp only [NodeInSlice, hc.target]; rfl))
-      rfl (ge_expr hc fl vo x h₁.1.1.1.1 h₂.1 (refs_sub h₃).1)
-      (ge_expr hc fl vo y h₁.1.1.2 h₂.2 (by simpa using (refs_sub h₃).2))
-  | fl, vo, _, _, _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, ty, _, _, .vaArg ap, h₁, h₂, h₃ => by
+      rfl (ge_exprAt hc fl _ vo x h₁.1.1.1.1 (by vla_guard) h₂.1 (refs_sub h₃).1)
+      (ge_exprAt hc fl _ vo y h₁.1.1.2 (by vla_guard) h₂.2 (by simpa using (refs_sub h₃).2))
+  | fl, vl, vo, _, _, _, .builtin _ ⟨_ :: _ :: _ :: _ :: _⟩ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, ty, _, _, .vaArg ap, h₁, hg, h₂, h₃ => by
     -- `va_arg(ap, T)` at an integer or pointer type (`Red.vaArgReg`, `Red.vaArgOvf`).
-    have h₁' : Typed.expr (ctxOf P a) ap fl false vo = true ∧ Slice.vaArgTyOk ty.ty = true := by
+    have h₁' : Typed.expr (ctxOf P a) ap fl vl vo = true ∧ Slice.vaArgTyOk ty.ty = true := by
       cases fl <;> simp only [Typed.node', Bool.and_eq_true] at h₁ <;> exact ⟨h₁.1.1.1, h₁.2⟩
     have hm : (Slice.vaArgTyMsg? ty.ty).isNone = true := by
       have := h₁'.2; simp only [Slice.vaArgTyOk, Bool.and_eq_true] at this; exact this.1
     simp only [scN] at h₂
     exact ge_one rfl (.inl (by simp only [NodeInSlice, hc.target]; exact vaArg_inSlice hm)) rfl
-      (ge_expr hc fl vo ap h₁'.1 h₂ (by simpa [nodeRefs] using h₃))
-  | fl, vo, _, _, _, .compoundLit _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .stmtExpr _ _ _, h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .conv .functionDecay e _ _ _, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo ap h₁'.1 (by vla_guard) h₂ (by simpa [nodeRefs] using h₃))
+  | fl, vl, vo, _, _, _, .compoundLit _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .stmtExpr _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, true, vo, _, _, _, .conv .functionDecay _ _ _ _, h, _, _, _ => by simp [Typed.node', Typed.intConv] at h
+  | fl, false, vo, _, _, _, .conv .functionDecay e _ _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl
-      (ge_lvalue hc fl vo e h₁.1.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, vo, ty, _, _, .conv .toBool e _ _ _, h₁, h₂, h₃ => by
+      (ge_lvalueAt hc fl _ vo e h₁.1.1.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, vl, vo, ty, _, _, .conv .toBool e _ _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using Or.inl (sliceAt_isScalar (T := L.target) (es := P.enums) (vo := vo) h₁.1.2))) rfl
-      (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, vo, ty, _, _, .conv .pointerToInt e _ _ _, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo e h₁.1.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, vl, vo, ty, _, _, .conv .pointerToInt e _ _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     replace h₁ := h₁.1
     simp only [scN, Bool.and_eq_true] at h₂
     exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using ⟨ptrAt_ty (q := e.ty) h₁.1.2, intTyAt_ty h₁.2.1⟩)) rfl
-      (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, vo, ty, _, _, .conv .intToPointer e _ _ _, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo e h₁.1.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, vl, vo, ty, _, _, .conv .intToPointer e _ _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.node', Bool.and_eq_true] at h₁
     simp only [scN, Bool.and_eq_true] at h₂
     exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice, ConvInSlice] using ⟨intTyAt_ty (q := e.ty) h₁.1.2, ptrAt_ty h₁.2⟩)) rfl
-      (ge_expr hc fl vo e h₁.1.1 h₂.2 (by simpa [nodeRefs] using h₃))
-  | fl, vo, _, _, _, .conv .toTransparentUnion _ _ _ _, h, _, _ => by cases fl <;> simp [Typed.node', Typed.intConv] at h
-  | fl, vo, _, _, _, .complexConst .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .vlaSizeof .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .vmPtrAdd .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .vmPtrDiff .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .complexPart .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .intPtrAddAssign .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .atomicLoad .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .atomicStore .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .atomicExchange .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .atomicRMW .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .atomicCompareExchange .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .atomicFence .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
-  | fl, vo, _, _, _, .atomicSignalFence .., h, _, _ => by cases fl <;> simp [Typed.node'] at h
+      (ge_exprAt hc fl _ vo e h₁.1.1 (by vla_guard) h₂.2 (by simpa [nodeRefs] using h₃))
+  | fl, vl, vo, _, _, _, .conv .toTransparentUnion _ _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node', Typed.intConv] at h
+  | fl, vl, vo, _, _, _, .complexConst .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, false, vo, _, _, _, .vlaSizeof .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
+  | fl, true, vo, _, _, _, .vlaSizeof .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
+  | fl, false, vo, _, _, _, .vmPtrAdd .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
+  | fl, true, vo, _, _, _, .vmPtrAdd .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
+  | fl, false, vo, _, _, _, .vmPtrDiff .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
+  | fl, false, vo, _, _, _, .vlaBoundExpr .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
+  | fl, true, vo, _, _, _, .vlaBoundExpr .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
+  | fl, false, vo, _, _, _, .vmPtrCompoundAssign .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
+  | fl, true, vo, _, _, _, .vmPtrCompoundAssign .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
+  | fl, false, vo, _, _, _, .vmPtrIncDec .., h, _, _, _ => by cases fl <;> simp [Typed.node'] at h
+  | fl, true, vo, _, _, _, .vmPtrIncDec .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
+  | fl, true, vo, _, _, _, .vmPtrDiff .., _, hg, _, _ => absurd (hg rfl) (by simp [Expr.hasVlaStore, excludedNode])
+  | fl, vl, vo, _, _, _, .complexPart .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .intPtrAddAssign .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .atomicLoad .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .atomicStore .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .atomicExchange .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .atomicRMW .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .atomicCompareExchange .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .atomicFence .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
+  | fl, vl, vo, _, _, _, .atomicSignalFence .., h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.node'] at h
 
-theorem ge_lvalue (hc : SCtx L a P B) : ∀ (fl vo : Bool) (e : Ast.Expr), IHL L a P B fl vo e
-  | fl, vo, .mk (.var (.local x)) _ _ _, _, h₂, _ => .localVar (hc.bound x (by simpa [scE, scN] using h₂))
-  | fl, vo, .mk (.var (.global s)) _ _ _, h₁, _, h₃ =>
+theorem ge_lvalueAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (e : Ast.Expr), IHLV L a P B fl vl vo e
+  | fl, vl, vo, .mk (.var (.local x)) _ _ _, _, _, h₂, _ => .localVar (hc.bound x (by simpa [scE, scN] using h₂))
+  | fl, vl, vo, .mk (.var (.global s)) _ _ _, h₁, _, _, h₃ =>
     .globalVar (hc.resolve s (by simpa [Typed.lvalue, ctxOf] using h₁) (h₃ s (by simp [exprRefs, nodeRefs])))
-  | fl, vo, .mk (.deref e _) _ _ _, h₁, h₂, h₃ => by
-    simp only [Typed.lvalue, Bool.and_eq_true] at h₁
+  | fl, vl, vo, .mk (.deref e _) _ _ _, h₁, hg, h₂, h₃ => by
+    cases vl <;> simp only [Typed.lvalue, Bool.and_eq_true] at h₁ <;>
     exact ge_one rfl (.inl (by simp [NodeInSlice])) rfl
-      (ge_expr hc fl vo e h₁.1 (by simpa [scE, scN] using h₂) (by simpa [exprRefs, nodeRefs] using h₃))
-  | fl, vo, .mk (.member e _ _) _ _ _, h₁, h₂, h₃ => by
+      (ge_exprAt hc fl _ vo e h₁.1 (by vla_guard) (by simpa [scE, scN] using h₂) (by simpa [exprRefs, nodeRefs] using h₃))
+  | fl, vl, vo, .mk (.member e _ _) _ _ _, h₁, hg, h₂, h₃ => by
     simp only [Typed.lvalue, Bool.and_eq_true, decide_eq_true_eq] at h₁
     exact ge_one rfl (.inl (by simpa [hc.enums, NodeInSlice] using h₁.1.2)) rfl
-      (ge_lvalue hc fl vo e h₁.1.1 (by simpa [scE, scN] using h₂) (by simpa [exprRefs, nodeRefs] using h₃))
-  | fl, vo, .mk (.intConst _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.floatConst _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.stringLit s) _ _ _, h₁, _, _ => by
+      (ge_lvalueAt hc fl _ vo e h₁.1.1 (by vla_guard) (by simpa [scE, scN] using h₂) (by simpa [exprRefs, nodeRefs] using h₃))
+  | fl, vl, vo, .mk (.intConst _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.floatConst _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.stringLit s) _ _ _, h₁, _, _, _ => by
     simp only [Typed.lvalue, Bool.and_eq_true, ctxOf] at h₁
     exact .stringLit (hc.str s h₁.2)
-  | fl, vo, .mk (.conv _ _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.unary _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.logNot _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.arith _ _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.cmp _ _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.ptrAdd _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.ptrDiff _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.logAnd _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.logOr _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.cond _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.comma _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.addrOf _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.bitField _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.assign _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.compoundAssign _ _ _ _ _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.ptrCompoundAssign _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.incDec _ _ _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.ptrIncDec _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.call _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.builtin _ _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.vaArg _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.compoundLit _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.stmtExpr _ _ _) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.complexConst ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.vlaSizeof ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.vmPtrAdd ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.vmPtrDiff ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.complexPart ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.intPtrAddAssign ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.atomicLoad ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.atomicStore ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.atomicExchange ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.atomicRMW ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.atomicCompareExchange ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.atomicFence ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.atomicSignalFence ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.sizeofType ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
-  | fl, vo, .mk (.alignofType ..) _ _ _, h, _, _ => by cases fl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.conv _ _ _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.unary _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.logNot _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.arith _ _ _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.cmp _ _ _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.ptrAdd _ _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.ptrDiff _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.logAnd _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.logOr _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.cond _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.comma _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.addrOf _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.bitField _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.assign _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.compoundAssign _ _ _ _ _ _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.ptrCompoundAssign _ _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.incDec _ _ _ _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.ptrIncDec _ _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.call _ _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.builtin _ _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.vaArg _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.compoundLit _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.stmtExpr _ _ _) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.complexConst ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.vlaSizeof ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.vmPtrAdd ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.vmPtrDiff ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.complexPart ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.intPtrAddAssign ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.atomicLoad ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.atomicStore ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.atomicExchange ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.atomicRMW ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.atomicCompareExchange ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.atomicFence ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.atomicSignalFence ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.sizeofType ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
+  | fl, vl, vo, .mk (.alignofType ..) _ _ _, h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.lvalue] at h
 
-theorem ge_args (hc : SCtx L a P B) : ∀ (fl vo : Bool) (args : Array Ast.Expr) (qs : List QualType),
-    Typed.argList (ctxOf P a) args.toList qs fl false vo = true → scArgs P.enums B args = true →
-      (∀ s ∈ exprArrRefs args, s ∈ usedSyms P) → ∀ e ∈ args.toList, GE L a e
-  | fl, vo, ⟨es⟩, qs, h₁, h₂, h₃ => ge_list hc fl vo es qs h₁ (by simpa [scArgs] using h₂) (by simpa [exprArrRefs] using h₃)
+theorem ge_argsAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (args : Array Ast.Expr) (qs : List QualType),
+    Typed.argList (ctxOf P a) args.toList qs fl vl vo = true → (vl = true → Expr.argsVlaStore args = false) →
+      scArgs P.enums B args = true → (∀ s ∈ exprArrRefs args, s ∈ usedSyms P) → ∀ e ∈ args.toList, GE L a e
+  | fl, vl, vo, ⟨es⟩, qs, h₁, hg, h₂, h₃ => ge_listAt hc fl vl vo es qs h₁ (fun h => by simpa [Expr.argsVlaStore] using hg h)
+      (by simpa [scArgs] using h₂) (by simpa [exprArrRefs] using h₃)
 
-theorem ge_list (hc : SCtx L a P B) : ∀ (fl vo : Bool) (es : List Ast.Expr) (qs : List QualType),
-    Typed.argList (ctxOf P a) es qs fl false vo = true → scList P.enums B es = true → (∀ s ∈ exprListRefs es, s ∈ usedSyms P) →
-      ∀ e ∈ es, GE L a e
-  | _, _, [], _, _, _, _ => fun _ he => by cases he
-  | fl, vo, e :: es, q :: qs, h₁, h₂, h₃ => by
-    have hh : Typed.expr (ctxOf P a) e fl false vo = true ∧ Typed.argList (ctxOf P a) es qs fl false vo = true := by
-      cases fl <;> simp only [Typed.argList, Bool.and_eq_true] at h₁ <;> exact ⟨h₁.1.1.1, h₁.2⟩
+theorem ge_listAt (hc : SCtx L a P B) : ∀ (fl vl vo : Bool) (es : List Ast.Expr) (qs : List QualType),
+    Typed.argList (ctxOf P a) es qs fl vl vo = true → (vl = true → Expr.listVlaStore es = false) →
+      scList P.enums B es = true → (∀ s ∈ exprListRefs es, s ∈ usedSyms P) → ∀ e ∈ es, GE L a e
+  | _, _, _, [], _, _, _, _, _ => fun _ he => by cases he
+  | fl, vl, vo, e :: es, q :: qs, h₁, hg, h₂, h₃ => by
+    have hh : Typed.expr (ctxOf P a) e fl vl vo = true ∧ Typed.argList (ctxOf P a) es qs fl vl vo = true := by
+      cases fl <;> cases vl <;> simp only [Typed.argList, Bool.and_eq_true] at h₁ <;> exact ⟨h₁.1.1.1, h₁.2⟩
     simp only [scList, Bool.and_eq_true] at h₂
     simp only [exprListRefs] at h₃
-    have ih := ge_list hc fl vo es qs hh.2 h₂.2 (refs_sub h₃).2
-    have he := ge_expr hc fl vo e hh.1 h₂.1 (refs_sub h₃).1
+    have ih := ge_listAt hc fl vl vo es qs hh.2 (by vla_guard) h₂.2 (refs_sub h₃).2
+    have he := ge_exprAt hc fl vl vo e hh.1 (by vla_guard) h₂.1 (refs_sub h₃).1
     intro x hx
     rcases List.mem_cons.1 hx with h | hx
     · exact h ▸ he
     · exact ih x hx
-  | fl, _, _ :: _, [], h, _, _ => by cases fl <;> simp [Typed.argList] at h
+  | fl, vl, _, _ :: _, [], h, _, _, _ => by cases fl <;> cases vl <;> simp [Typed.argList] at h
 end
+
+/-! The flag `vla := false`: no guard. -/
+
+theorem ge_expr (hc : SCtx L a P B) (fl vo : Bool) (e : Ast.Expr) : IHE L a P B fl vo e :=
+  fun h₁ => ge_exprAt hc fl false vo e h₁ (fun h => absurd h Bool.false_ne_true)
+
+theorem ge_lvalue (hc : SCtx L a P B) (fl vo : Bool) (e : Ast.Expr) : IHL L a P B fl vo e :=
+  fun h₁ => ge_lvalueAt hc fl false vo e h₁ (fun h => absurd h Bool.false_ne_true)
+
+theorem ge_node (hc : SCtx L a P B) (fl vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode)
+    (h₁ : Typed.node' (ctxOf P a) ty n fl false vo = true) : scN P.enums B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
+      GE L a (.mk n ty c l) :=
+  ge_nodeAt hc fl false vo ty c l n h₁ (fun h => absurd h Bool.false_ne_true)
+
+theorem ge_args (hc : SCtx L a P B) (fl vo : Bool) (args : Array Ast.Expr) (qs : List QualType)
+    (h₁ : Typed.argList (ctxOf P a) args.toList qs fl false vo = true) : scArgs P.enums B args = true →
+      (∀ s ∈ exprArrRefs args, s ∈ usedSyms P) → ∀ e ∈ args.toList, GE L a e :=
+  ge_argsAt hc fl false vo args qs h₁ (fun h => absurd h Bool.false_ne_true)
+
+theorem ge_nodeF (hc : SCtx L a P B) (vo : Bool) (ty : QualType) (c : ValueCat) (l : SrcPos) (n : ExprNode)
+    (h₁ : Typed.nodeF (ctxOf P a) ty n false vo = true) : scN P.enums B n = true → (∀ s ∈ nodeRefs n, s ∈ usedSyms P) →
+      GE L a (.mk n ty c l) :=
+  ge_nodeFAt hc false vo ty c l n h₁ (fun h => absurd h Bool.false_ne_true)
+
+theorem ge_list (hc : SCtx L a P B) (fl vo : Bool) (es : List Ast.Expr) (qs : List QualType)
+    (h₁ : Typed.argList (ctxOf P a) es qs fl false vo = true) : scList P.enums B es = true →
+      (∀ s ∈ exprListRefs es, s ∈ usedSyms P) → ∀ e ∈ es, GE L a e :=
+  ge_listAt hc fl false vo es qs h₁ (fun h => absurd h Bool.false_ne_true)
 
 end VerifiedCC.Proof.Progress

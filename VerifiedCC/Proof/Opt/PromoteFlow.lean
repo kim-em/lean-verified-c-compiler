@@ -412,6 +412,18 @@ theorem candOK_vol {a : Cfg.Act} {ins : IR.Instr} {m m' : Mem} {ev : Event} {ρ'
   subst e
   exact not_mem_of_count h0 ((hP _ hb).uniq s hbb ▸ hs)
 
+theorem candOK_atomVol {a : Cfg.Act} {ins : IR.Instr} {m m' : Mem} {ev : Event} {ρ' : Cfg.Temps}
+    (hI : AtomVolInstrStep (a.ctx gs) a.temps ins m ev ρ' m') {c : Cand}
+    (h0 : Compile.Opt.instCount c.slot (.op ins) = 0)
+    (hP : ∀ b, a.slots c.slot = some b → PrivAt gs m a c b) {ρt ρt' : Cfg.Temps}
+    (hρ : ρt' (pT a.fn c) = ρt (pT a.fn c)) {p : SState} (h : CandOK m a ρt c p) :
+    CandOK m' { a with temps := ρ' } ρt' c (step1 c.slot (detE D) p (.op ins)) := by
+  rw [step1_count h0]
+  refine h.keep rfl rfl hρ fun b hb => avinstr_keep hI (hP b hb).temps (hP b hb).ctx ?_
+  intro s hs bb hbb e
+  subst e
+  exact not_mem_of_count h0 ((hP _ hb).uniq s hbb ▸ hs)
+
 end
 
 end VerifiedCC.Proof.Opt.Promote

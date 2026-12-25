@@ -269,6 +269,10 @@ theorem acts_step {log : List Event} {s s' : Cfg.State} {l : Option Event} (hs :
     show ActsStep _ (_ :: _) (_ :: (Cfg.recordEv _ _).map frameAct)
     rw [Priv.frameAct_recordEv]
     exact actsStep_head (SlotStep.ofEq rfl rfl rfl)
+  | atomVol =>
+    show ActsStep _ (_ :: _) (_ :: (Cfg.recordEv _ _).map frameAct)
+    rw [Priv.frameAct_recordEv]
+    exact actsStep_head (SlotStep.ofEq rfl rfl rfl)
   | call hc =>
     cases hc with
     | internal _ _ _ _ _ _ _ _ _ hbp hva _ =>

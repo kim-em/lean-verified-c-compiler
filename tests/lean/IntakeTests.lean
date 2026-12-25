@@ -926,9 +926,9 @@ private def ids23? (src : String) : Option (List String) :=
 -- whose constants all have the enumerated type after its closing brace
 -- (C23; the frontend does it in GNU17 too, with a warning). Since
 -- docs/design/ENUMS.md E3-i a size of a multi-byte enumerated type with a
--- fixed underlying type is in (`Slice.memcpyLen?` takes the table); one
--- of a GNU enumeration outside `int` stays out until E3b
--- (`Slice.gnuWideEnum`). A C17 enumeration constant has type `int`
+-- fixed underlying type is in (`Slice.memcpyLen?` takes the table), and
+-- since E3b one of a GNU enumeration outside `int` (compatible with
+-- `unsigned long`). A C17 enumeration constant has type `int`
 -- (C17 6.7.2.2p3), and is in. Both fixed-underlying fixtures, the
 -- `unsigned long` one too, reach `memcpyLen?`'s converted arm: an
 -- enumerated type is not `.int .ulong`, so the frontend converts the
@@ -940,7 +940,9 @@ private def ids23? (src : String) : Option (List String) :=
 #guard ids23? "enum count : unsigned long { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
   some []
 #guard ids23? "enum count { N = 1, WIDE = 4294967296UL }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
-  some ["slice.expr"]
+  some []
+#guard ids? "enum count { N = 1, WIDE = 4294967296UL }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" =
+  some []
 #guard ids? "enum count { N = 1 }; void f(int *d, int *s) { __builtin_memcpy(d, s, N); }" = some []
 -- A member of an enumeration with the fixed underlying type `bool` is
 -- one byte, so it has no slice kind (`Slice.enumSliceKind?`) and stays
@@ -6171,11 +6173,31 @@ theorem ei_onebyte_refused : True := by
   run_tac expectEqI ((ids? "enum __attribute__((packed)) P { A }; enum P g; int f(void) { return 0; }").map (·.contains "slice.type")) (some true)
   trivial
 
-/-- An enumeration whose constants have the enumerated type without a
-fixed underlying type (a GNU enumerator outside `int`) stays out until
-E3b (`gnuWideEnum`). -/
-theorem ei_gnuwide_refused : True := by
-  run_tac expectEqI ((ids? "enum w { N = 1, WIDE = 4294967296UL }; enum w g; int f(void) { return 0; }").map (·.contains "slice.type")) (some true)
+/-- A GNU enumeration with a constant outside `int` (its constants of
+the enumerated type, no fixed underlying type) is in the slice since
+docs/design/ENUMS.md E3b, with GCC 14's types: objects, members, arrays,
+parameters, results, calls and its constants as values, those that fit
+`int` (`N`) too; a one-byte one stays out (`ei_onebyte_refused`). -/
+theorem e3b_gnuwide_admitted : True := by
+  run_tac expectEqI (ids? "enum w { N = 1, WIDE = 4294967296UL }; enum w g; int f(void) { return 0; }") (some [])
+  run_tac expectEqI (ids? ("enum w { N = 1, WIDE = 4294967296UL }; struct s { int x; enum w k[2]; }; struct s g = { 1, { N, WIDE } }; " ++
+    "static enum w id(enum w a) { return a; } unsigned long f(void) { enum w v = id(g.k[1]); v++; return v + N - WIDE; }")) (some [])
+  run_tac expectEqI (ids? "enum m { MA = -1, MB = 0x80000000u }; long f(enum m *p) { switch (*p) { case MA: return 1; case MB: return 2; default: return 0; } }") (some [])
+  -- `Typed` takes the constants as values of the enumerated type, in its
+  -- compatible type's range (`constOk`): `WIDE` is not in `int`'s.
+  run_tac expectEqI ((elab? "enum w { N = 1, WIDE = 4294967296UL }; unsigned long f(void) { enum w v = WIDE; return v - N; }").map
+    VerifiedCC.Frontend.Typed.check) (some true)
+  trivial
+
+/-- The slice kind of a GNU enumeration with a constant outside `int` is
+its compatible type (`enumSliceKind?`, since E3b): `unsigned long` for
+`enum w`, `long` for `enum m`, `unsigned int` for `enum q`, the
+frontend's types (`SemTestsEnumAbiFrontend.frontend_enum_wide`). -/
+theorem e3b_gnuwide_kind : True := by
+  run_tac do
+    let some p := elab? "enum w { N = 1, WIDE = 4294967296UL }; enum m { MA = -1, MB = 0x80000000u }; enum q { QA = 0xFFFFFFFFu };"
+      | throwError "elaboration failed"
+    expectEqI ((List.range 3).map (enumSliceKind? p.enums ·)) [some IntKind.ulong, some IntKind.long, some IntKind.uint]
   trivial
 
 /-- Parameters of a type holding an enumerated type, through a pointer

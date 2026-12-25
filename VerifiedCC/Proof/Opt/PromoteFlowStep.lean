@@ -435,6 +435,35 @@ theorem flow_vol (hS : SymBelow gs n₀) {ins : IR.Instr} {body : List Inst} {te
       cases ins <;> simp_all [isVol, Compile.Opt.defOk, Inst.defs, instrDef])
     (fun _ _ h2 h3 h4 _ => vinstr_keep hx h2 h3 fun s _ _ hbb e => h4.1 s (e ▸ hbb)) hT
 
+theorem certV_atomic {i : IR.Instr} (hv : i.isAtomic = true) (D : Claims) (c : Cand) (X : Cfg.Ctx) (ρ : Cfg.Temps) :
+    certV D c X ρ (.op i) = none := by
+  cases i <;> simp_all [Instr.isAtomic, certV]
+
+/-- **An atomic access that hits a volatile bit keeps the tracking**, as
+a volatile access does. -/
+theorem flow_atomVol (hS : SymBelow gs n₀) {ins : IR.Instr} {body : List Inst} {term : Term} {a : Cfg.Act}
+    {stk : List Cfg.Frame} {m : Mem} {ts : List Trk} (hI : Inv En n₀ (.run (.op ins :: body) term a stk m) ts)
+    (hv : ins.isAtomic = true) {ev : Event} {ρ' : Cfg.Temps} {m' : Mem}
+    (hx : AtomVolInstrStep (a.ctx gs) a.temps ins m ev ρ' m') {ts' : List Trk}
+    (hT : TrkStep En gs (.run (.op ins :: body) term a stk m) ts
+      (.run body term { a with temps := ρ' } (recordEv stk ev) m') ts') :
+    FlowSound En (.run body term { a with temps := ρ' } (recordEv stk ev) m') ts' :=
+  flow_inst (a' := { a with temps := ρ' }) hS hI rfl rfl (frameCode_recordEv stk ev) (Proof.Ssa.length_recordEv stk ev)
+    (fun _ l blk _ _ hb hi _ c hc _ _ hρ _ hp => by
+      have hsel := selection_cands hc
+      have h0 : Compile.Opt.instCount c.slot (.op ins) = 0 := by
+        rcases (Proof.Opt.occ_spec hsel (Proof.Opt.cand_mem hsel hc) (l, blk) (Func.block_mem hb)).2 _
+          (List.mem_of_getElem? hi) with h0 | ⟨ins', al, he, ha, -⟩
+        · exact h0
+        · cases he; cases ins <;> simp_all [Instr.isAtomic, Compile.Opt.access]
+      rw [certT_none (certV_atomic hv _ _ _ _)] at hρ
+      exact candOK_atomVol hx h0 (fun b hb => (run_privAt hS hI hc hb).1) hρ hp)
+    (Proof.Ssa.atomVolInstrStep_frame hx)
+    (fun _ _ _ _ _ _ hb hi _ _ x hx hc => by
+      have hok := defOk_at hc hb hi
+      cases ins <;> simp_all [Instr.isAtomic, Compile.Opt.defOk, Inst.defs, instrDef])
+    (fun _ _ h2 h3 h4 _ => avinstr_keep hx h2 h3 fun s _ _ hbb e => h4.1 s (e ▸ hbb)) hT
+
 /-- **An `alloc` keeps the tracking.** -/
 theorem flow_alloc (hS : SymBelow gs n₀) {ss : List SlotId} {body : List Inst} {term : Term} {a : Cfg.Act}
     {stk : List Cfg.Frame} {m : Mem} {ts : List Trk} (hI : Inv En n₀ (.run (.alloc ss :: body) term a stk m) ts)
@@ -890,6 +919,7 @@ theorem flow_step (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sy
   cases hs with
   | op _ _ hx => exact flow_op hS hI hx hT
   | vol hv _ hx => exact flow_vol hS hI hv hx hT
+  | atomVol hv _ hx => exact flow_atomVol hS hI hv hx hT
   | call hc => exact flow_call hS hEn hI hc hT
   | alloc hA => exact flow_alloc hS hI hA hT
   | free => exact flow_free hS hI hT
@@ -1027,6 +1057,7 @@ theorem trk_total {E : EnvSpec} {log : List Event} {s s' : Cfg.State} {l : Optio
   cases hs with
   | op => exact trk_same rfl hl
   | vol => exact trk_same (Proof.Ssa.length_recordEv _ _) hl
+  | atomVol => exact trk_same (Proof.Ssa.length_recordEv _ _) hl
   | alloc => exact trk_same rfl hl
   | free => exact trk_same rfl hl
   | dynAlloc => exact trk_same rfl hl

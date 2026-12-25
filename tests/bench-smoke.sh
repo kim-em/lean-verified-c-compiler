@@ -240,6 +240,177 @@ if mkdir -p "$t/findfail" \
 else fail "fetch.sh, failing find: the stand-in could not be made"; fi
 bench/fetch.sh --verify-only demo > /dev/null 2>&1 && pass "fetch.sh --verify-only after the failing find (the cache unchanged)" \
   || fail "fetch.sh --verify-only after the failing find"
+# The other listings fetch.sh reads through a process substitution and
+# takes the status of are checked the same way (#1577): list_safe_tar's
+# two listings, list_safe_zip's two, and the manifest's two record lists. A stand-in for
+# TOOL runs the real one; at its FAIL_CALLth call whose arguments start
+# with FAIL_MATCH (each counted in FAIL_COUNT), if the real one exited 0
+# (so the listing it printed is complete), it records the injection in
+# FAIL_COUNT.injected and exits 3 (not 1, which a diagnostic could have
+# fixed): only its status says it failed.
+# Otherwise it exits as the real one did. Each run has a scratch of its
+# own (TMPDIR, and the cache's .tmp.* for a fetch), which the refusal must
+# leave empty; the diagnostic is matched as fetch.sh's whole last line.
+# (Any cache scratch left is removed after the check, so that a leak
+# fails only its own test.)
+abs_tool() { # TOOL: its path, absolute, as PATH names it here
+  local p; p=$(command -v -- "$1") || return 1
+  case "$p" in /*) printf '%s\n' "$p" ;; *) printf '%s/%s\n' "$PWD" "$p" ;; esac
+}
+mkfail() { # tool
+  mkdir -p "$t/fail-$1" && printf '#!/usr/bin/env bash\n%q "$@"; rc=$?\ncase " $* " in " $FAIL_MATCH "*) n=$(( $(cat "$FAIL_COUNT" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAIL_COUNT"; if [ "$n" = "$FAIL_CALL" ] && [ "$rc" = 0 ]; then : > "$FAIL_COUNT.injected"; exit 3; fi ;; esac\nexit "$rc"\n' "$(abs_tool "$1")" > "$t/fail-$1/$1" \
+    && chmod +x "$t/fail-$1/$1"
+}
+expect_listing_refused() { # description tool match call diagnostic cache command...
+  local d=$1 tool=$2 match=$3 call=$4 diag=$5 c=$6; shift 6
+  local left x
+  rm -f "$t/fail-count" "$t/fail-count.injected"
+  [ -e "$t/ls-tmp" ] && find "$t/ls-tmp" -type d -exec chmod u+rwx {} \; 2> /dev/null; rm -rf "$t/ls-tmp"
+  if ! mkdir "$t/ls-tmp" || ! mkfail "$tool"; then fail "$d: the stand-in $tool or the scratch could not be made"
+  elif PATH="$t/fail-$tool:$t/nonet:$PATH" NONET_LOG="$t/nonet.log" FAIL_MATCH=$match FAIL_CALL=$call FAIL_COUNT="$t/fail-count" \
+       TMPDIR="$t/ls-tmp" "$@" > "$t/v.log" 2>&1; then fail "$d: not refused"
+  elif ! [ -e "$t/fail-count.injected" ]; then fail "$d: no failure was injected (call $call of $tool $match)"
+  elif [ "$(tail -1 "$t/v.log")" != "fetch.sh: error: $diag" ] || grep -q "all checksums verified" "$t/v.log" || grep -q "^  ok: " "$t/v.log"; then
+    fail "$d: wrong diagnostic: $(tail -1 "$t/v.log")"
+  elif ! left=$(ls -A -- "$t/ls-tmp"); then fail "$d: its TMPDIR could not be listed"
+  else
+    for x in "$c"/.tmp.*; do [ -e "$x" ] && left+=" $x"; done
+    if [ -n "$left" ]; then fail "$d: scratch left behind: $left"; else pass "$d"; fi
+  fi
+  for x in "$c"/.tmp.*; do [ -e "$x" ] && { find "$x" -type d -exec chmod u+rwx {} \;; rm -rf "$x"; }; done
+}
+expect_listing_refused "fetch.sh --verify-only refuses a tar archive whose member-type listing fails" \
+  tar "-tvzf" 2 "cannot list $rel/cache/demo/demo.tar.gz: tar -tvzf exited with status 3" "$t/cache" bench/fetch.sh --verify-only demo
+expect_listing_refused "fetch.sh (fetch) refuses a tar archive whose member-type listing fails" \
+  tar "-tvzf" 2 "cannot list $rel/cache/demo/demo.tar.gz: tar -tvzf exited with status 3" "$t/cache" bench/fetch.sh demo
+expect_listing_refused "fetch.sh --verify-only refuses a tar archive whose member-path listing fails" \
+  tar "-tzf" 1 "cannot list $rel/cache/demo/demo.tar.gz: tar -tzf exited with status 3" "$t/cache" bench/fetch.sh --verify-only demo
+expect_listing_refused "fetch.sh refuses a manifest whose record list's producer fails" \
+  cut "-f1" 1 "$t/MANIFEST: cannot list its records (the listing exited with status 3)" "$t/cache" bench/fetch.sh --verify-only demo
+expect_listing_refused "fetch.sh refuses a manifest whose record list's deduplication fails" \
+  awk '!seen[$0]++' 1 "$t/MANIFEST: cannot list its records (the listing exited with status 3)" "$t/cache" bench/fetch.sh --verify-only demo
+expect_listing_refused "fetch.sh refuses a manifest whose bench-record list's producer fails (no record named)" \
+  awk '-F\t $2 == "kind" && $3 == "bench" { print $1 }' 1 "$t/MANIFEST: cannot list its bench records (the listing exited with status 3)" "$t/cache" bench/fetch.sh --verify-only
+# A zip record, in a cache of its own: its listings, and a good one passes
+# (so unzip's listings exit 0 on a sound archive).
+zc="$t/zcache"; mkdir -p "$zc/zdemo"
+python3 -I -c 'import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    for name, mode, data in (("pkg/", 0o40755, ""), ("pkg/z.c", 0o100644, "int z;\n")):
+        i = zipfile.ZipInfo(name, (2024, 1, 1, 0, 0, 0))
+        i.create_system, i.external_attr = 3, mode << 16 | (0x10 if name.endswith("/") else 0)
+        z.writestr(i, data)' "$zc/zdemo/z.zip"
+printf '[zdemo]\nkind: bench\nfetch: %s z.zip https://example.invalid/z.zip\nunpack: z.zip\n' "$(sha "$zc/zdemo/z.zip")" > "$t/ZMANIFEST"
+# (Both runs offline, each printing the record's verdict and the final
+# one, and the tree's file byte for byte as archived.)
+rm -f "$t/znonet.log"
+if PATH="$t/nonet:$PATH" NONET_LOG="$t/znonet.log" BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh zdemo > "$t/v.log" 2>&1 \
+   && grep -qx "  ok: 1 fetched, 1 unpacked trees and 0 selected files verified" "$t/v.log" && grep -qx "fetch.sh: all checksums verified" "$t/v.log" \
+   && PATH="$t/nonet:$PATH" NONET_LOG="$t/znonet.log" BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh --verify-only zdemo > "$t/v2.log" 2>&1 \
+   && grep -qx "  ok: 1 fetched, 1 unpacked trees and 0 selected files verified" "$t/v2.log" && grep -qx "fetch.sh: all checksums verified" "$t/v2.log" \
+   && printf 'int z;\n' | cmp -s - "$zc/zdemo/unpacked/pkg/z.c" && [ ! -e "$t/znonet.log" ]; then
+  pass "fetch.sh unpacks and verifies a zip record offline"
+  expect_listing_refused "fetch.sh refuses a zip archive whose member-path listing fails" \
+    unzip "-Z1" 1 "cannot list $zc/zdemo/z.zip: unzip -Z1 exited with status 3" "$zc" env BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh --verify-only zdemo
+  expect_listing_refused "fetch.sh refuses a zip archive whose member-type listing fails" \
+    unzip "-Z -l" 1 "cannot list $zc/zdemo/z.zip: the mode listing (unzip -Z -l | sed) exited with status 3" "$zc" env BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh --verify-only zdemo
+  expect_listing_refused "fetch.sh refuses a zip archive whose member-type listing's filter fails" \
+    sed "-n /^[-dl?]/p" 1 "cannot list $zc/zdemo/z.zip: the mode listing (unzip -Z -l | sed) exited with status 3" "$zc" env BENCH_CACHE="$zc" BENCH_MANIFEST="$t/ZMANIFEST" bench/fetch.sh --verify-only zdemo
+else fail "fetch.sh, zip record: $(tail -1 "$t/v.log")"; fi
+# The scan for unlisted files names unpacked literally, whatever the cache
+# path holds (#1580): with '[x]' in it, the tree is still left to its
+# comparison (not refused, file by file, as unexpected); with a '*' in it,
+# a nested directory of the record whose path a glob of the cache path
+# would match (x/nest/unpacked) is still scanned, so a stray file there is
+# refused. (The cache is named by its path relative to the repository,
+# tests/out/..., which holds no '[' or '*' of the checkout's own: the old
+# glob saw only the fixture's.)
+gb="$t/gl[x]"; mkdir -p "$gb" && cp -a "$t/cache/demo" "$gb/"
+if BENCH_CACHE="$rel/gl[x]" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then pass "fetch.sh --verify-only with '[x]' in the cache path"
+else fail "fetch.sh --verify-only with '[x]' in the cache path: $(tail -1 "$t/v.log")"; fi
+printf '#error stale\n' > "$gb/demo/stdio.h"
+if BENCH_CACHE="$rel/gl[x]" bench/fetch.sh --verify-only demo > "$t/v.log" 2>&1; then fail "fetch.sh --verify-only with '[x]' in the cache path must refuse a stray file"
+elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: demo: unexpected file in the cache: $rel/gl[x]/demo/stdio.h (not in tests/MANIFEST; remove it)" ] \
+     && ! grep -q "^  ok: " "$t/v.log" && ! grep -q "all checksums verified" "$t/v.log"; then
+  pass "fetch.sh --verify-only with '[x]' in the cache path refuses a stray file in the record"
+else fail "fetch.sh --verify-only, '[x]' in the cache path, a stray file: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+gsr="$rel/gs*" gs="$t/gs*"; mkdir -p "$gs/nest/x/nest/unpacked" && printf 'f\n' > "$gs/nest/x/nest/unpacked/f.txt"
+printf '[nest]\nkind: bench\nfetch: %s x/nest/unpacked/f.txt https://example.invalid/f.txt\n' "$(sha "$gs/nest/x/nest/unpacked/f.txt")" > "$t/NMANIFEST"
+if BENCH_CACHE="$gsr" BENCH_MANIFEST="$t/NMANIFEST" bench/fetch.sh --verify-only nest > "$t/v.log" 2>&1; then
+  printf '#error stale\n' > "$gs/nest/x/nest/unpacked/stdio.h"
+  if BENCH_CACHE="$gsr" BENCH_MANIFEST="$t/NMANIFEST" bench/fetch.sh --verify-only nest > "$t/v.log" 2>&1; then
+    fail "fetch.sh --verify-only with '*' in the cache path: a stray file in x/nest/unpacked must be refused"
+  elif grep -qF "unexpected file in the cache: $gsr/nest/x/nest/unpacked/stdio.h" "$t/v.log" && ! grep -q "^  ok: " "$t/v.log" \
+       && ! grep -q "all checksums verified" "$t/v.log"; then
+    pass "fetch.sh --verify-only with '*' in the cache path refuses a stray file in a nested directory named like unpacked"
+  else fail "fetch.sh --verify-only, '*' in the cache path: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+else fail "fetch.sh --verify-only with '*' in the cache path, before the stray file: $(tail -1 "$t/v.log")"; fi
+# The scan runs from where fetch.sh starts, so a relative PATH entry
+# never finds a program in the record's directory: a program planted in
+# the record that lists nothing, named find, or named bash (the
+# interpreter a find launcher names through /usr/bin/env), is itself
+# refused as an unexpected file (fetch.sh starts in the repository, which
+# has neither). The launcher is found through a relative PATH entry and is
+# run (its log). And a record directory that cannot be read (mode 300;
+# skipped for uid 0, which can usually bypass the permission) is refused
+# as one find could not list, before any verdict.
+pc="$rel/pcache"; printf '[pdemo]\nkind: bench\n' > "$t/PMANIFEST"
+for planted in find bash; do
+  rm -rf "$pc/pdemo" "$t/launch.log"
+  if ! { mkdir -p "$pc/pdemo" "$rel/launch" && printf '#!/bin/sh\nexit 0\n' > "$pc/pdemo/$planted" && chmod +x "$pc/pdemo/$planted" \
+         && [ -x "$pc/pdemo/$planted" ] \
+         && printf '#!/usr/bin/env bash\necho run >> %q\nexec %q "$@"\n' "$t/launch.log" "$(abs_tool find)" > "$rel/launch/find" \
+         && chmod +x "$rel/launch/find"; }; then
+    fail "fetch.sh, a planted $planted in the record: the fixture could not be made"
+  elif PATH=".:$rel/launch:$PATH" BENCH_CACHE="$pc" BENCH_MANIFEST="$t/PMANIFEST" bench/fetch.sh --verify-only pdemo > "$t/v.log" 2>&1; then
+    fail "fetch.sh --verify-only must refuse a planted $planted in a record, PATH starting with '.'"
+  elif grep -qF "pdemo: unexpected file in the cache: $pc/pdemo/$planted" "$t/v.log" && ! grep -q "^  ok: " "$t/v.log" \
+       && ! grep -q "all checksums verified" "$t/v.log" && [ -s "$t/launch.log" ]; then
+    pass "fetch.sh scans with the programs PATH names where it starts, not a planted $planted in the record"
+  else fail "fetch.sh, a planted $planted in the record: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+done
+if [ "$(id -u)" != 0 ]; then
+  mkdir -p "$pc/locked" && chmod 300 "$pc/locked"
+  printf '[locked]\nkind: bench\n' > "$t/LMANIFEST"
+  if BENCH_CACHE="$pc" BENCH_MANIFEST="$t/LMANIFEST" bench/fetch.sh --verify-only locked > "$t/v.log" 2>&1; then
+    fail "fetch.sh --verify-only must refuse a record directory it cannot read"
+  elif [ "$(tail -1 "$t/v.log")" = "fetch.sh: error: locked: find could not list the record directory $pc/locked (status 1), so a file not in $t/LMANIFEST may be hidden in it" ] \
+       && ! grep -q "^  ok: " "$t/v.log" \
+       && ! grep -q "all checksums verified" "$t/v.log"; then
+    pass "fetch.sh --verify-only refuses a record directory it cannot read"
+  else fail "fetch.sh --verify-only, a record directory it cannot read: wrong diagnostic: $(tail -1 "$t/v.log")"; fi
+  chmod 700 "$pc/locked"
+fi
+# A refusal after an archive with restrictive directories was extracted
+# leaves no scratch either: the record's first archive holds ro/ (mode
+# 555), ro/hid/ (000) and ro/wx/ (300), each with a file, and its
+# second's member-type listing fails (call 4 of tar -tvzf: each archive is
+# listed twice). Both for a fetch and with --verify-only (after a fetch
+# that made the tree, checked; under umask 022, so that the modes are the
+# archive's). Skipped for uid 0, which can usually bypass the modes.
+rc_="$t/rocache"; mkdir -p "$rc_/rodemo"
+python3 -I -c 'import io, sys, tarfile
+def add(t, name, mode, data=None):
+    i = tarfile.TarInfo(name); i.mode = mode; i.mtime = 0
+    if data is None: i.type = tarfile.DIRTYPE; t.addfile(i)
+    else: i.size = len(data); t.addfile(i, io.BytesIO(data))
+with tarfile.open(sys.argv[1], "w:gz") as t:
+    add(t, "ro", 0o555); add(t, "ro/r.txt", 0o644, b"r\n")
+    add(t, "ro/hid", 0o000); add(t, "ro/hid/h.txt", 0o644, b"h\n")
+    add(t, "ro/wx", 0o300); add(t, "ro/wx/w.txt", 0o644, b"w\n")
+with tarfile.open(sys.argv[2], "w:gz") as t:
+    add(t, "s.txt", 0o644, b"s\n")' "$rc_/rodemo/a.tar.gz" "$rc_/rodemo/b.tar.gz"
+printf '[rodemo]\nkind: bench\nfetch: %s a.tar.gz https://example.invalid/a.tar.gz\nfetch: %s b.tar.gz https://example.invalid/b.tar.gz\nunpack: a.tar.gz\nunpack: b.tar.gz\n' \
+  "$(sha "$rc_/rodemo/a.tar.gz")" "$(sha "$rc_/rodemo/b.tar.gz")" > "$t/RMANIFEST"
+if [ "$(id -u)" = 0 ]; then :
+elif (umask 022 && PATH="$t/nonet:$PATH" NONET_LOG="$t/nonet.log" BENCH_CACHE="$rc_" BENCH_MANIFEST="$t/RMANIFEST" bench/fetch.sh rodemo) > "$t/v.log" 2>&1 \
+     && [ "$(cat "$rc_/rodemo/unpacked/ro/r.txt")" = r ] && [ "$(stat -c %a "$rc_/rodemo/unpacked/ro" "$rc_/rodemo/unpacked/ro/hid" "$rc_/rodemo/unpacked/ro/wx" | tr '\n' ' ')" = "555 0 300 " ]; then
+  for vo in "" --verify-only; do
+    expect_listing_refused "fetch.sh ${vo:-(fetch)} removes scratch holding restrictive directories when a later listing fails" \
+      tar "-tvzf" 4 "cannot list $rc_/rodemo/b.tar.gz: tar -tvzf exited with status 3" "$rc_" env BENCH_CACHE="$rc_" BENCH_MANIFEST="$t/RMANIFEST" bench/fetch.sh $vo rodemo
+  done
+else fail "fetch.sh, a record with restrictive directories: $(tail -1 "$t/v.log")"; fi
+find "$rc_" -type d ! -perm -u+rwx -exec chmod u+rwx {} \; 2> /dev/null
 
 # Tool records are named: --kind=tool with none named is refused, not a
 # fetch of every tool record.

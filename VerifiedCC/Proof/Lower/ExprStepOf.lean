@@ -64,16 +64,20 @@ open VerifiedCC.Sem VerifiedCC.C.Mem VerifiedCC.Proof.CStep VerifiedCC.Proof.Pro
 /-! ### A statement of an operand's code -/
 
 /-- The first statements of a head's own code: an instruction other than
-a volatile access, or an `ite`. -/
+a volatile access and other than an atomic operation (`Instr.isAtomic`:
+an atomic access that hits a volatile bit has an `AtomVolInstrStep`
+instead, docs/design/ATOMICS.md's A5-1c-ii; lowering's atomic heads are
+`LowRAt`'s own constructors), or an `ite`. -/
 def CodeHead : St → Prop
-  | .instr i => Cfg.isVol i = false
+  | .instr i => Cfg.isVol i = false ∧ i.isAtomic = false
   | .ite .. => True
   | _ => False
 
 section
 variable {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m : C.Mem}
 
-/-- A list of statements starting with a non-volatile instruction or an `ite`. -/
+/-- A list of statements starting with a non-volatile, non-atomic
+instruction or an `ite` (`CodeHead`). -/
 def HeadOf : List St → Prop
   | s :: _ => CodeHead s
   | [] => False
@@ -83,11 +87,11 @@ theorem HeadOf.cons {c : List St} (h : HeadOf c) : ∃ s rest, c = s :: rest ∧
   | nil => exact h.elim
   | cons s rest => exact ⟨s, rest, rfl, h⟩
 
-theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) (hv : Cfg.isVol i = false) :
-    HeadOf (Overflow.setsFrom n es ++ [.instr i]) := by
+theorem headOf_setsFrom (n : Nat) (es : List AExpr) (i : Instr) (hv : Cfg.isVol i = false)
+    (ha : i.isAtomic = false) : HeadOf (Overflow.setsFrom n es ++ [.instr i]) := by
   cases es with
-  | nil => exact hv
-  | cons e es => obtain ⟨t, e⟩ := e; first | exact rfl | exact trivial
+  | nil => exact ⟨hv, ha⟩
+  | cons e es => obtain ⟨t, e⟩ := e; first | exact ⟨rfl, rfl⟩ | exact trivial
 
 /-- A head of a volatile access (`OwnAt.vload`, `vstore`): its own code is
 the one volatile instruction, a `vload` of a volatile lvalue conversion
@@ -99,8 +103,8 @@ def VolHead (k : C.RExpr) (c : List St) : Prop :=
       ∃ lv rv ty kl kr, k = .op (.assign lv rv) ty [kl, kr] ∧ lv.ty.quals.volatile = true ∧
         ∃ t p, ∃ v : Expr t, ∃ al, i = .vstore p v al)
 
-/-- **A head's own code starts with a non-volatile instruction or an
-`ite`** (`HeadOf`), or is
+/-- **A head's own code starts with a non-volatile, non-atomic
+instruction or an `ite`** (`HeadOf`), or is
 the `trap` of `__builtin_trap()`, or is a volatile access's
 (`VolHead`); at either flag. -/
 theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n') :
@@ -111,21 +115,21 @@ theorem OwnAt.headOf {fl : Bool} {k n c r n'} (ho : OwnAt X G ρ m fl k n c r n'
   | cond h =>
     left
     cases h with
-    | logAnd _ hc | logOr _ hc | condVoid _ _ hc | condVal _ _ hc => cases hc <;> first | exact rfl | exact trivial
-    | _ => first | exact rfl | exact trivial
+    | logAnd _ hc | logOr _ hc | condVoid _ _ hc | condVal _ _ hc => cases hc <;> first | exact ⟨rfl, rfl⟩ | exact trivial
+    | _ => first | exact ⟨rfl, rfl⟩ | exact trivial
   | ptrConv h =>
     left
     cases h with
-    | conv _ _ hx => cases hx <;> first | exact rfl | exact trivial
-    | neg => first | exact rfl | exact trivial
-  | ovf h => left; cases h <;> exact headOf_setsFrom _ _ _ rfl
-  | copy h => left; cases h <;> first | exact rfl | exact trivial
-  | va h => left; cases h <;> first | exact rfl | exact trivial
-  | logNot _ hc | toBool _ hc => left; cases hc <;> first | exact rfl | exact trivial
-  | logRight _ _ _ hsb => left; cases hsb <;> first | exact rfl | exact trivial
+    | conv _ _ hx => cases hx <;> first | exact ⟨rfl, rfl⟩ | exact trivial
+    | neg => first | exact ⟨rfl, rfl⟩ | exact trivial
+  | ovf h => left; cases h <;> exact headOf_setsFrom _ _ _ rfl rfl
+  | copy h => left; cases h <;> first | exact ⟨rfl, rfl⟩ | exact trivial
+  | va h => left; cases h <;> first | exact ⟨rfl, rfl⟩ | exact trivial
+  | logNot _ hc | toBool _ hc => left; cases hc <;> first | exact ⟨rfl, rfl⟩ | exact trivial
+  | logRight _ _ _ hsb => left; cases hsb <;> first | exact ⟨rfl, rfl⟩ | exact trivial
   | trap => exact .inr (.inl ⟨_, _, _, rfl, rfl⟩)
-  | fltConv _ _ _ _ hst _ => left; cases hst <;> first | exact rfl | exact trivial
-  | _ => left; first | exact rfl | exact trivial
+  | fltConv _ _ _ _ hst _ => left; cases hst <;> first | exact ⟨rfl, rfl⟩ | exact trivial
+  | _ => left; first | exact ⟨rfl, rfl⟩ | exact trivial
 
 /-- A step of a statement of an operand's code, in the lowered memory,
 is one in a C memory equal to it but for `extCalls`. -/
@@ -167,32 +171,34 @@ theorem codeStep_meas {s s' : St} {ρ' : Cfg.Temps} {m' : C.Mem} (h : CodeStep G
 end
 
 /-- **The target's step at a statement of an operand's code**, for a
-head that is a non-volatile instruction or an `ite` (`CodeHead`) and no
-call (`NotCall`): a step of the statement (`CodeStep`), or no
-`CodeStep` (`CodeStuck`), and the target goes wrong (`Lc.Step.instrUB`,
-`Lc.Step.iteUB`) or, at a failed exposure, refuses
-(`Lc.Step.exposeRefused`). -/
+head that is a non-volatile, non-atomic instruction or an `ite`
+(`CodeHead`) and no
+call (`NotCall`): a step of the statement (`CodeStep`), or the
+statement is stuck (`CodeStuck`: no step at the memory, or, for a
+`va_arg`, none once some addresses not yet revealed are fixed, so a
+`CodeStep` may still exist at the memory) and the target goes wrong
+(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`). -/
 theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s K a' stk' mL l t'}
     (hs : CodeHead s) (hnc : NotCall s) (hst : Lc.Step us E log (.stmt s K a' stk' mL) l t') :
     l = none ∧ ((∃ ρ' mL' s', CodeStep (a'.ctx us) a'.temps mL s ρ' mL' s' ∧
         t' = .stmt s' K { a' with temps := ρ' } stk' mL') ∨
-      (CodeStuck (a'.ctx us) a'.temps mL s ∧ (t' = .wrong ∨ t' = .refused))) := by
+      (CodeStuck (a'.ctx us) a'.temps mL s ∧ t' = .wrong)) := by
   cases s with
   | instr i =>
     have hi := hnc i rfl
     cases hst with
     | instr h => exact ⟨rfl, .inl ⟨_, _, _, .instr h, rfl⟩⟩
-    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, .inl h₂⟩, .inl rfl⟩⟩
-    | vaArgPlacedUB hva hr hno => exact ⟨rfl, .inr ⟨⟨hi, .inr ⟨hva, _, hr, hno⟩⟩, .inl rfl⟩⟩
-    | exposeRefused hf => exact ⟨rfl, .inr ⟨⟨rfl, .inl fun ⟨_, _, h⟩ => h.not_exposeFails hf⟩, .inr rfl⟩⟩
+    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, .inl h₂⟩, rfl⟩⟩
+    | vaArgPlacedUB hva hr hno => exact ⟨rfl, .inr ⟨⟨hi, .inr ⟨hva, _, hr, hno⟩⟩, rfl⟩⟩
     | call h => cases h <;> simp [Cfg.isCall] at hi
     | callUB h₁ => rw [hi] at h₁; cases h₁
-    | vol hv => have h' := hv.isVol; rw [show Cfg.isVol i = false from hs] at h'; cases h'
-    | volUB hv => rw [show Cfg.isVol i = false from hs] at hv; cases hv
+    | vol hv => have h' := hv.isVol; rw [show Cfg.isVol i = false from hs.1] at h'; cases h'
+    | volUB hv => rw [show Cfg.isVol i = false from hs.1] at hv; cases hv
+    | atomVol hv => have h' := hv.isAtomic; rw [hs.2] at h'; cases h'
   | ite c s₁ s₂ =>
     cases hst with
     | ite he hb => exact ⟨rfl, .inl ⟨_, _, _, .ite he hb, rfl⟩⟩
-    | iteUB h => exact ⟨rfl, .inr ⟨h, .inl rfl⟩⟩
+    | iteUB h => exact ⟨rfl, .inr ⟨h, rfl⟩⟩
   | _ => exact hs.elim
 
 /-! ### The step of a member's offset -/
@@ -250,7 +256,7 @@ theorem ownL_step {fl : Bool} {vo : Bool} (hA : AtomR X G L a) (hE : X.P.enums =
   have hb := MLAt.bounds hk
   have hK := isCtx_one (.member e cc i) ty
   refine ⟨_, rfl, by simpa using (WritesIn.nil (lo := n) (hi := n₁ + 1)).append (.instr (by simp [Instr.dst]; omega)),
-    rfl, fun _ h => by cases h; rfl, ?_⟩
+    ⟨rfl, rfl⟩, fun _ h => by cases h; rfl, ?_⟩
   rcases MLAt.catchUp hA hE hk rfl hg' ht' with ⟨q, fp, hsk, hq⟩ | hwk
   rotate_left
   · exact ⟨fun _ _ _ _ => .inl (hwk.ctx hK), fun _ => hwk.ctx hK⟩
@@ -360,7 +366,7 @@ theorem OwnAt.volCases {fl : Bool} {k n i r n'} (ho : OwnAt X G ρ m fl k n [.in
       C.alignOf X.T X.P.enums lv.ty.ty = some al ∧ lv.ty.quals.volatile = true ∧ volOk t (readKind X.T X.P.enums lv.ty) = true ∧
       i = .vstore a v al ∧ r = some ⟨t, v⟩ ∧ n' = n₂) := by
   rcases ho.headOf with hh | ⟨_, _, _, -, hct⟩ | ⟨i', hi', -, hk⟩
-  · exact absurd hi (by simpa [HeadOf, CodeHead] using hh)
+  · exact absurd hi (by simp only [HeadOf, CodeHead] at hh; simp [hh.1])
   · cases hct
   simp only [List.cons.injEq, and_true] at hi'; cases hi'
   rcases hk with ⟨e, cf, fe, rp, ty, kid, rfl, -, -, t, x, p, al, rk, rfl⟩ | ⟨lv, rv, ty, kl, kr, rfl, -, t, p, v, al, rfl⟩
@@ -664,7 +670,7 @@ theorem exprCode_step {vo : Bool} (hP : StepPartsAt fl) (hEnter : MidEnterAt fl)
     ⟨hAt, rfl, hmi, hinv.pos m rfl, by rw [CStep.comps_of_unit hx.act.prog, hx.ctx]; rfl,
       by rw [CStep.enums_of_unit hx.act.prog, hx.ctx]; rfl, ((hinv.volAcc hS.novol).star hrs).ctx hK, hinv.expAddr m rfl,
       RPT.of_plug (hK h h) (pt_rstar hrs hinv.paths.1)⟩
-  have hok := own_headOK hP henv hE hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh)
+  have hok := own_headOK hP henv hE hgh hth ho hcomb (by rintro rfl; exact hsh) (fun i hi => by subst hi; exact hsh.1)
   obtain ⟨-, hwr, -⟩ := MRAt.bounds ho.toMR
   obtain ⟨rfl, hstep | ⟨hstuck, -⟩⟩ := lcStep_code hsh hnc hst
   rotate_left
