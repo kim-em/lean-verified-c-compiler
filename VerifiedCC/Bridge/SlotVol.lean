@@ -14,10 +14,15 @@ machine. A frame's volatile bytes are those of its static slots whose
 declared type has a volatile bit there (`C.VolatileAt`, as a block of
 the slot's declared type has them, `C.Block.VolatileAt`): byte `j` of
 slot `d` at frame offset `o` of a frame with base `B` is the flat byte
-`B - o + j`. These are exact, not the slots' whole extents, so the
-bridge needs no premise on the units for them (as the former
-`Bridge.ProgOk.slotNoVol` was): a byte is volatile here exactly when the
-slot's block has a volatile bit there.
+`B - o + j`. These are exact, not the slots' whole extents: a byte is
+volatile here exactly when the slot's declared type has a volatile bit
+there. So the bridge needs no premise that the units' slots have no
+volatile bits (as the former `Bridge.ProgOk.slotNoVol` was). Their
+agreement with the live blocks (`Bridge/FrameVol.lean`) still uses
+facts about the program and the stack: the frame layout's
+well-formedness (`FrameLayout.WF`), distinct slot ids
+(`Cfg.FuncOk.slotIds`), and the slot instances' declared types
+(`ActRel.slotTy`).
 
 `slotVolB` is stated over the frame's data alone (its tables, unit,
 slots, layout and base), so that the flat `Cfg` machine
@@ -27,9 +32,11 @@ can share one definition.
 The test of a byte is classical (`C.VolatileAt` is a property of every
 leaf holding the bit, `C.Leaf`), behind a computable test of the type
 (`mayVolB`: the type is volatile-qualified at some array level, or holds
-a structure or union), which a type with no volatile bit fails
-(`VolFree.tyNoVol_noComp`), so a frame whose slots have neither
-evaluates by `decide`.
+a structure or union). A type that fails it has no volatile bit
+(`VolFree.tyNoVol_noComp`), so a frame whose slots all fail it
+evaluates by `decide`; a type that passes it (an unqualified structure
+too) goes to the exact test, which asks for a leaf at the bit and that
+every leaf holding it be volatile-qualified.
 -/
 
 namespace VerifiedCC.Bridge

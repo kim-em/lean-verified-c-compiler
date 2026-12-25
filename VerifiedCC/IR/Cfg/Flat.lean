@@ -53,7 +53,9 @@ promoted:
   slot's declared type has a volatile bit; the third volatile flip), as
   an ordinary access to a volatile byte is on the block side
   (`IR.NoVolHit`); a volatile access (`FAct.vinstr`) is not, and an
-  atomic access to one makes an event (`FAct.atomHit`). The block side's
+  atomic access that touches one is a hit (`FAct.atomHit`, the
+  classifier), which makes an event (`FStep.atomVol`) or, where the
+  access's own checks fail, goes wrong (`FStep.atomVolWrong`). The block side's
   one exception, an ordinary `load` of kind `entry` of an activation's
   slot (`IR.LoadOk`), is checked against `entryReserved`, which leaves
   the frames' volatile bytes out (`instrReserved`); the bridge shows from
@@ -277,8 +279,12 @@ noncomputable def frameVolB (a : FAct) (stk : List FFrame) (x : Nat) : Bool := a
 
 /-- **The volatile bytes** while activation `a` runs on call stack `stk`:
 the units' static objects' (`FlatLayout.volB`) and the live frames'
-(`frameVolB`). An ordinary access to one is undefined (`ordReserved`),
-an atomic access to one makes an event (`FAct.atomHit`). -/
+(`frameVolB`). This is the volatility mask of `ordReserved` and of
+`FAct.atomHit`; which access is defined at it is `instrReserved`'s and
+`FStep`'s: an ordinary access other than an entry read is not
+(`ordReserved`), an entry read is checked against `entryReserved`
+instead, and an atomic access that touches it is a hit, with an event
+(`FStep.atomVol`) or wrong (`FStep.atomVolWrong`). -/
 noncomputable def volAllB (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Bool :=
   FL.volB x || frameVolB a stk x
 
@@ -297,12 +303,15 @@ theorem ordReserved_eq (FL : FlatLayout) (a : FAct) (stk : List FFrame) :
 
 /-- The bytes the entry read of a volatile parameter (`Instr.isEntryLoad`)
 may not touch: those of `accReserved`, and the units' static objects'
-volatile bytes (`FlatLayout.volB`), not the frames' (`frameVolB`). The
-block semantics defines the read, an ordinary `load` of kind `entry`,
-at one of the activation's slots whatever its volatile bits
-(`IR.LoadOk`; C's `paramRead`, `C.EntryRead`); the flat machine defines
-it at a volatile byte of any frame, more than the block semantics,
-which the refinement permits. -/
+volatile bytes (`FlatLayout.volB`), not the frames' (`frameVolB`);
+`instrReserved` applies it to an entry read in place of `ordReserved`.
+The block semantics defines the read, an ordinary `load` of kind
+`entry`, at one of the activation's slots whatever its volatile bits
+(`IR.LoadOk`; C's `paramRead`, `C.EntryRead`). The flat machine's read
+is still undefined where its address does not evaluate, or a byte is in
+`entryReserved` or unmapped; a byte of `frameVolB` alone does not make
+it undefined, at any frame, more than the block semantics, which the
+refinement permits. -/
 def entryReserved (FL : FlatLayout) (a : FAct) (stk : List FFrame) (x : Nat) : Bool :=
   accReserved FL a stk x || FL.volB x
 
@@ -711,8 +720,10 @@ def FAct.instr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : In
       if z.toNat = 0 then none else
         pure (a.temps.set x (BitVec.ofInt 64 (((v.toNat : Int) - w.toNat) / z.toNat)), m)
   /- Milestone 9's atomic operations (docs/design/ATOMICS.md, PR A2),
-  under the sequential semantics: with one thread an atomic access is an
-  ordinary one, and its order changes nothing. An atomic load reads as
+  under the sequential semantics: with one thread an atomic access that
+  is no volatile hit (`FAct.atomHit`, taken by `FStep.atomVol` and
+  `FStep.atomVolWrong` instead) is an ordinary one, and its order
+  changes nothing. An atomic load reads as
   `load` does (for `fn`, a pointer to a function, the same eight bytes),
   an atomic store writes as `store` does, and a fence does nothing. -/
   | @Instr.aload t x p _ _ _ => do
@@ -818,7 +829,7 @@ def FAct.vinstr (FL : FlatLayout) (a : FAct) (R W : Nat → Bool) (m : FMem) : I
 
 /-- An atomic access (`aload`, `astore`, `armw`) whose bytes touch the
 volatile bytes while `a` runs on call stack `stk` (`volAllB`: the
-volatile static objects' extents, `FlatLayout.volB`, docs/design/ATOMICS.md,
+layout's static volatile byte ranges, `FlatLayout.volB`, docs/design/ATOMICS.md,
 A5-1c-iii; and the live frames' volatile slot bytes, `frameVolB`, the
 third volatile flip): the flat counterpart of the block rule's hit
 (`IR.AtomVolInstrStep`, `¬ IR.NoVolHit`), which the bridge shows agrees

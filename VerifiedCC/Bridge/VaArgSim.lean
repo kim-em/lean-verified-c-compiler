@@ -910,11 +910,13 @@ theorem instr_sim_va {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.F
 
 /-- **Instructions, at the flat machine's reserved bytes**
 (`Cfg.instrReserved`): `instr_sim_va` for the bytes `FStep.instr`
-checks. An entry read (`IR.Instr.isEntryLoad`) is checked against the
-static volatile bytes only (`Cfg.entryReserved`), which its slot misses
-(`hVs`); every other instruction against the static and the live frames'
-volatile bytes (`Cfg.volAllB`), which an ordinary access the source makes
-misses (`hVA`). -/
+checks. Every instruction is checked against `Cfg.accReserved`, which
+the source's accesses avoid (`hR`). To that an entry read
+(`IR.Instr.isEntryLoad`) adds the static volatile bytes only
+(`Cfg.entryReserved`), which its slot misses (`hVs`); every other
+instruction the static and the live frames' volatile bytes
+(`Cfg.volAllB`, `Cfg.ordReserved`), which an ordinary access the source
+makes misses (`hVA`). -/
 theorem instr_sim_rsv {X : Cfg.Ctx} {ρ : Cfg.Temps} {FL : FlatLayout} {a : Cfg.FAct} {stk : List Cfg.FFrame}
     {W : Nat → Bool} {m : Mem}
     (hI : MemInv ta m f) (hsym : AddrRel ta m X.sym (a.symAddr FL)) (hslot : AddrRel ta m X.slot a.slotAddr)

@@ -131,8 +131,9 @@ structure ActRel (FL : FlatLayout) (ta : TA) (m : Mem) (a : Cfg.Act) (fa : FAct)
   slotLive : ∀ s b, a.slots s = some b → ∃ blk, m.blocks b = some blk ∧ (blk.alive = true → b ∈ a.live)
   /-- A variadic activation's areas (`VaAt`). -/
   va : ∀ vf, a.va = some vf → VaAt ta m a fa vf
-  /-- A slot's current instance is of the slot's declared type, in its
-  function's tables and of its unit (`Cfg.AllocSlots`, `Cfg.BindParams`):
+  /-- A slot's live current instance (in `a.live`: `Cfg`'s `free` keeps
+  the slot's mapping but drops its block from the list) is of the
+  slot's declared type, in its function's tables and of its unit (`Cfg.AllocSlots`, `Cfg.BindParams`):
   the live frames' volatile bytes are those types' (`Cfg.FAct.volSlotB`;
   the third volatile flip). -/
   slotTy : ∀ b ∈ a.live, ∀ s d blk, a.slots s = some b → a.fn.slotDecl s = some d → m.blocks b = some blk →

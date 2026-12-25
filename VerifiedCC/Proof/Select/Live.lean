@@ -317,7 +317,7 @@ theorem vinstr_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S 
   | _ => simp [FAct.vinstr] at h
 
 /-- Whether an atomic access hits a volatile byte depends only on the
-temporaries it uses. -/
+temporaries it uses, given the same volatile bytes (`hV`). -/
 theorem atomHit_live {fa : FAct} {e₂ : FTemps} {S : List ATemp} (hA : LAgree S fa.temps e₂) {i : IR.Instr}
     (hS : ∀ v ∈ instrUses i, v ∈ S) {stk stk' : List Cfg.FFrame}
     (hV : Cfg.volAllB FL { fa with temps := e₂ } stk' = Cfg.volAllB FL fa stk) :

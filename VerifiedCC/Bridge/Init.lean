@@ -81,13 +81,14 @@ def VolCover (ta : TA) (m : Mem) (V : Nat → Bool) : Prop :=
 /-- **Where the volatile bits of the live objects are**, as the frame
 invariant keeps it (`FrameInv.cover`): at a byte of the layout's static
 volatile ranges (`FlatLayout.volB`), or at a stack byte of a block that
-is no allocation of the environment, a slot instance (the third
-volatile flip: a slot's declared type may have volatile bits). The
-environment's new blocks have no declared type, a variadic area and a
-function block have none either. With the stack's shape this gives
-`VolCover` of the static and the live frames' volatile bytes
-(`Cfg.volAllB`; `Bridge/FrameVol.lean`), with no premise on the units'
-slots. -/
+is no allocation of the environment (the third volatile flip: a slot's
+declared type may have volatile bits). The predicate alone does not
+make such a block a slot instance; with the stack's shape (`StackOwn`,
+`ActRel`) `run_volCover` shows it is one, and so gives `VolCover` of
+the static and the live frames' volatile bytes (`Cfg.volAllB`;
+`Bridge/FrameVol.lean`), with no premise that the units' slots have no
+volatile bits. The environment's new blocks have no declared type, a
+variadic area and a function block have none either. -/
 def VolCoverStk (FL : FlatLayout) (ta : TA) (m : Mem) : Prop :=
   ∀ b blk a j k, m.blocks b = some blk → blk.alive = true → blk.isObject = true → ta b = some a →
     blk.VolatileAt j k → FL.volB (a + j) = true ∨ (blk.owner ≠ .envHeap ∧ FL.stackLo ≤ a + j ∧ a + j < FL.top)

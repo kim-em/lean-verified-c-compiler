@@ -89,11 +89,13 @@ Such a byte meets no live object except as a byte of that object with
 a volatile bit (`VolAt`), so an ordinary access the source makes that
 hits no volatile bit of its object (`IR.NoVolHit`) touches none
 (`VolAt`, `Bridge/Init.lean`). An ordinary `entry` load (`IR.LoadOk`)
-may read volatile bits of its block, a slot; it touches none of the flat
+may read volatile bits of its block, a slot, and so may touch the
+slot's volatile bytes in `Cfg.volAllB`; it touches none of the *static*
 volatile bytes for a separate reason, the slot's place in the stack
 (`ActRel.slot_notVol`, `FlatLayout.WF.volB_stack`; the premise `hVs` of
-`instr_sim`, for an entry read only, which the flat machine checks
-against the static volatile bytes alone, `Cfg.instrReserved`). -/
+`instr_sim`, for an entry read only). The flat machine checks an entry
+read against `accReserved` and the static volatile bytes alone
+(`Cfg.instrReserved`, `Cfg.entryReserved`). -/
 
 /-- With no bytes, `VolAt` is trivial. -/
 theorem VolAt.of_false {V : Nat → Bool} (h : ∀ x, V x = false) : VolAt ta m V :=

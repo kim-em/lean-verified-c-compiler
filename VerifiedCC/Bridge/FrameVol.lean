@@ -27,10 +27,11 @@ activation (`run_volAt`, `run_volCover`):
   `Cfg.FuncOk.slotIds`), or a variadic area, disjoint from every slot
   (`FrameLayout.WF.va`) or above them; the live instances of the other
   frames lie in those frames (`CallStep.live_loc`, `VaOutAt`); no
-  allocation of the environment meets a frame byte, which a call holds
-  (`run_frame_held`, `stk_frame_held`; a pending frame's slots lie
-  above its argument window, `FAct.Room`); and every other block is
-  outside the stack (`StackOwn`);
+  allocation of the environment meets a frame's slot bytes, which a
+  call holds (`run_frame_held`, `stk_frame_held`; a pending frame's
+  argument window may hold such an allocation, but its slots lie above
+  that window, `FAct.Room`); and every other block is outside the
+  stack (`StackOwn`);
 * a volatile bit of a slot instance is a volatile slot byte of its
   frame (`ActRel.slotTy`), and a variadic area has none
   (`ActRel.vaTy`).

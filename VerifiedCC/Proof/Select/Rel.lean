@@ -266,8 +266,10 @@ theorem vrsv_eq {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : F
 /-- Selection's ordinary accesses refuse the bytes the flat machine's
 entry read does (`Cfg.entryReserved`): those of `vrsv_eq`, and the same
 static volatile bytes (`FlatLayout.volB`; volatile part (c), c-1c-ii-b).
-Every other flat instruction refuses more (`Cfg.instrReserved`: the live
-frames' volatile bytes too, `Cfg.frameVolB`, the third volatile flip),
+Every other flat instruction refuses at least these (`Cfg.instrReserved`,
+`rsv_le`), and besides them any volatile bytes of the live frames
+(`Cfg.frameVolB`, the third volatile flip; none when every live slot is
+plain),
 and a flat instruction defined under more is defined, with the same
 result, under fewer (`Cfg.FAct.instr_mono`). `selInstr_on` runs a defined
 flat instruction's tile under this predicate: the tile succeeds under
