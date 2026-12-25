@@ -20,11 +20,14 @@ the interfaces really are independent of the old premise, before the
 third flip's intake admits such a unit.
 
 The parameter's received type is its declared type, `volatile int`
-(`vp`). With the unqualified received type `int` that the frontend
-gives (`TInvTests.volParam`), `IncomingOK` fails: `Slice.QualType.slice?`
-types `int` and refuses `volatile int` (`volParam_not_incomingOK`).
-The third flip has to restate `IncomingOK` (and `UnitsAt.incoming`) for a
-volatile parameter.
+(`vp`), as the frontend gives it for a prototyped definition
+(`LocalFlipTests.parsedObjs`). With an unqualified received type `int`
+(`TInvTests.volParam`, hand-built; the received type of a K&R definition
+`void f(p) volatile int p; { }`), `IncomingOK` fails:
+`Slice.QualType.slice?` types `int` and refuses `volatile int`
+(`volParam_not_incomingOK`). So the third flip has to restate
+`IncomingOK` only for volatile parameters of K&R definitions, which the
+slice admits (`Slice.checkFunction`, its K&R check).
 
 Owner: lane A.
 -/
@@ -74,8 +77,8 @@ theorem vu_not_autoNoVol : ¬ OldAutoNoVol Target.x86_64_linux vu := fun h => by
   have := h vf (by simp [vu]) vb rfl vp.var (by simp [vb]) [] 0 vp.var.type rfl
   cases this
 
-/-- With the frontend's unqualified received type (`volParam`), the unit
-is not `IncomingOK`. -/
+/-- With a hand-built unqualified received type (`volParam`, as a K&R
+definition's), the unit is not `IncomingOK`. -/
 theorem volParam_not_incomingOK : ¬ Proof.Progress.IncomingOK volUnit := fun h => by
   have := (h volFn (by simp [volUnit]) volBody rfl volParam (by simp [volBody])).1
   revert this; decide +kernel

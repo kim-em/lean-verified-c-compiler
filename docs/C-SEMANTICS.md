@@ -19677,7 +19677,7 @@ refusal.
   `C.openLTS`, from the waiting state `(.wait [] m₀, [])` is stuck). `InSlice` alone
   is not enough (`ScopeTests.checkGap` passes it with a local whose
   binding is never allocated). `Main.progressUnits` takes the units'
-  `Typed`, `Scoped`, `Proof.Progress.IncomingOK`, `Proof.Progress.MemResOK` and `Proof.Progress.AutoNoVol`, and
+  `Typed`, `Scoped`, `Proof.Progress.IncomingOK` and `Proof.Progress.MemResOK`, and
   `Main.compile_no_stuck` discharges them from `Intake`. The
   interpreter soundness and adequacy results of PLAN.md, relating the
   frontend's reference interpreter to this semantics, are not proved
