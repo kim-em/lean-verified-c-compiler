@@ -8,15 +8,16 @@ import VerifiedCC.Proof.Progress.Step
 # Progress of the source semantics for the first slice
 
 `C.progress`: linked units satisfying `UnitsAt ⟨fl, vo, false, mem⟩` (see it: the linked
-target, `TypedAt fl` at either flag of the floats slice, `Scoped`, the
+target, `Typed.checkAt fl … mem` at either flag of the floats slice and
+either `mem` (calls returned in memory at statement position), `Scoped`, the
 parameters' received types (`incoming`, and up to typedef names and
 qualifiers `incomingTy`), the result facts of definitions returning in
 memory (`memRes`))
 never get stuck in the open semantics from
 a startup memory. Every reachable state satisfies
-the invariants (`SJInvAt.star`, `sjInv_init`), and every state satisfying
-them is final, undefined behaviour, an environment violation or a trap,
-or has a step (`SInvAt.progress`).
+the invariants (`SJRInvAt.star`, `sjInv_init`), and every state satisfying
+them is final, undefined behaviour, an environment violation, a fault
+(a trap or a refusal), or has a step (`SInvAt.progress`).
 
 `progress_units` is for the units linked at `Target.x86_64_linux`, at
 any profiles (the composition gives each unit its own, its edition

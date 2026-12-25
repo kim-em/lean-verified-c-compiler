@@ -17,8 +17,10 @@ one (`ActOK.resDest`); an internal call whose type returns no structure
 or union is compatible with a definition that returns none
 (`compat_ret_notComp`); a return with a value of
 the shape the invariant records (`RetMemOK`) stores it when the result
-object is valid (`Step.retOutMem`), with fallbacks otherwise; falling
-off the end stores nothing (`Step.retOutMemMissing`).
+object is valid (`Step.retOutMem` to the environment,
+`Step.retInternalMem` to an internal caller), with fallbacks otherwise;
+falling off the end stores nothing (`Step.retOutMemMissing`,
+`Step.retInternalMemMissing`).
 
 Owner: lane A.
 -/

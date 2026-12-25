@@ -3218,7 +3218,7 @@ destination's padding through a character type is defined. Indeterminate member 
   (`Mem.Consistent`, as every other allocation of the model asks: a
   block's objects, `alloca`'s, the parameters', a variadic call's areas);
   where it has none, no call step applies and the call is undefined
-  (`Step.callUB`): the resource limit of *Restrictions of the supported
+  (`Step.callUB`, within its guards): the resource limit of *Restrictions of the supported
   domain*, 1. A future rule for an array member of a call's value
   (`f().a`; scalar and structure members already have `Red.memberVal`
   and `Red.memberValAgg`, on the value) must revisit the choice. Its

@@ -242,10 +242,13 @@ structure InvAt (fl : Bool) (vo : Bool) (ps : List Program) [Profiles ps] (s : C
   `ResDest.lean`; kept by `resDests_step`), for the lowered return's
   `copy` (`InvAt.resNoVolHit`). -/
   resDests : ∀ m, memOf s = some m → ResDests (srcL ps) m s
-  /-- The activations directly above internal frames have no result
-  object, and a waiting stack has no internal frame on top
-  (`Progress.RInv`, `Progress/ResInv.lean`; kept by `Progress.RInv.step`):
-  a returning activation with a result object returns to the environment. -/
+  /-- The result invariant of the progress proof (`Progress.RInv`,
+  `Progress/ResInv.lean`; kept by `Progress.RInv.step`): the activation
+  directly above an internal frame has no result object or one of the
+  frame's temporaries, and a waiting stack has no internal frame on top.
+  With the typing invariant (`TInvAt`, no temporaries in the slice), the
+  first is none (`intRes_none`): a returning activation with a result
+  object returns to the environment. -/
   intRes : Progress.RInv (srcL ps) s
   /-- Every block an activation names is writable storage of the
   declared type of the activation's object by that name (`StateLocalTys`,

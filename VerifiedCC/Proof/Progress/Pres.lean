@@ -677,8 +677,10 @@ theorem enter_fun (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true → vo
     fun b hb => .inl (af.onto (List.nodup_append.1 hnd).1 b hb)⟩⟩
 
 /-- **Entering a function whose result is returned in memory**, by a call
-in (`Step.callIn` with `InArgs.mem`): as `enter_fun`, at the activation
-whose result destination is the result object (`Act.startIn`). -/
+in (`Step.callIn` with `InArgs.mem`) or an internal call
+(`CallStep.internalMem`, `CallStep.internalMemVol`): as `enter_fun`, at
+the activation whose result destination is the result object
+(`Act.startIn`). -/
 theorem enter_funMem (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true → vo = false) {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody}
     (hdef : L.funDefIn u sym = some (d, body)) {m m' : Mem} {stk : List Frame} (hm : MemOKAt ⟨fl, vo, va, mem⟩ L m [] stk)
     {p : Ptr} {vs : List Val} {a' : Act} {bs : List BlockId}
@@ -1368,7 +1370,6 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true → 
             · exact hm.2.2 f hf⟩
       have := enter_fun hU hvv hdef hm₁ hbind hrf
       rwa [entryS_of_vol hv] at this
-    -- The slice admits no internal call returned in memory.
     -- A call returned in memory: the result object is a fresh temporary
     -- of the full expression, in the caller's scopes (`MemOKAt.allocTmp`).
     | internalMem hp _ _ _ _ _ _ hdef _ _ _ _ hnv hrm _ _ halloc hcons hbind =>
@@ -1423,7 +1424,6 @@ theorem SInvGR.step (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true → 
           · exact ⟨by rw [Act.outDest_none_eq hact.outDest]; exact hsusp.sk (Keep.sizeKeep hkp), .inl ⟨hact.outDest, hrf⟩⟩
           · exact hm'.2.2 f hf⟩
   -- Full expressions.
-  -- No slice state has temporaries (`GoodCAt`).
   | @tmpsEnd r bs c k a stk m hd =>
     obtain ⟨hm, hact, P, B, hP, he, hh, hl, ⟨hc, hnt⟩, hk⟩ := hs
     obtain ⟨k₀, hk₀, rfl, hsc, hdrop⟩ := GoodKTAt.scopes hk

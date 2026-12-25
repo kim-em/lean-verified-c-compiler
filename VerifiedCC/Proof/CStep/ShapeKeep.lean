@@ -221,7 +221,8 @@ elab "shk_sat" : tactic => withMainContext do
       pure [g]
 
 /-- An update of a block `b` of `Y`, from a memory `S` it keeps the
-shape of: the new block has the alignment and kind of `S`'s. -/
+shape of: the new block has the alignment, kind, size and declared type
+of `S`'s (`SameShape`). -/
 theorem shk_update_after {S Y : Mem} {b : BlockId} {blk' : Block} (h : ShapeKeep S Y)
     (hs : ∀ x, b < S.next → S.blocks b = some x → SameShape x blk') :
     ShapeKeep S (Y.update b blk') := by

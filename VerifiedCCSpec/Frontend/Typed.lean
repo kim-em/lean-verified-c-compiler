@@ -283,7 +283,8 @@ even for a K&R definition) has a prototype and is not variadic (the type
 `func` checks otherwise,
 `Slice.namedType (Slice.defType f b)`, is prototyped and not variadic for
 every definition), its parameters those `funTypeOk` admits. Only a definition's type (`func`); a call through
-such a type stays outside the typing (`funTypeOk`, `node'`). -/
+such a type is typed only at statement position, at `mem` (`memStmt`),
+and stays outside the expression typing (`funTypeOk`, `node'`). -/
 def defRetMemOk (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (floats : Bool := false) → (vol : Bool := false) → Bool
   | false, vo => C.retInMem T P.composites P.enums f.type.ret.ty && f.type.prototyped && !f.type.variadic &&
@@ -1080,7 +1081,7 @@ def memCallOk (X : Ctx) (fn : Expr) (args : Array Expr) (fty : FunType) (ty : Qu
 
 /-- The two expression statements with a call whose result is returned
 in memory that the typing admits (Quake Q5 PR C2-low-1b): the call, its
-value discarded, and a structure or union assignment from it to a
+value discarded, and a structure assignment from it to a
 designator `l` of no effect, not volatile, of the call's type, which the
 slice copies (`Slice.copyOk`). Nowhere else is such a call typed
 (`funTypeOk`). -/
@@ -1526,8 +1527,8 @@ With `atom` (milestone 9, docs/design/ATOMICS.md, A5-2), the value forms
 of the atomic operations on a scalar object are typed (`node'`, `atomTyOf`)
 and an `_Atomic` subobject is initialised at its non-atomic type
 (`atomView`); `check` pins `atom := false` until A6.
-With `mem` (C2-low-1b), a call returned in memory at statement position
-(`memStmt`) is typed; `check` pins `mem := false` until the lowering
+With `mem` and not `vla` (C2-low-1b), a call returned in memory at statement
+position (`memStmt`) is typed; `check` pins `mem := false` until the lowering
 simulates it (C2-low-1b-iii). -/
 def checkAt (floats : Bool) (p : Program) (vla : Bool := false) (vol : Bool := false) (atom : Bool := false) (mem : Bool := false) : Bool :=
   (p.functions.toList.filterMap fun f => if f.body.isSome then some f.symbol else none).Nodup &&

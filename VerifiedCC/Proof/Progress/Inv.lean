@@ -338,7 +338,7 @@ def stepRefs : InitStep → List String
 
 /-- A statement of the activation `a` (of a function of unit `P`) with
 the names `B` in scope, typed at the flags `F` (`Typed.stmt` at
-`F.fl`, `F.va` and `F.vo`), and at `F.va` with no form excluded at `va`
+`F.fl`, `F.va`, `F.vo` and `F.mem`), and at `F.va` with no form excluded at `va`
 (`Stmt.hasVlaStore`). -/
 def GoodSAt (F : Flags) (P : Program) (a : Act) (B : List String) (s : Stmt) : Prop :=
   ((!F.va || !Stmt.hasVlaStore s) && Typed.stmt (ctxOf P a) a.fn.type.ret s F.fl F.va F.vo false F.mem) = true ∧ scS P.enums B s = true ∧ (∀ x ∈ Typed.blockVars s, x ∉ B) ∧
@@ -531,9 +531,10 @@ def _root_.VerifiedCC.C.ExprCont.tmpsOf : ExprCont → List BlockId
   | _ => []
 
 /-- The result temporary of a pending call out (`Act.outDest`,
-`CallStep.externalMem`): none for a result returned in registers, else
-the whole of one of the temporaries of the full expression the call is
-in, of the result type's size. -/
+`CallStep.externalMem`): none for a result returned in registers (or
+none at all), else a pointer to the whole of one of the temporaries of
+the full expression the call is in (`ExprCont.tmpsOf`), at a result type
+that has a size and an alignment. -/
 def PendOutAt (L : Linked) (rt : QualType) (a : Act) (c : ExprCont) : Prop :=
   (a.outDest = none ∧ retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = false) ∨
     ∃ b, a.outDest = some (.blk b 0 .whole) ∧ retInMem L.target (L.comps a.unit) (L.enums a.unit) rt.ty = true ∧
@@ -541,7 +542,9 @@ def PendOutAt (L : Linked) (rt : QualType) (a : Act) (c : ExprCont) : Prop :=
       (objAlign L.target (L.comps a.unit) (L.enums a.unit) rt.ty).isSome
 
 /-- A suspended frame: a pending call out's activation, which resumes
-without its result temporary (`Step.extRet`), as `SuspOKAt` has it. -/
+with its result temporary's metadata cleared (`Act.outDest := none`,
+`Step.extRet`; the temporary stays live until `Step.tmpsEnd`), as
+`SuspOKAt` has it. -/
 def FrameOKAt (F : Flags) (L : Linked) (m : Mem) : Frame → Prop
   | .internal e c k a => SuspOKAt F L m e c k a
   | .pending _ _ _ rt e c k a => SuspOKAt F L m e c k { a with outDest := none } ∧ PendOutAt L rt a c
