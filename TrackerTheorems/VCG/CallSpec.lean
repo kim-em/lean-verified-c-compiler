@@ -348,7 +348,7 @@ theorem reach_callG {I W Q : State × List Event → Prop} {K : BlockId → Prop
   refine (reach_enterG (W := W) (gen := gen) (ty := ty) (cat := cat) (l := l) hc hk hIK hI hfs hv).bind ?_
   rintro _ ⟨fp, hfp, rfl⟩
   have hIe : I (entryState L u d b m₀ vs (.internal (.hole fp) c kk a :: stk), log) :=
-    hIK _ _ log m₀ _ rfl rfl (Kept.pushArgs hk.fit hK) hI
+    hIK _ _ log m₀ _ rfl rfl (Kept.pushArgs hk.fit hk.ok hK) hI
   refine hS log Q m₀ _ vs hIe hk.ok hpre fun k' m₂ a' w log' hI' hfn hok₂ hpo => ?_
   refine reach_retInternal (by rw [hfn]; exact hk.callee.retMem _) ((hsc _ _ _ hpo).passable _)
     (by rw [hfn]; exact hk.callee.noreturn) ⟨fp, _, .here⟩ hI' fun fp' e' hpr => ?_
