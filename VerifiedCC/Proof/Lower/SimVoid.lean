@@ -357,7 +357,7 @@ theorem lowR_void {X : ECtx} {Y : Typed.Ctx} {va vo am : Bool} :
     cases va <;> cases vo <;> (revert ht; simp only [Typed.expr, Typed.node', Typed.qIsVoidPtr, Typed.qIsVPtr, vmSlice_void hv, hv, VerifiedCC.C.fromVoidPtr, Typed.qIsInt, Typed.qIsIntTy, Typed.isIntTy, Typed.constOk, Typed.qIsPtr, Typed.qIsFnPtr, Typed.isFnPtrE, Typed.isScalar, Typed.isPtr, Typed.isInt, Typed.tyOf, Typed.qIsBool, Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true, and_imp, hs, hsV, identityPtrCast_none hsV]; intros; simp_all [eq_comm (a := (none : Option Slice.Ty))])
 
 /-- The operands of a typed `void` `?:` are typed `void` expressions. -/
-theorem condVoid_kids {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y fl vo (.mk (.cond c a b) ty cc l))
+theorem condVoid_kids {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h : SrcTAt Y fl false vo (.mk (.cond c a b) ty cc l))
     (hv : ty.ty = .void) :
     Typed.expr Y a fl false vo = true ∧ a.ty.ty = .void ∧ Typed.expr Y b fl false vo = true ∧ b.ty.ty = .void := by
   have hn : ∀ (h : Typed.node' Y ty (.cond c a b) fl false vo = true),
@@ -388,7 +388,7 @@ theorem condVoid_kids {vo : Bool} {fl : Bool} {Y : Typed.Ctx} {c a b ty cc l} (h
 /-- **The premise of `MRAt.condVoidRight`**: the chosen operand of a typed
 `void` `?:` has no lowered result. -/
 theorem condVoid_branch {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a b ty cc l}
-    (h : SrcTAt Y fl vo (.mk (.cond c a b) ty cc l)) (hv : ty.ty = .void) (br : Bool) {n code r n'}
+    (h : SrcTAt Y fl false vo (.mk (.cond c a b) ty cc l)) (hv : ty.ty = .void) (br : Bool) {n code r n'}
     (hl : LowRAt X fl (if br then a else b) n code r n') : r = none := by
   obtain ⟨ha, hav, hb, hbv⟩ := condVoid_kids h hv
   cases br
@@ -398,7 +398,7 @@ theorem condVoid_branch {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {c a 
 /-- The right operand of a typed `void` comma is a typed `void`
 expression, so it has no lowered result. -/
 theorem commaVoid_right {vo : Bool} {fl : Bool} {X : ECtx} {Y : Typed.Ctx} {a b ty cc l}
-    (h : SrcTAt Y fl vo (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
+    (h : SrcTAt Y fl false vo (.mk (.comma a b) ty cc l)) (hv : ty.ty = .void) {n code r n'} (hl : LowRAt X fl b n code r n') :
     r = none := by
   rcases h with h | h | h | h
   · replace h := expr_void h hv (fun _ _ _ h => by cases h)

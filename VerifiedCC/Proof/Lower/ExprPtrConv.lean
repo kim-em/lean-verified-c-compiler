@@ -79,7 +79,7 @@ theorem ptrConv_conv {fl : Bool} {vo : Bool} {Y : Typed.Ctx} {p i : Ast.Expr} {s
     {s : St} {rest : List St}
     (henv : NodeEnv X G L a (.op (.ptrAdd p i sz sub) ty [kp, ki]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.ptrAdd p i sz sub) ty [kp, ki]))
-    (ht : TRAt Y fl vo (.op (.ptrAdd p i sz sub) ty [kp, ki]))
+    (ht : TRAt Y fl false vo (.op (.ptrAdd p i sz sub) ty [kp, ki]))
     (hmp : MRAt X G ρ m fl kp n [] (some ⟨.ptr, vp⟩) n₁) (hmi : MRAt X G ρ m fl ki n₁ [] (some vi) n₂)
     (hx : PtrAddR vp sz vi sub n₂ cx x n₃) (hvi : ValOkAt X.P.enums true i.ty (some vi)) (hc : s :: rest = cx) :
     (∀ ρ' m' s', CodeStep G ρ m s ρ' m' s' →
