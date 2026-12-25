@@ -17,8 +17,9 @@ folding; section 3.3, *B3*), and M3-b and M3-c-1 (slot promotion's
 checker and its selection; section 3.3,
 *M3*), and M3-c-2's first part (the rewrite and the pass `promote`,
 which runs M3-c-1's selection and which no schedule enables yet, with the privacy of promoted slots proved and the invariant
-of its simulation defined), and M3-c-2b-i (the invariant kept by every
-step, over any tracking of the execution; the simulation is
+of its simulation defined), and M3-c-2b-i (the invariant preserved
+along every valid tracking of the execution from a state meeting its
+premises, and every such execution tracked; the simulation is
 M3-c-2b-ii); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
@@ -1843,21 +1844,31 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   definition is in scope at the point determinate.
   M3-c-2b-i (`Proof/Opt/PromoteKeep.lean`, `PromoteFlow.lean`,
   `PromoteClaims.lean`, `PromoteFlowStep.lean`): every step keeps the
-  invariant (`Promote.inv_step`, `inv_star`), when its tracking moves as
-  `TrkStep` says (points by `Ssa.adv`; the candidates' temporaries of an
-  activation running the rewrite as the rewrite sets them, `certT`, and
-  kept across edges, calls and returns, `PromAgree`). The only premise on
-  the pass's choice is that a chosen function found by `Cfg.funcIn` is in
-  SSA form (`hEn`), which `Pass.Some`'s `needsSsa` premise gives. Every
-  execution has a tracking (`trk_total`, `trkStar_of_star`), so the
-  invariant is not vacuous; but `trk_total` is existential, and on its
-  own `inv_star` constrains nothing about the rewritten program's actual
-  temporaries. M3-c-2b-ii's first obligation is realisability,
-  `Promote.trk_target`: along the simulation, the records read off the
-  rewritten execution's activations (each one's point, whether it runs
-  the rewrite, and its actual temporaries) satisfy `TrkStep` at every
-  input step, so they form a `TrkStar` trace and `inv_star` applies to
-  them. The simulation, its composition with `ssaSel`'s, and
+  invariant (`Promote.inv_step`), when its tracking moves as `TrkStep`
+  says: points by `Ssa.adv`; at an instruction, the candidates'
+  temporaries of an activation running the raw rewrite set as its added
+  `set` sets them (`certT`); across edges, resumptions of a caller and
+  external returns, the surviving record's kept (`PromAgree`); a call or
+  callback pushes a record with the pass's flag, a return out pops one.
+  `inv_star` consumes a `TrkStar` and carries the invariant along it.
+  The only premise on the pass's choice is `hEn`: every selected input
+  function found by `Cfg.funcIn` is in SSA form of its non-floating
+  temporaries (`SsaIntF`), which `Pass.Some`'s `needsSsa` premise gives.
+  Every step has a tracking given only the records' number
+  (`trk_total`), and every execution from a state with `Promote.Inv`,
+  `Prune.Inv` and `LO`, under `SymBelow` (`hS`) and `hEn`, has a
+  `TrkStar` (`trkStar_of_star`), so the invariant is not vacuous; but
+  `trk_total` is existential, and on its own `inv_star` constrains
+  nothing about the rewritten program's actual temporaries. M3-c-2b-ii's
+  first obligation is realisability, `Promote.trk_target`: along the
+  simulation, the records read off the activations of the intermediate
+  raw rewrite's execution (`rwFunc`, before SSA construction; each
+  record's point, whether it runs the rewrite, and its actual
+  temporaries) satisfy `TrkStep` at every input step, so they form a
+  `TrkStar` trace and `inv_star` applies to them. The final program's
+  maps are not those: SSA construction renames `pT` and may add an
+  entry jump; it is related to the raw execution by the `ssaSel`
+  composition. The simulation, its composition with `ssaSel`'s, and
   `Pass.Correct` for `promote` follow. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).

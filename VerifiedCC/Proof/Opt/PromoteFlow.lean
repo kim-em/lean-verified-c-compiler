@@ -35,22 +35,24 @@ open VerifiedCC.Compile.Opt (selection Sel Cand candTab stepC claimed promT detE
 open VerifiedCC.Proof.Opt (proj SState Determ step1)
 open VerifiedCC.Proof.Opt.Priv (MemOK ValRef CtxOK candSlots)
 
-/-- Candidate `c`'s temporary in the rewrite of `f`. -/
+/-- Candidate `c`'s temporary in the raw rewrite of `f` (`rwFunc`,
+before SSA construction renames it). -/
 def pT (f : Func) (c : Cand) : ATemp := ⟨c.ty, promT (Compile.Ssa.modulus f) c c.ty⟩
 
-/-- **The value stored that the rewrite copies to candidate `c`'s
-temporary** at instruction `i`, before rounding: the operand's value
-(or `none` if it does not evaluate), when `i` is a store or
-initialisation of `c`'s slot at `c`'s type that the claims certify
-determinate (`rwWrite`'s added `set`, which rounds it, `certT`); none
-otherwise. -/
+/-- **The stored operand's value** at instruction `i`, before rounding,
+when `i` is a store or initialisation of `c`'s slot at `c`'s type that
+the claims certify determinate (or `none` if the operand does not
+evaluate); none otherwise. This is a calculation on the operand only:
+it says nothing of whether the write succeeds. When it does, the raw
+rewrite's added `set` (`rwWrite`) copies this value, rounded, to `c`'s
+temporary (`certT`). -/
 def certV (D : Claims) (c : Cand) (X : Cfg.Ctx) (ρ : Cfg.Temps) : Inst → Option Val
   | .op (.store (t := t) (.slot s) e _) => if s = c.slot ∧ c.ty = t ∧ detE D e = true then e.eval X ρ else none
   | .op (.init (t := t) (.slot s) e _) => if s = c.slot ∧ c.ty = t ∧ detE D e = true then e.eval X ρ else none
   | _ => none
 
-/-- The rewritten temporary after `i`: the certified value rounded, or
-the one before. -/
+/-- The raw rewrite's temporary for `c` after a successful step of `i`
+and its added `set`: the certified value rounded, or the one before. -/
 def certT (f : Func) (D : Claims) (c : Cand) (X : Cfg.Ctx) (ρ ρt : Cfg.Temps) (i : Inst) : Val :=
   match certV D c X ρ i with
   | some v => Proof.Opt.roundVal c.ty v

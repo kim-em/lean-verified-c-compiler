@@ -8,13 +8,17 @@ import VerifiedCC.Proof.Opt.PromoteClaims
 # Slot promotion's invariant: the tracking through a step (M3-c-2b)
 
 docs/design/OPT.md, section 3.3 (M3). `FlowSound` (`Proof/Opt/PromoteInv.lean`)
-is kept by a step of the input, when the tracking moves as the rewritten
-program does (`TrkStep`): the points as `Ssa.adv` moves them, and the
-candidate temporaries (`pT`) of an activation running the rewrite
-(`Trk.rw`) as the rewrite sets them, its added `set` after a certified
-store or initialisation (`certT`), and unchanged otherwise
-(`PromAgree`); an activation not running it constrains none at an
-instruction.
+is kept by a step of the input, when the tracking moves as the raw
+rewrite (`rwFunc`, before SSA construction) does (`TrkStep`): the points
+as `Ssa.adv` moves them, and the records by `TrkTemps`. At an
+instruction, an activation running the rewrite (`Trk.rw`) has its
+candidate temporaries (`pT`, the raw rewrite's names) set as the
+rewrite's added `set` after a certified store or initialisation sets
+them (`certT`), and one not running it constrains none. At an edge, a
+resumption of a caller and an external call's return, the surviving
+record keeps its candidate temporaries (`PromAgree`); a call or a
+callback pushes a fresh record, a return out pops one, and a terminal
+state has none.
 
 * The running activation's code moves to the next point (`CodeAt`); its
   candidates' facts follow the analysis's transfer (`candOK_op` and the
@@ -28,12 +32,20 @@ instruction.
   shared with the environment.
 
 The tracking constrains nothing the execution chooses: every step has
-one, given only the records' number (`trk_total`), so every execution
-from a state with the invariant, `Prune.Inv` and `Bridge.LiveOwner.LO`
-is tracked (`trkStar_of_star`), and all three hold along it
-(`inv_star`; with `SymBelow` of the symbols' blocks). The pass's choice
-`En` need only rewrite functions of the units in SSA form (`hEn`, for
-the functions `Cfg.funcIn` finds).
+one, given only that the records number the source's activations
+(`trk_total`), so every execution from a state with the invariant,
+`Prune.Inv` and `Bridge.LiveOwner.LO`, under `SymBelow` of the symbols'
+blocks and `hEn`, is tracked (`trkStar_of_star`), and all three hold
+along every tracking (`inv_star`, which consumes a `TrkStar`). `hEn`
+asks of the pass's choice `En` only that every selected **input**
+function `Cfg.funcIn` finds is in SSA form of its non-floating
+temporaries (`SsaIntF`).
+
+This is non-vacuity only: the records `trk_total` builds are chosen to
+fit, so `inv_star` alone says nothing of the rewritten execution's real
+temporaries. That they form a `TrkStar` trace (the raw rewrite's
+execution, related to the final SSA output by the `ssaSel`
+composition) is M3-c-2b-ii's first obligation, `Promote.trk_target`.
 -/
 
 namespace VerifiedCC.Proof.Opt.Promote
@@ -51,15 +63,22 @@ rewrite and on its candidates' temporaries. -/
 def PromAgree (f : Func) (t t' : Trk) : Prop :=
   t'.rw = t.rw ∧ ∀ c ∈ (selection f).cands, t'.temps (pT f c) = t.temps (pT f c)
 
-/-- **How the rewritten activations' records move** with a step of the
-input from `s` with records `ts` to `s'` with `ts'`: an instruction sets
-the running activation's candidate temporaries as the rewrite does
-(`certT`) when the activation runs the rewrite; a call pushes a record
-for the callee (running the rewrite as the pass chose, `En`); an edge, a
-return into a caller of the units and an external call's return keep
-the candidate temporaries (`PromAgree`; the others may change); a return
-out drops the returning activation's record, an external call keeps it
-(its caller's, pending); the environment's steps keep the records. -/
+/-- **How the activations' records move** with a step of the input from
+`s` with records `ts` to `s'` with `ts'`, for rewritten and unrewritten
+activations alike:
+* an instruction keeps the running record's flag and, when it runs the
+  rewrite, sets its candidate temporaries as the raw rewrite does
+  (`certT`); an unrewritten record's temporaries are unconstrained;
+* a call pushes a record for the callee, running the rewrite as the pass
+  chose (`En`);
+* an edge, a return into a caller of the units (rewritten or not) and an
+  external call's return keep the surviving record's flag and candidate
+  temporaries (`PromAgree`; the others may change);
+* a return out drops the returning activation's record, an external
+  call keeps it (its caller's, pending);
+* a callback (waiting to running, same stack) pushes a fresh record with
+  the pass's flag; idle and the environment's other steps keep the
+  records; a terminal state has none. -/
 def TrkTemps (En : Nat → Func → Bool) (gs : List Cfg.Unit) : Cfg.State → List Trk → Cfg.State → List Trk → Prop
   | .run (ins :: _) _ a stk _, t :: tr, .run _ _ a' stk' _, t' :: tr' =>
     if stk'.length = stk.length then
@@ -82,6 +101,20 @@ structure TrkStep (En : Nat → Func → Bool) (gs : List Cfg.Unit) (s : Cfg.Sta
     (ts' : List Trk) : Prop where
   pts : ts'.map (·.pt) = Ssa.adv gs s (ts.map (·.pt)) s'
   temps : TrkTemps En gs s ts s' ts'
+
+/-- **An unrewritten activation's real temporaries are tracked at an
+instruction**, whatever they are: for a record not running the rewrite,
+`TrkTemps` asks nothing of its temporaries, so the actual maps before
+and after (for example `.undef` at `pT` after a certified
+initialisation the activation does not copy) satisfy it. A regression
+guard: demanding `certT` of every record, rewritten or not, makes this
+false. -/
+theorem trkTemps_unrw {En : Nat → Func → Bool} {gs : List Cfg.Unit} {ins : Inst} {body body' : List Inst}
+    {term term' : Term} {a a' : Cfg.Act} {stk stk' : List Cfg.Frame} {m m' : Mem} {pt pt' : Ssa.Pt}
+    {ρ ρ' : Cfg.Temps} {tr : List Trk} (hl : stk'.length = stk.length) :
+    TrkTemps En gs (.run (ins :: body) term a stk m) (⟨pt, false, ρ⟩ :: tr) (.run body' term' a' stk' m')
+      (⟨pt', false, ρ'⟩ :: tr) := by
+  simp [TrkTemps, hl]
 
 /-! ### Lists of activations -/
 
@@ -847,9 +880,10 @@ theorem flow_envStep {f : String} {args : List AbiVal} {hist : List Event} {rt :
 
 /-! ### Every step -/
 
-/-- **The tracking is kept by every step** of the input, when it moves
-as `TrkStep` says, in units whose rewritten functions are in SSA form of
-their non-floating temporaries. -/
+/-- **The tracking is kept by every step** of the input, when it moves as
+`TrkStep` says, given `SymBelow` and that every selected input function
+`Cfg.funcIn` finds (`En u f = true`) is in SSA form of its non-floating
+temporaries (`hEn`). -/
 theorem flow_step (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) {E : EnvSpec} {log : List Event}
     {s s' : Cfg.State} {l : Option Event} (hs : Cfg.Step instrSem gs E log s l s') {ts ts' : List Trk}
     (hI : Inv En n₀ s ts) (hT : TrkStep En gs s ts s' ts') : FlowSound En s' ts' := by
@@ -937,7 +971,7 @@ noncomputable def setP (f : Func) (val : Cand → Val) (ρ : Cfg.Temps) : Cfg.Te
 theorem setP_pT {f : Func} {val : Cand → Val} {ρ : Cfg.Temps} {c : Cand} (hc : c ∈ (selection f).cands) :
     setP f val ρ (pT f c) = val c := by
   have h : ∃ c' ∈ (selection f).cands, pT f c' = pT f c := ⟨c, hc, rfl⟩
-  simp only [setP, dite_eq_left_iff.mpr (fun h2 => absurd h h2), h, ↓reduceDIte]
+  simp only [setP, h, ↓reduceDIte]
   obtain ⟨hm, he⟩ := Classical.choose_spec h
   rw [pT_inj hm hc he]
 
@@ -1042,9 +1076,11 @@ theorem trk_total {E : EnvSpec} {log : List Event} {s s' : Cfg.State} {l : Optio
   | _ => exact ⟨[], by simp [Ssa.adv], by simp [TrkTemps]⟩
 
 /-- **Every execution from a state with the invariant is tracked**:
-from a state with `Promote.Inv`, `Prune.Inv` and `LO` (`trk_total` at
-each step, `inv_step` carrying the invariant and so the records'
-number). -/
+from a state with `Promote.Inv`, `Prune.Inv` and `LO`, under `SymBelow`
+(`hS`) and SSA form of the selected input functions (`hEn`)
+(`trk_total` at each step, `inv_step` carrying the invariant and so the
+records' number). The records are existential: this is non-vacuity, not
+`Promote.trk_target`. -/
 theorem trkStar_of_star (hS : SymBelow gs n₀) (hEn : ∀ u sym f, Cfg.funcIn gs u sym = some f → En u f = true → SsaIntF f) {E : EnvSpec}
     {c c' : Cfg.State × List Event} {tr : List Event} (h : Sem.Star (Cfg.lts gs E) c tr c')
     (hc : Prune.Inv c.1) (hL : Bridge.LiveOwner.LO c.1) {ts : List Trk} (hI : Inv En n₀ c.1 ts) :

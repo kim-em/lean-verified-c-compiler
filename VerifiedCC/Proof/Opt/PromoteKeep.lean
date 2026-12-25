@@ -17,12 +17,15 @@ step keeps them for every block it does not write or free:
   (`Mem.PtrBlock`), or that only reveals, exposes or shares blocks
   (`Bridge.Grow`), or allocates new ones;
 * an instruction whose temporaries, context and slot operands do not
-  refer to the block, in a memory whose bytes do not
-  (`instr_keep`, `vinstr_keep`: a private block, `Priv.MemOK`);
+  refer to the block (`instr_keep`, `vinstr_keep`: premises on the
+  operands only);
 * the environment's operations, of a private block (`Priv.MemOK`: no
-  object's bytes refer to it, it is neither exposed nor shared) below
-  the old `next`, the units' (`.unit`), with no loader mark (`EnvP`,
-  `envOps_keep`): a candidate's instance (`SlotInst`).
+  object's in-range bytes refer to it, it is neither exposed nor
+  shared, and function blocks are small, `FunSmall`) below the old
+  `next`, the units' (`.unit`), with no loader mark (`EnvP`,
+  `envOps_keep`). For a candidate's instance, `SlotInst` gives the
+  block, its owner and the absent loader mark; privacy and the bound
+  come from the state's invariant.
 -/
 
 namespace VerifiedCC.Proof.Opt.Promote
