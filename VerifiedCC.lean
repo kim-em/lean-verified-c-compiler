@@ -154,6 +154,7 @@ import VerifiedCC.Proof.Opt.BSim
 import VerifiedCC.Proof.Opt.TEq
 import VerifiedCC.Proof.Opt.Plan
 import VerifiedCC.Proof.Opt.Pass
+import VerifiedCC.Proof.Opt.StartMem
 import VerifiedCC.Proof.Opt.ExprMap
 import VerifiedCC.Proof.Opt.MapSsa
 import VerifiedCC.Proof.Opt.Fold
@@ -166,6 +167,7 @@ import VerifiedCC.Proof.Opt.DynOkKeep
 import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.PromoteSel
+import VerifiedCC.Proof.Opt.PromoteRound
 import VerifiedCC.Proof.Opt.SsaSel
 import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.SlotsLinearise
