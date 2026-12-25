@@ -644,7 +644,8 @@ def bounds (S : List Scope) : List (BlockId × Nat) := (S.map fun s => (s.c, s.k
 def scopes (S : List Scope) : List BlockId := (S.map fun s => List.range' s.c s.k).flatten
 
 /-- **The symbolic frame** (module documentation): the scopes `S`,
-innermost first, each with the slots of its objects. -/
+innermost first, each with the slots it tracks (`Fr0.entry` and
+`Fr0.alloc` give each object of the scope its slot). -/
 structure Fr (L : Linked) (m₀ : Mem) (A : Act) (S : List Scope) (M : Mem) : Prop where
   base : Fr0 L m₀ (bounds S) A (flat S) M
   within : ∀ s ∈ S, ∀ x ∈ s.σ, s.c ≤ x.b ∧ x.b < s.c + s.k

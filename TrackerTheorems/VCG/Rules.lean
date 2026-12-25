@@ -216,8 +216,9 @@ theorem vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {xs : Li
 
 end
 
-/-- **An activation of the function of `A₀`**: its unit, declaration
-and body; only its bindings differ. A loop's invariant states it of the
+/-- **An activation of the function of `A₀`**: the same unit,
+declaration and body (other fields, such as `va` or the result
+destinations, may differ; `bindFrom` changes only the bindings). A loop's invariant states it of the
 activation at the loop's head, which a block in the body changes. -/
 structure SameFn (A₀ A : Act) : Prop where
   unit : A.unit = A₀.unit
@@ -271,6 +272,7 @@ continuation `hk`; the goal left is the value's equation. -/
 macro "c_ret " hk:term : tactic => `(tactic| (
   refine vcg_retSpec ‹Fr _ _ _ _ _› (by first | assumption | simp [Cont.scopes, scopes]) $hk ?_ ?_
   · first
+    | assumption
     | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
     | (simp only [bindFrom_fn, ‹SameFn _ _›.fn]; done)
     | (rw [‹SameFn _ _›.fn]; simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)))

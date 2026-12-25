@@ -13,11 +13,11 @@ namespace VerifiedCC.Logic.VCG.Examples
 
 open VerifiedCC VerifiedCC.C VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
 
-/-- `c_side` closes the main goal while a sibling is open. -/
+/-- `c_side` closes the main goal while a sibling is open (unfocused). -/
 example (p : Prop) (hp : p) : p ∧ p := by
   constructor
-  · c_side
-  · exact hp
+  c_side
+  exact hp
 
 /-- `c_spine` leaves the caller's other goals. -/
 example (L : Linked) (A : Act) : ParamsOK L A [] [] [] ∧ True := by
@@ -76,11 +76,22 @@ example : intUnary .bitNot false 8 0 = some 255 := by c_val
 /-- `c_arith` keeps the caller's other goals. -/
 example (n : Int) (p : Prop) (hp : p) (h : n < 4 ∧ p) : n ≤ 3 ∧ p := by
   constructor
-  · c_arith
-  · exact hp
+  c_arith
+  exact hp
 
-/-- Bounds under a binder are not collected. -/
+/-- Bounds under a binder are not collected (the collector run on the
+binder itself), then found once it is introduced. -/
+example : ∃ j : Nat, j % 7 ≤ j := by
+  c_mod_facts
+  exact ⟨0, by decide⟩
+
 example (n : Nat) : ∀ d : Nat, n % (d + 1) ≤ n := by intro d; c_arith
+
+/-- A narrowing conversion checked against a given value, the target by
+a hypothesis. -/
+example (L : Linked) (hT : L.target = .x86_64_linux) : convInt L.target .uchar 300 = 44 := by c_val
+
+example (L : Linked) (hT : L.target = .x86_64_linux) : convInt L.target .schar 128 = -128 := by c_val
 
 /-- A result hole of the user's. -/
 example (X : Ctx) (m : Mem) (l : SrcPos) : ∃ v, pureVal X m (.mk (.intConst 1) rgI .rvalue l) = some v := by

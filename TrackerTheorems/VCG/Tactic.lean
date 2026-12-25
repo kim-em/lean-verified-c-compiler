@@ -45,8 +45,10 @@ by design.
   of a local's slot; `p[i]` for a pointer `p` to an `IntsAt` region and
   `a[i]` for a global array; integer arithmetic, comparisons, `!`, unary
   `-` and `~`, and integer conversions over these (`pureVal`); and, only
-  as a `return`'s value (`exec_retCS`), a conditional `c ? t : e` and
-  binary integer arithmetic over conditionals (`CS`). Anything else (a
+  as a `return`'s value (`exec_retCS`), a conditional `c ? t : e` whose
+  condition `c` is itself of that pure kind (`CS.cond'`) and binary
+  integer arithmetic over conditionals (`CS`). Operands are of integer
+  types other than `_Bool` (`intTy`); a conversion to `_Bool` is covered. Anything else (a
   `sizeof`, a read of a scalar global, a conversion or unary operator
   around a conditional, `&&`, `||`, `&x`, a call) is not covered.
 * `c_val` evaluates both arms of a conditional: every read on either arm
@@ -54,7 +56,12 @@ by design.
   arm not taken, so an arm that reads through a null pointer, or a local
   whose slot is undefined, is not covered even when it is dead.
 * A global subscript's decay (`arrayExtent`) is closed by `rfl` on a
-  concrete program; one given only by a hypothesis is not used.
+  concrete program; one given only by a hypothesis is not used, and the
+  block-alignment premise is matched against the decay's alignment as
+  `rfl` leaves it (a hook such as `FirstBit`'s `decay_lb` rewrites it
+  first).
+* An array read takes the first `IntsAt` fact for its block (pointer or
+  global): a context with several regions at one block is not covered.
 * The frame is one: `c_vcg`, `c_enter` and `c_step` keep only the newest
   `Fr` fact, and `c_side`'s frame rules (`IntsAt.ofFr`,
   `IntsAt.blockOfFr`, ..) take the first `Fr` they find; a context with
@@ -67,8 +74,9 @@ by design.
   matched), and discharges its agreement and avoidance premises only for
   a right operand that reads a local other than `x`; for others (a
   constant, arithmetic) they are left as goals.
-* Slots are writable, non-`const`, non-volatile scalars aligned to their
-  type (`layOf`, `LocalObj`): a `const` local and an `_Alignas` object are
+* Slots are writable, non-`const`, non-volatile integer or pointer
+  objects aligned to their type on x86-64 (`layOf`, `LocalObj`); a
+  floating local is not covered: a `const` local and an `_Alignas` object are
   not covered.
 -/
 
@@ -89,8 +97,9 @@ cannot bound: `a % b ≤ a` and `a / b ≤ a` for naturals, and those of shifts,
 elab "c_mod_facts" : tactic => withMainContext do
   let t ← instantiateMVars (← getMainTarget)
   let r ← IO.mkRef (#[] : Array Expr)
-  -- A subterm under a binder (with loose bound variables) is skipped.
-  forEachExpr t fun e => do
+  -- A subterm under a binder (with loose bound variables) is skipped:
+  -- the traversal is raw (`Expr.forEach`), binders not opened.
+  t.forEach fun e => do
     if e.hasLooseBVars then return
     if (e.isAppOfArity ``HMod.hMod 6 || e.isAppOfArity ``HDiv.hDiv 6 || e.isAppOfArity ``HShiftRight.hShiftRight 6
         || e.isAppOfArity ``HAnd.hAnd 6) && e.getAppArgs[0]!.isConstOf ``Nat then
@@ -99,7 +108,7 @@ elab "c_mod_facts" : tactic => withMainContext do
   -- The `@[c_bound]` lemmas of the goal's applications.
   let bounds ← labelled `c_bound
   let r2 ← IO.mkRef (#[] : Array Expr)
-  forEachExpr t fun e => do
+  t.forEach fun e => do
     if e.hasLooseBVars then return
     if let .const _ _ := e.getAppFn then
       unless bounds.isEmpty || e.getAppNumArgs == 0 do r2.modify (·.push e)
@@ -168,7 +177,8 @@ elab "c_arith_split" : tactic => withMainContext do
     if d.isImplementationDetail then continue
     unless (← instantiateMVars d.type).cleanupAnnotations.isAppOfArity ``And 2 do continue
     work := work ++ [(d.toExpr, d.type)]
-  let mut fuel := 256
+  -- Each expansion is of a strict subterm: the work ends.
+  let mut fuel := 1000000
   while fuel > 0 do
     fuel := fuel - 1
     let (pf, t) :: rest := work | break
@@ -377,6 +387,9 @@ macro_rules
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; with_reducible assumption)
       | (simp only [‹SameFn _ _›.unit, bindFrom_unit, VerifiedCC.C.Act.start]; with_reducible assumption)
       | c_spine
+      | (exact IntParam.x86' rfl rfl rfl rfl)
+      | (exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
+      | (exact PtrParam.x86 rfl rfl rfl)
       | (rw [‹Linked.target _ = _›]; exact IntParam.x86' rfl rfl rfl rfl)
       | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
       | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl rfl)
@@ -384,6 +397,7 @@ macro_rules
       | (apply IntDecl.mk' <;> c_side)
       | (c_prop_ctor <;> c_side)
       | (intros; simp only [‹Linked.target _ = _›]; rfl)
+      | (intros; rfl)
       | (intro _ _ h; cases h)
       | (simp [flat]; done)
       | c_arith
@@ -409,6 +423,9 @@ partial def listElems (e : Expr) : MetaM (List Expr) := do
 /-- The layout of the local `x` of the activation `A`, from its declared
 type (an x86-64 integer kind or a pointer). -/
 partial def layOf (A x : Expr) : MetaM Expr := do
+  -- A block's bindings keep the locals (`bindFrom_localVar`).
+  let A' := (← instantiateMVars A).cleanupAnnotations
+  if A'.isAppOfArity ``bindFrom 3 then return ← layOf A'.appFn!.appFn!.appArg! x
   let o ← whnf (mkApp2 (mkConst ``Act.localVar) A x)
   unless o.isAppOfArity ``Option.some 2 do
     -- `A` a loop's activation: its locals are those of `A₀`, `SameFn A₀ A`.
@@ -521,7 +538,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
         unless left.isEmpty do throwError "c_val: goals left"
         let z ← instantiateMVars z
         let g₂ ← mkFreshExprMVar (← mkEq z args[2]!)
-        let gs ← Tactic.run g₂.mvarId! (evalTactic (← `(tactic| first | rfl | decide | (simp; done) | c_arith)))
+        let gs ← Tactic.run g₂.mvarId! (evalTactic (← `(tactic| first | rfl | decide | (simp; done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU]; done))))
         unless gs.isEmpty do throwError "c_val: the value differs"
         let motive ← withLocalDeclD `z (mkConst ``Int) fun w => mkLambdaFVars #[w] (mkAppN ty.getAppFn (args.set! 2 w))
         g.assign (← mkEqMP (← mkCongrArg motive g₂) g₁)
@@ -545,7 +562,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
       let left ← cvalCore g₁.mvarId!
       unless left.isEmpty do throwError "c_val: goals left"
       let g₂ ← mkFreshExprMVar (← mkEq (← instantiateMVars v) ty.appArg!)
-      let gs ← Tactic.run g₂.mvarId! (evalTactic (← `(tactic| first | rfl | decide | (simp; done) | c_arith)))
+      let gs ← Tactic.run g₂.mvarId! (evalTactic (← `(tactic| first | rfl | decide | (simp; done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU]; done))))
       unless gs.isEmpty do throwError "c_val: the value differs"
       g.assign (← mkEqTrans g₁ g₂)
       pure true)
