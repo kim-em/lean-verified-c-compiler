@@ -222,7 +222,7 @@ example (a : Act) (hva : VolAccAt L a nload (mem 8 seven vI2)) : RedUB ⟨L, a�
 `RedUB` arm. -/
 example (a : Act) (hva : VolAccAt L a nload (mem 8 seven vI2)) : Wrongs L a nload (mem 8 seven vI2) :=
   step_load_stuck (e := lv intTy) (G := G) (ρ := ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (pa := .temp ⟨1⟩) rfl rfl (.inl rfl)
-    (.inl ⟨_, _, .refl, by decide⟩) lc_nload_stuck (by simp [LocalNoEntryRead, lv]) hva
+    (.inl ⟨_, _, .refl, by decide⟩) lc_nload_stuck (fun _ _ => by simp [C.EntryRead, lv]) hva
 
 /-- `*(int *)p`, `p` evaluated to `&v[1]`: a designator operand still to
 step to its location (`Red.deref`). -/
@@ -237,7 +237,7 @@ example (a : Act)
     Wrongs L a (.op (.conv .lvalue (lv intTy) false false [.usualArith]) intTy [derefK]) (mem 8 seven vI2) :=
   step_load_stuck (e := lv intTy) (G := G) (ρ := ρpq (.blk 0 4 .whole) (.blk 0 4 .whole)) (pa := .temp ⟨1⟩) rfl rfl (.inl rfl)
     (.inl ⟨_, _, .single (.red .deref), by decide⟩)
-    lc_nload_stuck (by simp [LocalNoEntryRead, lv]) hva
+    lc_nload_stuck (fun _ _ => by simp [C.EntryRead, lv]) hva
 
 /-- `*(int *)p = 1`, `p` evaluated to `&v[1]`: the store through a
 non-volatile lvalue, its designator still to step (`derefK`). -/
@@ -747,6 +747,7 @@ theorem atom : AtomR ctxP Gp L ap where
     simp only [ctxP] at h
     obtain ⟨i, hi, -⟩ := by simpa using h
     exact absurd hi (by simp [show (default : Lower.UnitView).strings = #[] from rfl])
+  entry _ _ := rfl
 
 /-- The temporaries: `p` in 0, the `set`s' values from 1. -/
 def ρw : Cfg.Temps := fun x => if x.2.idx = 0 then .ptr (.blk 0 4 .whole) else .int (ovfVal .add 1 2 .b32 true (x.2.idx - 1))
@@ -847,8 +848,8 @@ example (a : Act) (ha : ∀ x, a.locals x = none) : VolAccAt (srcL []) a (.val .
 Activation-backed fixtures for the local branch of the designation
 invariant: a named volatile scalar local, a whole-array copy and a
 named aggregate access to an automatic array, each with a plain or
-zero-length control; `LocalMembersOK` across two bodies; `stmtReads`
-finding an entry-shaped read; and `OrdAccess.scalar`'s exclusion of the
+zero-length control; `LocalMembersOK` across two bodies; `StmtPT` of
+`volEntry`'s own entry-shaped read; and `OrdAccess.scalar`'s exclusion of the
 entry read, beside a cast-away-`volatile` read of the same bytes. -/
 
 namespace LocalRoots
@@ -883,8 +884,8 @@ theorem decl_v : VolDeclOK (vMem vintTy) := by
 
 theorem gtys (m : Mem) : GlobalTys LN m := fun b s h => by simp [syms_nil] at h
 
-theorem pt_v (t : QualType) (B : FunctionBody) : SrcPT LN 0 B (exprMems (eV t)) (exprRefs (eV t)) [] :=
-  ⟨by simp [eV, exprMems, nodeMems], by simp [eV, exprRefs, nodeRefs], by simp⟩
+theorem pt_v (t : QualType) (B : FunctionBody) : SrcPT LN 0 B (exprMems (eV t)) (exprRefs (eV t)) :=
+  ⟨by simp [eV, exprMems, nodeMems], by simp [eV, exprRefs, nodeRefs]⟩
 
 theorem root_v (t : QualType) : ∀ o, namedObj ⟨LN, act t⟩ (eV t) = some o →
     ∃ r, rootL (eV t) = some r ∧ varBlock LN (act t) r = some 0 :=
@@ -984,28 +985,15 @@ example : LocalMembersOK (bodyX intTy vintTy) opX := by
   · decide
   · simp [yVar] at hn
 
-/-- **`stmtReads` finds an entry-shaped read**: `volEntry`'s own
+/-- **`volEntry`'s own entry-shaped read is path-typed**: the
 initialisation of the volatile parameter `b` (`paramRead`) reads `b` at
-its type without `volatile`, so a body holding it fails `StmtPT`
-(`LocalNoEntryRead`); a read at `b`'s declared type is the control. -/
+its type without `volatile`; `StmtPT` no longer constrains lvalue
+conversions (the lowering reads it by `LoadKind.entry`,
+`convKind_entry_iff`). -/
 def sEntry : Stmt := .init "b" #[.store #[] (paramRead pVol)]
-def sDecl : Stmt := .init "b" #[.store #[] (.mk (.conv .lvalue (.mk (.var (.local "b")) vintTy .lvalue default) false false []) intTy .rvalue default)]
-def eRd : Ast.Expr := .mk (.var (.local "b")) (.mk vintTy.ty { vintTy.quals with volatile := false } vintTy.written) .lvalue pVol.var.loc
-example : eRd ∈ stmtReads sEntry ∧ ¬ LocalNoEntryRead bodyV eRd :=
-  ⟨by simp [sEntry, eRd, stmtReads, stepArrReads, stepListReads, paramRead, exprReads, nodeReads, pVol],
-   fun h => h _ _ _ _ rfl pVol (by simp [bodyV]) rfl rfl rfl⟩
-example : ¬ StmtPT LN 0 bodyV sEntry := fun h =>
-  h.2.2 eRd (by simp [sEntry, eRd, stmtReads, stepArrReads, stepListReads, paramRead, exprReads, nodeReads, pVol]) _ _ _ _ rfl pVol
-    (by simp [bodyV]) rfl rfl rfl
-example : StmtPT LN 0 bodyV sDecl := by
-  refine ⟨by simp [sDecl, stmtMems, stepArrMems, stepListMems, exprMems, nodeMems],
-    by simp [sDecl, stmtRefs, stepArrRefs, stepListRefs, exprRefs, nodeRefs], ?_⟩
-  intro e he x t c l hx p hp hn hv ht
-  simp [sDecl, stmtReads, stepArrReads, stepListReads, exprReads, nodeReads] at he
-  subst he; cases hx
-  simp [bodyV] at hp; rcases hp with rfl | rfl
-  · revert hn; decide
-  · have := congrArg (fun q : QualType => q.quals.volatile) ht; revert this; decide
+example : StmtPT LN 0 bodyV sEntry :=
+  ⟨by simp [sEntry, stmtMems, stepArrMems, stepListMems, paramRead, exprMems, nodeMems],
+    by simp [sEntry, stmtRefs, stepArrRefs, stepListRefs, paramRead, exprRefs, nodeRefs]⟩
 
 /-- **`OrdAccess.scalar` excludes the entry read**: no `OrdAccess` is the
 entry read of the volatile parameter `b` (`entryRd`), which C performs

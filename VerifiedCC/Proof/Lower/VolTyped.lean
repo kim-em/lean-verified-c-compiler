@@ -163,6 +163,7 @@ theorem ge_not_volRMWNode {L : C.Linked} {a : C.Act} {n : ExprNode} {ty : QualTy
         · cases h
         · simp [Progress.AggOK, hv] at hn
         · simp [Progress.VolOK] at hn
+  | vm hk => cases n <;> simp [C.vmKids, VolRMWNode] at hk hv
   | _ => simp [VolRMWNode] at hv
 
 end VerifiedCC.Proof.Lower

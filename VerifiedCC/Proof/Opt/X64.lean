@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Opt.Fold
 import VerifiedCC.Proof.Opt.CmpBranchCode
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 import VerifiedCC.Proof.Prune.Basic
 
 /-!

@@ -290,7 +290,15 @@ recorded options, so an object or archive member that an older lean-cc
 compiled with such an operand (in a `-D` comment, say) no longer links
 checked: rebuild it with single-line operands. The host-only modes,
 `-E`, `-M` and `-MM` on a `.c` file, pass the operand to gcc, which
-reads it as it does.
+reads it as it does. In the same modes, and with the same replay, an
+operand of `-D` or `-U` that holds a delimited (`\u{...}`) or named
+(`\N{...}`) universal character name anywhere, in the name or the value,
+is refused (`delimitedUcnOperand?`): in a GNU dialect lean-c-frontend
+reads a delimited one in a macro's name, while lean-cc's own reading of
+the name knows only `\uXXXX` and `\UXXXXXXXX`, so a `-U` could leave the
+`-D`'s macro defined; lean-c-frontend refuses a named one in an
+identifier. The refusal is checked before the other macro-operand
+checks.
 
 **Dependency files.** `-M`, `-MM`, `-MD`, `-MMD`, `-MF`, `-MT`, `-MQ`,
 `-MP`, `-MG`, with escaping as GCC's (spaces, `$`, `#`). Names follow

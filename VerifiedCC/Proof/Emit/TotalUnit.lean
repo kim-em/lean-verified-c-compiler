@@ -3,7 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Emit.TotalSource
-import VerifiedCC.Proof.Iface.Lower
+import VerifiedCC.Proof.Iface.Select
 import VerifiedCC.Proof.Alloc.Keep
 import VerifiedCCSpec.Frontend.Names
 import VerifiedCC.Proof.Lower.SliceRefs

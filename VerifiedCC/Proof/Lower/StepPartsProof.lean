@@ -86,6 +86,7 @@ theorem stepPartsAt (fl : Bool) : StepPartsAt fl where
   copy := copy_headsAt
   va := va_headsAt
   loadStuck := step_load_stuck
+  entryStuck := step_loadEntry_stuck
   unaryStuck := by
     intro L a G ρ m op ak e ty k w s v n₁ hn hka hk h
     cases op <;> exact step_unary_stuck hn hka hk h
