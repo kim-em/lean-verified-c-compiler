@@ -187,7 +187,7 @@ theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t'
     ReachAt fl EM ps us E i (.stmt .null (.initRest b ty steps k) a stk m, log) l t' := by
   obtain ⟨rfl, hK⟩ := head_of_cfg hn (by simpa using hc)
   cases hz with
-  | step hnc hva hex hall =>
+  | step hnc hva hat hex hall =>
     cases h with
     | instr hst =>
       refine reach_stay (.stmt (i := meas .skip K) (hA.temps _ (hA.stepStk_resTemp hr (Lc.Step.instr (E := E) (log := log) (stk := stk') hst))) hX hV
@@ -200,5 +200,6 @@ theorem zero_instr {EM : EMatch} {log i S K a' stk' m' b ty steps k a stk m l t'
     | callUB hc' => rw [hnc] at hc'; cases hc'
     | vol hs => obtain ⟨_, _, hs'⟩ := hex; exact absurd (VolInstrStep.isVol hs) (by rw [InstrStep.isVol hs']; decide)
     | volUB hv => obtain ⟨_, _, hs'⟩ := hex; rw [InstrStep.isVol hs'] at hv; cases hv
+    | atomVol hs => rw [hs.isAtomic] at hat; cases hat
 
 end VerifiedCC.Proof.Lower

@@ -296,6 +296,9 @@ theorem disc_step (hok : ∀ g ∈ gs, Cfg.Ok g) (hg : ∀ g ∈ gs, SlotDisc g)
   | vol _ _ hx =>
     have hn := (OwnK.vinstr hx).next
     exact ⟨(h.1.op.congr rfl rfl rfl).mono hn, stk_recordEv (stk_mono h.2 hn) _⟩
+  | atomVol _ _ hx =>
+    have hn := (OwnK.avinstr hx).next
+    exact ⟨(h.1.op.congr rfl rfl rfl).mono hn, stk_recordEv (stk_mono h.2 hn) _⟩
   | volUB => trivial
   | call hc =>
     cases hc with

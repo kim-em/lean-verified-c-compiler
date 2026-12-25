@@ -71,9 +71,11 @@ theorem lc_stmt_step {S : St} {K : Lc.Cont} {a : Lc.Act} {stk : List Lc.Frame} {
         · obtain ⟨ev, ρ', m', h⟩ := h; exact ⟨_, _, .vol h⟩
         · exact ⟨_, _, .volUB hv h⟩
       | false =>
+        by_cases ha : ∃ ev ρ' m', AtomVolInstrStep (a.ctx us) a.temps i m ev ρ' m'
+        · obtain ⟨ev, ρ', m', h⟩ := ha; exact ⟨_, _, .atomVol h⟩
         by_cases h : ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m'
         · obtain ⟨ρ', m', h⟩ := h; exact ⟨_, _, .instr h⟩
-        · exact ⟨_, _, .instrUB hi hv h⟩
+        · exact ⟨_, _, .instrUB hi hv h ha⟩
   | seq => exact ⟨_, _, .seq⟩
   | ite c s₁ s₂ =>
     by_cases h : ∃ v b, c.eval (a.ctx us) a.temps = some v ∧ C.truth m v = some b

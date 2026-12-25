@@ -20,9 +20,11 @@ frontend's, so that the lowering's simulation relates equal memories:
 * statements run with an explicit continuation (`Cont`): the rest of a
   sequence, the `block`s and `loop`s an `exit` can leave, and the
   `scope`s whose slot instances are freed on every way out;
-* instructions are the shared rules (`IR.InstrStep`, and
-  `IR.VolInstrStep` for a volatile access, with its event) over the
-  activation's slots and temporaries; one with no step is undefined
+* instructions are the shared rules (`IR.InstrStep`,
+  `IR.VolInstrStep` for a volatile access, with its event, and
+  `IR.AtomVolInstrStep` for an atomic access that hits a volatile bit,
+  with its event, `atomVol`) over the activation's slots and
+  temporaries; one with no step is undefined
   (`instrUB`, `volUB`), as a redex of the C semantics in its coverage
   with no rule is (`RedInSlice`, `Step.exprUB`; for a volatile access,
   `VolRedex` and `RevealPick`, `Step.volUB`: a volatile `_Complex` read
@@ -503,6 +505,7 @@ inductive Step : State → Option Event → State → Prop
   /-- An instruction other than a call or a volatile access with no step
   is undefined (see each `InstrStep` rule). -/
   | instrUB {i k a stk m} : Cfg.isCall i = false → Cfg.isVol i = false → (¬ ∃ ρ' m', InstrStep (a.ctx us) a.temps i m ρ' m') →
+      (¬ ∃ ev ρ' m', AtomVolInstrStep (a.ctx us) a.temps i m ev ρ' m') →
       Step (.stmt (.instr i) k a stk m) none .wrong
   /-- A `va_arg` with no step once some addresses not yet revealed are
   fixed (`Mem.RevealMore`) is undefined, as the C semantics' `RedUB.placed`
@@ -517,6 +520,11 @@ inductive Step : State → Option Event → State → Prop
   the innermost pending external call's history (`recordEv`), which the
   frame carries for the correspondence with `C.Step.vol`. -/
   | vol {i k a stk m ev ρ' m'} : VolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
+      Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
+  /-- An atomic access that hits a volatile bit (`IR.AtomVolInstrStep`;
+  docs/design/ATOMICS.md, A5-1c-ii), with its event, recorded as `vol`'s
+  (`C.Step.atomicVol` with the `hit` rules). -/
+  | atomVol {i k a stk m ev ρ' m'} : AtomVolInstrStep (a.ctx us) a.temps i m ev ρ' m' →
       Step (.stmt (.instr i) k a stk m) (some ev) (.stmt .skip k { a with temps := ρ' } (recordEv stk ev) m')
   /-- A volatile access with no step is undefined (as `C.Step.volUB` is
   for a redex its volatile rules cover, `VolRedex`, `RevealPick`). -/

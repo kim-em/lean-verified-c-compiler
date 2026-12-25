@@ -51,15 +51,17 @@ parameters, which is the C semantics' order (`Cont.scopes`).
 
 **The instruction rules are a parameter** (`InstrSem`): the evaluation
 of pure expressions, the step of every instruction other than a call or
-a volatile access, and the step of a volatile access with its event
-(`VolEv`; with none, `volUB`).
+a volatile access, the step of a volatile access with its event
+(`VolEv`; with none, `volUB`), and the step of an atomic access that hits
+a volatile bit, with its event (`avexec`, `AtomVolEv`, `Step.atomVol`).
 They are shared with `Lc` and are lane A's (`IR/Expr/Sem.lean`,
 `IR/Instr/Sem.lean`); `Cfg.ltsWith R gs E` is this semantics for rules
 `R`, and `Cfg.lts gs E` (`IR/Cfg/Lts.lean`) is `Cfg.ltsWith` at lane A's
 rules, `IR.instrSem`, the rules `Lc` uses too, at which linearisation
 is proved (`Linearise.correct`). An instruction other than a call or a
-volatile access with no step under `R` is undefined (`Step.opUB`, as the
-C semantics' `exprUB`); a volatile access with no step that makes an
+volatile access with no step under `R` (for an atomic access, neither
+`exec` nor `avexec`) is undefined (`Step.opUB`, as the C semantics'
+`exprUB`); a volatile access with no step that makes an
 event its instruction admits (`VolEv`) is too (`Step.volUB`). Whether an
 expression that does not evaluate leaves its instruction with no step is
 the rules' to say (`IR.instrSem` gives it none); a return value or a
@@ -313,6 +315,10 @@ structure InstrSem where
   eval : Ctx → Temps → {t : Sty} → Expr t → Option Val
   exec : Ctx → Temps → Mem → Instr → Temps → Mem → Prop
   vexec : Ctx → Temps → Mem → Instr → Event → Temps → Mem → Prop
+  /-- The steps of an atomic access that hits a volatile bit
+  (docs/design/ATOMICS.md, A5-1c-ii), each with its event
+  (`AtomVolEv`). -/
+  avexec : Ctx → Temps → Mem → Instr → Event → Temps → Mem → Prop
 
 /-- The width of a volatile access's value at IR type `t` (as
 `Sty.width`, `IR/Expr/Flat.lean`, which imports this module). -/
@@ -335,6 +341,16 @@ in the flat machine's range. -/
 def VolEv : Instr → Event → Prop
   | @Instr.vload t _ _ _ _, .vol false _ (.mk w _) => w = volWidth t
   | @Instr.vstore t _ _ _, .vol true _ (.mk w _) => w = volWidth t
+  | _, _ => False
+
+/-- The events an atomic access that hits a volatile bit may make
+(docs/design/ATOMICS.md, A5-1c-ii), whatever the rules: an `aload`'s is
+a read, an `astore`'s a write, an `armw`'s one read-modify-write
+(`C.Event.volRMW`), of values of the type's width. -/
+def AtomVolEv : Instr → Event → Prop
+  | @Instr.aload t _ _ _ _ _, .vol false _ (.mk w _) => w = volWidth t
+  | @Instr.astore t _ _ _ _, .vol true _ (.mk w _) => w = volWidth t
+  | @Instr.armw t _ _ _ _ _ _ _, .volRMW _ (.mk w₁ _) (.mk w₂ _) => w₁ = volWidth t ∧ w₂ = volWidth t
   | _, _ => False
 
 /-- Evaluate a list of expressions. -/
@@ -715,6 +731,7 @@ inductive Step : State → Option Event → State → Prop
   /-- An instruction with no step is undefined (the rules give a step to
   every defined case). -/
   | opUB {i body term a stk m} : isCall i = false → isVol i = false → (¬ ∃ ρ' m', R.exec (a.ctx gs) a.temps m i ρ' m') →
+      (¬ ∃ ev ρ' m', AtomVolEv i ev ∧ R.avexec (a.ctx gs) a.temps m i ev ρ' m') →
       Step (.run (.op i :: body) term a stk m) none .wrong
   /-- A `va_arg` with no step once some addresses not yet revealed are
   fixed (`C.Mem.RevealMore`) is undefined (`Lc.Step.vaArgPlacedUB`, the
@@ -727,6 +744,12 @@ inductive Step : State → Option Event → State → Prop
   the innermost pending external call's history (`recordEv`), to mirror
   `C.Step.vol`. -/
   | vol {i body term a stk m ev ρ' m'} : isVol i = true → VolEv i ev → R.vexec (a.ctx gs) a.temps m i ev ρ' m' →
+      Step (.run (.op i :: body) term a stk m) (some ev) (.run body term { a with temps := ρ' } (recordEv stk ev) m')
+  /-- An atomic access that hits a volatile bit (docs/design/ATOMICS.md,
+  A5-1c-ii; `C.Step.atomicVol` with `C.AtomicVolStep.hitLoad` and the
+  other `hit` rules), with its event, recorded as `vol`'s. -/
+  | atomVol {i body term a stk m ev ρ' m'} : i.isAtomic = true → AtomVolEv i ev →
+      R.avexec (a.ctx gs) a.temps m i ev ρ' m' →
       Step (.run (.op i :: body) term a stk m) (some ev) (.run body term { a with temps := ρ' } (recordEv stk ev) m')
   /-- A volatile access with no step is undefined. -/
   | volUB {i body term a stk m} : isVol i = true → (¬ ∃ ev ρ' m', VolEv i ev ∧ R.vexec (a.ctx gs) a.temps m i ev ρ' m') →

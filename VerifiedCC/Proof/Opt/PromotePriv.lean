@@ -1111,4 +1111,30 @@ theorem vinstr_ok {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : Mem} {e
     have hv := eval_unref hρ hX.sym _ (fun s bb ht hb => hesc s (by simp [instrSlots, topSlot_mem ht]) bb hb) he
     exact ⟨volVal_ok hV ((reveal_same hR).memOK (store_ok hS h hv)), hρ⟩
 
+/-- **An atomic access that hits a volatile bit keeps a block private**
+(`AtomVolInstrStep`), as its ordinary step does (`instr_ok`'s `aload`,
+`astore` and `armw`), its reveal and its ABI values too (`volVal_ok`). -/
+theorem avinstr_ok {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : Mem} {ev : Event} {b : BlockId}
+    (hI : AtomVolInstrStep X ρ i m ev ρ' m') (h : MemOK m b) (hρ : ∀ x, ¬ ValRef b (ρ x)) (hX : CtxOK X b)
+    (hesc : ∀ s ∈ escSlots i, ∀ bb, X.slot s = some bb → bb ≠ b) :
+    MemOK m' b ∧ ∀ x, ¬ ValRef b (ρ' x) := by
+  have ev : ∀ {t : Sty} (e : Expr t) {v : Val}, (∀ s ∈ slotsOf e, s ∈ escSlots i) → e.eval X ρ = some v →
+      ¬ ValRef b v := by
+    intro t e v hs he
+    exact eval_unref hρ hX.sym e (fun s bb ht hb => hesc s (hs s (topSlot_mem ht)) bb hb) he
+  cases hI with
+  | load _ hL _ hR hV =>
+    obtain ⟨h1, hv⟩ := loadAt_ok hL h
+    exact ⟨volVal_ok hV ((reveal_same hR).memOK h1), Temps.set_unref hρ _ hv⟩
+  | store _ he hS _ hR hV =>
+    have hv := ev _ (fun s hs => by simp [escSlots, Compile.Opt.accessOf, instrSlots, hs]) he
+    exact ⟨volVal_ok hV ((reveal_same hR).memOK (store_ok hS h hv)), hρ⟩
+  | @rmw t op x p e al o k m q y bb off m₁ v z m₂ base m₃ m₄ bits₁ m₅ bits₂ _ he hL hap hS _ hR hV₁ hV₂ =>
+    obtain ⟨h1, hv⟩ := loadAt_ok hL h
+    have hy := ev _ (fun s hs => by simp [escSlots, Compile.Opt.accessOf, instrSlots, hs]) he
+    have hz : ¬ ValRef b z := by
+      unfold ARmwOp.apply at hap
+      split at hap <;> (try cases hap) <;> first | exact hy | exact fun h => h
+    exact ⟨volVal_ok hV₂ (volVal_ok hV₁ ((reveal_same hR).memOK (store_ok hS h1 hz))), Temps.set_unref hρ _ hv⟩
+
 end VerifiedCC.Proof.Opt.Priv

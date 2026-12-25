@@ -504,6 +504,7 @@ theorem lcStep_vol {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {i K
   | call h => cases h <;> simp [Cfg.isCall] at hnc
   | callUB h => rw [hnc] at h; cases h
   | vol h => exact .inl ⟨_, _, _, h, rfl, rfl⟩
+  | atomVol h => have := h.isVol; rw [hv] at this; cases this
   | volUB _ h => exact .inr ⟨h, rfl, rfl⟩
   | vaArgPlacedUB h _ _ => exfalso; cases i <;> simp_all [Instr.isVaArg, Cfg.isVol]
 

@@ -155,10 +155,13 @@ theorem code_progress {a : Lc.Act} (hck : a.fn.check = true) (live : List BlockI
             instrSem.vexec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ev ρ' m'
         · obtain ⟨ev, ρ', m', he, h⟩ := h; exact ⟨some ev, _, .vol hv he h⟩
         · exact ⟨none, _, .volUB hv h⟩
+      by_cases ha : ∃ ev ρ' m', Cfg.AtomVolEv i ev ∧
+          instrSem.avexec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ev ρ' m'
+      · obtain ⟨ev, ρ', m', he, h⟩ := ha; exact ⟨some ev, _, .atomVol h.isAtomic he h⟩
       by_cases hc : Cfg.isCall i = false
       · by_cases h : ∃ ρ' m', instrSem.exec ((cact a live).ctx (us.map linearise)) (cact a live).temps m i ρ' m'
         · obtain ⟨ρ', m', h⟩ := h; exact ⟨none, _, .op hc (by simpa using hv) h⟩
-        · exact ⟨none, _, .opUB hc (by simpa using hv) h⟩
+        · exact ⟨none, _, .opUB hc (by simpa using hv) h ha⟩
       · cases i with
         | call dst f sig args =>
           by_cases h : ∃ l c, Cfg.CallStep instrSem (us.map linearise) lg (cact a live) dst f sig args rest term stk m l c
