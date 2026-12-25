@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import TrackerTheorems.VCG
+import TrackerTheorems.VCG.AmbNull
 import TrackerTheorems.VCG.Arrays
 import TrackerTheorems.VCG.Attr
 import TrackerTheorems.VCG.Body
@@ -15,6 +16,7 @@ import TrackerTheorems.VCG.Chain
 import TrackerTheorems.VCG.CondEval
 import TrackerTheorems.VCG.Eval
 import TrackerTheorems.VCG.FrameStore
+import TrackerTheorems.VCG.Examples.AmbNull
 import TrackerTheorems.VCG.Examples.Call
 import TrackerTheorems.VCG.Examples.CallFacts
 import TrackerTheorems.VCG.Examples.CallProgram

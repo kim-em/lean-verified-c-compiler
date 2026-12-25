@@ -46,6 +46,8 @@ theorem consBelow (ho : Observed m m') (hf : Mem.Fresh m) {N : Nat} (hN : m.next
     | sameBlock hal => exact ⟨hlt hal, hlt hal⟩
     | nullR hal => exact ⟨hlt hal, trivial⟩
     | nullL hal => exact ⟨trivial, hlt hal⟩
+    | nullAmbR h₁ h₂ => exact ⟨⟨hlt h₁, hlt h₂⟩, trivial⟩
+    | nullAmbL h₁ h₂ => exact ⟨trivial, ⟨hlt h₁, hlt h₂⟩⟩
     | addr => exact ⟨trivial, trivial⟩
     | apart _ h₁ h₂ ha₁ ha₂ => exact ⟨hlt ⟨_, h₁, ha₁⟩, hlt ⟨_, h₂, ha₂⟩⟩
   · exact h c hcm
