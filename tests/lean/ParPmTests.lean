@@ -24,8 +24,10 @@ replayed into the kernel (`Kernel.Environment.replay`). In the replay,
 an axiom of its statement. A replayed proof that reduces `parPm` by any
 means (`unfold`, `rfl`, `decide`, `delta`, `with_unfolding_all`, a
 `simp` or `rw` with its equation) no longer checks. The replay skips
-unsafe and partial constants (no kernel check of them is possible);
-`generic` returns the number of constants replayed.
+unsafe and partial constants (no kernel check of them is possible):
+here exactly the two compiler-only `_unsafe_rec` copies of `ExclL` and
+`CodesM`, whose kernel definitions are replayed; the test names them,
+so a new unreplayed constant fails it.
 
 Through `parPm_eq` every constant may still use the value, so the
 generic facts are also checked not to depend on `parPm_eq` at all: the
@@ -95,8 +97,9 @@ of `root`, except through the theorems `allowed`.** Each dependent of
 `allowed` by an axiom of its statement; a proof that unfolds `root`
 itself (by `unfold`, `rfl`, `decide`, `delta`, `with_unfolding_all`,
 ...) fails to check. Unsafe and partial constants are not replayed.
-Returns the number of constants replayed. -/
-def generic (root : Name) (allowed : List Name) : CoreM Nat := do
+Returns the number of dependents replayed and the names of those not
+replayed. -/
+def generic (root : Name) (allowed : List Name) : CoreM (Nat × List Name) := do
   let env ← getEnv
   let D := dependents env root
   let S := D.insert root
@@ -110,7 +113,11 @@ def generic (root : Name) (allowed : List Name) : CoreM Nat := do
       else renC S ci
     m := m.insert c.name c
   match ← (Kernel.Environment.replay m env.toKernelEnv).toBaseIO with
-  | .ok _ => return (m.filter fun _ ci => !ci.isUnsafe && !ci.isPartial).size
+  | .ok _ =>
+    let skipped := D.toList.filter fun n => match env.find? n with
+      | some ci => ci.isUnsafe || ci.isPartial
+      | none => false
+    return (D.size - skipped.length, skipped)
   | .error e => throwError "not generic in {root}: {e}"
 
 end ParPmTests
@@ -128,8 +135,11 @@ run_cmd Elab.Command.liftCoreM do
       ``VerifiedCC.Proof.Opt.Promote.callee_flow, ``VerifiedCC.Proof.Opt.Promote.trk_total] do
     unless (env.find? n).isSome do throwError "no {n}"
     if E.contains n then throwError "{n} depends on the transitional parPm_eq"
-  let k ← generic ``VerifiedCC.Compile.Opt.parPm [``VerifiedCC.Proof.Opt.Promote.parPm_eq]
-  logInfo m!"replayed {k} of the {D.size} dependents of parPm (the rest unsafe or partial)"
+  let (k, skipped) ← generic ``VerifiedCC.Compile.Opt.parPm [``VerifiedCC.Proof.Opt.Promote.parPm_eq]
+  let expected := [``VerifiedCC.Proof.Opt.Promote.ExclL._unsafe_rec, ``VerifiedCC.Proof.Opt.Promote.CodesM._unsafe_rec]
+  unless skipped.length == expected.length && expected.all skipped.contains do
+    throwError "the dependents of parPm not replayed are {skipped}, not {expected}"
+  logInfo m!"replayed {k} of the {D.size} dependents of parPm; not replayed: {skipped}"
 
 /-- A proof by unfolding `parPm`, the control. -/
 theorem unfoldsParPm : VerifiedCC.Compile.Opt.parPm = false := by unfold VerifiedCC.Compile.Opt.parPm; rfl
