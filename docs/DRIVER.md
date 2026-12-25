@@ -1656,8 +1656,11 @@ per occurrence):
   producer: the opcodes that set or advance the address are
   interpreted, the others stepped over by their operand counts and
   lengths, and a header or opcode that cannot be stepped over is
-  refused. A sequence meets the code when an address at which it emits
-  a row, ends, or is set by `DW_LNE_set_address` is in the code. In an
+  refused. A sequence's range runs from the lowest of its addresses to
+  past the highest at which it emits a row or is set by
+  `DW_LNE_set_address`, or up to its end (exclusive); it meets the code
+  when that range overlaps the code, conservatively, across any gap
+  between its addresses too. In an
   object an address is the `.text` offset that an `R_X86_64_64`
   against a symbol defined in `.text` gives, the symbol's value plus the
   signed addend; any other operand is unresolved. In an image, by
@@ -1698,11 +1701,14 @@ per occurrence):
   Completeness limits: these are refused rather than read, whoever wrote
   them. A relocatable object with two sections named `.text`. A line
   program, of any compilation unit of a checked pair, whose header gives
-  more than one operation per instruction. A sequence with both resolved
-  and unresolved addresses. Any other producer's table of the pair that
-  meets our code. A relocation of a type not listed in
-  `DebugRead.relWidth` in the 7 bytes before a line program, since it is
-  taken to write 8 bytes.
+  more than one operation per instruction, or a `DW_LNE_set_address`
+  whose operand is not 8 bytes. A sequence with both resolved and
+  unresolved addresses. A table of the pair, of any producer, that meets
+  our code and is not in GNU `as` 2.41's encoding for our units, does
+  not equal the model, or is a second claim on the code. In a
+  relocatable object, for a table decoded in full, a relocation of a
+  type not listed in `DebugRead.relWidth` in the 7 bytes before it: the
+  check falls back to taking it to write 8 bytes.
 
 **Prefix maps and the compilation directory** (D1b3b). At a debug
 level above 0 the compiler maps every name it writes under the

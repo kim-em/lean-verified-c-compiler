@@ -42,7 +42,8 @@
 #   end, a file's name and default_is_stmt each changed; at -O0 and
 #   -O2, DWARF 5 to 2, each object's rows are exactly its .loc lines
 #   (GNU as adds none of its own), and the objects' checked link and the
-#   image's --check-image pass; the file entries and directory 0 the
+#   image's --check-image pass, also when the first row's file is not 1;
+#   the file entries and directory 0 the
 #   check expects are GNU as's, over a table of path shapes;
 # * glibc's backtrace() through -g frames (tests/unwind/chain.c);
 # * gdb: a breakpoint by line and a backtrace naming file and line
@@ -919,6 +920,22 @@ for o in 0 2; do
       else fail "readback: the line rows at -O$o, DWARF $v: $nc and $nm rows for $lc and $lm .loc lines"; fi
     else fail "readback: the line rows at -O$o, DWARF $v: $(head -2 rb.err)"; fi
   done
+done
+# A first row whose file is not 1 (D2e0): the first function's presumed
+# file maps to a name the file table cannot hold, so it takes the
+# placeholder, entry 2, after good.c; GNU as writes DW_LNS_set_file before
+# DW_LNE_set_address, which the check reads. At DWARF 5 and 4, the
+# checked link and --check-image pass.
+printf '#line 1 "bad.c"\nint f(int x) { return x + 1; }\n#line 1 "good.c"\nint main(void) { return f(-1); }\n' > ff.c
+for v in 5 4; do
+  rm -f rb-ff
+  if "$cc" -g -gdwarf-$v -fdebug-prefix-map=bad.c=hidden/ -S ff.c -o ff.s 2> rb.err \
+     && "$cc" -g -gdwarf-$v -fdebug-prefix-map=bad.c=hidden/ -c ff.c -o ff.o 2>> rb.err \
+     && "$cc" -fvcc-require-image-check ff.o -o rb-ff 2>> rb.err && "$cc" --check-image=rb-ff 2>> rb.err; then
+    if [ "$(grep -m1 $'^\t\.loc ' ff.s | cut -d' ' -f2)" = 2 ]; then
+      pass "readback: a first row in file 2 (set_file before set_address), DWARF $v: the checked link and --check-image pass"
+    else fail "readback: a first row in file 2, DWARF $v: the first .loc is not in file 2: $(grep -m1 $'^\t\.loc ' ff.s)"; fi
+  else fail "readback: a first row in file 2, DWARF $v: $(head -2 rb.err)"; fi
 done
 # The file entries (D2e0): for each shape of compilation directory and
 # .file name, at DWARF 5 and 4, the directory 0 and the entry the

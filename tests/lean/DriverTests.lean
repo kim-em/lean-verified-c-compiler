@@ -7171,6 +7171,16 @@ theorem as_file_ent : True := by
 -- compilation directory.
 private def pathOk (v : Nat) (cd : String) (files : List String) (line : ByteArray) : Except String (Option String) :=
   verdict "o" (dbgOf [{ cuA v (some v) with compDir := some cd }] line) [{ eA with dir := cd, version := v, lines := some { linesA with files } }] true true
+-- GNU as writes `DW_LNS_set_file` before `DW_LNE_set_address` when the
+-- first row's file is not 1: read, its file kept; any other opcode there
+-- is refused.
+private def eFile2 : Expect := { eA with lines := some { linesA with rows := [⟨0, 2, 1, 0⟩, ⟨4, 2, 2, 0⟩], files := ["a.c", "b.c"] } }
+private def progFile2 (pre : List UInt8) : ByteArray := progV5 ["/w"] [("a.c", 0), ("a.c", 0), ("b.c", 0)] (body := pre ++ bodyAt 0)
+theorem linerows_first_file : True := by
+  run_tac expectEq (okV (verdict "o" (dbgOf [cuA 5 (some 5)] (progFile2 [4, 2])) [eFile2] true true) &&
+    errHas (verdict "o" (dbgOf [cuA 5 (some 5)] (progFile2 [4, 2, 3, 1])) [eFile2] true true) "does not begin with DW_LNE_set_address") true
+  trivial
+
 theorem linerows_paths : True := by
   run_tac expectEq (okV (pathOk 5 "" ["a.c"] (progV5 [""] [("a.c", 0), ("a.c", 0)] (body := bodyAt 0))) &&
     okV (pathOk 5 "" ["/a.c"] (progV5 [""] [("a.c", 0), ("/a.c", 0)] (body := bodyAt 0))) &&
@@ -7202,6 +7212,14 @@ theorem lineprog_header : True := by
   -- of one).
   run_tac expectEq (match lineRanges { line := unitOf 5 [8, 0] (hdr5 ([1, 2, 1, 0xfb, 14, 13] ++ stdLens)) (bodyAt 0) } true 0 with
     | .error e => (e.splitOn "2 operations per instruction, which the scan does not read").length > 1 | _ => false) true
+  -- A `fixed_advance_pc` with one operand byte left in its unit, the
+  -- next unit after it: refused by both readers at the read; a DWARF 4
+  -- file name that runs past `header_length` (its NUL in the program).
+  run_tac expectEq (errL (lineProg { line := prog5 (setAddr 0 ++ [9, 1]) ++ prog5 (bodyAt 0) } 0) "an opcode that overruns its line program" &&
+    (match lineRanges { line := prog5 (setAddr 0 ++ [9, 1]) ++ prog5 (bodyAt 0) } true 0 with
+      | .error e => (e.splitOn "an opcode that overruns its line program").length > 1 | _ => false) &&
+    errL (lineProg { line := unitOf 4 [] ([1, 1, 1, 0xfb, 14, 13] ++ stdLens ++ [0] ++ "abc".toUTF8.toList) (bodyAt 0) } 0)
+      "file table overruns its header_length") true
   run_tac expectEq (errL (lineProg { line := emptyFiles [2, 1, 0x08, 2, 0x06] } 0) "directory index of form 6" &&
     errL (lineProg { line := emptyFiles [2, 1, 0x1e, 2, 0x0b] } 0) "path of form 30") true
   trivial
@@ -7245,10 +7263,10 @@ theorem lineprog_relocs_span : True := by
 -- address makes it ours, so it is a second table for the code, in an
 -- image and in an object.
 private def farBody (a : Nat) : List UInt8 := setAddr a ++ [2, 16, 1, 2, 1] ++ endSeq
-private def relDbg (rs : List (Nat × Rel)) (texts : Nat := 1) (second : List UInt8 := bodyAt 0) : Debug :=
+private def relDbg (rs : List (Nat × Rel)) (texts : Nat := 1) (second : List UInt8 := bodyAt 0) (at_ : Nat := 0) : Debug :=
   { present := true, compressed := false, units := [cuA 5 (some 5), cu2],
-    src := { line := prog5 (bodyAt 0) ++ prog5 second, rel := true, r := relR ((addrOff, r64 1 0) :: rs) },
-    syms := Std.HashMap.ofList [("__vcc_text.a", [0])], texts }
+    src := { line := prog5 (bodyAt 0) ++ prog5 second, rel := true, r := relR ((addrOff, r64 1 at_) :: rs) },
+    syms := Std.HashMap.ofList [("__vcc_text.a", [at_])], texts }
 private def n1 : Nat := (prog5 (bodyAt 0)).size
 theorem linerows_ownership : True := by
   run_tac expectEq (okV (verdict "r" (relDbg [(n1 + addrOff, r64 2 (2 ^ 64 - 36))]) [eA] true false)) true
@@ -7263,6 +7281,18 @@ theorem linerows_ownership : True := by
   run_tac expectEq (errHas (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0x1000) ++ prog5 (farBody 0x1000))
       [("__vcc_text.a", [0x1000])]) [eA] false false) "a second line table" &&
     errHas (verdict "r" (relDbg [(n1 + addrOff, r64 1 0)] (second := farBody 0)) [eA] true false) "a second line table") true
+  -- A second table with rows at 8 before the code (at 16) and at the
+  -- code's start, ending there: its row at 16 is in the code, so it is
+  -- ours, and refused (it starts at no placement); in an image and in an
+  -- object. The control: rows only before the code, the end at its
+  -- start, not ours.
+  run_tac expectEq (errHas (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0x1000) ++ prog5 (setAddr 0xff8 ++ [1, 9, 8, 0, 1] ++ endSeq))
+      [("__vcc_text.a", [0x1000])]) [eA] false false) "not at a placement of it" &&
+    errHas (verdict "r" (relDbg [(n1 + addrOff, r64 1 8)] (second := setAddr 0 ++ [1, 9, 8, 0, 1] ++ endSeq) (at_ := 16)) [eA] true false)
+      "not at a placement of it" &&
+    okV (verdict "i" (dbgOf [cuA 5 (some 5), cu2] (prog5 (bodyAt 0x1000) ++ prog5 (setAddr 0xff8 ++ [1, 9, 8, 0] ++ endSeq))
+      [("__vcc_text.a", [0x1000])]) [eA] false false) &&
+    okV (verdict "r" (relDbg [(n1 + addrOff, r64 1 8)] (second := setAddr 0 ++ [1, 9, 8, 0] ++ endSeq) (at_ := 16)) [eA] true false)) true
   -- A sequence with a row at the initial address 0 and one after an
   -- explicit 0 (unresolved, our code being at 0x1000): refused, as
   -- mixing resolved and unresolved addresses.

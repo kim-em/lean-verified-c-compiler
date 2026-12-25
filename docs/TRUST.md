@@ -494,9 +494,12 @@ unit records:
 - **Which compilation units are ours.** Of the compilation units with a
   checked group's pair (as above), each line program is first scanned,
   whatever its producer, for its sequences' address ranges
-  (`lineRanges`: the addresses at which each sequence emits a row, ends,
-  or is set by an explicit `DW_LNE_set_address`, so a table that sets
-  our code's address is ours even if it emits no row there; the opcodes that set or advance the address are interpreted,
+  (`lineRanges`: for each sequence the half-open range from the lowest
+  of its addresses to past the highest at which it emits a row or is set
+  by an explicit `DW_LNE_set_address`, or up to its end, which is
+  exclusive; a sequence whose range overlaps our code's, across a gap
+  between its addresses too, meets it, so a table that sets an address
+  in our code is ours even if it emits no row there; the opcodes that set or advance the address are interpreted,
   the other standard opcodes stepped over by the header's operand counts
   and the other extended ones by their length, and a header whose
   fields overrun its `header_length`, a header of more than one
@@ -530,8 +533,9 @@ unit records:
   `string`, `strp` or `line_strp` and an index as `udata`, `data1` or
   `data2`; under DWARF 2 to 4 each file's time and size 0); and its rows,
   by the DWARF state machine, each sequence beginning with its one
-  `DW_LNE_set_address` and ending with `DW_LNE_end_sequence`, the last
-  one ending the unit. Only the opcodes `as` writes for lean-cc's
+  `DW_LNE_set_address` (after a `DW_LNS_set_file`, which `as` writes
+  first when the first row's file is not 1, and nothing else) and ending
+  with `DW_LNE_end_sequence`, the last one ending the unit. Only the opcodes `as` writes for lean-cc's
   `.loc` lines are read; the others (`set_column`, since every row is at
   column 0, `negate_stmt`, `set_basic_block`, `set_prologue_end`,
   `set_epilogue_begin`, `set_isa`, `DW_LNE_define_file`,
@@ -576,11 +580,14 @@ unit records:
 Tests: tests/lean/DriverTests.lean (*DebugVerdict*: `lineprog_versions`,
 `lineprog_refusals`, `lineprog_relocs`, `lineprog_header`,
 `lineprog_relocs_span`, `as_file_ent`, `linerows_verdict`,
-`linerows_paths`, `linerows_copies`, `linerows_ownership`),
+`linerows_first_file`, `linerows_paths`, `linerows_copies`,
+`linerows_ownership`),
 VerifiedCC/Target/LineRowsTests.lean (the section selection among them:
 `text_one`, `text_none`, `text_two`), and tests/debug/run.sh's line
 rows cases, which change one byte of an object's and an image's line
-program each, refuse a real `ld -r --unique=.text` object, count each
+program each, refuse a real `ld -r --unique=.text` object, pass a unit
+whose first row is in file 2 (`DW_LNS_set_file` before
+`DW_LNE_set_address`), count each
 object's rows against its `.loc` lines at `-O0` and `-O2`, DWARF 5 to
 2 (the objects' checked link and the image's
 `--check-image` passing with no missing-debug note), and compare the
