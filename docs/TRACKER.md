@@ -847,7 +847,11 @@ hook with trailing arguments, is among the programs the test runs. `vsum.c`, whi
 demo until varargs-defs PR 2 admitted `va_arg`, and is among them too,
 as is `vcopy.c`, which copies its list by `va_copy`, the demo until
 varargs-defs PR 3 admitted `va_copy`; `vpoints.c`, which reads pointers
-to a structure by `va_arg`, is the demo now. The test's strict syntax check
+to a structure by `va_arg`, is the demo now. `lights.c`, a parameter of
+an enumerated type, was the `enums-abi` demo until docs/design/ENUMS.md
+E3-ii admitted enumerated parameters, and is among them too; `levels.c`,
+a named enumerated parameter of a variadic definition, is the demo now.
+The test's strict syntax check
 (`-std=c17 -pedantic-errors`) leaves out the demos whose construct is a
 GNU extension (`kadane.c`, `hooks.c`, `barrier.c`, `threaded.c`,
 `fact128.c`, `defaults.c`, `wrap.c`, `packet.c`); `bufsize.c` and

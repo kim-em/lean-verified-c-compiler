@@ -80,7 +80,7 @@ theorem vState_jInv : Progress.JInv vState :=
 invariant proved, `SInvAt.progress` applies, and the state is not final,
 undefined, a bad environment or a trap, so it steps. -/
 theorem vState_steps (E : C.EnvSpec) (log : List C.Event) : ∃ l s', C.Step LD E log vState l s' := by
-  rcases Progress.SInvAt.progress (E := E) (log := log) dblUnit_unitsAt (vState_sInv (vo := true)) vState_jInv trivial with
+  rcases Progress.SInvAt.progress (E := E) (log := log) dblUnit_unitsAt (vState_sInv (vo := true)) vState_jInv trivial (by simp) with
     h | h | h | h | h
   · cases h
   · cases h
@@ -254,8 +254,8 @@ theorem vState_step_read (E : C.EnvSpec) (log : List C.Event) {l : Option C.Even
     rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> simp [C.AtomicRedex, vload, C.AtomicNodeIn] at *
   case atomicUBSome => rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> cases ‹C.AtomicUBSome _ _ _›
   case atomicVol => rcases plugRet_vload ‹C.PlugRet vload _ _ _› with rfl | rfl <;> cases ‹C.AtomicVolStep _ _ _ _ _ _ _›
-  case atomicVolUB =>
-    rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> simp [C.AtomicVolRedex, C.AtomicRedex, vload] at *
+  case atomicVolUB | atomicHitUB =>
+    rcases plug_vload ‹C.Plug vload _ _ _› with rfl | rfl <;> simp [C.AtomicVolRedex, C.AtomicRedex, C.AtomicNodeIn, vload] at *
   case call =>
     rename_i hc
     cases hc <;> (rcases plug_vload ‹C.Plug vload _ _ _› with h | h <;> simp [vload] at h)

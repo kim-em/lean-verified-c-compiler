@@ -230,13 +230,10 @@ def compoundConv (toCompute fromCompute : ConvKind) : Bool :=
 /-- A parameter or result type of a function the slice has: a slice
 type (`Slice.checkTy`; a pointer to a function included, since fn-ptr
 F3b-i, whose value crosses the ABI boundary marked, `Sig.fnParams`,
-`Sig.fnRet`). Not an enumerated type, though it has a slice type, as
-`Slice.sigPart?` (parameters and results of enumerated type, or of a
-type holding one through pointers and arrays, `Slice.CType.enumHeld`,
-are docs/design/ENUMS.md E3-ii's, `Slice.enumSigReject`). -/
+`Sig.fnRet`). An enumerated type of the slice included, lowered as its
+compatible integer type (docs/design/ENUMS.md E3-ii). -/
 def sigTyOk (es : Array EnumInfo) (q : QualType) (vol : Bool := false) : Bool :=
-  !Slice.CType.enumHeld q.ty &&
-    ((match vol with | false => QualType.slice? es q | true => Slice.QualType.sliceV? es q)).isSome
+  ((match vol with | false => QualType.slice? es q | true => Slice.QualType.sliceV? es q)).isSome
 
 /-- A function type of `Typed`: not variadic and prototyped, its
 parameters and result slice types (or `void`; floating ones too with
@@ -300,11 +297,15 @@ parameters' number), and a call through a variadic type at most
 `Slice.maxCallArgs` of class INTEGER and `Slice.maxSseArgs` of class
 SSE (`Slice.checkVaArgs`; `Bounds.checkNode` bounds the others at the
 call's type, a call without a prototype at `Slice.callType`, its
-arguments' types). -/
+arguments' types). No argument past the type's parameters (a variadic
+call's trailing ones, a call's without a prototype) is of an enumerated
+type: it would have no variadic class (`C.vaClass`) until
+docs/design/ENUMS.md E5 (`Slice.checkVaArgs`, `Slice.checkUnprotoArgs`). -/
 def callArity (fty : FunType) (args : Array Expr) : Bool :=
   args.size == (callType fty args).params.length &&
     (!fty.variadic || decide (Slice.intCount (callType fty args).params ≤ Slice.maxCallArgs) &&
-      decide (Slice.sseCount (callType fty args).params ≤ Slice.maxSseArgs))
+      decide (Slice.sseCount (callType fty args).params ≤ Slice.maxSseArgs)) &&
+    (args.toList.drop fty.params.length).all (fun a => !Slice.CType.enumVal a.ty.ty)
 
 /-- The result type of a function type, as an expression's: the call has
 it. -/
@@ -325,9 +326,14 @@ def fnPtrTo (es : Array EnumInfo) (fty : FunType) : Option Slice.Ty :=
 callee's declaration in the unit (C17 6.5.2.2p2: the arguments agree
 with the parameters of the called function's prototype; 6.5.2.2p9: a
 call through a type not compatible with the function's is undefined;
-6.7.6.3p15: function type compatibility, `C.funCompat`). The frontend
-calls through the type of the function designator, which is its
-declaration's, so this holds of its output. It relates the function
+6.7.6.3p15: function type compatibility), within the unit
+(`C.funCompatIn` with `C.EnumCmp.within`, as `C.Linked.CompatTy` compares
+a unit's types with themselves: a structure or union only with itself,
+an enumerated type with itself and with its compatible integer type,
+6.7.2.2p4, so `unsigned f(enum E)` and `unsigned f(unsigned)` for an
+`E` compatible with `unsigned int`; docs/design/ENUMS.md E3-ii). The
+frontend calls through the type of the function designator, which is
+compatible with its declaration's, so this holds of its output. It relates the function
 types: the lowering gives a direct call `sigOf?` of its call type
 (`Slice.callType`), which is the declaration's signature for a
 non-variadic prototyped type and extends its parameters, with the same
@@ -339,7 +345,7 @@ matches). -/
 def calleeCompat (X : Ctx) (fty : FunType) : Expr → Bool
   | .mk (.conv .functionDecay (.mk (.var (.global f none)) _ _ _) _ _ _) _ _ _ =>
     match X.P.functions.toList.find? (·.symbol == f) with
-    | some d => C.funCompat d.type fty
+    | some d => C.funCompatIn (· == ·) (C.EnumCmp.within X.P.enums) d.type fty
     | none => false
   -- A call through a pointer to a function (fn-ptr F3a): the call's type
   -- is the pointee's (`fnPtrTo`), which the frontend calls through, with
@@ -481,9 +487,6 @@ def sameValV (es : Array EnumInfo) (a b : QualType) : Bool :=
 views of the parameters. -/
 def funTypeOkV (es : Array EnumInfo) (f : FunType) (floats : Bool) : Bool :=
   !f.variadic && f.prototyped &&
-    -- No enumerated type held in the signature, as `sigTyOk` (until
-    -- docs/design/ENUMS.md E3-ii).
-    f.params.all (fun q => !Slice.CType.enumHeld q.ty) && !Slice.CType.enumHeld f.ret.ty &&
     f.params.all (fun q => (Slice.QualType.vmSlice? es q).isSome || floats && (QualType.flt? q).isSome) &&
     ((QualType.slice? es f.ret).isSome || floats && (QualType.flt? f.ret).isSome || isVoidTy f.ret)
 
@@ -686,7 +689,8 @@ def node' (X : Ctx) (ty : QualType) : ExprNode → (floats : Bool := false) → 
   -- a pointer to volatile (`Slice.volPtrTy`, #1190 (a); c-2c:
   -- `Slice.volPointee`).
   -- Not implicitly between pointers to types compatible only through an
-  -- enumerated type (`Slice.enumPtrCompat`, until docs/design/ENUMS.md E3-ii).
+  -- enumerated type (`Slice.enumPtrCompat`: the semantics' conversion
+  -- compares pointee types without the enum table).
   | .conv .pointerToPointer e cst _ _, fl, false, vo, atom => expr X e fl false vo atom && (cst || !Slice.enumPtrCompat e.ty ty) &&
       (isPtr X.P.enums e vo && (qIsPtr X.P.enums ty vo || qIsVoidPtr ty) || isFnPtrE X.P.enums e vo && qIsFnPtr X.P.enums ty vo) &&
       (!Slice.volPointee e.ty || vo && Slice.volPtrTy e.ty) && (!Slice.volPointee ty || vo && Slice.volPtrTy ty)
@@ -920,20 +924,19 @@ def callee (X : Ctx) : Expr → Bool
   | _ => false
 
 /-- The arguments of a call, each of its parameter's type (with
-`floats`, also of its floating type), and none of an enumerated type
-(the frontend converts an argument to its parameter's type, so an
-enumerated one is an enumerated parameter's, or a trailing or
-unprototyped one: docs/design/ENUMS.md E3-ii and E5, as
-`Slice.enumSigReject` and `Slice.checkConv`). -/
+`floats`, also of its floating type). An argument of an enumerated type
+is an enumerated parameter's (the frontend converts an argument to its
+parameter's type), of the slice where the parameter is
+(docs/design/ENUMS.md E3-ii). -/
 def argList (X : Ctx) : List Expr → List QualType → (floats : Bool := false) → (vla : Bool := false) → (vol : Bool := false) → (atom : Bool := false) → Bool
   | [], [], _, _, _, _ => true
-  | e :: es, q :: qs, false, false, vo, atom => !(e.ty.ty matches .enum _) && expr X e false false vo atom && tyOf X.P.enums e vo == (match vo with | false => QualType.slice? X.P.enums q | true => Slice.QualType.sliceV? X.P.enums q) && ((match vo with | false => QualType.slice? X.P.enums q | true => Slice.QualType.sliceV? X.P.enums q)).isSome && argList X es qs false false vo atom
-  | e :: es, q :: qs, true, false, vo, atom => !(e.ty.ty matches .enum _) && expr X e true false vo atom && sameVal X.P.enums e.ty q vo &&
+  | e :: es, q :: qs, false, false, vo, atom => expr X e false false vo atom && tyOf X.P.enums e vo == (match vo with | false => QualType.slice? X.P.enums q | true => Slice.QualType.sliceV? X.P.enums q) && ((match vo with | false => QualType.slice? X.P.enums q | true => Slice.QualType.sliceV? X.P.enums q)).isSome && argList X es qs false false vo atom
+  | e :: es, q :: qs, true, false, vo, atom => expr X e true false vo atom && sameVal X.P.enums e.ty q vo &&
       (((match vo with | false => QualType.slice? X.P.enums q | true => Slice.QualType.sliceV? X.P.enums q)).isSome || (QualType.flt? q).isSome) && argList X es qs true false vo atom
   -- With `vla`, at the variably modified views (`sameValV`): the two views
   -- of a parameter (`[*]` and `[n]`) agree, the bound erased (C17
   -- 6.7.6.2p6, 6.7.6.3p15).
-  | e :: es, q :: qs, fl, true, vo, atom => !(e.ty.ty matches .enum _) && expr X e fl true vo atom && sameValV X.P.enums e.ty q &&
+  | e :: es, q :: qs, fl, true, vo, atom => expr X e fl true vo atom && sameValV X.P.enums e.ty q &&
       ((Slice.QualType.vmSlice? X.P.enums q).isSome || fl && (QualType.flt? q).isSome) && argList X es qs fl true vo atom
   | _, _, _, _, _, _ => false
 end
@@ -1363,8 +1366,10 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (vars.map (·.name)).Nodup &&
     vars.all (fun v => (C.objSize T P.composites P.enums v.type.ty).isSome && 0 < v.align &&
       (decide (16 % v.align = 0) && (C.objSize T P.composites P.enums v.type.ty).all (0 < ·))) &&
-    -- No parameter of enumerated type (`sigTyOk`; docs/design/ENUMS.md E3-ii).
-    b.params.toList.all (fun p => sigTyOk P.enums p.var.type vo) &&
+    -- A named parameter of a variadic definition has a variadic class
+    -- (`C.vaFixed`), which an enumerated type has not until
+    -- docs/design/ENUMS.md E5 (`Slice.CType.enumVal`, `Slice.checkFunction`).
+    b.params.toList.all (fun p => sigTyOk P.enums p.var.type vo && (!f.type.variadic || !Slice.CType.enumVal p.var.type.ty)) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? P.enums p.var.type | true => Slice.QualType.sliceV? P.enums p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? P.enums q | true => Slice.QualType.sliceV? P.enums q)) &&
     ((funTypeOk P.enums (Slice.namedType (Slice.defType f b)) false vo || defRetMemOk T P f b false vo) &&
       (f.type.prototyped || !f.type.variadic)) &&
@@ -1381,7 +1386,8 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     (vars.map (·.name)).Nodup &&
     vars.all (fun v => (C.objSize T P.composites P.enums v.type.ty).isSome && 0 < v.align &&
       (decide (16 % v.align = 0) && (C.objSize T P.composites P.enums v.type.ty).all (0 < ·))) &&
-    b.params.toList.all (fun p => sigTyOk P.enums p.var.type vo || (QualType.flt? p.var.type).isSome) &&
+    b.params.toList.all (fun p => (sigTyOk P.enums p.var.type vo || (QualType.flt? p.var.type).isSome) &&
+      (!f.type.variadic || !Slice.CType.enumVal p.var.type.ty)) &&
     b.params.toList.map (fun p => (match vo with | false => QualType.slice? P.enums p.var.type | true => Slice.QualType.sliceV? P.enums p.var.type)) == (Slice.defType f b).params.map (fun q => (match vo with | false => QualType.slice? P.enums q | true => Slice.QualType.sliceV? P.enums q)) &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&
     ((funTypeOk P.enums (Slice.namedType (Slice.defType f b)) true vo || defRetMemOk T P f b true vo) &&
@@ -1407,8 +1413,9 @@ def func (T : Target) (P : Program) (f : FunctionDecl) (b : FunctionBody) :
     vars.all (fun v => 0 < v.align && decide (16 % v.align = 0) &&
       if (Slice.QualType.vlaObject? P.enums v.type).isSome then !bv.contains v.name
       else (C.objSize T P.composites P.enums v.type.ty).any (0 < ·)) &&
-    b.params.toList.all (fun p => !Slice.CType.enumHeld p.var.type.ty &&
-      ((Slice.QualType.vmSlice? P.enums p.var.type).isSome || fl && (QualType.flt? p.var.type).isSome)) &&
+    b.params.toList.all (fun p =>
+      ((Slice.QualType.vmSlice? P.enums p.var.type).isSome || fl && (QualType.flt? p.var.type).isSome) &&
+      (!f.type.variadic || !Slice.CType.enumVal p.var.type.ty)) &&
     b.params.toList.map (fun p => Slice.QualType.vmSlice? P.enums p.var.type) ==
       (Slice.defType f b).params.map (Slice.QualType.vmSlice? P.enums) &&
     b.params.toList.map (fun p => QualType.flt? p.var.type) == (Slice.defType f b).params.map QualType.flt? &&

@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.C.Step
+import VerifiedCC.C.SemTestsRetMemFixtures
 import VerifiedCC.C.SemTestsVarargs
 import VerifiedCC.C.VolChecks
 import VerifiedCC.C.WritableFacts
@@ -55,39 +56,9 @@ variable (log : List Event)
 
 /-! ### The fixture -/
 
-def longTy : QualType := .mk (.int .long) {} none
-def mLong (n : String) (off : Nat) : Member := { name := some n, type := longTy, offset := off, align := 8 }
+-- `longTy` through `LS` are in `SemTestsRetMemFixtures`, which imports no
+-- other test module (scripts/mutation_check.py, `q5-placemem-refused`).
 
-/-- `struct t { long a, b, c; }`: 24 bytes. -/
-def tComp : Composite :=
-  { tag := some "t", isUnion := false, members := #[mLong "a" 0, mLong "b" 8, mLong "c" 16], size := 24, align := 8,
-    complete := true, hasFlexibleArray := false, packed := false }
-/-- `struct p { long a, b; }`: 16 bytes. -/
-def pComp : Composite := { tComp with tag := some "p", members := #[mLong "a" 0, mLong "b" 8], size := 16 }
-/-- A synthetic composite of 24 bytes with the union flag set (its members
-keep `tComp`'s offsets, so it is no C union layout; only the flag
-matters to `retInMem`). -/
-def uComp : Composite := { tComp with tag := some "u", isUnion := true }
-/-- An incomplete structure, with a recorded size of 24 bytes that
-`retInMem` must not read. -/
-def iComp : Composite := { tComp with tag := some "i", members := #[], complete := false }
-
-def comps : Array Composite := #[tComp, pComp, uComp, iComp]
-
-def tTy : QualType := .mk (.composite 0) {} none
-def sBody : FunctionBody := { params := #[], locals := #[], body := .ret none }
-def sTy : FunType := .mk tTy [] false true
-def sF : FunctionDecl :=
-  { name := "s", symbol := "s", type := sTy, linkage := .internal, definition := .external, isInline := false,
-    noreturn := false, body := some sBody, loc := default }
-def unitS : Program where
-  target := "x86_64-linux"
-  composites := comps
-  enums := #[]
-  strings := #[]
-  globals := #[]
-  functions := #[sF]
-def LS : Linked := { target := Target.x86_64_linux, profile := fun _ => VerifiedCC.C.Profile.base, units := [unitS] }
 
 /-- `s`'s block, at 64, exposed and shared. -/
 def sBlk : Block :=
@@ -355,7 +326,7 @@ theorem ret_dest_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : Act}
   | retOutMemRefused | retOutMemMissingRefused => exact .inr (.inr (.inl rfl))
   | retOutMemShareUB | retOutMemMissingShareUB | retNoreturnUB => exact .inr (.inl rfl)
   | retOutMemGone => exact .inl rfl
-  | retInternalMem | retInternalMemMissing | retInternalMemRefused | retInternalMemShareUB =>
+  | retInternalMem | retInternalMemMissing =>
     exact absurd rfl (hn _ _ _ _ _)
 
 /-! ### Unit-internal calls and returns -/
@@ -371,7 +342,7 @@ theorem internal_ret_steps {L : Linked} {E : EnvSpec} {v : Val} {k : Cont} {a : 
   cases hs with
   | retInternal _ _ hp => exact ⟨rfl, .inr ⟨_, _, hp, rfl⟩⟩
   | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
-  | retInternalMem h | retInternalMemMissing h | retInternalMemRefused h | retInternalMemShareUB h =>
+  | retInternalMem h | retInternalMemMissing h =>
     rw [hrm] at h; cases h
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
     | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne

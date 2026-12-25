@@ -398,9 +398,9 @@ theorem func_vaFix {P : Ast.Program} {f : Ast.FunctionDecl} {b : Ast.FunctionBod
       have hmem := List.mem_of_getElem? hq
       rw [Proof.Lower.vaClass_incoming (hinc q hmem).1 (hinc q hmem).2 (hpsl.1 q hmem)]
       refine Proof.Lower.vaClass_of_styOf? hst fun e he => ?_
-      have hn := hpsl.2 q hmem
+      have hn := hpsl.2 ‹f.type.variadic = true› q hmem
       rw [he] at hn
-      simp [Frontend.Slice.CType.enumHeld] at hn
+      simp [Frontend.Slice.CType.enumVal] at hn
     · cases h
   · cases h
 

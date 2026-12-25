@@ -566,7 +566,7 @@ theorem statePT_step {fl vo : Bool} {E log s l s'} (h : C.Step L E log s l s') (
     exact ⟨pt_plugRet hp (fun _ => rpt_val) hs.1, hs.2.1, hs.2.2.1.addBase, hs.2.2.2⟩
   case call => exact pt_call ‹CallStep _ _ _ _ _ _ _ _ _ _ _› hB hAN hi hs.1 hs.2.1 hs.2.2.1 hs.2.2.2
   case vol hp hv => exact ⟨pt_plug hp (fun _ => pt_volStep hv) hs.1, hs.2.1, hs.2.2.1, framePT_recordEv hs.2.2.2 _⟩
-  case atomic hp _ ha _ => exact ⟨pt_plugRet hp (fun _ => pt_atomicStep ha) hs.1, hs.2⟩
+  case atomic hp _ ha _ _ => exact ⟨pt_plugRet hp (fun _ => pt_atomicStep ha) hs.1, hs.2⟩
   case atomicVol hp hv _ =>
     exact ⟨pt_plugRet hp (fun _ => pt_atomicVolStep hv) hs.1, hs.2.1, hs.2.2.1, framePT_recordEv hs.2.2.2 _⟩
   case volRMW hp hv _ _ =>

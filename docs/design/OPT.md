@@ -260,7 +260,9 @@ violation, holds when no model-only failure is reachable.
   declarations, and for each function its name, signature, slots, object
   tables (`Func.tables`, which give its slots' declared types, c17-profile
   PR 3b), dynamic slots (`dyns`, milestone 9), parameters, temp entry
-  parameter (`resParam`) and variadic record (`va`), in order. `FuncSymsUnique`, the symbols and their C-side
+  parameter (`resParam`), size of a result returned in memory
+  (`resBytes`, which the return to the environment's exposure reads) and
+  variadic record (`va`), in order. `FuncSymsUnique`, the symbols and their C-side
   sizes (`Bridge.symsOf`) and the startup blocks' C side are stated through these headers
   (`postFunc_name`, `heads_middles`, `middleAt_unit`, …), so header
   equality carries them to the units after the passes. `Cfg.funcIn` is
@@ -396,9 +398,10 @@ separate: `Opt.Pass` (`Compile/Opt/Pass.lean`) is the pass's data
 exact forms:
 
 * `header : ∀ g f, Header (P.func g f) = Header f`, where `Header f` is
-  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params, f.resParam, f.va)`
+  `(f.name, f.sig, f.slots, f.tables, f.dyns, f.params, f.resParam, f.resBytes, f.va)`
   (F7; `f.dyns`, the dynamic slots, since milestone 9's PR 1b; `f.resParam`,
-  the temp entry parameter, and `f.va`, the variadic record);
+  the temp entry parameter, `f.resBytes`, the size of a result returned in
+  memory, Quake Q5 PR C2, and `f.va`, the variadic record);
 * `pre`, `refs` (`∀ g k, Refs (P.unit g) k → Refs g k`) and `imports`
   (`∀ g k, Foreign g k → Foreign (P.unit g) k`). `Refs g` is the set of
   `RefKey`s of its blocks: `call (some f) sig` and `call none sig` for

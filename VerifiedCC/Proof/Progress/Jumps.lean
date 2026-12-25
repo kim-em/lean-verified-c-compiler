@@ -258,7 +258,7 @@ theorem goto_jk (hU : UnitsAt ⟨fl, vo, false⟩ L) {l : String} {k : Cont} {a 
     (hkp : keptPart a k.scopes fs k.base = (k₁, rest)) : JK k₁ ∧ JPath k₁.inBrk k₁.inLoop rest t := by
   obtain ⟨-, hact, P, B, hP, -, hk⟩ := hs
   replace hk := goodK_of hk (by nostop)
-  obtain ⟨-, hj, -⟩ := body_good hU hact hP
+  obtain ⟨-, hj, -⟩ := body_good hU (by simp) hact hP
   have hp := seek_jpath _ hj hseek
   obtain ⟨bs, hbase, -, -⟩ := GoodKAt.base hk
   have := keptPart_jk (a := a) (keep := k.scopes) (fs := fs) (k := k.base) (t := t)
@@ -325,7 +325,10 @@ theorem JInv.step_gr (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s 
   | vlaBoundS | vlaAllocS | vlaFreeS | vlaExitS | vmDeclS | vmStaticS =>
     obtain ⟨-, -, P, B, -, hg, -⟩ := hs
     simp [GoodSAt, Typed.stmt] at hg
-  | vlaBoundV | vlaAllocV =>
+  | vlaBoundV =>
+    obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
+    exact absurd hc.1 (by simp)
+  | vlaAllocV =>
     obtain ⟨-, -, P, B, -, -, -, -, hc, -⟩ := hs
     exact hc.elim
   | vlaBoundUB | vlaAllocUB | allocaUB => trivial
@@ -398,7 +401,7 @@ theorem JInv.step_gr (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s 
   | atomicVol _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-  | atomicUB | atomicVolUB | atomicUBSome => trivial
+  | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome => trivial
   | call _ hc =>
     cases hc with
     | placeRefused | placeMemRefused => trivial
@@ -462,7 +465,6 @@ theorem JInv.step_gr (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s 
   | retInternal | retInternalMem | retInternalMemMissing =>
     have hf := hj _ (List.mem_cons_self ..)
     exact ⟨hf.1, hf.2, fun f h => hj f (List.mem_cons_of_mem _ h)⟩
-  | retInternalMemRefused | retInternalMemShareUB => trivial
   -- No slice state has temporaries (`GoodCAt`).
   | tmpsEnd =>
     obtain ⟨-, -, -, -, -, -, -, -, ⟨⟩, -⟩ := hs

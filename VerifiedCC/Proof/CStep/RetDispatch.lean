@@ -12,14 +12,14 @@ A return into a caller of the units (a `.ret` state over a
 `Frame.internal`) is chosen by the returning function's result type:
 `Step.retInternal` when its result is not returned in memory (`retInMem`
 false), the `Step.retInternalMem` family (`retInternalMem`,
-`retInternalMemMissing`, `retInternalMemRefused`,
-`retInternalMemShareUB`) when it is, at the activation's result object
+`retInternalMemMissing`) when it is, at the activation's result object
 (`Act.resDest`).
 
 * **The two never both apply** (`ret_notMem_steps`, `ret_mem_steps`): with
   `retInMem` false every step of the return is `retInternal`'s or
   undefined; with it true every step is the memory path, at a result
-  object, refused there, or undefined.
+  object (the stored return, or the missing value's), or undefined; it
+  never refuses.
 * **The memory path always has its result object** (`RetDests.star`):
   in every state reachable in the open semantics (`openInit`, `Star`),
   every activation, the current one and every suspended frame's, whose
@@ -244,7 +244,7 @@ theorem ret_notMem_steps {E : EnvSpec} {log : List Event} {v : Val} {k : Cont} {
   cases hs with
   | retInternal _ _ hp => exact ⟨rfl, .inr ⟨_, _, hp, rfl⟩⟩
   | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
-  | retInternalMem h | retInternalMemMissing h | retInternalMemRefused h | retInternalMemShareUB h =>
+  | retInternalMem h | retInternalMemMissing h =>
     rw [hrm] at h; cases h
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
     | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne
@@ -253,21 +253,20 @@ theorem ret_notMem_steps {E : EnvSpec} {log : List Event} {v : Val} {k : Cont} {
 /-- **With the result returned in memory, a return into a caller of the
 units is the memory path or undefined**: `retInternal` does not apply
 (it needs `retInMem` false); every other step stores into the result
-object, refuses at it, or (`retInternalMemMissing`, for the missing
-value) resumes the caller without a store. -/
+object and resumes the caller (`retInternalMem`), resumes it without a
+store (`retInternalMemMissing`, for the missing value), or is undefined
+(`retIndetUB`, `retNoreturnUB`). No step refuses. -/
 theorem ret_mem_steps {E : EnvSpec} {log : List Event} {v : Val} {k : Cont} {a : Act} {e : RExpr}
     {c : ExprCont} {k' : Cont} {a' : Act} {stk : List Frame} {m : Mem} {l : Option Event} {s : State}
     (hrm : retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = true)
     (hs : Step L E log (.ret v k a (.internal e c k' a' :: stk) m) l s) :
-    l = none ∧ (s = .wrong ∨ ∃ p, a.resDest = some p ∧ (s = .refused ∨ ∃ e', ∃ m₂ : Mem,
-      (v = .void ∨ ∃ bs, v = .agg bs) ∧ s = .expr e' c k' a' stk (m₂.freeAll k.scopes))) := by
+    l = none ∧ (s = .wrong ∨ ∃ p, a.resDest = some p ∧ ∃ e', ∃ m₂ : Mem,
+      (v = .void ∨ ∃ bs, v = .agg bs) ∧ s = .expr e' c k' a' stk (m₂.freeAll k.scopes)) := by
   cases hs with
   | retInternal h => rw [hrm] at h; cases h
   | retIndetUB | retNoreturnUB => exact ⟨rfl, .inl rfl⟩
-  | retInternalMem _ hp hv => exact ⟨rfl, .inr ⟨_, hp, .inr ⟨_, _, .inr ⟨_, hv⟩, rfl⟩⟩⟩
-  | retInternalMemMissing _ hp => exact ⟨rfl, .inr ⟨_, hp, .inr ⟨_, _, .inl rfl, rfl⟩⟩⟩
-  | retInternalMemRefused _ hp => exact ⟨rfl, .inr ⟨_, hp, .inl rfl⟩⟩
-  | retInternalMemShareUB => exact ⟨rfl, .inl rfl⟩
+  | retInternalMem _ hp hv => exact ⟨rfl, .inr ⟨_, hp, _, _, .inr ⟨_, hv⟩, rfl⟩⟩
+  | retInternalMemMissing _ hp => exact ⟨rfl, .inr ⟨_, hp, _, _, .inl rfl, rfl⟩⟩
   | retOut hne | retOutUB hne | retOutShareUB hne | retOutMem hne | retOutMemMissing hne | retOutMemShareUB hne
     | retOutMemMissingShareUB hne | retOutMemGone hne | retOutRefused hne | retOutMemRefused hne
     | retOutMemMissingRefused hne => exact absurd rfl (hne _ _ _ _ _)

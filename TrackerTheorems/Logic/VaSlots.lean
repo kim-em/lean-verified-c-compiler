@@ -273,8 +273,10 @@ theorem OfAbiRet.va {L cs es m t a m' v} (h : OfAbiRet L cs es m t a m' v) : m'.
   cases h <;> va_close [OfAbi.va]
 theorem VolStep.va {L a r m ev r' m'} (h : VolStep L a r m ev r' m') : m'.vaSlots = m.vaSlots := by
   cases h <;> va_close [VolAbi.va]
+theorem HitEv.va {L a r acc m ev m'} (h : HitEv L a r acc m ev m') : m'.vaSlots = m.vaSlots := by
+  cases h <;> va_close [VolAbi.va]
 theorem AtomicVolStep.va {L a r m ev r' m'} (h : AtomicVolStep L a r m ev r' m') : m'.vaSlots = m.vaSlots := by
-  cases h <;> va_close [VolAbi.va, AtomicStep.va]
+  cases h <;> va_close [VolAbi.va, AtomicStep.va, HitEv.va]
 
 end VerifiedCC.C
 

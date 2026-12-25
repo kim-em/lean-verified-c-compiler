@@ -2007,13 +2007,16 @@ assumes of the other code in the process:
     name (psABI §3.2.3), so a caller lowering `g = f()` must not pass
     `&g` when `f` can read `g`; the semantics stores the result where it
     is given.
-  - On an executable's executions, foreign space on the modelled stack
-    cannot be used: the executable's footprint reserves the whole stack
-    (`Open.footprint`, below), so a caller that passes a buffer of its
-    own frame (`%rsp`, as GCC does for `struct S r = f();`) is the
-    environment's violation. A live, aligned, writable object of the
-    units there (a local whose address they gave the environment) can
-    still be the destination when it meets `C.InArgs.mem`.
+  - **Covered result buffers.** A result buffer is covered when it is on
+    the heap, in an object the environment announced, or a live object
+    of the units whose address they gave the environment, and it meets
+    `C.InArgs.mem` (the address decodes and resolves, at the result's
+    size and alignment, to writable bytes with no volatile bits). On an
+    executable's executions the executable's footprint reserves the
+    whole modelled stack (`Open.footprint`, below), so a foreign caller's
+    stack-local result buffer (the address of a buffer in its own frame,
+    as GCC passes for `struct S r = f();`) is the environment's violation
+    and outside the guarantee; #1324 tracks covering it.
 
   In the source model, the address is call metadata of the callee's
   activation (`C.Act.resDest`), which only the return reads
@@ -2059,7 +2062,7 @@ assumes of the other code in the process:
   passes its address as the first, INTEGER, argument; the pending
   activation keeps it (`Act.outDest`). The buffer is shared but not
   exposed, so no integer the program or the environment converts to a
-  pointer gets its provenance (docs/C-SEMANTICS.md, c17-C2E-1). The
+  pointer gets its provenance (docs/C-SEMANTICS.md, c17-1568-1). The
   return is INTEGER 64 bits, and `C.Step.extRet` reads the result from
   the buffer, as bytes, and clears `Act.outDest`; it does not free the
   buffer.
@@ -2407,7 +2410,14 @@ assumes of the other code in the process:
   (`Abi.liftAccesses`). `AccsMatch` matches them to the source's
   volatile events in order, of the same kind, address and bytes; a
   memory `xchg` (the event's `xchg` tag) may instead match its read and
-  write together to one source volatile write (`AccsMatch.xchg`). Any
+  write together to one source volatile write (`AccsMatch.xchg`), and
+  any instruction's read and then write of one span may match together
+  one source volatile read-modify-write, `C.Event.volRMW addr old new`,
+  of the bytes read and written (`AccsMatch.rmw`: a volatile atomic
+  exchange, read-modify-write or compare-exchange, a failed
+  compare-exchange's with the value read as both, as a locked `cmpxchg`
+  writes it back; a separate load and store cannot match one `volRMW`,
+  though they match two `vol` events). Any
   other access matches nothing if it touches no range of
   `Ctx.volRanges`; one that touches a range unmatched matches only
   `forbidden`, which ends the block (no C step on a trace from startup
@@ -2427,11 +2437,13 @@ assumes of the other code in the process:
   (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
   guarantee for an unshared static volatile object was per address, not
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
-  The slice refuses `volatile` on the objects and accesses it checks (an
-  unused declaration, and an unused table entry's members, are not
-  checked for it; the incomplete-entry check covers the whole table),
-  so no compiled
-  unit's linked modelled storage has a volatile byte yet.
+  The slice admits volatile objects and accesses within the profile
+  (docs/PROFILE.md, *Volatile*; `tests/intake/accept/volatile-objects.c`)
+  and refuses volatile members (`Slice.memberOk`), atomic types
+  (`slice.type`, and `profile.atomics` before them) and atomic operations
+  (`slice.atomic`), so a compiled unit's modelled storage has
+  volatile bytes only in its admitted volatile objects, and no compiled
+  atomic access hits one (`C.AtomicAcc.VolHit`).
 - **Memory.** Unlisted, the environment changes only the free stack and a
   pending call out's argument window outside the live recorded
   allocations (`Open.FreeStack`, over the heap before the operations for
@@ -2882,7 +2894,8 @@ assumes of the other code in the process:
   access of its kind, address and bytes (`AccsMatch.vol`), with no test
   of the ranges, and a memory `xchg`'s read and write of one span match
   one source volatile write (`AccsMatch.xchg`), the read needing no event
-  of its own. The static volatile ranges, which come from the source
+  of its own, and an instruction's read and then write of one span match
+  one source `volRMW` (`AccsMatch.rmw`). The static volatile ranges, which come from the source
   and the link, not the compiler, decide the accesses that match no
   event: one that touches no volatile range is skipped (`skip`), and one
   that touches a range ends the block with `forbidden`. The open semantics does not read the compiled program's
@@ -2941,7 +2954,10 @@ assumes of the other code in the process:
   not in the trace (its bytes are in the startup memory). An access
   through a non-volatile lvalue to an object defined `volatile` is
   undefined (C17 6.7.3p7 (N1570's p6), `C.RedUB.volObj`), so a program that makes one,
-  `*(int *)&v` say, gets no guarantee. The check covers the storage the
+  `*(int *)&v` say, gets no guarantee; an atomic access through a
+  non-volatile `_Atomic` lvalue is the exception, a volatile access with
+  its event, more defined than C17 (`C.AtomicAcc.VolHit`, docs/C-SEMANTICS.md,
+  *Atomics*, *Hits*). The check covers the storage the
   semantics tracks: the units' objects, automatic and static (those with
   a startup block), and an object foreign code defines that a unit
   declares and names, whose linked symbol carries the volatile bytes the
@@ -5319,7 +5335,16 @@ refuses a link in which a unit has a site of the intake's twin refusal
 or union with a twin in another unit (`Slice.compTwin`) that the gate
 does not find compatible with it (`Driver.CLinkCheck.twinUnitsOK`, the
 units' used declarations recomputed by `Slice.defsCheck`; docs/C-SEMANTICS.md,
-*The decision-72 refusals*). Of an object's alignment, `C.Linked.WF`
+*The decision-72 refusals*). Likewise for enumerated types
+(docs/design/ENUMS.md E3-ii), it refuses two units whose tables, used
+or not, have enumerated twins: complete, of one tag and the same
+constants, of different compatible integer types
+(`Driver.CLinkCheck.enumTwinUnitsOK`, `Slice.enumTwin`); and a used
+declaration, whose type holds an enumerated type (or, in a unit with
+one, declared at block scope), of a function no unit of the link defines (`Driver.CLinkCheck.enumOutOK`,
+`Slice.enumOutDecls`), whose definition the environment's tables may
+give a type no unit's relate (docs/C-SEMANTICS.md, the home of an
+external definition). Of an object's alignment, `C.Linked.WF`
 and the gate ask only that each declaration's divide the definition's,
 which is what the program needs. They do not check C17 6.7.5p8, that
 the `_Alignas` specifiers of an object's declarations are equivalent

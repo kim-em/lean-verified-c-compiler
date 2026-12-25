@@ -99,7 +99,7 @@ theorem RInv.recordEv_stmt {s k a stk m} (ev : Event) (h : RInv (.stmt s k a stk
 /-- A returning activation with no result object returns a result not
 in memory: the progress invariant of a return (`SInvAt`) gives a result
 type with no structure or union, or a result object. -/
-theorem SInvAt.ret_notMem {v k a stk m} (hs : SInvAt ⟨fl, vo, false⟩ L (.ret v k a stk m)) (hd : a.resDest = none) :
+theorem SInvAt.ret_notMem {va : Bool} {v k a stk m} (hs : SInvAt ⟨fl, vo, va⟩ L (.ret v k a stk m)) (hd : a.resDest = none) :
     retInMem L.target (L.comps a.unit) (L.enums a.unit) a.fn.type.ret.ty = false := by
   rcases hs.2 with ⟨-, hc, -⟩ | ⟨hsome, -⟩
   · exact retInMem_of_notComp hc
