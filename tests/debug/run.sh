@@ -701,6 +701,11 @@ ctl "archive member" m4.o lg.a
 ctl "data-only -g unit" d.c c4.o m4.o -g
 ctl "a map to a directory ending in '/'" -g "-fdebug-prefix-map=$(pwd -P)=/rbmap/" calls.c main.c
 ctl "ld -r with gcc's thread-local unit" rT.o
+# A source named by its absolute path in the working directory: GNU as
+# writes it as a name in directory 0 under DWARF 5, which names the same
+# path (D2e0's file comparison, `FileEnt.path`), and whole under DWARF 4.
+ctl "an absolute source path, DWARF 5" -g "$(pwd -P)/calls.c" main.c
+ctl "an absolute source path, DWARF 4" -g -gdwarf-4 "$(pwd -P)/calls.c" main.c
 ctl "ld -r with gcc's 64-bit DWARF 3 unit" rG.o
 ctl "a --gc-sections link discarding a -g unit" -Wl,--gc-sections c4.o m4.o u.o
 grep -q "^lean-cc: rb-app: discarded unit u.c " rb.std rb.err \
@@ -865,8 +870,8 @@ if "$cc" -fvcc-require-image-check c4.o m4.o -o rb-ln 2> rb.err; then
   lnin=(line "does not hold its line rows: its row at"
         addr "does not hold its line rows: its row at"
         end "does not hold its line rows: its sequence ends at"
-        file "does not hold its line rows: its file 1 is some \"Calls.c\", not the model's some \"calls.c\""
-        stmt "a line program whose default_is_stmt is false")
+        file "does not hold its line rows: its file 1 is some \"$(pwd -P)/Calls.c\", not the model's some \"$(pwd -P)/calls.c\""
+        stmt "a line program whose default_is_stmt is 0, not 1")
   for ((k = 0; k < ${#lnin[@]}; k += 2)); do
     kind=${lnin[k]} text=${lnin[k + 1]}
     if lnpatch c4.o "c4$kind.o" "$kind" 2> rb.err && lnpatch rb-ln "rb-ln$kind" "$kind" 2>> rb.err; then
@@ -878,22 +883,30 @@ if "$cc" -fvcc-require-image-check c4.o m4.o -o rb-ln 2> rb.err; then
   done
 else fail "readback: the line rows' link: $(head -2 rb.err)"; fi
 # GNU as adds no row of its own (none for the end of the code, none for
-# the CFI directives): at -O0 and -O2, DWARF 5 and 4, the exact-rows check
-# passes at the checked link and at --check-image, and the image's line
-# programs have exactly as many rows as the units' assembly has .loc
-# lines (the decoder refuses a program whose rows are not the model's,
-# an extra one among them: tests/lean/DriverTests.lean, linerows_verdict).
+# the CFI directives): at -O0 and -O2, DWARF 5 and 4, each object's line
+# program has exactly as many rows (every row but the end markers, of
+# any file) as its assembly has .loc lines, and the objects' checked link
+# and --check-image pass (the verdict, linesProblem, refuses a program
+# whose rows are not the model's, an extra one among them:
+# tests/lean/DriverTests.lean, linerows_verdict).
+# rowcount OBJ: the rows of OBJ's line programs, end markers aside.
+rowcount() {
+  local t
+  t=$(LC_ALL=C readelf --debug-dump=decodedline "$1") || return 1
+  printf '%s\n' "$t" | grep -cE '^[^ ]+ +[0-9]+ +(0x[0-9a-f]+|0)( |$)'
+}
 for o in 0 2; do
   for v in 5 4; do
     rm -f rb-lo
     if "$cc" -g -gdwarf-$v -O$o -S calls.c -o lo-c.s 2> rb.err && "$cc" -g -gdwarf-$v -O$o -S main.c -o lo-m.s 2>> rb.err \
-       && "$cc" -fvcc-require-image-check -g -gdwarf-$v -O$o calls.c main.c -o rb-lo 2>> rb.err && ./rb-lo \
-       && "$cc" --check-image=rb-lo 2>> rb.err; then
-      nloc=$(cat lo-c.s lo-m.s | grep -c $'^\t\.loc ')
-      nrow=$(LC_ALL=C readelf --debug-dump=decodedline rb-lo | grep -cE '^(calls|main)\.c +[0-9]+ +0x')
-      if [ "$nloc" -gt 0 ] && [ "$nloc" = "$nrow" ]; then
-        pass "readback: the line rows at -O$o, DWARF $v: the checked link and --check-image pass, $nrow rows for $nloc .loc lines"
-      else fail "readback: the line rows at -O$o, DWARF $v: $nrow rows in the image for $nloc .loc lines"; fi
+       && "$cc" -g -gdwarf-$v -O$o -c calls.c -o lo-c.o 2>> rb.err && "$cc" -g -gdwarf-$v -O$o -c main.c -o lo-m.o 2>> rb.err \
+       && "$cc" -fvcc-require-image-check lo-c.o lo-m.o -o rb-lo 2>> rb.err && ./rb-lo \
+       && "$cc" --check-image=rb-lo 2>> rb.err \
+       && nc=$(rowcount lo-c.o) && nm=$(rowcount lo-m.o); then
+      lc=$(grep -c $'^\t\.loc ' lo-c.s); lm=$(grep -c $'^\t\.loc ' lo-m.s)
+      if [ "$lc" -gt 0 ] && [ "$lc" = "$nc" ] && [ "$lm" = "$nm" ]; then
+        pass "readback: the line rows at -O$o, DWARF $v: the checked link and --check-image pass, $nc and $nm rows for $lc and $lm .loc lines"
+      else fail "readback: the line rows at -O$o, DWARF $v: $nc and $nm rows for $lc and $lm .loc lines"; fi
     else fail "readback: the line rows at -O$o, DWARF $v: $(head -2 rb.err)"; fi
   done
 done

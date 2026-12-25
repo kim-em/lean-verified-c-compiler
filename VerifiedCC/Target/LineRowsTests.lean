@@ -17,9 +17,10 @@ The model rows of a section's items and the lookup
   directly before an instruction (a label between, the section's end,
   another `.loc`) gives no rows;
 * `at_first`, `at_between`, `at_next`, `at_last`, `at_end`,
-  `at_before`, `at_empty`: an offset has the row whose range holds it,
+  `at_before`, `at_empty`, `at_past_size`: an offset has the row whose range holds it,
   a coalesced instruction between rows the earlier row's, the end and
-  offsets before the first row none;
+  offsets before the first row none, and every offset at or past the
+  size none;
 * `pos_named`, `pos_zero`, `pos_out`: a row's file names its file
   table entry, from 1; file 0 and a number past the table name none.
 -/
@@ -63,6 +64,10 @@ theorem at_end : rowAt rs 9 9 = none := by decide
 theorem at_before : rowAt rs 9 1 = none := by decide
 
 theorem at_empty : rowAt [] 9 0 = none := by decide
+
+/-- Past the size, also before a later row: rows at 2 and 10 of a
+section of size 8. -/
+theorem at_past_size : rowAt [⟨2, 1, 10, 0⟩, ⟨10, 1, 11, 0⟩] 8 8 = none := by decide
 
 theorem pos_named : Row.pos ["a.c", "sub/h.h"] ⟨0, 2, 3, 4⟩ = some ("sub/h.h", 3, 4) := by decide
 

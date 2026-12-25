@@ -453,7 +453,8 @@ reads them in the image, in its record-based mode, for the source units
 the link kept. Each compilation unit is matched to a C unit by its name
 and directory, which are read from its root entry. The two versions are
 read from separate headers: the unit's header and its line program's
-header. The rest of the sections is unread. When a unit being checked
+header. Beyond those, only the line programs of our compilation units
+are read (*The line rows read back*, below). When a unit being checked
 expects a compilation unit, an image without debug sections gets a note,
 not a verdict, and an input of the checked link without them is refused.
 The reader must be able to step over every root entry's attributes
@@ -464,53 +465,82 @@ records, or in an image, others are not compared. Compressed sections are refuse
 read-back*).
 The sections GNU `as` writes from the rows (`.debug_line`,
 `.debug_info` and their companions) are not loaded and not in the
-model: the rows are unverified metadata, but the line table must hold
-exactly the unit's model rows (*The line rows read back*, next).
+model; the line table must hold exactly the unit's model rows (*The
+line rows read back*, next).
 
-**The line rows read back (milestone 11, D2e0).** What source position
-a debugger displays for an address of a unit's code is trusted
+**The line rows read back (milestone 11, D2e0).** The source position
+a unit's line table gives an address of its code is trusted
 (`VerifiedCCSpec/Target/X64/LineRows.lean`): the unit's line rows are
 its one `.text` section's `.loc` items, each at the offset of the
 instruction directly after it, under the object model's sizes
-(`rowsOf`, `textRows`); an offset has the row whose range holds it,
-up to the next row's offset or the code's end (`rowAt`); a row displays
-its file's name in the program's file table, its line and its column
-(`Row.pos`). None of the correctness or guarantee statements uses it yet
-(only its tests and the driver's check do): the claim that will (D2a2)
-waits for ledger 230. The driver checks that the debug sections carry
-these rows (`Driver.DebugRead`, `lineProg`, `linesProblem`, in
+(`rowsOf`, `textRows`); an offset below the code's size has the row
+whose range holds it, up to the next row's offset or the code's end
+(`rowAt`, the DWARF row lookup); a row gives its file's name in the
+program's file table, its line and its column (`Row.pos`). Which address
+a debugger looks up for a frame, and how a tool names a file when the
+table's entries 0 and 1 differ, are the tool's own. None of the
+correctness or guarantee statements uses it yet (only its tests and the
+driver's check do): the claim that will (D2a2) waits for ledger 230.
+The driver checks that the debug sections carry these rows
+(`Driver.DebugRead`: `lineRanges`, `lineProg` and `linesProblem`, in
 `verdict`), and is trusted for that check:
-- **What is decoded.** The line program of each compilation unit of
-  ours (matched by its pair, as above), in full: its header, DWARF 2 to
-  5, in the 32- and 64-bit formats, with minimum instruction length 1,
-  one operation per instruction, an 8-byte address and no segment
-  selector, `default_is_stmt` true, an opcode base from 10 to 13 and the
-  standard opcodes' operand counts; its file table (DWARF 5's entry
-  formats with `DW_LNCT_path` as `string`, `strp` or `line_strp` and
-  `DW_LNCT_directory_index` as `udata`, `data1` or `data2`), each file's
-  path its directory, `/`, and its name, or its name alone in directory
-  0 or when absolute (`joinPath`, how GNU `as` 2.41 splits a `.file`
-  name); and its rows, by the DWARF state machine. Only the opcodes GNU
-  `as` 2.41 writes are read; the others (`negate_stmt`,
-  `set_basic_block`, `set_prologue_end`, `set_epilogue_begin`,
-  `set_isa`, `DW_LNE_define_file`, `set_discriminator`, vendor ones)
-  are refused, so a decoded row is exactly an address, a file, a line
-  and a column. In a relocatable object every `DW_LNE_set_address` must
-  be relocated against `.text`'s section symbol. Other producers' line
-  programs are not decoded.
+- **Which compilation units are ours.** Of the compilation units with a
+  checked group's pair (as above), each line program is first scanned,
+  whatever its producer, for its sequences' address ranges
+  (`lineRanges`: every standard opcode stepped over by the header's
+  operand counts, every extended one by its length; in an object, a
+  `DW_LNE_set_address` not relocated against `.text` addresses another
+  section's code). One whose sequences meet no placement of the group's
+  units' code is another producer's (a frozen unit's, say): refused in
+  an input of one record, not decoded elsewhere. One that meets one is
+  decoded in full and must hold that unit's rows exactly.
+- **What is decoded.** GNU `as` 2.41's line program, and nothing else
+  (`lineProg`): its header, DWARF 2 to 5, in the 32- and 64-bit formats,
+  with minimum instruction length 1, one operation per instruction, an
+  8-byte address and no segment selector, `default_is_stmt` 1, line
+  base -5 and line range 14, opcode base 10 under DWARF 2 and 13 under 3
+  to 5, and the standard operand counts; its file table (under DWARF 5
+  the directory format `DW_LNCT_path` alone, with a directory 0, and the
+  file format `DW_LNCT_path` then `DW_LNCT_directory_index`, a path as
+  `string`, `strp` or `line_strp` and an index as `udata`, `data1` or
+  `data2`; under DWARF 2 to 4 each file's time and size 0); and its rows,
+  by the DWARF state machine, each sequence beginning with its one
+  `DW_LNE_set_address` and ending with `DW_LNE_end_sequence`, the last
+  one ending the unit. Only the opcodes `as` writes are read; the others
+  (`negate_stmt`, `set_basic_block`, `set_prologue_end`,
+  `set_epilogue_begin`, `set_isa`, `DW_LNE_define_file`,
+  `set_discriminator`, vendor ones) are refused, so a decoded row is
+  exactly an address, a file, a line and a column. In a relocatable
+  object every `DW_LNE_set_address` must be relocated against `.text`'s
+  section symbol, every string offset against its string section, and
+  every relocation of the program's bytes must be one of these.
 - **What is compared.** For each unit expecting a compilation unit: its
   code's start label (`ObjSection.start`) has as many symbols in the
   file as the unit has occurrences, at `.text` offsets in an object and
-  at addresses in an image; at each, a compilation unit of its pair has a
-  line program of exactly one sequence whose rows are the model rows
-  moved there, which ends at the code's end, and whose file table names
-  each file a row uses as `Program.files` does. A compilation unit of the
-  pair at none of the group's placements is refused in an input of one
-  record and not compared elsewhere (another producer's, a frozen
-  unit's). Tests: tests/lean/DriverTests.lean (*DebugVerdict*),
-  VerifiedCC/Target/LineRowsTests.lean, and tests/debug/run.sh's line
-  rows cases, which change one byte of an object's and an image's line
-  program each.
+  at addresses in an image; each placement is claimed by exactly one of
+  our compilation units, whose line program has exactly one sequence,
+  from the placement, whose rows are the model rows moved there, which
+  ends at the code's end; whose file table names each file a row uses as
+  the path, under the compilation directory, of the model's name
+  (`FileEnt.path`: GNU `as` writes a `.file` name split at its last `/`,
+  or, in the compilation directory, as its last component in directory
+  0, or whole when absolute; each spelling names the same path); and,
+  under DWARF 5, whose directory 0 is the compilation directory (without
+  a trailing `/`). A sequence of ours that meets the code but starts at
+  no placement, a second claim on a placement, and a second sequence
+  are refused.
+- **Not compared.** The compilation units' address attributes
+  (`DW_AT_low_pc`, `DW_AT_high_pc`, `DW_AT_ranges`), by which a consumer
+  may choose a compilation unit for an address: the check is of the
+  line table that the matched compilation unit's `DW_AT_stmt_list`
+  names.
+
+Tests: tests/lean/DriverTests.lean (*DebugVerdict*: `lineprog_versions`,
+`lineprog_refusals`, `lineprog_relocs`, `linerows_verdict`,
+`linerows_copies`), VerifiedCC/Target/LineRowsTests.lean, and
+tests/debug/run.sh's line rows cases, which change one byte of an
+object's and an image's line program each, and count each object's
+rows against its `.loc` lines at `-O0` and `-O2`.
 
 **The middle end's outcome counts.** `X64.Obj.passes` holds, for each
 middle-end pass a unit's level ran, how many of its functions the pass

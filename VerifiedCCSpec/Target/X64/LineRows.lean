@@ -7,14 +7,18 @@ import VerifiedCCSpec.Target.X64.Obj
 /-!
 # The line rows of a compiled unit (milestone 11, D2e0)
 
-What source position a debugger displays for an address of a unit's code
-(docs/design/DEBUG-LOCATIONS.md, section 8, D2e0). The position is the
-line row whose range holds the address, from the unit's line table, which
-the assembler writes into `.debug_line` from the program's `.loc` items
-and file table (`Program.files`). This file is the meaning of those rows,
-on the compiled unit's own program; the driver reads the line table of
-each object and image back and checks that it holds exactly these rows
-(`Driver/DebugRead.lean`, docs/TRUST.md).
+The source position the line table gives an address of a unit's code
+(milestone 11's D2 design note, docs/design/DEBUG-LOCATIONS.md of PR
+#1638, section 8, D2e0): the DWARF row lookup, the row whose range holds
+the address, in the unit's line table, which the assembler writes into
+`.debug_line` from the program's `.loc` items and file table
+(`Program.files`). This file is the meaning of those rows, on the
+compiled unit's own program; the driver reads the line table of each
+object and image back and checks that it holds exactly these rows
+(`Driver/DebugRead.lean`, docs/TRUST.md). Which address a debugger
+looks up for a frame (a caller's return address less one, say), and how
+a tool names a file when the table's entries 0 and 1 differ, are the
+tool's own and not described here.
 
 * **The rows** (`textRows`). A unit's code is its one `.text` section. A
   `.loc file line column` item is a row at the section offset of the
@@ -29,8 +33,9 @@ each object and image back and checks that it holds exactly these rows
   range holds it: from the row's offset up to the next row's, the last
   one up to the section's end. Before the first row, or at or past the
   end, there is none.
-* **The displayed position** (`Row.pos`): the row's file, as the name the
-  file table gives its number (from 1), its line and its column.
+* **The position** (`Row.pos`): the row's file, as the name the file
+  table gives its number (from 1, as DWARF 5 numbers `.file` entries
+  after the unit's entry 0), its line and its column.
 
 No statement uses these yet: the claim that will is D2a2 (ledger 230).
 -/
@@ -82,14 +87,15 @@ def textRows (o : Object) : Option (List Row × Nat) :=
   | _ => none
 
 /-- The row whose range holds the section offset `off`, among the rows
-`rs` of a section of size `size` (see the module documentation). -/
+`rs` of a section of size `size` (see the module documentation); none
+at or past `size`, whatever the rows. -/
 def rowAt : List Row → Nat → Nat → Option Row
   | [], _, _ => none
   | [r], size, off => if r.off ≤ off ∧ off < size then some r else none
   | r :: s :: rs, size, off =>
-    if r.off ≤ off ∧ off < s.off then some r else rowAt (s :: rs) size off
+    if r.off ≤ off ∧ off < s.off ∧ off < size then some r else rowAt (s :: rs) size off
 
-/-- The source position a row displays: the name of its file in the file
+/-- The source position a row gives: the name of its file in the file
 table `files` (numbered from 1), its line and its column. -/
 def Row.pos (files : List String) (r : Row) : Option (String × Nat × Nat) :=
   if r.file = 0 then none else (files[r.file - 1]?).map fun n => (n, r.line, r.column)

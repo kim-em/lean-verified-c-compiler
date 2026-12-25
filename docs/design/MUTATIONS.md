@@ -9339,9 +9339,10 @@ tests/lean/IntakeTests.lean. Registered and run on the PR.
 The line rows of a compiled unit (`VerifiedCCSpec/Target/X64/LineRows.lean`)
 and the driver's check that the debug sections carry them
 (`Driver/DebugRead.lean`, docs/TRUST.md, *The line rows read back*).
-Five mutations change the model rows or the lookup. Ten change the
-decoder or the verdict: an opcode's arithmetic, the file path join, a
-refusal of what the producer never writes, or one of the comparisons.
+Five mutations change the model rows or the lookup. Seventeen change
+the decoder or the verdict: an opcode's arithmetic, the file path join,
+a refusal of what the producer never writes, a relocation check, or one
+of the comparisons and ownership rules.
 Each is killed by its named test in VerifiedCC/Target/LineRowsTests.lean
 or tests/lean/DriverTests.lean. Registered and run on the PR.
 
@@ -9354,11 +9355,18 @@ or tests/lean/DriverTests.lean. Registered and run on the PR.
 | `lr-pos-index` | Target/X64/LineRows | Row.pos: file numbers from 0, not 1 | LineRowsTests `pos_named` | not measured |
 | `dr-special-base` | Driver/DebugRead | lineProg: a special opcode's line step without the line base | DriverTests `lineprog_versions` | not measured |
 | `dr-const-add-pc` | Driver/DebugRead | lineProg: DW_LNS_const_add_pc advances by the adjusted opcode 255, not its address step | DriverTests `lineprog_versions` | not measured |
-| `dr-join` | Driver/DebugRead | joinPath: a file's directory dropped | DriverTests `lineprog_versions` | not measured |
+| `dr-join` | Driver/DebugRead | underDir: a relative name's directory dropped | DriverTests `lineprog_versions` | not measured |
 | `dr-negate-stmt` | Driver/DebugRead | lineProg: DW_LNS_negate_stmt read (ignored) instead of refused | DriverTests `lineprog_refusals` | not measured |
 | `dr-stdlens` | Driver/DebugRead | lineProg: nonstandard standard_opcode_lengths accepted | DriverTests `lineprog_refusals` | not measured |
-| `dr-unrelocated` | Driver/DebugRead | lineProg: an unrelocated DW_LNE_set_address accepted in a relocatable object | DriverTests `lineprog_refusals` | not measured |
+| `dr-unrelocated` | Driver/DebugRead | lineProg: an unrelocated DW_LNE_set_address accepted in a relocatable object | DriverTests `lineprog_relocs` | not measured |
 | `dr-end-unchecked` | Driver/DebugRead | linesProblem: the sequence's end not compared with the code's end | DriverTests `linerows_verdict` | not measured |
 | `dr-file-unchecked` | Driver/DebugRead | linesProblem: the file table's names not compared | DriverTests `linerows_verdict` | not measured |
 | `dr-anchor-count` | Driver/DebugRead | verdict: any number of symbols of the code's label accepted | DriverTests `linerows_verdict` | not measured |
 | `dr-cover` | Driver/DebugRead | verdict: a placement of a unit's code without a line table accepted | DriverTests `linerows_copies` | not measured |
+| `dr-dir0` | Driver/DebugRead | linesProblem: DWARF 5's directory 0 not compared with the compilation directory | DriverTests `linerows_verdict` | not measured |
+| `dr-seq-start` | Driver/DebugRead | lineProg: a sequence need not begin with DW_LNE_set_address | DriverTests `lineprog_refusals` | not measured |
+| `dr-pin-base` | Driver/DebugRead | lineProg: any line base and line range accepted | DriverTests `lineprog_refusals` | not measured |
+| `dr-file-time` | Driver/DebugRead | lineProg: a DWARF 2 to 4 file entry's time and size not checked | DriverTests `lineprog_refusals` | not measured |
+| `dr-reloc-unused` | Driver/DebugRead | lineProg: a relocation of a field the reader does not relocate accepted | DriverTests `lineprog_relocs` | not measured |
+| `dr-second-claim` | Driver/DebugRead | verdict: a second line table for code already covered accepted | DriverTests `linerows_copies` | not measured |
+| `dr-touch` | Driver/DebugRead | verdict: only a table starting at a placement touches the code | DriverTests `linerows_copies` | not measured |

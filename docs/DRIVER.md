@@ -1562,10 +1562,11 @@ Where the comparison runs:
   `--loader-only`) do not run it, and frozen units have no debug
   information to compare.
 
-What is read: only each compilation unit's root entry in `.debug_info`,
+What is read: each compilation unit's root entry in `.debug_info`,
 that is, its `DW_AT_name` and `DW_AT_comp_dir`, and, in two separate
 headers, the unit's DWARF version and the version of the line program
-that `DW_AT_stmt_list` names. The root entry must be a
+that `DW_AT_stmt_list` names; and, for the units of a group expecting
+one, their line programs (*The line rows*, below). The root entry must be a
 `DW_TAG_compile_unit` with the forms GNU `as` 2.41 writes. A compilation
 unit with another form in its root (some other compiler's) makes the
 read fail, even where such a unit would be allowed. String and section
@@ -1644,21 +1645,29 @@ per occurrence):
   linker actually compressed a debug section; GNU ld leaves a section
   uncompressed when compressing would not make it smaller.
 - **The line rows** (D2e0). Where a group expects a compilation unit,
-  each of its units' line programs must hold exactly the unit's line
-  rows (`VerifiedCCSpec/Target/X64/LineRows.lean`): one sequence, from
-  the unit's code (its `.text` start label's symbol: a `.text` offset in
-  an object, an address in an image; one symbol per occurrence of the
-  unit), whose rows are the `.loc` items' at their instructions' offsets
-  with their files, lines and columns, ending at the code's end, with
-  the file table naming each file as the program's table does. Only the
-  line programs of our compilation units are decoded, and only what GNU
-  `as` 2.41 writes for them is read: any other opcode (`negate_stmt`,
-  `set_discriminator`, `DW_LNE_define_file`, a vendor one), header value
-  or file-table form is refused (docs/TRUST.md, *The line rows read
-  back*). A mismatch names the first row that differs, or the end, the
-  file, or the number of sequences. A compilation unit of the group's
-  pair at none of its units' code is refused in an input of one record,
-  and is another producer's elsewhere (not compared).
+  each of its units' code must have exactly one line table holding
+  exactly the unit's line rows (`VerifiedCCSpec/Target/X64/LineRows.lean`;
+  docs/TRUST.md, *The line rows read back*). The code is placed by its
+  `.text` start label's symbols, one per occurrence of the unit (a
+  `.text` offset in an object, an address in an image). Each line
+  program of a compilation unit of the pair is first scanned for its
+  sequences' address ranges, whatever its producer; one that meets none
+  of the group's code is another producer's, refused in an input of one
+  record and otherwise not compared. One that meets it is read in full,
+  and only what GNU `as` 2.41 writes for our units is read: any other
+  opcode (`negate_stmt`, `set_discriminator`, `DW_LNE_define_file`, a
+  vendor one), header value, file-table form or relocation is refused.
+  It must have one sequence, from a placement no other table claims,
+  whose rows are the `.loc` items' at their instructions' offsets with
+  their files, lines and columns, ending at the code's end. Each file a
+  row uses must name the model's file as a path under the compilation
+  directory (a name in directory 0, a directory and a name, or an
+  absolute name all count by the path they name), and under DWARF 5 the
+  table's directory 0 must be the compilation directory. A mismatch names
+  the first row that differs, the end, the file, directory 0, the number
+  of sequences, or a sequence that meets the code away from its
+  placement. The file entries no row uses, and the compilation units'
+  address attributes, are not compared.
 
 **Prefix maps and the compilation directory** (D1b3b). At a debug
 level above 0 the compiler maps every name it writes under the
