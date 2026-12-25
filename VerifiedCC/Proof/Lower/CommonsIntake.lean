@@ -77,24 +77,25 @@ theorem retMem_ctxRw (N : List String) (X : Ctx) (ret : QualType) (e : Expr) :
 
 /-- The typing facts of an expression read the unit's globals only
 through `C.declLinkage`, which the rewrite keeps. -/
-theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo ao : Bool) :
-    expr (ctxRw N X) e fl vl vo ao = expr X e fl vl vo ao := by
+theorem expr_ctxRw (N : List String) (X : Ctx) (e : Expr) (fl vl vo ao : Bool) (bf : Bool := false) :
+    expr (ctxRw N X) e fl vl vo ao bf = expr X e fl vl vo ao bf := by
   have hd := declLinkage_rewriteProg N X.P
-  induction e, fl, vl, vo, ao using expr.induct
-    (motive_2 := fun ty n vl vo ao => nodeF (ctxRw N X) ty n vl vo ao = nodeF X ty n vl vo ao)
-    (motive_3 := fun e fl vl vo ao => lvalue (ctxRw N X) e fl vl vo ao = lvalue X e fl vl vo ao)
-    (motive_4 := fun ty n fl vl vo ao => node' (ctxRw N X) ty n fl vl vo ao = node' X ty n fl vl vo ao)
-    (motive_5 := fun es qs fl vl vo ao => argList (ctxRw N X) es qs fl vl vo ao = argList X es qs fl vl vo ao)
-    (motive_6 := fun l r ty fl vl vo ao => aggAssignOk (ctxRw N X) l r ty fl vl vo ao = aggAssignOk X l r ty fl vl vo ao)
-  all_goals (intros; simp only [expr, nodeF, node', lvalue, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
+  induction e, fl, vl, vo, ao, bf using expr.induct
+    (motive_2 := fun ty n vl vo ao bf => nodeF (ctxRw N X) ty n vl vo ao bf = nodeF X ty n vl vo ao bf)
+    (motive_3 := fun e fl vl vo ao bf => lvalue (ctxRw N X) e fl vl vo ao bf = lvalue X e fl vl vo ao bf)
+    (motive_4 := fun ty n fl vl vo ao bf => node' (ctxRw N X) ty n fl vl vo ao bf = node' X ty n fl vl vo ao bf)
+    (motive_5 := fun es qs fl vl vo ao bf => argList (ctxRw N X) es qs fl vl vo ao bf = argList X es qs fl vl vo ao bf)
+    (motive_6 := fun l r ty fl vl vo ao bf => aggAssignOk (ctxRw N X) l r ty fl vl vo ao bf = aggAssignOk X l r ty fl vl vo ao bf)
+    (motive_7 := fun e fl vl vo ao => bfLvalue (ctxRw N X) e fl vl vo ao = bfLvalue X e fl vl vo ao)
+  all_goals (intros; simp only [expr, nodeF, node', lvalue, bfLvalue, bfMemberOk, argList, aggAssignOk, callee, Ctx.varTy, memberOk,
     calleeCompat_ctxRw, enums_ctxRw, boundObjOk_ctxRw, boundObjOk_rewriteProg, atomTyOf, Bool.false_eq_true, ↓reduceIte, ctxRw,
     rewriteProg_composites, rewriteProg_enums, rewriteProg_strings, rewriteProg_functions, *]; try rfl)
   next =>
-    rename_i _ b _ _ _ _ _ _ _ h1 h2 ih
+    rename_i _ b _ _ _ _ _ _ _ _ h1 h2 ih
     cases b <;> first | exact absurd rfl h1 | exact absurd rfl h2 | simp only [node', ih, rewriteProg_enums]
 
-theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo ao : Bool) :
-    initStep (ctxRw N X) ty st fl vl vo ao = initStep X ty st fl vl vo ao := by
+theorem initStep_ctxRw (N : List String) (X : Ctx) (ty : QualType) (st : InitStep) (fl vl vo ao : Bool) (bf : Bool := false) :
+    initStep (ctxRw N X) ty st fl vl vo ao bf = initStep X ty st fl vl vo ao bf := by
   cases st <;> cases fl <;> cases vl <;> simp only [initStep, atomVolInit, expr_ctxRw, fits_ctxRw, ctxRw, rewriteProg_composites, rewriteProg_enums]
 
 /-- A lifted block-scope static's entry (`.vmStatic`) is of no linkage,
@@ -114,11 +115,11 @@ theorem vmStatic_rewriteCommon (N : List String) (ty : QualType) (v : GlobalVar)
   · rw [rewriteCommon_of_not hr]
   · rw [rewriteCommon_of hr, isCommonDef_linkage (Bool.and_eq_true_iff.mp hr).1]; rfl
 
-theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl vl vo ao : Bool) :
-    stmt (ctxRw N X) ret s fl vl vo ao = stmt X ret s fl vl vo ao := by
-  induction s, fl, vl, vo, ao using stmt.induct (X := X)
-    (motive2 := fun ss fl vl vo ao => stmts (ctxRw N X) ret ss fl vl vo ao = stmts X ret ss fl vl vo ao)
-    (motive3 := fun ss fl vl vo ao => stmtList (ctxRw N X) ret ss fl vl vo ao = stmtList X ret ss fl vl vo ao)
+theorem stmt_ctxRw (N : List String) (X : Ctx) (ret : QualType) (s : Stmt) (fl vl vo ao : Bool) (bf : Bool := false) :
+    stmt (ctxRw N X) ret s fl vl vo ao bf = stmt X ret s fl vl vo ao bf := by
+  induction s, fl, vl, vo, ao, bf using stmt.induct (X := X)
+    (motive2 := fun ss fl vl vo ao bf => stmts (ctxRw N X) ret ss fl vl vo ao bf = stmts X ret ss fl vl vo ao bf)
+    (motive3 := fun ss fl vl vo ao bf => stmtList (ctxRw N X) ret ss fl vl vo ao bf = stmtList X ret ss fl vl vo ao bf)
   case case1 _ _ _ _ _ h ih =>
     rw [stmt.eq_1, stmt.eq_1]; split <;> simp_all
   case case2 _ _ _ _ h =>
