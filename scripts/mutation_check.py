@@ -24794,6 +24794,11 @@ MUTATIONS += [
          file=DEBUGREAD,
          hunks=[("lo < hi && lo < a + l.size && a < hi", "lo == a")],
          test=(DEBUGREAD_TESTS, "linerows_copies")),
+    dict(id="dr-root-reloc",
+         what="fieldAt: a relocatable object's root entry read with an unrelocated offset into another debug section (issue #1662)",
+         file=DEBUGREAD,
+         hunks=[("    if r.obj then\n      throw", "    if false then\n      throw")],
+         test=(DEBUGREAD_TESTS, "root_relocs")),
 ]
 
 # --- #699, per-return snapshot masks: the contracts and the function
