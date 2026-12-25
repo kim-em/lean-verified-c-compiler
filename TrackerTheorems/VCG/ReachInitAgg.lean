@@ -6,7 +6,7 @@ import TrackerTheorems.VCG.ReachRules
 import VerifiedCCLogic.InitAgg
 
 /-!
-# Reach statement rules: all-zero initialisers of local aggregates
+# Reach statement rules: all-zero initialisers of local structures, unions and arrays of them
 
 The twins of `VerifiedCCLogic/InitAgg.lean`. `Step.initAgg` zeroes the
 object's `n` bytes (`zeroMem`, into a block not protected, `¬ K b`); every

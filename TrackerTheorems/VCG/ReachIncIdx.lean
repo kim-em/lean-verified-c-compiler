@@ -11,8 +11,9 @@ import TrackerTheorems.VCG.IncIdx
 The twins of PR1b's `exec_cmpIdx`, `exec_whileIdx` and `vcg_whileIdx`
 (`TrackerTheorems/VCG/IncIdx.lean`; cheapautom's `while (ptn[++i] > level)`):
 the evaluation passes through `XC`, whose memories are the start's and the
-one with `x`'s store made (`IAS.InM`); `x`'s block is a frame slot, so not
-protected (`Fr.notK`).
+one with `x`'s store made (`IAS.InM`). The expression and statement rules
+ask for `¬ K S.bx` (`x` may be any unprotected index, a global too); in
+`reach_vcg_whileIdx` `x` is a frame slot, so not protected (`Fr.notK`).
 -/
 
 namespace VerifiedCC.Logic.VCG
@@ -78,7 +79,7 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
 
 /-- **`while (O[I] op R) body`** for `I` a `++`/`--` of an integer slot `x`
 (`vcg_whileIdx`), under `I`. -/
-theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) (hK : ∀ b, K b → b < m₀.next) {x : String} {s : Slot} (hl : look Sc x = some s) {n : Nat}
+theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) {x : String} {s : Slot} (hl : look Sc x = some s) {n : Nat}
     {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType}
     {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool}
     {kd : ArithKind} {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int}
@@ -100,6 +101,7 @@ theorem reach_vcg_whileIdx (hIK : IKeep I K) (hF : Fr L m₀ A Sc M) (hK : ∀ b
     (hag : ∀ e₀, Sub e₀ R → ValsAgree ⟨L, A⟩ (storeMem M s.b n (convInt L.target kl r)) M e₀)
     (hav : LoadsAvoid ⟨L, A⟩ M s.b R) {v' : Int} (hw : wrapInt sg n (convInt L.target kl r) = v')
     {body : Stmt}
+    (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.while (.mk (.cmp o kcm (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd O
         (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe) tyI catI locI) ne false) tP catP locP)
         sb) tL .lvalue lL) cL fL rL) tC catC lC) R fe') ty cat loc) body) kk A stk M, log))

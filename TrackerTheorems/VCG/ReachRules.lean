@@ -123,7 +123,8 @@ theorem reach_block_nil (hIK : IKeep I K) {body k a stk m} (hI : I (.stmt (.bloc
 
 /-! ### Declarations, `if`, `return` -/
 
-/-- **A declaration with no initialiser** (`exec_initNone`): every
+/-- **A declaration with no initialiser** (`exec_initNone`) of an object
+not holding a composite (`holdsComp = false`; not `struct S x;`): every
 execution goes on from the object's bytes kept or reset, the block not
 protected. -/
 theorem reach_initNone (hIK : IKeep I K) {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n : Nat}
@@ -147,7 +148,8 @@ theorem reach_initNone (hIK : IKeep I K) {x : String} {k a stk m} {b : BlockId} 
     exact h _ hr (hIK.of_kept rfl hI rfl (Kept.resetOf hr hK))
 
 /-- **A declaration with no initialiser**, as a postcondition
-(`exec_initNone_post`): every execution reaches the object's bytes kept or
+(`exec_initNone_post`), of an object not holding a composite
+(`holdsComp = false`): every execution reaches the object's bytes kept or
 reset, with `I` there. -/
 theorem reach_initNone_post (hIK : IKeep I K) {x : String} {k a stk m} {b : BlockId} {lv : LocalVar} {n : Nat}
     (hb : a.locals x = some b) (hlv : a.localVar x = some lv) (hcomp : holdsComp lv.type.ty = false)

@@ -9,7 +9,7 @@ import VerifiedCCLogic.IncCmp
 # Reach statement rules: `I op c` and `while (I op c)`
 
 The twins of `VerifiedCCLogic/IncCmp.lean`: the comparison of an
-increment `I` with a constant passes through `CIS`, whose memories are
+increment or decrement `I` (`while (--i > 0)` too) with a constant passes through `CIS`, whose memories are
 the start's and, once `I`'s store is made, `storeMem m b n w`, `b` not
 protected.
 -/

@@ -133,6 +133,51 @@ theorem vcg_iteInc (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x
   have hF' := hw ▸ hF.store hl hlay (convInt L.target kl r)
   exact exec_iteIncV (S := I) hS (fun hz => ht hz _ hF') (fun hz => he hz _ hF')
 
+
+/-! ### A function's entry -/
+
+theorem ParamsOK.nil' {A : Act} : ParamsOK L A [] [] [] := trivial
+
+theorem ParamsOK.consInt {A : Act} {p : Param} {ps : List Param} {x : Int} {vs : List Val} {ls : List Lay}
+    {n : Nat} {sg : Bool} (hp : IntParam L.target p n sg) (hx : Fits sg n x)
+    (hv : declVol ⟨L, A⟩ (.local p.var.name) = false) (h : ParamsOK L A ps vs ls) :
+    ParamsOK L A (p :: ps) (.int x :: vs) (.int n sg n :: ls) := ⟨⟨n, sg, rfl, hp, hx⟩, hv, h⟩
+
+theorem ParamsOK.consPtr {A : Act} {p : Param} {ps : List Param} {q : Ptr} {vs : List Val} {ls : List Lay}
+    (hp : PtrParam L.target p) (hv : declVol ⟨L, A⟩ (.local p.var.name) = false) (h : ParamsOK L A ps vs ls) :
+    ParamsOK L A (p :: ps) (.ptr q :: vs) (.ptr :: ls) := ⟨⟨rfl, hp⟩, hv, h⟩
+
+/-- An x86-64 integer parameter, its size and signedness looked up. -/
+theorem IntParam.x86' {p : Param} {k : IntKind} {n : Nat} {sg : Bool} (ht : p.var.type = .mk (.int k) {} none)
+    (hi : p.incoming = .mk (.int k) {} none) (hk : x86Ints.find? (·.1 == k) = some (k, n, sg))
+    (ha : p.var.align = n) : IntParam Target.x86_64_linux p n sg :=
+  IntParam.x86 ht hi ha (List.mem_of_find?_eq_some hk)
+
+/-- The parameters' slots, by their names. -/
+def namedSlots : List String → List Val → List Lay → BlockId → List Slot
+  | x :: xs, v :: vs, l :: ls, b => ⟨x, b, l, svOf v⟩ :: namedSlots xs vs ls (b + 1)
+  | _, _, _, _ => []
+
+theorem entrySlots_named : ∀ (ps : List Param) (vs : List Val) (ls : List Lay) (b : BlockId),
+    entrySlots ps vs ls b = namedSlots (ps.map (·.var.name)) vs ls b
+  | _ :: ps, _ :: vs, _ :: ls, b => by simp [entrySlots, namedSlots, entrySlots_named ps vs ls (b + 1)]
+  | [], _, _, _ => by simp [entrySlots, namedSlots]
+  | _ :: _, [], _, _ => by simp [entrySlots, namedSlots]
+  | _ :: _, _ :: _, [], _ => by simp [entrySlots, namedSlots]
+
+/-- **A function's entry**: its body from the memory with the arguments
+pushed (`pushArgs`), in the activation `A` binding the parameters `xs`
+from `m.next`, runs on the frame of the parameters' scope. -/
+theorem vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {xs : List String} {A₀ : Act} {s : Stmt}
+    (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
+    {ls : List Lay} (hp : ParamsOK L A ps vs ls)
+    (h : ∀ M', Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → Exec L E log Q (.stmt s k A stk M')) :
+    Exec L E log Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs)) := by
+  subst hA hn
+  have hF := Fr.entry (u := u) (A₀ := A₀) hok hp hnd
+  rw [entrySlots_named] at hF
+  exact h _ hF
+
 end
 
 /-- **An activation of the function of `A₀`**: its unit, declaration

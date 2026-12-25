@@ -16,10 +16,11 @@ memory `m₀` (`Fr.slot_ge`), so they are not protected when every
 protected block is below `m₀.next` (`hK`, which `c_side` finds by
 assumption, as it does `hIK` and the continuation's `hI`): `Fr.notK`.
 
-* `reach_vcg_init` (a declaration with an initialiser), `reach_vcg_assign`
-  (an assignment), `reach_vcg_initNone` (a declaration without one),
-  `reach_vcg_block` (block entry), `reach_vcg_end` and `reach_vcg_endNil`
-  (the two block exits); `reach_vcg_loop` and, for passes with events,
+* `reach_vcg_entry` (a function's entry), `reach_vcg_init` (a declaration
+  with an initialiser), `reach_vcg_assign` (an assignment),
+  `reach_vcg_initNone` (a declaration without one), `reach_vcg_block`
+  (block entry), `reach_vcg_end` and `reach_vcg_endNil` (the two block
+  exits); `reach_vcg_loop` and, for passes with events,
   `reach_vcg_loopT`.
 * The tags: `Reach` is a continuation (`@[c_cont]`), the rules are
   `@[c_stmt]`, the loop heads `@[c_enter_rule]`, the cut `@[c_loop_rule]`.
@@ -53,9 +54,10 @@ variable {L : Linked} {E : EnvSpec} {I W Q : State × List Event → Prop} {K : 
   {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
 
 /-- **`T x = e;`** for an integer slot `x` (`vcg_init`). -/
-theorem reach_vcg_init (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String} {s : Slot}
+theorem reach_vcg_init (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String} {s : Slot}
     (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) (hd : IntDecl L A x n sg al)
     {e : Ast.Expr} {v : Int} (hv : pureVal ⟨L, A⟩ M e = some v) {v' : Int} (hw : wrapInt sg n v = v')
+    (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.init x #[.store #[] e]) k A stk M, log))
     (h : ∀ M', Fr L m₀ A (upd S x (.int v')) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
@@ -72,7 +74,9 @@ theorem reach_vcg_init (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b
 of ghost values `a`, the activation and the memory, and a measure `μ` of
 the ghost values; each pass from the invariant, with `I`, reaches `s`
 again with a smaller measure (`ih`, which asks for `I` there), or
-leaves. `I` at the start is found by assumption. -/
+leaves, with `Reach`'s exceptions (`reach_cut`): a pass may wait forever
+in `W`, or end when the environment breaks its contract. `I` at the start
+is found by assumption. -/
 theorem reach_vcg_loop {α : Type} {s : Stmt} (Inv : α → Act → Mem → Prop) (μ : α → Nat)
     (h : ∀ a A M, Inv a A M → I (.stmt s k A stk M, log) →
       (∀ a' A' M', Inv a' A' M' → μ a' < μ a → I (.stmt s k A' stk M', log) →
@@ -99,10 +103,11 @@ theorem reach_vcg_loopT {α : Type} {s : Stmt} (Inv : α → Act → Mem → Lis
     exact h a A M log hInv hI fun a' A' M' lg' hInv' hlt hI' => ih (μ a') (hn ▸ hlt) a' A' M' hInv' hI' rfl
 
 /-- **`x = e;`** for an integer slot `x` (`vcg_assign`). -/
-theorem reach_vcg_assign (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String}
+theorem reach_vcg_assign (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool} {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType}
     {l : SrcPos} (hlo : LayOK L A t (.int n sg al)) {rhs : Ast.Expr} {v : Int} (hv : pureVal ⟨L, A⟩ M rhs = some v)
     {v' : Int} (hw : wrapInt sg n v = v') {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M, log))
     (h : ∀ M', Fr L m₀ A (upd S x (.int v')) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
@@ -111,9 +116,10 @@ theorem reach_vcg_assign (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K
   reach_assignStmt hIK (hF.asg hl hlay hlo hv) (hF.notK hK hl) hI (h _ (hw ▸ hF.store hl hlay v))
 
 /-- **`T x;`** for a slot `x` (`vcg_initNone`). -/
-theorem reach_vcg_initNone (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {x : String}
+theorem reach_vcg_initNone (hIK : IKeep I K) (hF : Fr L m₀ A S M) {x : String}
     {s : Slot} (hl : look S x = some s) {lv : LocalVar} {n : Nat} (hlv : A.localVar x = some lv)
     (hc : holdsComp lv.type.ty = false) (hn : objSize L.target (L.comps A.unit) (L.enums A.unit) lv.type.ty = some n)
+    (hK : ∀ b, K b → b < m₀.next)
     (hI : I (.stmt (.init x #[]) k A stk M, log))
     (h : ∀ M', Fr L m₀ A (upd S x .undef) M' → I (.stmt .null k A stk M', log) →
       Reach (openLTS L E) I W Q (.stmt .null k A stk M', log)) :
@@ -124,9 +130,10 @@ theorem reach_vcg_initNone (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b,
     fun M' hr => h _ (hF.reset hl hr)
 
 /-- **A block with objects**, of layouts `ds`: a scope opened (`vcg_block`). -/
-theorem reach_vcg_block (hIK : IKeep I K) (hF : Fr L m₀ A S M) (hK : ∀ b, K b → b < m₀.next) {xs : Array String}
+theorem reach_vcg_block (hIK : IKeep I K) (hF : Fr L m₀ A S M) {xs : Array String}
     {body : Array Stmt} {ds : List Lay} (hd : DeclsOK L A xs.toList ds) (hnd : xs.toList.Nodup)
-    (hnew : ∀ s ∈ flat S, s.x ∉ xs.toList) (hI : I (.stmt (.block xs body) k A stk M, log))
+    (hnew : ∀ s ∈ flat S, s.x ∉ xs.toList) (hK : ∀ b, K b → b < m₀.next)
+    (hI : I (.stmt (.block xs body) k A stk M, log))
     (h : ∀ M', Fr L m₀ (bindFrom A xs.toList M.next) (⟨M.next, xs.toList.length, newSlots xs.toList ds M.next⟩ :: S) M' →
       I (.stmt .null (.seq body.toList (.endBlock (List.range' M.next xs.toList.length) k))
         (bindFrom A xs.toList M.next) stk M', log) →
@@ -144,6 +151,21 @@ theorem reach_vcg_end (hIK : IKeep I K) {c n : Nat} {τ : List Slot} (hF : Fr L 
     Reach (openLTS L E) I W Q (.stmt .null (.endBlock (List.range' c n) k) A stk M, log) :=
   reach_nullEnd hIK hI (h _ hF.pop)
 
+/-- **A function's entry** (`vcg_entry`): its body from the memory with
+the arguments pushed (`pushArgs`), in the activation `A` binding the
+parameters `xs` from `m.next`, runs on the frame of the parameters'
+scope, `I` holding there (the state is the same). -/
+theorem reach_vcg_entry {u : Nat} {m : Mem} {ps : List Param} {vs : List Val} {xs : List String} {A₀ : Act}
+    {s : Stmt} (hok : MemOK m) (hn : ps.map (·.var.name) = xs) (hA : A = bindFrom A₀ xs m.next) (hnd : xs.Nodup)
+    {ls : List Lay} (hp : ParamsOK L A ps vs ls) (hI : I (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log))
+    (h : ∀ M', Fr L m A [⟨m.next, vs.length, namedSlots xs vs ls m.next⟩] M' → I (.stmt s k A stk M', log) →
+      Reach (openLTS L E) I W Q (.stmt s k A stk M', log)) :
+    Reach (openLTS L E) I W Q (.stmt s k A stk (pushArgs (L.declTy u) m ps vs), log) := by
+  subst hA hn
+  have hF := Fr.entry (u := u) (A₀ := A₀) hok hp hnd
+  rw [entrySlots_named] at hF
+  exact h _ hF hI
+
 /-- **The end of a block with no objects** (`vcg_endNil`). -/
 theorem reach_vcg_endNil (hIK : IKeep I K) (hI : I (.stmt .null (.endBlock [] k) A stk M, log))
     (h : I (.stmt .null k A stk M, log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M, log)) :
@@ -157,7 +179,7 @@ attribute [c_enter_rule] reach_while reach_for reach_forNone
 
 attribute [c_loop_rule] reach_vcg_loop reach_vcg_loopT
 
-attribute [c_stmt] reach_nullSeq reach_nullSeqEnd reach_vcg_endNil reach_vcg_end reach_nullWhile reach_nullFor
+attribute [c_stmt] reach_vcg_entry reach_nullSeq reach_nullSeqEnd reach_vcg_endNil reach_vcg_end reach_nullWhile reach_nullFor
   reach_block_nil reach_vcg_block reach_vcg_initNone reach_vcg_init reach_vcg_assign reach_ite reach_ret reach_label
 
 end VerifiedCC.Logic.VCG

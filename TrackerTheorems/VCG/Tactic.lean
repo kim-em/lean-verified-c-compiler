@@ -45,12 +45,24 @@ elab "c_mod_facts" : tactic => withMainContext do
   let t ← instantiateMVars (← getMainTarget)
   let r ← IO.mkRef (#[] : Array Expr)
   forEachExpr t fun e => do
-    if (e.isAppOfArity ``HMod.hMod 6 || e.isAppOfArity ``HDiv.hDiv 6) && e.getAppArgs[0]!.isConstOf ``Nat then
+    if (e.isAppOfArity ``HMod.hMod 6 || e.isAppOfArity ``HDiv.hDiv 6 || e.isAppOfArity ``HShiftRight.hShiftRight 6
+        || e.isAppOfArity ``HAnd.hAnd 6) && e.getAppArgs[0]!.isConstOf ``Nat then
       r.modify (·.push e)
+    if e.isAppOfArity ``BitVec.toNat 2 then r.modify (·.push e)
   for e in ← r.get do
+    if e.isAppOfArity ``BitVec.toNat 2 then
+      let pf ← mkAppM ``BitVec.isLt #[e.appArg!]
+      let g ← getMainGoal
+      let g ← g.assert `hbv (← inferType pf) pf
+      let (_, g) ← g.intro1P
+      replaceMainGoal [g]
+      continue
     let a := e.getAppArgs[4]!
     let b := e.getAppArgs[5]!
-    let pf ← if e.isAppOfArity ``HMod.hMod 6 then mkAppM ``Nat.mod_le #[a, b] else mkAppM ``Nat.div_le_self #[a, b]
+    let pf ← if e.isAppOfArity ``HMod.hMod 6 then mkAppM ``Nat.mod_le #[a, b]
+      else if e.isAppOfArity ``HDiv.hDiv 6 then mkAppM ``Nat.div_le_self #[a, b]
+      else if e.isAppOfArity ``HShiftRight.hShiftRight 6 then mkAppM ``Nat.shiftRight_le #[a, b]
+      else mkAppOptM ``Nat.and_le_left #[a, b]
     let g ← getMainGoal
     let g ← g.assert `hmod (← inferType pf) pf
     let (_, g) ← g.intro1P
@@ -79,6 +91,20 @@ elab "c_prop_ctor" : tactic => do
     unless ← isProp (← g'.getType) do throwError "c_prop_ctor: a data field"
   replaceMainGoal gs
 
+/-- `lhs = ?x`, `?x` not yet known: `?x` is `lhs` reduced. -/
+elab "c_eval_rfl" : tactic => withMainContext do
+  let g ← getMainGoal
+  let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
+  unless ty.isAppOfArity ``Eq 3 do throwError "c_eval_rfl: not an equation"
+  let rhs := ty.appArg!
+  unless rhs.isMVar do throwError "c_eval_rfl: the right side is known"
+  unless (← instantiateMVars (← inferType rhs)) == mkApp (mkConst ``List [0]) (mkConst ``String) do
+    throwError "c_eval_rfl: not a list of names"
+  let v ← Meta.reduce ty.appFn!.appArg! (explicitOnly := false)
+  unless ← isDefEq rhs v do throwError "c_eval_rfl: cannot assign"
+  g.assign (← mkEqRefl v)
+  replaceMainGoal []
+
 /-- Fails unless the goal is an `∃`. -/
 elab "c_is_exists" : tactic => do
   let ty := (← instantiateMVars (← getMainTarget)).cleanupAnnotations
@@ -88,6 +114,7 @@ elab "c_is_exists" : tactic => do
 syntax "c_side" : tactic
 macro_rules
   | `(tactic| c_side) => `(tactic| (try simp only [List.toList_toArray] at ⊢) <;> first
+      | c_eval_rfl
       | rfl
       | assumption
       | decide
@@ -100,6 +127,12 @@ macro_rules
       | ((try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
       | (simp only [VerifiedCC.Logic.declVol]; (try simp only [bindFrom_localVar]); rw [‹SameFn _ _›.localVar]; rfl)
       | (simp only [bindFrom_unit, ‹SameFn _ _›.unit, ‹Linked.target _ = _›]; first | rfl | decide)
+      | exact ParamsOK.nil'
+      | (apply ParamsOK.consInt <;> c_side)
+      | (apply ParamsOK.consPtr <;> c_side)
+      | (rw [‹Linked.target _ = _›]; exact IntParam.x86' rfl rfl rfl rfl)
+      | (rw [‹Linked.target _ = _›]; exact PtrParam.x86 rfl rfl (by intro _ _ _ h; cases h) rfl)
+      | (simp only [Fits, Bool.false_eq_true, ↓reduceIte]; c_arith)
       | exact DeclsOK.nil'
       | (apply DeclsOK.cons' <;> c_side)
       | (apply IntDecl.mk' <;> c_side)
@@ -208,11 +241,18 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
   let mut fallback : Option (Tactic.SavedState × List MVarId) := none
   -- Each lemma's conclusion matched first with reducible unfolding only
   -- (a lemma for another operator fails at once), then with default.
-  for (red, nm) in (← valLemmas).toList.map (true, ·) ++ (← valLemmas).toList.map (false, ·) do
+  -- An expression's value (`pureVal`, `ptrVal`) is matched only so: its
+  -- lemmas match the expression's constructors, and unfolding `pureVal`
+  -- against a lemma that does not match is costly.
+  let lhsHead := if ty.isAppOfArity ``Eq 3 then ty.appFn!.appArg!.getAppFn.constName? else none
+  let exprGoal := lhsHead == some ``VerifiedCC.Logic.pureVal || lhsHead == some ``VerifiedCC.Logic.ptrVal
+  let lemmas := (← valLemmas).toList
+  let second := if exprGoal then [] else lemmas.map (false, ·)
+  for (red, nm) in lemmas.map (true, ·) ++ second do
     if fallback.isSome && !red then break
     let s ← saveState
     let r ← tryCatchRuntimeEx (do
-        let gs ← if red then withReducible (g.apply (← mkConstWithFreshMVarLevels nm))
+        let gs ← if red then withTransparency .instances (g.apply (← mkConstWithFreshMVarLevels nm))
           else g.apply (← mkConstWithFreshMVarLevels nm)
         let (left, conts) ← premises gs
         unless conts.isEmpty do throwError "c_val: a continuation"
@@ -238,6 +278,7 @@ partial def premises (gs : List MVarId) : TacticM (List MVarId × List MVarId) :
   let mut left := []
   let mut conts := []
   let mut data := []
+  let mut deferred := []
   for g in gs do
     if ← g.isAssigned then continue
     let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
@@ -245,7 +286,14 @@ partial def premises (gs : List MVarId) : TacticM (List MVarId × List MVarId) :
     g.withContext (assignDecls ty)
     if ← isExecGoal ty then conts := conts ++ [g]
     else if ← isValGoal ty then left := left ++ (← cval g)
-    else left := left ++ (← side g)
+    else
+      let r ← side g
+      -- A side condition over a value not yet computed: tried again last.
+      if !r.isEmpty && ty.hasExprMVar then deferred := deferred ++ [g]
+      else left := left ++ r
+  for g in deferred do
+    if ← g.isAssigned then continue
+    left := left ++ (← side g)
   for g in data do
     unless ← g.isAssigned do throwError "c_val: an argument not determined"
   return (left, conts)
@@ -264,7 +312,7 @@ def normHyp (g : MVarId) (h : FVarId) : TacticM (Option MVarId) := do
     let (n, isFr) ← g.withContext do
       return (mkIdent (← h.getUserName), (← instantiateMVars (← h.getType)).getAppFn.isConstOf ``Fr)
     let tac ← if isFr then `(tactic|
-      simp only [upd, updL, List.toList_toArray, List.length_cons, List.length_nil, List.map_cons, List.map_nil, newSlots, entrySlots, svOf, flat_cons, flat_nil,
+      simp only [upd, updL, List.toList_toArray, List.length_cons, List.length_nil, List.map_cons, List.map_nil, newSlots, entrySlots, namedSlots, svOf, flat_cons, flat_nil,
         List.cons_append, List.nil_append, List.append_nil, c_norm, Nat.add_assoc, Nat.reduceAdd, ↓reduceIte,
         Int.reduceNeg, String.reduceEq, String.reduceNe, ite_true, ite_false] at $n:ident) else
       `(tactic| simp [cmpNum, cmpRes, incVal] at $n:ident)
@@ -274,6 +322,12 @@ def normHyp (g : MVarId) (h : FVarId) : TacticM (Option MVarId) := do
     | [g'] => return some g'
     | _ => s.restore; return some g
   catch _ => s.restore; return some g
+
+/-- A branch's condition (`x ≠ 0`, `x = 0`, `¬ ..`), which `enter`
+normalises. -/
+def isBranchHyp (t : Expr) : Bool :=
+  let t := t.cleanupAnnotations
+  t.isAppOfArity ``Eq 3 || t.isAppOfArity ``Ne 3 || t.isAppOfArity ``Not 1
 
 /-- Introduce a continuation's binders and normalise its frame and branch
 hypotheses. `none` when a hypothesis is contradictory. -/
@@ -285,7 +339,8 @@ def enter (g : MVarId) : TacticM (Option MVarId) := do
       let t ← instantiateMVars (← inferType x)
       if t.isConstOf ``VerifiedCC.C.Mem then return `M
       if t.getAppFn.isConstOf ``Fr then return `hF
-      if t.getAppFn.isFVar then return `hI
+      if isBranchHyp t then return `h
+      if ← isProp t then return `hI
       return `h
     let mut lctx ← getLCtx
     let mut out := []
@@ -299,12 +354,34 @@ def enter (g : MVarId) : TacticM (Option MVarId) := do
   for fv in fvs do
     let ok ← g.withContext do
       let t ← instantiateMVars (← fv.getType)
-      -- An invariant `I c` (`hI`) is kept as it is.
-      return (← isProp t) && !t.getAppFn.isFVar
+      -- Only the frame and a branch's condition are normalised; any other
+      -- hypothesis (an invariant `I c`, `hI`) is kept as it is.
+      return t.getAppFn.isConstOf ``Fr || isBranchHyp t
     if ok then
       match ← normHyp g fv with
       | none => return none
       | some g' => g := g'
+  -- A new frame supersedes the earlier ones: they are cleared, with the
+  -- memories nothing else mentions.
+  let frs ← g.withContext do
+    (← getLCtx).foldlM (init := #[]) fun acc d => do
+      if d.isImplementationDetail then return acc
+      if (← instantiateMVars d.type).getAppFn.isConstOf ``Fr then return acc.push d.fvarId
+      return acc
+  let newMem ← fvs.anyM fun fv => g.withContext do
+    match (← getLCtx).find? fv with
+    | some d => return (← instantiateMVars d.type).isConstOf ``VerifiedCC.C.Mem
+    | none => return false
+  if frs.size > 1 && newMem then
+    for h in frs.pop do
+      try g := ← g.clear h catch _ => pure ()
+    let mems ← g.withContext do
+      (← getLCtx).foldlM (init := #[]) fun acc d => do
+        if d.isImplementationDetail then return acc
+        if (← instantiateMVars d.type).isConstOf ``VerifiedCC.C.Mem then return acc.push d.fvarId
+        return acc
+    for h in mems do
+      try g := ← g.clear h catch _ => pure ()
   -- The goal's array literals as lists (a block's names).
   let s ← saveState
   try
@@ -339,22 +416,38 @@ def step (g : MVarId) : TacticM (Option (List MVarId × List MVarId)) := g.withC
   | none => return none
 
 /-- `c_vcg` from `g`: the goals left. -/
-partial def vcg (g : MVarId) : TacticM (List MVarId) := do
+partial def vcg (g : MVarId) (fuel : Nat := 1000000) : TacticM (List MVarId) := do
   let some g ← enter g | return []
+  if fuel = 0 then return [g]
   let ty := (← instantiateMVars (← g.getType)).cleanupAnnotations
   unless ← isExecGoal ty do return [g]
   match ← step g with
   | none => return [g]
   | some (conts, left) =>
     let mut out := []
-    for c in conts do out := out ++ (← vcg c)
+    for c in conts do out := out ++ (← vcg c (fuel - 1))
     return out ++ left
 
 /-- `c_vcg`: run the statements of the main goal over the frame (module
-documentation). -/
-elab "c_vcg" : tactic => do
+documentation); `c_vcg n`, at most `n` statement rules on each path. -/
+elab "c_vcg" n:(num)? : tactic => do
   let g ← getMainGoal
-  replaceMainGoal (← vcg g)
+  replaceMainGoal (← vcg g (n.map (·.getNat) |>.getD 1000000))
+
+/-- `c_step`: one statement rule at the main goal (`c_vcg`'s step), its
+continuations entered. -/
+elab "c_step" : tactic => do
+  let g ← getMainGoal
+  let some g ← enter g | replaceMainGoal []; return
+  match ← step g with
+  | none => throwError "c_step: no rule applies"
+  | some (conts, left) =>
+    let mut out := []
+    for c in conts do
+      match ← enter c with
+      | some c' => out := out ++ [c']
+      | none => pure ()
+    replaceMainGoal (out ++ left)
 
 /-- `c_enter`: one pass into the loop at the current statement (`while`,
 `for`), then `c_vcg`. -/
@@ -393,7 +486,7 @@ elab_rules : tactic
 
 attribute [c_enter_rule] exec_while exec_for exec_forNone
 attribute [c_loop_rule] vcg_loop
-attribute [c_stmt] exec_nullSeq exec_nullSeqEnd vcg_endNil vcg_end exec_nullWhile exec_nullFor exec_block_nil
+attribute [c_stmt] vcg_entry exec_nullSeq exec_nullSeqEnd vcg_endNil vcg_end exec_nullWhile exec_nullFor exec_block_nil
   vcg_block vcg_initNone vcg_init vcg_assign vcg_iteInc exec_ite exec_ret exec_retCS exec_label
 
 end VerifiedCC.Logic.VCG
