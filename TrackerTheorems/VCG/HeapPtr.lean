@@ -5,46 +5,59 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 import TrackerTheorems.Logic.MemOK
 
 /-!
-# Pointers to the start of a block, possibly ambiguous
+# Pointers into or one past a block, possibly ambiguous
 
-The environment returns a pointer as an address (`OfAbi.ptr`). When an
-exposed object ends exactly where the returned block starts, the
-conversion (`Mem.IntToPtr.two`, C17 6.3.2.3p5, TS 6010) gives an
-ambiguous pointer `.amb b₁ b i` between the two. Its first use that
-tells them apart picks one (`Mem.commit`). Every later use, including
-through copies of the pointer stored and reloaded, follows that pick.
+The environment returns a pointer as an address (`OfAbi.ptr`). C17
+6.3.2.3p5 leaves the conversion implementation-defined. The model reads
+it as TS 6010 does (`Mem.IntToPtr`): when two distinct live exposed
+objects meet at the address, one ending there and one starting there,
+the result is the ambiguous pointer `.amb b₁ b i` between them
+(`Mem.IntToPtr.two`). The first use that tells them apart picks one
+(`Mem.commit`), and every later use, through copies of the pointer
+stored and reloaded included, follows the pick. With no pick, memory
+also reads the pointer as the block that is still live when the other
+has died (`Mem.norm`).
 
 `PtrTo m q b off` says that `q` points to offset `off` of `b`: memory
-reads it as the block pointer (`Mem.norm`), or, at offset 0, it is such
-an ambiguity with no pick yet. `HeapPtr` is the case `off = 0`. The
-lemmas say that such a `q` behaves as `.blk b off .whole`:
+reads it as that block pointer, or, at offset 0, it has the shape
+`IntToPtr.two` gives, with no pick yet. `HeapPtr` is the case
+`off = 0`. A `PtrTo` fact gives no bound on `off` and no liveness of
+`b`; an access asks for them separately. The lemmas say that such a `q`
+behaves as `.blk b off .whole`:
 
-* an access of bytes inside `b` resolves to `b` at `off` (`resolve`,
-  `resolve_inv`, `load_inv`, `store_inv`), and after it memory reads `q`
-  as the block pointer (`norm_commit`);
-* arithmetic within `[0, size]` gives the block pointer at the new offset
-  (`ptrAdd`);
-* relational comparison and subtraction of two such pointers is within
-  `b`, at their offsets (`sameObj_inv`);
+* an access of a positive width inside the live object `b` resolves to
+  `b` at `off` (`resolve`, `resolve_inv`), as do a scalar read and a
+  store (`loadV_inv`, `load_inv`, `store_inv`, `store_post`). After the
+  access memory reads `q` as the block pointer, for an offset inside `b`
+  (`norm_commit`), and the rest of the memory has the shape of the
+  commit's (`Shape`);
+* arithmetic within `[0, size]` of a live object has a step
+  (`ptrAdd_exists`), and every step gives the block pointer at the new
+  offset, or, adding 0, the ambiguity itself (`ptrAdd`);
+* a relational comparison or subtraction of two such pointers that
+  steps is within `b`, at their offsets (`sameObj_inv`); the step may
+  commit or link the operands' classes (`Mem.SameObj`);
 * it is kept by commits of other classes (`commit_other`) and of its own
-  class to `b` (`commit_same`), by stores (`update`), allocations
-  (`alloc`), frees of other blocks (`free`), and changes of the views,
-  the record of external calls and the ambiguity counter (`of_views`).
-  The general form is `mono`.
+  class to `b` (`commit_same`), by links of two identifiers with the
+  same choice (`link`), stores (`update`), allocations (`alloc`), frees
+  (`free`, `free'`, `freeAll`), and changes that keep every block's
+  liveness and size and the choices (`shape`, `of_views`). The general
+  form is `mono`. A commit of its own class to the other block, and a
+  commit of a pointer one past `b` that has no pick, do change it.
 -/
 open VerifiedCC VerifiedCC.C VerifiedCC.C.Mem LeanCFrontend LeanCFrontend.Ast
 
 namespace VerifiedCC.Logic.VCG
 
 /-- **`q` points to offset `off` of block `b`**: as memory interprets
-it now (`Mem.norm`), or, at offset 0, an unresolved ambiguity
-(`Mem.IntToPtr.two`) between an object ending where `b` starts and
-`b`, with no choice recorded. -/
+it now (`Mem.norm`), or, at offset 0, an ambiguity of the shape
+`Mem.IntToPtr.two` gives, `b` its upper block, with no choice
+recorded. -/
 def PtrTo (m : Mem) (q : Ptr) (b : BlockId) (off : Nat) : Prop :=
   m.norm q = .blk b off .whole ∨ (off = 0 ∧ ∃ b₁ i, b₁ ≠ b ∧ q = .amb b₁ b i .whole ∧ m.choiceOf i = none)
 
-/-- **`q` points to the start of `b`** (`PtrTo` at offset 0): what
-`malloc` returns. -/
+/-- **`q` points to the start of `b`** (`PtrTo` at offset 0): what a
+successful `malloc` of a positive size returns. -/
 abbrev HeapPtr (m : Mem) (q : Ptr) (b : BlockId) : Prop := PtrTo m q b 0
 
 namespace PtrTo
@@ -79,14 +92,16 @@ theorem resolve_inv {n al : Nat} {b' : BlockId} {off' : Nat} (h : PtrTo m q b of
   · rw [h] at hr; cases hr; exact ⟨rfl, rfl⟩
   · rw [hq] at hr; cases hr; exact ⟨rfl, rfl⟩
 
-/-- **After an access through `q`** (`Mem.commit q true`, as `Mem.Load`
-and `Mem.Store` record it), memory reads `q` as the block pointer, for
-an offset inside the live block. -/
+/-- A commit to the upper block records the choice of an ambiguity with
+none yet. -/
 theorem choiceOf_commit_self {b₁ b₂ : BlockId} {i : Nat} {s : PtrSub} (hc : m.choiceOf i = none) :
     (m.commit (.amb b₁ b₂ i s) true).choiceOf i = some true := by
   have hc' : m.ambChoice (m.ambRep i) = none := hc
   simp [Mem.commit, Mem.choiceOf, hc']
 
+/-- **After an access through `q`** (`Mem.commit q true`, as `Mem.Load`
+and `Mem.Store` record it), memory reads `q` as the block pointer, for
+an offset inside the live block. -/
 theorem norm_commit (h : PtrTo m q b off) (hb : m.aliveB b = true) (hoff : off < m.blockSize b) :
     (m.commit q true).norm q = .blk b off .whole := by
   rcases h with h | ⟨rfl, b₁, i, -, rfl, hc⟩
@@ -115,8 +130,9 @@ theorem norm_commit (h : PtrTo m q b off) (hb : m.aliveB b = true) (hoff : off <
 theorem commit (h : PtrTo m q b off) (hb : m.aliveB b = true) (hoff : off < m.blockSize b) :
     PtrTo (m.commit q true) q b off := .inl (h.norm_commit hb hoff)
 
-/-- **Pointer arithmetic through `q`** (`Mem.PtrAdd` on `m.norm q`, as
-`Red.ptrAdd` takes it) staying within `[0, size]` of the live block `b`:
+/-- **A step of pointer arithmetic through `q`** (an existing
+`Mem.PtrAdd` on `m.norm q`, as `Red.ptrAdd` takes it; `ptrAdd_exists`
+gives one) staying within `[0, size]` of the live block `b`:
 the block pointer at `off + k`, or, for `k = 0`, the ambiguity itself.
 The result points to `b` at `off + k` in the memory after
 (`Mem.commitAdd`). -/
@@ -291,8 +307,8 @@ theorem load_inv {c : Chunk} {al : Nat} {b' : BlockId} {off' : Nat} {m₁ : Mem}
     obtain ⟨rfl, rfl⟩ := h.resolve_inv hb hr
     exact ⟨rfl, rfl, _, hbk, hd⟩
 
-/-- **A store through `q`** writes `b` at `off` (`Mem.Store`); `q` then
-points to `b` at `off` as a block pointer would. -/
+/-- **A store through `q`** writes `b` at `off` (`Mem.Store`), into the
+memory with `q`'s choice committed (`store_post` for what it gives `q`). -/
 theorem store_inv {c : Chunk} {al : Nat} {v : Val} {b' : BlockId} {off' : Nat} {m₁ : Mem}
     (h : PtrTo m q b off) (hb : m.aliveB b = true) (hs : m.Store c al q v b' off' m₁) :
     b' = b ∧ off' = off ∧ ∃ blk bs, m.blocks b = some blk ∧ blk.WritableBytes off c.size ∧ encode c v = some bs ∧
@@ -303,4 +319,273 @@ theorem store_inv {c : Chunk} {al : Nat} {v : Val} {b' : BlockId} {off' : Nat} {
     exact ⟨rfl, rfl, _, _, hbk, hw, he, rfl⟩
 
 end PtrTo
+
+/-! ### Changes that keep every block's liveness, size and the choices -/
+
+/-- **`m'` has `m`'s shape**: every block's liveness and size, and the
+ambiguity choices and classes (`ambChoice`, `ambRep`). Revealing or
+exposing an address, writing a block's bytes, and bumping the ambiguity
+counter keep it. -/
+structure Shape (m m' : Mem) : Prop where
+  alive : ∀ x, m'.aliveB x = m.aliveB x
+  size : ∀ x, m'.blockSize x = m.blockSize x
+  choice : m'.ambChoice = m.ambChoice
+  rep : m'.ambRep = m.ambRep
+
+namespace Shape
+variable {m₁ m₂ m₃ : Mem}
+
+theorem refl (m : Mem) : Shape m m := ⟨fun _ => rfl, fun _ => rfl, rfl, rfl⟩
+
+theorem trans (h₁ : Shape m₁ m₂) (h₂ : Shape m₂ m₃) : Shape m₁ m₃ :=
+  ⟨fun x => (h₂.alive x).trans (h₁.alive x), fun x => (h₂.size x).trans (h₁.size x), h₂.choice.trans h₁.choice,
+    h₂.rep.trans h₁.rep⟩
+
+theorem choiceOf (h : Shape m₁ m₂) (i : Nat) : m₂.choiceOf i = m₁.choiceOf i := by
+  simp only [Mem.choiceOf, h.choice, h.rep]
+
+/-- An update of a block with one of the same liveness and size. -/
+theorem update' {x : BlockId} {blk' : Block} (hal : blk'.alive = m₁.aliveB x) (hsz : blk'.size = m₁.blockSize x) :
+    Shape m₁ (m₁.update x blk') := by
+  refine ⟨fun y => ?_, fun y => ?_, rfl, rfl⟩ <;> by_cases e : y = x
+  · subst e; simp [Mem.aliveB, Mem.update, hal]
+  · simp [Mem.aliveB, Mem.update, e]
+  · subst e; simp [Mem.blockSize, Mem.update, hsz]
+  · simp [Mem.blockSize, Mem.update, e]
+
+theorem update {x : BlockId} {blk blk' : Block} (hx : m₁.blocks x = some blk) (hal : blk'.alive = blk.alive)
+    (hsz : blk'.size = blk.size) : Shape m₁ (m₁.update x blk') :=
+  update' (by simp [Mem.aliveB, hx, hal]) (by simp [Mem.blockSize, hx, hsz])
+
+theorem bumpAmb (m : Mem) : Shape m m.bumpAmb := ⟨fun _ => rfl, fun _ => rfl, rfl, rfl⟩
+
+/-- Commits of one pointer keep the relation. -/
+theorem commit (h : Shape m₁ m₂) (p : Ptr) (c : Bool) : Shape (m₁.commit p c) (m₂.commit p c) := by
+  cases p with
+  | amb b₁ b₂ i s =>
+    have hc := h.choiceOf i
+    refine ⟨fun x => ?_, fun x => ?_, ?_, ?_⟩
+    · simp only [Mem.aliveB, PtrTo.commit_blocks]; exact h.alive x
+    · simp only [Mem.blockSize, PtrTo.commit_blocks]; exact h.size x
+    · simp only [Mem.commit, hc]; split
+      · simp only [h.choice, h.rep]
+      · exact h.choice
+    · simp only [Mem.commit, hc]; split
+      · exact h.rep
+      · exact h.rep
+  | _ => exact h
+
+theorem reveal {b : BlockId} {m' : Mem} {a : Nat} (h : Reveal m₁ b m' a) : Shape m₁ m' := by
+  cases h with
+  | known => exact refl _
+  | fresh hb => exact update hb rfl rfl
+
+theorem revealDead {p : Ptr} {m' : Mem} (h : RevealDead m₁ p m') : Shape m₁ m' := by
+  cases h with
+  | fresh hb => exact update hb rfl rfl
+  | _ => exact refl _
+
+theorem expose {b : BlockId} {m' : Mem} {a : Nat} (h : Expose m₁ b m' a) : Shape m₁ m' := by
+  cases h with
+  | mk hr hb => exact (reveal hr).trans (update hb rfl rfl)
+
+theorem ptrToInt {p : Ptr} {m' : Mem} {v : BitVec 64} (h : PtrToInt m₁ p m' v) : Shape m₁ m' := by
+  cases h with
+  | blk _ _ he => exact expose he
+  | addr => exact refl _
+  | amb he => exact expose he
+
+theorem revealPtr {p : Ptr} {m' : Mem} (h : RevealPtr m₁ p m') : Shape m₁ m' := by
+  cases h with
+  | blk hr => exact reveal hr
+  | addr => exact refl _
+  | amb hr => exact reveal hr
+
+theorem exposeFrags {bs : List AByte} {m' : Mem} (h : ExposeFrags m₁ bs m') : Shape m₁ m' := by
+  induction h with
+  | nil => exact refl _
+  | fragLive _ hp _ ih => exact (ptrToInt hp).trans ih
+  | fragDead _ hd _ ih => exact (revealDead hd).trans ih
+  | other _ _ ih => exact ih
+
+theorem revealFrags {bs : List AByte} {m' : Mem} (h : RevealFrags m₁ bs m') : Shape m₁ m' := by
+  induction h with
+  | nil => exact refl _
+  | fragLive _ hp _ ih => exact (revealPtr hp).trans ih
+  | fragDead _ hd _ ih => exact (revealDead hd).trans ih
+  | other _ _ ih => exact ih
+
+/-- A decode (`Mem.Decode`, of a load). -/
+theorem decode {c : Chunk} {bs : List AByte} {m' : Mem} {v : Val} (h : Decode m₁ c bs m' v) : Shape m₁ m' := by
+  cases h <;> first
+    | exact refl _
+    | exact (revealFrags ‹_›).trans (bumpAmb _)
+    | exact exposeFrags ‹_›
+    | exact revealFrags ‹_›
+
+/-- A pick of indeterminate bytes (`Mem.PickAt`). -/
+theorem pickAt {b off : Nat} {xs : List (BitVec 8)} {m' : Mem} (h : PickAt m₁ b off xs m') : Shape m₁ m' := by
+  cases h with
+  | mk hb => exact update hb rfl rfl
+
+/-- `Mem.link` of two identifiers with the same choice. -/
+theorem choiceOf_link {i j : Nat} (hij : m₁.choiceOf i = m₁.choiceOf j) (k : Nat) :
+    (m₁.link i j).choiceOf k = m₁.choiceOf k := by
+  simp only [Mem.choiceOf, Mem.link] at hij ⊢
+  split
+  · rename_i e; rw [hij, e]
+  · rfl
+end Shape
+
+namespace PtrTo
+variable {m m' : Mem} {q : Ptr} {b : BlockId} {off : Nat}
+
+/-- **A change of memory with the same shape** (`Shape`) keeps `q`. -/
+theorem shape (h : PtrTo m q b off) (hs : Shape m m') : PtrTo m' q b off :=
+  h.mono (fun _ _ i _ _ => hs.choiceOf i) (fun h => by rw [hs.alive]; exact h) (hs.size b)
+    (fun _ _ _ _ _ => ⟨fun h => by rw [hs.alive]; exact h, fun h => by rw [hs.alive]; exact h⟩)
+
+/-- **`Mem.link` of two identifiers with the same choice** (as
+`SameObj.ambLink` makes it, of two with none) keeps `q`. -/
+theorem link {i j : Nat} (h : PtrTo m q b off) (hij : m.choiceOf i = m.choiceOf j) : PtrTo (m.link i j) q b off := by
+  have hal : ∀ x, (m.link i j).aliveB x = m.aliveB x := fun _ => rfl
+  exact h.mono (fun _ _ k _ _ => Shape.choiceOf_link hij k) (fun h => by rw [hal]; exact h) rfl
+    (fun _ _ _ _ _ => ⟨fun h => by rw [hal]; exact h, fun h => by rw [hal]; exact h⟩)
+
+/-- **Freeing any block** keeps `q`, its target included (whose access
+then needs its liveness separately, C17 6.2.4p2). -/
+theorem free' {x : BlockId} {blk : Block} (h : PtrTo m q b off) (hx : m.blocks x = some blk) :
+    PtrTo (m.free x blk) q b off := by
+  have hfa : ∀ y, m.aliveB y = false → (m.free x blk).aliveB y = false := by
+    intro y hy; by_cases e : y = x
+    · subst e; simp [Mem.aliveB, Mem.free, Mem.update]
+    · simpa [Mem.aliveB, Mem.free, Mem.update, e] using hy
+  have hsz : ∀ y, (m.free x blk).blockSize y = m.blockSize y := by
+    intro y; by_cases e : y = x
+    · subst e; simp [Mem.blockSize, Mem.free, Mem.update, hx]
+    · simp [Mem.blockSize, Mem.free, Mem.update, e]
+  have hc : ∀ i, (m.free x blk).choiceOf i = m.choiceOf i := fun _ => rfl
+  rcases h with h | ⟨rfl, b₁, i, hne, rfl, hci⟩
+  · cases q with
+    | blk => exact .inl (by simpa [Mem.norm] using h)
+    | addr => simp [Mem.norm] at h
+    | amb b₁ b₂ i s =>
+      simp only [Mem.norm] at h
+      cases hci : m.choiceOf i with
+      | some c =>
+        rw [hci] at h
+        left; simp only [Mem.norm, hc, hci]
+        cases c
+        · obtain ⟨rfl, rfl⟩ : b₁ = b ∧ m.blockSize b₁ = off := by simpa using h
+          rw [hsz]
+        · exact h
+      | none =>
+        rw [hci] at h
+        by_cases h₂ : m.aliveB b₂ = true
+        · by_cases h₁ : m.aliveB b₁ = true
+          · simp [h₁, h₂] at h
+          · simp [h₁, h₂] at h; obtain ⟨rfl, rfl, rfl⟩ := h
+            exact .inr ⟨rfl, b₁, i, fun e => h₁ (e ▸ h₂), rfl, by rw [hc]; exact hci⟩
+        · simp [h₂] at h; obtain ⟨rfl, rfl⟩ := h
+          left; simp [Mem.norm, hc, hci, hfa _ (by simpa using h₂), hsz]
+  · exact .inr ⟨rfl, b₁, i, hne, rfl, by rw [hc]; exact hci⟩
+
+/-- **Freeing a list of blocks** (`Mem.freeAll`, a callee's frame) keeps `q`. -/
+theorem freeAll : ∀ (xs : List BlockId) {m : Mem}, PtrTo m q b off → PtrTo (m.freeAll xs) q b off
+  | [], _, h => h
+  | x :: xs, m, h => by
+    simp only [Mem.freeAll]
+    split
+    · exact freeAll xs (h.free' ‹_›)
+    · exact freeAll xs h
+
+/-- **Pointer arithmetic through `q` has a step** (`Mem.PtrAdd` on
+`m.norm q`, as `Red.ptrAdd` takes it), for an offset inside the live
+object `b`, one past its end included, and a result in `[0, size]`. -/
+theorem ptrAdd_exists {k : Int} {blk : Block} (h : PtrTo m q b off) (hb : m.blocks b = some blk)
+    (hal : blk.alive = true) (hob : blk.isObject = true) (hoff : off ≤ blk.size) (h0 : 0 ≤ (off : Int) + k)
+    (hle : (off : Int) + k ≤ blk.size) : ∃ r, m.PtrAdd (m.norm q) k r := by
+  rcases h.norm_live (by simp [Mem.aliveB, hb, hal]) with hn | ⟨rfl, b₁, i, -, rfl, -, -, hq⟩
+  · rw [hn]; exact ⟨_, .blk hb hal hob hoff h0 hle⟩
+  · rw [hq]
+    by_cases hk : k = 0
+    · subst hk; exact ⟨_, .ambZero ⟨blk, hb, hal⟩⟩
+    · exact ⟨_, .ambUp hb hal (by omega) (by omega)⟩
+
+theorem resolve_bound {p : Ptr} {n al b' off' : Nat} (hr : Resolve m p n al b' off') :
+    ∃ blk, m.blocks b' = some blk ∧ off' + n ≤ blk.size := by
+  cases hr with
+  | blk hb _ _ hn _ => exact ⟨_, hb, hn⟩
+  | amb hb _ _ hn _ => exact ⟨_, hb, by omega⟩
+
+theorem lt_size_of_resolve {n al : Nat} (hn : 0 < n) (hr : Resolve m (m.norm q) n al b off) : off < m.blockSize b := by
+  obtain ⟨blk, hb, hle⟩ := resolve_bound hr
+  simp [Mem.blockSize, hb]; omega
+
+/-- **A scalar read through `q`** (`Mem.LoadV`, as `Red.load` makes it)
+of a positive width: it reads `b` at `off`; after it memory reads `q` as
+the block pointer, and every other block's liveness and size and every
+choice are as after the commit of `q` (`Shape`), so other pointers'
+facts carry over by `commit_other` or `commit_same`, then `shape`. -/
+theorem loadV_inv {c : Chunk} {al : Nat} {b' : BlockId} {off' : Nat} {m₁ : Mem} {v : Val}
+    (h : PtrTo m q b off) (hb : m.aliveB b = true) (hc : 0 < c.size) (hl : m.LoadV c al q b' off' m₁ v) :
+    b' = b ∧ off' = off ∧ Shape (m.commit q true) m₁ ∧ PtrTo m₁ q b off := by
+  have key : ∀ {m₀ m₂ : Mem} {v₀ : Val} {b₀ off₀}, Shape m m₀ → m₀.Load c al q b₀ off₀ m₂ v₀ →
+      b₀ = b ∧ off₀ = off ∧ Shape (m.commit q true) m₂ := by
+    intro m₀ m₂ v₀ b₀ off₀ hs hl₀
+    cases hl₀ with
+    | mk hr hbk hd =>
+      have h₀ := h.shape hs
+      obtain ⟨rfl, rfl⟩ := h₀.resolve_inv (by rw [hs.alive]; exact hb) hr
+      exact ⟨rfl, rfl, (hs.commit q true).trans (Shape.decode hd)⟩
+  have hfin : ∀ {m₂ v₀}, b' = b → off' = off → Shape (m.commit q true) m₂ → m.Load c al q b' off' m₂ v₀ →
+      PtrTo m₂ q b off := by
+    intro m₂ v₀ e₁ e₂ hs hl₀
+    subst e₁ e₂
+    cases hl₀ with
+    | mk hr _ _ => exact (h.commit hb (lt_size_of_resolve hc hr)).shape hs
+  cases hl with
+  | char hl =>
+    cases hl with
+    | load hl₀ _ =>
+      obtain ⟨rfl, rfl, hs⟩ := key (Shape.refl _) hl₀
+      exact ⟨rfl, rfl, hs, hfin rfl rfl hs hl₀⟩
+    | regLike hl₀ _ _ =>
+      obtain ⟨rfl, rfl, hs⟩ := key (Shape.refl _) hl₀
+      exact ⟨rfl, rfl, hs, hfin rfl rfl hs hl₀⟩
+    | undef hl₀ _ _ =>
+      obtain ⟨rfl, rfl, hs⟩ := key (Shape.refl _) hl₀
+      exact ⟨rfl, rfl, hs, hfin rfl rfl hs hl₀⟩
+    | pick hl₀ hbk _ _ =>
+      obtain ⟨rfl, rfl, hs⟩ := key (Shape.refl _) hl₀
+      refine ⟨rfl, rfl, hs.trans (Shape.update' ?_ ?_), (hfin rfl rfl hs hl₀).shape (Shape.update' ?_ ?_)⟩ <;>
+        first
+          | (rw [hs.alive, commit_aliveB]; simp [Mem.aliveB, hbk, setBytes])
+          | (rw [hs.size, commit_blockSize]; simp [Mem.blockSize, hbk, setBytes])
+  | wide _ hl₁ _ hpk hl₀ =>
+    have hsp := Shape.pickAt hpk
+    obtain ⟨rfl, rfl, hs⟩ := key hsp hl₀
+    refine ⟨rfl, rfl, hs, ?_⟩
+    cases hl₀ with
+    | mk hr _ hd =>
+      have h₀ := h.shape hsp
+      exact (h₀.commit ((hsp.alive _).trans hb) (lt_size_of_resolve hc hr)).shape (Shape.decode hd)
+  | other _ hl₀ _ =>
+    obtain ⟨rfl, rfl, hs⟩ := key (Shape.refl _) hl₀
+    exact ⟨rfl, rfl, hs, hfin rfl rfl hs hl₀⟩
+
+/-- **A store through `q` of a positive width**: after it memory reads
+`q` as the block pointer, and the rest is as after the commit of `q`
+(`Shape`). -/
+theorem store_post {c : Chunk} {al : Nat} {v : Val} {b' : BlockId} {off' : Nat} {m₁ : Mem}
+    (h : PtrTo m q b off) (hb : m.aliveB b = true) (hc : 0 < c.size) (hs : m.Store c al q v b' off' m₁) :
+    Shape (m.commit q true) m₁ ∧ PtrTo m₁ q b off := by
+  cases hs with
+  | mk hr hbk _ _ =>
+    obtain ⟨rfl, rfl⟩ := h.resolve_inv hb hr
+    refine ⟨Shape.update' ?_ ?_, (h.commit hb (lt_size_of_resolve hc hr)).shape (Shape.update' ?_ ?_)⟩ <;>
+      simp [Mem.aliveB, Mem.blockSize, commit_blocks, hbk, setBytes]
+
+end PtrTo
+
 end VerifiedCC.Logic.VCG
