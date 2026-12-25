@@ -1200,14 +1200,35 @@ def probeMemoKey (fo : LeanCFrontend.Options) : IO ProbeMemoKey := do
            cwd := (← IO.currentDir).toString,
            env := ← probeMemoEnvVars.mapM fun v => IO.getEnv v }
 
-/-- The environments a run has probed and checked (`probeCheckedMemo`),
-each with its key: made by the owner of a loop of probes (`--check-image`,
-a checked link's replays: `CUnit.ReplayScripts`) and passed down, so no
-state outlives its run. -/
-abbrev ProbeMemo := IO.Ref (Array (ProbeMemoKey × ExternalCpp.CheckedEnv))
+/-- The fields of a `ProbeMemoKey` that index `ProbeMemo` (the working
+directory, the host compiler and the variables' values): those with a
+hash, so that a lookup compares the others (the dialect, the target's
+facts, `ProbeMemoKey.same`) only within its bucket. -/
+def ProbeMemoKey.index (k : ProbeMemoKey) : String × String × List (Option String) :=
+  (k.cwd, k.hostCC, k.env)
+
+/-- Probed and checked environments, each with its key, in buckets by
+`ProbeMemoKey.index`. -/
+abbrev ProbeMemoMap :=
+  Std.HashMap (String × String × List (Option String)) (Array (ProbeMemoKey × ExternalCpp.CheckedEnv))
+
+/-- The environments a run has probed and checked (`probeCheckedMemo`):
+made by the owner of a loop of probes (`--check-image`, a checked link's
+replays: `CUnit.ReplayScripts`) and passed down, so no state outlives its
+run. -/
+abbrev ProbeMemo := IO.Ref ProbeMemoMap
 
 /-- An empty `ProbeMemo`. -/
-def ProbeMemo.new : IO ProbeMemo := IO.mkRef #[]
+def ProbeMemo.new : IO ProbeMemo := IO.mkRef {}
+
+/-- The environment `m` keeps for the inputs `key` (`ProbeMemoKey.same`). -/
+def ProbeMemoMap.find? (m : ProbeMemoMap) (key : ProbeMemoKey) : Option ExternalCpp.CheckedEnv :=
+  ((m.getD key.index #[]).find? (·.1.same key)).map (·.2)
+
+/-- `m` keeping `c` for the inputs `key`, in place of what it kept for them. -/
+def ProbeMemoMap.keep (m : ProbeMemoMap) (key : ProbeMemoKey) (c : ExternalCpp.CheckedEnv) :
+    ProbeMemoMap :=
+  m.insert key.index (((m.getD key.index #[]).filter fun e => !e.1.same key).push (key, c))
 
 /-- Whether the frontend's header cache is as the probe's
 `Headers.materialise` leaves it, so that the probe's call of it changes
@@ -1230,8 +1251,9 @@ later call with the same inputs (the units of one `--check-image
 --c-unit=`, or a loop of replays whose shared script makes their compiler
 the same, `CUnit.ReplayScripts`)
 is given the checked environment of the first, without running the host
-compiler again (its runs, nine for GCC, five of them with `cc1`, are most
-of the processes a small unit's compile starts). The probe's
+compiler again (its runs, nine for a GCC that takes the dialect's first
+`-std=` spelling, five of them with `cc1`, and more for one that refuses
+it, are most of the processes a small unit's compile starts). The probe's
 `Headers.materialise` is the one write of the driver's that is taken to
 change what the host compiler finds (it creates the header cache's
 directories, and rewrites a bundled header that is missing, not a
@@ -1256,7 +1278,7 @@ def probeCheckedMemo (memo : Option ProbeMemo) (fo : LeanCFrontend.Options) :
     | ExternalCpp.probeChecked fo
   let ready ← headerCacheReady
   if ready then
-    if let some (_, c) := (← probeMemo.get).find? (·.1.same key) then
+    if let some c := (← probeMemo.get).find? key then
       match ← LeanCFrontend.Headers.materialise with
       | .error e => return .error (LeanCFrontend.Diagnostic.error "cpp.probe" e)
       | .ok own => if own == c.env.frontendIncludeDir then return .ok c
@@ -1264,7 +1286,7 @@ def probeCheckedMemo (memo : Option ProbeMemo) (fo : LeanCFrontend.Options) :
   | .error d => return .error d
   | .ok c =>
     if ready then
-      probeMemo.modify fun m => (m.filter fun e => !e.1.same key).push (key, c)
+      probeMemo.modify (·.keep key c)
     return .ok c
 
 /-- Elaborate the C file `path` and check it against the first slice.

@@ -258,9 +258,13 @@ C source, one trusts:
   `Env.onDiskIO`; the intake's host is `intakeCppHost`, tested by
   `intake_host_disk_guard`; the primary file is read as given, `readMain`). So the
   bytes it reads from the directory are the bundled ones, whatever the
-  directory holds; but a symbolic link to the directory in `C_INCLUDE_PATH`
-  displaces its own spelling, and the host's headers then stand in for
-  the bundled ones (#559). Which cache is selected (`XDG_CACHE_HOME`) can still
+  directory holds. A `CPATH` or `C_INCLUDE_PATH` entry that is the
+  directory under another spelling (a symbolic link to it, `./`, `..`) is
+  dropped from the search by real path (`dropOwnDir`, through
+  `CppEnv.forRunWith`, in both modes), so it does not displace the
+  directory's own spelling, and the host's headers do not stand in for
+  the bundled ones (#559, whose repro at lean-c-frontend `d52be3b9`
+  names the cache's `float.h` under its own spelling). Which cache is selected (`XDG_CACHE_HOME`) can still
   change the include search, as `Driver/CUnit.lean` (`callerDirVars`)
   describes: a path that names one cache is outside the guard of another.
   The external one searches the directory as a system directory and checks

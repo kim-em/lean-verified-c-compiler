@@ -571,18 +571,21 @@ def replayOptions (r : UnitRecord.Record) : Except String LeanCFrontend.Options 
 /-- Run `act` with `CPATH` and `C_INCLUDE_PATH` (`includePathVars`) set as
 the record `r` has them (unset when empty), which the frontend's probe
 reads from the driver's environment (`ExternalCpp.probe`), and restored
-afterwards: the replay searches the directories its compile did (PR 61's
+afterwards as they were (unset, or set, an empty value included): the replay searches the directories its compile did (PR 61's
 third review). The host compiler's processes never see them
 (`ExternalCpp.childEnv`). -/
 def withRecordedSearchPaths {α : Type} (r : UnitRecord.Record) (act : IO α) : IO α := do
   let saved ← includePathVars.mapM fun v => return (v, ← IO.getEnv v)
   let set (v : String) (val : Option String) : IO Unit :=
     match val with
-    | some x => if x.isEmpty then Std.Async.System.unsetEnvVar v else Std.Async.System.setEnvVar v x
+    | some x => Std.Async.System.setEnvVar v x
     | none => Std.Async.System.unsetEnvVar v
+  -- The record's, unset when empty; the caller's restored as they were
+  -- (set and empty kept so).
+  let recorded (x : String) : Option String := if x.isEmpty then none else some x
   try
-    set "CPATH" (some r.cpath)
-    set "C_INCLUDE_PATH" (some r.cIncludePath)
+    set "CPATH" (recorded r.cpath)
+    set "C_INCLUDE_PATH" (recorded r.cIncludePath)
     act
   finally
     for (v, val) in saved do set v val
@@ -667,7 +670,8 @@ successful probe is reused, while the header cache is ready, for the
 replays whose other inputs (recorded directory, dialect, include-path
 variables) agree too, and runs again for the others. A replay shares
 only while the header cache is ready (`Driver.headerCacheReady`); before
-that it has its own script and resolution, as without sharing. The first replay of the loop with a script of a name makes its
+that it has its own script and resolution, as without sharing. A replay whose script the loop does not have yet (its resolution
+not made, or of other text) makes its
 private directory before it finds the host compiler, as without sharing:
 the loop keeps one made directory spare (`spare`) for a new script. The
 loop's owner removes the directories (`cleanup`) after its last replay,
@@ -720,11 +724,17 @@ def ReplayScripts.reserve (rs : ReplayScripts) : IO String := do
   rs.spare.set (some d)
   return d
 
+/-- What `rs` found for the name `cc`, `PATH` `path` and caller's directory
+`cwd`, if it has resolved them (`resolve`). -/
+def ReplayScripts.resolved? (rs : ReplayScripts) (cc : String) (path : Option String) (cwd : String) :
+    IO (Option String) :=
+  return ((← rs.found.get).find? (·.1 == (cc, path, cwd))).map (·.2)
+
 /-- `resolveHostCC cc`, once per name, `PATH` and caller's directory in
 `rs`. -/
 def ReplayScripts.resolve (rs : ReplayScripts) (cc : String) : IO String := do
   let key := (cc, ← IO.getEnv "PATH", (← IO.currentDir).toString)
-  if let some (_, f) := (← rs.found.get).find? (·.1 == key) then return f
+  if let some f ← rs.resolved? key.1 key.2.1 key.2.2 then return f
   let f ← resolveHostCC cc
   rs.found.modify (·.push (key, f))
   return f
@@ -783,11 +793,18 @@ def withReplayCpp {α : Type} (scratch : IO String) (r : UnitRecord.Record)
       | _ => pure none
   if let some rs := shared then
     do
-      -- Its private directory first, as below (`reserve`), for the first
-      -- replay of the loop with a script of this name; a later one makes
-      -- none, or, for a script of new text, one after the resolution
-      -- (`ReplayScripts.script`).
-      if !(← rs.made.get).any (·.1.1 == name) then discard rs.reserve
+      -- Its private directory first, as below (`reserve`), unless the
+      -- loop has this replay's script already: one whose resolution
+      -- (`ReplayScripts.resolve`) the loop has made, of the text it gives.
+      -- A replay that would resolve the compiler again (a new `PATH`, say)
+      -- makes it before the resolution, as without sharing.
+      let known : IO Bool := do
+        let cwd := (← IO.currentDir).toString
+        let pathV ← IO.getEnv "PATH"
+        let some cc ← rs.resolved? fo.hostCC pathV cwd | return false
+        let text := replayCppScript cc (pathV.map (absPathEntries · cwd))
+        return (← rs.made.get).any (·.1 == (name, text))
+      if !((← known.toBaseIO).toOption.getD false) then discard rs.reserve
       -- Found from the caller's directory, before the replay leaves it, as
       -- below; `callerPathAbs` needs no directory here.
       let found : IO (String × Option String) := do
