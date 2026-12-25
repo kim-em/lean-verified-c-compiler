@@ -130,10 +130,7 @@ theorem selInstr_dropLast_noAtom (i : IR.Instr) (k : Nat) : NoAtom (selInstr opt
     | astore p v al o =>
       rw [selInstr_astore, List.dropLast_concat]; exact (addrNA p k).append (toRegNA v _)
     | armw op x p v al o kd =>
-      rw [selInstr_armw]
-      split
-      · rw [List.dropLast_concat]; exact (addrNA p k).append (toRegNA v _)
-      · exact NoAtom.nil
+      rw [selInstr_armw, List.dropLast_concat]; exact (addrNA p k).append (toRegNA v _)
     | afence o => rw [selInstr_afence]; cases o <;> exact NoAtom.nil
     | _ => simp [IR.Instr.isAtomic] at hat
 

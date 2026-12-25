@@ -30,9 +30,9 @@ theorem schedule_x64Keeps : ∀ P ∈ schedule, X64Keeps P := by
 
 /-- The checks after the middle end at a level follow from those of
 `middle`. -/
-theorem middleAt_x64 (o : Opts) {lc : Lc.Unit} (h₁ : Backend.X64.Select.ShapeExtra (middle lc))
+theorem middleAt_x64 (o : Opts) {lc : Lc.Unit} (h₁ : Backend.X64.Select.ShapeExtraI (middle lc))
     (h₂ : progExtra (middle lc) = true) :
-    Backend.X64.Select.ShapeExtra (middleAt o lc) ∧ progExtra (middleAt o lc) = true := by
+    Backend.X64.Select.ShapeExtraI (middleAt o lc) ∧ progExtra (middleAt o lc) = true := by
   unfold middleAt
   rw [run_eq_runOn]
   have h := runOn_x64 schedule schedule_x64Keeps o h₁ h₂

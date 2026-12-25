@@ -100,11 +100,22 @@ theorem itemOK (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) (hwf : FL.WF gs) 
       exact itemOK_lift (stut_fence _ _ _ _ _ _ ho) (Cfg.FStep.instr rfl)
         (itemOK hgs hwf (hB.tail (by cases o <;> first | rfl | exact absurd rfl ho)))
     by_cases ha : i.isAtomic = true
-    · -- `instExtra` accepts only the atomic operations selection takes.
+    · -- `instExtra` accepts only the atomic operations selection takes: a
+      -- bitwise read-modify-write only with a write-only destination.
       obtain ⟨l, blk, hlb, hib⟩ := hB.body.head
       have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
+      by_cases hbw : ∃ t op x p v al o kd, i = @IR.Instr.armw t op x p v al o kd ∧ Rules.armwSel op = false
+      · obtain ⟨t, op, x, p, v, al, o, kd, rfl, hs⟩ := hbw
+        refine item_alock rfl hB hs ?_
+        simp only [instExtra, scaleOkB, hs, Bool.false_or, Bool.and_eq_true] at hx
+        exact hx.1
       refine item_atom hB ?_
-      cases i <;> simp_all [instExtra, scaleOkB, atomSelB, IR.Instr.isAtomic]
+      cases i with
+      | armw op x p v al o kd =>
+        cases hop : Rules.armwSel op
+        · exact absurd ⟨_, op, x, p, v, al, o, kd, rfl, hop⟩ hbw
+        · simp [atomSelB, hop]
+      | _ => simp_all [instExtra, scaleOkB, atomSelB, IR.Instr.isAtomic]
     by_cases hc : ∃ dst f sig args, i = .call dst f sig args
     · obtain ⟨dst, f, sig, args, rfl⟩ := hc
       exact item_call hgs hwf hB

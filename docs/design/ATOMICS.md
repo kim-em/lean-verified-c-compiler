@@ -79,16 +79,22 @@ deferred construct (section 2's list, `atomic_flag`, atomic aggregates)
 stays outside it through `slice.atomic` or `slice.type`.
 
 A bitwise read-modify-write whose result is used needs 7.1's `cmpxchg`
-loop, which A7 supplies. Until then selection (A4) refuses every bitwise
-read-modify-write (`and`, `or`, `xor`), whether or not its old value is
-used: the fixed read-modify-write rule has no per-instruction liveness
-of its destination, and its simulation relation asks the
-destination's register to hold the flat old value (`RegsOn`), which the
-locked instruction, with no destination, does not write. An add or sub
-is always `axadd`, used or not. This is a completeness limit with no
-change to any guarantee (the intake refuses atomics until A6); A7's loop
-covers the used and the dead cases alike, and a dead-destination
-`alock` form stays an optional later optimisation.
+loop, which A7 supplies. A4 refused every bitwise read-modify-write
+(`and`, `or`, `xor`), whether or not its old value is used: its
+simulation relation asked the destination's register to hold the flat
+old value (`RegsOn`), which the locked instruction, with no destination,
+does not write. Since A4d a bitwise one whose destination is write-only
+in its function (`Select.wonlyB`: nothing reads it, and only such
+read-modify-writes write it; the lowering's fresh destination of a
+discarded fetch, such as `atomic_fetch_or(p, 1);`) is selected as
+`alock`, and the relation leaves that destination out (`selTemps`,
+A4d-1); `Select.scaleOkB` refuses the others, whose old value is used,
+until the loop is selected. An add or sub is always `axadd`, used or
+not. This is a completeness limit with no change to any guarantee (the
+intake refuses atomics until A6). Totality and the pass contracts carry
+the strict per-instruction form of the check (`Select.ShapeExtraI`,
+refusing every bitwise one) until totality admits atomic programs, when
+proofs that the passes keep `wonlyB` replace it.
 
 | PR | Scope | Trusted | Proof obligations |
 |---|---|---|---|

@@ -11,9 +11,10 @@ import VerifiedCC.Proof.Prune.Basic
 # The x86-64 back end's obligation on the passes
 
 docs/design/OPT.md, section 2.1, *Back-end facts are separate*.
-`ShapeExtra` (x86-64 selection's own premise) and `progExtra` (with the
-x86-64 frame's slot alignments) are the checks after the middle end
-(`checkLinearised`), not part of `Opt.Pre`: each back end adds its own
+`ShapeExtra` (x86-64 selection's own premise, here in its strict form
+`ShapeExtraI`, which gives it: `ShapeExtraI.toShapeExtra`) and
+`progExtra` (with the x86-64 frame's slot alignments) are the checks
+after the middle end (`checkLinearised`), not part of `Opt.Pre`: each back end adds its own
 preservation obligation for its pass list. `X64Keeps P` is x86-64's;
 `schedule_x64Keeps` (`Proof/Opt/X64Schedule.lean`) proves it of every
 pass of the schedule (constant
@@ -33,14 +34,14 @@ namespace VerifiedCC.Proof.Opt
 
 open VerifiedCC.IR VerifiedCC.Compile
 open VerifiedCC.Compile.Opt hiding argsSlots instrSlots instSlots termSlots
-open VerifiedCC.Backend.X64.Select (ShapeExtra FuncExtra exprSlots argsSlots instrSlots instSlots termSlots blockSlots
-  instExtra termExtra scaleOkB isTempArg paramOkB)
+open VerifiedCC.Backend.X64.Select (ShapeExtraI FuncExtraI exprSlots argsSlots instrSlots instSlots termSlots blockSlots
+  instExtraI termExtra scaleOkI isTempArg paramOkB)
 
 /-- **x86-64's obligation**: the pass keeps the checks after the middle
 end. -/
 def X64Keeps (P : Pass) : Prop :=
-  ∀ g, Backend.X64.Select.ShapeExtra g → progExtra g = true →
-    Backend.X64.Select.ShapeExtra (P.unit g) ∧ progExtra (P.unit g) = true
+  ∀ g, Backend.X64.Select.ShapeExtraI g → progExtra g = true →
+    Backend.X64.Select.ShapeExtraI (P.unit g) ∧ progExtra (P.unit g) = true
 
 /-- Folding keeps the slots an expression names. -/
 theorem exprSlots_foldE : ∀ {t : Sty} (e : Expr t), exprSlots (foldE t e) = exprSlots e := by
@@ -140,9 +141,9 @@ theorem blockSlots_map (hS : ∀ t (e : Expr t), exprSlots (k t e) = exprSlots e
 theorem sigOk_map (i : IR.Instr) : (mapInstr k i).sigOk = i.sigOk := by
   cases i <;> simp [mapInstr, Instr.sigOk, mapArgs_fst]
 
-theorem instExtra_map (i : Cfg.Inst) : instExtra (mapInst k i) = instExtra i := by
+theorem instExtraI_map (i : Cfg.Inst) : instExtraI (mapInst k i) = instExtraI i := by
   rcases i with i | _ | _ | _ | _
-  · simp only [mapInst, instExtra, sigOk_map]
+  · simp only [mapInst, instExtraI, sigOk_map]
     cases i <;> rfl
   all_goals rfl
 
@@ -197,7 +198,7 @@ theorem fold_x64Keeps : X64Keeps fold := by
       obtain ⟨l, blk'⟩ := lb
       obtain ⟨blk, hm, rfl⟩ := (mem_mapFunc_blocks _).mp hlb
       obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hi'
-      rw [instExtra_map]; exact hx.insts (l, blk) hm i hi
+      rw [instExtraI_map]; exact hx.insts (l, blk) hm i hi
     · intro lb hlb
       obtain ⟨l, blk'⟩ := lb
       obtain ⟨blk, hm, rfl⟩ := (mem_mapFunc_blocks _).mp hlb
@@ -296,8 +297,8 @@ theorem cmpbr_x64Keeps : X64Keeps cmpbr := by
     exact h4
 
 theorem foldl_x64 : ∀ (qs : List Pass), (∀ P ∈ qs, X64Keeps P) → ∀ g,
-    Backend.X64.Select.ShapeExtra g → progExtra g = true →
-      Backend.X64.Select.ShapeExtra (qs.foldl (fun g P => P.unit g) g) ∧
+    Backend.X64.Select.ShapeExtraI g → progExtra g = true →
+      Backend.X64.Select.ShapeExtraI (qs.foldl (fun g P => P.unit g) g) ∧
         progExtra (qs.foldl (fun g P => P.unit g) g) = true
   | [], _, _, h₁, h₂ => ⟨h₁, h₂⟩
   | P :: qs, h, g, h₁, h₂ => by
@@ -306,27 +307,27 @@ theorem foldl_x64 : ∀ (qs : List Pass), (∀ P ∈ qs, X64Keeps P) → ∀ g,
 
 /-- The checks after the middle end hold through the passes of a level. -/
 theorem runOn_x64 (ps : List Pass) (h : ∀ P ∈ ps, X64Keeps P) (o : Opts) {g : Cfg.Unit}
-    (h₁ : Backend.X64.Select.ShapeExtra g) (h₂ : progExtra g = true) :
-    Backend.X64.Select.ShapeExtra (runOn ps o g) ∧ progExtra (runOn ps o g) = true :=
+    (h₁ : Backend.X64.Select.ShapeExtraI g) (h₂ : progExtra g = true) :
+    Backend.X64.Select.ShapeExtraI (runOn ps o g) ∧ progExtra (runOn ps o g) = true :=
   foldl_x64 _ (fun P hP => h P (List.mem_filter.mp hP).1) g h₁ h₂
 
-/-- A unit with `ShapeExtra` has no dynamic function (`FuncExtra.dyns`,
-and `instExtra` refuses the dynamic instructions), so the prune returns
+/-- A unit with `ShapeExtraI` has no dynamic function (`FuncExtraI.dyns`,
+and `instExtraI` refuses the dynamic instructions), so the prune returns
 it. -/
-theorem prune_of_shapeExtra {g : Cfg.Unit} (h : ShapeExtra g) : Cfg.prune g = g := by
+theorem prune_of_shapeExtra {g : Cfg.Unit} (h : ShapeExtraI g) : Cfg.prune g = g := by
   refine Proof.Prune.prune_static fun f hf => ?_
   have hx := h.funcs f hf
   have hb : (f.blocks.any fun lb => lb.2.body.any Cfg.Inst.isDyn) = false := by
     rw [List.any_eq_false]; intro lb hlb
     rw [Bool.not_eq_true, List.any_eq_false]; intro i hi
     have := hx.insts lb hlb i hi
-    cases i <;> simp_all [Cfg.Inst.isDyn, Backend.X64.Select.instExtra]
+    cases i <;> simp_all [Cfg.Inst.isDyn, Backend.X64.Select.instExtraI]
   simp [Cfg.Func.hasDyn, hx.dyns, hb]
 
-theorem shapeExtra_prune {g : Cfg.Unit} (h : ShapeExtra g) : ShapeExtra (Cfg.prune g) := by
+theorem shapeExtra_prune {g : Cfg.Unit} (h : ShapeExtraI g) : ShapeExtraI (Cfg.prune g) := by
   rw [prune_of_shapeExtra h]; exact h
 
-theorem progExtra_prune {g : Cfg.Unit} (hs : ShapeExtra g) (h : progExtra g = true) : progExtra (Cfg.prune g) = true := by
+theorem progExtra_prune {g : Cfg.Unit} (hs : ShapeExtraI g) (h : progExtra g = true) : progExtra (Cfg.prune g) = true := by
   rw [prune_of_shapeExtra hs]; exact h
 
 end VerifiedCC.Proof.Opt

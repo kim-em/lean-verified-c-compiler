@@ -217,8 +217,10 @@ def Instr.isBf : Instr → Bool
 
 /-- The instruction is an atomic operation (`aload`, `astore`, `armw`,
 `afence`). Selection lowers these by their own fixed rules
-(docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for a bitwise
-`armw`, which it refuses until PR A7. -/
+(docs/design/ATOMICS.md, PR A4; `Select.item_atom`; a bitwise `armw`
+whose destination is write-only, `Select.item_alock`), but for a bitwise
+`armw` whose old value is used, which it refuses until the `cmpxchg`
+loop is selected. -/
 def Instr.isAtomic : Instr → Bool
   | .aload .. | .astore .. | .armw .. | .afence _ => true
   | _ => false

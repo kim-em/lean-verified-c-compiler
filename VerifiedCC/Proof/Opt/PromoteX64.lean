@@ -14,12 +14,12 @@ schedule meets besides `Pass.Correct` (`Opt.schedule_x64Keeps`).
 
 * The raw rewrite keeps the block parameters, the terminators, the
   header and each instruction it keeps, and adds only `set`s
-  (`mem_rwBodyP_set`), which `instExtra` and `callTypedB` accept; the
+  (`mem_rwBodyP_set`), which `instExtraI` and `callTypedB` accept; the
   slots its blocks name are among the input's (`bodySlots_rwBodyP`: a
   replaced load's `set` names none, a write's added `set` its value's
   slots, which the write names).
 * SSA construction of one function keeps the per-function facts of
-  `ShapeExtra` and `progExtra` (`func_x64`, `func_progExtra`, from
+  `ShapeExtraI` and `progExtra` (`func_x64`, `func_progExtra`, from
   `Ssa.ssa_shapeExtra` and `Ssa.ssa_progExtra` on a unit of that
   function alone); it may add block parameters and an entry block, so it
   keeps those facts, not the blocks themselves.
@@ -32,13 +32,13 @@ open VerifiedCC.Backend.X64.Select
 
 /-! ### SSA construction of one function -/
 
-/-- **SSA construction of one function keeps `ShapeExtra`'s
+/-- **SSA construction of one function keeps `ShapeExtraI`'s
 per-function facts.** -/
 theorem func_x64 (g : Cfg.Unit) {f : Func} (hp : ∀ lb ∈ f.blocks, lb.2.params.Nodup)
-    (hs : ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)) (hx : FuncExtra f) :
+    (hs : ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)) (hx : FuncExtraI f) :
     (∀ lb ∈ (Compile.Ssa.func f).blocks, lb.2.params.Nodup) ∧
       (∀ lb ∈ (Compile.Ssa.func f).blocks, ∀ s ∈ blockSlots lb.2, s ∈ (Compile.Ssa.func f).slots.map (·.id)) ∧
-      FuncExtra (Compile.Ssa.func f) := by
+      FuncExtraI (Compile.Ssa.func f) := by
   have h := Proof.Ssa.ssa_shapeExtra (g := { g with funcs := [f] })
     ⟨by simpa using hp, by simpa using hs, by simp, by simpa using hx⟩
   have hm : Compile.Ssa.func f ∈ (ssa { g with funcs := [f] }).funcs := by simp [ssa]
@@ -86,16 +86,16 @@ theorem bodySlots_rwBodyP {C : Std.HashMap SlotId Cand} {D : Claims} {N : Nat} {
     · exact .inl (instSlots_rwInstP h)
     · exact .inr (bodySlots_rwBodyP h)
 
-theorem instExtra_set {t : Sty} (x : Temp t) (e : Expr t) : instExtra (.op (.set x e)) = true := rfl
+theorem instExtraI_set {t : Sty} (x : Temp t) (e : Expr t) : instExtraI (.op (.set x e)) = true := rfl
 
 theorem callTypedB_set {t : Sty} (x : Temp t) (e : Expr t) : callTypedB (.op (.set x e)) = true := rfl
 
-/-- **The raw rewrite keeps `ShapeExtra`'s per-function facts.** -/
+/-- **The raw rewrite keeps `ShapeExtraI`'s per-function facts.** -/
 theorem rwFunc_x64 {f : Func} (hp : ∀ lb ∈ f.blocks, lb.2.params.Nodup)
-    (hs : ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)) (hx : FuncExtra f) :
+    (hs : ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)) (hx : FuncExtraI f) :
     (∀ lb ∈ (rwFunc f).blocks, lb.2.params.Nodup) ∧
       (∀ lb ∈ (rwFunc f).blocks, ∀ s ∈ blockSlots lb.2, s ∈ (rwFunc f).slots.map (·.id)) ∧
-      FuncExtra (rwFunc f) := by
+      FuncExtraI (rwFunc f) := by
   refine ⟨params_rwFuncWith hp, ?_, ⟨?_, ?_, hx.params, hx.dyns⟩⟩
   · rintro ⟨l, b'⟩ hm s hs'
     obtain ⟨b, hb, rfl⟩ := mem_rwFuncWith_blocks hm
@@ -137,7 +137,7 @@ theorem promote_x64Keeps : X64Keeps promote := by
   have hF : ∀ f ∈ g.funcs, ∀ b : Bool,
       (∀ lb ∈ (promF b f).blocks, lb.2.params.Nodup) ∧
       (∀ lb ∈ (promF b f).blocks, ∀ s ∈ blockSlots lb.2, s ∈ (promF b f).slots.map (·.id)) ∧
-      FuncExtra (promF b f) := by
+      FuncExtraI (promF b f) := by
     intro f hf b
     cases b
     · exact ⟨h₁.blockParams f hf, h₁.slotRefs f hf, h₁.funcs f hf⟩

@@ -460,12 +460,10 @@ theorem selInstr_astore (opt : List Rule) (va : VaOffs) {t : Sty} (p : Expr .ptr
 theorem selInstr_armw (opt : List Rule) (va : VaOffs) {t : Sty} (op : ARmwOp) (x : Temp t) (p : Expr .ptr) (v : Expr t)
     (al : Nat) (o : LeanCFrontend.Ast.MemOrder) (kd : LoadKind) (k : Nat) :
     selInstr opt va (.armw op x p v al o kd) k =
-      if armwSel op then
-        ((selAddr (ET opt) p k).1 ++ (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).1 ++
-            [armwInstr (Mx.width t) (tempReg x) (selAddr (ET opt) p k).2.1
-              (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.1 op],
-          (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.2)
-      else ([], k) := rfl
+      ((selAddr (ET opt) p k).1 ++ (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).1 ++
+          [armwInstr (Mx.width t) (tempReg x) (selAddr (ET opt) p k).2.1
+            (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.1 op],
+        (toReg (ET opt t v (selAddr (ET opt) p k).2.2)).2.2) := rfl
 
 theorem selInstr_afence (opt : List Rule) (va : VaOffs) (o : LeanCFrontend.Ast.MemOrder) (k : Nat) :
     selInstr opt va (.afence o) k = (fenceCode o, k) := rfl

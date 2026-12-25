@@ -2919,7 +2919,9 @@ theorem lc_armw_frag :
 (`Instr.isAtomic`). Since docs/design/ATOMICS.md's PR A4 selection's
 proof sends the ones it accepts to `Select.item_atom`, but for a fence
 weaker than `seq_cst` (such as the `relaxed` one here), which
-`Select.itemOK` erases; it refuses a bitwise read-modify-write. The flat
+`Select.itemOK` erases, and for a bitwise read-modify-write whose
+destination is write-only (`Select.item_alock`); it refuses one whose
+old value is used. The flat
 machine runs them since PR A2 (`Bridge.FlatTests`). -/
 theorem lc_atomic_isAtomic :
     (Instr.aload (t := .cint) ⟨2⟩ (.temp ⟨1⟩) 4 .seqCst .char).isAtomic = true ∧

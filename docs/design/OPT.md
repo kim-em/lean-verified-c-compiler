@@ -745,7 +745,7 @@ witness, those of `f'` once.
 `Opt.Pre`, and `correct` does not assume it: the refinement on `Cfg.lts`
 is target-independent. Each back end adds its own preservation
 obligation for its pass list, for x86-64 `Opt.X64Keeps P : ∀ g,
-ShapeExtra g → progExtra g → ShapeExtra (P.unit g) ∧ progExtra (P.unit g)`
+ShapeExtraI g → progExtra g → ShapeExtraI (P.unit g) ∧ progExtra (P.unit g)`
 as implemented (`Proof/Opt/X64.lean`), over the application `P.unit g`
 that the pipeline and `Pass.Some` use. The proposed interface of the
 first validated pass, an x86-64 application `P.x64 g` that the pipeline,
@@ -1210,7 +1210,10 @@ the only error a pass can propagate is F6's internal error for a residual
 certificate shape check, proved unreachable. `Main.compile_total`
 needs `Opt.run_pre`, `Opt.run_refs` and the x86-64 pass list's
 `Opt.X64Keeps`. `Pre` contains `Cfg.Ok` and `Opt.ProgCommon`, and
-`X64Keeps` carries `ShapeExtra` and `progExtra`: the facts the checks after the middle
+`X64Keeps` carries `ShapeExtraI` (`ShapeExtra`'s strict per-instruction
+form, refusing every bitwise read-modify-write, which gives `ShapeExtra`:
+`ShapeExtraI.toShapeExtra`; replaced by proofs that the passes keep
+`Select.wonlyB` when totality admits atomic programs) and `progExtra`: the facts the checks after the middle
 end and selection take, `refs` carries emission's reference-dependent
 facts, `Pre.prog` (`Opt.ProgCommon`: the calls' and returns' typing,
 `Bridge.CallTyped` and `Bridge.RetTyped`, and the slots' positive

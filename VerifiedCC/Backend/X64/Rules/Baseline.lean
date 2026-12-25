@@ -650,34 +650,39 @@ def astoreRule (t : Sty) : FixedRule (.astore t) where
     let (iv, r, k₂) := toReg (T t v k₁)
     (ia ++ iv ++ [.astore (Mx.width t) o a r], k₂)
 
-/-- The read-modify-writes selection takes (docs/design/ATOMICS.md,
-section 4): an exchange, and an add or sub, whose old value goes to the
+/-- The read-modify-writes for which selection has an instruction
+producing the old value (docs/design/ATOMICS.md, section 4): an exchange
+(`axchg`), and an add or sub (`axadd`), whose old value goes to the
 destination whether or not it is used. A bitwise one (`and`, `or`,
-`xor`) is refused (`Select.scaleOkB`) until PR A7's `cmpxchg` loop:
-`alock` writes no destination, which the destination's register must
-hold. -/
+`xor`) is selected as `alock`, which writes no destination, so only where
+its destination is write-only (`Select.wonlyB`, checked by
+`Select.scaleOkB`): a discarded fetch (PR A4d). -/
 def armwSel : IR.ARmwOp → Bool
   | .xchg | .add | .sub => true
   | .and | .or | .xor => false
 
-/-- The `Mx` instruction of a selected read-modify-write (`armwSel`):
-`axchg` for an exchange, `axadd` for an add or a sub. The bitwise
-operations, which `armwSel` refuses, are never reached. -/
+/-- The `Mx` instruction of a read-modify-write: `axchg` for an
+exchange, `axadd` for an add or a sub, into `dst`; for a bitwise
+operation `alock`, which writes no register (`dst` unused; selected only
+where the destination is write-only, `Select.wonlyB`). -/
 def armwInstr (w : Bits) (dst : Mx.VReg) (a : Mx.Addr) (src : Mx.VReg) : IR.ARmwOp → Mx.Instr
   | .xchg => .axchg w dst a src
   | .sub => .axadd true w dst a src
-  | .add | .and | .or | .xor => .axadd false w dst a src
+  | .add => .axadd false w dst a src
+  | .and => .alock .and w a src
+  | .or => .alock .or w a src
+  | .xor => .alock .xor w a src
 
 /-- An atomic read-modify-write: its address and its operand in a
 register (as `astoreRule`'s), then its `armwInstr` of the type's width
-into the destination's register. A refused operation (`armwSel`) has no
-code and is never reached from a checked unit. -/
+(into the destination's register, but for a bitwise operation's
+`alock`). -/
 def armwRule (t : Sty) : FixedRule (.armw t) where
   name := "armw"
   lower := fun T (op, x, p, v) k =>
     let (ia, a, k₁) := selAddr T p k
     let (iv, r, k₂) := toReg (T t v k₁)
-    if armwSel op then (ia ++ iv ++ [armwInstr (Mx.width t) (tempReg x) a r op], k₂) else ([], k)
+    (ia ++ iv ++ [armwInstr (Mx.width t) (tempReg x) a r op], k₂)
 
 /-- A fence's code: `afence` (`mfence`) at `seq_cst`; none at a weaker
 order, which x86-TSO's plain loads and stores already give

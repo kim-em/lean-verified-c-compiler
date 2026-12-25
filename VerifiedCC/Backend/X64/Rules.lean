@@ -748,9 +748,10 @@ refuses until milestone 9's PR 5, no bit-field access (`bfload`,
 `bfstore`), which it refuses until BF-2 (docs/design/BITFIELDS.md), and
 no atomic operation. The checker (`ShapeExtra`, `checkLinearised`)
 accepts more: the atomic operations, which have fixed rules instead of
-table rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`), but for
-a bitwise read-modify-write, which selection refuses
-(`Select.scaleOkB`). -/
+table rules (docs/design/ATOMICS.md, PR A4; `Select.item_atom`, and for
+a bitwise read-modify-write with a write-only destination
+`Select.item_alock`), but for a bitwise read-modify-write whose old
+value is used, which selection refuses (`Select.scaleOkB`). -/
 def Legal (i : IR.Instr) : Prop := ScaleLegal i
 
 /-- A hole's operand holds the hole's flat value, at its IR width (an

@@ -198,14 +198,12 @@ theorem selInstr_slots (i : IR.Instr) (k : Nat) : SlotsIn (selInstr opt va i k).
     exact sub_l s (h.2.1 s hs)
   | armw op x p v al o kd =>
     rw [selInstr_armw]
-    split
-    · have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
-      refine (((CodeIn.slotsIn h.1).mono sub_l).append ((toReg_selExpr_slots v _).mono sub_r)).append (.single ?_)
-      intro s hs
-      have hs' : s ∈ (selAddr (ET opt) p k).2.1.slots := by
-        cases op <;> simpa [Rules.armwInstr, Mx.Instr.slots] using hs
-      exact sub_l s (h.2.1 s hs')
-    · exact .nil
+    have h := selAddr_in (S := (· ∈ exprSlots p)) (G := fun _ => True) opt p k (exprIn_slots fun _ h => h)
+    refine (((CodeIn.slotsIn h.1).mono sub_l).append ((toReg_selExpr_slots v _).mono sub_r)).append (.single ?_)
+    intro s hs
+    have hs' : s ∈ (selAddr (ET opt) p k).2.1.slots := by
+      cases op <;> simpa [Rules.armwInstr, Mx.Instr.slots] using hs
+    exact sub_l s (h.2.1 s hs')
   | afence o =>
     rw [selInstr_afence]
     cases o <;> first | exact .nil | exact .single (by simp [Mx.Instr.slots])
@@ -457,33 +455,35 @@ def isTempArg : AExpr → Bool
 sizes). Milestone 9's dynamic pointer arithmetic (`ptrAddDyn`,
 `ptrDiffDyn`), whose stride is a run-time value, is refused here until
 milestone 9's PR 5 selects it (interim). The atomic operations are
-selected by their fixed rules (docs/design/ATOMICS.md, PR A4), but for a
-bitwise read-modify-write (`Rules.armwSel`), refused until PR A7's
-`cmpxchg` loop, whether or not its old value is used: a completeness
-limit. The bit-field accesses are refused until BF-2
+selected by their fixed rules (docs/design/ATOMICS.md, PR A4); a bitwise
+read-modify-write (not `Rules.armwSel`), selected as `alock`, which writes
+no register, only where its destination is write-only in `f`
+(`wonlyB`: a discarded fetch, PR A4d), and refused where its old value is
+used until the `cmpxchg` loop is selected: a completeness limit. The
+bit-field accesses are refused until BF-2
 (docs/design/BITFIELDS.md, section 3) selects them (interim). -/
-def scaleOkB : IR.Instr → Bool
+def scaleOkB (f : Cfg.Func) : IR.Instr → Bool
   | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
   | .ptrAddDyn .. | .ptrDiffDyn .. => false
   | .bfload .. | .bfstore .. => false
-  | .armw op .. => Rules.armwSel op
+  | .armw (t := t) op x .. => Rules.armwSel op || wonlyB f (x.idx, t)
   | _ => true
 
-theorem isDyn_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isDyn = false := by
+theorem isDyn_of_scaleOkB {f : Cfg.Func} {i : IR.Instr} (h : scaleOkB f i = true) : i.isDyn = false := by
   cases i <;> simp_all [scaleOkB, IR.Instr.isDyn]
 
-theorem isBf_of_scaleOkB {i : IR.Instr} (h : scaleOkB i = true) : i.isBf = false := by
+theorem isBf_of_scaleOkB {f : Cfg.Func} {i : IR.Instr} (h : scaleOkB f i = true) : i.isBf = false := by
   cases i <;> simp_all [scaleOkB, IR.Instr.isBf]
 
 
-/-- What selection's correctness needs of an instruction: `scaleOkB`
+/-- What selection's correctness needs of an instruction of `f`: `scaleOkB`
 (`ptrDiff`'s scale is in range, and none of the forms it refuses), and a call agrees with its signature (`Instr.sigOk`:
 the arguments have the parameter types, the destination the result
 type). A volatile access is selected by its fixed rule since volatile
 part (c)'s c-1b-ii. Milestone 9's dynamic allocations (`dynAlloc`,
 `alloca`) are refused until milestone 9's PR 5 selects them (interim). -/
-def instExtra : Cfg.Inst → Bool
-  | .op i => scaleOkB i && i.sigOk
+def instExtra (f : Cfg.Func) : Cfg.Inst → Bool
+  | .op i => scaleOkB f i && i.sigOk
   | .alloc _ | .free _ => true
   | .dynAlloc .. | .alloca .. => false
 
@@ -504,7 +504,7 @@ def paramOkB (f : Cfg.Func) (p : SlotId × Sty) : Bool :=
 
 /-- What selection's correctness needs of a function beyond `Cfg.Ok`. -/
 structure FuncExtra (f : Cfg.Func) : Prop where
-  insts : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, instExtra i = true
+  insts : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, instExtra f i = true
   terms : ∀ lb ∈ f.blocks, termExtra lb.2.term = true
   params : ∀ p ∈ f.params, paramOkB f p = true
   /-- No dynamic slot is declared (milestone 9, interim until PR 5). -/
@@ -522,7 +522,7 @@ structure ShapeExtra (g : Cfg.Unit) : Prop where
 
 /-- Decide `FuncExtra`. -/
 def FuncExtra.check (f : Cfg.Func) : Bool :=
-  f.blocks.all (fun lb => lb.2.body.all instExtra && termExtra lb.2.term) && f.params.all (paramOkB f) &&
+  f.blocks.all (fun lb => lb.2.body.all (instExtra f) && termExtra lb.2.term) && f.params.all (paramOkB f) &&
     f.dyns.isEmpty
 
 theorem FuncExtra.check_iff (f : Cfg.Func) : FuncExtra.check f = true ↔ FuncExtra f := by
@@ -547,6 +547,65 @@ theorem ShapeExtra.check_iff (g : Cfg.Unit) : ShapeExtra.check g = true ↔ Shap
       fun f hf => (h1 f hf).2⟩
   · rintro ⟨h1, h2, h3, h4⟩
     exact ⟨fun f hf => ⟨fun lb hlb => ⟨h1 f hf lb hlb, h2 f hf lb hlb⟩, h4 f hf⟩, h3⟩
+
+/-! ### The strict form, for totality and the pass contracts
+
+`ShapeExtraI` is `ShapeExtra` with the per-instruction check `scaleOkI`
+in place of `scaleOkB f`: it refuses every bitwise read-modify-write
+(`Rules.armwSel`), write-only destination or not, so it does not depend
+on the function. Totality (`Main.lin_checks_of_slice`) and the pass
+contracts (`Opt.X64Keeps`, `Ssa.ssa_shapeExtra`, `Opt.shapeExtra_prune`)
+carry it, and the pipeline's check (`ShapeExtra.check`) accepts what it
+gives (`ShapeExtraI.toShapeExtra`). Totality does not yet admit atomic
+programs (`Proof/Lower/LinChecks.lean`, `atom_untyped`); when it does,
+this strict form is replaced by proofs that the passes keep `wonlyB`. -/
+
+/-- `scaleOkB` for every function: a bitwise read-modify-write refused. -/
+def scaleOkI : IR.Instr → Bool
+  | .ptrDiff _ _ _ scale => decide (0 < scale) && decide (scale < 2 ^ 63)
+  | .ptrAddDyn .. | .ptrDiffDyn .. => false
+  | .bfload .. | .bfstore .. => false
+  | .armw op .. => Rules.armwSel op
+  | _ => true
+
+theorem scaleOkB_of_scaleOkI {f : Cfg.Func} {i : IR.Instr} (h : scaleOkI i = true) : scaleOkB f i = true := by
+  cases i <;> simp_all [scaleOkI, scaleOkB]
+
+/-- `instExtra` with `scaleOkI`. -/
+def instExtraI : Cfg.Inst → Bool
+  | .op i => scaleOkI i && i.sigOk
+  | .alloc _ | .free _ => true
+  | .dynAlloc .. | .alloca .. => false
+
+theorem instExtra_of_instExtraI {f : Cfg.Func} {i : Cfg.Inst} (h : instExtraI i = true) : instExtra f i = true := by
+  cases i with
+  | op i =>
+    simp only [instExtraI, Bool.and_eq_true] at h
+    simp only [instExtra, scaleOkB_of_scaleOkI h.1, h.2, Bool.and_self]
+  | _ => simpa [instExtraI, instExtra] using h
+
+/-- `FuncExtra` with `instExtraI`. -/
+structure FuncExtraI (f : Cfg.Func) : Prop where
+  insts : ∀ lb ∈ f.blocks, ∀ i ∈ lb.2.body, instExtraI i = true
+  terms : ∀ lb ∈ f.blocks, termExtra lb.2.term = true
+  params : ∀ p ∈ f.params, paramOkB f p = true
+  dyns : f.dyns = []
+
+/-- **The strict form of `ShapeExtra`**, used by totality and the pass
+contracts (`Opt.X64Keeps`): every function's `FuncExtraI`. To be replaced
+by proofs that the passes keep `wonlyB` when totality admits atomic
+programs (section comment above). -/
+structure ShapeExtraI (g : Cfg.Unit) : Prop where
+  blockParams : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, lb.2.params.Nodup
+  slotRefs : ∀ f ∈ g.funcs, ∀ lb ∈ f.blocks, ∀ s ∈ blockSlots lb.2, s ∈ f.slots.map (·.id)
+  names : (g.funcs.map (·.name)).Nodup
+  funcs : ∀ f ∈ g.funcs, FuncExtraI f
+
+theorem FuncExtraI.toFuncExtra {f : Cfg.Func} (h : FuncExtraI f) : FuncExtra f :=
+  ⟨fun lb hlb i hi => instExtra_of_instExtraI (h.insts lb hlb i hi), h.terms, h.params, h.dyns⟩
+
+theorem ShapeExtraI.toShapeExtra {g : Cfg.Unit} (h : ShapeExtraI g) : ShapeExtra g :=
+  ⟨h.blockParams, h.slotRefs, h.names, fun f hf => (h.funcs f hf).toFuncExtra⟩
 
 theorem lookup_eq_block (f : Cfg.Func) (l : IR.Label) : lookup f l = f.block l := by
   simp only [lookup, Cfg.Func.block]

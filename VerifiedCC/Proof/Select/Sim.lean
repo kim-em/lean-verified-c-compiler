@@ -259,7 +259,7 @@ theorem Bnd.tail {gs : List Cfg.Unit} {opt : List Rules.Rule} {cb : Bool} {FL : 
   { h with code := by rw [h.code]; simp [selRest, selBody_cons, hx],
            term := by rw [h.term]; simp [selEnd, selBody_cons, hx], body := h.body.tail }
 
-theorem legal_of {i : IR.Instr} (h : scaleOkB i = true) (ha : i.isAtomic = false) : Rules.Legal i := by
+theorem legal_of {f : Cfg.Func} {i : IR.Instr} (h : scaleOkB f i = true) (ha : i.isAtomic = false) : Rules.Legal i := by
   cases i <;> simp_all [scaleOkB, Rules.Legal, Rules.ScaleLegal, IR.Instr.isAtomic]
 
 section Item

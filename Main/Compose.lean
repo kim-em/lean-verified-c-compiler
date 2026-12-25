@@ -1327,14 +1327,16 @@ example {Accepted : Ast.Program → Prop} {NamesOk : Opts → X64.Mx.Unit → Pr
 
 /-- `total_of_passes`'s premise `lin_checks`, for any totality premise
 that implies the first slice: `ShapeExtra` and `progExtra` of the middle
-end's output (`Proof.Lower.lin_checks_of_lower`, kept by SSA
-construction), kept by the passes of every level (x86-64's
-`Opt.X64Keeps`, `Opt.middleAt_x64`). -/
+end's output, from its strict form (`ShapeExtraI`, which refuses every
+bitwise read-modify-write: `Proof.Lower.lin_checks_of_lower`, kept by SSA
+construction) kept by the passes of every level (x86-64's
+`Opt.X64Keeps`, `Opt.middleAt_x64`), and `ShapeExtraI.toShapeExtra`. -/
 theorem lin_checks_of_slice {Accepted : Ast.Program → Prop} (h : ∀ p, Accepted p → Frontend.Slice.InSlice p) :
     ∀ o p q, Accepted p → lower p = .ok q →
       X64.Select.ShapeExtra (middleAt o q) ∧ progExtra (middleAt o q) = true :=
   fun o p _ hp hq => let h := Proof.Lower.lin_checks_of_lower (h p hp) hq
-    Proof.Opt.middleAt_x64 o (Proof.Ssa.ssa_shapeExtra (Proof.Opt.shapeExtra_prune h.1))
+    let h' := Proof.Opt.middleAt_x64 o (Proof.Ssa.ssa_shapeExtra (Proof.Opt.shapeExtra_prune h.1))
       (Proof.Ssa.ssa_progExtra (Proof.Opt.progExtra_prune h.1 h.2))
+    ⟨h'.1.toShapeExtra, h'.2⟩
 
 end VerifiedCC.Main
