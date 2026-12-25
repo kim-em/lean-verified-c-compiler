@@ -89,7 +89,7 @@ theorem sigOf?_memCallType {es : Array EnumInfo} {T : Target} {fl : Bool} (f : F
     cases t <;> simp_all [isFnPtr, FunType.ret, QualType.ty]
   have hp : ∀ x, sigStyOf? es T (.pointer x) fl = some .ptr := fun x => by cases fl <;> rfl
   unfold sigOf?
-  simp only [memCallType, voidRet, FunType.params, FunType.ret, List.mapM_cons, hp, fnMarks, List.map_cons]
+  simp only [memCallType, voidRet, FunType.params, FunType.ret, List.mapM_cons, fnMarks, List.map_cons]
   cases ps.mapM (fun q => sigStyOf? es T q.ty fl) <;> simp [memSig, hf, hp, QualType.ty]
 
 /-- `entryType` of a definition returned in memory is `memCallType` of the
@@ -99,7 +99,7 @@ theorem entryType_mem {T : Target} {P : UnitView} {f : FunctionDecl} {b : Functi
     entryType T P f b = memCallType (Slice.defType f b) := by
   have hr := Slice.defType_ret f b
   unfold entryType memCallType
-  rw [if_pos hm]
+  simp only [hm, ↓reduceIte]
   revert hr
   cases Slice.defType f b
   intro hr
