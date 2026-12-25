@@ -168,23 +168,23 @@ end
 
 /-- **The target's step at a statement of an operand's code**, for a
 head that is a non-volatile instruction or an `ite` (`CodeHead`) and no
-call (`NotCall`): a step of the statement (`CodeStep`), or no
-`CodeStep` (`CodeStuck`), and the target goes wrong (`Lc.Step.instrUB`,
-`Lc.Step.iteUB`) or, at a failed exposure, refuses
-(`Lc.Step.exposeRefused`). -/
+call (`NotCall`): a step of the statement (`CodeStep`), or the
+statement is stuck (`CodeStuck`: no step at the memory, or, for a
+`va_arg`, none once some addresses not yet revealed are fixed, so a
+`CodeStep` may still exist at the memory) and the target goes wrong
+(`Lc.Step.instrUB`, `Lc.Step.vaArgPlacedUB`, `Lc.Step.iteUB`). -/
 theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s K a' stk' mL l t'}
     (hs : CodeHead s) (hnc : NotCall s) (hst : Lc.Step us E log (.stmt s K a' stk' mL) l t') :
     l = none ∧ ((∃ ρ' mL' s', CodeStep (a'.ctx us) a'.temps mL s ρ' mL' s' ∧
         t' = .stmt s' K { a' with temps := ρ' } stk' mL') ∨
-      (CodeStuck (a'.ctx us) a'.temps mL s ∧ (t' = .wrong ∨ t' = .refused))) := by
+      (CodeStuck (a'.ctx us) a'.temps mL s ∧ t' = .wrong)) := by
   cases s with
   | instr i =>
     have hi := hnc i rfl
     cases hst with
     | instr h => exact ⟨rfl, .inl ⟨_, _, _, .instr h, rfl⟩⟩
-    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, .inl h₂⟩, .inl rfl⟩⟩
-    | vaArgPlacedUB hva hr hno => exact ⟨rfl, .inr ⟨⟨hi, .inr ⟨hva, _, hr, hno⟩⟩, .inl rfl⟩⟩
-    | exposeRefused hf => exact ⟨rfl, .inr ⟨⟨rfl, .inl fun ⟨_, _, h⟩ => h.not_exposeFails hf⟩, .inr rfl⟩⟩
+    | instrUB h₁ _ h₂ => exact ⟨rfl, .inr ⟨⟨h₁, .inl h₂⟩, rfl⟩⟩
+    | vaArgPlacedUB hva hr hno => exact ⟨rfl, .inr ⟨⟨hi, .inr ⟨hva, _, hr, hno⟩⟩, rfl⟩⟩
     | call h => cases h <;> simp [Cfg.isCall] at hi
     | callUB h₁ => rw [hi] at h₁; cases h₁
     | vol hv => have h' := hv.isVol; rw [show Cfg.isVol i = false from hs] at h'; cases h'
@@ -192,7 +192,7 @@ theorem lcStep_code {us : List Lc.Unit} {E : C.EnvSpec} {log : List C.Event} {s 
   | ite c s₁ s₂ =>
     cases hst with
     | ite he hb => exact ⟨rfl, .inl ⟨_, _, _, .ite he hb, rfl⟩⟩
-    | iteUB h => exact ⟨rfl, .inr ⟨h, .inl rfl⟩⟩
+    | iteUB h => exact ⟨rfl, .inr ⟨h, rfl⟩⟩
   | _ => exact hs.elim
 
 /-! ### The step of a member's offset -/

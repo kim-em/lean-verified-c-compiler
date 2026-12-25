@@ -236,7 +236,6 @@ def instrOps : Instr → List AExpr
   | .intToPtr _ e => [⟨_, e⟩]
   | .ptrTruth _ p => [⟨_, p⟩]
   | .copy d s _ _ | .vaCopy d s => [⟨_, d⟩, ⟨_, s⟩]
-  | .exposeFrags p _ => [⟨_, p⟩]
   | .call _ (.direct _) _ args => args
   | .call _ (.indirect p) _ args => ⟨_, p⟩ :: args
   | .farith _ _ a b => [⟨_, a⟩, ⟨_, b⟩]
@@ -323,14 +322,6 @@ theorem genuine_step {gs : List Cfg.Unit} {E : C.EnvSpec} {s s' : State × List 
   | op _ _ hx => exact absurd hx (instrStep_none hg)
   | opUB => trivial
   | vaArgPlacedUB => trivial
-  | exposeRefused hf =>
-    exfalso
-    obtain ⟨e, he, hu⟩ := hg
-    simp only [instrOps, List.mem_singleton] at he
-    subst he
-    obtain ⟨_, _, _, _, _, hp, -⟩ := hf
-    have h0 := hu.eval_none
-    exact absurd (h0.symm.trans hp) (by simp)
   | vol _ _ hx => exact absurd hx (volInstrStep_none hg)
   | volUB => trivial
   | call hc =>

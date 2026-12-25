@@ -35,6 +35,7 @@ import VerifiedCC.C.SemTestsInts
 import VerifiedCC.C.SemTestsFloat
 import VerifiedCC.C.SemTestsJump
 import VerifiedCC.C.SemTestsJumpFrontend
+import VerifiedCC.C.SemTestsVolGoto
 import VerifiedCC.C.SemTestsStructs
 import VerifiedCC.C.SemTestsMainArgv
 import VerifiedCC.C.SemTestsDeep
@@ -238,7 +239,6 @@ import VerifiedCC.IR.Lc.SemTestsVa
 import VerifiedCC.IR.Lc.SemTestsVaPlaced
 import VerifiedCC.IR.Lc.SemTestsEnvMem
 import VerifiedCC.IR.Lc.SemTestsHandoff
-import VerifiedCC.IR.Lc.SemTestsExpose
 import VerifiedCC.IR.Lc.SemTestsRetExpose
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
@@ -589,6 +589,7 @@ import VerifiedCC.Proof.Progress.Pres
 import VerifiedCC.Proof.Progress.Step
 import VerifiedCC.Proof.Progress.Main
 import VerifiedCC.Proof.Progress.VlaProgressTests
+import VerifiedCC.Proof.Progress.VlaGETests
 import VerifiedCC.Proof.CStep.EvalOrder
 import VerifiedCC.Proof.CStep.Placed
 import VerifiedCC.Bridge.Inv

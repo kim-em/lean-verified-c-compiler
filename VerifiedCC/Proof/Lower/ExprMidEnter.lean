@@ -614,8 +614,6 @@ theorem midEnter_holds (fl : Bool) : MidEnterAt fl := by
     simp [cfg, flatS, hK₁]
   | instrUB _ _ hn => exact .inl (.inl (((hstuck hn).ctx hK).pre hrs).bad)
   | vaArgPlacedUB hv => rw [hiva] at hv; cases hv
-  | exposeRefused hf =>
-    exact .inl (.inl (((hstuck fun ⟨_, _, h⟩ => h.not_exposeFails hf).ctx hK).pre hrs).bad)
   | call hc' => cases hc' <;> simp [Cfg.isCall] at hic
   | callUB hc' => rw [hic] at hc'; cases hc'
   | vol hs => have h' := hs.isVol; rw [hiv] at h'; cases h'

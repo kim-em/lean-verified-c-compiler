@@ -44,7 +44,6 @@ instruction's operands (`docs/C-SEMANTICS.md`):
 | `vaEnd` | `Mem.Resolve`, `Mem.vaLive` or `VaListGet` with `VaStarted`, `Mem.commit`, `Mem.setLive`; no byte changes (`Red.vaEnd`) |
 | `vaCopy` | `Mem.Resolve` of both, `NoVolHit` of both, `Mem.commit` of both, `Mem.setAt` of the source's bytes, `Mem.setLive` (`Red.vaCopy`) |
 | `vaArg` | `VaListGet` (`VaListGetFp` for the SSE class), `Mem.PtrAdd` or `VaCursor`, `Mem.Load` at `aChunk`, `NoVolHit`, `Mem.setAt` of the moved cursor (`Red.vaArgReg`, `vaArgOvf`, `vaArgSse`, `vaArgSseOvf`; not the slot's record, `VaEnvArea`, `VaArgOK`, `VaShape`) |
-| `exposeFrags` | `Mem.ExposeFrags` of a live object's bytes (`Step.retOutMem`, `Step.retOutMemRefused`, `Step.retOutMemShareUB`); no byte changes |
 
 An instruction other than a call or a volatile access with no step is
 undefined behaviour (`Lc.Step.instrUB`, `Cfg.Step.opUB`), as a redex of
@@ -53,9 +52,7 @@ the C semantics in its coverage (`RedInSlice`) with no `Red` step is
 a volatile bit-field read is a redex the semantics does not cover); a
 volatile access with no step is too (`Lc.Step.volUB`, `Cfg.Step.volUB`,
 as `C.Step.volUB` is for a redex its volatile rules cover, `VolRedex`,
-`RevealPick`). The one exception is a failed exposure of a valid operand
-(`Cfg.ExposeFails`): it has no step either, but refuses silently, a
-fault (`Lc.Step.exposeRefused`, `Cfg.Step.exposeRefused`). The instruction's undefined
+`RevealPick`). The instruction's undefined
 cases are not all the C rule's (a byte load of a `_Bool` reads any byte;
 an ordinary access to a volatile byte is undefined, `NoVolHit`, but for
 an ordinary `load` of kind `entry`, which must instead read one of the
@@ -354,28 +351,6 @@ inductive InstrStep (X : Cfg.Ctx) (ρ : Cfg.Temps) : Instr → Mem → Cfg.Temps
       (bd ≠ bs ∨ od + n ≤ os ∨ os + n ≤ od ∨ od = os) → NoVolHit m bd od n → NoVolHit m bs os n →
       InstrStep X ρ (.copy d s n pad) m ρ
         (((m.commit pd true).commit ps true).update bd (Mem.setBytes blkd od (zeroPad pad (Mem.getBytes blks os n))))
-  /-- Expose the pointer fragments among the `n` bytes at `p`
-  (`C.Mem.ExposeFrags`, as `C.Step.retOutMem` does for the bytes it
-  stored): `p` normalises to a block offset of a live object, the `n`
-  bytes from it within the object, and their fragments are processed in
-  order, a live pointee's block exposed and a dead one's address
-  revealed. No byte changes. Where the operand is no such range there
-  is no `InstrStep`, and the invalid operand is undefined
-  (`Lc.Step.instrUB`, `Cfg.Step.opUB`). Where it is one
-  but the exposure fails (`Cfg.ExposeFails`), there is no `InstrStep`
-  either, but the IRs' outer step refuses (a fault,
-  `Lc.Step.exposeRefused`, `Cfg.Step.exposeRefused`), not undefined
-  behaviour. C's memory return (after its store) asks for three things
-  together: this exposure, the conversion of the result object's address
-  and the sharing closure. It refuses (`C.Step.retOutMemRefused`) where
-  some choice of addresses (`C.Mem.withAddrs`) gives all three but the
-  memory itself does not (or the shared bytes cannot be resolved), and
-  is undefined (`C.Step.retOutMemShareUB`) where no choice gives all
-  three. -/
-  | exposeFrags {p m pp b off sub blk m'} {n : Nat} : p.eval X ρ = some (.ptr pp) → m.norm pp = .blk b off sub →
-      m.blocks b = some blk → blk.alive = true → blk.isObject = true → off + n ≤ blk.size →
-      Mem.ExposeFrags m (Mem.getBytes blk off n) m' →
-      InstrStep X ρ (.exposeFrags p n) m ρ m'
   /-- `*d := *s` for 0 bytes, with `Red.memcpyZero`'s pointer validity
   checks and picks (the IR has no footprints: a C copy whose operands'
   accesses conflict is undefined, which the lowering proof handles,
@@ -626,21 +601,6 @@ theorem InstrStep.isVol {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ
     (h : InstrStep X ρ i m ρ' m') : Cfg.isVol i = false := by
   cases h <;> rfl
 
-/-- An instruction with a step has a successful exposure's premises
-(`Cfg.ExposeOk`): the exposure's rule (`InstrStep.exposeFrags`) has the
-operand conditions and a witness of `Mem.ExposeFrags`. This is
-`instrSem`'s `exec_expose`. -/
-theorem InstrStep.exposeOk {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
-    (h : InstrStep X ρ i m ρ' m') : Cfg.ExposeOk (fun e => e.eval X ρ) m i := by
-  cases h with
-  | exposeFrags hp hn hb ha ho hs hef => exact ⟨_, _, _, _, _, hp, hn, hb, ha, ho, hs, _, hef⟩
-  | _ => trivial
-
-/-- An instruction with a step is no failed exposure (`Cfg.ExposeFails`). -/
-theorem InstrStep.not_exposeFails {X : Cfg.Ctx} {ρ : Cfg.Temps} {i : Instr} {m : Mem} {ρ' : Cfg.Temps} {m' : Mem}
-    (h : InstrStep X ρ i m ρ' m') : ¬ Cfg.ExposeFails (fun e => e.eval X ρ) m i :=
-  h.exposeOk.not_fails
-
 /-- **The instruction rules shared by `Lc` and `Cfg`**: expressions by
 `Expr.eval`, every instruction other than a call or a volatile access by
 `InstrStep`, and volatile accesses by `VolInstrStep`. `Cfg.lts` is
@@ -650,7 +610,6 @@ def instrSem : Cfg.InstrSem where
   eval X ρ _ e := e.eval X ρ
   exec X ρ m i ρ' m' := InstrStep X ρ i m ρ' m'
   vexec X ρ m i ev ρ' m' := VolInstrStep X ρ i m ev ρ' m'
-  exec_expose h := InstrStep.exposeOk h
 
 /-! ### Shared parts of calls -/
 

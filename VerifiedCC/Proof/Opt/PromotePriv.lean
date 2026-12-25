@@ -1042,8 +1042,6 @@ theorem instr_ok {X : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {i : Instr} {m m' : Mem} {b 
     rcases zeroPad_mem hy with hy | rfl
     · exact getBytes_unref h.bytes hbs ho hn y hy
     · exact not_byteRef_int
-  | exposeFrags _ _ hb ha ho hs hE =>
-    exact ⟨(exposeFrags_same hE (getBytes_unref h.bytes hb ho hs)).memOK h, hρ⟩
   | copyZero _ _ hZ1 hZ2 => exact ⟨h.of_blocks ((zeroPick_blocks hZ2).trans (zeroPick_blocks hZ1)), hρ⟩
   | farith _ _ hF => exact ⟨h, Temps.set_unref hρ _ (by cases hF <;> exact fun h => h)⟩
   | fconv _ hF => exact ⟨h, Temps.set_unref hρ _ (by cases hF <;> exact fun h => h)⟩
