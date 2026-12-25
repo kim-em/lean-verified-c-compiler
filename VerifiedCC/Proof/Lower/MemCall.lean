@@ -240,6 +240,26 @@ theorem addBases_snoc (k : C.Cont) (bs : List BlockId) (b : BlockId) :
     (k.addBases bs).addBase b = k.addBases (bs ++ [b]) := by
   simp [C.Cont.addBases, List.foldl_append]
 
+/-- **Transitional (Quake Q5 PR C2-low-1b-iii-A; 1b-iii-B discharges
+it):** `Lc`'s callee of a `callMem` is a function of the environment (a
+function block of no definition). Its three `CallMemStep`s
+(`external`, `placeRefused`, `placeMemRefused`) and C's
+(`externalMem`, `placeRefused`, `placeMemRefused`: `CExtB`) are
+1b-iii-B's, and the typing admits such a callee (`Typed.callee` asks only
+a declaration), so they cannot be refuted here: `callMem_reach` takes
+`¬ LcEnvCallee` as a premise, which 1b-iii-B replaces by the simulation
+of those steps. -/
+def LcEnvCallee (us : List Lc.Unit) (a' : Lc.Act) (m' : C.Mem) (callee : Callee) : Prop :=
+  ∃ v b sym, Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some v ∧ CalleeBlock m' v b (.function none sym)
+
+/-- C's environment callee is `Lc`'s (`CExtB` through equal memories). -/
+theorem lcEnvCallee_of_c {us : List Lc.Unit} {a' : Lc.Act} {m m' : C.Mem} {callee : Callee} {vp : C.Val}
+    (hme : MemEq m m') (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some vp) (h : CExtB m vp) :
+    LcEnvCallee us a' m' callee := by
+  obtain ⟨p, b, s, blk, sym, rfl, hn, hb, ha, hk⟩ := h
+  have hnn : ∀ q, m'.norm q = m.norm q := fun q => by rw [← hme]; rfl
+  exact ⟨_, b, sym, hcv, p, blk, rfl, ⟨_, by rw [hnn]; exact hn⟩, by rw [← hme.blocks]; exact hb, ha, hk⟩
+
 section
 variable {EM : EMatch} {ps : List Program} [Profiles ps] {us : List Lc.Unit} {fl : Bool}
 
@@ -439,26 +459,121 @@ theorem lcMem_of_c {fl vo mem : Bool} (hS : SettingAt fl vo mem ps us) {log : Li
     hfi hva hsg (fun x hx => passable_not_indet (hpass x hx)) hallocL (by obtain ⟨pl, hpl⟩ := hconsC; exact ⟨pl, hpl⟩)
     (by rw [hsa]; have := hbl.ext m'.extCalls; rwa [show m''.withExt m'.extCalls = _ from rfl] at this)⟩
 
+/-- What a call returned in memory has of `Typed.memCallOk`: its
+arguments typed against `callType`'s parameters, of the call's arity, its
+type not variadic, and its callee checked against its declaration. -/
+theorem memCallOk_facts {Y : Typed.Ctx} {fl vo : Bool} {fn : Ast.Expr} {cargs fty ty}
+    (h : Typed.memCallOk Y fn cargs fty ty fl vo false false = true) :
+    Typed.argList Y cargs.toList (Frontend.Slice.callType fty cargs).params fl false vo = true ∧
+      Typed.callArity fty cargs = true ∧ fty.variadic = false ∧ Typed.calleeCompat Y fty fn = true ∧
+      Frontend.Slice.unprotoCallOk Y.P.functions fn fty cargs = true := by
+  simp only [Typed.memCallOk, Bool.and_eq_true, Bool.not_eq_true'] at h
+  exact ⟨h.1.2, h.1.1.2, h.1.1.1.1.1.1.1.1.2, h.2.1, h.2.2⟩
+
+/-- **C goes wrong at a call returned in memory it cannot make**
+(`Step.callUB`): its guards hold of a call `Typed.memCallOk` admits (the
+arguments of slice or floating types, `argList_noAbiAt`; the result a
+structure or union, with an ABI value; a variadic definition's result not
+returned in memory). -/
+theorem callUB_mem {vo mem : Bool} (hS : SettingAt fl vo mem ps us) {E : C.EnvSpec} {log : List C.Event}
+    {fn cargs fty gen ty kids c k a stk m ws fps} {Y : Typed.Ctx}
+    (hok : Typed.memCallOk Y fn cargs fty ty fl vo false false = true)
+    (hvals : C.valsOf kids = some (ws, fps))
+    (hno : ¬ ∃ l s, C.CallStep (srcL ps) E log (.op (.call fn cargs fty gen) ty kids) c k a stk m l s) :
+    C.Step (srcL ps) E log (.expr (.op (.call fn cargs fty gen) ty kids) c k a stk m) none .wrong := by
+  obtain ⟨hal, hca, -, -, -⟩ := memCallOk_facts hok
+  obtain ⟨cc, hcc⟩ := memCallOk_comp hok
+  exact C.Step.callUB (C.Plug.here (r' := .hole fps.flatten))
+    (Progress.not_fltCallOut (fun x hx => by rw [hS.units.target]; exact (Progress.argList_noAbiAt hal x hx).1)
+      (by rw [hcc]; rfl))
+    (Progress.not_vaCallOut (fun h hv => Progress.def_retNotCompNA hS.units h (.inr hv))
+      (fun h hv => Progress.def_vaFixed hS.units h hv) (fun h hv => Progress.def_vaShape hS.units h hv)
+      (by rw [hS.units.target]; rfl) (fun x hx => by rw [hS.units.target]; exact Progress.argList_vaTrail hal hca x hx))
+    ⟨Or.inl ⟨Progress.aggsLaidOut_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2),
+        Progress.extVarAggs_args (fun x hx => (Progress.argList_noAbiAt hal x hx).2),
+        Progress.intVolAgg_none (Progress.units_paramsNotComp hS.units),
+        Progress.intAtomicCplx_none (Progress.units_paramsNotAtomicCplx hS.units)⟩,
+      Progress.intEnumCall_none (Progress.units_paramsNotEnum hS.units)⟩
+    (valsOf_done_kids hvals) hno (rmwOpen_callVals hvals)
+
+/-- **The call of a call returned in memory** (`MSAt.memExpr` with only
+the `callMem` left, against `Lc` at it): C catches up on the operands
+(`memCallReady_of`) and makes the call `Lc` makes (`callMem_enter`), or
+goes wrong (`callUB_mem`); `Lc` making no call while C does is refuted
+(`lcMem_of_c`), and an environment callee is excluded by the
+transitional `hNoEnv` (`LcEnvCallee`, 1b-iii-B's). -/
+theorem callMem_reach {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
+    {E : C.EnvSpec} {log : List C.Event} {i : Nat} {K : Lc.Cont} {a' : Lc.Act} {stk' m' fn cargs fty gen ty kids c k bs}
+    {a : C.Act} {stk m P} {X : SCtx} {L B n code n' n₂ callee sig sz al vs l t'}
+    (hA : ActRAt fl ps us P a { a' with tmps := [] }) (htm : a'.tmps = bs)
+    (hX : X.E = (funcCtx Target.x86_64_linux P a.body).E) (hV : X.vars = funcVars a.body)
+    (hm : MemMRAt X.E (a'.ctx us) a'.temps m fl (.op (.call fn cargs fty gen) ty kids) n code n')
+    (hcode : code = [.callMem ⟨n₂⟩ callee sig sz al vs])
+    (hc : (c = .discard ∧ bs = []) ∨ (bs ≠ [] ∧ c = .tmps bs .discard))
+    (hk : LowKAt fl X k L B) (hK : kflat K = (.endFull :: L, B)) (hme : MemEq m m')
+    (hstk : StkRAt EM ps us fl stk stk') (hdc : DstChain a'.fn.sig.ret stk')
+    (hinv : InvM fl vo mem ps (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m))
+    (hn₂ : ∀ q, a.resDest = some q → n₂ ≠ resTemp.idx)
+    (hNoEnv : ¬ LcEnvCallee us a' m' callee)
+    (h : Lc.Step us E log (.stmt (.callMem ⟨n₂⟩ callee sig sz al vs) K a' stk' m') l t') :
+    ReachAt fl EM ps us E i (.expr (.op (.call fn cargs fty gen) ty kids) c (k.addBases bs) a stk m, log) l t' := by
+  cases hm with
+  | @op _ _ _ _ _ kf ks _ cc _ n₁ ca _ _ _ _ _ hcal hargs _ hrm _ _ _ hsig hsz hal hat hco _ _ =>
+  obtain ⟨rfl, rfl⟩ : cc = [] ∧ ca = [] := by
+    have := congrArg List.length hcode
+    simp only [List.length_append, List.length_cons, List.length_nil] at this
+    exact ⟨List.eq_nil_of_length_eq_zero (by omega), List.eq_nil_of_length_eq_zero (by omega)⟩
+  cases hcode
+  have hAt : AtomR (funcCtx Target.x86_64_linux P a.body).E (a'.ctx us) (srcL ps) a := hA.atomR hS.lower
+  rw [← hX] at hAt
+  have hE : X.E.P.enums = (actY P a).P.enums := by rw [hX]; rfl
+  obtain ⟨P', hP', hty, hgr, hok⟩ := hinv.memOp hrm
+  rw [hA.prog] at hP'; cases hP'
+  rcases memCallReady_of (E := E) (log := log) (c := c) (k := k.addBases bs) (stk := stk) hAt hE hcal hargs hgr hty with
+    hbad | ⟨kids', vp, ws, fps, hstar, hcf, hvals, hcv, hpw⟩
+  · exact .inl hbad
+  obtain ⟨halT, -, hfv, hcc, hup⟩ := memCallOk_facts hok
+  -- The call's facts at the caller's unit of C.
+  have hT : (srcL ps).target = Target.x86_64_linux := hS.units.target
+  have hcs : (srcL ps).comps a.unit = P.composites := CStep.comps_of_unit hA.prog
+  have hes : (srcL ps).enums a.unit = P.enums := CStep.enums_of_unit hA.prog
+  rw [hX] at hrm hsz hal hsig hat
+  have hrm' : C.retInMem (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = true := by
+    rw [hT, hcs, hes]; exact hrm
+  have hsz' : C.objSize (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = some sz := by
+    rw [hT, hcs, hes]; exact hsz
+  have hal' : C.objAlign (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) fty.ret.ty = some al := by
+    rw [hT, hcs, hes]; exact hal
+  have hsig' : sigOf? ((srcL ps).enums a.unit) Target.x86_64_linux (memCallType (Frontend.Slice.callType fty cargs)) fl =
+      some sig := by
+    rw [hes]; exact hsig
+  have habi : Pw (AbiTyRAt ((srcL ps).enums a.unit) fl Target.x86_64_linux) (cargs.toList.map (·.ty.ty)) (vs.map (·.1)) := by
+    rw [hes]; exact argList_abi halT hat
+  obtain ⟨hcd, -⟩ := callee_cases hS.lower hA.prog hAt hcc hup hco hcv (hinv.funs m rfl)
+  by_cases hC : ∃ l s, C.CallStep (srcL ps) E log (.op (.call fn cargs fty gen) ty kids') c (k.addBases bs) a stk m l s
+  case neg =>
+    exact .inl ⟨(.wrong, log), hstar.trans (Star.single (l := none) ⟨callUB_mem hS hok hvals hC, by simp⟩), .inl trivial⟩
+  obtain ⟨_, _, hcs'⟩ := hC
+  rcases cstep_mem_at hS.units hvals hrm' hcs' with hCI | hext
+  rotate_left
+  · exact absurd (lcEnvCallee_of_c hme hcv hext) hNoEnv
+  cases h with
+  | callMemUB hno =>
+    exact absurd (lcMem_of_c hS hme hcv hpw habi hsig' hfv (Y := actY P a) (by rw [hes]; rfl) halT hcd hrm' hsz' hal' hCI) hno
+  | callMem hcm =>
+    cases hcm with
+    | internal hcv' hev' hcb hfi _ _ _ halloc _ hbind =>
+      rw [hcv] at hcv'; cases hcv'
+      rw [evalList_of hpw] at hev'; cases hev'
+      obtain ⟨p, rfl⟩ : ∃ p, vp = .ptr p := by
+        obtain ⟨p, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hvp, -⟩ := hCI
+        exact ⟨p, hvp⟩
+      exact callMem_enter hS hA htm hX hV hc hk hK hme hstk hdc hn₂ hrm' hsz' hal' habi hstar hcf hvals hpw hCI hcb hfi
+        halloc hbind
+    | external hcv' _ hcb => exact absurd ⟨_, _, _, hcv', hcb⟩ hNoEnv
+    | placeRefused hcv' _ hcb => exact absurd ⟨_, _, _, hcv', hcb⟩ hNoEnv
+    | placeMemRefused hcv' _ hcb => exact absurd ⟨_, _, _, hcv', hcb⟩ hNoEnv
+
 end
-
-/-- **Transitional (Quake Q5 PR C2-low-1b-iii-A; 1b-iii-B discharges
-it):** `Lc`'s callee of a `callMem` is a function of the environment (a
-function block of no definition). Its three `CallMemStep`s
-(`external`, `placeRefused`, `placeMemRefused`) and C's
-(`externalMem`, `placeRefused`, `placeMemRefused`: `CExtB`) are
-1b-iii-B's, and the typing admits such a callee (`Typed.callee` asks only
-a declaration), so they cannot be refuted here: `callMem_reach` takes
-`¬ LcEnvCallee` as a premise, which 1b-iii-B replaces by the simulation
-of those steps. -/
-def LcEnvCallee (us : List Lc.Unit) (a' : Lc.Act) (m' : C.Mem) (callee : Callee) : Prop :=
-  ∃ v b sym, Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some v ∧ CalleeBlock m' v b (.function none sym)
-
-/-- C's environment callee is `Lc`'s (`CExtB` through equal memories). -/
-theorem lcEnvCallee_of_c {us : List Lc.Unit} {a' : Lc.Act} {m m' : C.Mem} {callee : Callee} {vp : C.Val}
-    (hme : MemEq m m') (hcv : Cfg.calleeVal instrSem (a'.ctx us) a'.temps callee = some vp) (h : CExtB m vp) :
-    LcEnvCallee us a' m' callee := by
-  obtain ⟨p, b, s, blk, sym, rfl, hn, hb, ha, hk⟩ := h
-  have hnn : ∀ q, m'.norm q = m.norm q := fun q => by rw [← hme]; rfl
-  exact ⟨_, b, sym, hcv, p, blk, rfl, ⟨_, by rw [hnn]; exact hn⟩, by rw [← hme.blocks]; exact hb, ha, hk⟩
 
 end VerifiedCC.Proof.Lower

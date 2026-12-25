@@ -203,11 +203,13 @@ theorem codeStep_callFree {G : Cfg.Ctx} {ρ ρ' : Cfg.Temps} {m m' : C.Mem} {s s
 
 /-- **The operands of a call returned in memory** in mid-evaluation are
 typed (`MemRAt.callOp`; the node itself is refused by `TRAt`, and is no
-stage of a statement expression) and of `GR`, at any `mem`. -/
+stage of a statement expression) and of `GR`, at any `mem`, and the call is
+of `Typed.memCallOk`. -/
 theorem InvM.memOp {fl vo mem : Bool} {ps : List Program} [Profiles ps] {fn args fty gen ty kids c k a stk m}
     {T cs es} (hrm : C.retInMem T cs es fty.ret.ty = true)
     (hinv : InvM fl vo mem ps (.expr (.op (.call fn args fty gen) ty kids) c k a stk m)) :
-    ∃ P, ps[a.unit]? = some P ∧ (∀ x ∈ kids, TRAt (actY P a) fl false vo x) ∧ ∀ x ∈ kids, GR (srcL ps) a x := by
+    ∃ P, ps[a.unit]? = some P ∧ (∀ x ∈ kids, TRAt (actY P a) fl false vo x) ∧ (∀ x ∈ kids, GR (srcL ps) a x) ∧
+      Typed.memCallOk (actY P a) fn args fty ty fl vo false false = true := by
   obtain ⟨q, hq⟩ := C.comp_of_retInMem hrm
   have hnt : ∀ {Y : Typed.Ctx} {vl}, ¬TRAt Y fl vl vo (.op (.call fn args fty gen) ty kids) := fun ht =>
     trAt_call_notComp ht (C.Plug.here (r' := .val .undef [])) q hq
@@ -229,7 +231,7 @@ theorem InvM.memOp {fl vo mem : Bool} {ps : List Program} [Profiles ps] {fn args
     · exact (hnt ht).elim
     · exact (hse h).elim
     · cases hmr with
-      | callOp _ hk => exact ⟨P, hP, hk, fun x hx => gr_kid hgr hx⟩
+      | callOp hok hk => exact ⟨P, hP, hk, fun x hx => gr_kid hgr hx, hok⟩
       | tr ht _ => exact (hnt ht).elim
 
 mutual
@@ -280,7 +282,7 @@ theorem memExpr_kidStep {vo mem : Bool} (hS : SettingAt fl vo mem ps us)
   | @op _ _ _ _ _ kf ks _ cc callee n₁ ca vs n₂ sig sz al hcal hargs hq hrm hna hnf hva hsig hsz hal hat hco hcf₀ hkne =>
   have hne₀ : cc ++ ca ≠ [] := by
     intro h; rw [h] at hcm; exact hcm _ _ _ _ _ _ [] rfl
-  obtain ⟨P', hP', hty, hgr⟩ := hinv.memOp hrm
+  obtain ⟨P', hP', hty, hgr, -⟩ := hinv.memOp hrm
   rw [hA.prog] at hP'; cases hP'
   have hdec := kids_decomp hAt hE hcal hargs hq hne₀ (rest := [.callMem ⟨n₂⟩ callee sig sz al vs])
     (Q := fun ρ' m' e c => CallFree c → (∀ kids, e = .op (.call fn args fty gen) ty kids → ∀ x ∈ kids, NoEffR x) →
