@@ -70,9 +70,9 @@ progress invariant's facts of the units
 (`DefsOKAt fl`: their parameters' ABI types by `AbiTyRAt fl`, so at
 `true` a floating parameter lowers to its floating IR type), and the
 results' (`RetsOKAt fl`, which holds at either flag, `retsOKAt`). -/
-structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) : Prop where
+structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List Lc.Unit) (mem : Bool := false) : Prop where
   lower : LowersAt fl vo (Profiles.retained ps) ps us
-  units : Progress.UnitsAt ⟨fl, vo, false, false⟩ (srcL ps)
+  units : Progress.UnitsAt ⟨fl, vo, false, mem⟩ (srcL ps)
   defs : DefsOKAt fl ps
   rets : RetsOKAt fl ps
   objs : ObjsPos ps
@@ -83,7 +83,7 @@ structure SettingAt (fl vo : Bool) (ps : List Program) [Profiles ps] (us : List 
   novol : ObjsVolOK ps
 
 /-- `SettingAt` without the floats slice. -/
-abbrev Setting := SettingAt false false
+abbrev Setting (ps : List Program) [Profiles ps] (us : List Lc.Unit) := SettingAt false false ps us
 
 /-- **The ways a statement starts a full expression**, with the code
 the lowering runs for the expression, its use and the C continuation,

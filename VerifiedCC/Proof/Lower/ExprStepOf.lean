@@ -705,6 +705,7 @@ theorem exprMatch_step_of {vo : Bool} (hP : StepPartsAt fl) (hMid : MidStepAt fl
   · exact .inl (exprStep_stutter hms hst hstut)
   have hns : NoStutter S K := hstut
   cases hms with
+  | memExpr _ _ _ hm hc => exact (hinv.not_memMR hm hc).elim
   | expr hA hX hV hcur hi hstk hdc hrn =>
     rcases hcur with ⟨hfm, hmem⟩ | hmid | hiv
     · have hx : ExprAtAt fl ps us i S K a' stk' m' a stk m _ _ _ := ⟨hA, hX, hV, hi, hstk, hdc, hmem, hlr.1, hrn⟩

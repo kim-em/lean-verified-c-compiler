@@ -404,6 +404,7 @@ theorem call_reach {fl : Bool} {vo : Bool} (hS : SettingAt fl vo ps us) {i dst f
     hev, habi, hfits, hsig, hvt, hvb, hdst, hco, hXE, hXV, hsusp⟩
   · exact .inl hbad
   cases hms with
+  | memExpr _ _ _ hm hc => exact (hinv.not_memMR hm hc).elim
   | expr hA _ _ _ _ hstk hdc => ?_
   obtain ⟨e', hpe'⟩ := hplug (.hole fps.flatten)
   have hinv₁ : InvAt fl vo ps (.expr e₁ c k a stk m₁) := InvAt.star hS.units hS.objs (SettingAt.novol hS) hst hinv

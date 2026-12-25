@@ -1,0 +1,62 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import VerifiedCC.Proof.Lower.MatchExpr
+import VerifiedCC.Proof.Lower.CodeStmt
+
+/-!
+# The match of a call returned in memory at statement position
+
+`MemMRAt`: the full expression of `f(args);` whose result is returned in
+memory (`Typed.memStmt`, `Lower.memStmt`; Quake Q5 PR C2-low-1b-iii),
+against the lowered code still to run for it (`MemCallAt`: the callee,
+the arguments, then `Lc.Stmt.callMem`). Before C unfolds the call, its
+lowering (`src`); while its callee and arguments evaluate, their matches
+(`MCalleeAt`, `MArgsAt`, as for a scalar call, `MRAt.callVal`) and the
+`callMem` last (`op`); once the call has returned, its value, with no
+code left (`done`). The full expression's use, `endFull` and the
+statement continuation, is the match's (`MSAt.memExpr`).
+
+The expression match of the other full expressions (`MRAt`) has no node
+for this call: the facts its step machinery uses of every node it
+decomposes (`TRAt`) fail at it (`Typed.expr` refuses the call). Its
+callee and arguments are of `TRAt` (`MemRAt.callOp`), and are matched
+by `MRAt`.
+
+Owner: lane A (`Lower.correct`).
+-/
+
+namespace VerifiedCC.Proof.Lower
+
+open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
+
+section
+variable (X : ECtx) (G : Cfg.Ctx) (ρ : Cfg.Temps) (m : C.Mem)
+
+/-- **A call returned in memory at statement position**, against the
+lowered code `code` still to run for it, from fresh temporary `n` to
+`n'` (`MemCallAt`). -/
+inductive MemMRAt (fl : Bool) : C.RExpr → Nat → List St → Nat → Prop
+  /-- Not yet unfolded: its lowering. -/
+  | src {fn args fty gen ty c l n code p n'} : MemCallAt X fl fn args fty n code p n' →
+      C.retInMem X.T X.P.composites X.P.enums fty.ret.ty = true →
+      MemMRAt fl (.src (.mk (.call fn args fty gen) ty c l)) n code n'
+  /-- Unfolded (`C.Red.unfold`): the callee, then the arguments, left to
+  right, then the `callMem`, whose result temporary is `n₂`. -/
+  | op {fn args fty gen ty kf ks n cc callee n₁ ca vs n₂ sig sz al} :
+      MCalleeAt X G ρ m fl kf n cc callee n₁ → MArgsAt X G ρ m fl ks n₁ ca vs n₂ → (cc = [] ∨ ∀ k ∈ ks, IsSrc k) →
+      C.retInMem X.T X.P.composites X.P.enums fty.ret.ty = true →
+      (∀ x ∈ args.toList, noEffect x = true) → noEffect fn = true → vaCallOf fty = false →
+      sigOf? X.P.enums X.T (memCallType (Frontend.Slice.callType fty args)) fl = some sig →
+      C.objSize X.T X.P.composites X.P.enums fty.ret.ty = some sz →
+      C.objAlign X.T X.P.composites X.P.enums fty.ret.ty = some al →
+      ArgsTy X.P.enums fl args.toList vs → CalleeOf X fn callee →
+      MemMRAt fl (.op (.call fn args fty gen) ty (kf :: ks)) n (cc ++ ca ++ [.callMem ⟨n₂⟩ callee sig sz al vs]) (n₂ + 1)
+  /-- Returned (`C.Step.retInternalMem`, `retInternalMemMissing`, or the
+  external return): its value, with no code left. -/
+  | done {v fp n n'} : n ≤ n' → MemMRAt fl (.val v fp) n [] n'
+
+end
+
+end VerifiedCC.Proof.Lower

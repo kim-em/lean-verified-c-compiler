@@ -117,6 +117,7 @@ theorem exprMatch_call_of {vo : Bool} (hC : CallSearchAt fl) {ps us} [Profiles p
   have hcall : Cfg.isCall (.call dst f sig args) = true := rfl
   have hcode : (cfg (.instr (.call dst f sig args)) K).1 = .instr (.call dst f sig args) :: (kflat K).1 := rfl
   cases hms with
+  | memExpr _ _ _ hm hc => exact (hinv.not_memMR hm hc).elim
   | expr hA hX hV hc hi hstk hd =>
     rcases hc with ⟨hf, hmem⟩ | hmid | hiv
     · rcases hf with ⟨n, code₀, r, n', tail, hm, hc₀, hf⟩ | ⟨v, fp, t, rfl, -, hdec⟩ |

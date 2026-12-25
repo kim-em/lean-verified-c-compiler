@@ -3,6 +3,7 @@ Copyright (c) 2026 Lean FRO, LLC.
 Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCC.Proof.Lower.Frame
+import VerifiedCC.Proof.Lower.MemMatch
 import VerifiedCC.Proof.Lower.SimCtl
 import VerifiedCC.Proof.CStep.SimCombined
 import VerifiedCC.Proof.Progress.Pres
@@ -503,6 +504,18 @@ object at `p` gives `mS`; `Lc` is past its `copy` into the object
       C.PadStore (srcL ps).target ((srcL ps).comps a.unit) ((srcL ps).enums a.unit) a.fn.type.ret.ty bs bs' →
       m.StoreAgg n al p bs' b off mS → StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
       RetWin p n k.scopes bs' mS a' stk' i t → MSAt fl i t (.ret (.agg bs) k a stk m)
+  /-- **A call returned in memory at statement position** (`MemMRAt`;
+Quake Q5 PR C2-low-1b-iii): C evaluates the full expression of
+`f(args);` (`LowSAt.callMem`), its value discarded, under the call's
+temporaries once it has started (`.tmps`); `Lc` runs the rest of the
+call's code (`code`), then `endFull` and the lowered continuation. -/
+  | memExpr {i e c k a stk m S K a' stk' m' P X n code n' L B} : ActRAt fl ps us P a a' →
+      X.E = (funcCtx Target.x86_64_linux P a.body).E → X.vars = funcVars a.body →
+      MemMRAt X.E (a'.ctx us) a'.temps m fl e n code n' →
+      ((c = .discard ∧ ∀ v fp, e ≠ .val v fp) ∨ ∃ bs, c = .tmps bs .discard) →
+      LowKAt fl X k L B → cfg S K = (code ++ .endFull :: L, B) → MemEq m m' → meas S K ≤ i →
+      StkRAt EM ps us fl stk stk' → DstChain a'.fn.sig.ret stk' →
+      MSAt fl i (.stmt S K a' stk' m') (.expr e c k a stk m)
   | halted {i} : MSAt fl i .halted .halted
   | trapped {i} : MSAt fl i .trapped .trapped
   /-- A refusal of the target matches every C state: the target has
@@ -673,5 +686,62 @@ theorem pend_outDest_none {ps : List Program} {fl vo : Bool} {F : Progress.Flags
   · exact h
   · obtain ⟨_, -, -, hc, -⟩ := ht
     cases c <;> first | exact hc.elim | simp [C.ExprCont.tmpsOf] at hb
+
+/-! ### No state of the typing invariant at `mem := false` matches a call returned in memory
+
+`MSAt.memExpr` relates the states of a call returned in memory at
+statement position (`MemMRAt`). At `mem := false` the typing invariant
+has none (`memMR_not_tinvAt`): before the call, its source is not typed
+as an expression (`Typed.expr` refuses the call, `srcT_call_notComp`) and
+is no statement expression; after it, the full expression has
+temporaries (`tinv_no_tmps`). -/
+
+section
+open VerifiedCC.Frontend
+
+/-- A call typed as a source expression returns no structure or union
+(`Typed.expr` asks `funTypeOk` of its type). -/
+theorem srcT_call_notComp {Y : Typed.Ctx} {fl vo : Bool} {fn args fty gen ty c l}
+    (h : SrcTAt Y fl vo (.mk (.call fn args fty gen) ty c l)) : ∀ c, fty.ret.ty ≠ .composite c := by
+  rcases h with h | h | h | ⟨_, _, _, _, _, _, _, _, heq, -⟩
+  · have hft : Typed.funTypeOk Y.P.enums (Frontend.Slice.callType fty args) fl vo = true := by
+      cases fl <;> simp only [Typed.expr, Typed.fltNode, Bool.false_eq_true, ↓reduceIte, Typed.node',
+        Bool.and_eq_true, and_assoc] at h <;> exact h.2.1
+    exact Frontend.Slice.callType_ret fty args ▸ funTypeOk_notComp hft
+  · cases fl <;> simp [Typed.lvalue] at h
+  · simp [Typed.callee] at h
+  · cases heq
+
+/-- **No state of the typing invariant at `mem := false` is of
+`MemMRAt`** under the continuation `MSAt.memExpr` asks. -/
+theorem memMR_not_tinvAt {ps : List Program} {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ : C.Mem} {fl fl' vo : Bool}
+    {e n code n' c k a stk m} (hm : MemMRAt X G ρ m₀ fl e n code n')
+    (hc : (c = .discard ∧ ∀ v fp, e ≠ .val v fp) ∨ ∃ bs, c = .tmps bs .discard)
+    (ht : TInvAt ps fl' vo (.expr e c k a stk m)) : False := by
+  rcases hc with ⟨rfl, hv⟩ | ⟨bs, rfl⟩
+  · cases hm with
+    | src _ hr =>
+      obtain ⟨c₀, hc₀⟩ := C.comp_of_retInMem hr
+      rcases ht.1 with ⟨P, -, ht, -, -⟩ | ⟨-, P, -, -, ⟨E, body, hpre, hve, -⟩ | hpost⟩
+      · cases ht with
+        | src h => exact srcT_call_notComp h c₀ hc₀
+      · cases hpre
+        rcases view_shape hve with ⟨_, _, _, h⟩ | ⟨_, _, _, _, _, _, _, _, _, h⟩ |
+          ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, h⟩ <;> cases h
+      · cases hpost
+    | op _ _ _ hr =>
+      obtain ⟨c₀, hc₀⟩ := C.comp_of_retInMem hr
+      exact tinv_call_notComp (r' := .hole []) ht .here c₀ hc₀
+    | done => exact hv _ _ rfl
+  · exact tinv_no_tmps ht
+
+/-- `MSAt.memExpr`'s states are of no `InvAt`. -/
+theorem InvAt.not_memMR {ps : List Program} [Profiles ps] {X : ECtx} {G : Cfg.Ctx} {ρ : Cfg.Temps} {m₀ : C.Mem}
+    {fl fl' vo : Bool} {e n code n' c k a stk m} (hinv : InvAt fl' vo ps (.expr e c k a stk m))
+    (hm : MemMRAt X G ρ m₀ fl e n code n')
+    (hc : (c = .discard ∧ ∀ v fp, e ≠ .val v fp) ∨ ∃ bs, c = .tmps bs .discard) : False :=
+  memMR_not_tinvAt hm hc hinv.typed
+
+end
 
 end VerifiedCC.Proof.Lower
