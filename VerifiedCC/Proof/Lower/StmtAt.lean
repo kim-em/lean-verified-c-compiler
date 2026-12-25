@@ -33,9 +33,9 @@ namespace VerifiedCC.Proof.Lower
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.IR VerifiedCC.Compile VerifiedCC.Compile.Lower
 open VerifiedCC.Sem
 
-/-- **The facts of the expression match at the flag `fl`.** -/
--- atom: at `am := false` until A5-4b (`exprMatch_step_all`, `exprMatch_call`)
-@[reducible] def exprFactsAt (fl : Bool) : ExprFactsAt fl false where
+/-- **The facts of the expression match at the flag `fl`**, at either
+atomic flag `am`. -/
+@[reducible] def exprFactsAt (fl : Bool) {am : Bool} : ExprFactsAt fl am where
   EM _ us := exprMatchAt fl us
   resumesExt _ us := exprMatch_resumesExt us
   resumesInt _ us := exprMatch_resumesInt us
@@ -55,7 +55,7 @@ open VerifiedCC.Sem
 /-- **The statement simulation at the flag `fl`**: every step of the
 target from a state matched to a C statement is matched (`ReachAt fl`).
 A call instruction ready in C steps by `call_reach`. -/
--- atom: at `am := false` until A5-4b (`exprFactsAt`, `initStore_init`)
+-- atom: at `am := false` until A5-4b-ii (`initStore_init`)
 theorem stmtAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E log i S K a' stk' m' s k a stk m l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i (.stmt S K a' stk' m') (.stmt s k a stk m))
@@ -74,7 +74,7 @@ are `exprMatch_step_all` and, at a call instruction, `exprMatch_call`
 then `call_reach`; the returns' and the environment's are `ret_step` and
 `wait_step`; the windows of the return of a result in memory
 (`MSAt.retMem`) are `retMemWin_reach`. -/
--- atom: at `am := false` until A5-4b (`exprFactsAt`, `initStore_init`)
+-- atom: at `am := false` until A5-4b-ii (`initStore_init`)
 theorem msAt_reach {fl : Bool} {vo : Bool} {ps us} [Profiles ps] (hS : SettingAt ⟨fl, vo, false, false⟩ ps us)
     {E : C.EnvSpec} {log i t s₁ l t'}
     (hms : MSAt (exprMatchAt fl us) ps us fl i t s₁) (hinv : InvAt ⟨fl, vo, false, false⟩ ps s₁) (hlr : LcRes t)

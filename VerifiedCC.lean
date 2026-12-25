@@ -537,6 +537,7 @@ import VerifiedCC.Proof.Lower.VolUncovered
 import VerifiedCC.Proof.Lower.VolSim
 import VerifiedCC.Proof.Lower.AtomSim
 import VerifiedCC.Proof.Lower.AtomHitSim
+import VerifiedCC.Proof.Lower.AtomStep
 import VerifiedCC.Proof.Lower.AtomTyped
 import VerifiedCC.Proof.Lower.RetTy
 import VerifiedCC.Proof.Lower.Assemble

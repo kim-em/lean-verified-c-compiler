@@ -1124,9 +1124,15 @@ private theorem MRAt.catchUp₀ (hA : AtomR X G L a) (hE : X.P.enums = Y.P.enums
   | _, _, _, _, _, _, .condValRight .., hc, _, _
   | _, _, _, _, _, _, .assign .., hc, _, _ | _, _, _, _, _, _, .compound .., hc, _, _
   | _, _, _, _, _, _, .vload .., hc, _, _ | _, _, _, _, _, _, .vassign .., hc, _, _
+  | _, _, _, _, _, _, .aload .., hc, _, _ | _, _, _, _, _, _, .astore .., hc, _, _
+  | _, _, _, _, _, _, .axchg .., hc, _, _ | _, _, _, _, _, _, .armwOld .., hc, _, _
+  | _, _, _, _, _, _, .armwNew .., hc, _, _ | _, _, _, _, _, _, .afence, hc, _, _
+  | _, _, _, _, _, _, .asfence, hc, _, _
   | _, _, _, _, _, _, .ptrCompound .., hc, _, _ | _, _, _, _, _, _, .incDec .., hc, _, _
   | _, _, _, _, _, _, .ptrIncDec .., hc, _, _ | _, _, _, _, _, _, .callVoid .., hc, _, _
-  | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .callVal .., hc, _, _ | _, _, _, _, _, _, .ovfTail .., hc, _, _
+  | _, _, _, _, _, _, .armwOldArm .., hc, _, _ | _, _, _, _, _, _, .armwNewArm .., hc, _, _ => by simp at hc
+  | _, _, _, _, _, _, .valSets hs .., hc, _, _ => by subst hc; cases hs
   | _, _, _, _, _, _, .memcpy .., hc, _, _ => by simp at hc
   | _, _, _, _, _, _, .vaStart .., hc, _, _ | _, _, _, _, _, _, .vaEnd .., hc, _, _
   | _, _, _, _, _, _, .vaCopy .., hc, _, _
