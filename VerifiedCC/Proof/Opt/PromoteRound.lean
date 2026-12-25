@@ -16,9 +16,10 @@ leaves the memory as it is (`decode_roundTrip`, `load_roundTrip`,
 premises: the encoding succeeds, the block's bytes at the load's offset
 are that encoding, and the load's pointer is not ambiguous (`.amb`,
 whose commit would change the memory; a candidate's own `.slot`
-operand never is). The theorems are about a load that happened, so
-whether the access is valid (bounds, liveness, C17 6.5.3.2p4) is not
-their premise. At an integer type that value is the
+operand never is). The access's validity (bounds, liveness, C17
+6.5.3.2p4) is contained in the load witness (`Mem.Load`, `Mem.LoadV`)
+each theorem takes, so a caller proving that a replaced load could
+execute must establish it separately. At an integer type that value is the
 stored integer converted to the type (`convTo`: the bytes keep the
 type's width only); at the pointer type, the pointer itself
 (`Mem.Decode.ptrWhole`). The load may be a `plain` one (`Mem.Load`) or a
@@ -35,7 +36,9 @@ namespace VerifiedCC.Proof.Opt
 
 open VerifiedCC.IR VerifiedCC.IR.Cfg VerifiedCC.C
 
-/-- The value a load reads back of a store of `v` at IR type `t`. -/
+/-- The value a load reads back of a store of `v` at IR type `t`, for a
+determinate `v` whose encoding succeeds (`decode_roundTrip`'s premises;
+of an indeterminate or mixed value it says nothing). -/
 def roundVal : Sty → Val → Val
   | .int w s, .int z => .int (convTo w s z)
   | _, v => v

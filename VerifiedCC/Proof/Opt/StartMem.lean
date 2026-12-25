@@ -6,7 +6,7 @@ import VerifiedCC.Proof.Opt.Pass
 import VerifiedCCSpec.C.Program
 
 /-!
-# A startup memory points to no block not yet allocated (#1578(i))
+# A startup memory's object bytes in range point to no block not yet allocated (#1578(i))
 
 `noFuture_of_initMem`: a startup memory of a link (`C.InitMem`) has
 `Opt.NoFuture`. Its objects' bytes below their sizes are of three kinds:
@@ -16,9 +16,10 @@ a unit's object holds its initialiser's bytes (`InitBlock.objUnit`,
 `m.next` by `InitMem.next`); a string literal holds integers
 (`StrBlock`); the environment's objects hold integers and whole pointers
 to existing blocks (`InitMem.envBytes`, `EnvBytes`), which are below
-`m.next` (`InitMem.noOther`). Bytes past an object's end and a
-function block's bytes are outside `NoFuture`: there `fragsWhole`
-admits a fragment naming a block not yet allocated.
+`m.next` (`InitMem.noOther`). Bytes past an environment object's end
+and a function block's bytes are outside `NoFuture`: there
+`fragsWhole` alone constrains them, and admits a fragment naming a
+block not yet allocated.
 
 `funSmall_of_initMem`: every function block of a startup memory has
 size 1 (`InitBlock`'s function cases), so at most 1, as `Opt.Start`

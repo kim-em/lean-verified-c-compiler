@@ -21,7 +21,7 @@ import VerifiedCC.Proof.Ssa.Facts
   clears its slot's `det` bit, and the bit is set after an instruction
   only if it was set before or the instruction is a write of the slot
   passing `detE`. These are local facts of one instruction, true of
-  any choice; that a load the rewrite replaces (`replaceable`, which
+  any choice whose candidates' indices are distinct (`Inj`); that a load the rewrite replaces (`replaceable`, which
   asks for the bit) reads a temporary its last write certified also
   needs the checked selection's block states at entries and edges
   (`selOk`): a hand-made choice may assert the bit at a block's start;

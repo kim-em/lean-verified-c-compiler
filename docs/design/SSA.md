@@ -801,10 +801,14 @@ A pass whose rewriting breaks SSA form, slot promotion's (docs/design/OPT.md,
 section 8), rebuilds it for the functions it rewrote and leaves the
 others as they are: `Compile.ssaSel q g` constructs the functions of
 `g` that `q` selects. No pass calls it: slot promotion's pass
-(M3-c-2, `Compile/Opt/PromoteRw.lean`, in no schedule yet) calls
-`Ssa.func` directly on each function it changes, the function `ssaSel`
-applies to the selected ones, so its outputs are those `ssaSel` would
-give; its proof (M3-c-2b) composes with `ssaSel`'s lemmas below.
+(M3-c-2, `Compile/Opt/PromoteRw.lean`, in no schedule yet) first
+rewrites each function (`rwFunc`), then calls `Ssa.func` directly on
+each rewritten function it changes, the function `ssaSel` applies to
+the selected ones. So its output is `ssaSel`'s over the unit after the
+rewrite (not over the original unit), with the same per-function
+selection, and its proof (M3-c-2b) composes with `ssaSel`'s lemmas
+below. The form built is that of the non-floating temporaries
+(`Cfg.SsaIntF`).
 
 * **The relation, generalised** (`Proof/Ssa/Rel.lean`). The output units
   are a `Mix En gs gs'`: the same symbols and declarations, and every

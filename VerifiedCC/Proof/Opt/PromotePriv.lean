@@ -11,7 +11,8 @@ import VerifiedCC.Compile.Opt.PromoteSel
 
 docs/design/OPT.md, section 3.3 (M3). A promoted slot's live instance
 `b` is **private** while no value the program or the environment can
-reach refers to it: no byte of an object that a read can reach holds a
+reach refers to it, but for the address its own accesses compute (a
+direct `.slot s` operand of a load, store or initialisation of `b`): no byte of an object that a read can reach holds a
 fragment of a pointer to it (`Bytes`), it is neither exposed nor shared
 (`Flags`), so no integer converts to a pointer to it (`Mem.IntToPtr`,
 `Mem.Cand`) and the environment's ordinary writes reach none of its
@@ -30,11 +31,11 @@ bytes any `Cfg` read takes (`Mem.Resolve`: a live object, in bounds;
 the environment's reads, `Mem.SharedAt`: a shared live object, in
 bounds; the sharing closure's words, in bounds). The bytes past an
 object's end and a function block's bytes are not constrained. At
-startup the unit's objects and strings have their contents fixed by
-their initialisers and string rules; the environment's blocks and the
-function blocks are constrained by `fragsWhole` only, so a fragment
-naming a block not yet allocated may sit past an object's end or in a
-function block (`Proof/Opt/StartMem.lean`, `Opt.NoFuture`, which covers
+startup a unit's object or string has its whole contents fixed by its
+initialiser or string rule, an environment object's bytes in range
+satisfy `EnvBytes`, and only an environment object's bytes past its end
+and a function block's bytes are constrained by `fragsWhole` alone, so
+a fragment naming a block not yet allocated may sit there (`Proof/Opt/StartMem.lean`, `Opt.NoFuture`, which covers
 object bytes in range). Those bytes are read only by the C level's
 inline-assembly view (`Mem.envView`, passed to `AsmContract.pre`, a
 precondition), which `Cfg` has no rule for; external and top-level
@@ -45,8 +46,12 @@ argument.
 
 This file states the per-operation facts: each memory operation of the
 semantics keeps `MemOK b` (`Bytes`, `Flags`, `FunSmall`) given that its
-operands do not refer to `b` (`ValRef`, `ByteRef`), and the values it
-produces do not refer to `b`.
+operands do not refer to `b` (`ValRef`, `ByteRef`; an access of `b`
+itself through its own address is the exception the access lemmas
+allow), and the values it produces do not refer to `b`. An environment
+allocation marks its new block exposed and shared with no operand
+referring to it, so `envOps_ok` asks `b` to be outside the blocks the
+operations allocate.
 -/
 
 namespace VerifiedCC.Proof.Opt.Priv
@@ -148,8 +153,9 @@ theorem memOK {b : BlockId} {m m' : Mem} (hs : Same b m m') (h : MemOK m b) : Me
     have ho' : blk.isObject = false := by simpa [Block.isObject, k] using ho
     rw [s]; exact h.small b' blk h0 ho'
 
-/-- An update of a block's flags only: of a block other than `b`, or of
-`b` keeping its exposure and sharing. -/
+/-- An update of a block's flags and recorded address only (`addr`, which a
+reveal sets): of a block other than `b`, or of `b` keeping its exposure
+and sharing. -/
 theorem update_flags {b b' : BlockId} {m : Mem} {blk : Block} (hb : m.blocks b' = some blk) (addr : Option Nat) (e s : Bool)
     (hne : b' ≠ b ∨ (e = blk.exposed ∧ s = blk.shared)) : Same b m (m.update b' (blk.flags addr e s)) :=
   ⟨fun b'' blk'' h => by

@@ -14,9 +14,9 @@ PR 1c (#863: constant folding, M1, the first pass of the schedule; section
 SSA value lemma, no code change; section 2.3), and B3, compare-and-branch
 (PR 2b-i, #1546, the selection case, and PR 2b-ii, the pass after constant
 folding; section 3.3, *B3*), and M3-b and M3-c-1 (slot promotion's
-checker and its selection, analyses that no pass runs yet; section 3.3,
-*M3*), and M3-c-2's first part (the rewrite and the pass `promote`, in
-no schedule, with the privacy of promoted slots proved and the invariant
+checker and its selection; section 3.3,
+*M3*), and M3-c-2's first part (the rewrite and the pass `promote`,
+which runs M3-c-1's selection and which no schedule enables yet, with the privacy of promoted slots proved and the invariant
 of its simulation defined; the simulation is the second part); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
@@ -1790,7 +1790,8 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   `detE` certifies also sets its temporary, to the value converted to
   the candidate's type, `roundExpr`, so an integer outside its type's
   range is rounded as a load of the stored bytes reads it; a replaced
-  load reads the temporary; the output put back in SSA form by
+  load reads the temporary; the output put back in SSA form of its
+  non-floating temporaries (`Cfg.SsaIntF`) by
   `Ssa.func`, the selection helper's construction, whose premises the
   rewrite keeps, `funcOk_rwFuncWith`, `params_rwFuncWith`, and only when
   a load was replaced; the extra
@@ -1805,9 +1806,9 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   (`funSmall`; `C.InitMem`'s have size exactly 1). The argument rests
   on `Cfg`'s rules, the environment's included, reading only bytes of
   objects below their size (`Mem.SharedAt`, the sharing closure's
-  words). At startup the environment's blocks and the function blocks
-  are constrained only by `fragsWhole`, so a fragment naming a future
-  block may sit past an object's end or in a function block; those
+  words). At startup an environment object's bytes past its end and a
+  function block's bytes are constrained only by `fragsWhole`, so a
+  fragment naming a future block may sit there; those
   bytes are read only by the C level's inline-assembly view
   (`Mem.envView`, passed to `AsmContract.pre`, a precondition), which
   `Cfg` has no rule for; external contracts see `Mem.sharedView`. A
@@ -1823,10 +1824,12 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   alignment, type and owner, so that a replaced load's checks pass and
   no environment `free` or loader write reaches it; `live_below`, live
   lists holding allocated blocks only; `slot_owned`, each promoted
-  instance exclusively its slot's (no other slot or live list holds
-  it); and `flow_sound`, the tracking describing the execution and the
-  analysis's bits true at the point (a `det` bit giving a live object
-  whose bytes encode a determinate value the temporary holds rounded),
+  instance exclusively its slot's (no other slot, and no other
+  activation's live list, holds it); and `flow_sound`, the tracking
+  describing the execution and the analysis's `live` and `det` bits
+  true at the point (a `live` bit giving a live object, a `det` bit
+  also bytes that encode a determinate value the temporary holds
+  rounded; `set` is only a guard of replaceability),
   with its projection `claims_hold`, a claimed temporary whose
   definition is in scope at the point determinate. Preserving all but
   the first, and

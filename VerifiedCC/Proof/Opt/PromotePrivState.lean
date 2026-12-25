@@ -35,9 +35,11 @@ The step argument (`priv_step`): an instruction reads or writes a
 candidate's instance only through an access of it (`instOkC`,
 `escSlots`: the selection's check, `selOk`, refuses any other
 occurrence of a candidate), so no instruction makes a value referring to
-`b` (`instr_ok`); a call's arguments, an edge's arguments and a return
-value name no candidate (`termOkC`), so no other activation or the
-environment receives one; and new blocks are fresh (above `next`), so
+`b` (`instr_ok`); a call's callee and arguments name no candidate
+(`instOkC`, `code_op`: a call is an instruction), nor do an edge's
+arguments and a return value (`termOkC`), so no other activation or the
+environment receives one; and new blocks are fresh (at or above the old
+`next`), so
 an allocation never maps a slot to an older `b`. A candidate's new
 instance is private from the moment of its allocation (`priv_alloc`):
 it was not yet allocated, so `Priv noSlot` held of it (no tracked

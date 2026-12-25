@@ -12,7 +12,7 @@ C programs through the middle end (`SsaTests.middleOf`), then the
 rewrite (`rwFunc`) and the pass (`promote.run`, whose reported body,
 when it reports a change, is the rewrite in SSA form, `promoteBody`):
 
-* the memory loads before and after (`loadCount`): every replaced load
+* the ordinary memory loads (`Instr.load`) before and after (`loadCount`): every replaced load
   gone, as `PromoteSelTests` counts them (`inc`, `loop`, `deep`,
   `copyLoop`, `tern`, `sw`, `bothArms`, `ptrArith`; the loads left read
   parameter slots, which are not candidates), none where no load is

@@ -175,8 +175,10 @@ theorem funcHead_eq {f f' : Func} (h : Header f = Header f') : funcHead f = func
 pointer to a block not yet allocated (at or above `m₀.next`): an `alloc`
 takes a block identifier there, so no startup byte aliases a block the
 program allocates later (#1578(i); slot promotion's privacy). Bytes past
-an object's end and a function block's bytes are not constrained
-(`C.InitMem.fragsWhole` admits any `.whole` fragment there): no `Cfg`
+an environment object's end and a function block's bytes are not
+constrained (`C.InitMem.fragsWhole` admits any `.whole` fragment
+there; a unit object's or string's whole contents are its
+initialiser's): no `Cfg`
 rule reads them (`Proof/Opt/PromotePriv.lean`,
 `Proof/Opt/PromotePrivState.lean`; docs/design/OPT.md, M3). The C
 level's inline-assembly precondition can see them, through its view

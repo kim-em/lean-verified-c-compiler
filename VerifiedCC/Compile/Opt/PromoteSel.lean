@@ -15,7 +15,7 @@ claims certify determinate (`detE`) is followed by `T_s := round(v)`
 (`Compile/Opt/PromoteRw.lean`, `roundExpr`), and a load of `s` that is
 **replaceable** becomes
 `x := T_s` (`T_s` the slot's value, which M3-c-2 represents in SSA
-form, its definitions and joins kept as `keepsSsa` asks). The memory is
+form of the non-floating temporaries, `Cfg.SsaIntF`, its definitions and joins kept as `keepsSsa` asks). The memory is
 then the source's at every step, given the slot's privacy and that each
 replaced load passes its checks with no memory effect (M3-c-2's). This module chooses the promoted slots (the
 candidates), the replaceable loads, and a set of temporaries claimed
@@ -50,11 +50,14 @@ on every path the latest such write's value is determinate
 three, a write sets `set` to `live` and `det` to `live` and the value's
 determinacy. A load of candidate `s` at type `ty` is replaceable where
 `set` and `det` hold of `s`: the bytes it reads are then those a write
-of a determinate value put there, which read back as that value with no
-memory effect (`Mem.Decode.int`, `ptrWhole`; no pick), so `x := T_s`
-gives the source's result. That read-back is M3-c-2's round-trip lemma
-(`Proof/Opt/PromoteRound.lean`), with its premises: the slot's privacy
-and the load's own checks kept. A value outside its type's range
+of a determinate value put there, which read back as that value
+converted to the slot's type with no memory effect (`Mem.Decode.int`,
+`ptrWhole`; no pick), so `x := T_s` gives the source's result. That
+read-back is M3-c-2's round-trip lemma (`Proof/Opt/PromoteRound.lean`),
+whose premises are the bytes matching the value's encoding, the load
+succeeding (its own checks) and an unambiguous access pointer; the
+slot's privacy is what keeps the bytes from the write to the load. A
+value outside its type's range
 (`.int 300` stored at one unsigned byte reads back as `44`) needs no
 typing premise: the temporary is set to the value converted to the
 slot's type (`roundExpr`), which is what the load reads.

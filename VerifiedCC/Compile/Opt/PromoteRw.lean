@@ -42,17 +42,21 @@ temporary of `f`, its blocks' and its temp entry parameter's
 are distinct (`idxOk`), so the temporaries are distinct from each
 other and from every temporary of `f`.
 
-**SSA.** The rewritten function defines each `T_c` once per write, so
-it can break SSA form (a candidate written more than once); the pass
-rebuilds SSA of every function it reports changed (`Ssa.func`, M3-a's
-helper, called directly; docs/design/SSA.md, section 3.6).
+**SSA.** The rewritten function defines each `T_c` once per certified
+write, so it can break SSA form of its non-floating temporaries
+(`Cfg.SsaIntF`; a candidate written more than once); the pass rebuilds
+it for every function it reports changed (`Ssa.func`, M3-a's
+construction, called directly; docs/design/SSA.md, section 3.6).
+Floating temporaries are left as they are, so the result need not pass
+the full `Ssa.check`.
 
 **Positions.** The rewrite keeps the position table in step
 (`rwPosWith`; `IR/Pos.lean`'s rule for passes): an added `set` takes
 its write's position, a replaced load keeps its own.
 
 **The pass** (`promote`): a function is changed when the rewrite, in
-SSA form, has fewer loads than the input (`loadCount`), which it has
+SSA form, has fewer ordinary loads (`Instr.load`; `loadCount`) than the
+input, which it has
 exactly when a load was replaced (construction keeps the instructions'
 kinds); SSA construction runs only when the rewrite itself has fewer.
 No schedule runs it yet (M3-c-3 enables it).
@@ -66,9 +70,11 @@ open VerifiedCC.IR VerifiedCC.IR.Cfg
 `c.ty` wherever the rewrite uses it), of index `N + c.idx`. -/
 def promT (N : Nat) (c : Cand) (t : Sty) : Temp t := ⟨N + c.idx⟩
 
-/-- The value a load at type `t` reads back of a store of `e`'s value:
-converted to the integer type (`convTo`, `Proof/Opt/PromoteRound.lean`,
-`roundVal`), and the value itself at the other types. -/
+/-- The value a load at type `t` reads back of a store of `e`'s value,
+when that value is determinate and its encoding succeeds (as the
+rewrite uses it, after `detE`): converted to the integer type
+(`convTo`, `Proof/Opt/PromoteRound.lean`, `roundVal`), and the value
+itself at the other types. -/
 def roundExpr : (t : Sty) → Expr t → Expr t
   | .int _ _, e => .conv e
   | _, e => e
@@ -145,23 +151,25 @@ def rwFuncWith (f : Func) (σ : Sel) : Func :=
 /-- The rewrite with the checked selection (`selection`). -/
 def rwFunc (f : Func) : Func := rwFuncWith f (selection f)
 
-/-- Whether an instruction is a memory `load`. -/
+/-- Whether an instruction is an ordinary memory load (`Instr.load`; not a
+volatile or atomic one). -/
 def Inst.isLoad : Inst → Bool
   | .op (.load ..) => true
   | _ => false
 
-/-- The number of memory loads of a function. -/
+/-- The number of ordinary memory loads of a function (`Inst.isLoad`). -/
 def loadCount (f : Func) : Nat := (f.blocks.map fun lb => lb.2.body.countP Inst.isLoad).sum
 
-/-- The rewrite in SSA form: the body the pass reports when it reports a
+/-- The rewrite in SSA form of its non-floating temporaries: the body the pass reports when it reports a
 change (`promote`). Computed alone it may rename temporaries of a
 function the pass keeps. -/
 def promoteBody (f : Func) : Func := Ssa.func (rwFunc f)
 
 /-- **Slot promotion (M3-c)**: each function rewritten with its
-selection and put back in SSA form, counted as changed when that
-removed a load (`loadCount`; SSA construction runs only when the
-rewrite removed one). It needs SSA of its input (the claims'
+selection and put back in SSA form of its non-floating temporaries
+(`Cfg.SsaIntF`), counted as changed when that removed an ordinary load
+(`loadCount`; SSA construction runs only when the rewrite removed one).
+It needs that SSA form of its input (the claims'
 definitions dominate their reads). No schedule runs it yet. -/
 def promote : Pass where
   name := "promote"

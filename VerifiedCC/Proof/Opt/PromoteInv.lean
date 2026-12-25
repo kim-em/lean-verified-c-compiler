@@ -47,8 +47,8 @@ The fields:
   slot of any activation maps to it, and no other activation's live
   list holds it, so no other `free` or return frees it (`Excl`);
 * `flow_sound`: the tracking describes the activations, and at a
-  rewriting activation's point each candidate's bits in the analysis's
-  state there (`proj` of the block's start state folded over the
+  rewriting activation's point each candidate's `live` and `det` bits
+  in the analysis's state there (`proj` of the block's start state folded over the
   instructions executed, `stepC`; after the call for a suspended
   caller) are true of the memory and of the rewritten temporaries
   (`CandOK`). A `live` bit means the current instance is a live object.
@@ -57,7 +57,9 @@ The fields:
   candidate's type (`SlotHolds`), and the candidate's temporary holds
   that value rounded (`roundVal`, what `roundExpr` computes). A load of
   those bytes reads that value back (`Proof.Opt.load_roundTrip`,
-  `loadV_roundTrip`), given the load's access facts (`slot_inst`);
+  `loadV_roundTrip`), given the load's access facts (`slot_inst`).
+  The `set` bit carries no fact here: it is a guard of replaceability
+  only;
 * `claims_hold` (a projection of `flow_sound`): at a rewriting
   activation's point, every claimed temporary whose definition site is
   in scope there (`DefIn`: earlier in the block, a parameter of the
