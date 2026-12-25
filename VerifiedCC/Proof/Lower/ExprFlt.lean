@@ -376,7 +376,7 @@ theorem step_fconv_stuck {es : Array EnumInfo} {cf fe : Bool} {rp} {ck : ConvKin
 the lowered operand's signedness. -/
 theorem itof_src {vo : Bool} {Y : Typed.Ctx} {ck e cf fe rp ty c l w s} {x : Expr (.int w s)}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (h : SrcTAt Y true vo (.mk (.conv ck e cf fe rp) ty c l))
+    (h : SrcTAt Y true false vo (.mk (.conv ck e cf fe rp) ty c l))
     (hv : ValOkAt Y.P.enums true e.ty (some ⟨.int w s, x⟩) ∧ FltOk X.P.enums e.ty (some ⟨.int w s, x⟩)) :
     ∃ k₁, C.intKindIn Y.P.enums e.ty.ty = some k₁ ∧ s = Target.x86_64_linux.isSigned k₁ ∧
       Target.x86_64_linux.intWidth k₁ ≤ 64 := by
@@ -414,7 +414,7 @@ variable (hA : AtomR X G L a)
 include hA
 
 theorem head_fneg (hE : X.P.enums = Y.P.enums) {vo : Bool} {ak e ty k n f x n₁} (hg : GR L a (.op (.unary .neg ak e) ty [k]))
-    (ht : TRAt Y true vo (.op (.unary .neg ak e) ty [k])) (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁)
+    (ht : TRAt Y true false vo (.op (.unary .neg ak e) ty [k])) (h : MRAt X G ρ m true k n [] (some ⟨.flt f, x⟩) n₁)
     (hk : C.arithFltOf X.T ak = some f) :
     HeadOKAt L a X G ρ m true (.op (.unary .neg ak e) ty [k]) n
       (.instr (.set (⟨n₁⟩ : Temp (.flt f)) (.fneg x))) [] (some ⟨.flt f, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
@@ -426,7 +426,7 @@ theorem head_fneg (hE : X.P.enums = Y.P.enums) {vo : Bool} {ak e ty k n f x n₁
     (step_fneg_stuck hn hka hcu)
 
 theorem head_farith (hE : X.P.enums = Y.P.enums) {vo : Bool} {fe : Bool} {op ak x y ty ka kb n f ea n₁ eb n₂ o}
-    (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb])) (ht : TRAt Y true vo (.op (.arith op ak x y fe) ty [ka, kb]))
+    (hg : GR L a (.op (.arith op ak x y fe) ty [ka, kb])) (ht : TRAt Y true false vo (.op (.arith op ak x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m true ka n [] (some ⟨.flt f, ea⟩) n₁) (hb : MRAt X G ρ m true kb n₁ [] (some ⟨.flt f, eb⟩) n₂)
     (hk : C.arithFltOf X.T ak = some f) (ho : fbinOf op = some o) :
     HeadOKAt L a X G ρ m true (.op (.arith op ak x y fe) ty [ka, kb]) n (.instr (.farith ⟨n₂⟩ o ea eb)) []
@@ -441,7 +441,7 @@ theorem head_farith (hE : X.P.enums = Y.P.enums) {vo : Bool} {fe : Bool} {op ak 
     (rb_temp (by omega)) (by omega) (step_farith_stuck hn hka ho hca hcb)
 
 theorem head_fcmp (hE : X.P.enums = Y.P.enums) {vo : Bool} {fe : Bool} {op ck x y ty ka kb n f ea n₁ eb n₂}
-    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y true vo (.op (.cmp op ck x y fe) ty [ka, kb]))
+    (hg : GR L a (.op (.cmp op ck x y fe) ty [ka, kb])) (ht : TRAt Y true false vo (.op (.cmp op ck x y fe) ty [ka, kb]))
     (ha : MRAt X G ρ m true ka n [] (some ⟨.flt f, ea⟩) n₁) (hb : MRAt X G ρ m true kb n₁ [] (some ⟨.flt f, eb⟩) n₂)
     (hk : C.cmpFltOf X.T ck = some f) :
     HeadOKAt L a X G ρ m true (.op (.cmp op ck x y fe) ty [ka, kb]) n
@@ -457,7 +457,7 @@ theorem head_fcmp (hE : X.P.enums = Y.P.enums) {vo : Bool} {fe : Bool} {op ck x 
 
 theorem head_fltConv (hE : X.P.enums = Y.P.enums) {vo : Bool} {cf fe : Bool} {rp} {ck e ty k n v n₁ t st}
     (hck : ck = .intPromotion ∨ ck = .usualArith ∨ ck = .defaultArgPromotion ∨ ck = .assign ∨ ck = .cast)
-    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true vo (.op (.conv ck e cf fe rp) ty [k]))
+    (hg : GR L a (.op (.conv ck e cf fe rp) ty [k])) (ht : TRAt Y true false vo (.op (.conv ck e cf fe rp) ty [k]))
     (h : MRAt X G ρ m true k n [] (some v) n₁) (hs : styOf? X.P.enums X.T ty.ty true = some t) (hnb : ty.ty ≠ .int .bool)
     (hst : FltConvR v t n₁ st) (hv : ValOkAt X.P.enums true e.ty (some v) ∧ FltOk X.P.enums e.ty (some v)) :
     HeadOKAt L a X G ρ m true (.op (.conv ck e cf fe rp) ty [k]) n st [] (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by

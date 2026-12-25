@@ -107,8 +107,8 @@ theorem foldl_empty_of {α : Type} (st : Slice.Result → α → Slice.Result) (
 
 /-- `vaExpr` finds nothing at the root where it finds nothing elsewhere:
 the root only admits `va_start` and `va_end` there. -/
-theorem vaExpr_root {cs : Array Composite} {e : Expr} (h : (Slice.vaExpr cs false e).rejections.isEmpty = true)
-    (r : Bool) : (Slice.vaExpr cs r e).rejections.isEmpty = true := by
+theorem vaExpr_root {cs : Array Composite} {en : Array EnumInfo} {e : Expr} (h : (Slice.vaExpr cs en false e).rejections.isEmpty = true)
+    (r : Bool) : (Slice.vaExpr cs en r e).rejections.isEmpty = true := by
   obtain ⟨n, ty, c, l⟩ := e
   simp only [Slice.vaExpr, rej_append, isEmpty_append] at h ⊢
   refine ⟨h.1, ?_⟩
@@ -124,8 +124,8 @@ theorem vaExpr_root {cs : Array Composite} {e : Expr} (h : (Slice.vaExpr cs fals
     · rename_i hse'; simp only [Bool.and_eq_true] at hse'; exact absurd hse'.1 (by simpa using hse)
     · exact h21
 
-theorem vaStepList_fold {cs : Array Composite} : ∀ {l : List InitStep}, (Slice.vaStepList cs l).rejections.isEmpty = true →
-    ∀ x ∈ l, (stepVa cs x : Slice.Result).rejections.isEmpty = true
+theorem vaStepList_fold {cs : Array Composite} {en : Array EnumInfo} : ∀ {l : List InitStep}, (Slice.vaStepList cs en l).rejections.isEmpty = true →
+    ∀ x ∈ l, (stepVa cs en x : Slice.Result).rejections.isEmpty = true
   | [], _, _, h => by cases h
   | st :: l, h, x, hx => by
     cases st with
@@ -142,10 +142,10 @@ theorem vaStepList_fold {cs : Array Composite} : ∀ {l : List InitStep}, (Slice
 
 /-- A statement expression at statement position: `vaExpr` checks its
 statements (`vaStmts`). -/
-theorem view_va {cs : Array Composite} {e : Expr} {body : Array Stmt} {r : Bool}
-    (hv : Stmt.voidStmtExpr? (.expr e) = some body) (h : (Slice.checkVaFull cs r e).rejections.isEmpty = true) :
-    (Slice.vaStmtList cs body.toList).rejections.isEmpty = true := by
-  have hs : Slice.vaStmts cs body = Slice.vaStmtList cs body.toList := by cases body; rfl
+theorem view_va {cs : Array Composite} {en : Array EnumInfo} {e : Expr} {body : Array Stmt} {r : Bool}
+    (hv : Stmt.voidStmtExpr? (.expr e) = some body) (h : (Slice.checkVaFull cs en r e).rejections.isEmpty = true) :
+    (Slice.vaStmtList cs en body.toList).rejections.isEmpty = true := by
+  have hs : Slice.vaStmts cs en body = Slice.vaStmtList cs en body.toList := by cases body; rfl
   rcases VerifiedCC.Proof.view_shape hv with ⟨_, _, _, rfl⟩ | ⟨_, _, _, _, _, _, _, _, _, rfl⟩ |
     ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, rfl⟩ <;>
   simp only [Slice.checkVaFull, Slice.vaExpr, Slice.vaNode, hs, rej_append, isEmpty_append] at h <;>
@@ -154,14 +154,14 @@ theorem view_va {cs : Array Composite} {e : Expr} {body : Array Stmt} {r : Bool}
 mutual
 /-- **`vaStmt` gives `checkVaUses`'s form** (`Stmt.foldFull` of
 `checkVaFull`). -/
-theorem vaStmt_fold {cs : Array Composite} : ∀ s : Stmt, (Slice.vaStmt cs s).rejections.isEmpty = true →
-    (Slice.Stmt.foldFull (Slice.checkVaFull cs) s).rejections.isEmpty = true
+theorem vaStmt_fold {cs : Array Composite} {en : Array EnumInfo} : ∀ s : Stmt, (Slice.vaStmt cs en s).rejections.isEmpty = true →
+    (Slice.Stmt.foldFull (Slice.checkVaFull cs en) s).rejections.isEmpty = true
   | .expr e, h => by simp only [Slice.vaStmt] at h; exact vaExpr_root h true
   | .init _ ⟨steps⟩, h => by
     simp only [Slice.vaStmt, Slice.vaSteps] at h
     simp only [Slice.Stmt.foldFull]
     rw [← Array.foldl_toList]
-    exact foldl_empty_of _ (fun st => (stepVa cs st).rejections) (fun _ st => by cases st <;> rfl) _ Slice.ok rfl
+    exact foldl_empty_of _ (fun st => (stepVa cs en st).rejections) (fun _ st => by cases st <;> rfl) _ Slice.ok rfl
       (vaStepList_fold h)
   | .block _ ⟨ss⟩, h => by
     simp only [Slice.vaStmt, Slice.vaStmts] at h
@@ -203,15 +203,15 @@ theorem vaStmt_fold {cs : Array Composite} : ∀ s : Stmt, (Slice.vaStmt cs s).r
     simp only [Slice.vaStmt, Slice.vaArgs, rej_append, isEmpty_append] at h
     simp only [Slice.Stmt.foldFull, rej_append, isEmpty_append]
     rw [← Array.foldl_toList, ← Array.foldl_toList]
-    exact ⟨foldl_empty_of _ (fun e => (Slice.checkVaFull cs false e).rejections) (fun _ _ => rej_append _ _) _ Slice.ok rfl
+    exact ⟨foldl_empty_of _ (fun e => (Slice.checkVaFull cs en false e).rejections) (fun _ _ => rej_append _ _) _ Slice.ok rfl
         fun x hx => WellTyped.vaList_mem h.1 hx,
-      foldl_empty_of _ (fun e => (Slice.checkVaFull cs false e).rejections) (fun _ _ => rej_append _ _) _ Slice.ok rfl
+      foldl_empty_of _ (fun e => (Slice.checkVaFull cs en false e).rejections) (fun _ _ => rej_append _ _) _ Slice.ok rfl
         fun x hx => WellTyped.vaList_mem h.2 hx⟩
   | .goto _, _ | .break, _ | .continue, _ | .null, _ | .vlaFree _, _ | .vmDecl _, _ | .vmStatic .., _
   | .pragma _, _ => rfl
 
-theorem vaStmtList_fold {cs : Array Composite} : ∀ ss : List Stmt, (Slice.vaStmtList cs ss).rejections.isEmpty = true →
-    (Slice.Stmt.listFoldFull (Slice.checkVaFull cs) ss).rejections.isEmpty = true
+theorem vaStmtList_fold {cs : Array Composite} {en : Array EnumInfo} : ∀ ss : List Stmt, (Slice.vaStmtList cs en ss).rejections.isEmpty = true →
+    (Slice.Stmt.listFoldFull (Slice.checkVaFull cs en) ss).rejections.isEmpty = true
   | [], _ => rfl
   | s :: ss, h => by
     simp only [Slice.vaStmtList, rej_append, isEmpty_append] at h
@@ -304,7 +304,7 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
     StmtWT Γ s → (Slice.checkStmt X.P.enums loc s true mr).rejections.isEmpty = true →
     (Slice.compStmt X.P.composites X.P.enums X.P.functions X.vars loc' s true).rejections.isEmpty = true →
     (∀ x ∈ C.stmtRefs s, x ∈ C.usedSyms X.P) →
-    (Slice.Stmt.foldFull (Slice.checkVaFull X.P.composites) s).rejections.isEmpty = true →
+    (Slice.Stmt.foldFull (Slice.checkVaFull X.P.composites X.P.enums) s).rejections.isEmpty = true →
     Typed.stmt X ret s true false true = true
   | .expr e, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by
     rw [Slice.checkStmt] at hc
@@ -361,7 +361,7 @@ theorem stmt_of (hO : Objs X ret mr) : ∀ (s : Stmt) {Γ : Env} {loc loc' : Src
         (fun _ _ => rej_append _ _) _ _ hc).2
       simp only [Slice.Stmt.foldFull] at hva
       rw [← Array.foldl_toList] at hva
-      have hvs := (foldl_empty _ (fun st => (stepVa X.P.composites st).rejections)
+      have hvs := (foldl_empty _ (fun st => (stepVa X.P.composites X.P.enums st).rejections)
         (fun _ st => by cases st <;> exact rej_append _ _) _ _ hva).2
       vo_simp [Typed.stmt, Typed.Ctx.varTy, hfind, Option.map_some, List.all_eq_true]
       intro st hst'
@@ -567,7 +567,7 @@ theorem stmtList_of (hO : Objs X ret mr) : ∀ (ss : List Stmt) {Γ : Env} {loc 
     Γ.ret = ret → StmtsWT Γ ss → (Slice.checkStmtList X.P.enums loc ss true mr).rejections.isEmpty = true →
     (Slice.compStmtList X.P.composites X.P.enums X.P.functions X.vars loc' ss true).rejections.isEmpty = true →
     (∀ x ∈ C.stmtListRefs ss, x ∈ C.usedSyms X.P) →
-    (Slice.Stmt.listFoldFull (Slice.checkVaFull X.P.composites) ss).rejections.isEmpty = true →
+    (Slice.Stmt.listFoldFull (Slice.checkVaFull X.P.composites X.P.enums) ss).rejections.isEmpty = true →
     Typed.stmtList X ret ss true false true = true
   | [], _, _, _, _, _, _, _, _, _, _ => by rw [Typed.stmtList]
   | s :: ss, Γ, _, _, hS, hR, hw, hc, hm, hr, hva => by

@@ -31,6 +31,7 @@ namespace VerifiedCC.Backend
 /-- x86-64 Linux, System V ABI, non-PIC static linking (milestone 3). -/
 def x64 : Backend where
   target := "x86_64-linux"
+  cTarget := LeanCFrontend.Target.x86_64_linux
   Mach := X64.Mx.Unit
   Obj := X64.Obj
   ready := X64.Select.ShapeExtra.check

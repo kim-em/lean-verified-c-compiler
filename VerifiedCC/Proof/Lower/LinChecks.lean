@@ -726,7 +726,9 @@ theorem lowR_ok : ∀ {fl e n code r n'}, LowRAt X fl e n code r n' → Typed.ex
       · rfl
     have := lowL_ok hl (by typed_op ht)
     cases pre <;> simp_all [constOf]
-  -- atom: generalised by A5-4 (and A4's `scaleOkB`)
+  -- atom: generalised by A5-4. `scaleOkB` accepts the atomic operations since A4, but for a
+  -- bitwise `armw`, which an atomic `x &= 3` lowers to: the generalised check takes A6's
+  -- intake refusal of the bitwise read-modify-writes as a premise (A7's loop lifts it).
   | _, _, _, _, _, _, .aload .., ht | _, _, _, _, _, _, .astore .., ht | _, _, _, _, _, _, .axchg .., ht
   | _, _, _, _, _, _, .armwOld .., ht | _, _, _, _, _, _, .armwNew .., ht | _, _, _, _, _, _, .afence, ht => by
     atom_untyped ht
@@ -1393,7 +1395,7 @@ theorem param_ok (ht : Typed p) (hf : f ∈ p.functions.toList) (hb : f.body = s
   have htf := typed_func' ht hf hb
   simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, Bool.or_eq_true] at htf
   simp only [paramOkB, lineariseFunc, List.any_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
-  rcases (htf.1.1.1.1.1.1.1.1.2 prm (List.mem_of_getElem? hprm)).1 with hs | hs
+  rcases (htf.1.1.1.1.1.1.1.1.2 prm (List.mem_of_getElem? hprm)) with hs | hs
   · obtain ⟨τ, hτ⟩ := Option.isSome_iff_exists.1 (SF.sliceAt_isSome_of_sigTyOk hs)
     have hτ' : Slice.QualType.sliceAt? p.enums true prm.var.type = some τ := hτ
     rw [styOf?_sliceAtFl hτ'] at hst; cases hst

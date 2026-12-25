@@ -201,7 +201,7 @@ structure InvM (fl : Bool) (vo : Bool) (mem : Bool) (ps : List Program) [Profile
   sinv : Progress.SInvAt ⟨fl, vo, false, mem⟩ (srcL ps) s
   pos : ∀ m, memOf s = some m → CStep.ObjPos m
   acts : ActsOK (srcL ps) s
-  typed : TInvM ps fl vo mem s
+  typed : TInvM ps fl false vo mem s
   /-- The blocks of the scopes are objects (`ScopeObjs.lean`). -/
   objs : StateObjs s
   /-- Every function block is its symbol's (`FunBlocks.lean`). -/
@@ -653,10 +653,10 @@ theorem RelAt.final {fl : Bool} {i : Nat} {t : Lc.State × List C.Event} {s : C.
 result object: the result-object invariant (`Progress.RInv`) allows only
 a temporary of the caller's full expression, and the typing has no
 temporaries (`TypedCAt`). -/
-theorem intRes_none {ps : List Program} {fl vo : Bool} {L : C.Linked} {v : C.Val} {k k' : C.Cont} {a a' : C.Act}
+theorem intRes_none {ps : List Program} {fl vl vo : Bool} {L : C.Linked} {v : C.Val} {k k' : C.Cont} {a a' : C.Act}
     {e : C.RExpr} {c : C.ExprCont} {stk : List C.Frame} {m : C.Mem}
     (hr : Progress.RInv L (.ret v k a (.internal e c k' a' :: stk) m))
-    (ht : TInvAt ps fl vo (.ret v k a (.internal e c k' a' :: stk) m)) : a.resDest = none := by
+    (ht : TInvAt ps fl vl vo (.ret v k a (.internal e c k' a' :: stk) m)) : a.resDest = none := by
   rcases hr.1 with h | ⟨b, -, hb, -⟩
   · exact h
   · obtain ⟨P, -, -, hc, -⟩ := ht _ (List.mem_cons_self ..)
@@ -665,10 +665,10 @@ theorem intRes_none {ps : List Program} {fl vo : Bool} {L : C.Linked} {v : C.Val
 /-- In the slice, a pending call out has no result temporary
 (`Act.outDest`): the frame's `PendOutAt` allows only a temporary of its
 full expression, and the typing has no temporaries (`TypedCAt`). -/
-theorem pend_outDest_none {ps : List Program} {fl vo : Bool} {F : Progress.Flags} {L : C.Linked} {m : C.Mem}
+theorem pend_outDest_none {ps : List Program} {fl vl vo : Bool} {F : Progress.Flags} {L : C.Linked} {m : C.Mem}
     {f : String} {args : List C.AbiVal} {hist : List C.Event} {rt : QualType} {e : C.RExpr} {c : C.ExprCont} {k : C.Cont}
     {a : C.Act} (hf : Progress.FrameOKAt F L m (.pending f args hist rt e c k a))
-    (ht : TypedFAt ps fl vo false (.pending f args hist rt e c k a)) : a.outDest = none := by
+    (ht : TypedFAt ps fl vl vo false (.pending f args hist rt e c k a)) : a.outDest = none := by
   rcases hf.2 with ⟨h, -⟩ | ⟨b, -, -, hb, -⟩
   · exact h
   · obtain ⟨_, -, -, hc, -⟩ := ht

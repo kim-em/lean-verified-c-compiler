@@ -130,7 +130,7 @@ theorem body_good (hU : UnitsAt ⟨fl, vo, va, mem⟩ L) (hvv : va = true → vo
       simp only [Option.all_some, bodyVaOk, Bool.and_eq_true, Bool.not_eq_eq_eq_not, Bool.not_true] at this
       exact this.1
     obtain ⟨hsc, hrefs⟩ := defScoped (hU.scope P hPm) hd hbd
-    exact ⟨⟨by simp only [hns, Bool.not_false, Bool.or_true, Bool.true_and]; rw [stmt_vla_mem _ _ _ _ _ _ rfl]; exact hst, hsc,
+    exact ⟨⟨by simp only [hns, Bool.not_false, Bool.or_true, Bool.true_and]; rw [stmt_vla_mem _ _ _ _ _ _ _ rfl]; exact hst, hsc,
       fun x hx hx' => (List.nodup_append.1 hnd).2.2 x hx' x hx rfl,
       (List.nodup_append.1 hnd).2.1, hrefs, func_gotos hf⟩, func_jumps hf, hnd⟩
 
@@ -150,13 +150,13 @@ theorem vmSlice_notVolatile {es : Array EnumInfo} {t : QualType} (h : (Slice.Qua
 `volatile`: each has a variably modified view (`vmSlice?`, which asks the
 slice's qualifiers) or a floating type (`flt_notVolatile`). -/
 theorem func_noVolParamV {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl true vo false mem = true) : hasVolParam body = false := by
+    (h : Typed.func Target.x86_64_linux P d body fl true vo false false mem = true) : hasVolParam body = false := by
   have hs : ∀ q ∈ body.params.toList,
       ((Slice.QualType.vmSlice? P.enums q.var.type).isSome || fl && (Slice.QualType.flt? q.var.type).isSome) = true := by
     intro q hq
     cases fl <;>
     · simp only [Typed.func, Bool.and_eq_true, List.all_eq_true] at h
-      exact (h.1.1.1.1.1.1.1.1.2 q hq).1
+      exact (h.1.1.1.1.1.1.1.1.2 q hq)
   simp only [hasVolParam, List.any_eq_false]
   intro q hq hv
   rcases Bool.or_eq_true _ _ ▸ hs q hq with h1 | h1
@@ -420,7 +420,7 @@ theorem UnitsAt.vlaVo {vo : Bool} (h : UnitsAt ⟨fl, vo, true, mem⟩ L) : Unit
   target := h.target
   typed P hP := by
     have ht := h.typed P hP
-    have e : ∀ d b, Typed.func Target.x86_64_linux P d b fl true vo false mem = Typed.func Target.x86_64_linux P d b fl true false false mem := by
+    have e : ∀ d b, Typed.func Target.x86_64_linux P d b fl true vo false false mem = Typed.func Target.x86_64_linux P d b fl true false false false mem := by
       intro d b; cases fl <;> rfl
     simp only [Typed.checkAt, e, Bool.not_true, Bool.and_false] at ht ⊢
     exact ht

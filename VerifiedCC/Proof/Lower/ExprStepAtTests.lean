@@ -351,6 +351,8 @@ def ppI : Instr → String
   | .vaEnd p => s!"vaEnd {ppE p}"
   | .vaCopy d q => s!"vaCopy {ppE d} {ppE q}"
   | .vaArg (t := t) x p fn => s!"t{x.idx}:{tyS t} := vaArg {ppE p} fn {fn}"
+  | .bfload (w := w) (s := s) x p bf sz => s!"t{x.idx}:{tyS (.int w s)} := bfload {ppE p} {reprStr bf} {sz}"
+  | .bfstore p v bf sz ini => s!"bfstore {ppE p} {ppE v} {reprStr bf} {sz} init {ini}"
 
 /-- A braced statement. -/
 def br (s : String) : String := "{" ++ s ++ "}"

@@ -60,6 +60,8 @@ def instrUses : Instr → List ATemp
   | .astore p v _ _ | .armw _ _ p v _ _ _ => exprVars p ++ exprVars v
   | .afence _ => []
   | .vaStart p | .vaEnd p | .vaArg _ p _ => exprVars p
+  | .bfload _ p _ _ => exprVars p
+  | .bfstore p v _ _ _ => exprVars p ++ exprVars v
 
 /-- The temporary an instruction writes, if any. -/
 def instrDef : Instr → Option ATemp
@@ -81,6 +83,8 @@ def instrDef : Instr → Option ATemp
   | .ptrDiffDyn x .. => some ⟨.offset, x⟩
   | .aload (t := t) x _ _ _ _ | .armw (t := t) _ x _ _ _ _ _ | .vaArg (t := t) x _ _ => some ⟨t, x⟩
   | .astore .. | .afence _ | .vaStart _ | .vaEnd _ => none
+  | .bfload (w := w) (s := s) x .. => some ⟨.int w s, x⟩
+  | .bfstore .. => none
 
 def Inst.uses : Inst → List ATemp
   | .op i => instrUses i

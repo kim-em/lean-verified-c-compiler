@@ -121,7 +121,7 @@ theorem pState_sInv {vo : Bool} : Progress.SInvAt ⟨true, vo, false, false⟩ L
 
 /-- **The typing invariant at `vol := true`**: the read is typed there
 (`TRAt`), its operand evaluated. -/
-theorem pState_tInv : TInvAt [pUnit] true true pState :=
+theorem pState_tInv : TInvAt [pUnit] true false true pState :=
   ⟨.inl ⟨pUnit, rfl, .op ⟨.rvalue, pos0, .inl (by decide +kernel)⟩
       (fun k hk => by simp only [List.mem_singleton] at hk; subst hk; exact .loc),
     trivial, trivial⟩, fun _ h => nomatch h⟩
@@ -147,7 +147,7 @@ theorem pState_step_vol (E : C.EnvSpec) (log : List C.Event) :
 
 /-- **The typing invariant over the read, at `vol := true`**
 (`TInvAt.cstep`), from the progress invariant proved of the state. -/
-theorem pNext_tInv (E : C.EnvSpec) (log : List C.Event) : TInvAt [pUnit] true true pNext :=
+theorem pNext_tInv (E : C.EnvSpec) (log : List C.Event) : TInvAt [pUnit] true false true pNext :=
   TInvAt.cstep pUnit_typed (pState_step_vol E log) pState_sInv pState_tInv
 
 /-- **A concrete check of the C helper** `exprCode_volStep` uses at a

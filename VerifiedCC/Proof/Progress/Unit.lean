@@ -108,14 +108,14 @@ def pnames (body : FunctionBody) : List String := body.params.toList.map (·.var
 /-- The facts of a definition of a unit that `Typed` and `Scoped`
 give. -/
 structure DefFactsAt (fl : Bool) (vo : Bool) (P : Program) (d : FunctionDecl) (body : FunctionBody) (mem : Bool := false) : Prop where
-  func : Typed.func Target.x86_64_linux P d body fl false vo false mem = true
+  func : Typed.func Target.x86_64_linux P d body fl false vo false false mem = true
   scope : scS P.enums (pnames body) body.body = true
   refs : ∀ r ∈ stmtRefs body.body, r ∈ usedSyms P
 
 /-- `DefFactsAt` without the floats slice, at `vol := false`. -/
 abbrev DefFacts := DefFactsAt false false
 
-theorem defFacts {fl vo mem : Bool} {P : Program} (h₁ : Typed.checkAt fl P false vo false mem = true) (h₂ : Scoped P)
+theorem defFacts {fl vo mem : Bool} {P : Program} (h₁ : Typed.checkAt fl P false vo false false mem = true) (h₂ : Scoped P)
     {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList) (hb : d.body = some body) :
     DefFactsAt fl vo P d body mem := by
   simp only [Scoped, Scoped.check, List.all_eq_true] at h₂
@@ -129,11 +129,11 @@ theorem defFacts {fl vo mem : Bool} {P : Program} (h₁ : Typed.checkAt fl P fal
 
 /-- `Typed.func`, decomposed. -/
 theorem func_facts {fl vo mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl false vo false mem = true) :
+    (h : Typed.func Target.x86_64_linux P d body fl false vo false false mem = true) :
     let vars := body.params.toList.map (·.var) ++ body.locals.toList
     (vars.map (·.name)).Nodup ∧ (∀ v ∈ vars, (C.objSize Target.x86_64_linux P.composites P.enums v.type.ty).isSome) ∧
       (pnames body ++ Typed.blockVars body.body).Nodup ∧
-      Typed.stmt { P, vars } d.type.ret body.body fl false vo false mem = true := by
+      Typed.stmt { P, vars } d.type.ret body.body fl false vo false false mem = true := by
   cases fl with
   | false =>
     simp only [Typed.func, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
@@ -148,18 +148,18 @@ theorem func_facts {fl vo mem : Bool} {P : Program} {d : FunctionDecl} {body : F
 and every `break` inside a loop or a `switch` of it (so a `break` of a
 `switch` outside any loop is admitted). -/
 theorem func_jumps {fl vo va mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl va vo false mem = true) : Typed.jumps false false body.body = true := by
+    (h : Typed.func Target.x86_64_linux P d body fl va vo false false mem = true) : Typed.jumps false false body.body = true := by
   cases fl <;> cases va <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.1.2
 
 /-- `Typed.func`: the body's labels are distinct and every `goto` names
 one of them. -/
 theorem func_labels {fl vo va mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl va vo false mem = true) : Typed.labelsOk body.body = true := by
+    (h : Typed.func Target.x86_64_linux P d body fl va vo false false mem = true) : Typed.labelsOk body.body = true := by
   cases fl <;> cases va <;> simp only [Typed.func, Bool.and_eq_true] at h <;> exact h.2.1
 
 /-- `Typed.func`: every `goto` of the body names one of its labels. -/
 theorem func_gotos {fl vo va mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl va vo false mem = true) :
+    (h : Typed.func Target.x86_64_linux P d body fl va vo false false mem = true) :
     ∀ l ∈ Typed.gotoNames body.body, l ∈ Typed.labelNames body.body := by
   have h := func_labels h
   simp only [Typed.labelsOk, Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
@@ -167,9 +167,9 @@ theorem func_gotos {fl vo va mem : Bool} {P : Program} {d : FunctionDecl} {body 
 
 /-- A definition of a unit `Typed.checkAt` accepts is `Typed.func`-typed,
 at any flags. -/
-theorem checkAt_func {fl vo va mem : Bool} {P : Program} (h : Typed.checkAt fl P va vo false mem = true)
+theorem checkAt_func {fl vo va mem : Bool} {P : Program} (h : Typed.checkAt fl P va vo false false mem = true)
     {d : FunctionDecl} {body : FunctionBody} (hd : d ∈ P.functions.toList) (hb : d.body = some body) :
-    Typed.func Target.x86_64_linux P d body fl va vo false mem = true := by
+    Typed.func Target.x86_64_linux P d body fl va vo false false mem = true := by
   simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at h
   have := h.1.2 d hd; rw [hb] at this; exact this
 
@@ -178,7 +178,7 @@ theorem checkAt_func {fl vo va mem : Bool} {P : Program} (h : Typed.checkAt fl P
 and locals, and of the parameters and the blocks' objects, are distinct,
 and the body is typed. -/
 theorem func_factsV {fl vo mem : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody}
-    (h : Typed.func Target.x86_64_linux P d body fl true vo false mem = true) :
+    (h : Typed.func Target.x86_64_linux P d body fl true vo false false mem = true) :
     let vars := body.params.toList.map (·.var) ++ body.locals.toList
     (vars.map (·.name)).Nodup ∧ (pnames body ++ Typed.blockVars body.body).Nodup ∧
       Typed.stmt { P, vars } d.type.ret body.body fl true false = true := by
@@ -190,11 +190,11 @@ theorem func_factsV {fl vo mem : Bool} {P : Program} {d : FunctionDecl} {body : 
 /-- At `vla := true` the typing of a statement does not read `mem`: a
 call returned in memory at statement position (`Typed.memStmt`) is typed
 only at `vla := false`. -/
-theorem stmt_vla_mem {X : Typed.Ctx} {ret : QualType} (s : Stmt) (fl vl vo ao mo : Bool) (hv : vl = true) :
-    Typed.stmt X ret s fl vl vo ao mo = Typed.stmt X ret s fl vl vo ao false := by
-  induction s, fl, vl, vo, ao, mo using Typed.stmt.induct (X := X)
-    (motive2 := fun ss fl vl vo ao mo => vl = true → Typed.stmts X ret ss fl vl vo ao mo = Typed.stmts X ret ss fl vl vo ao false)
-    (motive3 := fun ss fl vl vo ao mo => vl = true → Typed.stmtList X ret ss fl vl vo ao mo = Typed.stmtList X ret ss fl vl vo ao false)
+theorem stmt_vla_mem {X : Typed.Ctx} {ret : QualType} (s : Stmt) (fl vl vo ao bf mo : Bool) (hv : vl = true) :
+    Typed.stmt X ret s fl vl vo ao bf mo = Typed.stmt X ret s fl vl vo ao bf false := by
+  induction s, fl, vl, vo, ao, bf, mo using Typed.stmt.induct (X := X)
+    (motive2 := fun ss fl vl vo ao bf mo => vl = true → Typed.stmts X ret ss fl vl vo ao bf mo = Typed.stmts X ret ss fl vl vo ao bf false)
+    (motive3 := fun ss fl vl vo ao bf mo => vl = true → Typed.stmtList X ret ss fl vl vo ao bf mo = Typed.stmtList X ret ss fl vl vo ao bf false)
   case case1 _ _ _ _ _ _ h ih =>
     rw [Typed.stmt.eq_1, Typed.stmt.eq_1]; split <;> simp_all
   case case2 _ _ _ _ _ h =>
