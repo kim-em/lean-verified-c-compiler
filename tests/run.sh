@@ -259,9 +259,11 @@ if [ "$gate" = 1 ]; then
     # searchable, as the run needs to write its outputs and probes. Over
     # the physical root (the checkout reached through a link to it would be
     # one link to find, not a tree). Not inside tests/out/, the run's own
-    # outputs: its probes leave a FIFO and default ACLs there, which the
-    # sample after the checks must allow; before the run the gate's own
-    # scan (all of the checkout but .git) finds anything planted there.
+    # outputs: its probes leave default ACLs there, and one stopped part
+    # way could leave its FIFO (separate-link's and ast-record's remove
+    # theirs), which the sample after the checks must allow; before the
+    # run the gate's own scan (all of the checkout but .git) finds
+    # anything planted there.
     gate_prune=( \( -path "$root_p/.git" -o -path "$root_p/.lake" -o -path "$root_p/tests/out" \) -prune -o )
     if ! gate_odd=$(find "$root_p" "${gate_prune[@]}" ! -type f ! -type d ! -type l -print -quit 2> /dev/null) \
         || ! gate_perm=$(find "$root_p" "${gate_prune[@]}" -type d \( ! -readable -o ! -writable -o ! -executable \) -print -quit 2> /dev/null); then
@@ -4103,6 +4105,10 @@ rm -f "$r5/fifo"; mkfifo "$r5/fifo"
 "$cc" "$fx/a.c" "$fx/b.c" -o "$r5/fifo" 2>"$r5/err" && fail "delivery: a FIFO destination must be refused" \
   || { grep -q "not a regular file" "$r5/err" && [ -p "$r5/fifo" ] && pass "delivery: a non-regular destination (a FIFO) is refused" \
        || fail "delivery: FIFO: $(head -3 "$r5/err")"; }
+# The FIFO is removed at once, and its removal checked: a FIFO left in
+# tests/out/ makes the next gate in this worktree refuse to run (gate.sh
+# exits 2 on a FIFO, socket or device in the worktree).
+rm -f "$r5/fifo" && [ ! -e "$r5/fifo" ] || fail "delivery: the FIFO fixture $r5/fifo could not be removed"
 #     The freestanding startup calls main with no arguments.
 printf 'int main(int argc, int **argv) { return argc; }\n' > "$r5/argm.c"
 "$cc" -nostdlib "$r5/argm.c" -o "$r5/argm" 2>"$r5/err" && fail "freestanding: main(int, int **) must be refused" \
@@ -6140,6 +6146,7 @@ for t in "retmem-complex:5:10:slice.type:$rr" \
          "retmem-long-double:5:10:slice.type:$rr" "retmem-union:4:9:slice.type:$rr" \
          "retmem-variadic:5:10:slice.type:$rr" "retmem-volatile-member:6:10:slice.type:$rr" \
          "retmem-params:6:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
+         "retmem-enum-param-params:8:10:bounds.params:the function 'f' has 23 parameters of class INTEGER (including the address of the memory result) and 0 of class SSE" \
          "retmem-return-global:6:27:slice.type:the lvalue conversion has type" \
          "retmem-call:6:21:slice.type:a call has type" \
          "retmem-volatile-param:5:26:slice.volatile:'x' in 'f' has type 'volatile long'"; do
@@ -6227,6 +6234,21 @@ done
 if "$cc" "$lu/twin-plain-a.c" "$lu/twin-plain-b.c" -o "$tx/plain" 2>"$tx/plain.err" && got=$("$tx/plain") && [ "$got" = 3 ]; then
   pass "link check: twins no function type names link (twin-plain-a.c, twin-plain-b.c print 3)"
 else fail "link check: twin-plain-a.c with twin-plain-b.c: $(head -3 "$tx/plain.err")"; fi
+# A call out with an enumerated type in the signature (docs/design/ENUMS.md
+# E3-ii round 3; Driver.CLinkCheck.enumOutOK): enum-return.c calls the
+# environment's `enum e get(void)`, defined by its foreign component
+# enum-return-env.c; the intake takes the unit, and the link check refuses
+# the declaration (line 12), since another unit's enumerated type may be
+# compatible with types no unit's tables relate. GCC's build prints 42.
+gcc -fPIE -c "$lu/enum-return-env.c" -o "$tx/enum-return-env.o"
+if "$cc" -fPIE -pie "$lu/enum-return.c" "$tx/enum-return-env.o" -o "$tx/enum-return" 2>"$tx/enum-return.err"; then
+  fail "link check: enum-return.c, calling the environment's enum e get(void), must be refused"
+elif grep -F "the C units do not link: $lu/enum-return.c:12:" "$tx/enum-return.err" | grep -F "the function 'get'" | has -F "[slice.type]"; then
+  pass "link check: enum-return.c's call out with an enumerated result is refused at line 12 (slice.type)"
+else fail "link check: enum-return.c: $(head -3 "$tx/enum-return.err")"; fi
+if gcc -std=c17 -w "$lu/enum-return.c" "$lu/enum-return-env.c" -o "$tx/enum-return-gcc" && got=$("$tx/enum-return-gcc") && [ "$got" = 42 ]; then
+  pass "link check: GCC's build of enum-return.c with enum-return-env.c prints 42"
+else fail "link check: GCC's build of enum-return.c with enum-return-env.c"; fi
 # A use of a member of a function pointer type outside the slice (a
 # pointer to a function type with a `long double` parameter; a variadic
 # one until fn-ptr F3d) is refused by type at the node
@@ -8130,9 +8152,10 @@ fi
 mkfifo "$gate_repo/pipe"; g_fifo=$(gate_ce "$gate_base")
 ln -s "$gate_repo" "$gate_dir/rootalias"; g_afifo=$(g_run="$gate_dir/rootalias/tests/run.sh" gate_ce "$gate_base"); rm "$gate_dir/rootalias" "$gate_repo/pipe"
 mkfifo "$g_dep/scratch.lean"; g_dfifo=$(gate_ce "$gate_base"); rm "$g_dep/scratch.lean"
-# Round 29: the run's own outputs (tests/out/) hold a FIFO and a default
-# ACL after a full run (separate-link's and ast-record's probes): allowed,
-# the state that of the checkout without them.
+# Round 29: the run's own outputs (tests/out/) can hold a default ACL
+# after a full run, and a FIFO after a probe stopped part way
+# (separate-link's and ast-record's remove theirs once checked): allowed,
+# the state that of the checkout without them. The fixture plants both.
 # Each fixture verified made (a FIFO; a default ACL, where the filesystem
 # takes one, else the ACL half reported skipped).
 g_ownok=0 g_ownacl=" (the default-ACL half skipped: no ACL here)"

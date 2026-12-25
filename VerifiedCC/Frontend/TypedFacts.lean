@@ -23,14 +23,7 @@ variable {p : Program}
 /-- A parameter or result type `Typed.sigTyOk` accepts is a slice type. -/
 theorem Typed.sigTyOk_slice {es : Array EnumInfo} {q : QualType} (h : Typed.sigTyOk es q = true) :
     (Slice.QualType.slice? es q).isSome = true := by
-  simp only [Typed.sigTyOk, Bool.and_eq_true] at h; exact h.2
-
-/-- A parameter or result type `Typed.sigTyOk` accepts is not an
-enumerated type (until docs/design/ENUMS.md E3-ii). -/
-theorem Typed.sigTyOk_not_enum {es : Array EnumInfo} {q : QualType} {vo : Bool} (h : Typed.sigTyOk es q vo = true) :
-    ∀ e, q.ty ≠ .enum e := by
-  intro e he
-  simp [Typed.sigTyOk, he, Slice.CType.enumHeld] at h
+  simpa only [Typed.sigTyOk] using h
 
 /-- `Typed.sigTyOk`, or a floating type. -/
 theorem Typed.sigTyOk_or_slice {es : Array EnumInfo} {q : QualType}
@@ -93,7 +86,7 @@ theorem Typed.func_noVolParam {T : Target} {d : FunctionDecl} {body : FunctionBo
       simp only [Slice.sliceQuals, Bool.and_eq_true, Bool.not_eq_true'] at hn
       exact hn.1.1
     · simp at h
-  rw [key _ (Typed.sigTyOk_slice (hs q hq))] at hv
+  rw [key _ (Typed.sigTyOk_slice (hs q hq).1)] at hv
   cases hv
 /-! ### At either flag (`TypedAt`) -/
 
@@ -172,7 +165,7 @@ theorem Typed.func_noVolParamAt {fl : Bool} {T : Target} {d : FunctionDecl} {bod
           exact hn.1.1
         · simp at h
       · exact flt_notVolatile h
-    rw [key _ (Typed.sigTyOk_or_slice (hs q hq))] at hv
+    rw [key _ (Typed.sigTyOk_or_slice (hs q hq).1)] at hv
     cases hv
 end
 

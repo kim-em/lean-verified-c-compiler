@@ -219,7 +219,7 @@ theorem step_callsAP {L : Linked} {E : EnvSpec} {log : List Event} {r : RExpr} {
   case atomic => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).elim (·.notAtomic _ _ _ _ _ ‹AtomicStep _ _ _ _ _ _›) (·.notAtomic ‹AtomicStep _ _ _ _ _ _›)
   case atomicVol => exact (hpr _ _ _ ‹PlugRet _ _ _ _›).elim (·.notAtomicVol _ _ _ _ _ ‹AtomicVolStep _ _ _ _ _ _ _›) (·.notAtomicVol ‹AtomicVolStep _ _ _ _ _ _ _›)
   case atomicUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _ _›) (·.notAtomicRedex ‹AtomicRedex _ _ _›)
-  case atomicVolUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _ _›) (·.notAtomicRedex ‹AtomicRedex _ _ _›)
+  case atomicVolUB | atomicHitUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicRedex ‹AtomicRedex _ _ _›) (·.notAtomicRedex ‹AtomicRedex _ _ _›)
   case atomicUBSome => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAtomicUBSome _ _ ‹AtomicUBSome _ _ _›) (·.notAtomicUBSome ‹AtomicUBSome _ _ _›)
   case exprAggUB => exact (hp _ _ _ ‹Plug _ _ _ _›).elim (·.notAgg _ _ _ rfl ‹AggNodeIn _ _ _ _ _ _›) (·.notAgg rfl ‹AggNodeIn _ _ _ _ _ _›)
   case stmtExprS =>
