@@ -9634,10 +9634,12 @@ shutil.rmtree(c16_dir_)
 # i is lab[i]'s, column j lab[j]'s), the same canonical graph for a graph
 # and its relabelling. canonio refuses, status 1 and nothing written, an
 # order of 0 or 2^23 + 1, a header of 3 bytes and an input one byte short.
-# Only where the bench cache has the nauty record (bench/fetch.sh nauty;
-# the same rule as theorem-ast.py's: $BENCH_CACHE, or .cache/bench), or
-# VCC_TRACKER_RECORD_CACHE, the cache tests/run.sh's theorems area
-# provisioned it into earlier in the run (#1599).
+# The cache is VCC_TRACKER_RECORD_CACHE if set and not empty (tests/run.sh
+# sets it to the cache its theorems area provisioned the record into,
+# where that fetch passed, #1599), else $BENCH_CACHE if not empty, else
+# .cache/bench (theorem-ast.py's rule). The check is made only where that
+# cache has a nauty directory and gcc is on PATH, and then builds only
+# from a record bench/fetch.sh --verify-only accepts (a FAIL otherwise).
 rng_cache_ = os.path.realpath(os.environ.get("VCC_TRACKER_RECORD_CACHE") or os.environ.get("BENCH_CACHE")
                               or os.path.join(ROOT, ".cache", "bench"))
 rng_pkg_ = os.path.join(ROOT, "scripts", "tracker", "packages", "nauty")
