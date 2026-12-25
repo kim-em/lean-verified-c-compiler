@@ -186,9 +186,8 @@ merge.
 
 ## Open decisions for Kim
 
-Twelve decisions are open: the nauty proofs repository; the daily
-guarantee digest; M6's exit scope; M11's hardening principles; M11's
-companion-repository requests; M13's upstream requests; the GOT slice's
+Eleven decisions are open: the daily guarantee digest; M6's exit
+scope; M11's hardening principles; M11's companion-repository requests; M13's upstream requests; the GOT slice's
 rulings; D2's debugger position; lean-c-frontend follow-ups; a
 lean-c-frontend probe runner; A7's `cmpxchg` loop on volatile storage;
 and a lean-verified-asm request for direct and conditional jumps.
