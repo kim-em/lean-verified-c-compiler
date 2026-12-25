@@ -502,6 +502,30 @@ Tests: `vol_ptr_rmw_refused`, `vol_decay_conv_refused`, `vol_ptr_memcpy`,
 `vol_ptr_align` and `vol_ptr_limits_refused` in
 `tests/lean/VolFlipTests.lean`. #1370 tracks lifting them.
 
+**Refused: the completeness limits of automatic objects and parameters
+with a volatile part** (the third volatile flip; docs/C-SEMANTICS.md,
+*What the intake admits*, `volatile-locals`). Prototyped parameters and
+automatic objects of the slice's volatile objects are admitted
+(`Slice.checkLocal`, `Slice.autoVolTy`), an automatic one initialised by
+stores; these are refused, each a completeness limit (decision 72):
+* a K&R definition's volatile parameter (`int f(b) volatile int b; { ... }`,
+  `slice.type`): it receives the promoted argument at the type without
+  its qualifiers, not its declared type, so the received-type
+  comparison of `Slice.checkFunction` refuses it; admitting it would
+  check the received type against the declared one without `volatile`
+  and restate the incoming-type facts the proofs use;
+* one not of the slice's volatile objects (`volatile _Bool`, a volatile
+  pointer, structure, union or floating object), a `const volatile` one,
+  and a volatile array whose innermost elements are not volatile
+  (`slice.volatile`);
+* an automatic one with no initialiser, and the zero and string steps
+  of an initialiser of one (`slice.volatile`): its indeterminate value
+  has no volatile read in the semantics, and its zeroing and string
+  copy are plain writes there.
+Tests: `vol_locals_refused` and `vol_local_leaf_refused` in
+`tests/lean/VolFlipTests.lean`, `tests/intake/reject/volatile-local-*.c`
+and `volatile-param-knr.c`.
+
 **Refused: a `const` common definition** (#1077,
 `slice.const-common`). `Slice.checkGlobal` refuses a common definition
 (a tentative definition under `-fcommon` or the `common` attribute,

@@ -8544,7 +8544,12 @@ non-volatile lvalue), so no access is silent (`vol_read_not_silent`,
   address (revealed then), and none for `a` or for the read of the bound
   value, before the body (`vol_param_entry_trace`). With two volatile
   parameters the writes follow the parameter list, where C17 asks only
-  that both bindings precede the body (6.5.2.2p4, 6.9.1p10). <a id="c17-59"></a>*More defined than C17 (6.5.2.2p4, 6.9.1p10): forbids* emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes.
+  that both bindings precede the body (6.5.2.2p4, 6.9.1p10). The intake
+  admits a prototyped definition's volatile parameter of the slice's
+  volatile objects since the third volatile flip, received at its
+  declared type (*What the intake admits*, [automatic objects and
+  parameters](#volatile-locals)); a K&R definition's stays refused, a
+  completeness limit (docs/COMPLETENESS.md). <a id="c17-59"></a>*More defined than C17 (6.5.2.2p4, 6.9.1p10): forbids* emitting the volatile parameter writes in another order than the parameter list's, an order the trace observes.
 * **Undefined behaviour.** A volatile access with no step is undefined
   (`Step.volUB`): a dead, out-of-bounds or misaligned access, or one with
   empty provenance (`vol_misaligned_ub`, `vol_misaligned_step_ub`), the clauses of an ordinary
@@ -8875,8 +8880,11 @@ statement (tests `tests/intake/reject/union-volatile-member.c`,
 compiler's proofs rely on two facts about the programs it compiles: a
 volatile object of static storage it lowers has a shape
 `Compile.volScopeB` accepts (`Proof.Iface.global_volScope`), and its
-automatic objects are in stack slots, of a declared type with no
-volatile bit (`FlatLayout.WF.volB_stack`). An unnamed bit-field is
+automatic objects are in stack slots, whose volatile bits are those of
+the slots' declared types: the live frames' volatile slot bytes
+(`Bridge.slotVolB`) join the static objects' (`FlatLayout.volB`, which
+excludes every stack byte, `FlatLayout.WF.volB_stack`) in the flat
+machine's volatile bytes (`Cfg.volAllB`). An unnamed bit-field is
 padding, not a member (6.7.2.1p12): its bits are its structure's padding
 leaves, volatile only when the structure is. A volatile access to an
 object whose type is not volatile is always defined (below). So if a
@@ -8941,7 +8949,7 @@ order by the boundary relation (docs/TARGET-SEMANTICS.md, *Volatile
 accesses*: `Abi.AccsMatch`, since decision 50's PR C2c; a
 read-modify-write instruction may make both events).
 
-<a id="volatile-intake"></a>**What the intake admits (volatile part (c), c-2c's first flip).** The
+<a id="volatile-intake"></a>**What the intake admits (volatile part (c), c-2c's first flip, and the third flip's automatic objects).** The
 intake admits objects with a volatile part of static storage duration
 (at file scope, `extern`, and `static` locals) of a volatile integer
 type of the slice other than `_Bool`, and arrays of fixed, positive
@@ -9009,10 +9017,38 @@ domain):
   6.7.6.3p15; `C.qtCompatIn`): `int f(void volatile **)` against
   `int f(void **)` is refused by the link check
   (`DriverTests.link_volPtr_compat`);
-* an automatic object or a parameter with a volatile part, and an
-  initialiser of one (`Slice.checkLocal`, `Slice.compInitStep`,
-  `slice.volatile`; `vol_locals_refused`): lifted with iii-2d's
-  volatile entry and initialisation writes;
+* <a id="volatile-locals"></a>**automatic objects and parameters with a
+  volatile part (the third flip), not a limit, are admitted** of the
+  same shapes, not `const` at any level, volatile at the innermost
+  elements (`Slice.checkLocal`, `Slice.autoVolTy`; a prototyped
+  definition's parameter is received at its declared type, 6.9.1p10,
+  and bound by `volEntry`'s volatile writes, *Parameters* above); an
+  automatic one's initialiser by its stores, each checked at the type
+  without its volatile qualifiers and run as a volatile write with its
+  event (`Slice.compInitStep`, `C.Step.initVol`, 6.7.9p13; tests
+  `vol_locals_admitted`, tests/intake/accept/volatile-locals.c,
+  volatile-int-param.c and retmem-volatile-param.c, and
+  tests/lean/VolLocalTests.lean's instance of Theorem 2'). Its
+  completeness limits, each refused (`slice.volatile` but the K&R one;
+  `vol_locals_refused`, `vol_local_leaf_refused`, tests/intake/reject/volatile-local-*.c):
+  * one not of those shapes (`_Bool`, a pointer, a structure or union,
+    a floating type; `Slice.checkObjTyV`), and a store into one;
+  * a `const volatile` one, at any array level (`C.arrayQuals`), and a
+    volatile array whose innermost elements are not volatile;
+  * an automatic one with no initialiser (`Slice.compFunction`): C17
+    leaves its value indeterminate, which the semantics has no volatile
+    read of (restriction 2); a jump past an initialiser is refused
+    already (`slice.jump-init`);
+  * the zero and string steps of an automatic one's initialiser, the
+    elements `volatile int a[3] = {1};` leaves out included
+    (6.7.9p21; `Slice.compInitStep`, tested with its diagnostic): the
+    semantics zeroes and copies a string by plain writes there
+    ([`c17-138`](#c17-138));
+  * a parameter of a K&R definition (`int f(b) volatile int b; { ... }`,
+    `slice.type`; tests/intake/reject/volatile-param-knr.c; docs/COMPLETENESS.md): its
+    received type, the promoted argument's, is not its declared one;
+  * a member access rooted at one (`Slice.checkVolMembers`, as for a
+    global below; `Admit.localPaths`);
 * a volatile object of pointer type (`Slice.volObjTy`, `slice.volatile`;
   `vol_ptr_objects_refused`, tests/intake/reject/volatile-ptr-dead-read.c
   and volatile-ptr-dead-store.c): read after its pointee died, or
@@ -12170,10 +12206,13 @@ startup memory holds them like any other static initialiser.
   initialiser's events are made, as for any refused construct reached
   after an effect.
   <a id="c17-138"></a>*Less defined than C17 (6.7.9p14, p15, 6.5.2.3p3), for automatic
-  initialisation: kept out by* `slice.init`
-  (see `Slice.strArrOk`; tests/intake/reject/string-init-volatile.c, and the member of a
-  volatile structure in tests/lean/IntakeTests.lean), besides
-  `slice.type` for the volatile object itself. A static one (`static
+  initialisation: kept out by* `slice.volatile`, the refusal of the zero
+  and string steps of an automatic object with a volatile part, at its
+  declared type (`Slice.compInitStep`, since the third volatile flip,
+  which admits the object; tests/intake/reject/string-init-volatile.c,
+  and the wide literal and the member of a volatile structure in
+  tests/lean/IntakeTests.lean, the structure refused besides as an
+  object, `Slice.checkLocal`). A static one (`static
   volatile char a[3] = "ab";`, or a file-scope volatile structure with
   such a member) takes no string step: its bytes are flattened startup
   data, with no `slice.init` (tests/lean/IntakeTests.lean); for which
@@ -14637,8 +14676,9 @@ numbers here are C17's (unchanged from C11).
   nothing in the statements changes. The intake applies its ordinary
   function checks to a `main` with parameters and adds no check of its
   own for the hosted forms, as before: a form `ArgvParams` boots can
-  still be refused for other reasons (a `volatile` parameter, outside
-  the slice's types). The freestanding link, whose
+  still be refused for other reasons (a `const volatile` parameter, or a
+  `volatile` one of a K&R definition, outside the slice, *What the
+  intake admits*). The freestanding link, whose
   startup code calls `main` with no arguments, still refuses it
   (`Driver/CLinkCheck.lean`, `mainProblem`).
 * **The target side** (not modelled yet). On x86-64 Linux the process
@@ -15269,7 +15309,7 @@ that direction are under *Restrictions of the supported domain* and
 | [Intake refusals for VLAs (the evaluated `sizeof *p` operand over shorter live storage)](#c17-1084-2) | 6.3.2.1p3, 6.5.3.4p2 | `slice.vla`, which refuses every `vlaSizeof` today (tests/lean/IntakeTests.lean `vla_nodes_rejected`), one current guard (on the witnesses `Slice.check` also reports `slice.type` and `slice.conv`, and the source path has the driver's `profile.vla`); 7b, which admits the VLA types and conversions, needs a guard on the operand's extent: `char a[2]; char (*p)[n] = (void *)&a; sizeof *p;` with `n = 3` reaches `.wrong` (the decay asks the row's three bytes of the two-byte `a`; `SemTestsVla.vla_sizeof_deref_short_ub`), where, on the entry's reading of the designation, C17 exempts the operand from decay and computes the size from the type, reading no byte |
 | [Known imprecisions (volatile compound assignments)](#c17-93) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`) and, independently, `slice.type` (a volatile pointer to a VLA; the `int (*volatile p)[n]` guard of tests/lean/IntakeTests.lean), until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a volatile VLA pointer's `p += e` reads last only, losing the defined early-read execution |
 | [Known imprecisions (early reads with a builtin or call left)](#c17-94) | 6.5.16.2p3, 6.5.6p8 | `slice.vla` (tests/lean/IntakeTests.lean `vla_nodes_forbidden`), a **blocker** of lifting it until [#320](https://github.com/kim-em/lean-verified-c-compiler/issues/320): a non-volatile VLA pointer's `p += e` (`vmPtrCompoundAssign`) reads early only of a pointer's bytes (`heldBytes`) and with no builtin left in `e`, an untaken `?:` arm included (`RExpr.earlyOk`), losing early-read executions that main's desugared `p = p + e` defined |
-| [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.volatile`, the automatic object with a volatile part and its initialiser (`Slice.checkLocal`, `Slice.compInitStep`, since c-2c; `Slice.strArrOk`'s `slice.init` behind them; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean), for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); since c-2c it is in the slice (*Volatile accesses*, *What the intake admits*) |
+| [String literals, *Refusals* (volatile)](#c17-138) | 6.7.9p14, p15, 6.5.2.3p3 | an automatic string step (`InitStep.string`) into an array with a volatile part or inside a volatile object (see `C.Step.initString` and `Slice.strArrOk`; for the steps from a designator's expansion see `C.Step.initStore`, `C.Step.initV`, `C.Step.initVol` and `C.Step.initZeroVol`): `slice.volatile`, the string step of an automatic object with a volatile part (`Slice.compInitStep`, since the third volatile flip, which admits a volatile array of the slice; tests/intake/reject/string-init-volatile.c, the wide `volatile unsigned short s[3] = u"ab"` and the volatile structure member in tests/lean/IntakeTests.lean, a volatile structure refused besides as an object, `Slice.checkLocal`), for a designated initialiser of a volatile-qualified object, or of an array of volatile elements, see `Driver.frontendSlice` and `Driver.VolInit.volDesignators` (`slice.volatile-designator`, a source-path guard) (tests/intake/reject/string-init-volatile-designator.c). A static volatile array takes no string step (its bytes are startup data); since c-2c it is in the slice (*Volatile accesses*, *What the intake admits*) |
 | [String literals, *Refusals* (enumerated arrays)](#c17-139) | 6.7.9p15, 6.7.2.2p4 | an array of an enumerated element type initialised from a wide literal: automatic (see `C.Step.initString`): `slice.init` (`Slice.strArrOk`); static, standalone or a member (an intake restriction): `slice.init` (`Slice.checkGlobalEnumStr`) (tests/lean/IntakeTests.lean, `enum E a[] = U"ab"`) |
 | [The decision-72 refusals](#the-decision-72-refusals) | 6.5p2, 6.2.5p20 | `slice.union-addr` (tests/intake/reject/union-addr.c; `d72_union_addr`) |
 | [Known imprecisions, *Pointer equality across union members*](#c17-1594-1) (two pointers to distinct union members' subobjects at one offset, or one past one member's array where another's ends, compare equal, `Mem.PtrEq.sameBlock`, where C17 has them unequal) | 6.5.9p6 | `slice.union-addr` where an operand is a union member's address within the comparison's expression (`Slice.unionCmp`, tests/intake/reject/union-addr-ptrcmp.c); not yet kept out where neither operand is so traced, as for pointers stored in an object first and compared later, passed through a call or converted back from an integer that was stored or computed on, or converted from a pointer to the whole union ([#1506](https://github.com/kim-em/lean-verified-c-compiler/issues/1506); *Not yet kept out*) |
