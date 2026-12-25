@@ -5305,6 +5305,8 @@ each batch was run once on its own.
 | `atom-nv-volatile` | C/Atomic | atomicAccessNV: volatile accepted | C/SemTestsAtomics `atomic_access` | not measured |
 | `atom-label-consume` | C/Atomic | labelOrder: `consume` kept | C/SemTestsAtomics `load_reads` | not measured |
 | `atom-armw-old` | C/Atomic | Mem.ARmw: stores the old value | C/SemTestsAtomics `exchange_swaps` | not measured |
+| `a51b-pick-nopicks` | C/Atomic | AtomicPick: the chunk need not pick | C/SemTestsAtomicPick `bool_no_atomic_pick` | not measured |
+| `a51b-pick-caschunk` | C/Atomic | AtomicPick: a compare-exchange judged at the object's chunk, not casChunk's | C/SemTestsAtomicPick `bool_cas_atomic_pick` | not measured |
 | `atom-cas-rank` | C/Atomic | casOrdersOk: no rank check | C/SemTestsAtomics `cas_order_ub` | not measured |
 | `atom-cas-loadorder` | C/Atomic | casOrdersOk: `release` failure allowed | C/SemTestsAtomics `cas_order_ub` | not measured |
 | `atom-store-result` | C/Atomic | storeResult: never `void` | C/SemTestsAtomics `store_writes` | not measured |
@@ -6726,8 +6728,9 @@ with their tests kept (adapted to the new premises).
 The rules mutated here are `C.CallStep.external`,
 `C.CallStep.externalMem` and `C.CallStep.placeMemRefused`, `C.RetShape`, `C.ExtRetVal`, `C.Step.extRet`,
 `C.Step.extRetNoreturnUB`, `C.EnvViolation`, `C.EnvRespOK` and
-`C.SigCovered`; see their definitions. The fifteen mutations below are
-not yet run (the weekly hosted run takes them); each changes a rule one
+`C.SigCovered`; see their definitions. The fourteen mutations below (a fifteenth, `q5-extretval-nofree`, was removed by PR C2-ext, below) have
+not yet had a hosted run (the weekly hosted run takes them; local runs
+are recorded under PR C2-ext, below); each changes a rule one
 assertion of `VerifiedCC/C/SemTestsCallOutMem.lean` or
 `VerifiedCC/C/SemTestsHandoff.lean` is meant to reject. The trackers'
 `ExtCallAt.mem` has none: `TrackerTheorems/` is outside the mutations'
@@ -6768,7 +6771,6 @@ with the same named targets:
 | `q5-extmem-dest` | C/Step | CallStep.externalMem: the pending frame does not keep the temporary | C/SemTestsCallOutMem `call_out_mem` | not measured |
 | `q5-retshape-mem` | C/Step | RetShape: a result returned in memory answered in the result type's shape | C/SemTestsCallOutMem `retShape_mem` | not measured |
 | `q5-extretval-ofabiret` | C/Step | ExtRetVal: a result returned in memory read as OfAbiRet reads it | C/SemTestsCallOutMem `extRetVal_reads` | not measured |
-| `q5-extretval-nofree` | C/Step | ExtRetVal: the temporary not freed | C/SemTestsCallOutMem `extRetVal_frees` | not measured |
 | `q5-extret-reset` | C/Step | Step.extRet: the resumed activation keeps its temporary | C/SemTestsCallOutMem `extRet_outDest` | not measured |
 | `q5-noreturn-extretval` | C/Step | Step.extRetNoreturnUB: the result read as OfAbiRet reads it | C/SemTestsCallOutMem `noreturn_mem_ret_ub` | not measured |
 | `q5-sig-outbound-mem` | C/AbiDomain | SigCovered: a call out with a result returned in memory not covered | C/SemTestsCallOutMem `sig_outbound_mem` | not measured |
@@ -6779,6 +6781,32 @@ with the same named targets:
 | `q5-extmem-untyped` | C/Step | CallStep.externalMem: the temporary has the result's declared type, so the callee cannot write a `const` member's bytes, and a `volatile` member keeps the temporary from being a callback's result object | C/SemTestsCallOutMem `call_out_mem_untyped` | not measured |
 | `q5-extmem-push` | C/Step | CallStep.externalMem: the call out pushes no view | C/SemTestsHandoff `external_pushes` | not measured |
 | `q5-placemem-pre` | C/Step | CallStep.placeMemRefused: refused whether or not the precondition holds | C/SemTestsCallOutMem `refused_needs_pre` | not measured |
+
+## Quake Q5 PR C2-ext: a call out's result buffer lives until the end of the full expression
+
+The rules mutated here are `C.CallStep.externalMem` and `C.ExtRetVal`.
+PR C2-ext removed `q5-extretval-nofree` (the return no longer frees the
+buffer), re-anchored `q5-extmem-dest`, `q5-extmem-untyped`,
+`q5-extmem-push`, `q5-placemem-refused` and `q5-placemem-noplace` on
+the new text of `externalMem` and `placeMemRefused` (the buffer is
+placed with `Mem.Reveal` and shared, not exposed, and no longer converted
+with `ToAbi`), with the same named targets, and added the four below,
+each killed by its named test in VerifiedCC/C/SemTestsCallOutMem.lean
+when run locally.
+
+Known ELSEWHERE: `q5-placemem-refused` (the refusal of an unplaceable
+buffer made undefined) is rejected first by an unchanged proof,
+`VerifiedCC/C/SemTestsVarargs.lean:2324` (`| call _ hcs => subst hw;
+cases hcs`), whose claim no longer holds once `placeMemRefused` goes to
+`.wrong`, so its named test `call_mem_refused` is not reached. This
+predates PR C2-ext and is passed to the test infrastructure.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `q5-c2e-extretval-free` | C/Step | ExtRetVal: the return frees the temporary before the end of the full expression | C/SemTestsCallOutMem `extRetVal_keeps` | not measured |
+| `q5-c2e-extmem-tmp` | C/Step | CallStep.externalMem: the temporary not among the full expression's temporaries | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
+| `q5-c2e-extmem-base` | C/Step | CallStep.externalMem: the temporary not in the caller's base | C/SemTestsCallOutMem `call_out_mem_tmps` | not measured |
+| `q5-c2e-extmem-exposed` | C/Step | CallStep.externalMem: the buffer is exposed, so it becomes a candidate for an integer-to-pointer conversion | C/SemTestsCallOutMem `call_out_mem_unexposed` | not measured |
 
 ## #440 PR 3b: conversions between pointers and integers
 
@@ -9094,6 +9122,11 @@ Registered and run once on the PR.
 | `va-arg-list-uses` | Slice | checkVaUses: a list va_arg reads may escape | LowerTests `va_arg_list_uses` | not measured |
 | `va-arg-list-copy` | Slice | vaTainted: a va_copy from a list that escapes does not taint its destination | LowerTests `va_arg_list_copy` | not measured |
 | `va-arg-list-copy-round` | Slice | vaTainted: one round, not the fixpoint | LowerTests `va_arg_list_copy` | not measured |
+| `va-list-init-unchecked` | Slice | checkVaUses: an automatic va_list object with an initialiser is not refused (decision 72) | LowerTests `va_list_init` | not measured |
+| `va-list-init-length` | Slice | Slice.vaListTy: an array of the va_list structure of any length is a va_list | LowerTests `va_list_init` (the two-structure array) | not measured |
+| `va-list-init-unqual` | Slice | Slice.vaListTy: a const va_list is not a va_list (as vaListObjTy) | LowerTests `va_list_init` (the const list) | not measured |
+| `va-list-init-any-ty` | Slice | Slice.vaListTy: no array of one va_list structure is a va_list | LowerTests `va_list_init` | not measured |
+| `va-list-init-every-ty` | Slice | Slice.vaListTy: every array type is a va_list | LowerTests `va_list_init` (the int[2]) | not measured |
 
 ## The trailing-array level (`Profile.flexArrays`, S2a of #1037)
 
@@ -9149,6 +9182,42 @@ Registered and run on the PR.
 | `ic-extsyms-reader-empty` | Target/ImageCommons | modelCommons: an evidence component lists no external names, not its input's | ImageCommonsTests `extSyms_read` | not measured |
 | `ic-extsyms-unchecked` | Target/ImageCommons | extSymsProblems: a component's external names are not compared with its input's | ImageCommonsTests `extSyms_checked` | not measured |
 | `ic-extsyms-image-ours` | Target/ImageCheck | imageExtSyms: a relocation in our pieces counts as a foreign reference | ImageCommonsTests `extSyms_read` | not measured |
+
+## Atomics A5-2: `Typed`'s `atom` flag (docs/design/ATOMICS.md)
+
+The arms of `Typed.node'` at `atom := true` (the value forms of the
+atomic load, store, exchange, integer read-modify-write and the fences)
+and their helpers (`atomTyOf`, `atomArithOp`, `atomConv`, `atomWidthOk`,
+`atomView`). Each mutation is killed by its named test in
+tests/lean/AtomTypedTests.lean, which imports no proof. Registered and
+run on the PR. Not registered, as equivalent mutants: dropping
+`!qIsBool ct` from the read-modify-write arm (`arithOk` already refuses a
+`_Bool` computation type), and `C.atomicAccessOf` for
+`C.atomicAccessNV` in `atomTyOf` (`QualType.slice?` of the object's
+type, which keeps its qualifiers, already refuses a volatile object).
+The threading of the flag changed the text of 23 earlier Typed mutations
+(`typed1-*`, `m4*`, `agg-b-typed-*`, `m4-ovf-typed-mul-untyped`); their
+hunks carry the new column, with the same change.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `a52-load-order` | Frontend/Typed | an atomic load with a store order (release, acq_rel) is typed | tests/lean/AtomTypedTests `atom_orders` | not measured |
+| `a52-load-result` | Frontend/Typed | an atomic load's type need not be its object's non-atomic type | tests/lean/AtomTypedTests `atom_results` | not measured |
+| `a52-load-buffer` | Frontend/Typed | the buffer form of an atomic load is typed | tests/lean/AtomTypedTests `atom_buffer_refused` | not measured |
+| `a52-load-flag` | Frontend/Typed | an atomic load is typed at atom := false | tests/lean/AtomTypedTests `atom_false_refused` | not measured |
+| `a52-store-order` | Frontend/Typed | an atomic store with a load order (consume, acquire, acq_rel) is typed | tests/lean/AtomTypedTests `atom_orders` | not measured |
+| `a52-store-val` | Frontend/Typed | an atomic store's value need not be of the object's non-atomic type | tests/lean/AtomTypedTests `atom_results` | not measured |
+| `a52-xchg-result` | Frontend/Typed | an atomic exchange's type need not be its object's non-atomic type | tests/lean/AtomTypedTests `atom_results` | not measured |
+| `a52-rmw-bool` | Frontend/Typed | an atomic read-modify-write of a _Bool object is typed | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-rmw-op` | Frontend/Typed | atomArithOp: a multiplication has a locked read-modify-write | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-width-flip` | Frontend/Typed | atomWidthOk: the computation type may be narrower than the object's type, not wider | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-width-drop` | Frontend/Typed | an atomic read-modify-write's computation type may be narrower than the object's type | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-conv-drop` | Frontend/Typed | an atomic read-modify-write's conversions are unchecked | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-conv-from` | Frontend/Typed | atomConv: the conversion back from the computation type may be any | tests/lean/AtomTypedTests `atom_rmw_shape` | not measured |
+| `a52-fence-type` | Frontend/Typed | a fence of any type is typed | tests/lean/AtomTypedTests `atom_results` | not measured |
+| `a52-init-view` | Frontend/Typed | atomView: an _Atomic subobject is initialised at its atomic type, which has no slice type | tests/lean/AtomTypedTests `atom_init_typed` | not measured |
+| `a52-init-vol-drop` | Frontend/Typed | atomVolInit: no subobject is a volatile atomic one, so its store is typed at its base type | tests/lean/AtomTypedTests `atom_init_volatile_refused` | not measured |
+| `a52-init-vol-above` | Frontend/Typed | atomVolInit: an enclosing volatile object is not looked at (`C.volAbove`) | tests/lean/AtomTypedTests `atom_init_volatile_refused` | not measured |
 
 ## Quake Q5 PR 4a: the intake admits memory-result definitions
 

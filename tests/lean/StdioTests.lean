@@ -1112,7 +1112,7 @@ library function listed, a `CallStep.externalMem` step breaks
 `CallsOK`. -/
 theorem not_callsOK_unlisted_mem {S : Linked} {W : World} {syms : String → Nat} {A : Nat → Prop} {e : RExpr}
     {c : ExprCont} {k : Cont} {a : Act} {stk : List Frame} {m : Mem} {log : List Event}
-    {fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt m₄ r₀ m₅}
+    {fn args fty gen ty kids e' p vs fps b sb blk sym h t knr m₁ abis m₂ m₃ n al m₃' bt m₄ a₀ blkT}
     (hW : W.libc = []) (hc : ¬ ExprConflict e) (hrmw : e.rmwOpen = false)
     (hp : Plug e (.op (.call fn args fty gen) ty kids) (.hole fps.flatten) e')
     (hv : valsOf kids = some (.ptr p :: vs, fps)) (hnc : NoConflict fps)
@@ -1126,11 +1126,10 @@ theorem not_callsOK_unlisted_mem {S : Linked} {W : World} {syms : String → Nat
     (hrm : retInMem S.target (S.comps a.unit) (S.enums a.unit) fty.ret.ty = true)
     (hsz : objSize S.target (S.comps a.unit) (S.enums a.unit) fty.ret.ty = some n) (hag : objAlign S.target (S.comps a.unit) (S.enums a.unit) fty.ret.ty = some al)
     (hal' : m₃.alloc n al .untyped (.object true) .unit false = (m₃', bt))
-    (hto : ToAbi S.target (S.comps a.unit) (S.enums a.unit) m₃' (.pointer fty.ret) (.ptr (.blk bt 0 .whole)) m₄ r₀)
-    (hcl' : m₄.ExposeClosure [.ptr (.blk bt 0 .whole)] m₅) :
+    (hr : m₃'.Reveal bt m₄ a₀) (hbt : m₄.blocks bt = some blkT) :
     ¬ CallsOK S W syms A (.expr e c k a stk m, log) :=
   not_callsOK_unlisted (sp := 0) hW hc hrmw
-    (.externalMem hp hv hnc hn hb hal hk hx hna hva hpre hta hl hcl hrs hrm hsz hag hal' hto hcl')
+    (.externalMem hp hv hnc hn hb hal hk hx hna hva hpre hta hl hcl hrs hrm hsz hag hal' hr hbt)
 
 end CallsOK
 

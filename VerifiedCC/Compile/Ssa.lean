@@ -134,9 +134,9 @@ def renI (u d : ATemp → Nat) : Instr → Instr
   | .vstore p v al => .vstore (renE u p) (renE u v) al
   | .ptrAddDyn x p k sub st => .ptrAddDyn (renT d x) (renE u p) (renE u k) sub (renE u st)
   | .ptrDiffDyn x p q st => .ptrDiffDyn (renT d x) (renE u p) (renE u q) (renE u st)
-  | .aload x p al o fn => .aload (renT d x) (renE u p) al o fn
+  | .aload x p al o k => .aload (renT d x) (renE u p) al o k
   | .astore p v al o => .astore (renE u p) (renE u v) al o
-  | .armw op x p v al o fn => .armw op (renT d x) (renE u p) (renE u v) al o fn
+  | .armw op x p v al o k => .armw op (renT d x) (renE u p) (renE u v) al o k
   | .afence o => .afence o
   | .vaStart p => .vaStart (renE u p)
   | .vaEnd p => .vaEnd (renE u p)
@@ -559,6 +559,12 @@ end Ssa
 
 /-- **SSA construction of a unit** (docs/design/SSA.md, 3.1). -/
 def ssa (g : IR.Cfg.Unit) : IR.Cfg.Unit := { g with funcs := g.funcs.map Ssa.func }
+
+/-- **SSA construction of the functions `q` selects**, the others left
+as they are: what a pass whose rewriting breaks SSA form applies to the
+functions it rewrote (docs/design/SSA.md, 3.6). -/
+def ssaSel (q : IR.Cfg.Func → Bool) (g : IR.Cfg.Unit) : IR.Cfg.Unit :=
+  { g with funcs := g.funcs.map fun f => if q f then Ssa.func f else f }
 
 /-- A function through the middle end: linearised, pruned
 (`Cfg.pruneFunc`), then in SSA form. -/

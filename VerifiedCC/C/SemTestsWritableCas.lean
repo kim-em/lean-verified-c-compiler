@@ -22,7 +22,7 @@ namespace VerifiedCC.C.SemTestsWritable
 open LeanCFrontend LeanCFrontend.Ast VerifiedCC.C
 open VerifiedCC.C.SemTests (T intTy ctxA)
 open VerifiedCC.C.SemTestsAtomics (aIntTy caIntTy lv vE aMem cell loadE same_int_ne accNV_aInt acc_int
-  intBytes_ints exposeInts_eq load_cell_val)
+  intBytes_ints exposeInts_eq load_cell_val loadV_det)
 
 def pW : Member := { name := some "w", type := aIntTy, offset := 0, align := 4 }
 def pC : Member := { name := some "c", type := caIntTy, offset := 4, align := 4 }
@@ -101,7 +101,7 @@ are writable. -/
 theorem casFail_mut_member : ∃ acc r m', AtomicStep ctxA (casP 0) pMem acc r m' :=
   ⟨_, _, _, AtomicStep.casFail (obj := lv aIntTy) (ex := lv intTy) (des := vE) (weak := false) (wb := false)
     (so := .seqCst) (fo := .seqCst) (ty := intTy) (f₁ := []) (d := .int 7)
-    rfl accNV_aInt rfl acc_int (SemTestsOverflow.noConflict_first []) (pair_load 0 (.inl rfl))
+    rfl accNV_aInt rfl acc_int (SemTestsOverflow.noConflict_first []) (.ofLoad (pair_load 0 (.inl rfl)) (by simp))
     ⟨_, rfl, ⟨rfl, fun j k _ hj hm ⟨_, hc⟩ => pair_w_not_const (by have : (Chunk.int 4 true).size = 4 := rfl; omega) (BitVec.lt_of_getLsbD hm) hc⟩⟩
     (loadE 5 3 0 pMem rfl) (same_int_ne _ (by decide)) (.inl rfl) (fun h => by cases h)
     ⟨_, _, rfl, rfl, (by writable_bytes), rfl⟩⟩
@@ -117,13 +117,13 @@ theorem casFail_const_member : ¬ ∃ acc r m', AtomicStep ctxA (casP 4) pMem ac
     rw [show accessOf ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv intTy).ty = some (.int 4 true, 4) from rfl] at hex
     cases hacc; cases hex
     obtain ⟨hl, -⟩ := hm
-    obtain ⟨rfl, rfl, -, -⟩ := load_pair (m := pMem) rfl (.inr rfl) hl
+    obtain ⟨rfl, rfl, -, -⟩ := load_pair (m := pMem) rfl (.inr rfl) (loadV_det hl (pair_load 4 (.inr rfl)))
     obtain ⟨rfl, rfl, -, -⟩ := load_cell_val (m := pMem) (b := 1) rfl he
     cases hs
   | casFail _ hacc _ _ _ hl hw =>
     rw [show atomicAccessNV ctxA.L.target (ctxA.L.enums ctxA.act.unit) (lv aIntTy).ty = some (.int 4 true, 4) from rfl] at hacc
     cases hacc
-    obtain ⟨-, -, rfl, rfl⟩ := load_pair (m := pMem) rfl (.inr rfl) hl
+    obtain ⟨-, -, rfl, rfl⟩ := load_pair (m := pMem) rfl (.inr rfl) (loadV_det hl (pair_load 4 (.inr rfl)))
     obtain ⟨_, hb, hw⟩ := hw
     simp only [pMem, aMem, ↓reduceIte, Option.getD_some, Option.some.injEq] at hb; subst hb
     exact Block.not_writableBytes_of_constAt (blk := pairBlk) (j := 4) (k := 0) (by decide) (by decide) (by decide)
