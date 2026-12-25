@@ -292,10 +292,10 @@ theorem funcScalar_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo
       Typed.jumps false false b.body = true ∧ Typed.labelsOk b.body = true := by
     cases fl <;> simp only [Typed.func, Typed.defRetMemOk, hns, Bool.false_and, Bool.or_false, Bool.and_eq_true,
       decide_eq_true_eq] at h
-    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs, -⟩ := h
       exact ⟨hsz, fun p hp => .inl (List.all_eq_true.mp hps p hp), beq_iff_eq.mp hpty, nofun, hft, hbnd, hst, hj,
         hlabs⟩
-    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, ⟨hft, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs, -⟩ := h
       refine ⟨hsz, fun p hp => ?_, beq_iff_eq.mp hpty, fun _ => fltList_beq hpflt, hft, hbnd, hst, hj, hlabs⟩
       rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp hps p hp) with h | h
       · exact .inl h
@@ -489,10 +489,10 @@ theorem funcMem_ok {P : Program} {f : FunctionDecl} {b : FunctionBody} {fl vo : 
         simp only [Slice.namedType, Frontend.Slice.defType_ret] at this
         exact absurd (by show f.type.ret.ty.nonAtomic = _; rw [hc]; rfl) this
     cases fl <;> simp only [Typed.func, hnf, Bool.false_or, Bool.and_eq_true, decide_eq_true_eq] at h
-    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hdm, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, ⟨hdm, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs, -⟩ := h
       exact ⟨hsz, fun p hp => .inl (List.all_eq_true.mp hps p hp), beq_iff_eq.mp hpty, nofun, hdm, hbnd, hst, hj,
         hlabs⟩
-    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, ⟨hdm, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs⟩ := h
+    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨-, -⟩, hsz⟩, hps⟩, hpty⟩, hpflt⟩, ⟨hdm, -⟩⟩, hbnd⟩, hst⟩, -⟩, hj⟩, hlabs, -⟩ := h
       refine ⟨hsz, fun p hp => ?_, beq_iff_eq.mp hpty, fun _ => fltList_beq hpflt, hdm, hbnd, hst, hj, hlabs⟩
       rcases Bool.or_eq_true_iff.mp (List.all_eq_true.mp hps p hp) with h | h
       · exact .inl h

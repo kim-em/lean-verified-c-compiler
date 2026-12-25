@@ -483,7 +483,7 @@ structure the slice copies (`Slice.copyOk`, `checkAggAssign`;
 `Typed.aggAssignOk`): of the slice (`compOk`), of 1 to 4096 bytes
 (`maxCopySize`), padding bytes allowed (since the nauty padding lift), and whose members at any depth
 are only of integer, pointer, `float` and `double` (since #949), enumerated with a kind of the
-slice (since docs/design/ENUMS.md E4: `enumSliceKind?`, so not one byte wide, bit-precise,
+slice (since docs/design/ENUMS.md E4: `enumSliceKind?`, so not `bool`-backed (one-byte kinds since E5a), bit-precise,
 128-bit or incomplete; a GNU enumeration with a constant outside `int` whose compatible kind is of the slice is one since E3b), array (of a nonzero
 length) or such structure types, none a bit-field or `volatile` (so no union, `long double`,
 atomic or complex member, no other enumerated one, and no flexible array member;

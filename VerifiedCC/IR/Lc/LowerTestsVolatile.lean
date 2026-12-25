@@ -1142,9 +1142,11 @@ def entryReadsOf (fl : Bool) (src : String) : Option (Bool × Nat) :=
 #guard [false, true].map (entryReadsOf · "int f(volatile int *p, int x) { volatile int y = x; return *p + y; }") =
   [some (true, 0), some (true, 0)]
 -- A read-modify-write of a volatile parameter reads it by `readKind`, a
--- `vload`, not `entry` (`convKind` tests the read's shape, and the
--- operand of `x++` or `x += 2` is `x` at its declared volatile type): the
--- only `entry` read is the prologue's.
+-- `vload`, not `entry`: `x++`, `x += 2` and `--x` lower through the
+-- read-modify-write branches, which call `readKind` directly, and the
+-- lvalue conversion of `return x`, which `convKind` classifies, is
+-- unmarked and of `x` at its declared volatile type. The only `entry`
+-- read is the prologue's.
 #guard [false, true].map (entryReadsOf · "int f(volatile int x) { x++; x += 2; --x; return x; }") =
   [some (true, 1), some (true, 1)]
 
@@ -1481,9 +1483,9 @@ theorem c_vol_param_prologue {E : C.EnvSpec} {log : List Event} (k : C.Cont) :
       C.Step L E log s₁₅ (some evC) s₁₆ ∧ C.Step L E log s₁₆ none s₁₇ ∧
       C.Step L E log s₁₇ none (.stmt bodyXC.body (.seq [] (.endBlock [] k)) actXC [] m') := by
   refine ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, .block .nil, .nullSeq,
-    .initS (b := 0) (lv := pX.var) rfl rfl (.inl rfl), .initStore rfl (fun _ h => nomatch h),
+    .initS (b := 0) (lv := pX.var) rfl rfl (.inl rfl), .initStore rfl,
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
-      (.unfold (n := .conv .lvalue _ false false []) (cat := .rvalue) rfl),
+      (.unfold (n := .conv .lvalue _ true false []) (cat := .rvalue) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.load (c := .int 4 true) (al := 4) (b := 0) (off := 0) rfl rfl
@@ -1492,9 +1494,9 @@ theorem c_vol_param_prologue {E : C.EnvSpec} {log : List Event} (k : C.Cont) :
     .initVol (c := .int 4 true) (al := 4) (base := 16) rfl rfl
       (.mk (.blk rfl rfl rfl (by decide) (aligned0 rfl rfl (by decide))) rfl rfl) (.known rfl rfl rfl) (.int rfl),
     .initNil, .nullSeq,
-    .initS (b := 1) (lv := pC.var) rfl rfl (.inl rfl), .initStore rfl (fun _ h => nomatch h),
+    .initS (b := 1) (lv := pC.var) rfl rfl (.inl rfl), .initStore rfl,
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
-      (.unfold (n := .conv .lvalue _ false false []) (cat := .rvalue) rfl),
+      (.unfold (n := .conv .lvalue _ true false []) (cat := .rvalue) rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) (.kid (i := 0) rfl .here)) (.localVar rfl),
     .exprStep (noConflict_le1 _ (by decide)) (.of_plug (by rfl) .here)
       (.load (c := .int 1 true) (al := 1) (b := 1) (off := 0) rfl rfl
@@ -1509,9 +1511,9 @@ block 0, `c`'s at block 1, in `actXC`), so `RedUB.volObj`, which asks
 `¬ C.EntryRead`, makes neither undefined: the trace's loads are the only
 steps of those redexes' rules that apply. -/
 theorem c_entry_reads :
-    C.EntryRead ⟨L, actXC⟩ (.op (.conv .lvalue (.mk (.var (.local "x")) (.mk (.int .int) {} none) .lvalue default) false false [])
+    C.EntryRead ⟨L, actXC⟩ (.op (.conv .lvalue (.mk (.var (.local "x")) (.mk (.int .int) {} none) .lvalue default) true false [])
       (.mk (.int .int) {} none) [.loc (.blk 0 0 .whole) []]) ∧
-    C.EntryRead ⟨L, actXC⟩ (.op (.conv .lvalue (.mk (.var (.local "c")) (.mk (.int .char) {} none) .lvalue default) false false [])
+    C.EntryRead ⟨L, actXC⟩ (.op (.conv .lvalue (.mk (.var (.local "c")) (.mk (.int .char) {} none) .lvalue default) true false [])
       (.mk (.int .char) {} none) [.loc (.blk 1 0 .whole) []]) :=
   ⟨⟨pX, by simp [actXC, bodyXC], rfl, rfl, rfl⟩, ⟨pC, by simp [actXC, bodyXC], rfl, rfl, rfl⟩⟩
 

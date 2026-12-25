@@ -2630,8 +2630,8 @@ theorem iz_dest {a : Act} (ha : a.unit = 0) {blk : Block} (hok : ReadOK blk 0 4 
     ⟨by decide, hal, hobj, by omega, hdv, h4, by decide, hvol⟩
   unfold IntDestOK; rw [ha]
   match j, hj with
-  | 0, _ => exact ⟨0, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 0 (by decide) (by decide), by decide⟩
-  | 1, _ => exact ⟨4, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 4 (by decide) (by decide), by decide⟩
+  | 0, _ => exact ⟨0, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 0 (by decide) (by decide), by decide, rfl⟩
+  | 1, _ => exact ⟨4, izUInt, 4, false, 4, rfl, rfl, rfl, rfl, hok' 4 (by decide) (by decide), by decide, rfl⟩
 
 /-- **`struct rec t = { 0, 0 };`** leaves `t`'s 8 bytes zero, in a live
 object block of at least 8 bytes, recorded alignment a multiple of 4,

@@ -2502,6 +2502,7 @@ already compiles.
 | `m4s-compok-packed` | Frontend/Slice | compOk: packed structures | tests/lean/StructsTests `comp_ok` | not measured |
 | `m4s-incomplete-members` | Frontend/Slice | checkIncomplete: an incomplete table entry that lists members is admitted | tests/lean/StructsTests `incomplete_with_members` | not measured |
 | `m4s-linked-forward` | Frontend/Slice | checkIncomplete: an entry that lists completions of other units (linkedForward) is admitted | tests/lean/StructsTests `linked_forward_refused` | not measured |
+| `m4s-linked-compatible` | Frontend/Slice | checkIncomplete: an entry that lists compatible definitions of other units (linkedCompatible) is admitted | tests/lean/StructsTests `linked_compatible_refused` | not measured |
 | `m4s-may-alias-composite` | Frontend/Slice | checkMayAlias: a structure or union defined with may_alias is admitted | tests/lean/IntakeTests `may_alias_composite_rejected` | not measured |
 | `m4s-may-alias-member` | Frontend/Slice | checkMayAlias: a member of the table with a may_alias type is admitted | tests/lean/IntakeTests `may_alias_member_fn_rejected` | not measured |
 | `m4s-may-alias-global` | Frontend/Slice | checkMayAlias: an object with a may_alias type gets no slice.may-alias | tests/lean/IntakeTests `may_alias_rejected` | not measured |
@@ -2950,7 +2951,7 @@ The intake is unchanged (closing is not in the main theorems).
 | `m4v-ptr-expose-store` | C/Step | VolStep.store: the event's value is `ToAbi`'s, which exposes a pointer's pointee | C/SemTestsVolatile `vol_ptr_store_private` | not measured |
 | `m4v-placed` | C/Step | Step.volUB: no `Mem.RevealMore`, so an access undefined for some placements only is defined | C/SemTestsVolatile `vol_bool_placement_ub` | not measured |
 | `m4v-zero-order` | C/Step | Step.initZeroVol: the last pending step is taken, so a volatile element may be zeroed before an earlier one | C/SemTestsVolatile `vol_zero_all_in_order` | not measured |
-| `m4v-zero-split` | C/Step | Step.initZeroSplit: never applies, so `volatile int a[2] = {};` is stuck | C/SemTestsVolatile `vol_zero_all_split` | not measured |
+| `m4v-zero-split` | C/Step | Step.initZeroSplit: never applies to a volatile array, so `volatile int a[2] = {};` is stuck | C/SemTestsVolatile `vol_zero_all_split` | not measured |
 | `m4v-record-all` | C/Step | recordEv: the event is recorded for every pending external call, not only the nearest | C/SemTestsVolatile `vol_step_event_nearest` | not measured |
 | `m4v-param-unrevealed` | C/Step | Step.initVol: the block must already be revealed, so a fresh volatile parameter is never written | C/SemTestsVolatile `vol_param_entry_trace` | not measured |
 
@@ -5563,7 +5564,6 @@ still refuses them. The named tests are in
 | `m4sv-volin-unnamed` | C/Value | VolIn: an unnamed volatile bit-field counts | C/SemTestsStructAbi `unnamed_vol_novol` | not measured |
 | `m4sv-covers-unnamed` | C/Layout | memberCovers: an unnamed bit-field covers the bytes of its bits | C/SemTestsStructAbi `pad_at_unnamed_bitfield` | not measured |
 | `m4sv-initaggub-void` | C/Step | Step.initAggUB: the missing value into an unlaid-out structure is stuck | C/SemTestsStructAbi `init_enum_missing_wrong` | not measured |
-| `m4sv-initstore-volabove` | C/Step | Step.initStore: a structure store under a volatile object has a rule | C/SemTestsStructAbi `init_vol_outer_member_stuck` | not measured |
 | `m4sv-extret-step-unit` | C/Step | Step.extRet: unit 0's table | C/SemTestsStructAbi `extRet_agg_step` | not measured |
 | `m4sv-missingagg-size` | C/Step | ToAbiRet.missingAgg: any number of bytes | C/SemTestsStructAbi `toAbiRet_missing_agg` | not measured |
 | `m4sv-initagg-store` | C/Mem | InitAgg: stores nothing | C/SemTestsStructAbi `bind_agg_param` | not measured |
@@ -6101,7 +6101,6 @@ test. Each mutant below was run once (`scripts/mutation_check.py`,
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
 | `ea-chunk-enum` | C/Value | chunkOf: a complete enumerated type has no chunk (no access) | C/SemTestsEnumAccess `enum_load_steps` | not measured |
-| `ea-chunk-onebyte` | C/Value | chunkOf: a one-byte enumerated type has its compatible type's chunk | C/SemTestsEnumAccess `access_penum_none` | not measured |
 | `ea-chunk-bits` | C/Value | chunkOf: an enumerated type with a bit-precise compatible type has that type's integer chunk | C/SemTestsEnumAccess `access_bits_enum_none` | not measured |
 | `ea-chunk-sign` | C/Value | chunkOf: an enumerated type's chunk is unsigned whatever its compatible type | C/SemTestsEnumAccess `senum_load_negative` | not measured |
 | `ea-volabi-width` | C/Value | VolAbi.enum: an enumerated value's event is `int`'s width, not its compatible type's | C/SemTestsEnumAccess `vol_wenum_abi` | not measured |
@@ -6134,7 +6133,6 @@ killed by the named test. The compiler's proofs were not run against the mutants
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
-| `ei-kind-size` | Frontend/Slice | enumSliceKind?: a one-byte (packed) enumerated type has a slice kind | IntakeTests `ei_onebyte_refused` | not measured |
 | `ei-slice-arm` | Frontend/Slice | CType.slice?: an enumerated type has no slice type | IntakeTests `ei_enum_object_admitted` | not measured |
 | `ei-sliceV-arm` | Frontend/Slice | CType.sliceV?: an enumerated type has no slice type at the volatile views | IntakeTests `ei_typed_enum_object_admitted` | not measured |
 | `ei-held-ptr` | Frontend/Slice | CType.enumHeld: a pointer to an enumerated type holds none (`enumPtrCompat` admits `enum E **` for `unsigned **`) | IntakeTests `ei_enum_ptr_compat_deep` | not measured |
@@ -6142,7 +6140,7 @@ killed by the named test. The compiler's proofs were not run against the mutants
 | `ei-typed-compound` | Frontend/Typed | node': a compound assignment computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
 | `ei-typed-incdec` | Frontend/Typed | node': `++`/`--` computed in an enumerated type is typed | IntakeTests `ei_typed_enum_compute_refused` | not measured |
 | `ei-conv-vararg` | Frontend/Slice | checkConv: the default argument promotion of an enumerated value is in (since E5b inverted: it is refused, `ei_enum_vararg_admitted`) | IntakeTests `ei_enum_vararg_refused` | not measured |
-| `ei-member` | Frontend/Slice | memberEnumOk: every enumerated member is of the slice | IntakeTests `ei_member_onebyte_refused` | not measured |
+| `ei-member` | Frontend/Slice | memberEnumOk: every enumerated member is of the slice | IntakeTests `ei_member_boolenum_refused` | not measured |
 | `ei-global-wstr` | Frontend/Slice | checkGlobalEnumStr: a static enumerated array initialised from a wide string is in (c17-139) | IntakeTests `ei_static_enum_wstr_refused` | not measured |
 | `ei-ptrdiff-slice` | Frontend/Slice | checkExpr: a pointer subtraction of an enumerated type is in | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
 | `ei-ptrdiff-typed` | Frontend/Typed | node': a pointer subtraction of an enumerated type is typed | IntakeTests `ei_ptr_diff_enum_refused` | not measured |
@@ -6246,6 +6244,28 @@ against `int`'s range.
 | `e3b-kind-gnuwide` | Frontend/Slice | enumSliceKind?: a GNU enumeration with a constant outside `int` has no slice kind | IntakeTests `e3b_gnuwide_admitted` | not measured |
 | `e3b-kind-compat` | Frontend/Slice | enumSliceKind?: an enumeration whose constants have its type (`constantsHaveEnumType`, a C23 fixed-underlying one too) has the kind `unsigned int`, not its compatible type (no change where that already is `unsigned int`) | IntakeTests `e3b_gnuwide_kind` | not measured |
 | `e3b-const-range` | Frontend/Typed | constOk: a constant is checked against `int`'s range, not its type's (a range-check mutant: `WIDE = 4294967296UL` as a value is refused) | IntakeTests `e3b_gnuwide_admitted` | not measured |
+
+## Enumerated types: one-byte enums (ENUMS.md E5a)
+
+E5a gives a one-byte enumerated type (a GCC `packed` one, compatible
+with `unsigned char` or `signed char`) its compatible type's chunk and a
+slice kind, and keeps out C23's `enum E : bool`. So `ea-chunk-onebyte`
+and `ei-kind-size`, which gave a one-byte type the chunk and the kind
+before E5, are retired with the size tests; `ea-chunk-enum`,
+`ea-chunk-bits`, `ea-chunk-sign`, `e3b-kind-gnuwide` and
+`e3b-kind-compat` are re-anchored to the new conditions, their changes
+the same, and so are the four `m72-union-unseq-*` mutants whose hunks
+name `Expr.reprAccess` (it now takes the enum table); `ei-member`'s test
+is now `ei_member_boolenum_refused`. These mutants undo the admission at either site, or let the
+`bool`-backed type in.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `e5a-chunk-onebyte` | C/Value | chunkOf: a one-byte enumerated type has no chunk | C/SemTestsEnumAccess `access_penum` | not measured |
+| `e5a-chunk-bool` | C/Value | chunkOf: a `bool`-backed enumerated type has its compatible type's integer chunk | C/SemTestsEnumAccess `access_benum_none` | not measured |
+| `e5a-kind-onebyte` | Frontend/Slice | enumSliceKind?: a one-byte enumerated type has no slice kind | IntakeTests `e5a_onebyte_admitted` | not measured |
+| `e5a-kind-bool` | Frontend/Slice | enumSliceKind?: a `bool`-backed enumerated type has a slice kind | IntakeTests `e5a_boolenum_refused` | not measured |
+| `e5a-repr-enum` | Frontend/Slice | Expr.reprAccess: a one-byte enumerated access through a union member or a dereference is not a byte access (`slice.union-unseq`) | IntakeTests `e5a_onebyte_repr_unseq` | not measured |
 
 ## Enumerated types: parameters (ENUMS.md E2c)
 
@@ -8952,6 +8972,38 @@ retargeted mutants, `c-r4-extern-const` names
 | `wr-bindparams-store` | C/Step | BindParams.cons: a parameter bound by a store | C/SemTestsWritable `const_param_binds` | not measured |
 | `wr-litstore-store` | C/Expr | Red.litStore: a compound literal's member stored, not initialised | C/SemTestsWritable `const_lit_inits` | not measured |
 
+## Inherited volatility in initialisation (the third volatile flip, F1)
+
+A member of a volatile object is volatile (C17 6.5.2.3p3), and so is an
+element of one (6.7.3p10). The initialisation of a scalar member of
+this kind, other than a complex or `nullptr_t` one, is a volatile write:
+an explicit store (`Step.initStore`, `Step.initSlotsHeld`, `inheritVol`)
+or the implicit zero of a member left out (`Step.initZeroVol`). An
+array is split into its elements (`Step.initZeroSplit`,
+`Step.initSlotsSplit`, `volAbove`). A structure or union is still zeroed
+by one plain write, as on main (issue #1498), and a compound literal's
+store or zero there has no rule (`Red.litStore`, `Red.litZero`,
+`Red.litZeroAgg`). The mutations drop:
+
+- the inherited qualifier, in turn and held;
+- the `volAbove` case of the volatile zero and of both splits;
+- `Step.initZero`'s refusal of an inherited qualifier;
+- its exemption of a structure or union;
+- the three literal rules' refusals under a volatile object.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `vi-initstore-inherit` | C/Step | Step.initStore: a member's store in a volatile structure a plain write | C/SemTestsVolInherit `vol_member_store_event` | not measured |
+| `vi-zerovol-above` | C/Step | Step.initZeroVol: no event for a member left out of a volatile structure | C/SemTestsVolInherit `vol_member_zero_event` | not measured |
+| `vi-zero-inherits` | C/Step | Step.initZero: that zero may be silent | C/SemTestsVolInherit `vol_member_zero_not_silent` | not measured |
+| `vi-zero-comp` | C/Step | Step.initZero: a structure inside a volatile object stuck | C/SemTestsVolInherit `vol_struct_zero_plain` | not measured |
+| `vi-litstore-above` | C/Expr | Red.litStore: a literal's member store inside a volatile object a plain write | C/SemTestsVolInherit `lit_vol_member_store_stuck` | not measured |
+| `vi-held-inherit` | C/Step | Step.initSlotsHeld: a held member's store in a volatile structure a plain write | C/SemTestsVolInherit `vol_member_held_store` | not measured |
+| `vi-split-above` | C/Step | Step.initZeroSplit: an array inside a volatile structure not split, its zero stuck | C/SemTestsVolInherit `vol_member_array_split` | not measured |
+| `vi-slots-split-above` | C/Step | Step.initSlotsSplit: that array not split among the slots | C/SemTestsVolInherit `vol_member_array_slots_split` | not measured |
+| `vi-litzero-above` | C/Expr | Red.litZero: a literal's member zero inside a volatile object a plain write | C/SemTestsVolInherit `lit_vol_member_zero_stuck` | not measured |
+| `vi-litzeroagg-above` | C/Expr | Red.litZeroAgg: a literal's structure zero inside a volatile object a plain write | C/SemTestsVolInherit `lit_vol_struct_zero_stuck` | not measured |
+
 ## Arrays of floating types and pointers to them (#869)
 
 `Slice.Ty.flt` is a pointer's target and an array's element only
@@ -9142,12 +9194,14 @@ but no Lean declaration tested them directly, so `fn_addr_scans` was
 added for their mutations. The table's mutations were registered
 and run once on the PR that added this section, except
 `drv-fnaddr-inline-only` and `drv-fnaddr-unbound`, added with PR #1336
-and run there. The scans of `Driver/GnuFold.lean`
+and run there, and `drv-delimited-ucn-operand`, added with the
+lean-c-frontend bump to `ec2bbf49` and run there. The scans of `Driver/GnuFold.lean`
 (`driver.alignof-function`, `driver.alignof-assign`, kept by #1135's
 PR 2) have no registered mutation yet.
 
 | Mutation | File | Change | Killed by | Also rejected by |
 |---|---|---|---|---|
+| `drv-delimited-ucn-operand` | Driver/Frontend | delimitedUcnOperand?: a -D or -U operand with a delimited or named universal character name is not refused (a -U can leave the -D's macro defined) | tests/lean/DriverTests `delimited_ucn_operands` | not measured |
 | `drv-case-range-ellipsis` | Driver/CaseRange | CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range | tests/lean/DriverTests `case_ranges` | not measured |
 | `drv-bool-init-ident` | Driver/BoolInit | BoolInit.boolOk: an identifier is on the `_Bool` initialiser allowlist | tests/lean/DriverTests `bool_init_ptrs` | not measured |
 | `drv-folded-rem-compound` | Driver/FoldedRem | FoldedRem.exprRems: a kept `%=` node is not recorded, so its token is refused as folded | tests/lean/DriverTests `folded_rems` | not measured |
@@ -9333,6 +9387,57 @@ tests/lean/IntakeTests.lean. Registered and run on the PR.
 | `q5-retmem-quals` | Frontend/Slice | retMemDefOk: a result with a recorded qualifier passes | IntakeTests `retmem_quals` | not measured |
 | `q5-bounds-hidden` | Frontend/Bounds | tooMany: the result's address not counted | IntakeTests `retmem_bounds_hidden` | not measured |
 | `q5-bounds-hidden-def` | Frontend/Bounds | check: a memory-result definition passes no hidden parameter | IntakeTests `retmem_bounds_hidden` | not measured |
+
+## Bit-fields BF-3: `Typed`'s `bf` flag
+
+The arms of `Typed.node'` at `bf := true` (the lvalue conversion and
+assignment, at both `vla`, the compound assignment and `++`/`--` of a
+bit-field designator) and their helpers (`bfLvalue`, `bfMemberOk`).
+Each mutation is killed by its named test in
+tests/lean/BfTypedTests.lean, which imports no proof. Registered and
+run on the PR. The `bf3-flag-*` mutations admit a bit-field at
+`bf := false`; `bf3-pin` unpins `check`; the `-lt` ones move a bound
+by one. The threading of the
+flag changed the text of 37 earlier Typed mutations (`typed1-*`,
+`typed-vol-*`, `vla-typed-bound-expr-obj`, `m4*`, `agg-b-typed-*`,
+`ei-*`, `a52-*`); their hunks carry the new argument, with the same
+change, and a hunk that now occurs in both the `bf := false` and the
+`bf := true` arm of a node is applied to both.
+
+| Mutation | File | Change | Killed by | Also rejected by |
+|---|---|---|---|---|
+| `bf3-flag-load` | Frontend/Typed | the lvalue conversion of a bit-field is typed at bf := false | BfTypedTests `bf_load_typed` | not measured |
+| `bf3-flag-store` | Frontend/Typed | the assignment of a bit-field is typed at bf := false | BfTypedTests `bf_store_typed` | not measured |
+| `bf3-flag-compound` | Frontend/Typed | the compound assignment of a bit-field is typed at bf := false | BfTypedTests `bf_rmw_typed` | not measured |
+| `bf3-load` | Frontend/Typed | the lvalue conversion of a bit-field is not typed at bf := true | BfTypedTests `bf_load_typed` | not measured |
+| `bf3-load-vla` | Frontend/Typed | the lvalue conversion of a bit-field is not typed at bf := true, vla := true | BfTypedTests `bf_load_typed` | not measured |
+| `bf3-store` | Frontend/Typed | the assignment of a bit-field is not typed at bf := true | BfTypedTests `bf_store_typed` | not measured |
+| `bf3-store-vla` | Frontend/Typed | the assignment of a bit-field is not typed at bf := true, vla := true | BfTypedTests `bf_store_typed` | not measured |
+| `bf3-compound` | Frontend/Typed | the compound assignment of a bit-field is not typed at bf := true | BfTypedTests `bf_rmw_typed` | not measured |
+| `bf3-incdec` | Frontend/Typed | the increment or decrement of a bit-field is not typed at bf := true | BfTypedTests `bf_rmw_typed` | not measured |
+| `bf3-lv-designator` | Frontend/Typed | bfLvalue: the object need not be a designator (lvalue) | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-lv-cat` | Frontend/Typed | bfLvalue: a bit-field of a structure value (an rvalue) is typed | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-lv-comp` | Frontend/Typed | bfLvalue: the object need not be of the structure the node names | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-lv-volobj` | Frontend/Typed | bfLvalue: a bit-field of a volatile object is typed | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-lv-volty` | Frontend/Typed | bfLvalue: a bit-field of a volatile type is typed | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-lv-member` | Frontend/Typed | bfLvalue: the member need not be a bit-field of the slice (bfMemberOk) | BfTypedTests `bf_lvalue_shape` | not measured |
+| `bf3-m-ty` | Frontend/Typed | bfMemberOk: the node's type need not be the field's | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-kind` | Frontend/Typed | bfMemberOk: a bit-field of a 128-bit type is typed | BfTypedTests `bf_member_types` | not measured |
+| `bf3-m-bool` | Frontend/Typed | bfMemberOk: a _Bool bit-field is typed | BfTypedTests `bf_member_types` | not measured |
+| `bf3-m-width0` | Frontend/Typed | bfMemberOk: a bit-field of width 0 is typed | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-wide` | Frontend/Typed | bfMemberOk: a bit-field may be wider than its type | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-wide-lt` | Frontend/Typed | bfMemberOk: a bit-field as wide as its type is refused | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-signed` | Frontend/Typed | bfMemberOk: a bit-field's signedness need not be its type's | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-cover` | Frontend/Typed | bfMemberOk: a bit-field may cover more than 8 bytes | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-cover-lt` | Frontend/Typed | bfMemberOk: a bit-field covering 8 bytes is refused | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-end` | Frontend/Typed | bfMemberOk: a bit-field may extend past the end of its structure | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-end-lt` | Frontend/Typed | bfMemberOk: a bit-field ending at its structure's last byte is refused | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-offset` | Frontend/Typed | bfMemberOk: a bit-field at an offset of 2 ^ 62 or more is typed | BfTypedTests `bf_member_layout` | not measured |
+| `bf3-m-layout` | Frontend/Typed | bfMemberOk: a member with no bit-field layout passes | BfTypedTests `bf_member_types` | not measured |
+| `bf3-flag-load-vla` | Frontend/Typed | the lvalue conversion of a bit-field is typed at bf := false, vla := true | BfTypedTests `bf_load_typed` | not measured |
+| `bf3-flag-store-vla` | Frontend/Typed | the assignment of a bit-field is typed at bf := false, vla := true | BfTypedTests `bf_store_typed` | not measured |
+| `bf3-flag-incdec` | Frontend/Typed | the increment or decrement of a bit-field is typed at bf := false | BfTypedTests `bf_rmw_typed` | not measured |
+| `bf3-pin` | Frontend/Typed | check: bf := true | BfTypedTests `bf_check_pinned` | not measured |
 
 ## Enums E5b: enumerated values through `...` (docs/design/ENUMS.md 3.7)
 

@@ -62,15 +62,37 @@ theorem step_fwd (hS : ∀ f, Regalloc.Respects f (liveIn f) (S f)) {t s s1 : St
         rw [exec_renU, ordReserved_rel hrun.same hstk]; exact ht
       | wrong => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
-    | @execWrong _ i is _ _ _ h =>
+    | @execWrong _ i is _ _ _ hh h =>
       obtain ⟨l0, b, pre, hb, hbody, rfl⟩ := hrun.pos
       have hrel := exec_rename P FL (ordReserved FL a stk) hrun.same m i (regs_uses hrun)
         (defs_inj (hS a.fn) hb hbody)
       rw [h] at hrel
       cases ht : exec P FL (ordReserved FL a stk) a' m (i.rename (S a.fn)) with
       | wrong =>
-        refine ⟨_, Step.execWrong ?_⟩
+        refine ⟨_, Step.execWrong (by rw [atomHit_rename FL hrun.same _ stk i (regs_uses hrun)]; exact hh) ?_⟩
         rw [exec_renU, ordReserved_rel hrun.same hstk]; exact ht
+      | ok p => rw [ht] at hrel; exact (hrel : False).elim
+      | stuck => rw [ht] at hrel; exact (hrel : False).elim
+    | @atomVol _ i is _ _ _ ev ρ m' hh h =>
+      have hrel := aexec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
+      rw [h] at hrel
+      cases ht : aexec P FL (accReserved FL a stk) a' m (i.rename (S a.fn)) with
+      | ok p =>
+        rcases p with ⟨ev', ρ', m''⟩
+        rw [ht] at hrel
+        obtain ⟨rfl, -, -⟩ := hrel
+        refine ⟨_, Step.atomVol (ρ := ρ') (m' := m'')
+          (by rw [atomHit_rename FL hrun.same _ stk i (regs_uses hrun)]; exact hh) ?_⟩
+        rw [aexec_renU, accReserved_rel hrun.same hstk]; exact ht
+      | wrong => rw [ht] at hrel; exact (hrel : False).elim
+      | stuck => rw [ht] at hrel; exact (hrel : False).elim
+    | @atomVolWrong _ i is _ _ _ hh h =>
+      have hrel := aexec_rename P FL (accReserved FL a stk) hrun.same m i (regs_uses hrun)
+      rw [h] at hrel
+      cases ht : aexec P FL (accReserved FL a stk) a' m (i.rename (S a.fn)) with
+      | wrong =>
+        refine ⟨_, Step.atomVolWrong (by rw [atomHit_rename FL hrun.same _ stk i (regs_uses hrun)]; exact hh) ?_⟩
+        rw [aexec_renU, accReserved_rel hrun.same hstk]; exact ht
       | ok p => rw [ht] at hrel; exact (hrel : False).elim
       | stuck => rw [ht] at hrel; exact (hrel : False).elim
     | @vol _ i is _ _ _ ev ρ m' h =>

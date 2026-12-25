@@ -4,7 +4,7 @@ Released under the Apache License 2.0; see LICENSE and NOTICE.
 -/
 import VerifiedCCSpec.Correctness
 import Main.Iface
-import VerifiedCC.Compile.Pipeline
+import VerifiedCC.Compile.X64
 import VerifiedCC.Proof.Prune.Pipeline
 import VerifiedCC.Bridge.TermLemmas
 import VerifiedCC.Proof.Linearise.Corresp
@@ -341,23 +341,20 @@ theorem pre_middles {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {o
   exact Proof.Opt.pre_middleAt _ (pre_middle_of hp hU)
 
 /-- A function of a unit with `ShapeExtra` has no dynamic allocation
-form of milestone 9 and no atomic access (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and
+form of milestone 9 (`Bridge.ProgOk.static`): `FuncExtra.dyns`, and
 `instExtra` and `termExtra` refuse the allocations and a nonempty
-`first`, and `instExtra` the atomic accesses (`scaleOkB`, until
-docs/design/ATOMICS.md's A4), which `StaticInst` refuses until A5-1c-iii. -/
+`first`. -/
 theorem static_of_funcExtra {fn : Cfg.Func} (h : X64.Select.FuncExtra fn) : Bridge.StaticFn fn := by
   refine ⟨h.dyns, fun l blk hb => ⟨fun i hi => ?_, ?_⟩⟩
   · have hx := h.insts (l, blk) hb i hi
     cases i with
-    | op i =>
-      cases i <;> first | trivial | simp [X64.Select.instExtra, X64.Select.scaleOkB] at hx
-    | alloc | free => trivial
+    | op i | alloc | free => trivial
     | dynAlloc | alloca => simp [X64.Select.instExtra] at hx
   · have hx := h.terms (l, blk) hb
     cases ht : blk.term <;> simp_all [X64.Select.termExtra, Bridge.StaticTerm]
 
-/-- Units with `ShapeExtra` have no dynamic allocation form and no
-atomic access (`static_of_funcExtra`). -/
+/-- Units with `ShapeExtra` have no dynamic allocation form
+(`static_of_funcExtra`). -/
 theorem staticProg_of_shapeExtra {gs : List Cfg.Unit} (hs : ∀ g ∈ gs, X64.Select.ShapeExtra g) :
     Bridge.StaticProg gs := by
   intro u fn hf
@@ -436,13 +433,51 @@ theorem vaFix_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Un
   obtain ⟨P, -, hlow⟩ := Proof.Iface.lower_get_right hl hU
   exact vaFix_of_lower hlow fn₀ hfn₀
 
+/-- **A lowered unit's slots have no volatile bit**: slot `i` of a
+function has the type of the function's object `i` (`SF.func_slot`),
+a parameter or local of a definition of a unit in the slice, so `Good`
+(`VolFree.def_vars_good`: `Slice.checkLocal`, and `checkComps`'
+`compFunction` and `checkCompObj`), and so with no volatile bit
+(`VolFree.noVolTy_good`), whatever unit's tables it is read with. -/
+theorem slotNoVol_of_lower {p : Ast.Program} {U : Lc.Unit} (h : lower p = .ok U) :
+    ∀ fn ∈ U.funcs, ∀ u : Nat, ∀ d ∈ fn.slots, IR.NoVolTy (fn.tables.declTy u d.type) := by
+  intro fn hfn u d hd
+  obtain ⟨hsrc, -, hunit⟩ := Proof.Lower.lower_ok h
+  have hc := (Proof.Lower.SliceCheck.isEmpty_append.1 (Proof.Lower.SliceCheck.isEmpty_append.1 hsrc).1).1
+  obtain ⟨f, hf, b, hb, hfb⟩ := Proof.Iface.funcsOf_mem_right (Proof.Lower.unit_funcs hunit) fn hfn
+  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hd
+  have hlt : i < (Proof.Lower.funcVars b).length := by
+    rw [← Proof.Lower.SF.slots_length hfb]; exact (List.getElem?_eq_some_iff.1 hi).1
+  obtain ⟨d', hd', -, -, -, -, hty⟩ := Proof.Lower.SF.func_slot hfb (List.getElem?_eq_getElem hlt)
+  rw [hi] at hd'; cases hd'
+  have hg := Proof.Lower.VolFree.def_vars_good hc hf hb _ (List.getElem_mem hlt)
+  rw [Proof.Lower.func_tables hfb, hty]
+  exact fun n j k => Proof.Lower.VolFree.noVolTy_good hg _ _ _ n j k
+
+/-- The units of a pipeline after the passes keep the lowering's slots
+and tables, so their slots have no volatile bit (`slotNoVol_of_lower`;
+`Proof.Opt.postFunc_slots`, `Proof.Opt.postFunc_tables`): the proof of
+`Bridge.ProgOk.slotNoVol`, not a check the compiler runs. -/
+theorem slotNoVol_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
+    (hp : Pipeline units lcs objs) :
+    ∀ u fn, (u, fn) ∈ Bridge.funcsOf (middles (units.map (·.1)) lcs) → ∀ d ∈ fn.slots,
+      IR.NoVolTy (fn.tables.declTy u d.type) := by
+  intro u fn hf
+  obtain ⟨g, hg, hfn⟩ := Bridge.TermStep.mem_funcsOf hf
+  obtain ⟨u', U, hU, rfl⟩ := mem_middles hg
+  obtain ⟨fn₀, hfn₀, rfl⟩ := mem_middleAt_funcs.1 hfn
+  rw [postFunc_slots, postFunc_tables]
+  have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+  obtain ⟨P, -, hlow⟩ := Proof.Iface.lower_get_right hl hU
+  exact slotNoVol_of_lower hlow fn₀ hfn₀ u
+
 /-- **`Bridge.ProgOk` of checked units**: `Cfg.Ok`, `progExtra`, no
-dynamic allocation form and no atomic access (`Bridge.StaticProg`,
-milestone 9's and docs/design/ATOMICS.md's interim),
-and the variadic functions' offsets their parameters'
-(`Bridge.ProgOk.vaFix`). -/
+dynamic allocation form (`Bridge.StaticProg`, milestone 9's interim), no
+slot with a volatile bit (`Bridge.ProgOk.slotNoVol`), and the variadic
+functions' offsets their parameters' (`Bridge.ProgOk.vaFix`). -/
 theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx : ∀ g ∈ gs, progExtra g = true)
     (hs : Bridge.StaticProg gs)
+    (hsv : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs → ∀ d ∈ fn.slots, IR.NoVolTy (fn.tables.declTy u d.type))
     (hvf : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs → ∀ v, fn.va = some v → v = fvaFixed fn.params) :
     Bridge.ProgOk gs := by
   have key : ∀ u fn, (u, fn) ∈ Bridge.funcsOf gs →
@@ -453,7 +488,7 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
     have h := List.all_eq_true.mp (hx g hg) fn hfn
     simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
     exact ⟨h.1, fun lb hlb => h.2 lb hlb⟩
-  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_, hs, hvf⟩
+  refine ⟨hok, fun u fn hf d hd => ((key u fn hf).1 d hd).1, ?_, ?_, hs, hsv, hvf⟩
   · intro u fn hf l blk hb i hi
     exact Proof.Opt.callTyped_of (((key u fn hf).2 (l, blk) hb).1 i hi)
   · intro u fn hf l blk hb
@@ -461,13 +496,14 @@ theorem progOk_of_checks {gs : List Cfg.Unit} (hok : ∀ g ∈ gs, Cfg.Ok g) (hx
 
 /-- **`prog_ok`**: the units of a pipeline after the passes are
 `Bridge.ProgOk` (`Cfg.Ok` is `Pre.ok`; call and return typing and slot
-sizes the pipeline's `progExtra`; no dynamic allocation form and no atomic access, `ProgOk.static`, its
-`ShapeExtra`, `staticProg_of_shapeExtra`; the variadic functions'
+sizes the pipeline's `progExtra`; no dynamic allocation form, `ProgOk.static`, its
+`ShapeExtra`, `staticProg_of_shapeExtra`; no slot with a volatile bit,
+`ProgOk.slotNoVol`, `slotNoVol_of_pipeline`; the variadic functions'
 offsets their parameters', `ProgOk.vaFix`, `vaFix_of_pipeline`). -/
 theorem progOk_of_pipeline {units : List (Opts × Ast.Program)} {lcs : List Lc.Unit} {objs : List X64.Obj}
     (hp : Pipeline units lcs objs) : Bridge.ProgOk (middles (units.map (·.1)) lcs) :=
   progOk_of_checks (fun g hg => (pre_middles hp g hg).ok) (fun g hg => (hp.2.2.2.2.2 g hg).2)
-    (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp)) (vaFix_of_pipeline hp)
+    (staticProg_of_shapeExtra (shapeExtra_of_pipeline hp)) (slotNoVol_of_pipeline hp) (vaFix_of_pipeline hp)
 
 /-- The emission of a pipeline in the form of lane E's
 `EmitCorrectStatement` (`Proof/Emit/Correct.lean`, m3-laneE): the units'
@@ -933,6 +969,83 @@ theorem volEntry_of {prof : Link.Profile} {units : List (Opts × Ast.Program)} {
     exact (Option.some.inj (h'.symm.trans (by rw [show L.exe.labels.label? n = some a₀ from ha₀]; rfl)))
   subst this
   exact hx
+
+/-- **A kept volatile declaration's extent is in the layout's volatile
+bytes** (the converse of `volEntry_of`): for the pipeline's emitted
+units, linked and loaded with the units' interface, a global `g'` of
+unit `u` of `srcAt` with a volatile part that `Open.volsOf` lists (its
+unit defines it, or declares and uses it, or retains it) is, as a kept
+global of the unit as elaborated (`kept_at`), lowered to a global `y`
+of its symbol and of size `y.size` (`Proof.Iface.global_ok`), and every
+byte of the `y.size` bytes at the address the layout gives the symbol
+is in a volatile range (`Open.volRangesOf`): the interface lists the
+label and `y.size`, and the label is the symbol's linked name
+(`Proof.Emit.symName_some`, as in `volEntry_of`). -/
+theorem volEntry_at {units : List (Opts × Ast.Program)} {lcs objs}
+    {foreign : List Link.Component} {L : Link.Linked} {st : Link.Linked.Stack} (hp : Pipeline units lcs objs)
+    {u : Nat} {P' : Ast.Program} (hP' : (srcAt .x86_64_linux units foreign).units[u]? = some P') {g' : Ast.GlobalVar}
+    (hg' : g' ∈ P'.globals.toList) (hv : C.hasVolatile g'.type = true)
+    (hc : (g'.status != .declaration || (C.usedSyms P').contains g'.symbol ||
+      ((srcAt .x86_64_linux units foreign).retained u).contains g'.symbol) = true)
+    {a : Nat}
+    (ha : (X64.Emit.layout L objs st (ifaceAt .x86_64_linux units foreign)).symAddr (C.symOf u g'.symbol g'.linkage) = some a) :
+    ∃ n, (C.symOf u g'.symbol g'.linkage, n) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) ∧
+      ∀ x, a ≤ x → x < a + n → (X64.Emit.layout L objs st (ifaceAt .x86_64_linux units foreign)).volB x = true := by
+  have hl : (units.map (·.2)).mapM lower = .ok lcs := by rw [List.mapM_map]; exact hp.1
+  have he := (emit_of_pipeline hp).1
+  have hlen := (emit_of_pipeline hp).2
+  have hS := Proof.Iface.linkRw_srcAt units foreign
+  have hP'₀ := hP'
+  rw [hS.get] at hP'₀
+  obtain ⟨P, hP, rfl⟩ := Option.map_eq_some_iff.1 hP'₀
+  have hg'₀ := hg'
+  simp only [Proof.Iface.progRw, Array.toList_map, List.mem_map] at hg'₀
+  obtain ⟨g, hg, rfl⟩ := hg'₀
+  obtain ⟨U, hU, hlow⟩ := Proof.Iface.lower_get_left hl hP
+  have hn : (P.globals.toList.map (·.symbol)).Nodup := by
+    have h' : Proof.Lower.lowerKAt true [] P true = .ok U := hlow
+    exact Proof.Lower.globals_nodup_of_lowerKAt h'
+  have hk : Proof.Iface.kept P g = true := kept_at hP hn hg hc
+  obtain ⟨y, hy, hgy⟩ := Proof.Iface.mem_of_global (Proof.Lower.lower_ok hlow).2.2 hg hk
+  obtain ⟨hname, hsz, -, -⟩ := Proof.Iface.global_ok hgy
+  rw [hS.rw.symbol, hS.rw.linkage] at ha ⊢
+  have hmem : (C.symOf u g.symbol g.linkage, y.size) ∈ Bridge.symsOf (middles (units.map (·.1)) lcs) := by
+    have := Proof.Emit.symsOf_global (middles_get (os := units.map (·.1)) hU) (y := y)
+      (by rw [middleAt_globals]; exact hy)
+    rwa [hname, Proof.Iface.cfg_symOfRef_refOf] at this
+  refine ⟨y.size, hmem, fun x h1 h2 => ?_⟩
+  -- The label the layout gives the symbol's address.
+  have hu : u < lcs.length := (List.getElem?_eq_some_iff.1 hU).1
+  obtain ⟨un, hun⟩ : ∃ un, ((X64.Select.selUnits (rulesOf (units.map (·.1))) (middles (units.map (·.1)) lcs)).map
+      X64.prepare)[u]? = some un :=
+    ⟨_, List.getElem?_eq_getElem (by simp [X64.Select.selUnits, middles, hu])⟩
+  rw [← Proof.Iface.cfg_symOfRef_refOf, ← hname, Proof.Emit.layout_symAddr] at ha
+  obtain ⟨n, hn₁, hna⟩ := Option.bind_eq_some_iff.1 ha
+  have hn' := Proof.Emit.symName_some he hlen hun y.name hn₁
+  obtain ⟨p, hpu, hp2⟩ : ∃ p, units[u]? = some p ∧ p.2 = P :=
+    Option.map_eq_some_iff.1 (by rw [← List.getElem?_map]; exact hP)
+  have ho : Proof.Emit.optsOf (units.map (·.1)) u = p.1 := by simp [Proof.Emit.optsOf, hpu]
+  have hlab : (if g.linkage == .external then g.symbol else Open.localLabel p.1.unitTag g.symbol) = n := by
+    rw [hn', hname, ho]
+    cases g.linkage <;> rfl
+  have h' : (L.addr n).map (·.toBitVec.toNat) = some a := hna
+  rw [← L.addr_eq] at h'
+  obtain ⟨a₀, ha₀, rfl⟩ := Option.map_eq_some_iff.1 h'
+  -- The interface's entry of the global.
+  have hentry : (n, y.size) ∈ (ifaceAt .x86_64_linux units foreign).vols := by
+    simp only [Open.ifaceOf, Open.volsOf, List.mem_flatMap, List.mem_filterMap]
+    refine ⟨((Proof.Iface.progRw (Proof.Iface.srcAtRw units foreign) P, p.1.unitTag), u),
+      List.mem_zipIdx_iff_getElem?.2 (List.getElem?_zip_eq_some.2 ⟨hP', by simp [hpu]⟩), _, hg', ?_⟩
+    have hcomp : (srcAt .x86_64_linux units foreign).target = Target.x86_64_linux := hS.target
+    have hs : C.objSize Target.x86_64_linux (Proof.Iface.progRw (Proof.Iface.srcAtRw units foreign) P).composites
+        (Proof.Iface.progRw (Proof.Iface.srcAtRw units foreign) P).enums g.type.ty = some y.size := hsz
+    rw [if_pos (by rw [Bool.and_eq_true]; exact ⟨hv, hc⟩), hcomp, hS.rw.type, hs, hS.rw.linkage, hS.rw.symbol, ← hlab]
+    rfl
+  simp only [X64.Emit.layout, Bridge.FlatLayout.volB, Open.volRangesOf, List.any_eq_true, List.mem_filterMap,
+    decide_eq_true_eq]
+  refine ⟨(a₀.toBitVec.toNat, a₀.toBitVec.toNat + y.size), ⟨(n, y.size), hentry, ?_⟩, h1, h2⟩
+  show (L.exe.labels.label? n).map _ = _
+  rw [ha₀]; rfl
 
 /-- **The layout's volatile bytes lie in the units' objects**
 (`Proof.Emit.LayoutGaps.vols`, `Bridge.FlatLayout.WF.vols`): for the

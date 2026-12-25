@@ -361,10 +361,10 @@ theorem red {X : Ctx} {r r' : RExpr} {m m' : C.Mem} (h : Red X r m r' m') : TyKe
   | vmPtrIncDec _ _ hl _ hs _ => exact (loadV hl).trans ((commitAdd _ _ _).trans (store hs))
   | vlaBoundL _ _ _ _ _ _ hi => exact initialise hi
   | litStartAgg _ _ _ _ _ _ hb => exact setBytes hb _ _
-  | litZero _ _ _ _ _ _ hb => exact setBytes hb _ _
-  | litZeroAgg _ _ _ _ _ _ hb => exact setBytes hb _ _
+  | litZero _ _ _ _ _ _ _ hb => exact setBytes hb _ _
+  | litZeroAgg _ _ _ _ _ _ _ hb => exact setBytes hb _ _
   | litString _ _ _ _ _ _ _ _ _ hb => exact setBytes hb _ _
-  | litStore _ _ _ _ _ _ hi => exact initialise hi
+  | litStore _ _ _ _ _ _ _ hi => exact initialise hi
   | litStoreBF _ _ _ _ _ _ hw => exact bfWrite hw
   | litBFIndet _ _ _ _ _ _ _ hw => exact bfWrite hw
   | litZeroBF _ _ _ _ _ hw => exact bfWrite hw

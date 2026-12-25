@@ -6,6 +6,7 @@ import VerifiedCC.Proof.WellTyped.Stmt
 import VerifiedCC.Proof.WellTyped.Locals
 import VerifiedCC.Proof.WellTyped.Binders
 import VerifiedCC.Proof.WellTyped.Program
+import VerifiedCC.Proof.WellTyped.EntryMark
 
 /-!
 # `Typed` from `WellTyped`: function definitions
@@ -26,7 +27,9 @@ slice (`func_of`), and so `Typed` of the unit (`typed_of`):
   typedef names (the slice compares their erased types:
   `static int f(x) const int x;` is passed an `int`, C17 6.7.6.3p15);
 * the body's facts are `stmt_of`'s, `scoped_of`'s, `jumps_of`'s,
-  `labelsOk_of`'s and `names_nodup`'s.
+  `labelsOk_of`'s, `names_nodup`'s and `stmt_noMark`'s (no expression of
+  it carries the entry-only marker, `Typed.entryMark`: the frontend
+  marks only a kind a cast performs, `CastFlagOK`).
 
 Owner: lane T (totality).
 -/
@@ -404,7 +407,8 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   have hS : Setting (Env.ofFunction Target.x86_64_linux p f b) X :=
     ⟨rfl, rfl, rfl, fun_symbols_nodup hw, fun d hd hu => Lower.SliceRefs.used_decl_checked (fl := true) hs hd hu,
       fun g hg hu => (global_checked hs hg (Bool.or_eq_true_iff.2 (.inr (List.contains_iff_mem.2 hu)))).1,
-      Slice.InSlice.strings hs, noLinked_of (Lower.SliceCheck.check_linkedForwardAt hs)⟩
+      Slice.InSlice.strings hs, noLinked_of (Lower.SliceCheck.check_linkedForwardAt hs)
+        (Lower.SliceCheck.check_linkedCompatibleAt hs)⟩
   have hO : Objs X f.type.ret mr :=
     { target := rfl
       nodup := hFW.namesUnique
@@ -481,7 +485,7 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
   have hmap' : b.params.toList.map (fun pa => Slice.QualType.sliceAt? p.enums true pa.var.type) =
       (Slice.defType f b).params.map (Slice.QualType.sliceAt? p.enums true) := hmap
   refine ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨?_, hFW.namesUnique⟩, ?_⟩, hpty⟩, hmap'⟩, ?_⟩, ?_⟩, names_nodup hFW⟩, ?_⟩, ?_⟩, ?_⟩,
-    labelsOk_of hFW⟩
+    labelsOk_of hFW, by simpa using stmt_noMark hFW.body⟩
   · intro pa h
     have := hpa pa h
     simp only [rej_append, isEmpty_append] at this

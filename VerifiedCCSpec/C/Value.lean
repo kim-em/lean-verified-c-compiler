@@ -55,13 +55,13 @@ def chunkOf (T : Target) (es : Array EnumInfo) : CType → Option Chunk
   | .atomic (.float k) sz _ => if atomicScalarOk T (.float k) sz then (fltFmt T k).map .flt else none
   -- A complete enumerated type of the unit's table `es` (`enumKind`): its
   -- compatible integer type's chunk (C17 6.7.2.2p4: GCC gives the type
-  -- that type's representation), when that type is wider than a byte.
-  -- An incomplete one has none, and so does one whose compatible type is
-  -- one byte (a GCC `packed` enum compatible with a character type, or a
-  -- C23 `enum E : bool`): its loads and stores are E5's
-  -- (docs/design/ENUMS.md, section 3.4, ruling 5), so it has no access yet.
+  -- that type's representation), one byte included (a GCC `packed` enum
+  -- compatible with `unsigned char` or `signed char`, read as they are,
+  -- `LoadChar`; docs/design/ENUMS.md, section 3.4). An incomplete one has
+  -- none, and so do a bit-precise one and a C23 `enum E : bool`, outside
+  -- C17, which has no access.
   | .enum e => match enumKind es e with
-    | some k => if k.isBits = false ∧ 1 < (T.intLayout k).size then some (.int (T.intLayout k).size (T.isSigned k)) else none
+    | some k => if k.isBits = false ∧ k ≠ .bool then some (.int (T.intLayout k).size (T.isSigned k)) else none
     | none => none
   | _ => none
 

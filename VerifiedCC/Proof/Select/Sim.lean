@@ -170,8 +170,12 @@ theorem step_exec_det {P : List Mx.Unit} {FL : FlatLayout} {a : Act} {i : Mx.Ins
   | exec h =>
       have : exec P FL (rsv FL a stk) a m i = _ := h
       rw [he] at this; cases this; exact ⟨rfl, rfl⟩
-  | execWrong h =>
+  | execWrong _ h =>
       have : exec P FL (rsv FL a stk) a m i = _ := h
+      rw [he] at this; cases this
+  | atomVol hh _ | atomVolWrong hh _ =>
+      have := exec_wrong_of_atomHit P FL (m := m) hh
+      have : exec P FL (rsv FL a stk) a m i = _ := this
       rw [he] at this; cases this
   | vol h | volWrong h =>
       rcases exec_or_vexec_stuck P FL (rsv FL a stk) (vrsv FL a stk) (rsv FL a stk) a m i with h' | h'
@@ -260,7 +264,11 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
   have hx := (fn_facts hgs hB.act.mem).2.insts _ hlb _ hib
   simp only [instExtra, Bool.and_eq_true] at hx
   cases hfi : fa.instr FL (Cfg.ordReserved FL fa fstk) (fun x => !Cfg.writableB gs FL fa.heap x) m i with
-  | none => exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hv hfi))
+  | none =>
+    have hh : fa.atomHit FL i = false := by
+      have := isAtomic_of_scaleOkB hx.1
+      cases i <;> simp_all [Cfg.FAct.atomHit, IR.Instr.isAtomic]
+    exact .inl (silentBad_wrong (Cfg.FStep.instrWrong hi hv hh hfi))
   | some r =>
   obtain ⟨temps, m'⟩ := r
   have hS : ∀ p ∈ i.temps, p ∈ funcTemps fa.fn := fun p hp =>
@@ -273,7 +281,8 @@ theorem item_instr (hgs : ∀ g ∈ gs, Cfg.Ok g ∧ ShapeExtra g) {a : Act} {co
     cases hva : fa.fn.va with
     | none => simp [Cfg.FAct.instr, hva] at hfi
     | some _ => rfl
-  have hne := selInstr_ne_nil opt fa.fn.va i (isDyn_of_scaleOkB hx.1) (isAtomic_of_scaleOkB hx.1) hvs hve k
+  have hne := selInstr_ne_nil opt fa.fn.va i (isDyn_of_scaleOkB hx.1) (isAtomic_of_scaleOkB hx.1)
+    (isBf_of_scaleOkB hx.1) hvs hve k
   have hsplit := List.dropLast_concat_getLast hne
   rw [← hsplit] at he
   obtain ⟨ρs, ms, he₁, he₂⟩ := execs_append_inv he

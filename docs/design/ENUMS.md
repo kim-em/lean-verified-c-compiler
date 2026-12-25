@@ -256,6 +256,41 @@ already goes through `accessOf`. The intake predicates to classify
 include `wideChunk`, `varView` and `pun2` (`slice.pun-unseq`). E5 pins
 a one-byte enum access through a converted pointer.
 
+**E5a's site table.** E5a drops the size tests of `chunkOf`'s
+enumerated arm and of `Slice.enumSliceKind?` (keeping a `bool`-backed
+enum out of both), so a packed enum has the chunk `.int 1 s`. Every
+predicate that reads a one-byte chunk, an access's size or a character
+type, in the semantics and the intake, is one of these:
+
+| Site | Checks | Packed enum |
+|---|---|---|
+| `Mem.LoadV.char`, `LoadChar` (pick, `regLike`) | chunk `.int 1 s` | counts, as the semantics does (`penum_read_picks`, `penum_reread`) |
+| `Mem.Decode` (`Chunk.isByte`: `.undef`, not `mixed`) | chunk size | counts (a member of an aggregate value decodes an indeterminate byte as `.undef`) |
+| `Touch.Same`'s equal-size and byte clauses (`size = 1 ∧ repr`) | access size, `lvRepr` (syntax) | counts |
+| `UnionAdmit.divergeOk` | access size, `repr` | counts |
+| `Slice.wideChunk` | `chunkOf` size | false for a packed enum, as for a character type |
+| `Slice.varView` | `chunkOf` is an integer chunk | recognises the address of a packed enum variable |
+| `Slice.pun2` (`slice.pun-unseq`) | `!wideChunk` | can hold of a packed enum access, as of a character one |
+| `Chunk.wide`, `LoadV.other`, `LoadV.ofLoad` | chunk `.int 1 s` | not wide, takes the byte case |
+| `RedReadsPick`, `RevealPick`, `RedUB.picked` | the read's chunk | consume the byte chunk as a character read's |
+| `Slice.accessSize`, `sizeMayAlias`, `UnionAdmit.desig?` | access size | one, as a character access's |
+| `SharedBytes`, `touchKindAt` | access size (one byte) | as a character access's |
+| `promoChangesIn` | compatible kind | the integer promotion applies (`unsigned char` to `int`) |
+| `ArgvParams` | `char **` | does not count (5.1.2.2.1p1) |
+| `Slice.Expr.reprAccess` (`slice.union-unseq`) | was character types and `_Bool` | counts since E5a (`e5a_onebyte_repr_unseq`): it stands for `Touch.Same`'s byte clauses |
+| `Varargs.isCharPtr` (`VaArgOK`, 7.16.1.1p2) | character type | does not count (`penum_not_char`) |
+| `Value.charOrVoidPtr` (6.5.2.2p6's exception) | character type | does not count |
+| `Expr.ptrToChar` (6.3.2.3p7), `PtrSub.charTy` | character type | does not count |
+| `Slice.unionFull` | integer kinds, `enumSliceKind?` | counts through `enumSliceKind?` |
+
+Tests: `SemTestsEnumAccess` (one byte decoded both ways, `penum_load_ff`
+and `cenum_load_ff`; the pick and a repeated read; the access equal to
+the character type's, `penum_access_uchar`, so a foreign read before the
+load leaves the byte `.undef` as for `unsigned char`), and
+tests/intake/accept/enum-packed.c (the byte `0xff` read through both
+enums, a repeated read, and an `unsigned char` array accessed through
+`enum p *`, the compatible type, 6.5p7).
+
 **Volatile enums.** Once `chunkOf` has the enum arm, `volatile enum E e
 = A; return e;` has a chunk, so `VolRedex` can classify its read while
 `VolStep` has no event for it (`VolAbi` has no enum case). The same
@@ -379,7 +414,10 @@ These pin both checks after the lowering has erased the distinction.
   `int` but whose type is not compatible with it (6.5.2.2p7). A
   `va_list` from foreign code is read through `VaEnvArea`, with no typed
   slot record, so `VaArgOK` is not consulted there: E5 documents that
-  inherited approximation or keeps that path refused.
+  inherited approximation or keeps that path refused. E5b admits these
+  for enumerated types other than one-byte ones: `va_arg(ap, P)` for a
+  packed `P` stays refused, as the argument arrives promoted to `int`
+  and neither exception of 7.16.1.1p2 applies.
 - `_Atomic enum E`: `atomicScalarOk` (layout), `chunkOf`'s atomic arm,
   the atomic operations' value rules, and the atomic parameter
   compatibility and entry guards, keeping the recorded atomic size and
@@ -391,12 +429,18 @@ These pin both checks after the lowering has erased the distinction.
   (6.3.1.1p2, 6.7.2.1p10); tests for a narrow signed field and a
   full-width one, each initialised, assigned, incremented and read. They
   stay stuck and refused until then, as now (`bf_enum_not_redex`).
+  Deferred by the coordinator's E5 ruling (25 Dec 2026) to the bit-field
+  intake, which `ExprNode.forbidden?` refuses for every type today, so no
+  program with an enumerated bit-field could be admitted first; GCC 11.5
+  and 14.2 promote such a field by its width (an `enum U : 3` field of
+  an `unsigned int`-compatible `enum U` to `int`, a 32-bit one to
+  `unsigned int`).
 - One-byte enums (a GCC `packed` enum compatible with `unsigned char`
   or `signed char`, section 3.4): their sizes are E1b's like any
   other's (so they take size-based steps such as zero initialisation),
   but their ordinary typed loads and stores, and their intake
   admission, stay refused until E5 (ruling 5). This is a completeness limit, not a lack of
-  definition.
+  definition. Landed in E5a (section 3.4, *E5a's site table*).
 - Deferred to E3b, not E5: GNU enumerators outside `int` (`constantsHaveEnumType`
   without a fixed underlying type, #844 item 5) are admitted in E3b, after E3-ii (rulings 6, 7), with
   GCC 14's typing (section 11, ruling 2). Done: E3b drops `Slice.gnuWideEnum`
@@ -658,7 +702,7 @@ session through the coordinator.
 | **E3-ii** | partly (Slice, Typed) | intake admits enumerated parameters, results and calls; their argument and return lowering and its proof; `lights` in if its blocker is one of these; carry /var/tmp/q5-pr4-e2c-fixtures.patch (retmem-enum-param accept/reject), header changed to E3-ii (the patch is in E3-ii's follow-up issue) | E2c, E3-i |
 | **E4** | yes (Slice) | aggregate copies with enum members: `copyTyOk`'s `.enum` arm (an enumerated member in when `enumSliceKind?` gives a kind), so structures holding one are assigned (C17 6.5.16.1p2), and, with Quake PR 4a (`Slice.retMemDefOk`, which asks `copyOk`), those its definition gate and the ABI return in memory (`retInMem`: more than 16 bytes) are returned (6.8.6.4p3; Quake's `trace_t` with `qboolean`; structure parameters stay outside the slice); the copy and result proofs over such members (`CopyFacts`' enumerated cases; `RetMemTests.unitQ_memRes`, a predicate fixture) | E3-i |
 | **E3b** | partly | GNU enumerators outside `int` with GCC 14's typing (ruling 2), its C-SEMANTICS/TRUST lines and gcc 14 tests | E3-ii, E4 |
-| **E5** | yes, each | one-byte enums' loads, stores and admission (3.4, with its predicate audit and pins); `va_arg` of an enum (with variadic definitions), `_Atomic enum`, enum bit-fields; each with its own refusal until then | E3-ii; the owning milestone |
+| **E5** | yes, each | one-byte enums' loads, stores and admission (3.4, with its predicate audit and pins: E5a); `va_arg` of an enum (with variadic definitions: E5b), `_Atomic enum` (E5d, after atomics admission A6), enum bit-fields (deferred to the bit-field intake); each with its own refusal until then | E3-ii; the owning milestone |
 
 Test depth deferred from E1b's review (round 1), each to the stage that
 exercises the path:

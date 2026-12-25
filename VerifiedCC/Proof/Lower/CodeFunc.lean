@@ -14,7 +14,7 @@ import VerifiedCC.Proof.Lower.Syms
 statement the definition is entered at (`LowEntryAt`, from temporary 0)
 in the function's context `funcCtx`: its body (`LowS`), or, with a
 volatile parameter, `C.volEntry`'s, whose parameter reads are `entry`
-reads by their shape (`convKind`). Its signature is that of the function type. Its slots
+reads by their marker and shape (`convKind`). Its signature is that of the function type. Its slots
 are the definition's objects, parameters then locals, in that order
 (`funcVars`: one slot per object, so a function with one parameter and
 one local has two); its parameter list is the parameters' slots alone,
@@ -42,7 +42,7 @@ def funcCtx (T : Target) (P : Program) (body : FunctionBody) : SCtx :=
 parameter, the lowering of its body (`LowSAt`); for one with a volatile
 parameter, the lowering of `C.volEntry`'s block, its first statements
 the volatile parameters' initialisations, whose reads are `entry` reads
-by their shape (`convKind`) in a context whose entry-read test is the
+by their marker and shape (`convKind`) in a context whose entry-read test is the
 body's (`entryAtOf body`, as `funcCtx` sets it). -/
 def LowEntryAt (fl : Bool) (X : SCtx) (body : FunctionBody) (n : Nat) (S : Lc.Stmt) (n' : Nat) : Prop :=
   (C.hasVolParam body = false ∧ LowSAt fl X body.body n S n') ∨
