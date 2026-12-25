@@ -1276,21 +1276,27 @@ def frontendSliceFull (fo : LeanCFrontend.Options) (path : String)
     | none => { diagnostics := pdiags, tu := none }
     | some text =>
       let (tu, ds, sys) := Syntax.parseTextFull fo'.dialect (displayName path) text
-      -- The lexer's and parser's diagnostics, when there are any, as the
-      -- frontend positions them with the provenance of the text
-      -- (`Syntax.parseTextFullWithProvenance`, lean-c-frontend#625): at
-      -- the column of their spelling in the file, or of the outermost
+      -- With the provenance of the text (the built-in preprocessor's), the
+      -- lexer's and parser's diagnostics as the frontend positions them
+      -- with it (`Syntax.parseTextFullWithProvenance`, lean-c-frontend#625):
+      -- at the column of their spelling in the file, or of the outermost
       -- macro name for a token produced by macro replacement, and for an
       -- escape in a string literal at the token after its run of string
-      -- literals, as GCC 14 reports them; with the macros' notes; not at
-      -- their column in the preprocessed text. Only when they reject
-      -- exactly when the text's own do, so the verdict is unchanged. The
-      -- tree keeps the text's positions, which a scan of the text by the
-      -- driver compares with its own lexing of it
-      -- (`FoldedRem.foldedRemsIn`).
-      let ds := if ds.isEmpty then ds else
-        let ds' := (Syntax.parseTextFullWithProvenance fo'.dialect (displayName path) text (full?.bind (·.2))).2.1
-        if ds'.any (·.severity == .error) == ds.any (·.severity == .error) then ds' else ds
+      -- literals, mostly as GCC 14 reports them (lean-c-frontend#634),
+      -- with the expansion chain of the token they are placed at; not at
+      -- their column in the preprocessed text. That lexing also reads a
+      -- literal's escapes by the rules of its expansion site, where the
+      -- text's own reads them by those of its spelling (a system header's
+      -- macro used in the program, lean-c-frontend#628), so the unit is
+      -- refused when either rejects: the text's own diagnostics are kept
+      -- only when they alone reject. The tree keeps the text's positions,
+      -- which a scan of the text by the driver compares with its own
+      -- lexing of it (`FoldedRem.foldedRemsIn`).
+      let ds := match full?.bind (·.2) with
+        | none => ds
+        | some prov =>
+          let ds' := (Syntax.parseTextFullWithProvenance fo'.dialect (displayName path) text (some prov)).2.1
+          if ds.any (·.severity == .error) && !ds'.any (·.severity == .error) then ds else ds'
       { diagnostics := pdiags ++ ds, tu := some tu, systemFiles := sys }
   -- `<threads.h>` read by a C99 unit, before elaboration and before the
   -- case-range refusal (decision 70(b)). The diagnostics so far (the

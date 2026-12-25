@@ -5987,7 +5987,7 @@ printf '#define S "ab\\q"\nint main(void) { return S[0]; }\n' > "$out/esc-macro.
 if [ "$rc" -ne 1 ]; then fail "intake: esc-macro.c: exit $rc, not a refusal: $(head -3 "$out/s1.err")"
 elif has -E -- "esc-macro\.c:2:26: error: unknown escape sequence '\\\\q' \[lex\.bad-escape\]$" < "$out/s1.err" \
      && ! has -F -- "esc-macro.c:2:31:" < "$out/s1.err"; then
-  pass "intake: an escape diagnostic in a macro's replacement is at the macro's use"
+  pass "intake: an escape diagnostic in a string from a macro is at the token after the string"
 else fail "intake: esc-macro.c: expected lex.bad-escape at 2:26; $(head -3 "$out/s1.err")"; fi
 # A call C17 defines only by 6.5.2.2p6's exception (a 'char *' for an
 # 'unsigned char *'): the advice says a prototype needs a cast there.

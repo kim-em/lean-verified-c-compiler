@@ -9170,8 +9170,9 @@ changes one scan so that a construct it refused gets through, except
 two that change the driver's choice of the frontend's diagnostics
 rather than a scan: `drv-provenance-diag-fallback`, which lets a unit
 the text's own lexing refuses through, and `drv-provenance-diag-dropped`,
-which changes only where a diagnostic is reported. Each is
-killed by the scan's case in tests/lean/DriverTests.lean. The
+which drops the diagnostics' source positions and macro notes. Each is
+killed by the scan's case in tests/lean/DriverTests.lean (those two by
+the diagnostic-selection case). The
 function-address scans were tested through the driver's entry points
 (tests/run.sh, tests/driver/frozen-ast.sh, the differential harness),
 but no Lean declaration tested them directly, so `fn_addr_scans` was

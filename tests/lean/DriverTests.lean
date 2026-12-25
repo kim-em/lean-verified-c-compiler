@@ -5220,15 +5220,16 @@ theorem vol_header_used_object : True := by
   trivial
 
 /-- The intake's result for the unit `src` beside the header `h.h` with
-the text `hdr`, in C17: `ok`, or `refused` and the positions (file, line
+the text `hdr`, in C17 (with the built-in preprocessor, or the host's
+for `cpp := .external`): `ok`, or `refused` and the positions (file, line
 and column) of the diagnostics `[lex.bad-escape]` it writes. -/
-def escapeIntake (hdr src : String) : IO String := do
+def escapeIntake (hdr src : String) (cpp : LeanCFrontend.CppMode := .internal) : IO String := do
   let d ← scratchDir "esci"
   try
     IO.FS.writeFile (d ++ "/h.h") hdr
     IO.FS.writeFile (d ++ "/m.c") src
     let (out, r) ← IO.FS.withIsolatedStreams
-      (frontendSlice { dialect := { std := .c17, gnu := false } } (d ++ "/m.c") (fun _ => pure none))
+      (frontendSlice { dialect := { std := .c17, gnu := false }, cpp } (d ++ "/m.c") (fun _ => pure none))
     match r with
     | .ok _ => return "ok"
     | .error _ =>
@@ -5271,6 +5272,24 @@ theorem escape_diagnostics_provenance : True := by
   run_tac do
     expectEq (← escapeIntake "#pragma GCC system_header\nstatic const char *s = Q;\n"
       "#define Q \"\\q\"\n#include \"h.h\"\nint main(void) { return s[0] != 113; }\n") "refused [h.h:2:24]"
+  -- A system header's macro whose escape (`\é`) its own rules allow, used
+  -- in the program: the text's lexing reads it by the header's rules and
+  -- accepts, the lexing with the provenance by the program's and refuses,
+  -- so the unit is refused, in a string and in a character constant.
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\n#define S \"a\\é\"\n"
+      "#include \"h.h\"\nint main(void) { return S[0] != 97; }\n") "refused [m.c:2:26]"
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\n#define C '\\é'\n"
+      "#include \"h.h\"\nint main(void) { return C == 0; }\n") "refused [m.c:2:25]"
+  -- The control: the same escape used in the header itself is accepted.
+  run_tac do
+    expectEq (← escapeIntake "#pragma GCC system_header\nstatic const char *hs = \"a\\é\";\n"
+      "#include \"h.h\"\nint main(void) { return hs[0] != 97; }\n") "ok"
+  -- With the host preprocessor there is no provenance: the text's own
+  -- diagnostic, at its column in the preprocessed text.
+  run_tac do
+    expectEq (← escapeIntake "" "#define S \"ab\\q\"\nint main(void) { return S[0]; }\n" .external) "refused [m.c:2:31]"
   -- The rendered error and its macro's note, for a character constant
   -- from a macro's replacement: at the macro's name, with its note.
   run_tac do
