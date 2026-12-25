@@ -24794,6 +24794,11 @@ MUTATIONS += [
          file=DEBUGREAD,
          hunks=[("lo < hi && lo < a + l.size && a < hi", "lo == a")],
          test=(DEBUGREAD_TESTS, "linerows_copies")),
+    dict(id="dr-root-reloc",
+         what="fieldAt: a relocatable object's root entry read with an unrelocated offset into another debug section (issue #1662)",
+         file=DEBUGREAD,
+         hunks=[("    if r.obj then\n      throw", "    if false then\n      throw")],
+         test=(DEBUGREAD_TESTS, "root_relocs")),
 ]
 
 # --- #699, per-return snapshot masks: the contracts and the function
@@ -25637,6 +25642,16 @@ MUTATIONS += [
          hunks=[("    (v.splitOn \"\\\\u{\").length > 1 || (v.splitOn \"\\\\N{\").length > 1\n",
                  "    false\n")],
          test=(DRV_TESTS, "delimited_ucn_operands")),
+    dict(id="drv-provenance-diag-fallback",
+         what="frontendSliceFull: the diagnostics with the text's provenance are taken even when only the text's own reject (a unit the text's own lexing refuses is accepted)",
+         file="Driver/Frontend.lean",
+         hunks=[("!ds'.any (·.severity == .error) then ds else ds'\n", "!ds'.any (·.severity == .error) then ds' else ds'\n")],
+         test=(DRV_TESTS, "escape_diagnostics_provenance")),
+    dict(id="drv-provenance-diag-dropped",
+         what="frontendSliceFull: the diagnostics with the text's provenance are never taken (a macro-produced escape error is at its column in the preprocessed text, and a system header's escape used in the program is accepted)",
+         file="Driver/Frontend.lean",
+         hunks=[("!ds'.any (·.severity == .error) then ds else ds'\n", "!ds'.any (·.severity == .error) then ds else ds\n")],
+         test=(DRV_TESTS, "escape_diagnostics_provenance")),
     dict(id="drv-case-range-ellipsis",
          what="CaseRange.isRange: a `...` at depth 0 does not make a case label a GNU range",
          file=DRV_CASERANGE,

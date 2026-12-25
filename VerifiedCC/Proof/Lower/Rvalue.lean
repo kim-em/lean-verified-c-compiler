@@ -222,7 +222,7 @@ theorem node_convLvalue {cf fe : Bool} {rp} (hc : Compat X Y) {ty : QualType} {e
   obtain ⟨hl, hs, hty⟩ := h
   obtain ⟨τ, hτ⟩ := scalarAt_of hs
   have hτ' : Slice.QualType.sliceAt? Y.P.enums vo ty = some τ := hty.trans hτ
-  rw [rvalueNode]
+  (rw [rvalueNode]; all_goals (first | exact not_bfDesig (isBfDesig_of_lvalue hl) | skip))
   refine Succ.bind (ih hl) fun _ _ => ?_
   refine Succ.bind (succ_styOfAt hc.T hc.enums hτ') fun t ht => ?_
   subst ht
@@ -862,7 +862,7 @@ theorem node_assign (hc : Compat X Y) {ty : QualType} {l r} (ihl : IHL X Y l fl 
     obtain ⟨hs, hr, hrl, hty⟩ := h
     obtain ⟨τ, hτ⟩ := scalarAt_of hs
     have hτr : Slice.QualType.sliceAt? Y.P.enums vo r.ty = some τ := hrl.trans hτ
-    rw [rvalueNode_assign fun _ hcomp => by rw [sliceAt_comp hcomp] at hτ; cases hτ]
+    rw [rvalueNode_assign (fun _ hcomp => by rw [sliceAt_comp hcomp] at hτ; cases hτ) (isBfDesig_of_lvalue hl)]
     refine Succ.bind (ihl hl) fun _ _ => Succ.bind (succ_styOfAt hc.T hc.enums hτ) fun t ht => ?_
     subst ht
     refine Succ.bindValAt (ihr hr) hτr fun v hv => Succ.bind (succ_asTy hv) fun _ _ => ?_
@@ -908,7 +908,7 @@ theorem node_compoundAssign {fe : Bool} (hc : Compat X Y) {ty : QualType} {op k 
       simp only [Typed.rightOkC, beq_iff_eq] at hir
       exact ⟨kc, (hir.trans hkc : _), fun _ => rfl⟩
   -- With the flag, an integer computation type takes the integer arithmetic.
-  cases fl <;> rw [rvalueNode] <;>
+  cases fl <;> (rw [rvalueNode]; all_goals (first | exact not_bfDesig (isBfDesig_of_lvalue hl) | skip)) <;>
   · refine Succ.bind (ihl hl) fun _ _ => ?_
     refine Succ.bindValAt (ihr hr) hkr fun vr hvr => ?_
     refine Succ.bind (succ_styOfAt hc.T hc.enums hkl) fun tl htl => ?_
@@ -954,7 +954,7 @@ theorem node_incDec {fe : Bool} (hc : Compat X Y) {ty : QualType} {pre inc l k c
   obtain ⟨kc, hkc⟩ := sliceAt_intTy hct
   have hk' : Typed.arithOk k (some (.int kc)) = true := by rw [← hkc]; exact hk
   -- With the flag, an integer object takes the integer arithmetic.
-  cases fl <;> rw [rvalueNode] <;>
+  cases fl <;> (rw [rvalueNode]; all_goals (first | exact not_bfDesig (isBfDesig_of_lvalue hl) | skip)) <;>
   · refine Succ.bind (ihl hl) fun _ _ => ?_
     refine Succ.bind (succ_styOfAt hc.T hc.enums hkl) fun tl htl => ?_
     refine Succ.bind (succ_styOfAt hc.T hc.enums hkc) fun tc htc => ?_

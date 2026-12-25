@@ -172,6 +172,7 @@ import VerifiedCC.Proof.Opt.SlotsSsa
 import VerifiedCC.Proof.Opt.PromoteCheck
 import VerifiedCC.Proof.Opt.PromoteSel
 import VerifiedCC.Proof.Opt.PromoteRound
+import VerifiedCC.Proof.Opt.PromoteParam
 import VerifiedCC.Proof.Opt.PromoteRw
 import VerifiedCC.Proof.Opt.PromotePriv
 import VerifiedCC.Proof.Opt.PromotePrivState
@@ -260,6 +261,7 @@ import VerifiedCC.IR.Lc.SemTestsAtomVol
 import VerifiedCC.IR.Lc.SemTestsRetExpose
 import VerifiedCC.IR.Lc.LowerTests
 import VerifiedCC.IR.Lc.LowerTestsVolatile
+import VerifiedCC.IR.Lc.LowerTestsBitfield
 import VerifiedCC.IR.Lc.LowerTestsAtomic
 import VerifiedCC.IR.Lc.LowerTestsVla
 import VerifiedCC.IR.Lc.LowerTestsRetMem
@@ -363,6 +365,8 @@ import VerifiedCC.Proof.Select.Sound
 import VerifiedCC.Proof.Select.Scratch
 import VerifiedCC.Proof.Select.OptSound
 import VerifiedCC.Proof.Select.Tiler
+import VerifiedCC.Proof.Select.BitField
+import VerifiedCC.Proof.Select.BitFieldTests
 import VerifiedCC.Proof.Select.Refs
 import VerifiedCC.Proof.Emit.OpenRun
 import VerifiedCC.Proof.Emit.Placement
@@ -460,6 +464,8 @@ import VerifiedCC.Proof.Lower.ResDest
 import VerifiedCC.Proof.Lower.Statement
 import VerifiedCC.Proof.Lower.Code
 import VerifiedCC.Proof.Lower.AtomPins
+import VerifiedCC.Proof.Lower.BfPins
+import VerifiedCC.Proof.Lower.BfSim
 import VerifiedCC.Proof.Lower.CodeRun
 import VerifiedCC.Proof.Lower.CodeInv
 import VerifiedCC.Proof.Lower.CodeStmt

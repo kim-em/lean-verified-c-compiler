@@ -909,7 +909,9 @@ theorem vaArg_inSlice {es : Array EnumInfo} {t : CType} (h : (Slice.vaArgTyMsg? 
   all_goals first | rfl | (rename_i q; obtain ⟨t, _, _⟩ := q; cases t <;> rfl)
 
 /-- The object of an atomic operation `Typed` types at `atom := true`
-(`Typed.atomTyOf`) has a lock-free access, not volatile. -/
+(`Typed.atomTyOf`) has a lock-free access, and its lvalue type has no
+`volatile` qualifier (`atomicAccessNV`; the bytes it designates may
+still be marked volatile, a hit). -/
 theorem atomTyOf_nv {X : Typed.Ctx} {obj : Ast.Expr} (h : (Typed.atomTyOf X obj).isSome = true) :
     (atomicAccessNV X.T X.P.enums obj.ty).isSome = true := by
   cases hc : (atomicAccessNV X.T X.P.enums obj.ty).isSome

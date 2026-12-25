@@ -713,8 +713,8 @@ certifying the operand), and the raw program's step from it goes to
 `.wrong`, as the source's store does (`write_undef` at `divZero`, on
 the rewrite's own instructions). -/
 theorem write_divZero {En : Nat → Func → Bool} {gs gsR : List Cfg.Unit} (hG : RawRel En gs gsR) {E : EnvSpec} {log : List Event} {a aR : Cfg.Act} (hA : ActM true a aR) {slot idx : Nat}
-    {decl : SlotDecl} (hc : (⟨slot, idx, .cint, decl⟩ : Cand) ∈ (selection a.fn).cands) {s : SlotId}
-    (hC : (Compile.Opt.candTab (selection a.fn).cands)[s]? = some ⟨slot, idx, .cint, decl⟩) {al : Nat}
+    {decl : SlotDecl} (hc : (⟨slot, idx, .cint, decl, false⟩ : Cand) ∈ (selection a.fn).cands) {s : SlotId}
+    (hC : (Compile.Opt.candTab (selection a.fn).cands)[s]? = some ⟨slot, idx, .cint, decl, false⟩) {al : Nat}
     (st : Compile.Opt.St) {rest restR : List Inst} {term : Term} {tr : List Trk} {stk stkR : List Cfg.Frame}
     {m : Mem} {l : Option Event} {sR₁ : Cfg.State} (hS : StkM tr stk stkR)
     (h : Cfg.Step instrSem gsR E log
@@ -723,17 +723,17 @@ theorem write_divZero {En : Nat → Func → Bool} {gs gsR : List Cfg.Unit} (hG 
     Compile.Opt.rwInstP (Compile.Opt.candTab (selection a.fn).cands) (selection a.fn).claims (Compile.Ssa.modulus a.fn) st
         (.op (.store (.slot s) divZero al)) =
       [.op (.store (.slot s) divZero al),
-        .op (.set (promT (Compile.Ssa.modulus a.fn) ⟨slot, idx, .cint, decl⟩ .cint) (roundExpr .cint divZero))] ∧
+        .op (.set (promT (Compile.Ssa.modulus a.fn) ⟨slot, idx, .cint, decl, false⟩ .cint) (roundExpr .cint divZero))] ∧
       l = none ∧ sR₁ = .wrong ∧
       Cfg.Step instrSem gs E log (.run (.op (.store (.slot s) divZero al) :: rest) term a stk m) none .wrong := by
   have hrw : Compile.Opt.rwInstP (Compile.Opt.candTab (selection a.fn).cands) (selection a.fn).claims
       (Compile.Ssa.modulus a.fn) st (.op (.store (.slot s) divZero al)) =
       [.op (.store (.slot s) divZero al),
-        .op (.set (promT (Compile.Ssa.modulus a.fn) ⟨slot, idx, .cint, decl⟩ .cint) (roundExpr .cint divZero))] := by
+        .op (.set (promT (Compile.Ssa.modulus a.fn) ⟨slot, idx, .cint, decl, false⟩ .cint) (roundExpr .cint divZero))] := by
     simp only [Compile.Opt.rwInstP, Compile.Opt.rwWrite, hC]
     simp [divZero_detE]
   rw [hrw] at h
-  refine ⟨hrw, write_undef hG (c := ⟨slot, idx, .cint, decl⟩) (e := divZero) hA hc rfl
+  refine ⟨hrw, write_undef hG (c := ⟨slot, idx, .cint, decl, false⟩) (e := divZero) hA hc rfl
     (fun v hv => by rw [divZero_eval] at hv; cases hv) (fun y hy => by simp [Inst.uses, instrUses, divZero, exprVars] at hy)
     (divZero_eval _ _) hS h⟩
 
