@@ -55,11 +55,10 @@ by design.
   needs a value proof from the frame or another hypothesis, also on the
   arm not taken, so an arm that reads through a null pointer, or a local
   whose slot is undefined, is not covered even when it is dead.
-* A global subscript's decay (`arrayExtent`) is closed by `rfl` on a
-  concrete program; one given only by a hypothesis is not used, and the
-  block-alignment premise is matched against the decay's alignment as
-  `rfl` leaves it (a hook such as `FirstBit`'s `decay_lb` rewrites it
-  first).
+* A global subscript's array is a fixed-length array of integers: its
+  decay's alignment is computed (`decay_intArr`) and the block-alignment
+  premise follows from a hypothesis `∀ blk, m.blocks b = some blk → d ∣
+  blk.align` with `d` a multiple of it.
 * An array read takes the first `IntsAt` fact for its block (pointer or
   global): a context with several regions at one block is not covered.
 * The frame is one: `c_vcg`, `c_enter` and `c_step` keep only the newest
@@ -369,6 +368,10 @@ macro_rules
     | (try simp only [List.toList_toArray] at ⊢) <;> c_first
       | c_side_pre
       | c_eval_rfl
+      -- A global array's decay, its alignment closed (`decay_intArr`), and
+      -- the block-alignment premise over it.
+      | (apply decay_intArr <;> (simp only [‹Linked.target _ = _›]; rfl))
+      | (intro blk hb; refine Nat.dvd_trans ?_ (‹∀ blk, _ = some blk → _ ∣ _› blk hb); decide)
       | rfl
       | with_reducible assumption
       | decide
@@ -538,7 +541,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
         unless left.isEmpty do throwError "c_val: goals left"
         let z ← instantiateMVars z
         let g₂ ← mkFreshExprMVar (← mkEq z args[2]!)
-        let gs ← Tactic.run g₂.mvarId! (evalTactic (← `(tactic| first | rfl | decide | (simp; done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU]; done))))
+        let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU]; done))))
         unless gs.isEmpty do throwError "c_val: the value differs"
         let motive ← withLocalDeclD `z (mkConst ``Int) fun w => mkLambdaFVars #[w] (mkAppN ty.getAppFn (args.set! 2 w))
         g.assign (← mkEqMP (← mkCongrArg motive g₂) g₁)
@@ -562,7 +565,7 @@ partial def cval (g : MVarId) : TacticM (List MVarId) := g.withContext do
       let left ← cvalCore g₁.mvarId!
       unless left.isEmpty do throwError "c_val: goals left"
       let g₂ ← mkFreshExprMVar (← mkEq (← instantiateMVars v) ty.appArg!)
-      let gs ← Tactic.run g₂.mvarId! (evalTactic (← `(tactic| first | rfl | decide | (simp; done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU]; done))))
+      let gs ← Tactic.run g₂.mvarId! (withoutRecover <| evalTactic (← `(tactic| first | rfl | decide | (simp; done) | c_side | ((try simp only [‹Linked.target _ = _›] at ⊢); simp [c_norm, convInt, wrapS, wrapU]; done))))
       unless gs.isEmpty do throwError "c_val: the value differs"
       g.assign (← mkEqTrans g₁ g₂)
       pure true)
@@ -679,7 +682,7 @@ def normHyp (g : MVarId) (h : FVarId) : TacticM (Option MVarId) := do
         List.cons_append, List.nil_append, List.append_nil, c_norm, Nat.add_assoc, Nat.reduceAdd, ↓reduceIte,
         Int.reduceNeg, String.reduceEq, String.reduceNe, ite_true, ite_false] at $n:ident) else
       `(tactic| simp [cmpNum, cmpRes, incVal] at $n:ident)
-    let gs ← Tactic.run g (evalTactic tac)
+    let gs ← Tactic.run g (withoutRecover (evalTactic tac))
     match gs with
     | [] => return none
     | [g'] => return some g'
@@ -748,7 +751,7 @@ def enter (g : MVarId) : TacticM (Option MVarId) := do
   -- The goal's array literals as lists (a block's names).
   let s ← saveState
   try
-    match ← Tactic.run g (evalTactic (← `(tactic|
+    match ← Tactic.run g (withoutRecover <| evalTactic (← `(tactic|
         simp only [List.toList_toArray, List.length_cons, List.length_nil, Nat.reduceAdd] at ⊢))) with
     | [g'] => g := g'
     | _ => s.restore

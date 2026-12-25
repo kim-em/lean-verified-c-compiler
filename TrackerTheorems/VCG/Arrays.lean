@@ -92,6 +92,17 @@ theorem pv_ptrIdxI {p i : Ast.Expr} {sb : Bool} {pt t ty : QualType} {cat cat' :
       ty cat' l'') = some (f k.toNat) :=
   pv_ptrIdx hp hA (by rw [hi, Int.toNat_of_nonneg h0]) (by omega) ht hv hacc
 
+/-- **The decay of a named array of integers**, its alignment in
+closed form (`max` of the qualifiers' and the element kind's), for
+`pv_globIdx`'s `hd`: `rfl` there would leave `arrayExtent` unreduced. -/
+theorem decay_intArr {L : Linked} {a : Act} {m : Mem} {r : VarRef} {k : IntKind} {q q' : Quals}
+    {an an' : Option String} {n sz al : Nat} {l : SrcPos}
+    (hs : objSize L.target (L.prog a.unit).composites (L.prog a.unit).enums (.int k) = some sz)
+    (ha : objAlign L.target (L.prog a.unit).composites (L.prog a.unit).enums (.int k) = some al) :
+    decayExtent L a m (.mk (.var r) (.mk (.array (.mk (.int k) q an) (.fixed n)) q' an') .lvalue l) =
+      (0, max q'.align (max q.align al)) := by
+  rw [decayExtent_arrayVar rfl]; simp only [QualType.ty, QualType.quals]; rw [arrayExtent_int hs ha]
+
 /-- **`a[i]`** for a global array `a` of the unit, of `n`-byte integers,
 whose block holds such integers from its start, and `i` of value `k`, an
 element. `hd` is the decay's extent, (`0`, its alignment), which divides

@@ -99,4 +99,31 @@ example (X : Ctx) (m : Mem) (l : SrcPos) : ∃ v, pureVal X m (.mk (.intConst 1)
   rotate_left
   c_val
 
+-- A value that differs: `c_val` leaves the false side goal, and no
+-- check of its retry logs an error of its own (they run without error
+-- recovery, which would log `omega`'s failure and admit the goal).
+/--
+error: unsolved goals
+⊢ False
+-/
+#guard_msgs in
+example : intArith .add false 32 1 1 = some 3 := by c_val
+
+/-- `int [3]` and `int *`. -/
+abbrev rgA3 : QualType := .mk (.array rgI (.fixed 3)) {} none
+abbrev rgPI : QualType := .mk (.pointer rgI) {} none
+
+/-- `g[2]` for a global `int g[3]`: the decay's alignment computed, the
+block's alignment taken from a hypothesis. -/
+example (X : Ctx) (m : Mem) (P : Program) (gv : GlobalVar) (b : BlockId) (f : Nat → Int) (l : SrcPos)
+    (hT : X.L.target = .x86_64_linux) (hu : X.L.units[X.act.unit]? = some P)
+    (hres : X.L.resolve X.act.unit "g" = some b) (hA : IntsAt m b 0 4 true 3 f)
+    (hg : P.globals.toList.find? (·.symbol == "g") = some gv) (hgt : gv.type = rgA3)
+    (hal : ∀ blk, m.blocks b = some blk → 4 ∣ blk.align) :
+    pureVal X m (.mk (.conv .lvalue (.mk (.deref (.mk (.ptrAdd (.mk (.conv .arrayDecay
+        (.mk (.var (.global "g" none)) rgA3 .lvalue l) false false []) rgPI .rvalue l)
+        (.mk (.intConst 2) rgI .rvalue l) 4 false) rgPI .rvalue l) false) rgI .lvalue l)
+        false false []) rgI .rvalue l) = some (f 2) := by
+  c_val
+
 end VerifiedCC.Logic.VCG.Examples
