@@ -61,11 +61,11 @@ theorem reach_whileIdx (hIK : IKeep I K) (hS : S.PtrOK L a m) (hD : D.OK L a m S
   by_cases hx : C.z c = 0
   · have ho := only_whileV (L := L) (E := E) (log := log) (x := C.z c) (fp := fp) (c := C.E S D) (body := body)
       (k := kk) (a := a) (stk := stk) (m := S.mS L.target m)
-    rw [if_neg (fun h => h hx)] at ho
+    rw [ite_eq_right (fun h => h hx)] at ho
     exact Only.reachSame hIK ho rfl rfl hI₁ (hf hx)
   · have ho := only_whileV (L := L) (E := E) (log := log) (x := C.z c) (fp := fp) (c := C.E S D) (body := body)
       (k := kk) (a := a) (stk := stk) (m := S.mS L.target m)
-    rw [if_pos hx] at ho
+    rw [ite_eq_left hx] at ho
     exact Only.reachSame hIK ho rfl rfl hI₁ (ht hx)
 
 end
