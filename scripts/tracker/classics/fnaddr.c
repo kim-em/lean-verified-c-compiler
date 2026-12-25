@@ -5,14 +5,17 @@
  * to the C library's labs (software tracker, docs/TRACKER.md).
  *
  * The got demo: built with -fPIC, its only obstacle is the address of
- * labs, a function of the shared C library, which the units only
- * declare. lean-cc refuses that address in a PIC compile
- * ([driver.fn-addr-pic]); in a PIE link ld cannot resolve a PC-relative
- * reference to it, and a non-PIE link refuses it
- * ([driver.fn-addr-nopie]). Taking it through the GOT, as GCC does
- * (issue #859), lifts all three. The call through the pointer goes to a
- * static function, so nothing else depends on the code model. It prints
- * with putchar.
+ * labs, a function of the shared C library, which the unit only
+ * declares. lean-cc refuses that address in a PIC compile
+ * ([driver.fn-addr-pic]). A compile that passes the PIC guard (-fPIE,
+ * say) meets the link's: in a PIE link ld cannot resolve the PC-relative
+ * reference to labs, and a non-PIE link refuses it
+ * ([driver.fn-addr-nopie]). GCC, when it emits the address (at -O0;
+ * at -O1 it folds the call through the pointer away), loads it through
+ * the GOT, and doing the same (issue #859) lifts all three. main calls
+ * the static apply directly; apply's call through the pointer reaches
+ * labs, and that call and the address are all that depend on the code
+ * model. It prints with putchar.
  */
 #include <stdio.h>
 #include <stdlib.h>

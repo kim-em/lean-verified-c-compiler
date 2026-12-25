@@ -8646,6 +8646,14 @@ else:
                   + ("" if not notok_ else f": {notok_}"), not notok_)
             libbad_ = {n_: (got_.get(n_), runs_.get(n_)) for n_ in LEAN_LIB_OK
                        if got_.get(n_, ("missing",))[0] != "ok" or runs_.get(n_) is not None}
+            # fnaddr is refused at its -fPIC compile for the PIC guard alone
+            # (driver.fn-addr-pic, once), not for a link's guard, which the
+            # same unblocker also takes.
+            fa_codes_ = [d_.get("code") for p_ in lres_["programs"] if p_["name"] == "fnaddr"
+                         for d_ in p_.get("diagnostics", [])]
+            check("demos through lean-cc: fnaddr is refused for driver.fn-addr-pic alone, once"
+                  + ("" if fa_codes_ == ["driver.fn-addr-pic"] else f": {fa_codes_}"),
+                  fa_codes_ == ["driver.fn-addr-pic"])
             check("demos through lean-cc: the former library-unit demos (trace.c) compile at -O1 with their "
                   "compile-only settings, not run" + ("" if not libbad_ else f": {libbad_}"), not libbad_)
             # vsum (va_arg, varargs-defs PR 2) at every level the tracker

@@ -249,7 +249,7 @@ plan = "milestones"
 milestone = "6 (code models)"
 prs = []
 issues = [859]
-note = "the address of a shared library's function, taken through the GOT as GCC does: docs/design/CODE-MODELS.md, sections 2 and 10"
+note = "the address of a function with external linkage in a PIC compile, or of one no lean-cc unit defines in a non-PIE link (a shared library's function, the demo's case): taken through the GOT as GCC does, docs/design/CODE-MODELS.md, sections 2 and 10"
 
 [[unblocker]]
 id = "codegen-settings"
