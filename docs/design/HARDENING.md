@@ -1831,9 +1831,10 @@ sketched:
 
 ### R: reproducibility
 
-- **R1. Reproducibility tests.** *Design pending: fixed in its own
-  design note before its first PR.* No dependency; not TRUSTED (tests
-  only). Goal: a `repro` area in `tests/run.sh` showing that the same
+- **R1. Reproducibility tests.** *Designed in
+  docs/design/REPRODUCIBILITY.md*, which fixes the fixtures, the
+  time-input controls and the stale-record controls. No dependency;
+  not TRUSTED (tests only). Goal: a `repro` area in `tests/run.sh` showing that the same
   inputs, compiled twice and in parallel, give byte-identical outputs
   (assembly, objects, unit records, archives, checked executables),
   with the translation-time inputs (`SOURCE_DATE_EPOCH`, the mtimes of
@@ -1841,9 +1842,8 @@ sketched:
   deterministic link domain (section 1: `--build-id=uuid` outside it,
   reported as such, never claimed identical), and that
   records the differences expected until R2b. It takes over the
-  `driver` area's two-directory assembly comparison (tests/run.sh:3252,
-  #766) rather than repeating it. Open in the design note: the exact
-  fixtures, the time-input controls and the stale-record controls.
+  `driver` area's two-directory assembly comparison (`reproducible_s`
+  and its stand-in compiler controls, #766) rather than repeating it.
 - **R2a onwards: mapped paths.** *Design pending: fixed in its own
   design note before its first PR.* Goal: PLAN.md's reproducibility
   across roots under prefix maps (Q6), and testing item 8. The PRs, as

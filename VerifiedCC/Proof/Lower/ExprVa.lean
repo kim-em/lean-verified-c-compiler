@@ -46,7 +46,7 @@ lowered `vaStart` is `Red.vaStart`. -/
 theorem va_startHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
     {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
-    (ht : TRAt Y fl vo (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
+    (ht : TRAt Y fl false vo (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaStart ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaStart p)) [] none n₁ := by
   have hA := henv.atom
@@ -80,7 +80,7 @@ lowered `vaEnd` is `Red.vaEnd`. -/
 theorem va_endHead {fl vo : Bool} {nm : String} {fe : Bool} {e : Ast.Expr} {ty : QualType} {k : C.RExpr}
     {n n₁ : Nat} {p : Expr .ptr} (henv : NodeEnv X G L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
-    (ht : TRAt Y fl vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
+    (ht : TRAt Y fl false vo (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]))
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaEnd ⟨[e]⟩ nm fe) ty [k]) n (.instr (.vaEnd p)) [] none n₁ := by
   have hA := henv.atom
@@ -157,7 +157,7 @@ theorem va_copyHead {fl : Bool} {vo : Bool} {nm : String} {fe : Bool} {d s : Ast
     {ks : List C.RExpr} {n n₁ : Nat} {pd ps : Expr .ptr}
     (henv : NodeEnv X G L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) m) (hE : X.P.enums = Y.P.enums)
     (hg : GR L a (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
-    (ht : TRAt Y fl vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
+    (ht : TRAt Y fl false vo (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks))
     (hargs : MArgsAt X G ρ m fl ks n [] [⟨.ptr, pd⟩, ⟨.ptr, ps⟩] n₁) :
     HeadOKAt L a X G ρ m fl (.op (.builtin .vaCopy ⟨[d, s]⟩ nm fe) ty ks) n (.instr (.vaCopy pd ps)) [] none n₁ := by
   have hA := henv.atom
@@ -233,7 +233,7 @@ theorem vaArg_red_resolve {X' : C.Ctx} {ap : Ast.Expr} {ty : QualType} {q : C.Pt
 the argument read hit no volatile byte. -/
 theorem vaArg_instr {fl : Bool} {ap : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp} {M : C.Mem} {r' M'} {t : Sty}
     {x : Nat} {p : Expr .ptr} (hT : L.target = Target.x86_64_linux) (hs : styOf? (L.enums a.unit) L.target ty.ty fl = some t)
-    (hok : vaArgTyOk ty.ty = true)
+    (hok : vaArgTyOk (C.vaTy (L.enums a.unit) ty.ty) = true)
     (hred : C.Red ⟨L, a⟩ (.op (.vaArg ap) ty [.val (.ptr q) fp]) M r' M') (hp : p.eval G ρ = some (.ptr q))
     (hS : ∀ b off, M.Resolve (M.norm q) C.vaListSize 8 b off → NoVolHit M b off C.vaListSize)
     (hA : ∀ c bq oq m₂, C.VaArgLoad ⟨L, a⟩ M q ty c bq oq m₂ → NoVolHit m₂ bq oq c.size) :
@@ -242,14 +242,14 @@ theorem vaArg_instr {fl : Bool} {ap : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp}
   cases hred with
   | vaArgReg h1 h2 h3 h4 h5 h6 _ h8 h9 _ _ =>
     have hl := C.VaArgLoad.reg (X := ⟨L, a⟩) h1 h2 h3 h4 h5 h6
-    rcases hcl with ⟨hf, hw, -⟩ | ⟨-, hw, -⟩
+    rcases hcl with ⟨hf, hw, -, -⟩ | ⟨-, hw, -, -⟩
     · rw [hw] at h1; cases h1
       rw [hc] at h2; cases h2
       exact ⟨_, _, .vaArgReg hf hp h3 (by simpa using h4) h5 h6 (hA _ _ _ _ hl) h8 h9 (hS _ _ (by cases h3 with | mk h => exact h))⟩
     · rw [hw] at h1; cases h1
   | vaArgOvf h1 h2 h3 h4 h5 h6 h7 h8 h9 _ h11 h12 _ _ h15 =>
     have hl := C.VaArgLoad.ovf (X := ⟨L, a⟩) h1 h2 h3 h4 h5 h6 h7 h8 h9
-    rcases hcl with ⟨hf, hw, -⟩ | ⟨-, hw, -⟩
+    rcases hcl with ⟨hf, hw, -, -⟩ | ⟨-, hw, -, -⟩
     · rw [hw] at h1; cases h1
       rw [hc] at h2; cases h2
       subst h8
@@ -257,14 +257,14 @@ theorem vaArg_instr {fl : Bool} {ap : Ast.Expr} {ty : QualType} {q : C.Ptr} {fp}
     · rw [hw] at h1; cases h1
   | vaArgSse h1 h2 h3 h4 h5 h6 _ h8 h9 _ =>
     have hl := C.VaArgLoad.sse (X := ⟨L, a⟩) h1 h2 h3 h4 h5 h6
-    rcases hcl with ⟨-, -, hw⟩ | ⟨hf, -, -⟩
-    · rw [hw] at h1; cases h1
+    rcases hcl with ⟨-, -, -, hw⟩ | ⟨hf, -, -, -⟩
+    · exact absurd h1 hw
     · rw [hc] at h2; cases h2
       exact ⟨_, _, .vaArgSse hf hp h3 h4 h5 h6 (hA _ _ _ _ hl) h8 h9 (hS _ _ (by cases h3 with | mk h => exact h))⟩
   | vaArgSseOvf h1 h2 h3 h4 h5 h6 _ h8 h9 _ h11 =>
     have hl := C.VaArgLoad.sseOvf (X := ⟨L, a⟩) h1 h2 h3 h4 h5 h6
-    rcases hcl with ⟨-, -, hw⟩ | ⟨hf, -, -⟩
-    · rw [hw] at h1; cases h1
+    rcases hcl with ⟨-, -, -, hw⟩ | ⟨hf, -, -, -⟩
+    · exact absurd h1 hw
     · rw [hc] at h2; cases h2
       exact ⟨_, _, .vaArgSseOvf hf hp h3 h4 h5 h6 (hA _ _ _ _ hl) h8 h9 (hS _ _ (by cases h3 with | mk h => exact h)) h11⟩
   | @pendLift _ _ _ i _ _ _ _ hk => rcases i with _ | _ <;> cases hk
@@ -289,20 +289,21 @@ undefined: a volatile structure (`RedUB.volVa`, by `OrdAccess.vaArg`), a
 volatile argument (`RedUB.volVaArg`), or no step at the placement
 (`RedUB.placed`). -/
 theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} {n n₁ : Nat} {p : Expr .ptr} {t : Sty}
-    (henv : NodeEnv X G L a (.op (.vaArg ap) ty [k]) m) (hE : X.P.enums = Y.P.enums) (hgk : GR L a k) (htk : TRAt Y fl vo k)
-    (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hok : vaArgTyOk ty.ty = true)
+    (henv : NodeEnv X G L a (.op (.vaArg ap) ty [k]) m) (hE : X.P.enums = Y.P.enums) (hgk : GR L a k) (htk : TRAt Y fl false vo k)
+    (hs : styOf? X.P.enums X.T ty.ty fl = some t) (hok : vaArgTyOk (C.vaTy X.P.enums ty.ty) = true)
     (h : MRAt X G ρ m fl k n [] (some ⟨.ptr, p⟩) n₁) :
     HeadOKAt L a X G ρ m fl (.op (.vaArg ap) ty [k]) n (.instr (.vaArg (⟨n₁⟩ : Temp t) p (isFnPtr ty.ty))) []
       (some ⟨t, .temp ⟨n₁⟩⟩) (n₁ + 1) := by
   have hA := henv.atom
   have hT := henv.T
   rw [hA.T.trans hT.symm, ← henv.enums] at hs
+  rw [← henv.enums] at hok
   have hcu := MRAt.catchUp (m := m) hA hE h rfl hgk htk
   have hb := MRAt.bounds h
   have hvl := vaList_sysv hT
   obtain ⟨hc, hcl⟩ := vaTy_facts (es := L.enums a.unit) hT hs hok
   have hin : ∀ v fp, C.RedInSlice L.target (L.enums a.unit) (.op (.vaArg ap) ty [.val v fp]) := fun _ _ =>
-    inSlice1 rfl ⟨hvl, by rcases hcl with ⟨-, -, h⟩ | ⟨-, -, h⟩ <;> simp [h], by simp [hc]⟩
+    inSlice1 rfl ⟨hvl, by rcases hcl with ⟨-, -, h, -⟩ | ⟨-, -, h, hv⟩ <;> (try rw [hT] at h) <;> simp [h, *], by simp [hc]⟩
   have hrp : ReadsBelow n₁ p := hb.2.2 _ rfl
   refine HeadOKAt.instrS (fun ρ' m' hi => ?_) (rb_temp (Nat.lt_succ_self _)) (Nat.le_succ_of_le hb.1) fun hst => ?_
   · -- The lowered step: C's, or C's redex is undefined.
@@ -312,8 +313,8 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
       refine CUm.op1 (hcu.agree hb.2.2 hag) fun v₀ fp hv₀ => ?_
       have h₁ := hv₀.1
       rw [← eval_agree hag _ hrp, hp] at h₁; cases h₁
-      have hw1 : C.vaWords L.target ty.ty = some 1 := by
-        rcases hcl with ⟨-, h, -⟩ | ⟨h', -, -⟩
+      have hw1 : C.vaWords L.target (C.vaTy (L.enums a.unit) ty.ty) = some 1 := by
+        rcases hcl with ⟨-, h, -, -⟩ | ⟨h', -, -, -⟩
         · exact h
         · rw [hf] at h'; cases h'
       refine vaArg_goodOrBad (hin _ _) (.reg hw1 hc hg (by simpa using hgp) hadd hl) fun ⟨hd, hsh⟩ => ?_
@@ -331,8 +332,8 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
       refine CUm.op1 (hcu.agree hb.2.2 hag) fun v₀ fp hv₀ => ?_
       have h₁ := hv₀.1
       rw [← eval_agree hag _ hrp, hp] at h₁; cases h₁
-      have hw1 : C.vaWords L.target ty.ty = some 1 := by
-        rcases hcl with ⟨-, h, -⟩ | ⟨h', -, -⟩
+      have hw1 : C.vaWords L.target (C.vaTy (L.enums a.unit) ty.ty) = some 1 := by
+        rcases hcl with ⟨-, h, -, -⟩ | ⟨h', -, -, -⟩
         · exact h
         · rw [hf] at h'; cases h'
       obtain ⟨-, blo, hblo⟩ := load_blk hl
@@ -357,7 +358,7 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
       have h₁ := hv₀.1
       rw [← eval_agree hag _ hrp, hp] at h₁; cases h₁
       have hcs : C.vaClass L.target ty.ty = some .sse := by
-        rcases hcl with ⟨h', -, -⟩ | ⟨-, -, h⟩
+        rcases hcl with ⟨h', -, -, -⟩ | ⟨-, -, h, -⟩
         · rw [hf] at h'; cases h'
         · exact h
       refine vaArg_goodOrBad (hin _ _) (.sse hcs hc hg hgp hadd hl) fun hd => ?_
@@ -372,7 +373,7 @@ theorem va_argCore {fl vo : Bool} {ap : Ast.Expr} {ty : QualType} {k : C.RExpr} 
       have h₁ := hv₀.1
       rw [← eval_agree hag _ hrp, hp] at h₁; cases h₁
       have hcs : C.vaClass L.target ty.ty = some .sse := by
-        rcases hcl with ⟨h', -, -⟩ | ⟨-, -, h⟩
+        rcases hcl with ⟨h', -, -, -⟩ | ⟨-, -, h, -⟩
         · rw [hf] at h'; cases h'
         · exact h
       refine vaArg_goodOrBad (hin _ _) (.sseOvf hcs hc hg hgp hcur hl) fun hd => ?_

@@ -32,6 +32,8 @@ theorem compileUnit_ok {o : Opts} {p : LeanCFrontend.Ast.Program} {obj : X64.Obj
         ∃ obj₀, X64.emit o (X64.prepare (X64.selectFor o (middleAt o lc))) X64.place = .ok obj₀ ∧
           obj = obj₀.withPasses (Opt.run o (middle lc)).2 := by
   unfold compileUnit compileWith compileWithPasses
+  -- x86-64's C-level target, at which `lowerFor` is `lower`.
+  rw [show lowerFor x64.cTarget = lower from Proof.Lower.lowerFor_x86_64]
   constructor
   · intro hc
     cases h : lower p with

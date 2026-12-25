@@ -1198,7 +1198,8 @@ inductive PickAt (m : Mem) (b off : Nat) (xs : List (BitVec 8)) : Mem → Prop
       PickAt m b off xs (m.update b (setBytes blk off (fillUndef (getBytes blk off xs.length) xs)))
 
 /-- A scalar read at chunk `c`: a character read (`LoadChar`) for a
-one-byte integer chunk (the character types', `chunkOf`); for a wide
+one-byte integer chunk (the character types', and a one-byte enumerated
+type's, `chunkOf`); for a wide
 chunk (`Chunk.wide`) of bytes of which one at least is indeterminate, in
 an object that is not `register`-like, a pick (`wide`); `Load`
 otherwise.

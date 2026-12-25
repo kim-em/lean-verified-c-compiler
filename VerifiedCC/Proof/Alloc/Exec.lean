@@ -34,22 +34,27 @@ structure Same (a' a : Act) : Prop where
   vaOut : a'.vaOut = a.vaOut
   sp : a'.sp = a.sp
   dyn : a'.dyn = a.dyn
+  tables : a'.fn.tables = a.fn.tables
 
 theorem Same.reserved {a' a : Act} (h : Same a' a) : a'.reserved = a.reserved := by
   funext x
   unfold Act.reserved Act.inSlot Act.inVa Act.inOut Act.inDyn
   rw [h.sp, h.base, h.slots, h.frame, h.va, h.vaOut, h.dyn]
 
+theorem Same.volSlotB {a' a : Act} (h : Same a' a) : a'.volSlotB = a.volSlotB := by
+  funext x
+  simp only [Act.volSlotB, h.tables, h.unit, h.slots, h.frame, h.base]
+
 /-! ### The dynamic stack (docs/design/VLA.md section 4.5) -/
 
 theorem Same.push {a' a : Act} (h : Same a' a) (b : Nat) (mk : Option Nat) (ρ' ρ : Regs) :
     Same { a'.push b mk with regs := ρ' } { a.push b mk with regs := ρ } :=
   ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut,
-    by simp only [Act.push, h.sp, h.frame], by simp only [Act.push, h.sp, h.dyn]⟩
+    by simp only [Act.push, h.sp, h.frame], by simp only [Act.push, h.sp, h.dyn], h.tables⟩
 
 theorem Same.release {a' a : Act} (h : Same a' a) (v : Nat) (rest : List Dyn) :
     Same { a' with sp := v, dyn := rest } { a with sp := v, dyn := rest } :=
-  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut, rfl, rfl⟩
+  ⟨h.unit, h.base, h.frame, h.outSP, h.heap, h.slots, h.sig, h.va, h.vaOut, rfl, rfl, h.tables⟩
 
 theorem Instr.dynSizeReg_rename (σ : VReg → VReg) (i : Mx.Instr) : (i.rename σ).dynSizeReg = i.dynSizeReg.map σ := by
   cases i <;> rfl
@@ -390,6 +395,100 @@ theorem vexec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R Ro : Nat →
         | stuck => trivial
     | wrong => trivial
     | stuck => trivial
+  all_goals trivial
+
+/-! ### Atomic accesses that hit a volatile byte -/
+
+/-- A renamed atomic access hits a volatile byte where the original does
+(`atomHit`). -/
+theorem atomHit_rename (FL : Bridge.FlatLayout) {a' a : Act} (hs : Same a' a) {stk' stk : List Frame}
+    (hv : volByte FL a' stk' = volByte FL a stk)
+    (i : Mx.Instr) (hu : ∀ v ∈ i.uses, a'.regs (σ v) = a.regs v) :
+    atomHit FL a' stk' (i.rename σ) = atomHit FL a stk i := by
+  cases i
+  case aload w d x =>
+    simp only [Instr.rename, atomHit]
+    rw [addrOf_rename FL hs x (by simpa [Instr.uses, Opnd.vregs] using hu), hv]
+  case astore w o x s | axchg w d x s | axadd sb w d x s | alock op w x s =>
+    simp only [Instr.rename, atomHit]
+    have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hv]
+  all_goals rfl
+
+theorem aexec_renU (S : Func → VReg → VReg) (P : List Mx.Unit) (FL : Bridge.FlatLayout) :
+    aexec (P.map (renU S)) FL = aexec P FL := by
+  funext R a m i
+  cases i <;> simp only [aexec, writable_renU]
+
+/-- **A renamed atomic access that hits a volatile byte makes the
+original's event**, with what the original computes. -/
+theorem aexec_rename (P : List Mx.Unit) (FL : Bridge.FlatLayout) (R : Nat → Bool) {a' a : Act} (hs : Same a' a)
+    (m : FMem) (i : Mx.Instr) (hu : ∀ v ∈ i.uses, a'.regs (σ v) = a.regs v) :
+    VExecRel σ i.defs a'.regs a.regs (aexec P FL R a' m (i.rename σ)) (aexec P FL R a m i) := by
+  cases i
+  case aload w d x =>
+    simp only [Instr.rename, aexec]
+    rw [addrOf_rename FL hs x (by simpa [Instr.uses, Opnd.vregs] using hu)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases loadBytes R m p w.bytes <;> first | trivial | exact ⟨rfl, rfl, upd_set _ _ _ _⟩
+  case astore w o x s =>
+    simp only [Instr.rename, aexec]
+    have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap, hu' s (by simp)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (a.regs s)) <;>
+        first | trivial | exact ⟨rfl, rfl, upd_none _ _⟩
+  case axchg w d x s =>
+    simp only [Instr.rename, aexec]
+    have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap, hu' s (by simp)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases loadBytes R m p w.bytes with
+      | ok bs =>
+        simp only [res_ok_bind]
+        cases storeBytes R (fun x => !writable P FL a.heap x) m p (bytesOf w (a.regs s)) <;>
+          first | trivial | exact ⟨rfl, rfl, upd_set _ _ _ _⟩
+      | wrong => trivial
+      | stuck => trivial
+  case axadd sb w d x s =>
+    simp only [Instr.rename, aexec]
+    have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap, hu' s (by simp)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases loadBytes R m p w.bytes with
+      | ok bs =>
+        simp only [res_ok_bind]
+        cases storeBytes R (fun x => !writable P FL a.heap x) m p _ <;>
+          first | trivial | exact ⟨rfl, rfl, upd_set _ _ _ _⟩
+      | wrong => trivial
+      | stuck => trivial
+  case alock op w x s =>
+    simp only [Instr.rename, aexec]
+    have hu' : ∀ v ∈ x.vregs ++ [s], a'.regs (σ v) = a.regs v := by simpa [Instr.uses] using hu
+    rw [addrOf_rename FL hs x (fun v hv => hu' v (List.mem_append_left _ hv)), hs.heap, hu' s (by simp)]
+    cases addrOf FL a x with
+    | none => trivial
+    | some p =>
+      simp only [res_ok_bind, res_ofOption_some]
+      cases loadBytes R m p w.bytes with
+      | ok bs =>
+        simp only [res_ok_bind]
+        cases storeBytes R (fun x => !writable P FL a.heap x) m p _ <;>
+          first | trivial | exact ⟨rfl, rfl, upd_none _ _⟩
+      | wrong => trivial
+      | stuck => trivial
   all_goals trivial
 
 /-! ### Calls -/

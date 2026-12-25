@@ -142,7 +142,7 @@ theorem sr_resume {c' c : Act} {ret' ret : Option (Bits × Bool × Option VReg)}
     ∃ n, SR FL n (.run { c' with regs := ρ', heap := h' } is' t' stk' m) (.run { c with regs := ρ, heap := h } is t stk m) := by
   obtain ⟨l, b, hpos, rfl, rfl⟩ := hs.pos
   exact ⟨_, .run (RunRel.body (a' := { c' with regs := ρ', heap := h' }) (a := { c with regs := ρ, heap := h }) ⟨hs.same.unit, hs.same.base, hs.same.frame, hs.same.outSP, hh, hs.same.slots,
-    hs.same.sig, hs.same.va, hs.same.vaOut, hs.same.sp, hs.same.dyn⟩ hs.fn hs.ok hr hpos) hstk⟩
+    hs.same.sig, hs.same.va, hs.same.vaOut, hs.same.sp, hs.same.dyn, hs.same.tables⟩ hs.fn hs.ok hr hpos) hstk⟩
 
 theorem retVal_agree {f : Func} {v : Option (Bits × VReg)} {l : IR.Label} {b : Block}
     (hpos : Pos f [] (.ret v) l b) {ρ' ρ : Regs} (hr : Agree f ρ' ρ) (fl : Bool) :
@@ -171,7 +171,8 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
     (ht : Step (P.map Destruct.unit) FL (.windows FL) (.run a' (i :: (dropSelf r ++ tailF a.fn term)) (dT a.fn l term) stk' m) lb t1) :
     ∃ n s1, Step P FL (.windows FL) (.run a (i :: r) term stk m) lb s1 ∧ SR FL n t1 s1 := by
   cases ht with
-  | @exec _ _ _ _ _ _ ρ' m' h =>
+  | @exec _ _ _ _ _ _ ρ' m' h hn =>
+    rw [atomHit_agree FL hs (volByte_rel hs hstk) (hpos.uses hrg)] at hn
     rw [exec_unit, ordReserved_rel hs hstk] at h
     have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
@@ -180,16 +181,39 @@ theorem back_instr {a' a : Act} {i : Mx.Instr} {r : List Mx.Instr} {term : Term}
       rcases p with ⟨ρ, m''⟩
       rw [hsrc] at hrel
       obtain ⟨rfl, hup⟩ := hrel
-      exact ⟨_, _, Step.exec hsrc, .run (RunRel.body (same_with hs ρ' ρ) hfn hok (agree_upd hrg hup) hpos.next) hstk⟩
+      exact ⟨_, _, Step.exec hsrc hn, .run (RunRel.body (same_with hs ρ' ρ) hfn hok (agree_upd hrg hup) hpos.next) hstk⟩
     | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
-  | execWrong h =>
+  | execWrong hh h =>
+    rw [atomHit_agree FL hs (volByte_rel hs hstk) (hpos.uses hrg)] at hh
     rw [exec_unit, ordReserved_rel hs hstk] at h
     have hrel := exec_agree P FL (R := ordReserved FL a stk) hs m (hpos.uses hrg)
     rw [h] at hrel
     cases hsrc : exec P FL (ordReserved FL a stk) a m i with
     | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
-    | wrong => exact ⟨_, _, Step.execWrong hsrc, .wrong⟩
+    | wrong => exact ⟨_, _, Step.execWrong hh hsrc, .wrong⟩
+    | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
+  | @atomVol _ _ _ _ _ _ ev ρ' m' hh h =>
+    rw [atomHit_agree FL hs (volByte_rel hs hstk) (hpos.uses hrg)] at hh
+    rw [aexec_unit, accReserved_rel hs hstk] at h
+    have hrel := aexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [h] at hrel
+    cases hsrc : aexec P FL (accReserved FL a stk) a m i with
+    | ok p =>
+      rcases p with ⟨ev', ρ, m''⟩
+      rw [hsrc] at hrel
+      obtain ⟨rfl, rfl, hup⟩ := hrel
+      exact ⟨_, _, Step.atomVol hh hsrc, .run (RunRel.body (same_with hs ρ' ρ) hfn hok (agree_upd hrg hup) hpos.next) hstk⟩
+    | wrong => rw [hsrc] at hrel; exact (hrel : False).elim
+    | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
+  | atomVolWrong hh h =>
+    rw [atomHit_agree FL hs (volByte_rel hs hstk) (hpos.uses hrg)] at hh
+    rw [aexec_unit, accReserved_rel hs hstk] at h
+    have hrel := aexec_agree P FL (R := accReserved FL a stk) hs m (hpos.uses hrg)
+    rw [h] at hrel
+    cases hsrc : aexec P FL (accReserved FL a stk) a m i with
+    | ok p => rw [hsrc] at hrel; exact (hrel : False).elim
+    | wrong => exact ⟨_, _, Step.atomVolWrong hh hsrc, .wrong⟩
     | stuck => rw [hsrc] at hrel; exact (hrel : False).elim
   | @vol _ _ _ _ _ _ ev ρ' m' h =>
     rw [vexec_unit, accReserved_rel hs hstk, ordReserved_rel hs hstk] at h
