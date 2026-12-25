@@ -1,0 +1,177 @@
+/-
+Copyright (c) 2026 Lean FRO, LLC.
+Released under the Apache License 2.0; see LICENSE and NOTICE.
+-/
+import TrackerTheorems.VCG.Arrays
+import TrackerTheorems.VCG.CondEval
+import TrackerTheorems.VCG.IncCmpV
+
+/-!
+# Statements over the symbolic frame
+
+The rules of `VerifiedCCLogic/Rules.lean` restated over `Fr`: each one
+that changes the memory hands its continuation the frame in an arbitrary
+memory (`∀ M', Fr .. M' → ..`), so no memory term grows in the goal.
+
+* `vcg_assign`, `vcg_init`, `vcg_initNone`: an assignment to, and a
+  declaration of, an integer local.
+* `vcg_block`, `vcg_end`: a block with objects opens a scope; its end
+  closes it. `vcg_endNil` is the end of a block with none.
+* `vcg_iteInc`: `if (++x op R)` (`exec_iteIncV`).
+* `vcg_loop`: a loop cut at a statement, an invariant over ghost values
+  `a`, the activation and the memory, and a measure of the ghost values.
+-/
+
+namespace VerifiedCC.Logic.VCG
+
+open VerifiedCC.C VerifiedCC.Logic LeanCFrontend LeanCFrontend.Ast
+
+section
+variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {m₀ : Mem} {A : Act}
+  {S : List Scope} {M : Mem} {k : Cont} {stk : List Frame}
+
+/-- **`x = e;`** for an integer slot `x`. -/
+theorem vcg_assign (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+    {al : Nat} (hlay : s.lay = .int n sg al) {t : QualType} {l : SrcPos} (hlo : LayOK L A t (.int n sg al))
+    {rhs : Ast.Expr} {v : Int} (hv : pureVal ⟨L, A⟩ M rhs = some v) {v' : Int} (hw : wrapInt sg n v = v')
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos}
+    (h : ∀ M', Fr L m₀ A (upd S x (.int v')) M' → Exec L E log Q (.stmt .null k A stk M')) :
+    Exec L E log Q (.stmt (.expr (.mk (.assign (.mk (.var (.local x)) t .lvalue l) rhs) ty cat loc)) k A stk M) :=
+  exec_assignStmt (hF.asg hl hlay hlo hv) (h _ (hw ▸ hF.store hl hlay v))
+
+/-- The declaration facts of a local: its declaration, an integer of the
+slot's layout, no composite, no bit-field, not `volatile`. -/
+structure IntDecl (L : Linked) (A : Act) (x : String) (n : Nat) (sg : Bool) (al : Nat) : Prop where
+  lv : ∃ lv, A.localVar x = some lv ∧ holdsComp lv.type.ty = false ∧
+    bfSubobject L.target (L.comps A.unit) (L.enums A.unit) lv.type [] = none ∧
+    accessOf L.target (L.enums A.unit) lv.type = some (.int n sg, al) ∧ lv.type.quals.volatile = false ∧
+    objSize L.target (L.comps A.unit) (L.enums A.unit) lv.type.ty = some n
+
+theorem IntDecl.mk' {L : Linked} {A : Act} {x : String} {n : Nat} {sg : Bool} {al : Nat} {lv : LocalVar}
+    (hlv : A.localVar x = some lv) (hc : holdsComp lv.type.ty = false)
+    (hbf : bfSubobject L.target (L.comps A.unit) (L.enums A.unit) lv.type [] = none)
+    (hacc : accessOf L.target (L.enums A.unit) lv.type = some (.int n sg, al))
+    (hvol : lv.type.quals.volatile = false)
+    (hsz : objSize L.target (L.comps A.unit) (L.enums A.unit) lv.type.ty = some n) : IntDecl L A x n sg al :=
+  ⟨⟨lv, hlv, hc, hbf, hacc, hvol, hsz⟩⟩
+
+/-- **`T x = e;`** for an integer slot `x`. -/
+theorem vcg_init (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+    {al : Nat} (hlay : s.lay = .int n sg al) (hd : IntDecl L A x n sg al) {e : Ast.Expr} {v : Int}
+    (hv : pureVal ⟨L, A⟩ M e = some v) {v' : Int} (hw : wrapInt sg n v = v')
+    (h : ∀ M', Fr L m₀ A (upd S x (.int v')) M' → Exec L E log Q (.stmt .null k A stk M')) :
+    Exec L E log Q (.stmt (.init x #[.store #[] e]) k A stk M) := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  obtain ⟨lv, hlv, hc, hbf, hacc, hvol, -⟩ := hd.lv
+  have hcell : CellAt M s.b n al := by
+    have := (hF.base.slots s (by simpa [flat] using hs)).val; rw [hlay] at this; exact this.cellAt
+  exact exec_init (hF.base.slots s (by simpa [flat] using hs)).loc hlv hc hbf hacc hvol hcell hv
+    (h _ (hw ▸ hF.store hl hlay v))
+
+/-- **`T x;`** for a slot `x`. -/
+theorem vcg_initNone (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {lv : LocalVar}
+    {n : Nat} (hlv : A.localVar x = some lv) (hc : holdsComp lv.type.ty = false)
+    (hn : objSize L.target (L.comps A.unit) (L.enums A.unit) lv.type.ty = some n)
+    (h : ∀ M', Fr L m₀ A (upd S x .undef) M' → Exec L E log Q (.stmt .null k A stk M')) :
+    Exec L E log Q (.stmt (.init x #[]) k A stk M) := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  exact exec_initNone (hF.base.slots s (by simpa [flat] using hs)).loc hlv hc hn fun M' hr => h _ (hF.reset hl hr)
+
+theorem DeclsOK.nil' {L : Linked} {A : Act} : DeclsOK L A [] [] := trivial
+
+/-- A scalar local of the layout `l`. -/
+theorem DeclsOK.cons' {L : Linked} {A : Act} {x : String} {xs : List String} {l : Lay} {ds : List Lay} {lv : LocalVar}
+    (hlv : A.localVar x = some lv) (ho : ObjVar L.target lv l.size) (hal : l.al = l.size)
+    (hv : declVol ⟨L, A⟩ (.local x) = false) (h : DeclsOK L A xs ds) : DeclsOK L A (x :: xs) (l :: ds) :=
+  ⟨⟨lv, hlv, by rw [hal]; exact ho.local _ _⟩, hv, h⟩
+
+/-- **A block with objects**, of layouts `ds`: a scope opened. -/
+theorem vcg_block (hF : Fr L m₀ A S M) {xs : Array String} {body : Array Stmt} {ds : List Lay}
+    (hd : DeclsOK L A xs.toList ds) (hnd : xs.toList.Nodup) (hnew : ∀ s ∈ flat S, s.x ∉ xs.toList)
+    (h : ∀ M', Fr L m₀ (bindFrom A xs.toList M.next) (⟨M.next, xs.toList.length, newSlots xs.toList ds M.next⟩ :: S) M' →
+      Exec L E log Q (.stmt .null (.seq body.toList (.endBlock (List.range' M.next xs.toList.length) k))
+        (bindFrom A xs.toList M.next) stk M')) :
+    Exec L E log Q (.stmt (.block xs body) k A stk M) := by
+  obtain ⟨M', hal, hF'⟩ := hF.alloc hd hnd hnew
+  exact exec_block hal (h M' hF')
+
+/-- **The end of a block**: its scope closed. -/
+theorem vcg_end {c n : Nat} {τ : List Slot} (hF : Fr L m₀ A (⟨c, n, τ⟩ :: S) M)
+    (h : ∀ M', Fr L m₀ A S M' → Exec L E log Q (.stmt .null k A stk M')) :
+    Exec L E log Q (.stmt .null (.endBlock (List.range' c n) k) A stk M) :=
+  exec_nullEnd (h _ hF.pop)
+
+/-- **The end of a block with no objects.** -/
+theorem vcg_endNil (h : Exec L E log Q (.stmt .null k A stk M)) :
+    Exec L E log Q (.stmt .null (.endBlock [] k) A stk M) := exec_nullEnd h
+
+/-- **`if (++x op R) t else e`** for an integer slot `x` and a pure `R`
+whose reads avoid `x`'s block, of the same values once `x` is stored. -/
+theorem vcg_iteInc (hF : Fr L m₀ A S M) {x : String} {s : Slot} (hl : look S x = some s) {n : Nat} {sg : Bool}
+    {al : Nat} (hlay : s.lay = .int n sg al) {z : Int} (hv : s.v = .int z) {t : QualType} {l : SrcPos}
+    (hlo : LayOK L A t (.int n sg al)) {kl : IntKind} (hkl : t.ty = .int kl) {pre inc : Bool} {kd : ArithKind}
+    {ct : QualType} {fe : Bool} {kc : IntKind} {sg' : Bool} {w : Nat} {r : Int} (hct : ct.ty = .int kc)
+    (hkd : arithIntOf kd = some (sg', w)) (har : intArith (if inc then .add else .sub) sg' w (convInt L.target kc z) 1 = some r)
+    {tyI : QualType} {catI : ValueCat} {locI : SrcPos} {o : CmpOp} {kcm : CmpKind} {R : Ast.Expr} {fe' : Bool}
+    {ty : QualType} {cat : ValueCat} {loc : SrcPos} {y : Int} (hkc : cmpIsInt kcm) (hR : pureVal ⟨L, A⟩ M R = some y)
+    (hag : ∀ e₀, Sub e₀ R → ValsAgree ⟨L, A⟩ (storeMem M s.b n (convInt L.target kl r)) M e₀)
+    (hav : LoadsAvoid ⟨L, A⟩ M s.b R) {v' : Int} (hw : wrapInt sg n (convInt L.target kl r) = v') {tS eS : Stmt}
+    (ht : cmpRes o (incVal L.target pre kl z r) y ≠ 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
+      Exec L E log Q (.stmt tS k A stk M'))
+    (he : cmpRes o (incVal L.target pre kl z r) y = 0 → ∀ M', Fr L m₀ A (upd S x (.int v')) M' →
+      Exec L E log Q (.stmt eS k A stk M')) :
+    Exec L E log Q (.stmt (.ite (.mk (.cmp o kcm (.mk (.incDec pre inc (.mk (.var (.local x)) t .lvalue l) kd ct fe)
+      tyI catI locI) R fe') ty cat loc) tS eS) k A stk M) := by
+  obtain ⟨hs, rfl⟩ := lookL_mem hl
+  have hok := hF.base.slots s (by simpa [flat] using hs)
+  have hva := hok.val; rw [hlay, hv] at hva
+  let I : ICS := ICS.mk (.mk (.var (.local s.x)) t .lvalue l) pre inc kd ct fe tyI catI locI o kcm R fe' ty cat loc
+    s.b n sg al z r kl y
+  have hS : I.OK L A M :=
+    { inc := ⟨⟨.local s.x, t, l, rfl, hok.loc, hlo.1, hok.vol, hlo.2, hkl⟩, hva.2, kc, sg', w, hct, hkd, har⟩
+      kc := hkc, rv := hR, agR := hag, avR := hav }
+  have hF' := hw ▸ hF.store hl hlay (convInt L.target kl r)
+  exact exec_iteIncV (S := I) hS (fun hz => ht hz _ hF') (fun hz => he hz _ hF')
+
+end
+
+/-- **An activation of the function of `A₀`**: its unit, declaration
+and body; only its bindings differ. A loop's invariant states it of the
+activation at the loop's head, which a block in the body changes. -/
+structure SameFn (A₀ A : Act) : Prop where
+  unit : A.unit = A₀.unit
+  fn : A.fn = A₀.fn
+  body : A.body = A₀.body
+
+theorem SameFn.refl (A : Act) : SameFn A A := ⟨rfl, rfl, rfl⟩
+
+theorem SameFn.bindFrom {A₀ A : Act} (h : SameFn A₀ A) (xs : List String) (b : BlockId) :
+    SameFn A₀ (VerifiedCC.Logic.bindFrom A xs b) := ⟨by simp [h.unit], by simp [h.fn], by simp [h.body]⟩
+
+theorem SameFn.localVar {A₀ A : Act} (h : SameFn A₀ A) (x : String) : A.localVar x = A₀.localVar x := by
+  simp [Act.localVar, h.body]
+
+theorem SameFn.declVol {A₀ A : Act} (h : SameFn A₀ A) (L : Linked) (x : String) :
+    declVol ⟨L, A⟩ (.local x) = declVol ⟨L, A₀⟩ (.local x) := by
+  simp [VerifiedCC.Logic.declVol, h.localVar]
+
+section
+variable {L : Linked} {E : EnvSpec} {log : List Event} {Q : State → Prop} {s : Stmt} {k : Cont} {stk : List Frame}
+
+/-- **A loop cut at the statement `s`**: an invariant `I` of ghost values
+`a`, the activation and the memory, and a measure `μ` of the ghost
+values; each pass from the invariant reaches `s` again with a smaller
+measure, or leaves. -/
+theorem vcg_loop {α : Type} (I : α → Act → Mem → Prop) (μ : α → Nat)
+    (h : ∀ a A M, I a A M → (∀ a' A' M', I a' A' M' → μ a' < μ a → Exec L E log Q (.stmt s k A' stk M')) →
+      Exec L E log Q (.stmt s k A stk M)) :
+    ∀ a A M, I a A M → Exec L E log Q (.stmt s k A stk M) := by
+  intro a
+  induction hn : μ a using Nat.strongRecOn generalizing a with
+  | ind n ih =>
+    intro A M hI
+    exact h a A M hI fun a' A' M' hI' hlt => ih (μ a') (hn ▸ hlt) a' rfl A' M' hI'
+
+end
+
+end VerifiedCC.Logic.VCG

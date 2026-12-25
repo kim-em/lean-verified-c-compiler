@@ -31,6 +31,15 @@ slot's layout (`LayOK`).
 
 The caller's memory `m₀` is the one the call keeps: a write through a
 pointer to one of the caller's blocks is made on both (`Chain.setMem_lt`).
+
+The public frame is `Fr L m₀ A S M`: `S` the open scopes, innermost
+first, each `⟨c, k, σ⟩` its first block `c`, its number of blocks `k`
+and its slots `σ`. Its operations are those of `Fr0` over `flat S`
+(the slots) and `bounds S` (the scopes, outermost first): `Fr.alloc`
+pushes a scope, `Fr.pop` frees the innermost one, `Fr.ret` needs the
+continuation's scopes to be `scopes S`, and `Fr.entry` gives the
+parameters' scope. A rule's continuation takes any memory with the frame
+(`∀ M', Fr .. M' → ..`), so the memory stays opaque.
 -/
 
 namespace VerifiedCC.Logic.VCG

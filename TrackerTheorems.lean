@@ -421,3 +421,4 @@ import TrackerTheorems.Heapsort.Main
 import TrackerTheorems.Heapsort.Whole
 import TrackerTheorems.Heapsort.Theorem
 import TrackerTheorems.Heapsort.Machine
+import TrackerTheorems.VCG
