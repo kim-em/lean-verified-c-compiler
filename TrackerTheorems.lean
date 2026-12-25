@@ -434,3 +434,4 @@ import TrackerTheorems.VCG.ReachAssignAgg
 import TrackerTheorems.VCG.ReachInitAgg
 import TrackerTheorems.VCG.ReachIncAsg
 import TrackerTheorems.VCG.ReachIncCmp
+import TrackerTheorems.VCG.ReachIncIdx
