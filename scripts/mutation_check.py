@@ -2654,7 +2654,7 @@ MUTATIONS += [
     dict(id="f4-slice-volmembers-local",
          what="Slice: a member access rooted at a parameter or automatic object with a volatile part is not refused",
          file=SLICE,
-         hunks=[('.any (fun v => v.name == x && VerifiedCC.C.hasVolatile v.type) then\n', '.any (fun v => false) then\n')],
+         hunks=[('.find? (fun v => v.name == x && VerifiedCC.C.hasVolatile v.type) with\n', '.find? (fun v => false) with\n')],
          test=("tests/lean/VolFlipTests.lean", "vol_locals_refused")),
     dict(id="c2c-slice-memcpy",
          what='Slice: a __builtin_memcpy operand that is, or is converted to, a pointer to volatile is admitted',

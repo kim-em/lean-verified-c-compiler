@@ -27,13 +27,20 @@ premise discharged (`no_stuck`), and the lowering is total on it with its
 volatile accesses `vload`s and `vstore`s, the initialisation a `vstore`
 into the object's slot (`lowers`).
 
-The intake is a check only: the program the semantics runs is the same,
-with the local's declared type volatile (`local_volatile`; and so is the
-frontend's elaboration of the source, `parsed_admitted`). So the
-initialisation `v = 7` is a volatile write with its event
-(`C.Step.initVol`, `init_event`), with no silent step (`init_not_silent`),
-`C/SemTestsVolatile`'s `vol_init_event` and `vol_init_not_silent` at the
-local's declared type.
+The intake is a check only: the program the semantics runs is the one
+given, and this unit's local has the declared type `volatile int`
+(`local_volatile`). Three checks are separate, not connected by a proof:
+
+- the frontend's elaboration of the source is admitted, with the same
+  declared and incoming types (`parsed_admitted`), not proved equal to
+  `nUnit` up to positions;
+- at the local's declared type, an initialisation redex storing 7 is a
+  volatile write with its event (`C.Step.initVol`, `init_event`) and has
+  no silent step to the statement after it (`init_not_silent`):
+  `C/SemTestsVolatile`'s `vol_init_event` and `vol_init_not_silent`, on a
+  synthetic block, not a state reached from `nUnit`'s call in;
+- `no_stuck` discharges the intake premise of Theorem 2' for every link
+  and loaded image of the unit, which it does not construct.
 -/
 
 namespace VerifiedCC.VolLocalTests

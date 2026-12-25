@@ -81,10 +81,11 @@ theorem admit_of_intake {fl : Bool} {p : Program} (h : Frontend.Slice.InSliceAt 
     simp only [Frontend.Slice.volMemberRoot, hr] at hc
     cases hvv : hasVolatile v.type
     · rfl
-    · have hany : (b.params.toList.map (·.var) ++ b.locals.toList).any
-          (fun v => v.name == x && hasVolatile v.type) = true :=
-        List.any_eq_true.2 ⟨v, hv, by simp [hn, hvv]⟩
-      rw [hany] at hc
-      exact absurd hc (by simp [SliceCheck.reject_ne])
+    · cases hf : (b.params.toList.map (·.var) ++ b.locals.toList).find?
+          (fun v => v.name == x && hasVolatile v.type) with
+      | none => exact absurd hv (fun hv => by simpa [hn, hvv] using List.find?_eq_none.1 hf v hv)
+      | some w =>
+        rw [hf] at hc
+        exact absurd hc (by simp [SliceCheck.reject_ne])
 
 end VerifiedCC.Proof.Lower

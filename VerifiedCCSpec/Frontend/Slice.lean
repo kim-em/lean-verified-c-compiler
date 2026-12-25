@@ -5356,10 +5356,14 @@ def compInitStep (cs : Array Composite) (es : Array EnumInfo) (fs : Array Functi
   -- elements as the integer types they are. A zero or string step of an
   -- object with a volatile part is refused on its own type, a
   -- completeness limit (`volatile int a[3] = {1};`, `volatile char s[3] =
-  -- "ab";`). Any other type with a volatile part is refused (a structure or union's
-  -- structure and union stores and its string steps have no rule in the
-  -- model, and it is zeroed by one plain write, C-SEMANTICS, the
-  -- inherited-qualifier entry), and `checkLocal` refuses it as well.
+  -- "ab";`): the semantics makes the zero writes volatile ones
+  -- (`Step.initZeroVol`) but the lowering's zero path is ordinary `init`
+  -- instructions, and a volatile string step has no rule. Any other type
+  -- with a volatile part is refused: a whole declared-volatile structure
+  -- or union has no whole-zero rule nor rule for its structure and union
+  -- stores (while a plain composite subobject's zeroing may be silent,
+  -- C-SEMANTICS, the inherited-qualifier entry), and `checkLocal` refuses
+  -- it as well.
   | st, fl =>
     if VerifiedCC.C.hasVolatile ty then
       -- The step's diagnostics for the type without its volatile
@@ -5564,9 +5568,10 @@ def compFunction (cs : Array Composite) (es : Array EnumInfo) (fs : Array Functi
     vars.foldl (fun acc v => acc ++ checkCompObj cs es v.loc s!"'{v.name}' in '{f.name}'" v.type v.align) ok ++
     b.locals.foldl (fun acc v => acc ++ checkCompInit cs es b inits f.name v) ok ++
     -- An automatic object with a volatile part has an initialiser (the
-    -- third volatile flip, a completeness limit): an uninitialised one
-    -- read through its address is defined in C17 (an unspecified value)
-    -- and not in the model. No jump passes its initialiser
+    -- third volatile flip, a completeness limit: the flip admits
+    -- initialised ones only; an addressed uninitialised one is read by a
+    -- picked value, `Mem.LoadV.wide`, and an indeterminate result has no
+    -- volatile read, restriction 2). No jump passes its initialiser
     -- (`slice.jump-init`).
     b.locals.foldl (fun acc v =>
       if VerifiedCC.C.hasVolatile v.type && !inits.contains v.name then
@@ -8081,10 +8086,12 @@ def defsCheck (floats : Bool) (p : Program) : Result :=
 (`rootL`) at a global whose declaration in the unit has a volatile part,
 or at a parameter or automatic object of `b` with a volatile part (c-2c
 and the third volatile flip, a completeness limit). A volatile object
-of the slice has no member (`volObjTy`), and the conversions that would
-reach one through another type are refused (`ExprNode.volForbidden?`),
-so no well-typed admitted program has one; the refusal states it for
-the proofs' `MemberTyped` and `LocalMembersOK`. -/
+of the slice has no member (`volObjTy`), but a member operand can reach
+one through an otherwise admitted cast (`((struct S *)&x)->a`, the
+cast removing `volatile` admitted as for any pointer, C17 6.3.2.3p7,
+6.5.2.3p3): this root guard refuses it, for the proofs' `MemberTyped`
+and `LocalMembersOK`. The diagnostic names a local by its source
+spelling. -/
 def volMemberRoot (p : Program) (b : FunctionBody) (e : Expr) : Result :=
   match rootL e with
   | some (.global s _) =>
@@ -8095,9 +8102,10 @@ def volMemberRoot (p : Program) (b : FunctionBody) (e : Expr) : Result :=
       else ok
     | none => ok
   | some (.local x) =>
-    if (b.params.toList.map (·.var) ++ b.locals.toList).any (fun v => v.name == x && VerifiedCC.C.hasVolatile v.type) then
-      reject "slice.volatile" e.loc s!"a member access of an object rooted at the parameter or automatic object '{x}', which has a volatile part, is outside the slice"
-    else ok
+    match (b.params.toList.map (·.var) ++ b.locals.toList).find? (fun v => v.name == x && VerifiedCC.C.hasVolatile v.type) with
+    | some v =>
+      reject "slice.volatile" e.loc s!"a member access of an object rooted at the parameter or automatic object '{if v.source.isEmpty then v.name else v.source}', which has a volatile part, is outside the slice"
+    | none => ok
   | _ => ok
 
 /-- `volMemberRoot` at every member access of every definition's body

@@ -505,23 +505,31 @@ Tests: `vol_ptr_rmw_refused`, `vol_decay_conv_refused`, `vol_ptr_memcpy`,
 **Refused: the completeness limits of automatic objects and parameters
 with a volatile part** (the third volatile flip; docs/C-SEMANTICS.md,
 *What the intake admits*, `volatile-locals`). Prototyped parameters and
-automatic objects of the slice's volatile objects are admitted
+automatic objects of the slice's volatile objects (an integer type other
+than `_Bool` and the enumerated types, or a one-dimensional automatic
+array of one; a parameter at its adjusted type) are admitted
 (`Slice.checkLocal`, `Slice.autoVolTy`), an automatic one initialised by
 stores; these are refused, each a completeness limit (decision 72):
 * a K&R definition's volatile parameter (`int f(b) volatile int b; { ... }`,
-  `slice.type`): it receives the promoted argument at the type without
-  its qualifiers, not its declared type, so the received-type
-  comparison of `Slice.checkFunction` refuses it; admitting it would
-  check the received type against the declared one without `volatile`
+  `slice.type`): the frontend's incoming annotation is the promoted
+  argument's type (`int`), the parameter object's declared type is
+  `volatile int`, and the received-type comparison of
+  `Slice.checkFunction` refuses the difference; admitting it would
+  compare the incoming type with the declared one without `volatile`
   and restate the incoming-type facts the proofs use;
 * one not of the slice's volatile objects (`volatile _Bool`, a volatile
   pointer, structure, union or floating object), a `const volatile` one,
   and a volatile array whose innermost elements are not volatile
   (`slice.volatile`);
-* an automatic one with no initialiser, and the zero and string steps
-  of an initialiser of one (`slice.volatile`): its indeterminate value
-  has no volatile read in the semantics, and its zeroing and string
-  copy are plain writes there.
+* an automatic one with no initialiser (`slice.volatile`): the flip
+  admits initialised ones only (an addressed one is read by a picked
+  value, `Mem.LoadV.wide`; an indeterminate result has no volatile read,
+  restriction 2);
+* the zero and string steps of an initialiser of one (`slice.volatile`):
+  the semantics makes the omitted elements' zero writes volatile writes
+  with their events (`Step.initZeroVol`), but the lowering zeroes by
+  ordinary `init` instructions, and a volatile string step has no rule
+  (`Step.initString`).
 Tests: `vol_locals_refused` and `vol_local_leaf_refused` in
 `tests/lean/VolFlipTests.lean`, `tests/intake/reject/volatile-local-*.c`
 and `volatile-param-knr.c`.

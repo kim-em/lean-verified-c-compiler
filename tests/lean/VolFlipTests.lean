@@ -163,10 +163,13 @@ theorem vol_rest_reported : True := by
         ("volatile long double v;", "has type 'long double', outside the slice"),
         ("volatile _Complex double v;", "has type 'double _Complex', outside the slice"),
         ("volatile _Atomic int v;", "has type '_Atomic int', outside the slice"),
-        ("typedef int I __attribute__((aligned(8))); volatile I v;", "has type 'aligned(8) int', outside the slice"),
-        ("void f(volatile long double v) { }", "'v' in 'f' has type 'long double', outside the slice")] do
-      expectEq (s, ((verdict s).1.take 2).contains "slice.volatile" && ((verdict s).1.take 2).contains "slice.type") (s, true)
+        ("typedef int I __attribute__((aligned(8))); volatile I v;", "has type 'aligned(8) int', outside the slice")] do
+      expectEq (s, (verdict s).1) (s, ["slice.volatile", "slice.type"])
       expectEq (s, refusedWith s m) (s, true)
+    -- A parameter: its signature's refusal first (`checkFunction`), and
+    -- the `long double` parameter's passing (`slice.abi`) last.
+    expectEq (verdict "void f(volatile long double v) { }").1 ["slice.type", "slice.volatile", "slice.type", "slice.abi"]
+    expectEq (refusedWith "void f(volatile long double v) { }" "'v' in 'f' has type 'long double', outside the slice") true
     -- An automatic one, without an initialiser: R4's refusal too.
     expectEq (verdict "void f(void) { volatile long double v; }").1 ["slice.volatile", "slice.type", "slice.volatile"]
     expectEq (refusedWith "void f(void) { volatile long double v; }" "'v' in 'f' has type 'long double', outside the slice") true
@@ -587,6 +590,12 @@ theorem vol_locals_admitted : True := by
     "int f(void) { volatile int x = 1; return x; }",
     "int f(volatile int x) { volatile int y = x; return y; }",
     "int f(void) { volatile int a[3] = {1, 2, 3}; return a[0] + a[2]; }",
+    -- explicit zero stores are stores, not N1's zero steps
+    "int f(void) { volatile int a[2] = {0, 1}; return a[0] + a[1]; }",
+    -- a plain structure root in a body with a volatile automatic object
+    "struct S { int a; }; int f(void) { struct S t; t.a = 1; volatile int x = 2; return t.a + x; }",
+    -- a jump after the initialiser
+    "int f(void) { volatile int v = 1; goto use; use: return v; }",
     "typedef int A[2]; int f(void) { volatile A a = {1, 2}; return a[1]; }",
     "int f(int n) { volatile int v = n; v = v + 1; return v; }",
     "int f(void) { volatile unsigned char c = 255; volatile long long l = -1; return c + (int)l; }",
@@ -619,6 +628,8 @@ theorem vol_locals_refused : True := by
     -- N1: the implicit zero steps and a string step.
     expectEq (verdict "int f(void) { volatile int a[3] = {1}; return a[0]; }").1 ["slice.volatile", "slice.volatile"]
     expectEq (verdict "int f(void) { volatile char s[3] = \"ab\"; return s[0]; }").1 ["slice.volatile"]
+    -- the GNU whole-object zero step of `= {}`
+    expectEq (verdict "int f(void) { volatile int a[2] = {}; return a[0]; }").1 ["slice.volatile"]
     for s in ["int f(void) { volatile int a[3] = {1}; return a[0]; }", "int f(void) { volatile char s[3] = \"ab\"; return s[0]; }"] do
       expectEq (s, refusedWith s "a zero or string initialisation of a subobject of an automatic object of type") (s, true)
     -- R3: the stores into another type with a volatile part stay refused.
@@ -626,9 +637,22 @@ theorem vol_locals_refused : True := by
       "an initialiser of an automatic object of type 'volatile _Bool' (with a volatile part) is outside the slice") true
     -- K&R option A: the parameter's type (`checkSigTy`) and its passing.
     expectEq (verdict "int f(b) volatile int b; { return b; }").1 ["slice.type", "slice.type"]
-    -- A member access rooted at a volatile automatic object.
+    -- R4 relies on the jump checks: a `goto` or a `case` past the
+    -- initialiser (`slice.jump-init`).
+    expectEq (verdict "int f(int c) { if (c) goto use; volatile int v = 1; use: return v; }").1 ["slice.jump-init"]
+    expectEq (verdict "int f(int c) { switch (c) { case 0: ; volatile int v = 1; case 1: return v; } return 0; }").1
+      ["slice.jump-init"]
+    -- A member access rooted at a volatile automatic object or parameter,
+    -- named by its source spelling when it shadows another (`x`, not the
+    -- frontend's unique name).
     expectEq (refusedWith "struct S { int a; }; int f(void) { volatile int x = 1; return ((struct S *)&x)->a; }"
       "rooted at the parameter or automatic object 'x'") true
+    expectEq (verdict "struct S { int a; }; int f(volatile int p) { return ((struct S *)&p)->a; }").1 ["slice.volatile"]
+    expectEq (refusedWith "struct S { int a; }; int f(volatile int p) { return ((struct S *)&p)->a; }"
+      "rooted at the parameter or automatic object 'p'") true
+    let sh := "struct S { int a; }; int f(int x) { { volatile int x = 1; return ((struct S *)&x)->a; } }"
+    expectEq (verdict sh).1 ["slice.volatile"]
+    expectEq (refusedWith sh "rooted at the parameter or automatic object 'x', which") true
     -- A volatile read-modify-write, of a parameter.
     expectEq (verdict "int f(volatile int v) { return v++; }").1 ["slice.volatile"]
   trivial

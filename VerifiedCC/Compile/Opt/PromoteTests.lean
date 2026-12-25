@@ -213,9 +213,11 @@ since the third volatile flip): they lower, and their slots are refused
 (the declared type is volatile, as `volF`'s). -/
 def volL := "int volL(void) { volatile int x = 1; return x; }"
 def volP := "int volP(volatile int p) { return p; }"
-#guard match middleOf volL, middleOf volP with
-  | .ok _, .ok _ => true
-  | _, _ => false
+/- Each has its volatile slot, so `some []` is a refusal, not an empty
+function. -/
+#guard [volL, volP].all fun src => match middleOf src with
+  | .ok g => g.funcs.any fun f => f.slots.any fun d => VerifiedCC.C.hasVolatile d.type
+  | .error _ => false
 #guard promo volL "volL" == some []
 #guard promo volP "volP" == some []
 
