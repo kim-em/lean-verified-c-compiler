@@ -6564,7 +6564,11 @@ knr_param() {  # NAME SOURCE WANT-PASSED(yes|no) [DECLARED-TYPE, for no]
     pass "intake: $1 is refused$( [ "$3" = yes ] && echo ' as passed with another type' || echo ' for its type alone')"
   else fail "intake: $1: $(head -3 "$out/s1.err")"; fi
 }
-knr_param "a K&R volatile int parameter" 'static int f(x) volatile int x; { return 0; }\nint main(void) { return f(1); }\n' no 'volatile int'
+# A K&R volatile int parameter is in the slice since K&R option B
+# (accept/volatile-param-knr.c); a volatile short one, which the
+# promotions change, is refused as passed with another type, as a short
+# one is.
+knr_param "a K&R volatile short parameter (promoted to int)" 'static int f(x) volatile short x; { return x; }\nint main(void) { return 0; }\n' yes
 knr_param "a K&R short parameter (promoted to int, C17 6.3.1.1p2)" 'static int f(x) short x; { return x; }\nint main(void) { return f(3) != 3; }\n' yes
 knr_param "a K&R float parameter" 'static int f(x) float x; { return 0; }\nint main(void) { return 0; }\n' yes
 # A K&R double parameter is passed as itself (C17 6.5.2.2p6: double is
@@ -6647,7 +6651,10 @@ else fail "intake: string-init-volatile.c: slice.volatile not at line 8: $(head 
 # objects), R2 (const volatile), R3 (an initialiser of another type with
 # a volatile part), N1 (the zero steps of the elements an initialiser
 # leaves out, one per element), R4 (no initialiser), and a K&R
-# definition's volatile parameter (slice.type). From the loop's run.
+# definition's volatile parameter of a type the default argument
+# promotions change (slice.function; one they leave unchanged is in the
+# slice since K&R option B, accept/volatile-param-knr.c). From the loop's
+# run.
 vo="outside the slice's volatile objects"
 for t in "volatile-local-ptr|7:29|slice.volatile|'p' in 'f' has type 'volatile pointer to int', $vo|1" \
          "volatile-local-const|5:26|slice.volatile|'p' in 'f' has type 'const volatile int', const and volatile: a const volatile automatic object or parameter is outside the slice|1" \
@@ -6656,7 +6663,8 @@ for t in "volatile-local-ptr|7:29|slice.volatile|'p' in 'f' has type 'volatile p
          "volatile-local-bool-init|6:34|slice.volatile|an initialiser of an automatic object of type 'volatile _Bool' (with a volatile part) is outside the slice|1" \
          "volatile-local-zero-init|6:28|slice.volatile|a zero or string initialisation of a subobject of an automatic object of type 'array of volatile int' (with a volatile part) is outside the slice|2" \
          "volatile-local-noinit|5:28|slice.volatile|'x' in 'f' is an automatic object with a volatile part and no initialiser, outside the slice|1" \
-         "volatile-param-knr|6:7|slice.type|a parameter of the function 'f' has type 'volatile int', outside the slice|1"; do
+         "volatile-param-knr|9:14|slice.function|a parameter of the function 'f' is passed with another type|1" \
+         "volatile-param-knr|10:14|slice.function|a parameter of the function 'g' is passed with another type|1"; do
   n=${t%%|*}; r=${t#*|}; lc=${r%%|*}; r=${r#*|}; id=${r%%|*}; r=${r#*|}; msg=${r%|*}; k=${r##*|}
   f="$root/tests/intake/reject/$n.c"; e="$out/reject-$n.c.err"
   if [ -f "$e" ] && [ "$(cat "$e.st" 2>/dev/null)" = 1 ] \

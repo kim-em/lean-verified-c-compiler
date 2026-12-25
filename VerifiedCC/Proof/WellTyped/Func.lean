@@ -387,6 +387,48 @@ theorem parTy_of_maps {es : Array EnumInfo} : ∀ {ps : List Param} {qs : List Q
 
 /-! ### Function definitions -/
 
+/-- `QualType.unVol` leaves a type with no volatile part unchanged. -/
+theorem unVol_of_noVol : ∀ {q : QualType}, C.hasVolatile q = false → Slice.QualType.unVol q = q
+  | .mk (.array e n) ⟨c, v, r, a, m⟩ w, h => by
+    change (v || C.hasVolatile e) = false at h
+    obtain ⟨h1, h2⟩ := Bool.or_eq_false_iff.1 h
+    subst h1
+    simp only [Slice.QualType.unVol, unVol_of_noVol h2]
+  | .mk .void ⟨c, v, r, a, m⟩ _, h | .mk (.int _) ⟨c, v, r, a, m⟩ _, h | .mk (.enum _) ⟨c, v, r, a, m⟩ _, h
+  | .mk (.float _) ⟨c, v, r, a, m⟩ _, h | .mk (.complex _) ⟨c, v, r, a, m⟩ _, h
+  | .mk (.pointer _) ⟨c, v, r, a, m⟩ _, h | .mk (.function _) ⟨c, v, r, a, m⟩ _, h
+  | .mk (.composite _) ⟨c, v, r, a, m⟩ _, h | .mk .nullptr ⟨c, v, r, a, m⟩ _, h
+  | .mk (.atomic ..) ⟨c, v, r, a, m⟩ _, h => by
+    change (v || false) = false at h
+    rw [Bool.or_false] at h
+    subst h; rfl
+
+/-- A K&R parameter's declared type, checked without its volatile
+qualifiers (`Slice.checkFunction`'s `checkSigTy` at `QualType.unVol`),
+is a parameter type of the slice's signatures when one with a volatile
+part is an automatic volatile object of the slice (`Slice.autoVolTy`, from
+`checkLocal`): a volatile integer type (an array has no `ParTy`, with or
+without `volatile`). -/
+theorem parTy_of_unVol {es : Array EnumInfo} :
+    ∀ {q : QualType}, (C.hasVolatile q = true → Slice.autoVolTy q = true) →
+      ParTy es (Slice.QualType.unVol q) → ParTy es q
+  | .mk (.int k) qs w, ha, h => by
+    cases hv : C.hasVolatile (.mk (.int k) qs w)
+    · rwa [unVol_of_noVol hv] at h
+    · have ha := ha hv
+      simp only [Slice.autoVolTy, Slice.volObjTy, Bool.and_eq_true] at ha
+      obtain ⟨⟨⟨⟨hq, hk⟩, -⟩, -⟩, -⟩ := ha
+      simp [ParTy, Typed.sigTyOk, Slice.QualType.sliceV?, Slice.volOkTy, hq, Slice.CType.sliceV?, hk]
+  | .mk (.array e n) qs w, _, h => by
+    simp [ParTy, Typed.sigTyOk, Slice.QualType.unVol, Slice.QualType.sliceV?, Slice.CType.sliceV?,
+      Slice.QualType.flt?] at h
+  | .mk .void qs w, ha, h | .mk (.enum _) qs w, ha, h | .mk (.float _) qs w, ha, h
+  | .mk (.complex _) qs w, ha, h | .mk (.pointer _) qs w, ha, h | .mk (.function _) qs w, ha, h
+  | .mk (.composite _) qs w, ha, h | .mk .nullptr qs w, ha, h | .mk (.atomic ..) qs w, ha, h => by
+    cases hv : C.hasVolatile (.mk _ qs w)
+    · rwa [unVol_of_noVol hv] at h
+    · have := ha hv; simp [Slice.autoVolTy, Slice.volObjTy] at this
+
 /-- **`Typed.func` of a function definition of a well-typed unit of the
 slice.** -/
 theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs : Slice.InSlice p)
@@ -494,9 +536,11 @@ theorem func_of {p : Program} (hw : Check.WellTyped Target.x86_64_linux p) (hs :
       simp only [hpro, Bool.false_eq_true, ite_false] at hunp
       rw [← Array.foldl_toList] at hunp
       have hall := (foldl_empty _ (fun pa : Param =>
-        (Slice.checkSigTy p.enums pa.var.loc s!"a parameter of '{f.name}'" pa.var.type true).rejections)
+        (Slice.checkSigTy p.enums pa.var.loc s!"a parameter of '{f.name}'" (Slice.QualType.unVol pa.var.type) true).rejections)
         (fun acc pa => rej_append _ _) _ _ hunp).2
       have hpt : ∀ pa ∈ b.params.toList, ParTy p.enums pa.var.type := fun pa hpa' => by
+        refine parTy_of_unVol (Lower.SliceCheck.checkLocal_autoVol
+          (hloc pa.var (List.mem_append_left _ (List.mem_map_of_mem hpa')))) ?_
         unfold ParTy
         rw [Bool.or_eq_true]
         exact checkSigTy_okF (hall pa hpa')

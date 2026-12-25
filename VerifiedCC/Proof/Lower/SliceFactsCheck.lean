@@ -356,7 +356,7 @@ also the declared type's floating type. -/
 theorem checkFunction_paramsAt {es : Array LeanCFrontend.Ast.EnumInfo} {fl mr : Bool} {f : FunctionDecl} {b : FunctionBody} (hb : f.body = some b)
     (h : (checkFunction es f fl mr).rejections.isEmpty = true) :
     ∀ p ∈ b.params.toList, (checkLocal es f.name p.var fl).rejections.isEmpty = true ∧
-      QualType.slice? es p.incoming = QualType.slice? es p.var.type ∧
+      QualType.slice? es (QualType.unVol p.incoming) = QualType.slice? es (QualType.unVol p.var.type) ∧
       (fl = true → QualType.flt? p.incoming = QualType.flt? p.var.type) := by
   simp only [checkFunction, hb, rej_append, isEmpty_append] at h
   obtain ⟨-, ⟨⟨⟨⟨-, hps⟩, -⟩, -⟩, -⟩⟩ := h
@@ -560,7 +560,8 @@ declared ones, as floating types too, and are the declared ones up to
 typedef names and qualifiers (`checkFunction` at `true`). -/
 theorem incomingOK_of_inSlice {p : Program} (h : InSlice p) :
     ∀ d ∈ p.functions.toList, ∀ b, d.body = some b → ∀ q ∈ b.params.toList,
-      QualType.slice? p.enums q.incoming = QualType.slice? p.enums q.var.type ∧ QualType.flt? q.incoming = QualType.flt? q.var.type ∧
+      QualType.slice? p.enums (QualType.unVol q.incoming) = QualType.slice? p.enums (QualType.unVol q.var.type) ∧
+        QualType.flt? q.incoming = QualType.flt? q.var.type ∧
         q.incoming.ty.erase = q.var.type.ty.erase := by
   intro f hf b hb q hq
   have hc := check_functionAt (fl := true) h hf (by simp [hb])

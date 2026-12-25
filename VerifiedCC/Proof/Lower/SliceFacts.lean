@@ -503,7 +503,8 @@ definition of a unit that lowers slice as the declared ones and, at
 theorem defIncomingFlAt {fl vo : Bool} {ps : List Program} {R : Nat → List String} {us : List Lc.Unit} (hl : LowersAt fl vo R ps us)
     {P : Program} (hP : P ∈ ps) {d : FunctionDecl} (hd : d ∈ P.functions.toList) {body : FunctionBody}
     (hb : d.body = some body) :
-    ∀ p ∈ body.params.toList, Slice.QualType.slice? P.enums p.incoming = Slice.QualType.slice? P.enums p.var.type ∧
+    ∀ p ∈ body.params.toList,
+      Slice.QualType.slice? P.enums (Slice.QualType.unVol p.incoming) = Slice.QualType.slice? P.enums (Slice.QualType.unVol p.var.type) ∧
       (fl = true → Slice.QualType.flt? p.incoming = Slice.QualType.flt? p.var.type) := by
   obtain ⟨u, hu, rfl⟩ := List.getElem_of_mem hP
   obtain ⟨U, hU⟩ := lowerAt_unit hl (List.getElem?_eq_getElem hu)

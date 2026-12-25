@@ -4474,32 +4474,35 @@ def checkFunction (es : Array EnumInfo) (f : FunctionDecl) (floats : Bool := fal
      else ok) ++
     -- Without a prototype, the parameters' declared types are the type
     -- the definition is entered at (`defType`), which `checkFunType` did
-    -- not see.
+    -- not see. They are checked without their volatile qualifiers
+    -- (`QualType.unVol`): a parameter with a volatile part is checked by
+    -- `checkLocal` below, as a prototyped one is.
     (if f.type.prototyped then ok else
-      b.params.foldl (fun acc p => acc ++ checkSigTy es p.var.loc s!"a parameter of '{f.name}'" p.var.type floats) ok) ++
+      b.params.foldl (fun acc p => acc ++ checkSigTy es p.var.loc s!"a parameter of '{f.name}'" (QualType.unVol p.var.type) floats) ok) ++
     b.params.foldl (fun acc p => acc ++ checkLocal es f.name p.var floats ++
       -- C converts an argument to a `_Bool` parameter at entry (`C.entryVal`),
       -- which the proof does not yet follow (`Typed.func`).
       (if notBoolTy es p.var.type then ok else
         reject "slice.type" p.var.loc s!"a _Bool parameter of {what} is outside the slice") ++
+      -- The received type (`Param.incoming`) and the declared type,
+      -- compared without their volatile qualifiers (`QualType.unVol`).
       -- They differ only in a K&R definition, for a parameter the default
       -- argument promotions change (`char`, `short`, `float`): its types
       -- differ up to typedef names (`CType.erase`, qualifiers apart), at
-      -- either flag. When they agree there and only their slice types
-      -- differ (a K&R definition's `volatile int` parameter, passed as an
-      -- `int`), the refusal names the type, not the passing: a K&R
-      -- definition's volatile parameter is outside the slice (a
-      -- completeness limit), though `checkLocal` admits its declared type.
-      -- A prototyped definition's parameter is received at its declared
-      -- type, a volatile one included (neither has a `slice?` type).
+      -- either flag, and it is refused (a completeness limit), a volatile
+      -- one included. A K&R definition's volatile parameter of a type the
+      -- promotions leave unchanged (`int f(b) volatile int b;`, received
+      -- as an `int`, C17 6.5.2.2p6) is admitted as a prototyped one, which
+      -- is received at its declared type: C converts the argument on entry
+      -- and stores it by a volatile write (6.9.1p10, `C.volEntry`).
       (let sameTy := decide (p.incoming.ty.erase = p.var.type.ty.erase)
        let why : String × String := if sameTy then
            ("slice.type", s!"a parameter of {what} has type '{QualType.show es p.var.type}', outside the slice")
          else ("slice.function", s!"a parameter of {what} is passed with another type")
        match floats with
-        | false => if QualType.slice? es p.incoming == QualType.slice? es p.var.type && sameTy then ok else
+        | false => if QualType.slice? es (QualType.unVol p.incoming) == QualType.slice? es (QualType.unVol p.var.type) && sameTy then ok else
           reject why.1 p.var.loc why.2
-        | true => if QualType.slice? es p.incoming == QualType.slice? es p.var.type &&
+        | true => if QualType.slice? es (QualType.unVol p.incoming) == QualType.slice? es (QualType.unVol p.var.type) &&
             QualType.flt? p.incoming == QualType.flt? p.var.type && sameTy then ok else
           reject why.1 p.var.loc why.2) ++
       -- Its conversion at entry in the scope of `FENV_ACCESS`; also a

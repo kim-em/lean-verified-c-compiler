@@ -504,19 +504,18 @@ Tests: `vol_ptr_rmw_refused`, `vol_decay_conv_refused`, `vol_ptr_memcpy`,
 
 **Refused: the completeness limits of automatic objects and parameters
 with a volatile part** (the third volatile flip; docs/C-SEMANTICS.md,
-*What the intake admits*, `volatile-locals`). Prototyped parameters and
+*What the intake admits*, `volatile-locals`). Parameters (prototyped, and since K&R option B a K&R definition's of a type the default argument promotions leave unchanged) and
 automatic objects of the slice's volatile objects (an integer type other
 than `_Bool` and the enumerated types, or a one-dimensional automatic
 array of one; a parameter at its adjusted type) are admitted
 (`Slice.checkLocal`, `Slice.autoVolTy`), an automatic one initialised by
 stores; these are refused, each a completeness limit (decision 72):
-* a K&R definition's volatile parameter (`int f(b) volatile int b; { ... }`,
-  `slice.type`): the frontend's incoming annotation is the promoted
-  argument's type (`int`), the parameter object's declared type is
-  `volatile int`, and the received-type comparison of
-  `Slice.checkFunction` refuses the difference; admitting it would
-  compare the incoming type with the declared one without `volatile`
-  and restate the incoming-type facts the proofs use;
+* a K&R definition's volatile parameter of a type the default argument
+  promotions change (`volatile char` or `volatile short`, received as an
+  `int`, `slice.function`; a `volatile float`, received as a `double`,
+  also `slice.volatile`), as a plain `char` one is. One of a type they
+  leave unchanged (`int f(b) volatile int b; { ... }`) is admitted since
+  K&R option B;
 * one not of the slice's volatile objects (`volatile _Bool`, a volatile
   pointer, structure, union or floating object), a `const volatile` one,
   and a volatile array whose innermost elements are not volatile
@@ -532,7 +531,8 @@ stores; these are refused, each a completeness limit (decision 72):
   (`Step.initString`).
 Tests: `vol_locals_refused` and `vol_local_leaf_refused` in
 `tests/lean/VolFlipTests.lean`, `tests/intake/reject/volatile-local-*.c`
-and `volatile-param-knr.c`.
+and `volatile-param-knr.c` (the accepted ones in
+`tests/intake/accept/volatile-param-knr.c`).
 
 **Refused: a `const` common definition** (#1077,
 `slice.const-common`). `Slice.checkGlobal` refuses a common definition

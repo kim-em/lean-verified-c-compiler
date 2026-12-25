@@ -38,8 +38,8 @@ sets).
   volatile pointer object) converted, its address taken or used as an
   operand; since the third volatile flip, of an automatic
   object or parameter with a volatile part, the R1, R2, N1, N2 and R4
-  refusals, and a K&R definition's volatile parameter
-  (`Slice.checkLocal`, `Slice.compInitStep`, `Slice.compFunction`,
+  refusals, and a K&R definition's volatile parameter of a type the
+  default argument promotions change (`Slice.checkLocal`, `Slice.compInitStep`, `Slice.compFunction`,
   `vol_locals_refused`); a volatile pointer object
   (`Slice.volObjTy`: read after its pointee died, or assigned a dangling
   pointer, it would have no volatile access in the semantics); a
@@ -598,17 +598,25 @@ theorem vol_locals_admitted : True := by
     "int f(void) { volatile int v = 1; goto use; use: return v; }",
     "typedef int A[2]; int f(void) { volatile A a = {1, 2}; return a[1]; }",
     "int f(int n) { volatile int v = n; v = v + 1; return v; }",
+    -- K&R option B: a K&R definition's volatile parameter of a type the
+    -- default argument promotions leave unchanged, received as the
+    -- unqualified type, and called without a prototype.
+    "int f(b) volatile int b; { return b; } int g(void) { return f(1); }",
+    "long f(x, y) volatile long x; volatile unsigned y; { x = x + 1; return x + y; } long g(void) { return f(1L, 2u); }",
     "int f(void) { volatile unsigned char c = 255; volatile long long l = -1; return c + (int)l; }",
     "int f(void) { for (int i = 0; i < 2; i++) { volatile int v = i; (void)v; } return 0; }",
     "int f(void) { volatile int v = 7; volatile int *p = &v; *p = 3; return v; }",
     "struct S { long a, b, c; }; struct S f(volatile long x) { struct S s; s.a = x; s.b = x; s.c = x; return s; }"]
+  -- K&R option B without the floats flag too.
+  run_tac expectEq (verdict "int f(b) volatile int b; { return b; } int g(void) { return f(1); }" false) ([], [], true)
   trivial
 
 /-- **The third volatile flip's refusals** (completeness limits): a
 parameter or automatic object outside the slice's volatile objects (R1),
 `const volatile` (R2), an automatic one without an initialiser (R4), a
 zero or string step of one (N1), the stores into another type with a
-volatile part (R3), a K&R definition's volatile parameter (option A), a
+volatile part (R3), a K&R definition's volatile parameter of a type the
+default argument promotions change (K&R option B admits the others), a
 member access rooted at one, and a volatile read-modify-write. -/
 theorem vol_locals_refused : True := by
   run_tac do
@@ -635,8 +643,16 @@ theorem vol_locals_refused : True := by
     -- R3: the stores into another type with a volatile part stay refused.
     expectEq (refusedWith "int f(void) { volatile _Bool b = 1; return b; }"
       "an initialiser of an automatic object of type 'volatile _Bool' (with a volatile part) is outside the slice") true
-    -- K&R option A: the parameter's type (`checkSigTy`) and its passing.
-    expectEq (verdict "int f(b) volatile int b; { return b; }").1 ["slice.type", "slice.type"]
+    -- A K&R definition's volatile parameter of a type the promotions
+    -- change stays refused, as a plain one is (`slice.function`, the
+    -- passing; K&R option B admits only the unchanged ones); one not of
+    -- the slice's volatile objects (R1) or `const volatile` (R2) too.
+    expectEq (verdict "int f(c) volatile char c; { return c; }").1 ["slice.function"]
+    expectEq (verdict "int f(s) volatile short s; { return s; }").1 ["slice.function"]
+    expectEq (verdict "double f(x) volatile float x; { return x; }").1 ["slice.volatile", "slice.function", "slice.volatile"]
+    expectEq (verdict "int f(x) const volatile int x; { return x; }").1 ["slice.volatile"]
+    expectEq ((verdict "int f(b) volatile _Bool b; { return b; }").1.contains "slice.volatile") true
+    expectEq (verdict "int f(p) int *volatile p; { return *p; }").1 ["slice.volatile", "slice.volatile"]
     -- R4 relies on the jump checks: a `goto` or a `case` past the
     -- initialiser (`slice.jump-init`).
     expectEq (verdict "int f(int c) { if (c) goto use; volatile int v = 1; use: return v; }").1 ["slice.jump-init"]

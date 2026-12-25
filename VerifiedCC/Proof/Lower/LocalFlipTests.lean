@@ -195,14 +195,22 @@ example : (localsAdmitted #[] "f" { fBody with locals := #[ly, { name := "d", so
       b.params.toList.map fun q => (q.var.type, q.incoming)
   | .error _ => none) =
   some [(vInt, intTy)]
--- ... and such a K&R definition stays outside the slice (K&R option A, a
--- completeness limit): its parameter's declared type is refused by the
--- separate check of K&R parameter types (`Slice.checkSigTy`), at both
--- flags, and by the received-type comparison, `slice.type` both.
+-- ... and such a K&R definition is in the slice since K&R option B: its
+-- parameter's declared type is checked by the separate check of K&R
+-- parameter types (`Slice.checkSigTy`) without its volatile qualifiers
+-- (`Slice.QualType.unVol`), which refuses `volatile int` itself, at both
+-- flags, and the received-type comparison is made without them too ...
 #guard [false, true].map (fun fl => (Slice.checkSigTy #[] pos0 "p" vInt fl).rejections.isEmpty) = [false, false]
-#guard (match parse "void f(p) volatile int p; { }" with
+#guard [false, true].map (fun fl => (Slice.checkSigTy #[] pos0 "p" (Slice.QualType.unVol vInt) fl).rejections.isEmpty) =
+  [true, true]
+#guard [false, true].map (fun fl => match parse "void f(p) volatile int p; { }" with
+  | .ok p => some ((Slice.checkAt fl p).toList.map (·.id))
+  | .error _ => none) = [some [], some []]
+-- ... while one the default argument promotions change stays refused
+-- (`slice.function`, as for a plain `char`).
+#guard (match parse "void f(c) volatile char c; { }" with
   | .ok p => some ((Slice.checkAt true p).toList.map (·.id))
-  | .error _ => none) = some ["slice.type", "slice.type"]
+  | .error _ => none) = some ["slice.function"]
 
 /-- `slice.range` stays: a (plain) GNU range temporary is refused. -/
 example : (localIds #[] "f"
