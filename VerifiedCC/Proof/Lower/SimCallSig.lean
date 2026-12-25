@@ -50,6 +50,17 @@ function type `fty` (`funTypeOk`) of unit `u₂` to a definition of unit
 `u₁` whose type is prototyped too, with C's compatibility of the two
 types: the lowered definition's signature, at its unit's table, is the
 call's, at the caller's (`Common.sigOf?_compatLinked`). -/
+theorem sig_proto {fl : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {s : Sig}
+    {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} (hP : L.enums u₁ = P.enums)
+    (hdp : d.type.prototyped = true) (hfp : fty.prototyped = true)
+    (hfs : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.defType d body) fl = some s)
+    (hsig : sigOf? (L.enums u₂) Target.x86_64_linux fty fl = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) :
+    s = sig := by
+  rw [Frontend.Slice.defType_of_prototyped hdp, ← hP] at hfs
+  obtain ⟨R, -, -, hc⟩ := hc
+  simp only [C.tyCompatIn] at hc
+  exact VerifiedCC.Proof.Common.sigOf?_compatLinked Target.x86_64_linux hc hdp hfp hfs hsig
+
 theorem call_sig {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} (hP : L.enums u₁ = P.enums)
     (hdp : d.type.prototyped = true) (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
@@ -57,12 +68,18 @@ theorem call_sig {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Functio
     (hsig : sigOf? (L.enums u₂) Target.x86_64_linux fty fl = some sig) (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty)) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf hm
-  rw [Frontend.Slice.defType_of_prototyped hdp, ← hP] at hfs
   have hfp : fty.prototyped = true := by
     cases fl <;> cases vo <;> simp only [Typed.funTypeOk, Bool.and_eq_true] at hft <;> exact hft.1.1.2
-  obtain ⟨R, -, -, hc⟩ := hc
-  simp only [C.tyCompatIn] at hc
-  exact VerifiedCC.Proof.Common.sigOf?_compatLinked Target.x86_64_linux hc hdp hfp hfs hsig
+  exact sig_proto hP hdp hfp hfs hsig hc
+
+theorem sig_def {fl : Bool} {es : Array EnumInfo} {d : FunctionDecl} {body : FunctionBody} {s : Sig}
+    {fty : FunType} {cargs : Array Expr} {sig : Sig}
+    (hc : C.funCompat (Frontend.Slice.defType d body) (Frontend.Slice.callType fty cargs) = true)
+    (hfs : sigOf? es Target.x86_64_linux (Frontend.Slice.defType d body) fl = some s)
+    (hsig : sigOf? es Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig) :
+    s = sig := by
+  rw [VerifiedCC.Proof.Common.sigOf?_compatAt _ fl hc (by simp) (by simp)] at hfs
+  exact Option.some.inj (hfs.symm.trans hsig)
 
 /-- **The lowered signatures agree**, for a call of a definition of the
 calling unit whose type, at which it is entered (`Slice.defType`), is
@@ -76,8 +93,7 @@ theorem call_sig_def {fl : Bool} {P : Program} {d : FunctionDecl} {body : Functi
     (hsig : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.callType fty cargs) fl = some sig) :
     fn.sig = sig := by
   obtain ⟨-, hfs, -⟩ := func_inv hf hm
-  rw [VerifiedCC.Proof.Common.sigOf?_compatAt _ fl hc (by simp) (by simp)] at hfs
-  exact Option.some.inj (hfs.symm.trans hsig)
+  exact sig_def hc hfs hsig
 
 
 /-! ### A prototyped call of another unit's old-style definition
@@ -329,21 +345,23 @@ checks of the call (`hc`: compatible results, 6.5.2.2p9; `hargs`: the
 converted arguments agree with the parameters' passed types, 6.5.2.2p9
 and 6.7.6.3p15)
 and the arguments' typing at the prototype (`hal`). -/
-theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+theorem sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {s : Sig} {prs : List (Nat × Sty)}
     {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {Y : Typed.Ctx} {cargs : List Ast.Expr} {vs : List C.Val}
     (hP : L.enums u₁ = P.enums) (hY : Y.P.enums = L.enums u₂)
-    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
+    (hfs : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.defType d body) fl = some s)
+    (hps : body.params.toList.zipIdx.mapM (fun (p, i) => do
+        let t ← liftOpt s!"the parameter '{p.var.name}' has a type outside the lowering's" (styOf? P.view.enums Target.x86_64_linux p.var.type.ty fl)
+        pure (i, t)) = .ok prs)
     (hdp : d.type.prototyped = false) (hfp : fty.prototyped = true)
     (habi : Pw (fun (c : CType) (t : Sty) => styOf? P.enums Target.x86_64_linux c fl = some t)
-      (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2)))
+      (body.params.toList.map (·.incoming.ty)) (prs.map (·.2)))
     (herase : ∀ p ∈ body.params.toList, p.incoming.ty.erase = p.var.type.ty.erase)
     (hsig : sigOf? (L.enums u₂) Target.x86_64_linux fty fl = some sig)
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₂ u₁) false false (cargs.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs)
     (hal : Typed.argList Y cargs fty.params fl false vo = true) :
-    fn.sig = sig := by
-  obtain ⟨-, hfs, -, hps, -⟩ := func_inv hf hm
+    s = sig := by
   have hd : Slice.defType d body = .mk d.type.ret (body.params.toList.map (·.var.type)) d.type.variadic true := by
     simp [Slice.defType, hdp]
   rw [hd, ← hP] at hfs
@@ -396,6 +414,23 @@ theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
   rw [e, hsig] at hfs
   exact (Option.some.inj hfs).symm
 
+theorem call_sig_old {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fty : FunType} {sig : Sig} {L : C.Linked} {u₁ u₂ : Nat} {Y : Typed.Ctx} {cargs : List Ast.Expr} {vs : List C.Val}
+    (hP : L.enums u₁ = P.enums) (hY : Y.P.enums = L.enums u₂)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
+    (hdp : d.type.prototyped = false) (hfp : fty.prototyped = true)
+    (habi : Pw (fun (c : CType) (t : Sty) => styOf? P.enums Target.x86_64_linux c fl = some t)
+      (body.params.toList.map (·.incoming.ty)) (fn.params.map (·.2)))
+    (herase : ∀ p ∈ body.params.toList, p.incoming.ty.erase = p.var.type.ty.erase)
+    (hsig : sigOf? (L.enums u₂) Target.x86_64_linux fty fl = some sig)
+    (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
+    (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₂ u₁) false false (cargs.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty)) vs)
+    (hal : Typed.argList Y cargs fty.params fl false vo = true) :
+    fn.sig = sig := by
+  obtain ⟨-, hfs, -, hps, -⟩ := func_inv hf hm
+  exact sig_old hP hY hfs hps hdp hfp habi herase hsig hc hargs hal
+
 
 /-! ### A call without a prototype through a pointer (fn-ptr F3e)
 
@@ -444,10 +479,10 @@ through a pointer (`Slice.unprotoIndirectOk`) of a definition that is not
 variadic, from C's checks of the call (`hc`: compatible types, so
 compatible results, 6.5.2.2p9; `hargs`: the arguments agree with the
 parameters' passed types, or are `C.ArgExc`'s pointers, 6.5.2.2p6). -/
-theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+theorem sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {s : Sig}
     {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ u₃ u₄ : Nat} {exc : Bool}
     {vs : List C.Val} {es : Array EnumInfo} (hP : L.enums u₁ = P.enums)
-    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
+    (hfs : sigOf? P.enums Target.x86_64_linux (Frontend.Slice.defType d body) fl = some s)
     (hpm : body.params.toList.map (fun p => Slice.QualType.sliceAt? es vo p.var.type) =
       (Slice.defType d body).params.map (Slice.QualType.sliceAt? es vo))
     (hpar : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.sliceAt? es vo p.var.type = some τ ∧
@@ -459,8 +494,7 @@ theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
     (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₃ u₄) exc false (cargs.toList.map (·.ty.ty))
       (body.params.toList.map (·.incoming.ty)) vs) :
-    fn.sig = sig := by
-  obtain ⟨-, hfs, -⟩ := func_inv hf hm
+    s = sig := by
   rw [← hP] at hfs
   obtain ⟨-, hp0, -, hptr⟩ := Slice.unprotoIndirectOk_facts hok
   have hpa := ptrObj_args hptr
@@ -499,5 +533,24 @@ theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : Fun
     (by rw [hct]; intro q hq; obtain ⟨a, ha, rfl⟩ := List.mem_map.1 hq; exact hpa a ha) hsig
   rw [Common.sigOfK?_tbl, Common.sigOfK?_of_sigOf? Target.x86_64_linux (Common.kindsAt_enumRel_left L u₁ u₂) hfs] at e
   exact Option.some.inj e
+
+theorem call_sig_ptr {fl vo : Bool} {P : Program} {d : FunctionDecl} {body : FunctionBody} {fn : Lc.Func}
+    {fty : FunType} {cargs : Array Expr} {sig : Sig} {L : C.Linked} {u₁ u₂ u₃ u₄ : Nat} {exc : Bool}
+    {vs : List C.Val} {es : Array EnumInfo} (hP : L.enums u₁ = P.enums)
+    (hf : Lower.func Target.x86_64_linux P.view d body fl = .ok fn) (hm : C.retInMem Target.x86_64_linux P.composites P.enums d.type.ret.ty = false)
+    (hpm : body.params.toList.map (fun p => Slice.QualType.sliceAt? es vo p.var.type) =
+      (Slice.defType d body).params.map (Slice.QualType.sliceAt? es vo))
+    (hpar : ∀ p ∈ body.params.toList, (∃ τ, Slice.QualType.sliceAt? es vo p.var.type = some τ ∧
+      p.incoming.ty.erase = p.var.type.ty.erase ∧ p.var.align = τ.size) ∨
+      (fl = true ∧ ∃ k, Slice.QualType.flt? p.var.type = some k ∧ Slice.QualType.flt? p.incoming = some k ∧
+        p.var.align = Slice.fltAlign k))
+    (hpro : fty.prototyped = false) (hok : Slice.unprotoIndirectOk fty cargs = true)
+    (hsig : sigOf? (L.enums u₂) Target.x86_64_linux (Slice.callType fty cargs) fl = some sig)
+    (hc : L.CompatTy u₁ u₂ (.function d.type) (.function fty))
+    (hargs : C.ArgsOK Target.x86_64_linux (L.CompatTy u₃ u₄) exc false (cargs.toList.map (·.ty.ty))
+      (body.params.toList.map (·.incoming.ty)) vs) :
+    fn.sig = sig := by
+  obtain ⟨-, hfs, -⟩ := func_inv hf hm
+  exact sig_ptr hP hfs hpm hpar hpro hok hsig hc hargs
 
 end VerifiedCC.Proof.Lower
