@@ -253,8 +253,9 @@ theorem vcg_loop {α : Type} (I : α → Act → Mem → Prop) (μ : α → Nat)
     intro A M hI
     exact h a A M hI fun a' A' M' hI' hlt => ih (μ a') (hn ▸ hlt) a' rfl A' M' hI'
 
-/-- **A `return` to the specification's continuation**: the frame
-freed, the continuation `hk` of a function `fn₀` returning `R`, the value
+/-- **A `return` to the specification's continuation**: the `.ret` state
+over `M`, given to the continuation `hk` of a function `fn₀` returning
+`R` with the facts of `M.freeAll k.scopes` (`Keeps`, `MemOK`), the value
 `v` returned `R`. -/
 theorem vcg_retSpec {m₀ : Mem} {A : Act} {S : List Scope} {M : Mem} {fn₀ : FunctionDecl} {v R : Int}
     (hF : Fr L m₀ A S M) (hsc : k.scopes = scopes S)

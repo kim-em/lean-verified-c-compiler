@@ -47,4 +47,30 @@ example (n : Int) (h : 1 ≤ n ∧ n < 4) : n ≤ 3 := by c_arith
 
 example (n : Int) (h : n < 4 ∨ n = 4) : n ≤ 4 := by c_arith
 
+/-- `0 ? 1 : 7` against a given value. -/
+example (X : Ctx) (m : Mem) (l : SrcPos) :
+    CS X m 7 (.src (.mk (.cond (.mk (.intConst 0) rgI .rvalue l) (.mk (.intConst 1) rgI .rvalue l)
+      (.mk (.intConst 7) rgI .rvalue l)) rgI .rvalue l)) := by c_val
+
+/-- An arithmetic conjunct of a mixed conjunction. -/
+example (n : Int) (p : Prop) (h : n < 4 ∧ p) : n ≤ 3 := by c_arith
+
+/-- A goal the simplification closes. -/
+example (n : Nat) : ((n : Int)).toNat = n := by c_arith
+
+/-- A bound in a conjunction gives `Fits` (an entry's `ParamsOK.consInt`). -/
+example {d : Int} (hd : 0 ≤ d ∧ d ≤ 1) : Fits true 4 d := by c_side
+
+/-- A constant reached by name. -/
+def rgVid : Int := 29300
+
+example : Fits true 4 rgVid := by c_side
+
+/-- The bitwise operators on symbolic or negative operands. -/
+example : intArith .bitAnd true 32 (-1) 1 = some 1 := by c_val
+
+example : intArith .bitXor false 32 6 3 = some 5 := by c_val
+
+example : intUnary .bitNot false 8 0 = some 255 := by c_val
+
 end VerifiedCC.Logic.VCG.Examples
