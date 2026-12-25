@@ -173,7 +173,40 @@ theorem reach_vcg_endNil (hIK : IKeep I K) (hI : I (.stmt .null (.endBlock [] k)
     (h : I (.stmt .null k A stk M, log) → Reach (openLTS L E) I W Q (.stmt .null k A stk M, log)) :
     Reach (openLTS L E) I W Q (.stmt .null (.endBlock [] k) A stk M, log) :=
   reach_nullEnd hIK hI (by simpa [Mem.freeAll] using h)
+
+/-- **A `return` to an open specification's continuation**
+(`vcg_retSpec`, for `Reach`): the `.ret` state over `M`, given to the
+continuation `hk` of a function `d` of unit `u` returning `R`, the shape
+of `OpenSpec`'s return continuation, with the facts of
+`M.freeAll k.scopes` (`Keeps`, `MemOK`); the value `v` returned `R`. -/
+theorem reach_retSpec {d : FunctionDecl} {u : Nat} {v R : Int} (hF : Fr L m₀ A S M) (hsc : k.scopes = scopes S)
+    (hk : ∀ (k : Cont) (m₂ : Mem) (a' : Act), I (.ret (.int R) k a' stk m₂, log) → a'.fn = d → a'.unit = u →
+      Keeps m₀ (m₂.freeAll k.scopes) → MemOK (m₂.freeAll k.scopes) →
+      Reach (openLTS L E) I W Q (.ret (.int R) k a' stk m₂, log))
+    (hfn : A.fn = d) (hu : A.unit = u) (hv : v = R) (hI : I (.ret (.int v) k A stk M, log)) :
+    Reach (openLTS L E) I W Q (.ret (.int v) k A stk M, log) := by
+  subst hv
+  exact hk k M A hI hfn hu (hF.ret hsc).1 (hF.ret hsc).2
 end
+
+/-- `c_reach_ret hk`: a `Reach` goal at a `.ret` state (or the implication
+from its invariant, as `reach_ret`'s continuation is) by `reach_retSpec`
+with the specification's continuation `hk`; the goal left is the value's
+equation. -/
+macro "c_reach_ret " hk:term : tactic => `(tactic| (
+  try intro
+  refine reach_retSpec ‹Fr _ _ _ _ _› ?sc $hk ?fn ?unit ?_ ‹_›
+  case sc => simp [Cont.scopes, scopes]
+  case fn =>
+    first
+    | (simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
+    | (simp only [bindFrom_fn, ‹SameFn _ _›.fn]; done)
+    | (rw [‹SameFn _ _›.fn]; simp only [bindFrom_fn, VerifiedCC.C.Act.start]; done)
+  case unit =>
+    first
+    | (simp only [bindFrom_unit, VerifiedCC.C.Act.start]; done)
+    | (simp only [bindFrom_unit, ‹SameFn _ _›.unit]; done)
+    | (rw [‹SameFn _ _›.unit]; simp only [bindFrom_unit, VerifiedCC.C.Act.start]; done)))
 
 open Lean Meta Elab Tactic in
 /-- `c_reach_inv`: close a goal `I c`, `I` a local (the invariant premise
