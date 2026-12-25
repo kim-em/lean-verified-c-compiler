@@ -67,9 +67,10 @@ left so marked.
 ```
 
 `Compile.compileUnit o p = compileWith Backend.x64 o p`
-(`VerifiedCC/Compile/Pipeline.lean`) is the compiler; the main
+(`VerifiedCC/Compile/X64.lean`; `compileWith` is in
+`VerifiedCC/Compile/Pipeline.lean`) is the compiler; the main
 theorems are about `compileObj o p = (compileUnit o p).map
-Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
+Obj.toObject` (`Compile/X64.lean`, and `scripts/main-compiler.txt`).
 
 ### Decisions
 
@@ -185,7 +186,7 @@ Obj.toObject` (the same file, and `scripts/main-compiler.txt`).
 | `Backend/X64/Obj.lean` | `Obj` (checked asm program + model sections + symbol definitions), `Obj.component` (real) |
 | `Compile/Error.lean` | `CompileError` (`rejected`, `internal`), `Opts` (`unitTag`) |
 | `Compile/{Lower,Linearise}.lean`, `Backend/X64/{Select,Emit}.lean` | the passes (in the skeleton, signatures with placeholder bodies; now the lanes' real bodies, see below) |
-| `Backend/Target.lean`, `Backend/X64.lean`, `Compile/Pipeline.lean` | `Backend`, `x64`, `compileWith`, `compileUnit` |
+| `Backend/Target.lean`, `Backend/X64.lean`, `Compile/Pipeline.lean`, `Compile/X64.lean` | `Backend`, `x64`, `compileWith` (`Pipeline`), `compileUnit` (`X64`) |
 
 Restricted by construction (PLAN.md, *Typed intermediate languages*):
 an ill-typed operand is unrepresentable (`Expr t`, `Temp t`); pointer

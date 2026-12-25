@@ -224,11 +224,11 @@ example {L : C.Linked} {a : C.Act} {X : ECtx} {G : Cfg.Ctx} {Y : Frontend.Typed.
     {vo : Bool} {ak e ty x xty kl n p n₁ f al cf fe}
     (hl : MLAt X G ρ m true kl n [] p n₁) (hs : styOf? X.P.enums X.T xty.ty true = some (.flt f))
     (hal : C.alignOf X.T X.P.enums x.ty.ty = some al) (hv : x.ty.quals.volatile = false) (hk : C.arithFltOf X.T ak = some f)
-    (hen : convKind X x = .entry → ∃ s, p = .slot s)
+    (hen : convKind X x cf = .entry → ∃ s, p = .slot s)
     (hg : Progress.GR L a (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]))
     (ht : TRAt Y true vo (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]])) :
     DecompAt L a X G Y ρ m true vo (.op (.unary .neg ak e) ty [.op (.conv .lvalue x cf fe []) xty [kl]]) n
-      ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (convKind X x))] ++
+      ([] ++ [.instr (.load (⟨n₁⟩ : Temp (.flt f)) p al (convKind X x cf))] ++
         [.instr (.set (⟨n₁ + 1⟩ : Temp (.flt f)) (.fneg (.temp ⟨n₁⟩)))])
       (MRPAt X G true n (some ⟨.flt f, .temp ⟨n₁ + 1⟩⟩) (n₁ + 2)) :=
   dec_fneg (MRAt.load hl hs hal hv hen) hk (fun _ hg' ht' => DecompAt.own (.load hl hs hal hv hen) hg' ht') hg ht
@@ -856,9 +856,9 @@ example {vo : Bool} (hP : StepParts) {L : C.Linked} {a : C.Act} {X : ECtx} {G : 
     (hg : GR L a (.op (.conv .lvalue e cf fe []) ty [k]))
     (ht : TRAt Y true vo (.op (.conv .lvalue e cf fe []) ty [k])) (hl : MLAt X G ρ m true k n [] p n₁)
     (hs : styOf? X.P.enums X.T ty.ty true = some (.flt .f64)) (hal : C.alignOf X.T X.P.enums e.ty.ty = some al)
-    (hv : e.ty.quals.volatile = false) (hen : convKind X e = .entry → ∃ s, p = .slot s) :
+    (hv : e.ty.quals.volatile = false) (hen : convKind X e cf = .entry → ∃ s, p = .slot s) :
     HeadOKAt L a X G ρ m true (.op (.conv .lvalue e cf fe []) ty [k]) n
-      (.instr (.load (⟨n₁⟩ : Temp (.flt .f64)) p al (convKind X e))) [] (some ⟨.flt .f64, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
+      (.instr (.load (⟨n₁⟩ : Temp (.flt .f64)) p al (convKind X e cf))) [] (some ⟨.flt .f64, .temp ⟨n₁⟩⟩) (n₁ + 1) :=
   own_headOK hP henv hE hg ht (.load hl hs hal hv hen) id (by simp)
 
 /-- `-x` of a floating operand whose code has run is a head at the flag

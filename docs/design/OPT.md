@@ -19,8 +19,11 @@ checker and its selection; section 3.3,
 which runs M3-c-1's selection and which no schedule enables yet, with the privacy of promoted slots proved and the invariant
 of its simulation defined), and M3-c-2b-i (the invariant preserved
 along every valid tracking of the execution from a state meeting its
-premises, and every such execution tracked; the simulation is
-M3-c-2b-ii); the rest
+premises, and every such execution tracked), and M3-c-2b-ii-1 (the
+raw rewrite's actual records move as a tracking at each matched,
+flow-sound step), and M3-c-2b-ii-2 (the raw program refines the input
+with no escape), and M3-c-2b-ii-3 (`promote` meets the pass contract,
+`Pass.Correct`, still unscheduled); the rest
 has not (section 8). It fixes
 where an optimisation can live in the pipeline, the contract every
 optional pass meets and how it joins the chain of refinements that
@@ -566,7 +569,7 @@ passes through the headers), `Cfg.SsaInt` of each is `ssaInt_passInputs`
 composition's files (`Main/Compose.lean`, `Main/Start*.lean`,
 `Main/DataImage.lean`, `Main/PinConsistent.lean`, `Main/Theorems.lean`)
 and the header files they read (`Proof/Opt/Post.lean`,
-`Proof/Iface/Lower.lean`, `Proof/Iface/Mx.lean`) set
+`Proof/Iface/Lower.lean`, `Proof/Iface/Select.lean`, `Proof/Iface/Mx.lean`) set
 `attribute [local irreducible] Compile.Opt.schedule`, a check of
 ordinary definitional unfolding: no proof there can close a goal by
 unfolding the schedule to its concrete pass list implicitly (`rfl`, `simp`,
@@ -1868,8 +1871,73 @@ M2's SSA premise and `keepsSsa` obligation (section 2.3).
   `TrkStar` trace and `inv_star` applies to them. The final program's
   maps are not those: SSA construction renames `pT` and may add an
   entry jump; it is related to the raw execution by the `ssaSel`
-  composition. The simulation, its composition with `ssaSel`'s, and
-  `Pass.Correct` for `promote` follow. The rewrite keeps the position
+  composition. M3-c-2b-ii-1 (`Proof/Opt/PromoteMatch.lean`) proves its
+  step: from matched states whose records are flow-sound (`FlowSound`,
+  from `Promote.Inv`), a source step and its raw steps to states
+  of the same shape move the records as `TrkStep` says; that the raw
+  steps exist along the whole execution is the simulation's.
+  The raw program (`RawRel`) has the input's linked symbols and
+  declaration lists; each function lookup gives the chosen function's
+  raw rewrite (`rawFn`), an unchosen one the source function, and a
+  miss a miss. The intermediate program meets it, not the SSA output. A source state with its records matches a raw
+  state (`Match`) when they have the same shape and memory (`ShapeM`),
+  and each raw activation is the source's with its temporaries equal
+  off the candidates' when it runs the rewrite (all of them otherwise)
+  and its code the rewrite of the source code from
+  the point's analysis state (`ActM`, `CodeM`, `rawBody`). The records
+  are the source's points and flags with the raw activations' actual
+  temporaries (`recsOf`). `trk_target` then shows that a source step
+  and its raw steps (`RawSteps`: `rawN` counts the emitted
+  instructions, two for a certified write and its added `set`; a write
+  that fails ends at a terminal state after the first) to a state of the same
+  shape move those records as `TrkStep` says, so `Promote.Inv` holds of
+  them when it held before and `inv_step`'s premises hold
+  (`inv_target`). M3-c-2b-ii-2 (`Proof/Opt/PromoteSim.lean`) is the
+  simulation, `Promote.sim`, an `Opt.MxBSim` of the raw program's
+  `Cfg.lts` by the input's: a matched state (`R0`: `Match` with
+  `Promote.Inv` of the records, `Prune.Inv` and `LO`), or, after a
+  certified write's raw step, a running raw state whose only step,
+  silent, is the added `set` to a state matched with the source's
+  after the write (`R1`, one step of lookahead, at index 1, so that
+  step is matched by no source step: the simulation consumes zero
+  source steps there). Each raw step from an `R0` pair gives the
+  source's (`sim_back`): a kept instruction, a terminator, a call and an
+  environment step are the source's own; a replaced load's `set`
+  reads the value the candidate's temporary holds, which is what the
+  source's load reads, the `det` bit giving the slot's bytes and the
+  slot instance's attributes (`SlotInst`) with the candidate's access
+  facts giving the load's bounds, alignment and `NoVolHit`
+  (`load_back`); a certified write's first raw step is the source's
+  write: one that fails ends both executions at the same terminal
+  state, and after one that succeeds the added `set` evaluates, the
+  claims making the written value determinate (`write_back`). Every
+  source step from an `R0` pair has a raw step (`sim_fwd`), for
+  progress. `Promote.refines` gives `Opt.Refines MO`
+  for every marking from every start, under `SymBelow` of the start
+  memory's next block and `hEn`. M3-c-2b-ii-3 (`Proof/Opt/PromotePass.lean`)
+  proves `promote_correct : promote.Correct`. A function the pass
+  changes (`promEn`: the raw rewrite's and its SSA construction's load
+  counts each strictly below the input's) is SSA construction of its
+  raw rewrite (`promote_func`), so a link of the pass is two links: the
+  raw program, which differs from the input only in the chosen
+  functions (`RawRel`, from `Pass.Some`'s selected units, which are in
+  SSA form of their non-floating temporaries, giving `hEn`), refines the
+  input for the input's marking (`Promote.refines`, which consumes
+  `Start` itself and `SymBelow`, derived from `Start.sym`); the output,
+  SSA construction of the raw program's chosen functions (`Ssa.Mix`,
+  each raw function constructed when the first function of its name
+  that `funcIn` finds in the same unit of the input was chosen), refines
+  the raw program for every marking (`Ssa.correct_mixOpt`, at
+  `fun _ => True`); `Opt.Refines.trans_mo` composes this output-to-raw
+  link, which takes no escape through undefined behaviour, with the
+  raw-to-input one. The raw rewrite keeps `Cfg.FuncOk`, the block parameters, the
+  slot discipline (it adds only `set`s), call and return typing, and the
+  references but a replaced load's slot reference (SSA construction
+  keeps all of them, `funcRefs_func`), so `Pre` is kept, the output's
+  references are among the input's (the pass adds none; a slot whose
+  only reference was a replaced load may lose it), and the foreign
+  references are kept; SSA construction gives `SsaInt` of a changed
+  function. The rewrite keeps the position
   table in step (`rwPosWith`: an added `set` takes its write's
   position).
 * **M4**: operand stability for substitution; no slot address or

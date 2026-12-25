@@ -511,7 +511,7 @@ theorem funBlocks_step
   cases h with
   | nullEnd => cases hm'; exact funBlocks_freeAll _ (hp _ rfl)
   | block hal => cases hm'; exact funBlocks_allocLocals hal (hp _ rfl)
-  | initZero _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
+  | initZero _ _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
   | initString _ _ _ _ _ _ _ hb => cases hm'; exact funBlocks_setBytes (hp _ rfl) hb _ _
   | initZeroBF _ _ hw => cases hm'; exact funBlocks_bfWrite hw (hp _ rfl)
   | initBFV _ _ hw => cases hm'; exact funBlocks_bfWrite hw (hp _ rfl)
@@ -633,7 +633,7 @@ theorem expAddr_step
   cases h with
   | nullEnd => cases hm'; exact expAddr_freeAll _ (hp _ rfl)
   | block hal => cases hm'; exact expAddr_allocLocals hal (hp _ rfl)
-  | initZero _ _ _ hb => cases hm'; exact expAddr_setBytes (hp _ rfl) hb _ _
+  | initZero _ _ _ _ hb => cases hm'; exact expAddr_setBytes (hp _ rfl) hb _ _
   | initString _ _ _ _ _ _ _ hb => cases hm'; exact expAddr_setBytes (hp _ rfl) hb _ _
   | initZeroBF _ _ hw => cases hm'; exact expAddr_bfWrite hw (hp _ rfl)
   | initBFV _ _ hw => cases hm'; exact expAddr_bfWrite hw (hp _ rfl)

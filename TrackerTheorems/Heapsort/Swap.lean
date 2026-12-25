@@ -353,9 +353,9 @@ theorem exec_initT (hX : HeapCtx ⟨L, A⟩ bh) (htb : A.locals "t" = some bt) {
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
   rcases hs with rfl | rfl
   · exact .inr ⟨_, _, rfl, ⟨0, tUInt, 4, false, 4, by rw [hty, hC, hT]; rfl, by rw [hty, hC, hT]; rfl, rfl,
-      by rw [hT]; rfl, hrd 0 (by decide) (by decide), by decide⟩, hpv _ _⟩
+      by rw [hT]; rfl, hrd 0 (by decide) (by decide), by decide, by rw [hty, hC]; rfl⟩, hpv _ _⟩
   · exact .inr ⟨_, _, rfl, ⟨4, tUInt, 4, false, 4, by rw [hty, hC, hT]; rfl, by rw [hty, hC, hT]; rfl, rfl,
-      by rw [hT]; rfl, hrd 4 (by decide) (by decide), by decide⟩, hpv _ _⟩
+      by rw [hT]; rfl, hrd 4 (by decide) (by decide), by decide, by rw [hty, hC]; rfl⟩, hpv _ _⟩
 end
 
 end TrackerTheorems.Heapsort

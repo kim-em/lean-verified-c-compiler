@@ -10,20 +10,24 @@ import VerifiedCC.C.SemTestsVolatile
 # Entry reads of volatile parameters (c-2a-iii-2d-2d)
 
 The lowering reads an lvalue conversion by `LoadKind.entry` exactly at
-`C.EntryRead`'s shape (`convKind`, `convKind_entry_iff`): a variable
-read of a volatile parameter through its type with `volatile` removed,
-as `C.paramRead` reads it. Fixtures, over `SemTestsVolatile`'s body
+`C.EntryRead` (`convKind`, `convKind_entry_iff`): an lvalue conversion
+carrying the entry-only marker (`fromCast`) of a variable read of a
+volatile parameter through its type with `volatile` removed, as
+`C.paramRead` reads it. Fixtures, over `SemTestsVolatile`'s body
 `bodyV` (`int a`, `volatile int b`):
 
-* `b` read at `int` is `entry`, and C's read is `C.EntryRead`
-  (through `convKind_entry_iff`, at an `AtomR` of the activation);
-* `b` read at `volatile int` and `a` read at `int` are not `entry`, nor
-  `C.EntryRead`;
+* `b` read at `int` with the marker is `entry`, and C's read is
+  `C.EntryRead` (through `convKind_entry_iff`, at an `AtomR` of the
+  activation);
+* `b` read at `int` without the marker (as every source read is) is not
+  `entry`, nor `C.EntryRead`: the shape alone is not the entry read;
+* `b` read at `volatile int` and `a` read at `int`, marked, are not
+  `entry`, nor `C.EntryRead`;
 * `b` read at another unqualified integer type (`unsigned int`), or at
-  `int` spelt under another name (`written`), is not `entry`: the test
-  is the exact stripped type;
+  `int` spelt under another name (`written`), marked, is not `entry`: the
+  test is the exact stripped type;
 * a non-parameter local `volatile int y` read at `int` (the parameter's
-  shape, at a local) is not `entry`;
+  shape, at a local), marked, is not `entry`;
 * a stuck `entry` load whose slot condition holds: `b`'s slot 0 is a
   2-byte block, too short for the 4-byte read, so the lowered `entry`
   load has no step, and C's read of `b` goes wrong too
@@ -67,31 +71,54 @@ def readBV : Ast.Expr := .mk (.var (.local "b")) vintTy .lvalue default
 def readA : Ast.Expr := .mk (.var (.local "a")) intTy .lvalue default
 
 /-- **`volEntry`'s read of `b` is an `entry` load** ... -/
-example : convKind ctxV readB = .entry := by decide +kernel
+example : convKind ctxV readB true = .entry := by decide +kernel
 
 /-- ... and its C read is the entry read, by the pin `convKind_entry_iff`
 (here in the direction `head_load`'s `.entry` branch does not need, as a
 check that the lemma's two sides agree on this instance). -/
 example : C.EntryRead ⟨L, actV⟩ entryRd := (convKind_entry_iff atomV).1 (by decide +kernel)
 
+/-- **The read of `b` at `int` without the marker is not `entry`**: the
+shape of `C.paramRead`'s read, by an unmarked conversion, as a source
+read would be, reads by `readKind`; and its conversion is no entry read. -/
+example : convKind ctxV readB false = readKind ctxV.T ctxV.P.enums intTy ∧ convKind ctxV readB false ≠ .entry := by
+  decide +kernel
+example : ¬ C.EntryRead ⟨L, actV⟩ (.op (.conv .lvalue readB false false []) intTy [.loc (.blk 0 0 .whole) []]) :=
+  fun h => absurd ((convKind_entry_iff atomV).2 h) (by decide +kernel)
+
+/-- The load kinds of the lowered `b` read at `int` (`Lower.rvalue`, through
+`rvalueNode`'s lvalue-conversion arm, which passes the conversion's own
+`fromCast` to `convKind`), marked (`cst := true`) or not. -/
+def loadKindsOf (cst : Bool) : List LoadKind :=
+  match (rvalue ctxV (.mk (.conv .lvalue readB cst false []) intTy .rvalue default)).run {} with
+  | .ok (_, st) => st.out.toList.filterMap fun | .instr (.load _ _ _ k) => some k | _ => none
+  | .error _ => []
+
+/-- **The lowering reads by the conversion's own marker**: the marked read
+is one `entry` load, the unmarked one of the same shape one `readKind`
+load. -/
+example : loadKindsOf true = [.entry] ∧ loadKindsOf false = [readKind ctxV.T ctxV.P.enums intTy] ∧
+    readKind ctxV.T ctxV.P.enums intTy ≠ .entry := by
+  decide +kernel
+
 /-- **A read of `b` at its declared `volatile int` is not `entry`** (it
 reads by `readKind`, a `vload`), and its conversion is no entry read. -/
-example : convKind ctxV readBV ≠ .entry := by decide +kernel
-example : ¬ C.EntryRead ⟨L, actV⟩ (.op (.conv .lvalue readBV false false []) intTy [.loc (.blk 0 0 .whole) []]) :=
+example : convKind ctxV readBV true ≠ .entry := by decide +kernel
+example : ¬ C.EntryRead ⟨L, actV⟩ (.op (.conv .lvalue readBV true false []) intTy [.loc (.blk 0 0 .whole) []]) :=
   fun h => absurd ((convKind_entry_iff atomV).2 h) (by decide +kernel)
 
 /-- **A read of the plain parameter `a` at `int` is not `entry`.** -/
-example : convKind ctxV readA ≠ .entry := by decide +kernel
-example : ¬ C.EntryRead ⟨L, actV⟩ (.op (.conv .lvalue readA false false []) intTy [.loc (.blk 0 4 .whole) []]) :=
+example : convKind ctxV readA true ≠ .entry := by decide +kernel
+example : ¬ C.EntryRead ⟨L, actV⟩ (.op (.conv .lvalue readA true false []) intTy [.loc (.blk 0 4 .whole) []]) :=
   fun h => absurd ((convKind_entry_iff atomV).2 h) (by decide +kernel)
 
 /-- **`b` at another type with `volatile` removed is not `entry`**: at
 `unsigned int` ... -/
-example : convKind ctxV (.mk (.var (.local "b")) (.mk (.int .uint) {} none) .lvalue default) ≠ .entry := by
+example : convKind ctxV (.mk (.var (.local "b")) (.mk (.int .uint) {} none) .lvalue default) true ≠ .entry := by
   decide +kernel
 /-- ... and at `int` as written through a typedef name (the `written`
 field differs from the parameter's). -/
-example : convKind ctxV (.mk (.var (.local "b")) (.mk (.int .int) {} (some "myint")) .lvalue default) ≠ .entry := by
+example : convKind ctxV (.mk (.var (.local "b")) (.mk (.int .int) {} (some "myint")) .lvalue default) true ≠ .entry := by
   decide +kernel
 
 /-- A body with the volatile parameter `b` and a volatile automatic
@@ -104,10 +131,10 @@ def ctxY : Lower.ECtx :=
 /-- **A non-parameter local read at the stripped type is not `entry`**:
 `y` read at `int` has the parameter read's shape, but `y` is no
 parameter (`entryAtOf` tests the parameters only) ... -/
-example : convKind ctxY (.mk (.var (.local "y")) intTy .lvalue default) = readKind ctxY.T ctxY.P.enums intTy ∧
-    convKind ctxY (.mk (.var (.local "y")) intTy .lvalue default) ≠ .entry := by decide +kernel
+example : convKind ctxY (.mk (.var (.local "y")) intTy .lvalue default) true = readKind ctxY.T ctxY.P.enums intTy ∧
+    convKind ctxY (.mk (.var (.local "y")) intTy .lvalue default) true ≠ .entry := by decide +kernel
 /-- ... while `b` at `int`, in the same body, is. -/
-example : convKind ctxY readB = .entry := by decide +kernel
+example : convKind ctxY readB true = .entry := by decide +kernel
 
 /-! ### A stuck entry read -/
 
@@ -139,7 +166,7 @@ theorem lc_entry_short (ρ : Cfg.Temps) :
 simulation's stuck-entry case (`step_loadEntry_stuck`), from the slot's
 address. -/
 theorem c_entry_short (ρ : Cfg.Temps) :
-    Wrongs L actV (.op (.conv .lvalue readB false false []) intTy [.loc (.blk 0 0 .whole) []]) mShort :=
+    Wrongs L actV (.op (.conv .lvalue readB true false []) intTy [.loc (.blk 0 0 .whole) []]) mShort :=
   step_loadEntry_stuck (n₁ := 0) (s := 0) (by decide) (by decide +kernel)
     (.inl ⟨_, _, .refl, by simp [Expr.eval, GV]⟩) (lc_entry_short ρ)
 
