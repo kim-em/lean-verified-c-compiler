@@ -56,6 +56,8 @@ def agreeCands (hd : Name) : TacticM (Array (TSyntax `tactic)) := do
   else if hd == ``AtomicStep then two (mkIdent ``atomicStep_agree) true
   else if hd == ``AtomicUBSome then two (mkIdent ``atomicUBSome_agree) true
   else if hd == ``AtomicVolStep then two (mkIdent ``atomicVolStep_agree) true
+  else if hd == ``HitEv then
+    pure #[← `(tactic| exact hitEv_agree ($hA).at_ ‹_›), ← `(tactic| exact hitEv_agree ($hA).at_.symm ‹_›)]
   else if hd == ``AllocLocals then
     pure #[← `(tactic| exact (allocLocals_agree ($hA).at_ ‹_›).1), ← `(tactic| exact (allocLocals_agree ($hA).at_.symm ‹_›).1)]
   else if hd == ``Enter then

@@ -637,7 +637,7 @@ theorem vol_add_overflow_steps (E : EnvSpec) (log : List Event) (a : Act) (k : C
   | allocaUB _ hp _ _ _ => rcases plug_vadd hp with h | ⟨_, _, h⟩ | ⟨_, _, h⟩ <;> cases h
   | atomic _ hp _ ha => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases ha
   | atomicVol _ hp hv => rcases plugRet_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hv
-  | atomicUB hp har | atomicVolUB hp har =>
+  | atomicUB hp har | atomicVolUB hp har | atomicHitUB hp har =>
     rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [AtomicRedex, AtomicNodeIn, vadd, addN] at har
   | atomicUBSome hp hu => rcases plug_vadd hp with rfl | ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> cases hu
 

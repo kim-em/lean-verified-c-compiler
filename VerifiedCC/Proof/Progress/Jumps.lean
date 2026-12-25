@@ -401,7 +401,7 @@ theorem JInv.step_gr (hU : UnitsAt ⟨fl, vo, false⟩ L) {log : List Event} {s 
   | atomicVol _ hp hv =>
     obtain ⟨-, -, -, -, -, he, -⟩ := hs
     exact ((plug_GR hp.plug.choose_spec.1 he).1.not_atomicVolStep hv).elim
-  | atomicUB | atomicVolUB | atomicUBSome => trivial
+  | atomicUB | atomicVolUB | atomicHitUB | atomicUBSome => trivial
   | call _ hc =>
     cases hc with
     | placeRefused | placeMemRefused => trivial

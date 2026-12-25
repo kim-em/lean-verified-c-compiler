@@ -2407,7 +2407,14 @@ assumes of the other code in the process:
   (`Abi.liftAccesses`). `AccsMatch` matches them to the source's
   volatile events in order, of the same kind, address and bytes; a
   memory `xchg` (the event's `xchg` tag) may instead match its read and
-  write together to one source volatile write (`AccsMatch.xchg`). Any
+  write together to one source volatile write (`AccsMatch.xchg`), and
+  any instruction's read and then write of one span may match together
+  one source volatile read-modify-write, `C.Event.volRMW addr old new`,
+  of the bytes read and written (`AccsMatch.rmw`: a volatile atomic
+  exchange, read-modify-write or compare-exchange, a failed
+  compare-exchange's with the value read as both, as a locked `cmpxchg`
+  writes it back; a separate load and store cannot match one `volRMW`,
+  though they match two `vol` events). Any
   other access matches nothing if it touches no range of
   `Ctx.volRanges`; one that touches a range unmatched matches only
   `forbidden`, which ends the block (no C step on a trace from startup
@@ -2427,11 +2434,13 @@ assumes of the other code in the process:
   (Before #29, `Main.ImageMem` fixed only the revealed blocks, and the
   guarantee for an unshared static volatile object was per address, not
   per object: the coordinator's ruling Q1:a during PR C2's planning.)
-  The slice refuses `volatile` on the objects and accesses it checks (an
-  unused declaration, and an unused table entry's members, are not
-  checked for it; the incomplete-entry check covers the whole table),
-  so no compiled
-  unit's linked modelled storage has a volatile byte yet.
+  The slice admits volatile objects and accesses within the profile
+  (docs/PROFILE.md, *Volatile*; `tests/intake/accept/volatile-objects.c`)
+  and refuses volatile members (`Slice.memberOk`), atomic types
+  (`slice.type`, and `profile.atomics` before them) and atomic operations
+  (`slice.atomic`), so a compiled unit's modelled storage has
+  volatile bytes only in its admitted volatile objects, and no compiled
+  atomic access hits one (`C.AtomicAcc.VolHit`).
 - **Memory.** Unlisted, the environment changes only the free stack and a
   pending call out's argument window outside the live recorded
   allocations (`Open.FreeStack`, over the heap before the operations for
@@ -2882,7 +2891,8 @@ assumes of the other code in the process:
   access of its kind, address and bytes (`AccsMatch.vol`), with no test
   of the ranges, and a memory `xchg`'s read and write of one span match
   one source volatile write (`AccsMatch.xchg`), the read needing no event
-  of its own. The static volatile ranges, which come from the source
+  of its own, and an instruction's read and then write of one span match
+  one source `volRMW` (`AccsMatch.rmw`). The static volatile ranges, which come from the source
   and the link, not the compiler, decide the accesses that match no
   event: one that touches no volatile range is skipped (`skip`), and one
   that touches a range ends the block with `forbidden`. The open semantics does not read the compiled program's
@@ -2941,7 +2951,10 @@ assumes of the other code in the process:
   not in the trace (its bytes are in the startup memory). An access
   through a non-volatile lvalue to an object defined `volatile` is
   undefined (C17 6.7.3p7 (N1570's p6), `C.RedUB.volObj`), so a program that makes one,
-  `*(int *)&v` say, gets no guarantee. The check covers the storage the
+  `*(int *)&v` say, gets no guarantee; an atomic access through a
+  non-volatile `_Atomic` lvalue is the exception, a volatile access with
+  its event, more defined than C17 (`C.AtomicAcc.VolHit`, docs/C-SEMANTICS.md,
+  *Atomics*, *Hits*). The check covers the storage the
   semantics tracks: the units' objects, automatic and static (those with
   a startup block), and an object foreign code defines that a unit
   declares and names, whose linked symbol carries the volatile bytes the

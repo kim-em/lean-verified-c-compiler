@@ -5334,7 +5334,7 @@ each batch was run once on its own.
 | `atom-sigfence-value` | C/Atomic | AtomicStep.signalFence: not `void` | C/SemTestsAtomics `fences_noop` | not measured |
 | `atom-nodein-ex-vol` | C/Atomic | AtomicNodeIn: volatile `expected` covered | C/SemTestsAtomics `stuck_outside` | not measured |
 | `atom-nodein-vol-load` | C/Atomic | AtomicNodeIn: volatile loads and stores not covered | C/SemTestsAtomics `step_atomicVolUB` | not measured |
-| `atom-volredex` | C/Atomic | AtomicVolRedex: never | C/SemTestsAtomics `step_atomicVolUB` | not measured |
+| `atom-volredex` | C/Atomic | AtomicVolRedex: never | C/SemTestsAtomics `atomic_vol_not_silent` | not measured |
 | `atom-redex-done` | C/Atomic | AtomicRedex: operands not evaluated | C/SemTestsAtomics `stuck_outside` | not measured |
 | `atom-vol-load-addr` | C/Step | AtomicVolStep.load: the object's address | C/SemTestsAtomics `atomic_vol_load` | not measured |
 | `atom-vol-store-read` | C/Step | AtomicVolStep.store: a read event | C/SemTestsAtomics `atomic_vol_store` | not measured |

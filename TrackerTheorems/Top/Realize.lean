@@ -85,7 +85,7 @@ theorem volStep_plain {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : Vo
 
 theorem atomicVolStep_plain {a : Act} {r r' : RExpr} {m m' : Mem} {ev : Event} (h : AtomicVolStep L a r m ev r' m') :
     Plain ev := by
-  cases h <;> simp [Plain]
+  cases h <;> (try cases ‹HitEv _ _ _ _ _ _ _›) <;> simp [Plain]
 
 theorem volRMW_plain {T : Target} {es : Array EnumInfo} {P} {r r' : RExpr} {m m' : Mem} {evs : List Event}
     (h : VolRMW T es P r m evs r' m') : ∀ ev ∈ evs, Plain ev := by

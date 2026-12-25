@@ -1769,14 +1769,65 @@ inductive VolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop
       VolStep a (.op (.assign l r) ty [.loc p f₁, .val v f₂]) m (.vol true (base + off) av)
         (.val v (f₁ ++ f₂ ++ [⟨true, b, off, c.size, false, false, MemberRepr m b off l, touchKindAt m b off c l⟩])) m₃
 
-/-- Atomics: an atomic load, store or exchange of a volatile object (docs/C-SEMANTICS.md,
-*Atomics*): the atomic access (`AtomicStep`), which is also a volatile
-access, so one step makes both, with one event: for a load or a store
-that of `VolStep` (the object's address, revealed, and the value read or
-written as an ABI value), for an exchange `Event.volRMW` (the address,
-the old value and the new). An
-indeterminate value, or a pointer to a dead object, has no ABI value: the
-access is undefined, as for `VolStep`. -/
+/-- The volatile event of an atomic access that hits a volatile bit
+(`AtomicAcc.VolHit`), from the operation and the access `AtomicStep`
+made (its label, and the memory after it): the object's address,
+revealed, and the values the access read and wrote as ABI values
+(`VolAbi`). A load is a volatile read and a store a volatile write, as
+for `VolStep`; an exchange, a read-modify-write and a successful
+compare-exchange make one `Event.volRMW` (the old value and the new), as
+the access is one atomic read-modify-write (7.17.7.3, 7.17.7.5p2,
+6.5.16.2p3); a failed compare-exchange one `Event.volRMW` with the value
+read as both, the profile's reading of C17 6.7.3p8 (N1570's p7) (what
+constitutes an access to a volatile object is implementation-defined),
+as a locked `cmpxchg` writes its destination back when the comparison
+fails (docs/TARGET-SEMANTICS.md, *Volatile accesses*). A
+compare-exchange's `*expected` read (and write) is ordinary. A load,
+store or exchange is through a non-volatile lvalue (one through a
+volatile lvalue is `AtomicVolStep.load`, `store` or `exchange`). An
+outcome whose values have no ABI value (an indeterminate value, a
+pointer to a dead object) has no event: `Step.atomicHitUB`. Nor has one
+whose object cannot be given an address (`Mem.Reveal` finds none): that
+is restriction 1 (b), as for `Step.volUB` (docs/C-SEMANTICS.md,
+*Restrictions of the supported domain*, 1). -/
+inductive HitEv (a : Act) : RExpr → AtomicAcc → Mem → Event → Mem → Prop
+  | load {obj o ty kids o' b off sz v m₁ base m₂ m₃ av} : obj.ty.quals.volatile = false →
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic v m₃ av →
+      HitEv a (.op (.atomicLoad obj o false) ty kids) (.access o' b off sz (some v) none) m₁ (.vol false (base + off) av) m₃
+  | store {obj val o ty kids o' b off sz v m₁ base m₂ m₃ av} : obj.ty.quals.volatile = false →
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic v m₃ av →
+      HitEv a (.op (.atomicStore obj val o false) ty kids) (.access o' b off sz none (some v)) m₁ (.vol true (base + off) av) m₃
+  | exchange {obj val o ty kids o' b off sz x v m₁ base m₂ m₃ av₁ m₄ av₂} : obj.ty.quals.volatile = false →
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic x m₃ av₁ →
+      VolAbi L.target (L.enums a.unit) m₃ obj.ty.ty.nonAtomic v m₄ av₂ →
+      HitEv a (.op (.atomicExchange obj val o false) ty kids) (.access o' b off sz (some x) (some v)) m₁
+        (.volRMW (base + off) av₁ av₂) m₄
+  | rmw {op obj val old o ty kids o' b off sz x z m₁ base m₂ m₃ av₁ m₄ av₂} :
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic x m₃ av₁ →
+      VolAbi L.target (L.enums a.unit) m₃ obj.ty.ty.nonAtomic z m₄ av₂ →
+      HitEv a (.op (.atomicRMW op obj val old o) ty kids) (.access o' b off sz (some x) (some z)) m₁
+        (.volRMW (base + off) av₁ av₂) m₄
+  | casOk {obj ex des weak so fo wb ty kids o' b off sz x v be oe e m₁ base m₂ m₃ av₁ m₄ av₂} :
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic x m₃ av₁ →
+      VolAbi L.target (L.enums a.unit) m₃ obj.ty.ty.nonAtomic v m₄ av₂ →
+      HitEv a (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty kids) (.casOk o' b off sz x v be oe e) m₁
+        (.volRMW (base + off) av₁ av₂) m₄
+  | casFail {obj ex des weak so fo wb ty kids o' b off sz x be oe e m₁ base m₂ m₃ av} :
+      m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic x m₃ av →
+      HitEv a (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty kids) (.casFail o' b off sz x be oe e) m₁
+        (.volRMW (base + off) av av) m₃
+
+/-- Atomics: an atomic access that is also a volatile one (docs/C-SEMANTICS.md,
+*Atomics*): a load, store or exchange through a volatile lvalue, or an
+atomic operation through a non-volatile lvalue whose access hits bytes
+of an object defined `volatile` (`AtomicAcc.VolHit`, the `hit` rules). The atomic
+access (`AtomicStep`) is made, and one step makes both, with one event:
+for a load or a store through a volatile lvalue that of `VolStep` (the
+object's address, revealed, and the value read or written as an ABI
+value), for an exchange through one `Event.volRMW` (the address, the old
+value and the new), for a hit `HitEv`'s. An indeterminate value, or a
+pointer to a dead object, has no ABI value: the access is undefined, as
+for `VolStep` (`Step.atomicVolUB`, `Step.atomicHitUB`). -/
 inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem → Prop
   | load {obj o ty kids m o' b off sz v r' m₁ base m₂ m₃ av} : obj.ty.quals.volatile = true →
       AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o false) ty kids) m (.access o' b off sz (some v) none) r' m₁ →
@@ -1795,6 +1846,33 @@ inductive AtomicVolStep (a : Act) : RExpr → Mem → Event → RExpr → Mem �
       m₁.Reveal b m₂ base → VolAbi L.target (L.enums a.unit) m₂ obj.ty.ty.nonAtomic x m₃ av₁ →
       VolAbi L.target (L.enums a.unit) m₃ obj.ty.ty.nonAtomic v m₄ av₂ →
       AtomicVolStep a (.op (.atomicExchange obj val o false) ty kids) m (.volRMW (base + off) av₁ av₂) r' m₄
+  /-- An atomic load through a non-volatile lvalue whose access, as
+  `AtomicStep` makes it, hits a volatile bit (`AtomicAcc.VolHit`): a
+  volatile access, more defined than C17 (6.7.3p7 (N1570's p6);
+  docs/C-SEMANTICS.md, *Atomics*, *Hits*), with `HitEv`'s event. -/
+  | hitLoad {obj o ty kids m acc r' m₁ ev m₃} : AtomicStep ⟨L, a⟩ (.op (.atomicLoad obj o false) ty kids) m acc r' m₁ →
+      acc.VolHit m → HitEv L a (.op (.atomicLoad obj o false) ty kids) acc m₁ ev m₃ →
+      AtomicVolStep a (.op (.atomicLoad obj o false) ty kids) m ev r' m₃
+  /-- The same for a store. -/
+  | hitStore {obj val o ty kids m acc r' m₁ ev m₃} : AtomicStep ⟨L, a⟩ (.op (.atomicStore obj val o false) ty kids) m acc r' m₁ →
+      acc.VolHit m → HitEv L a (.op (.atomicStore obj val o false) ty kids) acc m₁ ev m₃ →
+      AtomicVolStep a (.op (.atomicStore obj val o false) ty kids) m ev r' m₃
+  /-- The same for an exchange. -/
+  | hitExchange {obj val o ty kids m acc r' m₁ ev m₃} :
+      AtomicStep ⟨L, a⟩ (.op (.atomicExchange obj val o false) ty kids) m acc r' m₁ →
+      acc.VolHit m → HitEv L a (.op (.atomicExchange obj val o false) ty kids) acc m₁ ev m₃ →
+      AtomicVolStep a (.op (.atomicExchange obj val o false) ty kids) m ev r' m₃
+  /-- The same for a read-modify-write. -/
+  | hitRMW {op obj val old o ty kids m acc r' m₁ ev m₃} :
+      AtomicStep ⟨L, a⟩ (.op (.atomicRMW op obj val old o) ty kids) m acc r' m₁ →
+      acc.VolHit m → HitEv L a (.op (.atomicRMW op obj val old o) ty kids) acc m₁ ev m₃ →
+      AtomicVolStep a (.op (.atomicRMW op obj val old o) ty kids) m ev r' m₃
+  /-- The same for a compare-exchange, succeeding or failing (its object
+  access: `*expected`'s is ordinary). -/
+  | hitCas {obj ex des weak so fo wb ty kids m acc r' m₁ ev m₃} :
+      AtomicStep ⟨L, a⟩ (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty kids) m acc r' m₁ →
+      acc.VolHit m → HitEv L a (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty kids) acc m₁ ev m₃ →
+      AtomicVolStep a (.op (.atomicCompareExchange obj ex des weak so fo false wb) ty kids) m ev r' m₃
 
 variable (log : List Event)
 
@@ -2315,10 +2393,14 @@ inductive Step : State → Option Event → State → Prop
   around it is settled by it, and `i += (i = 1, atomic_load(&x))` is
   defined. As for a call, not while a read-modify-write in another
   operand has made its read and not its store (`RExpr.rmwOpen`,
-  `Step.call`; docs/C-SEMANTICS.md, *Deferred stores and early reads*). -/
+  `Step.call`; docs/C-SEMANTICS.md, *Deferred stores and early reads*).
+  Not when its access hits a volatile bit (`AtomicAcc.VolHit`): that
+  access is volatile, with an event (`atomicVol`). -/
   | atomic {e r r' e' c k a stk m m' acc} : ¬ ExprConflict e → PlugRet e r r' e' → ¬ AtomicVolRedex r →
-      AtomicStep ⟨L, a⟩ r m acc r' m' → e.rmwOpen = false → Step (.expr e c k a stk m) none (.expr e' c k a stk m')
-  /-- An atomic load or store of a volatile object (`AtomicVolStep`): the
+      AtomicStep ⟨L, a⟩ r m acc r' m' → e.rmwOpen = false → ¬ acc.VolHit m →
+      Step (.expr e c k a stk m) none (.expr e' c k a stk m')
+  /-- An atomic access that is a volatile one (`AtomicVolStep`: through a
+  volatile lvalue, or hitting a volatile bit): the
   atomic access and its volatile event, in one step, recorded as
   `Step.vol` records its event; its result fills its place as for
   `atomic` (`PlugRet`), and not while a read-modify-write is in progress,
@@ -2341,6 +2423,23 @@ inductive Step : State → Option Event → State → Prop
   `Step.volUB`), and not while a read-modify-write is in progress. -/
   | atomicVolUB {e r r' e' c k a stk m m₁} : Plug e r r' e' → AtomicRedex L.target (L.enums a.unit) r → AtomicVolRedex r →
       Mem.RevealMore m m₁ → (¬ ∃ ev r'' m', AtomicVolStep L a r m₁ ev r'' m') → e.rmwOpen = false →
+      Step (.expr e c k a stk m) none .wrong
+  /-- An atomic operation through a non-volatile lvalue with an outcome
+  (`AtomicStep`, also once more addresses are revealed, as for
+  `atomicUB`) whose access hits a volatile bit (`AtomicAcc.VolHit`) and
+  that has no event (`HitEv`: a value read or written has no ABI value,
+  or the object no address, restriction 1 (b) as for `Step.volUB`),
+  whether or not another outcome has one (a compare-exchange's success
+  and its failure, or two picks of the bytes it reads), as
+  `AtomicUBSome.casFailBack` judges each branch: undefined, as C17 has
+  an access to an object defined `volatile` through a non-volatile
+  lvalue (one whose qualifier a pointer cast removed; 6.7.3p7 (N1570's
+  p6)), the hit's event being more defined than C17
+  (`AtomicVolStep.hitLoad` and the others). Not while a
+  read-modify-write is in progress. -/
+  | atomicHitUB {e r r' e' c k a stk m m₁ acc r'' m'} : Plug e r r' e' → AtomicRedex L.target (L.enums a.unit) r →
+      ¬ AtomicVolRedex r → Mem.RevealMore m m₁ → AtomicStep ⟨L, a⟩ r m₁ acc r'' m' → acc.VolHit m₁ →
+      (¬ ∃ ev m'', HitEv L a r acc m' ev m'') → e.rmwOpen = false →
       Step (.expr e c k a stk m) none .wrong
   /-- An atomic operation that may be undefined although it has a step
   (`AtomicUBSome`: a floating read-modify-write with a result that does

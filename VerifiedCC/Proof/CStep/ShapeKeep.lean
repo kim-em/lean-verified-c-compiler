@@ -186,7 +186,7 @@ elab "shk_sat" : tactic => withMainContext do
     `VerifiedCC.Proof.CStep.shk_atomicRMWNew, `VerifiedCC.Proof.CStep.shk_atomicSame,
     `VerifiedCC.Proof.CStep.shk_atomicStep, `VerifiedCC.Proof.CStep.shk_red, `VerifiedCC.Proof.CStep.shk_revealPick,
     `VerifiedCC.Proof.CStep.shk_redStar, `VerifiedCC.Proof.CStep.shk_volRMW, `VerifiedCC.Proof.CStep.shk_volStep,
-    `VerifiedCC.Proof.CStep.shk_atomicVolStep]
+    `VerifiedCC.Proof.CStep.shk_hitEv, `VerifiedCC.Proof.CStep.shk_atomicVolStep]
   let mut facts : Array (Expr × Expr) := #[]
   for d in (← getLCtx) do
     if d.isImplementationDetail then continue
@@ -546,6 +546,8 @@ theorem shk_volRMW {es : Array LeanCFrontend.Ast.EnumInfo} {T P r evs r'} {m m' 
   induction h <;> shk_sat <;> shk_close
 theorem shk_volStep {L : Linked} {a : Act} {r ev r'} {m m' : Mem} (h : VolStep L a r m ev r' m') : ShapeKeep m m' := by
   induction h <;> shk_sat <;> shk_close
+theorem shk_hitEv {L : Linked} {a r acc ev} {m m' : Mem} (h : HitEv L a r acc m ev m') : ShapeKeep m m' := by
+  cases h <;> shk_sat <;> shk_close
 theorem shk_atomicVolStep {L : Linked} {a r ev r'} {m m' : Mem} (h : AtomicVolStep L a r m ev r' m') :
     ShapeKeep m m' := by
   induction h <;> shk_sat <;> shk_close
