@@ -2965,6 +2965,28 @@ theorem fnPtr_param : PtrParam Target.x86_64_linux fnPtrParam := PtrParam.x86 rf
 /-- The chunk of the function-pointer parameter is `.fnPtr`. -/
 example : accessOf Target.x86_64_linux #[] fnPtrParam.var.type = some (.fnPtr, 8) := rfl
 
+/-- `typedef int (*callback)(int); int apply(callback p, int x);`: the
+alias spells the pointer type itself. -/
+def tIntQ : QualType := .mk (.int .int) {} none
+
+def callbackTy : QualType := .mk (.pointer (.mk (.function (.mk tIntQ [tIntQ] false true)) {} none)) {} (some "callback")
+
+def callbackParam : Param := { var := { name := "p", type := callbackTy, align := 8, loc := default }, incoming := callbackTy }
+
+theorem callback_param : PtrParam Target.x86_64_linux callbackParam := PtrParam.x86 rfl rfl rfl
+
+/-- `typedef int I; int f(x) I x;`: a K&R parameter declared `I`, passed
+as the promoted, unspelled `int`. -/
+def knrParam : Param := { var := { name := "x", type := myintTy, align := 4, loc := default }, incoming := tIntQ }
+
+theorem knr_param : IntParam Target.x86_64_linux knrParam 4 true := IntParam.x86 rfl rfl rfl (by simp [x86Ints])
+
+theorem alias_entry {L : Linked} (hT : L.target = .x86_64_linux) {a : Act} {m : Mem} {pl : BlockId → Nat}
+    {X : Nat} (hs : CallSlot m pl X) {x : Int} (hx : Fits true 4 x) (q : Ptr) :
+    BindParams L a m [knrParam, callbackParam] [.int x, .ptr q] (bindFrom a ["x", "p"] m.next)
+      (pushArgs (L.declTy a.unit) m [knrParam, callbackParam] [.int x, .ptr q]) (List.range' m.next 2) :=
+  bindParams_args (.int (hT ▸ knr_param) hx (.ptr (hT ▸ callback_param) .nil)) hs
+
 theorem typedef_entry {L : Linked} (hT : L.target = .x86_64_linux) {a : Act} {m : Mem} {pl : BlockId → Nat}
     {X : Nat} (hs : CallSlot m pl X) {x : Int} (hx : Fits true 4 x) (q : Ptr) :
     BindParams L a m [myintParam, fnPtrParam] [.int x, .ptr q] (bindFrom a ["n", "f"] m.next)

@@ -115,7 +115,7 @@ section
 variable {L : Linked} {u bsq bsum btbl : Nat} (hL : ExLink L u bsq bsum btbl)
 include hL
 
-theorem bothSpec {E : EnvSpec} [E.PreTrue] : SilentSpec L E u bothD bothB (BothPre u bsq btbl) BothPost := by
+theorem bothSpec {E : EnvSpec} : SilentSpec L E u bothD bothB (BothPre u bsq btbl) BothPost := by
   intro log Q m stk args hm ⟨x, hx, h0, h1, h2, hfn, htb⟩ hk
   subst hx
   have hT := hL.target
@@ -314,7 +314,7 @@ section
 variable {L : Linked} {u bsq bsum btbl : Nat} (hL : ExLink L u bsq bsum btbl)
 include hL
 
-theorem sumSpec {E : EnvSpec} [E.PreTrue] : SilentSpec L E u sumD sumB (SumPre u bsum) SumPost := by
+theorem sumSpec {E : EnvSpec} : SilentSpec L E u sumD sumB (SumPre u bsum) SumPost := by
   refine SilentSpec.rec (ι := Unit) (u := fun _ => u) (d := fun _ => sumD) (b := fun _ => sumB)
     (Pre := fun _ => SumPre u bsum) (Post := fun _ => SumPost) (fun _ args _ => sumμ args) ?_ ()
   intro _ N ih log Q m stk args hm ⟨⟨x, hx, h0, h1, hfn⟩, hμ⟩ hk
@@ -425,7 +425,7 @@ section
 variable {L : Linked} {u bsq bsum btbl : Nat} (hL : ExLink L u bsq bsum btbl)
 include hL
 
-theorem sumToSpec {E : EnvSpec} [E.PreTrue] : SilentSpec L E u sumToD sumToB (SumPre u bsum) SumPost := by
+theorem sumToSpec {E : EnvSpec} : SilentSpec L E u sumToD sumToB (SumPre u bsum) SumPost := by
   intro log Q m stk args hm ⟨x, hx, h0, h1, hfn⟩ hk
   subst hx
   have hT := hL.target
