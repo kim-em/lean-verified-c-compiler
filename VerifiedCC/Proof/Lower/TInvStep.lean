@@ -360,7 +360,7 @@ def TInvAt₀ (ps : List Program) (F : Progress.Flags) : C.State → Prop
   | .wrong | .envWrong | .halted | .trapped | .refused => True
   | .emit _ s => TInvAt₀ ps F s
 
-theorem TInvAt₀.up : ∀ {s : C.State}, TInvAt₀ ps ⟨fl, vo, vl, false⟩ s → TInvAt ps ⟨fl, vo, vl, false⟩ s
+theorem TInvAt₀.up {F : Progress.Flags} : ∀ {s : C.State}, TInvAt₀ ps F s → TInvAt ps F s
   | .stmt .., h | .ret .., h | .wait .., h | .wrong, h | .envWrong, h | .halted, h | .trapped, h | .refused, h => h
   | .expr .., h => ⟨.inl h.1, h.2⟩
   | .emit _ s, h => TInvAt₀.up (s := s) h
@@ -419,9 +419,15 @@ theorem gr_of_typed {L : C.Linked} {fl' vo' va' : Bool} {P : Program} {a : C.Act
   · exact h
   · exact (not_TR_sePre hp hv ht).elim
 
-theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl, false⟩ (srcL ps) s) (hs : TInvAt₀ ps ⟨fl, vo, vl, false⟩ s)
-    (hn : ¬ SESpecial s) (hvv : vl = true → vo = false := by simp) : TInvAt₀ ps ⟨fl, vo, vl, false⟩ s' := by
+theorem TInvAt.cstep₀ {F : Progress.Flags} (hT : ∀ P ∈ ps, Typed.checkAt F.fl P F.va F.vo F.am = true) {E : C.EnvSpec}
+    {log : List C.Event} {s s' : C.State} {l}
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt F (srcL ps) s) (hs : TInvAt₀ ps F s)
+    (hn : ¬ SESpecial s) (hvv : F.va = true → F.vo = false ∧ F.am = false := by simp)
+    (ham : F.am = false := by simp) : TInvAt₀ ps F s' := by
+  obtain ⟨fl, vo, vl, am⟩ := F
+  dsimp only at hT hvv ham
+  subst ham
+  replace hvv : vl = true → vo = false := fun h => (hvv h).1
   cases h with
   | nullSeq =>
     exact ⟨hs.1.mono fun _ _ ⟨_, h⟩ => by
@@ -624,14 +630,14 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E 
   | labelS => exact ⟨hs.1.mono fun _ _ ⟨h₁, h⟩ => ⟨by simpa [Typed.stmt] using h₁, h⟩, hs.2⟩
   | @gotoLeave l k a stk m fs t k₁ rest hseek hkp _ =>
     obtain ⟨sym, hd⟩ := hsi.2.1.defn
-    have hb := (tinv_entryIf hT hd rfl rfl rfl [] hvv).mono fun _ _ h => h.1
+    have hb := (tinv_entryIf (F := ⟨fl, vo, vl, false⟩) hT hd rfl rfl rfl [] (fun h => ⟨hvv h, rfl⟩)).mono fun _ _ h => h.1
     exact ⟨(hs.1.and hb).mono fun _ _ ⟨⟨_, hk⟩, hbt⟩ => by
       have := keptPart_tk (a := a) (keep := k.scopes) (seek_tpath _ hbt hseek) (TypedK.base _ hk)
       rw [hkp] at this
       exact ⟨by rw [Typed.stmt], this.1⟩, hs.2⟩
   | @gotoS l k a stk m fs t k₁ rest a' m' k' hseek hkp _ hen =>
     obtain ⟨sym, hd⟩ := hsi.2.1.defn
-    have hb := (tinv_entryIf hT hd rfl rfl rfl [] hvv).mono fun _ _ h => h.1
+    have hb := (tinv_entryIf (F := ⟨fl, vo, vl, false⟩) hT hd rfl rfl rfl [] (fun h => ⟨hvv h, rfl⟩)).mono fun _ _ h => h.1
     exact ⟨ActT.congr ((hs.1.and hb).mono fun _ _ ⟨⟨_, hk⟩, hbt⟩ => by
       have := keptPart_tk (a := a) (keep := k.scopes) (seek_tpath _ hbt hseek) (TypedK.base _ hk)
       rw [hkp] at this
@@ -693,15 +699,15 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E 
     | placeRefused | placeMemRefused => trivial
     | internalVol hp _ _ _ _ _ _ hdef _ _ _ _ hv _ hb =>
       -- A function with volatile parameters is entered by `volEntry` (`tinv_volEntry`).
-      refine ⟨ActT.congr (tinv_volEntry hT hdef hv rfl rfl rfl _ hvv) (bindParams_same hb), typedF_cons ?_ hs.2⟩
+      refine ⟨ActT.congr (tinv_volEntry (F := ⟨fl, vo, vl, false⟩) hT hdef hv rfl rfl rfl _ (fun h => ⟨hvv h, rfl⟩)) (bindParams_same hb), typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
     | internalVa hp _ _ _ _ _ _ hdef _ _ _ _ _ hb =>
       have hsame := bindParams_same hb
-      refine ⟨ActT.congr (tinv_entryIf hT hdef rfl rfl rfl _ hvv) hsame, typedF_cons ?_ hs.2⟩
+      refine ⟨ActT.congr (tinv_entryIf (F := ⟨fl, vo, vl, false⟩) hT hdef rfl rfl rfl _ (fun h => ⟨hvv h, rfl⟩)) hsame, typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
     | internal hp _ _ _ _ _ _ hdef _ _ _ _ _ _ hb =>
       have hsame := bindParams_same hb
-      refine ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _ hvv) hsame, typedF_cons ?_ hs.2⟩
+      refine ⟨ActT.congr (tinv_entry (F := ⟨fl, vo, vl, false⟩) hT hdef rfl rfl rfl _ (fun h => ⟨hvv h, rfl⟩)) hsame, typedF_cons ?_ hs.2⟩
       exact ExprT.plug hs.1 hp (hr := fun _ => .hole) (fun _ h => nomatch h)
     -- The slice admits no internal call returned in memory.
     | internalMem hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr | internalMemVol hp _ _ _ _ _ _ _ _ hcmp _ _ _ hr =>
@@ -763,10 +769,10 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E 
       fun f hf => hs f (List.mem_cons_of_mem _ hf)⟩
   | callInVol _ ht _ _ _ hv hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
-    exact ⟨ActT.congr (tinv_volEntry hT hdef hv rfl rfl rfl _ hvv) (bindParams_same hb), typedF_recordEv hs _⟩
+    exact ⟨ActT.congr (tinv_volEntry (F := ⟨fl, vo, vl, false⟩) hT hdef hv rfl rfl rfl _ (fun h => ⟨hvv h, rfl⟩)) (bindParams_same hb), typedF_recordEv hs _⟩
   | callIn _ ht _ _ _ _ hb =>
     obtain ⟨_, _, _, _, _, _, _, _, hdef, _⟩ := ht
-    exact ⟨ActT.congr (tinv_entry hT hdef rfl rfl rfl _ hvv) (bindParams_same hb), typedF_recordEv hs _⟩
+    exact ⟨ActT.congr (tinv_entry (F := ⟨fl, vo, vl, false⟩) hT hdef rfl rfl rfl _ (fun h => ⟨hvv h, rfl⟩)) (bindParams_same hb), typedF_recordEv hs _⟩
   | callInUB | exit | abort | envBad => trivial
   | emitCons | emitNil => exact hs
   | envIdle => exact hs
@@ -793,14 +799,15 @@ expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 (`Progress.typed_stmt_expr_some`), or to the `.void` value; and the end
 of the statements (`seEnd_step`) is to the `.void` value or to a state
 of `SETAt`. -/
-theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E : C.EnvSpec} {log : List C.Event} {s s' : C.State} {l}
-    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt ⟨fl, vo, vl, false⟩ (srcL ps) s) (hs : TInvAt ps ⟨fl, vo, vl, false⟩ s)
-    (hvv : vl = true → vo = false := by simp) :
-    TInvAt ps ⟨fl, vo, vl, false⟩ s' := by
+theorem TInvAt.cstep {F : Progress.Flags} (hT : ∀ P ∈ ps, Typed.checkAt F.fl P F.va F.vo F.am = true) {E : C.EnvSpec}
+    {log : List C.Event} {s s' : C.State} {l}
+    (h : C.Step (srcL ps) E log s l s') (hsi : Progress.SInvAt F (srcL ps) s) (hs : TInvAt ps F s)
+    (hvv : F.va = true → F.vo = false ∧ F.am = false := by simp) (ham : F.am = false := by simp) :
+    TInvAt ps F s' := by
   cases s with
   | expr e c k a stk m =>
     obtain ⟨hE | ⟨rfl, P, hP, hk, hse⟩, hf⟩ := hs
-    · exact (TInvAt.cstep₀ hT h hsi ⟨hE, hf⟩ (by simp [SESpecial]) hvv).up
+    · exact (TInvAt.cstep₀ hT h hsi ⟨hE, hf⟩ (by simp [SESpecial]) hvv ham).up
     · rcases hse with ⟨E₀, body, hp, hv, ht⟩ | hp
       · rcases Progress.sePre_step hp hv h with rfl | ⟨-, e₂, rfl, hp₂⟩ | ⟨-, e', rfl, hh⟩
         · trivial
@@ -830,11 +837,11 @@ theorem TInvAt.cstep (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E : C
           · exact ⟨.inr ⟨rfl, P, hP, hk, .inr hp⟩, hf⟩
         | _ => simp [SESpecial] at hsp
       | _ => simp [SESpecial] at hsp
-    · exact (TInvAt.cstep₀ hT h hsi hs hsp hvv).up
+    · exact (TInvAt.cstep₀ hT h hsi hs hsp hvv ham).up
   | emit evs s₀ =>
     cases h with
     | emitCons => exact hs
     | emitNil => exact hs
-  | ret | wait | wrong | envWrong | halted | trapped | refused => exact (TInvAt.cstep₀ hT h hsi hs (by simp [SESpecial]) hvv).up
+  | ret | wait | wrong | envWrong | halted | trapped | refused => exact (TInvAt.cstep₀ hT h hsi hs (by simp [SESpecial]) hvv ham).up
 
 end VerifiedCC.Proof.Lower

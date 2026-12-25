@@ -242,21 +242,23 @@ theorem find?_mem {α : Type} {p : α → Bool} : ∀ {l : List α} {x : α}, l.
 
 /-- A definition of a unit with `Typed.checkAt fl P vl vo` has its
 typing facts (`Typed.func` at the same flags). -/
-theorem typed_func {fl vl vo : Bool} {P : Program} (hP : Typed.checkAt fl P vl vo = true) {sym : String} {f : FunctionDecl}
+theorem typed_func {fl vl vo am : Bool} {P : Program} (hP : Typed.checkAt fl P vl vo am = true) {sym : String} {f : FunctionDecl}
     {b : FunctionBody} (hf : P.functions.toList.find? (·.symbol == sym) = some f) (hb : f.body = some b) :
-    Typed.func Target.x86_64_linux P f b fl vl vo = true := by
+    Typed.func Target.x86_64_linux P f b fl vl vo am = true := by
   simp only [Typed.checkAt, Bool.and_eq_true, List.all_eq_true] at hP
   have := hP.1.2 f (find?_mem hf)
   rw [hb] at this; exact this
 
 /-- **Entering a definition**: its body, and the end of the function's
 block (`endBlock bs stop`), are typed. -/
-theorem tinv_entry {ps : List Program} [Profiles ps] {fl vl vo : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true)
+theorem tinv_entry {ps : List Program} [Profiles ps] {F : Progress.Flags} (hT : ∀ P ∈ ps, Typed.checkAt F.fl P F.va F.vo F.am = true)
     {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) {a : C.Act}
     (hu : a.unit = u) (hfn : a.fn = d) (hb : a.body = body) (bs : List C.BlockId)
-    (hvv : vl = true → vo = false := by simp) :
-    ActT ps a fun Y ret => Typed.stmt Y ret body.body fl vl vo = true ∧ TypedKAt Y ret ⟨fl, vo, vl, false⟩ (.endBlock bs .stop) := by
+    (hvv : F.va = true → F.vo = false ∧ F.am = false := by simp) :
+    ActT ps a fun Y ret => Typed.stmt Y ret body.body F.fl F.va F.vo F.am = true ∧ TypedKAt Y ret F (.endBlock bs .stop) := by
+  obtain ⟨fl, vo, vl, am⟩ := F
+  dsimp only at hT hvv ⊢
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -271,7 +273,7 @@ theorem tinv_entry {ps : List Program} [Profiles ps] {fl vl vo : Bool} (hT : ∀
       have h := typed_func (hT P hPm) hf hfb
       refine ⟨P, by rw [hu]; exact hP, ?_, trivial⟩
       subst hu hfn hb
-      cases vl <;> cases vo <;> cases fl <;> simp only [Typed.func, Bool.and_eq_true] at h <;>
+      cases vl <;> cases vo <;> cases fl <;> cases am <;> simp only [Typed.func, Bool.and_eq_true] at h <;>
         first | exact absurd (hvv rfl) (by decide) | exact h.1.1.1.2
 
 /-- A function of units with `Typed.checkAt fl P vl false` has no
@@ -279,7 +281,7 @@ volatile parameter: at `vla := false` by `Typed.func_noVolParamAt`, at
 `vla := true` by `Progress.func_noVolParamV`. At `vol := true`
 a call to a function with a volatile parameter enters it by `volEntry`
 (`tinv_volEntry`). -/
-theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl vl : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P vl false = true) {u : Nat} {sym : String}
+theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl vl am : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P vl false am = true) {u : Nat} {sym : String}
     {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body)) :
     C.hasVolParam body = false := by
   unfold C.Linked.funDefIn at hd
@@ -300,15 +302,17 @@ theorem tinv_noVolParam {ps : List Program} [Profiles ps] {fl vl : Bool} (hT : �
 /-- **Entering a definition with volatile parameters** (`C.volEntry`):
 typed, with the end of the function's block. At `vol := false` there is
 no such definition (`tinv_noVolParam`). -/
-theorem tinv_volEntry {ps : List Program} [Profiles ps] {fl vl vo : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true)
+theorem tinv_volEntry {ps : List Program} [Profiles ps] {F : Progress.Flags} (hT : ∀ P ∈ ps, Typed.checkAt F.fl P F.va F.vo F.am = true)
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body))
     (hv : C.hasVolParam body = true) {a : C.Act} (hu : a.unit = u) (hfn : a.fn = d) (hb : a.body = body)
-    (bs : List C.BlockId) (hvv : vl = true → vo = false := by simp) :
-    ActT ps a fun Y ret => Typed.stmt Y ret (C.volEntry body) fl vl vo = true ∧ TypedKAt Y ret ⟨fl, vo, vl, false⟩ (.endBlock bs .stop) := by
+    (bs : List C.BlockId) (hvv : F.va = true → F.vo = false ∧ F.am = false := by simp) :
+    ActT ps a fun Y ret => Typed.stmt Y ret (C.volEntry body) F.fl F.va F.vo F.am = true ∧ TypedKAt Y ret F (.endBlock bs .stop) := by
+  obtain ⟨fl, vo, vl, am⟩ := F
+  dsimp only at hT hvv ⊢
   cases vo
   · rw [tinv_noVolParam hT hd] at hv; cases hv
   cases vl
-  case true => exact absurd (hvv rfl) (by decide)
+  case true => exact absurd (hvv rfl).1 (by decide)
   unfold C.Linked.funDefIn at hd
   cases hP : ps[u]? with
   | none => simp [hP] at hd
@@ -326,12 +330,12 @@ theorem tinv_volEntry {ps : List Program} [Profiles ps] {fl vl vo : Bool} (hT : 
 
 /-- `tinv_entry` and `tinv_volEntry`, for the statement a definition
 is entered at (`CallStep.internalVa`). -/
-theorem tinv_entryIf {ps : List Program} [Profiles ps] {fl vl vo : Bool} (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true)
+theorem tinv_entryIf {ps : List Program} [Profiles ps] {F : Progress.Flags} (hT : ∀ P ∈ ps, Typed.checkAt F.fl P F.va F.vo F.am = true)
     {u : Nat} {sym : String} {d : FunctionDecl} {body : FunctionBody} (hd : (srcL ps).funDefIn u sym = some (d, body))
     {a : C.Act} (hu : a.unit = u) (hfn : a.fn = d) (hb : a.body = body) (bs : List C.BlockId)
-    (hvv : vl = true → vo = false := by simp) :
-    ActT ps a fun Y ret => Typed.stmt Y ret (if C.hasVolParam body then C.volEntry body else body.body) fl vl vo = true ∧
-      TypedKAt Y ret ⟨fl, vo, vl, false⟩ (.endBlock bs .stop) := by
+    (hvv : F.va = true → F.vo = false ∧ F.am = false := by simp) :
+    ActT ps a fun Y ret => Typed.stmt Y ret (if C.hasVolParam body then C.volEntry body else body.body) F.fl F.va F.vo F.am = true ∧
+      TypedKAt Y ret F (.endBlock bs .stop) := by
   cases hv : C.hasVolParam body
   · simpa only [Bool.false_eq_true, ↓reduceIte] using tinv_entry hT hd hu hfn hb bs hvv
   · simpa only [↓reduceIte] using tinv_volEntry hT hd hv hu hfn hb bs hvv

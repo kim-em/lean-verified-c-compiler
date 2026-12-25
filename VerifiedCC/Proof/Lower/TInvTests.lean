@@ -95,7 +95,7 @@ example {vo : Bool} {a : C.Act} (hu : a.unit = 0) (hf : a.fn = dblFn) (hb : a.bo
       TypedKAt Y ret ⟨true, vo, false, false⟩ (.endBlock [] .stop) := by
   have hd : (srcL [dblUnit]).funDefIn 0 dblFn.symbol = some (dblFn, jumpBody (.block #[] #[.ret (some oneD)])) := by
     simp [C.Linked.funDefIn, dblUnit, dblFn]
-  exact tinv_entry (vo := vo) dblUnit_checkAt hd hu hf hb []
+  exact tinv_entry (F := ⟨true, vo, false, false⟩) dblUnit_checkAt hd hu hf hb []
 
 /-- The same unit is `Typed` (`Typed.check` is `checkAt true`), and not
 typed off the floats slice. -/
@@ -201,7 +201,7 @@ example {a : C.Act} (hu : a.unit = 0) (hfn : a.fn = volFn) (hb : a.body = volBod
       Typed.stmt Y ret (C.volEntry volBody) false false true = true ∧ TypedKAt Y ret ⟨false, true, false, false⟩ (.endBlock bs .stop) := by
   have hd : (srcL [volUnit]).funDefIn 0 "f" = some (volFn, volBody) := by
     simp [C.Linked.funDefIn, volUnit, volFn, constFn]
-  exact tinv_volEntry (ps := [volUnit]) (fun P hP => by simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1)
+  exact tinv_volEntry (ps := [volUnit]) (F := ⟨false, true, false, false⟩) (fun P hP => by simp at hP; subst hP; exact (Prod.mk.inj volUnit_checkAt).1)
     hd (by decide) hu hfn hb bs
 
 /-- The unit's typing at `vol := true`, for each of its programs. -/
