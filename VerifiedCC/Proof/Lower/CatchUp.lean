@@ -30,8 +30,10 @@ through its operands.
 The facts this uses: the lowered activation's slots and symbols are the
 C activation's objects (`AtomR`), C's expression has a rule everywhere
 (`Progress.GR`), and its source parts have the typing facts of `Typed`
-at the flag (`TRAt`, `SrcTAt`; for the range of an integer constant).
-`TR` and `SrcT` are the instances without the flag.
+at the flags `fl` (floats), `vl` (`vla`) and `vo` (`vol`) (`TRAt`,
+`SrcTAt`; for the range of an integer constant). `TR` and `SrcT` are
+the instances at `fl`, `vl` and `vo` all `false`, and the catch-up
+lemmas are the simulation's instances at `vla := false`.
 
 Owner: lane A (`Lower.correct`).
 -/
@@ -60,7 +62,7 @@ return of a result in memory (`AggSrcT`). -/
 def SrcTAt (Y : Typed.Ctx) (fl : Bool) (vl : Bool) (vo : Bool) (e : Ast.Expr) : Prop :=
   Typed.expr Y e fl vl vo = true ∨ Typed.lvalue Y e fl vl vo = true ∨ Typed.callee Y e = true ∨ AggSrcT Y fl vl vo e
 
-/-- The typing facts without the flag, at `vol := false`. -/
+/-- The typing facts at `fl`, `vl` and `vo` all `false`. -/
 abbrev SrcT (Y : Typed.Ctx) : Ast.Expr → Prop := SrcTAt Y false false false
 
 theorem argList_kids {fl vl vo : Bool} {Y : Typed.Ctx} :
@@ -85,15 +87,17 @@ theorem builtinKids_eq {b : Builtin} {args : Array Ast.Expr} {es : List Ast.Expr
     (h : C.builtinKids b args = some es) : es = args.toList ∨ ∃ o s w, b = .overflowP o s w := by
   cases b <;> simp [C.builtinKids] at h ⊢ <;> first | exact h.symm | exact h.2.symm
 
-/-- At `vla := false`, no node of a variably modified type is typed
-(`Red.vmUnfold`). -/
+/-- At `vla := false`, no node that `Red.vmUnfold` unfolds (`C.vmKids`:
+`vlaSizeof`, `vmPtrAdd`, `vmPtrDiff`, `vmPtrCompoundAssign`,
+`vmPtrIncDec`) is typed. -/
 theorem not_srcT_vm {fl vo : Bool} {Y : Typed.Ctx} {n ty c l es} (hk : C.vmKids n = some es) :
     ¬ SrcTAt Y fl false vo (.mk n ty c l) := by
   cases n <;> simp [C.vmKids] at hk <;> cases fl <;> cases vo <;>
     simp [SrcTAt, AggSrcT, Typed.expr, Typed.node', Typed.nodeF, Typed.lvalue, Typed.callee]
 
-/-- The `vmKids` operands of a typed node of a variable length array
-(at `vla := true`; at `false` none is typed, `not_srcT_vm`) are typed. -/
+/-- The `vmKids` operands of a typed node that `Red.vmUnfold` unfolds
+are typed. The root node is typed only at `vla := true`
+(`not_srcT_vm`); its operands are typed at the root's flags. -/
 theorem srcT_vmKids_kids {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l es} (h : SrcTAt Y fl vl vo (.mk n ty c l))
     (hk : C.vmKids n = some es) : ∀ e ∈ es, SrcTAt Y fl vl vo e := by
   cases vl
@@ -255,7 +259,8 @@ theorem srcT_seqRest {fl vl vo : Bool} {Y : Typed.Ctx} {n ty c l} (h : SrcTAt Y 
     ∀ e ∈ seqRest n, SrcTAt Y fl vl vo e :=
   srcT_seqRest_at vl h
 
-/-- Every source part of a runtime expression is typed (at the flag). -/
+/-- Every source part of a runtime expression is typed (at the flags
+`fl`, `vl` and `vo`). -/
 inductive TRAt (Y : Typed.Ctx) (fl : Bool) (vl : Bool) (vo : Bool) : C.RExpr → Prop
   | src {e} : SrcTAt Y fl vl vo e → TRAt Y fl vl vo (.src e)
   | val {v fp} : TRAt Y fl vl vo (.val v fp)
@@ -265,7 +270,7 @@ inductive TRAt (Y : Typed.Ctx) (fl : Bool) (vl : Bool) (vo : Bool) : C.RExpr →
   | seqd {n ty fp r} : (∃ c l, SrcTAt Y fl vl vo (.mk n ty c l)) → TRAt Y fl vl vo r → TRAt Y fl vl vo (.seqd n ty fp r)
   | pend {st r} : (∀ e₀, r ≠ .src e₀) → TRAt Y fl vl vo r → TRAt Y fl vl vo (.pend st r)
 
-/-- The typing facts without the flag, at `vol := false`. -/
+/-- The typing facts at `fl`, `vl` and `vo` all `false`. -/
 abbrev TR (Y : Typed.Ctx) : C.RExpr → Prop := TRAt Y false false false
 
 /-! ### Catching up -/

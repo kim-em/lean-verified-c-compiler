@@ -10,9 +10,10 @@ import VerifiedCC.Proof.Lower.Acts
 
 `TInv` (`TInv.lean`): the statement, expression and continuations of
 every activation of a C state have the typing facts of `Typed`. It is
-preserved by every step of the C semantics of units with `TypedAt fl`
-from a state with the progress invariant at
-the same flag (`TInvAt.cstep`): statements start their parts (`Typed.stmt` of each
+preserved by every step of the C semantics of units with
+`Typed.checkAt fl P vl vo` (`hvv : vl = true → vo = false`) from a state
+with the progress invariant at the same flags,
+`Progress.SInvAt ⟨fl, vo, vl⟩` (`TInvAt.cstep`): statements start their parts (`Typed.stmt` of each
 statement form), continuations hand on theirs (`TypedK`), the value of a
 full expression is used as its typed context (`TypedC`) says, redex
 steps keep the source parts typed (`TInv.rstep`), calls suspend the
@@ -374,7 +375,7 @@ def SESpecial : C.State → Prop
 
 /-- A function type `Typed.funTypeOk` admits returns no structure or
 union (at either flag and either `vol`). -/
-theorem funTypeOk_notComp {es : Array EnumInfo} {f : FunType} {fl vl vo : Bool} (hf : Typed.funTypeOk es f fl vo = true) :
+theorem funTypeOk_notComp {es : Array EnumInfo} {f : FunType} {fl vo : Bool} (hf : Typed.funTypeOk es f fl vo = true) :
     ∀ c, f.ret.ty ≠ .composite c := by
   intro c hc
   have h1 := sliceAt_comp (es := es) (vo := vo) hc
@@ -784,7 +785,8 @@ theorem TInvAt.cstep₀ (hT : ∀ P ∈ ps, Typed.checkAt fl P vl vo = true) {E 
     · exact hs g (List.mem_cons_of_mem _ hg)
 
 /-- **Every C step keeps the typing invariant**, for units with
-`TypedAt fl`, from a state with `Progress.SInvAt ⟨fl, vo, false⟩`. A statement
+`Typed.checkAt fl P vl vo` (`hvv : vl = true → vo = false`), from a
+state with `Progress.SInvAt ⟨fl, vo, vl⟩`. A statement
 expression at statement position (`Frontend.Stmt.voidStmtExpr?`) starts
 (`Step.exprS`) a full expression of `SETAt`, whose steps (`sePre_step`,
 `sePost_step`) are to the statements, typed by the view's statement

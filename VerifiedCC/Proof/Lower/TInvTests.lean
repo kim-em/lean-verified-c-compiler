@@ -20,11 +20,13 @@ Regressions for `TInvAt` with the floats slice (`fl = true`):
   `TypedAt true` (`Typed`, since #692's S3b) but not `TypedAt false`
   (`LowerTests.typed_check_pin`), gives
   its body the typing at `true` (`tinv_entry`);
-- a state of the full expression `-1.0` has `TInvAt true` but not
-  `TInv`, and its unfolding (`Red.unfold`) keeps `TInvAt true`
-  (`TInvAt.rstep`), with the operand `1.0` typed at the flag;
+- a state of the full expression `-1.0` has `TInvAt` at `fl := true`,
+  `vl := false` (for each `vo`) but not `TInv`, and its unfolding
+  (`Red.unfold`) keeps it (`TInvAt.rstep`), with the operand `1.0` typed
+  at those flags;
 - every C step from the waiting state of that unit, a call in from the
-  environment among them, keeps `TInvAt true` (`TInvAt.cstep`), and the
+  environment among them, keeps `TInvAt` at `fl := true`, `vl := false`
+  (`TInvAt.cstep`), and the
   body state the call enters has no `TInv`;
 - `void f(volatile int p) { }` is typed at `vol := true` and not at
   `vol := false`, and its entry (`C.volEntry`, the parameter's

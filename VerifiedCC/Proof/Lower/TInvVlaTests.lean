@@ -22,7 +22,12 @@ flag `vla`, on the fixtures of the progress invariant's tests
   a pointer to one (`vmAdd`) are typed at `vla := true` and not at
   `false`; every redex step from them (`Red.vmUnfold`) keeps `TRAt`, and
   so does every step of `p + 1` once its operands are values (the start
-  of its stride, `Red.vmStride`, through `seqRest`).
+  of its stride, `Red.vmStride`, through `seqRest`); the unfoldings'
+  results are given concretely (`vlaSz_unfold`, `vmAdd_unfold`);
+- `vbState` is not typed at `vla := false`, and the allocation size's
+  context `.vlaAlloc` is typed only at `vla := true`;
+- every redex step from a typed bound expression `vlaBoundExpr` once its
+  size is a value (`Red.vlaBoundL`) keeps `TRAt`.
 
 Owner: the VLA lane (2b-ii).
 -/
@@ -94,14 +99,70 @@ theorem vmAdd_red {X : C.Ctx} {m m' : C.Mem} {r' : C.RExpr} (h : C.Red X (.src v
   red_TR h (.src vmAdd_srcT.1)
 
 open VerifiedCC.Proof.Progress.VlaGETests in
-/-- And every step of `p + 1` once both operands are values: the start
-of its stride (`Red.vmStride`), typed through `seqRest` (`srcT_seqRest`
-at `vla := true`), or its result. -/
+/-- And the start of the stride of `p + 1` once both operands are
+values (`Red.vmStride`): every step from that state is typed through
+`seqRest` (`srcT_seqRest` at `vla := true`). The later steps of the
+stride are not covered here. -/
 theorem vmAdd_stride {n ty c l} (he : vmAdd = .mk n ty c l) {X : C.Ctx} {m m' : C.Mem} {r' : C.RExpr}
     {v₁ v₂ : C.Val} {f₁ f₂ : C.Footprint} (h : C.Red X (.op n ty [.val v₁ f₁, .val v₂ f₂]) m r' m') :
     TRAt Yw false true false r' :=
   red_TR h (.op ⟨c, l, he ▸ vmAdd_srcT.1⟩ fun k hk => by
     simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
     rcases hk with rfl | rfl <;> exact .val)
+
+private def pos : SrcPos := { file := "t.c", line := 1, col := 1 }
+private def intQ : QualType := .mk (.int .int) {} none
+private def ulQ : QualType := .mk (.int .ulong) {} none
+private def vlaQ : QualType := .mk (.array intQ (.variable "b")) {} none
+private def vptrQ : QualType := .mk (.pointer vlaQ) {} none
+
+/-- Not at `vla := false`: the bound's value context (`.vlaBound`) is
+typed only at `vla := true` (`TypedCAt`). -/
+theorem vbState_not_tinv : ¬ TInvAt [vbUnit] false false false vbState := fun h => by
+  rcases h.1 with ⟨_, _, _, hc, _⟩ | ⟨hc, _⟩
+  · simp [TypedCAt] at hc
+  · cases hc
+
+/-- The allocation size's value context (`.vlaAlloc`) is typed at
+`vla := true` and not at `false`. -/
+theorem vlaAlloc_typedC {Y : Typed.Ctx} {ret : QualType} {fl vo : Bool} {e : C.RExpr} {x : String} {al : Nat} :
+    TypedCAt Y ret fl true vo e (.vlaAlloc x al) ∧ ¬ TypedCAt Y ret fl false vo e (.vlaAlloc x al) :=
+  ⟨rfl, by simp [TypedCAt]⟩
+
+open VerifiedCC.Proof.Progress.VlaGETests in
+/-- The unfolding of `sizeof(int[b])` (`Red.vmUnfold`) is to its size
+operand, and keeps `TRAt`. -/
+theorem vlaSz_unfold (X : C.Ctx) (m : C.Mem) :
+    TRAt Yw false true false (.op (.vlaSizeof vlaQ (.mk (.intConst 4) ulQ .rvalue pos)) ulQ
+      [.src (.mk (.intConst 4) ulQ .rvalue pos)]) :=
+  vlaSz_red (.vmUnfold rfl :
+    C.Red X (.src (.mk (.vlaSizeof vlaQ (.mk (.intConst 4) ulQ .rvalue pos)) ulQ .rvalue pos)) m _ m)
+
+open VerifiedCC.Proof.Progress.VlaGETests in
+/-- The unfolding of `p + 1` is to its two operands, and keeps `TRAt`. -/
+theorem vmAdd_unfold (X : C.Ctx) (m : C.Mem) :
+    TRAt Yw false true false (.op (.vmPtrAdd pR (.mk (.intConst 1) intQ .rvalue pos) (.mk (.intConst 4) ulQ .rvalue pos) false)
+      vptrQ [.src pR, .src (.mk (.intConst 1) intQ .rvalue pos)]) :=
+  vmAdd_red (.vmUnfold rfl :
+    C.Red X (.src (.mk (.vmPtrAdd pR (.mk (.intConst 1) intQ .rvalue pos) (.mk (.intConst 4) ulQ .rvalue pos) false)
+      vptrQ .rvalue pos)) m _ m)
+
+/-- `b = 3, 0`'s bound expression (`vlaBoundExpr "b" 3 0`), in `vbAct`'s
+context. -/
+private def vbx : Ast.Expr :=
+  .mk (.vlaBoundExpr "b" (.mk (.intConst 3) ulQ .rvalue pos) (.mk (.intConst 0) intQ .rvalue pos)) intQ .rvalue pos
+
+theorem vbx_srcT : SrcTAt (actY vbUnit vbAct) false true false vbx :=
+  .inl (by decide +kernel)
+
+/-- Every redex step from the bound expression once its size is a value
+(`Red.vlaBoundL`, the store of the bound, to its `rest`) keeps `TRAt`. -/
+theorem vbx_red {X : C.Ctx} {m m' : C.Mem} {r' : C.RExpr} {n : Int} {fp : C.Footprint}
+    (h : C.Red X (.op (.vlaBoundExpr "b" (.mk (.intConst 3) ulQ .rvalue pos) (.mk (.intConst 0) intQ .rvalue pos)) intQ
+      [.val (.int n) fp]) m r' m') :
+    TRAt (actY vbUnit vbAct) false true false r' :=
+  red_TR h (.op ⟨_, _, vbx_srcT⟩ fun k hk => by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hk
+    subst hk; exact .val)
 
 end VerifiedCC.Proof.Lower.TInvVlaTests
